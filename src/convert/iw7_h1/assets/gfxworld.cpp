@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include "clipmap.hpp"
 #include "material.hpp"
+#include "gfximage.hpp"
 #include <utils/string.hpp>
 
 #include <h1/assets/gfxworld.hpp>
@@ -1170,6 +1171,11 @@ namespace zonetool::iw7
 				const auto converted_asset = convert(asset, allocator);
 				zonetool::h1::gfx_world::dump(converted_asset);
 				clipmap::dump_from_gfxworld(asset);
+
+				if (asset->draw.lightMapCount && asset->draw.lightMaps && asset->draw.lightMaps[0])
+				{
+					gfximage::dump_lightmap_secondary(asset->draw.lightMaps[0]->textures[1]);
+				}
 			}
 		}
 	}
