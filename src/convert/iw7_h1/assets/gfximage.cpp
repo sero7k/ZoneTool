@@ -7,6 +7,7 @@
 #pragma warning( push )
 #pragma warning( disable : 4459 )
 #include <DirectXTex.h>
+#include <DirectXPackedVector.h>
 #pragma warning( pop )
 
 #include <utils/io.hpp>
@@ -475,8 +476,80 @@ namespace zonetool::iw7
 				return new_asset;
 			}
 
+			bool is_lightmap_secondary(const zonetool::iw7::GfxImage* asset)
+			{
+				return asset && asset->name && std::strcmp(asset->name, "*lightmap0_secondary") == 0 && !asset->streamed && asset->pixelData
+					&& asset->imageFormat == DXGI_FORMAT_BC6H_UF16 && asset->levelCount >= 1 && asset->width >= 2 && asset->height >= 4;
+			}
+
+			void dump_lightmap_secondary(const zonetool::iw7::GfxImage* asset)
+			{
+				if (!is_lightmap_secondary(asset))
+				{
+					return;
+				}
+
+				DirectX::Image source{};
+				source.width = asset->width;
+				source.height = asset->height;
+				source.format = DXGI_FORMAT_BC6H_UF16;
+				DirectX::ComputePitch(source.format, source.width, source.height, source.rowPitch, source.slicePitch);
+				source.pixels = asset->pixelData;
+
+				DirectX::ScratchImage decoded;
+				if (source.slicePitch > asset->dataLen1 || FAILED(DirectX::Decompress(source, DXGI_FORMAT_R32G32B32A32_FLOAT, decoded)))
+				{
+					ZONETOOL_WARNING("lightmap %s: BC6H decode failed, the pipeline placeholder stays", asset->name);
+					return;
+				}
+
+				const auto* full = decoded.GetImage(0, 0, 0);
+				const unsigned int width = asset->width / 2;
+				const unsigned int height = asset->height / 2;
+				std::vector<DirectX::PackedVector::HALF> pixels(size_t(width) * height * 4);
+				for (unsigned int y = 0; y < height; y++)
+				{
+					for (unsigned int x = 0; x < width; x++)
+					{
+						for (unsigned int c = 0; c < 3; c++)
+						{
+							float sum = 0.0f;
+							for (unsigned int k = 0; k < 4; k++)
+							{
+								const auto* row = reinterpret_cast<const float*>(full->pixels + size_t(y * 2 + k / 2) * full->rowPitch);
+								sum += row[size_t(x * 2 + k % 2) * 4 + c];
+							}
+							pixels[(size_t(y) * width + x) * 4 + c] = DirectX::PackedVector::XMConvertFloatToHalf(sum * 0.25f);
+						}
+						pixels[(size_t(y) * width + x) * 4 + 3] = DirectX::PackedVector::XMConvertFloatToHalf(0.0f); // direction xy 0: along the surface normal
+					}
+				}
+
+				zonetool::h1::GfxImage image{};
+				image.name = asset->name;
+				image.imageFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+				image.mapType = zonetool::h1::MAPTYPE_2D;
+				image.semantic = 1;
+				image.category = 2;
+				image.width = static_cast<unsigned short>(width);
+				image.height = static_cast<unsigned short>(height);
+				image.depth = 1;
+				image.numElements = 1;
+				image.levelCount = 1;
+				image.dataLen1 = static_cast<unsigned int>(pixels.size() * sizeof(DirectX::PackedVector::HALF));
+				image.dataLen2 = image.dataLen1;
+				image.pixelData = reinterpret_cast<unsigned char*>(pixels.data());
+				zonetool::h1::gfx_image::dump(&image);
+				ZONETOOL_INFO("lightmap %s: IW7 BC6H %ux%u written as RGBA16F %ux%u", asset->name, asset->width, asset->height, width, height);
+			}
+
 			void dump(zonetool::iw7::GfxImage* asset)
 			{
+				if (is_lightmap_secondary(asset))
+				{
+					return;
+				}
+
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator);
 				set_image_stream_files(converted_asset, get_image_stream_files(asset));
