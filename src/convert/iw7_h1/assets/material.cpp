@@ -668,7 +668,7 @@ namespace zonetool::iw7
 						// v102 shadows: mc_l_sm_r0c0n0s0l0_nfwpf_iw6 has zprepass_iw6 + build_shadowmap_model_iw6, so these static-model
 						//      materials can cast sun shadows; H1 only puts them in the shadow map with MTL_GAMEFLAG_CASTS_SHADOW (0x40).
 						matdata["sortKey"] = 2; // v104: restored (v102 dropped it by accident)
-						constexpr bool v108_model_casts_shadow = false; // v108: suspected of hiding the building facade (black void right of spawn)
+						constexpr bool v108_model_casts_shadow = true;
 						if (v108_model_casts_shadow && !blended)
 						{
 							const unsigned int gf = (matdata["gameFlags"].get<unsigned int>() & 0x3F) | zonetool::h1::MTL_GAMEFLAG_CASTS_SHADOW;
@@ -763,6 +763,7 @@ namespace zonetool::iw7
 				{
 					matdata["techniqueSet->name"] = "l_sm_r0c0nl0sl0l0_b1c1nl1sl1l1_nfwpf_iw6"; // TODO: donor IW6 techset, layer 1 weight = col1.a * vcol.g
 					matdata["materialType"] = 35;
+					matdata["gameFlags"] = (asset->info.gameFlags & 0x3F) | zonetool::h1::MTL_GAMEFLAG_CASTS_SHADOW;
 					matdata["constantTable"] = ordered_json::array({
 						make_constant("envMapParms", 1033475292u, {0.2f, 1.0f, 2.5f, 2.0f}),
 						make_constant("colorTint1", 2006164043u, {1.0f, 1.0f, 1.0f, 1.0f}),
