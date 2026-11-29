@@ -1740,9 +1740,8 @@ namespace zonetool::h1::importer
 						dst.laf.fields.reflectionProbeIndex = static_cast<unsigned char>(best & 0xFF);
 					}
 					dst.laf.fields.primaryLightEnvIndex = 1; // env 1 = the sun
-					// stock: opaque world surfaces carry GFX_SURFACE_CASTS_SUN_SHADOW
 					dst.laf.fields.flags = (in.materials[s.material].kind == K_OPAQUE || in.materials[s.material].kind == K_ALPHATEST)
-						? static_cast<unsigned char>(zonetool::h1::GFX_SURFACE_CASTS_SUN_SHADOW) : 0;
+						? static_cast<unsigned char>(zonetool::h1::GFX_SURFACE_CASTS_SUN_SHADOW | zonetool::h1::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0) : 0;
 					{
 						// An ocean surface (our sea or a map ocean material) is set up like the stock H1 ocean
 						// (mp_bog_summer): the sun light env, surface flag 4.
@@ -1800,9 +1799,9 @@ namespace zonetool::h1::importer
 						w->shadowBounds.halfSize[k] = (caster_maxs[k] - caster_mins[k]) * 0.5f;
 					}
 				}
-				d.sunShadowOptCount = 0;
-				d.sunSurfVisDataCount = 0;
-				d.surfaceCastsSunShadowOpt = nullptr;
+				d.sunShadowOptCount = 1;
+				d.sunSurfVisDataCount = vis_words + 16;
+				d.surfaceCastsSunShadowOpt = allocator.allocate_array<unsigned int>(d.sunShadowOptCount * d.sunSurfVisDataCount);
 				d.smodelDrawInsts = nullptr;
 				d.smodelLightingInsts = nullptr;
 				d.surfaceDeptAndSurf = allocator.allocate_array<zonetool::h1::GfxDepthAndSurf>(std::max<unsigned int>(surface_count, 1));
