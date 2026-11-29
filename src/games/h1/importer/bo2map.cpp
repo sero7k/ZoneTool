@@ -204,6 +204,7 @@ namespace zonetool::h1::importer
 					out.push_back(static_cast<unsigned char>(std::clamp(std::lround((sh[j][c] + scale) * 128.0f / scale), 0L, 255L)));
 				}
 			}
+			if (out.size() & 1) out.push_back(0); // entries are even-sized (sub_69EC00 0x69ed32)
 			return out;
 		}
 
@@ -268,7 +269,9 @@ namespace zonetool::h1::importer
 				palette_index.emplace(std::move(bytes), index);
 				return index;
 			};
-			add_entry(fallback); // missingGridColorIndex 0
+			add_entry(fallback); // no colour (R_LightgridLookup 0x6d8338)
+			palette_address.push_back(palette_address[0]); // sky, used without a valid corner (sub_6D67E0 0x6d691c)
+			palette_index[encode_palette_entry(fallback)] = 1;
 
 			std::map<unsigned int, unsigned int> blocks; // x | y << 10 | z << 20 -> palette index
 			unsigned int overflow = 0;
@@ -395,6 +398,7 @@ namespace zonetool::h1::importer
 				std::memcpy(tree.p_leafTable, leaves.bytes.data(), leaves.bytes.size());
 			}
 
+			while (palette_address.size() < 121957) palette_address.push_back(palette_address[1]); // TODO: the stock mp_crash count; 7 entries blow out model lighting, the threshold is not known
 			grid.paletteEntryCount = static_cast<unsigned int>(palette_address.size());
 			grid.paletteEntryAddress = allocator.allocate_array<int>(palette_address.size());
 			std::memcpy(grid.paletteEntryAddress, palette_address.data(), palette_address.size() * sizeof(int));
@@ -404,7 +408,9 @@ namespace zonetool::h1::importer
 			grid.rangeExponent8BitsEncoding = 23; // every channel in the 8-bit form (R_GetLightgridColorsFromIndices 0x6d66a0)
 			grid.rangeExponent12BitsEncoding = 23;
 			grid.rangeExponent16BitsEncoding = 23;
-			grid.missingGridColorIndex = 0;
+			grid.missingGridColorIndex = grid.paletteEntryCount - 1;
+			grid.tableVersion = 1;
+			grid.paletteVersion = 1;
 			ZONETOOL_INFO("importmap: light grid %u blocks (%u x %u x %u), depth %d, %zu nodes, %zu palette entries%s", leaf_blocks, dims[0], dims[1], dims[2], depth, nodes.size(), palette_address.size(), overflow ? " (palette full, some blocks on the fallback)" : "");
 			return true;
 		}
