@@ -8,6 +8,7 @@
 #include "assets/fxeffectdef.hpp"
 #include "assets/gfximage.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/lightsets.hpp"
 #include "assets/mapents.hpp"
 #include "assets/material.hpp"
 #include "assets/particlesystem.hpp"

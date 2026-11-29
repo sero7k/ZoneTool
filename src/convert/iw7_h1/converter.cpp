@@ -66,6 +66,11 @@ namespace zonetool::convert::iw7_h1
 
 			target::fxeffectdef::flush();
 			target::createfx::finalize(zone_name);
+
+			if (zone_name.starts_with("mp_"))
+			{
+				target::lightsets::dump(zone_name);
+			}
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
