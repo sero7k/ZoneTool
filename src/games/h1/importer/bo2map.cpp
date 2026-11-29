@@ -204,6 +204,7 @@ namespace zonetool::h1::importer
 					out.push_back(static_cast<unsigned char>(std::clamp(std::lround((sh[j][c] + scale) * 128.0f / scale), 0L, 255L)));
 				}
 			}
+			if (out.size() & 1) out.push_back(0); // entries are even-sized (sub_69EC00 0x69ed32)
 			return out;
 		}
 
@@ -1612,6 +1613,29 @@ namespace zonetool::h1::importer
 				tree.p_nodeTable = allocator.allocate_array<unsigned int>(1);
 				tree.leafTableSize = 4;
 				tree.p_leafTable = allocator.allocate_array<unsigned char>(4);
+			}
+			{
+				float flat[9][3]{};
+				for (unsigned int j = 0; j < 3; j++)
+				{
+					float c = in.grid[j];
+					if (in.grid56.size() == 56)
+					{
+						c = 0.0f;
+						for (const auto& d : in.grid56) c += d[j] / 56.0f;
+					}
+					flat[0][j] = c;
+					flat[3][j] = 0.35f * c;
+				}
+				const auto entry = encode_palette_entry(flat);
+				w->lightGrid.paletteEntryCount = 1; // missingGridColorIndex 0 (sub_6D8910)
+				w->lightGrid.paletteEntryAddress = allocator.allocate_array<int>(1);
+				w->lightGrid.paletteBitstreamSize = static_cast<unsigned int>(entry.size());
+				w->lightGrid.paletteBitstream = allocator.allocate_array<unsigned char>(entry.size());
+				std::memcpy(w->lightGrid.paletteBitstream, entry.data(), entry.size());
+				w->lightGrid.rangeExponent8BitsEncoding = 23;
+				w->lightGrid.rangeExponent12BitsEncoding = 23;
+				w->lightGrid.rangeExponent16BitsEncoding = 23;
 			}
 			if (!in.lgrid_path.empty() && std::getenv("BO2_NO_LGRID") == nullptr)
 			{
