@@ -124,6 +124,16 @@ namespace zonetool::h1::importer
 			std::uint32_t tri_count;
 			float mins[3];
 			float maxs[3];
+			int probe = -1;
+		};
+
+		struct probe_volume_in
+		{
+			unsigned int probe;
+			float origin[3];
+			float axes[3][3];
+			float extent_pos[3];
+			float extent_neg[3];
 		};
 
 		struct map_in
@@ -138,6 +148,8 @@ namespace zonetool::h1::importer
 			// <stem>.probes: one "x y z" line per Black Ops II reflection probe (probe images
 			// _reflection_probe1.. come with the lightmap); probe 0 stays the map-wide one.
 			std::vector<std::array<float, 3>> probes;
+			// <stem>.probevols: "probe ox oy oz r00 .. r22 +x +y +z -x -y -z" per line, a box (rows: world to box axes) per probe
+			std::vector<probe_volume_in> probe_volumes;
 			// <stem>.grid: "r g b" flat light grid colour for models (default 0.5 grey)
 			float grid[3] = {0.5f, 0.5f, 0.5f};
 			// <stem>.grid56: optional 56 "r g b" lines, the light in each of the light grid's
@@ -160,6 +172,17 @@ namespace zonetool::h1::importer
 				while (f >> x >> y >> z) m.probes.push_back({x, y, z});
 				if (m.probes.size() > 200) m.probes.resize(200);
 				if (!m.probes.empty()) ZONETOOL_INFO("importmap: %zu reflection probes", m.probes.size());
+			}
+			{
+				std::ifstream f(stem_path + ".probevols");
+				probe_volume_in v{};
+				while (f >> v.probe >> v.origin[0] >> v.origin[1] >> v.origin[2]
+					>> v.axes[0][0] >> v.axes[0][1] >> v.axes[0][2] >> v.axes[1][0] >> v.axes[1][1] >> v.axes[1][2] >> v.axes[2][0] >> v.axes[2][1] >> v.axes[2][2]
+					>> v.extent_pos[0] >> v.extent_pos[1] >> v.extent_pos[2] >> v.extent_neg[0] >> v.extent_neg[1] >> v.extent_neg[2])
+				{
+					if (v.probe >= 1 && v.probe <= m.probes.size()) m.probe_volumes.push_back(v);
+				}
+				if (!m.probe_volumes.empty()) ZONETOOL_INFO("importmap: %zu reflection probe volumes", m.probe_volumes.size());
 			}
 			{
 				std::ifstream f(stem_path + ".grid");
@@ -1277,6 +1300,113 @@ namespace zonetool::h1::importer
 
 		// ---- the visible world ----
 
+		int probe_at(const map_in& in, const float (&p)[3])
+		{
+			int best = 0;
+			auto best_size = FLT_MAX;
+			for (const auto& v : in.probe_volumes)
+			{
+				const float d[3] = {p[0] - v.origin[0], p[1] - v.origin[1], p[2] - v.origin[2]};
+				auto inside = true;
+				for (int a = 0; a < 3 && inside; a++)
+				{
+					const auto l = d[0] * v.axes[a][0] + d[1] * v.axes[a][1] + d[2] * v.axes[a][2];
+					inside = l <= v.extent_pos[a] && l >= -v.extent_neg[a];
+				}
+				if (!inside) continue;
+				const auto size = (v.extent_pos[0] + v.extent_neg[0]) * (v.extent_pos[1] + v.extent_neg[1]) * (v.extent_pos[2] + v.extent_neg[2]);
+				if (size < best_size)
+				{
+					best_size = size;
+					best = static_cast<int>(v.probe);
+				}
+			}
+			return best;
+		}
+
+		void split_surfaces_by_probe(map_in& in)
+		{
+			if (in.probe_volumes.empty()) return;
+			const auto surface_count = in.surfaces.size();
+			const auto vertex_count_before = in.vertices.size();
+			size_t split = 0;
+			for (size_t si = 0; si < surface_count; si++)
+			{
+				const auto s = in.surfaces[si];
+				if (s.material >= in.materials.size()) continue;
+				const auto kind = in.materials[s.material].kind;
+				if (kind == K_SKIP || kind == K_WATER) continue;
+				if (s.tri_count == 0 || s.vertex_count == 0 || s.vertex_count > 0xFFFF) continue;
+				if (static_cast<size_t>(s.first_index) + s.tri_count * 3ull > in.indices.size()) continue;
+				if (static_cast<size_t>(s.base_vertex) + s.vertex_count > in.vertices.size()) continue;
+
+				std::vector<int> tri_probe(s.tri_count);
+				auto valid = true;
+				for (std::uint32_t t = 0; t < s.tri_count && valid; t++)
+				{
+					float c[3] = {0.0f, 0.0f, 0.0f};
+					for (int k = 0; k < 3; k++)
+					{
+						const auto vi = in.indices[s.first_index + t * 3 + k];
+						if (vi >= s.vertex_count) { valid = false; break; }
+						const auto& v = in.vertices[static_cast<size_t>(s.base_vertex) + vi];
+						for (int a = 0; a < 3; a++) c[a] += v.xyz[a] / 3.0f;
+					}
+					if (valid) tri_probe[t] = probe_at(in, c);
+				}
+				if (!valid) continue;
+
+				std::map<int, std::vector<std::uint32_t>> groups;
+				for (std::uint32_t t = 0; t < s.tri_count; t++) groups[tri_probe[t]].push_back(t);
+				if (groups.size() == 1)
+				{
+					in.surfaces[si].probe = groups.begin()->first;
+					continue;
+				}
+
+				split++;
+				auto first_group = true;
+				for (const auto& [probe, tris] : groups)
+				{
+					surface_in piece = s;
+					piece.probe = probe;
+					piece.base_vertex = static_cast<std::uint32_t>(in.vertices.size());
+					piece.first_index = static_cast<std::uint32_t>(in.indices.size());
+					piece.tri_count = static_cast<std::uint32_t>(tris.size());
+					std::fill(std::begin(piece.mins), std::end(piece.mins), FLT_MAX);
+					std::fill(std::begin(piece.maxs), std::end(piece.maxs), -FLT_MAX);
+					std::unordered_map<std::uint16_t, std::uint16_t> remap;
+					for (const auto t : tris)
+					{
+						for (int k = 0; k < 3; k++)
+						{
+							const auto vi = in.indices[s.first_index + t * 3 + k];
+							auto it = remap.find(vi);
+							if (it == remap.end())
+							{
+								const auto nv = static_cast<std::uint16_t>(remap.size());
+								it = remap.emplace(vi, nv).first;
+								const auto v = in.vertices[static_cast<size_t>(s.base_vertex) + vi];
+								for (int a = 0; a < 3; a++)
+								{
+									piece.mins[a] = std::min(piece.mins[a], v.xyz[a]);
+									piece.maxs[a] = std::max(piece.maxs[a], v.xyz[a]);
+								}
+								in.vertices.push_back(v);
+							}
+							in.indices.push_back(it->second);
+						}
+					}
+					piece.vertex_count = static_cast<std::uint32_t>(remap.size());
+					if (first_group) in.surfaces[si] = piece;
+					else in.surfaces.push_back(piece);
+					first_group = false;
+				}
+			}
+			ZONETOOL_INFO("importmap: reflection probe volumes split %zu surfaces into %zu (%zu vertices added)",
+				split, split + in.surfaces.size() - surface_count, in.vertices.size() - vertex_count_before);
+		}
+
 		unsigned int category(std::uint32_t k)
 		{
 			if (k == K_OPAQUE || k == K_ALPHATEST) return 0;
@@ -1729,6 +1859,11 @@ namespace zonetool::h1::importer
 					}
 					dst.material = mp;
 					dst.laf.fields.lightmapIndex = 0;
+					if (s.probe >= 0)
+					{
+						dst.laf.fields.reflectionProbeIndex = static_cast<unsigned char>(s.probe & 0xFF);
+					}
+					else
 					{
 						unsigned int best = 0; float bd = 3000.0f * 3000.0f;
 						const float c[3] = {(s.mins[0] + s.maxs[0]) * 0.5f, (s.mins[1] + s.maxs[1]) * 0.5f, (s.mins[2] + s.maxs[2]) * 0.5f};
@@ -2074,6 +2209,7 @@ namespace zonetool::h1::importer
 			read_lmuv(g_src_dir + stem + ".h1lmuv", in);
 			read_probes_and_grid(g_src_dir + stem, in);
 		}
+		split_surfaces_by_probe(in);
 
 		// Drawn surfaces only (no sky, tool or water), sorted by category (opaque, decal, translucent).
 		std::vector<unsigned int> order;
