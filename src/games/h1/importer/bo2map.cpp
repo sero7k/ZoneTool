@@ -204,6 +204,7 @@ namespace zonetool::h1::importer
 					out.push_back(static_cast<unsigned char>(std::clamp(std::lround((sh[j][c] + scale) * 128.0f / scale), 0L, 255L)));
 				}
 			}
+			if (out.size() & 1) out.push_back(0); // entries are even-sized (sub_69EC00 0x69ed32)
 			return out;
 		}
 
