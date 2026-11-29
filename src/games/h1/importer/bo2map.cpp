@@ -9,6 +9,7 @@
 #include "../assets/physworld.hpp"
 #include "../assets/fxworld.hpp"
 #include "../assets/glassworld.hpp"
+#include "../assets/stringtable.hpp"
 
 #include "../physworld_generator.hpp"
 
@@ -1892,6 +1893,163 @@ namespace zonetool::h1::importer
 			e->spawnList.spawnsCount = 0;
 			return e;
 		}
+
+		const std::pair<const char*, const char*> default_lightset[] =
+		{
+			{"sunenable", "1"},
+			{"sunshadowscale", "1"},
+			{"sunshadowscale_time", "0"},
+			{"spotlimit", "4"},
+			{"qualityspotshadow", "1"},
+			{"usedsuncascadecount", "3"},
+			{"sunsamplesizenear", "0.25"},
+			{"sunsamplesizenear_time", "0"},
+			{"sunfilterradius", "0.2"},
+			{"sunfilterradius_time", "0"},
+			{"spotfilterradius", "1.5"},
+			{"spotfilterradius_time", "0"},
+			{"specularcolorscale", "2"},
+			{"specularcolorscale_time", "0"},
+			{"diffusecolorscale", "1"},
+			{"diffusecolorscale_time", "0"},
+			{"veil", "0"},
+			{"veilstrength", "0"},
+			{"veilstrength_time", "0"},
+			{"veilbackgroundstrength", "0"},
+			{"veilbackgroundstrength_time", "0"},
+			{"tonemap", "2"},
+			{"tonemapauto", "1"},
+			{"tonemapblend", "1"},
+			{"tonemaplockautoexposureadjust", "0"},
+			{"tonemapautoexposureadjust", "0"},
+			{"tonemapautoexposureadjust_time", "0"},
+			{"tonemapexposure", "-10"},
+			{"tonemapexposure_time", "0"},
+			{"tonemapexposureadjust", "0"},
+			{"tonemapexposureadjust_time", "0"},
+			{"tonemapmaxexposure", "-10"},
+			{"tonemapmaxexposure_time", "0"},
+			{"tonemapadaptspeed", "0.02"},
+			{"tonemapadaptspeed_time", "0"},
+			{"tonemapdarkev", "7.99214"},
+			{"tonemapdarkev_time", "0.5"},
+			{"tonemapmidev", "11.6215"},
+			{"tonemapmidev_time", "0.5"},
+			{"tonemaplightev", "15.0852"},
+			{"tonemaplightev_time", "0.5"},
+			{"tonemapdarkexposureadjust", "-1.78751"},
+			{"tonemapdarkexposureadjust_time", "0.5"},
+			{"tonemapmidexposureadjust", "-0.214723"},
+			{"tonemapmidexposureadjust_time", "0.5"},
+			{"tonemaplightexposureadjust", "1.47003"},
+			{"tonemaplightexposureadjust_time", "0.5"},
+			{"tonemapminexposureadjust", "-3.1699"},
+			{"tonemapminexposureadjust_time", "0.5"},
+			{"tonemapmaxexposureadjust", "2.3219"},
+			{"tonemapmaxexposureadjust_time", "0.5"},
+			{"tonemapwhite", "512"},
+			{"tonemapwhite_time", "0"},
+			{"tonemapshoulder", "0.96"},
+			{"tonemapshoulder_time", "0.5"},
+			{"tonemapcrossover", "3"},
+			{"tonemapcrossover_time", "0"},
+			{"tonemaptoe", "0.25"},
+			{"tonemaptoe_time", "0"},
+			{"tonemapblack", "0"},
+			{"tonemapblack_time", "0"},
+			{"aodiminish", "1"},
+			{"aodiminish_time", "0"},
+			{"ssaostrength", "0.45"},
+			{"ssaostrength_time", "0"},
+			{"ssaopower", "12"},
+			{"ssaopower_time", "0"},
+			{"ssaominstrengthdepth", "25"},
+			{"ssaominstrengthdepth_time", "0"},
+			{"ssaomaxstrengthdepth", "40"},
+			{"ssaomaxstrengthdepth_time", "0"},
+			{"hemiaostrength", "0.5"},
+			{"hemiaostrength_time", "0"},
+			{"hemiaopower", "1"},
+			{"hemiaopower_time", "0"},
+			{"hemiaorejectionfalloff", "0.5"},
+			{"hemiaorejectionfalloff_time", "0"},
+			{"mdao", "1"},
+			{"mdaooccluderculldistance", "1000"},
+			{"mdaooccluderculldistance_time", "0"},
+			{"mdaooccluderfadeoutstartdistance", "900"},
+			{"mdaooccluderfadeoutstartdistance_time", "0"},
+			{"mdaocapsulestrength", "1"},
+			{"mdaocapsulestrength_time", "0"},
+			{"mdaovolumestrength", "1"},
+			{"mdaovolumestrength_time", "0"},
+			{"ssaowidth", "36"},
+			{"ssaowidth_time", "0"},
+			{"ssaogapfalloff", "0.25"},
+			{"ssaogapfalloff_time", "0"},
+			{"ssaogradientfalloff", "0.05"},
+			{"ssaogradientfalloff_time", "0"},
+			{"tessellationfactor", "60"},
+			{"tessellationfactor_time", "0"},
+			{"tessellationcutoffdistance", "960"},
+			{"tessellationcutoffdistance_time", "0"},
+			{"tessellationcutofffalloff", "320"},
+			{"tessellationcutofffalloff_time", "0"},
+			{"ssaomode", "1"},
+			{"ssaofadedepth", "2500"},
+			{"ssaofadedepth_time", "0"},
+			{"ssaorejectdepth", "2500"},
+			{"ssaorejectdepth_time", "0"},
+		};
+
+		std::string read_text_file(const std::string& path)
+		{
+			std::ifstream f(path, std::ios::binary);
+			if (!f) return {};
+			return std::string((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+		}
+
+		void write_lightsets(const std::string& dir, const std::string& stem, const std::string& name)
+		{
+			const auto table_name = "maps/createart/" + name + "_lightsets_hdr.csv";
+			for (const auto& source : {dir + stem + ".lightsets.csv", dir + "lightsets.csv"})
+			{
+				const auto text = read_text_file(source);
+				if (text.empty()) continue;
+				const auto first_line = text.substr(0, text.find_first_of("\r\n"));
+				if (first_line != "name," + name)
+				{
+					ZONETOOL_WARNING("importmap: %s starts with \"%s\", H1 applies only the light set named \"%s\"", source.c_str(), first_line.c_str(), name.c_str());
+				}
+				auto file = zonetool::filesystem::file(table_name);
+				file.open("wb");
+				file.write(text);
+				file.close();
+				ZONETOOL_INFO("importmap: light set %s from %s", table_name.c_str(), source.c_str());
+				return;
+			}
+
+			utils::memory::allocator allocator;
+			const auto table = allocator.allocate<zonetool::h1::StringTable>();
+			table->name = allocator.duplicate_string(table_name);
+			table->columnCount = 2;
+			table->rowCount = static_cast<int>(std::size(default_lightset)) + 1;
+			table->values = allocator.allocate_array<zonetool::h1::StringTableCell>(table->columnCount * table->rowCount);
+			const auto set_cell = [&](const int row, const int column, const std::string& value)
+			{
+				auto& cell = table->values[row * table->columnCount + column];
+				cell.string = allocator.duplicate_string(value);
+				cell.hash = string_table_hash(cell.string);
+			};
+			set_cell(0, 0, "name");
+			set_cell(0, 1, name);
+			for (auto i = 0; i < static_cast<int>(std::size(default_lightset)); i++)
+			{
+				set_cell(i + 1, 0, default_lightset[i].first);
+				set_cell(i + 1, 1, default_lightset[i].second);
+			}
+			zonetool::h1::string_table::dump(table);
+			ZONETOOL_INFO("importmap: light set %s written with the default filmic tone map and auto exposure", table_name.c_str());
+		}
 	}
 
 	bool import_bo2_map(const std::filesystem::path& h1map_file, const std::string& name_override)
@@ -1981,6 +2139,10 @@ namespace zonetool::h1::importer
 		const std::string dir = slash == std::string::npos ? "" : h1map_path.substr(0, slash + 1);
 		const auto ents = make_mapents(dir, in.name, allocator);
 		zonetool::h1::map_ents::dump(ents);
+
+		const auto dot = h1map_path.find_last_of('.');
+		const auto stem = h1map_path.substr(dir.size(), (dot == std::string::npos || dot < dir.size() ? h1map_path.size() : dot) - dir.size());
+		write_lightsets(dir, stem, in.name);
 
 		ZONETOOL_INFO("importmap %s: done", in.name.c_str());
 		return true;
