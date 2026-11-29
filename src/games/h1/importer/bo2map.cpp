@@ -608,12 +608,24 @@ namespace zonetool::h1::importer
 			}
 		}
 
+		const char* alphatest_techset()
+		{
+			const char* name = std::getenv("BO2_ATEST_TECHSET");
+			return name && *name ? name : nullptr;
+		}
+
+		bool draws_opaque(std::uint32_t k)
+		{
+			return k == K_OPAQUE || (k == K_ALPHATEST && alphatest_techset());
+		}
+
 		void write_material(const material_in& m)
 		{
-			const bool blended = m.kind == K_DECAL || m.kind == K_BLEND || m.kind == K_GLASS || m.kind == K_ALPHATEST;
+			const bool lit_alphatest = m.kind == K_ALPHATEST && alphatest_techset();
+			const bool blended = m.kind == K_DECAL || m.kind == K_BLEND || m.kind == K_GLASS || (m.kind == K_ALPHATEST && !lit_alphatest);
 			ordered_json j;
 			j["name"] = m.h1_name;
-			j["techniqueSet->name"] = blended ? "wc_l_sm_ndw_b0c0l0_cltrans_iw6" : "wc_l_sm_r0c0n0s0l0_nfwpf_iw6";
+			j["techniqueSet->name"] = blended ? "wc_l_sm_ndw_b0c0l0_cltrans_iw6" : (lit_alphatest ? alphatest_techset() : "wc_l_sm_r0c0n0s0l0_nfwpf_iw6");
 			j["gameFlags"] = blended ? 22 : 82;
 			j["sortKey"] = blended ? 31 : 2;
 			j["renderFlags"] = 0;
@@ -1752,7 +1764,7 @@ namespace zonetool::h1::importer
 					std::memset(&d.surfaceMaterials[p], 0, sizeof(d.surfaceMaterials[p]));
 					d.surfaceMaterials[p].fields.objectId = static_cast<unsigned __int64>(p) & 0xFFFF;
 					d.surfaceMaterials[p].fields.materialSortedIndex = static_cast<unsigned __int64>(idx) & 0x3FFF;
-					d.surfaceMaterials[p].fields.primarySortKey = in.materials[s.material].kind == K_OPAQUE ? 2u : 31u;
+					d.surfaceMaterials[p].fields.primarySortKey = draws_opaque(in.materials[s.material].kind) ? 2u : 31u;
 					d.surfaceMaterials[p].fields.tessellation = 0;
 				}
 				// baseIndex per surface
