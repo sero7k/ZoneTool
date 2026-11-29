@@ -74,6 +74,117 @@ namespace zonetool::h1
 		}
 	}
 
+	namespace
+	{
+		bool can_stream_image(const GfxImage* image)
+		{
+			const auto is_power_of_two = [](const unsigned int value)
+			{
+				return value && !(value & (value - 1));
+			};
+
+			return !image->streamed && image->pixelData && image->semantic != TS_2D && image->semantic != 11
+				&& image->mapType == MAPTYPE_2D && image->depth == 1 && image->numElements == 1
+				&& is_power_of_two(image->width) && is_power_of_two(image->height)
+				&& std::max(image->width, image->height) >= 512 && std::min(image->width, image->height) >= 64;
+		}
+
+		DXGI_FORMAT get_stream_format(const GfxImage* image)
+		{
+			if (image->semantic == TS_COLOR_MAP)
+			{
+				switch (image->imageFormat)
+				{
+				case DXGI_FORMAT_R8G8B8A8_UNORM:
+					return DXGI_FORMAT_BC3_UNORM;
+				case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+					return DXGI_FORMAT_BC3_UNORM_SRGB;
+				default:
+					break;
+				}
+			}
+
+			return image->imageFormat;
+		}
+
+		std::optional<std::array<std::string, 4>> build_image_streams(GfxImage* image)
+		{
+			DirectX::Image source{};
+			source.width = image->width;
+			source.height = image->height;
+			source.format = image->imageFormat;
+			source.pixels = image->pixelData;
+			if (FAILED(DirectX::ComputePitch(source.format, source.width, source.height, source.rowPitch, source.slicePitch))
+				|| source.slicePitch > image->dataLen1)
+			{
+				return {};
+			}
+
+			DirectX::ScratchImage top_level;
+			const auto loaded = DirectX::IsCompressed(source.format)
+				? DirectX::Decompress(source, DXGI_FORMAT_UNKNOWN, top_level)
+				: top_level.InitializeFromImage(source);
+
+			DirectX::ScratchImage mips;
+			if (FAILED(loaded) || FAILED(DirectX::GenerateMipMaps(*top_level.GetImage(0, 0, 0), DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+			{
+				return {};
+			}
+
+			const auto format = get_stream_format(image);
+			DirectX::ScratchImage compressed;
+			const auto* result = &mips;
+			if (DirectX::IsCompressed(format))
+			{
+				if (FAILED(DirectX::Compress(mips.GetImages(), mips.GetImageCount(), mips.GetMetadata(), format,
+					DirectX::TEX_COMPRESS_PARALLEL, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
+				{
+					return {};
+				}
+
+				result = &compressed;
+			}
+
+			const auto level_count = static_cast<int>(result->GetMetadata().mipLevels);
+			if (level_count < 4)
+			{
+				return {};
+			}
+
+			std::array<std::string, 4> streams{};
+			std::size_t total_size{};
+			for (auto level = level_count - 1; level >= 0; level--)
+			{
+				const auto* mip = result->GetImage(level, 0, 0);
+				const auto stream = std::max(0, 3 - level);
+				streams[stream].insert(0, reinterpret_cast<const char*>(mip->pixels), mip->slicePitch);
+				total_size += mip->slicePitch;
+
+				if (level <= 3)
+				{
+					image->streams[stream].width = static_cast<unsigned short>(mip->width);
+					image->streams[stream].height = static_cast<unsigned short>(mip->height);
+					image->streams[stream].levelCountAndSize.pixelSize = static_cast<int>(total_size);
+					image->streams[stream].levelCountAndSize.levelCount = level_count - level;
+				}
+			}
+
+			image->imageFormat = format;
+			image->flags &= ~IMAGE_FLAG_NOMIPMAPS;
+			image->dataLen1 = 0;
+			image->dataLen2 = static_cast<unsigned int>(total_size);
+			image->width = 1;
+			image->height = 1;
+			image->depth = 1;
+			image->numElements = 1;
+			image->levelCount = 1;
+			image->streamed = 1;
+			image->pixelData = nullptr;
+
+			return streams;
+		}
+	}
+
 	namespace iwi
 	{
 		GfxImage* parse(const std::string& name, zone_memory* mem)
@@ -352,6 +463,25 @@ namespace zonetool::h1
 		return asset;
 	}
 
+	void gfx_image::stream_image()
+	{
+		const auto streams = build_image_streams(this->asset_);
+		if (!streams.has_value())
+		{
+			ZONETOOL_WARNING("Image \"%s\" could not be converted to a streamed image", this->name_.data());
+			return;
+		}
+
+		for (auto i = 0; i < 4; i++)
+		{
+			const auto path = filesystem::get_cache_path(utils::string::va("streamed_images\\%s_stream%i.pixels", clean_name(this->name_).data(), i));
+			utils::io::write_file(path, streams.value()[i], false);
+			this->image_stream_blocks_paths[i] = {path};
+		}
+
+		this->custom_streamed_image = true;
+	}
+
 	void gfx_image::init(const std::string& name, zone_memory* mem)
 	{
 		this->name_ = name;
@@ -366,6 +496,11 @@ namespace zonetool::h1
 		this->asset_ = this->parse(name, mem);
 		if (this->asset_)
 		{
+			if (utils::flags::has_flag("stream_images") && can_stream_image(this->asset_))
+			{
+				this->stream_image();
+			}
+
 			return;
 		}
 

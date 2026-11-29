@@ -36,6 +36,7 @@ namespace zonetool::cli
 			option{"-use_usermaps", "writes zone to usermaps/<zone>/ instead of zone/"},
 			option{"-copy_to <folder>", "copies .ff and .pak to folder"},
 			option{"-more_memory", "doubles zone memory limit"},
+			option{"-stream_images", "adds mips to loaded images and streams them from the .pak (h1)"},
 			option{"-keep_mp_traverse_nodes", "keeps invalid mp traverse nodes in aipaths (h2)"},
 			option{"-uncompressed", "writes zone without compression (iw8)"},
 		};
