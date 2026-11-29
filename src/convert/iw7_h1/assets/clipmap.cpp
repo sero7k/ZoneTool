@@ -216,6 +216,7 @@ namespace zonetool::iw7
 				const unsigned int zone_count = std::min<unsigned int>(asset->draw.transientZoneCount, 32);
 
 				float wmn[3], wmx[3];
+				unsigned int material_root_count = 0;
 				static const float v115_thresholds[] = { 1e-6f, 4.0f, 16.0f, 64.0f, 256.0f, 1024.0f, 4096.0f };
 				for (int v115_attempt = 0; ; v115_attempt++)
 				{
@@ -283,6 +284,7 @@ namespace zonetool::iw7
 
 				std::vector<unsigned int> used;
 				for (unsigned int m = 0; m < groups.size(); m++) if (!groups[m].empty()) used.push_back(m);
+				material_root_count = static_cast<unsigned int>(used.size());
 
 				b.nodes.resize(1 + used.size());
 				b.nodes[0].childCount = static_cast<unsigned short>(used.size());
@@ -453,8 +455,8 @@ namespace zonetool::iw7
 
 				h1_asset->numLeafs = 2;
 				h1_asset->leafs = allocator.allocate_array<zonetool::h1::cLeaf_t>(2);
-				h1_asset->leafs[1].firstCollAabbIndex = 0;
-				h1_asset->leafs[1].collAabbCount = 1;
+				h1_asset->leafs[1].firstCollAabbIndex = material_root_count ? 1 : 0; // per-material roots (CM_TraceThroughAabbTree 0x4CFFE0)
+				h1_asset->leafs[1].collAabbCount = material_root_count ? material_root_count : 1;
 				h1_asset->leafs[1].brushContents = 0;
 				h1_asset->leafs[1].terrainContents = 1;
 				h1_asset->leafs[1].bounds = world;
