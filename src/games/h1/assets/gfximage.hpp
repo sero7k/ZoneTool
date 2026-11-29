@@ -21,6 +21,7 @@ namespace zonetool::h1
 
 		GfxImage* parse_streamed_image(const std::string& name, zone_memory* mem);
 		GfxImage* parse(const std::string& name, zone_memory* mem);
+		void stream_image();
 
 		void init(const std::string& name, zone_memory* mem) override;
 		void init(void* asset, zone_memory* mem) override;
