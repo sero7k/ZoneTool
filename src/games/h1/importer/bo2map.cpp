@@ -1741,9 +1741,8 @@ namespace zonetool::h1::importer
 						dst.laf.fields.reflectionProbeIndex = static_cast<unsigned char>(best & 0xFF);
 					}
 					dst.laf.fields.primaryLightEnvIndex = 1; // env 1 = the sun
-					// stock: opaque world surfaces carry GFX_SURFACE_CASTS_SUN_SHADOW
 					dst.laf.fields.flags = (in.materials[s.material].kind == K_OPAQUE || in.materials[s.material].kind == K_ALPHATEST)
-						? static_cast<unsigned char>(zonetool::h1::GFX_SURFACE_CASTS_SUN_SHADOW) : 0;
+						? static_cast<unsigned char>(zonetool::h1::GFX_SURFACE_CASTS_SUN_SHADOW | zonetool::h1::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0) : 0;
 					{
 						// An ocean surface (our sea or a map ocean material) is set up like the stock H1 ocean
 						// (mp_bog_summer): the sun light env, surface flag 4.
@@ -1779,12 +1778,18 @@ namespace zonetool::h1::importer
 				}
 
 				d.surfaceCastsSunShadow = allocator.allocate_array<unsigned int>(vis_words);
+				d.sunShadowOptCount = 1;
+				d.sunSurfVisDataCount = vis_words + 8;
+				d.surfaceCastsSunShadowOpt = allocator.allocate_array<unsigned int>(d.sunShadowOptCount * d.sunSurfVisDataCount);
+				std::vector<unsigned int> sun_casters;
 				float caster_mins[3] = {FLT_MAX, FLT_MAX, FLT_MAX}, caster_maxs[3] = {-FLT_MAX, -FLT_MAX, -FLT_MAX};
 				for (unsigned int p = 0; p < surface_count; p++)
 				{
 					if (d.surfaces[p].laf.fields.flags & zonetool::h1::GFX_SURFACE_CASTS_SUN_SHADOW)
 					{
 						d.surfaceCastsSunShadow[p >> 5] |= 1u << (p & 31);
+						d.surfaceCastsSunShadowOpt[p >> 5] |= 1u << (p & 31);
+						sun_casters.emplace_back(p);
 						const auto& caster = in.surfaces[order[p]];
 						for (int k = 0; k < 3; k++)
 						{
@@ -1801,9 +1806,15 @@ namespace zonetool::h1::importer
 						w->shadowBounds.halfSize[k] = (caster_maxs[k] - caster_mins[k]) * 0.5f;
 					}
 				}
-				d.sunShadowOptCount = 0;
-				d.sunSurfVisDataCount = 0;
-				d.surfaceCastsSunShadowOpt = nullptr;
+				if (!sun_casters.empty())
+				{
+					auto& sun_geometry = w->shadowGeom[1];
+					sun_geometry.surfaceCount = static_cast<unsigned short>(std::min<size_t>(sun_casters.size(), 0xFFFF));
+					sun_geometry.sortedSurfIndex = allocator.allocate_array<unsigned int>(sun_geometry.surfaceCount);
+					std::copy_n(sun_casters.begin(), sun_geometry.surfaceCount, sun_geometry.sortedSurfIndex);
+					w->shadowGeomOptimized[1] = sun_geometry;
+					w->cellCasterBits[0] = 1;
+				}
 				d.smodelDrawInsts = nullptr;
 				d.smodelLightingInsts = nullptr;
 				d.surfaceDeptAndSurf = allocator.allocate_array<zonetool::h1::GfxDepthAndSurf>(std::max<unsigned int>(surface_count, 1));
