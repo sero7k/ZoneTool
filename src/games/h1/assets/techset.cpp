@@ -745,6 +745,10 @@ namespace zonetool::h1
 
 		const auto asset = reader.read_single<MaterialTechniqueSet>();
 		asset->name = reader.read_string();
+		if (name != asset->name)
+		{
+			asset->name = mem->duplicate_string(name);
+		}
 
 		for (auto i = 0u; i < MaterialTechniqueType::TECHNIQUE_COUNT; i++)
 		{
