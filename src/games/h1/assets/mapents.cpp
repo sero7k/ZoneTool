@@ -541,7 +541,7 @@ namespace zonetool::h1
 							buf->clear_pointer(&destsplinepoints[j].tangentQuadratic);
 						}
 					}
-					buf->clear_pointer(&destsplines->splinePoints);
+					buf->clear_pointer(&destsplines[i].splinePoints);
 				}
 			}
 			buf->clear_pointer(&dest->splineList.splines);
