@@ -94,7 +94,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 				.beamParms = {0.00200000009f, 1.0f},
 				.eyeOffsetParms = {0.0f, 0.0f, 0.0f, 0.0f},
 				.alphaDissolveParms = {1.0f, 2.0f, 1.0f, 0.0f},
-				.featherParms0 = {0.0250000004f, 40.0f, 40.0f, 0.0250000004f},
+				.featherParms0 = {0.0250000004f, 40.0f, 40.0f, 1.0f},
 				.featherParms1 = {0.400000006f, 0.0f, 0.400000006f, 0.400000006f},
 				.regionHighlightParms = {0.0f, 0.0f, 0.0f, 0.0f},
 				.depthScanColor = {1.0f, 1.0f, 1.0f, 1.0f},
@@ -315,19 +315,19 @@ namespace zonetool::iw7::converter::iw8::vfx
 			{
 				const auto& omni = data.initLightOmni;
 				auto& converted = result.initLightOmni;
-				converted.m_fovOuter = 0.785f; // TODO: stock iw8 omni value
-				converted.m_bulbRadius = 1.0f; // TODO: stock iw8 omni value
-				converted.m_bulbLength = 0.004f; // TODO: stock iw8 omni value
-				converted.m_distanceFalloff = 1.0f; // TODO: stock iw8 omni value
-				converted.m_brightness = 1.0f; // TODO: stock iw8 omni value
+				converted.m_fovOuter = 0.785f;
+				converted.m_bulbRadius = 1.0f;
+				converted.m_bulbLength = 0.004f;
+				converted.m_distanceFalloff = 1.0f;
+				converted.m_brightness = 1.0f;
 				converted.m_intensityIR = omni.m_intensityIR;
 				converted.m_shadowSoftness = omni.m_shadowSoftness;
 				converted.m_shadowBias = omni.m_shadowBias;
 				converted.m_shadowArea = omni.m_shadowArea;
 				converted.m_toneMappingScaleFactor = omni.m_tonemappingScaleFactor;
 				converted.m_disableVolumetric = omni.m_disableVolumetric;
-				converted.m_disableDynamicShadows = true; // TODO: stock iw8 omni value
-				converted.m_scriptScale = true; // TODO: stock iw8 omni value
+				converted.m_disableDynamicShadows = true;
+				converted.m_scriptScale = true;
 				convert_linked_assets(omni.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
 				return target::PARTICLE_MODULE_INIT_LIGHT_OMNI;
 			}
@@ -340,7 +340,14 @@ namespace zonetool::iw7::converter::iw8::vfx
 					result.initMaterial.m_linkedAssetList, allocator);
 				for (auto i = 0; data.initMaterial.m_linkedAssetList.assetList && i < data.initMaterial.m_linkedAssetList.numAssets; i++)
 				{
-					material::dump_sprite(data.initMaterial.m_linkedAssetList.assetList[i].material, lit);
+					const auto mat = data.initMaterial.m_linkedAssetList.assetList[i].material;
+					material::dump_sprite(mat, lit);
+					if (const auto feather = material::get_zfeather_parms(mat))
+					{
+						result.initMaterial.m_materialData.featureEnabledFlags |= 0x10;
+						std::memcpy(result.initMaterial.m_materialData.featherParms0, feather->data(),
+							sizeof(result.initMaterial.m_materialData.featherParms0));
+					}
 				}
 				return target::PARTICLE_MODULE_INIT_MATERIAL;
 			}

@@ -829,7 +829,7 @@ namespace zonetool::iw7::converter::iw8::material
 			return result;
 		}
 
-		const char* get_donor_techset(const techset::generated_variant& variant) // TODO: stock mp_rust techsets, convert natively
+		const char* get_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_rust techsets, convert natively
 		{
 			if (!variant.visible || !variant.lit || variant.uv_anim)
 			{
@@ -839,6 +839,11 @@ namespace zonetool::iw7::converter::iw8::material
 			const auto world = variant.techset == techset::GENERATED_TECHSET_WORLD;
 			if (variant.blend == techset::GENERATED_BLEND_ALPHA)
 			{
+				if (world && has_vertex_color(asset))
+				{
+					return "twc/lit_3_lit_bad_tca_810002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
+				}
+
 				return world ? "tw/lit_3_lit_bad_tca_815002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0"
 					: "tmo/lit_3_lit_bad_tca_284002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
 			}
@@ -981,7 +986,7 @@ namespace zonetool::iw7::converter::iw8::material
 				return {donor, donor_kind::emissive};
 			}
 
-			return {get_donor_techset(variant), donor_kind::lit};
+			return {get_donor_techset(asset, variant), donor_kind::lit};
 		}
 
 		std::array<std::uint32_t, 4> get_emissive_tint(const Material* asset)
@@ -1241,7 +1246,7 @@ namespace zonetool::iw7::converter::iw8::material
 			result->textureAtlasRowCount = 1;
 			result->textureAtlasColumnCount = 1;
 
-			if (frosted)
+			if (frosted || std::string_view(donor).starts_with("twc/"))
 			{
 				result->materialType = target::MTL_TYPE_WORLD_VERTCOL;
 			}
@@ -2092,6 +2097,35 @@ namespace zonetool::iw7::converter::iw8::material
 	bool has_world_layer_normal_transform(Material* asset, const unsigned int layer)
 	{
 		return has_layer_normal_transform(find_loaded(asset), layer);
+	}
+
+	std::optional<std::array<float, 4>> get_zfeather_parms(Material* asset)
+	{
+		asset = find_loaded(asset);
+		if (!asset || !has_techset_token(asset, "zfeather"))
+		{
+			return {};
+		}
+
+		auto depth = 40.0f;
+		if (const auto* feather = find_layer_constant(asset, "featherParms", 0))
+		{
+			const auto& v = feather->literal;
+			if (v[0] > 0.0f && v[1] > 0.0f && std::abs(v[0] * v[1] - 1.0f) < 0.05f)
+			{
+				depth = std::max(v[1], 1.0f);
+			}
+			else if (v[0] > 1.0f)
+			{
+				depth = v[0];
+			}
+			else if (v[0] > 0.0f)
+			{
+				depth = std::max(1.0f / v[0], 1.0f);
+			}
+		}
+
+		return std::array<float, 4>{1.0f / depth, depth, depth, 1.0f};
 	}
 
 	void dump_donor_techsets()

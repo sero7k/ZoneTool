@@ -667,7 +667,28 @@ namespace zonetool::t9::converter::iw8::gfxworld
 
 		void build_reflection_probe(const light_grid::sh_probe& ambient, target::GfxWorld* world, utils::memory::allocator& allocator)
 		{
-			const auto* image = gfximage::dump_uniform_reflection_probe(utils::string::va("%s_reflection_probes", world->name));
+			constexpr auto sh_y0 = 0.28209479f;
+			std::array<float, 3> probe_color{
+				std::max(ambient[0] * sh_y0 / std::numbers::pi_v<float>, 0.0f),
+				std::max(ambient[9] * sh_y0 / std::numbers::pi_v<float>, 0.0f),
+				std::max(ambient[18] * sh_y0 / std::numbers::pi_v<float>, 0.0f),
+			};
+			const auto max_channel = std::max({probe_color[0], probe_color[1], probe_color[2]});
+			if (max_channel <= 0.0f)
+			{
+				probe_color = {0.20f, 0.20f, 0.20f};
+			}
+			else
+			{
+				const auto target_max = std::clamp(max_channel, 0.06f, 0.45f);
+				const auto scale = target_max / max_channel;
+				for (auto& channel : probe_color)
+				{
+					channel *= scale;
+				}
+			}
+
+			const auto* image = gfximage::dump_uniform_reflection_probe(utils::string::va("%s_reflection_probes", world->name), probe_color);
 			if (!image)
 			{
 				return;
@@ -711,9 +732,30 @@ namespace zonetool::t9::converter::iw8::gfxworld
 				world->name);
 		}
 
-		void build_lights(const Districts* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
+		bool sphere_intersects_bounds(const float* origin, const float radius, const target::Bounds& bounds)
 		{
-			const auto primary_lights = lights::convert_primary_lights(asset);
+			auto dist_sq = 0.0f;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto min_v = bounds.midPoint[axis] - bounds.halfSize[axis];
+				const auto max_v = bounds.midPoint[axis] + bounds.halfSize[axis];
+				if (origin[axis] < min_v)
+				{
+					const auto delta = min_v - origin[axis];
+					dist_sq += delta * delta;
+				}
+				else if (origin[axis] > max_v)
+				{
+					const auto delta = origin[axis] - max_v;
+					dist_sq += delta * delta;
+				}
+			}
+
+			return dist_sq <= radius * radius;
+		}
+
+		void build_lights(const std::vector<target::ComPrimaryLight>& primary_lights, target::GfxWorld* world, utils::memory::allocator& allocator)
+		{
 			const auto light_count = static_cast<unsigned int>(primary_lights.size());
 			world->primaryLightCount = light_count;
 			world->lastSunPrimaryLightIndex = 1;
@@ -726,7 +768,41 @@ namespace zonetool::t9::converter::iw8::gfxworld
 			world->primaryLights = make_array<target::GfxLight>(light_count, allocator);
 			world->lightViewFrustums = make_array<target::GfxLightViewFrustum>(light_count, allocator);
 			world->shadowGeomOptimized = make_array<target::GfxShadowGeometry>(light_count, allocator);
+			for (auto i = 2u; i < light_count; i++)
+			{
+				const auto& light = primary_lights[i];
+				if (!light.canUseShadowMap || light.radius <= 0.0f)
+				{
+					continue;
+				}
+
+				std::vector<unsigned int> surfs;
+				for (auto s = 0u; s < world->surfaces.count && surfs.size() < 0xFFFF; s++)
+				{
+					if (sphere_intersects_bounds(light.origin, light.radius, world->surfaces.surfaceBounds[s].bounds))
+					{
+						surfs.push_back(s);
+					}
+				}
+
+				std::vector<unsigned short> smodels;
+				for (auto m = 0u; m < world->smodels.instanceCount && smodels.size() < 0xFFFF; m++)
+				{
+					if (sphere_intersects_bounds(light.origin, light.radius, world->smodels.collectionBounds[m]))
+					{
+						smodels.push_back(static_cast<unsigned short>(m));
+					}
+				}
+
+				auto& geom = world->shadowGeomOptimized[i];
+				geom.surfaceCount = static_cast<unsigned short>(surfs.size());
+				geom.smodelCount = static_cast<unsigned short>(smodels.size());
+				geom.sortedSurfIndex = copy_vector(surfs, allocator);
+				geom.smodelIndex = copy_vector(smodels, allocator);
+			}
+
 			lights::build_frustum_lights(primary_lights, world->frustumLights, allocator);
+			lights::build_light_aabb(primary_lights, world->lightAABB, allocator);
 		}
 
 		void build_models(const target::Bounds& bounds, target::GfxWorld* world, utils::memory::allocator& allocator)
@@ -1227,13 +1303,15 @@ namespace zonetool::t9::converter::iw8::gfxworld
 		build_static_models(models, placements, world, allocator);
 		const auto* lighting = light_grid::find_lighting(find_world(asset));
 		light_grid::build_static_model_volumes(lighting, models, zone, allocator);
-		const auto ambient = light_grid::build_probe_grid(lighting, bounds, world, zone, allocator);
+		const auto primary_lights = lights::convert_primary_lights(asset);
+		const auto indoor = lights::is_indoor(asset);
+		const auto ambient = light_grid::build_probe_grid(lighting, bounds, primary_lights, indoor, world, zone, allocator);
 		build_draw(bounds, zone, world);
 		if (ambient)
 		{
 			build_reflection_probe(*ambient, world, allocator);
 		}
-		build_lights(asset, world, allocator);
+		build_lights(primary_lights, world, allocator);
 		build_models(bounds, world, allocator);
 		build_dpvs(world, allocator);
 		build_runtime_bits(world, allocator);

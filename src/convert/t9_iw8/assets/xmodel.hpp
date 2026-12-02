@@ -27,5 +27,6 @@ namespace zonetool::t9::converter::iw8::xmodel
 	std::uint32_t pack_tangent_frame(const std::array<float, 3>& normal, const std::array<float, 3>& tangent, bool negative_binormal);
 
 	void dump(XModel* asset);
+	bool has_drawn_mesh(const XModel* asset);
 	const static_model_info* dump_static(XModel* asset);
 }

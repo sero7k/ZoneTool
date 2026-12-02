@@ -723,6 +723,30 @@ namespace havok::tagfile
 		this->compendium_types_ = std::move(type_map);
 	}
 
+	void writer::set_relative(const std::size_t field_offset, const std::size_t field_size, const std::size_t target_offset)
+	{
+		if (field_offset + field_size > this->data_.size())
+		{
+			throw std::runtime_error("havok tagfile: relative field is outside the data");
+		}
+
+		const auto value = static_cast<std::int64_t>(target_offset) - static_cast<std::int64_t>(field_offset);
+		if (field_size == 4)
+		{
+			const auto value32 = static_cast<std::int32_t>(value);
+			std::memcpy(this->data_.data() + field_offset, &value32, sizeof(value32));
+		}
+		else
+		{
+			std::memcpy(this->data_.data() + field_offset, &value, sizeof(value));
+		}
+	}
+
+	void writer::set_sdk_version(std::string version)
+	{
+		this->sdk_version_ = std::move(version);
+	}
+
 	std::uint32_t writer::output_type(const std::uint32_t type) const
 	{
 		return this->compendium_types_.empty() ? type : this->compendium_types_.at(type);
@@ -834,9 +858,10 @@ namespace havok::tagfile
 
 		std::string type_chunk;
 		write_chunk(type_chunk, "TPTR", std::string(this->types_.size() * 8, '\0'), 1);
-		write_chunk(type_chunk, "TSTR", std::move(names), 1);
+		const auto sdk_2020 = this->sdk_version_ >= "20200000";
+		write_chunk(type_chunk, sdk_2020 ? "TST1" : "TSTR", std::move(names), 1);
 		write_chunk(type_chunk, "TNA1", std::move(type_names_chunk), 1);
-		write_chunk(type_chunk, "FSTR", std::move(member_names_chunk), 1);
+		write_chunk(type_chunk, sdk_2020 ? "FST1" : "FSTR", std::move(member_names_chunk), 1);
 		write_chunk(type_chunk, "TBDY", std::move(bodies), 1);
 		write_chunk(type_chunk, "THSH", std::move(hashes), 1);
 		write_chunk(type_chunk, "TPAD", {}, 1);
@@ -877,7 +902,7 @@ namespace havok::tagfile
 
 		std::string result;
 		std::string contents;
-		write_chunk(contents, "SDKV", "20180200", 1);
+		write_chunk(contents, "SDKV", this->sdk_version_, 1);
 		write_chunk(contents, "DATA", std::move(this->data_), 1);
 		if (this->compendium_types_.empty())
 		{

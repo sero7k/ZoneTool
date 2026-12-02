@@ -37,6 +37,19 @@ namespace zonetool
 		const std::uint8_t DUMP_EXISTING = 1;
 		const std::uint8_t DUMP_NONEXISTING = 0;
 
+		template <typename T>
+		bool has_asset_name(const T& name)
+		{
+			if constexpr (std::is_pointer_v<T>)
+			{
+				return name != nullptr;
+			}
+			else
+			{
+				return asset_name_string(name).size() != 0;
+			}
+		}
+
 		class dumper
 		{
 		private:
@@ -239,7 +252,7 @@ namespace zonetool
 			template <typename T>
 			void dump_asset(T* asset)
 			{
-				if (asset && asset->name)
+				if (asset && has_asset_name(asset->name))
 				{
 					dump_entry entry{ 0 };
 					entry.start = reinterpret_cast<std::uintptr_t>(asset);
@@ -259,7 +272,14 @@ namespace zonetool
 					write_type(DUMP_TYPE_ASSET);
 					write_existing(DUMP_EXISTING);
 
-					write_string_internal(asset->name);
+					if constexpr (std::is_convertible_v<decltype(asset->name), const char*>)
+					{
+						write_string_internal(asset->name);
+					}
+					else
+					{
+						write_string_internal(asset_name_string(asset->name).data());
+					}
 				}
 				else
 				{
@@ -629,11 +649,17 @@ namespace zonetool
 					std::string str;
 					read_string_internal(&str);
 
-					char* name = memory->allocate<char>(str.size() + 1);
-					strcpy(name, str.c_str());
-
-					T* asset = memory->manual_allocate<T>(offsetof(T, name) + sizeof(const char*));
-					asset->name = const_cast<char*>(name);
+					T* asset = memory->manual_allocate<T>(offsetof(T, name) + sizeof(asset->name));
+					if constexpr (std::is_convertible_v<decltype(asset->name), const char*>)
+					{
+						char* name = memory->allocate<char>(str.size() + 1);
+						strcpy(name, str.c_str());
+						asset->name = const_cast<char*>(name);
+					}
+					else
+					{
+						parse_asset_name(asset->name, str);
+					}
 
 					dump_entry entry{ 0 };
 					entry.start = reinterpret_cast<std::uintptr_t>(asset);

@@ -24,6 +24,7 @@ namespace zonetool::t9::converter::iw8::light_grid
 	const Lighting* find_lighting(const GfxWorld* world);
 	void build_static_model_volumes(const Lighting* lighting, const std::vector<gfxworld::placed_model>& models,
 		zonetool::iw8::GfxWorldTransientZone* zone, utils::memory::allocator& allocator);
-	std::optional<sh_probe> build_probe_grid(const Lighting* lighting, const zonetool::iw8::Bounds& world_bounds, zonetool::iw8::GfxWorld* world,
+	std::optional<sh_probe> build_probe_grid(const Lighting* lighting, const zonetool::iw8::Bounds& world_bounds,
+		const std::vector<zonetool::iw8::ComPrimaryLight>& primary_lights, bool indoor, zonetool::iw8::GfxWorld* world,
 		zonetool::iw8::GfxWorldTransientZone* zone, utils::memory::allocator& allocator);
 }

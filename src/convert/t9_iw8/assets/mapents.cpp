@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "dynentitylist.hpp"
 #include "mapents.hpp"
+#include "netconststrings.hpp"
 #include "xmodel.hpp"
 #include "gfxworld.hpp"
 #include "havok.hpp"
@@ -107,8 +108,26 @@ namespace zonetool::t9::converter::iw8::mapents
 
 				if (classname == "script_model")
 				{
-					add_csv_row("xmodel", find_value(entity, "model"));
 					auto converted = entity;
+					auto model_name = std::string(find_value(entity, "model"));
+					if (const auto prop_model = find_value(entity, "prop_model"); !prop_model.empty())
+					{
+						if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, model_name));
+							!model || !xmodel::has_drawn_mesh(model))
+						{
+							model_name = std::string(prop_model);
+							for (auto& [key, value] : converted)
+							{
+								if (key == "model")
+								{
+									value = model_name;
+								}
+							}
+						}
+					}
+
+					add_csv_row("xmodel", model_name);
+					netconststrings::add_level_model(model_name);
 					destructibles += std::erase_if(converted, is_destructible_key) != 0;
 					text += make_entity_text(converted, dropped_keys);
 					continue;
@@ -347,7 +366,7 @@ rotate_platform()
 				return false;
 			}
 
-			material::dump_2d(entry->compassSets[0].images[0], "compass_map_" + map_name);
+			material::dump_2d(entry->compassSets[0].images[0], "compass_map_" + map_name, true);
 			return true;
 		}
 

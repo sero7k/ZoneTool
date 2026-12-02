@@ -154,6 +154,8 @@ namespace zonetool
 
 	constexpr std::size_t iw8_block_count = 11;
 	constexpr std::size_t s4_block_count = 10;
+	constexpr std::size_t iw9_block_count = 16;
+	constexpr std::size_t jup_block_count = 16;
 
 #pragma pack(push, 1)
 	struct iw8_file_header
@@ -191,6 +193,54 @@ namespace zonetool
 		std::uint64_t unknown[3];
 	};
 
+	struct iw9_file_header
+	{
+		char magic[8];
+		std::uint32_t header_version;
+		std::uint32_t xfile_version;
+		std::uint8_t dash_compress_build;
+		std::uint8_t dash_encrypt_build;
+		std::uint8_t flags;
+		std::uint8_t transient_file_type;
+		std::uint32_t resident_part_size;
+		std::uint32_t resident_hash;
+		std::uint32_t unknown1[5];
+		std::uint64_t size;
+		std::uint64_t preload_walk_size;
+		std::uint64_t block_sizes[iw9_block_count];
+		std::uint64_t unknown2[3];
+	};
+
+	struct jup_file_header
+	{
+		char magic[8];
+		std::uint32_t header_version;
+		std::uint32_t xfile_version;
+		std::uint8_t dash_compress_build;
+		std::uint8_t dash_encrypt_build;
+		std::uint8_t flags;
+		std::uint8_t transient_file_type;
+		std::uint32_t resident_part_size;
+		std::uint32_t resident_hash;
+		std::uint32_t unknown1[7];
+		std::uint64_t size;
+		std::uint64_t preload_walk_size;
+		std::uint64_t block_sizes[jup_block_count];
+		std::uint64_t unknown2[3];
+	};
+
+	struct jup_file_sections
+	{
+		char magic[4];
+		std::uint32_t count;
+		std::uint32_t build_tag;
+		std::uint32_t build_size;
+		std::uint32_t build[6];
+		std::uint32_t unknown_tag;
+		std::uint32_t unknown_size;
+		std::uint32_t unknown[4];
+	};
+
 	template <typename Header>
 	struct patch_header
 	{
@@ -209,11 +259,18 @@ namespace zonetool
 
 	using iw8_patch_header = patch_header<iw8_file_header>;
 	using s4_patch_header = patch_header<s4_file_header>;
+	using iw9_patch_header = patch_header<iw9_file_header>;
+	using jup_patch_header = patch_header<jup_file_header>;
 
 	static_assert(sizeof(iw8_file_header) == 0x88);
 	static_assert(sizeof(iw8_patch_header) == 0x148);
 	static_assert(sizeof(s4_file_header) == 0x98);
 	static_assert(sizeof(s4_patch_header) == 0x168);
+	static_assert(sizeof(iw9_file_header) == 0xD8);
+	static_assert(sizeof(iw9_patch_header) == 0x1E8);
+	static_assert(sizeof(jup_file_header) == 0xE0);
+	static_assert(sizeof(jup_patch_header) == 0x1F8);
+	static_assert(sizeof(jup_file_sections) == 0x40);
 
 	enum class t9_chunk : std::uint32_t
 	{

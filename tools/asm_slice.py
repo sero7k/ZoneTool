@@ -14,6 +14,9 @@ DUMPS = {
 	"iw6": "iw6/ship",
 	"iw7": "iw7/ship",
 	"iw8": "iw8/ship",
+	"iw9": "iw9/ship",
+	"iw9_jup": "iw9-jup",
+	"jup_s6": "jup/s6",
 	"s1": "s1/ship",
 	"s2": "s2/ship",
 	"s4": "s4/ship",
@@ -61,19 +64,30 @@ class function_index:
 		return self.entries[index + 1][2] if index + 1 < len(self.entries) else None
 
 
+def packed_parts(folder):
+	packed_path = folder / "ship_asm.txt.xz"
+	if packed_path.exists():
+		return [packed_path]
+	return sorted(folder.glob("ship_asm.txt.xz.[0-9][0-9][0-9]"))
+
+
 def unpack_asm(folder):
 	asm_path = folder / "ship_asm.txt"
-	packed_path = folder / "ship_asm.txt.xz"
 	stamp_path = folder / "ship_asm.txt.stamp"
-	if not packed_path.exists():
+	parts = packed_parts(folder)
+	if not parts:
 		return asm_path
-	stamp = str(packed_path.stat().st_size)
+	stamp = str(sum(part.stat().st_size for part in parts))
 	if asm_path.exists() and (not stamp_path.exists() or stamp_path.read_text() == stamp):
 		return asm_path
-	print(f"; unpacking {packed_path}", file=sys.stderr, flush=True)
+	print(f"; unpacking {parts[0]}", file=sys.stderr, flush=True)
 	temp_path = folder / "ship_asm.txt.tmp"
-	with lzma.open(packed_path) as source, open(temp_path, "wb") as target:
-		shutil.copyfileobj(source, target, 1 << 20)
+	decompressor = lzma.LZMADecompressor()
+	with open(temp_path, "wb") as target:
+		for part in parts:
+			with open(part, "rb") as source:
+				while chunk := source.read(1 << 20):
+					target.write(decompressor.decompress(chunk))
 	temp_path.replace(asm_path)
 	stamp_path.write_text(stamp)
 	return asm_path

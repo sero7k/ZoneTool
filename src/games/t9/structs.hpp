@@ -841,6 +841,12 @@ namespace zonetool::t9
 		TEXTURE_SLOT_DETAIL_MAP = 0xEB529B4D,
 		TEXTURE_SLOT_COLOR_MAP_DETAIL2 = 0x80951342,
 		TEXTURE_SLOT_TINT_MASK1 = 0x4CDA7E02,
+		TEXTURE_SLOT_DETAIL_COLOR_MAP = 0x3832C5B0,
+		TEXTURE_SLOT_BASE_COLOR_MAP = 0x02BE9AF4,
+		TEXTURE_SLOT_ALPHA_MAP = 0x0A301628,
+		TEXTURE_SLOT_ALPHA_MASK_MAP = 0x338272BC,
+		TEXTURE_SLOT_EMISSIVE_MAP0 = 0xC089AC15,
+		TEXTURE_SLOT_EMISSIVE_MAP1 = 0xC089AC16,
 	};
 
 	struct MaterialTextureDef
@@ -2071,7 +2077,12 @@ namespace zonetool::t9
 		char __pad3[0x4];
 		float apexOffset[2];
 		float emitterSize[2];
-		char __pad4[0x100];
+		char __pad4[0xD4];
+		float uvScroll[2];
+		char __pad4b[0x8];
+		std::uint8_t castsShadow;
+		std::uint8_t castsDynamicShadow;
+		char __pad4c[0x1A];
 		float lodFadeRange;
 		float lodFadeEnd;
 		char __pad5[0x98];

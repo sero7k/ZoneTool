@@ -27,14 +27,14 @@ namespace zonetool::cli
 			option{"-dump_streamed_image", "read & write imagefile*.pak (streamed images)"},
 			option{"-castdump", "writes .cast next to each xmodel/xanim"},
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
-			option{"-max_image_size <n>", "limits images to pixels on the longest side (iw7 -> iw8)"},
+			option{"-max_image_size <n>", "limits images to pixels on the longest side (iw7 -> iw8, iw8 -> iw9)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 		};
 
 		const std::array build_options
 		{
 			option{"-use_usermaps", "writes zone to usermaps/<zone>/ instead of zone/"},
-			option{"-copy_to <folder>", "copies .ff and .pak to folder"},
+			option{"-copy_to <folder>", "copies .ff, .pak, .xpak and .xsub to folder"},
 			option{"-more_memory", "doubles zone memory limit"},
 			option{"-stream_images", "adds mips to loaded images and streams them from the .pak (h1)"},
 			option{"-keep_mp_traverse_nodes", "keeps invalid mp traverse nodes in aipaths (h2)"},

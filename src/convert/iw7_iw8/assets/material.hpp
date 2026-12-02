@@ -27,5 +27,6 @@ namespace zonetool::iw7::converter::iw8::material
 	zonetool::iw8::GfxSModelSurfEmitType get_smodel_emit_type(Material* asset);
 	unsigned int get_world_layer_count(Material* asset);
 	bool has_world_layer_normal_transform(Material* asset, unsigned int layer);
+	std::optional<std::array<float, 4>> get_zfeather_parms(Material* asset);
 	void dump_donor_techsets();
 }

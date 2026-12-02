@@ -249,6 +249,24 @@ namespace zonetool::t9::converter::iw8::xmodel
 			return offset;
 		}
 
+		std::uint32_t pack_default_self_visibility(const std::array<float, 3>& normal)
+		{
+			const auto n = normalize(normal, { 0.0f, 0.0f, 1.0f });
+			const auto l1 = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+			auto ox = l1 > 0.0f ? n[0] / l1 : 0.0f;
+			auto oy = l1 > 0.0f ? n[1] / l1 : 0.0f;
+			if (n[2] < 0.0f)
+			{
+				const auto folded_x = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+				const auto folded_y = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+				ox = folded_x;
+				oy = folded_y;
+			}
+
+			float packed[4] = { ox, oy, 1.0f, 0.0f };
+			return self_visibility::XSurfacePackSelfVisibility(packed);
+		}
+
 		void write_shared_data(const position* positions, const XSurfaceVertex* vertices, const std::uint16_t* indices, target::XSurface* result, std::string& data)
 		{
 			const auto& bounds = result->surfBounds;
@@ -257,17 +275,15 @@ namespace zonetool::t9::converter::iw8::xmodel
 			std::memcpy(faces.data(), indices, sizeof(target::Face) * result->triCount);
 			result->sharedIndexDataOffset = append(data, faces.data(), faces.size());
 
-			float default_visibility[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
-			const auto visibility = self_visibility::XSurfacePackSelfVisibility(default_visibility);
-
 			std::vector<target::GfxPackedVertex> verts(result->vertCount);
 			for (auto i = 0u; i < verts.size(); i++)
 			{
 				const auto& vertex = vertices[i];
+				const auto normal = unpack_unit_vec(vertex.normal);
 				verts[i].xyz = pack_position(positions[i], bounds);
-				verts[i].selfVisibility = visibility;
+				verts[i].selfVisibility = pack_default_self_visibility(normal);
 				verts[i].texCoord = vertex.texCoord[0] | (static_cast<std::uint32_t>(vertex.texCoord[1]) << 16);
-				verts[i].tangentFrame = pack_tangent_frame(unpack_unit_vec(vertex.normal), unpack_unit_vec(vertex.tangent), (vertex.tangent >> 30) == 3);
+				verts[i].tangentFrame = pack_tangent_frame(normal, unpack_unit_vec(vertex.tangent), (vertex.tangent >> 30) == 3);
 			}
 			result->sharedVertDataOffset = append(data, verts.data(), verts.size());
 
@@ -491,6 +507,26 @@ namespace zonetool::t9::converter::iw8::xmodel
 			return std::format("{}_{:08x}", name, hash);
 		}
 
+		void add_lowest_lod_collision(const XModel* asset, const std::size_t slot, static_model_info& collision)
+		{
+			const auto mesh = resolve_mesh(asset->meshes[slot]);
+			const auto data = read_mesh_data(mesh);
+			if (!data)
+			{
+				return;
+			}
+
+			for (auto i = 0u; i < mesh->entryCount; i++)
+			{
+				const auto& entry = mesh->entries[i];
+				const auto material = find_material(asset, slot, i);
+				if (material && !has_no_draw_list(material) && entry.triCount && entry.triCount <= 0xFFFF && mesh_entry_fits(mesh->surface, *data, entry))
+				{
+					add_collision_geometry(mesh->surface, *data, entry, collision);
+				}
+			}
+		}
+
 		target::XModelSurfs* convert_surfs(const XModel* asset, const std::size_t slot, std::vector<const Material*>& materials, float& radius,
 			std::string& shared_data, static_model_lod& lod, static_model_info* collision, utils::memory::allocator& allocator)
 		{
@@ -627,13 +663,18 @@ namespace zonetool::t9::converter::iw8::xmodel
 			for (const auto slot : slots)
 			{
 				static_model_lod lod{};
-				const auto surfs = convert_surfs(asset, slot, materials, radius, shared_data.emplace_back(), lod, lods.empty() ? &info : nullptr, allocator);
+				const auto surfs = convert_surfs(asset, slot, materials, radius, shared_data.emplace_back(), lod, nullptr, allocator);
 				if (surfs)
 				{
 					lods.emplace_back(surfs);
 					converted_slots.emplace_back(slot);
 					info.lods.emplace_back(std::move(lod));
 				}
+			}
+
+			if (!converted_slots.empty())
+			{
+				add_lowest_lod_collision(asset, converted_slots.back(), info);
 			}
 
 			for (auto i = 0u; i < info.lods.size(); i++)
@@ -725,6 +766,35 @@ namespace zonetool::t9::converter::iw8::xmodel
 				zonetool::iw8::xmodel_surfs::dump(surfs);
 			}
 		}
+	}
+
+	bool has_drawn_mesh(const XModel* asset)
+	{
+		if (!asset)
+		{
+			return false;
+		}
+
+		for (auto slot = 0u; slot < asset->numLods; slot++)
+		{
+			const auto mesh = resolve_mesh(asset->meshes[slot]);
+			if (!mesh)
+			{
+				continue;
+			}
+
+			for (auto i = 0u; i < mesh->entryCount; i++)
+			{
+				const auto& entry = mesh->entries[i];
+				const auto material = find_material(asset, slot, i);
+				if (material && !has_no_draw_list(material) && entry.triCount && entry.triCount <= 0xFFFF)
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
 	}
 
 	const static_model_info* dump_static(XModel* asset)

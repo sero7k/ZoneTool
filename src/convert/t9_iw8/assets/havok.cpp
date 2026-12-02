@@ -455,15 +455,121 @@ namespace zonetool::t9::converter::iw8::havok
 			}
 		}
 
+		bool tri_aabb_intersects(const std::array<float, 3>& a, const std::array<float, 3>& b, const std::array<float, 3>& c,
+			const std::array<float, 3>& center, const std::array<float, 3>& half)
+		{
+			const std::array<std::array<float, 3>, 3> v{
+				std::array{a[0] - center[0], a[1] - center[1], a[2] - center[2]},
+				std::array{b[0] - center[0], b[1] - center[1], b[2] - center[2]},
+				std::array{c[0] - center[0], c[1] - center[1], c[2] - center[2]},
+			};
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto min_v = std::min({v[0][axis], v[1][axis], v[2][axis]});
+				const auto max_v = std::max({v[0][axis], v[1][axis], v[2][axis]});
+				if (min_v > half[axis] || max_v < -half[axis])
+				{
+					return false;
+				}
+			}
+
+			const std::array<std::array<float, 3>, 3> e{
+				std::array{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]},
+				std::array{v[2][0] - v[1][0], v[2][1] - v[1][1], v[2][2] - v[1][2]},
+				std::array{v[0][0] - v[2][0], v[0][1] - v[2][1], v[0][2] - v[2][2]},
+			};
+
+			const auto test_axis = [&](const float ax, const float ay, const float az)
+			{
+				const auto p0 = v[0][0] * ax + v[0][1] * ay + v[0][2] * az;
+				const auto p1 = v[1][0] * ax + v[1][1] * ay + v[1][2] * az;
+				const auto p2 = v[2][0] * ax + v[2][1] * ay + v[2][2] * az;
+				const auto r = half[0] * std::abs(ax) + half[1] * std::abs(ay) + half[2] * std::abs(az);
+				return std::max({-std::max({p0, p1, p2}), std::min({p0, p1, p2})}) <= r;
+			};
+
+			const auto nx = e[0][1] * e[1][2] - e[0][2] * e[1][1];
+			const auto ny = e[0][2] * e[1][0] - e[0][0] * e[1][2];
+			const auto nz = e[0][0] * e[1][1] - e[0][1] * e[1][0];
+			if (!test_axis(nx, ny, nz))
+			{
+				return false;
+			}
+
+			for (const auto& edge : e)
+			{
+				if (!test_axis(0.0f, -edge[2], edge[1]) || !test_axis(edge[2], 0.0f, -edge[0]) || !test_axis(-edge[1], edge[0], 0.0f))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		bool has_walkthrough_opening(const xmodel::static_model_info& model)
+		{
+			const auto& mid = model.bounds.midPoint;
+			const auto& half = model.bounds.halfSize;
+			if (model.indices.size() < 3 || half[2] < 32.0f || std::max(half[0], half[1]) < 16.0f)
+			{
+				return false;
+			}
+
+			const std::array<std::array<float, 3>, 2> tunnels{
+				std::array{half[0] + 1.0f, std::min(half[1], 10.0f), std::min(half[2], 20.0f)},
+				std::array{std::min(half[0], 10.0f), half[1] + 1.0f, std::min(half[2], 20.0f)},
+			};
+
+			for (const auto& tunnel : tunnels)
+			{
+				auto blocked = false;
+				for (auto i = 0u; i + 2 < model.indices.size(); i += 3)
+				{
+					const auto a = model.indices[i];
+					const auto b = model.indices[i + 1];
+					const auto c = model.indices[i + 2];
+					if (a < model.positions.size() && b < model.positions.size() && c < model.positions.size()
+						&& tri_aabb_intersects(model.positions[a], model.positions[b], model.positions[c],
+							{mid[0], mid[1], mid[2]}, tunnel))
+					{
+						blocked = true;
+						break;
+					}
+				}
+
+				if (!blocked)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		float model_size(const gfxworld::placed_model& placed)
 		{
 			const auto& half = placed.model->bounds.halfSize;
 			return 2.0f * placed.transform.scale * std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
 		}
 
-		std::size_t model_triangle_count(const gfxworld::placed_model& placed, const float box_size)
+		bool should_box_model(const gfxworld::placed_model& placed, const float box_size,
+			const std::unordered_map<const xmodel::static_model_info*, bool>& walkthrough_cache)
 		{
-			return model_size(placed) < box_size ? 12 : placed.model->indices.size() / 3;
+			if (model_size(placed) >= box_size)
+			{
+				return false;
+			}
+
+			const auto it = walkthrough_cache.find(placed.model);
+			return it == walkthrough_cache.end() || !it->second;
+		}
+
+		std::size_t model_triangle_count(const gfxworld::placed_model& placed, const float box_size,
+			const std::unordered_map<const xmodel::static_model_info*, bool>& walkthrough_cache)
+		{
+			return should_box_model(placed, box_size, walkthrough_cache) ? 12 : placed.model->indices.size() / 3;
 		}
 
 		void add_model_box(const gfxworld::placed_model& placed, std::vector<gfxworld::collision_triangle>& triangles)
@@ -539,12 +645,21 @@ namespace zonetool::t9::converter::iw8::havok
 		std::vector<gfxworld::collision_triangle> add_static_models(std::vector<gfxworld::collision_triangle> triangles,
 			const std::vector<const gfxworld::placed_model*>& colliding, const std::size_t model_budget)
 		{
+			std::unordered_map<const xmodel::static_model_info*, bool> walkthrough_cache;
+			for (const auto* placed : colliding)
+			{
+				if (placed->model && !walkthrough_cache.contains(placed->model))
+				{
+					walkthrough_cache.emplace(placed->model, has_walkthrough_opening(*placed->model));
+				}
+			}
+
 			const auto count_triangles = [&](const float box_size)
 			{
 				std::size_t count = 0;
 				for (const auto* placed : colliding)
 				{
-					count += model_triangle_count(*placed, box_size);
+					count += model_triangle_count(*placed, box_size, walkthrough_cache);
 				}
 
 				return count;
@@ -559,7 +674,7 @@ namespace zonetool::t9::converter::iw8::havok
 			auto boxes = 0u;
 			for (const auto* placed : colliding)
 			{
-				if (model_size(*placed) < box_size)
+				if (should_box_model(*placed, box_size, walkthrough_cache))
 				{
 					add_model_box(*placed, triangles);
 					boxes++;

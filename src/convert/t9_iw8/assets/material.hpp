@@ -21,7 +21,7 @@ namespace zonetool::t9::converter::iw8::material
 	void dump(const Material* asset);
 	std::string dump_model(const Material* asset);
 	std::string dump_world(const Material* asset);
-	void dump_2d(const GfxImage* image, const std::string& name);
+	void dump_2d(const GfxImage* image, const std::string& name, bool square_pad = false);
 	world_surface_list get_world_surface_list(const Material* asset);
 	void dump_donor_techsets();
 }

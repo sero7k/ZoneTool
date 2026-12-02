@@ -251,6 +251,44 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			return offset;
 		}
 
+		std::uint32_t pack_default_self_visibility(const vec3& normal)
+		{
+			const auto n = normalize(normal, { 0.0f, 0.0f, 1.0f });
+			const auto l1 = std::abs(n[0]) + std::abs(n[1]) + std::abs(n[2]);
+			auto ox = l1 > 0.0f ? n[0] / l1 : 0.0f;
+			auto oy = l1 > 0.0f ? n[1] / l1 : 0.0f;
+			if (n[2] < 0.0f)
+			{
+				const auto folded_x = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+				const auto folded_y = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+				ox = folded_x;
+				oy = folded_y;
+			}
+
+			float packed[4] = { ox, oy, 1.0f, 0.0f };
+			return self_visibility::XSurfacePackSelfVisibility(packed);
+		}
+
+		bool has_placeholder_self_visibility(const XSurface& surface)
+		{
+			if (!surface.vertCount)
+			{
+				return false;
+			}
+
+			float default_visibility[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+			const auto placeholder = self_visibility::XSurfacePackSelfVisibility(default_visibility);
+			for (auto i = 0; i < surface.vertCount; i++)
+			{
+				if (surface.verts0.packedVerts0[i].selfVisibility.packed != placeholder)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
 		void write_shared_data(const XSurface& surface, target::XSurface* result, std::string& data)
 		{
 			const auto& bounds = result->surfBounds;
@@ -259,17 +297,18 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			std::memcpy(indices.data(), surface.triIndices, sizeof(target::Face) * surface.triCount);
 			result->sharedIndexDataOffset = append(data, indices.data(), indices.size());
 
-			float default_visibility[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
 			const auto motion = (surface.flags & (SURF_FLAG_REACTIVE_MOTION | SURF_FLAG_SELF_VISIBILITY)) == SURF_FLAG_REACTIVE_MOTION;
+			const auto regenerate_self_vis = motion || !(surface.flags & SURF_FLAG_SELF_VISIBILITY) || has_placeholder_self_visibility(surface);
 
 			std::vector<target::GfxPackedVertex> verts(surface.vertCount);
 			for (auto i = 0; i < surface.vertCount; i++)
 			{
 				const auto& vertex = surface.verts0.packedVerts0[i];
+				const auto normal = unpack_unit_vec(vertex.normal.packed);
 				verts[i].xyz = pack_position(vertex.xyz, bounds);
-				verts[i].selfVisibility = motion ? self_visibility::XSurfacePackSelfVisibility(default_visibility) : vertex.selfVisibility.packed;
+				verts[i].selfVisibility = regenerate_self_vis ? pack_default_self_visibility(normal) : vertex.selfVisibility.packed;
 				verts[i].texCoord = vertex.texCoord.packed;
-				verts[i].tangentFrame = pack_tangent_frame(unpack_unit_vec(vertex.normal.packed), unpack_unit_vec(vertex.tangent.packed),
+				verts[i].tangentFrame = pack_tangent_frame(normal, unpack_unit_vec(vertex.tangent.packed),
 					(vertex.tangent.packed >> 30) == 3);
 			}
 			result->sharedVertDataOffset = append(data, verts.data(), verts.size());

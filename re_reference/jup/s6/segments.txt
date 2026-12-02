@@ -1,0 +1,12 @@
+; input cod_dump_jup_20240918.exe imagebase 7ff742620000
+7ff742620000 7ff742621000 HEADER type=3 perm=0
+7ff742621000 7ff74b5a0000 .text type=2 perm=5
+7ff74b5a0000 7ff74d7fe000 .rdata type=3 perm=4
+7ff74d7fe000 7ff758134000 .data type=3 perm=6
+7ff758134000 7ff758354000 .pdata type=3 perm=4
+7ff758354000 7ff758355000 buildinf type=3 perm=4
+7ff758355000 7ff75836c000 _RDATA type=3 perm=4
+7ff75836c000 7ff758505000 .rsrc type=3 perm=4
+7ff758505000 7ff75856e000 .reloc type=3 perm=4
+7ff75856e000 7ff758576000 .idata type=1 perm=6
+7ff758576000 7ff765e9b000 .text type=2 perm=5

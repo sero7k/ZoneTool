@@ -15,6 +15,7 @@ re_reference/**/bytes.txt
 re_reference/**/decomp.txt
 re_reference/**/xrefs.txt
 re_reference/**/struct_offsets.txt
+re_reference/**/game.c
 
 iw8_asset_listing/
 asset_listing/

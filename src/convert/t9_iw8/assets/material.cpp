@@ -23,7 +23,9 @@ namespace zonetool::t9::converter::iw8::material
 			alpha_test,
 			alpha_test_two_sided,
 			decal,
+			emissive_decal,
 			translucent,
+			emissive_translucent,
 			glass,
 		};
 
@@ -66,6 +68,9 @@ namespace zonetool::t9::converter::iw8::material
 				return "tmo/lit_3_lit_alt_ta1_808800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0";
 			case donor_kind::decal:
 				return "tmo/lit_3_lit_bad_tca_a90802_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
+			case donor_kind::emissive_decal:
+			case donor_kind::emissive_translucent:
+				return "tmo/lit_3_lit_bad_tca_800806_1002000000000010_0_1_1_0_0_13810017b_0_0_3_0_0";
 			case donor_kind::translucent:
 				return "tmo/lit_3_lit_bad_tca_284002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
 			case donor_kind::glass:
@@ -84,6 +89,9 @@ namespace zonetool::t9::converter::iw8::material
 				return "mo/lit_3_lit_alt_ta1_808800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0";
 			case donor_kind::decal:
 				return "mo/lit_3_lit_bad_tca_a90802_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
+			case donor_kind::emissive_decal:
+			case donor_kind::emissive_translucent:
+				return "mo/lit_3_lit_bad_tca_a98804_1042000000000010_0_1_1_0_0_13810017b_0_0_3_0_0";
 			case donor_kind::translucent:
 				return "mo/lit_3_lit_bad_tca_802_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
 			case donor_kind::glass:
@@ -160,7 +168,8 @@ namespace zonetool::t9::converter::iw8::material
 		bool is_glass(const Material* asset)
 		{
 			const auto color_map = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			return !color_map || gfximage::is_code_image(color_map) || find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+			return !color_map || gfximage::is_code_image(color_map) || gfximage::is_transparent_color(color_map)
+				|| find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
 		}
 
 		const MaterialTechniqueSet* resolve_techset(const Material* asset)
@@ -257,10 +266,15 @@ namespace zonetool::t9::converter::iw8::material
 			return read_constant<T>(instance.data, &instance.layout, field_name);
 		}
 
+		bool is_unit_tint(const std::array<float, 3>& tint)
+		{
+			return std::abs(tint[0] - 1.0f) < 1e-4f && std::abs(tint[1] - 1.0f) < 1e-4f && std::abs(tint[2] - 1.0f) < 1e-4f;
+		}
+
 		std::optional<gfximage::color_tint> read_instance_tint(const material_instance& instance)
 		{
 			const auto tint = read_instance_value<std::array<float, 3>>(instance, "diffuseConsts.colorTint");
-			if (!tint || *tint == std::array{1.0f, 1.0f, 1.0f})
+			if (!tint || is_unit_tint(*tint))
 			{
 				return {};
 			}
@@ -272,7 +286,8 @@ namespace zonetool::t9::converter::iw8::material
 		{
 			const auto* second_color = find_instance_image(instance, "mixConsts.colorMapDetail2");
 			const auto* softlight = find_instance_image(instance, "diffuseConsts.detailColorMapSoftlightBase");
-			if (!second_color && !softlight)
+			const auto* detail_color = find_instance_image(instance, "diffuseConsts.detailColorMap");
+			if (!second_color && !softlight && !detail_color)
 			{
 				return {};
 			}
@@ -289,19 +304,22 @@ namespace zonetool::t9::converter::iw8::material
 			gfximage::layered_color result{};
 			result.layers.push_back(make_layer(find_instance_image(instance, "diffuseConsts.colorMap"), "diffuseConsts.colorTint", "diffuseConsts.tintMask",
 				"mixConsts.detailScale1"));
+			const auto mix_scale = read_instance_value<std::array<float, 2>>(instance, "mixConsts.mixScale").value_or(unit_scale);
 			if (second_color)
 			{
 				result.layers.push_back(make_layer(second_color, "mixConsts.colorTint1", "mixConsts.tintMask1", "mixConsts.detailScale2"));
-				result.mixes.push_back({find_instance_image(instance, "mixConsts.mixMap"),
-					read_instance_value<std::array<float, 2>>(instance, "mixConsts.mixScale").value_or(unit_scale),
-					read_instance_value<std::array<float, 4>>(instance, "mixConsts.mixLevelsControls").value_or(identity_levels)});
+				result.mixes.push_back({find_instance_image(instance, "mixConsts.mixMap"), mix_scale,
+					read_instance_value<std::array<float, 4>>(instance, "mixConsts.mixLevelsControls").value_or(identity_levels), 0});
 			}
 
 			if (const auto* third_color = find_instance_image(instance, "mixConsts.colorMapDetail3"); second_color && third_color)
 			{
+				const auto* mix1 = find_instance_image(instance, "mixConsts.mixMap1");
 				result.layers.push_back(make_layer(third_color, "mixConsts.colorTint2", "mixConsts.tintMask2", "mixConsts.detailScale3"));
-				result.mixes.push_back({find_instance_image(instance, "mixConsts.mixMap1"),
-					read_instance_value<std::array<float, 2>>(instance, "mixConsts.mixScale1").value_or(unit_scale), identity_levels});
+				result.mixes.push_back({mix1 ? mix1 : find_instance_image(instance, "mixConsts.mixMap"),
+					read_instance_value<std::array<float, 2>>(instance, "mixConsts.mixScale1").value_or(mix_scale),
+					read_instance_value<std::array<float, 4>>(instance, "mixConsts.mixLevelsControls1").value_or(identity_levels),
+					static_cast<std::uint8_t>(mix1 ? 0 : 1)});
 			}
 
 			if (softlight)
@@ -309,6 +327,12 @@ namespace zonetool::t9::converter::iw8::material
 				result.softlight = {softlight, read_instance_value<std::array<float, 2>>(instance, "diffuseConsts.detailColorMapScale").value_or(unit_scale)};
 			}
 
+			if (detail_color)
+			{
+				result.detail_color = {detail_color, read_instance_value<std::array<float, 2>>(instance, "diffuseConsts.detailColorMapScale").value_or(unit_scale)};
+			}
+
+			result.base_color = find_instance_image(instance, "mixConsts.baseColorMap");
 			return result;
 		}
 
@@ -319,13 +343,19 @@ namespace zonetool::t9::converter::iw8::material
 			{
 				const auto program = get_pixel_program(techset, technique_index);
 				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
-				const auto tint = read_constant<std::array<float, 3>>(get_pixel_constant_data(asset, technique_index), dxil::find_cbuffer(cbuffers, "$Globals"), "colorTint");
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(asset, technique_index);
+				auto tint = read_constant<std::array<float, 3>>(data, globals, "colorTint");
+				if (!tint)
+				{
+					tint = read_constant<std::array<float, 3>>(data, globals, "colorTintColorLight");
+				}
 				if (!tint)
 				{
 					continue;
 				}
 
-				if (*tint == std::array{1.0f, 1.0f, 1.0f})
+				if (is_unit_tint(*tint))
 				{
 					return {};
 				}
@@ -334,6 +364,123 @@ namespace zonetool::t9::converter::iw8::material
 			}
 
 			return {};
+		}
+
+		std::array<float, 2> read_roughness_range(const Material* asset, const std::optional<material_instance>& instance)
+		{
+			const auto quantize = [](std::array<float, 2> range) -> std::array<float, 2>
+			{
+				range[0] = std::round(range[0] * 50.0f) / 50.0f;
+				range[1] = std::round(range[1] * 50.0f) / 50.0f;
+				if (range[1] < range[0])
+				{
+					range[1] = range[0];
+				}
+				return range;
+			};
+
+			const auto valid_range = [](const std::array<float, 2>& range)
+			{
+				return std::isfinite(range[0]) && std::isfinite(range[1]) && range[0] >= 0.0f && range[1] <= 1.0f && range[0] <= range[1];
+			};
+
+			if (instance)
+			{
+				if (const auto range = read_instance_value<std::array<float, 2>>(*instance, "glossConsts.perceptualRoughnessRange"); range && valid_range(*range))
+				{
+					return quantize(*range);
+				}
+				if (const auto range = read_instance_value<std::array<float, 2>>(*instance, "normalConsts.perceptualRoughnessRange"); range && valid_range(*range))
+				{
+					return quantize(*range);
+				}
+			}
+
+			const auto techset = resolve_techset(asset);
+			for (const auto technique_index : std::array<std::size_t, 5>{5, 6, 7, 3, 4})
+			{
+				const auto program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto range = read_constant<std::array<float, 2>>(get_pixel_constant_data(asset, technique_index),
+					dxil::find_cbuffer(cbuffers, "$Globals"), "perceptualRoughnessRange");
+				if (range && valid_range(*range))
+				{
+					return quantize(*range);
+				}
+			}
+
+			return {0.0f, 1.0f};
+		}
+
+		std::pair<unsigned int, unsigned int> read_flipbook_grid(const Material* asset)
+		{
+			const auto techset = resolve_techset(asset);
+			for (const auto technique_index : std::array<std::size_t, 5>{6, 5, 7, 3, 4})
+			{
+				const auto program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(asset, technique_index);
+				const auto cols = read_constant<float>(data, globals, "columnCount");
+				const auto rows = read_constant<float>(data, globals, "rowCount");
+				if (!cols && !rows)
+				{
+					continue;
+				}
+
+				const auto clamp_dim = [](const std::optional<float> value) -> unsigned int
+				{
+					if (!value || !std::isfinite(*value) || *value < 1.0f)
+					{
+						return 1;
+					}
+					return std::clamp(static_cast<unsigned int>(std::lround(*value)), 1u, 16u);
+				};
+				return {clamp_dim(cols), clamp_dim(rows)};
+			}
+
+			return {1u, 1u};
+		}
+
+		bool has_emissive_constants(const Material* asset)
+		{
+			const auto techset = resolve_techset(asset);
+			for (const auto technique_index : std::array<std::size_t, 5>{6, 5, 7, 3, 4})
+			{
+				const auto program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(asset, technique_index);
+				const auto hdr_scale = read_constant<float>(data, globals, "hdrScale");
+				const auto tint = read_constant<std::array<float, 3>>(data, globals, "emissiveTint1");
+				if (hdr_scale && tint && *hdr_scale > 0.0f && ((*tint)[0] > 1e-4f || (*tint)[1] > 1e-4f || (*tint)[2] > 1e-4f))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		bool is_backlit_bulb(const Material* asset, const GfxImage* color_map, const GfxImage* thickness_map)
+		{
+			if (asset->drawList != DRAW_LIST_GBUFFER || !thickness_map)
+			{
+				return false;
+			}
+
+			const auto has_keyword = [](const GfxImage* image)
+			{
+				if (!image)
+				{
+					return false;
+				}
+				auto name = xhash_name(image->name);
+				std::ranges::transform(name, name.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+				return name.find("bulb") != std::string::npos || name.find("light") != std::string::npos;
+			};
+
+			return has_keyword(color_map) || has_keyword(thickness_map);
 		}
 
 		std::optional<gfximage::layered_color> read_layered_color(const Material* asset)
@@ -374,9 +521,9 @@ namespace zonetool::t9::converter::iw8::material
 			return {};
 		}
 
-		target::GfxImage* convert_color(const Material* asset)
+		target::GfxImage* convert_color(const Material* asset, const std::optional<material_instance>& instance,
+			const std::optional<gfximage::color_tint>& tint)
 		{
-			const auto instance = read_material_instance(asset);
 			if (const auto layered = instance ? read_instance_layers(*instance) : read_layered_color(asset))
 			{
 				if (auto* image = gfximage::dump_layered_color(*layered))
@@ -386,31 +533,48 @@ namespace zonetool::t9::converter::iw8::material
 			}
 
 			const auto color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			const auto specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
-			const auto tint = instance ? read_instance_tint(*instance) : read_color_tint(asset);
+			const auto* instance_spec = instance ? find_instance_image(*instance, "specularConsts.specColorMap") : nullptr;
+			const auto specular = instance_spec ? instance_spec : find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
 			const auto tint_pointer = tint ? &*tint : nullptr;
-			return specular ? gfximage::dump_color_specular(color, specular, tint_pointer) : gfximage::dump_color(color, tint_pointer);
+			const auto use_color_spec = instance ? read_instance_value<std::uint32_t>(*instance, "specularConsts.useColorSpec").value_or(1) != 0 : true;
+			const auto spec_tint = instance
+				? read_instance_value<std::array<float, 3>>(*instance, "specularConsts.specColorTint").value_or(std::array{1.0f, 1.0f, 1.0f})
+				: std::array{1.0f, 1.0f, 1.0f};
+			return specular ? gfximage::dump_color_specular(color, specular, tint_pointer, use_color_spec, spec_tint)
+				: gfximage::dump_color(color, tint_pointer);
 		}
 
-		std::array<std::uint32_t, 4> convert_emissive_tint(const Material* asset, const std::string& name)
+		std::array<std::uint32_t, 4> convert_emissive_tint(const Material* asset, const std::string& name, const bool backlit_bulb)
 		{
-			const auto program = get_pixel_program(resolve_techset(asset), 6);
-			const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
-			const auto globals = dxil::find_cbuffer(cbuffers, "$Globals");
-			const auto data = get_pixel_constant_data(asset, 6);
-
-			const auto hdr_scale = read_constant<float>(data, globals, "hdrScale");
-			const auto tint = read_constant<std::array<float, 3>>(data, globals, "emissiveTint1");
-			const auto relative = read_constant<std::uint32_t>(data, globals, "relativeHDR");
-			if (!hdr_scale || !tint)
+			if (backlit_bulb)
 			{
-				ZONETOOL_WARNING("Material \"%s\": no emissive constants, intensity 1", name.data());
-				return {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
+				return {std::bit_cast<std::uint32_t>(6.0f), std::bit_cast<std::uint32_t>(5.5f), std::bit_cast<std::uint32_t>(4.6f), 0x3F800000};
 			}
 
-			const auto scale = relative.value_or(0) ? *hdr_scale : *hdr_scale / 128.0f; // TODO: Q23 absolute HDR unit
-			return {std::bit_cast<std::uint32_t>((*tint)[0] * scale), std::bit_cast<std::uint32_t>((*tint)[1] * scale),
-				std::bit_cast<std::uint32_t>((*tint)[2] * scale), 0x3F800000};
+			const auto techset = resolve_techset(asset);
+			for (const auto technique_index : std::array<std::size_t, 5>{6, 5, 7, 3, 4})
+			{
+				const auto program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(asset, technique_index);
+
+				const auto hdr_scale = read_constant<float>(data, globals, "hdrScale");
+				const auto tint = read_constant<std::array<float, 3>>(data, globals, "emissiveTint1");
+				const auto relative = read_constant<std::uint32_t>(data, globals, "relativeHDR");
+				if (!hdr_scale || !tint)
+				{
+					continue;
+				}
+
+				const auto raw_scale = relative.value_or(0) ? *hdr_scale : *hdr_scale / 128.0f;
+				const auto scale = raw_scale > 0.0f ? std::clamp(raw_scale, 0.05f, 64.0f) : 0.0f;
+				return {std::bit_cast<std::uint32_t>((*tint)[0] * scale), std::bit_cast<std::uint32_t>((*tint)[1] * scale),
+					std::bit_cast<std::uint32_t>((*tint)[2] * scale), 0x3F800000};
+			}
+
+			ZONETOOL_WARNING("Material \"%s\": no emissive constants, intensity 1", name.data());
+			return {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
 		}
 
 		donor_kind get_opaque_kind(const Material* asset, const bool emissive)
@@ -520,11 +684,16 @@ namespace zonetool::t9::converter::iw8::material
 			case DRAW_LIST_GBUFFER_DEPTH_HACK_DECAL:
 			case DRAW_LIST_GBUFFER_DECAL:
 			case DRAW_LIST_GBUFFER_NO_VOLUME_DECAL:
-				return donor_kind::decal;
+				return emissive && !world ? donor_kind::emissive_decal : donor_kind::decal;
 			case DRAW_LIST_LIT_TRANS:
 			case DRAW_LIST_LIT_TRANS_POST_RESOLVE:
 			case DRAW_LIST_DEPTH_HACK_TRANS:
 			case DRAW_LIST_OIT:
+				if (emissive && !world)
+				{
+					return donor_kind::emissive_translucent;
+				}
+
 				if (is_glass(asset))
 				{
 					return donor_kind::glass;
@@ -541,10 +710,12 @@ namespace zonetool::t9::converter::iw8::material
 			switch (kind)
 			{
 			case donor_kind::decal:
+			case donor_kind::emissive_decal:
 				result->cameraRegion = target::CAMERA_REGION_LIT_DECAL;
 				result->sortKey = 10;
 				break;
 			case donor_kind::translucent:
+			case donor_kind::emissive_translucent:
 				result->cameraRegion = target::CAMERA_REGION_LIT_TRANS;
 				result->sortKey = 30;
 				break;
@@ -566,9 +737,44 @@ namespace zonetool::t9::converter::iw8::material
 			}
 		}
 
-		target::GfxImage* convert_opacity(const Material* asset, utils::memory::allocator& allocator)
+		target::GfxImage* convert_opacity(const Material* asset, const donor_kind kind, const GfxImage* emissive_src,
+			const unsigned int cols, const unsigned int rows, const bool has_tint, utils::memory::allocator& allocator)
 		{
-			if (const auto reveal = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP))
+			const auto* color_map = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* reveal = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
+			if (kind == donor_kind::emissive_decal || kind == donor_kind::emissive_translucent)
+			{
+				if (reveal && !gfximage::is_white_reveal(reveal))
+				{
+					if (const auto image = gfximage::dump_reveal_opacity(reveal))
+					{
+						return image;
+					}
+				}
+
+				if (emissive_src && (!color_map || gfximage::is_transparent_color(color_map)))
+				{
+					return image_or_reference(gfximage::dump_emissive_opacity(emissive_src, cols, rows), "$white", allocator);
+				}
+			}
+
+			if (const auto* alpha_mask = find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP))
+			{
+				if (asset->drawList == DRAW_LIST_GBUFFER_DECAL && (!color_map || gfximage::is_white_diffuse(color_map)) && !has_tint)
+				{
+					return make_image_reference("$black", allocator);
+				}
+
+				if (!gfximage::is_white_reveal(alpha_mask))
+				{
+					if (const auto image = gfximage::dump_reveal_opacity(alpha_mask))
+					{
+						return image;
+					}
+				}
+			}
+
+			if (reveal && !gfximage::is_white_reveal(reveal))
 			{
 				if (const auto image = gfximage::dump_reveal_opacity(reveal))
 				{
@@ -576,7 +782,7 @@ namespace zonetool::t9::converter::iw8::material
 				}
 			}
 
-			const auto image = gfximage::dump_opacity(find_texture(asset, TEXTURE_SLOT_COLOR_MAP));
+			const auto image = gfximage::dump_opacity(color_map);
 			return image_or_reference(image, "$white", allocator);
 		}
 
@@ -589,13 +795,63 @@ namespace zonetool::t9::converter::iw8::material
 		target::Material* convert(const Material* asset, const std::string& name, const material_usage usage, utils::memory::allocator& allocator)
 		{
 			const auto world = usage == material_usage::world;
-			const auto emissive_map = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
-			const auto emissive = emissive_map ? gfximage::dump_color(emissive_map) : nullptr;
-			const auto kind = get_donor_kind(asset, emissive != nullptr, world);
-			const auto blend = kind == donor_kind::decal || kind == donor_kind::translucent;
+			const auto instance = read_material_instance(asset);
+			const auto color_map = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+
+			const GfxImage* emissive_src = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
+			const GfxImage* emissive_mask = nullptr;
+			auto backlit_bulb = false;
+			auto constant_emissive = false;
+			if (!emissive_src)
+			{
+				const auto* em0 = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP0);
+				const auto* em1 = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP1);
+				if (em0 && em1)
+				{
+					emissive_src = em0;
+					emissive_mask = em1;
+				}
+				else if (em1)
+				{
+					emissive_src = em1;
+				}
+				else if (em0)
+				{
+					emissive_src = em0;
+				}
+			}
+
+			if (!emissive_src)
+			{
+				const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+				if (is_backlit_bulb(asset, color_map, thickness))
+				{
+					emissive_src = thickness;
+					backlit_bulb = true;
+				}
+			}
+
+			if (!emissive_src && asset->drawList == DRAW_LIST_LIT_OPAQUE)
+			{
+				const auto ts_name = asset->techniqueSet ? xhash_name(asset->techniqueSet->name) : std::string{};
+				const auto cm_name = color_map ? xhash_name(color_map->name) : std::string{};
+				if (ts_name != "hash_c84d8285c9443cab" && cm_name != "skybox_default_black" && has_emissive_constants(asset))
+				{
+					constant_emissive = true;
+				}
+			}
+
+			const auto [cols, rows] = emissive_src ? read_flipbook_grid(asset) : std::pair{1u, 1u};
+			const auto emissive = emissive_src ? gfximage::dump_emissive(emissive_src, emissive_mask, cols, rows) : nullptr;
+			const auto has_emissive = emissive != nullptr || constant_emissive;
+
+			const auto kind = get_donor_kind(asset, has_emissive, world);
+			const auto blend = kind == donor_kind::decal || kind == donor_kind::translucent
+				|| kind == donor_kind::emissive_decal || kind == donor_kind::emissive_translucent;
 			const auto alpha_test = kind == donor_kind::alpha_test || kind == donor_kind::alpha_test_two_sided;
 			const auto glass = kind == donor_kind::glass;
-			const auto emissive_donor = kind == donor_kind::emissive || (usage == material_usage::model && kind == donor_kind::opaque);
+			const auto emissive_donor = kind == donor_kind::emissive || kind == donor_kind::emissive_decal
+				|| kind == donor_kind::emissive_translucent || (usage == material_usage::model && kind == donor_kind::opaque);
 			const auto donor = get_donor_techset(kind, usage);
 			donor_techsets.emplace(donor);
 
@@ -611,16 +867,21 @@ namespace zonetool::t9::converter::iw8::material
 			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
 			result->techniqueSet->name = donor;
 
-			const auto color_map = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			const auto code_color = color_map && gfximage::is_code_image(color_map);
-			const auto color = glass && code_color ? nullptr : convert_color(asset);
+			const auto code_color = color_map && (gfximage::is_code_image(color_map) || gfximage::is_transparent_color(color_map));
+			const auto tint = instance ? read_instance_tint(*instance) : read_color_tint(asset);
+			const auto color = glass && code_color ? nullptr : convert_color(asset, instance, tint);
 			if (color_map && !color && !code_color)
 			{
 				ZONETOOL_WARNING("Material \"%s\": color map \"%s\" is not converted", name.data(), xhash_name(color_map->name).data());
 			}
 
-			const auto normal = gfximage::dump_normal_gloss(find_texture(asset, TEXTURE_SLOT_NORMAL_MAP), find_texture(asset, TEXTURE_SLOT_ROUGHNESS),
-				find_texture(asset, TEXTURE_SLOT_AO_MAP));
+			const auto hidden_normal_decal = blend && asset->drawList == DRAW_LIST_GBUFFER_DECAL
+				&& find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP)
+				&& (!color_map || gfximage::is_white_diffuse(color_map)) && !tint;
+			const auto roughness_range = read_roughness_range(asset, instance);
+			const auto normal = hidden_normal_decal ? nullptr
+				: gfximage::dump_normal_gloss(find_texture(asset, TEXTURE_SLOT_NORMAL_MAP), find_texture(asset, TEXTURE_SLOT_ROUGHNESS),
+					find_texture(asset, TEXTURE_SLOT_AO_MAP), roughness_range);
 
 			std::vector<target::MaterialTextureDef> textures
 			{
@@ -630,12 +891,25 @@ namespace zonetool::t9::converter::iw8::material
 
 			if (emissive_donor)
 			{
-				textures.push_back({18, image_or_reference(emissive, "$black", allocator)});
+				target::GfxImage* emissive_image = nullptr;
+				if (emissive)
+				{
+					emissive_image = emissive;
+				}
+				else if (constant_emissive)
+				{
+					emissive_image = color && !gfximage::is_black_color(color_map) ? color : make_image_reference("$white", allocator);
+				}
+				else
+				{
+					emissive_image = make_image_reference("$black", allocator);
+				}
+				textures.push_back({18, emissive_image});
 			}
 
 			if (blend)
 			{
-				textures.push_back({27, convert_opacity(asset, allocator)});
+				textures.push_back({27, convert_opacity(asset, kind, emissive_src, cols, rows, tint.has_value(), allocator)});
 			}
 			else if (alpha_test)
 			{
@@ -664,9 +938,9 @@ namespace zonetool::t9::converter::iw8::material
 				{72, {0x3F800000, 0x1, 0x3FD9364E, 0x3FD9364E}},
 			};
 
-			if (kind == donor_kind::emissive)
+			if (kind == donor_kind::emissive || kind == donor_kind::emissive_decal || kind == donor_kind::emissive_translucent)
 			{
-				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_EFFECT_COLOR_TINT, convert_emissive_tint(asset, name)});
+				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_EFFECT_COLOR_TINT, convert_emissive_tint(asset, name, backlit_bulb)});
 			}
 			else if (emissive_donor)
 			{
@@ -677,7 +951,8 @@ namespace zonetool::t9::converter::iw8::material
 				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_TRANSMISSION_TINT, {0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000}}); // TODO: T9 glass tint
 			}
 
-			if (kind == donor_kind::translucent || (kind == donor_kind::decal && !world))
+			if (kind == donor_kind::translucent || kind == donor_kind::emissive_translucent
+				|| ((kind == donor_kind::decal || kind == donor_kind::emissive_decal) && !world))
 			{
 				literals.push_back({87, {0x49742400, 0x36039605, 0x4BFA459C, 0xB4000000}}); // stock tmo decal value
 				literals.push_back({89, {0, 0, 0, 0}});
@@ -823,7 +1098,7 @@ namespace zonetool::t9::converter::iw8::material
 		return name;
 	}
 
-	void dump_2d(const GfxImage* image, const std::string& name)
+	void dump_2d(const GfxImage* image, const std::string& name, const bool square_pad)
 	{
 		if (!mark_dumped(target::ASSET_TYPE_MATERIAL, name))
 		{
@@ -848,7 +1123,7 @@ namespace zonetool::t9::converter::iw8::material
 		result->textureCount = 1;
 		result->textureTable = allocator.allocate<target::MaterialTextureDef>();
 		result->textureTable->index = 158;
-		result->textureTable->image = image_or_reference(gfximage::dump_2d(image), "$white", allocator);
+		result->textureTable->image = image_or_reference(gfximage::dump_2d(image, square_pad), "$white", allocator);
 
 		const std::array<std::uint32_t, 4> tint{0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
 		result->constantCount = 1;
