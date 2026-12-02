@@ -53,7 +53,25 @@ def pack(dump):
 				line = line[:index].rstrip()
 			target.write(line + ending)
 	temp_path.replace(packed_path)
-	return f"{dump}: {asm_path.stat().st_size / 1e6:.1f} MB to {packed_path.stat().st_size / 1e6:.1f} MB, {len(auto_comments)} auto comments removed"
+	packed_size = packed_path.stat().st_size
+	part_count = split_packed(folder)
+	return f"{dump}: {asm_path.stat().st_size / 1e6:.1f} MB to {packed_size / 1e6:.1f} MB in {part_count} file(s), {len(auto_comments)} auto comments removed"
+
+
+def split_packed(folder):
+	packed_path = folder / "ship_asm.txt.xz"
+	for part in folder.glob("ship_asm.txt.xz.[0-9][0-9][0-9]"):
+		part.unlink()
+	part_size = 90_000_000 # GitHub rejects files over 100 MB
+	if packed_path.stat().st_size <= part_size:
+		return 1
+	count = 0
+	with open(packed_path, "rb") as source:
+		while chunk := source.read(part_size):
+			(folder / f"ship_asm.txt.xz.{count:03}").write_bytes(chunk)
+			count += 1
+	packed_path.unlink()
+	return count
 
 
 def main():

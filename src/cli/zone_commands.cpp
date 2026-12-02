@@ -142,9 +142,19 @@ namespace zonetool::cli
 		{
 			std::filesystem::create_directories(copy_folder);
 
-			for (const auto* extension : {".ff", ".pak"})
+			std::vector<std::filesystem::path> files;
+			for (const auto* extension : {".ff", ".pak", ".xpak"})
 			{
-				const auto file = output_folder / (zone + extension);
+				files.emplace_back(output_folder / (zone + extension));
+			}
+
+			for (auto number = 0u; std::filesystem::exists(output_folder / std::format("{}-{:05}.xsub", zone, number)); number++)
+			{
+				files.emplace_back(output_folder / std::format("{}-{:05}.xsub", zone, number));
+			}
+
+			for (const auto& file : files)
+			{
 				if (!std::filesystem::exists(file))
 				{
 					continue;

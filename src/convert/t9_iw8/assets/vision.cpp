@@ -104,14 +104,35 @@ namespace zonetool::t9::converter::iw8::vision
 			return name;
 		}
 
-		std::optional<std::string_view> find_value(const std::string_view name)
+		const std::pair<std::string_view, std::string_view> indoor_values[] // stock mp_emporium values
 		{
+			{"tonemapExposure", "8.5"},
+			{"tonemapAdaptSpeed", "0.075"},
+			{"tonemapDarkEv", "5.6"},
+			{"tonemapMidEv", "8.23"},
+			{"tonemapLightEv", "11.9"},
+			{"tonemapDarkExposureAdjust", "-2"},
+			{"tonemapMidExposureAdjust", "-0.6758758"},
+			{"tonemapLightExposureAdjust", "1.5"},
+		};
+
+		std::optional<std::string_view> find_value(const std::string_view name, const bool indoor)
+		{
+			if (indoor)
+			{
+				const auto indoor_entry = std::ranges::find(indoor_values, name, &std::pair<std::string_view, std::string_view>::first);
+				if (indoor_entry != std::end(indoor_values))
+				{
+					return indoor_entry->second;
+				}
+			}
+
 			const auto entry = std::ranges::find(default_values, name, &std::pair<std::string_view, std::string_view>::first);
 			return entry != std::end(default_values) ? std::optional(entry->second) : std::nullopt;
 		}
 	}
 
-	void dump(const std::string& map)
+	void dump(const std::string& map, const bool indoor)
 	{
 		const auto clut = dump_grading_clut(map);
 
@@ -129,14 +150,15 @@ namespace zonetool::t9::converter::iw8::vision
 				continue;
 			}
 
-			if (const auto value = find_value(name))
+			if (const auto value = find_value(name, indoor))
 			{
 				text += std::format("{} \"{}\"\n", hash, *value);
 				unsourced += std::format("{}{}", unsourced.empty() ? "" : ", ", name);
 			}
 		}
 
-		ZONETOOL_WARNING("vision \"%s\": these values have no proven T9 source and use stock mp_rust values: %s", map.data(), unsourced.data());
+		ZONETOOL_WARNING("vision \"%s\": these values have no proven T9 source and use stock %s values: %s", map.data(),
+			indoor ? "mp_emporium/mp_rust" : "mp_rust", unsourced.data());
 		ZONETOOL_WARNING("vision \"%s\": the grading clut is an identity clut, the T9 color grading is not converted", map.data());
 
 		const auto file_name = std::format("vision/{}.vision", map);

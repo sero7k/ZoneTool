@@ -109,6 +109,7 @@ namespace havok::tagfile
 		std::int64_t as_int() const;
 		double as_float() const;
 		bool as_bool() const;
+		std::size_t offset() const { return this->offset_; }
 
 	private:
 		struct element_range
@@ -169,6 +170,8 @@ namespace havok::tagfile
 		reference add_array(std::uint32_t element_type, const void* data, std::size_t count);
 		void set_pointer(std::size_t field_offset, std::uint32_t field_type, std::size_t item);
 		void use_compendium(std::uint64_t id, std::vector<std::uint32_t> type_map);
+		void set_relative(std::size_t field_offset, std::size_t field_size, std::size_t target_offset);
+		void set_sdk_version(std::string version);
 		std::string finish(std::uint32_t root_item);
 
 	private:
@@ -181,5 +184,6 @@ namespace havok::tagfile
 		std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> patches_;
 		std::uint64_t compendium_id_{};
 		std::vector<std::uint32_t> compendium_types_;
+		std::string sdk_version_ = "20180200";
 	};
 }

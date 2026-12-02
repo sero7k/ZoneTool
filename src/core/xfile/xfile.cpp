@@ -477,12 +477,22 @@ namespace zonetool::xfile
 			return versions[transient_file_type];
 		}
 
+		constexpr std::uint32_t iw9_xfile_version = 0x20E6;
+
 		template <typename Header>
 		std::uint32_t expected_xfile_version(const std::uint8_t transient_file_type)
 		{
 			if constexpr (std::is_same_v<Header, s4_file_header>)
 			{
 				return s4_expected_xfile_version(transient_file_type);
+			}
+			else if constexpr (std::is_same_v<Header, iw9_file_header>)
+			{
+				return iw9_xfile_version;
+			}
+			else if constexpr (std::is_same_v<Header, jup_file_header>)
+			{
+				return 1;
 			}
 			else
 			{
@@ -575,6 +585,98 @@ namespace zonetool::xfile
 			return decompress_iw8_iwc(read_signed_data(reader, format, is_signed));
 		}
 
+		// IW9 puts the IWC marker before the signed stream. A hash chunk comes before every 512th item
+		// (the total and codec pair, then each block record), not at fixed file offsets.
+		std::string read_iw9_resident_data(const std::string_view data, const format& format, const bool is_signed)
+		{
+			byte_reader reader(data);
+			std::string result(reader.read_view(4));
+			if (result.substr(1) != "IWC")
+			{
+				throw std::runtime_error("compressor header has no IWC magic");
+			}
+
+			if (!is_signed)
+			{
+				result.append(reader.rest());
+				return decompress_iw8_iwc(result);
+			}
+
+			reader.skip(format.auth_block_size);
+			std::size_t items = 0;
+			const auto next_item = [&](const std::size_t size)
+			{
+				if (items++ % format.auth_blocks_per_group == 0)
+				{
+					reader.skip(format.auth_block_size);
+				}
+
+				return reader.read_view(size);
+			};
+
+			if (result[0] != 2)
+			{
+				result.append(next_item(reader.remaining() - format.auth_block_size));
+				return decompress_iw8_iwc(result);
+			}
+
+			const auto head = next_item(sizeof(std::uint32_t) * 2);
+			result.append(head);
+			const auto total_size = *reinterpret_cast<const std::uint32_t*>(head.data());
+
+			std::size_t written = 0;
+			while (written < total_size)
+			{
+				if (items++ % format.auth_blocks_per_group == 0)
+				{
+					reader.skip(format.auth_block_size);
+				}
+
+				const auto record = reader.read_view(sizeof(std::uint32_t) * 3);
+				const auto compressed_size = *reinterpret_cast<const std::uint32_t*>(record.data());
+				result.append(record);
+				result.append(reader.read_view((compressed_size + 3) & ~std::size_t(3)));
+				written += *reinterpret_cast<const std::uint32_t*>(record.data() + 4);
+			}
+
+			return decompress_iw8_iwc(result);
+		}
+
+		std::string_view read_jup_sections(const std::string_view data)
+		{
+			byte_reader reader(data);
+			if (reader.read_view(4) != "TAFF")
+			{
+				throw std::runtime_error("zone has no TAFF sections");
+			}
+
+			const auto count = reader.read<std::uint32_t>();
+			for (auto i = 0u; i < count; i++)
+			{
+				reader.skip(sizeof(std::uint32_t));
+				reader.skip(reader.read<std::uint32_t>());
+			}
+
+			return data.substr(0, data.size() - reader.remaining());
+		}
+
+		template <typename Header>
+		std::string read_resident_data(const std::string_view data, const format& format, const bool is_signed)
+		{
+			if constexpr (std::is_same_v<Header, iw9_file_header>)
+			{
+				return read_iw9_resident_data(data, format, is_signed);
+			}
+			else if constexpr (std::is_same_v<Header, jup_file_header>)
+			{
+				return read_iw9_resident_data(data.substr(read_jup_sections(data).size()), format, is_signed);
+			}
+			else
+			{
+				return read_iw8_resident_data(data, format, is_signed);
+			}
+		}
+
 		template <typename Header>
 		std::optional<patch_header<Header>> read_iw8_patch(const std::filesystem::path& path, const format& format,
 			const Header& header, std::string& zone)
@@ -605,7 +707,7 @@ namespace zonetool::xfile
 			}
 
 			const auto is_signed = std::string_view(patch.target.magic, sizeof(patch.target.magic)) == format.signed_magic;
-			const auto delta = read_iw8_resident_data(reader.rest(), format, is_signed);
+			const auto delta = read_resident_data<Header>(reader.rest(), format, is_signed);
 			if (delta.size() != patch.resident_diff_size)
 			{
 				throw std::runtime_error(std::format("patch size 0x{:X} is not 0x{:X}", delta.size(), patch.resident_diff_size));
@@ -624,16 +726,25 @@ namespace zonetool::xfile
 			}
 
 			auto header = reader.read<Header>();
-			auto zone = read_iw8_resident_data(reader.rest(), format, file.is_signed);
+			const auto resident = reader.rest();
+			if constexpr (std::is_same_v<Header, jup_file_header>)
+			{
+				file.jup_sections = read_jup_sections(resident);
+			}
+
+			auto zone = read_resident_data<Header>(resident, format, file.is_signed);
 			if (const auto patch = read_iw8_patch(path, format, header, zone))
 			{
 				header = patch->target;
 			}
 
-			const auto expected_version = expected_xfile_version<Header>(header.transient_file_type);
-			if (header.xfile_version != expected_version)
+			if constexpr (!std::is_same_v<Header, iw9_file_header> && !std::is_same_v<Header, jup_file_header>) // header_version only (iw9 sub_31F0BB0, jup sub_3BB1760)
 			{
-				throw std::runtime_error(std::format("xfile version 0x{:X} is not 0x{:X}", header.xfile_version, expected_version));
+				const auto expected_version = expected_xfile_version<Header>(header.transient_file_type);
+				if (header.xfile_version != expected_version)
+				{
+					throw std::runtime_error(std::format("xfile version 0x{:X} is not 0x{:X}", header.xfile_version, expected_version));
+				}
 			}
 
 			if (zone.size() != header.size)
@@ -935,6 +1046,12 @@ namespace zonetool::xfile
 		case container::s4:
 			file.s4_header = read_iw8<s4_file_header>(path, reader, format, file);
 			break;
+		case container::iw9:
+			file.iw9_header = read_iw8<iw9_file_header>(path, reader, format, file);
+			break;
+		case container::jup:
+			file.jup_header = read_iw8<jup_file_header>(path, reader, format, file);
+			break;
 		case container::iw3:
 			read_iw3(reader, format, file);
 			break;
@@ -1205,6 +1322,19 @@ namespace zonetool::xfile
 
 			std::string output;
 			append(output, header);
+			if constexpr (std::is_same_v<Header, jup_file_header>)
+			{
+				if (file.jup_sections.empty())
+				{
+					append(output, jup_file_sections{{'T', 'A', 'F', 'F'}, 2, 0xFD3D473D, 0x18, {1, 0x02DD4B0B, 0xDA341555, 0x6A886171, 0xB2C0F15D, 0x018108A4},
+						0xC95C6B9C, 0x10, {1, 0, 0x3C29CF2C, 0x32B99E28}}); // stock 14468 of 14964 zones
+				}
+				else
+				{
+					output.append(file.jup_sections);
+				}
+			}
+
 			output.append(resident);
 
 			std::filesystem::create_directories(path.parent_path());
@@ -1225,8 +1355,14 @@ namespace zonetool::xfile
 		case container::s4:
 			write_iw8_header(path, format, file, file.s4_header, payload);
 			break;
+		case container::iw9:
+			write_iw8_header(path, format, file, file.iw9_header, payload);
+			break;
+		case container::jup:
+			write_iw8_header(path, format, file, file.jup_header, payload);
+			break;
 		default:
-			throw std::runtime_error("write_iw8 needs the iw8 or s4 container");
+			throw std::runtime_error("write_iw8 needs the iw8, s4, iw9 or jup container");
 		}
 	}
 

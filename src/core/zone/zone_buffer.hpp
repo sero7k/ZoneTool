@@ -48,7 +48,7 @@ namespace zonetool
 		template <typename T>
 		T* get_zone_pointer(const std::uint8_t stream, const std::size_t ptr)
 		{
-			if (this->mode == game::iw7 || this->mode == game::s2 || this->mode == game::iw8 || this->mode == game::s4)
+			if (this->mode == game::iw7 || this->mode == game::s2 || this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup)
 			{
 				return reinterpret_cast<T*>(create_data_ptr(0x0, stream, 0x0) | ((ptr + 1) & 0x0FFFFFFFFFFFFFF));
 			}
@@ -180,7 +180,10 @@ namespace zonetool
 		void inc_stream(const std::uint8_t stream, const std::size_t size);
 		void push_stream(const std::uint8_t stream);
 		void set_temp_stream(const std::uint8_t stream);
+		void set_pop_aligned_stream(const std::uint8_t stream, const std::size_t alignment);
 		void set_unread_stream(const std::uint8_t stream);
+		void track_preload_walk();
+		std::size_t preload_walk_position() const;
 		bool writes_file_bytes() const;
 		void pop_stream();
 
@@ -249,9 +252,14 @@ namespace zonetool
 
 		std::uint8_t stream_;
 		std::optional<std::uint8_t> temp_stream_;
+		std::optional<std::uint8_t> pop_aligned_stream_;
+		std::size_t pop_alignment_ = 0;
 		std::optional<std::uint8_t> unread_stream_;
 		std::size_t temp_peak_ = 0;
 		std::vector<std::size_t> temp_saved_positions_;
+		std::optional<std::size_t> preload_walk_position_;
+
+		bool in_preload_walk_stream() const;
 
 		std::int32_t shift_size_;
 		std::size_t stream_count_;

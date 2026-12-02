@@ -95,7 +95,21 @@ namespace zonetool::iw5::converter::iw7
 					PackedVec::Vec3UnpackUnitVec_T6(reinterpret_cast<const std::uint8_t*>(verts[i].tangent.array), tangent);
 					new_verts[i].tangent.packed = PackedVec::Vec3PackUnitVec_H1(tangent);
 
-					float visibility[4] = {0.0f, 0.0f, 1.0f, 0.0f};
+					const auto len = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+					const auto nx = len > 1e-6f ? normal[0] / len : 0.0f;
+					const auto ny = len > 1e-6f ? normal[1] / len : 0.0f;
+					const auto nz = len > 1e-6f ? normal[2] / len : 1.0f;
+					const auto l1 = std::abs(nx) + std::abs(ny) + std::abs(nz);
+					auto ox = l1 > 0.0f ? nx / l1 : 0.0f;
+					auto oy = l1 > 0.0f ? ny / l1 : 0.0f;
+					if (nz < 0.0f)
+					{
+						const auto fx = (1.0f - std::abs(oy)) * (ox >= 0.0f ? 1.0f : -1.0f);
+						const auto fy = (1.0f - std::abs(ox)) * (oy >= 0.0f ? 1.0f : -1.0f);
+						ox = fx;
+						oy = fy;
+					}
+					float visibility[4] = {ox, oy, 1.0f, 0.0f};
 					new_verts[i].selfVisibility.packed = self_visibility::XSurfacePackSelfVisibility(visibility);
 
 					new_verts[i].color.array[0] = verts[i].color.array[2];

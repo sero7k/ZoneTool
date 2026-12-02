@@ -453,7 +453,7 @@ namespace zonetool::t9::converter::iw8::light_grid
 			return volumes;
 		}
 
-		target::GfxSHCompressedProbeData compress_probe(const sh_probe& probe)
+		target::GfxSHCompressedProbeData compress_probe(const sh_probe& probe, const bool indoor)
 		{
 			target::GfxSHCompressedProbeData result{};
 			result.l0 = pack_r11g11b10(probe[0], probe[9], probe[18]);
@@ -466,12 +466,12 @@ namespace zonetool::t9::converter::iw8::light_grid
 				}
 			}
 
-			result.skyVisibility = 255;
+			result.skyVisibility = indoor ? 0 : 255;
 			result.gpuVisibility = 255;
 			return result;
 		}
 
-		target::GfxSHProbeData pack_fallback_probe(const sh_probe& probe)
+		target::GfxSHProbeData pack_fallback_probe(const sh_probe& probe, const bool indoor)
 		{
 			target::GfxSHProbeData result{};
 			for (auto i = 0u; i < probe.size(); i++)
@@ -479,7 +479,7 @@ namespace zonetool::t9::converter::iw8::light_grid
 				result.coeffs[i] = half_float::float_to_half(probe[i]);
 			}
 
-			result.coeffs[27] = half_float::float_to_half(1.0f); // sun visibility
+			result.coeffs[27] = half_float::float_to_half(indoor ? 0.0f : 1.0f); // sun visibility
 			result.coeffs[28] = half_float::float_to_half(1.0f);
 			return result;
 		}
@@ -538,7 +538,135 @@ namespace zonetool::t9::converter::iw8::light_grid
 			return found;
 		}
 
-		target::GfxVoxelTree* make_voxel_tree(const probe_volume::volume& volume, const target::Bounds& world_bounds, utils::memory::allocator& allocator)
+		void reconstruct_leaf_mins(const probe_volume::volume& volume, std::vector<std::array<float, 3>>& leaf_mins, std::vector<bool>& valid)
+		{
+			leaf_mins.assign(volume.leaf_count, {});
+			valid.assign(volume.leaf_count, false);
+
+			const auto leaf_size = static_cast<float>(1 << volume.node_coord_bit_shift[2]);
+			for (auto ry = 0; ry < volume.root_node_dimension[1]; ry++)
+			{
+				for (auto rx = 0; rx < volume.root_node_dimension[0]; rx++)
+				{
+					const auto& col = volume.top_down_nodes[static_cast<std::size_t>(ry) * volume.root_node_dimension[0] + rx];
+					if (col.first_node_index < 0 || col.z_min > col.z_max)
+					{
+						continue;
+					}
+
+					for (auto rz = col.z_min; rz <= col.z_max; rz++)
+					{
+						const auto root_idx = static_cast<std::size_t>(col.first_node_index + (rz - col.z_min));
+						if (root_idx >= volume.internal_nodes.size())
+						{
+							continue;
+						}
+
+						const auto& root_node = volume.internal_nodes[root_idx];
+						const auto root_mask = static_cast<std::uint64_t>(root_node.child_node_mask[0])
+							| (static_cast<std::uint64_t>(root_node.child_node_mask[1]) << 32);
+						auto block_idx = static_cast<std::size_t>(root_node.first_node_index[0] & ~probe_volume::leaf_children_flag);
+						for (auto b = 0; b < 64; b++)
+						{
+							if (!(root_mask & (1ull << b)))
+							{
+								continue;
+							}
+							if (block_idx >= volume.internal_nodes.size())
+							{
+								break;
+							}
+
+							const auto& block_node = volume.internal_nodes[block_idx++];
+							const auto bx = rx * probe_volume::node_size + (b & 3);
+							const auto by = ry * probe_volume::node_size + ((b >> 2) & 3);
+							const auto bz = rz * probe_volume::node_size + (b >> 4);
+							const auto block_mask = static_cast<std::uint64_t>(block_node.child_node_mask[0])
+								| (static_cast<std::uint64_t>(block_node.child_node_mask[1]) << 32);
+							auto leaf_idx = static_cast<std::size_t>(block_node.first_node_index[0] & ~probe_volume::leaf_children_flag);
+							for (auto c = 0; c < 64; c++)
+							{
+								if (!(block_mask & (1ull << c)))
+								{
+									continue;
+								}
+								if (leaf_idx >= volume.leaf_count)
+								{
+									break;
+								}
+
+								const auto lx = bx * probe_volume::node_size + (c & 3);
+								const auto ly = by * probe_volume::node_size + ((c >> 2) & 3);
+								const auto lz = bz * probe_volume::node_size + (c >> 4);
+								leaf_mins[leaf_idx] =
+								{
+									volume.bound_min[0] + static_cast<float>(lx) * leaf_size,
+									volume.bound_min[1] + static_cast<float>(ly) * leaf_size,
+									volume.bound_min[2] + static_cast<float>(lz) * leaf_size,
+								};
+								valid[leaf_idx] = true;
+								leaf_idx++;
+							}
+						}
+					}
+				}
+			}
+		}
+
+		bool light_touches_leaf(const target::ComPrimaryLight& light, const std::array<float, 3>& low, const float leaf_size,
+			const float half_diag, const std::array<float, 3>& center, float& out_aabb_dist_sq)
+		{
+			auto aabb_dist_sq = 0.0f;
+			for (auto a = 0; a < 3; a++)
+			{
+				const auto hi = low[a] + leaf_size;
+				if (light.origin[a] < low[a])
+				{
+					const auto d = low[a] - light.origin[a];
+					aabb_dist_sq += d * d;
+				}
+				else if (light.origin[a] > hi)
+				{
+					const auto d = light.origin[a] - hi;
+					aabb_dist_sq += d * d;
+				}
+			}
+
+			if (aabb_dist_sq > light.radius * light.radius)
+			{
+				return false;
+			}
+
+			if (light.type == target::GFX_LIGHT_TYPE_SPOT)
+			{
+				const float v[3]{center[0] - light.origin[0], center[1] - light.origin[1], center[2] - light.origin[2]};
+				const auto dist_sq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+				const auto bound_r = half_diag + light.bulbRadius;
+				if (dist_sq > bound_r * bound_r)
+				{
+					const float beam[3]{-light.dir[0], -light.dir[1], -light.dir[2]};
+					const auto along = v[0] * beam[0] + v[1] * beam[1] + v[2] * beam[2];
+					if (along + bound_r < 0.0f)
+					{
+						return false;
+					}
+
+					const auto cos_o = std::clamp(light.cosHalfFovOuter, 0.0f, 1.0f);
+					const auto sin_o = std::sqrt(std::max(0.0f, 1.0f - cos_o * cos_o));
+					const auto perp = std::sqrt(std::max(0.0f, dist_sq - along * along));
+					if (perp * cos_o - along * sin_o > bound_r)
+					{
+						return false;
+					}
+				}
+			}
+
+			out_aabb_dist_sq = aabb_dist_sq;
+			return true;
+		}
+
+		target::GfxVoxelTree* make_voxel_tree(const probe_volume::volume& volume, const target::Bounds& world_bounds,
+			const std::vector<target::ComPrimaryLight>& primary_lights, utils::memory::allocator& allocator)
 		{
 			auto* header = allocator.allocate<target::GfxVoxelTreeHeader>();
 			auto* tree = allocator.allocate<target::GfxVoxelTree>();
@@ -574,23 +702,138 @@ namespace zonetool::t9::converter::iw8::light_grid
 				}
 			}
 
-			const unsigned short light_list[] = {16384, 1, 0};
+			constexpr unsigned short empty_address = 2;
+			constexpr std::size_t max_per_leaf = 16;
+			std::vector<unsigned short> light_list{16384, 1, 0};
 			auto* leaves = allocator.allocate_array<target::GfxVoxelLeafNode>(volume.leaf_count);
 			for (auto i = 1u; i < volume.leaf_count; i++)
 			{
-				leaves[i].lightListAddress = 2; // empty light list
+				leaves[i].lightListAddress = empty_address;
+			}
+
+			std::vector<unsigned short> local_lights;
+			for (auto i = 2u; i < primary_lights.size(); i++)
+			{
+				const auto& light = primary_lights[i];
+				if ((light.type == target::GFX_LIGHT_TYPE_SPOT || light.type == target::GFX_LIGHT_TYPE_OMNI)
+					&& std::isfinite(light.radius) && light.radius > 0.0f && light.intensity > 0.0f)
+				{
+					local_lights.push_back(static_cast<unsigned short>(i));
+				}
+			}
+
+			std::vector<std::array<float, 3>> leaf_mins;
+			std::vector<bool> valid_leaf;
+			reconstruct_leaf_mins(volume, leaf_mins, valid_leaf);
+
+			const auto leaf_size = static_cast<float>(1 << volume.node_coord_bit_shift[2]);
+			const auto half = leaf_size * 0.5f;
+			const auto half_diag = half * 1.7320508f;
+
+			std::map<std::vector<unsigned short>, unsigned short> list_address;
+			std::vector<std::pair<float, unsigned short>> ranked;
+			std::vector<unsigned short> spots;
+			std::vector<unsigned short> omnis;
+			std::vector<unsigned short> encoded;
+			auto lit_leaves = 0u;
+			auto overflow_skipped = 0u;
+
+			for (auto leaf = 1u; leaf < volume.leaf_count && !local_lights.empty(); leaf++)
+			{
+				if (!valid_leaf[leaf])
+				{
+					continue;
+				}
+
+				const auto& low = leaf_mins[leaf];
+				const std::array<float, 3> center{low[0] + half, low[1] + half, low[2] + half};
+				ranked.clear();
+				for (const auto light_idx : local_lights)
+				{
+					const auto& light = primary_lights[light_idx];
+					auto aabb_dist_sq = 0.0f;
+					if (!light_touches_leaf(light, low, leaf_size, half_diag, center, aabb_dist_sq))
+					{
+						continue;
+					}
+
+					const auto score = light.intensity / (aabb_dist_sq + 64.0f);
+					ranked.emplace_back(score, light_idx);
+				}
+
+				if (ranked.empty())
+				{
+					continue;
+				}
+
+				std::sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b)
+				{
+					return a.first > b.first;
+				});
+				if (ranked.size() > max_per_leaf)
+				{
+					ranked.resize(max_per_leaf);
+				}
+
+				spots.clear();
+				omnis.clear();
+				for (const auto& entry : ranked)
+				{
+					if (primary_lights[entry.second].type == target::GFX_LIGHT_TYPE_SPOT)
+					{
+						spots.push_back(entry.second);
+					}
+					else
+					{
+						omnis.push_back(entry.second);
+					}
+				}
+				std::sort(spots.begin(), spots.end());
+				std::sort(omnis.begin(), omnis.end());
+
+				encoded.clear();
+				encoded.push_back(static_cast<unsigned short>((spots.size() << 7) | omnis.size()));
+				encoded.insert(encoded.end(), spots.begin(), spots.end());
+				encoded.insert(encoded.end(), omnis.begin(), omnis.end());
+
+				const auto found = list_address.find(encoded);
+				if (found != list_address.end())
+				{
+					leaves[leaf].lightListAddress = found->second;
+					lit_leaves++;
+					continue;
+				}
+
+				if (light_list.size() + encoded.size() > 0xFFFF)
+				{
+					overflow_skipped++;
+					continue;
+				}
+
+				const auto address = static_cast<unsigned short>(light_list.size());
+				light_list.insert(light_list.end(), encoded.begin(), encoded.end());
+				list_address.emplace(encoded, address);
+				leaves[leaf].lightListAddress = address;
+				lit_leaves++;
+			}
+
+			ZONETOOL_INFO("gpu light grid: voxel light lists for %u/%u leaves from %zu local lights, %zu distinct lists (%zu entries)",
+				lit_leaves, volume.leaf_count, local_lights.size(), list_address.size(), light_list.size());
+			if (overflow_skipped)
+			{
+				ZONETOOL_WARNING("gpu light grid: %u leaves skipped because lightListArray exceeded 65535 entries", overflow_skipped);
 			}
 
 			tree->voxelTopDownViewNodeCount = top_down_count;
 			tree->voxelInternalNodeCount = internal_count;
 			tree->voxelLeafNodeCount = static_cast<int>(volume.leaf_count);
-			tree->lightListArraySize = static_cast<int>(std::size(light_list));
+			tree->lightListArraySize = static_cast<int>(light_list.size());
 			tree->voxelTreeHeader = header;
 			tree->voxelTopDownViewNodeArray = top_down;
 			tree->voxelInternalNodeArray = internal;
 			tree->voxelLeafNodeArray = leaves;
-			tree->lightListArray = allocator.allocate_array<unsigned short>(std::size(light_list));
-			std::copy(std::begin(light_list), std::end(light_list), tree->lightListArray);
+			tree->lightListArray = allocator.allocate_array<unsigned short>(light_list.size());
+			std::copy(light_list.begin(), light_list.end(), tree->lightListArray);
 			tree->voxelInternalNodeDynamicLightListCPU = allocator.allocate_array<unsigned int>(2 * static_cast<std::size_t>(internal_count));
 			return tree;
 		}
@@ -755,7 +998,8 @@ namespace zonetool::t9::converter::iw8::light_grid
 		ZONETOOL_WARNING("light grid volumes: T9 probes have no L2 coefficients, the IW8 L2 ratios are 0");
 	}
 
-	std::optional<sh_probe> build_probe_grid(const Lighting* lighting, const target::Bounds& world_bounds, target::GfxWorld* world,
+	std::optional<sh_probe> build_probe_grid(const Lighting* lighting, const target::Bounds& world_bounds,
+		const std::vector<target::ComPrimaryLight>& primary_lights, const bool indoor, target::GfxWorld* world,
 		target::GfxWorldTransientZone* zone, utils::memory::allocator& allocator)
 	{
 		const auto* set = find_grid_set(lighting);
@@ -795,7 +1039,7 @@ namespace zonetool::t9::converter::iw8::light_grid
 			std::copy(position.begin(), position.end(), grid->probePositions[i]);
 
 			const auto probe = sample_probe(*set, position, counts);
-			grid->probes[i] = compress_probe(probe);
+			grid->probes[i] = compress_probe(probe, indoor);
 			for (auto k = 0u; k < average.size(); k++)
 			{
 				average[k] += probe[k] / static_cast<float>(probe_count);
@@ -809,7 +1053,7 @@ namespace zonetool::t9::converter::iw8::light_grid
 		grid_zone.numTetrahedrons = tetrahedron_count;
 		grid_zone.voxelTetrahedronInternalNodeShift = volume->leaf_count;
 		grid_zone.numVoxelTetrahedronIndices = start_count;
-		grid_zone.fallbackProbeData = pack_fallback_probe(average);
+		grid_zone.fallbackProbeData = pack_fallback_probe(average, indoor);
 
 		grid->tetrahedronCount = tetrahedron_count;
 		grid->tetrahedrons = allocator.allocate_array<target::GfxGpuLightGridTetrahedron>(tetrahedron_count);
@@ -830,13 +1074,13 @@ namespace zonetool::t9::converter::iw8::light_grid
 		compute_bounding_volume(grid);
 		zone->gpuLightGrid.gpuLightGrid = grid;
 		world->voxelTreeCount = 1;
-		world->voxelTree = make_voxel_tree(*volume, world_bounds, allocator);
+		world->voxelTree = make_voxel_tree(*volume, world_bounds, primary_lights, allocator);
 
 		ZONETOOL_INFO("gpu light grid: %u probes, %u tetrahedrons, %u voxel leaves of %d units", probe_count, tetrahedron_count, volume->leaf_count,
 			1 << volume->node_coord_bit_shift[2]);
 		ZONETOOL_INFO("gpu light grid: %u probes interpolated, %u probes from the nearest grid probe, %u probes without data", counts.interpolated,
 			counts.nearest, counts.missing);
-		ZONETOOL_WARNING("gpu light grid: the voxel tree has no local light lists and the tetrahedrons have no visibility data");
+		ZONETOOL_WARNING("gpu light grid: the tetrahedrons have no visibility data");
 
 		return average;
 	}

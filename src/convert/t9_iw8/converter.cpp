@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/lights.hpp"
 
 #include <game.hpp>
 
@@ -130,7 +131,7 @@ namespace zonetool::convert::t9_iw8
 			target::mapents::dump(target::mapents::read_entities(zone_entities), triggers, world_bounds, collision.ents_shape, dyn_entity_count,
 				zone_name);
 			target::netconststrings::dump_level_strings();
-			target::vision::dump(zone_name);
+			target::vision::dump(zone_name, target::lights::is_indoor(zone_districts));
 
 			zone_districts = nullptr;
 			zone_entities = nullptr;

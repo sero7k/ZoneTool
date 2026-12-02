@@ -1,0 +1,12 @@
+; input cod22-cod_dump.exe imagebase 0
+0 1000 HEADER type=3 perm=0
+1000 84a9000 .text type=2 perm=5
+84a9000 84aa908 .idata type=1 perm=6
+84aa908 93a2000 .rdata type=3 perm=6
+93a2000 1267a000 .data type=3 perm=6
+1267a000 1289f000 .pdata type=3 perm=4
+1289f000 128a0000 buildinf type=3 perm=4
+128a0000 128b5000 _RDATA type=3 perm=4
+128b5000 12a6a000 .rsrc type=3 perm=4
+12a6a000 12ac3000 .reloc type=3 perm=4
+12ac3000 258a4000 .text type=2 perm=5

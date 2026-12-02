@@ -21,7 +21,14 @@ namespace zonetool::cli
 			std::cout << std::format("transient type: {}\n", header.transient_file_type);
 			std::cout << std::format("resident size:  0x{:X}\n", header.resident_part_size);
 			std::cout << std::format("resident hash:  0x{:X}\n", header.resident_hash);
-			std::cout << std::format("always loaded:  0x{:X}\n", header.always_loaded_part_size);
+			if constexpr (requires { header.always_loaded_part_size; })
+			{
+				std::cout << std::format("always loaded:  0x{:X}\n", header.always_loaded_part_size);
+			}
+			else
+			{
+				std::cout << std::format("xfile version:  0x{:X}\n", header.xfile_version);
+			}
 			std::cout << std::format("preload walk:   0x{:X}\n", header.preload_walk_size);
 		}
 
@@ -96,6 +103,14 @@ namespace zonetool::cli
 			else if (summary.container == xfile::container::s4)
 			{
 				print_iw8_header(file.s4_header);
+			}
+			else if (summary.container == xfile::container::iw9)
+			{
+				print_iw8_header(file.iw9_header);
+			}
+			else if (summary.container == xfile::container::jup)
+			{
+				print_iw8_header(file.jup_header);
 			}
 		}
 

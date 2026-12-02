@@ -121,24 +121,27 @@ namespace zonetool::t9::converter::iw8::lights
 		target::ComPrimaryLight convert_light(const ComPrimaryLight& light)
 		{
 			target::ComPrimaryLight converted{};
-			converted.spawnFlags = target::PRIMARY_LIGHT_SPAWN_NO_SHADOW;
+			converted.canUseShadowMap = light.castsShadow != 0 ? 1 : 0;
+			converted.needsDynamicShadows = light.castsShadow && light.castsDynamicShadow ? 1 : 0;
+			converted.spawnFlags = !converted.canUseShadowMap ? target::PRIMARY_LIGHT_SPAWN_NO_SHADOW
+				: converted.needsDynamicShadows ? 0 : target::PRIMARY_LIGHT_SPAWN_STATIC_SHADOW;
 
 			const auto omni = light.cosHalfFovOuter < 0.0f; // omni flag (0x7FF6E4543D9F)
 			converted.type = omni ? target::GFX_LIGHT_TYPE_OMNI : target::GFX_LIGHT_TYPE_SPOT;
 
 			const auto emitter_area = light.emitterSize[0] * light.emitterSize[1];
-			set_color(converted, light.color, emitter_area); // TODO: T9 intensity unit, survey only
+			set_color(converted, light.color, emitter_area / std::numbers::pi_v<float>);
 			converted.intensity = std::min(converted.intensity, max_local_intensity);
 
 			for (auto i = 0; i < 3; i++)
 			{
-				converted.dir[i] = -light.dir[i];
+				converted.dir[i] = light.dir[i];
 				converted.origin[i] = light.origin[i];
 			}
 
 			orthonormal_up(converted.dir, light.heightAxis, converted.up);
 			converted.radius = light.radius;
-			converted.bulbRadius = std::sqrt(emitter_area / std::numbers::pi_v<float>); // TODO: T9 emitter shape
+			converted.bulbRadius = std::clamp(std::sqrt(emitter_area / std::numbers::pi_v<float>) * 0.25f, 0.5f, 4.0f);
 
 			const auto side = cross(converted.up, converted.dir);
 			const auto side_length = std::sqrt(static_cast<float>(dot(side, side)));
@@ -156,7 +159,7 @@ namespace zonetool::t9::converter::iw8::lights
 			{
 				const auto outer = std::acos(std::clamp(light.cosHalfFovOuter, -1.0f, 1.0f));
 				converted.cosHalfFovOuter = light.cosHalfFovOuter;
-				converted.cosHalfFovInner = std::cos(outer * (1.0f - std::clamp(light.feather, 0.0f, 1.0f))); // TODO: T9 feather
+				converted.cosHalfFovInner = std::cos(outer * (1.0f - std::clamp(light.feather, 0.0f, 0.85f)));
 				converted.cosHalfFovCollimation = std::cos(std::numbers::pi_v<float> / 2.0f);
 			}
 
@@ -210,6 +213,9 @@ namespace zonetool::t9::converter::iw8::lights
 				merged.bulbRadius = std::max(merged.bulbRadius, light.bulbRadius);
 			}
 
+			merged.canUseShadowMap = 0;
+			merged.needsDynamicShadows = 0;
+			merged.spawnFlags = target::PRIMARY_LIGHT_SPAWN_NO_SHADOW;
 			return merged;
 		}
 
@@ -442,6 +448,12 @@ namespace zonetool::t9::converter::iw8::lights
 		return lights;
 	}
 
+	bool is_indoor(const Districts* asset)
+	{
+		const auto* lighting = find_lighting(asset);
+		return lighting && lighting->volumeCount && lighting->volumes && lighting->volumes[0].states[0].sunIntensity <= 0.01f;
+	}
+
 	void log_lossy_fields(const Districts* asset)
 	{
 		const auto* lighting = find_lighting(asset);
@@ -468,6 +480,8 @@ namespace zonetool::t9::converter::iw8::lights
 		auto lod_fades = 0u;
 		auto clamped = 0u;
 		auto bulbs = 0u;
+		auto unshadowed = 0u;
+		constexpr auto inch_to_meter = 0.0254f;
 		for (auto i = 0u; lighting->primaryLights && i < lighting->primaryLightCount; i++)
 		{
 			const auto& light = lighting->primaryLights[i];
@@ -475,7 +489,8 @@ namespace zonetool::t9::converter::iw8::lights
 			area_lights += light.type == COM_PRIMARY_LIGHT_TYPE_AREA;
 			cookies += light.image != nullptr;
 			lod_fades += light.lodFadeEnd > 0.0f;
-			clamped += luminance(light.color) * light.emitterSize[0] * light.emitterSize[1] > max_local_intensity;
+			clamped += luminance(light.color) * light.emitterSize[0] * light.emitterSize[1] * inch_to_meter * inch_to_meter > max_local_intensity;
+			unshadowed += light.castsShadow == 0;
 		}
 
 		if (clamped)
@@ -505,7 +520,10 @@ namespace zonetool::t9::converter::iw8::lights
 			ZONETOOL_WARNING("lighting \"%s\": %u light lod fade ranges have no IW8 field", name.data(), lod_fades);
 		}
 
-		ZONETOOL_WARNING("lighting \"%s\": %u primary lights have no shadow maps", name.data(), lighting->primaryLightCount);
+		if (unshadowed)
+		{
+			ZONETOOL_WARNING("lighting \"%s\": %u primary lights have no shadow maps", name.data(), unshadowed);
+		}
 	}
 
 	void build_frustum_lights(const std::vector<target::ComPrimaryLight>& lights, target::GfxFrustumLights& frustum_lights,
@@ -578,5 +596,109 @@ namespace zonetool::t9::converter::iw8::lights
 			std::memcpy(frustum_lights.indices, indices.data(), indices.size() * sizeof(unsigned short));
 			std::memcpy(frustum_lights.vertices, vertices.data(), vertices.size() * sizeof(vertices[0]));
 		}
+	}
+
+	void build_light_aabb(const std::vector<target::ComPrimaryLight>& lights, target::GfxLightAABB& light_aabb,
+		utils::memory::allocator& allocator)
+	{
+		std::vector<unsigned short> light_indices;
+		for (auto i = 2u; i < lights.size(); i++)
+		{
+			const auto& light = lights[i];
+			if (light.needsDynamicShadows != 0 && std::isfinite(light.radius) && light.radius > 0.0f)
+			{
+				light_indices.push_back(static_cast<unsigned short>(i));
+			}
+		}
+
+		if (light_indices.empty())
+		{
+			return;
+		}
+
+		std::vector<target::GfxLightAABBNode> nodes(1);
+		const auto fill_node = [&](auto& self, const unsigned short node_idx, const std::size_t begin, const std::size_t end) -> void
+		{
+			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
+			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			float cmins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
+			float cmaxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			for (auto idx = begin; idx < end; idx++)
+			{
+				const auto& light = lights[light_indices[idx]];
+				for (auto a = 0; a < 3; a++)
+				{
+					mins[a] = std::min(mins[a], light.origin[a] - light.radius);
+					maxs[a] = std::max(maxs[a], light.origin[a] + light.radius);
+					cmins[a] = std::min(cmins[a], light.origin[a]);
+					cmaxs[a] = std::max(cmaxs[a], light.origin[a]);
+				}
+			}
+
+			auto& node = nodes[node_idx];
+			for (auto a = 0; a < 3; a++)
+			{
+				node.bound.midPoint[a] = 0.5f * (mins[a] + maxs[a]);
+				node.bound.halfSize[a] = 0.5f * (maxs[a] - mins[a]);
+			}
+
+			const auto count = end - begin;
+			if (count <= 4)
+			{
+				node.firstChild = static_cast<unsigned short>(0x8000u | begin);
+				node.childCount = static_cast<unsigned short>(count);
+				return;
+			}
+
+			auto axis = 0;
+			auto best_span = cmaxs[0] - cmins[0];
+			for (auto a = 1; a < 3; a++)
+			{
+				if (const auto span = cmaxs[a] - cmins[a]; span > best_span)
+				{
+					best_span = span;
+					axis = a;
+				}
+			}
+
+			if (best_span <= 0.0f)
+			{
+				best_span = maxs[0] - mins[0];
+				axis = 0;
+				for (auto a = 1; a < 3; a++)
+				{
+					if (const auto span = maxs[a] - mins[a]; span > best_span)
+					{
+						best_span = span;
+						axis = a;
+					}
+				}
+			}
+
+			const auto mid = begin + count / 2;
+			std::nth_element(light_indices.begin() + static_cast<std::ptrdiff_t>(begin),
+				light_indices.begin() + static_cast<std::ptrdiff_t>(mid),
+				light_indices.begin() + static_cast<std::ptrdiff_t>(end),
+				[&](const unsigned short a, const unsigned short b)
+				{
+					return lights[a].origin[axis] < lights[b].origin[axis];
+				});
+
+			const auto first_child = static_cast<unsigned short>(nodes.size());
+			nodes[node_idx].firstChild = first_child;
+			nodes[node_idx].childCount = 2;
+			nodes.resize(nodes.size() + 2);
+			self(self, first_child, begin, mid);
+			self(self, static_cast<unsigned short>(first_child + 1), mid, end);
+		};
+
+		fill_node(fill_node, 0, 0, light_indices.size());
+
+		light_aabb.nodeCount = static_cast<unsigned short>(nodes.size());
+		light_aabb.lightCount = static_cast<unsigned short>(light_indices.size());
+		light_aabb.nodeArray = make_array<target::GfxLightAABBNode>(nodes.size(), allocator);
+		light_aabb.lightArray = make_array<unsigned short>(light_indices.size(), allocator);
+		std::memcpy(light_aabb.nodeArray, nodes.data(), nodes.size() * sizeof(target::GfxLightAABBNode));
+		std::memcpy(light_aabb.lightArray, light_indices.data(), light_indices.size() * sizeof(unsigned short));
 	}
 }

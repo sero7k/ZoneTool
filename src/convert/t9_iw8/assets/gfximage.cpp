@@ -41,7 +41,7 @@ namespace zonetool::t9::converter::iw8::gfximage
 			}
 
 			const auto name = xhash_name(asset->name);
-			if (name == "$black_color" || name == "$black")
+			if (name == "$black_color" || name == "$black" || name == "black_color" || name == "$black_reveal")
 			{
 				return {{0, 0, 0, 255}};
 			}
@@ -51,7 +51,7 @@ namespace zonetool::t9::converter::iw8::gfximage
 				return {{0, 0, 0, 0}};
 			}
 
-			if (name == "$white")
+			if (name == "$white" || name == "$white_specular" || name == "hash_c0148f612dbb6f1c")
 			{
 				return {{255, 255, 255, 255}};
 			}
@@ -672,7 +672,71 @@ namespace zonetool::t9::converter::iw8::gfximage
 	target::GfxImage* dump_color(const GfxImage* asset, const color_tint* tint)
 	{
 		asset = resolve(asset);
-		if (!has_pixels(asset))
+		if (!asset)
+		{
+			if (!tint)
+			{
+				return nullptr;
+			}
+
+			const auto* mask = resolve(tint->mask);
+			if (mask && !has_source(mask))
+			{
+				return nullptr;
+			}
+
+			const auto tint_fingerprint = get_tint_fingerprint(*tint, mask);
+			const auto name = get_tinted_name("_solid", tint_fingerprint);
+			const auto source_fingerprint = fingerprint{}.add_value(get_fingerprint("solid_tint", {mask})).add_value(tint_fingerprint).value();
+			return dump_once(name, source_fingerprint, {.albedoMapScaleBias = 9}, [&]() -> target::GfxImage*
+			{
+				std::size_t width = 4;
+				std::size_t height = 4;
+				std::optional<DirectX::ScratchImage> mask_pixels;
+				if (mask)
+				{
+					mask_pixels = read_pixels(mask);
+					if (!mask_pixels)
+					{
+						return nullptr;
+					}
+					width = std::max<std::size_t>(4, (mask_pixels->GetMetadata().width + 3) & ~3ull);
+					height = std::max<std::size_t>(4, (mask_pixels->GetMetadata().height + 3) & ~3ull);
+					if (!resize(mask_pixels, width, height))
+					{
+						return nullptr;
+					}
+				}
+
+				DirectX::ScratchImage composed;
+				if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+				{
+					return nullptr;
+				}
+
+				const auto mask_unorm = make_unorm_table(mask);
+				const auto& image = *composed.GetImage(0, 0, 0);
+				for (auto row = 0u; row < height; row++)
+				{
+					for (auto column = 0u; column < width; column++)
+					{
+						const auto* mask_texel = read_texel(mask_pixels, row, column);
+						const auto amount = mask_texel ? mask_unorm[mask_texel[0]] : 1.0f;
+						auto* texel = image.pixels + row * image.rowPitch + column * 4;
+						for (auto channel = 0u; channel < 3; channel++)
+						{
+							const auto value = 1.0f + amount * (tint->value[channel] - 1.0f);
+							texel[channel] = linear_to_srgb(std::clamp(value, 0.0f, 1.0f));
+						}
+						texel[3] = 255;
+					}
+				}
+
+				return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
+			});
+		}
+
+		if (!has_source(asset))
 		{
 			return nullptr;
 		}
@@ -680,6 +744,11 @@ namespace zonetool::t9::converter::iw8::gfximage
 		tint = get_bakeable_tint(tint, asset);
 		if (!tint)
 		{
+			if (!has_pixels(asset))
+			{
+				return nullptr;
+			}
+
 			const auto name = get_output_name(asset);
 			return dump_once(name, get_fingerprint("color", {asset}), {.albedoMapScaleBias = 9}, [&]
 			{
@@ -764,7 +833,7 @@ namespace zonetool::t9::converter::iw8::gfximage
 				return nullptr;
 			}
 
-			parameters.add_value(get_fingerprint("mix", {mixes.back()})).add_value(mix.scale).add_value(mix.levels);
+			parameters.add_value(get_fingerprint("mix", {mixes.back()})).add_value(mix.scale).add_value(mix.levels).add_value(mix.channel);
 		}
 
 		const auto* softlight = resolve(asset.softlight.map);
@@ -773,7 +842,21 @@ namespace zonetool::t9::converter::iw8::gfximage
 			return nullptr;
 		}
 
+		const auto* detail_color = resolve(asset.detail_color.map);
+		if (detail_color && !has_source(detail_color))
+		{
+			return nullptr;
+		}
+
+		const auto* base_color = resolve(asset.base_color);
+		if (base_color && !has_source(base_color))
+		{
+			return nullptr;
+		}
+
 		parameters.add_value(get_fingerprint("softlight", {softlight})).add_value(asset.softlight.scale);
+		parameters.add_value(get_fingerprint("detail_color", {detail_color})).add_value(asset.detail_color.scale);
+		parameters.add_value(get_fingerprint("base_color", {base_color}));
 		const auto source_fingerprint = fingerprint{}.add_value(get_fingerprint("layered_color", {})).add_value(parameters.value()).value();
 		const auto name = std::format("{}_l{:08x}", get_output_name(colors[0]), static_cast<std::uint32_t>(source_fingerprint));
 		return dump_once(name, source_fingerprint, {.albedoMapScaleBias = 9}, [&]() -> target::GfxImage*
@@ -834,6 +917,32 @@ namespace zonetool::t9::converter::iw8::gfximage
 				return nullptr;
 			}
 
+			const auto detail_color_map = detail_color ? read_map(detail_color, make_linear_table(detail_color)) : std::nullopt;
+			if (detail_color && !detail_color_map)
+			{
+				ZONETOOL_WARNING("Cannot read the detail color map of image \"%s\"", name.data());
+				return nullptr;
+			}
+
+			const auto base_color_map = base_color ? read_map(base_color, make_linear_table(base_color)) : std::nullopt;
+			if (base_color && !base_color_map)
+			{
+				ZONETOOL_WARNING("Cannot read the base color map of image \"%s\"", name.data());
+				return nullptr;
+			}
+
+			if (detail_color_map)
+			{
+				width = std::max(width, detail_color_map->pixels.GetMetadata().width);
+				height = std::max(height, detail_color_map->pixels.GetMetadata().height);
+			}
+
+			if (base_color_map)
+			{
+				width = std::max(width, base_color_map->pixels.GetMetadata().width);
+				height = std::max(height, base_color_map->pixels.GetMetadata().height);
+			}
+
 			width = std::min(std::bit_ceil(width), 2048ull);
 			height = std::min(std::bit_ceil(height), 2048ull);
 
@@ -877,15 +986,43 @@ namespace zonetool::t9::converter::iw8::gfximage
 							if (i == 0)
 							{
 								result = layer_color;
+								if (detail_color_map)
+								{
+									const auto detail = sample_wrap(detail_color_map->pixels, detail_color_map->table,
+										u * asset.detail_color.scale[0], v * asset.detail_color.scale[1]);
+									for (auto channel = 0u; channel < 3; channel++)
+									{
+										result[channel] *= detail[channel];
+									}
+								}
+
+								if (asset.layers.size() == 1 && base_color_map)
+								{
+									const auto base = sample_wrap(base_color_map->pixels, base_color_map->table, u, v);
+									for (auto channel = 0u; channel < 3; channel++)
+									{
+										result[channel] *= base[channel];
+									}
+								}
+
 								continue;
 							}
 
 							const auto& mix = asset.mixes[i - 1];
-							const auto blend = apply_mix_levels(sample_wrap(mix_maps[i - 1].pixels, mix_maps[i - 1].table, u * mix.scale[0], v * mix.scale[1])[0],
+							const auto blend = apply_mix_levels(sample_wrap(mix_maps[i - 1].pixels, mix_maps[i - 1].table, u * mix.scale[0], v * mix.scale[1])[mix.channel],
 								mix.levels);
 							for (auto channel = 0u; channel < 4; channel++)
 							{
 								result[channel] = std::lerp(result[channel], layer_color[channel], blend);
+							}
+
+							if (i == 1 && base_color_map)
+							{
+								const auto base = sample_wrap(base_color_map->pixels, base_color_map->table, u, v);
+								for (auto channel = 0u; channel < 3; channel++)
+								{
+									result[channel] *= base[channel];
+								}
 							}
 						}
 
@@ -924,11 +1061,12 @@ namespace zonetool::t9::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_color_specular(const GfxImage* color, const GfxImage* specular, const color_tint* tint)
+	target::GfxImage* dump_color_specular(const GfxImage* color, const GfxImage* specular, const color_tint* tint,
+		const bool use_color_spec, const std::array<float, 3>& spec_tint)
 	{
 		color = resolve(color);
 		specular = resolve(specular);
-		if (!has_source(color) || !has_pixels(specular))
+		if (!has_source(color) || !has_source(specular))
 		{
 			return dump_color(color, tint);
 		}
@@ -936,11 +1074,14 @@ namespace zonetool::t9::converter::iw8::gfximage
 		tint = get_bakeable_tint(tint, color);
 		const auto* mask = tint ? resolve(tint->mask) : nullptr;
 		const auto tint_fingerprint = tint ? get_tint_fingerprint(*tint, mask) : 0;
-		const auto base_name = std::format("{}_{}_cs", get_output_name(color), get_output_name(specular));
+		const auto spec_fingerprint = fingerprint{}.add_value(use_color_spec).add_value(spec_tint).value();
+		const auto base_name = std::format("{}_{}_cs{}", get_output_name(color), get_output_name(specular),
+			use_color_spec ? ""s : std::format("_m{:08x}", static_cast<std::uint32_t>(spec_fingerprint)));
 		const auto name = tint ? get_tinted_name(base_name, tint_fingerprint) : base_name;
-		const auto source_fingerprint = tint
-			? fingerprint{}.add_value(get_fingerprint("color_specular_tint", {color, specular, mask})).add_value(tint_fingerprint).value()
-			: get_fingerprint("color_specular", {color, specular});
+		const auto source_fingerprint = (tint
+			? fingerprint{}.add_value(get_fingerprint("color_specular_tint", {color, specular, mask})).add_value(tint_fingerprint)
+			: fingerprint{}.add_value(get_fingerprint("color_specular", {color, specular})))
+			.add_value(spec_fingerprint).value();
 		return dump_once(name, source_fingerprint, {.albedoMapScaleBias = 0xFF}, [&]() -> target::GfxImage*
 		{
 			const std::array sources{color, specular};
@@ -963,6 +1104,7 @@ namespace zonetool::t9::converter::iw8::gfximage
 			const auto color_linear = make_linear_table(color);
 			const auto mask_unorm = make_unorm_table(mask);
 			const auto specular_linear = make_linear_table(specular);
+			const auto specular_unorm = make_unorm_table(specular);
 			const auto get_luminance = [](const std::array<float, 3>& value)
 			{
 				return value[0] * 0.2126f + value[1] * 0.7152f + value[2] * 0.0722f;
@@ -977,6 +1119,20 @@ namespace zonetool::t9::converter::iw8::gfximage
 					const auto* specular_texel = read_texel(pixels[1], row, column);
 
 					const auto diffuse = read_linear_color(color_texel, color_linear, tint, read_texel(mask_pixels, row, column), mask_unorm);
+					auto* texel = image.pixels + row * image.rowPitch + column * 4;
+					if (!use_color_spec)
+					{
+						const auto metalness = specular_unorm[specular_texel[0]];
+						for (auto channel = 0u; channel < 3; channel++)
+						{
+							const auto value = metalness > 0.0f ? std::lerp(diffuse[channel], spec_tint[channel], metalness) : diffuse[channel];
+							texel[channel] = linear_to_srgb(value);
+						}
+
+						texel[3] = to_byte(metalness > 0.0f ? 0.1f + 0.9f * metalness : 0.04f);
+						continue;
+					}
+
 					std::array<float, 3> specular_color{}, albedo{};
 					for (auto channel = 0u; channel < 3; channel++)
 					{
@@ -989,7 +1145,6 @@ namespace zonetool::t9::converter::iw8::gfximage
 					const auto metalness = specular_luminance > 0.1f && albedo_luminance > 0.0f
 						? std::min((specular_luminance - 0.1f) / albedo_luminance, 1.0f) : 0.0f;
 
-					auto* texel = image.pixels + row * image.rowPitch + column * 4;
 					for (auto channel = 0u; channel < 3; channel++)
 					{
 						texel[channel] = linear_to_srgb(metalness > 0.0f ? albedo[channel] : diffuse[channel]);
@@ -1004,7 +1159,8 @@ namespace zonetool::t9::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_normal_gloss(const GfxImage* normal, const GfxImage* roughness, const GfxImage* occlusion)
+	target::GfxImage* dump_normal_gloss(const GfxImage* normal, const GfxImage* roughness, const GfxImage* occlusion,
+		const std::array<float, 2>& roughness_range)
 	{
 		normal = resolve(normal);
 		roughness = resolve(roughness);
@@ -1016,10 +1172,23 @@ namespace zonetool::t9::converter::iw8::gfximage
 			return nullptr;
 		}
 
-		const auto name = std::format("{}_{}_{}_ng", sources[0] ? get_output_name(normal) : "flat", sources[1] ? get_output_name(roughness) : "rough",
-			sources[2] ? get_output_name(occlusion) : "open");
-		return dump_once(name, get_fingerprint("normal_gloss", {sources[0], sources[1], sources[2]}), {.normalMapScaleBias = 0xFF00FF},
-			[&]() -> target::GfxImage*
+		const auto max_dim = std::max({
+			sources[0] ? std::max<unsigned int>(sources[0]->width, sources[0]->height) : 0u,
+			sources[1] ? std::max<unsigned int>(sources[1]->width, sources[1]->height) : 0u,
+			sources[2] ? std::max<unsigned int>(sources[2]->width, sources[2]->height) : 0u,
+		});
+		const auto has_real_roughness = sources[1] && std::max<unsigned int>(sources[1]->width, sources[1]->height) > 16u;
+		const auto effective_range = (max_dim >= 512u && has_real_roughness)
+			? std::array{0.0f, 1.0f} : roughness_range;
+
+		const auto custom_range = std::abs(effective_range[0]) > 1e-4f || std::abs(effective_range[1] - 1.0f) > 1e-4f;
+		const auto source_fingerprint = fingerprint{}.add_value(get_fingerprint("normal_gloss", {sources[0], sources[1], sources[2]}))
+			.add_value(effective_range).value();
+		const auto name = std::format("{}_{}_{}_ng{}", sources[0] ? get_output_name(normal) : "flat", sources[1] ? get_output_name(roughness) : "rough",
+			sources[2] ? get_output_name(occlusion) : "open",
+			custom_range ? std::format("_r{:08x}", static_cast<std::uint32_t>(source_fingerprint)) : ""s);
+		return dump_once(name, source_fingerprint, {.normalMapScaleBias = 0xFF00FF},
+			[&, effective_range]() -> target::GfxImage*
 		{
 			std::array<std::optional<DirectX::ScratchImage>, 3> pixels;
 			std::size_t width, height;
@@ -1044,8 +1213,11 @@ namespace zonetool::t9::converter::iw8::gfximage
 					const auto* roughness_texel = read_texel(pixels[1], row, column);
 					const auto* occlusion_texel = read_texel(pixels[2], row, column);
 
+					const auto raw_r = roughness_texel ? roughness_texel[0] / 255.0f : 1.0f;
+					const auto r = std::clamp(effective_range[0] + std::max(raw_r, 0.01f) * (effective_range[1] - effective_range[0]), 0.0f, 1.0f);
+
 					auto* texel = image.pixels + row * image.rowPitch + column * 4;
-					texel[0] = roughness_texel ? static_cast<std::uint8_t>(255 - roughness_texel[0]) : 0;
+					texel[0] = to_byte(1.0f - r);
 					texel[1] = normal_texel ? normal_texel[1] : 128;
 					texel[2] = occlusion_texel ? to_byte(occlusion_texel[0] / 255.0f * occlusion_texel[0] / 255.0f) : 255;
 					texel[3] = normal_texel ? normal_texel[0] : 128;
@@ -1071,7 +1243,67 @@ namespace zonetool::t9::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_2d(const GfxImage* asset)
+	namespace
+	{
+		target::GfxImage* dump_2d_square_padded(const GfxImage* asset, const std::string& name)
+		{
+			auto loaded = load_source(asset);
+			if (!loaded)
+			{
+				return nullptr;
+			}
+
+			auto decoded = decode(asset, std::move(*loaded));
+			if (!decoded)
+			{
+				return nullptr;
+			}
+
+			const auto* src = decoded->GetImage(0, 0, 0);
+			if (!src || src->width == src->height)
+			{
+				return convert(asset, name, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_CLAMP_U
+					| target::IMG_DISK_FLAG_CLAMP_V | target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_2D, make_identity_tables());
+			}
+
+			const auto side = std::max(src->width, src->height);
+			DirectX::ScratchImage padded;
+			if (FAILED(padded.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, side, side, 1, 1)))
+			{
+				return nullptr;
+			}
+
+			const auto* dst = padded.GetImage(0, 0, 0);
+			const std::array<std::uint8_t, 4> border{src->pixels[0], src->pixels[1], src->pixels[2], src->pixels[3]};
+			for (std::size_t y = 0; y < side; y++)
+			{
+				auto* row = dst->pixels + y * dst->rowPitch;
+				for (std::size_t x = 0; x < side; x++, row += 4)
+				{
+					std::memcpy(row, border.data(), 4);
+				}
+			}
+
+			const auto ox = (side - src->width) / 2;
+			const auto oy = (side - src->height) / 2;
+			for (std::size_t y = 0; y < src->height; y++)
+			{
+				std::memcpy(dst->pixels + (oy + y) * dst->rowPitch + ox * 4, src->pixels + y * src->rowPitch, src->width * 4);
+			}
+
+			const auto compressed = image_compress::compress(padded, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_BC7_QUICK);
+			if (!compressed)
+			{
+				ZONETOOL_WARNING("Cannot compress image \"%s\"", name.data());
+				return nullptr;
+			}
+
+			return make_image(name, *compressed, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_NOPICMIP
+				| target::IMG_DISK_FLAG_CLAMP_U | target::IMG_DISK_FLAG_CLAMP_V | target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_2D);
+		}
+	}
+
+	target::GfxImage* dump_2d(const GfxImage* asset, const bool square_pad)
 	{
 		asset = resolve(asset);
 		if (!has_pixels(asset))
@@ -1080,10 +1312,219 @@ namespace zonetool::t9::converter::iw8::gfximage
 		}
 
 		const auto name = get_output_name(asset);
-		return dump_once(name, get_fingerprint("2d", {asset}), {}, [&]
+		const auto cache_key = fingerprint().add_value(get_fingerprint("2d", {asset})).add_value(square_pad).value();
+		return dump_once(name, cache_key, {}, [&]
 		{
+			if (square_pad && asset->width != asset->height)
+			{
+				return dump_2d_square_padded(asset, name);
+			}
+
 			return convert(asset, name, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_CLAMP_U
 				| target::IMG_DISK_FLAG_CLAMP_V | target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_2D, make_identity_tables());
+		});
+	}
+
+	namespace
+	{
+		std::optional<DirectX::ScratchImage> crop_flipbook_frame0(DirectX::ScratchImage source, const unsigned int cols, const unsigned int rows)
+		{
+			if (cols <= 1 && rows <= 1)
+			{
+				return source;
+			}
+
+			const auto* src = source.GetImage(0, 0, 0);
+			if (!src)
+			{
+				return {};
+			}
+
+			const auto frame_w = std::max<std::size_t>(4, (src->width / cols) & ~3ull);
+			const auto frame_h = std::max<std::size_t>(4, (src->height / rows) & ~3ull);
+			DirectX::ScratchImage cropped;
+			if (FAILED(cropped.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, frame_w, frame_h, 1, 1)))
+			{
+				return {};
+			}
+
+			const auto* dst = cropped.GetImage(0, 0, 0);
+			const auto copy_w = std::min(frame_w, src->width);
+			const auto copy_h = std::min(frame_h, src->height);
+			for (std::size_t row = 0; row < copy_h; row++)
+			{
+				std::memcpy(dst->pixels + row * dst->rowPitch, src->pixels + row * src->rowPitch, copy_w * 4);
+			}
+
+			return cropped;
+		}
+	}
+
+	target::GfxImage* dump_emissive(const GfxImage* emissive, const GfxImage* mask, unsigned int cols, unsigned int rows)
+	{
+		emissive = resolve(emissive);
+		mask = resolve(mask);
+		if (!has_source(emissive))
+		{
+			return nullptr;
+		}
+		if (mask && !has_source(mask))
+		{
+			mask = nullptr;
+		}
+
+		cols = std::clamp(cols, 1u, 16u);
+		rows = std::clamp(rows, 1u, 16u);
+		auto name = get_output_name(emissive);
+		if (cols > 1 || rows > 1)
+		{
+			name += std::format("_f{}x{}", cols, rows);
+		}
+		if (mask)
+		{
+			name += std::format("_m{:08x}", static_cast<std::uint32_t>(mask->name.value));
+		}
+		name += "_em";
+
+		const auto source_fingerprint = fingerprint{}.add_value(get_fingerprint("emissive", {emissive, mask}))
+			.add_value(cols).add_value(rows).value();
+		return dump_once(name, source_fingerprint, {.albedoMapScaleBias = 9}, [&]() -> target::GfxImage*
+		{
+			auto pixels = read_pixels(emissive);
+			if (!pixels || !(pixels = crop_flipbook_frame0(std::move(*pixels), cols, rows)))
+			{
+				return nullptr;
+			}
+
+			const auto width = std::max<std::size_t>(4, (pixels->GetMetadata().width + 3) & ~3ull);
+			const auto height = std::max<std::size_t>(4, (pixels->GetMetadata().height + 3) & ~3ull);
+			if (!resize(pixels, width, height))
+			{
+				return nullptr;
+			}
+
+			std::optional<DirectX::ScratchImage> mask_pixels;
+			if (mask)
+			{
+				mask_pixels = read_pixels(mask);
+				if (!mask_pixels || !resize(mask_pixels, width, height))
+				{
+					mask_pixels.reset();
+				}
+			}
+
+			const auto& src = *pixels->GetImage(0, 0, 0);
+			std::uint8_t min_alpha = 255;
+			for (std::size_t row = 0; row < height; row++)
+			{
+				const auto* texel = src.pixels + row * src.rowPitch;
+				for (std::size_t col = 0; col < width; col++, texel += 4)
+				{
+					min_alpha = std::min(min_alpha, texel[3]);
+				}
+			}
+
+			const auto premul_alpha = min_alpha < 250;
+			const auto em_linear = make_linear_table(emissive);
+			const auto mask_linear = mask ? make_linear_table(mask) : std::array<float, 256>{};
+
+			DirectX::ScratchImage composed;
+			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return nullptr;
+			}
+
+			const auto& image = *composed.GetImage(0, 0, 0);
+			for (std::size_t row = 0; row < height; row++)
+			{
+				for (std::size_t col = 0; col < width; col++)
+				{
+					const auto* em_texel = read_texel(pixels, row, col);
+					const auto* mask_texel = read_texel(mask_pixels, row, col);
+					const auto alpha = premul_alpha ? (em_texel[3] / 255.0f) : 1.0f;
+					auto* texel = image.pixels + row * image.rowPitch + col * 4;
+					for (auto channel = 0u; channel < 3; channel++)
+					{
+						auto value = em_linear[em_texel[channel]] * alpha;
+						if (mask_texel)
+						{
+							value *= mask_linear[mask_texel[channel]];
+						}
+						texel[channel] = linear_to_srgb(std::clamp(value, 0.0f, 1.0f));
+					}
+					texel[3] = 255;
+				}
+			}
+
+			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
+		});
+	}
+
+	target::GfxImage* dump_emissive_opacity(const GfxImage* emissive, unsigned int cols, unsigned int rows)
+	{
+		emissive = resolve(emissive);
+		if (!has_source(emissive))
+		{
+			return nullptr;
+		}
+
+		cols = std::clamp(cols, 1u, 16u);
+		rows = std::clamp(rows, 1u, 16u);
+		auto name = get_output_name(emissive);
+		if (cols > 1 || rows > 1)
+		{
+			name += std::format("_f{}x{}", cols, rows);
+		}
+		name += "_em_opacity";
+
+		const auto source_fingerprint = fingerprint{}.add_value(get_fingerprint("emissive_opacity", {emissive}))
+			.add_value(cols).add_value(rows).value();
+		return dump_once(name, source_fingerprint, {}, [&]() -> target::GfxImage*
+		{
+			auto pixels = read_pixels(emissive);
+			if (!pixels || !(pixels = crop_flipbook_frame0(std::move(*pixels), cols, rows)))
+			{
+				return nullptr;
+			}
+
+			const auto width = std::max<std::size_t>(4, (pixels->GetMetadata().width + 3) & ~3ull);
+			const auto height = std::max<std::size_t>(4, (pixels->GetMetadata().height + 3) & ~3ull);
+			if (!resize(pixels, width, height))
+			{
+				return nullptr;
+			}
+
+			const auto& src = *pixels->GetImage(0, 0, 0);
+			std::uint8_t min_alpha = 255;
+			for (std::size_t row = 0; row < height; row++)
+			{
+				const auto* texel = src.pixels + row * src.rowPitch;
+				for (std::size_t col = 0; col < width; col++, texel += 4)
+				{
+					min_alpha = std::min(min_alpha, texel[3]);
+				}
+			}
+
+			const auto use_alpha = min_alpha < 250;
+			DirectX::ScratchImage composed;
+			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return nullptr;
+			}
+
+			const auto& image = *composed.GetImage(0, 0, 0);
+			for (std::size_t row = 0; row < height; row++)
+			{
+				for (std::size_t col = 0; col < width; col++)
+				{
+					const auto* em_texel = read_texel(pixels, row, col);
+					const auto alpha = use_alpha ? em_texel[3] : std::max({em_texel[0], em_texel[1], em_texel[2]});
+					auto* texel = image.pixels + row * image.rowPitch + col * 4;
+					std::memset(texel, alpha, 4);
+				}
+			}
+
+			return compress_composed(name, image, target::GFX_PF_BC7, 0, target::TS_2D);
 		});
 	}
 
@@ -1120,6 +1561,66 @@ namespace zonetool::t9::converter::iw8::gfximage
 	bool is_code_image(const GfxImage* asset)
 	{
 		return get_code_image_texel(resolve(asset)).has_value();
+	}
+
+	bool is_white_diffuse(const GfxImage* asset)
+	{
+		if (!asset)
+		{
+			return false;
+		}
+		const auto hash = asset->name.value & 0x7FFFFFFFFFFFFFFFull;
+		if (hash == 0x1d5701bc91bb0951ull)
+		{
+			return true;
+		}
+		const auto name = xhash_name(asset->name);
+		return name == "$white_diffuse" || name == "$white";
+	}
+
+	bool is_transparent_color(const GfxImage* asset)
+	{
+		if (!asset)
+		{
+			return false;
+		}
+		const auto hash = asset->name.value & 0x7FFFFFFFFFFFFFFFull;
+		if (hash == 0x71dc2ecf6f5013ccull || hash == 0x4a08ad8c4c683cc2ull)
+		{
+			return true;
+		}
+		const auto name = xhash_name(asset->name);
+		return name == "$blacktransparent_color" || name == "$whitetransparent_color";
+	}
+
+	bool is_black_color(const GfxImage* asset)
+	{
+		if (!asset)
+		{
+			return false;
+		}
+		const auto hash = asset->name.value & 0x7FFFFFFFFFFFFFFFull;
+		if (hash == 0x2322fda9089cdeaeull || hash == 0x3def48fa7dda4da4ull)
+		{
+			return true;
+		}
+		const auto name = xhash_name(asset->name);
+		return name == "$black_color" || name == "$black" || name == "black_color";
+	}
+
+	bool is_white_reveal(const GfxImage* asset)
+	{
+		if (!asset)
+		{
+			return false;
+		}
+		const auto hash = asset->name.value & 0x7FFFFFFFFFFFFFFFull;
+		if (hash == 0x2babf948c70fe584ull || hash == 0x136e216e86ee1426ull)
+		{
+			return true;
+		}
+		const auto name = xhash_name(asset->name);
+		return name == "$white_reveal" || name == "$reveal";
 	}
 
 	const char* get_color_reference(const GfxImage* asset)
@@ -1197,9 +1698,10 @@ namespace zonetool::t9::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_uniform_reflection_probe(const std::string& name)
+	target::GfxImage* dump_uniform_reflection_probe(const std::string& name, const std::array<float, 3>& color)
 	{
-		return dump_once(name, get_fingerprint("uniform_reflection_probe", {}), {}, [&]() -> target::GfxImage*
+		const auto cache_key = fingerprint{}.add_value(get_fingerprint("uniform_reflection_probe", {})).add_value(color).value();
+		return dump_once(name, cache_key, {}, [&]() -> target::GfxImage*
 		{
 			DirectX::ScratchImage image;
 			if (FAILED(image.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, 256, 256, 1, 6)))
@@ -1207,7 +1709,16 @@ namespace zonetool::t9::converter::iw8::gfximage
 				return nullptr;
 			}
 
-			std::fill_n(reinterpret_cast<float*>(image.GetPixels()), image.GetPixelsSize() / sizeof(float), 1.0f);
+			auto* floats = reinterpret_cast<float*>(image.GetPixels());
+			const auto texel_count = image.GetPixelsSize() / (sizeof(float) * 4);
+			for (std::size_t i = 0; i < texel_count; i++)
+			{
+				floats[i * 4 + 0] = color[0];
+				floats[i * 4 + 1] = color[1];
+				floats[i * 4 + 2] = color[2];
+				floats[i * 4 + 3] = 1.0f;
+			}
+
 			const auto compressed = image_compress::compress(image, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
 			if (!compressed)
 			{

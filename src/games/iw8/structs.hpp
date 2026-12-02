@@ -4253,6 +4253,8 @@ namespace zonetool::iw8
 		MATERIAL_CONSTANT_SPRITE_BLEND_TINT = 0x12,
 		MATERIAL_CONSTANT_FROST = 27,
 		MATERIAL_CONSTANT_EFFECT_COLOR_TINT = 36,
+		MATERIAL_CONSTANT_LAYER_EMISSIVE = 36,
+		MATERIAL_CONSTANT_LAYER_RANGES = 54,
 		MATERIAL_CONSTANT_UV_ANIM = 0x3F,
 		MATERIAL_CONSTANT_FLAG_PARMS = 0x4F,
 		MATERIAL_CONSTANT_FLAG_WAVE_0 = 0x50,
@@ -4275,6 +4277,7 @@ namespace zonetool::iw8
 	enum MaterialTechniqueSetFeature : std::uint64_t // first hex token after the alpha token of the name
 	{
 		TECHSET_FEATURE_WIND = 0x10,
+		TECHSET_FEATURE_TWO_SIDED = 0x8000,
 	};
 
 	enum CameraRegion : std::uint8_t
@@ -4306,6 +4309,73 @@ namespace zonetool::iw8
 		MATERIAL_LAYER_TINT_MASK = 0x40,
 		MATERIAL_LAYER_COLOR_MULTIPLY = 0x80,
 	};
+
+	enum MaterialTextureIndex : std::uint8_t
+	{
+		MATERIAL_TEXTURE_LAYER_COLOR = 0,
+		MATERIAL_TEXTURE_LAYER_NORMAL = 9,
+		MATERIAL_TEXTURE_LAYER_EMISSIVE = 18,
+		MATERIAL_TEXTURE_LAYER_MASK = 27,
+		MATERIAL_TEXTURE_LAYER_TINT_MASK = 59,
+		MATERIAL_TEXTURE_LAYER_ALPHA = 68,
+		MATERIAL_TEXTURE_SKY = 151,
+		MATERIAL_TEXTURE_SKY_THERMAL = 152,
+		MATERIAL_TEXTURE_PROXY_UNKNOWN159 = 159,
+		MATERIAL_TEXTURE_PROXY_UNKNOWN160 = 160,
+		MATERIAL_TEXTURE_PROXY_UNKNOWN161 = 161,
+		MATERIAL_TEXTURE_PROXY_SPECULAR = 162,
+		MATERIAL_TEXTURE_PROXY_UNKNOWN163 = 163,
+		MATERIAL_TEXTURE_PROXY_UNKNOWN164 = 164,
+	};
+
+	enum MaterialLayerBlendMode : std::uint32_t
+	{
+		MATERIAL_LAYER_BLEND_LERP = 0,
+		MATERIAL_LAYER_BLEND_MULTIPLY = 1,
+		MATERIAL_LAYER_BLEND_OVERLAY = 2,
+		MATERIAL_LAYER_BLEND_NONE = 3,
+	};
+
+	enum MaterialLayerNormalBlendMode : std::uint32_t
+	{
+		MATERIAL_LAYER_NORMAL_BLEND_LERP = 0,
+		MATERIAL_LAYER_NORMAL_BLEND_ADD = 1,
+		MATERIAL_LAYER_NORMAL_BLEND_NONE = 2,
+	};
+
+	struct MaterialLayerFlagsConstant
+	{
+		std::uint32_t blendNormal : 1;
+		std::uint32_t blendOcclusion : 1;
+		std::uint32_t blendGloss : 1;
+		std::uint32_t unknown3 : 4;
+		MaterialLayerBlendMode colorBlendMode : 2;
+		MaterialLayerNormalBlendMode normalBlendMode : 2;
+		std::uint32_t unknown11 : 21;
+		unsigned short unknown4[2];
+		unsigned short uvScale[2];
+		unsigned int unknownC;
+	}; assert_sizeof(MaterialLayerFlagsConstant, 0x10);
+
+	struct MaterialLayerTintConstant
+	{
+		unsigned char tint[3];
+		unsigned char revealSharpness;
+		unsigned short unknown4;
+		unsigned short unknown6;
+		unsigned int unknown8[2];
+	}; assert_sizeof(MaterialLayerTintConstant, 0x10);
+
+	struct MaterialLayerRangesConstant
+	{
+		unsigned short unknown0;
+		unsigned short unknown2;
+		unsigned char glossScale;
+		unsigned char glossOffset;
+		unsigned char normalScale;
+		unsigned char unknown7;
+		unsigned int unknown8[2];
+	}; assert_sizeof(MaterialLayerRangesConstant, 0x10);
 
 	struct Material
 	{

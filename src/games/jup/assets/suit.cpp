@@ -1,0 +1,145 @@
+#include <std_include.hpp>
+#include "suit.hpp"
+
+namespace zonetool::jup
+{
+	template <typename Walk>
+	void suit_def::walk(Walk walk, SuitDef& asset)
+	{
+		walk.asset(ASSET_TYPE_CAMERA, asset.unknown20);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2C0);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2C8);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2D0);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2D8);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2E0);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2E8);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2F0);
+		walk.asset(ASSET_TYPE_SUITANIMPACKAGE, asset.unknown2F8);
+		walk.asset(ASSET_TYPE_AI_ASM, asset.unknown300);
+		walk.asset(ASSET_TYPE_AI_ANIM_SET, asset.unknown308);
+		walk.asset(ASSET_TYPE_SCRIPTABLE, asset.unknown328);
+		walk.asset(ASSET_TYPE_SCRIPTABLE, asset.unknown330);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown460);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown478);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown490);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown498);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown4A0);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown4A8);
+		walk.asset(ASSET_TYPE_RUMBLE, asset.unknown4C0);
+		walk.asset(ASSET_TYPE_FOOTSTEPSFXTABLE, asset.unknown4C8);
+		walk.asset(ASSET_TYPE_FOOTSTEPSFXTABLE, asset.unknown4D0);
+		walk.asset(ASSET_TYPE_FOOTSTEPSFXTABLE, asset.unknown4D8);
+		walk.asset(ASSET_TYPE_FOOTSTEPSFXTABLE, asset.unknown4E0);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown4E8);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown4F0);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown4F8);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown500);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown508);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown510);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown518);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown520);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown528);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown530);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown538);
+		walk.asset(ASSET_TYPE_FOOTSTEP_VFX, asset.unknown540);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown548);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown550);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown558);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown560);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown568);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown570);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown578);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown580);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown588);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown590);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown598);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown5A0);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown5A8);
+		walk.asset(ASSET_TYPE_VFX, asset.unknown5B0);
+		for (auto& effect : asset.unknown5B8)
+		{
+			walk.asset(ASSET_TYPE_VFX, effect.effect);
+		}
+		walk.asset(ASSET_TYPE_CINEMATIC_MOTION, asset.unknown638);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknown698);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknown6A0);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknown6A8);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknown6B0);
+		walk.asset(ASSET_TYPE_CINEMATIC_MOTION, asset.unknown6E8);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown740);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown750);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown760);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown770);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown780);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown790);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown7A0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown7B8);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown7C8);
+		walk.asset(ASSET_TYPE_CINEMATIC_MOTION, asset.unknown838);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown890);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8A0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8B0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8C0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8D0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8E0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown8F0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown908);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown918);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown990);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown998);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9A8);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9B0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9C0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9C8);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9D0);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9D8);
+		walk.asset(ASSET_TYPE_RUMBLE_GRAPH, asset.unknown9E0);
+		walk.asset(ASSET_TYPE_CINEMATIC_MOTION, asset.unknown9F0);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknown9F8);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknownA00);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknownA08);
+		walk.asset(ASSET_TYPE_XMODEL, asset.unknownA10);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA20);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA28);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA30);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA38);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA40);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA48);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA50);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA60);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA68);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA70);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA78);
+		walk.asset(ASSET_TYPE_CURVE, asset.unknownA80);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownAD8);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownAE0);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownAE8);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownAF0);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownAF8);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB00);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB08);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB10);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB18);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB20);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB28);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB30);
+		walk.asset(ASSET_TYPE_HANDPLANTSFXTABLE, asset.unknownB38);
+		walk.asset(ASSET_TYPE_FOLIAGESFXTABLE, asset.unknownB40);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB48);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB50);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB58);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB60);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB68);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB70);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB78);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB80);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB88);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB90);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownB98);
+		walk.asset(ASSET_TYPE_MATERIALSFXTABLE, asset.unknownBA0);
+		walk.asset(ASSET_TYPE_HANDPLANTSFXTABLE, asset.unknownBA8);
+		walk.asset(ASSET_TYPE_FOLIAGESFXTABLE, asset.unknownBB0);
+	}
+
+	template class walked_asset<suit_def, SuitDef, ASSET_TYPE_SUIT>;
+}
