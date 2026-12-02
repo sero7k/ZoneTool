@@ -75,6 +75,12 @@ namespace zonetool::convert::s1_h1
 			case source::ASSET_TYPE_VERTEXSHADER:
 				target::techset::dump(header_as<source::MaterialVertexShader>(header));
 				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapondef::dump(header_as<source::WeaponDef>(header));
+				break;
+			case source::ASSET_TYPE_ATTACHMENT:
+				target::weaponattachment::dump(header_as<source::WeaponAttachment>(header));
+				break;
 			case source::ASSET_TYPE_PATHDATA:
 				target::aipaths::dump(header_as<source::PathData>(header));
 				break;

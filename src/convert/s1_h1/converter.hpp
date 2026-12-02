@@ -12,3 +12,5 @@
 #include "assets/sound.hpp"
 #include "assets/techset.hpp"
 #include "assets/vertexdecl.hpp"
+#include "assets/weaponattachment.hpp"
+#include "assets/weapondef.hpp"
