@@ -450,6 +450,10 @@ namespace zonetool::h1
 					for (auto l = 0; l < surf.rigidVertListCount; l++)
 					{
 						lists[l] = surf.rigidVertLists[l];
+						if (lists[l].boneOffset / 64u >= map.size())
+						{
+							ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has a rigid bone out of range", name.data(), part->name);
+						}
 						const auto bone = map[lists[l].boneOffset / 64];
 						lists[l].boneOffset = static_cast<unsigned short>(bone * 64);
 						lists[l].collisionTree = nullptr;
@@ -478,6 +482,10 @@ namespace zonetool::h1
 								for (auto influence = 0; influence <= k; influence++)
 								{
 									auto& offset = blend[pos + (influence == 0 ? 0 : 2 * influence - 1)];
+									if (offset / 64u >= map.size())
+									{
+										ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has a blend bone out of range", name.data(), part->name);
+									}
 									const auto bone = map[offset / 64];
 									offset = static_cast<XBlendInfo>(bone * 64);
 									add_bone_to_part_bits(surf.partBits, bone);
@@ -497,7 +505,10 @@ namespace zonetool::h1
 							const auto influences = table[v].blendVertCountIndex;
 							for (auto influence = 0; influence < influences && influence < 8; influence++)
 							{
-								table[v].b[influence] = static_cast<unsigned short>(map[table[v].b[influence]]);
+								if (table[v].b[influence] < map.size())
+								{
+									table[v].b[influence] = static_cast<unsigned short>(map[table[v].b[influence]]);
+								}
 							}
 						}
 						surf.blendVertsTable = table;
