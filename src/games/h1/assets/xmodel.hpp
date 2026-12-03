@@ -15,6 +15,7 @@ namespace zonetool::h1
 
 	public:
 		XModel* parse(std::string name, zone_memory* mem);
+		XModel* parse_composite(const std::string& name, const std::string& path, zone_memory* mem);
 
 		void init(const std::string& name, zone_memory* mem) override;
 		void prepare(zone_buffer* buf, zone_memory* mem) override;

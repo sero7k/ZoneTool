@@ -31,8 +31,53 @@ namespace zonetool::h1
 		return nullptr;
 	}
 
+	// xmodel\\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...]}
+	// Builds <name> as a copy of the base model that draws the parts with it (compositeModels).
+	// Used for guns that the source game assembles from parts at runtime (AW loot weapons).
+	XModel* xmodel::parse_composite(const std::string& name, const std::string& path, zone_memory* mem)
+	{
+		auto file = filesystem::file(path);
+		file.open("rb");
+		const auto bytes = file.read_bytes(file.size());
+		file.close();
+
+		const auto data = nlohmann::json::parse(bytes);
+		const auto base = data["base"].get<std::string>();
+		const auto& parts = data["parts"];
+
+		if (parts.size() > 7)
+		{
+			ZONETOOL_FATAL("composite xmodel \"%s\": %zu parts, the limit is 7", name.data(), parts.size());
+		}
+
+		auto* asset = this->parse(base, mem);
+		if (!asset)
+		{
+			ZONETOOL_FATAL("composite xmodel \"%s\": base model \"%s\" not found", name.data(), base.data());
+		}
+
+		ZONETOOL_INFO("Parsing composite xmodel \"%s\" (base \"%s\", %zu parts)...", name.data(), base.data(), parts.size());
+
+		asset->name = mem->duplicate_string(name);
+		asset->numCompositeModels = static_cast<unsigned char>(parts.size());
+		asset->compositeModels = mem->allocate<XModel*>(parts.size());
+		for (auto i = 0u; i < parts.size(); i++)
+		{
+			asset->compositeModels[i] = mem->allocate<XModel>();
+			asset->compositeModels[i]->name = mem->duplicate_string(parts[i].get<std::string>());
+		}
+
+		return asset;
+	}
+
 	XModel* xmodel::parse(std::string name, zone_memory* mem)
 	{
+		const auto composite_path = "xmodel\\"s + name + ".composite.json";
+		if (filesystem::file(composite_path).exists())
+		{
+			return this->parse_composite(name, composite_path, mem);
+		}
+
 		const auto path = "xmodel\\"s + name + ".xmb";
 
 		assetmanager::reader read(mem);
