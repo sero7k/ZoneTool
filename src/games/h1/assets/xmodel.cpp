@@ -481,13 +481,13 @@ namespace zonetool::h1
 							{
 								for (auto influence = 0; influence <= k; influence++)
 								{
-									auto& offset = blend[pos + (influence == 0 ? 0 : 2 * influence - 1)];
-									if (offset / 64u >= map.size())
+									auto& blend_offset = blend[pos + (influence == 0 ? 0 : 2 * influence - 1)];
+									if (blend_offset / 64u >= map.size())
 									{
 										ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has a blend bone out of range", name.data(), part->name);
 									}
-									const auto bone = map[offset / 64];
-									offset = static_cast<XBlendInfo>(bone * 64);
+									const auto bone = map[blend_offset / 64];
+									blend_offset = static_cast<XBlendInfo>(bone * 64);
 									add_bone_to_part_bits(surf.partBits, bone);
 								}
 								pos += 1 + 2 * k;

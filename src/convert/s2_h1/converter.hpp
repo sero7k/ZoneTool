@@ -22,6 +22,8 @@
 #include "assets/xmodel.hpp"
 #include "assets/xanim.hpp"
 #include "assets/scriptable.hpp"
+#include "assets/aipaths.hpp"
+#include "assets/weapon.hpp"
 
 namespace zonetool::s2::converter::h1
 {

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "xanim.hpp"
+#include "rig/xanim_retarget.hpp"
 
 namespace zonetool::s2::converter::h1::xanim
 {
@@ -233,6 +234,25 @@ namespace zonetool::s2::converter::h1::xanim
 			return false;
 		}
 
+		dump(asset);
+		return dumped_anims.contains(name);
+	}
+
+	bool dump_view_anim(const std::string& name)
+	{
+		if (dumped_anims.contains(name))
+		{
+			return true;
+		}
+
+		const auto asset = db_find_x_asset_header_safe(ASSET_TYPE_XANIM, name).parts;
+		if (!asset)
+		{
+			return false;
+		}
+
+		static std::deque<std::optional<zone_memory>> retarget_memory;
+		xanim_retarget::retarget(asset, retarget_memory.emplace_back());
 		dump(asset);
 		return dumped_anims.contains(name);
 	}

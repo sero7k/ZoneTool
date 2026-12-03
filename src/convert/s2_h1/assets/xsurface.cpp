@@ -13,14 +13,15 @@ namespace zonetool::s2::converter::h1::xsurface
 
 		std::unordered_set<std::string> dumped_surfs;
 
-		std::optional<vertex_streams> map_vertex_streams(const XSurface* surface, const std::string& data)
+		std::optional<vertex_streams> map_vertex_streams(const XSurface* surface, const std::string& data, const std::size_t alignment,
+			const bool uv2_after_skin, std::size_t& offset)
 		{
 			const auto vert_count = static_cast<std::size_t>(surface->vertCount);
-			std::size_t offset = 0;
+			offset = 0;
 
 			const auto take = [&](const std::size_t size) -> const char*
 			{
-				offset = (offset + 7) & ~7ull;
+				offset = (offset + alignment - 1) & ~(alignment - 1);
 				const auto start = offset;
 				offset += size;
 				return data.data() + start;
@@ -35,7 +36,7 @@ namespace zonetool::s2::converter::h1::xsurface
 			streams.normals = reinterpret_cast<const std::uint32_t*>(take(vert_count * 4));
 			streams.tangents = reinterpret_cast<const std::uint32_t*>(take(vert_count * 4));
 
-			if (surface->flags & XSURFACE_FLAG_LIGHTMAP_UV)
+			if ((surface->flags & XSURFACE_FLAG_LIGHTMAP_UV) && !uv2_after_skin)
 			{
 				take(vert_count * 4);
 			}
@@ -50,12 +51,65 @@ namespace zonetool::s2::converter::h1::xsurface
 				streams.skin = reinterpret_cast<const XSurfaceSkinVertex*>(take(vert_count * sizeof(XSurfaceSkinVertex)));
 			}
 
+			if ((surface->flags & XSURFACE_FLAG_LIGHTMAP_UV) && uv2_after_skin)
+			{
+				take(vert_count * 4);
+			}
+
 			if (offset > data.size())
 			{
 				return {};
 			}
 
 			return streams;
+		}
+
+		bool valid_skin(const XSurface* surface, const vertex_streams& streams)
+		{
+			if (!streams.skin)
+			{
+				return true;
+			}
+
+			for (auto i = 0; i < surface->vertCount; i++)
+			{
+				if (streams.skin[i].count < 1 || streams.skin[i].count > 4)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		std::optional<vertex_streams> map_vertex_streams(const XSurface* surface, const std::string& data)
+		{
+			std::optional<vertex_streams> fallback;
+			for (const auto uv2_after_skin : {false, true})
+			{
+				for (const auto alignment : {8ull, 4ull})
+				{
+					std::size_t size{};
+					const auto streams = map_vertex_streams(surface, data, alignment, uv2_after_skin, size);
+					if (streams && size == data.size() && valid_skin(surface, *streams))
+					{
+						return streams;
+					}
+
+					if (streams && !fallback)
+					{
+						fallback = streams;
+					}
+				}
+			}
+
+			if (!fallback)
+			{
+				ZONETOOL_WARNING("vertex streams: flags 0x%X, %u verts, %u tris, %u uv sets do not fit %zu bytes",
+					surface->flags, surface->vertCount, surface->triCount, surface->uvSetCount, data.size());
+			}
+
+			return fallback;
 		}
 
 		std::optional<std::string> read_vertex_data(const XSurfaceShared* shared)
@@ -230,6 +284,8 @@ namespace zonetool::s2::converter::h1::xsurface
 				const auto count = streams.skin[i].count;
 				if (count < 1 || count > 4 || (i && count < streams.skin[i - 1].count))
 				{
+					ZONETOOL_WARNING("skin vertex %d of %u: %u weights after %u, %u rigid lists", i, surface->vertCount, count,
+						i ? streams.skin[i - 1].count : 0u, surface->rigidVertListCount);
 					return false;
 				}
 
@@ -293,6 +349,59 @@ namespace zonetool::s2::converter::h1::xsurface
 			}
 		}
 
+		struct sorted_skin
+		{
+			std::vector<std::uint16_t> new_index;
+			std::vector<float> positions;
+			std::vector<std::uint32_t> colors;
+			std::vector<std::uint32_t> tex_coords;
+			std::vector<std::uint32_t> normals;
+			std::vector<std::uint32_t> tangents;
+			std::vector<XSurfaceSkinVertex> skin;
+		};
+
+		void sort_skin_vertices(const XSurface* surface, vertex_streams& streams, sorted_skin& sorted)
+		{
+			const auto count = static_cast<std::size_t>(surface->vertCount);
+			std::vector<std::uint16_t> order(count);
+			std::iota(order.begin(), order.end(), static_cast<std::uint16_t>(0));
+			std::ranges::stable_sort(order, [&](const std::uint16_t a, const std::uint16_t b)
+			{
+				return streams.skin[a].count < streams.skin[b].count;
+			});
+
+			if (std::ranges::is_sorted(order))
+			{
+				return;
+			}
+
+			sorted.new_index.resize(count);
+			sorted.positions.resize(count * 3);
+			sorted.colors.resize(count);
+			sorted.tex_coords.resize(count);
+			sorted.normals.resize(count);
+			sorted.tangents.resize(count);
+			sorted.skin.resize(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				const auto source = order[i];
+				sorted.new_index[source] = static_cast<std::uint16_t>(i);
+				std::memcpy(&sorted.positions[i * 3], &streams.positions[source * 3], sizeof(float) * 3);
+				sorted.colors[i] = streams.colors[source];
+				sorted.tex_coords[i] = streams.tex_coords[source];
+				sorted.normals[i] = streams.normals[source];
+				sorted.tangents[i] = streams.tangents[source];
+				sorted.skin[i] = streams.skin[source];
+			}
+
+			streams.positions = sorted.positions.data();
+			streams.colors = sorted.colors.data();
+			streams.tex_coords = sorted.tex_coords.data();
+			streams.normals = sorted.normals.data();
+			streams.tangents = sorted.tangents.data();
+			streams.skin = sorted.skin.data();
+		}
+
 		bool convert_surface(const char* name, const XSurface* surface, const bool keep_colors, const std::uint32_t forced_color_bits,
 			const bool reactive, const reactive_parts& parts, zonetool::h1::XSurface* new_surface, utils::memory::allocator& allocator)
 		{
@@ -303,11 +412,17 @@ namespace zonetool::s2::converter::h1::xsurface
 				return false;
 			}
 
-			const auto streams = map_vertex_streams(surface, *data);
+			auto streams = map_vertex_streams(surface, *data);
 			if (!streams)
 			{
 				ZONETOOL_WARNING("XModelSurfs \"%s\" has vertex data with flags 0x%X that does not fit", name, surface->flags);
 				return false;
+			}
+
+			sorted_skin sorted;
+			if (streams->skin && !surface->rigidVertListCount)
+			{
+				sort_skin_vertices(surface, *streams, sorted);
 			}
 
 			const auto vertex_color_flags = zonetool::h1::SURF_FLAG_VERTCOL_GREY | zonetool::h1::SURF_FLAG_VERTCOL_NONE;
@@ -320,7 +435,16 @@ namespace zonetool::s2::converter::h1::xsurface
 			new_surface->triIndices = allocator.allocate_array<zonetool::h1::Face>(surface->triCount);
 			new_surface->triIndices2 = allocator.allocate_array<zonetool::h1::Face>(surface->triCount);
 			std::memcpy(new_surface->triIndices, tri_indices, surface->triCount * sizeof(zonetool::h1::Face));
-			std::memcpy(new_surface->triIndices2, tri_indices, surface->triCount * sizeof(zonetool::h1::Face));
+			if (!sorted.new_index.empty())
+			{
+				auto* indices = reinterpret_cast<std::uint16_t*>(new_surface->triIndices);
+				for (auto i = 0u; i < surface->triCount * 3u; i++)
+				{
+					indices[i] = sorted.new_index[indices[i]];
+				}
+			}
+
+			std::memcpy(new_surface->triIndices2, new_surface->triIndices, surface->triCount * sizeof(zonetool::h1::Face));
 
 			convert_vertices(surface, *streams, new_surface, keep_colors, forced_color_bits, allocator);
 			if (reactive && !streams->skin)

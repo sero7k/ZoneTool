@@ -46,6 +46,7 @@ namespace zonetool::s2::converter::h1::techset
 	};
 
 	void set_h1_folder(const std::filesystem::path& folder);
+	const std::filesystem::path& h1_game_folder();
 
 	std::string select(const std::string& s2_techset);
 	const h1_techset_source* find_source(const std::string& h1_techset);

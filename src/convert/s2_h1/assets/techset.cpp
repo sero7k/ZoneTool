@@ -588,6 +588,11 @@ namespace zonetool::s2::converter::h1::techset
 		h1_folder = folder;
 	}
 
+	const std::filesystem::path& h1_game_folder()
+	{
+		return h1_folder;
+	}
+
 	std::string select(const std::string& s2_techset)
 	{
 		if (find_source(s2_techset))

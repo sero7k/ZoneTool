@@ -4,6 +4,7 @@
 
 #include <game.hpp>
 #include <io/output_cache.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::s2
 {
@@ -349,10 +350,11 @@ namespace zonetool::s2
 		const auto required_zones = load_required_zones(converter, zone_path);
 		const auto zone = load_zone(zone_path);
 
+		const auto names = utils::string::split(name, ',');
 		std::vector<const loaded_asset*> assets;
 		for (const auto& entry : zone->assets)
 		{
-			if (entry.type == type && !entry.referenced && (name == "*" || name == get_asset_name(entry.type, entry.header)))
+			if (entry.type == type && !entry.referenced && (name == "*" || std::ranges::find(names, get_asset_name(entry.type, entry.header)) != names.end()))
 			{
 				assets.emplace_back(&entry);
 			}

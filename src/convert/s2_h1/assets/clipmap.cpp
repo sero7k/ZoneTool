@@ -205,6 +205,26 @@ namespace zonetool::s2::converter::h1::clipmap
 			std::map<std::pair<std::uint32_t, std::uint16_t>, std::optional<zonetool::h1::CollisionAabbTree>> filtered_trees;
 			std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<std::uint32_t, std::uint32_t>> converted_roots;
 
+			std::optional<std::uint32_t> find_side(const cbrushside_t* side, const std::array<std::uint32_t, transient_zone_count>& side_base) const
+			{
+				for (auto z = 0u; z < transient_zone_count; z++)
+				{
+					const auto zone = this->zones[z];
+					if (!zone || !zone->bCollisionData.brushSides)
+					{
+						continue;
+					}
+
+					const auto* begin = zone->bCollisionData.brushSides;
+					if (side >= begin && side < begin + zone->bCollisionData.numBrushSides)
+					{
+						return side_base[z] + static_cast<std::uint32_t>(side - begin);
+					}
+				}
+
+				return {};
+			}
+
 			void convert_brushes(zonetool::h1::ClipInfo& new_info)
 			{
 				const auto& table = this->info.transientZones;
@@ -256,7 +276,20 @@ namespace zonetool::s2::converter::h1::clipmap
 						const auto& brush = zone_data.brushes[local];
 						auto& new_brush = data.brushes[id];
 						new_brush.numsides = static_cast<unsigned short>(brush.numsides);
-						new_brush.sides = brush.numsides ? &data.brushSides[side_base[z] + (brush.sides - zone_data.brushSides)] : nullptr;
+						new_brush.sides = nullptr;
+						if (brush.numsides)
+						{
+							const auto side = this->find_side(brush.sides, side_base);
+							if (side && *side + brush.numsides <= data.numBrushSides)
+							{
+								new_brush.sides = &data.brushSides[*side];
+							}
+							else
+							{
+								ZONETOOL_WARNING("clipMap \"%s\": brush %u has sides outside the transient zone side arrays, the brush is empty", this->asset->name, id);
+								new_brush.numsides = 0;
+							}
+						}
 						std::memcpy(new_brush.axialMaterialNum, brush.axialMaterialNum, sizeof(new_brush.axialMaterialNum));
 						data.brushBounds[id] = std::bit_cast<zonetool::h1::Bounds>(zone_data.brushBounds[local]);
 						data.brushContents[id] = static_cast<int>(zone_data.brushContents[local]);

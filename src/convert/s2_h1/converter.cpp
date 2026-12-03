@@ -188,6 +188,12 @@ namespace zonetool::convert::s2_h1
 			case source::ASSET_TYPE_RAWFILE:
 				target::rawfile::dump(header_as<source::RawFile>(header));
 				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::dump(header_as<source::WeaponCompleteDef>(header));
+				break;
+			case source::ASSET_TYPE_PATHDATA:
+				target::aipaths::dump(header_as<source::PathData>(header));
+				break;
 			case source::ASSET_TYPE_SCRIPTFILE:
 				target::scriptfile::dump(header_as<source::ScriptFile>(header));
 				break;

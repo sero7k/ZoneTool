@@ -64,7 +64,7 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 
 		bool is_sprite(const FxElemType type)
 		{
-			return type <= FX_ELEM_TYPE_LINE || type == FX_ELEM_TYPE_TRAIL || type == FX_ELEM_TYPE_CLOUD || type == FX_ELEM_TYPE_SPARK_CLOUD
+			return type <= FX_ELEM_TYPE_FLARE || type == FX_ELEM_TYPE_CLOUD || type == FX_ELEM_TYPE_SPARK_CLOUD
 				|| type == FX_ELEM_TYPE_SPARK_FOUNTAIN;
 		}
 
@@ -356,6 +356,27 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 			return elem.visuals.instance.vectorFieldName && vectorfield::dump_used(elem.visuals.instance.vectorFieldName);
 		}
 
+		bool has_materials(const zonetool::h1::FxElemDef& elem)
+		{
+			const auto type = elem.elemType;
+			const auto uses_material = type <= zonetool::h1::FX_ELEM_TYPE_FLARE || type == zonetool::h1::FX_ELEM_TYPE_CLOUD
+				|| type == zonetool::h1::FX_ELEM_TYPE_SPARK_CLOUD || type == zonetool::h1::FX_ELEM_TYPE_SPARK_FOUNTAIN;
+			if (!uses_material || !elem.visualCount)
+			{
+				return true;
+			}
+
+			if (elem.visualCount == 1)
+			{
+				return elem.visuals.instance.material != nullptr;
+			}
+
+			return elem.visuals.array && std::all_of(elem.visuals.array, elem.visuals.array + elem.visualCount, [](const zonetool::h1::FxElemVisuals& visual)
+			{
+				return visual.material != nullptr;
+			});
+		}
+
 		int convert_elems(const FxEffectDef* asset, const int first, const int count, std::vector<zonetool::h1::FxElemDef>& result,
 			utils::memory::allocator& allocator)
 		{
@@ -374,6 +395,13 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 				}
 
 				convert_elem(elem, result.emplace_back(), allocator);
+				if (!has_materials(result.back()))
+				{
+					ZONETOOL_WARNING("Effect \"%s\": dropped a %d elem that has no material", asset->name, elem.elemType);
+					result.pop_back();
+					continue;
+				}
+
 				converted++;
 			}
 
