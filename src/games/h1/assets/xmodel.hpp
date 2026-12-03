@@ -16,6 +16,7 @@ namespace zonetool::h1
 	public:
 		XModel* parse(std::string name, zone_memory* mem);
 		XModel* parse_composite(const std::string& name, const std::string& path, zone_memory* mem);
+		static std::unordered_map<std::string, XModelSurfs*>& generated_surfs();
 
 		void init(const std::string& name, zone_memory* mem) override;
 		void prepare(zone_buffer* buf, zone_memory* mem) override;

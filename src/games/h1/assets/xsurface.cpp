@@ -1,5 +1,6 @@
 #include "std_include.hpp"
 #include "xsurface.hpp"
+#include "xmodel.hpp"
 
 namespace zonetool::h1
 {
@@ -113,6 +114,12 @@ namespace zonetool::h1
 		{
 			this->asset_ = mem->allocate<typename std::remove_reference<decltype(*this->asset_)>::type>();
 			this->asset_->name = mem->duplicate_string(name);
+			return;
+		}
+
+		if (const auto generated = xmodel::generated_surfs().find(name); generated != xmodel::generated_surfs().end())
+		{
+			this->asset_ = generated->second;
 			return;
 		}
 

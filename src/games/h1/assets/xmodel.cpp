@@ -31,9 +31,133 @@ namespace zonetool::h1
 		return nullptr;
 	}
 
-	// xmodel\\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...]}
-	// Builds <name> as a copy of the base model that draws the parts with it (compositeModels).
-	// Used for guns that the source game assembles from parts at runtime (AW loot weapons).
+	namespace
+	{
+		// rotation (quat x y z w) and translation of a bone in model space
+		struct bone_pose
+		{
+			float quat[4];
+			float trans[3];
+		};
+
+		void quat_rotate(const float* q, const float* v, float* out)
+		{
+			// out = q * v * q^-1
+			const float x = q[0], y = q[1], z = q[2], w = q[3];
+			const float tx = 2.0f * (y * v[2] - z * v[1]);
+			const float ty = 2.0f * (z * v[0] - x * v[2]);
+			const float tz = 2.0f * (x * v[1] - y * v[0]);
+			out[0] = v[0] + w * tx + (y * tz - z * ty);
+			out[1] = v[1] + w * ty + (z * tx - x * tz);
+			out[2] = v[2] + w * tz + (x * ty - y * tx);
+		}
+
+		void quat_multiply(const float* a, const float* b, float* out)
+		{
+			const float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
+			const float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
+			const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
+			const float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+			out[0] = x; out[1] = y; out[2] = z; out[3] = w;
+		}
+
+		// pose * point
+		void transform_point(const bone_pose& pose, const float* v, float* out)
+		{
+			quat_rotate(pose.quat, v, out);
+			out[0] += pose.trans[0];
+			out[1] += pose.trans[1];
+			out[2] += pose.trans[2];
+		}
+
+		bone_pose combine(const bone_pose& parent, const bone_pose& local)
+		{
+			bone_pose result{};
+			quat_multiply(parent.quat, local.quat, result.quat);
+			transform_point(parent, local.trans, result.trans);
+			return result;
+		}
+
+		bool is_identity(const bone_pose& pose)
+		{
+			return std::abs(pose.quat[0]) < 1e-5f && std::abs(pose.quat[1]) < 1e-5f && std::abs(pose.quat[2]) < 1e-5f;
+		}
+
+		std::uint32_t rotate_packed_unit_vec(const float* quat, const std::uint32_t packed)
+		{
+			float value[3]{};
+			for (auto i = 0; i < 3; i++)
+			{
+				value[i] = static_cast<float>((packed >> (i * 10)) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+			}
+
+			float rotated[3]{};
+			quat_rotate(quat, value, rotated);
+
+			std::uint32_t result = packed & 0xC0000000;
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto component = static_cast<std::uint32_t>(std::floor((std::clamp(rotated[i], -1.0f, 1.0f) + 1.0f) * 0.5f * 1023.0f + 0.5f));
+				result |= (component & 0x3FF) << (i * 10);
+			}
+			return result;
+		}
+
+		void add_bone_to_part_bits(int* part_bits, const int bone)
+		{
+			part_bits[bone >> 5] |= static_cast<int>(0x80000000u >> (bone & 31));
+		}
+
+		// model space pose of every bone, from the root base poses and the local tag transforms
+		std::vector<bone_pose> model_poses(const XModel* model)
+		{
+			std::vector<bone_pose> poses(model->numBones);
+			for (auto i = 0; i < model->numBones; i++)
+			{
+				if (i < model->numRootBones || !model->parentList)
+				{
+					std::memcpy(poses[i].quat, model->baseMat[i].quat, sizeof(float) * 4);
+					std::memcpy(poses[i].trans, model->baseMat[i].trans, sizeof(float) * 3);
+					continue;
+				}
+
+				const auto child = i - model->numRootBones;
+				bone_pose local{};
+				local.quat[0] = static_cast<float>(model->tagAngles[child].x) / 32767.0f;
+				local.quat[1] = static_cast<float>(model->tagAngles[child].y) / 32767.0f;
+				local.quat[2] = static_cast<float>(model->tagAngles[child].z) / 32767.0f;
+				local.quat[3] = static_cast<float>(model->tagAngles[child].base) / 32767.0f;
+				local.trans[0] = model->tagPositions[child].x;
+				local.trans[1] = model->tagPositions[child].y;
+				local.trans[2] = model->tagPositions[child].z;
+				poses[i] = combine(poses[i - model->parentList[child]], local);
+			}
+			return poses;
+		}
+
+		template <typename T>
+		T* grow(zone_memory* mem, const T* source, const std::size_t old_count, const std::size_t new_count)
+		{
+			auto* result = mem->allocate<T>(new_count);
+			if (source && old_count)
+			{
+				std::memcpy(result, source, sizeof(T) * old_count);
+			}
+			return result;
+		}
+	}
+
+	std::unordered_map<std::string, XModelSurfs*>& xmodel::generated_surfs()
+	{
+		static std::unordered_map<std::string, XModelSurfs*> surfs;
+		return surfs;
+	}
+
+	// xmodel\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...]}
+	// Builds <name> from the base model with the geometry of the parts merged in. Used for guns that the
+	// source game assembles from parts at runtime (AW loot weapons): a part's root bone (tag_range,
+	// tag_loot, tag_scope...) is a bone of the base model, and the part goes where that bone is.
+	// Parts must be rigid (no skinned verts). Bones of a part that the base lacks (tag_flash) are added.
 	XModel* xmodel::parse_composite(const std::string& name, const std::string& path, zone_memory* mem)
 	{
 		auto file = filesystem::file(path);
@@ -42,31 +166,322 @@ namespace zonetool::h1
 		file.close();
 
 		const auto data = nlohmann::json::parse(bytes);
-		const auto base = data["base"].get<std::string>();
-		const auto& parts = data["parts"];
+		const auto base_name = data["base"].get<std::string>();
 
-		if (parts.size() > 7)
+		auto* base = this->parse(base_name, mem);
+		if (!base)
 		{
-			ZONETOOL_FATAL("composite xmodel \"%s\": %zu parts, the limit is 7", name.data(), parts.size());
+			ZONETOOL_FATAL("composite xmodel \"%s\": base model \"%s\" not found", name.data(), base_name.data());
 		}
 
-		auto* asset = this->parse(base, mem);
-		if (!asset)
+		ZONETOOL_INFO("Parsing composite xmodel \"%s\" (base \"%s\", %zu parts)...", name.data(), base_name.data(), data["parts"].size());
+
+		std::vector<XModel*> parts;
+		for (const auto& part_name : data["parts"])
 		{
-			ZONETOOL_FATAL("composite xmodel \"%s\": base model \"%s\" not found", name.data(), base.data());
+			auto* part = this->parse(part_name.get<std::string>(), mem);
+			if (!part)
+			{
+				ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" not found", name.data(), part_name.get<std::string>().data());
+			}
+			parts.emplace_back(part);
 		}
 
-		ZONETOOL_INFO("Parsing composite xmodel \"%s\" (base \"%s\", %zu parts)...", name.data(), base.data(), parts.size());
+		// bones
+		std::vector<std::string> bone_names;
+		for (auto i = 0; i < base->numBones; i++)
+		{
+			bone_names.emplace_back(this->get_script_string(&base->boneNames[i]));
+		}
 
+		const auto find_bone = [&](const std::string& bone) -> int
+		{
+			const auto itr = std::ranges::find(bone_names, bone);
+			return itr == bone_names.end() ? -1 : static_cast<int>(itr - bone_names.begin());
+		};
+
+		const auto base_poses = model_poses(base);
+		std::vector<bone_pose> poses = base_poses;
+
+		struct added_bone
+		{
+			int parent;
+			XModelAngle angle;
+			XModelTagPos pos;
+			unsigned char part_class;
+			XBoneInfo info;
+		};
+		std::vector<added_bone> added;
+
+		std::vector<std::vector<int>> part_bone_map(parts.size());
+		std::vector<bone_pose> part_offsets(parts.size());
+
+		for (auto p = 0u; p < parts.size(); p++)
+		{
+			auto* part = parts[p];
+			if (part->numRootBones != 1)
+			{
+				ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has %d root bones, 1 is supported", name.data(), part->name, part->numRootBones);
+			}
+
+			const std::string root = this->get_script_string(&part->boneNames[0]);
+			const auto root_index = find_bone(root);
+			if (root_index < 0)
+			{
+				ZONETOOL_FATAL("composite xmodel \"%s\": base model has no bone \"%s\" for part \"%s\"", name.data(), root.data(), part->name);
+			}
+
+			// part space -> model space: put the part root where the base bone is
+			const auto part_poses = model_poses(part);
+			bone_pose inverse_root{};
+			inverse_root.quat[0] = -part_poses[0].quat[0];
+			inverse_root.quat[1] = -part_poses[0].quat[1];
+			inverse_root.quat[2] = -part_poses[0].quat[2];
+			inverse_root.quat[3] = part_poses[0].quat[3];
+			float negated[3]{-part_poses[0].trans[0], -part_poses[0].trans[1], -part_poses[0].trans[2]};
+			quat_rotate(inverse_root.quat, negated, inverse_root.trans);
+			part_offsets[p] = combine(poses[root_index], inverse_root);
+
+			auto& map = part_bone_map[p];
+			map.resize(part->numBones);
+			map[0] = root_index;
+
+			for (auto b = 1; b < part->numBones; b++)
+			{
+				const std::string bone = this->get_script_string(&part->boneNames[b]);
+				const auto existing = find_bone(bone);
+				if (existing >= 0)
+				{
+					map[b] = existing;
+					continue;
+				}
+
+				const auto child = b - part->numRootBones;
+				added_bone entry{};
+				entry.parent = map[b - part->parentList[child]];
+				entry.angle = part->tagAngles[child];
+				entry.pos = part->tagPositions[child];
+				entry.part_class = part->partClassification ? part->partClassification[b] : 0;
+				entry.info = part->boneInfo ? part->boneInfo[b] : XBoneInfo{};
+				added.emplace_back(entry);
+
+				map[b] = static_cast<int>(bone_names.size());
+				bone_names.emplace_back(bone);
+				poses.emplace_back(combine(part_offsets[p], part_poses[b]));
+			}
+		}
+
+		const auto bone_count = bone_names.size();
+		if (bone_count > 128)
+		{
+			ZONETOOL_FATAL("composite xmodel \"%s\": %zu bones, the limit is 128", name.data(), bone_count);
+		}
+
+		auto* asset = mem->allocate<XModel>();
+		std::memcpy(asset, base, sizeof(XModel));
 		asset->name = mem->duplicate_string(name);
-		asset->numCompositeModels = static_cast<unsigned char>(parts.size());
-		asset->flags |= XMODEL_FLAG_COMPOSITE;
-		asset->compositeModels = mem->allocate<XModel*>(parts.size());
-		for (auto i = 0u; i < parts.size(); i++)
+
+		const auto old_bones = base->numBones;
+		const auto child_count = bone_count - base->numRootBones;
+		const auto old_child_count = old_bones - base->numRootBones;
+		asset->numBones = static_cast<unsigned char>(bone_count);
+		asset->boneNames = mem->allocate<scr_string_t>(bone_count);
+		for (auto i = 0u; i < bone_count; i++)
 		{
-			asset->compositeModels[i] = mem->allocate<XModel>();
-			asset->compositeModels[i]->name = mem->duplicate_string(parts[i].get<std::string>());
+			this->add_script_string(&asset->boneNames[i], mem->duplicate_string(bone_names[i]));
 		}
+
+		asset->parentList = grow(mem, base->parentList, old_child_count, child_count);
+		asset->tagAngles = grow(mem, base->tagAngles, old_child_count, child_count);
+		asset->tagPositions = grow(mem, base->tagPositions, old_child_count, child_count);
+		asset->partClassification = grow(mem, base->partClassification, old_bones, bone_count);
+		asset->baseMat = grow(mem, base->baseMat, old_bones, bone_count);
+		asset->boneInfo = grow(mem, base->boneInfo, old_bones, bone_count);
+
+		for (auto i = 0u; i < added.size(); i++)
+		{
+			const auto bone = old_bones + i;
+			const auto child = bone - base->numRootBones;
+			asset->parentList[child] = static_cast<unsigned char>(bone - added[i].parent);
+			asset->tagAngles[child] = added[i].angle;
+			asset->tagPositions[child] = added[i].pos;
+			asset->partClassification[bone] = added[i].part_class;
+			asset->boneInfo[bone] = added[i].info;
+
+			auto& mat = asset->baseMat[bone];
+			std::memcpy(mat.quat, poses[bone].quat, sizeof(mat.quat));
+			std::memcpy(mat.trans, poses[bone].trans, sizeof(mat.trans));
+			mat.transWeight = 2.0f;
+		}
+
+		// surfaces, per lod
+		std::vector<Material*> materials;
+		std::vector<unsigned short> inv_radius;
+		xsurface surface_loader;
+
+		for (auto lod = 0; lod < base->numLods; lod++)
+		{
+			auto* base_surfs = surface_loader.parse(base->lodInfo[lod].modelSurfs->name, mem);
+			if (!base_surfs)
+			{
+				ZONETOOL_FATAL("composite xmodel \"%s\": surfaces \"%s\" not found", name.data(), base->lodInfo[lod].modelSurfs->name);
+			}
+
+			std::vector<XSurface> surfs(base_surfs->surfs, base_surfs->surfs + base_surfs->numsurfs);
+			for (auto i = 0; i < base->lodInfo[lod].numsurfs; i++)
+			{
+				materials.emplace_back(base->materialHandles[base->lodInfo[lod].surfIndex + i]);
+				inv_radius.emplace_back(base->invHighMipRadius ? base->invHighMipRadius[base->lodInfo[lod].surfIndex + i] : 0);
+			}
+
+			for (auto p = 0u; p < parts.size(); p++)
+			{
+				auto* part = parts[p];
+				const auto part_lod = std::min(lod, static_cast<int>(part->numLods) - 1);
+				auto* part_surfs = surface_loader.parse(part->lodInfo[part_lod].modelSurfs->name, mem);
+				if (!part_surfs)
+				{
+					ZONETOOL_FATAL("composite xmodel \"%s\": surfaces \"%s\" not found", name.data(), part->lodInfo[part_lod].modelSurfs->name);
+				}
+
+				const auto& offset = part_offsets[p];
+				const auto& map = part_bone_map[p];
+
+				for (auto s = 0; s < part_surfs->numsurfs; s++)
+				{
+					XSurface surf = part_surfs->surfs[s];
+					for (auto count : surf.blendVertCounts)
+					{
+						if (count)
+						{
+							ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has skinned verts, only rigid parts are supported", name.data(), part->name);
+						}
+					}
+					if (surf.subdiv || surf.blendShapesCount || (surf.flags & 8))
+					{
+						ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" uses subdiv, blend shapes or motion verts", name.data(), part->name);
+					}
+
+					// verts: part space -> model space
+					auto* verts = mem->allocate<GfxPackedVertex>(surf.vertCount);
+					std::memcpy(verts, surf.verts0.packedVerts0, sizeof(GfxPackedVertex) * surf.vertCount);
+					const auto rotate = !is_identity(offset);
+					for (auto v = 0; v < surf.vertCount; v++)
+					{
+						float position[3]{};
+						transform_point(offset, verts[v].xyz, position);
+						std::memcpy(verts[v].xyz, position, sizeof(position));
+						if (rotate)
+						{
+							verts[v].normal.packed = rotate_packed_unit_vec(offset.quat, verts[v].normal.packed);
+							verts[v].tangent.packed = rotate_packed_unit_vec(offset.quat, verts[v].tangent.packed);
+						}
+					}
+					surf.verts0.packedVerts0 = verts;
+
+					if (surf.unknown0)
+					{
+						auto* positions = mem->allocate<UnknownXSurface0>(surf.vertCount);
+						std::memcpy(positions, surf.unknown0, sizeof(UnknownXSurface0) * surf.vertCount);
+						for (auto v = 0; v < surf.vertCount; v++)
+						{
+							float position[3]{};
+							transform_point(offset, positions[v].xyz, position);
+							std::memcpy(positions[v].xyz, position, sizeof(position));
+							if (rotate)
+							{
+								positions[v].normal.packed = rotate_packed_unit_vec(offset.quat, positions[v].normal.packed);
+							}
+						}
+						surf.unknown0 = positions;
+					}
+
+					// rigid lists: part bones -> model bones
+					std::memset(surf.partBits, 0, sizeof(surf.partBits));
+					auto* lists = mem->allocate<XRigidVertList>(surf.rigidVertListCount);
+					for (auto l = 0; l < surf.rigidVertListCount; l++)
+					{
+						lists[l] = surf.rigidVertLists[l];
+						const auto bone = map[lists[l].boneOffset / 64];
+						lists[l].boneOffset = static_cast<unsigned short>(bone * 64);
+						lists[l].collisionTree = nullptr;
+						add_bone_to_part_bits(surf.partBits, bone);
+					}
+					surf.rigidVertLists = lists;
+					surfs.emplace_back(surf);
+
+					materials.emplace_back(part->materialHandles[part->lodInfo[part_lod].surfIndex + s]);
+					inv_radius.emplace_back(part->invHighMipRadius ? part->invHighMipRadius[part->lodInfo[part_lod].surfIndex + s] : 0);
+				}
+			}
+
+			auto* merged = mem->allocate<XModelSurfs>();
+			merged->name = mem->duplicate_string(utils::string::va("%s_lod%d", name.data(), lod));
+			merged->numsurfs = static_cast<unsigned short>(surfs.size());
+			merged->surfs = mem->allocate<XSurface>(surfs.size());
+			std::ranges::copy(surfs, merged->surfs);
+			for (const auto& surf : surfs)
+			{
+				for (auto bits = 0; bits < 8; bits++)
+				{
+					merged->partBits[bits] |= surf.partBits[bits];
+				}
+			}
+			generated_surfs()[merged->name] = merged;
+
+			auto& info = asset->lodInfo[lod];
+			info.surfIndex = static_cast<unsigned short>(materials.size() - surfs.size());
+			info.numsurfs = static_cast<unsigned short>(surfs.size());
+			info.modelSurfs = merged;
+			std::memcpy(info.partBits, merged->partBits, sizeof(info.partBits));
+		}
+
+		if (materials.size() > 255)
+		{
+			ZONETOOL_FATAL("composite xmodel \"%s\": %zu surfaces, the limit is 255", name.data(), materials.size());
+		}
+
+		asset->numsurfs = static_cast<unsigned char>(materials.size());
+		asset->materialHandles = mem->allocate<Material*>(materials.size());
+		std::ranges::copy(materials, asset->materialHandles);
+		asset->invHighMipRadius = mem->allocate<unsigned short>(inv_radius.size());
+		std::ranges::copy(inv_radius, asset->invHighMipRadius);
+
+		// bounds: grow the base bounds by the parts
+		float mins[3], maxs[3];
+		for (auto i = 0; i < 3; i++)
+		{
+			mins[i] = base->bounds.midPoint[i] - base->bounds.halfSize[i];
+			maxs[i] = base->bounds.midPoint[i] + base->bounds.halfSize[i];
+		}
+		for (auto p = 0u; p < parts.size(); p++)
+		{
+			for (auto corner = 0; corner < 8; corner++)
+			{
+				float point[3]{};
+				for (auto i = 0; i < 3; i++)
+				{
+					const auto sign = (corner >> i) & 1 ? 1.0f : -1.0f;
+					point[i] = parts[p]->bounds.midPoint[i] + sign * parts[p]->bounds.halfSize[i];
+				}
+				float moved[3]{};
+				transform_point(part_offsets[p], point, moved);
+				for (auto i = 0; i < 3; i++)
+				{
+					mins[i] = std::min(mins[i], moved[i]);
+					maxs[i] = std::max(maxs[i], moved[i]);
+				}
+			}
+		}
+		float radius_squared = 0.0f;
+		for (auto i = 0; i < 3; i++)
+		{
+			asset->bounds.midPoint[i] = (mins[i] + maxs[i]) * 0.5f;
+			asset->bounds.halfSize[i] = (maxs[i] - mins[i]) * 0.5f;
+			const auto extent = std::max(std::abs(mins[i]), std::abs(maxs[i]));
+			radius_squared += extent * extent;
+		}
+		asset->radius = std::max(base->radius, std::sqrt(radius_squared));
 
 		return asset;
 	}
