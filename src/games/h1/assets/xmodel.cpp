@@ -60,6 +60,7 @@ namespace zonetool::h1
 
 		asset->name = mem->duplicate_string(name);
 		asset->numCompositeModels = static_cast<unsigned char>(parts.size());
+		asset->flags |= XMODEL_FLAG_COMPOSITE;
 		asset->compositeModels = mem->allocate<XModel*>(parts.size());
 		for (auto i = 0u; i < parts.size(); i++)
 		{
