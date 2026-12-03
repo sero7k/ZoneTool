@@ -8,6 +8,7 @@ namespace zonetool::h1
 	private:
 		std::string name_;
 		XModel* asset_ = nullptr;
+		std::vector<std::string> extra_materials_;
 
 		std::vector<std::pair<scr_string_t*, const char*>> script_strings;
 		void add_script_string(scr_string_t* ptr, const char* str);

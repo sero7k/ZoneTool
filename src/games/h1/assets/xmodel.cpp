@@ -153,7 +153,7 @@ namespace zonetool::h1
 		return surfs;
 	}
 
-	// xmodel\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...], "material_suffix": "_camo" (optional)}
+	// xmodel\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...], "material_suffix": "_camo", "companion_materials": ["_exclusion"] (optional)}
 	// Builds <name> from the base model with the geometry of the parts merged in. Used for guns that the
 	// source game assembles from parts at runtime (AW loot weapons): a part's root bone (tag_range,
 	// tag_loot, tag_scope...) is a bone of the base model, and the part goes where that bone is.
@@ -569,6 +569,18 @@ namespace zonetool::h1
 				*copy = *material;
 				copy->name = mem->duplicate_string(renamed);
 				material = copy;
+
+				if (data.contains("companion_materials") && renamed.ends_with("_camo"))
+				{
+					for (const auto& companion : data["companion_materials"])
+					{
+						const auto companion_name = renamed.substr(0, renamed.size() - 5) + companion.get<std::string>();
+						if (filesystem::file("materials\\"s + companion_name + ".json").exists())
+						{
+							this->extra_materials_.emplace_back(companion_name);
+						}
+					}
+				}
 			}
 		}
 
@@ -791,6 +803,11 @@ namespace zonetool::h1
 			{
 				zone->add_asset_of_type(ASSET_TYPE_MATERIAL, data->materialHandles[i]->name);
 			}
+		}
+
+		for (const auto& material : this->extra_materials_)
+		{
+			zone->add_asset_of_type(ASSET_TYPE_MATERIAL, material);
 		}
 
 		// XSurfaces
