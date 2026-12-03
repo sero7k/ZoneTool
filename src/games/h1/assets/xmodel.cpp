@@ -187,6 +187,39 @@ namespace zonetool::h1
 			parts.emplace_back(part);
 		}
 
+		// a part can hang off a bone that another part adds (tag_damage on the barrel part):
+		// order the parts so that every root bone exists when its part is merged
+		{
+			std::vector<std::string> known;
+			for (auto i = 0; i < base->numBones; i++)
+			{
+				known.emplace_back(this->get_script_string(&base->boneNames[i]));
+			}
+
+			std::vector<XModel*> ordered;
+			while (!parts.empty())
+			{
+				const auto itr = std::ranges::find_if(parts, [&](XModel* part)
+				{
+					return std::ranges::find(known, std::string(this->get_script_string(&part->boneNames[0]))) != known.end();
+				});
+
+				if (itr == parts.end())
+				{
+					ZONETOOL_FATAL("composite xmodel \"%s\": no bone \"%s\" for part \"%s\"", name.data(),
+						this->get_script_string(&parts.front()->boneNames[0]), parts.front()->name);
+				}
+
+				for (auto b = 0; b < (*itr)->numBones; b++)
+				{
+					known.emplace_back(this->get_script_string(&(*itr)->boneNames[b]));
+				}
+				ordered.emplace_back(*itr);
+				parts.erase(itr);
+			}
+			parts = std::move(ordered);
+		}
+
 		// bones
 		std::vector<std::string> bone_names;
 		for (auto i = 0; i < base->numBones; i++)
