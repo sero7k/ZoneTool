@@ -153,7 +153,7 @@ namespace zonetool::h1
 		return surfs;
 	}
 
-	// xmodel\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...]}
+	// xmodel\<name>.composite.json: {"base": "<xmodel>", "parts": ["<xmodel>", ...], "material_suffix": "_camo" (optional)}
 	// Builds <name> from the base model with the geometry of the parts merged in. Used for guns that the
 	// source game assembles from parts at runtime (AW loot weapons): a part's root bone (tag_range,
 	// tag_loot, tag_scope...) is a bone of the base model, and the part goes where that bone is.
@@ -545,6 +545,31 @@ namespace zonetool::h1
 		if (materials.size() > 255)
 		{
 			ZONETOOL_FATAL("composite xmodel \"%s\": %zu surfaces, the limit is 255", name.data(), materials.size());
+		}
+
+		// "material_suffix": use <material><suffix> instead of a part's material where materials\<material><suffix>.json
+		// exists (H1 draws a weapon camo only on materials named *_camo, like the HMW guns' materials)
+		if (data.contains("material_suffix"))
+		{
+			const auto suffix = data["material_suffix"].get<std::string>();
+			for (auto& material : materials)
+			{
+				if (!material || !material->name)
+				{
+					continue;
+				}
+
+				const auto renamed = std::string(material->name) + suffix;
+				if (!filesystem::file("materials\\"s + renamed + ".json").exists())
+				{
+					continue;
+				}
+
+				auto* copy = mem->allocate<Material>();
+				*copy = *material;
+				copy->name = mem->duplicate_string(renamed);
+				material = copy;
+			}
 		}
 
 		asset->numsurfs = static_cast<unsigned char>(materials.size());
