@@ -910,7 +910,12 @@ namespace zonetool::s1
 				h1_asset->greebleType = static_cast<zonetool::h1::weapGreebleType_t>(asset->greebleType);
 				h1_asset->worldModels = reinterpret_cast<zonetool::h1::XModel**>(asset->worldModels);
 				h1_asset->viewModels = reinterpret_cast<zonetool::h1::XModel**>(asset->viewModels);
-				h1_asset->reticleViewModels = reinterpret_cast<zonetool::h1::XModel**>(asset->reticleViewModels);
+				// s1 has 32 reticle view models, h1 has 64
+				h1_asset->reticleViewModels = allocator.allocate_array<zonetool::h1::XModel*>(64);
+				for (auto i = 0; asset->reticleViewModels && i < 32; i++)
+				{
+					h1_asset->reticleViewModels[i] = reinterpret_cast<zonetool::h1::XModel*>(asset->reticleViewModels[i]);
+				}
 				h1_asset->chargeInfo = reinterpret_cast<zonetool::h1::AttChargeInfo*>(asset->chargeInfo);
 				h1_asset->hybridSettings = reinterpret_cast<zonetool::h1::AttHybridSettings*>(asset->hybridSettings);
 				h1_asset->loadIndex = asset->loadIndex;
