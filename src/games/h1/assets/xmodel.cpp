@@ -383,13 +383,6 @@ namespace zonetool::h1
 				for (auto s = 0; s < part_surfs->numsurfs; s++)
 				{
 					XSurface surf = part_surfs->surfs[s];
-					for (auto count : surf.blendVertCounts)
-					{
-						if (count)
-						{
-							ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has skinned verts, only rigid parts are supported", name.data(), part->name);
-						}
-					}
 					if (surf.blendShapesCount)
 					{
 						ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" uses blend shapes", name.data(), part->name);
@@ -463,6 +456,53 @@ namespace zonetool::h1
 						add_bone_to_part_bits(surf.partBits, bone);
 					}
 					surf.rigidVertLists = lists;
+
+					// skinned verts: per vert with n bones the stream holds bone0, bone1, weight1, bone2, weight2...
+					// (bones as offsets, index * 64); the table holds the bone indices of every vert
+					std::size_t blend_size = 0;
+					for (auto k = 0; k < 8; k++)
+					{
+						blend_size += static_cast<std::size_t>(surf.blendVertCounts[k]) * (1 + 2 * k);
+					}
+
+					if (blend_size && surf.blendVerts)
+					{
+						auto* blend = mem->allocate<XBlendInfo>(blend_size);
+						std::memcpy(blend, surf.blendVerts, sizeof(XBlendInfo) * blend_size);
+
+						std::size_t pos = 0;
+						for (auto k = 0; k < 8; k++)
+						{
+							for (auto v = 0; v < surf.blendVertCounts[k]; v++)
+							{
+								for (auto influence = 0; influence <= k; influence++)
+								{
+									auto& offset = blend[pos + (influence == 0 ? 0 : 2 * influence - 1)];
+									const auto bone = map[offset / 64];
+									offset = static_cast<XBlendInfo>(bone * 64);
+									add_bone_to_part_bits(surf.partBits, bone);
+								}
+								pos += 1 + 2 * k;
+							}
+						}
+						surf.blendVerts = blend;
+					}
+
+					if (surf.blendVertsTable)
+					{
+						auto* table = mem->allocate<BlendVertsUnknown>(surf.vertCount);
+						std::memcpy(table, surf.blendVertsTable, sizeof(BlendVertsUnknown) * surf.vertCount);
+						for (auto v = 0; v < surf.vertCount; v++)
+						{
+							const auto influences = table[v].blendVertCountIndex;
+							for (auto influence = 0; influence < influences && influence < 8; influence++)
+							{
+								table[v].b[influence] = static_cast<unsigned short>(map[table[v].b[influence]]);
+							}
+						}
+						surf.blendVertsTable = table;
+					}
+
 					surfs.emplace_back(surf);
 
 					materials.emplace_back(part->materialHandles[part->lodInfo[part_lod].surfIndex + s]);
