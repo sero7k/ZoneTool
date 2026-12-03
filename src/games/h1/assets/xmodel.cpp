@@ -390,14 +390,36 @@ namespace zonetool::h1
 							ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" has skinned verts, only rigid parts are supported", name.data(), part->name);
 						}
 					}
-					if (surf.subdiv || surf.blendShapesCount || (surf.flags & 8))
+					if (surf.blendShapesCount)
 					{
-						ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" uses subdiv, blend shapes or motion verts", name.data(), part->name);
+						ZONETOOL_FATAL("composite xmodel \"%s\": part \"%s\" uses blend shapes", name.data(), part->name);
 					}
+
+					// subdivision is a render detail level: the merged surface goes without it
+					surf.subdiv = nullptr;
+					surf.subdivLevelCount = 0;
 
 					// verts: part space -> model space
 					auto* verts = mem->allocate<GfxPackedVertex>(surf.vertCount);
-					std::memcpy(verts, surf.verts0.packedVerts0, sizeof(GfxPackedVertex) * surf.vertCount);
+					if (surf.flags & 8)
+					{
+						// reactive motion verts: the merged model has no reactive motion parts, keep them as plain verts
+						for (auto v = 0; v < surf.vertCount; v++)
+						{
+							const auto& motion = surf.verts0.packedMotionVerts0[v];
+							std::memcpy(verts[v].xyz, motion.xyz, sizeof(motion.xyz));
+							verts[v].binormalSign = motion.binormalSignAndHeight < 0.0f ? -1.0f : 1.0f;
+							verts[v].color.packed = 0xFFFFFFFF;
+							verts[v].texCoord = motion.texCoord;
+							verts[v].normal = motion.normal;
+							verts[v].tangent = motion.tangent;
+						}
+						surf.flags &= ~8;
+					}
+					else
+					{
+						std::memcpy(verts, surf.verts0.packedVerts0, sizeof(GfxPackedVertex) * surf.vertCount);
+					}
 					const auto rotate = !is_identity(offset);
 					for (auto v = 0; v < surf.vertCount; v++)
 					{
