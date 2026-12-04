@@ -1123,6 +1123,29 @@ namespace zonetool::s2::converter::h1::weapon
 			weapon->knifeModel = nullptr;
 			weapon->worldKnifeModel = nullptr;
 		}
+
+		void set_ammo(const WeaponCompleteDef* asset, zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
+		{
+			weapon->maxAmmo = asset->maxAmmo ? asset->maxAmmo : asset->maxAmmoClips * asset->clipSize;
+			weapon->startAmmo = asset->startAmmo ? asset->startAmmo : asset->startAmmoClips * asset->clipSize;
+
+			std::string ammo_name = asset->szInternalName;
+			if (ammo_name.ends_with("_mp"))
+			{
+				ammo_name.resize(ammo_name.size() - 3);
+			}
+
+			ammo_name = "s2_" + ammo_name;
+			if (!asset->szAmmoName || !*asset->szAmmoName)
+			{
+				weapon->szAmmoName = allocator.duplicate_string(ammo_name);
+			}
+
+			if (!asset->szClipName || !*asset->szClipName)
+			{
+				weapon->szClipName = allocator.duplicate_string(ammo_name);
+			}
+		}
 	}
 
 	void dump(WeaponCompleteDef* source)
@@ -1151,6 +1174,7 @@ namespace zonetool::s2::converter::h1::weapon
 		copy_accuracy_graphs(asset, weapon);
 		copy_notetracks(asset, weapon, allocator);
 		set_h1_only_values(asset, weapon);
+		set_ammo(asset, weapon, allocator);
 
 		weapon->szXAnimsRightHanded = convert_anims(asset->szXAnimsRightHanded, allocator);
 		weapon->szXAnimsLeftHanded = convert_anims(asset->szXAnimsLeftHanded, allocator);

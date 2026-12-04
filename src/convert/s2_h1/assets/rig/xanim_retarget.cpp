@@ -580,8 +580,22 @@ namespace zonetool::s2::converter::h1::xanim_retarget
 			return false;
 		}
 
-		auto& retarget_memory = memory.emplace(16ull * 1024 * 1024);
-		const auto* retargeted = cast_xanim::from_animation(retarget_animation(animation, *rigs, parts->numframes), &retarget_memory);
+		const auto result = retarget_animation(animation, *rigs, parts->numframes);
+		const XAnimParts* retargeted{};
+		for (auto size = 2ull * 1024 * 1024; !retargeted; size *= 2)
+		{
+			try
+			{
+				retargeted = cast_xanim::from_animation(result, &memory.emplace(size));
+			}
+			catch (const std::runtime_error&)
+			{
+				if (size >= 256ull * 1024 * 1024)
+				{
+					throw;
+				}
+			}
+		}
 		if (retargeted->numframes != parts->numframes)
 		{
 			ZONETOOL_WARNING("xanim \"%s\": the retargeted anim has %u frames, the s2 anim has %u, not retargeted", parts->name, retargeted->numframes, parts->numframes);
