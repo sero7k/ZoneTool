@@ -885,6 +885,15 @@ namespace zonetool::s2::converter::h1::material
 			material->info.renderFlags = static_cast<unsigned char>(asset->info.renderFlags & (MTL_RENDER_FLAG_BLUR_DISTORTION | MTL_RENDER_FLAG_DEPTH_HACK_DOF));
 			material->info.surfaceTypeBits = static_cast<zonetool::h1::SurfaceTypeBits>(convert_surface_type_bits(asset->info.surfaceTypeBits));
 			material->cameraRegion = convert_camera_region(asset->cameraRegion);
+			if (techset->techniques[zonetool::h1::TECHNIQUE_LIT] && material->info.sortKey > zonetool::h1::MTL_SORTKEY_UNKNOWN37)
+			{
+				material->info.sortKey = zonetool::h1::MTL_SORTKEY_UNKNOWN37; // Material_Compare (0x693B90) needs lit techniques below 38
+				material->cameraRegion = material->cameraRegion == zonetool::h1::CAMERA_REGION_NONE ? zonetool::h1::CAMERA_REGION_DEPTH_HACK : material->cameraRegion;
+			}
+			else if (!techset->techniques[zonetool::h1::TECHNIQUE_LIT] && material->info.sortKey <= zonetool::h1::MTL_SORTKEY_UNKNOWN37)
+			{
+				ZONETOOL_WARNING("Material \"%s\" has sort key %d and techset \"%s\" without a lit technique", asset->name, material->info.sortKey, techset->name);
+			}
 			material->materialType = convert_material_type(techset::h1_style_name(techset->name));
 			material->techniqueSet = allocator.allocate<zonetool::h1::MaterialTechniqueSet>();
 			material->techniqueSet->name = techset->name;
