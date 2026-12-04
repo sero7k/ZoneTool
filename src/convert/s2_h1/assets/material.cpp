@@ -13,11 +13,14 @@ namespace zonetool::s2::converter::h1::material
 {
 	namespace
 	{
-		constexpr std::array<default_texture, 3> default_textures
+		constexpr std::array<default_texture, 6> default_textures
 		{{
 			{"colorMap", zonetool::h1::TS_COLOR_MAP, "$white"},
 			{"normalMap", zonetool::h1::TS_NORMAL_MAP, "$identitynormalmap"},
 			{"specularMap", zonetool::h1::TS_SPECULAR_MAP, "$black"},
+			{"oceanDetailNormalMap", zonetool::h1::TS_NORMAL_MAP, "$identitynormalmap"},
+			{"oceanGlossMap", zonetool::h1::TS_COLOR_MAP, "$white"},
+			{"oceanEnvMap", zonetool::h1::TS_COLOR_MAP, "$white"},
 		}};
 
 		std::vector<Material*> pending_materials;
@@ -654,6 +657,35 @@ namespace zonetool::s2::converter::h1::material
 			return get_techset_name(asset).find("_ui3d") != std::string::npos;
 		}
 
+		std::string sky_cube_of(const Material* asset)
+		{
+			const auto color_map = find_texture(asset, texture_name_hash("colorMap"));
+			if (!color_map || !color_map->u.image)
+			{
+				return {};
+			}
+
+			const auto rotation = find_constant(asset, 0xBC8EB53C);
+			const auto rotation_degrees = rotation ? static_cast<int>(std::lround(rotation->literal[2])) : 0;
+			return gfximage::dump_sky_cube(color_map->u.image, rotation ? rotation->literal[0] : 1.0f, rotation ? rotation->literal[1] : 0.0f, rotation_degrees);
+		}
+
+		std::string map_sky_cube()
+		{
+			for (const auto asset : pending_materials)
+			{
+				if (is_sky(asset))
+				{
+					if (auto cube = sky_cube_of(asset); !cube.empty())
+					{
+						return cube;
+					}
+				}
+			}
+
+			return {};
+		}
+
 		std::string select_image(const Material* asset, const MaterialTextureDef& texture, const std::uint8_t semantic, const bool native, conversion_stats& stats)
 		{
 			const auto image = texture.u.image ? texture.u.image->name : nullptr;
@@ -718,6 +750,14 @@ namespace zonetool::s2::converter::h1::material
 
 		std::string missing_texture_image(const zonetool::h1::MaterialTextureDef& texture)
 		{
+			if (texture.nameHash == texture_name_hash("oceanEnvMap"))
+			{
+				if (auto cube = map_sky_cube(); !cube.empty())
+				{
+					return cube;
+				}
+			}
+
 			for (const auto& known : default_textures)
 			{
 				if (texture_name_hash(known.name) == texture.nameHash)
