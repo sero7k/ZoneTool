@@ -87,7 +87,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return result;
 		}
 
-		std::string make_map_script(const std::string& map, const std::string& source) // TODO: convert the precache, lighting and aud scripts, the minimap and the ambient alias
+		std::string make_map_script(const std::string& map, const std::string& source) // TODO: convert the precache, lighting and aud scripts and the ambient alias
 		{
 			static const std::regex game_line(R"re(\s*game\["(attackers|defenders)"\] = .*;\s*)re");
 			static const std::regex thread_line(R"re(\s*thread (\w+)\(\s*\);\s*)re");
@@ -153,7 +153,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 				script += std::format("    maps\\mp\\{}_fx::main();\n", map);
 			}
 
-			script += "    maps\\mp\\_load::main();\n";
+			script += std::format("    maps\\mp\\_load::main();\n    maps\\mp\\_compass::setupminimap( \"compass_map_{}\" );\n", map);
 			return script + body + "}\n" + extra;
 		}
 
@@ -259,9 +259,9 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return std::format("//_createfx generated. Do not touch!!\n#include common_scripts\\utility;\n#include common_scripts\\_createfx;\n\n\nmain()\n{{\n\t// CreateFX fx entities placed: {}{}}}\n", count, body);
 		}
 
-		std::string make_default_map_script()
+		std::string make_default_map_script(const std::string& map)
 		{
-			return "main()\n{\n    maps\\mp\\_load::main();\n    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n}\n";
+			return std::format("main()\n{{\n    maps\\mp\\_load::main();\n    maps\\mp\\_compass::setupminimap( \"compass_map_{}\" );\n    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n}}\n", map);
 		}
 
 		void dump_script(const std::string& name, const std::string& source)
@@ -348,7 +348,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 		{
 			if (!dumped_scripts.contains(name))
 			{
-				dump_script(name, make_default_map_script());
+				dump_script(name, make_default_map_script(filesystem::get_fastfile()));
 			}
 		}
 
