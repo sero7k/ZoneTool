@@ -129,6 +129,50 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return name.starts_with("_id_") ? utils::string::to_lower(name.substr(4)) : name;
 		}
 
+		std::string dropped_line(const std::string& line)
+		{
+			static const std::regex local_assignment(R"re((\s*)([A-Za-z_]\w*) = .*;\s*)re");
+			std::smatch match;
+			if (std::regex_match(line, match, local_assignment))
+			{
+				return std::format("{}{} = undefined; // dropped", match[1].str(), match[2].str());
+			}
+
+			return line.substr(0, line.find_first_not_of(' ')) + "{}";
+		}
+
+		std::string number_dropped_locals(const std::string& block)
+		{
+			static const std::regex undefined_local(R"re((\s*)([A-Za-z_]\w*) = undefined; // dropped)re");
+			auto lines = utils::string::split(block, '\n');
+			for (std::size_t i = 0; i < lines.size(); i++)
+			{
+				std::smatch match;
+				if (!std::regex_match(lines[i], match, undefined_local))
+				{
+					continue;
+				}
+
+				const std::regex numeric_use(std::format(R"re((\b{0}\s*[-+*/<>])|([-+*/<>]=?\s*{0}\b))re", match[2].str()));
+				for (auto j = i + 1; j < lines.size(); j++)
+				{
+					if (std::regex_search(lines[j], numeric_use))
+					{
+						lines[i] = std::format("{}{} = 0;", match[1].str(), match[2].str());
+						break;
+					}
+				}
+			}
+
+			std::string result;
+			for (const auto& line : lines)
+			{
+				result += line + "\n";
+			}
+
+			return result;
+		}
+
 		std::string rename_fields(const std::string& line)
 		{
 			static const std::regex field(R"re(\._id_([0-9A-Fa-f]+))re");
@@ -212,6 +256,8 @@ namespace zonetool::s2::converter::h1::scriptfile
 					{
 						body += convert_main_line(main->second[i]);
 					}
+
+					body = number_dropped_locals(body);
 				}
 
 				if (tables_.contains("aud") && tables_.at("aud").contains("main"))
@@ -447,7 +493,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 				static const std::regex hashed_dvar(R"re(\s*setdvar\( "[0-9a-f]*[0-9][0-9a-f]*", .*\);\s*)re");
 				if (std::regex_match(line, hashed_dvar))
 				{
-					return line.substr(0, line.find_first_not_of(' ')) + "{}";
+					return dropped_line(line);
 				}
 
 				static const std::regex loadfx_call(R"re(loadfx\( "([^"]+)" \))re");
@@ -467,7 +513,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 				{
 					if (auto sound = convert_sound_call(line))
 					{
-						return sound->empty() ? line.substr(0, line.find_first_not_of(' ')) + "{}" : rename_fields(*sound);
+						return sound->empty() ? dropped_line(line) : rename_fields(*sound);
 					}
 				}
 
@@ -573,11 +619,10 @@ namespace zonetool::s2::converter::h1::scriptfile
 				std::smatch match;
 				if (std::regex_match(line, match, control))
 				{
-					return std::format("{}{}if ( 0 )", match[1].str(), match[2].str());
+					return std::format("{}{}{}", match[1].str(), match[2].str(), match[3].str() == "if" ? "if ( 0 )" : "while ( !isdefined( level ) )");
 				}
 
-				const auto indent = line.substr(0, line.find_first_not_of(' '));
-				return indent + "{}";
+				return dropped_line(line);
 			}
 
 			void emit_function(const std::string& file, const std::string& name)
@@ -586,7 +631,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 				static const std::regex model_call(R"re(setmodel\( "([^"]+)")re");
 
 				const auto& function = table(file)->at(name);
-				functions_ += "\n" + local_name(file, name) + function.front().substr(name.size()) + "\n";
+				std::string body;
 				for (auto i = 1u; i < function.size(); i++)
 				{
 					const auto line = convert_line(file, function[i]);
@@ -610,8 +655,10 @@ namespace zonetool::s2::converter::h1::scriptfile
 						needs_loop_sound_ = true;
 					}
 
-					functions_ += *line + "\n";
+					body += *line + "\n";
 				}
+
+				functions_ += "\n" + local_name(file, name) + function.front().substr(name.size()) + "\n" + number_dropped_locals(body);
 			}
 
 			std::string make_precache()
