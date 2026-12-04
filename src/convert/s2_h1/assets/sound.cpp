@@ -273,7 +273,8 @@ namespace zonetool::s2::converter::h1::sound
 					ZONETOOL_WARNING("%s: the audio data is missing", alias_name(alias));
 				}
 
-				file->exists = false;
+				file->exists = true;
+				file->u.loadSnd = make_stub<zonetool::h1::LoadedSound>("null", allocator); // stock silence, a null loadSnd crashes (0x703E86)
 				return file;
 			}
 
