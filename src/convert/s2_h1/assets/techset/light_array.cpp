@@ -246,6 +246,11 @@ constexpr float light_type_sun = 1.0f;
 				slot++;
 			}
 
+			if (slot >= (type == D3D10_SB_OPERAND_TYPE_SAMPLER ? 16u : 128u))
+			{
+				throw std::runtime_error(type == D3D10_SB_OPERAND_TYPE_SAMPLER ? "no free sampler slot for the lights" : "no free texture slot for the lights");
+			}
+
 			return slot;
 		}
 

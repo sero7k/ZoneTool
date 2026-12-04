@@ -255,6 +255,12 @@ namespace zonetool::s2::converter::h1::techset
 				slot++;
 			}
 
+			const auto slot_count = type == D3D10_SB_OPERAND_TYPE_SAMPLER ? 16u : 128u;
+			if (slot >= slot_count)
+			{
+				throw std::runtime_error(type == D3D10_SB_OPERAND_TYPE_SAMPLER ? "no free sampler slot for the sun shadow" : "no free texture slot for the sun shadow");
+			}
+
 			taken.insert(slot);
 			return slot;
 		}
