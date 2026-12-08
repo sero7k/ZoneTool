@@ -495,9 +495,11 @@ namespace zonetool::s2::converter::h1::xanim_retarget
 			const auto& s2 = rigs.s2;
 			const auto keys = collect_keys(animation);
 
+			// only the bones the s2 anim keys: a written tag_ads (or tag_view, tag_camera...) holds its bind pose and fights
+			// the anims that do drive it, so ADS_UP blended with an idle that keys tag_ads never reaches the sight
 			const auto written = [&](const int bone)
 			{
-				return rigs.h1_arm_bones[bone] || s2.has(h1.names[bone]);
+				return rigs.h1_arm_bones[bone] || (s2.has(h1.names[bone]) && keys.contains(h1.names[bone]));
 			};
 
 			const auto replaced = [&](const std::string& name)
