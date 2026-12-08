@@ -122,6 +122,11 @@ namespace zonetool::s2
 		data.resize(location->size);
 		if (!game_files::read(location->pak, location->offset, location->size, data.data()))
 		{
+			static std::unordered_set<std::string> missing;
+			if (missing.insert(location->pak.string()).second)
+			{
+				ZONETOOL_WARNING("image stream file \"%s\" is missing", location->pak.string().data());
+			}
 			return {};
 		}
 
