@@ -906,6 +906,17 @@ namespace zonetool::h1
 		return weapon_offset_to_name(offset);
 	}
 
+	std::optional<unsigned short> weapon_field_offset(const std::string& name)
+	{
+		const auto offset = weapon_def_fields.find(name);
+		if (offset == weapon_def_fields.end())
+		{
+			return {};
+		}
+
+		return offset->second;
+	}
+
 	void weapon_attachment::add_script_string(scr_string_t* ptr, const char* str)
 	{
 		for (std::uint32_t i = 0; i < this->script_strings.size(); i++)

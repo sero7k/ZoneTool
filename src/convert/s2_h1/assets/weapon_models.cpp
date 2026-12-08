@@ -346,4 +346,14 @@ namespace zonetool::s2::converter::h1::weapon_models
 			set_sniper_overlay(weapon, allocator);
 		}
 	}
+
+	zonetool::h1::XModel* convert_model(XModel* model, utils::memory::allocator& allocator)
+	{
+		return build_composite(model, {}, allocator);
+	}
+
+	std::unordered_set<unsigned char> default_indices(const WeaponCompleteDef* asset)
+	{
+		return default_attachment_indices(asset);
+	}
 }

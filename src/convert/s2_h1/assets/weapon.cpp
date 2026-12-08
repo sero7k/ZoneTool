@@ -12,6 +12,8 @@
 #include "xmodel.hpp"
 
 #include <h1/assets/weapondef.hpp>
+#include <h1/assets/weaponattachment.hpp>
+#include <s2/assets/weapon.hpp>
 
 namespace zonetool::s2::converter::h1::weapon
 {
@@ -940,6 +942,472 @@ namespace zonetool::s2::converter::h1::weapon
 			return result;
 		}
 
+		// ---- attachments (the non-default WWII attachments become H1 attachments "s2<name without _>") ----
+
+		std::unordered_set<std::string> dumped_attachments;
+
+		std::optional<zonetool::h1::weapAnimFiles_t> h1_anim_index(const unsigned char s2_index)
+		{
+			for (const auto& [s2_anim, h1_anim] : anim_map)
+			{
+				if (s2_anim == s2_index)
+				{
+					return h1_anim;
+				}
+			}
+
+			return {};
+		}
+
+		std::string h1_attachment_name(const char* name)
+		{
+			std::string result = "s2";
+			for (const auto* c = name; *c; c++)
+			{
+				if (*c != '_')
+				{
+					result += static_cast<char>(std::tolower(static_cast<unsigned char>(*c)));
+				}
+			}
+
+			return result;
+		}
+
+		bool is_suppressor(const WeaponAttachment* attachment)
+		{
+			return std::string_view(attachment->szInternalName).find("suppressor") != std::string_view::npos;
+		}
+
+		// attachments H1 has no equivalent for: alt weapons (grenade launchers), knives, shields, akimbo
+		bool is_supported(const WeaponAttachment* attachment)
+		{
+			if (!attachment || !attachment->szInternalName)
+			{
+				return false;
+			}
+
+			const std::string_view name = attachment->szInternalName;
+			if (attachment->riotShield || attachment->tacticalKnife || name.starts_with("akimbo") || name.starts_with("bayonet")
+				|| name.starts_with("grenade_launcher") || name.starts_with("shield") || name.ends_with("_zm")
+				|| name == "zk_alt" || name == "m30_rifle")
+			{
+				return false;
+			}
+
+			return is_suppressor(attachment) || !attachment->treatAsAltWeapon;
+		}
+
+		const std::unordered_map<std::string_view, std::string_view> s2_field_renames =
+		{
+			{"stateTimers.inspectTime", "inspectAnimTime"},
+			{"dpadIconShowsAmmo", "actionSlotShowAmmo"},
+			{"detonatesOnEmptyThrow", "hasDetonatorEmptyThrow"},
+			{"detonatesOnDoubleTap", "hasDetonatorDoubleTap"},
+			{"mid1Damage", "midDamage"},
+			{"mid1PlayerDamage", "midPlayerDamage"},
+			{"signatureMid1Damage", "signatureMidDamage"},
+			{"mid2Damage", ""},
+			{"mid2PlayerDamage", ""},
+			{"mid1DamageRange", ""},
+			{"mid2DamageRange", ""},
+			{"meleeChargeDamage", ""},
+			{"altModeSameWeapon", ""},
+			{"silenced", ""},
+		};
+
+		std::optional<zonetool::h1::WAField> convert_attachment_field(const std::string& name, const AttachmentField& field, const char* attachment)
+		{
+			zonetool::h1::WAField result{};
+			result.index = field.index;
+			result.type = field.type;
+
+			switch (field.type)
+			{
+			case WAFIELD_TYPE_INT:
+			case WAFIELD_TYPE_BOOL:
+			case WAFIELD_TYPE_FLOAT:
+			case WAFIELD_TYPE_MILLISECONDS:
+				if (field.code == WAFIELD_CODE_MULTIPLY)
+				{
+					result.code = zonetool::h1::FIELD_OP_NUMBER_MULTIPLY;
+					result.parm.p_float = field.value.floatValue;
+					return result;
+				}
+
+				if (field.code != WAFIELD_CODE_SET)
+				{
+					return {};
+				}
+
+				result.code = zonetool::h1::FIELD_OP_NUMBER_SET;
+				if (field.type == WAFIELD_TYPE_INT)
+				{
+					result.parm.p_float = static_cast<float>(field.value.intValue);
+				}
+				else if (field.type == WAFIELD_TYPE_BOOL)
+				{
+					result.parm.p_float = field.value.intValue ? 1.0f : 0.0f;
+				}
+				else if (field.type == WAFIELD_TYPE_MILLISECONDS)
+				{
+					result.parm.p_float = static_cast<float>(field.value.intValue) / 1000.0f;
+				}
+				else
+				{
+					result.parm.p_float = field.value.floatValue;
+				}
+
+				return result;
+			default:
+				break;
+			}
+
+			// strings and assets
+			result.code = zonetool::h1::FIELD_OP_STRING_SET;
+			const auto* value = field.value.string;
+			if (!value || !*value)
+			{
+				result.parm.string = "";
+				return result;
+			}
+
+			switch (field.type)
+			{
+			case WAFIELD_TYPE_STRING:
+				result.parm.string = value;
+				return result;
+			case WAFIELD_TYPE_SOUND:
+				if (!sound::dump_used(value))
+				{
+					return {};
+				}
+				result.parm.string = value;
+				return result;
+			case WAFIELD_TYPE_FX:
+				if (auto* fx = db_find_x_asset_header_safe(ASSET_TYPE_FX, value).fx)
+				{
+					fxeffectdef::dump(fx);
+					result.parm.string = value;
+					return result;
+				}
+				return {};
+			case WAFIELD_TYPE_MODEL:
+				if (auto* model = db_find_x_asset_header_safe(ASSET_TYPE_XMODEL, value).model)
+				{
+					static utils::memory::allocator model_allocator;
+					if (auto* converted = weapon_models::convert_model(model, model_allocator))
+					{
+						result.parm.string = converted->name;
+						return result;
+					}
+				}
+				return {};
+			case WAFIELD_TYPE_ANIM:
+			{
+				const auto h1_index = h1_anim_index(field.index);
+				if (!h1_index || !xanim::dump_view_anim(value))
+				{
+					return {};
+				}
+				result.index = static_cast<unsigned char>(*h1_index);
+				result.parm.string = value;
+				return result;
+			}
+			default:
+				ZONETOOL_WARNING("attachment \"%s\": field \"%s\" of type %u is not converted", attachment, name.data(), field.type);
+				return {};
+			}
+		}
+
+		zonetool::h1::XModel** convert_attachment_models(XModel** models, const std::size_t count, utils::memory::allocator& allocator)
+		{
+			auto** result = allocator.allocate_array<zonetool::h1::XModel*>(count);
+			for (auto i = 0u; models && i < count; i++)
+			{
+				if (models[i] && models[i]->name)
+				{
+					result[i] = weapon_models::convert_model(models[i], allocator);
+				}
+			}
+
+			return result;
+		}
+
+		zonetool::h1::AttachmentType convert_attachment_type(const WeaponAttachment* attachment)
+		{
+			if (is_suppressor(attachment))
+			{
+				return zonetool::h1::ATTACHMENT_OTHER;
+			}
+
+			switch (attachment->type)
+			{
+			case ATTACHMENT_SCOPE:
+				return zonetool::h1::ATTACHMENT_SCOPE;
+			case ATTACHMENT_UNDERBARREL:
+				return zonetool::h1::ATTACHMENT_UNDERBARREL;
+			default:
+				return zonetool::h1::ATTACHMENT_OTHER;
+			}
+		}
+
+		void dump_attachment(const WeaponAttachment* source, const std::string& name)
+		{
+			if (!dumped_attachments.insert(name).second)
+			{
+				return;
+			}
+
+			utils::memory::allocator allocator;
+			auto* attachment = allocator.allocate<zonetool::h1::WeaponAttachment>();
+			attachment->szInternalName = allocator.duplicate_string(name);
+			attachment->szDisplayName = source->szDisplayName;
+			attachment->type = convert_attachment_type(source);
+			attachment->weaponType = convert_weap_type(source->weaponType);
+			attachment->weapClass = convert_weap_class(source->weapClass);
+			attachment->greebleType = static_cast<zonetool::h1::weapGreebleType_t>(source->greebleType);
+			attachment->worldModels = convert_attachment_models(source->worldModels, 2, allocator);
+			attachment->viewModels = convert_attachment_models(source->viewModels, 2, allocator);
+			if (source->reticleViewModels)
+			{
+				attachment->reticleViewModels = allocator.allocate_array<zonetool::h1::XModel*>(64);
+				for (auto i = 0; i < 64; i++)
+				{
+					auto* reticle = source->reticleViewModels[i];
+					if (reticle && reticle->name)
+					{
+						xmodel::reference(reticle);
+						if (xmodel::is_dumped(reticle->name))
+						{
+							attachment->reticleViewModels[i] = reinterpret_cast<zonetool::h1::XModel*>(reticle);
+						}
+					}
+				}
+			}
+
+			attachment->hideIronSightsWithThisAttachment = source->hideIronSightsWithThisAttachment;
+			attachment->showMasterRail = source->showMasterRail;
+			attachment->showSideRail = source->showSideRail;
+			attachment->riotShield = source->riotShield;
+			attachment->automaticAttachment = source->automaticAttachment;
+
+			std::vector<std::pair<unsigned short, zonetool::h1::WAField>> fields;
+			for (auto i = 0; source->fields && source->fieldOffsets && i < source->fieldCount; i++)
+			{
+				const auto s2_name = zonetool::s2::weapon_field_name(source->fieldOffsets[i]);
+				if (!s2_name || s2_name->starts_with("stateTimers.alt") || s2_name->starts_with("akimboStateTimers"))
+				{
+					continue;
+				}
+
+				auto h1_name = *s2_name;
+				if (const auto rename = s2_field_renames.find(h1_name); rename != s2_field_renames.end())
+				{
+					if (rename->second.empty())
+					{
+						continue;
+					}
+					h1_name = rename->second;
+				}
+
+				const auto offset = zonetool::h1::weapon_field_offset(h1_name);
+				if (!offset)
+				{
+					ZONETOOL_WARNING("attachment \"%s\": field \"%s\" has no H1 field", source->szInternalName, s2_name->data());
+					continue;
+				}
+
+				if (const auto converted = convert_attachment_field(h1_name, source->fields[i], source->szInternalName))
+				{
+					fields.emplace_back(*offset, *converted);
+				}
+			}
+
+			if (is_suppressor(source))
+			{
+				if (const auto offset = zonetool::h1::weapon_field_offset("silenced"))
+				{
+					zonetool::h1::WAField silenced{};
+					silenced.type = zonetool::h1::WAFIELD_TYPE_BOOL;
+					silenced.code = zonetool::h1::FIELD_OP_NUMBER_SET;
+					silenced.parm.p_float = 1.0f;
+					fields.emplace_back(*offset, silenced);
+				}
+			}
+
+			attachment->numFields = static_cast<unsigned int>(fields.size());
+			attachment->fieldOffsets = allocator.allocate_array<unsigned short>(std::max<std::size_t>(fields.size(), 1));
+			attachment->fields = allocator.allocate_array<zonetool::h1::WAField>(std::max<std::size_t>(fields.size(), 1));
+			for (auto i = 0u; i < fields.size(); i++)
+			{
+				attachment->fieldOffsets[i] = fields[i].first;
+				attachment->fields[i] = fields[i].second;
+			}
+
+			zonetool::h1::weapon_attachment::dump(attachment);
+			add_csv_row("attachment", name);
+		}
+
+		// the gun's own attachment list, anim/sound/fx overrides renumbered to it
+		void convert_attachments(const WeaponCompleteDef* source, zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
+		{
+			if (!source->attachments || !source->numAttachments)
+			{
+				return;
+			}
+
+			const auto defaults = weapon_models::default_indices(source);
+			std::unordered_map<unsigned char, unsigned char> h1_index;
+			std::vector<zonetool::h1::WeaponAttachment*> attachments;
+			for (auto i = 1; i <= source->numAttachments && attachments.size() < 255; i++)
+			{
+				const auto* attachment = source->attachments[i - 1];
+				if (defaults.contains(static_cast<unsigned char>(i)) || !is_supported(attachment))
+				{
+					continue;
+				}
+
+				const auto name = h1_attachment_name(attachment->szInternalName);
+				dump_attachment(attachment, name);
+
+				auto* stub = allocator.allocate<zonetool::h1::WeaponAttachment>();
+				stub->szInternalName = allocator.duplicate_string(name);
+				attachments.emplace_back(stub);
+				h1_index[static_cast<unsigned char>(i)] = static_cast<unsigned char>(attachments.size());
+			}
+
+			if (attachments.empty())
+			{
+				return;
+			}
+
+			weapon->numAttachments = static_cast<unsigned char>(attachments.size());
+			weapon->attachments = allocator.allocate_array<zonetool::h1::WeaponAttachment*>(attachments.size());
+			std::ranges::copy(attachments, weapon->attachments);
+
+			// an override applies to this gun's attachments when every attachment it names is either a default one
+			// (already part of the gun) or one of the converted ones; returns the H1 pair, or nothing
+			const auto remap = [&](const unsigned char a1, const unsigned char a2) -> std::optional<std::pair<unsigned char, unsigned char>>
+			{
+				std::vector<unsigned char> wanted;
+				for (const auto a : {a1, a2})
+				{
+					if (!a || defaults.contains(a))
+					{
+						continue;
+					}
+
+					const auto found = h1_index.find(a);
+					if (found == h1_index.end())
+					{
+						return {};
+					}
+					wanted.emplace_back(found->second);
+				}
+
+				if (wanted.empty())
+				{
+					return {};
+				}
+
+				std::ranges::sort(wanted);
+				return std::make_pair(wanted[0], wanted.size() > 1 ? wanted[1] : static_cast<unsigned char>(0));
+			};
+
+			std::vector<zonetool::h1::AnimOverrideEntry> anims;
+			for (auto i = 0; source->animOverrides && i < source->numAnimOverrides; i++)
+			{
+				const auto& entry = source->animOverrides[i];
+				const auto pair = remap(entry.attachment1, entry.attachment2);
+				const auto index = h1_anim_index(entry.animTreeType);
+				auto* anim = entry.overrideAnim ? entry.overrideAnim : entry.altmodeAnim;
+				if (entry.animHand || !pair || !index || *index == zonetool::h1::WEAP_ANIM_ALT_RAISE || *index == zonetool::h1::WEAP_ANIM_ALT_DROP)
+				{
+					continue;
+				}
+
+				auto* converted = convert_anim(anim);
+				if (!converted)
+				{
+					continue;
+				}
+
+				zonetool::h1::AnimOverrideEntry h1{};
+				h1.attachment1 = pair->first;
+				h1.attachment2 = pair->second;
+				h1.animTreeType = static_cast<unsigned char>(*index);
+				h1.overrideAnim = converted;
+				h1.altmodeAnim = converted;
+				h1.animTime = entry.animTime;
+				h1.altTime = entry.animTime;
+				if (std::ranges::none_of(anims, [&](const auto& e) { return e.attachment1 == h1.attachment1 && e.attachment2 == h1.attachment2 && e.animTreeType == h1.animTreeType; }))
+				{
+					anims.emplace_back(h1);
+				}
+			}
+
+			std::vector<zonetool::h1::SoundOverrideEntry> sounds;
+			for (auto i = 0; source->soundOverrides && i < source->numSoundOverrides; i++)
+			{
+				const auto& entry = source->soundOverrides[i];
+				const auto pair = remap(entry.attachment1, entry.attachment2);
+				auto* sound = convert_sound(entry.overrideSound ? entry.overrideSound : entry.altmodeSound);
+				if (!pair || !sound)
+				{
+					continue;
+				}
+
+				zonetool::h1::SoundOverrideEntry h1{};
+				h1.attachment1 = pair->first;
+				h1.attachment2 = pair->second;
+				h1.soundType = entry.soundType;
+				h1.overrideSound = sound;
+				h1.altmodeSound = sound;
+				sounds.emplace_back(h1);
+			}
+
+			std::vector<zonetool::h1::FXOverrideEntry> effects;
+			for (auto i = 0; source->fxOverrides && i < source->numFXOverrides; i++)
+			{
+				const auto& entry = source->fxOverrides[i];
+				const auto pair = remap(entry.attachment1, entry.attachment2);
+				auto* fx = convert_effect(entry.overrideFX ? entry.overrideFX : entry.altmodeFX);
+				if (!pair || !fx)
+				{
+					continue;
+				}
+
+				zonetool::h1::FXOverrideEntry h1{};
+				h1.attachment1 = pair->first;
+				h1.attachment2 = pair->second;
+				h1.fxType = entry.fxType;
+				h1.overrideFX = fx;
+				h1.altmodeFX = fx;
+				effects.emplace_back(h1);
+			}
+
+			const auto by_key = [](const auto& a, const auto& b) { return std::tie(a.attachment1, a.attachment2) < std::tie(b.attachment1, b.attachment2); };
+			std::ranges::stable_sort(anims, by_key);
+			std::ranges::stable_sort(sounds, by_key);
+			std::ranges::stable_sort(effects, by_key);
+
+			const auto store = [&](auto& list, auto*& target, unsigned char& count)
+			{
+				const auto n = std::min<std::size_t>(list.size(), 255);
+				count = static_cast<unsigned char>(n);
+				if (!n)
+				{
+					target = nullptr;
+					return;
+				}
+				target = allocator.allocate_array<std::remove_reference_t<decltype(list[0])>>(n);
+				std::copy_n(list.begin(), n, target);
+			};
+			store(anims, weapon->animOverrides, weapon->numAnimOverrides);
+			store(sounds, weapon->soundOverrides, weapon->numSoundOverrides);
+			store(effects, weapon->fxOverrides, weapon->numFXOverrides);
+		}
+
 		int anim_time_ms(const XAnimParts* parts)
 		{
 			if (!parts || parts->framerate <= 0.0f)
@@ -1195,6 +1663,7 @@ namespace zonetool::s2::converter::h1::weapon
 		}
 
 		weapon_models::finish_weapon(source, asset, weapon, allocator);
+		convert_attachments(source, weapon, allocator);
 
 		zonetool::h1::weapon_def::dump(weapon);
 		add_csv_row("weapon", weapon->name);

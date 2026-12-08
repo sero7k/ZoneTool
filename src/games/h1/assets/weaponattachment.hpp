@@ -31,4 +31,5 @@ namespace zonetool::h1
 	};
 
 	std::optional<std::string> weapon_field_name(unsigned short offset);
+	std::optional<unsigned short> weapon_field_offset(const std::string& name);
 }
