@@ -401,16 +401,119 @@ namespace zonetool::h1
 		return std::sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 	}
 
+	// the game floods the links one way from each node that has links, in index order, into at most 255 groups (sub_5273A0)
+	std::vector<int> find_groups(const pathnode_t* nodes, unsigned int count, const std::vector<std::vector<unsigned short>>& links,
+		unsigned int& group_count)
+	{
+		std::vector<int> groups(count, -1);
+		std::vector<unsigned int> queue;
+		group_count = 0;
+		for (auto seed = 0u; seed < count; seed++)
+		{
+			if (groups[seed] >= 0 || (nodes[seed].constant.totalLinkCount == 0 && links[seed].empty()))
+			{
+				continue;
+			}
+
+			groups[seed] = static_cast<int>(group_count);
+			queue.assign(1, seed);
+			while (!queue.empty())
+			{
+				const auto node = queue.back();
+				queue.pop_back();
+
+				const auto visit = [&](unsigned int other)
+				{
+					if (other < count && groups[other] < 0)
+					{
+						groups[other] = static_cast<int>(group_count);
+						queue.push_back(other);
+					}
+				};
+
+				for (auto o = 0u; o < nodes[node].constant.totalLinkCount; o++)
+				{
+					visit(nodes[node].constant.Links[o].nodeNum);
+				}
+
+				for (const auto other : links[node])
+				{
+					visit(other);
+				}
+			}
+
+			group_count++;
+		}
+
+		return groups;
+	}
+
+	bool merge_small_groups(const pathnode_t* nodes, unsigned int count, std::vector<std::vector<unsigned short>>& links)
+	{
+		unsigned int group_count;
+		auto groups = find_groups(nodes, count, links, group_count);
+		if (group_count < 200)
+		{
+			return false;
+		}
+
+		ZONETOOL_WARNING("Path nodes form %u groups, joining the small ones to their nearest group", group_count);
+
+		for (auto pass = 0; pass < 8 && group_count >= 200; pass++)
+		{
+			std::vector<unsigned int> sizes(group_count);
+			for (auto i = 0u; i < count; i++)
+			{
+				if (groups[i] >= 0)
+				{
+					sizes[groups[i]]++;
+				}
+			}
+
+			const auto largest = static_cast<int>(std::max_element(sizes.begin(), sizes.end()) - sizes.begin());
+			for (auto i = 0u; i < count; i++)
+			{
+				if (groups[i] < 0 || groups[i] == largest || sizes[groups[i]] > 16)
+				{
+					continue;
+				}
+
+				auto best = -1.f;
+				auto nearest = 0u;
+				for (auto o = 0u; o < count; o++)
+				{
+					if (groups[o] == groups[i] || groups[o] < 0)
+					{
+						continue;
+					}
+
+					const auto dist = distance_3d(nodes[i].constant.vLocalOrigin, nodes[o].constant.vLocalOrigin);
+					if (best < 0.f || dist < best)
+					{
+						best = dist;
+						nearest = o;
+					}
+				}
+
+				if (best >= 0.f)
+				{
+					add_link(links, static_cast<unsigned short>(i), static_cast<unsigned short>(nearest));
+					add_link(links, static_cast<unsigned short>(nearest), static_cast<unsigned short>(i));
+				}
+			}
+
+			groups = find_groups(nodes, count, links, group_count);
+		}
+
+		ZONETOOL_INFO("Path nodes now form %u groups", group_count);
+		return true;
+	}
+
 	void add_generated_nodes(PathData* asset, const std::string& path, zone_memory* mem)
 	{
 		const auto lines = read_generated_lines(path);
-		if (lines.size() < 2)
-		{
-			return;
-		}
-
 		const auto old_count = asset->nodeCount;
-		const auto added = static_cast<unsigned int>(lines.size() - 1);
+		const auto added = lines.size() < 2 ? 0u : static_cast<unsigned int>(lines.size() - 1);
 		const auto new_count = old_count + added;
 		if (new_count > 0xFFFF)
 		{
@@ -418,12 +521,22 @@ namespace zonetool::h1
 			return;
 		}
 
-		ZONETOOL_INFO("Adding %u generated path nodes from \"%s\"", added, path.data());
-
 		const auto nodes = mem->allocate<pathnode_t>(new_count);
 		std::memcpy(nodes, asset->nodes, sizeof(pathnode_t) * old_count);
 
 		std::vector<std::vector<unsigned short>> links(new_count);
+		if (!added)
+		{
+			if (!merge_small_groups(nodes, new_count, links))
+			{
+				return;
+			}
+		}
+		else
+		{
+			ZONETOOL_INFO("Adding %u generated path nodes from \"%s\"", added, path.data());
+		}
+
 		for (auto i = 0u; i < added; i++)
 		{
 			const auto fields = utils::string::split(lines[i + 1], ',');
@@ -490,6 +603,11 @@ namespace zonetool::h1
 				add_link(links, static_cast<unsigned short>(i), static_cast<unsigned short>(old_count + nearest));
 				add_link(links, static_cast<unsigned short>(old_count + nearest), static_cast<unsigned short>(i));
 			}
+		}
+
+		if (added)
+		{
+			merge_small_groups(nodes, new_count, links);
 		}
 
 		for (auto i = 0u; i < new_count; i++)
