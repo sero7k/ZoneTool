@@ -37,7 +37,8 @@
 	x(ASSET_TYPE_VEHICLE, vehicle, VehicleDef) \
 	x(ASSET_TYPE_SURFACE_FX, surface_fx, SurfaceFxTable) \
 	x(ASSET_TYPE_MENU, menu, menuDef_t) \
-	x(ASSET_TYPE_MENULIST, menu_list, MenuList)
+	x(ASSET_TYPE_MENULIST, menu_list, MenuList) \
+	x(ASSET_TYPE_LOCALIZE_ENTRY, localize, LocalizeEntry)
 
 #include "assets/rawfile.hpp"
 #include "assets/scriptfile.hpp"
@@ -69,6 +70,7 @@
 #include "assets/surfacefx.hpp"
 #include "assets/menu.hpp"
 #include "assets/menulist.hpp"
+#include "assets/localize.hpp"
 
 namespace zonetool::iw5
 {

@@ -112,6 +112,12 @@ namespace zonetool::iw5
 		x86::pointer<unsigned char> bytecode;
 	};
 
+	struct LocalizeEntry
+	{
+		x86::pointer<const char> value;
+		x86::pointer<const char> name;
+	};
+
 	struct RawFile
 	{
 		x86::pointer<const char> name;
