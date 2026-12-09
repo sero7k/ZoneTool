@@ -114,9 +114,10 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 				result.effectDef.handle = reference_effect(visual.effectDef, allocator);
 				break;
 			case FX_ELEM_TYPE_SOUND:
-				if (visual.soundName && sound::dump_used(visual.soundName))
+				if (visual.soundName)
 				{
-					result.soundName = visual.soundName;
+					sound::dump_used(visual.soundName);
+					result.soundName = visual.soundName; // the game reads the name without a null check (0x1403D7E16)
 				}
 				break;
 			case FX_ELEM_TYPE_VECTORFIELD:
