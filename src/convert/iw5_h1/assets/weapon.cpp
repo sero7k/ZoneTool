@@ -7,6 +7,7 @@
 
 #include <zone/database.hpp>
 #include <zone/script_strings.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::iw5::converter::h1
 {
@@ -57,23 +58,30 @@ namespace zonetool::iw5::converter::h1
 			return name;
 		}
 
-		std::string dump_anim(const std::string& name)
+		std::string dump_anim(const std::string& requested)
 		{
-			if (name.empty())
+			if (requested.empty())
 			{
-				return name;
+				return requested;
+			}
+
+			auto name = requested;
+			auto anim = static_cast<zonetool::iw5::XAnimParts*>(db_find_asset(zonetool::iw5::ASSET_TYPE_XANIMPARTS, name));
+			if (!anim)
+			{
+				name = utils::string::to_lower(requested);
+				anim = static_cast<zonetool::iw5::XAnimParts*>(db_find_asset(zonetool::iw5::ASSET_TYPE_XANIMPARTS, name));
+			}
+
+			if (!anim)
+			{
+				ZONETOOL_WARNING("xanim \"%s\" is not loaded", requested.data());
+				return requested;
 			}
 
 			if (dumped_anims.insert(name).second)
 			{
-				if (const auto anim = static_cast<zonetool::iw5::XAnimParts*>(db_find_asset(zonetool::iw5::ASSET_TYPE_XANIMPARTS, name)))
-				{
-					xanim_parts::dump(anim);
-				}
-				else
-				{
-					ZONETOOL_WARNING("xanim \"%s\" is not loaded", name.data());
-				}
+				xanim_parts::dump(anim);
 			}
 
 			return name;
