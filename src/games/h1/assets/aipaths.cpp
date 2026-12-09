@@ -362,6 +362,187 @@ namespace zonetool::h1
 		return asset;
 	}
 
+	std::vector<std::string> read_generated_lines(const std::string& path)
+	{
+		auto file = filesystem::file(path);
+		if (!file.exists())
+		{
+			return {};
+		}
+
+		file.open("rb");
+		const auto bytes = file.read_bytes(file.size());
+		file.close();
+
+		std::vector<std::string> lines;
+		for (const auto& line : utils::string::split(std::string(bytes.begin(), bytes.end()), '\n'))
+		{
+			if (!line.empty() && line != "\r")
+			{
+				lines.emplace_back(line);
+			}
+		}
+
+		return lines;
+	}
+
+	void add_link(std::vector<std::vector<unsigned short>>& links, unsigned short from, unsigned short to)
+	{
+		if (from == to || std::find(links[from].begin(), links[from].end(), to) != links[from].end())
+		{
+			return;
+		}
+
+		links[from].push_back(to);
+	}
+
+	float distance_3d(const float* a, const float* b)
+	{
+		return std::sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
+	}
+
+	void add_generated_nodes(PathData* asset, const std::string& path, zone_memory* mem)
+	{
+		const auto lines = read_generated_lines(path);
+		if (lines.size() < 2)
+		{
+			return;
+		}
+
+		const auto old_count = asset->nodeCount;
+		const auto added = static_cast<unsigned int>(lines.size() - 1);
+		const auto new_count = old_count + added;
+		if (new_count > 0xFFFF)
+		{
+			ZONETOOL_WARNING("Generated path nodes \"%s\" give %u nodes, more than an index holds", path.data(), new_count);
+			return;
+		}
+
+		ZONETOOL_INFO("Adding %u generated path nodes from \"%s\"", added, path.data());
+
+		const auto nodes = mem->allocate<pathnode_t>(new_count);
+		std::memcpy(nodes, asset->nodes, sizeof(pathnode_t) * old_count);
+
+		std::vector<std::vector<unsigned short>> links(new_count);
+		for (auto i = 0u; i < added; i++)
+		{
+			const auto fields = utils::string::split(lines[i + 1], ',');
+			if (fields.size() < 3)
+			{
+				ZONETOOL_FATAL("Generated path node %u has no origin", i);
+			}
+
+			auto& node = nodes[old_count + i].constant;
+			node.type = NODE_PATHNODE;
+			node.vLocalOrigin[0] = static_cast<float>(std::atof(fields[0].data()));
+			node.vLocalOrigin[1] = static_cast<float>(std::atof(fields[1].data()));
+			node.vLocalOrigin[2] = static_cast<float>(std::atof(fields[2].data()));
+			node.wOverlapNode[0] = -1;
+			node.wOverlapNode[1] = -1;
+
+			map_ents::add_entity_string("{\n\"classname\" \"node_pathnode\"\n");
+			map_ents::add_entity_string(utils::string::va("\"origin\" \"%f %f %f\"\n}\n",
+				node.vLocalOrigin[0], node.vLocalOrigin[1], node.vLocalOrigin[2]));
+
+			if (fields.size() > 3)
+			{
+				for (const auto& link : utils::string::split(fields[3], ' '))
+				{
+					const auto num = std::atoi(link.data());
+					if (!link.empty() && link != "\r" && num >= 0 && static_cast<unsigned int>(num) < added)
+					{
+						add_link(links, static_cast<unsigned short>(old_count + i), static_cast<unsigned short>(old_count + num));
+					}
+				}
+			}
+		}
+
+		for (auto i = 0u; i < old_count; i++)
+		{
+			const auto* origin = nodes[i].constant.vLocalOrigin;
+			auto nearest = -1;
+			auto nearest_dist = 128.f;
+			auto linked = false;
+			for (auto o = 0u; o < added; o++)
+			{
+				const auto* other = nodes[old_count + o].constant.vLocalOrigin;
+				if (std::fabsf(origin[2] - other[2]) >= 48.f)
+				{
+					continue;
+				}
+
+				const auto dist = distance_3d(origin, other);
+				if (dist < 72.f)
+				{
+					add_link(links, static_cast<unsigned short>(i), static_cast<unsigned short>(old_count + o));
+					add_link(links, static_cast<unsigned short>(old_count + o), static_cast<unsigned short>(i));
+					linked = true;
+				}
+				else if (dist < nearest_dist)
+				{
+					nearest = static_cast<int>(o);
+					nearest_dist = dist;
+				}
+			}
+
+			if (!linked && nearest >= 0)
+			{
+				add_link(links, static_cast<unsigned short>(i), static_cast<unsigned short>(old_count + nearest));
+				add_link(links, static_cast<unsigned short>(old_count + nearest), static_cast<unsigned short>(i));
+			}
+		}
+
+		for (auto i = 0u; i < new_count; i++)
+		{
+			auto& node = nodes[i].constant;
+			const auto old_links = i < old_count ? node.totalLinkCount : 0;
+			if (links[i].empty())
+			{
+				continue;
+			}
+
+			const auto merged = mem->allocate<pathlink_s>(old_links + links[i].size());
+			if (old_links)
+			{
+				std::memcpy(merged, node.Links, sizeof(pathlink_s) * old_links);
+			}
+
+			for (auto o = 0u; o < links[i].size(); o++)
+			{
+				auto& link = merged[old_links + o];
+				link.nodeNum = links[i][o];
+				link.fDist = distance_3d(node.vLocalOrigin, nodes[links[i][o]].constant.vLocalOrigin);
+			}
+
+			node.Links = merged;
+			node.totalLinkCount = static_cast<unsigned short>(old_links + links[i].size());
+		}
+
+		asset->nodes = nodes;
+		asset->nodeCount = new_count;
+		asset->visBytes = 0;
+		asset->pathVis = nullptr;
+		asset->exposureBytes = 0;
+		asset->pathExposure = nullptr;
+		asset->noPeekVisBytes = 0;
+		asset->pathNoPeekVis = nullptr;
+		asset->zoneCount = 0;
+		asset->zonesBytes = 0;
+		asset->pathZones = nullptr;
+		asset->dynStatesBytes = 0;
+		asset->pathDynStates = nullptr;
+
+		const auto node_indexes = mem->allocate<unsigned short>(new_count);
+		for (auto i = 0u; i < new_count; i++)
+		{
+			node_indexes[i] = static_cast<unsigned short>(i);
+		}
+
+		asset->nodeTreeCount = 0;
+		asset->nodeTree = mem->allocate<pathnode_tree_t>(2 * new_count);
+		build_node_tree(asset, node_indexes, new_count);
+	}
+
 	PathData* path_data::parse(const std::string& name, zone_memory* mem)
 	{
 		assetmanager::reader read(mem);
@@ -418,6 +599,8 @@ namespace zonetool::h1
 		asset->pathNoPeekVis = read.read_array<unsigned char>();
 		asset->pathZones = read.read_array<unsigned char>();
 		asset->pathDynStates = read.read_array<unsigned char>();
+
+		add_generated_nodes(asset, path + ".nodes", mem);
 
 		return asset;
 	}

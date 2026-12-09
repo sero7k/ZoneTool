@@ -15,6 +15,10 @@ namespace zonetool::s2::converter::h1::aipaths
 			{
 			case NODE_COVER_MULTI:
 				return zonetool::h1::NODE_COVER_MULTI;
+			case NODE_NEGOTIATION_BEGIN_3D: // S2 navmesh traversals, H1 agents walk 2D negotiation links
+				return zonetool::h1::NODE_NEGOTIATION_BEGIN;
+			case NODE_NEGOTIATION_END_3D:
+				return zonetool::h1::NODE_NEGOTIATION_END;
 			default:
 				break;
 			}
