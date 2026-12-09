@@ -38,7 +38,8 @@
 	x(ASSET_TYPE_SURFACE_FX, surface_fx, SurfaceFxTable) \
 	x(ASSET_TYPE_MENU, menu, menuDef_t) \
 	x(ASSET_TYPE_MENULIST, menu_list, MenuList) \
-	x(ASSET_TYPE_LOCALIZE_ENTRY, localize, LocalizeEntry)
+	x(ASSET_TYPE_LOCALIZE_ENTRY, localize, LocalizeEntry) \
+	x(ASSET_TYPE_FONT, font, Font_s)
 
 #include "assets/rawfile.hpp"
 #include "assets/scriptfile.hpp"
@@ -71,6 +72,7 @@
 #include "assets/menu.hpp"
 #include "assets/menulist.hpp"
 #include "assets/localize.hpp"
+#include "assets/font.hpp"
 
 namespace zonetool::iw5
 {

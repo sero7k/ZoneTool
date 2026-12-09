@@ -112,6 +112,30 @@ namespace zonetool::iw5
 		x86::pointer<unsigned char> bytecode;
 	};
 
+	struct Glyph
+	{
+		unsigned short letter;
+		char x0;
+		char y0;
+		unsigned char dx;
+		unsigned char pixelWidth;
+		unsigned char pixelHeight;
+		float s0;
+		float t0;
+		float s1;
+		float t1;
+	};
+
+	struct Font_s
+	{
+		x86::pointer<const char> fontName;
+		int pixelHeight;
+		int glyphCount;
+		x86::pointer<Material> material;
+		x86::pointer<Material> glowMaterial;
+		x86::pointer<Glyph> glyphs;
+	};
+
 	struct LocalizeEntry
 	{
 		x86::pointer<const char> value;
