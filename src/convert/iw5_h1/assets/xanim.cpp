@@ -114,7 +114,7 @@ namespace zonetool::iw5::converter::h1
 			COPY_VALUE(dataShortCount);
 			COPY_VALUE(dataIntCount);
 			new_asset->randomDataByteCount = asset->randomDataByteCount;
-			COPY_VALUE(randomDataIntCount);
+			new_asset->randomDataIntCount = asset->randomDataIntCount;
 			COPY_VALUE(numframes);
 			new_asset->flags = static_cast<unsigned char>(asset->flags);
 			std::memcpy(new_asset->boneCount, asset->boneCount, sizeof(asset->boneCount));
@@ -138,7 +138,7 @@ namespace zonetool::iw5::converter::h1
 			new_asset->dataShort = reinterpret_cast<short*>(asset->dataShort.get());
 			new_asset->dataInt = asset->dataInt.get();
 			new_asset->randomDataShort = reinterpret_cast<short*>(asset->randomDataShort.get());
-			new_asset->randomDataByte = asset->randomDataByte.get();
+			new_asset->randomDataByte = reinterpret_cast<unsigned char*>(asset->randomDataByte.get());
 			new_asset->randomDataInt = asset->randomDataInt.get();
 			new_asset->indices.data = asset->indices.data.get();
 
