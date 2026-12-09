@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 #include <utils/io.hpp>
+#include <utils/flags.hpp>
 
 #include <game.hpp>
 
@@ -196,6 +197,12 @@ namespace zonetool::convert::s2_h1
 				break;
 			case source::ASSET_TYPE_SCRIPTFILE:
 				target::scriptfile::dump(header_as<source::ScriptFile>(header));
+				break;
+			case source::ASSET_TYPE_SOUND:
+				if (utils::flags::has_flag("dump_sounds"))
+				{
+					target::sound::dump_used(header_as<source::snd_alias_list_t>(header)->name);
+				}
 				break;
 			default:
 				break;
