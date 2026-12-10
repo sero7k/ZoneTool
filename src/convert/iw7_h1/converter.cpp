@@ -84,7 +84,7 @@ namespace zonetool::convert::iw7_h1
 			if (zone_name.starts_with("mp_weapon_view_") && zone_name.ends_with("_tr"))
 			{
 				const auto family = zone_name.substr(15, zone_name.size() - 18);
-				return {"techsets_global_core_mp", "techsets_common_core_mp", "global_core_mp", "common_core_mp", "common_mp", "mp_weapon_world_" + family + "_tr"};
+				return {"techsets_global_core_mp", "techsets_common_core_mp", "global_core_mp", "common_core_mp", "common_mp", "patch_common_core_mp", "patch_common_mp", "mp_weapon_world_" + family + "_tr"};
 			}
 
 			if (!zone_name.starts_with("mp_"))
