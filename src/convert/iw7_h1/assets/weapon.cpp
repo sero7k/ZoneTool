@@ -401,6 +401,12 @@ namespace zonetool::iw7
 						return;
 					}
 
+					const std::string_view name = attachment->name;
+					if (name.starts_with("cos_") || name.starts_with("mod_"))
+					{
+						return;
+					}
+
 					weapon_attachment::dump(attachment);
 					dump_model(attachment->worldModelCamo);
 					dump_model(attachment->viewModelCamo);
