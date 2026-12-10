@@ -15,6 +15,7 @@
 #include <iw7/assets/weaponattachment.hpp>
 #include <iw7/assets/weapondef.hpp>
 
+#include <io/game_files.hpp>
 #include <zone/database.hpp>
 #include <zone/script_strings.hpp>
 
@@ -258,37 +259,65 @@ namespace zonetool::iw7
 					return result;
 				}
 
+				std::vector<std::filesystem::path> bank_files(const SndBank* bank)
+				{
+					std::vector<std::filesystem::path> files;
+					const auto zone = bank->zone ? game_files::find_zone(bank->zone) : std::nullopt;
+					if (!zone)
+					{
+						return files;
+					}
+
+					auto prefix = zone->parent_path();
+					std::string name = bank->zone;
+					if (bank->soundLanguage && bank->soundLanguage != "all"s)
+					{
+						prefix /= bank->soundLanguage;
+					}
+					if (bank->gameLanguage && bank->gameLanguage != "all"s)
+					{
+						name = bank->gameLanguage + "_"s + name;
+					}
+
+					files.emplace_back(prefix / (name + ".sabl"));
+					files.emplace_back(prefix / (name + ".sabs"));
+					return files;
+				}
+
 				bool dump_sound_asset(SndBank* bank, const SndAlias& alias)
 				{
-					for (const auto streamed : {false, true})
+					for (const auto& path : bank_files(bank))
 					{
-						auto file = filesystem::file(sound_asset_bank::create_path(bank, streamed));
-						if (!file.exists())
+						std::ifstream file(path, std::ios::binary);
+						SndAssetBankHeader header{};
+						if (!file.read(reinterpret_cast<char*>(&header), sizeof(header)))
 						{
 							continue;
 						}
 
-						file.open("rb", false, false);
-						SndAssetBankHeader header{};
-						file.read(&header, sizeof(header));
 						for (auto i = 0u; i < header.entryCount; i++)
 						{
 							SndAssetBankEntry entry{};
-							file.seek(header.entryOffset + sizeof(SndAssetBankEntry) * i, SEEK_SET);
-							file.read(&entry, sizeof(entry));
-							if (entry.id != alias.assetId || entry.format != SND_ASSET_FORMAT_FLAC)
+							file.seekg(header.entryOffset + sizeof(SndAssetBankEntry) * i);
+							file.read(reinterpret_cast<char*>(&entry), sizeof(entry));
+							if (entry.id != alias.assetId)
 							{
 								continue;
 							}
 
-							file.seek(entry.offset, SEEK_SET);
-							auto data = file.read_bytes(entry.size + entry.seekTableSize + entry.hybridPcmSize);
-							file.close();
+							if (entry.format != SND_ASSET_FORMAT_FLAC || !entry.size)
+							{
+								ZONETOOL_WARNING("sound asset %s has format %d and size %u in %s", alias.assetFileName, entry.format,
+									entry.size, path.string().data());
+								continue;
+							}
+
+							std::vector<std::uint8_t> data(entry.size + entry.seekTableSize + entry.hybridPcmSize);
+							file.seekg(entry.offset);
+							file.read(reinterpret_cast<char*>(data.data()), data.size());
 							sound_asset_bank::flac::dump(entry, alias.assetFileName, data.data(), data.size());
 							return true;
 						}
-
-						file.close();
 					}
 
 					return false;
