@@ -434,7 +434,7 @@ namespace zonetool::iw7
 					return;
 				}
 
-				for (const auto model : {def->gunXModel, def->worldModel, def->worldClipModel, def->projectileModel,
+				for (const auto model : {def->gunXModel, def->worldModel, def->handXModel, def->worldClipModel, def->projectileModel,
 					def->knifeModel, def->worldKnifeModel, def->rocketModel})
 				{
 					dump_model(model);
