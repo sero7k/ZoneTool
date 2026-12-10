@@ -286,7 +286,19 @@ namespace zonetool::iw7
 
 				bool dump_sound_asset(SndBank* bank, const SndAlias& alias)
 				{
-					for (const auto& path : bank_files(bank))
+					auto paths = bank_files(bank);
+					db_enum_assets(ASSET_TYPE_SOUND_BANK, [&](void* header)
+					{
+						for (const auto& path : bank_files(static_cast<SndBank*>(header)))
+						{
+							if (std::ranges::find(paths, path) == paths.end())
+							{
+								paths.emplace_back(path);
+							}
+						}
+					});
+
+					for (const auto& path : paths)
 					{
 						std::ifstream file(path, std::ios::binary);
 						SndAssetBankHeader header{};
