@@ -55,6 +55,12 @@ namespace zonetool::convert::iw7_h1
 			case source::ASSET_TYPE_XMODEL_SURFS:
 				target::xsurface::dump(header_as<source::XModelSurfs>(header));
 				break;
+			case source::ASSET_TYPE_XANIMPARTS:
+				target::xanim::dump(header_as<source::XAnimParts>(header));
+				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::dump(header_as<source::WeaponCompleteDef>(header));
+				break;
 			default:
 				break;
 			}
@@ -75,6 +81,12 @@ namespace zonetool::convert::iw7_h1
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
+			if (zone_name.starts_with("mp_weapon_view_") && zone_name.ends_with("_tr"))
+			{
+				const auto family = zone_name.substr(15, zone_name.size() - 18);
+				return {"global_core_mp", "common_core_mp", "mp_weapon_world_" + family + "_tr"};
+			}
+
 			if (!zone_name.starts_with("mp_"))
 			{
 				return {};
