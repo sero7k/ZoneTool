@@ -875,7 +875,7 @@ Run these after a change to a reader, writer or the container code:
 | S1 | 3058 of 3058 | `mp_prison` |
 | S2 | 268 of 268 | `common`, `mp_aachen_v2` |
 | S4 | 3746 of 3746 | `code_pre_gfx`, `mp_radar` |
-| T9 | No full count yet | none |
+| T9 | 372 of 372 (Battle.net install, read from CASC) | none |
 
 The total changes when the zone folder changes. A zone that passed before and fails now is a regression.
 
