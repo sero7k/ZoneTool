@@ -124,9 +124,14 @@ namespace zonetool::t9::converter::t7::xmodel
 			{
 				const auto& entry = mesh->entries[i];
 				const auto* material = find_material(asset, slot, i);
-				if (!material || !entry.triCount || entry.triCount > 0xFFFF || entry.vertCount == 0 || !mesh_entry_fits(mesh->surface, *data, entry))
+				if (!material || !entry.triCount || !entry.vertCount)
 				{
-					ZONETOOL_WARNING("XModel \"%s\" lod %zu: mesh entry %u is not converted", model_name.data(), lod, i);
+					continue;
+				}
+
+				if (entry.triCount > 0xFFFF || !mesh_entry_fits(mesh->surface, *data, entry))
+				{
+					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u has %u triangles or is out of bounds", model_name.data(), slot, i, entry.triCount);
 					continue;
 				}
 
@@ -220,10 +225,18 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	bool dump(const XModel* asset)
 	{
-		const auto name = xhash_name(asset->name);
-		if (!mark_written(target::ASSET_TYPE_XMODEL, name))
+		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
-			return true;
+			if (const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(asset->name))))
+			{
+				asset = loaded;
+			}
+		}
+
+		const auto name = xhash_name(asset->name);
+		if (zonetool::t9::xmodel::is_placeholder(asset) || !mark_written(target::ASSET_TYPE_XMODEL, name))
+		{
+			return !zonetool::t9::xmodel::is_placeholder(asset);
 		}
 
 		utils::memory::allocator allocator;
@@ -247,7 +260,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		if (meshes.empty())
 		{
-			ZONETOOL_WARNING("XModel \"%s\" has no mesh that converts", name.data());
+			ZONETOOL_WARNING("XModel \"%s\" has no drawn mesh", name.data());
 			return false;
 		}
 
