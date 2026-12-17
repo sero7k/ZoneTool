@@ -1,0 +1,11 @@
+#pragma once
+
+#include <t9/t9.hpp>
+#include <t9/assets/image.hpp>
+#include <t7/t7.hpp>
+
+namespace zonetool::t9::converter::t7
+{
+	void write_asset(zonetool::t7::XAssetType type, void* header, const std::string& name);
+	bool mark_written(zonetool::t7::XAssetType type, const std::string& name);
+}

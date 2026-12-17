@@ -19,6 +19,7 @@ namespace zonetool::t7
 			std::vector<asset_file> asset_files;
 			std::vector<const char*> strings;
 			std::string strings_zone;
+			std::string template_zone;
 			std::vector<const char*> depends;
 			std::vector<XAsset> assets;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
@@ -211,6 +212,10 @@ namespace zonetool::t7
 				{
 					add_script_strings(context, argument);
 				}
+				else if (command == "template")
+				{
+					context.template_zone = argument;
+				}
 				else if (command == "depend")
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
@@ -307,7 +312,7 @@ namespace zonetool::t7
 				return context.source_zones.front()->file;
 			}
 
-			auto path = game_files::find_zone(name);
+			auto path = game_files::find_zone(context.template_zone.empty() ? name : context.template_zone);
 			if (!path && !context.strings_zone.empty())
 			{
 				path = game_files::find_zone(context.strings_zone);

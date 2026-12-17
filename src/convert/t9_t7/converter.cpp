@@ -1,0 +1,105 @@
+#include <std_include.hpp>
+#include "converter.hpp"
+
+#include <t7/zone/loader.hpp>
+
+#include <game.hpp>
+
+namespace zonetool::t9::converter::t7
+{
+	namespace
+	{
+		std::vector<std::string> csv_rows;
+		std::unordered_set<std::string> written;
+	}
+
+	bool mark_written(const zonetool::t7::XAssetType type, const std::string& name)
+	{
+		return written.emplace(std::format("{},{}", static_cast<int>(type), name)).second;
+	}
+
+	void write_asset(const zonetool::t7::XAssetType type, void* header, const std::string& name)
+	{
+		try
+		{
+			const auto data = zonetool::t7::write_converted_asset_file({type, header});
+
+			filesystem::file file(zonetool::t7::get_asset_file_path(type, name));
+			file.open("wb");
+			file.write(data);
+			file.close();
+
+			csv_rows.emplace_back(std::format("{},{}", zonetool::t7::type_to_string(type), name));
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_ERROR("Failed to write %s \"%s\": %s", zonetool::t7::type_to_string(type), name.data(), e.what());
+		}
+	}
+
+	void write_csv(const std::string& zone_name)
+	{
+		if (csv_rows.empty())
+		{
+			return;
+		}
+
+		auto text = std::string("template,core_common\n");
+		for (const auto& row : csv_rows)
+		{
+			text += row + "\n";
+		}
+
+		filesystem::file csv(zone_name + ".csv");
+		csv.open("wb");
+		csv.write(text);
+		csv.close();
+
+		csv_rows.clear();
+		written.clear();
+	}
+}
+
+namespace zonetool::convert::t9_t7
+{
+	namespace
+	{
+		void dump_asset(const std::int32_t type, void* header)
+		{
+			namespace target = zonetool::t9::converter::t7;
+
+			switch (type)
+			{
+			case zonetool::t9::ASSET_TYPE_IMAGE:
+				target::image::dump(static_cast<zonetool::t9::GfxImage*>(header));
+				break;
+			default:
+				break;
+			}
+		}
+
+		void finish(const std::string& zone_name)
+		{
+			zonetool::t9::converter::t7::write_csv(zone_name);
+		}
+
+		std::vector<std::string> required_zones(const std::string& zone_name)
+		{
+			return {"core_bootstrap", "core_common", "mp_common", "ww_core_common", "ww_mp_common", "ww_" + zone_name};
+		}
+	}
+
+	const converter& definition()
+	{
+		static const converter t9_t7
+		{
+			.source = "t9",
+			.target = "t7",
+			.dump_asset = dump_asset,
+			.finish = finish,
+			.required_zones = required_zones,
+		};
+
+		return t9_t7;
+	}
+}
