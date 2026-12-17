@@ -5,6 +5,8 @@ namespace zonetool::t9::converter::t7::image
 {
 	namespace
 	{
+		std::unordered_map<std::string, bool> converted_images;
+
 		std::uint32_t hash_image_name(const std::string& name)
 		{
 			std::uint32_t hash = 0;
@@ -65,18 +67,34 @@ namespace zonetool::t9::converter::t7::image
 		return converted;
 	}
 
-	void dump(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
+	bool dump(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
 	{
-		const auto name = xhash_name(asset->name);
-		if (!mark_written(zonetool::t7::ASSET_TYPE_IMAGE, name))
+		if (zonetool::t9::image::is_placeholder(asset))
 		{
-			return;
+			if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(asset->name))))
+			{
+				asset = loaded;
+			}
+		}
+
+		const auto name = xhash_name(asset->name);
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second;
 		}
 
 		utils::memory::allocator allocator;
-		if (auto* converted = convert(asset, semantic, allocator))
+		auto* converted = convert(asset, semantic, allocator);
+		if (converted)
 		{
 			write_asset(zonetool::t7::ASSET_TYPE_IMAGE, converted, name);
 		}
+
+		return converted_images[name] = converted != nullptr;
+	}
+
+	void clear()
+	{
+		converted_images.clear();
 	}
 }

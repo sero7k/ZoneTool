@@ -1,0 +1,310 @@
+#include <std_include.hpp>
+#include "converter.hpp"
+
+#include <t9/assets/xmodel.hpp>
+
+namespace zonetool::t9::converter::t7::xmodel
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+
+		using position = float[3];
+
+		struct mesh_bounds
+		{
+			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
+			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			float radius{};
+		};
+
+		struct converted_mesh
+		{
+			target::XModelMesh* mesh;
+			std::vector<const Material*> materials;
+		};
+
+		template <typename T>
+		std::uint32_t append(std::string& data, const T* values, const std::size_t count)
+		{
+			data.resize((data.size() + 15) & ~15ull);
+			const auto offset = static_cast<std::uint32_t>(data.size());
+			data.append(reinterpret_cast<const char*>(values), count * sizeof(T));
+			return offset;
+		}
+
+		float triangle_area(const position& a, const position& b, const position& c)
+		{
+			const float u[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+			const float v[3]{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+			const float n[3]{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+			return 0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+		}
+
+		const XModelMesh* resolve_mesh(const XModelMesh* mesh)
+		{
+			if (!mesh || (mesh->entries && mesh->surface))
+			{
+				return mesh;
+			}
+
+			const auto* loaded = static_cast<const XModelMesh*>(db_find_asset(ASSET_TYPE_XMODELMESH, xhash_name(mesh->name)));
+			return loaded ? loaded : mesh;
+		}
+
+		bool has_drawn_mesh(const XModelMesh* mesh)
+		{
+			return mesh && mesh->entries && mesh->surface;
+		}
+
+		const Material* resolve_material(const Material* material)
+		{
+			if (!material || material->techniqueSet || material->textureCount)
+			{
+				return material;
+			}
+
+			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(material->name)));
+			return loaded ? loaded : material;
+		}
+
+		const Material* find_material(const XModel* asset, const std::size_t slot, const std::uint32_t index)
+		{
+			if (slot >= asset->numLods || !asset->lodMaterials)
+			{
+				return nullptr;
+			}
+
+			const auto& materials = asset->lodMaterials[slot];
+			const auto* material = index < materials.count && materials.materials ? resolve_material(materials.materials[index]) : nullptr;
+			return material && material->drawList != DRAW_LIST_NONE ? material : nullptr;
+		}
+
+		bool is_reachable_slot(const XModel* asset, const std::size_t slot)
+		{
+			for (auto above = slot + 1; above < std::min<std::size_t>(asset->numLods, std::size(asset->lodThresholds)); above++)
+			{
+				if (asset->lodThresholds[above] >= asset->lodThresholds[slot])
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		std::vector<std::size_t> find_lod_slots(const XModel* asset)
+		{
+			std::vector<std::size_t> slots;
+			for (auto slot = std::size(asset->meshes); slot-- > 0;)
+			{
+				if (has_drawn_mesh(resolve_mesh(asset->meshes[slot])) && (slots.empty() || is_reachable_slot(asset, slot)))
+				{
+					slots.emplace_back(slot);
+				}
+			}
+
+			return slots;
+		}
+
+		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
+			float& average_area, utils::memory::allocator& allocator)
+		{
+			const auto model_name = xhash_name(asset->name);
+			const auto* mesh = resolve_mesh(asset->meshes[slot]);
+			const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+			if (!data)
+			{
+				return {};
+			}
+
+			std::vector<std::uint32_t> entries;
+			converted_mesh result{};
+			for (auto i = 0u; i < mesh->entryCount; i++)
+			{
+				const auto& entry = mesh->entries[i];
+				const auto* material = find_material(asset, slot, i);
+				if (!material || !entry.triCount || entry.triCount > 0xFFFF || entry.vertCount == 0 || !mesh_entry_fits(mesh->surface, *data, entry))
+				{
+					ZONETOOL_WARNING("XModel \"%s\" lod %zu: mesh entry %u is not converted", model_name.data(), lod, i);
+					continue;
+				}
+
+				entries.emplace_back(i);
+				result.materials.emplace_back(material);
+			}
+
+			if (entries.empty())
+			{
+				return {};
+			}
+
+			std::vector<std::uint16_t> indices;
+			std::vector<float> positions;
+			std::vector<XSurfaceVertex> vertices;
+
+			auto* converted = allocator.allocate<target::XModelMesh>();
+			converted->name = allocator.duplicate_string(std::format("{}_lod{}", model_name, lod));
+			converted->partBits[0] = static_cast<int>(0x80000000);
+			converted->numSurfs = static_cast<std::uint8_t>(entries.size());
+			converted->surfs = allocator.allocate_array<target::XSurface>(entries.size());
+			converted->shared = allocator.allocate<target::XSurfaceShared>();
+
+			auto total_area = 0.0f;
+			auto total_tris = 0u;
+			for (auto i = 0u; i < entries.size(); i++)
+			{
+				const auto& entry = mesh->entries[entries[i]];
+				const auto* source_indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
+				const auto* source_positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
+				const auto* source_vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
+
+				auto& surface = converted->surfs[i];
+				surface.vertListCount = 1;
+				surface.vertCount = entry.vertCount;
+				surface.triCount = static_cast<std::uint16_t>(entry.triCount);
+				surface.baseVertOffset = static_cast<std::uint32_t>(vertices.size());
+				surface.baseIndexOffset = static_cast<std::uint32_t>(indices.size());
+				surface.shared = converted->shared;
+				surface.partBits[0] = static_cast<int>(0x80000000);
+				surface.vertList = allocator.allocate<target::XRigidVertList>();
+				surface.vertList->vertCount = entry.vertCount;
+				surface.vertList->triCount = static_cast<std::uint16_t>(entry.triCount);
+
+				indices.insert(indices.end(), source_indices, source_indices + entry.triCount * 3);
+				vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
+				for (auto v = 0u; v < entry.vertCount; v++)
+				{
+					auto length = 0.0f;
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						const auto value = source_positions[v][axis];
+						positions.emplace_back(value);
+						bounds.mins[axis] = std::min(bounds.mins[axis], value);
+						bounds.maxs[axis] = std::max(bounds.maxs[axis], value);
+						length += value * value;
+					}
+
+					bounds.radius = std::max(bounds.radius, std::sqrt(length));
+				}
+
+				for (auto t = 0u; t < entry.triCount; t++)
+				{
+					const auto* face = source_indices + t * 3;
+					total_area += triangle_area(source_positions[face[0]], source_positions[face[1]], source_positions[face[2]]);
+				}
+
+				total_tris += entry.triCount;
+			}
+
+			std::string shared_data;
+			auto* shared = converted->shared;
+			shared->vertCount = static_cast<std::uint32_t>(vertices.size());
+			shared->indexCount = static_cast<std::uint32_t>(indices.size());
+			shared->indicesOffset = append(shared_data, indices.data(), indices.size());
+			shared->posOffset = append(shared_data, positions.data(), positions.size());
+			shared->vertsOffset = append(shared_data, vertices.data(), vertices.size());
+			shared_data.resize((shared_data.size() + 15) & ~15ull);
+
+			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
+			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
+			std::memcpy(shared->data, shared_data.data(), shared_data.size());
+
+			average_area = total_tris ? total_area / static_cast<float>(total_tris) : 0.0f;
+			converted->avgRenderTriArea = average_area;
+			converted->avgCollisionTriArea = average_area;
+			result.mesh = converted;
+			return result;
+		}
+	}
+
+	bool dump(const XModel* asset)
+	{
+		const auto name = xhash_name(asset->name);
+		if (!mark_written(target::ASSET_TYPE_XMODEL, name))
+		{
+			return true;
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::XModel>();
+		converted->name = allocator.duplicate_string(name);
+
+		mesh_bounds bounds;
+		std::vector<converted_mesh> meshes;
+		for (const auto slot : find_lod_slots(asset))
+		{
+			float average_area{};
+			auto mesh = convert_mesh(asset, slot, meshes.size(), bounds, average_area, allocator);
+			if (!mesh)
+			{
+				continue;
+			}
+
+			converted->averageTriArea[meshes.size()] = average_area;
+			meshes.emplace_back(std::move(*mesh));
+		}
+
+		if (meshes.empty())
+		{
+			ZONETOOL_WARNING("XModel \"%s\" has no mesh that converts", name.data());
+			return false;
+		}
+
+		converted->numBones = 1;
+		converted->numRootBones = 1;
+		converted->boneNames = allocator.allocate<target::ScrString_t>();
+		converted->boneNames[0] = zonetool::SL_GetString("tag_origin");
+		converted->partClassification = allocator.allocate<std::uint8_t>();
+		converted->baseMat = allocator.allocate<target::DObjAnimMat>();
+		converted->baseMat->quat[3] = 1.0f;
+
+		converted->numLods = static_cast<std::uint8_t>(meshes.size());
+		converted->highestShadowLod = target::XMODEL_LOD_0;
+		converted->highestRenderLod = target::XMODEL_LOD_0;
+		converted->areaScale = 1.0f;
+		for (auto i = 0; i < 3; i++)
+		{
+			converted->lodAreaScale[i] = 1.0f;
+			converted->lodCullScale[i] = 1.0f;
+		}
+
+		const auto last_lod = static_cast<target::XModelLod>(meshes.size() - 1);
+		converted->lodCap[0] = std::min(last_lod, target::XMODEL_LOD_4);
+		converted->lodCap[1] = last_lod;
+
+		converted->meshMaterials = allocator.allocate_array<target::XModelMeshMaterials>(meshes.size());
+		for (auto lod = 0u; lod < meshes.size(); lod++)
+		{
+			const auto& mesh = meshes[lod];
+			converted->meshes[lod] = mesh.mesh;
+			write_asset(target::ASSET_TYPE_XMODELMESH, mesh.mesh, mesh.mesh->name);
+
+			auto& materials = converted->meshMaterials[lod];
+			materials.numMaterials = static_cast<std::uint16_t>(mesh.materials.size());
+			materials.materials = allocator.allocate_array<target::Material*>(mesh.materials.size());
+			materials.himipInvSqRadii = allocator.allocate_array<float>(mesh.materials.size());
+			for (auto i = 0u; i < mesh.materials.size(); i++)
+			{
+				auto* reference = allocator.allocate<target::Material>();
+				reference->info.name = allocator.duplicate_string(material::dump(mesh.materials[i]));
+				materials.materials[i] = reference;
+			}
+		}
+
+		converted->boneInfo = allocator.allocate<target::XBoneInfo>();
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			converted->mins[axis] = converted->boneInfo->bounds[0][axis] = bounds.mins[axis];
+			converted->maxs[axis] = converted->boneInfo->bounds[1][axis] = bounds.maxs[axis];
+		}
+
+		converted->radius = bounds.radius;
+		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
+		converted->flags = 0x4200000;
+		converted->combinedPartBits[0] = static_cast<int>(0x80000000);
+
+		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
+		return true;
+	}
+}

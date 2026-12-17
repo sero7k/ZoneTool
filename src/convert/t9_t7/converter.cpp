@@ -73,14 +73,23 @@ namespace zonetool::convert::t9_t7
 			case zonetool::t9::ASSET_TYPE_IMAGE:
 				target::image::dump(static_cast<zonetool::t9::GfxImage*>(header));
 				break;
+			case zonetool::t9::ASSET_TYPE_XMODEL:
+				target::xmodel::dump(static_cast<zonetool::t9::XModel*>(header));
+				break;
 			default:
 				break;
 			}
 		}
 
+		void setup(const std::filesystem::path& target_game_path)
+		{
+			zonetool::t9::converter::t7::material::set_bo3_folder(target_game_path);
+		}
+
 		void finish(const std::string& zone_name)
 		{
 			zonetool::t9::converter::t7::write_csv(zone_name);
+			zonetool::t9::converter::t7::image::clear();
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
@@ -96,6 +105,7 @@ namespace zonetool::convert::t9_t7
 			.source = "t9",
 			.target = "t7",
 			.dump_asset = dump_asset,
+			.setup = setup,
 			.finish = finish,
 			.required_zones = required_zones,
 		};
