@@ -148,4 +148,105 @@ namespace zonetool::t7::xpak
 		entries.clear();
 		loaded = false;
 	}
+
+	namespace
+	{
+		std::string encode(const std::string& data)
+		{
+			std::string result;
+			std::string compressed(LZ4_compressBound(0x7FF0), '\0');
+			for (std::size_t position = 0; position < data.size();)
+			{
+				XPakBlockHeader header{};
+				std::string blocks;
+				while (position < data.size() && header.count < 7)
+				{
+					const auto size = std::min<std::size_t>(data.size() - position, 0x7FF0);
+					const auto packed = LZ4_compress_default(data.data() + position, compressed.data(), static_cast<int>(size),
+						static_cast<int>(compressed.size()));
+
+					if (packed > 0 && static_cast<std::size_t>(packed) < size)
+					{
+						header.commands[header.count++] = XPAK_BLOCK_LZ4 << 24 | static_cast<std::uint32_t>(packed);
+						blocks.append(compressed.data(), packed);
+					}
+					else
+					{
+						header.commands[header.count++] = XPAK_BLOCK_RAW << 24 | static_cast<std::uint32_t>(size);
+						blocks.append(data, position, size);
+					}
+
+					position += size;
+				}
+
+				result.append(reinterpret_cast<const char*>(&header), sizeof(header));
+				result.append(blocks);
+				result.resize((result.size() + 0x7F) & ~0x7Full);
+			}
+
+			return result;
+		}
+
+		void pad_section(std::ofstream& file)
+		{
+			const auto position = static_cast<std::uint64_t>(file.tellp());
+			const auto padded = (position + 0x3FFFF) & ~0x3FFFFull;
+			const std::string padding(padded - position, '\0');
+			file.write(padding.data(), static_cast<std::streamsize>(padding.size()));
+		}
+	}
+
+	std::uint64_t make_key(const std::string_view data)
+	{
+		auto key = 0xCBF29CE484222325ull;
+		for (const auto c : data)
+		{
+			key = (key ^ static_cast<std::uint8_t>(c)) * 0x100000001B3ull;
+		}
+
+		return key & 0x7FFFFFFFFFFFFFFFull;
+	}
+
+	void write(const std::filesystem::path& path, const std::vector<std::uint64_t>& keys, const std::function<std::string(std::uint64_t)>& read_entry)
+	{
+		std::ofstream file(path, std::ios::binary | std::ios::trunc);
+		if (!file)
+		{
+			throw std::runtime_error(std::format("could not write \"{}\"", path.string()));
+		}
+
+		XPakHeader header{};
+		header.magic = 0x4950414B;
+		header.version = 0xA;
+		header.unknown8 = 1;
+
+		file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+		pad_section(file);
+
+		std::vector<XPakHashEntry> hashes;
+		header.dataOffset = static_cast<std::uint64_t>(file.tellp());
+		for (const auto key : keys)
+		{
+			const auto encoded = encode(read_entry(key));
+			hashes.push_back({key, static_cast<std::uint64_t>(file.tellp()) - header.dataOffset, encoded.size()});
+			file.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
+		}
+
+		header.fileCount = hashes.size();
+		header.dataSize = static_cast<std::uint64_t>(file.tellp()) - header.dataOffset;
+		pad_section(file);
+
+		header.hashCount = hashes.size();
+		header.hashOffset = static_cast<std::uint64_t>(file.tellp());
+		header.hashSize = hashes.size() * sizeof(XPakHashEntry);
+		file.write(reinterpret_cast<const char*>(hashes.data()), static_cast<std::streamsize>(header.hashSize));
+		pad_section(file);
+
+		header.unknown50 = static_cast<std::uint64_t>(file.tellp());
+		header.indexOffset = header.unknown50;
+		header.size = header.unknown50;
+
+		file.seekp(0);
+		file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+	}
 }

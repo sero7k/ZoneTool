@@ -18,16 +18,74 @@ namespace zonetool::t9::converter::t7::image
 			return hash;
 		}
 
-		std::string copy_levels(const DirectX::ScratchImage& image)
+		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
 		{
 			std::string pixels;
-			for (auto level = 0u; level < image.GetMetadata().mipLevels; level++)
+			for (auto level = first_level; level < image.GetMetadata().mipLevels; level++)
 			{
 				const auto* surface = image.GetImage(level, 0, 0);
 				pixels.append(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
 			}
 
 			return pixels;
+		}
+
+		bool should_stream(const DirectX::TexMetadata& metadata)
+		{
+			return std::min(metadata.width, metadata.height) >= 256 && metadata.mipLevels >= 4;
+		}
+
+		std::size_t get_fallback_level(const DirectX::ScratchImage& image)
+		{
+			const auto& metadata = image.GetMetadata();
+			for (auto level = 0u; level < metadata.mipLevels; level++)
+			{
+				const auto* surface = image.GetImage(level, 0, 0);
+				if (surface->width <= 4 && surface->height <= 4)
+				{
+					return level;
+				}
+			}
+
+			return metadata.mipLevels - 1;
+		}
+
+		void write_stream(const std::uint64_t key, const std::string& data)
+		{
+			filesystem::file file(std::format("streams/{:016x}.bin", key));
+			file.open("wb");
+			file.write(data);
+			file.close();
+		}
+
+		void add_streamed_parts(const std::string& name, const DirectX::ScratchImage& image, zonetool::t7::GfxImage* converted,
+			utils::memory::allocator& allocator)
+		{
+			const auto& metadata = image.GetMetadata();
+			const auto part_count = std::size(converted->streamedParts);
+			for (auto part = 0u; part < part_count; part++)
+			{
+				const auto first_level = part_count - 1 - part;
+				const auto* top = image.GetImage(first_level, 0, 0);
+				const auto pixels = copy_levels(image, first_level);
+
+				auto& info = converted->streamedParts[part];
+				info.levelCountAndSize.levelCount = static_cast<std::uint32_t>(metadata.mipLevels - first_level);
+				info.levelCountAndSize.pixelSize = static_cast<std::uint32_t>(pixels.size());
+				info.width = static_cast<std::uint16_t>(top->width);
+				info.height = static_cast<std::uint16_t>(top->height);
+				info.xpakEntry.key = zonetool::t7::xpak::make_key(std::format("{}#{}", name, part));
+				write_stream(info.xpakEntry.key, pixels);
+			}
+
+			const auto fallback_level = get_fallback_level(image);
+			const auto* fallback = image.GetImage(fallback_level, 0, 0);
+			converted->streamedPartCount = static_cast<std::uint8_t>(part_count);
+			converted->streaming = 1;
+			converted->fallbackLevel = static_cast<std::uint8_t>(fallback_level);
+			converted->fallbackSize = static_cast<std::uint32_t>(fallback->slicePitch);
+			converted->fallbackPixels = allocator.allocate_array<std::uint8_t>(fallback->slicePitch);
+			std::memcpy(converted->fallbackPixels, fallback->pixels, fallback->slicePitch);
 		}
 	}
 
@@ -47,7 +105,8 @@ namespace zonetool::t9::converter::t7::image
 			return nullptr;
 		}
 
-		const auto pixels = copy_levels(*image);
+		const auto stream = should_stream(metadata);
+		const auto pixels = stream ? std::string() : copy_levels(*image);
 
 		auto* converted = allocator.allocate<zonetool::t7::GfxImage>();
 		converted->name = allocator.duplicate_string(name);
@@ -61,6 +120,15 @@ namespace zonetool::t9::converter::t7::image
 		converted->levelCount = converted->levelCount1 = static_cast<std::uint8_t>(metadata.mipLevels);
 		converted->alignment = 16;
 		converted->format = static_cast<std::uint32_t>(metadata.format);
+
+		if (stream)
+		{
+			add_streamed_parts(name, *image, converted, allocator);
+			converted->totalSize = converted->streamedParts[std::size(converted->streamedParts) - 1].levelCountAndSize.pixelSize;
+			converted->pixels = allocator.allocate_array<std::uint8_t>(converted->totalSize);
+			return converted;
+		}
+
 		converted->totalSize = static_cast<std::uint32_t>(pixels.size());
 		converted->pixels = allocator.allocate_array<std::uint8_t>(pixels.size());
 		std::memcpy(converted->pixels, pixels.data(), pixels.size());

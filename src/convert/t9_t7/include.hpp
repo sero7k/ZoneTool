@@ -3,6 +3,7 @@
 #include <t9/t9.hpp>
 #include <t9/assets/image.hpp>
 #include <t7/t7.hpp>
+#include <t7/xpak.hpp>
 
 namespace zonetool::t9::converter::t7
 {
