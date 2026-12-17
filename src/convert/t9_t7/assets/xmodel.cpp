@@ -18,6 +18,13 @@ namespace zonetool::t9::converter::t7::xmodel
 			float radius{};
 		};
 
+		struct surface_part
+		{
+			std::uint32_t entry;
+			std::uint32_t first_tri;
+			std::uint32_t tri_count;
+		};
+
 		struct converted_mesh
 		{
 			target::XModelMesh* mesh;
@@ -118,7 +125,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
-			std::vector<std::uint32_t> entries;
+			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
 			{
@@ -129,19 +136,29 @@ namespace zonetool::t9::converter::t7::xmodel
 					continue;
 				}
 
-				if (entry.triCount > 0xFFFF || !mesh_entry_fits(mesh->surface, *data, entry))
+				if (!mesh_entry_fits(mesh->surface, *data, entry))
 				{
-					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u has %u triangles or is out of bounds", model_name.data(), slot, i, entry.triCount);
+					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u is out of bounds", model_name.data(), slot, i);
 					continue;
 				}
 
-				entries.emplace_back(i);
-				result.materials.emplace_back(material);
+				for (auto first_tri = 0u; first_tri < entry.triCount; first_tri += 0xFFFF)
+				{
+					parts.push_back({i, first_tri, std::min(entry.triCount - first_tri, 0xFFFFu)});
+					result.materials.emplace_back(material);
+				}
 			}
 
-			if (entries.empty())
+			if (parts.empty())
 			{
 				return {};
+			}
+
+			if (parts.size() > 0xFF)
+			{
+				ZONETOOL_WARNING("XModel \"%s\" slot %zu: %zu surfaces, keeping 255", model_name.data(), slot, parts.size());
+				parts.resize(0xFF);
+				result.materials.resize(0xFF);
 			}
 
 			std::vector<std::uint16_t> indices;
@@ -151,55 +168,63 @@ namespace zonetool::t9::converter::t7::xmodel
 			auto* converted = allocator.allocate<target::XModelMesh>();
 			converted->name = allocator.duplicate_string(std::format("{}_lod{}", model_name, lod));
 			converted->partBits[0] = static_cast<int>(0x80000000);
-			converted->numSurfs = static_cast<std::uint8_t>(entries.size());
-			converted->surfs = allocator.allocate_array<target::XSurface>(entries.size());
+			converted->numSurfs = static_cast<std::uint8_t>(parts.size());
+			converted->surfs = allocator.allocate_array<target::XSurface>(parts.size());
 			converted->shared = allocator.allocate<target::XSurfaceShared>();
 
 			auto total_area = 0.0f;
 			auto total_tris = 0u;
-			for (auto i = 0u; i < entries.size(); i++)
+			std::optional<std::uint32_t> last_entry;
+			auto entry_base_vert = 0u;
+			for (auto i = 0u; i < parts.size(); i++)
 			{
-				const auto& entry = mesh->entries[entries[i]];
-				const auto* source_indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
+				const auto& part = parts[i];
+				const auto& entry = mesh->entries[part.entry];
+				const auto* source_indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart + part.first_tri * 3;
 				const auto* source_positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
 				const auto* source_vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
+
+				if (last_entry != part.entry)
+				{
+					last_entry = part.entry;
+					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
+					vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
+					for (auto v = 0u; v < entry.vertCount; v++)
+					{
+						auto length = 0.0f;
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							const auto value = source_positions[v][axis];
+							positions.emplace_back(value);
+							bounds.mins[axis] = std::min(bounds.mins[axis], value);
+							bounds.maxs[axis] = std::max(bounds.maxs[axis], value);
+							length += value * value;
+						}
+
+						bounds.radius = std::max(bounds.radius, std::sqrt(length));
+					}
+				}
 
 				auto& surface = converted->surfs[i];
 				surface.vertListCount = 1;
 				surface.vertCount = entry.vertCount;
-				surface.triCount = static_cast<std::uint16_t>(entry.triCount);
-				surface.baseVertOffset = static_cast<std::uint32_t>(vertices.size());
+				surface.triCount = static_cast<std::uint16_t>(part.tri_count);
+				surface.baseVertOffset = entry_base_vert;
 				surface.baseIndexOffset = static_cast<std::uint32_t>(indices.size());
 				surface.shared = converted->shared;
 				surface.partBits[0] = static_cast<int>(0x80000000);
 				surface.vertList = allocator.allocate<target::XRigidVertList>();
 				surface.vertList->vertCount = entry.vertCount;
-				surface.vertList->triCount = static_cast<std::uint16_t>(entry.triCount);
+				surface.vertList->triCount = static_cast<std::uint16_t>(part.tri_count);
 
-				indices.insert(indices.end(), source_indices, source_indices + entry.triCount * 3);
-				vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
-				for (auto v = 0u; v < entry.vertCount; v++)
-				{
-					auto length = 0.0f;
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						const auto value = source_positions[v][axis];
-						positions.emplace_back(value);
-						bounds.mins[axis] = std::min(bounds.mins[axis], value);
-						bounds.maxs[axis] = std::max(bounds.maxs[axis], value);
-						length += value * value;
-					}
-
-					bounds.radius = std::max(bounds.radius, std::sqrt(length));
-				}
-
-				for (auto t = 0u; t < entry.triCount; t++)
+				indices.insert(indices.end(), source_indices, source_indices + part.tri_count * 3);
+				for (auto t = 0u; t < part.tri_count; t++)
 				{
 					const auto* face = source_indices + t * 3;
 					total_area += triangle_area(source_positions[face[0]], source_positions[face[1]], source_positions[face[2]]);
 				}
 
-				total_tris += entry.triCount;
+				total_tris += part.tri_count;
 			}
 
 			std::string shared_data;
