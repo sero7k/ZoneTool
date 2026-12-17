@@ -9,4 +9,5 @@ namespace zonetool::t9::converter::t7
 {
 	void write_asset(zonetool::t7::XAssetType type, void* header, const std::string& name);
 	bool mark_written(zonetool::t7::XAssetType type, const std::string& name);
+	void write_stream(std::uint64_t key, const std::string& data);
 }

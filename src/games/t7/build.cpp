@@ -324,20 +324,36 @@ namespace zonetool::t7
 			return std::format("streams/{:016x}.bin", key);
 		}
 
-		std::vector<std::uint64_t> get_image_stream_keys(const build_context& context)
+		std::vector<std::uint64_t> get_stream_keys(const XAsset& asset)
+		{
+			std::vector<std::uint64_t> keys;
+			if (asset.type == ASSET_TYPE_IMAGE)
+			{
+				const auto* image = static_cast<const GfxImage*>(asset.header);
+				for (auto i = 0; image->streaming && i < image->streamedPartCount; i++)
+				{
+					keys.emplace_back(image->streamedParts[i].xpakEntry.key);
+				}
+			}
+			else if (asset.type == ASSET_TYPE_XMODELMESH)
+			{
+				const auto* mesh = static_cast<const XModelMesh*>(asset.header);
+				if (mesh->shared && mesh->shared->flags & 1)
+				{
+					keys.emplace_back(mesh->xpakEntry.key);
+				}
+			}
+
+			return keys;
+		}
+
+		std::vector<std::uint64_t> get_stream_keys(const build_context& context)
 		{
 			std::set<std::uint64_t> keys;
 			for (const auto& asset : context.assets)
 			{
-				if (asset.type != ASSET_TYPE_IMAGE)
+				for (const auto key : get_stream_keys(asset))
 				{
-					continue;
-				}
-
-				const auto* image = static_cast<const GfxImage*>(asset.header);
-				for (auto i = 0; image->streaming && i < image->streamedPartCount; i++)
-				{
-					const auto key = image->streamedParts[i].xpakEntry.key;
 					if (filesystem::file(get_stream_path(key)).exists())
 					{
 						keys.insert(key);
@@ -411,7 +427,7 @@ namespace zonetool::t7
 		xfile::write_t7(path, format, file, writer.data());
 		ZONETOOL_INFO("Fastfile \"%s\" written to %s", name.data(), path.data());
 
-		if (const auto keys = get_image_stream_keys(context); !keys.empty())
+		if (const auto keys = get_stream_keys(context); !keys.empty())
 		{
 			const auto xpak_path = filesystem::get_output_path() + name + ".xpak";
 			xpak::write(xpak_path, keys, [](const std::uint64_t key)
@@ -420,7 +436,7 @@ namespace zonetool::t7
 				return std::string(bytes.begin(), bytes.end());
 			});
 
-			ZONETOOL_INFO("%zu image streams written to %s", keys.size(), xpak_path.data());
+			ZONETOOL_INFO("%zu streams written to %s", keys.size(), xpak_path.data());
 		}
 	}
 }

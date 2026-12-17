@@ -238,7 +238,16 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
 			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
-			std::memcpy(shared->data, shared_data.data(), shared_data.size());
+			if (shared_data.size() >= 0x10000)
+			{
+				shared->flags |= 1;
+				converted->xpakEntry.key = zonetool::t7::xpak::make_key(converted->name);
+				write_stream(converted->xpakEntry.key, shared_data);
+			}
+			else
+			{
+				std::memcpy(shared->data, shared_data.data(), shared_data.size());
+			}
 
 			average_area = total_tris ? total_area / static_cast<float>(total_tris) : 0.0f;
 			converted->avgRenderTriArea = average_area;

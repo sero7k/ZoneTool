@@ -50,14 +50,6 @@ namespace zonetool::t9::converter::t7::image
 			return metadata.mipLevels - 1;
 		}
 
-		void write_stream(const std::uint64_t key, const std::string& data)
-		{
-			filesystem::file file(std::format("streams/{:016x}.bin", key));
-			file.open("wb");
-			file.write(data);
-			file.close();
-		}
-
 		void add_streamed_parts(const std::string& name, const DirectX::ScratchImage& image, zonetool::t7::GfxImage* converted,
 			utils::memory::allocator& allocator)
 		{

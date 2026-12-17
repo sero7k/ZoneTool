@@ -37,6 +37,14 @@ namespace zonetool::t9::converter::t7
 		}
 	}
 
+	void write_stream(const std::uint64_t key, const std::string& data)
+	{
+		filesystem::file file(std::format("streams/{:016x}.bin", key));
+		file.open("wb");
+		file.write(data);
+		file.close();
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (csv_rows.empty())
