@@ -72,5 +72,6 @@ namespace zonetool::t7
 
 	std::string get_asset_file_path(XAssetType type, const std::string& name);
 	std::string write_asset_file(const loaded_zone& zone, const XAsset& asset, const std::unordered_set<const void*>& list_headers);
+	std::string write_converted_asset_file(const XAsset& asset);
 	asset_file load_asset_file(const std::string& name, const std::string& data);
 }
