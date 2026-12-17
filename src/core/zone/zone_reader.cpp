@@ -378,6 +378,11 @@ namespace zonetool
 		return this->inserted_.contains(data);
 	}
 
+	const std::unordered_set<const void*>& zone_reader::inserted() const
+	{
+		return this->inserted_;
+	}
+
 	std::optional<zone_offset> zone_reader::find_offset(const void* pointer) const
 	{
 		const auto address = static_cast<const std::uint8_t*>(pointer);

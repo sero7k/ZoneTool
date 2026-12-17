@@ -24,6 +24,7 @@ namespace zonetool::t7
 			std::vector<XAsset> assets;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
+			std::unordered_set<const void*> inserted;
 			std::map<std::string, std::uint64_t> source_zone_ids;
 			std::map<std::uint64_t, address_range> identities;
 			std::map<std::uint64_t, address_range> addresses;
@@ -278,10 +279,22 @@ namespace zonetool::t7
 			return asset != context.named_assets.end() ? asset->second : header;
 		}
 
+		void collect_inserted(build_context& context)
+		{
+			for (const auto& zone : context.source_zones)
+			{
+				context.inserted.insert(zone->reader->inserted().begin(), zone->reader->inserted().end());
+			}
+
+			for (const auto& file : context.asset_files)
+			{
+				context.inserted.insert(file.zone->reader->inserted().begin(), file.zone->reader->inserted().end());
+			}
+		}
+
 		bool is_inserted(const build_context& context, const void* data)
 		{
-			return std::ranges::any_of(context.source_zones, [&](const auto& zone) { return zone->reader->is_inserted(data); })
-				|| std::ranges::any_of(context.asset_files, [&](const auto& file) { return file.zone->reader->is_inserted(data); });
+			return context.inserted.contains(data);
 		}
 
 		void write_zone(zone_script_writer& writer, build_context& context)
@@ -337,6 +350,7 @@ namespace zonetool::t7
 		parse_csv(context, name);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
+		collect_inserted(context);
 
 		const auto& format = definition().format;
 		auto file = read_template(context, name);

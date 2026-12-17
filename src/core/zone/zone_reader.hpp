@@ -88,6 +88,7 @@ namespace zonetool
 		bool is_offset(const void* pointer) const;
 		bool contains(const void* pointer) const;
 		bool is_inserted(const void* data) const;
+		const std::unordered_set<const void*>& inserted() const;
 		std::optional<zone_offset> find_offset(const void* pointer) const;
 		std::uint8_t* block_address(std::uint8_t block_index, std::size_t offset) const;
 		template <typename T>
