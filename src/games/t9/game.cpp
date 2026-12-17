@@ -18,7 +18,12 @@ namespace zonetool::t9
 		std::unique_ptr<game_files::source> open_files(const std::filesystem::path& game_path)
 		{
 			xfile::oodle::load(game_path);
-			return game_files::open_folder(game_path / "zone");
+			if (std::filesystem::is_directory(game_path / "zone") || !std::filesystem::is_directory(game_path / "Data"))
+			{
+				return game_files::open_folder(game_path / "zone");
+			}
+
+			return game_files::open_casc(game_path);
 		}
 	}
 
