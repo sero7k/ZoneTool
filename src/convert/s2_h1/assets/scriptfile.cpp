@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "fxeffectdef.hpp"
+#include "material.hpp"
 #include "sound.hpp"
 #include "xanim.hpp"
 #include "scriptfile.hpp"
@@ -87,7 +88,21 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return result;
 		}
 
-		std::string make_map_script(const std::string& map, const std::string& source) // TODO: convert the precache, lighting and aud scripts, the minimap and the ambient alias
+		std::string make_minimap_call(const std::string& map)
+		{
+			const auto name = std::format("compass_map_{}", map);
+			auto* minimap = db_find_x_asset_header_safe(ASSET_TYPE_MATERIAL, name).material;
+			if (!minimap)
+			{
+				ZONETOOL_WARNING("map script: material \"%s\" is not loaded, the map has no minimap", name.data());
+				return {};
+			}
+
+			material::dump(minimap);
+			return std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", name);
+		}
+
+		std::string make_map_script(const std::string& map, const std::string& source) // TODO: convert the precache, lighting and aud scripts and the ambient alias
 		{
 			static const std::regex game_line(R"re(\s*game\["(attackers|defenders)"\] = .*;\s*)re");
 			static const std::regex thread_line(R"re(\s*thread (\w+)\(\s*\);\s*)re");
@@ -154,6 +169,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 			}
 
 			script += "    maps\\mp\\_load::main();\n";
+			script += make_minimap_call(map);
 			return script + body + "}\n" + extra;
 		}
 
@@ -261,7 +277,8 @@ namespace zonetool::s2::converter::h1::scriptfile
 
 		std::string make_default_map_script()
 		{
-			return "main()\n{\n    maps\\mp\\_load::main();\n    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n}\n";
+			return std::format("main()\n{{\n    maps\\mp\\_load::main();\n{}    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n}}\n",
+				make_minimap_call(filesystem::get_fastfile()));
 		}
 
 		void dump_script(const std::string& name, const std::string& source)

@@ -2,6 +2,7 @@
 
 #include "include.hpp"
 
+#include "assets/aipaths.hpp"
 #include "assets/gfximage.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/clipmap.hpp"

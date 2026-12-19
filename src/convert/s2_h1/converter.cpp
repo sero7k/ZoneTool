@@ -185,6 +185,9 @@ namespace zonetool::convert::s2_h1
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
 				break;
+			case source::ASSET_TYPE_PATHDATA:
+				target::aipaths::dump(header_as<source::PathData>(header));
+				break;
 			case source::ASSET_TYPE_RAWFILE:
 				target::rawfile::dump(header_as<source::RawFile>(header));
 				break;
