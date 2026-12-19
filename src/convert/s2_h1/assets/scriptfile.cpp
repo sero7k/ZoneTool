@@ -88,6 +88,11 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return result;
 		}
 
+		std::string get_helper_name(const std::string& name)
+		{
+			return name.starts_with("_id_") ? std::format("map_thread_{}", utils::string::to_lower(name.substr(4))) : name;
+		}
+
 		std::string make_minimap_call(const std::string& map)
 		{
 			const auto name = std::format("compass_map_{}", map);
@@ -102,17 +107,116 @@ namespace zonetool::s2::converter::h1::scriptfile
 			return std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", name);
 		}
 
+		struct map_helpers
+		{
+			const std::unordered_map<std::string, std::vector<std::string>>& functions;
+			std::set<std::string> copied;
+			std::set<std::string> anims;
+			std::set<std::string> models;
+			std::string source;
+		};
+
+		std::string rename_local_calls(const std::string& line, const map_helpers& helpers)
+		{
+			static const std::regex local_call(R"re(\b(_id_\w+)\b)re");
+
+			std::string result;
+			auto last = line.cbegin();
+			for (auto it = std::sregex_iterator(line.begin(), line.end(), local_call); it != std::sregex_iterator(); ++it)
+			{
+				const auto name = (*it)[1].str();
+				result.append(last, line.cbegin() + it->position());
+				result += helpers.functions.contains(name) ? get_helper_name(name) : name;
+				last = line.cbegin() + it->position() + it->length();
+			}
+
+			return result.append(last, line.cend());
+		}
+
+		std::string neutralize_s2_line(const std::string& line)
+		{
+			const auto indent = line.substr(0, line.find_first_not_of(' '));
+			const auto code = line.substr(indent.size());
+			if (code.starts_with("else if"))
+			{
+				return indent + "else if ( 0 )";
+			}
+
+			if (code.starts_with("if") || code.starts_with("while") || code.starts_with("for"))
+			{
+				return indent + "if ( 0 )";
+			}
+
+			return {};
+		}
+
+		void copy_helper(const std::string& name, map_helpers& helpers);
+
+		void copy_helper_calls(const std::string& line, map_helpers& helpers)
+		{
+			static const std::regex call(R"re(\b(\w+)\()re");
+			for (auto it = std::sregex_iterator(line.begin(), line.end(), call); it != std::sregex_iterator(); ++it)
+			{
+				const auto name = (*it)[1].str();
+				if (name != "main" && helpers.functions.contains(name))
+				{
+					copy_helper(name, helpers);
+				}
+			}
+		}
+
+		void copy_helper(const std::string& name, map_helpers& helpers)
+		{
+			static const std::regex anim_call(R"re(scriptmodelplayanim\w*\( "([^"]+)")re");
+			static const std::regex model_call(R"re(setmodel\( "([^"]+)")re");
+
+			if (!helpers.copied.insert(name).second)
+			{
+				return;
+			}
+
+			const auto& lines = helpers.functions.at(name);
+			std::string text = "\n" + rename_local_calls(lines.front(), helpers) + "\n";
+			for (const auto& source_line : std::span(lines).subspan(1))
+			{
+				copy_helper_calls(source_line, helpers);
+				const auto line = rename_local_calls(source_line, helpers);
+				if (line.contains("_id_") || line.contains("_func_") || line.contains("_meth_"))
+				{
+					ZONETOOL_WARNING("map script: dropping s2 call \"%s\"", source_line.data());
+					if (const auto replacement = neutralize_s2_line(line); !replacement.empty())
+					{
+						text += replacement + "\n";
+					}
+
+					continue;
+				}
+
+				for (auto it = std::sregex_iterator(line.begin(), line.end(), anim_call); it != std::sregex_iterator(); ++it)
+				{
+					helpers.anims.insert((*it)[1].str());
+				}
+
+				for (auto it = std::sregex_iterator(line.begin(), line.end(), model_call); it != std::sregex_iterator(); ++it)
+				{
+					helpers.models.insert((*it)[1].str());
+				}
+
+				text += line + "\n";
+			}
+
+			helpers.source += text;
+		}
+
 		std::string make_map_script(const std::string& map, const std::string& source) // TODO: convert the precache, lighting and aud scripts and the ambient alias
 		{
 			static const std::regex game_line(R"re(\s*game\["(attackers|defenders)"\] = .*;\s*)re");
 			static const std::regex thread_line(R"re(\s*thread (\w+)\(\s*\);\s*)re");
-			static const std::regex anim_call(R"re(scriptmodelplayanim\w*\( "([^"]+)")re");
-			static const std::regex model_call(R"re(setmodel\( "([^"]+)")re");
 
 			const auto functions = split_functions(source);
 			const auto main = functions.find("main");
-			std::string body, extra, precache;
-			std::set<std::string> anims, models;
+			std::string body, precache;
+			map_helpers helpers{functions};
 			for (const auto& line : main != functions.end() ? main->second : std::vector<std::string>{})
 			{
 				std::smatch match;
@@ -122,31 +226,14 @@ namespace zonetool::s2::converter::h1::scriptfile
 				}
 				else if (std::regex_match(line, match, thread_line) && functions.contains(match[1].str()) && match[1].str() != "main")
 				{
-					body += line + "\n";
-					extra += "\n";
-					for (const auto& function_line : functions.at(match[1].str()))
-					{
-						if (function_line.contains("_id_"))
-						{
-							ZONETOOL_WARNING("map script: dropping s2 call \"%s\"", function_line.data());
-							continue;
-						}
-
-						for (auto it = std::sregex_iterator(function_line.begin(), function_line.end(), anim_call); it != std::sregex_iterator(); ++it)
-						{
-							anims.insert((*it)[1].str());
-						}
-
-						for (auto it = std::sregex_iterator(function_line.begin(), function_line.end(), model_call); it != std::sregex_iterator(); ++it)
-						{
-							models.insert((*it)[1].str());
-						}
-
-						extra += function_line + "\n";
-					}
+					body += std::format("    thread {}();\n", get_helper_name(match[1].str()));
+					copy_helper(match[1].str(), helpers);
 				}
 			}
 
+			const auto& anims = helpers.anims;
+			const auto& models = helpers.models;
+			const auto& extra = helpers.source;
 			for (const auto& anim : anims)
 			{
 				if (!xanim::dump_used(anim))
