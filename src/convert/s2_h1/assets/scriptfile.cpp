@@ -324,7 +324,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 
 		std::string make_createfx_script(const std::string& source, const std::vector<sound_emitter>& emitters)
 		{
-			static const std::regex create_line(R"re(\s*var_\d+ = common_scripts\\utility::(create\w+)\( (.*) \);\s*)re");
+			static const std::regex create_line(R"re(\s*var_\d+ = common_scripts\\(?:utility|_createfx)::(create\w+)\((?: (.*) )?\);\s*)re");
 			static const std::regex origin_line(R"re(\s*var_\d+ common_scripts\\_createfx::set_origin_and_angles\( (.*) \);\s*)re");
 			static const std::regex key_line(R"re(\s*var_\d+\.v\["([^"]+)"\] = (.*);\s*)re");
 			static const std::unordered_map<std::string, std::string> create_names
