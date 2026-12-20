@@ -104,9 +104,50 @@ namespace zonetool::t9::converter::t7::material
 			return false;
 		}
 
-		const char* get_donor_techset(const Material* asset) // TODO: stock BO3 techsets, convert natively
+		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
+
+		const MaterialTechniqueSet* resolve_techset(const Material* asset)
 		{
-			return has_emissive_map(asset) ? "mc/lit_emissive#e6142445" : "mc/lit#e6142445";
+			if (!asset->techniqueSet)
+			{
+				return nullptr;
+			}
+
+			const auto* loaded = static_cast<const MaterialTechniqueSet*>(db_find_asset(ASSET_TYPE_TECHSET, xhash_name(asset->techniqueSet->name)));
+			return loaded ? loaded : asset->techniqueSet;
+		}
+
+		std::uint32_t get_techset_flags(const Material* asset)
+		{
+			const auto* techset = resolve_techset(asset);
+			return techset ? techset->flags : 0;
+		}
+
+		const char* get_opaque_donor_techset(const Material* asset) // TODO: stock BO3 techsets, convert natively
+		{
+			const auto flags = get_techset_flags(asset);
+			const auto two_sided = (flags & TECHSET_FLAG_TWO_SIDED) != 0;
+			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
+			{
+				return two_sided ? "mc/lit_alphatest_nocull#e6142445" : "mc/lit_alphatest_advanced#e6142445";
+			}
+
+			return two_sided ? "mc/lit_nocull#e6142445" : "mc/lit#e6142445";
+		}
+
+		const char* get_donor_techset(const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
+		{
+			switch (list)
+			{
+			case world_list::decal:
+				return "mc/lit_decal#e6142445";
+			case world_list::forward:
+				return "mc/lit_emissive#e6142445";
+			case world_list::trans:
+				return "mc/glass#e6142445";
+			default:
+				return get_opaque_donor_techset(asset);
+			}
 		}
 
 		const char* get_world_donor_techset(const world_list list) // TODO: stock BO3 techsets, convert natively
@@ -146,15 +187,9 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
-		std::string get_common_image(const target::MaterialTextureDef& texture)
+		std::string get_default_image(const target::MaterialTextureDef& texture)
 		{
-			const auto name = strip_reference(texture.image->name);
-			if (common_images.contains(name))
-			{
-				return "," + name;
-			}
-
-			switch (texture.nameHash) // TODO: map-only donor images, default by slot
+			switch (texture.nameHash)
 			{
 			case 0x59D30D0F:
 				return ",$identitynormalmap";
@@ -163,6 +198,12 @@ namespace zonetool::t9::converter::t7::material
 			default:
 				return ",$white";
 			}
+		}
+
+		std::string get_common_image(const target::MaterialTextureDef& texture)
+		{
+			const auto name = strip_reference(texture.image->name);
+			return common_images.contains(name) ? "," + name : get_default_image(texture); // TODO: map-only donor images
 		}
 
 		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot)
@@ -240,7 +281,13 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			load_donors();
-			const auto donor = donors.find(techset);
+			auto donor = donors.find(techset);
+			if (donor == donors.end() && std::string_view(techset).starts_with("mc/"))
+			{
+				ZONETOOL_WARNING("Material \"%s\": no stock BO3 material uses techset \"%s\", it uses mc/lit", name.data(), techset);
+				donor = donors.find("mc/lit#e6142445");
+			}
+
 			if (donor == donors.end())
 			{
 				ZONETOOL_ERROR("Material \"%s\": no stock BO3 material uses techset \"%s\"", name.data(), techset);
@@ -264,6 +311,10 @@ namespace zonetool::t9::converter::t7::material
 				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(source_texture->image->name), allocator);
+				}
+				else if (source_texture || get_semantic(texture.nameHash) != zonetool::t7::IMG_SEMANTIC_UNKNOWN)
+				{
+					texture.image = make_reference<target::GfxImage>(get_default_image(texture), allocator);
 				}
 				else if (texture.image)
 				{
@@ -442,7 +493,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump(const Material* source)
 	{
 		const auto* asset = resolve(source);
-		return convert(asset, "mc/" + xhash_name(asset->name), get_donor_techset(asset));
+		return convert(asset, "mc/" + xhash_name(asset->name), get_donor_techset(asset, get_world_list(asset)));
 	}
 
 	std::string dump_world(const Material* source)

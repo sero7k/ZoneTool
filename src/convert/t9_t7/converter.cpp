@@ -153,7 +153,8 @@ namespace zonetool::convert::t9_t7
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
-			return {"core_bootstrap", "core_common", "mp_common", "ww_core_common", "ww_mp_common", "ww_" + zone_name};
+			return {"core_bootstrap", "core_common", "mp_common", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap", "techset_core_common",
+				"techset_" + zone_name};
 		}
 	}
 

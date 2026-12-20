@@ -89,7 +89,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			const auto& materials = asset->lodMaterials[slot];
 			const auto* material = index < materials.count && materials.materials ? resolve_material(materials.materials[index]) : nullptr;
-			return material && material->drawList != DRAW_LIST_NONE ? material : nullptr;
+			return material && material::get_world_list(material) != material::world_list::hidden ? material : nullptr;
 		}
 
 		bool is_reachable_slot(const XModel* asset, const std::size_t slot)
