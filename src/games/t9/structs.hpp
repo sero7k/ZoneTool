@@ -2019,15 +2019,17 @@ namespace zonetool::t9
 
 	enum ComPrimaryLightType : std::uint32_t
 	{
-		COM_PRIMARY_LIGHT_TYPE_LOCAL = 2,
-		COM_PRIMARY_LIGHT_TYPE_AREA = 4,
+		COM_PRIMARY_LIGHT_TYPE_SPOT = 2,
+		COM_PRIMARY_LIGHT_TYPE_OMNI = 4,
 	};
 
 	struct ComPrimaryLight
 	{
 		float projection[16];
 		ComPrimaryLightType type;
-		char __pad0[0x24];
+		std::uint8_t unknown44;
+		std::uint8_t coneEnabled;
+		char __pad0[0x22];
 		float origin[3];
 		float dir[3];
 		float widthAxis[3];
@@ -2039,7 +2041,7 @@ namespace zonetool::t9
 		float feather;
 		float reflectorEfficiency;
 		float radius;
-		char __pad3[0x4];
+		float fade;
 		float apexOffset[2];
 		float emitterSize[2];
 		char __pad4[0xD4];
@@ -2050,7 +2052,12 @@ namespace zonetool::t9
 		char __pad4c[0x1A];
 		float lodFadeRange;
 		float lodFadeEnd;
-		char __pad5[0x98];
+		char __pad5[0x10];
+		float boundsMin[3];
+		float boundsMax[3];
+		char __pad5b[0x30];
+		float colorScale;
+		char __pad5c[0x3C];
 		GfxImage* image;
 		char __pad6[0x8];
 	};
@@ -3934,6 +3941,11 @@ namespace zonetool::t9
 	assert_sizeof(CpuOcclusionBuffer, 0x30);
 	assert_sizeof(CpuOcclusionData, 0xB8);
 	assert_sizeof(ComPrimaryLight, 0x2B0);
+	assert_offsetof(ComPrimaryLight, coneEnabled, 0x45);
+	assert_offsetof(ComPrimaryLight, radius, 0xE8);
+	assert_offsetof(ComPrimaryLight, fade, 0xEC);
+	assert_offsetof(ComPrimaryLight, boundsMin, 0x218);
+	assert_offsetof(ComPrimaryLight, colorScale, 0x260);
 	assert_sizeof(ComRecordGroup<ComRecord20>, 0x18);
 	assert_sizeof(ComWorld, 0x58);
 	assert_sizeof(WindDef, 0x80);
