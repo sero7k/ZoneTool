@@ -145,6 +145,7 @@ namespace zonetool::s2::converter::h1::techset
 				{CONST_SRC_CODE_FRUSTUM_GRID_LIGHT_PARAMS, {0.0f, 0.0f, 0.0f, 0.0f}},
 				{CONST_SRC_CODE_ATMOS_FOG_PARMS_7, {0.0f, 1.0f, std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}},
 				{CONST_SRC_CODE_VDH_HEIGHT_RANGE, {300.0f, 600.0f, 0.0f, 0.0f}}, // TODO: map value (2.5 0x1407F3586)
+				{CONST_SRC_CODE_UNKNOWN_260, {0.0f, 0.0f, 0.0f, 0.0f}}, // TODO: hull shader bias on the material tessellation parms, default not proven
 			};
 
 			for (std::int32_t index = CONST_SRC_CODE_AIR_LIGHT_PARAMS; index <= CONST_SRC_CODE_AIR_LIGHT_ATTENUATION_7; index++)
