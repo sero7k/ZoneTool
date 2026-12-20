@@ -1,0 +1,326 @@
+#include <std_include.hpp>
+
+#include "../include.hpp"
+#include "image.hpp"
+#include "mapents.hpp"
+#include "material.hpp"
+#include "minimap.hpp"
+#include "xmodel.hpp"
+
+#include <t9/assets/gfxworld.hpp>
+#include <formats/image_compress.hpp>
+
+namespace zonetool::t9::converter::t7::minimap
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+
+		const auto image_size = 1024u;
+
+		struct raster
+		{
+			std::vector<float> height;
+			std::vector<std::array<float, 3>> color;
+		};
+
+		const GfxWorld* find_world(const Districts* asset)
+		{
+			if (!asset || !asset->world)
+			{
+				return nullptr;
+			}
+
+			const auto* loaded = static_cast<const GfxWorld*>(db_find_asset(ASSET_TYPE_GFX_MAP, xhash_name(asset->world->name)));
+			return loaded ? loaded : asset->world;
+		}
+
+		void draw_triangle(raster& target_raster, const std::array<float, 3> (&points)[3], const std::array<float, 3>& color)
+		{
+			const auto min_x = std::max(0, static_cast<int>(std::floor(std::min({points[0][0], points[1][0], points[2][0]}))));
+			const auto max_x = std::min(static_cast<int>(image_size) - 1, static_cast<int>(std::ceil(std::max({points[0][0], points[1][0], points[2][0]}))));
+			const auto min_y = std::max(0, static_cast<int>(std::floor(std::min({points[0][1], points[1][1], points[2][1]}))));
+			const auto max_y = std::min(static_cast<int>(image_size) - 1, static_cast<int>(std::ceil(std::max({points[0][1], points[1][1], points[2][1]}))));
+			const auto area = (points[1][0] - points[0][0]) * (points[2][1] - points[0][1]) - (points[2][0] - points[0][0]) * (points[1][1] - points[0][1]);
+			if (std::abs(area) < 1e-6f)
+			{
+				return;
+			}
+
+			for (auto y = min_y; y <= max_y; y++)
+			{
+				for (auto x = min_x; x <= max_x; x++)
+				{
+					const auto px = static_cast<float>(x) + 0.5f;
+					const auto py = static_cast<float>(y) + 0.5f;
+					const auto w0 = ((points[1][0] - px) * (points[2][1] - py) - (points[2][0] - px) * (points[1][1] - py)) / area;
+					const auto w1 = ((points[2][0] - px) * (points[0][1] - py) - (points[0][0] - px) * (points[2][1] - py)) / area;
+					const auto w2 = 1.0f - w0 - w1;
+					if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f)
+					{
+						continue;
+					}
+
+					const auto z = w0 * points[0][2] + w1 * points[1][2] + w2 * points[2][2];
+					const auto index = static_cast<std::size_t>(y) * image_size + x;
+					if (z > target_raster.height[index])
+					{
+						target_raster.height[index] = z;
+						target_raster.color[index] = color;
+					}
+				}
+			}
+		}
+
+		float get_shade(const float* p0, const float* p1, const float* p2)
+		{
+			const float light[3] = {-0.35f, 0.3f, 0.89f};
+			float a[3]{}, b[3]{};
+			for (auto k = 0; k < 3; k++)
+			{
+				a[k] = p1[k] - p0[k];
+				b[k] = p2[k] - p0[k];
+			}
+
+			const float normal[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+			const auto length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+			if (length <= 0.0f)
+			{
+				return 0.0f;
+			}
+
+			const auto up = std::abs(normal[2]) / length;
+			const auto lit = std::abs(normal[0] * light[0] + normal[1] * light[1] + normal[2] * light[2]) / length;
+			return 0.35f + 0.45f * lit + 0.2f * up;
+		}
+
+		std::string write_image(const std::string& name, const raster& source, const target::GfxImageSemantic semantic)
+		{
+			DirectX::ScratchImage texels;
+			if (FAILED(texels.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, image_size, image_size, 1, 1)))
+			{
+				ZONETOOL_WARNING("minimap \"%s\": image allocation failed", name.data());
+				return name;
+			}
+
+			auto* pixels = texels.GetPixels();
+			for (auto i = 0u; i < image_size * image_size; i++)
+			{
+				const auto empty = source.height[i] == -FLT_MAX;
+				for (auto c = 0; c < 3; c++)
+				{
+					const auto linear = empty ? 0.0f : std::clamp(source.color[i][c], 0.0f, 1.0f);
+					const auto encoded = linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+					pixels[i * 4 + c] = static_cast<std::uint8_t>(encoded * 255.0f + 0.5f);
+				}
+
+				pixels[i * 4 + 3] = empty ? 0 : 255;
+			}
+
+			const auto compressed = image_compress::compress(texels, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT); // stock compass images (mp_nuketown_x, mp_dome)
+			if (!compressed)
+			{
+				ZONETOOL_WARNING("minimap \"%s\": BC7 compression failed", name.data());
+				return name;
+			}
+
+			utils::memory::allocator allocator;
+			auto* image = allocator.allocate<target::GfxImage>();
+			image->name = allocator.duplicate_string(name);
+			image->hash = image::hash_name(name);
+			image->semantic = semantic;
+			image->mapType = target::MAPTYPE_2D;
+			image->category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+			image->width = image->width1 = static_cast<std::uint16_t>(image_size);
+			image->height = image->height1 = static_cast<std::uint16_t>(image_size);
+			image->depth = 1;
+			image->levelCount = image->levelCount1 = 1;
+			image->alignment = 16;
+			image->format = DXGI_FORMAT_BC7_UNORM;
+			image->totalSize = static_cast<std::uint32_t>(compressed->GetPixelsSize());
+			image->pixels = allocator.allocate_array<target::byte>(image->totalSize);
+			std::memcpy(image->pixels, compressed->GetPixels(), image->totalSize);
+
+			write_asset(target::ASSET_TYPE_IMAGE, image, name);
+			return name;
+		}
+	}
+
+	std::string dump(const Districts* districts, const EntityList* entities, const std::string& map_name)
+	{
+		const auto* world = find_world(districts);
+		const auto frame = mapents::find_minimap_frame(entities);
+		if (!world || !frame || !world->draw.surfaces || !world->vertexData.positions || !world->vertexData.indices)
+		{
+			ZONETOOL_WARNING("map \"%s\": no world or minimap corners, the map has no minimap", map_name.data());
+			return {};
+		}
+
+		const auto yaw = frame->north_yaw * std::numbers::pi_v<float> / 180.0f;
+		const float north[2] = {std::cos(yaw), std::sin(yaw)};
+		const float east[2] = {north[1], -north[0]};
+		auto east_min = FLT_MAX, east_max = -FLT_MAX, north_min = FLT_MAX, north_max = -FLT_MAX;
+		for (auto corner = 0; corner < 4; corner++)
+		{
+			const float point[2] = {corner & 1 ? frame->maxs[0] : frame->mins[0], corner & 2 ? frame->maxs[1] : frame->mins[1]};
+			const auto e = point[0] * east[0] + point[1] * east[1];
+			const auto n = point[0] * north[0] + point[1] * north[1];
+			east_min = std::min(east_min, e);
+			east_max = std::max(east_max, e);
+			north_min = std::min(north_min, n);
+			north_max = std::max(north_max, n);
+		}
+
+		const auto east_span = east_max - east_min;
+		const auto north_span = north_max - north_min;
+		if (east_span > north_span)
+		{
+			north_min -= (east_span - north_span) * 0.5f;
+			north_max += (east_span - north_span) * 0.5f;
+		}
+		else
+		{
+			east_min -= (north_span - east_span) * 0.5f;
+			east_max += (north_span - east_span) * 0.5f;
+		}
+
+		const auto project = [&](const float* position) -> std::array<float, 3>
+		{
+			const auto e = position[0] * east[0] + position[1] * east[1];
+			const auto n = position[0] * north[0] + position[1] * north[1];
+			return {(e - east_min) / (east_max - east_min) * image_size, (north_max - n) / (north_max - north_min) * image_size, position[2]};
+		};
+
+		raster result;
+		result.height.assign(image_size * image_size, -FLT_MAX);
+		result.color.assign(image_size * image_size, {});
+
+		const auto& data = world->vertexData;
+		auto drawn = 0u;
+		for (auto i = 0u; i < static_cast<unsigned int>(world->surfaceCount); i++)
+		{
+			const auto& surface = world->draw.surfaces[i];
+			if (!surface.material)
+			{
+				continue;
+			}
+
+			const auto list = material::get_world_list(surface.material);
+			if (list != material::world_list::opaque && list != material::world_list::forward)
+			{
+				continue;
+			}
+
+			const auto base_color = material::get_average_color(surface.material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
+			for (auto t = 0u; t < surface.triCount && surface.baseIndex + t * 3 + 2 < data.indexCount; t++)
+			{
+				std::array<float, 3> points[3]{};
+				const float* positions[3]{};
+				auto valid = true;
+				for (auto k = 0; k < 3; k++)
+				{
+					const auto vertex = surface.baseVertex + data.indices[surface.baseIndex + t * 3 + k];
+					if (vertex >= data.vertexCount)
+					{
+						valid = false;
+						break;
+					}
+
+					positions[k] = data.positions[vertex];
+					points[k] = project(positions[k]);
+				}
+
+				if (!valid)
+				{
+					continue;
+				}
+
+				const auto shade = get_shade(positions[0], positions[1], positions[2]);
+				draw_triangle(result, points, {base_color[0] * shade, base_color[1] * shade, base_color[2] * shade});
+				drawn++;
+			}
+		}
+
+		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
+		auto smodels = 0u;
+		for (const auto& instance : zonetool::t9::read_static_models(districts))
+		{
+			if (instance.deformation_index != 0xFFFFFFFF)
+			{
+				continue;
+			}
+
+			auto [found, added] = model_triangles.try_emplace(instance.model.value);
+			if (added)
+			{
+				if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model))))
+				{
+					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material* material)
+					{
+						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, material});
+					});
+				}
+			}
+
+			if (found->second.empty())
+			{
+				continue;
+			}
+
+			const auto& placement = instance.placement;
+			auto qx = placement.quat[0], qy = placement.quat[1], qz = placement.quat[2], qw = placement.quat[3];
+			const auto length = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+			if (length > 0.0f)
+			{
+				qx /= length;
+				qy /= length;
+				qz /= length;
+				qw /= length;
+			}
+			else
+			{
+				qw = 1.0f;
+			}
+
+			const float rotation[3][3] =
+			{
+				{1.0f - 2.0f * (qy * qy + qz * qz), 2.0f * (qx * qy - qz * qw), 2.0f * (qx * qz + qy * qw)},
+				{2.0f * (qx * qy + qz * qw), 1.0f - 2.0f * (qx * qx + qz * qz), 2.0f * (qy * qz - qx * qw)},
+				{2.0f * (qx * qz - qy * qw), 2.0f * (qy * qz + qx * qw), 1.0f - 2.0f * (qx * qx + qy * qy)},
+			};
+			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
+
+			for (const auto& [triangle, material] : found->second)
+			{
+				float placed[3][3]{};
+				std::array<float, 3> points[3]{};
+				for (auto k = 0; k < 3; k++)
+				{
+					for (auto i = 0; i < 3; i++)
+					{
+						placed[k][i] = placement.origin[i];
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							placed[k][i] += scale * rotation[i][axis] * triangle[k * 3 + axis];
+						}
+					}
+
+					points[k] = project(placed[k]);
+				}
+
+				const auto base_color = material::get_average_color(material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
+				const auto shade = get_shade(placed[0], placed[1], placed[2]);
+				draw_triangle(result, points, {base_color[0] * shade, base_color[1] * shade, base_color[2] * shade});
+			}
+
+			smodels++;
+		}
+
+		const auto name = std::format("compass_map_{}", map_name);
+		const auto image_name = write_image("i_" + name, result, target::IMG_SEMANTIC_2D);
+		material::dump_compass(name, image_name);
+		ZONETOOL_INFO("map \"%s\": minimap \"%s\" from %u world triangles and %u static models, north yaw %g, corners %g %g .. %g %g", map_name.data(), name.data(), drawn, smodels,
+			frame->north_yaw, frame->mins[0], frame->mins[1], frame->maxs[0], frame->maxs[1]);
+		return name;
+	}
+}

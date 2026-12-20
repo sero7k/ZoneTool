@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "terrain.hpp"
 
 namespace zonetool::t9::converter::t7::clipmap
 {
@@ -244,6 +245,20 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 		}
 
+		void add_terrain_triangles(const TerrainRegionList* regions, const std::uint16_t material, std::vector<collision_triangle>& triangles, const std::string& map_name)
+		{
+			const auto first = triangles.size();
+			for (const auto& tile : terrain::build_tiles(regions, 1, map_name))
+			{
+				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+				{
+					triangles.push_back({{tile.positions[tile.indices[i]], tile.positions[tile.indices[i + 1]], tile.positions[tile.indices[i + 2]]}, material});
+				}
+			}
+
+			ZONETOOL_INFO("clipmap \"%s\": %zu terrain triangles", map_name.data(), triangles.size() - first);
+		}
+
 		box triangle_bounds(const collision_triangle& triangle)
 		{
 			box bounds;
@@ -448,6 +463,13 @@ namespace zonetool::t9::converter::t7::clipmap
 		add_mesh_triangles(mesh, triangles, materials);
 		const auto mesh_triangles = triangles.size();
 		add_brush_triangles(mesh, 0, triangles, map_name);
+		const auto terrain_material = static_cast<std::uint16_t>(*materials.rbegin() + 1);
+		const auto terrain_first = triangles.size();
+		add_terrain_triangles(asset->regionList, terrain_material, triangles, map_name);
+		if (triangles.size() > terrain_first)
+		{
+			materials.insert(terrain_material);
+		}
 		if (asset->meshCount > 1)
 		{
 			ZONETOOL_WARNING("clipmap \"%s\": %u T9 clip meshes after the first are not converted", map_name.data(), asset->meshCount - 1); // TODO: brush models

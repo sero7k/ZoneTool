@@ -10,4 +10,5 @@
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"
 #include "assets/material.hpp"
+#include "assets/minimap.hpp"
 #include "assets/xmodel.hpp"

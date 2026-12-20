@@ -341,6 +341,39 @@ namespace zonetool::t9::converter::t7::mapents
 		}
 	}
 
+	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities)
+	{
+		std::vector<std::array<float, 3>> corners;
+		auto north_yaw = 90.0f;
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "targetname") == "minimap_corner" && !find_value(entity, "origin").empty())
+			{
+				corners.emplace_back(parse_origin(find_value(entity, "origin")));
+			}
+
+			if (find_value(entity, "classname") == "worldspawn" && !find_value(entity, "northyaw").empty())
+			{
+				north_yaw = std::stof(std::string(find_value(entity, "northyaw")));
+			}
+		}
+
+		if (corners.size() != 2)
+		{
+			return {};
+		}
+
+		minimap_frame frame{};
+		for (auto axis = 0; axis < 2; axis++)
+		{
+			frame.mins[axis] = std::min(corners[0][axis], corners[1][axis]);
+			frame.maxs[axis] = std::max(corners[0][axis], corners[1][axis]);
+		}
+
+		frame.north_yaw = north_yaw;
+		return frame;
+	}
+
 	void dump(const EntityList* entities, const TriggerList* triggers, const std::string& map_name)
 	{
 		utils::memory::allocator allocator;

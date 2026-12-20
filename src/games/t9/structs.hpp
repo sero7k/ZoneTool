@@ -2616,7 +2616,11 @@ namespace zonetool::t9
 		char __pad2[0x5C];
 		float exposureEvMin;
 		float exposureEvMax;
-		char __pad3[0x764];
+		char __pad3[0x664];
+		float unknown724[17];
+		char __pad4[0x64];
+		float unknown7CC[10];
+		char __pad5[0x30];
 	};
 
 	struct LightingVolume
@@ -2848,9 +2852,13 @@ namespace zonetool::t9
 
 	struct TerrainRegionPart
 	{
-		char __pad0[0x20];
+		float mins[3];
+		float maxs[3];
+		char __pad0[0x8];
 		std::uint16_t bitCount;
-		char __pad1[0x6];
+		std::uint16_t width;
+		std::uint16_t height;
+		char __pad1[0x2];
 		std::uint16_t* values;
 		std::uint8_t* bits;
 		std::uint8_t* data;
@@ -2862,12 +2870,21 @@ namespace zonetool::t9
 	struct TerrainRegion
 	{
 		std::uint32_t partCount;
-		char __pad0[0x14];
+		std::uint32_t partCountX;
+		std::uint32_t partCountY;
+		char __pad0[0xC];
 		TerrainRegionPart* parts;
-		char __pad1[0x78];
+		float mins[3];
+		float maxs[3];
+		char __pad1[0x2C];
+		float heightStepsPerUnit;
+		float origin[3];
+		float cellSize;
+		char __pad2[0x1C];
+		float heightScale;
 		std::uint8_t (**entries)[0x18];
 		std::uint32_t entryCount;
-		char __pad2[0xC];
+		char __pad3[0xC];
 	};
 
 	struct TerrainRegionList

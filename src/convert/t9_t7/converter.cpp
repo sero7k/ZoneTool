@@ -88,6 +88,7 @@ namespace zonetool::convert::t9_t7
 		const zonetool::t9::ClipMap* zone_clip_map = nullptr;
 		const zonetool::t9::EntityList* zone_entities = nullptr;
 		const zonetool::t9::TriggerList* zone_triggers = nullptr;
+		const zonetool::t9::TerrainGfx* zone_terrain = nullptr;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -106,6 +107,9 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_CLIP_MAP:
 				zone_clip_map = static_cast<zonetool::t9::ClipMap*>(header);
+				break;
+			case zonetool::t9::ASSET_TYPE_TERRAINGFX:
+				zone_terrain = static_cast<zonetool::t9::TerrainGfx*>(header);
 				break;
 			case zonetool::t9::ASSET_TYPE_ENTITYLIST:
 				zone_entities = static_cast<zonetool::t9::EntityList*>(header);
@@ -128,7 +132,9 @@ namespace zonetool::convert::t9_t7
 			if (zone_districts)
 			{
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
-				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count);
+				const auto terrain_material = zonetool::t9::converter::t7::material::dump_terrain(zone_terrain);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, terrain_material);
+				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
 			}
 
@@ -146,6 +152,7 @@ namespace zonetool::convert::t9_t7
 			zone_clip_map = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
+			zone_terrain = nullptr;
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::image::clear();

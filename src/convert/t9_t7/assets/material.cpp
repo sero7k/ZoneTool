@@ -478,6 +478,59 @@ namespace zonetool::t9::converter::t7::material
 		return name;
 	}
 
+	void dump_compass(const std::string& name, const std::string& image_name) // TODO: stock BO3 compass materials, convert natively
+	{
+		load_donors();
+		const std::string donor_name = "compass_map_mp_nuketown_x";
+		auto written = 0;
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				const auto* donor = static_cast<const target::Material*>(asset.header);
+				if (asset.type != target::ASSET_TYPE_MATERIAL || !donor->techniqueSet || !donor->textureTable)
+				{
+					continue;
+				}
+
+				const auto donor_material = strip_reference(donor->info.name);
+				if (!donor_material.starts_with(donor_name + "_"))
+				{
+					continue;
+				}
+
+				const auto suffix = donor_material.substr(donor_name.size());
+				for (const auto& converted_name : suffix == "_t7" ? std::vector<std::string>{name, name + suffix} : std::vector<std::string>{name + suffix}) // stock usermaps also hold the base name (mp_dome)
+				{
+					if (!mark_written(target::ASSET_TYPE_MATERIAL, converted_name))
+					{
+						continue;
+					}
+
+					utils::memory::allocator allocator;
+					auto* converted = allocator.allocate<target::Material>();
+					*converted = *donor;
+					converted->info.name = allocator.duplicate_string(converted_name);
+					converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(strip_reference(donor->techniqueSet->name)), allocator);
+					converted->enemyMaterial = nullptr;
+					converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(donor->textureCount);
+					for (auto i = 0; i < donor->textureCount; i++)
+					{
+						auto& texture = converted->textureTable[i];
+						texture = donor->textureTable[i];
+						const auto image = texture.image ? strip_reference(texture.image->name) : std::string();
+						texture.image = make_reference<target::GfxImage>(image.starts_with("i_" + donor_name) ? image_name : get_common_image(texture), allocator);
+					}
+
+					write_asset(target::ASSET_TYPE_MATERIAL, converted, converted_name);
+					written++;
+				}
+			}
+		}
+
+		ZONETOOL_INFO("minimap \"%s\": %d compass materials", name.data(), written);
+	}
+
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name) // TODO: stock BO3 sky mesh (skinned to the eye bone), convert the T9 sky model
 	{
 		const auto name = std::format("skybox_{}", map_name);
@@ -570,6 +623,69 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
+	std::optional<std::array<float, 3>> get_average_color(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		const auto* texture = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+		if (!texture)
+		{
+			return {};
+		}
+
+		const auto* image = texture->image;
+		if (zonetool::t9::image::is_placeholder(image))
+		{
+			if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(image->name))))
+			{
+				image = loaded;
+			}
+		}
+
+		static std::unordered_map<std::string, std::optional<std::array<float, 3>>> colors;
+		const auto name = xhash_name(image->name);
+		if (const auto found = colors.find(name); found != colors.end())
+		{
+			return found->second;
+		}
+
+		auto& color = colors[name];
+		const auto loaded = zonetool::t9::load_image(image);
+		if (!loaded || !loaded->GetImageCount())
+		{
+			return color;
+		}
+
+		const auto& metadata = loaded->GetMetadata();
+		auto level = 0u;
+		while (level + 1 < metadata.mipLevels && loaded->GetImage(level + 1, 0, 0)->width >= 4 && loaded->GetImage(level, 0, 0)->width > 64)
+		{
+			level++;
+		}
+
+		const auto& surface = *loaded->GetImage(level, 0, 0);
+		DirectX::ScratchImage texels;
+		const auto result = DirectX::IsCompressed(surface.format) ? DirectX::Decompress(surface, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)
+			: DirectX::Convert(surface, DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+		if (FAILED(result))
+		{
+			return color;
+		}
+
+		const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
+		const auto count = surface.width * surface.height;
+		std::array<double, 3> sum{};
+		for (auto i = 0u; i < count; i++)
+		{
+			for (auto c = 0; c < 3; c++)
+			{
+				sum[c] += values[i * 4 + c];
+			}
+		}
+
+		color = std::array<float, 3>{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)};
+		return color;
+	}
+
 	bool is_impostor(const Material* source)
 	{
 		return has_swapped_color_and_normal(resolve(source));
@@ -586,5 +702,28 @@ namespace zonetool::t9::converter::t7::material
 		const auto* asset = resolve(source);
 		const auto list = get_world_list(asset);
 		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(list));
+	}
+
+	std::string dump_terrain(const TerrainGfx* terrain) // TODO: the T9 terrain layer blend, the most used layer material draws every tile
+	{
+		std::map<const Material*, unsigned int> uses;
+		for (auto t = 0u; terrain && terrain->tiles && t < terrain->tileCount; t++)
+		{
+			for (auto l = 0ull; terrain->tiles[t].layers && l < terrain->tiles[t].layerCount; l++)
+			{
+				if (terrain->tiles[t].layers[l].material)
+				{
+					uses[terrain->tiles[t].layers[l].material]++;
+				}
+			}
+		}
+
+		if (uses.empty())
+		{
+			return {};
+		}
+
+		const auto* most_used = std::ranges::max_element(uses, {}, [](const auto& entry) { return entry.second; })->first;
+		return dump_world(most_used);
 	}
 }

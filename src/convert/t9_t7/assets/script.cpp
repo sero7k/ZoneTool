@@ -44,12 +44,14 @@ namespace zonetool::t9::converter::t7::script
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
+#using scripts\shared\compass;
 
 #namespace {0};
 
 function main()
 {{
 	load::main();
+	compass::setupMiniMap( "compass_map_{0}" );
 	SetDvar( "compassmaxrange", "2100" );
 }}
 )", map_name);
