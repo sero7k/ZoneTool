@@ -409,6 +409,238 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		struct grid_sample
+		{
+			float l0[3];
+			float l1[3][3];
+		};
+
+		const LightingGridSet* find_grid_set(const Lighting* lighting)
+		{
+			for (auto v = 0u; lighting && lighting->volumes && v < lighting->volumeCount; v++)
+			{
+				for (const auto& set : lighting->volumes[v].gridSets)
+				{
+					if (set.gridCount && set.grids)
+					{
+						return &set;
+					}
+				}
+			}
+
+			return nullptr;
+		}
+
+		std::array<float, 3> to_grid_space(const LightingGrid& grid, const float* point)
+		{
+			const auto yaw = grid.angles[1] * std::numbers::pi_v<float> / 180.0f;
+			const auto x = point[0] - grid.origin[0];
+			const auto y = point[1] - grid.origin[1];
+			return {std::cos(yaw) * x + std::sin(yaw) * y, std::cos(yaw) * y - std::sin(yaw) * x, point[2] - grid.origin[2]};
+		}
+
+		bool sample_grid(const LightingGrid& grid, const std::array<float, 3>& local, grid_sample& result) // trilinear over set points, T9 SH order L00, L1y, L1z, L1x
+		{
+			const unsigned int size[3] = {grid.sizeX, grid.sizeY, grid.sizeZ};
+			unsigned int base[3]{};
+			float fraction[3]{};
+			for (auto a = 0; a < 3; a++)
+			{
+				const auto extent = std::max(grid.halfSize[a] * 2.0f, 1.0f);
+				const auto cell = std::clamp((local[a] + grid.halfSize[a]) / extent * size[a] - 0.5f, 0.0f, size[a] - 1.0f);
+				base[a] = std::min(static_cast<unsigned int>(cell), size[a] - 1);
+				fraction[a] = cell - base[a];
+			}
+
+			result = {};
+			auto total = 0.0f;
+			for (auto corner = 0u; corner < 8; corner++)
+			{
+				unsigned int index[3]{};
+				auto weight = 1.0f;
+				for (auto a = 0; a < 3; a++)
+				{
+					const auto upper = (corner >> a) & 1;
+					index[a] = std::min(base[a] + upper, size[a] - 1);
+					weight *= upper ? fraction[a] : 1.0f - fraction[a];
+				}
+
+				const auto& point = grid.points[(static_cast<std::size_t>(index[2]) * grid.sizeY + index[1]) * grid.sizeX + index[0]];
+				if (weight <= 0.0f || is_unset_point(point))
+				{
+					continue;
+				}
+
+				float sh[4]{};
+				for (auto k = 0; k < 4; k++)
+				{
+					const auto value = half_float::half_to_float(point.sh[k]);
+					sh[k] = std::isfinite(value) ? value : 0.0f;
+				}
+
+				const float color[3] = {static_cast<float>(point.color & 0x3FF) / 1023.0f, static_cast<float>((point.color >> 10) & 0x3FF) / 1023.0f,
+					static_cast<float>((point.color >> 20) & 0x3FF) / 1023.0f};
+				for (auto c = 0; c < 3; c++)
+				{
+					result.l0[c] += weight * sh[0] * color[c];
+					result.l1[c][0] += weight * sh[3] * color[c];
+					result.l1[c][1] += weight * sh[1] * color[c];
+					result.l1[c][2] += weight * sh[2] * color[c];
+				}
+
+				total += weight;
+			}
+
+			if (total <= 0.0f)
+			{
+				return false;
+			}
+
+			for (auto c = 0; c < 3; c++)
+			{
+				result.l0[c] /= total;
+				for (auto& value : result.l1[c])
+				{
+					value /= total;
+				}
+			}
+
+			return true;
+		}
+
+		std::optional<grid_sample> sample_grid_set(const LightingGridSet& set, const float* point)
+		{
+			std::optional<grid_sample> best;
+			auto best_volume = FLT_MAX;
+			for (auto i = 0u; i < set.gridCount; i++)
+			{
+				const auto& grid = set.grids[i];
+				if (!grid.points || !grid.sizeX || !grid.sizeY || !grid.sizeZ)
+				{
+					continue;
+				}
+
+				const auto local = to_grid_space(grid, point);
+				if (std::abs(local[0]) > grid.halfSize[0] || std::abs(local[1]) > grid.halfSize[1] || std::abs(local[2]) > grid.halfSize[2])
+				{
+					continue;
+				}
+
+				const auto volume = grid.halfSize[0] * grid.halfSize[1] * grid.halfSize[2];
+				grid_sample sample{};
+				if (volume < best_volume && sample_grid(grid, local, sample))
+				{
+					best = sample;
+					best_volume = volume;
+				}
+			}
+
+			return best;
+		}
+
+		void build_light_grid_volume(target::GfxSunVolume& volume, const Lighting* lighting, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			const auto* set = find_grid_set(lighting);
+			if (!set)
+			{
+				return;
+			}
+
+			const auto cell_size = 128.0f;
+			unsigned int dims[3]{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				dims[axis] = std::clamp(static_cast<unsigned int>(std::ceil((set->maxs[axis] - set->mins[axis]) / cell_size)), 2u, axis == 2 ? 64u : 128u);
+			}
+
+			auto average = 0.0;
+			auto average_count = 0u;
+			std::vector<std::optional<grid_sample>> samples(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]);
+			for (auto z = 0u; z < dims[2]; z++)
+			{
+				for (auto y = 0u; y < dims[1]; y++)
+				{
+					for (auto x = 0u; x < dims[0]; x++)
+					{
+						const unsigned int index[3] = {x, y, z};
+						float point[3]{};
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							point[axis] = set->mins[axis] + (set->maxs[axis] - set->mins[axis]) * index[axis] / (dims[axis] - 1);
+						}
+
+						auto& sample = samples[(static_cast<std::size_t>(z) * dims[1] + y) * dims[0] + x];
+						sample = sample_grid_set(*set, point);
+						if (sample)
+						{
+							average += (sample->l0[0] + sample->l0[1] + sample->l0[2]) / 3.0f;
+							average_count++;
+						}
+					}
+				}
+			}
+
+			if (!average_count || average <= 0.0)
+			{
+				return;
+			}
+
+			constexpr auto sh_y0 = 0.28209479f;
+			constexpr auto sh_y1 = 0.48860251f;
+			const auto global = std::numbers::pi_v<float> * sh_y0 * static_cast<float>(average / average_count);
+			const char* axes[] = {"x", "y", "z"};
+			target::GfxImage** images[] = {&volume.probeVolumes[0].X, &volume.probeVolumes[0].Y, &volume.probeVolumes[0].Z};
+			std::string data;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				for (auto half = 0; half < 2; half++) // stock depth: positive directions, then negative
+				{
+					const auto sign = half ? -1.0f : 1.0f;
+					for (const auto& sample : samples)
+					{
+						rgb ratio{1.0f, 1.0f, 1.0f};
+						if (sample)
+						{
+							for (auto c = 0; c < 3; c++)
+							{
+								const auto irradiance = std::numbers::pi_v<float> * sh_y0 * sample->l0[c] + 2.0f * std::numbers::pi_v<float> / 3.0f * sh_y1 * sign * sample->l1[c][axis];
+								ratio[c] = std::clamp(irradiance / global, 0.0f, 4.0f);
+							}
+						}
+
+						const auto texel = pack_r11g11b10(ratio);
+						data.append(reinterpret_cast<const char*>(&texel), sizeof(texel));
+					}
+				}
+
+				*images[axis] = make_buffer_image(std::format("volume0_state0_probe_{}_texture_{}", axes[axis], map_name), target::MAPTYPE_3D, target::IMG_CATEGORY_LIGHTMAP,
+					DXGI_FORMAT_R11G11B10_FLOAT, dims[0], dims[1], dims[2] * 2, 1, dims[0] * dims[1] * dims[2] * 2 * 4, allocator);
+			}
+
+			volume.probeVolumes[0].pixelData = make_buffer(volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, data, false, allocator);
+
+			auto& probes = volume.reflectionProbes[0];
+			for (auto i = 0u; i <= probes.localReflectionProbeCount; i++)
+			{
+				auto& probe = probes.configs[i];
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto half = (set->maxs[axis] - set->mins[axis]) * 0.5f;
+					probe.config.origin[axis] = set->mins[axis] + half;
+					probe.config.size_min[axis] = probe.config.size_max[axis] = half;
+					const auto depth = axis == 2 ? dims[2] * 2 : dims[axis];
+					probe.volumeCoordMul[axis] = static_cast<float>(dims[axis] - 1) / depth; // stock: (gridDim - 1) / texture size
+					probe.volumeCoordAdd[axis] = 0.5f / depth;
+					probe.config.gridDim[axis] = dims[axis];
+				}
+
+				probe.config.grid_density = static_cast<target::uint>(cell_size);
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": probe volume %ux%ux%u from %u T9 light grids (%u of %u cells sampled)", map_name.data(), dims[0], dims[1], dims[2],
+				set->gridCount, average_count, static_cast<unsigned int>(samples.size()));
+		}
+
 		void set_world_probe(target::GfxSunVolume& volume, const float* mins, const float* maxs, utils::memory::allocator& allocator)
 		{
 			float center[3]{};
@@ -587,6 +819,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		set_world_probe(main, world.mins, world.maxs, allocator);
+		build_light_grid_volume(main, lighting, map_name, allocator);
 		build_outdoor_volume(world, dummies, allocator);
 
 		if (source_state)
