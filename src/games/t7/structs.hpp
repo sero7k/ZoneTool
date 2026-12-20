@@ -65,6 +65,7 @@ namespace zonetool::t7
 	{
 		XPAK_BLOCK_RAW = 0x0,
 		XPAK_BLOCK_LZ4 = 0x3,
+		XPAK_BLOCK_SKIP = 0xCF,
 	};
 
 	struct Material;
@@ -1290,6 +1291,13 @@ namespace zonetool::t7
 		uint16_t Index1;
 		uint16_t Index2;
 		uint16_t Index3;
+	};
+
+	enum XSurfaceSharedFlags : uint32_t
+	{
+		XSURFACE_SHARED_STREAMED = 0x1,
+		XSURFACE_SHARED_RESIDENT = 0x2,
+		XSURFACE_SHARED_RIGID = 0x8,
 	};
 
 	struct XSurfaceShared

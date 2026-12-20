@@ -151,37 +151,57 @@ namespace zonetool::t7::xpak
 
 	namespace
 	{
-		std::string encode(const std::string& data)
+		std::uint64_t get_read_end(const std::uint64_t position) // streamer read window (stock base.xpak skip blocks)
+		{
+			return (position + 0x40000) & ~0x7FFFull;
+		}
+
+		std::string encode(const std::string& data, const std::uint64_t file_offset)
 		{
 			std::string result;
 			std::string compressed(LZ4_compressBound(0x7FF0), '\0');
+			auto window_end = get_read_end(file_offset);
 			for (std::size_t position = 0; position < data.size();)
 			{
+				const auto group_start = file_offset + result.size();
 				XPakBlockHeader header{};
+				header.offset = static_cast<std::uint32_t>(position);
 				std::string blocks;
-				while (position < data.size() && header.count < 7)
+				while (position < data.size() && header.count < std::size(header.commands))
 				{
 					const auto size = std::min<std::size_t>(data.size() - position, 0x7FF0);
 					const auto packed = LZ4_compress_default(data.data() + position, compressed.data(), static_cast<int>(size),
 						static_cast<int>(compressed.size()));
-
-					if (packed > 0 && static_cast<std::size_t>(packed) < size)
+					const auto use_lz4 = packed > 0 && static_cast<std::size_t>(packed) < size;
+					const auto block_size = use_lz4 ? static_cast<std::size_t>(packed) : size;
+					if (group_start + sizeof(header) + blocks.size() + block_size > window_end)
 					{
-						header.commands[header.count++] = XPAK_BLOCK_LZ4 << 24 | static_cast<std::uint32_t>(packed);
-						blocks.append(compressed.data(), packed);
-					}
-					else
-					{
-						header.commands[header.count++] = XPAK_BLOCK_RAW << 24 | static_cast<std::uint32_t>(size);
-						blocks.append(data, position, size);
+						break;
 					}
 
+					header.commands[header.count++] = (use_lz4 ? XPAK_BLOCK_LZ4 : XPAK_BLOCK_RAW) << 24 | static_cast<std::uint32_t>(block_size);
+					blocks.append(use_lz4 ? compressed.data() : data.data() + position, block_size);
 					position += size;
+				}
+
+				if (!header.count)
+				{
+					XPakBlockHeader skip{};
+					skip.count = 1;
+					skip.commands[0] = XPAK_BLOCK_SKIP << 24 | static_cast<std::uint32_t>(window_end - group_start - sizeof(skip));
+					result.append(reinterpret_cast<const char*>(&skip), sizeof(skip));
+					result.resize(window_end - file_offset);
+					window_end = get_read_end(window_end);
+					continue;
 				}
 
 				result.append(reinterpret_cast<const char*>(&header), sizeof(header));
 				result.append(blocks);
 				result.resize((result.size() + 0x7F) & ~0x7Full);
+				if (file_offset + result.size() == window_end)
+				{
+					window_end = get_read_end(window_end);
+				}
 			}
 
 			return result;
@@ -227,7 +247,7 @@ namespace zonetool::t7::xpak
 		header.dataOffset = static_cast<std::uint64_t>(file.tellp());
 		for (const auto key : keys)
 		{
-			const auto encoded = encode(read_entry(key));
+			const auto encoded = encode(read_entry(key), static_cast<std::uint64_t>(file.tellp()));
 			hashes.push_back({key, static_cast<std::uint64_t>(file.tellp()) - header.dataOffset, encoded.size()});
 			file.write(encoded.data(), static_cast<std::streamsize>(encoded.size()));
 		}

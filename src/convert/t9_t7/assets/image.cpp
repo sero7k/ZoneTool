@@ -19,9 +19,9 @@ namespace zonetool::t9::converter::t7::image
 			return pixels;
 		}
 
-		bool should_stream(const DirectX::TexMetadata&)
+		bool should_stream(const DirectX::TexMetadata& metadata)
 		{
-			return false; // TODO: BO3 never loads our streamed image parts, the world drew only the fallback mips
+			return metadata.mipLevels > 4 && metadata.width * metadata.height >= 128 * 128;
 		}
 
 		std::size_t get_fallback_level(const DirectX::ScratchImage& image)

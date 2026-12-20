@@ -5,6 +5,9 @@
 #include "image.hpp"
 #include "material.hpp"
 #include "sun.hpp"
+#include "xmodel.hpp"
+
+#include <t9/assets/gfxworld.hpp>
 
 #include <utils/umbra/tome.hpp>
 
@@ -14,7 +17,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 	{
 		namespace target = zonetool::t7;
 
-		const std::uint32_t umbra_surface = 0; // user id type (stock tomes)
+		const std::uint32_t umbra_surface = 0; // user id types (stock tomes)
+		const std::uint32_t umbra_static_model = 1;
 
 		struct source_surface
 		{
@@ -25,6 +29,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		struct world_geometry
 		{
+			std::vector<target::GfxStaticModelDrawInst> smodels;
 			std::vector<target::GfxSurface> surfaces;
 			unsigned int list_end[4]{};
 			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
@@ -106,6 +111,41 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
+		float triangle_area(const float* a, const float* b, const float* c, const int dimensions)
+		{
+			float u[3]{}, v[3]{};
+			for (auto i = 0; i < dimensions; i++)
+			{
+				u[i] = b[i] - a[i];
+				v[i] = c[i] - a[i];
+			}
+
+			const float n[3]{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+			return 0.5f * std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+		}
+
+		float get_uv_density(const GfxWorldVertexData& data, const GfxWorldSurface& surface) // himipRadiusInvSq (sub_141D11A00)
+		{
+			auto world_area = 0.0;
+			auto uv_area = 0.0;
+			for (auto t = 0u; t < surface.triCount; t++)
+			{
+				const float* positions[3]{};
+				const float* uvs[3]{};
+				for (auto k = 0; k < 3; k++)
+				{
+					const auto vertex = surface.baseVertex + data.indices[surface.baseIndex + t * 3 + k];
+					positions[k] = data.positions[vertex];
+					uvs[k] = data.vertices[vertex].texCoord;
+				}
+
+				world_area += triangle_area(positions[0], positions[1], positions[2], 3);
+				uv_area += triangle_area(uvs[0], uvs[1], uvs[2], 2);
+			}
+
+			return world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f;
+		}
+
 		world_geometry build_surfaces(const GfxWorld* asset, utils::memory::allocator& allocator)
 		{
 			world_geometry geometry{};
@@ -174,6 +214,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					expand_bounds(tris.mins, tris.maxs, data.positions[vertex]);
 				}
 
+				tris.himipRadiusInvSq = get_uv_density(data, surface);
 				std::ranges::copy(tris.mins, converted.bounds[0]);
 				std::ranges::copy(tris.maxs, converted.bounds[1]);
 				converted.material = converted_material;
@@ -214,12 +255,116 @@ namespace zonetool::t9::converter::t7::gfxworld
 			draw.indices = copy_array(data.indices, data.indexCount, allocator);
 		}
 
+		void set_placement(target::GfxPackedPlacement& placement, const StaticModelPlacement& source)
+		{
+			auto x = source.quat[0];
+			auto y = source.quat[1];
+			auto z = source.quat[2];
+			auto w = source.quat[3];
+			const auto length = std::sqrt(x * x + y * y + z * z + w * w);
+			if (length > 0.0f)
+			{
+				x /= length;
+				y /= length;
+				z /= length;
+				w /= length;
+			}
+			else
+			{
+				w = 1.0f;
+			}
+
+			const float rotation[3][3] =
+			{
+				{1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y - z * w), 2.0f * (x * z + y * w)},
+				{2.0f * (x * y + z * w), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z - x * w)},
+				{2.0f * (x * z - y * w), 2.0f * (y * z + x * w), 1.0f - 2.0f * (x * x + y * y)},
+			};
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				for (auto i = 0; i < 3; i++)
+				{
+					placement.axis[axis][i] = rotation[i][axis];
+				}
+
+				placement.origin[axis] = source.origin[axis];
+			}
+
+			placement.scale = source.scale > 0.0f ? source.scale : 1.0f;
+		}
+
+		void build_static_models(const Districts* asset, world_geometry& geometry, utils::memory::allocator& allocator)
+		{
+			std::unordered_map<std::uint64_t, target::XModel*> models;
+			auto deformed = 0u;
+			auto missing = 0u;
+			for (const auto& instance : zonetool::t9::read_static_models(asset))
+			{
+				if (instance.deformation_index != 0xFFFFFFFF)
+				{
+					deformed++;
+					continue;
+				}
+
+				const auto [found, added] = models.try_emplace(instance.model.value, nullptr);
+				if (added)
+				{
+					const auto name = xhash_name(instance.model);
+					const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name));
+					if (model && xmodel::dump(model))
+					{
+						found->second = allocator.allocate<target::XModel>();
+						found->second->name = allocator.duplicate_string(name);
+					}
+				}
+
+				if (!found->second)
+				{
+					missing++;
+					continue;
+				}
+
+				if (geometry.smodels.size() >= 0xFFFF)
+				{
+					ZONETOOL_WARNING("gfxworld: BO3 holds 65535 static models, the rest are skipped");
+					break;
+				}
+
+				auto& converted = geometry.smodels.emplace_back();
+				set_placement(converted.placement, instance.placement);
+				for (auto i = 0; i < 3; i++)
+				{
+					converted.mins[i] = instance.placement.mins[i];
+					converted.maxs[i] = instance.placement.maxs[i];
+					converted.center[i] = (converted.mins[i] + converted.maxs[i]) * 0.5f;
+				}
+
+				expand_bounds(geometry.mins, geometry.maxs, converted.mins);
+				expand_bounds(geometry.mins, geometry.maxs, converted.maxs);
+				converted.model = found->second;
+				converted.flags = 4; // stock majority (mp_nuketown_x 2421 of 4201)
+				converted.umbraGateId = -1;
+				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
+				converted.scaledRadius = instance.placement.radius;
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": %zu static models from %zu xmodels, %u deformed skipped, %u without an xmodel", xhash_name(asset->name).data(),
+				geometry.smodels.size(), models.size(), deformed, missing);
+
+		}
+
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			const auto count = static_cast<unsigned int>(geometry.surfaces.size());
 			world.surfaceCount = static_cast<int>(count);
 
 			auto& dpvs = world.dpvs;
+			dpvs.smodelCount = static_cast<target::uint>(geometry.smodels.size());
+			dpvs.smodelDrawInsts = copy_array(geometry.smodels.data(), geometry.smodels.size(), allocator);
+			dpvs.fullyStaticModelCount = dpvs.smodelCount;
+			dpvs.fullyStaticModelList = allocator.allocate_array<target::ushort>(geometry.smodels.size());
+			std::iota(dpvs.fullyStaticModelList, dpvs.fullyStaticModelList + geometry.smodels.size(), static_cast<target::ushort>(0));
 			dpvs.staticSurfaceCount = count;
 			dpvs.gbufferSurfsBegin = 0;
 			dpvs.gbufferSurfsEnd = geometry.list_end[0];
@@ -277,11 +422,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			info.aabbTrees[0].firstChild = 1;
 			info.aabbTrees[0].childCount = 1;
+			const auto smodel_count = static_cast<unsigned int>(geometry.smodels.size());
+			info.aabbTrees[1].smodelCount = static_cast<std::uint16_t>(smodel_count);
 			info.aabbTrees[1].surfaceCount = static_cast<std::uint16_t>(count); // leaf items: smodel indices, then surface indices
 
-			info.leafRefCount = static_cast<int>(count);
-			info.leafRefs = allocator.allocate_array<int>(count);
-			std::iota(info.leafRefs, info.leafRefs + count, 0);
+			info.leafRefCount = static_cast<int>(smodel_count + count);
+			info.leafRefs = allocator.allocate_array<int>(smodel_count + count);
+			std::iota(info.leafRefs, info.leafRefs + smodel_count, 0);
+			std::iota(info.leafRefs + smodel_count, info.leafRefs + smodel_count + count, 0);
 		}
 
 		void build_cells(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
@@ -307,6 +455,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::ranges::copy(geometry.mins, tree.mins);
 			std::ranges::copy(geometry.maxs, tree.maxs);
 			tree.surfaceCount = count;
+			tree.smodelIndexCount = static_cast<target::ushort>(geometry.smodels.size());
+			tree.smodelIndexes = allocator.allocate_array<target::StaticModelIndex>(geometry.smodels.size());
+			std::iota(tree.smodelIndexes, tree.smodelIndexes + geometry.smodels.size(), static_cast<target::StaticModelIndex>(0));
 
 			world.modelCount = 1;
 			world.models = allocator.allocate_array<target::GfxBrushModel>(1);
@@ -371,6 +522,29 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), make_umbra_id(umbra_surface, i), flags});
+			}
+
+			for (auto i = 0u; i < geometry.smodels.size(); i++)
+			{
+				const auto& smodel = geometry.smodels[i];
+				umbra::tome_model model{};
+				for (auto corner = 0; corner < 8; corner++)
+				{
+					model.vertices.push_back(corner & 1 ? smodel.maxs[0] : smodel.mins[0]);
+					model.vertices.push_back(corner & 2 ? smodel.maxs[1] : smodel.mins[1]);
+					model.vertices.push_back(corner & 4 ? smodel.maxs[2] : smodel.mins[2]);
+				}
+
+				const std::uint32_t faces[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5},
+					{3, 7, 5}};
+				for (const auto& face : faces)
+				{
+					model.indices.insert(model.indices.end(), face, face + 3);
+				}
+
+				input.models.emplace_back(std::move(model));
+				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), make_umbra_id(umbra_static_model, i),
+					static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET)});
 			}
 
 			umbra::tome_result result{};
@@ -474,7 +648,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 		world->name = allocator.duplicate_string(world_name);
 		world->baseName = allocator.duplicate_string(map_name);
 
-		const auto geometry = build_surfaces(source, allocator);
+		auto geometry = build_surfaces(source, allocator);
+		build_static_models(asset, geometry, allocator);
 		build_draw(source, *world, allocator);
 		build_dpvs(geometry, *world, allocator);
 		build_cells(geometry, *world, allocator);

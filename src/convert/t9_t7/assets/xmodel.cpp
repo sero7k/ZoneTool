@@ -3,6 +3,8 @@
 
 #include <t9/assets/xmodel.hpp>
 
+#include <DirectXPackedVector.h>
+
 namespace zonetool::t9::converter::t7::xmodel
 {
 	namespace
@@ -10,6 +12,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		namespace target = zonetool::t7;
 
 		using position = float[3];
+
+		std::unordered_set<std::string> converted_models;
 
 		struct mesh_bounds
 		{
@@ -29,6 +33,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		{
 			target::XModelMesh* mesh;
 			std::vector<const Material*> materials;
+			std::vector<float> uv_densities;
 		};
 
 		template <typename T>
@@ -217,11 +222,28 @@ namespace zonetool::t9::converter::t7::xmodel
 				surface.vertList->triCount = static_cast<std::uint16_t>(part.tri_count);
 
 				indices.insert(indices.end(), source_indices, source_indices + part.tri_count * 3);
+				auto part_area = 0.0;
+				auto part_uv_area = 0.0;
 				for (auto t = 0u; t < part.tri_count; t++)
 				{
 					const auto* face = source_indices + t * 3;
-					total_area += triangle_area(source_positions[face[0]], source_positions[face[1]], source_positions[face[2]]);
+					const auto area = triangle_area(source_positions[face[0]], source_positions[face[1]], source_positions[face[2]]);
+					total_area += area;
+					part_area += area;
+
+					float uv[3][2]{};
+					for (auto k = 0; k < 3; k++)
+					{
+						for (auto c = 0; c < 2; c++)
+						{
+							uv[k][c] = DirectX::PackedVector::XMConvertHalfToFloat(source_vertices[face[k]].texCoord[c]);
+						}
+					}
+
+					part_uv_area += 0.5 * std::abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]));
 				}
+
+				result.uv_densities.emplace_back(part_area > 0.0 ? static_cast<float>(part_uv_area / part_area) : 0.0f);
 
 				total_tris += part.tri_count;
 			}
@@ -237,14 +259,16 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
 			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
+			shared->flags = target::XSURFACE_SHARED_RIGID;
 			if (shared_data.size() >= 0x10000)
 			{
-				shared->flags |= 1;
+				shared->flags |= target::XSURFACE_SHARED_STREAMED;
 				converted->xpakEntry.key = zonetool::t7::xpak::make_key(converted->name);
 				write_stream(converted->xpakEntry.key, shared_data);
 			}
 			else
 			{
+				shared->flags |= target::XSURFACE_SHARED_RESIDENT;
 				std::memcpy(shared->data, shared_data.data(), shared_data.size());
 			}
 
@@ -254,6 +278,53 @@ namespace zonetool::t9::converter::t7::xmodel
 			result.mesh = converted;
 			return result;
 		}
+	}
+
+	bool for_each_triangle(const XModel* source, const triangle_callback& callback)
+	{
+		const auto* asset = source;
+		if (zonetool::t9::xmodel::is_placeholder(asset))
+		{
+			asset = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(source->name)));
+		}
+
+		if (!asset || zonetool::t9::xmodel::is_placeholder(asset))
+		{
+			return false;
+		}
+
+		const auto slots = find_lod_slots(asset);
+		if (slots.empty())
+		{
+			return false;
+		}
+
+		const auto slot = slots.back();
+		const auto* mesh = resolve_mesh(asset->meshes[slot]);
+		const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+		if (!data)
+		{
+			return false;
+		}
+
+		for (auto i = 0u; i < mesh->entryCount; i++)
+		{
+			const auto& entry = mesh->entries[i];
+			const auto* material = find_material(asset, slot, i);
+			if (!material || !entry.triCount || !mesh_entry_fits(mesh->surface, *data, entry))
+			{
+				continue;
+			}
+
+			const auto* indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
+			const auto* positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
+			for (auto t = 0u; t < entry.triCount; t++)
+			{
+				callback(positions[indices[t * 3]], positions[indices[t * 3 + 1]], positions[indices[t * 3 + 2]], material);
+			}
+		}
+
+		return true;
 	}
 
 	bool dump(const XModel* asset)
@@ -272,9 +343,14 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		const auto name = output_name.empty() ? xhash_name(asset->name) : output_name;
-		if (zonetool::t9::xmodel::is_placeholder(asset) || !mark_written(target::ASSET_TYPE_XMODEL, name))
+		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
-			return !zonetool::t9::xmodel::is_placeholder(asset);
+			return false;
+		}
+
+		if (!mark_written(target::ASSET_TYPE_XMODEL, name))
+		{
+			return converted_models.contains(name);
 		}
 
 		utils::memory::allocator allocator;
@@ -340,6 +416,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				auto* reference = allocator.allocate<target::Material>();
 				reference->info.name = allocator.duplicate_string(material_name.empty() ? material::dump(mesh.materials[i]) : material_name);
 				materials.materials[i] = reference;
+				materials.himipInvSqRadii[i] = i < mesh.uv_densities.size() ? mesh.uv_densities[i] : 0.0f;
 			}
 		}
 
@@ -361,6 +438,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->combinedPartBits[0] = static_cast<int>(0x80000000);
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
+		converted_models.emplace(name);
 		return true;
 	}
 }
