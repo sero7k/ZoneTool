@@ -28,6 +28,13 @@ function gsc_tool.import_engine(game)
 	gsc_tool.import()
 end
 
+function gsc_tool.import_arc()
+	gsc_tool.arc = true
+	dependencies.used[gsc_tool] = true
+	links {"xsk-arc"}
+	gsc_tool.import()
+end
+
 function gsc_tool.includes()
 	includedirs {
 		path.join(gsc_tool.source, "include"),
@@ -68,6 +75,24 @@ function gsc_tool.project()
 
 		gsc_tool.includes()
 		zlib.includes()
+
+	if gsc_tool.arc then
+		project "xsk-arc"
+			kind "StaticLib"
+			language "C++"
+			warnings "Off"
+
+			filter "action:vs*"
+				buildoptions "/Zc:__cplusplus"
+			filter {}
+
+			files {
+				path.join(gsc_tool.source, "include/xsk/arc/**.hpp"),
+				path.join(gsc_tool.source, "src/arc/**.cpp"),
+			}
+
+			gsc_tool.includes()
+	end
 
 	if next(gsc_tool.engines) == nil then
 		return

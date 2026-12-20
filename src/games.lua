@@ -141,6 +141,9 @@ games = {
 		t9_iw8 = function()
 			gsc_tool.import_engine("iw8")
 		end,
+		t9_t7 = function()
+			gsc_tool.import_arc()
+		end,
 		iw8_iw9 = function()
 			gsc_tool.import_engine("iw8")
 			gsc_tool.import_engine("iw9")

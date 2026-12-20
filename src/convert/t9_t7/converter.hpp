@@ -5,6 +5,7 @@
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/script.hpp"
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"
 #include "assets/material.hpp"
