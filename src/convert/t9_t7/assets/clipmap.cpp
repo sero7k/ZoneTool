@@ -472,7 +472,6 @@ namespace zonetool::t9::converter::t7::clipmap
 
 		info.nuinds = static_cast<target::uint>(output.unique_indices.size());
 		info.uinds = copy_vector(output.unique_indices, allocator);
-		converted->pInfo = &info;
 
 		converted->numNodes = 1;
 		converted->nodes = allocator.allocate_array<target::cNode_t>(1);
@@ -493,7 +492,6 @@ namespace zonetool::t9::converter::t7::clipmap
 		converted->numSubModels = 1;
 		converted->cmodels = allocator.allocate_array<target::cmodel_t>(1);
 		auto& world_model = converted->cmodels[0];
-		world_model.info = &info;
 		if (!world_bounds.empty())
 		{
 			std::ranges::copy(world_bounds.min, world_model.mins);
@@ -504,7 +502,6 @@ namespace zonetool::t9::converter::t7::clipmap
 		converted->mapEnts = allocator.allocate<target::MapEnts>();
 		converted->mapEnts->name = converted->name;
 		converted->box_brush = allocator.allocate<target::cbrush_t>();
-		converted->box_model.info = &info;
 
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh and %zu brush triangles, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
 			mesh_triangles, triangles.size() - mesh_triangles, output.aabb_trees.size(), output.partitions.size(), output.verts.size());
