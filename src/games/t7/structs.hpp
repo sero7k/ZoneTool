@@ -3992,7 +3992,13 @@ namespace zonetool::t7
 		float penumbra_inches;
 		char skyboxmodel[64];
 		bool shadow;
-		char __pad0[24];
+		byte unknown61;
+		char __pad0[2];
+		float exposureBias;
+		float exposureEvMin;
+		float exposureEvMax;
+		int unknown70;
+		char __pad1[8];
 		float ev;
 		float evcmp;
 		float evmin;

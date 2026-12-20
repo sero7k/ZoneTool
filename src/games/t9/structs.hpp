@@ -2606,13 +2606,17 @@ namespace zonetool::t9
 
 	struct LightingVolumeState
 	{
-		char __pad0[0x3C];
+		float sunShadowDistance;
+		char __pad0[0x38];
 		float sunYaw;
 		float sunPitch;
 		char __pad1[0x8];
 		float sunColor[3];
 		float sunIntensity;
-		char __pad2[0x7C8];
+		char __pad2[0x5C];
+		float exposureEvMin;
+		float exposureEvMax;
+		char __pad3[0x764];
 	};
 
 	struct LightingVolume
