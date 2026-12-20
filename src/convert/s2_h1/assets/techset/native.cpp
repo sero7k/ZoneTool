@@ -64,12 +64,46 @@ namespace zonetool::s2::converter::h1::techset
 			const shader_info* info;
 		};
 
+		template <typename S2Shader>
+		XAssetType shader_asset_type()
+		{
+			if constexpr (std::is_same_v<S2Shader, MaterialVertexShader>)
+			{
+				return ASSET_TYPE_VERTEXSHADER;
+			}
+			else if constexpr (std::is_same_v<S2Shader, MaterialHullShader>)
+			{
+				return ASSET_TYPE_HULLSHADER;
+			}
+			else if constexpr (std::is_same_v<S2Shader, MaterialDomainShader>)
+			{
+				return ASSET_TYPE_DOMAINSHADER;
+			}
+			else
+			{
+				return ASSET_TYPE_PIXELSHADER;
+			}
+		}
+
+		template <typename S2Shader>
+		const S2Shader* loaded_shader(const S2Shader* shader)
+		{
+			if (!shader || shader->prog.loadDef.program)
+			{
+				return shader;
+			}
+
+			const auto* loaded = static_cast<const S2Shader*>(db_find_x_asset_header_safe(shader_asset_type<S2Shader>(), shader->name).data);
+			return loaded && loaded->prog.loadDef.program ? loaded : shader;
+		}
+
 		template <typename H1Shader, typename S2Shader>
 		converted_shader<H1Shader> convert_shader(const S2Shader* source, const std::vector<constant_move>& moves, const std::vector<input_redirect>& redirects = {},
 			const std::optional<sun_shadow_request>& sun_shadow = {}, const std::set<std::uint32_t>& srgb_textures = {}, const std::optional<sun_direction>& sun = {},
 			const std::optional<light_array_request>& lights = {}, const std::set<std::uint32_t>& moved_samplers = {}, const std::set<std::uint32_t>& reserved_samplers = {},
 			const std::optional<atmos_fog_rows>& fog = {})
 		{
+			source = loaded_shader(source);
 			if (!source)
 			{
 				return {};
