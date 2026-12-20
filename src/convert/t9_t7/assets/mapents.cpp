@@ -1,0 +1,285 @@
+#include <std_include.hpp>
+
+#include "../include.hpp"
+#include "mapents.hpp"
+
+#include <t9/assets/triggerlist.hpp>
+
+namespace zonetool::t9::converter::t7::mapents
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+
+		using entity = std::vector<std::pair<std::string, std::string>>;
+
+		struct trigger
+		{
+			entity keys;
+			std::vector<target::TriggerHull> hulls;
+			std::vector<target::TriggerSlab> slabs;
+		};
+
+		std::string_view find_value(const entity& entity, const std::string_view key)
+		{
+			const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
+			return found != entity.end() ? std::string_view(found->second) : std::string_view{};
+		}
+
+		entity read_entity(const TriggerGroup& group)
+		{
+			entity result;
+			for (auto i = 0u; group.entries && i < group.entryCount; i++)
+			{
+				const auto& entry = group.entries[i];
+				result.emplace_back(entry.key ? entry.key : "", trigger_entry_value(entry));
+			}
+
+			return result;
+		}
+
+		std::vector<entity> read_entities(const EntityList* asset)
+		{
+			std::vector<entity> entities;
+			for (auto i = 0ull; asset && asset->groups && i < asset->groupCount; i++)
+			{
+				entities.emplace_back(read_entity(asset->groups[i]));
+			}
+
+			return entities;
+		}
+
+		bool is_kept_entity(const entity& entity)
+		{
+			const auto classname = find_value(entity, "classname");
+			if (classname == "script_model")
+			{
+				return !find_value(entity, "model").empty() && find_value(entity, "script_gameobjectname").empty();
+			}
+
+			return classname == "worldspawn" || classname == "mp_global_intermission" || classname == "script_origin"
+				|| classname == "script_struct";
+		}
+
+		bool is_destructible_key(const std::pair<std::string, std::string>& key)
+		{
+			return key.first == "destructibledef" || (key.first == "script" && key.second.starts_with("destructibledef/"))
+				|| (key.first == "targetname" && key.second == "destructible");
+		}
+
+		std::string make_entity_text(const entity& entity)
+		{
+			auto text = std::string("{\n");
+			for (const auto& [key, value] : entity)
+			{
+				text += std::format("\"{}\" \"{}\"\n", key, value);
+			}
+
+			return text + "}\n";
+		}
+
+		entity make_spawn(const entity& source, const std::string_view classname)
+		{
+			return {
+				{"classname", std::string(classname)},
+				{"origin", std::string(find_value(source, "origin"))},
+				{"angles", std::string(find_value(source, "angles"))},
+			};
+		}
+
+		std::vector<entity> make_spawns(const std::vector<entity>& entities)
+		{
+			std::vector<entity> spawns;
+			for (const auto& entity : entities)
+			{
+				if (find_value(entity, "classname") != "mp_spawn_point")
+				{
+					continue;
+				}
+
+				if (find_value(entity, "useAsStartSpawn") == "1")
+				{
+					const auto group = find_value(entity, "group_index");
+					spawns.emplace_back(make_spawn(entity, group == "2" ? "mp_tdm_spawn_axis_start" : "mp_tdm_spawn_allies_start"));
+					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn_start"));
+				}
+
+				if (find_value(entity, "tdm") == "1")
+				{
+					spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn"));
+					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn"));
+				}
+			}
+
+			return spawns;
+		}
+
+		std::vector<trigger> convert_triggers(const TriggerList* asset, const std::string& map_name)
+		{
+			std::vector<trigger> triggers;
+			std::map<std::string, unsigned int> skipped;
+			for (auto i = 0ull; asset && asset->groups && i < asset->groupCount && i < asset->modelCount; i++)
+			{
+				const auto source = read_entity(asset->groups[i]);
+				const auto classname = find_value(source, "classname");
+				if (classname != "trigger_out_of_bounds" && classname != "trigger_hurt")
+				{
+					skipped[std::string(classname)]++;
+					continue;
+				}
+
+				const auto& model = asset->models[i];
+				if (!model.hullCount)
+				{
+					continue;
+				}
+
+				trigger converted{};
+				converted.keys = {{"classname", std::string(classname)}, {"origin", std::string(find_value(source, "origin"))}};
+				if (classname == "trigger_hurt")
+				{
+					converted.keys.emplace_back("dmg", find_value(source, "dmg"));
+				}
+
+				for (auto h = 0u; h < model.hullCount; h++)
+				{
+					const auto& hull = asset->hulls[model.firstHull + h];
+					auto& converted_hull = converted.hulls.emplace_back();
+					std::memcpy(converted_hull.bounds.midPoint, hull.midPoint, sizeof(hull.midPoint));
+					std::memcpy(converted_hull.bounds.halfSize, hull.halfSize, sizeof(hull.halfSize));
+					converted_hull.contents = hull.contents;
+					converted_hull.slabCount = hull.slabCount;
+					converted_hull.firstSlab = static_cast<target::ushort>(converted.slabs.size());
+
+					for (auto s = 0u; s < hull.slabCount; s++)
+					{
+						const auto& slab = asset->slabs[hull.firstSlab + s];
+						auto& converted_slab = converted.slabs.emplace_back();
+						std::memcpy(converted_slab.dir, slab.dir, sizeof(slab.dir));
+						converted_slab.midPoint = slab.midPoint;
+						converted_slab.halfSize = slab.halfSize;
+					}
+				}
+
+				triggers.emplace_back(std::move(converted));
+			}
+
+			for (const auto& [classname, count] : skipped)
+			{
+				ZONETOOL_INFO("mapents \"%s\": %u \"%s\" triggers are not converted", map_name.data(), count, classname.data());
+			}
+
+			return triggers;
+		}
+
+		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const std::string& map_name)
+		{
+			std::string world_text;
+			std::string text;
+			std::map<std::string, unsigned int> skipped;
+			auto destructibles = 0u;
+			for (const auto& entity : entities)
+			{
+				const auto classname = find_value(entity, "classname");
+				if (classname == "worldspawn")
+				{
+					world_text = make_entity_text(entity);
+					continue;
+				}
+
+				if (!is_kept_entity(entity))
+				{
+					if (classname != "mp_spawn_point")
+					{
+						skipped[std::string(classname)]++;
+					}
+
+					continue;
+				}
+
+				auto converted = entity;
+				destructibles += std::erase_if(converted, is_destructible_key) != 0;
+				text += make_entity_text(converted);
+			}
+
+			const auto spawns = make_spawns(entities);
+			for (const auto& spawn : spawns)
+			{
+				text += make_entity_text(spawn);
+			}
+
+			for (auto i = 0u; i < triggers.size(); i++)
+			{
+				auto keys = triggers[i].keys;
+				keys.emplace_back("model", std::format("?{}", i)); // TODO: re-verify trigger model prefix in T7
+				text += make_entity_text(keys);
+			}
+
+			for (const auto& [classname, count] : skipped)
+			{
+				ZONETOOL_INFO("mapents \"%s\": %u \"%s\" entities are not converted", map_name.data(), count, classname.data());
+			}
+
+			if (destructibles)
+			{
+				ZONETOOL_WARNING("mapents \"%s\": %u script models lose their T9 destructible def", map_name.data(), destructibles);
+			}
+
+			if (world_text.empty())
+			{
+				ZONETOOL_WARNING("mapents \"%s\": the T9 entity list has no worldspawn", map_name.data());
+				world_text = "{\n\"classname\" \"worldspawn\"\n}\n";
+			}
+
+			ZONETOOL_INFO("mapents \"%s\": %zu spawn points, %zu triggers", map_name.data(), spawns.size(), triggers.size());
+			return world_text + text;
+		}
+
+		void fill_triggers(const std::vector<trigger>& triggers, target::MapTriggers& converted, utils::memory::allocator& allocator)
+		{
+			std::vector<target::TriggerHull> hulls;
+			std::vector<target::TriggerSlab> slabs;
+			converted.count = static_cast<std::uint32_t>(triggers.size());
+			converted.models = allocator.allocate_array<target::TriggerModel>(triggers.size());
+			for (auto i = 0u; i < triggers.size(); i++)
+			{
+				auto& model = converted.models[i];
+				model.contents = triggers[i].hulls[0].contents;
+				model.hullCount = static_cast<target::ushort>(triggers[i].hulls.size());
+				model.firstHull = static_cast<target::ushort>(hulls.size());
+
+				for (auto hull : triggers[i].hulls)
+				{
+					hull.firstSlab = static_cast<target::ushort>(hull.firstSlab + slabs.size());
+					hulls.emplace_back(hull);
+				}
+
+				slabs.insert(slabs.end(), triggers[i].slabs.begin(), triggers[i].slabs.end());
+			}
+
+			converted.hullCount = static_cast<std::uint32_t>(hulls.size());
+			converted.hulls = allocator.allocate_array<target::TriggerHull>(hulls.size());
+			std::ranges::copy(hulls, converted.hulls);
+			converted.slabCount = static_cast<std::uint32_t>(slabs.size());
+			converted.slabs = allocator.allocate_array<target::TriggerSlab>(slabs.size());
+			std::ranges::copy(slabs, converted.slabs);
+		}
+	}
+
+	void dump(const EntityList* entities, const TriggerList* triggers, const std::string& map_name)
+	{
+		utils::memory::allocator allocator;
+
+		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name); // sub_1422A27C0
+		const auto converted_triggers = convert_triggers(triggers, map_name);
+		auto entity_string = make_entity_string(read_entities(entities), converted_triggers, map_name);
+
+		auto* converted = allocator.allocate<target::MapEnts>();
+		converted->name = allocator.duplicate_string(world_name);
+		converted->entityString = entity_string.data();
+		converted->numEntityChars = static_cast<std::int32_t>(entity_string.size() + 1);
+		fill_triggers(converted_triggers, converted->trigger, allocator);
+
+		write_asset(target::ASSET_TYPE_MAP_ENTS, converted, world_name);
+	}
+}

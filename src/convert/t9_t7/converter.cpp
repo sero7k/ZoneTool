@@ -72,6 +72,9 @@ namespace zonetool::convert::t9_t7
 {
 	namespace
 	{
+		const zonetool::t9::EntityList* zone_entities = nullptr;
+		const zonetool::t9::TriggerList* zone_triggers = nullptr;
+
 		void dump_asset(const std::int32_t type, void* header)
 		{
 			namespace target = zonetool::t9::converter::t7;
@@ -83,6 +86,12 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
 				target::xmodel::dump(static_cast<zonetool::t9::XModel*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_ENTITYLIST:
+				zone_entities = static_cast<zonetool::t9::EntityList*>(header);
+				break;
+			case zonetool::t9::ASSET_TYPE_TRIGGERLIST:
+				zone_triggers = static_cast<zonetool::t9::TriggerList*>(header);
 				break;
 			default:
 				break;
@@ -96,6 +105,13 @@ namespace zonetool::convert::t9_t7
 
 		void finish(const std::string& zone_name)
 		{
+			if (zone_entities)
+			{
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, zone_name);
+			}
+
+			zone_entities = nullptr;
+			zone_triggers = nullptr;
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::image::clear();
 		}

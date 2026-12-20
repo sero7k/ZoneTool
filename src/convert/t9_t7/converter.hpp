@@ -3,5 +3,6 @@
 #include "include.hpp"
 
 #include "assets/image.hpp"
+#include "assets/mapents.hpp"
 #include "assets/material.hpp"
 #include "assets/xmodel.hpp"
