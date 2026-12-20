@@ -1574,11 +1574,12 @@ namespace zonetool::xfile
 			header.block_sizes[i] = i < file.block_sizes.size() ? file.block_sizes[i] : 0;
 		}
 
-		const auto block_count = (payload.size() + t9_block_size - 1) / t9_block_size;
+		const std::size_t block_size = 0x381B0; // fits the 0x40000 inflate buffer (0x1413EF018)
+		const auto block_count = (payload.size() + block_size - 1) / block_size;
 		std::vector<std::string> blocks(block_count);
 		run_parallel(block_count, [&](const std::size_t index)
 		{
-			blocks[index] = utils::compression::zlib::compress(std::string(payload.substr(index * t9_block_size, t9_block_size)));
+			blocks[index] = utils::compression::zlib::compress(std::string(payload.substr(index * block_size, block_size)));
 		});
 
 		if (std::ranges::any_of(blocks, [](const std::string& block) { return block.empty(); }))
@@ -1592,8 +1593,19 @@ namespace zonetool::xfile
 		{
 			t9_stream_header stream{};
 			stream.compressed_size = static_cast<std::uint32_t>(blocks[i].size());
-			stream.decompressed_size = static_cast<std::uint32_t>(std::min(t9_block_size, payload.size() - i * t9_block_size));
+			stream.decompressed_size = static_cast<std::uint32_t>(std::min(block_size, payload.size() - i * block_size));
 			stream.aligned_size = (stream.compressed_size + 3) & ~3u;
+
+			const auto section_end = (output.size() / 0x800000 + 1) * 0x800000;
+			if (output.size() + 2 * sizeof(t9_stream_header) + stream.aligned_size > section_end)
+			{
+				auto skip = stream;
+				skip.decompressed_size = 0;
+				skip.offset = static_cast<std::uint32_t>(output.size());
+				append(output, skip);
+				output.resize(section_end);
+			}
+
 			stream.offset = static_cast<std::uint32_t>(output.size());
 			append(output, stream);
 			output.append(blocks[i]);
@@ -1601,6 +1613,7 @@ namespace zonetool::xfile
 		}
 
 		append(output, t9_stream_header{});
+		output.resize((output.size() + 0x30 + 0x3F) & ~std::size_t(0x3F));
 
 		std::filesystem::create_directories(path.parent_path());
 		if (!utils::io::write_file(path.string(), output))
