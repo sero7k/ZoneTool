@@ -178,6 +178,24 @@ namespace zonetool::t9::converter::t7::material
 			return nullptr;
 		}
 
+		bool is_normal_only_decal(const Material* asset) // TODO: BO3 normal-only decal techset
+		{
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			if (!color || !normal || xhash_name(color->image->name) != xhash_name(normal->image->name))
+			{
+				return false;
+			}
+
+			static std::unordered_set<const Material*> logged;
+			if (logged.emplace(asset).second)
+			{
+				ZONETOOL_WARNING("decal \"%s\" holds only a normal map, it is not drawn", xhash_name(asset->name).data());
+			}
+
+			return true;
+		}
+
 		zonetool::t7::GfxImageSemantic get_semantic(const std::uint32_t slot)
 		{
 			switch (slot)
@@ -410,7 +428,7 @@ namespace zonetool::t9::converter::t7::material
 		case DRAW_LIST_GBUFFER_DEPTH_HACK_DECAL:
 		case DRAW_LIST_GBUFFER_DECAL:
 		case DRAW_LIST_GBUFFER_NO_VOLUME_DECAL:
-			return world_list::decal;
+			return is_normal_only_decal(asset) ? world_list::hidden : world_list::decal;
 		case DRAW_LIST_LIT_TRANS:
 		case DRAW_LIST_LIT_TRANS_POST_RESOLVE:
 		case DRAW_LIST_DEPTH_HACK_TRANS:
