@@ -3528,6 +3528,11 @@ namespace zonetool::t7
 		ComLightTriggerData* triggerData;
 	};
 
+	enum contents_flags : std::uint32_t
+	{
+		CONTENTS_SOLID = 0x1,
+	};
+
 	enum LightType : __int32
 	{
 		LIGHT_TYPE_NONE = 0x0,

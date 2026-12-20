@@ -2,6 +2,7 @@
 
 #include "include.hpp"
 
+#include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"

@@ -73,6 +73,7 @@ namespace zonetool::convert::t9_t7
 	namespace
 	{
 		const zonetool::t9::Districts* zone_districts = nullptr;
+		const zonetool::t9::ClipMap* zone_clip_map = nullptr;
 		const zonetool::t9::EntityList* zone_entities = nullptr;
 		const zonetool::t9::TriggerList* zone_triggers = nullptr;
 
@@ -90,6 +91,9 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_DISTRICTS:
 				zone_districts = static_cast<zonetool::t9::Districts*>(header);
+				break;
+			case zonetool::t9::ASSET_TYPE_CLIP_MAP:
+				zone_clip_map = static_cast<zonetool::t9::ClipMap*>(header);
 				break;
 			case zonetool::t9::ASSET_TYPE_ENTITYLIST:
 				zone_entities = static_cast<zonetool::t9::EntityList*>(header);
@@ -114,12 +118,18 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
 			}
 
+			if (zone_clip_map)
+			{
+				zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_name);
+			}
+
 			if (zone_entities)
 			{
 				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, zone_name);
 			}
 
 			zone_districts = nullptr;
+			zone_clip_map = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 			zonetool::t9::converter::t7::write_csv(zone_name);
