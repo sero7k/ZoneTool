@@ -343,6 +343,29 @@ namespace zonetool::t7
 					keys.emplace_back(mesh->xpakEntry.key);
 				}
 			}
+			else if (asset.type == ASSET_TYPE_GFXWORLD)
+			{
+				const auto add_key = [&keys](const StreamWrappedBuffer* buffer)
+				{
+					if (buffer && buffer->mode == SWM_STREAMED)
+					{
+						keys.emplace_back(buffer->xpakEntry.key);
+					}
+				};
+
+				const auto* world = static_cast<const GfxWorld*>(asset.header);
+				for (auto i = 0u; i < world->sunVolumeCount; i++)
+				{
+					const auto& volume = world->sunVolumes[i];
+					for (auto state = 0; state < 4; state++)
+					{
+						add_key(volume.reflectionProbes[state].pixelData);
+						add_key(volume.probeVolumes[state].pixelData);
+						add_key(volume.skyboxes[state].image ? &volume.skyboxes[state].image->pixelData : nullptr);
+						add_key(volume.multiResSST[state].shadowTree ? &volume.multiResSST[state].shadowTree->elements : nullptr);
+					}
+				}
+			}
 
 			return keys;
 		}
