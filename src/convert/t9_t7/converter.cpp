@@ -116,6 +116,7 @@ namespace zonetool::convert::t9_t7
 			if (zone_districts)
 			{
 				zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name);
 			}
 
 			if (zone_clip_map)

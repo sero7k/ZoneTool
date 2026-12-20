@@ -1,0 +1,6 @@
+#pragma once
+
+namespace zonetool::t9::converter::t7::gfxworld
+{
+	void dump(const Districts* asset, const std::string& map_name);
+}
