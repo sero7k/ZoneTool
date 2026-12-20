@@ -45,6 +45,18 @@ namespace zonetool::t9::converter::t7
 		file.close();
 	}
 
+	void dump_xpak_list(const std::string& zone_name)
+	{
+		utils::memory::allocator allocator;
+		auto* pairs = allocator.allocate<zonetool::t7::KeyValuePairs>();
+		pairs->name = allocator.duplicate_string(zone_name);
+		pairs->numVariables = 1;
+		pairs->keyValuePairs = allocator.allocate_array<zonetool::t7::KeyValuePair>(1);
+		pairs->keyValuePairs[0].unknown0 = 0x1C4D6; // xpak_read (sub_14264DA10)
+		pairs->keyValuePairs[0].value = pairs->name;
+		write_asset(zonetool::t7::ASSET_TYPE_KEYVALUEPAIRS, pairs, zone_name);
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (csv_rows.empty())
@@ -115,8 +127,8 @@ namespace zonetool::convert::t9_t7
 		{
 			if (zone_districts)
 			{
-				zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
-				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name);
+				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count);
 				zonetool::t9::converter::t7::script::dump(zone_name);
 			}
 
@@ -134,6 +146,7 @@ namespace zonetool::convert::t9_t7
 			zone_clip_map = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
+			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::image::clear();
 		}

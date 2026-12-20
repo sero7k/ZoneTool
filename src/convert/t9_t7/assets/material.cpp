@@ -12,6 +12,9 @@ namespace zonetool::t9::converter::t7::material
 		std::filesystem::path bo3_folder;
 		std::vector<std::unique_ptr<target::loaded_zone>> donor_zones;
 		std::unordered_map<std::string, const target::Material*> donors;
+		std::unordered_set<std::string> common_techsets;
+		std::unordered_set<std::string> common_images;
+		std::unordered_map<std::string, const target::MaterialTechniqueSet*> map_techsets;
 
 		std::string strip_reference(const char* name)
 		{
@@ -34,8 +37,38 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				auto zone = target::load_zone(path);
+				const auto is_map_zone = std::string_view(zone_name).starts_with("mp_nuketown");
 				for (const auto& asset : zone->assets)
 				{
+					if (asset.type == target::ASSET_TYPE_IMAGE && !is_map_zone)
+					{
+						const auto* image = static_cast<const target::GfxImage*>(asset.header);
+						if (image->name && image->name[0] != ',')
+						{
+							common_images.emplace(image->name);
+						}
+
+						continue;
+					}
+
+					if (asset.type == target::ASSET_TYPE_TECHNIQUE_SET)
+					{
+						const auto* techset = static_cast<const target::MaterialTechniqueSet*>(asset.header);
+						if (techset->name && techset->name[0] != ',')
+						{
+							if (is_map_zone)
+							{
+								map_techsets.try_emplace(techset->name, techset);
+							}
+							else
+							{
+								common_techsets.emplace(techset->name);
+							}
+						}
+
+						continue;
+					}
+
 					if (asset.type != target::ASSET_TYPE_MATERIAL)
 					{
 						continue;
@@ -88,6 +121,47 @@ namespace zonetool::t9::converter::t7::material
 				return "wc/glass#882572b8";
 			default:
 				return "wc/lit#882572b8";
+			}
+		}
+
+		std::string get_techset_reference(const std::string& name) // TODO: stock BO3 map techsets, convert natively
+		{
+			if (common_techsets.contains(name))
+			{
+				return "," + name;
+			}
+
+			const auto found = map_techsets.find(name);
+			if (found == map_techsets.end())
+			{
+				ZONETOOL_WARNING("techset \"%s\" is in no stock BO3 zone that the converter reads", name.data());
+				return "," + name;
+			}
+
+			if (mark_written(target::ASSET_TYPE_TECHNIQUE_SET, name))
+			{
+				write_asset(target::ASSET_TYPE_TECHNIQUE_SET, const_cast<target::MaterialTechniqueSet*>(found->second), name);
+			}
+
+			return name;
+		}
+
+		std::string get_common_image(const target::MaterialTextureDef& texture)
+		{
+			const auto name = strip_reference(texture.image->name);
+			if (common_images.contains(name))
+			{
+				return "," + name;
+			}
+
+			switch (texture.nameHash) // TODO: map-only donor images, default by slot
+			{
+			case 0x59D30D0F:
+				return ",$identitynormalmap";
+			case 0xA0AB1041:
+				return ",$white_diffuse";
+			default:
+				return ",$white";
 			}
 		}
 
@@ -159,7 +233,7 @@ namespace zonetool::t9::converter::t7::material
 			auto* converted = allocator.allocate<target::Material>();
 			*converted = *donor->second;
 			converted->info.name = allocator.duplicate_string(name);
-			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(std::format(",{}", techset), allocator);
+			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
 
@@ -175,13 +249,101 @@ namespace zonetool::t9::converter::t7::material
 				}
 				else if (texture.image)
 				{
-					texture.image = make_reference<target::GfxImage>(std::format(",{}", strip_reference(texture.image->name)), allocator);
+					texture.image = make_reference<target::GfxImage>(get_common_image(texture), allocator);
 				}
 			}
 
 			write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 			return name;
 		}
+	}
+
+	std::string dump_lut(const std::string& map_name) // TODO: stock BO3 LUT material, convert the T9 grading table into band 0
+	{
+		const auto name = std::format("luts_{}", map_name);
+		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
+		{
+			return name;
+		}
+
+		load_donors();
+		const target::Material* donor = nullptr;
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				const auto* material = static_cast<const target::Material*>(asset.header);
+				if (asset.type == target::ASSET_TYPE_MATERIAL && strip_reference(material->info.name) == "luts_t7_default" && material->textureCount == 1)
+				{
+					donor = material;
+				}
+			}
+		}
+
+		if (!donor || !donor->techniqueSet)
+		{
+			ZONETOOL_WARNING("gfxworld \"%s\": no stock BO3 LUT material, the map has no LUT", map_name.data());
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::Material>();
+		*converted = *donor;
+		converted->info.name = allocator.duplicate_string(name);
+		converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(strip_reference(donor->techniqueSet->name)), allocator);
+		converted->enemyMaterial = nullptr;
+		converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
+		*converted->textureTable = donor->textureTable[0];
+		converted->textureTable->image = make_reference<target::GfxImage>(image::dump_identity_lut(std::format("img_luts_{}", map_name)), allocator);
+		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
+		return name;
+	}
+
+	std::string dump_sky(const std::string& map_name, const std::string& image_name) // TODO: stock BO3 sky techset, convert natively
+	{
+		const auto name = std::format("mc/mtl_skybox_{}", map_name);
+		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
+		{
+			return name;
+		}
+
+		load_donors();
+		const auto techset = std::string("mc/sky_latlong_parallax_hdr#e6142445");
+		const auto donor = donors.find(techset);
+		if (donor == donors.end() || donor->second->textureCount != 1)
+		{
+			ZONETOOL_WARNING("map \"%s\": no stock BO3 latlong sky material, the map has no sky", map_name.data());
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::Material>();
+		*converted = *donor->second;
+		converted->info.name = allocator.duplicate_string(name);
+		converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
+		converted->enemyMaterial = nullptr;
+		converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
+		*converted->textureTable = donor->second->textureTable[0];
+		converted->textureTable->image = make_reference<target::GfxImage>(image_name, allocator);
+		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
+		return name;
+	}
+
+	const target::GfxWorld* find_stock_world()
+	{
+		load_donors();
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				if (asset.type == target::ASSET_TYPE_GFXWORLD)
+				{
+					return static_cast<const target::GfxWorld*>(asset.header);
+				}
+			}
+		}
+
+		return nullptr;
 	}
 
 	void set_bo3_folder(const std::filesystem::path& folder)

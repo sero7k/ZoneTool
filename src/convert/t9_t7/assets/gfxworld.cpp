@@ -2,7 +2,9 @@
 
 #include "../include.hpp"
 #include "gfxworld.hpp"
+#include "image.hpp"
 #include "material.hpp"
+#include "sun.hpp"
 
 #include <utils/umbra/tome.hpp>
 
@@ -259,6 +261,29 @@ namespace zonetool::t9::converter::t7::gfxworld
 			set_vis_array(dpvs.smodelCastsShadow, dpvs.smodelCount, allocator);
 		}
 
+		void build_stream_info(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
+		{
+			const auto count = static_cast<unsigned int>(geometry.surfaces.size());
+			auto& info = world.streamInfo;
+			info.aabbTreeCount = 2;
+			info.aabbTrees = allocator.allocate_array<target::GfxStreamingAabbTree>(2);
+			for (auto i = 0; i < 2; i++)
+			{
+				auto& tree = info.aabbTrees[i];
+				std::copy_n(geometry.mins, 3, tree.mins);
+				std::copy_n(geometry.maxs, 3, tree.maxs);
+				tree.maxStreamingDistance = 1.0e9f; // TODO: per-leaf distances, stock leaves 2.4e3..6.6e7
+			}
+
+			info.aabbTrees[0].firstChild = 1;
+			info.aabbTrees[0].childCount = 1;
+			info.aabbTrees[1].surfaceCount = static_cast<std::uint16_t>(count); // leaf items: smodel indices, then surface indices
+
+			info.leafRefCount = static_cast<int>(count);
+			info.leafRefs = allocator.allocate_array<int>(count);
+			std::iota(info.leafRefs, info.leafRefs + count, 0);
+		}
+
 		void build_cells(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			const auto count = static_cast<target::ushort>(geometry.surfaces.size());
@@ -266,6 +291,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			auto& planes = world.dpvsPlanes;
 			planes.cellCount = 1;
+			world.nodeCount = 1;
+			planes.nodes = allocator.allocate<target::uint>();
+			planes.nodes[0] = 1; // leaf of cell 0 (sub_141C90850)
 			planes.sceneEntCellBits = allocator.allocate_array<target::uint>(0xA00 / sizeof(target::uint));
 			world.cellCasterBits = allocator.allocate_array<target::uint>(1);
 
@@ -367,9 +395,65 @@ namespace zonetool::t9::converter::t7::gfxworld
 			world.umbraTomes[0].tome = reinterpret_cast<target::byte16*>(allocator.allocate_array<std::uint8_t>(result.data.size()));
 			std::memcpy(world.umbraTomes[0].tome, result.data.data(), result.data.size());
 		}
+
+		void build_settings(target::GfxWorld& world, utils::memory::allocator& allocator)
+		{
+			world.lightingFlags = 4; // stock
+			world.skyDynIntensity.factor0 = 1.0f;
+			world.skyDynIntensity.factor1 = 1.0f;
+
+			auto& fog = world.worldSpawnConfig.defaultFog; // TODO: T9 fog, stock maps use the default bank with the fog off
+			fog._fogcolor[0] = fog._fogcolor[1] = fog._fogcolor[2] = 0.5f;
+			fog.fogintensity = 1.0f;
+			fog.halfdist = 1024.0f;
+			fog.baseheight = 1.0f;
+			fog.halfheight = 1.0f;
+			fog.probebakeworldfogdensityscaler = 1.0f;
+			fog._sunfogcolor[0] = fog._sunfogcolor[1] = fog._sunfogcolor[2] = 1.0f;
+			fog.sunfogintensity = 1.0f;
+			fog.sunfogouter = 45.0f;
+			fog.worldfogskysize = 65000.0f;
+			world.worldSpawnConfig.expEvAuto = 0x180040; // stock
+			world.worldSpawnConfig.numSpotShadowSlices = 2;
+
+			const float normals[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
+			world.genericVolumeCount = 1;
+			world.genericVolumes = allocator.allocate<target::GfxGenericVolume>();
+			world.genericVolumes[0].planeCount = 6;
+			world.genericVolumePlaneCount = 6;
+			world.genericVolumePlanes = allocator.allocate_array<target::vec4_t>(6);
+			for (auto i = 0; i < 6; i++)
+			{
+				const auto axis = i / 2;
+				const auto distance = normals[i][axis] > 0.0f ? world.maxs[axis] : -world.mins[axis];
+				std::copy_n(normals[i], 3, world.genericVolumePlanes[i]);
+				world.genericVolumePlanes[i][3] = -distance;
+			}
+
+			if (const auto lut = material::dump_lut(world.baseName); !lut.empty())
+			{
+				auto* material = allocator.allocate<target::Material>();
+				material->info.name = allocator.duplicate_string(lut);
+				world.lutMaterial = material;
+			}
+
+			world.draw.cookieCount = 1; // TODO: T9 light cookies
+			world.draw.cookieArray = image::dump_white_cookie_array(allocator);
+			world.volumeDecalRevealTexture = image::dump_blank("vdReveal", DXGI_FORMAT_R8_UNORM, 128, 8, allocator); // read without a null check, stock name
+
+			const auto* stock = material::find_stock_world();
+			if (!stock || !stock->lensPackData)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": no stock BO3 map to read the camera lens table from", world.baseName);
+				return;
+			}
+
+			world.lensPackCount = stock->lensPackCount; // engine lens table, the same in every stock map
+			world.lensPackData = copy_array(stock->lensPackData, stock->lensPackCount, allocator);
+		}
 	}
 
-	void dump(const Districts* asset, const std::string& map_name)
+	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count)
 	{
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 		const auto* source = find_world(asset);
@@ -388,9 +472,12 @@ namespace zonetool::t9::converter::t7::gfxworld
 		build_draw(source, *world, allocator);
 		build_dpvs(geometry, *world, allocator);
 		build_cells(geometry, *world, allocator);
+		build_stream_info(geometry, *world, allocator);
 		build_umbra_tome(geometry, *world, allocator);
 		std::ranges::copy(geometry.mins, world->mins);
 		std::ranges::copy(geometry.maxs, world->maxs);
+		sun::build(asset, map_name, light_count, *world, allocator);
+		build_settings(*world, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);
 

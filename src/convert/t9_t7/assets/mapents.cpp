@@ -26,6 +26,37 @@ namespace zonetool::t9::converter::t7::mapents
 			return found != entity.end() ? std::string_view(found->second) : std::string_view{};
 		}
 
+		void set_value(entity& entity, const std::string& key, const std::string& value)
+		{
+			const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
+			if (found != entity.end())
+			{
+				found->second = value;
+				return;
+			}
+
+			entity.emplace_back(key, value);
+		}
+
+		entity make_worldspawn(entity world, const std::string& map_name) // stock worldspawn keys (mp_freerun_01)
+		{
+			set_value(world, "skyboxmodel", "skybox_" + map_name);
+			set_value(world, "lutmaterial", "luts_" + map_name);
+			set_value(world, "sky_intensity_factor0", "1");
+			set_value(world, "sky_intensity_factor1", "1");
+			set_value(world, "numSpotShadowSlices", "64");
+			set_value(world, "numOmniShadowSlices", "24");
+			set_value(world, "lightingquality", "1024");
+			set_value(world, "samplescale", "1");
+			set_value(world, "lodbias", "detail");
+			if (find_value(world, "gravity").empty())
+			{
+				set_value(world, "gravity", "800");
+			}
+
+			return world;
+		}
+
 		entity read_entity(const TriggerGroup& group)
 		{
 			entity result;
@@ -227,7 +258,7 @@ namespace zonetool::t9::converter::t7::mapents
 				const auto classname = find_value(entity, "classname");
 				if (classname == "worldspawn")
 				{
-					world_text = make_entity_text(entity);
+					world_text = make_entity_text(make_worldspawn(entity, map_name));
 					continue;
 				}
 
@@ -272,7 +303,7 @@ namespace zonetool::t9::converter::t7::mapents
 			if (world_text.empty())
 			{
 				ZONETOOL_WARNING("mapents \"%s\": the T9 entity list has no worldspawn", map_name.data());
-				world_text = "{\n\"classname\" \"worldspawn\"\n}\n";
+				world_text = make_entity_text(make_worldspawn({{"classname", "worldspawn"}}, map_name));
 			}
 
 			ZONETOOL_INFO("mapents \"%s\": %zu spawn points, %zu triggers", map_name.data(), spawns.size(), triggers.size());

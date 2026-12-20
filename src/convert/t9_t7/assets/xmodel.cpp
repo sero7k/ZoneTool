@@ -114,10 +114,9 @@ namespace zonetool::t9::converter::t7::xmodel
 			return slots;
 		}
 
-		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
+		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
 			float& average_area, utils::memory::allocator& allocator)
 		{
-			const auto model_name = xhash_name(asset->name);
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
 			if (!data)
@@ -259,6 +258,11 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	bool dump(const XModel* asset)
 	{
+		return dump(asset, {}, {});
+	}
+
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name)
+	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
 			if (const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(asset->name))))
@@ -267,7 +271,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
-		const auto name = xhash_name(asset->name);
+		const auto name = output_name.empty() ? xhash_name(asset->name) : output_name;
 		if (zonetool::t9::xmodel::is_placeholder(asset) || !mark_written(target::ASSET_TYPE_XMODEL, name))
 		{
 			return !zonetool::t9::xmodel::is_placeholder(asset);
@@ -282,7 +286,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (const auto slot : find_lod_slots(asset))
 		{
 			float average_area{};
-			auto mesh = convert_mesh(asset, slot, meshes.size(), bounds, average_area, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, allocator);
 			if (!mesh)
 			{
 				continue;
@@ -334,7 +338,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; i < mesh.materials.size(); i++)
 			{
 				auto* reference = allocator.allocate<target::Material>();
-				reference->info.name = allocator.duplicate_string(material::dump(mesh.materials[i]));
+				reference->info.name = allocator.duplicate_string(material_name.empty() ? material::dump(mesh.materials[i]) : material_name);
 				materials.materials[i] = reference;
 			}
 		}
@@ -348,7 +352,12 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
-		converted->flags = 0x4200000;
+		converted->flags = material_name.empty() ? 0x4200000 : 0x200004; // stock sky models
+		if (!material_name.empty())
+		{
+			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],
+				bounds.mins[1], bounds.mins[2], bounds.maxs[0], bounds.maxs[1], bounds.maxs[2]);
+		}
 		converted->combinedPartBits[0] = static_cast<int>(0x80000000);
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);

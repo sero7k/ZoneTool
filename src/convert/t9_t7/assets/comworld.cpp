@@ -10,25 +10,6 @@ namespace zonetool::t9::converter::t7::comworld
 		namespace target = zonetool::t7;
 
 		const auto omni_reference_radius = 12.0f;
-		const auto light_unit_scale = 1.0f; // TODO: BO3 sun over T9 sun, survey stock suns
-
-		const Lighting* find_lighting(const Districts* asset)
-		{
-			if (!asset || !asset->world)
-			{
-				return nullptr;
-			}
-
-			const auto* loaded_world = static_cast<const GfxWorld*>(db_find_asset(ASSET_TYPE_GFX_MAP, xhash_name(asset->world->name)));
-			const auto* world = loaded_world ? loaded_world : asset->world;
-			if (!world->lighting)
-			{
-				return nullptr;
-			}
-
-			const auto* loaded = static_cast<const Lighting*>(db_find_asset(ASSET_TYPE_LIGHTING, xhash_name(world->lighting->name)));
-			return loaded ? loaded : world->lighting;
-		}
 
 		bool is_omni(const ComPrimaryLight& light)
 		{
@@ -154,7 +135,25 @@ namespace zonetool::t9::converter::t7::comworld
 		}
 	}
 
-	void dump(const Districts* asset, const std::string& map_name)
+	const Lighting* find_lighting(const Districts* asset)
+	{
+		if (!asset || !asset->world)
+		{
+			return nullptr;
+		}
+
+		const auto* loaded_world = static_cast<const GfxWorld*>(db_find_asset(ASSET_TYPE_GFX_MAP, xhash_name(asset->world->name)));
+		const auto* world = loaded_world ? loaded_world : asset->world;
+		if (!world->lighting)
+		{
+			return nullptr;
+		}
+
+		const auto* loaded = static_cast<const Lighting*>(db_find_asset(ASSET_TYPE_LIGHTING, xhash_name(world->lighting->name)));
+		return loaded ? loaded : world->lighting;
+	}
+
+	unsigned int dump(const Districts* asset, const std::string& map_name)
 	{
 		const auto* lighting = find_lighting(asset);
 		if (!lighting)
@@ -171,6 +170,17 @@ namespace zonetool::t9::converter::t7::comworld
 		world.primaryLightCount = static_cast<target::uint>(lights.size());
 		world.primaryLights = lights.empty() ? nullptr : lights.data();
 
+		target::ComUmbraVolume everywhere{};
+		std::fill_n(everywhere.min, 3, -FLT_MAX);
+		std::fill_n(everywhere.max, 3, FLT_MAX);
+		target::ComWorldVolumeSet volume_set{};
+		volume_set.name = "__default__";
+		volume_set.boundsCount = 1;
+		volume_set.bounds = &everywhere;
+		world.volumeSetCount = 1; // read by the Umbra setup (sub_141C99DF0)
+		world.volumeSets = &volume_set;
+
 		write_asset(target::ASSET_TYPE_COMWORLD, &world, world_name);
+		return world.primaryLightCount;
 	}
 }

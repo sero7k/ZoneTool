@@ -7,17 +7,6 @@ namespace zonetool::t9::converter::t7::image
 	{
 		std::unordered_map<std::string, bool> converted_images;
 
-		std::uint32_t hash_image_name(const std::string& name)
-		{
-			std::uint32_t hash = 0;
-			for (const auto c : name)
-			{
-				hash = hash * 33 ^ static_cast<std::uint8_t>(c);
-			}
-
-			return hash;
-		}
-
 		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
 		{
 			std::string pixels;
@@ -30,9 +19,9 @@ namespace zonetool::t9::converter::t7::image
 			return pixels;
 		}
 
-		bool should_stream(const DirectX::TexMetadata& metadata)
+		bool should_stream(const DirectX::TexMetadata&)
 		{
-			return std::min(metadata.width, metadata.height) >= 256 && metadata.mipLevels >= 4;
+			return false; // TODO: BO3 never loads our streamed image parts, the world drew only the fallback mips
 		}
 
 		std::size_t get_fallback_level(const DirectX::ScratchImage& image)
@@ -81,6 +70,17 @@ namespace zonetool::t9::converter::t7::image
 		}
 	}
 
+	std::uint32_t hash_name(const std::string& name)
+	{
+		std::uint32_t hash = 0;
+		for (const auto c : name)
+		{
+			hash = hash * 33 ^ static_cast<std::uint8_t>(c);
+		}
+
+		return hash;
+	}
+
 	zonetool::t7::GfxImage* convert(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator)
 	{
 		const auto name = xhash_name(asset->name);
@@ -102,7 +102,7 @@ namespace zonetool::t9::converter::t7::image
 
 		auto* converted = allocator.allocate<zonetool::t7::GfxImage>();
 		converted->name = allocator.duplicate_string(name);
-		converted->hash = hash_image_name(name);
+		converted->hash = hash_name(name);
 		converted->semantic = semantic;
 		converted->mapType = zonetool::t7::MAPTYPE_2D;
 		converted->category = zonetool::t7::IMG_CATEGORY_LOAD_FROM_FILE;
@@ -125,6 +125,94 @@ namespace zonetool::t9::converter::t7::image
 		converted->pixels = allocator.allocate_array<std::uint8_t>(pixels.size());
 		std::memcpy(converted->pixels, pixels.data(), pixels.size());
 		return converted;
+	}
+
+	zonetool::t7::GfxImage* dump_blank(const std::string& name, const DXGI_FORMAT format, const unsigned int width, const unsigned int height,
+		utils::memory::allocator& allocator)
+	{
+		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->mapType = zonetool::t7::MAPTYPE_2D;
+		image->category = zonetool::t7::IMG_CATEGORY_LIGHTMAP;
+		image->width = image->width1 = static_cast<std::uint16_t>(width);
+		image->height = image->height1 = static_cast<std::uint16_t>(height);
+		image->depth = 1;
+		image->levelCount = image->levelCount1 = 1;
+		image->alignment = 16;
+		image->format = format;
+		image->totalSize = static_cast<std::uint32_t>(width * height * DirectX::BitsPerPixel(format) / 8);
+		image->pixels = allocator.allocate_array<zonetool::t7::byte>(image->totalSize);
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		return image;
+	}
+
+	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator)
+	{
+		const auto size = 512u;
+		const auto levels = 10u;
+		const std::string name = "*cookie_array"; // stock name, bound without a null check
+		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->mapType = zonetool::t7::MAPTYPE_2D_ARRAY;
+		image->category = zonetool::t7::IMG_CATEGORY_LIGHTMAP;
+		image->width = image->width1 = size;
+		image->height = image->height1 = size;
+		image->depth = 1;
+		image->levelCount = image->levelCount1 = levels;
+		image->alignment = 16;
+		image->format = DXGI_FORMAT_R8G8B8A8_UNORM;
+
+		auto texels = 0u;
+		for (auto level = 0u, side = size; level < levels; level++, side = std::max(side / 2, 1u))
+		{
+			texels += side * side;
+		}
+
+		image->totalSize = texels * 4;
+		image->pixels = allocator.allocate_array<zonetool::t7::byte>(image->totalSize);
+		std::memset(image->pixels, 0xFF, image->totalSize);
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		return image;
+	}
+
+	std::string dump_identity_lut(const std::string& name)
+	{
+		const auto size = 32u;
+		const auto bands = 32u; // stock LUT pages, band 0 is the default grade
+		utils::memory::allocator allocator;
+		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->semantic = zonetool::t7::IMG_SEMANTIC_LUT_TPAGE;
+		image->mapType = zonetool::t7::MAPTYPE_2D;
+		image->category = zonetool::t7::IMG_CATEGORY_LOAD_FROM_FILE;
+		image->width = image->width1 = static_cast<std::uint16_t>(size * size);
+		image->height = image->height1 = static_cast<std::uint16_t>(size * bands);
+		image->depth = 1;
+		image->levelCount = image->levelCount1 = 1;
+		image->alignment = 16;
+		image->format = DXGI_FORMAT_R10G10B10A2_UNORM;
+
+		const auto texel_count = static_cast<std::size_t>(image->width) * image->height;
+		auto* texels = allocator.allocate_array<std::uint32_t>(texel_count);
+		const auto step = 1023u / (size - 1);
+		for (auto y = 0u; y < image->height; y++)
+		{
+			for (auto x = 0u; x < image->width; x++)
+			{
+				const auto red = x % size * step;
+				const auto green = y % size * step;
+				const auto blue = x / size * step;
+				texels[y * image->width + x] = red | green << 10 | blue << 20 | 3u << 30;
+			}
+		}
+
+		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
+		image->totalSize = static_cast<std::uint32_t>(texel_count * sizeof(std::uint32_t));
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		return name;
 	}
 
 	bool dump(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
