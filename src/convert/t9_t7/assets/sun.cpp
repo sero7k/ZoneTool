@@ -142,9 +142,10 @@ namespace zonetool::t9::converter::t7::sun
 
 		target::GfxImage* make_buffer_image(const std::string& name, const target::MapType map_type, const target::GfxImageCategory category,
 			const DXGI_FORMAT format, const unsigned int width, const unsigned int height, const unsigned int depth, const unsigned int levels,
-			const unsigned int total_size, utils::memory::allocator& allocator)
+			const unsigned int total_size, utils::memory::allocator& allocator, const target::GfxImageSemantic semantic = target::IMG_SEMANTIC_UNKNOWN)
 		{
 			auto* image = allocator.allocate<target::GfxImage>();
+			image->semantic = semantic;
 			image->name = allocator.duplicate_string(name);
 			image->hash = image::hash_name(name);
 			image->mapType = map_type;
@@ -170,9 +171,9 @@ namespace zonetool::t9::converter::t7::sun
 			buffer.mode = streamed ? target::SWM_STREAMED : target::SWM_RESIDENT;
 			buffer.dataSize = static_cast<target::uint>(data.size());
 			buffer.data = allocator.allocate_array<target::byte>(data.size());
+			buffer.xpakEntry.key = target::xpak::make_key(name);
 			if (streamed)
 			{
-				buffer.xpakEntry.key = target::xpak::make_key(name);
 				write_stream(buffer.xpakEntry.key, data);
 				return;
 			}
@@ -309,8 +310,7 @@ namespace zonetool::t9::converter::t7::sun
 			skybox.size = 8000.0f;
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_CUBE, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16, size, size, 1,
-				1, static_cast<unsigned int>(data.size()), allocator);
-			skybox.image->image->semantic = target::IMG_SEMANTIC_HDR;
+				1, static_cast<unsigned int>(data.size()), allocator, target::IMG_SEMANTIC_HDR);
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
@@ -365,18 +365,19 @@ namespace zonetool::t9::converter::t7::sun
 			const std::string data(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
-				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator);
-			skybox.image->image->semantic = target::IMG_SEMANTIC_HDR;
+				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
+				target::IMG_SEMANTIC_HDR);
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 
 			const auto material_name = material::dump_sky(map_name, name);
-			if (material_name.empty() || !xmodel::dump(ref.model, name, material_name))
+			const auto model_name = material_name.empty() ? std::string() : material::dump_sky_model(map_name, material_name);
+			if (model_name.empty())
 			{
 				return false;
 			}
 
 			skybox.model = allocator.allocate<target::XModel>();
-			skybox.model->name = allocator.duplicate_string(name);
+			skybox.model->name = allocator.duplicate_string(model_name);
 			skybox.size = 65000.0f; // stock map skies
 			std::memcpy(settings.skyboxmodel, name.data(), std::min(name.size(), sizeof(settings.skyboxmodel) - 1));
 			return true;
@@ -601,6 +602,6 @@ namespace zonetool::t9::converter::t7::sun
 			ZONETOOL_INFO("gfxworld \"%s\": reflection probe color %g %g %g from the T9 light grid", map_name.data(), (*ambient)[0], (*ambient)[1], (*ambient)[2]);
 		}
 
-		ZONETOOL_WARNING("gfxworld \"%s\": no sun shadows, probe volume, exposure or sky yet (stock dummy data)", map_name.data());
+		ZONETOOL_WARNING("gfxworld \"%s\": no sun shadows or probe volume yet (stock dummy data)", map_name.data());
 	}
 }

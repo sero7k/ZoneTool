@@ -15,6 +15,7 @@ namespace zonetool::t9::converter::t7::material
 	const zonetool::t7::GfxWorld* find_stock_world();
 	std::string dump_lut(const std::string& map_name);
 	std::string dump_sky(const std::string& map_name, const std::string& image_name);
+	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);

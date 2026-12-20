@@ -329,6 +329,55 @@ namespace zonetool::t9::converter::t7::material
 		return name;
 	}
 
+	std::string dump_sky_model(const std::string& map_name, const std::string& material_name) // TODO: stock BO3 sky mesh (skinned to the eye bone), convert the T9 sky model
+	{
+		const auto name = std::format("skybox_{}", map_name);
+		if (!mark_written(target::ASSET_TYPE_XMODEL, name))
+		{
+			return name;
+		}
+
+		load_donors();
+		const target::XModel* donor = nullptr;
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				const auto* model = static_cast<const target::XModel*>(asset.header);
+				if (asset.type == target::ASSET_TYPE_XMODEL && model->name && std::string_view(model->name).starts_with("skybox_") && model->numLods == 1
+					&& model->meshes[0] && model->meshMaterials && model->meshMaterials[0].numMaterials == 1)
+				{
+					donor = model;
+				}
+			}
+		}
+
+		if (!donor)
+		{
+			ZONETOOL_WARNING("map \"%s\": no stock BO3 sky model, the map has no sky", map_name.data());
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::XModel>();
+		*converted = *donor;
+		converted->name = allocator.duplicate_string(name);
+		converted->meshMaterials = allocator.allocate<target::XModelMeshMaterials>();
+		*converted->meshMaterials = donor->meshMaterials[0];
+		converted->meshMaterials->materials = allocator.allocate<target::Material*>();
+		converted->meshMaterials->materials[0] = make_reference<target::Material>(material_name, allocator);
+
+		const auto* mesh = donor->meshes[0];
+		if (mark_written(target::ASSET_TYPE_XMODELMESH, mesh->name))
+		{
+			write_asset(target::ASSET_TYPE_XMODELMESH, const_cast<target::XModelMesh*>(mesh), mesh->name);
+		}
+
+		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
+		ZONETOOL_INFO("map \"%s\": sky model \"%s\" from the stock \"%s\" (mesh \"%s\")", map_name.data(), name.data(), donor->name, mesh->name);
+		return name;
+	}
+
 	const target::GfxWorld* find_stock_world()
 	{
 		load_donors();

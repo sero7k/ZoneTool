@@ -448,6 +448,12 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
+			std::memcpy(world.unknown600, stock->unknown600, 0x80); // default sky and sun color record (TODO: from the T9 sky)
+			float record[16]{};
+			std::memcpy(record, stock->unknown600, sizeof(record));
+			ZONETOOL_INFO("gfxworld \"%s\": stock sky color record %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", world.baseName, record[0], record[1], record[2],
+				record[3], record[4], record[5], record[6], record[7], record[8], record[9], record[10], record[11], record[12], record[13], record[14], record[15]);
+
 			world.lensPackCount = stock->lensPackCount; // engine lens table, the same in every stock map
 			world.lensPackData = copy_array(stock->lensPackData, stock->lensPackCount, allocator);
 		}
