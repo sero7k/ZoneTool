@@ -3,6 +3,13 @@
 namespace zonetool::t9::converter::t7::clipmap
 {
 	using vec3 = std::array<float, 3>;
+	using dvec3 = std::array<double, 3>;
+
+	struct hull_plane
+	{
+		dvec3 normal;
+		double distance;
+	};
 
 	struct collision_triangle
 	{

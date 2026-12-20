@@ -65,54 +65,80 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 		}
 
-		struct brush_planes
+		dvec3 to_dvec3(const vec3& v)
 		{
-			std::vector<vec3> normals;
-			std::vector<float> distances;
-		};
+			return {v[0], v[1], v[2]};
+		}
 
-		std::optional<brush_planes> orient_brush_planes(const ClipMapMesh& mesh, const std::uint32_t first, const std::uint32_t end,
-			const std::vector<vec3>& points, const float distance_sign)
+		dvec3 subtract(const dvec3& a, const dvec3& b)
 		{
-			const auto epsilon = 0.1f;
-			brush_planes result;
-			auto faces = 0u;
-			for (auto plane = first; plane < end; plane++)
+			return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+		}
+
+		dvec3 cross(const dvec3& a, const dvec3& b)
+		{
+			return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+		}
+
+		double dot(const dvec3& a, const dvec3& b)
+		{
+			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+		}
+
+		std::vector<hull_plane> find_hull_planes(const std::vector<vec3>& points, const double epsilon)
+		{
+			std::vector<hull_plane> planes;
+			for (auto i = 0u; i < points.size(); i++)
 			{
-				auto normal = to_vec3(mesh.planes[plane]);
-				auto distance = mesh.planes[plane][3] * distance_sign;
-				auto outside = -std::numeric_limits<float>::max();
-				auto inside = std::numeric_limits<float>::max();
-				auto on_plane = 0u;
-				for (const auto& point : points)
+				const auto a = to_dvec3(points[i]);
+				for (auto j = i + 1; j < points.size(); j++)
 				{
-					const auto side = dot(normal, point) - distance;
-					outside = std::max(outside, side);
-					inside = std::min(inside, side);
-					on_plane += std::abs(side) <= epsilon;
-				}
+					for (auto k = j + 1; k < points.size(); k++)
+					{
+						const auto normal = cross(subtract(to_dvec3(points[j]), a), subtract(to_dvec3(points[k]), a));
+						const auto length = std::sqrt(dot(normal, normal));
+						if (length < epsilon * epsilon)
+						{
+							continue;
+						}
 
-				if (inside >= -epsilon && outside > epsilon)
-				{
-					normal = {-normal[0], -normal[1], -normal[2]};
-					distance = -distance;
-				}
-				else if (outside > epsilon)
-				{
-					return {};
-				}
+						hull_plane plane{{normal[0] / length, normal[1] / length, normal[2] / length}, 0.0};
+						plane.distance = dot(plane.normal, a);
 
-				faces += on_plane >= 3;
-				result.normals.push_back(normal);
-				result.distances.push_back(distance);
+						auto above = false;
+						auto below = false;
+						for (const auto& point : points)
+						{
+							const auto side = dot(plane.normal, to_dvec3(point)) - plane.distance;
+							above |= side > epsilon;
+							below |= side < -epsilon;
+						}
+
+						if (above && below)
+						{
+							continue;
+						}
+
+						if (above)
+						{
+							plane.normal = {-plane.normal[0], -plane.normal[1], -plane.normal[2]};
+							plane.distance = -plane.distance;
+						}
+
+						const auto known = std::ranges::any_of(planes, [&](const hull_plane& other)
+						{
+							return dot(other.normal, plane.normal) > 1.0 - 1e-6 && std::abs(other.distance - plane.distance) < epsilon;
+						});
+
+						if (!known)
+						{
+							planes.push_back(plane);
+						}
+					}
+				}
 			}
 
-			if (faces < 4)
-			{
-				return {};
-			}
-
-			return result;
+			return planes;
 		}
 
 		void add_brush_face(const std::vector<vec3>& points, const vec3& normal, const float distance, const std::uint16_t material,
@@ -175,40 +201,37 @@ namespace zonetool::t9::converter::t7::clipmap
 			auto converted = 0u;
 			auto skipped = 0u;
 			std::vector<vec3> points;
-			for (auto i = 0u; mesh.brushFirstPlane && mesh.brushVertexRanges && mesh.brushVertices && mesh.planes && i < mesh.brushCount; i++)
+			for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
 			{
-				const auto first_plane = mesh.brushFirstPlane[i];
-				const auto end_plane = i + 1 < mesh.brushCount ? mesh.brushFirstPlane[i + 1] : mesh.planeCount;
 				const auto& range = mesh.brushVertexRanges[i];
 				const auto first_vertex = static_cast<std::uint32_t>(range.firstVertex);
-				if (end_plane <= first_plane || end_plane > mesh.planeCount || range.vertexCount < 4
-					|| first_vertex + range.vertexCount > mesh.brushVertexCount)
+				if (range.vertexCount < 4 || first_vertex + range.vertexCount > mesh.brushVertexCount)
 				{
 					skipped++;
 					continue;
 				}
 
 				points.clear();
+				auto bounds = box{};
 				for (auto vertex = first_vertex; vertex < first_vertex + range.vertexCount; vertex++)
 				{
 					points.push_back(to_vec3(mesh.brushVertices[vertex]));
+					bounds.include(points.back());
 				}
 
-				auto planes = orient_brush_planes(mesh, first_plane, end_plane, points, 1.0f);
-				if (!planes)
-				{
-					planes = orient_brush_planes(mesh, first_plane, end_plane, points, -1.0f);
-				}
-
-				if (!planes)
+				const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+				const auto epsilon = 0.02 + extent * 1e-5;
+				const auto planes = find_hull_planes(points, epsilon);
+				if (planes.size() < 4)
 				{
 					skipped++;
 					continue;
 				}
 
-				for (auto plane = 0u; plane < planes->normals.size(); plane++)
+				for (const auto& plane : planes)
 				{
-					add_brush_face(points, planes->normals[plane], planes->distances[plane], material, triangles);
+					const vec3 normal{static_cast<float>(plane.normal[0]), static_cast<float>(plane.normal[1]), static_cast<float>(plane.normal[2])};
+					add_brush_face(points, normal, static_cast<float>(plane.distance), material, triangles);
 				}
 
 				converted++;
@@ -217,7 +240,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			ZONETOOL_INFO("clipmap \"%s\": %u brushes as triangles", map_name.data(), converted);
 			if (skipped)
 			{
-				ZONETOOL_WARNING("clipmap \"%s\": %u brushes do not fit their planes and corners and are not converted", map_name.data(), skipped);
+				ZONETOOL_WARNING("clipmap \"%s\": %u brushes have fewer than 4 corners or no closed hull and are not converted", map_name.data(), skipped);
 			}
 		}
 

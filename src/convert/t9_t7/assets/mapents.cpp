@@ -92,7 +92,14 @@ namespace zonetool::t9::converter::t7::mapents
 			std::vector<entity> spawns;
 			for (const auto& entity : entities)
 			{
-				if (find_value(entity, "classname") != "mp_spawn_point")
+				const auto classname = find_value(entity, "classname");
+				if (classname == "mp_tdm_spawn_team1_start" || classname == "mp_tdm_spawn_team2_start")
+				{
+					spawns.emplace_back(make_spawn(entity, classname == "mp_tdm_spawn_team1_start" ? "mp_tdm_spawn_allies_start" : "mp_tdm_spawn_axis_start"));
+					continue;
+				}
+
+				if (classname != "mp_spawn_point")
 				{
 					continue;
 				}
@@ -189,7 +196,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 				if (!is_kept_entity(entity))
 				{
-					if (classname != "mp_spawn_point")
+					if (classname != "mp_spawn_point" && classname != "mp_tdm_spawn_team1_start" && classname != "mp_tdm_spawn_team2_start")
 					{
 						skipped[std::string(classname)]++;
 					}
