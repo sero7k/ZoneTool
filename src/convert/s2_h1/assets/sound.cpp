@@ -274,6 +274,8 @@ namespace zonetool::s2::converter::h1::sound
 				}
 
 				file->exists = false;
+				file->u.loadSnd = make_stub<zonetool::h1::LoadedSound>("null", allocator);
+				add_csv_row(zonetool::h1::type_to_string(zonetool::h1::ASSET_TYPE_LOADED_SOUND), "null", true);
 				return file;
 			}
 
