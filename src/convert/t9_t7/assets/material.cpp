@@ -219,6 +219,73 @@ namespace zonetool::t9::converter::t7::material
 			return nullptr;
 		}
 
+		const GfxImage* resolve_image(const GfxImage* image)
+		{
+			if (image && zonetool::t9::image::is_placeholder(image))
+			{
+				if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(image->name))))
+				{
+					return loaded;
+				}
+			}
+
+			return image;
+		}
+
+		bool is_color_image(const GfxImage* image)
+		{
+			switch (image->format)
+			{
+			case DXGI_FORMAT_BC1_UNORM_SRGB:
+			case DXGI_FORMAT_BC2_UNORM_SRGB:
+			case DXGI_FORMAT_BC3_UNORM_SRGB:
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+			case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+				return image->width > 8 || image->height > 8;
+			default:
+				return false;
+			}
+		}
+
+		bool has_swapped_color_and_normal(const Material* asset) // impostor atlases: colour in the normal slot
+		{
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			return color && normal && !is_color_image(resolve_image(color->image)) && is_color_image(resolve_image(normal->image));
+		}
+
+		const MaterialTextureDef* find_color_texture(const Material* asset) // TODO: BO3 layered techsets, the layer colour stands in for a blank base colour
+		{
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			if (!color || is_color_image(resolve_image(color->image)))
+			{
+				return color;
+			}
+
+			if (has_swapped_color_and_normal(asset))
+			{
+				return find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			}
+
+			for (const std::uint32_t slot : {static_cast<std::uint32_t>(TEXTURE_SLOT_COLOR_MAP_DETAIL2), 0x80951343u, static_cast<std::uint32_t>(TEXTURE_SLOT_BASE_COLOR_MAP)})
+			{
+				const auto* layer = find_texture(asset, slot);
+				if (layer && is_color_image(resolve_image(layer->image)))
+				{
+					static std::unordered_set<const Material*> logged;
+					if (logged.emplace(asset).second)
+					{
+						ZONETOOL_WARNING("Material \"%s\": blank base colour, slot %08X stands in", xhash_name(asset->name).data(), slot);
+					}
+
+					return layer;
+				}
+			}
+
+			return color;
+		}
+
 		bool is_normal_only_decal(const Material* asset) // TODO: BO3 normal-only decal techset
 		{
 			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
@@ -307,7 +374,20 @@ namespace zonetool::t9::converter::t7::material
 				auto& texture = converted->textureTable[i];
 				texture = donor->second->textureTable[i];
 
-				const auto* source_texture = find_texture(asset, texture.nameHash);
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && has_swapped_color_and_normal(asset))
+				{
+					const auto combined = image::dump_with_alpha(find_texture(asset, TEXTURE_SLOT_NORMAL_MAP)->image, find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image,
+						get_semantic(texture.nameHash));
+					if (combined)
+					{
+						texture.image = make_reference<target::GfxImage>(*combined, allocator);
+						continue;
+					}
+				}
+
+				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? find_color_texture(asset)
+					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
+					: find_texture(asset, texture.nameHash);
 				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(source_texture->image->name), allocator);
@@ -499,6 +579,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_world(const Material* source)
 	{
 		const auto* asset = resolve(source);
-		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(get_world_list(asset)));
+		const auto list = get_world_list(asset);
+		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(list));
 	}
 }

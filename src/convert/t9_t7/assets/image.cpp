@@ -1,11 +1,26 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 
+#include <formats/image_compress.hpp>
+
 namespace zonetool::t9::converter::t7::image
 {
 	namespace
 	{
 		std::unordered_map<std::string, bool> converted_images;
+
+		const GfxImage* resolve(const GfxImage* asset)
+		{
+			if (zonetool::t9::image::is_placeholder(asset))
+			{
+				if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(asset->name))))
+				{
+					return loaded;
+				}
+			}
+
+			return asset;
+		}
 
 		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
 		{
@@ -81,15 +96,9 @@ namespace zonetool::t9::converter::t7::image
 		return hash;
 	}
 
-	zonetool::t7::GfxImage* convert(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator)
+	zonetool::t7::GfxImage* convert(const std::string& name, const DirectX::ScratchImage* image, const zonetool::t7::GfxImageSemantic semantic,
+		utils::memory::allocator& allocator)
 	{
-		const auto name = xhash_name(asset->name);
-		const auto image = load_image(asset);
-		if (!image)
-		{
-			return nullptr;
-		}
-
 		const auto& metadata = image->GetMetadata();
 		if (metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D || metadata.arraySize != 1)
 		{
@@ -125,6 +134,81 @@ namespace zonetool::t9::converter::t7::image
 		converted->pixels = allocator.allocate_array<std::uint8_t>(pixels.size());
 		std::memcpy(converted->pixels, pixels.data(), pixels.size());
 		return converted;
+	}
+
+	zonetool::t7::GfxImage* convert(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator)
+	{
+		const auto image = load_image(asset);
+		return image ? convert(xhash_name(asset->name), &*image, semantic, allocator) : nullptr;
+	}
+
+	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		color = resolve(color);
+		alpha = resolve(alpha);
+		const auto name = std::format("{}_{}", xhash_name(color->name), xhash_name(alpha->name).substr(5));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto color_image = load_image(color);
+		const auto alpha_image = load_image(alpha);
+		if (!color_image || !alpha_image)
+		{
+			return {};
+		}
+
+		DirectX::ScratchImage color_texels, alpha_texels;
+		const auto& color_surface = *color_image->GetImage(0, 0, 0);
+		const auto& alpha_surface = *alpha_image->GetImage(0, 0, 0);
+		if (FAILED(DirectX::Decompress(color_surface, DXGI_FORMAT_R32G32B32A32_FLOAT, color_texels))
+			|| FAILED(DirectX::Decompress(alpha_surface, DXGI_FORMAT_R32G32B32A32_FLOAT, alpha_texels)))
+		{
+			return {};
+		}
+
+		DirectX::ScratchImage resized_alpha;
+		const auto* alpha_values = reinterpret_cast<const float*>(alpha_texels.GetPixels());
+		if (alpha_surface.width != color_surface.width || alpha_surface.height != color_surface.height)
+		{
+			if (FAILED(DirectX::Resize(*alpha_texels.GetImage(0, 0, 0), color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR, resized_alpha)))
+			{
+				return {};
+			}
+
+			alpha_values = reinterpret_cast<const float*>(resized_alpha.GetPixels());
+		}
+
+		auto* values = reinterpret_cast<float*>(color_texels.GetPixels());
+		for (auto i = 0u; i < color_surface.width * color_surface.height; i++)
+		{
+			values[i * 4 + 3] = alpha_values[i * 4 + 3];
+		}
+
+		DirectX::ScratchImage mips;
+		if (FAILED(DirectX::GenerateMipMaps(*color_texels.GetImage(0, 0, 0), DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+		{
+			return {};
+		}
+
+		const auto compressed = image_compress::compress(mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
+		if (!compressed)
+		{
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = convert(name, &*compressed, semantic, allocator);
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		converted = true;
+		return name;
 	}
 
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, const DXGI_FORMAT format, const unsigned int width, const unsigned int height,
@@ -217,13 +301,7 @@ namespace zonetool::t9::converter::t7::image
 
 	bool dump(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
 	{
-		if (zonetool::t9::image::is_placeholder(asset))
-		{
-			if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(asset->name))))
-			{
-				asset = loaded;
-			}
-		}
+		asset = resolve(asset);
 
 		const auto name = xhash_name(asset->name);
 		if (const auto known = converted_images.find(name); known != converted_images.end())
