@@ -13,11 +13,12 @@ namespace zonetool::s2::converter::h1::material
 {
 	namespace
 	{
-		constexpr std::array<default_texture, 3> default_textures
+		constexpr std::array<default_texture, 4> default_textures
 		{{
 			{"colorMap", zonetool::h1::TS_COLOR_MAP, "$white"},
 			{"normalMap", zonetool::h1::TS_NORMAL_MAP, "$identitynormalmap"},
 			{"specularMap", zonetool::h1::TS_SPECULAR_MAP, "$black"},
+			{"oceanDetailNormalMap", zonetool::h1::TS_NORMAL_MAP, "$identitynormalmap"},
 		}};
 
 		std::vector<Material*> pending_materials;
