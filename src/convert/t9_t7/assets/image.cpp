@@ -41,7 +41,7 @@ namespace zonetool::t9::converter::t7::image
 			for (auto level = 0u; level < metadata.mipLevels; level++)
 			{
 				const auto* surface = image.GetImage(level, 0, 0);
-				if (surface->width <= 4 && surface->height <= 4)
+				if (std::min(surface->width, surface->height) <= 4)
 				{
 					return level;
 				}
