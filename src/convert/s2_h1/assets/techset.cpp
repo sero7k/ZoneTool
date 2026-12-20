@@ -244,13 +244,33 @@ namespace zonetool::s2::converter::h1::techset
 			return result;
 		}
 
+		bool is_additive(const techset_name& name)
+		{
+			return name.features.contains("add");
+		}
+
+		bool is_alpha_blended(const techset_name& name)
+		{
+			return name.features.contains("blend") || name.features.contains("replace");
+		}
+
+		bool same_blend_kind(const techset_name& source, const techset_name& candidate)
+		{
+			if (is_additive(source) || is_alpha_blended(source))
+			{
+				return is_additive(source) == is_additive(candidate) && is_alpha_blended(source) == is_alpha_blended(candidate);
+			}
+
+			return true;
+		}
+
 		std::optional<std::string> select_with_prefix(const techset_name& source, const std::string& prefix)
 		{
 			const techset_name* best{};
 			auto best_score = std::numeric_limits<float>::lowest();
 			for (const auto& candidate : get_catalog().names)
 			{
-				if (candidate.prefix != prefix || candidate.kind != source.kind)
+				if (candidate.prefix != prefix || candidate.kind != source.kind || !same_blend_kind(source, candidate))
 				{
 					continue;
 				}
