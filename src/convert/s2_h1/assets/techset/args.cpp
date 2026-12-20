@@ -205,7 +205,8 @@ namespace zonetool::s2::converter::h1::techset
 					const auto literal = code_literals.find(arg.u.codeConst.index);
 					if (literal == code_literals.end() || arg.u.codeConst.rowCount != 1)
 					{
-						throw std::runtime_error(utils::string::va("code constant %u has no h1 source", arg.u.codeConst.index));
+						throw std::runtime_error(utils::string::va("code constant %u (stages 0x%X, dest %u, row %u+%u) has no h1 source", arg.u.codeConst.index, arg.shader, arg.dest,
+							arg.u.codeConst.firstRow, arg.u.codeConst.rowCount));
 					}
 
 					static std::unordered_set<std::uint16_t> logged;
