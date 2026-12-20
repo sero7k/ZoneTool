@@ -49,6 +49,43 @@ namespace zonetool::t9::converter::t7::mapents
 			return entities;
 		}
 
+		std::array<float, 3> parse_origin(const std::string_view text)
+		{
+			std::array<float, 3> origin{};
+			std::istringstream stream{std::string(text)};
+			stream >> origin[0] >> origin[1] >> origin[2];
+			return origin;
+		}
+
+		void order_minimap_corners(std::vector<entity>& entities, const std::string& map_name)
+		{
+			std::vector<entity*> corners;
+			for (auto& entity : entities)
+			{
+				if (find_value(entity, "targetname") == "minimap_corner")
+				{
+					corners.emplace_back(&entity);
+				}
+			}
+
+			if (corners.size() != 2 || find_value(*corners[0], "origin").empty() || find_value(*corners[1], "origin").empty())
+			{
+				ZONETOOL_WARNING("mapents \"%s\": %zu minimap corners, BO3 scripts expect 2", map_name.data(), corners.size());
+				return;
+			}
+
+			const auto a = parse_origin(find_value(*corners[0], "origin"));
+			const auto b = parse_origin(find_value(*corners[1], "origin"));
+			const std::array<float, 3> low{std::min(a[0], b[0]), std::min(a[1], b[1]), a[2]};
+			const std::array<float, 3> high{std::max(a[0], b[0]), std::max(a[1], b[1]), b[2]};
+			for (auto i = 0; i < 2; i++)
+			{
+				const auto& origin = i == 0 ? low : high;
+				std::ranges::find(*corners[i], "origin", &std::pair<std::string, std::string>::first)->second =
+					std::format("{} {} {}", origin[0], origin[1], origin[2]);
+			}
+		}
+
 		bool is_kept_entity(const entity& entity)
 		{
 			const auto classname = find_value(entity, "classname");
@@ -279,7 +316,9 @@ namespace zonetool::t9::converter::t7::mapents
 
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name); // sub_1422A27C0
 		const auto converted_triggers = convert_triggers(triggers, map_name);
-		auto entity_string = make_entity_string(read_entities(entities), converted_triggers, map_name);
+		auto source_entities = read_entities(entities);
+		order_minimap_corners(source_entities, map_name); // corner order read by _airsupport.gsc
+		auto entity_string = make_entity_string(source_entities, converted_triggers, map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);
