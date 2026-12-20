@@ -45,6 +45,35 @@ namespace zonetool::t9::converter::t7::xmodel
 			return offset;
 		}
 
+		void set_impostor_frame(XSurfaceVertex* vertices, const std::uint32_t count, const std::string& model_name) // TODO: BO3 has no impostor shader, one side view of the 6x6 atlas
+		{
+			const auto frames = 6.0f;
+			const float frame[2] = {0.0f, 2.0f};
+			float mins[2]{FLT_MAX, FLT_MAX};
+			float maxs[2]{-FLT_MAX, -FLT_MAX};
+			for (auto v = 0u; v < count; v++)
+			{
+				for (auto c = 0; c < 2; c++)
+				{
+					const auto value = DirectX::PackedVector::XMConvertHalfToFloat(vertices[v].texCoord[c]);
+					mins[c] = std::min(mins[c], value);
+					maxs[c] = std::max(maxs[c], value);
+				}
+			}
+
+			for (auto v = 0u; v < count; v++)
+			{
+				for (auto c = 0; c < 2; c++)
+				{
+					const auto value = DirectX::PackedVector::XMConvertHalfToFloat(vertices[v].texCoord[c]);
+					const auto local = maxs[c] > mins[c] ? (value - mins[c]) / (maxs[c] - mins[c]) : 0.5f;
+					vertices[v].texCoord[c] = DirectX::PackedVector::XMConvertFloatToHalf((frame[c] + local) / frames);
+				}
+			}
+
+			ZONETOOL_INFO("XModel \"%s\": impostor card of %u vertices, uv %g %g .. %g %g", model_name.data(), count, mins[0], mins[1], maxs[0], maxs[1]);
+		}
+
 		float triangle_area(const position& a, const position& b, const position& c)
 		{
 			const float u[3]{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
@@ -193,6 +222,11 @@ namespace zonetool::t9::converter::t7::xmodel
 					last_entry = part.entry;
 					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
 					vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
+					if (material::is_impostor(result.materials[i]))
+					{
+						set_impostor_frame(vertices.data() + entry_base_vert, entry.vertCount, model_name);
+					}
+
 					for (auto v = 0u; v < entry.vertCount; v++)
 					{
 						auto length = 0.0f;

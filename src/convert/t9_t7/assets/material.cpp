@@ -570,6 +570,11 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
+	bool is_impostor(const Material* source)
+	{
+		return has_swapped_color_and_normal(resolve(source));
+	}
+
 	std::string dump(const Material* source)
 	{
 		const auto* asset = resolve(source);

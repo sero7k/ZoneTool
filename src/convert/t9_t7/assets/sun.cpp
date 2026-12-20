@@ -835,6 +835,6 @@ namespace zonetool::t9::converter::t7::sun
 			ZONETOOL_INFO("gfxworld \"%s\": reflection probe color %g %g %g from the T9 light grid", map_name.data(), (*ambient)[0], (*ambient)[1], (*ambient)[2]);
 		}
 
-		ZONETOOL_WARNING("gfxworld \"%s\": no sun shadows or probe volume yet (stock dummy data)", map_name.data());
+		ZONETOOL_WARNING("gfxworld \"%s\": no sun shadows yet (stock dummy data)", map_name.data());
 	}
 }
