@@ -560,9 +560,9 @@ namespace zonetool::t9::converter::t7::material
 				{
 					texture.image = make_reference<target::GfxImage>(get_default_image(texture), allocator);
 				}
-				else if (texture.image)
+				else
 				{
-					texture.image = make_reference<target::GfxImage>(get_common_image(texture), allocator);
+					texture.image = make_reference<target::GfxImage>(texture.image && texture.image->name ? get_common_image(texture) : get_default_image(texture), allocator);
 				}
 			}
 
