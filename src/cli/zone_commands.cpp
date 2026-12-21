@@ -345,7 +345,8 @@ namespace zonetool::cli
 
 		if (utils::flags::has_flag("use_usermaps"))
 		{
-			filesystem::set_output_folder((settings.game_path / "usermaps" / args.front()).string());
+			const auto usermap = settings.game_path / "usermaps" / args.front();
+			filesystem::set_output_folder((settings.game->name == "t7" ? usermap / "zone" : usermap).string()); // BO3 loads usermaps/<map>/zone/
 		}
 
 		const auto _ = gsl::finally([] { filesystem::set_output_folder({}); });

@@ -4,13 +4,81 @@
 #include <t7/zone/loader.hpp>
 
 #include <game.hpp>
+#include <utils/flags.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::t9::converter::t7
 {
 	namespace
 	{
-		std::vector<std::string> csv_rows;
+		struct written_asset
+		{
+			zonetool::t7::XAssetType type;
+			std::string name;
+			std::vector<std::string> references;
+		};
+
+		std::vector<written_asset> written_assets;
 		std::unordered_set<std::string> written;
+
+		std::vector<std::string> find_names(const std::string& data)
+		{
+			std::vector<std::string> names;
+			std::size_t start = 0;
+			for (auto i = 0u; i <= data.size(); i++)
+			{
+				if (i < data.size() && data[i] >= ' ' && data[i] <= '~')
+				{
+					continue;
+				}
+
+				if (i - start >= 3)
+				{
+					auto name = data.substr(start, i - start);
+					names.emplace_back(name.starts_with(',') ? name.substr(1) : name);
+				}
+
+				start = i + 1;
+			}
+
+			return names;
+		}
+
+		bool is_filtered_type(const zonetool::t7::XAssetType type)
+		{
+			return type == zonetool::t7::ASSET_TYPE_IMAGE || type == zonetool::t7::ASSET_TYPE_XMODELMESH || type == zonetool::t7::ASSET_TYPE_MATERIAL
+				|| type == zonetool::t7::ASSET_TYPE_XMODEL;
+		}
+
+		int get_csv_order(const zonetool::t7::XAssetType type) // the T7 writer inlines a referenced asset listed after its user
+		{
+			switch (type)
+			{
+			case zonetool::t7::ASSET_TYPE_TECHNIQUE_SET: return 0;
+			case zonetool::t7::ASSET_TYPE_IMAGE: return 1;
+			case zonetool::t7::ASSET_TYPE_XMODELMESH: return 2;
+			case zonetool::t7::ASSET_TYPE_MATERIAL: return 3;
+			case zonetool::t7::ASSET_TYPE_XMODEL: return 4;
+			case zonetool::t7::ASSET_TYPE_KEYVALUEPAIRS: return 5;
+			case zonetool::t7::ASSET_TYPE_LOCALIZE_ENTRY: return 6;
+			case zonetool::t7::ASSET_TYPE_MAP_ENTS: return 7;
+			case zonetool::t7::ASSET_TYPE_COMWORLD: return 8;
+			case zonetool::t7::ASSET_TYPE_CLIPMAP: return 9;
+			case zonetool::t7::ASSET_TYPE_GAMEWORLD: return 10;
+			case zonetool::t7::ASSET_TYPE_GFXWORLD: return 11;
+			default: return 12;
+			}
+		}
+
+		bool is_root(const written_asset& asset)
+		{
+			if (!is_filtered_type(asset.type))
+			{
+				return true;
+			}
+
+			return asset.name.starts_with("mc/mtl_skybox_") || asset.name.starts_with("compass_map_") || asset.name.starts_with("skybox_");
+		}
 	}
 
 	bool mark_written(const zonetool::t7::XAssetType type, const std::string& name)
@@ -29,7 +97,7 @@ namespace zonetool::t9::converter::t7
 			file.write(data);
 			file.close();
 
-			csv_rows.emplace_back(std::format("{},{}", zonetool::t7::type_to_string(type), name));
+			written_assets.emplace_back(type, name, type == zonetool::t7::ASSET_TYPE_IMAGE ? std::vector<std::string>{} : find_names(data));
 		}
 		catch (const std::exception& e)
 		{
@@ -57,25 +125,98 @@ namespace zonetool::t9::converter::t7
 		write_asset(zonetool::t7::ASSET_TYPE_KEYVALUEPAIRS, pairs, zone_name);
 	}
 
+	void dump_display_name(const std::string& zone_name)
+	{
+		const auto display_name = utils::flags::get_flag("display_name").value_or(zone_name);
+		const auto upper = utils::string::to_upper(zone_name);
+		const std::pair<std::string, std::string> entries[] =
+		{
+			{upper, display_name},
+			{upper + "_CAPS", utils::string::to_upper(display_name)},
+			{"MPUI_" + upper, display_name},
+			{"MPUI_" + upper + "_CAPS", utils::string::to_upper(display_name)},
+		};
+
+		for (const auto& [name, value] : entries)
+		{
+			utils::memory::allocator allocator;
+			auto* entry = allocator.allocate<zonetool::t7::LocalizeEntry>();
+			entry->name = allocator.duplicate_string(name);
+			entry->value = allocator.duplicate_string(value);
+			write_asset(zonetool::t7::ASSET_TYPE_LOCALIZE_ENTRY, entry, name);
+		}
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
-		if (csv_rows.empty())
+		if (written_assets.empty())
 		{
 			return;
 		}
 
-		auto text = std::string("template,core_common\n");
-		for (const auto& row : csv_rows)
+		std::unordered_map<std::string, std::vector<std::size_t>> by_name;
+		for (auto i = 0u; i < written_assets.size(); i++)
 		{
-			text += row + "\n";
+			by_name[written_assets[i].name].push_back(i);
 		}
 
-		filesystem::file csv(zone_name + ".csv");
+		std::vector<bool> used(written_assets.size());
+		std::vector<std::size_t> queue;
+		for (auto i = 0u; i < written_assets.size(); i++)
+		{
+			if (is_root(written_assets[i]))
+			{
+				used[i] = true;
+				queue.push_back(i);
+			}
+		}
+
+		while (!queue.empty())
+		{
+			const auto index = queue.back();
+			queue.pop_back();
+			for (const auto& reference : written_assets[index].references)
+			{
+				const auto found = by_name.find(reference);
+				if (found == by_name.end())
+				{
+					continue;
+				}
+
+				for (const auto target : found->second)
+				{
+					if (!used[target])
+					{
+						used[target] = true;
+						queue.push_back(target);
+					}
+				}
+			}
+		}
+
+		std::vector<std::pair<int, std::string>> rows;
+		for (auto i = 0u; i < written_assets.size(); i++)
+		{
+			if (used[i])
+			{
+				rows.emplace_back(get_csv_order(written_assets[i].type), std::format("{},{}", zonetool::t7::type_to_string(written_assets[i].type), written_assets[i].name));
+			}
+		}
+
+		std::ranges::stable_sort(rows, {}, &std::pair<int, std::string>::first);
+		auto text = std::string("template,mp_nuketown_x\n");
+		for (const auto& row : rows)
+		{
+			text += row.second + "\n";
+		}
+
+		filesystem::file csv(std::format("zone_source/{}.csv", zone_name));
 		csv.open("wb");
 		csv.write(text);
 		csv.close();
 
-		csv_rows.clear();
+		ZONETOOL_INFO("zone \"%s\": %zu of %zu written assets reach the map", zone_name.data(), rows.size(), written_assets.size());
+		written_assets.clear();
 		written.clear();
 	}
 }
@@ -132,7 +273,7 @@ namespace zonetool::convert::t9_t7
 			if (zone_districts)
 			{
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
-				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
@@ -155,6 +296,7 @@ namespace zonetool::convert::t9_t7
 			zone_triggers = nullptr;
 			zone_terrain = nullptr;
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+			zonetool::t9::converter::t7::dump_display_name(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::image::clear();
 		}

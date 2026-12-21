@@ -3,6 +3,8 @@
 
 #include <formats/image_compress.hpp>
 
+#include <list>
+
 namespace zonetool::t9::converter::t7::image
 {
 	namespace
@@ -20,6 +22,45 @@ namespace zonetool::t9::converter::t7::image
 			}
 
 			return asset;
+		}
+
+		const DirectX::ScratchImage* decode_rgba8(const GfxImage* asset)
+		{
+			static std::list<std::pair<std::string, std::optional<DirectX::ScratchImage>>> cache;
+			const auto name = xhash_name(asset->name);
+			for (auto entry = cache.begin(); entry != cache.end(); ++entry)
+			{
+				if (entry->first == name)
+				{
+					cache.splice(cache.begin(), cache, entry);
+					return cache.front().second ? &*cache.front().second : nullptr;
+				}
+			}
+
+			if (cache.size() >= 8)
+			{
+				cache.pop_back();
+			}
+
+			auto& decoded = cache.emplace_front(name, std::nullopt).second;
+			const auto loaded = load_image(asset);
+			if (!loaded)
+			{
+				return nullptr;
+			}
+
+			const auto& surface = *loaded->GetImage(0, 0, 0);
+			const auto format = DirectX::IsSRGB(surface.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+			DirectX::ScratchImage texels;
+			const auto result = DirectX::IsCompressed(surface.format) ? DirectX::Decompress(surface, format, texels)
+				: DirectX::Convert(surface, format, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+			if (FAILED(result))
+			{
+				return nullptr;
+			}
+
+			decoded = std::move(texels);
+			return &*decoded;
 		}
 
 		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
@@ -194,6 +235,93 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto compressed = image_compress::compress(mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
+		if (!compressed)
+		{
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = convert(name, &*compressed, semantic, allocator);
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		converted = true;
+		return name;
+	}
+
+	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		color = resolve(color);
+		mask = mask ? resolve(mask) : nullptr;
+		auto key = std::format("{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string());
+		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto* color_texels = decode_rgba8(color);
+		if (!color_texels)
+		{
+			return {};
+		}
+
+		const auto& color_surface = *color_texels->GetImage(0, 0, 0);
+		const std::uint8_t* mask_values = nullptr;
+		DirectX::ScratchImage resized_mask;
+		if (mask)
+		{
+			const auto* mask_texels = decode_rgba8(mask);
+			if (!mask_texels)
+			{
+				return {};
+			}
+
+			const auto& mask_surface = *mask_texels->GetImage(0, 0, 0);
+			mask_values = mask_surface.pixels;
+			if (mask_surface.width != color_surface.width || mask_surface.height != color_surface.height)
+			{
+				if (FAILED(DirectX::Resize(mask_surface, color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR, resized_mask)))
+				{
+					return {};
+				}
+
+				mask_values = resized_mask.GetPixels();
+			}
+		}
+
+		DirectX::ScratchImage tinted;
+		if (FAILED(tinted.Initialize2D(color_surface.format, color_surface.width, color_surface.height, 1, 1)))
+		{
+			return {};
+		}
+
+		const auto* source = color_surface.pixels;
+		auto* values = tinted.GetPixels();
+		const auto count = color_surface.width * color_surface.height;
+		for (auto i = 0u; i < count; i++)
+		{
+			const auto amount = mask_values ? mask_values[i * 4] / 255.0f : 1.0f;
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto value = source[i * 4 + c] * (1.0f + amount * (tint[c] - 1.0f)); // diffuseConsts.colorTint by tintMask (t9_iw8 dump_color)
+				values[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
+			}
+
+			values[i * 4 + 3] = source[i * 4 + 3];
+		}
+
+		DirectX::ScratchImage mips;
+		if (FAILED(DirectX::GenerateMipMaps(*tinted.GetImage(0, 0, 0), DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+		{
+			return {};
+		}
+
+		const auto compressed = image_compress::compress(mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
 		{
 			return {};

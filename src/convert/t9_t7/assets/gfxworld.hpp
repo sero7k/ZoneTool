@@ -2,5 +2,5 @@
 
 namespace zonetool::t9::converter::t7::gfxworld
 {
-	void dump(const Districts* asset, const std::string& map_name, unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx);
+	void dump(const Districts* asset, const std::string& map_name, unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx, const ClipMap* clip_map);
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <formats/dxil.hpp>
+
 namespace zonetool::t9::converter::t7::material
 {
 	enum class world_list
@@ -9,6 +11,19 @@ namespace zonetool::t9::converter::t7::material
 		decal,
 		forward,
 		trans,
+	};
+
+	struct material_instance
+	{
+		std::span<const std::uint8_t> data;
+		dxil::cbuffer layout;
+		const MaterialImageSet* images;
+	};
+
+	struct color_tint
+	{
+		std::array<float, 3> value;
+		const GfxImage* mask;
 	};
 
 	void set_bo3_folder(const std::filesystem::path& folder);

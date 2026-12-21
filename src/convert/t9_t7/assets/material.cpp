@@ -117,6 +117,125 @@ namespace zonetool::t9::converter::t7::material
 			return loaded ? loaded : asset->techniqueSet;
 		}
 
+		const MaterialShaderProgram* get_pixel_program(const MaterialTechniqueSet* techset, const std::size_t technique_index)
+		{
+			const auto* technique = techset && technique_index < std::size(techset->techniques) ? techset->techniques[technique_index] : nullptr;
+			const auto* shader_set = technique ? technique->passes[0].shaderSet : nullptr;
+			return shader_set ? shader_set->programs[1] : nullptr;
+		}
+
+		std::span<const std::uint8_t> get_pixel_constant_data(const Material* asset, const std::size_t technique_index)
+		{
+			const auto& physical = asset->physicalData;
+			const auto* entries = technique_index < std::size(physical.entrySets) ? physical.entrySets[technique_index] : nullptr;
+			const auto* entry = entries ? entries->entries[2] : nullptr;
+			if (!entry || !physical.data || entry->offset + entry->size > physical.dataSize)
+			{
+				return {};
+			}
+
+			return {physical.data + entry->offset, entry->size};
+		}
+
+		template <typename T>
+		std::optional<T> read_constant(const std::span<const std::uint8_t> data, const dxil::cbuffer* layout, const std::string_view name)
+		{
+			const auto* field = layout ? layout->find(name) : nullptr;
+			if (!field || field->size < sizeof(T) || field->offset + sizeof(T) > data.size())
+			{
+				return {};
+			}
+
+			T value{};
+			std::memcpy(&value, data.data() + field->offset, sizeof(T));
+			return value;
+		}
+
+		std::optional<material_instance> read_material_instance(const Material* asset)
+		{
+			const auto* images = asset->imageSets[0];
+			if (!images || !images->instanceData)
+			{
+				return {};
+			}
+
+			const auto* techset = resolve_techset(asset);
+			for (const auto technique_index : {13u, 14u})
+			{
+				const auto* program = get_pixel_program(techset, technique_index);
+				const auto buffers = program && program->bytecode ? dxil::read_structured_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto* layout = dxil::find_cbuffer(buffers, "g_MaterialInstanceData");
+				if (layout && layout->size == images->instanceDataCount * sizeof(std::uint32_t))
+				{
+					return material_instance{{reinterpret_cast<const std::uint8_t*>(images->instanceData), layout->size}, *layout, images};
+				}
+			}
+
+			return {};
+		}
+
+		const GfxImage* find_instance_image(const material_instance& instance, const std::string_view field_name)
+		{
+			const auto* field = instance.layout.find(field_name);
+			for (auto i = 0u; field && instance.images->entries && i < instance.images->entryCount; i++)
+			{
+				if (instance.images->entries[i].instanceDataIndex * sizeof(std::uint32_t) == field->offset)
+				{
+					return instance.images->entries[i].image;
+				}
+			}
+
+			return nullptr;
+		}
+
+		bool is_unit_tint(const std::array<float, 3>& tint)
+		{
+			return std::abs(tint[0] - 1.0f) < 1e-4f && std::abs(tint[1] - 1.0f) < 1e-4f && std::abs(tint[2] - 1.0f) < 1e-4f;
+		}
+
+		std::optional<color_tint> read_color_tint(const Material* asset) // t9_iw8 read_instance_tint, read_color_tint
+		{
+			if (const auto instance = read_material_instance(asset))
+			{
+				const auto tint = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "diffuseConsts.colorTint");
+				if (!tint || is_unit_tint(*tint))
+				{
+					return {};
+				}
+
+				return color_tint{*tint, find_instance_image(*instance, "diffuseConsts.tintMask")};
+			}
+
+			const auto* techset = resolve_techset(asset);
+			for (const auto technique_index : {5u, 6u, 7u, 3u, 4u})
+			{
+				const auto* program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? dxil::read_cbuffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(asset, technique_index);
+				auto tint = read_constant<std::array<float, 3>>(data, globals, "colorTint");
+				if (!tint)
+				{
+					tint = read_constant<std::array<float, 3>>(data, globals, "colorTintColorLight");
+				}
+
+				if (!tint)
+				{
+					continue;
+				}
+
+				if (is_unit_tint(*tint))
+				{
+					return {};
+				}
+
+				const auto* mask = find_texture(asset, TEXTURE_SLOT_TINT_MASK);
+				return color_tint{*tint, mask ? mask->image : nullptr};
+			}
+
+			return {};
+		}
+
 		std::uint32_t get_techset_flags(const Material* asset)
 		{
 			const auto* techset = resolve_techset(asset);
@@ -140,7 +259,7 @@ namespace zonetool::t9::converter::t7::material
 			switch (list)
 			{
 			case world_list::decal:
-				return "mc/lit_decal#e6142445";
+				return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "mc/lit_decal_reveal#e6142445" : "mc/lit_decal#e6142445";
 			case world_list::forward:
 				return "mc/lit_emissive#e6142445";
 			case world_list::trans:
@@ -150,12 +269,12 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
-		const char* get_world_donor_techset(const world_list list) // TODO: stock BO3 techsets, convert natively
+		const char* get_world_donor_techset(const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			switch (list)
 			{
 			case world_list::decal:
-				return "wc/lit_decal#882572b8";
+				return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "wc/lit_decal_reveal#882572b8" : "wc/lit_decal#882572b8";
 			case world_list::forward:
 				return "wc/lit_emissive#882572b8";
 			case world_list::trans:
@@ -408,6 +527,24 @@ namespace zonetool::t9::converter::t7::material
 					if (combined)
 					{
 						texture.image = make_reference<target::GfxImage>(*combined, allocator);
+						continue;
+					}
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
+				{
+					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !has_swapped_color_and_normal(asset))
+				{
+					const auto* color = find_color_texture(asset);
+					const auto tint = color ? read_color_tint(asset) : std::nullopt;
+					const auto tinted = tint ? image::dump_tinted(color->image, tint->value, tint->mask, get_semantic(texture.nameHash)) : std::nullopt;
+					if (tinted)
+					{
+						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
 						continue;
 					}
 				}
@@ -729,7 +866,7 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		const auto list = get_world_list(asset);
-		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(list));
+		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(asset, list));
 	}
 
 	const Material* find_terrain_material(const TerrainGfx* terrain)

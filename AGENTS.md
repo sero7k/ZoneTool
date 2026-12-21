@@ -196,6 +196,7 @@ Without a command, `zonetool.exe` opens an interactive console that waits for in
 - H1 to S2 output can need S2x: a map zone cannot replace a rawfile that S2 `common_mp` already holds, so h1_s2 writes such files as `override/<name>` and S2x loads `override/<name>` first. This covers `vision/<map>.vision` when `common_mp` has the same name, and `override/animtrees/destructibles.atr` (the stock tree plus the H1 scriptable anims it lacks, since S2 looks scriptable anims up in the hardcoded `destructibles` tree). h1_s2 reads `<S2 folder>/zone/common_mp.ff` to find them. A hand-filtered `zone_source/<map>.csv` needs the `rawfile,override/...` rows.
 - Flags for `dumpzone`: `-dds` writes DDS images. `-dump_streamed_image` reads `imagefile*.pak` and writes streamed images. `-castdump` writes a `.cast` file next to each xmodel and xanim; IW6, S1, H1, H2, IW7 and T9 share `src/core/assets/cast_dump.hpp`. See `docs/S2_SUPPORT.md`.
 - Flag for `dumpzone --target iw7` of IW8: `-lambert` converts materials to the stock lambert techsets. Without it, the converter uses the stock PBR techsets.
+- Flag for `dumpzone --target t7` of T9: `-display_name <name>` writes the localized map name (`<MAP>`, `<MAP>_CAPS` and the `MPUI_` forms). Without it, the map id is the name.
 - Flags for `dumpzone --target iw8` of IW7: `-max_image_size <n>` limits the longest side of a converted image to `n` pixels. `-no_gpu` compresses BC6H and BC7 images on the CPU. Without it, the converter uses a D3D11 GPU and falls back to the CPU. The GPU path is about 12 times faster.
 - Flags for `buildzone`: `-more_memory` doubles the zone memory limit. `-keep_mp_traverse_nodes` keeps invalid mp traverse nodes in aipaths (H2). `-uncompressed` writes a stored IW8 zone (`\x01IWC` body), which `mw120rproxy` needs. `-copy_to <folder>` copies the built `.ff` and `.pak` to that folder, for example a mod package folder.
 - The `require` row in a build CSV loads another zone into the asset database. There is no `loadzone` command.
@@ -515,6 +516,7 @@ Clients and packages:
 | IW7 | iw7-mod does not load maps from `usermaps/`. Copy the zone to the `zone/` folder of the IW7 folder |
 | IW8 1.20 | The replay client (`mw120rproxy`) loads `mods/mw120r/maps/<id>/`: the five zones `<map>`, `techsets_<map>`, `eng_<map>`, `ww_<map>`, `srv_<map>` and `map.json`. Build the zones with `-uncompressed` |
 | S2 | S2x. Press PLAY first, then `map <name>`. Do not use `devmap` |
+| T7 | BOIII. `dumpzone <map> --target t7` writes `zone_source/<map>.csv` (the assets the map reaches, in writer order). Then `buildzone <map> -use_usermaps` from the dump folder writes `usermaps/<map>/zone/<map>.ff` and `.xpak`. Start a custom game and pick the map under CUSTOM MAPS |
 
 Map pieces. Check each one against a stock map of the target game:
 

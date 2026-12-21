@@ -211,6 +211,7 @@ namespace zonetool::cli
 		result.copy_to = take_option(args, "-copy_to");
 		take_option(args, "-max_image_size");
 		take_option(args, "-threads");
+		take_option(args, "-display_name");
 		result.config = config;
 
 		game_files::set(result.game->open_files
