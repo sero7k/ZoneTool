@@ -450,6 +450,11 @@ namespace zonetool::t7
 		xfile::write_t7(path, format, file, writer.data());
 		ZONETOOL_INFO("Fastfile \"%s\" written to %s", name.data(), path.data());
 
+		if (const auto workshop = std::filesystem::path("zone_source") / (name + ".workshop.json"); std::filesystem::exists(workshop))
+		{
+			std::filesystem::copy_file(workshop, filesystem::get_output_path() + "workshop.json", std::filesystem::copy_options::overwrite_existing);
+		}
+
 		if (const auto keys = get_stream_keys(context); !keys.empty())
 		{
 			const auto xpak_path = filesystem::get_output_path() + name + ".xpak";

@@ -345,7 +345,12 @@ namespace zonetool::cli
 
 		if (utils::flags::has_flag("use_usermaps"))
 		{
-			const auto usermap = settings.game_path / "usermaps" / args.front();
+			auto usermap = settings.game_path / "usermaps" / args.front();
+			if (settings.game->name == "t7" && args.front().size() > 3 && args.front()[2] == '_' && std::filesystem::exists(settings.game_path / "usermaps" / args.front().substr(3)))
+			{
+				usermap = settings.game_path / "usermaps" / args.front().substr(3); // language zone, en_<map>
+			}
+
 			filesystem::set_output_folder((settings.game->name == "t7" ? usermap / "zone" : usermap).string()); // BO3 loads usermaps/<map>/zone/
 		}
 

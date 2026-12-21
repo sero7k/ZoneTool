@@ -389,7 +389,7 @@ namespace zonetool::t9::converter::t7::image
 		return image;
 	}
 
-	std::string dump_identity_lut(const std::string& name)
+	std::string dump_grade_lut(const std::string& name, const GfxImage* grade)
 	{
 		const auto size = 32u;
 		const auto bands = 32u; // stock LUT pages, band 0 is the default grade
@@ -419,6 +419,32 @@ namespace zonetool::t9::converter::t7::image
 				const auto blue = x / size * step;
 				texels[y * image->width + x] = red | green << 10 | blue << 20 | 3u << 30;
 			}
+		}
+
+		const auto source = grade ? load_image(resolve(grade)) : std::nullopt;
+		DirectX::ScratchImage table;
+		if (source && (source->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM ||
+			SUCCEEDED(DirectX::Convert(*source->GetImage(0, 0, 0), DXGI_FORMAT_R10G10B10A2_UNORM, DirectX::TEX_FILTER_DEFAULT, 0.0f, table))))
+		{
+			const auto* texture = source->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM ? source->GetImage(0, 0, 0) : table.GetImage(0, 0, 0);
+			if (texture->width >= size * size && texture->height >= size)
+			{
+				for (auto y = 0u; y < image->height; y++)
+				{
+					const auto* row = reinterpret_cast<const std::uint32_t*>(texture->pixels + (y % size) * texture->rowPitch); // TODO: hint (CodLegacyClient grade.rs): table 0 of 4, which table the game applies is unproven
+					std::copy_n(row, size * size, texels + static_cast<std::size_t>(y) * image->width);
+				}
+
+				ZONETOOL_INFO("LUT \"%s\": T9 grade table 0 of \"%s\" in every band", name.data(), xhash_name(grade->name).data());
+			}
+			else
+			{
+				ZONETOOL_WARNING("LUT \"%s\": T9 grade picture %zux%zu is smaller than 4 tables of 32^3", name.data(), texture->width, texture->height);
+			}
+		}
+		else if (grade)
+		{
+			ZONETOOL_WARNING("LUT \"%s\": T9 grade picture \"%s\" cannot be read", name.data(), xhash_name(grade->name).data());
 		}
 
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);

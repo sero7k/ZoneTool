@@ -147,6 +147,30 @@ namespace zonetool::t9::converter::t7
 		}
 	}
 
+	void dump_language_zone(const std::string& zone_name)
+	{
+		const auto name = "en_" + zone_name;
+		utils::memory::allocator allocator;
+		auto* pairs = allocator.allocate<zonetool::t7::KeyValuePairs>();
+		pairs->name = allocator.duplicate_string(name);
+		write_asset(zonetool::t7::ASSET_TYPE_KEYVALUEPAIRS, pairs, name);
+
+		filesystem::file csv(std::format("zone_source/{}.csv", name));
+		csv.open("wb");
+		csv.write(std::format("template,en_mp_sector\nkeyvaluepairs,{}\n", name));
+		csv.close();
+	}
+
+	void dump_workshop_json(const std::string& zone_name)
+	{
+		const auto title = utils::flags::get_flag("display_name").value_or(zone_name);
+		filesystem::file json(std::format("zone_source/{}.workshop.json", zone_name));
+		json.open("wb");
+		json.write(std::format("{{\n    \"Description\": \"Converted from Black Ops Cold War with ZoneTool\",\n    \"FolderName\": \"{}\",\n"
+			"    \"PublisherID\": \"0\",\n    \"Tags\": \"Map,Multiplayer\",\n    \"Title\": \"{}\",\n    \"Type\": \"map\"\n}}\n", zone_name, title));
+		json.close();
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (written_assets.empty())
@@ -298,6 +322,8 @@ namespace zonetool::convert::t9_t7
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
 			zonetool::t9::converter::t7::dump_display_name(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
+			zonetool::t9::converter::t7::dump_language_zone(zone_name);
+			zonetool::t9::converter::t7::dump_workshop_json(zone_name);
 			zonetool::t9::converter::t7::image::clear();
 		}
 
