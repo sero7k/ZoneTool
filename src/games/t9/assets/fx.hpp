@@ -9,6 +9,7 @@ namespace zonetool::t9
 	{
 	public:
 		static void read(auto& reader, FxEffectDef* asset);
+		static void dump(FxEffectDef* asset);
 	};
 
 	class klf

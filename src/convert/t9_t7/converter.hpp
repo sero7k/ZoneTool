@@ -4,8 +4,11 @@
 
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
+#include "assets/fx.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/glasses.hpp"
 #include "assets/script.hpp"
+#include "assets/sound.hpp"
 #include "assets/sun.hpp"
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"

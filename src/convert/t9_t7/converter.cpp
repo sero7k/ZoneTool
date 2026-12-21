@@ -27,7 +27,7 @@ namespace zonetool::t9::converter::t7
 			std::size_t start = 0;
 			for (auto i = 0u; i <= data.size(); i++)
 			{
-				if (i < data.size() && data[i] >= ' ' && data[i] <= '~')
+				if (i < data.size() && data[i] >= ' ' && data[i] <= '~' && data[i] != '"')
 				{
 					continue;
 				}
@@ -254,6 +254,9 @@ namespace zonetool::convert::t9_t7
 		const zonetool::t9::EntityList* zone_entities = nullptr;
 		const zonetool::t9::TriggerList* zone_triggers = nullptr;
 		const zonetool::t9::TerrainGfx* zone_terrain = nullptr;
+		const zonetool::t9::Glasses* zone_glasses = nullptr;
+		const zonetool::t9::StaticLevelFxList* zone_effects = nullptr;
+		std::vector<const zonetool::t9::SndBank*> zone_sound_banks;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -282,6 +285,15 @@ namespace zonetool::convert::t9_t7
 			case zonetool::t9::ASSET_TYPE_TRIGGERLIST:
 				zone_triggers = static_cast<zonetool::t9::TriggerList*>(header);
 				break;
+			case zonetool::t9::ASSET_TYPE_SOUND_BANK:
+				zone_sound_banks.push_back(static_cast<zonetool::t9::SndBank*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_GLASSES:
+				zone_glasses = static_cast<zonetool::t9::Glasses*>(header);
+				break;
+			case zonetool::t9::ASSET_TYPE_STATICLEVELFXLIST:
+				zone_effects = static_cast<zonetool::t9::StaticLevelFxList*>(header);
+				break;
 			default:
 				break;
 			}
@@ -294,10 +306,29 @@ namespace zonetool::convert::t9_t7
 
 		void finish(const std::string& zone_name)
 		{
+			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
+			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
+			for (const auto& pane : panes)
+			{
+				submodels.push_back(pane.mesh);
+			}
+
+			const auto brush_entities = zonetool::t9::converter::t7::mapents::find_brush_entities(zone_entities, zone_clip_map,
+				static_cast<std::uint32_t>(submodels.size() + 1), zone_name);
+			std::vector<const zonetool::t9::ClipMapMesh*> brush_meshes;
+			for (const auto& brush : brush_entities)
+			{
+				if (brush.brush_model == submodels.size() + 1)
+				{
+					submodels.push_back(brush.mesh);
+					brush_meshes.push_back(brush.mesh);
+				}
+			}
+
 			if (zone_districts)
 			{
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
-				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map, panes, brush_meshes);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
@@ -306,16 +337,22 @@ namespace zonetool::convert::t9_t7
 			std::optional<zonetool::t9::converter::t7::clipmap::ground_query> ground;
 			if (zone_clip_map)
 			{
-				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_name);
+				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, submodels, zone_name);
 			}
 
 			if (zone_entities)
 			{
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, zone_name);
+				const auto effects = zonetool::t9::converter::t7::fx::dump_placed(zone_effects, zone_name);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, zone_name);
 			}
 
+			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);
+			zonetool::t9::converter::t7::sound::dump(zone_sound_banks, zone_entities, zone_name);
+			zone_sound_banks.clear();
 			zone_districts = nullptr;
 			zone_clip_map = nullptr;
+			zone_glasses = nullptr;
+			zone_effects = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 			zone_terrain = nullptr;

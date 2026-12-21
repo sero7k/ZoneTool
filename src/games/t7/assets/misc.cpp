@@ -937,15 +937,15 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->glassCount; i++)
 			{
 				read_glass_def(reader, glasses[i].def);
-				reader.read_stream(glasses[i].unknown48, 3, 8, glasses[i].unknown48Count);
+				reader.read_array(glasses[i].outline, 3, glasses[i].outlineCount);
 			}
 		}
 
 		reader.push_stream(XFILE_BLOCK_PHYSICAL);
-		reader.read_array(asset->unknown18, 31, asset->unknown18Size);
+		reader.read_array(asset->physicalMemory, 31, asset->physicalMemorySize);
 		reader.pop_stream();
 
-		reader.read_array(asset->unknown28, 31, asset->unknown28Size);
+		reader.read_array(asset->virtualMemory, 31, asset->virtualMemorySize);
 	}
 }
 

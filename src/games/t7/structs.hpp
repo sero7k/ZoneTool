@@ -276,15 +276,17 @@ namespace zonetool::t7
 	struct SndAlias
 	{
 		const char* name;
-		char unknown8[8];
+		std::uint32_t id;
+		char unknownC[4];
 		const char* unknown10;
 		const char* unknown18;
 		char unknown20[8];
 		const char* unknown28;
 		char unknown30[4];
 		scr_string_t unknown34;
-		char unknown38[8];
-		const char* unknown40;
+		std::uint32_t assetId;
+		char unknown3C[4];
+		const char* assetFileName;
 		char unknown48[8];
 		const char* unknown50;
 		char unknown58[8];
@@ -295,11 +297,59 @@ namespace zonetool::t7
 	struct SndAliasList
 	{
 		const char* name;
-		char unknown8[8];
+		std::uint32_t id;
+		char unknownC[4];
 		SndAlias* head;
 		std::int32_t count;
 		char unknown1C[0xC];
 	};
+
+	enum snd_asset_bank_constants : std::uint32_t
+	{
+		SND_ASSET_BANK_MAGIC = 0x23585532,
+		SND_ASSET_BANK_VERSION = 0xF,
+		SND_ASSET_FORMAT_FLAC = 8,
+	};
+
+	struct SndAssetBankHeader
+	{
+		std::uint32_t magic;
+		std::uint32_t version;
+		std::uint32_t entrySize;
+		std::uint32_t checksumSize;
+		std::uint32_t dependencySize;
+		std::uint32_t entryCount;
+		std::uint32_t dependencyCount;
+		std::uint32_t unknown1C;
+		std::uint64_t fileSize;
+		std::uint64_t entryOffset;
+		std::uint64_t checksumOffset;
+		std::uint8_t checksum[16];
+		char dependencies[8][0x40];
+		std::uint64_t unknownHashOffset;
+		std::uint64_t nameOffset;
+		char zoneName[0x40];
+		char platform[8];
+		char language[4];
+	};
+
+#pragma pack(push, 4)
+	struct SndAssetBankEntry
+	{
+		std::uint32_t id;
+		std::uint32_t size;
+		std::uint32_t frameCount;
+		std::uint32_t unknownC;
+		std::uint64_t offset;
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t looping;
+		std::uint8_t format;
+		std::uint8_t unknown1C[4];
+		std::uint16_t unknown20;
+		std::uint16_t unknown22;
+	};
+#pragma pack(pop)
 
 	struct SndBankUnknown40
 	{
@@ -1945,10 +1995,26 @@ namespace zonetool::t7
 		char data[0x60];
 	};
 
+	struct FxElemVisualState
+	{
+		std::uint8_t color[4];
+		float rotationDelta;
+		float rotationTotal;
+		float size[2];
+		float scale;
+		float emissive;
+		float unknown1C;
+		float unknown20;
+		float unknown24;
+	};
+
 	struct FxElemVisStateSample
 	{
-		char data[0x50];
+		FxElemVisualState base;
+		FxElemVisualState amplitude;
 	};
+
+	static_assert(sizeof(FxElemVisStateSample) == 0x50);
 
 	struct FxElemDef
 	{
@@ -2225,10 +2291,17 @@ namespace zonetool::t7
 	struct Glass
 	{
 		GlassDef* def;
-		char unknown8[0x39];
-		std::uint8_t unknown48Count;
-		char unknown42[6];
-		std::uint8_t* unknown48;
+		std::uint32_t index;
+		std::uint32_t brushModel;
+		vec3_t origin;
+		vec3_t angles;
+		vec3_t mins;
+		vec3_t maxs;
+		std::uint8_t unknown40;
+		std::uint8_t outlineCount;
+		std::uint8_t unknown42;
+		char __pad0[5];
+		vec2_t* outline;
 		char unknown50[0x38];
 	};
 
@@ -2238,12 +2311,12 @@ namespace zonetool::t7
 		std::uint32_t glassCount;
 		char unknownC[4];
 		Glass* glasses;
-		std::uint8_t* unknown18;
-		std::uint32_t unknown18Size;
+		std::uint8_t* physicalMemory;
+		std::uint32_t physicalMemorySize;
 		char unknown24[4];
-		std::uint8_t* unknown28;
-		std::uint32_t unknown28Size;
-		char unknown34[0x24];
+		std::uint8_t* virtualMemory;
+		std::uint32_t virtualMemorySize;
+		std::uint32_t limits[9];
 	};
 
 	struct DestructibleStage
@@ -3539,6 +3612,8 @@ namespace zonetool::t7
 	enum contents_flags : std::uint32_t
 	{
 		CONTENTS_SOLID = 0x1,
+		CONTENTS_GLASS = 0x10,
+		CONTENTS_PLAYER_MASK = 0x2818011,
 	};
 
 	enum LightType : __int32
@@ -4862,6 +4937,8 @@ namespace zonetool::t7
 		XAsset* assets;
 	};
 
+	static_assert(sizeof(SndAssetBankHeader) == 0x2A8);
+	static_assert(sizeof(SndAssetBankEntry) == 0x24);
 	static_assert(sizeof(KeyValuePair) == 0x10);
 	static_assert(sizeof(KeyValuePairs) == 0x18);
 	static_assert(sizeof(LocalizeEntry) == 0x10);
@@ -5738,7 +5815,7 @@ namespace zonetool::t7
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
 	static_assert(sizeof(GlassDef) == 0x68);
-	static_assert(offsetof(Glass, unknown48Count) == 0x41);
+	static_assert(offsetof(Glass, outlineCount) == 0x41);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
 	static_assert(sizeof(DestructibleStage) == 0x78);

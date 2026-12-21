@@ -31,6 +31,7 @@ namespace zonetool::t9
 	{
 	public:
 		static void read(auto& reader, StaticLevelFxList* asset);
+		static void dump(StaticLevelFxList* asset);
 	};
 
 	class districts

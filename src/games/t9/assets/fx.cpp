@@ -132,6 +132,104 @@ namespace zonetool::t9
 		}
 	}
 
+	namespace
+	{
+		std::string visual_name(const FxElemVisual& visual, const FxElemType type)
+		{
+			if (!visual.anonymous)
+			{
+				return "";
+			}
+
+			switch (type)
+			{
+			case FX_ELEM_TYPE_MODEL:
+				return xhash_name(visual.model->name);
+			case FX_ELEM_TYPE_RUNNER:
+				return xhash_name(visual.effectDef->name);
+			case FX_ELEM_TYPE_LIGHT:
+				return "light";
+			case FX_ELEM_TYPE_VECTOR_FIELD:
+			case FX_ELEM_TYPE_UNKNOWN_9:
+			case FX_ELEM_TYPE_SOUND:
+			case FX_ELEM_TYPE_KLF:
+			case FX_ELEM_TYPE_UNKNOWN_15:
+			case FX_ELEM_TYPE_UNKNOWN_16:
+				return "";
+			default:
+				return xhash_name(visual.material->name);
+			}
+		}
+
+		std::string visual_names(const FxElemVisuals& visuals, const FxElemDef& elem)
+		{
+			std::string names;
+			if (elem.elemType == FX_ELEM_TYPE_DECAL)
+			{
+				for (auto i = 0u; visuals.decalArray && i < elem.visualCount; i++)
+				{
+					for (const auto* material : visuals.decalArray[i].materials)
+					{
+						names += std::format("{} ", material ? xhash_name(material->name) : "");
+					}
+				}
+			}
+			else if (elem.visualCount <= 1)
+			{
+				names = visual_name(visuals.instance, elem.elemType);
+			}
+			else
+			{
+				for (auto i = 0u; visuals.array && i < elem.visualCount; i++)
+				{
+					names += visual_name(visuals.array[i].visual, elem.elemType) + " ";
+				}
+			}
+
+			return names;
+		}
+
+		void write_raw(const std::string& path, const void* data, const std::size_t size) // TODO: research dump, remove
+		{
+			if (!data || !size)
+			{
+				return;
+			}
+
+			filesystem::file file(path);
+			file.open("wb");
+			file.write(data, size, 1);
+			file.close();
+		}
+	}
+
+	void fx::dump(FxEffectDef* asset)
+	{
+		const auto name = xhash_name(asset->name);
+		const auto count = asset->elemDefCounts[0] + asset->elemDefCounts[1] + asset->elemDefCounts[2];
+		auto text = std::format("counts {} {} {}\n", asset->elemDefCounts[0], asset->elemDefCounts[1], asset->elemDefCounts[2]);
+		for (auto i = 0; asset->elemDefs && i < count; i++)
+		{
+			const auto& elem = asset->elemDefs[i];
+			text += std::format("elem {} type {} visuals {} [{}] secondary [{}] effects", i, static_cast<std::uint32_t>(elem.elemType), elem.visualCount,
+				visual_names(elem.visuals, elem), visual_names(elem.secondaryVisuals, elem));
+			for (const auto* effect : elem.effects)
+			{
+				text += std::format(" {}", effect ? xhash_name(effect->name) : "-");
+			}
+
+			text += "\n";
+		}
+
+		filesystem::file file("fx/" + name + ".txt");
+		file.open("wb");
+		file.write(text);
+		file.close();
+
+		write_raw("fx/" + name + ".header", asset, sizeof(FxEffectDef));
+		write_raw("fx/" + name + ".elems", asset->elemDefs, sizeof(FxElemDef) * count);
+	}
+
 	void klf::read(auto& reader, Klf* asset)
 	{
 		reader.read_string(asset->name);

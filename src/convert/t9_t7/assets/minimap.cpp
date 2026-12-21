@@ -95,6 +95,43 @@ namespace zonetool::t9::converter::t7::minimap
 			return 0.35f + 0.45f * lit + 0.2f * up;
 		}
 
+		void write_preview(const std::string& map_name, const raster& source)
+		{
+			DirectX::ScratchImage texels;
+			if (FAILED(texels.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, image_size, image_size, 1, 1)))
+			{
+				return;
+			}
+
+			auto* pixels = texels.GetPixels();
+			for (auto i = 0u; i < image_size * image_size; i++)
+			{
+				const auto empty = source.height[i] == -FLT_MAX;
+				const float background[3]{0.02f, 0.03f, 0.04f};
+				for (auto c = 0; c < 3; c++)
+				{
+					const auto linear = empty ? background[c] : std::clamp(source.color[i][c], 0.0f, 1.0f);
+					const auto encoded = linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
+					pixels[i * 4 + c] = static_cast<std::uint8_t>(encoded * 255.0f + 0.5f);
+				}
+
+				pixels[i * 4 + 3] = 255;
+			}
+
+			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "zone_source" / (map_name + ".previewimage.png");
+			std::filesystem::create_directories(path.parent_path());
+			const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+			if (FAILED(DirectX::SaveToWICFile(*texels.GetImage(0, 0, 0), DirectX::WIC_FLAGS_FORCE_SRGB, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), path.wstring().data())))
+			{
+				ZONETOOL_WARNING("minimap \"%s\": the preview picture cannot be written", map_name.data());
+			}
+
+			if (SUCCEEDED(com))
+			{
+				CoUninitialize();
+			}
+		}
+
 		std::string write_image(const std::string& name, const raster& source, const target::GfxImageSemantic semantic, const bool hud)
 		{
 			DirectX::ScratchImage texels;
@@ -149,6 +186,123 @@ namespace zonetool::t9::converter::t7::minimap
 		}
 	}
 
+	void for_each_scene_triangle(const Districts* districts, const TerrainRegionList* terrain, const std::string& map_name, const scene_callback& callback)
+	{
+		const auto* world = find_world(districts);
+		if (world && world->draw.surfaces && world->vertexData.positions && world->vertexData.indices)
+		{
+			const auto& data = world->vertexData;
+			for (auto i = 0u; i < static_cast<unsigned int>(world->surfaceCount); i++)
+			{
+				const auto& surface = world->draw.surfaces[i];
+				if (!surface.material)
+				{
+					continue;
+				}
+
+				const auto list = material::get_world_list(surface.material);
+				if (list != material::world_list::opaque && list != material::world_list::forward)
+				{
+					continue;
+				}
+
+				for (auto t = 0u; t < surface.triCount && surface.baseIndex + t * 3 + 2 < data.indexCount; t++)
+				{
+					const float* positions[3]{};
+					auto valid = true;
+					for (auto k = 0; k < 3 && valid; k++)
+					{
+						const auto vertex = surface.baseVertex + data.indices[surface.baseIndex + t * 3 + k];
+						valid = vertex < data.vertexCount;
+						positions[k] = valid ? data.positions[vertex] : nullptr;
+					}
+
+					if (valid)
+					{
+						callback(positions[0], positions[1], positions[2], surface.material, scene_part::world);
+					}
+				}
+			}
+		}
+
+		for (const auto& tile : terrain::build_tiles(terrain, 2, map_name))
+		{
+			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+			{
+				callback(tile.positions[tile.indices[i]].data(), tile.positions[tile.indices[i + 1]].data(), tile.positions[tile.indices[i + 2]].data(), nullptr, scene_part::terrain);
+			}
+		}
+
+		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
+		for (const auto& instance : zonetool::t9::read_static_models(districts))
+		{
+			if (instance.deformation_index != 0xFFFFFFFF)
+			{
+				continue;
+			}
+
+			auto [found, added] = model_triangles.try_emplace(instance.model.value);
+			if (added)
+			{
+				if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model))))
+				{
+					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material* material)
+					{
+						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, material});
+					});
+				}
+			}
+
+			if (found->second.empty())
+			{
+				continue;
+			}
+
+			const auto& placement = instance.placement;
+			auto qx = placement.quat[0], qy = placement.quat[1], qz = placement.quat[2], qw = placement.quat[3];
+			const auto length = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+			if (length > 0.0f)
+			{
+				qx /= length;
+				qy /= length;
+				qz /= length;
+				qw /= length;
+			}
+			else
+			{
+				qw = 1.0f;
+			}
+
+			const float rotation[3][3] =
+			{
+				{1.0f - 2.0f * (qy * qy + qz * qz), 2.0f * (qx * qy - qz * qw), 2.0f * (qx * qz + qy * qw)},
+				{2.0f * (qx * qy + qz * qw), 1.0f - 2.0f * (qx * qx + qz * qz), 2.0f * (qy * qz - qx * qw)},
+				{2.0f * (qx * qz - qy * qw), 2.0f * (qy * qz + qx * qw), 1.0f - 2.0f * (qx * qx + qy * qy)},
+			};
+			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
+
+			auto first = true;
+			for (const auto& [triangle, material] : found->second)
+			{
+				float placed[3][3]{};
+				for (auto k = 0; k < 3; k++)
+				{
+					for (auto i = 0; i < 3; i++)
+					{
+						placed[k][i] = placement.origin[i];
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							placed[k][i] += scale * rotation[i][axis] * triangle[k * 3 + axis];
+						}
+					}
+				}
+
+				callback(placed[0], placed[1], placed[2], material, first ? scene_part::model_first : scene_part::model);
+				first = false;
+			}
+		}
+	}
+
 	std::string dump(const Districts* districts, const EntityList* entities, const TerrainRegionList* terrain, const Material* terrain_material, const std::string& map_name)
 	{
 		const auto* world = find_world(districts);
@@ -198,149 +352,24 @@ namespace zonetool::t9::converter::t7::minimap
 		result.height.assign(image_size * image_size, -FLT_MAX);
 		result.color.assign(image_size * image_size, {});
 
-		const auto& data = world->vertexData;
 		auto drawn = 0u;
-		for (auto i = 0u; i < static_cast<unsigned int>(world->surfaceCount); i++)
-		{
-			const auto& surface = world->draw.surfaces[i];
-			if (!surface.material)
-			{
-				continue;
-			}
-
-			const auto list = material::get_world_list(surface.material);
-			if (list != material::world_list::opaque && list != material::world_list::forward)
-			{
-				continue;
-			}
-
-			const auto base_color = material::get_average_color(surface.material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
-			for (auto t = 0u; t < surface.triCount && surface.baseIndex + t * 3 + 2 < data.indexCount; t++)
-			{
-				std::array<float, 3> points[3]{};
-				const float* positions[3]{};
-				auto valid = true;
-				for (auto k = 0; k < 3; k++)
-				{
-					const auto vertex = surface.baseVertex + data.indices[surface.baseIndex + t * 3 + k];
-					if (vertex >= data.vertexCount)
-					{
-						valid = false;
-						break;
-					}
-
-					positions[k] = data.positions[vertex];
-					points[k] = project(positions[k]);
-				}
-
-				if (!valid)
-				{
-					continue;
-				}
-
-				const auto shade = get_shade(positions[0], positions[1], positions[2]);
-				draw_triangle(result, points, {base_color[0] * shade, base_color[1] * shade, base_color[2] * shade});
-				drawn++;
-			}
-		}
-
-		const auto terrain_color = (terrain_material ? material::get_average_color(terrain_material) : std::nullopt).value_or(std::array<float, 3>{0.4f, 0.4f, 0.35f});
-		for (const auto& tile : terrain::build_tiles(terrain, 2, map_name))
-		{
-			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
-			{
-				const float* positions[3]{};
-				std::array<float, 3> points[3]{};
-				for (auto k = 0; k < 3; k++)
-				{
-					positions[k] = tile.positions[tile.indices[i + k]].data();
-					points[k] = project(positions[k]);
-				}
-
-				const auto shade = get_shade(positions[0], positions[1], positions[2]);
-				draw_triangle(result, points, {terrain_color[0] * shade, terrain_color[1] * shade, terrain_color[2] * shade});
-			}
-		}
-
-		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
 		auto smodels = 0u;
-		for (const auto& instance : zonetool::t9::read_static_models(districts))
+		const auto terrain_color = (terrain_material ? material::get_average_color(terrain_material) : std::nullopt).value_or(std::array<float, 3>{0.4f, 0.4f, 0.35f});
+		for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material* material, const scene_part part)
 		{
-			if (instance.deformation_index != 0xFFFFFFFF)
-			{
-				continue;
-			}
-
-			auto [found, added] = model_triangles.try_emplace(instance.model.value);
-			if (added)
-			{
-				if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model))))
-				{
-					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material* material)
-					{
-						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, material});
-					});
-				}
-			}
-
-			if (found->second.empty())
-			{
-				continue;
-			}
-
-			const auto& placement = instance.placement;
-			auto qx = placement.quat[0], qy = placement.quat[1], qz = placement.quat[2], qw = placement.quat[3];
-			const auto length = std::sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
-			if (length > 0.0f)
-			{
-				qx /= length;
-				qy /= length;
-				qz /= length;
-				qw /= length;
-			}
-			else
-			{
-				qw = 1.0f;
-			}
-
-			const float rotation[3][3] =
-			{
-				{1.0f - 2.0f * (qy * qy + qz * qz), 2.0f * (qx * qy - qz * qw), 2.0f * (qx * qz + qy * qw)},
-				{2.0f * (qx * qy + qz * qw), 1.0f - 2.0f * (qx * qx + qz * qz), 2.0f * (qy * qz - qx * qw)},
-				{2.0f * (qx * qz - qy * qw), 2.0f * (qy * qz + qx * qw), 1.0f - 2.0f * (qx * qx + qy * qy)},
-			};
-			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
-
-			for (const auto& [triangle, material] : found->second)
-			{
-				float placed[3][3]{};
-				std::array<float, 3> points[3]{};
-				for (auto k = 0; k < 3; k++)
-				{
-					for (auto i = 0; i < 3; i++)
-					{
-						placed[k][i] = placement.origin[i];
-						for (auto axis = 0; axis < 3; axis++)
-						{
-							placed[k][i] += scale * rotation[i][axis] * triangle[k * 3 + axis];
-						}
-					}
-
-					points[k] = project(placed[k]);
-				}
-
-				const auto base_color = material::get_average_color(material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
-				const auto shade = get_shade(placed[0], placed[1], placed[2]);
-				draw_triangle(result, points, {base_color[0] * shade, base_color[1] * shade, base_color[2] * shade});
-			}
-
-			smodels++;
-		}
+			const auto base_color = part == scene_part::terrain ? terrain_color : material::get_average_color(material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
+			const auto shade = get_shade(a, b, c);
+			std::array<float, 3> points[3]{project(a), project(b), project(c)};
+			draw_triangle(result, points, {base_color[0] * shade, base_color[1] * shade, base_color[2] * shade});
+			drawn += part == scene_part::world;
+			smodels += part == scene_part::model_first;
+		});
 
 		const auto name = std::format("compass_map_{}", map_name);
 		const auto hud_image = write_image(std::format("i_{}_t7", name), result, target::IMG_SEMANTIC_2D, true);
 		const auto full_image = write_image(std::format("i_{}_full", name), result, target::IMG_SEMANTIC_2D, false);
 		material::dump_compass(name, hud_image, full_image);
+		write_preview(map_name, result);
 		ZONETOOL_INFO("map \"%s\": minimap \"%s\" from %u world triangles and %u static models, north yaw %g, corners %g %g .. %g %g", map_name.data(), name.data(), drawn, smodels,
 			frame->north_yaw, frame->mins[0], frame->mins[1], frame->maxs[0], frame->maxs[1]);
 		return name;

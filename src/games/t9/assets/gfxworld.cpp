@@ -580,6 +580,31 @@ namespace zonetool::t9
 		}
 	}
 
+	void static_level_fx_list::dump(StaticLevelFxList* asset)
+	{
+		std::string text = "name,effect,origin_x,origin_y,origin_z,pitch,yaw,roll,start_msec,scale,flags,unknown2c,unknown30,unknown34,targets\n";
+		for (auto i = 0u; asset->effects && i < asset->effectCount; i++)
+		{
+			const auto& effect = asset->effects[i];
+			text += std::format("{},{}", effect.name ? effect.name : "", effect.effect ? xhash_name(effect.effect->name) : "");
+			text += std::format(",{},{},{},{},{},{},{},{},{:x},{:x},{:x},{:x}", effect.origin[0], effect.origin[1], effect.origin[2], effect.angles[0], effect.angles[1],
+				effect.angles[2], effect.startOffsetMsec, effect.scale, effect.flags, effect.unknown2C[0], effect.unknown2C[1], effect.unknown2C[2]);
+
+			text += ",";
+			for (auto j = 0u; effect.targets && j < effect.targetCount; j++)
+			{
+				text += std::format("{}{}", j ? ";" : "", effect.targets[j].name ? effect.targets[j].name : "");
+			}
+
+			text += "\n";
+		}
+
+		filesystem::file file("maps/" + xhash_name(asset->name) + ".staticfx.csv");
+		file.open("wb");
+		file.write(text);
+		file.close();
+	}
+
 	void districts::dump(Districts* asset)
 	{
 		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index\n";

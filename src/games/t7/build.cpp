@@ -455,6 +455,16 @@ namespace zonetool::t7
 			std::filesystem::copy_file(workshop, filesystem::get_output_path() + "workshop.json", std::filesystem::copy_options::overwrite_existing);
 		}
 
+		if (const auto preview = std::filesystem::path("zone_source") / (name + ".previewimage.png"); std::filesystem::exists(preview))
+		{
+			std::filesystem::copy_file(preview, filesystem::get_output_path() + "previewimage.png", std::filesystem::copy_options::overwrite_existing);
+		}
+
+		if (const auto sounds = std::filesystem::path("zone_source") / "snd"; std::filesystem::exists(sounds))
+		{
+			std::filesystem::copy(sounds, filesystem::get_output_path() + "snd", std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+		}
+
 		if (const auto keys = get_stream_keys(context); !keys.empty())
 		{
 			const auto xpak_path = filesystem::get_output_path() + name + ".xpak";

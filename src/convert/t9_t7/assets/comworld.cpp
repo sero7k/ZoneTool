@@ -18,7 +18,7 @@ namespace zonetool::t9::converter::t7::comworld
 				return true;
 			}
 
-			return light.cosHalfFovOuter <= std::cos(std::numbers::pi_v<float> / 4.0f);
+			return light.cosHalfFovOuter <= std::cos(std::numbers::pi_v<float> * 80.0f / 180.0f);
 		}
 
 		bool is_convertible(const ComPrimaryLight& light)
@@ -97,10 +97,83 @@ namespace zonetool::t9::converter::t7::comworld
 			return converted;
 		}
 
+		target::ComPrimaryLight convert_spot(const ComPrimaryLight& source, const unsigned int index)
+		{
+			auto converted = convert_omni(source, index);
+			auto& light = converted.config;
+
+			float back[3];
+			std::copy_n(source.dir, 3, back);
+			const auto length = std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
+			for (auto& v : back)
+			{
+				v /= std::max(length, 1e-6f);
+			}
+
+			const float forward[3] = {-back[0], -back[1], -back[2]};
+			const float helper[3] = {std::abs(forward[2]) < 0.9f ? 0.0f : 1.0f, 0.0f, std::abs(forward[2]) < 0.9f ? 1.0f : 0.0f};
+			float right[3] = {forward[1] * helper[2] - forward[2] * helper[1], forward[2] * helper[0] - forward[0] * helper[2], forward[0] * helper[1] - forward[1] * helper[0]};
+			const auto right_length = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+			for (auto& v : right)
+			{
+				v /= right_length;
+			}
+
+			const float up[3] = {forward[1] * right[2] - forward[2] * right[1], forward[2] * right[0] - forward[0] * right[2], forward[0] * right[1] - forward[1] * right[0]};
+
+			const auto cos_outer = std::clamp(source.cosHalfFovOuter, 0.17f, 0.9999f);
+			const auto cos_inner = std::min(cos_outer + (1.0f - cos_outer) * std::clamp(source.feather, 0.0f, 1.0f), 0.99999f);
+			const auto tan_outer = std::sqrt(1.0f - cos_outer * cos_outer) / cos_outer;
+			const auto tan_inner = std::sqrt(1.0f - cos_inner * cos_inner) / cos_inner;
+			const auto apex_offset = std::max(source.apexOffset[0], 0.0f);
+			light.cut_off = std::max(source.radius, 1.0f);
+
+			float apex[3];
+			for (auto i = 0; i < 3; i++)
+			{
+				apex[i] = source.origin[i] + back[i] * apex_offset;
+			}
+
+			const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+			const auto near_plane = std::max(apex_offset + light.cut_on, 1.0f);
+			const auto far_plane = std::max(apex_offset + light.cut_off, near_plane + 1.0f);
+			const auto depth_scale = -near_plane / (far_plane - near_plane);
+			const auto depth_bias = near_plane * far_plane / (far_plane - near_plane);
+			const auto scale = 1.0f / tan_outer;
+			std::memset(light.nonSunShadowTransform, 0, sizeof(light.nonSunShadowTransform));
+			for (auto i = 0; i < 3; i++)
+			{
+				light.nonSunShadowTransform[i][0] = scale * right[i];
+				light.nonSunShadowTransform[i][1] = scale * up[i];
+				light.nonSunShadowTransform[i][2] = depth_scale * forward[i];
+				light.nonSunShadowTransform[i][3] = forward[i];
+			}
+
+			light.nonSunShadowTransform[3][0] = -scale * dot(right, apex);
+			light.nonSunShadowTransform[3][1] = -scale * dot(up, apex);
+			light.nonSunShadowTransform[3][2] = -depth_scale * dot(forward, apex) + depth_bias;
+			light.nonSunShadowTransform[3][3] = -dot(forward, apex);
+
+			light.type = target::LIGHT_TYPE_SPOT;
+			std::copy_n(back, 3, light.wldDir);
+			light.cosHalfFov = cos_outer;
+			light.cosHalfCull = cos_outer;
+			light.finalCosHalfFov = cos_outer;
+			light.roundness = 1.0f;
+			light.superellipse[0] = tan_inner / tan_outer;
+			light.superellipse[1] = 1.0f;
+			light.superellipse[2] = tan_inner / tan_outer;
+			light.superellipse[3] = 1.0f;
+			light.orthoDist = apex_offset;
+			std::copy_n(up, 3, light.bulbDirAndLength);
+			light.bulbDirAndLength[3] = 0.0f;
+			return converted;
+		}
+
 		std::vector<target::ComPrimaryLight> convert_lights(const Lighting* lighting, const std::string& map_name)
 		{
 			std::vector<target::ComPrimaryLight> lights;
-			auto narrow_spots = 0u;
+			auto spots = 0u;
 			auto invalid = 0u;
 			for (auto i = 0u; lighting && lighting->primaryLights && i < lighting->primaryLightCount; i++)
 			{
@@ -113,16 +186,12 @@ namespace zonetool::t9::converter::t7::comworld
 
 				if (!is_omni(light))
 				{
-					narrow_spots++;
+					spots++;
+					lights.emplace_back(convert_spot(light, static_cast<unsigned int>(lights.size())));
 					continue;
 				}
 
 				lights.emplace_back(convert_omni(light, static_cast<unsigned int>(lights.size())));
-			}
-
-			if (narrow_spots)
-			{
-				ZONETOOL_WARNING("comworld \"%s\": %u spot lights narrower than 90 degrees are not converted", map_name.data(), narrow_spots); // TODO: T7 spot fields
 			}
 
 			if (invalid)
@@ -130,7 +199,7 @@ namespace zonetool::t9::converter::t7::comworld
 				ZONETOOL_WARNING("comworld \"%s\": %u lights have no range or no finite color", map_name.data(), invalid);
 			}
 
-			ZONETOOL_INFO("comworld \"%s\": %zu primary lights", map_name.data(), lights.size());
+			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights", map_name.data(), lights.size(), spots);
 			return lights;
 		}
 	}

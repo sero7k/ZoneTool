@@ -11,7 +11,7 @@ namespace zonetool::t7
 			reader.read_string(alias->unknown10);
 			reader.read_string(alias->unknown18);
 			reader.read_string(alias->unknown28);
-			reader.read_string(alias->unknown40);
+			reader.read_string(alias->assetFileName);
 			reader.read_string(alias->unknown50);
 			reader.read_string(alias->unknown60);
 		}

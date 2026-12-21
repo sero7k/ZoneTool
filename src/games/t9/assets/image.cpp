@@ -107,7 +107,22 @@ namespace zonetool::t9
 				return {};
 			}
 
-			std::memcpy(scratch.GetPixels(), pixels, scratch.GetPixelsSize());
+			if (!is_cube(asset))
+			{
+				std::memcpy(scratch.GetPixels(), pixels, scratch.GetPixelsSize());
+				return scratch;
+			}
+
+			for (auto level = 0u; level < metadata.mipLevels; level++) // cube pixels are level-major
+			{
+				for (auto face = 0u; face < metadata.arraySize; face++)
+				{
+					const auto* image = scratch.GetImage(level, face, 0);
+					std::memcpy(image->pixels, pixels, image->slicePitch);
+					pixels += image->slicePitch;
+				}
+			}
+
 			return scratch;
 		}
 	}

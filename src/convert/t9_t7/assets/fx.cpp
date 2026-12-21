@@ -1,0 +1,463 @@
+#include <std_include.hpp>
+
+#include "../include.hpp"
+#include "fx.hpp"
+#include "material.hpp"
+#include "xmodel.hpp"
+
+namespace zonetool::t9::converter::t7::fx
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+
+		std::unordered_map<const FxEffectDef*, std::string> converted;
+
+		template <typename T>
+		const T* resolve(const XAssetType type, const T* asset)
+		{
+			if (!asset)
+			{
+				return nullptr;
+			}
+
+			const auto* loaded = static_cast<const T*>(db_find_asset(type, xhash_name(asset->name)));
+			return loaded ? loaded : asset;
+		}
+
+		std::optional<std::uint8_t> convert_type(const FxElemType type)
+		{
+			switch (type)
+			{
+			case FX_ELEM_TYPE_SPRITE_BILLBOARD:
+				return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
+			case FX_ELEM_TYPE_SPRITE_ORIENTED:
+				return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
+			case FX_ELEM_TYPE_SPRITE_ROTATED:
+				return target::FX_ELEM_TYPE_SPRITE_ROTATED;
+			case FX_ELEM_TYPE_TAIL:
+				return target::FX_ELEM_TYPE_TAIL;
+			case FX_ELEM_TYPE_LINE:
+				return target::FX_ELEM_TYPE_LINE;
+			case FX_ELEM_TYPE_CLOUD:
+				return target::FX_ELEM_TYPE_CLOUD;
+			case FX_ELEM_TYPE_MODEL:
+				return target::FX_ELEM_TYPE_MODEL;
+			case FX_ELEM_TYPE_DECAL:
+				return target::FX_ELEM_TYPE_DECAL;
+			case FX_ELEM_TYPE_RUNNER:
+				return target::FX_ELEM_TYPE_RUNNER;
+			default:
+				return {}; // TODO: trails, lights, sounds, lens flares, vector fields
+			}
+		}
+
+		std::array<std::uint32_t, 3> channel_value(const FxElemDef& elem, const FxCurveChannelIndex channel, const bool curve_b, const std::uint32_t key)
+		{
+			const auto components = channel == FX_CHANNEL_ROTATION ? 2u : channel == FX_CHANNEL_SCALE ? 3u : 1u;
+			const auto& curve = elem.channels[channel];
+			const auto start = curve_b ? curve.startB : curve.startA;
+			const auto count = curve_b ? curve.keyCountB : curve.keyCountA;
+
+			std::array<std::uint32_t, 3> value{};
+			if (!count)
+			{
+				const auto one = std::bit_cast<std::uint32_t>(1.0f);
+				const auto fallback = channel == FX_CHANNEL_COLOR ? 0xFFFFFFFFu : channel == FX_CHANNEL_SCALE && !curve_b ? one : 0u;
+				value.fill(fallback);
+				return value;
+			}
+
+			const auto at = start + std::min(key, count - 1u) * components;
+			for (auto i = 0u; i < components; i++)
+			{
+				value[i] = elem.values && at + i < elem.valueCount ? elem.values[at + i] : 0;
+			}
+
+			return value;
+		}
+
+		float channel_float(const FxElemDef& elem, const FxCurveChannelIndex channel, const bool curve_b, const std::uint32_t key)
+		{
+			const auto value = std::bit_cast<float>(channel_value(elem, channel, curve_b, key)[0]);
+			return std::isfinite(value) ? value : 0.0f;
+		}
+
+		void convert_visual_state(const FxElemDef& elem, const bool curve_b, const std::uint32_t key, target::FxElemVisualState& state)
+		{
+			const auto color = channel_value(elem, FX_CHANNEL_COLOR, curve_b, key)[0];
+			state.color[0] = static_cast<std::uint8_t>(color >> 16);
+			state.color[1] = static_cast<std::uint8_t>(color >> 8);
+			state.color[2] = static_cast<std::uint8_t>(color);
+			state.color[3] = static_cast<std::uint8_t>(color >> 24);
+
+			const auto rotation = channel_value(elem, FX_CHANNEL_ROTATION, curve_b, key);
+			state.rotationDelta = std::bit_cast<float>(rotation[0]);
+			state.rotationTotal = std::bit_cast<float>(rotation[1]);
+			state.size[0] = channel_float(elem, FX_CHANNEL_SIZE0, curve_b, key);
+			state.size[1] = channel_float(elem, FX_CHANNEL_SIZE1, curve_b, key);
+			state.scale = channel_float(elem, FX_CHANNEL_SCALE, curve_b, key);
+			state.emissive = channel_float(elem, FX_CHANNEL_EMISSIVE, curve_b, key);
+		}
+
+		target::FxElemVisStateSample* convert_visual_states(const FxElemDef& elem, utils::memory::allocator& allocator)
+		{
+			auto* samples = allocator.allocate_array<target::FxElemVisStateSample>(elem.recordCount + 1);
+			for (auto key = 0u; key <= elem.recordCount; key++)
+			{
+				convert_visual_state(elem, false, key, samples[key].base);
+				samples[key].base.unknown24 = 1.0f; // stock: every base sample of mp_nuketown_x
+				convert_visual_state(elem, true, key, samples[key].amplitude);
+			}
+
+			return samples;
+		}
+
+		template <typename T>
+		T* make_reference(const std::string& name, utils::memory::allocator& allocator)
+		{
+			auto* reference = allocator.allocate<T>();
+			reference->name = allocator.duplicate_string(name);
+			return reference;
+		}
+
+		target::Material* make_material(const Material* source, const FxElemType type, utils::memory::allocator& allocator)
+		{
+			source = resolve(ASSET_TYPE_MATERIAL, source);
+			if (!source)
+			{
+				return nullptr;
+			}
+
+			auto* material = allocator.allocate<target::Material>();
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, type == FX_ELEM_TYPE_CLOUD));
+			return material;
+		}
+
+		bool convert_visual(const FxElemVisual& source, const FxElemType type, target::FxElemVisuals& visual, utils::memory::allocator& allocator)
+		{
+			switch (type)
+			{
+			case FX_ELEM_TYPE_MODEL:
+			{
+				const auto* model = resolve(ASSET_TYPE_XMODEL, source.model);
+				if (!model || !xmodel::dump(model))
+				{
+					return false;
+				}
+
+				visual.model = make_reference<target::XModel>(xhash_name(model->name), allocator);
+				return true;
+			}
+			case FX_ELEM_TYPE_RUNNER:
+			{
+				const auto* effect = resolve(ASSET_TYPE_FX, source.effectDef);
+				const auto name = effect ? dump(effect) : std::string{};
+				visual.effectDef.name = name.empty() ? nullptr : allocator.duplicate_string(name);
+				return !name.empty();
+			}
+			default:
+				visual.material = make_material(source.material, type, allocator);
+				return visual.material != nullptr;
+			}
+		}
+
+		bool convert_visuals(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
+		{
+			if (source.elemType == FX_ELEM_TYPE_DECAL)
+			{
+				auto* marks = allocator.allocate_array<target::FxElemMarkVisuals>(source.visualCount);
+				for (auto i = 0u; source.visuals.decalArray && i < source.visualCount; i++)
+				{
+					marks[i].materials[0] = make_material(source.visuals.decalArray[i].materials[0], FX_ELEM_TYPE_DECAL, allocator);
+					marks[i].materials[1] = make_material(source.visuals.decalArray[i].materials[1], FX_ELEM_TYPE_DECAL, allocator);
+				}
+
+				elem.visuals.markArray = marks;
+				return source.visualCount != 0;
+			}
+
+			if (source.visualCount <= 1)
+			{
+				return convert_visual(source.visuals.instance, source.elemType, elem.visuals.instance, allocator);
+			}
+
+			auto* visuals = allocator.allocate_array<target::FxElemVisuals>(source.visualCount);
+			auto count = 0;
+			for (auto i = 0u; source.visuals.array && i < source.visualCount; i++)
+			{
+				if (convert_visual(source.visuals.array[i].visual, source.elemType, visuals[count], allocator))
+				{
+					count++;
+				}
+			}
+
+			elem.visualCount = static_cast<std::uint8_t>(count);
+			if (count == 1)
+			{
+				elem.visuals.instance = visuals[0];
+			}
+			else
+			{
+				elem.visuals.array = visuals;
+			}
+
+			return count != 0;
+		}
+
+		target::FxElemDefVisuals copy_visuals(const target::FxElemDef& elem, utils::memory::allocator& allocator) // stock: compute visuals equal the visuals
+		{
+			auto visuals = elem.visuals;
+			if (elem.elemType == target::FX_ELEM_TYPE_DECAL)
+			{
+				visuals.markArray = allocator.allocate_array<target::FxElemMarkVisuals>(elem.visualCount);
+				std::copy_n(elem.visuals.markArray, elem.visualCount, visuals.markArray);
+			}
+			else if (elem.visualCount > 1)
+			{
+				visuals.array = allocator.allocate_array<target::FxElemVisuals>(elem.visualCount);
+				std::copy_n(elem.visuals.array, elem.visualCount, visuals.array);
+			}
+
+			return visuals;
+		}
+
+		target::FxEffectDefRef convert_effect_reference(const FxEffectDef* source, utils::memory::allocator& allocator)
+		{
+			const auto* effect = resolve(ASSET_TYPE_FX, source);
+			const auto name = effect ? dump(effect) : std::string{};
+			return {.name = name.empty() ? nullptr : allocator.duplicate_string(name)};
+		}
+
+		std::optional<target::FxElemDef> convert_elem(const FxElemDef& source, utils::memory::allocator& allocator)
+		{
+			const auto type = convert_type(source.elemType);
+			if (!type)
+			{
+				return {};
+			}
+
+			target::FxElemDef elem{};
+			elem.elemType = *type;
+			elem.visualCount = source.visualCount;
+			elem.flags = source.flags; // TODO: flag bits shared with BO3 (0x1C0, 0x1000000, 0x2000000, 0x10000000) are a hint, others unverified
+			elem.extraFlags = source.extraFlags;
+			std::memcpy(&elem.spawn, &source.spawn, sizeof(elem.spawn));
+			std::memcpy(&elem.spawnRange, &source.spawnRange, sizeof(elem.spawnRange));
+			std::memcpy(&elem.fadeInRange, &source.fadeInRange, sizeof(elem.fadeInRange));
+			std::memcpy(&elem.fadeOutRange, &source.fadeOutRange, sizeof(elem.fadeOutRange));
+			elem.spawnFrustumCullRadius = source.spawnFrustumCullRadius;
+			std::memcpy(&elem.spawnDelayMsec, &source.spawnDelayMsec, sizeof(elem.spawnDelayMsec));
+			std::memcpy(&elem.lifeSpanMsec, &source.lifeSpanMsec, sizeof(elem.lifeSpanMsec));
+			std::memcpy(elem.spawnOrigin, source.spawnOrigin, sizeof(elem.spawnOrigin));
+			std::memcpy(&elem.spawnOffsetRadius, &source.spawnOffsetRadius, sizeof(elem.spawnOffsetRadius));
+			std::memcpy(&elem.spawnOffsetHeight, &source.spawnOffsetHeight, sizeof(elem.spawnOffsetHeight));
+			std::memcpy(elem.spawnAngles, source.spawnAngles, sizeof(elem.spawnAngles));
+			std::memcpy(elem.angularVelocity, source.angularVelocity, sizeof(elem.angularVelocity));
+			std::memcpy(&elem.initialRotation, &source.initialRotation, sizeof(elem.initialRotation));
+			std::memcpy(&elem.gravity, &source.gravity, sizeof(elem.gravity));
+			std::memcpy(&elem.reflectionFactor, &source.reflectionFactor, sizeof(elem.reflectionFactor));
+
+			elem.atlas.behavior = source.atlas.behavior;
+			elem.atlas.index = source.atlas.index;
+			elem.atlas.fps = source.atlas.fps;
+			elem.atlas.loopCount = source.atlas.loopCount;
+			elem.atlas.colIndexBits = source.atlas.colIndexBits;
+			elem.atlas.rowIndexBits = source.atlas.rowIndexBits;
+			elem.atlas.indexRange = source.atlas.entryCount[1] ? 0xFF : source.atlas.entryCount[0];
+
+			elem.velIntervalCount = source.velSampleCount;
+			elem.velSamples = allocator.allocate_array<target::FxElemVelStateSample>(source.velSampleCount + 1);
+			if (source.velSamples)
+			{
+				std::memcpy(elem.velSamples, source.velSamples, sizeof(target::FxElemVelStateSample) * (source.velSampleCount + 1));
+			}
+
+			elem.inhIntervalCount = source.sample2Count;
+			elem.inheritSamples = allocator.allocate_array<std::uint64_t>(source.sample2Count + 1);
+			if (source.samples2)
+			{
+				std::memcpy(elem.inheritSamples, source.samples2, sizeof(std::uint64_t) * (source.sample2Count + 1));
+			}
+
+			elem.attIntervalCount = source.sample3Count;
+			elem.attSamples = allocator.allocate_array<std::uint64_t>(source.sample3Count + 1);
+			if (source.samples3)
+			{
+				std::memcpy(elem.attSamples, source.samples3, sizeof(std::uint64_t) * (source.sample3Count + 1));
+			}
+
+			elem.visStateIntervalCount = source.recordCount;
+			elem.visSamples = convert_visual_states(source, allocator);
+
+			if (!convert_visuals(source, elem, allocator))
+			{
+				return {};
+			}
+
+			elem.computeVisuals = copy_visuals(elem, allocator);
+
+			elem.effectOnImpact = convert_effect_reference(source.effects[0], allocator);
+			elem.effectOnDeath = convert_effect_reference(source.effects[1], allocator);
+			// TODO: emitted and attached effects (effects[2], effects[3]) need the T9 emit distance and density fields
+
+			elem.alphaDissolve = 1.0f; // TODO: stock defaults of mp_nuketown_x, the T9 fields are not read yet
+			elem.falloffBeginAngle = 65;
+			elem.falloffEndAngle = 85;
+			elem.hdrScale = 1.0f;
+			elem.levelsInputMax = 1.0f;
+			elem.levelsOutputMax = 1.0f;
+			elem.emitDensity = {1.0f, 0.0f};
+			elem.emitSizeForDensity = 1.0f;
+			elem.attachedDensity = {1.0f, 0.0f};
+			elem.attachedSizeForDensity = 1.0f;
+			elem.libDefIndex = 0xFFFF;
+			elem.libVisualIndex = 0xFFFF;
+			return elem;
+		}
+
+		float get_extent(const target::FxElemDef& elem) // TODO: the stock bounds also hold the velocity travel
+		{
+			auto extent = elem.spawnOffsetRadius.base + std::abs(elem.spawnOffsetRadius.amplitude);
+			for (const auto& origin : elem.spawnOrigin)
+			{
+				extent += std::max(std::abs(origin.base), std::abs(origin.base + origin.amplitude));
+			}
+
+			auto size = 0.0f;
+			for (auto i = 0; elem.visSamples && i <= elem.visStateIntervalCount; i++)
+			{
+				const auto& sample = elem.visSamples[i];
+				size = std::max({size, std::abs(sample.base.size[0]) + std::abs(sample.amplitude.size[0]), std::abs(sample.base.size[1]) + std::abs(sample.amplitude.size[1])});
+			}
+
+			return extent + size;
+		}
+
+		std::int32_t get_life(const target::FxElemDef& elem)
+		{
+			return elem.spawnDelayMsec.base + elem.spawnDelayMsec.amplitude + elem.lifeSpanMsec.base + elem.lifeSpanMsec.amplitude;
+		}
+	}
+
+	std::string dump(const FxEffectDef* asset)
+	{
+		if (const auto found = converted.find(asset); found != converted.end())
+		{
+			return found->second;
+		}
+
+		const auto name = xhash_name(asset->name);
+		converted.emplace(asset, std::string{});
+
+		utils::memory::allocator allocator;
+		std::vector<target::FxElemDef> elems;
+		std::array<short, 3> counts{};
+		auto skipped = 0;
+		std::map<int, int> skipped_types;
+		auto index = 0u;
+		for (auto group = 0; group < 3; group++)
+		{
+			for (auto i = 0; i < asset->elemDefCounts[group]; i++, index++)
+			{
+				if (!asset->elemDefs)
+				{
+					continue;
+				}
+
+				if (auto elem = convert_elem(asset->elemDefs[index], allocator))
+				{
+					elems.emplace_back(*elem);
+					counts[group]++;
+				}
+				else
+				{
+					skipped++;
+					skipped_types[asset->elemDefs[index].elemType]++;
+				}
+			}
+		}
+
+		std::string skipped_text;
+		for (const auto& [type, count] : skipped_types)
+		{
+			skipped_text += std::format(" {}x type {}", count, type);
+		}
+
+		if (elems.empty())
+		{
+			ZONETOOL_WARNING("fx \"%s\": no element converted (%d skipped:%s)", name.data(), skipped, skipped_text.data());
+			return {};
+		}
+
+		auto* effect = allocator.allocate<target::FxEffectDef>();
+		effect->name = allocator.duplicate_string(name);
+		effect->elemDefCountLooping = counts[0];
+		effect->elemDefCountOneShot = counts[1];
+		effect->elemDefCountEmission = counts[2];
+		effect->occlusionQueryScaleRange = {1.0f, 0.0f}; // TODO: stock defaults; flags, bounds and total size are not converted yet
+		effect->libDefIndex = 0xFFFF;
+		effect->elemDefs = allocator.allocate_array<target::FxElemDef>(elems.size());
+		std::ranges::copy(elems, effect->elemDefs);
+
+		for (auto i = 0; i < counts[0]; i++)
+		{
+			effect->msecLoopingLife = std::max(effect->msecLoopingLife, get_life(elems[i]));
+		}
+
+		for (auto i = counts[0]; i < counts[0] + counts[1]; i++)
+		{
+			effect->msecNonLoopingLife = std::max(effect->msecNonLoopingLife, get_life(elems[i]));
+		}
+
+		auto extent = 32.0f;
+		for (const auto& elem : elems)
+		{
+			extent = std::max(extent, get_extent(elem));
+		}
+
+		for (auto& dim : effect->boundingBoxDim)
+		{
+			dim = extent;
+		}
+
+		if (skipped)
+		{
+			ZONETOOL_WARNING("fx \"%s\": %d of %zu elements not converted (%s)", name.data(), skipped, elems.size() + skipped, skipped_text.data() + 1);
+		}
+
+		write_asset(target::ASSET_TYPE_FX, effect, name);
+		converted[asset] = name;
+		return name;
+	}
+
+	std::vector<placed_effect> dump_placed(const StaticLevelFxList* asset, const std::string& map_name)
+	{
+		std::vector<placed_effect> placed;
+		auto waiting = 0u;
+		auto missing = 0u;
+		for (auto i = 0u; asset && asset->effects && i < asset->effectCount; i++)
+		{
+			const auto& source = asset->effects[i];
+			if (source.targetCount)
+			{
+				waiting++; // TODO: exploders
+				continue;
+			}
+
+			const auto* effect = resolve(ASSET_TYPE_FX, source.effect);
+			const auto name = effect ? dump(effect) : std::string{};
+			if (name.empty())
+			{
+				missing++;
+				continue;
+			}
+
+			placed.push_back({name, {source.origin[0], source.origin[1], source.origin[2]}, {source.angles[0], source.angles[1], source.angles[2]},
+				source.startOffsetMsec, source.scale});
+		}
+
+		ZONETOOL_INFO("fx \"%s\": %zu placed effects, %u wait for an exploder, %u with no converted effect", map_name.data(), placed.size(), waiting, missing);
+		return placed;
+	}
+}

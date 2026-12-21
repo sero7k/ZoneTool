@@ -35,13 +35,42 @@ namespace zonetool::t9::converter::t7::clipmap
 			return {v[0], v[1], v[2]};
 		}
 
-		void add_mesh_triangles(const ClipMapMesh& mesh, std::vector<collision_triangle>& triangles, std::set<std::uint16_t>& surfaces)
+		std::uint16_t get_material(std::vector<clip_material>& materials, const clip_material& material)
+		{
+			if (const auto found = std::ranges::find(materials, material); found != materials.end())
+			{
+				return static_cast<std::uint16_t>(found - materials.begin());
+			}
+
+			materials.push_back(material);
+			return static_cast<std::uint16_t>(materials.size() - 1);
+		}
+
+		clip_material get_surface_material(const ClipMapTable* table, const std::uint32_t surface)
+		{
+			if (!table || !table->values1 || surface >= table->valueCount)
+			{
+				return {0, target::CONTENTS_SOLID};
+			}
+
+			const auto value = table->values1[surface];
+			return {static_cast<std::uint32_t>(value), static_cast<std::uint32_t>(value >> 32)};
+		}
+
+		void add_mesh_triangles(const ClipMapMesh& mesh, const ClipMapTable* table, std::vector<collision_triangle>& triangles,
+			std::vector<clip_material>& materials)
 		{
 			for (auto i = 0u; mesh.meshLeaves && mesh.meshIndices && mesh.meshVertices && i < mesh.meshLeafCount; i++)
 			{
 				const auto& leaf = mesh.meshLeaves[i];
 				const auto first = static_cast<std::uint32_t>(leaf.firstTriangleHigh) << 9 | leaf.firstTriangleLow;
-				const auto material = static_cast<std::uint16_t>(leaf.surface + 1);
+				const auto surface = get_surface_material(table, leaf.surface);
+				if (!surface.contents)
+				{
+					continue;
+				}
+
+				const auto material = get_material(materials, surface);
 				for (auto triangle = first; triangle < first + leaf.triangleCount && 3 * (triangle + 1) <= mesh.meshIndexCount; triangle++)
 				{
 					collision_triangle corners{};
@@ -60,7 +89,6 @@ namespace zonetool::t9::converter::t7::clipmap
 					if (valid)
 					{
 						triangles.push_back(corners);
-						surfaces.insert(material);
 					}
 				}
 			}
@@ -196,49 +224,19 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 		}
 
-		void add_brush_triangles(const ClipMapMesh& mesh, const std::uint16_t material, std::vector<collision_triangle>& triangles,
+		void add_brush_triangles(const ClipMapMesh& mesh, std::vector<clip_material>& materials, std::vector<collision_triangle>& triangles,
 			const std::string& map_name)
 		{
-			auto converted = 0u;
 			auto skipped = 0u;
-			std::vector<vec3> points;
-			for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
+			auto empty = 0u;
+			const auto brushes = read_mesh_brushes(mesh, skipped, empty);
+			for (const auto& brush : brushes)
 			{
-				const auto& range = mesh.brushVertexRanges[i];
-				const auto first_vertex = static_cast<std::uint32_t>(range.firstVertex);
-				if (range.vertexCount < 4 || first_vertex + range.vertexCount > mesh.brushVertexCount)
-				{
-					skipped++;
-					continue;
-				}
-
-				points.clear();
-				auto bounds = box{};
-				for (auto vertex = first_vertex; vertex < first_vertex + range.vertexCount; vertex++)
-				{
-					points.push_back(to_vec3(mesh.brushVertices[vertex]));
-					bounds.include(points.back());
-				}
-
-				const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
-				const auto epsilon = 0.02 + extent * 1e-5;
-				const auto planes = find_hull_planes(points, epsilon);
-				if (planes.size() < 4)
-				{
-					skipped++;
-					continue;
-				}
-
-				for (const auto& plane : planes)
-				{
-					const vec3 normal{static_cast<float>(plane.normal[0]), static_cast<float>(plane.normal[1]), static_cast<float>(plane.normal[2])};
-					add_brush_face(points, normal, static_cast<float>(plane.distance), material, triangles);
-				}
-
-				converted++;
+				const auto faces = make_brush_faces(brush, get_material(materials, {0, brush.contents}));
+				triangles.insert(triangles.end(), faces.begin(), faces.end());
 			}
 
-			ZONETOOL_INFO("clipmap \"%s\": %u brushes as triangles", map_name.data(), converted);
+			ZONETOOL_INFO("clipmap \"%s\": %zu brushes as triangles, %u with no contents left out", map_name.data(), brushes.size(), empty);
 			if (skipped)
 			{
 				ZONETOOL_WARNING("clipmap \"%s\": %u brushes have fewer than 4 corners or no closed hull and are not converted", map_name.data(), skipped);
@@ -365,7 +363,8 @@ namespace zonetool::t9::converter::t7::clipmap
 			build_node(output, first_child + 1, triangles, bounds, items.subspan(half), material);
 		}
 
-		box add_collision(collision_output& output, const std::vector<collision_triangle>& triangles, target::cLeaf_t& leaf)
+		box add_collision(collision_output& output, const std::vector<collision_triangle>& triangles, const std::vector<clip_material>& materials,
+			target::cLeaf_t& leaf)
 		{
 			std::map<std::uint16_t, std::vector<std::uint32_t>> by_material;
 			std::vector<box> bounds(triangles.size());
@@ -379,7 +378,11 @@ namespace zonetool::t9::converter::t7::clipmap
 
 			leaf.firstCollAabbIndex = static_cast<target::uint>(output.aabb_trees.size());
 			leaf.collAabbCount = static_cast<target::uint>(by_material.size());
-			leaf.terrainContents = target::CONTENTS_SOLID;
+			for (const auto& [material, items] : by_material)
+			{
+				leaf.terrainContents |= materials[material].contents;
+			}
+
 			output.aabb_trees.resize(output.aabb_trees.size() + by_material.size());
 			auto slot = leaf.firstCollAabbIndex;
 			for (auto& [material, items] : by_material)
@@ -434,15 +437,230 @@ namespace zonetool::t9::converter::t7::clipmap
 			return result;
 		}
 
-		void fill_materials(target::ClipInfo& info, const std::set<std::uint16_t>& materials, utils::memory::allocator& allocator)
+		void fill_materials(target::ClipInfo& info, const std::vector<clip_material>& materials, utils::memory::allocator& allocator)
 		{
-			const auto count = materials.empty() ? 1u : static_cast<unsigned int>(*materials.rbegin()) + 1;
-			info.numMaterials = count;
-			info.materials = allocator.allocate_array<target::ClipMaterial>(count);
-			for (auto i = 0u; i < count; i++)
+			info.numMaterials = static_cast<unsigned int>(materials.size());
+			info.materials = allocator.allocate_array<target::ClipMaterial>(materials.size());
+			for (auto i = 0u; i < materials.size(); i++)
 			{
-				info.materials[i].name = allocator.duplicate_string(i == 0 ? "t9_brush" : std::format("t9_surface_{}", i - 1));
-				info.materials[i].contentFlags = target::CONTENTS_SOLID;
+				info.materials[i].name = allocator.duplicate_string(std::format("t9_clip_{}", i));
+				info.materials[i].surfaceFlags = static_cast<int>(materials[i].surface_flags);
+				info.materials[i].contentFlags = static_cast<target::contents_t>(materials[i].contents);
+			}
+		}
+	}
+
+	namespace
+	{
+		struct submodel_brush
+		{
+			target::cbrush_t brush;
+			std::uint32_t first_side;
+			std::uint32_t first_vert;
+		};
+
+		struct submodel_collision
+		{
+			std::vector<target::cplane_t> planes;
+			std::vector<target::cbrushside_t> sides;
+			std::vector<std::uint32_t> side_planes;
+			std::vector<vec3> verts;
+			std::vector<submodel_brush> brushes;
+			std::vector<target::cLeafBrushNode_t> nodes;
+			std::vector<std::vector<std::uint16_t>> node_brushes;
+			std::vector<target::cmodel_t> models;
+		};
+
+		int get_surface_flags(const std::uint32_t contents)
+		{
+			return contents & target::CONTENTS_GLASS ? 0x900000 : 0; // TODO: T9 brush surface types, 0x900000 on every stock glass brush side
+		}
+
+		target::cplane_t make_plane(const hull_plane& source)
+		{
+			target::cplane_t plane{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				plane.normal[axis] = static_cast<float>(source.normal[axis]);
+				plane.signbits |= static_cast<target::byte>(plane.normal[axis] < 0.0f ? 1 << axis : 0);
+			}
+
+			plane.dist = static_cast<float>(source.distance);
+			plane.type = 3;
+			return plane;
+		}
+
+		bool is_axial(const hull_plane& plane)
+		{
+			return std::ranges::any_of(plane.normal, [](const double value) { return std::abs(value) > 1.0 - 1e-6; });
+		}
+
+		std::optional<mesh_brush> read_mesh_hull(const ClipMapMesh& mesh, const ClipMapTable* table)
+		{
+			std::uint32_t contents = 0;
+			for (auto i = 0u; mesh.meshLeaves && i < mesh.meshLeafCount; i++)
+			{
+				contents |= get_surface_material(table, mesh.meshLeaves[i].surface).contents;
+			}
+
+			if (!contents || !mesh.meshVertices)
+			{
+				return {};
+			}
+
+			std::set<vec3> unique_points;
+			for (auto i = 0u; i < mesh.meshVertexCount; i++)
+			{
+				unique_points.insert(to_vec3(mesh.meshVertices[i]));
+			}
+
+			if (unique_points.size() < 4 || unique_points.size() > 128)
+			{
+				return {};
+			}
+
+			mesh_brush brush{contents, std::vector<vec3>(unique_points.begin(), unique_points.end())};
+			for (const auto& point : brush.points)
+			{
+				brush.bounds.include(point);
+			}
+
+			const auto& bounds = brush.bounds;
+			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+			brush.planes = find_hull_planes(brush.points, 0.02 + extent * 1e-5);
+			if (brush.planes.size() < 4)
+			{
+				return {};
+			}
+
+			return brush;
+		}
+
+		void add_submodel(submodel_collision& output, const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty,
+			unsigned int& hulls)
+		{
+			auto source_brushes = read_mesh_brushes(mesh, skipped, empty);
+			if (source_brushes.empty())
+			{
+				if (auto hull = read_mesh_hull(mesh, table))
+				{
+					source_brushes.emplace_back(std::move(*hull)); // TODO: T9 triangle mesh as its convex hull
+					hulls++;
+				}
+			}
+
+			auto& model = output.models.emplace_back();
+			box bounds;
+			std::uint32_t contents = 0;
+			auto& node_brushes = output.node_brushes.emplace_back();
+			for (const auto& source : source_brushes)
+			{
+				auto& record = output.brushes.emplace_back();
+				record.first_side = static_cast<std::uint32_t>(output.sides.size());
+				record.first_vert = static_cast<std::uint32_t>(output.verts.size());
+				auto& brush = record.brush;
+				std::ranges::copy(source.bounds.min, brush.mins);
+				std::ranges::copy(source.bounds.max, brush.maxs);
+				brush.contents = static_cast<target::contents_t>(source.contents);
+				for (auto side = 0; side < 2; side++)
+				{
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						brush.axial_cflags[side][axis] = static_cast<target::contents_t>(source.contents);
+						brush.axial_sflags[side][axis] = get_surface_flags(source.contents);
+					}
+				}
+
+				for (const auto& plane : source.planes)
+				{
+					if (is_axial(plane))
+					{
+						continue;
+					}
+
+					output.side_planes.push_back(static_cast<std::uint32_t>(output.planes.size()));
+					output.planes.push_back(make_plane(plane));
+					auto& side = output.sides.emplace_back();
+					side.cflags = static_cast<target::contents_t>(source.contents);
+					side.sflags = get_surface_flags(source.contents);
+				}
+
+				brush.numsides = static_cast<target::uint>(output.sides.size() - record.first_side);
+				brush.numverts = static_cast<target::uint>(source.points.size());
+				output.verts.insert(output.verts.end(), source.points.begin(), source.points.end());
+				node_brushes.push_back(static_cast<std::uint16_t>(output.brushes.size() - 1));
+				bounds.include(source.bounds);
+				contents |= source.contents;
+			}
+
+			auto& node = output.nodes.emplace_back();
+			node.leafBrushCount = static_cast<__int16>(node_brushes.size());
+			node.contents = static_cast<target::contents_t>(contents);
+			if (bounds.empty())
+			{
+				return;
+			}
+
+			float extent[3]{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				model.mins[axis] = bounds.min[axis] - 1.0f; // stock glass models: brush bounds +1, leaf bounds +0.125
+				model.maxs[axis] = bounds.max[axis] + 1.0f;
+				model.leaf.mins[axis] = bounds.min[axis] - 0.125f;
+				model.leaf.maxs[axis] = bounds.max[axis] + 0.125f;
+				extent[axis] = std::max(std::abs(model.mins[axis]), std::abs(model.maxs[axis]));
+			}
+
+			model.radius = std::sqrt(extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]);
+			model.leaf.brushContents = static_cast<target::contents_t>(contents);
+			model.leaf.leafBrushNode = static_cast<target::intptr_t_0>(output.nodes.size() - 1);
+		}
+
+		void fill_submodels(target::clipMap_t& converted, submodel_collision& output, const target::cmodel_t& world_model, utils::memory::allocator& allocator)
+		{
+			auto& info = converted.info;
+			info.planeCount = static_cast<int>(output.planes.size());
+			info.planes = copy_vector(output.planes, allocator);
+			info.numBrushSides = static_cast<target::uint>(output.sides.size());
+			info.brushsides = copy_vector(output.sides, allocator);
+			for (auto i = 0u; i < output.sides.size(); i++)
+			{
+				info.brushsides[i].plane = &info.planes[output.side_planes[i]];
+			}
+
+			info.numBrushVerts = static_cast<target::uint>(output.verts.size());
+			info.brushVerts = reinterpret_cast<target::vec3_t*>(copy_vector(output.verts, allocator));
+			info.numBrushes = static_cast<std::uint16_t>(output.brushes.size());
+			info.brushes = allocator.allocate_array<target::cbrush_t>(output.brushes.size());
+			info.brushBounds = allocator.allocate_array<target::Bounds>(output.brushes.size()); // zero for every stock glass brush
+			info.brushContents = allocator.allocate_array<target::contents_t>(output.brushes.size());
+			for (auto i = 0u; i < output.brushes.size(); i++)
+			{
+				auto& brush = info.brushes[i];
+				brush = output.brushes[i].brush;
+				brush.sides = brush.numsides ? &info.brushsides[output.brushes[i].first_side] : nullptr;
+				brush.verts = brush.numverts ? &info.brushVerts[output.brushes[i].first_vert] : nullptr;
+			}
+
+			std::vector<std::uint16_t> leaf_brushes;
+			info.leafbrushNodesCount = static_cast<target::uint>(output.nodes.size());
+			info.leafbrushNodes = copy_vector(output.nodes, allocator);
+			for (auto i = 0u; i < output.nodes.size(); i++)
+			{
+				info.leafbrushNodes[i].data.leaf.brushes = copy_vector(output.node_brushes[i], allocator);
+				leaf_brushes.insert(leaf_brushes.end(), output.node_brushes[i].begin(), output.node_brushes[i].end());
+			}
+
+			info.numLeafBrushes = static_cast<target::uint>(leaf_brushes.size());
+			info.leafbrushes = copy_vector(leaf_brushes, allocator);
+
+			converted.numSubModels = static_cast<target::uint>(output.models.size() + 1);
+			converted.cmodels = allocator.allocate_array<target::cmodel_t>(converted.numSubModels);
+			converted.cmodels[0] = world_model;
+			for (auto i = 0u; i < output.models.size(); i++)
+			{
+				converted.cmodels[i + 1] = output.models[i];
+				converted.cmodels[i + 1].leaf.firstCollAabbIndex = static_cast<target::uint>(converted.aabbTreeCount);
 			}
 		}
 	}
@@ -453,6 +671,60 @@ namespace zonetool::t9::converter::t7::clipmap
 		{
 			return static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32 | static_cast<std::uint32_t>(y);
 		}
+	}
+
+	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, unsigned int& skipped, unsigned int& empty)
+	{
+		std::vector<mesh_brush> brushes;
+		for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
+		{
+			const auto contents = mesh.brushes ? mesh.brushes[i].flags & 0x3FFFFFF : target::CONTENTS_SOLID; // bits 26..31: plane count
+			if (!contents)
+			{
+				empty++;
+				continue;
+			}
+
+			const auto& range = mesh.brushVertexRanges[i];
+			const auto first_vertex = static_cast<std::uint32_t>(range.firstVertex);
+			if (range.vertexCount < 4 || first_vertex + range.vertexCount > mesh.brushVertexCount)
+			{
+				skipped++;
+				continue;
+			}
+
+			mesh_brush brush{contents};
+			for (auto vertex = first_vertex; vertex < first_vertex + range.vertexCount; vertex++)
+			{
+				brush.points.push_back(to_vec3(mesh.brushVertices[vertex]));
+				brush.bounds.include(brush.points.back());
+			}
+
+			const auto& bounds = brush.bounds;
+			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+			brush.planes = find_hull_planes(brush.points, 0.02 + extent * 1e-5);
+			if (brush.planes.size() < 4)
+			{
+				skipped++;
+				continue;
+			}
+
+			brushes.emplace_back(std::move(brush));
+		}
+
+		return brushes;
+	}
+
+	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, const std::uint16_t material)
+	{
+		std::vector<collision_triangle> triangles;
+		for (const auto& plane : brush.planes)
+		{
+			const vec3 normal{static_cast<float>(plane.normal[0]), static_cast<float>(plane.normal[1]), static_cast<float>(plane.normal[2])};
+			add_brush_face(brush.points, normal, static_cast<float>(plane.distance), material, triangles);
+		}
+
+		return triangles;
 	}
 
 	ground_query::ground_query(std::vector<collision_triangle> triangles) : triangles_(std::move(triangles))
@@ -506,7 +778,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		return result;
 	}
 
-	std::optional<ground_query> dump(const ClipMap* asset, const std::string& map_name)
+	std::optional<ground_query> dump(const ClipMap* asset, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
 		{
@@ -518,20 +790,15 @@ namespace zonetool::t9::converter::t7::clipmap
 		const auto& mesh = asset->meshes[0];
 
 		std::vector<collision_triangle> triangles;
-		std::set<std::uint16_t> materials{0};
-		add_mesh_triangles(mesh, triangles, materials);
+		std::vector<clip_material> materials;
+		add_mesh_triangles(mesh, asset->table, triangles, materials);
 		const auto mesh_triangles = triangles.size();
-		add_brush_triangles(mesh, 0, triangles, map_name);
-		const auto terrain_material = static_cast<std::uint16_t>(*materials.rbegin() + 1);
-		const auto terrain_first = triangles.size();
-		add_terrain_triangles(asset->regionList, terrain_material, triangles, map_name);
-		if (triangles.size() > terrain_first)
+		add_brush_triangles(mesh, materials, triangles, map_name);
+		add_terrain_triangles(asset->regionList, get_material(materials, {0, target::CONTENTS_SOLID}), triangles, map_name);
+		if (asset->meshCount > 1 + submodels.size())
 		{
-			materials.insert(terrain_material);
-		}
-		if (asset->meshCount > 1)
-		{
-			ZONETOOL_WARNING("clipmap \"%s\": %u T9 clip meshes after the first are not converted", map_name.data(), asset->meshCount - 1); // TODO: brush models
+			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes after the first are not used by an entity and are not converted", map_name.data(),
+				asset->meshCount - 1 - submodels.size());
 		}
 
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
@@ -539,24 +806,33 @@ namespace zonetool::t9::converter::t7::clipmap
 		converted->name = allocator.duplicate_string(world_name);
 		converted->isInUse = 1;
 
+		submodel_collision submodel_output;
+		auto& node_plane = submodel_output.planes.emplace_back();
+		node_plane.normal[2] = 1.0f;
+		node_plane.type = 2;
+		submodel_output.nodes.emplace_back();
+		submodel_output.node_brushes.emplace_back();
+		auto skipped_brushes = 0u;
+		auto empty_brushes = 0u;
+		auto hull_brushes = 0u;
+		for (const auto* submodel : submodels)
+		{
+			add_submodel(submodel_output, *submodel, asset->table, skipped_brushes, empty_brushes, hull_brushes);
+		}
+
 		auto& info = converted->info;
-		info.planeCount = 1;
-		info.planes = allocator.allocate_array<target::cplane_t>(1);
-		info.planes[0].normal[2] = 1.0f;
-		info.planes[0].type = 2;
 		fill_materials(info, materials, allocator);
 
 		converted->numLeafs = 2;
 		converted->leafs = allocator.allocate_array<target::cLeaf_t>(2);
 		collision_output output;
-		const auto world_bounds = add_collision(output, triangles, converted->leafs[1]);
+		const auto world_bounds = add_collision(output, triangles, materials, converted->leafs[1]);
 
 		info.nuinds = static_cast<target::uint>(output.unique_indices.size());
 		info.uinds = copy_vector(output.unique_indices, allocator);
 
 		converted->numNodes = 1;
 		converted->nodes = allocator.allocate_array<target::cNode_t>(1);
-		converted->nodes[0].plane = &info.planes[0];
 		converted->nodes[0].children[0] = -2;
 		converted->nodes[0].children[1] = -2;
 
@@ -570,14 +846,20 @@ namespace zonetool::t9::converter::t7::clipmap
 		converted->aabbTreeCount = static_cast<int>(output.aabb_trees.size());
 		converted->aabbTrees = copy_vector(output.aabb_trees, allocator);
 
-		converted->numSubModels = 1;
-		converted->cmodels = allocator.allocate_array<target::cmodel_t>(1);
-		auto& world_model = converted->cmodels[0];
+		target::cmodel_t world_model{};
 		if (!world_bounds.empty())
 		{
 			std::ranges::copy(world_bounds.min, world_model.mins);
 			std::ranges::copy(world_bounds.max, world_model.maxs);
 			world_model.radius = length(subtract(world_bounds.max, world_bounds.min)) * 0.5f;
+		}
+
+		fill_submodels(*converted, submodel_output, world_model, allocator);
+		converted->nodes[0].plane = &info.planes[0];
+		if (!submodels.empty())
+		{
+			ZONETOOL_INFO("clipmap \"%s\": %zu brush models, %u brushes, %u sides, %u skipped, %u empty, %u mesh hulls", map_name.data(), submodels.size(),
+				info.numBrushes, info.numBrushSides, skipped_brushes, empty_brushes, hull_brushes);
 		}
 
 		converted->mapEnts = allocator.allocate<target::MapEnts>();
@@ -587,6 +869,11 @@ namespace zonetool::t9::converter::t7::clipmap
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh and %zu brush triangles, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
 			mesh_triangles, triangles.size() - mesh_triangles, output.aabb_trees.size(), output.partitions.size(), output.verts.size());
 		write_asset(target::ASSET_TYPE_CLIPMAP, converted, world_name);
+		std::erase_if(triangles, [&](const collision_triangle& triangle)
+		{
+			return !(materials[triangle.material].contents & target::CONTENTS_PLAYER_MASK);
+		});
+
 		return ground_query(std::move(triangles));
 	}
 }

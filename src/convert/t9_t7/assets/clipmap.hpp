@@ -43,6 +43,14 @@ namespace zonetool::t9::converter::t7::clipmap
 		}
 	};
 
+	struct clip_material
+	{
+		std::uint32_t surface_flags;
+		std::uint32_t contents;
+
+		auto operator<=>(const clip_material&) const = default;
+	};
+
 	struct collision_output
 	{
 		std::vector<zonetool::t7::CollisionAabbTree> aabb_trees;
@@ -52,6 +60,14 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::vector<std::uint32_t> unique_indices;
 		std::vector<std::array<vec3, 3>> tri_verts;
 		std::map<vec3, std::uint32_t> vert_lookup;
+	};
+
+	struct mesh_brush
+	{
+		std::uint32_t contents;
+		std::vector<vec3> points;
+		std::vector<hull_plane> planes;
+		box bounds;
 	};
 
 	class ground_query
@@ -65,5 +81,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> cells_;
 	};
 
-	std::optional<ground_query> dump(const ClipMap* asset, const std::string& map_name);
+	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, unsigned int& skipped, unsigned int& empty);
+	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
+	std::optional<ground_query> dump(const ClipMap* asset, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name);
 }

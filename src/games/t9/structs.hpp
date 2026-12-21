@@ -318,12 +318,18 @@ namespace zonetool::t9
 	struct SndAsset
 	{
 		XHash name;
-		char __pad0[0x10];
+		std::uint32_t frameCount;
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t unknownE;
+		std::uint8_t format;
+		std::uint32_t unknown10;
+		std::uint32_t payloadSize;
 		std::uint32_t extraSize;
 		std::uint8_t* extra;
 		std::uint32_t dataSize;
 		std::uint8_t* data;
-		char __pad1[0x8];
+		std::uint64_t streamHash;
 		StreamKey* streamKey;
 		char __pad2[0x10];
 	};
@@ -989,7 +995,10 @@ namespace zonetool::t9
 	struct Material
 	{
 		XHash name;
-		char __pad0[0x18];
+		char __pad0[0x12];
+		std::uint8_t textureAtlasRowCount;
+		std::uint8_t textureAtlasColumnCount;
+		char __pad1C[0x4];
 		std::uint32_t surfaceTypeBits;
 		std::uint32_t contents;
 		MaterialTechniqueSet* techniqueSet;
@@ -1469,7 +1478,13 @@ namespace zonetool::t9
 
 	enum FxElemType : std::uint8_t
 	{
+		FX_ELEM_TYPE_SPRITE_BILLBOARD = 0,
+		FX_ELEM_TYPE_SPRITE_ORIENTED = 1,
+		FX_ELEM_TYPE_SPRITE_ROTATED = 2,
+		FX_ELEM_TYPE_TAIL = 3,
+		FX_ELEM_TYPE_LINE = 4,
 		FX_ELEM_TYPE_TRAIL = 5,
+		FX_ELEM_TYPE_CLOUD = 6,
 		FX_ELEM_TYPE_MODEL = 7,
 		FX_ELEM_TYPE_LIGHT = 8,
 		FX_ELEM_TYPE_UNKNOWN_9 = 9,
@@ -1549,12 +1564,62 @@ namespace zonetool::t9
 
 	struct SurfaceFxTable;
 
+	struct FxFloatRange
+	{
+		float base;
+		float amplitude;
+	};
+
+	struct FxIntRange
+	{
+		std::int32_t base;
+		std::int32_t amplitude;
+	};
+
+	struct FxSpawnDef
+	{
+		std::int32_t intervalMsec;
+		std::int32_t count;
+		FxIntRange spawnCount;
+	};
+
+	struct FxElemAtlas
+	{
+		std::uint8_t behavior;
+		std::uint8_t index;
+		std::uint8_t fps;
+		std::uint8_t loopCount;
+		std::uint8_t colIndexBits;
+		std::uint8_t rowIndexBits;
+		std::uint8_t entryCount[2];
+	};
+
+	struct FxCurveChannel
+	{
+		std::uint32_t startA;
+		std::uint32_t startB;
+		std::uint16_t keyCountA;
+		std::uint16_t keyCountB;
+	};
+
+	enum FxCurveChannelIndex
+	{
+		FX_CHANNEL_COLOR = 0,
+		FX_CHANNEL_ROTATION = 1,
+		FX_CHANNEL_SIZE0 = 2,
+		FX_CHANNEL_SIZE1 = 3,
+		FX_CHANNEL_SCALE = 4,
+		FX_CHANNEL_EMISSIVE = 5,
+		FX_CHANNEL_COUNT = 12,
+	};
+
 	struct FxElemDef
 	{
 		FxElemVisuals visuals;
 		char __pad0[0x38];
 		FxElemVisuals secondaryVisuals;
-		char __pad1[0xC8];
+		char __pad1[0x38];
+		FxCurveChannel channels[FX_CHANNEL_COUNT];
 		FxElemExtendedDef extended;
 		FxElemVelSample* velSamples;
 		std::uint64_t* samples2;
@@ -1565,24 +1630,51 @@ namespace zonetool::t9
 		char __pad2[0x18];
 		FxEffectDef* effects[4];
 		SurfaceFxTable* surfaceFxTable;
-		char __pad3[0x164];
+		FxSpawnDef spawn;
+		std::int32_t flags;
+		std::int32_t extraFlags;
+		float spawnFrustumCullRadius;
+		FxIntRange spawnDelayMsec;
+		FxIntRange lifeSpanMsec;
+		FxFloatRange spawnRange;
+		FxFloatRange fadeInRange;
+		FxFloatRange fadeOutRange;
+		FxFloatRange spawnOrigin[3];
+		FxFloatRange spawnOffsetRadius;
+		FxFloatRange spawnOffsetHeight;
+		FxFloatRange spawnAngles[3];
+		FxFloatRange angularVelocity[3];
+		FxFloatRange initialRotation;
+		FxFloatRange gravity;
+		FxFloatRange reflectionFactor;
+		char __pad3[0xB0];
 		std::uint32_t valueCount;
 		char __pad4[0x38];
 		FxElemType elemType;
-		char __pad5[0x9];
+		FxElemAtlas atlas;
+		std::uint8_t unknown331;
 		std::uint8_t visualCount;
 		std::uint8_t velSampleCount;
 		std::uint8_t sample2Count;
 		std::uint8_t sample3Count;
 		std::uint8_t visSampleCount;
 		std::uint8_t recordCount;
-		char __pad6[0x8];
+		std::uint8_t cameraOffset;
+		char __pad6[0x7];
 	};
+
+	static_assert(sizeof(FxElemDef) == 0x340);
+	static_assert(offsetof(FxElemDef, channels) == 0x80);
+	static_assert(offsetof(FxElemDef, spawn) == 0x188);
+	static_assert(offsetof(FxElemDef, reflectionFactor) == 0x234);
+	static_assert(offsetof(FxElemDef, valueCount) == 0x2EC);
+	static_assert(offsetof(FxElemDef, atlas) == 0x329);
 
 	struct FxEffectDef
 	{
 		XHash name;
-		char __pad0[0x14];
+		char __pad0[0x10];
+		std::int32_t msecLife;
 		std::uint16_t elemDefCounts[3];
 		char __pad1[0x6];
 		FxElemDef* elemDefs;
@@ -1658,25 +1750,30 @@ namespace zonetool::t9
 
 	struct GlassDef
 	{
-		char __pad0[0x28];
+		XHash name;
+		char unknown8[0x20];
 		Material* materials[3];
-		char __pad1[0x18];
+		XHash sounds[3];
 		FxEffectDef* effects[2];
 	};
 
 	struct GlassEntry
 	{
 		GlassDef* def;
+		std::uint32_t index;
+		std::uint16_t clipMesh[2];
 		float origin[3];
 		float angles[3];
 		float mins[3];
 		float maxs[3];
 		float radius;
-		char __pad0[0x9];
-		std::uint8_t valueCount;
-		char __pad1[0x2];
-		std::uint32_t (*values)[2];
-		char __pad2[0x40];
+		std::uint8_t unknown44;
+		std::uint8_t outlineCount;
+		std::uint8_t unknown46;
+		char __pad0[0x1];
+		float (*outline)[2];
+		char unknown50[0x38];
+		char __pad1[0x8];
 	};
 
 	struct Glasses
@@ -1687,7 +1784,9 @@ namespace zonetool::t9
 		GlassEntry* entries;
 		std::uint8_t* data;
 		std::uint32_t dataSize;
-		char __pad1[0x2C];
+		char __pad1[0x4];
+		std::uint32_t limits[9];
+		char __pad2[0x4];
 	};
 
 	enum TriggerEntryType : std::uint16_t
@@ -1721,7 +1820,10 @@ namespace zonetool::t9
 		std::uint32_t entryCount;
 		char __pad0[0x4];
 		TriggerEntry* entries;
-		char __pad1[0x20];
+		std::int32_t clipModel;
+		std::uint32_t unknown14;
+		float origin[3];
+		char __pad1[0xC];
 	};
 
 	struct TriggerModel
@@ -2524,15 +2626,76 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
+	struct LightingProbeConfig
+	{
+		float origin[3];
+		float rotation[3][3];
+		float sizeMin[3];
+		float sizeMax[3];
+		float cullOrigin[3];
+		float cullRadius;
+		float resolution;
+		std::uint32_t gridDensity;
+		std::uint32_t gridDim[3];
+		float evcomp;
+		float brightnessAdjust;
+		float aoRange;
+		float aoStrength;
+		float aoStrengthDoubleSided;
+		float aoPower;
+		bool inpaintOccludedRays;
+		std::uint32_t adaptQuality;
+		std::uint32_t planeCount;
+		float clipPlanes[6][4];
+		std::uint32_t guid;
+		bool isDynamic;
+		bool isVolumetric;
+		bool isOverride;
+		std::uint32_t debugIndex[3];
+		std::uint32_t debugPhase;
+		std::uint32_t debugLineIndex;
+	};
+
+	struct LightingReflectionProbe
+	{
+		float exposure;
+		float avgCubeColor[3];
+		float volumeCoordMul[3][3];
+		float volumeCoordAdd[3][3];
+		std::uint16_t firstBlend;
+		std::uint16_t numBlends;
+		LightingProbeConfig config;
+		float exploderFade[2];
+		bool exploderDisabled[2];
+		std::int32_t umbraId;
+	};
+
+	struct LightingProbeBlend
+	{
+		float origin[3];
+		float rotation[3][3];
+		float sizeMin[3];
+		float sizeMax[3];
+		float blendMins[3];
+		float blendMaxs[3];
+		std::uint32_t faceCount;
+		float faces[24][4];
+		float blends[24];
+		float cullOrigin[3];
+		float cullRadius;
+		float evcomp;
+		bool negative;
+	};
+
 	struct LightingVolumeGroup
 	{
 		std::uint64_t imageCount;
 		GfxImage** images;
-		std::uint8_t (*records1)[0x178];
-		std::uint8_t (*records2)[0x25C];
+		LightingReflectionProbe* probes;
+		LightingProbeBlend* blends;
 		CpuOcclusionBuffer buffer;
-		std::uint32_t records1Count;
-		std::uint32_t records2Count;
+		std::uint32_t localProbeCount;
+		std::uint32_t blendCount;
 	};
 
 	struct LightingImageTriple
@@ -3747,9 +3910,18 @@ namespace zonetool::t9
 		std::uint32_t* cells;
 	};
 
+	struct GfxWorldVolumeCategory
+	{
+		std::uint16_t defaultRecords[4];
+		char unknown08[0x40];
+		std::uint32_t mask;
+		std::uint16_t counts[4];
+		std::uint32_t start;
+	};
+
 	struct GfxWorldCellData
 	{
-		char __pad0[0x528];
+		GfxWorldVolumeCategory categories[15];
 		std::uint32_t values1Count;
 		std::uint32_t values2Count;
 		std::uint32_t values3Count;
@@ -3843,7 +4015,12 @@ namespace zonetool::t9
 	struct StaticLevelFx
 	{
 		FxEffectDef* effect;
-		char __pad0[0x30];
+		float origin[3];
+		float angles[3];
+		std::int32_t startOffsetMsec;
+		float scale;
+		std::uint32_t flags;
+		std::uint32_t unknown2C[3];
 		std::uint32_t targetCount;
 		char __pad1[0x4];
 		const char* name;
@@ -3977,6 +4154,11 @@ namespace zonetool::t9
 	assert_sizeof(LightingProbeSlot, 0x70);
 	assert_sizeof(LightingProbeSet, 0x1D0);
 	assert_sizeof(LightingVolumeProbeSlot, 0x80);
+	assert_sizeof(LightingProbeConfig, 0x10C);
+	assert_sizeof(LightingReflectionProbe, 0x178);
+	assert_sizeof(LightingProbeBlend, 0x25C);
+	assert_offsetof(LightingReflectionProbe, config, 0x5C);
+	assert_offsetof(LightingReflectionProbe, umbraId, 0x174);
 	assert_sizeof(LightingVolumeGroup, 0x58);
 	assert_sizeof(LightingImageTriple, 0x20);
 	assert_sizeof(LightingModelRef, 0x28);
@@ -4078,6 +4260,7 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldVolumeEntry, 0xD8);
 	assert_sizeof(GfxWorldVolumeList, 0x20);
 	assert_sizeof(GfxWorldRuntimeGrid, 0x18);
+	assert_sizeof(GfxWorldVolumeCategory, 0x58);
 	assert_sizeof(GfxWorldCellData, 0x598);
 	assert_sizeof(GfxWorldModelRef, 0x50);
 	assert_sizeof(GfxWorld, 0x1F28);

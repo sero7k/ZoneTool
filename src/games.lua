@@ -142,6 +142,7 @@ games = {
 			gsc_tool.import_engine("iw8")
 		end,
 		t9_t7 = function()
+			dependencies.use(opus, flac)
 			gsc_tool.import_arc()
 		end,
 		iw8_iw9 = function()

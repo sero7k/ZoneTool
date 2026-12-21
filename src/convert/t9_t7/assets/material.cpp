@@ -486,7 +486,7 @@ namespace zonetool::t9::converter::t7::material
 			return loaded ? loaded : asset;
 		}
 
-		std::string convert(const Material* asset, const std::string& name, const char* techset)
+		std::string convert(const Material* asset, const std::string& name, const char* techset, const bool effect = false)
 		{
 			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
 			{
@@ -511,6 +511,12 @@ namespace zonetool::t9::converter::t7::material
 			auto* converted = allocator.allocate<target::Material>();
 			*converted = *donor->second;
 			converted->info.name = allocator.duplicate_string(name);
+			if (effect)
+			{
+				converted->info.textureAtlasRowCount = std::max<std::uint8_t>(asset->textureAtlasRowCount, 1);
+				converted->info.textureAtlasColumnCount = std::max<std::uint8_t>(asset->textureAtlasColumnCount, 1);
+			}
+
 			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
@@ -540,7 +546,7 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !has_swapped_color_and_normal(asset))
 				{
 					const auto* color = find_color_texture(asset);
-					const auto tint = color ? read_color_tint(asset) : std::nullopt;
+					const auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
 					const auto tinted = tint ? image::dump_tinted(color->image, tint->value, tint->mask, get_semantic(texture.nameHash)) : std::nullopt;
 					if (tinted)
 					{
@@ -571,7 +577,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
-	std::string dump_lut(const std::string& map_name) // TODO: stock BO3 LUT material
+	std::string dump_lut(const std::string& map_name, const unsigned int table) // TODO: stock BO3 LUT material
 	{
 		const auto name = std::format("luts_{}", map_name);
 		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
@@ -621,7 +627,7 @@ namespace zonetool::t9::converter::t7::material
 			ZONETOOL_WARNING("gfxworld \"%s\": no T9 LUT material \"lut_%s\", the grade is the identity", map_name.data(), map_name.data());
 		}
 
-		converted->textureTable->image = make_reference<target::GfxImage>(image::dump_grade_lut(std::format("img_luts_{}", map_name), grade), allocator);
+		converted->textureTable->image = make_reference<target::GfxImage>(image::dump_grade_lut(std::format("img_luts_{}", map_name), grade, table), allocator);
 		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 		return name;
 	}
@@ -776,6 +782,34 @@ namespace zonetool::t9::converter::t7::material
 		return nullptr;
 	}
 
+	const target::SndAlias* find_stock_sound_alias(const std::string_view name, const target::SndAliasList** list)
+	{
+		load_donors();
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				if (asset.type != target::ASSET_TYPE_SOUND)
+				{
+					continue;
+				}
+
+				const auto* bank = static_cast<const target::SndBank*>(asset.header);
+				for (auto i = 0; bank->alias && i < bank->aliasCount; i++)
+				{
+					const auto& candidate = bank->alias[i];
+					if (candidate.name && candidate.name == name && candidate.head && candidate.count > 0)
+					{
+						*list = &candidate;
+						return candidate.head;
+					}
+				}
+			}
+		}
+
+		return nullptr;
+	}
+
 	void set_bo3_folder(const std::filesystem::path& folder)
 	{
 		bo3_folder = folder;
@@ -881,6 +915,13 @@ namespace zonetool::t9::converter::t7::material
 		const auto* asset = resolve(source);
 		const auto list = get_world_list(asset);
 		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(asset, list));
+	}
+
+	std::string dump_effect(const Material* source, const bool cloud) // TODO: BO3 effect techsets by the T9 blend, convert natively
+	{
+		const auto* asset = resolve(source);
+		return convert(asset, (cloud ? "ec/" : "ei/") + xhash_name(asset->name),
+			cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a", true);
 	}
 
 	const Material* find_terrain_material(const TerrainGfx* terrain)

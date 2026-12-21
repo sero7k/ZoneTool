@@ -1,5 +1,8 @@
 #pragma once
 
+#include "fx.hpp"
+#include "glasses.hpp"
+
 namespace zonetool::t9::converter::t7::clipmap
 {
 	class ground_query;
@@ -14,6 +17,16 @@ namespace zonetool::t9::converter::t7::mapents
 		float north_yaw;
 	};
 
+	struct brush_entity
+	{
+		std::uint64_t group;
+		const ClipMapMesh* mesh;
+		std::uint32_t brush_model;
+	};
+
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
-	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::string& map_name);
+	std::set<std::string> find_script_sounds(const EntityList* entities);
+	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, std::uint32_t first_brush_model, const std::string& map_name);
+	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
+		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::string& map_name);
 }

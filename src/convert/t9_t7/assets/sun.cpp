@@ -4,6 +4,7 @@
 #include "comworld.hpp"
 #include "image.hpp"
 #include "material.hpp"
+#include "minimap.hpp"
 #include "sun.hpp"
 #include "xmodel.hpp"
 
@@ -278,6 +279,221 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		std::optional<std::vector<std::string>> make_probe_cube(const GfxImage* source)
+		{
+			if (zonetool::t9::image::is_placeholder(source))
+			{
+				if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(source->name))))
+				{
+					source = loaded;
+				}
+			}
+
+			auto cube = zonetool::t9::load_image(source);
+			if (!cube || cube->GetMetadata().arraySize != 6)
+			{
+				return {};
+			}
+
+			const auto& metadata = cube->GetMetadata();
+			auto first_level = 0u;
+			while (first_level < metadata.mipLevels && cube->GetImage(first_level, 0, 0)->width > reflection_probe_size)
+			{
+				first_level++;
+			}
+
+			const auto copy_blocks = metadata.format == DXGI_FORMAT_BC6H_UF16 && first_level + reflection_probe_levels <= metadata.mipLevels &&
+				cube->GetImage(first_level, 0, 0)->width == reflection_probe_size;
+			if (!copy_blocks)
+			{
+				DirectX::ScratchImage texels;
+				if (FAILED(DirectX::IsCompressed(metadata.format) ? DirectX::Decompress(cube->GetImages(), cube->GetImageCount(), metadata,
+					DXGI_FORMAT_R32G32B32A32_FLOAT, texels) : DirectX::Convert(cube->GetImages(), cube->GetImageCount(), metadata,
+					DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels)))
+				{
+					return {};
+				}
+
+				std::vector<DirectX::Image> faces;
+				for (auto face = 0u; face < 6; face++)
+				{
+					faces.emplace_back(*texels.GetImage(0, face, 0));
+				}
+
+				auto face_metadata = texels.GetMetadata();
+				face_metadata.mipLevels = 1;
+				DirectX::ScratchImage resized;
+				DirectX::ScratchImage mips;
+				if (FAILED(DirectX::Resize(faces.data(), faces.size(), face_metadata, reflection_probe_size, reflection_probe_size, DirectX::TEX_FILTER_LINEAR, resized)) ||
+					FAILED(DirectX::GenerateMipMaps(resized.GetImages(), resized.GetImageCount(), resized.GetMetadata(), DirectX::TEX_FILTER_LINEAR,
+						reflection_probe_levels, mips)))
+				{
+					return {};
+				}
+
+				auto encoded = image_compress::compress(mips, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+				if (!encoded)
+				{
+					return {};
+				}
+
+				cube = std::move(encoded);
+				first_level = 0;
+			}
+
+			std::vector<std::string> levels(reflection_probe_levels);
+			for (auto level = 0u; level < reflection_probe_levels; level++)
+			{
+				for (auto face = 0u; face < 6; face++)
+				{
+					const auto* image = cube->GetImage(first_level + level, face, 0);
+					levels[level].append(reinterpret_cast<const char*>(image->pixels), image->slicePitch);
+				}
+			}
+
+			return levels;
+		}
+
+		void convert_probe_config(target::GfxConfig_Probe& target_config, const LightingProbeConfig& source)
+		{
+			std::copy_n(source.origin, 3, target_config.origin);
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				std::copy_n(source.rotation[axis], 3, target_config.rotation[axis]);
+			}
+
+			std::copy_n(source.sizeMin, 3, target_config.size_min);
+			std::copy_n(source.sizeMax, 3, target_config.size_max);
+			std::copy_n(source.cullOrigin, 3, target_config.cullOrigin);
+			target_config.cullRadius = source.cullRadius;
+			target_config.resolution = source.resolution;
+			target_config.grid_density = source.gridDensity;
+			std::copy_n(source.gridDim, 3, target_config.gridDim);
+			target_config.evcomp = source.evcomp;
+			target_config.brightnessAdjust = source.brightnessAdjust;
+			target_config.ao_range = source.aoRange;
+			target_config.ao_strength = source.aoStrength;
+			target_config.ao_strength_double_sided = source.aoStrengthDoubleSided;
+			target_config.ao_power = source.aoPower;
+			target_config.inpaint_occluded_rays = source.inpaintOccludedRays;
+			target_config.adaptQuality = source.adaptQuality;
+			target_config.planeCount = source.planeCount;
+			for (auto plane = 0; plane < 6; plane++)
+			{
+				std::copy_n(source.clipPlanes[plane], 4, target_config.wldClipPlanes[plane]);
+			}
+
+			target_config.guid = source.guid;
+			target_config.isDynamic = source.isDynamic;
+			target_config.isVolumetric = source.isVolumetric;
+			target_config.isOverride = source.isOverride;
+		}
+
+		void convert_probe_blend(target::GfxConfig_ProbeBlend& target_blend, const LightingProbeBlend& source)
+		{
+			std::copy_n(source.origin, 3, target_blend.origin);
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				std::copy_n(source.rotation[axis], 3, target_blend.rotation[axis]);
+			}
+
+			std::copy_n(source.sizeMin, 3, target_blend.size_min);
+			std::copy_n(source.sizeMax, 3, target_blend.size_max);
+			std::copy_n(source.blendMins, 3, target_blend.blend_mins);
+			std::copy_n(source.blendMaxs, 3, target_blend.blend_maxs);
+			target_blend.faceCount = source.faceCount;
+			for (auto face = 0; face < 24; face++)
+			{
+				std::copy_n(source.faces[face], 4, target_blend.faces[face]);
+			}
+
+			std::copy_n(source.blends, 24, target_blend.blends);
+			std::copy_n(source.cullOrigin, 3, target_blend.cullOrigin);
+			target_blend.cullRadius = source.cullRadius;
+			target_blend.evcomp = source.evcomp;
+			target_blend.negative = source.negative;
+		}
+
+		bool build_t9_reflection_probes(target::GfxReflectionProbeArray& probes, const LightingVolumeGroup& group, const std::string& name,
+			utils::memory::allocator& allocator)
+		{
+			const auto probe_count = group.localProbeCount + 1u;
+			if (!group.probes)
+			{
+				return false;
+			}
+
+			if (!group.images || group.imageCount != probe_count)
+			{
+				ZONETOOL_WARNING("reflection probes \"%s\": %llu T9 cubes for %u probes", name.data(), static_cast<unsigned long long>(group.imageCount), probe_count);
+			}
+
+			auto missing = 0u;
+			const auto fallback = make_bc6h_block({1.0f, 1.0f, 1.0f});
+			std::vector<std::vector<std::string>> cubes(probe_count);
+			for (auto i = 0u; i < probe_count; i++)
+			{
+				if (auto cube = group.images && i < group.imageCount && group.images[i] ? make_probe_cube(group.images[i]) : std::nullopt)
+				{
+					cubes[i] = std::move(*cube);
+					continue;
+				}
+
+				missing++;
+				cubes[i].resize(reflection_probe_levels);
+				for (auto level = 0u; level < reflection_probe_levels; level++)
+				{
+					for (auto block = 0u; block < get_block_count(reflection_probe_size >> level, 1) * 6; block++)
+					{
+						cubes[i][level] += fallback;
+					}
+				}
+			}
+
+			std::string data;
+			for (auto level = 0u; level < reflection_probe_levels; level++) // mip-major
+			{
+				for (const auto& cube : cubes)
+				{
+					data += cube[level];
+				}
+			}
+
+			const auto all_levels = static_cast<unsigned int>(std::bit_width(reflection_probe_size));
+			const auto image_size = get_block_count(reflection_probe_size, all_levels) * 6 * probe_count * 16;
+			probes.probeImages = make_buffer_image(name, target::MAPTYPE_CUBE_ARRAY, target::IMG_CATEGORY_AUTO_GENERATED, DXGI_FORMAT_BC6H_UF16,
+				reflection_probe_size, reflection_probe_size, probe_count, reflection_probe_levels, image_size, allocator);
+			probes.pixelData = make_buffer(name, target::SWT_PROBE_ARRAY, data, false, allocator);
+			probes.localReflectionProbeCount = probe_count - 1;
+			probes.configs = allocator.allocate_array<target::GfxReflectionProbe>(probe_count);
+			for (auto i = 0u; i < probe_count; i++)
+			{
+				const auto& source = group.probes[i];
+				auto& config = probes.configs[i];
+				config.exposure = source.exposure;
+				std::copy_n(source.avgCubeColor, 3, config.avgCubeColor);
+				std::copy_n(source.volumeCoordMul[0], 3, config.volumeCoordMul);
+				std::copy_n(source.volumeCoordAdd[0], 3, config.volumeCoordAdd);
+				config.firstBlend = source.firstBlend;
+				config.numBlends = source.numBlends;
+				convert_probe_config(config.config, source.config);
+				std::copy_n(source.exploderFade, 2, config.exploderFade);
+				std::copy_n(source.exploderDisabled, 2, config.exploderDisabled);
+				config.umbraId = static_cast<int>(0x50000 | i); // TODO: Umbra probe ids, the tome holds no probes
+			}
+
+			probes.probeBlendsCount = group.blendCount;
+			probes.blends = allocator.allocate_array<target::GfxConfig_ProbeBlend>(std::max(group.blendCount, 1u));
+			for (auto i = 0u; group.blends && i < group.blendCount; i++)
+			{
+				convert_probe_blend(probes.blends[i], group.blends[i]);
+			}
+
+			ZONETOOL_INFO("reflection probes \"%s\": %u T9 probes, %u blends, %u cubes missing, exposure of the map probe %g", name.data(), probe_count,
+				group.blendCount, missing, group.probes[0].exposure);
+			return true;
+		}
+
 		void build_probe_volume(target::GfxProbeVolumeTextures& textures, const std::string& prefix, const std::string& map_name,
 			utils::memory::allocator& allocator)
 		{
@@ -383,21 +599,31 @@ namespace zonetool::t9::converter::t7::sun
 			return true;
 		}
 
-		void build_state(target::GfxSunVolume& volume, const unsigned int volume_index, const unsigned int state, const std::string& map_name,
-			const rgb& ambient, const state_dummies& dummies, const LightingModelRef* sky_ref, utils::memory::allocator& allocator)
+		bool build_state(target::GfxSunVolume& volume, const unsigned int volume_index, const unsigned int state, const std::string& map_name,
+			const rgb& ambient, const state_dummies& dummies, const LightingModelRef* sky_ref, const LightingVolumeGroup* probe_group,
+			utils::memory::allocator& allocator)
 		{
 			const auto prefix = std::format("volume{}_state{}", volume_index, state);
 			const auto is_main = volume_index == 0 && state == 0;
 			set_state_dummies(volume, state, dummies);
-			build_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map_name), is_main ? ambient : rgb{1.0f, 1.0f, 1.0f},
-				is_main ? 0x50000 : 0x50001, allocator);
+			const auto probe_name = std::format("{}_reflection_probes_{}", prefix, map_name);
+			const auto t9_probes = is_main && probe_group && build_t9_reflection_probes(volume.reflectionProbes[state], *probe_group, probe_name, allocator);
+			if (!t9_probes)
+			{
+				build_reflection_probes(volume.reflectionProbes[state], probe_name, is_main ? ambient : rgb{1.0f, 1.0f, 1.0f}, is_main ? 0x50000 : 0x50001, allocator);
+			}
+
 			build_probe_volume(volume.probeVolumes[state], prefix, map_name, allocator);
 			if (!is_main || !sky_ref || !build_sky(volume.skyboxes[state], volume.sun.settings[state], *sky_ref, map_name, allocator))
 			{
 				build_skybox(volume.skyboxes[state], std::format("skybox_{}_black_{}", map_name, prefix), allocator);
 			}
 			volume.exposureGrid[state].baseValue = 0.18f;
-			if (is_main && volume.sun.settings[0].intensity > 0.0f)
+			if (is_main && t9_probes)
+			{
+				volume.exposureGrid[state].baseValue = volume.reflectionProbes[state].configs[0].exposure;
+			}
+			else if (is_main && volume.sun.settings[0].intensity > 0.0f)
 			{
 				const auto exposure = volume.sun.settings[0].intensity / 2.8f; // TODO: T9 exposure, stock sun intensity / global probe exposure is 2.73 (Biodome) and 2.95 (Freerun)
 				for (auto i = 0u; i <= volume.reflectionProbes[state].localReflectionProbeCount; i++)
@@ -407,6 +633,8 @@ namespace zonetool::t9::converter::t7::sun
 
 				volume.exposureGrid[state].baseValue = exposure;
 			}
+
+			return t9_probes;
 		}
 
 		struct grid_sample
@@ -620,17 +848,40 @@ namespace zonetool::t9::converter::t7::sun
 			volume.probeVolumes[0].pixelData = make_buffer(volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, data, false, allocator);
 
 			auto& probes = volume.reflectionProbes[0];
+			float grid_mul[3]{};
+			float grid_add[3]{};
+			float grid_size[3]{};
 			for (auto i = 0u; i <= probes.localReflectionProbeCount; i++)
 			{
 				auto& probe = probes.configs[i];
+				const auto axis_aligned = probe.config.rotation[0][0] > 0.9999f && probe.config.rotation[1][1] > 0.9999f && probe.config.rotation[2][2] > 0.9999f;
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					const auto half = (set->maxs[axis] - set->mins[axis]) * 0.5f;
-					probe.config.origin[axis] = set->mins[axis] + half;
-					probe.config.size_min[axis] = probe.config.size_max[axis] = half;
-					const auto depth = axis == 2 ? dims[2] * 2 : dims[axis];
-					probe.volumeCoordMul[axis] = static_cast<float>(dims[axis] - 1) / depth; // stock: (gridDim - 1) / texture size
-					probe.volumeCoordAdd[axis] = 0.5f / depth;
+					if (i == 0)
+					{
+						const auto half = (set->maxs[axis] - set->mins[axis]) * 0.5f;
+						probe.config.origin[axis] = set->mins[axis] + half;
+						probe.config.size_min[axis] = probe.config.size_max[axis] = half;
+						const auto depth = axis == 2 ? dims[2] * 2 : dims[axis];
+						grid_mul[axis] = static_cast<float>(dims[axis] - 1) / depth; // stock: (gridDim - 1) / texture size
+						grid_add[axis] = 0.5f / depth;
+						grid_size[axis] = std::max(set->maxs[axis] - set->mins[axis], 1.0f);
+						probe.volumeCoordMul[axis] = grid_mul[axis];
+						probe.volumeCoordAdd[axis] = grid_add[axis];
+					}
+					else if (axis_aligned) // the local box placed in the map grid
+					{
+						const auto box_min = probe.config.origin[axis] - probe.config.size_min[axis];
+						const auto box_size = probe.config.size_min[axis] + probe.config.size_max[axis];
+						probe.volumeCoordMul[axis] = grid_mul[axis] * box_size / grid_size[axis];
+						probe.volumeCoordAdd[axis] = grid_add[axis] + grid_mul[axis] * (box_min - set->mins[axis]) / grid_size[axis];
+					}
+					else
+					{
+						probe.volumeCoordMul[axis] = 0.0f; // TODO: rotated local box samples the map grid at its centre
+						probe.volumeCoordAdd[axis] = grid_add[axis] + grid_mul[axis] * (probe.config.cullOrigin[axis] - set->mins[axis]) / grid_size[axis];
+					}
+
 					probe.config.gridDim[axis] = dims[axis];
 				}
 
@@ -704,6 +955,399 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
+		void set_exposure_probes(target::GfxSunVolume& volume, utils::memory::allocator& allocator)
+		{
+			const auto blend_width = 3.0f; // stock blend margin
+			auto& probes = volume.reflectionProbes[0];
+			auto& grid = volume.exposureGrid[0];
+			grid.nProbe = probes.localReflectionProbeCount;
+			grid.baseValue = probes.configs[0].exposure;
+			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
+			for (auto i = 0u; i < grid.nProbe; i++) // local probe i pairs with exposure probe i - 1
+			{
+				const auto& config = probes.configs[i + 1].config;
+				auto& exposure = grid.pEprobe[i];
+				std::copy_n(config.cullOrigin, 3, exposure.pos);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					exposure.size[axis] = (config.size_min[axis] + config.size_max[axis]) * 0.5f;
+				}
+
+				exposure.angles[1] = std::atan2(config.rotation[0][1], config.rotation[0][0]) * 180.0f / std::numbers::pi_v<float>;
+				exposure.value = probes.configs[0].exposure * 0.47f; // TODO: T9 exposure, stock exposure probe value / global probe exposure is 0.47 (Biodome, Freerun)
+				exposure.dX = exposure.dY = exposure.dZ = 1;
+				exposure.pData = allocator.allocate_array<std::uint16_t>(6);
+				std::fill_n(exposure.pData, 6, half_float::float_to_half(1.0f)); // TODO: T9 exposure, stock voxels hold 6 halves
+				exposure.numBlends = 1;
+				exposure.blends = allocator.allocate<target::GfxExposureProbeBlend>();
+				std::copy_n(exposure.pos, 3, exposure.blends[0].pos);
+				std::copy_n(exposure.size, 3, exposure.blends[0].size);
+				std::copy_n(exposure.angles, 3, exposure.blends[0].angles);
+				std::fill_n(exposure.blends[0].blendMins, 3, blend_width);
+				std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
+			}
+		}
+
+		struct shadow_tree_grid
+		{
+			unsigned int width;
+			unsigned int height;
+			float span;
+			std::vector<float> depth;
+		};
+
+		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
+		const auto shadow_tree_tolerance = 0.5f;
+
+		std::uint32_t make_constant_word(const float depth)
+		{
+			std::uint32_t bits;
+			std::memcpy(&bits, &depth, sizeof(bits));
+			return (bits >> 2) | 0x40000000; // depth_fill_from_sst reads the float as word << 2
+		}
+
+		struct shadow_block_range
+		{
+			float min = FLT_MAX;
+			float max = -FLT_MAX;
+			bool empty = true;
+		};
+
+		shadow_block_range get_block_range(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size)
+		{
+			shadow_block_range range;
+			for (auto y = y0; y < y0 + size; y++)
+			{
+				for (auto x = x0; x < x0 + size; x++)
+				{
+					const auto depth = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
+					if (depth == FLT_MAX)
+					{
+						continue;
+					}
+
+					range.empty = false;
+					range.min = std::min(range.min, depth);
+					range.max = std::max(range.max, depth);
+				}
+			}
+
+			return range;
+		}
+
+		float get_grid_depth(const shadow_tree_grid& grid, const unsigned int x, const unsigned int y)
+		{
+			const auto depth = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
+			return depth == FLT_MAX ? grid.span : depth;
+		}
+
+		std::vector<std::uint32_t> encode_shadow_block(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size)
+		{
+			const auto range = get_block_range(grid, x0, y0, size);
+			if (range.empty)
+			{
+				return {make_constant_word(grid.span)}; // stock empty roots hold the span (mp_nuketown_x, mp_sector)
+			}
+
+			auto max = range.max;
+			for (auto y = y0; y < y0 + size && max < grid.span; y++)
+			{
+				for (auto x = x0; x < x0 + size; x++)
+				{
+					if (grid.depth[static_cast<std::size_t>(y) * grid.width + x] == FLT_MAX)
+					{
+						max = grid.span;
+						break;
+					}
+				}
+			}
+
+			if (max - range.min <= shadow_tree_tolerance)
+			{
+				return {make_constant_word(range.min)};
+			}
+
+			if (size == 4)
+			{
+				const auto min_step = static_cast<std::uint32_t>(std::clamp(std::floor(range.min / grid.span * 16384.0f), 0.0f, 16383.0f));
+				const auto min = static_cast<float>(min_step) / 16384.0f * grid.span;
+				const auto scale_step = static_cast<std::uint32_t>(std::clamp(std::ceil((max - min) / grid.span * 32768.0f), 1.0f, 32767.0f));
+				const auto scale = static_cast<float>(scale_step) / 32768.0f * grid.span;
+				const auto narrow = scale / 255.0f <= shadow_tree_tolerance * 0.5f;
+				std::vector<std::uint32_t> words(narrow ? 5 : 9);
+				words[0] = (min_step << 15) | scale_step | (narrow ? 0x20000000u : 0u);
+				for (auto y = 0u; y < 4; y++)
+				{
+					for (auto x = 0u; x < 4; x++)
+					{
+						const auto value = (get_grid_depth(grid, x0 + x, y0 + y) - min) / scale;
+						if (narrow)
+						{
+							const auto sample = static_cast<std::uint32_t>(std::clamp(std::floor(value * 255.0f), 0.0f, 255.0f));
+							words[1 + y] |= sample << (x * 8);
+						}
+						else
+						{
+							const auto sample = static_cast<std::uint32_t>(std::clamp(std::floor(value * 65535.0f), 0.0f, 65535.0f));
+							words[1 + y * 2 + (x >> 1)] |= sample << ((x & 1) * 16);
+						}
+					}
+				}
+
+				return words;
+			}
+
+			const auto half = size / 2;
+			std::array<std::vector<std::uint32_t>, 4> children; // index (y bit << 1) | x bit
+			for (auto q = 0u; q < 4; q++)
+			{
+				children[q] = encode_shadow_block(grid, x0 + (q & 1) * half, y0 + (q >> 1) * half, half);
+			}
+
+			std::vector<std::uint32_t> words;
+			if (size >= 64)
+			{
+				words.resize(2);
+				std::uint32_t offset = 2;
+				for (auto q = 0u; q < 4; q++)
+				{
+					auto& node = words[q >> 1 ? 0 : 1];
+					node |= offset << ((q & 1) * 13);
+					offset += static_cast<std::uint32_t>(children[q].size());
+					words.insert(words.end(), children[q].begin(), children[q].end());
+				}
+
+				return words;
+			}
+
+			words.resize(1);
+			words.insert(words.end(), children[3].begin(), children[3].end());
+			for (auto q = 0u; q < 3; q++)
+			{
+				words[0] |= static_cast<std::uint32_t>(words.size()) << (q * 10);
+				words.insert(words.end(), children[q].begin(), children[q].end());
+			}
+
+			return words;
+		}
+
+		bool build_shadow_tree(target::GfxMultiResSST& sst, const Districts* districts, const TerrainRegionList* terrain, const target::GfxGlobalLightSettings& sun,
+			const float* world_mins, const float* world_maxs, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			const auto pitch = sun.pitch * std::numbers::pi_v<float> / 180.0f;
+			const auto yaw = sun.yaw * std::numbers::pi_v<float> / 180.0f;
+			const std::array<float, 3> forward{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)}; // stock wldToPinTransform column 2
+			if (forward[2] >= -0.05f)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": the sun is at the horizon, no sun shadow tree", map_name.data());
+				return false;
+			}
+
+			const std::array<float, 3> helper{0.0f, 0.0f, 1.0f};
+			std::array<float, 3> right{forward[1] * helper[2] - forward[2] * helper[1], forward[2] * helper[0] - forward[0] * helper[2], forward[0] * helper[1] - forward[1] * helper[0]};
+			const auto right_length = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
+			for (auto& v : right)
+			{
+				v /= right_length;
+			}
+
+			const std::array<float, 3> up{forward[1] * right[2] - forward[2] * right[1], forward[2] * right[0] - forward[0] * right[2], forward[0] * right[1] - forward[1] * right[0]};
+			const auto dot = [](const std::array<float, 3>& a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+
+			auto x_min = FLT_MAX, x_max = -FLT_MAX, y_min = FLT_MAX, y_max = -FLT_MAX;
+			for (auto corner = 0; corner < 8; corner++)
+			{
+				const float point[3] = {corner & 1 ? world_maxs[0] : world_mins[0], corner & 2 ? world_maxs[1] : world_mins[1], corner & 4 ? world_maxs[2] : world_mins[2]};
+				x_min = std::min(x_min, dot(right, point));
+				x_max = std::max(x_max, dot(right, point));
+				y_min = std::min(y_min, dot(up, point));
+				y_max = std::max(y_max, dot(up, point));
+			}
+
+			const auto extent = std::max(x_max - x_min, y_max - y_min);
+			const auto cell = std::max(2.0f, std::ceil(extent / (128.0f * 48.0f)));
+			const auto tiles_x = static_cast<unsigned int>(std::ceil((x_max - x_min) / (cell * 128.0f)));
+			const auto tiles_y = static_cast<unsigned int>(std::ceil((y_max - y_min) / (cell * 128.0f)));
+			const auto x_center = (x_min + x_max) * 0.5f;
+			const auto y_center = (y_min + y_max) * 0.5f;
+
+			shadow_tree_grid grid;
+			grid.width = tiles_x * 128;
+			grid.height = tiles_y * 128;
+			grid.depth.assign(static_cast<std::size_t>(grid.width) * grid.height, FLT_MAX);
+
+			auto z_min = FLT_MAX, z_max = -FLT_MAX;
+			std::vector<std::array<float, 9>> triangles;
+			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material*, const minimap::scene_part)
+			{
+				std::array<float, 9> projected{};
+				const float* points[3] = {a, b, c};
+				for (auto k = 0; k < 3; k++)
+				{
+					projected[k * 3 + 0] = (dot(right, points[k]) - x_center) / cell + grid.width * 0.5f;
+					projected[k * 3 + 1] = -(dot(up, points[k]) - y_center) / cell + grid.height * 0.5f;
+					projected[k * 3 + 2] = dot(forward, points[k]);
+				}
+
+				const auto lo_x = std::min({projected[0], projected[3], projected[6]});
+				const auto hi_x = std::max({projected[0], projected[3], projected[6]});
+				const auto lo_y = std::min({projected[1], projected[4], projected[7]});
+				const auto hi_y = std::max({projected[1], projected[4], projected[7]});
+				if (hi_x < 0.0f || hi_y < 0.0f || lo_x > grid.width || lo_y > grid.height)
+				{
+					return;
+				}
+
+				z_min = std::min({z_min, projected[2], projected[5], projected[8]});
+				z_max = std::max({z_max, projected[2], projected[5], projected[8]});
+				triangles.push_back(projected);
+			});
+
+			if (triangles.empty())
+			{
+				return false;
+			}
+
+			const auto z_offset = 8.0f - z_min;
+			grid.span = std::ceil((z_max - z_min + 16.0f) / 64.0f) * 64.0f;
+			const auto put = [&](const int x, const int y, const float depth)
+			{
+				if (x < 0 || y < 0 || x >= static_cast<int>(grid.width) || y >= static_cast<int>(grid.height))
+				{
+					return;
+				}
+
+				auto& slot = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
+				slot = std::min(slot, depth);
+			};
+
+			for (const auto& t : triangles)
+			{
+				const float px[3] = {t[0], t[3], t[6]}, py[3] = {t[1], t[4], t[7]}, pz[3] = {t[2] + z_offset, t[5] + z_offset, t[8] + z_offset};
+				for (auto k = 0; k < 3; k++)
+				{
+					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k]);
+				}
+
+				const auto area = (px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0]);
+				if (std::abs(area) < 1e-8f)
+				{
+					continue;
+				}
+
+				const auto x0 = std::max(0, static_cast<int>(std::floor(std::min({px[0], px[1], px[2]}))));
+				const auto x1 = std::min(static_cast<int>(grid.width) - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
+				const auto y0 = std::max(0, static_cast<int>(std::floor(std::min({py[0], py[1], py[2]}))));
+				const auto y1 = std::min(static_cast<int>(grid.height) - 1, static_cast<int>(std::ceil(std::max({py[0], py[1], py[2]}))));
+				for (auto y = y0; y <= y1; y++)
+				{
+					for (auto x = x0; x <= x1; x++)
+					{
+						const auto cx = x + 0.5f, cy = y + 0.5f;
+						const auto w0 = ((px[1] - cx) * (py[2] - cy) - (px[2] - cx) * (py[1] - cy)) / area;
+						const auto w1 = ((px[2] - cx) * (py[0] - cy) - (px[0] - cx) * (py[2] - cy)) / area;
+						const auto w2 = 1.0f - w0 - w1;
+						if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f)
+						{
+							continue;
+						}
+
+						put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2]);
+					}
+				}
+			}
+
+			std::vector<std::vector<std::uint32_t>> tiles(static_cast<std::size_t>(tiles_x) * tiles_y);
+			for (auto y = 0u; y < tiles_y; y++)
+			{
+				for (auto x = 0u; x < tiles_x; x++)
+				{
+					tiles[static_cast<std::size_t>(y) * tiles_x + x] = encode_shadow_block(grid, x * 128, y * 128, 128);
+				}
+			}
+
+			const unsigned int scales[3] = {8, 2, 1}; // root cells per tile and axis of each tree level
+			std::uint32_t root_offsets[3]{};
+			std::uint32_t root_words = 0;
+			for (auto level = 0; level < 3; level++)
+			{
+				root_offsets[level] = root_words;
+				root_words += tiles_x * scales[level] * tiles_y * scales[level];
+			}
+
+			std::vector<std::uint32_t> words(root_words);
+			std::vector<std::uint32_t> tile_addresses(tiles.size());
+			for (auto i = 0u; i < tiles.size(); i++)
+			{
+				tile_addresses[i] = static_cast<std::uint32_t>(words.size());
+				if (tiles[i].size() > 1)
+				{
+					words.insert(words.end(), tiles[i].begin(), tiles[i].end());
+				}
+			}
+
+			for (auto level = 0; level < 3; level++)
+			{
+				const auto width = tiles_x * scales[level];
+				for (auto y = 0u; y < tiles_y * scales[level]; y++)
+				{
+					for (auto x = 0u; x < width; x++)
+					{
+						const auto tile = (y / scales[level]) * tiles_x + x / scales[level];
+						const auto address = root_offsets[level] + y * width + x;
+						words[address] = tiles[tile].size() == 1 ? tiles[tile][0] : (1u << 25) | (tile_addresses[tile] - address); // root scale 1: cells across the whole tile
+					}
+				}
+			}
+
+			if (words.size() >= (1u << 25))
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": the sun shadow tree has %zu words, more than a root can reach", map_name.data(), words.size());
+				return false;
+			}
+
+			auto& config = sst.config;
+			config.mipDrop = 0;
+			std::copy_n(root_offsets, 3, config.rootOffsets);
+			auto& mip = config.uniformMip;
+			for (auto i = 0; i < 3; i++)
+			{
+				mip.wldToPinTransform[i][0] = right[i];
+				mip.wldToPinTransform[i][1] = up[i];
+				mip.wldToPinTransform[i][2] = forward[i];
+			}
+
+			mip.wldToPinTransform[3][0] = -x_center;
+			mip.wldToPinTransform[3][1] = -y_center;
+			mip.wldToPinTransform[3][2] = z_offset;
+			mip.wldToPinTransform[3][3] = 1.0f;
+			mip.dimensionInTiles[0] = static_cast<float>(tiles_x);
+			mip.dimensionInTiles[1] = static_cast<float>(tiles_y);
+			mip.inchesPerTexel = cell;
+			mip.spanInInches = grid.span;
+			mip.yaw = sun.yaw;
+			mip.pitch = sun.pitch;
+
+			const std::string data(reinterpret_cast<const char*>(words.data()), words.size() * sizeof(std::uint32_t));
+			auto* tree = allocator.allocate<target::GfxStreamedShadowTreeBuffer>();
+			set_buffer(tree->elements, std::format("shadowTree_{}", map_name), target::SWT_SST, data, false, allocator);
+			tree->mipCount = 1;
+			tree->mipByteOffsets = allocator.allocate<std::uint32_t>();
+			tree->mipElementCounts = allocator.allocate<std::uint32_t>();
+			tree->mipElementCounts[0] = static_cast<std::uint32_t>(words.size());
+			tree->totalElementCount = static_cast<std::uint32_t>(words.size());
+			tree->fallback = allocator.allocate<target::GfxShadowTreeBuffer>();
+			tree->fallback->elementStrideBytes = sizeof(std::uint32_t);
+			tree->fallback->elementCount = 1;
+			tree->fallback->elements = allocator.allocate_array<target::byte>(sizeof(std::uint32_t));
+			std::memcpy(tree->fallback->elements, &shadow_tree_far, sizeof(std::uint32_t));
+			sst.shadowTree = tree;
+
+			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles of %g units, %zu triangles, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell * 128.0f,
+				triangles.size(), grid.span, words.size());
+			return true;
+		}
+
 		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
@@ -725,7 +1369,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.intensity = state.sunIntensity * max_channel * comworld::light_unit_scale;
 			settings.specScale = 1.0f;
 			settings.penumbra_inches = 1.25f; // TODO: no T9 source, stock Biodome
-			settings.shadow = false; // TODO: convert the sun shadow tree
+			settings.shadow = false;
 			settings.unknown61 = 1;
 			settings.unknown70 = 4;
 			settings.exposureBias = 1.5f; // TODO: hint (CodLegacyClient FOREIGN_OWN_EXPOSURE), stock 0 and 1
@@ -863,7 +1507,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
-	void build(const Districts* asset, const std::string& map_name, const unsigned int light_count, target::GfxWorld& world,
+	void build(const Districts* asset, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, target::GfxWorld& world,
 		utils::memory::allocator& allocator)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -906,16 +1550,45 @@ namespace zonetool::t9::converter::t7::sun
 			set_sun(main.sun, *source_state, center);
 		}
 
+		const LightingVolumeGroup* probe_group = nullptr;
+		for (auto v = 0u; lighting && lighting->volumes && v < lighting->volumeCount; v++)
+		{
+			for (auto g = 0u; g < 4; g++)
+			{
+				const auto& group = lighting->volumes[v].groups[g];
+				ZONETOOL_INFO("gfxworld \"%s\": T9 probe group %u.%u: %llu cubes, %u local probes, %u blends, records %s", map_name.data(), v, g,
+					static_cast<unsigned long long>(group.imageCount), group.localProbeCount, group.blendCount, group.probes ? "yes" : "no");
+				if (!probe_group && group.probes)
+				{
+					probe_group = &group;
+				}
+			}
+		}
+		auto t9_probes = false;
 		world.sunVolumes[1].lightingStateMask = 1;
 		for (auto v = 0u; v < world.sunVolumeCount; v++)
 		{
 			for (auto state = 0u; state < 4; state++)
 			{
-				build_state(world.sunVolumes[v], v, state, map_name, ambient.value_or(rgb{1.0f, 1.0f, 1.0f}), dummies, sky_ref, allocator);
+				t9_probes |= build_state(world.sunVolumes[v], v, state, map_name, ambient.value_or(rgb{1.0f, 1.0f, 1.0f}), dummies, sky_ref, probe_group,
+					allocator);
 			}
 		}
 
-		set_world_probe(main, world.mins, world.maxs, allocator);
+		if (source_state && build_shadow_tree(main.multiResSST[0], asset, terrain, main.sun.settings[0], world.mins, world.maxs, map_name, allocator))
+		{
+			main.sun.settings[0].shadow = true;
+		}
+
+		if (t9_probes)
+		{
+			set_exposure_probes(main, allocator);
+		}
+		else
+		{
+			set_world_probe(main, world.mins, world.maxs, allocator);
+		}
+
 		build_light_grid_volume(main, lighting, map_name, allocator);
 		build_outdoor_volume(world, dummies, allocator);
 
@@ -934,6 +1607,5 @@ namespace zonetool::t9::converter::t7::sun
 			ZONETOOL_INFO("gfxworld \"%s\": reflection probe color %g %g %g from the T9 light grid", map_name.data(), (*ambient)[0], (*ambient)[1], (*ambient)[2]);
 		}
 
-		ZONETOOL_WARNING("gfxworld \"%s\": no sun shadows yet (stock dummy data)", map_name.data());
 	}
 }
