@@ -206,6 +206,33 @@ namespace zonetool::t9::converter::t7::material
 			return common_images.contains(name) ? "," + name : get_default_image(texture); // TODO: map-only donor images
 		}
 
+		std::string get_donor_image(const target::MaterialTextureDef& texture) // TODO: map-only donor images (tv_lookup of the scrambled minimap), convert natively
+		{
+			const auto* image = texture.image;
+			if (!image || !image->name)
+			{
+				return get_default_image(texture);
+			}
+
+			if (image->name[0] == ',')
+			{
+				return image->name; // stock maps reference it (mp_nuketown_x)
+			}
+
+			if (image->streamedPartCount || !image->pixels || !image->totalSize)
+			{
+				ZONETOOL_WARNING("image \"%s\" of a donor material is streamed and not copied", image->name);
+				return get_default_image(texture);
+			}
+
+			if (mark_written(target::ASSET_TYPE_IMAGE, image->name))
+			{
+				write_asset(target::ASSET_TYPE_IMAGE, const_cast<target::GfxImage*>(image), image->name);
+			}
+
+			return image->name;
+		}
+
 		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot)
 		{
 			for (auto i = 0; asset->textureTable && i < asset->textureCount; i++)
@@ -520,7 +547,7 @@ namespace zonetool::t9::converter::t7::material
 						texture = donor->textureTable[i];
 						const auto image = texture.image ? strip_reference(texture.image->name) : std::string();
 						const auto& own_image = suffix == "_t7" ? hud_image : full_image;
-						texture.image = make_reference<target::GfxImage>(image.starts_with("i_" + donor_name) ? own_image : get_common_image(texture), allocator);
+						texture.image = make_reference<target::GfxImage>(image.starts_with("i_" + donor_name) ? own_image : get_donor_image(texture), allocator);
 					}
 
 					write_asset(target::ASSET_TYPE_MATERIAL, converted, converted_name);
