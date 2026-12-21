@@ -5,6 +5,7 @@
 #include "mapents.hpp"
 #include "material.hpp"
 #include "minimap.hpp"
+#include "terrain.hpp"
 #include "xmodel.hpp"
 
 #include <t9/assets/gfxworld.hpp>
@@ -94,7 +95,7 @@ namespace zonetool::t9::converter::t7::minimap
 			return 0.35f + 0.45f * lit + 0.2f * up;
 		}
 
-		std::string write_image(const std::string& name, const raster& source, const target::GfxImageSemantic semantic)
+		std::string write_image(const std::string& name, const raster& source, const target::GfxImageSemantic semantic, const bool hud)
 		{
 			DirectX::ScratchImage texels;
 			if (FAILED(texels.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, image_size, image_size, 1, 1)))
@@ -107,14 +108,16 @@ namespace zonetool::t9::converter::t7::minimap
 			for (auto i = 0u; i < image_size * image_size; i++)
 			{
 				const auto empty = source.height[i] == -FLT_MAX;
+				const float background[3]{0.01f, 0.025f, 0.055f};
 				for (auto c = 0; c < 3; c++)
 				{
 					const auto linear = empty ? 0.0f : std::clamp(source.color[i][c], 0.0f, 1.0f);
 					const auto encoded = linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f;
-					pixels[i * 4 + c] = static_cast<std::uint8_t>(encoded * 255.0f + 0.5f);
+					const auto value = hud ? (empty ? background[c] : 0.06f + 0.42f * encoded) : encoded; // the HUD material draws additive (2d_add), stock HUD pictures are dark (mp_dome)
+					pixels[i * 4 + c] = static_cast<std::uint8_t>(value * 255.0f + 0.5f);
 				}
 
-				pixels[i * 4 + 3] = empty ? 0 : 255;
+				pixels[i * 4 + 3] = hud || !empty ? 255 : 0;
 			}
 
 			const auto compressed = image_compress::compress(texels, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT); // stock compass images (mp_nuketown_x, mp_dome)
@@ -146,7 +149,7 @@ namespace zonetool::t9::converter::t7::minimap
 		}
 	}
 
-	std::string dump(const Districts* districts, const EntityList* entities, const std::string& map_name)
+	std::string dump(const Districts* districts, const EntityList* entities, const TerrainRegionList* terrain, const Material* terrain_material, const std::string& map_name)
 	{
 		const auto* world = find_world(districts);
 		const auto frame = mapents::find_minimap_frame(entities);
@@ -241,6 +244,24 @@ namespace zonetool::t9::converter::t7::minimap
 			}
 		}
 
+		const auto terrain_color = (terrain_material ? material::get_average_color(terrain_material) : std::nullopt).value_or(std::array<float, 3>{0.4f, 0.4f, 0.35f});
+		for (const auto& tile : terrain::build_tiles(terrain, 2, map_name))
+		{
+			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+			{
+				const float* positions[3]{};
+				std::array<float, 3> points[3]{};
+				for (auto k = 0; k < 3; k++)
+				{
+					positions[k] = tile.positions[tile.indices[i + k]].data();
+					points[k] = project(positions[k]);
+				}
+
+				const auto shade = get_shade(positions[0], positions[1], positions[2]);
+				draw_triangle(result, points, {terrain_color[0] * shade, terrain_color[1] * shade, terrain_color[2] * shade});
+			}
+		}
+
 		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
 		auto smodels = 0u;
 		for (const auto& instance : zonetool::t9::read_static_models(districts))
@@ -317,8 +338,9 @@ namespace zonetool::t9::converter::t7::minimap
 		}
 
 		const auto name = std::format("compass_map_{}", map_name);
-		const auto image_name = write_image("i_" + name, result, target::IMG_SEMANTIC_2D);
-		material::dump_compass(name, image_name);
+		const auto hud_image = write_image(std::format("i_{}_t7", name), result, target::IMG_SEMANTIC_2D, true);
+		const auto full_image = write_image(std::format("i_{}_full", name), result, target::IMG_SEMANTIC_2D, false);
+		material::dump_compass(name, hud_image, full_image);
 		ZONETOOL_INFO("map \"%s\": minimap \"%s\" from %u world triangles and %u static models, north yaw %g, corners %g %g .. %g %g", map_name.data(), name.data(), drawn, smodels,
 			frame->north_yaw, frame->mins[0], frame->mins[1], frame->maxs[0], frame->maxs[1]);
 		return name;

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "mapents.hpp"
+#include "clipmap.hpp"
 
 #include <t9/assets/triggerlist.hpp>
 
@@ -146,24 +147,50 @@ namespace zonetool::t9::converter::t7::mapents
 			return text + "}\n";
 		}
 
-		entity make_spawn(const entity& source, const std::string_view classname)
+		std::string place_on_ground(const std::string_view origin_text, const clipmap::ground_query* ground, unsigned int& raised)
+		{
+			auto origin = parse_origin(origin_text);
+			std::optional<float> surface;
+			for (const auto dx : {-16.0f, 0.0f, 16.0f})
+			{
+				for (const auto dy : {-16.0f, 0.0f, 16.0f})
+				{
+					if (const auto height = ground ? ground->find_surface_above(origin[0] + dx, origin[1] + dy, origin[2], 48.0f) : std::nullopt)
+					{
+						surface = std::max(surface.value_or(-FLT_MAX), *height);
+					}
+				}
+			}
+
+			if (!surface)
+			{
+				return std::string(origin_text);
+			}
+
+			raised++;
+			origin[2] = std::ceil(*surface) + 1.0f; // BO3 tests the player box at the spawn origin
+			return std::format("{} {} {}", origin[0], origin[1], origin[2]);
+		}
+
+		entity make_spawn(const entity& source, const std::string_view classname, const clipmap::ground_query* ground, unsigned int& raised)
 		{
 			return {
 				{"classname", std::string(classname)},
-				{"origin", std::string(find_value(source, "origin"))},
+				{"origin", place_on_ground(find_value(source, "origin"), ground, raised)},
 				{"angles", std::string(find_value(source, "angles"))},
 			};
 		}
 
-		std::vector<entity> make_spawns(const std::vector<entity>& entities)
+		std::vector<entity> make_spawns(const std::vector<entity>& entities, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::vector<entity> spawns;
+			auto raised = 0u;
 			for (const auto& entity : entities)
 			{
 				const auto classname = find_value(entity, "classname");
 				if (classname == "mp_tdm_spawn_team1_start" || classname == "mp_tdm_spawn_team2_start")
 				{
-					spawns.emplace_back(make_spawn(entity, classname == "mp_tdm_spawn_team1_start" ? "mp_tdm_spawn_allies_start" : "mp_tdm_spawn_axis_start"));
+					spawns.emplace_back(make_spawn(entity, classname == "mp_tdm_spawn_team1_start" ? "mp_tdm_spawn_allies_start" : "mp_tdm_spawn_axis_start", ground, raised));
 					continue;
 				}
 
@@ -175,15 +202,20 @@ namespace zonetool::t9::converter::t7::mapents
 				if (find_value(entity, "useAsStartSpawn") == "1")
 				{
 					const auto group = find_value(entity, "group_index");
-					spawns.emplace_back(make_spawn(entity, group == "2" ? "mp_tdm_spawn_axis_start" : "mp_tdm_spawn_allies_start"));
-					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn_start"));
+					spawns.emplace_back(make_spawn(entity, group == "2" ? "mp_tdm_spawn_axis_start" : "mp_tdm_spawn_allies_start", ground, raised));
+					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn_start", ground, raised));
 				}
 
 				if (find_value(entity, "tdm") == "1")
 				{
-					spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn"));
-					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn"));
+					spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised));
+					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn", ground, raised));
 				}
+			}
+
+			if (raised)
+			{
+				ZONETOOL_INFO("mapents \"%s\": %u spawn points raised out of the collision", map_name.data(), raised);
 			}
 
 			return spawns;
@@ -247,7 +279,7 @@ namespace zonetool::t9::converter::t7::mapents
 			return triggers;
 		}
 
-		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const std::string& map_name)
+		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::string world_text;
 			std::string text;
@@ -277,7 +309,7 @@ namespace zonetool::t9::converter::t7::mapents
 				text += make_entity_text(converted);
 			}
 
-			const auto spawns = make_spawns(entities);
+			const auto spawns = make_spawns(entities, ground, map_name);
 			for (const auto& spawn : spawns)
 			{
 				text += make_entity_text(spawn);
@@ -374,7 +406,7 @@ namespace zonetool::t9::converter::t7::mapents
 		return frame;
 	}
 
-	void dump(const EntityList* entities, const TriggerList* triggers, const std::string& map_name)
+	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::string& map_name)
 	{
 		utils::memory::allocator allocator;
 
@@ -382,7 +414,7 @@ namespace zonetool::t9::converter::t7::mapents
 		const auto converted_triggers = convert_triggers(triggers, map_name);
 		auto source_entities = read_entities(entities);
 		order_minimap_corners(source_entities, map_name); // corner order read by _airsupport.gsc
-		auto entity_string = make_entity_string(source_entities, converted_triggers, map_name);
+		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);

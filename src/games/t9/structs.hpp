@@ -2862,7 +2862,9 @@ namespace zonetool::t9
 		std::uint16_t* values;
 		std::uint8_t* bits;
 		std::uint8_t* data;
-		char __pad2[0x8];
+		char __pad2[0x4];
+		std::uint16_t paletteCount;
+		std::uint16_t bitsPerSample;
 		std::uint32_t dataSize;
 		char __pad3[0x4];
 	};

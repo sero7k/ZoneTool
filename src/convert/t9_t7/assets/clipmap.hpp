@@ -54,5 +54,16 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::map<vec3, std::uint32_t> vert_lookup;
 	};
 
-	void dump(const ClipMap* asset, const std::string& map_name);
+	class ground_query
+	{
+	public:
+		explicit ground_query(std::vector<collision_triangle> triangles);
+		std::optional<float> find_surface_above(float x, float y, float z, float reach) const;
+
+	private:
+		std::vector<collision_triangle> triangles_;
+		std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> cells_;
+	};
+
+	std::optional<ground_query> dump(const ClipMap* asset, const std::string& map_name);
 }

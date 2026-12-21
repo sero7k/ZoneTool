@@ -289,18 +289,40 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return length > 0.0f ? std::array<float, 3>{v[0] / length, v[1] / length, v[2] / length} : std::array<float, 3>{0.0f, 0.0f, 1.0f};
 		}
 
-		void add_terrain(const GfxWorld* source, const TerrainRegionList* regions, const std::string& material_name, world_geometry& geometry,
+		std::vector<target::Material*> convert_terrain_layers(const TerrainGfx* terrain, utils::memory::allocator& allocator)
+		{
+			std::vector<target::Material*> materials;
+			if (!terrain || !terrain->tiles || !terrain->tileCount)
+			{
+				return materials;
+			}
+
+			const auto& tile = terrain->tiles[0];
+			for (auto i = 0ull; tile.layers && i < tile.layerCount; i++)
+			{
+				auto*& material = materials.emplace_back();
+				if (tile.layers[i].material)
+				{
+					material = allocator.allocate<target::Material>();
+					material->info.name = allocator.duplicate_string(material::dump_world(tile.layers[i].material));
+				}
+			}
+
+			return materials;
+		}
+
+		void add_terrain(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, world_geometry& geometry,
 			const std::string& map_name, utils::memory::allocator& allocator)
 		{
-			if (material_name.empty())
+			const auto materials = convert_terrain_layers(terrain, allocator);
+			const auto fallback = std::ranges::find_if(materials, [](const target::Material* material) { return material != nullptr; });
+			if (fallback == materials.end())
 			{
 				return;
 			}
 
 			const auto uv_size = 256.0f; // TODO: T9 terrain layer tiling
 			const auto margin = 4096.0f;
-			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material_name);
 
 			std::vector<target::GfxSurface> surfaces;
 			for (const auto& tile : terrain::build_tiles(regions, 1, map_name))
@@ -312,7 +334,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
-				const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
 				for (auto y = 0u; y < tile.height; y++)
 				{
 					for (auto x = 0u; x < tile.width; x++)
@@ -338,23 +359,38 @@ namespace zonetool::t9::converter::t7::gfxworld
 					}
 				}
 
-				geometry.extra_indices.insert(geometry.extra_indices.end(), tile.indices.begin(), tile.indices.end());
+				std::map<std::uint8_t, std::vector<std::uint16_t>> by_layer;
+				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+				{
+					const auto a = tile.layers[tile.indices[i]];
+					const auto b = tile.layers[tile.indices[i + 1]];
+					const auto c = tile.layers[tile.indices[i + 2]];
+					const auto layer = b == c ? b : a;
+					auto& indices = by_layer[layer < materials.size() && materials[layer] ? layer : static_cast<std::uint8_t>(fallback - materials.begin())];
+					indices.insert(indices.end(), tile.indices.begin() + i, tile.indices.begin() + i + 3);
+				}
 
-				auto& converted = surfaces.emplace_back();
-				auto& tris = converted.tris;
-				tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
-				tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
-				tris.firstVertex = static_cast<int>(base_vertex);
-				tris.vertexCount = static_cast<std::uint16_t>(tile.positions.size());
-				tris.triCount = static_cast<std::uint16_t>(tile.indices.size() / 3);
-				tris.baseIndex = static_cast<int>(base_index);
-				std::ranges::copy(tile.mins, tris.mins);
-				std::ranges::copy(tile.maxs, tris.maxs);
-				tris.himipRadiusInvSq = 1.0f / (uv_size * uv_size);
-				std::ranges::copy(tile.mins, converted.bounds[0]);
-				std::ranges::copy(tile.maxs, converted.bounds[1]);
-				converted.material = material;
-				converted.flags = get_surface_flags(material::world_list::opaque);
+				for (const auto& [layer, indices] : by_layer)
+				{
+					const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+					geometry.extra_indices.insert(geometry.extra_indices.end(), indices.begin(), indices.end());
+
+					auto& converted = surfaces.emplace_back();
+					auto& tris = converted.tris;
+					tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
+					tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
+					tris.firstVertex = static_cast<int>(base_vertex);
+					tris.vertexCount = static_cast<std::uint16_t>(tile.positions.size());
+					tris.triCount = static_cast<std::uint16_t>(indices.size() / 3);
+					tris.baseIndex = static_cast<int>(base_index);
+					std::ranges::copy(tile.mins, tris.mins);
+					std::ranges::copy(tile.maxs, tris.maxs);
+					tris.himipRadiusInvSq = 1.0f / (uv_size * uv_size);
+					std::ranges::copy(tile.mins, converted.bounds[0]);
+					std::ranges::copy(tile.maxs, converted.bounds[1]);
+					converted.material = materials[layer];
+					converted.flags = get_surface_flags(material::world_list::opaque);
+				}
 			}
 
 			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[0], surfaces.begin(), surfaces.end());
@@ -369,8 +405,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 				expand_bounds(geometry.mins, geometry.maxs, surface.tris.maxs);
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces, %zu vertices, material \"%s\"", map_name.data(), surfaces.size(), geometry.extra_positions.size(),
-				material_name.data());
+			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces, %zu vertices, %zu layer materials", map_name.data(), surfaces.size(), geometry.extra_positions.size(),
+				materials.size());
 		}
 
 		void set_placement(target::GfxPackedPlacement& placement, const StaticModelPlacement& source)
@@ -750,7 +786,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		}
 	}
 
-	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count, const TerrainRegionList* terrain, const std::string& terrain_material)
+	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx)
 	{
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 		const auto* source = find_world(asset);
@@ -766,7 +802,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		world->baseName = allocator.duplicate_string(map_name);
 
 		auto geometry = build_surfaces(source, allocator);
-		add_terrain(source, terrain, terrain_material, geometry, map_name, allocator);
+		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, geometry, allocator);
 		build_draw(source, geometry, *world, allocator);
 		build_dpvs(geometry, *world, allocator);

@@ -132,20 +132,21 @@ namespace zonetool::convert::t9_t7
 			if (zone_districts)
 			{
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
-				const auto terrain_material = zonetool::t9::converter::t7::material::dump_terrain(zone_terrain);
-				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, terrain_material);
-				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_name);
+				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain);
+				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
+					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
 			}
 
+			std::optional<zonetool::t9::converter::t7::clipmap::ground_query> ground;
 			if (zone_clip_map)
 			{
-				zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_name);
+				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_name);
 			}
 
 			if (zone_entities)
 			{
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, zone_name);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, zone_name);
 			}
 
 			zone_districts = nullptr;

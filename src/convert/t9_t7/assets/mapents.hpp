@@ -1,5 +1,10 @@
 #pragma once
 
+namespace zonetool::t9::converter::t7::clipmap
+{
+	class ground_query;
+}
+
 namespace zonetool::t9::converter::t7::mapents
 {
 	struct minimap_frame
@@ -10,5 +15,5 @@ namespace zonetool::t9::converter::t7::mapents
 	};
 
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
-	void dump(const EntityList* entities, const TriggerList* triggers, const std::string& map_name);
+	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::string& map_name);
 }

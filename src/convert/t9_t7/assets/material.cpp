@@ -478,7 +478,7 @@ namespace zonetool::t9::converter::t7::material
 		return name;
 	}
 
-	void dump_compass(const std::string& name, const std::string& image_name) // TODO: stock BO3 compass materials, convert natively
+	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image) // TODO: stock BO3 compass materials, convert natively
 	{
 		load_donors();
 		const std::string donor_name = "compass_map_mp_nuketown_x";
@@ -519,7 +519,8 @@ namespace zonetool::t9::converter::t7::material
 						auto& texture = converted->textureTable[i];
 						texture = donor->textureTable[i];
 						const auto image = texture.image ? strip_reference(texture.image->name) : std::string();
-						texture.image = make_reference<target::GfxImage>(image.starts_with("i_" + donor_name) ? image_name : get_common_image(texture), allocator);
+						const auto& own_image = suffix == "_t7" ? hud_image : full_image;
+						texture.image = make_reference<target::GfxImage>(image.starts_with("i_" + donor_name) ? own_image : get_common_image(texture), allocator);
 					}
 
 					write_asset(target::ASSET_TYPE_MATERIAL, converted, converted_name);
@@ -704,7 +705,7 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_world_donor_techset(list));
 	}
 
-	std::string dump_terrain(const TerrainGfx* terrain) // TODO: the T9 terrain layer blend, the most used layer material draws every tile
+	const Material* find_terrain_material(const TerrainGfx* terrain)
 	{
 		std::map<const Material*, unsigned int> uses;
 		for (auto t = 0u; terrain && terrain->tiles && t < terrain->tileCount; t++)
@@ -720,10 +721,10 @@ namespace zonetool::t9::converter::t7::material
 
 		if (uses.empty())
 		{
-			return {};
+			return nullptr;
 		}
 
-		const auto* most_used = std::ranges::max_element(uses, {}, [](const auto& entry) { return entry.second; })->first;
-		return dump_world(most_used);
+		return std::ranges::max_element(uses, {}, [](const auto& entry) { return entry.second; })->first;
 	}
+
 }

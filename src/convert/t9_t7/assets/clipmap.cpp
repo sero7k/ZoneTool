@@ -447,12 +447,71 @@ namespace zonetool::t9::converter::t7::clipmap
 		}
 	}
 
-	void dump(const ClipMap* asset, const std::string& map_name)
+	namespace
+	{
+		std::uint64_t ground_cell_key(const int x, const int y)
+		{
+			return static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32 | static_cast<std::uint32_t>(y);
+		}
+	}
+
+	ground_query::ground_query(std::vector<collision_triangle> triangles) : triangles_(std::move(triangles))
+	{
+		for (auto i = 0u; i < this->triangles_.size(); i++)
+		{
+			const auto bounds = triangle_bounds(this->triangles_[i]);
+			for (auto x = static_cast<int>(std::floor(bounds.min[0] / 256.0f)); x <= static_cast<int>(std::floor(bounds.max[0] / 256.0f)); x++)
+			{
+				for (auto y = static_cast<int>(std::floor(bounds.min[1] / 256.0f)); y <= static_cast<int>(std::floor(bounds.max[1] / 256.0f)); y++)
+				{
+					this->cells_[ground_cell_key(x, y)].push_back(i);
+				}
+			}
+		}
+	}
+
+	std::optional<float> ground_query::find_surface_above(const float x, const float y, const float z, const float reach) const
+	{
+		const auto cell = this->cells_.find(ground_cell_key(static_cast<int>(std::floor(x / 256.0f)), static_cast<int>(std::floor(y / 256.0f))));
+		if (cell == this->cells_.end())
+		{
+			return {};
+		}
+
+		std::optional<float> result;
+		for (const auto index : cell->second)
+		{
+			const auto& verts = this->triangles_[index].verts;
+			const auto d = (verts[1][1] - verts[2][1]) * (verts[0][0] - verts[2][0]) + (verts[2][0] - verts[1][0]) * (verts[0][1] - verts[2][1]);
+			if (std::abs(d) < 1e-6f)
+			{
+				continue;
+			}
+
+			const auto w0 = ((verts[1][1] - verts[2][1]) * (x - verts[2][0]) + (verts[2][0] - verts[1][0]) * (y - verts[2][1])) / d;
+			const auto w1 = ((verts[2][1] - verts[0][1]) * (x - verts[2][0]) + (verts[0][0] - verts[2][0]) * (y - verts[2][1])) / d;
+			const auto w2 = 1.0f - w0 - w1;
+			if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f)
+			{
+				continue;
+			}
+
+			const auto height = w0 * verts[0][2] + w1 * verts[1][2] + w2 * verts[2][2];
+			if (height > z && height < z + reach)
+			{
+				result = std::max(result.value_or(-FLT_MAX), height);
+			}
+		}
+
+		return result;
+	}
+
+	std::optional<ground_query> dump(const ClipMap* asset, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
 		{
 			ZONETOOL_WARNING("clipmap \"%s\": the T9 clip map has no mesh, the map has no collision", map_name.data());
-			return;
+			return {};
 		}
 
 		utils::memory::allocator allocator;
@@ -528,5 +587,6 @@ namespace zonetool::t9::converter::t7::clipmap
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh and %zu brush triangles, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
 			mesh_triangles, triangles.size() - mesh_triangles, output.aabb_trees.size(), output.partitions.size(), output.verts.size());
 		write_asset(target::ASSET_TYPE_CLIPMAP, converted, world_name);
+		return ground_query(std::move(triangles));
 	}
 }
