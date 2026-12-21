@@ -4528,7 +4528,7 @@ namespace zonetool::t7
 		float fogTransitionTime;
 		uint32_t controlEx;
 		uint lightingStateMask;
-		char __pad0[4];
+		uint unknown2C;
 		GfxConfig_FogBank bank[4];
 	};
 

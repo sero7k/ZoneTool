@@ -755,6 +755,103 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		void set_fog_off(target::GfxConfig_FogBank& bank)
+		{
+			bank = {};
+			bank.fogopacity = 1.0f;
+			bank.fogintensity = 1.0f;
+			bank.probebakeworldfogdensityscaler = 1.0f;
+			bank.sunfogopacity = 1.0f;
+			bank.sunfogintensity = 1.0f;
+			bank.atmospheresunstrength = 1.0f;
+			bank.atmospherepbramount = 1.0f;
+			bank.worldfogskysize = 65000.0f;
+		}
+
+		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
+		{
+			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient fog.rs): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
+			bank = {};
+			bank.fogintensity = 1.0f;
+			bank.probebakeworldfogdensityscaler = 1.0f;
+			bank.sunfogintensity = 1.0f;
+			bank.worldfogskysize = 65000.0f;
+
+			float extinction[3]{};
+			float mie[3]{};
+			float rayleigh[3]{};
+			auto inscatter = 0.0f;
+			for (auto c = 0; c < 3; c++)
+			{
+				extinction[c] = medium[4 + c] + medium[8 + c];
+				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
+				mie[c] = albedo * state.sunColor[c] * state.sunIntensity * medium[11];
+				rayleigh[c] = albedo * (1.0f - medium[15]) * medium[12 + c] * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
+				inscatter += mie[c] / 3.0f;
+			}
+
+			const auto mean_extinction = (extinction[0] + extinction[1] + extinction[2]) / 3.0f;
+			if (mean_extinction <= 0.0f || inscatter <= 0.0f)
+			{
+				return;
+			}
+
+			auto mie_mean = 0.0f;
+			auto total = 0.0f;
+			for (auto c = 0; c < 3; c++)
+			{
+				mie[c] /= inscatter;
+				rayleigh[c] /= inscatter;
+				mie_mean += mie[c] / 3.0f;
+				total += (mie[c] + rayleigh[c]) / 3.0f;
+			}
+
+			const auto haze = mie_mean / total;
+			for (auto c = 0; c < 3; c++)
+			{
+				bank._atmospherehazecolor[c] = mie[c] / haze;
+				bank._atmospherefogcolor[c] = haze < 1.0f ? rayleigh[c] / (1.0f - haze) : 0.0f;
+			}
+
+			const auto g = medium[7];
+			bank.halfdist = std::numbers::ln2_v<float> * total / mean_extinction;
+			bank.baseheight = std::min(medium[0], 0.0f);
+			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
+			bank.worldfogskysize = medium[2] > 0.0f ? medium[2] : 65000.0f;
+			bank.atmospherefogdensity = 1.0f;
+			bank.atmospherehazedensity = haze;
+			bank.atmospherehazespread = 1.0f - (1.55f * g - 0.55f * g * g * g);
+			bank.atmospherehazefadedist = 1.0f;
+			bank.atmosphereinscatterstrength = std::log2(inscatter);
+			bank.atmosphereextinctionstrength = 1.0f;
+			bank.atmospheresunstrength = 1.0f;
+		}
+
+		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			world.worldFogVolumeCount = 1;
+			world.worldFogVolumes = allocator.allocate<target::GfxWorldFogVolume>();
+			world.worldFogVolumePlaneCount = 6;
+			world.worldFogVolumePlanes = allocator.allocate_array<target::vec4_t>(6);
+			set_box_planes(world.worldFogVolumePlanes, world.mins, world.maxs);
+
+			auto& volume = world.worldFogVolumes[0];
+			volume.planeCount = 6;
+			volume.fogTransitionTime = 0.001f; // stock
+			volume.lightingStateMask = 1;
+			volume.unknown2C = 7; // stock, tested by sub_141CAA160
+			for (auto i = 0; i < 3; i++)
+			{
+				set_fog(volume.bank[i], state);
+			}
+
+			set_fog_off(volume.bank[3]);
+			const auto& bank = volume.bank[0];
+			ZONETOOL_INFO("gfxworld \"%s\": fog halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g", map_name.data(), bank.halfdist,
+				bank.halfheight, bank.atmospherehazedensity, bank._atmospherehazecolor[0], bank._atmospherehazecolor[1], bank._atmospherehazecolor[2], bank._atmospherefogcolor[0],
+				bank._atmospherefogcolor[1], bank._atmospherefogcolor[2], bank.atmospherehazespread, bank.atmosphereinscatterstrength);
+		}
+
 		void build_outdoor_volume(target::GfxWorld& world, const state_dummies& dummies, utils::memory::allocator& allocator)
 		{
 			world.outdoorVolumeCount = 1;
@@ -824,6 +921,8 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (source_state)
 		{
+			build_fog_volume(world, *source_state, map_name, allocator);
+
 			const auto& settings = main.sun.settings[0];
 			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g", map_name.data(), settings.pitch,
 				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.exposureEvMin,
