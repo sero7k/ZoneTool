@@ -24,6 +24,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 		std::unordered_set<std::string> dumped_scripts;
 		std::string createfx_source;
 		std::vector<sound_emitter> sound_emitters;
+		std::unordered_set<std::string> dropped_effects;
 
 		std::string convert_name(std::string name)
 		{
@@ -273,10 +274,18 @@ namespace zonetool::s2::converter::h1::scriptfile
 					continue;
 				}
 
+				if (match[2].str() == "vfx/test/test_fx")
+				{
+					ZONETOOL_WARNING("fx script: dropping test effect \"%s\"", match[2].str().data());
+					dropped_effects.insert(match[1].str());
+					continue;
+				}
+
 				const auto effect = db_find_x_asset_header_safe(ASSET_TYPE_FX, match[2].str()).fx;
 				if (!effect)
 				{
 					ZONETOOL_WARNING("fx script: effect \"%s\" is not loaded, dropping it", match[2].str().data());
+					dropped_effects.insert(match[1].str());
 					continue;
 				}
 
@@ -339,14 +348,27 @@ namespace zonetool::s2::converter::h1::scriptfile
 
 			std::string body;
 			auto count = 0;
+			auto skip_entry = false;
 			for (const auto& line : utils::string::split(source, '\n'))
 			{
 				std::smatch match;
 				if (std::regex_match(line, match, create_line))
 				{
+					auto effect_id = match[2].str();
+					std::erase(effect_id, '"');
+					skip_entry = dropped_effects.contains(effect_id);
+					if (skip_entry)
+					{
+						continue;
+					}
+
 					const auto name = create_names.find(match[1].str());
 					body += std::format("\n\tent = {}( {} );\n", name != create_names.end() ? name->second : match[1].str(), match[2].str());
 					count++;
+				}
+				else if (skip_entry)
+				{
+					continue;
 				}
 				else if (std::regex_match(line, match, origin_line))
 				{
@@ -447,6 +469,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 
 		createfx_source.clear();
 		sound_emitters.clear();
+		dropped_effects.clear();
 
 		for (const auto& name : default_map_scripts)
 		{
