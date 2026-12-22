@@ -41,6 +41,29 @@ namespace zonetool::t9::converter::t7::material
 		const char* target_range;
 	};
 
+	struct described_texture
+	{
+		const GfxImage* image;
+		std::uint32_t slot;
+		std::array<float, 2> uv_scale;
+	};
+
+	struct described_constant
+	{
+		std::string name;
+		std::string type;
+		std::vector<std::uint32_t> values;
+	};
+
+	struct description
+	{
+		std::uint32_t techset_flags;
+		std::uint32_t surface_type_bits;
+		std::vector<described_texture> textures;
+		std::vector<described_constant> constants;
+	};
+
+	description describe(const Material* source);
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
 	void log_mismatches();

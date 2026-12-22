@@ -29,6 +29,8 @@ namespace zonetool::cli
 			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
+			option{"-source_export", "writes map geometry, materials and collision for tools/t9_mod_tools.py (t9 -> t7)"},
+			option{"-source_box <x0,y0,x1,y1>", "limits -source_export to this area"},
 		};
 
 		const std::array build_options

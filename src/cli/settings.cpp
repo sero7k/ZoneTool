@@ -212,6 +212,7 @@ namespace zonetool::cli
 		take_option(args, "-max_image_size");
 		take_option(args, "-threads");
 		take_option(args, "-display_name");
+		take_option(args, "-source_box");
 		result.config = config;
 
 		game_files::set(result.game->open_files

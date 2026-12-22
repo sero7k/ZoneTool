@@ -10,6 +10,7 @@
 #include "assets/script.hpp"
 #include "assets/navmesh.hpp"
 #include "assets/sound.hpp"
+#include "assets/source_export.hpp"
 #include "assets/sun.hpp"
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"

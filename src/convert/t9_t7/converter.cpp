@@ -308,6 +308,11 @@ namespace zonetool::convert::t9_t7
 		{
 			namespace target = zonetool::t9::converter::t7;
 
+			if (target::source_export::enabled() && (type == zonetool::t9::ASSET_TYPE_IMAGE || type == zonetool::t9::ASSET_TYPE_XMODEL))
+			{
+				return;
+			}
+
 			switch (type)
 			{
 			case zonetool::t9::ASSET_TYPE_IMAGE:
@@ -358,6 +363,12 @@ namespace zonetool::convert::t9_t7
 
 		void finish(const std::string& zone_name)
 		{
+			if (zonetool::t9::converter::t7::source_export::enabled())
+			{
+				zonetool::t9::converter::t7::source_export::dump(zone_districts, zone_clip_map, zone_terrain, zone_name);
+				return;
+			}
+
 			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
 			for (const auto& pane : panes)

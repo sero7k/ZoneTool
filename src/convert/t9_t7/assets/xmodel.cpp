@@ -361,6 +361,52 @@ namespace zonetool::t9::converter::t7::xmodel
 		return true;
 	}
 
+	std::vector<source_export::source_surface> read_source_surfaces(const XModel* asset)
+	{
+		std::vector<source_export::source_surface> surfaces;
+		const auto slots = find_lod_slots(asset);
+		if (slots.empty())
+		{
+			return surfaces;
+		}
+
+		const auto* mesh = resolve_mesh(asset->meshes[slots.front()]);
+		const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+		for (auto i = 0u; data && i < mesh->entryCount; i++)
+		{
+			const auto& entry = mesh->entries[i];
+			const auto* material = find_material(asset, slots.front(), i);
+			if (!material || !entry.triCount || !mesh_entry_fits(mesh->surface, *data, entry))
+			{
+				continue;
+			}
+
+			const auto* indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
+			const auto* positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
+			const auto* vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
+			auto& surface = surfaces.emplace_back();
+			surface.material = material;
+			surface.indices.assign(indices, indices + entry.triCount * 3u);
+			for (auto v = 0u; v < entry.vertCount; v++)
+			{
+				auto& vertex = surface.vertices.emplace_back();
+				std::copy_n(positions[v], 3, vertex.position);
+				vertex.color = vertices[v].color;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					vertex.normal[axis] = (vertices[v].normal >> (10 * axis) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+				}
+
+				for (auto c = 0; c < 2; c++)
+				{
+					vertex.uv[c] = DirectX::PackedVector::XMConvertHalfToFloat(vertices[v].texCoord[c]);
+				}
+			}
+		}
+
+		return surfaces;
+	}
+
 	bool dump(const XModel* asset)
 	{
 		return dump(asset, {}, {});

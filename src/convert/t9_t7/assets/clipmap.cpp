@@ -715,6 +715,13 @@ namespace zonetool::t9::converter::t7::clipmap
 		return brushes;
 	}
 
+	source_collision read_source_collision(const ClipMap* asset)
+	{
+		source_collision collision;
+		add_mesh_triangles(asset->meshes[0], asset->table, collision.triangles, collision.materials);
+		return collision;
+	}
+
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, const std::uint16_t material)
 	{
 		std::vector<collision_triangle> triangles;

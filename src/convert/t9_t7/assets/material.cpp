@@ -1193,6 +1193,54 @@ namespace zonetool::t9::converter::t7::material
 		return nullptr;
 	}
 
+	description describe(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		description result{get_techset_flags(asset), asset->surfaceTypeBits};
+		for (auto i = 0; asset->textureTable && i < asset->textureCount; i++)
+		{
+			const auto& texture = asset->textureTable[i];
+			if (texture.image)
+			{
+				result.textures.emplace_back(resolve_image(texture.image), static_cast<std::uint32_t>(texture.slot), std::array<float, 2>{texture.uvScale[0], texture.uvScale[1]});
+			}
+		}
+
+		const auto add_fields = [&](const dxil::cbuffer& layout, const std::span<const std::uint8_t> data)
+		{
+			for (const auto& field : layout.fields)
+			{
+				if (field.offset + field.size <= data.size())
+				{
+					auto& constant = result.constants.emplace_back(field.name, field.type, std::vector<std::uint32_t>(field.size / sizeof(std::uint32_t)));
+					std::memcpy(constant.values.data(), data.data() + field.offset, constant.values.size() * sizeof(std::uint32_t));
+				}
+			}
+		};
+
+		if (const auto instance = read_material_instance(asset))
+		{
+			add_fields(instance->layout, instance->data);
+			return result;
+		}
+
+		const auto* techset = resolve_techset(asset);
+		for (const auto technique_index : {5u, 6u, 7u, 3u, 4u})
+		{
+			const auto* program = get_pixel_program(techset, technique_index);
+			const auto cbuffers = program && program->bytecode ? get_constant_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+			const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+			const auto data = get_pixel_constant_data(asset, technique_index);
+			if (globals && !data.empty())
+			{
+				add_fields(*globals, data);
+				break;
+			}
+		}
+
+		return result;
+	}
+
 	void set_bo3_folder(const std::filesystem::path& folder)
 	{
 		bo3_folder = folder;
