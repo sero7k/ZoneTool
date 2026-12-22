@@ -287,7 +287,7 @@ namespace zonetool::t9
 		read_list(reader, asset->values1, 3);
 		read_list(reader, asset->values2, 3);
 		read_vertex_data(reader, asset->vertexData);
-		read_list(reader, asset->values3, 15);
+		read_list(reader, asset->brushModels, 15);
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);
 		reader.read_array(asset->runtimeValues, 3, asset->runtimeBuffers.count);

@@ -585,7 +585,8 @@ namespace zonetool::t9::converter::t7::material
 			return loaded ? loaded : material;
 		}
 
-		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted, utils::memory::allocator& allocator)
+		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
+			const std::optional<float> hdr_scale, utils::memory::allocator& allocator)
 		{
 			const auto found = stock_techsets.find(techset_name);
 			if (found == stock_techsets.end())
@@ -612,7 +613,7 @@ namespace zonetool::t9::converter::t7::material
 					std::memcpy(buffer->data.loadDef.initData, source.initData, source.initDataSize);
 					for (const auto& field : globals->fields)
 					{
-						const auto values = convert_constant(asset, instance, field, layered, donor);
+						const auto values = hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor);
 						if (values.empty())
 						{
 							add_mismatch(std::format("{}: constant {} keeps the stock value", techset_name, field.name));
@@ -820,11 +821,22 @@ namespace zonetool::t9::converter::t7::material
 			return color;
 		}
 
+		bool is_white_image(const GfxImage* image)
+		{
+			const std::array white_hashes{0x1D5701BC91BB0951ull, 0x2BABF948C70FE584ull, 0x136E216E86EE1426ull};
+			const auto name = xhash_name(image->name);
+			return name == "$white" || name == "$white_diffuse" || name == "$white_reveal" || name == "$reveal"
+				|| std::ranges::contains(white_hashes, image->name.value & 0x7FFFFFFFFFFFFFFFull);
+		}
+
 		bool is_normal_only_decal(const Material* asset) // TODO: BO3 normal-only decal techset
 		{
 			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
 			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
-			if (!color || !normal || xhash_name(color->image->name) != xhash_name(normal->image->name))
+			const auto same_map = color && normal && xhash_name(color->image->name) == xhash_name(normal->image->name);
+			const auto* visible = find_color_texture(asset);
+			const auto has_no_color = find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP) && (!visible || is_white_image(visible->image)) && !read_color_tint(asset);
+			if (!same_map && !has_no_color)
 			{
 				return false;
 			}
@@ -836,6 +848,17 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return true;
+		}
+
+		const MaterialTextureDef* find_opacity_texture(const Material* asset)
+		{
+			if (const auto* alpha = find_texture(asset, TEXTURE_SLOT_ALPHA_MAP))
+			{
+				return alpha;
+			}
+
+			const auto* mask = get_world_list(asset) == world_list::decal ? find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP) : nullptr;
+			return mask && !is_white_image(mask->image) ? mask : nullptr;
 		}
 
 		zonetool::t7::GfxImageSemantic get_semantic(const std::uint32_t slot)
@@ -912,7 +935,7 @@ namespace zonetool::t9::converter::t7::material
 			return false;
 		}
 
-		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const bool effect = false)
+		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {})
 		{
 			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
 			{
@@ -947,10 +970,7 @@ namespace zonetool::t9::converter::t7::material
 			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(donor->first), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
-			if (!effect)
-			{
-				convert_constants(asset, donor->second, donor->first, converted, allocator);
-			}
+			convert_constants(asset, donor->second, donor->first, converted, effect ? std::optional(effect->hdr_scale) : std::nullopt, allocator);
 
 			const auto layered = donor->first.find("micro_tile") != std::string::npos;
 			for (auto i = 0; i < asset->textureCount; i++)
@@ -993,6 +1013,12 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !color_image.empty())
+				{
+					texture.image = make_reference<target::GfxImage>(color_image, allocator);
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 				{
 					if (const auto amount = find_constant_value<float>(asset, {}, "tintAmount")) // glass without a colour map
@@ -1024,7 +1050,7 @@ namespace zonetool::t9::converter::t7::material
 				{
 					const auto* color = find_color_texture(asset);
 					const auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
-					const auto* alpha = find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
+					const auto* alpha = find_opacity_texture(asset);
 					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
 						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash)) : std::nullopt;
 					if (tinted)
@@ -1144,7 +1170,7 @@ namespace zonetool::t9::converter::t7::material
 		const auto sky_scale = source ? find_constant_value<float>(source, {}, "skyScale") : std::nullopt;
 		if (sky_scale)
 		{
-			convert_constants(source, donor->second, techset, converted, allocator);
+			convert_constants(source, donor->second, techset, converted, std::nullopt, allocator);
 			ZONETOOL_INFO("map \"%s\": sky scale %g, stock %g", map_name.data(), *sky_scale, find_target_constant(donor->second, techset, "skyScale").value_or(0.0f));
 		}
 		else
@@ -1410,16 +1436,17 @@ namespace zonetool::t9::converter::t7::material
 		return has_swapped_color_and_normal(resolve(source));
 	}
 
-	glass_state get_glass(const Material* source)
+	bool has_motion_colors(const Material* source) // vertex rgb is wind data, BO3 multiplies the colour by it (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
-		if (get_world_list(asset) != world_list::trans)
-		{
-			return glass_state::none;
-		}
+		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "vertexColorScale").has_value();
+	}
 
-		const auto plain_mask = find_constant_value<float>(asset, {}, "alphaRevealSoftEdge").value_or(0.0f) >= 1.0f; // no threshold against the vertex alpha
-		return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) && plain_mask ? glass_state::cracked : glass_state::whole;
+	bool is_cracked_glass(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return get_world_list(asset) == world_list::trans && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP)
+			&& find_constant_value<float>(asset, {}, "alphaRevealSoftEdge").value_or(0.0f) >= 1.0f; // no threshold against the vertex alpha
 	}
 
 	override_list get_overrides(const GfxWorld* world, const std::uint32_t first)
@@ -1524,7 +1551,8 @@ namespace zonetool::t9::converter::t7::material
 			return dump_world(asset);
 		}
 
-		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", get_donor_techset("wc/", asset, world_list::decal));
+		load_donors();
+		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", find_donor_techset("wc/", "lit_decal", asset)); // vertex alpha blend
 	}
 
 	std::string dump_volume_decal(const Material* source)
@@ -1533,11 +1561,37 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "vd/" + xhash_name(asset->name), get_donor_techset("vd/", asset, world_list::decal));
 	}
 
-	std::string dump_effect(const Material* source, const bool cloud) // TODO: BO3 effect techsets by the T9 blend, convert natively
+	effect_settings get_effect_settings(const Material* source)
 	{
 		const auto* asset = resolve(source);
-		return convert(asset, (cloud ? "ec/" : "ei/") + xhash_name(asset->name),
-			cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a", true);
+		effect_settings settings{};
+		settings.has_ramp = find_texture(asset, TEXTURE_SLOT_COLOR_MAP) && find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP) && find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP);
+		settings.is_distortion = find_constant_value<float>(asset, {}, "distortionScale").has_value();
+		return settings;
+	}
+
+	std::string dump_effect(const Material* source, const effect_sprite& sprite) // TODO: BO3 effect techsets by the T9 blend, convert natively
+	{
+		const auto* asset = resolve(source);
+		std::string ramp;
+		if (get_effect_settings(asset).has_ramp)
+		{
+			ramp = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
+				find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP)->image, sprite.color, find_constant_value<float>(asset, {}, "gradientAlphaScale").value_or(1.0f),
+				get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+		}
+
+		load_donors();
+		const auto glows = !ramp.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
+		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (ramp.empty() ? std::string() : ramp.substr(ramp.rfind('_')));
+		if (glows)
+		{
+			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(sprite.hdr_scale));
+		}
+
+		const std::string lit = sprite.is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
+		const std::string emissive = sprite.is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
+		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, ramp);
 	}
 
 	const Material* find_terrain_material(const TerrainGfx* terrain)

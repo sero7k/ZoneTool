@@ -854,6 +854,8 @@ namespace zonetool::t9
 		TEXTURE_SLOT_ALPHA_MASK_MAP = 0x338272BC,
 		TEXTURE_SLOT_EMISSIVE_MAP0 = 0xC089AC15,
 		TEXTURE_SLOT_EMISSIVE_MAP1 = 0xC089AC16,
+		TEXTURE_SLOT_ALBEDO_RAMP = 0x23BA644F,
+		TEXTURE_SLOT_EMISSIVE_RAMP = 0xC0838455,
 	};
 
 	struct MaterialTextureDef
@@ -1660,9 +1662,24 @@ namespace zonetool::t9
 		FxFloatRange initialRotation;
 		FxFloatRange gravity;
 		FxFloatRange reflectionFactor;
-		char __pad3[0xB0];
+		char __pad3[0x84];
+		float billboardPivot[2];
+		float alphaDissolve;
+		float zFeather;
+		char __pad4[0xC];
+		std::uint32_t falloffBeginAngle;
+		std::uint32_t falloffEndAngle;
+		char __pad5[0x8];
 		std::uint32_t valueCount;
-		char __pad4[0x38];
+		char __pad6[0xC];
+		float windInfluence;
+		float hdrScale;
+		float levelsInputMin;
+		float levelsInputMax;
+		float levelsOutputMin;
+		float levelsOutputMax;
+		float desaturationAmount;
+		char __pad7[0x10];
 		FxElemType elemType;
 		FxElemAtlas atlas;
 		std::uint8_t unknown331;
@@ -1673,10 +1690,12 @@ namespace zonetool::t9
 		std::uint8_t visSampleCount;
 		std::uint8_t recordCount;
 		std::uint8_t cameraOffset;
-		char __pad6[0x7];
+		char __pad8[0x7];
 	};
 
 	static_assert(sizeof(FxElemDef) == 0x340);
+	static_assert(offsetof(FxElemDef, zFeather) == 0x2CC);
+	static_assert(offsetof(FxElemDef, hdrScale) == 0x300);
 	static_assert(offsetof(FxElemDef, channels) == 0x80);
 	static_assert(offsetof(FxElemDef, spawn) == 0x188);
 	static_assert(offsetof(FxElemDef, reflectionFactor) == 0x234);
@@ -2050,9 +2069,16 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
+	enum ScriptBundleKey : std::uint64_t
+	{
+		SCRIPT_BUNDLE_KEY_MODEL = 0x1DE543933E6E703A,
+	};
+
 	struct ScriptBundleKeyValue
 	{
-		char __pad0[0x14];
+		std::uint64_t key;
+		XHash hashValue;
+		char __pad0[0x4];
 		scr_string_t stringValue;
 		char __pad1[0x8];
 	};
@@ -4060,6 +4086,17 @@ namespace zonetool::t9
 		float rows[43][4];
 	};
 
+	struct GfxBrushModel // index is TriggerGroup.clipModel, entry 0 is the map
+	{
+		float mins[3];
+		float maxs[3];
+		std::uint32_t surfaceCount;
+		std::uint32_t startSurfIndex;
+		char __pad0[0x30];
+	};
+
+	static_assert(sizeof(GfxBrushModel) == 0x50);
+
 	struct GfxWorld
 	{
 		XHash name;
@@ -4069,7 +4106,7 @@ namespace zonetool::t9
 		GfxList<std::uint8_t[12]> values1;
 		GfxList<std::uint8_t[16]> values2;
 		GfxWorldVertexData vertexData;
-		GfxArray<std::uint8_t[0x50]> values3;
+		GfxArray<GfxBrushModel> brushModels;
 		char __pad1[0x20];
 		std::uint64_t* runtimeValues;
 		GfxWorldDrawData draw;

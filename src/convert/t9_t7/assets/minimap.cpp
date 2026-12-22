@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "gfxworld.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
@@ -193,7 +194,7 @@ namespace zonetool::t9::converter::t7::minimap
 		if (world && world->draw.surfaces && world->vertexData.positions && world->vertexData.indices)
 		{
 			const auto& data = world->vertexData;
-			for (auto i = 0u; i < static_cast<unsigned int>(world->surfaceCount); i++)
+			for (auto i = 0u; i < gfxworld::get_surface_count(world); i++)
 			{
 				const auto& surface = world->draw.surfaces[i];
 				if (!surface.material)

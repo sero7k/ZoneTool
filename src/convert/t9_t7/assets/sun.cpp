@@ -533,6 +533,64 @@ namespace zonetool::t9::converter::t7::sun
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
+		std::optional<DirectX::ScratchImage> compress_sky_range(const DirectX::Image& surface) // TODO: a match with Cold War pictures of Standoff, not a proof
+		{
+			DirectX::ScratchImage light;
+			if (FAILED(DirectX::Decompress(surface, DXGI_FORMAT_R16G16B16A16_FLOAT, light)))
+			{
+				return {};
+			}
+
+			const auto& texels = *light.GetImage(0, 0, 0);
+			const auto load = [&texels](const std::size_t x, const std::size_t y)
+			{
+				return DirectX::PackedVector::XMLoadHalf4(reinterpret_cast<const DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x);
+			};
+			const auto get_luminance = [](const DirectX::FXMVECTOR color)
+			{
+				return DirectX::XMVectorGetX(DirectX::XMVector3Dot(color, DirectX::XMVectorSet(0.2126f, 0.7152f, 0.0722f, 0.0f)));
+			};
+
+			std::vector<float> samples;
+			for (auto y = 0u; y < texels.height / 2; y += 16)
+			{
+				for (auto x = 0u; x < texels.width; x += 16)
+				{
+					samples.push_back(get_luminance(load(x, y)));
+				}
+			}
+
+			if (samples.empty())
+			{
+				return {};
+			}
+
+			const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2);
+			std::ranges::nth_element(samples, middle);
+			const auto median = *middle;
+			const auto knee = median * 0.3f;
+			const auto rows = std::views::iota(std::size_t{}, texels.height);
+			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
+			{
+				for (auto x = 0u; x < texels.width; x++)
+				{
+					const auto color = load(x, y);
+					const auto luminance = get_luminance(color);
+					if (luminance <= knee)
+					{
+						continue;
+					}
+
+					const auto eased = knee + 0.7f * median * std::log1p(4.0f * (luminance - knee) / median) / std::log1p(4.0f * 6.2f);
+					DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x,
+						DirectX::XMVectorScale(color, eased / luminance));
+				}
+			});
+
+			ZONETOOL_INFO("sky picture: median light %g, eased above %g", median, knee);
+			return image_compress::compress(light, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+		}
+
 		std::string turn_sky(const DirectX::Image& surface, const float yaw)
 		{
 			const auto blocks = surface.width / 4;
@@ -596,7 +654,8 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const auto data = turn_sky(*surface, sky_yaw_offset);
+			const auto eased = compress_sky_range(*surface);
+			const auto data = turn_sky(eased ? *eased->GetImage(0, 0, 0) : *surface, sky_yaw_offset);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
@@ -1006,7 +1065,8 @@ namespace zonetool::t9::converter::t7::sun
 				if (state.exposureEvMax > state.exposureEvMin)
 				{
 					const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f;
-					light = std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) - 3.0f) * 0.5f;
+					const auto ev = std::clamp(metered, state.exposureEvMin, state.exposureEvMax);
+					light = std::exp2(ev - get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // TODO: sign from the light of 14 Cold War pictures, no asm proof
 				}
 			}
 
@@ -1561,7 +1621,7 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin + meter_offset; // TODO: the T9 compensation curve is left out
+			settings.exposureEvMin = state.exposureEvMin + meter_offset;
 			settings.exposureEvMax = state.exposureEvMax + meter_offset;
 			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
 				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),

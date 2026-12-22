@@ -441,7 +441,18 @@ namespace zonetool::t9::converter::t7::image
 			return {};
 		}
 
-		const auto& color_surface = *color_texels->GetImage(0, 0, 0);
+		DirectX::ScratchImage resized_color;
+		if (const auto* alpha_texels = alpha ? decode_rgba8(alpha) : nullptr)
+		{
+			const auto& size = alpha_texels->GetMetadata();
+			if (size.width > color_texels->GetMetadata().width && size.height > color_texels->GetMetadata().height
+				&& FAILED(DirectX::Resize(*color_texels->GetImage(0, 0, 0), size.width, size.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_color)))
+			{
+				return {};
+			}
+		}
+
+		const auto& color_surface = *(resized_color.GetImageCount() ? resized_color : *color_texels).GetImage(0, 0, 0);
 		DirectX::ScratchImage resized_mask;
 		DirectX::ScratchImage resized_alpha;
 		const auto get_values = [&](const GfxImage* asset, DirectX::ScratchImage& resized) -> const std::uint8_t*
@@ -506,6 +517,103 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto compressed = image_compress::compress(*mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+		if (!compressed)
+		{
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = convert(name, &*compressed, semantic, allocator);
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+		converted = true;
+		return name;
+	}
+
+	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
+		const zonetool::t7::GfxImageSemantic semantic)
+	{
+		map = resolve(map);
+		albedo = resolve(albedo);
+		emissive = resolve(emissive);
+		const auto key = std::format("{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale);
+		const auto name = std::format("{}_r{:08x}", xhash_name(map->name), hash_name(key));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* map_texels = decode_rgba8(map);
+		const auto* albedo_texels = decode_rgba8(albedo);
+		const auto* emissive_texels = decode_rgba8(emissive);
+		if (!map_texels || !albedo_texels || !emissive_texels)
+		{
+			return {};
+		}
+
+		const auto get_row = [](const DirectX::Image& ramp, const float value)
+		{
+			const auto row = static_cast<std::size_t>((1.0f - std::clamp(value, 0.0f, 1.0f)) * ramp.height);
+			return ramp.pixels + std::min(row, ramp.height - 1) * ramp.rowPitch;
+		};
+		const auto get_texel = [](const DirectX::Image& ramp, const std::uint8_t* row, const float value)
+		{
+			return row + std::min(static_cast<std::size_t>(value * ramp.width), ramp.width - 1) * 4;
+		};
+		const auto& map_surface = *map_texels->GetImage(0, 0, 0);
+		const auto& albedo_surface = *albedo_texels->GetImage(0, 0, 0);
+		const auto& emissive_surface = *emissive_texels->GetImage(0, 0, 0);
+		const auto* albedo_row = get_row(albedo_surface, color[0]);
+		const auto* emissive_row = get_row(emissive_surface, color[1]);
+		const auto erosion_start = std::max(0.5f - color[2], 0.0f);
+		const auto erosion_end = 1.5f - color[2];
+
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, map_surface.width, map_surface.height, 1, 1)))
+		{
+			return {};
+		}
+
+		const auto& map_values = get_channel_values(DirectX::IsSRGB(map_surface.format));
+		const auto& emissive_values = get_channel_values(DirectX::IsSRGB(emissive_surface.format));
+		auto* values = baked.GetPixels();
+		for_each_row(map_surface.height, [&](const std::size_t y)
+		{
+			for (auto x = 0u; x < map_surface.width; x++)
+			{
+				const auto* source = map_surface.pixels + y * map_surface.rowPitch + x * 4;
+				auto* target = values + (y * map_surface.width + x) * 4;
+				const auto erosion = std::clamp((map_values[source[2]] - erosion_start) / (erosion_end - erosion_start), 0.0f, 1.0f);
+				const auto opacity = std::clamp(erosion * erosion * (3.0f - 2.0f * erosion) * alpha_scale, 0.0f, 1.0f);
+				const auto* glow = get_texel(emissive_surface, emissive_row, map_values[source[1]]);
+				for (auto c = 0; c < 3; c++)
+				{
+					target[c] = encode_srgb(emissive_values[glow[c]] * opacity);
+				}
+
+				target[3] = encode_unorm(get_texel(albedo_surface, albedo_row, map_values[source[0]])[3] / 255.0f * opacity);
+			}
+		});
+
+		const auto mips = generate_rgba8_mips(*baked.GetImage(0, 0, 0));
+		if (!mips)
+		{
+			return {};
+		}
+
+		const auto compressed = image_compress::compress(*mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
 		{
 			return {};

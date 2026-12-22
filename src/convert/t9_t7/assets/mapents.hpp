@@ -34,8 +34,25 @@ namespace zonetool::t9::converter::t7::mapents
 		float scale;
 	};
 
+	struct placed_brush
+	{
+		std::uint32_t model;
+		std::array<float, 3> origin;
+		std::array<float, 3> angles;
+	};
+
+	struct placed_scene
+	{
+		std::string bundle;
+		std::array<float, 3> origin;
+		std::array<float, 3> angles;
+		float scale;
+	};
+
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
+	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
+	std::vector<placed_scene> find_scenes(const EntityList* entities);
 	std::set<std::string> find_script_sounds(const EntityList* entities);
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, std::uint32_t first_brush_model, const std::string& map_name);
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,

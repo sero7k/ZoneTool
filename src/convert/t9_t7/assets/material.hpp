@@ -14,13 +14,6 @@ namespace zonetool::t9::converter::t7::material
 		trans,
 	};
 
-	enum class glass_state
-	{
-		none,
-		whole,
-		cracked,
-	};
-
 	struct material_instance
 	{
 		std::span<const std::uint8_t> data;
@@ -37,6 +30,19 @@ namespace zonetool::t9::converter::t7::material
 	};
 
 	using override_list = std::span<const GfxWorldMaterialOverride>;
+
+	struct effect_settings
+	{
+		bool has_ramp = false;
+		bool is_distortion = false;
+	};
+
+	struct effect_sprite
+	{
+		std::array<float, 3> color;
+		float hdr_scale;
+		bool is_cloud;
+	};
 
 	struct color_tint
 	{
@@ -68,7 +74,8 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
 	bool is_impostor(const Material* asset);
-	glass_state get_glass(const Material* asset);
+	bool is_cracked_glass(const Material* source);
+	bool has_motion_colors(const Material* source);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
 	const Material* apply_overrides(const Material* source, override_list overrides);
@@ -76,6 +83,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_world(const Material* asset);
 	std::string dump_terrain(const TerrainLayer& layer, bool overlay);
 	std::string dump_volume_decal(const Material* source);
-	std::string dump_effect(const Material* asset, bool cloud);
+	effect_settings get_effect_settings(const Material* source);
+	std::string dump_effect(const Material* source, const effect_sprite& sprite);
 	const Material* find_terrain_material(const TerrainGfx* terrain);
 }

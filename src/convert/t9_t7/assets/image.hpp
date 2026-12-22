@@ -21,6 +21,8 @@ namespace zonetool::t9::converter::t7::image
 	zonetool::t7::GfxImage* convert(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator);
 	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
+		zonetool::t7::GfxImageSemantic semantic);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
 	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range);

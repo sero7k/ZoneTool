@@ -173,7 +173,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::vector<source_surface> selected;
 			auto hidden = 0u;
 			auto invalid = 0u;
-			for (auto i = 0u; i < static_cast<unsigned int>(asset->surfaceCount); i++)
+			for (auto i = 0u; i < get_surface_count(asset); i++)
 			{
 				const auto& surface = asset->draw.surfaces[i];
 				if (!surface.material)
@@ -1041,6 +1041,68 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return true;
 		}
 
+		void add_static_brushes(const GfxWorld* source, const EntityList* entities, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 brush entities, drawn as world surfaces
+		{
+			const auto& data = source->vertexData;
+			auto added = 0u;
+			for (const auto& brush : mapents::find_static_brushes(entities))
+			{
+				if (brush.model >= source->brushModels.count)
+				{
+					continue;
+				}
+
+				const auto& model = source->brushModels.values[brush.model];
+				const auto rotation = make_rotation(brush.angles.data());
+				const auto rotate = [&rotation](const float* v)
+				{
+					std::array<float, 3> result{};
+					DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(result.data()), DirectX::XMVector3Rotate(DirectX::XMVectorSet(v[0], v[1], v[2], 0.0f), rotation));
+					return result;
+				};
+				for (auto i = 0u; i < model.surfaceCount && model.startSurfIndex + i < static_cast<std::uint32_t>(source->surfaceCount); i++)
+				{
+					const auto& surface = source->draw.surfaces[model.startSurfIndex + i];
+					const auto vertex_count = get_used_vertex_count(data, surface);
+					const auto list = surface.material ? material::get_world_list(surface.material) : material::world_list::hidden;
+					if (list == material::world_list::hidden || !vertex_count || vertex_count > 0xFFFF)
+					{
+						continue;
+					}
+
+					const auto base_vertex = data.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+					const auto base_index = data.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+					float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX}, maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+					for (auto v = surface.baseVertex; v < surface.baseVertex + vertex_count; v++)
+					{
+						auto position = rotate(data.positions[v]);
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							position[axis] += brush.origin[axis];
+						}
+
+						auto vertex = data.vertices[v];
+						vertex.normal = pack_unit(rotate(unpack_unit(vertex.normal).data())) | (vertex.normal & 0xC0000000);
+						vertex.tangent = pack_unit(rotate(unpack_unit(vertex.tangent).data())) | (vertex.tangent & 0xC0000000);
+						expand_bounds(mins, maxs, position.data());
+						geometry.extra_positions.push_back(position);
+						geometry.extra_vertices.push_back(vertex);
+					}
+
+					const auto* indices = data.indices + surface.baseIndex;
+					geometry.extra_indices.insert(geometry.extra_indices.end(), indices, indices + surface.triCount * 3u);
+
+					auto* converted_material = allocator.allocate<target::Material>();
+					converted_material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
+					insert_surfaces(geometry, get_list_order(list), {make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs,
+						get_uv_density(data, surface), converted_material, list)});
+					added++;
+				}
+			}
+
+			ZONETOOL_INFO("gfxworld: %u surfaces of brush entities placed as world surfaces, %u T9 brush models", added, source->brushModels.count);
+		}
+
 		void add_dyn_models(const ClipMap* clip_map, model_placer& placer) // TODO: BO3 dynents, drawn as static models
 		{
 			auto added = 0u, unknown = 0u, without_model = 0u;
@@ -1121,6 +1183,39 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			ZONETOOL_INFO("gfxworld: %u of %zu destructible vehicles placed as static models", added, vehicles.size());
+		}
+
+		void add_scene_props(const EntityList* entities, model_placer& placer) // TODO: BO3 scenes, drawn in their rest pose as static models
+		{
+			const auto scenes = mapents::find_scenes(entities);
+			auto added = 0u;
+			for (const auto& scene : scenes)
+			{
+				const auto* bundle = static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle));
+				if (!bundle)
+				{
+					ZONETOOL_WARNING("gfxworld: scene \"%s\" is in no loaded zone", scene.bundle.data());
+					continue;
+				}
+
+				StaticModelPlacement placement{};
+				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), make_rotation(scene.angles.data()));
+				std::ranges::copy(scene.origin, placement.origin);
+				placement.scale = scene.scale;
+				for (auto i = 0ull; bundle->object.lists && i < bundle->object.listCount; i++)
+				{
+					const auto& list = bundle->object.lists[i];
+					for (auto k = 0ull; list.objects && k < list.objectCount; k++)
+					{
+						const std::span values(list.objects[k].keyValues, list.objects[k].keyValues ? list.objects[k].keyValueCount : 0);
+						const auto found = std::ranges::find(values, SCRIPT_BUNDLE_KEY_MODEL, &ScriptBundleKeyValue::key);
+						const auto* model = found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
+						added += model && placer.place(model, placement);
+					}
+				}
+			}
+
+			ZONETOOL_INFO("gfxworld: %u models of %zu scenes placed as static models", added, scenes.size());
 		}
 
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
@@ -1472,6 +1567,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 		}
 	}
 
+	std::uint32_t get_surface_count(const GfxWorld* world)
+	{
+		return world->brushModels.count ? world->brushModels.values[0].surfaceCount : static_cast<std::uint32_t>(world->surfaceCount);
+	}
+
 	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx, const ClipMap* clip_map,
 		const EntityList* entities, const std::vector<glasses::pane>& panes, const std::vector<const ClipMapMesh*>& brush_meshes)
 	{
@@ -1492,6 +1592,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, source, geometry, allocator);
 		add_spline_models(asset, source, geometry, map_name, allocator);
+		add_static_brushes(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
 		for (const auto& instance : zonetool::t9::read_static_models(asset))
 		{
@@ -1504,6 +1605,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		add_dyn_models(clip_map, placer);
 		add_vehicles(entities, placer);
+		add_scene_props(entities, placer);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);

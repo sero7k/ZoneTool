@@ -159,13 +159,6 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
-			auto has_whole_glass = false;
-			for (auto i = 0u; i < mesh->entryCount; i++)
-			{
-				const auto* material = find_material(asset, slot, i);
-				has_whole_glass |= material && material::get_glass(material) == material::glass_state::whole;
-			}
-
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
@@ -177,14 +170,9 @@ namespace zonetool::t9::converter::t7::xmodel
 					continue;
 				}
 
-				if (material::get_glass(material) == material::glass_state::cracked)
+				if (material::is_cracked_glass(material)) // damage state, shown by the destructible
 				{
-					ZONETOOL_INFO("XModel \"%s\" slot %zu: cracked glass \"%s\"%s", model_name.data(), slot, xhash_name(material->name).data(),
-						has_whole_glass ? " left out, the model also has the whole pane" : "");
-					if (has_whole_glass) // damage state, shown by the destructible
-					{
-						continue;
-					}
+					continue;
 				}
 
 				if (!mesh_entry_fits(mesh->surface, *data, entry))
@@ -240,6 +228,11 @@ namespace zonetool::t9::converter::t7::xmodel
 					last_entry = part.entry;
 					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
 					vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
+					if (material::has_motion_colors(result.materials[i]))
+					{
+						std::for_each(vertices.begin() + entry_base_vert, vertices.end(), [](XSurfaceVertex& vertex) { vertex.color |= 0xFFFFFF; });
+					}
+
 					if (material::is_impostor(result.materials[i]))
 					{
 						set_impostor_frame(vertices.data() + entry_base_vert, entry.vertCount, model_name);

@@ -121,7 +121,40 @@ namespace zonetool::t9::converter::t7::fx
 			return reference;
 		}
 
-		target::Material* make_material(const Material* source, const FxElemType type, utils::memory::allocator& allocator)
+		std::array<float, 3> get_average_color(const FxElemDef& elem)
+		{
+			std::array<float, 3> color{};
+			auto weight = 0.0f;
+			for (auto key = 0u; key <= elem.recordCount; key++)
+			{
+				const auto value = channel_value(elem, FX_CHANNEL_COLOR, false, key)[0];
+				const auto alpha = (value >> 24) + 1.0f;
+				weight += alpha;
+				for (auto i = 0; i < 3; i++)
+				{
+					color[i] += alpha * ((value >> (16 - i * 8)) & 0xFF) / 255.0f;
+				}
+			}
+
+			for (auto& value : color)
+			{
+				value = std::round(value / weight * 16.0f) / 16.0f;
+			}
+
+			return color;
+		}
+
+		const Material* find_sprite_material(const FxElemDef& elem)
+		{
+			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL)
+			{
+				return nullptr;
+			}
+
+			return resolve(ASSET_TYPE_MATERIAL, elem.visualCount <= 1 ? elem.visuals.instance.material : elem.visuals.array ? elem.visuals.array[0].visual.material : nullptr);
+		}
+
+		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			source = resolve(ASSET_TYPE_MATERIAL, source);
 			if (!source)
@@ -130,11 +163,11 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, type == FX_ELEM_TYPE_CLOUD));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), elem.hdrScale, type == FX_ELEM_TYPE_CLOUD}));
 			return material;
 		}
 
-		bool convert_visual(const FxElemVisual& source, const FxElemType type, target::FxElemVisuals& visual, utils::memory::allocator& allocator)
+		bool convert_visual(const FxElemVisual& source, const FxElemType type, const FxElemDef& elem, target::FxElemVisuals& visual, utils::memory::allocator& allocator)
 		{
 			switch (type)
 			{
@@ -157,7 +190,7 @@ namespace zonetool::t9::converter::t7::fx
 				return !name.empty();
 			}
 			default:
-				visual.material = make_material(source.material, type, allocator);
+				visual.material = make_material(source.material, type, elem, allocator);
 				return visual.material != nullptr;
 			}
 		}
@@ -169,8 +202,8 @@ namespace zonetool::t9::converter::t7::fx
 				auto* marks = allocator.allocate_array<target::FxElemMarkVisuals>(source.visualCount);
 				for (auto i = 0u; source.visuals.decalArray && i < source.visualCount; i++)
 				{
-					marks[i].materials[0] = make_material(source.visuals.decalArray[i].materials[0], FX_ELEM_TYPE_DECAL, allocator);
-					marks[i].materials[1] = make_material(source.visuals.decalArray[i].materials[1], FX_ELEM_TYPE_DECAL, allocator);
+					marks[i].materials[0] = make_material(source.visuals.decalArray[i].materials[0], FX_ELEM_TYPE_DECAL, source, allocator);
+					marks[i].materials[1] = make_material(source.visuals.decalArray[i].materials[1], FX_ELEM_TYPE_DECAL, source, allocator);
 				}
 
 				elem.visuals.markArray = marks;
@@ -179,14 +212,14 @@ namespace zonetool::t9::converter::t7::fx
 
 			if (source.visualCount <= 1)
 			{
-				return convert_visual(source.visuals.instance, source.elemType, elem.visuals.instance, allocator);
+				return convert_visual(source.visuals.instance, source.elemType, source, elem.visuals.instance, allocator);
 			}
 
 			auto* visuals = allocator.allocate_array<target::FxElemVisuals>(source.visualCount);
 			auto count = 0;
 			for (auto i = 0u; source.visuals.array && i < source.visualCount; i++)
 			{
-				if (convert_visual(source.visuals.array[i].visual, source.elemType, visuals[count], allocator))
+				if (convert_visual(source.visuals.array[i].visual, source.elemType, source, visuals[count], allocator))
 				{
 					count++;
 				}
@@ -235,6 +268,13 @@ namespace zonetool::t9::converter::t7::fx
 			if (!type)
 			{
 				return {};
+			}
+
+			const auto* sprite = find_sprite_material(source);
+			const auto settings = sprite ? material::get_effect_settings(sprite) : material::effect_settings{};
+			if (settings.is_distortion)
+			{
+				return {}; // TODO: ei/effect_distortion
 			}
 
 			target::FxElemDef elem{};
@@ -289,6 +329,11 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.visStateIntervalCount = source.recordCount;
 			elem.visSamples = convert_visual_states(source, allocator);
+			for (auto key = 0u; settings.has_ramp && key <= source.recordCount; key++)
+			{
+				std::fill_n(elem.visSamples[key].base.color, 3, std::uint8_t{0xFF});
+				std::fill_n(elem.visSamples[key].amplitude.color, 3, std::uint8_t{0xFF});
+			}
 
 			if (!convert_visuals(source, elem, allocator))
 			{
@@ -301,12 +346,18 @@ namespace zonetool::t9::converter::t7::fx
 			elem.effectOnDeath = convert_effect_reference(source.effects[1], allocator);
 			// TODO: emitted and attached effects (effects[2], effects[3]) need the T9 emit distance and density fields
 
-			elem.alphaDissolve = 1.0f; // TODO: stock defaults of mp_nuketown_x, the T9 fields are not read yet
-			elem.falloffBeginAngle = 65;
-			elem.falloffEndAngle = 85;
-			elem.hdrScale = 1.0f;
-			elem.levelsInputMax = 1.0f;
-			elem.levelsOutputMax = 1.0f;
+			std::ranges::copy(source.billboardPivot, elem.billboardPivot);
+			elem.alphaDissolve = source.alphaDissolve;
+			elem.zFeather = source.zFeather;
+			elem.falloffBeginAngle = source.falloffBeginAngle;
+			elem.falloffEndAngle = source.falloffEndAngle;
+			elem.windInfluence = source.windInfluence;
+			elem.hdrScale = source.hdrScale;
+			elem.levelsInputMin = source.levelsInputMin;
+			elem.levelsInputMax = source.levelsInputMax;
+			elem.levelsOutputMin = source.levelsOutputMin;
+			elem.levelsOutputMax = source.levelsOutputMax;
+			elem.desaturationAmount = source.desaturationAmount;
 			elem.emitDensity = {1.0f, 0.0f};
 			elem.emitSizeForDensity = 1.0f;
 			elem.attachedDensity = {1.0f, 0.0f};

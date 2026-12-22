@@ -660,6 +660,43 @@ namespace zonetool::t9::converter::t7::mapents
 		return vehicles;
 	}
 
+	std::vector<placed_brush> find_static_brushes(const EntityList* entities) // game mode brushes are left out
+	{
+		std::vector<placed_brush> brushes;
+		for (auto i = 0ull; entities && entities->groups && i < entities->groupCount; i++)
+		{
+			const auto& group = entities->groups[i];
+			const auto entity = read_entity(group);
+			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || !find_value(entity, "script_gameobjectname").empty())
+			{
+				continue;
+			}
+
+			brushes.emplace_back(static_cast<std::uint32_t>(group.clipModel), find_value(entity, "origin").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "origin")),
+				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")));
+		}
+
+		return brushes;
+	}
+
+	std::vector<placed_scene> find_scenes(const EntityList* entities)
+	{
+		std::vector<placed_scene> scenes;
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "classname") != "scriptbundle_scene" || find_value(entity, "origin").empty())
+			{
+				continue;
+			}
+
+			const auto scale = std::string(find_value(entity, "modelscale"));
+			scenes.emplace_back(std::string(find_value(entity, "scriptbundlename")), parse_origin(find_value(entity, "origin")),
+				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), scale.empty() ? 1.0f : std::stof(scale));
+		}
+
+		return scenes;
+	}
+
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, const std::uint32_t first_brush_model, const std::string& map_name)
 	{
 		std::vector<brush_entity> result;
