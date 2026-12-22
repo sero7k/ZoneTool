@@ -1271,7 +1271,9 @@ namespace zonetool::t9
 	{
 		XModel* model;
 		scr_string_t tag;
-		char __pad0[0x1C];
+		float origin[3];
+		float angles[3];
+		char __pad0[0x4];
 	};
 
 	struct XModel
@@ -3004,7 +3006,8 @@ namespace zonetool::t9
 	{
 		Material* material;
 		std::uint8_t (*data)[0x16];
-		char __pad0[0x120];
+		float texCoordAxes[2][4];
+		char __pad0[0x100];
 	};
 
 	struct TerrainTile
