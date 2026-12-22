@@ -442,7 +442,7 @@ namespace zonetool::t9::converter::t7::mapents
 				{"fxstate4", "1"}, {"primaryLightFraction", "1"}, {"timescale", "1"}};
 			if (effect.start_msec != -1)
 			{
-				converted.emplace_back("delay", std::to_string(-effect.start_msec)); // TODO: re-verify the T9 start offset against the BO3 delay key
+				converted.emplace_back("delay", std::to_string(effect.start_msec));
 			}
 
 			if (effect.scale != 1.0f)

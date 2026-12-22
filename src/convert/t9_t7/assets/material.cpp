@@ -978,11 +978,29 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
+				const auto* reveal = donor->first.contains("/glass") ? find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) : nullptr;
+				if (const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP); texture.nameHash == TEXTURE_SLOT_COLOR_MAP && reveal && color)
+				{
+					const auto scale = find_constant_value<std::array<float, 2>>(asset, {}, "revealScale").value_or(std::array{1.0f, 1.0f});
+					if (scale != std::array{1.0f, 1.0f})
+					{
+						ZONETOOL_WARNING("material \"%s\": glass reveal map scale %g %g is not converted", xhash_name(asset->name).data(), scale[0], scale[1]);
+					}
+
+					if (const auto combined = image::dump_tinted(color->image, {1.0f, 1.0f, 1.0f}, nullptr, reveal->image, get_semantic(texture.nameHash))) // PS of techset 55f0967d646bed06
+					{
+						texture.image = make_reference<target::GfxImage>(*combined, allocator);
+						continue;
+					}
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !layered && !has_swapped_color_and_normal(asset))
 				{
 					const auto* color = find_color_texture(asset);
 					const auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
-					const auto tinted = tint ? image::dump_tinted(color->image, tint->value, tint->mask, get_semantic(texture.nameHash)) : std::nullopt;
+					const auto* alpha = find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
+					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
+						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash)) : std::nullopt;
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
@@ -1376,6 +1394,87 @@ namespace zonetool::t9::converter::t7::material
 
 		const auto plain_mask = find_constant_value<float>(asset, {}, "alphaRevealSoftEdge").value_or(0.0f) >= 1.0f; // no threshold against the vertex alpha
 		return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) && plain_mask ? glass_state::cracked : glass_state::whole;
+	}
+
+	override_list get_overrides(const GfxWorld* world, const std::uint32_t first)
+	{
+		const auto& draw = world->draw;
+		auto last = first;
+		while (draw.materialOverrides && last < draw.materialOverrideCount && draw.materialOverrides[last].material)
+		{
+			last++;
+		}
+
+		return last > first ? override_list(draw.materialOverrides + first, last - first) : override_list{};
+	}
+
+	const Material* apply_overrides(const Material* source, const override_list overrides)
+	{
+		const auto* asset = source && !overrides.empty() ? resolve(source) : source;
+		if (!asset || std::ranges::none_of(overrides, [asset](const auto& entry) { return entry.material == asset->overrideKey; }))
+		{
+			return source;
+		}
+
+		auto name = xhash_name(asset->name);
+		for (const auto& entry : overrides)
+		{
+			if (entry.material == asset->overrideKey)
+			{
+				name += std::format("_{:x}_{}_{}_{}_{}", entry.constant, entry.value[0], entry.value[1], entry.value[2], entry.value[3]);
+			}
+		}
+
+		auto& variant = variants[name];
+		if (variant)
+		{
+			return &variant->material;
+		}
+
+		variant = std::make_unique<material_variant>();
+		auto& material = variant->material;
+		material = *asset;
+		material.name = xhash(name);
+		if (const auto* images = asset->imageSets[0]; images && images->instanceData)
+		{
+			variant->images = *images;
+			variant->instance_data.assign(images->instanceData, images->instanceData + images->instanceDataCount);
+			variant->images.instanceData = variant->instance_data.data();
+			material.imageSets[0] = &variant->images;
+		}
+
+		if (asset->physicalData.data)
+		{
+			variant->physical_data.assign(asset->physicalData.data, asset->physicalData.data + asset->physicalData.dataSize);
+			material.physicalData.data = variant->physical_data.data();
+		}
+
+		const auto instance = read_material_instance(&material);
+		const auto* techset = resolve_techset(asset);
+		for (const auto& entry : overrides)
+		{
+			if (entry.material != asset->overrideKey)
+			{
+				continue;
+			}
+
+			auto written = instance && write_constant({reinterpret_cast<std::uint8_t*>(variant->instance_data.data()), instance->data.size()}, instance->layout, entry);
+			for (const auto technique_index : {5u, 6u, 7u, 3u, 4u})
+			{
+				const auto* program = get_pixel_program(techset, technique_index);
+				const auto cbuffers = program && program->bytecode ? get_constant_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto data = get_pixel_constant_data(&material, technique_index);
+				written |= globals && !data.empty() && write_constant({const_cast<std::uint8_t*>(data.data()), data.size()}, *globals, entry);
+			}
+
+			if (!written)
+			{
+				ZONETOOL_WARNING("Material \"%s\": constant %08X of a placement has no field", xhash_name(asset->name).data(), entry.constant);
+			}
+		}
+
+		return &material;
 	}
 
 	std::string dump(const Material* source)

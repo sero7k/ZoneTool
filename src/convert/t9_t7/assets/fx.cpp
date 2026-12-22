@@ -338,6 +338,12 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			return elem.spawnDelayMsec.base + elem.spawnDelayMsec.amplitude + elem.lifeSpanMsec.base + elem.lifeSpanMsec.amplitude;
 		}
+
+		std::int32_t get_looping_life(const target::FxElemDef& elem)
+		{
+			const auto& looping = elem.spawn.looping;
+			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
+		}
 	}
 
 	std::string dump(const FxEffectDef* asset)
@@ -402,7 +408,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		for (auto i = 0; i < counts[0]; i++)
 		{
-			effect->msecLoopingLife = std::max(effect->msecLoopingLife, get_life(elems[i]));
+			effect->msecLoopingLife = std::max(effect->msecLoopingLife, get_looping_life(elems[i]));
 		}
 
 		for (auto i = counts[0]; i < counts[0] + counts[1]; i++)
@@ -449,6 +455,8 @@ namespace zonetool::t9::converter::t7::fx
 			const auto name = effect ? dump(effect) : std::string{};
 			if (name.empty())
 			{
+				ZONETOOL_WARNING("fx \"%s\": placed effect \"%s\" at (%g %g %g) has no converted effect", map_name.data(), effect ? xhash_name(effect->name).data() : "null",
+					source.origin[0], source.origin[1], source.origin[2]);
 				missing++;
 				continue;
 			}

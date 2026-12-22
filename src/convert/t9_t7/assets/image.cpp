@@ -416,11 +416,12 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
-	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const zonetool::t7::GfxImageSemantic semantic)
+	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic)
 	{
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
-		auto key = std::format("{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string());
+		alpha = alpha ? resolve(alpha) : nullptr;
+		const auto key = std::format("{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string());
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -441,27 +442,30 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto& color_surface = *color_texels->GetImage(0, 0, 0);
-		const std::uint8_t* mask_values = nullptr;
 		DirectX::ScratchImage resized_mask;
-		if (mask)
+		DirectX::ScratchImage resized_alpha;
+		const auto get_values = [&](const GfxImage* asset, DirectX::ScratchImage& resized) -> const std::uint8_t*
 		{
-			const auto* mask_texels = decode_rgba8(mask);
-			if (!mask_texels)
+			const auto* texels = decode_rgba8(asset);
+			if (!texels)
 			{
-				return {};
+				return nullptr;
 			}
 
-			const auto& mask_surface = *mask_texels->GetImage(0, 0, 0);
-			mask_values = mask_surface.pixels;
-			if (mask_surface.width != color_surface.width || mask_surface.height != color_surface.height)
+			const auto& surface = *texels->GetImage(0, 0, 0);
+			if (surface.width == color_surface.width && surface.height == color_surface.height)
 			{
-				if (FAILED(DirectX::Resize(mask_surface, color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_mask)))
-				{
-					return {};
-				}
-
-				mask_values = resized_mask.GetPixels();
+				return surface.pixels;
 			}
+
+			return SUCCEEDED(DirectX::Resize(surface, color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized))
+				? resized.GetPixels() : nullptr;
+		};
+		const auto* mask_values = mask ? get_values(mask, resized_mask) : nullptr;
+		const auto* alpha_values = alpha ? get_values(alpha, resized_alpha) : nullptr;
+		if ((mask && !mask_values) || (alpha && !alpha_values))
+		{
+			return {};
 		}
 
 		DirectX::ScratchImage tinted;
@@ -485,11 +489,17 @@ namespace zonetool::t9::converter::t7::image
 					values[i * 4 + c] = is_srgb ? encode_srgb(value) : encode_unorm(value);
 				}
 
-				values[i * 4 + 3] = source[i * 4 + 3];
+				values[i * 4 + 3] = alpha_values ? alpha_values[i * 4] : source[i * 4 + 3];
 			}
 		});
 
-		const auto mips = generate_rgba8_mips(*tinted.GetImage(0, 0, 0));
+		DirectX::ScratchImage light;
+		if (alpha && FAILED(DirectX::Convert(*tinted.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
+		{
+			return {};
+		}
+
+		const auto mips = alpha ? generate_cutout_mips(*light.GetImage(0, 0, 0)) : generate_rgba8_mips(*tinted.GetImage(0, 0, 0));
 		if (!mips)
 		{
 			return {};
