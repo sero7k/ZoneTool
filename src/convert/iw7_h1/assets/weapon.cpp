@@ -97,14 +97,14 @@ namespace zonetool::iw7::converter::h1::weapon
 			return "";
 		}
 
-		target::XModel* convert_model(const XModel* asset, utils::memory::allocator& allocator)
+		target::XModel* convert_model(const XModel* asset, utils::memory::allocator& allocator, const xmodel::reticle_surface* reticle = nullptr)
 		{
 			if (!asset)
 			{
 				return nullptr;
 			}
 
-			xmodel::dump_used(asset->name);
+			xmodel::dump_used(asset->name, reticle);
 			if (!xmodel::is_dumped(asset->name))
 			{
 				return nullptr;
@@ -831,13 +831,36 @@ namespace zonetool::iw7::converter::h1::weapon
 			}
 		}
 
-		const std::array<float, 4> crosshair_rects[] // ReticleCrosshair StaticOff, spacer 3: left, top, right, bottom
+		const reticle_layer crosshair_layers[] // ReticleCrosshair StaticOff, spacer 3
 		{
-			{-1.5f, -2.0f, 6.5f, 1.0f},
-			{-7.5f, -2.0f, 0.5f, 1.0f},
-			{-2.0f, -1.5f, 1.0f, 6.5f},
-			{-2.0f, -7.5f, 1.0f, 0.5f},
+			{{-1.5f, -2.0f, 6.5f, 1.0f}, "hud_reticle_box_glow", 0.75f},
+			{{-7.5f, -2.0f, 0.5f, 1.0f}, "hud_reticle_box_glow", 0.75f},
+			{{-2.0f, -1.5f, 1.0f, 6.5f}, "hud_reticle_box_glow", 0.75f},
+			{{-2.0f, -7.5f, 1.0f, 0.5f}, "hud_reticle_box_glow", 0.75f},
 		};
+
+		const reticle_layer green_crosshair_layers[] // ReticleGreenCrosshair ZoomIn
+		{
+			{{-4.0f, -4.0f, 4.0f, 4.0f}, "hud_reticle_faded_dot", 0.6f}, // Glow
+			{{-1.875f, -1.875f, 1.875f, 1.875f}, "hud_reticle_faded_dot", 0.85f * 0.4f}, // GreenDot DotShadow
+			{{-1.5f, -1.5f, 1.5f, 1.5f}, "hud_reticle_circle_fill", 0.85f}, // GreenDot Dot
+			{{-0.675f, -0.675f, 0.675f, 0.675f}, "hud_reticle_circle_fill", 0.85f * 0.6f}, // GreenDot DotHighlight
+		};
+
+		std::span<const reticle_layer> get_reticle_layers(const std::string_view widget)
+		{
+			if (widget == "ReticleGreenCrosshair")
+			{
+				return green_crosshair_layers;
+			}
+
+			if (widget.starts_with("ReticleCrosshair"))
+			{
+				return crosshair_layers;
+			}
+
+			return {};
+		}
 
 		std::string convert_attachment_name(std::string name)
 		{
@@ -850,24 +873,30 @@ namespace zonetool::iw7::converter::h1::weapon
 			return name;
 		}
 
-		std::optional<float> get_reticle_window_size(const XModel* model)
+		std::optional<int> find_bone(const XModel* model, const std::string_view name)
 		{
-			std::optional<int> stencil_bone;
 			for (auto i = 0; i < model->numBones + model->numClientBones; i++)
 			{
-				if (std::string_view(SL_ConvertToString(model->boneNames[i])) == "tag_scope_stencil")
+				if (SL_ConvertToString(model->boneNames[i]) == name)
 				{
-					stencil_bone = i;
+					return i;
 				}
 			}
 
+			return {};
+		}
+
+		std::optional<float> get_reticle_window_size(const XModel* model, const std::string_view center_bone_name, const std::string_view window_bone_name)
+		{
+			const auto center_bone = find_bone(model, center_bone_name);
+			const auto stencil_bone = find_bone(model, window_bone_name);
 			const auto* surfs = model->lodInfo[0].modelSurfs;
-			if (!stencil_bone || !model->baseMat || !surfs || !surfs->surfs)
+			if (!center_bone || !stencil_bone || !model->baseMat || !surfs || !surfs->surfs)
 			{
 				return {};
 			}
 
-			const auto* center = model->baseMat[*stencil_bone].trans;
+			const auto* center = model->baseMat[*center_bone].trans;
 			auto half_size = 0.0f;
 			for (auto s = 0; s < surfs->numsurfs; s++)
 			{
@@ -889,22 +918,40 @@ namespace zonetool::iw7::converter::h1::weapon
 			return half_size > 0.0f ? std::optional(half_size) : std::nullopt;
 		}
 
-		std::optional<std::string> dump_crosshair_image(const std::string& name, const GfxImage* glow, const float units_per_pixel)
+		std::optional<std::string> dump_reticle_image(const std::string& name, const std::span<const reticle_layer> layers, const float units_per_pixel)
 		{
-			const auto glow_pixels = gfximage::read_rgba(glow);
-			if (!glow_pixels)
+			std::unordered_map<std::string_view, DirectX::ScratchImage> layer_pixels;
+			for (const auto& layer : layers)
 			{
-				return {};
+				if (layer_pixels.contains(layer.material))
+				{
+					continue;
+				}
+
+				const auto* material = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, layer.material));
+				if (!material || !material->textureCount || !material->textureTable[0].image)
+				{
+					ZONETOOL_WARNING("Reticle \"%s\": material \"%s\" is not loaded", name.data(), layer.material);
+					return {};
+				}
+
+				auto pixels = gfximage::read_rgba(material->textureTable[0].image);
+				if (!pixels)
+				{
+					return {};
+				}
+
+				layer_pixels.emplace(layer.material, std::move(*pixels));
 			}
 
-			const auto* glow_image = glow_pixels->GetImage(0, 0, 0);
-			const auto* glow_texels = reinterpret_cast<const float*>(glow_image->pixels);
-			const auto sample_glow = [&](const float u, const float v)
+			const auto sample_layer = [&](const reticle_layer& layer, const float u, const float v)
 			{
-				const auto x = std::min(static_cast<std::size_t>(u * glow_image->width), glow_image->width - 1);
-				const auto y = std::min(static_cast<std::size_t>(v * glow_image->height), glow_image->height - 1);
-				const auto* texel = &glow_texels[(y * glow_image->width + x) * 4];
-				return texel[3] * (texel[0] + texel[1] + texel[2]) / 3.0f;
+				const auto* image = layer_pixels.at(layer.material).GetImage(0, 0, 0);
+				const auto* texels = reinterpret_cast<const float*>(image->pixels);
+				const auto x = std::min(static_cast<std::size_t>(u * image->width), image->width - 1);
+				const auto y = std::min(static_cast<std::size_t>(v * image->height), image->height - 1);
+				const auto* texel = &texels[(y * image->width + x) * 4];
+				return layer.alpha * texel[3] * (texel[0] + texel[1] + texel[2]) / 3.0f;
 			};
 
 			const auto size = 256u;
@@ -922,19 +969,20 @@ namespace zonetool::iw7::converter::h1::weapon
 							const auto px = (x + (sx + 0.5f) / samples - size * 0.5f) * units_per_pixel;
 							const auto py = (y + (sy + 0.5f) / samples - size * 0.5f) * units_per_pixel;
 							auto value = 0.0f;
-							for (const auto& [left, top, right, bottom] : crosshair_rects)
+							for (const auto& layer : layers)
 							{
+								const auto& [left, top, right, bottom] = layer.rect;
 								if (px >= left && px < right && py >= top && py < bottom)
 								{
-									value += sample_glow((px - left) / (right - left), (py - top) / (bottom - top)); // addWithAlpha
+									value += sample_layer(layer, (px - left) / (right - left), (py - top) / (bottom - top)); // addWithAlpha
 								}
 							}
 
-							intensity += value;
+							intensity += std::min(value, 1.0f);
 						}
 					}
 
-					intensity = 0.75f * intensity / (samples * samples); // StaticOn alpha
+					intensity /= samples * samples;
 					auto* texel = &texels[(y * size + x) * 4];
 					texel[0] = texel[1] = texel[2] = intensity;
 					texel[3] = 1.0f;
@@ -951,7 +999,7 @@ namespace zonetool::iw7::converter::h1::weapon
 			return gfximage::dump_rgba(name, size, size, texels, DXGI_FORMAT_BC2_UNORM, target::TS_COLOR_MAP, false);
 		}
 
-		target::XModel* convert_reticle(const WeaponAttachment* attachment, const float ads_zoom_fov, utils::memory::allocator& allocator)
+		const ReticleDef* get_reticle(const WeaponAttachment* attachment)
 		{
 			const auto* reticle = attachment->numReticles && attachment->reticles ? attachment->reticles[0] : nullptr;
 			if (!reticle || !reticle->widgetName)
@@ -959,39 +1007,34 @@ namespace zonetool::iw7::converter::h1::weapon
 				return nullptr;
 			}
 
-			if (!std::string_view(reticle->widgetName).starts_with("ReticleCrosshair"))
+			if (get_reticle_layers(reticle->widgetName).empty())
 			{
 				ZONETOOL_WARNING("Attachment \"%s\": reticle widget \"%s\" is not converted", attachment->szInternalName, reticle->widgetName);
 				return nullptr;
 			}
 
-			const auto* view_model = find_loaded(ASSET_TYPE_XMODEL, attachment->viewModelCamo);
-			const auto window_size = view_model ? get_reticle_window_size(view_model) : std::nullopt;
-			if (!window_size)
+			if (reticle->lockReticleToTag || reticle->scaleWithFOV)
 			{
-				ZONETOOL_WARNING("Attachment \"%s\": view model has no tag_scope_stencil window, reticle is not converted", attachment->szInternalName);
-				return nullptr;
+				ZONETOOL_WARNING("Attachment \"%s\": reticle \"%s\" tag lock and fov scale are not converted", attachment->szInternalName, reticle->name);
 			}
 
-			const auto* glow_material = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, "hud_reticle_box_glow"));
-			if (!glow_material || !glow_material->textureCount || !glow_material->textureTable[0].image)
-			{
-				ZONETOOL_WARNING("Attachment \"%s\": material \"hud_reticle_box_glow\" is not loaded, reticle is not converted", attachment->szInternalName);
-				return nullptr;
-			}
+			return reticle;
+		}
 
+		std::optional<std::string> dump_reticle_material(const ReticleDef* reticle, const float ads_zoom_fov)
+		{
 			const auto detail_scale = 20.0f;
 			const auto image_size = 256.0f;
 			const auto radians_per_unit = std::tan(ads_zoom_fov * 0.5f * std::numbers::pi_v<float> / 180.0f) * 0.75f / 540.0f;
 			const auto units_per_pixel = 1.0f / (detail_scale * image_size * radians_per_unit);
 
 			const std::string reticle_name = reticle->name;
-			const auto image_name = dump_crosshair_image("ret_" + reticle_name + "_col", glow_material->textureTable[0].image, units_per_pixel);
+			const auto image_name = dump_reticle_image("ret_" + reticle_name + "_col", get_reticle_layers(reticle->widgetName), units_per_pixel);
 			const auto mask_name = dump_white_image("ret_" + reticle_name + "_mask_col");
 			if (!image_name || !mask_name)
 			{
-				ZONETOOL_WARNING("Attachment \"%s\": reticle images of \"%s\" are not converted", attachment->szInternalName, reticle->name);
-				return nullptr;
+				ZONETOOL_WARNING("Reticle \"%s\": images are not converted", reticle->name);
+				return {};
 			}
 
 			const auto material_name = "m/mtl_ret_" + reticle_name;
@@ -1019,14 +1062,80 @@ namespace zonetool::iw7::converter::h1::weapon
 				}
 			});
 
-			const auto model_name = "reticle_" + reticle_name;
-			xmodel::dump_reticle(model_name, SL_GetString("tag_reticle_attach"), material_name, *window_size, view_model->lodInfo[0].dist);
-			if (reticle->lockReticleToTag || reticle->scaleWithFOV)
+			return material_name;
+		}
+
+		float get_ads_zoom_fov(const WeaponCompleteDef* weapon, const WeaponAttachment* attachment)
+		{
+			return attachment->adsSettings && attachment->adsSettings->adsZoomFov > 0.0f ? attachment->adsSettings->adsZoomFov : weapon->fAdsZoomFov;
+		}
+
+		target::XModel* convert_reticle(const WeaponCompleteDef* weapon, const WeaponAttachment* attachment, utils::memory::allocator& allocator)
+		{
+			const auto* reticle = get_reticle(attachment);
+			if (!reticle)
 			{
-				ZONETOOL_WARNING("Attachment \"%s\": reticle \"%s\" tag lock and fov scale are not converted", attachment->szInternalName, reticle->name);
+				return nullptr;
 			}
 
+			const auto* view_model = find_loaded(ASSET_TYPE_XMODEL, attachment->viewModelCamo);
+			const auto window_size = view_model ? get_reticle_window_size(view_model, "tag_scope_stencil", "tag_scope_stencil") : std::nullopt;
+			if (!window_size)
+			{
+				ZONETOOL_WARNING("Attachment \"%s\": view model has no tag_scope_stencil window, reticle is not converted", attachment->szInternalName);
+				return nullptr;
+			}
+
+			const auto material_name = dump_reticle_material(reticle, get_ads_zoom_fov(weapon, attachment));
+			if (!material_name)
+			{
+				return nullptr;
+			}
+
+			const auto model_name = "reticle_"s + reticle->name;
+			xmodel::dump_reticle(model_name, SL_GetString("tag_reticle_attach"), *material_name, *window_size, view_model->lodInfo[0].dist);
 			return model_reference(allocator.duplicate_string(model_name), allocator);
+		}
+
+		const char* get_gun_sight_bone(const WeaponAttachment* attachment)
+		{
+			const auto* view_model = find_loaded(ASSET_TYPE_XMODEL, attachment->viewModelCamo);
+			if (attachment->type != ATTACHMENT_SCOPE || !view_model || !view_model->numBones || find_bone(view_model, "tag_scope_stencil"))
+			{
+				return nullptr;
+			}
+
+			return SL_ConvertToString(view_model->boneNames[0]);
+		}
+
+		std::optional<xmodel::reticle_surface> convert_gun_reticle(const WeaponCompleteDef* weapon, const XModel* gun)
+		{
+			for (auto i = 0u; gun && weapon->attachments2 && i < weapon->numAttachments2; i++)
+			{
+				const auto* attachment = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments2[i]);
+				const auto* bone = attachment ? get_gun_sight_bone(attachment) : nullptr;
+				const auto* widget = attachment && attachment->numReticles && attachment->reticles && attachment->reticles[0] ? attachment->reticles[0]->widgetName : nullptr;
+				if (!bone || !find_bone(gun, bone) || !widget || get_reticle_layers(widget).empty())
+				{
+					continue;
+				}
+
+				const auto* reticle = get_reticle(attachment);
+				const auto window_size = get_reticle_window_size(gun, bone, "tag_glass_hip");
+				if (!window_size)
+				{
+					ZONETOOL_WARNING("Attachment \"%s\": gun \"%s\" has no tag_glass_hip window, reticle is not converted", attachment->szInternalName, gun->name);
+					continue;
+				}
+
+				const auto material_name = dump_reticle_material(reticle, get_ads_zoom_fov(weapon, attachment));
+				if (material_name)
+				{
+					return xmodel::reticle_surface{bone, *material_name, *window_size};
+				}
+			}
+
+			return {};
 		}
 
 		void convert_attachment_anims(const WeaponCompleteDef* weapon, const WeaponAttachment* attachment, const target::WeaponDef* result,
@@ -1069,10 +1178,9 @@ namespace zonetool::iw7::converter::h1::weapon
 		}
 
 		target::WeaponAttachment* convert_attachment(const WeaponCompleteDef* weapon, const WeaponAttachment* attachment, const target::WeaponDef* result,
-			utils::memory::allocator& allocator)
+			const xmodel::reticle_surface* gun_reticle, utils::memory::allocator& allocator)
 		{
-			const auto ads_zoom_fov = attachment->adsSettings && attachment->adsSettings->adsZoomFov > 0.0f ? attachment->adsSettings->adsZoomFov : weapon->fAdsZoomFov;
-			const auto reticle = convert_reticle(attachment, ads_zoom_fov, allocator);
+			const auto reticle = convert_reticle(weapon, attachment, allocator);
 			if (!reticle)
 			{
 				return nullptr;
@@ -1092,6 +1200,11 @@ namespace zonetool::iw7::converter::h1::weapon
 			converted->reticleViewModels[0] = reticle;
 			converted->hideTags = allocator.allocate_array<target::scr_string_t>(4);
 			converted->showTags = allocator.allocate_array<target::scr_string_t>(4);
+			if (gun_reticle && converted->type == target::ATTACHMENT_SCOPE)
+			{
+				converted->hideTags[0] = static_cast<target::scr_string_t>(SL_GetString(gun_reticle->bone.data()));
+			}
+
 			converted->hideIronSightsWithThisAttachment = attachment->hideIronSightsWithThisAttachment;
 			converted->shareAmmoWithAlt = attachment->shareAmmoWithAlt;
 
@@ -1115,7 +1228,7 @@ namespace zonetool::iw7::converter::h1::weapon
 		}
 
 		std::vector<target::WeaponAttachment*> convert_attachments(const WeaponCompleteDef* weapon, const target::WeaponDef* result,
-			utils::memory::allocator& allocator)
+			const xmodel::reticle_surface* gun_reticle, utils::memory::allocator& allocator)
 		{
 			std::vector<target::WeaponAttachment*> converted;
 			for (auto i = 0u; weapon->attachments2 && i < weapon->numAttachments2; i++)
@@ -1126,7 +1239,13 @@ namespace zonetool::iw7::converter::h1::weapon
 					continue;
 				}
 
-				if (const auto converted_attachment = convert_attachment(weapon, attachment, result, allocator))
+				const auto* gun_sight_bone = get_gun_sight_bone(attachment);
+				if (gun_reticle && gun_sight_bone && gun_reticle->bone == gun_sight_bone)
+				{
+					continue;
+				}
+
+				if (const auto converted_attachment = convert_attachment(weapon, attachment, result, gun_reticle, allocator))
 				{
 					converted.emplace_back(converted_attachment);
 				}
@@ -1144,7 +1263,7 @@ namespace zonetool::iw7::converter::h1::weapon
 			return converted;
 		}
 
-		target::WeaponDef* convert(WeaponCompleteDef* asset, utils::memory::allocator& allocator)
+		target::WeaponDef* convert(WeaponCompleteDef* asset, const xmodel::reticle_surface* gun_reticle, utils::memory::allocator& allocator)
 		{
 			const auto* def = asset->weapDef;
 			const auto* name = asset->szInternalName;
@@ -1158,7 +1277,7 @@ namespace zonetool::iw7::converter::h1::weapon
 			}
 
 			result->gunModel = allocator.allocate_array<target::XModel*>(2);
-			result->gunModel[0] = convert_model(find_loaded(ASSET_TYPE_XMODEL, def->gunXModel), allocator);
+			result->gunModel[0] = convert_model(find_loaded(ASSET_TYPE_XMODEL, def->gunXModel), allocator, gun_reticle);
 			result->worldModel = allocator.allocate_array<target::XModel*>(2);
 			result->worldModel[0] = convert_model(find_loaded(ASSET_TYPE_XMODEL, def->worldModel), allocator);
 			result->handModel = model_reference("viewmodel_base_viewhands", allocator);
@@ -1550,8 +1669,9 @@ namespace zonetool::iw7::converter::h1::weapon
 		}
 
 		utils::memory::allocator allocator;
-		const auto converted = convert(asset, allocator);
-		const auto attachments = convert_attachments(asset, converted, allocator);
+		const auto gun_reticle = convert_gun_reticle(asset, find_loaded(ASSET_TYPE_XMODEL, asset->weapDef->gunXModel));
+		const auto converted = convert(asset, gun_reticle ? &*gun_reticle : nullptr, allocator);
+		const auto attachments = convert_attachments(asset, converted, gun_reticle ? &*gun_reticle : nullptr, allocator);
 		converted->numAttachments = static_cast<unsigned char>(attachments.size());
 		converted->attachments = allocator.allocate_array<target::WeaponAttachment*>(attachments.size());
 		for (auto i = 0u; i < attachments.size(); i++)

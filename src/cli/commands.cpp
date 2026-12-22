@@ -28,6 +28,7 @@ namespace zonetool::cli
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
 			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
+			option{"-convert_only <type>", "converts only one asset group (e.g. fx for t7 -> iw7)"},
 		};
 
 		const std::array build_options

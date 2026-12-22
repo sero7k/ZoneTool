@@ -194,7 +194,7 @@ namespace zonetool::iw7
 			const std::string file = utils::string::va("%s%s", material.data(), ext.data());
 			std::string path = parent_path + "\\" + file;
 
-			if (filesystem::file(path).exists())
+			if (!filesystem::get_file_path(path).empty())
 			{
 				return path;
 			}

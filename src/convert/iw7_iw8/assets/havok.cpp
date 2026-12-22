@@ -994,9 +994,8 @@ namespace zonetool::iw7::converter::iw8::havok
 				tag.userData = convert_user_data(source.userData);
 				if (get_glass_piece(source.userData))
 				{
-					tag.collisionFilterInfo = zonetool::iw8::PHYSICS_CONTENTS_SOLID | zonetool::iw8::PHYSICS_CONTENTS_GLASS
-						| zonetool::iw8::PHYSICS_CONTENTS_SOUNDCLIP | zonetool::iw8::PHYSICS_CONTENTS_SOUNDREFLECT; // TODO: stock mp_backlot2 has no GLASS bit, the piece check (0x1632690) needs it
-					tag.userData = (tag.userData & ~(0x3Full << 19)) | (static_cast<std::uint64_t>(zonetool::iw8::SURFACE_TYPE_GLASS_SOLID) << 19);
+					tag.collisionFilterInfo = zonetool::iw8::PHYSICS_CONTENTS_GLASS;
+					tag.userData |= zonetool::iw8::PHYSICS_USER_DATA_BRUSH_BASIS | zonetool::iw8::PHYSICS_USER_DATA_TRACE_PRIORITY;
 				}
 			}
 

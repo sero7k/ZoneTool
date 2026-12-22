@@ -388,4 +388,10 @@ namespace zonetool::s2::converter::h1::sound
 
 		return true;
 	}
+
+	const snd_alias_t* find_alias(const std::string& name)
+	{
+		const auto* asset = db_find_x_asset_header_safe(ASSET_TYPE_SOUND, name).sound;
+		return asset && asset->head && asset->count ? asset->head : nullptr;
+	}
 }

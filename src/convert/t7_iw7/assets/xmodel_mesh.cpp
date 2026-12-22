@@ -193,11 +193,25 @@ namespace zonetool::t7
 					return out;
 				}
 
-				void set_part_bit(int (&bits)[8], const std::uint16_t bone, const char* mesh)
+				struct part_bit_overflow
+				{
+					std::uint32_t count = 0;
+					std::uint16_t min_bone = 0xFFFF;
+					std::uint16_t max_bone = 0;
+
+					void record(const std::uint16_t bone)
+					{
+						this->count++;
+						this->min_bone = std::min(this->min_bone, bone);
+						this->max_bone = std::max(this->max_bone, bone);
+					}
+				};
+
+				void set_part_bit(int (&bits)[8], const std::uint16_t bone, part_bit_overflow& overflow)
 				{
 					if (bone >= 256)
 					{
-						ZONETOOL_WARNING("mesh \"%s\": bone %u is past IW7's part bits (256 bones)", mesh, bone);
+						overflow.record(bone);
 						return;
 					}
 					bits[bone >> 5] |= static_cast<int>(0x80000000u >> (bone & 31));
@@ -206,6 +220,7 @@ namespace zonetool::t7
 				void surface_part_bits(const XSurface* surf, const byte* data, const bone_map& bones, int (&bits)[8], const char* mesh) // part bits are the bones the vertices use; BO3's can lack used bones
 				{
 					std::memset(bits, 0, sizeof(bits));
+					part_bit_overflow overflow{};
 					auto any = false;
 					if ((surf->flags & XSURFACE_FLAG_SKINNED) != 0 && surf->shared && surf->shared->dataSize && data)
 					{
@@ -216,26 +231,36 @@ namespace zonetool::t7
 							const auto v = remapped(bones_of(weights[j]), bones);
 							for (auto k = 0u; k < v.count; k++)
 							{
-								set_part_bit(bits, v.bone[k], mesh);
+								set_part_bit(bits, v.bone[k], overflow);
 								any = true;
 							}
 						}
 					}
 					for (auto j = 0; j < surf->vertListCount; j++)
 					{
-						set_part_bit(bits, bones(static_cast<std::uint16_t>(surf->vertList[j].boneOffset)), mesh);
+						set_part_bit(bits, bones(static_cast<std::uint16_t>(surf->vertList[j].boneOffset)), overflow);
 						any = true;
 					}
 					if (any)
 					{
+						if (overflow.count)
+						{
+							ZONETOOL_WARNING("mesh \"%s\": %u bone ref(s) past IW7's part bits (256 bones, range %u..%u)",
+								mesh, overflow.count, overflow.min_bone, overflow.max_bone);
+						}
 						return;
 					}
 					for (auto b = 0u; b < std::size(surf->partBits) * 32; b++)
 					{
 						if (static_cast<std::uint32_t>(surf->partBits[b >> 5]) & (0x80000000u >> (b & 31)))
 						{
-							set_part_bit(bits, bones(static_cast<std::uint16_t>(b)), mesh);
+							set_part_bit(bits, bones(static_cast<std::uint16_t>(b)), overflow);
 						}
+					}
+					if (overflow.count)
+					{
+						ZONETOOL_WARNING("mesh \"%s\": %u bone ref(s) past IW7's part bits (256 bones, range %u..%u)",
+							mesh, overflow.count, overflow.min_bone, overflow.max_bone);
 					}
 				}
 			}

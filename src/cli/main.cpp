@@ -108,6 +108,7 @@ namespace zonetool::cli
 
 		void wait_for_enter()
 		{
+			std::fflush(stdout);
 			std::cout << "\nPress Enter to close.";
 			std::string line;
 			std::getline(std::cin, line);
@@ -152,7 +153,7 @@ namespace zonetool::cli
 			std::cout << "Type \"help\" for the commands.\n\n";
 
 			std::string line;
-			while (std::cout << "> " && std::getline(std::cin, line))
+			while (std::cout << "> " && std::fflush(stdout) == 0 && std::getline(std::cin, line))
 			{
 				const auto args = split_line(line);
 				if (!args.empty() && args.front() == "quit")
@@ -246,7 +247,14 @@ namespace zonetool::cli
 
 int main(const int argc, char** argv)
 {
-	std::setvbuf(stdout, nullptr, _IONBF, 0);
+	if (GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_PIPE)
+	{
+		std::setvbuf(stdout, nullptr, _IONBF, 0);
+	}
+	else
+	{
+		std::setvbuf(stdout, nullptr, _IOFBF, 65536);
+	}
 	zonetool::cli::install_crash_handler();
 	return zonetool::cli::main(argc, argv);
 }

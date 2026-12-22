@@ -660,6 +660,51 @@ namespace zonetool::t7
 					modules.push_back(module);
 				}
 
+				bool is_oriented_sprite(const FxElemDef* elem)
+				{
+					return elem->elemType == FX_ELEM_TYPE_SPRITE_ORIENTED || elem->elemType == FX_ELEM_TYPE_SPRITE_ROTATED;
+				}
+
+				bool has_fixed_spawn_angles(const FxElemDef* elem)
+				{
+					for (auto i = 0; i < 3; i++)
+					{
+						if (elem->spawnAngles[i].amplitude != 0.0f || elem->angularVelocity[i].base != 0.0f ||
+							elem->angularVelocity[i].amplitude != 0.0f)
+						{
+							return false;
+						}
+					}
+					return true;
+				}
+
+				i7::float4 multiply_quat(const i7::float4& a, const i7::float4& b)
+				{
+					const auto& [ax, ay, az, aw] = a.v;
+					const auto& [bx, by, bz, bw] = b.v;
+					return { {
+						aw * bx + ax * bw + ay * bz - az * by,
+						aw * by - ax * bz + ay * bw + az * bx,
+						aw * bz + ax * by - ay * bx + az * bw,
+						aw * bw - ax * bx - ay * by - az * bz,
+					} };
+				}
+
+				i7::float4 spawn_angles_quat(const FxElemDef* elem)
+				{
+					const auto half_cos = [&](const int i) { return std::cos(elem->spawnAngles[i].base * 0.5f); };
+					const auto half_sin = [&](const int i) { return std::sin(elem->spawnAngles[i].base * 0.5f); };
+					const auto cp = half_cos(0), sp = half_sin(0);
+					const auto cy = half_cos(1), sy = half_sin(1);
+					const auto cr = half_cos(2), sr = half_sin(2);
+					return { {
+						sr * cp * cy - cr * sp * sy,
+						cr * sp * cy + sr * cp * sy,
+						cr * cp * sy - sr * sp * cy,
+						cr * cp * cy + sr * sp * sy,
+					} };
+				}
+
 				void generate_init_rotation3d_module(convert_context& ctx, std::vector<i7::ParticleModuleDef>& modules)
 				{
 					if (ctx.elem->elemType == FX_ELEM_TYPE_TAIL || ctx.elem->elemType == FX_ELEM_TYPE_LINE)
@@ -667,6 +712,10 @@ namespace zonetool::t7
 						return;
 					}
 					const auto* elem = ctx.elem;
+					if (is_oriented_sprite(elem) && has_fixed_spawn_angles(elem))
+					{
+						return;
+					}
 					auto any = false;
 					for (auto i = 0; i < 3; i++)
 					{
@@ -805,20 +854,21 @@ namespace zonetool::t7
 
 				void generate_init_oriented_sprite_module(convert_context& ctx, std::vector<i7::ParticleModuleDef>& modules)
 				{
-					if (ctx.elem->elemType != FX_ELEM_TYPE_SPRITE_ORIENTED && ctx.elem->elemType != FX_ELEM_TYPE_SPRITE_ROTATED)
+					if (!is_oriented_sprite(ctx.elem))
 					{
 						return;
 					}
 					auto module = new_module(i7::PARTICLE_MODULE_INIT_ORIENTED_SPRITE);
 					auto& data = module.moduleData.initOrientedSprite;
-					data.m_orientationQuat.v[0] = 0.5f;
-					data.m_orientationQuat.v[1] = 0.5f;
-					data.m_orientationQuat.v[2] = 0.5f;
-					data.m_orientationQuat.v[3] = 0.5f;
+					data.m_orientationQuat.v[1] = 0.7071067690849304f;
+					data.m_orientationQuat.v[3] = 0.7071067690849304f;
 					if ((ctx.elem->flags & T7_FX_ELEM_RUN_MASK) == T7_FX_ELEM_RUN_RELATIVE_TO_SPAWN)
 					{
 						data.m_orientationQuat.v[1] *= -1.0f;
-						data.m_orientationQuat.v[2] *= -1.0f;
+					}
+					if (has_fixed_spawn_angles(ctx.elem))
+					{
+						data.m_orientationQuat = multiply_quat(spawn_angles_quat(ctx.elem), data.m_orientationQuat);
 					}
 					modules.push_back(module);
 				}

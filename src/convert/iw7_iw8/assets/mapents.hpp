@@ -24,6 +24,24 @@ namespace zonetool::iw7::converter::iw8::mapents
 		std::string delay;
 	};
 
+	struct createfx_sound
+	{
+		std::string alias;
+		std::string origin;
+		std::string angles;
+		float delay_min;
+		float delay_max;
+		bool interval;
+	};
+
+	struct dyn_entity_tree
+	{
+		std::vector<zonetool::iw8::SpatialPartition_Population_Partition> partitions;
+		std::vector<zonetool::iw8::ExtentBounds> extents;
+		std::vector<std::vector<unsigned int>> leaves;
+		std::vector<unsigned int> leaf_partitions;
+	};
+
 	void convert_triggers(const MapTriggers& source, zonetool::iw8::MapTriggers& converted, utils::memory::allocator& allocator);
 
 	void dump(MapEnts* asset);

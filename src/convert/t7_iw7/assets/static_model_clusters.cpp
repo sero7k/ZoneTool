@@ -769,22 +769,30 @@ namespace zonetool::t7
 						continue;
 					}
 					{
+						const auto material_names = [&](const unsigned int i)
+						{
+							const auto& meshes = model_infos[asset->dpvs.smodelDrawInsts[i].model].meshes;
+							std::vector<std::string_view> names;
+							if (!meshes.empty())
+							{
+								names.reserve(meshes.front().second.size());
+								for (const auto* mat : meshes.front().second)
+								{
+									names.emplace_back(mat && mat->name ? mat->name : "");
+								}
+								std::ranges::sort(names);
+							}
+							return names;
+						};
+						std::unordered_map<unsigned int, std::vector<std::string_view>> member_mats;
+						member_mats.reserve(members.size());
+						for (const auto i : members)
+						{
+							member_mats.emplace(i, material_names(i));
+						}
 						std::ranges::stable_sort(members, [&](const unsigned int a, const unsigned int b)
 						{
-							const auto& ma = model_infos[asset->dpvs.smodelDrawInsts[a].model].meshes;
-							const auto& mb = model_infos[asset->dpvs.smodelDrawInsts[b].model].meshes;
-							std::vector<const Material*> sa, sb;
-							if (!ma.empty())
-							{
-								sa = ma.front().second;
-							}
-							if (!mb.empty())
-							{
-								sb = mb.front().second;
-							}
-							std::ranges::sort(sa);
-							std::ranges::sort(sb);
-							return sa < sb;
+							return member_mats.at(a) < member_mats.at(b);
 						});
 					}
 					std::vector<lod_budget> budget;
@@ -854,7 +862,16 @@ namespace zonetool::t7
 						}
 					}
 				}
-				std::ranges::sort(all);
+				std::ranges::sort(all, [](const auto& a, const auto& b)
+				{
+					if (a.first != b.first)
+					{
+						return a.first < b.first;
+					}
+					const std::string_view na = a.second && a.second->name ? a.second->name : "";
+					const std::string_view nb = b.second && b.second->name ? b.second->name : "";
+					return na < nb;
+				});
 				std::unordered_map<const Material*, world_material::surface_usage> used;
 				std::unordered_set<const XModel*> seen_models;
 				for (auto i = 0u; i < count; i++)
@@ -1501,7 +1518,9 @@ namespace zonetool::t7
 				}
 				std::ranges::stable_sort(entries, [](const entry& a, const entry& b)
 				{
-					return std::tie(a.key, a.model, a.index) < std::tie(b.key, b.model, b.index);
+					const std::string_view na = a.model && a.model->name ? a.model->name : "";
+					const std::string_view nb = b.model && b.model->name ? b.model->name : "";
+					return std::tie(a.key, na, a.index) < std::tie(b.key, nb, b.index);
 				});
 				std::vector<unsigned int> moved_to(p.iw7_count);
 				for (auto k = 0u; k < entries.size(); k++)

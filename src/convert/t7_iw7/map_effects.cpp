@@ -689,7 +689,29 @@ namespace zonetool::t7
 						{
 							p.origin[c] = inst.placement.origin[c] + wc[c] * inst.placement.scale + wn[c] * (0.35f * q.outward_sign);
 						}
-						const float left[3] = { -wu[0], -wu[1], -wu[2] };
+						float left[3] = { -wu[0], -wu[1], -wu[2] };
+						for (const auto& other : quads)
+						{
+							if (other.mat != q.mat || dot3(q.local_n, other.local_n) > -0.999f)
+							{
+								continue;
+							}
+							float delta[3];
+							for (auto c = 0; c < 3; c++)
+							{
+								delta[c] = other.local_center[c] - q.local_center[c];
+							}
+							if (dot3(delta, q.local_n) > 0.0f && std::fabs(dot3(delta, q.local_u)) < q.half_w
+								&& std::fabs(dot3(delta, q.local_v)) < q.half_h)
+							{
+								for (auto& component : wn)
+								{
+									component = -component;
+								}
+								cross3(wv, wn, left);
+								break;
+							}
+						}
 						constexpr float rad_to_deg = 180.0f / 3.14159265358979f;
 						const auto xy = std::sqrt(wn[0] * wn[0] + wn[1] * wn[1]);
 						if (xy > 1e-5f)
@@ -734,8 +756,12 @@ namespace zonetool::t7
 							{
 								if (entry.value("nameHash", 0u) == 3944623239u && entry.contains("literal") && entry["literal"].is_array() && !entry["literal"].empty())
 								{
-									entry["literal"][0] = fb.emissive;
-									updated = true;
+									if (!entry["literal"][0].is_number()
+										|| std::fabs(entry["literal"][0].get<double>() - static_cast<double>(fb.emissive)) > 1e-6)
+									{
+										entry["literal"][0] = fb.emissive;
+										updated = true;
+									}
 								}
 							}
 						}
@@ -743,6 +769,8 @@ namespace zonetool::t7
 						{
 							std::ofstream out_file(json_path, std::ios::binary | std::ios::trunc);
 							out_file << doc.dump(4);
+							out_file.close();
+							world_material::bake::refresh_material_cache(fb.material_name);
 							ZONETOOL_INFO("flipbook %s: no planar quad placed, restored static emissive %.4f", fb.material_name.data(), fb.emissive);
 						}
 					}

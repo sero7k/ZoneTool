@@ -84,9 +84,51 @@ namespace zonetool::game_files
 		};
 	}
 
+	namespace
+	{
+		std::filesystem::path usermaps_folder = "usermaps";
+
+		std::optional<std::filesystem::path> find_usermap_zone(const std::filesystem::path& file_name)
+		{
+			const auto& usermaps = usermaps_folder;
+			std::error_code error;
+			if (!std::filesystem::is_directory(usermaps, error))
+			{
+				return {};
+			}
+
+			auto map = file_name.stem().string();
+			constexpr std::string_view load_suffix = "_load";
+			if (map.ends_with(load_suffix))
+			{
+				map.resize(map.size() - load_suffix.size());
+			}
+
+			if (const auto direct = usermaps / map / file_name; std::filesystem::is_regular_file(direct, error))
+			{
+				return std::filesystem::absolute(direct);
+			}
+
+			for (const auto& folder : std::filesystem::directory_iterator(usermaps, error))
+			{
+				if (const auto path = folder.path() / file_name; folder.is_directory(error) && std::filesystem::is_regular_file(path, error))
+				{
+					return std::filesystem::absolute(path);
+				}
+			}
+
+			return {};
+		}
+	}
+
 	std::unique_ptr<source> open_folder(const std::filesystem::path& folder)
 	{
 		return std::make_unique<folder_source>(folder);
+	}
+
+	void set_usermaps_folder(const std::filesystem::path& folder)
+	{
+		usermaps_folder = folder;
 	}
 
 	void set(std::unique_ptr<source> source)
@@ -134,6 +176,11 @@ namespace zonetool::game_files
 			{
 				return get().path(entry);
 			}
+		}
+
+		if (const auto usermap = find_usermap_zone(file_name))
+		{
+			return usermap;
 		}
 
 		if (std::filesystem::is_regular_file(file_name))

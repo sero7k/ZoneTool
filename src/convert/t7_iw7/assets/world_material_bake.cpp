@@ -1872,6 +1872,16 @@ namespace zonetool::t7
 			}
 
 			constexpr std::uint32_t stream_min_size = 128; // pixelSize is 26 bits (top part under 64 MB); pak file index 431 (0xA7DB10)
+
+			std::uint32_t max_image_size()
+			{
+				static const auto size = [] {
+					const auto* value = option("max_image_size");
+					return value ? static_cast<std::uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
+				}();
+				return size;
+			}
+
 			constexpr std::size_t stream_max_part = (1u << 26) - 1;
 
 			void write_streamed_image(const std::string& name, const std::uint32_t width, const std::uint32_t height, const DXGI_FORMAT format,
@@ -1955,10 +1965,123 @@ namespace zonetool::t7
 
 			std::mutex json_mutex;
 			std::mutex cache_mutex;
+			std::unordered_map<std::string, std::uint64_t> written_fps;
 			std::unordered_map<std::string, std::string> written_json;
+			std::unordered_map<std::string, std::string> written_techsets;
 			std::unordered_set<std::string> atlas_written;
 			std::mutex flipbook_mutex;
 			std::unordered_map<const Material*, flipbook_screen> flipbook_map;
+
+			struct flipbook_cache_entry
+			{
+				std::uint64_t fp = 0;
+				flipbook_screen screen;
+			};
+			std::unordered_map<std::string, flipbook_cache_entry> flipbook_cache;
+			std::unordered_map<std::string, std::uint64_t> flipbook_fps;
+
+			struct cache_stats_counters
+			{
+				std::atomic<std::uint32_t> hits{ 0 };
+				std::atomic<std::uint32_t> atlas_hits{ 0 };
+				std::atomic<std::uint32_t> miss_fingerprint{ 0 };
+				std::atomic<std::uint32_t> miss_json{ 0 };
+				std::atomic<std::uint32_t> miss_statebits{ 0 };
+				std::atomic<std::uint32_t> miss_image{ 0 };
+				std::atomic<std::uint32_t> miss_flipbook{ 0 };
+
+				void reset()
+				{
+					this->hits = 0;
+					this->atlas_hits = 0;
+					this->miss_fingerprint = 0;
+					this->miss_json = 0;
+					this->miss_statebits = 0;
+					this->miss_image = 0;
+					this->miss_flipbook = 0;
+				}
+			};
+			cache_stats_counters cache_stats;
+
+			bool baked_image_name(const std::string& img)
+			{
+				return img.find("_t7m_") != std::string::npos
+					|| img.find("_t7_") != std::string::npos
+					|| img.ends_with("_t7")
+					|| img.starts_with("t7_atlas_")
+					|| img.starts_with("t7_watlas_");
+			}
+
+			bool image_exists_on_disk(const std::filesystem::path& dump_root, const std::string& img)
+			{
+				const auto c = clean_name(img);
+				if (std::filesystem::exists(dump_root / "images" / (c + ".iw7Image")))
+				{
+					return true;
+				}
+				return std::filesystem::exists(dump_root / "streamed_images" / (c + ".iw7Image"))
+					&& std::filesystem::exists(dump_root / "streamed_images" / (c + "_stream0.pixels"));
+			}
+
+			std::filesystem::path flipbook_cache_path()
+			{
+				return std::filesystem::path(filesystem::get_dump_path()) / ".t7_iw7_flipbooks";
+			}
+
+			bool verify_material_files(const std::filesystem::path& dump_root, const std::string& name, const std::string& data,
+				std::string& out_techset, std::vector<std::string>& out_images, const bool track_stats)
+			{
+				try
+				{
+					const auto j = json::parse(data);
+					if (j.contains("techniqueSet->name") && j["techniqueSet->name"].is_string())
+					{
+						out_techset = j["techniqueSet->name"].get<std::string>();
+						const auto state_base = dump_root / "techsets" / "state" / out_techset / clean_name(name);
+						if (!std::filesystem::exists(state_base.string() + ".statebits")
+							|| !std::filesystem::exists(state_base.string() + ".statebitsmap"))
+						{
+							if (track_stats)
+							{
+								cache_stats.miss_statebits++;
+							}
+							return false;
+						}
+					}
+					if (j.contains("textureTable") && j["textureTable"].is_array())
+					{
+						for (const auto& entry : j["textureTable"])
+						{
+							if (!entry.contains("image") || !entry["image"].is_string())
+							{
+								continue;
+							}
+							const auto img = entry["image"].get<std::string>();
+							if (baked_image_name(img))
+							{
+								if (!image_exists_on_disk(dump_root, img))
+								{
+									if (track_stats)
+									{
+										cache_stats.miss_image++;
+									}
+									return false;
+								}
+								out_images.push_back(img);
+							}
+						}
+					}
+				}
+				catch (const std::exception&)
+				{
+					if (track_stats)
+					{
+						cache_stats.miss_json++;
+					}
+					return false;
+				}
+				return true;
+			}
 
 			bool claim_image(const std::string& image, const std::string& material, const bool shared)
 			{
@@ -1976,9 +2099,26 @@ namespace zonetool::t7
 				return false;
 			}
 
-			std::size_t write_levels(const std::string& name, const std::uint32_t width, const std::uint32_t height, const DXGI_FORMAT format,
-				const zonetool::iw7::TextureSemantic semantic, const std::uint32_t flags, const std::vector<std::vector<std::uint8_t>>& compressed)
+			std::size_t write_levels(const std::string& name, std::uint32_t width, std::uint32_t height, const DXGI_FORMAT format,
+				const zonetool::iw7::TextureSemantic semantic, const std::uint32_t flags, const std::vector<std::vector<std::uint8_t>>& all_levels)
 			{
+				auto drop = 0u;
+				if (const auto max_size = max_image_size())
+				{
+					while (drop + 1 < all_levels.size() && std::max(width >> drop, height >> drop) > max_size)
+					{
+						drop++;
+					}
+				}
+				std::vector<std::vector<std::uint8_t>> trimmed;
+				if (drop)
+				{
+					trimmed.assign(all_levels.begin() + drop, all_levels.end());
+					width = std::max(1u, width >> drop);
+					height = std::max(1u, height >> drop);
+				}
+				const auto& compressed = drop ? trimmed : all_levels;
+
 				std::size_t total = 0;
 				for (const auto& level : compressed)
 				{
@@ -2049,6 +2189,9 @@ namespace zonetool::t7
 				std::uint32_t expected = 0;
 				std::uint32_t received = 0;
 				bool written = false;
+				bool reused = false;
+				std::uint64_t group_fp = 0;
+				std::vector<std::pair<const Material*, info>> members;
 				std::vector<std::vector<std::vector<std::uint8_t>>> cs;
 				std::vector<std::vector<std::vector<std::uint8_t>>> ng;
 				std::vector<std::vector<std::vector<std::uint8_t>>> a;
@@ -2154,6 +2297,12 @@ namespace zonetool::t7
 				return out;
 			}
 
+			std::filesystem::path atlas_image_path(const std::string& name, const std::uint32_t width, const std::uint32_t height)
+			{
+				const auto folder = std::max(width, height) >= stream_min_size ? "streamed_images" : "images";
+				return std::filesystem::path(filesystem::get_dump_path()) / folder / (clean_name(name) + ".iw7Image");
+			}
+
 			std::size_t write_atlas(const atlas_pending& a)
 			{
 				const auto& l = a.layout;
@@ -2169,6 +2318,12 @@ namespace zonetool::t7
 					bytes += write_levels(l.a, width, height, DXGI_FORMAT_BC4_UNORM, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, 0x300,
 						compose_atlas(a, a.a, DXGI_FORMAT_BC4_UNORM));
 				}
+				if (a.group_fp != 0 && a.received == a.expected)
+				{
+					const auto cache_path = atlas_image_path(l.cs, width, height);
+					std::lock_guard _(cache_mutex);
+					update_dump_cache(cache_path, a.group_fp);
+				}
 				return bytes;
 			}
 
@@ -2176,6 +2331,9 @@ namespace zonetool::t7
 			{
 				atlas_pending done;
 				done.layout = a.layout;
+				done.expected = a.expected;
+				done.received = a.received;
+				done.group_fp = a.group_fp;
 				done.cs = std::move(a.cs);
 				done.ng = std::move(a.ng);
 				done.a = std::move(a.a);
@@ -3427,6 +3585,7 @@ namespace zonetool::t7
 				{
 					std::lock_guard _(json_mutex);
 					written_json[name] = str;
+					written_techsets[c_name] = donor.techset;
 				}
 				write_file("materials\\" + c_name + ".json", str.data(), str.size());
 
@@ -4257,12 +4416,20 @@ namespace zonetool::t7
 			{
 				std::lock_guard json(json_mutex);
 				written_json.clear();
+				written_techsets.clear();
 				atlas_written.clear();
+			}
+			{
+				std::lock_guard cache(cache_mutex);
+				written_fps.clear();
 			}
 			{
 				std::lock_guard fb(flipbook_mutex);
 				flipbook_map.clear();
+				flipbook_cache.clear();
+				flipbook_fps.clear();
 			}
+			cache_stats.reset();
 			std::lock_guard checked(gpu_programs_mutex);
 			gpu_programs.clear();
 		}
@@ -4391,7 +4558,183 @@ namespace zonetool::t7
 				a.ng.resize(a.cs.size());
 				a.a.resize(slot.a.empty() ? 0 : a.cs.size());
 			}
+			a.members.emplace_back(material, inf);
 			a.expected++;
+		}
+
+		std::uint64_t material_cache_fingerprint(const Material* material, const info& inf, const plan& p);
+
+		void try_reuse_atlases()
+		{
+			const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
+			std::lock_guard _(atlas_mutex);
+			for (auto& [atlas_name, a] : atlases)
+			{
+				if (a.written || a.expected == 0 || a.members.empty())
+				{
+					continue;
+				}
+				const auto& l = a.layout;
+				const auto width = l.columns * l.tile_width;
+				const auto height = l.rows * l.tile_height;
+
+				constexpr std::uint32_t bake_cache_revision = 2;
+				fingerprint fp;
+				fp.add_value(bake_cache_revision)
+					.add(l.cs)
+					.add(l.ng)
+					.add(l.a)
+					.add_value(l.columns)
+					.add_value(l.rows)
+					.add_value(l.tile_width)
+					.add_value(l.tile_height)
+					.add_value(a.expected)
+					.add_value(rel_hdr_exposure)
+					.add_value(underlying_gloss)
+					.add_value(max_image_size());
+
+				std::vector<std::pair<std::string, std::uint64_t>> member_fps;
+				member_fps.reserve(a.members.size());
+				auto all_supported = true;
+				for (const auto& [material, inf] : a.members)
+				{
+					const auto& p = get_plan(material, inf);
+					if (!p.supported)
+					{
+						all_supported = false;
+						break;
+					}
+					member_fps.emplace_back(inf.name, material_cache_fingerprint(material, inf, p));
+				}
+				if (!all_supported)
+				{
+					continue;
+				}
+				std::ranges::sort(member_fps);
+				for (const auto& [mname, mfp] : member_fps)
+				{
+					fp.add(mname).add_value(mfp);
+				}
+				a.group_fp = fp.value();
+
+				const auto cache_path = atlas_image_path(l.cs, width, height);
+				bool current = false;
+				{
+					std::lock_guard cl(cache_mutex);
+					current = is_dump_current(cache_path, a.group_fp);
+				}
+				if (!current)
+				{
+					continue;
+				}
+				if (!image_exists_on_disk(dump_root, l.cs)
+					|| !image_exists_on_disk(dump_root, l.ng)
+					|| (!l.a.empty() && !image_exists_on_disk(dump_root, l.a)))
+				{
+					cache_stats.miss_image++;
+					continue;
+				}
+
+				struct verified_member
+				{
+					std::string name;
+					std::string data;
+					std::string techset;
+					std::vector<std::string> images;
+				};
+				std::vector<verified_member> verified;
+				verified.reserve(a.members.size());
+				auto ok = true;
+				for (const auto& [material, inf] : a.members)
+				{
+					const auto json_path = dump_root / "materials" / (clean_name(inf.name) + ".json");
+					bool member_current = false;
+					{
+						std::lock_guard cl(cache_mutex);
+						member_current = is_dump_current(json_path, a.group_fp);
+					}
+					if (!member_current)
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					std::string data;
+					if (!utils::io::read_file(json_path.string(), &data))
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					std::string techset;
+					std::vector<std::string> imgs;
+					if (!verify_material_files(dump_root, inf.name, data, techset, imgs, true))
+					{
+						ok = false;
+						break;
+					}
+					const auto has_img = [&](const std::string& target)
+					{
+						return std::ranges::find(imgs, target) != imgs.end();
+					};
+					if (!has_img(l.cs) || !has_img(l.ng) || (!l.a.empty() && !has_img(l.a)))
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					verified.push_back({ inf.name, std::move(data), std::move(techset), std::move(imgs) });
+				}
+				if (!ok)
+				{
+					continue;
+				}
+
+				claim_image(l.cs, l.cs, true);
+				claim_image(l.ng, l.cs, true);
+				if (!l.a.empty())
+				{
+					claim_image(l.a, l.cs, true);
+				}
+				{
+					std::lock_guard cl(cache_mutex);
+					for (const auto& m : verified)
+					{
+						written_fps[clean_name(m.name)] = a.group_fp;
+					}
+				}
+				{
+					std::lock_guard jl(json_mutex);
+					for (auto& m : verified)
+					{
+						for (const auto& img : m.images)
+						{
+							claim_image(img, m.name, true);
+						}
+						if (!m.techset.empty())
+						{
+							written_techsets[clean_name(m.name)] = m.techset;
+						}
+						written_json[m.name] = std::move(m.data);
+						atlas_written.insert(m.name);
+					}
+				}
+				a.written = true;
+				a.reused = true;
+				cache_stats.atlas_hits += static_cast<std::uint32_t>(verified.size());
+			}
+		}
+
+		bool is_atlas_cached(const Material* material, const bool model)
+		{
+			std::lock_guard _(atlas_mutex);
+			const auto member = atlas_members.find({ material, model });
+			if (member == atlas_members.end())
+			{
+				return false;
+			}
+			const auto atlas = atlases.find(member->second.cs);
+			return atlas != atlases.end() && atlas->second.reused;
 		}
 
 		void flush_atlases()
@@ -4838,12 +5181,111 @@ namespace zonetool::t7
 
 			std::uint64_t material_cache_fingerprint(const Material* material, const info& inf, const plan& p)
 			{
-				constexpr std::uint32_t revision = 1;
+				constexpr std::uint32_t bake_cache_revision = 2;
 				fingerprint fp;
-				fp.add_value(revision);
-				if (material && material->name)
+				fp.add_value(bake_cache_revision).add_value(max_image_size());
+				if (material && readable(material, sizeof(Material)))
 				{
-					fp.add(material->name);
+					if (material->name)
+					{
+						fp.add(material->name);
+					}
+					fp.add_value(static_cast<std::uint32_t>(material->cameraRegion))
+						.add_value(material->info.gameFlags)
+						.add_value(material->info.layerSortDecal)
+						.add_value(material->info.textureAtlasRowCount)
+						.add_value(material->info.textureAtlasColumnCount);
+
+					if (readable(material->techniqueSet, sizeof(MaterialTechniqueSet)))
+					{
+						if (material->techniqueSet->name)
+						{
+							fp.add(material->techniqueSet->name);
+						}
+						fp.add_value(material->techniqueSet->renderFlags);
+						for (auto i = 0; i < 12; i++)
+						{
+							const auto* tech = material->techniqueSet->techniques[i];
+							if (!tech || !readable(tech, sizeof(MaterialTechnique)))
+							{
+								fp.add_value(0u);
+								continue;
+							}
+							fp.add_value(1u);
+							if (tech->name)
+							{
+								fp.add(tech->name);
+							}
+							for (auto m = 0; m < 2; m++)
+							{
+								const auto* ps = tech->drawMethods[m].pixelShader;
+								if (ps && readable(ps, sizeof(MaterialPixelShader)))
+								{
+									fp.add_value(ps->prog.loadDef.programSize)
+										.add_value(ps->prog.loadDef.microCodeCrc);
+								}
+								else
+								{
+									fp.add_value(0u).add_value(0u);
+								}
+							}
+						}
+					}
+
+					fp.add_value(material->constantCount);
+					if (material->constantCount && readable(material->constantTable, sizeof(MaterialConstantDef) * material->constantCount))
+					{
+						for (auto i = 0u; i < material->constantCount; i++)
+						{
+							const auto& c = material->constantTable[i];
+							fp.add_value(c.nameHash)
+								.add(std::string_view(c.name, sizeof(c.name)))
+								.add(std::string_view(reinterpret_cast<const char*>(c.literal), sizeof(c.literal)));
+						}
+					}
+
+					fp.add_value(material->textureCount);
+					if (material->textureCount && readable(material->textureTable, sizeof(MaterialTextureDef) * material->textureCount))
+					{
+						for (auto i = 0u; i < material->textureCount; i++)
+						{
+							const auto& t = material->textureTable[i];
+							fp.add_value(t.nameHash)
+								.add(std::string_view(reinterpret_cast<const char*>(t.uvScale), sizeof(t.uvScale)))
+								.add(std::string_view(reinterpret_cast<const char*>(t.texSizeShift), sizeof(t.texSizeShift)))
+								.add(std::string_view(reinterpret_cast<const char*>(t.uvOffset), sizeof(t.uvOffset)))
+								.add_value(t.usage)
+								.add_value(t.isMatureContent);
+							if (t.image && readable(t.image, sizeof(GfxImage)))
+							{
+								const auto* img = t.image;
+								if (img->name)
+								{
+									fp.add(img->name);
+								}
+								fp.add_value(img->format)
+									.add_value(img->width)
+									.add_value(img->height)
+									.add_value(img->totalSize)
+									.add_value(img->hash)
+									.add_value(img->streamedPartCount);
+								const auto parts = std::min<std::uint32_t>(img->streamedPartCount, 4);
+								for (auto k = 0u; k < parts; k++)
+								{
+									const auto& sp = img->streamedParts[k];
+									fp.add_value(sp.levelCountAndSize.pixelSize)
+										.add_value(sp.width)
+										.add_value(sp.height)
+										.add_value(sp.xpakEntry.key);
+								}
+								if (parts == 0 && img->pixels && img->totalSize > 0 && img->totalSize <= (256u << 10)
+									&& readable(img->pixels, img->totalSize))
+								{
+									fp.add(std::string_view(reinterpret_cast<const char*>(img->pixels), img->totalSize));
+								}
+							}
+						}
+					}
 				}
 				fp.add(inf.name)
 					.add_value(inf.model)
@@ -4852,7 +5294,21 @@ namespace zonetool::t7
 					.add_value(inf.camera_region)
 					.add_value(inf.casts_shadow)
 					.add_value(inf.lightmapped)
-					.add(p.techset)
+					.add_value(inf.used_uv.has_value());
+				if (inf.used_uv)
+				{
+					fp.add_value(inf.used_uv->min[0])
+						.add_value(inf.used_uv->min[1])
+						.add_value(inf.used_uv->max[0])
+						.add_value(inf.used_uv->max[1]);
+				}
+				fp.add_value(inf.used_colour.has_value());
+				if (inf.used_colour)
+				{
+					fp.add(std::string_view(reinterpret_cast<const char*>(inf.used_colour->min), sizeof(inf.used_colour->min)))
+						.add(std::string_view(reinterpret_cast<const char*>(inf.used_colour->max), sizeof(inf.used_colour->max)));
+				}
+				fp.add(p.techset)
 					.add_value(p.width)
 					.add_value(p.height)
 					.add_value(p.uv_origin[0])
@@ -4867,68 +5323,133 @@ namespace zonetool::t7
 					.add_value(p.multiply)
 					.add_value(p.water)
 					.add_value(p.eye)
+					.add_value(p.surface)
+					.add_value(p.opaque_surface)
+					.add_value(p.reveal)
+					.add_value(p.reveal_decal)
+					.add_value(p.coverage_program)
+					.add_value(p.detail)
+					.add_value(p.flat_detail)
+					.add_value(p.occlusion)
+					.add_value(p.coloured_specular)
+					.add_value(p.writes_normal)
+					.add_value(p.writes_gloss)
+					.add_value(p.writes_specular)
+					.add_value(p.writes_occlusion)
 					.add_value(rel_hdr_exposure)
 					.add_value(underlying_gloss);
 				return fp.value();
 			}
 
-			bool reuse_cached_material(const std::string& name, const std::filesystem::path& json_path, const std::uint64_t fp)
+			bool reuse_cached_material(const Material* material, const std::string& name, const std::filesystem::path& json_path, const std::uint64_t fp)
 			{
 				{
 					std::lock_guard _(cache_mutex);
 					if (!is_dump_current(json_path, fp))
 					{
+						cache_stats.miss_fingerprint++;
 						return false;
 					}
 				}
 				std::string data;
 				if (!utils::io::read_file(json_path.string(), &data))
 				{
+					cache_stats.miss_json++;
 					return false;
 				}
-				try
+				const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
+				std::string techset;
+				std::vector<std::string> images;
+				if (!verify_material_files(dump_root, name, data, techset, images, true))
 				{
-					const auto j = json::parse(data);
-					const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
-					if (j.contains("techniqueSet->name") && j["techniqueSet->name"].is_string())
+					return false;
+				}
+
+				if (material && material->name)
+				{
+					std::optional<flipbook_screen> restored_fb;
 					{
-						const auto ts = j["techniqueSet->name"].get<std::string>();
-						const auto state = dump_root / "techsets" / "state" / ts / (clean_name(name) + ".statebits");
-						if (!std::filesystem::exists(state))
+						std::lock_guard _(flipbook_mutex);
+						if (const auto found = flipbook_cache.find(material->name); found != flipbook_cache.end())
 						{
+							if (found->second.fp != fp)
+							{
+								cache_stats.miss_flipbook++;
+								return false;
+							}
+							restored_fb = found->second.screen;
+						}
+					}
+					if (restored_fb)
+					{
+						const auto fb_json_path = dump_root / "materials" / (clean_name(restored_fb->vfx_material) + ".json");
+						std::string fb_data;
+						if (!utils::io::read_file(fb_json_path.string(), &fb_data))
+						{
+							cache_stats.miss_flipbook++;
 							return false;
 						}
-					}
-					if (j.contains("textureTable") && j["textureTable"].is_array())
-					{
-						for (const auto& entry : j["textureTable"])
+						std::string fb_ts;
+						std::vector<std::string> fb_imgs;
+						if (!verify_material_files(dump_root, restored_fb->vfx_material, fb_data, fb_ts, fb_imgs, false)
+							|| !image_exists_on_disk(dump_root, restored_fb->sheet_image))
 						{
-							if (!entry.contains("image") || !entry["image"].is_string())
+							cache_stats.miss_flipbook++;
+							return false;
+						}
+						claim_image(restored_fb->sheet_image, name, true);
+						for (const auto& img : fb_imgs)
+						{
+							claim_image(img, restored_fb->vfx_material, true);
+						}
+						{
+							std::lock_guard jl(json_mutex);
+							if (!fb_ts.empty())
 							{
-								continue;
+								written_techsets[clean_name(restored_fb->vfx_material)] = fb_ts;
 							}
-							const auto img = entry["image"].get<std::string>();
-							if (img.find("_t7") != std::string::npos)
-							{
-								const auto img_path = dump_root / "images" / (clean_name(img) + ".iw7Image");
-								if (!std::filesystem::exists(img_path))
-								{
-									return false;
-								}
-							}
+							written_json[restored_fb->vfx_material] = std::move(fb_data);
+						}
+						{
+							std::lock_guard _(flipbook_mutex);
+							flipbook_map.emplace(material, *restored_fb);
+							flipbook_fps[material->name] = fp;
 						}
 					}
 				}
-				catch (const std::exception&)
+
+				for (const auto& img : images)
 				{
-					return false;
+					claim_image(img, name, true);
 				}
 				{
 					std::lock_guard _(json_mutex);
+					if (!techset.empty())
+					{
+						written_techsets[clean_name(name)] = techset;
+					}
 					written_json[name] = std::move(data);
 				}
+				{
+					std::lock_guard _(cache_mutex);
+					written_fps[clean_name(name)] = fp;
+				}
+				cache_stats.hits++;
 				return true;
 			}
+
+		void refresh_material_cache(const std::string& name)
+		{
+			const auto key = clean_name(name);
+			std::lock_guard _(cache_mutex);
+			const auto found = written_fps.find(key);
+			if (found == written_fps.end() || found->second == 0)
+			{
+				return;
+			}
+			const auto json_path = std::filesystem::path(filesystem::get_dump_path()) / "materials" / (key + ".json");
+			update_dump_cache(json_path, found->second);
+		}
 
 		bool write_material(const Material* material, const info& inf, worker& wk)
 		{
@@ -4944,22 +5465,40 @@ namespace zonetool::t7
 			const std::string& name = inf.name;
 
 			auto in_atlas = false;
+			auto atlas_reused = false;
+			std::uint64_t atlas_group_fp = 0;
 			{
 				std::lock_guard _(atlas_mutex);
-				in_atlas = atlas_members.contains({ material, inf.model });
+				const auto found = atlas_members.find({ material, inf.model });
+				if (found != atlas_members.end())
+				{
+					in_atlas = true;
+					const auto atlas = atlases.find(found->second.cs);
+					if (atlas != atlases.end())
+					{
+						atlas_reused = atlas->second.reused;
+						atlas_group_fp = atlas->second.group_fp;
+					}
+				}
+			}
+			if (atlas_reused)
+			{
+				return true;
 			}
 			const auto json_path = std::filesystem::path(filesystem::get_dump_path()) / "materials" / (clean_name(name) + ".json");
 			const auto cache_fp = in_atlas ? 0ull : material_cache_fingerprint(material, inf, p);
-			if (!in_atlas && reuse_cached_material(name, json_path, cache_fp))
+			if (!in_atlas && reuse_cached_material(material, name, json_path, cache_fp))
 			{
 				return true;
 			}
 			const auto finish = [&]()
 			{
-				if (!in_atlas)
+				const auto fp_to_store = in_atlas ? atlas_group_fp : cache_fp;
+				if (fp_to_store != 0)
 				{
 					std::lock_guard _(cache_mutex);
-					update_dump_cache(json_path, cache_fp);
+					update_dump_cache(json_path, fp_to_store);
+					written_fps[clean_name(name)] = fp_to_store;
 				}
 				return true;
 			};
@@ -5905,7 +6444,11 @@ namespace zonetool::t7
 									const auto fps = std::clamp(1.0f / image_time, 1.0f, 60.0f);
 									{
 										std::lock_guard _(flipbook_mutex);
-										flipbook_map.emplace(material, flipbook_screen{ name, vfx_mat, fb_img, rows, cols, fps, em_val });
+										flipbook_map.insert_or_assign(material, flipbook_screen{ name, vfx_mat, fb_img, rows, cols, fps, em_val });
+										if (material && material->name)
+										{
+											flipbook_fps[material->name] = cache_fp;
+										}
 									}
 									registered_flipbook = true;
 									ZONETOOL_INFO("model material %s: registered native flipbook %ux%u @ %.2f fps (%s -> %s)", name.data(), cols, rows, fps, color_img->name, vfx_mat.data());
@@ -6348,6 +6891,122 @@ namespace zonetool::t7
 		const std::unordered_map<const Material*, flipbook_screen>& flipbook_screens()
 		{
 			return flipbook_map;
+		}
+
+		void reset_cache_stats()
+		{
+			cache_stats.reset();
+		}
+
+		std::string cache_report()
+		{
+			return utils::string::va("cache: reused %u single + %u atlas (misses: fp %u, json %u, statebits %u, image %u, flipbook %u)",
+				cache_stats.hits.load(), cache_stats.atlas_hits.load(), cache_stats.miss_fingerprint.load(),
+				cache_stats.miss_json.load(), cache_stats.miss_statebits.load(), cache_stats.miss_image.load(),
+				cache_stats.miss_flipbook.load());
+		}
+
+		void collect_written_techsets(std::set<std::string>& out)
+		{
+			std::lock_guard _(json_mutex);
+			for (const auto& [name, ts] : written_techsets)
+			{
+				if (!ts.empty())
+				{
+					out.insert(ts);
+				}
+			}
+		}
+
+		void collect_written_material_names(std::set<std::string>& out)
+		{
+			std::lock_guard _(json_mutex);
+			for (const auto& [name, ts] : written_techsets)
+			{
+				out.insert(name);
+			}
+		}
+
+		void load_flipbook_cache(const bool populate_map)
+		{
+			std::string data;
+			if (!utils::io::read_file(flipbook_cache_path().string(), &data))
+			{
+				return;
+			}
+			try
+			{
+				const auto j = json::parse(data);
+				if (!j.is_object())
+				{
+					return;
+				}
+				std::lock_guard _(flipbook_mutex);
+				for (const auto& [bo3_name, entry] : j.items())
+				{
+					if (!entry.is_object())
+					{
+						continue;
+					}
+					flipbook_cache_entry e{};
+					if (entry.contains("fp") && entry["fp"].is_string())
+					{
+						e.fp = std::stoull(entry["fp"].get<std::string>(), nullptr, 16);
+					}
+					e.screen.material_name = entry.value("material_name", "");
+					e.screen.vfx_material = entry.value("vfx_material", "");
+					e.screen.sheet_image = entry.value("sheet_image", "");
+					e.screen.rows = entry.value("rows", 1u);
+					e.screen.cols = entry.value("cols", 1u);
+					e.screen.fps = entry.value("fps", 10.0f);
+					e.screen.emissive = entry.value("emissive", 1.0f);
+					if (e.screen.vfx_material.empty() || e.screen.sheet_image.empty())
+					{
+						continue;
+					}
+					flipbook_cache[bo3_name] = e;
+					if (populate_map)
+					{
+						if (const auto* mat = find_asset<const Material>(ASSET_TYPE_MATERIAL, bo3_name.data()))
+						{
+							flipbook_map.try_emplace(mat, e.screen);
+						}
+					}
+				}
+			}
+			catch (const std::exception&)
+			{
+			}
+		}
+
+		void save_flipbook_cache()
+		{
+			ordered_json j = ordered_json::object();
+			{
+				std::lock_guard _(flipbook_mutex);
+				for (const auto& [material, screen] : flipbook_map)
+				{
+					if (!material || !material->name)
+					{
+						continue;
+					}
+					const std::string bo3_name = material->name;
+					const auto fp_it = flipbook_fps.find(bo3_name);
+					const auto fp = fp_it != flipbook_fps.end() ? fp_it->second : 0ull;
+					ordered_json entry;
+					entry["fp"] = utils::string::va("%llX", static_cast<unsigned long long>(fp));
+					entry["material_name"] = screen.material_name;
+					entry["vfx_material"] = screen.vfx_material;
+					entry["sheet_image"] = screen.sheet_image;
+					entry["rows"] = screen.rows;
+					entry["cols"] = screen.cols;
+					entry["fps"] = screen.fps;
+					entry["emissive"] = screen.emissive;
+					j[bo3_name] = entry;
+				}
+			}
+			const auto text = j.dump(2);
+			utils::io::write_file(flipbook_cache_path().string(), text);
 		}
 
 		std::string stage_report()

@@ -11837,6 +11837,12 @@ namespace zonetool::iw8
 		PHYSICS_CONTENTS_PLAYERTRIGGER = 0x40000000,
 	};
 
+	enum PhysicsShapeUserData : std::uint64_t
+	{
+		PHYSICS_USER_DATA_BRUSH_BASIS = 1ull << 48, // sub_108E3F0
+		PHYSICS_USER_DATA_TRACE_PRIORITY = 1ull << 49, // wins hit ties, sub_163ED30
+	};
+
 	enum SurfaceType
 	{
 		SURFACE_TYPE_NONE = 0,

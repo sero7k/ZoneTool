@@ -7119,6 +7119,13 @@ namespace zonetool::h1
 		unsigned short bulletForceScale;
 	}; assert_sizeof(ScriptableEventPhysicsDef, 16);
 
+	enum ScriptableEventLightSettingsFlags : std::uint8_t
+	{
+		SCRIPTABLE_LIGHT_SETTINGS_USE_COLOR = 0x1,
+		SCRIPTABLE_LIGHT_SETTINGS_USE_STATE_TRANSITION_TIME = 0x2,
+		SCRIPTABLE_LIGHT_SETTINGS_TARGET_LIGHTS = 0x4,
+	};
+
 	struct ScriptableEventLightSettingsDef
 	{
 		unsigned char color[4];

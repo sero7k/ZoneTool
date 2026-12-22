@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "rawfile.hpp"
+#include "scriptfile.hpp"
 
 #include <utils/compression.hpp>
 #include <utils/string.hpp>
@@ -41,9 +42,22 @@ namespace zonetool::s2::converter::h1::rawfile
 			{"915", "r_rimLightFalloffMinDistance"},
 			{"5574", "r_rimLightFalloffMaxDistance"},
 			{"284", "r_unlitSurfaceHDRScalar"},
+			{"1097", "r_litSurfaceHDRScalar"},
 			{"5622", "r_chromaticAberrationMode"},
 			{"2844", "r_chromaticSeparation"},
 			{"700", "r_chromaticAberrationAlpha"},
+		};
+
+		const std::unordered_set<std::string> h1_fog_fields = // CG_ParseClientVisionSetTriggers ends the set at an unknown field
+		{
+			"startdist", "halfwaydist", "red", "green", "blue", "maxopacity", "transitiontime", "stagedvisionsets", "sunfogenabled", "sunred",
+			"sungreen", "sunblue", "sundir", "sunbeginfadeangle", "sunendfadeangle", "normalfogscale", "hdrcolorintensity", "hdrsuncolorintensity",
+			"hdroverride", "skyfogintensity", "skyfogminangle", "skyfogmaxangle", "heightfogenabled", "heightfogbaseheight",
+			"heightfoghalfplanedistance", "atmosfogenabled", "atmosfogsunfogcolor", "atmosfoghazecolor", "atmosfoghalfplanedistance",
+			"atmosfoghazestrength", "atmosfoghazespread", "atmosfoginscatterstrength", "atmosfogextinctionstrength", "atmosfogstartdistance",
+			"atmosfogdistancescale", "atmosfogskydistance", "atmosfogskyangularfalloffenabled", "atmosfogskyfalloffstartangle",
+			"atmosfogskyfalloffanglerange", "atmosfogsundirection", "atmosfogheightfogenabled", "atmosfogheightfoghalfplanedistance",
+			"atmosfogheightfogbaseheight",
 		};
 
 		std::string read_rawfile(const RawFile& asset)
@@ -87,6 +101,33 @@ namespace zonetool::s2::converter::h1::rawfile
 
 			return source;
 		}
+
+		std::string convert_fog(const std::string& source)
+		{
+			static const std::regex field(R"re(^\s*ent\.(\w+)\s*=)re");
+
+			std::string text;
+			for (auto line : utils::string::split(remove_dev_blocks(source), '\n'))
+			{
+				if (line.ends_with('\r'))
+				{
+					line.pop_back();
+				}
+
+				if (line.find("setupfog") != std::string::npos)
+				{
+					break;
+				}
+
+				std::smatch match;
+				if (!std::regex_search(line, match, field) || h1_fog_fields.contains(utils::string::to_lower(match[1].str())))
+				{
+					text += line + "\n";
+				}
+			}
+
+			return text + "setupfog()\n{\n}\n";
+		}
 	}
 
 	void dump(RawFile* asset)
@@ -97,13 +138,18 @@ namespace zonetool::s2::converter::h1::rawfile
 		}
 
 		const std::string name = asset->name;
+		if (name.ends_with(".gsc") && scriptfile::dump_source(name, read_rawfile(*asset)))
+		{
+			return;
+		}
+
 		if (name.starts_with("vision/") && name.ends_with(".vision"))
 		{
 			write_file(name, convert_vision(*asset));
 		}
 		else if (name.starts_with("maps/createart/") && name.ends_with("_fog_hdr.gsc"))
 		{
-			write_file(name, remove_dev_blocks(read_rawfile(*asset)));
+			write_file(name, convert_fog(read_rawfile(*asset)));
 		}
 		else
 		{

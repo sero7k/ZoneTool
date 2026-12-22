@@ -314,11 +314,14 @@ namespace zonetool::iw7::converter::iw8::material
 			return constants;
 		}
 
-		target::Material* convert_effect(const Material* asset, const bool sprite, const bool lit, utils::memory::allocator& allocator)
+		enum class effect_kind { regular, sprite, sun };
+
+		target::Material* convert_effect(const Material* asset, const effect_kind kind, const bool lit, utils::memory::allocator& allocator)
 		{
 			const auto result = allocator.allocate<target::Material>();
 			result->name = asset->name;
 			result->contents = 1;
+			const auto sprite = kind == effect_kind::sprite;
 			result->surfaceFlags = sprite ? 0 : 0x10000;
 			result->materialType = sprite ? target::MTL_TYPE_EFFECT_QUAD : target::MTL_TYPE_DEFAULT;
 			result->cameraRegion = target::CAMERA_REGION_EMISSIVE;
@@ -328,9 +331,10 @@ namespace zonetool::iw7::converter::iw8::material
 			result->textureAtlasColumnCount = asset->info.textureAtlasColumnCount;
 
 			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = sprite ? get_sprite_techset_name(asset, lit) : get_effect_techset_name(asset);
+			result->techniqueSet->name = kind == effect_kind::sun ? sun_techset_name
+				: sprite ? get_sprite_techset_name(asset, lit) : get_effect_techset_name(asset);
 
-			const auto blend = is_blend_sprite(asset);
+			const auto blend = kind != effect_kind::sun && is_blend_sprite(asset);
 			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'); sprite && is_distortion_sprite(asset))
 			{
 				result->textureCount = 1;
@@ -377,7 +381,7 @@ namespace zonetool::iw7::converter::iw8::material
 
 		target::Material* convert_model_effect(const Material* asset, utils::memory::allocator& allocator)
 		{
-			const auto result = convert_effect(asset, false, false, allocator);
+			const auto result = convert_effect(asset, effect_kind::regular, false, allocator);
 			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
 			result->techniqueSet->name = get_model_effect_techset_name(asset);
 
@@ -396,7 +400,7 @@ namespace zonetool::iw7::converter::iw8::material
 
 		target::Material* convert_view_model_blend(const Material* asset, utils::memory::allocator& allocator)
 		{
-			const auto result = convert_effect(asset, false, false, allocator);
+			const auto result = convert_effect(asset, effect_kind::regular, false, allocator);
 			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
 			result->techniqueSet->name = blend_model_effect_techset_name;
 			return result;
@@ -417,7 +421,11 @@ namespace zonetool::iw7::converter::iw8::material
 			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
 			result->techniqueSet->name = hud_techset_name;
 
-			const auto source = find_texture(asset, TS_COLOR_MAP, 'c');
+			auto* source = find_texture(asset, TS_COLOR_MAP, 'c');
+			if (!source)
+			{
+				source = find_texture(asset, TS_2D, 'c');
+			}
 			const auto image = source ? gfximage::dump_2d(source) : nullptr;
 			result->textureCount = 1;
 			result->textureTable = allocator.allocate<target::MaterialTextureDef>();
@@ -1059,7 +1067,7 @@ namespace zonetool::iw7::converter::iw8::material
 			return "tmo/lit_3_lit_alt_ta1_808800_1002000201000011_0_1_1_0_0_138f0035b_0_0_1_0_0";
 		}
 
-		std::pair<const char*, donor_kind> get_model_alpha_test_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_aniyah_tac techset, convert natively
+		std::pair<const char*, donor_kind> get_model_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_aniyah_tac techset, convert natively
 		{
 			if (!variant.visible || !variant.lit || variant.uv_anim)
 			{
@@ -1068,7 +1076,18 @@ namespace zonetool::iw7::converter::iw8::material
 
 			if (variant.blend == techset::GENERATED_BLEND_ALPHA)
 			{
+				if (variant.two_sided && has_techset_token(asset, "mo"))
+				{
+					return {"mo/lit_3_lit_bad_ta1_8802_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0", donor_kind::lit};
+				}
+
 				return {"mo/lit_3_lit_bad_ta1_802_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0", donor_kind::lit};
+			}
+
+			if (variant.blend == techset::GENERATED_BLEND_OPAQUE && !variant.alpha_test && !variant.two_sided
+				&& has_techset_token(asset, "mo") && find_texture(asset, TS_COLOR_MAP, 'e'))
+			{
+				return {"mo/lit_3_lit_rpl_ta1_800800_1002000000000010_0_1_1_0_0_13810017b_0_0_1_0_0", donor_kind::emissive};
 			}
 
 			if (variant.blend != techset::GENERATED_BLEND_OPAQUE || !variant.alpha_test)
@@ -1194,7 +1213,11 @@ namespace zonetool::iw7::converter::iw8::material
 
 		std::array<std::uint32_t, 4> get_emissive_tint(const Material* asset)
 		{
-			const auto source = find_constant(asset, "emissivePara");
+			auto* source = find_layer_constant(asset, "emissiveParams", 0);
+			if (!source)
+			{
+				source = find_constant(asset, "emissivePara");
+			}
 			const auto scale = std::bit_cast<std::uint32_t>(source ? source->literal[0] : 1.0f);
 			return {scale, scale, scale, 0x3F800000};
 		}
@@ -2150,9 +2173,17 @@ namespace zonetool::iw7::converter::iw8::material
 		}
 
 		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
-		if (const auto [donor, kind] = get_model_alpha_test_donor_techset(asset, variant); donor)
+		if (const auto [donor, kind] = get_model_donor_techset(asset, variant); donor)
 		{
-			donor_techsets.emplace(donor);
+			if (kind == donor_kind::emissive)
+			{
+				add_csv_row("require", "techsets_common_base_mp");
+				add_csv_row("techset", ","s + donor);
+			}
+			else
+			{
+				donor_techsets.emplace(donor);
+			}
 			add_csv_row("require", "code_post_gfx");
 			const auto converted = convert_donor(asset, asset->name, variant, donor, kind, allocator);
 			converted->materialType = target::MTL_TYPE_MODEL_SELFVIS;
@@ -2179,7 +2210,7 @@ namespace zonetool::iw7::converter::iw8::material
 		asset = find_loaded(asset);
 
 		utils::memory::allocator allocator;
-		zonetool::iw8::material::dump(convert_effect(asset, false, false, allocator));
+		zonetool::iw8::material::dump(convert_effect(asset, effect_kind::regular, false, allocator));
 		add_csv_row("require", is_blend_sprite(asset) ? "techsets_common_base_mp" : "techsets_common_core_mp");
 		add_csv_row("techset", ","s + get_effect_techset_name(asset));
 		add_csv_row("material", asset->name);
@@ -2195,8 +2226,7 @@ namespace zonetool::iw7::converter::iw8::material
 		asset = find_loaded(asset);
 
 		utils::memory::allocator allocator;
-		const auto converted = convert_effect(asset, false, false, allocator);
-		converted->techniqueSet->name = sun_techset_name;
+		const auto converted = convert_effect(asset, effect_kind::sun, false, allocator);
 		zonetool::iw8::material::dump(converted);
 		donor_techsets.emplace(sun_techset_name);
 		add_csv_row("material", asset->name);
@@ -2212,7 +2242,7 @@ namespace zonetool::iw7::converter::iw8::material
 		asset = find_loaded(asset);
 
 		utils::memory::allocator allocator;
-		zonetool::iw8::material::dump(convert_effect(asset, true, lit, allocator));
+		zonetool::iw8::material::dump(convert_effect(asset, effect_kind::sprite, lit, allocator));
 		if (is_lit_blend_sprite(asset, lit))
 		{
 			donor_techsets.emplace(lit_blend_sprite_techset_name);

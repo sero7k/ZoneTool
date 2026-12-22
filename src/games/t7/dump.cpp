@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "t7.hpp"
+#include "xpak.hpp"
 #include "zone/loader.hpp"
 
 #include <game.hpp>
@@ -228,6 +229,7 @@ namespace zonetool::t7
 		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)
 		{
 			std::vector<std::unique_ptr<loaded_zone>> zones;
+			xpak::add_folder(zone_path.parent_path());
 			if (!converter || !converter->required_zones)
 			{
 				return zones;
@@ -241,7 +243,10 @@ namespace zonetool::t7
 					continue;
 				}
 
-				const auto path = game_files::find_zone(name);
+				const auto sibling = zone_path.parent_path() / (name + ".ff");
+				const auto path = std::filesystem::is_regular_file(sibling)
+					? std::optional{sibling}
+					: game_files::find_zone(name);
 				if (!path)
 				{
 					ZONETOOL_WARNING("Required zone \"%s\" not found", name.data());

@@ -19,10 +19,65 @@ namespace zonetool::t7::xpak
 
 		std::mutex mutex;
 		std::unordered_map<std::uint64_t, std::vector<entry>> entries;
+		std::unordered_map<std::wstring, HANDLE> open_files;
+		std::vector<std::filesystem::path> extra_folders;
+		std::unordered_set<std::wstring> indexed_files;
 		bool loaded = false;
+
+		HANDLE get_handle(const std::filesystem::path& path)
+		{
+			const auto key = path.wstring();
+			std::lock_guard _(mutex);
+			if (const auto found = open_files.find(key); found != open_files.end())
+			{
+				return found->second;
+			}
+			const auto handle = CreateFileW(key.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+				FILE_FLAG_RANDOM_ACCESS, nullptr);
+			if (handle == INVALID_HANDLE_VALUE)
+			{
+				return INVALID_HANDLE_VALUE;
+			}
+			open_files.emplace(key, handle);
+			return handle;
+		}
+
+		bool read_at(const std::filesystem::path& path, const std::uint64_t offset, const std::size_t size, void* buffer)
+		{
+			const auto handle = get_handle(path);
+			if (handle == INVALID_HANDLE_VALUE)
+			{
+				return game_files::read(path, offset, size, buffer);
+			}
+			auto* dst = static_cast<std::uint8_t*>(buffer);
+			std::size_t done = 0;
+			while (done < size)
+			{
+				const auto at = offset + done;
+				const auto chunk = static_cast<DWORD>(std::min<std::size_t>(size - done, 0x40000000u));
+				OVERLAPPED ov{};
+				ov.Offset = static_cast<DWORD>(at & 0xFFFFFFFFull);
+				ov.OffsetHigh = static_cast<DWORD>(at >> 32);
+				DWORD read_bytes = 0;
+				if (!ReadFile(handle, dst + done, chunk, &read_bytes, &ov) || read_bytes == 0)
+				{
+					return false;
+				}
+				done += read_bytes;
+			}
+			return true;
+		}
 
 		void index_file(const std::filesystem::path& path)
 		{
+			std::error_code error;
+			auto key = std::filesystem::weakly_canonical(path, error).wstring();
+			std::ranges::transform(key, key.begin(), ::towlower);
+			if (!indexed_files.insert(key).second)
+			{
+				return;
+			}
+
 			XPakHeader header{};
 			if (!game_files::read(path, 0, sizeof(header), &header) || header.magic != 0x4950414B)
 			{
@@ -42,6 +97,18 @@ namespace zonetool::t7::xpak
 			}
 		}
 
+		void index_folder(const std::filesystem::path& folder)
+		{
+			std::error_code error;
+			for (const auto& file : std::filesystem::directory_iterator(folder, error))
+			{
+				if (file.is_regular_file(error) && file.path().extension() == ".xpak")
+				{
+					index_file(file.path());
+				}
+			}
+		}
+
 		void load_index()
 		{
 			if (loaded)
@@ -53,6 +120,11 @@ namespace zonetool::t7::xpak
 			for (const auto& name : game_files::get().list(".xpak"))
 			{
 				index_file(game_files::get().path(name));
+			}
+
+			for (const auto& folder : extra_folders)
+			{
+				index_folder(folder);
 			}
 		}
 
@@ -128,7 +200,7 @@ namespace zonetool::t7::xpak
 		for (const auto& candidate : candidates)
 		{
 			std::string data(candidate.size, '\0');
-			if (!game_files::read(candidate.file, candidate.offset, data.size(), data.data()))
+			if (!read_at(candidate.file, candidate.offset, data.size(), data.data()))
 			{
 				continue;
 			}
@@ -142,10 +214,31 @@ namespace zonetool::t7::xpak
 		return {};
 	}
 
+	void add_folder(const std::filesystem::path& folder)
+	{
+		std::lock_guard _(mutex);
+		if (folder.empty() || std::ranges::find(extra_folders, folder) != extra_folders.end())
+		{
+			return;
+		}
+
+		extra_folders.emplace_back(folder);
+		if (loaded)
+		{
+			index_folder(folder);
+		}
+	}
+
 	void clear()
 	{
 		std::lock_guard _(mutex);
+		for (const auto& [path, handle] : open_files)
+		{
+			CloseHandle(handle);
+		}
+		open_files.clear();
 		entries.clear();
+		indexed_files.clear();
 		loaded = false;
 	}
 }

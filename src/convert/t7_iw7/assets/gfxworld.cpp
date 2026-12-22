@@ -1509,6 +1509,8 @@ namespace zonetool::t7
 
 						umbra::tome_model model{};
 						std::vector<int> remap(surface.tris.vertexCount, -1);
+						float surf_mins[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+						float surf_maxs[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 						for (auto k = 0u; k < surface.tris.triCount * 3u; k++)
 						{
 							const auto index = world->draw.indices[surface.tris.baseIndex + k];
@@ -1517,10 +1519,30 @@ namespace zonetool::t7
 								const auto* xyz = zone->vd.vertices[surface.tris.firstVertex + index].xyz;
 								remap[index] = static_cast<int>(model.vertices.size() / 3);
 								model.vertices.insert(model.vertices.end(), xyz, xyz + 3);
+								for (auto c = 0; c < 3; c++)
+								{
+									surf_mins[c] = std::min(surf_mins[c], xyz[c]);
+									surf_maxs[c] = std::max(surf_maxs[c], xyz[c]);
+								}
 							}
 							model.indices.push_back(static_cast<std::uint32_t>(remap[index]));
 						}
 						triangles += surface.tris.triCount;
+						auto thin_axes = 0;
+						for (auto c = 0; c < 3; c++)
+						{
+							if (surf_maxs[c] - surf_mins[c] < input.params.smallest_hole)
+							{
+								thin_axes++;
+							}
+						}
+						if (thin_axes >= 2 && !model.vertices.empty())
+						{
+							const float mins[3] = { surf_mins[0] - 256.0f, surf_mins[1] - 256.0f, surf_mins[2] - 256.0f };
+							const float maxs[3] = { surf_maxs[0] + 256.0f, surf_maxs[1] + 256.0f, surf_maxs[2] + 256.0f };
+							input.objects.push_back({ input.add_box_model(mins, maxs), user_id, umbra_box_target });
+							continue;
+						}
 						input.models.emplace_back(std::move(model));
 
 						auto flags = static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET);
@@ -1703,6 +1725,31 @@ namespace zonetool::t7
 						ZONETOOL_INFO("umbra: the optimizer left out %u of %zu objects (%u surfaces, %u static models, %u lights, %u reflection "
 							"probe instances); generating again with them as %s", missing, input.objects.size(), dropped[0], dropped[1],
 							dropped[4], dropped[5], how.data());
+						for (auto o = 0u; o < input.objects.size(); o++)
+						{
+							const auto& object = input.objects[o];
+							if (present.contains(object.user_id) || !(object.flags & umbra::SCENE_OBJECT_TARGET))
+							{
+								continue;
+							}
+							const auto kind = (object.user_id >> 28) & 7;
+							const auto idx = object.user_id & umbra::USER_ID_INDEX_MASK;
+							const auto& b = original_bounds.at(o);
+							const auto dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
+							if (kind == 0 && idx < static_count)
+							{
+								const auto surf_idx = world->dpvs.sortedSurfIndex[idx];
+								const auto& surface = world->dpvs.surfaces[surf_idx];
+								const auto* mat_name = surface.material && surface.material->name ? surface.material->name : "?";
+								ZONETOOL_INFO("umbra:   dropped surface slot %u (surf %u, \"%s\", %u tris, size %.2f x %.2f x %.2f, min %.1f %.1f %.1f max %.1f %.1f %.1f)",
+									idx, surf_idx, mat_name, surface.tris.triCount, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5]);
+							}
+							else
+							{
+								ZONETOOL_INFO("umbra:   dropped object kind %u id 0x%X (size %.2f x %.2f x %.2f, min %.1f %.1f %.1f max %.1f %.1f %.1f)",
+									kind, object.user_id, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5]);
+							}
+						}
 					}
 
 					const auto& stats = result.stats;

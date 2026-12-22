@@ -2,6 +2,15 @@
 
 namespace zonetool::iw7::converter::iw8::gfximage
 {
+	struct lightmap_texels
+	{
+		std::size_t width;
+		std::size_t height;
+		std::vector<std::array<float, 3>> top;
+		std::vector<std::array<float, 3>> bottom;
+		std::vector<std::array<float, 3>> direction;
+	};
+
 	zonetool::iw8::GfxImage* dump_color(const GfxImage* asset, const std::array<float, 3>& tint = {1.0f, 1.0f, 1.0f});
 	zonetool::iw8::GfxImage* dump_color_premultiplied(const GfxImage* asset);
 	zonetool::iw8::GfxImage* dump_detail_color(const GfxImage* color, const GfxImage* detail, bool mask_alpha,
@@ -27,4 +36,5 @@ namespace zonetool::iw7::converter::iw8::gfximage
 	void dump_preview(const GfxImage* asset);
 	std::optional<zonetool::iw8::GfxLightmapRaw> convert_lightmap(const GfxLightMap* lightmap, std::size_t target_width, std::size_t target_height,
 		utils::memory::allocator& allocator);
+	std::optional<lightmap_texels> read_lightmap(const GfxLightMap* lightmap);
 }

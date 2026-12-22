@@ -584,7 +584,7 @@ namespace zonetool::t7
 				}
 			}
 
-			void dump(clipMap_t* asset)
+			void dump(clipMap_t* asset, const std::unordered_set<const XModel*>& split_models)
 			{
 				utils::memory::allocator allocator;
 				const auto& info = asset->info;
@@ -670,7 +670,7 @@ namespace zonetool::t7
 							model_cost[model] = xmodel_collision::cost(model);
 							model_tris[model] = xmodel_collision::triangles(model);
 						}
-						if (static_model_clusters::only_clustered(model))
+						if (static_model_clusters::only_clustered(model) && !split_models.contains(model))
 						{
 							dropped_static_model[i] = true;
 							dropped_count++;

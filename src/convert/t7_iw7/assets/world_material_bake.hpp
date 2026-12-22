@@ -126,7 +126,25 @@ namespace zonetool::t7
 
 		void flush_atlases();
 
+		void try_reuse_atlases();
+
+		bool is_atlas_cached(const Material* material, bool model);
+
 		void share_atlas_materials();
+
+		void reset_cache_stats();
+
+		std::string cache_report();
+
+		void collect_written_techsets(std::set<std::string>& out);
+
+		void collect_written_material_names(std::set<std::string>& out);
+
+		void load_flipbook_cache(bool populate_map = false);
+
+		void save_flipbook_cache();
+
+		void refresh_material_cache(const std::string& name);
 
 		void write_stock_material(const std::string& name, const std::string& techset,
 			const std::vector<std::pair<std::uint32_t, std::string>>& images);

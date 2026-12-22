@@ -248,11 +248,11 @@ namespace zonetool::iw7
 	{
 		const auto image_path = utils::string::va("streamed_images\\%s_stream%i.pixels",
 			clean_name(name).data(), stream);
-		const auto full_path = filesystem::get_file_path(image_path) + image_path;
+		const auto base = filesystem::get_file_path(image_path);
 
-		if (utils::io::file_exists(full_path))
+		if (!base.empty())
 		{
-			return {full_path};
+			return {base + image_path};
 		}
 
 		return {};

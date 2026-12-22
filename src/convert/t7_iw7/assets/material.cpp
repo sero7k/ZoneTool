@@ -4,6 +4,7 @@
 #include "material.hpp"
 #include "material_template.hpp"
 #include "gfximage.hpp"
+#include <utils/io.hpp>
 
 
 
@@ -406,7 +407,7 @@ namespace zonetool::t7
 				return found != shared_names.end() ? found->second : name;
 			}
 
-			void dump(Material* asset)
+			void dump(Material* asset, const bool preserve_baked)
 			{
 				if (!asset->name)
 				{
@@ -414,6 +415,20 @@ namespace zonetool::t7
 				}
 
 				const auto effect = is_effect_material(asset->name, asset);
+				if (preserve_baked && !effect)
+				{
+					const auto check_name = model_material_name(asset->name);
+					const auto existing_path = filesystem::get_dump_path() + "materials\\"s + check_name + ".json"s;
+					std::string existing;
+					if (utils::io::read_file(existing_path, &existing)
+						&& (existing.find("_t7m_") != std::string::npos
+							|| existing.find("_t7_") != std::string::npos
+							|| existing.find("t7_atlas_") != std::string::npos
+							|| existing.find("t7_watlas_") != std::string::npos))
+					{
+						return;
+					}
+				}
 
 				if (!effect && is_emissive_material(asset))
 				{

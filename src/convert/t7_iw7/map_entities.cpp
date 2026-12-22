@@ -145,6 +145,7 @@ namespace zonetool::t7
 		{
 			std::map<std::string, unsigned int> dropped, structs;
 			auto nodes = 0u;
+			auto out_of_bounds = 0u;
 			std::vector<entity> kept;
 			kept.reserve(ents.size());
 			for (auto i = 0u; i < ents.size(); i++)
@@ -165,6 +166,14 @@ namespace zonetool::t7
 				if (render_or_tool(classname))
 				{
 					dropped[classname]++;
+					continue;
+				}
+				if (classname == "trigger_out_of_bounds")
+				{
+					out_of_bounds++;
+					e.set("classname", "trigger_multiple");
+					e.set("targetname", "OutOfBounds");
+					kept.push_back(std::move(e));
 					continue;
 				}
 				if (!bo3_meaning(classname) && iw7_spawned.contains(classname))
@@ -195,8 +204,9 @@ namespace zonetool::t7
 				struct_count += count;
 			}
 			ZONETOOL_INFO("map entities: %zu kept; %u BO3 path nodes replaced by the %zu of the converted aipaths; %u render / tool "
-				"entities left out:%s; %u BO3-only entities as script_structs (BO3 classname in script_type):%s", ents.size(), nodes,
-				path_nodes.size(), dropped_count, dropped_text.data(), struct_count, struct_text.data());
+				"entities left out:%s; %u trigger_out_of_bounds as OutOfBounds trigger_multiple; %u BO3-only entities as script_structs "
+				"(BO3 classname in script_type):%s", ents.size(), nodes, path_nodes.size(), dropped_count, dropped_text.data(), out_of_bounds,
+				struct_count, struct_text.data());
 		}
 	}
 }

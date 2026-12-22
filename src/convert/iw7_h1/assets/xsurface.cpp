@@ -193,7 +193,7 @@ namespace zonetool::iw7::converter::h1::xsurface
 	}
 
 	target::XModelSurfs* convert(const XModelSurfs* asset, unsigned int vertex_lighting_index, const std::vector<bool>& drawn,
-		utils::memory::allocator& allocator)
+		const target::XSurface* extra_surface, utils::memory::allocator& allocator)
 	{
 		static_assert(sizeof(target::XSurfaceCollisionNode) == sizeof(XSurfaceCollisionNode));
 		static_assert(sizeof(target::XSurfaceCollisionLeaf) == sizeof(XSurfaceCollisionLeaf));
@@ -201,7 +201,7 @@ namespace zonetool::iw7::converter::h1::xsurface
 
 		const auto new_asset = allocator.allocate<target::XModelSurfs>();
 		new_asset->name = asset->name;
-		new_asset->surfs = allocator.allocate_array<target::XSurface>(asset->numsurfs);
+		new_asset->surfs = allocator.allocate_array<target::XSurface>(asset->numsurfs + (extra_surface ? 1 : 0));
 		std::memcpy(new_asset->partBits, asset->partBits, sizeof(new_asset->partBits));
 
 		for (auto i = 0; i < asset->numsurfs; i++)
@@ -215,10 +215,22 @@ namespace zonetool::iw7::converter::h1::xsurface
 			vertex_lighting_index += asset->surfs[i].vertCount;
 		}
 
+		if (extra_surface)
+		{
+			auto& surface = new_asset->surfs[new_asset->numsurfs++];
+			surface = *extra_surface;
+			surface.vertexLightingIndex = vertex_lighting_index;
+			for (auto i = 0; i < 8; i++)
+			{
+				new_asset->partBits[i] |= surface.partBits[i];
+			}
+		}
+
 		return new_asset;
 	}
 
-	void dump(const XModelSurfs* asset, const unsigned int vertex_lighting_index, const std::vector<bool>& drawn)
+	void dump(const XModelSurfs* asset, const unsigned int vertex_lighting_index, const std::vector<bool>& drawn,
+		const target::XSurface* extra_surface)
 	{
 		if (!asset || !asset->surfs || dumped_surfs.contains(asset->name))
 		{
@@ -226,7 +238,7 @@ namespace zonetool::iw7::converter::h1::xsurface
 		}
 
 		utils::memory::allocator allocator;
-		target::xsurface::dump(convert(asset, vertex_lighting_index, drawn, allocator));
+		target::xsurface::dump(convert(asset, vertex_lighting_index, drawn, extra_surface, allocator));
 		dumped_surfs.insert(asset->name);
 	}
 

@@ -747,11 +747,14 @@ namespace zonetool::t7
 				}
 
 				const auto start = std::chrono::steady_clock::now();
+				bake::reset_cache_stats();
+				bake::try_reuse_atlases();
 				const auto result = bake_all(jobs, "world");
 				bake::flush_atlases();
 				const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-				ZONETOOL_INFO("world materials: converted %u of %zu (%.1f MB of images, %.0f s; %s)", result.converted, materials.size(),
-					static_cast<double>(bake::image_bytes()) / (1024.0 * 1024.0), seconds, bake::stage_report().data());
+				ZONETOOL_INFO("world materials: converted %u of %zu (%.1f MB of images, %.0f s; %s; %s)", result.converted, materials.size(),
+					static_cast<double>(bake::image_bytes()) / (1024.0 * 1024.0), seconds, bake::cache_report().data(),
+					bake::stage_report().data());
 				if (!result.failed.empty())
 				{
 					ZONETOOL_WARNING("world materials: %zu not converted", result.failed.size());
@@ -850,12 +853,17 @@ namespace zonetool::t7
 
 				const auto start = std::chrono::steady_clock::now();
 				const auto bytes_before = bake::image_bytes();
+				bake::reset_cache_stats();
+				bake::load_flipbook_cache();
+				bake::try_reuse_atlases();
 				const auto result = bake_all(jobs, "model");
 				bake::flush_atlases();
 				bake::share_atlas_materials();
+				bake::save_flipbook_cache();
 				const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-				ZONETOOL_INFO("model materials: converted %u of %zu (%.1f MB of images, %.0f s; %s)", result.converted, materials.size(),
-					static_cast<double>(bake::image_bytes() - bytes_before) / (1024.0 * 1024.0), seconds, bake::stage_report().data());
+				ZONETOOL_INFO("model materials: converted %u of %zu (%.1f MB of images, %.0f s; %s; %s)", result.converted, materials.size(),
+					static_cast<double>(bake::image_bytes() - bytes_before) / (1024.0 * 1024.0), seconds, bake::cache_report().data(),
+					bake::stage_report().data());
 				if (!result.failed.empty())
 				{
 					ZONETOOL_WARNING("model materials: %zu not baked, written with their source textures", result.failed.size());

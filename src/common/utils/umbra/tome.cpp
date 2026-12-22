@@ -276,7 +276,7 @@ namespace utils::umbra
 			}
 		}
 
-		int run_generator(const std::string& command_line, const std::string& output_path, std::string& error)
+		int run_generator(const std::string& command_line, const std::string& output_path, std::string& error, const log_callback& log)
 		{
 			SECURITY_ATTRIBUTES inheritable{};
 			inheritable.nLength = sizeof(inheritable);
@@ -310,7 +310,12 @@ namespace utils::umbra
 				return -1;
 			}
 
-			WaitForSingleObject(process.hProcess, INFINITE);
+			constexpr DWORD heartbeat_ms = 60000;
+			auto minutes = 0;
+			while (WaitForSingleObject(process.hProcess, heartbeat_ms) == WAIT_TIMEOUT)
+			{
+				log("still generating, " + std::to_string(++minutes) + " min elapsed");
+			}
 			DWORD exit_code = static_cast<DWORD>(-1);
 			GetExitCodeProcess(process.hProcess, &exit_code);
 			CloseHandle(process.hThread);
@@ -449,7 +454,7 @@ namespace utils::umbra
 		DeleteFileA(tome_path.c_str());
 
 		const auto started = std::chrono::steady_clock::now();
-		const auto exit_code = run_generator(command, output_path, result.error);
+		const auto exit_code = run_generator(command, output_path, result.error, log);
 		result.generation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 
 		forward_lines(output_path, log);

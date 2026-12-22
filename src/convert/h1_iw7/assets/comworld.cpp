@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "clipmap.hpp"
 #include "comworld.hpp"
 
 #include <iw7/assets/comworld.hpp>
@@ -14,6 +15,19 @@ namespace zonetool::h1
 			namespace
 			{
 				std::vector<light_info> g_last_primary_lights;
+
+				unsigned int unique_entity_id(const unsigned int index, std::unordered_set<unsigned int>& used)
+				{
+					unsigned int id = 0;
+					auto salt = index + 1;
+					while (!id || used.contains(id))
+					{
+						id = (id ^ (salt * 0x9E3779B1u)) * 0x85EBCA6Bu;
+						salt++;
+					}
+					used.insert(id);
+					return id;
+				}
 			}
 
 			const std::vector<light_info>& last_primary_lights()
@@ -30,6 +44,7 @@ namespace zonetool::h1
 				utils::memory::allocator& allocator)
 			{
 				const auto lights = allocator.allocate_array<zonetool::iw7::ComPrimaryLight>(count);
+				std::unordered_set<unsigned int> used_entity_ids;
 
 				for (auto i = 0u; i < count; i++)
 				{
@@ -63,9 +78,10 @@ namespace zonetool::h1
 					if (lights[i].type == zonetool::iw7::GFX_LIGHT_TYPE_SPOT || lights[i].type == zonetool::iw7::GFX_LIGHT_TYPE_OMNI)
 					{
 						const auto is_spot = lights[i].type == zonetool::iw7::GFX_LIGHT_TYPE_SPOT;
-						lights[i].entityId = is_spot ? 739795875 : 1731316930;
-						lights[i].canUseShadowMap = is_spot;
-						lights[i].needsDynamicShadows = 1;
+						lights[i].entityId = unique_entity_id(i, used_entity_ids);
+						lights[i].exponent = 0;
+						lights[i].canUseShadowMap = (is_spot && h1_lights[i].canUseShadowMap != 0) ? 1 : 0;
+						lights[i].needsDynamicShadows = lights[i].canUseShadowMap;
 						lights[i].shadowSoftness = 0.55f;
 						lights[i].shadowBias = 0.4f;
 						lights[i].shadowArea = 0.00179f;
@@ -94,23 +110,29 @@ namespace zonetool::h1
 				new_asset->bakeQuality = 3;
 
 				COPY_VALUE(primaryLightCount);
+				new_asset->primaryLights = convert_primary_lights(asset->primaryLights, asset->primaryLightCount, allocator);
 				g_last_primary_lights.clear();
 				g_last_primary_lights.reserve(asset->primaryLightCount);
 				for (unsigned int i = 0; i < asset->primaryLightCount; i++)
 				{
+					const auto& src = new_asset->primaryLights[i];
 					light_info info{};
-					info.type = static_cast<zonetool::iw7::GfxLightType>(asset->primaryLights[i].type);
-					std::memcpy(info.origin, asset->primaryLights[i].origin, sizeof(info.origin));
-					std::memcpy(info.dir, asset->primaryLights[i].dir, sizeof(info.dir));
-					info.radius = asset->primaryLights[i].radius;
-					info.cos_half_fov_outer = asset->primaryLights[i].cosHalfFovOuter;
-					info.can_use_shadow_map = asset->primaryLights[i].canUseShadowMap != 0;
+					info.type = src.type;
+					std::memcpy(info.origin, src.origin, sizeof(info.origin));
+					std::memcpy(info.dir, src.dir, sizeof(info.dir));
+					std::memcpy(info.bulb_length, src.bulbLength, sizeof(info.bulb_length));
+					info.radius = src.radius;
+					info.cos_half_fov_outer = src.cosHalfFovOuter;
+					info.can_use_shadow_map = src.canUseShadowMap != 0;
+					info.needs_dynamic_shadows = src.needsDynamicShadows != 0;
 					g_last_primary_lights.push_back(info);
 				}
-				new_asset->primaryLights = convert_primary_lights(asset->primaryLights, asset->primaryLightCount, allocator);
 				COPY_VALUE(primaryLightEnvCount);
 
-				new_asset->firstScriptablePrimaryLight = new_asset->primaryLightCount;
+				const auto* clipmap = db_find_x_asset_header_safe(ASSET_TYPE_CLIPMAP, asset->name).clipMap;
+				const auto first_scriptable = clipmap ? clip_map::first_scriptable_light(clipmap, asset->primaryLightCount) : std::nullopt;
+				new_asset->firstScriptablePrimaryLight = first_scriptable.value_or(new_asset->primaryLightCount);
+				new_asset->scriptablePrimaryLightCount = new_asset->primaryLightCount - new_asset->firstScriptablePrimaryLight;
 				
 				//REINTERPRET_CAST_SAFE(primaryLightEnvs);
 				new_asset->primaryLightEnvCount = asset->primaryLightCount;

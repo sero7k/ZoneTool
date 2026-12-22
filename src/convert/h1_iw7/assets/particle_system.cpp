@@ -278,7 +278,7 @@ namespace zonetool::h1
 					{
 						return std::sqrt(std::max(0.0f, elem->hdrLightingFrac * 0.5f / (3.14159265f * sky_scale)));
 					}
-					return std::max(0.0f, max_emissive(state)) / sky_scale;
+					return std::sqrt(std::max(0.0f, max_emissive(state)) / sky_scale);
 				}
 
 				float color_value(const FxElemDef* elem, const FxElemVisualState& state, const int channel)
@@ -553,6 +553,7 @@ namespace zonetool::h1
 					}
 
 					auto& data = add_module(build, target::PARTICLE_MODULE_INIT_RUNNER, &target::ParticleModuleTypeDef::initRunner);
+					data.m_useOrientationOptions = target::PARTICLE_USE_ORIENTATION_OPTION_RELATIVE_ROTATION;
 
 					const auto assets = allocate_assets(data.m_linkedAssetList, elem->visualCount, *build.allocator);
 					for (auto i = 0; i < elem->visualCount; i++)
@@ -1145,10 +1146,23 @@ namespace zonetool::h1
 					data.m_gravityPercentage.max = gravity.base + gravity.amplitude;
 				}
 
+				bool wants_ray_cast(const FxElemDef* elem, const target::ParticleEmitterDef* emitter)
+				{
+					if ((elem->flags & (FX_ELEM_USE_COLLISION | FX_ELEM_USE_MODEL_PHYSICS)) == 0)
+					{
+						return false;
+					}
+
+					const auto reacts = (elem->flags & FX_ELEM_USE_MODEL_PHYSICS) != 0
+						|| elem->effectOnImpact.handle
+						|| (elem->flags & FX_ELEM_DIE_ON_TOUCH) != 0;
+					return reacts && emitter->particleCountMax <= 32;
+				}
+
 				void add_physics_ray_cast_module(emitter_build& build)
 				{
 					const auto elem = build.elem;
-					if ((elem->flags & (FX_ELEM_USE_COLLISION | FX_ELEM_USE_MODEL_PHYSICS)) == 0)
+					if (!build.ray_cast)
 					{
 						return;
 					}
@@ -1183,7 +1197,7 @@ namespace zonetool::h1
 					const auto elem = build.elem;
 					const auto effect = elem->effectOnImpact.handle;
 					const auto dies_on_touch = (elem->flags & FX_ELEM_DIE_ON_TOUCH) != 0;
-					if ((elem->flags & FX_ELEM_USE_COLLISION) == 0 || (!effect && !dies_on_touch))
+					if (!build.ray_cast || (elem->flags & FX_ELEM_USE_COLLISION) == 0 || (!effect && !dies_on_touch))
 					{
 						return;
 					}
@@ -1235,9 +1249,20 @@ namespace zonetool::h1
 
 					if (!looping)
 					{
-						emitter->particleBurstCount.min = elem->spawn.oneShot.count.base;
-						emitter->particleBurstCount.max = elem->spawn.oneShot.count.base + elem->spawn.oneShot.count.amplitude;
+						const auto a = elem->spawn.oneShot.count.base;
+						const auto b = elem->spawn.oneShot.count.base + elem->spawn.oneShot.count.amplitude;
+						emitter->particleBurstCount.min = std::max(std::min(a, b), 0);
+						emitter->particleBurstCount.max = std::max(std::max(a, b), 0);
 						emitter->particleCountMax = std::max<int>(emitter->particleBurstCount.max, 1);
+						build.emitter_flags |= target::PARTICLE_EMITTER_DEF_FLAG_USE_BURST_MODE;
+						return;
+					}
+
+					if (elem->spawn.looping.count == 1)
+					{
+						emitter->particleBurstCount.min = 1;
+						emitter->particleBurstCount.max = 1;
+						emitter->particleCountMax = 1;
 						build.emitter_flags |= target::PARTICLE_EMITTER_DEF_FLAG_USE_BURST_MODE;
 						return;
 					}
@@ -1335,6 +1360,7 @@ namespace zonetool::h1
 					emitter->particleLife.min = static_cast<float>(elem->lifeSpanMsec.base) / 1000.0f;
 					emitter->particleLife.max = static_cast<float>(elem->lifeSpanMsec.base + elem->lifeSpanMsec.amplitude) / 1000.0f;
 					set_spawn(elem, looping, emitter, build);
+					build.ray_cast = wants_ray_cast(elem, emitter);
 
 					emitter->particleDelay.min = static_cast<float>(elem->spawnDelayMsec.base) / 1000.0f;
 					emitter->particleDelay.max = static_cast<float>(elem->spawnDelayMsec.base + elem->spawnDelayMsec.amplitude) / 1000.0f;
@@ -1482,6 +1508,10 @@ namespace zonetool::h1
 				emitter_build build{};
 				build.allocator = &allocator;
 				build.system_flags = zonetool::iw7::PARTICLE_SYSTEM_DEF_FLAG_KILL_STOPPED_INFINITE_EFFECTS;
+				if ((asset->flags & FX_EFFECT_LINK_TO_SUN) != 0)
+				{
+					build.system_flags |= zonetool::iw7::PARTICLE_SYSTEM_DEF_FLAG_ALIGN_TO_SUN;
+				}
 
 				const auto elem_count = asset->elemDefCountLooping + asset->elemDefCountOneShot;
 				new_asset->emitterDefs = allocator.allocate_array<zonetool::iw7::ParticleEmitterDef>(std::max(elem_count, 1));
@@ -1512,6 +1542,7 @@ namespace zonetool::h1
 				{
 					return;
 				}
+				std::lock_guard lock(g_track_mutex);
 				if (seen_effects.insert(asset->name).second)
 				{
 					pending_effects.push_back(asset);

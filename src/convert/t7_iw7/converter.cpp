@@ -48,6 +48,12 @@ namespace zonetool::convert::t7_iw7
 {
 	namespace
 	{
+		bool convert_only_fx()
+		{
+			const auto* only = zonetool::t7::converter::iw7::option("convert_only");
+			return only && std::string_view(only) == "fx";
+		}
+
 		void dump_asset(const std::int32_t type, void* header)
 		{
 			namespace source = zonetool::t7;
@@ -55,6 +61,23 @@ namespace zonetool::convert::t7_iw7
 
 			if (target::map::remember(static_cast<source::XAssetType>(type), header))
 			{
+				return;
+			}
+
+			if (convert_only_fx())
+			{
+				switch (type)
+				{
+				case source::ASSET_TYPE_IMAGE:
+					target::gfximage::register_image(static_cast<source::GfxImage*>(header));
+					break;
+				case source::ASSET_TYPE_FX:
+					target::fxeffectdef::dump(static_cast<source::FxEffectDef*>(header));
+					target::particlesystem::dump(static_cast<source::FxEffectDef*>(header));
+					break;
+				default:
+					break;
+				}
 				return;
 			}
 
@@ -70,7 +93,7 @@ namespace zonetool::convert::t7_iw7
 				target::gfximage::dump(target::gfximage::register_image(static_cast<source::GfxImage*>(header)));
 				break;
 			case source::ASSET_TYPE_MATERIAL:
-				target::material::dump(static_cast<source::Material*>(header));
+				target::material::dump(static_cast<source::Material*>(header), true);
 				break;
 			case source::ASSET_TYPE_FX:
 				target::fxeffectdef::dump(static_cast<source::FxEffectDef*>(header));
@@ -90,6 +113,13 @@ namespace zonetool::convert::t7_iw7
 		void finish(const std::string& zone_name)
 		{
 			namespace target = zonetool::t7::converter::iw7;
+
+			if (convert_only_fx())
+			{
+				target::map::convert_pending_fx();
+				zonetool::t7::xpak::clear();
+				return;
+			}
 
 			target::gfximage::flush_dumps();
 			target::map::convert_pending();

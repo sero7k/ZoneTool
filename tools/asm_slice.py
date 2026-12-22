@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent / "re_reference"
 DUMPS = {
 	"h1": "h1/mp_1.15",
 	"h1_1.4": "h1/mp_1.4",
+	"h1_sp": "h1/sp_1.15",
 	"h2": "h2/ship",
 	"iw6": "iw6/ship",
 	"iw7": "iw7/ship",

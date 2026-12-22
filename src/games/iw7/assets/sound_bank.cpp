@@ -3737,6 +3737,15 @@ namespace zonetool::iw7
 		timescale::parse(asset, mem, data["TimescaleEntrys"]);
 
 		zone::parse(asset, mem, data["ZoneDefs"]);
+		const auto zone_id = snd_hash_name(asset->zone);
+		for (auto i = 0u; i < asset->soundTable.zoneCount; ++i)
+		{
+			if (asset->soundTable.zones[i].id == zone_id)
+			{
+				asset->soundTable.id = zone_id;
+				break;
+			}
+		}
 
 		unk::parse(asset, mem, data["Unks"]);
 

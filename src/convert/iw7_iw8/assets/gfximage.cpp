@@ -1598,6 +1598,58 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		return result;
 	}
 
+	std::optional<lightmap_texels> read_lightmap(const GfxLightMap* lightmap)
+	{
+		if (!lightmap->textures[1] || !lightmap->textures[2])
+		{
+			return {};
+		}
+
+		auto light = read_pixels(lightmap->textures[1], DXGI_FORMAT_R32G32B32A32_FLOAT);
+		const auto direction = read_pixels(lightmap->textures[2], DXGI_FORMAT_R8G8_UNORM);
+		if (!light || !direction)
+		{
+			return {};
+		}
+
+		if (DirectX::IsSRGB(static_cast<DXGI_FORMAT>(lightmap->textures[1]->imageFormat)))
+		{
+			decode_srgb_color(*light->GetImage(0, 0, 0));
+		}
+
+		const auto& light_image = *light->GetImage(0, 0, 0);
+		const auto& direction_image = *direction->GetImage(0, 0, 0);
+		if (light_image.height % 2 != 0)
+		{
+			ZONETOOL_WARNING("Lightmap \"%s\" has an odd light image height", lightmap->name);
+			return {};
+		}
+
+		lightmap_texels result{};
+		result.width = light_image.width;
+		result.height = light_image.height / 2;
+		result.top.resize(result.width * result.height);
+		result.bottom.resize(result.width * result.height);
+		result.direction.resize(result.width * result.height);
+		for (auto row = 0u; row < result.height; row++)
+		{
+			const auto* top = reinterpret_cast<const float*>(light_image.pixels + row * light_image.rowPitch);
+			const auto* bottom = reinterpret_cast<const float*>(light_image.pixels + (row + result.height) * light_image.rowPitch);
+			const auto direction_row = row * direction_image.height / result.height;
+			for (auto column = 0u; column < result.width; column++)
+			{
+				const auto index = row * result.width + column;
+				const auto direction_column = column * direction_image.width / result.width;
+				result.top[index] = {top[column * 4], top[column * 4 + 1], top[column * 4 + 2]};
+				result.bottom[index] = {bottom[column * 4], bottom[column * 4 + 1], bottom[column * 4 + 2]};
+				result.direction[index] = decode_lightmap_direction(direction_image.pixels + direction_row * direction_image.rowPitch
+					+ direction_column * 2);
+			}
+		}
+
+		return result;
+	}
+
 	void dump_preview(const GfxImage* asset)
 	{
 		auto pixels = read_pixels(asset, DXGI_FORMAT_R8G8B8A8_UNORM);

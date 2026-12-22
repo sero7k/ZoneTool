@@ -1740,6 +1740,12 @@ namespace zonetool::s1
 		IMG_CATEGORY_TEMP = 0x7,
 	};
 
+	enum GfxImageStreamedFlags : unsigned char
+	{
+		IMAGE_STREAMED = 0x1,
+		IMAGE_STREAMED_UNKNOWN2 = 0x2,
+	};
+
 	struct GfxImage
 	{
 		GfxTexture texture;

@@ -111,12 +111,25 @@ namespace zonetool::iw7::converter::iw8::mapents
 			return lines;
 		}
 
-		bool is_script_effect_line(const std::string& line, std::unordered_set<std::string>& createfx_variables)
+		std::unordered_set<std::string> referenced_effects(const std::string& source)
+		{
+			static const std::regex reference(R"re(level\._effect\[\s*"([^"]+)"\s*\])re", std::regex::icase);
+			const auto body = std::regex_replace(source, load_fx_pattern(), "");
+			std::unordered_set<std::string> names;
+			for (auto it = std::sregex_iterator(body.begin(), body.end(), reference); it != std::sregex_iterator(); ++it)
+			{
+				names.emplace((*it)[1].str());
+			}
+			return names;
+		}
+
+		bool is_script_effect_line(const std::string& line, std::unordered_set<std::string>& createfx_variables,
+			const std::unordered_set<std::string>& referenced)
 		{
 			std::smatch match;
-			if (std::regex_search(line, load_fx_pattern()))
+			if (std::regex_search(line, match, load_fx_pattern()))
 			{
-				return true;
+				return !referenced.contains(match[1].str());
 			}
 
 			if (std::regex_match(line, match, script_oneshot_pattern()))
@@ -145,16 +158,31 @@ namespace zonetool::iw7::converter::iw8::mapents
 			return source_builtin && !target_builtin;
 		}
 
-		std::string make_map_script(const std::string& map, const std::string& source, const bool remove_effects) // TODO: convert the precache and art scripts and the render dvars
+		std::string make_map_script(const std::string& map, const std::string& source, const bool remove_effects, const bool remove_sounds) // TODO: convert the precache and art scripts and the render dvars
 		{
 			const std::regex map_script_call(std::format(R"re(\s*scripts\\mp\\maps\\{}\\.*::main\(\s*\);\s*)re", map));
 			static const std::regex dvar_line(R"re(\s*setdvar\(.*\);\s*)re");
+			static const std::regex sound_function(R"re((zt_play_map_sounds|zt_interval_sound)\(.*\))re");
+			static const std::regex sound_thread(R"re(\s*level\s+thread\s+zt_play_map_sounds\(\s*\);\s*)re");
 
 			std::string script;
 			std::unordered_set<std::string> createfx_variables;
+			const auto referenced = remove_effects ? referenced_effects(source) : std::unordered_set<std::string>{};
 			auto source_only_calls = 0u;
+			auto in_sound_function = false;
 			for (const auto& line : split_lines(source))
 			{
+				if (remove_sounds && (in_sound_function || std::regex_match(line, sound_function)))
+				{
+					in_sound_function = line != "}";
+					continue;
+				}
+
+				if (remove_sounds && std::regex_match(line, sound_thread))
+				{
+					continue;
+				}
+
 				if (is_source_only_call(line))
 				{
 					source_only_calls++;
@@ -162,7 +190,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 				}
 
 				if (!std::regex_match(line, map_script_call) && !std::regex_match(line, dvar_line)
-					&& !(remove_effects && is_script_effect_line(line, createfx_variables)))
+					&& !(remove_effects && is_script_effect_line(line, createfx_variables, referenced)))
 				{
 					script += line + "\n";
 				}
@@ -195,10 +223,10 @@ namespace zonetool::iw7::converter::iw8::mapents
 			}
 		}
 
-		void dump_map_script(const std::string& map, const std::string& map_script, const bool remove_effects)
+		void dump_map_script(const std::string& map, const std::string& map_script, const bool remove_effects, const bool remove_sounds)
 		{
 			const auto name = std::format("{}/{}.gsc", rawfile::get_map_script_folder(map), map);
-			const auto source = map_script.empty() ? make_default_map_script(map) : make_map_script(map, map_script, remove_effects);
+			const auto source = map_script.empty() ? make_default_map_script(map) : make_map_script(map, map_script, remove_effects, remove_sounds);
 			std::vector<std::uint8_t> data(source.begin(), source.end());
 
 			auto& context = target_context();
@@ -363,6 +391,170 @@ namespace zonetool::iw7::converter::iw8::mapents
 			effects.oneshotEffects = allocator.allocate_array<target::ClientOneshotEffectDef>(converted.size());
 			std::copy(converted.begin(), converted.end(), effects.oneshotEffects);
 			return stock_script.empty() && !oneshots.empty();
+		}
+
+		std::string get_stock_createfx_sound_script(const std::string& map)
+		{
+			return get_rawfile_text(std::format("{}/gen/{}_sound.gsc", rawfile::get_map_script_folder(map), map));
+		}
+
+		std::vector<createfx_sound> read_stock_sounds(const std::string& source)
+		{
+			static const std::regex statement(R"re(ent\s*=\s*create(\w+)\(([^)]*)\);)re"
+				R"re(|ent set_origin_and_angles\(\s*\(([^)]*)\)\s*,\s*\(([^)]*)\)\s*\);)re"
+				R"re(|ent\.v\[\s*"(\w+)"\s*\]\s*=\s*([^;]+);)re", std::regex::icase);
+
+			std::vector<createfx_sound> sounds;
+			auto is_sound = false;
+			for (auto it = std::sregex_iterator(source.begin(), source.end(), statement); it != std::sregex_iterator(); ++it)
+			{
+				const auto& match = *it;
+				if (match[1].matched)
+				{
+					const auto kind = utils::string::to_lower(match[1].str());
+					is_sound = kind == "loopsound" || kind == "intervalsound";
+					if (is_sound)
+					{
+						sounds.push_back({.angles = "0, 0, 0", .interval = kind == "intervalsound"});
+					}
+				}
+				else if (!is_sound)
+				{
+					continue;
+				}
+				else if (match[3].matched)
+				{
+					sounds.back().origin = match[3].str();
+					sounds.back().angles = match[4].str();
+				}
+				else
+				{
+					const auto field = utils::string::to_lower(match[5].str());
+					const auto value = match[6].str();
+					if (field == "soundalias")
+					{
+						sounds.back().alias = value.substr(value.find('"') + 1, value.rfind('"') - value.find('"') - 1);
+					}
+					else if (field == "delay_min")
+					{
+						sounds.back().delay_min = std::stof(value);
+					}
+					else if (field == "delay_max")
+					{
+						sounds.back().delay_max = std::stof(value);
+					}
+				}
+			}
+
+			return sounds;
+		}
+
+		std::vector<std::string> read_function_body(const std::string& source, const std::string& name)
+		{
+			std::vector<std::string> body;
+			auto inside = false;
+			for (const auto& line : split_lines(source))
+			{
+				if (!inside)
+				{
+					inside = line == name + "()";
+					continue;
+				}
+
+				if (line == "}")
+				{
+					break;
+				}
+
+				if (line != "{")
+				{
+					body.push_back(line);
+				}
+			}
+
+			return body;
+		}
+
+		std::optional<std::vector<createfx_sound>> read_script_sounds(const std::string& source)
+		{
+			static const std::regex wait_statement(R"re(\s*wait\(?\s*[\d.]+\s*\)?\s*;\s*)re");
+			static const std::regex spawn_origin(R"re(\s*(\w+)\s*=\s*spawn\(\s*"script_origin"\s*,\s*\(([^)]*)\)\s*\);\s*)re");
+			static const std::regex play_loop(R"re(\s*(\w+)\s+playloopsound\(\s*"([^"]+)"\s*\);\s*)re");
+			static const std::regex interval_thread(R"re(\s*level\s+thread\s+zt_interval_sound\(\s*\(([^)]*)\)\s*,\s*"([^"]+)"\s*,\s*([-\d.]+)\s*,\s*([-\d.]+)\s*\);\s*)re");
+
+			std::vector<createfx_sound> sounds;
+			std::string variable;
+			std::string origin;
+			std::smatch match;
+			for (const auto& line : read_function_body(source, "zt_play_map_sounds"))
+			{
+				if (std::regex_match(line, match, spawn_origin))
+				{
+					variable = match[1].str();
+					origin = match[2].str();
+				}
+				else if (std::regex_match(line, match, play_loop) && match[1].str() == variable)
+				{
+					sounds.push_back({match[2].str(), origin, "0, 0, 0", 0.0f, 0.0f, false});
+				}
+				else if (std::regex_match(line, match, interval_thread))
+				{
+					sounds.push_back({match[2].str(), match[1].str(), "0, 0, 0", std::stof(match[3].str()), std::stof(match[4].str()), true});
+				}
+				else if (!std::regex_match(line, wait_statement))
+				{
+					ZONETOOL_WARNING("zt_play_map_sounds: \"%s\" is not a map sound, the sounds stay in the map script", line.data());
+					return {};
+				}
+			}
+
+			return sounds;
+		}
+
+		bool convert_client_sounds(const std::string& map, const std::string& map_script, target::ClientSideEffects& effects, utils::memory::allocator& allocator)
+		{
+			const auto stock_script = get_stock_createfx_sound_script(map);
+			const auto sounds = stock_script.empty() ? read_script_sounds(map_script) : read_stock_sounds(stock_script);
+			if (!sounds)
+			{
+				return false;
+			}
+
+			std::vector<target::ClientIntervalSoundDef> intervals;
+			std::vector<target::ClientLoopSoundDef> loops;
+			for (const auto& sound : *sounds)
+			{
+				if (sound.alias.empty())
+				{
+					ZONETOOL_WARNING("createfx sound at (%s) has no soundalias", sound.origin.data());
+					continue;
+				}
+
+				if (sound.interval)
+				{
+					auto& interval = intervals.emplace_back();
+					read_vector(sound.origin, interval.origin);
+					read_vector(sound.angles, interval.angles);
+					interval.effectSound.name = allocator.duplicate_string(sound.alias);
+					interval.delayMinMsec = static_cast<int>(std::lround(sound.delay_min * 1000.0f));
+					interval.delayMaxMsec = static_cast<int>(std::lround(sound.delay_max * 1000.0f));
+				}
+				else
+				{
+					auto& loop = loops.emplace_back();
+					read_vector(sound.origin, loop.origin);
+					read_vector(sound.angles, loop.angles);
+					loop.effectSound.name = allocator.duplicate_string(sound.alias);
+				}
+			}
+
+			effects.intervalSoundCount = static_cast<unsigned int>(intervals.size());
+			effects.intervalSounds = allocator.allocate_array<target::ClientIntervalSoundDef>(intervals.size());
+			std::copy(intervals.begin(), intervals.end(), effects.intervalSounds);
+			effects.loopSoundCount = static_cast<unsigned int>(loops.size());
+			effects.loopSounds = allocator.allocate_array<target::ClientLoopSoundDef>(loops.size());
+			std::copy(loops.begin(), loops.end(), effects.loopSounds);
+			return stock_script.empty() && !sounds->empty();
 		}
 
 		std::string_view next_token(const std::string_view source, std::size_t& pos)
@@ -613,23 +805,141 @@ namespace zonetool::iw7::converter::iw8::mapents
 			return population;
 		}
 
-		target::SpatialPartition_TransientPopulation* make_transient_population(const std::vector<unsigned int>& nodes,
-			utils::memory::allocator& allocator)
+		target::ExtentBounds origin_bounds(const target::DynEntityDef* defs, const std::vector<unsigned int>& indices)
+		{
+			target::ExtentBounds bounds{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				bounds.mins[axis] = std::numeric_limits<float>::max();
+				bounds.maxs[axis] = std::numeric_limits<float>::lowest();
+			}
+
+			for (const auto index : indices)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					bounds.mins[axis] = std::min(bounds.mins[axis], defs[index].initialPose.origin[axis]);
+					bounds.maxs[axis] = std::max(bounds.maxs[axis], defs[index].initialPose.origin[axis]);
+				}
+			}
+
+			return bounds;
+		}
+
+		void build_dyn_entity_tree(target::DynEntityDef* defs, std::vector<unsigned int> indices, const target::ExtentBounds* cell,
+			const unsigned int split_axes, dyn_entity_tree& tree)
+		{
+			const auto node = static_cast<unsigned int>(tree.partitions.size());
+			auto bounds = origin_bounds(defs, indices);
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				if (split_axes & (1 << axis))
+				{
+					bounds.mins[axis] = cell->mins[axis];
+					bounds.maxs[axis] = cell->maxs[axis];
+				}
+			}
+
+			tree.partitions.emplace_back();
+			tree.extents.push_back(bounds);
+
+			if (indices.size() <= 32)
+			{
+				tree.partitions[node].axis = 3;
+				for (const auto index : indices)
+				{
+					defs[index].spatialPartitionIndex = node;
+				}
+
+				std::sort(indices.begin(), indices.end());
+				tree.leaves.push_back(std::move(indices));
+				tree.leaf_partitions.push_back(node);
+				return;
+			}
+
+			auto axis = 0u;
+			for (auto a = 1u; a < 3; a++)
+			{
+				if (bounds.maxs[a] - bounds.mins[a] > bounds.maxs[axis] - bounds.mins[axis])
+				{
+					axis = a;
+				}
+			}
+
+			std::sort(indices.begin(), indices.end(), [&](const unsigned int a, const unsigned int b)
+			{
+				return defs[a].initialPose.origin[axis] < defs[b].initialPose.origin[axis];
+			});
+
+			const auto middle = indices.begin() + indices.size() / 2;
+			const auto dist = (defs[*(middle - 1)].initialPose.origin[axis] + defs[*middle].initialPose.origin[axis]) * 0.5f;
+			auto left = bounds;
+			auto right = bounds;
+			left.maxs[axis] = dist;
+			right.mins[axis] = dist;
+
+			build_dyn_entity_tree(defs, {indices.begin(), middle}, &left, split_axes | (1 << axis), tree);
+			tree.partitions[node].dist = dist;
+			tree.partitions[node].axis = axis;
+			tree.partitions[node].rightChild = static_cast<unsigned int>(tree.partitions.size());
+			build_dyn_entity_tree(defs, {middle, indices.end()}, &right, split_axes | (1 << axis), tree);
+		}
+
+		target::SpatialPartition_Population* make_population(const dyn_entity_tree& tree, utils::memory::allocator& allocator)
+		{
+			const auto count = static_cast<unsigned int>(tree.partitions.size());
+			auto* population = allocator.allocate<target::SpatialPartition_Population>();
+			population->tree = allocator.allocate<target::SpatialPartition_Population_Tree>();
+			population->tree->partitionCount = count;
+			population->tree->partitions = allocator.allocate_array<target::SpatialPartition_Population_Partition>(count);
+			population->tree->extents = allocator.allocate_array<target::ExtentBounds>(count);
+			std::copy(tree.partitions.begin(), tree.partitions.end(), population->tree->partitions);
+			std::copy(tree.extents.begin(), tree.extents.end(), population->tree->extents);
+			population->partitionCount = count;
+			population->buckets = allocator.allocate_array<target::SpatialPartition_Population_Node>(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				population->buckets[i].spatialNodeNext = 0xFFFFFFFF;
+			}
+
+			return population;
+		}
+
+		target::SpatialPartition_TransientPopulation* make_transient_population(const dyn_entity_tree& tree, utils::memory::allocator& allocator)
 		{
 			auto* population = allocator.allocate<target::SpatialPartition_TransientPopulation>();
-			if (nodes.empty())
+			const auto count = static_cast<unsigned int>(tree.leaves.size());
+			if (!count)
 			{
 				return population;
 			}
 
-			population->partitionCount = 1;
-			population->currentPopulation = static_cast<unsigned int>(nodes.size());
-			population->partitionIds = allocator.allocate<unsigned int>();
-			population->buckets = allocator.allocate<target::SpatialPartition_Population_Node>();
-			population->bucketTails = allocator.allocate<target::SpatialPartition_Population_Node>();
-			population->buckets->spatialNodeNext = nodes.back();
-			population->bucketTails->spatialNodeNext = nodes.front();
+			population->partitionCount = count;
+			population->partitionIds = allocator.allocate_array<unsigned int>(count);
+			population->buckets = allocator.allocate_array<target::SpatialPartition_Population_Node>(count);
+			population->bucketTails = allocator.allocate_array<target::SpatialPartition_Population_Node>(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				population->partitionIds[i] = tree.leaf_partitions[i];
+				population->buckets[i].spatialNodeNext = tree.leaves[i].back();
+				population->bucketTails[i].spatialNodeNext = tree.leaves[i].front();
+				population->currentPopulation += static_cast<unsigned int>(tree.leaves[i].size());
+			}
+
 			return population;
+		}
+
+		void link_dyn_entity_leaves(target::DynEntityDef* defs, const dyn_entity_tree& tree)
+		{
+			for (const auto& leaf : tree.leaves)
+			{
+				auto next = 0xFFFFFFFF;
+				for (const auto index : leaf)
+				{
+					defs[index].spatialNode.spatialNodeNext = next;
+					next = index;
+				}
+			}
 		}
 
 		void convert_dyn_entities(const MapEnts* asset, target::MapEnts* converted, utils::memory::allocator& allocator)
@@ -658,7 +968,6 @@ namespace zonetool::iw7::converter::iw8::mapents
 			list->dynEntNoSpatialList.spatialNodeNext = 0xFFFFFFFF;
 			list->dynEntNoSpatialListTail.spatialNodeNext = 0xFFFFFFFF;
 
-			std::vector<unsigned int> spatial_nodes;
 			for (auto i = 0u; i < count; i++)
 			{
 				const auto& source = *clutter[i];
@@ -670,7 +979,6 @@ namespace zonetool::iw7::converter::iw8::mapents
 				def.baseModel = model;
 				std::memcpy(&def.initialPose, &source.initialPose, sizeof(def.initialPose));
 				def.type = target::DYNENT_TYPE_CLUTTER;
-				def.spatialNode.spatialNodeNext = spatial_nodes.empty() ? 0xFFFFFFFF : spatial_nodes.back();
 				def.clientId[0] = 0xFFFF;
 				def.clientId[1] = 0xFFFF;
 				def.physicsAssetRigidBodiesCount = static_cast<char>(std::max<std::size_t>(body_count, 1));
@@ -679,7 +987,6 @@ namespace zonetool::iw7::converter::iw8::mapents
 				def.distantShadows = source.distantShadows;
 				def.noSpotShadows = source.noSpotShadows;
 				def.collisionFlags = 2;
-				spatial_nodes.push_back(i);
 
 				if (!body_count)
 				{
@@ -690,8 +997,15 @@ namespace zonetool::iw7::converter::iw8::mapents
 				converted->dynEntsWithExtraPosePartsCount += def.physicsAssetRigidBodiesCount > 1;
 			}
 
-			list->dynEntSpatialPopulation[0] = make_transient_population(spatial_nodes, allocator);
-			list->dynEntSpatialPopulation[1] = make_transient_population({}, allocator);
+			std::vector<unsigned int> indices(count);
+			std::iota(indices.begin(), indices.end(), 0u);
+			dyn_entity_tree tree;
+			build_dyn_entity_tree(list->dynEntDefList[0], std::move(indices), nullptr, 0, tree);
+			link_dyn_entity_leaves(list->dynEntDefList[0], tree);
+
+			list->dynEntSpatialPopulation[0] = make_transient_population(tree, allocator);
+			list->dynEntSpatialPopulation[1] = allocator.allocate<target::SpatialPartition_TransientPopulation>();
+			converted->dynEntSpatialPopulation[0] = make_population(tree, allocator);
 
 			converted->dynEntCount[0] = count;
 			converted->dynEntCountTotal = count;
@@ -1004,12 +1318,14 @@ namespace zonetool::iw7::converter::iw8::mapents
 
 		const auto map = filesystem::get_fastfile();
 		const auto map_script = decompile_map_script(map);
-		const auto script_effects = convert_oneshot_effects(map, map_script, converted->clientSideEffects, allocator); // TODO: sounds and reactive ents are not baked
-		converted->createFxEffectTotal = converted->clientSideEffects.oneshotEffectCount;
+		const auto script_effects = convert_oneshot_effects(map, map_script, converted->clientSideEffects, allocator); // TODO: reactive ents are not baked
+		const auto script_sounds = convert_client_sounds(map, map_script, converted->clientSideEffects, allocator);
+		const auto& effects = converted->clientSideEffects;
+		converted->createFxEffectTotal = effects.oneshotEffectCount + effects.exploderCount + effects.intervalSoundCount + effects.loopSoundCount + effects.reactiveEntCount;
 
 		target::map_ents::dump(converted);
 		add_csv_row("map_ents", asset->name);
 
-		dump_map_script(map, map_script, script_effects);
+		dump_map_script(map, map_script, script_effects, script_sounds);
 	}
 }

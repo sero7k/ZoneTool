@@ -6,6 +6,7 @@ This folder holds IDA text exports of the game executables that x64-zt supports.
 |---|---|
 | `h1/mp_1.15/` | H1 MP 1.15. Addresses are RVAs |
 | `h1/mp_1.4/` | H1 MP 1.4, the build that h1-mod runs. Image base `0x140000000`, no Arxan clean output |
+| `h1/sp_1.15/` | H1 SP 1.15 build 1251288, memory dump `h1_sp64_ship_dump.exe`. Addresses are RVAs. Export of `tools/re/ida_export.py` |
 | `h2/ship/` | H2 (MW2CR) ship |
 | `iw6/ship/` | IW6 (Ghosts) ship |
 | `iw7/ship/` | IW7 Steam latest |

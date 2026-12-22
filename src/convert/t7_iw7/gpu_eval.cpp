@@ -50,7 +50,7 @@ namespace zonetool::t7
 				static_assert(sizeof(constants) == 32);
 
 				constexpr std::uint32_t block_bytes = 16;
-				constexpr std::uint32_t batch = 4096;
+				constexpr std::uint32_t batch = 32768;
 				std::mutex dispatch_mutex;
 			}
 
@@ -862,6 +862,7 @@ void main(uint3 id : SV_DispatchThreadID)
 				ctx->Dispatch(groups, 1, 1);
 			};
 
+			const auto multi_batch = blocks > bc7::batch;
 			for (auto start = 0u; start < blocks; start += bc7::batch)
 			{
 				const auto count = std::min(bc7::batch, blocks - start);
@@ -877,22 +878,27 @@ void main(uint3 id : SV_DispatchThreadID)
 							(i & 1) ? this->bc7_uavs_[1].Get() : this->bc7_uavs_[2].Get(), count);
 					}
 					dispatch(this->bc7_encode_.Get(), this->bc7_views_[2].Get(), this->bc7_uavs_[0].Get(), std::max((count + 3) / 4, 1u));
-					if (this->bc7_fence_)
+					if (multi_batch && this->bc7_fence_)
 					{
 						ctx->End(this->bc7_fence_.Get());
+						ctx->Flush();
 					}
-					ctx->Flush();
-					if (this->bc7_fence_)
+				}
+				if (multi_batch && this->bc7_fence_)
+				{
+					const auto spin_start = std::chrono::steady_clock::now();
+					auto spins = 0u;
+					while (ctx->GetData(this->bc7_fence_.Get(), nullptr, 0, 0) == S_FALSE)
 					{
-						while (ctx->GetData(this->bc7_fence_.Get(), nullptr, 0, 0) == S_FALSE)
+						if (++spins < 200 || (std::chrono::steady_clock::now() - spin_start) < std::chrono::milliseconds(10))
+						{
+							SwitchToThread();
+						}
+						else
 						{
 							std::this_thread::sleep_for(std::chrono::milliseconds(1));
 						}
 					}
-				}
-				if (blocks > bc7::batch)
-				{
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 				}
 			}
 

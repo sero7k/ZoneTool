@@ -440,6 +440,7 @@ namespace zonetool::iw7
 		{
 			ZONETOOL_INFO("Compressing images...");
 
+			std::mutex read_mutex;
 			zonetool::parallel::for_each(images.size(), 1, [&](const std::size_t begin, const std::size_t end)
 			{
 				for (std::size_t i = begin; i < end; i++)
@@ -453,7 +454,22 @@ namespace zonetool::iw7
 							continue;
 						}
 
-						auto block = utils::io::read_file(path.value());
+						std::string block;
+						{
+							std::lock_guard lock(read_mutex);
+							std::ifstream stream(path.value(), std::ios::binary | std::ios::ate);
+							if (!stream.is_open())
+							{
+								continue;
+							}
+							const auto size = stream.tellg();
+							if (size > 0)
+							{
+								block.resize(static_cast<std::size_t>(size));
+								stream.seekg(0, std::ios::beg);
+								stream.read(block.data(), size);
+							}
+						}
 						const auto compressed = compression::iwc::compress_block(reinterpret_cast<std::uint8_t*>(block.data()), block.size(), XBLOCK_COMPRESSION_LZ4);
 						image->image_stream_blocks[o].emplace(reinterpret_cast<const char*>(compressed.data()), compressed.size());
 					}
@@ -737,7 +753,8 @@ namespace zonetool::iw7
 		{ \
 			auto asset = std::make_shared < ___ >(); \
 			{ \
-				const timing::scoped_bucket b(g_zone_acc, std::string("init:") + type_to_string(XAssetType(type))); \
+				const auto bucket_label = std::string("init:") + type_to_string(XAssetType(type)); \
+				const timing::scoped_bucket b(g_zone_acc, bucket_label); \
 				asset->init(name, this->m_zonemem.get()); \
 				if (!asset->pointer() && !asset->referenced()) \
 				{ \
@@ -1136,7 +1153,8 @@ namespace zonetool::iw7
 				buf->align(7);
 
 				{
-					const timing::scoped_bucket wb(g_zone_acc, std::string("write:") + type_to_string(XAssetType(asset->type())));
+					const auto bucket_label = std::string("write:") + type_to_string(XAssetType(asset->type()));
+					const timing::scoped_bucket wb(g_zone_acc, bucket_label);
 					asset->write(this, buf);
 				}
 

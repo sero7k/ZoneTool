@@ -23,6 +23,10 @@
 
 #include <nmmintrin.h>
 
+#include <deque>
+#include <map>
+#include <numeric>
+
 namespace
 {
 	uint32_t crc32c_hw(const void* data, size_t len)
@@ -281,6 +285,428 @@ namespace zonetool::h1
 				position[2] = static_cast<int>(key & 0xFFFF);
 			}
 
+			std::uint64_t sight_bucket_key(const int x, const int y, const int z)
+			{
+				return (static_cast<std::uint64_t>(x + 0x8000) << 32) | (static_cast<std::uint64_t>(y + 0x8000) << 16) | static_cast<std::uint64_t>(z + 0x8000);
+			}
+
+			void sight_bucket_range(const world_sight& sight, const float* mins, const float* maxs, int* low, int* high)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto bounds_low = sight.bounds_min[axis] - 128.0f;
+					const auto bounds_high = sight.bounds_max[axis] + 128.0f;
+					low[axis] = static_cast<int>(std::floor(std::clamp(mins[axis], bounds_low, bounds_high) / 128.0f));
+					high[axis] = static_cast<int>(std::floor(std::clamp(maxs[axis], bounds_low, bounds_high) / 128.0f));
+				}
+			}
+
+			void add_to_buckets(const world_sight& sight, std::unordered_map<std::uint64_t, std::vector<unsigned int>>& buckets,
+				const float* mins, const float* maxs, const unsigned int index)
+			{
+				int low[3], high[3];
+				sight_bucket_range(sight, mins, maxs, low, high);
+				for (auto z = low[2]; z <= high[2]; z++)
+				{
+					for (auto y = low[1]; y <= high[1]; y++)
+					{
+						for (auto x = low[0]; x <= high[0]; x++)
+						{
+							buckets[sight_bucket_key(x, y, z)].push_back(index);
+						}
+					}
+				}
+			}
+
+			std::vector<unsigned int> bucket_candidates(const world_sight& sight, const std::unordered_map<std::uint64_t, std::vector<unsigned int>>& buckets,
+				const float* start, const float* end)
+			{
+				float mins[3], maxs[3];
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::min(start[axis], end[axis]);
+					maxs[axis] = std::max(start[axis], end[axis]);
+				}
+
+				int low[3], high[3];
+				sight_bucket_range(sight, mins, maxs, low, high);
+
+				std::vector<unsigned int> candidates;
+				for (auto z = low[2]; z <= high[2]; z++)
+				{
+					for (auto y = low[1]; y <= high[1]; y++)
+					{
+						for (auto x = low[0]; x <= high[0]; x++)
+						{
+							const auto bucket = buckets.find(sight_bucket_key(x, y, z));
+							if (bucket != buckets.end())
+							{
+								candidates.insert(candidates.end(), bucket->second.begin(), bucket->second.end());
+							}
+						}
+					}
+				}
+
+				std::sort(candidates.begin(), candidates.end());
+				candidates.erase(std::unique(candidates.begin(), candidates.end()), candidates.end());
+				return candidates;
+			}
+
+			void mark_leaf_brushes(const ClipInfo& info, const int root, std::vector<bool>& visited, std::vector<bool>& marked)
+			{
+				const auto& tree = info.bCollisionTree;
+				std::vector<int> stack{root};
+				while (!stack.empty())
+				{
+					const auto index = stack.back();
+					stack.pop_back();
+					if (index < 0 || static_cast<unsigned int>(index) >= tree.leafbrushNodesCount || visited[index])
+					{
+						continue;
+					}
+					visited[index] = true;
+
+					const auto& node = tree.leafbrushNodes[index];
+					if (node.leafBrushCount > 0)
+					{
+						for (auto i = 0; node.data.leaf.brushes && i < node.leafBrushCount; i++)
+						{
+							if (node.data.leaf.brushes[i] < marked.size())
+							{
+								marked[node.data.leaf.brushes[i]] = true;
+							}
+						}
+						continue;
+					}
+
+					if (node.leafBrushCount < 0)
+					{
+						stack.push_back(index + 1);
+					}
+					stack.push_back(index + node.data.children.childOffset[0]);
+					stack.push_back(index + node.data.children.childOffset[1]);
+				}
+			}
+
+			void mark_tree_partitions(const ClipInfo& info, const unsigned int root, std::vector<bool>& visited, std::vector<bool>& marked)
+			{
+				const auto& tree = info.pCollisionTree;
+				std::vector<int> stack{static_cast<int>(root)};
+				while (!stack.empty())
+				{
+					const auto index = stack.back();
+					stack.pop_back();
+					if (index < 0 || index >= tree.aabbTreeCount || visited[index])
+					{
+						continue;
+					}
+					visited[index] = true;
+
+					const auto& node = tree.aabbTrees[index];
+					if (!node.childCount)
+					{
+						if (node.u.partitionIndex >= 0 && node.u.partitionIndex < info.pCollisionData.partitionCount)
+						{
+							marked[node.u.partitionIndex] = true;
+						}
+						continue;
+					}
+
+					for (auto child = 0; child < node.childCount; child++)
+					{
+						stack.push_back(node.u.firstChildIndex + child);
+					}
+				}
+			}
+
+			world_sight build_world_sight(const clipMap_t* clip, const float* bounds_min, const float* bounds_max)
+			{
+				world_sight sight;
+				std::memcpy(sight.bounds_min, bounds_min, sizeof(sight.bounds_min));
+				std::memcpy(sight.bounds_max, bounds_max, sizeof(sight.bounds_max));
+				if (!clip || !clip->leafs)
+				{
+					return sight;
+				}
+
+				const auto& info = clip->info;
+				const auto blocking = CONTENTS_SOLID | CONTENTS_CLIPSHOT; // sub_6D7E40
+
+				std::vector<bool> world_brushes(info.bCollisionData.numBrushes, false);
+				std::vector<bool> world_partitions(static_cast<std::size_t>(std::max(info.pCollisionData.partitionCount, 0)), false);
+				std::vector<bool> visited_nodes(info.bCollisionTree.leafbrushNodesCount, false);
+				std::vector<bool> visited_trees(static_cast<std::size_t>(std::max(info.pCollisionTree.aabbTreeCount, 0)), false);
+				for (auto i = 0u; i < clip->numLeafs; i++)
+				{
+					const auto& leaf = clip->leafs[i];
+					if ((leaf.brushContents & blocking) && info.bCollisionTree.leafbrushNodes)
+					{
+						mark_leaf_brushes(info, leaf.leafBrushNode, visited_nodes, world_brushes);
+					}
+
+					for (auto k = 0u; (leaf.terrainContents & blocking) && info.pCollisionTree.aabbTrees && k < leaf.collAabbCount; k++)
+					{
+						const auto root = leaf.firstCollAabbIndex + k;
+						if (root >= static_cast<unsigned int>(info.pCollisionTree.aabbTreeCount))
+						{
+							continue;
+						}
+
+						const auto material = info.pCollisionTree.aabbTrees[root].materialIndex;
+						if (material < info.numMaterials && (info.materials[material].contents & blocking))
+						{
+							mark_tree_partitions(info, root, visited_trees, world_partitions);
+						}
+					}
+				}
+
+				const auto& brushes = info.bCollisionData;
+				for (auto b = 0u; brushes.brushes && brushes.brushBounds && brushes.brushContents && b < brushes.numBrushes; b++)
+				{
+					if (!world_brushes[b] || !(brushes.brushContents[b] & blocking))
+					{
+						continue;
+					}
+
+					const auto& bounds = brushes.brushBounds[b];
+					sight_brush brush{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						brush.mins[axis] = bounds.midPoint[axis] - bounds.halfSize[axis];
+						brush.maxs[axis] = bounds.midPoint[axis] + bounds.halfSize[axis];
+
+						std::array<float, 4> low_plane{}, high_plane{};
+						low_plane[axis] = -1.0f;
+						low_plane[3] = -brush.mins[axis];
+						high_plane[axis] = 1.0f;
+						high_plane[3] = brush.maxs[axis];
+						brush.planes.push_back(low_plane);
+						brush.planes.push_back(high_plane);
+					}
+
+					const auto& source = brushes.brushes[b];
+					for (auto i = 0; source.sides && i < source.numsides; i++)
+					{
+						if (source.sides[i].planeIndex < static_cast<unsigned int>(info.planeCount))
+						{
+							const auto& plane = info.planes[source.sides[i].planeIndex];
+							brush.planes.push_back({plane.normal[0], plane.normal[1], plane.normal[2], plane.dist});
+						}
+					}
+
+					add_to_buckets(sight, sight.brush_buckets, brush.mins, brush.maxs, static_cast<unsigned int>(sight.brushes.size()));
+					sight.brushes.emplace_back(std::move(brush));
+				}
+
+				const auto& patches = info.pCollisionData;
+				for (auto p = 0; patches.partitions && patches.triIndices && patches.verts && p < patches.partitionCount; p++)
+				{
+					if (!world_partitions[p])
+					{
+						continue;
+					}
+
+					const auto& partition = patches.partitions[p];
+					const auto vert_base = 1024u * partition.firstVertSegment;
+					for (auto t = partition.firstTri; t < partition.firstTri + partition.triCount && t < patches.triCount; t++)
+					{
+						sight_triangle triangle{};
+						auto valid = true;
+						for (auto corner = 0; corner < 3 && valid; corner++)
+						{
+							const auto index = vert_base + patches.triIndices[t * 3 + corner];
+							valid = index < patches.vertCount;
+							if (valid)
+							{
+								std::memcpy(triangle.verts[corner], patches.verts[index], sizeof(triangle.verts[corner]));
+							}
+						}
+
+						if (!valid)
+						{
+							continue;
+						}
+
+						const auto& v = triangle.verts;
+						const float edge1[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
+						const float edge2[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+						triangle.normal[0] = edge2[1] * edge1[2] - edge2[2] * edge1[1]; // front side, CM_TracePointThroughTriangle
+						triangle.normal[1] = edge2[2] * edge1[0] - edge2[0] * edge1[2];
+						triangle.normal[2] = edge2[0] * edge1[1] - edge2[1] * edge1[0];
+						if (triangle.normal[0] == 0.0f && triangle.normal[1] == 0.0f && triangle.normal[2] == 0.0f)
+						{
+							continue;
+						}
+
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							triangle.mins[axis] = std::min({v[0][axis], v[1][axis], v[2][axis]});
+							triangle.maxs[axis] = std::max({v[0][axis], v[1][axis], v[2][axis]});
+						}
+
+						add_to_buckets(sight, sight.triangle_buckets, triangle.mins, triangle.maxs, static_cast<unsigned int>(sight.triangles.size()));
+						sight.triangles.emplace_back(triangle);
+					}
+				}
+
+				ZONETOOL_INFO("clipMap \"%s\": light grid sight uses %zu brushes and %zu terrain triangles", clip->name, sight.brushes.size(), sight.triangles.size());
+				return sight;
+			}
+
+			bool segment_hits_triangle(const sight_triangle& triangle, const float* start, const float* direction, float* fraction)
+			{
+				const auto& v = triangle.verts;
+				const float edge1[3] = {v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
+				const float edge2[3] = {v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
+				const float p[3] = {direction[1] * edge2[2] - direction[2] * edge2[1], direction[2] * edge2[0] - direction[0] * edge2[2], direction[0] * edge2[1] - direction[1] * edge2[0]};
+				const auto determinant = edge1[0] * p[0] + edge1[1] * p[1] + edge1[2] * p[2];
+				if (std::fabs(determinant) < 1e-8f)
+				{
+					return false;
+				}
+
+				const auto inverse = 1.0f / determinant;
+				const float offset[3] = {start[0] - v[0][0], start[1] - v[0][1], start[2] - v[0][2]};
+				const auto u = (offset[0] * p[0] + offset[1] * p[1] + offset[2] * p[2]) * inverse;
+				if (u < 0.0f || u > 1.0f)
+				{
+					return false;
+				}
+
+				const float q[3] = {offset[1] * edge1[2] - offset[2] * edge1[1], offset[2] * edge1[0] - offset[0] * edge1[2], offset[0] * edge1[1] - offset[1] * edge1[0]};
+				const auto w = (direction[0] * q[0] + direction[1] * q[1] + direction[2] * q[2]) * inverse;
+				if (w < 0.0f || u + w > 1.0f)
+				{
+					return false;
+				}
+
+				*fraction = (edge2[0] * q[0] + edge2[1] * q[1] + edge2[2] * q[2]) * inverse;
+				return *fraction >= 0.0f && *fraction <= 1.0f;
+			}
+
+			bool segment_brush_fractions(const sight_brush& brush, const float* start, const float* end, float* enter, float* exit)
+			{
+				*enter = -FLT_MAX;
+				*exit = FLT_MAX;
+				for (const auto& plane : brush.planes)
+				{
+					const auto start_distance = plane[0] * start[0] + plane[1] * start[1] + plane[2] * start[2] - plane[3];
+					const auto end_distance = plane[0] * end[0] + plane[1] * end[1] + plane[2] * end[2] - plane[3];
+					if (start_distance > 0.0f && end_distance > 0.0f)
+					{
+						return false;
+					}
+
+					if (start_distance <= 0.0f && end_distance <= 0.0f)
+					{
+						continue;
+					}
+
+					const auto fraction = start_distance / (start_distance - end_distance);
+					if (start_distance > 0.0f)
+					{
+						*enter = std::max(*enter, fraction);
+					}
+					else
+					{
+						*exit = std::min(*exit, fraction);
+					}
+				}
+				return *enter <= *exit;
+			}
+
+			bool sight_blocked(const world_sight& sight, const float* start, const float* end)
+			{
+				const float delta[3] = {end[0] - start[0], end[1] - start[1], end[2] - start[2]};
+				for (const auto index : bucket_candidates(sight, sight.brush_buckets, start, end))
+				{
+					auto enter = 0.0f, exit = 0.0f;
+					if (segment_brush_fractions(sight.brushes[index], start, end, &enter, &exit))
+					{
+						return true;
+					}
+				}
+
+				for (const auto index : bucket_candidates(sight, sight.triangle_buckets, start, end))
+				{
+					const auto& triangle = sight.triangles[index];
+					auto fraction = 0.0f;
+					if (triangle.normal[0] * delta[0] + triangle.normal[1] * delta[1] + triangle.normal[2] * delta[2] < 0.0f
+						&& segment_hits_triangle(triangle, start, delta, &fraction))
+					{
+						return true;
+					}
+				}
+				return false;
+			}
+
+			bool nearest_hit_is_back_side(const world_sight& sight, const float* position, int* hit_axis, float* hit_sign, float* hit_distance)
+			{
+				*hit_distance = FLT_MAX;
+				auto back_side = false;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					for (const auto sign : {1.0f, -1.0f})
+					{
+						float delta[3]{};
+						delta[axis] = sign * 64.0f;
+						const float end[3] = {position[0] + delta[0], position[1] + delta[1], position[2] + delta[2]};
+
+						for (const auto index : bucket_candidates(sight, sight.triangle_buckets, position, end))
+						{
+							const auto& triangle = sight.triangles[index];
+							auto fraction = 0.0f;
+							if (segment_hits_triangle(triangle, position, delta, &fraction) && fraction * 64.0f > 0.01f && fraction * 64.0f < *hit_distance)
+							{
+								*hit_distance = fraction * 64.0f;
+								*hit_axis = axis;
+								*hit_sign = sign;
+								back_side = triangle.normal[axis] * sign > 0.0f;
+							}
+						}
+
+						for (const auto index : bucket_candidates(sight, sight.brush_buckets, position, end))
+						{
+							auto enter = 0.0f, exit = 0.0f;
+							if (!segment_brush_fractions(sight.brushes[index], position, end, &enter, &exit))
+							{
+								continue;
+							}
+
+							const auto inside = enter <= 0.0f;
+							const auto distance = (inside ? std::min(exit, 1.0f) : enter) * 64.0f;
+							if (distance > 0.01f && distance < *hit_distance)
+							{
+								*hit_distance = distance;
+								*hit_axis = axis;
+								*hit_sign = sign;
+								back_side = inside;
+							}
+						}
+					}
+				}
+				return back_side;
+			}
+
+			bool move_out_of_geometry(const world_sight& sight, const float* position, float* out)
+			{
+				std::memcpy(out, position, sizeof(float) * 3);
+				for (auto step = 0; step < 4; step++)
+				{
+					auto axis = 0;
+					auto sign = 0.0f;
+					auto distance = 0.0f;
+					if (!nearest_hit_is_back_side(sight, out, &axis, &sign, &distance))
+					{
+						return step > 0;
+					}
+					out[axis] += sign * (distance + 1.0f);
+				}
+
+				std::memcpy(out, position, sizeof(float) * 3);
+				return false;
+			}
+
 			void convert_probe_volume_h1(GfxWorld* asset, zonetool::iw7::GfxWorld* new_asset, utils::memory::allocator& allocator)
 			{
 				constexpr float sh_scale = 1.0f;
@@ -320,6 +746,7 @@ namespace zonetool::h1
 
 				using probe_sh = std::array<float, 28>;
 				std::unordered_map<std::uint64_t, probe_sh> grid_samples;
+				std::unordered_set<std::uint64_t> traced_cells;
 
 				const auto& src_grid = asset->lightGrid;
 				const auto& src_tree = src_grid.tree[0];
@@ -410,6 +837,10 @@ namespace zonetool::h1
 								auto cell = *entry;
 								cell[27] = (res.light_index >= 1 && res.light_index <= asset->lastSunPrimaryLightIndex) ? 1.0f : 0.0f;
 								grid_samples[lg_key(x, y, z)] = cell;
+								if (res.trace_lo || res.trace_hi)
+								{
+									traced_cells.insert(lg_key(x, y, z));
+								}
 							}
 						}
 					}
@@ -421,8 +852,23 @@ namespace zonetool::h1
 
 				ZONETOOL_INFO("GfxWorld \"%s\": %zu H1 lightGrid cells decoded for probe volume", asset->name, grid_samples.size());
 
-				const auto sample = [&](const float* position, float* out_sh)
+				float world_min[3], world_max[3];
+				for (auto axis = 0; axis < 3; axis++)
 				{
+					world_min[axis] = asset->bounds.midPoint[axis] - asset->bounds.halfSize[axis];
+					world_max[axis] = asset->bounds.midPoint[axis] + asset->bounds.halfSize[axis];
+				}
+				const auto sight = build_world_sight(db_find_x_asset_header_safe(ASSET_TYPE_CLIPMAP, asset->name).clipMap, world_min, world_max);
+
+				unsigned int moved_samples = 0;
+				unsigned int blocked_samples = 0;
+				const auto sample_from = [&](const float* sample_position, const bool move_out, float* out_sh)
+				{
+					float position[3];
+					std::memcpy(position, sample_position, sizeof(position));
+					const auto moved = move_out && move_out_of_geometry(sight, sample_position, position);
+					moved_samples += moved ? 1 : 0;
+
 					const auto x = static_cast<int>(std::floor(position[0] / 32.0f)) + 4096;
 					const auto y = static_cast<int>(std::floor(position[1] / 32.0f)) + 4096;
 					const auto z = static_cast<int>(std::floor(position[2] / 64.0f)) + 2048;
@@ -434,8 +880,11 @@ namespace zonetool::h1
 						position[2] / 64.0f - std::floor(position[2] / 64.0f),
 					};
 
-					float blended[28]{};
-					auto total_weight = 0.0f;
+					const probe_sh* corner_cells[8]{};
+					float corner_weights[8]{};
+					bool corner_visible[8]{};
+					auto any_visible = false;
+					auto any_blocked = false;
 					for (auto corner = 0; corner < 8; corner++)
 					{
 						const int offset[3] = {corner & 1, (corner >> 1) & 1, (corner >> 2) & 1};
@@ -444,7 +893,8 @@ namespace zonetool::h1
 							continue;
 						}
 
-						const auto found = grid_samples.find(lg_key(x + offset[0], y + offset[1], z + offset[2]));
+						const auto key = lg_key(x + offset[0], y + offset[1], z + offset[2]);
+						const auto found = grid_samples.find(key);
 						if (found == grid_samples.end())
 						{
 							continue;
@@ -456,15 +906,43 @@ namespace zonetool::h1
 							weight *= offset[axis] ? fraction[axis] : 1.0f - fraction[axis];
 						}
 
+						const float corner_position[3] =
+						{
+							static_cast<float>(x + offset[0] - 4096) * 32.0f,
+							static_cast<float>(y + offset[1] - 4096) * 32.0f,
+							static_cast<float>(z + offset[2] - 2048) * 64.0f,
+						};
+						const float direction[3] = {position[0] - corner_position[0], position[1] - corner_position[1], position[2] - corner_position[2]};
+						const auto length = std::sqrt(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
+						const auto nudge = length > 0.0f ? 0.01f / length : 0.0f;
+						const float nudged[3] = {corner_position[0] + direction[0] * nudge, corner_position[1] + direction[1] * nudge, corner_position[2] + direction[2] * nudge};
+
+						corner_cells[corner] = &found->second;
+						corner_weights[corner] = weight;
+						corner_visible[corner] = !moved || !traced_cells.contains(key) || !sight_blocked(sight, position, nudged); // R_LightgridLookup (0x6D8120)
+						any_visible |= corner_visible[corner];
+						any_blocked |= !corner_visible[corner];
+					}
+
+					float blended[28]{};
+					auto total_weight = 0.0f;
+					for (auto corner = 0; corner < 8; corner++)
+					{
+						if (!corner_cells[corner] || (any_visible && !corner_visible[corner]))
+						{
+							continue;
+						}
+
 						for (auto k = 0; k < 28; k++)
 						{
-							blended[k] += found->second[k] * weight;
+							blended[k] += (*corner_cells[corner])[k] * corner_weights[corner];
 						}
-						total_weight += weight;
+						total_weight += corner_weights[corner];
 					}
 
 					if (total_weight > 0.0f)
 					{
+						blocked_samples += any_visible && any_blocked ? 1 : 0;
 						for (auto k = 0; k < 28; k++)
 						{
 							out_sh[k] = blended[k] / total_weight;
@@ -508,6 +986,14 @@ namespace zonetool::h1
 					}
 
 					std::memcpy(out_sh, fallback_sh, sizeof(float) * 28);
+				};
+				const auto sample = [&](const float* position, float* out_sh)
+				{
+					sample_from(position, false, out_sh);
+				};
+				const auto sample_probe = [&](const float* position, float* out_sh)
+				{
+					sample_from(position, true, out_sh);
 				};
 
 				lightgrid_probes::build_params params{};
@@ -596,7 +1082,9 @@ namespace zonetool::h1
 				}
 
 				const auto build_start = std::chrono::steady_clock::now();
-				auto volume = lightgrid_probes::build(params, sample, sh_scale);
+				auto volume = lightgrid_probes::build(params, sample_probe, sh_scale);
+				ZONETOOL_INFO("GfxWorld \"%s\": %u probes moved out of geometry, %u drop blocked H1 lightGrid corners",
+					asset->name, moved_samples, blocked_samples);
 				ZONETOOL_INFO("GfxWorld \"%s\": probe volume built in %.1fs", asset->name,
 					std::chrono::duration<double>(std::chrono::steady_clock::now() - build_start).count());
 
@@ -803,6 +1291,667 @@ namespace zonetool::h1
 				tree.voxelInternalNodeDynamicLightList = allocator.allocate_array<unsigned int>(2 * tree.voxelInternalNodeCount);
 			}
 
+			void build_world_lights_h1(const GfxWorld* asset, zonetool::iw7::GfxWorld* world, utils::memory::allocator& allocator)
+			{
+				constexpr float pi = 3.14159265358979f;
+				constexpr unsigned int proxy_segments = 12;
+				constexpr unsigned int spot_rings = 3;
+				constexpr unsigned int omni_rings = 7;
+				constexpr float wide_spot_cutoff = 1.3962634f;
+				constexpr float proxy_margin = 1.20f;
+				constexpr float view_frustum_near_fraction = 0.01f;
+				constexpr unsigned int aabb_leaf_lights = 4;
+
+				using vec3 = std::array<float, 3>;
+
+				const auto dot3 = [](const float* a, const float* b) -> float
+				{
+					return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+				};
+				const auto cross3 = [](const float* a, const float* b) -> vec3
+				{
+					return { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+				};
+				const auto normalized = [&](vec3 v) -> vec3
+				{
+					const auto len = std::sqrt(dot3(v.data(), v.data()));
+					if (len > 0.0f)
+					{
+						for (auto& c : v)
+						{
+							c /= len;
+						}
+					}
+					return v;
+				};
+				const auto pack_normal_10_10_10_2 = [](const vec3& n) -> std::uint32_t
+				{
+					const auto enc = [](const float c) -> std::uint32_t
+					{
+						return static_cast<std::uint32_t>(std::lround(std::clamp(c * 0.5f + 0.5f, 0.0f, 1.0f) * 1023.0f)) & 0x3FFu;
+					};
+					return enc(n[0]) | (enc(n[1]) << 10) | (enc(n[2]) << 20) | (3u << 30);
+				};
+
+				struct proxy
+				{
+					std::vector<vec3> vertices;
+					std::vector<std::array<unsigned int, 3>> triangles;
+				};
+
+				const auto proxy_basis = [&](const vec3& axis, vec3& u, vec3& v)
+				{
+					const vec3 helper = std::fabs(axis[2]) > 0.9f ? vec3{ 1.0f, 0.0f, 0.0f } : vec3{ 0.0f, 0.0f, 1.0f };
+					u = normalized(cross3(helper.data(), axis.data()));
+					v = normalized(cross3(axis.data(), u.data()));
+				};
+				const auto circumscribe = [](const float polar_gap) -> float
+				{
+					return 1.0f / (std::cos(pi / proxy_segments) * std::cos(polar_gap * 0.5f));
+				};
+				const auto add_ring = [](proxy& p, const float origin[3], const vec3& axis, const vec3& u, const vec3& v,
+					const float theta, const float dist)
+				{
+					std::vector<unsigned int> out;
+					out.reserve(proxy_segments);
+					for (auto s = 0u; s < proxy_segments; s++)
+					{
+						const auto phi = 2.0f * pi * static_cast<float>(s) / proxy_segments;
+						vec3 q{};
+						for (auto c = 0; c < 3; c++)
+						{
+							q[c] = origin[c] + (axis[c] * std::cos(theta) + (u[c] * std::cos(phi) + v[c] * std::sin(phi)) * std::sin(theta)) * dist;
+						}
+						out.push_back(static_cast<unsigned int>(p.vertices.size()));
+						p.vertices.push_back(q);
+					}
+					return out;
+				};
+				const auto bridge = [](proxy& p, const std::vector<unsigned int>& inner, const std::vector<unsigned int>& outer)
+				{
+					for (auto s = 0u; s < proxy_segments; s++)
+					{
+						const auto n = (s + 1) % proxy_segments;
+						p.triangles.push_back({ inner[s], outer[s], outer[n] });
+						p.triangles.push_back({ inner[s], outer[n], inner[n] });
+					}
+				};
+				const auto cap = [](proxy& p, const unsigned int pole, const std::vector<unsigned int>& r, const bool flip)
+				{
+					for (auto s = 0u; s < proxy_segments; s++)
+					{
+						const auto n = (s + 1) % proxy_segments;
+						p.triangles.push_back(flip ? std::array<unsigned int, 3>{ pole, r[n], r[s] } : std::array<unsigned int, 3>{ pole, r[s], r[n] });
+					}
+				};
+				const auto spot_proxy = [&](const float origin[3], const vec3& axis, const float half_angle, const float range)
+				{
+					proxy p;
+					vec3 u{}, v{};
+					proxy_basis(axis, u, v);
+					const auto step = std::atan(std::tan(half_angle) / std::cos(pi / proxy_segments)) / spot_rings;
+					const auto dist = range * circumscribe(step) * proxy_margin;
+					const auto apex = static_cast<unsigned int>(p.vertices.size());
+					p.vertices.push_back({ origin[0], origin[1], origin[2] });
+					const auto tip = static_cast<unsigned int>(p.vertices.size());
+					p.vertices.push_back({ origin[0] + axis[0] * dist, origin[1] + axis[1] * dist, origin[2] + axis[2] * dist });
+					std::vector<std::vector<unsigned int>> rings;
+					for (auto k = 1u; k <= spot_rings; k++)
+					{
+						rings.push_back(add_ring(p, origin, axis, u, v, step * static_cast<float>(k), dist));
+					}
+					cap(p, tip, rings.front(), false);
+					for (auto k = 0u; k + 1 < rings.size(); k++)
+					{
+						bridge(p, rings[k], rings[k + 1]);
+					}
+					cap(p, apex, rings.back(), true);
+					return p;
+				};
+				const auto omni_proxy = [&](const float origin[3], const float range)
+				{
+					proxy p;
+					const vec3 axis{ 0.0f, 0.0f, 1.0f };
+					vec3 u{}, v{};
+					proxy_basis(axis, u, v);
+					const auto step = pi / (omni_rings + 1);
+					const auto dist = range * circumscribe(step) * proxy_margin;
+					const auto north = static_cast<unsigned int>(p.vertices.size());
+					p.vertices.push_back({ origin[0], origin[1], origin[2] + dist });
+					const auto south = static_cast<unsigned int>(p.vertices.size());
+					p.vertices.push_back({ origin[0], origin[1], origin[2] - dist });
+					std::vector<std::vector<unsigned int>> rings;
+					for (auto k = 1u; k <= omni_rings; k++)
+					{
+						rings.push_back(add_ring(p, origin, axis, u, v, step * static_cast<float>(k), dist));
+					}
+					cap(p, north, rings.front(), false);
+					for (auto k = 0u; k + 1 < rings.size(); k++)
+					{
+						bridge(p, rings[k], rings[k + 1]);
+					}
+					cap(p, south, rings.back(), true);
+					return p;
+				};
+
+				const auto light_count = world->primaryLightCount;
+				world->frustumLights = allocator.allocate_array<zonetool::iw7::GfxFrustumLights>(light_count);
+				world->lightViewFrustums = allocator.allocate_array<zonetool::iw7::GfxLightViewFrustum>(light_count);
+				world->shadowGeomOptimized = allocator.allocate_array<zonetool::iw7::GfxShadowGeometry>(light_count);
+				world->lightAABB = {};
+				world->lightLists = {};
+
+				std::vector<com_world::light_info> source_lights = com_world::last_primary_lights();
+				if (source_lights.size() < light_count)
+				{
+					if (const auto* cw = db_find_x_asset_header_safe(ASSET_TYPE_COMWORLD, asset->name).comWorld; cw && cw->primaryLights)
+					{
+						source_lights.clear();
+						source_lights.reserve(cw->primaryLightCount);
+						for (auto i = 0u; i < cw->primaryLightCount; i++)
+						{
+							const auto& src = cw->primaryLights[i];
+							com_world::light_info info{};
+							info.type = static_cast<zonetool::iw7::GfxLightType>(src.type);
+							std::memcpy(info.origin, src.origin, sizeof(info.origin));
+							std::memcpy(info.dir, src.dir, sizeof(info.dir));
+							std::memcpy(info.bulb_length, src.bulbLength, sizeof(info.bulb_length));
+							info.radius = src.radius;
+							info.cos_half_fov_outer = src.cosHalfFovOuter;
+							const auto is_spot = info.type == zonetool::iw7::GFX_LIGHT_TYPE_SPOT;
+							info.can_use_shadow_map = is_spot && src.canUseShadowMap != 0;
+							info.needs_dynamic_shadows = info.can_use_shadow_map;
+							source_lights.push_back(info);
+						}
+					}
+				}
+
+				if (source_lights.empty())
+				{
+					return;
+				}
+
+				struct local_light
+				{
+					bool local = false;
+					bool spot = false;
+					vec3 origin{};
+					vec3 axis{};
+					float radius = 0.0f;
+					float tube = 0.0f;
+					float half_angle = 0.0f;
+					vec3 hull_min{}, hull_max{};
+				};
+
+				const auto reaches = [&](const local_light& l, const zonetool::iw7::Bounds& b) -> bool
+				{
+					const auto r = std::sqrt(dot3(b.halfSize, b.halfSize));
+					const float delta[3] = { b.midPoint[0] - l.origin[0], b.midPoint[1] - l.origin[1], b.midPoint[2] - l.origin[2] };
+					const auto dist = std::sqrt(dot3(delta, delta));
+					if (dist - r > l.radius)
+					{
+						return false;
+					}
+					for (auto k = 0; k < 3; k++)
+					{
+						if (b.midPoint[k] + b.halfSize[k] < l.hull_min[k] || b.midPoint[k] - b.halfSize[k] > l.hull_max[k])
+						{
+							return false;
+						}
+					}
+					if (l.spot && l.tube <= 0.0f && dist > 0.001f)
+					{
+						const auto theta = std::acos(std::clamp(dot3(delta, l.axis.data()) / dist, -1.0f, 1.0f));
+						if (theta > l.half_angle + std::asin(std::min(1.0f, r / dist)))
+						{
+							return false;
+						}
+					}
+					return true;
+				};
+
+				const auto build_view_frustum = [&](const com_world::light_info& src, zonetool::iw7::GfxLightViewFrustum& dest) -> bool
+				{
+					const auto axis = normalized({ -src.dir[0], -src.dir[1], -src.dir[2] });
+					if (!(std::sqrt(dot3(axis.data(), axis.data())) > 0.5f))
+					{
+						return false;
+					}
+					const auto axial = std::fabs(axis[2]) > 0.9f;
+					const vec3 helper{ axial ? 1.0f : 0.0f, 0.0f, axial ? 0.0f : 1.0f };
+					const auto hd = dot3(helper.data(), axis.data());
+					const auto right = normalized({ helper[0] - axis[0] * hd, helper[1] - axis[1] * hd, helper[2] - axis[2] * hd });
+					const auto up = cross3(axis.data(), right.data());
+					const auto cos_outer = std::max(0.017452f, src.cos_half_fov_outer);
+					const auto tan_half = std::sqrt(std::max(0.0f, 1.0f - cos_outer * cos_outer)) / cos_outer;
+					const auto near_dist = std::max(1.0f, src.radius * view_frustum_near_fraction);
+					const auto far_dist = std::max(near_dist + 1.0f, src.radius);
+
+					vec3 verts[8]{};
+					for (auto slice = 0; slice < 2; slice++)
+					{
+						const auto depth = slice ? far_dist : near_dist;
+						const auto extent = depth * tan_half;
+						for (auto corner = 0; corner < 4; corner++)
+						{
+							const auto sx = (corner == 0 || corner == 3) ? -extent : extent;
+							const auto sy = corner < 2 ? -extent : extent;
+							for (auto k = 0; k < 3; k++)
+							{
+								verts[slice * 4 + corner][k] = src.origin[k] + axis[k] * depth + right[k] * sx + up[k] * sy;
+							}
+						}
+					}
+					static constexpr unsigned short quads[6][4] = { { 0, 1, 2, 3 }, { 4, 5, 6, 7 }, { 0, 1, 5, 4 }, { 1, 2, 6, 5 }, { 2, 3, 7, 6 }, { 3, 0, 4, 7 } };
+					std::vector<unsigned short> indices;
+					indices.reserve(36);
+					for (const auto& q : quads)
+					{
+						indices.insert(indices.end(), { q[0], q[1], q[2], q[0], q[2], q[3] });
+					}
+					auto volume = 0.0f;
+					for (auto t = 0u; t + 2 < indices.size(); t += 3)
+					{
+						const auto c = cross3(verts[indices[t + 1]].data(), verts[indices[t + 2]].data());
+						volume += dot3(verts[indices[t]].data(), c.data());
+					}
+					if (volume < 0.0f)
+					{
+						for (auto t = 0u; t + 2 < indices.size(); t += 3)
+						{
+							std::swap(indices[t + 1], indices[t + 2]);
+						}
+					}
+					vec3 centre{};
+					for (const auto& v : verts)
+					{
+						for (auto k = 0; k < 3; k++)
+						{
+							centre[k] += v[k] * 0.125f;
+						}
+					}
+					dest.vertexCount = 8;
+					dest.vertices = allocator.allocate_array<std::remove_pointer_t<decltype(dest.vertices)>>(8);
+					std::memcpy(dest.vertices, verts, sizeof(verts));
+					dest.indexCount = static_cast<unsigned int>(indices.size());
+					dest.indices = allocator.allocate_array<unsigned short>(indices.size());
+					std::memcpy(dest.indices, indices.data(), sizeof(unsigned short) * indices.size());
+					dest.planeCount = 6;
+					dest.planes = allocator.allocate_array<std::remove_pointer_t<decltype(dest.planes)>>(6);
+					for (auto f = 0; f < 6; f++)
+					{
+						const auto& a = verts[quads[f][0]];
+						const auto& b = verts[quads[f][1]];
+						const auto& c = verts[quads[f][2]];
+						const vec3 ab{ b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+						const vec3 ac{ c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+						auto n = normalized(cross3(ab.data(), ac.data()));
+						auto d = -dot3(n.data(), a.data());
+						if (dot3(n.data(), centre.data()) + d < 0.0f)
+						{
+							for (auto& k : n)
+							{
+								k = -k;
+							}
+							d = -d;
+						}
+						dest.planes[f][0] = n[0];
+						dest.planes[f][1] = n[1];
+						dest.planes[f][2] = n[2];
+						dest.planes[f][3] = d;
+					}
+					return true;
+				};
+
+				std::vector<local_light> lights(light_count);
+				auto hulls = 0u, spots_as_spheres = 0u, frustums = 0u;
+				for (auto i = world->lastSunPrimaryLightIndex + 1; i < light_count && i < source_lights.size(); i++)
+				{
+					const auto& src = source_lights[i];
+					auto& l = lights[i];
+					if ((src.type != zonetool::iw7::GFX_LIGHT_TYPE_SPOT && src.type != zonetool::iw7::GFX_LIGHT_TYPE_OMNI)
+						|| !(src.radius > 0.0f) || !std::isfinite(src.radius))
+					{
+						continue;
+					}
+					l.local = true;
+					l.origin = { src.origin[0], src.origin[1], src.origin[2] };
+					l.axis = normalized({ -src.dir[0], -src.dir[1], -src.dir[2] });
+					l.half_angle = std::acos(std::clamp(src.cos_half_fov_outer, -1.0f, 1.0f));
+					l.spot = src.type == zonetool::iw7::GFX_LIGHT_TYPE_SPOT && dot3(l.axis.data(), l.axis.data()) > 0.5f;
+
+					const auto tube = std::sqrt(src.bulb_length[0] * src.bulb_length[0] + src.bulb_length[1] * src.bulb_length[1]
+						+ src.bulb_length[2] * src.bulb_length[2]);
+					const auto hull_radius = (src.radius + tube) * 1.05f;
+					l.tube = tube;
+					l.radius = hull_radius;
+
+					const auto p = l.spot && l.tube <= 0.0f && l.half_angle < wide_spot_cutoff
+						? spot_proxy(src.origin, l.axis, l.half_angle, hull_radius)
+						: omni_proxy(src.origin, hull_radius);
+					spots_as_spheres += l.spot && (l.tube > 0.0f || l.half_angle >= wide_spot_cutoff);
+
+					auto& dest = world->frustumLights[i];
+					dest.vertexCount = static_cast<unsigned int>(p.vertices.size());
+					dest.vertices = allocator.allocate_array<char>(32 * p.vertices.size());
+					l.hull_min = { FLT_MAX, FLT_MAX, FLT_MAX };
+					l.hull_max = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+					for (auto v = 0u; v < p.vertices.size(); v++)
+					{
+						auto* dst_v = &dest.vertices[32 * v];
+						const float pos4[4] = { p.vertices[v][0], p.vertices[v][1], p.vertices[v][2], 1.0f };
+						std::memcpy(dst_v, pos4, sizeof(pos4));
+						const float out_dir[3] = { p.vertices[v][0] - src.origin[0], p.vertices[v][1] - src.origin[1], p.vertices[v][2] - src.origin[2] };
+						const auto normal = dot3(out_dir, out_dir) < 1e-6f ? vec3{ -l.axis[0], -l.axis[1], -l.axis[2] } : normalized({ out_dir[0], out_dir[1], out_dir[2] });
+						const auto packed_normal = pack_normal_10_10_10_2(normal);
+						std::memcpy(dst_v + 28, &packed_normal, sizeof(packed_normal));
+						for (auto k = 0; k < 3; k++)
+						{
+							l.hull_min[k] = std::min(l.hull_min[k], p.vertices[v][k]);
+							l.hull_max[k] = std::max(l.hull_max[k], p.vertices[v][k]);
+						}
+					}
+					dest.indexCount = static_cast<unsigned int>(p.triangles.size() * 3);
+					dest.indices = allocator.allocate_array<unsigned short>(p.triangles.size() * 3);
+					for (auto t = 0u; t < p.triangles.size(); t++)
+					{
+						dest.indices[t * 3 + 0] = static_cast<unsigned short>(p.triangles[t][0]);
+						dest.indices[t * 3 + 1] = static_cast<unsigned short>(p.triangles[t][2]);
+						dest.indices[t * 3 + 2] = static_cast<unsigned short>(p.triangles[t][1]);
+					}
+					hulls++;
+
+					if (src.type == zonetool::iw7::GFX_LIGHT_TYPE_SPOT && src.can_use_shadow_map
+						&& src.cos_half_fov_outer > 0.0f && src.cos_half_fov_outer < 1.0f)
+					{
+						frustums += build_view_frustum(src, world->lightViewFrustums[i]) ? 1u : 0u;
+					}
+				}
+
+				const auto opaque_begin = world->dpvs.litOpaqueSurfsBegin;
+				const auto opaque_end = std::min(world->dpvs.litOpaqueSurfsEnd, world->surfaceCount);
+				std::size_t caster_total = 0;
+				for (auto i = 0u; i < light_count; i++)
+				{
+					const auto& l = lights[i];
+					if (!l.local)
+					{
+						continue;
+					}
+					std::vector<unsigned int> caster_surfaces;
+					std::vector<unsigned short> caster_models;
+					for (auto s = opaque_begin; s < opaque_end; s++)
+					{
+						if ((world->dpvs.surfaces[s].flags & 1) && reaches(l, world->dpvs.surfacesBounds[s].bounds))
+						{
+							caster_surfaces.push_back(s);
+						}
+					}
+					for (auto m = 0u; m < world->dpvs.smodelCount; m++)
+					{
+						if (!(world->dpvs.smodelDrawInsts[m].flags & zonetool::iw7::STATIC_MODEL_FLAG_NO_CAST_SHADOW)
+							&& reaches(l, world->dpvs.smodelInsts[m].bounds))
+						{
+							caster_models.push_back(static_cast<unsigned short>(m));
+						}
+					}
+					if (caster_surfaces.size() > 0xFFFF || caster_models.size() > 0xFFFF)
+					{
+						ZONETOOL_WARNING("world lights: light %u casters exceed 16-bit count (%zu surfs, %zu models), clamping",
+							i, caster_surfaces.size(), caster_models.size());
+						if (caster_surfaces.size() > 0xFFFF) caster_surfaces.resize(0xFFFF);
+						if (caster_models.size() > 0xFFFF) caster_models.resize(0xFFFF);
+					}
+					auto& dst = world->shadowGeomOptimized[i];
+					dst.surfaceCount = static_cast<unsigned short>(caster_surfaces.size());
+					dst.smodelCount = static_cast<unsigned short>(caster_models.size());
+					if (dst.surfaceCount)
+					{
+						dst.sortedSurfIndex = allocator.allocate_array<unsigned int>(dst.surfaceCount);
+						std::memcpy(dst.sortedSurfIndex, caster_surfaces.data(), sizeof(unsigned int) * dst.surfaceCount);
+					}
+					if (dst.smodelCount)
+					{
+						dst.smodelIndex = allocator.allocate_array<unsigned short>(dst.smodelCount);
+						std::memcpy(dst.smodelIndex, caster_models.data(), sizeof(unsigned short) * dst.smodelCount);
+					}
+					caster_total += caster_surfaces.size() + caster_models.size();
+				}
+
+				std::vector<unsigned int> dynamic;
+				for (auto i = 0u; i < light_count && i < source_lights.size(); i++)
+				{
+					const auto& src = source_lights[i];
+					if (lights[i].local && src.can_use_shadow_map && src.needs_dynamic_shadows)
+					{
+						dynamic.push_back(i);
+					}
+				}
+				if (!dynamic.empty())
+				{
+					struct aabb_node
+					{
+						vec3 lo, hi;
+						unsigned short first = 0, count = 0;
+					};
+					std::vector<aabb_node> nodes;
+					std::vector<unsigned short> order;
+					const auto bounds_of = [&](const std::vector<unsigned int>& list, aabb_node& n)
+					{
+						n.lo = { FLT_MAX, FLT_MAX, FLT_MAX };
+						n.hi = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+						for (const auto idx : list)
+						{
+							for (auto k = 0; k < 3; k++)
+							{
+								n.lo[k] = std::min(n.lo[k], lights[idx].hull_min[k]);
+								n.hi[k] = std::max(n.hi[k], lights[idx].hull_max[k]);
+							}
+						}
+					};
+					struct pending
+					{
+						std::vector<unsigned int> list;
+						std::size_t node;
+					};
+					std::deque<pending> queue;
+					nodes.emplace_back();
+					queue.push_back({ dynamic, 0 });
+					while (!queue.empty())
+					{
+						auto item = std::move(queue.front());
+						queue.pop_front();
+						bounds_of(item.list, nodes[item.node]);
+						if (item.list.size() <= aabb_leaf_lights)
+						{
+							nodes[item.node].first = static_cast<unsigned short>(0x8000 | order.size());
+							nodes[item.node].count = static_cast<unsigned short>(item.list.size());
+							for (const auto idx : item.list)
+							{
+								order.push_back(static_cast<unsigned short>(idx));
+							}
+							continue;
+						}
+						const auto& n = nodes[item.node];
+						auto axis = 0;
+						for (auto k = 1; k < 3; k++)
+						{
+							if (n.hi[k] - n.lo[k] > n.hi[axis] - n.lo[axis])
+							{
+								axis = k;
+							}
+						}
+						std::sort(item.list.begin(), item.list.end(), [&](const unsigned int a, const unsigned int b)
+						{
+							return lights[a].hull_min[axis] + lights[a].hull_max[axis] < lights[b].hull_min[axis] + lights[b].hull_max[axis];
+						});
+						const auto half = item.list.size() / 2;
+						const auto first = nodes.size();
+						nodes[item.node].first = static_cast<unsigned short>(first);
+						nodes[item.node].count = 2;
+						nodes.emplace_back();
+						nodes.emplace_back();
+						queue.push_back({ { item.list.begin(), item.list.begin() + half }, first });
+						queue.push_back({ { item.list.begin() + half, item.list.end() }, first + 1 });
+					}
+					if (nodes.size() <= 0x7FFF && order.size() <= 0x7FFF)
+					{
+						auto& aabb = world->lightAABB;
+						aabb.nodeCount = static_cast<unsigned short>(nodes.size());
+						aabb.lightCount = static_cast<unsigned short>(order.size());
+						aabb.nodeArray = allocator.allocate_array<zonetool::iw7::GfxLightAABBNode>(nodes.size());
+						for (auto i = 0u; i < nodes.size(); i++)
+						{
+							auto& dst = aabb.nodeArray[i];
+							for (auto k = 0; k < 3; k++)
+							{
+								dst.bound.midPoint[k] = (nodes[i].lo[k] + nodes[i].hi[k]) * 0.5f;
+								dst.bound.halfSize[k] = (nodes[i].hi[k] - nodes[i].lo[k]) * 0.5f;
+							}
+							dst.firstChild = nodes[i].first;
+							dst.childCount = nodes[i].count;
+						}
+						aabb.lightArray = allocator.allocate_array<unsigned short>(order.size());
+						std::memcpy(aabb.lightArray, order.data(), sizeof(unsigned short) * order.size());
+					}
+				}
+
+				const auto static_count = std::min(world->dpvs.staticSurfaceCount, world->surfaceCount);
+				std::vector<unsigned char> is_sky(static_count, 0);
+				for (auto s = 0u; s < static_count; s++)
+				{
+					const auto* mat = asset->dpvs.surfaces[s].material;
+					if (mat && mat->techniqueSet && mat->techniqueSet->name && std::strstr(mat->techniqueSet->name, "sky"))
+					{
+						is_sky[s] = 1;
+					}
+				}
+				const auto hits_of = [&](const zonetool::iw7::Bounds& bounds, std::vector<unsigned short>& hits)
+				{
+					for (auto i = 0u; i < light_count; i++)
+					{
+						if (lights[i].local && reaches(lights[i], bounds))
+						{
+							hits.push_back(static_cast<unsigned short>(i));
+						}
+					}
+				};
+
+				std::vector<std::vector<unsigned short>> surface_hits(static_count);
+				for (auto s = 0u; s < static_count; s++)
+				{
+					if (!is_sky[s])
+					{
+						hits_of(world->dpvs.surfacesBounds[s].bounds, surface_hits[s]);
+					}
+				}
+				std::vector<std::vector<unsigned short>> model_hits(world->dpvs.smodelCount);
+				for (auto m = 0u; m < world->dpvs.smodelCount; m++)
+				{
+					hits_of(world->dpvs.smodelInsts[m].bounds, model_hits[m]);
+				}
+
+				std::vector<unsigned short> lists{ 0 };
+				std::map<std::vector<unsigned short>, unsigned int> interned;
+				const auto intern = [&](std::vector<unsigned short> hits) -> unsigned int
+				{
+					if (hits.empty())
+					{
+						return 0;
+					}
+					const auto found = interned.find(hits);
+					if (found != interned.end())
+					{
+						return found->second;
+					}
+					const auto offset = static_cast<unsigned int>(lists.size());
+					lists.push_back(static_cast<unsigned short>(hits.size()));
+					lists.insert(lists.end(), hits.begin(), hits.end());
+					interned.emplace(std::move(hits), offset);
+					return offset;
+				};
+
+				std::vector<unsigned short> every_light;
+				for (auto i = 0u; i < light_count; i++)
+				{
+					if (lights[i].local)
+					{
+						every_light.push_back(static_cast<unsigned short>(i));
+					}
+				}
+				intern(every_light);
+
+				std::vector<unsigned int> surface_offsets(static_count), model_offsets(world->dpvs.smodelCount);
+				const auto hits_at = [&](const unsigned int k) -> std::vector<unsigned short>&
+				{
+					return k < static_count ? surface_hits[k] : model_hits[k - static_count];
+				};
+				const auto offset_at = [&](const unsigned int k) -> unsigned int&
+				{
+					return k < static_count ? surface_offsets[k] : model_offsets[k - static_count];
+				};
+				std::vector<unsigned int> order(static_count + world->dpvs.smodelCount);
+				std::iota(order.begin(), order.end(), 0u);
+				std::ranges::stable_sort(order, [&](const unsigned int a, const unsigned int b) { return hits_at(a).size() < hits_at(b).size(); });
+
+				auto shared_surfaces = 0u, shared_models = 0u;
+				for (const auto idx : order)
+				{
+					auto& hits = hits_at(idx);
+					if (hits.empty() || interned.contains(hits) || lists.size() + hits.size() + 1 <= 0xFFFF)
+					{
+						offset_at(idx) = intern(std::move(hits));
+						continue;
+					}
+					const std::vector<unsigned short>* best = nullptr;
+					for (const auto& [list, offset] : interned)
+					{
+						if ((!best || list.size() < best->size()) && list.size() >= hits.size() && std::ranges::includes(list, hits))
+						{
+							best = &list;
+						}
+					}
+					offset_at(idx) = best ? interned.at(*best) : 0;
+					(idx < static_count ? shared_surfaces : shared_models)++;
+				}
+
+				auto longest = 0u;
+				for (const auto& [list, offset] : interned)
+				{
+					longest = std::max(longest, static_cast<unsigned int>(list.size()));
+				}
+				for (auto s = 0u; s < static_count; s++)
+				{
+					const auto offset = static_cast<unsigned short>(surface_offsets[s]);
+					std::memcpy(&world->dpvs.surfaces[s].unk1, &offset, sizeof(offset));
+				}
+				for (auto m = 0u; m < world->dpvs.smodelCount; m++)
+				{
+					world->dpvs.smodelDrawInsts[m].unk11 = static_cast<unsigned short>(model_offsets[m]);
+				}
+
+				auto& ll = world->lightLists;
+				ll.surfaceListOffsetCount = static_count;
+				ll.surfaceListOffsets = allocator.allocate_array<unsigned int>(std::max(1u, static_count));
+				if (!surface_offsets.empty())
+				{
+					std::memcpy(ll.surfaceListOffsets, surface_offsets.data(), sizeof(unsigned int) * surface_offsets.size());
+				}
+				ll.smodelListOffsetCount = world->dpvs.smodelCount;
+				ll.smodelListOffsets = allocator.allocate_array<unsigned int>(std::max(1u, world->dpvs.smodelCount));
+				if (!model_offsets.empty())
+				{
+					std::memcpy(ll.smodelListOffsets, model_offsets.data(), sizeof(unsigned int) * model_offsets.size());
+				}
+				ll.listsSize = static_cast<unsigned int>(lists.size());
+				ll.lists = allocator.allocate_array<unsigned short>(lists.size());
+				std::memcpy(ll.lists, lists.data(), sizeof(unsigned short) * lists.size());
+
+				ZONETOOL_INFO("world lights: %u hulls (%u wide spots as spheres), %u shadow frustums, %zu shadow casters, %zu dynamic lights in %u AABB nodes, light lists %zu distinct (longest %u) in %zu entries (shared %u surfs, %u models)",
+					hulls, spots_as_spheres, frustums, caster_total, dynamic.size(), world->lightAABB.nodeCount,
+					interned.size(), longest, lists.size(), shared_surfaces, shared_models);
+			}
+
 			void generate_umbra_tome_h1(GfxWorld* asset, zonetool::iw7::GfxWorld* world, utils::memory::allocator& allocator)
 			{
 				namespace umbra = utils::umbra;
@@ -907,6 +2056,7 @@ namespace zonetool::h1
 				umbra::tome_input input;
 				input.name = world->baseName ? world->baseName : "world";
 				input.params.thread_count = static_cast<std::uint32_t>(zonetool::parallel::detail::pool::instance().thread_count());
+				input.params.smallest_hole = 2.0f; // 4 closes 8 unit window slots (mp_venus tower)
 
 				std::unordered_map<unsigned int, unsigned int> sorted_position;
 				sorted_position.reserve(world->dpvs.staticSurfaceCount);
@@ -1955,19 +3105,13 @@ namespace zonetool::h1
 				new_asset->voxelTreeCount = 0;
 				new_asset->voxelTree = nullptr;
 
-				// don't need to fill this data i guess?
-				new_asset->frustumLights = allocator.allocate_array<zonetool::iw7::GfxFrustumLights>(new_asset->primaryLightCount);
-				new_asset->lightViewFrustums = allocator.allocate_array<zonetool::iw7::GfxLightViewFrustum>(new_asset->primaryLightCount);
+				new_asset->frustumLights = nullptr;
+				new_asset->lightViewFrustums = nullptr;
 
 				new_asset->heightfieldCount = 0;
 				new_asset->heightfields = nullptr;
 
-				new_asset->lightLists.surfaceListOffsetCount = 0;
-				new_asset->lightLists.surfaceListOffsets = nullptr;
-				new_asset->lightLists.smodelListOffsetCount = 0;
-				new_asset->lightLists.smodelListOffsets = nullptr;
-				new_asset->lightLists.listsSize = 0;
-				new_asset->lightLists.lists = nullptr;
+				new_asset->lightLists = {};
 				
 				COPY_VALUE(modelCount);
 				new_asset->models = allocator.allocate_array<zonetool::iw7::GfxBrushModel>(asset->modelCount);
@@ -1990,13 +3134,10 @@ namespace zonetool::h1
 				new_asset->dustMaterial = nullptr;
 				new_asset->materialLod0SizeThreshold = 0.5f;
 
-				REINTERPRET_CAST_SAFE(shadowGeomOptimized);
+				new_asset->shadowGeomOptimized = nullptr;
 				REINTERPRET_CAST_SAFE(lightRegion);
 
-				new_asset->lightAABB.nodeCount = 0;
-				new_asset->lightAABB.lightCount = 0;
-				new_asset->lightAABB.nodeArray = nullptr;
-				new_asset->lightAABB.lightArray = nullptr;
+				new_asset->lightAABB = {};
 
 				// dpvs
 				{
@@ -2375,6 +3516,7 @@ namespace zonetool::h1
 				COPY_VALUE(heroOnlyLightCount);
 				REINTERPRET_CAST_SAFE(heroOnlyLights);
 
+				build_world_lights_h1(asset, new_asset, allocator);
 				generate_umbra_tome_h1(asset, new_asset, allocator);
 
 				new_asset->numUmbraGates2 = 0;
