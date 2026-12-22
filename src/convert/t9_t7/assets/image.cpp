@@ -2,14 +2,60 @@
 #include "converter.hpp"
 
 #include <formats/image_compress.hpp>
+#include <io/output_cache.hpp>
 
+#include <bit>
+#include <execution>
+#include <functional>
 #include <list>
+#include <numbers>
+#include <ranges>
 
 namespace zonetool::t9::converter::t7::image
 {
 	namespace
 	{
+		using rgb = std::array<float, 3>;
+
+		std::optional<DirectX::ScratchImage> generate_cutout_mips(const DirectX::Image& surface) // colors weighted by alpha, alpha test coverage kept
+		{
+			const auto alpha_reference = 0.5f; // gbuffer_lit
+			auto* values = reinterpret_cast<float*>(surface.pixels);
+			for (auto i = 0u; i < surface.width * surface.height; i++)
+			{
+				const auto weight = std::max(values[i * 4 + 3], 1.0f / 1024.0f);
+				std::transform(values + i * 4, values + i * 4 + 3, values + i * 4, [weight](const float value) { return value * weight; });
+			}
+
+			DirectX::ScratchImage weighted;
+			if (FAILED(DirectX::GenerateMipMaps(surface, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, weighted)))
+			{
+				return {};
+			}
+
+			auto* texels = reinterpret_cast<float*>(weighted.GetPixels());
+			for (auto i = 0u; i < weighted.GetPixelsSize() / sizeof(float); i += 4)
+			{
+				const auto weight = std::max(texels[i + 3], 1.0f / 1024.0f);
+				std::transform(texels + i, texels + i + 3, texels + i, [weight](const float value) { return std::min(value / weight, 1.0f); });
+			}
+
+			DirectX::ScratchImage mips;
+			if (FAILED(mips.Initialize(weighted.GetMetadata()))
+				|| FAILED(DirectX::ScaleMipMapsAlphaForCoverage(weighted.GetImages(), weighted.GetImageCount(), weighted.GetMetadata(), 0, alpha_reference, mips)))
+			{
+				return {};
+			}
+
+			return mips;
+		}
+
 		std::unordered_map<std::string, bool> converted_images;
+
+		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
+		{
+			return fingerprint{}.add_value(cache_revision::t9_t7_image).add(name).add_value(semantic).value();
+		}
 
 		const GfxImage* resolve(const GfxImage* asset)
 		{
@@ -53,7 +99,7 @@ namespace zonetool::t9::converter::t7::image
 			const auto format = DirectX::IsSRGB(surface.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 			DirectX::ScratchImage texels;
 			const auto result = DirectX::IsCompressed(surface.format) ? DirectX::Decompress(surface, format, texels)
-				: DirectX::Convert(surface, format, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+				: DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
 			if (FAILED(result))
 			{
 				return nullptr;
@@ -61,6 +107,116 @@ namespace zonetool::t9::converter::t7::image
 
 			decoded = std::move(texels);
 			return &*decoded;
+		}
+
+		std::uint8_t encode_unorm(const float value)
+		{
+			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+
+		float decode_srgb(const std::uint8_t value)
+		{
+			const auto encoded = value / 255.0f;
+			return encoded <= 0.04045f ? encoded / 12.92f : std::pow((encoded + 0.055f) / 1.055f, 2.4f);
+		}
+
+		std::uint8_t encode_srgb(const float value)
+		{
+			static const auto table = []
+			{
+				std::vector<std::uint8_t> values(0x4001);
+				for (auto i = 0u; i < values.size(); i++)
+				{
+					const auto linear = i / static_cast<float>(values.size() - 1);
+					values[i] = encode_unorm(linear <= 0.0031308f ? linear * 12.92f : 1.055f * std::pow(linear, 1.0f / 2.4f) - 0.055f);
+				}
+
+				return values;
+			}();
+			return table[static_cast<std::size_t>(std::clamp(value, 0.0f, 1.0f) * (table.size() - 1) + 0.5f)];
+		}
+
+		const std::array<float, 256>& get_channel_values(const bool is_srgb)
+		{
+			static const auto tables = []
+			{
+				std::array<std::array<float, 256>, 2> values{};
+				for (auto i = 0u; i < 256; i++)
+				{
+					values[0][i] = i / 255.0f;
+					values[1][i] = decode_srgb(static_cast<std::uint8_t>(i));
+				}
+
+				return values;
+			}();
+			return tables[is_srgb];
+		}
+
+		void for_each_row(const std::size_t count, const std::function<void(std::size_t)>& callback)
+		{
+			const auto rows = std::views::iota(std::size_t{}, count);
+			std::for_each(std::execution::par, rows.begin(), rows.end(), callback);
+		}
+
+		std::optional<DirectX::ScratchImage> generate_rgba8_mips(const DirectX::Image& surface) // 2x2 box filter in linear light
+		{
+			DirectX::ScratchImage mips;
+			if (!std::has_single_bit(surface.width) || !std::has_single_bit(surface.height))
+			{
+				return SUCCEEDED(DirectX::GenerateMipMaps(surface, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)) ? std::optional(std::move(mips)) : std::nullopt;
+			}
+
+			if (FAILED(mips.Initialize2D(surface.format, surface.width, surface.height, 1, 0)))
+			{
+				return {};
+			}
+
+			const auto is_srgb = DirectX::IsSRGB(surface.format);
+			const auto& values = get_channel_values(is_srgb);
+			const auto& top = *mips.GetImage(0, 0, 0);
+			for (auto y = 0u; y < surface.height; y++)
+			{
+				std::memcpy(top.pixels + y * top.rowPitch, surface.pixels + y * surface.rowPitch, surface.width * 4);
+			}
+
+			for (auto level = 1u; level < mips.GetMetadata().mipLevels; level++)
+			{
+				const auto& source = *mips.GetImage(level - 1, 0, 0);
+				const auto& target = *mips.GetImage(level, 0, 0);
+				for_each_row(target.height, [&](const std::size_t y)
+				{
+					const auto* first = source.pixels + std::min(y * 2, source.height - 1) * source.rowPitch;
+					const auto* second = source.pixels + std::min(y * 2 + 1, source.height - 1) * source.rowPitch;
+					auto* output = target.pixels + y * target.rowPitch;
+					for (auto x = 0u; x < target.width; x++)
+					{
+						const auto left = std::min<std::size_t>(x * 2, source.width - 1) * 4;
+						const auto right = std::min<std::size_t>(x * 2 + 1, source.width - 1) * 4;
+						for (auto c = 0u; c < 3; c++)
+						{
+							const auto value = (values[first[left + c]] + values[first[right + c]] + values[second[left + c]] + values[second[right + c]]) * 0.25f;
+							output[x * 4 + c] = is_srgb ? encode_srgb(value) : encode_unorm(value);
+						}
+
+						output[x * 4 + 3] = static_cast<std::uint8_t>((first[left + 3] + first[right + 3] + second[left + 3] + second[right + 3] + 2) / 4);
+					}
+				});
+			}
+
+			return mips;
+		}
+
+		using value_table = std::array<std::uint8_t, 256>;
+
+		value_table make_table(const std::function<float(float)>& remap)
+		{
+			value_table table{};
+			for (auto i = 0u; i < table.size(); i++)
+			{
+				table[i] = encode_unorm(remap(i / 255.0f));
+			}
+
+			return table;
 		}
 
 		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
@@ -77,7 +233,8 @@ namespace zonetool::t9::converter::t7::image
 
 		bool should_stream(const DirectX::TexMetadata& metadata)
 		{
-			return metadata.mipLevels > 4 && metadata.width * metadata.height >= 128 * 128;
+			const auto is_block_aligned = metadata.width % 32 == 0 && metadata.height % 32 == 0; // the smallest part starts at mip 3, a BC texture needs whole blocks
+			return metadata.mipLevels > 4 && metadata.width * metadata.height >= 128 * 128 && is_block_aligned;
 		}
 
 		std::size_t get_fallback_level(const DirectX::ScratchImage& image)
@@ -194,6 +351,12 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
 		const auto color_image = load_image(color);
 		const auto alpha_image = load_image(alpha);
 		if (!color_image || !alpha_image)
@@ -214,7 +377,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto* alpha_values = reinterpret_cast<const float*>(alpha_texels.GetPixels());
 		if (alpha_surface.width != color_surface.width || alpha_surface.height != color_surface.height)
 		{
-			if (FAILED(DirectX::Resize(*alpha_texels.GetImage(0, 0, 0), color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR, resized_alpha)))
+			if (FAILED(DirectX::Resize(*alpha_texels.GetImage(0, 0, 0), color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_alpha)))
 			{
 				return {};
 			}
@@ -228,13 +391,13 @@ namespace zonetool::t9::converter::t7::image
 			values[i * 4 + 3] = alpha_values[i * 4 + 3];
 		}
 
-		DirectX::ScratchImage mips;
-		if (FAILED(DirectX::GenerateMipMaps(*color_texels.GetImage(0, 0, 0), DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+		const auto mips = generate_cutout_mips(*color_texels.GetImage(0, 0, 0));
+		if (!mips)
 		{
 			return {};
 		}
 
-		const auto compressed = image_compress::compress(mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
+		const auto compressed = image_compress::compress(*mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
 		{
 			return {};
@@ -248,6 +411,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
 		converted = true;
 		return name;
 	}
@@ -264,6 +428,12 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
 		const auto* color_texels = decode_rgba8(color);
 		if (!color_texels)
 		{
@@ -285,7 +455,7 @@ namespace zonetool::t9::converter::t7::image
 			mask_values = mask_surface.pixels;
 			if (mask_surface.width != color_surface.width || mask_surface.height != color_surface.height)
 			{
-				if (FAILED(DirectX::Resize(mask_surface, color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR, resized_mask)))
+				if (FAILED(DirectX::Resize(mask_surface, color_surface.width, color_surface.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_mask)))
 				{
 					return {};
 				}
@@ -300,28 +470,32 @@ namespace zonetool::t9::converter::t7::image
 			return {};
 		}
 
+		const auto is_srgb = DirectX::IsSRGB(color_surface.format);
 		const auto* source = color_surface.pixels;
 		auto* values = tinted.GetPixels();
-		const auto count = color_surface.width * color_surface.height;
-		for (auto i = 0u; i < count; i++)
+		const auto& channel_values = get_channel_values(is_srgb);
+		for_each_row(color_surface.height, [&](const std::size_t y)
 		{
-			const auto amount = mask_values ? mask_values[i * 4] / 255.0f : 1.0f;
-			for (auto c = 0; c < 3; c++)
+			for (auto i = y * color_surface.width; i < (y + 1) * color_surface.width; i++)
 			{
-				const auto value = source[i * 4 + c] * (1.0f + amount * (tint[c] - 1.0f)); // diffuseConsts.colorTint by tintMask (t9_iw8 dump_color)
-				values[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(value + 0.5f, 0.0f, 255.0f));
+				const auto amount = mask_values ? mask_values[i * 4] / 255.0f : 1.0f;
+				for (auto c = 0; c < 3; c++)
+				{
+					const auto value = channel_values[source[i * 4 + c]] * (1.0f + amount * (tint[c] - 1.0f));
+					values[i * 4 + c] = is_srgb ? encode_srgb(value) : encode_unorm(value);
+				}
+
+				values[i * 4 + 3] = source[i * 4 + 3];
 			}
+		});
 
-			values[i * 4 + 3] = source[i * 4 + 3];
-		}
-
-		DirectX::ScratchImage mips;
-		if (FAILED(DirectX::GenerateMipMaps(*tinted.GetImage(0, 0, 0), DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+		const auto mips = generate_rgba8_mips(*tinted.GetImage(0, 0, 0));
+		if (!mips)
 		{
 			return {};
 		}
 
-		const auto compressed = image_compress::compress(mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+		const auto compressed = image_compress::compress(*mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
 		{
 			return {};
@@ -335,8 +509,157 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
 		converted = true;
 		return name;
+	}
+
+	float roughness_to_gloss(const float roughness) // perceptual roughness = (2 / (2 + 2^gloss))^0.25
+	{
+		const auto power = std::pow(std::max(roughness, 0.0001f), 4.0f);
+		return std::clamp(std::log2(std::max(2.0f / power - 2.0f, 1.0f)), 0.0f, 17.0f);
+	}
+
+	std::optional<float> get_average_value(const GfxImage* asset)
+	{
+		const auto* texels = decode_rgba8(resolve(asset));
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto count = surface.width * surface.height;
+		auto sum = 0.0;
+		for (auto i = 0u; i < count; i++)
+		{
+			sum += surface.pixels[i * 4];
+		}
+
+		return static_cast<float>(sum / count / 255.0);
+	}
+
+	namespace
+	{
+		std::optional<std::string> dump_remapped(const std::string& name, const GfxImage* red, const value_table& red_table, const GfxImage* green, const value_table& green_table,
+			const zonetool::t7::GfxImageSemantic semantic)
+		{
+			if (const auto known = converted_images.find(name); known != converted_images.end())
+			{
+				return known->second ? std::optional(name) : std::nullopt;
+			}
+
+			auto& converted = converted_images[name];
+			if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+			{
+				converted = true;
+				return name;
+			}
+
+			const auto* red_texels = decode_rgba8(red);
+			const auto* green_texels = green ? decode_rgba8(green) : nullptr;
+			if (!red_texels || (green && !green_texels))
+			{
+				return {};
+			}
+
+			const auto& red_surface = *red_texels->GetImage(0, 0, 0);
+			const auto width = std::max(red_surface.width, green ? green_texels->GetMetadata().width : 0);
+			const auto height = std::max(red_surface.height, green ? green_texels->GetMetadata().height : 0);
+			DirectX::ScratchImage remapped;
+			if (FAILED(remapped.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return {};
+			}
+
+			auto* values = remapped.GetPixels();
+			std::memset(values, 0, remapped.GetPixelsSize());
+			const auto write_channel = [&](const DirectX::Image& source, const value_table& table, const std::size_t channel)
+			{
+				DirectX::ScratchImage resized;
+				const auto* pixels = source.pixels;
+				if (source.width != width || source.height != height)
+				{
+					if (FAILED(DirectX::Resize(source, width, height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized)))
+					{
+						return false;
+					}
+
+					pixels = resized.GetPixels();
+				}
+
+				for (auto i = 0u; i < width * height; i++)
+				{
+					values[i * 4 + channel] = table[pixels[i * 4]];
+					values[i * 4 + 3] = 255;
+				}
+
+				return true;
+			};
+
+			if (!write_channel(red_surface, red_table, 0) || (green && !write_channel(*green_texels->GetImage(0, 0, 0), green_table, 1)))
+			{
+				return {};
+			}
+
+			const auto mips = generate_rgba8_mips(*remapped.GetImage(0, 0, 0));
+			if (!mips)
+			{
+				return {};
+			}
+
+			const auto compressed = image_compress::compress(*mips, green ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_BC4_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+			if (!compressed)
+			{
+				return {};
+			}
+
+			utils::memory::allocator allocator;
+			auto* image = convert(name, &*compressed, semantic, allocator);
+			if (!image)
+			{
+				return {};
+			}
+
+			write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+			cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+			converted = true;
+			return name;
+		}
+	}
+
+	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range)
+	{
+		roughness = resolve(roughness);
+		const auto low = roughness_to_gloss(range[1]);
+		const auto high = roughness_to_gloss(range[0]);
+		const auto table = make_table([&](const float value)
+		{
+			const auto gloss = roughness_to_gloss(range[0] + value * (range[1] - range[0]));
+			return high > low ? (gloss - low) / (high - low) : 0.0f;
+		});
+
+		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}", range[0], range[1])));
+		return dump_remapped(name, roughness, table, nullptr, {}, zonetool::t7::IMG_SEMANTIC_GLOSS_MAP);
+	}
+
+	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1)
+	{
+		mix = resolve(mix);
+		mix1 = mix1 ? resolve(mix1) : nullptr;
+		const auto get_table = [](const mix_levels& values)
+		{
+			return make_table([&](const float value)
+			{
+				const auto amount = values[1] > values[0] ? std::clamp((value - values[0]) / (values[1] - values[0]), 0.0f, 1.0f) : (value > values[0] ? 1.0f : 0.0f);
+				return values[2] + amount * (values[3] - values[2]);
+			});
+		};
+
+		const auto key = std::format("{}{}{}{}{}{}{}{}{}", levels[0], levels[1], levels[2], levels[3], levels1[0], levels1[1], levels1[2], levels1[3],
+			mix1 ? xhash_name(mix1->name) : std::string());
+		const auto name = std::format("{}_m{:08x}", xhash_name(mix->name), hash_name(key));
+		return dump_remapped(name, mix, get_table(levels), mix1, get_table(levels1), mix1 ? zonetool::t7::IMG_SEMANTIC_MULTIPLE_MASK : zonetool::t7::IMG_SEMANTIC_REVEAL_MAP);
 	}
 
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, const DXGI_FORMAT format, const unsigned int width, const unsigned int height,
@@ -389,10 +712,298 @@ namespace zonetool::t9::converter::t7::image
 		return image;
 	}
 
-	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, unsigned int grade_table)
+	namespace
 	{
-		const auto size = 32u;
+		const auto lut_size = 32u;
+
+		float encode_pq(const float value) // SMPTE ST 2084, 1 = 10000 nits
+		{
+			const auto power = std::pow(std::max(value, 0.0f), 0.1593017578125f);
+			return std::pow((0.8359375f + 18.8515625f * power) / (1.0f + 18.6875f * power), 78.84375f);
+		}
+
+		float decode_pq(const float signal)
+		{
+			const auto power = std::pow(std::max(signal, 0.0f), 1.0f / 78.84375f);
+			return std::pow(std::max(power - 0.8359375f, 0.0f) / (18.8515625f - 18.6875f * power), 1.0f / 0.1593017578125f);
+		}
+
+		float get_tone_signal(const float exposed) // BO3 bloom_apply_lut, the LUT coordinate of an exposed channel
+		{
+			const auto t = std::clamp(std::log2(exposed + 0.00873f) * 0.072703f + 0.598206f, 0.0f, 1.0f);
+			const auto curve = ((((7.712947f * t - 19.311527f) * t + 14.275167f) * t - 2.490045f) * t + 0.878083f) * t - 0.06691f;
+			return std::clamp(curve, 0.0f, 1.0f);
+		}
+
+		float get_exposed_value(const float signal)
+		{
+			auto low = 0.0f;
+			auto high = 64.0f;
+			for (auto i = 0; i < 48; i++)
+			{
+				const auto middle = (low + high) * 0.5f;
+				(get_tone_signal(middle) < signal ? low : high) = middle;
+			}
+
+			return high;
+		}
+
+		rgb sample_grade(const DirectX::Image& picture, const unsigned int table, const rgb& coordinate)
+		{
+			unsigned int base[3]{};
+			float fraction[3]{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto position = std::clamp(coordinate[c], 0.0f, 1.0f) * (lut_size - 1);
+				base[c] = std::min(static_cast<unsigned int>(position), lut_size - 2);
+				fraction[c] = position - base[c];
+			}
+
+			rgb result{};
+			for (auto corner = 0u; corner < 8; corner++)
+			{
+				const auto red = base[0] + (corner & 1);
+				const auto green = base[1] + ((corner >> 1) & 1);
+				const auto blue = base[2] + (corner >> 2);
+				const auto weight = (corner & 1 ? fraction[0] : 1.0f - fraction[0]) * (corner & 2 ? fraction[1] : 1.0f - fraction[1])
+					* (corner & 4 ? fraction[2] : 1.0f - fraction[2]);
+				const auto texel = reinterpret_cast<const std::uint32_t*>(picture.pixels + (table * lut_size + green) * picture.rowPitch)[blue * lut_size + red];
+				for (auto c = 0; c < 3; c++)
+				{
+					result[c] += weight * static_cast<float>((texel >> (c * 10)) & 0x3FF) / 1023.0f;
+				}
+			}
+
+			return result;
+		}
+
+		using trim_rows = float[253][4];
+
+		float dot_row(const float (&row)[4], const rgb& value)
+		{
+			return row[0] * value[0] + row[1] * value[1] + row[2] * value[2];
+		}
+
+		std::array<std::vector<rgb>, 2> make_trim_curves(const trim_rows& rows) // core_bootstrap 0576: clamped ramps in ICtCp
+		{
+			std::array<std::vector<rgb>, 2> curves;
+			for (auto curve = 0u; curve < curves.size(); curve++)
+			{
+				const auto base = curve * 58 + 1;
+				for (auto i = 0; i < 256; i++)
+				{
+					const auto t = i / 256.0f;
+					rgb color{rows[base][0], rows[base][1], rows[base][2]};
+					auto weight = rows[base][3];
+					for (auto k = 1u; k <= 28; k++)
+					{
+						const auto& ramp = rows[base + 2 * k - 1];
+						const auto& scale = rows[base + 2 * k];
+						const auto amount = std::clamp(ramp[0] * t + ramp[1], 0.0f, 1.0f);
+						for (auto c = 0; c < 3; c++)
+						{
+							color[c] += scale[c] * amount;
+						}
+
+						weight += scale[3] * std::clamp(ramp[2] * t + ramp[3], 0.0f, 1.0f);
+					}
+
+					const rgb lms{
+						decode_pq(color[0] + 0.008609037f * color[1] + 0.111029625f * color[2]) * 100.0f,
+						decode_pq(color[0] - 0.008609037f * color[1] - 0.111029625f * color[2]) * 100.0f,
+						decode_pq(color[0] + 0.56003135f * color[1] - 0.32062718f * color[2]) * 100.0f};
+					const rgb light{
+						3.4366066f * lms[0] - 2.506452f * lms[1] + 0.06984542f * lms[2],
+						-0.79132956f * lms[0] + 1.9836005f * lms[1] - 0.19227089f * lms[2],
+						-0.0259499f * lms[0] - 0.098913714f * lms[1] + 1.1248636f * lms[2]};
+					curves[curve].push_back({(light[0] - 1.0f) * weight + 1.0f, (light[1] - 1.0f) * weight + 1.0f, (light[2] - 1.0f) * weight + 1.0f});
+				}
+			}
+
+			return curves;
+		}
+
+		rgb sample_trim_curve(const std::vector<rgb>& curve, const float coordinate)
+		{
+			const auto position = std::clamp(coordinate * 256.0f - 0.5f, 0.0f, 255.0f);
+			const auto first = std::min(static_cast<std::size_t>(position), curve.size() - 2);
+			const auto fraction = position - first;
+			rgb result{};
+			for (auto c = 0; c < 3; c++)
+			{
+				result[c] = curve[first][c] + (curve[first + 1][c] - curve[first][c]) * fraction;
+			}
+
+			return result;
+		}
+
+		rgb get_trim_light(const trim_rows& rows, const std::array<std::vector<rgb>, 2>& curves, const rgb& coordinate) // core_bootstrap 0575
+		{
+			rgb light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				light[c] = decode_pq(std::clamp(std::pow(std::max(coordinate[c] * rows[232][c] + rows[233][c], 0.0f), rows[234][c]), 0.0f, 1.0f));
+			}
+
+			rgb mixed{};
+			for (auto c = 0; c < 3; c++)
+			{
+				mixed[c] = std::clamp(rows[235 + c][3] + dot_row(rows[235 + c], light), 0.0f, 1.0f);
+			}
+
+			const auto luminance = mixed[0] * rows[232][3] + mixed[1] * rows[233][3] + mixed[2] * rows[234][3];
+			const auto curve_position = encode_pq(luminance) * 255.0f / 256.0f + 0.5f / 256.0f;
+			const auto color_gain = sample_trim_curve(curves[0], curve_position);
+			const auto grey_gain = sample_trim_curve(curves[1], curve_position);
+			rgb output{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto color = (rows[238][0] * (color_gain[c] * mixed[c] - mixed[c]) + mixed[c]) * rows[238][1];
+				const auto grey = (rows[238][2] * (grey_gain[c] * luminance - luminance) + luminance) * rows[238][3];
+				output[c] = (color + grey) * 100.0f;
+			}
+
+			rgb result{};
+			for (auto c = 0; c < 3; c++)
+			{
+				result[c] = std::clamp(rows[239 + c][3] + dot_row(rows[239 + c], output), 0.0f, 1.0f);
+			}
+
+			return result;
+		}
+
+		bool is_identity(const GfxWorldColorRecord& record) // the affine rows of core_bootstrap 0583
+		{
+			for (const auto row : {3, 6, 9, 12, 18, 24, 27, 30, 33, 39})
+			{
+				for (auto i = 0; i < 9; i++)
+				{
+					if (std::abs(record.rows[row + i / 3][i % 3] - (i % 4 == 0 ? 1.0f : 0.0f)) > 1e-4f)
+					{
+						return false;
+					}
+				}
+			}
+
+			return true;
+		}
+
+		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
+		{
+			const auto curves = settings.trim ? make_trim_curves(settings.trim->rows) : std::array<std::vector<rgb>, 2>{};
+			const auto trim_weight = settings.trim ? settings.trim->rows[252][0] : 0.0f;
+			const auto grade_weight = settings.color ? settings.color->rows[42][3] : 1.0f;
+			std::vector<rgb> table;
+			for (auto i = 0u; i < lut_size * lut_size * lut_size; i++)
+			{
+				const rgb coordinate{(i % lut_size) / 31.0f, (i / lut_size % lut_size) / 31.0f, (i / (lut_size * lut_size)) / 31.0f};
+				auto& entry = table.emplace_back(rgb{});
+				if (trim_weight > 0.0f)
+				{
+					const auto light = get_trim_light(settings.trim->rows, curves, coordinate);
+					std::ranges::transform(light, entry.begin(), [trim_weight](const float value) { return std::sqrt(value * trim_weight); });
+				}
+
+				const auto graded = picture ? sample_grade(*picture, settings.grade_table, coordinate) : coordinate;
+				for (auto c = 0; c < 3; c++)
+				{
+					entry[c] += decode_pq(graded[c]) * 100.0f * grade_weight;
+				}
+			}
+
+			return table;
+		}
+
+		rgb sample_table(const std::vector<rgb>& table, const rgb& coordinate)
+		{
+			std::size_t base[3]{};
+			float fraction[3]{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto position = std::clamp(coordinate[c], 0.0f, 1.0f) * (lut_size - 1);
+				base[c] = std::min(static_cast<std::size_t>(position), std::size_t{lut_size - 2});
+				fraction[c] = position - base[c];
+			}
+
+			rgb result{};
+			for (auto corner = 0u; corner < 8; corner++)
+			{
+				auto weight = 1.0f;
+				auto index = std::size_t{};
+				for (auto c = 0u, stride = 1u; c < 3; c++, stride *= lut_size)
+				{
+					const auto upper = (corner >> c) & 1;
+					weight *= upper ? fraction[c] : 1.0f - fraction[c];
+					index += (base[c] + upper) * stride;
+				}
+
+				for (auto c = 0; c < 3; c++)
+				{
+					result[c] += table[index][c] * weight;
+				}
+			}
+
+			return result;
+		}
+	}
+
+	namespace
+	{
+		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<float(float)>& show, const float exposure_ratio)
+		{
+			const auto level = std::exp2(-2.5f); // T9 bloom of older trims
+			const auto input_scale = 0.02f; // keeps the BO3 knee S / (1 + S) near linear
+			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
+			const std::array<float*, 5> color_rows{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
+			const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
+
+			const auto get_knee = [&](const float light) { return light * input_scale / (1.0f + light * input_scale); };
+			const auto get_target = [&](const float light) // the BO3 screen amount that adds the T9 bloom to a dark surface
+			{
+				const auto surface = 0.15f;
+				const auto shown = show(light);
+				const auto before = get_tone_signal(surface / exposure_ratio);
+				const auto after = get_tone_signal((surface + shown * shown) / exposure_ratio);
+				const auto amount = (after - before) / (1.0f - before);
+				return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
+			};
+
+			const auto low = 0.05f;
+			const auto high = 0.5f;
+			if (get_target(low) <= 0.0f || get_target(high) <= get_target(low))
+			{
+				ZONETOOL_WARNING("the T9 display curve gives no bloom");
+				return;
+			}
+
+			const auto power = std::log(get_target(high) / get_target(low)) / std::log(get_knee(high) / get_knee(low));
+			const auto gain = std::sqrt(get_target(low) / std::pow(get_knee(low), power));
+
+			for (auto i = 0u; i < weights.size(); i++)
+			{
+				const auto sigma = std::exp2(i + 1.0f) * std::pow(std::numbers::phi_v<float>, static_cast<float>(i));
+				std::fill_n(color_rows[i], 3, weights[i]);
+				radius_rows[i][3] = sigma * std::numbers::sqrt3_v<float>; // BO3 blurs with a box
+			}
+
+			bloom.vRGB1[3] = level * exposure_ratio * input_scale;
+			bloom.vLUM1[3] = 0.2126f;
+			bloom.vRGB2[3] = 0.7152f;
+			bloom.vLUM2[3] = 0.0722f;
+			bloom.vRGB3[3] = 1.0f;
+			bloom.vLUM3[3] = 1.0f;
+			std::fill_n(bloom.vLIW, 3, 1.0f);
+			std::fill_n(bloom.vLIG, 3, power);
+			std::fill_n(bloom.vLOW, 3, gain);
+			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
+			ZONETOOL_INFO("bloom: power %g gain %g, light 0.05 0.5 adds %g %g", power, gain, get_target(low), get_target(high));
+		}
+	}
+
+	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings)
+	{
 		const auto bands = 32u; // stock LUT pages, band 0 is the default grade
+		const auto exposure_ratio = 0.5f / 0.18f; // the T9 meter exposes the mean to 0.5, the BO3 meter to 0.18
 		utils::memory::allocator allocator;
 		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
 		image->name = allocator.duplicate_string(name);
@@ -400,59 +1011,84 @@ namespace zonetool::t9::converter::t7::image
 		image->semantic = zonetool::t7::IMG_SEMANTIC_LUT_TPAGE;
 		image->mapType = zonetool::t7::MAPTYPE_2D;
 		image->category = zonetool::t7::IMG_CATEGORY_LOAD_FROM_FILE;
-		image->width = image->width1 = static_cast<std::uint16_t>(size * size);
-		image->height = image->height1 = static_cast<std::uint16_t>(size * bands);
+		image->width = image->width1 = static_cast<std::uint16_t>(lut_size * lut_size);
+		image->height = image->height1 = static_cast<std::uint16_t>(lut_size * bands);
 		image->depth = 1;
 		image->levelCount = image->levelCount1 = 1;
 		image->alignment = 16;
 		image->format = DXGI_FORMAT_R10G10B10A2_UNORM;
 
-		const auto texel_count = static_cast<std::size_t>(image->width) * image->height;
-		auto* texels = allocator.allocate_array<std::uint32_t>(texel_count);
-		const auto step = 1023u / (size - 1);
-		for (auto y = 0u; y < image->height; y++)
-		{
-			for (auto x = 0u; x < image->width; x++)
-			{
-				const auto red = x % size * step;
-				const auto green = y % size * step;
-				const auto blue = x / size * step;
-				texels[y * image->width + x] = red | green << 10 | blue << 20 | 3u << 30;
-			}
-		}
-
 		const auto source = grade ? load_image(resolve(grade)) : std::nullopt;
-		DirectX::ScratchImage table;
-		if (source && (source->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM ||
-			SUCCEEDED(DirectX::Convert(*source->GetImage(0, 0, 0), DXGI_FORMAT_R10G10B10A2_UNORM, DirectX::TEX_FILTER_DEFAULT, 0.0f, table))))
+		DirectX::ScratchImage converted;
+		const DirectX::Image* picture = nullptr;
+		if (source && source->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM)
 		{
-			const auto* texture = source->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM ? source->GetImage(0, 0, 0) : table.GetImage(0, 0, 0);
-			if (grade_table >= 4)
-			{
-				ZONETOOL_WARNING("LUT \"%s\": T9 grade table %u is not in the picture, table 0 is used", name.data(), grade_table);
-				grade_table = 0;
-			}
-
-			if (texture->width >= size * size && texture->height >= size * 4)
-			{
-				for (auto y = 0u; y < image->height; y++)
-				{
-					const auto* row = reinterpret_cast<const std::uint32_t*>(texture->pixels + (grade_table * size + y % size) * texture->rowPitch); // TODO: hint (CodLegacyClient grade.rs)
-					std::copy_n(row, size * size, texels + static_cast<std::size_t>(y) * image->width);
-				}
-
-				ZONETOOL_INFO("LUT \"%s\": T9 grade table %u of \"%s\" in every band", name.data(), grade_table, xhash_name(grade->name).data());
-			}
-			else
-			{
-				ZONETOOL_WARNING("LUT \"%s\": T9 grade picture %zux%zu is smaller than 4 tables of 32^3", name.data(), texture->width, texture->height);
-			}
+			picture = source->GetImage(0, 0, 0);
 		}
-		else if (grade)
+		else if (source && SUCCEEDED(DirectX::Convert(*source->GetImage(0, 0, 0), DXGI_FORMAT_R10G10B10A2_UNORM, DirectX::TEX_FILTER_FORCE_NON_WIC, 0.0f, converted)))
+		{
+			picture = converted.GetImage(0, 0, 0);
+		}
+
+		if (picture && (picture->width < lut_size * lut_size || picture->height < lut_size * 4))
+		{
+			ZONETOOL_WARNING("LUT \"%s\": T9 grade picture %zux%zu is smaller than 4 tables of 32^3", name.data(), picture->width, picture->height);
+			picture = nullptr;
+		}
+		else if (grade && !picture)
 		{
 			ZONETOOL_WARNING("LUT \"%s\": T9 grade picture \"%s\" cannot be read", name.data(), xhash_name(grade->name).data());
 		}
 
+		if (settings.grade_table >= 4)
+		{
+			ZONETOOL_WARNING("LUT \"%s\": T9 grade table %u is not in the picture, table 0 is used", name.data(), settings.grade_table);
+			settings.grade_table = 0;
+		}
+
+		std::array<float, lut_size> inputs{};
+		for (auto i = 0u; i < lut_size; i++)
+		{
+			inputs[i] = encode_pq(get_exposed_value(static_cast<float>(i) / (lut_size - 1)) * exposure_ratio / 100.0f);
+		}
+
+		if (settings.color && !is_identity(*settings.color))
+		{
+			ZONETOOL_WARNING("LUT \"%s\": the T9 color record is not the identity, its color matrices are not applied", name.data());
+		}
+
+		const auto table = make_display_table(picture, settings);
+		const auto texel_count = static_cast<std::size_t>(image->width) * image->height;
+		auto* texels = allocator.allocate_array<std::uint32_t>(texel_count);
+		for (auto y = 0u; y < lut_size; y++)
+		{
+			for (auto x = 0u; x < image->width; x++)
+			{
+				const rgb coordinate{inputs[x % lut_size], inputs[y], inputs[x / lut_size]};
+				const auto signal = sample_table(table, coordinate);
+				auto& texel = texels[y * image->width + x];
+				texel = 3u << 30;
+				for (auto c = 0; c < 3; c++)
+				{
+					texel |= static_cast<std::uint32_t>(std::clamp(signal[c], 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+				}
+			}
+		}
+
+		for (auto band = 1u; band < bands; band++)
+		{
+			std::copy_n(texels, static_cast<std::size_t>(image->width) * lut_size, texels + static_cast<std::size_t>(band) * image->width * lut_size);
+		}
+
+		const auto show = [&table](const float exposed)
+		{
+			const auto coordinate = encode_pq(exposed / 100.0f);
+			return sample_table(table, {coordinate, coordinate, coordinate})[1];
+		};
+		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
+			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
+			show(0.05f), show(0.18f), show(0.5f), show(1.0f));
+		set_bloom(*settings.bloom, show, exposure_ratio);
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
 		image->totalSize = static_cast<std::uint32_t>(texel_count * sizeof(std::uint32_t));
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
@@ -469,11 +1105,17 @@ namespace zonetool::t9::converter::t7::image
 			return known->second;
 		}
 
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			return converted_images[name] = true;
+		}
+
 		utils::memory::allocator allocator;
 		auto* converted = convert(asset, semantic, allocator);
 		if (converted)
 		{
 			write_asset(zonetool::t7::ASSET_TYPE_IMAGE, converted, name);
+			cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
 		}
 
 		return converted_images[name] = converted != nullptr;

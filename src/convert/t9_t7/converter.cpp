@@ -4,6 +4,7 @@
 #include <t7/zone/loader.hpp>
 
 #include <game.hpp>
+#include <io/output_cache.hpp>
 #include <utils/flags.hpp>
 #include <utils/string.hpp>
 
@@ -105,6 +106,22 @@ namespace zonetool::t9::converter::t7
 		}
 	}
 
+	bool reuse_asset(const zonetool::t7::XAssetType type, const std::string& name, const std::uint64_t source)
+	{
+		if (!is_dump_current(filesystem::get_dump_path() + zonetool::t7::get_asset_file_path(type, name), source))
+		{
+			return false;
+		}
+
+		written_assets.emplace_back(type, name);
+		return true;
+	}
+
+	void cache_asset(const zonetool::t7::XAssetType type, const std::string& name, const std::uint64_t source)
+	{
+		update_dump_cache(filesystem::get_dump_path() + zonetool::t7::get_asset_file_path(type, name), source);
+	}
+
 	void write_stream(const std::uint64_t key, const std::string& data)
 	{
 		filesystem::file file(std::format("streams/{:016x}.bin", key));
@@ -145,6 +162,33 @@ namespace zonetool::t9::converter::t7
 			entry->value = allocator.duplicate_string(value);
 			write_asset(zonetool::t7::ASSET_TYPE_LOCALIZE_ENTRY, entry, name);
 		}
+	}
+
+	void dump_vision(const std::string& zone_name) // the grade is in the LUT, stock maps hold the same neutral vision
+	{
+		const std::string text = R"(vkTT "6500.000000"
+vkTS "0.000000"
+vkTC "1.000000 1.000000 1.000000 0.000000"
+vkTO "0.000000 0.000000 0.000000"
+vkRGB0 "0.000000 0.000000 0.000000"
+vkL0 "0.000000"
+vkM0 "0.500000"
+vkRGB1 "0.229575 0.229575 0.229575"
+vkL1 "0.250000"
+vkM1 "0.500000"
+vkRGB2 "0.464734 0.464734 0.464734"
+vkL2 "0.500000"
+vkRGB3 "0.722482 0.722482 0.722482"
+vkL3 "0.750000"
+vkM3 "0.500000"
+vkRGB4 "1.000000 1.000000 1.000000"
+vkL4 "1.000000"
+vkM4 "0.500000"
+vkRM "0.000000"
+)";
+		const auto name = std::format("vision/{}.vision", zone_name);
+		zonetool::t7::RawFile vision{name.data(), static_cast<std::int32_t>(text.size()), text.data()};
+		write_asset(zonetool::t7::ASSET_TYPE_RAWFILE, &vision, name);
 	}
 
 	void dump_language_zone(const std::string& zone_name)
@@ -255,6 +299,8 @@ namespace zonetool::convert::t9_t7
 		const zonetool::t9::TriggerList* zone_triggers = nullptr;
 		const zonetool::t9::TerrainGfx* zone_terrain = nullptr;
 		const zonetool::t9::Glasses* zone_glasses = nullptr;
+		const zonetool::t9::NavMesh* zone_navmesh = nullptr;
+		const zonetool::t9::NavVolume* zone_navvolume = nullptr;
 		const zonetool::t9::StaticLevelFxList* zone_effects = nullptr;
 		std::vector<const zonetool::t9::SndBank*> zone_sound_banks;
 
@@ -287,6 +333,12 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_SOUND_BANK:
 				zone_sound_banks.push_back(static_cast<zonetool::t9::SndBank*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_NAVMESH:
+				zone_navmesh = static_cast<zonetool::t9::NavMesh*>(header);
+				break;
+			case zonetool::t9::ASSET_TYPE_NAVVOLUME:
+				zone_navvolume = static_cast<zonetool::t9::NavVolume*>(header);
 				break;
 			case zonetool::t9::ASSET_TYPE_GLASSES:
 				zone_glasses = static_cast<zonetool::t9::Glasses*>(header);
@@ -332,6 +384,8 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
+				zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
+				zonetool::t9::converter::t7::navmesh::dump(zone_navvolume, zone_name);
 			}
 
 			std::optional<zonetool::t9::converter::t7::clipmap::ground_query> ground;
@@ -352,16 +406,20 @@ namespace zonetool::convert::t9_t7
 			zone_districts = nullptr;
 			zone_clip_map = nullptr;
 			zone_glasses = nullptr;
+			zone_navmesh = nullptr;
+			zone_navvolume = nullptr;
 			zone_effects = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 			zone_terrain = nullptr;
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
 			zonetool::t9::converter::t7::dump_display_name(zone_name);
+			zonetool::t9::converter::t7::dump_vision(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::dump_language_zone(zone_name);
 			zonetool::t9::converter::t7::dump_workshop_json(zone_name);
 			zonetool::t9::converter::t7::image::clear();
+			zonetool::t9::converter::t7::material::log_mismatches();
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
