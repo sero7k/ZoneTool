@@ -48,7 +48,7 @@ namespace zonetool::t9::converter::t7::comworld
 			}
 		}
 
-		target::ComPrimaryLight convert_omni(const ComPrimaryLight& source, const unsigned int index)
+		target::ComPrimaryLight convert_omni(const ComPrimaryLight& source)
 		{
 			const auto reach = std::max(source.radius + std::max(source.apexOffset[0], 0.0f), 1.0f);
 			const auto fade = std::clamp(source.fade > 0.0f ? source.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
@@ -93,13 +93,13 @@ namespace zonetool::t9::converter::t7::comworld
 			light.cookieScale[0] = 1.0f;
 			light.cookieScale[1] = 1.0f;
 			set_cull_bounds(light, source, reach);
-			light.umbraId = static_cast<int>(0x30000 | (index & 0xFFFF));
+			light.umbraId = -1; // culled by its box, not by a tome id (sub_141C9A750)
 			return converted;
 		}
 
-		target::ComPrimaryLight convert_spot(const ComPrimaryLight& source, const unsigned int index)
+		target::ComPrimaryLight convert_spot(const ComPrimaryLight& source)
 		{
-			auto converted = convert_omni(source, index);
+			auto converted = convert_omni(source);
 			auto& light = converted.config;
 
 			float back[3];
@@ -187,11 +187,11 @@ namespace zonetool::t9::converter::t7::comworld
 				if (!is_omni(light))
 				{
 					spots++;
-					lights.emplace_back(convert_spot(light, static_cast<unsigned int>(lights.size())));
+					lights.emplace_back(convert_spot(light));
 					continue;
 				}
 
-				lights.emplace_back(convert_omni(light, static_cast<unsigned int>(lights.size())));
+				lights.emplace_back(convert_omni(light));
 			}
 
 			if (invalid)
