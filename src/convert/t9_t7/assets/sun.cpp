@@ -1025,7 +1025,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f; // T9 meter
-			return std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) + get_exposure_compensation(state, metered) - 3.0f) * 0.5f;
+			return std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) - 3.0f) * 0.5f;
 		}
 
 		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, utils::memory::allocator& allocator)
@@ -1574,8 +1574,8 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin + get_exposure_compensation(state, state.exposureEvMin) + meter_offset; // the probe values hold the T9 range and curve
-			settings.exposureEvMax = state.exposureEvMax + get_exposure_compensation(state, state.exposureEvMax) + meter_offset;
+			settings.exposureEvMin = state.exposureEvMin + meter_offset; // TODO: the T9 compensation curve is left out
+			settings.exposureEvMax = state.exposureEvMax + meter_offset;
 			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
 				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),
 				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
