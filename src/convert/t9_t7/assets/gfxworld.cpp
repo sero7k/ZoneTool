@@ -1214,6 +1214,16 @@ namespace zonetool::t9::converter::t7::gfxworld
 			planes.sceneEntCellBits = allocator.allocate_array<target::uint>(0xA00 / sizeof(target::uint));
 			world.cellCasterBits = allocator.allocate_array<target::uint>(1);
 
+			world.dpvsDyn.dynEntClientCount[0] = clipmap::free_dyn_ent_count;
+			world.sceneDynModel = allocator.allocate_array<target::GfxSceneDynModel>(clipmap::free_dyn_ent_count);
+			const auto set_visibility = [&](target::GfxVisDynamic& visibility)
+			{
+				visibility.visArray[0].visDataCount = (clipmap::free_dyn_ent_count + 127) & ~127u;
+				visibility.visArray[0].visData = allocator.allocate_array<target::visdata_t>(visibility.visArray[0].visDataCount);
+			};
+			std::ranges::for_each(world.dpvsDyn.dynEntVisData, set_visibility);
+			set_visibility(world.dpvsDyn.umbraDynEntVisData);
+
 			world.cells = allocator.allocate_array<target::GfxCell>(1);
 			auto& cell = world.cells[0];
 			std::ranges::copy(geometry.mins, cell.mins);

@@ -4,6 +4,7 @@ namespace zonetool::t9::converter::t7::clipmap
 {
 	using vec3 = std::array<float, 3>;
 	using dvec3 = std::array<double, 3>;
+	constexpr auto free_dyn_ent_count = 500u; // sub_14146BEA0
 
 	struct hull_plane
 	{
@@ -16,6 +17,8 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::array<vec3, 3> verts;
 		std::uint16_t material;
 	};
+
+	using collision_patch = std::vector<std::uint32_t>;
 
 	struct box
 	{
