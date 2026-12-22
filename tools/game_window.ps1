@@ -15,6 +15,7 @@ public static class game_window
 	[StructLayout(LayoutKind.Sequential)] public struct POINT { public int x, y; }
 	[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
 	[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
+	[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 	[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
 	[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
 	[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -48,6 +49,7 @@ public static class game_window
 }
 "@
 
+[game_window]::SetProcessDPIAware() | Out-Null # a scaled desktop reports a smaller client area
 $process = Get-Process $process_name -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 } | Select-Object -First 1
 if (-not $process) { Write-Output "no $process_name window"; exit 1 }
 $hwnd = [game_window]::largest_window([uint32]$process.Id)
@@ -81,9 +83,10 @@ function client_rect
 function press([byte]$vk)
 {
 	$scan = [byte][game_window]::MapVirtualKey($vk, 0)
-	[game_window]::keybd_event($vk, $scan, 0, [IntPtr]::Zero)
-	Start-Sleep -Milliseconds 30
-	[game_window]::keybd_event($vk, $scan, 2, [IntPtr]::Zero)
+	$ext = if ($vk -ge 0x25 -and $vk -le 0x28) { 1 } else { 0 }
+	[game_window]::keybd_event($vk, $scan, $ext, [IntPtr]::Zero)
+	Start-Sleep -Milliseconds 60
+	[game_window]::keybd_event($vk, $scan, 2 -bor $ext, [IntPtr]::Zero)
 	Start-Sleep -Milliseconds 30
 }
 
@@ -123,7 +126,7 @@ switch ($action)
 		{
 			$vk = switch ($name)
 			{
-				"enter" { 0x0D } "esc" { 0x1B } "tilde" { 0xC0 } "space" { 0x20 } "tab" { 0x09 } "back" { 0x08 } "f6" { 0x75 } "f12" { 0x7B }
+				"enter" { 0x0D } "esc" { 0x1B } "tilde" { 0xC0 } "space" { 0x20 } "tab" { 0x09 } "back" { 0x08 } "f6" { 0x75 } "f12" { 0x7B } "up" { 0x26 } "down" { 0x28 } "left" { 0x25 } "right" { 0x27 }
 				default { [int][char]$name.ToUpper() }
 			}
 			press ([byte]$vk)

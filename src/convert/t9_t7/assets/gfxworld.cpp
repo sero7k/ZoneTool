@@ -21,6 +21,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		const std::uint32_t umbra_surface = 0; // user id types (stock tomes)
 		const std::uint32_t umbra_static_model = 1;
+		const std::uint32_t umbra_volume_decal = 2; // sub_141C98810
 
 		struct source_surface
 		{
@@ -35,6 +36,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::vector<target::GfxSurface> surfaces;
 			std::vector<target::GfxSurface> brush_surfaces;
 			std::vector<target::GfxBrushModel> brush_models;
+			std::vector<target::GfxVolumeDecal> volume_decals;
 			std::vector<std::array<float, 3>> extra_positions;
 			std::vector<GfxWorldVertex> extra_vertices;
 			std::vector<std::uint16_t> extra_indices;
@@ -410,6 +412,52 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces, %zu vertices, %zu layer materials", map_name.data(), surfaces.size(), geometry.extra_positions.size(),
 				materials.size());
+		}
+
+		void add_volume_decals(const GfxWorld* source, world_geometry& geometry, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			std::unordered_map<const Material*, target::Material*> materials;
+			auto rotated = 0u;
+			for (auto i = 0u; source->volumeDecals.values && i < source->volumeDecals.count; i++)
+			{
+				const auto& decal = source->volumeDecals.values[i];
+				if (!decal.material1)
+				{
+					continue;
+				}
+
+				auto& material = materials[decal.material1];
+				if (!material)
+				{
+					material = allocator.allocate<target::Material>();
+					material->info.name = allocator.duplicate_string(material::dump_volume_decal(decal.material1));
+				}
+
+				auto& converted = geometry.volume_decals.emplace_back();
+				converted = {};
+				for (auto row = 0; row < 4; row++)
+				{
+					std::copy_n(decal.localToWorld[row], 3, converted.localToWld[row]);
+					std::copy_n(decal.worldToLocal[row], 3, converted.wldToLocal[row]);
+				}
+
+				std::copy_n(decal.halfExtents, 3, converted.halfExtents);
+				std::copy_n(decal.edgeFeather, 3, converted.edgeFeather);
+				std::copy_n(decal.revealTextureUV, 4, converted.revealTextureUV);
+
+				rotated += std::abs(decal.cornerU[2] - decal.cornerU[0]) < std::abs(decal.cornerU[1] - decal.cornerU[0]); // TODO: BO3 has no corner UVs, a quarter turn is lost
+				converted.uvBaseAndScale[0] = decal.cornerU[0];
+				converted.uvBaseAndScale[1] = decal.cornerV[0];
+				converted.uvBaseAndScale[2] = decal.cornerU[3] - decal.cornerU[0];
+				converted.uvBaseAndScale[3] = decal.cornerV[3] - decal.cornerV[0];
+				converted.material = material;
+				converted.decalSort = decal.decalSort;
+				converted.boundSphereRadius = decal.boundSphereRadius;
+				converted.himipInvSqRadius = decal.himipInvSqRadius;
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": %zu volume decals with %zu materials, %u of them lose a quarter turn of their picture", map_name.data(), geometry.volume_decals.size(),
+				materials.size(), rotated);
 		}
 
 		void add_glass_models(const GfxWorld* source, const std::vector<glasses::pane>& panes, world_geometry& geometry, utils::memory::allocator& allocator)
@@ -909,15 +957,15 @@ namespace zonetool::t9::converter::t7::gfxworld
 				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), make_umbra_id(umbra_surface, i), flags});
 			}
 
-			for (auto i = 0u; i < geometry.smodels.size(); i++)
+			const auto add_box = [&input](const float* mins, const float* maxs, const std::uint32_t id)
 			{
-				const auto& smodel = geometry.smodels[i];
 				umbra::tome_model model{};
 				for (auto corner = 0; corner < 8; corner++)
 				{
-					model.vertices.push_back(corner & 1 ? smodel.maxs[0] : smodel.mins[0]);
-					model.vertices.push_back(corner & 2 ? smodel.maxs[1] : smodel.mins[1]);
-					model.vertices.push_back(corner & 4 ? smodel.maxs[2] : smodel.mins[2]);
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						model.vertices.push_back(corner & (1 << axis) ? maxs[axis] : mins[axis]);
+					}
 				}
 
 				const std::uint32_t faces[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4}, {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5},
@@ -928,8 +976,28 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				input.models.emplace_back(std::move(model));
-				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), make_umbra_id(umbra_static_model, i),
-					static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET)});
+				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), id, static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET)});
+			};
+
+			for (auto i = 0u; i < geometry.smodels.size(); i++)
+			{
+				add_box(geometry.smodels[i].mins, geometry.smodels[i].maxs, make_umbra_id(umbra_static_model, i));
+			}
+
+			for (auto i = 0u; i < geometry.volume_decals.size(); i++)
+			{
+				const auto& decal = geometry.volume_decals[i];
+				float mins[3]{};
+				float maxs[3]{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto extent = std::abs(decal.localToWld[0][axis]) * decal.halfExtents[0] + std::abs(decal.localToWld[1][axis]) * decal.halfExtents[1]
+						+ std::abs(decal.localToWld[2][axis]) * decal.halfExtents[2];
+					mins[axis] = decal.localToWld[3][axis] - extent;
+					maxs[axis] = decal.localToWld[3][axis] + extent;
+				}
+
+				add_box(mins, maxs, make_umbra_id(umbra_volume_decal, i));
 			}
 
 			umbra::tome_result result{};
@@ -989,17 +1057,40 @@ namespace zonetool::t9::converter::t7::gfxworld
 				world.genericVolumePlanes[i][3] = -distance;
 			}
 
-			const auto lut_table = source ? source->cellData.categories[13].defaultRecords[0] : 0; // TODO: hint (CodLegacyClient tone.rs, LUT category 13, light state 0)
-			if (const auto lut = material::dump_lut(world.baseName, lut_table); !lut.empty())
+			const auto get_record = [source](const unsigned int category) // light state 0 outside every volume
+			{
+				return source ? source->cellData.categories[category].defaultRecords[0] : std::uint16_t{0xFFFF};
+			};
+			const auto trim = get_record(12);
+			const auto color = get_record(14);
+			image::display_settings display{};
+			display.bloom = &world.vbloom[0];
+			display.trim = source && source->toneTrims.values && trim < source->toneTrims.count ? &source->toneTrims.values[trim] : nullptr;
+			display.color = source && source->colorRecords.values && color < source->colorRecords.count ? &source->colorRecords.values[color] : nullptr;
+			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
+			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
+				source ? source->colorRecords.count : 0, display.grade_table);
+			if (const auto lut = material::dump_lut(world.baseName, display); !lut.empty())
 			{
 				auto* material = allocator.allocate<target::Material>();
 				material->info.name = allocator.duplicate_string(lut);
 				world.lutMaterial = material;
 			}
 
+			std::fill_n(&world.vbloom[1], 3, world.vbloom[0]);
+
 			world.draw.cookieCount = 1; // TODO: T9 light cookies
 			world.draw.cookieArray = image::dump_white_cookie_array(allocator);
-			world.volumeDecalRevealTexture = image::dump_blank("vdReveal", DXGI_FORMAT_R8_UNORM, 128, 8, allocator); // read without a null check, stock name
+			if (source && source->volumeDecalRevealTexture && image::dump(source->volumeDecalRevealTexture))
+			{
+				auto* reveal = allocator.allocate<target::GfxImage>();
+				reveal->name = allocator.duplicate_string(xhash_name(source->volumeDecalRevealTexture->name));
+				world.volumeDecalRevealTexture = reveal;
+			}
+			else
+			{
+				world.volumeDecalRevealTexture = image::dump_blank("vdReveal", DXGI_FORMAT_R8_UNORM, 128, 8, allocator); // read without a null check, stock name
+			}
 
 			const auto* stock = material::find_stock_world();
 			if (!stock || !stock->lensPackData)
@@ -1041,6 +1132,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_dyn_models(clip_map, geometry, allocator);
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);
+		add_volume_decals(source, geometry, map_name, allocator);
+		world->volumeDecalCount = static_cast<unsigned int>(geometry.volume_decals.size());
+		world->volumeDecals = copy_array(geometry.volume_decals.data(), geometry.volume_decals.size(), allocator);
 		build_draw(source, geometry, *world, allocator);
 		build_dpvs(geometry, *world, allocator);
 		build_cells(geometry, *world, allocator);

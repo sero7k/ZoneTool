@@ -1,4 +1,5 @@
 #pragma once
+#include "image.hpp"
 
 #include <formats/dxil.hpp>
 
@@ -26,10 +27,25 @@ namespace zonetool::t9::converter::t7::material
 		const GfxImage* mask;
 	};
 
+	enum target_texture_slot : std::uint32_t
+	{
+		target_slot_gloss_map = 0x6D0A6C98,
+		target_slot_gloss_map_detail2 = 0x56B697BB,
+	};
+
+	struct gloss_layer
+	{
+		std::uint32_t slot;
+		const char* range;
+		std::uint32_t target_slot;
+		const char* target_range;
+	};
+
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
+	void log_mismatches();
 	const zonetool::t7::SndAlias* find_stock_sound_alias(std::string_view name, const zonetool::t7::SndAliasList** list);
-	std::string dump_lut(const std::string& map_name, unsigned int table);
+	std::string dump_lut(const std::string& map_name, const image::display_settings& settings);
 	std::string dump_sky(const std::string& map_name, const std::string& image_name);
 	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image);
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
@@ -38,6 +54,7 @@ namespace zonetool::t9::converter::t7::material
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);
+	std::string dump_volume_decal(const Material* source);
 	std::string dump_effect(const Material* asset, bool cloud);
 	const Material* find_terrain_material(const TerrainGfx* terrain);
 }

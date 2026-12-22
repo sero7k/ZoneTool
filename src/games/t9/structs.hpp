@@ -829,15 +829,24 @@ namespace zonetool::t9
 		TEXTURE_SLOT_COLOR_MAP = 0xA0AB1041,
 		TEXTURE_SLOT_NORMAL_MAP = 0x59D30D0F,
 		TEXTURE_SLOT_ROUGHNESS = 0xE9817F0D,
+		TEXTURE_SLOT_ROUGHNESS_DETAIL2 = 0x5031EE8E,
+		TEXTURE_SLOT_ROUGHNESS_DETAIL3 = 0x5031EE8F,
 		TEXTURE_SLOT_AO_MAP = 0x07176BF2,
 		TEXTURE_SLOT_SPEC_COLOR_MAP = 0xEC443804,
+		TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2 = 0x4ED66430,
+		TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL3 = 0x4ED66431,
 		TEXTURE_SLOT_EMISSIVE_MAP = 0x34614347,
 		TEXTURE_SLOT_REVEAL_MAP = 0x34D849D5,
 		TEXTURE_SLOT_THICKNESS_MAP = 0x2335512A,
 		TEXTURE_SLOT_MIX_MAP = 0x04429A80,
+		TEXTURE_SLOT_MIX_MAP1 = 0x8C95EAB1,
 		TEXTURE_SLOT_TINT_MASK = 0x199A03D3,
 		TEXTURE_SLOT_DETAIL_MAP = 0xEB529B4D,
+		TEXTURE_SLOT_DETAIL_MAP1 = 0x55A604DC,
+		TEXTURE_SLOT_DETAIL_MAP2 = 0x55A604DF,
+		TEXTURE_SLOT_DETAIL_MAP3 = 0x55A604DE,
 		TEXTURE_SLOT_COLOR_MAP_DETAIL2 = 0x80951342,
+		TEXTURE_SLOT_COLOR_MAP_DETAIL3 = 0x80951343,
 		TEXTURE_SLOT_TINT_MASK1 = 0x4CDA7E02,
 		TEXTURE_SLOT_DETAIL_COLOR_MAP = 0x3832C5B0,
 		TEXTURE_SLOT_BASE_COLOR_MAP = 0x02BE9AF4,
@@ -2644,7 +2653,6 @@ namespace zonetool::t9
 		float aoStrengthDoubleSided;
 		float aoPower;
 		bool inpaintOccludedRays;
-		std::uint32_t adaptQuality;
 		std::uint32_t planeCount;
 		float clipPlanes[6][4];
 		std::uint32_t guid;
@@ -2654,6 +2662,7 @@ namespace zonetool::t9
 		std::uint32_t debugIndex[3];
 		std::uint32_t debugPhase;
 		std::uint32_t debugLineIndex;
+		std::uint32_t unknown108;
 	};
 
 	struct LightingReflectionProbe
@@ -2779,7 +2788,9 @@ namespace zonetool::t9
 		char __pad2[0x5C];
 		float exposureEvMin;
 		float exposureEvMax;
-		char __pad3[0x664];
+		float exposureCurveWeight;
+		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
+		char __pad3[0x460];
 		float unknown724[17];
 		char __pad4[0x64];
 		float unknown7CC[10];
@@ -3831,14 +3842,24 @@ namespace zonetool::t9
 		char __pad2[0x8];
 	};
 
-	struct GfxWorldLight
+	struct GfxWorldVolumeDecal
 	{
-		char __pad0[0xB8];
+		float boundSphereRadius;
+		float himipInvSqRadius;
+		float unknown8;
+		float localToWorld[4][3];
+		float worldToLocal[4][3];
+		float halfExtents[3];
+		float edgeFeather[3];
+		float revealTextureUV[4];
+		float cornerU[4]; // (y-, z-), (y-, z+), (y+, z-), (y+, z+)
+		float cornerV[4];
+		char __pad0[0x4];
 		Material* material1;
 		Material* material2;
-		char __pad1[0x4];
+		std::uint32_t decalSort;
 		scr_string_t name;
-		char __pad2[0x8];
+		char __pad1[0x8];
 	};
 
 	struct GfxWorldDecal
@@ -3949,6 +3970,16 @@ namespace zonetool::t9
 		char __pad3[0x8];
 	};
 
+	struct GfxWorldToneTrim // BloomCBufferOld
+	{
+		float rows[253][4];
+	};
+
+	struct GfxWorldColorRecord // ColorCBufferOld
+	{
+		float rows[43][4];
+	};
+
 	struct GfxWorld
 	{
 		XHash name;
@@ -3967,9 +3998,9 @@ namespace zonetool::t9
 		GfxImage* images1[6];
 		GfxList<GfxWorldAnimation*> animations;
 		GfxArray<std::uint8_t[0x54]> values4;
-		GfxArray<GfxWorldLight> lights;
-		std::uint64_t* runtimeLights;
-		GfxImage* image2;
+		GfxArray<GfxWorldVolumeDecal> volumeDecals;
+		std::uint64_t* runtimeVolumeDecals;
+		GfxImage* volumeDecalRevealTexture;
 		char __pad2[0x18];
 		GfxArray<GfxWorldDecal> decals;
 		GfxArray<GfxWorldMaterialRef> materialRefs;
@@ -3995,8 +4026,8 @@ namespace zonetool::t9
 		char __pad7[0x8];
 		GfxImage* image3;
 		GfxArray<std::uint8_t[0x344]> values10;
-		GfxArray<std::uint8_t[0xFD0]> values11;
-		GfxArray<std::uint8_t[0x2B0]> values12;
+		GfxArray<GfxWorldToneTrim> toneTrims;
+		GfxArray<GfxWorldColorRecord> colorRecords;
 		GfxArray<std::uint8_t[512]> values13;
 		GfxArray<std::uint8_t[0x43C]> values14;
 		GfxArray<std::uint8_t[0x94]> values15;
@@ -4251,7 +4282,9 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldDrawData, 0x310);
 	assert_sizeof(GfxWorldRuntimeBuffers, 0x58);
 	assert_sizeof(GfxWorldAnimation, 0x48);
-	assert_sizeof(GfxWorldLight, 0xD8);
+	assert_sizeof(GfxWorldVolumeDecal, 0xD8);
+	assert_sizeof(GfxWorldToneTrim, 0xFD0);
+	assert_sizeof(GfxWorldColorRecord, 0x2B0);
 	assert_sizeof(GfxWorldDecal, 0x58);
 	assert_sizeof(GfxWorldMaterialRef, 0x30);
 	assert_sizeof(GfxWorldProbeList, 0x20);

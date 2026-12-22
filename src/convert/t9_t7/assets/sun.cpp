@@ -309,7 +309,7 @@ namespace zonetool::t9::converter::t7::sun
 				DirectX::ScratchImage texels;
 				if (FAILED(DirectX::IsCompressed(metadata.format) ? DirectX::Decompress(cube->GetImages(), cube->GetImageCount(), metadata,
 					DXGI_FORMAT_R32G32B32A32_FLOAT, texels) : DirectX::Convert(cube->GetImages(), cube->GetImageCount(), metadata,
-					DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels)))
+					DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels)))
 				{
 					return {};
 				}
@@ -324,8 +324,8 @@ namespace zonetool::t9::converter::t7::sun
 				face_metadata.mipLevels = 1;
 				DirectX::ScratchImage resized;
 				DirectX::ScratchImage mips;
-				if (FAILED(DirectX::Resize(faces.data(), faces.size(), face_metadata, reflection_probe_size, reflection_probe_size, DirectX::TEX_FILTER_LINEAR, resized)) ||
-					FAILED(DirectX::GenerateMipMaps(resized.GetImages(), resized.GetImageCount(), resized.GetMetadata(), DirectX::TEX_FILTER_LINEAR,
+				if (FAILED(DirectX::Resize(faces.data(), faces.size(), face_metadata, reflection_probe_size, reflection_probe_size, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized)) ||
+					FAILED(DirectX::GenerateMipMaps(resized.GetImages(), resized.GetImageCount(), resized.GetMetadata(), DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC,
 						reflection_probe_levels, mips)))
 				{
 					return {};
@@ -376,8 +376,7 @@ namespace zonetool::t9::converter::t7::sun
 			target_config.ao_strength_double_sided = source.aoStrengthDoubleSided;
 			target_config.ao_power = source.aoPower;
 			target_config.inpaint_occluded_rays = source.inpaintOccludedRays;
-			target_config.adaptQuality = source.adaptQuality;
-			target_config.planeCount = source.planeCount;
+			target_config.planeCount = std::min(source.planeCount, 6u); // the game packs 6 planes without a check (sub_141C50870)
 			for (auto plane = 0; plane < 6; plane++)
 			{
 				std::copy_n(source.clipPlanes[plane], 4, target_config.wldClipPlanes[plane]);
@@ -479,7 +478,7 @@ namespace zonetool::t9::converter::t7::sun
 				convert_probe_config(config.config, source.config);
 				std::copy_n(source.exploderFade, 2, config.exploderFade);
 				std::copy_n(source.exploderDisabled, 2, config.exploderDisabled);
-				config.umbraId = static_cast<int>(0x50000 | i); // TODO: Umbra probe ids, the tome holds no probes
+				config.umbraId = i == 0 ? 0x50000 : -1; // -1: culled by its box, not by a tome id (sub_141C99C30)
 			}
 
 			probes.probeBlendsCount = group.blendCount;
@@ -955,14 +954,88 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
-		void set_exposure_probes(target::GfxSunVolume& volume, utils::memory::allocator& allocator)
+		float get_exposure_compensation(const LightingVolumeState& state, const float ev)
+		{
+			const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
+			const auto index = std::min(static_cast<unsigned int>(position), 254u);
+			const auto low = half_float::half_to_float(state.exposureCompensation[index]);
+			const auto high = half_float::half_to_float(state.exposureCompensation[index + 1]);
+			const auto value = low + (high - low) * (position - index);
+			return std::isfinite(value) ? value : 0.0f;
+		}
+
+		std::optional<float> get_scene_light(const GfxImage* image) // log mean of the probe cube at eye level, as the T9 meter averages the screen
+		{
+			const auto cube = image ? make_probe_cube(image) : std::nullopt;
+			if (!cube)
+			{
+				return {};
+			}
+
+			const auto level = 2u;
+			const auto size = reflection_probe_size >> level;
+			const auto row_pitch = static_cast<std::size_t>(size / 4) * 16;
+			const auto face_size = row_pitch * (size / 4);
+			auto sum = 0.0;
+			auto weights = 0.0;
+			for (auto face = 0u; face < 6; face++)
+			{
+				const DirectX::Image surface{size, size, DXGI_FORMAT_BC6H_UF16, row_pitch, face_size, reinterpret_cast<std::uint8_t*>(const_cast<char*>((*cube)[level].data())) + face * face_size};
+				DirectX::ScratchImage texels;
+				if (FAILED(DirectX::Decompress(surface, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+				{
+					return {};
+				}
+
+				const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
+				for (auto y = 0u; y < size; y++)
+				{
+					for (auto x = 0u; x < size; x++)
+					{
+						const auto u = (x + 0.5f) * 2.0f / size - 1.0f;
+						const auto v = (y + 0.5f) * 2.0f / size - 1.0f;
+						const auto length = std::sqrt(1.0f + u * u + v * v);
+						const float up[6] = {-u, u, v, -v, 1.0f, -1.0f}; // z of the D3D cube faces
+						if (std::abs(up[face]) / length > 0.5f)
+						{
+							continue;
+						}
+
+						const auto* texel = values + (y * size + x) * 4;
+						const auto weight = 1.0 / (length * length * length);
+						sum += weight * std::log(std::max(0.2126f * texel[0] + 0.7152f * texel[1] + 0.0722f * texel[2], 1e-6f));
+						weights += weight;
+					}
+				}
+			}
+
+			return static_cast<float>(std::exp(sum / weights));
+		}
+
+		float get_metered_light(const target::GfxReflectionProbe& probe, const GfxImage* image, const LightingVolumeState& state)
+		{
+			const auto luminance = 0.2126f * probe.avgCubeColor[0] + 0.7152f * probe.avgCubeColor[1] + 0.0722f * probe.avgCubeColor[2];
+			const auto light = probe.exposure * get_scene_light(image).value_or(luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
+			if (state.exposureEvMax <= state.exposureEvMin)
+			{
+				return light;
+			}
+
+			const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f; // T9 meter
+			return std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) + get_exposure_compensation(state, metered) - 3.0f) * 0.5f;
+		}
+
+		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, utils::memory::allocator& allocator)
 		{
 			const auto blend_width = 3.0f; // stock blend margin
 			auto& probes = volume.reflectionProbes[0];
 			auto& grid = volume.exposureGrid[0];
 			grid.nProbe = probes.localReflectionProbeCount;
-			grid.baseValue = probes.configs[0].exposure;
+			const auto get_image = [&](const std::size_t index) { return group.images && index < group.imageCount ? group.images[index] : nullptr; };
+			grid.baseValue = get_metered_light(probes.configs[0], get_image(0), state);
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
+			auto lowest = FLT_MAX;
+			auto highest = 0.0f;
 			for (auto i = 0u; i < grid.nProbe; i++) // local probe i pairs with exposure probe i - 1
 			{
 				const auto& config = probes.configs[i + 1].config;
@@ -974,7 +1047,7 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				exposure.angles[1] = std::atan2(config.rotation[0][1], config.rotation[0][0]) * 180.0f / std::numbers::pi_v<float>;
-				exposure.value = probes.configs[0].exposure * 0.47f; // TODO: T9 exposure, stock exposure probe value / global probe exposure is 0.47 (Biodome, Freerun)
+				exposure.value = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
 				exposure.dX = exposure.dY = exposure.dZ = 1;
 				exposure.pData = allocator.allocate_array<std::uint16_t>(6);
 				std::fill_n(exposure.pData, 6, half_float::float_to_half(1.0f)); // TODO: T9 exposure, stock voxels hold 6 halves
@@ -985,13 +1058,19 @@ namespace zonetool::t9::converter::t7::sun
 				std::copy_n(exposure.angles, 3, exposure.blends[0].angles);
 				std::fill_n(exposure.blends[0].blendMins, 3, blend_width);
 				std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
+				lowest = std::min(lowest, exposure.value);
+				highest = std::max(highest, exposure.value);
 			}
+
+			const auto& color = probes.configs[0].avgCubeColor;
+			ZONETOOL_INFO("exposure probes: map light %g (cube color %g %g %g), local light %g..%g", grid.baseValue, color[0], color[1], color[2], lowest, highest);
 		}
 
 		struct shadow_tree_grid
 		{
 			unsigned int width;
 			unsigned int height;
+			float cell;
 			float span;
 			std::vector<float> depth;
 		};
@@ -1004,6 +1083,53 @@ namespace zonetool::t9::converter::t7::sun
 			std::uint32_t bits;
 			std::memcpy(&bits, &depth, sizeof(bits));
 			return (bits >> 2) | 0x40000000; // depth_fill_from_sst reads the float as word << 2
+		}
+
+		std::vector<std::uint32_t> encode_shadow_plane(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size) // empty when the block is not one plane
+		{
+			const auto middle = (size - 1) * 0.5;
+			auto sum = 0.0, sum_x = 0.0, sum_y = 0.0;
+			for (auto y = 0u; y < size; y++)
+			{
+				for (auto x = 0u; x < size; x++)
+				{
+					const auto depth = grid.depth[static_cast<std::size_t>(y0 + y) * grid.width + x0 + x];
+					if (depth == FLT_MAX)
+					{
+						return {};
+					}
+
+					sum += depth;
+					sum_x += depth * (x - middle);
+					sum_y += depth * (y - middle);
+				}
+			}
+
+			const auto count = static_cast<double>(size) * size;
+			const auto spread = count * (count - 1.0) / 12.0;
+			const auto slope_x = half_float::float_to_half(static_cast<float>(sum_x / spread / grid.cell));
+			const auto slope_y = half_float::float_to_half(static_cast<float>(-sum_y / spread / grid.cell)); // pin y is up, rows go down
+			const auto step_x = static_cast<double>(half_float::half_to_float(slope_x)) * grid.cell;
+			const auto step_y = -static_cast<double>(half_float::half_to_float(slope_y)) * grid.cell;
+			const auto average = sum / count;
+			for (auto y = 0u; y < size; y++)
+			{
+				for (auto x = 0u; x < size; x++)
+				{
+					const auto depth = grid.depth[static_cast<std::size_t>(y0 + y) * grid.width + x0 + x];
+					if (std::abs(average + (x - middle) * step_x + (y - middle) * step_y - depth) > shadow_tree_tolerance)
+					{
+						return {};
+					}
+				}
+			}
+
+			const auto center_x = x0 + middle + 0.5 - grid.width * 0.5;
+			const auto center_y = y0 + middle + 0.5 - grid.height * 0.5;
+			const auto base = static_cast<float>(average - center_x * step_x - center_y * step_y);
+			std::uint32_t bits;
+			std::memcpy(&bits, &base, sizeof(bits));
+			return {(bits >> 2) | 0x80000000, static_cast<std::uint32_t>(slope_x) << 16 | slope_y};
 		}
 
 		struct shadow_block_range
@@ -1065,6 +1191,11 @@ namespace zonetool::t9::converter::t7::sun
 			if (max - range.min <= shadow_tree_tolerance)
 			{
 				return {make_constant_word(range.min)};
+			}
+
+			if (auto plane = encode_shadow_plane(grid, x0, y0, size); !plane.empty())
+			{
+				return plane;
 			}
 
 			if (size == 4)
@@ -1172,6 +1303,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto y_center = (y_min + y_max) * 0.5f;
 
 			shadow_tree_grid grid;
+			grid.cell = cell;
 			grid.width = tiles_x * 128;
 			grid.height = tiles_y * 128;
 			grid.depth.assign(static_cast<std::size_t>(grid.width) * grid.height, FLT_MAX);
@@ -1224,16 +1356,22 @@ namespace zonetool::t9::converter::t7::sun
 			for (const auto& t : triangles)
 			{
 				const float px[3] = {t[0], t[3], t[6]}, py[3] = {t[1], t[4], t[7]}, pz[3] = {t[2] + z_offset, t[5] + z_offset, t[8] + z_offset};
-				for (auto k = 0; k < 3; k++)
+				const auto put_corners = [&]
 				{
-					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k]);
-				}
+					for (auto k = 0; k < 3; k++)
+					{
+						put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k]);
+					}
+				};
 
 				const auto area = (px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0]);
 				if (std::abs(area) < 1e-8f)
 				{
+					put_corners();
 					continue;
 				}
+
+				auto covers_cell = false;
 
 				const auto x0 = std::max(0, static_cast<int>(std::floor(std::min({px[0], px[1], px[2]}))));
 				const auto x1 = std::min(static_cast<int>(grid.width) - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
@@ -1253,7 +1391,13 @@ namespace zonetool::t9::converter::t7::sun
 						}
 
 						put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2]);
+						covers_cell = true;
 					}
+				}
+
+				if (!covers_cell)
+				{
+					put_corners();
 				}
 			}
 
@@ -1348,6 +1492,23 @@ namespace zonetool::t9::converter::t7::sun
 			return true;
 		}
 
+		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
+		{
+			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
+			if (state.exposureEvMax <= state.exposureEvMin)
+			{
+				settings.exposureEvMin = 10.0f;
+				settings.exposureEvMax = 11.75f;
+				return;
+			}
+
+			settings.exposureEvMin = state.exposureEvMin + get_exposure_compensation(state, state.exposureEvMin) + meter_offset; // the probe values hold the T9 range and curve
+			settings.exposureEvMax = state.exposureEvMax + get_exposure_compensation(state, state.exposureEvMax) + meter_offset;
+			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
+				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),
+				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
+		}
+
 		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
@@ -1372,9 +1533,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.shadow = false;
 			settings.unknown61 = 1;
 			settings.unknown70 = 4;
-			settings.exposureBias = 1.5f; // TODO: hint (CodLegacyClient FOREIGN_OWN_EXPOSURE), stock 0 and 1
-			settings.exposureEvMin = state.exposureEvMax > state.exposureEvMin ? state.exposureEvMin + std::log2(comworld::light_unit_scale) : 10.0f;
-			settings.exposureEvMax = state.exposureEvMax > state.exposureEvMin ? state.exposureEvMax + std::log2(comworld::light_unit_scale) : 11.75f;
+			set_exposure(settings, state);
 			for (auto i = 1u; i < std::size(sun.settings); i++)
 			{
 				sun.settings[i].exposureEvMin = -32.0f; // stock unused states
@@ -1414,6 +1573,8 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
 		{
+			const auto* ground = state.unknown7CC; // TODO: hint: start distance, base height, distance scale, fall-off, unknown, sky fall-off, sky floor, colour rgb
+			const auto ground_density = ground[2] > 0.0f && ground[3] > 0.0f ? std::exp2(std::min(ground[1] / ground[3], 0.0f)) / ground[2] : 0.0f;
 			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient fog.rs): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
 			bank = {};
 			bank.fogintensity = 1.0f;
@@ -1429,8 +1590,11 @@ namespace zonetool::t9::converter::t7::sun
 			{
 				extinction[c] = medium[4 + c] + medium[8 + c];
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
-				mie[c] = albedo * state.sunColor[c] * state.sunIntensity * medium[11];
-				rayleigh[c] = albedo * (1.0f - medium[15]) * medium[12 + c] * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
+				const auto share = extinction[c] > 0.0f ? extinction[c] / (extinction[c] + ground_density) : 0.0f;
+				const auto ambient = share * albedo * (1.0f - medium[15]) * medium[12 + c] + (1.0f - share) * ground[7 + c];
+				mie[c] = share * albedo * state.sunColor[c] * state.sunIntensity * medium[11];
+				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
+				extinction[c] += ground_density;
 				inscatter += mie[c] / 3.0f;
 			}
 
@@ -1580,9 +1744,9 @@ namespace zonetool::t9::converter::t7::sun
 			main.sun.settings[0].shadow = true;
 		}
 
-		if (t9_probes)
+		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, allocator);
+			set_exposure_probes(main, *probe_group, *source_state, allocator);
 		}
 		else
 		{
@@ -1597,9 +1761,9 @@ namespace zonetool::t9::converter::t7::sun
 			build_fog_volume(world, *source_state, map_name, allocator);
 
 			const auto& settings = main.sun.settings[0];
-			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g", map_name.data(), settings.pitch,
+			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g bias %g", map_name.data(), settings.pitch,
 				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.exposureEvMin,
-				settings.exposureEvMax);
+				settings.exposureEvMax, settings.exposureBias);
 		}
 
 		if (ambient)

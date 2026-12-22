@@ -224,35 +224,78 @@ namespace zonetool::t9::converter::t7::mapents
 			};
 		}
 
+		struct spawn_rule
+		{
+			const char* key; // T9 mode key of a mp_spawn_point
+			const char* mode; // token in script_gameobjectname, null: not a start spawn
+			const char* group; // T9 group_index, null: any
+			std::vector<const char*> classnames;
+		};
+
+		const std::vector<spawn_rule>& get_spawn_rules() // stock BO3 spawn classes (mp_nuketown_x, mp_biodome, mp_sector), group 1 starts with the bomb
+		{
+			static const std::vector<spawn_rule> rules =
+			{
+				{"tdm", nullptr, nullptr, {"mp_tdm_spawn"}},
+				{"ffa", nullptr, nullptr, {"mp_dm_spawn"}},
+				{"domination", nullptr, nullptr, {"mp_dom_spawn"}},
+				{"domination_flag_a", nullptr, nullptr, {"mp_dom_spawn_flag_a"}},
+				{"domination_flag_c", nullptr, nullptr, {"mp_dom_spawn_flag_c"}},
+				{"ctf", nullptr, "1", {"mp_ctf_spawn_allies"}},
+				{"ctf", nullptr, "2", {"mp_ctf_spawn_axis"}},
+				{"demolition", nullptr, "1", {"mp_dem_spawn_attacker"}},
+				{"demolition", nullptr, "2", {"mp_dem_spawn_defender"}},
+				{"tdm", "tdm", "1", {"mp_tdm_spawn_allies_start"}},
+				{"tdm", "tdm", "2", {"mp_tdm_spawn_axis_start"}},
+				{"domination", "dom", "1", {"mp_dom_spawn_allies_start"}},
+				{"domination", "dom", "2", {"mp_dom_spawn_axis_start"}},
+				{"ctf", "ctf", "1", {"mp_ctf_spawn_allies_start"}},
+				{"ctf", "ctf", "2", {"mp_ctf_spawn_axis_start"}},
+				{"demolition", "dem", "1", {"mp_dem_spawn_attacker_start", "mp_dem_spawn_attackerot_start"}},
+				{"demolition", "dem", "2", {"mp_dem_spawn_defender_start", "mp_dem_spawn_defenderot_start"}},
+				{"sd", "sd", "1", {"mp_sd_spawn_attacker"}},
+				{"sd", "sd", "2", {"mp_sd_spawn_defender"}},
+				{"ffa", "", nullptr, {"mp_dm_spawn_start"}},
+			};
+
+			return rules;
+		}
+
+		bool matches_rule(const entity& source, const spawn_rule& rule)
+		{
+			const auto is_start = find_value(source, "useAsStartSpawn") == "1";
+			if (find_value(source, rule.key) != "1" || is_start != (rule.mode != nullptr) || (rule.group && find_value(source, "group_index") != rule.group))
+			{
+				return false;
+			}
+
+			const auto modes = utils::string::split(std::string(find_value(source, "script_gameobjectname")), ' ');
+			return !is_start || !*rule.mode || std::ranges::find(modes, rule.mode) != modes.end();
+		}
+
 		std::vector<entity> make_spawns(const std::vector<entity>& entities, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::vector<entity> spawns;
 			auto raised = 0u;
-			for (const auto& entity : entities)
+			for (const auto& rule : get_spawn_rules())
 			{
-				const auto classname = find_value(entity, "classname");
-				if (classname == "mp_tdm_spawn_team1_start" || classname == "mp_tdm_spawn_team2_start")
+				const auto count = spawns.size();
+				for (const auto& entity : entities)
 				{
-					spawns.emplace_back(make_spawn(entity, classname == "mp_tdm_spawn_team1_start" ? "mp_tdm_spawn_allies_start" : "mp_tdm_spawn_axis_start", ground, raised));
-					continue;
+					if (find_value(entity, "classname") != "mp_spawn_point" || !matches_rule(entity, rule))
+					{
+						continue;
+					}
+
+					for (const auto* classname : rule.classnames)
+					{
+						spawns.emplace_back(make_spawn(entity, classname, ground, raised));
+					}
 				}
 
-				if (classname != "mp_spawn_point")
+				if (spawns.size() == count)
 				{
-					continue;
-				}
-
-				if (find_value(entity, "useAsStartSpawn") == "1")
-				{
-					const auto group = find_value(entity, "group_index");
-					spawns.emplace_back(make_spawn(entity, group == "2" ? "mp_tdm_spawn_axis_start" : "mp_tdm_spawn_allies_start", ground, raised));
-					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn_start", ground, raised));
-				}
-
-				if (find_value(entity, "tdm") == "1")
-				{
-					spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised));
-					spawns.emplace_back(make_spawn(entity, "mp_dm_spawn", ground, raised));
+					ZONETOOL_WARNING("mapents \"%s\": no T9 spawn point for \"%s\"", map_name.data(), rule.classnames.front());
 				}
 			}
 
