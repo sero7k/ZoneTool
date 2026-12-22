@@ -1436,8 +1436,8 @@ namespace zonetool::t9
 	struct GfxBuffer
 	{
 		std::uint8_t* data;
-		std::uint32_t count;
 		std::uint32_t stride;
+		std::uint32_t count;
 		char __pad0[0x28];
 	};
 
@@ -3815,6 +3815,50 @@ namespace zonetool::t9
 		GfxList<std::uint16_t> indices;
 	};
 
+	enum GfxWorldBuffer
+	{
+		GFX_WORLD_BUFFER_SPLINE_MODELS = 0,
+		GFX_WORLD_BUFFER_SPLINE_NODES = 2,
+	};
+
+	enum GfxSplineModelAxis
+	{
+		GFX_SPLINE_MODEL_AXIS_X = 0,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_X = 1,
+		GFX_SPLINE_MODEL_AXIS_Y = 2,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_Y = 3,
+		GFX_SPLINE_MODEL_AXIS_Z = 4,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_Z = 5,
+	};
+
+	struct GfxWorldSplineModel
+	{
+		float length;
+		float curveLength;
+		float start;
+		char __pad0[0x8];
+		float distance;
+		float scale;
+		float upOffset;
+		float leftOffset;
+		std::uint32_t firstNode;
+		std::uint32_t endNode;
+		std::uint32_t axis;
+		char __pad1[0x34];
+	};
+
+	struct GfxWorldSplineNode
+	{
+		float distance;
+		float length;
+		float curve[4][3];
+		char __pad0[0x24];
+		float worldToNode[3][3];
+		float nodeToWorld[3][3];
+		float origin[3];
+		float roll[4];
+	};
+
 	struct GfxWorldDrawData
 	{
 		char __pad0[0xC];
@@ -4155,6 +4199,8 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(GfxBuffer, 0x38);
+	assert_sizeof(GfxWorldSplineModel, 0x64);
+	assert_sizeof(GfxWorldSplineNode, 0xC0);
 	assert_sizeof(KlfEntry, 0x2C8);
 	assert_sizeof(Klf, 0x58);
 	assert_sizeof(VectorField, 0x58);

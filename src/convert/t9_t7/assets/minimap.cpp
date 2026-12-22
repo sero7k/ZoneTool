@@ -5,6 +5,7 @@
 #include "mapents.hpp"
 #include "material.hpp"
 #include "minimap.hpp"
+#include "spline.hpp"
 #include "terrain.hpp"
 #include "xmodel.hpp"
 
@@ -236,11 +237,6 @@ namespace zonetool::t9::converter::t7::minimap
 		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
 		for (const auto& instance : zonetool::t9::read_static_models(districts))
 		{
-			if (instance.deformation_index != 0xFFFFFFFF)
-			{
-				continue;
-			}
-
 			auto [found, added] = model_triangles.try_emplace(instance.model.value);
 			if (added)
 			{
@@ -255,6 +251,30 @@ namespace zonetool::t9::converter::t7::minimap
 
 			if (found->second.empty())
 			{
+				continue;
+			}
+
+			if (instance.deformation_index != 0xFFFFFFFF)
+			{
+				const spline::deformer deformer(world, instance.deformation_index);
+				auto first = true;
+				for (const auto& [triangle, material] : found->second)
+				{
+					if (!deformer)
+					{
+						break;
+					}
+
+					std::array<spline::vertex, 3> corners;
+					for (auto k = 0; k < 3; k++)
+					{
+						corners[k] = deformer.apply({{triangle[k * 3], triangle[k * 3 + 1], triangle[k * 3 + 2]}});
+					}
+
+					callback(corners[0].position.data(), corners[1].position.data(), corners[2].position.data(), material, first ? scene_part::model_first : scene_part::model);
+					first = false;
+				}
+
 				continue;
 			}
 

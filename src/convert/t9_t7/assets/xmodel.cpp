@@ -361,6 +361,42 @@ namespace zonetool::t9::converter::t7::xmodel
 		return true;
 	}
 
+	std::vector<model_surface> read_surfaces(const XModel* asset, const bool lowest_detail)
+	{
+		std::vector<model_surface> surfaces;
+		const auto slots = find_lod_slots(asset);
+		if (slots.empty())
+		{
+			return surfaces;
+		}
+
+		const auto slot = lowest_detail ? slots.back() : slots.front();
+		const auto* mesh = resolve_mesh(asset->meshes[slot]);
+		const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+		for (auto i = 0u; data && i < mesh->entryCount; i++)
+		{
+			const auto& entry = mesh->entries[i];
+			const auto* material = find_material(asset, slot, i);
+			if (!material || !entry.triCount || !mesh_entry_fits(mesh->surface, *data, entry))
+			{
+				continue;
+			}
+
+			const auto* indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
+			const auto* positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
+			const auto* vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
+			auto& surface = surfaces.emplace_back(material);
+			surface.vertices.assign(vertices, vertices + entry.vertCount);
+			surface.indices.assign(indices, indices + entry.triCount * 3u);
+			for (auto v = 0u; v < entry.vertCount; v++)
+			{
+				surface.positions.push_back({positions[v][0], positions[v][1], positions[v][2]});
+			}
+		}
+
+		return surfaces;
+	}
+
 	bool dump(const XModel* asset)
 	{
 		return dump(asset, {}, {});
@@ -393,7 +429,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		mesh_bounds bounds;
 		std::vector<converted_mesh> meshes;
-		for (const auto slot : find_lod_slots(asset))
+		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
 			float average_area{};
 			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, allocator);

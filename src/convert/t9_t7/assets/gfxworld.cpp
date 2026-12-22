@@ -6,6 +6,7 @@
 #include "image.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
+#include "spline.hpp"
 #include "sun.hpp"
 #include "terrain.hpp"
 #include "xmodel.hpp"
@@ -15,6 +16,7 @@
 #include <utils/umbra/tome.hpp>
 
 #include <DirectXMath.h>
+#include <DirectXPackedVector.h>
 
 namespace zonetool::t9::converter::t7::gfxworld
 {
@@ -291,10 +293,57 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return packed;
 		}
 
+		std::array<float, 3> unpack_unit(const std::uint32_t packed)
+		{
+			std::array<float, 3> result{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				result[axis] = (packed >> (10 * axis) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+			}
+
+			return result;
+		}
+
 		std::array<float, 3> normalize(const std::array<float, 3>& v)
 		{
 			const auto length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
 			return length > 0.0f ? std::array<float, 3>{v[0] / length, v[1] / length, v[2] / length} : std::array<float, 3>{0.0f, 0.0f, 1.0f};
+		}
+
+		target::GfxSurface make_surface(const unsigned int base_vertex, const std::size_t vertex_count, const unsigned int base_index, const std::size_t index_count,
+			const float* mins, const float* maxs, const float uv_density, target::Material* material, const material::world_list list)
+		{
+			target::GfxSurface converted{};
+			auto& tris = converted.tris;
+			tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
+			tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
+			tris.firstVertex = static_cast<int>(base_vertex);
+			tris.vertexCount = static_cast<std::uint16_t>(vertex_count);
+			tris.triCount = static_cast<std::uint16_t>(index_count / 3);
+			tris.baseIndex = static_cast<int>(base_index);
+			std::copy_n(mins, 3, tris.mins);
+			std::copy_n(maxs, 3, tris.maxs);
+			tris.himipRadiusInvSq = uv_density;
+			std::copy_n(mins, 3, converted.bounds[0]);
+			std::copy_n(maxs, 3, converted.bounds[1]);
+			converted.material = material;
+			converted.flags = get_surface_flags(list);
+			return converted;
+		}
+
+		void insert_surfaces(world_geometry& geometry, const int order, const std::vector<target::GfxSurface>& surfaces)
+		{
+			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[order], surfaces.begin(), surfaces.end());
+			for (auto i = order; i < 4; i++)
+			{
+				geometry.list_end[i] += static_cast<unsigned int>(surfaces.size());
+			}
+
+			for (const auto& surface : surfaces)
+			{
+				expand_bounds(geometry.mins, geometry.maxs, surface.tris.mins);
+				expand_bounds(geometry.mins, geometry.maxs, surface.tris.maxs);
+			}
 		}
 
 		std::vector<target::Material*> convert_terrain_layers(const TerrainGfx* terrain, const bool overlay, utils::memory::allocator& allocator)
@@ -415,21 +464,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 						geometry.extra_vertices.push_back(vertex);
 					}
 
-					auto& converted = (overlay ? overlays : surfaces).emplace_back();
-					auto& tris = converted.tris;
-					tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
-					tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
-					tris.firstVertex = static_cast<int>(base_vertex);
-					tris.vertexCount = static_cast<std::uint16_t>(used.size());
-					tris.triCount = static_cast<std::uint16_t>(indices.size() / 3);
-					tris.baseIndex = static_cast<int>(base_index);
-					std::ranges::copy(tile.mins, tris.mins);
-					std::ranges::copy(tile.maxs, tris.maxs);
-					tris.himipRadiusInvSq = axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1];
-					std::ranges::copy(tile.mins, converted.bounds[0]);
-					std::ranges::copy(tile.maxs, converted.bounds[1]);
-					converted.material = (overlay ? overlay_materials : materials)[layer];
-					converted.flags = get_surface_flags(overlay ? material::world_list::decal : material::world_list::opaque);
+					(overlay ? overlays : surfaces).emplace_back(make_surface(base_vertex, used.size(), base_index, indices.size(), tile.mins, tile.maxs,
+						axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1], (overlay ? overlay_materials : materials)[layer],
+						overlay ? material::world_list::decal : material::world_list::opaque));
 				};
 
 				for (const auto& [layer, indices] : by_layer)
@@ -443,22 +480,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
-			const auto overlay_count = overlays.size();
-			surfaces.insert(surfaces.end(), overlays.begin(), overlays.end());
-			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[0], surfaces.begin(), surfaces.end());
-			for (auto& end : geometry.list_end)
+			insert_surfaces(geometry, 0, surfaces);
+			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[0], overlays.begin(), overlays.end());
+			for (auto i = 1; i < 4; i++)
 			{
-				end += static_cast<unsigned int>(surfaces.size());
+				geometry.list_end[i] += static_cast<unsigned int>(overlays.size());
 			}
 
-			geometry.list_end[0] -= static_cast<unsigned int>(overlay_count);
-			for (const auto& surface : surfaces)
-			{
-				expand_bounds(geometry.mins, geometry.maxs, surface.tris.mins);
-				expand_bounds(geometry.mins, geometry.maxs, surface.tris.maxs);
-			}
-
-			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %zu vertices, %zu layer materials", map_name.data(), surfaces.size(), overlay_count, geometry.extra_positions.size(),
+			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %zu vertices, %zu layer materials", map_name.data(), surfaces.size() + overlays.size(), overlays.size(), geometry.extra_positions.size(),
 				materials.size());
 		}
 
@@ -674,13 +703,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 		void build_static_models(const Districts* asset, world_geometry& geometry, utils::memory::allocator& allocator)
 		{
 			std::unordered_map<std::uint64_t, target::XModel*> models;
-			auto deformed = 0u;
 			auto missing = 0u;
 			for (const auto& instance : zonetool::t9::read_static_models(asset))
 			{
 				if (instance.deformation_index != 0xFFFFFFFF)
 				{
-					deformed++;
 					continue;
 				}
 
@@ -726,8 +753,124 @@ namespace zonetool::t9::converter::t7::gfxworld
 				converted.scaledRadius = instance.placement.radius;
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu static models from %zu xmodels, %u deformed skipped, %u without an xmodel", xhash_name(asset->name).data(),
-				geometry.smodels.size(), models.size(), deformed, missing);
+			ZONETOOL_INFO("gfxworld \"%s\": %zu static models from %zu xmodels, %u without an xmodel", xhash_name(asset->name).data(),
+				geometry.smodels.size(), models.size(), missing);
+		}
+
+		void add_spline_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			struct surface_group
+			{
+				std::vector<std::array<float, 3>> positions;
+				std::vector<GfxWorldVertex> vertices;
+				std::vector<std::uint16_t> indices;
+			};
+
+			const auto cell_size = 1024.0f;
+			const auto detail_distance = 4096.0f;
+			std::map<std::tuple<const Material*, int, int>, std::vector<surface_group>> groups;
+			std::map<std::pair<std::uint64_t, bool>, std::vector<xmodel::model_surface>> models;
+			auto placed = 0u, skipped = 0u;
+			for (const auto& instance : zonetool::t9::read_static_models(asset))
+			{
+				if (instance.deformation_index == 0xFFFFFFFF)
+				{
+					continue;
+				}
+
+				const float center[2]{(instance.placement.mins[0] + instance.placement.maxs[0]) * 0.5f, (instance.placement.mins[1] + instance.placement.maxs[1]) * 0.5f};
+				const auto far_away = std::max(std::abs(center[0]), std::abs(center[1])) > detail_distance;
+				const auto [found, added] = models.try_emplace({instance.model.value, far_away});
+				const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
+				if (added && model)
+				{
+					found->second = xmodel::read_surfaces(model, far_away);
+				}
+
+				const spline::deformer deformer(source, instance.deformation_index);
+				if (!deformer || found->second.empty())
+				{
+					skipped++;
+					continue;
+				}
+
+				placed++;
+				for (const auto& surface : found->second)
+				{
+					auto& parts = groups[{surface.material, static_cast<int>(std::floor(center[0] / cell_size)), static_cast<int>(std::floor(center[1] / cell_size))}];
+					if (parts.empty() || parts.back().vertices.size() + surface.vertices.size() > 0xFFFF || parts.back().indices.size() + surface.indices.size() > 0xFFFF * 3)
+					{
+						parts.emplace_back();
+					}
+
+					auto& group = parts.back();
+					const auto first = static_cast<std::uint16_t>(group.vertices.size());
+					for (auto v = 0u; v < surface.vertices.size(); v++)
+					{
+						const auto& vertex = surface.vertices[v];
+						const auto deformed = deformer.apply({surface.positions[v], unpack_unit(vertex.normal), unpack_unit(vertex.tangent)});
+						auto& converted = group.vertices.emplace_back();
+						converted.color = vertex.color;
+						converted.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[0]);
+						converted.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[1]);
+						converted.normal = pack_unit(deformed.normal) | (vertex.normal & 0xC0000000);
+						converted.tangent = pack_unit(deformed.tangent) | (vertex.tangent & 0xC0000000);
+						group.positions.push_back(deformed.position);
+					}
+
+					for (const auto index : surface.indices)
+					{
+						group.indices.push_back(static_cast<std::uint16_t>(first + index));
+					}
+				}
+			}
+
+			std::unordered_map<const Material*, target::Material*> materials;
+			std::array<std::vector<target::GfxSurface>, 4> surfaces;
+			for (const auto& [key, parts] : groups)
+			{
+				const auto* source_material = std::get<0>(key);
+				auto& converted_material = materials[source_material];
+				if (!converted_material)
+				{
+					converted_material = allocator.allocate<target::Material>();
+					converted_material->info.name = allocator.duplicate_string(material::dump_world(source_material));
+				}
+
+				const auto list = material::get_world_list(source_material);
+				for (const auto& group : parts)
+				{
+					float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX}, maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+					for (const auto& position : group.positions)
+					{
+						expand_bounds(mins, maxs, position.data());
+					}
+
+					auto world_area = 0.0, uv_area = 0.0;
+					for (auto i = 0u; i + 2 < group.indices.size(); i += 3)
+					{
+						const auto a = group.indices[i], b = group.indices[i + 1], c = group.indices[i + 2];
+						world_area += triangle_area(group.positions[a].data(), group.positions[b].data(), group.positions[c].data(), 3);
+						uv_area += triangle_area(group.vertices[a].texCoord, group.vertices[b].texCoord, group.vertices[c].texCoord, 2);
+					}
+
+					const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+					const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+					geometry.extra_positions.insert(geometry.extra_positions.end(), group.positions.begin(), group.positions.end());
+					geometry.extra_vertices.insert(geometry.extra_vertices.end(), group.vertices.begin(), group.vertices.end());
+					geometry.extra_indices.insert(geometry.extra_indices.end(), group.indices.begin(), group.indices.end());
+					surfaces[get_list_order(list)].emplace_back(make_surface(base_vertex, group.vertices.size(), base_index, group.indices.size(), mins, maxs,
+						world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f, converted_material, list));
+				}
+			}
+
+			for (auto order = 0; order < 4; order++)
+			{
+				insert_surfaces(geometry, order, surfaces[order]);
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": %u spline models in %zu surfaces, %zu materials, %u without a mesh or a spline", map_name.data(), placed,
+				surfaces[0].size() + surfaces[1].size() + surfaces[2].size() + surfaces[3].size(), materials.size(), skipped);
 		}
 
 		class model_placer
@@ -1332,6 +1475,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		auto geometry = build_surfaces(source, allocator);
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, geometry, allocator);
+		add_spline_models(asset, source, geometry, map_name, allocator);
 		model_placer placer(geometry, allocator);
 		for (const auto& instance : zonetool::t9::read_static_models(asset))
 		{
