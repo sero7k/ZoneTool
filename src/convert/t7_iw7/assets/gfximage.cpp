@@ -70,26 +70,72 @@ namespace zonetool::t7
 					return format;
 				}
 
-				std::size_t level_bytes(const DXGI_FORMAT format, const std::uint32_t width,
-					const std::uint32_t height, const std::uint32_t level)
+				struct level_pitch
 				{
-					std::size_t row_pitch = 0, slice_pitch = 0;
-					if (FAILED(DirectX::ComputePitch(format, std::max(1u, width >> level),
-						std::max(1u, height >> level), row_pitch, slice_pitch)))
+					std::size_t row = 0;
+					std::size_t slice = 0;
+				};
+
+				level_pitch get_pitch(const DXGI_FORMAT format, const std::uint32_t width,
+					const std::uint32_t height, const std::uint32_t level, const bool padded)
+				{
+					auto level_width = std::max(1u, width >> level);
+					auto level_height = std::max(1u, height >> level);
+					if (padded)
 					{
-						return 0;
+						const auto unit = DirectX::IsCompressed(format) ? 32u : 8u; // 8x8 blocks, mod tools zones
+						level_width = (level_width + unit - 1) / unit * unit;
+						level_height = (level_height + unit - 1) / unit * unit;
 					}
-					return slice_pitch;
+
+					level_pitch out;
+					if (FAILED(DirectX::ComputePitch(format, level_width, level_height, out.row, out.slice)))
+					{
+						return {};
+					}
+					return out;
+				}
+
+				std::size_t level_bytes(const DXGI_FORMAT format, const std::uint32_t width,
+					const std::uint32_t height, const std::uint32_t level, const bool padded = false)
+				{
+					return get_pitch(format, width, height, level, padded).slice;
+				}
+
+				std::uint32_t slice_count(const std::uint32_t depth, const bool array, const std::uint32_t level)
+				{
+					return array ? depth : std::max(1u, depth >> level);
+				}
+
+				std::vector<std::uint8_t> remove_padding(const std::uint8_t* src, const DXGI_FORMAT format,
+					const std::uint32_t width, const std::uint32_t height, const std::uint32_t depth, const bool array,
+					const std::uint32_t first, const std::uint32_t count)
+				{
+					std::vector<std::uint8_t> out;
+					for (auto l = first; l < first + count; l++)
+					{
+						const auto from = get_pitch(format, width, height, l, true);
+						const auto to = get_pitch(format, width, height, l, false);
+						for (auto s = 0u; s < slice_count(depth, array, l); s++)
+						{
+							for (std::size_t row = 0; row < to.slice / to.row; row++)
+							{
+								out.insert(out.end(), src + row * from.row, src + row * from.row + to.row);
+							}
+							src += from.slice;
+						}
+					}
+					return out;
 				}
 
 				std::size_t range_bytes(const DXGI_FORMAT format, const std::uint32_t width,
 					const std::uint32_t height, const std::uint32_t depth, const bool array,
-					const std::uint32_t first, const std::uint32_t count)
+					const std::uint32_t first, const std::uint32_t count, const bool padded = false)
 				{
 					std::size_t total = 0;
 					for (auto l = first; l < first + count; l++)
 					{
-						total += level_bytes(format, width, height, l) * (array ? depth : std::max(1u, depth >> l));
+						total += level_bytes(format, width, height, l, padded) * slice_count(depth, array, l);
 					}
 					return total;
 				}
@@ -193,33 +239,36 @@ namespace zonetool::t7
 					}
 
 					std::vector<std::size_t> face_stride(payloads.size()); // BO3 creates the texture with the image's level count: the extra smallest-part levels go
-					auto first_level = 0u;
-					auto consistent = true;
-					for (auto i = 0u; i < payloads.size() && consistent; i++)
+					const auto lines_up = [&](const bool padded)
 					{
-						const auto own = range_bytes(format, width, height, depth, array, first_level, part_levels[i]);
-						consistent = part_levels[i] && payloads[i].size() % faces == 0;
-						if (!consistent)
+						auto first_level = 0u;
+						for (auto i = 0u; i < payloads.size(); i++)
 						{
-							break;
-						}
-						face_stride[i] = payloads[i].size() / faces;
-						if (face_stride[i] != own)
-						{
-							auto whole_levels = false;
-							const auto smallest = i + 1 == parts.size();
-							for (auto extra = 1u; smallest && first_level + part_levels[i] + extra <= mip_levels(width, height); extra++)
+							if (!part_levels[i] || payloads[i].size() % faces)
 							{
-								whole_levels |= range_bytes(format, width, height, depth, array, first_level, part_levels[i] + extra) == face_stride[i];
+								return false;
 							}
-							consistent = whole_levels;
+							face_stride[i] = payloads[i].size() / faces;
+							if (face_stride[i] != range_bytes(format, width, height, depth, array, first_level, part_levels[i], padded))
+							{
+								auto whole_levels = false;
+								const auto smallest = i + 1 == parts.size();
+								for (auto extra = 1u; smallest && first_level + part_levels[i] + extra <= mip_levels(width, height); extra++)
+								{
+									whole_levels |= range_bytes(format, width, height, depth, array, first_level, part_levels[i] + extra, padded) == face_stride[i];
+								}
+								if (!whole_levels)
+								{
+									return false;
+								}
+							}
+							first_level += part_levels[i];
 						}
-						first_level += part_levels[i];
-					}
-					if (consistent && payloads.size() == parts.size() && total_levels != asset->levelCount)
-					{
-						consistent = false;
-					}
+						return payloads.size() != parts.size() || total_levels == asset->levelCount;
+					};
+					auto consistent = lines_up(false);
+					const auto padded = !consistent && lines_up(true);
+					consistent |= padded;
 
 					if (!consistent)
 					{
@@ -251,8 +300,13 @@ namespace zonetool::t7
 							return false;
 						}
 
+						std::string sizes;
+						for (auto i = 0u; i < parts.size(); i++)
+						{
+							sizes += utils::string::va(" %ux%u/%u/%u", parts[i].width, parts[i].height, parts[i].levels, parts[i].bytes);
+						}
 						ZONETOOL_WARNING("image \"%s\": streamed parts do not line up with their mip ranges, keeping "
-							"%u level(s) of the largest part", asset->name, levels);
+							"%u level(s) of the largest part (format %d, %u levels, parts%s)", asset->name, levels, format, asset->levelCount, sizes.data());
 						out.data.assign(data.begin(), data.begin() + covered);
 						out.levels = levels;
 					}
@@ -267,7 +321,15 @@ namespace zonetool::t7
 							{
 								const auto face_bytes = range_bytes(format, width, height, depth, array, level, part_levels[i]);
 								const auto* src = payloads[i].data() + face * face_stride[i];
-								out.data.insert(out.data.end(), src, src + face_bytes);
+								if (padded)
+								{
+									const auto tight = remove_padding(src, format, width, height, depth, array, level, part_levels[i]);
+									out.data.insert(out.data.end(), tight.begin(), tight.end());
+								}
+								else
+								{
+									out.data.insert(out.data.end(), src, src + face_bytes);
+								}
 								level += part_levels[i];
 							}
 						}
@@ -297,22 +359,45 @@ namespace zonetool::t7
 					const auto faces = face_count(asset);
 					const auto array = is_array(asset);
 
-					auto levels = 0u;
-					std::size_t covered = 0;
-					while (covered * faces < size && levels < 16)
+					const auto format = static_cast<DXGI_FORMAT>(asset->format);
+					const auto count_levels = [&](const bool padded)
 					{
-						covered += level_bytes(static_cast<DXGI_FORMAT>(asset->format), width, height, levels) * (array ? depth : std::max(1u, depth >> levels));
-						levels++;
+						auto levels = 0u;
+						std::size_t covered = 0;
+						while (covered * faces < size && levels < 16)
+						{
+							covered += level_bytes(format, width, height, levels, padded) * slice_count(depth, array, levels);
+							levels++;
+						}
+						return covered * faces == size ? levels : 0u;
+					};
+					auto levels = count_levels(false);
+					const auto padded = !levels;
+					if (padded)
+					{
+						levels = count_levels(true);
 					}
 
-					if (covered * faces != size)
+					if (!levels)
 					{
 						ZONETOOL_WARNING("image \"%s\": loaded mip data is %u bytes, not a whole mip chain of %ux%u "
 							"(format %d)", asset->name, size, width, height, asset->format);
 						return false;
 					}
 
-					out.data.assign(pixels, pixels + size);
+					if (padded)
+					{
+						out.data.clear();
+						for (auto face = 0u; face < faces; face++)
+						{
+							const auto tight = remove_padding(pixels + face * (size / faces), format, width, height, depth, array, 0, levels);
+							out.data.insert(out.data.end(), tight.begin(), tight.end());
+						}
+					}
+					else
+					{
+						out.data.assign(pixels, pixels + size);
+					}
 					out.width = width;
 					out.height = height;
 					out.depth = depth;
