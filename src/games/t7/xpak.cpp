@@ -185,7 +185,7 @@ namespace zonetool::t7::xpak
 		}
 	}
 
-	std::vector<std::uint8_t> read(const std::uint64_t key, const std::size_t size)
+	std::vector<std::uint8_t> read(const std::uint64_t key, const std::size_t size, const bool allow_short)
 	{
 		std::vector<entry> candidates;
 		{
@@ -205,7 +205,7 @@ namespace zonetool::t7::xpak
 				continue;
 			}
 
-			if (auto pixels = decode(data, size); pixels.size() == size)
+			if (auto pixels = decode(data, size); pixels.size() == size || (allow_short && !pixels.empty()))
 			{
 				return pixels;
 			}

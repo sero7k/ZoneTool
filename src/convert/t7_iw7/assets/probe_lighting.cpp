@@ -63,8 +63,12 @@ namespace zonetool::t7
 				}
 				return { buffer->data, buffer->data + buffer->dataSize };
 			}
-			auto data = xpak::read(buffer->xpakEntry.key, buffer->dataSize);
-			if (data.size() != buffer->dataSize)
+			auto data = xpak::read(buffer->xpakEntry.key, buffer->dataSize, true);
+			if (!data.empty() && data.size() < buffer->dataSize)
+			{
+				ZONETOOL_WARNING("%s: xpak entry has %zu of %u bytes", what, data.size(), buffer->dataSize);
+			}
+			if (data.empty())
 			{
 				throw std::runtime_error(utils::string::va("%s: xpak entry %016llX gave %zu of %u bytes", what,
 					static_cast<unsigned long long>(buffer->xpakEntry.key), data.size(), buffer->dataSize));
