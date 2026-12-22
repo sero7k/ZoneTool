@@ -27,6 +27,7 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 | Build | Commit |
 |---|---|
 | c139 | `542a66e` |
+| c140 | `8152bfe` |
 
 ## Convert and install the map
 
