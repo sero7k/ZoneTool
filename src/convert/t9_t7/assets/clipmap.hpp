@@ -78,6 +78,7 @@ namespace zonetool::t9::converter::t7::clipmap
 	public:
 		explicit ground_query(std::vector<collision_triangle> triangles);
 		std::optional<float> find_surface_above(float x, float y, float z, float reach) const;
+		bool is_blocked(const vec3& start, const vec3& end) const;
 
 	private:
 		std::vector<collision_triangle> triangles_;

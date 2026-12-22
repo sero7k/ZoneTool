@@ -1054,6 +1054,58 @@ namespace zonetool::t9::converter::t7::clipmap
 		return result;
 	}
 
+	bool ground_query::is_blocked(const vec3& start, const vec3& end) const
+	{
+		const auto subtract = [](const vec3& a, const vec3& b)
+		{
+			return vec3{a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+		};
+
+		const auto cross = [](const vec3& a, const vec3& b)
+		{
+			return vec3{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+		};
+
+		const auto dot = [](const vec3& a, const vec3& b)
+		{
+			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+		};
+
+		const auto direction = subtract(end, start);
+		const auto hits = [&](const collision_triangle& triangle)
+		{
+			const auto edge1 = subtract(triangle.verts[1], triangle.verts[0]);
+			const auto edge2 = subtract(triangle.verts[2], triangle.verts[0]);
+			const auto p = cross(direction, edge2);
+			const auto determinant = dot(edge1, p);
+			if (std::abs(determinant) < 1e-6f)
+			{
+				return false;
+			}
+
+			const auto offset = subtract(start, triangle.verts[0]);
+			const auto u = dot(offset, p) / determinant;
+			const auto q = cross(offset, edge1);
+			const auto v = dot(direction, q) / determinant;
+			const auto fraction = dot(edge2, q) / determinant;
+			return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && fraction >= 0.0f && fraction <= 1.0f;
+		};
+
+		for (auto x = static_cast<int>(std::floor(std::min(start[0], end[0]) / 256.0f)); x <= static_cast<int>(std::floor(std::max(start[0], end[0]) / 256.0f)); x++)
+		{
+			for (auto y = static_cast<int>(std::floor(std::min(start[1], end[1]) / 256.0f)); y <= static_cast<int>(std::floor(std::max(start[1], end[1]) / 256.0f)); y++)
+			{
+				const auto cell = this->cells_.find(ground_cell_key(x, y));
+				if (cell != this->cells_.end() && std::ranges::any_of(cell->second, [&](const auto index) { return hits(this->triangles_[index]); }))
+				{
+					return true;
+				}
+			}
+		}
+
+		return false;
+	}
+
 	std::optional<ground_query> dump(const ClipMap* asset, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
