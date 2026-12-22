@@ -361,8 +361,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				if (tile.layers[i].material)
 				{
 					material = allocator.allocate<target::Material>();
-					const auto* layer = tile.layers[i].material;
-					material->info.name = allocator.duplicate_string(overlay ? material::dump_terrain_overlay(layer) : material::dump_world(layer));
+					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], overlay));
 				}
 			}
 

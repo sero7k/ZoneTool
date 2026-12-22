@@ -19,6 +19,7 @@ namespace zonetool::t9::converter::t7::material
 		std::unordered_map<std::string, const target::MaterialTechniqueSet*> stock_techsets;
 		std::map<std::string, unsigned int> mismatches;
 		std::unordered_set<std::string> material_mismatches;
+		std::unordered_map<const Material*, const TerrainLayer*> terrain_layers;
 
 		void add_mismatch(const std::string& text) // counts a mismatch one time for each material
 		{
@@ -193,6 +194,16 @@ namespace zonetool::t9::converter::t7::material
 
 		std::optional<material_instance> read_material_instance(const Material* asset)
 		{
+			if (const auto layer = terrain_layers.find(asset); layer != terrain_layers.end())
+			{
+				static const dxil::cbuffer layout{"TerrainLayer", sizeof(TerrainLayer),
+				{
+					{"perceptualRoughnessRange", "float2", offsetof(TerrainLayer, perceptualRoughnessRange), sizeof(TerrainLayer::perceptualRoughnessRange), 0},
+					{"diffuseConsts.colorTint", "float3", offsetof(TerrainLayer, colorTint), sizeof(TerrainLayer::colorTint), 0},
+				}};
+				return material_instance{{reinterpret_cast<const std::uint8_t*>(layer->second), sizeof(TerrainLayer)}, layout, asset->imageSets[0]};
+			}
+
 			const auto* images = asset->imageSets[0];
 			if (!images || !images->instanceData)
 			{
@@ -243,7 +254,8 @@ namespace zonetool::t9::converter::t7::material
 					return {};
 				}
 
-				return color_tint{*tint, find_instance_image(*instance, "diffuseConsts.tintMask")};
+				const auto* mask = terrain_layers.contains(asset) ? find_texture(asset, TEXTURE_SLOT_TINT_MASK) : nullptr;
+				return color_tint{*tint, mask ? mask->image : find_instance_image(*instance, "diffuseConsts.tintMask")};
 			}
 
 			const auto* techset = resolve_techset(asset);
@@ -1355,9 +1367,15 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 
-	std::string dump_terrain_overlay(const Material* source)
+	std::string dump_terrain(const TerrainLayer& layer, const bool overlay)
 	{
-		const auto* asset = resolve(source);
+		const auto* asset = resolve(layer.material);
+		terrain_layers[asset] = &layer;
+		if (!overlay)
+		{
+			return dump_world(asset);
+		}
+
 		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", get_donor_techset("wc/", asset, world_list::decal));
 	}
 
