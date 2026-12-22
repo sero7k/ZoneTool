@@ -46,7 +46,7 @@ namespace zonetool::t9::converter::t7::material
 	void log_mismatches();
 	const zonetool::t7::SndAlias* find_stock_sound_alias(std::string_view name, const zonetool::t7::SndAliasList** list);
 	std::string dump_lut(const std::string& map_name, const image::display_settings& settings);
-	std::string dump_sky(const std::string& map_name, const std::string& image_name);
+	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model);
 	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image);
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);

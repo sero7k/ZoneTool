@@ -529,6 +529,49 @@ namespace zonetool::t9::converter::t7::material
 			return nullptr;
 		}
 
+		std::optional<float> find_target_constant(const target::Material* material, const std::string& techset_name, const std::string_view name)
+		{
+			const auto found = stock_techsets.find(techset_name);
+			for (auto k = 0u; found != stock_techsets.end() && k < std::size(material->constantBufferInfo.constantBuffers); k++)
+			{
+				const auto* globals = find_target_globals(found->second, k);
+				for (const auto* slot : material->constantBufferInfo.constantBuffers[k].psStatic)
+				{
+					if (slot && slot->data.loadDef.initData)
+					{
+						if (const auto value = read_constant<float>({slot->data.loadDef.initData, slot->data.loadDef.initDataSize}, globals, name))
+						{
+							return value;
+						}
+					}
+				}
+			}
+
+			return {};
+		}
+
+		const Material* find_first_material(const XModel* model)
+		{
+			if (model && !model->numLods)
+			{
+				model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
+			}
+
+			if (!model || !model->numLods || !model->lodMaterials || !model->lodMaterials[0].count || !model->lodMaterials[0].materials)
+			{
+				return nullptr;
+			}
+
+			const auto* material = model->lodMaterials[0].materials[0];
+			if (!material || material->techniqueSet || material->textureCount)
+			{
+				return material;
+			}
+
+			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(material->name)));
+			return loaded ? loaded : material;
+		}
+
 		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted, utils::memory::allocator& allocator)
 		{
 			const auto found = stock_techsets.find(techset_name);
@@ -1003,7 +1046,7 @@ namespace zonetool::t9::converter::t7::material
 		return name;
 	}
 
-	std::string dump_sky(const std::string& map_name, const std::string& image_name) // TODO: stock BO3 sky techset, convert natively
+	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model) // TODO: stock BO3 sky techset, convert natively
 	{
 		const auto name = std::format("mc/mtl_skybox_{}", map_name);
 		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
@@ -1029,6 +1072,19 @@ namespace zonetool::t9::converter::t7::material
 		converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
 		*converted->textureTable = donor->second->textureTable[0];
 		converted->textureTable->image = make_reference<target::GfxImage>(image_name, allocator);
+
+		const auto* source = find_first_material(model);
+		const auto sky_scale = source ? find_constant_value<float>(source, {}, "skyScale") : std::nullopt;
+		if (sky_scale)
+		{
+			convert_constants(source, donor->second, techset, converted, allocator);
+			ZONETOOL_INFO("map \"%s\": sky scale %g, stock %g", map_name.data(), *sky_scale, find_target_constant(donor->second, techset, "skyScale").value_or(0.0f));
+		}
+		else
+		{
+			ZONETOOL_WARNING("map \"%s\": the T9 sky material has no skyScale, the sky keeps the stock brightness", map_name.data());
+		}
+
 		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 		return name;
 	}

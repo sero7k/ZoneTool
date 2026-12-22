@@ -641,6 +641,25 @@ namespace zonetool::t9::converter::t7::mapents
 		return frame;
 	}
 
+	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities) // the T9 game drops these entities, the static ones are in the static model list
+	{
+		std::vector<placed_vehicle> vehicles;
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "classname") != "vehicleassembly" || find_value(entity, "role") != "dest" || find_value(entity, "origin").empty())
+			{
+				continue;
+			}
+
+			const auto scale = std::string(find_value(entity, "modelscale"));
+			vehicles.emplace_back(std::string(find_value(entity, "gdtasset")), std::string(find_value(entity, "preset")), std::string(find_value(entity, "locale_slot_name")),
+				parse_origin(find_value(entity, "origin")), find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")),
+				scale.empty() ? 1.0f : std::stof(scale));
+		}
+
+		return vehicles;
+	}
+
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, const std::uint32_t first_brush_model, const std::string& map_name)
 	{
 		std::vector<brush_entity> result;

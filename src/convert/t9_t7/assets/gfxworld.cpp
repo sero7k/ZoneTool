@@ -4,6 +4,7 @@
 #include "clipmap.hpp"
 #include "gfxworld.hpp"
 #include "image.hpp"
+#include "mapents.hpp"
 #include "material.hpp"
 #include "sun.hpp"
 #include "terrain.hpp"
@@ -12,6 +13,8 @@
 #include <t9/assets/gfxworld.hpp>
 
 #include <utils/umbra/tome.hpp>
+
+#include <DirectXMath.h>
 
 namespace zonetool::t9::converter::t7::gfxworld
 {
@@ -682,50 +685,116 @@ namespace zonetool::t9::converter::t7::gfxworld
 				geometry.smodels.size(), models.size(), deformed, missing);
 		}
 
-		void add_dyn_models(const ClipMap* clip_map, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 dynents, drawn as static models
+		class model_placer
 		{
-			std::unordered_map<const XModel*, std::pair<target::XModel*, std::array<float, 6>>> models;
-			auto added = 0u;
-			for (auto i = 0u; clip_map && clip_map->dynModels && i < clip_map->dynModelCount; i++)
+		public:
+			model_placer(world_geometry& geometry, utils::memory::allocator& allocator) : geometry(geometry), allocator(allocator)
 			{
-				const auto& source = clip_map->dynModels[i];
-				const auto* model = source.dynModel ? source.dynModel->model1 : nullptr;
-				if (!model)
-				{
-					continue;
-				}
+			}
 
-				if (const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name))))
-				{
-					model = loaded;
-				}
+			bool place(const XModel* model, const StaticModelPlacement& placement);
 
-				auto [found, inserted] = models.try_emplace(model);
-				if (inserted && xmodel::dump(model))
+		private:
+			world_geometry& geometry;
+			utils::memory::allocator& allocator;
+			std::unordered_map<const XModel*, std::pair<target::XModel*, std::array<float, 6>>> models;
+		};
+
+		bool model_placer::place(const XModel* model, const StaticModelPlacement& placement)
+		{
+			if (const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name))))
+			{
+				model = loaded;
+			}
+
+			auto [found, inserted] = this->models.try_emplace(model);
+			if (inserted && xmodel::dump(model))
+			{
+				std::array<float, 6> bounds{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
+				xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material*)
 				{
-					std::array<float, 6> bounds{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
-					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material*)
+					for (const auto* point : {a, b, c})
 					{
-						for (const auto* point : {a, b, c})
+						for (auto axis = 0; axis < 3; axis++)
 						{
-							for (auto axis = 0; axis < 3; axis++)
-							{
-								bounds[axis] = std::min(bounds[axis], point[axis]);
-								bounds[axis + 3] = std::max(bounds[axis + 3], point[axis]);
-							}
+							bounds[axis] = std::min(bounds[axis], point[axis]);
+							bounds[axis + 3] = std::max(bounds[axis + 3], point[axis]);
 						}
-					});
+					}
+				});
 
-					if (bounds[0] <= bounds[3])
+				if (bounds[0] <= bounds[3])
+				{
+					found->second.first = this->allocator.allocate<target::XModel>();
+					found->second.first->name = this->allocator.duplicate_string(xhash_name(model->name));
+					found->second.second = bounds;
+				}
+			}
+
+			if (!found->second.first || this->geometry.smodels.size() >= 0xFFFF)
+			{
+				return false;
+			}
+
+			auto& converted = this->geometry.smodels.emplace_back();
+			set_placement(converted.placement, placement);
+			const auto& bounds = found->second.second;
+			std::ranges::fill(converted.mins, FLT_MAX);
+			std::ranges::fill(converted.maxs, -FLT_MAX);
+			for (auto corner = 0; corner < 8; corner++)
+			{
+				const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
+				float world[3]{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					world[axis] = converted.placement.origin[axis];
+					for (auto k = 0; k < 3; k++)
 					{
-						found->second.first = allocator.allocate<target::XModel>();
-						found->second.first->name = allocator.duplicate_string(xhash_name(model->name));
-						found->second.second = bounds;
+						world[axis] += converted.placement.scale * converted.placement.axis[k][axis] * local[k];
 					}
 				}
 
-				if (!found->second.first || geometry.smodels.size() >= 0xFFFF)
+				expand_bounds(converted.mins, converted.maxs, world);
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				converted.center[axis] = (converted.mins[axis] + converted.maxs[axis]) * 0.5f;
+			}
+
+			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.mins);
+			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.maxs);
+			converted.model = found->second.first;
+			converted.flags = 4;
+			converted.umbraGateId = -1;
+			converted.smid = static_cast<target::uint>(this->geometry.smodels.size() - 1);
+			const float half[3] = {(converted.maxs[0] - converted.mins[0]) * 0.5f, (converted.maxs[1] - converted.mins[1]) * 0.5f,
+				(converted.maxs[2] - converted.mins[2]) * 0.5f};
+			converted.scaledRadius = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
+			return true;
+		}
+
+		void add_dyn_models(const ClipMap* clip_map, model_placer& placer) // TODO: BO3 dynents, drawn as static models
+		{
+			auto added = 0u, unknown = 0u, without_model = 0u;
+			for (auto i = 0u; clip_map && clip_map->dynModels && i < clip_map->dynModelCount; i++)
+			{
+				const auto& source = clip_map->dynModels[i];
+				const auto* dyn_model = source.dynModel;
+				if (dyn_model && !dyn_model->model1)
 				{
+					dyn_model = static_cast<const DynModel*>(db_find_asset(ASSET_TYPE_DYNMODEL, xhash_name(dyn_model->name)));
+				}
+
+				if (!dyn_model)
+				{
+					unknown++;
+					continue;
+				}
+
+				if (!dyn_model->model1)
+				{
+					without_model++;
 					continue;
 				}
 
@@ -733,46 +802,63 @@ namespace zonetool::t9::converter::t7::gfxworld
 				std::ranges::copy(source.quat, placement.quat);
 				std::ranges::copy(source.origin, placement.origin);
 				placement.scale = source.scale;
-
-				auto& converted = geometry.smodels.emplace_back();
-				set_placement(converted.placement, placement);
-				const auto& bounds = found->second.second;
-				std::ranges::fill(converted.mins, FLT_MAX);
-				std::ranges::fill(converted.maxs, -FLT_MAX);
-				for (auto corner = 0; corner < 8; corner++)
-				{
-					const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
-					float world[3]{};
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						world[axis] = converted.placement.origin[axis];
-						for (auto k = 0; k < 3; k++)
-						{
-							world[axis] += converted.placement.scale * converted.placement.axis[k][axis] * local[k];
-						}
-					}
-
-					expand_bounds(converted.mins, converted.maxs, world);
-				}
-
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					converted.center[axis] = (converted.mins[axis] + converted.maxs[axis]) * 0.5f;
-				}
-
-				expand_bounds(geometry.mins, geometry.maxs, converted.mins);
-				expand_bounds(geometry.mins, geometry.maxs, converted.maxs);
-				converted.model = found->second.first;
-				converted.flags = 4;
-				converted.umbraGateId = -1;
-				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
-				const float half[3] = {(converted.maxs[0] - converted.mins[0]) * 0.5f, (converted.maxs[1] - converted.mins[1]) * 0.5f,
-					(converted.maxs[2] - converted.mins[2]) * 0.5f};
-				converted.scaledRadius = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
-				added++;
+				added += placer.place(dyn_model->model1, placement);
 			}
 
-			ZONETOOL_INFO("gfxworld: %u of %u dyn models placed as static models", added, clip_map ? clip_map->dynModelCount : 0u);
+			ZONETOOL_INFO("gfxworld: %u of %u dyn models placed as static models, %u not in a loaded zone, %u without a model", added, clip_map ? clip_map->dynModelCount : 0u, unknown,
+				without_model);
+		}
+
+		const XModel* find_vehicle_model(const mapents::placed_vehicle& vehicle)
+		{
+			const auto* assembly = static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
+			const XModel* model = nullptr;
+			auto best = -1;
+			for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
+			{
+				const auto& part = assembly->destructibleParts[i];
+				if (part.preset.value != xhash(vehicle.preset).value || part.variant.value || !part.model)
+				{
+					continue;
+				}
+
+				const auto score = !vehicle.locale_slot.empty() && part.localeSlot.value == xhash(vehicle.locale_slot).value ? 2 : !part.localeSlot.value ? 1 : 0;
+				if (score > best)
+				{
+					best = score;
+					model = part.model;
+				}
+			}
+
+			return model;
+		}
+
+		void add_vehicles(const EntityList* entities, model_placer& placer) // TODO: BO3 destructibles, drawn as static models
+		{
+			const auto vehicles = mapents::find_destructible_vehicles(entities);
+			auto added = 0u;
+			for (const auto& vehicle : vehicles)
+			{
+				const auto* model = find_vehicle_model(vehicle);
+				if (!model)
+				{
+					ZONETOOL_WARNING("gfxworld: vehicle \"%s\" preset \"%s\" has no model", vehicle.assembly.data(), vehicle.preset.data());
+					continue;
+				}
+
+				const auto radians = std::numbers::pi_v<float> / 180.0f;
+				const auto rotation = DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(
+					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), vehicle.angles[2] * radians),
+					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), vehicle.angles[0] * radians)),
+					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), vehicle.angles[1] * radians));
+				StaticModelPlacement placement{};
+				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), rotation);
+				std::ranges::copy(vehicle.origin, placement.origin);
+				placement.scale = vehicle.scale;
+				added += placer.place(model, placement);
+			}
+
+			ZONETOOL_INFO("gfxworld: %u of %zu destructible vehicles placed as static models", added, vehicles.size());
 		}
 
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
@@ -1111,7 +1197,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 	}
 
 	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx, const ClipMap* clip_map,
-		const std::vector<glasses::pane>& panes, const std::vector<const ClipMapMesh*>& brush_meshes)
+		const EntityList* entities, const std::vector<glasses::pane>& panes, const std::vector<const ClipMapMesh*>& brush_meshes)
 	{
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 		const auto* source = find_world(asset);
@@ -1129,7 +1215,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 		auto geometry = build_surfaces(source, allocator);
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, geometry, allocator);
-		add_dyn_models(clip_map, geometry, allocator);
+		model_placer placer(geometry, allocator);
+		add_dyn_models(clip_map, placer);
+		add_vehicles(entities, placer);
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);
 		add_volume_decals(source, geometry, map_name, allocator);
@@ -1142,7 +1230,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		build_umbra_tome(geometry, *world, allocator);
 		std::ranges::copy(geometry.mins, world->mins);
 		std::ranges::copy(geometry.maxs, world->maxs);
-		sun::build(asset, terrain, map_name, light_count, *world, allocator);
+		sun::build(asset, terrain, map_name, light_count, entities, *world, allocator);
 		build_settings(*world, source, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);

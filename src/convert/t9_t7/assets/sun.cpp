@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "comworld.hpp"
 #include "image.hpp"
+#include "mapents.hpp"
 #include "material.hpp"
 #include "minimap.hpp"
 #include "sun.hpp"
@@ -12,6 +13,8 @@
 #include <shared.hpp>
 
 #include <DirectXPackedVector.h>
+#include <execution>
+#include <numeric>
 
 namespace zonetool::t9::converter::t7::sun
 {
@@ -584,7 +587,7 @@ namespace zonetool::t9::converter::t7::sun
 				target::IMG_SEMANTIC_HDR);
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 
-			const auto material_name = material::dump_sky(map_name, name);
+			const auto material_name = material::dump_sky(map_name, name, ref.model);
 			const auto model_name = material_name.empty() ? std::string() : material::dump_sky_model(map_name, material_name);
 			if (model_name.empty())
 			{
@@ -1066,13 +1069,21 @@ namespace zonetool::t9::converter::t7::sun
 			ZONETOOL_INFO("exposure probes: map light %g (cube color %g %g %g), local light %g..%g", grid.baseValue, color[0], color[1], color[2], lowest, highest);
 		}
 
-		struct shadow_tree_grid
+		struct shadow_tile
 		{
-			unsigned int width;
-			unsigned int height;
-			float cell;
+			unsigned int step; // tree cells per sample
+			unsigned int smallest_block; // cells, larger than 4: one plane a block that never shadows its own surface
+			float sample_size;
+			float x; // pin position of the first sample, rows go down
+			float y;
 			float span;
 			std::vector<float> depth;
+			std::vector<float> bias; // depth change over half a sample
+
+			unsigned int width() const
+			{
+				return 128 / this->step;
+			}
 		};
 
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
@@ -1085,7 +1096,7 @@ namespace zonetool::t9::converter::t7::sun
 			return (bits >> 2) | 0x40000000; // depth_fill_from_sst reads the float as word << 2
 		}
 
-		std::vector<std::uint32_t> encode_shadow_plane(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size) // empty when the block is not one plane
+		std::vector<std::uint32_t> encode_shadow_plane(const shadow_tile& tile, const unsigned int x0, const unsigned int y0, const unsigned int size, const bool cover)
 		{
 			const auto middle = (size - 1) * 0.5;
 			auto sum = 0.0, sum_x = 0.0, sum_y = 0.0;
@@ -1093,7 +1104,7 @@ namespace zonetool::t9::converter::t7::sun
 			{
 				for (auto x = 0u; x < size; x++)
 				{
-					const auto depth = grid.depth[static_cast<std::size_t>(y0 + y) * grid.width + x0 + x];
+					const auto depth = tile.depth[static_cast<std::size_t>(y0 + y) * tile.width() + x0 + x];
 					if (depth == FLT_MAX)
 					{
 						return {};
@@ -1107,26 +1118,30 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto count = static_cast<double>(size) * size;
 			const auto spread = count * (count - 1.0) / 12.0;
-			const auto slope_x = half_float::float_to_half(static_cast<float>(sum_x / spread / grid.cell));
-			const auto slope_y = half_float::float_to_half(static_cast<float>(-sum_y / spread / grid.cell)); // pin y is up, rows go down
-			const auto step_x = static_cast<double>(half_float::half_to_float(slope_x)) * grid.cell;
-			const auto step_y = -static_cast<double>(half_float::half_to_float(slope_y)) * grid.cell;
+			const auto slope_x = half_float::float_to_half(static_cast<float>(sum_x / spread / tile.sample_size));
+			const auto slope_y = half_float::float_to_half(static_cast<float>(-sum_y / spread / tile.sample_size)); // pin y is up
+			const auto step_x = static_cast<double>(half_float::half_to_float(slope_x)) * tile.sample_size;
+			const auto step_y = -static_cast<double>(half_float::half_to_float(slope_y)) * tile.sample_size;
 			const auto average = sum / count;
+			auto above = 0.0;
 			for (auto y = 0u; y < size; y++)
 			{
 				for (auto x = 0u; x < size; x++)
 				{
-					const auto depth = grid.depth[static_cast<std::size_t>(y0 + y) * grid.width + x0 + x];
-					if (std::abs(average + (x - middle) * step_x + (y - middle) * step_y - depth) > shadow_tree_tolerance)
+					const auto depth = tile.depth[static_cast<std::size_t>(y0 + y) * tile.width() + x0 + x];
+					const auto difference = depth - (average + (x - middle) * step_x + (y - middle) * step_y);
+					if (!cover && std::abs(difference) > shadow_tree_tolerance)
 					{
 						return {};
 					}
+
+					above = std::max(above, difference);
 				}
 			}
 
-			const auto center_x = x0 + middle + 0.5 - grid.width * 0.5;
-			const auto center_y = y0 + middle + 0.5 - grid.height * 0.5;
-			const auto base = static_cast<float>(average - center_x * step_x - center_y * step_y);
+			const auto center_x = tile.x / tile.sample_size + x0 + middle;
+			const auto center_y = tile.y / tile.sample_size + y0 + middle;
+			const auto base = static_cast<float>(average + (cover ? above : 0.0) - center_x * step_x - center_y * step_y);
 			std::uint32_t bits;
 			std::memcpy(&bits, &base, sizeof(bits));
 			return {(bits >> 2) | 0x80000000, static_cast<std::uint32_t>(slope_x) << 16 | slope_y};
@@ -1136,23 +1151,25 @@ namespace zonetool::t9::converter::t7::sun
 		{
 			float min = FLT_MAX;
 			float max = -FLT_MAX;
-			bool empty = true;
+			bool has_surface = false;
+			bool has_hole = false;
 		};
 
-		shadow_block_range get_block_range(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size)
+		shadow_block_range get_block_range(const shadow_tile& tile, const unsigned int x0, const unsigned int y0, const unsigned int size)
 		{
 			shadow_block_range range;
 			for (auto y = y0; y < y0 + size; y++)
 			{
 				for (auto x = x0; x < x0 + size; x++)
 				{
-					const auto depth = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
+					const auto depth = tile.depth[static_cast<std::size_t>(y) * tile.width() + x];
 					if (depth == FLT_MAX)
 					{
+						range.has_hole = true;
 						continue;
 					}
 
-					range.empty = false;
+					range.has_surface = true;
 					range.min = std::min(range.min, depth);
 					range.max = std::max(range.max, depth);
 				}
@@ -1161,82 +1178,74 @@ namespace zonetool::t9::converter::t7::sun
 			return range;
 		}
 
-		float get_grid_depth(const shadow_tree_grid& grid, const unsigned int x, const unsigned int y)
+		std::vector<std::uint32_t> encode_shadow_samples(const shadow_tile& tile, const unsigned int x0, const unsigned int y0)
 		{
-			const auto depth = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
-			return depth == FLT_MAX ? grid.span : depth;
-		}
-
-		std::vector<std::uint32_t> encode_shadow_block(const shadow_tree_grid& grid, const unsigned int x0, const unsigned int y0, const unsigned int size)
-		{
-			const auto range = get_block_range(grid, x0, y0, size);
-			if (range.empty)
+			std::array<float, 16> depths{};
+			auto lowest = tile.span;
+			auto highest = 0.0f;
+			for (auto i = 0u; i < 16; i++)
 			{
-				return {make_constant_word(grid.span)}; // stock empty roots hold the span (mp_nuketown_x, mp_sector)
+				const auto index = static_cast<std::size_t>(y0 + i / 4) * tile.width() + x0 + i % 4;
+				depths[i] = tile.depth[index] == FLT_MAX ? tile.span : std::min(tile.depth[index] + tile.bias[index], tile.span);
+				lowest = std::min(lowest, depths[i]);
+				highest = std::max(highest, depths[i]);
 			}
 
-			auto max = range.max;
-			for (auto y = y0; y < y0 + size && max < grid.span; y++)
+			const auto min_step = static_cast<std::uint32_t>(std::clamp(std::floor(lowest / tile.span * 16384.0f), 0.0f, 16383.0f));
+			const auto min = static_cast<float>(min_step) / 16384.0f * tile.span;
+			const auto scale_step = static_cast<std::uint32_t>(std::clamp(std::ceil((highest - min) / tile.span * 32768.0f), 1.0f, 32767.0f));
+			const auto scale = static_cast<float>(scale_step) / 32768.0f * tile.span;
+			const auto narrow = scale / 255.0f <= shadow_tree_tolerance * 0.5f;
+			std::vector<std::uint32_t> words(narrow ? 5 : 9);
+			words[0] = (min_step << 15) | scale_step | (narrow ? 0x20000000u : 0u);
+			for (auto y = 0u; y < 4; y++)
 			{
-				for (auto x = x0; x < x0 + size; x++)
+				for (auto x = 0u; x < 4; x++)
 				{
-					if (grid.depth[static_cast<std::size_t>(y) * grid.width + x] == FLT_MAX)
-					{
-						max = grid.span;
-						break;
-					}
+					const auto value = (depths[y * 4 + x] - min) / scale;
+					const auto steps = narrow ? 255.0f : 65535.0f;
+					const auto sample = static_cast<std::uint32_t>(std::clamp(std::ceil(value * steps), 0.0f, steps));
+					words[narrow ? 1 + y : 1 + y * 2 + (x >> 1)] |= sample << (narrow ? x * 8 : (x & 1) * 16);
 				}
 			}
 
-			if (max - range.min <= shadow_tree_tolerance)
+			return words;
+		}
+
+		std::vector<std::uint32_t> encode_shadow_block(const shadow_tile& tile, const unsigned int x0, const unsigned int y0, const unsigned int size) // samples
+		{
+			const auto cells = size * tile.step;
+			const auto range = get_block_range(tile, x0, y0, size);
+			if (!range.has_surface)
 			{
-				return {make_constant_word(range.min)};
+				return {make_constant_word(tile.span)}; // stock empty roots hold the span (mp_nuketown_x, mp_sector)
 			}
 
-			if (auto plane = encode_shadow_plane(grid, x0, y0, size); !plane.empty())
+			if (!range.has_hole && range.max - range.min <= shadow_tree_tolerance)
+			{
+				return {make_constant_word(range.max)};
+			}
+
+			const auto smallest = cells == tile.smallest_block;
+			if (auto plane = encode_shadow_plane(tile, x0, y0, size, smallest && cells > 4); !plane.empty())
 			{
 				return plane;
 			}
 
-			if (size == 4)
+			if (smallest)
 			{
-				const auto min_step = static_cast<std::uint32_t>(std::clamp(std::floor(range.min / grid.span * 16384.0f), 0.0f, 16383.0f));
-				const auto min = static_cast<float>(min_step) / 16384.0f * grid.span;
-				const auto scale_step = static_cast<std::uint32_t>(std::clamp(std::ceil((max - min) / grid.span * 32768.0f), 1.0f, 32767.0f));
-				const auto scale = static_cast<float>(scale_step) / 32768.0f * grid.span;
-				const auto narrow = scale / 255.0f <= shadow_tree_tolerance * 0.5f;
-				std::vector<std::uint32_t> words(narrow ? 5 : 9);
-				words[0] = (min_step << 15) | scale_step | (narrow ? 0x20000000u : 0u);
-				for (auto y = 0u; y < 4; y++)
-				{
-					for (auto x = 0u; x < 4; x++)
-					{
-						const auto value = (get_grid_depth(grid, x0 + x, y0 + y) - min) / scale;
-						if (narrow)
-						{
-							const auto sample = static_cast<std::uint32_t>(std::clamp(std::floor(value * 255.0f), 0.0f, 255.0f));
-							words[1 + y] |= sample << (x * 8);
-						}
-						else
-						{
-							const auto sample = static_cast<std::uint32_t>(std::clamp(std::floor(value * 65535.0f), 0.0f, 65535.0f));
-							words[1 + y * 2 + (x >> 1)] |= sample << ((x & 1) * 16);
-						}
-					}
-				}
-
-				return words;
+				return cells > 4 ? std::vector{make_constant_word(tile.span)} : encode_shadow_samples(tile, x0, y0);
 			}
 
 			const auto half = size / 2;
 			std::array<std::vector<std::uint32_t>, 4> children; // index (y bit << 1) | x bit
 			for (auto q = 0u; q < 4; q++)
 			{
-				children[q] = encode_shadow_block(grid, x0 + (q & 1) * half, y0 + (q >> 1) * half, half);
+				children[q] = encode_shadow_block(tile, x0 + (q & 1) * half, y0 + (q >> 1) * half, half);
 			}
 
 			std::vector<std::uint32_t> words;
-			if (size >= 64)
+			if (cells >= 64)
 			{
 				words.resize(2);
 				std::uint32_t offset = 2;
@@ -1262,8 +1271,83 @@ namespace zonetool::t9::converter::t7::sun
 			return words;
 		}
 
+		using sun_triangle = std::array<float, 9>; // cells x, cells y, depth
+
+		void draw_shadow_triangle(shadow_tile& tile, const sun_triangle& t, const float tile_x, const float tile_y) // tile corner in cells
+		{
+			const auto scale = 1.0f / static_cast<float>(tile.step);
+			const auto width = static_cast<int>(tile.width());
+			float px[3], py[3], pz[3];
+			for (auto k = 0; k < 3; k++)
+			{
+				px[k] = (t[k * 3] - tile_x) * scale;
+				py[k] = (t[k * 3 + 1] - tile_y) * scale;
+				pz[k] = t[k * 3 + 2];
+			}
+
+			const auto put = [&](const int x, const int y, const float depth, const float bias)
+			{
+				if (x < 0 || y < 0 || x >= width || y >= width)
+				{
+					return;
+				}
+
+				const auto index = static_cast<std::size_t>(y) * width + x;
+				if (depth < tile.depth[index])
+				{
+					tile.depth[index] = depth;
+					tile.bias[index] = bias;
+				}
+			};
+
+			const auto put_corners = [&]
+			{
+				for (auto k = 0; k < 3; k++)
+				{
+					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k], 0.0f);
+				}
+			};
+
+			const auto area = (px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0]);
+			if (std::abs(area) < 1e-8f)
+			{
+				put_corners();
+				return;
+			}
+
+			const auto slope_x = ((pz[1] - pz[0]) * (py[2] - py[0]) - (pz[2] - pz[0]) * (py[1] - py[0])) / area;
+			const auto slope_y = ((pz[2] - pz[0]) * (px[1] - px[0]) - (pz[1] - pz[0]) * (px[2] - px[0])) / area;
+			const auto bias = std::min((std::abs(slope_x) + std::abs(slope_y)) * 0.5f, tile.sample_size * 4.0f);
+			const auto x0 = std::max(0, static_cast<int>(std::floor(std::min({px[0], px[1], px[2]}))));
+			const auto x1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
+			const auto y0 = std::max(0, static_cast<int>(std::floor(std::min({py[0], py[1], py[2]}))));
+			const auto y1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({py[0], py[1], py[2]}))));
+			auto covers_sample = false;
+			for (auto y = y0; y <= y1; y++)
+			{
+				for (auto x = x0; x <= x1; x++)
+				{
+					const auto cx = x + 0.5f, cy = y + 0.5f;
+					const auto w0 = ((px[1] - cx) * (py[2] - cy) - (px[2] - cx) * (py[1] - cy)) / area;
+					const auto w1 = ((px[2] - cx) * (py[0] - cy) - (px[0] - cx) * (py[2] - cy)) / area;
+					const auto w2 = 1.0f - w0 - w1;
+					if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f)
+					{
+						put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2], bias);
+						covers_sample = true;
+					}
+				}
+			}
+
+			if (!covers_sample)
+			{
+				put_corners();
+			}
+		}
+
 		bool build_shadow_tree(target::GfxMultiResSST& sst, const Districts* districts, const TerrainRegionList* terrain, const target::GfxGlobalLightSettings& sun,
-			const float* world_mins, const float* world_maxs, const std::string& map_name, utils::memory::allocator& allocator)
+			const float* world_mins, const float* world_maxs, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name,
+			utils::memory::allocator& allocator)
 		{
 			const auto pitch = sun.pitch * std::numbers::pi_v<float> / 180.0f;
 			const auto yaw = sun.yaw * std::numbers::pi_v<float> / 180.0f;
@@ -1296,28 +1380,25 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto extent = std::max(x_max - x_min, y_max - y_min);
-			const auto cell = std::max(2.0f, std::ceil(extent / (128.0f * 48.0f)));
+			const auto cell = std::max(2.25f, extent / (128.0f * 384.0f)); // stock cells are 2.2 units
 			const auto tiles_x = static_cast<unsigned int>(std::ceil((x_max - x_min) / (cell * 128.0f)));
 			const auto tiles_y = static_cast<unsigned int>(std::ceil((y_max - y_min) / (cell * 128.0f)));
 			const auto x_center = (x_min + x_max) * 0.5f;
 			const auto y_center = (y_min + y_max) * 0.5f;
-
-			shadow_tree_grid grid;
-			grid.cell = cell;
-			grid.width = tiles_x * 128;
-			grid.height = tiles_y * 128;
-			grid.depth.assign(static_cast<std::size_t>(grid.width) * grid.height, FLT_MAX);
+			const auto width = static_cast<float>(tiles_x * 128);
+			const auto height = static_cast<float>(tiles_y * 128);
 
 			auto z_min = FLT_MAX, z_max = -FLT_MAX;
-			std::vector<std::array<float, 9>> triangles;
+			std::vector<sun_triangle> triangles;
+			std::vector<std::vector<std::uint32_t>> tile_triangles(static_cast<std::size_t>(tiles_x) * tiles_y);
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material*, const minimap::scene_part)
 			{
-				std::array<float, 9> projected{};
+				sun_triangle projected{};
 				const float* points[3] = {a, b, c};
 				for (auto k = 0; k < 3; k++)
 				{
-					projected[k * 3 + 0] = (dot(right, points[k]) - x_center) / cell + grid.width * 0.5f;
-					projected[k * 3 + 1] = -(dot(up, points[k]) - y_center) / cell + grid.height * 0.5f;
+					projected[k * 3 + 0] = (dot(right, points[k]) - x_center) / cell + width * 0.5f;
+					projected[k * 3 + 1] = -(dot(up, points[k]) - y_center) / cell + height * 0.5f;
 					projected[k * 3 + 2] = dot(forward, points[k]);
 				}
 
@@ -1325,14 +1406,22 @@ namespace zonetool::t9::converter::t7::sun
 				const auto hi_x = std::max({projected[0], projected[3], projected[6]});
 				const auto lo_y = std::min({projected[1], projected[4], projected[7]});
 				const auto hi_y = std::max({projected[1], projected[4], projected[7]});
-				if (hi_x < 0.0f || hi_y < 0.0f || lo_x > grid.width || lo_y > grid.height)
+				if (hi_x < 0.0f || hi_y < 0.0f || lo_x >= width || lo_y >= height)
 				{
 					return;
 				}
 
 				z_min = std::min({z_min, projected[2], projected[5], projected[8]});
 				z_max = std::max({z_max, projected[2], projected[5], projected[8]});
+				const auto index = static_cast<std::uint32_t>(triangles.size());
 				triangles.push_back(projected);
+				for (auto y = static_cast<unsigned int>(std::max(lo_y, 0.0f) / 128.0f); y <= static_cast<unsigned int>(std::min(hi_y, height - 1.0f) / 128.0f); y++)
+				{
+					for (auto x = static_cast<unsigned int>(std::max(lo_x, 0.0f) / 128.0f); x <= static_cast<unsigned int>(std::min(hi_x, width - 1.0f) / 128.0f); x++)
+					{
+						tile_triangles[static_cast<std::size_t>(y) * tiles_x + x].push_back(index);
+					}
+				}
 			});
 
 			if (triangles.empty())
@@ -1341,74 +1430,57 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto z_offset = 8.0f - z_min;
-			grid.span = std::ceil((z_max - z_min + 16.0f) / 64.0f) * 64.0f;
-			const auto put = [&](const int x, const int y, const float depth)
+			const auto span = std::ceil((z_max - z_min + 16.0f) / 64.0f) * 64.0f;
+			for (auto& triangle : triangles)
 			{
-				if (x < 0 || y < 0 || x >= static_cast<int>(grid.width) || y >= static_cast<int>(grid.height))
+				triangle[2] += z_offset;
+				triangle[5] += z_offset;
+				triangle[8] += z_offset;
+			}
+
+			std::array<float, 4> detail{0.0f, 0.0f, width, height}; // cells
+			if (play_area)
+			{
+				detail = {FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+				for (auto corner = 0; corner < 8; corner++)
 				{
+					const float point[3] = {corner & 1 ? play_area->maxs[0] : play_area->mins[0], corner & 2 ? play_area->maxs[1] : play_area->mins[1], corner & 4 ? 1024.0f : -512.0f};
+					const auto x = (dot(right, point) - x_center) / cell + width * 0.5f;
+					const auto y = -(dot(up, point) - y_center) / cell + height * 0.5f;
+					detail = {std::min(detail[0], x), std::min(detail[1], y), std::max(detail[2], x), std::max(detail[3], y)};
+				}
+			}
+
+			std::vector<std::vector<std::uint32_t>> tiles(tile_triangles.size());
+			std::vector<std::uint32_t> tile_indices(tiles.size());
+			std::iota(tile_indices.begin(), tile_indices.end(), 0u);
+			std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), [&](const std::uint32_t index)
+			{
+				if (tile_triangles[index].empty())
+				{
+					tiles[index] = {make_constant_word(span)};
 					return;
 				}
 
-				auto& slot = grid.depth[static_cast<std::size_t>(y) * grid.width + x];
-				slot = std::min(slot, depth);
-			};
-
-			for (const auto& t : triangles)
-			{
-				const float px[3] = {t[0], t[3], t[6]}, py[3] = {t[1], t[4], t[7]}, pz[3] = {t[2] + z_offset, t[5] + z_offset, t[8] + z_offset};
-				const auto put_corners = [&]
+				const auto tile_x = static_cast<float>(index % tiles_x * 128);
+				const auto tile_y = static_cast<float>(index / tiles_x * 128);
+				const auto distance = std::max({detail[0] - tile_x - 128.0f, tile_x - detail[2], detail[1] - tile_y - 128.0f, tile_y - detail[3], 0.0f}) * cell;
+				shadow_tile tile;
+				tile.step = distance <= 0.0f ? 1 : distance < 8192.0f ? 2 : 4;
+				tile.smallest_block = distance <= 0.0f ? 4 : distance < 8192.0f ? 8 : 32;
+				tile.sample_size = cell * static_cast<float>(tile.step);
+				tile.x = (tile_x - width * 0.5f) * cell + tile.sample_size * 0.5f;
+				tile.y = (tile_y - height * 0.5f) * cell + tile.sample_size * 0.5f;
+				tile.span = span;
+				tile.depth.assign(static_cast<std::size_t>(tile.width()) * tile.width(), FLT_MAX);
+				tile.bias.assign(tile.depth.size(), 0.0f);
+				for (const auto triangle : tile_triangles[index])
 				{
-					for (auto k = 0; k < 3; k++)
-					{
-						put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k]);
-					}
-				};
-
-				const auto area = (px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0]);
-				if (std::abs(area) < 1e-8f)
-				{
-					put_corners();
-					continue;
+					draw_shadow_triangle(tile, triangles[triangle], tile_x, tile_y);
 				}
 
-				auto covers_cell = false;
-
-				const auto x0 = std::max(0, static_cast<int>(std::floor(std::min({px[0], px[1], px[2]}))));
-				const auto x1 = std::min(static_cast<int>(grid.width) - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
-				const auto y0 = std::max(0, static_cast<int>(std::floor(std::min({py[0], py[1], py[2]}))));
-				const auto y1 = std::min(static_cast<int>(grid.height) - 1, static_cast<int>(std::ceil(std::max({py[0], py[1], py[2]}))));
-				for (auto y = y0; y <= y1; y++)
-				{
-					for (auto x = x0; x <= x1; x++)
-					{
-						const auto cx = x + 0.5f, cy = y + 0.5f;
-						const auto w0 = ((px[1] - cx) * (py[2] - cy) - (px[2] - cx) * (py[1] - cy)) / area;
-						const auto w1 = ((px[2] - cx) * (py[0] - cy) - (px[0] - cx) * (py[2] - cy)) / area;
-						const auto w2 = 1.0f - w0 - w1;
-						if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f)
-						{
-							continue;
-						}
-
-						put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2]);
-						covers_cell = true;
-					}
-				}
-
-				if (!covers_cell)
-				{
-					put_corners();
-				}
-			}
-
-			std::vector<std::vector<std::uint32_t>> tiles(static_cast<std::size_t>(tiles_x) * tiles_y);
-			for (auto y = 0u; y < tiles_y; y++)
-			{
-				for (auto x = 0u; x < tiles_x; x++)
-				{
-					tiles[static_cast<std::size_t>(y) * tiles_x + x] = encode_shadow_block(grid, x * 128, y * 128, 128);
-				}
-			}
+				tiles[index] = encode_shadow_block(tile, 0, 0, tile.width());
+			});
 
 			const unsigned int scales[3] = {8, 2, 1}; // root cells per tile and axis of each tree level
 			std::uint32_t root_offsets[3]{};
@@ -1432,13 +1504,13 @@ namespace zonetool::t9::converter::t7::sun
 
 			for (auto level = 0; level < 3; level++)
 			{
-				const auto width = tiles_x * scales[level];
+				const auto root_width = tiles_x * scales[level];
 				for (auto y = 0u; y < tiles_y * scales[level]; y++)
 				{
-					for (auto x = 0u; x < width; x++)
+					for (auto x = 0u; x < root_width; x++)
 					{
 						const auto tile = (y / scales[level]) * tiles_x + x / scales[level];
-						const auto address = root_offsets[level] + y * width + x;
+						const auto address = root_offsets[level] + y * root_width + x;
 						words[address] = tiles[tile].size() == 1 ? tiles[tile][0] : (1u << 25) | (tile_addresses[tile] - address); // root scale 1: cells across the whole tile
 					}
 				}
@@ -1468,7 +1540,7 @@ namespace zonetool::t9::converter::t7::sun
 			mip.dimensionInTiles[0] = static_cast<float>(tiles_x);
 			mip.dimensionInTiles[1] = static_cast<float>(tiles_y);
 			mip.inchesPerTexel = cell;
-			mip.spanInInches = grid.span;
+			mip.spanInInches = span;
 			mip.yaw = sun.yaw;
 			mip.pitch = sun.pitch;
 
@@ -1487,8 +1559,8 @@ namespace zonetool::t9::converter::t7::sun
 			std::memcpy(tree->fallback->elements, &shadow_tree_far, sizeof(std::uint32_t));
 			sst.shadowTree = tree;
 
-			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles of %g units, %zu triangles, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell * 128.0f,
-				triangles.size(), grid.span, words.size());
+			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell,
+				triangles.size(), span, words.size());
 			return true;
 		}
 
@@ -1509,6 +1581,56 @@ namespace zonetool::t9::converter::t7::sun
 				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
 		}
 
+		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
+		{
+			const auto& air = state.atmosphere;
+			if (air.groundRadius <= 1000.0f || air.topRadius <= air.groundRadius || air.rayleighHeight <= 0.0f || air.mieHeight <= 0.0f)
+			{
+				return {1.0f, 1.0f, 1.0f};
+			}
+
+			const auto up = std::sin(state.sunPitch * std::numbers::pi_v<float> / 180.0f);
+			const auto radius = std::clamp(air.altitudeOffset, air.groundRadius, air.topRadius);
+			const auto get_depth = [&](const float scale_height)
+			{
+				const auto x = std::sqrt(radius / scale_height);
+				const auto chapman = (0.5f / x + x) * std::sqrt(std::numbers::pi_v<float> * 0.5f);
+				return chapman * scale_height * std::exp((air.groundRadius - radius) / scale_height) / ((chapman - 1.0f) * std::max(up, 0.0f) + 1.0f);
+			};
+
+			const auto rayleigh = get_depth(air.rayleighHeight);
+			const auto mie = get_depth(air.mieHeight);
+			std::array<float, 3> xyz{};
+			for (auto i = 0; i < 9; i++)
+			{
+				const auto passed = std::exp(-(rayleigh * air.rayleighExtinction[i] + mie * air.mieExtinction));
+				for (auto c = 0; c < 3; c++)
+				{
+					xyz[c] += passed * air.wavelengthToXyz[i][c];
+				}
+			}
+
+			std::array<float, 3> result{};
+			for (auto c = 0; c < 3; c++)
+			{
+				result[c] = std::max(air.xyzToRgb[c][0] * xyz[0] + air.xyzToRgb[c][1] * xyz[1] + air.xyzToRgb[c][2] * xyz[2], 0.0f);
+			}
+
+			return result;
+		}
+
+		std::array<float, 3> get_sun_light(const LightingVolumeState& state)
+		{
+			const auto transmittance = get_sun_transmittance(state);
+			std::array<float, 3> light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				light[c] = state.sunColor[c] * state.sunIntensity * transmittance[c] * comworld::light_unit_scale;
+			}
+
+			return light;
+		}
+
 		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
@@ -1521,13 +1643,13 @@ namespace zonetool::t9::converter::t7::sun
 			auto& settings = sun.settings[0];
 			settings.pitch = state.sunPitch;
 			settings.yaw = state.sunYaw;
-			const auto max_channel = std::max({state.sunColor[0], state.sunColor[1], state.sunColor[2]});
+			const auto light = get_sun_light(state);
+			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
 			{
-				settings.color[c] = max_channel > 0.0f ? state.sunColor[c] / max_channel : 0.0f;
+				settings.color[c] = settings.intensity > 0.0f ? light[c] / settings.intensity : 0.0f;
 			}
 
-			settings.intensity = state.sunIntensity * max_channel * comworld::light_unit_scale;
 			settings.specScale = 1.0f;
 			settings.penumbra_inches = 1.25f; // TODO: no T9 source, stock Biodome
 			settings.shadow = false;
@@ -1582,6 +1704,7 @@ namespace zonetool::t9::converter::t7::sun
 			bank.sunfogintensity = 1.0f;
 			bank.worldfogskysize = 65000.0f;
 
+			const auto sun_light = get_sun_light(state);
 			float extinction[3]{};
 			float mie[3]{};
 			float rayleigh[3]{};
@@ -1592,7 +1715,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
 				const auto share = extinction[c] > 0.0f ? extinction[c] / (extinction[c] + ground_density) : 0.0f;
 				const auto ambient = share * albedo * (1.0f - medium[15]) * medium[12 + c] + (1.0f - share) * ground[7 + c];
-				mie[c] = share * albedo * state.sunColor[c] * state.sunIntensity * medium[11];
+				mie[c] = share * albedo * sun_light[c] * medium[11];
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
 				extinction[c] += ground_density;
 				inscatter += mie[c] / 3.0f;
@@ -1671,7 +1794,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
-	void build(const Districts* asset, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, target::GfxWorld& world,
+	void build(const Districts* asset, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, const EntityList* entities, target::GfxWorld& world,
 		utils::memory::allocator& allocator)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -1739,7 +1862,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		if (source_state && build_shadow_tree(main.multiResSST[0], asset, terrain, main.sun.settings[0], world.mins, world.maxs, map_name, allocator))
+		if (source_state && build_shadow_tree(main.multiResSST[0], asset, terrain, main.sun.settings[0], world.mins, world.maxs, mapents::find_minimap_frame(entities), map_name, allocator))
 		{
 			main.sun.settings[0].shadow = true;
 		}
