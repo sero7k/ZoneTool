@@ -564,7 +564,7 @@ namespace zonetool::t7
 					}
 
 					DirectX::ScratchImage mips;
-					if (FAILED(DirectX::GenerateMipMaps(*s, DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+					if (FAILED(DirectX::GenerateMipMaps(*s, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 					{
 						ZONETOOL_WARNING("image \"%s\": mip generation failed for the packed spec/gloss", spec_name.data());
 						return;

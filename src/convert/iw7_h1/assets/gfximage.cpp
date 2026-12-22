@@ -300,7 +300,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 					return false;
 				}
 			}
-			else if (FAILED(DirectX::GenerateMipMaps(rgba.GetImages(), rgba.GetImageCount(), metadata, DirectX::TEX_FILTER_BOX, 0, mips)))
+			else if (FAILED(DirectX::GenerateMipMaps(rgba.GetImages(), rgba.GetImageCount(), metadata, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 			{
 				ZONETOOL_WARNING("Cannot make the mip levels of image \"%s\"", name.data());
 				return false;

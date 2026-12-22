@@ -1280,7 +1280,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			}
 
 			DirectX::ScratchImage mips;
-			if (FAILED(DirectX::GenerateMipMaps(base.GetImages(), base.GetImageCount(), base.GetMetadata(), DirectX::TEX_FILTER_BOX, 0, mips)))
+			if (FAILED(DirectX::GenerateMipMaps(base.GetImages(), base.GetImageCount(), base.GetMetadata(), DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 			{
 				return {};
 			}
