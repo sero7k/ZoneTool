@@ -28,6 +28,7 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 |---|---|
 | c139 | `542a66e` |
 | c140 | `8152bfe` |
+| c141 | `5c54b9c` |
 
 ## Convert and install the map
 
@@ -61,7 +62,6 @@ Start BOIII. Select Multiplayer, Custom Games, Change Map, Custom Maps, Standoff
 
 - Doors and vehicles that break, and breakable props. They are static models.
 - Scene animations. The props stand still.
-- Bot jumps, mantles and drops. Bots walk only.
 - The Cold War music and announcer.
 - Safeguard spawns. Cold War has no data for them.
 
