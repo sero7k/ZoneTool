@@ -299,6 +299,20 @@ namespace zonetool::t9::converter::t7::mapents
 				}
 			}
 
+			for (const auto& entity : entities)
+			{
+				const auto is_zone_spawn = std::ranges::any_of(entity, [](const auto& key)
+				{
+					return key.first.starts_with("koth_zone_") && key.second == "1";
+				});
+
+				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && find_value(entity, "tdm") != "1" && find_value(entity, "useAsStartSpawn") != "1")
+				{
+					auto& spawn = spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised));
+					spawn.emplace_back("script_gameobjectname", "koth");
+				}
+			}
+
 			if (raised)
 			{
 				ZONETOOL_INFO("mapents \"%s\": %u spawn points raised out of the collision", map_name.data(), raised);
@@ -406,6 +420,231 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			return triggers;
+		}
+
+		bool is_inside_hull(const trigger& trigger, const std::size_t index, const float x, const float y)
+		{
+			const auto& hull = trigger.hulls[index];
+			if (std::abs(x - hull.bounds.midPoint[0]) > hull.bounds.halfSize[0] || std::abs(y - hull.bounds.midPoint[1]) > hull.bounds.halfSize[1])
+			{
+				return false;
+			}
+
+			return std::ranges::all_of(std::span(trigger.slabs).subspan(hull.firstSlab, hull.slabCount), [&](const target::TriggerSlab& slab)
+			{
+				return std::abs(slab.dir[2]) > 0.1f || std::abs(x * slab.dir[0] + y * slab.dir[1] - slab.midPoint) <= slab.halfSize;
+			});
+		}
+
+		std::vector<std::array<float, 2>> make_hull_outline(const trigger& trigger, const std::size_t index)
+		{
+			const auto& hull = trigger.hulls[index];
+			const auto& mid = hull.bounds.midPoint;
+			const auto& half = hull.bounds.halfSize;
+			std::vector<std::array<float, 2>> outline{{mid[0] - half[0], mid[1] - half[1]}, {mid[0] + half[0], mid[1] - half[1]},
+				{mid[0] + half[0], mid[1] + half[1]}, {mid[0] - half[0], mid[1] + half[1]}};
+
+			const auto clip = [&](const float normal_x, const float normal_y, const float distance)
+			{
+				std::vector<std::array<float, 2>> clipped;
+				for (auto i = 0ull; i < outline.size(); i++)
+				{
+					const auto& a = outline[i];
+					const auto& b = outline[(i + 1) % outline.size()];
+					const auto side_a = a[0] * normal_x + a[1] * normal_y - distance;
+					const auto side_b = b[0] * normal_x + b[1] * normal_y - distance;
+					if (side_a <= 0.0f)
+					{
+						clipped.push_back(a);
+					}
+
+					if ((side_a < 0.0f && side_b > 0.0f) || (side_a > 0.0f && side_b < 0.0f))
+					{
+						const auto fraction = side_a / (side_a - side_b);
+						clipped.push_back({a[0] + (b[0] - a[0]) * fraction, a[1] + (b[1] - a[1]) * fraction});
+					}
+				}
+
+				outline = std::move(clipped);
+			};
+
+			for (const auto& slab : std::span(trigger.slabs).subspan(hull.firstSlab, hull.slabCount))
+			{
+				if (std::abs(slab.dir[2]) <= 0.1f)
+				{
+					clip(slab.dir[0], slab.dir[1], slab.midPoint + slab.halfSize);
+					clip(-slab.dir[0], -slab.dir[1], slab.halfSize - slab.midPoint);
+				}
+			}
+
+			return outline;
+		}
+
+		std::vector<entity> make_zone_edge_markers(const trigger& zone, const std::string& targetname, const clipmap::ground_query* ground)
+		{
+			constexpr auto spacing = 64.0f; // stock zones, mp_sector and mp_biodome
+			const auto origin = parse_origin(find_value(zone.keys, "origin"));
+			std::vector<entity> markers;
+			for (auto i = 0ull; i < zone.hulls.size(); i++)
+			{
+				const auto outline = make_hull_outline(zone, i);
+				const auto bottom = origin[2] + zone.hulls[i].bounds.midPoint[2] - zone.hulls[i].bounds.halfSize[2];
+				for (auto edge = 0ull; edge < outline.size(); edge++)
+				{
+					const auto& a = outline[edge];
+					const auto& b = outline[(edge + 1) % outline.size()];
+					const auto length = std::hypot(b[0] - a[0], b[1] - a[1]);
+					const auto count = static_cast<int>(length / spacing);
+					const std::array<float, 2> inward{-(b[1] - a[1]) / length, (b[0] - a[0]) / length};
+					for (auto step = 0; step < count; step++)
+					{
+						const auto fraction = (static_cast<float>(step) + 0.5f) / static_cast<float>(count);
+						const auto x = a[0] + (b[0] - a[0]) * fraction;
+						const auto y = a[1] + (b[1] - a[1]) * fraction;
+						auto covered = false;
+						for (auto other = 0ull; other < zone.hulls.size(); other++)
+						{
+							covered |= other != i && is_inside_hull(zone, other, x - inward[0] * 4.0f, y - inward[1] * 4.0f);
+						}
+
+						const auto world_x = origin[0] + x;
+						const auto world_y = origin[1] + y;
+						const auto floor = ground ? ground->find_surface_above(world_x, world_y, bottom - 32.0f, 80.0f) : std::nullopt;
+						const auto z = floor.value_or(bottom);
+						if (covered || (ground && (!floor || ground->is_blocked({world_x + inward[0] * 24.0f, world_y + inward[1] * 24.0f, z + 40.0f},
+							{world_x - inward[0] * 24.0f, world_y - inward[1] * 24.0f, z + 40.0f}))))
+						{
+							continue;
+						}
+
+						const auto yaw = std::atan2(inward[1], inward[0]) * 180.0f / std::numbers::pi_v<float>;
+						markers.push_back({{"classname", "script_struct"}, {"targetname", targetname}, {"script_gameobjectname", "koth"},
+							{"origin", std::format("{} {} {}", world_x, world_y, z)}, {"angles", std::format("0 {} 0", yaw < 0.0f ? yaw + 360.0f : yaw)},
+							{"script_fxid", "zoneEdgeMarker"}});
+					}
+				}
+			}
+
+			return markers;
+		}
+
+		std::vector<entity> make_hardpoint_entities(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
+			const std::string& map_name)
+		{
+			std::vector<entity> converted;
+			for (const auto& zone : entities)
+			{
+				const auto targetname = std::string(find_value(zone, "target"));
+				if (find_value(zone, "targetname") != "koth_zone_center" || find_value(zone, "classname") != "script_struct" || targetname.empty())
+				{
+					continue;
+				}
+
+				const auto center = parse_origin(find_value(zone, "origin"));
+				const auto found = std::ranges::find_if(triggers, [&](const trigger& candidate)
+				{
+					if (find_value(candidate.keys, "targetname") != "koth_zone_trigger")
+					{
+						return false;
+					}
+
+					const auto origin = parse_origin(find_value(candidate.keys, "origin"));
+					for (auto i = 0ull; i < candidate.hulls.size(); i++)
+					{
+						if (is_inside_hull(candidate, i, center[0] - origin[0], center[1] - origin[1]))
+						{
+							return true;
+						}
+					}
+
+					return false;
+				});
+
+				if (found == triggers.end())
+				{
+					ZONETOOL_WARNING("mapents \"%s\": no trigger for hardpoint zone \"%s\"", map_name.data(), targetname.data());
+					continue;
+				}
+
+				const auto markers = make_zone_edge_markers(*found, targetname, ground);
+				ZONETOOL_INFO("mapents \"%s\": %zu edge markers for hardpoint zone \"%s\"", map_name.data(), markers.size(), targetname.data());
+				converted.insert(converted.end(), markers.begin(), markers.end());
+			}
+
+			return converted;
+		}
+
+		const entity* find_entity(const std::vector<entity>& entities, const std::string_view targetname, const std::string_view key = {}, const std::string_view value = {})
+		{
+			const auto found = std::ranges::find_if(entities, [&](const entity& candidate)
+			{
+				return find_value(candidate, "targetname") == targetname && (key.empty() || find_value(candidate, key) == value);
+			});
+
+			return found != entities.end() ? &*found : nullptr;
+		}
+
+		std::vector<entity> make_uplink_entities(const std::vector<entity>& entities) // TODO: T9 has no uplink, stock places it at the B flag and the CTF flags (mp_biodome, mp_apartments, mp_spire)
+		{
+			const auto* middle_flag = find_entity(entities, "flag_primary", "script_label", "_b");
+			const auto* allies_flag = find_entity(entities, "ctf_flag_allies");
+			const auto* axis_flag = find_entity(entities, "ctf_flag_axis");
+			if (!middle_flag || !allies_flag || !axis_flag)
+			{
+				return {};
+			}
+
+			const auto raise = [](const entity& source, const float height)
+			{
+				const auto origin = parse_origin(find_value(source, "origin"));
+				return std::format("{} {} {}", origin[0], origin[1], origin[2] + height);
+			};
+
+			return
+			{
+				{{"classname", "trigger_box"}, {"targetname", "ball_start"}, {"script_gameobjectname", "ball"}, {"origin", raise(*middle_flag, 32.0f)},
+					{"length", "48"}, {"width", "48"}, {"height", "48"}},
+				{{"classname", "trigger_radius"}, {"targetname", "ball_goal_allies"}, {"script_gameobjectname", "ball"}, {"origin", raise(*allies_flag, 124.0f)},
+					{"radius", "70"}, {"height", "128"}},
+				{{"classname", "trigger_radius"}, {"targetname", "ball_goal_axis"}, {"script_gameobjectname", "ball"}, {"origin", raise(*axis_flag, 124.0f)},
+					{"radius", "70"}, {"height", "128"}},
+			};
+		}
+
+		std::vector<entity> make_winner_circle(const std::vector<entity>& spawns) // TODO: T9 has no winner structs, the first start spawn group takes the stock layout
+		{
+			std::array<float, 3> center{};
+			std::array<float, 2> forward{};
+			auto count = 0.0f;
+			for (const auto& spawn : spawns)
+			{
+				if (find_value(spawn, "classname") != "mp_tdm_spawn_allies_start")
+				{
+					continue;
+				}
+
+				const auto origin = parse_origin(find_value(spawn, "origin"));
+				const auto yaw = parse_origin(find_value(spawn, "angles"))[1] * std::numbers::pi_v<float> / 180.0f;
+				center = {center[0] + origin[0], center[1] + origin[1], center[2] + origin[2]};
+				forward = {forward[0] + std::cos(yaw), forward[1] + std::sin(yaw)};
+				count++;
+			}
+
+			if (count == 0.0f)
+			{
+				return {};
+			}
+
+			const auto yaw = std::atan2(forward[1], forward[0]);
+			const auto place = [&](const char* targetname, const float x, const float y)
+			{
+				return entity{{"classname", "script_struct"}, {"targetname", targetname},
+					{"origin", std::format("{} {} {}", center[0] / count + x * std::cos(yaw) - y * std::sin(yaw), center[1] / count + x * std::sin(yaw) + y * std::cos(yaw),
+						center[2] / count)},
+					{"angles", std::format("0 {} 0", yaw * 180.0f / std::numbers::pi_v<float>)}};
+			};
+
+			return {place("endgame_top_players_struct", 0.0f, 0.0f), place("TopPlayer1", 0.0f, 0.0f), place("TopPlayer2", -54.8f, -40.4f), place("TopPlayer3", -54.1f, 41.0f)};
 		}
 
 		std::optional<entity> make_glass(const entity& source, const std::vector<glasses::pane>& panes)
@@ -528,6 +767,14 @@ namespace zonetool::t9::converter::t7::mapents
 			for (const auto& spawn : spawns)
 			{
 				text += make_entity_text(spawn);
+			}
+
+			for (const auto& converted : {make_hardpoint_entities(entities, triggers, ground, map_name), make_uplink_entities(entities), make_winner_circle(spawns)})
+			{
+				for (const auto& entity : converted)
+				{
+					text += make_entity_text(entity);
+				}
 			}
 
 			for (const auto& effect : effects)
@@ -773,7 +1020,9 @@ namespace zonetool::t9::converter::t7::mapents
 		for (auto i = 0ull; entities && entities->groups && i < entities->groupCount; i++)
 		{
 			const auto& group = entities->groups[i];
-			if (find_value(read_entity(group), "classname") != "script_brushmodel")
+			const auto source = read_entity(group);
+			const auto classname = find_value(source, "classname");
+			if (classname != "script_brushmodel" && classname != "heli_height_lock")
 			{
 				continue;
 			}
