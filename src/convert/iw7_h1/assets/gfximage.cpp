@@ -244,8 +244,9 @@ namespace zonetool::iw7::converter::h1::gfximage
 			image.levelCount = static_cast<unsigned char>(metadata.mipLevels);
 			image.name = name.data();
 
+			const auto whole_blocks = !DirectX::IsCompressed(metadata.format) || (metadata.width % 32 == 0 && metadata.height % 32 == 0); // each of the 4 streams
 			const auto streamed = !cube && category == target::IMG_CATEGORY_LOAD_FROM_FILE && std::max(metadata.width, metadata.height) >= 512
-				&& metadata.mipLevels >= 4;
+				&& metadata.mipLevels >= 4 && whole_blocks;
 			if (!streamed)
 			{
 				image.dataLen1 = static_cast<unsigned int>(chain.GetPixelsSize());
