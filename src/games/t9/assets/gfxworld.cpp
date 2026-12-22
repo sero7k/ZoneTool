@@ -319,17 +319,17 @@ namespace zonetool::t9
 
 		read_list(reader, asset->values4, 3);
 
-		if (const auto lights = read_list(reader, asset->lights, 7))
+		if (const auto decals = read_list(reader, asset->volumeDecals, 7))
 		{
-			for (auto i = 0u; i < asset->lights.count; i++)
+			for (auto i = 0u; i < asset->volumeDecals.count; i++)
 			{
-				reader.read_asset(ASSET_TYPE_MATERIAL, lights[i].material1);
-				reader.read_asset(ASSET_TYPE_MATERIAL, lights[i].material2);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material1);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material2);
 			}
 		}
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);
-		reader.read_array(asset->runtimeLights, 7, asset->lights.count);
+		reader.read_array(asset->runtimeVolumeDecals, 7, asset->volumeDecals.count);
 		reader.pop_stream();
 
 		if (const auto decals = read_list(reader, asset->decals, 7))
@@ -356,7 +356,7 @@ namespace zonetool::t9
 		reader.read_array(asset->data2, 0, asset->data2Size);
 		reader.pop_stream();
 
-		reader.read_asset(ASSET_TYPE_IMAGE, asset->image2);
+		reader.read_asset(ASSET_TYPE_IMAGE, asset->volumeDecalRevealTexture);
 		read_volumes(reader, asset->volumes);
 		read_runtime_grid(reader, asset->runtimeGrid);
 		read_cell_data(reader, asset->cellData);
@@ -380,8 +380,8 @@ namespace zonetool::t9
 		read_list(reader, asset->values9, 3);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image3);
 		read_list(reader, asset->values10, 3);
-		read_list(reader, asset->values11, 3);
-		read_list(reader, asset->values12, 3);
+		read_list(reader, asset->toneTrims, 3);
+		read_list(reader, asset->colorRecords, 3);
 		read_list(reader, asset->values13, 3);
 		read_list(reader, asset->values14, 3);
 		read_list(reader, asset->values15, 3);

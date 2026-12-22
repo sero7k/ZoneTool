@@ -2648,6 +2648,271 @@ namespace zonetool::t7
 		char unknown14[4];
 	};
 
+	struct hkVector4
+	{
+		float v[4];
+	};
+
+	struct hkAabb
+	{
+		hkVector4 min;
+		hkVector4 max;
+	};
+
+	template <typename T>
+	struct hkArray
+	{
+		T* data;
+		std::int32_t size;
+		std::uint32_t capacityAndFlags;
+	};
+
+	struct hkReferencedObject
+	{
+		void* vtable;
+		std::uint16_t memSizeAndFlags;
+		std::int16_t referenceCount;
+		char __pad0[4];
+	};
+
+	struct hkStringObject : hkReferencedObject
+	{
+		const char* string;
+	};
+
+	struct hkcdStaticTreeNode6
+	{
+		std::uint8_t xyz[3];
+		std::uint8_t hiData;
+		std::uint8_t loData[2];
+	};
+
+	struct hkcdStaticTreeStorage6
+	{
+		hkArray<hkcdStaticTreeNode6> nodes;
+		hkAabb domain;
+	};
+
+	struct hkcdStaticAabbTree : hkReferencedObject
+	{
+		char unknown10[8];
+		hkcdStaticTreeStorage6* tree;
+	};
+
+	enum hkaiNavMeshEdgeFlags : std::uint8_t
+	{
+		HKAI_EDGE_ORIGINAL = 0x4,
+		HKAI_EDGE_USER = 0x10,
+	};
+
+	struct hkaiNavMeshFace
+	{
+		std::int32_t startEdgeIndex;
+		std::int32_t startUserEdgeIndex;
+		std::int16_t numEdges;
+		std::int16_t numUserEdges;
+		std::int16_t clusterIndex;
+		std::uint16_t padding;
+	};
+
+	struct hkaiNavMeshEdge
+	{
+		std::int32_t a;
+		std::int32_t b;
+		std::uint32_t oppositeEdge;
+		std::uint32_t oppositeFace;
+		std::uint8_t flags;
+		std::uint8_t paddingByte;
+		std::uint16_t userEdgeCost;
+	};
+
+	struct hkaiNavMeshFaceData
+	{
+		std::uint32_t material;
+		std::uint32_t unknown4;
+	};
+
+	struct hkaiNavMesh : hkReferencedObject
+	{
+		hkArray<hkaiNavMeshFace> faces;
+		hkArray<hkaiNavMeshEdge> edges;
+		hkArray<hkVector4> vertices;
+		hkArray<void> streamingSets;
+		hkArray<hkaiNavMeshFaceData> faceData;
+		hkArray<std::uint32_t> edgeData;
+		std::int32_t faceDataStriding;
+		std::int32_t edgeDataStriding;
+		std::uint8_t flags;
+		char __pad1[7];
+		hkAabb aabb;
+		float erosionRadius;
+		char __pad2[4];
+		std::uint64_t userData;
+	};
+
+	struct hkaiStaticTreeNavMeshQueryMediator : hkReferencedObject
+	{
+		hkcdStaticAabbTree* tree;
+		hkaiNavMesh* navMesh;
+	};
+
+	struct hkaiUserEdgePairArray : hkReferencedObject
+	{
+		hkArray<void> pairs;
+	};
+
+	struct hkaiNavMeshClearanceCacheSeeder : hkReferencedObject
+	{
+		hkArray<void> caches;
+	};
+
+	struct hkaiDirectedGraphNode
+	{
+		std::int32_t startEdgeIndex;
+		std::int32_t numEdges;
+	};
+
+	struct hkaiDirectedGraphEdge
+	{
+		std::uint16_t cost;
+		std::uint16_t flags;
+		std::uint32_t target;
+	};
+
+	struct hkaiDirectedGraphExplicitCost : hkReferencedObject
+	{
+		hkArray<hkVector4> positions;
+		hkArray<hkaiDirectedGraphNode> nodes;
+		hkArray<hkaiDirectedGraphEdge> edges;
+		hkArray<std::uint32_t> nodeData;
+		hkArray<std::uint32_t> edgeData;
+		std::int32_t nodeDataStriding;
+		std::int32_t edgeDataStriding;
+		hkArray<void> streamingSets;
+	};
+
+	struct hkaiNavMeshSimplificationSettings
+	{
+		char unknown0[0x80];
+		hkArray<hkVector4> userVertices;
+		bool saveInputSnapshot;
+		char __pad0[7];
+		const char* snapshotFilename;
+	};
+
+	struct hkaiNavMeshGenerationSettings : hkReferencedObject
+	{
+		float characterHeight;
+		char __pad1[0xC];
+		hkVector4 up;
+		char unknown30[0x60];
+		char regionPruningSettings[0x10];
+		hkArray<hkVector4> regionSeedPoints;
+		hkArray<void> regionConnections;
+		std::uint8_t wallClimbingSettings[2];
+		char __pad2[0xE];
+		hkAabb boundsAabb;
+		hkArray<void*> carvers;
+		hkArray<void*> painters;
+		void* painterOverlapCallback;
+		std::uint32_t defaultConstructionProperties;
+		char __pad3[4];
+		hkArray<void> materialMap;
+		bool fixupOverlappingTriangles;
+		char unknown131[0x1B];
+		std::uint8_t characterWidthUsage;
+		bool enableSimplification;
+		char __pad4[2];
+		hkaiNavMeshSimplificationSettings simplificationSettings;
+		std::int32_t carvedMaterial;
+		std::int32_t carvedCuttingMaterial;
+		char unknown1F8[0x10];
+		hkArray<void> overrideSettings;
+		char __pad5[8];
+	};
+
+	struct hkaiNavVolumeGenerationSettings : hkReferencedObject
+	{
+		hkAabb volumeAabb;
+		float maxHorizontalRange;
+		float maxVerticalRange;
+		char __pad1[8];
+		hkVector4 up;
+		float characterHeight;
+		float characterDepth;
+		float characterWidth;
+		float cellWidth;
+		std::uint8_t resolutionRoundingMode;
+		std::uint16_t maxChunkSize[3];
+		bool doGreedyMergeAfterCombine;
+		char __pad2[7];
+		void* chunkDomainCallback;
+		float border;
+		bool useBorderCells;
+		char __pad3[3];
+		float nodeWeight;
+		float edgeWeight;
+		bool estimateNewEdges;
+		char __pad4[3];
+		std::int32_t iterationsStabilizationThreshold;
+		float iterationsStabilizationFraction;
+		std::int32_t maxMergingIterations;
+		std::int32_t randomSeed;
+		float multiplier;
+		bool useSimpleFirstMergePass;
+		char __pad5[3];
+		float minRegionVolume;
+		float minDistanceToSeedPoints;
+		char __pad6[4];
+		hkArray<hkVector4> regionSeedPoints;
+		std::int32_t defaultConstructionInfo[3];
+		char __pad7[4];
+		hkArray<void> materialMap;
+		hkArray<void*> carvers;
+		hkArray<void*> painters;
+		bool saveInputSnapshot;
+		char __pad8[7];
+		const char* snapshotFilename;
+	};
+
+	struct hkaiNavVolumeCell
+	{
+		std::uint16_t min[3];
+		std::int16_t numEdges;
+		std::uint16_t max[3];
+		std::int32_t startEdgeIndex;
+		std::int32_t data;
+	};
+
+	struct hkaiNavVolumeEdge
+	{
+		std::uint16_t userEdgeInfoIndex;
+		std::uint8_t flags;
+		std::uint32_t oppositeCell;
+	};
+
+	struct hkaiNavVolume : hkReferencedObject
+	{
+		hkArray<hkaiNavVolumeCell> cells;
+		hkArray<hkaiNavVolumeEdge> edges;
+		hkArray<void> userEdgeInfos;
+		hkArray<std::int32_t> userEdgeData;
+		hkArray<void> streamingSets;
+		hkAabb aabb;
+		hkVector4 quantizationScale;
+		hkVector4 quantizationOffset;
+		std::int32_t res[3];
+		std::int32_t userEdgeDataStriding;
+		std::uint64_t userData;
+		char __pad1[8];
+	};
+
+	struct hkaiAabbTreeNavVolumeMediator : hkReferencedObject
+	{
+		hkaiNavVolume* navVolume;
+		hkcdStaticAabbTree* tree;
+	};
+
 	struct HavokBlob
 	{
 		std::uint32_t size;
@@ -5854,6 +6119,17 @@ namespace zonetool::t7
 	static_assert(sizeof(CosmeticVariant) == 0xE0);
 	static_assert(sizeof(AttachmentCosmeticVariant) == 0x18);
 	static_assert(sizeof(NavMeshData) == 0x68);
+	static_assert(sizeof(hkcdStaticTreeStorage6) == 0x30);
+	static_assert(sizeof(hkaiNavMesh) == 0xB0);
+	static_assert(sizeof(hkaiDirectedGraphExplicitCost) == 0x78);
+	static_assert(offsetof(hkaiNavMeshGenerationSettings, simplificationSettings) == 0x150);
+	static_assert(offsetof(hkaiNavMeshGenerationSettings, overrideSettings) == 0x208);
+	static_assert(sizeof(hkaiNavMeshGenerationSettings) == 0x220);
+	static_assert(offsetof(hkaiNavVolumeGenerationSettings, chunkDomainCallback) == 0x70);
+	static_assert(offsetof(hkaiNavVolumeGenerationSettings, minRegionVolume) == 0xA4);
+	static_assert(sizeof(hkaiNavVolumeGenerationSettings) == 0x110);
+	static_assert(sizeof(hkaiNavVolumeCell) == 0x18);
+	static_assert(sizeof(hkaiNavVolume) == 0xC0);
 	static_assert(sizeof(NavVolume) == 0x48);
 	static_assert(sizeof(SharedWeaponSounds) == 0xF0);
 	static_assert(sizeof(ComPrimaryLight) == 0x234);
