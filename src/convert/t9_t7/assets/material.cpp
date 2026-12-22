@@ -415,7 +415,7 @@ namespace zonetool::t9::converter::t7::material
 			const std::string cull = flags & TECHSET_FLAG_TWO_SIDED ? "_nocull" : "";
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
 			std::vector<std::string> bases;
-			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
+			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
 				bases = {"lit_alphatest" + cull, "lit_alphatest"};
 			}
@@ -465,9 +465,21 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		std::optional<std::array<float, 2>> read_roughness_range(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name)
+		{
+			auto range = find_constant_value<std::array<float, 2>>(asset, instance, name);
+			if (range)
+			{
+				(*range)[0] = std::max((*range)[0], 0.001f);
+				(*range)[1] = std::max((*range)[1], (*range)[0] + 0.001f); // the T9 shader has no inverted range
+			}
+
+			return range;
+		}
+
 		std::optional<std::array<float, 2>> get_gloss_range(const Material* asset, const std::optional<material_instance>& instance, const gloss_layer& layer, const target::Material* donor)
 		{
-			const auto roughness = find_constant_value<std::array<float, 2>>(asset, instance, layer.range);
+			const auto roughness = read_roughness_range(asset, instance, layer.range);
 			if (!roughness)
 			{
 				return {};
@@ -654,7 +666,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				const auto* map = find_texture(asset, layer.slot);
-				const auto range = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), layer.range);
+				const auto range = read_roughness_range(asset, read_material_instance(asset), layer.range);
 				return map && range ? image::dump_gloss(map->image, *range) : std::nullopt;
 			}
 
@@ -1608,14 +1620,12 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_terrain(const TerrainLayer& layer, const bool overlay)
 	{
 		const auto* asset = resolve(layer.material);
-		terrain_layers[asset] = &layer;
-		if (!overlay)
-		{
-			return dump_world(asset);
-		}
-
 		load_donors();
-		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", find_donor_techset("wc/", "lit_decal", asset)); // vertex alpha blend
+		terrain_layers[asset] = &layer;
+		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
+		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
+		terrain_layers.erase(asset);
+		return converted;
 	}
 
 	std::string dump_cable()

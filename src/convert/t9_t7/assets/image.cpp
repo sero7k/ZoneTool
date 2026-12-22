@@ -586,7 +586,7 @@ namespace zonetool::t9::converter::t7::image
 		mask = mask ? resolve(mask) : nullptr;
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
-			map ? xhash_name(map->name) : std::format("{}{}{}", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight);
+			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight);
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -646,7 +646,8 @@ namespace zonetool::t9::converter::t7::image
 					{
 						value = std::clamp(value, 0.0f, 1.0f);
 						const auto twice = 2.0f * layer[c];
-						value = bright ? std::sqrt(value) * std::max(twice - 1.0f, 0.0f) + 2.0f * value * (1.0f - layer[c]) : (value * (1.0f - twice) + twice) * value; // t9_iw8 dump_layered_color
+						const auto blended = bright ? std::sqrt(value) * std::max(twice - 1.0f, 0.0f) + 2.0f * value * (1.0f - layer[c]) : (value * (1.0f - twice) + twice) * value; // t9_iw8 dump_layered_color
+						value = std::lerp(value, blended, detail_surface ? 1.0f : base[3]);
 					}
 
 					texel[c] = encode_srgb(value);
