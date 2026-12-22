@@ -81,17 +81,23 @@ namespace zonetool::t7
 				{
 					auto level_width = std::max(1u, width >> level);
 					auto level_height = std::max(1u, height >> level);
-					if (padded)
+					const auto padded_blocks = padded && DirectX::IsCompressed(format); // 8x8 blocks, mod tools zones
+					if (padded_blocks)
 					{
-						const auto unit = DirectX::IsCompressed(format) ? 32u : 8u; // 8x8 blocks, mod tools zones
-						level_width = (level_width + unit - 1) / unit * unit;
-						level_height = (level_height + unit - 1) / unit * unit;
+						level_width = (level_width + 31) / 32 * 32;
+						level_height = (level_height + 31) / 32 * 32;
 					}
 
 					level_pitch out;
 					if (FAILED(DirectX::ComputePitch(format, level_width, level_height, out.row, out.slice)))
 					{
 						return {};
+					}
+
+					if (padded && !padded_blocks)
+					{
+						out.row = (out.row + 63) / 64 * 64; // rows of 64 bytes, at least 4 of them
+						out.slice = out.row * std::max(4u, level_height);
 					}
 					return out;
 				}
