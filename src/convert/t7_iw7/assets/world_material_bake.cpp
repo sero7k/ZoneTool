@@ -3161,6 +3161,13 @@ namespace zonetool::t7
 					}
 				}
 
+				const auto colours_albedo = [](const material_program& prog, const std::uint32_t slot)
+				{
+					const auto& outputs = prog.taint.output_textures[prog.target_reg[0] >= 0 ? prog.target_reg[0] : 0];
+					const auto albedo = outputs[0] | outputs[1] | outputs[2];
+					return albedo.test(slot * 4) || albedo.test(slot * 4 + 1) || albedo.test(slot * 4 + 2) || albedo.test(slot * 4 + 3);
+				};
+
 				const auto texel = 1.0f / 4096.0f;
 				std::uint32_t period[2] = { 1, 1 };
 				double density[2] = { 0.0, 0.0 };
@@ -3170,6 +3177,10 @@ namespace zonetool::t7
 				{
 					const auto* t = binding_by_slot(*prog, probe.texture_slot);
 					if (!t || !t->image || (p.detail && t->name == "detailMap"))
+					{
+						continue;
+					}
+					if (p.multiply && !p.identity && !colours_albedo(*prog, probe.texture_slot))
 					{
 						continue;
 					}
