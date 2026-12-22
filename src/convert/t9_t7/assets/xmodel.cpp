@@ -158,6 +158,13 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
+			auto has_whole_glass = false;
+			for (auto i = 0u; i < mesh->entryCount; i++)
+			{
+				const auto* material = find_material(asset, slot, i);
+				has_whole_glass |= material && material::get_glass(material) == material::glass_state::whole;
+			}
+
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
@@ -167,6 +174,16 @@ namespace zonetool::t9::converter::t7::xmodel
 				if (!material || !entry.triCount || !entry.vertCount)
 				{
 					continue;
+				}
+
+				if (material::get_glass(material) == material::glass_state::cracked)
+				{
+					ZONETOOL_INFO("XModel \"%s\" slot %zu: cracked glass \"%s\"%s", model_name.data(), slot, xhash_name(material->name).data(),
+						has_whole_glass ? " left out, the model also has the whole pane" : "");
+					if (has_whole_glass) // damage state, shown by the destructible
+					{
+						continue;
+					}
 				}
 
 				if (!mesh_entry_fits(mesh->surface, *data, entry))

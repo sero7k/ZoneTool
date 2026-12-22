@@ -14,6 +14,13 @@ namespace zonetool::t9::converter::t7::material
 		trans,
 	};
 
+	enum class glass_state
+	{
+		none,
+		whole,
+		cracked,
+	};
+
 	struct material_instance
 	{
 		std::span<const std::uint8_t> data;
@@ -51,6 +58,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
 	bool is_impostor(const Material* asset);
+	glass_state get_glass(const Material* asset);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);

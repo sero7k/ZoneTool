@@ -1366,6 +1366,18 @@ namespace zonetool::t9::converter::t7::material
 		return has_swapped_color_and_normal(resolve(source));
 	}
 
+	glass_state get_glass(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		if (get_world_list(asset) != world_list::trans)
+		{
+			return glass_state::none;
+		}
+
+		const auto plain_mask = find_constant_value<float>(asset, {}, "alphaRevealSoftEdge").value_or(0.0f) >= 1.0f; // no threshold against the vertex alpha
+		return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) && plain_mask ? glass_state::cracked : glass_state::whole;
+	}
+
 	std::string dump(const Material* source)
 	{
 		const auto* asset = resolve(source);

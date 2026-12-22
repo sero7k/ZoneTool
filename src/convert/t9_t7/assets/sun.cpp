@@ -26,6 +26,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto reflection_probe_size = 256u;
 		const auto reflection_probe_levels = 7u;
+		const auto sky_yaw_offset = 74.0f; // TODO: measured on Standoff (picture centre at yaw 217 in BO3, 143 in T9)
 		const auto min_max_size = 512u;
 		const auto min_max_levels = 9u;
 
@@ -532,6 +533,21 @@ namespace zonetool::t9::converter::t7::sun
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
+		std::string turn_sky(const DirectX::Image& surface, const float yaw)
+		{
+			const auto blocks = surface.width / 4;
+			const auto shift = static_cast<std::size_t>(std::lround(yaw / 360.0f * static_cast<float>(blocks))) * 16;
+			std::string data(reinterpret_cast<const char*>(surface.pixels), surface.slicePitch);
+			for (auto row = 0u; row < surface.height / 4; row++)
+			{
+				const auto first = data.begin() + static_cast<std::ptrdiff_t>(row * surface.rowPitch);
+				const auto last = first + static_cast<std::ptrdiff_t>(blocks * 16);
+				std::rotate(first, last - static_cast<std::ptrdiff_t>(shift), last);
+			}
+
+			return data;
+		}
+
 		bool build_sky(target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& settings, const LightingModelRef& ref, const std::string& map_name,
 			utils::memory::allocator& allocator)
 		{
@@ -580,7 +596,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const std::string data(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
+			const auto data = turn_sky(*surface, sky_yaw_offset);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
@@ -639,259 +655,210 @@ namespace zonetool::t9::converter::t7::sun
 			return t9_probes;
 		}
 
-		struct grid_sample
+		using axis_colors = std::array<rgb, 6>; // +x -x +y -y +z -z, the D3D cube face order
+
+		std::optional<axis_colors> get_probe_light(const GfxImage* image) // the cube level that BO3 reads for diffuse light (cda0b752: level 6)
 		{
-			float l0[3];
-			float l1[3][3];
+			const auto cube = image ? make_probe_cube(image) : std::nullopt;
+			const auto level = 6u;
+			if (!cube || cube->size() <= level)
+			{
+				return {};
+			}
+
+			const auto size = reflection_probe_size >> level;
+			axis_colors colors{};
+			for (auto face = 0u; face < 6; face++)
+			{
+				const DirectX::Image surface{size, size, DXGI_FORMAT_BC6H_UF16, 16, 16, reinterpret_cast<std::uint8_t*>(const_cast<char*>((*cube)[level].data())) + face * 16};
+				DirectX::ScratchImage texels;
+				if (FAILED(DirectX::Decompress(surface, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+				{
+					return {};
+				}
+
+				const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
+				const auto middle = size / 2;
+				for (const auto i : {(middle - 1) * size + middle - 1, (middle - 1) * size + middle, middle * size + middle - 1, middle * size + middle})
+				{
+					for (auto c = 0; c < 3; c++)
+					{
+						colors[face][c] += values[i * 4 + c] * 0.25f;
+					}
+				}
+			}
+
+			return colors;
+		}
+
+		struct light_grid // T9 picture: the three axes side by side, the positive directions in the first half of the depth
+		{
+			DirectX::ScratchImage texels;
+			unsigned int dims[3];
+			unsigned int offset[3];
 		};
 
-		const LightingGridSet* find_grid_set(const Lighting* lighting)
+		std::optional<light_grid> load_light_grid(const LightingImageTriple& levels, const unsigned int* max_dims)
 		{
-			for (auto v = 0u; lighting && lighting->volumes && v < lighting->volumeCount; v++)
+			for (const auto* image : levels.images) // the grid at full, half and quarter size
 			{
-				for (const auto& set : lighting->volumes[v].gridSets)
-				{
-					if (set.gridCount && set.grids)
-					{
-						return &set;
-					}
-				}
-			}
-
-			return nullptr;
-		}
-
-		std::array<float, 3> to_grid_space(const LightingGrid& grid, const float* point)
-		{
-			const auto yaw = grid.angles[1] * std::numbers::pi_v<float> / 180.0f;
-			const auto x = point[0] - grid.origin[0];
-			const auto y = point[1] - grid.origin[1];
-			return {std::cos(yaw) * x + std::sin(yaw) * y, std::cos(yaw) * y - std::sin(yaw) * x, point[2] - grid.origin[2]};
-		}
-
-		bool sample_grid(const LightingGrid& grid, const std::array<float, 3>& local, grid_sample& result) // trilinear over set points, T9 SH order L00, L1y, L1z, L1x
-		{
-			const unsigned int size[3] = {grid.sizeX, grid.sizeY, grid.sizeZ};
-			unsigned int base[3]{};
-			float fraction[3]{};
-			for (auto a = 0; a < 3; a++)
-			{
-				const auto extent = std::max(grid.halfSize[a] * 2.0f, 1.0f);
-				const auto cell = std::clamp((local[a] + grid.halfSize[a]) / extent * size[a] - 0.5f, 0.0f, size[a] - 1.0f);
-				base[a] = std::min(static_cast<unsigned int>(cell), size[a] - 1);
-				fraction[a] = cell - base[a];
-			}
-
-			result = {};
-			auto total = 0.0f;
-			for (auto corner = 0u; corner < 8; corner++)
-			{
-				unsigned int index[3]{};
-				auto weight = 1.0f;
-				for (auto a = 0; a < 3; a++)
-				{
-					const auto upper = (corner >> a) & 1;
-					index[a] = std::min(base[a] + upper, size[a] - 1);
-					weight *= upper ? fraction[a] : 1.0f - fraction[a];
-				}
-
-				const auto& point = grid.points[(static_cast<std::size_t>(index[2]) * grid.sizeY + index[1]) * grid.sizeX + index[0]];
-				if (weight <= 0.0f || is_unset_point(point))
+				if (!image || image->mapType != MAPTYPE_3D)
 				{
 					continue;
 				}
 
-				float sh[4]{};
-				for (auto k = 0; k < 4; k++)
-				{
-					const auto value = half_float::half_to_float(point.sh[k]);
-					sh[k] = std::isfinite(value) ? value : 0.0f;
-				}
-
-				const float color[3] = {static_cast<float>(point.color & 0x3FF) / 1023.0f, static_cast<float>((point.color >> 10) & 0x3FF) / 1023.0f,
-					static_cast<float>((point.color >> 20) & 0x3FF) / 1023.0f};
-				for (auto c = 0; c < 3; c++)
-				{
-					result.l0[c] += weight * sh[0] * color[c];
-					result.l1[c][0] += weight * sh[3] * color[c];
-					result.l1[c][1] += weight * sh[1] * color[c];
-					result.l1[c][2] += weight * sh[2] * color[c];
-				}
-
-				total += weight;
-			}
-
-			if (total <= 0.0f)
-			{
-				return false;
-			}
-
-			for (auto c = 0; c < 3; c++)
-			{
-				result.l0[c] /= total;
-				for (auto& value : result.l1[c])
-				{
-					value /= total;
-				}
-			}
-
-			return true;
-		}
-
-		std::optional<grid_sample> sample_grid_set(const LightingGridSet& set, const float* point)
-		{
-			std::optional<grid_sample> best;
-			auto best_volume = FLT_MAX;
-			for (auto i = 0u; i < set.gridCount; i++)
-			{
-				const auto& grid = set.grids[i];
-				if (!grid.points || !grid.sizeX || !grid.sizeY || !grid.sizeZ)
+				light_grid grid{{}, {image->width / 3u, image->height, image->depth / 2u}, {}};
+				if (image != levels.images[2] && (grid.dims[0] > max_dims[0] || grid.dims[1] > max_dims[1] || grid.dims[2] > max_dims[2]))
 				{
 					continue;
 				}
 
-				const auto local = to_grid_space(grid, point);
-				if (std::abs(local[0]) > grid.halfSize[0] || std::abs(local[1]) > grid.halfSize[1] || std::abs(local[2]) > grid.halfSize[2])
+				const auto pixels = zonetool::t9::load_image(image);
+				if (pixels && pixels->GetMetadata().width == image->width && SUCCEEDED(DirectX::Decompress(pixels->GetImages(), pixels->GetImageCount(), pixels->GetMetadata(),
+					DXGI_FORMAT_R32G32B32A32_FLOAT, grid.texels)))
 				{
-					continue;
-				}
-
-				const auto volume = grid.halfSize[0] * grid.halfSize[1] * grid.halfSize[2];
-				grid_sample sample{};
-				if (volume < best_volume && sample_grid(grid, local, sample))
-				{
-					best = sample;
-					best_volume = volume;
+					return grid;
 				}
 			}
 
-			return best;
+			return {};
 		}
 
-		void build_light_grid_volume(target::GfxSunVolume& volume, const Lighting* lighting, const std::string& map_name, utils::memory::allocator& allocator)
+		void pack_light_grids(std::vector<std::optional<light_grid>>& grids, unsigned int* dims) // shelves in x and y, every grid starts at depth 0
 		{
-			const auto* set = find_grid_set(lighting);
-			if (!set)
+			std::vector<light_grid*> order;
+			for (auto& grid : grids)
 			{
-				return;
+				if (grid)
+				{
+					order.push_back(&*grid);
+				}
 			}
 
-			const auto cell_size = 128.0f;
+			std::ranges::stable_sort(order, std::ranges::greater(), [](const light_grid* grid) { return grid->dims[1]; });
+			const auto row_width = 512u;
+			auto x = 0u;
+			auto y = 0u;
+			auto row = 0u;
+			for (auto* grid : order)
+			{
+				if (x + grid->dims[0] > row_width)
+				{
+					x = 0;
+					y += row;
+					row = 0;
+				}
+
+				grid->offset[0] = x;
+				grid->offset[1] = y;
+				x += grid->dims[0];
+				row = std::max(row, grid->dims[1]);
+				dims[0] = std::max(dims[0], x);
+				dims[1] = std::max(dims[1], y + row);
+				dims[2] = std::max(dims[2], grid->dims[2]);
+			}
+		}
+
+		void build_probe_volumes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingImageTripleList& triples, const std::string& map_name,
+			utils::memory::allocator& allocator)
+		{
+			auto& probes = volume.reflectionProbes[0];
+			auto& map_box = probes.configs[0].config;
+			for (auto axis = 0; axis < 3; axis++) // the reaches of the T9 map box can have the other sign
+			{
+				const auto half = std::abs(map_box.size_min[axis] + map_box.size_max[axis]) * 0.5f;
+				map_box.origin[axis] = map_box.cullOrigin[axis];
+				map_box.size_min[axis] = map_box.size_max[axis] = half;
+			}
+
+			std::vector<std::optional<light_grid>> grids(probes.localReflectionProbeCount + 1);
+			for (auto i = 0u; triples.triples && i < grids.size() && i < triples.tripleCount; i++)
+			{
+				const unsigned int local_dims[3] = {24, 24, 16};
+				const unsigned int map_dims[3] = {128, 128, 32};
+				grids[i] = load_light_grid(triples.triples[i], i ? local_dims : map_dims);
+			}
+
 			unsigned int dims[3]{};
-			for (auto axis = 0; axis < 3; axis++)
+			pack_light_grids(grids, dims);
+			const auto loaded = static_cast<unsigned int>(std::ranges::count_if(grids, [](const auto& grid) { return grid.has_value(); }));
+			if (!loaded)
 			{
-				dims[axis] = std::clamp(static_cast<unsigned int>(std::ceil((set->maxs[axis] - set->mins[axis]) / cell_size)), 2u, axis == 2 ? 64u : 128u);
-			}
-
-			auto average = 0.0;
-			auto average_count = 0u;
-			std::vector<std::optional<grid_sample>> samples(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]);
-			for (auto z = 0u; z < dims[2]; z++)
-			{
-				for (auto y = 0u; y < dims[1]; y++)
-				{
-					for (auto x = 0u; x < dims[0]; x++)
-					{
-						const unsigned int index[3] = {x, y, z};
-						float point[3]{};
-						for (auto axis = 0; axis < 3; axis++)
-						{
-							point[axis] = set->mins[axis] + (set->maxs[axis] - set->mins[axis]) * index[axis] / (dims[axis] - 1);
-						}
-
-						auto& sample = samples[(static_cast<std::size_t>(z) * dims[1] + y) * dims[0] + x];
-						sample = sample_grid_set(*set, point);
-						if (sample)
-						{
-							average += (sample->l0[0] + sample->l0[1] + sample->l0[2]) / 3.0f;
-							average_count++;
-						}
-					}
-				}
-			}
-
-			if (!average_count || average <= 0.0)
-			{
+				ZONETOOL_WARNING("gfxworld \"%s\": no T9 light grid picture (%llu records), the probe volumes stay neutral", map_name.data(), static_cast<unsigned long long>(triples.tripleCount));
 				return;
 			}
 
-			constexpr auto sh_y0 = 0.28209479f;
-			constexpr auto sh_y1 = 0.48860251f;
-			const auto global = std::numbers::pi_v<float> * sh_y0 * static_cast<float>(average / average_count);
+			std::array<std::vector<std::uint32_t>, 3> texels;
+			for (auto& plane : texels)
+			{
+				plane.resize(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2] * 2, pack_r11g11b10({1.0f, 1.0f, 1.0f}));
+			}
+
+			auto lowest = FLT_MAX;
+			auto highest = 0.0f;
+			for (auto i = 0u; i < grids.size(); i++)
+			{
+				auto& probe = probes.configs[i];
+				if (!grids[i])
+				{
+					std::fill_n(probe.volumeCoordMul, 3, 0.0f);
+					std::fill_n(probe.volumeCoordAdd, 3, 0.0f);
+					continue;
+				}
+
+				const auto& grid = *grids[i];
+				const auto light = group.images && i < group.imageCount ? get_probe_light(group.images[i]) : std::nullopt;
+				auto sum = 0.0f;
+				for (auto z = 0u; z < grid.dims[2] * 2; z++)
+				{
+					const auto& slice = *grid.texels.GetImage(0, 0, z);
+					const auto negative = z / grid.dims[2];
+					for (auto y = 0u; y < grid.dims[1]; y++)
+					{
+						const auto* row = reinterpret_cast<const float*>(slice.pixels + y * slice.rowPitch);
+						for (auto x = 0u; x < grid.dims[0] * 3; x++)
+						{
+							const auto axis = x / grid.dims[0];
+							rgb ratio{};
+							for (auto c = 0; c < 3; c++) // BO3 multiplies the volume by the probe cube along the axis (cda0b752), T9 does not
+							{
+								ratio[c] = std::min(row[x * 4 + c] / std::max(light ? (*light)[axis * 2 + negative][c] : 1.0f, 0.001f), 64.0f);
+								sum += ratio[c];
+							}
+
+							const auto depth = z % grid.dims[2] + negative * dims[2];
+							texels[axis][(static_cast<std::size_t>(depth) * dims[1] + grid.offset[1] + y) * dims[0] + grid.offset[0] + x % grid.dims[0]] = pack_r11g11b10(ratio);
+						}
+					}
+				}
+
+				const auto mean = sum / static_cast<float>(grid.dims[0] * grid.dims[1] * grid.dims[2] * 18);
+				lowest = std::min(lowest, mean);
+				highest = std::max(highest, mean);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto depth = static_cast<float>(axis == 2 ? dims[2] * 2 : dims[axis]);
+					probe.volumeCoordMul[axis] = static_cast<float>(grid.dims[axis] - 1) / depth; // stock: (gridDim - 1) / texture size
+					probe.volumeCoordAdd[axis] = (static_cast<float>(grid.offset[axis]) + 0.5f) / depth;
+					probe.config.gridDim[axis] = grid.dims[axis];
+				}
+			}
+
 			const char* axes[] = {"x", "y", "z"};
 			target::GfxImage** images[] = {&volume.probeVolumes[0].X, &volume.probeVolumes[0].Y, &volume.probeVolumes[0].Z};
 			std::string data;
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				for (auto half = 0; half < 2; half++) // stock depth: positive directions, then negative
-				{
-					const auto sign = half ? -1.0f : 1.0f;
-					for (const auto& sample : samples)
-					{
-						rgb ratio{1.0f, 1.0f, 1.0f};
-						if (sample)
-						{
-							for (auto c = 0; c < 3; c++)
-							{
-								const auto irradiance = std::numbers::pi_v<float> * sh_y0 * sample->l0[c] + 2.0f * std::numbers::pi_v<float> / 3.0f * sh_y1 * sign * sample->l1[c][axis];
-								ratio[c] = std::clamp(irradiance / global, 0.0f, 4.0f);
-							}
-						}
-
-						const auto texel = pack_r11g11b10(ratio);
-						data.append(reinterpret_cast<const char*>(&texel), sizeof(texel));
-					}
-				}
-
+				const auto size = static_cast<unsigned int>(texels[axis].size() * sizeof(std::uint32_t));
+				data.append(reinterpret_cast<const char*>(texels[axis].data()), size);
 				*images[axis] = make_buffer_image(std::format("volume0_state0_probe_{}_texture_{}", axes[axis], map_name), target::MAPTYPE_3D, target::IMG_CATEGORY_LIGHTMAP,
-					DXGI_FORMAT_R11G11B10_FLOAT, dims[0], dims[1], dims[2] * 2, 1, dims[0] * dims[1] * dims[2] * 2 * 4, allocator);
+					DXGI_FORMAT_R11G11B10_FLOAT, dims[0], dims[1], dims[2] * 2, 1, size, allocator);
 			}
 
 			volume.probeVolumes[0].pixelData = make_buffer(volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, data, false, allocator);
-
-			auto& probes = volume.reflectionProbes[0];
-			float grid_mul[3]{};
-			float grid_add[3]{};
-			float grid_size[3]{};
-			for (auto i = 0u; i <= probes.localReflectionProbeCount; i++)
-			{
-				auto& probe = probes.configs[i];
-				const auto axis_aligned = probe.config.rotation[0][0] > 0.9999f && probe.config.rotation[1][1] > 0.9999f && probe.config.rotation[2][2] > 0.9999f;
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					if (i == 0)
-					{
-						const auto half = (set->maxs[axis] - set->mins[axis]) * 0.5f;
-						probe.config.origin[axis] = set->mins[axis] + half;
-						probe.config.size_min[axis] = probe.config.size_max[axis] = half;
-						const auto depth = axis == 2 ? dims[2] * 2 : dims[axis];
-						grid_mul[axis] = static_cast<float>(dims[axis] - 1) / depth; // stock: (gridDim - 1) / texture size
-						grid_add[axis] = 0.5f / depth;
-						grid_size[axis] = std::max(set->maxs[axis] - set->mins[axis], 1.0f);
-						probe.volumeCoordMul[axis] = grid_mul[axis];
-						probe.volumeCoordAdd[axis] = grid_add[axis];
-					}
-					else if (axis_aligned) // the local box placed in the map grid
-					{
-						const auto box_min = probe.config.origin[axis] - probe.config.size_min[axis];
-						const auto box_size = probe.config.size_min[axis] + probe.config.size_max[axis];
-						probe.volumeCoordMul[axis] = grid_mul[axis] * box_size / grid_size[axis];
-						probe.volumeCoordAdd[axis] = grid_add[axis] + grid_mul[axis] * (box_min - set->mins[axis]) / grid_size[axis];
-					}
-					else
-					{
-						probe.volumeCoordMul[axis] = 0.0f; // TODO: rotated local box samples the map grid at its centre
-						probe.volumeCoordAdd[axis] = grid_add[axis] + grid_mul[axis] * (probe.config.cullOrigin[axis] - set->mins[axis]) / grid_size[axis];
-					}
-
-					probe.config.gridDim[axis] = dims[axis];
-				}
-
-				probe.config.grid_density = static_cast<target::uint>(cell_size);
-			}
-
-			ZONETOOL_INFO("gfxworld \"%s\": probe volume %ux%ux%u from %u T9 light grids (%u of %u cells sampled)", map_name.data(), dims[0], dims[1], dims[2],
-				set->gridCount, average_count, static_cast<unsigned int>(samples.size()));
+			ZONETOOL_INFO("gfxworld \"%s\": probe volumes %ux%ux%u from %u of %zu T9 light grids, mean over the cube light %g..%g, map box %g %g %g half size %g %g %g",
+				map_name.data(), dims[0], dims[1], dims[2] * 2, loaded, grids.size(), lowest, highest, map_box.origin[0], map_box.origin[1], map_box.origin[2], map_box.size_min[0],
+				map_box.size_min[1], map_box.size_min[2]);
 		}
 
 		void set_world_probe(target::GfxSunVolume& volume, const float* mins, const float* maxs, utils::memory::allocator& allocator)
@@ -1006,7 +973,7 @@ namespace zonetool::t9::converter::t7::sun
 
 						const auto* texel = values + (y * size + x) * 4;
 						const auto weight = 1.0 / (length * length * length);
-						sum += weight * std::log(std::max(0.2126f * texel[0] + 0.7152f * texel[1] + 0.0722f * texel[2], 1e-6f));
+						sum += weight * std::log(std::max(0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2], 1e-6f)); // T9 meter
 						weights += weight;
 					}
 				}
@@ -1018,13 +985,13 @@ namespace zonetool::t9::converter::t7::sun
 		float get_metered_light(const target::GfxReflectionProbe& probe, const GfxImage* image, const LightingVolumeState& state)
 		{
 			const auto luminance = 0.2126f * probe.avgCubeColor[0] + 0.7152f * probe.avgCubeColor[1] + 0.0722f * probe.avgCubeColor[2];
-			const auto light = probe.exposure * get_scene_light(image).value_or(luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
+			const auto light = probe.exposure * get_scene_light(image).value_or(2.0f * luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
 			if (state.exposureEvMax <= state.exposureEvMin)
 			{
 				return light;
 			}
 
-			const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f; // T9 meter
+			const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f;
 			return std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) - 3.0f) * 0.5f;
 		}
 
@@ -1838,6 +1805,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const LightingVolumeGroup* probe_group = nullptr;
+		const LightingImageTripleList* light_grids = nullptr;
 		for (auto v = 0u; lighting && lighting->volumes && v < lighting->volumeCount; v++)
 		{
 			for (auto g = 0u; g < 4; g++)
@@ -1848,6 +1816,7 @@ namespace zonetool::t9::converter::t7::sun
 				if (!probe_group && group.probes)
 				{
 					probe_group = &group;
+					light_grids = &lighting->volumes[v].imageTripleLists[g];
 				}
 			}
 		}
@@ -1876,7 +1845,11 @@ namespace zonetool::t9::converter::t7::sun
 			set_world_probe(main, world.mins, world.maxs, allocator);
 		}
 
-		build_light_grid_volume(main, lighting, map_name, allocator);
+		if (t9_probes)
+		{
+			build_probe_volumes(main, *probe_group, *light_grids, map_name, allocator);
+		}
+
 		build_outdoor_volume(world, dummies, allocator);
 
 		if (source_state)

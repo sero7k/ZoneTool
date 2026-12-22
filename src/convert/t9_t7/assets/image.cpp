@@ -922,10 +922,10 @@ namespace zonetool::t9::converter::t7::image
 			return true;
 		}
 
-		float ease_highlight(const float signal) // TODO: hint (CodLegacyClient sdr_knee): the T9 tone pass eases into its display white, the table alone clips
+		float get_screen_signal(const float light)
 		{
-			const auto knee = 0.5f;
-			return signal <= knee ? signal : knee + (1.0f - knee) * (1.0f - std::exp2(-(signal - knee) / ((1.0f - knee) * std::numbers::ln2_v<float>)));
+			const auto value = std::clamp(light, 0.0f, 1.0f);
+			return value <= 0.0031308f ? value * 12.92f : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
 		}
 
 		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
@@ -941,13 +941,13 @@ namespace zonetool::t9::converter::t7::image
 				if (trim_weight > 0.0f)
 				{
 					const auto light = get_trim_light(settings.trim->rows, curves, coordinate);
-					std::ranges::transform(light, entry.begin(), [trim_weight](const float value) { return std::sqrt(value * trim_weight); });
+					std::ranges::transform(light, entry.begin(), [trim_weight](const float value) { return value * trim_weight; });
 				}
 
 				const auto graded = picture ? sample_grade(*picture, settings.grade_table, coordinate) : coordinate;
 				for (auto c = 0; c < 3; c++)
 				{
-					entry[c] += decode_pq(graded[c]) * 100.0f * grade_weight;
+					entry[c] = get_screen_signal(entry[c] + decode_pq(graded[c]) * 100.0f * grade_weight);
 				}
 			}
 
@@ -1110,7 +1110,7 @@ namespace zonetool::t9::converter::t7::image
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					texel |= static_cast<std::uint32_t>(std::clamp(ease_highlight(signal[c]), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+					texel |= static_cast<std::uint32_t>(std::clamp(signal[c], 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
 		}
@@ -1123,7 +1123,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto show = [&table](const float exposed)
 		{
 			const auto coordinate = encode_pq(exposed / 100.0f);
-			return ease_highlight(sample_table(table, {coordinate, coordinate, coordinate})[1]);
+			return sample_table(table, {coordinate, coordinate, coordinate})[1];
 		};
 		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
 			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
