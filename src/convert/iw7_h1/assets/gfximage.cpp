@@ -291,8 +291,21 @@ namespace zonetool::iw7::converter::h1::gfximage
 
 		bool write_rgba(const std::string& name, const DirectX::ScratchImage& rgba, const DXGI_FORMAT format, const target::IMG_TS semantic)
 		{
-			DirectX::ScratchImage mips;
 			const auto& metadata = rgba.GetMetadata();
+			if (DirectX::IsCompressed(format) && (metadata.width % 4 || metadata.height % 4))
+			{
+				DirectX::ScratchImage blocks;
+				if (FAILED(DirectX::Resize(rgba.GetImages(), rgba.GetImageCount(), metadata, (metadata.width + 3) / 4 * 4, (metadata.height + 3) / 4 * 4,
+					DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, blocks)))
+				{
+					ZONETOOL_WARNING("Cannot resize image \"%s\"", name.data());
+					return false;
+				}
+
+				return write_rgba(name, blocks, format, semantic);
+			}
+
+			DirectX::ScratchImage mips;
 			if (metadata.width == 1 && metadata.height == 1)
 			{
 				if (FAILED(mips.InitializeFromImage(*rgba.GetImage(0, 0, 0))))
