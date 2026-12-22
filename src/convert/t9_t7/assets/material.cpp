@@ -1355,6 +1355,12 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 
+	std::string dump_terrain_overlay(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", get_donor_techset("wc/", asset, world_list::decal));
+	}
+
 	std::string dump_volume_decal(const Material* source)
 	{
 		const auto* asset = resolve(source);

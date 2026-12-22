@@ -297,7 +297,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return length > 0.0f ? std::array<float, 3>{v[0] / length, v[1] / length, v[2] / length} : std::array<float, 3>{0.0f, 0.0f, 1.0f};
 		}
 
-		std::vector<target::Material*> convert_terrain_layers(const TerrainGfx* terrain, utils::memory::allocator& allocator)
+		std::vector<target::Material*> convert_terrain_layers(const TerrainGfx* terrain, const bool overlay, utils::memory::allocator& allocator)
 		{
 			std::vector<target::Material*> materials;
 			if (!terrain || !terrain->tiles || !terrain->tileCount)
@@ -312,28 +312,51 @@ namespace zonetool::t9::converter::t7::gfxworld
 				if (tile.layers[i].material)
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_world(tile.layers[i].material));
+					const auto* layer = tile.layers[i].material;
+					material->info.name = allocator.duplicate_string(overlay ? material::dump_terrain_overlay(layer) : material::dump_world(layer));
 				}
 			}
 
 			return materials;
 		}
 
+		std::array<float, 3> get_terrain_normal(const terrain::tile& tile, const unsigned int index)
+		{
+			const auto x = index % tile.width;
+			const auto y = index / tile.width;
+			const auto& left = tile.positions[x ? index - 1 : index];
+			const auto& right = tile.positions[x + 1 < tile.width ? index + 1 : index];
+			const auto& down = tile.positions[y ? index - tile.width : index];
+			const auto& up = tile.positions[y + 1 < tile.height ? index + tile.width : index];
+			return normalize({(left[2] - right[2]) / std::max(right[0] - left[0], 1.0f), (down[2] - up[2]) / std::max(up[1] - down[1], 1.0f), 1.0f});
+		}
+
 		void add_terrain(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, world_geometry& geometry,
 			const std::string& map_name, utils::memory::allocator& allocator)
 		{
-			const auto materials = convert_terrain_layers(terrain, allocator);
+			const auto materials = convert_terrain_layers(terrain, false, allocator);
+			const auto overlay_materials = convert_terrain_layers(terrain, true, allocator);
 			const auto fallback = std::ranges::find_if(materials, [](const target::Material* material) { return material != nullptr; });
 			if (fallback == materials.end())
 			{
 				return;
 			}
 
-			const auto uv_size = 256.0f; // TODO: T9 terrain layer tiling
 			const auto margin = 4096.0f;
 
+			const auto tiles = terrain::build_tiles(regions, 1, map_name);
+			std::map<std::uint8_t, std::size_t> uses;
+			for (const auto& tile : tiles)
+			{
+				for (const auto layer : tile.layers)
+				{
+					uses[layer]++;
+				}
+			}
+
 			std::vector<target::GfxSurface> surfaces;
-			for (const auto& tile : terrain::build_tiles(regions, 1, map_name))
+			std::vector<target::GfxSurface> overlays;
+			for (const auto& tile : tiles)
 			{
 				if (tile.maxs[0] < geometry.mins[0] - margin || tile.mins[0] > geometry.maxs[0] + margin || tile.maxs[1] < geometry.mins[1] - margin
 					|| tile.mins[1] > geometry.maxs[1] + margin)
@@ -341,79 +364,101 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
-				for (auto y = 0u; y < tile.height; y++)
+				const auto get_layer = [&](const std::uint16_t index)
 				{
-					for (auto x = 0u; x < tile.width; x++)
-					{
-						const auto& position = tile.positions[y * tile.width + x];
-						const auto& left = tile.positions[y * tile.width + (x ? x - 1 : x)];
-						const auto& right = tile.positions[y * tile.width + std::min(x + 1, tile.width - 1)];
-						const auto& down = tile.positions[(y ? y - 1 : y) * tile.width + x];
-						const auto& up = tile.positions[std::min(y + 1, tile.height - 1) * tile.width + x];
-						const auto dzdx = (right[2] - left[2]) / std::max(right[0] - left[0], 1.0f);
-						const auto dzdy = (up[2] - down[2]) / std::max(up[1] - down[1], 1.0f);
-						const auto normal = normalize({-dzdx, -dzdy, 1.0f});
-						const auto tangent = normalize({1.0f - normal[0] * normal[0], -normal[0] * normal[1], -normal[0] * normal[2]});
+					const auto layer = tile.layers[index];
+					return layer < materials.size() && materials[layer] ? layer : static_cast<std::uint8_t>(fallback - materials.begin());
+				};
 
-						GfxWorldVertex vertex{};
-						vertex.color = 0xFFFFFFFF;
-						vertex.texCoord[0] = position[0] / uv_size;
-						vertex.texCoord[1] = -position[1] / uv_size;
-						vertex.normal = pack_unit(normal);
-						vertex.tangent = pack_unit(tangent);
-						geometry.extra_positions.push_back(position);
-						geometry.extra_vertices.push_back(vertex);
+				std::map<std::uint8_t, std::vector<std::uint16_t>> by_layer, overlays_by_layer;
+				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+				{
+					const std::array<std::uint16_t, 3> triangle{tile.indices[i], tile.indices[i + 2], tile.indices[i + 1]};
+					std::set<std::uint8_t> layers{get_layer(triangle[0]), get_layer(triangle[1]), get_layer(triangle[2])};
+					const auto base = *std::ranges::max_element(layers, {}, [&](const std::uint8_t layer) { return uses[layer]; });
+					layers.erase(base);
+					by_layer[base].insert(by_layer[base].end(), triangle.begin(), triangle.end());
+					for (const auto layer : layers)
+					{
+						overlays_by_layer[layer].insert(overlays_by_layer[layer].end(), triangle.begin(), triangle.end());
 					}
 				}
 
-				std::map<std::uint8_t, std::vector<std::uint16_t>> by_layer;
-				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
+				const auto add_surface = [&](const std::uint8_t layer, const std::vector<std::uint16_t>& indices, const bool overlay)
 				{
-					const auto a = tile.layers[tile.indices[i]];
-					const auto b = tile.layers[tile.indices[i + 1]];
-					const auto c = tile.layers[tile.indices[i + 2]];
-					const auto layer = b == c ? b : a;
-					auto& indices = by_layer[layer < materials.size() && materials[layer] ? layer : static_cast<std::uint8_t>(fallback - materials.begin())];
-					indices.insert(indices.end(), tile.indices.begin() + i, tile.indices.begin() + i + 3);
-				}
-
-				for (const auto& [layer, indices] : by_layer)
-				{
+					const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
 					const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
-					geometry.extra_indices.insert(geometry.extra_indices.end(), indices.begin(), indices.end());
+					const auto& axes = terrain->tiles[0].layers[layer].texCoordAxes;
 
-					auto& converted = surfaces.emplace_back();
+					std::unordered_map<std::uint16_t, std::uint16_t> used;
+					for (const auto index : indices)
+					{
+						const auto [entry, inserted] = used.try_emplace(index, static_cast<std::uint16_t>(used.size()));
+						geometry.extra_indices.push_back(entry->second);
+						if (!inserted)
+						{
+							continue;
+						}
+
+						const auto& position = tile.positions[index];
+						const auto normal = get_terrain_normal(tile, index);
+						GfxWorldVertex vertex{};
+						vertex.color = !overlay || get_layer(index) == layer ? 0xFFFFFFFF : 0x00FFFFFF;
+						for (auto axis = 0; axis < 2; axis++)
+						{
+							vertex.texCoord[axis] = position[0] * axes[axis][0] + position[1] * axes[axis][1] + position[2] * axes[axis][2] + axes[axis][3];
+						}
+
+						vertex.normal = pack_unit(normal);
+						vertex.tangent = pack_unit(normalize({1.0f - normal[0] * normal[0], -normal[0] * normal[1], -normal[0] * normal[2]}));
+						geometry.extra_positions.push_back(position);
+						geometry.extra_vertices.push_back(vertex);
+					}
+
+					auto& converted = (overlay ? overlays : surfaces).emplace_back();
 					auto& tris = converted.tris;
 					tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
 					tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
 					tris.firstVertex = static_cast<int>(base_vertex);
-					tris.vertexCount = static_cast<std::uint16_t>(tile.positions.size());
+					tris.vertexCount = static_cast<std::uint16_t>(used.size());
 					tris.triCount = static_cast<std::uint16_t>(indices.size() / 3);
 					tris.baseIndex = static_cast<int>(base_index);
 					std::ranges::copy(tile.mins, tris.mins);
 					std::ranges::copy(tile.maxs, tris.maxs);
-					tris.himipRadiusInvSq = 1.0f / (uv_size * uv_size);
+					tris.himipRadiusInvSq = axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1];
 					std::ranges::copy(tile.mins, converted.bounds[0]);
 					std::ranges::copy(tile.maxs, converted.bounds[1]);
-					converted.material = materials[layer];
-					converted.flags = get_surface_flags(material::world_list::opaque);
+					converted.material = (overlay ? overlay_materials : materials)[layer];
+					converted.flags = get_surface_flags(overlay ? material::world_list::decal : material::world_list::opaque);
+				};
+
+				for (const auto& [layer, indices] : by_layer)
+				{
+					add_surface(layer, indices, false);
+				}
+
+				for (const auto& [layer, indices] : overlays_by_layer)
+				{
+					add_surface(layer, indices, true);
 				}
 			}
 
+			const auto overlay_count = overlays.size();
+			surfaces.insert(surfaces.end(), overlays.begin(), overlays.end());
 			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[0], surfaces.begin(), surfaces.end());
 			for (auto& end : geometry.list_end)
 			{
 				end += static_cast<unsigned int>(surfaces.size());
 			}
 
+			geometry.list_end[0] -= static_cast<unsigned int>(overlay_count);
 			for (const auto& surface : surfaces)
 			{
 				expand_bounds(geometry.mins, geometry.maxs, surface.tris.mins);
 				expand_bounds(geometry.mins, geometry.maxs, surface.tris.maxs);
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces, %zu vertices, %zu layer materials", map_name.data(), surfaces.size(), geometry.extra_positions.size(),
+			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %zu vertices, %zu layer materials", map_name.data(), surfaces.size(), overlay_count, geometry.extra_positions.size(),
 				materials.size());
 		}
 
@@ -693,6 +738,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			bool place(const XModel* model, const StaticModelPlacement& placement);
+			void place_attachments(const XModel* model, const StaticModelPlacement& placement);
+
+			std::uint32_t attachment_count = 0;
 
 		private:
 			world_geometry& geometry;
@@ -700,12 +748,86 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::unordered_map<const XModel*, std::pair<target::XModel*, std::array<float, 6>>> models;
 		};
 
+		const XModel* find_loaded_model(const XModel* model)
+		{
+			const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
+			return loaded ? loaded : model;
+		}
+
+		DirectX::XMVECTOR make_rotation(const float* angles)
+		{
+			const auto radians = std::numbers::pi_v<float> / 180.0f;
+			return DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(
+				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), angles[2] * radians),
+				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), angles[0] * radians)),
+				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), angles[1] * radians));
+		}
+
+		StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
+		{
+			auto parent_rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat));
+			parent_rotation = DirectX::XMQuaternionEqual(parent_rotation, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(parent_rotation);
+
+			StaticModelPlacement result{};
+			result.scale = parent.scale > 0.0f ? parent.scale : 1.0f;
+			DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(result.quat), DirectX::XMQuaternionMultiply(rotation, parent_rotation));
+			DirectX::XMFLOAT3 offset{};
+			DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), parent_rotation));
+			result.origin[0] = parent.origin[0] + result.scale * offset.x;
+			result.origin[1] = parent.origin[1] + result.scale * offset.y;
+			result.origin[2] = parent.origin[2] + result.scale * offset.z;
+			return result;
+		}
+
+		const DObjAnimMat* find_tag(const XModel* model, const scr_string_t tag)
+		{
+			const auto* skeleton = model->skeleton;
+			if (skeleton && !skeleton->boneNames)
+			{
+				skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
+			}
+
+			for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+			{
+				if (skeleton->boneNames[i] == tag)
+				{
+					return &skeleton->baseMat[i];
+				}
+			}
+
+			return nullptr;
+		}
+
+		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement)
+		{
+			model = find_loaded_model(model);
+			for (auto i = 0; model->attachments && i < model->attachmentCount; i++)
+			{
+				const auto& attachment = model->attachments[i];
+				if (!attachment.model)
+				{
+					continue;
+				}
+
+				auto base = placement;
+				if (const auto* tag = attachment.tag ? find_tag(model, attachment.tag) : nullptr)
+				{
+					base = place_child(placement, DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(tag->quat)), tag->trans);
+				}
+				else if (attachment.tag)
+				{
+					ZONETOOL_WARNING("gfxworld: xmodel \"%s\" has no tag for attachment %d", xhash_name(model->name).data(), i);
+				}
+
+				const auto child = place_child(base, make_rotation(attachment.angles), attachment.origin);
+				this->attachment_count += this->place(attachment.model, child);
+			}
+		}
+
 		bool model_placer::place(const XModel* model, const StaticModelPlacement& placement)
 		{
-			if (const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name))))
-			{
-				model = loaded;
-			}
+			model = find_loaded_model(model);
+			this->place_attachments(model, placement);
 
 			auto [found, inserted] = this->models.try_emplace(model);
 			if (inserted && xmodel::dump(model))
@@ -846,13 +968,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				const auto radians = std::numbers::pi_v<float> / 180.0f;
-				const auto rotation = DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(
-					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), vehicle.angles[2] * radians),
-					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), vehicle.angles[0] * radians)),
-					DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), vehicle.angles[1] * radians));
 				StaticModelPlacement placement{};
-				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), rotation);
+				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), make_rotation(vehicle.angles.data()));
 				std::ranges::copy(vehicle.origin, placement.origin);
 				placement.scale = vehicle.scale;
 				added += placer.place(model, placement);
@@ -1216,8 +1333,18 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, geometry, allocator);
 		model_placer placer(geometry, allocator);
+		for (const auto& instance : zonetool::t9::read_static_models(asset))
+		{
+			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
+			if (model && instance.deformation_index == 0xFFFFFFFF)
+			{
+				placer.place_attachments(model, instance.placement);
+			}
+		}
+
 		add_dyn_models(clip_map, placer);
 		add_vehicles(entities, placer);
+		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);
 		add_volume_decals(source, geometry, map_name, allocator);

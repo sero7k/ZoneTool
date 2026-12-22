@@ -15,5 +15,4 @@ namespace zonetool::t9::converter::t7::terrain
 	};
 
 	std::vector<tile> build_tiles(const TerrainRegionList* regions, unsigned int step, const std::string& map_name);
-	std::optional<float> height_at(const TerrainRegionList* regions, float x, float y);
 }

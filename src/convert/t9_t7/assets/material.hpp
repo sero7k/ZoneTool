@@ -54,6 +54,7 @@ namespace zonetool::t9::converter::t7::material
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);
+	std::string dump_terrain_overlay(const Material* source);
 	std::string dump_volume_decal(const Material* source);
 	std::string dump_effect(const Material* asset, bool cloud);
 	const Material* find_terrain_material(const TerrainGfx* terrain);

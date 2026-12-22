@@ -888,6 +888,12 @@ namespace zonetool::t9::converter::t7::image
 			return true;
 		}
 
+		float ease_highlight(const float signal) // TODO: hint (CodLegacyClient sdr_knee): the T9 tone pass eases into its display white, the table alone clips
+		{
+			const auto knee = 0.5f;
+			return signal <= knee ? signal : knee + (1.0f - knee) * (1.0f - std::exp2(-(signal - knee) / ((1.0f - knee) * std::numbers::ln2_v<float>)));
+		}
+
 		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
 		{
 			const auto curves = settings.trim ? make_trim_curves(settings.trim->rows) : std::array<std::vector<rgb>, 2>{};
@@ -1070,7 +1076,7 @@ namespace zonetool::t9::converter::t7::image
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					texel |= static_cast<std::uint32_t>(std::clamp(signal[c], 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+					texel |= static_cast<std::uint32_t>(std::clamp(ease_highlight(signal[c]), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
 		}
@@ -1083,7 +1089,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto show = [&table](const float exposed)
 		{
 			const auto coordinate = encode_pq(exposed / 100.0f);
-			return sample_table(table, {coordinate, coordinate, coordinate})[1];
+			return ease_highlight(sample_table(table, {coordinate, coordinate, coordinate})[1]);
 		};
 		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
 			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
