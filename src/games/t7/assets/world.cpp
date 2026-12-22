@@ -362,7 +362,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < node_count; i++)
 			{
 				auto& constant = nodes[i].constant;
-				reader.read_script_strings(constant.unknown10, 5);
+				reader.read_script_strings(&constant.targetname, 5);
 				reader.read_stream(constant.links, 3, 0x10, constant.linkCount);
 			}
 		}

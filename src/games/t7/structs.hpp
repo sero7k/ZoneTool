@@ -2756,9 +2756,24 @@ namespace zonetool::t7
 		hkaiNavMesh* navMesh;
 	};
 
+	struct hkaiUserEdgePair
+	{
+		float x[4]; // A0 A1 B0 B1
+		float y[4];
+		float z[4];
+		std::uint32_t instanceUid[2];
+		std::uint32_t face[2];
+		std::int32_t userData[2]; // path nodes
+		std::uint16_t cost[2]; // upper half of a float
+		std::uint8_t direction;
+		char __pad0[3];
+	};
+
+	static_assert(sizeof(hkaiUserEdgePair) == 0x50);
+
 	struct hkaiUserEdgePairArray : hkReferencedObject
 	{
-		hkArray<void> pairs;
+		hkArray<hkaiUserEdgePair> pairs;
 	};
 
 	struct hkaiNavMeshClearanceCacheSeeder : hkReferencedObject
@@ -2947,15 +2962,33 @@ namespace zonetool::t7
 
 
 
+	enum PathNodeType : std::uint32_t
+	{
+		NODE_NEGOTIATION_BEGIN = 17,
+		NODE_NEGOTIATION_END = 18,
+	};
+
 	struct PathNodeConstant
 	{
-		char unknown0[0x10];
-		scr_string_t unknown10[5];
-		char unknown24[0x2C];
+		PathNodeType type;
+		std::uint32_t spawnflags;
+		char unknown8[8];
+		scr_string_t targetname;
+		scr_string_t unknown14[2];
+		scr_string_t target;
+		scr_string_t animscript;
+		char unknown24[0xC];
+		float origin[3];
+		float yaw;
+		float forward[2];
+		std::int32_t unknown48[2];
 		std::uint16_t linkCount;
 		char unknown52[6];
 		char* links;
-		char unknown60[0x18];
+		char unknown60[8];
+		std::int32_t partner;
+		float costModifier;
+		char unknown70[8];
 	};
 
 	struct PathNode

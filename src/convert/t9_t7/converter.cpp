@@ -377,6 +377,7 @@ namespace zonetool::convert::t9_t7
 				}
 			}
 
+			std::vector<zonetool::t9::converter::t7::navmesh::jump> jumps;
 			if (zone_districts)
 			{
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_name);
@@ -384,7 +385,8 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zone_name);
-				zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
+				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
+				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump(zone_navvolume, zone_name);
 			}
 
@@ -397,7 +399,7 @@ namespace zonetool::convert::t9_t7
 			if (zone_entities)
 			{
 				const auto effects = zonetool::t9::converter::t7::fx::dump_placed(zone_effects, zone_name);
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, zone_name);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, zone_name);
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);

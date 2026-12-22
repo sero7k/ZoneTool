@@ -17,6 +17,8 @@ namespace zonetool::t9::converter::t7::navmesh
 		namespace tagfile = havok::tagfile;
 
 		constexpr std::size_t stream_header_size = 0x120;
+		constexpr auto units_per_metre = 39.3700787f;
+		constexpr auto jump_spawnflags = 0x400; // stock procedural bot jumps
 
 		std::optional<std::string> read_tagfile(const StreamKey* key)
 		{
@@ -180,6 +182,90 @@ namespace zonetool::t9::converter::t7::navmesh
 			return output.finish();
 		}
 
+		std::vector<jump> find_jumps(const tagfile::file& file, const tagfile::value& source, const std::string& map_name)
+		{
+			const auto faces = get_elements<target::hkaiNavMeshFace>(file, source["faces"]);
+			const auto edges = get_elements<target::hkaiNavMeshEdge>(file, source["edges"]);
+			const auto vertices = get_elements<std::array<float, 4>>(file, source["vertices"]);
+			const auto is_jump = [&](const std::uint32_t edge, const std::uint32_t face)
+			{
+				return edge < edges.size() && face < faces.size() && (edges[edge].flags & target::HKAI_EDGE_USER);
+			};
+
+			std::vector<jump> jumps;
+			auto unlinked = 0u;
+			for (auto face = 0u; face < faces.size(); face++)
+			{
+				for (auto i = 0; i < faces[face].numUserEdges; i++)
+				{
+					const auto index = static_cast<std::uint32_t>(faces[face].startUserEdgeIndex + i);
+					if (!is_jump(index, face) || !is_jump(edges[index].oppositeEdge, edges[index].oppositeFace))
+					{
+						unlinked++;
+						continue;
+					}
+
+					const auto& edge = edges[index];
+					const auto& opposite = edges[edge.oppositeEdge];
+					const auto both_ways = opposite.oppositeEdge == index;
+					if (both_ways && edge.oppositeEdge < index)
+					{
+						continue;
+					}
+
+					auto& added = jumps.emplace_back(jump{{}, {face, edge.oppositeFace}, both_ways});
+					const std::int32_t corners[] = {edge.a, edge.b, opposite.a, opposite.b};
+					for (auto c = 0; c < 4; c++)
+					{
+						std::copy_n(vertices.at(corners[c]).data(), 3, added.corners[c].data());
+					}
+
+					const auto along = [&](const int from, const int axis) { return added.corners[from + 1][axis] - added.corners[from][axis]; };
+					if (along(0, 0) * along(2, 0) + along(0, 1) * along(2, 1) > 0.0f) // stock corners go round
+					{
+						std::swap(added.corners[2], added.corners[3]);
+					}
+				}
+			}
+
+			ZONETOOL_INFO("navmesh \"%s\": %zu jumps (%zu both ways), %u user edges without a partner", map_name.data(), jumps.size(),
+				static_cast<std::size_t>(std::ranges::count_if(jumps, &jump::both_ways)), unlinked);
+			return jumps;
+		}
+
+		std::string make_edge_pairs(const std::vector<jump>& jumps)
+		{
+			std::vector<target::hkaiUserEdgePair> pairs;
+			for (const auto& source : jumps)
+			{
+				auto& pair = pairs.emplace_back();
+				for (auto c = 0; c < 4; c++)
+				{
+					pair.x[c] = source.corners[c][0];
+					pair.y[c] = source.corners[c][1];
+					pair.z[c] = source.corners[c][2];
+				}
+
+				const auto begin = source.get_origin(0);
+				const auto end = source.get_origin(1);
+				const auto length = std::hypot(end[0] - begin[0], end[1] - begin[1], end[2] - begin[2]) / units_per_metre;
+				const auto cost = static_cast<std::uint16_t>(std::bit_cast<std::uint32_t>(length) >> 16);
+				for (auto side = 0; side < 2; side++)
+				{
+					pair.face[side] = source.faces[side];
+					pair.userData[side] = static_cast<std::int32_t>((pairs.size() - 1) * 2 + side);
+					pair.cost[side] = cost;
+				}
+
+				pair.direction = source.both_ways ? 3 : 1;
+			}
+
+			packfile::writer output;
+			const auto object = output.add_object("hkaiUserEdgePairArray", sizeof(target::hkaiUserEdgePairArray));
+			set_elements(output, object + offsetof(target::hkaiUserEdgePairArray, pairs), pairs);
+			return output.finish();
+		}
+
 		std::string make_empty_array(const char* class_name, const std::size_t size)
 		{
 			packfile::writer output;
@@ -257,14 +343,33 @@ namespace zonetool::t9::converter::t7::navmesh
 		}
 	}
 
-	void dump(const NavMesh* mesh, const std::string& map_name)
+	std::array<float, 3> jump::get_origin(const std::size_t side) const
+	{
+		std::array<float, 3> origin{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			origin[axis] = (this->corners[side * 2][axis] + this->corners[side * 2 + 1][axis]) * 0.5f * units_per_metre;
+		}
+
+		return origin;
+	}
+
+	float jump::get_yaw() const
+	{
+		const auto begin = this->get_origin(0);
+		const auto end = this->get_origin(1);
+		const auto yaw = std::atan2(end[1] - begin[1], end[0] - begin[0]) * 180.0f / std::numbers::pi_v<float>;
+		return yaw < 0.0f ? yaw + 360.0f : yaw;
+	}
+
+	std::vector<jump> dump(const NavMesh* mesh, const std::string& map_name)
 	{
 		const auto shared_data = mesh ? read_tagfile(mesh->streamKey1) : std::nullopt;
 		const auto cell_data = mesh && mesh->entryCount ? read_tagfile(mesh->entries[0].streamKey) : std::nullopt;
 		if (!shared_data || !cell_data)
 		{
 			ZONETOOL_ERROR("map \"%s\" has no navmesh data, BO3 does not load a map without one", map_name.data());
-			return;
+			return {};
 		}
 
 		if (mesh->entryCount > 1)
@@ -274,10 +379,11 @@ namespace zonetool::t9::converter::t7::navmesh
 
 		const tagfile::file shared(*shared_data);
 		const tagfile::file cell(*cell_data);
+		const auto jumps = find_jumps(cell, cell.root()["navMesh"].deref(), map_name);
 		std::string blobs[] =
 		{
 			convert_mesh_settings(shared, shared.root()["generationSettings"]),
-			make_empty_array("hkaiUserEdgePairArray", sizeof(target::hkaiUserEdgePairArray)),
+			jumps.empty() ? make_empty_array("hkaiUserEdgePairArray", sizeof(target::hkaiUserEdgePairArray)) : make_edge_pairs(jumps),
 			convert_graph(cell, cell.root()["clusterGraph"].deref()),
 			convert_mesh(cell, cell.root()["navMesh"].deref(), map_name),
 			make_string_object(),
@@ -289,6 +395,79 @@ namespace zonetool::t9::converter::t7::navmesh
 		converted.name = name.data();
 		std::ranges::transform(blobs, converted.blobs, make_blob);
 		write_asset(target::ASSET_TYPE_NAVMESH, &converted, name);
+		return jumps;
+	}
+
+	void dump_path_nodes(const std::vector<jump>& jumps, const std::string& map_name)
+	{
+		const auto count = jumps.size() * 2;
+		std::vector<target::PathNode> nodes(count + 128); // spare nodes of the game
+		std::vector<target::PathBaseNode> base_nodes(nodes.size());
+		std::vector<std::uint16_t> indices(count);
+		std::iota(indices.begin(), indices.end(), static_cast<std::uint16_t>(0));
+		for (auto& node : nodes)
+		{
+			std::fill_n(&node.constant.targetname, 5, zonetool::SL_GetString(""));
+		}
+
+		for (auto i = 0u; i < count; i++)
+		{
+			const auto& source = jumps[i / 2];
+			const auto side = i % 2;
+			const auto name = zonetool::SL_GetString(std::format("t9_jump_{}", i / 2).data());
+			const auto yaw = std::fmod(source.get_yaw() + (side ? 180.0f : 0.0f), 360.0f);
+			auto& node = nodes[i].constant;
+			node.type = side ? target::NODE_NEGOTIATION_END : target::NODE_NEGOTIATION_BEGIN;
+			node.spawnflags = 0x801C | jump_spawnflags;
+			(side ? node.targetname : node.target) = name;
+			std::ranges::copy(source.get_origin(side), node.origin);
+			node.yaw = yaw;
+			node.forward[0] = std::cos(yaw * std::numbers::pi_v<float> / 180.0f);
+			node.forward[1] = std::sin(yaw * std::numbers::pi_v<float> / 180.0f);
+			std::fill_n(node.unknown48, 2, -1);
+			node.partner = -1;
+			node.costModifier = 1.0f;
+		}
+
+		target::PathNodeTree tree{};
+		tree.axis = -1;
+		tree.u.s.nodeCount = static_cast<std::uint32_t>(count);
+		tree.u.s.nodes = indices.data();
+		std::vector<std::uint8_t> visibility((count * (count - 1) / 2 + 7) / 8);
+
+		const auto name = std::format("maps/mp/{}.d3dbsp", map_name);
+		target::GameWorld world{};
+		world.name = name.data();
+		if (count)
+		{
+			world.path.nodeCount = static_cast<std::uint32_t>(count);
+			world.path.nodes = nodes.data();
+			world.path.basenodes = base_nodes.data();
+			world.path.visBytes = static_cast<std::uint32_t>(visibility.size());
+			world.path.pathVis = visibility.data();
+			world.path.nodeTreeCount = 1;
+			world.path.nodeTrees = &tree;
+		}
+
+		write_asset(target::ASSET_TYPE_GAMEWORLD, &world, name);
+	}
+
+	std::string make_entity_text(const std::vector<jump>& jumps)
+	{
+		std::string text;
+		for (auto i = 0u; i < jumps.size(); i++)
+		{
+			for (auto side = 0; side < 2; side++)
+			{
+				const auto origin = jumps[i].get_origin(side);
+				const auto yaw = std::fmod(jumps[i].get_yaw() + (side ? 180.0f : 0.0f), 360.0f);
+				text += std::format("{{\n\"classname\" \"{}\"\n\"{}\" \"t9_jump_{}\"\n\"origin\" \"{} {} {}\"\n\"angles\" \"0 {} 0\"\n\"spawnflags\" \"{}\"\n\"PROCEDURAL\" \"1\"\n",
+					side ? "node_negotiation_end" : "node_negotiation_begin", side ? "targetname" : "target", i, origin[0], origin[1], origin[2], yaw, jump_spawnflags);
+				text += side ? "}\n" : "\"cost_modifier\" \"1\"\n\"movementtype_require\" \"bot,robot\"\n}\n";
+			}
+		}
+
+		return text;
 	}
 
 	void dump(const NavVolume* volume, const std::string& map_name)

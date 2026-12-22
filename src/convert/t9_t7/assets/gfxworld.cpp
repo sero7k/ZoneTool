@@ -1713,9 +1713,5 @@ namespace zonetool::t9::converter::t7::gfxworld
 		build_settings(*world, source, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);
-
-		target::GameWorld game_world{};
-		game_world.name = world->name;
-		write_asset(target::ASSET_TYPE_GAMEWORLD, &game_world, world_name);
 	}
 }
