@@ -134,7 +134,13 @@ namespace zonetool::s2::converter::h1::mapents
 			return nodes;
 		}
 
-		std::string remove_turrets(const std::string& data) // TODO: h1 has no s2 turret weapons
+		bool is_removed_entity(const std::string& entity)
+		{
+			return entity.contains("\"classname\" \"misc_turret\"") // TODO: h1 has no s2 turret weapons
+				|| entity.contains("\"targetname\" \"delete_on_load\""); // the s2 scripts delete these
+		}
+
+		std::string remove_entities(const std::string& data)
 		{
 			std::string buffer{};
 			std::string entity{};
@@ -146,7 +152,7 @@ namespace zonetool::s2::converter::h1::mapents
 					continue;
 				}
 
-				if (entity.find("\"classname\" \"misc_turret\"") == std::string::npos)
+				if (!is_removed_entity(entity))
 				{
 					buffer.append(entity);
 				}
@@ -167,7 +173,7 @@ namespace zonetool::s2::converter::h1::mapents
 		{
 			const auto new_asset = allocator.allocate<zonetool::h1::MapEnts>();
 			new_asset->name = asset->name;
-			const auto entity_string = remove_turrets(replace_entity_keys({asset->entityString, static_cast<std::size_t>(asset->numEntityChars)}));
+			const auto entity_string = remove_entities(replace_entity_keys({asset->entityString, static_cast<std::size_t>(asset->numEntityChars)}));
 			new_asset->numEntityChars = static_cast<int>(entity_string.size() + 1);
 			new_asset->entityString = allocator.allocate_array<char>(new_asset->numEntityChars);
 			std::memcpy(new_asset->entityString, entity_string.data(), entity_string.size());
