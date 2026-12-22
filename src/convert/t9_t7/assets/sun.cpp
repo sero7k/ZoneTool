@@ -10,6 +10,7 @@
 #include "xmodel.hpp"
 
 #include <formats/image_compress.hpp>
+#include <io/output_cache.hpp>
 #include <shared.hpp>
 
 #include <DirectXPackedVector.h>
@@ -591,16 +592,40 @@ namespace zonetool::t9::converter::t7::sun
 			return image_compress::compress(light, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
 		}
 
-		std::string turn_sky(const DirectX::Image& surface, const float yaw)
+		std::string ease_sky(const DirectX::Image& surface, const GfxImage* source)
 		{
-			const auto blocks = surface.width / 4;
-			const auto shift = static_cast<std::size_t>(std::lround(yaw / 360.0f * static_cast<float>(blocks))) * 16;
-			std::string data(reinterpret_cast<const char*>(surface.pixels), surface.slicePitch);
-			for (auto row = 0u; row < surface.height / 4; row++)
+			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (xhash_name(source->name) + ".bc6h");
+			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).value();
+			if (is_dump_current(path, key))
 			{
-				const auto first = data.begin() + static_cast<std::ptrdiff_t>(row * surface.rowPitch);
-				const auto last = first + static_cast<std::ptrdiff_t>(blocks * 16);
-				std::rotate(first, last - static_cast<std::ptrdiff_t>(shift), last);
+				std::ifstream file(path, std::ios::binary);
+				std::string data((std::istreambuf_iterator<char>(file)), {});
+				if (data.size() == surface.slicePitch)
+				{
+					return data;
+				}
+			}
+
+			const auto eased = compress_sky_range(surface);
+			if (!eased)
+			{
+				return {reinterpret_cast<const char*>(surface.pixels), surface.slicePitch};
+			}
+
+			std::string data(reinterpret_cast<const char*>(eased->GetPixels()), eased->GetPixelsSize());
+			std::filesystem::create_directories(path.parent_path());
+			std::ofstream(path, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
+			update_dump_cache(path, key);
+			return data;
+		}
+
+		std::string turn_sky(std::string data, const std::size_t width, const float yaw)
+		{
+			const auto row_size = width / 4 * 16;
+			const auto shift = std::lround(yaw / 360.0f * static_cast<float>(width / 4)) * 16;
+			for (auto row = data.begin(); row != data.end(); row += static_cast<std::ptrdiff_t>(row_size))
+			{
+				std::rotate(row, row + static_cast<std::ptrdiff_t>(row_size) - shift, row + static_cast<std::ptrdiff_t>(row_size));
 			}
 
 			return data;
@@ -654,8 +679,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const auto eased = compress_sky_range(*surface);
-			const auto data = turn_sky(eased ? *eased->GetImage(0, 0, 0) : *surface, sky_yaw_offset);
+			const auto data = turn_sky(ease_sky(*surface, source), surface->width, sky_yaw_offset);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
@@ -783,6 +807,27 @@ namespace zonetool::t9::converter::t7::sun
 			return {};
 		}
 
+		void fill_buried_cells(light_grid& grid) // TODO: T9 cell validity, the coarse map grid holds black cells below the ground
+		{
+			for (auto z = grid.dims[2] - 1; z-- > 0;)
+			{
+				for (const auto half : {0u, grid.dims[2]})
+				{
+					const auto& slice = *grid.texels.GetImage(0, 0, half + z);
+					const auto& above = *grid.texels.GetImage(0, 0, half + z + 1);
+					for (auto i = 0u; i < slice.width * slice.height; i++)
+					{
+						auto* cell = reinterpret_cast<float*>(slice.pixels) + i * 4;
+						const auto* lit = reinterpret_cast<const float*>(above.pixels) + i * 4;
+						if (cell[0] + cell[1] + cell[2] < (lit[0] + lit[1] + lit[2]) * 0.5f)
+						{
+							std::copy_n(lit, 3, cell);
+						}
+					}
+				}
+			}
+		}
+
 		void pack_light_grids(std::vector<std::optional<light_grid>>& grids, unsigned int* dims) // shelves in x and y, every grid starts at depth 0
 		{
 			std::vector<light_grid*> order;
@@ -836,6 +881,11 @@ namespace zonetool::t9::converter::t7::sun
 				const unsigned int local_dims[3] = {24, 24, 16};
 				const unsigned int map_dims[3] = {128, 128, 32};
 				grids[i] = load_light_grid(triples.triples[i], i ? local_dims : map_dims);
+			}
+
+			if (!grids.empty() && grids[0])
+			{
+				fill_buried_cells(*grids[0]);
 			}
 
 			unsigned int dims[3]{};
@@ -1081,7 +1131,8 @@ namespace zonetool::t9::converter::t7::sun
 			grid.nProbe = probes.localReflectionProbeCount;
 			const auto get_image = [&](const std::size_t index) { return group.images && index < group.imageCount ? group.images[index] : nullptr; };
 			const auto map_light = get_metered_light(probes.configs[0], get_image(0), state);
-			grid.baseValue = (map_light[0] + map_light[1] + map_light[3] + map_light[4]) / 4.0f;
+			const auto map_mean = (map_light[0] + map_light[1] + map_light[3] + map_light[4]) / 4.0f;
+			grid.baseValue = map_mean * 1.1f; // TODO: a match with Cold War pictures of Standoff, not a proof
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
 			auto highest = 0.0f;
@@ -1096,7 +1147,12 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				exposure.angles[1] = std::atan2(config.rotation[0][1], config.rotation[0][0]) * 180.0f / std::numbers::pi_v<float>;
-				const auto light = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
+				auto light = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
+				for (auto& value : light)
+				{
+					value *= 1.1f * std::clamp(std::pow(map_mean / value, 0.3f), 1.0f, 1.6f); // TODO: a match, shade is darker than the T9 meter gives
+				}
+
 				exposure.value = *std::ranges::max_element(light);
 				exposure.dX = exposure.dY = exposure.dZ = 1;
 				exposure.pData = allocator.allocate_array<std::uint16_t>(6);
@@ -1426,8 +1482,15 @@ namespace zonetool::t9::converter::t7::sun
 				y_max = std::max(y_max, dot(up, point));
 			}
 
-			const auto extent = std::max(x_max - x_min, y_max - y_min);
-			const auto cell = std::max(2.25f, extent / (128.0f * 384.0f)); // stock cells are 2.2 units
+			const auto cell = 2.2f; // stock
+			const auto reach = cell * 128.0f * 384.0f * 0.5f;
+			const auto* center_mins = play_area ? play_area->mins : world_mins;
+			const auto* center_maxs = play_area ? play_area->maxs : world_maxs;
+			const float center[3] = {(center_mins[0] + center_maxs[0]) * 0.5f, (center_mins[1] + center_maxs[1]) * 0.5f, 0.0f};
+			x_min = std::max(x_min, dot(right, center) - reach);
+			x_max = std::min(x_max, dot(right, center) + reach);
+			y_min = std::max(y_min, dot(up, center) - reach);
+			y_max = std::min(y_max, dot(up, center) + reach);
 			const auto tiles_x = static_cast<unsigned int>(std::ceil((x_max - x_min) / (cell * 128.0f)));
 			const auto tiles_y = static_cast<unsigned int>(std::ceil((y_max - y_min) / (cell * 128.0f)));
 			const auto x_center = (x_min + x_max) * 0.5f;
@@ -1762,7 +1825,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
 				const auto share = extinction[c] > 0.0f ? extinction[c] / (extinction[c] + ground_density) : 0.0f;
 				const auto ambient = share * albedo * (1.0f - medium[15]) * medium[12 + c] + (1.0f - share) * ground[7 + c];
-				mie[c] = share * albedo * sun_light[c] * medium[11];
+				mie[c] = share * albedo * sun_light[c] * medium[11] * 0.35f; // TODO: a match, the sky around the sun clipped
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
 				extinction[c] += ground_density;
 				inscatter += mie[c] / 3.0f;

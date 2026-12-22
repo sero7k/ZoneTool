@@ -14,6 +14,13 @@ namespace zonetool::t9::converter::t7::material
 		trans,
 	};
 
+	enum class glass_kind
+	{
+		none,
+		plain,
+		reveal,
+	};
+
 	struct material_instance
 	{
 		std::span<const std::uint8_t> data;
@@ -74,7 +81,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
 	bool is_impostor(const Material* asset);
-	bool is_cracked_glass(const Material* source);
+	glass_kind get_glass_kind(const Material* source);
 	bool has_motion_colors(const Material* source);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
@@ -82,6 +89,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);
 	std::string dump_terrain(const TerrainLayer& layer, bool overlay);
+	std::string dump_cable();
 	std::string dump_volume_decal(const Material* source);
 	effect_settings get_effect_settings(const Material* source);
 	std::string dump_effect(const Material* source, const effect_sprite& sprite);

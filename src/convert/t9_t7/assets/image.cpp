@@ -158,6 +158,28 @@ namespace zonetool::t9::converter::t7::image
 			std::for_each(std::execution::par, rows.begin(), rows.end(), callback);
 		}
 
+		std::array<float, 4> sample_wrap(const DirectX::Image& surface, const float u, const float v)
+		{
+			const auto& values = get_channel_values(DirectX::IsSRGB(surface.format));
+			const auto x = (u - std::floor(u)) * static_cast<float>(surface.width) - 0.5f + static_cast<float>(surface.width);
+			const auto y = (v - std::floor(v)) * static_cast<float>(surface.height) - 0.5f + static_cast<float>(surface.height);
+			const auto column = static_cast<std::size_t>(x);
+			const auto row = static_cast<std::size_t>(y);
+			std::array<float, 4> result{};
+			for (auto corner = 0u; corner < 4; corner++)
+			{
+				const auto dx = corner & 1, dy = corner >> 1;
+				const auto weight = (dx ? x - static_cast<float>(column) : 1.0f - (x - static_cast<float>(column))) * (dy ? y - static_cast<float>(row) : 1.0f - (y - static_cast<float>(row)));
+				const auto* texel = surface.pixels + (row + dy) % surface.height * surface.rowPitch + (column + dx) % surface.width * 4;
+				for (auto c = 0; c < 4; c++)
+				{
+					result[c] += weight * (c < 3 ? values[texel[c]] : static_cast<float>(texel[c]) / 255.0f);
+				}
+			}
+
+			return result;
+		}
+
 		std::optional<DirectX::ScratchImage> generate_rgba8_mips(const DirectX::Image& surface) // 2x2 box filter in linear light
 		{
 			DirectX::ScratchImage mips;
@@ -338,6 +360,29 @@ namespace zonetool::t9::converter::t7::image
 	{
 		const auto image = load_image(asset);
 		return image ? convert(xhash_name(asset->name), &*image, semantic, allocator) : nullptr;
+	}
+
+	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted)
+	{
+		const auto mips = generate_rgba8_mips(*baked.GetImage(0, 0, 0));
+		const auto format = DirectX::IsSRGB(baked.GetMetadata().format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
+		const auto compressed = mips ? image_compress::compress(*mips, format, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
+		if (!compressed)
+		{
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = convert(name, &*compressed, semantic, allocator);
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+		converted = true;
+		return name;
 	}
 
 	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic)
@@ -535,6 +580,118 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
+	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const detail_color& detail, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		color = resolve(color);
+		mask = mask ? resolve(mask) : nullptr;
+		const auto* map = detail.map ? resolve(detail.map) : nullptr;
+		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
+			map ? xhash_name(map->name) : std::format("{}{}{}", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight);
+		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* color_texels = decode_rgba8(color);
+		const auto* detail_texels = map ? decode_rgba8(map) : nullptr;
+		const auto* mask_texels = mask ? decode_rgba8(mask) : nullptr;
+		if (!color_texels || (map && !detail_texels) || (mask && !mask_texels))
+		{
+			return {};
+		}
+
+		const auto get_size = [](const std::size_t color_size, const std::size_t detail_size, const float scale)
+		{
+			const auto repeated = static_cast<std::size_t>(static_cast<float>(detail_size) * std::max(scale, 1.0f));
+			return std::min<std::size_t>(std::bit_ceil(std::max(color_size, repeated)), 2048);
+		};
+		const auto& color_surface = *color_texels->GetImage(0, 0, 0);
+		const auto* detail_surface = detail_texels ? detail_texels->GetImage(0, 0, 0) : nullptr;
+		const auto width = get_size(color_surface.width, detail_surface ? detail_surface->width : 0, detail.scale[0]);
+		const auto height = get_size(color_surface.height, detail_surface ? detail_surface->height : 0, detail.scale[1]);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, width, height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for_each_row(height, [&](const std::size_t y)
+		{
+			for (auto x = 0u; x < width; x++)
+			{
+				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+				const auto base = sample_wrap(color_surface, u, v);
+				const auto layer = detail_surface ? sample_wrap(*detail_surface, u * detail.scale[0], v * detail.scale[1]) : std::array{detail.color[0], detail.color[1], detail.color[2], 1.0f};
+				const auto amount = mask_texels ? sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0] : 1.0f;
+				const auto bright = (layer[0] + layer[1] + layer[2]) / 3.0f > 0.5f;
+				auto* texel = values + (y * width + x) * 4;
+				for (auto c = 0; c < 3; c++)
+				{
+					auto value = base[c] * (1.0f + amount * (tint[c] - 1.0f));
+					if (!detail.softlight)
+					{
+						value *= layer[c];
+					}
+					else
+					{
+						value = std::clamp(value, 0.0f, 1.0f);
+						const auto twice = 2.0f * layer[c];
+						value = bright ? std::sqrt(value) * std::max(twice - 1.0f, 0.0f) + 2.0f * value * (1.0f - layer[c]) : (value * (1.0f - twice) + twice) * value; // t9_iw8 dump_layered_color
+					}
+
+					texel[c] = encode_srgb(value);
+				}
+
+				texel[3] = encode_unorm(base[3]);
+			}
+		});
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
+	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		asset = resolve(asset);
+		const auto name = xhash_name(asset->name) + "_inv";
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(surface.format, surface.width, surface.height, 1, 1)))
+		{
+			return {};
+		}
+
+		std::transform(surface.pixels, surface.pixels + surface.slicePitch, baked.GetPixels(), [](const std::uint8_t value) { return static_cast<std::uint8_t>(0xFF - value); });
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
 		const zonetool::t7::GfxImageSemantic semantic)
 	{
@@ -607,29 +764,7 @@ namespace zonetool::t9::converter::t7::image
 			}
 		});
 
-		const auto mips = generate_rgba8_mips(*baked.GetImage(0, 0, 0));
-		if (!mips)
-		{
-			return {};
-		}
-
-		const auto compressed = image_compress::compress(*mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
-		if (!compressed)
-		{
-			return {};
-		}
-
-		utils::memory::allocator allocator;
-		auto* image = convert(name, &*compressed, semantic, allocator);
-		if (!image)
-		{
-			return {};
-		}
-
-		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
-		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
-		converted = true;
-		return name;
+		return write_baked(name, baked, semantic, converted);
 	}
 
 	float roughness_to_gloss(const float roughness) // perceptual roughness = (2 / (2 + 2^gloss))^0.25
@@ -754,10 +889,10 @@ namespace zonetool::t9::converter::t7::image
 		const auto table = make_table([&](const float value)
 		{
 			const auto gloss = roughness_to_gloss(range[0] + value * (range[1] - range[0]));
-			return high > low ? (gloss - low) / (high - low) : 0.0f;
+			return high != low ? (gloss - low) / (high - low) : 0.0f;
 		});
 
-		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}", range[0], range[1])));
+		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}{}", range[0], range[1], range[0] > range[1] ? "r" : "")));
 		return dump_remapped(name, roughness, table, nullptr, {}, zonetool::t7::IMG_SEMANTIC_GLOSS_MAP);
 	}
 

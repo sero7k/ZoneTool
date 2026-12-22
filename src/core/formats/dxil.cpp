@@ -1210,6 +1210,26 @@ namespace dxil
 		}
 	}
 
+	std::vector<std::string> read_srv_names(const std::uint8_t* data, const std::size_t size)
+	{
+		try
+		{
+			const auto module = read_module(data, size);
+			const auto srv_list = find_resource_list(module, resource_list_srv);
+			std::vector<std::string> names;
+			for (auto i = 0u; srv_list && i < node_at(srv_list).operands.size(); i++)
+			{
+				names.push_back(string_operand(module, node_at(node_operand(module, *srv_list, i)), 2));
+			}
+
+			return names;
+		}
+		catch (const std::exception&)
+		{
+			return {};
+		}
+	}
+
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, const std::string_view name)
 	{
 		for (const auto& entry : cbuffers)

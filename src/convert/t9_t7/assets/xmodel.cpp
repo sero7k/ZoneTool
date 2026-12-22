@@ -159,6 +159,13 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
+			auto has_plain_glass = false;
+			for (auto i = 0u; i < mesh->entryCount; i++)
+			{
+				const auto* material = find_material(asset, slot, i);
+				has_plain_glass |= material && material::get_glass_kind(material) == material::glass_kind::plain;
+			}
+
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
@@ -170,7 +177,7 @@ namespace zonetool::t9::converter::t7::xmodel
 					continue;
 				}
 
-				if (material::is_cracked_glass(material)) // damage state, shown by the destructible
+				if (has_plain_glass && material::get_glass_kind(material) == material::glass_kind::reveal) // cracks over the whole pane, shown by the destructible
 				{
 					continue;
 				}

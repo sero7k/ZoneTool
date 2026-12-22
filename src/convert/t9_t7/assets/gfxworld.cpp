@@ -503,11 +503,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				auto& material = materials[decal.material1];
-				if (!material)
+				const auto [entry, is_new] = materials.try_emplace(decal.material1);
+				auto& material = entry->second;
+				if (const auto name = is_new ? material::dump_volume_decal(decal.material1) : std::string(); !name.empty())
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_volume_decal(decal.material1));
+					material->info.name = allocator.duplicate_string(name);
+				}
+
+				if (!material)
+				{
+					continue;
 				}
 
 				auto& converted = geometry.volume_decals.emplace_back();
@@ -943,13 +949,29 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return nullptr;
 		}
 
+		bool is_broken_glass(const XModel* model) // thousands of shards, the vehicles hold their whole panes too
+		{
+			static std::unordered_map<const XModel*, bool> known;
+			const auto [entry, added] = known.try_emplace(model, false);
+			if (added)
+			{
+				entry->second = std::ranges::any_of(xmodel::read_surfaces(model, false), [](const xmodel::model_surface& surface)
+				{
+					return surface.indices.size() > 2000 * 3 && surface.material && material::get_glass_kind(surface.material) == material::glass_kind::plain
+						&& !material::get_average_color(surface.material);
+				});
+			}
+
+			return entry->second;
+		}
+
 		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
 			model = find_loaded_model(model);
 			for (auto i = 0; model->attachments && i < model->attachmentCount; i++)
 			{
 				const auto& attachment = model->attachments[i];
-				if (!attachment.model)
+				if (!attachment.model || is_broken_glass(find_loaded_model(attachment.model)))
 				{
 					continue;
 				}
@@ -1101,6 +1123,73 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			ZONETOOL_INFO("gfxworld: %u surfaces of brush entities placed as world surfaces, %u T9 brush models", added, source->brushModels.count);
+		}
+
+		void add_cables(const GfxWorld* source, const EntityList* entities, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 ropes, drawn as world surfaces
+		{
+			const auto segments = 16u;
+			const auto sides = 4u;
+			std::vector<target::GfxSurface> surfaces;
+			target::Material* material = nullptr;
+			for (const auto& cable : mapents::find_cables(entities))
+			{
+				if (!material)
+				{
+					material = allocator.allocate<target::Material>();
+					material->info.name = allocator.duplicate_string(material::dump_cable());
+				}
+
+				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+				const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+				const std::array span{cable.end[0] - cable.start[0], cable.end[1] - cable.start[1], cable.end[2] - cable.start[2]};
+				const auto length = std::hypot(span[0], span[1], span[2]);
+				const auto sag = length * std::min(std::sqrt(0.375f * std::max(cable.length_scale - 1.0f, 0.0f)), 0.05f); // TODO: T9 rope stiffness
+				const auto along = normalize(span);
+				const auto side = normalize({-span[1], span[0], 0.0f});
+				float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX}, maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+				for (auto i = 0u; i <= segments; i++)
+				{
+					const auto t = static_cast<float>(i) / segments;
+					for (auto s = 0u; s < sides; s++)
+					{
+						const auto angle = DirectX::XM_2PI * static_cast<float>(s) / sides;
+						const std::array normal{side[0] * std::cos(angle), side[1] * std::cos(angle), std::sin(angle)};
+						std::array<float, 3> position;
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							position[axis] = cable.start[axis] + span[axis] * t + normal[axis] * cable.width * 0.5f;
+						}
+
+						position[2] -= sag * 4.0f * t * (1.0f - t);
+						GfxWorldVertex vertex{};
+						vertex.color = 0xFFFFFFFF;
+						vertex.texCoord[0] = static_cast<float>(s) / sides;
+						vertex.texCoord[1] = t;
+						vertex.normal = pack_unit(normal);
+						vertex.tangent = pack_unit(along);
+						expand_bounds(mins, maxs, position.data());
+						geometry.extra_positions.push_back(position);
+						geometry.extra_vertices.push_back(vertex);
+					}
+				}
+
+				for (auto i = 0u; i < segments; i++)
+				{
+					for (auto s = 0u; s < sides; s++)
+					{
+						const auto a = i * sides + s, b = i * sides + (s + 1) % sides;
+						for (const auto index : {a, a + sides, b, b, a + sides, b + sides})
+						{
+							geometry.extra_indices.push_back(static_cast<std::uint16_t>(index));
+						}
+					}
+				}
+
+				surfaces.emplace_back(make_surface(base_vertex, (segments + 1) * sides, base_index, segments * sides * 6, mins, maxs, 1.0f, material, material::world_list::opaque));
+			}
+
+			insert_surfaces(geometry, get_list_order(material::world_list::opaque), surfaces);
+			ZONETOOL_INFO("gfxworld: %zu cables placed as world surfaces", surfaces.size());
 		}
 
 		void add_dyn_models(const ClipMap* clip_map, model_placer& placer) // TODO: BO3 dynents, drawn as static models
@@ -1593,6 +1682,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		build_static_models(asset, source, geometry, allocator);
 		add_spline_models(asset, source, geometry, map_name, allocator);
 		add_static_brushes(source, entities, geometry, allocator);
+		add_cables(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
 		for (const auto& instance : zonetool::t9::read_static_models(asset))
 		{

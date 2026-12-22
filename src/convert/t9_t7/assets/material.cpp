@@ -193,6 +193,20 @@ namespace zonetool::t9::converter::t7::material
 			return entry->second;
 		}
 
+		bool writes_only_normals(const MaterialTechniqueSet* techset) // gbuffer decal PS without a colour map
+		{
+			static std::unordered_map<const MaterialTechniqueSet*, bool> known;
+			const auto [entry, added] = known.try_emplace(techset, false);
+			const auto* program = added && !get_pixel_program(techset, 13) && !get_pixel_program(techset, 14) ? get_pixel_program(techset, 3) : nullptr;
+			if (program && program->bytecode)
+			{
+				const auto names = dxil::read_srv_names(program->bytecode, program->bytecodeSize);
+				entry->second = std::ranges::contains(names, "normalMap") && std::ranges::none_of(names, [](const std::string& name) { return name.contains("olor"); });
+			}
+
+			return entry->second;
+		}
+
 		std::optional<material_instance> read_material_instance(const Material* asset)
 		{
 			if (const auto layer = terrain_layers.find(asset); layer != terrain_layers.end())
@@ -829,14 +843,19 @@ namespace zonetool::t9::converter::t7::material
 				|| std::ranges::contains(white_hashes, image->name.value & 0x7FFFFFFFFFFFFFFFull);
 		}
 
+		const MaterialTextureDef* find_layer_color_texture(const Material* asset) // TODO: T9 multiplies the first layer by the base colour map, only a white layer is converted
+		{
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* base = find_texture(asset, TEXTURE_SLOT_BASE_COLOR_MAP);
+			return color && base && is_white_image(color->image) ? base : color;
+		}
+
 		bool is_normal_only_decal(const Material* asset) // TODO: BO3 normal-only decal techset
 		{
 			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
 			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
 			const auto same_map = color && normal && xhash_name(color->image->name) == xhash_name(normal->image->name);
-			const auto* visible = find_color_texture(asset);
-			const auto has_no_color = find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP) && (!visible || is_white_image(visible->image)) && !read_color_tint(asset);
-			if (!same_map && !has_no_color)
+			if (!same_map && !writes_only_normals(resolve_techset(asset)))
 			{
 				return false;
 			}
@@ -848,6 +867,20 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return true;
+		}
+
+		std::optional<image::detail_color> find_detail_color(const Material* asset)
+		{
+			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
+			const auto* softlight = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP);
+			if (!detail && !softlight)
+			{
+				const auto tint = find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "colorTintSoftLight");
+				return tint ? std::optional(image::detail_color{nullptr, {1.0f, 1.0f}, true, *tint}) : std::nullopt;
+			}
+
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailColorMapScale").value_or(std::array{1.0f, 1.0f});
+			return image::detail_color{detail ? detail->image : softlight->image, scale, !detail, {}};
 		}
 
 		const MaterialTextureDef* find_opacity_texture(const Material* asset)
@@ -1049,7 +1082,23 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !layered && !has_swapped_color_and_normal(asset))
 				{
 					const auto* color = find_color_texture(asset);
-					const auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
+					auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
+					if (color && !effect && find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor")) // TODO: a match, BO3 has no canopy scatter
+					{
+						tint = tint.value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr});
+						std::ranges::for_each(tint->value, [](float& value) { value *= 1.6f; });
+					}
+
+					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
+					{
+						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr, *detail,
+							get_semantic(texture.nameHash)))
+						{
+							texture.image = make_reference<target::GfxImage>(*detailed, allocator);
+							continue;
+						}
+					}
+
 					const auto* alpha = find_opacity_texture(asset);
 					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
 						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash)) : std::nullopt;
@@ -1060,7 +1109,17 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !layered ? find_color_texture(asset)
+				if (const auto* reveal_map = texture.nameHash == TEXTURE_SLOT_REVEAL_MAP ? find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) : nullptr;
+					reveal_map && find_constant_value<float>(asset, read_material_instance(asset), "invertRevealMap").value_or(0.0f) > 0.0f)
+				{
+					if (const auto inverted = image::dump_inverted(reveal_map->image, get_semantic(texture.nameHash)))
+					{
+						texture.image = make_reference<target::GfxImage>(*inverted, allocator);
+						continue;
+					}
+				}
+
+				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_layer_color_texture(asset) : find_color_texture(asset)
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: find_texture(asset, texture.nameHash);
@@ -1442,11 +1501,15 @@ namespace zonetool::t9::converter::t7::material
 		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "vertexColorScale").has_value();
 	}
 
-	bool is_cracked_glass(const Material* source)
+	glass_kind get_glass_kind(const Material* source)
 	{
 		const auto* asset = resolve(source);
-		return get_world_list(asset) == world_list::trans && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP)
-			&& find_constant_value<float>(asset, {}, "alphaRevealSoftEdge").value_or(0.0f) >= 1.0f; // no threshold against the vertex alpha
+		if (get_world_list(asset) != world_list::trans)
+		{
+			return glass_kind::none;
+		}
+
+		return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? glass_kind::reveal : glass_kind::plain;
 	}
 
 	override_list get_overrides(const GfxWorld* world, const std::uint32_t first)
@@ -1555,9 +1618,21 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name) + "_overlay", find_donor_techset("wc/", "lit_decal", asset)); // vertex alpha blend
 	}
 
+	std::string dump_cable()
+	{
+		static const Material asset{};
+		load_donors();
+		return convert(&asset, "wc/mtl_t9_cable", find_donor_techset("wc/", "lit", &asset), nullptr, image::dump_flat_color({0.02f, 0.02f, 0.02f}, 1.0f));
+	}
+
 	std::string dump_volume_decal(const Material* source)
 	{
 		const auto* asset = resolve(source);
+		if (is_normal_only_decal(asset))
+		{
+			return {};
+		}
+
 		return convert(asset, "vd/" + xhash_name(asset->name), get_donor_techset("vd/", asset, world_list::decal));
 	}
 

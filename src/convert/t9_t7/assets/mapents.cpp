@@ -697,6 +697,73 @@ namespace zonetool::t9::converter::t7::mapents
 		return scenes;
 	}
 
+	std::vector<placed_cable> find_cables(const EntityList* entities) // TODO: the zone does not hold the targets, the ends come from the target names
+	{
+		std::vector<rope_anchor> anchors;
+		for (const auto& entity : read_entities(entities))
+		{
+			const auto target = std::string(find_value(entity, "target"));
+			const auto split = target.find("_auto");
+			if (find_value(entity, "classname") != "rope" || find_value(entity, "origin").empty() || split == std::string::npos)
+			{
+				continue;
+			}
+
+			const auto width = std::string(find_value(entity, "width"));
+			const auto length_scale = std::string(find_value(entity, "length_scale"));
+			anchors.emplace_back(target.substr(0, split), std::atoi(target.data() + split + 5), parse_origin(find_value(entity, "origin")), width.empty() ? 1.0f : std::stof(width),
+				length_scale.empty() ? 1.0f : std::stof(length_scale));
+		}
+
+		const auto get_distance = [](const rope_anchor& a, const rope_anchor& b)
+		{
+			return std::hypot(a.origin[0] - b.origin[0], a.origin[1] - b.origin[1], a.origin[2] - b.origin[2]);
+		};
+
+		std::vector<placed_cable> cables;
+		const auto add_cable = [&](const rope_anchor& a, const rope_anchor& b)
+		{
+			cables.emplace_back(a.origin, b.origin, a.width, std::max(a.length_scale, b.length_scale));
+		};
+
+		std::ranges::sort(anchors, {}, [](const rope_anchor& anchor) { return std::pair(anchor.number, anchor.prefab); });
+		std::vector<rope_anchor> open;
+		for (auto i = 0u; i < anchors.size(); i++)
+		{
+			if (i + 1 < anchors.size() && anchors[i].number == anchors[i + 1].number)
+			{
+				add_cable(anchors[i], anchors[i + 1]);
+				i++;
+				continue;
+			}
+
+			open.push_back(anchors[i]);
+		}
+
+		const auto max_crossarm = 200.0f;
+		const auto max_span = 2200.0f;
+		std::ranges::stable_sort(open, {}, &rope_anchor::prefab);
+		for (auto i = 0u; i + 3 < open.size(); i++)
+		{
+			const auto& a = open[i];
+			const auto& b = open[i + 1];
+			const auto& c = open[i + 2];
+			const auto& d = open[i + 3];
+			if (a.prefab != d.prefab || get_distance(a, b) > max_crossarm || get_distance(c, d) > max_crossarm || get_distance(a, c) > max_span)
+			{
+				continue;
+			}
+
+			const auto is_crossed = get_distance(a, d) + get_distance(b, c) < get_distance(a, c) + get_distance(b, d);
+			add_cable(a, is_crossed ? d : c);
+			add_cable(b, is_crossed ? c : d);
+			i++;
+		}
+
+		ZONETOOL_INFO("mapents: %zu rope entities, %zu cables", anchors.size(), cables.size());
+		return cables;
+	}
+
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, const std::uint32_t first_brush_model, const std::string& map_name)
 	{
 		std::vector<brush_entity> result;

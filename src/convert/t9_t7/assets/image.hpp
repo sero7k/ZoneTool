@@ -13,6 +13,14 @@ namespace zonetool::t9::converter::t7::image
 		zonetool::t7::GfxVBLOOMGPU* bloom;
 	};
 
+	struct detail_color
+	{
+		const GfxImage* map;
+		std::array<float, 2> scale;
+		bool softlight;
+		std::array<float, 3> color; // without a map
+	};
+
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings);
 	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator);
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
@@ -21,6 +29,8 @@ namespace zonetool::t9::converter::t7::image
 	zonetool::t7::GfxImage* convert(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator);
 	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const detail_color& detail, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
 		zonetool::t7::GfxImageSemantic semantic);
 	float roughness_to_gloss(float roughness);

@@ -351,5 +351,6 @@ namespace dxil
 	bitcode_module read_module(const std::uint8_t* data, std::size_t size);
 	std::vector<cbuffer> read_cbuffers(const std::uint8_t* data, std::size_t size);
 	std::vector<cbuffer> read_structured_buffers(const std::uint8_t* data, std::size_t size);
+	std::vector<std::string> read_srv_names(const std::uint8_t* data, std::size_t size);
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, std::string_view name);
 }
