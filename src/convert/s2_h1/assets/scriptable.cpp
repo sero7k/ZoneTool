@@ -67,7 +67,64 @@ std::unordered_set<std::string> dumped_defs;
 			return reinterpret_cast<zonetool::h1::snd_alias_list_t*>(alias);
 		}
 
-		bool convert_event(const ScriptableDef* asset, const ScriptableEventDef& event, zonetool::h1::ScriptableEventDef& new_event, stream_allocator& streams)
+		std::vector<SplineKey> light_intensity_keys(const Spline* spline)
+		{
+			std::vector<SplineKey> keys;
+			for (auto i = 0; spline && spline->splines && i < spline->splineCount; i++)
+			{
+				const auto& def = spline->splines[i];
+				if (std::strcmp(SL_ConvertToString(def.name), "LightIntensity"))
+				{
+					continue;
+				}
+
+				for (auto j = 0; def.points && def.data && j < def.pointCount; j++)
+				{
+					if (def.points[j].dataOffset + sizeof(SplineKey) <= def.dataSize)
+					{
+						std::memcpy(&keys.emplace_back(), def.data + def.points[j].dataOffset, sizeof(SplineKey));
+					}
+				}
+			}
+
+			return keys;
+		}
+
+		unsigned short frames_to_ms(const float frames)
+		{
+			return static_cast<unsigned short>(std::clamp(frames * 1000.0f / 30.0f, 1.0f, 65535.0f));
+		}
+
+		void set_light_intensity_range(const ScriptableStateDef& state, const Spline* spline, zonetool::h1::ScriptableEventLightSettingsDef& new_light)
+		{
+			const auto keys = light_intensity_keys(spline);
+			if (keys.empty())
+			{
+				return;
+			}
+
+			auto last_frame = keys.back().frame;
+			for (auto i = 0; i < state.eventCount; i++)
+			{
+				if (state.events[i].type == SCRIPTABLE_EVENT_STATECHANGE)
+				{
+					last_frame = std::min(last_frame, state.events[i].data.stateChange.delayMax * 30.0f / 1000.0f);
+				}
+			}
+
+			new_light.intensityScaleMin = keys.front().value;
+			new_light.intensityScaleMax = keys.front().value;
+			for (const auto& key : keys)
+			{
+				if (key.frame <= last_frame)
+				{
+					new_light.intensityScaleMin = std::min(new_light.intensityScaleMin, key.value);
+					new_light.intensityScaleMax = std::max(new_light.intensityScaleMax, key.value);
+				}
+			}
+		}
+
+		bool convert_event(const ScriptableDef* asset, const ScriptableStateDef& state, const ScriptableEventDef& event, zonetool::h1::ScriptableEventDef& new_event, stream_allocator& streams)
 		{
 			const auto& data = event.data;
 			auto& new_data = new_event.data;
@@ -150,6 +207,7 @@ std::unordered_set<std::string> dumped_defs;
 				new_data.lightSettings.transitionTimeMin = data.lightSettings.transitionTimeMin;
 				new_data.lightSettings.transitionTimeMax = data.lightSettings.transitionTimeMax;
 				new_data.lightSettings.noteworthy = data.lightSettings.noteworthy;
+				set_light_intensity_range(state, data.lightSettings.spline, new_data.lightSettings);
 				return true;
 			case SCRIPTABLE_EVENT_SHAKE:
 				new_event.type = zonetool::h1::SCRIPTABLE_EVENT_SHAKE;
@@ -192,6 +250,70 @@ std::unordered_set<std::string> dumped_defs;
 			return false;
 		}
 
+		std::vector<SplineKey> looping_light_keys(const ScriptablePartDef& part)
+		{
+			if (part.stateCount != 1 || !part.states || part.states[0].eventCount != 1 || part.states[0].events[0].type != SCRIPTABLE_EVENT_LIGHTSETTINGS)
+			{
+				return {};
+			}
+
+			const auto* spline = part.states[0].events[0].data.lightSettings.spline;
+			if (!spline || spline->splineCount != 1 || spline->splines[0].loopMode == SPLINE_LOOP_NONE)
+			{
+				return {};
+			}
+
+			auto keys = light_intensity_keys(spline);
+			if (keys.size() < 2)
+			{
+				return {};
+			}
+
+			if (spline->splines[0].loopMode == SPLINE_LOOP_PING_PONG)
+			{
+				const auto end = keys.back().frame;
+				for (auto i = keys.size() - 1; i-- > 0;)
+				{
+					keys.push_back({2.0f * end - keys[i].frame, keys[i].value});
+				}
+			}
+
+			return keys.size() - 1 <= std::numeric_limits<unsigned char>::max() ? keys : std::vector<SplineKey>{};
+		}
+
+		void convert_light_keys(const ScriptableDef* asset, const ScriptableStateDef& state, const std::vector<SplineKey>& keys,
+			zonetool::h1::ScriptablePartDef& new_part, stream_allocator& streams, utils::memory::allocator& allocator)
+		{
+			const auto state_base = streams.cursor;
+			const auto first_state = new_part.states[0];
+			new_part.stateCount = static_cast<unsigned char>(keys.size() - 1);
+			new_part.states = allocator.allocate_array<zonetool::h1::ScriptableStateDef>(new_part.stateCount);
+			for (auto i = 0; i < new_part.stateCount; i++)
+			{
+				auto& new_state = new_part.states[i];
+				new_state = first_state;
+				new_state.name = i ? static_cast<zonetool::h1::scr_string_t>(0) : first_state.name;
+				new_state.onEnterEventCount = 2;
+				new_state.onEnterEvents = allocator.allocate_array<zonetool::h1::ScriptableEventDef>(2);
+
+				streams.cursor = state_base;
+				convert_event(asset, state, state.events[0], new_state.onEnterEvents[0], streams);
+				const auto duration = frames_to_ms(keys[i + 1].frame - keys[i].frame);
+				auto& light = new_state.onEnterEvents[0].data.lightSettings;
+				light.intensityScaleMin = keys[i + 1].value;
+				light.intensityScaleMax = keys[i + 1].value;
+				light.transitionTimeMin = duration;
+				light.transitionTimeMax = duration;
+
+				auto& change = new_state.onEnterEvents[1];
+				change.type = zonetool::h1::SCRIPTABLE_EVENT_STATECHANGE;
+				change.data.stateChange.targetIndex = static_cast<unsigned char>((i + 1) % new_part.stateCount);
+				change.data.stateChange.delayStreamIndex = streams.allocate(4);
+				change.data.stateChange.delayMin = duration;
+				change.data.stateChange.delayMax = duration;
+			}
+		}
+
 		unsigned int convert_part(const ScriptableDef* asset, const ScriptablePartDef& part, zonetool::h1::ScriptablePartDef& new_part,
 			const unsigned int stream_base, utils::memory::allocator& allocator)
 		{
@@ -199,7 +321,8 @@ std::unordered_set<std::string> dumped_defs;
 			new_part.flags = part.partFlags;
 
 			stream_allocator streams{stream_base, stream_base};
-			if (has_state_change(part))
+			const auto light_keys = looping_light_keys(part);
+			if (has_state_change(part) || !light_keys.empty())
 			{
 				new_part.eventStreamTimeRemainIndex = streams.allocate(part_timer_size);
 				new_part.eventStreamNextChangeTimeIndex = streams.allocate(part_timer_size);
@@ -228,11 +351,17 @@ std::unordered_set<std::string> dumped_defs;
 				new_state.onEnterEvents = allocator.allocate_array<zonetool::h1::ScriptableEventDef>(state.eventCount);
 				for (auto j = 0; j < state.eventCount; j++)
 				{
-					if (convert_event(asset, state.events[j], new_state.onEnterEvents[new_state.onEnterEventCount], streams))
+					if (convert_event(asset, state, state.events[j], new_state.onEnterEvents[new_state.onEnterEventCount], streams))
 					{
 						new_state.onEnterEventCount++;
 					}
 				}
+			}
+
+			if (!light_keys.empty())
+			{
+				streams.cursor = state_base;
+				convert_light_keys(asset, part.states[0], light_keys, new_part, streams, allocator);
 			}
 
 			return streams.part_size - stream_base;

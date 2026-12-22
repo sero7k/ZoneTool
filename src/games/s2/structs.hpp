@@ -4272,10 +4272,33 @@ namespace zonetool::s2
 	};
 	assert_sizeof(ScriptableDef, 0x50);
 
+	enum SplineInterpolation : std::int32_t
+	{
+		SPLINE_INTERPOLATION_LINEAR = 1,
+		SPLINE_INTERPOLATION_STEP = 2,
+		SPLINE_INTERPOLATION_CUBIC = 3,
+		SPLINE_INTERPOLATION_CUBIC_2 = 4,
+	};
+
+	enum SplineLoopMode : std::int32_t
+	{
+		SPLINE_LOOP_NONE = 0,
+		SPLINE_LOOP_REPEAT = 1,
+		SPLINE_LOOP_PING_PONG = 2,
+	};
+
+	struct SplineKey
+	{
+		float frame;
+		float value;
+	};
+
 	struct SplinePoint
 	{
-		float position[2];
+		unsigned int dataOffset;
+		SplineInterpolation interpolation;
 	};
+	assert_sizeof(SplinePoint, 8);
 
 	struct SplineDef
 	{
@@ -4283,7 +4306,7 @@ namespace zonetool::s2
 		unsigned char* data;
 		unsigned int dataSize;
 		scr_string_t name;
-		int loopMode;
+		SplineLoopMode loopMode;
 		unsigned char pointCount;
 		char __pad0[3];
 	};
