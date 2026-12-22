@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "comworld.hpp"
+#include "exposure.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
@@ -1188,7 +1189,7 @@ namespace zonetool::t9::converter::t7::sun
 			return std::isfinite(value) ? value : 0.0f;
 		}
 
-		std::optional<std::array<float, 6>> get_view_light(const GfxImage* image) // log mean of the probe cube over a screen that looks along +x +y +z -x -y -z, as the T9 meter
+		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // log of the light as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
 			if (!cube)
@@ -1196,12 +1197,12 @@ namespace zonetool::t9::converter::t7::sun
 				return {};
 			}
 
-			const auto level = 2u;
-			const auto size = reflection_probe_size >> level;
+			const auto size = exposure::cube_size;
+			const auto level = std::countr_zero(reflection_probe_size / size);
 			const auto row_pitch = static_cast<std::size_t>(size / 4) * 16;
 			const auto face_size = row_pitch * (size / 4);
-			std::array<double, 6> sums{};
-			std::array<double, 6> weights{};
+			std::vector<float> light;
+			light.reserve(static_cast<std::size_t>(size) * size * 6);
 			for (auto face = 0u; face < 6; face++)
 			{
 				const DirectX::Image surface{size, size, DXGI_FORMAT_BC6H_UF16, row_pitch, face_size, reinterpret_cast<std::uint8_t*>(const_cast<char*>((*cube)[level].data())) + face * face_size};
@@ -1212,109 +1213,146 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
-				for (auto y = 0u; y < size; y++)
+				for (auto i = 0u; i < size * size; i++)
 				{
-					for (auto x = 0u; x < size; x++)
+					const auto* texel = values + i * 4;
+					light.push_back(std::log(std::max((0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2]) * probe_exposure, 0.001f)));
+				}
+			}
+
+			return light;
+		}
+
+		float apply_meter(const float light, const LightingVolumeState& state)
+		{
+			if (state.exposureEvMax <= state.exposureEvMin)
+			{
+				return light;
+			}
+
+			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
+			return std::exp2(ev - get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // TODO: sign from the light of 14 Cold War pictures, no asm proof
+		}
+
+		std::optional<std::vector<exposure::light_cube>> read_light_cubes(const LightingVolumeGroup& group)
+		{
+			std::vector<exposure::light_cube> cubes;
+			for (auto i = 0u; i <= group.localProbeCount; i++)
+			{
+				const auto& probe = group.probes[i];
+				auto light = get_cube_light(group.images && i < group.imageCount ? group.images[i] : nullptr, probe.exposure);
+				if (!light && i == 0)
+				{
+					return {};
+				}
+
+				auto& cube = cubes.emplace_back();
+				std::copy_n(probe.config.origin, 3, cube.origin.begin());
+				cube.light = light ? std::move(*light) : cubes.front().light;
+				for (auto k = 0u; light && group.blends && k < probe.numBlends; k++)
+				{
+					cube.blends.push_back(&group.blends[probe.firstBlend + k]);
+				}
+			}
+
+			return cubes;
+		}
+
+		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, const Districts* districts,
+			const TerrainRegionList* terrain, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			const auto cubes = read_light_cubes(group);
+			if (!cubes)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": the map probe has no cube, no exposure probes", map_name.data());
+				return;
+			}
+
+			const auto map_light = apply_meter(exposure::measure_horizon(cubes->front()), state);
+			const auto get_exposure_light = [&](const float light)
+			{
+				const auto metered = apply_meter(light, state);
+				return metered * std::clamp(std::pow(map_light / metered, 0.3f), 1.0f, 1.8f); // TODO: a match with Cold War pictures of Standoff, not a proof
+			};
+
+			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
+			std::array<float, 3> maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			for (auto i = 1u; i <= group.localProbeCount; i++)
+			{
+				const auto& config = group.probes[i].config;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					auto low = config.origin[axis];
+					auto high = config.origin[axis];
+					for (auto row = 0; row < 3; row++)
 					{
-						const auto u = (x + 0.5f) * 2.0f / size - 1.0f;
-						const auto v = (y + 0.5f) * 2.0f / size - 1.0f;
-						const float directions[6][3] = {{1.0f, -v, -u}, {-1.0f, -v, u}, {u, 1.0f, v}, {u, -1.0f, -v}, {u, -v, 1.0f}, {-u, -v, -1.0f}}; // D3D cube faces
-						const auto* direction = directions[face];
-						const auto* texel = values + (y * size + x) * 4;
-						const auto light = std::log(std::max(0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2], 1e-6f));
-						const auto weight = 1.0 / std::pow(1.0f + u * u + v * v, 1.5f);
-						for (auto view = 0u; view < 6; view++)
-						{
-							const auto axis = view % 3;
-							const auto depth = view < 3 ? direction[axis] : -direction[axis];
-							const auto side = std::abs(direction[axis == 0 ? 1 : 0]);
-							const auto up = std::abs(direction[axis == 2 ? 1 : 2]);
-							if (depth > 0.0f && side < depth && up < depth * 9.0f / 16.0f) // 90 degrees wide
-							{
-								sums[view] += weight * light;
-								weights[view] += weight;
-							}
-						}
+						const auto a = -config.rotation[row][axis] * config.sizeMin[row];
+						const auto b = config.rotation[row][axis] * config.sizeMax[row];
+						low += std::min(a, b);
+						high += std::max(a, b);
+					}
+
+					mins[axis] = std::min(mins[axis], low);
+					maxs[axis] = std::max(maxs[axis], high);
+				}
+			}
+
+			const auto reach = 2048.0f; // geometry behind it is read from the map probe
+			std::vector<exposure::triangle> triangles;
+			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material* material, const minimap::scene_part)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					if (std::min({a[axis], b[axis], c[axis]}) > maxs[axis] + reach || std::max({a[axis], b[axis], c[axis]}) < mins[axis] - reach)
+					{
+						return;
 					}
 				}
-			}
 
-			std::array<float, 6> result{};
-			for (auto view = 0u; view < 6; view++)
-			{
-				result[view] = static_cast<float>(std::exp(sums[view] / weights[view]));
-			}
-
-			return result;
-		}
-
-		std::array<float, 6> get_metered_light(const target::GfxReflectionProbe& probe, const GfxImage* image, const LightingVolumeState& state)
-		{
-			std::array<float, 6> result{};
-			const auto luminance = 0.2126f * probe.avgCubeColor[0] + 0.7152f * probe.avgCubeColor[1] + 0.0722f * probe.avgCubeColor[2];
-			result.fill(2.0f * luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
-			result = get_view_light(image).value_or(result);
-			for (auto& light : result)
-			{
-				light *= probe.exposure;
-				if (state.exposureEvMax > state.exposureEvMin)
+				const auto list = material ? material::get_world_list(material) : material::world_list::opaque;
+				if (list == material::world_list::opaque || list == material::world_list::forward)
 				{
-					const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f;
-					const auto ev = std::clamp(metered, state.exposureEvMin, state.exposureEvMax);
-					light = std::exp2(ev - get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // TODO: sign from the light of 14 Cold War pictures, no asm proof
+					triangles.push_back({a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]});
 				}
-			}
+			});
 
-			return result;
-		}
-
-		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, utils::memory::allocator& allocator)
-		{
-			const auto blend_width = 3.0f; // stock blend margin
-			auto& probes = volume.reflectionProbes[0];
+			const auto triangle_count = triangles.size();
+			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs);
 			auto& grid = volume.exposureGrid[0];
-			grid.nProbe = probes.localReflectionProbeCount;
-			const auto get_image = [&](const std::size_t index) { return group.images && index < group.imageCount ? group.images[index] : nullptr; };
-			const auto map_light = get_metered_light(probes.configs[0], get_image(0), state);
-			const auto map_mean = (map_light[0] + map_light[1] + map_light[3] + map_light[4]) / 4.0f;
-			grid.baseValue = map_mean * 1.1f; // TODO: a match with Cold War pictures of Standoff, not a proof
+			grid.baseValue = map_light;
+			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
 			auto highest = 0.0f;
-			for (auto i = 0u; i < grid.nProbe; i++) // local probe i pairs with exposure probe i - 1
+			for (auto i = 0u; i < grid.nProbe; i++)
 			{
-				const auto& config = probes.configs[i + 1].config;
-				auto& exposure = grid.pEprobe[i];
-				std::copy_n(config.cullOrigin, 3, exposure.pos);
-				for (auto axis = 0; axis < 3; axis++)
+				const auto& block = blocks[i];
+				auto& probe = grid.pEprobe[i];
+				std::ranges::copy(block.center, probe.pos);
+				std::ranges::copy(block.half, probe.size);
+				probe.value = grid.baseValue;
+				probe.dX = block.dims[0];
+				probe.dY = block.dims[1];
+				probe.dZ = block.dims[2];
+				probe.pData = allocator.allocate_array<std::uint16_t>(block.values.size());
+				std::ranges::transform(block.values, probe.pData, [&](const float value)
 				{
-					exposure.size[axis] = (config.size_min[axis] + config.size_max[axis]) * 0.5f;
-				}
+					const auto light = get_exposure_light(value);
+					lowest = std::min(lowest, light);
+					highest = std::max(highest, light);
+					return half_float::float_to_half(light / probe.value);
+				});
 
-				exposure.angles[1] = std::atan2(config.rotation[0][1], config.rotation[0][0]) * 180.0f / std::numbers::pi_v<float>;
-				auto light = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
-				for (auto& value : light)
-				{
-					value *= 1.1f * std::clamp(std::pow(map_mean / value, 0.3f), 1.0f, 1.6f); // TODO: a match, shade is darker than the T9 meter gives
-				}
-
-				exposure.value = *std::ranges::max_element(light);
-				exposure.dX = exposure.dY = exposure.dZ = 1;
-				exposure.pData = allocator.allocate_array<std::uint16_t>(6);
-				std::ranges::transform(light, exposure.pData, [&](const float value) { return half_float::float_to_half(value / exposure.value); }); // +x +y +z -x -y -z
-				exposure.numBlends = 1;
-				exposure.blends = allocator.allocate<target::GfxExposureProbeBlend>();
-				std::copy_n(exposure.pos, 3, exposure.blends[0].pos);
-				std::copy_n(exposure.size, 3, exposure.blends[0].size);
-				std::copy_n(exposure.angles, 3, exposure.blends[0].angles);
-				std::fill_n(exposure.blends[0].blendMins, 3, blend_width);
-				std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
-				lowest = std::min(lowest, exposure.value);
-				highest = std::max(highest, exposure.value);
+				probe.numBlends = 1;
+				probe.blends = allocator.allocate<target::GfxExposureProbeBlend>();
+				std::ranges::copy(block.center, probe.blends->pos);
+				std::ranges::copy(block.half, probe.blends->size);
+				std::fill_n(probe.blends->blendMins, 3, 3.0f); // stock blend margin
+				std::fill_n(probe.blends->blendMaxs, 3, 3.0f);
 			}
 
-			const auto& color = probes.configs[0].avgCubeColor;
-			ZONETOOL_INFO("exposure probes: map light %g (cube color %g %g %g), local light %g..%g", grid.baseValue, color[0], color[1], color[2], lowest, highest);
+			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g", map_name.data(), grid.nProbe,
+				triangle_count, cubes->size(), grid.baseValue, lowest, highest);
 		}
 
 		struct shadow_tile
@@ -1829,8 +1867,8 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin + meter_offset;
-			settings.exposureEvMax = state.exposureEvMax + meter_offset;
+			settings.exposureEvMin = state.exposureEvMin - get_exposure_compensation(state, state.exposureEvMin) + meter_offset; // the probes hold the compensation
+			settings.exposureEvMax = state.exposureEvMax - get_exposure_compensation(state, state.exposureEvMax) + meter_offset;
 			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
 				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),
 				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
@@ -2126,7 +2164,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, *source_state, allocator);
+			set_exposure_probes(main, *probe_group, *source_state, asset, terrain, map_name, allocator);
 		}
 		else
 		{

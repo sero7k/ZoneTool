@@ -75,7 +75,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.cut_off = reach;
 			light.far_edge = std::clamp(1.0f - fade, 0.0f, 0.999f);
 			light.shadowQuality = has_shadow(source) ? target::SHADOW_QUALITY_HARD : target::SHADOW_QUALITY_NONE;
-			light.mShadowPenumbraRadius = 1.5f;
+			light.mShadowPenumbraRadius = 3.0f; // stock Biodome, Nuk3town
 			light.shadowUpdate = target::SHADOW_UPDATE_NEVER;
 			light.cosHalfFov = std::numbers::sqrt2_v<float> / 2.0f;
 			light.roundness = 0.5f;

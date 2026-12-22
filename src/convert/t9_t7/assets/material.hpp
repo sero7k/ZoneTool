@@ -88,7 +88,7 @@ namespace zonetool::t9::converter::t7::material
 	const Material* apply_overrides(const Material* source, override_list overrides);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);
-	std::string dump_terrain(const TerrainLayer& layer, bool overlay);
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, bool overlay);
 	std::string dump_cable();
 	std::string dump_volume_decal(const Material* source);
 	effect_settings get_effect_settings(const Material* source);

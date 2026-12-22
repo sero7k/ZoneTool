@@ -14,5 +14,6 @@ namespace zonetool::t9::converter::t7::terrain
 		float cell_size;
 	};
 
+	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain);
 	std::vector<tile> build_tiles(const TerrainRegionList* regions, unsigned int step, const std::string& map_name);
 }
