@@ -38,6 +38,7 @@ namespace zonetool::s2::converter::h1::scriptfile
 		std::string aud_source;
 		std::vector<std::string> ambient_plays;
 		std::vector<sound_emitter> sound_emitters;
+		std::unordered_set<std::string> dropped_effects;
 		std::vector<std::pair<std::string, std::string>> loop_effects; // effect key, arguments after it
 		std::map<std::string, std::string> extra_scripts; // name, source
 		std::unordered_set<std::string> translated_scripts;
@@ -103,6 +104,54 @@ namespace zonetool::s2::converter::h1::scriptfile
 			}
 
 			return result;
+		}
+
+		std::string get_helper_name(const std::string& name)
+		{
+			return name.starts_with("_id_") ? std::format("map_thread_{}", utils::string::to_lower(name.substr(4))) : name;
+		}
+
+		struct map_helpers
+		{
+			const std::unordered_map<std::string, std::vector<std::string>>& functions;
+			std::set<std::string> copied;
+			std::set<std::string> anims;
+			std::set<std::string> models;
+			std::string source;
+		};
+
+		std::string rename_local_calls(const std::string& line, const map_helpers& helpers)
+		{
+			static const std::regex local_call(R"re(\b(_id_\w+)\b)re");
+
+			std::string result;
+			auto last = line.cbegin();
+			for (auto it = std::sregex_iterator(line.begin(), line.end(), local_call); it != std::sregex_iterator(); ++it)
+			{
+				const auto name = (*it)[1].str();
+				result.append(last, line.cbegin() + it->position());
+				result += helpers.functions.contains(name) ? get_helper_name(name) : name;
+				last = line.cbegin() + it->position() + it->length();
+			}
+
+			return result.append(last, line.cend());
+		}
+
+		std::string neutralize_s2_line(const std::string& line)
+		{
+			const auto indent = line.substr(0, line.find_first_not_of(' '));
+			const auto code = line.substr(indent.size());
+			if (code.starts_with("else if"))
+			{
+				return indent + "else if ( 0 )";
+			}
+
+			if (code.starts_with("if") || code.starts_with("while") || code.starts_with("for"))
+			{
+				return indent + "if ( 0 )";
+			}
+
+			return {};
 		}
 
 		std::vector<std::string> split_statements(const std::string& source)
@@ -642,20 +691,78 @@ s2_precache_sound( alias )
 )gsc";
 		}
 
+		void copy_helper(const std::string& name, map_helpers& helpers);
+
+		void copy_helper_calls(const std::string& line, map_helpers& helpers)
+		{
+			static const std::regex call(R"re(\b(\w+)\()re");
+			for (auto it = std::sregex_iterator(line.begin(), line.end(), call); it != std::sregex_iterator(); ++it)
+			{
+				const auto name = (*it)[1].str();
+				if (name != "main" && helpers.functions.contains(name))
+				{
+					copy_helper(name, helpers);
+				}
+			}
+		}
+
+		void copy_helper(const std::string& name, map_helpers& helpers)
+		{
+			static const std::regex anim_call(R"re(scriptmodelplayanim\w*\( "([^"]+)")re");
+			static const std::regex model_call(R"re(setmodel\( "([^"]+)")re");
+
+			if (!helpers.copied.insert(name).second)
+			{
+				return;
+			}
+
+			const auto& lines = helpers.functions.at(name);
+			std::string text = "\n" + rename_local_calls(lines.front(), helpers) + "\n";
+			for (const auto& source_line : std::span(lines).subspan(1))
+			{
+				copy_helper_calls(source_line, helpers);
+				auto line = rename_local_calls(source_line, helpers);
+				const auto rewritten = rewrite_builtins(line);
+				if (!rewritten || rewritten->contains("_id_") || rewritten->contains("s2_csnd_") || rewritten->contains("s2_precache_sound"))
+				{
+					ZONETOOL_WARNING("map script: dropping s2 call \"%s\"", source_line.data());
+					if (const auto replacement = neutralize_s2_line(line); !replacement.empty())
+					{
+						text += replacement + "\n";
+					}
+
+					continue;
+				}
+
+				line = convert_literals(*rewritten).value_or(*rewritten);
+				for (auto it = std::sregex_iterator(line.begin(), line.end(), anim_call); it != std::sregex_iterator(); ++it)
+				{
+					helpers.anims.insert((*it)[1].str());
+				}
+
+				for (auto it = std::sregex_iterator(line.begin(), line.end(), model_call); it != std::sregex_iterator(); ++it)
+				{
+					helpers.models.insert((*it)[1].str());
+				}
+
+				text += line + "\n";
+			}
+
+			helpers.source += text;
+		}
+
 		std::string make_map_script(const std::string& map, const std::string& source)
 		{
 			static const std::regex game_line(R"re(\s*game\["(attackers|defenders)"\] = .*;\s*)re");
 			static const std::regex minimap_line(R"re(\s*maps\\mp\\_compass::setupminimap\(\s*"([^"]+)"\s*\);\s*)re", std::regex::icase);
 			static const std::regex thread_line(R"re(\s*thread (\w+)\(\s*\);\s*)re");
-			static const std::regex anim_call(R"re(scriptmodelplayanim\w*\( "([^"]+)")re");
-			static const std::regex model_call(R"re(setmodel\( "([^"]+)")re");
 			static const std::regex reverb_line(R"re(\s*.*\bsetreverb\s*\([^;]*\)\s*;\s*)re", std::regex::icase);
 			static const std::regex script_call(R"re(\s*(thread\s+)?maps\\mp\\(\w+)::(\w+)\(\s*\);\s*)re", std::regex::icase);
 
 			const auto functions = split_functions(source);
 			const auto main = functions.find("main");
-			std::string body, extra, precache, load_calls;
-			std::set<std::string> anims, models;
+			std::string body, precache, load_calls;
+			map_helpers helpers{functions};
 			std::unordered_set<std::string> called_scripts;
 			auto after_load = false;
 			for (const auto& line : main != functions.end() ? main->second : std::vector<std::string>{})
@@ -701,40 +808,14 @@ s2_precache_sound( alias )
 				}
 				else if (std::regex_match(line, match, thread_line) && functions.contains(match[1].str()) && match[1].str() != "main")
 				{
-					body += line + "\n";
-					extra += "\n";
-					for (const auto& function_line : functions.at(match[1].str()))
-					{
-						if (function_line.contains("_id_"))
-						{
-							ZONETOOL_WARNING("map script: dropping s2 call \"%s\"", function_line.data());
-							continue;
-						}
-
-						const auto rewritten = rewrite_builtins(function_line);
-						if (!rewritten)
-						{
-							continue;
-						}
-
-						const auto converted = convert_literals(*rewritten);
-						const auto& out_line = converted ? *converted : *rewritten;
-
-						for (auto it = std::sregex_iterator(out_line.begin(), out_line.end(), anim_call); it != std::sregex_iterator(); ++it)
-						{
-							anims.insert((*it)[1].str());
-						}
-
-						for (auto it = std::sregex_iterator(out_line.begin(), out_line.end(), model_call); it != std::sregex_iterator(); ++it)
-						{
-							models.insert((*it)[1].str());
-						}
-
-						extra += out_line + "\n";
-					}
+					body += std::format("    thread {}();\n", get_helper_name(match[1].str()));
+					copy_helper(match[1].str(), helpers);
 				}
 			}
 
+			const auto& anims = helpers.anims;
+			const auto& models = helpers.models;
+			const auto& extra = helpers.source;
 			for (const auto& anim : anims)
 			{
 				if (!xanim::dump_used(anim))
@@ -796,10 +877,18 @@ s2_precache_sound( alias )
 					continue;
 				}
 
+				if (match[2].str() == "vfx/test/test_fx")
+				{
+					ZONETOOL_WARNING("fx script: dropping test effect \"%s\"", match[2].str().data());
+					dropped_effects.insert(match[1].str());
+					continue;
+				}
+
 				const auto effect = db_find_x_asset_header_safe(ASSET_TYPE_FX, match[2].str()).fx;
 				if (!effect)
 				{
 					ZONETOOL_WARNING("fx script: effect \"%s\" is not loaded, dropping it", match[2].str().data());
+					dropped_effects.insert(match[1].str());
 					continue;
 				}
 
@@ -943,7 +1032,7 @@ s2_precache_sound( alias )
 
 		std::string make_createfx_script(const std::string& source, const std::vector<sound_emitter>& emitters)
 		{
-			static const std::regex create_line(R"re(\s*(?:var_\d+|ent) = (?:common_scripts\\utility::)?(create\w+)\(\s*(.*?)\s*\);\s*)re");
+			static const std::regex create_line(R"re(\s*(?:var_\d+|ent) = (?:common_scripts\\(?:utility|_createfx)::)?(create\w+)\(\s*(.*?)\s*\);\s*)re");
 			static const std::regex origin_line(R"re(\s*(?:var_\d+|ent) (?:common_scripts\\_createfx::)?set_origin_and_angles\( (.*) \);\s*)re");
 			static const std::regex key_line(R"re(\s*(?:var_\d+|ent)\.v\[\s*"([^"]+)"\s*\] = (.*);\s*)re");
 			static const std::unordered_map<std::string, std::string> create_names
@@ -967,6 +1056,7 @@ s2_precache_sound( alias )
 			std::string body, create;
 			std::vector<std::pair<std::string, std::string>> keys;
 			auto count = 0;
+			auto skip_entry = false;
 			const auto flush_keys = [&]
 			{
 				if (const auto order = key_orders.find(create); order != key_orders.end())
@@ -991,10 +1081,22 @@ s2_precache_sound( alias )
 				if (std::regex_match(line, match, create_line))
 				{
 					flush_keys();
+					auto effect_id = match[2].str();
+					std::erase(effect_id, '"');
+					skip_entry = dropped_effects.contains(effect_id);
+					if (skip_entry)
+					{
+						continue;
+					}
+
 					const auto name = create_names.find(utils::string::to_lower(match[1].str()));
 					create = name != create_names.end() ? name->second : match[1].str();
 					body += match[2].length() ? std::format("\n\tent = {}( {} );\n", create, match[2].str()) : std::format("\n\tent = {}();\n", create);
 					count++;
+				}
+				else if (skip_entry)
+				{
+					continue;
 				}
 				else if (std::regex_match(line, match, origin_line))
 				{
@@ -1192,6 +1294,7 @@ s2_precache_sound( alias )
 		aud_source.clear();
 		ambient_plays.clear();
 		sound_emitters.clear();
+		dropped_effects.clear();
 		loop_effects.clear();
 		extra_scripts.clear();
 		translated_scripts.clear();
