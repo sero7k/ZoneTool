@@ -682,6 +682,40 @@ namespace zonetool::t9::converter::t7::image
 		return image;
 	}
 
+	std::string dump_flat_color(const std::array<float, 3>& color, const float alpha)
+	{
+		const auto size = 4u;
+		const std::array<std::uint8_t, 4> texel{encode_srgb(color[0]), encode_srgb(color[1]), encode_srgb(color[2]), encode_unorm(alpha)};
+		const auto name = std::format("flat_{:02x}{:02x}{:02x}{:02x}", texel[0], texel[1], texel[2], texel[3]);
+		if (const auto [known, added] = converted_images.emplace(name, true); !added)
+		{
+			return name;
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->semantic = zonetool::t7::IMG_SEMANTIC_DIFFUSE_MAP;
+		image->mapType = zonetool::t7::MAPTYPE_2D;
+		image->category = zonetool::t7::IMG_CATEGORY_LOAD_FROM_FILE;
+		image->width = image->width1 = size;
+		image->height = image->height1 = size;
+		image->depth = 1;
+		image->levelCount = image->levelCount1 = 1;
+		image->alignment = 16;
+		image->format = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+		image->totalSize = size * size * 4;
+		image->pixels = allocator.allocate_array<zonetool::t7::byte>(image->totalSize);
+		for (auto i = 0u; i < size * size; i++)
+		{
+			std::copy_n(texel.data(), texel.size(), image->pixels + i * texel.size());
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		return name;
+	}
+
 	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator)
 	{
 		const auto size = 512u;

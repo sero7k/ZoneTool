@@ -967,6 +967,17 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
+				{
+					if (const auto amount = find_constant_value<float>(asset, {}, "tintAmount")) // glass without a colour map
+					{
+						const auto tint = read_color_tint(asset);
+						const auto alpha = *amount * 0.92f + 0.08f; // PS of techset 2d8f08dd2439025f
+						texture.image = make_reference<target::GfxImage>(image::dump_flat_color(tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, alpha), allocator);
+						continue;
+					}
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !layered && !has_swapped_color_and_normal(asset))
 				{
 					const auto* color = find_color_texture(asset);
