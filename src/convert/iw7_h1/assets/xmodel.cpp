@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 
+#include <numeric>
+
 #include "../include.hpp"
 #include "xmodel.hpp"
 #include "xsurface.hpp"
@@ -49,24 +51,92 @@ namespace zonetool::iw7::converter::h1::xmodel
 			return result;
 		}
 
-		target::XModelCollSurf_s* convert_coll_surfs(const XModel* asset, utils::memory::allocator& allocator)
+		target::XModelCollSurf_s convert_coll_surf(const XModelCollSurf_s& surf)
+		{
+			target::XModelCollSurf_s new_surf{};
+			std::memcpy(&new_surf.bounds, &surf.bounds, sizeof(new_surf.bounds));
+			new_surf.boneIdx = surf.boneIdx;
+			new_surf.contents = surf.contents;
+			new_surf.surfFlags = static_cast<int>(convert_surface_flags(surf.surfFlags));
+			return new_surf;
+		}
+
+		target::XModelCollSurf_s merge_bone_coll_surfs(const XModel* asset, const XRigidVertList& list)
+		{
+			target::XModelCollSurf_s new_surf{};
+			new_surf.boneIdx = list.boneOffsetIndex;
+			auto found = false;
+			float mins[3]{};
+			float maxs[3]{};
+			for (auto i = 0; list.collisionTree && i < asset->numCollSurfs; i++)
+			{
+				const auto surf = convert_coll_surf(asset->collSurfs[i]);
+				if (surf.boneIdx != new_surf.boneIdx || !surf.contents)
+				{
+					continue;
+				}
+
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto min = surf.bounds.midPoint[axis] - surf.bounds.halfSize[axis];
+					const auto max = surf.bounds.midPoint[axis] + surf.bounds.halfSize[axis];
+					mins[axis] = found ? std::min(mins[axis], min) : min;
+					maxs[axis] = found ? std::max(maxs[axis], max) : max;
+				}
+
+				new_surf.contents |= surf.contents;
+				new_surf.surfFlags = found ? new_surf.surfFlags : surf.surfFlags;
+				found = true;
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				new_surf.bounds.midPoint[axis] = (mins[axis] + maxs[axis]) * 0.5f;
+				new_surf.bounds.halfSize[axis] = (maxs[axis] - mins[axis]) * 0.5f;
+			}
+
+			return new_surf;
+		}
+
+		void convert_coll_surfs(const XModel* asset, const std::vector<bool>& drawn, target::XModel* new_asset, utils::memory::allocator& allocator)
 		{
 			if (!asset->collSurfs || !asset->numCollSurfs)
 			{
-				return nullptr;
+				return;
 			}
 
-			const auto coll_surfs = allocator.allocate_array<target::XModelCollSurf_s>(asset->numCollSurfs);
-			for (auto i = 0; i < asset->numCollSurfs; i++)
+			std::vector<target::XModelCollSurf_s> coll_surfs;
+			if (new_asset->collLod < 0)
 			{
-				auto& surf = coll_surfs[i];
-				std::memcpy(&surf.bounds, &asset->collSurfs[i].bounds, sizeof(surf.bounds));
-				surf.boneIdx = asset->collSurfs[i].boneIdx;
-				surf.contents = asset->collSurfs[i].contents;
-				surf.surfFlags = static_cast<int>(convert_surface_flags(asset->collSurfs[i].surfFlags));
+				std::transform(asset->collSurfs, asset->collSurfs + asset->numCollSurfs, std::back_inserter(coll_surfs), convert_coll_surf);
+			}
+			else
+			{
+				const auto& lod = asset->lodInfo[new_asset->collLod];
+				const auto surf_count = std::min<int>(lod.numsurfs, lod.modelSurfs->numsurfs);
+				const auto* surfs = lod.modelSurfs->surfs;
+				const auto list_count = std::accumulate(surfs, surfs + surf_count, 0, [](const int count, const XSurface& surf)
+				{
+					return count + surf.rigidVertListCount;
+				});
+
+				auto list_index = 0; // h1 reads one per rigid vert list (0x1405DA130)
+				for (auto i = 0; i < surf_count; i++)
+				{
+					for (auto j = 0; j < surfs[i].rigidVertListCount; j++, list_index++)
+					{
+						if (drawn[lod.surfIndex + i])
+						{
+							coll_surfs.push_back(list_count == asset->numCollSurfs ? convert_coll_surf(asset->collSurfs[list_index])
+								: merge_bone_coll_surfs(asset, surfs[i].rigidVertLists[j]));
+						}
+					}
+				}
 			}
 
-			return coll_surfs;
+			new_asset->numCollSurfs = static_cast<unsigned short>(coll_surfs.size());
+			new_asset->collSurfs = allocator.allocate_array<target::XModelCollSurf_s>(coll_surfs.size());
+			std::ranges::copy(coll_surfs, new_asset->collSurfs);
 		}
 
 		unsigned short* make_inv_high_mip_radius(const XModel* asset, const std::vector<bool>& drawn, const std::optional<std::ptrdiff_t> reticle_index,
@@ -315,8 +385,7 @@ namespace zonetool::iw7::converter::h1::xmodel
 			new_asset->numLods = static_cast<char>(lod_count);
 			new_asset->collLod = static_cast<char>(asset->collLod >= lod_count && asset->collLod < asset->numLods ? lod_count - 1 : asset->collLod);
 			new_asset->flags = convert_flags(asset->flags);
-			new_asset->numCollSurfs = asset->numCollSurfs;
-			new_asset->collSurfs = convert_coll_surfs(asset, allocator);
+			convert_coll_surfs(asset, drawn, new_asset, allocator);
 			new_asset->contents = asset->contents;
 			new_asset->boneInfo = reinterpret_cast<target::XBoneInfo*>(asset->boneInfo);
 			new_asset->radius = asset->radius;
