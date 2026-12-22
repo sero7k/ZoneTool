@@ -1087,10 +1087,75 @@ namespace dxil
 		return bitcode_reader(bitcode->data(), bitcode->size()).read();
 	}
 
+	namespace
+	{
+		std::optional<std::span<const std::uint8_t>> find_resource_definitions(const std::uint8_t* data, const std::size_t size)
+		{
+			const auto header = read_struct<container_header>(data, size, 0);
+			if (header.magic != part_dxbc || header.size > size)
+			{
+				return {};
+			}
+
+			for (auto i = 0u; i < header.part_count; i++)
+			{
+				const auto offset = read_struct<std::uint32_t>(data, header.size, sizeof(container_header) + i * sizeof(std::uint32_t));
+				const auto part = read_struct<part_header>(data, header.size, offset);
+				const auto part_data = offset + sizeof(part_header);
+				if (part.fourcc == part_rdef && part.size <= header.size - part_data)
+				{
+					return std::span(data + part_data, part.size);
+				}
+			}
+
+			return {};
+		}
+
+		std::string read_definition_name(const std::span<const std::uint8_t> definitions, const std::uint32_t offset)
+		{
+			if (offset >= definitions.size())
+			{
+				throw error("resource definition name is out of range");
+			}
+
+			const auto* text = reinterpret_cast<const char*>(definitions.data() + offset);
+			return {text, strnlen(text, definitions.size() - offset)};
+		}
+
+		std::vector<cbuffer> read_definition_cbuffers(const std::span<const std::uint8_t> definitions)
+		{
+			const auto header = read_struct<rdef_header>(definitions.data(), definitions.size(), 0);
+			const auto is_shader_model_5 = header.major_version >= 5;
+			const auto buffer_stride = is_shader_model_5 ? header.cbuffer_stride : sizeof(rdef_cbuffer);
+			const auto variable_stride = is_shader_model_5 ? header.variable_stride : sizeof(rdef_variable);
+
+			std::vector<cbuffer> cbuffers;
+			for (auto i = 0u; i < header.cbuffer_count; i++)
+			{
+				const auto buffer = read_struct<rdef_cbuffer>(definitions.data(), definitions.size(), header.cbuffer_offset + i * buffer_stride);
+				auto& result = cbuffers.emplace_back();
+				result.name = read_definition_name(definitions, buffer.name_offset);
+				result.size = buffer.size;
+				for (auto v = 0u; v < buffer.variable_count; v++)
+				{
+					const auto variable = read_struct<rdef_variable>(definitions.data(), definitions.size(), buffer.variable_offset + v * variable_stride);
+					result.fields.push_back({read_definition_name(definitions, variable.name_offset), {}, variable.offset, variable.size, 1});
+				}
+			}
+
+			return cbuffers;
+		}
+	}
+
 	std::vector<cbuffer> read_cbuffers(const std::uint8_t* data, const std::size_t size)
 	{
 		try
 		{
+			if (const auto definitions = find_resource_definitions(data, size))
+			{
+				return read_definition_cbuffers(*definitions);
+			}
+
 			const auto module = read_module(data, size);
 			const auto cbuffer_list = find_resource_list(module, resource_list_cbv);
 			if (!cbuffer_list)

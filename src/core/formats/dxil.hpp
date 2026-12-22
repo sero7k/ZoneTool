@@ -25,6 +25,7 @@ namespace dxil
 		part_dxbc = 0x43425844,
 		part_dxil = 0x4C495844,
 		part_stat = 0x54415453,
+		part_rdef = 0x46454452,
 	};
 
 	struct container_header
@@ -41,6 +42,44 @@ namespace dxil
 	{
 		std::uint32_t fourcc;
 		std::uint32_t size;
+	};
+
+	struct rdef_header
+	{
+		std::uint32_t cbuffer_count;
+		std::uint32_t cbuffer_offset;
+		std::uint32_t binding_count;
+		std::uint32_t binding_offset;
+		std::uint8_t minor_version;
+		std::uint8_t major_version;
+		std::uint16_t program_type;
+		std::uint32_t flags;
+		std::uint32_t creator_offset;
+		std::uint32_t magic;
+		std::uint32_t header_size;
+		std::uint32_t cbuffer_stride;
+		std::uint32_t binding_stride;
+		std::uint32_t variable_stride;
+	};
+
+	struct rdef_cbuffer
+	{
+		std::uint32_t name_offset;
+		std::uint32_t variable_count;
+		std::uint32_t variable_offset;
+		std::uint32_t size;
+		std::uint32_t flags;
+		std::uint32_t type;
+	};
+
+	struct rdef_variable
+	{
+		std::uint32_t name_offset;
+		std::uint32_t offset;
+		std::uint32_t size;
+		std::uint32_t flags;
+		std::uint32_t type_offset;
+		std::uint32_t default_offset;
 	};
 
 	struct program_header
