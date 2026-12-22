@@ -20,6 +20,7 @@ namespace zonetool::t9::converter::t7::material
 		std::map<std::string, unsigned int> mismatches;
 		std::unordered_set<std::string> material_mismatches;
 		std::unordered_map<const Material*, const TerrainLayer*> terrain_layers;
+		std::unordered_map<const Material*, std::array<float, 3>> terrain_tints;
 		std::unordered_map<std::string, std::unique_ptr<material_variant>> variants;
 
 		void add_mismatch(const std::string& text) // counts a mismatch one time for each material
@@ -261,9 +262,21 @@ namespace zonetool::t9::converter::t7::material
 
 		std::optional<color_tint> read_color_tint(const Material* asset) // t9_iw8 read_instance_tint, read_color_tint
 		{
+			if (const auto ground = terrain_tints.find(asset); ground != terrain_tints.end())
+			{
+				return color_tint{ground->second, nullptr};
+			}
+
 			if (const auto instance = read_material_instance(asset))
 			{
-				const auto tint = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "diffuseConsts.colorTint");
+				auto tint = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "diffuseConsts.colorTint");
+				const auto start = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorStart");
+				const auto end = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorEnd");
+				if (start && end) // TODO: T9 mixes the two by a world space mask, this is the middle
+				{
+					tint = std::array{std::midpoint((*start)[0], (*end)[0]), std::midpoint((*start)[1], (*end)[1]), std::midpoint((*start)[2], (*end)[2])};
+				}
+
 				if (!tint || is_unit_tint(*tint))
 				{
 					return {};
@@ -1095,10 +1108,11 @@ namespace zonetool::t9::converter::t7::material
 				{
 					const auto* color = find_color_texture(asset);
 					auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
-					if (color && !effect && find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor")) // TODO: a match, BO3 has no canopy scatter
+					const auto scatter = color && !effect ? find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor") : std::nullopt;
+					if (scatter) // TODO: a match, BO3 has no canopy scatter
 					{
 						tint = tint.value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr});
-						std::ranges::for_each(tint->value, [](float& value) { value *= 1.6f; });
+						std::ranges::transform(tint->value, *scatter, tint->value.begin(), [](const float value, const float light) { return value * (1.0f + light); });
 					}
 
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
@@ -1618,14 +1632,24 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 
-	std::string dump_terrain(const TerrainLayer& layer, const bool overlay)
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const bool overlay)
 	{
 		const auto* asset = resolve(layer.material);
 		load_donors();
 		terrain_layers[asset] = &layer;
+		const auto average = get_average_color(asset);
+		if (ground_color && average)
+		{
+			auto& tint = terrain_tints[asset];
+			std::ranges::transform(*ground_color, *average, tint.begin(), [](const float ground, const float texture) { return std::min(ground / std::max(texture, 0.001f), 4.0f); });
+			ZONETOOL_INFO("terrain layer \"%s\": tint %g %g %g, %g %g %g from the ground picture", xhash_name(asset->name).data(), layer.colorTint[0], layer.colorTint[1], layer.colorTint[2],
+				tint[0], tint[1], tint[2]);
+		}
+
 		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
 		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
 		terrain_layers.erase(asset);
+		terrain_tints.erase(asset);
 		return converted;
 	}
 

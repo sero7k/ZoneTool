@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "comworld.hpp"
 #include "gfxworld.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
@@ -13,6 +14,7 @@
 
 #include <t9/assets/gfxworld.hpp>
 
+#include <io/output_cache.hpp>
 #include <utils/umbra/tome.hpp>
 
 #include <DirectXMath.h>
@@ -356,13 +358,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			const auto& tile = terrain->tiles[0];
+			const auto colors = terrain::read_layer_colors(terrain);
 			for (auto i = 0ull; tile.layers && i < tile.layerCount; i++)
 			{
 				auto*& material = materials.emplace_back();
 				if (tile.layers[i].material)
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], overlay));
+					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], colors[i], overlay));
 				}
 			}
 
@@ -545,107 +548,60 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		void add_glass_models(const GfxWorld* source, const std::vector<glasses::pane>& panes, world_geometry& geometry, utils::memory::allocator& allocator)
 		{
+			const auto& data = source->vertexData;
 			std::unordered_map<const Material*, target::Material*> materials;
 			for (const auto& pane : panes)
 			{
 				auto& model = geometry.brush_models.emplace_back();
-				const auto* glass_material = pane.source->def->materials[0];
-				auto skipped = 0u;
-				auto empty = 0u;
-				std::vector<clipmap::collision_triangle> triangles;
-				for (const auto& brush : clipmap::read_mesh_brushes(*pane.mesh, skipped, empty))
+				model.startSurfIndex = 0xFFFFFFFF;
+				const auto index = pane.source->clipMesh[0];
+				if (index >= source->brushModels.count || !source->brushModels.values[index].surfaceCount)
 				{
-					const auto faces = clipmap::make_brush_faces(brush, 0);
-					triangles.insert(triangles.end(), faces.begin(), faces.end());
-				}
-
-				if (!glass_material || triangles.empty() || triangles.size() * 3 > 0xFFFF)
-				{
-					model.startSurfIndex = 0xFFFFFFFF;
+					ZONETOOL_WARNING("gfxworld: glass pane %u has no T9 brush model", pane.source->index);
 					continue;
 				}
 
-				const auto* axes = reinterpret_cast<const float*>(pane.source->unknown50); // axis u, axis v, normal, then the pane center
-				const std::array<float, 3> center{axes[9], axes[10], axes[11]};
-				float outline_min[2]{FLT_MAX, FLT_MAX};
-				float outline_max[2]{-FLT_MAX, -FLT_MAX};
-				for (auto i = 0u; i < pane.source->outlineCount; i++)
+				const auto& source_model = source->brushModels.values[index];
+				const auto& surface = source->draw.surfaces[source_model.startSurfIndex];
+				const auto vertex_count = get_used_vertex_count(data, surface);
+				if (source_model.surfaceCount != 1 || !surface.material || !vertex_count || vertex_count > 0xFFFF)
 				{
-					for (auto axis = 0; axis < 2; axis++)
-					{
-						outline_min[axis] = std::min(outline_min[axis], pane.source->outline[i][axis]);
-						outline_max[axis] = std::max(outline_max[axis], pane.source->outline[i][axis]);
-					}
+					ZONETOOL_WARNING("gfxworld: glass pane %u is not converted, %u surfaces and %u vertices", pane.source->index, source_model.surfaceCount, vertex_count);
+					continue;
 				}
 
-				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
-				const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+				const auto base_vertex = data.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+				const auto base_index = data.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
 				float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
 				float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-				const std::array<float, 3> tangent{axes[0], axes[1], axes[2]};
-				for (const auto& triangle : triangles)
+				for (auto v = surface.baseVertex; v < surface.baseVertex + vertex_count; v++)
 				{
-					const auto& v = triangle.verts;
-					const std::array<float, 3> e1{v[1][0] - v[0][0], v[1][1] - v[0][1], v[1][2] - v[0][2]};
-					const std::array<float, 3> e2{v[2][0] - v[0][0], v[2][1] - v[0][1], v[2][2] - v[0][2]};
-					const auto normal = normalize({e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]});
-					for (const auto& position : v)
-					{
-						float offset[3]{};
-						for (auto axis = 0; axis < 3; axis++)
-						{
-							offset[axis] = position[axis] + pane.source->origin[axis] - center[axis];
-						}
-
-						GfxWorldVertex vertex{};
-						vertex.color = 0xFFFFFFFF;
-						for (auto axis = 0; axis < 2; axis++)
-						{
-							const auto* direction = axes + axis * 3;
-							const auto coordinate = offset[0] * direction[0] + offset[1] * direction[1] + offset[2] * direction[2];
-							const auto size = outline_max[axis] - outline_min[axis];
-							vertex.texCoord[axis] = size > 0.0f ? (coordinate - outline_min[axis]) / size : 0.0f; // TODO: T9 glass UV mapping
-						}
-
-						vertex.normal = pack_unit(normal);
-						vertex.tangent = pack_unit(tangent);
-						geometry.extra_indices.push_back(static_cast<std::uint16_t>(source->vertexData.vertexCount + geometry.extra_positions.size() - base_vertex));
-						geometry.extra_positions.push_back(position);
-						geometry.extra_vertices.push_back(vertex);
-						expand_bounds(mins, maxs, position.data());
-					}
+					expand_bounds(mins, maxs, data.positions[v]);
+					geometry.extra_positions.push_back({data.positions[v][0], data.positions[v][1], data.positions[v][2]});
+					geometry.extra_vertices.push_back(data.vertices[v]);
 				}
 
-				auto& material = materials[glass_material];
+				const auto* indices = data.indices + surface.baseIndex;
+				geometry.extra_indices.insert(geometry.extra_indices.end(), indices, indices + surface.triCount * 3u);
+
+				auto& material = materials[surface.material];
 				if (!material)
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_world(glass_material));
+					material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
 				}
 
-				auto& surface = geometry.brush_surfaces.emplace_back();
-				auto& tris = surface.tris;
-				tris.vertexDataOffset0 = static_cast<int>(base_vertex * 12);
-				tris.vertexDataOffset1 = static_cast<int>(base_vertex * 20);
-				tris.firstVertex = static_cast<int>(base_vertex);
-				tris.vertexCount = static_cast<std::uint16_t>(triangles.size() * 3);
-				tris.triCount = static_cast<std::uint16_t>(triangles.size());
-				tris.baseIndex = static_cast<int>(base_index);
+				auto converted = make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs, get_uv_density(data, surface), material,
+					material::world_list::trans);
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					tris.mins[axis] = mins[axis] - 1.0f; // stock glass surfaces: tris bounds are the surface bounds +1
-					tris.maxs[axis] = maxs[axis] + 1.0f;
-					surface.bounds[0][axis] = mins[axis];
-					surface.bounds[1][axis] = maxs[axis];
-					model.bounds[0][axis] = mins[axis];
-					model.bounds[1][axis] = maxs[axis];
+					converted.tris.mins[axis] = mins[axis] - 1.0f; // stock glass surfaces: tris bounds are the surface bounds +1
+					converted.tris.maxs[axis] = maxs[axis] + 1.0f;
 				}
 
-				const auto width = std::max(outline_max[0] - outline_min[0], 1.0f);
-				const auto height = std::max(outline_max[1] - outline_min[1], 1.0f);
-				tris.himipRadiusInvSq = 1.0f / (width * height);
-				surface.material = material;
-				surface.flags = get_surface_flags(material::world_list::trans); // 0x41 on every stock glass surface
+				std::ranges::copy(mins, model.bounds[0]);
+				std::ranges::copy(maxs, model.bounds[1]);
+				geometry.brush_surfaces.push_back(converted);
 				model.surfaceCount = 1;
 				model.startSurfIndex = static_cast<unsigned int>(geometry.brush_surfaces.size() - 1); // made absolute in build_cells
 			}
@@ -1192,6 +1148,49 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %zu cables placed as world surfaces", surfaces.size());
 		}
 
+		bool is_nearer_than_shadow(const target::GfxStaticModelDrawInst& model, const ComPrimaryLight& light)
+		{
+			const auto largest_shade = 72.0f; // TODO: a match, window frames near a lamp keep their sun shadow
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				if (model.maxs[axis] - model.mins[axis] > largest_shade || model.mins[axis] > light.origin[axis] + light.shadowNear
+					|| model.maxs[axis] < light.origin[axis] - light.shadowNear)
+				{
+					return false;
+				}
+			}
+
+			auto depth = 0.0f;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto low = light.origin[axis] - model.mins[axis];
+				const auto high = light.origin[axis] - model.maxs[axis];
+				depth += std::max(low * light.dir[axis], high * light.dir[axis]); // dir points away from the lit side
+			}
+
+			return depth <= light.shadowNear;
+		}
+
+		void remove_lamp_shade_shadows(const Districts* asset, world_geometry& geometry) // T9 cuts them off with the near plane of the shadow map, BO3 does not
+		{
+			const auto* lighting = comworld::find_lighting(asset);
+			auto removed = 0u;
+			for (auto i = 0u; lighting && lighting->primaryLights && i < lighting->primaryLightCount; i++)
+			{
+				const auto& light = lighting->primaryLights[i];
+				for (auto& model : geometry.smodels)
+				{
+					if (light.coneEnabled && light.shadowMode && !(model.flags & target::STATIC_MODEL_NO_SHADOW) && is_nearer_than_shadow(model, light))
+					{
+						model.flags |= target::STATIC_MODEL_NO_SHADOW;
+						removed++;
+					}
+				}
+			}
+
+			ZONETOOL_INFO("gfxworld: %u lamp shades cast no shadow", removed);
+		}
+
 		void add_dyn_models(const ClipMap* clip_map, model_placer& placer) // TODO: BO3 dynents, drawn as static models
 		{
 			auto added = 0u, unknown = 0u, without_model = 0u;
@@ -1450,6 +1449,25 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return type << 16 | (index & 0xFFFF);
 		}
 
+		std::uint64_t get_tome_key(const utils::umbra::tome_input& input)
+		{
+			fingerprint key;
+			key.add_value(1u); // revision
+			const auto add = [&key](const auto& values)
+			{
+				key.add({reinterpret_cast<const char*>(values.data()), values.size() * sizeof(values[0])});
+			};
+			for (const auto& model : input.models)
+			{
+				add(model.vertices);
+				add(model.indices);
+			}
+
+			add(input.objects);
+			add(input.view_volumes);
+			return key.value();
+		}
+
 		void build_umbra_tome(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			namespace umbra = utils::umbra;
@@ -1548,14 +1566,27 @@ namespace zonetool::t9::converter::t7::gfxworld
 				ZONETOOL_INFO("umbra: %s", line.data());
 			};
 
-			if (!umbra::generate_tome(input, result, log))
+			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (std::string(world.baseName) + ".tome");
+			const auto key = get_tome_key(input);
+			if (is_dump_current(path, key))
+			{
+				std::ifstream file(path, std::ios::binary);
+				result.data.assign(std::istreambuf_iterator<char>(file), {});
+			}
+			else if (umbra::generate_tome(input, result, log))
+			{
+				std::filesystem::create_directories(path.parent_path());
+				std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(result.data.data()), static_cast<std::streamsize>(result.data.size()));
+				update_dump_cache(path, key);
+			}
+			else
 			{
 				ZONETOOL_ERROR("umbra: %s", result.error.data());
 				return;
 			}
 
 			const auto ids = umbra::read_user_ids(result.data.data(), result.data.size());
-			ZONETOOL_INFO("umbra: tome version 0x%X, %zu bytes, %zu of %zu objects kept, %u occluders", result.stats.version, result.data.size(),
+			ZONETOOL_INFO("umbra: tome of %zu bytes, %zu of %zu objects kept, %u occluders", result.data.size(),
 				ids.size(), input.objects.size(), occluders);
 
 			world.umbraNumTomes = 1;
@@ -1696,6 +1727,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_dyn_models(clip_map, placer);
 		add_vehicles(entities, placer);
 		add_scene_props(entities, placer);
+		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);

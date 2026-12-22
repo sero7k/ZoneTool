@@ -83,7 +83,9 @@ The converter reads all other values from the map data. These values match Cold 
 | Sky brightness, 0.7 | `sky_match` in `assets/gfxworld.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Haze round the sun, 0.35 | atmosphere bank in `assets/sun.cpp` |
-| Leaf brightness, 1.6 | `treeCanopyScatterColor` in `assets/material.cpp` |
+| Leaf brightness, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
+| Easing of highlights above half of white | `ease_highlight` in `assets/image.cpp` |
+| Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |
 | Cable ends and sag | `find_cables` in `assets/mapents.cpp`, `add_cables` in `assets/gfxworld.cpp` |
 | Easing of the bright sky, 0.5 and 0.7 | `ease` in `assets/sun.cpp` |
 | Smallest lamp radius with a shadow, 64 | `has_shadow` in `assets/comworld.cpp` |

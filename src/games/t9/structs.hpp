@@ -3072,13 +3072,13 @@ namespace zonetool::t9
 		GfxImage* image3;
 		std::uint64_t imageCount;
 		GfxImage** images;
-		GfxImage* image4;
+		GfxImage* layerIndices; // R8_UINT
 		GfxImage* image5;
 		char __pad7[0x10];
 		std::uint64_t values3Count;
 		std::uint16_t* values3;
-		GfxImage* image6;
-		GfxImage* image7;
+		GfxImage* groundColor;
+		GfxImage* groundNormal;
 		char __pad8[0x8];
 	};
 

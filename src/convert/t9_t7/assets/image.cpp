@@ -1209,6 +1209,13 @@ namespace zonetool::t9::converter::t7::image
 			return table;
 		}
 
+		float ease_highlight(const float light) // TODO: a match, the T9 table clips at 1 and doors and windows of dark rooms burnt out
+		{
+			const auto knee = 0.5f;
+			const auto range = 0.55f;
+			return light <= knee ? light : knee + (light - knee) / (1.0f + (light - knee) / range);
+		}
+
 		rgb sample_table(const std::vector<rgb>& table, const rgb& coordinate)
 		{
 			std::size_t base[3]{};
@@ -1344,7 +1351,7 @@ namespace zonetool::t9::converter::t7::image
 		std::array<float, lut_size> inputs{};
 		for (auto i = 0u; i < lut_size; i++)
 		{
-			inputs[i] = encode_pq(get_exposed_value(static_cast<float>(i) / (lut_size - 1)) * exposure_ratio / 100.0f);
+			inputs[i] = get_exposed_value(static_cast<float>(i) / (lut_size - 1)) * exposure_ratio;
 		}
 
 		if (settings.color && !is_identity(*settings.color))
@@ -1359,7 +1366,10 @@ namespace zonetool::t9::converter::t7::image
 		{
 			for (auto x = 0u; x < image->width; x++)
 			{
-				const rgb coordinate{inputs[x % lut_size], inputs[y], inputs[x / lut_size]};
+				rgb coordinate{inputs[x % lut_size], inputs[y], inputs[x / lut_size]};
+				const auto brightest = std::max({coordinate[0], coordinate[1], coordinate[2]});
+				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
+				std::ranges::transform(coordinate, coordinate.begin(), [scale](const float light) { return encode_pq(light * scale / 100.0f); });
 				const auto signal = sample_table(table, coordinate);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;

@@ -29,6 +29,19 @@ namespace zonetool::t9::converter::t7::terrain
 			return value < part.paletteCount ? part.data[value] : 0;
 		}
 
+		std::optional<DirectX::ScratchImage> load_picture(const GfxImage* image)
+		{
+			if (image && zonetool::t9::image::is_placeholder(image))
+			{
+				if (const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(image->name))))
+				{
+					image = loaded;
+				}
+			}
+
+			return image ? zonetool::t9::load_image(image) : std::nullopt;
+		}
+
 		bool has_ground(const TerrainRegionPart& part, const unsigned int x, const unsigned int y, const unsigned int step)
 		{
 			for (auto cell_y = y; part.bits && cell_y < std::min(y + step, part.height - 1u); cell_y++)
@@ -45,6 +58,61 @@ namespace zonetool::t9::converter::t7::terrain
 
 			return !part.bits;
 		}
+	}
+
+	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // mean of the T9 ground picture on each layer
+	{
+		std::vector<std::array<double, 4>> sums(terrain->tiles[0].layerCount);
+		for (auto t = 0u; t < terrain->tileCount; t++)
+		{
+			const auto& tile = terrain->tiles[t];
+			const auto indices = load_picture(tile.layerIndices);
+			const auto colors = load_picture(tile.groundColor);
+			if (!indices || indices->GetMetadata().format != DXGI_FORMAT_R8_UINT || !colors)
+			{
+				continue;
+			}
+
+			DirectX::ScratchImage texels;
+			if (FAILED(DirectX::Decompress(*colors->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+			{
+				continue;
+			}
+
+			const auto& index_surface = *indices->GetImage(0, 0, 0);
+			const auto& color_surface = *texels.GetImage(0, 0, 0);
+			const auto* values = reinterpret_cast<const float*>(color_surface.pixels);
+			for (auto y = 0u; y < color_surface.height; y++)
+			{
+				for (auto x = 0u; x < color_surface.width; x++)
+				{
+					const auto layer = index_surface.pixels[y * index_surface.height / color_surface.height * index_surface.rowPitch + x * index_surface.width / color_surface.width];
+					const auto* texel = values + (y * color_surface.width + x) * 4;
+					if (layer >= sums.size() || texel[0] + texel[1] + texel[2] < 0.005f) // the finer tile covers the black part
+					{
+						continue;
+					}
+
+					for (auto c = 0; c < 3; c++)
+					{
+						sums[layer][c] += texel[c];
+					}
+
+					sums[layer][3] += 1.0;
+				}
+			}
+		}
+
+		std::vector<std::optional<std::array<float, 3>>> result(sums.size());
+		for (auto i = 0u; i < sums.size(); i++)
+		{
+			if (const auto count = sums[i][3]; count >= 256.0)
+			{
+				result[i] = std::array{static_cast<float>(sums[i][0] / count), static_cast<float>(sums[i][1] / count), static_cast<float>(sums[i][2] / count)};
+			}
+		}
+
+		return result;
 	}
 
 	std::vector<tile> build_tiles(const TerrainRegionList* regions, const unsigned int step, const std::string& map_name)

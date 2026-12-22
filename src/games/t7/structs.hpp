@@ -4728,6 +4728,11 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
+	enum GfxStaticModelFlags : std::uint16_t
+	{
+		STATIC_MODEL_NO_SHADOW = 0x1, // sub_141C80B10, sub_141C96B70
+	};
+
 	struct GfxStaticModelDrawInst
 	{
 		GfxPackedPlacement placement;

@@ -1,0 +1,464 @@
+#include <std_include.hpp>
+
+#include "../include.hpp"
+#include "exposure.hpp"
+
+#include <execution>
+#include <numeric>
+
+namespace zonetool::t9::converter::t7::exposure
+{
+	namespace
+	{
+		using vec3 = std::array<float, 3>;
+
+		const auto spacing = 45.0f; // stock distance of two vertices
+		const auto view_width = 16;
+		const auto view_height = 9;
+
+		struct box
+		{
+			vec3 mins{FLT_MAX, FLT_MAX, FLT_MAX};
+			vec3 maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+		};
+
+		struct tree_node
+		{
+			box bounds;
+			std::uint32_t first; // first triangle, or the second child
+			std::uint32_t count;
+		};
+
+		box get_bounds(const triangle& corners)
+		{
+			box bounds;
+			for (auto i = 0; i < 9; i++)
+			{
+				bounds.mins[i % 3] = std::min(bounds.mins[i % 3], corners[i]);
+				bounds.maxs[i % 3] = std::max(bounds.maxs[i % 3], corners[i]);
+			}
+
+			return bounds;
+		}
+
+		class triangle_tree
+		{
+		public:
+			explicit triangle_tree(std::vector<triangle>&& source) : triangles(std::move(source))
+			{
+				if (!this->triangles.empty())
+				{
+					this->nodes.reserve(this->triangles.size());
+					this->add_node(0, static_cast<std::uint32_t>(this->triangles.size()));
+				}
+			}
+
+			float trace(const vec3& origin, const vec3& direction) const
+			{
+				auto nearest = FLT_MAX;
+				if (this->nodes.empty())
+				{
+					return nearest;
+				}
+
+				const vec3 inverse{1.0f / direction[0], 1.0f / direction[1], 1.0f / direction[2]};
+				std::array<std::uint32_t, 64> stack{};
+				auto depth = 1u;
+				while (depth)
+				{
+					const auto index = stack[--depth];
+					const auto& node = this->nodes[index];
+					if (!hits_box(node.bounds, origin, inverse, nearest))
+					{
+						continue;
+					}
+
+					if (!node.count)
+					{
+						stack[depth++] = node.first;
+						stack[depth++] = index + 1;
+						continue;
+					}
+
+					for (auto i = node.first; i < node.first + node.count; i++)
+					{
+						nearest = std::min(nearest, hit_triangle(this->triangles[i], origin, direction));
+					}
+				}
+
+				return nearest;
+			}
+
+		private:
+			std::vector<triangle> triangles;
+			std::vector<tree_node> nodes;
+
+			void add_node(const std::uint32_t first, const std::uint32_t count)
+			{
+				const auto index = this->nodes.size();
+				this->nodes.push_back({{}, first, count});
+				box bounds;
+				box middles;
+				for (auto i = first; i < first + count; i++)
+				{
+					const auto& corners = this->triangles[i];
+					const auto part = get_bounds(corners);
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						bounds.mins[axis] = std::min(bounds.mins[axis], part.mins[axis]);
+						bounds.maxs[axis] = std::max(bounds.maxs[axis], part.maxs[axis]);
+						const auto middle = corners[axis] + corners[axis + 3] + corners[axis + 6];
+						middles.mins[axis] = std::min(middles.mins[axis], middle);
+						middles.maxs[axis] = std::max(middles.maxs[axis], middle);
+					}
+				}
+
+				this->nodes[index].bounds = bounds;
+				if (count <= 4)
+				{
+					return;
+				}
+
+				auto axis = 0;
+				for (auto i = 1; i < 3; i++)
+				{
+					if (middles.maxs[i] - middles.mins[i] > middles.maxs[axis] - middles.mins[axis])
+					{
+						axis = i;
+					}
+				}
+
+				const auto half = count / 2;
+				const auto begin = this->triangles.begin() + first;
+				std::nth_element(begin, begin + half, begin + count, [axis](const triangle& a, const triangle& b)
+				{
+					return a[axis] + a[axis + 3] + a[axis + 6] < b[axis] + b[axis + 3] + b[axis + 6];
+				});
+
+				this->nodes[index].count = 0;
+				this->add_node(first, half);
+				this->nodes[index].first = static_cast<std::uint32_t>(this->nodes.size());
+				this->add_node(first + half, count - half);
+			}
+
+			static bool hits_box(const box& bounds, const vec3& origin, const vec3& inverse, const float nearest)
+			{
+				auto enter = 0.0f;
+				auto leave = nearest;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto a = (bounds.mins[axis] - origin[axis]) * inverse[axis];
+					const auto b = (bounds.maxs[axis] - origin[axis]) * inverse[axis];
+					enter = std::max(enter, std::min(a, b));
+					leave = std::min(leave, std::max(a, b));
+				}
+
+				return enter <= leave;
+			}
+
+			static float hit_triangle(const triangle& corners, const vec3& origin, const vec3& direction)
+			{
+				const vec3 a{corners[3] - corners[0], corners[4] - corners[1], corners[5] - corners[2]};
+				const vec3 b{corners[6] - corners[0], corners[7] - corners[1], corners[8] - corners[2]};
+				const auto p = cross(direction, b);
+				const auto determinant = dot(a, p);
+				if (std::abs(determinant) < 1e-8f)
+				{
+					return FLT_MAX;
+				}
+
+				const vec3 offset{origin[0] - corners[0], origin[1] - corners[1], origin[2] - corners[2]};
+				const auto u = dot(offset, p) / determinant;
+				const auto q = cross(offset, a);
+				const auto v = dot(direction, q) / determinant;
+				const auto distance = dot(b, q) / determinant;
+				return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && distance > 0.0f ? distance : FLT_MAX;
+			}
+
+			static float dot(const vec3& a, const vec3& b)
+			{
+				return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+			}
+
+			static vec3 cross(const vec3& a, const vec3& b)
+			{
+				return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+			}
+		};
+
+		float get_blend_weight(const LightingProbeBlend& blend, const vec3& point)
+		{
+			const vec3 offset{point[0] - blend.origin[0], point[1] - blend.origin[1], point[2] - blend.origin[2]};
+			auto weight = 1.0f;
+			vec3 local{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto* row = blend.rotation[axis];
+				local[axis] = row[0] * offset[0] + row[1] * offset[1] + row[2] * offset[2];
+				weight *= std::clamp((blend.sizeMax[axis] + blend.blendMaxs[axis] - local[axis]) / std::max(blend.blendMaxs[axis], 0.01f), 0.0f, 1.0f);
+				weight *= std::clamp((local[axis] + blend.sizeMin[axis] + blend.blendMins[axis]) / std::max(blend.blendMins[axis], 0.01f), 0.0f, 1.0f);
+			}
+
+			return weight;
+		}
+
+		class cube_finder // which T9 probe lights a point
+		{
+		public:
+			cube_finder(const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs) : mins(mins)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					this->dims[axis] = static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / cell)) + 1;
+				}
+
+				this->indices.resize(static_cast<std::size_t>(this->dims[0]) * this->dims[1] * this->dims[2]);
+				std::vector<unsigned int> layers(this->dims[2]);
+				std::iota(layers.begin(), layers.end(), 0u);
+				std::for_each(std::execution::par, layers.begin(), layers.end(), [&](const unsigned int z)
+				{
+					for (auto y = 0u; y < this->dims[1]; y++)
+					{
+						for (auto x = 0u; x < this->dims[0]; x++)
+						{
+							const vec3 point{mins[0] + x * cell, mins[1] + y * cell, mins[2] + z * cell};
+							this->indices[this->get_index(x, y, z)] = find_strongest(cubes, point);
+						}
+					}
+				});
+			}
+
+			std::uint16_t find(const vec3& point) const
+			{
+				unsigned int position[3]{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto value = std::round((point[axis] - this->mins[axis]) / cell);
+					if (value < 0.0f || value >= static_cast<float>(this->dims[axis]))
+					{
+						return 0;
+					}
+
+					position[axis] = static_cast<unsigned int>(value);
+				}
+
+				return this->indices[this->get_index(position[0], position[1], position[2])];
+			}
+
+		private:
+			static constexpr auto cell = 16.0f;
+			vec3 mins;
+			std::array<unsigned int, 3> dims{};
+			std::vector<std::uint16_t> indices;
+
+			std::size_t get_index(const unsigned int x, const unsigned int y, const unsigned int z) const
+			{
+				return (static_cast<std::size_t>(z) * this->dims[1] + y) * this->dims[0] + x;
+			}
+
+			static std::uint16_t find_strongest(const std::vector<light_cube>& cubes, const vec3& point)
+			{
+				auto strongest = 0.0f;
+				std::uint16_t result = 0;
+				for (auto i = 1u; i < cubes.size(); i++)
+				{
+					auto weight = 0.0f;
+					for (const auto* blend : cubes[i].blends)
+					{
+						const auto part = get_blend_weight(*blend, point);
+						weight = blend->negative ? weight * (1.0f - part) : std::max(weight, part);
+					}
+
+					if (weight > strongest)
+					{
+						strongest = weight;
+						result = static_cast<std::uint16_t>(i);
+					}
+				}
+
+				return result;
+			}
+		};
+
+		float sample_cube(const light_cube& cube, const vec3& direction)
+		{
+			auto axis = 0;
+			for (auto i = 1; i < 3; i++)
+			{
+				if (std::abs(direction[i]) > std::abs(direction[axis]))
+				{
+					axis = i;
+				}
+			}
+
+			const auto depth = std::abs(direction[axis]);
+			const auto x = direction[0] / depth, y = direction[1] / depth, z = direction[2] / depth;
+			const auto positive = direction[axis] > 0.0f;
+			const auto u = axis == 0 ? (positive ? -z : z) : axis == 1 ? x : (positive ? x : -x);
+			const auto v = axis == 1 ? (positive ? z : -z) : -y;
+			const auto face = axis * 2 + (positive ? 0 : 1);
+			const auto column = std::clamp(static_cast<int>((u + 1.0f) * 0.5f * cube_size), 0, static_cast<int>(cube_size) - 1);
+			const auto row = std::clamp(static_cast<int>((v + 1.0f) * 0.5f * cube_size), 0, static_cast<int>(cube_size) - 1);
+			return cube.light[(static_cast<std::size_t>(face) * cube_size + row) * cube_size + column];
+		}
+
+		vec3 get_view_direction(const int view, const int pixel) // 90 degrees wide, 16:9
+		{
+			const auto axis = view % 3;
+			const auto side = axis == 0 ? 1 : 0;
+			const auto up = axis == 2 ? 1 : 2;
+			vec3 direction{};
+			direction[axis] = view < 3 ? 1.0f : -1.0f;
+			direction[side] = (pixel % view_width + 0.5f) * 2.0f / view_width - 1.0f;
+			direction[up] = ((pixel / view_width + 0.5f) * 2.0f / view_height - 1.0f) * 9.0f / 16.0f;
+			const auto length = std::sqrt(1.0f + direction[side] * direction[side] + direction[up] * direction[up]);
+			for (auto& value : direction)
+			{
+				value = value / length + 1e-6f;
+			}
+
+			return direction;
+		}
+
+		struct view_light
+		{
+			std::array<float, 6> values;
+			bool solid;
+		};
+
+		view_light measure(const triangle_tree& tree, const cube_finder& finder, const std::vector<light_cube>& cubes, const std::vector<vec3>& origins, const vec3& point)
+		{
+			view_light result{};
+			auto near_hits = 0;
+			for (auto view = 0; view < 6; view++)
+			{
+				auto sum = 0.0f;
+				for (auto i = 0; i < view_width * view_height; i++)
+				{
+					const auto direction = get_view_direction(view, i);
+					const auto distance = tree.trace(point, direction);
+					if (distance == FLT_MAX)
+					{
+						sum += sample_cube(cubes[0], direction);
+						continue;
+					}
+
+					near_hits += distance < 10.0f;
+					const auto reach = std::max(distance - 4.0f, 0.0f);
+					const vec3 hit{point[0] + direction[0] * reach, point[1] + direction[1] * reach, point[2] + direction[2] * reach};
+					const auto cube = finder.find(hit);
+					const vec3 from_probe{hit[0] - origins[cube][0], hit[1] - origins[cube][1], hit[2] - origins[cube][2]};
+					sum += sample_cube(cubes[cube], cube ? from_probe : direction);
+				}
+
+				result.values[view] = std::exp(sum / (view_width * view_height));
+			}
+
+			result.solid = near_hits > view_width * view_height * 3;
+			return result;
+		}
+	}
+
+	float measure_horizon(const light_cube& cube)
+	{
+		auto sum = 0.0f;
+		for (const auto view : {0, 1, 3, 4})
+		{
+			for (auto i = 0; i < view_width * view_height; i++)
+			{
+				sum += sample_cube(cube, get_view_direction(view, i));
+			}
+		}
+
+		return std::exp(sum / (4 * view_width * view_height));
+	}
+
+	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
+	{
+		const triangle_tree tree(std::move(triangles));
+		const cube_finder finder(cubes, mins, maxs);
+		std::vector<vec3> origins;
+		for (const auto& cube : cubes)
+		{
+			origins.push_back(cube.origin);
+		}
+
+		std::vector<view_block> blocks;
+		const std::array<std::uint16_t, 3> dims{16, 16, 12};
+		std::array<unsigned int, 3> counts{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			counts[axis] = std::max(static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / ((dims[axis] - 1) * spacing))), 1u);
+		}
+
+		for (auto i = 0u; i < counts[0] * counts[1] * counts[2]; i++)
+		{
+			const std::array<unsigned int, 3> position{i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]};
+			view_block block{{}, {}, dims};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				block.half[axis] = (dims[axis] - 1) * spacing * 0.5f;
+				block.center[axis] = mins[axis] + (position[axis] * 2 + 1) * block.half[axis];
+			}
+
+			blocks.push_back(std::move(block));
+		}
+
+		std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](view_block& block)
+		{
+			const auto count = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+			std::vector<vec3> points(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				const std::array<std::size_t, 3> position{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					points[i][axis] = block.center[axis] - block.half[axis] + position[axis] * spacing;
+				}
+			}
+
+			if (std::ranges::none_of(points, [&](const vec3& point) { return finder.find(point) != 0; }))
+			{
+				return;
+			}
+
+			std::vector<view_light> lights(count);
+			std::ranges::transform(points, lights.begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
+
+			block.values.resize(count * 6);
+			const std::array<std::size_t, 3> strides{1, dims[0], static_cast<std::size_t>(dims[0]) * dims[1]};
+			for (auto i = 0u; i < count; i++)
+			{
+				auto sum = std::array<float, 6>{};
+				auto neighbours = 0;
+				for (auto axis = 0; axis < 3 && lights[i].solid; axis++)
+				{
+					const auto place = i / strides[axis] % dims[axis];
+					for (const auto side : {-1, 1})
+					{
+						if ((side < 0 && place == 0) || (side > 0 && place + 1 == dims[axis]))
+						{
+							continue;
+						}
+
+						const auto& other = lights[i + side * static_cast<std::ptrdiff_t>(strides[axis])];
+						for (auto view = 0; view < 6 && !other.solid; view++)
+						{
+							sum[view] += std::log(other.values[view]);
+						}
+
+						neighbours += !other.solid;
+					}
+				}
+
+				for (auto view = 0; view < 6; view++)
+				{
+					block.values[view * count + i] = neighbours ? std::exp(sum[view] / neighbours) : lights[i].values[view];
+				}
+			}
+		});
+
+		std::erase_if(blocks, [](const view_block& block) { return block.values.empty(); });
+		return blocks;
+	}
+}
