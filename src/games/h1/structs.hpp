@@ -6853,7 +6853,7 @@ namespace zonetool::h1
 	{
 		unsigned char triCount;
 		unsigned char borderCount;
-		unsigned char firstVertSegment;
+		unsigned short firstVertSegment; // stock reads one byte (0x1404CE3EF, 0x1404D00B3)
 		int firstTri;
 		CollisionBorder* borders;
 	}; assert_sizeof(CollisionPartition, 16);

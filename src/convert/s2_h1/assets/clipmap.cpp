@@ -361,7 +361,7 @@ namespace zonetool::s2::converter::h1::clipmap
 						auto& new_partition = partitions.emplace_back();
 						new_partition.triCount = partition.triCount;
 						new_partition.borderCount = partition.borderCount;
-						new_partition.firstVertSegment = static_cast<unsigned char>(segment_base + partition.firstVertSegment * 4);
+						new_partition.firstVertSegment = static_cast<unsigned short>(segment_base + partition.firstVertSegment * 4);
 						new_partition.firstTri = static_cast<int>(tri_base + partition.firstTri);
 						partition_borders.emplace_back(border_base, partition.borderCount ? partition.firstBorder : -1);
 					}
@@ -369,7 +369,7 @@ namespace zonetool::s2::converter::h1::clipmap
 
 				if (verts.size() > 1024 * 256ull)
 				{
-					ZONETOOL_ERROR("clipMap \"%s\": %zu collision vertices do not fit 256 segments", this->asset->name, verts.size());
+					ZONETOOL_WARNING("clipMap \"%s\": %zu collision vertices need a client that reads 16-bit vertex segments", this->asset->name, verts.size());
 				}
 
 				auto& data = new_info.pCollisionData;
