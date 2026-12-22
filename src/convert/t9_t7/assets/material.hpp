@@ -28,6 +28,16 @@ namespace zonetool::t9::converter::t7::material
 		const MaterialImageSet* images;
 	};
 
+	struct material_variant
+	{
+		Material material;
+		MaterialImageSet images;
+		std::vector<std::uint32_t> instance_data;
+		std::vector<std::uint8_t> physical_data;
+	};
+
+	using override_list = std::span<const GfxWorldMaterialOverride>;
+
 	struct color_tint
 	{
 		std::array<float, 3> value;
@@ -60,6 +70,8 @@ namespace zonetool::t9::converter::t7::material
 	bool is_impostor(const Material* asset);
 	glass_state get_glass(const Material* asset);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
+	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
+	const Material* apply_overrides(const Material* source, override_list overrides);
 	std::string dump(const Material* asset);
 	std::string dump_world(const Material* asset);
 	std::string dump_terrain(const TerrainLayer& layer, bool overlay);

@@ -20,6 +20,7 @@ namespace zonetool::t9::converter::t7::material
 		std::map<std::string, unsigned int> mismatches;
 		std::unordered_set<std::string> material_mismatches;
 		std::unordered_map<const Material*, const TerrainLayer*> terrain_layers;
+		std::unordered_map<std::string, std::unique_ptr<material_variant>> variants;
 
 		void add_mismatch(const std::string& text) // counts a mismatch one time for each material
 		{
@@ -884,6 +885,31 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(asset->name)));
 			return loaded ? loaded : asset;
+		}
+
+		std::uint32_t hash_constant(const std::string_view name)
+		{
+			auto hash = 0u;
+			for (const auto c : name.substr(name.rfind('.') + 1))
+			{
+				hash = hash * 33 ^ static_cast<std::uint8_t>(std::tolower(static_cast<std::uint8_t>(c)));
+			}
+
+			return hash;
+		}
+
+		bool write_constant(const std::span<std::uint8_t> data, const dxil::cbuffer& layout, const GfxWorldMaterialOverride& entry)
+		{
+			for (const auto& field : layout.fields)
+			{
+				if (hash_constant(field.name) == entry.constant && field.offset + field.size <= data.size())
+				{
+					std::memcpy(data.data() + field.offset, entry.value, std::min<std::size_t>(field.size, sizeof(entry.value)));
+					return true;
+				}
+			}
+
+			return false;
 		}
 
 		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const bool effect = false)

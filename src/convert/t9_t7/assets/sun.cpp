@@ -934,7 +934,7 @@ namespace zonetool::t9::converter::t7::sun
 			return std::isfinite(value) ? value : 0.0f;
 		}
 
-		std::optional<float> get_scene_light(const GfxImage* image) // log mean of the probe cube at eye level, as the T9 meter averages the screen
+		std::optional<std::array<float, 6>> get_view_light(const GfxImage* image) // log mean of the probe cube over a screen that looks along +x +y +z -x -y -z, as the T9 meter
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
 			if (!cube)
@@ -946,8 +946,8 @@ namespace zonetool::t9::converter::t7::sun
 			const auto size = reflection_probe_size >> level;
 			const auto row_pitch = static_cast<std::size_t>(size / 4) * 16;
 			const auto face_size = row_pitch * (size / 4);
-			auto sum = 0.0;
-			auto weights = 0.0;
+			std::array<double, 6> sums{};
+			std::array<double, 6> weights{};
 			for (auto face = 0u; face < 6; face++)
 			{
 				const DirectX::Image surface{size, size, DXGI_FORMAT_BC6H_UF16, row_pitch, face_size, reinterpret_cast<std::uint8_t*>(const_cast<char*>((*cube)[level].data())) + face * face_size};
@@ -964,35 +964,53 @@ namespace zonetool::t9::converter::t7::sun
 					{
 						const auto u = (x + 0.5f) * 2.0f / size - 1.0f;
 						const auto v = (y + 0.5f) * 2.0f / size - 1.0f;
-						const auto length = std::sqrt(1.0f + u * u + v * v);
-						const float up[6] = {-u, u, v, -v, 1.0f, -1.0f}; // z of the D3D cube faces
-						if (std::abs(up[face]) / length > 0.5f)
-						{
-							continue;
-						}
-
+						const float directions[6][3] = {{1.0f, -v, -u}, {-1.0f, -v, u}, {u, 1.0f, v}, {u, -1.0f, -v}, {u, -v, 1.0f}, {-u, -v, -1.0f}}; // D3D cube faces
+						const auto* direction = directions[face];
 						const auto* texel = values + (y * size + x) * 4;
-						const auto weight = 1.0 / (length * length * length);
-						sum += weight * std::log(std::max(0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2], 1e-6f)); // T9 meter
-						weights += weight;
+						const auto light = std::log(std::max(0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2], 1e-6f));
+						const auto weight = 1.0 / std::pow(1.0f + u * u + v * v, 1.5f);
+						for (auto view = 0u; view < 6; view++)
+						{
+							const auto axis = view % 3;
+							const auto depth = view < 3 ? direction[axis] : -direction[axis];
+							const auto side = std::abs(direction[axis == 0 ? 1 : 0]);
+							const auto up = std::abs(direction[axis == 2 ? 1 : 2]);
+							if (depth > 0.0f && side < depth && up < depth * 9.0f / 16.0f) // 90 degrees wide
+							{
+								sums[view] += weight * light;
+								weights[view] += weight;
+							}
+						}
 					}
 				}
 			}
 
-			return static_cast<float>(std::exp(sum / weights));
-		}
-
-		float get_metered_light(const target::GfxReflectionProbe& probe, const GfxImage* image, const LightingVolumeState& state)
-		{
-			const auto luminance = 0.2126f * probe.avgCubeColor[0] + 0.7152f * probe.avgCubeColor[1] + 0.0722f * probe.avgCubeColor[2];
-			const auto light = probe.exposure * get_scene_light(image).value_or(2.0f * luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
-			if (state.exposureEvMax <= state.exposureEvMin)
+			std::array<float, 6> result{};
+			for (auto view = 0u; view < 6; view++)
 			{
-				return light;
+				result[view] = static_cast<float>(std::exp(sums[view] / weights[view]));
 			}
 
-			const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f;
-			return std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) - 3.0f) * 0.5f;
+			return result;
+		}
+
+		std::array<float, 6> get_metered_light(const target::GfxReflectionProbe& probe, const GfxImage* image, const LightingVolumeState& state)
+		{
+			std::array<float, 6> result{};
+			const auto luminance = 0.2126f * probe.avgCubeColor[0] + 0.7152f * probe.avgCubeColor[1] + 0.0722f * probe.avgCubeColor[2];
+			result.fill(2.0f * luminance * 0.47f / 0.876f); // stock log mean over cube mean (Nuk3town)
+			result = get_view_light(image).value_or(result);
+			for (auto& light : result)
+			{
+				light *= probe.exposure;
+				if (state.exposureEvMax > state.exposureEvMin)
+				{
+					const auto metered = std::log2(2.0f * std::max(light, 0.001f)) + 3.0f;
+					light = std::exp2(std::clamp(metered, state.exposureEvMin, state.exposureEvMax) - 3.0f) * 0.5f;
+				}
+			}
+
+			return result;
 		}
 
 		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, utils::memory::allocator& allocator)
@@ -1002,7 +1020,8 @@ namespace zonetool::t9::converter::t7::sun
 			auto& grid = volume.exposureGrid[0];
 			grid.nProbe = probes.localReflectionProbeCount;
 			const auto get_image = [&](const std::size_t index) { return group.images && index < group.imageCount ? group.images[index] : nullptr; };
-			grid.baseValue = get_metered_light(probes.configs[0], get_image(0), state);
+			const auto map_light = get_metered_light(probes.configs[0], get_image(0), state);
+			grid.baseValue = (map_light[0] + map_light[1] + map_light[3] + map_light[4]) / 4.0f;
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
 			auto highest = 0.0f;
@@ -1017,10 +1036,11 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				exposure.angles[1] = std::atan2(config.rotation[0][1], config.rotation[0][0]) * 180.0f / std::numbers::pi_v<float>;
-				exposure.value = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
+				const auto light = get_metered_light(probes.configs[i + 1], get_image(i + 1), state);
+				exposure.value = *std::ranges::max_element(light);
 				exposure.dX = exposure.dY = exposure.dZ = 1;
 				exposure.pData = allocator.allocate_array<std::uint16_t>(6);
-				std::fill_n(exposure.pData, 6, half_float::float_to_half(1.0f)); // TODO: T9 exposure, stock voxels hold 6 halves
+				std::ranges::transform(light, exposure.pData, [&](const float value) { return half_float::float_to_half(value / exposure.value); }); // +x +y +z -x -y -z
 				exposure.numBlends = 1;
 				exposure.blends = allocator.allocate<target::GfxExposureProbeBlend>();
 				std::copy_n(exposure.pos, 3, exposure.blends[0].pos);

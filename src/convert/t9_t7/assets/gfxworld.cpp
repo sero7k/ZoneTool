@@ -205,11 +205,12 @@ namespace zonetool::t9::converter::t7::gfxworld
 			for (const auto& entry : selected)
 			{
 				const auto& surface = asset->draw.surfaces[entry.index];
-				auto& converted_material = materials[surface.material];
+				const auto* source_material = material::apply_overrides(surface.material, material::get_overrides(asset, surface.materialOverride));
+				auto& converted_material = materials[source_material];
 				if (!converted_material)
 				{
 					converted_material = allocator.allocate<target::Material>();
-					converted_material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
+					converted_material->info.name = allocator.duplicate_string(material::dump_world(source_material));
 				}
 
 				auto& converted = geometry.surfaces.emplace_back();
@@ -699,9 +700,15 @@ namespace zonetool::t9::converter::t7::gfxworld
 			placement.scale = source.scale > 0.0f ? source.scale : 1.0f;
 		}
 
-		void build_static_models(const Districts* asset, world_geometry& geometry, utils::memory::allocator& allocator)
+		const XModel* find_instance_model(const GfxWorld* world, const zonetool::t9::static_model_instance& instance)
 		{
-			std::unordered_map<std::uint64_t, target::XModel*> models;
+			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
+			return xmodel::apply_overrides(model, material::get_overrides(world, instance.material_override));
+		}
+
+		void build_static_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator)
+		{
+			std::unordered_map<const XModel*, target::XModel*> models;
 			auto missing = 0u;
 			for (const auto& instance : zonetool::t9::read_static_models(asset))
 			{
@@ -710,16 +717,12 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				const auto [found, added] = models.try_emplace(instance.model.value, nullptr);
-				if (added)
+				const auto* model = find_instance_model(source, instance);
+				const auto [found, added] = models.try_emplace(model, nullptr);
+				if (added && model && xmodel::dump(model))
 				{
-					const auto name = xhash_name(instance.model);
-					const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name));
-					if (model && xmodel::dump(model))
-					{
-						found->second = allocator.allocate<target::XModel>();
-						found->second->name = allocator.duplicate_string(name);
-					}
+					found->second = allocator.allocate<target::XModel>();
+					found->second->name = allocator.duplicate_string(xhash_name(model->name));
 				}
 
 				if (!found->second)
@@ -768,7 +771,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto cell_size = 1024.0f;
 			const auto detail_distance = 4096.0f;
 			std::map<std::tuple<const Material*, int, int>, std::vector<surface_group>> groups;
-			std::map<std::pair<std::uint64_t, bool>, std::vector<xmodel::model_surface>> models;
+			std::map<std::pair<const XModel*, bool>, std::vector<xmodel::model_surface>> models;
 			auto placed = 0u, skipped = 0u;
 			for (const auto& instance : zonetool::t9::read_static_models(asset))
 			{
@@ -779,8 +782,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				const float center[2]{(instance.placement.mins[0] + instance.placement.maxs[0]) * 0.5f, (instance.placement.mins[1] + instance.placement.maxs[1]) * 0.5f};
 				const auto far_away = std::max(std::abs(center[0]), std::abs(center[1])) > detail_distance;
-				const auto [found, added] = models.try_emplace({instance.model.value, far_away});
-				const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
+				const auto* model = find_instance_model(source, instance);
+				const auto [found, added] = models.try_emplace({model, far_away});
 				if (added && model)
 				{
 					found->second = xmodel::read_surfaces(model, far_away);
@@ -879,8 +882,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 			{
 			}
 
-			bool place(const XModel* model, const StaticModelPlacement& placement);
-			void place_attachments(const XModel* model, const StaticModelPlacement& placement);
+			bool place(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
+			void place_attachments(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
 
 			std::uint32_t attachment_count = 0;
 
@@ -940,7 +943,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return nullptr;
 		}
 
-		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement)
+		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
 			model = find_loaded_model(model);
 			for (auto i = 0; model->attachments && i < model->attachmentCount; i++)
@@ -962,14 +965,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const auto child = place_child(base, make_rotation(attachment.angles), attachment.origin);
-				this->attachment_count += this->place(attachment.model, child);
+				this->attachment_count += this->place(attachment.model, child, overrides);
 			}
 		}
 
-		bool model_placer::place(const XModel* model, const StaticModelPlacement& placement)
+		bool model_placer::place(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
-			model = find_loaded_model(model);
-			this->place_attachments(model, placement);
+			model = xmodel::apply_overrides(find_loaded_model(model), overrides);
+			this->place_attachments(model, placement, overrides);
 
 			auto [found, inserted] = this->models.try_emplace(model);
 			if (inserted && xmodel::dump(model))
@@ -1454,12 +1457,16 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
-			std::memcpy(world.unknown600, stock->unknown600, 0x80); // default sky and sun color record (TODO: from the T9 sky)
-			float record[16]{};
+			float record[32]{}; // default sky and sun color record: two 3x4 matrices (TODO: from the T9 sky)
+			static_assert(sizeof(record) == 0x80);
 			std::memcpy(record, stock->unknown600, sizeof(record));
-			ZONETOOL_INFO("gfxworld \"%s\": stock sky color record %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", world.baseName, record[0], record[1], record[2],
-				record[3], record[4], record[5], record[6], record[7], record[8], record[9], record[10], record[11], record[12], record[13], record[14], record[15]);
+			const auto sky_match = 0.7f; // TODO: a match with Cold War pictures of Standoff, not a proof
+			for (auto i = 0; i < 24; i++)
+			{
+				record[i] *= i % 4 != 3 ? sky_match : 1.0f;
+			}
 
+			std::memcpy(world.unknown600, record, sizeof(record));
 			world.lensPackCount = stock->lensPackCount; // engine lens table, the same in every stock map
 			world.lensPackData = copy_array(stock->lensPackData, stock->lensPackCount, allocator);
 		}
@@ -1483,7 +1490,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		auto geometry = build_surfaces(source, allocator);
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
-		build_static_models(asset, geometry, allocator);
+		build_static_models(asset, source, geometry, allocator);
 		add_spline_models(asset, source, geometry, map_name, allocator);
 		model_placer placer(geometry, allocator);
 		for (const auto& instance : zonetool::t9::read_static_models(asset))
@@ -1491,7 +1498,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
 			if (model && instance.deformation_index == 0xFFFFFFFF)
 			{
-				placer.place_attachments(model, instance.placement);
+				placer.place_attachments(model, instance.placement, material::get_overrides(source, instance.material_override));
 			}
 		}
 

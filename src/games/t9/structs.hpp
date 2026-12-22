@@ -1004,7 +1004,9 @@ namespace zonetool::t9
 	struct Material
 	{
 		XHash name;
-		char __pad0[0x12];
+		char __pad0[0x8];
+		std::uint32_t overrideKey;
+		char __pad14[0x6];
 		std::uint8_t textureAtlasRowCount;
 		std::uint8_t textureAtlasColumnCount;
 		char __pad1C[0x4];
@@ -3730,7 +3732,16 @@ namespace zonetool::t9
 		std::uint32_t baseIndex;
 		char __pad2[0x1C];
 		Material* material;
-		char __pad3[0x10];
+		std::uint32_t materialOverride; // first record, -1 for none
+		char __pad3[0xC];
+	};
+
+	struct GfxWorldMaterialOverride // a record without a material ends a list
+	{
+		std::uint32_t material; // Material.overrideKey
+		std::uint32_t constant; // same hash as MaterialTextureSlot
+		std::uint32_t unknown8;
+		float value[4];
 	};
 
 	struct GfxWorldValueTable
@@ -3875,12 +3886,12 @@ namespace zonetool::t9
 		std::uint32_t values2Count;
 		std::uint32_t* values1;
 		std::uint32_t* values2;
-		std::uint32_t values3Count;
+		std::uint32_t materialOverrideCount;
 		char __pad2[0x4];
 		GfxWorldSurface* surfaces;
 		GfxList<std::uint8_t[12]> values4;
 		GfxWorldModelGroup modelGroup;
-		std::uint8_t (*values3)[0x1C];
+		GfxWorldMaterialOverride* materialOverrides;
 		std::uint64_t* runtimeCells;
 		GfxArray<std::uint8_t> data1;
 		GfxArray<std::uint8_t> data2;
@@ -4173,7 +4184,9 @@ namespace zonetool::t9
 		char __pad0[0x10];
 		XHash model;
 		std::uint32_t id;
-		char __pad1[0xC];
+		char __pad1[0x4];
+		std::uint32_t materialOverride; // first record, -1 for none
+		char __pad24[0x4];
 		std::uint32_t deformationIndex;
 		char __pad2[0x14];
 	};

@@ -14,6 +14,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		using position = float[3];
 
 		std::unordered_set<std::string> converted_models;
+		std::unordered_map<std::string, std::unique_ptr<model_variant>> variants;
 
 		struct mesh_bounds
 		{
@@ -376,6 +377,49 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		return true;
+	}
+
+	const XModel* apply_overrides(const XModel* asset, const material::override_list overrides)
+	{
+		if (!asset || overrides.empty() || !asset->lodMaterials)
+		{
+			return asset;
+		}
+
+		auto variant = std::make_unique<model_variant>();
+		variant->model = *asset;
+		variant->lod_materials.assign(asset->lodMaterials, asset->lodMaterials + asset->numLods);
+		auto name = xhash_name(asset->name);
+		auto changed = false;
+		for (auto& list : variant->lod_materials)
+		{
+			auto& materials = variant->materials.emplace_back();
+			for (auto i = 0u; list.materials && i < list.count; i++)
+			{
+				const auto* source = list.materials[i];
+				const auto* material = material::apply_overrides(source, overrides);
+				materials.push_back(const_cast<Material*>(material));
+				name += material ? "_" + xhash_name(material->name) : "_";
+				changed |= material != source;
+			}
+
+			list.materials = materials.empty() ? list.materials : materials.data();
+		}
+
+		if (!changed)
+		{
+			return asset;
+		}
+
+		auto& known = variants[name];
+		if (!known)
+		{
+			variant->model.name = xhash(name);
+			variant->model.lodMaterials = variant->lod_materials.data();
+			known = std::move(variant);
+		}
+
+		return &known->model;
 	}
 
 	std::vector<model_surface> read_surfaces(const XModel* asset, const bool lowest_detail)

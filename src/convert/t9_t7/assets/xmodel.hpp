@@ -1,4 +1,5 @@
 #pragma once
+#include "material.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
 {
@@ -12,6 +13,14 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<std::uint16_t> indices;
 	};
 
+	struct model_variant
+	{
+		XModel model;
+		std::vector<XModelLodMaterials> lod_materials;
+		std::vector<std::vector<Material*>> materials;
+	};
+
+	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
 	std::vector<model_surface> read_surfaces(const XModel* asset, bool lowest_detail);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
 	bool dump(const XModel* asset);

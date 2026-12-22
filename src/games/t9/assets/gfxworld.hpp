@@ -8,6 +8,7 @@ namespace zonetool::t9
 		XHash model;
 		StaticModelPlacement placement;
 		std::uint32_t deformation_index;
+		std::uint32_t material_override;
 	};
 
 	std::vector<static_model_instance> read_static_models(const Districts* asset);
