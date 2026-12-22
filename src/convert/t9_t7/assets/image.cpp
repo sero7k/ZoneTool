@@ -461,12 +461,13 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
-	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic)
+	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic,
+		const float alpha_scale)
 	{
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
-		const auto key = std::format("{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string());
+		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string(), alpha_scale);
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -545,7 +546,7 @@ namespace zonetool::t9::converter::t7::image
 					values[i * 4 + c] = is_srgb ? encode_srgb(value) : encode_unorm(value);
 				}
 
-				values[i * 4 + 3] = alpha_values ? alpha_values[i * 4] : source[i * 4 + 3];
+				values[i * 4 + 3] = alpha_values ? encode_unorm(alpha_values[i * 4] / 255.0f * alpha_scale) : source[i * 4 + 3];
 			}
 		});
 

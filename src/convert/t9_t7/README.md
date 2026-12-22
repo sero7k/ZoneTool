@@ -30,6 +30,8 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 | c140 | `8152bfe` |
 | c141 | `5c54b9c` |
 
+c139 was made again from a new clone in an empty work folder. It has the same 26108 assets as the first build and the same streamed data, and it plays in the game.
+
 ## Convert and install the map
 
 Start in an empty work folder. `<cw>` is the Cold War folder, `<bo3>` is the Black Ops 3 folder.
@@ -58,6 +60,10 @@ The first dump is slow, because it compresses all pictures. A second dump in the
 
 Start BOIII. Select Multiplayer, Custom Games, Change Map, Custom Maps, Standoff.
 
+## T9 reader
+
+A T9 zone holds only the top level of the smallest stream part of a picture. The lower levels are zero. `fill_empty_levels` in `src/games/t9/assets/image.cpp` makes them from the last filled level. This changes the output of each T9 converter, also `t9_iw8`. Dump a `t9_iw8` map again to get the levels.
+
 ## Not converted
 
 - Doors and vehicles that break, and breakable props. They are static models.
@@ -78,3 +84,5 @@ The converter reads all other values from the map data. These values match Cold 
 | Haze round the sun, 0.35 | atmosphere bank in `assets/sun.cpp` |
 | Leaf brightness, 1.6 | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Cable ends and sag | `find_cables` in `assets/mapents.cpp`, `add_cables` in `assets/gfxworld.cpp` |
+| Easing of the bright sky, 0.5 and 0.7 | `ease` in `assets/sun.cpp` |
+| Smallest lamp radius with a shadow, 64 | `has_shadow` in `assets/comworld.cpp` |

@@ -26,10 +26,15 @@ namespace zonetool::t9::converter::t7::comworld
 			return light.radius > 1.0f && std::isfinite(light.color[0]) && std::isfinite(light.color[1]) && std::isfinite(light.color[2]);
 		}
 
-		void set_projection(target::GfxConfig_Light& light, const float reach)
+		bool has_shadow(const ComPrimaryLight& light)
 		{
-			const auto near_plane = 1.0f;
-			const auto far_plane = std::max(reach, 2.0f);
+			const auto smallest_radius = 64.0f; // TODO: every T9 lamp has a shadow, stock BO3 leaves the small ones out
+			return light.shadowMode && light.radius >= smallest_radius;
+		}
+
+		void set_projection(target::GfxConfig_Light& light, const float near_plane, const float reach)
+		{
+			const auto far_plane = std::max(reach, near_plane + 1.0f);
 			light.nonSunShadowTransform[0][0] = 1.0f;
 			light.nonSunShadowTransform[1][1] = 1.0f;
 			light.nonSunShadowTransform[2][2] = -near_plane / (far_plane - near_plane);
@@ -57,7 +62,7 @@ namespace zonetool::t9::converter::t7::comworld
 
 			target::ComPrimaryLight converted{};
 			auto& light = converted.config;
-			set_projection(light, reach);
+			set_projection(light, std::max(source.shadowNear, 1.0f), reach);
 			light.type = target::LIGHT_TYPE_OMNI;
 			for (auto i = 0; i < 3; i++)
 			{
@@ -69,7 +74,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.specScale = 1.0f;
 			light.cut_off = reach;
 			light.far_edge = std::clamp(1.0f - fade, 0.0f, 0.999f);
-			light.shadowQuality = target::SHADOW_QUALITY_NONE;
+			light.shadowQuality = has_shadow(source) ? target::SHADOW_QUALITY_HARD : target::SHADOW_QUALITY_NONE;
 			light.mShadowPenumbraRadius = 1.5f;
 			light.shadowUpdate = target::SHADOW_UPDATE_NEVER;
 			light.cosHalfFov = std::numbers::sqrt2_v<float> / 2.0f;
@@ -81,7 +86,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.bulbRadius = 0.01f;
 			light.bulbDirAndLength[0] = 1.0f;
 			light.cullRadius = reach;
-			light.mShadowResolutionScale = target::SHADOW_DS_1_0X;
+			light.mShadowResolutionScale = source.shadowMapSize >= 1024 ? target::SHADOW_DS_1_0X : target::SHADOW_DS_0_5X;
 			light.lightStateMask = 0xF;
 			light.exploderFade = 1.0f;
 			light.volumetricSampleCount = 8;
@@ -135,7 +140,7 @@ namespace zonetool::t9::converter::t7::comworld
 			}
 
 			const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
-			const auto near_plane = std::max(apex_offset + light.cut_on, 1.0f);
+			const auto near_plane = std::max(apex_offset + source.shadowNear, 1.0f);
 			const auto far_plane = std::max(apex_offset + light.cut_off, near_plane + 1.0f);
 			const auto depth_scale = -near_plane / (far_plane - near_plane);
 			const auto depth_bias = near_plane * far_plane / (far_plane - near_plane);
@@ -174,6 +179,8 @@ namespace zonetool::t9::converter::t7::comworld
 		{
 			std::vector<target::ComPrimaryLight> lights;
 			auto spots = 0u;
+			auto shadows = 0u;
+			auto boxes = 0u;
 			auto invalid = 0u;
 			for (auto i = 0u; lighting && lighting->primaryLights && i < lighting->primaryLightCount; i++)
 			{
@@ -184,6 +191,8 @@ namespace zonetool::t9::converter::t7::comworld
 					continue;
 				}
 
+				shadows += has_shadow(light);
+				boxes += light.isBoxed;
 				if (!is_omni(light))
 				{
 					spots++;
@@ -199,7 +208,7 @@ namespace zonetool::t9::converter::t7::comworld
 				ZONETOOL_WARNING("comworld \"%s\": %u lights have no range or no finite color", map_name.data(), invalid);
 			}
 
-			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights", map_name.data(), lights.size(), spots);
+			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u lose the soft edges of their box", map_name.data(), lights.size(), spots, shadows, boxes);
 			return lights;
 		}
 	}

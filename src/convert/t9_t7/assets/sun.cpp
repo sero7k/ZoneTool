@@ -534,6 +534,47 @@ namespace zonetool::t9::converter::t7::sun
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
+		struct broad_light // mean log luminance of 64x64 texel cells, read back between the cell centres
+		{
+			static constexpr std::size_t cell = 64;
+			std::size_t columns;
+			std::size_t rows;
+			std::vector<float> values;
+
+			void smooth()
+			{
+				const auto source = this->values;
+				for (auto y = 0u; y < this->rows; y++)
+				{
+					for (auto x = 0u; x < this->columns; x++)
+					{
+						auto sum = 0.0f;
+						for (const auto row : {y ? y - 1 : 0u, y, std::min<unsigned int>(y + 1, static_cast<unsigned int>(this->rows) - 1)})
+						{
+							for (const auto column : {x + this->columns - 1, x + this->columns, x + this->columns + 1})
+							{
+								sum += source[row * this->columns + column % this->columns];
+							}
+						}
+
+						this->values[y * this->columns + x] = sum / 9.0f;
+					}
+				}
+			}
+
+			float sample(const std::size_t x, const std::size_t y) const
+			{
+				const auto u = (static_cast<float>(x) + 0.5f) / cell - 0.5f + static_cast<float>(this->columns);
+				const auto v = std::clamp((static_cast<float>(y) + 0.5f) / cell - 0.5f, 0.0f, static_cast<float>(this->rows - 1));
+				const auto column = static_cast<std::size_t>(u);
+				const auto row = static_cast<std::size_t>(v);
+				const auto below = std::min(row + 1, this->rows - 1);
+				const auto get = [&](const std::size_t r, const std::size_t c) { return this->values[r * this->columns + c % this->columns]; };
+				return std::exp(std::lerp(std::lerp(get(row, column), get(row, column + 1), u - static_cast<float>(column)),
+					std::lerp(get(below, column), get(below, column + 1), u - static_cast<float>(column)), v - static_cast<float>(row)));
+			}
+		};
+
 		std::optional<DirectX::ScratchImage> compress_sky_range(const DirectX::Image& surface) // TODO: a match with Cold War pictures of Standoff, not a proof
 		{
 			DirectX::ScratchImage light;
@@ -570,6 +611,26 @@ namespace zonetool::t9::converter::t7::sun
 			std::ranges::nth_element(samples, middle);
 			const auto median = *middle;
 			const auto knee = median * 0.3f;
+			const auto ease = [&](const float luminance, const float range)
+			{
+				return luminance <= knee ? luminance : knee + range * median * std::log1p(4.0f * (luminance - knee) / median) / std::log1p(4.0f * 6.2f);
+			};
+			broad_light broad{texels.width / broad_light::cell, texels.height / broad_light::cell, {}};
+			for (auto row = 0u; row < broad.rows; row++)
+			{
+				for (auto column = 0u; column < broad.columns; column++)
+				{
+					auto sum = 0.0f;
+					for (auto i = 0u; i < 256; i++)
+					{
+						sum += std::log(std::max(get_luminance(load(column * broad_light::cell + i % 16 * 4, row * broad_light::cell + i / 16 * 4)), 1e-4f));
+					}
+
+					broad.values.push_back(sum / 256.0f);
+				}
+			}
+
+			broad.smooth();
 			const auto rows = std::views::iota(std::size_t{}, texels.height);
 			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
 			{
@@ -577,12 +638,14 @@ namespace zonetool::t9::converter::t7::sun
 				{
 					const auto color = load(x, y);
 					const auto luminance = get_luminance(color);
-					if (luminance <= knee)
+					const auto base = broad.sample(x, y);
+					if (base <= knee || luminance <= 0.0f)
 					{
 						continue;
 					}
 
-					const auto eased = knee + 0.7f * median * std::log1p(4.0f * (luminance - knee) / median) / std::log1p(4.0f * 6.2f);
+					const auto detailed = ease(base, 0.5f) * std::min(luminance / base, 4.0f); // clouds keep their own contrast
+					const auto eased = std::min(detailed, ease(luminance, 0.7f)); // no bright rim beside dark hills
 					DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x,
 						DirectX::XMVectorScale(color, eased / luminance));
 				}
@@ -781,7 +844,7 @@ namespace zonetool::t9::converter::t7::sun
 			unsigned int offset[3];
 		};
 
-		std::optional<light_grid> load_light_grid(const LightingImageTriple& levels, const unsigned int* max_dims)
+		std::optional<light_grid> load_light_grid(const LightingImageTriple& levels, const unsigned int max_cells)
 		{
 			for (const auto* image : levels.images) // the grid at full, half and quarter size
 			{
@@ -791,7 +854,7 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				light_grid grid{{}, {image->width / 3u, image->height, image->depth / 2u}, {}};
-				if (image != levels.images[2] && (grid.dims[0] > max_dims[0] || grid.dims[1] > max_dims[1] || grid.dims[2] > max_dims[2]))
+				if (image != levels.images[2] && grid.dims[0] * grid.dims[1] * grid.dims[2] > max_cells)
 				{
 					continue;
 				}
@@ -828,7 +891,96 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		void pack_light_grids(std::vector<std::optional<light_grid>>& grids, unsigned int* dims) // shelves in x and y, every grid starts at depth 0
+		struct atlas_shelf
+		{
+			unsigned int y;
+			unsigned int height;
+			unsigned int width; // in use
+		};
+
+		struct atlas_tower // grids on top of each other in depth
+		{
+			unsigned int x;
+			unsigned int y;
+			unsigned int width;
+			unsigned int height;
+			unsigned int depth; // in use
+		};
+
+		struct atlas_slab
+		{
+			unsigned int z;
+			unsigned int depth;
+			std::vector<atlas_shelf> shelves;
+			std::vector<atlas_tower> towers;
+		};
+
+		std::optional<atlas_tower> find_atlas_place(atlas_slab& slab, const unsigned int* size, const unsigned int width, const unsigned int height)
+		{
+			for (auto& tower : slab.towers)
+			{
+				if (size[0] <= tower.width && size[1] <= tower.height && tower.depth + size[2] <= slab.depth)
+				{
+					const auto place = tower;
+					tower.depth += size[2];
+					return place;
+				}
+			}
+
+			auto bottom = 0u;
+			for (auto& shelf : slab.shelves)
+			{
+				if (size[1] <= shelf.height && shelf.width + size[0] <= width)
+				{
+					slab.towers.push_back({shelf.width, shelf.y, size[0], size[1], size[2]});
+					shelf.width += size[0];
+					return atlas_tower{shelf.width - size[0], shelf.y, size[0], size[1], 0};
+				}
+
+				bottom = shelf.y + shelf.height;
+			}
+
+			if (bottom + size[1] > height || size[2] > slab.depth)
+			{
+				return {};
+			}
+
+			slab.shelves.push_back({bottom, size[1], size[0]});
+			slab.towers.push_back({0, bottom, size[0], size[1], size[2]});
+			return atlas_tower{0, bottom, size[0], size[1], 0};
+		}
+
+		unsigned int pack_light_grids(const std::vector<light_grid*>& order, const unsigned int width, const unsigned int height) // the depth in use
+		{
+			std::vector<atlas_slab> slabs;
+			auto depth = 0u;
+			for (auto* grid : order)
+			{
+				std::optional<atlas_tower> place;
+				auto z = 0u;
+				for (auto slab = slabs.begin(); slab != slabs.end() && !place; ++slab)
+				{
+					place = find_atlas_place(*slab, grid->dims, width, height);
+					z = slab->z;
+				}
+
+				if (!place)
+				{
+					z = depth;
+					slabs.push_back({z, grid->dims[2], {}, {}});
+					place = find_atlas_place(slabs.back(), grid->dims, width, height);
+					depth += grid->dims[2];
+				}
+
+				grid->offset[0] = place->x;
+				grid->offset[1] = place->y;
+				grid->offset[2] = z + place->depth;
+			}
+
+			return depth;
+		}
+
+		void pack_light_grids(std::vector<std::optional<light_grid>>& grids, unsigned int* dims)
 		{
 			std::vector<light_grid*> order;
 			for (auto& grid : grids)
@@ -839,28 +991,23 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			std::ranges::stable_sort(order, std::ranges::greater(), [](const light_grid* grid) { return grid->dims[1]; });
-			const auto row_width = 512u;
-			auto x = 0u;
-			auto y = 0u;
-			auto row = 0u;
-			for (auto* grid : order)
+			std::ranges::stable_sort(order, std::ranges::greater(), [](const light_grid* grid) { return std::tuple(grid->dims[2], grid->dims[1], grid->dims[0]); });
+			const auto largest_depth = 1024u; // both directions share the 2048 of a D3D11 volume
+			for (const auto width : {128u, 192u, 256u, 384u, 512u})
 			{
-				if (x + grid->dims[0] > row_width)
+				for (const auto height : {128u, 192u, 256u, 384u})
 				{
-					x = 0;
-					y += row;
-					row = 0;
+					const auto depth = pack_light_grids(order, width, height);
+					if (depth <= largest_depth && (!dims[0] || static_cast<std::size_t>(width) * height * depth < static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]))
+					{
+						dims[0] = width;
+						dims[1] = height;
+						dims[2] = depth;
+					}
 				}
-
-				grid->offset[0] = x;
-				grid->offset[1] = y;
-				x += grid->dims[0];
-				row = std::max(row, grid->dims[1]);
-				dims[0] = std::max(dims[0], x);
-				dims[1] = std::max(dims[1], y + row);
-				dims[2] = std::max(dims[2], grid->dims[2]);
 			}
+
+			pack_light_grids(order, dims[0], dims[1]);
 		}
 
 		void build_probe_volumes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingImageTripleList& triples, const std::string& map_name,
@@ -878,9 +1025,7 @@ namespace zonetool::t9::converter::t7::sun
 			std::vector<std::optional<light_grid>> grids(probes.localReflectionProbeCount + 1);
 			for (auto i = 0u; triples.triples && i < grids.size() && i < triples.tripleCount; i++)
 			{
-				const unsigned int local_dims[3] = {24, 24, 16};
-				const unsigned int map_dims[3] = {128, 128, 32};
-				grids[i] = load_light_grid(triples.triples[i], i ? local_dims : map_dims);
+				grids[i] = load_light_grid(triples.triples[i], 48000); // about 100 MB for Standoff, T9 holds 11 million cells
 			}
 
 			if (!grids.empty() && grids[0])
@@ -935,7 +1080,7 @@ namespace zonetool::t9::converter::t7::sun
 								sum += ratio[c];
 							}
 
-							const auto depth = z % grid.dims[2] + negative * dims[2];
+							const auto depth = grid.offset[2] + z % grid.dims[2] + negative * dims[2];
 							texels[axis][(static_cast<std::size_t>(depth) * dims[1] + grid.offset[1] + y) * dims[0] + grid.offset[0] + x % grid.dims[0]] = pack_r11g11b10(ratio);
 						}
 					}

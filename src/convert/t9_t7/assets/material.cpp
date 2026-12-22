@@ -1112,8 +1112,9 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					const auto* alpha = find_opacity_texture(asset);
+					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
-						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash)) : std::nullopt;
+						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale) : std::nullopt;
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);

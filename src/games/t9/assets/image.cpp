@@ -125,6 +125,51 @@ namespace zonetool::t9
 
 			return scratch;
 		}
+
+		bool is_empty_level(const DirectX::ScratchImage& image, const std::size_t level)
+		{
+			const auto* surface = image.GetImage(level, 0, 0);
+			return std::all_of(surface->pixels, surface->pixels + surface->slicePitch, [](const std::uint8_t value) { return !value; });
+		}
+
+		void fill_empty_levels(DirectX::ScratchImage& image, const std::string& name) // zones hold only the top level of the smallest stream part
+		{
+			const auto& metadata = image.GetMetadata();
+			auto first_empty = metadata.mipLevels;
+			while (first_empty > 0 && is_empty_level(image, first_empty - 1))
+			{
+				first_empty--;
+			}
+
+			if (!first_empty || first_empty == metadata.mipLevels || metadata.dimension != DirectX::TEX_DIMENSION_TEXTURE2D)
+			{
+				return;
+			}
+
+			const auto is_compressed = DirectX::IsCompressed(metadata.format);
+			for (auto item = 0u; item < metadata.arraySize; item++)
+			{
+				const auto& source = *image.GetImage(first_empty - 1, item, 0);
+				DirectX::ScratchImage texels;
+				DirectX::ScratchImage mips;
+				DirectX::ScratchImage compressed;
+				if ((is_compressed && FAILED(DirectX::Decompress(source, DXGI_FORMAT_UNKNOWN, texels)))
+					|| FAILED(DirectX::GenerateMipMaps(is_compressed ? *texels.GetImage(0, 0, 0) : source, DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC,
+						metadata.mipLevels - first_empty + 1, mips))
+					|| (is_compressed && FAILED(DirectX::Compress(mips.GetImages(), mips.GetImageCount(), mips.GetMetadata(), metadata.format,
+						DirectX::TEX_COMPRESS_BC7_QUICK, DirectX::TEX_THRESHOLD_DEFAULT, compressed))))
+				{
+					ZONETOOL_WARNING("Image \"%s\": cannot make the small levels", name.data());
+					return;
+				}
+
+				for (auto level = first_empty; level < metadata.mipLevels; level++)
+				{
+					const auto* target = image.GetImage(level, item, 0);
+					std::memcpy(target->pixels, (is_compressed ? compressed : mips).GetImage(level - first_empty + 1, 0, 0)->pixels, target->slicePitch);
+				}
+			}
+		}
 	}
 
 	std::uint32_t stream_part_size(const GfxImage* asset, const std::uint32_t part)
@@ -216,7 +261,13 @@ namespace zonetool::t9
 			return {};
 		}
 
-		return make_image(asset, name, reinterpret_cast<const std::uint8_t*>(pixels.data()), *first_level, *level_count);
+		auto image = make_image(asset, name, reinterpret_cast<const std::uint8_t*>(pixels.data()), *first_level, *level_count);
+		if (image)
+		{
+			fill_empty_levels(*image, name);
+		}
+
+		return image;
 	}
 
 	void image::dump(GfxImage* asset)

@@ -2169,7 +2169,7 @@ namespace zonetool::t9
 	{
 		float projection[16];
 		ComPrimaryLightType type;
-		std::uint8_t unknown44;
+		std::uint8_t isBoxed;
 		std::uint8_t coneEnabled;
 		char __pad0[0x22];
 		float origin[3];
@@ -2186,7 +2186,11 @@ namespace zonetool::t9
 		float fade;
 		float apexOffset[2];
 		float emitterSize[2];
-		char __pad4[0xD4];
+		char __pad4[0x3C];
+		float shadowNear;
+		std::uint32_t shadowMapSize;
+		std::uint32_t shadowMode; // 0 none
+		char __pad4a[0x8C];
 		float uvScroll[2];
 		char __pad4b[0x8];
 		std::uint8_t castsShadow;
@@ -4297,6 +4301,8 @@ namespace zonetool::t9
 	assert_offsetof(ComPrimaryLight, coneEnabled, 0x45);
 	assert_offsetof(ComPrimaryLight, radius, 0xE8);
 	assert_offsetof(ComPrimaryLight, fade, 0xEC);
+	assert_offsetof(ComPrimaryLight, shadowNear, 0x13C);
+	assert_offsetof(ComPrimaryLight, shadowMode, 0x144);
 	assert_offsetof(ComPrimaryLight, boundsMin, 0x218);
 	assert_offsetof(ComPrimaryLight, colorScale, 0x260);
 	assert_sizeof(ComRecordGroup<ComRecord20>, 0x18);
