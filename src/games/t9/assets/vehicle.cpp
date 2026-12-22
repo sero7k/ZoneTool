@@ -71,7 +71,7 @@ namespace zonetool::t9
 
 		read_parts(reader, asset->parts0, asset->partCount0);
 		reader.read_array(asset->indices0, 1, asset->indexCount0);
-		read_parts(reader, asset->parts1, asset->partCount1);
+		read_parts(reader, asset->destructibleParts, asset->destructiblePartCount);
 		reader.read_array(asset->indices1, 1, asset->indexCount1);
 		read_parts(reader, asset->parts2, asset->partCount2);
 

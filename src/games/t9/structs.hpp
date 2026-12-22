@@ -2776,6 +2776,23 @@ namespace zonetool::t9
 		std::uint32_t* values;
 	};
 
+	struct LightingAtmosphere
+	{
+		float unitsToMeters;
+		float groundRadius;
+		float topRadius;
+		float altitudeOffset;
+		char __pad0[0x10];
+		float rayleighHeight;
+		float mieHeight;
+		char __pad1[0x84];
+		float rayleighExtinction[9];
+		float mieExtinction;
+		char __pad2[0x28];
+		float wavelengthToXyz[9][3];
+		float xyzToRgb[3][3];
+	};
+
 	struct LightingVolumeState
 	{
 		float sunShadowDistance;
@@ -2790,11 +2807,13 @@ namespace zonetool::t9
 		float exposureEvMax;
 		float exposureCurveWeight;
 		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
-		char __pad3[0x460];
+		char __pad3[0x2B4];
+		LightingAtmosphere atmosphere;
+		char __pad4[0x20];
 		float unknown724[17];
-		char __pad4[0x64];
+		char __pad5[0x64];
 		float unknown7CC[10];
-		char __pad5[0x30];
+		char __pad6[0x30];
 	};
 
 	struct LightingVolume
@@ -5808,12 +5827,14 @@ namespace zonetool::t9
 
 	struct VehicleAssemblyPart
 	{
-		char __pad0[0x18];
+		XHash preset;
+		XHash localeSlot;
+		XHash variant;
 		XModel* model;
 		DestructibleDef* destructibleDef;
 		std::uint64_t valueCount;
 		std::uint64_t* values;
-		char __pad1[0x8];
+		char __pad0[0x8];
 	};
 
 	assert_sizeof(VehicleAssemblyPart, 0x40);
@@ -5857,8 +5878,8 @@ namespace zonetool::t9
 		VehicleAssemblyPart* parts0;
 		std::uint64_t indexCount0;
 		std::uint16_t* indices0;
-		std::uint64_t partCount1;
-		VehicleAssemblyPart* parts1;
+		std::uint64_t destructiblePartCount;
+		VehicleAssemblyPart* destructibleParts;
 		std::uint64_t indexCount1;
 		std::uint16_t* indices1;
 		std::uint64_t partCount2;
