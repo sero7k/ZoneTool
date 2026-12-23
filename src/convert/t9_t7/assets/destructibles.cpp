@@ -55,7 +55,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				const auto* source = record.name.value ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(record.name))) : nullptr;
 				if (auto effect = source ? fx::dump(source) : std::string{}; !effect.empty())
 				{
-					effects.emplace_back(std::move(effect), record.tag);
+					effects.push_back({std::move(effect), record.tag});
 				}
 			}
 
