@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "map_rules.hpp"
 #include "script.hpp"
 
 #undef CONST // winnt.h macro, clashes with the arc token kind
@@ -237,6 +238,47 @@ function keep_vehicle_attacker()
 }
 )"; // stock falloff up to the deadly radius, the stock call starts at the origin in the ground
 
+		std::string make_group_script(const std::vector<map_rules::prop_group>& groups, const std::string_view hide_group)
+		{
+			std::string text = "\nfunction hide_prop_groups()\n{\n";
+			for (const auto& group : groups)
+			{
+				text += std::format("\thide_prop_group( \"{}\", \"{}\" );\n", group.name, group.modes);
+			}
+
+			return text + R"(}
+
+function hide_prop_group( name, modes )
+{
+	gametype = ToLower( GetDvarString( "g_gametype" ) );
+	shown = StrTok( modes, " " );
+	for ( i = 0; i < shown.size; i++ )
+	{
+		if ( shown[ i ] == gametype )
+		{
+			return;
+		}
+	}
+)" + std::string(hide_group) + "}\n";
+		}
+
+		constexpr auto hide_group_server = R"(
+	HideMiscModels( name );
+	entities = GetEntArray( name, "targetname" );
+	for ( i = 0; i < entities.size; i++ )
+	{
+		entities[ i ] Delete();
+	}
+)";
+
+		constexpr auto hide_group_client = R"(
+	decals = FindVolumeDecalIndexArray( name );
+	for ( i = 0; i < decals.size; i++ )
+	{
+		HideVolumeDecal( decals[ i ] );
+	}
+)";
+
 		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
 		{
 			std::string text = "\nfunction set_flag_rings()\n{\n\tlevel.map_flag_rings = [];\n";
@@ -287,7 +329,23 @@ function get_flag_cap_indicator( flag, team )
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
 		const bool has_vehicles, const bool has_prop_clips, const std::string& map_name)
 	{
-		auto server = std::format(R"(#using scripts\codescripts\struct;
+		const auto groups = map_rules::find_used_groups();
+		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
+		std::string zones = disabled_zones.empty() ? "" : "\tlevel.levelkothdisable = [];\n";
+		for (const auto& zone : disabled_zones)
+		{
+			zones += std::format("\tlevel.levelkothdisable[ level.levelkothdisable.size ] = Spawn( \"trigger_radius\", ( {}, {}, {} ), 0, {}, {} );\n", zone.origin[0], zone.origin[1],
+				zone.origin[2], zone.radius, zone.height);
+		}
+
+		std::string areas;
+		for (const auto& area : map_rules::find_out_of_bounds_areas(map_name))
+		{
+			areas += std::format("\n\ttrigger = Spawn( \"trigger_radius\", ( {}, {}, {} ), 0, {}, {} );\n\ttrigger thread oob::run_oob_trigger();", area.origin[0], area.origin[1],
+				area.origin[2], area.radius, area.height);
+		}
+
+		auto server = std::format(R"({7}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -297,12 +355,18 @@ function get_flag_cap_indicator( flag, team )
 
 function main()
 {{
-	load::main();
+{5}	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}
+	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{4}{6}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
-			has_prop_clips ? "\n\tremove_broken_prop_clips();" : "");
+			has_prop_clips ? "\n\tremove_broken_prop_clips();" : "", groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
+			areas.empty() ? "" : "#using scripts\\shared\\_oob;\n");
+		if (!groups.empty())
+		{
+			server += make_group_script(groups, hide_group_server);
+		}
+
 		if (has_prop_clips)
 		{
 			server += prop_clip_script;
@@ -328,9 +392,14 @@ function main()
 
 function main()
 {{
-	load::main();{1}{2}
+	load::main();{1}{2}{3}
 }}
-)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera));
+)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera), groups.empty() ? "" : "\n\thide_prop_groups();");
+		if (!groups.empty())
+		{
+			client += make_group_script(groups, hide_group_client);
+		}
+
 		if (!flag_rings.empty())
 		{
 			client += make_flag_script(flag_rings);

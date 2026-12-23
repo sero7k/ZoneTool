@@ -465,6 +465,7 @@ namespace zonetool::convert::t9_t7
 
 			zone_images.clear();
 			zone_models.clear();
+			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
 			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
 			for (const auto& pane : panes)

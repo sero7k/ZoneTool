@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "clipmap.hpp"
 #include "dynents.hpp"
+#include "map_rules.hpp"
 #include "model_physics.hpp"
 #include "terrain.hpp"
 #include "xmodel.hpp"
@@ -799,7 +800,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			std::vector<mesh_brush> placed;
 			auto skipped = 0u;
 			auto solid_models = 0u;
-			for (const auto& [model, placement, bend, destructible] : models)
+			for (const auto& [model, placement, bend, destructible, group] : models)
 			{
 				const auto [found, added] = known.try_emplace(model);
 				if (added)
@@ -896,7 +897,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			const auto first_bent = triangles.size();
 			std::unordered_map<const XModel*, model_meshes> known;
 			std::vector<target::cStaticModel_t> placed;
-			for (const auto& [model, placement, bend, destructible] : models)
+			for (const auto& [model, placement, bend, destructible, group] : models)
 			{
 				if (destructible)
 				{
@@ -913,7 +914,7 @@ namespace zonetool::t9::converter::t7::clipmap
 				{
 					if (found->second.reference && placed.size() < max_static_models)
 					{
-						placed.emplace_back(make_static_model(found->second, placement));
+						placed.emplace_back(make_static_model(found->second, placement)).targetname = group ? zonetool::SL_GetString(group->name.data()) : 0;
 					}
 
 					continue;
@@ -935,6 +936,12 @@ namespace zonetool::t9::converter::t7::clipmap
 
 			clip_map.numStaticModels = static_cast<target::uint>(placed.size());
 			clip_map.staticModelList = copy_vector(placed, allocator);
+			const auto groups = map_rules::find_used_groups();
+			for (auto i = 0u; i < std::min(groups.size(), std::size(clip_map.miscModelTargetnameGroups)); i++)
+			{
+				clip_map.miscModelTargetnameGroups[i] = zonetool::SL_GetString(groups[i].name.data());
+			}
+
 			ZONETOOL_INFO("clipmap \"%s\": %zu of %zu placed models stop bullets, %zu triangles of bent models", map_name.data(), placed.size(), models.size(),
 				triangles.size() - first_bent);
 		}

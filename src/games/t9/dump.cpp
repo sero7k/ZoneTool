@@ -353,6 +353,7 @@ namespace zonetool::t9
 		void clear_loaded_data()
 		{
 			db_clear();
+			set_script_strings(nullptr);
 		}
 
 		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)
@@ -413,6 +414,7 @@ namespace zonetool::t9
 		const auto required_zones = load_required_zones(converter, zone_path);
 		ZONETOOL_INFO("Loading zone \"%s\"...", zone_path.stem().string().data());
 		const auto zone = load_zone(zone_path);
+		set_script_strings(&zone->list);
 
 		ZONETOOL_INFO("Dumping %zu assets...", zone->assets.size());
 		for (const auto& asset : zone->assets)
@@ -455,6 +457,7 @@ namespace zonetool::t9
 		const dump_cache_scope cache(filesystem::get_dump_path());
 		const auto required_zones = load_required_zones(converter, zone_path);
 		const auto zone = load_zone(zone_path);
+		set_script_strings(&zone->list);
 
 		filesystem::set_dump_folder("assets");
 		const auto list_headers = get_list_headers(*zone);

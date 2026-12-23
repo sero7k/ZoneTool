@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "gfxworld.hpp"
 #include "image.hpp"
+#include "map_rules.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
 #include "minimap.hpp"
@@ -306,7 +307,7 @@ namespace zonetool::t9::converter::t7::minimap
 		}
 
 		std::unordered_map<std::uint64_t, std::vector<std::tuple<std::array<float, 9>, xmodel::triangle_uvs, const Material*>>> model_triangles;
-		for (const auto& instance : zonetool::t9::read_static_models(districts))
+		for (const auto& instance : map_rules::read_static_models(districts))
 		{
 			auto [found, added] = model_triangles.try_emplace(instance.model.value);
 			if (added)

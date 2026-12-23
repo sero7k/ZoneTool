@@ -166,11 +166,29 @@ namespace zonetool::t9::converter::t7::placed_models
 		return models;
 	}
 
+	std::vector<placed_model> find_script_clips()
+	{
+		std::vector<placed_model> models;
+		for (const auto& clip : map_rules::find_script_clips())
+		{
+			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(xhash(clip.model))));
+			if (!model || zonetool::t9::xmodel::is_placeholder(model))
+			{
+				ZONETOOL_WARNING("collision model \"%s\" of the map script is not loaded", clip.model.data());
+				continue;
+			}
+
+			models.emplace_back(model, make_placement(clip.origin.data(), clip.angles.data(), 1.0f));
+		}
+
+		return models;
+	}
+
 	std::vector<placed_model> find_all(const Districts* asset, const EntityList* entities)
 	{
 		std::vector<placed_model> models;
 		const auto* world = asset ? gfxworld::find_world(asset) : nullptr;
-		for (const auto& instance : asset ? zonetool::t9::read_static_models(asset) : std::vector<static_model_instance>{})
+		for (const auto& instance : asset ? map_rules::read_static_models(asset) : std::vector<static_model_instance>{})
 		{
 			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
 			if (!model || !world)
@@ -180,7 +198,7 @@ namespace zonetool::t9::converter::t7::placed_models
 
 			if (instance.deformation_index == 0xFFFFFFFF)
 			{
-				models.emplace_back(model, instance.placement);
+				models.emplace_back(model, instance.placement, std::nullopt, false, map_rules::find_model_group(instance));
 			}
 			else if (spline::deformer bend(world, spline::find_model(world, instance.deformation_index)); bend)
 			{
@@ -188,7 +206,7 @@ namespace zonetool::t9::converter::t7::placed_models
 			}
 		}
 
-		for (const auto& list : {find_vehicles(entities, true), find_scene_props(entities)})
+		for (const auto& list : {find_vehicles(entities, true), find_scene_props(entities), find_script_clips()})
 		{
 			models.insert(models.end(), list.begin(), list.end());
 		}

@@ -17,6 +17,9 @@ namespace zonetool::t9
 		std::vector<loaded_asset> assets;
 	};
 
+	void set_script_strings(const XAssetList* list);
+	const char* get_script_string(scr_string_t id);
+
 	struct asset_loader
 	{
 		std::size_t size;

@@ -7,6 +7,7 @@
 #include "comworld.hpp"
 #include "gfxworld.hpp"
 #include "image.hpp"
+#include "map_rules.hpp"
 #include "mapents.hpp"
 #include "dynents.hpp"
 #include "placed_models.hpp"
@@ -590,7 +591,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 			for (auto i = 0u; source->volumeDecals.values && i < source->volumeDecals.count; i++)
 			{
 				const auto& decal = source->volumeDecals.values[i];
-				if (!decal.material1)
+				const auto* group = map_rules::find_group(decal.name);
+				if (!decal.material1 || (group && group->modes.empty()))
 				{
 					continue;
 				}
@@ -629,6 +631,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				converted.decalSort = decal.decalSort;
 				converted.boundSphereRadius = decal.boundSphereRadius;
 				converted.himipInvSqRadius = decal.himipInvSqRadius;
+				converted.targetName = group ? zonetool::SL_GetString(group->name.data()) : 0;
 			}
 
 			ZONETOOL_INFO("gfxworld \"%s\": %zu volume decals with %zu materials, %u of them lose a quarter turn of their picture", map_name.data(), geometry.volume_decals.size(),
@@ -858,7 +861,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		{
 			std::unordered_map<const XModel*, target::XModel*> models;
 			auto missing = 0u;
-			for (const auto& instance : zonetool::t9::read_static_models(asset))
+			for (const auto& instance : map_rules::read_static_models(asset))
 			{
 				if (instance.deformation_index != 0xFFFFFFFF)
 				{
@@ -901,6 +904,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 					}
 				}
 
+				if (const auto* group = map_rules::find_model_group(instance))
+				{
+					converted.targetname = zonetool::SL_GetString(group->name.data());
+				}
+
 				converted.flags = 4; // stock majority (mp_nuketown_x 2421 of 4201)
 				converted.umbraGateId = -1;
 				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
@@ -925,7 +933,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::map<std::tuple<const Material*, int, int>, std::vector<surface_group>> groups;
 			std::map<std::pair<const XModel*, bool>, std::vector<xmodel::model_surface>> models;
 			auto placed = 0u, skipped = 0u;
-			for (const auto& instance : zonetool::t9::read_static_models(asset))
+			for (const auto& instance : map_rules::read_static_models(asset))
 			{
 				if (instance.deformation_index == 0xFFFFFFFF)
 				{
@@ -1827,7 +1835,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_static_brushes(source, entities, geometry, allocator);
 		add_cables(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
-		for (const auto& instance : zonetool::t9::read_static_models(asset))
+		for (const auto& instance : map_rules::read_static_models(asset))
 		{
 			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
 			if (model && instance.deformation_index == 0xFFFFFFFF)

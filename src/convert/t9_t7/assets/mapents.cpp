@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "destructibles.hpp"
+#include "map_rules.hpp"
 #include "mapents.hpp"
 #include "clipmap.hpp"
 #include "reference_map.hpp"
@@ -69,7 +70,15 @@ namespace zonetool::t9::converter::t7::mapents
 				result.emplace_back(entry.key ? entry.key : "", trigger_entry_value(entry));
 			}
 
-			return result;
+			if (const auto* spawn = find_value(result, "classname") == "mp_spawn_point" ? map_rules::find_moved_spawn(find_value(result, "origin")) : nullptr)
+			{
+				for (auto& [key, value] : result)
+				{
+					value = key == "origin" ? spawn->new_origin : key == "angles" ? spawn->new_angles : value;
+				}
+			}
+
+			return map_rules::is_removed(find_value(result, "targetname")) ? entity{} : result;
 		}
 
 		std::vector<entity> read_entities(const EntityList* asset)
@@ -110,6 +119,11 @@ namespace zonetool::t9::converter::t7::mapents
 				std::ranges::find(*corners[i], "origin", &std::pair<std::string, std::string>::first)->second =
 					std::format("{} {} {}", origin[0], origin[1], origin[2]);
 			}
+		}
+
+		bool is_spawned_scene(const entity& entity) // the others wait for a script: intros, outros, events
+		{
+			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 3) != 0;
 		}
 
 		bool is_playing_scene(const entity& entity) // the BO3 client script has no scale
@@ -791,7 +805,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 				if (!is_kept_entity(entity))
 				{
-					if (classname != "mp_spawn_point" && classname != "mp_tdm_spawn_team1_start" && classname != "mp_tdm_spawn_team2_start")
+					if (!entity.empty() && classname != "mp_spawn_point" && classname != "mp_tdm_spawn_team1_start" && classname != "mp_tdm_spawn_team2_start")
 					{
 						skipped[std::string(classname)]++;
 					}
@@ -1135,7 +1149,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::vector<placed_scene> scenes;
 		for (const auto& entity : read_entities(entities))
 		{
-			if (find_value(entity, "classname") != "scriptbundle_scene" || find_value(entity, "origin").empty())
+			if (find_value(entity, "classname") != "scriptbundle_scene" || find_value(entity, "origin").empty() || !is_spawned_scene(entity))
 			{
 				continue;
 			}

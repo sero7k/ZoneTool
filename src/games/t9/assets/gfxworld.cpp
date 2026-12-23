@@ -493,7 +493,7 @@ namespace zonetool::t9
 			const auto placements = reinterpret_cast<const StaticModelPlacement*>(instances + count);
 			for (auto i = 0u; i < count; i++)
 			{
-				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex, instances[i].materialOverride});
+				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex, instances[i].materialOverride, static_cast<std::uint32_t>(models.size())});
 			}
 		}
 	}
@@ -608,7 +608,7 @@ namespace zonetool::t9
 	void districts::dump(Districts* asset)
 	{
 		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index\n";
-		for (const auto& [model, placement, deformation_index, material_override] : read_static_models(asset))
+		for (const auto& [model, placement, deformation_index, material_override, index] : read_static_models(asset))
 		{
 			text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", xhash_name(model), placement.origin[0], placement.origin[1], placement.origin[2],
 				placement.quat[0], placement.quat[1], placement.quat[2], placement.quat[3], placement.scale,
