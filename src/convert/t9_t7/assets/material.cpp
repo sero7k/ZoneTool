@@ -613,9 +613,7 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			auto values = get_neutral_constant(field.name, field.size / sizeof(float));
-			const auto donor_has_color = std::any_of(donor->textureTable, donor->textureTable + donor->textureCount,
-				[](const target::MaterialTextureDef& texture) { return texture.nameHash == TEXTURE_SLOT_COLOR_MAP; });
-			if (!layered && donor_has_color && field.name.starts_with("colorTint")) // dump_tinted bakes the tint of a single layer
+			if (!layered && field.name.starts_with("colorTint")) // dump_tinted bakes the tint of a single layer
 			{
 				return values;
 			}
@@ -698,7 +696,7 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto instance = read_material_instance(asset);
-			const auto layered = techset_name.find("micro_tile") != std::string::npos;
+			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
 			for (auto k = 0u; k < std::size(converted->constantBufferInfo.constantBuffers); k++)
 			{
 				const auto* globals = find_target_globals(found->second, k);
@@ -1112,6 +1110,12 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first.contains("/lit_decal_normal"))
+				{
+					texture.image = make_reference<target::GfxImage>(",$white_diffuse", allocator);
 					continue;
 				}
 
