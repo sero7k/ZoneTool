@@ -87,7 +87,6 @@ The converter reads all other values from the map data. These values match Cold 
 
 | Value | Place |
 |---|---|
-| Turn of the sky picture, 74 degrees | `sky_yaw_offset` in `assets/sun.cpp` |
 | Range of the sky picture | `compress_sky_range` in `assets/sun.cpp` |
 | Sky brightness, 0.7 | `sky_match` in `assets/gfxworld.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
