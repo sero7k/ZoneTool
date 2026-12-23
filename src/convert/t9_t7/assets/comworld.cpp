@@ -311,6 +311,10 @@ namespace zonetool::t9::converter::t7::comworld
 			shape.far_distance = values[2] * reach;
 			shape.far_ramp = values[3] * reach;
 			shape.strength = values[4];
+			if (light.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			{
+				shape.near_ramp = 0.5f * std::sqrt(light.emitterSize[0] * light.emitterSize[1]); // an area gives no light beside itself
+			}
 		}
 
 		float get_emitter_share(const ComPrimaryLight& light) // a T9 area falls with the cosine at its plane (0066_19ABC), a BO3 spot does not (00439d68)
@@ -605,7 +609,7 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto range = shape.far_distance - shape.near_distance;
 			light.cut_on = shape.near_distance;
 			light.cut_off = shape.far_distance;
-			light.near_edge = std::clamp(shape.near_distance > 0.0f ? shape.near_ramp / range : 0.0f, 0.0f, 1.0f);
+			light.near_edge = std::clamp(shape.near_distance > 0.0f || !source.isBoxed ? shape.near_ramp / range : 0.0f, 0.0f, 1.0f);
 			light.far_edge = std::clamp(1.0f - shape.far_ramp / range, 0.0f, 0.999f);
 
 			vec3 apex{};
