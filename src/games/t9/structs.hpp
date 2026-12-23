@@ -2197,7 +2197,8 @@ namespace zonetool::t9
 		float dir[3];
 		float widthAxis[3];
 		float heightAxis[3];
-		char __pad1[0x30];
+		float boxAxes[3][3];
+		float boxCenter[3];
 		float color[3];
 		char __pad2[0x8];
 		float cosHalfFovOuter;
@@ -2207,7 +2208,11 @@ namespace zonetool::t9
 		float fade;
 		float apexOffset[2];
 		float emitterSize[2];
-		char __pad4[0x3C];
+		float boxMax[3];
+		float boxMin[3];
+		float boxMaxRamp[3];
+		float boxMinRamp[3];
+		char __pad4[0xC];
 		float shadowNear;
 		std::uint32_t shadowMapSize;
 		std::uint32_t shadowMode; // 0 none

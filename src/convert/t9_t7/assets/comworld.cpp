@@ -13,7 +13,7 @@ namespace zonetool::t9::converter::t7::comworld
 
 		bool is_omni(const ComPrimaryLight& light)
 		{
-			if (light.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			if (light.type == COM_PRIMARY_LIGHT_TYPE_AREA || light.isBoxed)
 			{
 				return false;
 			}
@@ -52,12 +52,13 @@ namespace zonetool::t9::converter::t7::comworld
 			light.nonSunShadowTransform[3][2] = near_plane * far_plane / (far_plane - near_plane);
 		}
 
-		void set_cull_bounds(target::GfxConfig_Light& light, const ComPrimaryLight& source, const float reach)
+		void set_cull_bounds(target::GfxConfig_Light& light, const ComPrimaryLight& source, const float reach) // BO3 cuts the light at screen tiles there, so it has to be dark
 		{
+			const auto margin = 32.0f;
 			for (auto i = 0; i < 3; i++)
 			{
-				const auto low = std::max(source.boundsMin[i], source.origin[i] - reach);
-				const auto high = std::min(source.boundsMax[i], source.origin[i] + reach);
+				const auto low = std::max(source.boundsMin[i] - margin, source.origin[i] - reach);
+				const auto high = std::min(source.boundsMax[i] + margin, source.origin[i] + reach);
 				light.wldCullMin[i] = low < high ? low : source.origin[i] - reach;
 				light.wldCullMax[i] = low < high ? high : source.origin[i] + reach;
 			}
@@ -112,76 +113,207 @@ namespace zonetool::t9::converter::t7::comworld
 			return converted;
 		}
 
+		using vec3 = std::array<float, 3>;
+
+		float dot(const vec3& a, const vec3& b)
+		{
+			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+		}
+
+		vec3 cross(const vec3& a, const vec3& b)
+		{
+			return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+		}
+
+		vec3 normalize(const vec3& v)
+		{
+			const auto length = std::max(std::sqrt(dot(v, v)), 1e-6f);
+			return {v[0] / length, v[1] / length, v[2] / length};
+		}
+
+		struct spot_shape
+		{
+			vec3 forward;
+			vec3 right;
+			float near_distance;
+			float far_distance;
+			float near_ramp;
+			float far_ramp;
+			std::array<float, 2> tangents;
+			std::array<float, 2> inner_scales;
+		};
+
+		struct box_side
+		{
+			float distance; // from the origin of the light
+			float ramp;
+		};
+
+		box_side get_box_side(const ComPrimaryLight& light, const int axis, const bool positive)
+		{
+			const auto* row = light.boxAxes[axis];
+			const auto center = row[0] * light.boxCenter[0] + row[1] * light.boxCenter[1] + row[2] * light.boxCenter[2];
+			return positive ? box_side{light.boxMax[axis] + light.boxMaxRamp[axis] - center, light.boxMaxRamp[axis]}
+				: box_side{light.boxMin[axis] + light.boxMinRamp[axis] + center, light.boxMinRamp[axis]};
+		}
+
+		float get_range_on_axis(const ComPrimaryLight& light, const vec3& direction) // farthest box corner
+		{
+			auto range = 0.0f;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto part = dot({light.boxAxes[axis][0], light.boxAxes[axis][1], light.boxAxes[axis][2]}, direction);
+				range += std::abs(part) * get_box_side(light, axis, part > 0.0f).distance;
+			}
+
+			return range;
+		}
+
+		spot_shape get_cone_shape(const ComPrimaryLight& light)
+		{
+			const auto back = normalize({light.dir[0], light.dir[1], light.dir[2]});
+			const vec3 forward{-back[0], -back[1], -back[2]};
+			const auto helper = std::abs(forward[2]) < 0.9f ? vec3{0.0f, 0.0f, 1.0f} : vec3{1.0f, 0.0f, 0.0f};
+			const auto cos_outer = std::clamp(light.coneEnabled ? light.cosHalfFovOuter : 0.0f, 0.17f, 0.9999f);
+			const auto cos_inner = std::min(cos_outer + (1.0f - cos_outer) * std::clamp(light.feather, 0.0f, 1.0f), 0.99999f);
+			const auto tan_outer = std::sqrt(1.0f - cos_outer * cos_outer) / cos_outer;
+			const auto tan_inner = std::sqrt(1.0f - cos_inner * cos_inner) / cos_inner;
+			const auto reach = std::max(light.radius, 1.0f);
+			const auto fade = std::clamp(light.fade > 0.0f ? light.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
+			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {tan_inner / tan_outer, tan_inner / tan_outer}};
+		}
+
+		spot_shape get_boxed_shape(const ComPrimaryLight& light)
+		{
+			auto shape = get_cone_shape(light);
+			const vec3 back{-shape.forward[0], -shape.forward[1], -shape.forward[2]};
+			std::array<float, 3> aligned{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				aligned[axis] = dot({light.boxAxes[axis][0], light.boxAxes[axis][1], light.boxAxes[axis][2]}, back);
+			}
+
+			const auto depth_axis = static_cast<int>(std::ranges::max_element(aligned, {}, [](const float v) { return std::abs(v); }) - aligned.begin());
+			const auto side = aligned[depth_axis] > 0.0f ? 1.0f : -1.0f;
+			const auto near_side = get_box_side(light, depth_axis, side > 0.0f);
+			const auto far_side = get_box_side(light, depth_axis, side < 0.0f);
+			shape.near_ramp = near_side.ramp;
+			shape.far_ramp = far_side.ramp;
+
+			const auto half_angle = std::atan(shape.tangents[0]);
+			const auto offset_angle = std::acos(std::min(std::abs(aligned[depth_axis]), 1.0f));
+			if (offset_angle > half_angle * 0.4f) // the box is not along the cone, its corners give the range
+			{
+				shape.near_distance = std::max(-get_range_on_axis(light, back), 0.0f);
+				shape.far_distance = std::max(get_range_on_axis(light, shape.forward), shape.near_distance + 1.0f);
+				return shape;
+			}
+
+			const auto* row = light.boxAxes[depth_axis];
+			shape.forward = {-side * row[0], -side * row[1], -side * row[2]};
+			shape.near_distance = std::max(-near_side.distance, 0.0f);
+			shape.far_distance = std::max(far_side.distance, shape.near_distance + 1.0f);
+			const auto* first = light.boxAxes[(depth_axis + 1) % 3];
+			shape.right = {first[0], first[1], first[2]};
+			const auto widest = std::tan(std::min(half_angle + offset_angle, std::numbers::pi_v<float> * 80.0f / 180.0f));
+			const auto middle = (shape.near_distance + shape.far_distance) * 0.5f;
+			for (auto i = 0; i < 2; i++)
+			{
+				const auto axis = (depth_axis + 1 + i) % 3;
+				const auto low = get_box_side(light, axis, false);
+				const auto high = get_box_side(light, axis, true);
+				const auto outer = std::max(low.distance, high.distance);
+				const auto ramp = std::min(low.ramp, high.ramp);
+				shape.tangents[i] = widest;
+				if (ramp > 8.0f && outer > 0.0f && outer / middle < widest) // a hard side is a wall
+				{
+					shape.tangents[i] = outer / middle;
+					shape.inner_scales[i] = std::clamp((outer - ramp) / outer, 0.0f, 0.999f);
+				}
+			}
+
+			return shape;
+		}
+
+		void set_boxed_cull_bounds(target::GfxConfig_Light& light, const ComPrimaryLight& source, const spot_shape& shape, const vec3& up)
+		{
+			set_cull_bounds(light, source, std::numeric_limits<float>::max());
+			for (auto corner = 0; corner < 8; corner++)
+			{
+				const auto depth = corner & 1 ? shape.far_distance : shape.near_distance;
+				const auto x = (corner & 2 ? 1.0f : -1.0f) * shape.tangents[0] * depth;
+				const auto y = (corner & 4 ? 1.0f : -1.0f) * shape.tangents[1] * depth;
+				for (auto i = 0; i < 3; i++)
+				{
+					const auto value = source.origin[i] + shape.forward[i] * depth + shape.right[i] * x + up[i] * y;
+					light.wldCullMin[i] = std::min(light.wldCullMin[i], value);
+					light.wldCullMax[i] = std::max(light.wldCullMax[i], value);
+				}
+			}
+		}
+
 		target::ComPrimaryLight convert_spot(const ComPrimaryLight& source)
 		{
 			auto converted = convert_omni(source);
 			auto& light = converted.config;
 
-			float back[3];
-			std::copy_n(source.dir, 3, back);
-			const auto length = std::sqrt(back[0] * back[0] + back[1] * back[1] + back[2] * back[2]);
-			for (auto& v : back)
-			{
-				v /= std::max(length, 1e-6f);
-			}
-
-			const float forward[3] = {-back[0], -back[1], -back[2]};
-			const float helper[3] = {std::abs(forward[2]) < 0.9f ? 0.0f : 1.0f, 0.0f, std::abs(forward[2]) < 0.9f ? 1.0f : 0.0f};
-			float right[3] = {forward[1] * helper[2] - forward[2] * helper[1], forward[2] * helper[0] - forward[0] * helper[2], forward[0] * helper[1] - forward[1] * helper[0]};
-			const auto right_length = std::sqrt(right[0] * right[0] + right[1] * right[1] + right[2] * right[2]);
-			for (auto& v : right)
-			{
-				v /= right_length;
-			}
-
-			const float up[3] = {forward[1] * right[2] - forward[2] * right[1], forward[2] * right[0] - forward[0] * right[2], forward[0] * right[1] - forward[1] * right[0]};
-
-			const auto cos_outer = std::clamp(source.coneEnabled ? source.cosHalfFovOuter : 0.0f, 0.17f, 0.9999f);
-			const auto cos_inner = std::min(cos_outer + (1.0f - cos_outer) * std::clamp(source.feather, 0.0f, 1.0f), 0.99999f);
-			const auto tan_outer = std::sqrt(1.0f - cos_outer * cos_outer) / cos_outer;
-			const auto tan_inner = std::sqrt(1.0f - cos_inner * cos_inner) / cos_inner;
+			const auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			const auto& forward = shape.forward;
+			const auto up = cross(forward, shape.right);
 			const auto apex_offset = std::max(source.apexOffset[0], 0.0f);
-			light.cut_off = std::max(source.radius, 1.0f);
+			const auto range = shape.far_distance - shape.near_distance;
+			light.cut_on = shape.near_distance;
+			light.cut_off = shape.far_distance;
+			light.near_edge = std::clamp(shape.near_distance > 0.0f ? shape.near_ramp / range : 0.0f, 0.0f, 1.0f);
+			light.far_edge = std::clamp(1.0f - shape.far_ramp / range, 0.0f, 0.999f);
 
-			float apex[3];
+			vec3 apex{};
 			for (auto i = 0; i < 3; i++)
 			{
-				apex[i] = source.origin[i] + back[i] * apex_offset;
+				apex[i] = source.origin[i] - forward[i] * apex_offset;
 			}
 
-			const auto dot = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
 			const auto near_plane = std::max(apex_offset + source.shadowNear, 1.0f);
 			const auto far_plane = std::max(apex_offset + light.cut_off, near_plane + 1.0f);
 			const auto depth_scale = -near_plane / (far_plane - near_plane);
 			const auto depth_bias = near_plane * far_plane / (far_plane - near_plane);
-			const auto scale = 1.0f / tan_outer;
 			std::memset(light.nonSunShadowTransform, 0, sizeof(light.nonSunShadowTransform));
 			for (auto i = 0; i < 3; i++)
 			{
-				light.nonSunShadowTransform[i][0] = scale * right[i];
-				light.nonSunShadowTransform[i][1] = scale * up[i];
+				light.nonSunShadowTransform[i][0] = shape.right[i] / shape.tangents[0];
+				light.nonSunShadowTransform[i][1] = up[i] / shape.tangents[1];
 				light.nonSunShadowTransform[i][2] = depth_scale * forward[i];
 				light.nonSunShadowTransform[i][3] = forward[i];
 			}
 
-			light.nonSunShadowTransform[3][0] = -scale * dot(right, apex);
-			light.nonSunShadowTransform[3][1] = -scale * dot(up, apex);
+			light.nonSunShadowTransform[3][0] = -dot(shape.right, apex) / shape.tangents[0];
+			light.nonSunShadowTransform[3][1] = -dot(up, apex) / shape.tangents[1];
 			light.nonSunShadowTransform[3][2] = -depth_scale * dot(forward, apex) + depth_bias;
 			light.nonSunShadowTransform[3][3] = -dot(forward, apex);
 
+			const auto widest = std::max(shape.tangents[0], shape.tangents[1]);
+			const auto cos_outer = 1.0f / std::sqrt(1.0f + widest * widest);
 			light.type = target::LIGHT_TYPE_SPOT;
-			std::copy_n(back, 3, light.wldDir);
+			light.wldDir[0] = -forward[0];
+			light.wldDir[1] = -forward[1];
+			light.wldDir[2] = -forward[2];
 			light.cosHalfFov = cos_outer;
 			light.cosHalfCull = cos_outer;
 			light.finalCosHalfFov = cos_outer;
 			light.roundness = 1.0f;
-			light.superellipse[0] = tan_inner / tan_outer;
+			light.superellipse[0] = shape.inner_scales[0];
 			light.superellipse[1] = 1.0f;
-			light.superellipse[2] = tan_inner / tan_outer;
+			light.superellipse[2] = shape.inner_scales[1];
 			light.superellipse[3] = 1.0f;
 			light.orthoDist = apex_offset;
-			std::copy_n(up, 3, light.bulbDirAndLength);
+			std::ranges::copy(up, light.bulbDirAndLength);
 			light.bulbDirAndLength[3] = 0.0f;
+			if (source.isBoxed)
+			{
+				light.cullRadius = light.cut_off * std::sqrt(1.0f + shape.tangents[0] * shape.tangents[0] + shape.tangents[1] * shape.tangents[1]);
+				set_boxed_cull_bounds(light, source, shape, up);
+			}
+
 			return converted;
 		}
 
@@ -218,7 +350,7 @@ namespace zonetool::t9::converter::t7::comworld
 				ZONETOOL_WARNING("comworld \"%s\": %u lights have no range or no finite color", map_name.data(), invalid);
 			}
 
-			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u lose the soft edges of their box", map_name.data(), lights.size(), spots, shadows, boxes);
+			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u with a box", map_name.data(), lights.size(), spots, shadows, boxes);
 			return lights;
 		}
 	}
