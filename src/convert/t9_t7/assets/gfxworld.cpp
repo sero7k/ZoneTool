@@ -1708,7 +1708,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::memcpy(record, stock->unknown600, sizeof(record));
 			for (auto i = 0; i < 24; i++)
 			{
-				record[i] *= i % 4 != 3 ? get_look().sky_light : 1.0f;
+				record[i] *= i % 4 != 3 ? get_look().sky_light[i / 4 % 3] : 1.0f;
 			}
 
 			std::memcpy(world.unknown600, record, sizeof(record));

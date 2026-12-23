@@ -29,7 +29,7 @@ namespace zonetool::cli
 			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7, T9 -> T7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
-			option{"-look <name=value,...>", "changes the matched light values: sky_light, shade, shade_limit, sun_haze, highlight_knee, highlight_range (t9 -> t7)"},
+			option{"-look <name=value,...>", "changes the matched light values: sky_red, sky_green, sky_blue, sun_red, sun_green, sun_blue, shade, shade_limit, sun_haze, highlight_knee, highlight_range (t9 -> t7)"},
 			option{"-reference_map <zone>", "stock BO3 map with the same layout, fills game mode data that T9 lacks (t9 -> t7)"},
 		};
 

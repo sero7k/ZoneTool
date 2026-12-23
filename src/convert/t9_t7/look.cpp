@@ -14,7 +14,12 @@ namespace zonetool::t9::converter::t7
 			look_settings settings;
 			const std::pair<std::string_view, float*> fields[] =
 			{
-				{"sky_light", &settings.sky_light},
+				{"sky_red", &settings.sky_light[0]},
+				{"sky_green", &settings.sky_light[1]},
+				{"sky_blue", &settings.sky_light[2]},
+				{"sun_red", &settings.sun_light[0]},
+				{"sun_green", &settings.sun_light[1]},
+				{"sun_blue", &settings.sun_light[2]},
 				{"shade", &settings.shade},
 				{"shade_limit", &settings.shade_limit},
 				{"sun_haze", &settings.sun_haze},
