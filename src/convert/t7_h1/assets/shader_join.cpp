@@ -1047,6 +1047,19 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				auto& c = this->decode_code_;
 				const auto albedo = this->targets_, normal = this->targets_ + 1, specular = this->targets_ + 2;
+				const auto store = [&](const std::uint32_t target)
+				{
+					c.op(D3D10_SB_OPCODE_MOV, {dest(target, 15), reg(target, "xyzw")}, true); // unorm targets, NaN to 0
+				};
+				for (const auto target : {albedo, normal, specular})
+				{
+					store(target);
+				}
+				if (this->reads_position_)
+				{
+					store(this->other_targets_ + 2);
+				}
+
 				if (this->options_.decal)
 				{
 					const auto unpremultiply = [&](const std::uint32_t target)
