@@ -641,9 +641,17 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			const auto* indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart;
 			const auto* positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
+			const auto* vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
 			for (auto t = 0u; t < entry.triCount; t++)
 			{
-				callback(positions[indices[t * 3]], positions[indices[t * 3 + 1]], positions[indices[t * 3 + 2]], material);
+				triangle_uvs uvs;
+				for (auto k = 0; k < 3; k++)
+				{
+					const auto& uv = vertices[indices[t * 3 + k]].texCoord;
+					uvs[k] = {DirectX::PackedVector::XMConvertHalfToFloat(uv[0]), DirectX::PackedVector::XMConvertHalfToFloat(uv[1])};
+				}
+
+				callback(positions[indices[t * 3]], positions[indices[t * 3 + 1]], positions[indices[t * 3 + 2]], uvs, material);
 			}
 		}
 

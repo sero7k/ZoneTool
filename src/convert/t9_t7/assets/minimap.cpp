@@ -271,17 +271,22 @@ namespace zonetool::t9::converter::t7::minimap
 				for (auto t = 0u; t < surface.triCount && surface.baseIndex + t * 3 + 2 < data.indexCount; t++)
 				{
 					const float* positions[3]{};
+					xmodel::triangle_uvs uvs{};
 					auto valid = true;
 					for (auto k = 0; k < 3 && valid; k++)
 					{
 						const auto vertex = surface.baseVertex + data.indices[surface.baseIndex + t * 3 + k];
 						valid = vertex < data.vertexCount;
 						positions[k] = valid ? data.positions[vertex] : nullptr;
+						if (valid && data.vertices)
+						{
+							uvs[k] = {data.vertices[vertex].texCoord[0], data.vertices[vertex].texCoord[1]};
+						}
 					}
 
 					if (valid)
 					{
-						callback(positions[0], positions[1], positions[2], surface.material, scene_part::world);
+						callback(positions[0], positions[1], positions[2], uvs, surface.material, scene_part::world);
 					}
 				}
 			}
@@ -291,11 +296,11 @@ namespace zonetool::t9::converter::t7::minimap
 		{
 			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 			{
-				callback(tile.positions[tile.indices[i]].data(), tile.positions[tile.indices[i + 1]].data(), tile.positions[tile.indices[i + 2]].data(), nullptr, scene_part::terrain);
+				callback(tile.positions[tile.indices[i]].data(), tile.positions[tile.indices[i + 1]].data(), tile.positions[tile.indices[i + 2]].data(), {}, nullptr, scene_part::terrain);
 			}
 		}
 
-		std::unordered_map<std::uint64_t, std::vector<std::pair<std::array<float, 9>, const Material*>>> model_triangles;
+		std::unordered_map<std::uint64_t, std::vector<std::tuple<std::array<float, 9>, xmodel::triangle_uvs, const Material*>>> model_triangles;
 		for (const auto& instance : zonetool::t9::read_static_models(districts))
 		{
 			auto [found, added] = model_triangles.try_emplace(instance.model.value);
@@ -303,9 +308,9 @@ namespace zonetool::t9::converter::t7::minimap
 			{
 				if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model))))
 				{
-					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material* material)
+					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material)
 					{
-						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, material});
+						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, uvs, material});
 					});
 				}
 			}
@@ -319,7 +324,7 @@ namespace zonetool::t9::converter::t7::minimap
 			{
 				const spline::deformer deformer(world, spline::find_model(world, instance.deformation_index));
 				auto first = true;
-				for (const auto& [triangle, material] : found->second)
+				for (const auto& [triangle, uvs, material] : found->second)
 				{
 					if (!deformer)
 					{
@@ -332,7 +337,7 @@ namespace zonetool::t9::converter::t7::minimap
 						corners[k] = deformer.apply({{triangle[k * 3], triangle[k * 3 + 1], triangle[k * 3 + 2]}});
 					}
 
-					callback(corners[0].position.data(), corners[1].position.data(), corners[2].position.data(), material, first ? scene_part::model_first : scene_part::model);
+					callback(corners[0].position.data(), corners[1].position.data(), corners[2].position.data(), uvs, material, first ? scene_part::model_first : scene_part::model);
 					first = false;
 				}
 
@@ -363,7 +368,7 @@ namespace zonetool::t9::converter::t7::minimap
 			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
 
 			auto first = true;
-			for (const auto& [triangle, material] : found->second)
+			for (const auto& [triangle, uvs, material] : found->second)
 			{
 				float placed[3][3]{};
 				for (auto k = 0; k < 3; k++)
@@ -378,7 +383,7 @@ namespace zonetool::t9::converter::t7::minimap
 					}
 				}
 
-				callback(placed[0], placed[1], placed[2], material, first ? scene_part::model_first : scene_part::model);
+				callback(placed[0], placed[1], placed[2], uvs, material, first ? scene_part::model_first : scene_part::model);
 				first = false;
 			}
 		}
@@ -450,7 +455,7 @@ namespace zonetool::t9::converter::t7::minimap
 		auto drawn = 0u;
 		auto smodels = 0u;
 		const auto terrain_color = (terrain_material ? material::get_average_color(terrain_material) : std::nullopt).value_or(std::array<float, 3>{0.4f, 0.4f, 0.35f});
-		for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material* material, const scene_part part)
+		for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material* material, const scene_part part)
 		{
 			const auto base_color = part == scene_part::terrain ? terrain_color : material::get_average_color(material).value_or(std::array<float, 3>{0.5f, 0.5f, 0.5f});
 			const auto shade = get_shade(a, b, c);

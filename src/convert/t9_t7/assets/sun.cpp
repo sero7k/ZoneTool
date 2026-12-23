@@ -1298,7 +1298,7 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto reach = 2048.0f; // geometry behind it is read from the map probe
 			std::vector<exposure::triangle> triangles;
-			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material* material, const minimap::scene_part)
+			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material* material, const minimap::scene_part)
 			{
 				for (auto axis = 0; axis < 3; axis++)
 				{
@@ -1556,9 +1556,19 @@ namespace zonetool::t9::converter::t7::sun
 			return words;
 		}
 
-		using sun_triangle = std::array<float, 9>; // cells x, cells y, depth
+		struct sun_triangle
+		{
+			std::array<float, 9> points; // cells x, cells y, depth
+			std::uint32_t cutout; // index + 1, 0 without an opacity map
+		};
 
-		void draw_shadow_triangle(shadow_tile& tile, const sun_triangle& t, const float tile_x, const float tile_y) // tile corner in cells
+		struct sun_cutout
+		{
+			xmodel::triangle_uvs uvs;
+			const image::opacity_mask* mask;
+		};
+
+		void draw_shadow_triangle(shadow_tile& tile, const std::array<float, 9>& t, const sun_cutout* cutout, const float tile_x, const float tile_y) // tile corner in cells
 		{
 			const auto scale = 1.0f / static_cast<float>(tile.step);
 			const auto width = static_cast<int>(tile.width());
@@ -1587,7 +1597,7 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto put_corners = [&]
 			{
-				for (auto k = 0; k < 3; k++)
+				for (auto k = 0; k < 3 && !cutout; k++)
 				{
 					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k], 0.0f);
 				}
@@ -1616,11 +1626,22 @@ namespace zonetool::t9::converter::t7::sun
 					const auto w0 = ((px[1] - cx) * (py[2] - cy) - (px[2] - cx) * (py[1] - cy)) / area;
 					const auto w1 = ((px[2] - cx) * (py[0] - cy) - (px[0] - cx) * (py[2] - cy)) / area;
 					const auto w2 = 1.0f - w0 - w1;
-					if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f)
+					if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f)
 					{
-						put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2], bias);
-						covers_sample = true;
+						continue;
 					}
+
+					covers_sample = true;
+					if (cutout)
+					{
+						const auto& uvs = cutout->uvs;
+						if (!cutout->mask->is_opaque(w0 * uvs[0][0] + w1 * uvs[1][0] + w2 * uvs[2][0], w0 * uvs[0][1] + w1 * uvs[1][1] + w2 * uvs[2][1]))
+						{
+							continue;
+						}
+					}
+
+					put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2], bias);
 				}
 			}
 
@@ -1682,10 +1703,12 @@ namespace zonetool::t9::converter::t7::sun
 
 			auto z_min = FLT_MAX, z_max = -FLT_MAX;
 			std::vector<sun_triangle> triangles;
+			std::vector<sun_cutout> cutouts;
+			std::unordered_map<const Material*, std::optional<image::opacity_mask>> masks;
 			std::vector<std::vector<std::uint32_t>> tile_triangles(static_cast<std::size_t>(tiles_x) * tiles_y);
-			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const Material*, const minimap::scene_part)
+			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material, const minimap::scene_part)
 			{
-				sun_triangle projected{};
+				std::array<float, 9> projected{};
 				const float* points[3] = {a, b, c};
 				for (auto k = 0; k < 3; k++)
 				{
@@ -1706,7 +1729,23 @@ namespace zonetool::t9::converter::t7::sun
 				z_min = std::min({z_min, projected[2], projected[5], projected[8]});
 				z_max = std::max({z_max, projected[2], projected[5], projected[8]});
 				const auto index = static_cast<std::uint32_t>(triangles.size());
-				triangles.push_back(projected);
+				auto cutout = 0u;
+				if (material)
+				{
+					const auto [found, added] = masks.try_emplace(material);
+					if (added)
+					{
+						found->second = material::read_opacity(material);
+					}
+
+					if (found->second)
+					{
+						cutouts.push_back({uvs, &*found->second});
+						cutout = static_cast<std::uint32_t>(cutouts.size());
+					}
+				}
+
+				triangles.push_back({projected, cutout});
 				for (auto y = static_cast<unsigned int>(std::max(lo_y, 0.0f) / 128.0f); y <= static_cast<unsigned int>(std::min(hi_y, height - 1.0f) / 128.0f); y++)
 				{
 					for (auto x = static_cast<unsigned int>(std::max(lo_x, 0.0f) / 128.0f); x <= static_cast<unsigned int>(std::min(hi_x, width - 1.0f) / 128.0f); x++)
@@ -1725,9 +1764,9 @@ namespace zonetool::t9::converter::t7::sun
 			const auto span = std::ceil((z_max - z_min + 16.0f) / 64.0f) * 64.0f;
 			for (auto& triangle : triangles)
 			{
-				triangle[2] += z_offset;
-				triangle[5] += z_offset;
-				triangle[8] += z_offset;
+				triangle.points[2] += z_offset;
+				triangle.points[5] += z_offset;
+				triangle.points[8] += z_offset;
 			}
 
 			std::array<float, 4> detail{0.0f, 0.0f, width, height}; // cells
@@ -1768,7 +1807,8 @@ namespace zonetool::t9::converter::t7::sun
 				tile.bias.assign(tile.depth.size(), 0.0f);
 				for (const auto triangle : tile_triangles[index])
 				{
-					draw_shadow_triangle(tile, triangles[triangle], tile_x, tile_y);
+					const auto& [points, cutout] = triangles[triangle];
+					draw_shadow_triangle(tile, points, cutout ? &cutouts[cutout - 1] : nullptr, tile_x, tile_y);
 				}
 
 				tiles[index] = encode_shadow_block(tile, 0, 0, tile.width());
@@ -1851,8 +1891,8 @@ namespace zonetool::t9::converter::t7::sun
 			std::memcpy(tree->fallback->elements, &shadow_tree_far, sizeof(std::uint32_t));
 			sst.shadowTree = tree;
 
-			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell,
-				triangles.size(), span, words.size());
+			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, %zu with an opacity map, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell,
+				triangles.size(), cutouts.size(), span, words.size());
 			return true;
 		}
 

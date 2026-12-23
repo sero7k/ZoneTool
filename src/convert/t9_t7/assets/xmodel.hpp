@@ -3,7 +3,8 @@
 
 namespace zonetool::t9::converter::t7::xmodel
 {
-	using triangle_callback = std::function<void(const float* a, const float* b, const float* c, const Material* material)>;
+	using triangle_uvs = std::array<std::array<float, 2>, 3>;
+	using triangle_callback = std::function<void(const float* a, const float* b, const float* c, const triangle_uvs& uvs, const Material* material)>;
 
 	struct model_surface
 	{

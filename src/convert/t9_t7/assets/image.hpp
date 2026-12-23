@@ -23,6 +23,15 @@ namespace zonetool::t9::converter::t7::image
 		bool color_light; // soft light with the color and the map swapped
 	};
 
+	struct opacity_mask
+	{
+		std::size_t width;
+		std::size_t height;
+		std::vector<bool> texels;
+
+		bool is_opaque(float u, float v) const;
+	};
+
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings);
 	unsigned int add_cookie(const std::string& name); // layer + 1, 0 without a picture
 	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator);
@@ -40,6 +49,7 @@ namespace zonetool::t9::converter::t7::image
 		zonetool::t7::GfxImageSemantic semantic);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
+	std::optional<opacity_mask> read_opacity(const GfxImage* asset, std::size_t channel, float scale);
 	std::optional<std::array<float, 3>> get_scatter_scale(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, bool alpha_mask);
 	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range);
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1);

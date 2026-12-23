@@ -1103,7 +1103,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			if (inserted && xmodel::dump(model))
 			{
 				std::array<float, 6> bounds{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
-				xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const Material*)
+				xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material*)
 				{
 					for (const auto* point : {a, b, c})
 					{

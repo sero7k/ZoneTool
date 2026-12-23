@@ -920,6 +920,31 @@ namespace zonetool::t9::converter::t7::image
 		return static_cast<float>(sum / count / 255.0);
 	}
 
+	bool opacity_mask::is_opaque(const float u, const float v) const
+	{
+		const auto x = std::min(static_cast<std::size_t>((u - std::floor(u)) * static_cast<float>(this->width)), this->width - 1);
+		const auto y = std::min(static_cast<std::size_t>((v - std::floor(v)) * static_cast<float>(this->height)), this->height - 1);
+		return this->texels[y * this->width + x];
+	}
+
+	std::optional<opacity_mask> read_opacity(const GfxImage* asset, const std::size_t channel, const float scale)
+	{
+		const auto* texels = decode_rgba8(resolve(asset));
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		opacity_mask mask{surface.width, surface.height, std::vector<bool>(surface.width * surface.height)};
+		for (auto i = 0u; i < mask.texels.size(); i++)
+		{
+			mask.texels[i] = surface.pixels[i * 4 + channel] / 255.0f * scale >= 0.5f; // alpha test of both games
+		}
+
+		return mask;
+	}
+
 	std::optional<std::array<float, 3>> get_scatter_scale(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const bool alpha_mask)
 	{
 		const auto* color_texels = decode_rgba8(resolve(color));

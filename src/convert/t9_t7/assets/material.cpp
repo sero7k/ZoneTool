@@ -1651,6 +1651,21 @@ namespace zonetool::t9::converter::t7::material
 		return asset->drawOrder ? static_cast<std::uint8_t>(~asset->drawOrder & target::MAX_DECAL_SORT) : asset->decalSort;
 	}
 
+	std::optional<image::opacity_mask> read_opacity(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		const auto flags = get_techset_flags(asset);
+		if (!(flags & TECHSET_FLAG_ALPHA_TEST) || (flags & TECHSET_FLAG_OPAQUE_DEPTH))
+		{
+			return {};
+		}
+
+		const auto* alpha = find_opacity_texture(asset);
+		const auto* texture = alpha ? alpha : find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+		const auto scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
+		return texture ? image::read_opacity(texture->image, alpha ? 0 : 3, scale) : std::nullopt;
+	}
+
 	std::optional<std::array<float, 3>> get_average_color(const Material* source)
 	{
 		const auto* asset = resolve(source);
