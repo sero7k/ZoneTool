@@ -385,6 +385,47 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return normalize({(left[2] - right[2]) / std::max(right[0] - left[0], 1.0f), (down[2] - up[2]) / std::max(up[1] - down[1], 1.0f), 1.0f});
 		}
 
+		void join_far_tiles(std::vector<terrain::tile>& tiles, const std::vector<bool>& is_far, const unsigned int far_step) // the border samples of a tile that meets a far one move to its longer edges
+		{
+			std::map<std::pair<float, float>, float> heights;
+			const auto visit_border = [&](const bool far_tiles, const auto& visit)
+			{
+				for (auto t = 0u; t < tiles.size(); t++)
+				{
+					auto& tile = tiles[t];
+					for (auto i = 0u; is_far[t] == far_tiles && i < tile.positions.size(); i++)
+					{
+						const auto x = i % tile.width;
+						const auto y = i / tile.width;
+						if (x == 0 || y == 0 || x + 1 == tile.width || y + 1 == tile.height)
+						{
+							visit(tile, x, y, tile.positions[i]);
+						}
+					}
+				}
+			};
+
+			visit_border(true, [&](const terrain::tile& tile, const unsigned int x, const unsigned int y, const std::array<float, 3>& position)
+			{
+				const auto along_x = y == 0 || y + 1 == tile.height;
+				const auto sample = along_x ? x : y;
+				const auto last = (along_x ? tile.width : tile.height) - 1;
+				const auto start = sample / far_step * far_step;
+				const auto end = std::min(start + far_step, last);
+				const auto get_height = [&](const unsigned int at) { return tile.positions[along_x ? y * tile.width + at : at * tile.width + x][2]; };
+				const auto fraction = end > start ? static_cast<float>(sample - start) / static_cast<float>(end - start) : 0.0f;
+				heights[{position[0], position[1]}] = std::lerp(get_height(start), get_height(end), fraction);
+			});
+
+			visit_border(false, [&](const terrain::tile&, const unsigned int, const unsigned int, std::array<float, 3>& position)
+			{
+				if (const auto height = heights.find({position[0], position[1]}); height != heights.end())
+				{
+					position[2] = height->second;
+				}
+			});
+		}
+
 		void add_terrain(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, world_geometry& geometry,
 			const std::string& map_name, utils::memory::allocator& allocator)
 		{
@@ -397,9 +438,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			const auto margin = 4096.0f;
-			const auto far_step = 4u;
+			const auto far_step = 2u;
 
-			const auto tiles = terrain::build_tiles(regions, 1, map_name);
+			auto tiles = terrain::build_tiles(regions, 1, map_name);
 			const auto far_tiles = terrain::build_tiles(regions, far_step, map_name);
 			std::map<std::uint8_t, std::size_t> uses;
 			for (const auto& tile : tiles)
@@ -412,14 +453,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			std::vector<target::GfxSurface> surfaces;
 			std::vector<target::GfxSurface> overlays;
-			auto far_count = 0u;
+			std::vector<bool> is_far;
+			for (const auto& tile : tiles)
+			{
+				is_far.push_back(tile.maxs[0] < geometry.mins[0] - margin || tile.mins[0] > geometry.maxs[0] + margin
+					|| tile.maxs[1] < geometry.mins[1] - margin || tile.mins[1] > geometry.maxs[1] + margin);
+			}
+
+			join_far_tiles(tiles, is_far, far_step);
 			for (auto t = 0u; t < tiles.size(); t++)
 			{
-				const auto is_far = tiles[t].maxs[0] < geometry.mins[0] - margin || tiles[t].mins[0] > geometry.maxs[0] + margin
-					|| tiles[t].maxs[1] < geometry.mins[1] - margin || tiles[t].mins[1] > geometry.maxs[1] + margin;
-				const auto& tile = is_far ? far_tiles[t] : tiles[t];
-				far_count += is_far;
-
+				const auto& tile = is_far[t] ? far_tiles[t] : tiles[t];
 				const auto get_layer = [&](const std::uint16_t index)
 				{
 					const auto layer = tile.layers[index];
@@ -481,7 +525,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					add_surface(layer, indices, false);
 				}
 
-				for (const auto& [layer, indices] : is_far ? std::map<std::uint8_t, std::vector<std::uint16_t>>{} : overlays_by_layer)
+				for (const auto& [layer, indices] : is_far[t] ? std::map<std::uint8_t, std::vector<std::uint16_t>>{} : overlays_by_layer)
 				{
 					add_surface(layer, indices, true);
 				}
@@ -494,7 +538,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				geometry.list_end[i] += static_cast<unsigned int>(overlays.size());
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %u of %zu tiles are far, %zu vertices, %zu layer materials", map_name.data(), surfaces.size() + overlays.size(), overlays.size(), far_count, tiles.size(), geometry.extra_positions.size(),
+			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %u of %zu tiles are far, %zu vertices, %zu layer materials", map_name.data(), surfaces.size() + overlays.size(), overlays.size(), static_cast<unsigned int>(std::ranges::count(is_far, true)), tiles.size(), geometry.extra_positions.size(),
 				materials.size());
 		}
 
