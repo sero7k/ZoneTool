@@ -57,6 +57,12 @@ namespace zonetool::t7::surface_shader
 			return technique && technique->name && std::string_view(technique->name).ends_with("gbuffer");
 		}
 
+		bool is_lit(const MaterialTechnique* technique)
+		{
+			const std::string_view name = technique && technique->name && technique->stateMap ? technique->name : "";
+			return name.substr(name.find('.') + 1) == "lit";
+		}
+
 		struct gbuffer_shader
 		{
 			const MaterialPixelShader* shader;
@@ -148,5 +154,34 @@ namespace zonetool::t7::surface_shader
 		}
 
 		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & techset_decal) != 0};
+	}
+
+	std::optional<forward_surface> find_forward(const Material* material)
+	{
+		const auto* techset = material ? material->techniqueSet : nullptr;
+		for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
+		{
+			const auto* technique = techset->techniques[i];
+			if (!is_lit(technique))
+			{
+				continue;
+			}
+
+			const auto* shader = technique->drawMethods[1].pixelShader;
+			if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
+			{
+				return {};
+			}
+
+			const auto& blend = technique->stateMap->blend[0];
+			if (blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE)
+			{
+				return {};
+			}
+
+			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO};
+		}
+
+		return {};
 	}
 }

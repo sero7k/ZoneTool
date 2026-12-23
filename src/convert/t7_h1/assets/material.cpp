@@ -4,6 +4,7 @@
 
 #include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/include.hpp>
+#include <t7_iw7/forward_surface.hpp>
 #include <t7_iw7/shader_eval.hpp>
 #include <t7_iw7/assets/gfximage.hpp>
 
@@ -17,6 +18,7 @@ namespace zonetool::t7::converter::h1::material
 		namespace target = zonetool::h1;
 		namespace stage = zonetool::iw7::converter::h1;
 		namespace shader_eval = zonetool::t7::converter::iw7::shader_eval;
+		namespace forward_surface = zonetool::t7::converter::iw7::forward_surface;
 
 		enum binding_type : std::uint32_t
 		{
@@ -33,6 +35,15 @@ namespace zonetool::t7::converter::h1::material
 			std::shared_ptr<shader_eval::program> program;
 			std::string bytecode;
 			bool alpha_test;
+		};
+
+		struct draw
+		{
+			std::uint32_t technique;
+			std::uint32_t targets;
+			bool decal;
+			bool blend;
+			bool forward;
 		};
 
 		struct texture_input
@@ -67,6 +78,26 @@ namespace zonetool::t7::converter::h1::material
 				const auto& data = shader->prog.loadDef;
 				entry->second.program = shader_eval::program::parse(data.program, data.programSize);
 				entry->second.bytecode.assign(reinterpret_cast<const char*>(data.program), data.programSize);
+				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
+			}
+
+			return entry->second;
+		}
+
+		const source_shader& get_forward_shader(const MaterialPixelShader* shader)
+		{
+			const auto [entry, inserted] = shaders.try_emplace(shader);
+			if (inserted)
+			{
+				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+				if (cut.bytecode.empty())
+				{
+					shaders.erase(entry);
+					throw std::runtime_error("forward shader: " + cut.reason);
+				}
+
+				entry->second.program = shader_eval::program::parse(cut.bytecode.data(), cut.bytecode.size());
+				entry->second.bytecode.assign(cut.bytecode.begin(), cut.bytecode.end());
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -198,7 +229,7 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader)
+		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader, const bool forward)
 		{
 			std::map<std::uint32_t, texture_input> result;
 			for (const auto& binding : shader.program->bindings())
@@ -209,6 +240,10 @@ namespace zonetool::t7::converter::h1::material
 				}
 
 				const auto* def = find_texture(asset, binding.name);
+				if (!def && forward)
+				{
+					continue; // engine lighting, the joined shader does not read it
+				}
 				if (!def && !binding.name.starts_with("gWeather"))
 				{
 					throw std::runtime_error(std::format("texture \"{}\" is not in the texture table", binding.name));
@@ -266,7 +301,10 @@ namespace zonetool::t7::converter::h1::material
 		std::set<std::pair<std::uint32_t, std::uint32_t>> get_zero_constants(const source_shader& shader)
 		{
 			std::set<std::pair<std::uint32_t, std::uint32_t>> result;
-			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("PerSceneConsts", "gameTime")}) // TODO: game time, flags do not move
+			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("PerSceneConsts", "gameTime"), // TODO: game time, flags do not move
+				std::pair("PerSceneConsts", "debugColorOverride"), std::pair("PerSceneConsts", "debugAlphaOverride"), std::pair("PerSceneConsts", "debugNormalOverride"),
+				std::pair("PerSceneConsts", "debugSpecularOverride"), std::pair("PerSceneConsts", "debugGlossOverride"),
+				std::pair("PerSceneConsts", "debugOcclusionOverride"), std::pair("PerSceneConsts", "debugStreamerControl")})
 			{
 				const auto* binding = shader.program->find_binding(buffer, binding_buffer);
 				const auto* desc = binding ? shader.program->find_cbuffer(buffer) : nullptr;
@@ -283,12 +321,14 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const surface_shader::surface& surface, const bool model)
+		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
 			result.program = shader.bytecode;
-			result.targets = surface.targets;
-			result.decal = surface.decal;
+			result.targets = draw.targets;
+			result.decal = draw.decal;
+			result.blend = draw.blend;
+			result.forward = draw.forward;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
@@ -317,7 +357,7 @@ namespace zonetool::t7::converter::h1::material
 				key += std::format("|{}:{:x}:{}", slot, hash, result.srgb_textures.contains(slot));
 			}
 
-			key += surface.decal ? "d" : "o";
+			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -498,17 +538,15 @@ namespace zonetool::t7::converter::h1::material
 			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
 		}
 
-		void convert(const Material* asset, const std::string& name, const surface_shader::surface& surface, const bool model)
+		void convert(const Material* asset, const std::string& name, const source_shader& shader, const std::string& constants, const draw& draw, const bool model)
 		{
-			const auto& shader = get_shader(surface.shader);
-			const auto textures = get_textures(asset, shader);
-			const auto* techset = techset::get(make_surface(shader, textures, surface, model));
+			const auto textures = get_textures(asset, shader, draw.forward);
+			const auto* techset = techset::get(make_surface(shader, textures, draw, model));
 			if (!techset)
 			{
 				throw std::runtime_error("no H1 light shader takes the surface");
 			}
 
-			const auto constants = get_constants(asset, surface);
 			if (constants.empty())
 			{
 				throw std::runtime_error("the material has no constant buffer");
@@ -520,18 +558,35 @@ namespace zonetool::t7::converter::h1::material
 			material->info.name = allocator.duplicate_string(name);
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
 			material->techniqueSet = techset->techset;
-			if (surface.decal)
+			if (draw.decal)
 			{
 				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
-			write_cull(asset, surface.technique, material, allocator);
+			write_cull(asset, draw.technique, material, allocator);
 
 			techset::dump_material(material, *techset);
 			stage::add_csv_row("techset", techset->name);
 			stage::add_csv_row("material", name);
 			converted_materials++;
+		}
+
+		bool convert(const Material* asset, const std::string& name, const bool model)
+		{
+			if (const auto surface = surface_shader::find(asset))
+			{
+				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal}, model);
+				return true;
+			}
+
+			if (const auto lit = surface_shader::find_forward(asset))
+			{
+				convert(asset, name, get_forward_shader(lit->shader), std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend, true}, model);
+				return true;
+			}
+
+			return false;
 		}
 	}
 
@@ -545,25 +600,23 @@ namespace zonetool::t7::converter::h1::material
 
 	bool dump(const Material* asset, const std::string& name, const bool model)
 	{
-		const auto surface = surface_shader::find(asset);
-		if (!surface)
-		{
-			const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
-			other_shaders[techset.substr(0, techset.find('#'))]++;
-			return false;
-		}
-
+		const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
 		try
 		{
-			convert(asset, name, *surface, model);
-			return true;
+			if (convert(asset, name, model))
+			{
+				return true;
+			}
+
+			other_shaders[techset.substr(0, techset.find('#'))]++;
 		}
 		catch (const std::exception& e)
 		{
-			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, asset->techniqueSet->name, e.what());
+			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, techset.data(), e.what());
 			failures[e.what()]++;
-			return false;
 		}
+
+		return false;
 	}
 
 	void finish()

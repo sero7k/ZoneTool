@@ -21,10 +21,10 @@ namespace zonetool::t7::converter::h1::techset
 		{
 			if (source.model)
 			{
-				return source.decal ? "mc_l_sm_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_t0c0n0sd0_nfwpf" : "mc_l_sm_r0c0n0sd0_nfwpf";
+				return source.decal || source.blend ? "mc_l_sm_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_t0c0n0sd0_nfwpf" : "mc_l_sm_r0c0n0sd0_nfwpf";
 			}
 
-			return source.decal ? "wc_l_sm_lmpb_ndw_b0c0n0sd0om0_cltrans" : source.alpha_test ? "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf"
+			return source.decal || source.blend ? "wc_l_sm_lmpb_ndw_b0c0n0sd0om0_cltrans" : source.alpha_test ? "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf"
 				: "wc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
 		}
 
@@ -171,6 +171,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.zero_buffers = this->source_.zero_buffers;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
+				this->options_.forward = this->source_.forward;
 				this->options_.constants_row = stock_constant_rows;
 
 				auto* result = memory.allocate<target::MaterialTechniqueSet>();
@@ -292,6 +293,20 @@ namespace zonetool::t7::converter::h1::techset
 				return std::format("{}_{:08x}{}", light.substr(0, extension), this->source_.hash, light.substr(extension));
 			}
 
+			shader_join::result join(const std::string& light, const shader_join::light_slots& slots) const
+			{
+				auto result = shader_join::join(this->source_.program, light, slots, this->options_);
+				for (const auto& slot : result.textures | std::views::keys)
+				{
+					if (std::ranges::find(this->source_.textures, slot, &surface_texture::slot) == this->source_.textures.end())
+					{
+						throw std::runtime_error(std::format("the surface shader reads the engine texture t{}", slot));
+					}
+				}
+
+				return result;
+			}
+
 			const shader_join::result* join_shader(const std::string& light_name, const shader_join::light_slots& slots)
 			{
 				auto [entry, inserted] = this->shaders_.try_emplace(light_name);
@@ -305,7 +320,7 @@ namespace zonetool::t7::converter::h1::techset
 							throw std::runtime_error("the shader is in no techsets zone");
 						}
 
-						entry->second = shader_join::join(this->source_.program, light, slots, this->options_);
+						entry->second = this->join(light, slots);
 						this->dump_shader(this->get_shader_name(light_name), entry->second->bytecode);
 					}
 					catch (const std::exception& e)

@@ -20,6 +20,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::set<std::uint32_t> bound_samplers;
 		std::uint32_t targets = 7;
 		bool decal = false;
+		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		std::uint32_t constants_row = 0;
 	};
 

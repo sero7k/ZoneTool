@@ -181,13 +181,54 @@ namespace zonetool::t7::converter::h1::shader_join
 		}
 
 		// Removes instructions whose result nothing reads. "live" holds the components that later code reads.
+		std::size_t find_block_begin(const std::vector<instruction_t>& code, std::size_t end)
+		{
+			for (auto depth = 0;; end--)
+			{
+				const auto opcode = code[end].opcode.type;
+				depth += is_flow_end(opcode) ? 1 : is_flow_begin(opcode) ? -1 : 0;
+				if (depth == 0 || end == 0)
+				{
+					return end;
+				}
+			}
+		}
+
+		bool has_effect(const std::span<const instruction_t> block, const std::map<std::uint32_t, std::uint32_t>& live)
+		{
+			return std::ranges::any_of(block, [&](const instruction_t& instruction)
+			{
+				if (instruction.opcode.type == D3D10_SB_OPCODE_DISCARD || instruction.opcode.type == D3D10_SB_OPCODE_RET || instruction.opcode.type == D3D10_SB_OPCODE_RETC)
+				{
+					return true;
+				}
+
+				return std::ranges::any_of(instruction.operands | std::views::take(2), [&](const operand_t& operand)
+				{
+					const auto entry = operand.type == D3D10_SB_OPERAND_TYPE_TEMP ? live.find(operand.indices[0].value.uint32) : live.end();
+					return entry != live.end() && (entry->second & operand.components.mask);
+				});
+			});
+		}
+
 		std::vector<instruction_t> remove_dead_code(const std::vector<instruction_t>& code, std::map<std::uint32_t, std::uint32_t> live)
 		{
 			std::vector<instruction_t> result;
 			auto depth = 0;
-			for (const auto& instruction : code | std::views::reverse)
+			for (auto i = code.size(); i-- > 0;)
 			{
+				const auto& instruction = code[i];
 				const auto opcode = instruction.opcode.type;
+				if (depth == 0 && is_flow_end(opcode))
+				{
+					const auto begin = find_block_begin(code, i);
+					if (!has_effect({code.begin() + begin, code.begin() + i + 1}, live))
+					{
+						i = begin;
+						continue;
+					}
+				}
+
 				depth += is_flow_end(opcode) ? 1 : is_flow_begin(opcode) ? -1 : 0;
 
 				const auto writes_one = instruction.operands.size() > 1 && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_TEMP
@@ -204,9 +245,9 @@ namespace zonetool::t7::converter::h1::shader_join
 					components &= ~written;
 				}
 
-				for (auto i = writes_one ? 1u : 0u; i < instruction.operands.size(); i++)
+				for (auto o = writes_one ? 1u : 0u; o < instruction.operands.size(); o++)
 				{
-					auto operand = instruction.operands[i];
+					auto operand = instruction.operands[o];
 					for_each_operand(operand, [&](const operand_t& value)
 					{
 						if (value.type == D3D10_SB_OPERAND_TYPE_TEMP)
@@ -220,6 +261,74 @@ namespace zonetool::t7::converter::h1::shader_join
 			}
 
 			std::ranges::reverse(result);
+			return result;
+		}
+
+		// The engine lighting that a cut forward shader still declares.
+		std::vector<instruction_t> remove_unused_declarations(const std::vector<instruction_t>& instructions)
+		{
+			std::uint32_t temp_count = 0;
+			std::vector<instruction_t> declarations, code;
+			for (const auto& instruction : instructions)
+			{
+				if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_TEMPS)
+				{
+					temp_count = instruction.operands[0].custom.u.value;
+				}
+
+				if (instruction.opcode.type != D3D10_SB_OPCODE_RET)
+				{
+					(is_declaration(instruction.opcode.type) ? declarations : code).push_back(instruction);
+				}
+			}
+
+			const auto swap_outputs = [&](const std::uint32_t from, const std::uint32_t to, const std::int32_t offset)
+			{
+				for (auto& instruction : code)
+				{
+					for (auto& operand : instruction.operands)
+					{
+						auto& slot = index_of(operand);
+						if (operand.type == from && (from == D3D10_SB_OPERAND_TYPE_OUTPUT || slot >= temp_count))
+						{
+							operand.type = static_cast<decltype(operand.type)>(to);
+							slot += offset;
+						}
+					}
+				}
+			};
+
+			const auto count = static_cast<std::int32_t>(temp_count);
+			swap_outputs(D3D10_SB_OPERAND_TYPE_OUTPUT, D3D10_SB_OPERAND_TYPE_TEMP, count);
+			code = remove_dead_code(code, {{temp_count, 15}, {temp_count + 1, 15}, {temp_count + 2, 15}});
+			swap_outputs(D3D10_SB_OPERAND_TYPE_TEMP, D3D10_SB_OPERAND_TYPE_OUTPUT, -count);
+
+			std::set<std::pair<std::uint32_t, std::uint32_t>> used;
+			for (auto& instruction : code)
+			{
+				for (auto& operand : instruction.operands)
+				{
+					for_each_operand(operand, [&](const operand_t& value) { used.emplace(value.type, value.indices[0].value.uint32); });
+				}
+			}
+
+			std::vector<instruction_t> result;
+			for (const auto& instruction : declarations)
+			{
+				const auto reads_slot = instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE || instruction.opcode.type == D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED
+					|| instruction.opcode.type == D3D10_SB_OPCODE_DCL_SAMPLER || instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER
+					|| instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS || instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SIV
+					|| instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV;
+				const auto is_used = instruction.opcode.type == D3D10_SB_OPCODE_CUSTOMDATA
+					? std::ranges::any_of(used, [](const auto& entry) { return entry.first == D3D10_SB_OPERAND_TYPE_IMMEDIATE_CONSTANT_BUFFER; })
+					: !reads_slot || used.contains({instruction.operands[0].type, declared_slot(instruction)});
+				if (is_used)
+				{
+					result.push_back(instruction);
+				}
+			}
+
+			result.insert(result.end(), code.begin(), code.end());
 			return result;
 		}
 
@@ -364,6 +473,11 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			void read_surface()
 			{
+				if (this->options_.forward)
+				{
+					this->surface_.get_instructions() = remove_unused_declarations(this->surface_.get_instructions());
+				}
+
 				for (const auto& element : this->surface_.get_signature(input_signature))
 				{
 					this->surface_inputs_[element.register_].push_back({element.name, element.semantic_index, element.mask,
@@ -1043,8 +1157,51 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mul(target, 8, reg(chroma, "xxxx"), literal(2.009823f * 17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
 			}
 
+			void project_normal(const std::uint32_t target, const std::uint32_t world_normal)
+			{
+				const auto vertex_normal = this->light_input("TEXCOORD", 1, 7);
+				const auto vertex_tangent = this->light_input("TEXCOORD", 2, 15);
+				if (!vertex_normal || !vertex_tangent)
+				{
+					throw std::runtime_error("the light shader has no tangent space");
+				}
+
+				auto& c = this->decode_code_;
+				const auto bitangent = this->work_;
+				c.bitangent(bitangent, *vertex_normal, *vertex_tangent);
+				c.op(D3D10_SB_OPCODE_DP3, {dest(target, 1), reg(world_normal, "xyzx"), reg(bitangent, "xyzx")});
+				c.op(D3D10_SB_OPCODE_DP3, {dest(target, 2), reg(world_normal, "xyzx"), source(input, *vertex_tangent, "xyzx")});
+				c.mov(target, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
+			}
+
+			void decode_forward()
+			{
+				auto& c = this->decode_code_;
+				const auto albedo = this->targets_, normal = this->targets_ + 1, specular = this->targets_ + 2, world_normal = this->work_ + 1;
+				c.op(D3D10_SB_OPCODE_MOV, {dest(albedo, 15), reg(albedo, "xyzw")}, true);
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(this->color_, 7), reg(albedo, "xyzx")});
+				c.mov(this->color_, 8, reg(albedo, "wwww"));
+
+				c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(specular, 15), reg(specular, "xyzw")});
+				c.mov(this->occlusion_, 15, reg(specular, "wwww"));
+				c.mul(specular, 8, reg(normal, "wwww"), literal(17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
+
+				if (this->slots_.normal)
+				{
+					c.mov(world_normal, 7, reg(normal, "xyzx"));
+					this->project_normal(normal, world_normal);
+				}
+			}
+
 			void decode()
 			{
+				if (this->options_.forward)
+				{
+					this->decode_forward();
+					return;
+				}
+
 				auto& c = this->decode_code_;
 				const auto albedo = this->targets_, normal = this->targets_ + 1, specular = this->targets_ + 2;
 				const auto store = [&](const std::uint32_t target)
@@ -1089,24 +1246,13 @@ namespace zonetool::t7::converter::h1::shader_join
 
 				if (this->slots_.normal)
 				{
-					const auto vertex_normal = this->light_input("TEXCOORD", 1, 7);
-					const auto vertex_tangent = this->light_input("TEXCOORD", 2, 15);
-					if (!vertex_normal || !vertex_tangent)
-					{
-						throw std::runtime_error("the light shader has no tangent space");
-					}
-
 					this->decode_normal(normal);
-					const auto world_normal = this->work_ + 1, bitangent = this->work_;
 					if (this->slots_.specular)
 					{
 						this->decode_specular(specular, normal);
 					}
 
-					c.bitangent(bitangent, *vertex_normal, *vertex_tangent);
-					c.op(D3D10_SB_OPCODE_DP3, {dest(normal, 1), reg(world_normal, "xyzx"), reg(bitangent, "xyzx")});
-					c.op(D3D10_SB_OPCODE_DP3, {dest(normal, 2), reg(world_normal, "xyzx"), source(input, *vertex_tangent, "xyzx")});
-					c.mov(normal, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
+					this->project_normal(normal, this->work_ + 1);
 				}
 			}
 

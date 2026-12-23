@@ -27,6 +27,8 @@ namespace zonetool::t7::converter::h1::techset
 		std::set<std::uint32_t> zero_buffers;
 		std::uint32_t targets;
 		bool decal;
+		bool blend;
+		bool forward;
 		bool alpha_test;
 		bool model;
 	};

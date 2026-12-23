@@ -11,5 +11,13 @@ namespace zonetool::t7::surface_shader
 		bool decal;
 	};
 
+	struct forward_surface
+	{
+		const MaterialPixelShader* shader; // the permutation with the debug overrides
+		std::uint32_t technique;
+		bool blend;
+	};
+
 	std::optional<surface> find(const Material* material);
+	std::optional<forward_surface> find_forward(const Material* material);
 }
