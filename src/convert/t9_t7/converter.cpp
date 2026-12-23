@@ -214,7 +214,7 @@ vkRM "0.000000"
 		filesystem::file json(std::format("zone_source/{}.workshop.json", zone_name));
 		json.open("wb");
 		json.write(std::format("{{\n    \"Description\": \"Converted from Black Ops Cold War with ZoneTool\",\n    \"FolderName\": \"{}\",\n"
-			"    \"PublisherID\": \"0\",\n    \"Tags\": \"Map,Multiplayer\",\n    \"Title\": \"{}\",\n    \"Type\": \"map\"\n}}\n", zone_name, title));
+			"    \"PublisherID\": \"{}\",\n    \"Tags\": \"Map,Multiplayer\",\n    \"Title\": \"{}\",\n    \"Type\": \"map\"\n}}\n", zone_name, xhash(zone_name).value, title)); // BOIII finds a map by this number
 		json.close();
 	}
 
