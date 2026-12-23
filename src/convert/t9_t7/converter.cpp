@@ -492,7 +492,6 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map, zone_entities, panes, brush_meshes);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
-				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump(zone_navvolume, zone_name);
 			}
 
@@ -511,6 +510,7 @@ namespace zonetool::convert::t9_t7
 					zonetool::t9::converter::t7::mapents::find_flag_rings(zone_triggers),
 					reference ? reference->end_camera : zonetool::t9::converter::t7::reference_map::dump_end_camera("mp_sector"),
 					!zonetool::t9::converter::t7::mapents::find_destructible_vehicles(zone_entities).empty(), zone_name);
+				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, reference ? reference->climbs : std::vector<zonetool::t9::converter::t7::navmesh::climb>{}, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, reference ? reference->path_nodes : std::vector<zonetool::t9::converter::t7::navmesh::path_node>{}, zone_name);
 			}
 

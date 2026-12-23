@@ -233,6 +233,95 @@ namespace zonetool::t9::converter::t7::navmesh
 			return jumps;
 		}
 
+		std::optional<std::pair<std::uint32_t, float>> find_face(const std::vector<target::hkaiNavMeshFace>& faces, const std::vector<target::hkaiNavMeshEdge>& edges,
+			const std::vector<std::array<float, 4>>& vertices, const std::array<float, 3>& point)
+		{
+			auto best = 48.0f / units_per_metre;
+			std::optional<std::pair<std::uint32_t, float>> found;
+			for (auto i = 0u; i < faces.size(); i++)
+			{
+				std::array<float, 3> normal{};
+				std::array<float, 3> center{};
+				auto left = false;
+				auto right = false;
+				for (auto k = 0; k < faces[i].numEdges; k++)
+				{
+					const auto& edge = edges.at(faces[i].startEdgeIndex + k);
+					const auto& a = vertices.at(edge.a);
+					const auto& b = vertices.at(edge.b);
+					const auto side = (b[0] - a[0]) * (point[1] - a[1]) - (b[1] - a[1]) * (point[0] - a[0]);
+					left |= side > 0.0f;
+					right |= side < 0.0f;
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						const auto next = (axis + 1) % 3;
+						const auto last = (axis + 2) % 3;
+						normal[axis] += (a[next] - b[next]) * (a[last] + b[last]);
+						center[axis] += a[axis] / static_cast<float>(faces[i].numEdges);
+					}
+				}
+
+				if ((left && right) || normal[2] == 0.0f)
+				{
+					continue;
+				}
+
+				const auto height = center[2] - (normal[0] * (point[0] - center[0]) + normal[1] * (point[1] - center[1])) / normal[2];
+				if (std::abs(height - point[2]) < best)
+				{
+					best = std::abs(height - point[2]);
+					found = {i, height};
+				}
+			}
+
+			return found;
+		}
+
+		void add_climbs(std::vector<jump>& jumps, const std::vector<climb>& climbs, const tagfile::file& file, const tagfile::value& source, const std::string& map_name)
+		{
+			constexpr auto half_width = 15.0f / units_per_metre; // stock bot jumps are 30 units wide
+			const auto faces = get_elements<target::hkaiNavMeshFace>(file, source["faces"]);
+			const auto edges = get_elements<target::hkaiNavMeshEdge>(file, source["edges"]);
+			const auto vertices = get_elements<std::array<float, 4>>(file, source["vertices"]);
+			for (const auto& climb : climbs)
+			{
+				const auto length = std::hypot(climb.end[0] - climb.begin[0], climb.end[1] - climb.begin[1]);
+				if (length == 0.0f)
+				{
+					continue;
+				}
+
+				jump added{{}, {}, true};
+				auto is_on_mesh = true;
+				for (auto side = 0; side < 2; side++)
+				{
+					auto point = side ? climb.end : climb.begin;
+					std::ranges::for_each(point, [](float& value) { value /= units_per_metre; });
+					const auto ground = find_face(faces, edges, vertices, point);
+					if (!ground)
+					{
+						ZONETOOL_WARNING("navmesh \"%s\": no ground for the robot climb at (%g %g %g)", map_name.data(), point[0] * units_per_metre, point[1] * units_per_metre,
+							point[2] * units_per_metre);
+						is_on_mesh = false;
+						break;
+					}
+
+					added.faces[side] = ground->first;
+					for (auto corner = 0; corner < 2; corner++)
+					{
+						const auto offset = corner == side ? half_width : -half_width;
+						added.corners[side * 2 + corner] = {point[0] - (climb.end[1] - climb.begin[1]) / length * offset, point[1] + (climb.end[0] - climb.begin[0]) / length * offset,
+							ground->second};
+					}
+				}
+
+				if (is_on_mesh)
+				{
+					jumps.push_back(added);
+				}
+			}
+		}
+
 		std::string make_edge_pairs(const std::vector<jump>& jumps)
 		{
 			std::vector<target::hkaiUserEdgePair> pairs;
@@ -362,7 +451,7 @@ namespace zonetool::t9::converter::t7::navmesh
 		return yaw < 0.0f ? yaw + 360.0f : yaw;
 	}
 
-	std::vector<jump> dump(const NavMesh* mesh, const std::string& map_name)
+	std::vector<jump> dump(const NavMesh* mesh, const std::vector<climb>& climbs, const std::string& map_name)
 	{
 		const auto shared_data = mesh ? read_tagfile(mesh->streamKey1) : std::nullopt;
 		const auto cell_data = mesh && mesh->entryCount ? read_tagfile(mesh->entries[0].streamKey) : std::nullopt;
@@ -379,7 +468,8 @@ namespace zonetool::t9::converter::t7::navmesh
 
 		const tagfile::file shared(*shared_data);
 		const tagfile::file cell(*cell_data);
-		const auto jumps = find_jumps(cell, cell.root()["navMesh"].deref(), map_name);
+		auto jumps = find_jumps(cell, cell.root()["navMesh"].deref(), map_name);
+		add_climbs(jumps, climbs, cell, cell.root()["navMesh"].deref(), map_name);
 		std::string blobs[] =
 		{
 			convert_mesh_settings(shared, shared.root()["generationSettings"]),

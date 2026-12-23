@@ -204,6 +204,55 @@ namespace zonetool::t9::converter::t7::reference_map
 			return converted.hulls.empty() ? std::nullopt : std::optional(std::move(converted));
 		}
 
+		std::vector<navmesh::climb> find_robot_climbs(const std::vector<entity>& entities, const std::vector<navmesh::path_node>& path, const clipmap::vec3& shift)
+		{
+			constexpr auto max_distance = 64.0f;
+			const auto is_beside = [&](const clipmap::vec3& point, const navmesh::path_node& node, const navmesh::path_node& next)
+			{
+				const auto x = next.origin[0] - node.origin[0];
+				const auto y = next.origin[1] - node.origin[1];
+				const auto along = std::clamp(((point[0] - node.origin[0]) * x + (point[1] - node.origin[1]) * y) / std::max(x * x + y * y, 1.0f), 0.0f, 1.0f);
+				return std::hypot(point[0] - node.origin[0] - along * x, point[1] - node.origin[1] - along * y) < max_distance;
+			};
+
+			std::vector<navmesh::climb> climbs;
+			for (const auto& entity : entities)
+			{
+				if (find_value(entity, "classname") != "node_negotiation_begin")
+				{
+					continue;
+				}
+
+				const auto partner = std::ranges::find_if(entities, [&](const auto& other)
+				{
+					return find_value(other, "classname") == "node_negotiation_end" && find_value(other, "targetname") == find_value(entity, "target");
+				});
+				if (partner == entities.end())
+				{
+					continue;
+				}
+
+				navmesh::climb climb{parse_origin(find_value(entity, "origin")), parse_origin(find_value(*partner, "origin"))};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					climb.begin[axis] += shift[axis];
+					climb.end[axis] += shift[axis];
+				}
+
+				const auto is_on_path = std::ranges::any_of(path, [&](const navmesh::path_node& node)
+				{
+					const auto next = std::ranges::find(path, node.target, &navmesh::path_node::targetname);
+					return next != path.end() && is_beside(climb.begin, node, *next) && is_beside(climb.end, node, *next);
+				});
+				if (is_on_path)
+				{
+					climbs.push_back(climb);
+				}
+			}
+
+			return climbs;
+		}
+
 		converted_map convert(const target::MapEnts* map, const std::vector<entity>& entities, const placement& placement, const clipmap::ground_query& ground,
 			const std::string& map_name)
 		{
@@ -269,8 +318,9 @@ namespace zonetool::t9::converter::t7::reference_map
 				converted.entities.push_back(std::move(entity));
 			}
 
-			ZONETOOL_INFO("reference map \"%s\": %zu entities, %zu triggers, %zu path nodes, %u Safeguard spawns, %u spawns with no room left out", map_name.data(),
-				converted.entities.size(), converted.triggers.size(), converted.path_nodes.size(), spawn_count, left_out);
+			converted.climbs = find_robot_climbs(entities, converted.path_nodes, placement.shift);
+			ZONETOOL_INFO("reference map \"%s\": %zu entities, %zu triggers, %zu path nodes, %zu robot climbs, %u Safeguard spawns, %u spawns with no room left out", map_name.data(),
+				converted.entities.size(), converted.triggers.size(), converted.path_nodes.size(), converted.climbs.size(), spawn_count, left_out);
 			return converted;
 		}
 	}

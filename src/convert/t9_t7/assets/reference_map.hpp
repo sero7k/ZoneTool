@@ -8,6 +8,7 @@ namespace zonetool::t9::converter::t7::reference_map
 		std::vector<mapents::entity> entities;
 		std::vector<mapents::trigger> triggers;
 		std::vector<navmesh::path_node> path_nodes;
+		std::vector<navmesh::climb> climbs;
 		std::string end_camera;
 	};
 
