@@ -439,6 +439,35 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			return csv;
 		}
 
+		// H1 fogs blended surfaces only with the atmospheric fog (0x140629CE0)
+		std::string make_atmospheric_fog(const std::array<std::string, 3>& color, const float hdr_color, const std::string& start_dist, const float halfway_dist,
+			const float max_opacity, const std::array<float, 3>& sun_dir)
+		{
+			const auto isotropic_phase_ev = std::log2(4.0f * std::numbers::pi_v<float>);
+			const auto haze = std::format("( {}, {}, {} )", color[0], color[1], color[2]);
+
+			std::string out;
+			out += std::format("\tent.atmosFogEnabled = {};\n", max_opacity > 0.0f ? 1 : 0);
+			out += std::format("\tent.atmosFogSunFogColor = {};\n", haze);
+			out += std::format("\tent.atmosFogHazeColor = {};\n", haze);
+			out += "\tent.atmosFogHazeStrength = 1;\n";
+			out += "\tent.atmosFogHazeSpread = 0.5;\n";
+			out += std::format("\tent.atmosFogExtinctionStrength = {};\n", max_opacity);
+			out += std::format("\tent.atmosFogInScatterStrength = {};\n", hdr_color + isotropic_phase_ev);
+			out += std::format("\tent.atmosFogHalfPlaneDistance = {};\n", halfway_dist * max_opacity);
+			out += std::format("\tent.atmosFogStartDistance = {};\n", start_dist);
+			out += "\tent.atmosFogDistanceScale = 1;\n";
+			out += "\tent.atmosFogSkyDistance = 0;\n";
+			out += "\tent.atmosFogSkyAngularFalloffEnabled = 0;\n";
+			out += "\tent.atmosFogSkyFalloffStartAngle = 0;\n";
+			out += "\tent.atmosFogSkyFalloffAngleRange = 90;\n";
+			out += std::format("\tent.atmosFogSunDirection = ( {}, {}, {} );\n", sun_dir[0], sun_dir[1], sun_dir[2]);
+			out += "\tent.atmosFogHeightFogEnabled = 0;\n";
+			out += "\tent.atmosFogHeightFogBaseHeight = 0;\n";
+			out += "\tent.atmosFogHeightFogHalfPlaneDistance = 1000;\n";
+			return out;
+		}
+
 		std::string make_fog_script(const std::string& map)
 		{
 			const auto values = parse_vision(vision_source);
@@ -461,6 +490,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			const auto sun_dir_z = std::fabs(std::strtof(sun_dir[2].data(), nullptr));
 			const auto start_dist = vision_value(values, "fogStartDist", "0");
 			const auto halfway_dist = std::strtof(vision_value(values, "fogDensity", "10000").data(), nullptr);
+			const auto max_opacity = std::strtof(vision_value(values, "fogMaxOpacity", "1").data(), nullptr);
 
 			auto emit_fog_entry = [&](const std::string_view vision_name)
 			{
@@ -470,7 +500,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				out += std::format("\tent.halfwayDist = {};\n", halfway_dist);
 				out += std::format("\tent.red = {};\n\tent.green = {};\n\tent.blue = {};\n", color[0], color[1], color[2]);
 				out += std::format("\tent.HDRColorIntensity = {};\n", hdr_color);
-				out += std::format("\tent.maxOpacity = {};\n", vision_value(values, "fogMaxOpacity", "1"));
+				out += std::format("\tent.maxOpacity = {};\n", max_opacity);
 				out += "\tent.transitionTime = 0;\n";
 				out += std::format("\tent.sunFogEnabled = {};\n", sun_enabled ? 1 : 0);
 				out += std::format("\tent.sunRed = {};\n\tent.sunGreen = {};\n\tent.sunBlue = {};\n", sun_color[0], sun_color[1], sun_color[2]);
@@ -482,6 +512,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				out += "\tent.skyFogIntensity = 0;\n";
 				out += "\tent.skyFogMinAngle = 0;\n";
 				out += "\tent.skyFogMaxAngle = 0;\n";
+				out += make_atmospheric_fog(color, hdr_color, start_dist, halfway_dist, max_opacity, {sun_dir_x, sun_dir_y, sun_dir_z});
 				return out;
 			};
 
