@@ -36,11 +36,128 @@ namespace zonetool::t9::converter::t7::script
 			tree.buffer = bytecode.data();
 			write_asset(target::ASSET_TYPE_SCRIPTPARSETREE, &tree, name);
 		}
+
+		std::string make_ladder_script(const std::vector<clipmap::ladder>& ladders) // BO3 player movement has no ladders
+		{
+			std::string text = "\nfunction climb_ladders()\n{\n\tlevel.map_ladders = [];\n";
+			for (const auto& ladder : ladders)
+			{
+				text += std::format("\tadd_ladder( ( {}, {}, {} ), ( {}, {}, 0 ), {}, {} );\n", ladder.bottom[0], ladder.bottom[1], ladder.bottom[2], ladder.normal[0],
+					ladder.normal[1], ladder.height, ladder.half_width);
+			}
+
+			return text + R"(
+	while ( true )
+	{
+		players = GetPlayers();
+		for ( i = 0; i < players.size; i++ )
+		{
+			if ( IsAlive( players[ i ] ) )
+			{
+				players[ i ] update_ladder();
+			}
+		}
+
+		wait 0.05;
+	}
+}
+
+function add_ladder( bottom, normal, height, half_width )
+{
+	ladder = SpawnStruct();
+	ladder.bottom = bottom;
+	ladder.normal = normal;
+	ladder.height = height;
+	ladder.half_width = half_width;
+	level.map_ladders[ level.map_ladders.size ] = ladder;
+}
+
+function is_at_ladder( ladder )
+{
+	offset = self.origin - ladder.bottom;
+	distance = VectorDot( offset, ladder.normal );
+	side = VectorDot( offset, ( 0 - ladder.normal[ 1 ], ladder.normal[ 0 ], 0 ) );
+	return distance > 0 && distance < 24 && Abs( side ) < ladder.half_width + 8 && offset[ 2 ] > -16 && offset[ 2 ] < ladder.height + 4;
+}
+
+function find_ladder()
+{
+	for ( i = 0; i < level.map_ladders.size; i++ )
+	{
+		if ( self is_at_ladder( level.map_ladders[ i ] ) )
+		{
+			return level.map_ladders[ i ];
+		}
 	}
 
-	void dump(const std::string& map_name)
+	return undefined;
+}
+
+function update_ladder()
+{
+	ladder = self find_ladder();
+	if ( !isdefined( ladder ) || ( isdefined( self.ladder_release_time ) && GetTime() < self.ladder_release_time ) )
 	{
-		const auto server = std::format(R"(#using scripts\codescripts\struct;
+		self.ladder_time = undefined;
+		return;
+	}
+
+	move = self GetNormalizedMovement();
+	angles = self GetPlayerAngles();
+	facing = 0 - VectorDot( AnglesToForward( ( 0, angles[ 1 ], 0 ) ), ladder.normal );
+	climb = move[ 0 ];
+	if ( facing < 0 || angles[ 0 ] > 50 )
+	{
+		climb = 0 - climb;
+	}
+
+	if ( !isdefined( self.ladder_time ) )
+	{
+		if ( self IsOnGround() && ( climb <= 0.1 || facing < 0.5 ) )
+		{
+			return;
+		}
+
+		self.ladder_time = GetTime();
+	}
+
+	if ( self JumpButtonPressed() && GetTime() - self.ladder_time > 300 )
+	{
+		self.ladder_time = undefined;
+		self.ladder_release_time = GetTime() + 500;
+		self SetVelocity( ladder.normal * 160 + ( 0, 0, 120 ) );
+		return;
+	}
+
+	if ( self IsOnGround() && self.origin[ 2 ] < ladder.bottom[ 2 ] + 16 )
+	{
+		if ( climb <= 0.1 )
+		{
+			self.ladder_time = undefined;
+			return;
+		}
+
+		self SetVelocity( ladder.normal * 40 + ( 0, 0, 170 ) );
+		return;
+	}
+
+	right = AnglesToRight( ( 0, angles[ 1 ], 0 ) );
+	velocity = right * ( move[ 1 ] * 60 ) - ladder.normal * 40;
+	if ( self.origin[ 2 ] > ladder.bottom[ 2 ] + ladder.height - 6 && climb > 0.1 )
+	{
+		self SetVelocity( ( 0, 0, 160 ) - ladder.normal * 130 );
+		return;
+	}
+
+	self SetVelocity( velocity + ( 0, 0, climb * 130 + 20 ) );
+}
+)";
+		}
+	}
+
+	void dump(const std::vector<clipmap::ladder>& ladders, const std::string& map_name)
+	{
+		auto server = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -52,9 +169,14 @@ function main()
 {{
 	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );
+	SetDvar( "compassmaxrange", "2100" );{1}
 }}
-)", map_name);
+)", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();");
+		if (!ladders.empty())
+		{
+			server += make_ladder_script(ladders);
+			ZONETOOL_INFO("map script \"%s\": %zu ladders", map_name.data(), ladders.size());
+		}
 
 		const auto client = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;

@@ -3929,6 +3929,11 @@ namespace zonetool::t7
 		ComLightTriggerData* triggerData;
 	};
 
+	enum surface_flags : std::uint32_t
+	{
+		SURF_LADDER = 0x8000000,
+	};
+
 	enum contents_flags : std::uint32_t
 	{
 		CONTENTS_SOLID = 0x1,
