@@ -310,7 +310,7 @@ namespace zonetool::t7::converter::h1::material
 		std::set<std::pair<std::uint32_t, std::uint32_t>> get_zero_constants(const source_shader& shader)
 		{
 			std::set<std::pair<std::uint32_t, std::uint32_t>> result;
-			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("PerSceneConsts", "gameTime"), // TODO: game time, flags do not move
+			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("LightingGlobals", "numLights"), std::pair("LightingGlobals", "numDecals"),
 				std::pair("PerSceneConsts", "debugColorOverride"), std::pair("PerSceneConsts", "debugAlphaOverride"), std::pair("PerSceneConsts", "debugNormalOverride"),
 				std::pair("PerSceneConsts", "debugSpecularOverride"), std::pair("PerSceneConsts", "debugGlossOverride"),
 				std::pair("PerSceneConsts", "debugOcclusionOverride"), std::pair("PerSceneConsts", "debugStreamerControl")})
@@ -324,6 +324,28 @@ namespace zonetool::t7::converter::h1::material
 					{
 						result.emplace(binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t)));
 					}
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<techset::code_constant> get_code_constants(const source_shader& shader)
+		{
+			std::vector<techset::code_constant> result;
+			const auto* binding = shader.program->find_binding("PerSceneConsts", binding_buffer);
+			const auto* desc = binding ? shader.program->find_cbuffer("PerSceneConsts") : nullptr;
+			for (auto i = 0u; desc && i < desc->variables.size(); i++)
+			{
+				const auto& variable = desc->variables[i];
+				const auto row = variable.offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+				if (variable.name == "gameTime")
+				{
+					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(target::CONST_SRC_CODE_GAMETIME));
+				}
+				else if (variable.name == "renderTargetSize")
+				{
+					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(target::CONST_SRC_CODE_RENDER_TARGET_SIZE));
 				}
 			}
 
@@ -348,6 +370,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			result.zero_constants = get_zero_constants(shader);
+			result.code_constants = get_code_constants(shader);
 			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))

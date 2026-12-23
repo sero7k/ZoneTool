@@ -16,6 +16,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> resolved_normal;
 		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;
 		std::uint32_t targets = 7;
@@ -29,6 +30,7 @@ namespace zonetool::t7::converter::h1::shader_join
 	struct result
 	{
 		std::string bytecode;
+		std::set<std::uint32_t> code_constants;
 		std::map<std::uint32_t, std::uint32_t> textures;
 		std::map<std::uint32_t, std::uint32_t> samplers;
 		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
@@ -36,6 +38,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t constants_rows = 0; // with emission, the last row is its scale and its least relative scale
 	};
 
+	constexpr std::uint32_t code_buffer = 2;
 	constexpr std::uint32_t material_buffer = 3;
 
 	bool discards(const std::string& program);

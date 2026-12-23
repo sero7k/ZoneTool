@@ -86,6 +86,11 @@ namespace zonetool::t7::converter::h1::techset
 			return arg;
 		}
 
+		std::uint32_t get_first_free_row(const target::MaterialPass& pass)
+		{
+			return (pass.stableArgSize + sizeof(vec4_t) - 1) / sizeof(vec4_t);
+		}
+
 		void write_args(target::MaterialPass& pass, const surface& source, const shader_join::result& shader,
 			const std::map<std::uint32_t, std::uint32_t>& sampler_textures)
 		{
@@ -100,6 +105,20 @@ namespace zonetool::t7::converter::h1::techset
 				{
 					stable.push_back(arg);
 				}
+			}
+
+			for (auto i = 0u; i < source.code_constants.size(); i++)
+			{
+				const auto row = get_first_free_row(pass) + i;
+				if (!shader.code_constants.contains(row))
+				{
+					continue;
+				}
+
+				auto arg = make_arg(target::MTL_ARG_CODE_CONST, row, 0);
+				arg.u.codeConst.index = source.code_constants[i].index;
+				arg.u.codeConst.rowCount = 1;
+				stable.push_back(arg);
 			}
 
 			for (const auto& texture : source.textures)
@@ -131,6 +150,10 @@ namespace zonetool::t7::converter::h1::techset
 			std::ranges::copy(stable, args + first_count);
 			pass.args = args;
 			pass.stableArgCount = static_cast<std::uint8_t>(stable.size());
+			if (!shader.code_constants.empty())
+			{
+				pass.stableArgSize = static_cast<std::uint16_t>((*shader.code_constants.rbegin() + 1) * sizeof(vec4_t));
+			}
 		}
 
 		std::map<std::uint32_t, std::uint32_t> choose_sampler_textures(const surface& source, const std::map<std::uint32_t, std::uint32_t>& sampler_of_texture)
@@ -253,7 +276,15 @@ namespace zonetool::t7::converter::h1::techset
 
 				const std::string light_name = pass.pixelShader->name;
 				this->set_bound_slots(pass);
-				const auto* shader = this->join_shader(light_name, slots);
+				const auto free_row = get_first_free_row(pass);
+				this->options_.code_constants.clear();
+				for (auto i = 0u; i < this->source_.code_constants.size(); i++)
+				{
+					const auto& constant = this->source_.code_constants[i];
+					this->options_.code_constants[{constant.slot, constant.row}] = free_row + i;
+				}
+
+				const auto* shader = this->join_shader(light_name, slots, free_row);
 				if (!shader)
 				{
 					return false;
@@ -266,7 +297,7 @@ namespace zonetool::t7::converter::h1::techset
 
 				this->out_.constant_rows = shader->constants_rows;
 				pass.pixelShader = memory.allocate<target::MaterialPixelShader>();
-				pass.pixelShader->name = memory.duplicate_string(this->get_shader_name(light_name));
+				pass.pixelShader->name = memory.duplicate_string(this->get_shader_name(light_name, *shader, free_row));
 				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;
 				write_args(pass, this->source_, *shader, this->out_.sampler_textures);
 				return true;
@@ -290,10 +321,11 @@ namespace zonetool::t7::converter::h1::techset
 				}
 			}
 
-			std::string get_shader_name(const std::string& light) const
+			std::string get_shader_name(const std::string& light, const shader_join::result& shader, const std::uint32_t free_row) const
 			{
 				const auto extension = std::min(light.size(), light.find('.'));
-				return std::format("{}_{:08x}{}", light.substr(0, extension), this->source_.hash, light.substr(extension));
+				const auto row = shader.code_constants.empty() ? "" : std::format("_{}", free_row);
+				return std::format("{}_{:08x}{}{}", light.substr(0, extension), this->source_.hash, row, light.substr(extension));
 			}
 
 			shader_join::result join(const std::string& light, const shader_join::light_slots& slots) const
@@ -310,9 +342,9 @@ namespace zonetool::t7::converter::h1::techset
 				return result;
 			}
 
-			const shader_join::result* join_shader(const std::string& light_name, const shader_join::light_slots& slots)
+			const shader_join::result* join_shader(const std::string& light_name, const shader_join::light_slots& slots, const std::uint32_t free_row)
 			{
-				auto [entry, inserted] = this->shaders_.try_emplace(light_name);
+				auto [entry, inserted] = this->shaders_.try_emplace(std::format("{}|{}", light_name, this->source_.code_constants.empty() ? 0 : free_row));
 				if (inserted)
 				{
 					try
@@ -324,7 +356,7 @@ namespace zonetool::t7::converter::h1::techset
 						}
 
 						entry->second = this->join(light, slots);
-						this->dump_shader(this->get_shader_name(light_name), entry->second->bytecode);
+						this->dump_shader(this->get_shader_name(light_name, *entry->second, free_row), entry->second->bytecode);
 					}
 					catch (const std::exception& e)
 					{

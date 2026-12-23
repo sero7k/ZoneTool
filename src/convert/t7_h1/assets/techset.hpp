@@ -16,6 +16,13 @@ namespace zonetool::t7::converter::h1::techset
 		std::uint32_t name_hash;
 	};
 
+	struct code_constant
+	{
+		std::uint32_t slot;
+		std::uint32_t row;
+		std::uint16_t index;
+	};
+
 	struct surface
 	{
 		std::string program;
@@ -25,6 +32,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::optional<std::uint32_t> resolved_normal;
 		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants;
 		std::set<std::uint32_t> zero_buffers;
+		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
 		bool decal;
 		bool blend;

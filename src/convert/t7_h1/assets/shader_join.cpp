@@ -649,6 +649,12 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 						throw std::runtime_error("the surface shader indexes its constants");
 					}
+					if (const auto code_constant = this->options_.code_constants.find({slot, operand.indices[1].value.uint32}); code_constant != this->options_.code_constants.end())
+					{
+						slot = code_buffer;
+						operand.indices[1].value.uint32 = code_constant->second;
+						break;
+					}
 					if (slot != 0)
 					{
 						if (!this->options_.zero_constants.contains({slot, operand.indices[1].value.uint32}))
@@ -869,6 +875,19 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 
 				this->body_ = remove_dead_code(this->body_, std::move(live));
+				for (auto& instruction : this->body_)
+				{
+					for (auto& operand : instruction.operands)
+					{
+						for_each_operand(operand, [this](operand_t& value)
+						{
+							if (value.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && index_of(value) == code_buffer)
+							{
+								this->result_.code_constants.insert(value.indices[1].value.uint32);
+							}
+						});
+					}
+				}
 				this->reads_position_ = std::ranges::any_of(this->body_, [this](const instruction_t& instruction)
 				{
 					return this->reads_temp(instruction, this->position_);
@@ -1409,6 +1428,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				std::vector<instruction_t> out;
 				std::size_t at = 0;
 				auto declares_material_buffer = false;
+				auto declares_code_buffer = false;
+				const auto code_rows = this->result_.code_constants.empty() ? 0 : *this->result_.code_constants.rbegin() + 1;
 				std::optional<instruction_t> temps;
 				for (; at < light.size() && is_declaration(light[at].opcode.type); at++)
 				{
@@ -1427,6 +1448,12 @@ namespace zonetool::t7::converter::h1::shader_join
 							declares_material_buffer = true;
 							instruction.operands[0].indices[1].value.uint32 = this->result_.constants_row + this->result_.constants_rows;
 						}
+						if (declared_slot(instruction) == code_buffer)
+						{
+							declares_code_buffer = true;
+							auto& rows = instruction.operands[0].indices[1].value.uint32;
+							rows = std::max(rows, code_rows);
+						}
 						break;
 					case D3D10_SB_OPCODE_DCL_TEMPS:
 						temps = instruction;
@@ -1442,6 +1469,12 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					out.push_back(make(D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER,
 						{detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw", {material_buffer, this->result_.constants_row + this->result_.constants_rows})}));
+				}
+
+				if (!declares_code_buffer && code_rows)
+				{
+					out.push_back(make(D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER,
+						{detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw", {code_buffer, code_rows})}));
 				}
 
 				this->declare_inputs(out);
