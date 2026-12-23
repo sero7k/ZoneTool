@@ -11,6 +11,7 @@ namespace zonetool::t9::converter::t7::dynents
 		namespace target = zonetool::t7;
 
 		constexpr auto free_count = 500u; // sub_14146BEA0
+		constexpr auto contents_item_clip = 0x400u; // stock physics props
 		constexpr auto no_constraint = static_cast<__int16>(0x1FF);
 
 		enum dyn_ent_flags
@@ -76,7 +77,7 @@ namespace zonetool::t9::converter::t7::dynents
 
 			converted.health = source.health;
 			converted.flags = flag_client | (converted.physPreset ? flag_physics : converted.destroyedxModel ? 0 : flag_breaks);
-			converted.contents = static_cast<target::contents_t>(model_physics::convert_contents(source.contents));
+			converted.contents = static_cast<target::contents_t>(model_physics::convert_contents(source.contents | (converted.physPreset ? contents_item_clip : 0u)));
 			return true;
 		}
 
