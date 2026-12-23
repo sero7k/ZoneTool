@@ -3,6 +3,8 @@
 #include "../include.hpp"
 #include "exposure.hpp"
 
+#include <io/output_cache.hpp>
+
 #include <execution>
 #include <numeric>
 
@@ -357,6 +359,143 @@ namespace zonetool::t9::converter::t7::exposure
 			result.solid = near_hits > view_width * view_height * 3;
 			return result;
 		}
+
+		std::vector<view_block> trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
+		{
+			const triangle_tree tree(std::move(triangles));
+			const cube_finder finder(cubes, mins, maxs);
+			std::vector<vec3> origins;
+			for (const auto& cube : cubes)
+			{
+				origins.push_back(cube.origin);
+			}
+
+			std::vector<view_block> blocks;
+			const std::array<std::uint16_t, 3> dims{16, 16, 12};
+			std::array<unsigned int, 3> counts{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				counts[axis] = std::max(static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / ((dims[axis] - 1) * spacing))), 1u);
+			}
+
+			for (auto i = 0u; i < counts[0] * counts[1] * counts[2]; i++)
+			{
+				const std::array<unsigned int, 3> position{i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]};
+				view_block block{{}, {}, dims};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					block.half[axis] = (dims[axis] - 1) * spacing * 0.5f;
+					block.center[axis] = mins[axis] + (position[axis] * 2 + 1) * block.half[axis];
+				}
+
+				blocks.push_back(std::move(block));
+			}
+
+			std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](view_block& block)
+			{
+				const auto count = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+				std::vector<vec3> points(count);
+				for (auto i = 0u; i < count; i++)
+				{
+					const std::array<std::size_t, 3> position{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						points[i][axis] = block.center[axis] - block.half[axis] + position[axis] * spacing;
+					}
+				}
+
+				if (std::ranges::none_of(points, [&](const vec3& point) { return finder.find(point) != 0; }))
+				{
+					return;
+				}
+
+				std::vector<view_light> lights(count);
+				std::ranges::transform(points, lights.begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
+
+				block.values.resize(count * 6);
+				const std::array<std::size_t, 3> strides{1, dims[0], static_cast<std::size_t>(dims[0]) * dims[1]};
+				for (auto i = 0u; i < count; i++)
+				{
+					auto sum = std::array<float, 6>{};
+					auto neighbours = 0;
+					for (auto axis = 0; axis < 3 && lights[i].solid; axis++)
+					{
+						const auto place = i / strides[axis] % dims[axis];
+						for (const auto side : {-1, 1})
+						{
+							if ((side < 0 && place == 0) || (side > 0 && place + 1 == dims[axis]))
+							{
+								continue;
+							}
+
+							const auto& other = lights[i + side * static_cast<std::ptrdiff_t>(strides[axis])];
+							for (auto view = 0; view < 6 && !other.solid; view++)
+							{
+								sum[view] += std::log(other.values[view]);
+							}
+
+							neighbours += !other.solid;
+						}
+					}
+
+					for (auto view = 0; view < 6; view++)
+					{
+						block.values[view * count + i] = neighbours ? std::exp(sum[view] / neighbours) : lights[i].values[view];
+					}
+				}
+			});
+
+			std::erase_if(blocks, [](const view_block& block) { return block.values.empty(); });
+			return blocks;
+		}
+
+		std::uint64_t get_key(const std::vector<triangle>& triangles, const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs)
+		{
+			fingerprint key;
+			key.add_value(1u).add_value(mins).add_value(maxs); // revision
+			key.add({reinterpret_cast<const char*>(triangles.data()), triangles.size() * sizeof(triangle)});
+			for (const auto& cube : cubes)
+			{
+				key.add_value(cube.origin).add({reinterpret_cast<const char*>(cube.light.data()), cube.light.size() * sizeof(float)});
+				for (const auto* blend : cube.blends)
+				{
+					key.add_value(blend->origin).add_value(blend->rotation).add_value(blend->sizeMin).add_value(blend->sizeMax);
+					key.add_value(blend->blendMins).add_value(blend->blendMaxs).add_value(blend->negative);
+				}
+			}
+
+			return key.value();
+		}
+
+		void save_blocks(const std::filesystem::path& path, const std::vector<view_block>& blocks)
+		{
+			std::filesystem::create_directories(path.parent_path());
+			std::ofstream file(path, std::ios::binary);
+			for (const auto& block : blocks)
+			{
+				file.write(reinterpret_cast<const char*>(&block.center), sizeof(block.center));
+				file.write(reinterpret_cast<const char*>(&block.half), sizeof(block.half));
+				file.write(reinterpret_cast<const char*>(&block.dims), sizeof(block.dims));
+				file.write(reinterpret_cast<const char*>(block.values.data()), static_cast<std::streamsize>(block.values.size() * sizeof(float)));
+			}
+		}
+
+		std::vector<view_block> load_blocks(const std::filesystem::path& path)
+		{
+			std::vector<view_block> blocks;
+			std::ifstream file(path, std::ios::binary);
+			view_block block{};
+			while (file.read(reinterpret_cast<char*>(&block.center), sizeof(block.center)))
+			{
+				file.read(reinterpret_cast<char*>(&block.half), sizeof(block.half));
+				file.read(reinterpret_cast<char*>(&block.dims), sizeof(block.dims));
+				block.values.resize(static_cast<std::size_t>(block.dims[0]) * block.dims[1] * block.dims[2] * 6);
+				file.read(reinterpret_cast<char*>(block.values.data()), static_cast<std::streamsize>(block.values.size() * sizeof(float)));
+				blocks.push_back(block);
+			}
+
+			return blocks;
+		}
 	}
 
 	float measure_horizon(const light_cube& cube)
@@ -375,90 +514,16 @@ namespace zonetool::t9::converter::t7::exposure
 
 	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
 	{
-		const triangle_tree tree(std::move(triangles));
-		const cube_finder finder(cubes, mins, maxs);
-		std::vector<vec3> origins;
-		for (const auto& cube : cubes)
+		const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / "exposure_views.bin";
+		const auto key = get_key(triangles, cubes, mins, maxs);
+		if (is_dump_current(path, key))
 		{
-			origins.push_back(cube.origin);
+			return load_blocks(path);
 		}
 
-		std::vector<view_block> blocks;
-		const std::array<std::uint16_t, 3> dims{16, 16, 12};
-		std::array<unsigned int, 3> counts{};
-		for (auto axis = 0; axis < 3; axis++)
-		{
-			counts[axis] = std::max(static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / ((dims[axis] - 1) * spacing))), 1u);
-		}
-
-		for (auto i = 0u; i < counts[0] * counts[1] * counts[2]; i++)
-		{
-			const std::array<unsigned int, 3> position{i % counts[0], i / counts[0] % counts[1], i / counts[0] / counts[1]};
-			view_block block{{}, {}, dims};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				block.half[axis] = (dims[axis] - 1) * spacing * 0.5f;
-				block.center[axis] = mins[axis] + (position[axis] * 2 + 1) * block.half[axis];
-			}
-
-			blocks.push_back(std::move(block));
-		}
-
-		std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](view_block& block)
-		{
-			const auto count = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
-			std::vector<vec3> points(count);
-			for (auto i = 0u; i < count; i++)
-			{
-				const std::array<std::size_t, 3> position{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					points[i][axis] = block.center[axis] - block.half[axis] + position[axis] * spacing;
-				}
-			}
-
-			if (std::ranges::none_of(points, [&](const vec3& point) { return finder.find(point) != 0; }))
-			{
-				return;
-			}
-
-			std::vector<view_light> lights(count);
-			std::ranges::transform(points, lights.begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
-
-			block.values.resize(count * 6);
-			const std::array<std::size_t, 3> strides{1, dims[0], static_cast<std::size_t>(dims[0]) * dims[1]};
-			for (auto i = 0u; i < count; i++)
-			{
-				auto sum = std::array<float, 6>{};
-				auto neighbours = 0;
-				for (auto axis = 0; axis < 3 && lights[i].solid; axis++)
-				{
-					const auto place = i / strides[axis] % dims[axis];
-					for (const auto side : {-1, 1})
-					{
-						if ((side < 0 && place == 0) || (side > 0 && place + 1 == dims[axis]))
-						{
-							continue;
-						}
-
-						const auto& other = lights[i + side * static_cast<std::ptrdiff_t>(strides[axis])];
-						for (auto view = 0; view < 6 && !other.solid; view++)
-						{
-							sum[view] += std::log(other.values[view]);
-						}
-
-						neighbours += !other.solid;
-					}
-				}
-
-				for (auto view = 0; view < 6; view++)
-				{
-					block.values[view * count + i] = neighbours ? std::exp(sum[view] / neighbours) : lights[i].values[view];
-				}
-			}
-		});
-
-		std::erase_if(blocks, [](const view_block& block) { return block.values.empty(); });
+		auto blocks = trace_views(std::move(triangles), cubes, mins, maxs);
+		save_blocks(path, blocks);
+		update_dump_cache(path, key);
 		return blocks;
 	}
 }
