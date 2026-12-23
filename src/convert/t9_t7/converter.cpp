@@ -320,18 +320,31 @@ namespace zonetool::convert::t9_t7
 		const zonetool::t9::NavVolume* zone_navvolume = nullptr;
 		const zonetool::t9::StaticLevelFxList* zone_effects = nullptr;
 		std::vector<const zonetool::t9::SndBank*> zone_sound_banks;
+		std::vector<zonetool::t9::GfxImage*> zone_images;
+		std::vector<zonetool::t9::XModel*> zone_models;
+
+		void dump_listed_assets()
+		{
+			for (auto* image : zone_images)
+			{
+				zonetool::t9::converter::t7::image::dump(image);
+			}
+
+			for (auto* model : zone_models)
+			{
+				zonetool::t9::converter::t7::xmodel::dump(model);
+			}
+		}
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
-			namespace target = zonetool::t9::converter::t7;
-
 			switch (type)
 			{
 			case zonetool::t9::ASSET_TYPE_IMAGE:
-				target::image::dump(static_cast<zonetool::t9::GfxImage*>(header));
+				zone_images.push_back(static_cast<zonetool::t9::GfxImage*>(header));
 				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
-				target::xmodel::dump(static_cast<zonetool::t9::XModel*>(header));
+				zone_models.push_back(static_cast<zonetool::t9::XModel*>(header));
 				break;
 			case zonetool::t9::ASSET_TYPE_DISTRICTS:
 				zone_districts = static_cast<zonetool::t9::Districts*>(header);
@@ -375,6 +388,13 @@ namespace zonetool::convert::t9_t7
 
 		void finish(const std::string& zone_name)
 		{
+			if (!zone_districts) // a map converts what it uses
+			{
+				dump_listed_assets();
+			}
+
+			zone_images.clear();
+			zone_models.clear();
 			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
 			for (const auto& pane : panes)
