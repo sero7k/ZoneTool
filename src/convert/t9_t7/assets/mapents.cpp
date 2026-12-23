@@ -284,17 +284,24 @@ namespace zonetool::t9::converter::t7::mapents
 			for (const auto& rule : get_spawn_rules())
 			{
 				const auto count = spawns.size();
-				for (const auto& entity : entities)
+				const auto add_spawns = [&](const auto& is_match)
 				{
-					if (find_value(entity, "classname") != "mp_spawn_point" || !matches_rule(entity, rule))
+					for (const auto& entity : entities)
 					{
-						continue;
+						for (const auto* classname : rule.classnames)
+						{
+							if (is_match(entity))
+							{
+								spawns.emplace_back(make_spawn(entity, classname, ground, raised));
+							}
+						}
 					}
+				};
 
-					for (const auto* classname : rule.classnames)
-					{
-						spawns.emplace_back(make_spawn(entity, classname, ground, raised));
-					}
+				add_spawns([&rule](const entity& source) { return find_value(source, "classname") == "mp_spawn_point" && matches_rule(source, rule); });
+				if (spawns.size() == count) // unused in T9, same class as in BO3
+				{
+					add_spawns([&rule](const entity& source) { return find_value(source, "classname") == rule.classnames.front(); });
 				}
 
 				if (spawns.size() == count)
