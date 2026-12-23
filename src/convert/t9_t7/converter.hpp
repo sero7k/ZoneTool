@@ -8,6 +8,7 @@
 #include "assets/fx.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/glasses.hpp"
+#include "assets/light_effects.hpp"
 #include "assets/scene_props.hpp"
 #include "assets/script.hpp"
 #include "assets/navmesh.hpp"

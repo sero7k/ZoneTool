@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "fx.hpp"
+#include "light_effects.hpp"
 #include "material.hpp"
 #include "xmodel.hpp"
 
@@ -48,8 +49,10 @@ namespace zonetool::t9::converter::t7::fx
 				return target::FX_ELEM_TYPE_DECAL;
 			case FX_ELEM_TYPE_RUNNER:
 				return target::FX_ELEM_TYPE_RUNNER;
+			case FX_ELEM_TYPE_LIGHT:
+				return target::FX_ELEM_TYPE_OMNI_LIGHT;
 			default:
-				return {}; // TODO: trails, lights, sounds, vector fields
+				return {}; // TODO: trails, sounds, vector fields
 			}
 		}
 
@@ -147,7 +150,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		const Material* find_sprite_material(const FxElemDef& elem)
 		{
-			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL || elem.elemType == FX_ELEM_TYPE_KLF)
+			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL || elem.elemType == FX_ELEM_TYPE_KLF || elem.elemType == FX_ELEM_TYPE_LIGHT)
 			{
 				return nullptr;
 			}
@@ -220,8 +223,36 @@ namespace zonetool::t9::converter::t7::fx
 			return true;
 		}
 
+		bool convert_light(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
+		{
+			const auto* light = source.visualCount <= 1 ? source.visuals.instance.lightDef : nullptr;
+			if (!light)
+			{
+				return false;
+			}
+
+			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
+			elem.extraFlags |= target::FX_ELEM_EXTRA_UNKNOWN_400;
+			elem.visualCount = 1;
+			elem.visuals.instance.lightDescription = light_effects::dump_description(light->light, std::format("light_{}", xhash_name(light->name)), allocator);
+			elem.extended.lightDescription = elem.visuals.instance.lightDescription;
+			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
+			{
+				light_effects::set_color(elem.visSamples[key], light->light.color, channel_float(source, FX_CHANNEL_EMISSIVE, false, key), channel_float(source, FX_CHANNEL_EMISSIVE, true, key));
+				elem.visSamples[key].base.lightRadius = channel_float(source, FX_CHANNEL_LIGHT_RADIUS, false, key);
+				elem.visSamples[key].base.lightAngle = channel_float(source, FX_CHANNEL_LIGHT_ANGLE, false, key);
+			}
+
+			return true;
+		}
+
 		bool convert_visuals(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
 		{
+			if (source.elemType == FX_ELEM_TYPE_LIGHT)
+			{
+				return convert_light(source, elem, allocator);
+			}
+
 			if (source.elemType == FX_ELEM_TYPE_KLF)
 			{
 				return convert_glow(source, elem, allocator);

@@ -16,7 +16,7 @@ namespace zonetool::t9
 		{
 			if (const auto light = reader.read_array(field, 15))
 			{
-				reader.read_asset(ASSET_TYPE_IMAGE, light->image);
+				reader.read_asset(ASSET_TYPE_IMAGE, light->light.image);
 			}
 		}
 

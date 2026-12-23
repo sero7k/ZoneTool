@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "fx.hpp"
 #include "xanim.hpp"
 
 #include <DirectXPackedVector.h>
@@ -197,6 +198,30 @@ namespace zonetool::t9::converter::t7::xanim
 		return part && ((part->trans && part->trans->size) || (part->quat2 && part->quat2->size) || (part->quat && part->quat->size));
 	}
 
+	namespace
+	{
+		void convert_effects(const XAnim* asset, target::XAnimParts* converted, utils::memory::allocator& allocator)
+		{
+			std::vector<target::XAnimNotifyInfo> notifies;
+			for (auto i = 0u; asset->notifies && i < asset->notifyCount; i++)
+			{
+				const auto& notify = asset->notifies[i];
+				const auto* effect = notify.effect.value ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(notify.effect))) : nullptr;
+				const auto name = effect ? fx::dump(effect) : std::string{};
+				if (name.empty())
+				{
+					continue;
+				}
+
+				notifies.push_back({zonetool::SL_GetString("play fx"), notify.time, zonetool::SL_GetString(name.data()),
+					zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(notify.boneName)).data())});
+			}
+
+			converted->notifyCount = static_cast<std::uint8_t>(std::min<std::size_t>(notifies.size(), 0xFF));
+			converted->notify = copy(notifies, allocator);
+		}
+	}
+
 	std::string get_bone_name(const scr_string_t name)
 	{
 		return std::format("prop_bone_{}", static_cast<std::uint32_t>(name));
@@ -281,6 +306,7 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->randomDataByteCount = static_cast<std::uint32_t>(out.frame_bytes.size());
 		converted->randomDataByte = copy(out.frame_bytes, allocator);
 
+		convert_effects(asset, converted, allocator);
 		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
 		return true;
 	}
