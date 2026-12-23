@@ -2359,11 +2359,17 @@ namespace zonetool::t7
 		ScriptBundleKVP* kvps;
 	};
 
+	enum ScriptBundleScope : std::uint32_t
+	{
+		SCRIPTBUNDLE_SCOPE_SERVER = 0,
+		SCRIPTBUNDLE_SCOPE_CLIENT = 1,
+	};
+
 	struct ScriptBundle
 	{
 		const char* name;
 		scr_string_t type;
-		char unknownC[4];
+		ScriptBundleScope scope;
 		std::uint32_t kvpCount;
 		char unknown14[4];
 		ScriptBundleKVP* kvps;

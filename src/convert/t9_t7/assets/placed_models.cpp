@@ -99,7 +99,7 @@ namespace zonetool::t9::converter::t7::placed_models
 				for (auto k = 0ull; list.objects && k < list.objectCount; k++)
 				{
 					const auto* model = scene_props::find_model(list.objects[k]);
-					if (model && !scene_props::find_animation(list.objects[k], model))
+					if (model && (!scene.plays || !scene_props::dump_object(list.objects[k])))
 					{
 						models.emplace_back(model, placement);
 					}

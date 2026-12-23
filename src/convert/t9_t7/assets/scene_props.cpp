@@ -68,29 +68,20 @@ namespace zonetool::t9::converter::t7::scene_props
 			return result;
 		}
 
+		std::string get_output_name(const XModel* model)
+		{
+			return xhash_name(model->name) + "_anim";
+		}
+
 		std::vector<animated_model> dump_models(const ScriptBundle* bundle)
 		{
 			std::vector<animated_model> models;
 			for_each_object(bundle->object, [&](const ScriptBundleObject& object)
 			{
-				const auto* model = find_model(object);
-				const auto* animation = find_animation(object, model);
-				if (!animation)
+				if (dump_object(object))
 				{
-					return;
-				}
-
-				const auto model_name = xhash_name(model->name) + "_anim";
-				try
-				{
-					if (xmodel::dump_animated(model, model_name) && xanim::dump(animation))
-					{
-						models.emplace_back(model_name, xhash_name(animation->name));
-					}
-				}
-				catch (const std::exception& e)
-				{
-					ZONETOOL_WARNING("scene prop \"%s\": %s", model_name.data(), e.what());
+					const auto* model = find_model(object);
+					models.emplace_back(get_output_name(model), xhash_name(find_animation(object, model)->name));
 				}
 			});
 
@@ -103,6 +94,7 @@ namespace zonetool::t9::converter::t7::scene_props
 			auto* bundle = allocator.allocate<target::ScriptBundle>();
 			bundle->name = allocator.duplicate_string(name);
 			bundle->type = zonetool::SL_GetString("scene");
+			bundle->scope = target::SCRIPTBUNDLE_SCOPE_CLIENT; // sub_1401615A0
 			const std::vector values
 			{
 				make_value("scenetype", "fxanim"),
@@ -165,13 +157,34 @@ namespace zonetool::t9::converter::t7::scene_props
 		return longest != animations.end() && !(*longest)->streamKey && !xanim::has_root_motion(*longest) && has_bones(skeleton, *longest) ? *longest : nullptr;
 	}
 
+	bool dump_object(const ScriptBundleObject& object)
+	{
+		const auto* model = find_model(object);
+		const auto* animation = find_animation(object, model);
+		if (!animation)
+		{
+			return false;
+		}
+
+		const auto name = get_output_name(model);
+		try
+		{
+			return xmodel::dump_animated(model, name) && xanim::dump(animation);
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_WARNING("scene prop \"%s\": %s", name.data(), e.what());
+			return false;
+		}
+	}
+
 	std::set<std::string> dump(const EntityList* entities)
 	{
 		std::set<std::string> bundles;
 		auto count = 0u;
 		for (const auto& scene : mapents::find_scenes(entities))
 		{
-			const auto* bundle = static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle));
+			const auto* bundle = scene.plays ? static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle)) : nullptr;
 			if (bundle && !bundles.contains(scene.bundle))
 			{
 				if (const auto models = dump_models(bundle); !models.empty())
@@ -181,7 +194,7 @@ namespace zonetool::t9::converter::t7::scene_props
 				}
 			}
 
-			count += bundles.contains(scene.bundle);
+			count += scene.plays && bundles.contains(scene.bundle);
 		}
 
 		ZONETOOL_INFO("scene props: %u animated scenes, %zu script bundles", count, bundles.size());
