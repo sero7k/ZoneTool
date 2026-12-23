@@ -239,6 +239,17 @@ namespace zonetool::t9::converter::t7::comworld
 
 		void set_cookie(target::ComPrimaryLight& converted, const ComPrimaryLight& source, spot_shape& shape)
 		{
+			if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA && source.cookieName[0]) // lit by the mean colour of the picture (0066_19ABC)
+			{
+				const auto average = image::get_cookie_average(source.cookieName);
+				for (auto i = 0; i < 3; i++)
+				{
+					converted.config._color[i] *= average[i];
+				}
+
+				return;
+			}
+
 			converted.cookieIndex = source.cookieName[0] ? static_cast<int>(image::add_cookie(source.cookieName)) : 0;
 			if (!converted.cookieIndex)
 			{

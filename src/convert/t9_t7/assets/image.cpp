@@ -1354,6 +1354,20 @@ namespace zonetool::t9::converter::t7::image
 		return static_cast<unsigned int>(cookies.size());
 	}
 
+	std::array<float, 3> get_cookie_average(const std::string& name)
+	{
+		const auto* asset = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash(name))));
+		const auto levels = asset ? load_cookie(asset) : std::nullopt;
+		if (!levels)
+		{
+			ZONETOOL_WARNING("Light cookie \"%s\" is not converted", name.data());
+			return {1.0f, 1.0f, 1.0f};
+		}
+
+		const auto* average = reinterpret_cast<const float*>(levels->GetImage(cookie_levels - 1, 0, 0)->pixels);
+		return {average[0], average[1], average[2]};
+	}
+
 	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator)
 	{
 		const std::string name = "*cookie_array"; // stock name, bound without a null check
