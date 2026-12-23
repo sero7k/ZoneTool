@@ -304,6 +304,8 @@ namespace zonetool::t7::converter::h1::shader_join
 			void read_light()
 			{
 				this->result_.constants_row = this->options_.constants_row;
+				this->used_textures_ = this->options_.bound_textures;
+				this->used_samplers_ = this->options_.bound_samplers;
 				for (const auto& instruction : this->light_.get_instructions())
 				{
 					switch (instruction.opcode.type)

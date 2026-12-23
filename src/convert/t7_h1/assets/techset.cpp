@@ -247,6 +247,7 @@ namespace zonetool::t7::converter::h1::techset
 				}
 
 				const std::string light_name = pass.pixelShader->name;
+				this->set_bound_slots(pass);
 				const auto* shader = this->join_shader(light_name, slots);
 				if (!shader)
 				{
@@ -264,6 +265,24 @@ namespace zonetool::t7::converter::h1::techset
 				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;
 				write_args(pass, this->source_, *shader, this->out_.sampler_textures);
 				return true;
+			}
+
+			void set_bound_slots(const target::MaterialPass& pass)
+			{
+				this->options_.bound_textures = {1, 2, 3}; // probe and lightmaps, bound without args (0x1405C10B0)
+				this->options_.bound_samplers = {1, 2, 3};
+				for (auto i = 0u; i < get_arg_count(pass); i++)
+				{
+					const auto& arg = pass.args[i];
+					if (is_pixel_arg(arg, target::MTL_ARG_CODE_TEXTURE) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_TEXTURE))
+					{
+						this->options_.bound_textures.insert(arg.dest);
+					}
+					else if (is_pixel_arg(arg, target::MTL_ARG_CODE_SAMPLER) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
+					{
+						this->options_.bound_samplers.insert(arg.dest);
+					}
+				}
 			}
 
 			std::string get_shader_name(const std::string& light) const

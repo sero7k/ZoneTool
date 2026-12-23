@@ -16,6 +16,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> resolved_normal;
 		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::set<std::uint32_t> bound_textures;
+		std::set<std::uint32_t> bound_samplers;
 		std::uint32_t targets = 7;
 		bool decal = false;
 		std::uint32_t constants_row = 0;
