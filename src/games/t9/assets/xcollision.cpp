@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "xcollision.hpp"
+#include "../xpak.hpp"
 
 namespace zonetool::t9
 {
@@ -61,6 +62,99 @@ namespace zonetool::t9
 			}
 		}
 
+		class stream_cursor
+		{
+		public:
+			explicit stream_cursor(std::string& data) : data_(data)
+			{
+			}
+
+			template <typename T>
+			T* read(const std::size_t count, const std::size_t alignment)
+			{
+				if (!count)
+				{
+					return nullptr;
+				}
+
+				this->position_ = (this->position_ + alignment - 1) / alignment * alignment;
+				if (this->position_ + sizeof(T) * count > this->data_.size())
+				{
+					throw std::runtime_error("the collision stream is truncated");
+				}
+
+				auto* result = reinterpret_cast<T*>(this->data_.data() + this->position_);
+				this->position_ += sizeof(T) * count;
+				return result;
+			}
+
+			template <typename T, std::size_t N>
+			void read(T (*&field)[N], const std::size_t count, const std::size_t alignment)
+			{
+				field = this->read<T[N]>(count, alignment);
+			}
+
+			template <typename T>
+			void read(T*& field, const std::size_t count, const std::size_t alignment)
+			{
+				field = this->read<T>(count, alignment);
+			}
+
+		private:
+			std::string& data_;
+			std::size_t position_ = 0;
+		};
+
+		void read_shape_mesh(stream_cursor& stream, ClipMapMesh& mesh)
+		{
+			stream.read(mesh.planes, mesh.planeCount, 4);
+			stream.read(mesh.brushVertices, mesh.brushVertexCount, 4);
+			stream.read(mesh.brushFirstPlane, mesh.brushCount, 4);
+			stream.read(mesh.brushVertexRanges, mesh.brushCount, 4);
+			stream.read(mesh.values5, mesh.brushCount, 4);
+			stream.read(mesh.bits, (mesh.planeCount + 6 * mesh.brushCount + 5) / 6, 8);
+			stream.read(mesh.brushes, mesh.brushCount, 4);
+			stream.read(mesh.data1, mesh.data1Size, 1);
+			stream.read(mesh.meshVertices, mesh.meshVertexCount, 4);
+			stream.read(mesh.meshIndices, mesh.meshIndexCount, 1);
+			stream.read(mesh.meshLeaves, mesh.meshLeafCount, 8);
+			stream.read(mesh.data3, mesh.data3Size, 1);
+			stream.read(mesh.values9, mesh.count6, 4);
+		}
+
+		void read_shapes(model_collision& collision)
+		{
+			stream_cursor stream(collision.data);
+			const auto header = *stream.read<XCollisionStream>(1, 1);
+			stream.read<std::uint8_t>(header.byteCount, 1);
+
+			const auto* meshes = stream.read<XCollisionMesh>(header.meshCount, 8);
+			for (auto i = 0; i < header.meshCount; i++)
+			{
+				stream.read<std::uint8_t[3]>(meshes[i].triangleCount, 1);
+				stream.read<std::uint16_t[3]>(meshes[i].indexCount, 2);
+				stream.read<std::uint32_t>(meshes[i].valueCount, 4);
+				stream.read<std::uint8_t>(meshes[i].dataSize, 1);
+			}
+
+			const auto* shapes = stream.read<XCollisionShape>(header.shapeCount, 8);
+			for (auto i = 0; i < header.shapeCount; i++)
+			{
+				auto& shape = collision.shapes.emplace_back();
+				if (shapes[i].hull)
+				{
+					shape.mesh = *stream.read<ClipMapMesh>(1, 8);
+					read_shape_mesh(stream, shape.mesh);
+				}
+
+				if (shapes[i].bvh)
+				{
+					shape.table = *stream.read<ClipMapTable>(1, 8);
+					stream.read(shape.table.values1, shape.table.valueCount, 4);
+				}
+			}
+		}
+
 		template <typename T>
 		void write_raw(filesystem::file& file, const T* values, const std::size_t count = 1)
 		{
@@ -100,6 +194,33 @@ namespace zonetool::t9
 				}
 			}
 		}
+	}
+
+	std::optional<model_collision> read_model_collision(const XCollision* asset)
+	{
+		const auto* key = asset ? asset->streamKey : nullptr;
+		if (!key)
+		{
+			return {};
+		}
+
+		model_collision collision;
+		if ((key->flags & STREAM_KEY_FLAG_RESIDENT) && key->data)
+		{
+			collision.data.assign(reinterpret_cast<const char*>(key->data), key->size);
+		}
+		else if (auto data = xpak::read(key->xpakKey, key->size))
+		{
+			collision.data = std::move(*data);
+		}
+
+		if (collision.data.size() < sizeof(XCollisionStream))
+		{
+			return {};
+		}
+
+		read_shapes(collision);
+		return collision;
 	}
 
 	void write_hull_raw(filesystem::file& file, const XCollisionHull* hull)

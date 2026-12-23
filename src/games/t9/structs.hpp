@@ -1253,6 +1253,17 @@ namespace zonetool::t9
 		char __pad1[0x3];
 	};
 
+	struct XCollisionStream // followed by the arrays of XCollisionData in zone order
+	{
+		std::uint32_t dataSize;
+		char __pad0[0x120];
+		float radius;
+		std::uint16_t byteCount;
+		std::uint16_t meshCount;
+		std::uint8_t shapeCount;
+		char __pad1[0x3];
+	};
+
 	struct XCollision
 	{
 		XHash name;
@@ -1271,6 +1282,7 @@ namespace zonetool::t9
 	assert_sizeof(XCollisionBvh, 0x20);
 	assert_sizeof(XCollisionShape, 0x18);
 	assert_sizeof(XCollisionData, 0x28);
+	assert_sizeof(XCollisionStream, 0x130);
 	assert_sizeof(XCollision, 0x60);
 
 	struct XModelLodMaterials

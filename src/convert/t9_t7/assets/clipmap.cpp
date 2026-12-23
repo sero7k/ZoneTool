@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "clipmap.hpp"
 #include "terrain.hpp"
+#include <t9/assets/xcollision.hpp>
 
 namespace zonetool::t9::converter::t7::clipmap
 {
@@ -168,6 +169,13 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 
 			return planes;
+		}
+
+		std::vector<hull_plane> find_brush_planes(const mesh_brush& brush)
+		{
+			const auto& bounds = brush.bounds;
+			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+			return find_hull_planes(brush.points, 0.02 + extent * 1e-5);
 		}
 
 		void add_brush_face(const std::vector<vec3>& points, const vec3& normal, const float distance, const std::uint16_t material,
@@ -716,15 +724,148 @@ namespace zonetool::t9::converter::t7::clipmap
 				brush.bounds.include(point);
 			}
 
-			const auto& bounds = brush.bounds;
-			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
-			brush.planes = find_hull_planes(brush.points, 0.02 + extent * 1e-5);
+			brush.planes = find_brush_planes(brush);
 			if (brush.planes.size() < 4)
 			{
 				return {};
 			}
 
 			return brush;
+		}
+
+		bool blocks_player(const mesh_brush& brush)
+		{
+			return (brush.contents & target::CONTENTS_PLAYER_MASK) != 0;
+		}
+
+		mesh_brush place_brush(const mesh_brush& source, const StaticModelPlacement& placement)
+		{
+			const auto stored = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(placement.quat));
+			const auto rotation = DirectX::XMQuaternionEqual(stored, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(stored);
+			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
+			const auto origin = to_vec3(placement.origin);
+			const auto rotate = [&](const vec3& v)
+			{
+				vec3 result{};
+				DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(result.data()), DirectX::XMVector3Rotate(DirectX::XMVectorSet(v[0], v[1], v[2], 0.0f), rotation));
+				return result;
+			};
+
+			auto placed = source;
+			placed.bounds = {};
+			for (auto& point : placed.points)
+			{
+				const auto turned = rotate(point);
+				point = {origin[0] + turned[0] * scale, origin[1] + turned[1] * scale, origin[2] + turned[2] * scale};
+				placed.bounds.include(point);
+			}
+
+			for (auto& plane : placed.planes)
+			{
+				plane.normal = to_dvec3(rotate({static_cast<float>(plane.normal[0]), static_cast<float>(plane.normal[1]), static_cast<float>(plane.normal[2])}));
+				plane.distance = plane.distance * scale + dot(plane.normal, to_dvec3(origin));
+			}
+
+			for (auto& side : placed.sides)
+			{
+				side.normal = rotate(side.normal);
+			}
+
+			return placed;
+		}
+
+		mesh_brush bend_brush(const mesh_brush& source, const spline::deformer& bend)
+		{
+			auto placed = source;
+			placed.bounds = {};
+			for (auto& point : placed.points)
+			{
+				point = bend.apply({point, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}}).position;
+				placed.bounds.include(point);
+			}
+
+			vec3 center{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				center[axis] = (source.bounds.min[axis] + source.bounds.max[axis]) * 0.5f;
+			}
+
+			for (auto& side : placed.sides)
+			{
+				side.normal = bend.apply({center, side.normal, side.normal}).normal;
+			}
+
+			placed.planes = find_brush_planes(placed);
+			return placed;
+		}
+
+		std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped)
+		{
+			const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
+			const auto* asset = loaded ? loaded->collision : model->collision;
+			if (!asset)
+			{
+				return {};
+			}
+
+			const auto* collision_asset = static_cast<const XCollision*>(db_find_asset(ASSET_TYPE_XCOLLISION, xhash_name(asset->name)));
+			const auto collision = read_model_collision(collision_asset ? collision_asset : asset);
+			if (!collision)
+			{
+				return {};
+			}
+
+			std::vector<mesh_brush> brushes;
+			for (const auto& shape : collision->shapes)
+			{
+				auto empty = 0u;
+				auto shape_brushes = read_mesh_brushes(shape.mesh, &shape.table, skipped, empty);
+				if (shape_brushes.empty() && shape.mesh.meshLeafCount)
+				{
+					if (auto hull = read_mesh_hull(shape.mesh, &shape.table))
+					{
+						shape_brushes.emplace_back(std::move(*hull));
+					}
+				}
+
+				std::ranges::move(shape_brushes, std::back_inserter(brushes));
+			}
+
+			return brushes;
+		}
+
+		void add_model_brushes(const std::vector<placed_models::placed_model>& models, std::vector<mesh_brush>& brushes, const std::string& map_name)
+		{
+			std::unordered_map<const XModel*, std::vector<mesh_brush>> known;
+			std::vector<mesh_brush> placed;
+			auto skipped = 0u;
+			auto solid_models = 0u;
+			for (const auto& [model, placement, bend] : models)
+			{
+				const auto [found, added] = known.try_emplace(model);
+				if (added)
+				{
+					found->second = read_model_brushes(model, skipped);
+				}
+
+				solid_models += std::ranges::any_of(found->second, blocks_player);
+				for (const auto& brush : found->second)
+				{
+					placed.emplace_back(bend ? bend_brush(brush, *bend) : place_brush(brush, placement));
+				}
+			}
+
+			skipped += static_cast<unsigned int>(std::erase_if(placed, [](const mesh_brush& brush) { return brush.planes.size() < 4; }));
+			std::ranges::stable_partition(placed, blocks_player);
+			const auto room = max_world_brushes - std::min<std::size_t>(max_world_brushes, brushes.size());
+			if (placed.size() > room)
+			{
+				ZONETOOL_WARNING("clipmap \"%s\": %zu model brushes do not fit", map_name.data(), placed.size() - room);
+				placed.erase(placed.begin() + static_cast<std::ptrdiff_t>(room), placed.end());
+			}
+
+			ZONETOOL_INFO("clipmap \"%s\": %zu brushes of %zu placed models, %u models block the player, %u brushes skipped", map_name.data(), placed.size(), models.size(), solid_models, skipped);
+			std::ranges::move(placed, std::back_inserter(brushes));
 		}
 
 		std::uint16_t add_brush(submodel_collision& output, const mesh_brush& source)
@@ -1068,9 +1209,7 @@ namespace zonetool::t9::converter::t7::clipmap
 				brush.bounds.include(brush.points.back());
 			}
 
-			const auto& bounds = brush.bounds;
-			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
-			brush.planes = find_hull_planes(brush.points, 0.02 + extent * 1e-5);
+			brush.planes = find_brush_planes(brush);
 			if (brush.planes.size() < 4)
 			{
 				skipped++;
@@ -1199,7 +1338,8 @@ namespace zonetool::t9::converter::t7::clipmap
 		return false;
 	}
 
-	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name)
+	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
+		const std::vector<placed_models::placed_model>& models, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
 		{
@@ -1217,7 +1357,8 @@ namespace zonetool::t9::converter::t7::clipmap
 		auto patches = make_mesh_patches(triangles);
 		const auto mesh_patches = patches.size();
 		add_terrain_patches(asset->regionList, terrain, materials, triangles, patches, map_name);
-		const auto world_brushes = read_world_brushes(mesh, asset->table, map_name);
+		auto world_brushes = read_world_brushes(mesh, asset->table, map_name);
+		add_model_brushes(models, world_brushes, map_name);
 		if (asset->meshCount > 1 + submodels.size())
 		{
 			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes after the first are not used by an entity and are not converted", map_name.data(),

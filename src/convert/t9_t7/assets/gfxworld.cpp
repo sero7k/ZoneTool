@@ -6,6 +6,7 @@
 #include "gfxworld.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
+#include "placed_models.hpp"
 #include "material.hpp"
 #include "scene_props.hpp"
 #include "spline.hpp"
@@ -51,17 +52,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
 			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
 		};
-
-		const GfxWorld* find_world(const Districts* asset)
-		{
-			if (!asset || !asset->world)
-			{
-				return nullptr;
-			}
-
-			const auto* loaded = static_cast<const GfxWorld*>(db_find_asset(ASSET_TYPE_GFX_MAP, xhash_name(asset->world->name)));
-			return loaded ? loaded : asset->world;
-		}
 
 		template <typename T>
 		T* copy_array(const T* source, const std::size_t count, utils::memory::allocator& allocator)
@@ -861,15 +851,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return loaded ? loaded : model;
 		}
 
-		DirectX::XMVECTOR make_rotation(const float* angles)
-		{
-			const auto radians = std::numbers::pi_v<float> / 180.0f;
-			return DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(
-				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(1.0f, 0.0f, 0.0f, 0.0f), angles[2] * radians),
-				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f), angles[0] * radians)),
-				DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), angles[1] * radians));
-		}
-
 		StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
 		{
 			auto parent_rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat));
@@ -942,7 +923,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					ZONETOOL_WARNING("gfxworld: xmodel \"%s\" has no tag for attachment %d", xhash_name(model->name).data(), i);
 				}
 
-				const auto child = place_child(base, make_rotation(attachment.angles), attachment.origin);
+				const auto child = place_child(base, placed_models::make_rotation(attachment.angles), attachment.origin);
 				this->attachment_count += this->place(attachment.model, child, overrides);
 			}
 		}
@@ -1031,7 +1012,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const auto& model = source->brushModels.values[brush.model];
-				const auto rotation = make_rotation(brush.angles.data());
+				const auto rotation = placed_models::make_rotation(brush.angles.data());
 				const auto rotate = [&rotation](const float* v)
 				{
 					std::array<float, 3> result{};
@@ -1189,119 +1170,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			ZONETOOL_INFO("gfxworld: %u lamp shades cast no shadow", removed);
-		}
-
-		void add_dyn_models(const ClipMap* clip_map, model_placer& placer) // TODO: BO3 dynents, drawn as static models
-		{
-			auto added = 0u, unknown = 0u, without_model = 0u;
-			for (auto i = 0u; clip_map && clip_map->dynModels && i < clip_map->dynModelCount; i++)
-			{
-				const auto& source = clip_map->dynModels[i];
-				const auto* dyn_model = source.dynModel;
-				if (dyn_model && !dyn_model->model1)
-				{
-					dyn_model = static_cast<const DynModel*>(db_find_asset(ASSET_TYPE_DYNMODEL, xhash_name(dyn_model->name)));
-				}
-
-				if (!dyn_model)
-				{
-					unknown++;
-					continue;
-				}
-
-				if (!dyn_model->model1)
-				{
-					without_model++;
-					continue;
-				}
-
-				StaticModelPlacement placement{};
-				std::ranges::copy(source.quat, placement.quat);
-				std::ranges::copy(source.origin, placement.origin);
-				placement.scale = source.scale;
-				added += placer.place(dyn_model->model1, placement);
-			}
-
-			ZONETOOL_INFO("gfxworld: %u of %u dyn models placed as static models, %u not in a loaded zone, %u without a model", added, clip_map ? clip_map->dynModelCount : 0u, unknown,
-				without_model);
-		}
-
-		const XModel* find_vehicle_model(const mapents::placed_vehicle& vehicle)
-		{
-			const auto* assembly = static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
-			const XModel* model = nullptr;
-			auto best = -1;
-			for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
-			{
-				const auto& part = assembly->destructibleParts[i];
-				if (part.preset.value != xhash(vehicle.preset).value || part.variant.value || !part.model)
-				{
-					continue;
-				}
-
-				const auto score = !vehicle.locale_slot.empty() && part.localeSlot.value == xhash(vehicle.locale_slot).value ? 2 : !part.localeSlot.value ? 1 : 0;
-				if (score > best)
-				{
-					best = score;
-					model = part.model;
-				}
-			}
-
-			return model;
-		}
-
-		void add_vehicles(const EntityList* entities, model_placer& placer) // TODO: BO3 destructibles, drawn as static models
-		{
-			const auto vehicles = mapents::find_destructible_vehicles(entities);
-			auto added = 0u;
-			for (const auto& vehicle : vehicles)
-			{
-				const auto* model = find_vehicle_model(vehicle);
-				if (!model)
-				{
-					ZONETOOL_WARNING("gfxworld: vehicle \"%s\" preset \"%s\" has no model", vehicle.assembly.data(), vehicle.preset.data());
-					continue;
-				}
-
-				StaticModelPlacement placement{};
-				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), make_rotation(vehicle.angles.data()));
-				std::ranges::copy(vehicle.origin, placement.origin);
-				placement.scale = vehicle.scale;
-				added += placer.place(model, placement);
-			}
-
-			ZONETOOL_INFO("gfxworld: %u of %zu destructible vehicles placed as static models", added, vehicles.size());
-		}
-
-		void add_scene_props(const EntityList* entities, model_placer& placer) // the animated ones are in the client script
-		{
-			const auto scenes = mapents::find_scenes(entities);
-			auto added = 0u;
-			for (const auto& scene : scenes)
-			{
-				const auto* bundle = static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle));
-				if (!bundle)
-				{
-					ZONETOOL_WARNING("gfxworld: scene \"%s\" is in no loaded zone", scene.bundle.data());
-					continue;
-				}
-
-				StaticModelPlacement placement{};
-				DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(placement.quat), make_rotation(scene.angles.data()));
-				std::ranges::copy(scene.origin, placement.origin);
-				placement.scale = scene.scale;
-				for (auto i = 0ull; bundle->object.lists && i < bundle->object.listCount; i++)
-				{
-					const auto& list = bundle->object.lists[i];
-					for (auto k = 0ull; list.objects && k < list.objectCount; k++)
-					{
-						const auto* model = scene_props::find_model(list.objects[k]);
-						added += model && !scene_props::find_animation(list.objects[k], model) && placer.place(model, placement);
-					}
-				}
-			}
-
-			ZONETOOL_INFO("gfxworld: %u models of %zu scenes placed as static models", added, scenes.size());
 		}
 
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
@@ -1653,6 +1521,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 		}
 	}
 
+	const GfxWorld* find_world(const Districts* asset)
+	{
+		if (!asset || !asset->world)
+		{
+			return nullptr;
+		}
+
+		const auto* loaded = static_cast<const GfxWorld*>(db_find_asset(ASSET_TYPE_GFX_MAP, xhash_name(asset->world->name)));
+		return loaded ? loaded : asset->world;
+	}
+
 	std::uint32_t get_surface_count(const GfxWorld* world)
 	{
 		return world->brushModels.count ? world->brushModels.values[0].surfaceCount : static_cast<std::uint32_t>(world->surfaceCount);
@@ -1690,9 +1569,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		add_dyn_models(clip_map, placer);
-		add_vehicles(entities, placer);
-		add_scene_props(entities, placer);
+		for (const auto& models : {placed_models::find_dyn_models(clip_map), placed_models::find_vehicles(entities), placed_models::find_scene_props(entities)})
+		{
+			for (const auto& placed : models)
+			{
+				placer.place(placed.model, placed.placement);
+			}
+		}
+
 		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);
