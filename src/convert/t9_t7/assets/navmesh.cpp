@@ -225,6 +225,13 @@ namespace zonetool::t9::converter::t7::navmesh
 					{
 						std::swap(added.corners[2], added.corners[3]);
 					}
+
+					const auto toward = [&](const int axis) { return added.corners[2][axis] + added.corners[3][axis] - added.corners[0][axis] - added.corners[1][axis]; };
+					if (along(0, 0) * toward(1) - along(0, 1) * toward(0) > 0.0f) // stock corners go clockwise (392 of 392)
+					{
+						std::swap(added.corners[0], added.corners[1]);
+						std::swap(added.corners[2], added.corners[3]);
+					}
 				}
 			}
 
@@ -309,7 +316,7 @@ namespace zonetool::t9::converter::t7::navmesh
 					added.faces[side] = ground->first;
 					for (auto corner = 0; corner < 2; corner++)
 					{
-						const auto offset = corner == side ? half_width : -half_width;
+						const auto offset = corner == side ? -half_width : half_width;
 						added.corners[side * 2 + corner] = {point[0] - (climb.end[1] - climb.begin[1]) / length * offset, point[1] + (climb.end[0] - climb.begin[0]) / length * offset,
 							ground->second};
 					}
