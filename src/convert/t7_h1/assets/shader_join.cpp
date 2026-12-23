@@ -150,6 +150,79 @@ namespace zonetool::t7::converter::h1::shader_join
 			}
 		};
 
+		bool is_flow_begin(const std::uint32_t opcode)
+		{
+			return opcode == D3D10_SB_OPCODE_IF || opcode == D3D10_SB_OPCODE_LOOP || opcode == D3D10_SB_OPCODE_SWITCH;
+		}
+
+		bool is_flow_end(const std::uint32_t opcode)
+		{
+			return opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH;
+		}
+
+		std::uint32_t read_components(const operand_t& operand)
+		{
+			switch (operand.components.selection_mode)
+			{
+			case D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE:
+				return operand.components.mask;
+			case D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE:
+				return 1u << operand.components.names[0];
+			default:
+			{
+				std::uint32_t mask = 0;
+				for (const auto name : operand.components.names)
+				{
+					mask |= 1u << name;
+				}
+				return mask;
+			}
+			}
+		}
+
+		// Removes instructions whose result nothing reads. "live" holds the components that later code reads.
+		std::vector<instruction_t> remove_dead_code(const std::vector<instruction_t>& code, std::map<std::uint32_t, std::uint32_t> live)
+		{
+			std::vector<instruction_t> result;
+			auto depth = 0;
+			for (const auto& instruction : code | std::views::reverse)
+			{
+				const auto opcode = instruction.opcode.type;
+				depth += is_flow_end(opcode) ? 1 : is_flow_begin(opcode) ? -1 : 0;
+
+				const auto writes_one = instruction.operands.size() > 1 && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_TEMP
+					&& opcode != D3D10_SB_OPCODE_IF && opcode != D3D10_SB_OPCODE_DISCARD && opcode != D3D10_SB_OPCODE_SINCOS
+					&& opcode != D3D10_SB_OPCODE_UDIV && opcode != D3D10_SB_OPCODE_IMUL && opcode != D3D10_SB_OPCODE_UMUL;
+				if (writes_one && depth == 0)
+				{
+					auto& components = live[instruction.operands[0].indices[0].value.uint32];
+					const std::uint32_t written = instruction.operands[0].components.mask;
+					if (!(components & written))
+					{
+						continue;
+					}
+					components &= ~written;
+				}
+
+				for (auto i = writes_one ? 1u : 0u; i < instruction.operands.size(); i++)
+				{
+					auto operand = instruction.operands[i];
+					for_each_operand(operand, [&](const operand_t& value)
+					{
+						if (value.type == D3D10_SB_OPERAND_TYPE_TEMP)
+						{
+							live[value.indices[0].value.uint32] |= read_components(value);
+						}
+					});
+				}
+
+				result.push_back(instruction);
+			}
+
+			std::ranges::reverse(result);
+			return result;
+		}
+
 		struct surface_input
 		{
 			std::string name;
@@ -175,6 +248,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				this->read_light();
 				this->read_surface();
+				this->remove_unused();
 				this->split_pixel_parity();
 				this->write_inputs();
 				this->decode();
@@ -210,6 +284,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t work_ = 0;
 			std::uint32_t color_ = 0;
 			std::uint32_t occlusion_ = 0;
+			std::uint32_t resolved_ = 0;
 			std::uint32_t other_temps_ = 0;
 			std::uint32_t other_targets_ = 0;
 			std::uint32_t other_position_ = 0;
@@ -308,7 +383,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->work_ = this->targets_ + 3;
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
-				this->end_ = this->occlusion_ + 1;
+				this->resolved_ = this->occlusion_ + 1;
+				this->end_ = this->resolved_ + 1;
 
 				auto depth = 0;
 				auto open_blocks = 0;
@@ -332,11 +408,11 @@ namespace zonetool::t7::converter::h1::shader_join
 						continue;
 					}
 
-					if (opcode == D3D10_SB_OPCODE_IF || opcode == D3D10_SB_OPCODE_LOOP || opcode == D3D10_SB_OPCODE_SWITCH)
+					if (is_flow_begin(opcode))
 					{
 						depth++;
 					}
-					else if (opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH)
+					else if (is_flow_end(opcode))
 					{
 						depth--;
 						if (returned)
@@ -353,6 +429,7 @@ namespace zonetool::t7::converter::h1::shader_join
 						throw std::runtime_error("the surface shader returns early");
 					}
 
+					this->replace_resolved_normal(instruction);
 					const auto srgb = this->srgb_components(instruction);
 					for (auto& operand : instruction.operands)
 					{
@@ -388,6 +465,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				case D3D10_SB_OPCODE_DCL_RESOURCE:
 				{
 					const auto slot = declared_slot(instruction);
+					if (slot == this->options_.resolved_normal)
+					{
+						break;
+					}
 					index_of(instruction.operands[0]) = this->result_.textures[slot] = this->take_slot(this->used_textures_, 128);
 					this->declarations_.push_back(instruction);
 					break;
@@ -469,6 +550,24 @@ namespace zonetool::t7::converter::h1::shader_join
 				default:
 					break;
 				}
+			}
+
+			void replace_resolved_normal(instruction_t& instruction) const
+			{
+				if (instruction.opcode.type != D3D10_SB_OPCODE_LD)
+				{
+					return;
+				}
+
+				auto value = instruction.operands.at(2);
+				if (value.type != D3D10_SB_OPERAND_TYPE_RESOURCE || value.indices[0].value.uint32 != this->options_.resolved_normal)
+				{
+					return;
+				}
+
+				value.type = temp;
+				index_of(value) = this->resolved_ - this->temps_;
+				instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 			}
 
 			std::uint32_t srgb_components(const instruction_t& instruction)
@@ -553,17 +652,45 @@ namespace zonetool::t7::converter::h1::shader_join
 						return block;
 					}
 
-					if (opcode == D3D10_SB_OPCODE_IF || opcode == D3D10_SB_OPCODE_LOOP || opcode == D3D10_SB_OPCODE_SWITCH)
+					if (is_flow_begin(opcode))
 					{
 						depth++;
 					}
-					else if (opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH)
+					else if (is_flow_end(opcode))
 					{
 						depth--;
 					}
 				}
 
 				return this->body_.end();
+			}
+
+			void remove_unused()
+			{
+				std::map<std::uint32_t, std::uint32_t> live;
+				if (this->slots_.color)
+				{
+					live[this->targets_] = 15;
+				}
+				if (this->slots_.normal)
+				{
+					live[this->targets_ + 1] = 15;
+				}
+				if (this->slots_.specular)
+				{
+					live[this->targets_ + 1] = 15;
+					live[this->targets_ + 2] = 15;
+				}
+				if (this->slots_.occlusion)
+				{
+					live[this->targets_ + 2] |= 12;
+				}
+
+				this->body_ = remove_dead_code(this->body_, std::move(live));
+				this->reads_position_ = std::ranges::any_of(this->body_, [this](const instruction_t& instruction)
+				{
+					return this->reads_temp(instruction, this->position_);
+				});
 			}
 
 			// BO3 writes one of the two specular chroma values per pixel. The part that reads the parity runs for both.
@@ -684,12 +811,21 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 				else if (is_name(element.name, "TEXCOORD") && element.index == 0)
 				{
-					const auto uv = this->light_input("TEXCOORD", 0, 3);
-					if (!uv)
+					if (const auto uv = this->light_input("TEXCOORD", 0, 3))
+					{
+						put(input, *uv, "xy");
+						return;
+					}
+
+					const auto u = this->light_input("TEXCOORD", 1, 8); // models pack the coordinate
+					const auto v = this->light_input("TEXCOORD", 5, 8);
+					if (!u || !v)
 					{
 						throw std::runtime_error("the light shader has no texture coordinate");
 					}
-					put(input, *uv, "xy");
+					this->inputs_code_.mov(scratch, 1, source(input, *u, "wwww"));
+					this->inputs_code_.mov(scratch, 2, source(input, *v, "wwww"));
+					put(temp, scratch, "xy");
 				}
 				else if (is_name(element.name, "TEXCOORD") && element.index <= 3)
 				{
@@ -719,8 +855,56 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
+			// The G-buffer normal under a decal: the vertex normal, on the axis that BO3 picks for it.
+			void write_resolved_normal()
+			{
+				const auto normal = this->light_input("TEXCOORD", 1, 7);
+				if (!normal)
+				{
+					this->inputs_code_.mov(this->resolved_, 15, literal(0.5f, 0.5f, 0.0f, 0.0f));
+					return;
+				}
+
+				auto& c = this->inputs_code_;
+				const auto dots = this->work_, axis = this->work_ + 1, turned = this->work_ + 2;
+				const auto n = [&](const std::string& components) { return source(input, *normal, components); };
+				for (const auto& [mask, sign] : std::initializer_list<std::pair<std::uint32_t, std::array<float, 3>>>{
+					{1, {1.0f, 1.0f, 1.0f}}, {2, {1.0f, -1.0f, -1.0f}}, {4, {-1.0f, 1.0f, -1.0f}}, {8, {-1.0f, -1.0f, 1.0f}}})
+				{
+					c.op(D3D10_SB_OPCODE_DP3, {dest(dots, mask), n("xyzx"), literal(sign[0], sign[1], sign[2], 0.0f)});
+				}
+
+				c.mov(axis, 15, literal(1.0f, 1.0f, 1.0f, 0.0f));
+				c.mov(turned, 1, reg(dots, "xxxx"));
+				const auto pick = [&](const std::string& component, const std::array<float, 3>& sign, const float basis)
+				{
+					c.op(D3D10_SB_OPCODE_LT, {dest(turned, 2), reg(turned, "xxxx"), reg(dots, component)});
+					c.op(D3D10_SB_OPCODE_MOVC, {dest(axis, 15), reg(turned, "yyyy"), literal(sign[0], sign[1], sign[2], basis / 3.0f), reg(axis, "xyzw")});
+					c.op(D3D10_SB_OPCODE_MAX, {dest(turned, 1), reg(turned, "xxxx"), reg(dots, component)});
+				};
+				pick("yyyy", {1.0f, -1.0f, -1.0f}, 1.0f);
+				pick("zzzz", {-1.0f, 1.0f, -1.0f}, 2.0f);
+				pick("wwww", {-1.0f, -1.0f, 1.0f}, 3.0f);
+
+				c.mul(turned, 7, n("xyzx"), reg(axis, "xyzx"));
+				c.op(D3D10_SB_OPCODE_DP3, {dest(dots, 1), reg(turned, "xyzx"), literal(0.408248f, -0.816497f, 0.408248f, 0.0f)});
+				c.op(D3D10_SB_OPCODE_DP3, {dest(dots, 2), reg(turned, "xyzx"), literal(-0.707107f, 0.0f, 0.707107f, 0.0f)});
+				c.op(D3D10_SB_OPCODE_DP3, {dest(dots, 4), reg(turned, "xyzx"), literal(0.57735f, 0.57735f, 0.57735f, 0.0f)});
+				c.add(dots, 4, reg(dots, "zzzz"), literal(1.0f));
+				c.op(D3D10_SB_OPCODE_RSQ, {dest(dots, 4), reg(dots, "zzzz")});
+				c.mul(dots, 3, reg(dots, "xyxx"), reg(dots, "zzzz"));
+				c.mad(this->resolved_, 3, reg(dots, "xyxx"), literal(1.0f / 1.7f), literal(0.5f));
+				c.mov(this->resolved_, 4, literal(0.0f));
+				c.mov(this->resolved_, 8, reg(axis, "wwww"));
+			}
+
 			void write_inputs()
 			{
+				if (this->options_.resolved_normal)
+				{
+					this->write_resolved_normal();
+				}
+
 				for (const auto slot : this->read_inputs_)
 				{
 					for (const auto& element : this->surface_inputs_.at(slot))
@@ -757,9 +941,9 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.add(n, 4, reg(n, "zzzz"), reg(p, "yyyy"));
 				c.mad(n, 2, reg(p, "xxxx"), literal(-2.0f), reg(p, "zzzz"));
 
-				if (!this->options_.decal)
+				if (!this->options_.decal || this->options_.resolved_normal)
 				{
-					c.mad(axis, 8, reg(target, "wwww"), literal(3.0f), literal(0.5f));
+					c.mad(axis, 8, reg(this->options_.decal ? this->resolved_ : target, "wwww"), literal(3.0f), literal(0.5f));
 					c.op(D3D10_SB_OPCODE_ROUND_NI, {dest(axis, 8), reg(axis, "wwww")});
 					c.op(D3D10_SB_OPCODE_EQ, {dest(axis, 7), reg(axis, "wwww"), literal(1.0f, 2.0f, 3.0f, 0.0f)});
 					const auto flip = [&](const std::uint32_t mask, const std::string& component, const std::string& a, const std::string& b)

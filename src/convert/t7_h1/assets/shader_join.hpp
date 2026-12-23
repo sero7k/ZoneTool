@@ -13,6 +13,7 @@ namespace zonetool::t7::converter::h1::shader_join
 	struct options
 	{
 		std::set<std::uint32_t> srgb_textures;
+		std::optional<std::uint32_t> resolved_normal;
 		bool decal = false;
 		std::uint32_t constants_row = 0;
 	};

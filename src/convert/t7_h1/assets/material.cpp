@@ -24,6 +24,8 @@ namespace zonetool::t7::converter::h1::material
 			binding_sampler = 3,
 		};
 
+		constexpr auto resolved_normal = "resolvedNormal";
+
 		struct source_shader
 		{
 			std::shared_ptr<shader_eval::program> program;
@@ -197,7 +199,7 @@ namespace zonetool::t7::converter::h1::material
 			std::map<std::uint32_t, texture_input> result;
 			for (const auto& binding : shader.program->bindings())
 			{
-				if (binding.input_type != binding_texture)
+				if (binding.input_type != binding_texture || binding.name == resolved_normal)
 				{
 					continue;
 				}
@@ -234,6 +236,10 @@ namespace zonetool::t7::converter::h1::material
 			result.decal = decal;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
+			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
+			{
+				result.resolved_normal = binding->bind_point;
+			}
 
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)
