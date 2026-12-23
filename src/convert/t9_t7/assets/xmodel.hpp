@@ -20,10 +20,19 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<std::vector<Material*>> materials;
 	};
 
+	struct kept_bone
+	{
+		std::string name;
+		const DObjAnimMat* rest;
+	};
+
 	struct physical_options // a model that moves or breaks
 	{
 		float scale = 1.0f;
-		std::optional<std::uint32_t> only_bone;
+		std::vector<kept_bone> bones; // after the root, all children of it
+		std::vector<std::uint32_t> bone_map; // T9 bone to the bone of the converted model
+		const XModel* wreck = nullptr;
+		std::uint32_t wreck_bone = 0;
 	};
 
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
@@ -34,6 +43,6 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
-	bool dump_physical(const XModel* asset, const std::string& output_name, float scale);
+	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options);
 	bool dump_animated(const XModel* asset, const std::string& output_name);
 }

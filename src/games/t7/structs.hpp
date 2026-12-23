@@ -2346,42 +2346,54 @@ namespace zonetool::t7
 		std::uint32_t limits[9];
 	};
 
-	struct DestructibleStage
+	struct DestructibleStage // sub_142379930, sub_14237A290
 	{
-		scr_string_t unknown0;
-		scr_string_t unknown4[4];
-		char unknown14[0xC];
-		FxEffectDef* fx20;
-		scr_string_t unknown28;
+		scr_string_t showBone;
+		scr_string_t cosmeticBones[4];
+		float breakHealth;
+		float maxTime;
+		std::uint32_t flags;
+		FxEffectDef* effect;
+		scr_string_t effectTag;
 		scr_string_t unknown2C;
-		FxEffectDef* fx30;
-		scr_string_t unknown38;
+		FxEffectDef* breakEffect;
+		scr_string_t breakEffectTag;
 		char unknown3C[4];
-		const char* string40;
-		const char* string48;
-		const char* string50;
-		XModel* models[3];
+		const char* breakSound;
+		const char* breakNotify;
+		const char* loopSound;
+		XModel* spawnModels[3];
 		PhysPreset* physPreset;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char unknown348[0x20];
+		std::uint8_t parentPiece;
+		char unknown349[3];
+		float parentDamage;
+		float bulletDamageScale;
+		float explosiveDamageScale;
+		float meleeDamageScale;
+		float impactDamageScale;
+		float entityDamageScale;
+		char unknown364[4];
 		PhysConstraints* physConstraints;
-		char unknown370[8];
-		const char* string378;
-		FxEffectDef* fx380;
-		const char* string388;
-		scr_string_t unknown390;
-		char unknown394[0x34];
+		std::int32_t health;
+		char unknown374[4];
+		const char* damageSound;
+		FxEffectDef* burnEffect;
+		const char* burnSound;
+		scr_string_t label;
+		XPartBits stageBones; // hidden before the present stage is shown (sub_14237B5F0)
+		char unknown3C4[4];
 	};
 
 	struct DestructibleDef
 	{
 		const char* name;
-		XModel* model8;
-		XModel* model10;
+		XModel* model;
+		XModel* unknown10;
 		std::uint32_t pieceCount;
 		char unknown1C[4];
 		DestructiblePiece* pieces;
@@ -6156,7 +6168,7 @@ namespace zonetool::t7
 	static_assert(sizeof(Glasses) == 0x58);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
-	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);
+	static_assert(offsetof(DestructiblePiece, label) == 0x390);
 	static_assert(sizeof(DestructiblePiece) == 0x3C8);
 	static_assert(sizeof(DestructibleDef) == 0x30);
 	static_assert(sizeof(XModelAlias) == 0x198);

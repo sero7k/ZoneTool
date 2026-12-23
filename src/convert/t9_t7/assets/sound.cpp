@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "destructibles.hpp"
 #include "glasses.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
@@ -340,7 +341,9 @@ namespace zonetool::t9::converter::t7::sound
 				wanted[name] = {name, looping};
 			}
 
-			for (const auto hash : glasses::find_sounds(glasses))
+			auto hashes = glasses::find_sounds(glasses);
+			std::ranges::copy(destructibles::find_sounds(entities), std::back_inserter(hashes));
+			for (const auto hash : hashes)
 			{
 				wanted[xhash_name(hash)] = {material::find_stock_sound_name(hash), false};
 			}

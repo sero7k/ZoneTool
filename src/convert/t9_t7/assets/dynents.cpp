@@ -36,7 +36,7 @@ namespace zonetool::t9::converter::t7::dynents
 		std::string dump_model(const XModel* model, const float scale)
 		{
 			const auto name = xhash_name(model->name) + (scale == 1.0f ? "_dyn" : std::format("_dyn_{}", std::lround(scale * 1000.0f)));
-			return xmodel::dump_physical(model, name, scale) ? name : std::string{};
+			return xmodel::dump_physical(model, name, {scale}) ? name : std::string{};
 		}
 
 		target::XModel* make_model(const XModel* model, const float scale, utils::memory::allocator& allocator)

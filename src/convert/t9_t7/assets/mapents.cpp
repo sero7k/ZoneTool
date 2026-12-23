@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "destructibles.hpp"
 #include "mapents.hpp"
 #include "clipmap.hpp"
 #include "reference_map.hpp"
@@ -687,7 +688,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
 			const std::vector<glasses::pane>& panes, const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects,
 			const std::vector<navmesh::jump>& jumps, const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference,
-			const std::string& map_name)
+			const std::vector<entity>& vehicles, const std::string& map_name)
 		{
 			std::string world_text;
 			std::string text;
@@ -794,6 +795,7 @@ namespace zonetool::t9::converter::t7::mapents
 				}
 			}
 
+			extra.insert(extra.end(), vehicles.begin(), vehicles.end());
 			for (const auto& entity : extra)
 			{
 				text += make_entity_text(entity);
@@ -1093,7 +1095,7 @@ namespace zonetool::t9::converter::t7::mapents
 			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
 		}
 
-		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference, map_name);
+		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference, destructibles::make_entities(entities), map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);
