@@ -201,6 +201,7 @@ namespace zonetool::t7::converter::h1::techset
 			shader_join::options options_;
 			std::unordered_map<std::string, joined_technique> techniques_;
 			std::unordered_map<std::string, std::optional<shader_join::result>> shaders_;
+			std::unordered_set<std::string> reasons_;
 
 			target::MaterialTechnique* convert_technique(const target::MaterialTechnique* light, const std::int32_t index)
 			{
@@ -309,7 +310,10 @@ namespace zonetool::t7::converter::h1::techset
 					}
 					catch (const std::exception& e)
 					{
-						ZONETOOL_WARNING("Techset \"%s\": cannot join \"%s\": %s", this->out_.name.data(), light_name.data(), e.what());
+						if (this->reasons_.insert(e.what()).second)
+						{
+							ZONETOOL_WARNING("Techset \"%s\": cannot join \"%s\": %s", this->out_.name.data(), light_name.data(), e.what());
+						}
 					}
 				}
 

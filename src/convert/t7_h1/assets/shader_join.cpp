@@ -269,6 +269,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> light_inputs_;
 			std::map<std::uint32_t, std::uint32_t> input_masks_;
 
+			std::set<std::uint32_t> flat_inputs_;
 			std::map<std::uint32_t, std::vector<surface_input>> surface_inputs_;
 			std::set<std::uint32_t> read_inputs_;
 			bool reads_face_ = false;
@@ -464,6 +465,10 @@ namespace zonetool::t7::converter::h1::shader_join
 					break;
 				case D3D10_SB_OPCODE_DCL_INPUT_PS:
 					this->read_inputs_.insert(declared_slot(instruction));
+					if (instruction.opcode.controls == D3D10_SB_INTERPOLATION_CONSTANT)
+					{
+						this->flat_inputs_.insert(declared_slot(instruction));
+					}
 					break;
 				case D3D10_SB_OPCODE_DCL_RESOURCE:
 				{
@@ -792,7 +797,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				return found->second;
 			}
 
-			void write_input(const surface_input& element, const std::uint32_t to)
+			void write_input(const surface_input& element, const std::uint32_t to, const bool flat)
 			{
 				const auto put = [&](const std::uint32_t type, const std::uint32_t from, const std::string_view components)
 				{
@@ -873,6 +878,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				else if (is_name(element.name, "UVOFFSETS"))
 				{
 					put_default({}); // frac(instance origin * 0.1), 0 for the world
+				}
+				else if (flat && !this->options_.zero_buffers.empty())
+				{
+					put_default({}); // index into a zero buffer
 				}
 				else if (!is_name(element.name, "SV_Position"))
 				{
@@ -955,7 +964,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					for (const auto& element : this->surface_inputs_.at(slot))
 					{
-						this->write_input(element, this->inputs_ + slot);
+						this->write_input(element, this->inputs_ + slot, this->flat_inputs_.contains(slot));
 					}
 				}
 
