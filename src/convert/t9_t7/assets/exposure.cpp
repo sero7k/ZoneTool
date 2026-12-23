@@ -360,7 +360,22 @@ namespace zonetool::t9::converter::t7::exposure
 			return result;
 		}
 
-		std::vector<view_block> trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
+		bool is_near_camera(const view_block& block, const std::optional<mapents::minimap_frame>& area)
+		{
+			const auto margin = 1024.0f;
+			for (auto axis = 0; area && axis < 2; axis++)
+			{
+				if (block.center[axis] + block.half[axis] < area->mins[axis] - margin || block.center[axis] - block.half[axis] > area->maxs[axis] + margin)
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		std::vector<view_block> trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+			const std::optional<mapents::minimap_frame>& camera_area)
 		{
 			const triangle_tree tree(std::move(triangles));
 			const cube_finder finder(cubes, mins, maxs);
@@ -388,7 +403,10 @@ namespace zonetool::t9::converter::t7::exposure
 					block.center[axis] = mins[axis] + (position[axis] * 2 + 1) * block.half[axis];
 				}
 
-				blocks.push_back(std::move(block));
+				if (is_near_camera(block, camera_area))
+				{
+					blocks.push_back(std::move(block));
+				}
 			}
 
 			std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](view_block& block)
@@ -449,10 +467,16 @@ namespace zonetool::t9::converter::t7::exposure
 			return blocks;
 		}
 
-		std::uint64_t get_key(const std::vector<triangle>& triangles, const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs)
+		std::uint64_t get_key(const std::vector<triangle>& triangles, const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs,
+			const std::optional<mapents::minimap_frame>& camera_area)
 		{
 			fingerprint key;
-			key.add_value(1u).add_value(mins).add_value(maxs); // revision
+			key.add_value(2u).add_value(mins).add_value(maxs); // revision
+			if (camera_area)
+			{
+				key.add_value(camera_area->mins).add_value(camera_area->maxs);
+			}
+
 			key.add({reinterpret_cast<const char*>(triangles.data()), triangles.size() * sizeof(triangle)});
 			for (const auto& cube : cubes)
 			{
@@ -512,16 +536,17 @@ namespace zonetool::t9::converter::t7::exposure
 		return std::exp(sum / (4 * view_width * view_height));
 	}
 
-	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
+	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+		const std::optional<mapents::minimap_frame>& camera_area)
 	{
 		const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / "exposure_views.bin";
-		const auto key = get_key(triangles, cubes, mins, maxs);
+		const auto key = get_key(triangles, cubes, mins, maxs, camera_area);
 		if (is_dump_current(path, key))
 		{
 			return load_blocks(path);
 		}
 
-		auto blocks = trace_views(std::move(triangles), cubes, mins, maxs);
+		auto blocks = trace_views(std::move(triangles), cubes, mins, maxs, camera_area);
 		save_blocks(path, blocks);
 		update_dump_cache(path, key);
 		return blocks;

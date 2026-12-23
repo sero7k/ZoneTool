@@ -1,5 +1,7 @@
 #pragma once
 
+#include "mapents.hpp"
+
 namespace zonetool::t9::converter::t7::exposure
 {
 	using triangle = std::array<float, 9>;
@@ -22,5 +24,6 @@ namespace zonetool::t9::converter::t7::exposure
 	inline constexpr auto cube_size = 32u;
 
 	float measure_horizon(const light_cube& cube);
-	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs);
+	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+		const std::optional<mapents::minimap_frame>& camera_area);
 }

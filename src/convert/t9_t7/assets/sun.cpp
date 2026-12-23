@@ -1198,7 +1198,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, const Districts* districts,
-			const TerrainRegionList* terrain, const std::string& map_name, utils::memory::allocator& allocator)
+			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto cubes = read_light_cubes(group);
 			if (!cubes)
@@ -1259,7 +1259,7 @@ namespace zonetool::t9::converter::t7::sun
 			});
 
 			const auto triangle_count = triangles.size();
-			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs);
+			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
 			grid.baseValue = map_light;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
@@ -2170,7 +2170,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, *source_state, asset, terrain, map_name, allocator);
+			set_exposure_probes(main, *probe_group, *source_state, asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{
