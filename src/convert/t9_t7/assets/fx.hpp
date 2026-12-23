@@ -11,6 +11,7 @@ namespace zonetool::t9::converter::t7::fx
 		float scale;
 	};
 
+	void set_world(const GfxWorld* world);
 	std::string dump(const FxEffectDef* asset);
 	std::string dump_rattle(const DynModel* source, std::uint32_t index);
 	std::vector<placed_effect> dump_placed(const StaticLevelFxList* asset, const std::string& map_name);

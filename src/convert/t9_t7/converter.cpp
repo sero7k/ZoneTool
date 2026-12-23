@@ -418,6 +418,7 @@ namespace zonetool::convert::t9_t7
 			std::vector<zonetool::t9::converter::t7::navmesh::jump> jumps;
 			if (zone_districts)
 			{
+				zonetool::t9::converter::t7::fx::set_world(zonetool::t9::converter::t7::gfxworld::find_world(zone_districts));
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_effects, zone_name);
 				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map, zone_entities, panes, brush_meshes);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
