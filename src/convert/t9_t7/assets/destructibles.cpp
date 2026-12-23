@@ -285,7 +285,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				piece.explosiveDamageScale = source.damageScales[1];
 				piece.meleeDamageScale = source.damageScales[2];
 				piece.impactDamageScale = source.damageScales[3];
-				piece.entityDamageScale = source.damageScales[4];
+				piece.entityDamageScale = source.damageScales[4] * (this->explodes_ ? 0.5f : 1.0f); // no wreck if a bullet kills the entity (sub_14235C8B0)
 				piece.health = source.health;
 				return piece;
 			}
