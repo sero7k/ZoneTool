@@ -23,7 +23,7 @@ namespace zonetool::t9::converter::t7::clutter
 					this->picture = zonetool::t9::load_image(loaded ? loaded : grid.image);
 				}
 
-				if (this->picture && this->picture->GetMetadata().format != DXGI_FORMAT_R16_UNORM)
+				if (!grid.unitsPerTexel || (this->picture && this->picture->GetMetadata().format != DXGI_FORMAT_R16_UNORM))
 				{
 					this->picture.reset();
 				}
@@ -34,22 +34,24 @@ namespace zonetool::t9::converter::t7::clutter
 				return this->picture.has_value();
 			}
 
-			float get(const float u, const float v) const
+			float get(const float x, const float y) const // the picture covers the whole terrain, its rows run north
 			{
 				const auto& image = *this->picture->GetImage(0, 0, 0);
-				const auto x = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(image.width - 1);
-				const auto y = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(image.height - 1);
-				const auto left = std::min(static_cast<std::size_t>(x), image.width - 2);
-				const auto top = std::min(static_cast<std::size_t>(y), image.height - 2);
-				const auto read = [&](const std::size_t column, const std::size_t row)
+				const auto units = static_cast<float>(this->grid.unitsPerTexel);
+				const auto column = std::clamp((x - this->grid.matrix[3][0]) / units + static_cast<float>(image.width - 1) * 0.5f, 0.0f, static_cast<float>(image.width - 1));
+				const auto row = std::clamp((y - this->grid.matrix[3][1]) / units + static_cast<float>(image.height - 1) * 0.5f, 0.0f, static_cast<float>(image.height - 1));
+				const auto left = std::min(static_cast<std::size_t>(column), image.width - 2);
+				const auto low = std::min(static_cast<std::size_t>(row), image.height - 2);
+				const auto read = [&](const std::size_t texel_x, const std::size_t texel_y)
 				{
-					return static_cast<float>(reinterpret_cast<const std::uint16_t*>(image.pixels + row * image.rowPitch)[column]);
+					return static_cast<float>(reinterpret_cast<const std::uint16_t*>(image.pixels + texel_y * image.rowPitch)[texel_x]);
 				};
 
-				const auto upper = std::lerp(read(left, top), read(left + 1, top), x - static_cast<float>(left));
-				const auto lower = std::lerp(read(left, top + 1), read(left + 1, top + 1), x - static_cast<float>(left));
-				return this->grid.heightMin + std::lerp(upper, lower, y - static_cast<float>(top)) / 65535.0f * this->grid.heightRange;
+				const auto south = std::lerp(read(left, low), read(left + 1, low), column - static_cast<float>(left));
+				const auto north = std::lerp(read(left, low + 1), read(left + 1, low + 1), column - static_cast<float>(left));
+				return this->grid.heightMin + std::lerp(south, north, row - static_cast<float>(low)) / 65535.0f * this->grid.heightRange;
 			}
+
 
 		private:
 			const GfxWorldImageEntry& grid;
@@ -115,11 +117,11 @@ namespace zonetool::t9::converter::t7::clutter
 			auto* origin = plant.placement.origin;
 			origin[0] = grid.matrix[3][0] + (u - 0.5f) * grid.size[0];
 			origin[1] = grid.matrix[3][1] - (v - 0.5f) * grid.size[1];
-			origin[2] = grid.matrix[3][2] + heights.get(u, v);
+			origin[2] = grid.matrix[3][2] + heights.get(origin[0], origin[1]);
 
-			const auto step = grid.texelSize[0];
-			const auto slope_x = (heights.get(u + step, v) - heights.get(u - step, v)) / (2.0f * step * grid.size[0]);
-			const auto slope_y = (heights.get(u, v - step) - heights.get(u, v + step)) / (2.0f * step * grid.size[1]);
+			const auto step = static_cast<float>(grid.unitsPerTexel);
+			const auto slope_x = (heights.get(origin[0] + step, origin[1]) - heights.get(origin[0] - step, origin[1])) / (2.0f * step);
+			const auto slope_y = (heights.get(origin[0], origin[1] + step) - heights.get(origin[0], origin[1] - step)) / (2.0f * step);
 			const auto normal = DirectX::XMVector3Normalize(DirectX::XMVectorSet(-slope_x, -slope_y, 1.0f, 0.0f));
 			const auto up = DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f);
 			const auto tilt = DirectX::XMQuaternionNormalize(DirectX::XMVectorSetW(DirectX::XMVector3Cross(up, normal), 1.0f + DirectX::XMVectorGetZ(normal)));
