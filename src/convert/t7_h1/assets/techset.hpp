@@ -29,6 +29,8 @@ namespace zonetool::t7::converter::h1::techset
 		bool decal;
 		bool blend;
 		bool forward;
+		bool emission;
+		bool only_emission;
 		bool alpha_test;
 		bool model;
 	};
@@ -42,6 +44,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::unordered_set<std::int32_t> joined;
 		std::map<std::uint32_t, std::uint32_t> sampler_textures;
 		std::uint32_t constant_rows;
+		bool emission;
 	};
 
 	const converted* get(const surface& source);

@@ -16,6 +16,8 @@ namespace zonetool::t7::surface_shader
 		const MaterialPixelShader* shader; // the permutation with the debug overrides
 		std::uint32_t technique;
 		bool blend;
+		bool additive;
+		bool decal;
 	};
 
 	std::optional<surface> find(const Material* material);

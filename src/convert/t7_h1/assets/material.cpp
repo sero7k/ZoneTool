@@ -5,8 +5,10 @@
 #include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/include.hpp>
 #include <t7_iw7/forward_surface.hpp>
+#include <t7_iw7/map_common.hpp>
 #include <t7_iw7/shader_eval.hpp>
 #include <t7_iw7/assets/gfximage.hpp>
+#include <t7_iw7/assets/world_material_bake.hpp>
 
 #include <DirectXTex.h>
 #include <utils/cryptography.hpp>
@@ -19,6 +21,8 @@ namespace zonetool::t7::converter::h1::material
 		namespace stage = zonetool::iw7::converter::h1;
 		namespace shader_eval = zonetool::t7::converter::iw7::shader_eval;
 		namespace forward_surface = zonetool::t7::converter::iw7::forward_surface;
+		namespace bake = zonetool::t7::converter::iw7::world_material::bake;
+		namespace map = zonetool::t7::converter::iw7::map;
 
 		enum binding_type : std::uint32_t
 		{
@@ -35,6 +39,8 @@ namespace zonetool::t7::converter::h1::material
 			std::shared_ptr<shader_eval::program> program;
 			std::string bytecode;
 			bool alpha_test;
+			bool emission;
+			bool only_emission;
 		};
 
 		struct draw
@@ -44,6 +50,7 @@ namespace zonetool::t7::converter::h1::material
 			bool decal;
 			bool blend;
 			bool forward;
+			bool layered;
 		};
 
 		struct texture_input
@@ -89,7 +96,7 @@ namespace zonetool::t7::converter::h1::material
 			const auto [entry, inserted] = shaders.try_emplace(shader);
 			if (inserted)
 			{
-				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
 				if (cut.bytecode.empty())
 				{
 					shaders.erase(entry);
@@ -98,6 +105,8 @@ namespace zonetool::t7::converter::h1::material
 
 				entry->second.program = shader_eval::program::parse(cut.bytecode.data(), cut.bytecode.size());
 				entry->second.bytecode.assign(cut.bytecode.begin(), cut.bytecode.end());
+				entry->second.emission = cut.emission;
+				entry->second.only_emission = cut.only_emission;
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -329,6 +338,8 @@ namespace zonetool::t7::converter::h1::material
 			result.decal = draw.decal;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
+			result.emission = shader.emission;
+			result.only_emission = shader.only_emission;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
@@ -538,7 +549,7 @@ namespace zonetool::t7::converter::h1::material
 			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
 		}
 
-		void convert(const Material* asset, const std::string& name, const source_shader& shader, const std::string& constants, const draw& draw, const bool model)
+		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.forward);
 			const auto* techset = techset::get(make_surface(shader, textures, draw, model));
@@ -552,13 +563,20 @@ namespace zonetool::t7::converter::h1::material
 				throw std::runtime_error("the material has no constant buffer");
 			}
 
+			if (techset->emission)
+			{
+				const vec4_t scale{map::bo3_light_scale, map::bo3_light_scale * bake::get_rel_hdr_exposure(asset), 0.0f, 0.0f};
+				constants.resize(techset->constant_rows * sizeof(scale));
+				std::memcpy(constants.data() + constants.size() - sizeof(scale), &scale, sizeof(scale));
+			}
+
 			utils::memory::allocator allocator;
 			auto* material = allocator.allocate<target::Material>();
 			*material = *techset->stock;
 			material->info.name = allocator.duplicate_string(name);
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
 			material->techniqueSet = techset->techset;
-			if (draw.decal)
+			if (draw.decal || draw.layered)
 			{
 				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
 			}
@@ -576,13 +594,19 @@ namespace zonetool::t7::converter::h1::material
 		{
 			if (const auto surface = surface_shader::find(asset))
 			{
-				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal}, model);
+				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
 				return true;
 			}
 
 			if (const auto lit = surface_shader::find_forward(asset))
 			{
-				convert(asset, name, get_forward_shader(lit->shader), std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend, true}, model);
+				const auto& shader = get_forward_shader(lit->shader);
+				if (lit->additive && !shader.only_emission)
+				{
+					return false;
+				}
+
+				convert(asset, name, shader, std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend, true, lit->decal}, model);
 				return true;
 			}
 

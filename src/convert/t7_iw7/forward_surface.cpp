@@ -658,7 +658,133 @@ namespace zonetool::t7
 				float literal[4]{};
 			};
 
-			surface_program make(const std::uint8_t* data, const std::size_t size)
+			struct emission_source
+			{
+				std::size_t index;
+				detail::operand_t color;
+				detail::operand_t relative;
+			};
+
+			// movc color, relativeHDR, color * brightness, color
+			std::optional<emission_source> find_emission(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			{
+				const auto* globals = parsed.find_cbuffer("$Globals");
+				const auto* binding = parsed.find_binding("$Globals", 0);
+				if (!globals || !binding)
+				{
+					return {};
+				}
+				const auto variable = std::ranges::find(globals->variables, "relativeHDR", &shader_eval::cbuffer_variable::name);
+				if (variable == globals->variables.end())
+				{
+					return {};
+				}
+
+				const auto row = variable->offset / 16;
+				const auto component = variable->offset % 16 / 4;
+				std::vector<int> depth_of(instructions.size());
+				std::optional<std::size_t> at;
+				auto depth = 0;
+				for (std::size_t i = 0; i < instructions.size(); i++)
+				{
+					const auto& ins = instructions[i];
+					depth -= is_block_end(ins.opcode.type) ? 1 : 0;
+					depth_of[i] = depth;
+					depth += is_block_start(ins.opcode.type) ? 1 : 0;
+					if (ins.opcode.type != D3D10_SB_OPCODE_MOVC)
+					{
+						continue;
+					}
+					const auto& flag = ins.operands[1];
+					if (flag.type != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER || flag.dimension != 2 || flag.indices[0].value.uint32 != binding->bind_point
+						|| flag.indices[1].value.uint32 != row || static_cast<std::uint32_t>(flag.components.names[0]) != component)
+					{
+						continue;
+					}
+					if (at || depth_of[i] != 0)
+					{
+						return {};
+					}
+					at = i;
+				}
+				if (!at)
+				{
+					return {};
+				}
+
+				const auto& color = instructions[*at].operands[3];
+				const auto components = components_of(instructions[*at].operands[0]);
+				if (color.type != D3D10_SB_OPERAND_TYPE_TEMP || !color.extensions.empty() || components.size() < 3)
+				{
+					return {};
+				}
+				std::vector<std::uint32_t> from;
+				for (auto c = 0u; c < 3; c++)
+				{
+					from.push_back(static_cast<std::uint32_t>(color.components.names[components[c]]));
+				}
+
+				const auto temp = color.indices[0].value.uint32;
+				for (auto i = *at; i-- > 0;)
+				{
+					const auto written = std::ranges::count_if(from, [&](const std::uint32_t c) { return writes(instructions[i], { temp, c }); });
+					if (written == 0)
+					{
+						continue;
+					}
+					if (written != 3 || depth_of[i] != 0)
+					{
+						return {};
+					}
+					return emission_source{ i, detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, swizzle_of(from), { temp }), instructions[*at].operands[1] };
+				}
+				return {};
+			}
+
+			struct block
+			{
+				std::size_t first;
+				std::size_t last;
+			};
+
+			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal.
+			std::vector<block> find_decal_loops(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			{
+				const auto* binding = parsed.find_binding("visibleDecals", 2);
+				if (!binding)
+				{
+					return {};
+				}
+
+				std::vector<block> result;
+				std::size_t first = 0;
+				auto depth = 0;
+				auto reads = false;
+				for (std::size_t i = 0; i < instructions.size(); i++)
+				{
+					const auto& ins = instructions[i];
+					if (is_declaration(ins.opcode.type))
+					{
+						continue;
+					}
+					if (is_block_start(ins.opcode.type) && depth++ == 0)
+					{
+						first = i;
+						reads = false;
+					}
+					reads |= std::ranges::any_of(ins.operands, [&](const detail::operand_t& operand)
+					{
+						return operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE && operand.indices[0].value.uint32 == binding->bind_point;
+					});
+					if (is_block_end(ins.opcode.type) && --depth == 0 && reads)
+					{
+						result.push_back({ first, i });
+					}
+				}
+				return result;
+			}
+
+			surface_program make(const std::uint8_t* data, const std::size_t size, const bool with_emission)
 			{
 				surface_program result{};
 				if (size < 32 || std::memcmp(data, "DXBC", 4) != 0)
@@ -866,8 +992,23 @@ namespace zonetool::t7
 					}
 				}
 
+				const auto emission = with_emission ? find_emission(*parsed, instructions) : std::nullopt;
+				if (emission && !result.labelled && !result.from_decal_blend && !result.anchored)
+				{
+					for (const auto r : { role::albedo, role::alpha, role::specular, role::gloss })
+					{
+						set_literal(static_cast<std::uint32_t>(r), 0.0f, 0.0f, 0.0f, 0.0f);
+					}
+					set_literal(static_cast<std::uint32_t>(role::normal), 0.0f, 0.0f, 1.0f, 0.0f);
+					set_literal(occlusion, 1.0f, 1.0f, 1.0f, 1.0f);
+					result.only_emission = true;
+				}
+				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
+				result.emission = emission.has_value();
+				const auto target_count = emission ? 4u : 3u;
+
 				std::string missing;
-				std::size_t last = 0;
+				std::size_t last = emission ? emission->index : 0;
 				for (auto r = 0u; r < role_count; r++)
 				{
 					const auto& s = sources[r];
@@ -911,8 +1052,23 @@ namespace zonetool::t7
 				}
 				std::vector<detail::instruction_t> out;
 				std::vector<D3D10_SB_OPCODE_TYPE> open_blocks;
+				const auto keep_emission = [&](const std::size_t i)
+				{
+					if (emission && emission->index == i)
+					{
+						out.push_back(mov(detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, 0x7u, { first_temp + role_count }), emission->color));
+					}
+				};
 				for (std::size_t i = 0; i <= last; i++)
 				{
+					if (i > 0)
+					{
+						keep_emission(i - 1);
+					}
+					if (std::ranges::any_of(decals, [&](const block& loop) { return i >= loop.first && i <= loop.last; }))
+					{
+						continue;
+					}
 					auto ins = instructions[i];
 					if (ins.opcode.type == D3D10_SB_OPCODE_IF)
 					{
@@ -932,7 +1088,7 @@ namespace zonetool::t7
 					}
 					if (i == *temps_at)
 					{
-						ins.operands[0].custom.u.value = first_temp + role_count;
+						ins.operands[0].custom.u.value = first_temp + role_count + (emission ? 1 : 0);
 					}
 					if (i == *code_at && conditional_occlusion)
 					{
@@ -964,7 +1120,7 @@ namespace zonetool::t7
 						out.push_back(std::move(ins));
 						if (i == *output_at)
 						{
-							for (auto target = 1u; target < 3; target++)
+							for (auto target = 1u; target < target_count; target++)
 							{
 								if (!(declared_targets & (1u << target)))
 								{
@@ -997,6 +1153,7 @@ namespace zonetool::t7
 					}
 				}
 
+				keep_emission(last);
 				while (!open_blocks.empty())
 				{
 					out.push_back(detail::create_instruction(open_blocks.back()));
@@ -1021,6 +1178,12 @@ namespace zonetool::t7
 				put(role::gloss, 1, 0x8);
 				put(role::specular, 2, 0x7);
 				put(role::occlusion, 2, 0x8);
+				if (emission)
+				{
+					out.push_back(mov(detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 0x7u, { 3u }),
+						detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, std::string("xyzx"), { first_temp + role_count })));
+					out.push_back(mov(detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 0x8u, { 3u }), emission->relative));
+				}
 				out.push_back(detail::create_instruction(D3D10_SB_OPCODE_RET));
 
 				for (auto& ins : out)
@@ -1048,7 +1211,7 @@ namespace zonetool::t7
 					throw std::runtime_error("the permutation's output signature is not render targets 0-2 as declared");
 				}
 				const auto template_element = osgn.front();
-				for (auto target = 1u; target < 3; target++)
+				for (auto target = 1u; target < target_count; target++)
 				{
 					if (!(signed_targets & (1u << target)))
 					{
@@ -1067,14 +1230,14 @@ namespace zonetool::t7
 				auto targets = 0u;
 				for (const auto& e : cut->outputs())
 				{
-					if (!_stricmp(e.semantic.data(), "SV_TARGET") && e.semantic_index < 3 && e.reg == e.semantic_index && e.mask == 0xF)
+					if (!_stricmp(e.semantic.data(), "SV_TARGET") && e.semantic_index < target_count && e.reg == e.semantic_index && e.mask == 0xF)
 					{
 						targets |= 1u << e.semantic_index;
 					}
 				}
-				if (targets != 7)
+				if (targets != (1u << target_count) - 1)
 				{
-					throw std::runtime_error("the cut program does not declare render targets 0-2");
+					throw std::runtime_error("the cut program does not declare its render targets");
 				}
 
 				result.bytecode.assign(p, p + bytes.size());
@@ -1189,19 +1352,20 @@ namespace zonetool::t7
 
 			std::mutex mutex;
 			std::unordered_map<const std::uint8_t*, std::unique_ptr<surface_program>> programs;
+			std::unordered_map<const std::uint8_t*, std::unique_ptr<surface_program>> emission_programs;
 			std::unordered_map<const std::uint8_t*, std::unique_ptr<surface_program>> coverage_programs;
 		}
 
-		const surface_program& get(const std::uint8_t* bytecode, const std::size_t size)
+		const surface_program& get(const std::uint8_t* bytecode, const std::size_t size, const bool emission)
 		{
 			std::lock_guard _(mutex);
-			auto& entry = programs[bytecode];
+			auto& entry = (emission ? emission_programs : programs)[bytecode];
 			if (!entry)
 			{
 				entry = std::make_unique<surface_program>();
 				try
 				{
-					*entry = make(bytecode, size);
+					*entry = make(bytecode, size, emission);
 				}
 				catch (const std::exception& e)
 				{

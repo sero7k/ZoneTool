@@ -21,6 +21,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t targets = 7;
 		bool decal = false;
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
+		bool emission = false; // target 3, added to the light
+		bool only_emission = false;
 		std::uint32_t constants_row = 0;
 	};
 
@@ -31,7 +33,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::map<std::uint32_t, std::uint32_t> samplers;
 		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
 		std::uint32_t constants_row = 0;
-		std::uint32_t constants_rows = 0;
+		std::uint32_t constants_rows = 0; // with emission, the last row is its scale and its least relative scale
 	};
 
 	constexpr std::uint32_t material_buffer = 3;

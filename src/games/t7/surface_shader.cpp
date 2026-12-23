@@ -176,12 +176,8 @@ namespace zonetool::t7::surface_shader
 			}
 
 			const auto& blend = technique->stateMap->blend[0];
-			if (blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE)
-			{
-				return {};
-			}
-
-			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO};
+			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
+				(techset->renderFlags & techset_decal) != 0};
 		}
 
 		return {};

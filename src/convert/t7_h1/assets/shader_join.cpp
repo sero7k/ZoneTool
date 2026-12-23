@@ -300,7 +300,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			const auto count = static_cast<std::int32_t>(temp_count);
 			swap_outputs(D3D10_SB_OPERAND_TYPE_OUTPUT, D3D10_SB_OPERAND_TYPE_TEMP, count);
-			code = remove_dead_code(code, {{temp_count, 15}, {temp_count + 1, 15}, {temp_count + 2, 15}});
+			code = remove_dead_code(code, {{temp_count, 15}, {temp_count + 1, 15}, {temp_count + 2, 15}, {temp_count + 3, 15}});
 			swap_outputs(D3D10_SB_OPERAND_TYPE_TEMP, D3D10_SB_OPERAND_TYPE_OUTPUT, -count);
 
 			std::set<std::pair<std::uint32_t, std::uint32_t>> used;
@@ -357,6 +357,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				this->read_light();
 				this->read_surface();
+				this->result_.constants_rows += this->options_.emission ? 1 : 0;
 				this->remove_unused();
 				this->split_pixel_parity();
 				this->write_inputs();
@@ -497,7 +498,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->face_ = this->inputs_ + 16;
 				this->position_ = this->face_ + 1;
 				this->targets_ = this->position_ + 1;
-				this->work_ = this->targets_ + 3;
+				this->work_ = this->targets_ + 4;
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
@@ -809,6 +810,39 @@ namespace zonetool::t7::converter::h1::shader_join
 				return this->body_.end();
 			}
 
+			bool adds_emission() const
+			{
+				return this->options_.emission && this->slots_.normal;
+			}
+
+			void add_emission(std::vector<instruction_t>& out, const std::uint32_t color) const
+			{
+				const auto emission = this->targets_ + 3, brightness = this->work_;
+				const auto scale = [&](const std::string& component)
+				{
+					return detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, component,
+						{material_buffer, this->result_.constants_row + this->result_.constants_rows - 1});
+				};
+
+				code c;
+				c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 1), reg(this->options_.only_emission ? emission : color, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
+				if (this->options_.only_emission)
+				{
+					c.mul(brightness, 1, reg(brightness, "xxxx"), scale("xxxx"));
+				}
+				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), scale("yyyy")});
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), scale("xxxx")});
+				c.mul(emission, 7, reg(emission, "xyzx"), reg(brightness, "xxxx"));
+				if (const auto fog = this->light_inputs_.find({"TEXCOORD", 25}); fog != this->light_inputs_.end())
+				{
+					c.mul(emission, 7, reg(emission, "xyzx"), source(input, fog->second, "xyzx"));
+				}
+				c.add(color, 7, reg(color, "xyzx"), reg(emission, "xyzx"));
+				c.op(D3D10_SB_OPCODE_MIN, {dest(color, 7), reg(color, "xyzx"), literal(65504.0f)});
+				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(color, "xyzw")});
+				out.insert(out.end(), c.list.begin(), c.list.end());
+			}
+
 			void remove_unused()
 			{
 				std::map<std::uint32_t, std::uint32_t> live;
@@ -829,6 +863,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					live[this->targets_ + 2] |= 12;
 				}
+				if (this->adds_emission())
+				{
+					live[this->targets_ + 3] = 15;
+				}
 
 				this->body_ = remove_dead_code(this->body_, std::move(live));
 				this->reads_position_ = std::ranges::any_of(this->body_, [this](const instruction_t& instruction)
@@ -847,7 +885,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 				this->other_temps_ = this->end_;
 				this->other_targets_ = this->other_temps_ + this->surface_temps_;
-				this->other_position_ = this->other_targets_ + 3;
+				this->other_position_ = this->other_targets_ + 4;
 				this->end_ = this->other_position_ + 1;
 
 				const auto block = this->find_parity_block();
@@ -992,6 +1030,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				else if (is_name(element.name, "UVOFFSETS"))
 				{
 					put_default({}); // frac(instance origin * 0.1), 0 for the world
+				}
+				else if (is_name(element.name, "OFFPOSITION") && this->light_input("TEXCOORD", 5, 7))
+				{
+					put(input, *this->light_input("TEXCOORD", 5, 7), "xyz");
 				}
 				else if (flat && !this->options_.zero_buffers.empty())
 				{
@@ -1408,7 +1450,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					temps = make(D3D10_SB_OPCODE_DCL_TEMPS, {operand_t{}});
 				}
-				temps->operands[0].custom.u.value = this->end_;
+				const auto final_color = this->end_;
+				temps->operands[0].custom.u.value = this->end_ + (this->adds_emission() ? 1 : 0);
 				out.push_back(*temps);
 
 				for (const auto* part : {&this->inputs_code_.list, &this->body_, &this->other_body_, &this->decode_code_.list})
@@ -1419,6 +1462,25 @@ namespace zonetool::t7::converter::h1::shader_join
 				for (; at < light.size(); at++)
 				{
 					auto instruction = light[at];
+					if (this->adds_emission())
+					{
+						if (instruction.opcode.type == D3D10_SB_OPCODE_RET)
+						{
+							this->add_emission(out, final_color);
+						}
+						if (this->options_.only_emission && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD)
+						{
+							continue; // alpha 0
+						}
+						for (auto& operand : instruction.operands)
+						{
+							if (operand.type == D3D10_SB_OPERAND_TYPE_OUTPUT && index_of(operand) == 0)
+							{
+								operand.type = temp;
+								index_of(operand) = final_color;
+							}
+						}
+					}
 					this->replace_samples(instruction);
 					this->replace_vertex_color(instruction);
 					out.push_back(instruction);

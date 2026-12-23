@@ -6,7 +6,9 @@
 #include <t7/xpak.hpp>
 #include <t7/zone/loader.hpp>
 #include <t7_iw7/include.hpp>
+#include <t7_iw7/assets/exposure_zones.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
 namespace zonetool::convert::t7_h1
@@ -78,6 +80,8 @@ namespace zonetool::convert::t7_h1
 		{
 			if (world)
 			{
+				stage::exposure_zones::build(world);
+				stage::world_material::measure_rel_hdr_exposure(world);
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
