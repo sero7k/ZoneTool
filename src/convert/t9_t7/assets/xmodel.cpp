@@ -47,6 +47,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			target::XModelMesh* mesh;
 			std::vector<target::XSurface> surfaces;
 			std::vector<float> surface_areas;
+			std::vector<std::uint8_t> are_extra;
 			std::vector<const Material*> materials;
 			std::vector<float> uv_densities;
 			std::vector<std::uint16_t> indices;
@@ -287,6 +288,11 @@ namespace zonetool::t9::converter::t7::xmodel
 			return result.vertices.size() <= 0xFFFF ? std::optional(std::move(result)) : std::nullopt;
 		}
 
+		bool is_extra(const model_part* part, const physical_options* physics)
+		{
+			return part && physics && std::ranges::any_of(physics->attachments, [&](const attached_model& extra) { return extra.model == part->model; });
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
 			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
 		{
@@ -490,6 +496,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				total_tris += part.tri_count;
 			}
 
+			result.are_extra.assign(parts.size(), is_extra(source, physics));
 			result.mesh = converted;
 			result.area = total_area;
 			result.triangle_count = total_tris;
@@ -508,6 +515,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			const auto move_all = [](auto& to, auto& from) { to.insert(to.end(), from.begin(), from.end()); };
 			move_all(target_mesh.surfaces, other.surfaces);
 			move_all(target_mesh.surface_areas, other.surface_areas);
+			move_all(target_mesh.are_extra, other.are_extra);
 			move_all(target_mesh.materials, other.materials);
 			move_all(target_mesh.uv_densities, other.uv_densities);
 			move_all(target_mesh.indices, other.indices);
@@ -529,7 +537,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			std::vector<std::size_t> order(count);
 			std::iota(order.begin(), order.end(), 0);
-			std::ranges::stable_sort(order, std::ranges::greater{}, [&](const std::size_t i) { return mesh.surface_areas[i]; });
+			std::ranges::stable_sort(order, std::ranges::greater{}, [&](const std::size_t i) { return std::pair(mesh.are_extra[i], mesh.surface_areas[i]); }); // number plate letters
 			auto dropped_area = 0.0f;
 			std::for_each(order.begin() + max_surfaces, order.end(), [&](const std::size_t i) { dropped_area += mesh.surface_areas[i]; });
 			order.resize(max_surfaces);
@@ -543,6 +551,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			keep(mesh.surfaces);
 			keep(mesh.surface_areas);
+			keep(mesh.are_extra);
 			keep(mesh.materials);
 			keep(mesh.uv_densities);
 			ZONETOOL_WARNING("XModelMesh \"%s\": the %zu smallest of %zu surfaces are dropped, %g %% of the area", mesh.mesh->name, count - max_surfaces, count, 100.0f * dropped_area / mesh.area);
@@ -555,7 +564,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			converted->numSurfs = static_cast<std::uint8_t>(source.surfaces.size());
 			converted->surfs = allocator.allocate_array<target::XSurface>(source.surfaces.size());
 			std::ranges::copy(source.surfaces, converted->surfs);
-			const auto& [mesh, surfaces, surface_areas, materials, uv_densities, indices, positions, vertices, weights, total_area, total_tris] = source;
+			const auto& [mesh, surfaces, surface_areas, are_extra, materials, uv_densities, indices, positions, vertices, weights, total_area, total_tris] = source;
 			std::string shared_data;
 			auto* shared = converted->shared;
 			shared->vertCount = static_cast<std::uint32_t>(vertices.size());
