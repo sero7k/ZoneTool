@@ -472,6 +472,12 @@ namespace zonetool::t9::converter::t7::material
 				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "vertexColorScale").has_value();
 		}
 
+		bool has_canopy_scatter(const Material* asset)
+		{
+			return !has_swapped_color_and_normal(asset)
+				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor").has_value();
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -506,6 +512,11 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			bases.emplace_back("lit");
+			if (has_canopy_scatter(asset) && get_layer_count(asset) == 1)
+			{
+				bases.insert(bases.begin(), wind ? "fxanim_vegetation" : "vegetation");
+			}
+
 			for (const auto& base : bases)
 			{
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
@@ -610,7 +621,7 @@ namespace zonetool::t9::converter::t7::material
 
 		std::vector<float> get_neutral_constant(const std::string_view name, const std::size_t count)
 		{
-			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale"})
+			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -618,7 +629,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -1198,7 +1209,7 @@ namespace zonetool::t9::converter::t7::material
 				{
 					const auto* color = find_color_texture(asset);
 					auto tint = color && !effect ? read_color_tint(asset) : std::nullopt;
-					const auto scatter = color && !effect ? find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor") : std::nullopt;
+					const auto scatter = color && !effect && !donor->first.contains("vegetation") ? find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor") : std::nullopt;
 					if (scatter) // TODO: a match, BO3 has no canopy scatter
 					{
 						tint = tint.value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
@@ -1664,11 +1675,11 @@ namespace zonetool::t9::converter::t7::material
 		return has_swapped_color_and_normal(resolve(source));
 	}
 
-	bool has_motion_colors(const Material* source) // vertex rgb is wind data, BO3 multiplies the colour by it (PS_gbuffer_lit 002bc6fb)
+	bool has_motion_colors(const Material* source, const std::string_view kind) // vertex rgb is wind data, BO3 multiplies the colour by it (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
 		const auto instance = read_material_instance(asset);
-		if (has_wind("mc/", asset) && get_donor_techset("mc/", asset, get_world_list(asset)).starts_with("mc/fxanim_"))
+		if (has_wind(kind, asset) && get_donor_techset(kind, asset, get_world_list(asset)).contains("/fxanim_"))
 		{
 			return false; // the shader bends the vertices by it
 		}

@@ -370,7 +370,7 @@ namespace zonetool::t9::converter::t7::xmodel
 					}
 
 					vertices.insert(vertices.end(), source_vertices, source_vertices + vertex_count);
-					if (material::has_motion_colors(result.materials[i]))
+					if (material::has_motion_colors(result.materials[i], siege_parts ? "mcs/" : "mc/"))
 					{
 						std::for_each(vertices.begin() + entry_base_vert, vertices.end(), [](XSurfaceVertex& vertex) { vertex.color |= 0xFFFFFF; });
 					}
