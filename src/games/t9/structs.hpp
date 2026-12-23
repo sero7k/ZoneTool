@@ -3234,10 +3234,12 @@ namespace zonetool::t9
 		Material* material;
 		std::uint8_t (*data)[0x16];
 		float texCoordAxes[2][4];
-		char __pad0[0x5C];
+		char __pad0[0xE];
+		std::uint8_t unknown3E;
+		char __pad1[0x4D];
 		float perceptualRoughnessRange[2];
 		float colorTint[3];
-		char __pad1[0x90];
+		char __pad2[0x90];
 	};
 
 	struct TerrainTile

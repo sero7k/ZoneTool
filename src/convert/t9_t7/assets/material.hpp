@@ -14,6 +14,12 @@ namespace zonetool::t9::converter::t7::material
 		trans,
 	};
 
+	enum class shader_stage
+	{
+		vertex,
+		pixel,
+	};
+
 	enum class glass_kind
 	{
 		none,
@@ -99,6 +105,9 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_siege(const Material* asset);
 	std::string dump_world(const Material* asset);
 	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, bool overlay);
+	bool is_terrain_grass(const Material* source);
+	std::optional<std::array<float, 2>> read_ground_tint_height(const Material* source);
+	void set_ground_blend(const Material* source, const image::ground_blend& blend);
 	std::string dump_cable();
 	std::string dump_volume_decal(const Material* source);
 	effect_settings get_effect_settings(const Material* source);

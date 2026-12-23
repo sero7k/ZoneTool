@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clutter.hpp"
+#include "terrain.hpp"
 #include "xmodel.hpp"
 
 #include <DirectXPackedVector.h>
@@ -56,6 +57,269 @@ namespace zonetool::t9::converter::t7::clutter
 		private:
 			const GfxWorldImageEntry& grid;
 			std::optional<DirectX::ScratchImage> picture;
+		};
+
+		class ground_layers
+		{
+		public:
+			ground_layers(const TerrainRegionList* regions, const TerrainGfx* terrain, const std::string& map_name)
+			{
+				if (!regions || !terrain || !terrain->tiles || !terrain->tileCount || !terrain->tiles[0].layers)
+				{
+					return;
+				}
+
+				const auto& layers = terrain->tiles[0];
+				for (auto i = 0ull; i < layers.layerCount; i++)
+				{
+					this->has_grass.push_back(layers.layers[i].unknown3E == 3); // bits 25 and 26 in core_bootstrap 1878
+				}
+
+				if (!std::ranges::contains(this->has_grass, true))
+				{
+					return;
+				}
+
+				this->colors = terrain::read_layer_colors(terrain);
+				this->tiles = terrain::build_tiles(regions, 1, map_name);
+				for (const auto& tile : this->tiles)
+				{
+					for (auto x = get_cell(tile.mins[0]); x <= get_cell(tile.maxs[0]); x++)
+					{
+						for (auto y = get_cell(tile.mins[1]); y <= get_cell(tile.maxs[1]); y++)
+						{
+							this->cells[{x, y}].push_back(&tile);
+						}
+					}
+				}
+			}
+
+			ground_layers(const ground_layers&) = delete;
+			ground_layers& operator=(const ground_layers&) = delete;
+
+			explicit operator bool() const
+			{
+				return !this->tiles.empty();
+			}
+
+			std::optional<std::uint8_t> find_grass(const float x, const float y) const
+			{
+				const auto cell = this->cells.find({get_cell(x), get_cell(y)});
+				const terrain::tile* finest = nullptr;
+				for (const auto* tile : cell != this->cells.end() ? cell->second : std::vector<const terrain::tile*>{})
+				{
+					if (x >= tile->mins[0] && x <= tile->maxs[0] && y >= tile->mins[1] && y <= tile->maxs[1] && (!finest || tile->cell_size < finest->cell_size))
+					{
+						finest = tile;
+					}
+				}
+
+				if (!finest)
+				{
+					return {};
+				}
+
+				const auto column = std::min(static_cast<unsigned int>((x - finest->mins[0]) / finest->cell_size + 0.5f), finest->width - 1);
+				const auto row = std::min(static_cast<unsigned int>((y - finest->mins[1]) / finest->cell_size + 0.5f), finest->height - 1);
+				const auto layer = finest->layers[row * finest->width + column];
+				return layer < this->has_grass.size() && this->has_grass[layer] ? std::optional(layer) : std::nullopt;
+			}
+
+			std::optional<std::array<float, 3>> get_color(const std::uint8_t layer) const
+			{
+				return this->colors[layer];
+			}
+
+		private:
+			static int get_cell(const float value)
+			{
+				return static_cast<int>(std::floor(value / 1024.0f));
+			}
+
+			std::vector<bool> has_grass;
+			std::vector<std::optional<std::array<float, 3>>> colors;
+			std::vector<terrain::tile> tiles;
+			std::map<std::pair<int, int>, std::vector<const terrain::tile*>> cells;
+		};
+
+		class terrain_grass // plants that T9 draws on the grass layers only
+		{
+		public:
+			terrain_grass(const XModel* model, const ground_layers& ground) : ground(ground)
+			{
+				if (!ground)
+				{
+					return;
+				}
+
+				this->surfaces = xmodel::read_surfaces(model, false);
+				std::ranges::move(xmodel::read_surfaces(model, true), std::back_inserter(this->surfaces));
+				std::erase_if(this->surfaces, [](const xmodel::model_surface& surface) { return !material::is_terrain_grass(surface.material); });
+				if (!this->surfaces.empty())
+				{
+					const auto& positions = this->surfaces.front().positions;
+					const auto step = std::max<std::size_t>(positions.size() / 64, 1);
+					for (auto i = 0u; i < positions.size(); i += static_cast<unsigned int>(step))
+					{
+						this->points.push_back(positions[i]);
+					}
+				}
+			}
+
+			bool grows(const instance& plant) // T9 drops single vertices, a static model has to stay whole
+			{
+				if (this->points.empty())
+				{
+					return true;
+				}
+
+				const auto quat = DirectX::XMQuaternionNormalize(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(plant.placement.quat)));
+				std::map<std::uint8_t, std::size_t> layers;
+				auto count = 0u;
+				for (const auto& point : this->points)
+				{
+					const auto offset = DirectX::XMVector3Rotate(DirectX::XMVectorSet(point[0], point[1], point[2], 0.0f), quat);
+					const auto x = plant.placement.origin[0] + DirectX::XMVectorGetX(offset) * plant.placement.scale;
+					const auto y = plant.placement.origin[1] + DirectX::XMVectorGetY(offset) * plant.placement.scale;
+					if (const auto layer = this->ground.find_grass(x, y))
+					{
+						layers[*layer]++;
+						count++;
+					}
+				}
+
+				if (count * 2 < this->points.size())
+				{
+					return false;
+				}
+
+				for (const auto& [layer, found] : layers)
+				{
+					this->uses[layer] += found;
+				}
+
+				return true;
+			}
+
+			void set_ground_blends() const
+			{
+				std::array<float, 3> color{};
+				auto total = 0.0f;
+				for (const auto& [layer, count] : this->uses)
+				{
+					if (const auto ground_color = this->ground.get_color(layer))
+					{
+						total += static_cast<float>(count);
+						std::ranges::transform(color, *ground_color, color.begin(), [&](const float sum, const float value) { return sum + value * static_cast<float>(count); });
+					}
+				}
+
+				std::ranges::transform(color, color.begin(), [&](const float sum) { return sum / std::max(total, 1.0f); });
+				for (const auto& surface : this->surfaces)
+				{
+					const auto height = material::read_ground_tint_height(surface.material);
+					if (auto amounts = height && total > 0.0f ? read_picture_amounts(surface, *height) : std::vector<float>{}; !amounts.empty())
+					{
+						material::set_ground_blend(surface.material, {color, picture_size, std::move(amounts)});
+					}
+				}
+			}
+
+		private:
+			static constexpr auto picture_size = 256u;
+
+			static std::vector<float> read_picture_amounts(const xmodel::model_surface& surface, const std::array<float, 2>& height)
+			{
+				std::vector<float> sums(picture_size * picture_size);
+				std::vector<unsigned int> counts(sums.size());
+				const auto add = [&](const float u, const float v, const float z)
+				{
+					const auto x = static_cast<unsigned int>(static_cast<int>(std::floor(u))) % picture_size;
+					const auto y = static_cast<unsigned int>(static_cast<int>(std::floor(v))) % picture_size;
+					sums[y * picture_size + x] += std::clamp((z - height[0]) * height[1], 0.0f, 1.0f);
+					counts[y * picture_size + x]++;
+				};
+
+				for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+				{
+					std::array<std::array<float, 3>, 3> corners{};
+					for (auto k = 0u; k < 3; k++)
+					{
+						const auto index = surface.indices[i + k];
+						const auto& uv = surface.vertices[index].texCoord;
+						corners[k] = {DirectX::PackedVector::XMConvertHalfToFloat(uv[0]) * picture_size, DirectX::PackedVector::XMConvertHalfToFloat(uv[1]) * picture_size,
+							surface.positions[index][2]};
+						add(corners[k][0], corners[k][1], corners[k][2]);
+					}
+
+					const auto& [a, b, c] = corners;
+					const auto area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+					if (std::abs(area) < 0.01f)
+					{
+						continue;
+					}
+
+					for (auto y = std::floor(std::min({a[1], b[1], c[1]})) + 0.5f; y < std::max({a[1], b[1], c[1]}); y += 1.0f)
+					{
+						for (auto x = std::floor(std::min({a[0], b[0], c[0]})) + 0.5f; x < std::max({a[0], b[0], c[0]}); x += 1.0f)
+						{
+							const auto to_b = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+							const auto to_c = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+							if (to_b >= 0.0f && to_c >= 0.0f && to_b + to_c <= 1.0f)
+							{
+								add(x, y, a[2] + to_b * (b[2] - a[2]) + to_c * (c[2] - a[2]));
+							}
+						}
+					}
+				}
+
+				return fill_gaps(sums, counts);
+			}
+
+			static std::vector<float> fill_gaps(const std::vector<float>& sums, const std::vector<unsigned int>& counts) // texels outside the triangles take the nearest value
+			{
+				std::vector<float> amounts(sums.size());
+				std::vector<bool> known(sums.size());
+				std::vector<std::size_t> queue;
+				for (auto i = 0u; i < sums.size(); i++)
+				{
+					if (counts[i])
+					{
+						amounts[i] = sums[i] / static_cast<float>(counts[i]);
+						known[i] = true;
+						queue.push_back(i);
+					}
+				}
+
+				if (queue.empty())
+				{
+					return {};
+				}
+
+				for (auto next = 0u; next < queue.size(); next++)
+				{
+					const auto x = queue[next] % picture_size;
+					const auto y = queue[next] / picture_size;
+					const auto value = amounts[queue[next]];
+					for (const auto neighbor : {y * picture_size + (x + 1) % picture_size, y * picture_size + (x + picture_size - 1) % picture_size,
+						(y + 1) % picture_size * picture_size + x, (y + picture_size - 1) % picture_size * picture_size + x})
+					{
+						if (!known[neighbor])
+						{
+							amounts[neighbor] = value;
+							known[neighbor] = true;
+							queue.push_back(neighbor);
+						}
+					}
+				}
+
+				return amounts;
+			}
+
+			const ground_layers& ground;
+			std::vector<xmodel::model_surface> surfaces;
+			std::vector<std::array<float, 3>> points;
+			std::map<std::uint8_t, std::size_t> uses;
 		};
 
 		const XModel* find_model(const XModel* model)
@@ -224,7 +488,7 @@ namespace zonetool::t9::converter::t7::clutter
 		return std::sqrt(distance);
 	}
 
-	std::vector<instance> build(const GfxWorld* world, const std::optional<play_area>& area, const std::string& map_name)
+	std::vector<instance> build(const GfxWorld* world, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<play_area>& area, const std::string& map_name)
 	{
 		std::vector<instance> plants;
 		const auto* data = world->draw.modelData;
@@ -234,18 +498,9 @@ namespace zonetool::t9::converter::t7::clutter
 		}
 
 		const auto* placed = data->buffers[GFX_CLUTTER_BUFFER_INSTANCES];
+		const ground_layers ground(regions, terrain, map_name);
 		auto hidden = 0u;
-		const auto add = [&](const instance& plant)
-		{
-			if (is_visible(plant, area))
-			{
-				plants.emplace_back(plant);
-			}
-			else
-			{
-				hidden++;
-			}
-		};
+		auto off_grass = 0u;
 
 		for (auto g = 0ull; g < data->instances.count; g++)
 		{
@@ -256,6 +511,23 @@ namespace zonetool::t9::converter::t7::clutter
 				ZONETOOL_WARNING("clutter \"%s\": group %llu has no loaded xmodel", map_name.data(), g);
 				continue;
 			}
+
+			terrain_grass grass(model, ground);
+			const auto add = [&](const instance& plant)
+			{
+				if (!is_visible(plant, area))
+				{
+					hidden++;
+				}
+				else if (!grass.grows(plant))
+				{
+					off_grass++;
+				}
+				else
+				{
+					plants.emplace_back(plant);
+				}
+			};
 
 			for (auto r = 0ull; r < group.ranges.count; r++)
 			{
@@ -271,9 +543,11 @@ namespace zonetool::t9::converter::t7::clutter
 					add(read_placed(model, reinterpret_cast<const GfxWorldClutterInstance*>(placed->data)[i]));
 				}
 			}
+
+			grass.set_ground_blends();
 		}
 
-		ZONETOOL_INFO("clutter \"%s\": %zu plants from %llu groups, %u are too far away to be seen", map_name.data(), plants.size(), data->instances.count, hidden);
+		ZONETOOL_INFO("clutter \"%s\": %zu plants from %llu groups, %u are too far away to be seen, %u grass plants stand on layers without grass", map_name.data(), plants.size(), data->instances.count, hidden, off_grass);
 		return plants;
 	}
 }

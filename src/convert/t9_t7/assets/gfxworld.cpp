@@ -1307,10 +1307,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, the largest covers %g of its distance", max_models, dropped, largest_dropped);
 		}
 
-		void add_clutter(const GfxWorld* source, const std::optional<clutter::play_area>& area, const std::string& map_name, world_geometry& geometry, model_placer& placer)
+		void add_clutter(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<clutter::play_area>& area,
+			const std::string& map_name, world_geometry& geometry, model_placer& placer)
 		{
 			auto skipped = 0u;
-			for (const auto& plant : clutter::build(source, area, map_name))
+			for (const auto& plant : clutter::build(source, regions, terrain, area, map_name))
 			{
 				if (placer.place(plant.model, plant.placement))
 				{
@@ -1789,7 +1790,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		}
 
 		const auto area = find_play_area(entities);
-		add_clutter(source, area, map_name, geometry, placer);
+		add_clutter(source, terrain, terrain_gfx, area, map_name, geometry, placer);
 		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);

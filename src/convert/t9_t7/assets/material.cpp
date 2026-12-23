@@ -22,6 +22,7 @@ namespace zonetool::t9::converter::t7::material
 		std::unordered_set<std::string> material_mismatches;
 		std::unordered_map<const Material*, const TerrainLayer*> terrain_layers;
 		std::unordered_map<const Material*, std::array<float, 3>> terrain_tints;
+		std::unordered_map<const Material*, image::ground_blend> ground_blends;
 		std::unordered_map<std::string, std::unique_ptr<material_variant>> variants;
 
 		void add_mismatch(const std::string& text) // counts a mismatch one time for each material
@@ -137,24 +138,34 @@ namespace zonetool::t9::converter::t7::material
 			return loaded ? loaded : asset->techniqueSet;
 		}
 
-		const MaterialShaderProgram* get_pixel_program(const MaterialTechniqueSet* techset, const std::size_t technique_index)
+		const MaterialShaderProgram* get_program(const MaterialTechniqueSet* techset, const std::size_t technique_index, const shader_stage stage)
 		{
 			const auto* technique = techset && technique_index < std::size(techset->techniques) ? techset->techniques[technique_index] : nullptr;
 			const auto* shader_set = technique ? technique->passes[0].shaderSet : nullptr;
-			return shader_set ? shader_set->programs[1] : nullptr;
+			return shader_set ? shader_set->programs[stage == shader_stage::vertex ? 0 : 1] : nullptr;
 		}
 
-		std::span<const std::uint8_t> get_pixel_constant_data(const Material* asset, const std::size_t technique_index)
+		const MaterialShaderProgram* get_pixel_program(const MaterialTechniqueSet* techset, const std::size_t technique_index)
+		{
+			return get_program(techset, technique_index, shader_stage::pixel);
+		}
+
+		std::span<const std::uint8_t> get_constant_data(const Material* asset, const std::size_t technique_index, const shader_stage stage)
 		{
 			const auto& physical = asset->physicalData;
 			const auto* entries = technique_index < std::size(physical.entrySets) ? physical.entrySets[technique_index] : nullptr;
-			const auto* entry = entries ? entries->entries[2] : nullptr;
+			const auto* entry = entries ? entries->entries[stage == shader_stage::vertex ? 0 : 2] : nullptr;
 			if (!entry || !physical.data || entry->offset + entry->size > physical.dataSize)
 			{
 				return {};
 			}
 
 			return {physical.data + entry->offset, entry->size};
+		}
+
+		std::span<const std::uint8_t> get_pixel_constant_data(const Material* asset, const std::size_t technique_index)
+		{
+			return get_constant_data(asset, technique_index, shader_stage::pixel);
 		}
 
 		template <typename T>
@@ -327,7 +338,8 @@ namespace zonetool::t9::converter::t7::material
 			return techset ? techset->flags : 0;
 		}
 
-		std::span<const std::uint8_t> find_constant(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name)
+		std::span<const std::uint8_t> find_constant(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name,
+			const shader_stage stage = shader_stage::pixel)
 		{
 			if (instance)
 			{
@@ -345,11 +357,11 @@ namespace zonetool::t9::converter::t7::material
 			const auto* techset = resolve_techset(asset);
 			for (const auto technique_index : {3u, 4u, 5u, 6u, 7u}) // the decals of 5 hold 0 for what their shader does not read
 			{
-				const auto* program = get_pixel_program(techset, technique_index);
+				const auto* program = get_program(techset, technique_index, stage);
 				const auto cbuffers = program && program->bytecode ? get_constant_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
 				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
 				const auto* field = globals ? globals->find(name) : nullptr;
-				const auto data = get_pixel_constant_data(asset, technique_index);
+				const auto data = get_constant_data(asset, technique_index, stage);
 				if (field && field->offset + field->size <= data.size())
 				{
 					return data.subspan(field->offset, field->size);
@@ -682,7 +694,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
-			const bool layered, const target::Material* donor)
+			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
 			for (const auto& layer : gloss_layers)
 			{
@@ -709,7 +721,7 @@ namespace zonetool::t9::converter::t7::material
 				return values;
 			}
 
-			const auto data = find_constant(asset, instance, field.name);
+			const auto data = find_constant(asset, instance, field.name, stage);
 			if (!data.empty())
 			{
 				values.resize(field.size / sizeof(float));
@@ -789,7 +801,7 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto instance = read_material_instance(asset);
 			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
-			const auto convert_buffers = [&](auto& slots, const dxil::cbuffer* globals)
+			const auto convert_buffers = [&](auto& slots, const dxil::cbuffer* globals, const shader_stage stage)
 			{
 				for (auto& slot : slots)
 				{
@@ -805,7 +817,7 @@ namespace zonetool::t9::converter::t7::material
 					std::memcpy(buffer->data.loadDef.initData, source.initData, source.initDataSize);
 					for (const auto& field : globals->fields)
 					{
-						const auto values = hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor);
+						const auto values = hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
 						if (values.empty())
 						{
 							add_mismatch(std::format("{}: constant {} keeps the stock value", techset_name, field.name));
@@ -824,8 +836,8 @@ namespace zonetool::t9::converter::t7::material
 			for (auto k = 0u; k < std::size(converted->constantBufferInfo.constantBuffers); k++)
 			{
 				auto& buffers = converted->constantBufferInfo.constantBuffers[k];
-				convert_buffers(buffers.vsStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::vertexShader));
-				convert_buffers(buffers.psStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::pixelShader));
+				convert_buffers(buffers.vsStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::vertexShader), shader_stage::vertex);
+				convert_buffers(buffers.psStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::pixelShader), shader_stage::pixel);
 			}
 		}
 
@@ -1293,8 +1305,10 @@ namespace zonetool::t9::converter::t7::material
 						}
 					}
 
-					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
-						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale, tint && tint->alpha_mask) : std::nullopt;
+					const auto ground = ground_blends.find(asset);
+					const auto* blend = ground != ground_blends.end() ? &ground->second : nullptr;
+					const auto tinted = color && (tint || alpha || blend) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
+						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale, tint && tint->alpha_mask, blend) : std::nullopt;
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
@@ -1920,6 +1934,31 @@ namespace zonetool::t9::converter::t7::material
 		terrain_layers.erase(asset);
 		terrain_tints.erase(asset);
 		return converted;
+	}
+
+	bool is_terrain_grass(const Material* source) // the T9 vertex shader drops it off the grass layers
+	{
+		static std::unordered_map<const MaterialTechniqueSet*, bool> known;
+		const auto* techset = resolve_techset(resolve(source));
+		const auto [entry, added] = known.try_emplace(techset, false);
+		const auto* program = added ? get_program(techset, 3, shader_stage::vertex) : nullptr;
+		if (program && program->bytecode)
+		{
+			entry->second = std::ranges::contains(dxil::read_srv_names(program->bytecode, program->bytecodeSize), "terrainGrassMap");
+		}
+
+		return entry->second;
+	}
+
+	std::optional<std::array<float, 2>> read_ground_tint_height(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return is_terrain_grass(asset) ? find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "grassTerrainTintHeightOffsetAndRange") : std::nullopt;
+	}
+
+	void set_ground_blend(const Material* source, const image::ground_blend& blend)
+	{
+		ground_blends.try_emplace(resolve(source), blend);
 	}
 
 	std::string dump_cable()

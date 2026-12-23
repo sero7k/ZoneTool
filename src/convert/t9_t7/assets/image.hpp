@@ -23,6 +23,13 @@ namespace zonetool::t9::converter::t7::image
 		bool color_light; // soft light with the color and the map swapped
 	};
 
+	struct ground_blend // a blade takes the color of the ground at its foot
+	{
+		std::array<float, 3> color;
+		std::size_t size;
+		std::vector<float> amounts; // of the picture, size x size texels
+	};
+
 	struct opacity_mask
 	{
 		std::size_t width;
@@ -48,7 +55,7 @@ namespace zonetool::t9::converter::t7::image
 	zonetool::t7::GfxImage* convert(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator);
 	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic,
-		float alpha_scale = 1.0f, bool alpha_mask = false);
+		float alpha_scale = 1.0f, bool alpha_mask = false, const ground_blend* ground = nullptr);
 	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
 		zonetool::t7::GfxImageSemantic semantic, float alpha_scale, bool alpha_mask);
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);
