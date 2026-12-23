@@ -233,11 +233,52 @@ namespace zonetool::t9::converter::t7::mapents
 			return std::format("{} {} {}", origin[0], origin[1], origin[2]);
 		}
 
-		entity make_spawn(const entity& source, const std::string_view classname, const clipmap::ground_query* ground, unsigned int& raised)
+		std::string place_spawn(const std::string_view origin_text, const clipmap::ground_query* ground, unsigned int& raised, unsigned int& moved)
+		{
+			const auto placed = place_on_ground(origin_text, ground, raised);
+			if (!ground)
+			{
+				return placed;
+			}
+
+			const auto is_free = [ground](const std::string_view text)
+			{
+				const auto origin = parse_origin(text);
+				return ground->is_box_free({{origin[0] - 15.0f, origin[1] - 15.0f, origin[2] + 18.0f}, {origin[0] + 15.0f, origin[1] + 15.0f, origin[2] + 72.0f}});
+			};
+
+			if (is_free(placed))
+			{
+				return placed;
+			}
+
+			const auto origin = parse_origin(origin_text);
+			for (auto distance = 2.0f; distance <= 14.0f; distance += 2.0f)
+			{
+				for (auto step = 0; step < 16; step++)
+				{
+					const auto angle = static_cast<float>(step) * std::numbers::pi_v<float> / 8.0f;
+					const auto x = origin[0] + std::cos(angle) * distance;
+					const auto y = origin[1] + std::sin(angle) * distance;
+					auto unused = 0u;
+					const auto candidate = place_on_ground(std::format("{} {} {}", x, y, origin[2]), ground, unused);
+					if (!ground->is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
+					{
+						moved++;
+						return candidate;
+					}
+				}
+			}
+
+			ZONETOOL_WARNING("mapents: spawn point at (%s) has no free place", placed.data());
+			return placed;
+		}
+
+		entity make_spawn(const entity& source, const std::string_view classname, const clipmap::ground_query* ground, unsigned int& raised, unsigned int& moved)
 		{
 			return {
 				{"classname", std::string(classname)},
-				{"origin", place_on_ground(find_value(source, "origin"), ground, raised)},
+				{"origin", place_spawn(find_value(source, "origin"), ground, raised, moved)},
 				{"angles", std::string(find_value(source, "angles"))},
 			};
 		}
@@ -295,6 +336,7 @@ namespace zonetool::t9::converter::t7::mapents
 		{
 			std::vector<entity> spawns;
 			auto raised = 0u;
+			auto moved = 0u;
 			for (const auto& rule : get_spawn_rules())
 			{
 				const auto count = spawns.size();
@@ -306,7 +348,7 @@ namespace zonetool::t9::converter::t7::mapents
 						{
 							if (is_match(entity))
 							{
-								spawns.emplace_back(make_spawn(entity, classname, ground, raised));
+								spawns.emplace_back(make_spawn(entity, classname, ground, raised, moved));
 							}
 						}
 					}
@@ -333,7 +375,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && find_value(entity, "tdm") != "1" && find_value(entity, "useAsStartSpawn") != "1")
 				{
-					auto& spawn = spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised));
+					auto& spawn = spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised, moved));
 					spawn.emplace_back("script_gameobjectname", "koth");
 				}
 			}
@@ -341,6 +383,11 @@ namespace zonetool::t9::converter::t7::mapents
 			if (raised)
 			{
 				ZONETOOL_INFO("mapents \"%s\": %u spawn points raised out of the collision", map_name.data(), raised);
+			}
+
+			if (moved)
+			{
+				ZONETOOL_INFO("mapents \"%s\": %u spawn points moved out of a wall", map_name.data(), moved);
 			}
 
 			return spawns;
