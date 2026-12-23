@@ -12,6 +12,7 @@ namespace zonetool::t9::converter::t7::clutter
 	{
 		float mins[2];
 		float maxs[2];
+		std::vector<std::array<float, 3>> ground; // where a player can stand
 	};
 
 	float get_distance(const play_area& area, const float* origin);

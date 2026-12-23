@@ -484,6 +484,55 @@ namespace zonetool::t9::converter::t7::navmesh
 		return yaw < 0.0f ? yaw + 360.0f : yaw;
 	}
 
+	std::vector<std::array<float, 3>> read_ground(const NavMesh* mesh)
+	{
+		const auto cell_size = 64.0f;
+		std::map<std::array<int, 3>, std::array<float, 3>> points;
+		for (auto i = 0u; mesh && i < mesh->entryCount; i++)
+		{
+			const auto data = read_tagfile(mesh->entries[i].streamKey);
+			if (!data)
+			{
+				continue;
+			}
+
+			const tagfile::file file(*data);
+			const auto source = file.root()["navMesh"].deref();
+			const auto edges = get_elements<target::hkaiNavMeshEdge>(file, source["edges"]);
+			const auto vertices = get_elements<std::array<float, 4>>(file, source["vertices"]);
+			for (const auto& face : get_elements<target::hkaiNavMeshFace>(file, source["faces"]))
+			{
+				for (auto k = 1; k + 1 < face.numEdges; k++)
+				{
+					const auto& a = vertices.at(edges.at(face.startEdgeIndex).a);
+					const auto& b = vertices.at(edges.at(face.startEdgeIndex + k).a);
+					const auto& c = vertices.at(edges.at(face.startEdgeIndex + k).b);
+					const auto length = std::max({std::hypot(b[0] - a[0], b[1] - a[1]), std::hypot(c[0] - a[0], c[1] - a[1]), std::hypot(c[0] - b[0], c[1] - b[1])});
+					const auto steps = std::max(1, static_cast<int>(std::ceil(length * units_per_metre / cell_size)));
+					for (auto to_b = 0; to_b <= steps; to_b++)
+					{
+						for (auto to_c = 0; to_c + to_b <= steps; to_c++)
+						{
+							std::array<float, 3> point{};
+							std::array<int, 3> cell{};
+							for (auto axis = 0; axis < 3; axis++)
+							{
+								point[axis] = (a[axis] + ((b[axis] - a[axis]) * static_cast<float>(to_b) + (c[axis] - a[axis]) * static_cast<float>(to_c)) / static_cast<float>(steps)) * units_per_metre;
+								cell[axis] = static_cast<int>(std::floor(point[axis] / cell_size));
+							}
+
+							points.emplace(cell, point);
+						}
+					}
+				}
+			}
+		}
+
+		std::vector<std::array<float, 3>> ground;
+		std::ranges::copy(points | std::views::values, std::back_inserter(ground));
+		return ground;
+	}
+
 	std::vector<jump> dump(const NavMesh* mesh, const std::vector<climb>& climbs, const std::string& map_name)
 	{
 		const auto shared_data = mesh ? read_tagfile(mesh->streamKey1) : std::nullopt;
