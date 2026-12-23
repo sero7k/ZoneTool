@@ -359,9 +359,10 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				"r_chromaticAberrationMode \"0\"\n";
 		}
 
-		bool has_fixed_exposure()
+		bool has_own_exposure()
 		{
-			return vision_value(parse_vision(vision_source), "tonemapAuto", "1") == "0";
+			const auto values = parse_vision(vision_source);
+			return vision_value(values, "tonemapAuto", "1") == "0" || vision_value(values, "tonemapAutoExposureAdjustCurve", "0") == "1";
 		}
 
 		void dump_clut(const std::string& map)
@@ -409,11 +410,11 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				values[utils::string::to_lower(key)] = value;
 			}
 
-			const auto fixed_exposure = has_fixed_exposure();
+			const auto own_exposure = has_own_exposure();
 			auto csv = std::format("name,{}\n", map);
 			for (const auto& [row, stock_value] : stock_lightset_rows)
 			{
-				if (!fixed_exposure && (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
+				if (!own_exposure && (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
 					|| row == "tonemapdarkev" || row == "tonemapmidev" || row == "tonemaplightev"
 					|| row == "tonemapdarkexposureadjust" || row == "tonemapmidexposureadjust" || row == "tonemaplightexposureadjust"
 					|| row == "tonemapminexposureadjust" || row == "tonemapmaxexposureadjust" || row == "tonemapwhite"))
@@ -785,7 +786,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			dump_script(std::format("vision/{}.vision", map), make_vision());
 			write_file(std::format("maps/createart/{}_lightsets_hdr.csv", map), make_lightsets(map));
 			add_csv_row("stringtable", std::format("maps/createart/{}_lightsets_hdr.csv", map));
-			if (has_fixed_exposure())
+			if (has_own_exposure())
 			{
 				dump_clut(map);
 			}
