@@ -77,20 +77,26 @@ A T9 zone holds only the top level of the smallest stream part of a picture. The
 - The Cold War music and announcer.
 - Safeguard spawns. Cold War has no data for them.
 
-## Values that are measured on Standoff
+## Values that are matched, not proven
 
-The converter reads all other values from the map data. These values match Cold War pictures of Standoff and are not proven. Check them before you convert a different map. `-look <name>=<value>,...` sets the values that have a name.
+The converter reads all other values from the map data. It holds no map name, position or asset hash of one map.
 
-| Value | Place |
+These values match Cold War pictures of Standoff. `-look <name>=<value>,...` changes them for a different map.
+
+| Value | Option |
 |---|---|
-| Range of the sky picture | `compress_sky_range` in `assets/sun.cpp` |
-| Sky brightness, 0.7 | `-look sky_light` |
+| Sky brightness, 0.7 | `sky_light` |
+| Haze round the sun, 0.35 | `sun_haze` |
+| Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |
+| Easing of highlights, 0.55 and 0.65 | `highlight_knee`, `highlight_range` |
+
+These rules are relative to the data of the map. Check their result on a new map.
+
+| Rule | Place |
+|---|---|
+| Range of the sky picture, from its median light | `compress_sky_range` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
-| Haze round the sun, 0.35 | `-look sun_haze` |
-| Darker shade, power 0.3 and limit 1.8 | `-look shade`, `-look shade_limit` |
-| Leaf brightness, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
-| Easing of highlights, 0.55 and 0.65 | `-look highlight_knee`, `-look highlight_range` |
+| Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |
+| Smallest lamp radius with a shadow, 64 units | `has_shadow` in `assets/comworld.cpp` |
 | Cable ends and sag | `find_cables` in `assets/mapents.cpp`, `add_cables` in `assets/gfxworld.cpp` |
-| Easing of the bright sky, 0.5 and 0.7 | `ease` in `assets/sun.cpp` |
-| Smallest lamp radius with a shadow, 64 | `has_shadow` in `assets/comworld.cpp` |
