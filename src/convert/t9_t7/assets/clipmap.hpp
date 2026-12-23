@@ -7,6 +7,7 @@ namespace zonetool::t9::converter::t7::clipmap
 	using dvec3 = std::array<double, 3>;
 
 	constexpr auto max_world_brushes = 60000u; // 16 bit brush index, the rest for the brush models
+	constexpr auto max_static_models = 65534u; // 16 bit sector links
 
 	struct hull_plane
 	{

@@ -11,21 +11,12 @@ namespace zonetool::t9::converter::t7::model_physics
 		namespace target = zonetool::t7;
 
 		using clipmap::vec3;
-		using triangle = std::array<vec3, 3>;
 
 		constexpr auto max_bones = 0x100u;
 		constexpr auto contents_missile_clip_t9 = 0x100000u;
 		constexpr auto contents_missile_clip_t7 = 0x400000u;
 		constexpr auto contents_item_clip = 0x400u;
 		constexpr auto contents_physics = 0x20000000u; // stock models set it with contents_item_clip
-
-		struct bullet_shape
-		{
-			std::uint32_t bone;
-			std::uint32_t contents;
-			std::uint32_t surface_flags;
-			std::vector<triangle> triangles;
-		};
 
 		vec3 subtract(const vec3& a, const vec3& b)
 		{
@@ -349,6 +340,20 @@ namespace zonetool::t9::converter::t7::model_physics
 			converted.collmaps = allocator.allocate<target::Collmap>();
 			converted.collmaps->geomList = list;
 			converted.collmaps->boneIndex = -1;
+		}
+	}
+
+	std::vector<bullet_shape> read_bullet_shapes(const XModel* model)
+	{
+		return read_bullet_shapes(find_collision(model), {}, 1.0f);
+	}
+
+	void add_static_collision(target::XModel& converted, const XModel* source, utils::memory::allocator& allocator) // bullets, sub_142356F80
+	{
+		if (const auto shapes = read_bullet_shapes(source); !shapes.empty())
+		{
+			add_trace_surfaces(converted, shapes, allocator);
+			converted.collLod = converted.meshes[converted.numLods - 1];
 		}
 	}
 
