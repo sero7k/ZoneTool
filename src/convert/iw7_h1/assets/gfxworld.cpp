@@ -445,6 +445,15 @@ namespace zonetool::iw7::converter::h1::gfxworld
 				new_index[order[i]] = i;
 			}
 
+			std::unordered_set<unsigned int> sky_surfaces;
+			for (auto i = 0; i < asset->skyCount; i++)
+			{
+				for (auto j = 0; j < asset->skies[i].skySurfCount; j++)
+				{
+					sky_surfaces.insert(asset->dpvs.sortedSurfIndex[asset->skies[i].skyStartSurfs[j]]);
+				}
+			}
+
 			layer_data_builder layer_data;
 			dpvs.surfaces = allocator.allocate_array<target::GfxSurface>(world->surfaceCount);
 			dpvs.surfacesBounds = allocator.allocate_array<target::GfxSurfaceBounds>(world->surfaceCount);
@@ -470,6 +479,10 @@ namespace zonetool::iw7::converter::h1::gfxworld
 					&& std::string_view(surface.material->techniqueSet->name).find("_unlit_") != std::string_view::npos;
 				new_surface.laf.fields.primaryLightEnvIndex = is_unlit ? 0 : get_light_env(world, bounds[i].bounds);
 				new_surface.laf.fields.flags = convert_surface_flags(surface.flags);
+				if (sky_surfaces.contains(i))
+				{
+					new_surface.laf.fields.primaryLightEnvIndex = comworld::get_light_env({1});
+				}
 
 				static_assert(sizeof(target::GfxSurfaceBounds) == sizeof(GfxSurfaceBounds));
 				std::memcpy(&dpvs.surfacesBounds[new_index[i]], &bounds[i], sizeof(GfxSurfaceBounds));
