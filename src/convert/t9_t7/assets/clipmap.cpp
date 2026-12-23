@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "dynents.hpp"
 #include "terrain.hpp"
 #include <t9/assets/xcollision.hpp>
 
@@ -674,25 +675,6 @@ namespace zonetool::t9::converter::t7::clipmap
 			std::vector<target::cmodel_t> models;
 		};
 
-		target::cplane_t make_plane(const hull_plane& source)
-		{
-			target::cplane_t plane{};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				plane.normal[axis] = static_cast<float>(source.normal[axis]);
-				plane.signbits |= static_cast<target::byte>(plane.normal[axis] < 0.0f ? 1 << axis : 0);
-			}
-
-			plane.dist = static_cast<float>(source.distance);
-			plane.type = 3;
-			return plane;
-		}
-
-		bool is_axial(const hull_plane& plane)
-		{
-			return std::ranges::any_of(plane.normal, [](const double value) { return std::abs(value) > 1.0 - 1e-6; });
-		}
-
 		std::optional<mesh_brush> read_mesh_hull(const ClipMapMesh& mesh, const ClipMapTable* table)
 		{
 			std::uint32_t contents = 0;
@@ -797,41 +779,6 @@ namespace zonetool::t9::converter::t7::clipmap
 
 			placed.planes = find_brush_planes(placed);
 			return placed;
-		}
-
-		std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped)
-		{
-			const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
-			const auto* asset = loaded ? loaded->collision : model->collision;
-			if (!asset)
-			{
-				return {};
-			}
-
-			const auto* collision_asset = static_cast<const XCollision*>(db_find_asset(ASSET_TYPE_XCOLLISION, xhash_name(asset->name)));
-			const auto collision = read_model_collision(collision_asset ? collision_asset : asset);
-			if (!collision)
-			{
-				return {};
-			}
-
-			std::vector<mesh_brush> brushes;
-			for (const auto& shape : collision->shapes)
-			{
-				auto empty = 0u;
-				auto shape_brushes = read_mesh_brushes(shape.mesh, &shape.table, skipped, empty);
-				if (shape_brushes.empty() && shape.mesh.meshLeafCount)
-				{
-					if (auto hull = read_mesh_hull(shape.mesh, &shape.table))
-					{
-						shape_brushes.emplace_back(std::move(*hull));
-					}
-				}
-
-				std::ranges::move(shape_brushes, std::back_inserter(brushes));
-			}
-
-			return brushes;
 		}
 
 		void add_model_brushes(const std::vector<placed_models::placed_model>& models, std::vector<mesh_brush>& brushes, const std::string& map_name)
@@ -1182,6 +1129,60 @@ namespace zonetool::t9::converter::t7::clipmap
 		return ladders;
 	}
 
+	target::cplane_t make_plane(const hull_plane& source)
+	{
+		target::cplane_t plane{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			plane.normal[axis] = static_cast<float>(source.normal[axis]);
+			plane.signbits |= static_cast<target::byte>(plane.normal[axis] < 0.0f ? 1 << axis : 0);
+		}
+
+		plane.dist = static_cast<float>(source.distance);
+		plane.type = 3;
+		return plane;
+	}
+
+	bool is_axial(const hull_plane& plane)
+	{
+		return std::ranges::any_of(plane.normal, [](const double value) { return std::abs(value) > 1.0 - 1e-6; });
+	}
+
+	std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped)
+	{
+		const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
+		const auto* asset = loaded ? loaded->collision : model->collision;
+		if (!asset)
+		{
+			return {};
+		}
+
+		const auto* collision_asset = static_cast<const XCollision*>(db_find_asset(ASSET_TYPE_XCOLLISION, xhash_name(asset->name)));
+		const auto collision = read_model_collision(collision_asset ? collision_asset : asset);
+		if (!collision)
+		{
+			return {};
+		}
+
+		std::vector<mesh_brush> brushes;
+		for (const auto& shape : collision->shapes)
+		{
+			auto empty = 0u;
+			auto shape_brushes = read_mesh_brushes(shape.mesh, &shape.table, skipped, empty);
+			if (shape_brushes.empty() && shape.mesh.meshLeafCount)
+			{
+				if (auto hull = read_mesh_hull(shape.mesh, &shape.table))
+				{
+					shape_brushes.emplace_back(std::move(*hull));
+				}
+			}
+
+			std::ranges::move(shape_brushes, std::back_inserter(brushes));
+		}
+
+		return brushes;
+	}
+
 	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty)
 	{
 		std::vector<mesh_brush> brushes;
@@ -1443,11 +1444,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::fill_n(converted->box_model.leaf.mins, 3, FLT_MAX);
 		std::fill_n(converted->box_model.leaf.maxs, 3, -FLT_MAX);
 
-		converted->dynEntCount[0] = free_dyn_ent_count;
-		converted->dynEntDefList[0] = allocator.allocate_array<target::DynEntityDef>(free_dyn_ent_count);
-		converted->dynEntPoseList[0] = allocator.allocate_array<target::DynEntityPose>(free_dyn_ent_count);
-		converted->dynEntClientList[0] = allocator.allocate_array<target::DynEntityClient>(free_dyn_ent_count);
-		converted->dynEntCollList[0] = allocator.allocate_array<target::DynEntityColl>(free_dyn_ent_count);
+		dynents::convert(*converted, asset, allocator);
 
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh triangles in %zu patches, %zu brush nodes, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
 			mesh_triangles, mesh_patches, submodel_output.nodes.size(), output.aabb_trees.size(), output.partitions.size(), output.verts.size());

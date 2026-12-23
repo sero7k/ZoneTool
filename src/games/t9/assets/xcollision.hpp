@@ -12,6 +12,7 @@ namespace zonetool::t9
 	struct model_collision
 	{
 		std::string data; // the shapes point into it
+		std::vector<XCollisionMesh> meshes;
 		std::vector<collision_shape> shapes;
 	};
 

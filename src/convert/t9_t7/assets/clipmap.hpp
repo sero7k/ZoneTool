@@ -5,7 +5,6 @@ namespace zonetool::t9::converter::t7::clipmap
 {
 	using vec3 = std::array<float, 3>;
 	using dvec3 = std::array<double, 3>;
-	constexpr auto free_dyn_ent_count = 500u; // sub_14146BEA0
 
 	constexpr auto max_world_brushes = 60000u; // 16 bit brush index, the rest for the brush models
 
@@ -106,6 +105,9 @@ namespace zonetool::t9::converter::t7::clipmap
 	};
 
 	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty);
+	zonetool::t7::cplane_t make_plane(const hull_plane& source);
+	bool is_axial(const hull_plane& plane);
+	std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped);
 	std::vector<ladder> find_ladders(const ClipMap* asset);
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,

@@ -131,10 +131,11 @@ namespace zonetool::t9
 			const auto* meshes = stream.read<XCollisionMesh>(header.meshCount, 8);
 			for (auto i = 0; i < header.meshCount; i++)
 			{
-				stream.read<std::uint8_t[3]>(meshes[i].triangleCount, 1);
-				stream.read<std::uint16_t[3]>(meshes[i].indexCount, 2);
-				stream.read<std::uint32_t>(meshes[i].valueCount, 4);
-				stream.read<std::uint8_t>(meshes[i].dataSize, 1);
+				auto& mesh = collision.meshes.emplace_back(meshes[i]);
+				stream.read(mesh.triangles, mesh.triangleCount, 1);
+				stream.read(mesh.indices, mesh.indexCount, 2);
+				stream.read(mesh.values, mesh.valueCount, 4);
+				stream.read(mesh.data, mesh.dataSize, 1);
 			}
 
 			const auto* shapes = stream.read<XCollisionShape>(header.shapeCount, 8);
