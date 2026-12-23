@@ -1591,7 +1591,9 @@ namespace zonetool::t9::converter::t7::material
 	bool has_motion_colors(const Material* source) // vertex rgb is wind data, BO3 multiplies the colour by it (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
-		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "vertexColorScale").has_value();
+		const auto instance = read_material_instance(asset);
+		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, instance, "vertexColorScale").has_value()
+			|| find_constant_value<std::array<float, 4>>(asset, instance, "flagParams").has_value();
 	}
 
 	glass_kind get_glass_kind(const Material* source)
