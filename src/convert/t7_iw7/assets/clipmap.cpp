@@ -1840,7 +1840,8 @@ namespace zonetool::t7
 				clip->stages->name = "stage 0";
 				clip->stages->triggerIndex = 1024;
 				clip->stages->sunPrimaryLightIndex = 1;
-				clip->stages->entityUID = 0x3A83126F;
+				clip->stages->luminanceScale = 0.001f;
+				clip->stages->entityUID = 0x18D63BD6; // "stage 0"
 
 				for (auto k = 0; k < 3; k++)
 				{
