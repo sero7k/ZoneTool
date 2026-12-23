@@ -640,6 +640,21 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		std::optional<float> get_backside_gloss_scale(const Material* asset, const std::optional<material_instance>& instance) // T9: 1 - scale x (1 - roughness)
+		{
+			const auto scale = find_constant_value<float>(asset, instance, "backsidePerceptualRoughnessScale");
+			const auto range = read_roughness_range(asset, instance, "perceptualRoughnessRange");
+			if (!scale || !range)
+			{
+				return {};
+			}
+
+			const auto* map = find_texture(asset, TEXTURE_SLOT_ROUGHNESS);
+			const auto front = (*range)[0] + (map ? image::get_average_value(map->image).value_or(0.5f) : 0.0f) * ((*range)[1] - (*range)[0]);
+			const auto gloss = image::roughness_to_gloss(front);
+			return gloss > 0.0f ? std::clamp(image::roughness_to_gloss(1.0f - *scale * (1.0f - front)) / gloss, 0.0f, 1.0f) : 1.0f;
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor)
 		{
@@ -650,6 +665,11 @@ namespace zonetool::t9::converter::t7::material
 					const auto range = get_gloss_range(asset, instance, layer, donor);
 					return range ? std::vector(range->begin(), range->end()) : std::vector<float>{};
 				}
+			}
+
+			if (field.name == "backsideGlossScale")
+			{
+				return {get_backside_gloss_scale(asset, instance).value_or(1.0f)};
 			}
 
 			auto values = get_neutral_constant(field.name, field.size / sizeof(float));
