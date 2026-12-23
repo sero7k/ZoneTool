@@ -342,7 +342,7 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto* techset = resolve_techset(asset);
-			for (const auto technique_index : {5u, 6u, 7u, 3u, 4u})
+			for (const auto technique_index : {3u, 4u, 5u, 6u, 7u}) // the decals of 5 hold 0 for what their shader does not read
 			{
 				const auto* program = get_pixel_program(techset, technique_index);
 				const auto cbuffers = program && program->bytecode ? get_constant_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
@@ -1144,6 +1144,7 @@ namespace zonetool::t9::converter::t7::material
 			auto* converted = allocator.allocate<target::Material>();
 			*converted = *donor->second;
 			converted->info.name = allocator.duplicate_string(name);
+			converted->info.layerSortDecal = get_decal_sort(asset);
 			if (effect)
 			{
 				converted->info.textureAtlasRowCount = std::max<std::uint8_t>(asset->textureAtlasRowCount, 1);
@@ -1642,6 +1643,12 @@ namespace zonetool::t9::converter::t7::material
 		default:
 			return has_emissive_map(asset) ? world_list::forward : world_list::opaque;
 		}
+	}
+
+	std::uint8_t get_decal_sort(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return asset->drawOrder ? static_cast<std::uint8_t>(~asset->drawOrder & target::MAX_DECAL_SORT) : asset->decalSort;
 	}
 
 	std::optional<std::array<float, 3>> get_average_color(const Material* source)

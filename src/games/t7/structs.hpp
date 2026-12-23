@@ -4911,6 +4911,11 @@ namespace zonetool::t7
 		int baseIndex;
 	};
 
+	enum
+	{
+		MAX_DECAL_SORT = 63, // drawn first (sub_141CA0360)
+	};
+
 	struct GfxSurface
 	{
 		srfTriangles_t tris;

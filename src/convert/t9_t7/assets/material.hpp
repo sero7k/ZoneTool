@@ -84,6 +84,7 @@ namespace zonetool::t9::converter::t7::material
 	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image);
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
+	std::uint8_t get_decal_sort(const Material* source);
 	bool is_impostor(const Material* asset);
 	glass_kind get_glass_kind(const Material* source);
 	bool has_motion_colors(const Material* source, std::string_view kind);

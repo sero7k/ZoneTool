@@ -158,6 +158,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f;
 		}
 
+		std::uint8_t get_decal_sort(const GfxWorldSurface& surface)
+		{
+			return surface.decalSort ? static_cast<std::uint8_t>(surface.decalSort) : material::get_decal_sort(surface.material);
+		}
+
 		world_geometry build_surfaces(const GfxWorld* asset, utils::memory::allocator& allocator)
 		{
 			world_geometry geometry{};
@@ -232,6 +237,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				std::ranges::copy(tris.maxs, converted.bounds[1]);
 				converted.material = converted_material;
 				converted.flags = get_surface_flags(entry.list);
+				converted.decalSort = get_decal_sort(surface);
 				expand_bounds(geometry.mins, geometry.maxs, tris.mins);
 				expand_bounds(geometry.mins, geometry.maxs, tris.maxs);
 
@@ -465,7 +471,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 					(overlay ? overlays : surfaces).emplace_back(make_surface(base_vertex, used.size(), base_index, indices.size(), tile.mins, tile.maxs,
 						axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1], (overlay ? overlay_materials : materials)[layer],
-						overlay ? material::world_list::decal : material::world_list::opaque));
+						overlay ? material::world_list::decal : material::world_list::opaque)).decalSort = overlay ? target::MAX_DECAL_SORT : 0;
 				};
 
 				for (const auto& [layer, indices] : by_layer)
@@ -928,7 +934,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					geometry.extra_vertices.insert(geometry.extra_vertices.end(), group.vertices.begin(), group.vertices.end());
 					geometry.extra_indices.insert(geometry.extra_indices.end(), group.indices.begin(), group.indices.end());
 					surfaces[get_list_order(list)].emplace_back(make_surface(base_vertex, group.vertices.size(), base_index, group.indices.size(), mins, maxs,
-						world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f, converted_material, list));
+						world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f, converted_material, list)).decalSort = material::get_decal_sort(source_material);
 				}
 			}
 
@@ -1167,8 +1173,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 					auto* converted_material = allocator.allocate<target::Material>();
 					converted_material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
-					insert_surfaces(geometry, get_list_order(list), {make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs,
-						get_uv_density(data, surface), converted_material, list)});
+					auto converted = make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs, get_uv_density(data, surface), converted_material, list);
+					converted.decalSort = get_decal_sort(surface);
+					insert_surfaces(geometry, get_list_order(list), {converted});
 					added++;
 				}
 			}

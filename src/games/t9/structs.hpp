@@ -1109,10 +1109,12 @@ namespace zonetool::t9
 		XHash name;
 		char __pad0[0x8];
 		std::uint32_t overrideKey;
-		char __pad14[0x6];
+		char __pad14[0x5];
+		std::uint8_t decalSort; // drawn from high to low (sub_7FF6E42631F0)
 		std::uint8_t textureAtlasRowCount;
 		std::uint8_t textureAtlasColumnCount;
-		char __pad1C[0x4];
+		char __pad1C[0x3];
+		std::uint8_t drawOrder; // used instead of decalSort when it is not 0, drawn from low to high
 		std::uint32_t surfaceTypeBits;
 		std::uint32_t contents;
 		MaterialTechniqueSet* techniqueSet;
@@ -3977,7 +3979,9 @@ namespace zonetool::t9
 		char __pad2[0x1C];
 		Material* material;
 		std::uint32_t materialOverride; // first record, -1 for none
-		char __pad3[0xC];
+		char __pad3[0x4];
+		std::uint32_t decalSort; // 0 keeps the one of the material (sub_7FF6E3ABB530)
+		char __pad4[0x4];
 	};
 
 	struct GfxWorldMaterialOverride // a record without a material ends a list
