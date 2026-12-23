@@ -21,6 +21,12 @@ namespace zonetool::t9::converter::t7::minimap
 
 		const auto image_size = 1024u;
 
+		enum compass_picture
+		{
+			COMPASS_PICTURE_FULL = 1,
+			COMPASS_PICTURE_HUD = 2, // white on black, the BO3 HUD material draws additive (2d_add)
+		};
+
 		struct raster
 		{
 			std::vector<float> height;
@@ -127,15 +133,16 @@ namespace zonetool::t9::converter::t7::minimap
 			}
 		}
 
-		std::string write_image(const std::string& name, const raster& source, const target::GfxImageSemantic semantic, const bool hud)
+		DirectX::ScratchImage make_texels()
 		{
 			DirectX::ScratchImage texels;
-			if (FAILED(texels.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, image_size, image_size, 1, 1)))
-			{
-				ZONETOOL_WARNING("minimap \"%s\": image allocation failed", name.data());
-				return name;
-			}
+			texels.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, image_size, image_size, 1, 1);
+			return texels;
+		}
 
+		DirectX::ScratchImage draw_raster(const raster& source, const bool hud)
+		{
+			auto texels = make_texels();
 			auto* pixels = texels.GetPixels();
 			for (auto i = 0u; i < image_size * image_size; i++)
 			{
@@ -152,6 +159,66 @@ namespace zonetool::t9::converter::t7::minimap
 				pixels[i * 4 + 3] = hud || !empty ? 255 : 0;
 			}
 
+			return texels;
+		}
+
+		struct extent
+		{
+			float east[2];
+			float north[2];
+		};
+
+		std::optional<DirectX::ScratchImage> load_compass_picture(const std::string& map_name, const compass_picture kind)
+		{
+			const auto* entry = static_cast<const MapTableEntry*>(db_find_asset(ASSET_TYPE_MAPTABLEENTRY, map_name));
+			const auto* reference = entry && entry->compassSetCount ? entry->compassSets[0].images[kind] : nullptr;
+			const auto* picture = reference ? static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(reference->name))) : nullptr;
+			const auto loaded = picture ? zonetool::t9::load_image(picture) : std::nullopt;
+			DirectX::ScratchImage texels;
+			if (!loaded || FAILED(DirectX::Decompress(*loaded->GetImage(0, 0, 0), DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, texels)))
+			{
+				return {};
+			}
+
+			return texels;
+		}
+
+		DirectX::ScratchImage fit_picture(const DirectX::ScratchImage& picture, const extent& covered, const extent& wanted) // the picture covers the minimap corners, BO3 wants a square
+		{
+			auto texels = make_texels();
+			const auto& source = *picture.GetImage(0, 0, 0);
+			const auto read = [&source](const int x, const int y, const int channel)
+			{
+				const auto column = std::clamp(x, 0, static_cast<int>(source.width) - 1);
+				const auto row = std::clamp(y, 0, static_cast<int>(source.height) - 1);
+				return static_cast<float>(source.pixels[row * source.rowPitch + column * 4 + channel]);
+			};
+
+			for (auto y = 0u; y < image_size; y++)
+			{
+				const auto north = std::lerp(wanted.north[1], wanted.north[0], (static_cast<float>(y) + 0.5f) / image_size);
+				const auto v = (covered.north[1] - north) / (covered.north[1] - covered.north[0]) * static_cast<float>(source.height) - 0.5f;
+				for (auto x = 0u; x < image_size; x++)
+				{
+					const auto east = std::lerp(wanted.east[0], wanted.east[1], (static_cast<float>(x) + 0.5f) / image_size);
+					const auto u = (east - covered.east[0]) / (covered.east[1] - covered.east[0]) * static_cast<float>(source.width) - 0.5f;
+					auto* pixel = texels.GetPixels() + (y * image_size + x) * 4;
+					const auto left = static_cast<int>(std::floor(u));
+					const auto top = static_cast<int>(std::floor(v));
+					for (auto channel = 0; channel < 4; channel++)
+					{
+						const auto upper = std::lerp(read(left, top, channel), read(left + 1, top, channel), u - static_cast<float>(left));
+						const auto lower = std::lerp(read(left, top + 1, channel), read(left + 1, top + 1, channel), u - static_cast<float>(left));
+						pixel[channel] = static_cast<std::uint8_t>(std::lerp(upper, lower, v - static_cast<float>(top)) + 0.5f);
+					}
+				}
+			}
+
+			return texels;
+		}
+
+		std::string write_image(const std::string& name, const DirectX::ScratchImage& texels, const target::GfxImageSemantic semantic)
+		{
 			const auto compressed = image_compress::compress(texels, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT); // stock compass images (mp_nuketown_x, mp_dome)
 			if (!compressed)
 			{
@@ -342,6 +409,7 @@ namespace zonetool::t9::converter::t7::minimap
 			north_max = std::max(north_max, n);
 		}
 
+		const extent covered{{east_min, east_max}, {north_min, north_max}};
 		const auto east_span = east_max - east_min;
 		const auto north_span = north_max - north_min;
 		if (east_span > north_span)
@@ -362,6 +430,19 @@ namespace zonetool::t9::converter::t7::minimap
 			return {(e - east_min) / (east_max - east_min) * image_size, (north_max - n) / (north_max - north_min) * image_size, position[2]};
 		};
 
+		const auto name = std::format("compass_map_{}", map_name);
+		const auto hud_picture = load_compass_picture(map_name, COMPASS_PICTURE_HUD);
+		const auto full_picture = load_compass_picture(map_name, COMPASS_PICTURE_FULL);
+		if (hud_picture && full_picture)
+		{
+			const extent square{{east_min, east_max}, {north_min, north_max}};
+			const auto hud_image = write_image(std::format("i_{}_t7", name), fit_picture(*hud_picture, covered, square), target::IMG_SEMANTIC_2D);
+			const auto full_image = write_image(std::format("i_{}_full", name), fit_picture(*full_picture, covered, square), target::IMG_SEMANTIC_2D);
+			material::dump_compass(name, hud_image, full_image);
+			ZONETOOL_INFO("map \"%s\": minimap \"%s\" from the T9 compass pictures", map_name.data(), name.data());
+			return name;
+		}
+
 		raster result;
 		result.height.assign(image_size * image_size, -FLT_MAX);
 		result.color.assign(image_size * image_size, {});
@@ -379,9 +460,8 @@ namespace zonetool::t9::converter::t7::minimap
 			smodels += part == scene_part::model_first;
 		});
 
-		const auto name = std::format("compass_map_{}", map_name);
-		const auto hud_image = write_image(std::format("i_{}_t7", name), result, target::IMG_SEMANTIC_2D, true);
-		const auto full_image = write_image(std::format("i_{}_full", name), result, target::IMG_SEMANTIC_2D, false);
+		const auto hud_image = write_image(std::format("i_{}_t7", name), draw_raster(result, true), target::IMG_SEMANTIC_2D);
+		const auto full_image = write_image(std::format("i_{}_full", name), draw_raster(result, false), target::IMG_SEMANTIC_2D);
 		material::dump_compass(name, hud_image, full_image);
 		write_preview(map_name, result);
 		ZONETOOL_INFO("map \"%s\": minimap \"%s\" from %u world triangles and %u static models, north yaw %g, corners %g %g .. %g %g", map_name.data(), name.data(), drawn, smodels,
