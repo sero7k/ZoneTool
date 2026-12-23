@@ -1136,7 +1136,8 @@ namespace zonetool::t9::converter::t7::material
 						ZONETOOL_WARNING("material \"%s\": glass reveal map scale %g %g is not converted", xhash_name(asset->name).data(), scale[0], scale[1]);
 					}
 
-					if (const auto combined = image::dump_tinted(color->image, {1.0f, 1.0f, 1.0f}, nullptr, reveal->image, get_semantic(texture.nameHash))) // PS of techset 55f0967d646bed06
+					const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
+					if (const auto combined = image::dump_tinted(color->image, tint.value, tint.mask, reveal->image, get_semantic(texture.nameHash))) // PS of techset 55f0967d646bed06
 					{
 						texture.image = make_reference<target::GfxImage>(*combined, allocator);
 						continue;
