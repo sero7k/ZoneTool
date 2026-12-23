@@ -52,6 +52,7 @@ zonetool.exe -game t7 -path <bo3> buildzone en_mp_village_rm -use_usermaps
 | `en_mp_village_rm.ff` | The language zone |
 | `snd\all\mp_village_rm.all.sabl`, `.sabs` | The map sounds |
 | `workshop.json`, `previewimage.png` | The name and the picture in the map list |
+| `loadingimage.png` | The picture of the loading screen |
 
 Build the map zone before the language zone. The language zone goes into the map folder only if that folder exists.
 

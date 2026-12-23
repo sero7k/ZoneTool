@@ -520,7 +520,7 @@ namespace zonetool::t9::converter::t7::mapents
 						const auto yaw = std::atan2(inward[1], inward[0]) * 180.0f / std::numbers::pi_v<float>;
 						markers.push_back({{"classname", "script_struct"}, {"targetname", targetname}, {"script_gameobjectname", "koth"},
 							{"origin", std::format("{} {} {}", world_x, world_y, z)}, {"angles", std::format("0 {} 0", yaw < 0.0f ? yaw + 360.0f : yaw)},
-							{"script_fxid", "zoneEdgeMarker"}});
+							{"script_fxid", z > bottom + 24.0f ? "zoneEdgeMarkerWndw" : "zoneEdgeMarker"}});
 					}
 				}
 			}
@@ -712,6 +712,13 @@ namespace zonetool::t9::converter::t7::mapents
 				{
 					auto converted = entity;
 					set_value(converted, "model", std::format("*{}", brush->brush_model));
+					if (const auto* height = classname == "heli_height_lock" ? find_entity(entities, "air_support_height") : nullptr) // T9 flies at about 7000 units
+					{
+						auto origin = parse_origin(find_value(entity, "origin"));
+						origin[2] = parse_origin(find_value(*height, "origin"))[2];
+						set_value(converted, "origin", std::format("{} {} {}", origin[0], origin[1], origin[2]));
+					}
+
 					text += make_entity_text(converted);
 					brush_count++;
 					continue;

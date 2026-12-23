@@ -39,5 +39,7 @@ namespace zonetool::t9::converter::t7::image
 	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range);
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1);
 	bool dump(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic = zonetool::t7::IMG_SEMANTIC_UNKNOWN);
+	bool write_picture(const DirectX::Image& picture, const std::filesystem::path& path);
+	bool write_picture(const GfxImage* asset, const std::filesystem::path& path);
 	void clear();
 }

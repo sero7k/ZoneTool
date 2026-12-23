@@ -121,16 +121,9 @@ namespace zonetool::t9::converter::t7::minimap
 			}
 
 			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "zone_source" / (map_name + ".previewimage.png");
-			std::filesystem::create_directories(path.parent_path());
-			const auto com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-			if (FAILED(DirectX::SaveToWICFile(*texels.GetImage(0, 0, 0), DirectX::WIC_FLAGS_FORCE_SRGB, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), path.wstring().data())))
+			if (!image::write_picture(*texels.GetImage(0, 0, 0), path))
 			{
 				ZONETOOL_WARNING("minimap \"%s\": the preview picture cannot be written", map_name.data());
-			}
-
-			if (SUCCEEDED(com))
-			{
-				CoUninitialize();
 			}
 		}
 
