@@ -96,6 +96,11 @@ namespace zonetool::t9::converter::t7::placed_models
 			DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), angles[1] * radians));
 	}
 
+	const XModel* find_prop_model(const mapents::destructible_prop& prop)
+	{
+		return static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, prop.model));
+	}
+
 	std::vector<placed_model> find_vehicles(const EntityList* entities, const bool with_destructibles)
 	{
 		std::vector<placed_model> models;
@@ -118,6 +123,14 @@ namespace zonetool::t9::converter::t7::placed_models
 		}
 
 		ZONETOOL_INFO("placed models: %zu of %zu vehicles", models.size(), vehicles.size());
+		for (const auto& prop : mapents::find_destructible_props(entities))
+		{
+			if (with_destructibles && prop.clips.empty() && destructibles::convert_prop(prop))
+			{
+				models.emplace_back(find_prop_model(prop), make_placement(prop.origin.data(), prop.angles.data(), prop.scale), std::nullopt, true);
+			}
+		}
+
 		return models;
 	}
 

@@ -49,6 +49,18 @@ namespace zonetool::t9::converter::t7::mapents
 		float scale;
 	};
 
+	struct destructible_prop
+	{
+		std::size_t entity;
+		std::string model;
+		std::string definition;
+		std::string group;
+		std::array<float, 3> origin;
+		std::array<float, 3> angles;
+		float scale;
+		std::vector<std::size_t> clips;
+	};
+
 	struct placed_brush
 	{
 		std::uint32_t model;
@@ -88,6 +100,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::vector<entity> find_objectives(const EntityList* entities, const TriggerList* triggers);
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
+	std::vector<destructible_prop> find_destructible_props(const EntityList* entities);
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
 	std::vector<placed_scene> find_scenes(const EntityList* entities);
 	std::vector<placed_cable> find_cables(const EntityList* entities);

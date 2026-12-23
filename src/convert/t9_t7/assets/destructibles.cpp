@@ -22,19 +22,13 @@ namespace zonetool::t9::converter::t7::destructibles
 
 		constexpr auto entity_death_health = 9000; // the entity death takes 9999 (sub_142379930)
 
-		struct converted_vehicle
-		{
-			std::string model;
-			std::string definition;
-		};
-
 		struct tagged_effect
 		{
 			std::string effect;
 			scr_string_t tag;
 		};
 
-		std::unordered_map<std::string, converted_vehicle> converted_definitions;
+		std::unordered_map<std::string, converted_destructible> converted_definitions;
 
 		template <typename T>
 		const T* resolve(const XAssetType type, const T* asset)
@@ -401,12 +395,21 @@ namespace zonetool::t9::converter::t7::destructibles
 			std::vector<target::DestructiblePiece> extra_;
 		};
 
-		const converted_vehicle* convert(const mapents::placed_vehicle& vehicle)
+		source_destructible find_source(const mapents::placed_vehicle& vehicle)
 		{
 			const auto* part = placed_models::find_vehicle_part(vehicle);
-			const auto* definition = part ? resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef) : nullptr;
-			const auto* model = part ? resolve(ASSET_TYPE_XMODEL, part->model) : nullptr;
-			if (!definition || !definition->pieceCount || !model || vehicle.scale != 1.0f)
+			return part ? source_destructible{resolve(ASSET_TYPE_XMODEL, part->model), resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef), vehicle.scale} : source_destructible{};
+		}
+
+		source_destructible find_source(const mapents::destructible_prop& prop)
+		{
+			return {placed_models::find_prop_model(prop), static_cast<const DestructibleDef*>(db_find_asset(ASSET_TYPE_DESTRUCTIBLEDEF, xhash_name(xhash(prop.definition)))), prop.scale};
+		}
+
+		const converted_destructible* convert(const source_destructible& source)
+		{
+			const auto& [model, definition, scale] = source;
+			if (!definition || !definition->pieceCount || !definition->pieces || !model || scale != 1.0f)
 			{
 				return nullptr;
 			}
@@ -431,7 +434,7 @@ namespace zonetool::t9::converter::t7::destructibles
 			const bone_table bones(skeleton, *definition);
 			if (bones.bones.size() >= 0xFF)
 			{
-				ZONETOOL_WARNING("destructible \"%s\": %zu bones, the vehicle stays static", model_name.data(), bones.bones.size());
+				ZONETOOL_WARNING("destructible \"%s\": %zu bones, the model stays static", model_name.data(), bones.bones.size());
 				return nullptr;
 			}
 
@@ -453,7 +456,12 @@ namespace zonetool::t9::converter::t7::destructibles
 
 	bool dump(const mapents::placed_vehicle& vehicle)
 	{
-		return convert(vehicle) != nullptr;
+		return convert(find_source(vehicle)) != nullptr;
+	}
+
+	const converted_destructible* convert_prop(const mapents::destructible_prop& prop)
+	{
+		return convert(find_source(prop));
 	}
 
 	std::vector<mapents::entity> make_entities(const EntityList* entities)
@@ -461,7 +469,7 @@ namespace zonetool::t9::converter::t7::destructibles
 		std::vector<mapents::entity> result;
 		for (const auto& vehicle : mapents::find_destructible_vehicles(entities))
 		{
-			const auto* converted = convert(vehicle);
+			const auto* converted = convert(find_source(vehicle));
 			if (!converted)
 			{
 				continue;
@@ -482,11 +490,20 @@ namespace zonetool::t9::converter::t7::destructibles
 
 	std::vector<stage_sound> find_sounds(const EntityList* entities)
 	{
-		std::vector<stage_sound> sounds;
+		std::vector<const DestructibleDef*> definitions;
 		for (const auto& vehicle : mapents::find_destructible_vehicles(entities))
 		{
-			const auto* part = placed_models::find_vehicle_part(vehicle);
-			const auto* definition = part ? resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef) : nullptr;
+			definitions.push_back(find_source(vehicle).definition);
+		}
+
+		for (const auto& prop : mapents::find_destructible_props(entities))
+		{
+			definitions.push_back(find_source(prop).definition);
+		}
+
+		std::vector<stage_sound> sounds;
+		for (const auto* definition : definitions)
+		{
 			if (!definition || !definition->pieces)
 			{
 				continue;

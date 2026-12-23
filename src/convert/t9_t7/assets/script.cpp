@@ -37,6 +37,30 @@ namespace zonetool::t9::converter::t7::script
 			write_asset(target::ASSET_TYPE_SCRIPTPARSETREE, &tree, name);
 		}
 
+		const std::string prop_clip_script = R"(
+function remove_broken_prop_clips()
+{
+	props = GetEntArray( "destructible", "targetname" );
+	for ( i = 0; i < props.size; i++ )
+	{
+		if ( isdefined( props[ i ].target ) )
+		{
+			props[ i ] thread remove_clips_when_broken();
+		}
+	}
+}
+
+function remove_clips_when_broken()
+{
+	clips = GetEntArray( self.target, "targetname" );
+	self waittill( "destructible_base_piece_death" );
+	for ( i = 0; i < clips.size; i++ )
+	{
+		clips[ i ] Delete();
+	}
+}
+)";
+
 		std::string make_ladder_script(const std::vector<clipmap::ladder>& ladders) // BO3 player movement has no ladders
 		{
 			std::string text = "\nfunction climb_ladders()\n{\n\tlevel.map_ladders = [];\n";
@@ -261,7 +285,7 @@ function get_flag_cap_indicator( flag, team )
 	}
 
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const std::string& map_name)
+		const bool has_vehicles, const bool has_prop_clips, const std::string& map_name)
 	{
 		auto server = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
@@ -275,9 +299,15 @@ function main()
 {{
 	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}{2}
+	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}
 }}
-)", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "");
+)", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
+			has_prop_clips ? "\n\tremove_broken_prop_clips();" : "");
+		if (has_prop_clips)
+		{
+			server += prop_clip_script;
+		}
+
 		if (!ladders.empty())
 		{
 			server += make_ladder_script(ladders);

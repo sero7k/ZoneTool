@@ -178,6 +178,11 @@ namespace zonetool::t9::converter::t7::mapents
 				|| (key.first == "targetname" && key.second == "destructible");
 		}
 
+		std::string make_clip_name(const destructible_prop& prop)
+		{
+			return std::format("destructible_clip_{}", prop.entity);
+		}
+
 		std::string make_entity_text(const entity& entity)
 		{
 			auto text = std::string("{\n");
@@ -704,15 +709,16 @@ namespace zonetool::t9::converter::t7::mapents
 		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
 			const std::vector<glasses::pane>& panes, const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects,
 			const std::vector<navmesh::jump>& jumps, const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference,
-			const std::vector<entity>& vehicles, const std::string& map_name)
+			const std::vector<entity>& vehicles, const std::vector<destructible_prop>& props, const std::string& map_name)
 		{
 			std::string world_text;
 			std::string text;
 			std::map<std::string, unsigned int> skipped;
-			auto destructibles = 0u;
+			auto lost_destructibles = 0u;
 			auto glass_count = 0u;
 			auto brush_count = 0u;
 			auto game_mode_models = 0u;
+			auto converted_props = 0u;
 			for (auto index = 0ull; index < entities.size(); index++)
 			{
 				const auto& entity = entities[index];
@@ -727,6 +733,11 @@ namespace zonetool::t9::converter::t7::mapents
 						auto origin = parse_origin(find_value(entity, "origin"));
 						origin[2] = parse_origin(find_value(*height, "origin"))[2];
 						set_value(converted, "origin", std::format("{} {} {}", origin[0], origin[1], origin[2]));
+					}
+
+					if (const auto owner = std::ranges::find_if(props, [&](const destructible_prop& prop) { return std::ranges::contains(prop.clips, index); }); owner != props.end())
+					{
+						set_value(converted, "targetname", make_clip_name(*owner));
 					}
 
 					text += make_entity_text(converted);
@@ -782,7 +793,25 @@ namespace zonetool::t9::converter::t7::mapents
 				}
 
 				auto converted = entity;
-				destructibles += std::erase_if(converted, is_destructible_key) != 0;
+				const auto lost = std::erase_if(converted, is_destructible_key) != 0;
+				const auto prop = std::ranges::find(props, index, &destructible_prop::entity);
+				if (const auto* destructible = prop != props.end() ? destructibles::convert_prop(*prop) : nullptr)
+				{
+					set_value(converted, "targetname", "destructible");
+					set_value(converted, "model", destructible->model);
+					set_value(converted, "destructibledef", destructible->definition);
+					if (!prop->clips.empty())
+					{
+						set_value(converted, "target", make_clip_name(*prop));
+					}
+
+					converted_props++;
+				}
+				else
+				{
+					lost_destructibles += lost;
+				}
+
 				text += make_entity_text(converted);
 			}
 
@@ -835,9 +864,14 @@ namespace zonetool::t9::converter::t7::mapents
 				ZONETOOL_INFO("mapents \"%s\": %u \"%s\" entities are not converted", map_name.data(), count, classname.data());
 			}
 
-			if (destructibles)
+			if (converted_props)
 			{
-				ZONETOOL_WARNING("mapents \"%s\": %u script models lose their T9 destructible def", map_name.data(), destructibles);
+				ZONETOOL_INFO("mapents \"%s\": %u destructible script models", map_name.data(), converted_props);
+			}
+
+			if (lost_destructibles)
+			{
+				ZONETOOL_WARNING("mapents \"%s\": %u script models lose their T9 destructible def", map_name.data(), lost_destructibles);
 			}
 
 			if (world_text.empty())
@@ -1022,6 +1056,54 @@ namespace zonetool::t9::converter::t7::mapents
 		return vehicles;
 	}
 
+	std::vector<destructible_prop> find_destructible_props(const EntityList* entities)
+	{
+		std::vector<destructible_prop> props;
+		const auto source = read_entities(entities);
+		for (auto i = 0ull; i < source.size(); i++)
+		{
+			const auto& entity = source[i];
+			if (find_value(entity, "classname") != "script_model" || find_value(entity, "destructibledef").empty() || !is_kept_entity(entity))
+			{
+				continue;
+			}
+
+			const auto scale = std::string(find_value(entity, "modelscale"));
+			props.push_back({i, std::string(find_value(entity, "model")), std::string(find_value(entity, "destructibledef")), std::string(find_value(entity, "script_noteworthy")),
+				parse_origin(find_value(entity, "origin")), find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")),
+				scale.empty() ? 1.0f : std::stof(scale)});
+		}
+
+		for (auto i = 0ull; i < source.size(); i++)
+		{
+			const auto targetname = find_value(source[i], "targetname");
+			if (find_value(source[i], "classname") != "script_brushmodel" || !targetname.ends_with("_clip"))
+			{
+				continue;
+			}
+
+			const auto origin = parse_origin(find_value(source[i], "origin"));
+			auto* owner = static_cast<destructible_prop*>(nullptr);
+			auto closest = 32.0f;
+			for (auto& prop : props)
+			{
+				const auto distance = std::hypot(prop.origin[0] - origin[0], prop.origin[1] - origin[1]);
+				if (!prop.group.empty() && targetname == prop.group + "_clip" && std::abs(prop.origin[2] - origin[2]) < 72.0f && distance < closest)
+				{
+					owner = &prop;
+					closest = distance;
+				}
+			}
+
+			if (owner)
+			{
+				owner->clips.push_back(i);
+			}
+		}
+
+		return props;
+	}
+
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities) // game mode brushes are left out
 	{
 		std::vector<placed_brush> brushes;
@@ -1174,7 +1256,8 @@ namespace zonetool::t9::converter::t7::mapents
 			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
 		}
 
-		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference, destructibles::make_entities(entities), map_name);
+		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference,
+			destructibles::make_entities(entities), find_destructible_props(entities), map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);
