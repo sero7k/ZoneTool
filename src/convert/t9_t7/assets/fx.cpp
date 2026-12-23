@@ -13,6 +13,7 @@ namespace zonetool::t9::converter::t7::fx
 		namespace target = zonetool::t7;
 
 		std::unordered_map<const FxEffectDef*, std::string> converted;
+		const GfxWorldEffectTints* tints = nullptr;
 
 		template <typename T>
 		const T* resolve(const XAssetType type, const T* asset)
@@ -115,6 +116,14 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			return samples;
+		}
+
+		void apply_tint(const FxElemDef& elem, target::FxElemVisualState& state)
+		{
+			const auto& tint = tints->colors[elem.tintIndex];
+			const auto brightness = std::max({tint[0], tint[1], tint[2], 0.0f});
+			state.emissive *= std::min(brightness, 1.0f); // TODO: brighter and colored emissive tints
+			state.color[3] = static_cast<std::uint8_t>(std::lround(state.color[3] * std::clamp(tint[3], 0.0f, 1.0f)));
 		}
 
 		template <typename T>
@@ -396,6 +405,12 @@ namespace zonetool::t9::converter::t7::fx
 				std::fill_n(elem.visSamples[key].amplitude.color, 3, std::uint8_t{0xFF});
 			}
 
+			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)
+			{
+				apply_tint(source, elem.visSamples[key].base);
+				apply_tint(source, elem.visSamples[key].amplitude);
+			}
+
 			if (!convert_visuals(source, elem, allocator))
 			{
 				return {};
@@ -460,6 +475,32 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			const auto& looping = elem.spawn.looping;
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
+		}
+	}
+
+	void set_world(const GfxWorld* world)
+	{
+		tints = nullptr;
+		if (!world)
+		{
+			return;
+		}
+
+		const auto record = world->cellData.categories[6].defaultRecords[0]; // TODO: the records of the volumes
+		if (!world->effectTints.values || record >= world->effectTints.count)
+		{
+			ZONETOOL_WARNING("gfxworld \"%s\": effect tint record %u of %u", world->baseName, record, world->effectTints.count);
+			return;
+		}
+
+		tints = &world->effectTints.values[record];
+		for (auto i = 0u; i < std::size(tints->colors); i++)
+		{
+			const auto& tint = tints->colors[i];
+			if (std::ranges::any_of(tint, [](const float value) { return value != 1.0f; }))
+			{
+				ZONETOOL_INFO("effect tint %u: %g %g %g %g", i, tint[0], tint[1], tint[2], tint[3]);
+			}
 		}
 	}
 

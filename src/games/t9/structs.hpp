@@ -1801,7 +1801,8 @@ namespace zonetool::t9
 		char __pad4[0xC];
 		std::uint32_t falloffBeginAngle;
 		std::uint32_t falloffEndAngle;
-		char __pad5[0x8];
+		std::uint32_t tintIndex; // GfxWorldEffectTints.colors
+		char __pad5[0x4];
 		std::uint32_t valueCount;
 		char __pad6[0xC];
 		float windInfluence;
@@ -1831,6 +1832,7 @@ namespace zonetool::t9
 
 	static_assert(sizeof(FxElemDef) == 0x340);
 	static_assert(offsetof(FxElemDef, zFeather) == 0x2CC);
+	static_assert(offsetof(FxElemDef, tintIndex) == 0x2E4);
 	static_assert(offsetof(FxElemDef, hdrScale) == 0x300);
 	static_assert(offsetof(FxElemDef, channels) == 0x80);
 	static_assert(offsetof(FxElemDef, spawn) == 0x188);
@@ -4354,6 +4356,11 @@ namespace zonetool::t9
 		float rows[43][4];
 	};
 
+	struct GfxWorldEffectTints // fxOverrideBuffer of the sprite shaders
+	{
+		float colors[32][4];
+	};
+
 	struct GfxBrushModel // index is TriggerGroup.clipModel, entry 0 is the map
 	{
 		float mins[3];
@@ -4413,7 +4420,7 @@ namespace zonetool::t9
 		GfxArray<std::uint8_t[0x344]> values10;
 		GfxArray<GfxWorldToneTrim> toneTrims;
 		GfxArray<GfxWorldColorRecord> colorRecords;
-		GfxArray<std::uint8_t[512]> values13;
+		GfxArray<GfxWorldEffectTints> effectTints;
 		GfxArray<std::uint8_t[0x43C]> values14;
 		GfxArray<std::uint8_t[0x94]> values15;
 		GfxArray<std::uint8_t[0x60]> values16;

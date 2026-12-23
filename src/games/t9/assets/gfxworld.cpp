@@ -382,7 +382,7 @@ namespace zonetool::t9
 		read_list(reader, asset->values10, 3);
 		read_list(reader, asset->toneTrims, 3);
 		read_list(reader, asset->colorRecords, 3);
-		read_list(reader, asset->values13, 3);
+		read_list(reader, asset->effectTints, 3);
 		read_list(reader, asset->values14, 3);
 		read_list(reader, asset->values15, 3);
 		read_list(reader, asset->values16, 3);
