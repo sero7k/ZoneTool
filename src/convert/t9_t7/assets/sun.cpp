@@ -2086,6 +2086,29 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
+	std::array<float, 3> get_white_balance(const Districts* asset)
+	{
+		const auto* lighting = comworld::find_lighting(asset);
+		if (!lighting || !lighting->volumes || !lighting->volumeCount)
+		{
+			return {1.0f, 1.0f, 1.0f};
+		}
+
+		const auto& state = lighting->volumes[0].states[0];
+		const auto measured = std::clamp(state.exposureAutoWhite, 0.0f, 1.0f); // TODO: T9 measures the white at the eye, here it is neutral
+		std::array<float, 3> white{};
+		for (auto c = 0; c < 3; c++)
+		{
+			white[c] = std::max(state.exposureWhite[c] + (1.0f - state.exposureWhite[c]) * measured, 0.05f);
+		}
+
+		const auto brightest = std::ranges::max(white);
+		std::ranges::transform(white, white.begin(), [brightest](const float value) { return brightest / value; });
+		ZONETOOL_INFO("exposure white %g %g %g, measured share %g, balance %g %g %g", state.exposureWhite[0], state.exposureWhite[1], state.exposureWhite[2], state.exposureAutoWhite,
+			white[0], white[1], white[2]);
+		return white;
+	}
+
 	void build(const Districts* asset, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, const EntityList* entities, target::GfxWorld& world,
 		utils::memory::allocator& allocator)
 	{

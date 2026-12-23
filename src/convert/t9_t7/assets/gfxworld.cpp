@@ -1626,7 +1626,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld \"%s\": wind %g degrees, T9 speed %g, BO3 speed %g", world.baseName, volume.windDirection, wind->speed, volume.windSpeed);
 		}
 
-		void build_settings(target::GfxWorld& world, const GfxWorld* source, utils::memory::allocator& allocator)
+		void build_settings(target::GfxWorld& world, const Districts* asset, const GfxWorld* source, utils::memory::allocator& allocator)
 		{
 			world.lightingFlags = 4; // stock
 			world.skyDynIntensity.factor0 = 1.0f;
@@ -1668,6 +1668,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto color = get_record(14);
 			image::display_settings display{};
 			display.bloom = &world.vbloom[0];
+			display.white_balance = sun::get_white_balance(asset);
 			display.trim = source && source->toneTrims.values && trim < source->toneTrims.count ? &source->toneTrims.values[trim] : nullptr;
 			display.color = source && source->colorRecords.values && color < source->colorRecords.count ? &source->colorRecords.values[color] : nullptr;
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
@@ -1790,7 +1791,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		std::ranges::copy(geometry.mins, world->mins);
 		std::ranges::copy(geometry.maxs, world->maxs);
 		sun::build(asset, terrain, map_name, light_count, entities, *world, allocator);
-		build_settings(*world, source, allocator);
+		build_settings(*world, asset, source, allocator);
 		build_wind(asset, *world, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);

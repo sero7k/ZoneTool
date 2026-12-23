@@ -10,6 +10,7 @@ namespace zonetool::t9::converter::t7::image
 		const GfxWorldToneTrim* trim;
 		const GfxWorldColorRecord* color;
 		unsigned int grade_table;
+		std::array<float, 3> white_balance;
 		zonetool::t7::GfxVBLOOMGPU* bloom;
 	};
 

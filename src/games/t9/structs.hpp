@@ -3019,7 +3019,9 @@ namespace zonetool::t9
 		char __pad1[0x8];
 		float sunColor[3];
 		float sunIntensity;
-		char __pad2[0x5C];
+		char __pad2[0x4C];
+		float exposureWhite[3];
+		float exposureAutoWhite; // share of the measured white
 		float exposureEvMin;
 		float exposureEvMax;
 		float exposureCurveWeight;

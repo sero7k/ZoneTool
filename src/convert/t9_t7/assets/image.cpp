@@ -1628,7 +1628,8 @@ namespace zonetool::t9::converter::t7::image
 		{
 			for (auto x = 0u; x < image->width; x++)
 			{
-				rgb coordinate{inputs[x % lut_size], inputs[y], inputs[x / lut_size]};
+				const auto& white = settings.white_balance;
+				rgb coordinate{inputs[x % lut_size] * white[0], inputs[y] * white[1], inputs[x / lut_size] * white[2]};
 				const auto brightest = std::max({coordinate[0], coordinate[1], coordinate[2]});
 				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
 				std::ranges::transform(coordinate, coordinate.begin(), [scale](const float light) { return encode_pq(light * scale / 100.0f); });
