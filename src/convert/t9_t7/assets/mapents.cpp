@@ -192,11 +192,6 @@ namespace zonetool::t9::converter::t7::mapents
 				|| (key.first == "targetname" && key.second == "destructible");
 		}
 
-		std::string make_clip_name(const destructible_prop& prop)
-		{
-			return std::format("destructible_clip_{}", prop.entity);
-		}
-
 		std::string make_entity_text(const entity& entity)
 		{
 			auto text = std::string("{\n");
@@ -803,11 +798,6 @@ namespace zonetool::t9::converter::t7::mapents
 						set_value(converted, "origin", std::format("{} {} {}", origin[0], origin[1], origin[2]));
 					}
 
-					if (const auto owner = std::ranges::find_if(props, [&](const destructible_prop& prop) { return std::ranges::contains(prop.clips, index); }); owner != props.end())
-					{
-						set_value(converted, "targetname", make_clip_name(*owner));
-					}
-
 					text += make_entity_text(converted);
 					brush_count++;
 					continue;
@@ -868,11 +858,6 @@ namespace zonetool::t9::converter::t7::mapents
 					set_value(converted, "targetname", "destructible");
 					set_value(converted, "model", destructible->model);
 					set_value(converted, "destructibledef", destructible->definition);
-					if (!prop->clips.empty())
-					{
-						set_value(converted, "target", make_clip_name(*prop));
-					}
-
 					converted_props++;
 				}
 				else

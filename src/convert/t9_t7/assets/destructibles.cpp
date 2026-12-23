@@ -345,7 +345,7 @@ namespace zonetool::t9::converter::t7::destructibles
 					const auto is_last = s + 1 == std::size(source.stages) || !source.stages[s + 1].names[0];
 					to.breakHealth = from.breakHealth;
 					to.maxTime = from.maxTime;
-					to.flags = is_last ? flag_break_on_entity_death : 0;
+					to.flags = is_last && this->explodes_ ? flag_break_on_entity_death : 0;
 					if (is_last && this->explodes_) // the wreck replaces every piece
 					{
 						this->show(piece, to.showBone, this->bones_.get_dead_bone());
