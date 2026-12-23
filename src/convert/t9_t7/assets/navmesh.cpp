@@ -136,6 +136,37 @@ namespace zonetool::t9::converter::t7::navmesh
 			return output.finish();
 		}
 
+		void remove_user_edges(std::vector<target::hkaiNavMeshFace>& faces, std::vector<target::hkaiNavMeshEdge>& edges)
+		{
+			std::vector<std::uint32_t> new_indices; // kept edges before each edge
+			auto kept = 0u;
+			for (const auto& edge : edges)
+			{
+				new_indices.push_back(kept);
+				kept += !(edge.flags & target::HKAI_EDGE_USER);
+			}
+
+			new_indices.push_back(kept);
+			for (auto& face : faces)
+			{
+				const auto end = new_indices.at(face.startEdgeIndex + face.numEdges);
+				face.startEdgeIndex = static_cast<int>(new_indices[face.startEdgeIndex]);
+				face.numEdges = static_cast<decltype(face.numEdges)>(end - face.startEdgeIndex);
+			}
+
+			for (auto& edge : edges)
+			{
+				if (edge.oppositeEdge < edges.size())
+				{
+					const auto is_user = (edges[edge.oppositeEdge].flags & target::HKAI_EDGE_USER) != 0;
+					edge.oppositeEdge = is_user ? 0xFFFFFFFF : new_indices[edge.oppositeEdge];
+					edge.oppositeFace = is_user ? 0xFFFFFFFF : edge.oppositeFace;
+				}
+			}
+
+			std::erase_if(edges, [](const auto& edge) { return (edge.flags & target::HKAI_EDGE_USER) != 0; });
+		}
+
 		std::string convert_mesh(const tagfile::file& file, const tagfile::value& source, const std::string& map_name)
 		{
 			using mesh = target::hkaiNavMesh;
@@ -144,12 +175,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			auto edges = get_elements<target::hkaiNavMeshEdge>(file, source["edges"]);
 			const auto materials = get_elements<std::uint32_t>(file, source["faceData"]);
 			const auto edge_count = edges.size();
-			const auto is_user_edge = [](const auto& edge) { return (edge.flags & target::HKAI_EDGE_USER) != 0; };
-			edges.erase(std::ranges::find_if(edges, is_user_edge), edges.end());
-			if (std::ranges::any_of(faces, [&](const auto& face) { return face.startEdgeIndex + face.numEdges > static_cast<int>(edges.size()); }))
-			{
-				throw std::runtime_error("navmesh: a face uses an edge after the first user edge");
-			}
+			remove_user_edges(faces, edges);
 
 			std::vector<target::hkaiNavMeshFaceData> face_data;
 			for (auto i = 0u; i < faces.size(); i++)
