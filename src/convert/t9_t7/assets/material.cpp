@@ -466,14 +466,26 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		bool has_wind(const std::string_view kind, const Material* asset)
+		{
+			return kind == "mc/" && !has_swapped_color_and_normal(asset)
+				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "vertexColorScale").has_value();
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
+			const auto wind = has_wind(kind, asset);
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
 			std::vector<std::string> bases;
 			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
-				bases = {"lit_alphatest"};
+				if (wind)
+				{
+					bases.emplace_back("fxanim_vegetation");
+				}
+
+				bases.emplace_back("lit_alphatest");
 			}
 			else if (const auto layers = has_swapped_color_and_normal(asset) ? 1u : get_layer_count(asset); layers > 1)
 			{
@@ -483,6 +495,10 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				bases.emplace_back("lit_micro_tile_blend");
+			}
+			else if (wind)
+			{
+				bases = {"fxanim_lit"};
 			}
 			else if (has_detail)
 			{
@@ -533,6 +549,14 @@ namespace zonetool::t9::converter::t7::material
 				if (is_normal_only_decal(asset))
 				{
 					return find_normal_decal_techset(kind, asset);
+				}
+
+				if (has_wind(kind, asset))
+				{
+					if (auto name = find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "fxanim_decal_reveal" : "fxanim_decal", asset); !name.empty())
+					{
+						return name;
+					}
 				}
 
 				return find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_reveal" : "lit_decal", asset);
@@ -1644,6 +1668,11 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		const auto instance = read_material_instance(asset);
+		if (has_wind("mc/", asset) && get_donor_techset("mc/", asset, get_world_list(asset)).starts_with("mc/fxanim_"))
+		{
+			return false; // the shader bends the vertices by it
+		}
+
 		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, instance, "vertexColorScale").has_value()
 			|| find_constant_value<std::array<float, 4>>(asset, instance, "flagParams").has_value();
 	}
