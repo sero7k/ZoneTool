@@ -12,8 +12,16 @@ namespace zonetool::t9::converter::t7::navmesh
 		float get_yaw() const;
 	};
 
+	struct path_node
+	{
+		std::string targetname;
+		std::string target;
+		std::array<float, 3> origin;
+		float yaw;
+	};
+
 	std::vector<jump> dump(const NavMesh* mesh, const std::string& map_name);
-	void dump_path_nodes(const std::vector<jump>& jumps, const std::string& map_name);
+	void dump_path_nodes(const std::vector<jump>& jumps, const std::vector<path_node>& path, const std::string& map_name);
 	std::string make_entity_text(const std::vector<jump>& jumps);
 	void dump(const NavVolume* volume, const std::string& map_name);
 }

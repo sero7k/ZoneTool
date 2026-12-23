@@ -9,8 +9,22 @@ namespace zonetool::t9::converter::t7::clipmap
 	class ground_query;
 }
 
+namespace zonetool::t9::converter::t7::reference_map
+{
+	struct converted_map;
+}
+
 namespace zonetool::t9::converter::t7::mapents
 {
+	using entity = std::vector<std::pair<std::string, std::string>>;
+
+	struct trigger
+	{
+		entity keys;
+		std::vector<zonetool::t7::TriggerHull> hulls;
+		std::vector<zonetool::t7::TriggerSlab> slabs;
+	};
+
 	struct minimap_frame
 	{
 		float mins[2];
@@ -67,6 +81,10 @@ namespace zonetool::t9::converter::t7::mapents
 		float length_scale;
 	};
 
+	std::string_view find_value(const entity& entity, std::string_view key);
+	void set_value(entity& entity, const std::string& key, const std::string& value);
+	std::array<float, 3> parse_origin(std::string_view text);
+	std::vector<entity> find_objectives(const EntityList* entities, const TriggerList* triggers);
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
@@ -76,5 +94,5 @@ namespace zonetool::t9::converter::t7::mapents
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, std::uint32_t first_brush_model, const std::string& map_name);
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
 		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps,
-		const std::set<std::string>& animated_scenes, const std::string& map_name);
+		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& map_name);
 }

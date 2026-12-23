@@ -423,7 +423,6 @@ namespace zonetool::convert::t9_t7
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
 				zonetool::t9::converter::t7::script::dump(zonetool::t9::converter::t7::clipmap::find_ladders(zone_clip_map), zone_name);
 				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
-				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump(zone_navvolume, zone_name);
 			}
 
@@ -434,11 +433,18 @@ namespace zonetool::convert::t9_t7
 					zonetool::t9::converter::t7::placed_models::find_all(zone_districts, zone_clip_map, zone_entities), zone_name);
 			}
 
+			const auto reference = ground ? zonetool::t9::converter::t7::reference_map::load(
+				zonetool::t9::converter::t7::mapents::find_objectives(zone_entities, zone_triggers), *ground, zone_name) : std::nullopt;
+			if (zone_districts)
+			{
+				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, reference ? reference->path_nodes : std::vector<zonetool::t9::converter::t7::navmesh::path_node>{}, zone_name);
+			}
+
 			if (zone_entities)
 			{
 				const auto effects = zonetool::t9::converter::t7::fx::dump_placed(zone_effects, zone_name);
 				const auto animated_scenes = zonetool::t9::converter::t7::scene_props::dump(zone_entities);
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, animated_scenes, zone_name);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, animated_scenes, reference ? &*reference : nullptr, zone_name);
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);

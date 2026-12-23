@@ -398,9 +398,10 @@ namespace zonetool::t9::converter::t7::navmesh
 		return jumps;
 	}
 
-	void dump_path_nodes(const std::vector<jump>& jumps, const std::string& map_name)
+	void dump_path_nodes(const std::vector<jump>& jumps, const std::vector<path_node>& path, const std::string& map_name)
 	{
-		const auto count = jumps.size() * 2;
+		const auto jump_count = jumps.size() * 2;
+		const auto count = jump_count + path.size();
 		std::vector<target::PathNode> nodes(count + 128); // spare nodes of the game
 		std::vector<target::PathBaseNode> base_nodes(nodes.size());
 		std::vector<std::uint16_t> indices(count);
@@ -410,7 +411,28 @@ namespace zonetool::t9::converter::t7::navmesh
 			std::fill_n(&node.constant.targetname, 5, zonetool::SL_GetString(""));
 		}
 
-		for (auto i = 0u; i < count; i++)
+		const auto set_position = [](target::PathNodeConstant& node, const std::array<float, 3>& origin, const float yaw)
+		{
+			std::ranges::copy(origin, node.origin);
+			node.yaw = yaw;
+			node.forward[0] = std::cos(yaw * std::numbers::pi_v<float> / 180.0f);
+			node.forward[1] = std::sin(yaw * std::numbers::pi_v<float> / 180.0f);
+			std::fill_n(node.unknown48, 2, -1);
+			node.partner = -1;
+			node.costModifier = 1.0f;
+		};
+
+		for (auto i = 0u; i < path.size(); i++)
+		{
+			auto& node = nodes[jump_count + i].constant;
+			node.type = target::NODE_PATHNODE;
+			node.spawnflags = 0x800C;
+			node.targetname = zonetool::SL_GetString(path[i].targetname.data());
+			node.target = zonetool::SL_GetString(path[i].target.data());
+			set_position(node, path[i].origin, path[i].yaw);
+		}
+
+		for (auto i = 0u; i < jump_count; i++)
 		{
 			const auto& source = jumps[i / 2];
 			const auto side = i % 2;
@@ -420,13 +442,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			node.type = side ? target::NODE_NEGOTIATION_END : target::NODE_NEGOTIATION_BEGIN;
 			node.spawnflags = 0x801C | jump_spawnflags;
 			(side ? node.targetname : node.target) = name;
-			std::ranges::copy(source.get_origin(side), node.origin);
-			node.yaw = yaw;
-			node.forward[0] = std::cos(yaw * std::numbers::pi_v<float> / 180.0f);
-			node.forward[1] = std::sin(yaw * std::numbers::pi_v<float> / 180.0f);
-			std::fill_n(node.unknown48, 2, -1);
-			node.partner = -1;
-			node.costModifier = 1.0f;
+			set_position(node, source.get_origin(side), yaw);
 		}
 
 		target::PathNodeTree tree{};
