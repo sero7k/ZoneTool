@@ -112,6 +112,5 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_volume_decal(const Material* source);
 	effect_settings get_effect_settings(const Material* source);
 	std::string dump_effect(const Material* source, const effect_sprite& sprite);
-	std::string dump_glow(GfxImage* image, const effect_sprite& sprite);
 	const Material* find_terrain_material(const TerrainGfx* terrain);
 }

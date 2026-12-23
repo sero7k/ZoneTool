@@ -34,7 +34,6 @@ namespace zonetool::t9::converter::t7::fx
 			switch (type)
 			{
 			case FX_ELEM_TYPE_SPRITE_BILLBOARD:
-			case FX_ELEM_TYPE_KLF: // TODO: BO3 lens flare, a T9 flare with one glow is drawn as a sprite
 				return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			case FX_ELEM_TYPE_SPRITE_ORIENTED:
 				return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
@@ -55,7 +54,7 @@ namespace zonetool::t9::converter::t7::fx
 			case FX_ELEM_TYPE_LIGHT:
 				return target::FX_ELEM_TYPE_OMNI_LIGHT;
 			default:
-				return {}; // TODO: trails, sounds, vector fields
+				return {}; // TODO: trails, sounds, vector fields, lens flares
 			}
 		}
 
@@ -224,7 +223,7 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			if (!find_sprite_material(elem))
 			{
-				return elem.hdrScale; // TODO: decals and lens flares
+				return elem.hdrScale; // TODO: decals
 			}
 
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
@@ -277,30 +276,6 @@ namespace zonetool::t9::converter::t7::fx
 			}
 		}
 
-		bool convert_glow(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
-		{
-			const auto* klf = source.extended.klf;
-			if (!klf || !klf->entries || !klf->records || !klf->entries[0].image)
-			{
-				return false;
-			}
-
-			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material::dump_glow(klf->entries[0].image, {.hdr_scale = source.hdrScale}));
-			elem.visualCount = 1;
-			elem.visuals.instance.material = material;
-			elem.spawn.looping.intervalMsec = 200;
-			elem.lifeSpanMsec = {200, 0};
-			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
-			{
-				auto& state = elem.visSamples[key].base;
-				std::ranges::fill(state.size, klf->records[0].scale);
-				state.emissive = 1.0f;
-			}
-
-			return true;
-		}
-
 		bool convert_light(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			const auto* light = source.visualCount <= 1 ? source.visuals.instance.lightDef : nullptr;
@@ -329,11 +304,6 @@ namespace zonetool::t9::converter::t7::fx
 			if (source.elemType == FX_ELEM_TYPE_LIGHT)
 			{
 				return convert_light(source, elem, allocator);
-			}
-
-			if (source.elemType == FX_ELEM_TYPE_KLF)
-			{
-				return convert_glow(source, elem, allocator);
 			}
 
 			if (source.elemType == FX_ELEM_TYPE_DECAL)
