@@ -1896,6 +1896,13 @@ namespace zonetool::t9::converter::t7::image
 			return sample_table(table, coordinate);
 		}
 
+		float get_neutral_weight(const rgb& light) // scaled as a whole it dips between LUT nodes
+		{
+			const auto [darkest, brightest] = std::ranges::minmax(light);
+			const auto position = std::clamp((darkest / std::max(brightest, 0.000001f) - 0.55f) / 0.2f, 0.0f, 1.0f);
+			return position * position * (3.0f - 2.0f * position);
+		}
+
 		float get_burnt_weight(const rgb& light) // the sun and blasts turn white, signs and flames keep their colour
 		{
 			const auto [darkest, brightest] = std::ranges::minmax(light);
@@ -2033,13 +2040,15 @@ namespace zonetool::t9::converter::t7::image
 				const auto brightest = std::max({light[0], light[1], light[2]});
 				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
 				const auto eased = show_light(table, light, scale);
+				const auto neutral = show_light(table, {ease_highlight(light[0]), ease_highlight(light[1]), ease_highlight(light[2])}, 1.0f);
 				const auto burnt = show_light(table, light, 1.0f);
+				const auto neutral_weight = get_neutral_weight(light);
 				const auto weight = get_burnt_weight(light);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					texel |= static_cast<std::uint32_t>(std::clamp(std::lerp(eased[c], burnt[c], weight), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+					texel |= static_cast<std::uint32_t>(std::clamp(std::lerp(std::lerp(eased[c], neutral[c], neutral_weight), burnt[c], weight), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
 		}

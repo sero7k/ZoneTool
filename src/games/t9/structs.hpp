@@ -2435,7 +2435,8 @@ namespace zonetool::t9
 		char __pad5[0x10];
 		float boundsMin[3];
 		float boundsMax[3];
-		char __pad5b[0x30];
+		char __pad5b[0x2C];
+		std::uint32_t lightState; // TODO: survey: 1 on 12 night lamps of mp_nuketown6, 0 in maps with one state
 		float colorScale;
 		char __pad5c[0x4];
 		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION

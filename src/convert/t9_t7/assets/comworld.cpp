@@ -114,7 +114,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.bulbDirAndLength[0] = 1.0f;
 			light.cullRadius = reach;
 			light.mShadowResolutionScale = source.shadowMapSize >= 1024 ? target::SHADOW_DS_1_0X : target::SHADOW_DS_0_5X;
-			light.lightStateMask = 0xF;
+			light.lightStateMask = source.lightState > 0 && source.lightState < 4 ? 1u << source.lightState : 0xF;
 			light.exploderFade = 1.0f;
 			light.volumetricSampleCount = 8;
 			light.volumetricIntensityScale = 1.0f;

@@ -38,30 +38,6 @@ namespace zonetool::t9::converter::t7::script
 			write_asset(target::ASSET_TYPE_SCRIPTPARSETREE, &tree, name);
 		}
 
-		const std::string prop_clip_script = R"(
-function remove_broken_prop_clips()
-{
-	props = GetEntArray( "destructible", "targetname" );
-	for ( i = 0; i < props.size; i++ )
-	{
-		if ( isdefined( props[ i ].target ) )
-		{
-			props[ i ] thread remove_clips_when_broken();
-		}
-	}
-}
-
-function remove_clips_when_broken()
-{
-	clips = GetEntArray( self.target, "targetname" );
-	self waittill( "destructible_base_piece_death" );
-	for ( i = 0; i < clips.size; i++ )
-	{
-		clips[ i ] Delete();
-	}
-}
-)";
-
 		std::string make_ladder_script(const std::vector<clipmap::ladder>& ladders) // BO3 player movement has no ladders
 		{
 			std::string text = "\nfunction climb_ladders()\n{\n\tlevel.map_ladders = [];\n";
@@ -327,7 +303,7 @@ function get_flag_cap_indicator( flag, team )
 	}
 
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const bool has_prop_clips, const std::string& map_name)
+		const bool has_vehicles, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -345,7 +321,7 @@ function get_flag_cap_indicator( flag, team )
 				area.origin[2], area.radius, area.height);
 		}
 
-		auto server = std::format(R"({7}#using scripts\codescripts\struct;
+		auto server = std::format(R"({6}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -355,21 +331,16 @@ function get_flag_cap_indicator( flag, team )
 
 function main()
 {{
-{5}	load::main();
+{4}	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{4}{6}
+	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{5}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
-			has_prop_clips ? "\n\tremove_broken_prop_clips();" : "", groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
+			groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
 			areas.empty() ? "" : "#using scripts\\shared\\_oob;\n");
 		if (!groups.empty())
 		{
 			server += make_group_script(groups, hide_group_server);
-		}
-
-		if (has_prop_clips)
-		{
-			server += prop_clip_script;
 		}
 
 		if (!ladders.empty())

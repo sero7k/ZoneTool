@@ -1480,6 +1480,60 @@ namespace zonetool::t9::converter::t7::clipmap
 		return false;
 	}
 
+	bool ground_query::is_box_free(const box& bounds) const
+	{
+		vec3 center;
+		vec3 half;
+		for (auto i = 0; i < 3; i++)
+		{
+			center[i] = (bounds.min[i] + bounds.max[i]) * 0.5f;
+			half[i] = (bounds.max[i] - bounds.min[i]) * 0.5f;
+		}
+
+		const auto touches = [&](const collision_triangle& triangle)
+		{
+			std::array<vec3, 3> points;
+			for (auto i = 0; i < 3; i++)
+			{
+				points[i] = subtract(vec3{triangle.verts[i][0], triangle.verts[i][1], triangle.verts[i][2]}, center);
+			}
+
+			const auto is_apart = [&](const vec3& axis)
+			{
+				const auto reach = half[0] * std::abs(axis[0]) + half[1] * std::abs(axis[1]) + half[2] * std::abs(axis[2]);
+				const auto [low, high] = std::minmax({dot(points[0], axis), dot(points[1], axis), dot(points[2], axis)});
+				return low > reach || high < -reach;
+			};
+
+			const std::array<vec3, 3> edges = {subtract(points[1], points[0]), subtract(points[2], points[1]), subtract(points[0], points[2])};
+			for (auto i = 0; i < 3; i++)
+			{
+				vec3 axis{};
+				axis[i] = 1.0f;
+				if (is_apart(axis) || std::ranges::any_of(edges, [&](const vec3& edge) { return is_apart(cross(axis, edge)); }))
+				{
+					return false;
+				}
+			}
+
+			return !is_apart(cross(edges[0], edges[1]));
+		};
+
+		for (auto x = static_cast<int>(std::floor(bounds.min[0] / 256.0f)); x <= static_cast<int>(std::floor(bounds.max[0] / 256.0f)); x++)
+		{
+			for (auto y = static_cast<int>(std::floor(bounds.min[1] / 256.0f)); y <= static_cast<int>(std::floor(bounds.max[1] / 256.0f)); y++)
+			{
+				const auto cell = this->cells_.find(ground_cell_key(x, y));
+				if (cell != this->cells_.end() && std::ranges::any_of(cell->second, [&](const auto index) { return touches(this->triangles_[index]); }))
+				{
+					return false;
+				}
+			}
+		}
+
+		return true;
+	}
+
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
 		const std::vector<placed_models::placed_model>& models, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name)
 	{
