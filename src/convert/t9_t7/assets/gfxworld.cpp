@@ -364,11 +364,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return normalize({(left[2] - right[2]) / std::max(right[0] - left[0], 1.0f), (down[2] - up[2]) / std::max(up[1] - down[1], 1.0f), 1.0f});
 		}
 
-		bool is_far_from_map(const world_geometry& geometry, const auto& mins, const auto& maxs)
+		int get_far_side(const world_geometry& geometry, const auto& mins, const auto& maxs) // 0 is near the map
 		{
 			const auto margin = 4096.0f;
-			return maxs[0] < geometry.map_mins[0] - margin || mins[0] > geometry.map_maxs[0] + margin || maxs[1] < geometry.map_mins[1] - margin
-				|| mins[1] > geometry.map_maxs[1] + margin;
+			return maxs[0] < geometry.map_mins[0] - margin ? 1 : mins[0] > geometry.map_maxs[0] + margin ? 2 : maxs[1] < geometry.map_mins[1] - margin ? 3
+				: mins[1] > geometry.map_maxs[1] + margin ? 4 : 0;
 		}
 
 		void join_far_tiles(std::vector<terrain::tile>& tiles, const std::vector<bool>& is_far, const unsigned int far_step) // the border samples of a tile that meets a far one move to its longer edges
@@ -443,9 +443,35 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::vector<bool> is_far;
 			for (const auto& tile : tiles)
 			{
-				is_far.push_back(is_far_from_map(geometry, tile.mins, tile.maxs));
+				is_far.push_back(get_far_side(geometry, tile.mins, tile.maxs) != 0);
 			}
 
+			struct terrain_mesh
+			{
+				std::vector<std::array<float, 3>> positions;
+				std::vector<GfxWorldVertex> vertices;
+				std::vector<std::uint16_t> indices;
+				float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
+				float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			};
+
+			const auto place = [&](const terrain_mesh& mesh, const std::uint8_t layer, const bool overlay)
+			{
+				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+				const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+				const auto& axes = terrain->tiles[0].layers[layer].texCoordAxes;
+				geometry.extra_positions.insert(geometry.extra_positions.end(), mesh.positions.begin(), mesh.positions.end());
+				geometry.extra_vertices.insert(geometry.extra_vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
+				geometry.extra_indices.insert(geometry.extra_indices.end(), mesh.indices.begin(), mesh.indices.end());
+				auto surface = make_surface(base_vertex, mesh.positions.size(), base_index, mesh.indices.size(), mesh.mins, mesh.maxs,
+					axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1], (overlay ? overlay_materials : materials)[layer],
+					overlay ? material::world_list::decal : material::world_list::opaque);
+				surface.decalSort = overlay ? target::MAX_DECAL_SORT : 0;
+				return surface;
+			};
+
+			const auto far_cell_size = 16384.0f;
+			std::map<std::tuple<std::uint8_t, int, int, int>, std::vector<terrain_mesh>> far_meshes;
 			join_far_tiles(tiles, is_far, far_step);
 			for (auto t = 0u; t < tiles.size(); t++)
 			{
@@ -470,17 +496,15 @@ namespace zonetool::t9::converter::t7::gfxworld
 					}
 				}
 
-				const auto add_surface = [&](const std::uint8_t layer, const std::vector<std::uint16_t>& indices, const bool overlay)
+				const auto append = [&](terrain_mesh& mesh, const std::uint8_t layer, const std::vector<std::uint16_t>& indices, const bool overlay)
 				{
-					const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
-					const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
 					const auto& axes = terrain->tiles[0].layers[layer].texCoordAxes;
-
+					const auto base_vertex = mesh.positions.size();
 					std::unordered_map<std::uint16_t, std::uint16_t> used;
 					for (const auto index : indices)
 					{
 						const auto [entry, inserted] = used.try_emplace(index, static_cast<std::uint16_t>(used.size()));
-						geometry.extra_indices.push_back(entry->second);
+						mesh.indices.push_back(static_cast<std::uint16_t>(base_vertex + entry->second));
 						if (!inserted)
 						{
 							continue;
@@ -497,13 +521,36 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 						vertex.normal = xmodel::pack_unit(normal);
 						vertex.tangent = xmodel::pack_unit(normalize({1.0f - normal[0] * normal[0], -normal[0] * normal[1], -normal[0] * normal[2]}));
-						geometry.extra_positions.push_back(position);
-						geometry.extra_vertices.push_back(vertex);
+						mesh.positions.push_back(position);
+						mesh.vertices.push_back(vertex);
 					}
 
-					(overlay ? overlays : surfaces).emplace_back(make_surface(base_vertex, used.size(), base_index, indices.size(), tile.mins, tile.maxs,
-						axes[0][0] * axes[0][0] + axes[0][1] * axes[0][1], (overlay ? overlay_materials : materials)[layer],
-						overlay ? material::world_list::decal : material::world_list::opaque)).decalSort = overlay ? target::MAX_DECAL_SORT : 0;
+					expand_bounds(mesh.mins, mesh.maxs, tile.mins);
+					expand_bounds(mesh.mins, mesh.maxs, tile.maxs);
+				};
+
+				if (is_far[t])
+				{
+					for (const auto& [layer, indices] : by_layer)
+					{
+						auto& meshes = far_meshes[{layer, get_far_side(geometry, tile.mins, tile.maxs), static_cast<int>(std::floor((tile.mins[0] + tile.maxs[0]) * 0.5f / far_cell_size)),
+							static_cast<int>(std::floor((tile.mins[1] + tile.maxs[1]) * 0.5f / far_cell_size))}];
+						if (meshes.empty() || meshes.back().positions.size() + tile.positions.size() > 0xFFFF || meshes.back().indices.size() + indices.size() > 0xFFFF * 3)
+						{
+							meshes.emplace_back();
+						}
+
+						append(meshes.back(), layer, indices, false);
+					}
+
+					continue;
+				}
+
+				const auto add_surface = [&](const std::uint8_t layer, const std::vector<std::uint16_t>& indices, const bool overlay)
+				{
+					terrain_mesh mesh;
+					append(mesh, layer, indices, overlay);
+					(overlay ? overlays : surfaces).emplace_back(place(mesh, layer, overlay));
 				};
 
 				for (const auto& [layer, indices] : by_layer)
@@ -511,9 +558,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 					add_surface(layer, indices, false);
 				}
 
-				for (const auto& [layer, indices] : is_far[t] ? std::map<std::uint8_t, std::vector<std::uint16_t>>{} : overlays_by_layer)
+				for (const auto& [layer, indices] : overlays_by_layer)
 				{
 					add_surface(layer, indices, true);
+				}
+			}
+
+			for (const auto& [key, meshes] : far_meshes)
+			{
+				for (const auto& mesh : meshes)
+				{
+					surfaces.emplace_back(place(mesh, std::get<0>(key), false));
 				}
 			}
 
@@ -1528,7 +1583,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				input.models.emplace_back(std::move(model));
 
 				auto flags = static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET);
-				if (i < geometry.list_end[0] && !is_far_from_map(geometry, geometry.surfaces[i].bounds[0], geometry.surfaces[i].bounds[1]))
+				if (i < geometry.list_end[0] && !get_far_side(geometry, geometry.surfaces[i].bounds[0], geometry.surfaces[i].bounds[1]))
 				{
 					flags |= umbra::SCENE_OBJECT_OCCLUDER;
 					occluders++;
