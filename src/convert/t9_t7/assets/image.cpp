@@ -919,6 +919,58 @@ namespace zonetool::t9::converter::t7::image
 		return static_cast<float>(sum / count / 255.0);
 	}
 
+	std::optional<std::array<float, 3>> get_scatter_scale(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const bool alpha_mask)
+	{
+		const auto* color_texels = decode_rgba8(resolve(color));
+		const auto* mask_texels = mask ? decode_rgba8(resolve(mask)) : nullptr;
+		const auto* alpha_texels = alpha ? decode_rgba8(resolve(alpha)) : nullptr;
+		if (!color_texels || (mask && !mask_texels) || (alpha && !alpha_texels))
+		{
+			return {};
+		}
+
+		const auto& surface = *color_texels->GetImage(0, 0, 0);
+		const auto read_value = [&](const DirectX::ScratchImage& texels, const std::size_t x, const std::size_t y)
+		{
+			const auto& source = *texels.GetImage(0, 0, 0);
+			return source.pixels[y * source.height / surface.height * source.rowPitch + x * source.width / surface.width * 4] / 255.0f;
+		};
+
+		const auto& channel_values = get_channel_values(DirectX::IsSRGB(surface.format));
+		std::array<double, 3> albedo{};
+		std::array<double, 3> scatter{};
+		for (std::size_t y = 0; y < surface.height; y++)
+		{
+			for (std::size_t x = 0; x < surface.width; x++)
+			{
+				if (alpha_texels && read_value(*alpha_texels, x, y) < 0.5f)
+				{
+					continue;
+				}
+
+				const auto* texel = surface.pixels + y * surface.rowPitch + x * 4;
+				const auto amount = mask_texels ? read_value(*mask_texels, x, y) : alpha_mask ? texel[3] / 255.0f : 1.0f;
+				for (auto c = 0; c < 3; c++)
+				{
+					const auto value = std::max(channel_values[texel[c]] * (1.0f + amount * (tint[c] - 1.0f)), 0.0f);
+					albedo[c] += value;
+					scatter[c] += std::sqrt(value);
+				}
+			}
+		}
+
+		std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+		for (auto c = 0; c < 3; c++)
+		{
+			if (albedo[c] > 0.0)
+			{
+				scale[c] = static_cast<float>(scatter[c] / albedo[c]);
+			}
+		}
+
+		return scale;
+	}
+
 	namespace
 	{
 		std::optional<std::string> dump_remapped(const std::string& name, const GfxImage* red, const value_table& red_table, const GfxImage* green, const value_table& green_table,

@@ -655,6 +655,18 @@ namespace zonetool::t9::converter::t7::material
 			return gloss > 0.0f ? std::clamp(image::roughness_to_gloss(1.0f - *scale * (1.0f - front)) / gloss, 0.0f, 1.0f) : 1.0f;
 		}
 
+		const MaterialTextureDef* find_color_texture(const Material* asset);
+		const MaterialTextureDef* find_opacity_texture(const Material* asset);
+
+		std::vector<float> convert_scatter_color(const Material* asset, const std::array<float, 3>& scatter) // T9: sqrt(albedo) x color, BO3: albedo x color
+		{
+			const auto* color = find_color_texture(asset);
+			const auto* alpha = find_opacity_texture(asset);
+			const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
+			const auto scale = color ? image::get_scatter_scale(color->image, tint.value, tint.mask, alpha ? alpha->image : nullptr, tint.alpha_mask) : std::nullopt;
+			return scale ? std::vector{scatter[0] * (*scale)[0], scatter[1] * (*scale)[1], scatter[2] * (*scale)[2]} : std::vector(scatter.begin(), scatter.end());
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor)
 		{
@@ -670,6 +682,11 @@ namespace zonetool::t9::converter::t7::material
 			if (field.name == "backsideGlossScale")
 			{
 				return {get_backside_gloss_scale(asset, instance).value_or(1.0f)};
+			}
+
+			if (const auto scatter = field.name == "treeCanopyScatterColor" ? find_constant_value<std::array<float, 3>>(asset, instance, field.name) : std::nullopt)
+			{
+				return convert_scatter_color(asset, *scatter);
 			}
 
 			auto values = get_neutral_constant(field.name, field.size / sizeof(float));
