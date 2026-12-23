@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "fx.hpp"
 #include "glasses.hpp"
 #include "material.hpp"
 
@@ -77,6 +78,11 @@ namespace zonetool::t9::converter::t7::glasses
 			return material;
 		}
 
+		const char* make_sound_name(const XHash hash, utils::memory::allocator& allocator)
+		{
+			return hash.value ? allocator.duplicate_string(material::find_stock_sound_name(hash)) : nullptr;
+		}
+
 		target::GlassDef* convert_def(const GlassDef* source, utils::memory::allocator& allocator)
 		{
 			auto* def = allocator.allocate<target::GlassDef>();
@@ -85,13 +91,40 @@ namespace zonetool::t9::converter::t7::glasses
 			def->material28 = make_material_reference(source->materials[0], true, allocator);
 			def->material30 = make_material_reference(source->materials[1], true, allocator);
 			def->material38 = make_material_reference(source->materials[2], false, allocator);
-			return def; // TODO: break sounds (T9 hashes) and shatter effects (no T9 fx conversion)
+			def->string40 = make_sound_name(source->sounds[0], allocator);
+			def->string48 = make_sound_name(source->sounds[1], allocator);
+			def->string50 = make_sound_name(source->sounds[2], allocator);
+			if (const auto effect = fx::dump(source->effects[1]); !effect.empty())
+			{
+				def->fx60 = allocator.allocate<target::FxEffectDef>();
+				def->fx60->name = allocator.duplicate_string(effect);
+			}
+
+			return def; // TODO: effects[0], no stock glass def uses fx58
 		}
 	}
 
 	std::string get_def_name(const GlassEntry& entry)
 	{
 		return entry.def ? xhash_name(entry.def->name) : std::string{};
+	}
+
+	std::vector<XHash> find_sounds(const Glasses* asset)
+	{
+		std::vector<XHash> sounds;
+		for (auto i = 0u; asset && asset->entries && i < asset->entryCount; i++)
+		{
+			const auto* def = asset->entries[i].def;
+			for (auto k = 0; def && k < 3; k++)
+			{
+				if (def->sounds[k].value && std::ranges::find(sounds, def->sounds[k].value, &XHash::value) == sounds.end())
+				{
+					sounds.push_back(def->sounds[k]);
+				}
+			}
+		}
+
+		return sounds;
 	}
 
 	std::vector<pane> find_panes(const Glasses* asset, const ClipMap* clip_map, const std::string& map_name)

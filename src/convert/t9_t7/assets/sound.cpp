@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "glasses.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
 #include "sound.hpp"
@@ -27,7 +28,21 @@ namespace zonetool::t9::converter::t7::sound
 		struct converted_list
 		{
 			std::string name;
+			bool looping;
+			std::vector<const SndAliasInfo*> infos;
 			std::vector<std::size_t> entries;
+		};
+
+		struct wanted_alias
+		{
+			std::string name;
+			bool looping;
+		};
+
+		struct stock_alias
+		{
+			const target::SndAliasList* list;
+			const target::SndAlias* alias;
 		};
 
 		std::uint32_t hash_sound_name(const std::string_view name) // sub_142595ED0
@@ -173,7 +188,7 @@ namespace zonetool::t9::converter::t7::sound
 			return output;
 		}
 
-		std::optional<bank_entry> convert_asset(const SndAsset* asset, const std::string& name)
+		std::optional<bank_entry> convert_asset(const SndAsset* asset, const std::string& name, const bool looping)
 		{
 			if (asset->format != 0x0D || asset->frameRateIndex != 6 || !asset->channelCount)
 			{
@@ -199,7 +214,7 @@ namespace zonetool::t9::converter::t7::sound
 			result.entry.frameCount = static_cast<std::uint32_t>(samples->size() / asset->channelCount);
 			result.entry.frameRateIndex = asset->frameRateIndex;
 			result.entry.channelCount = asset->channelCount;
-			result.entry.looping = 1;
+			result.entry.looping = looping;
 			result.entry.format = target::SND_ASSET_FORMAT_FLAC;
 			result.data = std::move(*flac);
 			return result;
@@ -309,16 +324,58 @@ namespace zonetool::t9::converter::t7::sound
 
 			return index;
 		}
+
+		stock_alias find_stock_alias(const std::string& name)
+		{
+			stock_alias stock{};
+			stock.alias = material::find_stock_sound_alias(name, &stock.list);
+			return stock;
+		}
+
+		std::map<std::string, wanted_alias> find_wanted_aliases(const EntityList* entities, const Glasses* glasses)
+		{
+			std::map<std::string, wanted_alias> wanted;
+			for (const auto& [name, looping] : mapents::find_script_sounds(entities))
+			{
+				wanted[name] = {name, looping};
+			}
+
+			for (const auto hash : glasses::find_sounds(glasses))
+			{
+				wanted[xhash_name(hash)] = {material::find_stock_sound_name(hash), false};
+			}
+
+			return wanted;
+		}
+
+		void set_parameters(target::SndAlias& alias, const SndAliasInfo* info)
+		{
+			if (!info)
+			{
+				return;
+			}
+
+			alias.volumeMin = info->volumeMin;
+			alias.volumeMax = info->volumeMax;
+			alias.unknownAC = info->unknown74;
+			alias.pitchMin = info->pitchMin;
+			alias.pitchMax = info->pitchMax;
+			alias.distMin = info->distMin;
+			alias.distMax = info->distMax;
+			alias.distReverbMax = info->distReverbMax;
+			alias.unknownBE = info->unknown9E;
+			alias.unknownC0 = info->unknownA0;
+		}
 	}
 
-	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const std::string& map_name)
+	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const Glasses* glasses, const std::string& map_name)
 	{
-		const auto emitters = mapents::find_script_sounds(entities);
-		const target::SndAliasList* template_list = nullptr;
-		const auto* template_alias = material::find_stock_sound_alias("dst_gas_pipe_lp", &template_list); // TODO: alias parameters from T9, stock 3D looping alias
-		if (emitters.empty() || !template_alias)
+		const auto wanted = find_wanted_aliases(entities, glasses);
+		const auto loop_template = find_stock_alias("dst_gas_pipe_lp"); // TODO: the remaining alias parameters from T9
+		const auto shot_template = find_stock_alias("amb_rattle_metal");
+		if (wanted.empty() || !loop_template.alias || !shot_template.alias)
 		{
-			ZONETOOL_WARNING("sound \"%s\": %zu emitter aliases, %s stock template alias", map_name.data(), emitters.size(), template_alias ? "a" : "no");
+			ZONETOOL_WARNING("sound \"%s\": %zu aliases, stock template alias is missing", map_name.data(), wanted.size());
 			return;
 		}
 
@@ -340,12 +397,13 @@ namespace zonetool::t9::converter::t7::sound
 			{
 				const auto& source = bank->aliases[i];
 				const auto name = xhash_name(source.name);
-				if (!emitters.contains(name) || std::ranges::any_of(lists, [&](const converted_list& list) { return list.name == name; }))
+				const auto alias = wanted.find(name);
+				if (alias == wanted.end() || std::ranges::any_of(lists, [&](const converted_list& list) { return list.name == alias->second.name; }))
 				{
 					continue;
 				}
 
-				converted_list list{name};
+				converted_list list{alias->second.name, alias->second.looping};
 				for (auto k = 0; source.aliases && k < source.count; k++)
 				{
 					const auto* asset = source.aliases[k].assets[0];
@@ -354,8 +412,9 @@ namespace zonetool::t9::converter::t7::sound
 						continue;
 					}
 
-					if (auto entry = convert_asset(asset, std::format("t9\\{}_{}.LL100.pc.snd", name, k)))
+					if (auto entry = convert_asset(asset, std::format("t9\\{}_{}.{}100.pc.snd", list.name, k, list.looping ? "LL" : "LN"), list.looping))
 					{
+						list.infos.push_back(source.aliases[k].info);
 						list.entries.push_back(entries.size());
 						entries.emplace_back(std::move(*entry));
 					}
@@ -368,14 +427,15 @@ namespace zonetool::t9::converter::t7::sound
 			}
 		}
 
-		ZONETOOL_INFO("sound \"%s\": %zu of %zu emitter aliases converted, %zu sound files", map_name.data(), lists.size(), emitters.size(), entries.size());
-		for (const auto& emitter : emitters)
+		ZONETOOL_INFO("sound \"%s\": %zu of %zu aliases converted, %zu sound files", map_name.data(), lists.size(), wanted.size(), entries.size());
+		for (const auto& [name, alias] : wanted)
 		{
-			if (std::ranges::none_of(lists, [&](const converted_list& list) { return list.name == emitter; }))
+			if (std::ranges::none_of(lists, [&](const converted_list& list) { return list.name == alias.name; }))
 			{
-				ZONETOOL_WARNING("sound \"%s\": emitter alias \"%s\" is in no loaded T9 sound bank", map_name.data(), emitter.data());
+				ZONETOOL_WARNING("sound \"%s\": alias \"%s\" is in no loaded T9 sound bank", map_name.data(), alias.name.data());
 			}
 		}
+
 		if (lists.empty())
 		{
 			return;
@@ -397,8 +457,11 @@ namespace zonetool::t9::converter::t7::sound
 		std::vector<std::uint32_t> hashes;
 		for (auto i = 0u; i < lists.size(); i++)
 		{
+			const auto stock = find_stock_alias(lists[i].name);
+			const auto& source = stock.alias && (stock.alias->flags & target::SND_ALIAS_LOOPING) == static_cast<std::uint32_t>(lists[i].looping) ? stock
+				: lists[i].looping ? loop_template : shot_template;
 			auto& list = converted->alias[i];
-			list = *template_list;
+			list = *source.list;
 			list.name = allocator.duplicate_string(lists[i].name);
 			list.id = hash_sound_name(lists[i].name);
 			list.count = static_cast<std::int32_t>(lists[i].entries.size());
@@ -408,7 +471,7 @@ namespace zonetool::t9::converter::t7::sound
 			{
 				const auto& entry = entries[lists[i].entries[k]];
 				auto& alias = list.head[k];
-				alias = *template_alias;
+				alias = *source.alias;
 				alias.name = list.name;
 				alias.id = list.id;
 				alias.unknown10 = nullptr;
@@ -419,6 +482,8 @@ namespace zonetool::t9::converter::t7::sound
 				alias.assetFileName = allocator.duplicate_string(entry.name);
 				alias.unknown50 = nullptr;
 				alias.unknown60 = nullptr;
+				set_parameters(alias, lists[i].infos[k]);
+				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(alias.distReverbMax));
 			}
 		}
 

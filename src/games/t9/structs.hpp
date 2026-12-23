@@ -352,7 +352,19 @@ namespace zonetool::t9
 		SndAliasModifier* modifier;
 		char __pad0[0x48];
 		std::uint32_t runtimeIndex;
-		char __pad1[0x7C];
+		char __pad1[0x18];
+		float volumeMin;
+		float volumeMax;
+		float unknown74;
+		char __pad2[0x1C];
+		std::uint16_t pitchMin;
+		std::uint16_t pitchMax;
+		std::uint16_t distMin;
+		std::uint16_t distMax;
+		std::uint16_t distReverbMax;
+		std::uint16_t unknown9E;
+		std::uint16_t unknownA0;
+		char __pad3[0x2E];
 	};
 
 	struct SndAlias
