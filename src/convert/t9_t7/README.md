@@ -89,11 +89,12 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 
 | Value | Option |
 |---|---|
-| Sky color, 0.88 0.88 0.82 | `-look sky_red`, `sky_green`, `sky_blue` |
-| Sun color, 1.1 0.985 0.87 | `-look sun_red`, `sun_green`, `sun_blue` |
+| Sky color, 0.88 0.88 0.82 | `sky_red`, `sky_green`, `sky_blue` |
+| Sun color, 1.1 0.985 0.87 | `sun_red`, `sun_green`, `sun_blue` |
 | Haze round the sun, 0.35 | `sun_haze` |
 | Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |
 | Easing of highlights, 0.55 and 0.65 | `highlight_knee`, `highlight_range` |
+| Density of the ground mist and horizon mist, 0.3 | `mist` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 

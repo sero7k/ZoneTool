@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../look.hpp"
 #include "fx.hpp"
 #include "light_effects.hpp"
 #include "material.hpp"
@@ -123,7 +124,8 @@ namespace zonetool::t9::converter::t7::fx
 			const auto& tint = tints->colors[elem.tintIndex];
 			const auto brightness = std::max({tint[0], tint[1], tint[2], 0.0f});
 			state.emissive *= std::min(brightness, 1.0f); // TODO: brighter and colored emissive tints
-			state.color[3] = static_cast<std::uint8_t>(std::lround(state.color[3] * std::clamp(tint[3], 0.0f, 1.0f)));
+			const auto density = elem.tintIndex == EFFECT_TINT_MIST ? get_look().mist : 1.0f;
+			state.color[3] = static_cast<std::uint8_t>(std::lround(state.color[3] * std::clamp(tint[3] * density, 0.0f, 1.0f)));
 		}
 
 		template <typename T>

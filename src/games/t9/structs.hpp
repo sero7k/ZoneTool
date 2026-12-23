@@ -1746,6 +1746,11 @@ namespace zonetool::t9
 		std::uint16_t keyCountB;
 	};
 
+	enum FxTintGroup : std::uint32_t
+	{
+		EFFECT_TINT_MIST = 20,
+	};
+
 	enum FxCurveChannelIndex
 	{
 		FX_CHANNEL_COLOR = 0,

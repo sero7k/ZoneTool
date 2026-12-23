@@ -25,6 +25,7 @@ namespace zonetool::t9::converter::t7
 				{"sun_haze", &settings.sun_haze},
 				{"highlight_knee", &settings.highlight_knee},
 				{"highlight_range", &settings.highlight_range},
+				{"mist", &settings.mist},
 			};
 
 			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))
