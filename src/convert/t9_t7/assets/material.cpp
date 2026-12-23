@@ -491,11 +491,18 @@ namespace zonetool::t9::converter::t7::material
 				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor").has_value();
 		}
 
+		bool is_backlit(const Material* asset) // thin cloth and lamp shades
+		{
+			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP)
+				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "backlightScatterColor").has_value();
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
 			const auto wind = has_wind(kind, asset);
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
+			const auto backlit = is_backlit(asset);
 			std::vector<std::string> bases;
 			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
@@ -513,15 +520,28 @@ namespace zonetool::t9::converter::t7::material
 					bases.emplace_back("lit_micro_tile_triple_mix");
 				}
 
+				if (backlit)
+				{
+					bases.emplace_back("lit_backlit_micro_tile_blend");
+				}
+
 				bases.emplace_back("lit_micro_tile_blend");
 			}
 			else if (wind)
 			{
 				bases = {"fxanim_lit"};
 			}
-			else if (has_detail)
+			else
 			{
-				bases = {"lit_detail"};
+				if (backlit)
+				{
+					bases = has_detail ? std::vector<std::string>{"lit_detail_backlit", "lit_backlit"} : std::vector<std::string>{"lit_backlit"};
+				}
+
+				if (has_detail)
+				{
+					bases.emplace_back("lit_detail");
+				}
 			}
 
 			bases.emplace_back("lit");
