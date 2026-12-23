@@ -824,12 +824,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				if (geometry.smodels.size() >= 0xFFFF)
-				{
-					ZONETOOL_WARNING("gfxworld: BO3 holds 65535 static models, the rest are skipped");
-					break;
-				}
-
 				auto& converted = geometry.smodels.emplace_back();
 				set_placement(converted.placement, instance.placement);
 				for (auto i = 0; i < 3; i++)
@@ -1051,7 +1045,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
-			if (!found->second.first || this->geometry.smodels.size() >= 0xFFFF)
+			if (!found->second.first)
 			{
 				return false;
 			}
@@ -1267,14 +1261,54 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %u lamp shades cast no shadow", removed);
 		}
 
-		void add_clutter(const GfxWorld* source, const EntityList* entities, const std::string& map_name, world_geometry& geometry, model_placer& placer)
+		std::optional<clutter::play_area> find_play_area(const EntityList* entities)
 		{
-			std::optional<clutter::play_area> area;
-			if (const auto frame = mapents::find_minimap_frame(entities))
+			const auto frame = mapents::find_minimap_frame(entities);
+			return frame ? std::optional(clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}}) : std::nullopt;
+		}
+
+		void limit_static_models(world_geometry& geometry, const clutter::play_area& area) // 16 bit model indices, the smallest on the screen go
+		{
+			const auto max_models = 0xFFFFull;
+			if (geometry.smodels.size() <= max_models)
 			{
-				area = clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}};
+				return;
 			}
 
+			std::vector<float> sizes(geometry.smodels.size());
+			std::ranges::transform(geometry.smodels, sizes.begin(), [&area](const target::GfxStaticModelDrawInst& model)
+			{
+				return model.scaledRadius / std::max(clutter::get_distance(area, model.center), 1.0f);
+			});
+
+			std::vector<std::uint32_t> order(sizes.size());
+			std::iota(order.begin(), order.end(), 0u);
+			std::ranges::stable_sort(order, std::ranges::greater{}, [&sizes](const std::uint32_t index) { return sizes[index]; });
+			const auto largest_dropped = sizes[order[max_models]];
+			const auto dropped = order.size() - max_models;
+			order.resize(max_models);
+			std::ranges::sort(order);
+
+			std::vector<target::GfxStaticModelDrawInst> kept;
+			std::unordered_map<std::uint32_t, std::uint32_t> new_indices;
+			for (const auto index : order)
+			{
+				new_indices[index] = static_cast<std::uint32_t>(kept.size());
+				kept.emplace_back(geometry.smodels[index]).smid = new_indices[index];
+			}
+
+			geometry.smodels = std::move(kept);
+			std::erase_if(geometry.siege_models, [&new_indices](const siege::playing_model& model) { return !new_indices.contains(model.smid); });
+			for (auto& model : geometry.siege_models)
+			{
+				model.smid = new_indices[model.smid];
+			}
+
+			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, the largest covers %g of its distance", max_models, dropped, largest_dropped);
+		}
+
+		void add_clutter(const GfxWorld* source, const std::optional<clutter::play_area>& area, const std::string& map_name, world_geometry& geometry, model_placer& placer)
+		{
 			auto skipped = 0u;
 			for (const auto& plant : clutter::build(source, area, map_name))
 			{
@@ -1754,7 +1788,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		add_clutter(source, entities, map_name, geometry, placer);
+		const auto area = find_play_area(entities);
+		add_clutter(source, area, map_name, geometry, placer);
+		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);

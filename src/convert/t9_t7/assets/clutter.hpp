@@ -14,5 +14,6 @@ namespace zonetool::t9::converter::t7::clutter
 		float maxs[2];
 	};
 
+	float get_distance(const play_area& area, const float* origin);
 	std::vector<instance> build(const GfxWorld* world, const std::optional<play_area>& area, const std::string& map_name);
 }

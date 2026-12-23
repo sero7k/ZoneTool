@@ -78,14 +78,8 @@ namespace zonetool::t9::converter::t7::clutter
 				return true;
 			}
 
-			auto distance = 0.0f;
-			for (auto axis = 0; axis < 2; axis++)
-			{
-				const auto offset = std::max({area->mins[axis] - plant.placement.origin[axis], plant.placement.origin[axis] - area->maxs[axis], 0.0f});
-				distance += offset * offset;
-			}
-
-			return distance <= plant.model->lodThresholds[0] * plant.placement.scale;
+			const auto distance = get_distance(*area, plant.placement.origin);
+			return distance * distance <= plant.model->lodThresholds[0] * plant.placement.scale;
 		}
 
 		instance read_placed(const XModel* model, const GfxWorldClutterInstance& source)
@@ -216,6 +210,18 @@ namespace zonetool::t9::converter::t7::clutter
 
 			return plants;
 		}
+	}
+
+	float get_distance(const play_area& area, const float* origin)
+	{
+		auto distance = 0.0f;
+		for (auto axis = 0; axis < 2; axis++)
+		{
+			const auto offset = std::max({area.mins[axis] - origin[axis], origin[axis] - area.maxs[axis], 0.0f});
+			distance += offset * offset;
+		}
+
+		return std::sqrt(distance);
 	}
 
 	std::vector<instance> build(const GfxWorld* world, const std::optional<play_area>& area, const std::string& map_name)
