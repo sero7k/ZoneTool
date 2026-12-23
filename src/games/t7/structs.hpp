@@ -291,7 +291,25 @@ namespace zonetool::t7
 		const char* unknown50;
 		char unknown58[8];
 		const char* unknown60;
-		char unknown68[0x70];
+		std::uint32_t flags;
+		char unknown6C[0x38];
+		float volumeMin;
+		float volumeMax;
+		float unknownAC;
+		char unknownB0[4];
+		std::uint16_t pitchMin;
+		std::uint16_t pitchMax;
+		std::uint16_t distMin;
+		std::uint16_t distMax;
+		std::uint16_t distReverbMax;
+		std::uint16_t unknownBE;
+		std::uint16_t unknownC0;
+		char unknownC2[0x16];
+	};
+
+	enum SndAliasFlags : std::uint32_t
+	{
+		SND_ALIAS_LOOPING = 0x1,
 	};
 
 	struct SndAliasList
@@ -301,7 +319,9 @@ namespace zonetool::t7
 		char unknownC[4];
 		SndAlias* head;
 		std::int32_t count;
-		char unknown1C[0xC];
+		char unknown1C[4];
+		float radius;
+		char unknown24[4];
 	};
 
 	enum snd_asset_bank_constants : std::uint32_t

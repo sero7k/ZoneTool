@@ -1439,6 +1439,32 @@ namespace zonetool::t9::converter::t7::material
 		return nullptr;
 	}
 
+	std::string find_stock_sound_name(const XHash hash)
+	{
+		load_donors();
+		for (const auto& zone : donor_zones)
+		{
+			for (const auto& asset : zone->assets)
+			{
+				if (asset.type != target::ASSET_TYPE_SOUND)
+				{
+					continue;
+				}
+
+				const auto* bank = static_cast<const target::SndBank*>(asset.header);
+				for (auto i = 0; bank->alias && i < bank->aliasCount; i++)
+				{
+					if (bank->alias[i].name && xhash(bank->alias[i].name).value == hash.value)
+					{
+						return bank->alias[i].name;
+					}
+				}
+			}
+		}
+
+		return xhash_name(hash);
+	}
+
 	const target::SndAlias* find_stock_sound_alias(const std::string_view name, const target::SndAliasList** list)
 	{
 		load_donors();

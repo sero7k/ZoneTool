@@ -75,6 +75,7 @@ namespace zonetool::t9::converter::t7::material
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
 	void log_mismatches();
+	std::string find_stock_sound_name(XHash hash);
 	const zonetool::t7::SndAlias* find_stock_sound_alias(std::string_view name, const zonetool::t7::SndAliasList** list);
 	std::string dump_lut(const std::string& map_name, const image::display_settings& settings);
 	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model);

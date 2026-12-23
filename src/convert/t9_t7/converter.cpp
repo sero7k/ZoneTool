@@ -421,7 +421,7 @@ namespace zonetool::convert::t9_t7
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);
-			zonetool::t9::converter::t7::sound::dump(zone_sound_banks, zone_entities, zone_name);
+			zonetool::t9::converter::t7::sound::dump(zone_sound_banks, zone_entities, zone_glasses, zone_name);
 			zone_sound_banks.clear();
 			zone_districts = nullptr;
 			zone_clip_map = nullptr;

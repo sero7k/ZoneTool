@@ -397,8 +397,14 @@ namespace zonetool::t9::converter::t7::fx
 		}
 	}
 
-	std::string dump(const FxEffectDef* asset)
+	std::string dump(const FxEffectDef* source)
 	{
+		const auto* asset = resolve(ASSET_TYPE_FX, source);
+		if (!asset)
+		{
+			return {};
+		}
+
 		if (const auto found = converted.find(asset); found != converted.end())
 		{
 			return found->second;

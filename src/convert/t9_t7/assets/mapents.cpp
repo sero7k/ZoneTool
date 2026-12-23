@@ -855,14 +855,14 @@ namespace zonetool::t9::converter::t7::mapents
 		}
 	}
 
-	std::set<std::string> find_script_sounds(const EntityList* entities)
+	std::map<std::string, bool> find_script_sounds(const EntityList* entities)
 	{
-		std::set<std::string> sounds;
+		std::map<std::string, bool> sounds;
 		for (const auto& entity : read_entities(entities))
 		{
 			if (const auto sound = find_value(entity, "script_sound"); !sound.empty())
 			{
-				sounds.emplace(sound);
+				sounds[std::string(sound)] |= find_value(entity, "script_looping") == "1";
 			}
 		}
 
