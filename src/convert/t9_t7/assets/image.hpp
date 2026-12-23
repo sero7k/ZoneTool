@@ -58,6 +58,7 @@ namespace zonetool::t9::converter::t7::image
 		float alpha_scale = 1.0f, bool alpha_mask = false, const ground_blend* ground = nullptr);
 	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
 		zonetool::t7::GfxImageSemantic semantic, float alpha_scale, bool alpha_mask);
+	std::optional<std::string> dump_normal(const GfxImage* asset, float roughening, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
 		float peak, zonetool::t7::GfxImageSemantic semantic);
@@ -66,6 +67,7 @@ namespace zonetool::t9::converter::t7::image
 	float get_peak(const GfxImage* asset);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
+	float get_normal_variance(const GfxImage* asset);
 	std::optional<opacity_mask> read_opacity(const GfxImage* asset, std::size_t channel, float scale);
 	std::optional<leaf_scatter> convert_leaf_scatter(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, bool alpha_mask,
 		const GfxImage* thickness);

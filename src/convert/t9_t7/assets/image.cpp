@@ -785,6 +785,44 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted, alpha, alpha_scale);
 	}
 
+	std::optional<std::string> dump_normal(const GfxImage* asset, const float roughening, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		asset = resolve(asset);
+		const auto name = std::format("{}_r{:02x}", xhash_name(asset->name), encode_unorm(roughening));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.InitializeFromImage(surface)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for (auto i = 2ull; i < surface.width * surface.height * 4; i += 4)
+		{
+			values[i] = encode_unorm(values[i] / 255.0f * roughening);
+		}
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
 	{
 		asset = resolve(asset);
@@ -1020,6 +1058,29 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		return static_cast<float>(sum / count / 255.0);
+	}
+
+	float get_normal_variance(const GfxImage* asset) // mean of blue x blue / 3
+	{
+		static std::unordered_map<std::string, float> known;
+		asset = resolve(asset);
+		const auto [entry, added] = known.try_emplace(xhash_name(asset->name), 0.0f);
+		const auto* texels = added ? decode_rgba8(asset) : nullptr;
+		if (texels)
+		{
+			const auto& surface = *texels->GetImage(0, 0, 0);
+			const auto count = surface.width * surface.height;
+			auto sum = 0.0;
+			for (auto i = 0ull; i < count; i++)
+			{
+				const auto blue = surface.pixels[i * 4 + 2] / 255.0;
+				sum += blue * blue;
+			}
+
+			entry->second = static_cast<float>(sum / static_cast<double>(count) / 3.0);
+		}
+
+		return entry->second;
 	}
 
 	bool opacity_mask::is_opaque(const float u, const float v) const

@@ -632,6 +632,44 @@ namespace zonetool::t9::converter::t7::material
 			return std::array<float, 2>{image::roughness_to_gloss((*roughness)[1]), image::roughness_to_gloss((*roughness)[0])};
 		}
 
+		std::optional<float> get_normal_roughening(const Material* asset) // T9 adds the normal variance before the roughness range, BO3 after it
+		{
+			const auto instance = read_material_instance(asset);
+			const auto range = read_roughness_range(asset, instance, "perceptualRoughnessRange");
+			const auto* map = find_texture(asset, TEXTURE_SLOT_ROUGHNESS);
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			if (!range || !map || !normal || has_swapped_color_and_normal(asset))
+			{
+				return {};
+			}
+
+			const auto average = image::get_average_value(map->image).value_or(0.5f);
+			const auto plain = std::lerp((*range)[0], (*range)[1], average);
+			if (plain > 0.5f)
+			{
+				return {};
+			}
+
+			const auto height = find_constant_value<float>(asset, instance, "baseNormalHeight").value_or(1.0f);
+			auto variance = image::get_normal_variance(normal->image) * height * height;
+			const auto* first_layer = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP1);
+			if (const auto* detail = first_layer ? first_layer : find_texture(asset, TEXTURE_SLOT_DETAIL_MAP))
+			{
+				variance += image::get_normal_variance(detail->image) * find_constant_value<float>(asset, instance, first_layer ? "detailScaleHeight1" : "detailScaleHeight").value_or(1.0f);
+			}
+
+			const auto widened = std::lerp((*range)[0], (*range)[1], std::min(std::pow(std::pow(average, 4.0f) + variance, 0.25f), 1.0f));
+			const auto added = 2.0f * variance; // roughness^4 = 2 x 2^-gloss
+			const auto source = std::pow(widened, 4.0f);
+			const auto base = std::pow(plain, 4.0f);
+			if (std::pow((base + added) / source, 0.25f) < 1.25f)
+			{
+				return {};
+			}
+
+			return std::round(std::sqrt(std::clamp((source - base) / added, 0.0f, 1.0f)) * 16.0f) / 16.0f; // few variants of a shared detail map
+		}
+
 		std::vector<float> get_neutral_constant(const std::string_view name, const std::size_t count)
 		{
 			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale"})
@@ -1190,6 +1228,7 @@ namespace zonetool::t9::converter::t7::material
 			convert_constants(asset, donor->second, donor->first, converted, effect ? std::optional(effect->hdr_scale) : std::nullopt, allocator);
 
 			const auto layered = donor->first.find("micro_tile") != std::string::npos;
+			const auto roughening = effect ? std::nullopt : get_normal_roughening(asset);
 			for (auto i = 0; i < asset->textureCount; i++)
 			{
 				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
@@ -1312,6 +1351,16 @@ namespace zonetool::t9::converter::t7::material
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
+						continue;
+					}
+				}
+
+				if (const auto* normal_map = roughening && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
+					? find_texture(asset, texture.nameHash) : nullptr)
+				{
+					if (const auto normal = image::dump_normal(normal_map->image, *roughening, get_semantic(texture.nameHash)))
+					{
+						texture.image = make_reference<target::GfxImage>(*normal, allocator);
 						continue;
 					}
 				}
