@@ -2,6 +2,8 @@
 #include "t7.hpp"
 #include "surface_shader.hpp"
 
+#include <d3d11.h>
+
 namespace zonetool::t7::surface_shader
 {
 	namespace
