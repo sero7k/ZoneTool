@@ -109,6 +109,33 @@ namespace zonetool::t9::converter::t7::image
 			return &*decoded;
 		}
 
+		std::optional<DirectX::ScratchImage> decode_rgba8_levels(const GfxImage* asset)
+		{
+			auto loaded = load_image(asset);
+			if (!loaded)
+			{
+				return {};
+			}
+
+			DirectX::ScratchImage texels;
+			const auto result = DirectX::IsCompressed(loaded->GetMetadata().format)
+				? DirectX::Decompress(loaded->GetImages(), loaded->GetImageCount(), loaded->GetMetadata(), DXGI_FORMAT_R8G8B8A8_UNORM, texels)
+				: DirectX::Convert(loaded->GetImages(), loaded->GetImageCount(), loaded->GetMetadata(), DXGI_FORMAT_R8G8B8A8_UNORM,
+					DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+			return SUCCEEDED(result) ? std::optional(std::move(texels)) : std::nullopt;
+		}
+
+		const DirectX::Image& find_level(const DirectX::ScratchImage& image, const std::size_t width)
+		{
+			auto level = 0u;
+			while (level + 1 < image.GetMetadata().mipLevels && image.GetImage(level, 0, 0)->width > width)
+			{
+				level++;
+			}
+
+			return *image.GetImage(level, 0, 0);
+		}
+
 		std::uint8_t encode_unorm(const float value)
 		{
 			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -883,19 +910,111 @@ namespace zonetool::t9::converter::t7::image
 		}
 	}
 
-	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range)
+	float get_average_variance(const GfxImage* asset)
+	{
+		static std::unordered_map<std::string, float> known;
+		const auto [entry, added] = known.try_emplace(xhash_name(asset->name), 0.0f);
+		const auto* texels = added ? decode_rgba8(resolve(asset)) : nullptr;
+		if (!texels)
+		{
+			return entry->second;
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto count = surface.width * surface.height;
+		auto sum = 0.0;
+		for (auto i = 0u; i < count; i++)
+		{
+			const auto blue = surface.pixels[i * 4 + 2] / 255.0;
+			sum += blue * blue / 3.0;
+		}
+
+		entry->second = static_cast<float>(sum / count);
+		return entry->second;
+	}
+
+	float widen_roughness(const float value, const float variance) // PS of techset 6d601388023d6321
+	{
+		const auto spread = 1.0f + std::clamp(variance, 0.0f, 1.0f);
+		const auto widened = std::pow(std::max(value, 0.01f), 4.0f) + (spread * spread * spread - spread) / (6.0f * spread * spread - 2.0f);
+		return std::min(std::pow(widened, 0.25f), 1.0f);
+	}
+
+	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range, const normal_variance& variance)
 	{
 		roughness = resolve(roughness);
+		const auto* normal = variance.map ? resolve(variance.map) : nullptr;
 		const auto low = roughness_to_gloss(range[1]);
 		const auto high = roughness_to_gloss(range[0]);
-		const auto table = make_table([&](const float value)
+		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}{}{}{}", range[0], range[1],
+			normal ? xhash_name(normal->name) : std::string(), variance.scale, variance.minimum)));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
-			const auto gloss = roughness_to_gloss(range[0] + value * (range[1] - range[0]));
-			return high != low ? (gloss - low) / (high - low) : 0.0f;
-		});
+			return known->second ? std::optional(name) : std::nullopt;
+		}
 
-		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}{}", range[0], range[1], range[0] > range[1] ? "r" : "")));
-		return dump_remapped(name, roughness, table, nullptr, {}, zonetool::t7::IMG_SEMANTIC_GLOSS_MAP);
+		constexpr auto semantic = zonetool::t7::IMG_SEMANTIC_GLOSS_MAP;
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* texels = decode_rgba8(roughness);
+		const auto values = texels ? generate_rgba8_mips(*texels->GetImage(0, 0, 0)) : std::nullopt;
+		if (!values)
+		{
+			return {};
+		}
+
+		const auto normals = normal ? decode_rgba8_levels(normal) : std::nullopt;
+		DirectX::ScratchImage glosses;
+		if (FAILED(glosses.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, std::max(values->GetMetadata().width, normals ? normals->GetMetadata().width : 0),
+			std::max(values->GetMetadata().height, normals ? normals->GetMetadata().height : 0), 1, 0)))
+		{
+			return {};
+		}
+
+		for (auto level = 0u; level < glosses.GetMetadata().mipLevels; level++)
+		{
+			const auto& target = *glosses.GetImage(level, 0, 0);
+			const auto& value_surface = find_level(*values, target.width);
+			const auto* normal_surface = normals ? &find_level(*normals, target.width) : nullptr;
+			for_each_row(target.height, [&](const std::size_t y)
+			{
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(target.height);
+				for (auto x = 0u; x < target.width; x++)
+				{
+					const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(target.width);
+					const auto blue = normal_surface ? sample_wrap(*normal_surface, u, v)[2] : 0.0f;
+					const auto value = widen_roughness(sample_wrap(value_surface, u, v)[0], std::max(blue * blue / 3.0f * variance.scale, variance.minimum));
+					const auto gloss = roughness_to_gloss(range[0] + value * (range[1] - range[0]));
+					auto* texel = target.pixels + y * target.rowPitch + x * 4;
+					texel[0] = high != low ? encode_unorm((gloss - low) / (high - low)) : 0;
+					texel[1] = texel[2] = 0;
+					texel[3] = 255;
+				}
+			});
+		}
+
+		const auto compressed = image_compress::compress(glosses, DXGI_FORMAT_BC4_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+		if (!compressed)
+		{
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = convert(name, &*compressed, semantic, allocator);
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+		converted = true;
+		return name;
 	}
 
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1)

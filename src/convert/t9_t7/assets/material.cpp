@@ -378,9 +378,9 @@ namespace zonetool::t9::converter::t7::material
 
 		constexpr std::array<gloss_layer, 3> gloss_layers
 		{{
-			{TEXTURE_SLOT_ROUGHNESS, "perceptualRoughnessRange", target_slot_gloss_map, "glossRange"},
-			{TEXTURE_SLOT_ROUGHNESS_DETAIL2, "perceptualRoughnessRange2", target_slot_gloss_map_detail2, "glossRange2"},
-			{TEXTURE_SLOT_ROUGHNESS_DETAIL3, "perceptualRoughnessRange3", 0, "glossRange3"},
+			{TEXTURE_SLOT_ROUGHNESS, "perceptualRoughnessRange", target_slot_gloss_map, "glossRange", TEXTURE_SLOT_DETAIL_MAP1, "detailScaleHeight1"},
+			{TEXTURE_SLOT_ROUGHNESS_DETAIL2, "perceptualRoughnessRange2", target_slot_gloss_map_detail2, "glossRange2", TEXTURE_SLOT_DETAIL_MAP2, "detailScaleHeight2"},
+			{TEXTURE_SLOT_ROUGHNESS_DETAIL3, "perceptualRoughnessRange3", 0, "glossRange3", TEXTURE_SLOT_DETAIL_MAP3, "detailScaleHeight3"},
 		}};
 
 		std::uint32_t get_layer_count(const Material* asset)
@@ -528,6 +528,26 @@ namespace zonetool::t9::converter::t7::material
 			return range;
 		}
 
+		image::normal_variance get_normal_variance(const Material* asset, const std::optional<material_instance>& instance, const gloss_layer& layer)
+		{
+			if (terrain_layers.contains(asset) || get_world_list(asset) == world_list::decal)
+			{
+				return {};
+			}
+
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			const auto height = find_constant_value<float>(asset, instance, "baseNormalHeight").value_or(1.0f);
+			const auto layered = get_layer_count(asset) > 1;
+			const auto* detail = find_texture(asset, layered ? layer.detail_slot : static_cast<std::uint32_t>(TEXTURE_SLOT_DETAIL_MAP));
+			const auto detail_height = find_constant_value<float>(asset, instance, layered ? layer.detail_height : "detailScaleHeight").value_or(1.0f);
+			if (layered)
+			{
+				return {detail ? detail->image : nullptr, detail_height, normal ? image::get_average_variance(normal->image) * height * height : 0.0f};
+			}
+
+			return {normal ? normal->image : nullptr, height * height, detail ? image::get_average_variance(detail->image) * detail_height : 0.0f};
+		}
+
 		std::optional<std::array<float, 2>> get_gloss_range(const Material* asset, const std::optional<material_instance>& instance, const gloss_layer& layer, const target::Material* donor)
 		{
 			const auto roughness = read_roughness_range(asset, instance, layer.range);
@@ -537,19 +557,25 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto* map = find_texture(asset, layer.slot);
+			const auto get_average_gloss = [&](const float value)
+			{
+				const auto variance = get_normal_variance(asset, instance, layer);
+				const auto average = variance.map ? image::get_average_variance(variance.map) * variance.scale : 0.0f;
+				const auto widened = image::widen_roughness(value, std::max(average, variance.minimum));
+				const auto gloss = image::roughness_to_gloss((*roughness)[0] + widened * ((*roughness)[1] - (*roughness)[0]));
+				return std::array<float, 2>{gloss, gloss};
+			};
+
 			if (!map)
 			{
-				const auto gloss = image::roughness_to_gloss((*roughness)[0]);
-				return std::array<float, 2>{gloss, gloss};
+				return get_average_gloss(0.0f);
 			}
 
 			const auto donor_reads_map = layer.target_slot && std::any_of(donor->textureTable, donor->textureTable + donor->textureCount,
 				[&](const target::MaterialTextureDef& texture) { return texture.nameHash == layer.target_slot; });
 			if (!donor_reads_map) // TODO: BO3 has no gloss map slot for the third layer
 			{
-				const auto average = image::get_average_value(map->image).value_or(0.5f);
-				const auto gloss = image::roughness_to_gloss((*roughness)[0] + average * ((*roughness)[1] - (*roughness)[0]));
-				return std::array<float, 2>{gloss, gloss};
+				return get_average_gloss(image::get_average_value(map->image).value_or(0.5f));
 			}
 
 			return std::array<float, 2>{image::roughness_to_gloss((*roughness)[1]), image::roughness_to_gloss((*roughness)[0])};
@@ -717,8 +743,9 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				const auto* map = find_texture(asset, layer.slot);
-				const auto range = read_roughness_range(asset, read_material_instance(asset), layer.range);
-				return map && range ? image::dump_gloss(map->image, *range) : std::nullopt;
+				const auto instance = read_material_instance(asset);
+				const auto range = read_roughness_range(asset, instance, layer.range);
+				return map && range ? image::dump_gloss(map->image, *range, get_normal_variance(asset, instance, layer)) : std::nullopt;
 			}
 
 			if (slot != TEXTURE_SLOT_MIX_MAP)
