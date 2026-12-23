@@ -1477,7 +1477,9 @@ namespace zonetool::t9
 
 	struct KlfRecord
 	{
-		char __pad0[0x1A8];
+		char __pad0[0x4];
+		float scale;
+		char __pad1[0x1A0];
 	};
 
 	struct Klf
@@ -1700,7 +1702,9 @@ namespace zonetool::t9
 		float levelsOutputMin;
 		float levelsOutputMax;
 		float desaturationAmount;
-		char __pad7[0x10];
+		char __pad7[0xC];
+		std::uint16_t spawnIntervalAtMaxWind;
+		std::uint16_t lifespanAtMaxWind;
 		FxElemType elemType;
 		FxElemAtlas atlas;
 		std::uint8_t unknown331;
@@ -1710,8 +1714,10 @@ namespace zonetool::t9
 		std::uint8_t sample3Count;
 		std::uint8_t visSampleCount;
 		std::uint8_t recordCount;
-		std::uint8_t cameraOffset;
-		char __pad8[0x7];
+		std::uint8_t displacement;
+		std::uint8_t lightingFrac;
+		std::uint8_t depthMultiplier;
+		char __pad8[0x5];
 	};
 
 	static_assert(sizeof(FxElemDef) == 0x340);

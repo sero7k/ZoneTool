@@ -1760,6 +1760,11 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		load_donors();
+		if (get_effect_settings(asset).is_distortion)
+		{
+			return convert(asset, "ei/" + xhash_name(asset->name), "ei/effect_distortion#2843f95a", &sprite);
+		}
+
 		const auto glows = !ramp.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
 		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (ramp.empty() ? std::string() : ramp.substr(ramp.rfind('_')));
 		if (glows)
@@ -1770,6 +1775,16 @@ namespace zonetool::t9::converter::t7::material
 		const std::string lit = sprite.is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
 		const std::string emissive = sprite.is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, ramp);
+	}
+
+	std::string dump_glow(GfxImage* image, const effect_sprite& sprite)
+	{
+		MaterialTextureDef textures[] = {{.image = image, .slot = TEXTURE_SLOT_COLOR_MAP}, {.image = image, .slot = TEXTURE_SLOT_EMISSIVE_MAP}};
+		Material material{};
+		material.name = image->name;
+		material.textureTable = textures;
+		material.textureCount = static_cast<decltype(material.textureCount)>(std::size(textures));
+		return dump_effect(&material, sprite);
 	}
 
 	const Material* find_terrain_material(const TerrainGfx* terrain)

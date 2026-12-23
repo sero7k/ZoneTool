@@ -1803,6 +1803,11 @@ namespace zonetool::t7
 
 
 
+	enum FxElemFlags
+	{
+		FX_ELEM_HAS_GRAVITY = 0x4000000,
+	};
+
 	enum FxElemType : std::uint8_t
 	{
 		FX_ELEM_TYPE_SPRITE_BILLBOARD = 0,

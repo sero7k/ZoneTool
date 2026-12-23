@@ -30,6 +30,7 @@ namespace zonetool::t9::converter::t7::fx
 			switch (type)
 			{
 			case FX_ELEM_TYPE_SPRITE_BILLBOARD:
+			case FX_ELEM_TYPE_KLF: // TODO: BO3 lens flare, a T9 flare with one glow is drawn as a sprite
 				return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			case FX_ELEM_TYPE_SPRITE_ORIENTED:
 				return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
@@ -48,7 +49,7 @@ namespace zonetool::t9::converter::t7::fx
 			case FX_ELEM_TYPE_RUNNER:
 				return target::FX_ELEM_TYPE_RUNNER;
 			default:
-				return {}; // TODO: trails, lights, sounds, lens flares, vector fields
+				return {}; // TODO: trails, lights, sounds, vector fields
 			}
 		}
 
@@ -195,8 +196,37 @@ namespace zonetool::t9::converter::t7::fx
 			}
 		}
 
+		bool convert_glow(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
+		{
+			const auto* klf = source.extended.klf;
+			if (!klf || !klf->entries || !klf->records || !klf->entries[0].image)
+			{
+				return false;
+			}
+
+			auto* material = allocator.allocate<target::Material>();
+			material->info.name = allocator.duplicate_string(material::dump_glow(klf->entries[0].image, {.hdr_scale = source.hdrScale}));
+			elem.visualCount = 1;
+			elem.visuals.instance.material = material;
+			elem.spawn.looping.intervalMsec = 200;
+			elem.lifeSpanMsec = {200, 0};
+			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
+			{
+				auto& state = elem.visSamples[key].base;
+				std::ranges::fill(state.size, klf->records[0].scale);
+				state.emissive = 1.0f;
+			}
+
+			return true;
+		}
+
 		bool convert_visuals(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
 		{
+			if (source.elemType == FX_ELEM_TYPE_KLF)
+			{
+				return convert_glow(source, elem, allocator);
+			}
+
 			if (source.elemType == FX_ELEM_TYPE_DECAL)
 			{
 				auto* marks = allocator.allocate_array<target::FxElemMarkVisuals>(source.visualCount);
@@ -272,15 +302,15 @@ namespace zonetool::t9::converter::t7::fx
 
 			const auto* sprite = find_sprite_material(source);
 			const auto settings = sprite ? material::get_effect_settings(sprite) : material::effect_settings{};
-			if (settings.is_distortion)
-			{
-				return {}; // TODO: ei/effect_distortion
-			}
-
 			target::FxElemDef elem{};
 			elem.elemType = *type;
 			elem.visualCount = source.visualCount;
 			elem.flags = source.flags; // TODO: flag bits shared with BO3 (0x1C0, 0x1000000, 0x2000000, 0x10000000) are a hint, others unverified
+			if (source.gravity.base != 0.0f || source.gravity.amplitude != 0.0f)
+			{
+				elem.flags |= target::FX_ELEM_HAS_GRAVITY; // T9 has no bit for it
+			}
+
 			elem.extraFlags = source.extraFlags;
 			std::memcpy(&elem.spawn, &source.spawn, sizeof(elem.spawn));
 			std::memcpy(&elem.spawnRange, &source.spawnRange, sizeof(elem.spawnRange));
@@ -352,6 +382,11 @@ namespace zonetool::t9::converter::t7::fx
 			elem.falloffBeginAngle = source.falloffBeginAngle;
 			elem.falloffEndAngle = source.falloffEndAngle;
 			elem.windInfluence = source.windInfluence;
+			elem.displacement = source.displacement;
+			elem.lightingFrac = source.lightingFrac;
+			elem.depthMultiplier = source.depthMultiplier;
+			elem.spawnIntervalAtMaxWind = source.spawnIntervalAtMaxWind;
+			elem.lifespanAtMaxWind = source.lifespanAtMaxWind;
 			elem.hdrScale = source.hdrScale;
 			elem.levelsInputMin = source.levelsInputMin;
 			elem.levelsInputMax = source.levelsInputMax;
