@@ -457,7 +457,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			out += std::format("\tent.atmosFogHalfPlaneDistance = {};\n", halfway_dist * max_opacity);
 			out += std::format("\tent.atmosFogStartDistance = {};\n", start_dist);
 			out += "\tent.atmosFogDistanceScale = 1;\n";
-			out += "\tent.atmosFogSkyDistance = 0;\n";
+			out += "\tent.atmosFogSkyDistance = 1;\n";
 			out += "\tent.atmosFogSkyAngularFalloffEnabled = 0;\n";
 			out += "\tent.atmosFogSkyFalloffStartAngle = 0;\n";
 			out += "\tent.atmosFogSkyFalloffAngleRange = 90;\n";
