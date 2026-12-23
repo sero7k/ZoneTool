@@ -422,7 +422,7 @@ namespace utils::umbra
 		}
 		CreateDirectoryA(work_directory.c_str(), nullptr);
 
-		const auto base = work_directory + "\\" + (input.name.empty() ? "tome" : input.name);
+		const auto base = work_directory + "\\" + (input.name.empty() ? "tome" : input.name) + "_" + std::to_string(GetCurrentProcessId());
 		const auto scene_path = base + ".umbrascene";
 		const auto tome_path = base + ".tome";
 		const auto log_path = base + ".umbra.log";
