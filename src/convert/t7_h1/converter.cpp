@@ -17,10 +17,18 @@ namespace zonetool::convert::t7_h1
 		namespace stage = zonetool::t7::converter::iw7;
 		namespace target = zonetool::t7::converter::h1;
 
+		struct used_material
+		{
+			const source::Material* material;
+			std::string name;
+			bool model;
+		};
+
 		const source::GfxWorld* world;
 		std::vector<const source::XModel*> models;
 		std::vector<const source::Material*> volume_decals;
-		std::unordered_set<std::string> dumped;
+		std::vector<used_material> used_materials;
+		std::unordered_set<std::string> names;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -49,19 +57,20 @@ namespace zonetool::convert::t7_h1
 			source::set_resolve_references(true);
 		}
 
-		void dump_material(const source::Material* material, const std::string& name, const bool model)
+		void add_material(const source::Material* material, const std::string& name, const bool model)
 		{
-			if (material && !name.empty() && dumped.insert(name).second)
+			if (material && !name.empty() && names.insert(name).second)
 			{
-				target::material::dump(material, name, model);
+				used_materials.emplace_back(material, name, model);
+				target::material::add_decal_layer(material);
 			}
 		}
 
-		void dump_model_materials(const source::XModel* model)
+		void add_model_materials(const source::XModel* model)
 		{
 			for (const auto* material : stage::xmodel::materials(model))
 			{
-				dump_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
+				add_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
 			}
 		}
 
@@ -72,23 +81,28 @@ namespace zonetool::convert::t7_h1
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
-					dump_material(material, material ? material->name : "", false);
+					add_material(material, material ? material->name : "", false);
 				}
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
-					dump_model_materials(world->dpvs.smodelDrawInsts[i].model);
+					add_model_materials(world->dpvs.smodelDrawInsts[i].model);
 				}
 			}
 
 			for (const auto* material : volume_decals)
 			{
-				dump_material(material, material->name, false);
+				add_material(material, material->name, false);
 			}
 
 			for (const auto* model : models)
 			{
-				dump_model_materials(model);
+				add_model_materials(model);
+			}
+
+			for (const auto& used : used_materials)
+			{
+				target::material::dump(used.material, used.name, used.model);
 			}
 
 			target::material::finish();

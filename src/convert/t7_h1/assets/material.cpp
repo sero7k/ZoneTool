@@ -45,6 +45,7 @@ namespace zonetool::t7::converter::h1::material
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
+		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
 		std::uint32_t converted_materials;
 
 		std::uint32_t hash_name(const std::string_view name)
@@ -484,6 +485,19 @@ namespace zonetool::t7::converter::h1::material
 			material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
 		}
 
+		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
+		{
+			constexpr std::array<std::uint8_t, 10> keys
+			{
+				target::MTL_SORTKEY_DECAL_BOTTOM_1, target::MTL_SORTKEY_DECAL_BOTTOM_2, target::MTL_SORTKEY_DECAL_BOTTOM_3, target::MTL_SORTKEY_DECAL_STATIC,
+				target::MTL_SORTKEY_DECAL_MID_1, target::MTL_SORTKEY_DECAL_MID_2, target::MTL_SORTKEY_DECAL_MID_3,
+				target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
+			};
+
+			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
+			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
+		}
+
 		void convert(const Material* asset, const std::string& name, const surface_shader::surface& surface, const bool model)
 		{
 			const auto& shader = get_shader(surface.shader);
@@ -506,6 +520,10 @@ namespace zonetool::t7::converter::h1::material
 			material->info.name = allocator.duplicate_string(name);
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
 			material->techniqueSet = techset->techset;
+			if (surface.decal)
+			{
+				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
 			write_cull(asset, surface.technique, material, allocator);
@@ -514,6 +532,14 @@ namespace zonetool::t7::converter::h1::material
 			stage::add_csv_row("techset", techset->name);
 			stage::add_csv_row("material", name);
 			converted_materials++;
+		}
+	}
+
+	void add_decal_layer(const Material* asset)
+	{
+		if (const auto surface = surface_shader::find(asset); surface && surface->decal)
+		{
+			decal_layers[asset->info.layerSortDecal]++;
 		}
 	}
 
@@ -548,6 +574,10 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
 		}
 
+		for (const auto& [layer, count] : decal_layers)
+		{
+			ZONETOOL_INFO("BO3 decal layer %u x%u: sort key %u", layer, count, get_decal_sort_key(layer));
+		}
 		for (const auto& [techset, count] : other_shaders)
 		{
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
