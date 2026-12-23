@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "../converter.hpp"
 #include "destructibles.hpp"
+#include "dynents.hpp"
 #include "model_physics.hpp"
 #include "placed_models.hpp"
 #include "xanim.hpp"
@@ -13,8 +14,6 @@ namespace zonetool::t9::converter::t7::destructibles
 
 		constexpr auto max_pieces = 64u;
 		constexpr auto dead_bone = "tag_dead";
-		constexpr auto fire_notify = 0x0094B5F3BAD73031ull; // at half health of each car that burns
-		constexpr auto explosion_notify = 0x5EB690639CE50EBAull;
 
 		enum stage_flags
 		{
@@ -62,17 +61,54 @@ namespace zonetool::t9::converter::t7::destructibles
 			return effects;
 		}
 
-		std::optional<XHash> find_sound(const DestructibleStage& stage)
+		const XModel* find_model(const DestructibleStageRecord& record)
 		{
-			for (const auto& record : get_records(stage))
+			return record.name.value ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(record.name))) : nullptr;
+		}
+
+		bool is_sound(const DestructibleStageRecord& record)
+		{
+			const auto name = xhash_name(record.name);
+			return record.name.value && !record.tag && !db_find_asset(ASSET_TYPE_FX, name) && !db_find_asset(ASSET_TYPE_XANIM, name) && !find_model(record);
+		}
+
+		bool is_notify(const DestructibleStageRecord& record)
+		{
+			return !record.name.value && record.unknownC && !record.tag;
+		}
+
+		bool is_stock_loop(const XHash name)
+		{
+			const target::SndAliasList* list{};
+			const auto* alias = material::find_stock_sound_alias(material::find_stock_sound_name(name), &list);
+			return alias && alias->flags & target::SND_ALIAS_LOOPING;
+		}
+
+		std::set<scr_string_t> find_loop_kinds(const DestructibleDef& definition) // the kind names are encrypted, stock aliases of the same name tell the loops
+		{
+			std::set<scr_string_t> kinds;
+			for (const auto& piece : std::span(definition.pieces, definition.pieceCount))
 			{
-				if (record.name.value && record.name.value != fire_notify && record.name.value != explosion_notify && !db_find_asset(ASSET_TYPE_FX, xhash_name(record.name)) && !record.tag)
+				for (const auto& stage : piece.stages)
 				{
-					return record.name;
+					for (const auto& record : get_records(stage))
+					{
+						if (is_sound(record) && is_stock_loop(record.name))
+						{
+							kinds.insert(record.kind);
+						}
+					}
 				}
 			}
 
-			return {};
+			return kinds;
+		}
+
+		std::optional<XHash> find_sound(const DestructibleStage& stage, const std::set<scr_string_t>& loop_kinds, const bool looping)
+		{
+			const auto records = get_records(stage);
+			const auto found = std::ranges::find_if(records, [&](const DestructibleStageRecord& record) { return is_sound(record) && loop_kinds.contains(record.kind) == looping; });
+			return found != records.end() ? std::optional(found->name) : std::nullopt;
 		}
 
 		class bone_table
@@ -162,7 +198,7 @@ namespace zonetool::t9::converter::t7::destructibles
 		class definition_writer
 		{
 		public:
-			definition_writer(const DestructibleDef& source, const bone_table& bones, const bool explodes) : source_(source), bones_(bones), explodes_(explodes)
+			definition_writer(const DestructibleDef& source, const bone_table& bones, const bool explodes) : source_(source), bones_(bones), loop_kinds_(find_loop_kinds(source)), explodes_(explodes)
 			{
 			}
 
@@ -208,6 +244,31 @@ namespace zonetool::t9::converter::t7::destructibles
 				return static_cast<target::scr_string_t>(zonetool::SL_GetString(bone ? this->bones_.bones[bone - 1].name.data() : "tag_origin"));
 			}
 
+			std::uint32_t find_tag(const DestructiblePiece& source, const scr_string_t tag) const // the tags of cracked glass are not in every model
+			{
+				const auto bone = this->bones_.find(tag);
+				return bone ? bone : this->bones_.find(source.stages[0].names[0]);
+			}
+
+			const char* make_sound(const DestructibleStage& stage, const bool looping)
+			{
+				const auto sound = find_sound(stage, this->loop_kinds_, looping);
+				return sound ? this->allocator_.duplicate_string(material::find_stock_sound_name(*sound)) : nullptr;
+			}
+
+			void add_spawn_models(target::DestructibleStage& converted, const DestructibleStage& source)
+			{
+				auto count = 0u;
+				for (const auto& record : get_records(source))
+				{
+					const auto* model = find_model(record);
+					if (model && count < std::size(converted.spawnModels))
+					{
+						converted.spawnModels[count++] = this->make_reference<target::XModel>(dynents::dump_model(model, 1.0f));
+					}
+				}
+			}
+
 			void show(target::DestructiblePiece& piece, target::scr_string_t& field, const std::uint32_t bone) const
 			{
 				field = this->get_name(bone);
@@ -236,13 +297,13 @@ namespace zonetool::t9::converter::t7::destructibles
 				for (auto s = 0u; s < std::size(source.stages) && source.stages[s].names[0]; s++)
 				{
 					auto& stage = piece.stages[s];
-					this->show(piece, stage.showBone, this->bones_.find(effect.tag));
+					this->show(piece, stage.showBone, this->find_tag(source, effect.tag));
 					stage.breakHealth = source.stages[s].breakHealth;
 					stage.maxTime = source.stages[s].maxTime;
 				}
 
 				piece.stages[stage_index].breakEffect = this->make_reference<target::FxEffectDef>(effect.effect);
-				piece.stages[stage_index].breakEffectTag = this->get_name(this->bones_.find(effect.tag));
+				piece.stages[stage_index].breakEffectTag = this->get_name(this->find_tag(source, effect.tag));
 				this->extra_.push_back(piece);
 			}
 
@@ -283,28 +344,22 @@ namespace zonetool::t9::converter::t7::destructibles
 						}
 
 						to.breakEffect = this->make_reference<target::FxEffectDef>(effects[i].effect);
-						to.breakEffectTag = this->get_name(this->bones_.find(effects[i].tag));
+						to.breakEffectTag = this->get_name(this->find_tag(source, effects[i].tag));
 					}
 
-					if (const auto sound = find_sound(from))
+					to.breakSound = this->make_sound(from, false);
+					to.loopSound = this->make_sound(from, true);
+					this->add_spawn_models(to, from);
+					if (is_base && this->explodes_ && std::ranges::any_of(get_records(from), is_notify))
 					{
-						to.breakSound = this->allocator_.duplicate_string(material::find_stock_sound_name(*sound));
-					}
-
-					const auto records = get_records(from);
-					if (std::ranges::contains(records, fire_notify, [](const DestructibleStageRecord& record) { return record.name.value; }))
-					{
-						to.breakNotify = "destructible_car_fire";
-					}
-					else if (this->explodes_ && std::ranges::contains(records, explosion_notify, [](const DestructibleStageRecord& record) { return record.name.value; }))
-					{
-						to.breakNotify = "destructible_car_explosion";
+						to.breakNotify = from.breakHealth > 0.0f ? "destructible_car_fire" : "destructible_car_explosion";
 					}
 				}
 			}
 
 			const DestructibleDef& source_;
 			const bone_table& bones_;
+			std::set<scr_string_t> loop_kinds_;
 			bool explodes_;
 			utils::memory::allocator allocator_;
 			std::vector<target::DestructiblePiece> pieces_;
@@ -349,7 +404,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				return nullptr;
 			}
 
-			const auto name = (explodes ? "veh_" : "dest_") + xhash_name(definition->name); // the stock script gives the car logic to veh_*
+			const auto name = (explodes ? "veh_" : "dest_") + xhash_name(model->name); // the stock script gives the car logic to veh_*
 			definition_writer(*definition, bones, explodes).write(name, model_name);
 			ZONETOOL_INFO("destructible \"%s\": %d pieces, %zu bones, health %d, %s", name.data(), definition->pieceCount, bones.bones.size(), definition->pieces[0].health,
 				explodes ? "explodes" : "only its parts break");
@@ -387,21 +442,30 @@ namespace zonetool::t9::converter::t7::destructibles
 		return result;
 	}
 
-	std::vector<XHash> find_sounds(const EntityList* entities)
+	std::vector<stage_sound> find_sounds(const EntityList* entities)
 	{
-		std::vector<XHash> sounds;
+		std::vector<stage_sound> sounds;
 		for (const auto& vehicle : mapents::find_destructible_vehicles(entities))
 		{
 			const auto* part = placed_models::find_vehicle_part(vehicle);
 			const auto* definition = part ? resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef) : nullptr;
-			for (auto i = 0; definition && definition->pieces && i < definition->pieceCount; i++)
+			if (!definition || !definition->pieces)
 			{
-				for (const auto& stage : definition->pieces[i].stages)
+				continue;
+			}
+
+			const auto loop_kinds = find_loop_kinds(*definition);
+			for (const auto& piece : std::span(definition->pieces, definition->pieceCount))
+			{
+				for (const auto& stage : piece.stages)
 				{
-					const auto sound = find_sound(stage);
-					if (sound && !std::ranges::contains(sounds, sound->value, &XHash::value))
+					for (const auto looping : {false, true})
 					{
-						sounds.push_back(*sound);
+						const auto sound = find_sound(stage, loop_kinds, looping);
+						if (sound && std::ranges::none_of(sounds, [&](const stage_sound& known) { return known.name.value == sound->value; }))
+						{
+							sounds.push_back({*sound, looping});
+						}
 					}
 				}
 			}

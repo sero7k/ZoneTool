@@ -17,6 +17,7 @@ namespace zonetool::t9::converter::t7::model_physics
 		constexpr auto contents_missile_clip_t7 = 0x400000u;
 		constexpr auto contents_item_clip = 0x400u;
 		constexpr auto contents_physics = 0x20000000u; // stock models set it with contents_item_clip
+		constexpr auto min_half_size = 0.5f;
 
 		vec3 subtract(const vec3& a, const vec3& b)
 		{
@@ -314,13 +315,33 @@ namespace zonetool::t9::converter::t7::model_physics
 			return brush;
 		}
 
+		clipmap::mesh_brush make_bounds_brush(const target::XModel& model, const float scale)
+		{
+			clipmap::mesh_brush brush{contents_item_clip};
+			for (auto corner = 0u; corner < 8; corner++)
+			{
+				vec3 point{};
+				for (auto axis = 0u; axis < 3; axis++)
+				{
+					const auto center = (model.mins[axis] + model.maxs[axis]) * 0.5f;
+					const auto half_size = std::max((model.maxs[axis] - model.mins[axis]) * 0.5f, min_half_size);
+					point[axis] = (center + (corner >> axis & 1 ? half_size : -half_size)) / scale;
+				}
+
+				brush.points.push_back(point);
+				brush.bounds.include(point);
+			}
+
+			return brush;
+		}
+
 		void add_physics_shape(target::XModel& converted, const XModel* source, const float scale, utils::memory::allocator& allocator)
 		{
 			auto skipped = 0u;
-			const auto brushes = clipmap::read_model_brushes(source, skipped);
+			auto brushes = clipmap::read_model_brushes(source, skipped);
 			if (brushes.empty())
 			{
-				return;
+				brushes.push_back(make_bounds_brush(converted, scale));
 			}
 
 			auto* list = allocator.allocate<target::PhysGeomList>();
@@ -487,6 +508,19 @@ namespace zonetool::t9::converter::t7::model_physics
 		{
 			target::PhysPreset converted{};
 			converted.name = name.data();
+			converted.flags = asset->flags;
+			converted.mass = asset->mass;
+			converted.bounce = asset->bounce;
+			converted.friction = asset->friction;
+			converted.damping_linear = asset->damping_linear;
+			converted.damping_angular = asset->damping_angular;
+			converted.bulletForceScale = asset->bulletForceScale;
+			converted.explosiveForceScale = asset->explosiveForceScale;
+			converted.canFloat = asset->canFloat;
+			converted.gravityScale = asset->gravityScale;
+			std::ranges::copy(asset->centerOfMassOffset, converted.centerOfMassOffset);
+			std::ranges::copy(asset->buoyancyBoxMin, converted.buoyancyBoxMin);
+			std::ranges::copy(asset->buoyancyBoxMax, converted.buoyancyBoxMax);
 			write_asset(target::ASSET_TYPE_PHYSPRESET, &converted, name);
 		}
 
