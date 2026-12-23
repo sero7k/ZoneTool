@@ -397,8 +397,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			const auto margin = 4096.0f;
+			const auto far_step = 4u;
 
 			const auto tiles = terrain::build_tiles(regions, 1, map_name);
+			const auto far_tiles = terrain::build_tiles(regions, far_step, map_name);
 			std::map<std::uint8_t, std::size_t> uses;
 			for (const auto& tile : tiles)
 			{
@@ -410,13 +412,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			std::vector<target::GfxSurface> surfaces;
 			std::vector<target::GfxSurface> overlays;
-			for (const auto& tile : tiles)
+			auto far_count = 0u;
+			for (auto t = 0u; t < tiles.size(); t++)
 			{
-				if (tile.maxs[0] < geometry.mins[0] - margin || tile.mins[0] > geometry.maxs[0] + margin || tile.maxs[1] < geometry.mins[1] - margin
-					|| tile.mins[1] > geometry.maxs[1] + margin)
-				{
-					continue;
-				}
+				const auto is_far = tiles[t].maxs[0] < geometry.mins[0] - margin || tiles[t].mins[0] > geometry.maxs[0] + margin
+					|| tiles[t].maxs[1] < geometry.mins[1] - margin || tiles[t].mins[1] > geometry.maxs[1] + margin;
+				const auto& tile = is_far ? far_tiles[t] : tiles[t];
+				far_count += is_far;
 
 				const auto get_layer = [&](const std::uint16_t index)
 				{
@@ -479,7 +481,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					add_surface(layer, indices, false);
 				}
 
-				for (const auto& [layer, indices] : overlays_by_layer)
+				for (const auto& [layer, indices] : is_far ? std::map<std::uint8_t, std::vector<std::uint16_t>>{} : overlays_by_layer)
 				{
 					add_surface(layer, indices, true);
 				}
@@ -492,7 +494,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				geometry.list_end[i] += static_cast<unsigned int>(overlays.size());
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %zu vertices, %zu layer materials", map_name.data(), surfaces.size() + overlays.size(), overlays.size(), geometry.extra_positions.size(),
+			ZONETOOL_INFO("gfxworld \"%s\": %zu terrain surfaces (%zu overlays), %u of %zu tiles are far, %zu vertices, %zu layer materials", map_name.data(), surfaces.size() + overlays.size(), overlays.size(), far_count, tiles.size(), geometry.extra_positions.size(),
 				materials.size());
 		}
 
