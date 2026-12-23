@@ -229,12 +229,13 @@ namespace zonetool::t9::converter::t7::reference_map
 				if (is_spawn || classname == "node_pathnode" || classname == "script_struct")
 				{
 					const auto floor = find_floor(ground, origin, is_spawn ? 16.0f : 0.0f);
+					const auto is_in_object = floor && *floor > origin[2];
 					if (floor)
 					{
 						origin[2] = std::ceil(*floor) + 1.0f;
 					}
 
-					if (is_spawn && (!floor || !has_room(ground, origin)))
+					if (is_spawn && (!floor || is_in_object || !has_room(ground, origin)))
 					{
 						left_out++;
 						continue;
