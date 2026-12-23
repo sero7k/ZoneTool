@@ -496,12 +496,40 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		bool is_normal_only_decal(const Material* asset)
+		{
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			const auto same_map = color && normal && xhash_name(color->image->name) == xhash_name(normal->image->name);
+			return same_map || writes_only_normals(resolve_techset(asset));
+		}
+
+		std::string find_normal_decal_techset(const std::string_view kind, const Material* asset)
+		{
+			const auto hash = kind == "wc/" ? "#882572b8" : kind == "vd/" ? "#36ede2cf" : "#e6142445";
+			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
+			for (const std::string name : {base, "lit_decal_normal"})
+			{
+				if (const auto techset = std::string(kind) + name + hash; donors.contains(techset))
+				{
+					return techset;
+				}
+			}
+
+			return {};
+		}
+
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
 			switch (list)
 			{
 			case world_list::decal:
+				if (is_normal_only_decal(asset))
+				{
+					return find_normal_decal_techset(kind, asset);
+				}
+
 				return find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_reveal" : "lit_decal", asset);
 			case world_list::forward:
 				return find_donor_techset(kind, "lit_emissive", asset);
@@ -585,7 +613,9 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			auto values = get_neutral_constant(field.name, field.size / sizeof(float));
-			if (!layered && field.name.starts_with("colorTint")) // dump_tinted bakes the tint of a single layer
+			const auto donor_has_color = std::any_of(donor->textureTable, donor->textureTable + donor->textureCount,
+				[](const target::MaterialTextureDef& texture) { return texture.nameHash == TEXTURE_SLOT_COLOR_MAP; });
+			if (!layered && donor_has_color && field.name.starts_with("colorTint")) // dump_tinted bakes the tint of a single layer
 			{
 				return values;
 			}
@@ -909,25 +939,6 @@ namespace zonetool::t9::converter::t7::material
 			return color && base && is_white_image(color->image) ? base : color;
 		}
 
-		bool is_normal_only_decal(const Material* asset) // TODO: BO3 normal-only decal techset
-		{
-			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
-			const auto same_map = color && normal && xhash_name(color->image->name) == xhash_name(normal->image->name);
-			if (!same_map && !writes_only_normals(resolve_techset(asset)))
-			{
-				return false;
-			}
-
-			static std::unordered_set<const Material*> logged;
-			if (logged.emplace(asset).second)
-			{
-				ZONETOOL_WARNING("decal \"%s\" holds only a normal map, it is not drawn", xhash_name(asset->name).data());
-			}
-
-			return true;
-		}
-
 		std::optional<image::detail_color> find_detail_color(const Material* asset)
 		{
 			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
@@ -1101,6 +1112,12 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_ALPHA_MASK_MAP && !find_texture(asset, TEXTURE_SLOT_ALPHA_MASK_MAP))
+				{
+					texture.image = make_reference<target::GfxImage>(",$white", allocator);
 					continue;
 				}
 
@@ -1509,7 +1526,7 @@ namespace zonetool::t9::converter::t7::material
 		case DRAW_LIST_GBUFFER_DEPTH_HACK_DECAL:
 		case DRAW_LIST_GBUFFER_DECAL:
 		case DRAW_LIST_GBUFFER_NO_VOLUME_DECAL:
-			return is_normal_only_decal(asset) ? world_list::hidden : world_list::decal;
+			return world_list::decal;
 		case DRAW_LIST_LIT_TRANS:
 		case DRAW_LIST_LIT_TRANS_POST_RESOLVE:
 		case DRAW_LIST_DEPTH_HACK_TRANS:
@@ -1731,12 +1748,8 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_volume_decal(const Material* source)
 	{
 		const auto* asset = resolve(source);
-		if (is_normal_only_decal(asset))
-		{
-			return {};
-		}
-
-		return convert(asset, "vd/" + xhash_name(asset->name), get_donor_techset("vd/", asset, world_list::decal));
+		const auto techset = get_donor_techset("vd/", asset, world_list::decal);
+		return techset.empty() ? std::string() : convert(asset, "vd/" + xhash_name(asset->name), techset);
 	}
 
 	effect_settings get_effect_settings(const Material* source)
