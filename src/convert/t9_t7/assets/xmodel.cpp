@@ -664,19 +664,45 @@ namespace zonetool::t9::converter::t7::xmodel
 			return entry->second;
 		}
 
-		std::uint32_t find_bone(const model_part& part, const scr_string_t tag)
+		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
+		{
+			const auto roots = skeleton->numRootBones;
+			return bone >= roots ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
+		}
+
+		std::optional<std::uint32_t> find_bone(const model_part& part, const std::uint32_t name)
 		{
 			const auto* skeleton = find_skeleton(part.model);
 			const auto count = std::min<std::size_t>(count_bones(skeleton), part.bone_map.size());
-			for (auto i = 0u; tag && i < count; i++)
+			for (auto i = 0u; name && i < count; i++)
 			{
-				if (skeleton->boneNames[i] == static_cast<std::uint32_t>(tag))
+				if (skeleton->boneNames[i] == name)
 				{
 					return part.bone_map[i];
 				}
 			}
 
-			return part.bone_map.empty() ? 0 : part.bone_map[0];
+			return {};
+		}
+
+		std::vector<std::uint32_t> map_bones(const model_part& part, const attached_model& attachment) // a bone follows the bone of the same name
+		{
+			const auto* skeleton = find_skeleton(attachment.model);
+			const auto fallback = find_bone(part, static_cast<std::uint32_t>(attachment.tag)).value_or(part.bone_map.empty() ? 0 : part.bone_map.front());
+			std::vector map(std::max(1u, count_bones(skeleton)), fallback);
+			for (auto i = 0u; !attachment.tag && i < count_bones(skeleton); i++)
+			{
+				for (std::optional<std::uint32_t> bone = i; bone; bone = get_parent(skeleton, *bone))
+				{
+					if (const auto found = find_bone(part, skeleton->boneNames[*bone]))
+					{
+						map[i] = *found;
+						break;
+					}
+				}
+			}
+
+			return map;
 		}
 
 		void add_parts(std::vector<model_part>& parts, model_part part)
@@ -686,8 +712,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (const auto& attachment : attachments)
 			{
 				const auto rotation = DirectX::XMLoadFloat4(&part.rotation);
-				const auto bone_count = std::max(1u, count_bones(find_skeleton(attachment.model)));
-				model_part child{attachment.model, std::vector(bone_count, find_bone(part, attachment.tag))};
+				model_part child{attachment.model, map_bones(part, attachment)};
 				DirectX::XMStoreFloat4(&child.rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&attachment.rotation), rotation));
 				DirectX::XMFLOAT3 offset{attachment.origin[0], attachment.origin[1], attachment.origin[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), rotation));
