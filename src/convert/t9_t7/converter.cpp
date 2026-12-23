@@ -20,6 +20,7 @@ namespace zonetool::t9::converter::t7
 		};
 
 		std::vector<written_asset> written_assets;
+		std::set<std::string> run_time_models;
 		std::unordered_set<std::string> written;
 
 		std::vector<std::string> find_names(const std::string& data)
@@ -233,6 +234,58 @@ vkRM "0.000000"
 		}
 	}
 
+	void add_run_time_model(const std::string& name)
+	{
+		run_time_models.emplace(name);
+	}
+
+	std::vector<zonetool::t7::BGCacheInfo> find_run_time_assets(const std::vector<bool>& used)
+	{
+		std::set<std::string> names[2];
+		for (auto i = 0u; i < written_assets.size(); i++)
+		{
+			const auto type = written_assets[i].type;
+			const auto has_effects = type == zonetool::t7::ASSET_TYPE_DESTRUCTIBLEDEF || type == zonetool::t7::ASSET_TYPE_GLASSES;
+			if (used[i] && (has_effects || type == zonetool::t7::ASSET_TYPE_MAP_ENTS || type == zonetool::t7::ASSET_TYPE_SCRIPTBUNDLE))
+			{
+				names[has_effects].insert(written_assets[i].references.begin(), written_assets[i].references.end());
+			}
+		}
+
+		std::set<std::pair<zonetool::t7::BGCacheTypes, std::string>> found;
+		for (auto i = 0u; i < written_assets.size(); i++)
+		{
+			const auto& [type, name, references] = written_assets[i];
+			if (!used[i])
+			{
+				continue;
+			}
+
+			if (type == zonetool::t7::ASSET_TYPE_DESTRUCTIBLEDEF)
+			{
+				found.emplace(zonetool::t7::BGCACHE_DESTRUCTIBLEDEF, name);
+			}
+			else if (type == zonetool::t7::ASSET_TYPE_FX && names[true].contains(name))
+			{
+				found.emplace(zonetool::t7::BGCACHE_CLIENT_FX, name);
+			}
+			else if (type == zonetool::t7::ASSET_TYPE_XMODEL && (names[false].contains(name) || names[true].contains(name) || run_time_models.contains(name)))
+			{
+				found.emplace(zonetool::t7::BGCACHE_XMODEL, name);
+			}
+		}
+
+		std::vector<zonetool::t7::BGCacheInfo> result;
+		for (const auto& [type, name] : found)
+		{
+			auto& entry = result.emplace_back();
+			entry.type = type;
+			name.copy(entry.name, sizeof(entry.name) - 1);
+		}
+
+		return result;
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (written_assets.empty())
@@ -289,6 +342,15 @@ vkRM "0.000000"
 			}
 		}
 
+		auto run_time_assets = find_run_time_assets(used);
+		if (!run_time_assets.empty())
+		{
+			zonetool::t7::BGCache cache{zone_name.data(), run_time_assets.data(), static_cast<std::int32_t>(run_time_assets.size())};
+			write_asset(zonetool::t7::ASSET_TYPE_BG_CACHE, &cache, zone_name);
+			rows.emplace_back(get_csv_order(zonetool::t7::ASSET_TYPE_BG_CACHE), std::format("{},{}", zonetool::t7::type_to_string(zonetool::t7::ASSET_TYPE_BG_CACHE), zone_name));
+			ZONETOOL_INFO("zone \"%s\": %zu models, effects and destructibles for the running game", zone_name.data(), run_time_assets.size());
+		}
+
 		std::ranges::stable_sort(rows, {}, &std::pair<int, std::string>::first);
 		auto text = std::string("template,mp_nuketown_x\n");
 		for (const auto& row : rows)
@@ -303,6 +365,7 @@ vkRM "0.000000"
 
 		ZONETOOL_INFO("zone \"%s\": %zu of %zu written assets reach the map", zone_name.data(), rows.size(), written_assets.size());
 		written_assets.clear();
+		run_time_models.clear();
 		written.clear();
 	}
 }

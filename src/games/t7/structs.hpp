@@ -259,9 +259,17 @@ namespace zonetool::t7
 		std::uint8_t* buffer;
 	};
 
+	enum BGCacheTypes : std::uint32_t
+	{
+		BGCACHE_XMODEL = 2,
+		BGCACHE_DESTRUCTIBLEDEF = 12,
+		BGCACHE_CLIENT_FX = 27,
+	};
+
 	struct BGCacheInfo
 	{
-		std::uint8_t data[0x84];
+		BGCacheTypes type;
+		char name[0x80];
 	};
 
 	struct BGCache
