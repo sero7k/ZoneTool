@@ -217,6 +217,12 @@ namespace zonetool::t9::converter::t7::minimap
 			return texels;
 		}
 
+		bool is_solid(const Material* material)
+		{
+			const auto list = material::get_world_list(material);
+			return list == material::world_list::opaque || list == material::world_list::forward;
+		}
+
 		std::string write_image(const std::string& name, const DirectX::ScratchImage& texels, const target::GfxImageSemantic semantic)
 		{
 			const auto compressed = image_compress::compress(texels, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT); // stock compass images (mp_nuketown_x, mp_dome)
@@ -262,8 +268,7 @@ namespace zonetool::t9::converter::t7::minimap
 					continue;
 				}
 
-				const auto list = material::get_world_list(surface.material);
-				if (list != material::world_list::opaque && list != material::world_list::forward)
+				if (!is_solid(surface.material))
 				{
 					continue;
 				}
@@ -310,7 +315,10 @@ namespace zonetool::t9::converter::t7::minimap
 				{
 					xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material)
 					{
-						found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, uvs, material});
+						if (material::get_world_list(material) == material::world_list::hidden || is_solid(material))
+						{
+							found->second.push_back({std::array<float, 9>{a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]}, uvs, material});
+						}
 					});
 				}
 			}
