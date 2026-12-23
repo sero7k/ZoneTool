@@ -1299,8 +1299,8 @@ namespace zonetool::t9::converter::t7::image
 
 		float ease_highlight(const float light) // TODO: a match, the T9 table clips at 1 and doors and windows of dark rooms burnt out
 		{
-			const auto knee = 0.5f;
-			const auto range = 0.55f;
+			const auto knee = 0.55f;
+			const auto range = 0.65f;
 			return light <= knee ? light : knee + (light - knee) / (1.0f + (light - knee) / range);
 		}
 
