@@ -142,7 +142,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 		std::uint64_t get_fingerprint(const std::string_view kind, const std::initializer_list<const GfxImage*> sources)
 		{
 			fingerprint result;
-			result.add("iw7_h1_image_5").add(kind);
+			result.add("iw7_h1_image_6").add(kind);
 			for (const auto* source : sources)
 			{
 				if (!source)
@@ -243,6 +243,10 @@ namespace zonetool::iw7::converter::h1::gfximage
 			image.numElements = 1;
 			image.levelCount = static_cast<unsigned char>(metadata.mipLevels);
 			image.name = name.data();
+			if (metadata.mipLevels == 1)
+			{
+				image.flags = 2; // no picmip (sub_1405DCED0)
+			}
 
 			const auto whole_blocks = !DirectX::IsCompressed(metadata.format) || (metadata.width % 32 == 0 && metadata.height % 32 == 0); // each of the 4 streams
 			const auto streamed = !cube && category == target::IMG_CATEGORY_LOAD_FROM_FILE && std::max(metadata.width, metadata.height) >= 512
