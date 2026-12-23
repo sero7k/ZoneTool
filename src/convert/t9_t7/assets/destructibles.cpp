@@ -398,17 +398,18 @@ namespace zonetool::t9::converter::t7::destructibles
 		source_destructible find_source(const mapents::placed_vehicle& vehicle)
 		{
 			const auto* part = placed_models::find_vehicle_part(vehicle);
-			return part ? source_destructible{resolve(ASSET_TYPE_XMODEL, part->model), resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef), vehicle.scale} : source_destructible{};
+			return part ? source_destructible{resolve(ASSET_TYPE_XMODEL, part->model), resolve(ASSET_TYPE_DESTRUCTIBLEDEF, part->destructibleDef), vehicle.scale,
+				placed_models::find_vehicle_wreck(vehicle), placed_models::find_vehicle_plates(vehicle)} : source_destructible{};
 		}
 
 		source_destructible find_source(const mapents::destructible_prop& prop)
 		{
-			return {placed_models::find_prop_model(prop), static_cast<const DestructibleDef*>(db_find_asset(ASSET_TYPE_DESTRUCTIBLEDEF, xhash_name(xhash(prop.definition)))), prop.scale};
+			return {placed_models::find_prop_model(prop), static_cast<const DestructibleDef*>(db_find_asset(ASSET_TYPE_DESTRUCTIBLEDEF, xhash_name(xhash(prop.definition)))), prop.scale, nullptr, {}};
 		}
 
 		const converted_destructible* convert(const source_destructible& source)
 		{
-			const auto& [model, definition, scale] = source;
+			const auto& [model, definition, scale, vehicle_wreck, plates] = source;
 			if (!definition || !definition->pieceCount || !definition->pieces || !model || scale != 1.0f)
 			{
 				return nullptr;
@@ -424,7 +425,7 @@ namespace zonetool::t9::converter::t7::destructibles
 			const auto* skeleton = xmodel::find_skeleton(model);
 			const auto* default_wreck = resolve(ASSET_TYPE_XMODEL, definition->models[2]);
 			const auto explodes = default_wreck != nullptr;
-			const auto* painted_wreck = explodes ? placed_models::find_vehicle_wreck(vehicle) : nullptr;
+			const auto* painted_wreck = explodes ? vehicle_wreck : nullptr;
 			const auto* wreck = painted_wreck ? painted_wreck : default_wreck;
 			if (!skeleton)
 			{
@@ -438,7 +439,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				return nullptr;
 			}
 
-			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), placed_models::find_vehicle_plates(vehicle),
+			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), plates,
 				painted_wreck ? xmodel::find_attachments(default_wreck) : std::vector<xmodel::attached_model>{}}; // a match, the painted van wreck has no wheels of its own
 			if (!xmodel::dump_physical(model, model_name, options))
 			{

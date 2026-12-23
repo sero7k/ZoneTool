@@ -1,5 +1,6 @@
 #pragma once
 #include "mapents.hpp"
+#include "xmodel.hpp"
 
 namespace zonetool::t9::converter::t7::destructibles
 {
@@ -8,6 +9,8 @@ namespace zonetool::t9::converter::t7::destructibles
 		const XModel* model;
 		const DestructibleDef* definition;
 		float scale;
+		const XModel* painted_wreck;
+		std::vector<xmodel::attached_model> plates;
 	};
 
 	struct converted_destructible
