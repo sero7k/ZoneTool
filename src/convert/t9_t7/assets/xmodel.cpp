@@ -715,10 +715,34 @@ namespace zonetool::t9::converter::t7::xmodel
 			return map;
 		}
 
+		std::vector<std::uint32_t> get_shape(const XModel* model)
+		{
+			std::vector<std::uint32_t> shape;
+			const auto slots = find_lod_slots(model);
+			const auto* mesh = slots.empty() ? nullptr : resolve_mesh(model->meshes[slots.front()]);
+			for (auto i = 0u; mesh && i < mesh->entryCount; i++)
+			{
+				shape.push_back(mesh->entries[i].triCount);
+			}
+
+			return shape;
+		}
+
 		void add_parts(std::vector<model_part>& parts, const model_part& part, const std::vector<attached_model>& extra = {})
 		{
-			auto attachments = find_attachments(part.model);
-			attachments.insert(attachments.end(), extra.begin(), extra.end());
+			std::vector<attached_model> attachments;
+			for (const auto& list : {find_attachments(part.model), extra})
+			{
+				for (const auto& candidate : list)
+				{
+					const auto is_same = [&](const attached_model& known) { return known.tag == candidate.tag && get_shape(known.model) == get_shape(candidate.model); };
+					if (std::ranges::none_of(attachments, is_same)) // painted wrecks hold some parts in the default paint too
+					{
+						attachments.push_back(candidate);
+					}
+				}
+			}
+
 			parts.push_back(part);
 			for (const auto& attachment : attachments)
 			{
@@ -738,7 +762,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			add_parts(parts, {model, options.bone_map}, options.attachments);
 			if (options.wreck)
 			{
-				add_parts(parts, {options.wreck, std::vector(std::max(1u, count_bones(find_skeleton(options.wreck))), options.wreck_bone)});
+				add_parts(parts, {options.wreck, std::vector(std::max(1u, count_bones(find_skeleton(options.wreck))), options.wreck_bone)}, options.wreck_attachments);
 			}
 
 			return parts;
