@@ -150,7 +150,7 @@ namespace zonetool::t9::converter::t7::image
 			return &*decoded;
 		}
 
-		void copy_opacity_levels(const DirectX::ScratchImage& mips, const GfxImage* opacity, const float scale) // T9 keeps thin leaves in its small levels
+		void copy_opacity_levels(const DirectX::ScratchImage& mips, const GfxImage* opacity, const std::size_t channel, const float scale) // T9 keeps thin leaves in its small levels
 		{
 			const auto loaded = load_image(opacity);
 			DirectX::ScratchImage levels;
@@ -170,7 +170,7 @@ namespace zonetool::t9::converter::t7::image
 				auto* texels = reinterpret_cast<float*>(target.pixels);
 				for (auto i = 0u; opacities && i < target.width * target.height; i++)
 				{
-					texels[i * 4 + 3] = std::min(opacities[i * 4] * scale, 1.0f);
+					texels[i * 4 + 3] = std::min(opacities[i * 4 + channel] * scale, 1.0f);
 				}
 			}
 		}
@@ -440,7 +440,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto mips = opacity ? generate_cutout_mips(*light.GetImage(0, 0, 0)) : generate_rgba8_mips(*baked.GetImage(0, 0, 0));
 		if (mips && opacity)
 		{
-			copy_opacity_levels(*mips, opacity, opacity_scale);
+			copy_opacity_levels(*mips, opacity, 0, opacity_scale);
 		}
 
 		const auto format = DirectX::IsSRGB(baked.GetMetadata().format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
@@ -467,7 +467,7 @@ namespace zonetool::t9::converter::t7::image
 	{
 		color = resolve(color);
 		alpha = resolve(alpha);
-		const auto name = std::format("{}_{}", xhash_name(color->name), xhash_name(alpha->name).substr(5));
+		const auto name = std::format("{}_{}_levels", xhash_name(color->name), xhash_name(alpha->name).substr(5));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
 			return known->second ? std::optional(name) : std::nullopt;
@@ -519,6 +519,8 @@ namespace zonetool::t9::converter::t7::image
 		{
 			return {};
 		}
+
+		copy_opacity_levels(*mips, alpha, 3, 1.0f);
 
 		const auto compressed = image_compress::compress(*mips, DXGI_FORMAT_BC7_UNORM_SRGB, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
@@ -642,7 +644,7 @@ namespace zonetool::t9::converter::t7::image
 
 		if (alpha)
 		{
-			copy_opacity_levels(*mips, alpha, alpha_scale);
+			copy_opacity_levels(*mips, alpha, 0, alpha_scale);
 		}
 
 		const auto compressed = image_compress::compress(*mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
