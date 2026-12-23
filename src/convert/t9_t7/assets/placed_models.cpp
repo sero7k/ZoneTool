@@ -156,7 +156,7 @@ namespace zonetool::t9::converter::t7::placed_models
 			{
 				models.emplace_back(model, instance.placement);
 			}
-			else if (spline::deformer bend(world, instance.deformation_index); bend)
+			else if (spline::deformer bend(world, spline::find_model(world, instance.deformation_index)); bend)
 			{
 				models.emplace_back(model, instance.placement, std::move(bend));
 			}
