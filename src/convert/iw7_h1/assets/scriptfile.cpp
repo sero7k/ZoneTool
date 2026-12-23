@@ -359,6 +359,38 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				"r_chromaticAberrationMode \"0\"\n";
 		}
 
+		bool has_fixed_exposure()
+		{
+			return vision_value(parse_vision(vision_source), "tonemapAuto", "1") == "0";
+		}
+
+		void dump_clut(const std::string& map)
+		{
+			const auto image_name = vision_value(parse_vision(vision_source), "clut0Image", "");
+			const auto image = image_name.empty() ? nullptr : static_cast<GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, image_name));
+			if (!image)
+			{
+				return;
+			}
+
+			zonetool::h1::Clut clut{};
+			clut.width = image->width;
+			clut.height = image->height;
+			clut.depth = image->depth;
+			clut.pixels = image->pixelData;
+			if (clut.width != 32 || clut.height != 32 || clut.depth != 32 || image->imageFormat != DXGI_FORMAT_R8G8B8A8_UNORM
+				|| !clut.pixels || image->dataLen1 < 4 * 32 * 32 * 32)
+			{
+				ZONETOOL_WARNING("clut \"%s\" is not a 32x32x32 RGBA8 image, it is not converted", image_name.data());
+				return;
+			}
+
+			const auto name = std::format("clut_{}", map); // sub_1400525A0
+			clut.name = name.data();
+			zonetool::h1::dump_clut_ass(&clut);
+			add_csv_row("clut", name);
+		}
+
 		std::string make_lightsets(const std::string& map)
 		{
 			const std::unordered_map<std::string, std::string> iw7_keys =
@@ -378,9 +410,19 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				values[utils::string::to_lower(key)] = value;
 			}
 
+			const auto fixed_exposure = has_fixed_exposure();
 			auto csv = std::format("name,{}\n", map);
 			for (const auto& [row, stock_value] : stock_lightset_rows)
 			{
+				const auto fixed_row = row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapcrossover" || row == "tonemapwhite";
+				if (fixed_exposure && fixed_row)
+				{
+					const auto key = iw7_keys.find(std::string(row));
+					csv += std::format("{},{}\n", row,
+						vision_value(values, key == iw7_keys.end() ? std::string(row) : key->second, std::string(stock_value)));
+					continue;
+				}
+
 				if (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
 					|| row == "tonemapdarkev" || row == "tonemapmidev" || row == "tonemaplightev"
 					|| row == "tonemapdarkexposureadjust" || row == "tonemapmidexposureadjust" || row == "tonemaplightexposureadjust"
@@ -722,6 +764,10 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			dump_script(std::format("vision/{}.vision", map), make_vision());
 			write_file(std::format("maps/createart/{}_lightsets_hdr.csv", map), make_lightsets(map));
 			add_csv_row("stringtable", std::format("maps/createart/{}_lightsets_hdr.csv", map));
+			if (has_fixed_exposure())
+			{
+				dump_clut(map);
+			}
 			if (vision_source.empty())
 			{
 				ZONETOOL_WARNING("vision \"vision/%s.vision\" is not in the zone, the fog uses default values", map.data());
