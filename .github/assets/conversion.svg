@@ -42,23 +42,27 @@
 	<g class="node"><rect x="545" y="253" width="150" height="56" rx="6"/><text x="620" y="277" class="code">IW7</text><text x="620" y="297" class="name">Infinite Warfare</text></g>
 	<g class="node"><rect x="765" y="253" width="150" height="56" rx="6"/><text x="840" y="277" class="code">IW8</text><text x="840" y="297" class="name">Modern Warfare 2019</text></g>
 	<g class="node"><rect x="985" y="253" width="150" height="56" rx="6"/><text x="1060" y="277" class="code">IW9</text><text x="1060" y="297" class="name">Modern Warfare II</text></g>
-	<g class="node"><rect x="715" y="143" width="130" height="56" rx="6"/><text x="780" y="167" class="code">S4</text><text x="780" y="187" class="name">Vanguard</text></g>
-	<g class="node"><rect x="855" y="143" width="130" height="56" rx="6"/><text x="920" y="167" class="code">T9</text><text x="920" y="187" class="name">Black Ops Cold War</text></g>
+	<g class="node"><rect x="715" y="143" width="130" height="56" rx="6"/><text x="780" y="167" class="code">T9</text><text x="780" y="187" class="name">Black Ops Cold War</text></g>
+	<g class="node"><rect x="855" y="143" width="130" height="56" rx="6"/><text x="920" y="167" class="code">S4</text><text x="920" y="187" class="name">Vanguard</text></g>
 	<g class="node"><rect x="765" y="413" width="150" height="56" rx="6"/><text x="840" y="437" class="code">IW8 1.20.4</text><text x="840" y="457" class="name">developer build</text></g>
 	<g class="node"><rect x="985" y="413" width="150" height="56" rx="6"/><text x="1060" y="437" class="code">JUP</text><text x="1060" y="457" class="name">Modern Warfare III</text></g>
 	<path class="edge yellow" d="M475 281H545" marker-start="url(#end-yellow)" marker-end="url(#end-yellow)"/>
 	<path class="edge red" d="M695 281H730" marker-start="url(#end-red)"/>
 	<path class="edge green" d="M730 281H765" marker-end="url(#end-green)"/>
 	<path class="edge yellow" d="M915 281H985" marker-end="url(#end-yellow)"/>
-	<path class="edge yellow" d="M780 199L815 253" marker-end="url(#end-yellow)"/>
-	<path class="edge red" d="M920 199L865 253" marker-end="url(#end-red)"/>
+	<path class="edge red" d="M780 199L815 253" marker-end="url(#end-red)"/>
+	<path class="edge yellow" d="M920 199L865 253" marker-end="url(#end-yellow)"/>
 	<g class="node"><rect x="545" y="413" width="150" height="56" rx="6"/><text x="620" y="437" class="code">T7</text><text x="620" y="457" class="name">Black Ops III</text></g>
 	<path class="edge red" d="M620 413V309" marker-end="url(#end-red)"/>
+	<path class="edge yellow" d="M735 199V441H695" marker-end="url(#end-yellow)"/>
+	<path class="edge red" d="M580 413V361H460V309" marker-end="url(#end-red)"/>
 	<path class="edge green" d="M840 309V413" marker-end="url(#end-green)"/>
 	<text x="848" y="365" class="label">backport</text>
 	<path class="edge red" d="M1060 309V413" marker-end="url(#end-red)"/>
 	<g class="node"><rect x="1205" y="333" width="150" height="56" rx="6"/><text x="1280" y="357" class="code">T10</text><text x="1280" y="377" class="name">Black Ops 6</text></g>
 	<path class="edge red" d="M1135 430L1215 389" marker-end="url(#end-red)"/>
+	<g class="node"><rect x="1205" y="193" width="150" height="56" rx="6"/><text x="1280" y="217" class="code">SAT</text><text x="1280" y="237" class="name">Black Ops 7</text></g>
+	<path class="edge red" d="M1280 333V249" marker-end="url(#end-red)"/>
 
 	<!-- legend -->
 	<path class="edge green" d="M40 440H80"/><text x="90" y="444" class="label">supported</text>
