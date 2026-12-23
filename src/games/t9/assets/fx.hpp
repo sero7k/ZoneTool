@@ -10,6 +10,11 @@ namespace zonetool::t9
 	public:
 		static void read(auto& reader, FxEffectDef* asset);
 		static void dump(FxEffectDef* asset);
+
+		static bool is_placeholder(const FxEffectDef* asset)
+		{
+			return !asset->elemDefs;
+		}
 	};
 
 	class klf
