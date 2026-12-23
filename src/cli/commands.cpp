@@ -26,7 +26,7 @@ namespace zonetool::cli
 			option{"-dump_streamed_image", "read & write imagefile*.pak (streamed images)"},
 			option{"-castdump", "writes .cast next to each xmodel/xanim"},
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
-			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7 and IW7+ only)"},
+			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7, T9 -> T7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
 		};

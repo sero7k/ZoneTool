@@ -3,6 +3,7 @@
 
 #include <formats/image_compress.hpp>
 #include <io/output_cache.hpp>
+#include <utils/flags.hpp>
 
 #include <bit>
 #include <execution>
@@ -16,6 +17,46 @@ namespace zonetool::t9::converter::t7::image
 	namespace
 	{
 		using rgb = std::array<float, 3>;
+
+		std::size_t get_max_image_size()
+		{
+			static const auto max_size = std::stoull(utils::flags::get_flag("max_image_size").value_or("0"));
+			return max_size;
+		}
+
+		std::optional<DirectX::ScratchImage> load_limited_image(const GfxImage* asset)
+		{
+			auto image = load_image(asset);
+			const auto max_size = get_max_image_size();
+			if (!image || !max_size || image->GetMetadata().dimension != DirectX::TEX_DIMENSION_TEXTURE2D || image->GetMetadata().arraySize != 1)
+			{
+				return image;
+			}
+
+			auto metadata = image->GetMetadata();
+			auto first_level = 0u;
+			while (metadata.mipLevels > 1 && std::max(metadata.width, metadata.height) > max_size)
+			{
+				metadata.width = std::max<std::size_t>(metadata.width / 2, 1);
+				metadata.height = std::max<std::size_t>(metadata.height / 2, 1);
+				metadata.mipLevels--;
+				first_level++;
+			}
+
+			DirectX::ScratchImage limited;
+			if (!first_level || FAILED(limited.Initialize(metadata)))
+			{
+				return image;
+			}
+
+			for (auto level = 0u; level < metadata.mipLevels; level++)
+			{
+				const auto* surface = image->GetImage(first_level + level, 0, 0);
+				std::memcpy(limited.GetImage(level, 0, 0)->pixels, surface->pixels, surface->slicePitch);
+			}
+
+			return limited;
+		}
 
 		std::optional<DirectX::ScratchImage> generate_cutout_mips(const DirectX::Image& surface) // colors weighted by alpha, alpha test coverage kept
 		{
@@ -54,7 +95,7 @@ namespace zonetool::t9::converter::t7::image
 
 		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
 		{
-			return fingerprint{}.add_value(cache_revision::t9_t7_image).add(name).add_value(semantic).value();
+			return fingerprint{}.add_value(cache_revision::t9_t7_image).add_value(get_max_image_size()).add(name).add_value(semantic).value();
 		}
 
 		const GfxImage* resolve(const GfxImage* asset)
@@ -89,7 +130,7 @@ namespace zonetool::t9::converter::t7::image
 			}
 
 			auto& decoded = cache.emplace_front(name, std::nullopt).second;
-			const auto loaded = load_image(asset);
+			const auto loaded = load_limited_image(asset);
 			if (!loaded)
 			{
 				return nullptr;
@@ -111,7 +152,7 @@ namespace zonetool::t9::converter::t7::image
 
 		std::optional<DirectX::ScratchImage> decode_rgba8_levels(const GfxImage* asset)
 		{
-			auto loaded = load_image(asset);
+			auto loaded = load_limited_image(asset);
 			if (!loaded)
 			{
 				return {};
@@ -385,7 +426,7 @@ namespace zonetool::t9::converter::t7::image
 
 	zonetool::t7::GfxImage* convert(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator)
 	{
-		const auto image = load_image(asset);
+		const auto image = load_limited_image(asset);
 		return image ? convert(xhash_name(asset->name), &*image, semantic, allocator) : nullptr;
 	}
 
@@ -436,8 +477,8 @@ namespace zonetool::t9::converter::t7::image
 			return name;
 		}
 
-		const auto color_image = load_image(color);
-		const auto alpha_image = load_image(alpha);
+		const auto color_image = load_limited_image(color);
+		const auto alpha_image = load_limited_image(alpha);
 		if (!color_image || !alpha_image)
 		{
 			return {};
