@@ -385,18 +385,34 @@ namespace zonetool::t9::converter::t7::clipmap
 			return patches;
 		}
 
-		void add_terrain_patches(const TerrainRegionList* regions, const std::uint16_t material, std::vector<collision_triangle>& triangles,
+		std::vector<std::uint16_t> get_layer_materials(const TerrainGfx* terrain, std::vector<clip_material>& materials)
+		{
+			std::vector<std::uint16_t> layers;
+			const auto* tile = terrain && terrain->tiles ? terrain->tiles : nullptr;
+			for (const auto& layer : std::span(tile ? tile->layers : nullptr, tile && tile->layers ? tile->layerCount : 0))
+			{
+				layers.push_back(get_material(materials, {layer.material ? layer.material->surfaceTypeBits : 0, target::CONTENTS_SOLID}));
+			}
+
+			return layers;
+		}
+
+		void add_terrain_patches(const TerrainRegionList* regions, const TerrainGfx* terrain, std::vector<clip_material>& materials, std::vector<collision_triangle>& triangles,
 			std::vector<collision_patch>& patches, const std::string& map_name)
 		{
+			const auto layers = get_layer_materials(terrain, materials);
+			const auto plain = get_material(materials, {0, target::CONTENTS_SOLID});
 			const auto first = triangles.size();
 			const auto first_patch = patches.size();
 			for (const auto& tile : terrain::build_tiles(regions, 4, map_name))
 			{
-				std::map<std::uint32_t, std::vector<std::uint32_t>> blocks;
+				std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::uint32_t>> blocks;
 				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 				{
 					const auto corner = tile.indices[i - i % 6];
-					auto& block = blocks[corner / tile.width / 2 * tile.width + corner % tile.width / 4];
+					const auto layer = tile.layers[corner];
+					const auto material = layer < layers.size() ? layers[layer] : plain;
+					auto& block = blocks[{corner / tile.width / 2 * tile.width + corner % tile.width / 4, material}];
 					block.push_back(static_cast<std::uint32_t>(triangles.size()));
 					triangles.push_back({{tile.positions[tile.indices[i]], tile.positions[tile.indices[i + 1]], tile.positions[tile.indices[i + 2]]}, material});
 				}
@@ -1106,7 +1122,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		return false;
 	}
 
-	std::optional<ground_query> dump(const ClipMap* asset, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name)
+	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
 		{
@@ -1123,7 +1139,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		const auto mesh_triangles = triangles.size();
 		auto patches = make_mesh_patches(triangles);
 		const auto mesh_patches = patches.size();
-		add_terrain_patches(asset->regionList, get_material(materials, {0, target::CONTENTS_SOLID}), triangles, patches, map_name);
+		add_terrain_patches(asset->regionList, terrain, materials, triangles, patches, map_name);
 		const auto world_brushes = read_world_brushes(mesh, map_name);
 		if (asset->meshCount > 1 + submodels.size())
 		{
