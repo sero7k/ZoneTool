@@ -28,7 +28,6 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto reflection_probe_size = 256u;
 		const auto reflection_probe_levels = 7u;
-		const auto sky_yaw_offset = 74.0f; // TODO: measured on Standoff (picture centre at yaw 217 in BO3, 143 in T9)
 		const auto min_max_size = 512u;
 		const auto min_max_levels = 9u;
 
@@ -683,16 +682,11 @@ namespace zonetool::t9::converter::t7::sun
 			return data;
 		}
 
-		std::string turn_sky(std::string data, const std::size_t width, const float yaw)
+		float get_sky_rotation(const target::GfxGlobalLightSettings& sun) // middle column: T9 at the azimuth of the sun, BO3 at -(rotation + azimuth)
 		{
-			const auto row_size = width / 4 * 16;
-			const auto shift = std::lround(yaw / 360.0f * static_cast<float>(width / 4)) * 16;
-			for (auto row = data.begin(); row != data.end(); row += static_cast<std::ptrdiff_t>(row_size))
-			{
-				std::rotate(row, row + static_cast<std::ptrdiff_t>(row_size) - shift, row + static_cast<std::ptrdiff_t>(row_size));
-			}
-
-			return data;
+			const auto azimuth = sun.yaw + (std::abs(sun.pitch) < 90.0f ? 180.0f : 0.0f);
+			const auto rotation = std::fmod(-2.0f * azimuth, 360.0f);
+			return rotation < 0.0f ? rotation + 360.0f : rotation;
 		}
 
 		bool build_sky(target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& settings, const LightingModelRef& ref, const std::string& map_name,
@@ -743,7 +737,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const auto data = turn_sky(ease_sky(*surface, source), surface->width, sky_yaw_offset);
+			const auto data = ease_sky(*surface, source);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
@@ -760,6 +754,7 @@ namespace zonetool::t9::converter::t7::sun
 			skybox.model = allocator.allocate<target::XModel>();
 			skybox.model->name = allocator.duplicate_string(model_name);
 			skybox.size = 65000.0f; // stock map skies
+			skybox.rotation = get_sky_rotation(settings);
 			std::memcpy(settings.skyboxmodel, name.data(), std::min(name.size(), sizeof(settings.skyboxmodel) - 1));
 			return true;
 		}
