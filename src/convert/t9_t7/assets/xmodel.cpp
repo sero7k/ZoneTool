@@ -5,6 +5,8 @@
 
 #include <DirectXPackedVector.h>
 
+#include "xanim.hpp"
+
 namespace zonetool::t9::converter::t7::xmodel
 {
 	namespace
@@ -149,8 +151,39 @@ namespace zonetool::t9::converter::t7::xmodel
 			return slots;
 		}
 
+		void add_bones(target::XPartBits& bits, const std::uint32_t bone_count)
+		{
+			for (auto bone = 0u; bone < bone_count; bone++)
+			{
+				bits[bone / 32] |= static_cast<int>(0x80000000u >> (bone % 32));
+			}
+		}
+
+		std::vector<XSurfaceWeights> read_weights(const XSurface* surface, const std::string& data, const XModelMeshEntry& entry, const std::uint32_t bone_count)
+		{
+			XSurfaceWeights root{};
+			root.weights[0] = 0xFF;
+			std::vector<XSurfaceWeights> weights(entry.vertCount, root);
+			const auto start = surface->weightsOffset + entry.vertexStart * sizeof(XSurfaceWeights);
+			if (!surface->weightsOffset || start + entry.vertCount * sizeof(XSurfaceWeights) > data.size())
+			{
+				return weights;
+			}
+
+			std::memcpy(weights.data(), data.data() + start, weights.size() * sizeof(XSurfaceWeights));
+			for (auto& weight : weights)
+			{
+				if (std::ranges::any_of(weight.bones, [&](const std::uint16_t bone) { return bone >= bone_count; }))
+				{
+					weight = root;
+				}
+			}
+
+			return weights;
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			float& average_area, utils::memory::allocator& allocator)
+			float& average_area, const std::uint32_t bone_count, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -210,10 +243,11 @@ namespace zonetool::t9::converter::t7::xmodel
 			std::vector<std::uint16_t> indices;
 			std::vector<float> positions;
 			std::vector<XSurfaceVertex> vertices;
+			std::vector<XSurfaceWeights> weights;
 
 			auto* converted = allocator.allocate<target::XModelMesh>();
 			converted->name = allocator.duplicate_string(std::format("{}_lod{}", model_name, lod));
-			converted->partBits[0] = static_cast<int>(0x80000000);
+			add_bones(converted->partBits, bone_count);
 			converted->numSurfs = static_cast<std::uint8_t>(parts.size());
 			converted->surfs = allocator.allocate_array<target::XSurface>(parts.size());
 			converted->shared = allocator.allocate<target::XSurfaceShared>();
@@ -234,6 +268,12 @@ namespace zonetool::t9::converter::t7::xmodel
 				{
 					last_entry = part.entry;
 					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
+					if (bone_count > 1)
+					{
+						const auto entry_weights = read_weights(mesh->surface, *data, entry, bone_count);
+						weights.insert(weights.end(), entry_weights.begin(), entry_weights.end());
+					}
+
 					vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
 					if (material::has_motion_colors(result.materials[i]))
 					{
@@ -262,16 +302,24 @@ namespace zonetool::t9::converter::t7::xmodel
 				}
 
 				auto& surface = converted->surfs[i];
-				surface.vertListCount = 1;
 				surface.vertCount = entry.vertCount;
 				surface.triCount = static_cast<std::uint16_t>(part.tri_count);
 				surface.baseVertOffset = entry_base_vert;
 				surface.baseIndexOffset = static_cast<std::uint32_t>(indices.size());
 				surface.shared = converted->shared;
 				surface.partBits[0] = static_cast<int>(0x80000000);
-				surface.vertList = allocator.allocate<target::XRigidVertList>();
-				surface.vertList->vertCount = entry.vertCount;
-				surface.vertList->triCount = static_cast<std::uint16_t>(part.tri_count);
+				if (weights.empty())
+				{
+					surface.vertListCount = 1;
+					surface.vertList = allocator.allocate<target::XRigidVertList>();
+					surface.vertList->vertCount = entry.vertCount;
+					surface.vertList->triCount = static_cast<std::uint16_t>(part.tri_count);
+				}
+				else
+				{
+					surface.flags = static_cast<target::XSurfaceFlags>(target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_STREAMED | target::XSURFACE_FLAG_BLENDED);
+					add_bones(surface.partBits, bone_count);
+				}
 
 				indices.insert(indices.end(), source_indices, source_indices + part.tri_count * 3);
 				auto part_area = 0.0;
@@ -308,10 +356,16 @@ namespace zonetool::t9::converter::t7::xmodel
 			shared->posOffset = append(shared_data, positions.data(), positions.size());
 			shared->vertsOffset = append(shared_data, vertices.data(), vertices.size());
 			shared_data.resize((shared_data.size() + 15) & ~15ull);
+			if (!weights.empty())
+			{
+				shared->skinVertCount = shared->vertCount;
+				shared->skinWeightsOffset = append(shared_data, weights.data(), weights.size());
+				shared_data.resize((shared_data.size() + 15) & ~15ull);
+			}
 
 			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
 			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
-			shared->flags = target::XSURFACE_SHARED_RIGID;
+			shared->flags = weights.empty() ? target::XSURFACE_SHARED_RIGID : 0;
 			if (shared_data.size() >= 0x10000)
 			{
 				shared->flags |= target::XSURFACE_SHARED_STREAMED;
@@ -329,6 +383,45 @@ namespace zonetool::t9::converter::t7::xmodel
 			converted->avgCollisionTriArea = average_area;
 			result.mesh = converted;
 			return result;
+		}
+	}
+
+	namespace
+	{
+		void convert_skeleton(const XSkeleton* skeleton, target::XModel& converted, utils::memory::allocator& allocator)
+		{
+			const auto bone_count = count_bones(skeleton);
+			converted.numRootBones = static_cast<std::uint8_t>(skeleton->numRootBones);
+			converted.parentList = allocator.allocate_array<std::uint8_t>(bone_count);
+			converted.tagAngles = allocator.allocate_array<target::XModelAngle>(bone_count);
+			converted.tagPositions = allocator.allocate_array<target::XModelTagPos>(bone_count);
+			for (auto i = 0u; i < bone_count; i++)
+			{
+				std::memcpy(&converted.baseMat[i], &skeleton->baseMat[i], sizeof(converted.baseMat[i]));
+				if (i)
+				{
+					converted.boneNames[i] = zonetool::SL_GetString(xanim::get_bone_name(skeleton->boneNames[i]).data());
+				}
+
+				if (i < skeleton->numRootBones)
+				{
+					continue;
+				}
+
+				const auto child = i - skeleton->numRootBones;
+				const auto& bone = skeleton->baseMat[i];
+				const auto& parent = skeleton->baseMat[i - skeleton->parentList[child]];
+				const auto inverse = DirectX::XMQuaternionConjugate(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat)));
+				DirectX::XMFLOAT4 rotation{};
+				DirectX::XMStoreFloat4(&rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(bone.quat)), inverse));
+				DirectX::XMFLOAT3 offset{bone.trans[0] - parent.trans[0], bone.trans[1] - parent.trans[1], bone.trans[2] - parent.trans[2]};
+				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), inverse));
+
+				converted.parentList[child] = static_cast<std::uint8_t>(skeleton->parentList[child]);
+				converted.tagPositions[child] = {offset.x, offset.y, offset.z};
+				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
+				converted.tagAngles[child] = {pack(rotation.x), pack(rotation.y), pack(rotation.z), pack(rotation.w)};
+			}
 		}
 	}
 
@@ -463,7 +556,33 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, {}, {});
 	}
 
+	const XSkeleton* find_skeleton(const XModel* asset)
+	{
+		const auto* skeleton = asset->skeleton;
+		if (skeleton && !count_bones(skeleton))
+		{
+			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
+		}
+
+		return skeleton;
+	}
+
+	std::uint32_t count_bones(const XSkeleton* skeleton)
+	{
+		return skeleton ? skeleton->numBones + skeleton->numExtraBones : 0;
+	}
+
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name)
+	{
+		return dump(asset, output_name, material_name, nullptr);
+	}
+
+	bool dump_animated(const XModel* asset, const std::string& output_name)
+	{
+		return dump(asset, output_name, {}, find_skeleton(asset));
+	}
+
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -488,12 +607,13 @@ namespace zonetool::t9::converter::t7::xmodel
 		auto* converted = allocator.allocate<target::XModel>();
 		converted->name = allocator.duplicate_string(name);
 
+		const auto bone_count = skeleton ? count_bones(skeleton) : 1;
 		mesh_bounds bounds;
 		std::vector<converted_mesh> meshes;
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
 			float average_area{};
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, bone_count, allocator);
 			if (!mesh)
 			{
 				continue;
@@ -509,13 +629,17 @@ namespace zonetool::t9::converter::t7::xmodel
 			return false;
 		}
 
-		converted->numBones = 1;
+		converted->numBones = static_cast<std::uint8_t>(bone_count);
 		converted->numRootBones = 1;
-		converted->boneNames = allocator.allocate<target::ScrString_t>();
+		converted->boneNames = allocator.allocate_array<target::ScrString_t>(bone_count);
 		converted->boneNames[0] = zonetool::SL_GetString("tag_origin");
-		converted->partClassification = allocator.allocate<std::uint8_t>();
-		converted->baseMat = allocator.allocate<target::DObjAnimMat>();
+		converted->partClassification = allocator.allocate_array<std::uint8_t>(bone_count);
+		converted->baseMat = allocator.allocate_array<target::DObjAnimMat>(bone_count);
 		converted->baseMat->quat[3] = 1.0f;
+		if (skeleton)
+		{
+			convert_skeleton(skeleton, *converted, allocator);
+		}
 
 		converted->numLods = static_cast<std::uint8_t>(meshes.size());
 		converted->highestShadowLod = target::XMODEL_LOD_0;
@@ -551,7 +675,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
-		converted->boneInfo = allocator.allocate<target::XBoneInfo>();
+		converted->boneInfo = allocator.allocate_array<target::XBoneInfo>(bone_count);
 		for (auto axis = 0; axis < 3; axis++)
 		{
 			converted->mins[axis] = converted->boneInfo->bounds[0][axis] = bounds.mins[axis];
@@ -560,13 +684,14 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
-		converted->flags = material_name.empty() ? 0x4200000 : 0x200004; // stock sky models
+		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
+		converted->flags = skeleton ? 0x4000000 : material_name.empty() ? 0x4200000 : 0x200004; // stock animated props, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],
 				bounds.mins[1], bounds.mins[2], bounds.maxs[0], bounds.maxs[1], bounds.maxs[2]);
 		}
-		converted->combinedPartBits[0] = static_cast<int>(0x80000000);
+		add_bones(converted->combinedPartBits, bone_count);
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
 		converted_models.emplace(name);
