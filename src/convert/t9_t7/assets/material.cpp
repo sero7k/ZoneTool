@@ -719,12 +719,13 @@ namespace zonetool::t9::converter::t7::material
 			return values;
 		}
 
-		const dxil::cbuffer* find_target_globals(const target::MaterialTechniqueSet* techset, const std::size_t technique_index)
+		template <typename Shader>
+		const dxil::cbuffer* find_target_globals(const target::MaterialTechniqueSet* techset, const std::size_t technique_index, Shader* target::MaterialDrawMethod::* shader_type)
 		{
 			const auto* technique = techset ? techset->techniques[technique_index] : nullptr;
 			for (auto i = 0u; technique && i < std::size(technique->drawMethods); i++)
 			{
-				const auto* shader = technique->drawMethods[i].pixelShader;
+				const auto* shader = technique->drawMethods[i].*shader_type;
 				if (shader && shader->prog.loadDef.program)
 				{
 					return dxil::find_cbuffer(get_constant_buffers(shader->prog.loadDef.program, shader->prog.loadDef.programSize), "$Globals");
@@ -739,7 +740,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto found = stock_techsets.find(techset_name);
 			for (auto k = 0u; found != stock_techsets.end() && k < std::size(material->constantBufferInfo.constantBuffers); k++)
 			{
-				const auto* globals = find_target_globals(found->second, k);
+				const auto* globals = find_target_globals(found->second, k, &target::MaterialDrawMethod::pixelShader);
 				for (const auto* slot : material->constantBufferInfo.constantBuffers[k].psStatic)
 				{
 					if (slot && slot->data.loadDef.initData)
@@ -788,10 +789,9 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto instance = read_material_instance(asset);
 			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
-			for (auto k = 0u; k < std::size(converted->constantBufferInfo.constantBuffers); k++)
+			const auto convert_buffers = [&](auto& slots, const dxil::cbuffer* globals)
 			{
-				const auto* globals = find_target_globals(found->second, k);
-				for (auto& slot : converted->constantBufferInfo.constantBuffers[k].psStatic)
+				for (auto& slot : slots)
 				{
 					if (!globals || !slot || !slot->data.loadDef.initData || slot->data.loadDef.initDataSize != globals->size)
 					{
@@ -819,6 +819,13 @@ namespace zonetool::t9::converter::t7::material
 
 					slot = buffer;
 				}
+			};
+
+			for (auto k = 0u; k < std::size(converted->constantBufferInfo.constantBuffers); k++)
+			{
+				auto& buffers = converted->constantBufferInfo.constantBuffers[k];
+				convert_buffers(buffers.vsStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::vertexShader));
+				convert_buffers(buffers.psStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::pixelShader));
 			}
 		}
 
