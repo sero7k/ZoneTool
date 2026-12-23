@@ -95,6 +95,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |
 | Easing of highlights, 0.55 and 0.65 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
+| Brightness of the same mist, 0.85 | `mist_light` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 

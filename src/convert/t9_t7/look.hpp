@@ -12,6 +12,7 @@ namespace zonetool::t9::converter::t7
 		float highlight_knee = 0.55f;
 		float highlight_range = 0.65f;
 		float mist = 0.3f;
+		float mist_light = 0.85f;
 	};
 
 	const look_settings& get_look();
