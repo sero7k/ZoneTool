@@ -21,12 +21,6 @@ namespace zonetool::t7
 			constexpr auto vertex_scale = 32.0f;
 			constexpr auto high_mip_radius_per_texel = 52.189148f;
 
-			const Glasses* find_glasses(const GfxWorld* world)
-			{
-				const auto* glasses = world ? find_asset<Glasses>(ASSET_TYPE_GLASSES, world->name) : nullptr;
-				return glasses && glasses->glasses ? glasses : nullptr;
-			}
-
 			bool convertible(const Glass& pane)
 			{
 				return pane.def && pane.def->material && pane.verts && pane.vertCount >= 3 && pane.vertCount <= 32;
@@ -142,24 +136,22 @@ namespace zonetool::t7
 			}
 		}
 
-		std::vector<const Material*> materials(const GfxWorld* world)
+		std::vector<const Material*> materials(const Glasses* asset)
 		{
 			std::vector<const Material*> result;
-			if (const auto* glasses = find_glasses(world))
+			for (auto i = 0u; asset && asset->glasses && i < asset->glassCount; i++)
 			{
-				for (auto i = 0u; i < glasses->glassCount; i++)
+				const auto& pane = asset->glasses[i];
+				if (!convertible(pane))
 				{
-					if (!convertible(glasses->glasses[i]))
-					{
-						continue;
-					}
+					continue;
+				}
 
-					for (const auto* material : { glasses->glasses[i].def->material, glasses->glasses[i].def->materialCracked })
+				for (const auto* material : { pane.def->material, pane.def->materialCracked })
+				{
+					if (material && std::ranges::find(result, material) == result.end())
 					{
-						if (material && std::ranges::find(result, material) == result.end())
-						{
-							result.push_back(material);
-						}
+						result.push_back(material);
 					}
 				}
 			}
@@ -167,7 +159,7 @@ namespace zonetool::t7
 			return result;
 		}
 
-		void dump(const GfxWorld* world, const std::string& name)
+		void dump(const Glasses* asset, const std::string& name)
 		{
 			utils::memory::allocator allocator;
 			std::vector<target::FxGlassDef> defs;
@@ -175,11 +167,10 @@ namespace zonetool::t7
 			std::vector<target::FxGlassGeometryData> geometry;
 			std::map<std::pair<const GlassDef*, float>, unsigned char> def_indices;
 
-			const auto* glasses = find_glasses(world);
-			const auto count = glasses ? glasses->glassCount : 0u;
+			const auto count = asset && asset->glasses ? asset->glassCount : 0u;
 			for (auto i = 0u; i < count; i++)
 			{
-				const auto& pane = glasses->glasses[i];
+				const auto& pane = asset->glasses[i];
 				const auto key = std::make_pair(static_cast<const GlassDef*>(pane.def), pane.texCoordScale);
 				if (!convertible(pane) || (!def_indices.contains(key) && defs.size() == max_defs))
 				{

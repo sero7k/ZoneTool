@@ -146,6 +146,7 @@ namespace zonetool::t7
 			pending_asset<MapEnts> pending_mapents;
 			pending_asset<GfxWorld> pending_gfxworld;
 			pending_asset<NavMeshData> pending_navmesh;
+			pending_asset<Glasses> pending_glasses;
 			std::vector<std::string> pending_model_names;
 
 			std::vector<XModel*> zone_models()
@@ -1557,6 +1558,9 @@ rotate_object()
 			case ASSET_TYPE_NAVMESH:
 				pending_navmesh.set(header);
 				return true;
+			case ASSET_TYPE_GLASSES:
+				pending_glasses.set(header);
+				return true;
 			case ASSET_TYPE_XMODEL:
 				if (const auto* model = static_cast<XModel*>(header); model->name)
 				{
@@ -1598,6 +1602,7 @@ rotate_object()
 			pending_mapents.clear();
 			pending_gfxworld.clear();
 			pending_navmesh.clear();
+			pending_glasses.clear();
 			xmodel::clear();
 		}
 
@@ -1695,7 +1700,7 @@ rotate_object()
 					}
 				}
 				auto used = used_vertex_data(with_zone);
-				for (const auto* material : glass::materials(gfx_world))
+				for (const auto* material : glass::materials(pending_glasses.get()))
 				{
 					used[material].uv.add(-1.0f, -1.0f);
 					used[material].uv.add(1.0f, 1.0f);
@@ -1731,7 +1736,7 @@ rotate_object()
 				};
 
 				const auto name = bsp_name(gfx_world->name);
-				glass::dump(gfx_world, name);
+				glass::dump(pending_glasses.get(), name);
 
 				auto added = 0u; // IW7 drops the whole map when a static model's XModel is missing (0x140574CF0)
 				for (const auto* model : placed)
@@ -1908,6 +1913,7 @@ rotate_object()
 			pending_mapents.clear();
 			pending_gfxworld.clear();
 			pending_navmesh.clear();
+			pending_glasses.clear();
 
 			xmodel_mesh::dump_remaining();
 			xmodel::clear();

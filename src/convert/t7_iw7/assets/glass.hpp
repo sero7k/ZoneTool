@@ -4,7 +4,7 @@ namespace zonetool::t7
 {
 	namespace converter::iw7::glass
 	{
-		std::vector<const Material*> materials(const GfxWorld* world);
-		void dump(const GfxWorld* world, const std::string& name);
+		std::vector<const Material*> materials(const Glasses* asset);
+		void dump(const Glasses* asset, const std::string& name);
 	}
 }
