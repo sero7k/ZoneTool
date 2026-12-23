@@ -1307,6 +1307,7 @@ namespace zonetool::t9::converter::t7::sun
 		{
 			unsigned int step; // tree cells per sample
 			unsigned int smallest_block; // cells, larger than 4: one plane a block that never shadows its own surface
+			float samples_per_cell; // of the coarsest tree level
 			float sample_size;
 			float x; // pin position of the first sample, rows go down
 			float y;
@@ -1322,6 +1323,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
 		const auto shadow_tree_tolerance = 0.5f;
+		const auto shadow_tree_fine_limit = std::size_t{26000000}; // words, a root reaches 2^25
 
 		std::uint32_t make_constant_word(const float depth)
 		{
@@ -1519,7 +1521,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		void draw_shadow_triangle(shadow_tile& tile, const std::array<float, 9>& t, const sun_cutout* cutout, const float tile_x, const float tile_y) // tile corner in cells
 		{
-			const auto scale = 1.0f / static_cast<float>(tile.step);
+			const auto scale = tile.samples_per_cell;
 			const auto width = static_cast<int>(tile.width());
 			float px[3], py[3], pz[3];
 			for (auto k = 0; k < 3; k++)
@@ -1731,7 +1733,25 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			const auto encode_tile = [&](shadow_tile& tile, const std::vector<std::uint32_t>& triangle_indices, const float tile_x, const float tile_y)
+			{
+				tile.sample_size = cell / tile.samples_per_cell;
+				tile.x = (tile_x - width * 0.5f) * cell + tile.sample_size * 0.5f;
+				tile.y = (tile_y - height * 0.5f) * cell + tile.sample_size * 0.5f;
+				tile.span = span;
+				tile.depth.assign(static_cast<std::size_t>(tile.width()) * tile.width(), FLT_MAX);
+				tile.bias.assign(tile.depth.size(), 0.0f);
+				for (const auto triangle : triangle_indices)
+				{
+					const auto& [points, cutout] = triangles[triangle];
+					draw_shadow_triangle(tile, points, cutout ? &cutouts[cutout - 1] : nullptr, tile_x, tile_y);
+				}
+
+				return encode_shadow_block(tile, 0, 0, tile.width());
+			};
+
 			std::vector<std::vector<std::uint32_t>> tiles(tile_triangles.size());
+			std::vector<std::array<std::vector<std::uint32_t>, 16>> fine_blocks(tile_triangles.size()); // quarters of a tile and axis
 			std::vector<std::uint32_t> tile_indices(tiles.size());
 			std::iota(tile_indices.begin(), tile_indices.end(), 0u);
 			std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), [&](const std::uint32_t index)
@@ -1748,19 +1768,18 @@ namespace zonetool::t9::converter::t7::sun
 				shadow_tile tile;
 				tile.step = distance <= 0.0f ? 1 : distance < 8192.0f ? 2 : 4;
 				tile.smallest_block = distance <= 0.0f ? 4 : distance < 8192.0f ? 8 : 32;
-				tile.sample_size = cell * static_cast<float>(tile.step);
-				tile.x = (tile_x - width * 0.5f) * cell + tile.sample_size * 0.5f;
-				tile.y = (tile_y - height * 0.5f) * cell + tile.sample_size * 0.5f;
-				tile.span = span;
-				tile.depth.assign(static_cast<std::size_t>(tile.width()) * tile.width(), FLT_MAX);
-				tile.bias.assign(tile.depth.size(), 0.0f);
-				for (const auto triangle : tile_triangles[index])
+				tile.samples_per_cell = 1.0f / static_cast<float>(tile.step);
+				tiles[index] = encode_tile(tile, tile_triangles[index], tile_x, tile_y);
+				if (distance > 0.0f || tiles[index].size() == 1)
 				{
-					const auto& [points, cutout] = triangles[triangle];
-					draw_shadow_triangle(tile, points, cutout ? &cutouts[cutout - 1] : nullptr, tile_x, tile_y);
+					return;
 				}
 
-				tiles[index] = encode_shadow_block(tile, 0, 0, tile.width());
+				tile.samples_per_cell = 4.0f; // 0.55 units, the near cascade has texels of about 0.7
+				for (auto i = 0u; i < 16; i++)
+				{
+					fine_blocks[index][i] = encode_tile(tile, tile_triangles[index], tile_x + static_cast<float>(i % 4 * 32), tile_y + static_cast<float>(i / 4 * 32));
+				}
 			});
 
 			const unsigned int scales[3] = {8, 2, 1}; // root cells per tile and axis of each tree level
@@ -1783,6 +1802,32 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			std::vector<std::pair<std::uint32_t, std::uint32_t>> fine_order; // words, block
+			for (auto i = 0u; i < fine_blocks.size() * 16; i++)
+			{
+				if (const auto size = fine_blocks[i / 16][i % 16].size())
+				{
+					fine_order.emplace_back(static_cast<std::uint32_t>(size), i);
+				}
+			}
+
+			std::ranges::sort(fine_order); // buildings before tree crowns
+			std::unordered_map<std::uint32_t, std::uint32_t> fine_words; // block, constant word or address
+			for (const auto& [size, block] : fine_order)
+			{
+				if (words.size() + size > shadow_tree_fine_limit)
+				{
+					break;
+				}
+
+				const auto& data = fine_blocks[block / 16][block % 16];
+				fine_words[block] = size == 1 ? data[0] : static_cast<std::uint32_t>(words.size());
+				if (size > 1)
+				{
+					words.insert(words.end(), data.begin(), data.end());
+				}
+			}
+
 			for (auto level = 0; level < 3; level++)
 			{
 				const auto root_width = tiles_x * scales[level];
@@ -1792,6 +1837,13 @@ namespace zonetool::t9::converter::t7::sun
 					{
 						const auto tile = (y / scales[level]) * tiles_x + x / scales[level];
 						const auto address = root_offsets[level] + y * root_width + x;
+						const auto block = tile * 16 + y % 8 / 2 * 4 + x % 8 / 2;
+						if (const auto fine = fine_words.find(block); level == 0 && fine != fine_words.end())
+						{
+							words[address] = fine_blocks[tile][block % 16].size() == 1 ? fine->second : (4u << 25) | (fine->second - address); // root scale 4: cells across a quarter
+							continue;
+						}
+
 						words[address] = tiles[tile].size() == 1 ? tiles[tile][0] : (1u << 25) | (tile_addresses[tile] - address); // root scale 1: cells across the whole tile
 					}
 				}
@@ -1840,8 +1892,8 @@ namespace zonetool::t9::converter::t7::sun
 			std::memcpy(tree->fallback->elements, &shadow_tree_far, sizeof(std::uint32_t));
 			sst.shadowTree = tree;
 
-			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, %zu with an opacity map, depth span %g, %zu words", map_name.data(), tiles_x, tiles_y, cell,
-				triangles.size(), cutouts.size(), span, words.size());
+			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, %zu with an opacity map, depth span %g, %zu words, %zu of %zu fine blocks", map_name.data(), tiles_x, tiles_y, cell,
+				triangles.size(), cutouts.size(), span, words.size(), fine_words.size(), fine_order.size());
 			return true;
 		}
 
