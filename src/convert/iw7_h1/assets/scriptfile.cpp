@@ -21,6 +21,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		std::string fx_source;
 		std::string createfx_source;
 		std::string sound_source;
+		std::string sound_script;
 		std::string vision_source;
 		bool has_map = false;
 
@@ -55,6 +56,126 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			}
 
 			return {asset->buffer, static_cast<std::size_t>(asset->len)};
+		}
+
+		std::map<std::string, std::string> read_functions(const std::string& source)
+		{
+			static const std::regex header(R"re((\w+)\(.*\)\s*)re");
+			std::map<std::string, std::string> result;
+			std::string* function = nullptr;
+			for (const auto& line : utils::string::split(source, '\n'))
+			{
+				std::smatch match;
+				if (std::regex_match(line, match, header))
+				{
+					function = &result[match[1].str()];
+				}
+				if (function)
+				{
+					*function += line + "\n";
+				}
+				if (line.starts_with('}'))
+				{
+					function = nullptr;
+				}
+			}
+
+			return result;
+		}
+
+		void add_function(const std::map<std::string, std::string>& functions, const std::string& name, std::map<std::string, std::string>& result)
+		{
+			const auto function = functions.find(name);
+			if (function == functions.end() || !result.emplace(name, function->second).second)
+			{
+				return;
+			}
+
+			static const std::regex call(R"re((\w+)\()re");
+			for (std::sregex_iterator it(function->second.begin(), function->second.end(), call), end; it != end; ++it)
+			{
+				add_function(functions, (*it)[1].str(), result);
+			}
+		}
+
+		std::vector<std::string> find_arguments(const std::string& source, const std::string& function)
+		{
+			const std::regex call(function + R"re(\(\s*"([^"]+)")re");
+			std::vector<std::string> result;
+			for (std::sregex_iterator it(source.begin(), source.end(), call), end; it != end; ++it)
+			{
+				result.push_back((*it)[1].str());
+			}
+
+			return result;
+		}
+
+		struct level_script
+		{
+			std::string precache;
+			std::string calls;
+			std::string functions;
+		};
+
+		// The moving entities of the maps that x64-zt converted to IW7.
+		level_script make_level_script(const std::string& map)
+		{
+			level_script result;
+			const auto functions = read_functions(map_source);
+			std::map<std::string, std::string> used;
+			if (functions.contains("play_fxanim"))
+			{
+				add_function(functions, "play_fxanim", used);
+				result.calls += "    foreach ( ent in getentarray( \"t7_fxanim\", \"targetname\" ) )\n        ent thread play_fxanim( 0 );\n";
+				result.calls += "    foreach ( ent in getentarray( \"t7_fxanim_moving\", \"targetname\" ) )\n        ent thread play_fxanim( 1 );\n";
+			}
+			if (functions.contains("rotate_object"))
+			{
+				add_function(functions, "rotate_object", used);
+				result.calls += "    foreach ( ent in getentarray( \"rotating_object\", \"targetname\" ) )\n        ent thread rotate_object();\n";
+			}
+
+			if (!used.empty())
+			{
+				for (const auto& animation : find_arguments(map_source, "precachempanim"))
+				{
+					if (xanim::dump_used(animation))
+					{
+						result.precache += std::format("    precachempanim( \"{}\" );\n", animation);
+					}
+				}
+				for (const auto& alias : find_arguments(map_source, "precachesound"))
+				{
+					sound::dump_used(alias);
+				}
+
+				static const std::regex load(R"re(level\._effect\[\s*"([^"]+)"\s*\]\s*=\s*loadfx\(\s*"([^"]+?)(\.vfx)?"\s*\);)re");
+				for (std::sregex_iterator it(map_source.begin(), map_source.end(), load), end; it != end; ++it)
+				{
+					if (particle_system::dump_used((*it)[2].str()))
+					{
+						result.precache += std::format("    level._effect[\"{}\"] = loadfx( \"{}\" );\n", (*it)[1].str(), (*it)[2].str());
+					}
+				}
+			}
+			for (const auto& function : used | std::views::values)
+			{
+				result.functions += "\n" + function;
+			}
+
+			if (!sound_script.empty())
+			{
+				for (const auto* function : {"loop_sound", "random_sound"})
+				{
+					for (const auto& alias : find_arguments(sound_script, function))
+					{
+						sound::dump_used(alias);
+					}
+				}
+				result.calls += std::format("    maps\\mp\\{}_sound::main();\n", map);
+			}
+
+			return result;
 		}
 
 		std::string make_map_script(const std::string& map)
@@ -100,8 +221,10 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			const auto animate = animations.empty() ? ""s : "    thread play_scriptable_anims();\n"s;
 			const auto has_vista_cars = map_source.find("vista_car") != std::string::npos;
 			const auto drive_cars = has_vista_cars ? "    thread setup_vista_driving_cars();\n"s : ""s;
-			auto script = std::format("main()\n{{\n{}    maps\\createart\\{}_art::main();\n    maps\\mp\\{}_fx::main();\n    maps\\mp\\_load::main();\n{}{}{}{}{}}}\n",
-				precache, map, map, minimap, ambience, animate, drive_cars, teams);
+			const auto level = make_level_script(map);
+			auto script = std::format("main()\n{{\n{}{}    maps\\createart\\{}_art::main();\n    maps\\mp\\{}_fx::main();\n    maps\\mp\\_load::main();\n{}{}{}{}{}{}}}\n",
+				precache, level.precache, map, map, minimap, ambience, animate, drive_cars, level.calls, teams);
+			script += level.functions;
 
 			if (!animations.empty())
 			{
@@ -681,15 +804,17 @@ namespace zonetool::iw7::converter::h1::scriptfile
 	void dump(ScriptFile* asset)
 	{
 		const auto map = filesystem::get_fastfile();
-		if (asset->name != std::format("scripts/mp/maps/{}/{}", map, map) || !asset->buffer || !asset->bytecode)
+		const auto is_map = asset->name == std::format("scripts/mp/maps/{}/{}", map, map);
+		const auto is_sound = asset->name == std::format("scripts/mp/maps/{}/gen/{}_sound", map, map);
+		if ((!is_map && !is_sound) || !asset->buffer || !asset->bytecode)
 		{
 			return;
 		}
 
-		has_map = true;
+		has_map |= is_map;
 		try
 		{
-			map_source = decompile(asset);
+			(is_map ? map_source : sound_script) = decompile(asset);
 		}
 		catch (const std::exception& e)
 		{
@@ -778,6 +903,10 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		{
 			const auto map = filesystem::get_fastfile();
 			dump_script(std::format("maps/mp/{}.gsc", map), make_map_script(map));
+			if (!sound_script.empty())
+			{
+				dump_script(std::format("maps/mp/{}_sound.gsc", map), sound_script);
+			}
 			std::unordered_set<std::string> effect_ids;
 			dump_script(std::format("maps/mp/{}_fx.gsc", map), make_fx_script(map, effect_ids));
 			dump_script(std::format("maps/createfx/{}_fx.gsc", map), make_createfx_script(effect_ids));
@@ -800,6 +929,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		fx_source.clear();
 		createfx_source.clear();
 		sound_source.clear();
+		sound_script.clear();
 		vision_source.clear();
 		has_map = false;
 	}
