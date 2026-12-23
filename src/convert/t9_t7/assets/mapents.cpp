@@ -317,9 +317,19 @@ namespace zonetool::t9::converter::t7::mapents
 		entity make_trigger_keys(const entity& source) // key set and spawnflags of stock BO3 triggers (mp_nuketown_x, mp_biodome, mp_sector, mp_spire)
 		{
 			entity keys;
+			const auto is_step_trigger = find_value(source, "targetname") == "audio_step_trigger";
 			for (const auto& [key, value] : source)
 			{
-				if (key == "classname" || key == "origin" || key == "targetname" || key == "target" || key == "cursorhint" || key == "dmg" || key == "_color"
+				if (is_step_trigger && (key == "script_label" || key == "script_sound" || key == "script_noteworthy")) // old keys, T9 has no such aliases
+				{
+					continue;
+				}
+
+				if (is_step_trigger && key.starts_with("script_step_alias"))
+				{
+					keys.emplace_back(key.ends_with("_enter") ? "script_sound" : key.ends_with("_exit") ? "script_noteworthy" : "script_label", value);
+				}
+				else if (key == "classname" || key == "origin" || key == "targetname" || key == "target" || key == "cursorhint" || key == "dmg" || key == "_color"
 					|| (key.starts_with("script_") && key != "script_location"))
 				{
 					keys.emplace_back(key, value);
@@ -877,7 +887,22 @@ namespace zonetool::t9::converter::t7::mapents
 		return objectives;
 	}
 
-	std::map<std::string, bool> find_script_sounds(const EntityList* entities)
+	std::set<std::string> find_room_names(const TriggerList* triggers)
+	{
+		std::set<std::string> names;
+		for (auto i = 0ull; triggers && triggers->groups && i < triggers->groupCount; i++)
+		{
+			const auto entity = read_entity(triggers->groups[i]);
+			if (const auto name = find_value(entity, "script_ambientroom"); !name.empty())
+			{
+				names.emplace(name);
+			}
+		}
+
+		return names;
+	}
+
+	std::map<std::string, bool> find_script_sounds(const EntityList* entities, const TriggerList* triggers)
 	{
 		std::map<std::string, bool> sounds;
 		for (const auto& entity : read_entities(entities))
@@ -885,6 +910,30 @@ namespace zonetool::t9::converter::t7::mapents
 			if (const auto sound = find_value(entity, "script_sound"); !sound.empty())
 			{
 				sounds[std::string(sound)] |= find_value(entity, "script_looping") == "1";
+			}
+		}
+
+		for (auto i = 0ull; triggers && triggers->groups && i < triggers->groupCount; i++)
+		{
+			const auto keys = make_trigger_keys(read_entity(triggers->groups[i]));
+			const auto is_step_trigger = find_value(keys, "targetname") == "audio_step_trigger";
+			if (!is_step_trigger && find_value(keys, "targetname") != "audio_bump_trigger")
+			{
+				continue;
+			}
+
+			for (const auto key : {"script_label", "script_sound", "script_noteworthy"})
+			{
+				const auto sound = std::string(find_value(keys, key));
+				if (sound.empty() || !is_step_trigger && std::string_view(key) == "script_label")
+				{
+					continue;
+				}
+
+				for (const auto suffix : is_step_trigger ? std::vector{"_plr", "_npc"} : std::vector{""})
+				{
+					sounds.try_emplace(sound + suffix, false);
+				}
 			}
 		}
 

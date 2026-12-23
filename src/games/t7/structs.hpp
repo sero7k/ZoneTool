@@ -279,8 +279,9 @@ namespace zonetool::t7
 		std::uint32_t id;
 		char unknownC[4];
 		const char* unknown10;
-		const char* unknown18;
-		char unknown20[8];
+		const char* secondary;
+		std::uint32_t secondaryId;
+		char unknown24[4];
 		const char* unknown28;
 		char unknown30[4];
 		scr_string_t unknown34;
@@ -292,24 +293,65 @@ namespace zonetool::t7
 		char unknown58[8];
 		const char* unknown60;
 		std::uint32_t flags;
-		char unknown6C[0x38];
+		std::uint32_t curveFlags;
+		char unknown70[0x2C];
+		float reverbSend;
+		float centerSend;
 		float volumeMin;
 		float volumeMax;
-		float unknownAC;
-		char unknownB0[4];
+		float envelopeShare;
+		std::uint16_t fluxTime;
+		std::uint16_t startDelay;
 		std::uint16_t pitchMin;
 		std::uint16_t pitchMax;
 		std::uint16_t distMin;
 		std::uint16_t distMax;
 		std::uint16_t distReverbMax;
-		std::uint16_t unknownBE;
-		std::uint16_t unknownC0;
-		char unknownC2[0x16];
+		std::uint16_t envelopeMin;
+		std::uint16_t envelopeMax;
+		std::uint16_t lowPassMin;
+		std::uint16_t lowPassMax;
+		std::int16_t fadeIn;
+		std::int16_t fadeOut;
+		std::int16_t dopplerScale;
+		std::uint8_t priorityThresholdMin;
+		std::uint8_t priorityThresholdMax;
+		std::uint8_t probability;
+		std::uint8_t occlusion;
+		std::uint8_t priorityMin;
+		std::uint8_t priorityMax;
+		std::uint8_t pan;
+		std::uint8_t limitCount;
+		std::uint8_t entityLimitCount;
+		std::uint8_t duckGroup;
+		std::uint8_t bus;
+		std::uint8_t volumeGroup;
 	};
+
+	assert_sizeof(SndAlias, 0xD8);
 
 	enum SndAliasFlags : std::uint32_t
 	{
 		SND_ALIAS_LOOPING = 0x1,
+		SND_ALIAS_IN_WORLD = 0x2,
+		SND_ALIAS_DISTANCE_LOW_PASS = 0x10,
+		SND_ALIAS_DOPPLER = 0x20,
+		SND_ALIAS_PAUSEABLE = 0x40,
+		SND_ALIAS_TIMESCALE = 0x200,
+		SND_ALIAS_STORAGE_LOADED = 0x1000,
+		SND_ALIAS_LIMIT_TYPE_SHIFT = 18,
+		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 20,
+		SND_ALIAS_RANDOMIZE_SHIFT = 22,
+		SND_ALIAS_CONTINUOUS_PAN = 0x40000000, // curveFlags
+	};
+
+	enum SndBus : std::uint8_t
+	{
+		SND_BUS_FX = 0,
+		SND_BUS_VOICE = 1,
+		SND_BUS_HDRFX = 3,
+		SND_BUS_UI = 4,
+		SND_BUS_MUSIC = 5,
 	};
 
 	struct SndAliasList
@@ -371,10 +413,14 @@ namespace zonetool::t7
 	};
 #pragma pack(pop)
 
-	struct SndBankUnknown40
+	struct SndReverb
 	{
-		char data[0xA0];
+		char name[0x40];
+		std::uint32_t id;
+		float values[23];
 	};
+
+	assert_sizeof(SndReverb, 0xA0);
 
 	struct SndBankUnknown50
 	{
@@ -384,10 +430,30 @@ namespace zonetool::t7
 		char unknown70[0x18];
 	};
 
-	struct SndBankUnknown60
+	struct SndRoomContext
 	{
-		char data[0x184];
+		std::uint32_t type;
+		std::uint32_t value;
 	};
+
+	struct SndRoom
+	{
+		char name[0x40];
+		std::uint32_t id;
+		std::uint32_t defaultRoom;
+		std::uint32_t reverbId;
+		char reverb[0x40];
+		char unknown8C[0x88];
+		float dryLevel;
+		float wetLevel;
+		std::uint32_t toneId;
+		char duck[0x40];
+		std::uint32_t duckId;
+		SndRoomContext entityContexts[3];
+		SndRoomContext globalContext;
+	};
+
+	assert_sizeof(SndRoom, 0x184);
 
 	struct SndBankUnknown70
 	{
@@ -423,12 +489,12 @@ namespace zonetool::t7
 		std::int32_t aliasCount;
 		SndAliasList* alias;
 		std::uint32_t* aliasIndex;
-		std::int32_t unknown38Count;
-		SndBankUnknown40* unknown40;
+		std::int32_t reverbCount;
+		SndReverb* reverbs;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
-		std::int32_t unknown58Count;
-		SndBankUnknown60* unknown60;
+		std::int32_t roomCount;
+		SndRoom* rooms;
 		std::int32_t unknown68Count;
 		SndBankUnknown70* unknown70;
 		char unknown78[0x22028];
@@ -5990,21 +6056,50 @@ namespace zonetool::t7
 		ComputeShader** shaders;
 	};
 
+	struct SndVolumeGroup
+	{
+		char name[0x40];
+		char unknown40[0x5C];
+	};
+
+	struct SndCurve
+	{
+		char name[0x40];
+		char unknown40[0x44];
+	};
+
+	struct SndPan
+	{
+		char name[0x40];
+		char unknown40[0x20];
+	};
+
+	struct SndDuckGroup
+	{
+		char name[0x40];
+		std::uint32_t id;
+	};
+
+	assert_sizeof(SndVolumeGroup, 0x9C);
+	assert_sizeof(SndCurve, 0x84);
+	assert_sizeof(SndPan, 0x60);
+	assert_sizeof(SndDuckGroup, 0x44);
+
 	struct SndDriverGlobals
 	{
 		const char* name;
-		std::uint32_t unknown10Count;
+		std::uint32_t groupCount;
 		char unknownC[4];
-		std::uint8_t* unknown10;
-		std::uint32_t unknown20Count;
+		SndVolumeGroup* groups;
+		std::uint32_t curveCount;
 		char unknown1C[4];
-		std::uint8_t* unknown20;
-		std::uint32_t unknown30Count;
+		SndCurve* curves;
+		std::uint32_t panCount;
 		char unknown2C[4];
-		std::uint8_t* unknown30;
-		std::uint32_t unknown40Count;
+		SndPan* pans;
+		std::uint32_t duckGroupCount;
 		char unknown3C[4];
-		std::uint8_t* unknown40;
+		SndDuckGroup* duckGroups;
 		std::uint32_t unknown50Count;
 		char unknown4C[4];
 		std::uint8_t* unknown50;
