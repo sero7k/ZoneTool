@@ -217,7 +217,9 @@ namespace zonetool::t9::converter::t7::xanim
 					zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(notify.boneName)).data())});
 			}
 
-			converted->notifyCount = static_cast<std::uint8_t>(std::min<std::size_t>(notifies.size(), 0xFF));
+			notifies.resize(std::min<std::size_t>(notifies.size(), 0xFE));
+			notifies.push_back({zonetool::SL_GetString("end"), 1.0f}); // required by 0x1422C9C51
+			converted->notifyCount = static_cast<std::uint8_t>(notifies.size());
 			converted->notify = copy(notifies, allocator);
 		}
 	}
