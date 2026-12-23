@@ -847,10 +847,10 @@ namespace zonetool::t7
 	void snd_driver_globals::read(auto& reader, SndDriverGlobals* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_stream(asset->unknown10, 3, 0x9C, asset->unknown10Count);
-		reader.read_stream(asset->unknown20, 3, 0x84, asset->unknown20Count);
-		reader.read_stream(asset->unknown30, 3, 0x60, asset->unknown30Count);
-		reader.read_stream(asset->unknown40, 3, 0x44, asset->unknown40Count);
+		reader.read_array(asset->groups, 3, asset->groupCount);
+		reader.read_array(asset->curves, 3, asset->curveCount);
+		reader.read_array(asset->pans, 3, asset->panCount);
+		reader.read_array(asset->duckGroups, 3, asset->duckGroupCount);
 		reader.read_stream(asset->unknown50, 3, 0x498, asset->unknown50Count);
 		reader.read_stream(asset->unknown60, 3, 0x14C, asset->unknown60Count);
 		reader.read_stream(asset->unknown70, 3, 0x84, asset->unknown70Count);

@@ -6,6 +6,7 @@
 #include "mapents.hpp"
 #include "material.hpp"
 #include "sound.hpp"
+#include "sound_mix.hpp"
 
 #include <t9/xpak.hpp>
 
@@ -31,11 +32,13 @@ namespace zonetool::t9::converter::t7::sound
 			std::string name;
 			bool looping;
 			std::vector<const SndAliasInfo*> infos;
+			std::vector<std::string> secondaries;
 			std::vector<std::size_t> entries;
 		};
 
 		struct wanted_alias
 		{
+			XHash hash;
 			std::string name;
 			bool looping;
 		};
@@ -45,17 +48,6 @@ namespace zonetool::t9::converter::t7::sound
 			const target::SndAliasList* list;
 			const target::SndAlias* alias;
 		};
-
-		std::uint32_t hash_sound_name(const std::string_view name) // sub_142595ED0
-		{
-			std::uint32_t hash = 0x1505;
-			for (const auto c : name)
-			{
-				hash = hash * 0x1003F + static_cast<std::uint32_t>(std::tolower(static_cast<unsigned char>(c)));
-			}
-
-			return hash;
-		}
 
 		std::string md5(const std::string_view data)
 		{
@@ -210,7 +202,7 @@ namespace zonetool::t9::converter::t7::sound
 			}
 
 			bank_entry result{name};
-			result.entry.id = hash_sound_name(name);
+			result.entry.id = sound_mix::hash_name(name);
 			result.entry.size = static_cast<std::uint32_t>(flac->size());
 			result.entry.frameCount = static_cast<std::uint32_t>(samples->size() / asset->channelCount);
 			result.entry.frameRateIndex = asset->frameRateIndex;
@@ -333,112 +325,138 @@ namespace zonetool::t9::converter::t7::sound
 			return stock;
 		}
 
-		std::map<std::string, wanted_alias> find_wanted_aliases(const EntityList* entities, const Glasses* glasses)
+		std::uint64_t get_key(const XHash hash)
 		{
-			std::map<std::string, wanted_alias> wanted;
-			for (const auto& [name, looping] : mapents::find_script_sounds(entities))
+			return hash.value & 0x7FFFFFFFFFFFFFFFull;
+		}
+
+		std::vector<wanted_alias> find_wanted_aliases(const EntityList* entities, const TriggerList* triggers, const Glasses* glasses,
+			const std::vector<const SndRoom*>& rooms)
+		{
+			std::vector<wanted_alias> wanted;
+			for (const auto& [name, looping] : mapents::find_script_sounds(entities, triggers))
 			{
-				wanted[name] = {name, looping};
+				wanted.emplace_back(xhash_from_name(name), name, looping);
 			}
 
 			auto hashes = glasses::find_sounds(glasses);
 			std::ranges::copy(destructibles::find_sounds(entities), std::back_inserter(hashes));
 			for (const auto hash : hashes)
 			{
-				wanted[xhash_name(hash)] = {material::find_stock_sound_name(hash), false};
+				wanted.emplace_back(hash, material::find_stock_sound_name(hash), false);
+			}
+
+			for (const auto* room : rooms)
+			{
+				if (room->tone.value)
+				{
+					wanted.emplace_back(room->tone, xhash_name(room->tone), true);
+				}
 			}
 
 			return wanted;
 		}
 
-		void set_parameters(target::SndAlias& alias, const SndAliasInfo* info)
+		std::unordered_map<std::uint64_t, const SndAliasList*> index_aliases(const std::vector<const SndBank*>& banks)
 		{
-			if (!info)
+			std::unordered_map<std::uint64_t, const SndAliasList*> index;
+			const auto add = [&](const SndBank* bank)
 			{
-				return;
+				for (auto i = 0u; bank && bank->aliases && i < bank->aliasCount; i++)
+				{
+					const auto& list = bank->aliases[i];
+					auto& known = index[get_key(list.name)];
+					if (!known || !known->aliases)
+					{
+						known = &list;
+					}
+				}
+			};
+
+			std::ranges::for_each(banks, add);
+			for (const auto* header : sound_mix::find_source_assets(ASSET_TYPE_SOUND_BANK))
+			{
+				add(static_cast<const SndBank*>(header));
 			}
 
-			alias.volumeMin = info->volumeMin;
-			alias.volumeMax = info->volumeMax;
-			alias.unknownAC = info->unknown74;
-			alias.pitchMin = info->pitchMin;
-			alias.pitchMax = info->pitchMax;
-			alias.distMin = info->distMin;
-			alias.distMax = info->distMax;
-			alias.distReverbMax = info->distReverbMax;
-			alias.unknownBE = info->unknown9E;
-			alias.unknownC0 = info->unknownA0;
+			return index;
 		}
 	}
 
-	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const Glasses* glasses, const std::string& map_name)
+	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const TriggerList* triggers, const Glasses* glasses, const std::string& map_name)
 	{
-		const auto wanted = find_wanted_aliases(entities, glasses);
-		const auto loop_template = find_stock_alias("dst_gas_pipe_lp"); // TODO: the remaining alias parameters from T9
-		const auto shot_template = find_stock_alias("amb_rattle_metal");
-		if (wanted.empty() || !loop_template.alias || !shot_template.alias)
+		std::vector<const SndRoom*> rooms;
+		for (const auto* bank : banks)
+		{
+			for (auto i = 0u; bank && bank->rooms && i < bank->roomCount; i++)
+			{
+				rooms.emplace_back(&bank->rooms[i]);
+			}
+		}
+
+		auto wanted = find_wanted_aliases(entities, triggers, glasses, rooms);
+		const auto stock_template = find_stock_alias("amb_rattle_metal");
+		if (wanted.empty() || !stock_template.alias)
 		{
 			ZONETOOL_WARNING("sound \"%s\": %zu aliases, stock template alias is missing", map_name.data(), wanted.size());
 			return;
 		}
 
-		auto all_banks = banks;
-		db_enum_assets(ASSET_TYPE_SOUND_BANK, [&](void* header)
-		{
-			const auto* bank = static_cast<const SndBank*>(header);
-			if (std::ranges::find(all_banks, bank) == all_banks.end())
-			{
-				all_banks.push_back(bank);
-			}
-		});
-
 		std::vector<bank_entry> entries;
 		std::vector<converted_list> lists;
-		for (const auto* bank : all_banks)
+		const auto source_lists = index_aliases(banks);
+		std::unordered_set<std::uint64_t> done;
+		for (auto i = 0ull; i < wanted.size(); i++) // secondary aliases are added on the way
 		{
-			for (auto i = 0u; bank && bank->aliases && i < bank->aliasCount; i++)
+			const auto alias = wanted[i];
+			if (!done.emplace(get_key(alias.hash)).second)
 			{
-				const auto& source = bank->aliases[i];
-				const auto name = xhash_name(source.name);
-				const auto alias = wanted.find(name);
-				if (alias == wanted.end() || std::ranges::any_of(lists, [&](const converted_list& list) { return list.name == alias->second.name; }))
+				continue;
+			}
+
+			const auto found = source_lists.find(get_key(alias.hash));
+			if (found == source_lists.end())
+			{
+				ZONETOOL_WARNING("sound \"%s\": alias \"%s\" is in no loaded T9 sound bank", map_name.data(), alias.name.data());
+				continue;
+			}
+
+			const auto& source = *found->second;
+			converted_list list{alias.name, alias.looping};
+			auto empty = true;
+			for (auto k = 0; source.aliases && k < source.count; k++)
+			{
+				const auto* asset = source.aliases[k].assets[0];
+				if (!asset)
 				{
 					continue;
 				}
 
-				converted_list list{alias->second.name, alias->second.looping};
-				for (auto k = 0; source.aliases && k < source.count; k++)
+				empty = false;
+				if (auto entry = convert_asset(asset, std::format("t9\\{}_{}.{}100.pc.snd", list.name, k, list.looping ? "LL" : "LN"), list.looping))
 				{
-					const auto* asset = source.aliases[k].assets[0];
-					if (!asset)
+					list.infos.push_back(source.aliases[k].info);
+					list.secondaries.push_back(xhash_name(source.aliases[k].secondary));
+					list.entries.push_back(entries.size());
+					entries.emplace_back(std::move(*entry));
+					if (source.aliases[k].secondary.value)
 					{
-						continue;
+						wanted.emplace_back(source.aliases[k].secondary, list.secondaries.back(), alias.looping);
 					}
-
-					if (auto entry = convert_asset(asset, std::format("t9\\{}_{}.{}100.pc.snd", list.name, k, list.looping ? "LL" : "LN"), list.looping))
-					{
-						list.infos.push_back(source.aliases[k].info);
-						list.entries.push_back(entries.size());
-						entries.emplace_back(std::move(*entry));
-					}
-				}
-
-				if (!list.entries.empty())
-				{
-					lists.emplace_back(std::move(list));
 				}
 			}
-		}
 
-		ZONETOOL_INFO("sound \"%s\": %zu of %zu aliases converted, %zu sound files", map_name.data(), lists.size(), wanted.size(), entries.size());
-		for (const auto& [name, alias] : wanted)
-		{
-			if (std::ranges::none_of(lists, [&](const converted_list& list) { return list.name == alias.name; }))
+			if (empty)
 			{
-				ZONETOOL_WARNING("sound \"%s\": alias \"%s\" is in no loaded T9 sound bank", map_name.data(), alias.name.data());
+				ZONETOOL_INFO("sound \"%s\": alias \"%s\" has no sound in T9", map_name.data(), alias.name.data());
+			}
+			else if (!list.entries.empty())
+			{
+				lists.emplace_back(std::move(list));
 			}
 		}
 
+		ZONETOOL_INFO("sound \"%s\": %zu of %zu aliases converted, %zu sound files", map_name.data(), lists.size(), done.size(), entries.size());
 		if (lists.empty())
 		{
 			return;
@@ -457,16 +475,33 @@ namespace zonetool::t9::converter::t7::sound
 		converted->aliasCount = static_cast<std::int32_t>(lists.size());
 		converted->alias = allocator.allocate_array<target::SndAliasList>(lists.size());
 
+		std::set<std::string> names;
+		for (const auto& list : lists)
+		{
+			names.emplace(list.name);
+		}
+
+		auto room_names = mapents::find_room_names(triggers);
+		room_names.emplace("final_kill_cam"); // forced by the stock scripts
+		for (const auto& room : room_names)
+		{
+			if (std::ranges::none_of(rooms, [&](const SndRoom* candidate) { return get_key(candidate->name) == xhash(room).value; }))
+			{
+				ZONETOOL_INFO("sound \"%s\": room \"%s\" is in no T9 bank", map_name.data(), room.data());
+			}
+		}
+
+		sound_mix::add_rooms(*converted, rooms, room_names, names, allocator);
+
 		std::vector<std::uint32_t> hashes;
 		for (auto i = 0u; i < lists.size(); i++)
 		{
 			const auto stock = find_stock_alias(lists[i].name);
-			const auto& source = stock.alias && (stock.alias->flags & target::SND_ALIAS_LOOPING) == static_cast<std::uint32_t>(lists[i].looping) ? stock
-				: lists[i].looping ? loop_template : shot_template;
+			const auto& source = stock.alias ? stock : stock_template;
 			auto& list = converted->alias[i];
 			list = *source.list;
 			list.name = allocator.duplicate_string(lists[i].name);
-			list.id = hash_sound_name(lists[i].name);
+			list.id = sound_mix::hash_name(lists[i].name);
 			list.count = static_cast<std::int32_t>(lists[i].entries.size());
 			list.head = allocator.allocate_array<target::SndAlias>(lists[i].entries.size());
 			hashes.push_back(list.id);
@@ -478,15 +513,24 @@ namespace zonetool::t9::converter::t7::sound
 				alias.name = list.name;
 				alias.id = list.id;
 				alias.unknown10 = nullptr;
-				alias.unknown18 = nullptr;
+				alias.secondary = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
+				alias.secondaryId = alias.secondary ? sound_mix::hash_name(alias.secondary) : 0;
 				alias.unknown28 = nullptr;
 				alias.unknown34 = 0;
 				alias.assetId = entry.entry.id;
 				alias.assetFileName = allocator.duplicate_string(entry.name);
+				std::memset(alias.unknown48, 0, sizeof(alias.unknown48));
 				alias.unknown50 = nullptr;
+				std::memset(alias.unknown58, 0, sizeof(alias.unknown58));
 				alias.unknown60 = nullptr;
-				set_parameters(alias, lists[i].infos[k]);
-				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(alias.distReverbMax));
+				sound_mix::set_parameters(alias, lists[i].infos[k], lists[i].looping);
+				if (stock.alias) // the same alias in BO3 has the level of the BO3 mix
+				{
+					alias.volumeMin = stock.alias->volumeMin;
+					alias.volumeMax = stock.alias->volumeMax;
+				}
+
+				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(std::max(alias.distMax, alias.distReverbMax)));
 			}
 		}
 

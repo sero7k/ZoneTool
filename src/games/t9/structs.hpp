@@ -352,25 +352,78 @@ namespace zonetool::t9
 		SndAliasModifier* modifier;
 		char __pad0[0x48];
 		std::uint32_t runtimeIndex;
-		char __pad1[0x18];
+		std::uint32_t flags;
+		std::uint32_t curveFlags;
+		std::uint32_t loopFlags;
+		float reverbSend;
+		float centerSend;
+		char __pad1[0x4];
 		float volumeMin;
 		float volumeMax;
-		float unknown74;
-		char __pad2[0x1C];
+		float envelopeShare;
+		char __pad2[0x18];
+		std::uint16_t fluxTime;
+		std::uint16_t startDelay;
 		std::uint16_t pitchMin;
 		std::uint16_t pitchMax;
 		std::uint16_t distMin;
 		std::uint16_t distMax;
 		std::uint16_t distReverbMax;
-		std::uint16_t unknown9E;
-		std::uint16_t unknownA0;
-		char __pad3[0x2E];
+		std::uint16_t envelopeMin;
+		std::uint16_t envelopeMax;
+		std::uint16_t lowPassMin;
+		std::uint16_t lowPassMax;
+		char __pad3[0x12];
+		std::int16_t fadeIn;
+		std::int16_t fadeOut;
+		std::int16_t dopplerScale;
+		char __pad4[0x2];
+		std::uint8_t priorityThresholdMin;
+		std::uint8_t priorityThresholdMax;
+		std::uint8_t probability;
+		std::uint8_t occlusion;
+		std::uint8_t entityAngleLevel;
+		std::uint8_t priorityMin;
+		std::uint8_t priorityMax;
+		std::uint8_t enemyPriorityBoost;
+		std::uint8_t pan;
+		std::uint8_t limitCount;
+		std::uint8_t entityLimitCount;
+		std::uint8_t duckGroup;
+		std::uint8_t bus;
+		std::uint8_t volumeGroup;
+		char __pad5[0x2];
+	};
+
+	assert_sizeof(SndAliasInfo, 0xD0);
+
+	enum SndAliasInfoFlags : std::uint32_t
+	{
+		SND_ALIAS_IN_WORLD = 0x2,
+		SND_ALIAS_DISTANCE_LOW_PASS = 0x8,
+		SND_ALIAS_DOPPLER = 0x20,
+		SND_ALIAS_PAUSEABLE = 0x40,
+		SND_ALIAS_TIMESCALE = 0x200,
+		SND_ALIAS_LIMIT_TYPE_SHIFT = 19,
+		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 21,
+		SND_ALIAS_RANDOMIZE_SHIFT = 23,
+	};
+
+	enum SndBus : std::uint8_t
+	{
+		SND_BUS_MUSIC = 9,
+		SND_BUS_UI = 11,
+		SND_BUS_HDRFX = 12,
+		SND_BUS_FX = 13,
+		SND_BUS_VOICE = 14,
 	};
 
 	struct SndAlias
 	{
 		XHash name;
-		char __pad0[0x18];
+		char __pad0[0x8];
+		XHash secondary;
+		char __pad3[0x8];
 		SndAsset* assets[3];
 		char __pad1[0x18];
 		SndAliasInfo* info;
@@ -391,10 +444,24 @@ namespace zonetool::t9
 		std::uint16_t next;
 	};
 
-	struct SndBankEntry
+	struct SndRoom
 	{
-		char __pad0[0x88];
+		XHash name;
+		bool defaultRoom;
+		char __pad0[0x7];
+		XHash reverb;
+		XHash nearReverb;
+		XHash farReverb;
+		float dryLevel;
+		float wetLevel;
+		float occlusion;
+		float reverbAttenuation;
+		XHash tone;
+		XHash duck;
+		XHash contexts[8]; // three entity contexts and the global one, type and value
 	};
+
+	assert_sizeof(SndRoom, 0x88);
 
 	struct SndBankGroupValue
 	{
@@ -462,25 +529,37 @@ namespace zonetool::t9
 		std::int32_t recordCount;
 	};
 
-	struct SndDriverGlobalsList
+	struct SndVolumeGroup
 	{
-		char __pad0[0x8];
+		XHash name;
+		char __pad0[0x28];
+	};
+
+	struct SndCurve
+	{
+		XHash name;
 		std::uint64_t* values;
 		std::int32_t valueCount;
 		char __pad1[0x4];
 	};
 
+	struct SndPan
+	{
+		XHash name;
+		char __pad0[0x28];
+	};
+
 	struct SndDriverGlobals
 	{
 		XHash name;
-		std::uint32_t records0Count;
-		std::uint8_t (*records0)[0x30];
-		std::uint32_t listCount;
-		SndDriverGlobalsList* lists;
-		std::uint32_t records1Count;
-		std::uint8_t (*records1)[0x30];
-		std::uint32_t records2Count;
-		std::uint64_t* records2;
+		std::uint32_t groupCount;
+		SndVolumeGroup* groups;
+		std::uint32_t curveCount;
+		SndCurve* curves;
+		std::uint32_t panCount;
+		SndPan* pans;
+		std::uint32_t duckGroupCount;
+		XHash* duckGroups;
 		std::uint32_t records3Count;
 		std::uint8_t (*records3)[0x98];
 		std::uint32_t records4Count;
@@ -499,7 +578,9 @@ namespace zonetool::t9
 		SndAliasModifier** modifiers;
 	};
 
-	assert_sizeof(SndDriverGlobalsList, 0x18);
+	assert_sizeof(SndVolumeGroup, 0x30);
+	assert_sizeof(SndCurve, 0x18);
+	assert_sizeof(SndPan, 0x30);
 	assert_sizeof(SndDriverGlobals, 0xC8);
 
 	struct SndBank
@@ -511,8 +592,8 @@ namespace zonetool::t9
 		SndIndexEntry* aliasIndex;
 		std::uint32_t duckCount;
 		SndDuck** ducks;
-		std::uint32_t entryCount;
-		SndBankEntry* entries;
+		std::uint32_t roomCount;
+		SndRoom* rooms;
 		std::uint32_t groupCount;
 		SndBankGroup* groups;
 		SndAcoustics* acoustics;

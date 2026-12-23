@@ -1461,6 +1461,27 @@ namespace zonetool::t9::converter::t7::material
 		return nullptr;
 	}
 
+	std::vector<const void*> find_stock_assets(const target::XAssetType type)
+	{
+		load_donors();
+		std::vector<const void*> assets;
+		for (const auto* zones : {&donor_zones, &techset_zones})
+		{
+			for (const auto& zone : *zones)
+			{
+				for (const auto& asset : zone->assets)
+				{
+					if (asset.type == type && asset.header)
+					{
+						assets.emplace_back(asset.header);
+					}
+				}
+			}
+		}
+
+		return assets;
+	}
+
 	std::string find_stock_sound_name(const XHash hash)
 	{
 		load_donors();
