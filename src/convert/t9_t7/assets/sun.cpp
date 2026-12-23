@@ -1602,6 +1602,31 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		void move_from_sun(std::array<float, 9>& points, const float cell, const float distance) // T9 moves the lit point instead (filterBiasSphere, cs 0054_189F4)
+		{
+			const auto get_edge = [&](const int corner)
+			{
+				return std::array<float, 3>{(points[corner * 3] - points[0]) * cell, (points[corner * 3 + 1] - points[1]) * cell, points[corner * 3 + 2] - points[2]};
+			};
+
+			const auto a = get_edge(1);
+			const auto b = get_edge(2);
+			const std::array<float, 3> normal{a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+			const auto length = std::sqrt(normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]);
+			if (length <= 0.0f)
+			{
+				return;
+			}
+
+			const auto scale = (normal[2] < 0.0f ? -distance : distance) / length;
+			for (auto k = 0; k < 3; k++)
+			{
+				points[k * 3] += normal[0] * scale / cell;
+				points[k * 3 + 1] += normal[1] * scale / cell;
+				points[k * 3 + 2] += normal[2] * scale;
+			}
+		}
+
 		bool build_shadow_tree(target::GfxMultiResSST& sst, const Districts* districts, const TerrainRegionList* terrain, const target::GfxGlobalLightSettings& sun,
 			const float* world_mins, const float* world_maxs, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name,
 			utils::memory::allocator& allocator)
@@ -1668,6 +1693,22 @@ namespace zonetool::t9::converter::t7::sun
 					projected[k * 3 + 2] = dot(forward, points[k]);
 				}
 
+				const image::opacity_mask* mask = nullptr;
+				if (material)
+				{
+					const auto [found, added] = masks.try_emplace(material);
+					if (added)
+					{
+						found->second = material::read_opacity(material);
+					}
+
+					if (found->second)
+					{
+						mask = &*found->second;
+						move_from_sun(projected, cell, get_look().leaf_shadow_offset);
+					}
+				}
+
 				const auto lo_x = std::min({projected[0], projected[3], projected[6]});
 				const auto hi_x = std::max({projected[0], projected[3], projected[6]});
 				const auto lo_y = std::min({projected[1], projected[4], projected[7]});
@@ -1681,19 +1722,10 @@ namespace zonetool::t9::converter::t7::sun
 				z_max = std::max({z_max, projected[2], projected[5], projected[8]});
 				const auto index = static_cast<std::uint32_t>(triangles.size());
 				auto cutout = 0u;
-				if (material)
+				if (mask)
 				{
-					const auto [found, added] = masks.try_emplace(material);
-					if (added)
-					{
-						found->second = material::read_opacity(material);
-					}
-
-					if (found->second)
-					{
-						cutouts.push_back({uvs, &*found->second});
-						cutout = static_cast<std::uint32_t>(cutouts.size());
-					}
+					cutouts.push_back({uvs, mask});
+					cutout = static_cast<std::uint32_t>(cutouts.size());
 				}
 
 				triangles.push_back({projected, cutout});
