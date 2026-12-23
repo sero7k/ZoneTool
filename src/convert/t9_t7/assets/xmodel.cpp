@@ -45,6 +45,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		struct converted_mesh
 		{
 			target::XModelMesh* mesh;
+			std::vector<target::XSurface> surfaces;
+			std::vector<float> surface_areas;
 			std::vector<const Material*> materials;
 			std::vector<float> uv_densities;
 			std::vector<std::uint16_t> indices;
@@ -356,8 +358,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			auto* converted = allocator.allocate<target::XModelMesh>();
 			converted->name = allocator.duplicate_string(std::format("{}_lod{}", model_name, lod));
 			add_bones(converted->partBits, bone_count);
-			converted->numSurfs = static_cast<std::uint8_t>(parts.size());
-			converted->surfs = allocator.allocate_array<target::XSurface>(parts.size());
+			result.surfaces.resize(parts.size());
 			converted->shared = allocator.allocate<target::XSurfaceShared>();
 
 			auto total_area = 0.0f;
@@ -420,7 +421,7 @@ namespace zonetool::t9::converter::t7::xmodel
 					}
 				}
 
-				auto& surface = converted->surfs[i];
+				auto& surface = result.surfaces[i];
 				surface.vertCount = static_cast<std::uint16_t>(vertex_count);
 				surface.triCount = static_cast<std::uint16_t>(part.tri_count);
 				surface.baseVertOffset = entry_base_vert;
@@ -483,6 +484,7 @@ namespace zonetool::t9::converter::t7::xmodel
 					part_uv_area += 0.5 * std::abs((uv[1][0] - uv[0][0]) * (uv[2][1] - uv[0][1]) - (uv[2][0] - uv[0][0]) * (uv[1][1] - uv[0][1]));
 				}
 
+				result.surface_areas.emplace_back(static_cast<float>(part_area));
 				result.uv_densities.emplace_back(part_area > 0.0 ? static_cast<float>(part_uv_area / part_area) : 0.0f);
 
 				total_tris += part.tri_count;
@@ -494,39 +496,66 @@ namespace zonetool::t9::converter::t7::xmodel
 			return result;
 		}
 
-		void append_mesh(converted_mesh& target_mesh, converted_mesh& other, utils::memory::allocator& allocator)
+		void append_mesh(converted_mesh& target_mesh, converted_mesh& other)
 		{
-			auto& mesh = *target_mesh.mesh;
-			const auto count = std::min(mesh.numSurfs + other.mesh->numSurfs, 0xFF);
-			auto* surfaces = allocator.allocate_array<target::XSurface>(count);
-			std::copy_n(mesh.surfs, mesh.numSurfs, surfaces);
-			for (auto i = static_cast<int>(mesh.numSurfs); i < count; i++)
+			for (auto& surface : other.surfaces)
 			{
-				auto& surface = surfaces[i];
-				surface = other.mesh->surfs[i - mesh.numSurfs];
-				surface.shared = mesh.shared;
+				surface.shared = target_mesh.mesh->shared;
 				surface.baseVertOffset += static_cast<std::uint32_t>(target_mesh.vertices.size());
 				surface.baseIndexOffset += static_cast<std::uint32_t>(target_mesh.indices.size());
 			}
 
-			mesh.numSurfs = static_cast<std::uint8_t>(count);
-			mesh.surfs = surfaces;
 			const auto move_all = [](auto& to, auto& from) { to.insert(to.end(), from.begin(), from.end()); };
+			move_all(target_mesh.surfaces, other.surfaces);
+			move_all(target_mesh.surface_areas, other.surface_areas);
 			move_all(target_mesh.materials, other.materials);
 			move_all(target_mesh.uv_densities, other.uv_densities);
 			move_all(target_mesh.indices, other.indices);
 			move_all(target_mesh.positions, other.positions);
 			move_all(target_mesh.vertices, other.vertices);
 			move_all(target_mesh.weights, other.weights);
-			target_mesh.materials.resize(count);
 			target_mesh.area += other.area;
 			target_mesh.triangle_count += other.triangle_count;
+		}
+
+		void drop_smallest_surfaces(converted_mesh& mesh) // numSurfs has 8 bits
+		{
+			constexpr auto max_surfaces = 0xFFu;
+			const auto count = mesh.surfaces.size();
+			if (count <= max_surfaces)
+			{
+				return;
+			}
+
+			std::vector<std::size_t> order(count);
+			std::iota(order.begin(), order.end(), 0);
+			std::ranges::stable_sort(order, std::ranges::greater{}, [&](const std::size_t i) { return mesh.surface_areas[i]; });
+			auto dropped_area = 0.0f;
+			std::for_each(order.begin() + max_surfaces, order.end(), [&](const std::size_t i) { dropped_area += mesh.surface_areas[i]; });
+			order.resize(max_surfaces);
+			std::ranges::sort(order);
+			const auto keep = [&](auto& values)
+			{
+				auto kept = std::remove_reference_t<decltype(values)>{};
+				std::ranges::transform(order, std::back_inserter(kept), [&](const std::size_t i) { return values[i]; });
+				values = std::move(kept);
+			};
+
+			keep(mesh.surfaces);
+			keep(mesh.surface_areas);
+			keep(mesh.materials);
+			keep(mesh.uv_densities);
+			ZONETOOL_WARNING("XModelMesh \"%s\": the %zu smallest of %zu surfaces are dropped, %g %% of the area", mesh.mesh->name, count - max_surfaces, count, 100.0f * dropped_area / mesh.area);
 		}
 
 		void store_mesh(converted_mesh& source, utils::memory::allocator& allocator)
 		{
 			auto* converted = source.mesh;
-			const auto& [mesh, materials, uv_densities, indices, positions, vertices, weights, total_area, total_tris] = source;
+			drop_smallest_surfaces(source);
+			converted->numSurfs = static_cast<std::uint8_t>(source.surfaces.size());
+			converted->surfs = allocator.allocate_array<target::XSurface>(source.surfaces.size());
+			std::ranges::copy(source.surfaces, converted->surfs);
+			const auto& [mesh, surfaces, surface_areas, materials, uv_densities, indices, positions, vertices, weights, total_area, total_tris] = source;
 			std::string shared_data;
 			auto* shared = converted->shared;
 			shared->vertCount = static_cast<std::uint32_t>(vertices.size());
@@ -1018,7 +1047,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
 				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, allocator))
 				{
-					append_mesh(meshes[i], *mesh, allocator);
+					append_mesh(meshes[i], *mesh);
 				}
 			}
 		}
