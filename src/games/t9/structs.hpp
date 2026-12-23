@@ -1523,12 +1523,7 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
-	struct FxLightDef
-	{
-		char __pad0[0x2A8];
-		GfxImage* image;
-		char __pad1[0x8];
-	};
+	struct FxLightDef;
 
 	enum FxElemType : std::uint8_t
 	{
@@ -1544,6 +1539,7 @@ namespace zonetool::t9
 		FX_ELEM_TYPE_UNKNOWN_9 = 9,
 		FX_ELEM_TYPE_SOUND = 10,
 		FX_ELEM_TYPE_KLF = 11,
+		FX_ELEM_TYPE_LIGHT_ANIMATION = 12,
 		FX_ELEM_TYPE_DECAL = 13,
 		FX_ELEM_TYPE_RUNNER = 14,
 		FX_ELEM_TYPE_UNKNOWN_15 = 15,
@@ -1664,6 +1660,8 @@ namespace zonetool::t9
 		FX_CHANNEL_SIZE1 = 3,
 		FX_CHANNEL_SCALE = 4,
 		FX_CHANNEL_EMISSIVE = 5,
+		FX_CHANNEL_LIGHT_RADIUS = 7,
+		FX_CHANNEL_LIGHT_ANGLE = 8,
 		FX_CHANNEL_COUNT = 12,
 	};
 
@@ -1681,7 +1679,8 @@ namespace zonetool::t9
 		FxElemVisSample* visSamples;
 		std::uint32_t* values;
 		FxElemRecord* records;
-		char __pad2[0x18];
+		char __pad2[0x10];
+		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
 		FxEffectDef* effects[4];
 		SurfaceFxTable* surfaceFxTable;
 		FxSpawnDef spawn;
@@ -1997,6 +1996,16 @@ namespace zonetool::t9
 		char __pad0[0x20];
 	};
 
+	struct XAnimNotify
+	{
+		XHash effect;
+		char __pad0[0x4];
+		std::uint32_t boneName;
+		char __pad1[0x8];
+		float time;
+		char __pad2[0x4];
+	};
+
 	struct XAnimRecord24
 	{
 		char __pad0[0x18];
@@ -2031,7 +2040,7 @@ namespace zonetool::t9
 		XAnimRecord32* records1;
 		std::uint64_t* values2;
 		XAnimRecord24* records3;
-		XAnimRecord32* records4;
+		XAnimNotify* notifies;
 		XAnimRecord32* records5;
 		XAnimRecord32* records6;
 		XAnimExtra* extra;
@@ -2062,7 +2071,7 @@ namespace zonetool::t9
 		std::uint32_t dataInt2Count;
 		std::uint16_t boneCounts[9];
 		std::uint16_t boneNameCount;
-		std::uint16_t records4Count;
+		std::uint16_t notifyCount;
 		char __pad4[0x2];
 		std::uint16_t numframes;
 		std::uint16_t nameCount;
@@ -2262,9 +2271,17 @@ namespace zonetool::t9
 		float boundsMax[3];
 		char __pad5b[0x30];
 		float colorScale;
-		char __pad5c[0x3C];
+		char __pad5c[0x4];
+		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
+		char __pad5d[0x30];
 		GfxImage* image;
 		char __pad6[0x8];
+	};
+
+	struct FxLightDef
+	{
+		XHash name;
+		ComPrimaryLight light;
 	};
 
 	struct ComRecord20

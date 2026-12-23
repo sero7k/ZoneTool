@@ -1720,11 +1720,7 @@ namespace zonetool::t7
 		TotalBoneCount
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		char unknown8[0x238];
-	};
+	struct LightDescription;
 
 
 	struct GfxDynamicBuffer
@@ -1805,7 +1801,15 @@ namespace zonetool::t7
 
 	enum FxElemFlags
 	{
+		FX_ELEM_UNKNOWN_2 = 0x2,
+		FX_ELEM_UNKNOWN_80 = 0x80,
 		FX_ELEM_HAS_GRAVITY = 0x4000000,
+		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock light element
+	};
+
+	enum FxElemExtraFlags
+	{
+		FX_ELEM_EXTRA_UNKNOWN_400 = 0x400,
 	};
 
 	enum FxElemType : std::uint8_t
@@ -2028,8 +2032,8 @@ namespace zonetool::t7
 		float size[2];
 		float scale;
 		float emissive;
-		float unknown1C;
-		float unknown20;
+		float lightRadius;
+		float lightAngle;
 		float unknown24;
 	};
 
@@ -4064,6 +4068,13 @@ namespace zonetool::t7
 	{
 		GfxConfig_Light config;
 		int cookieIndex;
+	};
+
+	struct LightDescription
+	{
+		const char* name;
+		ComPrimaryLight light;
+		char unknown23C[4];
 	};
 
 	struct ComProbeTriggerData

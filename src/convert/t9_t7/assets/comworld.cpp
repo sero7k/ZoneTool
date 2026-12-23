@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "comworld.hpp"
+#include "light_effects.hpp"
 
 namespace zonetool::t9::converter::t7::comworld
 {
@@ -29,11 +30,6 @@ namespace zonetool::t9::converter::t7::comworld
 		float get_emitter_area(const ComPrimaryLight& light) // area lights store radiance
 		{
 			return light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? 4.0f * light.emitterSize[0] * light.emitterSize[1] : 1.0f;
-		}
-
-		bool is_convertible(const ComPrimaryLight& light)
-		{
-			return light.radius > 1.0f && std::isfinite(light.color[0]) && std::isfinite(light.color[1]) && std::isfinite(light.color[2]);
 		}
 
 		bool has_shadow(const ComPrimaryLight& light)
@@ -317,7 +313,7 @@ namespace zonetool::t9::converter::t7::comworld
 			return converted;
 		}
 
-		std::vector<target::ComPrimaryLight> convert_lights(const Lighting* lighting, const std::string& map_name)
+		std::vector<target::ComPrimaryLight> convert_lights(const Lighting* lighting, const StaticLevelFxList* effects, const std::string& map_name)
 		{
 			std::vector<target::ComPrimaryLight> lights;
 			auto spots = 0u;
@@ -335,14 +331,13 @@ namespace zonetool::t9::converter::t7::comworld
 
 				shadows += has_shadow(light);
 				boxes += light.isBoxed;
-				if (!is_omni(light))
+				spots += !is_omni(light);
+				auto& converted = lights.emplace_back(convert(light));
+				if (light_effects::is_flickering(light, effects)) // drawn by its effect
 				{
-					spots++;
-					lights.emplace_back(convert_spot(light));
-					continue;
+					converted.config.exploderDisabled = true;
+					std::ranges::fill(converted.config._color, 0.0f);
 				}
-
-				lights.emplace_back(convert_omni(light));
 			}
 
 			if (invalid)
@@ -353,6 +348,16 @@ namespace zonetool::t9::converter::t7::comworld
 			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u with a box", map_name.data(), lights.size(), spots, shadows, boxes);
 			return lights;
 		}
+	}
+
+	bool is_convertible(const ComPrimaryLight& light)
+	{
+		return light.radius > 1.0f && std::isfinite(light.color[0]) && std::isfinite(light.color[1]) && std::isfinite(light.color[2]);
+	}
+
+	target::ComPrimaryLight convert(const ComPrimaryLight& light)
+	{
+		return is_omni(light) ? convert_omni(light) : convert_spot(light);
 	}
 
 	const Lighting* find_lighting(const Districts* asset)
@@ -373,7 +378,7 @@ namespace zonetool::t9::converter::t7::comworld
 		return loaded ? loaded : world->lighting;
 	}
 
-	unsigned int dump(const Districts* asset, const std::string& map_name)
+	unsigned int dump(const Districts* asset, const StaticLevelFxList* effects, const std::string& map_name)
 	{
 		const auto* lighting = find_lighting(asset);
 		if (!lighting)
@@ -381,7 +386,7 @@ namespace zonetool::t9::converter::t7::comworld
 			ZONETOOL_WARNING("comworld \"%s\": the districts have no lighting, the map has no primary lights", map_name.data());
 		}
 
-		auto lights = convert_lights(lighting, map_name);
+		auto lights = convert_lights(lighting, effects, map_name);
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 
 		target::ComWorld world{};
