@@ -158,19 +158,37 @@ function watch_vehicles()
 {
 	foreach ( vehicle in GetEntArray( "destructible", "targetname" ) )
 	{
-		vehicle thread hurt_around_vehicle();
+		vehicle thread watch_explosion();
+		vehicle thread watch_death();
 	}
 }
 
-function hurt_around_vehicle()
+function watch_explosion()
 {
-	self endon( "death" );
 	do
 	{
 		self waittill( "broken", type, attacker );
 	}
 	while ( type != "destructible_car_explosion" );
 
+	self hurt_around_vehicle( attacker );
+}
+
+function watch_death()
+{
+	self waittill( "car_dead" );
+	wait 0.05;
+	self hurt_around_vehicle();
+}
+
+function hurt_around_vehicle( attacker )
+{
+	if ( isdefined( self.has_hurt ) )
+	{
+		return;
+	}
+
+	self.has_hurt = true;
 	center = self.origin + ( 0, 0, 30 );
 	if ( isdefined( attacker ) )
 	{
