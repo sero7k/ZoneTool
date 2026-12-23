@@ -241,13 +241,13 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
-			elem.extraFlags |= target::FX_ELEM_EXTRA_UNKNOWN_400;
+			elem.extraFlags &= ~target::FX_ELEM_EXTRA_CLIENT_BRIGHTNESS; // (0x1414AB871)
 			elem.visualCount = 1;
 			elem.visuals.instance.lightDescription = light_effects::dump_description(light->light, std::format("light_{}", xhash_name(light->name)), allocator);
 			elem.extended.lightDescription = elem.visuals.instance.lightDescription;
 			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
 			{
-				light_effects::set_color(elem.visSamples[key], light->light.color, channel_float(source, FX_CHANNEL_EMISSIVE, false, key), channel_float(source, FX_CHANNEL_EMISSIVE, true, key));
+				light_effects::set_color(elem.visSamples[key], elem.visuals.instance.lightDescription->light.config._color, channel_float(source, FX_CHANNEL_EMISSIVE, false, key), channel_float(source, FX_CHANNEL_EMISSIVE, true, key));
 				elem.visSamples[key].base.lightRadius = channel_float(source, FX_CHANNEL_LIGHT_RADIUS, false, key);
 				elem.visSamples[key].base.lightAngle = channel_float(source, FX_CHANNEL_LIGHT_ANGLE, false, key);
 			}

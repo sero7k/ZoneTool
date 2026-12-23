@@ -1884,7 +1884,7 @@ namespace zonetool::t7
 
 	enum FxElemExtraFlags
 	{
-		FX_ELEM_EXTRA_UNKNOWN_400 = 0x400,
+		FX_ELEM_EXTRA_CLIENT_BRIGHTNESS = 0x400,
 	};
 
 	enum FxElemType : std::uint8_t

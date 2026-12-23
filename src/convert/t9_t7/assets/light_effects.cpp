@@ -82,7 +82,6 @@ namespace zonetool::t9::converter::t7::light_effects
 			auto* elem = allocator.allocate<target::FxElemDef>();
 			elem->elemType = target::FX_ELEM_TYPE_OMNI_LIGHT;
 			elem->flags = target::FX_ELEM_UNKNOWN_2 | target::FX_ELEM_UNKNOWN_80 | target::FX_ELEM_UNKNOWN_20000000;
-			elem->extraFlags = target::FX_ELEM_EXTRA_UNKNOWN_400;
 			elem->spawn.looping = {life, INT_MAX, {1, 0}};
 			elem->lifeSpanMsec = {life, 0};
 			elem->visualCount = 1;
