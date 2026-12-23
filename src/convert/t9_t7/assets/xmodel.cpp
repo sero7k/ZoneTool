@@ -1071,14 +1071,24 @@ namespace zonetool::t9::converter::t7::xmodel
 		mesh_bounds bounds;
 		std::vector<converted_mesh> meshes;
 		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
+		std::optional<converted_mesh> impostor;
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
 			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, allocator);
-			const auto is_repeated = mesh && !meshes.empty() && mesh->area == meshes.back().area && mesh->positions == meshes.back().positions && mesh->indices == meshes.back().indices;
-			if (mesh && !is_repeated) // equal triangle areas, only the last one is drawn (sub_142358DB0)
+			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
+			{
+				impostor = std::move(mesh);
+			}
+			else if (mesh)
 			{
 				meshes.emplace_back(std::move(*mesh));
 			}
+		}
+
+		if (impostor && meshes.empty())
+		{
+			meshes.emplace_back(std::move(*impostor));
+			impostor.reset();
 		}
 
 		for (const auto& part : parts | std::views::drop(1))
@@ -1097,6 +1107,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (auto i = 0u; i < meshes.size(); i++)
 		{
 			store_mesh(meshes[i], allocator);
+			if (!i && impostor && impostor->triangle_count) // draw range of the impostor
+			{
+				meshes[i].mesh->avgRenderTriArea = std::max(meshes[i].mesh->avgRenderTriArea, impostor->area / static_cast<float>(impostor->triangle_count));
+			}
+
 			converted->averageTriArea[i] = meshes[i].mesh->avgRenderTriArea;
 		}
 
