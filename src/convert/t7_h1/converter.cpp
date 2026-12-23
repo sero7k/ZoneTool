@@ -4,6 +4,7 @@
 #include <game.hpp>
 #include <iw7_h1/converter.hpp>
 #include <t7/xpak.hpp>
+#include <t7/zone/loader.hpp>
 #include <t7_iw7/include.hpp>
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
