@@ -262,6 +262,7 @@ namespace zonetool::t7
 	enum BGCacheTypes : std::uint32_t
 	{
 		BGCACHE_XMODEL = 2,
+		BGCACHE_XCAM = 11,
 		BGCACHE_DESTRUCTIBLEDEF = 12,
 		BGCACHE_CLIENT_FX = 27,
 	};

@@ -21,6 +21,7 @@ namespace zonetool::t9::converter::t7
 
 		std::vector<written_asset> written_assets;
 		std::set<std::string> run_time_models;
+		std::set<std::pair<zonetool::t7::BGCacheTypes, std::string>> stock_run_time_assets;
 		std::unordered_set<std::string> written;
 
 		std::vector<std::string> find_names(const std::string& data)
@@ -239,6 +240,11 @@ vkRM "0.000000"
 		run_time_models.emplace(name);
 	}
 
+	void add_run_time_asset(const zonetool::t7::BGCacheTypes type, const std::string& name)
+	{
+		stock_run_time_assets.emplace(type, name);
+	}
+
 	std::vector<zonetool::t7::BGCacheInfo> find_run_time_assets(const std::vector<bool>& used)
 	{
 		std::set<std::string> names[2];
@@ -252,7 +258,7 @@ vkRM "0.000000"
 			}
 		}
 
-		std::set<std::pair<zonetool::t7::BGCacheTypes, std::string>> found;
+		auto found = stock_run_time_assets;
 		for (auto i = 0u; i < written_assets.size(); i++)
 		{
 			const auto& [type, name, references] = written_assets[i];
@@ -486,7 +492,6 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map, zone_entities, panes, brush_meshes);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
 					zonetool::t9::converter::t7::material::find_terrain_material(zone_terrain), zone_name);
-				zonetool::t9::converter::t7::script::dump(zonetool::t9::converter::t7::clipmap::find_ladders(zone_clip_map), zone_name);
 				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump(zone_navvolume, zone_name);
 			}
@@ -502,6 +507,9 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::mapents::find_objectives(zone_entities, zone_triggers), *ground, zone_name) : std::nullopt;
 			if (zone_districts)
 			{
+				zonetool::t9::converter::t7::script::dump(zonetool::t9::converter::t7::clipmap::find_ladders(zone_clip_map),
+					zonetool::t9::converter::t7::mapents::find_flag_rings(zone_triggers),
+					reference ? reference->end_camera : zonetool::t9::converter::t7::reference_map::dump_end_camera("mp_sector"), zone_name);
 				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, reference ? reference->path_nodes : std::vector<zonetool::t9::converter::t7::navmesh::path_node>{}, zone_name);
 			}
 

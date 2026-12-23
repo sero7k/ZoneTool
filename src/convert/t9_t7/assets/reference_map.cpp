@@ -33,6 +33,23 @@ namespace zonetool::t9::converter::t7::reference_map
 			float error;
 		};
 
+		std::string dump_end_camera(const target::loaded_zone& zone)
+		{
+			const auto name = "ui_cam_endgame_" + zone.name;
+			for (const auto& asset : zone.assets)
+			{
+				if (asset.type == target::ASSET_TYPE_XCAM && target::get_asset_name(asset.type, asset.header) == name)
+				{
+					write_asset(asset.type, asset.header, name);
+					add_run_time_asset(target::BGCACHE_XCAM, name);
+					return name;
+				}
+			}
+
+			ZONETOOL_WARNING("stock BO3 zone \"%s\" has no camera for the end of the match", zone.name.data());
+			return {};
+		}
+
 		std::vector<entity> parse_entities(const std::string_view text)
 		{
 			std::vector<entity> entities;
@@ -257,6 +274,18 @@ namespace zonetool::t9::converter::t7::reference_map
 		}
 	}
 
+	std::string dump_end_camera(const std::string& zone_name)
+	{
+		const auto path = material::get_bo3_folder() / "zone" / (zone_name + ".ff");
+		if (!std::filesystem::exists(path))
+		{
+			ZONETOOL_WARNING("stock BO3 zone \"%s\" is missing, the match ends without the winners", zone_name.data());
+			return {};
+		}
+
+		return dump_end_camera(*target::load_zone(path));
+	}
+
 	std::optional<converted_map> load(const std::vector<entity>& objectives, const clipmap::ground_query& ground, const std::string& map_name)
 	{
 		const auto name = utils::flags::get_flag("reference_map");
@@ -292,7 +321,9 @@ namespace zonetool::t9::converter::t7::reference_map
 
 			ZONETOOL_INFO("reference map \"%s\": shift (%g %g %g), %zu of %zu objectives fit, mean error %g", name->data(), found->shift[0], found->shift[1], found->shift[2],
 				found->matches, reference.size(), found->error / static_cast<float>(found->matches));
-			return convert(map, entities, *found, ground, map_name);
+			auto converted = convert(map, entities, *found, ground, map_name);
+			converted.end_camera = dump_end_camera(*zone);
+			return converted;
 		}
 
 		return {};

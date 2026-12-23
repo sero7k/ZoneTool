@@ -152,9 +152,55 @@ function update_ladder()
 }
 )";
 		}
+
+		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
+		{
+			std::string text = "\nfunction set_flag_rings()\n{\n\tlevel.map_flag_rings = [];\n";
+			for (const auto& [flag, radius] : flag_rings)
+			{
+				text += std::format("\tlevel.map_flag_rings[ \"{}\" ] = \"_r{}\";\n", flag, radius);
+				for (const auto* kind : {"marker", "cap_indicator"})
+				{
+					for (const auto* team : {"neutral", "team"})
+					{
+						add_run_time_asset(target::BGCACHE_CLIENT_FX, std::format("ui/fx_dom_{}_{}_r{}", kind, team, radius));
+					}
+				}
+			}
+
+			return text + R"(	level.domFlagBaseFxOverride = &get_flag_marker;
+	level.domFlagCapFxOverride = &get_flag_cap_indicator;
+}
+
+function get_flag_fx( kind, flag, team )
+{
+	if ( !isdefined( level.map_flag_rings[ flag.name ] ) )
+	{
+		return undefined;
 	}
 
-	void dump(const std::vector<clipmap::ladder>& ladders, const std::string& map_name)
+	if ( team != "neutral" )
+	{
+		team = "team";
+	}
+
+	return "ui/fx_dom_" + kind + "_" + team + level.map_flag_rings[ flag.name ];
+}
+
+function get_flag_marker( flag, team )
+{
+	return get_flag_fx( "marker", flag, team );
+}
+
+function get_flag_cap_indicator( flag, team )
+{
+	return get_flag_fx( "cap_indicator", flag, team );
+}
+)";
+		}
+	}
+
+	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera, const std::string& map_name)
 	{
 		auto server = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
@@ -177,7 +223,7 @@ function main()
 			ZONETOOL_INFO("map script \"%s\": %zu ladders", map_name.data(), ladders.size());
 		}
 
-		const auto client = std::format(R"(#using scripts\codescripts\struct;
+		auto client = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -186,9 +232,13 @@ function main()
 
 function main()
 {{
-	load::main();
+	load::main();{1}{2}
 }}
-)", map_name);
+)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera));
+		if (!flag_rings.empty())
+		{
+			client += make_flag_script(flag_rings);
+		}
 
 		try
 		{

@@ -893,6 +893,30 @@ namespace zonetool::t9::converter::t7::mapents
 		return objectives;
 	}
 
+	std::map<std::string, int> find_flag_rings(const TriggerList* triggers)
+	{
+		std::map<std::string, int> rings;
+		for (auto i = 0ull; triggers && triggers->groups && i < triggers->groupCount && i < triggers->modelCount; i++)
+		{
+			constexpr std::string_view prefix = "flag_trigger_";
+			const auto entity = read_entity(triggers->groups[i]);
+			const auto targetname = find_value(entity, "targetname");
+			if (!targetname.starts_with(prefix) || !triggers->models[i].hullCount)
+			{
+				continue;
+			}
+
+			const auto& hull = triggers->hulls[triggers->models[i].firstHull];
+			const auto radius = std::max(hull.halfSize[0], hull.halfSize[1]);
+			if (radius < 140.0f) // the common ring has a radius of 160
+			{
+				rings.emplace(targetname.substr(prefix.size()), radius < 105.0f ? 90 : 120);
+			}
+		}
+
+		return rings;
+	}
+
 	std::set<std::string> find_room_names(const TriggerList* triggers)
 	{
 		std::set<std::string> names;
