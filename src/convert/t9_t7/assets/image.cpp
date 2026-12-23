@@ -1826,6 +1826,19 @@ namespace zonetool::t9::converter::t7::image
 
 			return result;
 		}
+
+		rgb show_light(const std::vector<rgb>& table, const rgb& light, const float scale)
+		{
+			rgb coordinate{};
+			std::ranges::transform(light, coordinate.begin(), [scale](const float value) { return encode_pq(value * scale / 100.0f); });
+			return sample_table(table, coordinate);
+		}
+
+		float get_burnt_weight(const float light) // blasts turn yellow and white like in T9
+		{
+			const auto position = std::clamp((light - 2.0f) / 8.0f, 0.0f, 1.0f);
+			return position * position * (3.0f - 2.0f * position);
+		}
 	}
 
 	namespace
@@ -1833,12 +1846,11 @@ namespace zonetool::t9::converter::t7::image
 		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<float(float)>& show, const float exposure_ratio)
 		{
 			const auto level = std::exp2(-2.5f); // T9 bloom of older trims
-			const auto input_scale = 0.02f; // keeps the BO3 knee S / (1 + S) near linear
 			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
 			const std::array<float*, 5> color_rows{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
 			const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
 
-			const auto get_knee = [&](const float light) { return light * input_scale / (1.0f + light * input_scale); };
+			const auto get_knee = [](const float light, const float input_scale) { return light * input_scale / (1.0f + light * input_scale); };
 			const auto get_target = [&](const float light) // the BO3 screen amount that adds the T9 bloom to a dark surface
 			{
 				const auto surface = 0.15f;
@@ -1851,14 +1863,23 @@ namespace zonetool::t9::converter::t7::image
 
 			const auto low = 0.05f;
 			const auto high = 0.5f;
-			if (get_target(low) <= 0.0f || get_target(high) <= get_target(low))
+			if (get_target(low) <= 0.0f || get_target(high) <= get_target(low) || get_target(100.0f) <= get_target(high))
 			{
 				ZONETOOL_WARNING("the T9 display curve gives no bloom");
 				return;
 			}
 
-			const auto power = std::log(get_target(high) / get_target(low)) / std::log(get_knee(high) / get_knee(low));
-			const auto gain = std::sqrt(get_target(low) / std::pow(get_knee(low), power));
+			const auto highest = get_target(100.0f);
+			const auto steepness = std::log(get_target(low) / highest) / std::log(get_target(high) / highest);
+			auto input_scale = 0.001f;
+			for (auto step = 1000.0f; step > 0.001f; step *= 0.5f)
+			{
+				const auto scale = input_scale + step;
+				input_scale = std::log(get_knee(low, scale)) < steepness * std::log(get_knee(high, scale)) ? input_scale : scale;
+			}
+
+			const auto power = std::log(get_target(high) / highest) / std::log(get_knee(high, input_scale));
+			const auto gain = std::sqrt(highest);
 
 			for (auto i = 0u; i < weights.size(); i++)
 			{
@@ -1877,7 +1898,7 @@ namespace zonetool::t9::converter::t7::image
 			std::fill_n(bloom.vLIG, 3, power);
 			std::fill_n(bloom.vLOW, 3, gain);
 			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
-			ZONETOOL_INFO("bloom: power %g gain %g, light 0.05 0.5 adds %g %g", power, gain, get_target(low), get_target(high));
+			ZONETOOL_INFO("bloom: scale %g power %g gain %g, light 0.05 0.5 100 adds %g %g %g", input_scale, power, gain, get_target(low), get_target(high), highest);
 		}
 	}
 
@@ -1946,16 +1967,17 @@ namespace zonetool::t9::converter::t7::image
 			for (auto x = 0u; x < image->width; x++)
 			{
 				const auto& white = settings.white_balance;
-				rgb coordinate{inputs[x % lut_size] * white[0], inputs[y] * white[1], inputs[x / lut_size] * white[2]};
-				const auto brightest = std::max({coordinate[0], coordinate[1], coordinate[2]});
+				const rgb light{inputs[x % lut_size] * white[0], inputs[y] * white[1], inputs[x / lut_size] * white[2]};
+				const auto brightest = std::max({light[0], light[1], light[2]});
 				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
-				std::ranges::transform(coordinate, coordinate.begin(), [scale](const float light) { return encode_pq(light * scale / 100.0f); });
-				const auto signal = sample_table(table, coordinate);
+				const auto eased = show_light(table, light, scale);
+				const auto burnt = show_light(table, light, 1.0f);
+				const auto weight = get_burnt_weight(brightest);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					texel |= static_cast<std::uint32_t>(std::clamp(signal[c], 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+					texel |= static_cast<std::uint32_t>(std::clamp(std::lerp(eased[c], burnt[c], weight), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
 		}

@@ -572,10 +572,10 @@ namespace zonetool::t9::converter::t7::sun
 			const auto median = *middle;
 			const auto& haze = get_look().sky_haze;
 			const auto& clear = get_look().sky_clear;
-			const auto neutral_from = median * 1.9f; // brighter than the measured blue side: white
-			const auto neutral_clear = 0.17f;
-			const auto glow_from = median * 2.8f;
-			const auto disc_from = median * 10.0f; // darker glow, else the disc of the sun is lost in white
+			const auto neutral_from = median * 1.5f; // brighter than the measured blue side: turns white
+			const auto glow_from = median * 6.0f;
+			const auto glow_light = median * get_look().sky_white;
+			const auto disc_from = median * 10.0f; // the disc of the sun stands out of its glow
 			const auto brightest = median * 20.0f;
 			const auto rows = std::views::iota(std::size_t{}, texels.height);
 			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
@@ -583,14 +583,17 @@ namespace zonetool::t9::converter::t7::sun
 				for (auto x = 0u; x < texels.width; x++)
 				{
 					const auto color = load(x, y);
-					const auto position = std::clamp((get_luminance(color) / median - 0.25f) / 0.3f, 0.0f, 1.0f); // dark hills of the picture stay
+					const auto luminance = get_luminance(color);
+					const auto position = std::clamp((luminance / median - 0.25f) / 0.3f, 0.0f, 1.0f); // dark hills of the picture stay
 					const auto weight = position * position * (3.0f - 2.0f * position);
 					DirectX::XMFLOAT4 light_in_picture;
 					DirectX::XMStoreFloat4(&light_in_picture, color);
+					const auto whiteness = (std::clamp(luminance, neutral_from, glow_from) - neutral_from) / (glow_from - neutral_from);
+					const auto sun = get_look().sun_glow * (std::clamp(luminance, glow_from, disc_from) - glow_from) + (std::clamp(luminance, disc_from, brightest) - disc_from);
 					const auto add_haze = [&](const float value, const int c)
 					{
-						return haze[c] * median + clear[c] * std::min(value, neutral_from) + neutral_clear * (std::clamp(value, neutral_from, glow_from) - neutral_from)
-							+ get_look().sun_glow * (std::clamp(value, glow_from, disc_from) - glow_from) + neutral_clear * (std::clamp(value, disc_from, brightest) - disc_from);
+						const auto full = haze[c] * median + clear[c] * neutral_from;
+						return haze[c] * median + clear[c] * std::min(value, neutral_from) + (glow_light - full) * whiteness + sun;
 					};
 					const auto hazy = DirectX::XMVectorSet(add_haze(light_in_picture.x, 0), add_haze(light_in_picture.y, 1), add_haze(light_in_picture.z, 2), light_in_picture.w);
 					DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x,
@@ -605,7 +608,7 @@ namespace zonetool::t9::converter::t7::sun
 		std::string make_hazy_sky(const DirectX::Image& surface, const GfxImage* source)
 		{
 			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (xhash_name(source->name) + ".bc6h");
-			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(get_look().sky_haze).add_value(get_look().sky_clear).add_value(get_look().sun_glow).value();
+			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(get_look().sky_haze).add_value(get_look().sky_clear).add_value(get_look().sky_white).add_value(get_look().sun_glow).value();
 			if (is_dump_current(path, key))
 			{
 				std::ifstream file(path, std::ios::binary);

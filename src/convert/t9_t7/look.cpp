@@ -23,6 +23,7 @@ namespace zonetool::t9::converter::t7
 				{"clear_red", &settings.sky_clear[0]},
 				{"clear_green", &settings.sky_clear[1]},
 				{"clear_blue", &settings.sky_clear[2]},
+				{"sky_white", &settings.sky_white},
 				{"sun_glow", &settings.sun_glow},
 				{"sun_red", &settings.sun_light[0]},
 				{"sun_green", &settings.sun_light[1]},
@@ -37,6 +38,7 @@ namespace zonetool::t9::converter::t7
 				{"mist_light", &settings.mist_light},
 				{"leaf_light", &settings.leaf_light},
 				{"effect_glow", &settings.effect_glow},
+				{"effect_flash", &settings.effect_flash},
 			};
 
 			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))

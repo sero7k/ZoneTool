@@ -7,6 +7,7 @@ namespace zonetool::t9::converter::t7
 		std::array<float, 3> sky_light{0.88f, 0.88f, 0.82f};
 		std::array<float, 3> sky_haze{0.24f, 0.394f, 0.633f}; // light in the air, share of the median sky
 		std::array<float, 3> sky_clear{0.241f, 0.162f, 0.105f}; // share of the sky that passes
+		float sky_white = 0.94f; // light round the sun, share of the median sky
 		float sun_glow = 0.03f;
 		std::array<float, 3> sun_light{1.19f, 0.985f, 0.8f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
@@ -19,6 +20,7 @@ namespace zonetool::t9::converter::t7
 		float mist_light = 0.85f;
 		float leaf_light = 0.6f;
 		float effect_glow = 1200.0f;
+		float effect_flash = 2048.0f;
 	};
 
 	const look_settings& get_look();

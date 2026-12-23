@@ -230,7 +230,7 @@ namespace zonetool::t9::converter::t7::fx
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
 			if (!is_absolute_glow(elem))
 			{
-				return scale;
+				return std::min(scale, get_look().effect_flash);
 			}
 
 			return std::min(scale, get_look().effect_glow / std::max(get_brightest_emissive(elem), 0.000001f)) * comworld::light_unit_scale;
