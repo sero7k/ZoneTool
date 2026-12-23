@@ -158,6 +158,8 @@ namespace zonetool::t9::converter::t7::comworld
 			std::array<float, 2> tangents;
 			std::array<float, 2> inner_scales;
 			float strength = 1.0f;
+			float apex_offset = 0.0f;
+			vec3 middle{}; // of the lit box from the axis of the light
 		};
 
 		struct box_side
@@ -213,7 +215,7 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto inner_scale = std::max(tan_inner / tan_outer * edge, 0.02f); // 0 gives NaN, a black light (00439d68)
 			const auto reach = std::max(light.radius, 1.0f);
 			const auto fade = std::clamp(light.fade > 0.0f ? light.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
-			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {inner_scale, inner_scale}};
+			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {inner_scale, inner_scale}, 1.0f, std::max(light.apexOffset[0], 0.0f)};
 		}
 
 		float smoothstep(const float value)
@@ -383,6 +385,110 @@ namespace zonetool::t9::converter::t7::comworld
 			return shape;
 		}
 
+		vec3 get_box_middle(const ComPrimaryLight& light, const vec3& forward)
+		{
+			vec3 middle{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto* row = light.boxAxes[axis];
+				if (std::abs(dot({row[0], row[1], row[2]}, forward)) > 0.1f)
+				{
+					continue;
+				}
+
+				const auto shift = (get_box_side(light, axis, true).distance - get_box_side(light, axis, false).distance) * 0.5f;
+				for (auto i = 0; i < 3; i++)
+				{
+					middle[i] += row[i] * shift;
+				}
+			}
+
+			return middle;
+		}
+
+		float get_area_light(const ComPrimaryLight& light, const spot_shape& shape, const vec3& point) // share of radiance x area
+		{
+			const auto patches = 8;
+			const auto side = std::abs(shape.forward[2]) < 0.9f ? normalize(cross(shape.forward, {0.0f, 0.0f, 1.0f})) : vec3{1.0f, 0.0f, 0.0f};
+			const auto top = cross(side, shape.forward);
+			const auto distance = std::max(std::sqrt(dot(point, point)), 0.1f);
+			auto sum = 0.0f;
+			for (auto i = 0; i < patches * patches; i++)
+			{
+				const auto x = ((i % patches + 0.5f) * 2.0f / patches - 1.0f) * light.emitterSize[0];
+				const auto y = ((i / patches + 0.5f) * 2.0f / patches - 1.0f) * light.emitterSize[1];
+				const vec3 offset{point[0] - side[0] * x - top[0] * y, point[1] - side[1] * x - top[1] * y, point[2] - side[2] * x - top[2] * y};
+				const auto square = std::max(dot(offset, offset), 1.0f);
+				sum += std::max(dot(offset, shape.forward), 0.0f) * std::max(dot(offset, point) / distance, 0.0f) / (square * square);
+			}
+
+			const auto apex_offset = std::max(light.apexOffset[0], 0.0f);
+			const vec3 from_apex{point[0] + shape.forward[0] * apex_offset, point[1] + shape.forward[1] * apex_offset, point[2] + shape.forward[2] * apex_offset};
+			const auto cosine = dot(from_apex, shape.forward) / std::sqrt(dot(from_apex, from_apex));
+			const auto cone = light.coneEnabled ? std::clamp((cosine - light.cosHalfFovOuter) / ((1.0f - light.cosHalfFovOuter) * std::max(light.feather, 0.01f)), 0.0f, 1.0f) : 1.0f;
+			return sum / (patches * patches) * cone * cone;
+		}
+
+		bool is_box_filling(const ComPrimaryLight& light) // small area lamps that shine along an axis of their box
+		{
+			return light.type == COM_PRIMARY_LIGHT_TYPE_AREA && light.isBoxed && !has_shadow(light) && dot(get_cone_shape(light).forward, get_boxed_shape(light).forward) > 0.999f;
+		}
+
+		void fill_box(spot_shape& shape, const ComPrimaryLight& light) // a rectangle over the T9 box, its middle can lie beside the lamp
+		{
+			const auto softness = 0.3f;
+			const auto depth = shape.far_distance - shape.near_distance;
+			shape.apex_offset = std::max(depth, shape.apex_offset);
+			shape.middle = get_box_middle(light, shape.forward);
+			const auto middle_depth = (shape.near_distance + shape.far_distance) * 0.5f + shape.apex_offset;
+			const vec3 sides[2]{shape.right, cross(shape.right, shape.forward)};
+			std::array<float, 2> halves{};
+			for (auto i = 0; i < 2; i++)
+			{
+				auto ramp = 0.0f;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					if (std::abs(dot({light.boxAxes[axis][0], light.boxAxes[axis][1], light.boxAxes[axis][2]}, sides[i])) > 0.9f)
+					{
+						const auto low = get_box_side(light, axis, false);
+						const auto high = get_box_side(light, axis, true);
+						halves[i] = std::max((low.distance + high.distance) * 0.5f, 0.1f);
+						ramp = std::min(low.ramp, high.ramp);
+					}
+				}
+
+				shape.tangents[i] = halves[i] / middle_depth;
+				shape.inner_scales[i] = std::clamp((halves[i] - ramp) / halves[i] - softness, 0.0f, 0.999f);
+			}
+
+			const auto near_radius = get_near_radius(light);
+			const auto samples = 6;
+			auto target_sum = 0.0f;
+			auto mixed_sum = 0.0f;
+			for (auto i = 0; i < samples * samples * samples; i++)
+			{
+				const auto x = (i % samples + 0.5f) * 2.0f / samples - 1.0f;
+				const auto y = (i / samples % samples + 0.5f) * 2.0f / samples - 1.0f;
+				const auto z = shape.near_distance + depth * (i / samples / samples + 0.5f) / samples;
+				vec3 point{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					point[axis] = shape.middle[axis] + sides[0][axis] * x * halves[0] + sides[1][axis] * y * halves[1] + shape.forward[axis] * z;
+				}
+
+				const auto widening = middle_depth / (z + shape.apex_offset);
+				const auto edge = smoothstep((1.0f - std::abs(x) * widening) / (1.0f - shape.inner_scales[0])) * smoothstep((1.0f - std::abs(y) * widening) / (1.0f - shape.inner_scales[1]));
+				const auto square = dot(point, point);
+				const vec3 from_apex{point[0] + shape.forward[0] * shape.apex_offset, point[1] + shape.forward[1] * shape.apex_offset, point[2] + shape.forward[2] * shape.apex_offset};
+				const auto facing = dot(from_apex, point) / std::sqrt(std::max(dot(from_apex, from_apex) * square, 0.001f));
+				const auto value = edge * std::max(facing, 0.0f) / std::max(square, near_radius * near_radius);
+				target_sum += value;
+				mixed_sum += std::sqrt(value * get_area_light(light, shape, point));
+			}
+
+			shape.strength = target_sum > 0.0f ? mixed_sum / target_sum * mixed_sum / target_sum : 0.0f;
+		}
+
 		void set_cookie(target::ComPrimaryLight& converted, const ComPrimaryLight& source, spot_shape& shape)
 		{
 			if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA && source.cookieName[0]) // lit by the mean colour of the picture (0066_19ABC)
@@ -447,11 +553,11 @@ namespace zonetool::t9::converter::t7::comworld
 			for (auto corner = 0; corner < 8; corner++)
 			{
 				const auto depth = corner & 1 ? shape.far_distance : shape.near_distance;
-				const auto x = (corner & 2 ? 1.0f : -1.0f) * shape.tangents[0] * depth;
-				const auto y = (corner & 4 ? 1.0f : -1.0f) * shape.tangents[1] * depth;
+				const auto x = (corner & 2 ? 1.0f : -1.0f) * shape.tangents[0] * (depth + shape.apex_offset);
+				const auto y = (corner & 4 ? 1.0f : -1.0f) * shape.tangents[1] * (depth + shape.apex_offset);
 				for (auto i = 0; i < 3; i++)
 				{
-					const auto value = source.origin[i] + shape.forward[i] * depth + shape.right[i] * x + up[i] * y;
+					const auto value = source.origin[i] + shape.middle[i] + shape.forward[i] * depth + shape.right[i] * x + up[i] * y;
 					light.wldCullMin[i] = std::min(light.wldCullMin[i], value);
 					light.wldCullMax[i] = std::max(light.wldCullMax[i], value);
 				}
@@ -461,21 +567,11 @@ namespace zonetool::t9::converter::t7::comworld
 		ComPrimaryLight center_in_box(const ComPrimaryLight& source) // without a shadow only the cone keeps the light in its box
 		{
 			auto light = source;
-			const auto forward = get_boxed_shape(source).forward;
-			for (auto axis = 0; axis < 3; axis++)
+			const auto middle = get_box_middle(source, get_boxed_shape(source).forward);
+			for (auto i = 0; i < 3; i++)
 			{
-				const auto* row = source.boxAxes[axis];
-				if (std::abs(dot({row[0], row[1], row[2]}, forward)) > 0.1f)
-				{
-					continue;
-				}
-
-				const auto shift = (get_box_side(source, axis, true).distance - get_box_side(source, axis, false).distance) * 0.5f;
-				for (auto i = 0; i < 3; i++)
-				{
-					light.origin[i] += row[i] * shift;
-					light.boxCenter[i] += row[i] * shift;
-				}
+				light.origin[i] += middle[i];
+				light.boxCenter[i] += middle[i];
 			}
 
 			return light;
@@ -487,9 +583,14 @@ namespace zonetool::t9::converter::t7::comworld
 			auto& light = converted.config;
 
 			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			const auto fills_box = is_box_filling(source);
 			if (!source.isBoxed)
 			{
 				fit_range(shape, source);
+			}
+			else if (fills_box)
+			{
+				fill_box(shape, source);
 			}
 			else if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA)
 			{
@@ -500,7 +601,7 @@ namespace zonetool::t9::converter::t7::comworld
 			set_cookie(converted, source, shape);
 			const auto& forward = shape.forward;
 			const auto up = cross(shape.right, forward);
-			const auto apex_offset = std::max(source.apexOffset[0], 0.0f);
+			const auto apex_offset = shape.apex_offset;
 			const auto range = shape.far_distance - shape.near_distance;
 			light.cut_on = shape.near_distance;
 			light.cut_off = shape.far_distance;
@@ -510,7 +611,7 @@ namespace zonetool::t9::converter::t7::comworld
 			vec3 apex{};
 			for (auto i = 0; i < 3; i++)
 			{
-				apex[i] = source.origin[i] - forward[i] * apex_offset;
+				apex[i] = source.origin[i] + shape.middle[i] - forward[i] * apex_offset;
 			}
 
 			const auto near_plane = std::max(apex_offset + source.shadowNear, 1.0f);
@@ -531,7 +632,8 @@ namespace zonetool::t9::converter::t7::comworld
 			light.nonSunShadowTransform[3][2] = -depth_scale * dot(forward, apex) + depth_bias;
 			light.nonSunShadowTransform[3][3] = -dot(forward, apex);
 
-			const auto widest = std::max(shape.tangents[0], shape.tangents[1]);
+			const auto shift = std::sqrt(dot(shape.middle, shape.middle)) / std::max(shape.near_distance + apex_offset, 1.0f);
+			const auto widest = std::max(shape.tangents[0], shape.tangents[1]) + shift;
 			const auto cos_outer = 1.0f / std::sqrt(1.0f + widest * widest);
 			light.mShadowPenumbraRadius = get_shadow_softness(source, widest);
 			light.type = target::LIGHT_TYPE_SPOT;
@@ -541,7 +643,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.cosHalfFov = cos_outer;
 			light.cosHalfCull = cos_outer;
 			light.finalCosHalfFov = cos_outer;
-			light.roundness = 1.0f;
+			light.roundness = fills_box ? 0.0f : 1.0f; // 0 is a rectangle (sub_141C4F6A0)
 			light.superellipse[0] = shape.inner_scales[0];
 			light.superellipse[1] = 1.0f;
 			light.superellipse[2] = shape.inner_scales[1];
@@ -551,7 +653,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.bulbDirAndLength[3] = 0.0f;
 			if (source.isBoxed)
 			{
-				light.cullRadius = light.cut_off * std::sqrt(1.0f + shape.tangents[0] * shape.tangents[0] + shape.tangents[1] * shape.tangents[1]);
+				light.cullRadius = (light.cut_off + apex_offset) * std::sqrt(1.0f + shape.tangents[0] * shape.tangents[0] + shape.tangents[1] * shape.tangents[1]) + std::sqrt(dot(shape.middle, shape.middle));
 				set_boxed_cull_bounds(light, source, shape, up);
 			}
 
@@ -609,7 +711,7 @@ namespace zonetool::t9::converter::t7::comworld
 			return convert_omni(light);
 		}
 
-		return convert_spot(light.isBoxed && !has_shadow(light) ? center_in_box(light) : light);
+		return convert_spot(light.isBoxed && !has_shadow(light) && !is_box_filling(light) ? center_in_box(light) : light);
 	}
 
 	const Lighting* find_lighting(const Districts* asset)
