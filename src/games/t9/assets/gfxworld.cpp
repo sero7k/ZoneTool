@@ -74,7 +74,7 @@ namespace zonetool::t9
 				}
 			}
 
-			read_list(reader, instance.values, 3);
+			read_list(reader, instance.ranges, 3);
 			read_runtime_list(reader, instance.runtimeData1, 63);
 			read_runtime_list(reader, instance.runtimeData2, 63);
 		}
@@ -94,7 +94,7 @@ namespace zonetool::t9
 				for (auto i = 0ull; i < data->images.count; i++)
 				{
 					reader.read_asset(ASSET_TYPE_IMAGE, images[i].image);
-					read_list(reader, images[i].values, 3);
+					read_list(reader, images[i].patchInstanceCounts, 3);
 				}
 			}
 
