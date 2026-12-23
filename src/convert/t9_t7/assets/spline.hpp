@@ -9,10 +9,13 @@ namespace zonetool::t9::converter::t7::spline
 		std::array<float, 3> tangent;
 	};
 
+	const GfxWorldSplineModel* find_model(const GfxWorld* world, std::uint32_t index);
+	const GfxWorldSplineModel* find_decal_model(const GfxWorld* world, std::uint32_t index);
+
 	class deformer
 	{
 	public:
-		deformer(const GfxWorld* world, std::uint32_t index);
+		deformer(const GfxWorld* world, const GfxWorldSplineModel* entry);
 
 		explicit operator bool() const
 		{

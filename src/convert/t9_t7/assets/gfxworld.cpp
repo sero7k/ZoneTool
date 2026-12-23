@@ -547,6 +547,103 @@ namespace zonetool::t9::converter::t7::gfxworld
 				materials.size(), rotated);
 		}
 
+		void add_ground_decals(const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator) // drawn as volume decals
+		{
+			const auto depth = 8.0f; // TODO: T9 spline decal depth
+			std::unordered_map<const Material*, target::Material*> materials;
+			const auto add_box = [&](const Material* source_material, const std::array<float, 3>& origin, const std::array<std::array<float, 3>, 3>& axes, const std::array<float, 3>& half,
+				const float first_v, const float last_v)
+			{
+				const auto [entry, is_new] = materials.try_emplace(source_material);
+				if (const auto name = is_new ? material::dump_volume_decal(source_material) : std::string(); !name.empty())
+				{
+					entry->second = allocator.allocate<target::Material>();
+					entry->second->info.name = allocator.duplicate_string(name);
+				}
+
+				if (!entry->second)
+				{
+					return;
+				}
+
+				auto& decal = geometry.volume_decals.emplace_back();
+				decal = {};
+				for (auto row = 0; row < 3; row++)
+				{
+					std::ranges::copy(axes[row], decal.localToWld[row]);
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						decal.wldToLocal[axis][row] = axes[row][axis];
+						decal.wldToLocal[3][row] -= axes[row][axis] * origin[axis];
+					}
+				}
+
+				std::ranges::copy(origin, decal.localToWld[3]);
+				std::ranges::copy(half, decal.halfExtents);
+				std::ranges::fill(decal.edgeFeather, 0.0f);
+				decal.revealTextureUV[2] = 1.0f;
+				decal.revealTextureUV[3] = 1.0f;
+				decal.uvBaseAndScale[1] = first_v;
+				decal.uvBaseAndScale[2] = 1.0f;
+				decal.uvBaseAndScale[3] = last_v - first_v;
+				decal.material = entry->second;
+				decal.boundSphereRadius = std::hypot(half[0], half[1], half[2]);
+			};
+
+			const auto before = geometry.volume_decals.size();
+			for (auto i = 0u; source->decals.values && i < source->decals.count; i++)
+			{
+				const auto& decal = source->decals.values[i];
+				if (!decal.material)
+				{
+					continue;
+				}
+
+				const auto across = normalize({decal.axes[0][0], decal.axes[0][1], 0.0f});
+				const auto along = normalize({decal.axes[1][0], decal.axes[1][1], 0.0f});
+				const std::array up{0.0f, 0.0f, across[0] * along[1] - across[1] * along[0]};
+				add_box(decal.material, {decal.origin[0], decal.origin[1], decal.origin[2]}, {up, across, along},
+					{decal.halfExtents[2], std::hypot(decal.axes[0][0], decal.axes[0][1]), std::hypot(decal.axes[1][0], decal.axes[1][1])}, 0.0f, 1.0f);
+			}
+
+			for (auto i = 0u; source->splineDecals.values && i < source->splineDecals.count; i++)
+			{
+				const auto& decal = source->splineDecals.values[i];
+				const auto* model = spline::find_decal_model(source, decal.splineModel);
+				const spline::deformer deformer(source, model);
+				if (!decal.material || !deformer)
+				{
+					continue;
+				}
+
+				const auto steps = 6;
+				const auto get_point = [&](const int step)
+				{
+					return deformer.apply({{model->halfLength * (2.0f * step / steps - 1.0f), 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}});
+				};
+				for (auto step = 0; step < steps; step++)
+				{
+					const auto first = get_point(step);
+					const auto last = get_point(step + 1);
+					std::array<float, 3> delta{}, origin{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						delta[axis] = last.position[axis] - first.position[axis];
+						origin[axis] = (last.position[axis] + first.position[axis]) * 0.5f;
+					}
+
+					const auto along = normalize(delta);
+					const auto across = normalize({along[1] * first.normal[2] - along[2] * first.normal[1], along[2] * first.normal[0] - along[0] * first.normal[2],
+						along[0] * first.normal[1] - along[1] * first.normal[0]});
+					const std::array up{across[1] * along[2] - across[2] * along[1], across[2] * along[0] - across[0] * along[2], across[0] * along[1] - across[1] * along[0]};
+					add_box(decal.material, origin, {up, across, along}, {depth * model->scale, model->halfWidth * model->scale, std::hypot(delta[0], delta[1], delta[2]) * 0.5f},
+						static_cast<float>(step) / steps, static_cast<float>(step + 1) / steps);
+				}
+			}
+
+			ZONETOOL_INFO("gfxworld: %zu boxes for %u ground decals and %u spline decals", geometry.volume_decals.size() - before, source->decals.count, source->splineDecals.count);
+		}
+
 		void add_glass_models(const GfxWorld* source, const std::vector<glasses::pane>& panes, world_geometry& geometry, utils::memory::allocator& allocator)
 		{
 			const auto& data = source->vertexData;
@@ -752,7 +849,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					found->second = xmodel::read_surfaces(model, far_away);
 				}
 
-				const spline::deformer deformer(source, instance.deformation_index);
+				const spline::deformer deformer(source, spline::find_model(source, instance.deformation_index));
 				if (!deformer || found->second.empty())
 				{
 					skipped++;
@@ -1731,6 +1828,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_glass_models(source, panes, geometry, allocator);
 		add_brush_entity_models(brush_meshes, geometry);
 		add_volume_decals(source, geometry, map_name, allocator);
+		add_ground_decals(source, geometry, allocator);
 		world->volumeDecalCount = static_cast<unsigned int>(geometry.volume_decals.size());
 		world->volumeDecals = copy_array(geometry.volume_decals.data(), geometry.volume_decals.size(), allocator);
 		build_draw(source, geometry, *world, allocator);

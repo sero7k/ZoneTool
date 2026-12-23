@@ -340,11 +340,11 @@ namespace zonetool::t9
 			}
 		}
 
-		if (const auto refs = read_list(reader, asset->materialRefs, 7))
+		if (const auto decals = read_list(reader, asset->splineDecals, 7))
 		{
-			for (auto i = 0u; i < asset->materialRefs.count; i++)
+			for (auto i = 0u; i < asset->splineDecals.count; i++)
 			{
-				reader.read_asset(ASSET_TYPE_MATERIAL, refs[i].material);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material);
 			}
 		}
 

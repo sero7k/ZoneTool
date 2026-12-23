@@ -3890,6 +3890,7 @@ namespace zonetool::t9
 	enum GfxWorldBuffer
 	{
 		GFX_WORLD_BUFFER_SPLINE_MODELS = 0,
+		GFX_WORLD_BUFFER_SPLINE_DECALS = 1,
 		GFX_WORLD_BUFFER_SPLINE_NODES = 2,
 	};
 
@@ -3916,7 +3917,17 @@ namespace zonetool::t9
 		std::uint32_t firstNode;
 		std::uint32_t endNode;
 		std::uint32_t axis;
-		char __pad1[0x34];
+		char __pad1[0x10];
+		float halfLength; // decals only
+		char __pad2[0xC];
+		float halfWidth;
+		char __pad3[0x10];
+	};
+
+	struct GfxWorldSplineDecalModel
+	{
+		GfxWorldSplineModel model;
+		char __pad0[0x24];
 	};
 
 	struct GfxWorldSplineNode
@@ -4002,16 +4013,22 @@ namespace zonetool::t9
 
 	struct GfxWorldDecal
 	{
-		char __pad0[0x48];
+		float halfExtents[3];
+		float origin[3];
+		float axes[2][2];
+		char __pad0[0x20];
 		Material* material;
 		char __pad1[0x8];
 	};
 
-	struct GfxWorldMaterialRef
+	struct GfxWorldSplineDecal
 	{
-		char __pad0[0x20];
+		std::uint32_t splineModel;
+		std::uint32_t unknown4;
+		float halfExtents[3];
+		float origin[3];
 		Material* material;
-		char __pad1[0x8];
+		char __pad0[0x8];
 	};
 
 	struct GfxWorldProbeList
@@ -4152,7 +4169,7 @@ namespace zonetool::t9
 		GfxImage* volumeDecalRevealTexture;
 		char __pad2[0x18];
 		GfxArray<GfxWorldDecal> decals;
-		GfxArray<GfxWorldMaterialRef> materialRefs;
+		GfxArray<GfxWorldSplineDecal> splineDecals;
 		std::uint8_t* data1;
 		std::uint32_t data1Size;
 		char __pad3[0x4];
@@ -4285,6 +4302,7 @@ namespace zonetool::t9
 
 	assert_sizeof(GfxBuffer, 0x38);
 	assert_sizeof(GfxWorldSplineModel, 0x64);
+	assert_sizeof(GfxWorldSplineDecalModel, 0x88);
 	assert_sizeof(GfxWorldSplineNode, 0xC0);
 	assert_sizeof(KlfEntry, 0x2C8);
 	assert_sizeof(Klf, 0x58);
@@ -4441,7 +4459,7 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldToneTrim, 0xFD0);
 	assert_sizeof(GfxWorldColorRecord, 0x2B0);
 	assert_sizeof(GfxWorldDecal, 0x58);
-	assert_sizeof(GfxWorldMaterialRef, 0x30);
+	assert_sizeof(GfxWorldSplineDecal, 0x30);
 	assert_sizeof(GfxWorldProbeList, 0x20);
 	assert_sizeof(GfxWorldProbeIndexList, 0x28);
 	assert_sizeof(GfxWorldVolume, 0xA0);

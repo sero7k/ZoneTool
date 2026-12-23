@@ -250,7 +250,7 @@ namespace zonetool::t9::converter::t7::minimap
 
 			if (instance.deformation_index != 0xFFFFFFFF)
 			{
-				const spline::deformer deformer(world, instance.deformation_index);
+				const spline::deformer deformer(world, spline::find_model(world, instance.deformation_index));
 				auto first = true;
 				for (const auto& [triangle, material] : found->second)
 				{

@@ -90,18 +90,25 @@ namespace zonetool::t9::converter::t7::spline
 		}
 	}
 
-	deformer::deformer(const GfxWorld* world, const std::uint32_t index)
+	const GfxWorldSplineModel* find_model(const GfxWorld* world, const std::uint32_t index)
 	{
 		const auto* models = world->draw.buffers[GFX_WORLD_BUFFER_SPLINE_MODELS];
-		const auto* spline_nodes = world->draw.buffers[GFX_WORLD_BUFFER_SPLINE_NODES];
-		if (!models || !spline_nodes || !models->data || !spline_nodes->data || models->stride != sizeof(GfxWorldSplineModel)
-			|| spline_nodes->stride != sizeof(GfxWorldSplineNode) || index >= models->count)
-		{
-			return;
-		}
+		return models && models->data && models->stride == sizeof(GfxWorldSplineModel) && index < models->count
+			? reinterpret_cast<const GfxWorldSplineModel*>(models->data) + index : nullptr;
+	}
 
-		const auto* entry = reinterpret_cast<const GfxWorldSplineModel*>(models->data) + index;
-		if (entry->firstNode >= entry->endNode || entry->endNode > spline_nodes->count || entry->length <= 0.0f)
+	const GfxWorldSplineModel* find_decal_model(const GfxWorld* world, const std::uint32_t index)
+	{
+		const auto* models = world->draw.buffers[GFX_WORLD_BUFFER_SPLINE_DECALS];
+		return models && models->data && models->stride == sizeof(GfxWorldSplineDecalModel) && index < models->count
+			? &(reinterpret_cast<const GfxWorldSplineDecalModel*>(models->data) + index)->model : nullptr;
+	}
+
+	deformer::deformer(const GfxWorld* world, const GfxWorldSplineModel* entry)
+	{
+		const auto* spline_nodes = world->draw.buffers[GFX_WORLD_BUFFER_SPLINE_NODES];
+		if (!entry || !spline_nodes || !spline_nodes->data || spline_nodes->stride != sizeof(GfxWorldSplineNode) || entry->firstNode >= entry->endNode
+			|| entry->endNode > spline_nodes->count || entry->length <= 0.0f)
 		{
 			return;
 		}
