@@ -23,6 +23,7 @@ namespace zonetool::t9::converter::t7
 				{"clear_red", &settings.sky_clear[0]},
 				{"clear_green", &settings.sky_clear[1]},
 				{"clear_blue", &settings.sky_clear[2]},
+				{"sun_glow", &settings.sun_glow},
 				{"sun_red", &settings.sun_light[0]},
 				{"sun_green", &settings.sun_light[1]},
 				{"sun_blue", &settings.sun_light[2]},
