@@ -128,8 +128,8 @@ namespace zonetool::t9
 			reader.pop_stream();
 		}
 
-		reader.read_array(asset->values1, 3, asset->values1Count);
-		reader.read_array(asset->values2, 3, asset->values2Count);
+		reader.read_array(asset->shots, 3, asset->shotCount);
+		reader.read_array(asset->events, 3, asset->eventCount);
 	}
 
 	void xcam::read(auto& reader, XCam* asset)

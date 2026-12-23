@@ -91,6 +91,7 @@ namespace zonetool::t9::converter::t7::material
 	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
 	const Material* apply_overrides(const Material* source, override_list overrides);
 	std::string dump(const Material* asset);
+	std::string dump_siege(const Material* asset);
 	std::string dump_world(const Material* asset);
 	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, bool overlay);
 	std::string dump_cable();

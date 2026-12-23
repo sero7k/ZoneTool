@@ -1396,6 +1396,7 @@ namespace zonetool::t7
 	enum XSurfaceFlags : uint16_t
 	{
 		XSURFACE_FLAG_SKINNED = 0x2,
+		XSURFACE_FLAG_SIEGE = 0x8,
 
 		XSURFACE_FLAG_STREAMED = 0x20,
 		XSURFACE_FLAG_BLENDED = 0x80,
@@ -5142,33 +5143,47 @@ namespace zonetool::t7
 		uint16_t numOmniShadowSlices;
 	};
 
-	struct SAnimUnknown10
+	struct GfxSiegeAnimCompressed
 	{
-		char* unknown0;
-		std::uint16_t* unknown8;
-		std::uint16_t* unknown10;
-		char* unknown18;
-		char* unknown20;
-		char* unknown28;
-		std::uint32_t unknown0Count;
-		std::uint32_t unknown8Count;
-		std::uint32_t unknown10Count;
+		char* parts;
+		std::uint16_t* rotationTimes;
+		std::uint16_t* translationTimes;
+		char* rotationKeys;
+		char* translationKeys;
+		char* pivots;
+		std::uint32_t partCount;
+		std::uint32_t rotationKeyCount;
+		std::uint32_t translationKeyCount;
 		char unknown3C[4];
 	};
 
-	struct SAnimUnknown8
+	struct GfxSiegeAnimUncompressed // pivots, then a row of rotations and a row of translations for each frame
 	{
 		StreamWrappedBuffer stream;
-		char unknown40[0x48];
+		void* views[3];
+		std::uint32_t pivotPitch;
+		std::uint32_t rotationPitch;
+		std::uint32_t translationPitch;
+		std::uint32_t pivotOffset;
+		std::uint32_t rotationOffset;
+		std::uint32_t translationOffset;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		std::uint32_t dataSize;
+		std::uint32_t rotationFormat;
+		std::uint32_t translationFormat;
+		std::uint32_t unknown84;
 	};
 
-	struct SAnimUnknown18
+	struct GfxSiegeAnimShot
 	{
-		char unknown0[8];
+		std::uint16_t startFrame;
+		std::uint16_t endFrame;
+		std::uint32_t unknown4;
 		scr_string_t name;
 	};
 
-	struct SAnimUnknown20
+	struct GfxSiegeAnimEvent
 	{
 		char unknown0[0x10];
 		scr_string_t unknown10[3];
@@ -5177,18 +5192,23 @@ namespace zonetool::t7
 	struct SAnim
 	{
 		const char* name;
-		SAnimUnknown8* unknown8;
-		SAnimUnknown10* unknown10;
-		SAnimUnknown18* unknown18;
-		SAnimUnknown20* unknown20;
-		char unknown28[0x2C];
-		std::uint32_t unknown28Count;
-		char unknown58[8];
+		GfxSiegeAnimUncompressed* uncompressed;
+		GfxSiegeAnimCompressed* compressed;
+		GfxSiegeAnimShot* shots;
+		GfxSiegeAnimEvent* events;
+		float mins[3];
+		float maxs[3];
+		float center[3];
+		float radiusSquared;
+		std::uint32_t unknown50;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		float rate;
 		scr_string_t unknown60;
-		char unknown64[2];
-		std::uint16_t unknown18Count;
+		std::uint16_t flags;
+		std::uint16_t shotCount;
 		char unknown68[4];
-		std::uint16_t unknown20Count;
+		std::uint16_t eventCount;
 		char unknown6E[2];
 	};
 
@@ -6390,8 +6410,8 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxVolumeDecal) == 0xB8);
 	static_assert(sizeof(GfxInteractiveWaveWaterData) == 0x88);
 	static_assert(sizeof(GfxInteractiveWaveWater) == 0xC0);
-	static_assert(sizeof(SAnimUnknown10) == 0x40);
-	static_assert(sizeof(SAnimUnknown8) == 0x88);
+	static_assert(sizeof(GfxSiegeAnimCompressed) == 0x40);
+	static_assert(sizeof(GfxSiegeAnimUncompressed) == 0x88);
 	static_assert(sizeof(SAnim) == 0x70);
 	static_assert(offsetof(GfxWorld, streamInfo) == 0x20);
 	static_assert(offsetof(GfxWorld, coronas) == 0xE0);

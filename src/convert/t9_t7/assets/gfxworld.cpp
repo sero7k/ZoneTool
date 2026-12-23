@@ -11,6 +11,7 @@
 #include "placed_models.hpp"
 #include "material.hpp"
 #include "scene_props.hpp"
+#include "siege.hpp"
 #include "spline.hpp"
 #include "sun.hpp"
 #include "terrain.hpp"
@@ -44,6 +45,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		struct world_geometry
 		{
 			std::vector<target::GfxStaticModelDrawInst> smodels;
+			std::vector<siege::playing_model> siege_models;
 			std::vector<target::GfxSurface> surfaces;
 			std::vector<target::GfxSurface> brush_surfaces;
 			std::vector<target::GfxBrushModel> brush_models;
@@ -801,6 +803,16 @@ namespace zonetool::t9::converter::t7::gfxworld
 				expand_bounds(geometry.mins, geometry.maxs, converted.mins);
 				expand_bounds(geometry.mins, geometry.maxs, converted.maxs);
 				converted.model = found->second;
+				if (const auto* animation = siege::find_animation(source, instance.placement))
+				{
+					if (const auto name = siege::dump_model(model, animation->anim); !name.empty())
+					{
+						converted.model = allocator.allocate<target::XModel>();
+						converted.model->name = allocator.duplicate_string(name);
+						geometry.siege_models.push_back({static_cast<std::uint32_t>(geometry.smodels.size() - 1), animation});
+					}
+				}
+
 				converted.flags = 4; // stock majority (mp_nuketown_x 2421 of 4201)
 				converted.umbraGateId = -1;
 				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
@@ -1744,6 +1756,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		world->volumeDecals = copy_array(geometry.volume_decals.data(), geometry.volume_decals.size(), allocator);
 		build_draw(source, geometry, *world, allocator);
 		build_dpvs(geometry, *world, allocator);
+		siege::build(geometry.siege_models, *world, allocator);
 		build_cells(geometry, *world, dynents::count(clip_map), allocator);
 		build_stream_info(geometry, *world, allocator);
 		build_umbra_tome(geometry, *world, allocator);

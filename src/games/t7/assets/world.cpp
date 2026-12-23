@@ -386,32 +386,32 @@ namespace zonetool::t7
 	void sanim::read(auto& reader, SAnim* asset)
 	{
 		reader.read_string(asset->name);
-		if (const auto data = reader.read_single(asset->unknown8, 7))
+		if (const auto data = reader.read_single(asset->uncompressed, 7))
 		{
 			read_stream_buffer(reader, data->stream);
 		}
 
-		if (const auto data = reader.read_single(asset->unknown10, 7))
+		if (const auto data = reader.read_single(asset->compressed, 7))
 		{
-			reader.read_stream(data->unknown0, 3, 0xC, data->unknown0Count);
-			reader.read_array(data->unknown8, 1, data->unknown8Count);
-			reader.read_array(data->unknown10, 1, data->unknown10Count);
-			reader.read_stream(data->unknown18, 3, 0x30, data->unknown8Count);
-			reader.read_stream(data->unknown20, 3, 0x24, data->unknown10Count);
-			reader.read_stream(data->unknown28, 15, 0x10, asset->unknown28Count);
+			reader.read_stream(data->parts, 3, 0xC, data->partCount);
+			reader.read_array(data->rotationTimes, 1, data->rotationKeyCount);
+			reader.read_array(data->translationTimes, 1, data->translationKeyCount);
+			reader.read_stream(data->rotationKeys, 3, 0x30, data->rotationKeyCount);
+			reader.read_stream(data->translationKeys, 3, 0x24, data->translationKeyCount);
+			reader.read_stream(data->pivots, 15, 0x10, asset->partCount);
 		}
 
-		if (const auto entries = reader.read_array(asset->unknown18, 3, asset->unknown18Count))
+		if (const auto entries = reader.read_array(asset->shots, 3, asset->shotCount))
 		{
-			for (auto i = 0u; i < asset->unknown18Count; i++)
+			for (auto i = 0u; i < asset->shotCount; i++)
 			{
 				reader.read_script_string(entries[i].name);
 			}
 		}
 
-		if (const auto entries = reader.read_array(asset->unknown20, 3, asset->unknown20Count))
+		if (const auto entries = reader.read_array(asset->events, 3, asset->eventCount))
 		{
-			for (auto i = 0u; i < asset->unknown20Count; i++)
+			for (auto i = 0u; i < asset->eventCount; i++)
 			{
 				reader.read_script_strings(entries[i].unknown10, 3);
 			}

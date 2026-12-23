@@ -180,7 +180,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			root.weights[0] = 0xFF;
 			std::vector<XSurfaceWeights> weights(entry.vertCount, root);
 			const auto start = surface->weightsOffset + entry.vertexStart * sizeof(XSurfaceWeights);
-			if (!surface->weightsOffset || start + entry.vertCount * sizeof(XSurfaceWeights) > data.size())
+			if (!surface->weightsOffset || entry.vertexStart + entry.vertCount > surface->skinVertCount || start + entry.vertCount * sizeof(XSurfaceWeights) > data.size())
 			{
 				return weights;
 			}
@@ -262,7 +262,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			const std::uint32_t bone_count, const physical_options* physics, utils::memory::allocator& allocator)
+			const std::uint32_t bone_count, const physical_options* physics, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -363,9 +363,9 @@ namespace zonetool::t9::converter::t7::xmodel
 				{
 					last_entry = part.entry;
 					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
-					if (bone_count > 1 && !groups)
+					if ((bone_count > 1 || siege_parts) && !groups)
 					{
-						const auto entry_weights = read_weights(mesh->surface, *data, entry, bone_count);
+						const auto entry_weights = read_weights(mesh->surface, *data, entry, std::max(bone_count, siege_parts));
 						weights.insert(weights.end(), entry_weights.begin(), entry_weights.end());
 					}
 
@@ -423,8 +423,9 @@ namespace zonetool::t9::converter::t7::xmodel
 						}
 					}
 				}
-				else if (weights.empty())
+				else if (weights.empty() || siege_parts)
 				{
+					surface.flags = static_cast<target::XSurfaceFlags>(siege_parts ? target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_SIEGE : 0);
 					surface.vertListCount = 1;
 					surface.vertList = allocator.allocate<target::XRigidVertList>();
 					surface.vertList->vertCount = entry.vertCount;
@@ -754,6 +755,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, material_name, nullptr);
 	}
 
+	bool dump_siege(const XModel* asset, const std::string& output_name, const std::uint32_t part_count)
+	{
+		return dump(asset, output_name, {}, nullptr, nullptr, part_count);
+	}
+
 	bool dump_animated(const XModel* asset, const std::string& output_name)
 	{
 		return dump(asset, output_name, {}, find_skeleton(asset));
@@ -764,7 +770,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, &options);
 	}
 
-	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics)
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
+		const std::uint32_t siege_parts)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -794,7 +801,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<converted_mesh> meshes;
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, siege_parts, allocator);
 			if (mesh)
 			{
 				meshes.emplace_back(std::move(*mesh));
@@ -808,7 +815,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(physics->wreck, name, slots[detail], i, bounds, bone_count, &wreck, allocator))
+				if (auto mesh = convert_mesh(physics->wreck, name, slots[detail], i, bounds, bone_count, &wreck, 0, allocator))
 				{
 					append_mesh(meshes[i], *mesh, allocator);
 				}
@@ -871,7 +878,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; i < mesh.materials.size(); i++)
 			{
 				auto* reference = allocator.allocate<target::Material>();
-				reference->info.name = allocator.duplicate_string(material_name.empty() ? material::dump(mesh.materials[i]) : material_name);
+				reference->info.name = allocator.duplicate_string(!material_name.empty() ? material_name : siege_parts ? material::dump_siege(mesh.materials[i]) : material::dump(mesh.materials[i]));
 				materials.materials[i] = reference;
 				materials.himipInvSqRadii[i] = i < mesh.uv_densities.size() ? mesh.uv_densities[i] : 0.0f;
 			}
@@ -887,7 +894,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
 		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
-		converted->flags = skeleton ? 0x4000000 : material_name.empty() ? 0x4200000 : 0x200004; // stock animated props, stock sky models
+		converted->flags = skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock animated props, stock siege models, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],
