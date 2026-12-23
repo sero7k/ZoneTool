@@ -1074,7 +1074,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
 			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, allocator);
-			if (mesh)
+			const auto is_repeated = mesh && !meshes.empty() && mesh->area == meshes.back().area && mesh->positions == meshes.back().positions && mesh->indices == meshes.back().indices;
+			if (mesh && !is_repeated) // equal triangle areas, only the last one is drawn (sub_142358DB0)
 			{
 				meshes.emplace_back(std::move(*mesh));
 			}
