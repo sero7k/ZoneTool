@@ -157,6 +157,7 @@ namespace zonetool::t9::converter::t7::comworld
 			float far_ramp;
 			std::array<float, 2> tangents;
 			std::array<float, 2> inner_scales;
+			float strength = 1.0f;
 		};
 
 		struct box_side
@@ -215,6 +216,101 @@ namespace zonetool::t9::converter::t7::comworld
 			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {inner_scale, inner_scale}};
 		}
 
+		float smoothstep(const float value)
+		{
+			const auto t = std::clamp(value, 0.0f, 1.0f);
+			return t * t * (3.0f - 2.0f * t);
+		}
+
+		struct range_sample
+		{
+			float depth; // share of the range
+			float tangent;
+			float light;
+			float weight;
+		};
+
+		std::vector<range_sample> get_range_samples(const ComPrimaryLight& light, const float fade) // T9 fades with the squared distance (0066_19ABC)
+		{
+			const auto depths = 14;
+			const auto angles = 48;
+			const auto cos_outer = light.coneEnabled ? light.cosHalfFovOuter : 0.0f;
+			const auto feather = std::max(light.feather, 0.01f);
+			const auto inner = 1.0f - fade;
+			std::vector<range_sample> samples;
+			for (auto i = 0; i < depths; i++)
+			{
+				const auto depth = 0.2f + 0.7f * (static_cast<float>(i) + 0.5f) / depths;
+				for (auto k = 0; k < angles; k++)
+				{
+					const auto angle = (static_cast<float>(k) + 0.5f) / angles * std::numbers::pi_v<float> * 80.0f / 180.0f;
+					const auto cosine = std::cos(angle);
+					const auto distance = depth / cosine;
+					const auto cone = light.coneEnabled ? std::clamp((cosine - cos_outer) / ((1.0f - cos_outer) * feather), 0.0f, 1.0f) : 1.0f;
+					const auto emitter = light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? cosine : 1.0f;
+					const auto value = cone * cone * emitter * smoothstep((1.0f - distance * distance) / std::max(1.0f - inner * inner, 0.001f));
+					samples.push_back({depth, std::tan(angle), std::sqrt(value), std::sin(angle) / (distance * distance)});
+				}
+			}
+
+			return samples;
+		}
+
+		void fit_range(spot_shape& shape, const ComPrimaryLight& light) // BO3 fades along the axis (00439d68), a wide lamp would reach far past its range
+		{
+			const auto reach = shape.far_distance;
+			const auto samples = get_range_samples(light, shape.far_ramp / reach);
+			const std::array<float, 5> lowest{0.1f, 0.02f, 0.6f, 0.1f, 0.4f};
+			const std::array<float, 5> highest{6.0f, 0.98f, 1.2f, 1.2f, 1.3f};
+			std::array<float, 5> values{shape.tangents[0], shape.inner_scales[0], 1.0f, shape.far_ramp / reach, 1.0f}; // tangent, inner scale, far end, ramp, strength
+			const auto get_error = [&](const std::array<float, 5>& v)
+			{
+				auto error = 0.0f;
+				for (const auto& sample : samples)
+				{
+					const auto cone = smoothstep((1.0f - sample.tangent / v[0]) / (1.0f - v[1]));
+					const auto value = v[4] * cone * smoothstep((v[2] - sample.depth) / v[3]);
+					const auto difference = std::sqrt(value) - sample.light;
+					error += difference * difference * sample.weight;
+				}
+
+				return error;
+			};
+
+			auto error = get_error(values);
+			std::array<float, 5> steps{0.2f, 0.2f, 0.1f, 0.2f, 0.2f};
+			while (steps[0] > 0.01f)
+			{
+				auto improved = false;
+				for (auto i = 0; i < 5; i++)
+				{
+					for (const auto side : {1.0f, -1.0f})
+					{
+						auto next = values;
+						next[i] = std::clamp(next[i] + side * steps[i], lowest[i], highest[i]);
+						if (const auto next_error = get_error(next); next_error < error)
+						{
+							error = next_error;
+							values = next;
+							improved = true;
+							break;
+						}
+					}
+				}
+
+				if (!improved)
+				{
+					std::ranges::transform(steps, steps.begin(), [](const float step) { return step * 0.5f; });
+				}
+			}
+
+			shape.tangents = {values[0], values[0]};
+			shape.inner_scales = {values[1], values[1]};
+			shape.far_distance = values[2] * reach;
+			shape.far_ramp = values[3] * reach;
+			shape.strength = values[4];
+		}
+
 		float get_emitter_share(const ComPrimaryLight& light) // a T9 area falls with the cosine at its plane (0066_19ABC), a BO3 spot does not (00439d68)
 		{
 			const auto shape = get_cone_shape(light);
@@ -226,9 +322,8 @@ namespace zonetool::t9::converter::t7::comworld
 			{
 				const auto angle = (static_cast<float>(i) + 0.5f) / 256.0f * std::numbers::pi_v<float> / 2.0f;
 				const auto ramp = light.coneEnabled ? std::clamp((std::cos(angle) - cos_outer) / ((1.0f - cos_outer) * feather), 0.0f, 1.0f) : 1.0f;
-				const auto edge = std::clamp((1.0f - std::tan(angle) / shape.tangents[0]) / (1.0f - shape.inner_scales[0]), 0.0f, 1.0f);
 				source_sum += ramp * ramp * std::cos(angle) * std::sin(angle);
-				target_sum += edge * edge * (3.0f - 2.0f * edge) * std::sin(angle);
+				target_sum += smoothstep((1.0f - std::tan(angle) / shape.tangents[0]) / (1.0f - shape.inner_scales[0])) * std::sin(angle);
 			}
 
 			return target_sum > 0.0f ? std::min(source_sum / target_sum, 1.0f) : 1.0f;
@@ -391,13 +486,17 @@ namespace zonetool::t9::converter::t7::comworld
 			auto converted = convert_omni(source);
 			auto& light = converted.config;
 
-			if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			if (!source.isBoxed)
 			{
-				const auto share = get_emitter_share(source);
-				std::ranges::transform(light._color, light._color, [&](const float value) { return value * share; });
+				fit_range(shape, source);
+			}
+			else if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			{
+				shape.strength = get_emitter_share(source);
 			}
 
-			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			std::ranges::transform(light._color, light._color, [&](const float value) { return value * shape.strength; });
 			set_cookie(converted, source, shape);
 			const auto& forward = shape.forward;
 			const auto up = cross(shape.right, forward);
