@@ -399,7 +399,6 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				{"tonemapwhite", "tonemapwhitepoint"},
 				{"tonemapblack", "tonemapblackpoint"},
 				{"sunsamplesizenear", "sunshadowsamplesizenear"},
-				{"ssaostrength", "r_ssaostrength"},
 				{"mdaooccluderculldistance", "r_mdaoculldistance"},
 				{"mdaooccluderfadeoutstartdistance", "r_mdaofadeoutdistance"},
 			};
@@ -446,7 +445,6 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			const auto color = vision_vector(values, "fogColor", "1 1 1");
 			const auto sun_color = vision_vector(values, "fogSunColor", "1 1 1");
 			const auto sun_dir = vision_vector(values, "fogSunDir", "1 0 0");
-			const auto sun_enabled = values.contains("fogSunDensity") && values.contains("fogSunColor");
 
 			const auto intensity_to_ev = [](const float intensity)
 			{
@@ -454,6 +452,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			};
 			const auto raw_color = std::strtof(vision_value(values, "fogColorIntensity", "1").data(), nullptr);
 			const auto raw_sun = std::strtof(vision_value(values, "fogSunColorIntensity", "1").data(), nullptr);
+			const auto sun_enabled = values.contains("fogSunDensity") && values.contains("fogSunColor") && raw_sun > 0.0f;
 			const auto hdr_color = intensity_to_ev(raw_color);
 			const auto hdr_sun = intensity_to_ev(raw_sun);
 
@@ -495,7 +494,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 
 		std::string make_art_script(const std::string& map)
 		{
-			return std::format("main()\n{{\n    level.tweakfile = 1;\n    maps\\createart\\{}_fog_hdr::main();\n}}\n", map);
+			return std::format("main()\n{{\n    level.tweakfile = 1;\n    maps\\createart\\{0}_fog_hdr::main();\n    visionsetnaked( \"{0}\", 0 );\n}}\n", map);
 		}
 
 		std::string strip_line(std::string line)
