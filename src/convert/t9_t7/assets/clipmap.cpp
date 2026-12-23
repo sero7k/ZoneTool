@@ -224,11 +224,39 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 		}
 
-		std::vector<mesh_brush> read_world_brushes(const ClipMapMesh& mesh, const std::string& map_name)
+		std::vector<brush_side> read_brush_sides(const ClipMapMesh& mesh, const ClipMapTable* table, const std::uint32_t index)
+		{
+			std::vector<brush_side> sides;
+			if (!mesh.bits || !mesh.values5 || !mesh.brushes)
+			{
+				return sides;
+			}
+
+			const auto plane_count = mesh.brushes[index].flags >> 26;
+			for (auto i = 0u; i < plane_count + 6; i++) // -x, +x, -y, +y, -z, +z, planes
+			{
+				const auto slot = mesh.values5[index] + i;
+				const auto surface = static_cast<std::uint32_t>(mesh.bits[slot / 6] >> (slot % 6 * 10)) & 0x3FF;
+				auto& side = sides.emplace_back();
+				side.surface_flags = get_surface_material(table, surface).surface_flags;
+				if (i < 6)
+				{
+					side.normal[i / 2] = i % 2 ? 1.0f : -1.0f;
+				}
+				else if (mesh.planes && mesh.brushFirstPlane)
+				{
+					std::copy_n(mesh.planes[mesh.brushFirstPlane[index] + i - 6], 3, side.normal.begin());
+				}
+			}
+
+			return sides;
+		}
+
+		std::vector<mesh_brush> read_world_brushes(const ClipMapMesh& mesh, const ClipMapTable* table, const std::string& map_name)
 		{
 			auto skipped = 0u;
 			auto empty = 0u;
-			auto brushes = read_mesh_brushes(mesh, skipped, empty);
+			auto brushes = read_mesh_brushes(mesh, table, skipped, empty);
 			ZONETOOL_INFO("clipmap \"%s\": %zu world brushes, %u with no contents left out", map_name.data(), brushes.size(), empty);
 			if (skipped)
 			{
@@ -638,11 +666,6 @@ namespace zonetool::t9::converter::t7::clipmap
 			std::vector<target::cmodel_t> models;
 		};
 
-		int get_surface_flags(const std::uint32_t contents)
-		{
-			return contents & target::CONTENTS_GLASS ? 0x900000 : 0; // TODO: T9 brush surface types, 0x900000 on every stock glass brush side
-		}
-
 		target::cplane_t make_plane(const hull_plane& source)
 		{
 			target::cplane_t plane{};
@@ -687,6 +710,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 
 			mesh_brush brush{contents, std::vector<vec3>(unique_points.begin(), unique_points.end())};
+			brush.sides.push_back({{}, get_surface_material(table, mesh.meshLeaves[0].surface).surface_flags});
 			for (const auto& point : brush.points)
 			{
 				brush.bounds.include(point);
@@ -717,7 +741,9 @@ namespace zonetool::t9::converter::t7::clipmap
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					brush.axial_cflags[side][axis] = static_cast<target::contents_t>(source.contents);
-					brush.axial_sflags[side][axis] = get_surface_flags(source.contents);
+					vec3 normal{};
+					normal[axis] = side ? 1.0f : -1.0f;
+					brush.axial_sflags[side][axis] = static_cast<int>(source.get_surface_flags(normal));
 				}
 			}
 
@@ -732,7 +758,8 @@ namespace zonetool::t9::converter::t7::clipmap
 				output.planes.push_back(make_plane(plane));
 				auto& side = output.sides.emplace_back();
 				side.cflags = static_cast<target::contents_t>(source.contents);
-				side.sflags = get_surface_flags(source.contents);
+				side.sflags = static_cast<int>(source.get_surface_flags({static_cast<float>(plane.normal[0]), static_cast<float>(plane.normal[1]),
+					static_cast<float>(plane.normal[2])}));
 			}
 
 			brush.numsides = static_cast<target::uint>(output.sides.size() - record.first_side);
@@ -859,7 +886,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		void add_submodel(submodel_collision& output, const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty,
 			unsigned int& hulls)
 		{
-			auto source_brushes = read_mesh_brushes(mesh, skipped, empty);
+			auto source_brushes = read_mesh_brushes(mesh, table, skipped, empty);
 			if (source_brushes.empty())
 			{
 				if (auto hull = read_mesh_hull(mesh, table))
@@ -965,7 +992,56 @@ namespace zonetool::t9::converter::t7::clipmap
 		}
 	}
 
-	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, unsigned int& skipped, unsigned int& empty)
+	std::uint32_t mesh_brush::get_surface_flags(const vec3& normal) const
+	{
+		const auto side = std::ranges::max_element(this->sides, {}, [&](const brush_side& candidate) { return dot(candidate.normal, normal); });
+		return side != this->sides.end() ? side->surface_flags : 0;
+	}
+
+	std::vector<ladder> find_ladders(const ClipMap* asset)
+	{
+		std::vector<ladder> ladders;
+		if (!asset || !asset->meshes || !asset->meshCount)
+		{
+			return ladders;
+		}
+
+		const auto& mesh = asset->meshes[0];
+		for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
+		{
+			for (const auto& side : read_brush_sides(mesh, asset->table, i))
+			{
+				if (!(side.surface_flags & target::SURF_LADDER) || std::abs(side.normal[2]) > 0.5f)
+				{
+					continue;
+				}
+
+				const auto& range = mesh.brushVertexRanges[i];
+				const auto* points = &mesh.brushVertices[static_cast<std::uint32_t>(range.firstVertex)];
+				const vec3 across{-side.normal[1], side.normal[0], 0.0f};
+				vec3 low{FLT_MAX, FLT_MAX, FLT_MAX};
+				vec3 high{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+				for (auto k = 0u; k < range.vertexCount; k++)
+				{
+					const auto point = to_vec3(points[k]);
+					const vec3 local{dot(point, side.normal), dot(point, across), point[2]};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						low[axis] = std::min(low[axis], local[axis]);
+						high[axis] = std::max(high[axis], local[axis]);
+					}
+				}
+
+				const auto middle = (low[1] + high[1]) * 0.5f;
+				ladders.push_back({{side.normal[0] * high[0] + across[0] * middle, side.normal[1] * high[0] + across[1] * middle, low[2]}, side.normal,
+					high[2] - low[2], (high[1] - low[1]) * 0.5f});
+			}
+		}
+
+		return ladders;
+	}
+
+	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty)
 	{
 		std::vector<mesh_brush> brushes;
 		for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
@@ -1001,6 +1077,7 @@ namespace zonetool::t9::converter::t7::clipmap
 				continue;
 			}
 
+			brush.sides = read_brush_sides(mesh, table, i);
 			brushes.emplace_back(std::move(brush));
 		}
 
@@ -1140,7 +1217,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		auto patches = make_mesh_patches(triangles);
 		const auto mesh_patches = patches.size();
 		add_terrain_patches(asset->regionList, terrain, materials, triangles, patches, map_name);
-		const auto world_brushes = read_world_brushes(mesh, map_name);
+		const auto world_brushes = read_world_brushes(mesh, asset->table, map_name);
 		if (asset->meshCount > 1 + submodels.size())
 		{
 			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes after the first are not used by an entity and are not converted", map_name.data(),
