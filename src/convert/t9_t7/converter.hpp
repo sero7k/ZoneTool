@@ -4,6 +4,7 @@
 
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
+#include "assets/destructibles.hpp"
 #include "assets/fx.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/glasses.hpp"
