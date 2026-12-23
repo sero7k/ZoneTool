@@ -18,7 +18,7 @@ namespace zonetool::t9::converter::t7
 		float mist = 0.3f;
 		float mist_light = 0.85f;
 		float leaf_light = 0.6f;
-		float effect_glow = 4000.0f;
+		float effect_glow = 1200.0f;
 	};
 
 	const look_settings& get_look();
