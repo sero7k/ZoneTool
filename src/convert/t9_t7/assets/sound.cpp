@@ -339,9 +339,7 @@ namespace zonetool::t9::converter::t7::sound
 				wanted.emplace_back(xhash_from_name(name), name, looping);
 			}
 
-			auto hashes = glasses::find_sounds(glasses);
-			std::ranges::copy(destructibles::find_sounds(entities), std::back_inserter(hashes));
-			for (const auto hash : hashes)
+			for (const auto hash : glasses::find_sounds(glasses))
 			{
 				wanted.emplace_back(hash, material::find_stock_sound_name(hash), false);
 			}
@@ -352,6 +350,11 @@ namespace zonetool::t9::converter::t7::sound
 				{
 					wanted.emplace_back(room->tone, xhash_name(room->tone), true);
 				}
+			}
+
+			for (const auto& [name, looping] : destructibles::find_sounds(entities))
+			{
+				wanted[xhash_name(name)] = {material::find_stock_sound_name(name), looping};
 			}
 
 			return wanted;

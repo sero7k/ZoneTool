@@ -1426,7 +1426,20 @@ namespace zonetool::t9
 	struct PhysPreset
 	{
 		XHash name;
-		char __pad0[0x50];
+		std::int32_t flags;
+		float mass;
+		float bounce;
+		float friction;
+		float damping_linear;
+		float damping_angular;
+		float bulletForceScale;
+		float explosiveForceScale;
+		std::int32_t canFloat;
+		float gravityScale;
+		float centerOfMassOffset[3];
+		float buoyancyBoxMin[3];
+		float buoyancyBoxMax[3];
+		char __pad0[0x4];
 		FxEffectDef* fx;
 		FxImpactTable* impactFxTable;
 		ImpactSoundsTable* impactSoundsTable;

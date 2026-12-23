@@ -33,12 +33,6 @@ namespace zonetool::t9::converter::t7::dynents
 			return {clip_map ? clip_map->dynModels : nullptr, clip_map && clip_map->dynModels ? clip_map->dynModelCount : 0u};
 		}
 
-		std::string dump_model(const XModel* model, const float scale)
-		{
-			const auto name = xhash_name(model->name) + (scale == 1.0f ? "_dyn" : std::format("_dyn_{}", std::lround(scale * 1000.0f)));
-			return xmodel::dump_physical(model, name, {scale}) ? name : std::string{};
-		}
-
 		target::XModel* make_model(const XModel* model, const float scale, utils::memory::allocator& allocator)
 		{
 			const auto name = model ? dump_model(model, scale) : std::string{};
@@ -94,6 +88,12 @@ namespace zonetool::t9::converter::t7::dynents
 			converted.contents = target::CONTENTS_SOLID;
 			return converted.rattleFx != nullptr;
 		}
+	}
+
+	std::string dump_model(const XModel* model, const float scale)
+	{
+		const auto name = xhash_name(model->name) + (scale == 1.0f ? "_dyn" : std::format("_dyn_{}", std::lround(scale * 1000.0f)));
+		return xmodel::dump_physical(model, name, {scale}) ? name : std::string{};
 	}
 
 	std::uint32_t count(const ClipMap* clip_map)
