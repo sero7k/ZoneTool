@@ -418,7 +418,7 @@ namespace utils::umbra
 		{
 			char temp[MAX_PATH]{};
 			GetTempPathA(sizeof(temp), temp);
-			work_directory = std::string(temp) + "zonetool-umbra";
+			work_directory = std::string(temp) + "zonetool-umbra-" + std::to_string(GetCurrentProcessId());
 		}
 		CreateDirectoryA(work_directory.c_str(), nullptr);
 
