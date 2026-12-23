@@ -1167,7 +1167,7 @@ namespace zonetool::t9
 	{
 		std::uint32_t flags;
 		std::uint32_t vertCount;
-		char __pad0[0x4];
+		std::uint32_t skinVertCount;
 		std::uint32_t indexCount;
 		char __pad1[0x10];
 		std::uint8_t* meshData;
@@ -3790,17 +3790,33 @@ namespace zonetool::t9
 		char __pad1[0xC];
 	};
 
+	struct SAnimShot
+	{
+		std::uint16_t startFrame;
+		std::uint16_t endFrame;
+		std::uint32_t unknown4;
+		scr_string_t name;
+	};
+
 	struct SAnim
 	{
 		const char* name;
-		char __pad0[0x8];
+		std::uint64_t nameHash;
 		SAnimData* data;
-		std::uint8_t (*values1)[12];
-		std::uint8_t (*values2)[0x1C];
-		char __pad1[0x3A];
-		std::uint16_t values1Count;
+		SAnimShot* shots;
+		std::uint8_t (*events)[0x1C];
+		float mins[3];
+		float maxs[3];
+		float center[3];
+		float radiusSquared;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		float rate;
+		scr_string_t unknown5C;
+		std::uint16_t flags;
+		std::uint16_t shotCount;
 		char __pad2[0x4];
-		std::uint16_t values2Count;
+		std::uint16_t eventCount;
 		char __pad3[0x6];
 	};
 
@@ -4164,9 +4180,13 @@ namespace zonetool::t9
 
 	struct GfxWorldAnimation
 	{
-		char __pad0[0x28];
+		float quat[4];
+		float origin[3];
+		float scale;
+		char __pad0[0x8];
 		SAnim* anim;
-		char __pad1[0x8];
+		std::uint32_t modelIndex;
+		float timeOffset;
 		scr_string_t name1;
 		scr_string_t name2;
 		char __pad2[0x8];

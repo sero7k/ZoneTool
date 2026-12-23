@@ -389,6 +389,11 @@ namespace zonetool::t9::converter::t7::material
 			return find_texture(asset, TEXTURE_SLOT_MIX_MAP1) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL3) ? 3 : 2;
 		}
 
+		const char* get_techset_hash(const std::string_view kind)
+		{
+			return kind == "wc/" ? "#882572b8" : kind == "vd/" ? "#36ede2cf" : kind == "mcs/" ? "#3713e906" : "#e6142445";
+		}
+
 		std::string add_two_sided_techset(const std::string& name, const std::string& donor_name) // TODO: stock BO3 techset without culling, convert natively
 		{
 			const auto donor = stock_techsets.find(donor_name);
@@ -427,7 +432,7 @@ namespace zonetool::t9::converter::t7::material
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
 		{
 			const auto prefix = std::string(kind) + base;
-			const auto hash = kind == "wc/" ? "#882572b8" : kind == "vd/" ? "#36ede2cf" : "#e6142445";
+			const auto hash = get_techset_hash(kind);
 			const auto has_specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && !has_swapped_color_and_normal(asset); // impostor atlases: transmission colour
 			const auto has_gloss = find_texture(asset, TEXTURE_SLOT_ROUGHNESS) || find_texture(asset, TEXTURE_SLOT_AO_MAP);
 			const auto full_specular = has_specular && find_constant_value<std::uint32_t>(asset, read_material_instance(asset), "useColorSpec").value_or(0);
@@ -506,7 +511,7 @@ namespace zonetool::t9::converter::t7::material
 
 		std::string find_normal_decal_techset(const std::string_view kind, const Material* asset)
 		{
-			const auto hash = kind == "wc/" ? "#882572b8" : kind == "vd/" ? "#36ede2cf" : "#e6142445";
+			const auto hash = get_techset_hash(kind);
 			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
 			for (const std::string name : {base, "lit_decal_normal"})
 			{
@@ -1739,6 +1744,20 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		return convert(asset, "mc/" + xhash_name(asset->name), get_donor_techset("mc/", asset, get_world_list(asset)));
+	}
+
+	std::string dump_siege(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		load_donors();
+		const auto list = get_world_list(asset);
+		auto techset = list == world_list::trans ? find_donor_techset("mcs/", "lit_transparent", asset) : get_donor_techset("mcs/", asset, list);
+		if (!donors.contains(techset))
+		{
+			techset = get_opaque_donor_techset("mcs/", asset);
+		}
+
+		return convert(asset, "mcs/" + xhash_name(asset->name), techset);
 	}
 
 	std::string dump_world(const Material* source)

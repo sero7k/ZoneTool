@@ -61,6 +61,7 @@ namespace zonetool::t9::converter::t7
 			case zonetool::t7::ASSET_TYPE_MATERIAL: return 3;
 			case zonetool::t7::ASSET_TYPE_XMODEL: return 4;
 			case zonetool::t7::ASSET_TYPE_KEYVALUEPAIRS: return 5;
+			case zonetool::t7::ASSET_TYPE_SANIM: return 5;
 			case zonetool::t7::ASSET_TYPE_LOCALIZE_ENTRY: return 6;
 			case zonetool::t7::ASSET_TYPE_MAP_ENTS: return 7;
 			case zonetool::t7::ASSET_TYPE_COMWORLD: return 8;
