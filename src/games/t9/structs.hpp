@@ -4063,7 +4063,7 @@ namespace zonetool::t9
 		std::uint32_t patchCount[2];
 		float patchSize[2]; // of the whole size
 		float unknown74[2];
-		std::uint32_t unknown7C;
+		std::uint32_t unitsPerTexel;
 		float texelSize[2];
 		std::uint32_t firstPoint;
 		std::uint32_t unknown8C;
