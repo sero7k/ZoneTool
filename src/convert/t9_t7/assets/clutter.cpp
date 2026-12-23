@@ -85,7 +85,7 @@ namespace zonetool::t9::converter::t7::clutter
 				distance += offset * offset;
 			}
 
-			return distance <= plant.model->lodThresholds[0] * plant.placement.scale * plant.placement.scale;
+			return distance <= plant.model->lodThresholds[0] * plant.placement.scale;
 		}
 
 		instance read_placed(const XModel* model, const GfxWorldClutterInstance& source)
@@ -103,31 +103,75 @@ namespace zonetool::t9::converter::t7::clutter
 			return plant;
 		}
 
-		float get_random_angle(const std::uint32_t patch, const std::uint32_t point) // TODO: T9 turns the grown plants in a shader
+		class random_values // T9 ClutterPresetPack program (core_bootstrap)
 		{
-			auto value = patch * 0x9E3779B1u ^ point * 0x85EBCA77u;
-			value = (value ^ (value >> 15)) * 0x2C1B3C6Du;
-			value ^= value >> 13;
-			return static_cast<float>(value & 0xFFFF) / 65536.0f * DirectX::XM_2PI;
+		public:
+			random_values(const std::uint32_t column, const std::uint32_t row, const std::uint32_t point, const float patch_size)
+			{
+				const auto prime = 0x01000193u;
+				auto hash = (0x811C9DC5u ^ column) * prime;
+				hash = (hash ^ row) * prime;
+				hash = (hash ^ point) * prime;
+				this->state = hash ^ std::bit_cast<std::uint32_t>(patch_size);
+			}
+
+			float get(const std::uint16_t minimum, const std::uint16_t maximum)
+			{
+				this->state ^= this->state << 13;
+				this->state ^= this->state >> 17;
+				this->state ^= this->state << 5;
+				return std::lerp(DirectX::PackedVector::XMConvertHalfToFloat(minimum), DirectX::PackedVector::XMConvertHalfToFloat(maximum),
+					static_cast<float>(this->state) / 4294967296.0f);
+			}
+
+		private:
+			std::uint32_t state;
+		};
+
+		DirectX::XMVECTOR get_turn(const GfxWorldClutterPreset& preset, random_values& random)
+		{
+			std::array<float, 3> angles{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto step = DirectX::PackedVector::XMConvertHalfToFloat(preset.anglesStep[axis]);
+				const auto angle = random.get(preset.anglesMin[axis], preset.anglesMax[axis]);
+				angles[axis] = step ? std::round(angle / step) * step : angle;
+			}
+
+			if (!(preset.flags & GFX_CLUTTER_PRESET_TURN))
+			{
+				return DirectX::XMQuaternionIdentity();
+			}
+
+			const auto roll = DirectX::XMQuaternionRotationNormal(DirectX::g_XMIdentityR0, angles[2]);
+			const auto pitch = DirectX::XMQuaternionRotationNormal(DirectX::g_XMIdentityR1, angles[0]);
+			const auto yaw = DirectX::XMQuaternionRotationNormal(DirectX::g_XMIdentityR2, angles[1]);
+			return DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(roll, pitch), yaw);
 		}
 
-		instance make_grown(const XModel* model, const GfxWorldImageEntry& grid, const height_map& heights, const float u, const float v, const float angle)
+		instance make_grown(const XModel* model, const GfxWorldImageEntry& grid, const height_map& heights, const GfxWorldClutterPreset& preset, const float u, const float v, random_values& random)
 		{
 			instance plant{model};
 			auto* origin = plant.placement.origin;
 			origin[0] = grid.matrix[3][0] + (u - 0.5f) * grid.size[0];
 			origin[1] = grid.matrix[3][1] - (v - 0.5f) * grid.size[1];
-			origin[2] = grid.matrix[3][2] + heights.get(origin[0], origin[1]);
+			plant.placement.scale = random.get(preset.scaleMin, preset.scaleMax);
+			const auto turn = get_turn(preset, random);
+			origin[2] = grid.matrix[3][2] + heights.get(origin[0], origin[1]) + random.get(preset.heightMin, preset.heightMax);
+			auto* quat = reinterpret_cast<DirectX::XMFLOAT4*>(plant.placement.quat);
+			if (!(preset.flags & GFX_CLUTTER_PRESET_ALIGN_UP))
+			{
+				DirectX::XMStoreFloat4(quat, turn);
+				return plant;
+			}
 
 			const auto step = static_cast<float>(grid.unitsPerTexel);
 			const auto slope_x = (heights.get(origin[0] + step, origin[1]) - heights.get(origin[0] - step, origin[1])) / (2.0f * step);
 			const auto slope_y = (heights.get(origin[0], origin[1] + step) - heights.get(origin[0], origin[1] - step)) / (2.0f * step);
 			const auto normal = DirectX::XMVector3Normalize(DirectX::XMVectorSet(-slope_x, -slope_y, 1.0f, 0.0f));
-			const auto up = DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f);
-			const auto tilt = DirectX::XMQuaternionNormalize(DirectX::XMVectorSetW(DirectX::XMVector3Cross(up, normal), 1.0f + DirectX::XMVectorGetZ(normal)));
-			const auto turn = DirectX::XMQuaternionRotationNormal(up, angle);
-			DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(plant.placement.quat), DirectX::XMQuaternionMultiply(turn, tilt));
-			plant.placement.scale = 1.0f;
+			const auto up = preset.flags & GFX_CLUTTER_PRESET_ALIGN_TURNED ? DirectX::XMVector3Rotate(DirectX::g_XMIdentityR2, turn) : DirectX::g_XMIdentityR2.v;
+			const auto tilt = DirectX::XMQuaternionNormalize(DirectX::XMVectorSetW(DirectX::XMVector3Cross(up, normal), 1.0f + DirectX::XMVectorGetX(DirectX::XMVector3Dot(up, normal))));
+			DirectX::XMStoreFloat4(quat, DirectX::XMQuaternionMultiply(turn, tilt));
 			return plant;
 		}
 
@@ -136,13 +180,20 @@ namespace zonetool::t9::converter::t7::clutter
 			std::vector<instance> plants;
 			const auto* points = data->buffers[GFX_CLUTTER_BUFFER_POINTS];
 			const auto* masks = data->buffers[GFX_CLUTTER_BUFFER_MASKS];
+			const auto* presets = data->buffers[GFX_CLUTTER_BUFFER_PRESETS];
 			const auto patch_count = grid.patchCount[0] * grid.patchCount[1];
 			const auto words = points_per_patch / 32;
 			const height_map heights(grid);
-			if (!points || !masks || !heights || grid.firstPoint + points_per_patch > points->count || grid.firstMask + patch_count * words > masks->count)
+			if (!points || !masks || !presets || !heights || grid.preset >= presets->count || grid.firstPoint + points_per_patch > points->count || grid.firstMask + patch_count * words > masks->count)
 			{
 				ZONETOOL_WARNING("clutter: the grid of xmodel \"%s\" is not complete, its plants are missing", xhash_name(model->name).data());
 				return plants;
+			}
+
+			const auto& preset = reinterpret_cast<const GfxWorldClutterPreset*>(presets->data)[grid.preset];
+			if (preset.flags & GFX_CLUTTER_PRESET_ALIGN_FORWARD) // TODO: no map with it is known
+			{
+				ZONETOOL_WARNING("clutter: the plants of xmodel \"%s\" do not face down the slope", xhash_name(model->name).data());
 			}
 
 			const auto* point = reinterpret_cast<const float(*)[2]>(points->data) + grid.firstPoint;
@@ -153,9 +204,12 @@ namespace zonetool::t9::converter::t7::clutter
 				{
 					if (mask[patch * words + i / 32] >> (i % 32) & 1)
 					{
-						const auto u = (static_cast<float>(patch % grid.patchCount[0]) + point[i][0]) * grid.patchSize[0];
-						const auto v = (static_cast<float>(patch / grid.patchCount[0]) + point[i][1]) * grid.patchSize[1];
-						plants.emplace_back(make_grown(model, grid, heights, u, v, get_random_angle(patch, i)));
+						const auto column = patch % grid.patchCount[0];
+						const auto row = patch / grid.patchCount[0];
+						const auto u = (static_cast<float>(column) + point[i][0]) * grid.patchSize[0];
+						const auto v = (static_cast<float>(row) + point[i][1]) * grid.patchSize[1];
+						random_values random(column, row, i, grid.patchSize[0]);
+						plants.emplace_back(make_grown(model, grid, heights, preset, u, v, random));
 					}
 				}
 			}

@@ -4057,6 +4057,27 @@ namespace zonetool::t9
 		char __pad2[0x10];
 	};
 
+	enum GfxClutterPresetFlags : std::uint32_t
+	{
+		GFX_CLUTTER_PRESET_TURN = 0x1,
+		GFX_CLUTTER_PRESET_ALIGN_UP = 0x2, // to the normal of the ground
+		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4,
+		GFX_CLUTTER_PRESET_ALIGN_TURNED = 0x8,
+	};
+
+	struct GfxWorldClutterPreset // half floats
+	{
+		std::uint32_t flags;
+		std::uint16_t scaleMin;
+		std::uint16_t scaleMax;
+		std::uint16_t heightMin;
+		std::uint16_t heightMax;
+		std::uint16_t anglesMin[3];
+		std::uint16_t anglesMax[3];
+		std::uint16_t anglesStep[3];
+		std::uint16_t unknown1E;
+	};
+
 	struct GfxWorldImageEntry // a grid of clutter patches on a height map
 	{
 		GfxImage* image;
@@ -4066,7 +4087,7 @@ namespace zonetool::t9
 		float size[2];
 		std::uint32_t unknown58;
 		std::uint32_t firstMask;
-		std::uint32_t unknown60;
+		std::uint32_t preset;
 		std::uint32_t patchCount[2];
 		float patchSize[2]; // of the whole size
 		float unknown74[2];
@@ -4090,6 +4111,7 @@ namespace zonetool::t9
 	enum GfxClutterBuffer
 	{
 		GFX_CLUTTER_BUFFER_INSTANCES = 0,
+		GFX_CLUTTER_BUFFER_PRESETS = 3,
 		GFX_CLUTTER_BUFFER_POINTS = 4,
 		GFX_CLUTTER_BUFFER_MASKS = 5, // 2048 bits for each patch, one for each point
 	};
@@ -4675,6 +4697,7 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldNamedValues, 0x18);
 	assert_sizeof(GfxWorldMaterialLists, 0x28);
 	assert_sizeof(GfxWorldClutterInstance, 0x14);
+	assert_sizeof(GfxWorldClutterPreset, 0x20);
 	assert_sizeof(GfxWorldClutterRange, 0x30);
 	assert_sizeof(GfxWorldModelInstance, 0x88);
 	assert_sizeof(GfxWorldImageEntry, 0xA0);
