@@ -264,7 +264,7 @@ namespace zonetool::t9::converter::t7::material
 		{
 			if (const auto ground = terrain_tints.find(asset); ground != terrain_tints.end())
 			{
-				return color_tint{ground->second, nullptr};
+				return color_tint{ground->second, nullptr, false};
 			}
 
 			if (const auto instance = read_material_instance(asset))
@@ -283,7 +283,8 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				const auto* mask = terrain_layers.contains(asset) ? find_texture(asset, TEXTURE_SLOT_TINT_MASK) : nullptr;
-				return color_tint{*tint, mask ? mask->image : find_instance_image(*instance, "diffuseConsts.tintMask")};
+				const auto alpha_mask = !(start && end) && !terrain_layers.contains(asset) && !instance->layout.find("diffuseConsts.tintMask");
+				return color_tint{*tint, mask ? mask->image : find_instance_image(*instance, "diffuseConsts.tintMask"), alpha_mask};
 			}
 
 			const auto* techset = resolve_techset(asset);
@@ -305,7 +306,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				const auto* mask = find_texture(asset, TEXTURE_SLOT_TINT_MASK);
-				return color_tint{*tint, mask ? mask->image : nullptr};
+				return color_tint{*tint, mask ? mask->image : nullptr, false};
 			}
 
 			return {};
@@ -1149,7 +1150,7 @@ namespace zonetool::t9::converter::t7::material
 					const auto scatter = color && !effect ? find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "treeCanopyScatterColor") : std::nullopt;
 					if (scatter) // TODO: a match, BO3 has no canopy scatter
 					{
-						tint = tint.value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr});
+						tint = tint.value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
 						std::ranges::transform(tint->value, *scatter, tint->value.begin(), [](const float value, const float light) { return value * (1.0f + light); });
 					}
 
@@ -1158,7 +1159,7 @@ namespace zonetool::t9::converter::t7::material
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
 					{
 						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
-							alpha ? alpha->image : nullptr, *detail, get_semantic(texture.nameHash), alpha_scale))
+							alpha ? alpha->image : nullptr, *detail, get_semantic(texture.nameHash), alpha_scale, tint && tint->alpha_mask))
 						{
 							texture.image = make_reference<target::GfxImage>(*detailed, allocator);
 							continue;
@@ -1166,7 +1167,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
-						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale) : std::nullopt;
+						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale, tint && tint->alpha_mask) : std::nullopt;
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);

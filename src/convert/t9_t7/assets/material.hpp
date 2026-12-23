@@ -55,6 +55,7 @@ namespace zonetool::t9::converter::t7::material
 	{
 		std::array<float, 3> value;
 		const GfxImage* mask;
+		bool alpha_mask; // alpha of the colour map
 	};
 
 	enum target_texture_slot : std::uint32_t

@@ -510,12 +510,12 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic,
-		const float alpha_scale)
+		const float alpha_scale, const bool alpha_mask)
 	{
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
-		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string(), alpha_scale);
+		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string(), alpha_scale) + (alpha_mask ? "m" : "");
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -587,7 +587,7 @@ namespace zonetool::t9::converter::t7::image
 		{
 			for (auto i = y * color_surface.width; i < (y + 1) * color_surface.width; i++)
 			{
-				const auto amount = mask_values ? mask_values[i * 4] / 255.0f : 1.0f;
+				const auto amount = mask_values ? mask_values[i * 4] / 255.0f : alpha_mask ? source[i * 4 + 3] / 255.0f : 1.0f; // PS of techset 6d601388023d6321
 				for (auto c = 0; c < 3; c++)
 				{
 					const auto value = channel_values[source[i * 4 + c]] * (1.0f + amount * (tint[c] - 1.0f));
@@ -630,14 +630,14 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
-		const zonetool::t7::GfxImageSemantic semantic, const float alpha_scale)
+		const zonetool::t7::GfxImageSemantic semantic, const float alpha_scale, const bool alpha_mask)
 	{
 		color = resolve(color);
 		alpha = alpha ? resolve(alpha) : nullptr;
 		mask = mask ? resolve(mask) : nullptr;
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
-			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "")
+			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (alpha_mask ? "m" : "")
 			+ (alpha ? std::format("{}{}", xhash_name(alpha->name), alpha_scale) : std::string());
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
@@ -685,7 +685,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
 				const auto base = sample_wrap(color_surface, u, v);
 				const auto layer = detail_surface ? sample_wrap(*detail_surface, u * detail.scale[0], v * detail.scale[1]) : std::array{detail.color[0], detail.color[1], detail.color[2], 1.0f};
-				const auto amount = mask_texels ? sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0] : 1.0f;
+				const auto amount = mask_texels ? sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0] : alpha_mask ? base[3] : 1.0f;
 				const auto bright = (layer[0] + layer[1] + layer[2]) / 3.0f > 0.5f;
 				auto* texel = values + (y * width + x) * 4;
 				for (auto c = 0; c < 3; c++)
