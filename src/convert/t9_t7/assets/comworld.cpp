@@ -258,29 +258,10 @@ namespace zonetool::t9::converter::t7::comworld
 			return samples;
 		}
 
-		void fit_range(spot_shape& shape, const ComPrimaryLight& light) // BO3 fades along the axis (00439d68), a wide lamp would reach far past its range
+		template <typename Function>
+		float find_lowest(std::array<float, 5>& values, std::array<float, 5> steps, const std::array<float, 5>& lowest, const std::array<float, 5>& highest, const Function& get_error)
 		{
-			const auto reach = shape.far_distance;
-			const auto samples = get_range_samples(light, shape.far_ramp / reach);
-			const std::array<float, 5> lowest{0.1f, 0.02f, 0.6f, 0.1f, 0.4f};
-			const std::array<float, 5> highest{6.0f, 0.98f, 1.2f, 1.2f, 1.3f};
-			std::array<float, 5> values{shape.tangents[0], shape.inner_scales[0], 1.0f, shape.far_ramp / reach, 1.0f}; // tangent, inner scale, far end, ramp, strength
-			const auto get_error = [&](const std::array<float, 5>& v)
-			{
-				auto error = 0.0f;
-				for (const auto& sample : samples)
-				{
-					const auto cone = smoothstep((1.0f - sample.tangent / v[0]) / (1.0f - v[1]));
-					const auto value = v[4] * cone * smoothstep((v[2] - sample.depth) / v[3]);
-					const auto difference = std::sqrt(value) - sample.light;
-					error += difference * difference * sample.weight;
-				}
-
-				return error;
-			};
-
 			auto error = get_error(values);
-			std::array<float, 5> steps{0.2f, 0.2f, 0.1f, 0.2f, 0.2f};
 			while (steps[0] > 0.01f)
 			{
 				auto improved = false;
@@ -306,6 +287,31 @@ namespace zonetool::t9::converter::t7::comworld
 				}
 			}
 
+			return error;
+		}
+
+		void fit_range(spot_shape& shape, const ComPrimaryLight& light) // BO3 fades along the axis (00439d68), a wide lamp would reach far past its range
+		{
+			const auto reach = shape.far_distance;
+			const auto samples = get_range_samples(light, shape.far_ramp / reach);
+			const std::array<float, 5> lowest{0.1f, 0.02f, 0.6f, 0.1f, 0.4f};
+			const std::array<float, 5> highest{6.0f, 0.98f, 1.2f, 1.2f, 1.3f};
+			std::array<float, 5> values{shape.tangents[0], shape.inner_scales[0], 1.0f, shape.far_ramp / reach, 1.0f}; // tangent, inner scale, far end, ramp, strength
+			const auto get_error = [&](const std::array<float, 5>& v)
+			{
+				auto error = 0.0f;
+				for (const auto& sample : samples)
+				{
+					const auto cone = smoothstep((1.0f - sample.tangent / v[0]) / (1.0f - v[1]));
+					const auto value = v[4] * cone * smoothstep((v[2] - sample.depth) / v[3]);
+					const auto difference = std::sqrt(value) - sample.light;
+					error += difference * difference * sample.weight;
+				}
+
+				return error;
+			};
+
+			find_lowest(values, {0.2f, 0.2f, 0.1f, 0.2f, 0.2f}, lowest, highest, get_error);
 			shape.tangents = {values[0], values[0]};
 			shape.inner_scales = {values[1], values[1]};
 			shape.far_distance = values[2] * reach;
@@ -387,6 +393,103 @@ namespace zonetool::t9::converter::t7::comworld
 			}
 
 			return shape;
+		}
+
+		struct box_sample
+		{
+			float x; // tangents
+			float y;
+			float range_ramp; // of the near and the far end
+			float light;
+			float weight;
+		};
+
+		std::vector<box_sample> get_box_samples(const ComPrimaryLight& light, const spot_shape& shape)
+		{
+			const auto columns = 20;
+			const auto depths = 8;
+			const auto apex_offset = std::max(light.apexOffset[0], 0.0f);
+			const auto widest = std::atan(std::max(shape.tangents[0], shape.tangents[1]) * 1.1f);
+			const auto cone_forward = get_cone_shape(light).forward;
+			const auto up = cross(shape.right, shape.forward);
+			std::vector<box_sample> samples;
+			for (auto i = 0; i < columns * columns * depths; i++)
+			{
+				const auto x = std::tan(((i % columns + 0.5f) * 2.0f / columns - 1.0f) * widest);
+				const auto y = std::tan(((i / columns % columns + 0.5f) * 2.0f / columns - 1.0f) * widest);
+				const auto z = shape.near_distance + (shape.far_distance - shape.near_distance) * (i / columns / columns + 0.5f) / depths;
+				vec3 point{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					point[axis] = shape.forward[axis] * z + (shape.right[axis] * x + up[axis] * y) * (z + apex_offset);
+				}
+
+				auto value = 1.0f;
+				auto is_behind_wall = false;
+				for (auto side = 0; side < 6; side++)
+				{
+					const auto positive = side % 2 == 0;
+					const auto edge = get_box_side(light, side / 2, positive);
+					const auto* row = light.boxAxes[side / 2];
+					const auto distance = dot({row[0], row[1], row[2]}, point) * (positive ? 1.0f : -1.0f);
+					is_behind_wall |= edge.ramp <= 8.0f && distance > edge.distance;
+					value *= std::clamp((edge.distance - distance) / std::max(edge.ramp, 0.001f), 0.0f, 1.0f);
+				}
+
+				if (is_behind_wall)
+				{
+					continue;
+				}
+
+				const vec3 from_apex{point[0] + cone_forward[0] * apex_offset, point[1] + cone_forward[1] * apex_offset, point[2] + cone_forward[2] * apex_offset};
+				const auto cosine = dot(normalize(from_apex), cone_forward);
+				const auto cos_outer = light.coneEnabled ? light.cosHalfFovOuter : 0.0f;
+				const auto cone = light.coneEnabled ? std::clamp((cosine - cos_outer) / ((1.0f - cos_outer) * std::max(light.feather, 0.01f)), 0.0f, 1.0f) : 1.0f;
+				const auto emitter = light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? std::max(cosine, 0.0f) : 1.0f;
+				const auto near_part = shape.near_distance > 0.0f && shape.near_ramp > 0.0f ? smoothstep((z - shape.near_distance) / shape.near_ramp) : 1.0f;
+				const auto far_part = smoothstep((shape.far_distance - z) / std::max(shape.far_ramp, 0.001f));
+				samples.push_back({std::abs(x), std::abs(y), near_part * far_part, std::sqrt(value * cone * cone * emitter), std::pow(1.0f + x * x + y * y, -1.5f)});
+			}
+
+			return samples;
+		}
+
+		void fit_box(spot_shape& shape, const ComPrimaryLight& light) // T9 multiplies cone and box (0066_19ABC), BO3 has one ramp
+		{
+			const auto samples = get_box_samples(light, shape);
+			const auto widest = std::max(shape.tangents[0], shape.tangents[1]);
+			std::array<float, 5> values{shape.tangents[0], shape.tangents[1], std::clamp(shape.inner_scales[0], 0.02f, 0.98f), std::clamp(shape.inner_scales[1], 0.02f, 0.98f), shape.strength};
+			const std::array<float, 5> lowest{0.1f, 0.1f, 0.02f, 0.02f, shape.strength * 0.7f};
+			const std::array<float, 5> highest{widest, widest, 0.98f, 0.98f, shape.strength * 1.2f};
+			auto total = 0.0f;
+			for (const auto& sample : samples)
+			{
+				total += sample.light * sample.light * sample.weight;
+			}
+
+			const auto error = find_lowest(values, {0.4f, 0.4f, 0.2f, 0.2f, 0.1f}, lowest, highest, [&](const std::array<float, 5>& v)
+			{
+				auto sum = 0.0f;
+				for (const auto& sample : samples)
+				{
+					const auto outer = 1.0f / std::max(std::hypot(sample.x / v[0], sample.y / v[1]), 0.000001f);
+					const auto inner = 1.0f / std::max(std::hypot(sample.x / (v[0] * v[2]), sample.y / (v[1] * v[3])), 0.000001f);
+					const auto value = v[4] * sample.range_ramp * smoothstep((outer - 1.0f) / std::max(outer - inner, 0.000001f));
+					const auto difference = std::sqrt(value) - sample.light;
+					sum += difference * difference * sample.weight;
+				}
+
+				return sum;
+			});
+
+			if (error > total * 0.5f) // the box leaves only a slice of the cone
+			{
+				return;
+			}
+
+			shape.tangents = {values[0], values[1]};
+			shape.inner_scales = {values[2], values[3]};
+			shape.strength = values[4];
 		}
 
 		vec3 get_box_middle(const ComPrimaryLight& light, const vec3& forward)
@@ -596,9 +699,13 @@ namespace zonetool::t9::converter::t7::comworld
 			{
 				fill_box(shape, source);
 			}
-			else if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			else
 			{
-				shape.strength = get_emitter_share(source);
+				shape.strength = source.type == COM_PRIMARY_LIGHT_TYPE_AREA ? get_emitter_share(source) : 1.0f;
+				if (has_shadow(source))
+				{
+					fit_box(shape, source);
+				}
 			}
 
 			std::ranges::transform(light._color, light._color, [&](const float value) { return value * shape.strength; });
