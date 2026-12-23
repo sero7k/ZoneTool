@@ -1323,7 +1323,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
 		const auto shadow_tree_tolerance = 0.5f;
-		const auto shadow_tree_fine_limit = std::size_t{26000000}; // words, a root reaches 2^25
+		const auto shadow_tree_fine_limit = std::size_t{32000000}; // words, a root reaches 2^25
 
 		std::uint32_t make_constant_word(const float depth)
 		{
@@ -1802,27 +1802,34 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			std::vector<std::pair<std::uint32_t, std::uint32_t>> fine_order; // words, block
+			const auto get_share = [](const unsigned int position, const float low, const float high) // 0 in the middle of the play area, 1 at its edge
+			{
+				return std::abs(static_cast<float>(position * 32 + 16) - (low + high) * 0.5f) / std::max((high - low) * 0.5f, 1.0f);
+			};
+
+			std::vector<std::pair<float, std::uint32_t>> fine_order; // distance, block
 			for (auto i = 0u; i < fine_blocks.size() * 16; i++)
 			{
-				if (const auto size = fine_blocks[i / 16][i % 16].size())
+				if (!fine_blocks[i / 16][i % 16].empty())
 				{
-					fine_order.emplace_back(static_cast<std::uint32_t>(size), i);
+					const auto x = i / 16 % tiles_x * 4 + i % 4;
+					const auto y = i / 16 / tiles_x * 4 + i % 16 / 4;
+					fine_order.emplace_back(std::max(get_share(x, detail[0], detail[2]), get_share(y, detail[1], detail[3])), i);
 				}
 			}
 
-			std::ranges::sort(fine_order); // buildings before tree crowns
+			std::ranges::sort(fine_order);
 			std::unordered_map<std::uint32_t, std::uint32_t> fine_words; // block, constant word or address
-			for (const auto& [size, block] : fine_order)
+			for (const auto& [distance, block] : fine_order)
 			{
-				if (words.size() + size > shadow_tree_fine_limit)
+				const auto& data = fine_blocks[block / 16][block % 16];
+				if (words.size() + data.size() > shadow_tree_fine_limit)
 				{
 					break;
 				}
 
-				const auto& data = fine_blocks[block / 16][block % 16];
-				fine_words[block] = size == 1 ? data[0] : static_cast<std::uint32_t>(words.size());
-				if (size > 1)
+				fine_words[block] = data.size() == 1 ? data[0] : static_cast<std::uint32_t>(words.size());
+				if (data.size() > 1)
 				{
 					words.insert(words.end(), data.begin(), data.end());
 				}
