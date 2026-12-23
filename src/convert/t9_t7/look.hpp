@@ -14,6 +14,7 @@ namespace zonetool::t9::converter::t7
 		float highlight_range = 0.65f;
 		float mist = 0.3f;
 		float mist_light = 0.85f;
+		float leaf_light = 0.6f;
 	};
 
 	const look_settings& get_look();

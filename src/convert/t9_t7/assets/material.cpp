@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "../look.hpp"
 
 #include <t7/zone/loader.hpp>
 
@@ -658,13 +659,26 @@ namespace zonetool::t9::converter::t7::material
 		const MaterialTextureDef* find_color_texture(const Material* asset);
 		const MaterialTextureDef* find_opacity_texture(const Material* asset);
 
-		std::vector<float> convert_scatter_color(const Material* asset, const std::array<float, 3>& scatter) // T9: sqrt(albedo) x color, BO3: albedo x color
+		std::optional<image::leaf_scatter> convert_scatter_maps(const Material* asset)
 		{
 			const auto* color = find_color_texture(asset);
 			const auto* alpha = find_opacity_texture(asset);
+			const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
 			const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
-			const auto scale = color ? image::get_scatter_scale(color->image, tint.value, tint.mask, alpha ? alpha->image : nullptr, tint.alpha_mask) : std::nullopt;
-			return scale ? std::vector{scatter[0] * (*scale)[0], scatter[1] * (*scale)[1], scatter[2] * (*scale)[2]} : std::vector(scatter.begin(), scatter.end());
+			return color ? image::convert_leaf_scatter(color->image, tint.value, tint.mask, alpha ? alpha->image : nullptr, tint.alpha_mask, thickness ? thickness->image : nullptr)
+				: std::nullopt;
+		}
+
+		std::vector<float> convert_scatter_color(const Material* asset, const std::array<float, 3>& scatter) // T9: sqrt(albedo) x color, BO3: albedo x color
+		{
+			const auto maps = convert_scatter_maps(asset);
+			std::vector values(scatter.begin(), scatter.end());
+			for (auto c = 0u; c < values.size(); c++)
+			{
+				values[c] *= (maps ? maps->scale[c] : 1.0f) * get_look().leaf_light;
+			}
+
+			return values;
 		}
 
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
@@ -1271,6 +1285,15 @@ namespace zonetool::t9::converter::t7::material
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
+						continue;
+					}
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && has_canopy_scatter(asset))
+				{
+					if (const auto maps = convert_scatter_maps(asset); maps && maps->thickness)
+					{
+						texture.image = make_reference<target::GfxImage>(*maps->thickness, allocator);
 						continue;
 					}
 				}

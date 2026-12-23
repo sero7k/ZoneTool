@@ -93,6 +93,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		std::unordered_map<std::string, bool> converted_images;
+		std::unordered_map<std::string, std::optional<leaf_scatter>> leaf_scatters;
 
 		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
 		{
@@ -945,56 +946,169 @@ namespace zonetool::t9::converter::t7::image
 		return mask;
 	}
 
-	std::optional<std::array<float, 3>> get_scatter_scale(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const bool alpha_mask)
+	namespace
 	{
+		bool dump_mask(const std::string& name, const DirectX::Image& surface, const zonetool::t7::GfxImageSemantic semantic)
+		{
+			if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+			{
+				return true;
+			}
+
+			const auto mips = generate_rgba8_mips(surface);
+			const auto compressed = mips ? image_compress::compress(*mips, DXGI_FORMAT_BC4_UNORM, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
+			utils::memory::allocator allocator;
+			auto* image = compressed ? convert(name, &*compressed, semantic, allocator) : nullptr;
+			if (!image)
+			{
+				return false;
+			}
+
+			write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+			cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+			return true;
+		}
+	}
+
+	std::optional<leaf_scatter> convert_leaf_scatter(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const bool alpha_mask,
+		const GfxImage* thickness)
+	{
+		thickness = thickness ? resolve(thickness) : nullptr;
+		const auto key = std::format("{}{}{}{}{}{}{}", xhash_name(resolve(color)->name), tint[0], tint[1], tint[2], mask ? xhash_name(resolve(mask)->name) : std::string(),
+			alpha ? xhash_name(resolve(alpha)->name) : std::string(), alpha_mask);
+		const auto name = std::format("{}_s{:08x}", thickness ? xhash_name(thickness->name) : std::string(), hash_name(key));
+		if (const auto known = leaf_scatters.find(name); known != leaf_scatters.end())
+		{
+			return known->second;
+		}
+
+		auto& converted = leaf_scatters[name];
 		const auto* color_texels = decode_rgba8(resolve(color));
 		const auto* mask_texels = mask ? decode_rgba8(resolve(mask)) : nullptr;
 		const auto* alpha_texels = alpha ? decode_rgba8(resolve(alpha)) : nullptr;
+		const auto* thickness_texels = thickness ? decode_rgba8(thickness) : nullptr;
 		if (!color_texels || (mask && !mask_texels) || (alpha && !alpha_texels))
 		{
 			return {};
 		}
 
 		const auto& surface = *color_texels->GetImage(0, 0, 0);
-		const auto read_value = [&](const DirectX::ScratchImage& texels, const std::size_t x, const std::size_t y)
+		const auto read_value = [](const DirectX::ScratchImage& texels, const float x, const float y)
 		{
 			const auto& source = *texels.GetImage(0, 0, 0);
-			return source.pixels[y * source.height / surface.height * source.rowPitch + x * source.width / surface.width * 4] / 255.0f;
+			return source.pixels[static_cast<std::size_t>(y * source.height) * source.rowPitch + static_cast<std::size_t>(x * source.width) * 4] / 255.0f;
 		};
 
 		const auto& channel_values = get_channel_values(DirectX::IsSRGB(surface.format));
-		std::array<double, 3> albedo{};
-		std::array<double, 3> scatter{};
+		const auto read_albedo = [&](const float x, const float y)
+		{
+			const auto* texel = surface.pixels + static_cast<std::size_t>(y * surface.height) * surface.rowPitch + static_cast<std::size_t>(x * surface.width) * 4;
+			const auto amount = mask_texels ? read_value(*mask_texels, x, y) : alpha_mask ? texel[3] / 255.0f : 1.0f;
+			std::array<float, 3> albedo{};
+			for (auto c = 0; c < 3; c++)
+			{
+				albedo[c] = std::max(channel_values[texel[c]] * (1.0f + amount * (tint[c] - 1.0f)), 0.0f);
+			}
+
+			return albedo;
+		};
+
+		const auto get_luminance = [](const std::array<float, 3>& value)
+		{
+			return value[0] * 0.2126f + value[1] * 0.7152f + value[2] * 0.0722f;
+		};
+
+		std::vector<std::array<float, 3>> leaves;
 		for (std::size_t y = 0; y < surface.height; y++)
 		{
 			for (std::size_t x = 0; x < surface.width; x++)
 			{
-				if (alpha_texels && read_value(*alpha_texels, x, y) < 0.5f)
+				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(surface.width);
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(surface.height);
+				if (!alpha_texels || read_value(*alpha_texels, u, v) >= 0.5f)
 				{
-					continue;
-				}
-
-				const auto* texel = surface.pixels + y * surface.rowPitch + x * 4;
-				const auto amount = mask_texels ? read_value(*mask_texels, x, y) : alpha_mask ? texel[3] / 255.0f : 1.0f;
-				for (auto c = 0; c < 3; c++)
-				{
-					const auto value = std::max(channel_values[texel[c]] * (1.0f + amount * (tint[c] - 1.0f)), 0.0f);
-					albedo[c] += value;
-					scatter[c] += std::sqrt(value);
+					leaves.push_back(read_albedo(u, v));
 				}
 			}
 		}
 
-		std::array<float, 3> scale{1.0f, 1.0f, 1.0f};
+		if (leaves.empty())
+		{
+			return {};
+		}
+
+		auto darkest = 0.0f;
+		if (thickness_texels)
+		{
+			const auto dark = leaves.begin() + static_cast<std::ptrdiff_t>(leaves.size() / 20);
+			std::ranges::nth_element(leaves, dark, {}, get_luminance);
+			darkest = std::max(get_luminance(*dark), 0.001f);
+		}
+
+		const auto get_weight = [&](const std::array<float, 3>& albedo) // sqrt(albedo) / albedo
+		{
+			return darkest > 0.0f ? std::sqrt(darkest / std::max(get_luminance(albedo), darkest)) : 1.0f;
+		};
+
+		std::array<double, 3> source{};
+		std::array<double, 3> target{};
+		for (const auto& albedo : leaves)
+		{
+			const auto weight = get_weight(albedo);
+			for (auto c = 0; c < 3; c++)
+			{
+				source[c] += std::sqrt(albedo[c]);
+				target[c] += albedo[c] * weight;
+			}
+		}
+
+		leaf_scatter result{{1.0f, 1.0f, 1.0f}, {}};
 		for (auto c = 0; c < 3; c++)
 		{
-			if (albedo[c] > 0.0)
+			if (target[c] > 0.0)
 			{
-				scale[c] = static_cast<float>(scatter[c] / albedo[c]);
+				result.scale[c] = static_cast<float>(source[c] / target[c]);
 			}
 		}
 
-		return scale;
+		if (thickness_texels)
+		{
+			const auto& thickness_surface = *thickness_texels->GetImage(0, 0, 0);
+			const auto& thickness_values = get_channel_values(DirectX::IsSRGB(thickness_surface.format));
+			const auto width = std::max(surface.width, thickness_surface.width);
+			const auto height = std::max(surface.height, thickness_surface.height);
+			DirectX::ScratchImage baked;
+			if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return {};
+			}
+
+			const auto& output = *baked.GetImage(0, 0, 0);
+			for (std::size_t y = 0; y < height; y++)
+			{
+				for (std::size_t x = 0; x < width; x++)
+				{
+					const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+					const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+					const auto depth = thickness_values[static_cast<std::size_t>(read_value(*thickness_texels, u, v) * 255.0f + 0.5f)];
+					const auto value = encode_unorm(1.0f - (1.0f - depth) * get_weight(read_albedo(u, v)));
+					auto* texel = output.pixels + y * output.rowPitch + x * 4;
+					std::fill_n(texel, 3, value);
+					texel[3] = 255;
+				}
+			}
+
+			if (!dump_mask(name, output, zonetool::t7::IMG_SEMANTIC_UNKNOWN))
+			{
+				ZONETOOL_WARNING("image \"%s\": the leaf scatter map is not converted", name.data());
+				return {};
+			}
+
+			result.thickness = name;
+		}
+
+		converted = result;
+		return converted;
 	}
 
 	namespace
@@ -1717,6 +1831,7 @@ namespace zonetool::t9::converter::t7::image
 	void clear()
 	{
 		converted_images.clear();
+		leaf_scatters.clear();
 		cookies.clear();
 		cookies_written = false;
 	}

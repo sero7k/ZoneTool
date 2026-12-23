@@ -28,6 +28,7 @@ namespace zonetool::t9::converter::t7
 				{"highlight_range", &settings.highlight_range},
 				{"mist", &settings.mist},
 				{"mist_light", &settings.mist_light},
+				{"leaf_light", &settings.leaf_light},
 			};
 
 			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))
