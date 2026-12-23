@@ -112,5 +112,5 @@ namespace zonetool::t9::converter::t7::clipmap
 	std::vector<ladder> find_ladders(const ClipMap* asset);
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
-		const std::vector<placed_models::placed_model>& models, const std::string& map_name);
+		const std::vector<placed_models::placed_model>& models, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name);
 }

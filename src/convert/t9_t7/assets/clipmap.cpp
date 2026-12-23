@@ -437,15 +437,25 @@ namespace zonetool::t9::converter::t7::clipmap
 			return layers;
 		}
 
+		bool is_far_tile(const terrain::tile& tile, const std::optional<mapents::minimap_frame>& play_area)
+		{
+			const auto margin = 8192.0f;
+			return play_area && (tile.maxs[0] < play_area->mins[0] - margin || tile.mins[0] > play_area->maxs[0] + margin || tile.maxs[1] < play_area->mins[1] - margin
+				|| tile.mins[1] > play_area->maxs[1] + margin);
+		}
+
 		void add_terrain_patches(const TerrainRegionList* regions, const TerrainGfx* terrain, std::vector<clip_material>& materials, std::vector<collision_triangle>& triangles,
-			std::vector<collision_patch>& patches, const std::string& map_name)
+			std::vector<collision_patch>& patches, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name)
 		{
 			const auto layers = get_layer_materials(terrain, materials);
 			const auto plain = get_material(materials, {0, target::CONTENTS_SOLID});
 			const auto first = triangles.size();
 			const auto first_patch = patches.size();
-			for (const auto& tile : terrain::build_tiles(regions, 4, map_name))
+			const auto tiles = terrain::build_tiles(regions, 4, map_name);
+			const auto far_tiles = terrain::build_tiles(regions, 16, map_name);
+			for (auto t = 0u; t < tiles.size(); t++)
 			{
+				const auto& tile = is_far_tile(tiles[t], play_area) ? far_tiles[t] : tiles[t];
 				std::map<std::pair<std::uint32_t, std::uint16_t>, std::vector<std::uint32_t>> blocks;
 				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 				{
@@ -1471,7 +1481,7 @@ namespace zonetool::t9::converter::t7::clipmap
 	}
 
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
-		const std::vector<placed_models::placed_model>& models, const std::string& map_name)
+		const std::vector<placed_models::placed_model>& models, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name)
 	{
 		if (!asset || !asset->meshes || !asset->meshCount)
 		{
@@ -1494,7 +1504,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		const auto mesh_triangles = triangles.size();
 		auto patches = make_mesh_patches(triangles);
 		const auto mesh_patches = patches.size();
-		add_terrain_patches(asset->regionList, terrain, materials, triangles, patches, map_name);
+		add_terrain_patches(asset->regionList, terrain, materials, triangles, patches, play_area, map_name);
 		auto world_brushes = read_world_brushes(mesh, asset->table, map_name);
 		add_model_brushes(models, world_brushes, map_name);
 		if (asset->meshCount > 1 + submodels.size())
@@ -1580,6 +1590,11 @@ namespace zonetool::t9::converter::t7::clipmap
 
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh triangles in %zu patches, %zu brush nodes, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
 			mesh_triangles, mesh_patches, submodel_output.nodes.size(), output.aabb_trees.size(), output.partitions.size(), output.verts.size());
+		if (output.partitions.size() + info.numBrushes > 500000) // hunk of 15 MB, 2 bytes for each thread context (0x1420D83A0)
+		{
+			ZONETOOL_WARNING("clipmap \"%s\": %zu partitions and %u brushes can be too many for the BO3 hunk", map_name.data(), output.partitions.size(), static_cast<unsigned int>(info.numBrushes));
+		}
+
 		write_asset(target::ASSET_TYPE_CLIPMAP, converted, world_name);
 		for (const auto& brush : world_brushes)
 		{
