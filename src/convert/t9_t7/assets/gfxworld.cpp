@@ -6,6 +6,7 @@
 #include "gfxworld.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
+#include "dynents.hpp"
 #include "placed_models.hpp"
 #include "material.hpp"
 #include "scene_props.hpp"
@@ -1351,7 +1352,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::iota(info.leafRefs + smodel_count, info.leafRefs + smodel_count + count, 0);
 		}
 
-		void build_cells(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
+		void build_cells(const world_geometry& geometry, target::GfxWorld& world, const std::uint32_t dynent_count, utils::memory::allocator& allocator)
 		{
 			const auto count = static_cast<target::ushort>(geometry.surfaces.size());
 			world.cellBitsCount = 16;
@@ -1364,11 +1365,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			planes.sceneEntCellBits = allocator.allocate_array<target::uint>(0xA00 / sizeof(target::uint));
 			world.cellCasterBits = allocator.allocate_array<target::uint>(1);
 
-			world.dpvsDyn.dynEntClientCount[0] = clipmap::free_dyn_ent_count;
-			world.sceneDynModel = allocator.allocate_array<target::GfxSceneDynModel>(clipmap::free_dyn_ent_count);
+			world.dpvsDyn.dynEntClientCount[0] = dynent_count;
+			world.sceneDynModel = allocator.allocate_array<target::GfxSceneDynModel>(dynent_count);
 			const auto set_visibility = [&](target::GfxVisDynamic& visibility)
 			{
-				visibility.visArray[0].visDataCount = (clipmap::free_dyn_ent_count + 127) & ~127u;
+				visibility.visArray[0].visDataCount = (dynent_count + 127) & ~127u;
 				visibility.visArray[0].visData = allocator.allocate_array<target::visdata_t>(visibility.visArray[0].visDataCount);
 			};
 			std::ranges::for_each(world.dpvsDyn.dynEntVisData, set_visibility);
@@ -1699,7 +1700,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		for (const auto& models : {placed_models::find_dyn_models(clip_map), placed_models::find_vehicles(entities), placed_models::find_scene_props(entities)})
+		for (const auto& models : {placed_models::find_vehicles(entities), placed_models::find_scene_props(entities)})
 		{
 			for (const auto& placed : models)
 			{
@@ -1717,7 +1718,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		world->volumeDecals = copy_array(geometry.volume_decals.data(), geometry.volume_decals.size(), allocator);
 		build_draw(source, geometry, *world, allocator);
 		build_dpvs(geometry, *world, allocator);
-		build_cells(geometry, *world, allocator);
+		build_cells(geometry, *world, dynents::count(clip_map), allocator);
 		build_stream_info(geometry, *world, allocator);
 		build_umbra_tome(geometry, *world, allocator);
 		std::ranges::copy(geometry.mins, world->mins);

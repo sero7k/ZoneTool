@@ -53,42 +53,6 @@ namespace zonetool::t9::converter::t7::placed_models
 			DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), angles[1] * radians));
 	}
 
-	std::vector<placed_model> find_dyn_models(const ClipMap* clip_map) // TODO: BO3 dynents, drawn as static models
-	{
-		std::vector<placed_model> models;
-		auto unknown = 0u;
-		auto without_model = 0u;
-		for (auto i = 0u; clip_map && clip_map->dynModels && i < clip_map->dynModelCount; i++)
-		{
-			const auto& source = clip_map->dynModels[i];
-			const auto* dyn_model = source.dynModel;
-			if (dyn_model && !dyn_model->model1)
-			{
-				dyn_model = static_cast<const DynModel*>(db_find_asset(ASSET_TYPE_DYNMODEL, xhash_name(dyn_model->name)));
-			}
-
-			if (!dyn_model)
-			{
-				unknown++;
-				continue;
-			}
-
-			if (!dyn_model->model1)
-			{
-				without_model++;
-				continue;
-			}
-
-			auto& placed = models.emplace_back(dyn_model->model1);
-			std::ranges::copy(source.quat, placed.placement.quat);
-			std::ranges::copy(source.origin, placed.placement.origin);
-			placed.placement.scale = source.scale;
-		}
-
-		ZONETOOL_INFO("placed models: %zu of %u dyn models, %u not in a loaded zone, %u without a model", models.size(), clip_map ? clip_map->dynModelCount : 0u, unknown, without_model);
-		return models;
-	}
-
 	std::vector<placed_model> find_vehicles(const EntityList* entities) // TODO: BO3 destructibles, drawn as static models
 	{
 		std::vector<placed_model> models;
@@ -140,7 +104,7 @@ namespace zonetool::t9::converter::t7::placed_models
 		return models;
 	}
 
-	std::vector<placed_model> find_all(const Districts* asset, const ClipMap* clip_map, const EntityList* entities)
+	std::vector<placed_model> find_all(const Districts* asset, const EntityList* entities)
 	{
 		std::vector<placed_model> models;
 		const auto* world = asset ? gfxworld::find_world(asset) : nullptr;
@@ -162,7 +126,7 @@ namespace zonetool::t9::converter::t7::placed_models
 			}
 		}
 
-		for (const auto& list : {find_dyn_models(clip_map), find_vehicles(entities), find_scene_props(entities)})
+		for (const auto& list : {find_vehicles(entities), find_scene_props(entities)})
 		{
 			models.insert(models.end(), list.begin(), list.end());
 		}

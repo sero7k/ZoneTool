@@ -1174,11 +1174,15 @@ namespace zonetool::t9
 		std::uint32_t* values;
 		std::uint8_t* data;
 		std::uint32_t dataSize;
-		char __pad0[0x2];
+		std::uint16_t bone;
 		std::uint16_t valueCount;
 		std::uint16_t triangleCount;
 		std::uint16_t indexCount;
-		char __pad1[0x24];
+		float mins[3];
+		float maxs[3];
+		std::uint32_t contents;
+		std::uint32_t surfaceFlags;
+		char __pad0[0x4];
 	};
 
 	struct XCollisionHullEdge
@@ -3387,7 +3391,13 @@ namespace zonetool::t9
 		XModel* model2;
 		PhysPreset* physPreset;
 		XHash name;
-		char __pad0[0x38];
+		char __pad0[0x1C];
+		float maxDrawDistance;
+		std::int32_t health;
+		char __pad1[0x4];
+		std::uint32_t flags;
+		std::uint32_t contents;
+		char __pad2[0x8];
 	};
 
 	struct ClipMapPartitionEntry

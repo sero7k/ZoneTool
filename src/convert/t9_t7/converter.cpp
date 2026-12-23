@@ -430,7 +430,7 @@ namespace zonetool::convert::t9_t7
 			if (zone_clip_map)
 			{
 				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_terrain, submodels,
-					zonetool::t9::converter::t7::placed_models::find_all(zone_districts, zone_clip_map, zone_entities), zone_name);
+					zonetool::t9::converter::t7::placed_models::find_all(zone_districts, zone_entities), zone_name);
 			}
 
 			const auto reference = ground ? zonetool::t9::converter::t7::reference_map::load(

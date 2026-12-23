@@ -20,13 +20,20 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<std::vector<Material*>> materials;
 	};
 
+	struct physical_options // a model that moves or breaks
+	{
+		float scale = 1.0f;
+		std::optional<std::uint32_t> only_bone;
+	};
+
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
 	std::vector<model_surface> read_surfaces(const XModel* asset, bool lowest_detail);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
-	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton);
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
+	bool dump_physical(const XModel* asset, const std::string& output_name, float scale);
 	bool dump_animated(const XModel* asset, const std::string& output_name);
 }

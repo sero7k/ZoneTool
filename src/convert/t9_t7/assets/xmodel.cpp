@@ -5,6 +5,7 @@
 
 #include <DirectXPackedVector.h>
 
+#include "model_physics.hpp"
 #include "xanim.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
@@ -30,6 +31,14 @@ namespace zonetool::t9::converter::t7::xmodel
 			std::uint32_t entry;
 			std::uint32_t first_tri;
 			std::uint32_t tri_count;
+		};
+
+		struct bone_groups
+		{
+			std::vector<std::array<float, 3>> positions;
+			std::vector<XSurfaceVertex> vertices;
+			std::vector<std::uint16_t> indices;
+			std::vector<target::XRigidVertList> lists;
 		};
 
 		struct converted_mesh
@@ -182,18 +191,86 @@ namespace zonetool::t9::converter::t7::xmodel
 			return weights;
 		}
 
+		void scale_positions(const XModelMesh& mesh, std::string& data, const float scale)
+		{
+			auto vertex_count = 0u;
+			for (auto i = 0u; i < mesh.entryCount; i++)
+			{
+				vertex_count = std::max<std::uint32_t>(vertex_count, mesh_entry_fits(mesh.surface, data, mesh.entries[i]) ? mesh.entries[i].vertexStart + mesh.entries[i].vertCount : 0);
+			}
+
+			auto* values = reinterpret_cast<float*>(data.data() + mesh.surface->positionOffset);
+			std::for_each_n(values, vertex_count * 3, [&](float& value) { value *= scale; });
+		}
+
+		std::optional<bone_groups> group_by_bone(const position* positions, const XSurfaceVertex* vertices, const std::uint16_t* indices, const std::uint32_t triangle_count,
+			const std::vector<XSurfaceWeights>& weights, const std::optional<std::uint32_t> only_bone) // stock destructibles: a hidden bone drops its list
+		{
+			const auto get_bone = [&](const std::uint16_t vertex) -> std::uint32_t
+			{
+				const auto& weight = weights[vertex];
+				return only_bone.value_or(weight.bones[std::ranges::max_element(weight.weights) - weight.weights]);
+			};
+
+			std::map<std::uint32_t, std::vector<std::uint32_t>> bones;
+			for (auto i = 0u; i < triangle_count; i++)
+			{
+				bones[get_bone(indices[i * 3])].push_back(i);
+			}
+
+			if (bones.size() > 0xFF)
+			{
+				return {};
+			}
+
+			bone_groups result;
+			for (const auto& [bone, triangles] : bones)
+			{
+				auto& list = result.lists.emplace_back();
+				const auto first_vertex = result.vertices.size();
+				list.boneOffset = static_cast<std::uint16_t>(bone);
+				list.triOffset = static_cast<std::uint16_t>(result.indices.size() / 3);
+				list.triCount = static_cast<std::uint16_t>(triangles.size());
+				std::unordered_map<std::uint16_t, std::uint16_t> known;
+				for (const auto triangle : triangles)
+				{
+					for (auto corner = 0u; corner < 3; corner++)
+					{
+						const auto vertex = indices[triangle * 3 + corner];
+						const auto [found, added] = known.try_emplace(vertex, static_cast<std::uint16_t>(result.vertices.size()));
+						if (added)
+						{
+							result.positions.push_back({positions[vertex][0], positions[vertex][1], positions[vertex][2]});
+							result.vertices.push_back(vertices[vertex]);
+						}
+
+						result.indices.push_back(found->second);
+					}
+				}
+
+				list.vertCount = static_cast<std::uint16_t>(result.vertices.size() - first_vertex);
+			}
+
+			return result.vertices.size() <= 0xFFFF ? std::optional(std::move(result)) : std::nullopt;
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			float& average_area, const std::uint32_t bone_count, utils::memory::allocator& allocator)
+			float& average_area, const std::uint32_t bone_count, const physical_options* physics, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
-			const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
 			if (!data)
 			{
 				return {};
 			}
 
+			if (physics && physics->scale != 1.0f)
+			{
+				scale_positions(*mesh, *data, physics->scale);
+			}
+
 			auto has_plain_glass = false;
-			for (auto i = 0u; i < mesh->entryCount; i++)
+			for (auto i = 0u; !physics && i < mesh->entryCount; i++)
 			{
 				const auto* material = find_material(asset, slot, i);
 				has_plain_glass |= material && material::get_glass_kind(material) == material::glass_kind::plain;
@@ -263,18 +340,29 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto* source_indices = reinterpret_cast<const std::uint16_t*>(data->data()) + entry.indexStart + part.first_tri * 3;
 				const auto* source_positions = reinterpret_cast<const position*>(data->data() + mesh->surface->positionOffset) + entry.vertexStart;
 				const auto* source_vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
+				std::uint32_t vertex_count = entry.vertCount;
 
-				if (last_entry != part.entry)
+				const auto groups = physics ? group_by_bone(source_positions, source_vertices, source_indices, part.tri_count, read_weights(mesh->surface, *data, entry, bone_count),
+					bone_count == 1 ? std::optional(0u) : physics->only_bone) : std::nullopt;
+				if (groups)
+				{
+					source_indices = groups->indices.data();
+					source_positions = reinterpret_cast<const position*>(groups->positions.data());
+					source_vertices = groups->vertices.data();
+					vertex_count = static_cast<std::uint32_t>(groups->vertices.size());
+				}
+
+				if (last_entry != part.entry || groups)
 				{
 					last_entry = part.entry;
 					entry_base_vert = static_cast<std::uint32_t>(vertices.size());
-					if (bone_count > 1)
+					if (bone_count > 1 && !groups)
 					{
 						const auto entry_weights = read_weights(mesh->surface, *data, entry, bone_count);
 						weights.insert(weights.end(), entry_weights.begin(), entry_weights.end());
 					}
 
-					vertices.insert(vertices.end(), source_vertices, source_vertices + entry.vertCount);
+					vertices.insert(vertices.end(), source_vertices, source_vertices + vertex_count);
 					if (material::has_motion_colors(result.materials[i]))
 					{
 						std::for_each(vertices.begin() + entry_base_vert, vertices.end(), [](XSurfaceVertex& vertex) { vertex.color |= 0xFFFFFF; });
@@ -282,10 +370,10 @@ namespace zonetool::t9::converter::t7::xmodel
 
 					if (material::is_impostor(result.materials[i]))
 					{
-						set_impostor_frame(vertices.data() + entry_base_vert, entry.vertCount, model_name);
+						set_impostor_frame(vertices.data() + entry_base_vert, vertex_count, model_name);
 					}
 
-					for (auto v = 0u; v < entry.vertCount; v++)
+					for (auto v = 0u; v < vertex_count; v++)
 					{
 						auto length = 0.0f;
 						for (auto axis = 0; axis < 3; axis++)
@@ -302,13 +390,33 @@ namespace zonetool::t9::converter::t7::xmodel
 				}
 
 				auto& surface = converted->surfs[i];
-				surface.vertCount = entry.vertCount;
+				surface.vertCount = static_cast<std::uint16_t>(vertex_count);
 				surface.triCount = static_cast<std::uint16_t>(part.tri_count);
 				surface.baseVertOffset = entry_base_vert;
 				surface.baseIndexOffset = static_cast<std::uint32_t>(indices.size());
 				surface.shared = converted->shared;
 				surface.partBits[0] = static_cast<int>(0x80000000);
-				if (weights.empty())
+				if (groups)
+				{
+					surface.flags = bone_count > 1 ? target::XSURFACE_FLAG_SKINNED : target::XSurfaceFlags{};
+					surface.vertListCount = static_cast<std::uint8_t>(groups->lists.size());
+					surface.vertList = allocator.allocate_array<target::XRigidVertList>(groups->lists.size());
+					std::ranges::copy(groups->lists, surface.vertList);
+					surface.partBits[0] = 0;
+					for (auto& list : std::span(surface.vertList, surface.vertListCount))
+					{
+						surface.partBits[list.boneOffset / 32] |= static_cast<int>(0x80000000u >> list.boneOffset % 32);
+						list.collisionTree = model_physics::make_collision_tree(source_positions, reinterpret_cast<const std::uint16_t(*)[3]>(source_indices), list.triOffset, list.triCount, allocator);
+						for (auto v = 0u; bone_count > 1 && v < list.vertCount; v++)
+						{
+							XSurfaceWeights weight{};
+							weight.weights[0] = 0xFF;
+							weight.bones[0] = list.boneOffset;
+							weights.push_back(weight);
+						}
+					}
+				}
+				else if (weights.empty())
 				{
 					surface.vertListCount = 1;
 					surface.vertList = allocator.allocate<target::XRigidVertList>();
@@ -582,7 +690,13 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, find_skeleton(asset));
 	}
 
-	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton)
+	bool dump_physical(const XModel* asset, const std::string& output_name, const float scale)
+	{
+		const physical_options physics{scale};
+		return dump(asset, output_name, {}, nullptr, &physics);
+	}
+
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -613,7 +727,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
 			float average_area{};
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, bone_count, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, average_area, bone_count, physics, allocator);
 			if (!mesh)
 			{
 				continue;
@@ -692,6 +806,10 @@ namespace zonetool::t9::converter::t7::xmodel
 				bounds.mins[1], bounds.mins[2], bounds.maxs[0], bounds.maxs[1], bounds.maxs[2]);
 		}
 		add_bones(converted->combinedPartBits, bone_count);
+		if (physics)
+		{
+			model_physics::add_collision(*converted, asset, physics->scale, allocator);
+		}
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
 		converted_models.emplace(name);
