@@ -1813,9 +1813,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 
 			input.view_volumes.push_back(view_volume);
 
-			const float scene_mins[3]{-262144.0f, -262144.0f, -262144.0f};
-			const float scene_maxs[3]{262144.0f, 262144.0f, 262144.0f};
-			const auto view_box_model = input.add_box_model(scene_mins, scene_maxs);
+			const auto view_box_model = input.add_box_model(view_volume.mins, view_volume.maxs);
 
 			std::unordered_set<unsigned int> sky_slots;
 			for (auto i = 0; i < world->skyCount; i++)
