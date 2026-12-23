@@ -4,5 +4,5 @@
 namespace zonetool::t9::converter::t7::script
 {
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const std::string& map_name);
+		bool has_vehicles, const std::string& map_name);
 }

@@ -153,6 +153,36 @@ function update_ladder()
 )";
 		}
 
+		constexpr auto vehicle_script = R"(
+function watch_vehicles()
+{
+	foreach ( vehicle in GetEntArray( "destructible", "targetname" ) )
+	{
+		vehicle thread hurt_around_vehicle();
+	}
+}
+
+function hurt_around_vehicle()
+{
+	self endon( "death" );
+	do
+	{
+		self waittill( "broken", type, attacker );
+	}
+	while ( type != "destructible_car_explosion" );
+
+	center = self.origin + ( 0, 0, 30 );
+	if ( isdefined( attacker ) )
+	{
+		self RadiusDamage( center, 227, 300, 100, attacker, "MOD_EXPLOSIVE", GetWeapon( "destructible_car" ) );
+	}
+	else
+	{
+		self RadiusDamage( center, 227, 300, 100 );
+	}
+}
+)"; // stock falloff up to the deadly radius, the stock call starts at the origin in the ground
+
 		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
 		{
 			std::string text = "\nfunction set_flag_rings()\n{\n\tlevel.map_flag_rings = [];\n";
@@ -200,7 +230,8 @@ function get_flag_cap_indicator( flag, team )
 		}
 	}
 
-	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera, const std::string& map_name)
+	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
+		const bool has_vehicles, const std::string& map_name)
 	{
 		auto server = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
@@ -214,13 +245,18 @@ function main()
 {{
 	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}
+	SetDvar( "compassmaxrange", "2100" );{1}{2}
 }}
-)", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();");
+)", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "");
 		if (!ladders.empty())
 		{
 			server += make_ladder_script(ladders);
 			ZONETOOL_INFO("map script \"%s\": %zu ladders", map_name.data(), ladders.size());
+		}
+
+		if (has_vehicles)
+		{
+			server += vehicle_script;
 		}
 
 		auto client = std::format(R"(#using scripts\codescripts\struct;
