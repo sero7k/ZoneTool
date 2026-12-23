@@ -69,8 +69,6 @@ namespace zonetool::t9::converter::t7::material
 		const char* range;
 		std::uint32_t target_slot;
 		const char* target_range;
-		std::uint32_t detail_slot;
-		const char* detail_height;
 	};
 
 	void set_bo3_folder(const std::filesystem::path& folder);

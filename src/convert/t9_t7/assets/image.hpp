@@ -22,13 +22,6 @@ namespace zonetool::t9::converter::t7::image
 		bool color_light; // soft light with the color and the map swapped
 	};
 
-	struct normal_variance // blue channel of the T9 normal maps
-	{
-		const GfxImage* map;
-		float scale;
-		float minimum;
-	};
-
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings);
 	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator);
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
@@ -45,9 +38,7 @@ namespace zonetool::t9::converter::t7::image
 		zonetool::t7::GfxImageSemantic semantic);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
-	float get_average_variance(const GfxImage* asset);
-	float widen_roughness(float value, float variance);
-	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range, const normal_variance& variance);
+	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range);
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1);
 	bool dump(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic = zonetool::t7::IMG_SEMANTIC_UNKNOWN);
 	bool write_picture(const DirectX::Image& picture, const std::filesystem::path& path);
