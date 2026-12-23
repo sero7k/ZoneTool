@@ -33,6 +33,7 @@ namespace zonetool::t7::converter::h1::techset
 	struct converted
 	{
 		std::string name;
+		std::string light;
 		zonetool::h1::MaterialTechniqueSet* techset;
 		const zonetool::h1::Material* stock;
 		std::unordered_set<std::int32_t> joined;
@@ -41,6 +42,7 @@ namespace zonetool::t7::converter::h1::techset
 	};
 
 	const converted* get(const surface& source);
+	void dump_material(zonetool::h1::Material* material, const converted& techset);
 	std::uint32_t count();
 	void clear();
 }

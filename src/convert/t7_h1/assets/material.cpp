@@ -342,8 +342,14 @@ namespace zonetool::t7::converter::h1::material
 			return get_sampler_state(0);
 		}
 
-		const char* get_default_image(const target::MaterialTextureDef* stock)
+		std::string get_default_image(const target::MaterialTextureDef* stock)
 		{
+			const std::string name = stock && stock->u.image && stock->u.image->name ? stock->u.image->name : "";
+			if (name.starts_with('~') || name.starts_with('$'))
+			{
+				return name;
+			}
+
 			switch (stock ? stock->semantic : static_cast<unsigned char>(target::TS_2D))
 			{
 			case target::TS_NORMAL_MAP:
@@ -379,7 +385,9 @@ namespace zonetool::t7::converter::h1::material
 						}
 						texture.nameHash = arg.u.nameHash;
 						texture.u.image = allocator.allocate<target::GfxImage>();
-						texture.u.image->name = allocator.duplicate_string(get_default_image(stock == end ? nullptr : stock));
+						const auto image = get_default_image(stock == end ? nullptr : stock);
+						texture.u.image->name = allocator.duplicate_string(image);
+						stage::add_csv_row("image", image, true);
 						textures.emplace(arg.u.nameHash, texture);
 					}
 				}
@@ -493,7 +501,7 @@ namespace zonetool::t7::converter::h1::material
 			write_constants(constants, *techset, material, allocator);
 			write_cull(asset, surface.technique, material, allocator);
 
-			target::material::dump(material);
+			techset::dump_material(material, *techset);
 			stage::add_csv_row("techset", techset->name);
 			stage::add_csv_row("material", name);
 			converted_materials++;

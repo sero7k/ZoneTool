@@ -61,6 +61,7 @@ namespace zonetool::iw7::converter::h1
 
 			const zonetool::h1::MaterialTechniqueSet* find_techset(const std::string& name);
 			const zonetool::h1::Material* find_material(const std::string& techset);
+			void dump_material(zonetool::h1::Material* material, const std::string& stock_techset);
 			std::string find_pixel_shader(const std::string& name);
 			void dump_shaders(const zonetool::h1::MaterialTechniqueSet* techset);
 
@@ -70,6 +71,7 @@ namespace zonetool::iw7::converter::h1
 			std::unordered_set<std::string> dumped_shaders_;
 
 			void* find(const std::string& zone_name, std::int32_t type, const std::string& name);
+			const stock_material* find_stock(const std::string& techset) const;
 		};
 
 		world_layers get_world_layers(const std::string& iw7_techset);

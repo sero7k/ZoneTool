@@ -321,6 +321,7 @@ namespace zonetool::t7::converter::h1::techset
 		{
 			auto result = std::make_unique<converted>();
 			result->name = name;
+			result->light = light;
 			if (builder(source, *result).run(light))
 			{
 				target::techset::dump(result->techset);
@@ -329,6 +330,11 @@ namespace zonetool::t7::converter::h1::techset
 		}
 
 		return entry->second.get();
+	}
+
+	void dump_material(target::Material* material, const converted& techset)
+	{
+		zones->dump_material(material, techset.light);
 	}
 
 	std::uint32_t count()

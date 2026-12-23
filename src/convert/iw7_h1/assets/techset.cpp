@@ -1015,7 +1015,7 @@ namespace zonetool::iw7::converter::h1
 				: static_cast<const target::MaterialTechniqueSet*>(this->find(owner->second.zone, target::ASSET_TYPE_TECHNIQUE_SET, name));
 		}
 
-		const target::Material* stock_zones::find_material(const std::string& techset)
+		const stock_material* stock_zones::find_stock(const std::string& techset) const
 		{
 			const auto& catalog = get_catalog_with_files();
 			const auto owner = catalog.techsets.find(techset);
@@ -1025,8 +1025,20 @@ namespace zonetool::iw7::converter::h1
 				return nullptr;
 			}
 
-			const auto* stock = choose_stock_material(candidates->second, techset, owner->second, {}, techset);
+			return choose_stock_material(candidates->second, techset, owner->second, {}, techset);
+		}
+
+		const target::Material* stock_zones::find_material(const std::string& techset)
+		{
+			const auto* stock = this->find_stock(techset);
 			return stock ? static_cast<const target::Material*>(this->find(stock->zone, target::ASSET_TYPE_MATERIAL, stock->name)) : nullptr;
+		}
+
+		void stock_zones::dump_material(target::Material* material, const std::string& stock_techset)
+		{
+			const auto* stock = this->find_stock(stock_techset);
+			db_scope scope(*this->zones_.at(stock->zone)->assets); // state bits index the tables of their zone
+			target::material::dump(material);
 		}
 
 		std::string stock_zones::find_pixel_shader(const std::string& name)
