@@ -20,6 +20,7 @@ namespace zonetool::t9::converter::t7
 				{"sun_red", &settings.sun_light[0]},
 				{"sun_green", &settings.sun_light[1]},
 				{"sun_blue", &settings.sun_light[2]},
+				{"direct_light", &settings.direct_light},
 				{"shade", &settings.shade},
 				{"shade_limit", &settings.shade_limit},
 				{"sun_haze", &settings.sun_haze},

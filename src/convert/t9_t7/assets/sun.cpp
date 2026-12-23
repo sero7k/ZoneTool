@@ -1936,7 +1936,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.pitch = state.sunPitch;
 			settings.yaw = state.sunYaw;
 			auto light = get_sun_light(state);
-			std::ranges::transform(light, get_look().sun_light, light.begin(), std::multiplies{});
+			std::ranges::transform(light, get_look().sun_light, light.begin(), [](const float value, const float match) { return value * match * get_look().direct_light; });
 			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
 			{

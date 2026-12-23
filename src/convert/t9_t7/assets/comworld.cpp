@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../look.hpp"
 #include "comworld.hpp"
 #include "image.hpp"
 #include "light_effects.hpp"
@@ -66,7 +67,7 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto reach = std::max(source.radius + std::max(source.apexOffset[0], 0.0f), 1.0f);
 			const auto fade = std::clamp(source.fade > 0.0f ? source.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
 			const auto color_scale = std::isfinite(source.colorScale) && source.colorScale > 0.0f ? source.colorScale : 1.0f;
-			const auto intensity = color_scale * get_emitter_area(source) * light_unit_scale / (omni_reference_radius * omni_reference_radius);
+			const auto intensity = color_scale * get_emitter_area(source) * light_unit_scale * get_look().direct_light / (omni_reference_radius * omni_reference_radius);
 
 			target::ComPrimaryLight converted{};
 			auto& light = converted.config;
