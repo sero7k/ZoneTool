@@ -212,7 +212,7 @@ namespace image_compress
 				else
 				{
 					DirectX::ScratchImage converted;
-					const auto filter = static_cast<DirectX::TEX_FILTER_FLAGS>(flags & DirectX::TEX_FILTER_SRGB_MASK);
+					const auto filter = static_cast<DirectX::TEX_FILTER_FLAGS>((flags & DirectX::TEX_FILTER_SRGB_MASK) | DirectX::TEX_FILTER_FORCE_NON_WIC);
 					if (FAILED(result = DirectX::Convert(src_img, srgb_out, filter, DirectX::TEX_THRESHOLD_DEFAULT, converted)))
 					{
 						return {};
