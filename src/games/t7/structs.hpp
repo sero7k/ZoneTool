@@ -2986,6 +2986,7 @@ namespace zonetool::t7
 
 	enum PathNodeType : std::uint32_t
 	{
+		NODE_PATHNODE = 1,
 		NODE_NEGOTIATION_BEGIN = 17,
 		NODE_NEGOTIATION_END = 18,
 	};

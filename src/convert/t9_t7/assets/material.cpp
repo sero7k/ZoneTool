@@ -1454,6 +1454,11 @@ namespace zonetool::t9::converter::t7::material
 		return nullptr;
 	}
 
+	const std::filesystem::path& get_bo3_folder()
+	{
+		return bo3_folder;
+	}
+
 	void set_bo3_folder(const std::filesystem::path& folder)
 	{
 		bo3_folder = folder;

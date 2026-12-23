@@ -3,42 +3,42 @@
 #include "../include.hpp"
 #include "mapents.hpp"
 #include "clipmap.hpp"
+#include "reference_map.hpp"
 #include "xmodel.hpp"
 
 #include <t9/assets/triggerlist.hpp>
 
 namespace zonetool::t9::converter::t7::mapents
 {
+	std::string_view find_value(const entity& entity, const std::string_view key)
+	{
+		const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
+		return found != entity.end() ? std::string_view(found->second) : std::string_view{};
+	}
+
+	void set_value(entity& entity, const std::string& key, const std::string& value)
+	{
+		const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
+		if (found != entity.end())
+		{
+			found->second = value;
+			return;
+		}
+
+		entity.emplace_back(key, value);
+	}
+
+	std::array<float, 3> parse_origin(const std::string_view text)
+	{
+		std::array<float, 3> origin{};
+		std::istringstream stream{std::string(text)};
+		stream >> origin[0] >> origin[1] >> origin[2];
+		return origin;
+	}
+
 	namespace
 	{
 		namespace target = zonetool::t7;
-
-		using entity = std::vector<std::pair<std::string, std::string>>;
-
-		struct trigger
-		{
-			entity keys;
-			std::vector<target::TriggerHull> hulls;
-			std::vector<target::TriggerSlab> slabs;
-		};
-
-		std::string_view find_value(const entity& entity, const std::string_view key)
-		{
-			const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
-			return found != entity.end() ? std::string_view(found->second) : std::string_view{};
-		}
-
-		void set_value(entity& entity, const std::string& key, const std::string& value)
-		{
-			const auto found = std::ranges::find(entity, key, &std::pair<std::string, std::string>::first);
-			if (found != entity.end())
-			{
-				found->second = value;
-				return;
-			}
-
-			entity.emplace_back(key, value);
-		}
 
 		entity make_worldspawn(entity world, const std::string& map_name) // stock worldspawn keys (mp_freerun_01)
 		{
@@ -80,14 +80,6 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			return entities;
-		}
-
-		std::array<float, 3> parse_origin(const std::string_view text)
-		{
-			std::array<float, 3> origin{};
-			std::istringstream stream{std::string(text)};
-			stream >> origin[0] >> origin[1] >> origin[2];
-			return origin;
 		}
 
 		void order_minimap_corners(std::vector<entity>& entities, const std::string& map_name)
@@ -694,7 +686,8 @@ namespace zonetool::t9::converter::t7::mapents
 
 		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
 			const std::vector<glasses::pane>& panes, const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects,
-			const std::vector<navmesh::jump>& jumps, const std::set<std::string>& animated_scenes, const std::string& map_name)
+			const std::vector<navmesh::jump>& jumps, const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference,
+			const std::string& map_name)
 		{
 			std::string world_text;
 			std::string text;
@@ -782,12 +775,28 @@ namespace zonetool::t9::converter::t7::mapents
 				text += make_entity_text(spawn);
 			}
 
-			for (const auto& converted : {make_hardpoint_entities(entities, triggers, ground, map_name), make_uplink_entities(entities), make_winner_circle(spawns)})
+			auto extra = make_hardpoint_entities(entities, triggers, ground, map_name);
+			if (reference)
 			{
-				for (const auto& entity : converted)
+				extra.insert(extra.end(), reference->entities.begin(), reference->entities.end());
+			}
+
+			for (const auto& converted : {make_uplink_entities(entities), make_winner_circle(spawns)})
+			{
+				const auto is_known = std::ranges::any_of(converted, [&](const entity& candidate)
 				{
-					text += make_entity_text(entity);
+					return find_entity(extra, find_value(candidate, "targetname")) != nullptr;
+				});
+
+				if (!is_known)
+				{
+					extra.insert(extra.end(), converted.begin(), converted.end());
 				}
+			}
+
+			for (const auto& entity : extra)
+			{
+				text += make_entity_text(entity);
 			}
 
 			for (const auto& effect : effects)
@@ -853,6 +862,17 @@ namespace zonetool::t9::converter::t7::mapents
 			converted.slabs = allocator.allocate_array<target::TriggerSlab>(slabs.size());
 			std::ranges::copy(slabs, converted.slabs);
 		}
+	}
+
+	std::vector<entity> find_objectives(const EntityList* entities, const TriggerList* triggers)
+	{
+		auto objectives = read_entities(entities);
+		for (auto i = 0ull; triggers && triggers->groups && i < triggers->groupCount; i++)
+		{
+			objectives.push_back(read_entity(triggers->groups[i]));
+		}
+
+		return objectives;
 	}
 
 	std::map<std::string, bool> find_script_sounds(const EntityList* entities)
@@ -1060,15 +1080,20 @@ namespace zonetool::t9::converter::t7::mapents
 
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
 		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps,
-		const std::set<std::string>& animated_scenes, const std::string& map_name)
+		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& map_name)
 	{
 		utils::memory::allocator allocator;
 
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name); // sub_1422A27C0
 		auto source_entities = read_entities(entities);
 		order_minimap_corners(source_entities, map_name); // corner order read by _airsupport.gsc
-		const auto converted_triggers = convert_triggers(triggers, source_entities, map_name);
-		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, map_name);
+		auto converted_triggers = convert_triggers(triggers, source_entities, map_name);
+		if (reference)
+		{
+			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
+		}
+
+		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference, map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);

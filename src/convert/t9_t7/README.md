@@ -54,6 +54,8 @@ zonetool.exe -game t7 -path <bo3> buildzone en_mp_village_rm -use_usermaps
 | `workshop.json`, `previewimage.png` | The name and the picture in the map list |
 | `loadingimage.png` | The picture of the loading screen |
 
+If a stock BO3 map has the same layout, add `-reference_map <zone>` to the dump command. The converter reads the map entities of that zone from your own BO3 files. It finds the shift between the two maps from the objectives. Then it fills only what Cold War lacks: Safeguard, the Uplink goals and the places of the winners. If the objectives do not fit, the option changes nothing. For Standoff, use `-reference_map mp_western`.
+
 Build the map zone before the language zone. The language zone goes into the map folder only if that folder exists.
 
 The first dump is slow, because it compresses all pictures. A second dump in the same work folder uses the cache. Use `-threads 4` to keep the PC usable.
