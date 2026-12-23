@@ -119,6 +119,7 @@ namespace zonetool::t10::converter::sat::sound
 				convert_alias_list(from, to, alias_data, allocator);
 			});
 			result.aliasIndex = source.aliasIndex;
+			result.loadedAssetSize = source.loadedAssetSize;
 			result.aliasCount = source.aliasCount;
 			copy_field(result.unknown38, source.unknown58);
 
@@ -184,6 +185,10 @@ namespace zonetool::t10::converter::sat::sound
 		if ((asset->flags & 0x18) >= 8)
 		{
 			streamed_data::dump_entry(result.streamed.key);
+		}
+		else if (!(result.data.flags & DATA_BLOB_RESIDENT))
+		{
+			streamed_data::dump_entry(result.data.size | static_cast<std::uint64_t>(result.data.flags) << 32);
 		}
 
 		dump_target<target::snd_asset>(target::ASSET_TYPE_SNDASSET, &result);

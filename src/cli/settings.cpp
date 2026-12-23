@@ -209,6 +209,11 @@ namespace zonetool::cli
 		result.game_path = select_game_path(*result.game, requested_path).make_preferred();
 		result.target_path = take_option(args, "-target_path");
 		result.copy_to = take_option(args, "-copy_to");
+		result.cache_path = take_option(args, "-cache_path");
+		if (!result.cache_path && config.contains("cache_path") && config["cache_path"].is_string())
+		{
+			result.cache_path = config["cache_path"].get<std::string>();
+		}
 		take_option(args, "-max_image_size");
 		take_option(args, "-threads");
 		take_option(args, "-convert_only");

@@ -18,6 +18,7 @@ namespace zonetool
 			std::string fastfile_folder;
 			std::string output_folder;
 			std::string cache_game = "none";
+			std::string cache_root;
 			std::string language_name = "english";
 			std::string language_code = "en";
 
@@ -480,11 +481,43 @@ namespace zonetool
 			cache_game = game;
 		}
 
+		void set_cache_root(const std::filesystem::path& folder)
+		{
+			if (folder.empty())
+			{
+				cache_root.clear();
+				return;
+			}
+
+			cache_root = folder.lexically_normal().make_preferred().string();
+			if (!cache_root.empty() && cache_root.back() != '\\')
+			{
+				cache_root += '\\';
+			}
+		}
+
 		std::string get_cache_path(const std::string& name)
 		{
+			if (!cache_root.empty())
+			{
+				return cache_root + cache_game + "\\" + name;
+			}
+
+			char env_cache[MAX_PATH]{};
+			const auto env_size = GetEnvironmentVariableA("ZONETOOL_CACHE_PATH", env_cache, MAX_PATH);
+			if (env_size > 0 && env_size < MAX_PATH)
+			{
+				std::string root(env_cache, env_size);
+				if (!root.empty() && root.back() != '\\' && root.back() != '/')
+				{
+					root += '\\';
+				}
+				return root + cache_game + "\\" + name;
+			}
+
 			char local_app_data[MAX_PATH]{};
 			const auto size = GetEnvironmentVariableA("LOCALAPPDATA", local_app_data, MAX_PATH);
-			const auto root = size > 0 && size < MAX_PATH ? std::string(local_app_data) + "\\zonetool\\" :std::string("zonetool_cache\\");
+			const auto root = size > 0 && size < MAX_PATH ? std::string(local_app_data) + "\\zonetool\\" : std::string("zonetool_cache\\");
 			return root + cache_game + "\\" + name;
 		}
 

@@ -222,6 +222,10 @@ namespace zonetool::cli
 		try
 		{
 			filesystem::set_cache_game(std::string(settings->game->name));
+			if (settings->cache_path && !settings->cache_path->empty())
+			{
+				filesystem::set_cache_root(*settings->cache_path);
+			}
 
 			if (args.empty())
 			{

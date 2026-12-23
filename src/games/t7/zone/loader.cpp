@@ -303,6 +303,11 @@ namespace zonetool::t7
 		return layout;
 	}
 
+	const xfile::format& get_xfile_format()
+	{
+		return definition().format;
+	}
+
 	const asset_loader& get_asset_loader(const XAssetType type)
 	{
 		return asset_loaders()[type];
@@ -322,6 +327,13 @@ namespace zonetool::t7
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const bool stop_at_error)
 	{
 		auto zone = open_zone(path);
+		read_assets(*zone, stop_at_error);
+		return zone;
+	}
+
+	std::unique_ptr<loaded_zone> load_zone(std::string name, xfile::fastfile file, const bool stop_at_error)
+	{
+		auto zone = open_payload(std::move(name), std::move(file), {});
 		read_assets(*zone, stop_at_error);
 		return zone;
 	}

@@ -14,5 +14,5 @@ function common:project()
 			"./src/common",
 		}
 
-		dependencies.use(gsl, zlib, minizip, libtomcrypt, libtommath)
+		dependencies.includes(gsl, zlib, minizip, libtomcrypt, libtommath)
 end

@@ -3,62 +3,62 @@ games = {
 	enabled = {},
 	dependencies = {
 		h1 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("h1")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("h1")
 		end,
 		h2 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("h2")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("h2")
 		end,
 		s1 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("s1")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("s1")
 		end,
 		s2 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("s2")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("s2")
 		end,
 		iw3 = function()
-			dependencies.use(zlib)
+			dependencies.includes(zlib)
 		end,
 		iw4 = function()
-			dependencies.use(zlib)
+			dependencies.includes(zlib)
 		end,
 		iw5 = function()
-			dependencies.use(zlib)
+			dependencies.includes(zlib)
 		end,
 		iw6 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("iw6")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("iw6")
 		end,
 		iw7 = function()
-			dependencies.use(directxtex)
-			gsc_tool.import_engine("iw7")
+			dependencies.includes(directxtex)
+			gsc_tool.use_engine("iw7")
 		end,
 		iw8 = function()
-			dependencies.use(directxtex, opus, flac)
-			gsc_tool.import_engine("iw8")
+			dependencies.includes(directxtex, opus, flac)
+			gsc_tool.use_engine("iw8")
 		end,
 		s4 = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 		t7 = function()
-			dependencies.use(zlib, lz4)
+			dependencies.includes(zlib, lz4)
 		end,
 		t9 = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 		iw9 = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 		jup = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 		t10 = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 		sat = function()
-			dependencies.use(directxtex)
+			dependencies.includes(directxtex)
 		end,
 	},
 	converter_games = {
@@ -83,60 +83,60 @@ games = {
 			games.dependencies.h1()
 		end,
 		h1_s2 = function()
-			dependencies.use(shader_tool)
+			dependencies.includes(shader_tool)
 		end,
 		h2_h1 = function()
-			dependencies.use(shader_tool)
+			dependencies.includes(shader_tool)
 		end,
 		iw6_h1 = function()
-			dependencies.use(shader_tool)
+			dependencies.includes(shader_tool)
 		end,
 		iw7_iw8 = function()
-			gsc_tool.import_engine("iw7")
-			gsc_tool.import_engine("iw8")
+			gsc_tool.use_engine("iw7")
+			gsc_tool.use_engine("iw8")
 		end,
 		iw7_h1 = function()
-			gsc_tool.import_engine("iw7")
-			gsc_tool.import_engine("h1")
+			gsc_tool.use_engine("iw7")
+			gsc_tool.use_engine("h1")
 		end,
 		iw8_iw7 = function()
-			gsc_tool.import_engine("iw8")
-			gsc_tool.import_engine("iw7")
+			gsc_tool.use_engine("iw8")
+			gsc_tool.use_engine("iw7")
 		end,
 		iw3_h1 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw3_iw6 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw3_iw7 = function()
-			gsc_tool.import_engine("iw5")
-			gsc_tool.import_engine("iw7")
+			gsc_tool.use_engine("iw5")
+			gsc_tool.use_engine("iw7")
 		end,
 		iw4_h1 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw4_iw6 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw4_iw7 = function()
-			gsc_tool.import_engine("iw5")
-			gsc_tool.import_engine("iw7")
+			gsc_tool.use_engine("iw5")
+			gsc_tool.use_engine("iw7")
 		end,
 		s4_iw8 = function()
-			gsc_tool.import_engine("s4")
-			gsc_tool.import_engine("iw8")
+			gsc_tool.use_engine("s4")
+			gsc_tool.use_engine("iw8")
 		end,
 		iw5_h1 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw5_iw6 = function()
-			gsc_tool.import_engine("iw5")
+			gsc_tool.use_engine("iw5")
 		end,
 		iw5_iw7 = function()
-			dependencies.use(flac)
-			gsc_tool.import_engine("iw5")
-			gsc_tool.import_engine("iw7")
+			dependencies.includes(flac)
+			gsc_tool.use_engine("iw5")
+			gsc_tool.use_engine("iw7")
 		end,
 		t7_h1 = function()
 			dependencies.use(shader_tool, directxtex)
@@ -144,19 +144,20 @@ games = {
 			gsc_tool.import_engine("h1")
 		end,
 		t7_iw7 = function()
-			dependencies.use(shader_tool, directxtex)
+			dependencies.includes(shader_tool, directxtex)
+			dependson {"DirectXTex"}
 			includedirs {directxtex.shaders}
-			gsc_tool.import_engine("iw7")
+			gsc_tool.use_engine("iw7")
 		end,
 		t9_iw8 = function()
-			gsc_tool.import_engine("iw8")
+			gsc_tool.use_engine("iw8")
 		end,
 		iw8_iw9 = function()
-			gsc_tool.import_engine("iw8")
-			gsc_tool.import_engine("iw9")
+			gsc_tool.use_engine("iw8")
+			gsc_tool.use_engine("iw9")
 		end,
 		jup_t10 = function()
-			gsc_tool.import_engine("iw9")
+			gsc_tool.use_engine("iw9")
 		end,
 	},
 }
@@ -253,10 +254,56 @@ local function game_project(name)
 			"src",
 		}
 
-		links {"core", "common"}
-
 		core.includes()
 		games.dependencies[name]()
+end
+
+function games.shared_stages()
+	local used = {}
+	for _, converter in ipairs(games.converters()) do
+		for _, stage in ipairs(games.converter_stages[converter.name] or {}) do
+			if stage == "iw3_iw4" or stage == "iw4_iw5" then
+				used[stage] = true
+			end
+		end
+	end
+
+	local result = {}
+	for _, stage in ipairs({"iw3_iw4", "iw4_iw5"}) do
+		if used[stage] then
+			table.insert(result, stage)
+		end
+	end
+	return result
+end
+
+local function stage_project(name)
+	local source, target = name:match("^(%w+)_(%w+)$")
+
+	project("convert-" .. name:gsub("_", "-"))
+		kind "StaticLib"
+		language "C++"
+
+		pchheader "std_include.hpp"
+		pchsource("src/convert/" .. name .. "/std_include.cpp")
+
+		files {
+			"src/convert/" .. name .. "/**.hpp",
+			"src/convert/" .. name .. "/**.cpp",
+		}
+
+		includedirs {
+			"src/convert/" .. name,
+			"src/convert",
+			"src/games",
+			"src/core",
+			"src/common",
+			"src",
+		}
+
+		core.includes()
+		games.dependencies[source]()
+		games.dependencies[target]()
 end
 
 local function converter_project(converter)
@@ -279,10 +326,9 @@ local function converter_project(converter)
 			table.insert(enabled_converters, enabled.name)
 		end
 
+		local shared = games.shared_stages()
 		for _, stage in ipairs(games.converter_stages[name] or {}) do
-			if table.contains(enabled_converters, stage) then
-				links {"convert-" .. stage:gsub("_", "-")}
-			else
+			if not table.contains(enabled_converters, stage) and not table.contains(shared, stage) then
 				files {
 					"src/convert/" .. stage .. "/**.hpp",
 					"src/convert/" .. stage .. "/**.cpp",
@@ -303,8 +349,6 @@ local function converter_project(converter)
 			"src",
 		}
 
-		links {"game-" .. converter.source, "game-" .. converter.target}
-
 		core.includes()
 		games.dependencies[converter.source]()
 		games.dependencies[converter.target]()
@@ -321,6 +365,10 @@ function games.projects()
 	end
 
 	group "Converters"
+	for _, stage in ipairs(games.shared_stages()) do
+		stage_project(stage)
+	end
+
 	for _, converter in ipairs(games.converters()) do
 		converter_project(converter)
 	end
@@ -331,7 +379,10 @@ end
 function games.import()
 	for _, name in ipairs(games.enabled) do
 		links {"game-" .. name}
-		games.dependencies[name]()
+	end
+
+	for _, stage in ipairs(games.shared_stages()) do
+		links {"convert-" .. stage:gsub("_", "-")}
 	end
 
 	for _, converter in ipairs(games.converters()) do

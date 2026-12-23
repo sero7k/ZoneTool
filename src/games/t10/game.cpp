@@ -40,6 +40,17 @@ namespace zonetool::t10
 					}
 				}
 
+				if (extension == ".xpak")
+				{
+					for (const auto& entry : std::filesystem::directory_iterator(this->game_path_))
+					{
+						if (entry.is_regular_file() && entry.path().extension() == ".xpak")
+						{
+							names.emplace_back(entry.path().filename().string());
+						}
+					}
+				}
+
 				return names;
 			}
 

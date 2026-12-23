@@ -1016,35 +1016,8 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 
 		context::~context() = default;
 
-		std::vector<std::uint8_t> context::bc7_level(const std::uint32_t w, const std::uint32_t h, const std::uint8_t* rgba)
+		void context::ensure_bc7_pipeline(const std::size_t work_blocks, const std::size_t readback_blocks)
 		{
-			D3D11_TEXTURE2D_DESC desc{};
-			desc.Width = w;
-			desc.Height = h;
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-			desc.SampleDesc.Count = 1;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const D3D11_SUBRESOURCE_DATA init{ rgba, w * 4, w * h * 4 };
-			ComPtr<ID3D11Texture2D> source;
-			ComPtr<ID3D11ShaderResourceView> source_view;
-			if (FAILED(this->device_->CreateTexture2D(&desc, &init, source.GetAddressOf()))
-				|| FAILED(this->device_->CreateShaderResourceView(source.Get(), nullptr, source_view.GetAddressOf())))
-			{
-				throw std::runtime_error(utils::string::va("a %ux%u BC7 source texture could not be created", w, h));
-			}
-			return this->bc7_blocks(w, h, source_view.Get());
-		}
-
-		std::vector<std::uint8_t> context::bc7_blocks(const std::uint32_t w, const std::uint32_t h, ID3D11ShaderResourceView* const source)
-		{
-			auto* ctx = this->context_.Get();
-			const auto blocks_x = std::max(1u, (w + 3) / 4);
-			const auto blocks_y = std::max(1u, (h + 3) / 4);
-			const auto blocks = blocks_x * blocks_y;
-
 			if (!this->bc7_mode456_)
 			{
 				std::string error;
@@ -1076,8 +1049,9 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 				this->device_->CreateQuery(&query, this->bc7_fence_.GetAddressOf());
 			}
 
-			if (blocks > this->bc7_capacity_)
+			if (work_blocks > this->bc7_capacity_)
 			{
+				const auto blocks = static_cast<UINT>(work_blocks);
 				D3D11_BUFFER_DESC desc{};
 				desc.ByteWidth = blocks * bc7::block_bytes;
 				desc.Usage = D3D11_USAGE_DEFAULT;
@@ -1099,6 +1073,12 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 						throw std::runtime_error(utils::string::va("BC7 encoder buffers for %u blocks could not be created", blocks));
 					}
 				}
+				this->bc7_capacity_ = work_blocks;
+			}
+
+			if (readback_blocks > this->bc7_readback_capacity_)
+			{
+				const auto blocks = static_cast<UINT>(readback_blocks);
 				D3D11_BUFFER_DESC readback{};
 				readback.ByteWidth = blocks * bc7::block_bytes;
 				readback.Usage = D3D11_USAGE_STAGING;
@@ -1107,8 +1087,17 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 				{
 					throw std::runtime_error(utils::string::va("a BC7 readback buffer for %u blocks could not be created", blocks));
 				}
-				this->bc7_capacity_ = blocks;
+				this->bc7_readback_capacity_ = readback_blocks;
 			}
+		}
+
+		void context::bc7_encode_to_readback(const std::uint32_t w, const std::uint32_t h,
+			ID3D11ShaderResourceView* const source, const std::uint32_t dst_block_offset)
+		{
+			auto* ctx = this->context_.Get();
+			const auto blocks_x = std::max(1u, (w + 3) / 4);
+			const auto blocks_y = std::max(1u, (h + 3) / 4);
+			const auto blocks = blocks_x * blocks_y;
 
 			const auto set_constants = [&](const std::uint32_t mode, const std::uint32_t start)
 			{
@@ -1180,7 +1169,17 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 			ctx->CSSetShaderResources(0, 2, no_views);
 
 			const D3D11_BOX box{ 0, 0, 0, blocks * bc7::block_bytes, 1, 1 };
-			ctx->CopySubresourceRegion(this->bc7_readback_.Get(), 0, 0, 0, 0, this->bc7_buffers_[0].Get(), 0, &box);
+			ctx->CopySubresourceRegion(this->bc7_readback_.Get(), 0, dst_block_offset * bc7::block_bytes, 0, 0,
+				this->bc7_buffers_[0].Get(), 0, &box);
+		}
+
+		std::vector<std::uint8_t> context::bc7_blocks(const std::uint32_t w, const std::uint32_t h, ID3D11ShaderResourceView* const source)
+		{
+			const auto blocks = std::max(1u, (w + 3) / 4) * std::max(1u, (h + 3) / 4);
+			this->ensure_bc7_pipeline(blocks, blocks);
+			this->bc7_encode_to_readback(w, h, source, 0);
+
+			auto* ctx = this->context_.Get();
 			D3D11_MAPPED_SUBRESOURCE mapped{};
 			const auto hr = ctx->Map(this->bc7_readback_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
 			if (FAILED(hr))
@@ -1238,11 +1237,71 @@ void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
 				return directxtex(0);
 			}
 
-			std::vector<std::vector<std::uint8_t>> out(levels.size());
+			std::vector<D3D11_SUBRESOURCE_DATA> init(levels.size());
+			std::vector<std::uint32_t> mip_offsets(levels.size());
+			std::vector<std::uint32_t> mip_blocks(levels.size());
+			std::uint32_t max_blocks = 0;
+			std::uint32_t total_blocks = 0;
 			for (auto l = 0u; l < levels.size(); l++)
 			{
-				out[l] = this->bc7_level(static_cast<std::uint32_t>(images[l].width), static_cast<std::uint32_t>(images[l].height), levels[l].data());
+				const auto w = static_cast<std::uint32_t>(images[l].width);
+				const auto h = static_cast<std::uint32_t>(images[l].height);
+				init[l] = { levels[l].data(), w * 4, w * h * 4 };
+				const auto blocks = std::max(1u, (w + 3) / 4) * std::max(1u, (h + 3) / 4);
+				mip_offsets[l] = total_blocks;
+				mip_blocks[l] = blocks;
+				max_blocks = std::max(max_blocks, blocks);
+				total_blocks += blocks;
 			}
+
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = width;
+			desc.Height = height;
+			desc.MipLevels = static_cast<UINT>(levels.size());
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_IMMUTABLE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			ComPtr<ID3D11Texture2D> source;
+			if (FAILED(this->device_->CreateTexture2D(&desc, init.data(), source.GetAddressOf())))
+			{
+				throw std::runtime_error(utils::string::va("a %ux%u (%zu-mip) BC7 source texture could not be created", width, height, levels.size()));
+			}
+
+			this->ensure_bc7_pipeline(max_blocks, total_blocks);
+			for (auto l = 0u; l < levels.size(); l++)
+			{
+				D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+				srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				srv_desc.Texture2D.MostDetailedMip = l;
+				srv_desc.Texture2D.MipLevels = 1;
+				ComPtr<ID3D11ShaderResourceView> srv;
+				if (FAILED(this->device_->CreateShaderResourceView(source.Get(), &srv_desc, srv.GetAddressOf())))
+				{
+					throw std::runtime_error(utils::string::va("a BC7 mip %u shader resource view could not be created", l));
+				}
+				this->bc7_encode_to_readback(static_cast<std::uint32_t>(images[l].width),
+					static_cast<std::uint32_t>(images[l].height), srv.Get(), mip_offsets[l]);
+			}
+
+			auto* ctx = this->context_.Get();
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			const auto hr = ctx->Map(this->bc7_readback_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+			if (FAILED(hr))
+			{
+				throw std::runtime_error(utils::string::va("the BC7 blocks could not be read back (0x%08X)", static_cast<unsigned int>(hr)));
+			}
+
+			std::vector<std::vector<std::uint8_t>> out(levels.size());
+			const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+			for (auto l = 0u; l < levels.size(); l++)
+			{
+				const auto* src = base + static_cast<std::size_t>(mip_offsets[l]) * bc7::block_bytes;
+				out[l].assign(src, src + static_cast<std::size_t>(mip_blocks[l]) * bc7::block_bytes);
+			}
+			ctx->Unmap(this->bc7_readback_.Get(), 0);
 
 			if (this->bc7_checked_ == 0)
 			{

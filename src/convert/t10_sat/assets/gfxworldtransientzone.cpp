@@ -31,6 +31,46 @@ namespace zonetool::t10::converter::sat::gfxworldtransientzone
 			result.desc.format = *format;
 		}
 
+		unsigned short pack_unorm(const float value)
+		{
+			return static_cast<unsigned short>(std::lround(std::clamp(value, 0.0f, 1.0f) * 65535.0f));
+		}
+
+		char* convert_vertex_data(const GfxWorldTransientZone* asset, const GfxWorldSurfaces& surfaces, const std::string& name, utils::memory::allocator& allocator)
+		{
+			const auto& source = asset->drawVerts;
+			if (!source.posData)
+			{
+				return nullptr;
+			}
+
+			auto* result = allocator.allocate_array<char>((source.posDataSize + 3) & ~3u);
+			std::memcpy(result, source.posData, source.posDataSize);
+			for (const auto& record : std::span(records<GfxWorldUgbSurfData>(surfaces.ugbSurfData), surfaces.ugbSurfDataCount))
+			{
+				if (record.transientZone != asset->zoneOffset || !record.lmapCoordOffset)
+				{
+					continue;
+				}
+
+				const auto size = record.vertexCount * sizeof(GfxWorldLightmapCoord);
+				if (record.lmapCoordOffset + size > source.posDataSize)
+				{
+					ZONETOOL_WARNING("gfxworld transient zone \"%s\": lightmap coordinates at 0x%X are outside of the vertex data", name.data(), record.lmapCoordOffset);
+					continue;
+				}
+
+				std::memset(&result[record.lmapCoordOffset], 0, size);
+				std::ranges::transform(std::span(records<GfxWorldLightmapCoord>(&source.posData[record.lmapCoordOffset]), record.vertexCount),
+					raw<target::GfxWorldLightmapCoord>(&result[record.lmapCoordOffset]), [](const GfxWorldLightmapCoord& coord)
+				{
+					return target::GfxWorldLightmapCoord{pack_unorm(coord.u), pack_unorm(coord.v)};
+				});
+			}
+
+			return result;
+		}
+
 		target::GfxTransientCollections* convert_collections(const GfxTransientCollections* source, const static_model_order::order& order,
 			utils::memory::allocator& allocator)
 		{
@@ -335,6 +375,10 @@ namespace zonetool::t10::converter::sat::gfxworldtransientzone
 		converted.worldKey = asset->worldKey;
 		converted.zoneOffset = asset->zoneOffset;
 		copy_field(converted.drawVerts, asset->drawVerts);
+		if (world)
+		{
+			converted.drawVerts.posData = convert_vertex_data(asset, world->surfaces, name, allocator);
+		}
 		if (asset->collections)
 		{
 			if (!world)

@@ -7,6 +7,8 @@
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
 
+#include <future>
+
 namespace zonetool::t7
 {
 	namespace
@@ -226,38 +228,86 @@ namespace zonetool::t7
 			filesystem::set_language("english", "eng");
 		}
 
-		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)
+		struct zone_load_result
 		{
-			std::vector<std::unique_ptr<loaded_zone>> zones;
+			std::vector<std::unique_ptr<loaded_zone>> required;
+			std::unique_ptr<loaded_zone> target;
+		};
+
+		zone_load_result load_zones_pipelined(const converter* converter, const std::filesystem::path& zone_path)
+		{
 			xpak::add_folder(zone_path.parent_path());
-			if (!converter || !converter->required_zones)
-			{
-				return zones;
-			}
 
+			struct pending_zone
+			{
+				std::string name;
+				std::filesystem::path path;
+				bool required;
+			};
+
+			std::vector<pending_zone> plan;
 			const auto zone_name = zone_path.stem().string();
-			for (const auto& name : converter->required_zones(zone_name))
+			if (converter && converter->required_zones)
 			{
-				if (name == zone_name)
+				for (const auto& name : converter->required_zones(zone_name))
 				{
-					continue;
-				}
+					if (name == zone_name)
+					{
+						continue;
+					}
 
-				const auto sibling = zone_path.parent_path() / (name + ".ff");
-				const auto path = std::filesystem::is_regular_file(sibling)
-					? std::optional{sibling}
-					: game_files::find_zone(name);
-				if (!path)
+					const auto sibling = zone_path.parent_path() / (name + ".ff");
+					const auto path = std::filesystem::is_regular_file(sibling)
+						? std::optional{sibling}
+						: game_files::find_zone(name);
+					if (!path)
+					{
+						ZONETOOL_WARNING("Required zone \"%s\" not found", name.data());
+						continue;
+					}
+
+					plan.push_back({name, *path, true});
+				}
+			}
+			plan.push_back({zone_name, zone_path, false});
+
+			zone_load_result result{};
+			const auto& fmt = get_xfile_format();
+			auto start_read = [&](const std::filesystem::path& p)
+			{
+				return std::async(std::launch::async, [p, &fmt]()
 				{
-					ZONETOOL_WARNING("Required zone \"%s\" not found", name.data());
-					continue;
-				}
+					return xfile::read(p, fmt);
+				});
+			};
 
-				ZONETOOL_INFO("Loading required zone \"%s\"...", name.data());
-				zones.emplace_back(load_zone(*path, true));
+			std::future<xfile::fastfile> next_file;
+			if (!plan.empty())
+			{
+				next_file = start_read(plan[0].path);
 			}
 
-			return zones;
+			for (std::size_t i = 0; i < plan.size(); i++)
+			{
+				auto ff = next_file.get();
+				if (i + 1 < plan.size())
+				{
+					next_file = start_read(plan[i + 1].path);
+				}
+
+				if (plan[i].required)
+				{
+					ZONETOOL_INFO("Loading required zone \"%s\"...", plan[i].name.data());
+					result.required.emplace_back(load_zone(plan[i].name, std::move(ff), true));
+				}
+				else
+				{
+					ZONETOOL_INFO("Loading zone \"%s\"...", plan[i].name.data());
+					result.target = load_zone(plan[i].name, std::move(ff), false);
+				}
+			}
+
+			return result;
 		}
 	}
 
@@ -283,9 +333,8 @@ namespace zonetool::t7
 	{
 		prepare_paths(zone_folder, zone_path.stem().string());
 		const dump_cache_scope cache(filesystem::get_dump_path());
-		const auto required_zones = load_required_zones(converter, zone_path);
-		ZONETOOL_INFO("Loading zone \"%s\"...", zone_path.stem().string().data());
-		const auto zone = load_zone(zone_path);
+		const auto loaded = load_zones_pipelined(converter, zone_path);
+		const auto& zone = loaded.target;
 
 		if (converter)
 		{
@@ -328,8 +377,8 @@ namespace zonetool::t7
 
 		prepare_paths(zone_folder, zone_path.stem().string());
 		const dump_cache_scope cache(filesystem::get_dump_path());
-		const auto required_zones = load_required_zones(converter, zone_path);
-		const auto zone = load_zone(zone_path);
+		const auto loaded = load_zones_pipelined(converter, zone_path);
+		const auto& zone = loaded.target;
 
 		filesystem::set_dump_folder("assets");
 		const auto list_headers = get_list_headers(*zone);

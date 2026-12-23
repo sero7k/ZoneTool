@@ -2370,7 +2370,7 @@ namespace zonetool::t7
 			std::map<std::string, atlas_pending> atlases;
 
 			std::vector<std::vector<std::uint8_t>> compose_atlas(const atlas_pending& a, const std::vector<std::vector<std::vector<std::uint8_t>>>& tiles,
-				const DXGI_FORMAT format = DXGI_FORMAT_BC7_UNORM)
+				const DXGI_FORMAT format = DXGI_FORMAT_BC7_UNORM, gpu_eval::context* gpu = nullptr)
 			{
 				const std::size_t block_bytes = format == DXGI_FORMAT_BC4_UNORM ? 8 : 16;
 				const auto& l = a.layout;
@@ -2379,6 +2379,8 @@ namespace zonetool::t7
 				const auto levels = mip_count(width, height);
 				std::vector<std::vector<std::uint8_t>> out;
 				std::vector<std::uint8_t> rgba;
+				std::vector<std::vector<std::uint8_t>> tail_rgba;
+				std::uint32_t tail_w = 0, tail_h = 0;
 				for (auto level = 0u; level < levels; level++)
 				{
 					const auto atlas_w = std::max(1u, width >> level);
@@ -2460,7 +2462,27 @@ namespace zonetool::t7
 						}
 					}
 					rgba = std::move(half);
-					out.emplace_back(compress_level(rgba, atlas_w, atlas_h, format));
+					if (format == DXGI_FORMAT_BC7_UNORM && gpu)
+					{
+						if (tail_rgba.empty())
+						{
+							tail_w = atlas_w;
+							tail_h = atlas_h;
+						}
+						tail_rgba.push_back(rgba);
+					}
+					else
+					{
+						out.emplace_back(compress_level(rgba, atlas_w, atlas_h, format));
+					}
+				}
+				if (!tail_rgba.empty())
+				{
+					auto compressed = gpu->compress_bc7(tail_w, tail_h, tail_rgba);
+					for (auto& lvl : compressed)
+					{
+						out.emplace_back(std::move(lvl));
+					}
 				}
 				return out;
 			}
@@ -2471,15 +2493,15 @@ namespace zonetool::t7
 				return std::filesystem::path(filesystem::get_dump_path()) / folder / (clean_name(name) + ".iw7Image");
 			}
 
-			std::size_t write_atlas(const atlas_pending& a)
+			std::size_t write_atlas(const atlas_pending& a, gpu_eval::context* gpu = nullptr)
 			{
 				const auto& l = a.layout;
 				const auto width = l.columns * l.tile_width;
 				const auto height = l.rows * l.tile_height;
 				claim_image(l.cs, l.cs, false);
 				claim_image(l.ng, l.cs, false);
-				auto bytes = write_levels(l.cs, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300, compose_atlas(a, a.cs))
-					+ write_levels(l.ng, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308, compose_atlas(a, a.ng));
+				auto bytes = write_levels(l.cs, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300, compose_atlas(a, a.cs, DXGI_FORMAT_BC7_UNORM, gpu))
+					+ write_levels(l.ng, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308, compose_atlas(a, a.ng, DXGI_FORMAT_BC7_UNORM, gpu));
 				if (!l.a.empty())
 				{
 					claim_image(l.a, l.cs, false);
@@ -2513,7 +2535,7 @@ namespace zonetool::t7
 			}
 
 			std::size_t deposit_tile(const atlas_slot& slot, std::vector<std::vector<std::uint8_t>> cs_tile, std::vector<std::vector<std::uint8_t>> ng_tile,
-				std::vector<std::vector<std::uint8_t>> a_tile = {})
+				std::vector<std::vector<std::uint8_t>> a_tile = {}, gpu_eval::context* gpu = nullptr)
 			{
 				atlas_pending done;
 				{
@@ -2532,7 +2554,7 @@ namespace zonetool::t7
 					}
 					done = take_atlas(a);
 				}
-				return write_atlas(done);
+				return write_atlas(done, gpu);
 			}
 
 			std::mutex plan_mutex;
@@ -6852,7 +6874,7 @@ namespace zonetool::t7
 				}
 				if (gpu_pack)
 				{
-					total_image_bytes += deposit_tile(*slot, std::move(cs_blocks), std::move(ng_blocks), std::move(a_levels));
+					total_image_bytes += deposit_tile(*slot, std::move(cs_blocks), std::move(ng_blocks), std::move(a_levels), gpu);
 				}
 				else
 				{
@@ -6862,7 +6884,7 @@ namespace zonetool::t7
 						cs_levels = compress_levels(cs_image, DXGI_FORMAT_BC7_UNORM, gpu);
 						ng_levels = compress_levels(ng_image, DXGI_FORMAT_BC7_UNORM, gpu);
 					}
-					total_image_bytes += deposit_tile(*slot, std::move(cs_levels), std::move(ng_levels), std::move(a_levels));
+					total_image_bytes += deposit_tile(*slot, std::move(cs_levels), std::move(ng_levels), std::move(a_levels), gpu);
 				}
 			}
 			else

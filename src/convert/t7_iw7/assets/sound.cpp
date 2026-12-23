@@ -3,6 +3,7 @@
 #include "sound.hpp"
 
 #include <io/game_files.hpp>
+#include <io/output_cache.hpp>
 #include <iw7/assets/sound_bank.hpp>
 #include <iw7/assets/sound_globals.hpp>
 #include <iw7/common/level_builder.hpp>
@@ -90,7 +91,13 @@ namespace zonetool::t7
 				return banks->second;
 			}
 
-			std::optional<audio> find_audio(const SndBank* bank, const SndAlias& alias)
+			struct audio_location
+			{
+				const asset_bank* file;
+				SndAssetBankEntry entry;
+			};
+
+			std::optional<audio_location> find_audio_location(const SndBank* bank, const SndAlias& alias)
 			{
 				const std::string language = bank->language;
 				std::vector<std::string> names{ bank->name };
@@ -111,18 +118,32 @@ namespace zonetool::t7
 						{
 							continue;
 						}
-						audio result{ std::string(entry->second.size, '\0'), file.streamed };
-						if (entry->second.format != SND_ASSET_FORMAT_FLAC || result.flac.size() <= 42
-							|| !game_files::read(file.path, entry->second.offset, result.flac.size(), result.flac.data())
-							|| !result.flac.starts_with("fLaC"))
+						if (entry->second.format != SND_ASSET_FORMAT_FLAC || entry->second.size <= 42)
 						{
 							ZONETOOL_WARNING("sound \"%s\" in \"%s\" is not FLAC (format %u)", alias.assetFileName, file.path.data(), entry->second.format);
 							return {};
 						}
-						return result;
+						return audio_location{ &file, entry->second };
 					}
 				}
 				return {};
+			}
+
+			bool has_audio(const SndBank* bank, const SndAlias& alias)
+			{
+				return find_audio_location(bank, alias).has_value();
+			}
+
+			std::optional<audio> read_audio(const audio_location& loc, const SndAlias& alias)
+			{
+				audio result{ std::string(loc.entry.size, '\0'), loc.file->streamed };
+				if (!game_files::read(loc.file->path, loc.entry.offset, result.flac.size(), result.flac.data())
+					|| !result.flac.starts_with("fLaC"))
+				{
+					ZONETOOL_WARNING("sound \"%s\" in \"%s\" is not FLAC (format %u)", alias.assetFileName, loc.file->path.data(), loc.entry.format);
+					return {};
+				}
+				return result;
 			}
 
 			std::uint64_t read_big_endian(const std::uint8_t* data, const std::size_t size)
@@ -200,8 +221,20 @@ namespace zonetool::t7
 				auto position = start;
 				for (std::uint64_t frame = 0; frame < point_count * frames_per_point; frame++, position++)
 				{
-					while (position < flac.size() && !is_flac_frame(data + position, flac.size() - position, frame))
+					while (position < flac.size())
 					{
+						const auto* found = static_cast<const std::uint8_t*>(
+							std::memchr(data + position, 0xFF, flac.size() - position));
+						if (!found)
+						{
+							position = flac.size();
+							break;
+						}
+						position = static_cast<std::size_t>(found - data);
+						if (is_flac_frame(data + position, flac.size() - position, frame))
+						{
+							break;
+						}
 						position++;
 					}
 					if (position >= flac.size())
@@ -414,7 +447,7 @@ namespace zonetool::t7
 			const auto* list = found->second;
 			if (std::none_of(list->head, list->head + list->count, [&](const SndAlias& src)
 			{
-				return src.assetFileName && find_audio(found->first, src);
+				return src.assetFileName && has_audio(found->first, src);
 			}))
 			{
 				ZONETOOL_WARNING("sound \"%s\" has no audio in the BO3 sound files", alias.data());
@@ -564,8 +597,8 @@ random_sound( alias, origin, wait_min, wait_max, range )
 				std::vector<zonetool::iw7::SndAlias> aliases;
 				for (const auto& src : std::span(found->second->head, found->second->count))
 				{
-					const auto data = src.assetFileName ? find_audio(found->first, src) : std::nullopt;
-					if (!data)
+					const auto loc = src.assetFileName ? find_audio_location(found->first, src) : std::nullopt;
+					if (!loc)
 					{
 						ZONETOOL_WARNING("sound \"%s\": no audio for \"%s\"", name.data(), src.assetFileName ? src.assetFileName : "");
 						continue;
@@ -573,14 +606,38 @@ random_sound( alias, origin, wait_min, wait_max, range )
 					const auto file_name = iw7_file_name(src);
 					if (files.insert(file_name).second)
 					{
-						const auto flac = add_seek_table(data->flac, file_name);
-						filesystem::file file(zonetool::iw7::sound_path_assets + file_name + ".flac");
-						file.open("wb");
-						file.write(flac.data(), flac.size(), 1);
-						file.close();
-						audio_size += flac.size();
+						const auto rel_path = zonetool::iw7::sound_path_assets + file_name + ".flac";
+						const auto full_path = std::filesystem::path(filesystem::get_dump_path()) / rel_path;
+						const auto fp = fingerprint()
+							.add_value(cache_revision::t7_iw7_sound)
+							.add(file_name)
+							.add_value(loc->entry.id)
+							.add_value(loc->entry.offset)
+							.add_value(loc->entry.size)
+							.add_file_stamp(loc->file->path)
+							.value();
+						if (is_dump_current(full_path, fp))
+						{
+							std::error_code ec;
+							audio_size += std::filesystem::file_size(filesystem::long_path(full_path), ec);
+						}
+						else
+						{
+							const auto data = read_audio(*loc, src);
+							if (!data)
+							{
+								continue;
+							}
+							const auto flac = add_seek_table(data->flac, file_name);
+							filesystem::file file(rel_path);
+							file.open("wb");
+							file.write(flac.data(), flac.size(), 1);
+							file.close();
+							audio_size += flac.size();
+							update_dump_cache(full_path, fp);
+						}
 					}
-					aliases.push_back(convert_alias(src, name, sound.loop, data->streamed, allocator));
+					aliases.push_back(convert_alias(src, name, sound.loop, loc->file->streamed, allocator));
 					if (src.secondaryName && *src.secondaryName)
 					{
 						const auto secondary = utils::string::to_lower(src.secondaryName);

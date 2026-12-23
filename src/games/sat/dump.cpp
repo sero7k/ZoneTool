@@ -448,6 +448,17 @@ namespace zonetool::sat
 			}
 		}
 
+		void report_late_assets(const std::vector<late_asset>& assets)
+		{
+			for (const auto& asset : assets)
+			{
+				if (asset.type != ASSET_TYPE_SCRIPTABLE) // late in stock zones
+				{
+					ZONETOOL_WARNING("%s \"%s\" comes after the %s that uses it", type_to_string(asset.type), asset.name.data(), type_to_string(asset.user_type));
+				}
+			}
+		}
+
 		std::string asset_csv(const std::vector<loaded_asset>& assets)
 		{
 			std::string text;
@@ -742,6 +753,8 @@ namespace zonetool::sat
 		{
 			throw std::runtime_error(std::format("preload walk size 0x{:X} is not 0x{:X}", zone->preload_walk_size, zone->file.jup_header.preload_walk_size));
 		}
+
+		report_late_assets(zone->late_assets);
 	}
 
 	std::string list_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)

@@ -60,19 +60,19 @@ namespace zonetool::t10::converter::sat::material
 			return {source[0], static_cast<unsigned int>(result), static_cast<unsigned int>(result >> 32), source[3]};
 		}
 
-		material_constant convert_layer_flags(const material_constant& source, const unsigned int layer)
+		material_constant convert_layer_flags(const material_constant& source, const unsigned int layer, const bool world_blend)
 		{
 			const auto bits = source[0] | static_cast<std::uint64_t>(source[1]) << 32;
 			auto result = (bits & 0xF) | (bits & ~0xFull) << 3;
 			if (source[1] & 0x400)
 			{
-				result |= layer ? 0x700000000000040 : 0x40;
+				result |= layer && !world_blend ? 0x700000000000040 : 0x40;
 			}
 
 			return {static_cast<unsigned int>(result), static_cast<unsigned int>(result >> 32), source[2], source[3]};
 		}
 
-		material_constant convert_constant(const unsigned int slot, const material_constant& source)
+		material_constant convert_constant(const unsigned int slot, const material_constant& source, const bool world_blend)
 		{
 			if (slot == 0x08)
 			{
@@ -84,7 +84,7 @@ namespace zonetool::t10::converter::sat::material
 				return {source[0], source[1], std::bit_cast<unsigned int>(1.0f), std::bit_cast<unsigned int>(1.0f)};
 			}
 
-			return slot >= 0x67 && !((slot - 0x67) % 0x0A) ? convert_layer_flags(source, (slot - 0x67) / 0x0A) : source;
+			return slot >= 0x67 && !((slot - 0x67) % 0x0A) ? convert_layer_flags(source, (slot - 0x67) / 0x0A, world_blend) : source;
 		}
 
 		void add_new_values(const Material& source, material_slots& values, utils::memory::allocator& allocator)
@@ -173,11 +173,12 @@ namespace zonetool::t10::converter::sat::material
 				}
 			}
 
+			const auto world_blend = source.unknown10 & MATERIAL_UNKNOWN10_WORLD && source.unknown10 & MATERIAL_UNKNOWN10_VERTEX_BLEND;
 			for (const auto& [slot, value] : source_values.constants)
 			{
 				if (const auto converted = convert_constant_slot(slot))
 				{
-					values.constants[*converted] = convert_constant(slot, value);
+					values.constants[*converted] = convert_constant(slot, value, world_blend);
 				}
 			}
 

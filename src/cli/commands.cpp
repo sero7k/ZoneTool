@@ -52,7 +52,9 @@ namespace zonetool::cli
 			option{"-game <name>", "source game"},
 			option{"-path <folder>", "source game folder"},
 			option{"-target_path <folder>", "target game folder"},
+			option{"-cache_path <folder>", "cache folder (overrides %LOCALAPPDATA%/zonetool)"},
 			option{"-no_cache", "ignores cache and writes all files"},
+			option{"-quiet", "suppresses info logs (warnings and errors still print)"},
 			option{"-threads <n>", "limit worker threads"},
 		};
 

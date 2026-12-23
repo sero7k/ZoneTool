@@ -24,6 +24,9 @@ namespace zonetool
 		zone_buffer(const std::vector<std::uint8_t>& data);
 		zone_buffer(const std::size_t size);
 
+		zone_buffer(const zone_buffer&) = delete;
+		zone_buffer& operator=(const zone_buffer&) = delete;
+
 		game::game_mode mode = game::h1;
 
 		std::uint32_t zone_stream_runtime;
@@ -59,7 +62,7 @@ namespace zonetool
 		template <typename T = char>
 		T* at()
 		{
-			return reinterpret_cast<T*>(this->buffer_.data() + this->pos_);
+			return reinterpret_cast<T*>(this->buffer_ + this->pos_);
 		}
 
 		template <typename T>
@@ -172,7 +175,6 @@ namespace zonetool
 			return dest;
 		}
 
-		std::vector<std::uint8_t>* buffer_raw();
 		std::uint8_t* buffer();
 		std::size_t size();
 		void clear();
@@ -251,9 +253,16 @@ namespace zonetool
 		std::vector<std::uint8_t> compress_lz4();
 
 	private:
-		std::vector<std::uint8_t> buffer_;
-		std::size_t pos_;
-		std::size_t length_;
+		static constexpr std::size_t commit_chunk_size = 16ull * 1024 * 1024;
+
+		std::uint8_t* buffer_ = nullptr;
+		std::size_t committed_ = 0;
+		std::size_t pos_ = 0;
+		std::size_t length_ = 0;
+
+		void reserve_buffer(std::size_t size);
+		void ensure_committed(std::size_t required);
+		void release_buffer();
 
 		std::uint8_t stream_;
 		std::optional<std::uint8_t> temp_stream_;
@@ -283,6 +292,8 @@ namespace zonetool
 		std::stack<std::uint8_t> stream_stack_;
 
 		std::vector<const char*> script_strings_;
+		std::unordered_map<std::string_view, std::uint32_t> script_string_lookup_;
+		std::optional<std::uint32_t> null_script_string_;
 
 		std::vector<std::size_t> depth_stencil_state_bits_;
 		std::vector<std::array<std::uint32_t, 4>> blend_state_bits_;

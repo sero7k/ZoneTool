@@ -5,11 +5,13 @@
 #include "xmodel.hpp"
 
 #include <iw7/assets/xsurface.hpp>
+#include <io/output_cache.hpp>
 
 #include <t7/xpak.hpp>
 #include "../model_offset.hpp"
 
 #include <DirectXPackedVector.h>
+#include <immintrin.h>
 
 namespace zonetool::t7
 {
@@ -75,6 +77,24 @@ namespace zonetool::t7
 					}
 				}
 
+				inline float half_to_float(const std::uint16_t h) noexcept
+				{
+#ifdef __AVX2__
+					return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(static_cast<int>(h))));
+#else
+					return DirectX::PackedVector::XMConvertHalfToFloat(h);
+#endif
+				}
+
+				inline std::uint16_t float_to_half(const float f) noexcept
+				{
+#ifdef __AVX2__
+					return static_cast<std::uint16_t>(_mm_cvtsi128_si32(_mm_cvtps_ph(_mm_set_ss(f), _MM_FROUND_TO_NEAREST_INT)));
+#else
+					return DirectX::PackedVector::XMConvertFloatToHalf(f);
+#endif
+				}
+
 				std::uint32_t texcoord(const GfxStreamVertex& vertex, const surface_transform& transform)
 				{
 					std::uint32_t packed;
@@ -83,10 +103,9 @@ namespace zonetool::t7
 					{
 						return packed;
 					}
-					const auto u = (DirectX::PackedVector::XMConvertHalfToFloat(vertex.UVUPosition) - transform.origin[0]) / transform.span[0];
-					const auto v = (DirectX::PackedVector::XMConvertHalfToFloat(vertex.UVVPosition) - transform.origin[1]) / transform.span[1];
-					return DirectX::PackedVector::XMConvertFloatToHalf(u)
-						| (static_cast<std::uint32_t>(DirectX::PackedVector::XMConvertFloatToHalf(v)) << 16);
+					const auto u = (half_to_float(vertex.UVUPosition) - transform.origin[0]) / transform.span[0];
+					const auto v = (half_to_float(vertex.UVVPosition) - transform.origin[1]) / transform.span[1];
+					return float_to_half(u) | (static_cast<std::uint32_t>(float_to_half(v)) << 16);
 				}
 
 				const byte* mesh_data(XModelMesh* asset, xpak::shared_data& streamed)
@@ -639,8 +658,8 @@ namespace zonetool::t7
 						v.xyz[c] = origin[c] + scale * (p[0] * axis[0][c] + p[1] * axis[1][c] + p[2] * axis[2][c]);
 					}
 					std::memcpy(v.color.array, stream[j].Color, 4);
-					v.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(stream[j].UVUPosition);
-					v.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(stream[j].UVVPosition);
+					v.texCoord[0] = half_to_float(stream[j].UVUPosition);
+					v.texCoord[1] = half_to_float(stream[j].UVVPosition);
 
 					float n[3], t[3], wn[3], wt[3];
 					t7_unpack_unit(static_cast<std::uint32_t>(stream[j].VertexNormal), n);
@@ -914,8 +933,7 @@ namespace zonetool::t7
 						+ surf->baseVertOffset * sizeof(GfxStreamVertex));
 					for (auto j = 0; j < surf->vertCount; j++)
 					{
-						out[i].uv.add(DirectX::PackedVector::XMConvertHalfToFloat(verts[j].UVUPosition),
-							DirectX::PackedVector::XMConvertHalfToFloat(verts[j].UVVPosition));
+						out[i].uv.add(half_to_float(verts[j].UVUPosition), half_to_float(verts[j].UVVPosition));
 						out[i].colour.add(verts[j].Color);
 					}
 				}
@@ -935,6 +953,54 @@ namespace zonetool::t7
 
 				const auto base = xmodel::iw7_name(asset->name);
 				const std::string name = copies.empty() ? base : utils::string::va("%s_uv%zu", base.data(), copies.size());
+
+				const bool cacheable = !static_model_clusters::has_probe_simplex(asset);
+				const auto out_path = std::filesystem::path(filesystem::get_dump_path()) / "xsurface" / (name + ".xsb");
+				std::uint64_t fp = 0;
+				if (cacheable)
+				{
+					fingerprint f;
+					f.add_value(cache_revision::t7_iw7_xsurface)
+						.add(name)
+						.add_value(asset->numSurfs)
+						.add_value(asset->xpakEntry.key);
+					if (asset->shared)
+					{
+						f.add_value(asset->shared->flags).add_value(asset->shared->dataSize);
+						if ((asset->shared->flags & 0x1) == 0 && asset->shared->data && asset->shared->dataSize)
+						{
+							f.add(std::string_view(reinterpret_cast<const char*>(asset->shared->data), asset->shared->dataSize));
+						}
+					}
+					const auto& offset = model_offset::get(asset->name ? asset->name : "");
+					f.add_value(offset.valid);
+					if (offset.valid)
+					{
+						f.add_value(offset.rot).add_value(offset.trans);
+					}
+					f.add_value(transforms.size());
+					for (const auto& tr : transforms)
+					{
+						f.add_value(tr.origin).add_value(tr.span).add_value(tr.white_rgb)
+							.add_value(tr.vertex_alpha_map.has_value());
+						if (tr.vertex_alpha_map)
+						{
+							f.add_value(*tr.vertex_alpha_map);
+						}
+					}
+					f.add_value(bones.to_iw7.size());
+					for (const auto b : bones.to_iw7)
+					{
+						f.add_value(b);
+					}
+					fp = f.value();
+					if (is_dump_current(out_path, fp))
+					{
+						copies.push_back({ transforms, bones, name });
+						return name;
+					}
+				}
+
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator, transforms, bones);
 				if (!converted_asset)
@@ -943,6 +1009,10 @@ namespace zonetool::t7
 				}
 				converted_asset->name = allocator.duplicate_string(name);
 				zonetool::iw7::xsurface::dump(converted_asset);
+				if (cacheable)
+				{
+					update_dump_cache(out_path, fp);
+				}
 				copies.push_back({ transforms, bones, name });
 				return name;
 			}

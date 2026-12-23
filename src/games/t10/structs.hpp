@@ -5647,7 +5647,7 @@ namespace zonetool::t10
 		SndBankUnknown148* unknown40;
 		unsigned int unknown38Count;
 		unsigned int unknown40Count;
-		char unknown50[4];
+		unsigned int loadedAssetSize;
 		unsigned int aliasCount;
 		char unknown58[8];
 	}; assert_sizeof(SndBank, 0x60);
@@ -11357,6 +11357,12 @@ namespace zonetool::t10
 		unsigned int unknownOffsets[4];
 		char unknown60[0x20];
 	}; assert_sizeof(GfxWorldUgbSurfData, 0x80);
+
+	struct GfxWorldLightmapCoord
+	{
+		float u;
+		float v;
+	}; assert_sizeof(GfxWorldLightmapCoord, 0x8);
 
 	struct GfxWorldSurfaceBuffers
 	{

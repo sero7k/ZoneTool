@@ -5,7 +5,9 @@
 
 #include <t7/xpak.hpp>
 
+#include <io/output_cache.hpp>
 #include <iw7/assets/gfximage.hpp>
+#include <utils/flags.hpp>
 
 #include <DirectXTex.h>
 
@@ -580,6 +582,52 @@ namespace zonetool::t7
 						packed.width, packed.height, packed.levels);
 					return true;
 				}
+				void add_image_fingerprint(fingerprint& fp, const GfxImage* asset)
+				{
+					fp.add(asset->name ? asset->name : "")
+						.add_value(asset->format)
+						.add_value(asset->mapType)
+						.add_value(asset->semantic)
+						.add_value(asset->width)
+						.add_value(asset->height)
+						.add_value(asset->width1)
+						.add_value(asset->height1)
+						.add_value(asset->depth)
+						.add_value(asset->levelCount)
+						.add_value(asset->totalSize)
+						.add_value(asset->streamedPartCount);
+
+					const auto parts = get_streamed_parts(asset);
+					fp.add_value(parts.size());
+					for (const auto& part : parts)
+					{
+						fp.add_value(part.index)
+							.add_value(part.levels)
+							.add_value(part.bytes)
+							.add_value(part.width)
+							.add_value(part.height)
+							.add_value(part.key);
+					}
+
+					if (parts.empty() && asset->pixels && asset->totalSize)
+					{
+						fp.add(std::string_view(reinterpret_cast<const char*>(asset->pixels), asset->totalSize));
+					}
+				}
+
+				std::uint64_t image_cache_fingerprint(const GfxImage* asset, const GfxImage* gloss)
+				{
+					fingerprint fp;
+					fp.add_value(cache_revision::t7_iw7_image)
+						.add_value(utils::flags::has_flag("dds"))
+						.add_value(gloss != nullptr);
+					add_image_fingerprint(fp, asset);
+					if (gloss)
+					{
+						add_image_fingerprint(fp, gloss);
+					}
+					return fp.value();
+				}
 			}
 
 			GfxImage* register_image(GfxImage* image)
@@ -685,6 +733,17 @@ namespace zonetool::t7
 			void write_image(GfxImage* asset, GfxImage* gloss)
 			{
 				const std::string name = asset->name;
+				const auto cleaned = clean_name(name);
+				const auto out_path = std::filesystem::path(filesystem::get_dump_path()) / "images" / (cleaned + ".iw7Image");
+				const auto fp = image_cache_fingerprint(asset, gloss);
+				const bool dds_ok = !utils::flags::has_flag("dds")
+					|| std::filesystem::exists(std::filesystem::path(filesystem::get_dump_path()) / "images" / (cleaned + ".dds"));
+				if (dds_ok && is_dump_current(out_path, fp))
+				{
+					std::lock_guard _(registry_mutex);
+					dumped_images.insert(name);
+					return;
+				}
 
 				image_pixels pixels{};
 				if (!assemble(asset, pixels))
@@ -697,10 +756,12 @@ namespace zonetool::t7
 				image_pixels gloss_pixels{};
 				if (gloss && assemble(gloss, gloss_pixels) && pack_spec_gloss(name, asset, pixels, gloss_pixels))
 				{
+					update_dump_cache(out_path, fp);
 					return;
 				}
 
 				write_iw7_image(name, asset, pixels, convert_semantic(asset));
+				update_dump_cache(out_path, fp);
 			}
 
 			GfxImage* find_gloss(const std::string& name)

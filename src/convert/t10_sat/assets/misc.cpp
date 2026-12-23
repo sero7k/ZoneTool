@@ -134,6 +134,18 @@ namespace zonetool::t10::converter::sat::misc
 				result.children = convert_nodes(node.children, node.childCount, allocator);
 			});
 		}
+
+		std::string get_region_prefix(const KeyValuePairs* asset)
+		{
+			if (asset->numVariables < 3)
+			{
+				return {};
+			}
+
+			const std::string_view region_pack = asset->keyValuePairs[1].value;
+			const std::string_view pack = asset->keyValuePairs[2].value;
+			return region_pack.ends_with(pack) ? std::string(region_pack.substr(0, region_pack.size() - pack.size())) : std::string{};
+		}
 	}
 
 	void dump(KeyValuePairs* asset)
@@ -141,14 +153,24 @@ namespace zonetool::t10::converter::sat::misc
 		utils::memory::allocator allocator;
 
 		std::vector<std::string> values;
-		values.emplace_back(target::xhash_name({asset->name.value}));
-		for (const auto* zone : {"mp25", "boot", "codhq25a", "common25"})
+		if (asset->numVariables)
 		{
-			for (const auto* kind : {"", "_ccs", "_tr"})
+			values.emplace_back(asset->keyValuePairs[0].value);
+
+			const auto region = get_region_prefix(asset);
+			for (const auto* zone : {"mp25", "boot", "codhq25a", "common25"})
 			{
-				for (const auto* stream : {"", "_cdn", "_cdn_stub"})
+				for (const auto* kind : {"", "_ccs", "_tr"})
 				{
-					values.emplace_back(std::format("{}{}{}", zone, kind, stream));
+					for (const auto* stream : {"", "_cdn", "_cdn_stub"})
+					{
+						const auto pack = std::format("{}{}{}", zone, kind, stream);
+						if (!region.empty())
+						{
+							values.emplace_back(region + pack);
+						}
+						values.emplace_back(pack);
+					}
 				}
 			}
 		}

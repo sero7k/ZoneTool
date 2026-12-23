@@ -379,6 +379,8 @@ namespace zonetool::sat
 
 		std::vector<std::string> built_script_strings;
 		std::uint64_t preload_asset_pointers{};
+		XAssetType root_asset_type{};
+		std::map<std::pair<XAssetType, std::string>, XAssetType> missing_lookups;
 		std::unordered_set<std::string> built_plain_script_strings;
 
 		bool is_encrypted_script_string(const char* string)
@@ -493,6 +495,11 @@ namespace zonetool::sat
 					}
 
 					name = *text;
+				}
+
+				if (const auto lookup = missing_lookups.extract({asset_type, name}); lookup && !referenced)
+				{
+					this->zone_.late_assets.emplace_back(asset_type, name, lookup.mapped());
 				}
 
 				const auto existing = !name.empty() ? db_find_asset(type, name) : nullptr;
@@ -611,6 +618,7 @@ namespace zonetool::sat
 					const auto positions = block_positions(reader);
 					const auto walk_position = reader.preload_walk_position();
 					preload_asset_pointers = 0;
+					root_asset_type = assets[i].type;
 					try
 					{
 						read_root_asset(reader, assets[i], table[i]);
@@ -1128,6 +1136,8 @@ namespace zonetool::sat
 			return;
 		}
 
+		missing_lookups.emplace(std::pair{type, name}, root_asset_type);
+
 		const auto& loader = asset_loaders()[type];
 		if (!loader.read)
 		{
@@ -1287,6 +1297,7 @@ namespace zonetool::sat
 		std::unordered_map<std::uint64_t, const void*> zone_shared_pointers;
 		shared_pointers = &zone_shared_pointers;
 		script_string_keys.clear();
+		missing_lookups.clear();
 		const auto _ = gsl::finally([] { keyed_pointers = shared_pointers = nullptr; });
 
 		asset_list_reader assets(*zone);

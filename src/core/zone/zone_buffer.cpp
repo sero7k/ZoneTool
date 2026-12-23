@@ -11,10 +11,7 @@ namespace zonetool
 	zone_buffer::zone_buffer()
 	{
 		this->init();
-
-		this->pos_ = 0;
-		this->length_ = max_zone_size;
-		this->buffer_.resize(this->length_);
+		this->reserve_buffer(max_zone_size);
 	}
 
 	zone_buffer::~zone_buffer()
@@ -25,17 +22,69 @@ namespace zonetool
 	zone_buffer::zone_buffer(const std::vector<std::uint8_t>& data)
 	{
 		this->init();
-		this->buffer_ = data;
-		this->pos_ = data.size();
-		this->length_ = data.size();
+		if (!data.empty())
+		{
+			this->reserve_buffer(data.size());
+			this->ensure_committed(data.size());
+			std::memcpy(this->buffer_, data.data(), data.size());
+			this->pos_ = data.size();
+		}
 	}
 
 	zone_buffer::zone_buffer(const std::size_t size)
 	{
 		this->init();
-		this->pos_ = 0;
+		this->reserve_buffer(size);
+	}
+
+	void zone_buffer::reserve_buffer(const std::size_t size)
+	{
+		this->release_buffer();
+		if (size == 0)
+		{
+			return;
+		}
+
+		this->buffer_ = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE));
+		if (!this->buffer_)
+		{
+			throw std::runtime_error(std::format("cannot reserve 0x{:X} bytes of zone buffer", size));
+		}
+
 		this->length_ = size;
-		this->buffer_.resize(this->length_);
+		this->pos_ = 0;
+		this->committed_ = 0;
+	}
+
+	void zone_buffer::ensure_committed(const std::size_t required)
+	{
+		if (required <= this->committed_)
+		{
+			return;
+		}
+
+		const auto target = std::min(this->length_,
+			(required + commit_chunk_size - 1) & ~(commit_chunk_size - 1));
+		const auto delta = target - this->committed_;
+		if (!VirtualAlloc(this->buffer_ + this->committed_, delta, MEM_COMMIT, PAGE_READWRITE))
+		{
+			throw std::runtime_error(std::format("cannot commit 0x{:X} bytes of zone buffer", target));
+		}
+
+		this->committed_ = target;
+	}
+
+	void zone_buffer::release_buffer()
+	{
+		if (this->buffer_)
+		{
+			VirtualFree(this->buffer_, 0, MEM_RELEASE);
+			this->buffer_ = nullptr;
+		}
+
+		this->committed_ = 0;
+		this->length_ = 0;
+		this->pos_ = 0;
 	}
 
 	void zone_buffer::init()
@@ -121,14 +170,19 @@ namespace zonetool
 
 	void zone_buffer::write_data(const void* data, const std::size_t size, const std::size_t count)
 	{
-		if ((size * count) + this->pos_ > this->length_)
+		const auto total = size * count;
+		if (total + this->pos_ > this->length_)
 		{
-			ZONETOOL_ERROR("No more space left in zone buffer."); // this->realloc(((size * count) + m_pos) - m_len);
+			ZONETOOL_ERROR("No more space left in zone buffer.");
 			return;
 		}
 
-		std::memcpy(&this->buffer_[this->pos_], data, size * count);
-		this->pos_ += size * count;
+		if (total > 0)
+		{
+			this->ensure_committed(this->pos_ + total);
+			std::memcpy(this->buffer_ + this->pos_, data, total);
+			this->pos_ += total;
+		}
 	}
 
 	void zone_buffer::write_data(const void* data, const std::size_t size)
@@ -216,14 +270,9 @@ namespace zonetool
 		this->write_data(data, size);
 	}
 
-	std::vector<std::uint8_t>* zone_buffer::buffer_raw()
-	{
-		return &this->buffer_;
-	}
-
 	std::uint8_t* zone_buffer::buffer()
 	{
-		return this->buffer_.data();
+		return this->buffer_;
 	}
 
 	std::size_t zone_buffer::size()
@@ -261,8 +310,7 @@ namespace zonetool
 		this->heap_streams_.clear();
 		this->heaps_.clear();
 
-		this->buffer_.clear();
-		this->buffer_.shrink_to_fit();
+		this->release_buffer();
 	}
 
 	void zone_buffer::align(const std::size_t alignment)
@@ -388,19 +436,32 @@ namespace zonetool
 		if ((this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10 || this->mode == game::sat) && this->script_strings_.empty())
 		{
 			this->script_strings_.push_back(nullptr);
+			this->null_script_string_ = 0;
 		}
 
-		for (auto i = 0u; i < this->script_strings_.size(); i++)
+		if (!str)
 		{
-			if (this->script_strings_[i] == str || 
-				str && this->script_strings_[i] && !strcmp(this->script_strings_[i], str))
+			if (this->null_script_string_)
 			{
-				return i;
+				return *this->null_script_string_;
 			}
+
+			const auto idx = static_cast<std::uint32_t>(this->script_strings_.size());
+			this->script_strings_.push_back(nullptr);
+			this->null_script_string_ = idx;
+			return idx;
 		}
 
+		const std::string_view key(str);
+		if (const auto it = this->script_string_lookup_.find(key); it != this->script_string_lookup_.end())
+		{
+			return it->second;
+		}
+
+		const auto idx = static_cast<std::uint32_t>(this->script_strings_.size());
 		this->script_strings_.push_back(str);
-		return static_cast<std::uint32_t>(this->script_strings_.size() - 1);
+		this->script_string_lookup_.emplace(key, idx);
+		return idx;
 	}
 
 	const char* zone_buffer::get_scriptstring(const std::size_t idx)
@@ -597,27 +658,29 @@ namespace zonetool
 		auto file = filesystem::file(filename);
 		file.create_path();
 		file.open("wb", false, use_zone_path);
-		file.write(this->buffer_.data(), this->pos_, 1);
+		file.write(this->buffer_, this->pos_, 1);
 		file.close();
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_zlib(bool compress_blocks)
 	{
-		return compression::compress_zlib(this->buffer_.data(), this->pos_, compress_blocks);
+		return compression::compress_zlib(this->buffer_, this->pos_, compress_blocks);
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_zstd()
 	{
-		return compression::compress_zstd(this->buffer_.data(), this->pos_);
+		return compression::compress_zstd(this->buffer_, this->pos_);
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_lz4()
 	{
-		return compression::compress_lz4(this->buffer_.data(), this->pos_);
+		return compression::compress_lz4(this->buffer_, this->pos_);
 	}
 
 	void zone_buffer::init_script_strings()
 	{
 		this->script_strings_.clear();
+		this->script_string_lookup_.clear();
+		this->null_script_string_.reset();
 	}
 }

@@ -9,12 +9,20 @@ namespace zonetool::sat
 		bool referenced;
 	};
 
+	struct late_asset
+	{
+		XAssetType type;
+		std::string name;
+		XAssetType user_type;
+	};
+
 	struct loaded_zone
 	{
 		std::string name;
 		xfile::fastfile file;
 		std::unique_ptr<zone_reader> reader;
 		std::vector<loaded_asset> assets;
+		std::vector<late_asset> late_assets;
 		std::vector<std::string> encrypted_script_strings;
 		std::uint64_t preload_walk_size{};
 		std::uint64_t preload_block_size{};

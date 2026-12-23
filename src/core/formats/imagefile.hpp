@@ -4,6 +4,7 @@
 #include "compression.hpp"
 
 #include <io/output_cache.hpp>
+#include <parallel.hpp>
 
 #include <utils/string.hpp>
 #include <utils/flags.hpp>
@@ -14,16 +15,40 @@ namespace zonetool::imagefile
 {
 	struct reusable_streams_header
 	{
+		std::uint32_t magic;
+		std::uint32_t revision;
 		std::uint64_t inputs;
 		std::uint64_t pak;
+		std::uint16_t file_index;
+		std::uint16_t reserved;
+		std::int32_t ff_version;
+		std::uint32_t entry_count;
+		std::uint32_t reserved2;
 	};
 
+	struct reusable_stream_entry
+	{
+		std::uint64_t stream_key;
+		XStreamFile stream;
+	};
+
+	std::uint64_t compute_stream_key(const std::string& path, std::uint16_t index, int ff_version, std::uint32_t codec_tag);
+
 	std::optional<std::vector<XStreamFile>> find_reusable_streams(const std::string& fastfile, const std::string& pak_path, std::uint64_t inputs);
-	void save_reusable_streams(const std::string& fastfile, const std::string& pak_path, std::uint64_t inputs, const std::vector<XStreamFile>& streams);
+	std::unordered_map<std::uint64_t, XStreamFile> load_reusable_stream_map(const std::string& fastfile, const std::string& pak_path,
+		std::uint16_t index, int ff_version);
+
+	void save_reusable_streams(const std::string& fastfile, const std::string& pak_path, std::uint64_t inputs,
+		const std::vector<XStreamFile>& streams);
+	void save_reusable_streams(const std::string& fastfile, const std::string& pak_path, std::uint64_t inputs,
+		std::uint16_t index, int ff_version, const std::vector<reusable_stream_entry>& entries);
+
+	bool replace_file_atomic(const std::string& tmp_path, const std::string& target_path);
 
 	class pak_writer
 	{
 	public:
+		pak_writer(const std::string& pak_path, const void* placeholder_header, std::size_t header_size);
 		pak_writer(const std::string& pak_path, const XPakHeader& placeholder_header);
 		~pak_writer();
 
@@ -31,12 +56,22 @@ namespace zonetool::imagefile
 		pak_writer& operator=(const pak_writer&) = delete;
 
 		std::pair<std::uint64_t, std::uint64_t> append(const void* data, std::size_t size);
-		void finish(XPakHeader header);
+		std::pair<std::uint64_t, std::uint64_t> append_from_file(FILE* src_fp, std::uint64_t src_offset, std::uint64_t size);
+
+		void finish_raw(void* header, std::size_t header_size, std::size_t hash_offset);
+
+		template <typename Header>
+		void finish(Header header)
+		{
+			static_assert(sizeof(header.hash) == 32, "pak header hash must be 32 bytes (SHA-256)");
+			this->finish_raw(&header, sizeof(Header), offsetof(Header, hash));
+		}
 
 	private:
 		FILE* fp_{};
 		std::vector<char> io_buffer_;
-		hash_state sha_state_{};
+		std::vector<std::uint8_t> copy_buffer_;
+		utils::cryptography::sha256::stream sha_stream_{};
 		std::uint64_t offset_{};
 	};
 
@@ -123,9 +158,25 @@ namespace zonetool::imagefile
 			T* image;
 			int stream;
 			std::string path;
+			std::uint64_t key;
+			std::optional<XStreamFile> prev_slice;
 		};
 
+		const auto prev_map = load_reusable_stream_map(fastfile, pak_path, index, ff_version);
+		std::uint64_t prev_pak_size = 0;
+		if (!prev_map.empty())
+		{
+			std::error_code ec;
+			prev_pak_size = std::filesystem::file_size(filesystem::long_path(pak_path), ec);
+			if (ec)
+			{
+				prev_pak_size = 0;
+			}
+		}
+
+		constexpr std::uint32_t codec_tag_s1_lz4 = 1;
 		std::vector<stream_job> jobs;
+		std::size_t reused_count = 0;
 		for (auto i = 0; i < 4; i++)
 		{
 			for (const auto& image : images)
@@ -138,96 +189,144 @@ namespace zonetool::imagefile
 				image->image_stream_files[i] = mem->allocate<XStreamFile>();
 				if (image->image_stream_blocks_paths[i].has_value())
 				{
-					jobs.push_back({image, i, image->image_stream_blocks_paths[i].value()});
+					const auto& path = image->image_stream_blocks_paths[i].value();
+					const auto key = compute_stream_key(path, index, ff_version, codec_tag_s1_lz4);
+					std::optional<XStreamFile> prev_slice;
+					if (prev_pak_size > sizeof(XPakHeader))
+					{
+						if (const auto it = prev_map.find(key); it != prev_map.end()
+							&& it->second.offset >= sizeof(XPakHeader)
+							&& it->second.offsetEnd > it->second.offset
+							&& it->second.offsetEnd <= prev_pak_size)
+						{
+							prev_slice = it->second;
+							reused_count++;
+						}
+					}
+					jobs.push_back({image, i, path, key, prev_slice});
 				}
 			}
 		}
 
-		ZONETOOL_INFO("Compressing and writing imagefile (%zu streams)...", jobs.size());
+		const bool incremental = reused_count > 0;
+		FILE* prev_fp = nullptr;
+		std::vector<char> prev_io_buf;
+		if (incremental)
+		{
+			if (_wfopen_s(&prev_fp, filesystem::long_path(pak_path).c_str(), L"rb") == 0 && prev_fp)
+			{
+				prev_io_buf.resize(4 * 1024 * 1024);
+				setvbuf(prev_fp, prev_io_buf.data(), _IOFBF, prev_io_buf.size());
+			}
+			else
+			{
+				for (auto& job : jobs)
+				{
+					job.prev_slice.reset();
+				}
+				reused_count = 0;
+			}
+		}
+		const auto close_prev = gsl::finally([&]
+		{
+			if (prev_fp)
+			{
+				fclose(prev_fp);
+				prev_fp = nullptr;
+			}
+		});
+
+		if (reused_count > 0)
+		{
+			ZONETOOL_INFO("Writing imagefile (%zu streams: %zu reused, %zu compressing)...",
+				jobs.size(), reused_count, jobs.size() - reused_count);
+		}
+		else
+		{
+			ZONETOOL_INFO("Compressing and writing imagefile (%zu streams)...", jobs.size());
+		}
 
 		XPakHeader header{};
 		std::memcpy(&header.header, ff_header.data(), ff_header.size());
 		header.version = ff_version;
 
-		pak_writer writer(pak_path, header);
-		std::vector<XStreamFile> written_streams;
-		written_streams.reserve(jobs.size());
+		const auto write_path = prev_fp ? (pak_path + ".tmp") : pak_path;
+		std::vector<reusable_stream_entry> written_entries;
+		written_entries.reserve(jobs.size());
 
-		constexpr std::size_t max_batch_bytes = 128ull * 1024 * 1024;
-		constexpr std::size_t max_batch_items = 256;
-		const auto worker_count = std::max(1u, utils::flags::get_thread_count());
-
-		std::size_t cursor = 0;
-		while (cursor < jobs.size())
 		{
-			std::vector<std::string> raw_blocks;
-			std::vector<std::size_t> batch_indices;
-			std::size_t batch_bytes = 0;
+			pak_writer writer(write_path, header);
 
-			while (cursor < jobs.size() && batch_indices.size() < max_batch_items
-				&& (batch_indices.empty() || batch_bytes < max_batch_bytes))
-			{
-				auto raw = utils::io::read_file(jobs[cursor].path);
-				batch_bytes += raw.size();
-				raw_blocks.emplace_back(std::move(raw));
-				batch_indices.push_back(cursor);
-				cursor++;
-			}
+			constexpr std::size_t max_batch_bytes = 128ull * 1024 * 1024;
+			constexpr std::size_t max_batch_items = 256;
 
-			std::vector<std::string> compressed_blocks(batch_indices.size());
-			const auto threads_to_use = std::min<std::size_t>(worker_count, batch_indices.size());
-			if (threads_to_use <= 1)
+			std::size_t cursor = 0;
+			while (cursor < jobs.size())
 			{
+				if (jobs[cursor].prev_slice && prev_fp)
+				{
+					const auto& job = jobs[cursor];
+					const auto& slice = *job.prev_slice;
+					const auto [offset, offset_end] = writer.append_from_file(prev_fp, slice.offset, slice.offsetEnd - slice.offset);
+
+					auto* stream_file = job.image->image_stream_files[job.stream];
+					stream_file->fileIndex = index;
+					stream_file->offset = offset;
+					stream_file->offsetEnd = offset_end;
+					written_entries.push_back({job.key, *stream_file});
+					cursor++;
+					continue;
+				}
+
+				std::vector<std::size_t> batch_indices;
+				std::size_t batch_bytes = 0;
+				while (cursor < jobs.size() && !jobs[cursor].prev_slice && batch_indices.size() < max_batch_items
+					&& (batch_indices.empty() || batch_bytes < max_batch_bytes))
+				{
+					std::error_code ec;
+					const auto fsize = std::filesystem::file_size(filesystem::long_path(jobs[cursor].path), ec);
+					batch_bytes += ec ? 0 : fsize;
+					batch_indices.push_back(cursor);
+					cursor++;
+				}
+
+				std::vector<std::string> compressed_blocks(batch_indices.size());
+				zonetool::parallel::for_each(batch_indices.size(), 1, [&](const std::size_t begin, const std::size_t end)
+				{
+					for (std::size_t i = begin; i < end; i++)
+					{
+						auto raw = utils::io::read_file(jobs[batch_indices[i]].path);
+						compressed_blocks[i] = compression::lz4::compress_lz4_block(raw);
+					}
+				});
+
 				for (std::size_t i = 0; i < batch_indices.size(); i++)
 				{
-					compressed_blocks[i] = compression::lz4::compress_lz4_block(raw_blocks[i]);
-					raw_blocks[i].clear();
-					raw_blocks[i].shrink_to_fit();
-				}
-			}
-			else
-			{
-				std::atomic_size_t next_idx{0};
-				std::vector<std::thread> workers;
-				workers.reserve(threads_to_use);
-				for (std::size_t t = 0; t < threads_to_use; t++)
-				{
-					workers.emplace_back([&]
-					{
-						for (;;)
-						{
-							const auto i = next_idx.fetch_add(1, std::memory_order_relaxed);
-							if (i >= batch_indices.size())
-							{
-								break;
-							}
-							compressed_blocks[i] = compression::lz4::compress_lz4_block(raw_blocks[i]);
-							raw_blocks[i].clear();
-							raw_blocks[i].shrink_to_fit();
-						}
-					});
-				}
-				for (auto& worker : workers)
-				{
-					worker.join();
+					const auto& job = jobs[batch_indices[i]];
+					const auto& data = compressed_blocks[i];
+					const auto [offset, offset_end] = writer.append(data.data(), data.size());
+
+					auto* stream_file = job.image->image_stream_files[job.stream];
+					stream_file->fileIndex = index;
+					stream_file->offset = offset;
+					stream_file->offsetEnd = offset_end;
+					written_entries.push_back({job.key, *stream_file});
 				}
 			}
 
-			for (std::size_t i = 0; i < batch_indices.size(); i++)
-			{
-				const auto& job = jobs[batch_indices[i]];
-				const auto& data = compressed_blocks[i];
-				const auto [offset, offset_end] = writer.append(data.data(), data.size());
+			writer.finish(header);
+		}
 
-				auto* stream_file = job.image->image_stream_files[job.stream];
-				stream_file->fileIndex = index;
-				stream_file->offset = offset;
-				stream_file->offsetEnd = offset_end;
-				written_streams.emplace_back(*stream_file);
+		if (prev_fp)
+		{
+			fclose(prev_fp);
+			prev_fp = nullptr;
+			if (!replace_file_atomic(write_path, pak_path))
+			{
+				throw std::runtime_error(std::format("failed to replace imagefile \"{}\"", pak_path));
 			}
 		}
 
-		writer.finish(header);
-		save_reusable_streams(fastfile, pak_path, inputs, written_streams);
+		save_reusable_streams(fastfile, pak_path, inputs, index, ff_version, written_entries);
 	}
 }

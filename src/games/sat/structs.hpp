@@ -5850,7 +5850,7 @@ namespace zonetool::sat
 		char unknown8[0x18];
 		SndAliasList* alias;
 		unsigned int* aliasIndex;
-		unsigned int unknown30;
+		unsigned int loadedAssetSize;
 		unsigned int aliasCount;
 		char unknown38[8];
 	}; assert_sizeof(SndBank, 0x40); assert_offsetof(SndBank, aliasCount, 0x34);
@@ -11657,6 +11657,12 @@ namespace zonetool::sat
 		unsigned int unknownOffsets[4];
 		char unknown60[0x20];
 	}; assert_sizeof(GfxWorldUgbSurfData, 0x80);
+
+	struct GfxWorldLightmapCoord
+	{
+		unsigned short u;
+		unsigned short v;
+	}; assert_sizeof(GfxWorldLightmapCoord, 0x4);
 
 	struct GfxWorldSurfaceBuffers
 	{

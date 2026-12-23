@@ -4,6 +4,7 @@
 #include "oodle.hpp"
 
 #include "../log.hpp"
+#include "../parallel.hpp"
 
 #include <formats/vcdiff.hpp>
 #include <io/game_files.hpp>
@@ -156,9 +157,14 @@ namespace zonetool::xfile
 		template <typename DecompressedSize>
 		std::string decompress_blocks(byte_reader& reader, const std::uint64_t total_size, const std::uint8_t codec)
 		{
-			std::string result;
-			result.resize(total_size);
+			struct block_job
+			{
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
 
+			std::vector<block_job> jobs;
 			std::size_t written = 0;
 			while (written < total_size)
 			{
@@ -173,16 +179,57 @@ namespace zonetool::xfile
 					throw std::runtime_error("block container exceeds its declared size");
 				}
 
-				try
-				{
-					decompress_block(codec, block, result.data() + written, decompressed_size);
-				}
-				catch (const std::exception& e)
-				{
-					throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), written));
-				}
-
+				jobs.push_back({block, written, decompressed_size});
 				written += decompressed_size;
+			}
+
+			std::string result;
+			result.resize(total_size);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
+				{
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), job.out_offset));
+					}
+				}
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
+				{
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
+				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
@@ -601,9 +648,14 @@ namespace zonetool::xfile
 			const auto total_size = reader.read<std::uint32_t>();
 			const auto codec = iw8_block_codec(static_cast<std::uint8_t>(reader.read<std::uint32_t>() >> 24));
 
-			std::string result;
-			result.resize(total_size);
+			struct block_job
+			{
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
 
+			std::vector<block_job> jobs;
 			std::size_t written = 0;
 			while (written < total_size)
 			{
@@ -619,16 +671,57 @@ namespace zonetool::xfile
 					throw std::runtime_error("block container exceeds its declared size");
 				}
 
-				try
-				{
-					decompress_block(codec, block, result.data() + written, decompressed_size);
-				}
-				catch (const std::exception& e)
-				{
-					throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), written));
-				}
-
+				jobs.push_back({block, written, decompressed_size});
 				written += decompressed_size;
+			}
+
+			std::string result;
+			result.resize(total_size);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
+				{
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), job.out_offset));
+					}
+				}
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
+				{
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
+				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
@@ -936,8 +1029,16 @@ namespace zonetool::xfile
 		{
 			const auto codec = t9_block_codec(platform.compression);
 
-			std::string result;
-			result.reserve(size.size);
+			struct block_job
+			{
+				std::size_t position;
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
+
+			std::vector<block_job> jobs;
+			std::size_t out_total = 0;
 
 			while (true)
 			{
@@ -966,17 +1067,58 @@ namespace zonetool::xfile
 					throw std::runtime_error(std::format("block at 0x{:X} is larger than its aligned size", position));
 				}
 
-				const auto start = result.size();
-				result.resize(start + stream.decompressed_size);
+				jobs.push_back({position, block.substr(0, stream.compressed_size), out_total, stream.decompressed_size});
+				out_total += stream.decompressed_size;
+			}
 
-				try
+			std::string result;
+			result.resize(std::max<std::size_t>(out_total, size.size));
+			result.resize(out_total);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
 				{
-					decompress_block(codec, block.substr(0, stream.compressed_size), result.data() + start, stream.decompressed_size);
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} in block at 0x{:X}", e.what(), job.position));
+					}
 				}
-				catch (const std::exception& e)
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
 				{
-					throw std::runtime_error(std::format("{} in block at 0x{:X}", e.what(), position));
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
 				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
