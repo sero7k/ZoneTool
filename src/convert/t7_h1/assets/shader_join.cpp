@@ -481,6 +481,11 @@ namespace zonetool::t7::converter::h1::shader_join
 
 				for (const auto& element : this->surface_.get_signature(input_signature))
 				{
+					if (!element.rw_mask)
+					{
+						continue;
+					}
+
 					this->surface_inputs_[element.register_].push_back({element.name, element.semantic_index, element.mask,
 						static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(element.mask)))});
 				}
