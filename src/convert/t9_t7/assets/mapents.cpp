@@ -112,6 +112,12 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 		}
 
+		bool is_playing_scene(const entity& entity) // the BO3 client script has no scale
+		{
+			const auto scale = std::string(find_value(entity, "modelscale"));
+			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 2) != 0 && (scale.empty() || std::stof(scale) == 1.0f);
+		}
+
 		bool is_kept_entity(const entity& entity)
 		{
 			const auto classname = find_value(entity, "classname");
@@ -759,7 +765,7 @@ namespace zonetool::t9::converter::t7::mapents
 					continue;
 				}
 
-				if (classname == "scriptbundle_scene" && animated_scenes.contains(std::string(find_value(entity, "scriptbundlename"))))
+				if (classname == "scriptbundle_scene" && is_playing_scene(entity) && animated_scenes.contains(std::string(find_value(entity, "scriptbundlename"))))
 				{
 					text += make_entity_text(entity);
 					continue;
@@ -1022,8 +1028,8 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			const auto scale = std::string(find_value(entity, "modelscale"));
-			scenes.emplace_back(std::string(find_value(entity, "scriptbundlename")), parse_origin(find_value(entity, "origin")),
-				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), scale.empty() ? 1.0f : std::stof(scale));
+			scenes.push_back({std::string(find_value(entity, "scriptbundlename")), parse_origin(find_value(entity, "origin")),
+				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), scale.empty() ? 1.0f : std::stof(scale), is_playing_scene(entity)});
 		}
 
 		return scenes;
