@@ -2118,16 +2118,6 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
 
-	std::string dump_glow(GfxImage* image, const effect_sprite& sprite)
-	{
-		MaterialTextureDef textures[] = {{.image = image, .slot = TEXTURE_SLOT_COLOR_MAP}, {.image = image, .slot = TEXTURE_SLOT_EMISSIVE_MAP}};
-		Material material{};
-		material.name = image->name;
-		material.textureTable = textures;
-		material.textureCount = static_cast<decltype(material.textureCount)>(std::size(textures));
-		return dump_effect(&material, sprite);
-	}
-
 	const Material* find_terrain_material(const TerrainGfx* terrain)
 	{
 		std::map<const Material*, unsigned int> uses;

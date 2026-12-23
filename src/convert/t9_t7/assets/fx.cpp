@@ -4,6 +4,7 @@
 #include "../look.hpp"
 #include "comworld.hpp"
 #include "fx.hpp"
+#include "lens_flare.hpp"
 #include "light_effects.hpp"
 #include "material.hpp"
 #include "xmodel.hpp"
@@ -34,7 +35,6 @@ namespace zonetool::t9::converter::t7::fx
 			switch (type)
 			{
 			case FX_ELEM_TYPE_SPRITE_BILLBOARD:
-			case FX_ELEM_TYPE_KLF: // TODO: BO3 lens flare, a T9 flare with one glow is drawn as a sprite
 				return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			case FX_ELEM_TYPE_SPRITE_ORIENTED:
 				return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
@@ -54,6 +54,8 @@ namespace zonetool::t9::converter::t7::fx
 				return target::FX_ELEM_TYPE_RUNNER;
 			case FX_ELEM_TYPE_LIGHT:
 				return target::FX_ELEM_TYPE_OMNI_LIGHT;
+			case FX_ELEM_TYPE_KLF:
+				return target::FX_ELEM_TYPE_LENS_FLARE;
 			default:
 				return {}; // TODO: trails, sounds, vector fields
 			}
@@ -224,7 +226,7 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			if (!find_sprite_material(elem))
 			{
-				return elem.hdrScale; // TODO: decals and lens flares
+				return elem.hdrScale; // TODO: decals
 			}
 
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
@@ -277,28 +279,60 @@ namespace zonetool::t9::converter::t7::fx
 			}
 		}
 
-		bool convert_glow(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
+		const Klf* find_klf(const FxElemDef& elem)
 		{
-			const auto* klf = source.extended.klf;
-			if (!klf || !klf->entries || !klf->records || !klf->entries[0].image)
+			const auto* klf = elem.extended.klf;
+			if (klf && klf->entryCount)
+			{
+				return klf;
+			}
+
+			GUID guid{};
+			std::memcpy(&guid, &elem.visuals, sizeof(guid));
+			const auto name = std::format("{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", guid.Data1, guid.Data2, guid.Data3,
+				guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]);
+			klf = static_cast<const Klf*>(db_find_asset(ASSET_TYPE_KLF, name));
+			if (!klf || !klf->entryCount)
+			{
+				ZONETOOL_WARNING("lens flare \"%s\" is not in the loaded zones", name.data());
+				return nullptr;
+			}
+
+			return klf;
+		}
+
+		bool convert_lens_flare(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
+		{
+			const auto name = lens_flare::dump(find_klf(source));
+			if (name.empty())
 			{
 				return false;
 			}
 
-			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material::dump_glow(klf->entries[0].image, {.hdr_scale = source.hdrScale}));
+			auto& flare = elem.visuals.instance.lensFlare;
+			std::memcpy(flare.guid, &source.visuals, sizeof(flare.guid));
+			std::ranges::copy(source.flareDirection, flare.direction);
+			flare.radius = source.flareRadius;
 			elem.visualCount = 1;
-			elem.visuals.instance.material = material;
-			elem.spawn.looping.intervalMsec = 200;
-			elem.lifeSpanMsec = {200, 0};
-			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
-			{
-				auto& state = elem.visSamples[key].base;
-				std::ranges::fill(state.size, klf->records[0].scale);
-				state.emissive = 1.0f;
-			}
-
+			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
+			elem.extraFlags = target::FX_ELEM_EXTRA_FLARE_OCCLUSION;
+			elem.extended.lensflareDef = make_reference<target::NewLensflareDef>(name, allocator);
 			return true;
+		}
+
+		void set_flare_source(target::FxElemDef& elem, const std::uint32_t index) // placed flares with an equal direction share one position (0x141599870)
+		{
+			const auto angle = static_cast<float>(index) * 0.01f;
+			auto* direction = elem.visuals.instance.lensFlare.direction;
+			direction[0] = std::cos(angle);
+			direction[1] = std::sin(angle);
+			direction[2] = 0.0f;
+		}
+
+		bool has_lens_flare(const FxEffectDef* effect)
+		{
+			const auto count = effect->elemDefs ? effect->elemDefCounts[0] + effect->elemDefCounts[1] + effect->elemDefCounts[2] : 0;
+			return std::any_of(effect->elemDefs, effect->elemDefs + count, [](const FxElemDef& elem) { return elem.elemType == FX_ELEM_TYPE_KLF; });
 		}
 
 		bool convert_light(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
@@ -333,7 +367,7 @@ namespace zonetool::t9::converter::t7::fx
 
 			if (source.elemType == FX_ELEM_TYPE_KLF)
 			{
-				return convert_glow(source, elem, allocator);
+				return convert_lens_flare(source, elem, allocator);
 			}
 
 			if (source.elemType == FX_ELEM_TYPE_DECAL)
@@ -377,8 +411,13 @@ namespace zonetool::t9::converter::t7::fx
 			return count != 0;
 		}
 
-		target::FxElemDefVisuals copy_visuals(const target::FxElemDef& elem, utils::memory::allocator& allocator) // stock: compute visuals equal the visuals
+		target::FxElemDefVisuals copy_visuals(const target::FxElemDef& elem, utils::memory::allocator& allocator) // stock: compute visuals equal the visuals, a lens flare has none
 		{
+			if (elem.elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+			{
+				return {};
+			}
+
 			auto visuals = elem.visuals;
 			if (elem.elemType == target::FX_ELEM_TYPE_DECAL)
 			{
@@ -552,6 +591,93 @@ namespace zonetool::t9::converter::t7::fx
 			const auto& looping = elem.spawn.looping;
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
 		}
+
+		bool dump_effect(const FxEffectDef* asset, const std::string& name, const std::uint32_t flare = 0)
+		{
+			utils::memory::allocator allocator;
+			std::vector<target::FxElemDef> elems;
+			std::array<short, 3> counts{};
+			auto skipped = 0;
+			std::map<int, int> skipped_types;
+			auto index = 0u;
+			for (auto group = 0; group < 3; group++)
+			{
+				for (auto i = 0; i < asset->elemDefCounts[group]; i++, index++)
+				{
+					if (!asset->elemDefs)
+					{
+						continue;
+					}
+
+					if (auto elem = convert_elem(asset->elemDefs[index], allocator))
+					{
+						if (flare && elem->elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+						{
+							set_flare_source(*elem, flare);
+						}
+
+						elems.emplace_back(*elem);
+						counts[group]++;
+					}
+					else
+					{
+						skipped++;
+						skipped_types[asset->elemDefs[index].elemType]++;
+					}
+				}
+			}
+
+			std::string skipped_text;
+			for (const auto& [type, count] : skipped_types)
+			{
+				skipped_text += std::format(" {}x type {}", count, type);
+			}
+
+			if (elems.empty())
+			{
+				ZONETOOL_WARNING("fx \"%s\": no element converted (%d skipped:%s)", name.data(), skipped, skipped_text.data());
+				return false;
+			}
+
+			auto* effect = allocator.allocate<target::FxEffectDef>();
+			effect->name = allocator.duplicate_string(name);
+			effect->elemDefCountLooping = counts[0];
+			effect->elemDefCountOneShot = counts[1];
+			effect->elemDefCountEmission = counts[2];
+			effect->occlusionQueryScaleRange = {1.0f, 0.0f}; // TODO: stock defaults; flags, bounds and total size are not converted yet
+			effect->libDefIndex = 0xFFFF;
+			effect->elemDefs = allocator.allocate_array<target::FxElemDef>(elems.size());
+			std::ranges::copy(elems, effect->elemDefs);
+
+			for (auto i = 0; i < counts[0]; i++)
+			{
+				effect->msecLoopingLife = std::max(effect->msecLoopingLife, get_looping_life(elems[i]));
+			}
+
+			for (auto i = counts[0]; i < counts[0] + counts[1]; i++)
+			{
+				effect->msecNonLoopingLife = std::max(effect->msecNonLoopingLife, get_life(elems[i]));
+			}
+
+			auto extent = 32.0f;
+			for (const auto& elem : elems)
+			{
+				extent = std::max(extent, get_extent(elem));
+			}
+
+			for (auto& dim : effect->boundingBoxDim)
+			{
+				dim = extent;
+			}
+
+			if (skipped)
+			{
+				ZONETOOL_WARNING("fx \"%s\": %d of %zu elements not converted (%s)", name.data(), skipped, elems.size() + skipped, skipped_text.data() + 1);
+			}
+
+			write_asset(target::ASSET_TYPE_FX, effect, name);
+			return true;
+		}
 	}
 
 	void set_world(const GfxWorld* world)
@@ -595,84 +721,11 @@ namespace zonetool::t9::converter::t7::fx
 
 		const auto name = xhash_name(asset->name);
 		converted.emplace(asset, std::string{});
-
-		utils::memory::allocator allocator;
-		std::vector<target::FxElemDef> elems;
-		std::array<short, 3> counts{};
-		auto skipped = 0;
-		std::map<int, int> skipped_types;
-		auto index = 0u;
-		for (auto group = 0; group < 3; group++)
+		if (!dump_effect(asset, name))
 		{
-			for (auto i = 0; i < asset->elemDefCounts[group]; i++, index++)
-			{
-				if (!asset->elemDefs)
-				{
-					continue;
-				}
-
-				if (auto elem = convert_elem(asset->elemDefs[index], allocator))
-				{
-					elems.emplace_back(*elem);
-					counts[group]++;
-				}
-				else
-				{
-					skipped++;
-					skipped_types[asset->elemDefs[index].elemType]++;
-				}
-			}
-		}
-
-		std::string skipped_text;
-		for (const auto& [type, count] : skipped_types)
-		{
-			skipped_text += std::format(" {}x type {}", count, type);
-		}
-
-		if (elems.empty())
-		{
-			ZONETOOL_WARNING("fx \"%s\": no element converted (%d skipped:%s)", name.data(), skipped, skipped_text.data());
 			return {};
 		}
 
-		auto* effect = allocator.allocate<target::FxEffectDef>();
-		effect->name = allocator.duplicate_string(name);
-		effect->elemDefCountLooping = counts[0];
-		effect->elemDefCountOneShot = counts[1];
-		effect->elemDefCountEmission = counts[2];
-		effect->occlusionQueryScaleRange = {1.0f, 0.0f}; // TODO: stock defaults; flags, bounds and total size are not converted yet
-		effect->libDefIndex = 0xFFFF;
-		effect->elemDefs = allocator.allocate_array<target::FxElemDef>(elems.size());
-		std::ranges::copy(elems, effect->elemDefs);
-
-		for (auto i = 0; i < counts[0]; i++)
-		{
-			effect->msecLoopingLife = std::max(effect->msecLoopingLife, get_looping_life(elems[i]));
-		}
-
-		for (auto i = counts[0]; i < counts[0] + counts[1]; i++)
-		{
-			effect->msecNonLoopingLife = std::max(effect->msecNonLoopingLife, get_life(elems[i]));
-		}
-
-		auto extent = 32.0f;
-		for (const auto& elem : elems)
-		{
-			extent = std::max(extent, get_extent(elem));
-		}
-
-		for (auto& dim : effect->boundingBoxDim)
-		{
-			dim = extent;
-		}
-
-		if (skipped)
-		{
-			ZONETOOL_WARNING("fx \"%s\": %d of %zu elements not converted (%s)", name.data(), skipped, elems.size() + skipped, skipped_text.data() + 1);
-		}
-
-		write_asset(target::ASSET_TYPE_FX, effect, name);
 		converted[asset] = name;
 		return name;
 	}
@@ -703,6 +756,7 @@ namespace zonetool::t9::converter::t7::fx
 		std::vector<placed_effect> placed;
 		auto waiting = 0u;
 		auto missing = 0u;
+		auto flares = 0u;
 		for (auto i = 0u; asset && asset->effects && i < asset->effectCount; i++)
 		{
 			const auto& source = asset->effects[i];
@@ -713,7 +767,17 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			const auto* effect = resolve(ASSET_TYPE_FX, source.effect);
-			const auto name = effect ? dump(effect) : std::string{};
+			auto name = effect ? xhash_name(effect->name) : std::string{};
+			if (effect && has_lens_flare(effect))
+			{
+				name += std::format("_flare{}", ++flares);
+				name = dump_effect(effect, name, flares) ? name : std::string{};
+			}
+			else
+			{
+				name = dump(effect);
+			}
+
 			if (name.empty())
 			{
 				ZONETOOL_WARNING("fx \"%s\": placed effect \"%s\" at (%g %g %g) has no converted effect", map_name.data(), effect ? xhash_name(effect->name).data() : "null",

@@ -1578,20 +1578,71 @@ namespace zonetool::t9
 		char __pad0[0x28];
 	};
 
+	struct KlfSpread // value of a quad: base + step * index + random
+	{
+		float base;
+		float step;
+		float random;
+		std::uint32_t seed;
+	};
+
+	struct KlfPlace
+	{
+		KlfSpread spread;
+		std::uint32_t flags;
+	};
+
 	struct KlfEntry
 	{
 		const char* name;
-		char __pad0[0x280];
+		std::uint32_t quadCount;
+		char __pad0[0x6C];
+		KlfPlace position[2];
+		char __pad1[0x68];
+		KlfPlace offset[2];
+		float turnBase;
+		float turnStep;
+		float turnRandom;
+		float pivot[2];
+		std::uint32_t turnSeed;
+		std::uint32_t flags[3];
+		char __pad2[0x6C];
+		KlfSpread size[2];
+		char __pad3[0x34];
+		float intensity;
+		char __pad4[0xC];
+		float color[3];
+		float distanceCurve[7];
+		char __pad5[0x3C];
 		GfxBuffer* buffer;
 		GfxImage* image;
-		char __pad1[0x30];
+		char __pad6[0x30];
+	};
+
+	struct KlfGradient
+	{
+		std::uint32_t mode;
+		float values[10];
 	};
 
 	struct KlfRecord
 	{
-		char __pad0[0x4];
-		float scale;
-		char __pad1[0x1A0];
+		std::uint32_t flags;
+		float scale; // share of the screen picture
+		float unknown8[5];
+		float pictureShare;
+		float pictureDesaturation;
+		float screenDesaturation;
+		float tilt;
+		float turnScale[2];
+		float turnOffset[2];
+		float pivot[2];
+		std::uint32_t pivotMode;
+		KlfGradient position[2];
+		KlfGradient offset[2];
+		KlfGradient size[2];
+		KlfGradient brightness;
+		KlfGradient turn;
 	};
 
 	struct Klf
@@ -1768,8 +1819,11 @@ namespace zonetool::t9
 
 	struct FxElemDef
 	{
-		FxElemVisuals visuals;
-		char __pad0[0x38];
+		FxElemVisuals visuals; // FX_ELEM_TYPE_KLF: guid of the klf
+		char __pad0[0x8];
+		float flareDirection[3];
+		float flareRadius;
+		char __pad10[0x20];
 		FxElemVisuals secondaryVisuals;
 		char __pad1[0x38];
 		FxCurveChannel channels[FX_CHANNEL_COUNT];
@@ -1842,6 +1896,7 @@ namespace zonetool::t9
 	static_assert(sizeof(FxElemDef) == 0x340);
 	static_assert(offsetof(FxElemDef, useOldHDRScale) == 0x33E);
 	static_assert(offsetof(FxElemDef, zFeather) == 0x2CC);
+	static_assert(offsetof(FxElemDef, flareRadius) == 0x1C);
 	static_assert(offsetof(FxElemDef, tintIndex) == 0x2E4);
 	static_assert(offsetof(FxElemDef, hdrScale) == 0x300);
 	static_assert(offsetof(FxElemDef, channels) == 0x80);
@@ -4568,7 +4623,15 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldSplineModel, 0x64);
 	assert_sizeof(GfxWorldSplineDecalModel, 0x88);
 	assert_sizeof(GfxWorldSplineNode, 0xC0);
+	assert_offsetof(KlfEntry, position, 0x78);
+	assert_offsetof(KlfEntry, offset, 0x108);
+	assert_offsetof(KlfEntry, pivot, 0x13C);
+	assert_offsetof(KlfEntry, size, 0x1C0);
+	assert_offsetof(KlfEntry, intensity, 0x214);
+	assert_offsetof(KlfEntry, color, 0x224);
+	assert_offsetof(KlfEntry, buffer, 0x288);
 	assert_sizeof(KlfEntry, 0x2C8);
+	assert_sizeof(KlfRecord, 0x1A8);
 	assert_sizeof(Klf, 0x58);
 	assert_sizeof(VectorField, 0x58);
 	assert_sizeof(FxLightDef, 0x2B8);

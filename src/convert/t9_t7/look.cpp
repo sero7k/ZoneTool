@@ -40,6 +40,7 @@ namespace zonetool::t9::converter::t7
 				{"leaf_shadow_offset", &settings.leaf_shadow_offset},
 				{"effect_glow", &settings.effect_glow},
 				{"effect_flash", &settings.effect_flash},
+				{"lens_flare", &settings.lens_flare},
 			};
 
 			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))

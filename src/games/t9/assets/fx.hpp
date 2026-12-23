@@ -21,6 +21,11 @@ namespace zonetool::t9
 	{
 	public:
 		static void read(auto& reader, Klf* asset);
+
+		static bool is_placeholder(const Klf* asset)
+		{
+			return !asset->entryCount;
+		}
 	};
 
 	class vector_field

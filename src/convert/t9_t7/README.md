@@ -86,6 +86,7 @@ A T9 zone holds only the top level of the smallest stream part of a picture. The
 - Scene animations. The props stand still.
 - The Cold War music and announcer.
 - Safeguard spawns. Cold War has no data for them.
+- In lens flares: the size curve of the second axis, and the exact places of random parts.
 
 ## Values that are matched, not proven
 
@@ -111,6 +112,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Leaves stand 2 units farther from the sun in the sun shadow | `leaf_shadow_offset` |
 | Highest light of flames and sparks, 1200. The flames of the tower are as weak as in T9 | `effect_glow` |
 | Highest glow of effects that follow the exposure, 2048 as 99 % of the stock sprites. T9 has flashes of 65536 | `effect_flash` |
+| Brightness of lens flares, 0.1 | `lens_flare` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 
