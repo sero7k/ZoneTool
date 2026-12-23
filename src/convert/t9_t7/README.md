@@ -41,6 +41,7 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 | c154 | `caf1068` |
 | c155 | `3735619` |
 | c156 | `fa62596` |
+| c157 | `1792ab2` |
 
 c139 was made again from a new clone in an empty work folder. It has the same 26108 assets as the first build and the same streamed data, and it plays in the game.
 
