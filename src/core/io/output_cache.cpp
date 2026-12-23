@@ -98,6 +98,13 @@ namespace zonetool
 		{
 			this->entries_.insert_or_assign(output.generic_string(), entry{fingerprint, *stamp});
 			this->changed_ = true;
+
+			static auto last_save = std::chrono::steady_clock::now();
+			if (const auto now = std::chrono::steady_clock::now(); now - last_save > std::chrono::minutes(1))
+			{
+				this->save();
+				last_save = now;
+			}
 		}
 	}
 

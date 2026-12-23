@@ -159,7 +159,7 @@ namespace image_compress
 			entry.ns += ns;
 		}
 
-		std::optional<DirectX::ScratchImage> compress_with(gpu_context& ctx, const DirectX::ScratchImage& source, const DXGI_FORMAT format, const DirectX::TEX_COMPRESS_FLAGS flags)
+		std::optional<DirectX::ScratchImage> compress_with(gpu_context& ctx, const DirectX::ScratchImage& source, const DXGI_FORMAT format, const DirectX::TEX_COMPRESS_FLAGS flags, HRESULT& result)
 		{
 			auto metadata = source.GetMetadata();
 			if (DirectX::IsCompressed(metadata.format) || !DirectX::IsValid(metadata.format))
@@ -169,7 +169,7 @@ namespace image_compress
 			metadata.format = format;
 
 			DirectX::ScratchImage compressed;
-			if (FAILED(compressed.Initialize(metadata)))
+			if (FAILED(result = compressed.Initialize(metadata)))
 			{
 				return {};
 			}
@@ -193,7 +193,7 @@ namespace image_compress
 					}
 				}
 
-				if (FAILED(ctx.compressor.Prepare(src_img.width, src_img.height, flags, format, DirectX::TEX_ALPHA_WEIGHT_DEFAULT)))
+				if (FAILED(result = ctx.compressor.Prepare(src_img.width, src_img.height, flags, format, DirectX::TEX_ALPHA_WEIGHT_DEFAULT)))
 				{
 					return {};
 				}
@@ -204,7 +204,7 @@ namespace image_compress
 
 				if (srgb_in == srgb_out)
 				{
-					if (FAILED(ctx.compressor.Compress(src_img, dst_img)))
+					if (FAILED(result = ctx.compressor.Compress(src_img, dst_img)))
 					{
 						return {};
 					}
@@ -213,11 +213,11 @@ namespace image_compress
 				{
 					DirectX::ScratchImage converted;
 					const auto filter = static_cast<DirectX::TEX_FILTER_FLAGS>(flags & DirectX::TEX_FILTER_SRGB_MASK);
-					if (FAILED(DirectX::Convert(src_img, srgb_out, filter, DirectX::TEX_THRESHOLD_DEFAULT, converted)))
+					if (FAILED(result = DirectX::Convert(src_img, srgb_out, filter, DirectX::TEX_THRESHOLD_DEFAULT, converted)))
 					{
 						return {};
 					}
-					if (FAILED(ctx.compressor.Compress(*converted.GetImage(0, 0, 0), dst_img)))
+					if (FAILED(result = ctx.compressor.Compress(*converted.GetImage(0, 0, 0), dst_img)))
 					{
 						return {};
 					}
@@ -241,18 +241,16 @@ namespace image_compress
 			auto& context = get_gpu_context();
 			for (auto attempt = 0; attempt < 3 && context->ready; attempt++)
 			{
-				if (auto compressed = compress_with(*context, source, format, flags))
+				HRESULT result = E_INVALIDARG;
+				if (auto compressed = compress_with(*context, source, format, flags, result))
 				{
 					return compressed;
 				}
 
-				const auto reason = context->device->GetDeviceRemovedReason();
-				if (reason == S_OK)
-				{
-					break;
-				}
-
-				ZONETOOL_WARNING("The GPU device is lost (0x%08X), a new one is made", static_cast<unsigned int>(reason));
+				const auto& metadata = source.GetMetadata();
+				ZONETOOL_WARNING("GPU compression of a %zux%zu image failed (0x%08X, device 0x%08X), a new device is made", metadata.width, metadata.height,
+					static_cast<unsigned int>(result), static_cast<unsigned int>(context->device->GetDeviceRemovedReason()));
+				context.reset();
 				context = create_gpu_context();
 			}
 
