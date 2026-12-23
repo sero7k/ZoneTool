@@ -50,6 +50,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<std::uint32_t> bone_map; // T9 bone to the bone of the converted model
 		const XModel* wreck = nullptr;
 		std::uint32_t wreck_bone = 0;
+		std::vector<attached_model> attachments; // besides those of the model
 	};
 
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
@@ -57,6 +58,8 @@ namespace zonetool::t9::converter::t7::xmodel
 	std::uint32_t pack_unit(const std::array<float, 3>& v);
 	std::array<float, 3> unpack_unit(std::uint32_t packed);
 	const XModel* find_loaded_model(const XModel* model);
+	const DObjAnimMat* find_tag(const XModel* model, scr_string_t tag);
+	attached_model attach(const XModel* model, scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles);
 	std::vector<attached_model> find_attachments(const XModel* model);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
 	bool dump(const XModel* asset);

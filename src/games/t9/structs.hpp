@@ -6241,6 +6241,12 @@ namespace zonetool::t9
 
 	assert_sizeof(VehicleAssemblyImagePair, 0x48);
 
+	struct VehicleAssemblyTagModel // number plates
+	{
+		std::uint32_t tag;
+		std::uint32_t modelList;
+	};
+
 	struct VehicleAssemblyPart
 	{
 		XHash preset;
@@ -6248,8 +6254,8 @@ namespace zonetool::t9
 		XHash variant;
 		XModel* model;
 		DestructibleDef* destructibleDef;
-		std::uint64_t valueCount;
-		std::uint64_t* values;
+		std::uint64_t tagModelCount;
+		VehicleAssemblyTagModel* tagModels;
 		char __pad0[0x8];
 	};
 
@@ -6267,7 +6273,8 @@ namespace zonetool::t9
 
 	struct VehicleAssemblyTag
 	{
-		char __pad0[0x18];
+		float origin[3];
+		float angles[3];
 		scr_string_t name;
 	};
 
@@ -6298,8 +6305,8 @@ namespace zonetool::t9
 		VehicleAssemblyPart* destructibleParts;
 		std::uint64_t indexCount1;
 		std::uint16_t* indices1;
-		std::uint64_t partCount2;
-		VehicleAssemblyPart* parts2;
+		std::uint64_t wreckCount;
+		VehicleAssemblyPart* wrecks;
 		std::uint64_t materialSetCount;
 		VehicleAssemblyMaterialSet* materialSets;
 		std::uint64_t materialCount;

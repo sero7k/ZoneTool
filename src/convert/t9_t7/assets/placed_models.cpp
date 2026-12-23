@@ -19,11 +19,16 @@ namespace zonetool::t9::converter::t7::placed_models
 			placement.scale = scale;
 			return placement;
 		}
+
+		const VehicleAssembly* find_assembly(const mapents::placed_vehicle& vehicle)
+		{
+			return static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
+		}
 	}
 
 	const VehicleAssemblyPart* find_vehicle_part(const mapents::placed_vehicle& vehicle)
 	{
-		const auto* assembly = static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
+		const auto* assembly = find_assembly(vehicle);
 		const VehicleAssemblyPart* result = nullptr;
 		auto best = -1;
 		for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
@@ -43,6 +48,43 @@ namespace zonetool::t9::converter::t7::placed_models
 		}
 
 		return result;
+	}
+
+	const XModel* find_vehicle_wreck(const mapents::placed_vehicle& vehicle)
+	{
+		const auto* assembly = find_assembly(vehicle);
+		const std::span wrecks(assembly ? assembly->wrecks : nullptr, assembly && assembly->wrecks ? assembly->wreckCount : 0);
+		const auto found = std::ranges::find_if(wrecks, [&](const VehicleAssemblyPart& part) { return part.preset.value == xhash(vehicle.preset).value; });
+		const auto* model = found != wrecks.end() && found->model ? xmodel::find_loaded_model(found->model) : nullptr;
+		return model && !zonetool::t9::xmodel::is_placeholder(model) ? model : nullptr;
+	}
+
+	std::vector<attached_model> find_vehicle_plates(const mapents::placed_vehicle& vehicle)
+	{
+		std::vector<attached_model> plates;
+		const auto* assembly = find_assembly(vehicle);
+		const auto* part = find_vehicle_part(vehicle);
+		for (auto i = 0ull; part && part->tagModels && i < part->tagModelCount; i++)
+		{
+			const auto& entry = part->tagModels[i];
+			if (entry.tag >= assembly->tagCount || entry.modelList >= assembly->modelListCount || !assembly->modelLists[entry.modelList].modelCount)
+			{
+				continue;
+			}
+
+			const auto& tag = assembly->tags[entry.tag];
+			const auto* model = xmodel::find_loaded_model(assembly->modelLists[entry.modelList].models[0]); // TODO: which plate of the list T9 takes
+			const auto base = xmodel::find_tag(part->model, tag.name);
+			if (!base || zonetool::t9::xmodel::is_placeholder(model))
+			{
+				ZONETOOL_WARNING("vehicle \"%s\": number plate %llu is not converted", vehicle.assembly.data(), i);
+				continue;
+			}
+
+			plates.push_back(xmodel::attach(model, tag.name, base, tag.origin, tag.angles));
+		}
+
+		return plates;
 	}
 
 	DirectX::XMVECTOR make_rotation(const float* angles)

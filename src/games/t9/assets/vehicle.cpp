@@ -13,7 +13,7 @@ namespace zonetool::t9
 				{
 					reader.read_asset(ASSET_TYPE_XMODEL, parts[i].model);
 					reader.read_asset(ASSET_TYPE_DESTRUCTIBLEDEF, parts[i].destructibleDef);
-					reader.read_array(parts[i].values, 3, parts[i].valueCount);
+					reader.read_array(parts[i].tagModels, 3, parts[i].tagModelCount);
 				}
 			}
 		}
@@ -73,7 +73,7 @@ namespace zonetool::t9
 		reader.read_array(asset->indices0, 1, asset->indexCount0);
 		read_parts(reader, asset->destructibleParts, asset->destructiblePartCount);
 		reader.read_array(asset->indices1, 1, asset->indexCount1);
-		read_parts(reader, asset->parts2, asset->partCount2);
+		read_parts(reader, asset->wrecks, asset->wreckCount);
 
 		if (const auto sets = reader.read_array(asset->materialSets, 7, asset->materialSetCount))
 		{

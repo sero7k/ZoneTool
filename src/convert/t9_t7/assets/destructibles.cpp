@@ -419,8 +419,10 @@ namespace zonetool::t9::converter::t7::destructibles
 			}
 
 			const auto* skeleton = xmodel::find_skeleton(model);
-			const auto* wreck = resolve(ASSET_TYPE_XMODEL, definition->models[2]);
-			const auto explodes = wreck != nullptr;
+			const auto* default_wreck = resolve(ASSET_TYPE_XMODEL, definition->models[2]);
+			const auto explodes = default_wreck != nullptr;
+			const auto* painted_wreck = explodes ? placed_models::find_vehicle_wreck(vehicle) : nullptr;
+			const auto* wreck = painted_wreck ? painted_wreck : default_wreck;
 			if (!skeleton)
 			{
 				return nullptr;
@@ -433,7 +435,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				return nullptr;
 			}
 
-			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone()};
+			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), placed_models::find_vehicle_plates(vehicle)};
 			if (!xmodel::dump_physical(model, model_name, options))
 			{
 				return nullptr;

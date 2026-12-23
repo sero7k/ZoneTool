@@ -658,25 +658,6 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	namespace
 	{
-		const DObjAnimMat* find_tag(const XModel* model, const scr_string_t tag)
-		{
-			const auto* skeleton = model->skeleton;
-			if (skeleton && !skeleton->boneNames)
-			{
-				skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
-			}
-
-			for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
-			{
-				if (skeleton->boneNames[i] == tag)
-				{
-					return &skeleton->baseMat[i];
-				}
-			}
-
-			return nullptr;
-		}
-
 		bool is_broken_glass(const XModel* model) // thousands of shards, the vehicles hold their whole panes too
 		{
 			static std::unordered_map<const XModel*, bool> known;
@@ -734,9 +715,10 @@ namespace zonetool::t9::converter::t7::xmodel
 			return map;
 		}
 
-		void add_parts(std::vector<model_part>& parts, model_part part)
+		void add_parts(std::vector<model_part>& parts, const model_part& part, const std::vector<attached_model>& extra = {})
 		{
-			const auto attachments = find_attachments(part.model);
+			auto attachments = find_attachments(part.model);
+			attachments.insert(attachments.end(), extra.begin(), extra.end());
 			parts.push_back(part);
 			for (const auto& attachment : attachments)
 			{
@@ -746,14 +728,14 @@ namespace zonetool::t9::converter::t7::xmodel
 				DirectX::XMFLOAT3 offset{attachment.origin[0], attachment.origin[1], attachment.origin[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), rotation));
 				child.origin = {part.origin[0] + offset.x, part.origin[1] + offset.y, part.origin[2] + offset.z};
-				add_parts(parts, std::move(child));
+				add_parts(parts, child);
 			}
 		}
 
 		std::vector<model_part> find_parts(const XModel* model, const physical_options& options)
 		{
 			std::vector<model_part> parts;
-			add_parts(parts, {model, options.bone_map});
+			add_parts(parts, {model, options.bone_map}, options.attachments);
 			if (options.wreck)
 			{
 				add_parts(parts, {options.wreck, std::vector(std::max(1u, count_bones(find_skeleton(options.wreck))), options.wreck_bone)});
@@ -792,6 +774,40 @@ namespace zonetool::t9::converter::t7::xmodel
 		return loaded ? loaded : model;
 	}
 
+	const DObjAnimMat* find_tag(const XModel* model, const scr_string_t tag)
+	{
+		const auto* skeleton = model->skeleton;
+		if (skeleton && !skeleton->boneNames)
+		{
+			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
+		}
+
+		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+		{
+			if (skeleton->boneNames[i] == tag)
+			{
+				return &skeleton->baseMat[i];
+			}
+		}
+
+		return nullptr;
+	}
+
+	attached_model attach(const XModel* model, const scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles)
+	{
+		const auto base = rest ? DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(rest->quat)) : DirectX::XMQuaternionIdentity();
+		DirectX::XMFLOAT3 offset{};
+		DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), base));
+		attached_model result{model, tag, {offset.x, offset.y, offset.z}};
+		DirectX::XMStoreFloat4(&result.rotation, DirectX::XMQuaternionMultiply(placed_models::make_rotation(angles), base));
+		for (auto axis = 0; rest && axis < 3; axis++)
+		{
+			result.origin[axis] += rest->trans[axis];
+		}
+
+		return result;
+	}
+
 	std::vector<attached_model> find_attachments(const XModel* model)
 	{
 		std::vector<attached_model> result;
@@ -811,15 +827,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				ZONETOOL_WARNING("XModel \"%s\" has no tag for attachment %d", xhash_name(model->name).data(), i);
 			}
 
-			const auto base = tag ? DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(tag->quat)) : DirectX::XMQuaternionIdentity();
-			DirectX::XMFLOAT3 offset{};
-			DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(attachment.origin[0], attachment.origin[1], attachment.origin[2], 0.0f), base));
-			auto& attached = result.emplace_back(child, attachment.tag, std::array{offset.x, offset.y, offset.z});
-			DirectX::XMStoreFloat4(&attached.rotation, DirectX::XMQuaternionMultiply(placed_models::make_rotation(attachment.angles), base));
-			for (auto axis = 0; tag && axis < 3; axis++)
-			{
-				attached.origin[axis] += tag->trans[axis];
-			}
+			result.push_back(attach(child, attachment.tag, tag, attachment.origin, attachment.angles));
 		}
 
 		return result;
