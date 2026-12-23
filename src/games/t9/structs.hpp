@@ -2352,9 +2352,14 @@ namespace zonetool::t9
 		float shadowNear;
 		std::uint32_t shadowMapSize;
 		std::uint32_t shadowMode; // 0 none
-		char __pad4a[0x8C];
-		float uvScroll[2];
-		char __pad4b[0x8];
+		char __pad4a[0x1C];
+		float cookieTransform[2][4];
+		char cookieName[64];
+		float cookieAngle;
+		float cookieRotation;
+		float cookieScale[2];
+		float cookieScroll[2];
+		float cookieOffset[2];
 		std::uint8_t castsShadow;
 		std::uint8_t castsDynamicShadow;
 		char __pad4c[0x1A];

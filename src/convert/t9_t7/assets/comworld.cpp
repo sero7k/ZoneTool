@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "comworld.hpp"
+#include "image.hpp"
 #include "light_effects.hpp"
 
 namespace zonetool::t9::converter::t7::comworld
@@ -231,6 +232,53 @@ namespace zonetool::t9::converter::t7::comworld
 			return shape;
 		}
 
+		void set_cookie(target::ComPrimaryLight& converted, const ComPrimaryLight& source, spot_shape& shape)
+		{
+			converted.cookieIndex = source.cookieName[0] ? static_cast<int>(image::add_cookie(source.cookieName)) : 0;
+			if (!converted.cookieIndex)
+			{
+				return;
+			}
+
+			const vec3 column_x{source.projection[0], source.projection[4], source.projection[8]};
+			const vec3 column_y{source.projection[1], source.projection[5], source.projection[9]};
+			const auto along = dot(column_x, shape.forward);
+			const auto source_right = normalize({column_x[0] - shape.forward[0] * along, column_x[1] - shape.forward[1] * along, column_x[2] - shape.forward[2] * along});
+			const auto has_projection = dot(column_y, cross(source_right, shape.forward)) > 0.0f; // the identity without a shadow
+
+			auto angle = 0.0f;
+			if (shape.tangents[0] == shape.tangents[1] && shape.inner_scales[0] == shape.inner_scales[1])
+			{
+				shape.right = source_right;
+			}
+			else
+			{
+				if (const auto up = cross(shape.right, shape.forward); std::abs(dot(up, source_right)) > std::abs(dot(shape.right, source_right)))
+				{
+					shape.right = up;
+					std::swap(shape.tangents[0], shape.tangents[1]);
+					std::swap(shape.inner_scales[0], shape.inner_scales[1]);
+				}
+
+				if (dot(shape.right, source_right) < 0.0f)
+				{
+					shape.right = {-shape.right[0], -shape.right[1], -shape.right[2]};
+				}
+
+				angle = std::atan2(dot(source_right, cross(shape.right, shape.forward)), dot(source_right, shape.right));
+			}
+
+			auto& light = converted.config;
+			std::memcpy(light.cookieTransform, source.cookieTransform, sizeof(light.cookieTransform));
+			std::memcpy(light.lightDefName, source.cookieName, sizeof(light.lightDefName));
+			light.cookieAngle = source.cookieAngle + angle;
+			light.cookieRotation = source.cookieRotation;
+			light.cookieScale[0] = source.cookieScale[0] * (has_projection ? shape.tangents[0] * std::sqrt(dot(column_x, column_x)) : 1.0f);
+			light.cookieScale[1] = source.cookieScale[1] * (has_projection ? shape.tangents[1] * std::sqrt(dot(column_y, column_y)) : 1.0f);
+			std::ranges::copy(source.cookieScroll, light.cookieScroll);
+			std::ranges::copy(source.cookieOffset, light.cookieOffset);
+		}
+
 		void set_boxed_cull_bounds(target::GfxConfig_Light& light, const ComPrimaryLight& source, const spot_shape& shape, const vec3& up)
 		{
 			set_cull_bounds(light, source, std::numeric_limits<float>::max());
@@ -253,9 +301,10 @@ namespace zonetool::t9::converter::t7::comworld
 			auto converted = convert_omni(source);
 			auto& light = converted.config;
 
-			const auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
+			set_cookie(converted, source, shape);
 			const auto& forward = shape.forward;
-			const auto up = cross(forward, shape.right);
+			const auto up = cross(shape.right, forward);
 			const auto apex_offset = std::max(source.apexOffset[0], 0.0f);
 			const auto range = shape.far_distance - shape.near_distance;
 			light.cut_on = shape.near_distance;
@@ -320,6 +369,7 @@ namespace zonetool::t9::converter::t7::comworld
 			auto shadows = 0u;
 			auto boxes = 0u;
 			auto invalid = 0u;
+			auto cookies = 0u;
 			for (auto i = 0u; lighting && lighting->primaryLights && i < lighting->primaryLightCount; i++)
 			{
 				const auto& light = lighting->primaryLights[i];
@@ -333,6 +383,7 @@ namespace zonetool::t9::converter::t7::comworld
 				boxes += light.isBoxed;
 				spots += !is_omni(light);
 				auto& converted = lights.emplace_back(convert(light));
+				cookies += converted.cookieIndex != 0;
 				if (light_effects::is_flickering(light, effects)) // drawn by its effect
 				{
 					converted.config.exploderDisabled = true;
@@ -345,7 +396,7 @@ namespace zonetool::t9::converter::t7::comworld
 				ZONETOOL_WARNING("comworld \"%s\": %u lights have no range or no finite color", map_name.data(), invalid);
 			}
 
-			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u with a box", map_name.data(), lights.size(), spots, shadows, boxes);
+			ZONETOOL_INFO("comworld \"%s\": %zu primary lights, %u spot lights, %u with shadows, %u with a box, %u with a cookie", map_name.data(), lights.size(), spots, shadows, boxes, cookies);
 			return lights;
 		}
 	}

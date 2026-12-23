@@ -1680,8 +1680,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			std::fill_n(&world.vbloom[1], 3, world.vbloom[0]);
 
-			world.draw.cookieCount = 1; // TODO: T9 light cookies
-			world.draw.cookieArray = image::dump_white_cookie_array(allocator);
+			world.draw.cookieArray = image::dump_cookie_array(allocator);
+			world.draw.cookieCount = world.draw.cookieArray->depth;
 			if (source && source->volumeDecalRevealTexture && image::dump(source->volumeDecalRevealTexture))
 			{
 				auto* reveal = allocator.allocate<target::GfxImage>();

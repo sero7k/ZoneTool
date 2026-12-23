@@ -1096,33 +1096,117 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
-	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator)
+	namespace
 	{
-		const auto size = 512u;
-		const auto levels = 10u;
+		const auto cookie_size = 512u;
+		const auto cookie_levels = 10u;
+
+		std::vector<std::pair<std::string, DirectX::ScratchImage>> cookies;
+		bool cookies_written;
+
+		std::optional<DirectX::ScratchImage> load_cookie(const GfxImage* asset)
+		{
+			const auto image = load_image(asset);
+			if (!image)
+			{
+				return {};
+			}
+
+			const auto& surface = *image->GetImage(0, 0, 0);
+			const auto format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+			DirectX::ScratchImage texels;
+			if (DirectX::IsCompressed(surface.format) ? FAILED(DirectX::Decompress(surface, format, texels))
+				: FAILED(DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels)))
+			{
+				return {};
+			}
+
+			if (surface.format == DXGI_FORMAT_BC4_UNORM || surface.format == DXGI_FORMAT_R8_UNORM || surface.format == DXGI_FORMAT_R16_UNORM || surface.format == DXGI_FORMAT_R16_FLOAT)
+			{
+				auto* values = reinterpret_cast<float*>(texels.GetPixels());
+				for (auto i = 0u; i < texels.GetPixelsSize() / sizeof(float); i += 4)
+				{
+					values[i + 1] = values[i + 2] = values[i];
+				}
+			}
+
+			const auto filter = DirectX::TEX_FILTER_FORCE_NON_WIC | DirectX::TEX_FILTER_WRAP;
+			DirectX::ScratchImage resized;
+			DirectX::ScratchImage levels;
+			if (FAILED(DirectX::Resize(*texels.GetImage(0, 0, 0), cookie_size, cookie_size, filter, resized))
+				|| FAILED(DirectX::GenerateMipMaps(*resized.GetImage(0, 0, 0), filter, cookie_levels, levels)))
+			{
+				return {};
+			}
+
+			return levels;
+		}
+	}
+
+	unsigned int add_cookie(const std::string& name)
+	{
+		if (const auto known = std::ranges::find(cookies, name, &decltype(cookies)::value_type::first); known != cookies.end())
+		{
+			return static_cast<unsigned int>(known - cookies.begin()) + 1;
+		}
+
+		const auto* asset = cookies_written ? nullptr : static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash(name))));
+		auto levels = asset ? load_cookie(asset) : std::nullopt;
+		if (!levels)
+		{
+			ZONETOOL_WARNING("Light cookie \"%s\" is not converted", name.data());
+			return 0;
+		}
+
+		cookies.emplace_back(name, std::move(*levels));
+		return static_cast<unsigned int>(cookies.size());
+	}
+
+	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator)
+	{
 		const std::string name = "*cookie_array"; // stock name, bound without a null check
+		const auto layers = std::max<std::size_t>(cookies.size(), 1);
 		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
 		image->name = allocator.duplicate_string(name);
 		image->hash = hash_name(name);
 		image->mapType = zonetool::t7::MAPTYPE_2D_ARRAY;
 		image->category = zonetool::t7::IMG_CATEGORY_LIGHTMAP;
-		image->width = image->width1 = size;
-		image->height = image->height1 = size;
-		image->depth = 1;
-		image->levelCount = image->levelCount1 = levels;
+		image->width = image->width1 = cookie_size;
+		image->height = image->height1 = cookie_size;
+		image->depth = static_cast<std::uint16_t>(layers);
+		image->levelCount = image->levelCount1 = cookie_levels;
 		image->alignment = 16;
 		image->format = DXGI_FORMAT_R8G8B8A8_UNORM;
 
 		auto texels = 0u;
-		for (auto level = 0u, side = size; level < levels; level++, side = std::max(side / 2, 1u))
+		for (auto level = 0u; level < cookie_levels; level++)
 		{
-			texels += side * side;
+			texels += (cookie_size >> level) * (cookie_size >> level);
 		}
 
-		image->totalSize = texels * 4;
+		image->totalSize = static_cast<std::uint32_t>(texels * layers * 4);
 		image->pixels = allocator.allocate_array<zonetool::t7::byte>(image->totalSize);
 		std::memset(image->pixels, 0xFF, image->totalSize);
+
+		auto* pixels = image->pixels;
+		for (auto level = 0u; level < cookie_levels; level++)
+		{
+			for (const auto& levels : cookies | std::views::values)
+			{
+				const auto& surface = *levels.GetImage(level, 0, 0);
+				const auto* values = reinterpret_cast<const float*>(surface.pixels);
+				for (auto i = 0u; i < surface.width * surface.height * 4; i++)
+				{
+					pixels[i] = i % 4 == 3 ? 0xFF : encode_unorm(values[i]);
+				}
+
+				pixels += surface.width * surface.height * 4;
+			}
+		}
+
+		cookies_written = true;
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		ZONETOOL_INFO("Light cookies: %zu pictures", cookies.size());
 		return image;
 	}
 
@@ -1554,5 +1638,7 @@ namespace zonetool::t9::converter::t7::image
 	void clear()
 	{
 		converted_images.clear();
+		cookies.clear();
+		cookies_written = false;
 	}
 }
