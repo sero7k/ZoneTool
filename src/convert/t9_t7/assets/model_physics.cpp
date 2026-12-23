@@ -105,7 +105,7 @@ namespace zonetool::t9::converter::t7::model_physics
 				}
 				else if (!triangles.empty())
 				{
-					shapes.emplace_back(bone, mesh.contents, mesh.surfaceFlags, std::move(triangles));
+					shapes.push_back({bone, mesh.contents, mesh.surfaceFlags, std::move(triangles)});
 				}
 			}
 
@@ -376,7 +376,8 @@ namespace zonetool::t9::converter::t7::model_physics
 		clipmap::box bounds;
 		for (auto i = first_triangle; i < first_triangle + triangle_count; i++)
 		{
-			auto& item = entries.emplace_back(i);
+			entries.push_back({i, {}});
+			auto& item = entries.back();
 			for (auto corner = 0; corner < 3; corner++)
 			{
 				const auto* point = positions[triangles[i][corner]];
