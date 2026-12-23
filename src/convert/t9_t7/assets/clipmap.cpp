@@ -399,6 +399,77 @@ namespace zonetool::t9::converter::t7::clipmap
 			add_patches(triangles, items.subspan(half), thickness, patches);
 		}
 
+		void merge_patches(const std::vector<collision_triangle>& triangles, const std::size_t max_triangles, const float thickness, std::vector<collision_patch>& patches)
+		{
+			using corner = std::array<int, 3>;
+			std::map<std::pair<corner, corner>, std::vector<std::uint32_t>> edges;
+			const auto round = [](const vec3& v) { return corner{static_cast<int>(std::lround(v[0] * 16.0f)), static_cast<int>(std::lround(v[1] * 16.0f)), static_cast<int>(std::lround(v[2] * 16.0f))}; };
+			const auto get_edge = [&](const std::uint32_t item, const int side)
+			{
+				return std::pair(round(triangles[item].verts[side]), round(triangles[item].verts[(side + 1) % 3]));
+			};
+
+			std::vector<std::uint32_t> owners(patches.size());
+			std::iota(owners.begin(), owners.end(), 0u);
+			const auto find_owner = [&](std::uint32_t patch)
+			{
+				while (owners[patch] != patch)
+				{
+					patch = owners[patch] = owners[owners[patch]];
+				}
+
+				return patch;
+			};
+
+			for (auto i = 0u; i < patches.size(); i++)
+			{
+				for (const auto item : patches[i])
+				{
+					for (auto side = 0; side < 3; side++)
+					{
+						edges[get_edge(item, side)].push_back(i);
+					}
+				}
+			}
+
+			for (auto merged = true; merged;)
+			{
+				merged = false;
+				for (const auto& [edge, neighbors] : edges)
+				{
+					const auto opposite = edges.find(std::pair(edge.second, edge.first)); // the triangle on the other side of the edge
+					if (edge.second < edge.first || opposite == edges.end())
+					{
+						continue;
+					}
+
+					for (const auto a : neighbors)
+					{
+						for (const auto b : opposite->second)
+						{
+							const auto first = find_owner(a), second = find_owner(b);
+							if (first == second || patches[first].size() + patches[second].size() > max_triangles)
+							{
+								continue;
+							}
+
+							auto joined = patches[first];
+							joined.insert(joined.end(), patches[second].begin(), patches[second].end());
+							if (is_convex_patch(triangles, joined, thickness))
+							{
+								patches[first] = std::move(joined);
+								patches[second].clear();
+								owners[second] = first;
+								merged = true;
+							}
+						}
+					}
+				}
+			}
+
+			std::erase_if(patches, [](const collision_patch& patch) { return patch.empty(); });
+		}
+
 		std::vector<collision_patch> make_mesh_patches(const std::vector<collision_triangle>& triangles)
 		{
 			std::map<std::array<int, 5>, std::vector<std::uint32_t>> planes;
@@ -416,10 +487,17 @@ namespace zonetool::t9::converter::t7::clipmap
 					static_cast<int>(std::lround(normal[2] / normal_length * 64.0f)), static_cast<int>(std::lround(distance))}].push_back(i);
 			}
 
-			std::vector<collision_patch> patches;
+			std::map<std::uint16_t, std::vector<collision_patch>> by_material;
 			for (auto& [plane, items] : planes)
 			{
-				add_patches(triangles, items, 0.1f, patches);
+				add_patches(triangles, items, 0.1f, by_material[static_cast<std::uint16_t>(plane[0])]);
+			}
+
+			std::vector<collision_patch> patches;
+			for (auto& neighbors : by_material | std::views::values)
+			{
+				merge_patches(triangles, 16, 0.1f, neighbors);
+				std::ranges::move(neighbors, std::back_inserter(patches));
 			}
 
 			return patches;
