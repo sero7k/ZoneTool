@@ -167,17 +167,31 @@ namespace zonetool::t9::converter::t7::comworld
 			return range;
 		}
 
+		std::pair<float, float> get_cone_tangents(const float cos_outer, const float feather) // T9 ramp in cos squared, BO3 smoothstep in tan
+		{
+			const auto get_tangent = [&](const float weight)
+			{
+				const auto cosine = std::min(cos_outer + (1.0f - cos_outer) * feather * std::sqrt(weight), 0.99999f);
+				return std::sqrt(1.0f - cosine * cosine) / cosine;
+			};
+
+			const auto smoothstep_at_low = 0.1958f; // smoothstep gives 0.1
+			const auto range = (get_tangent(0.1f) - get_tangent(0.9f)) / (1.0f - 2.0f * smoothstep_at_low);
+			const auto inner = get_tangent(0.9f) - smoothstep_at_low * range;
+			const auto outer = inner + range;
+			return {outer, inner};
+		}
+
 		spot_shape get_cone_shape(const ComPrimaryLight& light)
 		{
 			const auto back = normalize({light.dir[0], light.dir[1], light.dir[2]});
 			const vec3 forward{-back[0], -back[1], -back[2]};
 			const auto helper = std::abs(forward[2]) < 0.9f ? vec3{0.0f, 0.0f, 1.0f} : vec3{1.0f, 0.0f, 0.0f};
 			const auto cos_outer = std::clamp(light.coneEnabled ? light.cosHalfFovOuter : 0.0f, 0.17f, 0.9999f);
-			const auto cos_inner = std::min(cos_outer + (1.0f - cos_outer) * std::clamp(light.feather, 0.0f, 1.0f), 0.99999f);
-			const auto tan_outer = std::sqrt(1.0f - cos_outer * cos_outer) / cos_outer;
-			const auto tan_inner = std::sqrt(1.0f - cos_inner * cos_inner) / cos_inner;
+			const auto feather = light.coneEnabled ? std::clamp(light.feather, 0.01f, 1.0f) : 0.01f;
+			const auto [tan_outer, tan_inner] = get_cone_tangents(cos_outer, feather);
 			const auto edge = light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? std::clamp((cos_outer - 0.17f) / 0.33f, 0.0f, 1.0f) : 1.0f; // an area is dark along its plane
-			const auto inner_scale = tan_inner / tan_outer * edge;
+			const auto inner_scale = std::max(tan_inner / tan_outer * edge, 0.02f); // 0 gives NaN, a black light (00439d68)
 			const auto reach = std::max(light.radius, 1.0f);
 			const auto fade = std::clamp(light.fade > 0.0f ? light.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
 			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {inner_scale, inner_scale}};
