@@ -1,0 +1,18 @@
+#pragma once
+
+namespace zonetool::t9::converter::t7::clutter
+{
+	struct instance
+	{
+		const XModel* model;
+		StaticModelPlacement placement;
+	};
+
+	struct play_area
+	{
+		float mins[2];
+		float maxs[2];
+	};
+
+	std::vector<instance> build(const GfxWorld* world, const std::optional<play_area>& area, const std::string& map_name);
+}

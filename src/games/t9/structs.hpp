@@ -2309,7 +2309,12 @@ namespace zonetool::t9
 	struct WindDef
 	{
 		XHash name;
-		char __pad0[0x78];
+		std::uint32_t unknown8;
+		float unknownC;
+		float direction; // radians
+		float unknown14;
+		float speed; // units a second
+		char __pad0[0x64];
 	};
 
 	struct ZBarrierBoard
@@ -3887,24 +3892,55 @@ namespace zonetool::t9
 		char __pad0[0x8];
 	};
 
-	struct GfxWorldModelInstance
+	struct GfxWorldClutterInstance
+	{
+		std::uint16_t quat[4]; // half floats, the squared length is the scale
+		float origin[3];
+	};
+
+	struct GfxWorldClutterRange
+	{
+		std::uint32_t firstInstance;
+		std::uint32_t unknown4;
+		std::uint32_t unknown8;
+		std::uint32_t instanceCount;
+		std::int32_t gridIndex; // -1 = placed instances
+		std::int32_t unknown14;
+		float mins[3];
+		float maxs[3];
+	};
+
+	struct GfxWorldModelInstance // the clutter of the map: grass, plants, far trees
 	{
 		char __pad0[0x20];
 		XModel* model1;
 		XModel* model2;
 		char __pad1[0x8];
 		GfxList<GfxWorldMaterialLists> materialLists;
-		GfxList<std::uint8_t[48]> values;
+		GfxList<GfxWorldClutterRange> ranges;
 		GfxList<std::uint8_t> runtimeData1;
 		GfxList<std::uint8_t> runtimeData2;
 		char __pad2[0x10];
 	};
 
-	struct GfxWorldImageEntry
+	struct GfxWorldImageEntry // a grid of clutter patches on a height map
 	{
 		GfxImage* image;
-		char __pad0[0x88];
-		GfxList<std::uint32_t> values;
+		float heightRange;
+		float heightMin;
+		float matrix[4][4]; // the last row is the centre
+		float size[2];
+		std::uint32_t unknown58;
+		std::uint32_t firstMask;
+		std::uint32_t unknown60;
+		std::uint32_t patchCount[2];
+		float patchSize[2]; // of the whole size
+		float unknown74[2];
+		std::uint32_t unknown7C;
+		float texelSize[2];
+		std::uint32_t firstPoint;
+		std::uint32_t unknown8C;
+		GfxList<std::uint32_t> patchInstanceCounts;
 	};
 
 	struct GfxWorldEffectEntry
@@ -3915,6 +3951,13 @@ namespace zonetool::t9
 		char __pad1[0x8];
 		GfxList<std::uint8_t[12]> values2;
 		char __pad2[0x68];
+	};
+
+	enum GfxClutterBuffer
+	{
+		GFX_CLUTTER_BUFFER_INSTANCES = 0,
+		GFX_CLUTTER_BUFFER_POINTS = 4,
+		GFX_CLUTTER_BUFFER_MASKS = 5, // 2048 bits for each patch, one for each point
 	};
 
 	struct GfxWorldModelData
@@ -4488,6 +4531,8 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldLodGroup, 0x48);
 	assert_sizeof(GfxWorldNamedValues, 0x18);
 	assert_sizeof(GfxWorldMaterialLists, 0x28);
+	assert_sizeof(GfxWorldClutterInstance, 0x14);
+	assert_sizeof(GfxWorldClutterRange, 0x30);
 	assert_sizeof(GfxWorldModelInstance, 0x88);
 	assert_sizeof(GfxWorldImageEntry, 0xA0);
 	assert_sizeof(GfxWorldEffectEntry, 0xA0);

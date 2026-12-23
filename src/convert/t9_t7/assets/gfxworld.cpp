@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "clutter.hpp"
 #include "comworld.hpp"
 #include "gfxworld.hpp"
 #include "image.hpp"
@@ -1271,6 +1272,30 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %u lamp shades cast no shadow", removed);
 		}
 
+		void add_clutter(const GfxWorld* source, const EntityList* entities, const std::string& map_name, world_geometry& geometry, model_placer& placer)
+		{
+			std::optional<clutter::play_area> area;
+			if (const auto frame = mapents::find_minimap_frame(entities))
+			{
+				area = clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}};
+			}
+
+			auto skipped = 0u;
+			for (const auto& plant : clutter::build(source, area, map_name))
+			{
+				if (placer.place(plant.model, plant.placement))
+				{
+					geometry.smodels.back().flags |= target::STATIC_MODEL_NO_SHADOW;
+				}
+				else
+				{
+					skipped++;
+				}
+			}
+
+			ZONETOOL_INFO("gfxworld: %zu static models with the clutter, %u plants skipped", geometry.smodels.size(), skipped);
+		}
+
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			const auto count = static_cast<unsigned int>(geometry.surfaces.size());
@@ -1708,6 +1733,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
+		add_clutter(source, entities, map_name, geometry, placer);
 		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
 		add_glass_models(source, panes, geometry, allocator);
