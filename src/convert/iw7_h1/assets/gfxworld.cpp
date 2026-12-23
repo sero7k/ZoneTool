@@ -1569,13 +1569,13 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
 			for (auto i = 0; i < sky.skySurfCount; i++)
 			{
-				const auto surface = static_cast<unsigned int>(sky.skyStartSurfs[i]);
-				if (surface >= world->surfaceCount)
+				const auto slot = static_cast<unsigned int>(sky.skyStartSurfs[i]);
+				if (slot >= world->dpvs.staticSurfaceCount)
 				{
 					continue;
 				}
 
-				const auto& bounds = world->dpvs.surfacesBounds[surface].bounds;
+				const auto& bounds = world->dpvs.surfacesBounds[world->dpvs.sortedSurfIndex[slot]].bounds;
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					mins[axis] = std::min(mins[axis], bounds.midPoint[axis] - bounds.halfSize[axis]);
@@ -1593,7 +1593,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			return result;
 		}
 
-		void convert_skies(const GfxWorld* asset, target::GfxWorld* world, const std::vector<unsigned int>& new_index, utils::memory::allocator& allocator)
+		void convert_skies(const GfxWorld* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
 		{
 			world->skyCount = asset->skyCount;
 			world->skies = allocate_zeroed<target::GfxSky>(allocator, world->skyCount);
@@ -1603,11 +1603,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 				auto& new_sky = world->skies[i];
 				new_sky.skySurfCount = sky.skySurfCount;
 				new_sky.skyStartSurfs = allocate_zeroed<int>(allocator, sky.skySurfCount);
-				for (auto j = 0; j < sky.skySurfCount; j++)
-				{
-					const auto surface = static_cast<unsigned int>(sky.skyStartSurfs[j]);
-					new_sky.skyStartSurfs[j] = static_cast<int>(surface < new_index.size() ? new_index[surface] : surface);
-				}
+				std::copy_n(sky.skyStartSurfs, sky.skySurfCount, new_sky.skyStartSurfs); // sortedSurfIndex slots
 
 				new_sky.skySamplerState = sky.skySamplerState;
 				new_sky.bounds = std::bit_cast<target::Bounds>(get_sky_bounds(world, new_sky));
@@ -1808,13 +1804,13 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			const float scene_maxs[3]{262144.0f, 262144.0f, 262144.0f};
 			const auto view_box_model = input.add_box_model(scene_mins, scene_maxs);
 
-			std::unordered_set<unsigned int> sky_surfaces;
+			std::unordered_set<unsigned int> sky_slots;
 			for (auto i = 0; i < world->skyCount; i++)
 			{
 				const auto& sky = world->skies[i];
 				for (auto j = 0; j < sky.skySurfCount; j++)
 				{
-					sky_surfaces.insert(static_cast<unsigned int>(sky.skyStartSurfs[j]));
+					sky_slots.insert(static_cast<unsigned int>(sky.skyStartSurfs[j]));
 				}
 			}
 
@@ -1824,7 +1820,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 				const auto surface_index = dpvs.sortedSurfIndex[sorted];
 				const auto user_id = umbra::USER_ID_SURFACE | sorted;
 				const auto& surface = dpvs.surfaces[surface_index];
-				const auto is_sky = sky_surfaces.contains(surface_index) || sky_surfaces.contains(sorted);
+				const auto is_sky = sky_slots.contains(sorted);
 				auto model = is_sky ? std::nullopt : make_umbra_model(world, surface.tris);
 				if (!model)
 				{
@@ -1964,8 +1960,8 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			std::memcpy(world->outdoorLookupMatrix, asset->outdoorLookupMatrix, sizeof(world->outdoorLookupMatrix));
 			world->lightRegion = retype<target::GfxLightRegion>(asset->lightRegion);
 
-			const auto new_index = convert_dpvs(asset, world, lightmap_count, allocator);
-			convert_skies(asset, world, new_index, allocator);
+			convert_dpvs(asset, world, lightmap_count, allocator);
+			convert_skies(asset, world, allocator);
 			{
 				float mins[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
 				float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
