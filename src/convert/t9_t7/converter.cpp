@@ -410,7 +410,7 @@ namespace zonetool::convert::t9_t7
 			std::optional<zonetool::t9::converter::t7::clipmap::ground_query> ground;
 			if (zone_clip_map)
 			{
-				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, submodels, zone_name);
+				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_terrain, submodels, zone_name);
 			}
 
 			if (zone_entities)

@@ -87,5 +87,5 @@ namespace zonetool::t9::converter::t7::clipmap
 
 	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, unsigned int& skipped, unsigned int& empty);
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
-	std::optional<ground_query> dump(const ClipMap* asset, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name);
+	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels, const std::string& map_name);
 }
