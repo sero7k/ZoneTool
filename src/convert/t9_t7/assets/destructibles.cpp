@@ -302,12 +302,18 @@ namespace zonetool::t9::converter::t7::destructibles
 				piece.health = source.health;
 				piece.parentPiece = static_cast<std::uint8_t>(parent);
 				piece.parentDamage = 1.0f;
+				const auto is_final = source.stages[stage_index].breakHealth <= 0.0f; // the next stage change stops the effect (sub_14235A510)
 				for (auto s = 0u; s < std::size(source.stages) && source.stages[s].names[0]; s++)
 				{
 					auto& stage = piece.stages[s];
 					this->show(piece, stage.showBone, this->find_tag(source, effect.tag));
 					stage.breakHealth = source.stages[s].breakHealth;
 					stage.maxTime = source.stages[s].maxTime;
+					if (is_final && s > stage_index)
+					{
+						stage.breakHealth = -0.01f;
+						break;
+					}
 				}
 
 				piece.stages[stage_index].breakEffect = this->make_reference<target::FxEffectDef>(effect.effect);
@@ -320,7 +326,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				auto& piece = this->pieces_.emplace_back();
 				piece.parentPiece = 0xFF;
 				piece.health = entity_death_health;
-				this->show(piece, piece.stages[0].showBone, this->bones_.find(this->source_.pieces[0].stages[0].names[0]));
+				this->show(piece, piece.stages[0].showBone, 0);
 				this->show(piece, piece.stages[1].showBone, this->bones_.get_dead_bone());
 				piece.stages[0].maxTime = -1.0f;
 				piece.stages[1].maxTime = -1.0f;
@@ -346,9 +352,10 @@ namespace zonetool::t9::converter::t7::destructibles
 					to.breakHealth = from.breakHealth;
 					to.maxTime = from.maxTime;
 					to.flags = is_last ? flag_break_on_entity_death : 0;
-					if (is_base && is_last && this->explodes_)
+					if (is_last && this->explodes_) // the wreck replaces every piece
 					{
 						this->show(piece, to.showBone, this->bones_.get_dead_bone());
+						to.loopSound = is_base && s ? piece.stages[s - 1].loopSound : nullptr;
 						continue;
 					}
 
@@ -365,7 +372,7 @@ namespace zonetool::t9::converter::t7::destructibles
 					auto& effect_target = piece.stages[effect_stage];
 					for (const auto& effect : find_effects(from))
 					{
-						if (effect_target.breakEffect)
+						if (effect_target.breakEffect || (is_base && this->explodes_ && from.breakHealth <= 0.0f))
 						{
 							this->add_effect_piece(source, index, effect_stage, effect);
 							continue;
