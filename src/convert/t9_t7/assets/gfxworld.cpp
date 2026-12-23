@@ -871,12 +871,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 					auto& group = parts.back();
 					const auto first = static_cast<std::uint16_t>(group.vertices.size());
+					const auto color_mask = material::has_motion_colors(surface.material, "wc/") ? 0xFFFFFFu : 0u;
 					for (auto v = 0u; v < surface.vertices.size(); v++)
 					{
 						const auto& vertex = surface.vertices[v];
 						const auto deformed = deformer.apply({surface.positions[v], unpack_unit(vertex.normal), unpack_unit(vertex.tangent)});
 						auto& converted = group.vertices.emplace_back();
-						converted.color = vertex.color;
+						converted.color = vertex.color | color_mask;
 						converted.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[0]);
 						converted.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[1]);
 						converted.normal = pack_unit(deformed.normal) | (vertex.normal & 0xC0000000);
