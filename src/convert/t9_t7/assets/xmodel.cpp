@@ -898,6 +898,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		{
 			model_physics::add_collision(*converted, asset, *physics, allocator);
 		}
+		else if (!skeleton && material_name.empty())
+		{
+			model_physics::add_static_collision(*converted, asset, allocator);
+		}
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
 		converted_models.emplace(name);

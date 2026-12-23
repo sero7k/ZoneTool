@@ -9,6 +9,7 @@ namespace zonetool::t9::converter::t7::placed_models
 		const XModel* model;
 		StaticModelPlacement placement;
 		std::optional<spline::deformer> bend;
+		bool destructible = false; // its entity stops the bullets
 	};
 
 	DirectX::XMVECTOR make_rotation(const float* angles);

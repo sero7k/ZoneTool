@@ -60,14 +60,15 @@ namespace zonetool::t9::converter::t7::placed_models
 		const auto vehicles = mapents::find_destructible_vehicles(entities);
 		for (const auto& vehicle : vehicles)
 		{
-			if (!with_destructibles && destructibles::dump(vehicle))
+			const auto destructible = destructibles::dump(vehicle);
+			if (destructible && !with_destructibles)
 			{
 				continue;
 			}
 
 			if (const auto* part = find_vehicle_part(vehicle))
 			{
-				models.emplace_back(part->model, make_placement(vehicle.origin.data(), vehicle.angles.data(), vehicle.scale));
+				models.emplace_back(part->model, make_placement(vehicle.origin.data(), vehicle.angles.data(), vehicle.scale), std::nullopt, destructible);
 				continue;
 			}
 
