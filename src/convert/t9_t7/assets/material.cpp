@@ -296,11 +296,6 @@ namespace zonetool::t9::converter::t7::material
 				auto tint = read_constant<std::array<float, 3>>(data, globals, "colorTint");
 				if (!tint)
 				{
-					tint = read_constant<std::array<float, 3>>(data, globals, "colorTintColorLight");
-				}
-
-				if (!tint)
-				{
 					continue;
 				}
 
@@ -965,6 +960,11 @@ namespace zonetool::t9::converter::t7::material
 			const auto* softlight = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP);
 			if (!detail && !softlight)
 			{
+				if (const auto light = find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "colorTintColorLight"))
+				{
+					return image::detail_color{nullptr, {1.0f, 1.0f}, false, *light, true};
+				}
+
 				const auto tint = find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "colorTintSoftLight");
 				return tint ? std::optional(image::detail_color{nullptr, {1.0f, 1.0f}, true, *tint}) : std::nullopt;
 			}
@@ -1180,18 +1180,18 @@ namespace zonetool::t9::converter::t7::material
 						std::ranges::transform(tint->value, *scatter, tint->value.begin(), [](const float value, const float light) { return value * (1.0f + light); });
 					}
 
+					const auto* alpha = find_opacity_texture(asset);
+					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
 					{
-						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr, *detail,
-							get_semantic(texture.nameHash)))
+						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
+							alpha ? alpha->image : nullptr, *detail, get_semantic(texture.nameHash), alpha_scale))
 						{
 							texture.image = make_reference<target::GfxImage>(*detailed, allocator);
 							continue;
 						}
 					}
 
-					const auto* alpha = find_opacity_texture(asset);
-					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					const auto tinted = color && (tint || alpha) ? image::dump_tinted(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
 						alpha ? alpha->image : nullptr, get_semantic(texture.nameHash), alpha_scale) : std::nullopt;
 					if (tinted)

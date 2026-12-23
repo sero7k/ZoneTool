@@ -19,6 +19,7 @@ namespace zonetool::t9::converter::t7::image
 		std::array<float, 2> scale;
 		bool softlight;
 		std::array<float, 3> color; // without a map
+		bool color_light; // soft light with the color and the map swapped
 	};
 
 	struct normal_variance // blue channel of the T9 normal maps
@@ -37,7 +38,8 @@ namespace zonetool::t9::converter::t7::image
 	std::optional<std::string> dump_with_alpha(const GfxImage* color, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, zonetool::t7::GfxImageSemantic semantic,
 		float alpha_scale = 1.0f);
-	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const detail_color& detail, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
+		zonetool::t7::GfxImageSemantic semantic, float alpha_scale);
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
 		zonetool::t7::GfxImageSemantic semantic);

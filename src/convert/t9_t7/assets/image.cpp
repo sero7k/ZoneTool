@@ -389,9 +389,16 @@ namespace zonetool::t9::converter::t7::image
 		return image ? convert(xhash_name(asset->name), &*image, semantic, allocator) : nullptr;
 	}
 
-	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted)
+	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted,
+		const bool cutout = false)
 	{
-		const auto mips = generate_rgba8_mips(*baked.GetImage(0, 0, 0));
+		DirectX::ScratchImage light;
+		if (cutout && FAILED(DirectX::Convert(*baked.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
+		{
+			return {};
+		}
+
+		const auto mips = cutout ? generate_cutout_mips(*light.GetImage(0, 0, 0)) : generate_rgba8_mips(*baked.GetImage(0, 0, 0));
 		const auto format = DirectX::IsSRGB(baked.GetMetadata().format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
 		const auto compressed = mips ? image_compress::compress(*mips, format, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
 		if (!compressed)
@@ -608,13 +615,16 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
-	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const detail_color& detail, const zonetool::t7::GfxImageSemantic semantic)
+	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
+		const zonetool::t7::GfxImageSemantic semantic, const float alpha_scale)
 	{
 		color = resolve(color);
+		alpha = alpha ? resolve(alpha) : nullptr;
 		mask = mask ? resolve(mask) : nullptr;
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
-			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight);
+			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "")
+			+ (alpha ? std::format("{}{}", xhash_name(alpha->name), alpha_scale) : std::string());
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -631,7 +641,8 @@ namespace zonetool::t9::converter::t7::image
 		const auto* color_texels = decode_rgba8(color);
 		const auto* detail_texels = map ? decode_rgba8(map) : nullptr;
 		const auto* mask_texels = mask ? decode_rgba8(mask) : nullptr;
-		if (!color_texels || (map && !detail_texels) || (mask && !mask_texels))
+		const auto* alpha_texels = alpha ? decode_rgba8(alpha) : nullptr;
+		if (!color_texels || (map && !detail_texels) || (mask && !mask_texels) || (alpha && !alpha_texels))
 		{
 			return {};
 		}
@@ -666,7 +677,14 @@ namespace zonetool::t9::converter::t7::image
 				for (auto c = 0; c < 3; c++)
 				{
 					auto value = base[c] * (1.0f + amount * (tint[c] - 1.0f));
-					if (!detail.softlight)
+					if (detail.color_light) // PS of techset 1d5cd87ad569dfff
+					{
+						const auto twice = 2.0f * base[c];
+						const auto blended = base[0] + base[1] + base[2] > 1.5f ? std::sqrt(layer[c]) * std::max(twice - 1.0f, 0.0f) + 2.0f * layer[c] * (1.0f - base[c])
+							: (layer[c] * (1.0f - twice) + twice) * layer[c];
+						value = std::lerp(base[c], blended, base[3]) * tint[c];
+					}
+					else if (!detail.softlight)
 					{
 						value *= layer[c];
 					}
@@ -681,11 +699,11 @@ namespace zonetool::t9::converter::t7::image
 					texel[c] = encode_srgb(value);
 				}
 
-				texel[3] = encode_unorm(base[3]);
+				texel[3] = encode_unorm(alpha_texels ? sample_wrap(*alpha_texels->GetImage(0, 0, 0), u, v)[0] * alpha_scale : base[3]);
 			}
 		});
 
-		return write_baked(name, baked, semantic, converted);
+		return write_baked(name, baked, semantic, converted, alpha != nullptr);
 	}
 
 	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
