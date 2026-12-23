@@ -93,10 +93,28 @@ function find_ladder()
 	return undefined;
 }
 
+function leap_off_ladder()
+{
+	if ( GetTime() >= self.ladder_leap_time || self IsOnGround() )
+	{
+		self.ladder_leap = undefined;
+		return;
+	}
+
+	velocity = self GetVelocity();
+	self SetVelocity( self.ladder_leap + ( 0, 0, velocity[ 2 ] ) );
+}
+
 function update_ladder()
 {
+	if ( isdefined( self.ladder_leap ) )
+	{
+		self leap_off_ladder();
+		return;
+	}
+
 	ladder = self find_ladder();
-	if ( !isdefined( ladder ) || ( isdefined( self.ladder_release_time ) && GetTime() < self.ladder_release_time ) )
+	if ( !isdefined( ladder ) || self IsMantling() || self GetStance() == "prone" )
 	{
 		self.ladder_time = undefined;
 		return;
@@ -121,11 +139,13 @@ function update_ladder()
 		self.ladder_time = GetTime();
 	}
 
+	self SetDoubleJumpEnergy( 0 );
 	if ( self JumpButtonPressed() && GetTime() - self.ladder_time > 300 )
 	{
 		self.ladder_time = undefined;
-		self.ladder_release_time = GetTime() + 500;
-		self SetVelocity( ladder.normal * 160 + ( 0, 0, 120 ) );
+		self.ladder_leap = ladder.normal * 160;
+		self.ladder_leap_time = GetTime() + 300;
+		self SetVelocity( self.ladder_leap + ( 0, 0, 120 ) );
 		return;
 	}
 
@@ -164,21 +184,31 @@ function watch_vehicles()
 
 function hurt_around_vehicle()
 {
-	self endon( "death" );
-	do
+	self thread keep_vehicle_attacker();
+	self waittill( "car_dead" );
+	wait 0.05;
+	if ( !isdefined( self ) )
 	{
-		self waittill( "broken", type, attacker );
+		return;
 	}
-	while ( type != "destructible_car_explosion" );
 
 	center = self.origin + ( 0, 0, 30 );
-	if ( isdefined( attacker ) )
+	if ( isdefined( self.map_attacker ) )
 	{
-		self RadiusDamage( center, 227, 300, 100, attacker, "MOD_EXPLOSIVE", GetWeapon( "destructible_car" ) );
+		self RadiusDamage( center, 227, 300, 100, self.map_attacker, "MOD_EXPLOSIVE", GetWeapon( "destructible_car" ) );
 	}
 	else
 	{
 		self RadiusDamage( center, 227, 300, 100 );
+	}
+}
+
+function keep_vehicle_attacker()
+{
+	self waittill( "death", attacker );
+	if ( isdefined( self ) )
+	{
+		self.map_attacker = attacker;
 	}
 }
 )"; // stock falloff up to the deadly radius, the stock call starts at the origin in the ground
