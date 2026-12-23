@@ -83,6 +83,19 @@ namespace zonetool::t9::converter::t7::glasses
 			return hash.value ? allocator.duplicate_string(material::find_stock_sound_name(hash)) : nullptr;
 		}
 
+		target::FxEffectDef* make_effect_reference(const FxEffectDef* source, utils::memory::allocator& allocator)
+		{
+			const auto name = fx::dump(source);
+			if (name.empty())
+			{
+				return nullptr;
+			}
+
+			auto* effect = allocator.allocate<target::FxEffectDef>();
+			effect->name = allocator.duplicate_string(name);
+			return effect;
+		}
+
 		target::GlassDef* convert_def(const GlassDef* source, utils::memory::allocator& allocator)
 		{
 			auto* def = allocator.allocate<target::GlassDef>();
@@ -94,13 +107,9 @@ namespace zonetool::t9::converter::t7::glasses
 			def->string40 = make_sound_name(source->sounds[0], allocator);
 			def->string48 = make_sound_name(source->sounds[1], allocator);
 			def->string50 = make_sound_name(source->sounds[2], allocator);
-			if (const auto effect = fx::dump(source->effects[1]); !effect.empty())
-			{
-				def->fx60 = allocator.allocate<target::FxEffectDef>();
-				def->fx60->name = allocator.duplicate_string(effect);
-			}
-
-			return def; // TODO: effects[0], no stock glass def uses fx58
+			def->fx58 = make_effect_reference(source->effects[0], allocator);
+			def->fx60 = make_effect_reference(source->effects[1], allocator);
+			return def;
 		}
 	}
 
