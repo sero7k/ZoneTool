@@ -57,6 +57,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 			unsigned int list_end[4]{};
 			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
 			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			float map_mins[3]{}; // without the terrain
+			float map_maxs[3]{};
 		};
 
 		template <typename T>
@@ -388,7 +390,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 		bool is_far_from_map(const world_geometry& geometry, const auto& mins, const auto& maxs)
 		{
 			const auto margin = 4096.0f;
-			return maxs[0] < geometry.mins[0] - margin || mins[0] > geometry.maxs[0] + margin || maxs[1] < geometry.mins[1] - margin || mins[1] > geometry.maxs[1] + margin;
+			return maxs[0] < geometry.map_mins[0] - margin || mins[0] > geometry.map_maxs[0] + margin || maxs[1] < geometry.map_mins[1] - margin
+				|| mins[1] > geometry.map_maxs[1] + margin;
 		}
 
 		void join_far_tiles(std::vector<terrain::tile>& tiles, const std::vector<bool>& is_far, const unsigned int far_step) // the border samples of a tile that meets a far one move to its longer edges
@@ -435,6 +438,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 		void add_terrain(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, world_geometry& geometry,
 			const std::string& map_name, utils::memory::allocator& allocator)
 		{
+			std::ranges::copy(geometry.mins, geometry.map_mins);
+			std::ranges::copy(geometry.maxs, geometry.map_maxs);
 			const auto materials = convert_terrain_layers(terrain, false, allocator);
 			const auto overlay_materials = convert_terrain_layers(terrain, true, allocator);
 			const auto fallback = std::ranges::find_if(materials, [](const target::Material* material) { return material != nullptr; });
