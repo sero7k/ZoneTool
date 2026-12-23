@@ -478,6 +478,19 @@ namespace zonetool::t9::converter::t7::clutter
 
 	float get_distance(const play_area& area, const float* origin)
 	{
+		if (!area.ground.empty())
+		{
+			const auto reach = 160.0f; // eyes, jumps and the 64 units between two points
+			auto nearest = std::numeric_limits<float>::max();
+			for (const auto& point : area.ground)
+			{
+				const auto x = point[0] - origin[0], y = point[1] - origin[1], z = point[2] - origin[2];
+				nearest = std::min(nearest, x * x + y * y + z * z);
+			}
+
+			return std::max(std::sqrt(nearest) - reach, 0.0f);
+		}
+
 		auto distance = 0.0f;
 		for (auto axis = 0; axis < 2; axis++)
 		{

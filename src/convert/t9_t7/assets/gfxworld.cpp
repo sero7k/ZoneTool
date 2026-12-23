@@ -12,6 +12,7 @@
 #include "dynents.hpp"
 #include "placed_models.hpp"
 #include "material.hpp"
+#include "navmesh.hpp"
 #include "scene_props.hpp"
 #include "siege.hpp"
 #include "spline.hpp"
@@ -1324,10 +1325,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %u lamp shades cast no shadow", removed);
 		}
 
-		std::optional<clutter::play_area> find_play_area(const EntityList* entities)
+		std::optional<clutter::play_area> find_play_area(const EntityList* entities, const NavMesh* navmesh)
 		{
 			const auto frame = mapents::find_minimap_frame(entities);
-			return frame ? std::optional(clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}}) : std::nullopt;
+			return frame ? std::optional(clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}, navmesh::read_ground(navmesh)}) : std::nullopt;
 		}
 
 		void limit_static_models(world_geometry& geometry, const clutter::play_area& area) // 16 bit model indices, the smallest on the screen go
@@ -1813,7 +1814,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 	}
 
 	void dump(const Districts* asset, const std::string& map_name, const unsigned int light_count, const TerrainRegionList* terrain, const TerrainGfx* terrain_gfx, const ClipMap* clip_map,
-		const EntityList* entities, const std::vector<glasses::pane>& panes, const std::vector<const ClipMapMesh*>& brush_meshes)
+		const EntityList* entities, const NavMesh* navmesh, const std::vector<glasses::pane>& panes, const std::vector<const ClipMapMesh*>& brush_meshes)
 	{
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 		const auto* source = find_world(asset);
@@ -1852,7 +1853,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		const auto area = find_play_area(entities);
+		const auto area = find_play_area(entities, navmesh);
 		add_clutter(source, terrain, terrain_gfx, area, map_name, geometry, placer);
 		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
