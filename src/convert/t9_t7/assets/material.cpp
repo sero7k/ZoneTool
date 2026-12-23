@@ -1217,6 +1217,12 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP && effect && !color_image.empty())
+				{
+					texture.image = make_reference<target::GfxImage>(",$white", allocator);
+					continue;
+				}
+
 				if (const auto mask = effect ? std::nullopt : convert_mask(asset, texture.nameHash))
 				{
 					texture.image = make_reference<target::GfxImage>(*mask, allocator);
@@ -1927,30 +1933,44 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		effect_settings settings{};
-		settings.has_ramp = find_texture(asset, TEXTURE_SLOT_COLOR_MAP) && find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP) && find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP);
+		const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+		const auto* ramp = find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP);
+		settings.has_ramp = color && ramp && find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP);
+		settings.has_packed_glow = color && !settings.has_ramp && find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP) && image::is_hdr(color->image);
+		if (settings.has_ramp || settings.has_packed_glow)
+		{
+			settings.peak = image::get_peak((settings.has_ramp ? ramp : color)->image);
+		}
+
 		settings.is_distortion = find_constant_value<float>(asset, {}, "distortionScale").has_value();
 		return settings;
 	}
 
-	std::string dump_effect(const Material* source, const effect_sprite& sprite) // TODO: BO3 effect techsets by the T9 blend, convert natively
+	std::string dump_effect(const Material* source, const effect_sprite& sprite)
 	{
 		const auto* asset = resolve(source);
-		std::string ramp;
-		if (get_effect_settings(asset).has_ramp)
+		const auto settings = get_effect_settings(asset);
+		std::string glow;
+		if (settings.has_ramp)
 		{
-			ramp = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
+			glow = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
 				find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP)->image, sprite.color, find_constant_value<float>(asset, {}, "gradientAlphaScale").value_or(1.0f),
+				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+		}
+		else if (settings.has_packed_glow)
+		{
+			glow = image::dump_packed_glow(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP)->image, sprite.peak,
 				get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
 		}
 
 		load_donors();
-		if (get_effect_settings(asset).is_distortion)
+		if (settings.is_distortion)
 		{
 			return convert(asset, "ei/" + xhash_name(asset->name), "ei/effect_distortion#2843f95a", &sprite);
 		}
 
-		const auto glows = !ramp.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
-		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (ramp.empty() ? std::string() : ramp.substr(ramp.rfind('_')));
+		const auto glows = !glow.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
+		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
 		if (glows)
 		{
 			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(sprite.hdr_scale));
@@ -1958,7 +1978,7 @@ namespace zonetool::t9::converter::t7::material
 
 		const std::string lit = sprite.is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
 		const std::string emissive = sprite.is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
-		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, ramp);
+		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
 
 	std::string dump_glow(GfxImage* image, const effect_sprite& sprite)

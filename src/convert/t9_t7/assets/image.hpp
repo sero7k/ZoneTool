@@ -53,7 +53,10 @@ namespace zonetool::t9::converter::t7::image
 		zonetool::t7::GfxImageSemantic semantic, float alpha_scale, bool alpha_mask);
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
-		zonetool::t7::GfxImageSemantic semantic);
+		float peak, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_packed_glow(const GfxImage* glow, const GfxImage* opacity, float peak, zonetool::t7::GfxImageSemantic semantic);
+	bool is_hdr(const GfxImage* asset);
+	float get_peak(const GfxImage* asset);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
 	std::optional<opacity_mask> read_opacity(const GfxImage* asset, std::size_t channel, float scale);

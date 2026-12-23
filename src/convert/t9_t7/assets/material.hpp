@@ -41,7 +41,9 @@ namespace zonetool::t9::converter::t7::material
 	struct effect_settings
 	{
 		bool has_ramp = false;
+		bool has_packed_glow = false;
 		bool is_distortion = false;
+		float peak = 1.0f;
 	};
 
 	struct effect_sprite
@@ -49,6 +51,7 @@ namespace zonetool::t9::converter::t7::material
 		std::array<float, 3> color;
 		float hdr_scale;
 		bool is_cloud;
+		float peak = 1.0f;
 	};
 
 	struct color_tint

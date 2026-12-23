@@ -1834,10 +1834,13 @@ namespace zonetool::t9
 		std::uint8_t displacement;
 		std::uint8_t lightingFrac;
 		std::uint8_t depthMultiplier;
-		char __pad8[0x5];
+		char __pad8[0x3];
+		bool useOldHDRScale; // hdrScale is absolute light
+		char __pad9[0x1];
 	};
 
 	static_assert(sizeof(FxElemDef) == 0x340);
+	static_assert(offsetof(FxElemDef, useOldHDRScale) == 0x33E);
 	static_assert(offsetof(FxElemDef, zFeather) == 0x2CC);
 	static_assert(offsetof(FxElemDef, tintIndex) == 0x2E4);
 	static_assert(offsetof(FxElemDef, hdrScale) == 0x300);

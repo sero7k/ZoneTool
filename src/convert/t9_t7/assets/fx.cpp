@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "../look.hpp"
+#include "comworld.hpp"
 #include "fx.hpp"
 #include "light_effects.hpp"
 #include "material.hpp"
@@ -119,11 +120,18 @@ namespace zonetool::t9::converter::t7::fx
 			return samples;
 		}
 
-		void apply_tint(const FxElemDef& elem, target::FxElemVisualState& state)
+		void square_emissive(target::FxElemVisStateSample& sample) // BO3 applies the curve once to absolute light, T9 twice
+		{
+			const auto end = sample.base.emissive + sample.amplitude.emissive;
+			sample.base.emissive *= sample.base.emissive;
+			sample.amplitude.emissive = end * end - sample.base.emissive;
+		}
+
+		void apply_tint(const FxElemDef& elem, const bool is_absolute, target::FxElemVisualState& state)
 		{
 			const auto& tint = tints->colors[elem.tintIndex];
 			const auto brightness = std::max({tint[0], tint[1], tint[2], 0.0f});
-			state.emissive *= std::min(brightness, 1.0f); // TODO: brighter and colored emissive tints
+			state.emissive *= is_absolute ? std::min(brightness, 1.0f) : std::sqrt(std::min(brightness, 1.0f)); // BO3 squares it. TODO: brighter and colored emissive tints
 			const auto is_mist = elem.tintIndex == EFFECT_TINT_MIST;
 			const auto density = is_mist ? get_look().mist : 1.0f;
 			for (auto i = 0u; is_mist && i < 3u; i++)
@@ -175,6 +183,39 @@ namespace zonetool::t9::converter::t7::fx
 			return resolve(ASSET_TYPE_MATERIAL, elem.visualCount <= 1 ? elem.visuals.instance.material : elem.visuals.array ? elem.visuals.array[0].visual.material : nullptr);
 		}
 
+		float get_peak(const FxElemDef& elem)
+		{
+			if (!find_sprite_material(elem))
+			{
+				return 1.0f;
+			}
+
+			auto peak = 1.0f;
+			for (auto i = 0u; i < elem.visualCount; i++)
+			{
+				const auto* material = resolve(ASSET_TYPE_MATERIAL, elem.visualCount <= 1 ? elem.visuals.instance.material : elem.visuals.array[i].visual.material);
+				peak = material ? std::max(peak, material::get_effect_settings(material).peak) : peak;
+			}
+
+			return peak;
+		}
+
+		bool is_absolute_glow(const FxElemDef& elem)
+		{
+			const auto* material = find_sprite_material(elem);
+			return material && (elem.useOldHDRScale || material::get_effect_settings(material).has_ramp);
+		}
+
+		float get_hdr_scale(const FxElemDef& elem) // stops (sub_7FF6E15EC360)
+		{
+			if (!find_sprite_material(elem))
+			{
+				return elem.hdrScale; // TODO: decals and lens flares
+			}
+
+			return std::exp2(elem.hdrScale) * get_peak(elem) * (is_absolute_glow(elem) ? comworld::light_unit_scale : 1.0f);
+		}
+
 		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			source = resolve(ASSET_TYPE_MATERIAL, source);
@@ -184,7 +225,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), elem.hdrScale, type == FX_ELEM_TYPE_CLOUD}));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD, get_peak(elem)}));
 			return material;
 		}
 
@@ -407,6 +448,12 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.visStateIntervalCount = source.recordCount;
 			elem.visSamples = convert_visual_states(source, allocator);
+			const auto is_absolute = is_absolute_glow(source);
+			for (auto key = 0u; is_absolute && key <= source.recordCount; key++)
+			{
+				square_emissive(elem.visSamples[key]);
+			}
+
 			for (auto key = 0u; settings.has_ramp && key <= source.recordCount; key++)
 			{
 				std::fill_n(elem.visSamples[key].base.color, 3, std::uint8_t{0xFF});
@@ -415,8 +462,8 @@ namespace zonetool::t9::converter::t7::fx
 
 			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)
 			{
-				apply_tint(source, elem.visSamples[key].base);
-				apply_tint(source, elem.visSamples[key].amplitude);
+				apply_tint(source, is_absolute, elem.visSamples[key].base);
+				apply_tint(source, is_absolute, elem.visSamples[key].amplitude);
 			}
 
 			if (!convert_visuals(source, elem, allocator))
@@ -431,7 +478,7 @@ namespace zonetool::t9::converter::t7::fx
 			// TODO: emitted and attached effects (effects[2], effects[3]) need the T9 emit distance and density fields
 
 			std::ranges::copy(source.billboardPivot, elem.billboardPivot);
-			elem.alphaDissolve = source.alphaDissolve;
+			elem.alphaDissolve = settings.has_packed_glow ? 1.0f : source.alphaDissolve; // T9 dissolves the opacity alone
 			elem.zFeather = source.zFeather;
 			elem.falloffBeginAngle = source.falloffBeginAngle;
 			elem.falloffEndAngle = source.falloffEndAngle;
@@ -441,7 +488,8 @@ namespace zonetool::t9::converter::t7::fx
 			elem.depthMultiplier = source.depthMultiplier;
 			elem.spawnIntervalAtMaxWind = source.spawnIntervalAtMaxWind;
 			elem.lifespanAtMaxWind = source.lifespanAtMaxWind;
-			elem.hdrScale = source.hdrScale;
+			elem.hdrScale = get_hdr_scale(source);
+			elem.useOldHDRScale = is_absolute;
 			elem.levelsInputMin = source.levelsInputMin;
 			elem.levelsInputMax = source.levelsInputMax;
 			elem.levelsOutputMin = source.levelsOutputMin;

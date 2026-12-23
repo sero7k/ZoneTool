@@ -93,6 +93,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		std::unordered_map<std::string, bool> converted_images;
+		std::unordered_map<std::string, float> peaks;
 		std::unordered_map<std::string, std::optional<leaf_scatter>> leaf_scatters;
 
 		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
@@ -111,6 +112,17 @@ namespace zonetool::t9::converter::t7::image
 			}
 
 			return asset;
+		}
+
+		HRESULT decode_surface(const DirectX::Image& surface, const DXGI_FORMAT format, DirectX::ScratchImage& texels)
+		{
+			if (surface.format == format)
+			{
+				return texels.InitializeFromImage(surface); // DirectX::Convert refuses it
+			}
+
+			return DirectX::IsCompressed(surface.format) ? DirectX::Decompress(surface, format, texels)
+				: DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
 		}
 
 		const DirectX::ScratchImage* decode_rgba8(const GfxImage* asset)
@@ -141,15 +153,25 @@ namespace zonetool::t9::converter::t7::image
 			const auto& surface = *loaded->GetImage(0, 0, 0);
 			const auto format = DirectX::IsSRGB(surface.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
 			DirectX::ScratchImage texels;
-			const auto result = DirectX::IsCompressed(surface.format) ? DirectX::Decompress(surface, format, texels)
-				: DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
-			if (FAILED(result))
+			if (FAILED(decode_surface(surface, format, texels)))
 			{
 				return nullptr;
 			}
 
 			decoded = std::move(texels);
 			return &*decoded;
+		}
+
+		std::optional<DirectX::ScratchImage> decode_float(const GfxImage* asset)
+		{
+			const auto loaded = load_limited_image(asset);
+			if (!loaded)
+			{
+				return {};
+			}
+
+			DirectX::ScratchImage texels;
+			return SUCCEEDED(decode_surface(*loaded->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)) ? std::optional(std::move(texels)) : std::nullopt;
 		}
 
 		void copy_opacity_levels(const DirectX::ScratchImage& mips, const GfxImage* opacity, const std::size_t channel, const float scale) // T9 keeps thin leaves in its small levels
@@ -792,13 +814,89 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	bool is_hdr(const GfxImage* asset)
+	{
+		const auto format = static_cast<DXGI_FORMAT>(resolve(asset)->format);
+		return DirectX::FormatDataType(format) == DirectX::FORMAT_TYPE_FLOAT;
+	}
+
+	float get_peak(const GfxImage* asset)
+	{
+		asset = resolve(asset);
+		const auto [entry, added] = peaks.try_emplace(xhash_name(asset->name), 1.0f);
+		if (const auto texels = added ? decode_float(asset) : std::nullopt)
+		{
+			const auto* values = reinterpret_cast<const float*>(texels->GetPixels());
+			for (auto i = 0ull; i < texels->GetPixelsSize() / sizeof(float); i++)
+			{
+				entry->second = i % 4 < 3 ? std::max(entry->second, values[i]) : entry->second;
+			}
+		}
+
+		return entry->second;
+	}
+
+	std::optional<std::string> dump_packed_glow(const GfxImage* glow, const GfxImage* opacity, const float peak, const zonetool::t7::GfxImageSemantic semantic) // PS of techset 7ba89833f6fb0c97
+	{
+		glow = resolve(glow);
+		opacity = resolve(opacity);
+		const auto name = std::format("{}_e{:08x}", xhash_name(glow->name), hash_name(std::format("{}{}", xhash_name(opacity->name), peak)));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto glow_texels = decode_float(glow);
+		const auto* opacity_texels = decode_rgba8(opacity);
+		if (!glow_texels || !opacity_texels)
+		{
+			return {};
+		}
+
+		const auto& glow_surface = *glow_texels->GetImage(0, 0, 0);
+		const auto& opacity_surface = *opacity_texels->GetImage(0, 0, 0);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, glow_surface.width, glow_surface.height, 1, 1)))
+		{
+			return {};
+		}
+
+		const auto* glows = reinterpret_cast<const float*>(glow_surface.pixels);
+		auto* values = baked.GetPixels();
+		for_each_row(glow_surface.height, [&](const std::size_t y)
+		{
+			for (auto x = 0u; x < glow_surface.width; x++)
+			{
+				const auto* source = glows + (y * glow_surface.width + x) * 4;
+				auto* target = values + (y * glow_surface.width + x) * 4;
+				for (auto c = 0; c < 3; c++)
+				{
+					target[c] = encode_srgb(source[c] / peak);
+				}
+
+				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(glow_surface.width);
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(glow_surface.height);
+				target[3] = encode_unorm(sample_wrap(opacity_surface, u, v)[0]);
+			}
+		});
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
-		const zonetool::t7::GfxImageSemantic semantic)
+		const float peak, const zonetool::t7::GfxImageSemantic semantic) // TODO: light on a bright albedo ramp
 	{
 		map = resolve(map);
 		albedo = resolve(albedo);
 		emissive = resolve(emissive);
-		const auto key = std::format("{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale);
+		const auto key = std::format("{}{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale, peak);
 		const auto name = std::format("{}_r{:08x}", xhash_name(map->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -814,7 +912,7 @@ namespace zonetool::t9::converter::t7::image
 
 		const auto* map_texels = decode_rgba8(map);
 		const auto* albedo_texels = decode_rgba8(albedo);
-		const auto* emissive_texels = decode_rgba8(emissive);
+		const auto emissive_texels = decode_float(emissive);
 		if (!map_texels || !albedo_texels || !emissive_texels)
 		{
 			return {};
@@ -825,7 +923,7 @@ namespace zonetool::t9::converter::t7::image
 			const auto row = static_cast<std::size_t>((1.0f - std::clamp(value, 0.0f, 1.0f)) * ramp.height);
 			return ramp.pixels + std::min(row, ramp.height - 1) * ramp.rowPitch;
 		};
-		const auto get_texel = [](const DirectX::Image& ramp, const std::uint8_t* row, const float value)
+		const auto get_texel = [](const DirectX::Image& ramp, const auto* row, const float value)
 		{
 			return row + std::min(static_cast<std::size_t>(value * ramp.width), ramp.width - 1) * 4;
 		};
@@ -833,7 +931,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto& albedo_surface = *albedo_texels->GetImage(0, 0, 0);
 		const auto& emissive_surface = *emissive_texels->GetImage(0, 0, 0);
 		const auto* albedo_row = get_row(albedo_surface, color[0]);
-		const auto* emissive_row = get_row(emissive_surface, color[1]);
+		const auto* emissive_row = reinterpret_cast<const float*>(get_row(emissive_surface, color[1]));
 		const auto erosion_start = std::max(0.5f - color[2], 0.0f);
 		const auto erosion_end = 1.5f - color[2];
 
@@ -844,7 +942,6 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto& map_values = get_channel_values(DirectX::IsSRGB(map_surface.format));
-		const auto& emissive_values = get_channel_values(DirectX::IsSRGB(emissive_surface.format));
 		auto* values = baked.GetPixels();
 		for_each_row(map_surface.height, [&](const std::size_t y)
 		{
@@ -857,7 +954,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto* glow = get_texel(emissive_surface, emissive_row, map_values[source[1]]);
 				for (auto c = 0; c < 3; c++)
 				{
-					target[c] = encode_srgb(emissive_values[glow[c]] * opacity);
+					target[c] = encode_srgb(glow[c] / peak * opacity);
 				}
 
 				target[3] = encode_unorm(get_texel(albedo_surface, albedo_row, map_values[source[0]])[3] / 255.0f * opacity);
