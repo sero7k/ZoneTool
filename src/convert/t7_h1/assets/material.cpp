@@ -20,6 +20,7 @@ namespace zonetool::t7::converter::h1::material
 
 		enum binding_type : std::uint32_t
 		{
+			binding_buffer = 0,
 			binding_texture = 2,
 			binding_sampler = 3,
 		};
@@ -259,6 +260,26 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
+		std::set<std::pair<std::uint32_t, std::uint32_t>> get_zero_constants(const source_shader& shader)
+		{
+			std::set<std::pair<std::uint32_t, std::uint32_t>> result;
+			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("PerSceneConsts", "gameTime")}) // TODO: game time, flags do not move
+			{
+				const auto* binding = shader.program->find_binding(buffer, binding_buffer);
+				const auto* desc = binding ? shader.program->find_cbuffer(buffer) : nullptr;
+				for (auto i = 0u; desc && i < desc->variables.size(); i++)
+				{
+					const auto& variable = desc->variables[i];
+					for (auto offset = variable.offset; variable.name == name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
+					{
+						result.emplace(binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t)));
+					}
+				}
+			}
+
+			return result;
+		}
+
 		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const surface_shader::surface& surface, const bool model)
 		{
 			techset::surface result{};
@@ -271,6 +292,8 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.resolved_normal = binding->bind_point;
 			}
+
+			result.zero_constants = get_zero_constants(shader);
 
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)

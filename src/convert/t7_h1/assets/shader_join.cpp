@@ -481,11 +481,10 @@ namespace zonetool::t7::converter::h1::shader_join
 					break;
 				}
 				case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
-					if (declared_slot(instruction) != 0)
+					if (declared_slot(instruction) == 0)
 					{
-						throw std::runtime_error("the surface shader reads a scene constant buffer");
+						this->result_.constants_rows = declared_rows(instruction);
 					}
-					this->result_.constants_rows = instruction.operands[0].indices[1].value.uint32;
 					break;
 				case D3D10_SB_OPCODE_CUSTOMDATA:
 				case D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP:
@@ -521,6 +520,15 @@ namespace zonetool::t7::converter::h1::shader_join
 					if (operand.indices[1].extra_operand)
 					{
 						throw std::runtime_error("the surface shader indexes its constants");
+					}
+					if (slot != 0)
+					{
+						if (!this->options_.zero_constants.contains({slot, operand.indices[1].value.uint32}))
+						{
+							throw std::runtime_error(std::format("the surface shader reads scene constant cb{}[{}]", slot, operand.indices[1].value.uint32));
+						}
+						operand = literal(0.0f);
+						break;
 					}
 					slot = material_buffer;
 					operand.indices[1].value.uint32 += this->result_.constants_row;
