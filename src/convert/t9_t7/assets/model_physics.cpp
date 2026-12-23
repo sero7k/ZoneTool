@@ -42,7 +42,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			return asset ? asset : collision;
 		}
 
-		std::vector<triangle> read_strips(const XCollisionMesh& mesh, const float scale)
+		std::vector<triangle> read_strips(const XCollisionMesh& mesh)
 		{
 			std::vector<triangle> triangles;
 			for (auto i = 0u; i < mesh.valueCount; i++)
@@ -63,7 +63,7 @@ namespace zonetool::t9::converter::t7::model_physics
 					{
 						const auto packed = is_short ? reinterpret_cast<const std::uint8_t*>(mesh.triangles + first)[axis * count + index]
 							: reinterpret_cast<const std::uint16_t*>(mesh.indices + first)[axis * count + index];
-						point[axis] = (static_cast<float>(packed) * 0.125f + mesh.mins[axis]) * scale;
+						point[axis] = static_cast<float>(packed) * 0.125f + mesh.mins[axis];
 					}
 
 					return point;
@@ -83,7 +83,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			return triangles;
 		}
 
-		std::vector<bullet_shape> read_bullet_shapes(const XCollision* collision, const std::vector<std::uint32_t>& bone_map, const float scale)
+		std::vector<bullet_shape> read_bullet_shapes(const XCollision* collision, const std::vector<std::uint32_t>& bone_map)
 		{
 			std::vector<bullet_shape> shapes;
 			const auto data = read_model_collision(collision);
@@ -95,7 +95,7 @@ namespace zonetool::t9::converter::t7::model_physics
 				}
 
 				const auto bone = mesh.bone < bone_map.size() ? bone_map[mesh.bone] : 0u;
-				auto triangles = read_strips(mesh, scale);
+				auto triangles = read_strips(mesh);
 				const auto same = std::ranges::find_if(shapes, [&](const bullet_shape& shape)
 				{
 					return shape.bone == bone && shape.contents == mesh.contents && shape.surface_flags == mesh.surfaceFlags;
@@ -366,7 +366,7 @@ namespace zonetool::t9::converter::t7::model_physics
 
 	std::vector<bullet_shape> read_bullet_shapes(const XModel* model)
 	{
-		return read_bullet_shapes(find_collision(model), {}, 1.0f);
+		return read_bullet_shapes(find_collision(model), {});
 	}
 
 	void add_static_collision(target::XModel& converted, const XModel* source, utils::memory::allocator& allocator) // bullets, sub_142356F80
@@ -466,13 +466,20 @@ namespace zonetool::t9::converter::t7::model_physics
 		return tree;
 	}
 
-	void add_collision(target::XModel& converted, const XModel* source, const xmodel::physical_options& options, utils::memory::allocator& allocator)
+	void add_collision(target::XModel& converted, const std::vector<xmodel::model_part>& parts, const float scale, utils::memory::allocator& allocator)
 	{
-		auto shapes = read_bullet_shapes(find_collision(source), options.bone_map, options.scale);
-		if (options.wreck)
+		std::vector<bullet_shape> shapes;
+		for (const auto& part : parts)
 		{
-			auto wreck = read_bullet_shapes(find_collision(options.wreck), std::vector(max_bones, options.wreck_bone), options.scale);
-			std::ranges::move(wreck, std::back_inserter(shapes));
+			auto part_shapes = read_bullet_shapes(find_collision(part.model), part.bone_map);
+			for (auto& point : part_shapes | std::views::transform(&bullet_shape::triangles) | std::views::join | std::views::join)
+			{
+				DirectX::XMFLOAT3 rotated{point[0], point[1], point[2]};
+				DirectX::XMStoreFloat3(&rotated, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&rotated), DirectX::XMLoadFloat4(&part.rotation)));
+				point = {(rotated.x + part.origin[0]) * scale, (rotated.y + part.origin[1]) * scale, (rotated.z + part.origin[2]) * scale};
+			}
+
+			std::ranges::move(part_shapes, std::back_inserter(shapes));
 		}
 
 		if (shapes.size() > 0xFF)
@@ -488,7 +495,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			write_asset(target::ASSET_TYPE_XMODELMESH, converted.collLod, converted.collLod->name);
 		}
 
-		add_physics_shape(converted, source, options.scale, allocator);
+		add_physics_shape(converted, parts.front().model, scale, allocator);
 		for (auto i = 0u; i < converted.numBones; i++)
 		{
 			converted.boneInfo[i].collmap = 0xFF;

@@ -288,29 +288,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			draw.indices = indices;
 		}
 
-		std::uint32_t pack_unit(const std::array<float, 3>& v)
-		{
-			auto packed = 0u;
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				const auto value = static_cast<std::uint32_t>(std::lround(std::clamp((v[axis] + 1.0f) * 0.5f, 0.0f, 1.0f) * 1023.0f));
-				packed |= value << (10 * axis);
-			}
-
-			return packed;
-		}
-
-		std::array<float, 3> unpack_unit(const std::uint32_t packed)
-		{
-			std::array<float, 3> result{};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				result[axis] = (packed >> (10 * axis) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
-			}
-
-			return result;
-		}
-
 		std::array<float, 3> normalize(const std::array<float, 3>& v)
 		{
 			const auto length = std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -518,8 +495,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 							vertex.texCoord[axis] = position[0] * axes[axis][0] + position[1] * axes[axis][1] + position[2] * axes[axis][2] + axes[axis][3];
 						}
 
-						vertex.normal = pack_unit(normal);
-						vertex.tangent = pack_unit(normalize({1.0f - normal[0] * normal[0], -normal[0] * normal[1], -normal[0] * normal[2]}));
+						vertex.normal = xmodel::pack_unit(normal);
+						vertex.tangent = xmodel::pack_unit(normalize({1.0f - normal[0] * normal[0], -normal[0] * normal[1], -normal[0] * normal[2]}));
 						geometry.extra_positions.push_back(position);
 						geometry.extra_vertices.push_back(vertex);
 					}
@@ -937,13 +914,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 					for (auto v = 0u; v < surface.vertices.size(); v++)
 					{
 						const auto& vertex = surface.vertices[v];
-						const auto deformed = deformer.apply({surface.positions[v], unpack_unit(vertex.normal), unpack_unit(vertex.tangent)});
+						const auto deformed = deformer.apply({surface.positions[v], xmodel::unpack_unit(vertex.normal), xmodel::unpack_unit(vertex.tangent)});
 						auto& converted = group.vertices.emplace_back();
 						converted.color = vertex.color | color_mask;
 						converted.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[0]);
 						converted.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[1]);
-						converted.normal = pack_unit(deformed.normal) | (vertex.normal & 0xC0000000);
-						converted.tangent = pack_unit(deformed.tangent) | (vertex.tangent & 0xC0000000);
+						converted.normal = xmodel::pack_unit(deformed.normal) | (vertex.normal & 0xC0000000);
+						converted.tangent = xmodel::pack_unit(deformed.tangent) | (vertex.tangent & 0xC0000000);
 						group.positions.push_back(deformed.position);
 					}
 
@@ -1020,12 +997,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::unordered_map<const XModel*, std::pair<target::XModel*, std::array<float, 6>>> models;
 		};
 
-		const XModel* find_loaded_model(const XModel* model)
-		{
-			const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
-			return loaded ? loaded : model;
-		}
-
 		StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
 		{
 			auto parent_rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat));
@@ -1042,70 +1013,18 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return result;
 		}
 
-		const DObjAnimMat* find_tag(const XModel* model, const scr_string_t tag)
-		{
-			const auto* skeleton = model->skeleton;
-			if (skeleton && !skeleton->boneNames)
-			{
-				skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
-			}
-
-			for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
-			{
-				if (skeleton->boneNames[i] == tag)
-				{
-					return &skeleton->baseMat[i];
-				}
-			}
-
-			return nullptr;
-		}
-
-		bool is_broken_glass(const XModel* model) // thousands of shards, the vehicles hold their whole panes too
-		{
-			static std::unordered_map<const XModel*, bool> known;
-			const auto [entry, added] = known.try_emplace(model, false);
-			if (added)
-			{
-				entry->second = std::ranges::any_of(xmodel::read_surfaces(model, false), [](const xmodel::model_surface& surface)
-				{
-					return surface.indices.size() > 2000 * 3 && surface.material && material::get_glass_kind(surface.material) == material::glass_kind::plain
-						&& !material::get_average_color(surface.material);
-				});
-			}
-
-			return entry->second;
-		}
-
 		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
-			model = find_loaded_model(model);
-			for (auto i = 0; model->attachments && i < model->attachmentCount; i++)
+			for (const auto& attachment : xmodel::find_attachments(model))
 			{
-				const auto& attachment = model->attachments[i];
-				if (!attachment.model || is_broken_glass(find_loaded_model(attachment.model)))
-				{
-					continue;
-				}
-
-				auto base = placement;
-				if (const auto* tag = attachment.tag ? find_tag(model, attachment.tag) : nullptr)
-				{
-					base = place_child(placement, DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(tag->quat)), tag->trans);
-				}
-				else if (attachment.tag)
-				{
-					ZONETOOL_WARNING("gfxworld: xmodel \"%s\" has no tag for attachment %d", xhash_name(model->name).data(), i);
-				}
-
-				const auto child = place_child(base, placed_models::make_rotation(attachment.angles), attachment.origin);
+				const auto child = place_child(placement, DirectX::XMLoadFloat4(&attachment.rotation), attachment.origin.data());
 				this->attachment_count += this->place(attachment.model, child, overrides);
 			}
 		}
 
 		bool model_placer::place(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
-			model = xmodel::apply_overrides(find_loaded_model(model), overrides);
+			model = xmodel::apply_overrides(xmodel::find_loaded_model(model), overrides);
 			this->place_attachments(model, placement, overrides);
 
 			auto [found, inserted] = this->models.try_emplace(model);
@@ -1216,8 +1135,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 						}
 
 						auto vertex = data.vertices[v];
-						vertex.normal = pack_unit(rotate(unpack_unit(vertex.normal).data())) | (vertex.normal & 0xC0000000);
-						vertex.tangent = pack_unit(rotate(unpack_unit(vertex.tangent).data())) | (vertex.tangent & 0xC0000000);
+						vertex.normal = xmodel::pack_unit(rotate(xmodel::unpack_unit(vertex.normal).data())) | (vertex.normal & 0xC0000000);
+						vertex.tangent = xmodel::pack_unit(rotate(xmodel::unpack_unit(vertex.tangent).data())) | (vertex.tangent & 0xC0000000);
 						expand_bounds(mins, maxs, position.data());
 						geometry.extra_positions.push_back(position);
 						geometry.extra_vertices.push_back(vertex);
@@ -1278,8 +1197,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 						vertex.color = 0xFFFFFFFF;
 						vertex.texCoord[0] = static_cast<float>(s) / sides;
 						vertex.texCoord[1] = t;
-						vertex.normal = pack_unit(normal);
-						vertex.tangent = pack_unit(along);
+						vertex.normal = xmodel::pack_unit(normal);
+						vertex.tangent = xmodel::pack_unit(along);
 						expand_bounds(mins, maxs, position.data());
 						geometry.extra_positions.push_back(position);
 						geometry.extra_vertices.push_back(vertex);
