@@ -33,6 +33,8 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 | c146 | `5c6083c` |
 | c147 | `70dec9a` |
 | c148 | `78d2a12` without `2f5c634` and `fab36d6` |
+| c149 | `fee2acf` |
+| c150 | `25df539` |
 
 c139 was made again from a new clone in an empty work folder. It has the same 26108 assets as the first build and the same streamed data, and it plays in the game.
 
@@ -41,7 +43,7 @@ c139 was made again from a new clone in an empty work folder. It has the same 26
 Start in an empty work folder. `<cw>` is the Cold War folder, `<bo3>` is the Black Ops 3 folder.
 
 ```powershell
-zonetool.exe -game t9 -path <cw> dumpzone mp_village_rm --target t7 -target_path <bo3> -display_name Standoff
+zonetool.exe -game t9 -path <cw> dumpzone mp_village_rm --target t7 -target_path <bo3> -display_name Standoff -max_image_size 2048 -reference_map mp_western
 cd dump\mp_village_rm
 zonetool.exe -game t7 -path <bo3> buildzone mp_village_rm -use_usermaps
 zonetool.exe -game t7 -path <bo3> buildzone en_mp_village_rm -use_usermaps
