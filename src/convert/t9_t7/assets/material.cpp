@@ -605,6 +605,23 @@ namespace zonetool::t9::converter::t7::material
 			return range;
 		}
 
+		float get_mapless_roughness(const Material* asset, const std::optional<material_instance>& instance, const std::array<float, 2>& range) // T9 spreads the normal variance over the range
+		{
+			const auto* normal = find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+			if (!normal || has_swapped_color_and_normal(asset))
+			{
+				return range[0];
+			}
+
+			const auto height = find_constant_value<float>(asset, instance, "baseNormalHeight").value_or(1.0f);
+			const auto variance = std::min(image::get_normal_variance(normal->image) * height * height, 1.0f);
+			const auto widened = 1.0f + variance;
+			const auto spread = std::pow((widened * widened * widened - widened) / (6.0f * widened * widened - 2.0f), 0.25f);
+			const auto roughness = std::lerp(range[0], range[1], std::min(spread, 1.0f));
+			const auto without_target_variance = std::pow(std::max(std::pow(roughness, 4.0f) - 2.0f * variance, 0.0f), 0.25f); // roughness^4 = 2 x 2^-gloss
+			return std::clamp(without_target_variance, range[0], range[1]);
+		}
+
 		std::optional<std::array<float, 2>> get_gloss_range(const Material* asset, const std::optional<material_instance>& instance, const gloss_layer& layer, const target::Material* donor)
 		{
 			const auto roughness = read_roughness_range(asset, instance, layer.range);
@@ -616,7 +633,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto* map = find_texture(asset, layer.slot);
 			if (!map)
 			{
-				const auto gloss = image::roughness_to_gloss((*roughness)[0]);
+				const auto gloss = image::roughness_to_gloss(layer.slot == TEXTURE_SLOT_ROUGHNESS ? get_mapless_roughness(asset, instance, *roughness) : (*roughness)[0]);
 				return std::array<float, 2>{gloss, gloss};
 			}
 
@@ -701,7 +718,7 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto* map = find_texture(asset, TEXTURE_SLOT_ROUGHNESS);
-			const auto front = (*range)[0] + (map ? image::get_average_value(map->image).value_or(0.5f) : 0.0f) * ((*range)[1] - (*range)[0]);
+			const auto front = map ? std::lerp((*range)[0], (*range)[1], image::get_average_value(map->image).value_or(0.5f)) : get_mapless_roughness(asset, instance, *range);
 			const auto gloss = image::roughness_to_gloss(front);
 			return gloss > 0.0f ? std::clamp(image::roughness_to_gloss(1.0f - *scale * (1.0f - front)) / gloss, 0.0f, 1.0f) : 1.0f;
 		}
