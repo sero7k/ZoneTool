@@ -406,10 +406,6 @@ namespace zonetool::t9::converter::t7::navmesh
 		std::vector<target::PathBaseNode> base_nodes(nodes.size());
 		std::vector<std::uint16_t> indices(count);
 		std::iota(indices.begin(), indices.end(), static_cast<std::uint16_t>(0));
-		for (auto& node : nodes)
-		{
-			std::fill_n(&node.constant.targetname, 5, zonetool::SL_GetString(""));
-		}
 
 		const auto set_position = [](target::PathNodeConstant& node, const std::array<float, 3>& origin, const float yaw)
 		{
@@ -428,7 +424,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			node.type = target::NODE_PATHNODE;
 			node.spawnflags = 0x800C;
 			node.targetname = zonetool::SL_GetString(path[i].targetname.data());
-			node.target = zonetool::SL_GetString(path[i].target.data());
+			node.target = path[i].target.empty() ? 0 : zonetool::SL_GetString(path[i].target.data());
 			set_position(node, path[i].origin, path[i].yaw);
 		}
 

@@ -812,6 +812,7 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			extra.insert(extra.end(), vehicles.begin(), vehicles.end());
+			text += navmesh::make_entity_text(jumps); // node order of the gameworld (0x14256CFE0)
 			for (const auto& entity : extra)
 			{
 				text += make_entity_text(entity);
@@ -829,7 +830,6 @@ namespace zonetool::t9::converter::t7::mapents
 				text += make_entity_text(keys);
 			}
 
-			text += navmesh::make_entity_text(jumps);
 			for (const auto& [classname, count] : skipped)
 			{
 				ZONETOOL_INFO("mapents \"%s\": %u \"%s\" entities are not converted", map_name.data(), count, classname.data());
