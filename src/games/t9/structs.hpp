@@ -3360,7 +3360,9 @@ namespace zonetool::t9
 	struct DynModelStateEffect
 	{
 		FxEffectDef* effect;
-		char __pad0[0x10];
+		char __pad0[0x8];
+		float weight;
+		char __pad1[0x4];
 	};
 
 	struct DynModel

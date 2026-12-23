@@ -529,6 +529,27 @@ namespace zonetool::t9::converter::t7::fx
 		return name;
 	}
 
+	std::string dump_rattle(const DynModel* source, const std::uint32_t index) // TODO: T9 picks one of the effects at each explosion, BO3 has one for each point
+	{
+		const auto* model = resolve(ASSET_TYPE_DYNMODEL, source);
+		if (!model || model->model1)
+		{
+			return {};
+		}
+
+		auto at = static_cast<float>(index * 37 % 100);
+		for (const auto& state : model->stateEffects)
+		{
+			at -= state.effect ? state.weight : 0.0f;
+			if (state.effect && at < 0.0f)
+			{
+				return dump(state.effect);
+			}
+		}
+
+		return {};
+	}
+
 	std::vector<placed_effect> dump_placed(const StaticLevelFxList* asset, const std::string& map_name)
 	{
 		std::vector<placed_effect> placed;
