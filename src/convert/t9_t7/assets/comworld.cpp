@@ -57,9 +57,10 @@ namespace zonetool::t9::converter::t7::comworld
 			return light.shadowMode && light.radius >= smallest_radius;
 		}
 
-		void set_projection(target::GfxConfig_Light& light, const float near_plane, const float reach)
+		void set_omni_projection(target::GfxConfig_Light& light, const float reach) // equal to the casters (sub_141C4C390)
 		{
-			const auto far_plane = std::max(reach, near_plane + 1.0f);
+			const auto near_plane = 1.0f;
+			const auto far_plane = near_plane + reach;
 			light.nonSunShadowTransform[0][0] = 1.0f;
 			light.nonSunShadowTransform[1][1] = 1.0f;
 			light.nonSunShadowTransform[2][2] = -near_plane / (far_plane - near_plane);
@@ -89,7 +90,7 @@ namespace zonetool::t9::converter::t7::comworld
 
 			target::ComPrimaryLight converted{};
 			auto& light = converted.config;
-			set_projection(light, std::max(source.shadowNear, 1.0f), reach);
+			set_omni_projection(light, reach);
 			light.type = target::LIGHT_TYPE_OMNI;
 			for (auto i = 0; i < 3; i++)
 			{
@@ -684,6 +685,13 @@ namespace zonetool::t9::converter::t7::comworld
 			return light;
 		}
 
+		float get_spot_rotation(const vec3& forward, const vec3& right) // from the level right axis, 543 of 543 stock spots
+		{
+			const auto yaw = forward[0] != 0.0f || forward[1] != 0.0f ? std::atan2(forward[1], forward[0]) : 0.0f;
+			const vec3 level_right{std::sin(yaw), -std::cos(yaw), 0.0f};
+			return std::atan2(dot(right, cross(level_right, forward)), dot(right, level_right));
+		}
+
 		target::ComPrimaryLight convert_spot(const ComPrimaryLight& source)
 		{
 			auto converted = convert_omni(source);
@@ -725,8 +733,8 @@ namespace zonetool::t9::converter::t7::comworld
 				apex[i] = source.origin[i] + shape.middle[i] - forward[i] * apex_offset;
 			}
 
-			const auto near_plane = std::max(apex_offset + source.shadowNear, 1.0f);
-			const auto far_plane = std::max(apex_offset + light.cut_off, near_plane + 1.0f);
+			const auto near_plane = std::max(apex_offset + shape.near_distance, 1.0f); // equal to the casters (sub_141C4C5F0)
+			const auto far_plane = near_plane + range;
 			const auto depth_scale = -near_plane / (far_plane - near_plane);
 			const auto depth_bias = near_plane * far_plane / (far_plane - near_plane);
 			std::memset(light.nonSunShadowTransform, 0, sizeof(light.nonSunShadowTransform));
@@ -751,14 +759,18 @@ namespace zonetool::t9::converter::t7::comworld
 			light.wldDir[0] = -forward[0];
 			light.wldDir[1] = -forward[1];
 			light.wldDir[2] = -forward[2];
+			light.spotRotation = get_spot_rotation(forward, shape.right);
 			light.cosHalfFov = cos_outer;
 			light.cosHalfCull = cos_outer;
 			light.finalCosHalfFov = cos_outer;
 			light.roundness = fills_box ? 0.0f : 1.0f; // 0 is a rectangle (sub_141C4F6A0)
-			light.superellipse[0] = shape.inner_scales[0];
-			light.superellipse[1] = 1.0f;
-			light.superellipse[2] = shape.inner_scales[1];
-			light.superellipse[3] = 1.0f;
+			for (auto i = 0; i < 2; i++)
+			{
+				const auto width = shape.tangents[i] / widest; // the casters take it too (sub_141C4C5F0)
+				light.superellipse[i * 2] = shape.inner_scales[i] * width;
+				light.superellipse[i * 2 + 1] = width;
+			}
+
 			light.orthoDist = apex_offset;
 			std::ranges::copy(up, light.bulbDirAndLength);
 			light.bulbDirAndLength[3] = 0.0f;

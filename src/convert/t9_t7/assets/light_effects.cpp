@@ -133,18 +133,6 @@ namespace zonetool::t9::converter::t7::light_effects
 		light.bulbDirAndLength[1] = 0.0f;
 		light.bulbDirAndLength[2] = 1.0f;
 		light.bulbDirAndLength[3] = 0.0f;
-		if (light.type == target::LIGHT_TYPE_SPOT) // the effect has one angle for both sides (sub_141C4C5F0)
-		{
-			const auto& matrix = light.nonSunShadowTransform;
-			const auto width = 1.0f / std::hypot(matrix[0][0], matrix[1][0], matrix[2][0]);
-			const auto height = 1.0f / std::hypot(matrix[0][1], matrix[1][1], matrix[2][1]);
-			const auto widest = std::max(width, height);
-			light.superellipse[0] *= width / widest;
-			light.superellipse[1] *= width / widest;
-			light.superellipse[2] *= height / widest;
-			light.superellipse[3] *= height / widest;
-		}
-
 		write_asset(target::ASSET_TYPE_LIGHT_DESCRIPTION, description, name);
 		return description;
 	}
