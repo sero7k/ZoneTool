@@ -414,19 +414,10 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			auto csv = std::format("name,{}\n", map);
 			for (const auto& [row, stock_value] : stock_lightset_rows)
 			{
-				const auto fixed_row = row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapcrossover" || row == "tonemapwhite";
-				if (fixed_exposure && fixed_row)
-				{
-					const auto key = iw7_keys.find(std::string(row));
-					csv += std::format("{},{}\n", row,
-						vision_value(values, key == iw7_keys.end() ? std::string(row) : key->second, std::string(stock_value)));
-					continue;
-				}
-
-				if (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
+				if (!fixed_exposure && (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
 					|| row == "tonemapdarkev" || row == "tonemapmidev" || row == "tonemaplightev"
 					|| row == "tonemapdarkexposureadjust" || row == "tonemapmidexposureadjust" || row == "tonemaplightexposureadjust"
-					|| row == "tonemapminexposureadjust" || row == "tonemapmaxexposureadjust" || row == "tonemapwhite")
+					|| row == "tonemapminexposureadjust" || row == "tonemapmaxexposureadjust" || row == "tonemapwhite"))
 				{
 					csv += std::format("{},{}\n", row, stock_value);
 					continue;
