@@ -217,6 +217,7 @@ namespace zonetool::t9::converter::t7::xanim
 					zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(notify.boneName)).data())});
 			}
 
+			notifies.push_back({zonetool::SL_GetString("end"), 1.0f}); // sub_142342B50 reads a notify of every anim
 			converted->notifyCount = static_cast<std::uint8_t>(std::min<std::size_t>(notifies.size(), 0xFF));
 			converted->notify = copy(notifies, allocator);
 		}
