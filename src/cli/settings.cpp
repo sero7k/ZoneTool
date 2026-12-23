@@ -212,6 +212,8 @@ namespace zonetool::cli
 		take_option(args, "-max_image_size");
 		take_option(args, "-threads");
 		take_option(args, "-convert_only");
+		take_option(args, "-map_script");
+		take_option(args, "-iw7_map_name");
 		result.config = config;
 
 		game_files::set_usermaps_folder(result.game_path / "usermaps");

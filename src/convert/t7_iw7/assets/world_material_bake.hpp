@@ -88,6 +88,8 @@ namespace zonetool::t7
 
 		std::string bo3_template(const Material* material);
 
+		MaterialTechniqueSet* sibling_of_missing_techset(const Material* material);
+
 		bool additive_decal(const Material* material);
 
 		bool writes_backlit(const Material* material);

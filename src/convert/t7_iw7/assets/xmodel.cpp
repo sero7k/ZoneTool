@@ -9,6 +9,7 @@
 
 #include <iw7/assets/physics_asset.hpp>
 #include <iw7/assets/xmodel.hpp>
+#include <iw7/assets/xsurface.hpp>
 #include "../model_offset.hpp"
 
 #include <utils/string.hpp>
@@ -588,6 +589,64 @@ namespace zonetool::t7
 					out.emplace_back(mesh, std::vector<const Material*>(lod.materials, lod.materials + lod.numMaterials));
 				}
 				return out;
+			}
+
+			std::string collision_name(const XModel* asset)
+			{
+				return "t7_coll_" + iw7_name(asset->name);
+			}
+
+			void dump_collision(XModel* asset)
+			{
+				utils::memory::allocator allocator;
+				auto* model = convert(asset, map_bones(asset), allocator);
+				model->name = allocator.duplicate_string(collision_name(asset));
+
+				zonetool::iw7::XModelSurfs surfs{};
+				zonetool::iw7::XSurface surf{};
+				zonetool::iw7::XRigidVertList rigid{};
+				zonetool::iw7::GfxPackedVertex verts[3]{};
+				zonetool::iw7::Face face{ 0, 1, 2 };
+				verts[1].xyz[0] = 0.1f;
+				verts[2].xyz[1] = 0.1f;
+				rigid.vertCount = 3;
+				rigid.triCount = 1;
+				surf.flags = zonetool::iw7::SURF_FLAG_SELF_VISIBILITY;
+				surf.vertCount = 3;
+				surf.triCount = 1;
+				surf.verts0.packedVerts0 = verts;
+				surf.triIndices = &face;
+				surf.rigidVertListCount = 1;
+				surf.rigidVertLists = &rigid;
+				surf.partBits[0] = static_cast<int>(0x80000000u);
+				surfs.name = "t7_coll_lod0";
+				surfs.numsurfs = 1;
+				surfs.surfs = &surf;
+				surfs.partBits[0] = surf.partBits[0];
+				zonetool::iw7::xsurface::dump(&surfs);
+
+				model->numLods = 1;
+				model->hasLods = 1;
+				model->collLod = 0xFF;
+				model->numsurfs = 1;
+				model->materialHandles = allocator.allocate_array<zonetool::iw7::Material*>(1);
+				model->materialHandles[0] = allocator.allocate<zonetool::iw7::Material>();
+				model->materialHandles[0]->name = static_model_clusters::proxy_material;
+				model->invHighMipRadius = allocator.allocate_array<unsigned short>(1);
+				std::memset(model->lodInfo, 0, sizeof(model->lodInfo));
+				for (auto& lod : model->lodInfo)
+				{
+					lod.dist = 1000000.0f;
+				}
+				model->lodInfo[0].numsurfs = 1;
+				model->lodInfo[0].modelSurfs = &surfs;
+				model->lodInfo[0].partBits[0] = surf.partBits[0];
+
+				zonetool::iw7::xmodel::dump(model);
+				if (model->physicsAsset)
+				{
+					zonetool::iw7::physics_asset::dump(model->physicsAsset);
+				}
 			}
 
 			void dump(XModel* asset, const bool static_only)

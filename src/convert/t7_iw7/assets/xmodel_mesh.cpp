@@ -89,7 +89,7 @@ namespace zonetool::t7
 						| (static_cast<std::uint32_t>(DirectX::PackedVector::XMConvertFloatToHalf(v)) << 16);
 				}
 
-				const byte* mesh_data(XModelMesh* asset, std::vector<std::uint8_t>& streamed)
+				const byte* mesh_data(XModelMesh* asset, xpak::shared_data& streamed)
 				{
 					if (!asset->shared || !asset->shared->dataSize)
 					{
@@ -99,13 +99,13 @@ namespace zonetool::t7
 					{
 						return asset->shared->data;
 					}
-					streamed = xpak::read(asset->xpakEntry.key, asset->shared->dataSize);
-					if (streamed.empty())
+					streamed = xpak::read_shared(asset->xpakEntry.key, asset->shared->dataSize);
+					if (streamed->empty())
 					{
 						return nullptr;
 					}
-					assert(static_cast<uint32_t>(streamed.size()) == asset->shared->dataSize);
-					return streamed.data();
+					assert(static_cast<uint32_t>(streamed->size()) == asset->shared->dataSize);
+					return streamed->data();
 				}
 
 				struct written_copy
@@ -328,16 +328,16 @@ namespace zonetool::t7
 					}
 					else
 					{
-						auto xpak_data = xpak::read(asset->xpakEntry.key, asset->shared->dataSize);
-						if (xpak_data.empty())
+						const auto xpak_data = xpak::read_shared(asset->xpakEntry.key, asset->shared->dataSize);
+						if (xpak_data->empty())
 						{
 							ZONETOOL_ERROR("error getting xmodelmesh data from xpak for \"%s\"\n", asset->name);
 							return nullptr;
 						}
 
-						assert(static_cast<uint32_t>(xpak_data.size()) == asset->shared->dataSize);
+						assert(static_cast<uint32_t>(xpak_data->size()) == asset->shared->dataSize);
 						data = allocator.allocate_array<byte>(asset->shared->dataSize);
-						memcpy(data, xpak_data.data(), asset->shared->dataSize);
+						memcpy(data, xpak_data->data(), asset->shared->dataSize);
 					}
 				}
 				
@@ -456,7 +456,7 @@ namespace zonetool::t7
 			std::array<int, 8> part_bits(XModelMesh* asset, const bone_map& bones)
 			{
 				std::array<int, 8> out{};
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				for (auto i = 0; i < asset->numSurfs; i++)
 				{
@@ -472,7 +472,7 @@ namespace zonetool::t7
 
 			void for_each_vertex(XModelMesh* asset, const std::function<void(const float* xyz, const vertex_bones& bones)>& fn)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -515,7 +515,7 @@ namespace zonetool::t7
 
 			bool rigid_with_data(XModelMesh* asset)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				if (!asset || !mesh_data(asset, streamed))
 				{
 					return false;
@@ -541,7 +541,7 @@ namespace zonetool::t7
 
 			void model_space_vertices(XModelMesh* asset, std::vector<std::array<float, 6>>& out)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = asset ? mesh_data(asset, streamed) : nullptr;
 				if (!data)
 				{
@@ -586,7 +586,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -699,7 +699,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -775,7 +775,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -897,7 +897,7 @@ namespace zonetool::t7
 			std::vector<world_material::surface_usage> surface_usage(XModelMesh* asset)
 			{
 				std::vector<world_material::surface_usage> out(asset->numSurfs);
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -947,6 +947,20 @@ namespace zonetool::t7
 				return name;
 			}
 
+			void add_stream_keys(const XModelMesh* asset, std::vector<std::uint64_t>& keys)
+			{
+				if (asset->shared && asset->shared->dataSize && (asset->shared->flags & 0x1) != 0)
+				{
+					keys.push_back(asset->xpakEntry.key);
+				}
+			}
+
+			void clear()
+			{
+				pending.clear();
+				written.clear();
+			}
+
 			void dump_remaining()
 			{
 				for (auto& [name, mesh] : pending)
@@ -957,8 +971,6 @@ namespace zonetool::t7
 						dump(&mesh, {});
 					}
 				}
-				pending.clear();
-				written.clear();
 			}
 		}
 	}

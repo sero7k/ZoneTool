@@ -70,7 +70,7 @@ namespace zonetool::t10
 			walk.pop_stream();
 
 			walk.array(system.unknown60, system.initGeoDataCount, 1);
-			walk.array(system.initPieceStates, system.initPieceCount * 0x38, 3);
+			walk.array(system.initPieceStates, system.initPieceCount, 3);
 			walk.array(system.unknown8, system.initPieceCount, 1);
 		}
 

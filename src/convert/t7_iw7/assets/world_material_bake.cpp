@@ -2,6 +2,7 @@
 #include "../include.hpp"
 #include "world_material_bake.hpp"
 
+#include "gfximage.hpp"
 #include "material_texture.hpp"
 #include "water_layers.hpp"
 #include "world_techset_donors.hpp"
@@ -2556,6 +2557,11 @@ namespace zonetool::t7
 				return false;
 			}
 
+			bool has_specular_map(const Material* material)
+			{
+				return find_texture(material, r_hash_string("specColorMap")) != nullptr;
+			}
+
 			const MaterialTechniqueSet* sibling_techset(const Material* material)
 			{
 				const std::string name = material->techniqueSet->name;
@@ -2575,6 +2581,11 @@ namespace zonetool::t7
 				if (!erase_token(base, "_emissive"))
 				{
 					throw std::runtime_error("forward-lit material whose technique set has no _emissive sibling");
+				}
+
+				if (!has_specular_map(material))
+				{
+					erase_token(base, "_advanced");
 				}
 
 				std::vector<std::string> candidates = { base };
@@ -2965,7 +2976,7 @@ namespace zonetool::t7
 						{
 							return t.name.starts_with("emissive") || t.name == "flickerLookupMap" || t.name == "distortionMap";
 						});
-						const auto passthrough_emissive = bo3 == "emissive_decal" || bo3 == "emissive_passthrough_transparent";
+						const auto passthrough_emissive = bo3 == "emissive_decal" || bo3 == "emissive_passthrough_transparent" || bo3 == "emissive_add";
 						p.unlit_emissive = (adds(lit.technique) && emission_only) || passthrough_emissive;
 					}
 					if (p.unlit_emissive)
@@ -3318,13 +3329,14 @@ namespace zonetool::t7
 				{
 					const auto script = bo3_template(material).find("_script") != std::string::npos;
 					const auto one_colour = inf.model && inf.used_colour && inf.used_colour->uniform();
-					if (script || one_colour)
+					if (script || one_colour || !inf.model)
 					{
 						p.reveal = false;
 						reveal_evaluated = true;
 						ZONETOOL_INFO("%s material %s: alpha test on a reveal %s, its coverage baked (no stock IW7 atest techset has reveal)",
 							inf.model ? "model" : "world", describe_material(material).data(),
-							script ? "BO3 drives by a script constant, fully revealed" : "at its surfaces' one vertex alpha");
+							script ? "BO3 drives by a script constant, fully revealed" : one_colour ? "at its surfaces' one vertex alpha"
+								: "of the world's vertex alpha, fully revealed");
 					}
 				}
 				if (p.decal && !p.multiply && inf.model && inf.used_colour && !inf.used_colour->empty() && inf.used_colour->min[3] < 255)
@@ -3517,7 +3529,8 @@ namespace zonetool::t7
 					}
 					p.size_from = utils::string::va("u: %s; v: %s", density_from[0].data(), density_from[1].data());
 				}
-				const auto windowable = inf.used_uv && !inf.used_uv->empty();
+				const auto& used_uv = inf.used_uv || aperiodic.empty() ? inf.used_uv : inf.world_uv;
+				const auto windowable = used_uv && !used_uv->empty();
 				if (!aperiodic.empty() && !windowable)
 				{
 					p.reason = aperiodic;
@@ -3585,8 +3598,8 @@ namespace zonetool::t7
 					if (windowable)
 					{
 						const auto margin = window_margin / density[axis];
-						const auto lo = static_cast<double>(inf.used_uv->min[axis]) - margin;
-						const auto hi = static_cast<double>(inf.used_uv->max[axis]) + margin;
+						const auto lo = static_cast<double>(used_uv->min[axis]) - margin;
+						const auto hi = static_cast<double>(used_uv->max[axis]) + margin;
 						if (!aperiodic.empty() || (clamps[axis] && repeats[axis]) || hi - lo < static_cast<double>(period[axis]))
 						{
 							p.uv_origin[axis] = static_cast<float>(lo);
@@ -4856,6 +4869,41 @@ namespace zonetool::t7
 				name.erase(0, slash + 1);
 			}
 			return name;
+		}
+
+		MaterialTechniqueSet* sibling_of_missing_techset(const Material* material)
+		{
+			std::string name = material->techniqueSet->name;
+			name.erase(0, name.starts_with(',') ? 1 : 0);
+			const auto at = name.find("_fullspec");
+			if (at == std::string::npos)
+			{
+				return nullptr;
+			}
+			name.erase(at, std::strlen("_fullspec"));
+			auto* techset = find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, name.data());
+			for (auto i = 0; techset && i < 12; i++)
+			{
+				const auto* ps = techset->techniques[i] ? techset->techniques[i]->drawMethods[0].pixelShader : nullptr;
+				if (!ps || !ps->prog.loadDef.program)
+				{
+					continue;
+				}
+				const auto program = get_program(ps);
+				const auto* binding = program->find_binding("$Globals", sit_cbuffer);
+				const auto* globals = program->find_cbuffer("$Globals");
+				for (const auto* buffer : material->constantBufferInfo.constantBuffers[i].psStatic)
+				{
+					if (binding && globals && buffer && buffer->deviceSlot == binding->bind_point
+						&& buffer->data.loadDef.initDataSize != ((globals->size + 15) & ~15u))
+					{
+						ZONETOOL_WARNING("material %s: %s has another constant layout (%u bytes, not %u)", material->name, name.data(),
+							globals->size, buffer->data.loadDef.initDataSize);
+						return nullptr;
+					}
+				}
+			}
+			return techset;
 		}
 
 		bool additive_decal(const Material* material)
@@ -6342,6 +6390,7 @@ namespace zonetool::t7
 				for (auto i = 0u; i < donor->texture_count; i++)
 				{
 					images.push_back({ donor->textures[i].type_hash, donor->textures[i].stock_image });
+					gfximage::dump_used(donor->textures[i].stock_image);
 				}
 				write_material_json(name, *donor, inf, donor->state_flags, {}, images);
 				return finish();

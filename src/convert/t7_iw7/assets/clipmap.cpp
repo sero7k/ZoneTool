@@ -60,6 +60,7 @@ namespace zonetool::t7
 				constexpr auto brushmodel_physics_asset = "scriptbrushmodeldummydefault";
 
 				constexpr std::uint32_t iw7_trigger_contents = 0x28000001;
+				constexpr std::uint32_t iw7_use_trigger_contents = 0x28004000;
 				constexpr std::uint32_t bo3_trigger_contents = 0x20000001;
 				constexpr std::uint32_t ents_trigger_contents = 0xC7FFBFFF;
 				constexpr std::uint64_t ents_trigger_user_data = user_data_brush | 0x40080;
@@ -572,6 +573,37 @@ namespace zonetool::t7
 					return out;
 				}
 
+				void convert_scriptable(const zombies_ents::scriptable& src, zonetool::iw7::ScriptableInstance& dst, unsigned int& server_parts,
+					unsigned int& client_parts, utils::memory::allocator& allocator)
+				{
+					auto* def = allocator.allocate<zonetool::iw7::ScriptableDef>();
+					def->name = src.size->def;
+					const auto set_context = [&](auto& context, const unsigned int part, const unsigned int events)
+					{
+						context.def = def;
+						std::ranges::copy(src.origin, context.initialOrigin);
+						std::ranges::copy(src.origin, context.origin);
+						std::ranges::copy(src.angles, context.initialAngles);
+						std::ranges::copy(src.angles, context.angles);
+						context.partStateIndex = part;
+						context.eventStreamBufferSize = events;
+						context.eventStreamBuffer = events ? allocator.allocate_array<char>(events) : nullptr;
+					};
+					set_context(dst.contextHeader.context, server_parts, src.size->server_events);
+					dst.contextHeader.unk02[0] = -1;
+					dst.contextHeader.unk02[1] = -1;
+					for (auto& client : dst.contextHeaderLocalClient)
+					{
+						set_context(client.context, client_parts, src.size->client_events);
+						std::fill_n(client.unk02, 3, -1);
+					}
+					dst.targetname = static_cast<zonetool::iw7::scr_string_t>(SL_GetString(src.targetname.data()));
+					dst.debugName = allocator.duplicate_string(src.debug_name);
+					dst.debugNameScr = static_cast<zonetool::iw7::scr_string_t>(SL_GetString(src.debug_name.data()));
+					server_parts += src.size->server_parts;
+					client_parts += src.size->client_parts;
+				}
+
 				zonetool::iw7::PhysicsAsset* dummy_physics_asset(const std::string& name, const std::string& body_name,
 					utils::memory::allocator& allocator)
 				{
@@ -698,7 +730,52 @@ namespace zonetool::t7
 				}
 			}
 
-			void dump(clipMap_t* asset, const std::unordered_set<const XModel*>& split_models)
+			std::unordered_set<const XModel*> collision_models(const clipMap_t* asset, const std::unordered_set<const XModel*>& split_models)
+			{
+				std::vector<std::pair<std::size_t, XModel*>> models;
+				std::unordered_map<const XModel*, std::size_t> index;
+				auto total = static_cast<std::size_t>(asset->triCount);
+				for (auto i = 0u; i < asset->numStaticModels; i++)
+				{
+					const auto& sm = asset->staticModelList[i];
+					if (sm.numBoneMtxs > 0 || !static_model_clusters::only_clustered(sm.xmodel) || split_models.contains(sm.xmodel))
+					{
+						continue;
+					}
+					const auto [entry, added] = index.try_emplace(sm.xmodel, models.size());
+					if (added)
+					{
+						models.emplace_back(0, sm.xmodel);
+					}
+					models[entry->second].first++;
+				}
+				for (auto& [triangles, model] : models)
+				{
+					triangles *= xmodel_collision::triangles(model).size();
+					total += triangles;
+				}
+				std::unordered_set<const XModel*> out;
+				if (total <= 32767 * 120) // section index is 15 bits
+				{
+					return out;
+				}
+				std::ranges::stable_sort(models, std::greater{}, &std::pair<std::size_t, XModel*>::first);
+				for (const auto& [triangles, model] : models)
+				{
+					if (total <= 1500000)
+					{
+						break;
+					}
+					out.insert(model);
+					total -= triangles;
+				}
+				ZONETOOL_INFO("clipmap: %zu merged static models keep their own collision as instances, %zu triangles stay in the world shape",
+					out.size(), total);
+				return out;
+			}
+
+			void dump(clipMap_t* asset, const std::unordered_set<const XModel*>& split_models,
+				const std::unordered_set<const XModel*>& collision_only)
 			{
 				utils::memory::allocator allocator;
 				const auto& info = asset->info;
@@ -782,7 +859,8 @@ namespace zonetool::t7
 							model_cost[model] = xmodel_collision::cost(model);
 							model_tris[model] = xmodel_collision::triangles(model);
 						}
-						if (static_model_clusters::only_clustered(model) && !split_models.contains(model))
+						if (static_model_clusters::only_clustered(model) && !split_models.contains(model)
+							&& (!collision_only.contains(model) || asset->staticModelList[i].numBoneMtxs > 0))
 						{
 							baked_static_model[i] = true;
 							baked_count++;
@@ -1315,6 +1393,20 @@ namespace zonetool::t7
 					volume_trigger[m] = static_cast<int>(trigger_models.size());
 					trigger_models.push_back(model);
 				}
+				if (map::zombies_map(asset->name))
+				{
+					zonetool::iw7::TriggerHull hull{};
+					hull.bounds.halfSize[0] = hull.bounds.halfSize[1] = hull.bounds.halfSize[2] = zombies_ents::use_trigger_half_size;
+					hull.contents = iw7_trigger_contents;
+					zonetool::iw7::TriggerModel model{};
+					model.contents = iw7_use_trigger_contents;
+					model.hullCount = 1;
+					model.firstHull = static_cast<unsigned short>(trigger_hulls.size());
+					model.physicsShapeOverrideIdx = 0xFFFF;
+					source_string += map_entities::write(zombies_ents::use_triggers(source_entities, trigger_models.size()));
+					trigger_hulls.push_back(hull);
+					trigger_models.push_back(model);
+				}
 
 				builder::ents_input ents{};
 				ents.world_tags = world_tags;
@@ -1609,9 +1701,14 @@ namespace zonetool::t7
 						ZONETOOL_INFO("clipmap: %u supercar companion script_models attached", attached_companions);
 					}
 				}
+				std::vector<zombies_ents::scriptable> map_scriptables;
 				if (map::zombies_map(asset->name))
 				{
-					zombies_ents::convert(entities);
+					map_scriptables = zombies_ents::convert(entities, map::t7_map_name(asset->name));
+					for (const auto& scriptable : map_scriptables)
+					{
+						map::reference_stock_asset("scriptable", scriptable.size->def);
+					}
 				}
 				else
 				{
@@ -1786,15 +1883,24 @@ namespace zonetool::t7
 				std::fill_n(&mapents->dynEntPhysicsSetupTail[0][0], 4, static_cast<unsigned short>(0xFFFF));
 
 				auto& scriptables = mapents->scriptableMapEnts;
-				scriptables.totalInstanceCount = runtime_scriptables;
+				const auto scriptable_count = runtime_scriptables + static_cast<unsigned int>(map_scriptables.size());
+				scriptables.totalInstanceCount = scriptable_count;
 				scriptables.runtimeInstanceCount = runtime_scriptables;
-				scriptables.reservedInstanceCount = runtime_scriptables;
-				scriptables.instances = allocator.allocate_array<zonetool::iw7::ScriptableInstance>(runtime_scriptables);
-				scriptables.runtimeData.partRuntimeCount = static_cast<int>(runtime_scriptables);
-				scriptables.runtimeData.partRuntime = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(runtime_scriptables);
-				scriptables.runtimeData.partRuntimeLocalClientCount = static_cast<int>(runtime_scriptables);
-				scriptables.runtimeData.partRuntimeLocalClient[0] = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(runtime_scriptables);
-				scriptables.runtimeData.partRuntimeLocalClient[1] = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(runtime_scriptables);
+				scriptables.reservedInstanceCount = scriptable_count;
+				scriptables.instances = allocator.allocate_array<zonetool::iw7::ScriptableInstance>(scriptable_count);
+				auto server_parts = 0u, client_parts = 0u;
+				for (auto i = 0u; i < map_scriptables.size(); i++)
+				{
+					convert_scriptable(map_scriptables[i], scriptables.instances[runtime_scriptables + i], server_parts, client_parts, allocator);
+					scriptables.ffMemCost += static_cast<int>(map_scriptables[i].size->memory);
+				}
+				server_parts = std::max(server_parts, runtime_scriptables);
+				client_parts = std::max(client_parts, runtime_scriptables);
+				scriptables.runtimeData.partRuntimeCount = static_cast<int>(server_parts);
+				scriptables.runtimeData.partRuntime = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(server_parts);
+				scriptables.runtimeData.partRuntimeLocalClientCount = static_cast<int>(client_parts);
+				scriptables.runtimeData.partRuntimeLocalClient[0] = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(client_parts);
+				scriptables.runtimeData.partRuntimeLocalClient[1] = allocator.allocate_array<zonetool::iw7::ScriptablePartRuntime>(client_parts);
 				for (auto i = 0; i < 2; i++)
 				{
 					scriptables.reservedDynents[i].numReservedDynents = reserved_dynents;
@@ -1825,6 +1931,10 @@ namespace zonetool::t7
 					if (!stub)
 					{
 						stub = model_reference(src.xmodel, allocator);
+						if (collision_only.contains(src.xmodel))
+						{
+							stub->name = allocator.duplicate_string(xmodel::collision_name(src.xmodel));
+						}
 					}
 					dst.xmodel = stub;
 					std::memcpy(dst.origin, src.origin, sizeof(dst.origin));

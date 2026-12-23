@@ -1031,6 +1031,10 @@ namespace zonetool::iw7
 
 					auto& sections = out.sections;
 					const auto section_count = static_cast<int>(sections.size());
+					if (section_count > 0x7FFF)
+					{
+						ZONETOOL_ERROR("havok: %d mesh sections do not fit in the 15-bit field of the top tree", section_count);
+					}
 
 					out.max_key = 0;
 					for (auto si = 0u; si < sections.size(); si++)

@@ -876,7 +876,7 @@ namespace zonetool::t10
 	struct MaterialSfxTable
 	{
 		XHash name;
-		char unknown8[0x208];
+		XHash unknown8[65];
 	}; assert_sizeof(MaterialSfxTable, 0x210);
 
 	struct PhysicsSFXEventEntry48
@@ -1181,7 +1181,8 @@ namespace zonetool::t10
 		unsigned char numSFXEventAssets2;
 		unsigned char numVFXEventAssets2;
 		unsigned int effectCount;
-		char unknown70[0x10];
+		char unknown70[0xC];
+		unsigned int unknown7C;
 		unsigned char useCategory;
 		unsigned char unknown81;
 		char unknown82[0x6];
@@ -1483,10 +1484,20 @@ namespace zonetool::t10
 		XAnimTypedNotifyParam* params;
 	}; assert_sizeof(XAnimTypedNotify, 0x18);
 
+	struct XAnimStreamHeader
+	{
+		int offsets[39];
+		int unknown9C;
+	}; assert_sizeof(XAnimStreamHeader, 0xA0);
+
 	struct XAnimParts
 	{
 		XHash name;
-		char unknown8[0x48];
+		char unknown8[0x24];
+		unsigned char unknown2C;
+		unsigned short boneCounts[10];
+		unsigned char unknown42[2];
+		char unknown44[0xC];
 		scr_string_t* names;
 		unsigned short nameCount;
 		unsigned char streamCount;
@@ -1533,6 +1544,7 @@ namespace zonetool::t10
 
 	enum XPakFileType : unsigned int
 	{
+		XPAK_FILE_CACHE = 0x1,
 		XPAK_FILE_LOCAL = 0x2,
 		XPAK_FILE_CDN = 0x4,
 	};
@@ -1567,7 +1579,8 @@ namespace zonetool::t10
 	{
 		unsigned __int64 key;
 		unsigned int compressed : 1;
-		unsigned int storedSize : 31;
+		unsigned int storedSize : 30;
+		unsigned int unknown8 : 1;
 		unsigned int location;
 		unsigned int size;
 	}; assert_sizeof(XPakIndexEntry, 0x14);
@@ -1849,7 +1862,8 @@ namespace zonetool::t10
 		Bounds surfBounds;
 		XSurfaceChildBounds* childBounds;
 		XSurfaceUnknownC8* unknownC8;
-		char unknownD8[0x8];
+		unsigned int unknownD8;
+		char unknownDC[4];
 	}; assert_sizeof(XSurface, 0xE0);
 	assert_offsetof(XSurface, rigidVertListCount, 0xE);
 	assert_offsetof(XSurface, xyzScale, 0x3C);
@@ -3079,11 +3093,31 @@ namespace zonetool::t10
 		DATA_BLOB_LAYOUT_NO_TEMP = 0x100,
 	};
 
+	struct DataBlobPage
+	{
+		unsigned int size;
+		char unknown4[7];
+		unsigned char format;
+		unsigned int offset;
+	}; assert_sizeof(DataBlobPage, 0x10);
+
+	struct GfxDataBlobPage
+	{
+		unsigned int type;
+		unsigned int offset;
+		unsigned int stride;
+		unsigned int count;
+	}; assert_sizeof(GfxDataBlobPage, 0x10);
+
 	struct DataBlob
 	{
 		unsigned int size;
 		DataBlobFlags flags;
-		unsigned char* pages;
+		union
+		{
+			DataBlobPage* pages;
+			GfxDataBlobPage* bufferPages;
+		};
 		unsigned char* data;
 		char unknown18[8];
 		DataBlobLayout layout;
@@ -3241,14 +3275,6 @@ namespace zonetool::t10
 		unsigned short flags;
 	}; assert_sizeof(GfxLightGridAtlasTransform, 0x20);
 
-	struct GfxDataBlobPage
-	{
-		unsigned int type;
-		unsigned int offset;
-		unsigned int stride;
-		unsigned int count;
-	}; assert_sizeof(GfxDataBlobPage, 0x10);
-
 	struct GfxLightGridChunk
 	{
 		DataBlob blob;
@@ -3313,8 +3339,21 @@ namespace zonetool::t10
 		unsigned char* pixels;
 		unsigned int size;
 		unsigned int flags;
-		char unknown10[0x10];
+		unsigned int unknown10;
+		unsigned int unknown14;
+		unsigned int format;
+		unsigned int unknown1C;
 	}; assert_sizeof(GfxReflectionProbeBucket, 0x20);
+
+	struct GfxReflectionProbeRecord
+	{
+		char unknown0[0x34];
+		vec3_t origin;
+		float rotation[3][3];
+		vec3_t halfSize;
+		char unknown70[0x80];
+		unsigned int unknownF0;
+	}; assert_sizeof(GfxReflectionProbeRecord, 0xF4);
 
 	struct GfxTransientReflectionProbe
 	{
@@ -3332,6 +3371,23 @@ namespace zonetool::t10
 		GfxTransientReflectionProbe* probes;
 		GfxReflectionProbeBucket* buckets;
 	}; assert_sizeof(GfxTransientReflectionProbes, 0x20);
+
+	struct GfxDecalVolumeParams
+	{
+		unsigned int materialIndex : 12;
+		unsigned int maskIndex : 10;
+		unsigned int unknown0_22 : 1;
+		unsigned int unknown0_23 : 1;
+		unsigned int order : 5;
+		unsigned int unknown0_29 : 3;
+		unsigned int unknown4_0 : 8;
+		unsigned int unknown4_8 : 8;
+		unsigned int unknown4_16 : 16;
+		unsigned int unknown8_0 : 16;
+		unsigned int unknown8_16 : 4;
+		unsigned int unknown8_20 : 4;
+		unsigned int unknown8_24 : 8;
+	}; assert_sizeof(GfxDecalVolumeParams, 0xC);
 
 	struct GfxDecalVolume
 	{
@@ -3407,6 +3463,12 @@ namespace zonetool::t10
 		unsigned int entryCount;
 		GfxTransientUnknownD0Entry* entries;
 	}; assert_sizeof(GfxTransientUnknownD0, 0x10);
+
+	struct GfxTransientModelRange
+	{
+		unsigned short key;
+		unsigned short count;
+	}; assert_sizeof(GfxTransientModelRange, 0x4);
 
 	struct GfxTransientUnknown168
 	{
@@ -3497,10 +3559,13 @@ namespace zonetool::t10
 	struct PbgPostFxBundle
 	{
 		XHash name;
-		char unknown8[0x1F78];
+		unsigned int unknown8[2];
+		unsigned int unknown10[0x7CC];
+		unsigned int unknown1F40[0x10];
 		GfxImage* unknown1F80;
 		GfxImage* unknown1F88;
-		char unknown1F90[0x15908];
+		char unknown1F90[0x158D4];
+		unsigned int unknown17864[0xD];
 	}; assert_sizeof(PbgPostFxBundle, 0x17898);
 
 	struct GfxLightIesProfile
@@ -4590,7 +4655,8 @@ namespace zonetool::t10
 	struct VtmData
 	{
 		XHash name;
-		char unknown8[0x34];
+		char unknown8[0x30];
+		unsigned int unknown38;
 		unsigned int tileCount;
 		VtmDataTile* tiles;
 		char unknown48[0x10];
@@ -5210,7 +5276,18 @@ namespace zonetool::t10
 		SndOcclusionSetting* occlusionSetting;
 		char unknown28[8];
 		SndModifier* modifier;
-		char unknown38[0xE0];
+		char unknown38[0xC6];
+		unsigned short volModIndex : 7;
+		unsigned short unknownFE : 9;
+		unsigned char unknown100;
+		unsigned char unknown101[3];
+		unsigned char unknown104;
+		unsigned char entChannel;
+		unsigned char unknown106[6];
+		unsigned char unknown10C;
+		unsigned char unknown10D[2];
+		unsigned char unknown10F[2];
+		unsigned char unknown111[7];
 	}; assert_sizeof(SndAliasData, 0x118);
 
 	struct SndAlias
@@ -5218,7 +5295,8 @@ namespace zonetool::t10
 		std::uint64_t unknown0;
 		SndAliasData* data;
 		char* unknown10;
-		char unknown18[0x10];
+		std::uint64_t aliasHash;
+		char unknown20[8];
 		SndAsset* asset;
 		std::uint64_t unknown30;
 	}; assert_sizeof(SndAlias, 0x38);
@@ -5227,9 +5305,11 @@ namespace zonetool::t10
 	{
 		char unknown0[0x10];
 		SndAlias* head;
-		char unknown18[0x14];
+		std::uint64_t aliasHash;
+		char unknown20[0xC];
 		unsigned short count;
-		char unknown2E[0x12];
+		char unknown2E[0xB];
+		char unknown39[7];
 	}; assert_sizeof(SndAliasList, 0x40);
 	assert_offsetof(SndAliasList, count, 0x2C);
 
@@ -5444,7 +5524,7 @@ namespace zonetool::t10
 		float rotationLimit;
 		float translationLimit;
 		float unknownD0;
-		float unknownD4;
+		unsigned int unknownD4;
 		unsigned short lightStateIndex;
 		unsigned char unknownDA;
 		unsigned char type;
@@ -5738,7 +5818,8 @@ namespace zonetool::t10
 	{
 		XHash name;
 		GfxImage* blendMap;
-		char unknown10[8];
+		unsigned int unknown10;
+		unsigned int unknown14;
 	}; assert_sizeof(GfxDecalVolumeMask, 0x18);
 
 	enum MaterialGeometryType : std::uint32_t
@@ -6787,12 +6868,37 @@ namespace zonetool::t10
 		GfxWrappedBuffer samplePointBuffer;
 	}; assert_sizeof(StClutterSamplePoints, 0x50);
 
+	enum StTerrainLayerFlags : std::uint32_t
+	{
+		ST_TERRAIN_LAYER_UNKNOWN200 = 0x200,
+	};
+
 	struct StTerrainLayerMaterial
 	{
 		Material* material;
-		unsigned char* unknown8;
-		char unknown10[0x200];
+		union
+		{
+			unsigned char* unknown8;
+			unsigned short* imageIndices;
+		};
+		char unknown10[0x28];
+		unsigned char unknown38;
+		unsigned char unknown39[3];
+		char unknown3C[0x24];
+		StTerrainLayerFlags flags;
+		vec2_t uvScale;
+		char unknown6C[0x1C];
+		char unknown88[0x48];
+		float unknownD0[4];
+		char unknownE0[0x120];
+		unsigned int unknown200;
+		unsigned int unknown204;
+		unsigned int unknown208;
+		char unknown20C[4];
 	}; assert_sizeof(StTerrainLayerMaterial, 0x210);
+	assert_offsetof(StTerrainLayerMaterial, flags, 0x60);
+	assert_offsetof(StTerrainLayerMaterial, unknownD0, 0xD0);
+	assert_offsetof(StTerrainLayerMaterial, unknown200, 0x200);
 
 	struct StTerrainClutterMaterial
 	{
@@ -6866,7 +6972,8 @@ namespace zonetool::t10
 		unsigned int clutterMaterialCount;
 		char unknownEC[4];
 		StTerrainClutterMaterial* clutterMaterials;
-		char unknownF8[0x54];
+		char unknownF8[8];
+		char unknown100[0x4C];
 		unsigned int unknown150Count;
 		unsigned short* unknown150;
 		char unknown158[4];
@@ -6900,7 +7007,15 @@ namespace zonetool::t10
 
 	struct StTerrainMaterialEntry20
 	{
-		char unknown0[0x20];
+		unsigned short unknown0[4];
+		unsigned short unknown8;
+		unsigned char unknownA;
+		unsigned char unknownB;
+		unsigned char unknownC;
+		unsigned char unknownD;
+		char unknownE[4];
+		unsigned short unknown12;
+		unsigned short imageIndices[6];
 	}; assert_sizeof(StTerrainMaterialEntry20, 0x20);
 
 	struct StTerrainMaterials
@@ -6959,23 +7074,30 @@ namespace zonetool::t10
 		unsigned int unknown1F8Count;
 		unsigned int unknown208Count;
 		StTerrainUnknownB0* unknown208;
-		char unknown210[0x34];
+		float unknown210;
+		Bounds unknown214[2];
 		unsigned int flattenedImagesCount;
 		GfxImage** flattenedImages;
 		StTerrainSamplePoints clutterSamplePoints;
 		unsigned int unknown270Count;
 		char unknown26C[4];
 		StTerrainUnknownB0* unknown270;
-		char unknown278[0x64];
+		char unknown278[0x5C];
+		float minHeight;
+		float maxHeight;
 		unsigned int unknown2E0Count;
 		StTerrainUnknown1C* unknown2E0;
-		char unknown2E8[8];
+		unsigned char unknown2E8;
+		char unknown2E9[7];
 		GfxImage* unknown2F0;
-		char unknown2F8[0x10];
+		float unknown2F8[2];
+		char unknown300[8];
 	}; assert_sizeof(StTerrain, 0x308);
 	assert_offsetof(StTerrain, materials, 0x1C0);
 	assert_offsetof(StTerrain, flattenedImages, 0x248);
 	assert_offsetof(StTerrain, unknown270, 0x270);
+	assert_offsetof(StTerrain, unknown214, 0x214);
+	assert_offsetof(StTerrain, minHeight, 0x2D4);
 	assert_offsetof(StTerrain, unknown2E0, 0x2E0);
 
 	struct LoadDefSet
@@ -7672,9 +7794,14 @@ namespace zonetool::t10
 	{
 		char unknown0[0x20];
 		ParticleCurveDef fadeCurveDef;
-		char unknown30[0x30];
+		char unknown30[0x20];
+		std::uint64_t flags;
+		float unknown58;
+		unsigned int unknown5C;
 		unsigned int unknown60;
-		char unknown64[0xC];
+		float unknown64;
+		unsigned int unknown68;
+		unsigned int unknown6C;
 	}; assert_sizeof(ParticleEmitterProperties, 0x70);
 
 	struct ParticleEmitterDef
@@ -7683,7 +7810,9 @@ namespace zonetool::t10
 		ParticleStateDef* stateDefs;
 		char unknown10[8];
 		int numStates;
-		char unknown1C[0x33];
+		char unknown1C[4];
+		float particleLife[2];
+		char unknown28[0x27];
 		unsigned char numUnknown50;
 		unsigned int* unknown50;
 		unsigned int* unknown58;
@@ -7735,46 +7864,41 @@ namespace zonetool::t10
 		bool disabled;
 	}; assert_sizeof(ParticleModuleGroupDef, 0x10);
 
-	enum PARTICLE_MODULE_FLAG : std::uint32_t
+	enum ParticleModuleFlags : std::uint32_t
 	{
-		PARTICLE_MODULE_FLAG_UNKNOWN_200 = 0x200,
-		PARTICLE_MODULE_FLAG_USE_OCCLUSION_QUERY_WORLD_SIZE = 0x4000,
+		PARTICLE_MODULE_FLAG_DISABLED = 0x1,
+		PARTICLE_MODULE_FLAG_RANDOM_CURVES = 0x10,
+		PARTICLE_MODULE_FLAG_AXIS_CURVES = 0x20,
+		PARTICLE_MODULE_FLAG_UNKNOWN_80 = 0x80,
+	};
+
+	enum ParticleModuleType : std::uint16_t
+	{
+		PARTICLE_MODULE_INIT_ATLAS = 0x0,
+		PARTICLE_MODULE_INIT_ATTRIBUTES = 0x1,
+		PARTICLE_MODULE_INIT_DECAL = 0x5,
+		PARTICLE_MODULE_INIT_DISMEMBER = 0x6,
+		PARTICLE_MODULE_INIT_FLARE = 0x7,
+		PARTICLE_MODULE_COMPUTE = 0x8,
+		PARTICLE_MODULE_INIT_LIGHT_OMNI = 0xD,
+		PARTICLE_MODULE_INIT_LIGHT_SPOT = 0xE,
+		PARTICLE_MODULE_INIT_MATERIAL = 0xF,
+		PARTICLE_MODULE_INIT_MAYHEM = 0x10,
+		PARTICLE_MODULE_INIT_MODEL = 0x12,
+		PARTICLE_MODULE_INIT_PARTICLE_SIM = 0x16,
+		PARTICLE_MODULE_INIT_RUNNER = 0x1C,
+		PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH = 0x23,
+		PARTICLE_MODULE_INIT_VECTOR_FIELD = 0x29,
+		PARTICLE_MODULE_COLOR_GRAPH = 0x2D,
+		PARTICLE_MODULE_EMISSIVE_GRAPH = 0x30,
+		PARTICLE_MODULE_PHYSICS_FX = 0x38,
+		PARTICLE_MODULE_SIZE_GRAPH = 0x3F,
 	};
 
 	struct ParticleModule
 	{
-		unsigned int m_flags;
+		unsigned int flags;
 	}; assert_sizeof(ParticleModule, 0x4);
-
-	struct ParticleModuleInitAtlas : ParticleModule
-	{
-		int m_startFrame;
-		int m_loopCount;
-		bool m_randomIndex;
-		bool m_playOverLife;
-		unsigned char unknown[2];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleInitAtlas, 0x30);
-
-	struct ParticleModuleInitAttributes : ParticleModule
-	{
-		bool m_useNonUniformInterpolationForColor;
-		bool m_useNonUniformInterpolationForSize;
-		unsigned char unknown[10];
-		float4 m_sizeMin;
-		float4 m_sizeMax;
-		float4 m_colorMin;
-		float4 m_colorMax;
-		float4 m_velocityMin;
-		float4 m_velocityMax;
-	}; assert_sizeof(ParticleModuleInitAttributes, 0x70);
-
-	enum ParticleModuleInitBeamFlags : std::int32_t
-	{
-		PARTICLE_MODULE_INIT_BEAM_FLAG_TILE = 0x1,
-		PARTICLE_MODULE_INIT_BEAM_FLAG_USE_CURVE_POINTS = 0x2,
-		PARTICLE_MODULE_INIT_BEAM_FLAG_CAMERA_FACING = 0x4,
-	};
 
 	struct ParticleLinkedAssetListDef
 	{
@@ -7782,829 +7906,259 @@ namespace zonetool::t10
 		int numAssets;
 	}; assert_sizeof(ParticleLinkedAssetListDef, 0x10);
 
-	struct ParticleModuleInitBeam : ParticleModule
+	struct ParticleModuleAngleGraph
 	{
-		ParticleModuleInitBeamFlags m_beamFlags;
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		float m_splitDistance;
-		float m_scrollRateUV;
-		unsigned int unknown[8];
-		float4 m_endPos;
-		unsigned int unknown1[4];
-		float4 m_curvePoint1;
-		unsigned int unknown2[4];
-	}; assert_sizeof(ParticleModuleInitBeam, 0x80);
+		unsigned int flags;
+		unsigned int unknown4;
+		ParticleCurveDef* curves;
+		float scales[6];
+		char unknown28[8];
+	}; assert_sizeof(ParticleModuleAngleGraph, 0x30);
 
-	struct ParticleModuleInitCameraOffset : ParticleModule
+	struct ParticleModuleScalarGraph
 	{
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleInitCameraOffset, 0x10);
+		unsigned int flags;
+		unsigned int unknown4;
+		ParticleCurveDef* curves;
+		float scales[2];
+		char unknown18[8];
+	}; assert_sizeof(ParticleModuleScalarGraph, 0x20);
 
-	struct ParticleModuleInitCloud : ParticleModule
+	struct ParticleModuleColorGraph
 	{
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleInitCloud, 0x10);
+		unsigned int flags;
+		unsigned int unknown4;
+		ParticleCurveDef* curves;
+		float scales[8];
+	}; assert_sizeof(ParticleModuleColorGraph, 0x30);
 
-	struct ParticleModuleInitDecal : ParticleModule
+	struct ParticleModuleEmissiveGraph
 	{
-		unsigned short m_fadeInTime;
-		unsigned short m_fadeOutTime;
-		unsigned short m_lerpWaitTime;
-		unsigned short m_lerpTime;
-		unsigned char unknownC;
-		unsigned char m_projectionAxis;
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		float4 m_lerpColor;
+		unsigned int flags;
+		unsigned int unknown4;
+		ParticleCurveDef* curves;
+		float scales[10];
+		char unknown38[8];
+	}; assert_sizeof(ParticleModuleEmissiveGraph, 0x40);
+
+	struct ParticleModuleVectorGraph
+	{
+		unsigned int flags;
+		unsigned int unknown4;
+		ParticleCurveDef* curves;
+		float scales[6];
+		char unknown28[0x28];
+	}; assert_sizeof(ParticleModuleVectorGraph, 0x50);
+
+	struct ParticleModuleInitAtlas
+	{
+		unsigned int flags;
+		unsigned int unknown4;
+		int unknown8;
+		bool unknownC;
+		bool playOverLife;
+		char unknownE[0xA];
+		ParticleCurveDef* curves;
+		float scales[2];
+		char unknown28[8];
+	}; assert_sizeof(ParticleModuleInitAtlas, 0x30);
+
+	struct ParticleModuleInitAttributes
+	{
+		unsigned int flags;
+		char unknown4[0xC];
+		vec4_t sizeMin;
+		vec4_t sizeMax;
+		vec4_t colorMin;
+		vec4_t colorMax;
+		vec4_t velocityMin;
+		vec4_t velocityMax;
+		ParticleCurveDef curves[2];
+	}; assert_sizeof(ParticleModuleInitAttributes, 0x90);
+
+	struct ParticleModuleInitDecal
+	{
+		unsigned int flags;
+		char unknown4[8];
+		unsigned int decalFlags;
+		ParticleLinkedAssetListDef linkedAssets;
+		char unknown20[0x10];
 	}; assert_sizeof(ParticleModuleInitDecal, 0x30);
 
-	struct ParticleModuleInitFlare : ParticleModule
+	struct ParticleSimulationDef
 	{
-		float m_position;
-		unsigned int unknown;
-		unsigned int m_flareFlags;
-		float4 m_direction;
-		ParticleFloatRange m_depthScaleRange;
-		ParticleFloatRange m_depthScaleValue;
-		ParticleFloatRange m_radialRot;
-		ParticleFloatRange m_radialScaleX;
-		ParticleFloatRange m_radialScaleY;
-		unsigned int unknown1[2];
-		ParticleCurveDef m_curves[4];
-	}; assert_sizeof(ParticleModuleInitFlare, 0x90);
-
-	struct ParticleModuleInitGeoTrail : ParticleModule
-	{
-		unsigned int m_numPointsMax;
-		float m_splitDistance;
-		float m_splitAngle;
-		float m_centerOffset;
-		unsigned int m_numSheets;
-		float m_fadeInDistance;
-		float m_fadeOutDistance;
-		float m_tileDistance;
-		ParticleFloatRange m_tileOffset;
-		float m_scrollTime;
-		bool m_useLocalVelocity;
-		bool m_useVerticalTexture;
-		bool m_cameraFacing;
-		bool m_fixLeadingEdge;
-		bool m_clampUVs;
-		unsigned char unknown[11];
-	}; assert_sizeof(ParticleModuleInitGeoTrail, 0x40);
-
-	struct ParticleModuleInitKillWrapBox : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_bounds;
-		float4 m_offset;
-	}; assert_sizeof(ParticleModuleInitKillWrapBox, 0x30);
-
-	struct ParticleModuleInitLightOmni : ParticleModule
-	{
-		bool m_disableVolumetric;
-		bool m_disableShadowMap;
-		bool m_disableDynamicShadows;
-		bool m_scriptScale;
-		ParticleLinkedAssetListDef m_linkedAssetList;
+		char unknown0[8];
+		float unknown8[3];
+		unsigned int flags;
 		unsigned int unknown18;
-		float m_fovOuter;
-		float m_fovInner;
-		float m_bulbRadius;
-		float m_bulbLength;
-		float m_distanceFalloff;
-		float m_brightness;
-		float m_intensityUV;
-		float m_intensityIR;
-		float m_intensityHeat;
-		float unknown40[2];
-		float m_shadowBias;
-		float m_toneMappingScaleFactor;
-		float unknown50[2];
-	}; assert_sizeof(ParticleModuleInitLightOmni, 0x58);
-
-	struct ParticleModuleInitLightSpot : ParticleModule
-	{
-		bool m_disableVolumetric;
-		bool m_disableShadowMap;
-		bool m_disableDynamicShadows;
-		bool m_scriptScale;
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		float m_fovOuter;
-		float m_fovInner;
-		float m_bulbRadius;
-		float m_bulbLength;
-		float m_distanceFalloff;
-		float m_fovCollimation;
-		float m_brightness;
-		float m_intensityUV;
-		float m_intensityIR;
-		float m_intensityHeat;
-		float unknown40[2];
-		float m_shadowBias;
-		float m_shadowNearPlane;
-		float m_toneMappingScaleFactor;
-		unsigned int unknown54;
-		float unknown58[2];
-	}; assert_sizeof(ParticleModuleInitLightSpot, 0x60);
-
-	enum ParticleRenderOptions : std::int32_t
-	{
-		PARTICLE_RENDER_OPTION_NONE = 0x0,
-		PARTICLE_RENDER_OPTION_THERMAL_VIEW_ONLY = 0x1,
-		PARTICLE_RENDER_OPTION_THERMAL_VIEW_NEVER = 0x2,
-		PARTICLE_RENDER_OPTION_COUNT = 0x3,
-	};
-
-	enum ParticleShaderGraphOptions : std::int32_t
-	{
-		PARTICLE_SHADER_GRAPH_NONE = 0x0,
-		PARTICLE_SHADER_GRAPH_DEPTHSCAN = 0x1,
-		PARTICLE_SHADER_GRAPH_SPHERICALZ = 0x2,
-		PARTICLE_SHADER_GRAPH_OPTION_COUNT = 0x3,
-	};
-
-	struct Particle_MaterialData
-	{
-		vec4_t falloffParms;
-		vec4_t opaqueColor;
-		vec4_t transparentColor;
-		vec2_t beamParms;
-		vec2_t unknown38;
-		vec4_t alphaDissolveParms;
-		vec4_t featherParms0;
-		vec4_t regionHighlightParms;
-		vec4_t depthScanColor;
-		vec4_t depthScanOutlineColor;
-		vec4_t unknown90;
-		vec4_t unknownA0;
-		vec2_t thermalParams;
-		float anisotropy;
-		unsigned int featureEnabledFlags;
-	}; assert_sizeof(Particle_MaterialData, 0xC0);
-
-	struct ParticleModuleInitMaterial : ParticleModule
-	{
-		ParticleRenderOptions m_renderOptions;
-		ParticleShaderGraphOptions m_shaderGraphOptions;
-		unsigned int unknown;
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		Particle_MaterialData m_materialData;
-	}; assert_sizeof(ParticleModuleInitMaterial, 0xE0);
-
-	enum ParticleMirrorTextureType : std::int32_t
-	{
-		PARTICLE_MIRROR_TEXTURE_TYPE_NONE = 0x0,
-		PARTICLE_MIRROR_TEXTURE_TYPE_STANDARD = 0x1,
-		PARTICLE_MIRROR_TEXTURE_TYPE_RANDOM = 0x2,
-		PARTICLE_MIRROR_TEXTURE_TYPE_COUNT = 0x3,
-	};
-
-	struct ParticleModuleInitMirrorTexture : ParticleModule
-	{
-		ParticleMirrorTextureType m_mirrorHorizontal;
-		ParticleMirrorTextureType m_mirrorVertical;
-		unsigned int unknown;
-	}; assert_sizeof(ParticleModuleInitMirrorTexture, 0x10);
-
-	struct ParticleModuleInitModel : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleInitModel, 0x20);
-
-	struct ParticleModuleInitOcclusionQuery : ParticleModule
-	{
-		float m_depthBias;
-		float m_fadeInTime;
-		float m_fadeOutTime;
-		ParticleFloatRange m_scale;
-		vec2_t m_worldSize;
-		unsigned int unknown[4];
-	}; assert_sizeof(ParticleModuleInitOcclusionQuery, 0x30);
-
-	struct ParticleModuleInitOrientedSprite : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_orientationQuat;
-	}; assert_sizeof(ParticleModuleInitOrientedSprite, 0x20);
-
-	struct ParticleModuleInitParticleSim : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleInitParticleSim, 0x20);
-
-	struct ParticleModuleUnknown11 : ParticleModule
-	{
-		unsigned char unknown[0x2C];
-	}; assert_sizeof(ParticleModuleUnknown11, 0x30);
-
-	struct ParticleModuleInitPlayerFacing : ParticleModule
-	{
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleInitPlayerFacing, 0x10);
-
-	enum ParticleRelativeVelocityType : std::int32_t
-	{
-		PARTICLE_RELATIVE_VELOCITY_TYPE_LOCAL = 0x0,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_WORLD = 0x1,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_RELATIVE_TO_EFFECT_ORIGIN = 0x2,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_COUNT = 0x3,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_LOCAL_WITH_BOLT_INFO = 0x3,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_WORLD_WITH_BOLT_INFO = 0x4,
-		PARTICLE_RELATIVE_VELOCITY_TYPE_RELATIVE_TO_EFFECT_ORIGIN_WITH_BOLT_INFO = 0x5,
-	};
-
-	struct ParticleModuleInitRelativeVelocity : ParticleModule
-	{
-		ParticleRelativeVelocityType m_velocityType;
-		bool m_useBoltInfo;
-		unsigned char unknown[7];
-	}; assert_sizeof(ParticleModuleInitRelativeVelocity, 0x10);
-
-	struct ParticleModuleInitRotation : ParticleModule
-	{
-		ParticleFloatRange m_rotationAngle;
-		ParticleFloatRange m_rotationRate;
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleInitRotation, 0x20);
-
-	struct ParticleModuleInitRotation3D : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_rotationAngleMin;
-		float4 m_rotationAngleMax;
-		float4 m_rotationRateMin;
-		float4 m_rotationRateMax;
-	}; assert_sizeof(ParticleModuleInitRotation3D, 0x50);
-
-	struct ParticleModifier
-	{
-		float4 min;
-		float4 max;
-	}; assert_sizeof(ParticleModifier, 0x20);
-
-	struct ParticleModuleInitRunner : ParticleModule
-	{
-		bool m_attachToParent;
-		bool m_stopChildOnDeath;
-		bool m_killChildOnDeath;
-		bool m_legacyOrientationVelocity;
-		bool m_legacyOrientationRotation;
-		unsigned char unknown;
-		unsigned char m_useOrientationOptions;
-		unsigned char m_useScaleOptions;
-		unsigned char m_useVelocityOptions;
-		unsigned char unknown1[3];
-		ParticleModifier m_scaleModifier;
-		ParticleModifier m_velocityModifier;
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleInitRunner, 0x60);
-
-	struct ParticleModuleInitSound : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleInitSound, 0x20);
-
-	struct ParticleModuleInitSpawn : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[1];
-	}; assert_sizeof(ParticleModuleInitSpawn, 0x20);
-
-	struct ParticleModuleInitSpawnShape : ParticleModule
-	{
-		unsigned char m_axisFlags;
-		unsigned char m_spawnFlags;
-		unsigned char m_normalAxis;
-		unsigned char m_spawnType;
-		float m_volumeCubeRoot;
-		unsigned int unknown;
-		float4 m_calculationOffset;
-		float4 m_offset;
-	}; assert_sizeof(ParticleModuleInitSpawnShape, 0x30);
-
-	struct ParticleModuleInitSpawnShapeBox : ParticleModuleInitSpawnShape
-	{
-		float4 m_dimensionsMin;
-		float4 m_dimensionsMax;
-		ParticleCurveDef m_curves[6];
-		unsigned int unknown[4];
-	}; assert_sizeof(ParticleModuleInitSpawnShapeBox, 0xC0);
-	assert_offsetof(ParticleModuleInitSpawnShapeBox, m_curves, 0x50);
-
-	struct ParticleModuleInitSpawnShapeCylinder : ParticleModuleInitSpawnShape
-	{
-		bool m_hasRotation;
-		bool m_rotateCalculatedOffset;
-		unsigned char unknown[2];
-		float m_halfHeight;
-		ParticleFloatRange m_radius;
-		float4 m_directionQuat;
-		ParticleCurveDef m_curves[5];
-	}; assert_sizeof(ParticleModuleInitSpawnShapeCylinder, 0xA0);
-
-	struct ParticleModuleInitSpawnShapeEllipsoid : ParticleModuleInitSpawnShape
-	{
-		float4 m_radiusMin;
-		float4 m_radiusMax;
-		ParticleCurveDef m_curves[6];
-	}; assert_sizeof(ParticleModuleInitSpawnShapeEllipsoid, 0xB0);
-
-	struct ParticleModuleInitSpawnShapeMesh : ParticleModuleInitSpawnShape
-	{
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		ParticleSpawnMeshAssetDef* m_meshAssetData;
-		unsigned int m_numMeshAssets;
-		unsigned int unknown;
-		ParticleCurveDef m_curves[3];
-	}; assert_sizeof(ParticleModuleInitSpawnShapeMesh, 0x80);
-	assert_offsetof(ParticleModuleInitSpawnShapeMesh, m_linkedAssetList, 0x30);
-
-	struct ParticleModuleInitSpawnShapeSphere : ParticleModuleInitSpawnShape
-	{
-		ParticleFloatRange m_radius;
-		unsigned int unknown[2];
-		ParticleCurveDef m_curves[4];
-	}; assert_sizeof(ParticleModuleInitSpawnShapeSphere, 0x80);
-
-	struct ParticleModuleInitTail : ParticleModule
-	{
-		unsigned short m_averagePastVelocities;
-		unsigned short m_maxParentSpeed;
-		bool m_tailLeading;
-		bool m_scaleWithVelocity;
-		unsigned char unknown[22];
-	}; assert_sizeof(ParticleModuleInitTail, 0x20);
-
-	struct ParticleModuleInitVectorField : ParticleModule
-	{
-		unsigned int unknown[7];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleInitVectorField, 0x30);
-
-	struct ParticleModuleInitVolumetric : ParticleModule
-	{
-		unsigned int unknown[7];
-	}; assert_sizeof(ParticleModuleInitVolumetric, 0x20);
-
-	struct ParticleModuleInitDismember : ParticleModule
-	{
-		unsigned int m_chance;
-		unsigned int unknown[2];
-	}; assert_sizeof(ParticleModuleInitDismember, 0x10);
-
-	struct ParticleModuleUnknown22 : ParticleModule
-	{
-		unsigned char unknown[0x1C];
-	}; assert_sizeof(ParticleModuleUnknown22, 0x20);
-
-	struct ParticleModuleUnknown23 : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModuleUnknown23, 0x40);
-
-	struct ParticleModuleUnknown24 : ParticleModule
-	{
-		unsigned char unknown[0x1C];
-	}; assert_sizeof(ParticleModuleUnknown24, 0x20);
-
-	struct ParticleModuleUnknown25 : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[8];
-		unsigned char unknown2[0x20];
-	}; assert_sizeof(ParticleModuleUnknown25, 0xB0);
-
-	struct ParticleModuleColorGraph : ParticleModule
-	{
-		bool firstCurve;
-		bool m_modulateColorByAlpha;
-		unsigned char unknown[10];
-		ParticleCurveDef m_curves[8];
-	}; assert_sizeof(ParticleModuleColorGraph, 0x90);
-
-	struct ParticleModuleColorLerp : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_colorBegin;
-		float4 m_colorEnd;
-	}; assert_sizeof(ParticleModuleColorLerp, 0x30);
-
-	struct ParticleModuleEmissionGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleEmissionGraph, 0x30);
-
-	struct ParticleModuleEmissiveGraph : ParticleModule
-	{
-		bool firstCurve;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[10];
-	}; assert_sizeof(ParticleModuleEmissiveGraph, 0xB0);
-
-	struct ParticleModuleShaderGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[12];
-	}; assert_sizeof(ParticleModuleShaderGraph, 0xD0);
-
-	struct ParticleModuleForce : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_forceMin;
-		float4 m_forceMax;
-	}; assert_sizeof(ParticleModuleForce, 0x30);
-
-	struct ParticleModuleForceDragGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleForceDragGraph, 0x30);
-
-	struct ParticleModuleGravity : ParticleModule
-	{
-		ParticleFloatRange m_gravityPercentage;
-		unsigned int unknown;
-	}; assert_sizeof(ParticleModuleGravity, 0x10);
-
-	struct ParticleModuleIntensityGraph : ParticleModule
-	{
-		bool firstCurve;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleIntensityGraph, 0x30);
-
-	struct ParticleModuleTemperatureGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleTemperatureGraph, 0x30);
-
-	struct ParticleModuleParentVelocityGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleParentVelocityGraph, 0x30);
-
-	struct ParticleModuleUnknown2C : ParticleModule
-	{
-		unsigned char unknown[0x2C];
-		ParticleCurveDef m_curves[6];
-	}; assert_sizeof(ParticleModuleUnknown2C, 0x90);
-
-	struct ParticleModulePhysicsLight : ParticleModule
-	{
-		bool m_ignoreEmitterOrientation;
-		bool m_useSurfaceType;
-		unsigned char unknown[10];
-		ParticleLinkedAssetListDef m_linkedAssetList;
-	}; assert_sizeof(ParticleModulePhysicsLight, 0x20);
-
-	struct ParticleModulePhysicsRayCast : ParticleModule
-	{
-		ParticleFloatRange m_bounce;
-		Bounds m_bounds;
-		bool m_useItemClip;
-		bool m_useSurfaceType;
-		bool m_collideWithWater;
-		bool m_ignoreContentItem;
-		unsigned int unknown[2];
-	}; assert_sizeof(ParticleModulePhysicsRayCast, 0x30);
-
-	struct ParticleModulePositionGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[6];
-	}; assert_sizeof(ParticleModulePositionGraph, 0x70);
-
-	struct ParticleModuleRotationGraph : ParticleModule
-	{
-		bool m_useRotationRate;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleRotationGraph, 0x30);
-
-	struct ParticleModuleRotationGraph3D : ParticleModule
-	{
-		bool m_useRotationRate;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[6];
-	}; assert_sizeof(ParticleModuleRotationGraph3D, 0x70);
-
-	struct ParticleModuleScaleByDistance : ParticleModule
-	{
-		float m_maxDistance;
-		unsigned int unknown[2];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleScaleByDistance, 0x30);
-
-	struct ParticleModuleSizeGraph : ParticleModule
-	{
-		bool firstCurve;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[6];
-		float4 m_sizeBegin;
-		float4 m_sizeEnd;
-	}; assert_sizeof(ParticleModuleSizeGraph, 0x90);
-
-	struct ParticleModuleSizeLerp : ParticleModule
-	{
-		unsigned int unknown[3];
-		float4 m_sizeBegin;
-		float4 m_sizeEnd;
-	}; assert_sizeof(ParticleModuleSizeLerp, 0x30);
-
-	struct ParticleModuleVelocityGraph : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[6];
-		float4 m_velocityBegin;
-		float4 m_velocityEnd;
-	}; assert_sizeof(ParticleModuleVelocityGraph, 0x90);
-
-	struct ParticleModuleVectorFieldGraph : ParticleModule
-	{
-		bool firstCurve;
-		unsigned char unknown[11];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleVectorFieldGraph, 0x30);
-
-	struct ParticleModuleUnknown3C : ParticleModule
-	{
-		unsigned int unknown[3];
-		ParticleCurveDef m_curves[2];
-	}; assert_sizeof(ParticleModuleUnknown3C, 0x30);
-
-	struct ParticleModuleTestEventHandlerData
-	{
-		ParticleLinkedAssetListDef m_linkedAssetList;
-		unsigned int m_nextState;
-		bool m_kill;
-		unsigned int unknown[2];
-	}; assert_sizeof(ParticleModuleTestEventHandlerData, 0x20);
-
-	struct ParticleModuleTest : ParticleModule
-	{
-		unsigned short m_moduleIndex;
-		unsigned char m_useOrientationOptions;
-		unsigned char m_useScaleOptions;
-		unsigned char m_useVelocityOptions;
-		unsigned char unknown[7];
-		ParticleModifier m_scaleModifier;
-		ParticleModifier m_velocityModifier;
-		ParticleModuleTestEventHandlerData m_eventHandlerData;
-	}; assert_sizeof(ParticleModuleTest, 0x70);
-	assert_offsetof(ParticleModuleTest, m_eventHandlerData, 0x50);
-
-	struct ParticleModuleTestAge : ParticleModuleTest
-	{
-		float m_age;
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleTestAge, 0x80);
-
-	struct ParticleModuleTestBirth : ParticleModuleTest
-	{
-	}; assert_sizeof(ParticleModuleTestBirth, 0x70);
-
-	struct ParticleModuleTestDeath : ParticleModuleTest
-	{
-	}; assert_sizeof(ParticleModuleTestDeath, 0x70);
-
-	struct ParticleModuleTestGravity : ParticleModuleTest
-	{
-		unsigned int unknown[4];
-	}; assert_sizeof(ParticleModuleTestGravity, 0x80);
-
-	struct ParticleModuleTestImpact : ParticleModuleTest
-	{
-		unsigned int m_impactDirection;
-		unsigned int unknown[3];
-	}; assert_sizeof(ParticleModuleTestImpact, 0x80);
-
-	struct ParticleModuleTestPos : ParticleModuleTest
-	{
-		unsigned int unknown[4];
-	}; assert_sizeof(ParticleModuleTestPos, 0x80);
-
-	struct ParticleModuleTestTimeInState : ParticleModuleTest
-	{
-		ParticleFloatRange m_timeInState;
-		unsigned int unknown[2];
-	}; assert_sizeof(ParticleModuleTestTimeInState, 0x80);
-
-	union ParticleModuleTypeDef
-	{
-		ParticleModule moduleBase;
-		ParticleModuleInitAtlas initAtlas;
-		ParticleModuleInitAttributes initAttributes;
-		ParticleModuleInitBeam initBeam;
-		ParticleModuleInitCameraOffset initCameraOffset;
-		ParticleModuleInitCloud initCloud;
-		ParticleModuleInitDecal initDecal;
-		ParticleModuleInitFlare initFlare;
-		ParticleModuleInitGeoTrail initGeoTrail;
-		ParticleModuleInitKillWrapBox initKillWrapBox;
-		ParticleModuleInitLightOmni initLightOmni;
-		ParticleModuleInitLightSpot initLightSpot;
-		ParticleModuleInitMaterial initMaterial;
-		ParticleModuleInitMirrorTexture initMirrorTexture;
-		ParticleModuleInitModel initModel;
-		ParticleModuleInitOcclusionQuery initOcclusionQuery;
-		ParticleModuleInitOrientedSprite initOrientedSprite;
-		ParticleModuleInitParticleSim initParticleSim;
-		ParticleModuleUnknown11 unknown11;
-		ParticleModuleInitPlayerFacing initPlayerFacing;
-		ParticleModuleInitRelativeVelocity initRelativeVelocity;
-		ParticleModuleInitRotation initRotation;
-		ParticleModuleInitRotation3D initRotation3D;
-		ParticleModuleInitRunner initRunner;
-		ParticleModuleInitSound initSound;
-		ParticleModuleInitSpawn initSpawn;
-		ParticleModuleInitSpawnShapeBox initSpawnShapeBox;
-		ParticleModuleInitSpawnShapeCylinder initSpawnShapeCylinder;
-		ParticleModuleInitSpawnShapeEllipsoid initSpawnShapeEllipsoid;
-		ParticleModuleInitSpawnShapeMesh initSpawnShapeMesh;
-		ParticleModuleInitSpawnShapeSphere initSpawnShapeSphere;
-		ParticleModuleInitTail initTail;
-		ParticleModuleInitVectorField initVectorField;
-		ParticleModuleInitVolumetric initVolumetric;
-		ParticleModuleInitDismember initDismember;
-		ParticleModuleUnknown22 unknown22;
-		ParticleModuleUnknown23 unknown23;
-		ParticleModuleUnknown24 unknown24;
-		ParticleModuleUnknown25 unknown25;
-		ParticleModuleColorGraph colorGraph;
-		ParticleModuleColorLerp colorLerp;
-		ParticleModuleEmissionGraph emissionGraph;
-		ParticleModuleEmissiveGraph emissiveGraph;
-		ParticleModuleShaderGraph shaderGraph;
-		ParticleModuleForce force;
-		ParticleModuleForceDragGraph forceDragGraph;
-		ParticleModuleGravity gravity;
-		ParticleModuleIntensityGraph intensityGraph;
-		ParticleModuleTemperatureGraph temperatureGraph;
-		ParticleModuleParentVelocityGraph parentVelocityGraph;
-		ParticleModuleUnknown2C unknown2C;
-		ParticleModulePhysicsLight physicsLight;
-		ParticleModulePhysicsRayCast physicsRayCast;
-		ParticleModulePositionGraph positionGraph;
-		ParticleModuleRotationGraph rotationGraph;
-		ParticleModuleRotationGraph3D rotationGraph3D;
-		ParticleModuleScaleByDistance scaleByDistance;
-		ParticleModuleSizeGraph sizeGraph;
-		ParticleModuleSizeLerp sizeLerp;
-		ParticleModuleVelocityGraph velocityGraph;
-		ParticleModuleVectorFieldGraph vectorFieldGraph;
-		ParticleModuleUnknown3C unknown3C;
-		ParticleModuleTestAge testAge;
-		ParticleModuleTestBirth testBirth;
-		ParticleModuleTestDeath testDeath;
-		ParticleModuleTestGravity testGravity;
-		ParticleModuleTestImpact testImpact;
-		ParticleModuleTestPos testPos;
-		ParticleModuleTestTimeInState testTimeInState;
-	}; assert_sizeof(ParticleModuleTypeDef, 0xE0);
-
-	enum ParticleModuleType : std::uint16_t
-	{
-		PARTICLE_MODULE_INIT_ATLAS = 0x0,
-		PARTICLE_MODULE_INIT_ATTRIBUTES = 0x1,
-		PARTICLE_MODULE_INIT_BEAM = 0x2,
-		PARTICLE_MODULE_INIT_CAMERA_OFFSET = 0x3,
-		PARTICLE_MODULE_INIT_CLOUD = 0x4,
-		PARTICLE_MODULE_INIT_DECAL = 0x5,
-		PARTICLE_MODULE_INIT_FLARE = 0x6,
-		PARTICLE_MODULE_INIT_GEO_TRAIL = 0x7,
-		PARTICLE_MODULE_INIT_KILL_WRAP_BOX = 0x8,
-		PARTICLE_MODULE_INIT_LIGHT_OMNI = 0x9,
-		PARTICLE_MODULE_INIT_LIGHT_SPOT = 0xA,
-		PARTICLE_MODULE_INIT_MATERIAL = 0xB,
-		PARTICLE_MODULE_INIT_MIRROR_TEXTURE = 0xC,
-		PARTICLE_MODULE_INIT_MODEL = 0xD,
-		PARTICLE_MODULE_INIT_OCCLUSION_QUERY = 0xE,
-		PARTICLE_MODULE_INIT_ORIENTED_SPRITE = 0xF,
-		PARTICLE_MODULE_INIT_PARTICLE_SIM = 0x10,
-		PARTICLE_MODULE_UNKNOWN_11 = 0x11,
-		PARTICLE_MODULE_INIT_PLAYER_FACING = 0x12,
-		PARTICLE_MODULE_INIT_RELATIVE_VELOCITY = 0x13,
-		PARTICLE_MODULE_INIT_ROTATION = 0x14,
-		PARTICLE_MODULE_INIT_ROTATION_3D = 0x15,
-		PARTICLE_MODULE_INIT_RUNNER = 0x16,
-		PARTICLE_MODULE_INIT_SOUND = 0x17,
-		PARTICLE_MODULE_INIT_SPAWN = 0x18,
-		PARTICLE_MODULE_INIT_SPAWN_SHAPE_BOX = 0x19,
-		PARTICLE_MODULE_INIT_SPAWN_SHAPE_CYLINDER = 0x1A,
-		PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID = 0x1B,
-		PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH = 0x1C,
-		PARTICLE_MODULE_INIT_SPAWN_SHAPE_SPHERE = 0x1D,
-		PARTICLE_MODULE_INIT_TAIL = 0x1E,
-		PARTICLE_MODULE_INIT_VECTOR_FIELD = 0x1F,
-		PARTICLE_MODULE_INIT_VOLUMETRIC = 0x20,
-		PARTICLE_MODULE_INIT_DISMEMBER = 0x21,
-		PARTICLE_MODULE_UNKNOWN_22 = 0x22,
-		PARTICLE_MODULE_UNKNOWN_23 = 0x23,
-		PARTICLE_MODULE_UNKNOWN_24 = 0x24,
-		PARTICLE_MODULE_UNKNOWN_25 = 0x25,
-		PARTICLE_MODULE_UNKNOWN_26 = 0x26,
-		PARTICLE_MODULE_UNKNOWN_27 = 0x27,
-		PARTICLE_MODULE_COLOR_GRAPH = 0x28,
-		PARTICLE_MODULE_COLOR_LERP = 0x29,
-		PARTICLE_MODULE_EMISSION_GRAPH = 0x2A,
-		PARTICLE_MODULE_EMISSIVE_GRAPH = 0x2B,
-		PARTICLE_MODULE_SHADER_GRAPH = 0x2C,
-		PARTICLE_MODULE_FORCE = 0x2D,
-		PARTICLE_MODULE_UNKNOWN_2E = 0x2E,
-		PARTICLE_MODULE_FORCE_DRAG_GRAPH = 0x2F,
-		PARTICLE_MODULE_GRAVITY = 0x30,
-		PARTICLE_MODULE_INTENSITY_GRAPH = 0x31,
-		PARTICLE_MODULE_TEMPERATURE_GRAPH = 0x32,
-		PARTICLE_MODULE_PARENT_VELOCITY_GRAPH = 0x33,
-		PARTICLE_MODULE_PHYSICS_LIGHT = 0x34,
-		PARTICLE_MODULE_PHYSICS_RAY_CAST = 0x35,
-		PARTICLE_MODULE_POSITION_GRAPH = 0x36,
-		PARTICLE_MODULE_ROTATION_GRAPH = 0x37,
-		PARTICLE_MODULE_ROTATION_GRAPH_3D = 0x38,
-		PARTICLE_MODULE_SCALE_BY_DISTANCE = 0x39,
-		PARTICLE_MODULE_SIZE_GRAPH = 0x3A,
-		PARTICLE_MODULE_SIZE_LERP = 0x3B,
-		PARTICLE_MODULE_VELOCITY_GRAPH = 0x3C,
-		PARTICLE_MODULE_VECTOR_FIELD_GRAPH = 0x3D,
-		PARTICLE_MODULE_UNKNOWN_3E = 0x3E,
-		PARTICLE_MODULE_UNKNOWN_3F = 0x3F,
-		PARTICLE_MODULE_TEST_AGE = 0x40,
-		PARTICLE_MODULE_TEST_BIRTH = 0x41,
-		PARTICLE_MODULE_TEST_DEATH = 0x42,
-		PARTICLE_MODULE_TEST_GRAVITY = 0x43,
-		PARTICLE_MODULE_TEST_IMPACT = 0x44,
-		PARTICLE_MODULE_TEST_POS = 0x45,
-		PARTICLE_MODULE_TEST_TIME_IN_STATE = 0x46,
-		PARTICLE_MODULE_UNKNOWN_47 = 0x47,
-		PARTICLE_MODULE_TEST_BEGIN = 0x40,
-		PARTICLE_MODULE_TEST_END = 0x47,
-		PARTICLE_MODULE_COUNT = 0x48,
-	};
-
-	template <std::size_t offset>
-	struct ParticleModuleLinkedAssetsAt
-	{
-		char unknown[offset];
-		ParticleLinkedAssetListDef linkedAssets;
-	};
-
-	template <std::size_t offset, std::size_t count>
-	struct ParticleModuleCurvesAt
-	{
-		char unknown[offset];
-		ParticleCurveDef curves[count];
-	};
-
-	struct ParticleModuleSpawnMeshData
-	{
-		char unknown0[0x40];
-		ParticleSpawnMeshAssetDef* meshAssetData;
-		unsigned int numMeshAssets;
-	};
-
-	struct ParticleModuleComputeData
-	{
-		char unknown0[0x30];
-		unsigned char* data;
-		unsigned int dataSize;
-	};
-
-	union ParticleModuleData
-	{
-		char bytes[0x110];
-		ParticleModuleLinkedAssetsAt<0x8> linkedAssetsAt8;
-		ParticleModuleLinkedAssetsAt<0x10> linkedAssetsAt10;
-		ParticleModuleLinkedAssetsAt<0x20> linkedAssetsAt20;
-		ParticleModuleLinkedAssetsAt<0x30> linkedAssetsAt30;
-		ParticleModuleLinkedAssetsAt<0x50> linkedAssetsAt50;
-		ParticleModuleCurvesAt<0x10, 12> curvesAt10;
-		ParticleModuleCurvesAt<0x30, 6> curvesAt30;
-		ParticleModuleCurvesAt<0x40, 4> curvesAt40;
-		ParticleModuleCurvesAt<0x50, 6> curvesAt50;
-		ParticleModuleSpawnMeshData spawnMesh;
-		ParticleModuleComputeData compute;
-		ParticleModuleTypeDef typed;
-	}; assert_sizeof(ParticleModuleData, 0x110);
+		float unknown1C[3];
+		char unknown28[4];
+		float unknown2C[3];
+		float unknown38;
+		float unknown3C;
+		float unknown40[3];
+		float unknown4C[2];
+		float unknown54[2];
+		float unknown5C[2];
+		float unknown64[2];
+		char unknown6C[0x60];
+		float unknownCC;
+		float unknownD0[2];
+		char unknownD8[0xC];
+		unsigned short unknownE4;
+		unsigned short lastFrame;
+		char unknownE8[0x60];
+		char unknown148[8];
+		vec3_t velocityMin;
+		unsigned int unknown15C;
+		vec3_t velocityDelta;
+		unsigned int unknown16C;
+		float unknown170[3];
+		unsigned int unknown17C;
+		float unknown180[2];
+		float unknown188;
+		unsigned short samples[17][56];
+	}; assert_sizeof(ParticleSimulationDef, 0x8FC);
 
 	struct ParticleModuleCompute
 	{
-		char unknown0[0x40];
-		std::uint8_t* data;
+		unsigned int flags;
+		unsigned int mode;
+		unsigned int unknown8;
+		unsigned int unknownC;
+		unsigned int unknown10;
+		char unknown14[0x1C];
+		float unknown30;
+		char unknown34[0xC];
+		union
+		{
+			std::uint8_t* data;
+			ParticleSimulationDef* simulation;
+		};
 		unsigned int dataSize;
 		char unknown4C[4];
 	}; assert_sizeof(ParticleModuleCompute, 0x50);
 
+	struct ParticleModuleUnknown9
+	{
+		unsigned int flags;
+		unsigned int unknown4;
+		float unknown8[3];
+		unsigned int unknown14;
+		float unknown18[6];
+		char unknown30[2];
+		bool options[6];
+		char unknown38[8];
+	}; assert_sizeof(ParticleModuleUnknown9, 0x40);
+
+	struct ParticleModuleInitLightOmni
+	{
+		unsigned int flags;
+		bool unknown4;
+		bool unknown5;
+		bool unknown6;
+		bool unknown7;
+		ParticleLinkedAssetListDef linkedAssets;
+		float unknown18;
+		float fovOuter;
+		float unknown20;
+		float radius;
+		float bulbRadius;
+		float intensity;
+		float unknown30[4];
+		float unknown40[3];
+		float unknown4C;
+		float unknown50[2];
+		float unknown58[2];
+		Gobo* gobo;
+		char* goboData;
+	}; assert_sizeof(ParticleModuleInitLightOmni, 0x70);
+
+	struct ParticleModuleInitLightSpot
+	{
+		unsigned int flags;
+		bool unknown4;
+		bool unknown5;
+		bool unknown6;
+		bool unknown7;
+		ParticleLinkedAssetListDef linkedAssets;
+		float fovOuter;
+		float fovInner;
+		float radius;
+		float bulbRadius;
+		float intensity;
+		float unknown2C[2];
+		float unknown34;
+		float unknown38[4];
+		float unknown48[3];
+		float unknown54;
+		float unknown58;
+		float unknown5C;
+		float unknown60[2];
+		float unknown68[2];
+		Gobo* gobo;
+		char* goboData;
+	}; assert_sizeof(ParticleModuleInitLightSpot, 0x80);
+
+	struct ParticleModuleInitMaterial
+	{
+		char unknown0[0x10];
+		ParticleLinkedAssetListDef linkedAssets;
+		char unknown20[0x5C];
+		float unknown7C;
+		char unknown80[0x5C];
+		unsigned int unknownDC;
+		char unknownE0[0x30];
+	}; assert_sizeof(ParticleModuleInitMaterial, 0x110);
+
+	struct ParticleModuleUnknown19
+	{
+		unsigned int flags;
+		unsigned int unknown4;
+		bool options[4];
+		float unknownC;
+	}; assert_sizeof(ParticleModuleUnknown19, 0x10);
+
+	struct ParticleModuleUnknown33
+	{
+		unsigned int flags;
+		char unknown4[0x2C];
+		ParticleCurveDef* curves;
+		float scales[6];
+	}; assert_sizeof(ParticleModuleUnknown33, 0x50);
+
+	struct ParticleModuleUnknown43
+	{
+		char unknown0[0x10];
+		bool unknown10;
+		char unknown11[7];
+		ParticleCurveDef* curves;
+		float unknown20[4];
+	}; assert_sizeof(ParticleModuleUnknown43, 0x30);
+
 	struct ParticleModuleDef
 	{
-		std::uint8_t* moduleData;
+		union
+		{
+			std::uint8_t* moduleData;
+			ParticleModule* module;
+			ParticleModuleInitAtlas* atlas;
+			ParticleModuleInitAttributes* attributes;
+			ParticleModuleInitDecal* decal;
+			ParticleModuleCompute* compute;
+			ParticleModuleUnknown9* module9;
+			ParticleModuleInitLightOmni* lightOmni;
+			ParticleModuleInitLightSpot* lightSpot;
+			ParticleModuleInitMaterial* material;
+			ParticleModuleUnknown19* module19;
+			ParticleModuleUnknown33* module33;
+			ParticleModuleUnknown43* module43;
+			ParticleModuleScalarGraph* scalarGraph;
+			ParticleModuleColorGraph* colorGraph;
+			ParticleModuleEmissiveGraph* emissiveGraph;
+			ParticleModuleAngleGraph* angleGraph;
+			ParticleModuleVectorGraph* vectorGraph;
+		};
 		unsigned int* unknown8;
 		unsigned char numUnknown8;
 		char unknown11;
@@ -8888,6 +8442,25 @@ namespace zonetool::t10
 		SCRIPTABLE_STATE_UNKNOWN_4 = 0x4,
 	};
 
+	enum ScriptableEventType : std::uint32_t
+	{
+		SCRIPTABLE_EVENT_CONDITION = 0x4,
+		SCRIPTABLE_EVENT_RANDOM = 0x5,
+		SCRIPTABLE_EVENT_COLLISION = 0x8,
+		SCRIPTABLE_EVENT_UNKNOWN_9 = 0x9,
+		SCRIPTABLE_EVENT_SPAWN_MODEL = 0xA,
+		SCRIPTABLE_EVENT_ANIMATION = 0xB,
+		SCRIPTABLE_EVENT_UNKNOWN_E = 0xE,
+		SCRIPTABLE_EVENT_NOTETRACK = 0xF,
+		SCRIPTABLE_EVENT_PFX = 0x11,
+		SCRIPTABLE_EVENT_SOUND = 0x12,
+		SCRIPTABLE_EVENT_EXPLOSION = 0x13,
+		SCRIPTABLE_EVENT_CLIENT_VIEW_SELECTOR = 0x1E,
+		SCRIPTABLE_EVENT_APPLY_FORCE = 0x23,
+		SCRIPTABLE_EVENT_APPLY_ANGULAR_FORCE = 0x24,
+		SCRIPTABLE_EVENT_UNKNOWN_28 = 0x28,
+	};
+
 	enum ScriptableEventParamType : std::uint32_t
 	{
 		SCRIPTABLE_EVENT_PARAM_LIST = 0x2,
@@ -8901,6 +8474,9 @@ namespace zonetool::t10
 	};
 
 	struct ScriptableEventParam;
+	struct ScriptableEventNoteTrack;
+	struct ImpactFxTable;
+	struct AIObstacle;
 
 	struct ScriptableEventParamList
 	{
@@ -8921,6 +8497,109 @@ namespace zonetool::t10
 		char unknown18[0x10];
 	}; assert_sizeof(ScriptableEventParam, 0x28);
 
+	struct ScriptableEventConditionDef
+	{
+		unsigned int unknown0;
+		unsigned int numParams;
+		ScriptableEventParam* params;
+		unsigned int eventACount;
+		ScriptableEventDef* eventsA;
+		unsigned int eventBCount;
+		ScriptableEventDef* eventsB;
+		char unknown30[8];
+	}; assert_sizeof(ScriptableEventConditionDef, 0x38);
+
+	struct ScriptableEventRandomDef
+	{
+		float threshold;
+		unsigned int eventACount;
+		ScriptableEventDef* eventsA;
+		unsigned int eventBCount;
+		ScriptableEventDef* eventsB;
+		unsigned short eventStreamBufferOffsetServer;
+		unsigned short eventStreamBufferOffsetClient;
+	}; assert_sizeof(ScriptableEventRandomDef, 0x28);
+
+	struct ScriptableEventAnimationDef
+	{
+		XAnimParts* animation;
+		scr_string_t unknown8;
+		char unknownC[0x1C];
+		unsigned int eventAtEndCount;
+		ScriptableEventDef* eventsAtEnd;
+		char unknown38[0x10];
+	}; assert_sizeof(ScriptableEventAnimationDef, 0x48);
+
+	struct ScriptableEventNoteTrackDef
+	{
+		unsigned int noteTrackCount;
+		ScriptableEventNoteTrack* noteTracks;
+	}; assert_sizeof(ScriptableEventNoteTrackDef, 0x10);
+
+	struct ScriptableEventClientViewSelectorDef
+	{
+		unsigned int event1pCount;
+		ScriptableEventDef* events1p;
+		unsigned int event3pCount;
+		ScriptableEventDef* events3p;
+		char unknown20[8];
+	}; assert_sizeof(ScriptableEventClientViewSelectorDef, 0x28);
+
+	struct ScriptableEventCollisionDef
+	{
+		bool unknown0[4];
+		bool unknown4[4];
+		char unknown8[8];
+		PhysicsAsset* physicsAsset;
+		AIObstacle* aiObstacle;
+		XModel* model;
+	}; assert_sizeof(ScriptableEventCollisionDef, 0x28);
+
+	struct ScriptableEventUnknown9Def
+	{
+		bool unknown0[4];
+		bool unknown4[4];
+		char unknown8[8];
+		PhysicsAsset* physicsAsset;
+		AIObstacle* aiObstacle;
+	}; assert_sizeof(ScriptableEventUnknown9Def, 0x20);
+
+	struct ScriptableEventSpawnModelDef
+	{
+		bool unknown0[4];
+		bool unknown4[4];
+		char unknown8[8];
+		XModel* model;
+	}; assert_sizeof(ScriptableEventSpawnModelDef, 0x18);
+
+	struct ScriptableEventUnknownEDef
+	{
+		const char* unknown0;
+		char unknown8[0x10];
+	}; assert_sizeof(ScriptableEventUnknownEDef, 0x18);
+
+	struct ScriptableEventPFXDef
+	{
+		char unknown0[4];
+		unsigned char numUnknown28;
+		unsigned char numUnknown18;
+		char unknown6[0x12];
+		std::uint64_t* unknown18;
+		char unknown20[8];
+		std::uint64_t* unknown28;
+		char unknown30[8];
+		const char* unknown38;
+		char unknown40[0x28];
+		const char* unknown68;
+		ParticleSystemDef* effect;
+		char unknown78[0x18];
+		WeaponCompleteDef* weapon;
+		char unknown98[8];
+		ImpactFxTable* impactFxTable;
+		char unknownA8[0xC];
+		char unknownB4[0x1C];
+	}; assert_sizeof(ScriptableEventPFXDef, 0xD0);
+
 	struct ScriptableEventSoundDef
 	{
 		char unknown0[2];
@@ -8939,20 +8618,66 @@ namespace zonetool::t10
 		std::uint64_t soundAlias;
 		char unknown48[0x18];
 		MaterialSfxTable* materialSfxTable;
-		char unknown68[0x24];
+		std::uint64_t unknown68;
+		char unknown70[0x10];
+		WeaponCompleteDef* weapon;
+		char unknown88[4];
 		float unknown8C;
 		char unknown90[8];
 		float unknown98;
-		char unknown9C[0xC];
+		char unknown9C[8];
+		float unknownA4;
 		unsigned int unknownA8;
 		char unknownAC[4];
 	}; assert_sizeof(ScriptableEventSoundDef, 0xB0);
+
+	struct ScriptableEventExplosionDef
+	{
+		const char* tagName;
+		std::uint64_t unknown8;
+		WeaponCompleteDef* weapon;
+		float unknown18[13];
+		float unknown4C;
+		float unknown50[5];
+		bool unknown64[4];
+		bool unknown68[2];
+		char unknown6A[6];
+	}; assert_sizeof(ScriptableEventExplosionDef, 0x70);
+
+	struct ScriptableEventApplyForceDef
+	{
+		bool worldSpace;
+		bool randomRange;
+		vec3_t forcePos;
+		vec3_t forceVector;
+		vec3_t forcePos2;
+		vec3_t forceVector2;
+	}; assert_sizeof(ScriptableEventApplyForceDef, 0x34);
+
+	struct ScriptableEventApplyAngularForceDef
+	{
+		bool worldSpace;
+		bool randomRange;
+		vec3_t forceVector;
+		vec3_t forceVector2;
+	}; assert_sizeof(ScriptableEventApplyAngularForceDef, 0x1C);
+
+	struct ScriptableEventUnknown28Def
+	{
+		int unknown0;
+		int unknown4;
+		int unknown8;
+		char unknownC[2];
+		unsigned short eventStreamBufferOffset;
+	}; assert_sizeof(ScriptableEventUnknown28Def, 0x10);
 	assert_offsetof(ScriptableEventSoundDef, soundAlias, 0x40);
 	assert_offsetof(ScriptableEventSoundDef, unknown98, 0x98);
 
 	struct ScriptableEventDef
 	{
-		char unknown0[0x10];
+		std::uint64_t unknown0;
+		unsigned int unknown8;
+		char unknownC[4];
 		unsigned int type;
 		char unknown14[4];
 		std::uint8_t* data;
@@ -8978,7 +8703,11 @@ namespace zonetool::t10
 	{
 		char unknown0[8];
 		scr_string_t unknown8;
-		char unknownC[0x48];
+		char unknownC[0x24];
+		float unknown30;
+		char unknown34[0x18];
+		unsigned int unknown4C;
+		char unknown50[4];
 		unsigned int unknown58Size;
 		unsigned char* unknown58;
 		unsigned int numWeapons;
@@ -9014,7 +8743,10 @@ namespace zonetool::t10
 
 	struct ScriptableStateDef
 	{
-		char unknown0[0x14];
+		std::uint64_t unknown0;
+		unsigned int unknown8;
+		char unknownC[4];
+		unsigned int unknown10;
 		unsigned int numEvents;
 		ScriptableEventDef* events;
 		ScriptableStateType type;
@@ -9067,11 +8799,13 @@ namespace zonetool::t10
 		scr_string_t unknown8;
 		unsigned int unknown10Size;
 		unsigned char* unknown10;
-		char unknown18[3];
+		char unknown18[2];
+		unsigned char unknown1A;
 		unsigned char unknown1B[4];
 		char unknown1F;
 		ScriptableDef* nextScriptableDef;
-		char unknown28[8];
+		unsigned int flags;
+		char unknown2C[4];
 		ScriptablePartDef* parts;
 		ScriptableByteList unknown38;
 		ScriptableByteList unknown48;
@@ -10064,6 +9798,13 @@ namespace zonetool::t10
 		unsigned int unknownC;
 	}; assert_sizeof(TransientAssetReference, 0x10);
 
+	struct TransientFileKey
+	{
+		std::uint64_t unknown0;
+		std::uint64_t nameHash;
+		std::uint64_t unknown10;
+	}; assert_sizeof(TransientFileKey, 0x18);
+
 	struct TransientFileReference
 	{
 		const char* name;
@@ -10086,7 +9827,12 @@ namespace zonetool::t10
 	struct TransientWorldGridTileMap
 	{
 		TransientWorldGridTileMapEntry* entries;
-		char unknown8[0x3D];
+		Bounds bounds;
+		ExtentBounds extent;
+		unsigned short parentRegion;
+		unsigned short files[3];
+		unsigned int unknown40;
+		unsigned char lodCount;
 		unsigned char entryCount;
 		char unknown46[0x2];
 	}; assert_sizeof(TransientWorldGridTileMap, 0x48);
@@ -10866,9 +10612,8 @@ namespace zonetool::t10
 	{
 		unsigned int maxInstanceCount;
 		unsigned short smodelCollectionIndex;
-		unsigned short terrainSurfaceIndex;
-		unsigned short clutterLayerIndex;
-		unsigned short pad;
+		unsigned short transientZone;
+		unsigned int zoneClutterIndex;
 	}; assert_sizeof(GfxClutterCollection, 0xC);
 
 	struct GfxStaticModelCollection
@@ -10889,9 +10634,9 @@ namespace zonetool::t10
 
 	struct GfxModelStaticIndirection
 	{
-		unsigned int lightingInstanceIndirection;
-		unsigned short splinedModelInstanceIndex;
-		unsigned short worldTransient;
+		unsigned int lightingInstance;
+		unsigned int splineInstance : 20;
+		unsigned int transientZone : 12;
 	}; assert_sizeof(GfxModelStaticIndirection, 0x8);
 
 	struct GfxLightmapTransformPacked
@@ -11470,6 +11215,7 @@ namespace zonetool::t10
 		UMBRA_USER_ID_PRIMARY_LIGHT = 0x40000000,
 		UMBRA_USER_ID_REFLECTION_PROBE = 0x50000000,
 		UMBRA_USER_ID_DECAL_VOLUME = 0x60000000,
+		UMBRA_USER_ID_LOD_SURFACE = 0x70000000,
 		UMBRA_USER_ID_TYPE_MASK = 0x70000000,
 		UMBRA_USER_ID_INDEX_MASK = 0xFFFFFF,
 	};
@@ -11483,6 +11229,8 @@ namespace zonetool::t10
 
 	enum StaticModelCollectionFlags : std::uint8_t
 	{
+		STATIC_MODEL_COLLECTION_FLAG_CLUTTER = 0x20,
+		STATIC_MODEL_COLLECTION_FLAG_SPLINED = 0x40,
 		STATIC_MODEL_COLLECTION_FLAG_UNKNOWN_40 = 0x40,
 		STATIC_MODEL_COLLECTION_FLAG_UNKNOWN_80 = 0x80,
 	};
@@ -11564,6 +11312,11 @@ namespace zonetool::t10
 		unsigned int endSurfIndex;
 		unsigned int unknown38;
 	}; assert_sizeof(GfxWorldSurfaceGroup, 0x3C);
+
+	enum GfxWorldSurfaceMaterialFlags : std::uint16_t
+	{
+		SURFACE_MATERIAL_FLAG_UNKNOWN_100 = 0x100,
+	};
 
 	struct GfxWorldSurface
 	{
@@ -11724,6 +11477,102 @@ namespace zonetool::t10
 		GfxWorldStaticModelBlob* blobs;
 	}; assert_sizeof(GfxWorldStaticModelBlobList, 0x20);
 
+	enum StaticModelInstanceFlags : std::uint16_t
+	{
+		STATIC_MODEL_INSTANCE_FLAG_NO_LIGHTING = 0x8,
+	};
+
+	struct GfxWorldStaticModelInstance
+	{
+		char unknown0[0x16];
+		unsigned short flags;
+	}; assert_sizeof(GfxWorldStaticModelInstance, 0x18);
+
+	struct GfxWorldStaticModelLodInstance
+	{
+		unsigned int instanceIndex;
+		unsigned int unknown4;
+		unsigned int unknown8;
+	}; assert_sizeof(GfxWorldStaticModelLodInstance, 0xC);
+
+	struct GfxWorldStaticModelWind
+	{
+		float unknown0[24];
+	}; assert_sizeof(GfxWorldStaticModelWind, 0x60);
+
+	struct GfxSplinePaletteRange
+	{
+		float minimum;
+		float scale;
+	}; assert_sizeof(GfxSplinePaletteRange, 0x8);
+
+	struct GfxSplinePalettes
+	{
+		float scales[0x800];
+		float offsets[0x800];
+		float unknown4000[0x380];
+		float unknown4E00[0x80];
+		float lodDistances[0x80];
+		GfxSplinePaletteRange twistRange;
+		float ranges[62];
+		float unknown5300[4];
+	}; assert_sizeof(GfxSplinePalettes, 0x5310);
+
+	struct GfxSplineInlinePalettes
+	{
+		char unknown0[0x4];
+		GfxSplinePalettes palettes;
+		char unknown5314[0x4];
+	}; assert_sizeof(GfxSplineInlinePalettes, 0x5318);
+
+	struct GfxSplineCluster
+	{
+		unsigned int unknown0 : 9;
+		unsigned int surfaceIndex : 23;
+		unsigned int lodDistance : 7;
+		unsigned int unknown4 : 7;
+		unsigned int segmentCount : 9;
+		unsigned int unknown4_23 : 3;
+		unsigned int unknown4_26 : 6;
+		unsigned int transformIndex : 17;
+		unsigned int twist : 15;
+		unsigned int windIndex : 5;
+		unsigned int indexOffset : 19;
+		unsigned int unknownC_24 : 8;
+		unsigned int scaleIndex : 11;
+		unsigned int offsetIndex : 11;
+		unsigned int unknown10_22 : 1;
+		unsigned int unknown10_23 : 1;
+		unsigned int unknown10_24 : 8;
+	}; assert_sizeof(GfxSplineCluster, 0x14);
+
+	struct GfxSplineTransform
+	{
+		unsigned int unknown0;
+		unsigned int unknown4;
+		unsigned int unknown8;
+		unsigned int unknownC;
+		unsigned int unknown10;
+		unsigned int unknown14;
+		unsigned int unknown18;
+		unsigned int unknown1C_0 : 16;
+		unsigned int unknown1C_16 : 16;
+		unsigned int unknown20_0 : 16;
+		unsigned int unknown20_16 : 11;
+		unsigned int unknown20_27 : 5;
+		unsigned int unknown24;
+		unsigned int unknown28_0 : 20;
+		unsigned int tangentX : 9;
+		unsigned int unknown28_29 : 3;
+		unsigned int unknown2C_0 : 24;
+		unsigned int tangentY : 8;
+		unsigned int unknown30[3];
+		unsigned int unknown3C_0 : 20;
+		unsigned int tangentZ : 9;
+		unsigned int unknown3C_29 : 3;
+		unsigned int unknown40[6];
+	}; assert_sizeof(GfxSplineTransform, 0x58);
+
 	struct GfxWorldStaticModels
 	{
 		unsigned int surfaceCount;
@@ -11782,7 +11631,7 @@ namespace zonetool::t10
 		unsigned int* smodelSurfUGBIndirection;
 		char unknown168[0x8];
 		unsigned char* palettes;
-		char unknown178[0x5318];
+		GfxSplineInlinePalettes unknown178;
 		unsigned char* unknown5490;
 		char unknown5498[0x8];
 		unsigned char* unknown54A0;
@@ -12040,6 +11889,63 @@ namespace zonetool::t10
 		char unknown1C[0x4];
 	}; assert_sizeof(GfxWorldUnknown64D8, 0x20);
 
+	struct GfxStreamNodeBounds
+	{
+		unsigned short transientZone;
+		unsigned short unused;
+		ExtentBounds aabb;
+		float minLomipInvSqRadiiOfChildren;
+	}; assert_sizeof(GfxStreamNodeBounds, 0x20);
+
+	struct GfxStreamTreeInfo
+	{
+		unsigned short transientZone;
+		unsigned short unused;
+		unsigned int memorySize;
+		vec3_t mins;
+		vec3_t maxs;
+		unsigned int unknown20;
+	}; assert_sizeof(GfxStreamTreeInfo, 0x24);
+
+	struct GfxStreamGridInfo
+	{
+		ExtentBounds bounds;
+		unsigned int version;
+	}; assert_sizeof(GfxStreamGridInfo, 0x1C);
+
+	struct GfxStreamGridSize
+	{
+		unsigned short rowCount;
+		unsigned short columnCount;
+	}; assert_sizeof(GfxStreamGridSize, 0x4);
+
+	struct GfxStreamGridCell
+	{
+		char unknown0[0x58];
+		unsigned int nodeCount;
+		unsigned int xmodelCount;
+		unsigned int collectionRangeCount;
+		unsigned int sphereCount;
+		unsigned int sphereIndexCount;
+		unsigned int unknown6C;
+	}; assert_sizeof(GfxStreamGridCell, 0x70);
+
+	struct GfxStreamGridNode
+	{
+		char unknown0[0x2C];
+	}; assert_sizeof(GfxStreamGridNode, 0x2C);
+
+	struct GfxStreamGridEntry
+	{
+		unsigned short index;
+		unsigned short count;
+	}; assert_sizeof(GfxStreamGridEntry, 0x4);
+
+	struct GfxStreamGridSphere
+	{
+		char unknown0[0x18];
+	}; assert_sizeof(GfxStreamGridSphere, 0x18);
+
 	struct GfxWorldShaderLoadDef
 	{
 		GfxShaderLoadDef loadDef;
@@ -12148,7 +12054,9 @@ namespace zonetool::t10
 
 	struct GfxWorldWeatherImageSet
 	{
-		char unknown0[0x20];
+		unsigned int unknown0;
+		float unknown4[4];
+		unsigned int unknown14[3];
 		GfxImage* images[4];
 	}; assert_sizeof(GfxWorldWeatherImageSet, 0x40);
 
@@ -12301,9 +12209,39 @@ namespace zonetool::t10
 		PBG_FLAG_VISIBILITY = 0x20,
 	};
 
+	struct GfxVolumeLightingRow
+	{
+		unsigned short defaultProfiles[8];
+		unsigned short slotProfiles[32];
+		std::uint64_t typeMask;
+		unsigned int volumeCount;
+		unsigned int volumeOffset;
+		unsigned int profileCount;
+		unsigned int unknown64;
+	}; assert_sizeof(GfxVolumeLightingRow, 0x68);
+
+	struct GfxVolumeLightingTable
+	{
+		GfxVolumeLightingRow rows[10];
+		float evRanges[8][2];
+	}; assert_sizeof(GfxVolumeLightingTable, 0x450);
+
+	struct GfxVolumeLightingGeometry
+	{
+		char unknown0[0xD8];
+	}; assert_sizeof(GfxVolumeLightingGeometry, 0xD8);
+
+	struct GfxPbgVisibilityProfile
+	{
+		float unknown0[8];
+		float unknown20[3];
+		float unknown2C[2];
+		float unknown34[17];
+	}; assert_sizeof(GfxPbgVisibilityProfile, 0x78);
+
 	struct GfxWorldWeatherVolumeLighting
 	{
-		char unknown0[0x450];
+		GfxVolumeLightingTable unknown0;
 		unsigned int unknown450Count;
 		char unknown454[0x4];
 		unsigned short* unknown458;
@@ -12710,8 +12648,8 @@ namespace zonetool::t10
 		unsigned char defIndex;
 		unsigned char vertCount;
 		unsigned char fanDataCount;
-		char pad[1];
-	}; assert_sizeof(FxGlassInitPieceState, 0x34);
+		char unknown33[5];
+	}; assert_sizeof(FxGlassInitPieceState, 0x38);
 
 	struct FxGlassPieceSubEntry
 	{
@@ -12735,7 +12673,7 @@ namespace zonetool::t10
 
 	struct FxGlassSystem
 	{
-		char* initPieceStates;
+		FxGlassInitPieceState* initPieceStates;
 		std::uint64_t* unknown8;
 		char* unknown10;
 		char* unknown18;
@@ -13411,7 +13349,8 @@ namespace zonetool::t10
 		scr_string_t script_linkto;
 		scr_string_t script_noteworthy;
 		scr_string_t unknown48;
-		char unknown4C[0xC];
+		char unknown4C[0x8];
+		unsigned int unknown54;
 		MapEntsKeyedRecordList* unknown58;
 	}; assert_sizeof(MapEntsScriptableInstance, 0x60);
 
@@ -13459,10 +13398,23 @@ namespace zonetool::t10
 		unsigned int count;
 	}; assert_sizeof(MapEntsScriptablePartition, 0x18);
 
+	struct MapEntsScriptableLimits
+	{
+		unsigned int unknown0;
+		unsigned int unknown4;
+		unsigned int unknown8;
+	}; assert_sizeof(MapEntsScriptableLimits, 0xC);
+
 	struct MapEntsScriptables
 	{
 		unsigned int instanceCount;
-		char unknown4[0x34];
+		unsigned int unknown4;
+		unsigned int serverInstanceCount;
+		unsigned int serverFixedPartCount;
+		unsigned int unknown10;
+		unsigned int serverUsablePartCount;
+		unsigned int physicsLimits[6];
+		char unknown30[0x8];
 		MapEntsScriptableInstance* instances;
 		unsigned int unknown40;
 		char* unknown48;
@@ -13472,7 +13424,7 @@ namespace zonetool::t10
 		char unknown70[0x8];
 		MapEntsScriptableNames names;
 		MapEntsScriptablePartition partition;
-		char* unknownF8;
+		MapEntsScriptableLimits* unknownF8;
 		unsigned char unknown100;
 		char unknown101[0xF];
 		MapEntsWordList* unknown110;
@@ -13518,7 +13470,11 @@ namespace zonetool::t10
 	struct MapEntsNamedRecord38
 	{
 		const char* name;
-		char unknown8[0x30];
+		unsigned int unknown8;
+		unsigned int unknownC;
+		unsigned int unknown10;
+		float unknown14[8];
+		unsigned int unknown34;
 	}; assert_sizeof(MapEntsNamedRecord38, 0x38);
 
 	struct MapEntsWordPair
@@ -13698,7 +13654,8 @@ namespace zonetool::t10
 		char unknown29;
 		unsigned short unknown2A;
 		unsigned char areaSwap[2];
-		char unknown2E[0xA];
+		char unknown2E[0x2];
+		char unknown30[0x8];
 	}; assert_sizeof(MapEntsSoundUser38, 0x38);
 
 	struct MapEntsSoundUser40
@@ -13709,7 +13666,8 @@ namespace zonetool::t10
 		char unknown29;
 		unsigned short unknown2A;
 		unsigned char areaSwap[2];
-		char unknown2E[0x12];
+		char unknown2E[0x2];
+		char unknown30[0x10];
 	}; assert_sizeof(MapEntsSoundUser40, 0x40);
 
 	struct MapEntsSoundUser1D0
@@ -13720,7 +13678,11 @@ namespace zonetool::t10
 		char unknown29;
 		unsigned short unknown2A;
 		unsigned char areaSwap[2];
-		char unknown2E[0x1A2];
+		char unknown2E[0x2];
+		char unknown30[0x18C];
+		unsigned int unknown1BC;
+		float unknown1C0;
+		char unknown1C4[0xC];
 	}; assert_sizeof(MapEntsSoundUser1D0, 0x1D0);
 
 	struct MapEntsScriptStringPair
@@ -14542,12 +14504,17 @@ namespace zonetool::t10
 		char unknown8[8];
 		std::uint64_t* unknown10;
 		unsigned int unknown10Count;
-		char unknown1C[0x14];
+		unsigned int chunkSize;
+		std::uint64_t size;
+		char unknown28[8];
 		std::uint64_t* unknown30;
 		unsigned int unknown30Count;
-		char unknown3C[0x1C];
+		char unknown3C[0xC];
+		std::uint64_t unknown48;
+		char unknown50[8];
 		GfxImage* image;
-		char unknown60[8];
+		unsigned int unknown60;
+		char unknown64[4];
 	}; assert_sizeof(Movie, 0x68);
 	assert_offsetof(Movie, image, 0x58);
 
@@ -18375,7 +18342,11 @@ namespace zonetool::t10
 			char* unknown20;
 			MapVoxelizedFootstepTables* footstepTables;
 		};
-		char* unknown28;
+		union
+		{
+			char* unknown28;
+			ExtentBounds* playableBounds;
+		};
 	}; assert_sizeof(MapVoxelizedStateFormat, 0x30);
 
 	struct WaterVis
@@ -18964,7 +18935,9 @@ namespace zonetool::t10
 
 	struct SndTableEntry
 	{
-		char unknown0[0x88];
+		XHash zone;
+		char unknown8[0x20];
+		char unknown28[0x60];
 		SndAmbient* ambients[8];
 		SndReverb* reverb;
 		SndOcclusion* occlusion;
@@ -19659,7 +19632,9 @@ namespace zonetool::t10
 	struct SndReverb
 	{
 		XHash name;
-		char unknown8[0x28];
+		XHash preset;
+		float unknown10[3];
+		float unknown1C[5];
 	}; assert_sizeof(SndReverb, 0x30);
 
 	struct SndOcclusionEntry
@@ -19741,14 +19716,22 @@ namespace zonetool::t10
 		char* data;
 	}; assert_sizeof(VisionSet, 0x18);
 
+	struct SndAcousticsProbe
+	{
+		std::uint64_t key;
+		unsigned int index;
+		float origin[3];
+		std::uint64_t unknown18;
+	}; assert_sizeof(SndAcousticsProbe, 0x20);
+
 	struct SndAcousticsEntry
 	{
 		unsigned int dataSize;
 		char unknown4[4];
 		char* data;
-		int unknown18Count;
+		int probeCount;
 		char unknown14[4];
-		char* unknown18;
+		SndAcousticsProbe* probes;
 		LoadDefSet loadDefs;
 		char unknown48[8];
 		GfxShaderLoadDef loadDef;
@@ -19761,7 +19744,10 @@ namespace zonetool::t10
 		char unknownC[4];
 		SndAcousticsEntry* entries;
 		SndAcoustics* parent;
-		char unknown20[0x48];
+		float unknown20[7];
+		unsigned int unknown3C[6];
+		unsigned int unknown54;
+		float unknown58[4];
 		KeyedCurve curve0;
 		KeyedCurve curve1;
 		char unknown88[0x10];
@@ -19932,7 +19918,8 @@ namespace zonetool::t10
 	struct WeatherMapDef
 	{
 		XHash name;
-		char unknown8[8];
+		char unknown8[4];
+		float unknownC;
 		WeatherSurfaceTypeMapping* surfaceTypeMappings[6];
 		unsigned int numStates;
 		char unknown44[4];
@@ -19941,7 +19928,9 @@ namespace zonetool::t10
 		WeatherEnvironmentSfxPackage* environmentSfxPackage;
 		WeatherDistantSfxPackage* distantSfxPackage;
 		WeatherImpactSfxTable* impactSfxTables[4];
-		char unknown88[0x40];
+		float unknown88[6];
+		float unknownA0[9];
+		char unknownC4[4];
 	}; assert_sizeof(WeatherMapDef, 0xC8);
 	assert_offsetof(WeatherMapDef, states, 0x48);
 

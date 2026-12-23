@@ -19,6 +19,7 @@ namespace zonetool::sat
 		{
 			for (auto i = 0u; i < asset.streamCount; i++)
 			{
+				add_stream_entry(walk, streams[i].size, streams[i].flags);
 				walk.shared_array(streams[i].data, (streams[i].flags & SHADER_LOAD_DEF_RESIDENT) ? streams[i].size : 0, 127);
 			}
 		}

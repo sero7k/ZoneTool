@@ -218,10 +218,31 @@ namespace zonetool::t7
 				c.axis_v = cross(n.data(), c.axis_u.data());
 			}
 
+			struct flat_axis
+			{
+				double u, v;
+				double lo, hi;
+			};
+
 			struct flat_triangle
 			{
 				double u[3], v[3];
+				double lo[2], hi[2];
+				std::array<flat_axis, 3> axes;
+				unsigned int axis_count;
 			};
+
+			void project(const flat_triangle& f, flat_axis& axis)
+			{
+				axis.lo = std::numeric_limits<double>::max();
+				axis.hi = -axis.lo;
+				for (auto k = 0; k < 3; k++)
+				{
+					const auto p = f.u[k] * axis.u + f.v[k] * axis.v;
+					axis.lo = std::min(axis.lo, p);
+					axis.hi = std::max(axis.hi, p);
+				}
+			}
 
 			flat_triangle flatten(const triangle_set& set, const chart& c, const unsigned int t)
 			{
@@ -234,96 +255,109 @@ namespace zonetool::t7
 					f.v[k] = static_cast<double>(p[0]) * c.axis_v[0] + static_cast<double>(p[1]) * c.axis_v[1]
 						+ static_cast<double>(p[2]) * c.axis_v[2];
 				}
+				f.lo[0] = std::min({ f.u[0], f.u[1], f.u[2] });
+				f.hi[0] = std::max({ f.u[0], f.u[1], f.u[2] });
+				f.lo[1] = std::min({ f.v[0], f.v[1], f.v[2] });
+				f.hi[1] = std::max({ f.v[0], f.v[1], f.v[2] });
+				for (auto e = 0; e < 3; e++)
+				{
+					const auto du = f.u[(e + 1) % 3] - f.u[e];
+					const auto dv = f.v[(e + 1) % 3] - f.v[e];
+					const auto len = std::sqrt(du * du + dv * dv);
+					if (len > 0.0)
+					{
+						auto& axis = f.axes[f.axis_count++];
+						axis.u = -dv / len;
+						axis.v = du / len;
+						project(f, axis);
+					}
+				}
 				return f;
+			}
+
+			bool separated(const flat_triangle& f, const flat_triangle& other)
+			{
+				for (auto i = 0u; i < f.axis_count; i++)
+				{
+					auto axis = f.axes[i];
+					project(other, axis);
+					if (std::min(f.axes[i].hi, axis.hi) - std::max(f.axes[i].lo, axis.lo) <= overlap_tolerance)
+					{
+						return true;
+					}
+				}
+				return false;
 			}
 
 			bool overlap(const flat_triangle& a, const flat_triangle& b)
 			{
-				const flat_triangle* both[2] = { &a, &b };
-				for (const auto* t : both)
+				if (a.hi[0] <= b.lo[0] || b.hi[0] <= a.lo[0] || a.hi[1] <= b.lo[1] || b.hi[1] <= a.lo[1])
 				{
-					for (auto e = 0; e < 3; e++)
-					{
-						const auto du = t->u[(e + 1) % 3] - t->u[e];
-						const auto dv = t->v[(e + 1) % 3] - t->v[e];
-						const auto len = std::sqrt(du * du + dv * dv);
-						if (!(len > 0.0))
-						{
-							continue;
-						}
-						const auto nu = -dv / len, nv = du / len;
-						auto a_min = std::numeric_limits<double>::max(), a_max = -a_min, b_min = a_min, b_max = -a_min;
-						for (auto k = 0; k < 3; k++)
-						{
-							const auto pa = a.u[k] * nu + a.v[k] * nv;
-							const auto pb = b.u[k] * nu + b.v[k] * nv;
-							a_min = std::min(a_min, pa);
-							a_max = std::max(a_max, pa);
-							b_min = std::min(b_min, pb);
-							b_max = std::max(b_max, pb);
-						}
-						if (std::min(a_max, b_max) - std::max(a_min, b_min) <= overlap_tolerance)
-						{
-							return false;
-						}
-					}
+					return false;
 				}
-				return true;
+				return !separated(a, b) && !separated(b, a);
 			}
+
+			struct flat_level
+			{
+				double cell;
+				std::vector<unsigned int> triangles;
+				std::unordered_map<std::uint64_t, std::vector<unsigned int>> cells;
+			};
 
 			struct flat_grid
 			{
-				double cell = 1.0;
 				std::vector<flat_triangle> triangles;
-				std::unordered_map<std::uint64_t, std::vector<unsigned int>> cells;
+				std::map<int, flat_level> levels; // by the power of two above the triangle's extent
 
-				template <typename F>
-				void for_cells(const flat_triangle& f, F&& fn) const
+				static std::int64_t cell_index(const double value, const double cell)
 				{
-					const auto i0 = static_cast<std::int64_t>(std::floor(std::min({ f.u[0], f.u[1], f.u[2] }) / cell));
-					const auto i1 = static_cast<std::int64_t>(std::floor(std::max({ f.u[0], f.u[1], f.u[2] }) / cell));
-					const auto j0 = static_cast<std::int64_t>(std::floor(std::min({ f.v[0], f.v[1], f.v[2] }) / cell));
-					const auto j1 = static_cast<std::int64_t>(std::floor(std::max({ f.v[0], f.v[1], f.v[2] }) / cell));
-					for (auto i = i0; i <= i1; i++)
-					{
-						for (auto j = j0; j <= j1; j++)
-						{
-							fn((static_cast<std::uint64_t>(static_cast<std::uint32_t>(i)) << 32) | static_cast<std::uint32_t>(j));
-						}
-					}
+					return static_cast<std::int64_t>(std::floor(value / cell));
+				}
+
+				static std::uint64_t cell_key(const std::int64_t i, const std::int64_t j)
+				{
+					return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(i)) << 32) | static_cast<std::uint32_t>(j);
 				}
 
 				bool overlaps(const flat_triangle& f) const
 				{
-					auto hit = false;
-					for_cells(f, [&](const std::uint64_t key)
+					const auto hits = [&](const unsigned int other) { return overlap(f, triangles[other]); };
+					for (const auto& [_, level] : levels)
 					{
-						if (hit)
+						const auto i0 = cell_index(f.lo[0], level.cell) - 1, i1 = cell_index(f.hi[0], level.cell);
+						const auto j0 = cell_index(f.lo[1], level.cell) - 1, j1 = cell_index(f.hi[1], level.cell);
+						if ((i1 - i0 + 1) * (j1 - j0 + 1) * 8 >= static_cast<std::int64_t>(level.triangles.size()))
 						{
-							return;
-						}
-						const auto found = cells.find(key);
-						if (found == cells.end())
-						{
-							return;
-						}
-						for (const auto other : found->second)
-						{
-							if (overlap(f, triangles[other]))
+							if (std::ranges::any_of(level.triangles, hits))
 							{
-								hit = true;
-								return;
+								return true;
+							}
+							continue;
+						}
+						for (auto i = i0; i <= i1; i++)
+						{
+							for (auto j = j0; j <= j1; j++)
+							{
+								const auto found = level.cells.find(cell_key(i, j));
+								if (found != level.cells.end() && std::ranges::any_of(found->second, hits))
+								{
+									return true;
+								}
 							}
 						}
-					});
-					return hit;
+					}
+					return false;
 				}
 
 				void insert(const flat_triangle& f)
 				{
+					const auto exponent = std::max(-4, std::ilogb(std::max(f.hi[0] - f.lo[0], f.hi[1] - f.lo[1])) + 1);
+					auto& level = levels.try_emplace(exponent, flat_level{ std::ldexp(1.0, exponent) }).first->second;
 					const auto index = static_cast<unsigned int>(triangles.size());
 					triangles.push_back(f);
-					for_cells(f, [&](const std::uint64_t key) { cells[key].push_back(index); });
+					level.triangles.push_back(index);
+					level.cells[cell_key(cell_index(f.lo[0], level.cell), cell_index(f.lo[1], level.cell))].push_back(index);
 				}
 			};
 
@@ -368,20 +402,6 @@ namespace zonetool::t7
 				}
 			}
 
-			double grid_cell(const triangle_set& set, const chart& c)
-			{
-				auto area = 0.0;
-				auto extent = 0.0;
-				for (const auto t : c.triangles)
-				{
-					const auto f = flatten(set, c, t);
-					area += 0.5 * std::fabs((f.u[1] - f.u[0]) * (f.v[2] - f.v[0]) - (f.u[2] - f.u[0]) * (f.v[1] - f.v[0]));
-					extent = std::max({ extent, std::max({ f.u[0], f.u[1], f.u[2] }) - std::min({ f.u[0], f.u[1], f.u[2] }),
-						std::max({ f.v[0], f.v[1], f.v[2] }) - std::min({ f.v[0], f.v[1], f.v[2] }) });
-				}
-				return std::max({ 2.0 * std::sqrt(area / static_cast<double>(c.triangles.size())), extent / 8.0, 1e-2 });
-			}
-
 			std::vector<chart> build_charts(const triangle_set& set, std::vector<chart> charts, std::vector<unsigned int>& chart_of,
 				unsigned int& folded_count)
 			{
@@ -400,7 +420,7 @@ namespace zonetool::t7
 					}
 				}
 
-				std::vector<double> folded_cell(charts.size(), 0.0);
+				std::vector<std::uint8_t> folded(charts.size(), 0);
 				parallel_for(static_cast<std::uint32_t>(charts.size()), [&](const std::uint32_t i, std::uint32_t)
 				{
 					const auto& c = charts[i];
@@ -409,30 +429,29 @@ namespace zonetool::t7
 						return;
 					}
 					flat_grid grid;
-					grid.cell = grid_cell(set, c);
 					for (const auto t : c.triangles)
 					{
 						const auto f = flatten(set, c, t);
 						if (grid.overlaps(f))
 						{
-							folded_cell[i] = grid.cell;
+							folded[i] = 1;
 							return;
 						}
 						grid.insert(f);
 					}
 				});
 
-				std::vector<std::pair<unsigned int, double>> again;
+				std::vector<unsigned int> again;
 				folded_count = 0;
 				for (auto i = 0u; i < charts.size(); i++)
 				{
-					if (folded_cell[i] > 0.0)
+					if (folded[i])
 					{
 						folded_count++;
 						for (const auto t : charts[i].triangles)
 						{
 							chart_of[t] = unassigned;
-							again.emplace_back(t, folded_cell[i]);
+							again.push_back(t);
 						}
 						charts[i].triangles.clear();
 					}
@@ -442,13 +461,12 @@ namespace zonetool::t7
 					return charts;
 				}
 
-				std::stable_sort(again.begin(), again.end(), [&](const auto& a, const auto& b) { return set.areas[a.first] > set.areas[b.first]; });
-				for (const auto& [seed, cell] : again)
+				std::stable_sort(again.begin(), again.end(), [&](const unsigned int a, const unsigned int b) { return set.areas[a] > set.areas[b]; });
+				for (const auto seed : again)
 				{
 					if (chart_of[seed] == unassigned)
 					{
 						flat_grid grid;
-						grid.cell = cell;
 						const auto id = static_cast<unsigned int>(charts.size());
 						grow(set, seed, id, chart_of, charts.emplace_back(), &grid);
 					}
@@ -493,6 +511,10 @@ namespace zonetool::t7
 			{
 				c.texel = std::max(min_texel_size, c.probe_texel * scale * (c.part ? part_texel_factor : 1.0f));
 				const auto extent = std::max(c.max_u - c.min_u, c.max_v - c.min_v);
+				if (!std::isfinite(c.texel))
+				{
+					c.texel = std::max(min_texel_size, extent);
+				}
 				if (extent / c.texel > static_cast<float>(max_chart_texels))
 				{
 					c.texel = extent / static_cast<float>(max_chart_texels);
@@ -1795,7 +1817,7 @@ namespace zonetool::t7
 				dilate(ambient, directional, direction, sun_lit_texel, known, atlas_width, charts[i]);
 			});
 
-			const std::string base = "*lightmap0";
+			const auto base = map::world_asset_name("*lightmap0", asset->name);
 			{
 				std::vector<float> rgba(texel_count * 2 * 4, 0.0f);
 				for (std::size_t i = 0; i < texel_count; i++)

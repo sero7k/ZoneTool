@@ -31,7 +31,7 @@ namespace zonetool::t10::xpak
 			for (const auto& pak : files.list(".xpak"))
 			{
 				XPakFileHeader header{};
-				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || header.type != XPAK_FILE_LOCAL || !header.index.count)
+				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || header.type == XPAK_FILE_CDN || !header.index.count)
 				{
 					continue;
 				}
@@ -48,17 +48,19 @@ namespace zonetool::t10::xpak
 
 				const auto base = pak.substr(0, pak.size() - std::strlen(".xpak"));
 				const auto offset_bits = 32 - header.xsubIndexBits;
+				const auto cached = header.type == XPAK_FILE_CACHE;
 				for (const auto& entry : entries)
 				{
-					const auto xsub = entry.location >> offset_bits;
-					if (!entry.location || xsub >= xsubs.size())
+					const std::uint64_t location = entry.location;
+					const auto xsub = location >> offset_bits;
+					if (!cached && (!location || xsub >= xsubs.size()))
 					{
 						continue;
 					}
 
-					const auto offset = static_cast<std::uint64_t>(entry.location & ((1u << offset_bits) - 1)) << 7;
-					index.try_emplace(entry.key, entry_location{std::format("{}-{:05}.xsub", base, xsubs[xsub].number), offset,
-						entry.storedSize, entry.size, entry.compressed != 0});
+					const auto offset = (location & ((1ull << offset_bits) - 1)) << 7;
+					index.try_emplace(entry.key, entry_location{cached ? base + ".xpakdata" : std::format("{}-{:05}.xsub", base, xsubs[xsub].number),
+						offset, entry.storedSize, entry.size, entry.compressed != 0});
 				}
 			}
 

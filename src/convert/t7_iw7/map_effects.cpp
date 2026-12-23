@@ -465,7 +465,7 @@ namespace zonetool::t7
 					{
 						return quads;
 					}
-					std::vector<std::uint8_t> streamed;
+					xpak::shared_data streamed;
 					const byte* data = nullptr;
 					if ((mesh->shared->flags & 0x1) == 0)
 					{
@@ -473,8 +473,8 @@ namespace zonetool::t7
 					}
 					else
 					{
-						streamed = xpak::read(mesh->xpakEntry.key, mesh->shared->dataSize);
-						data = streamed.empty() ? nullptr : streamed.data();
+						streamed = xpak::read_shared(mesh->xpakEntry.key, mesh->shared->dataSize);
+						data = streamed->empty() ? nullptr : streamed->data();
 					}
 					if (!data)
 					{

@@ -40,9 +40,9 @@ namespace zonetool::sat
 				walk.asset(ASSET_TYPE_TECHNIQUE_SET, asset.techniqueSet);
 			}
 
-			walk.shared_array(asset.unknown28, asset.unknown28Count, 0);
+			walk.shared_array(asset.textureSlots, asset.textureSlotCount, 0);
 			walk_shared_asset_array(walk, ASSET_TYPE_IMAGE, asset.textureTable, asset.textureCount);
-			walk.shared_array(asset.unknown38, asset.unknown38Count, 0);
+			walk.shared_array(asset.constantSlots, asset.constantSlotCount, 0);
 			walk.shared_array(asset.constantTable, asset.constantCount, 3);
 
 			walk.push_stream(XFILE_BLOCK_UNKNOWN_3);

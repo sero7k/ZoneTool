@@ -2284,6 +2284,50 @@ namespace zonetool::t7
 		EntitySoundImpacts* entitySound18;
 	};
 
+	struct ZBarrierBoard
+	{
+		XModel* boardModel;
+		XModel* alternateBoardModel;
+		XModel* upgradedBoardModel;
+		const char* tearAnim;
+		const char* boardAnim;
+		FxEffectDef* repairFx[2];
+		float repairFxOffset[2][3];
+		std::uint32_t repairSound;
+		std::uint32_t repairHoverSound;
+		std::int32_t pauseAndRepeatRepairSound;
+		float pauseBetweenRepSoundsMin;
+		float pauseBetweenRepSoundsMax;
+		scr_string_t zombieTearAnimState;
+		scr_string_t zombieTearAnimSubState;
+		std::int32_t numRepsToTear;
+	};
+
+	struct ZBarrierDef
+	{
+		const char* name;
+		std::uint32_t generalRepairSounds[2];
+		std::uint32_t upgradedGeneralRepairSounds[2];
+		std::int32_t useDelayBetweenGeneralRepSounds;
+		float delayBetweenGeneralRepSounds;
+		std::int32_t earthquakeOnRepair;
+		float earthquakeMinScale;
+		float earthquakeMaxScale;
+		float earthquakeMinDuration;
+		float earthquakeMaxDuration;
+		float earthquakeRadius;
+		char unknown38[4];
+		std::int32_t autoHideOpenPieces;
+		std::int32_t taunts;
+		std::int32_t reachThroughAttacks;
+		scr_string_t zombieTauntAnimState;
+		scr_string_t zombieReachThroughAnimState;
+		std::int32_t numAttackSlots;
+		float attackSpotHorzOffset;
+		XModel* collisionModel;
+		ZBarrierBoard boards[6];
+	};
+
 	enum ScriptBundleValueType : std::uint32_t
 	{
 		SCRIPTBUNDLE_VALUE_XANIM = 3,
@@ -5884,6 +5928,9 @@ namespace zonetool::t7
 	static_assert(sizeof(SurfaceSoundDef) == 0xA8);
 	static_assert(sizeof(FootstepTableDef) == 0x40);
 	static_assert(sizeof(EntitySoundImpacts) == 0x110);
+	static_assert(sizeof(ZBarrierBoard) == 0x70);
+	static_assert(sizeof(ZBarrierDef) == 0x300);
+	static_assert(offsetof(ZBarrierDef, collisionModel) == 0x58);
 	static_assert(sizeof(SoundsImpactTable) == 0x20);
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);

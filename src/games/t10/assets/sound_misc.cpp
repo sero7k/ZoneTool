@@ -274,7 +274,7 @@ namespace zonetool::t10
 			{
 				auto& entry = entries[i];
 				walk.array(entry.data, entry.dataSize, 0);
-				walk.array(entry.unknown18, entry.unknown18Count * 0x20, 15);
+				walk.array(entry.probes, entry.probeCount, 15);
 
 				walk_load_def_set(walk, entry.loadDefs);
 				walk_resident_load_def(walk, entry.loadDef);

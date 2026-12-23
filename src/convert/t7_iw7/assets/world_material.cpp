@@ -53,6 +53,7 @@ namespace zonetool::t7
 				std::unordered_map<const Material*, info> infos;
 				std::unordered_map<const Material*, info> model_infos;
 				std::unordered_map<const Material*, uv_bounds> world_usage;
+				std::unordered_map<const Material*, uv_bounds> world_uvs;
 				std::vector<const Material*> world_atlas_order;
 				std::map<unsigned char, unsigned char> decal_key_for_layer;
 
@@ -146,6 +147,10 @@ namespace zonetool::t7
 					if (const auto found = world_usage.find(material); found != world_usage.end())
 					{
 						result.used_uv = found->second;
+					}
+					if (const auto found = world_uvs.find(material); found != world_uvs.end())
+					{
+						result.world_uv = found->second;
 					}
 					result.casts_shadow = (material->info.gameFlags & t7_game_flag_casts_shadow) != 0 && !bake::shadow_discarded(material);
 
@@ -278,8 +283,15 @@ namespace zonetool::t7
 					{
 						if (!find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, material->techniqueSet->name))
 						{
-							result.techset_loaded = false;
-							return result;
+							auto* sibling = bake::sibling_of_missing_techset(material);
+							if (!sibling)
+							{
+								result.techset_loaded = false;
+								return result;
+							}
+							ZONETOOL_INFO("model material %s: technique set %s is in no loaded zone, converted with %s", material->name,
+								material->techniqueSet->name, sibling->name);
+							const_cast<Material*>(material)->techniqueSet = sibling;
 						}
 					}
 
@@ -432,10 +444,16 @@ namespace zonetool::t7
 				world_usage[material] = uv;
 			}
 
+			void set_world_uv(const Material* material, const uv_bounds& uv)
+			{
+				world_uvs[material] = uv;
+			}
+
 			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props)
 			{
 				infos.clear();
 				world_usage.clear();
+				world_uvs.clear();
 				world_atlas_order.clear();
 				bake::clear();
 

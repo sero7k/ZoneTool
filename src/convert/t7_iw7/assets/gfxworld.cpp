@@ -66,7 +66,7 @@ namespace zonetool::t7
 
 				float umbra_smallest_hole = 0.0f;
 
-				std::optional<play_area> umbra_play_area;
+				std::vector<play_area> umbra_play_areas;
 
 				float t7_unit_component(const std::uint32_t k)
 				{
@@ -874,6 +874,28 @@ namespace zonetool::t7
 					}
 				}
 
+				void record_world_uvs(const GfxWorld* asset)
+				{
+					std::unordered_map<const Material*, world_material::uv_bounds> bounds;
+					for (auto s = 0; s < asset->surfaceCount; s++)
+					{
+						const auto& surface = asset->dpvs.surfaces[s];
+						auto& uv = bounds[surface.material];
+						const auto first = static_cast<unsigned int>(surface.tris.vertexDataOffset0) / t7_position_stride;
+						for (auto i = 0u; i < surface.tris.triCount * 3u; i++)
+						{
+							const auto v = first + asset->draw.indices[surface.tris.baseIndex + i];
+							float at[2];
+							std::memcpy(at, asset->draw.vd1.data + v * t7_attribute_stride + 4, sizeof(at));
+							uv.add(at[0], at[1]);
+						}
+					}
+					for (const auto& [material, uv] : bounds)
+					{
+						world_material::set_world_uv(material, uv);
+					}
+				}
+
 				void apply_uv_periods(const GfxWorld* asset, zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
 				{
 					const auto same_area = [](const world_material::info& a, const world_material::info& b)
@@ -1589,13 +1611,15 @@ namespace zonetool::t7
 
 				bool in_play_area(const float* mins, const float* maxs)
 				{
-					return !umbra_play_area || (mins[0] >= umbra_play_area->mins[0] && mins[1] >= umbra_play_area->mins[1]
-						&& maxs[0] <= umbra_play_area->maxs[0] && maxs[1] <= umbra_play_area->maxs[1]);
+					return umbra_play_areas.empty() || std::ranges::any_of(umbra_play_areas, [&](const play_area& area)
+					{
+						return mins[0] >= area.mins[0] && mins[1] >= area.mins[1] && maxs[0] <= area.maxs[0] && maxs[1] <= area.maxs[1];
+					});
 				}
 
 				std::uint32_t drop_far_triangles(utils::umbra::tome_model& model)
 				{
-					if (!umbra_play_area)
+					if (umbra_play_areas.empty())
 					{
 						return 0;
 					}
@@ -1603,14 +1627,13 @@ namespace zonetool::t7
 					std::vector<std::uint32_t> kept;
 					for (std::size_t i = 0; i + 2 < before; i += 3)
 					{
-						auto touches = true;
+						play_area box;
 						for (auto axis = 0u; axis < 2; axis++)
 						{
-							const auto [low, high] = std::minmax({ model.vertices[model.indices[i] * 3 + axis],
+							std::tie(box.mins[axis], box.maxs[axis]) = std::minmax({ model.vertices[model.indices[i] * 3 + axis],
 								model.vertices[model.indices[i + 1] * 3 + axis], model.vertices[model.indices[i + 2] * 3 + axis] });
-							touches = touches && high >= umbra_play_area->mins[axis] && low <= umbra_play_area->maxs[axis];
 						}
-						if (touches)
+						if (std::ranges::any_of(umbra_play_areas, [&](const play_area& area) { return area.touches(box); }))
 						{
 							kept.insert(kept.end(), { model.indices[i], model.indices[i + 1], model.indices[i + 2] });
 						}
@@ -2062,7 +2085,7 @@ namespace zonetool::t7
 				static_model_clusters::make_plan(asset, map::map_name(asset->name));
 
 				world->draw.iesLookupTexture = allocator.allocate<zonetool::iw7::GfxImage>();
-				world->draw.iesLookupTexture->name = "*ieslookup";
+				world->draw.iesLookupTexture->name = allocator.duplicate_string(map::world_asset_name("*ieslookup", asset->name));
 				{
 					unsigned char ies_pixels[4] = { 0xFF, 0x00, 0x00, 0x00 };
 					zonetool::iw7::GfxImage ies{};
@@ -2080,7 +2103,7 @@ namespace zonetool::t7
 					ies.levelCount = 1;
 					ies.streamed = 0;
 					ies.pixelData = ies_pixels;
-					ies.name = "*ieslookup";
+					ies.name = world->draw.iesLookupTexture->name;
 					zonetool::iw7::gfx_image::dump(&ies);
 				}
 
@@ -2104,6 +2127,7 @@ namespace zonetool::t7
 						}
 					}
 					world_material::prepare(asset, props);
+					record_world_uvs(asset);
 				}
 				static_model_clusters::plan_shadow_proxies(asset, map::map_name(asset->name));
 
@@ -2380,9 +2404,9 @@ namespace zonetool::t7
 				umbra_smallest_hole = units;
 			}
 
-			void set_play_area(const play_area& area)
+			void set_play_areas(std::vector<play_area> areas)
 			{
-				umbra_play_area = area;
+				umbra_play_areas = std::move(areas);
 			}
 
 			void dump(GfxWorld* asset)

@@ -30,6 +30,9 @@ namespace zonetool::cli
 			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 			option{"-convert_only <type>", "converts only one asset group (e.g. fx for t7 -> iw7)"},
+			option{"-all_assets", "converts every asset of a map zone, not only the ones the map uses (t7 -> iw7)"},
+			option{"-map_script <file>", "adds a GSC file with the events of a zombies map (t7 -> iw7)"},
+			option{"-iw7_map_name <name>", "names the converted map (t7 -> iw7)"},
 		};
 
 		const std::array build_options

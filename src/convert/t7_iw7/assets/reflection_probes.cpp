@@ -692,7 +692,7 @@ namespace zonetool::t7
 				pixels.insert(pixels.end(), c.begin(), c.end());
 			}
 
-			const std::string image_name = "*reflection_probe_array";
+			const auto image_name = map::world_asset_name("*reflection_probe_array", asset->name);
 			{
 				zonetool::iw7::GfxImage image{};
 				image.imageFormat = DXGI_FORMAT_BC6H_UF16;

@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "triangle_bvh.hpp"
+#include "parallel.hpp"
 
 namespace zonetool::t7
 {
@@ -11,6 +12,7 @@ namespace zonetool::t7
 			constexpr std::uint32_t bins = 16;
 			constexpr std::uint32_t max_depth = 250;
 			constexpr std::uint32_t stack_size = max_depth + 2;
+			constexpr std::uint32_t subtree_triangles = 1u << 17;
 		}
 
 		triangle_bvh::triangle_bvh(std::vector<float> triangles)
@@ -38,149 +40,174 @@ namespace zonetool::t7
 				return;
 			}
 
-			nodes_.reserve(static_cast<std::size_t>(count) * 2 / leaf_triangles + 1);
 			struct task
 			{
 				std::uint32_t node, first, count, depth;
 			};
-			std::vector<task> stack;
-			nodes_.push_back({});
-			stack.push_back({ 0, 0, count, 0 });
-			while (!stack.empty())
+			const auto build = [&](std::vector<node>& nodes, const task& root, std::vector<task>* subtrees)
 			{
-				const auto [index, first, n, depth] = stack.back();
-				stack.pop_back();
-				if (depth > max_depth)
+				std::vector<task> stack{ root };
+				while (!stack.empty())
 				{
-					throw std::runtime_error("triangle bvh: the tree grew deeper than its traversal stack");
-				}
-
-				float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-				float clo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, chi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-				for (auto i = first; i < first + n; i++)
-				{
-					const auto t = order_[i];
-					for (auto k = 0; k < 3; k++)
+					const auto [index, first, n, depth] = stack.back();
+					stack.pop_back();
+					if (depth > max_depth)
 					{
-						lo[k] = std::min(lo[k], box[t * 6 + k]);
-						hi[k] = std::max(hi[k], box[t * 6 + 3 + k]);
-						clo[k] = std::min(clo[k], centre[t * 3 + k]);
-						chi[k] = std::max(chi[k], centre[t * 3 + k]);
+						throw std::runtime_error("triangle bvh: the tree grew deeper than its traversal stack");
 					}
-				}
-				auto& out = nodes_[index];
-				std::memcpy(out.lo, lo, sizeof(lo));
-				std::memcpy(out.hi, hi, sizeof(hi));
-
-				auto axis = 0;
-				for (auto k = 1; k < 3; k++)
-				{
-					if (chi[k] - clo[k] > chi[axis] - clo[axis])
+					if (subtrees && n <= subtree_triangles)
 					{
-						axis = k;
-					}
-				}
-				const auto extent = chi[axis] - clo[axis];
-				if (n <= leaf_triangles || !(extent > 0.0f))
-				{
-					out.first = first;
-					out.count = n;
-					continue;
-				}
-
-				struct bin
-				{
-					float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-					std::uint32_t count = 0;
-				};
-				bin b[bins];
-				const auto bin_of = [&](const std::uint32_t t)
-				{
-					const auto x = (centre[t * 3 + axis] - clo[axis]) / extent * static_cast<float>(bins);
-					return std::min(bins - 1, static_cast<std::uint32_t>(std::max(0.0f, x)));
-				};
-				for (auto i = first; i < first + n; i++)
-				{
-					const auto t = order_[i];
-					auto& target = b[bin_of(t)];
-					target.count++;
-					for (auto k = 0; k < 3; k++)
-					{
-						target.lo[k] = std::min(target.lo[k], box[t * 6 + k]);
-						target.hi[k] = std::max(target.hi[k], box[t * 6 + 3 + k]);
-					}
-				}
-				const auto area = [](const float* l, const float* h)
-				{
-					const float d[3] = { h[0] - l[0], h[1] - l[1], h[2] - l[2] };
-					return d[0] * d[1] + d[1] * d[2] + d[2] * d[0];
-				};
-				float left_area[bins], right_area[bins];
-				std::uint32_t left_count[bins], right_count[bins];
-				{
-					bin acc{};
-					for (auto i = 0u; i < bins; i++)
-					{
-						acc.count += b[i].count;
-						for (auto k = 0; k < 3; k++)
-						{
-							acc.lo[k] = std::min(acc.lo[k], b[i].lo[k]);
-							acc.hi[k] = std::max(acc.hi[k], b[i].hi[k]);
-						}
-						left_count[i] = acc.count;
-						left_area[i] = acc.count ? area(acc.lo, acc.hi) : 0.0f;
-					}
-				}
-				{
-					bin acc{};
-					for (auto i = bins; i-- > 0;)
-					{
-						acc.count += b[i].count;
-						for (auto k = 0; k < 3; k++)
-						{
-							acc.lo[k] = std::min(acc.lo[k], b[i].lo[k]);
-							acc.hi[k] = std::max(acc.hi[k], b[i].hi[k]);
-						}
-						right_count[i] = acc.count;
-						right_area[i] = acc.count ? area(acc.lo, acc.hi) : 0.0f;
-					}
-				}
-				auto best = bins;
-				auto best_cost = FLT_MAX;
-				for (auto i = 0u; i + 1 < bins; i++)
-				{
-					if (!left_count[i] || !right_count[i + 1])
-					{
+						subtrees->push_back({ index, first, n, depth });
 						continue;
 					}
-					const auto cost = left_area[i] * static_cast<float>(left_count[i]) + right_area[i + 1] * static_cast<float>(right_count[i + 1]);
-					if (cost < best_cost)
+
+					float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+					float clo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, chi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+					for (auto i = first; i < first + n; i++)
 					{
-						best_cost = cost;
-						best = i;
+						const auto t = order_[i];
+						for (auto k = 0; k < 3; k++)
+						{
+							lo[k] = std::min(lo[k], box[t * 6 + k]);
+							hi[k] = std::max(hi[k], box[t * 6 + 3 + k]);
+							clo[k] = std::min(clo[k], centre[t * 3 + k]);
+							chi[k] = std::max(chi[k], centre[t * 3 + k]);
+						}
 					}
-				}
+					auto& out = nodes[index];
+					std::memcpy(out.lo, lo, sizeof(lo));
+					std::memcpy(out.hi, hi, sizeof(hi));
 
-				auto middle = first;
-				if (best < bins)
-				{
-					middle = static_cast<std::uint32_t>(std::partition(order_.begin() + first, order_.begin() + first + n,
-						[&](const std::uint32_t t) { return bin_of(t) <= best; }) - order_.begin());
-				}
-				if (middle == first || middle == first + n)
-				{
-					middle = first + n / 2;
-					std::nth_element(order_.begin() + first, order_.begin() + middle, order_.begin() + first + n,
-						[&](const std::uint32_t l, const std::uint32_t r) { return centre[l * 3 + axis] < centre[r * 3 + axis]; });
-				}
+					auto axis = 0;
+					for (auto k = 1; k < 3; k++)
+					{
+						if (chi[k] - clo[k] > chi[axis] - clo[axis])
+						{
+							axis = k;
+						}
+					}
+					const auto extent = chi[axis] - clo[axis];
+					if (n <= leaf_triangles || !(extent > 0.0f))
+					{
+						out.first = first;
+						out.count = n;
+						continue;
+					}
 
-				const auto left = static_cast<std::uint32_t>(nodes_.size());
-				nodes_.push_back({});
-				nodes_.push_back({});
-				nodes_[index].first = left;
-				nodes_[index].count = 0;
-				stack.push_back({ left, first, middle - first, depth + 1 });
-				stack.push_back({ left + 1, middle, first + n - middle, depth + 1 });
+					struct bin
+					{
+						float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX }, hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
+						std::uint32_t count = 0;
+					};
+					bin b[bins];
+					const auto bin_of = [&](const std::uint32_t t)
+					{
+						const auto x = (centre[t * 3 + axis] - clo[axis]) / extent * static_cast<float>(bins);
+						return std::min(bins - 1, static_cast<std::uint32_t>(std::max(0.0f, x)));
+					};
+					for (auto i = first; i < first + n; i++)
+					{
+						const auto t = order_[i];
+						auto& target = b[bin_of(t)];
+						target.count++;
+						for (auto k = 0; k < 3; k++)
+						{
+							target.lo[k] = std::min(target.lo[k], box[t * 6 + k]);
+							target.hi[k] = std::max(target.hi[k], box[t * 6 + 3 + k]);
+						}
+					}
+					const auto area = [](const float* l, const float* h)
+					{
+						const float d[3] = { h[0] - l[0], h[1] - l[1], h[2] - l[2] };
+						return d[0] * d[1] + d[1] * d[2] + d[2] * d[0];
+					};
+					float left_area[bins], right_area[bins];
+					std::uint32_t left_count[bins], right_count[bins];
+					{
+						bin acc{};
+						for (auto i = 0u; i < bins; i++)
+						{
+							acc.count += b[i].count;
+							for (auto k = 0; k < 3; k++)
+							{
+								acc.lo[k] = std::min(acc.lo[k], b[i].lo[k]);
+								acc.hi[k] = std::max(acc.hi[k], b[i].hi[k]);
+							}
+							left_count[i] = acc.count;
+							left_area[i] = acc.count ? area(acc.lo, acc.hi) : 0.0f;
+						}
+					}
+					{
+						bin acc{};
+						for (auto i = bins; i-- > 0;)
+						{
+							acc.count += b[i].count;
+							for (auto k = 0; k < 3; k++)
+							{
+								acc.lo[k] = std::min(acc.lo[k], b[i].lo[k]);
+								acc.hi[k] = std::max(acc.hi[k], b[i].hi[k]);
+							}
+							right_count[i] = acc.count;
+							right_area[i] = acc.count ? area(acc.lo, acc.hi) : 0.0f;
+						}
+					}
+					auto best = bins;
+					auto best_cost = FLT_MAX;
+					for (auto i = 0u; i + 1 < bins; i++)
+					{
+						if (!left_count[i] || !right_count[i + 1])
+						{
+							continue;
+						}
+						const auto cost = left_area[i] * static_cast<float>(left_count[i]) + right_area[i + 1] * static_cast<float>(right_count[i + 1]);
+						if (cost < best_cost)
+						{
+							best_cost = cost;
+							best = i;
+						}
+					}
+
+					auto middle = first;
+					if (best < bins)
+					{
+						middle = static_cast<std::uint32_t>(std::partition(order_.begin() + first, order_.begin() + first + n,
+							[&](const std::uint32_t t) { return bin_of(t) <= best; }) - order_.begin());
+					}
+					if (middle == first || middle == first + n)
+					{
+						middle = first + n / 2;
+						std::nth_element(order_.begin() + first, order_.begin() + middle, order_.begin() + first + n,
+							[&](const std::uint32_t l, const std::uint32_t r) { return centre[l * 3 + axis] < centre[r * 3 + axis]; });
+					}
+
+					const auto left = static_cast<std::uint32_t>(nodes.size());
+					nodes.push_back({});
+					nodes.push_back({});
+					nodes[index].first = left;
+					nodes[index].count = 0;
+					stack.push_back({ left, first, middle - first, depth + 1 });
+					stack.push_back({ left + 1, middle, first + n - middle, depth + 1 });
+				}
+			};
+			std::vector<task> subtrees;
+			nodes_.push_back({});
+			build(nodes_, { 0, 0, count, 0 }, &subtrees);
+			std::vector<std::vector<node>> parts(subtrees.size());
+			parallel_for(static_cast<std::uint32_t>(subtrees.size()), [&](const std::uint32_t i, std::uint32_t)
+			{
+				parts[i].push_back({});
+				build(parts[i], { 0, subtrees[i].first, subtrees[i].count, subtrees[i].depth }, nullptr);
+			});
+			for (auto i = 0u; i < subtrees.size(); i++)
+			{
+				const auto offset = static_cast<std::uint32_t>(nodes_.size()) - 1;
+				for (auto& n : parts[i])
+				{
+					n.first += n.count ? 0 : offset;
+				}
+				nodes_[subtrees[i].node] = parts[i][0];
+				nodes_.insert(nodes_.end(), parts[i].begin() + 1, parts[i].end());
+				parts[i] = {};
 			}
 		}
 

@@ -7,6 +7,7 @@
 #include <iw7/assets/sound_globals.hpp>
 #include <iw7/common/level_builder.hpp>
 #include <iw7/common/sound.hpp>
+#include <t7/xpak.hpp>
 
 #include <utils/string.hpp>
 
@@ -48,11 +49,19 @@ namespace zonetool::t7
 				{
 					return banks->second;
 				}
-				for (const auto* extension : { ".p.sabl", ".sabl", ".p.sabs", ".sabs" })
+				std::vector<std::filesystem::path> files;
+				for (const auto& folder : xpak::folders())
 				{
-					asset_bank bank{ "snd/" + language + "/" + name + extension, std::strstr(extension, ".sabs") != nullptr };
+					for (const auto* extension : { ".p.sabl", ".sabl", ".p.sabs", ".sabs" })
+					{
+						files.push_back(folder / "snd" / language / (name + extension));
+					}
+				}
+				for (const auto& path : files)
+				{
+					asset_bank bank{ path.string(), path.extension() == ".sabs" };
 					SndAssetBankHeader header{};
-					if (!game_files::get().exists(bank.path) || !game_files::get().read(bank.path, 0, sizeof(header), &header))
+					if (!std::filesystem::exists(path) || !game_files::read(path, 0, sizeof(header), &header))
 					{
 						continue;
 					}
@@ -62,7 +71,7 @@ namespace zonetool::t7
 						continue;
 					}
 					std::vector<SndAssetBankEntry> entries(header.entryCount);
-					if (!entries.empty() && game_files::get().read(bank.path, header.entryOffset, entries.size() * sizeof(SndAssetBankEntry), entries.data()))
+					if (!entries.empty() && game_files::read(path, header.entryOffset, entries.size() * sizeof(SndAssetBankEntry), entries.data()))
 					{
 						for (const auto& entry : entries)
 						{
@@ -104,7 +113,7 @@ namespace zonetool::t7
 						}
 						audio result{ std::string(entry->second.size, '\0'), file.streamed };
 						if (entry->second.format != SND_ASSET_FORMAT_FLAC || result.flac.size() <= 42
-							|| !game_files::get().read(file.path, entry->second.offset, result.flac.size(), result.flac.data())
+							|| !game_files::read(file.path, entry->second.offset, result.flac.size(), result.flac.data())
 							|| !result.flac.starts_with("fLaC"))
 						{
 							ZONETOOL_WARNING("sound \"%s\" in \"%s\" is not FLAC (format %u)", alias.assetFileName, file.path.data(), entry->second.format);

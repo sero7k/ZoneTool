@@ -69,6 +69,7 @@
 	x(ASSET_TYPE_FOOTSTEP_TABLE, footstep_table, FootstepTableDef) \
 	x(ASSET_TYPE_ENTITYSOUNDIMPACTS, entitysoundimpacts, EntitySoundImpacts) \
 	x(ASSET_TYPE_IMPACT_SOUND, impact_sound, SoundsImpactTable) \
+	x(ASSET_TYPE_ZBARRIER, zbarrier, ZBarrierDef) \
 	x(ASSET_TYPE_SCRIPTBUNDLE, scriptbundle, ScriptBundle) \
 	x(ASSET_TYPE_GLASSES, glasses, Glasses) \
 	x(ASSET_TYPE_XMODELALIAS, xmodel_alias, XModelAlias) \

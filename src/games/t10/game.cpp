@@ -30,8 +30,9 @@ namespace zonetool::t10
 
 			std::vector<std::string> list(const std::string_view extension) const override
 			{
+				const auto folders = extension == ".xpak" ? std::vector{"cod24", "usermaps", "xpak_cache"} : std::vector{"cod24"};
 				std::vector<std::string> names;
-				for (const auto* folder : {"cod24"})
+				for (const auto* folder : folders)
 				{
 					for (const auto& name : game_files::open_folder(this->game_path_ / folder)->list(extension))
 					{

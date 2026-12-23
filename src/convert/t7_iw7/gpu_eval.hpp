@@ -185,7 +185,7 @@ namespace zonetool::t7
 			Microsoft::WRL::ComPtr<ID3D11Buffer> bc7_readback_;
 			Microsoft::WRL::ComPtr<ID3D11Query> bc7_fence_;
 			std::size_t bc7_capacity_ = 0;
-			int bc7_checked_ = 0; // 0 not yet, 1 matches DirectXTex, -1 differs (DirectXTex is used)
+			int bc7_checked_ = 0; // 0 not yet, 1 ok, -1 DirectXTex is used
 
 			ID3D11PixelShader* pixel_shader_ = nullptr;
 			ID3D11VertexShader* vertex_shader_ = nullptr;

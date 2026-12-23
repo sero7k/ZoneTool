@@ -373,7 +373,7 @@ namespace zonetool::iw7::converter::iw8::sound
 
 	const target::SndAssetBankEntry* asset_bank_builder::add(SndBank* bank, const SndStringHash asset_id)
 	{
-		return this->add(sound_asset_bank::create_path(bank, false), asset_id);
+		return this->add(sound_asset_bank::find_path(bank, false), asset_id);
 	}
 
 	const target::SndAssetBankEntry* asset_bank_builder::add(const std::string& path, const SndStringHash asset_id)

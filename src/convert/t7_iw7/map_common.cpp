@@ -19,10 +19,13 @@
 #include "assets/world_techset_donors.hpp"
 #include "map_effects.hpp"
 #include "map_entities.hpp"
+#include "zombies_ents.hpp"
+#include "zombies_level.hpp"
 #include "assets/xmodel.hpp"
 #include "assets/xmodel_mesh.hpp"
 #include "assets/xanim.hpp"
 
+#include <utils/flags.hpp>
 #include <utils/io.hpp>
 #include <utils/string.hpp>
 #include "assets/static_model_clusters.hpp"
@@ -32,6 +35,7 @@
 #include <iw7/assets/netconststrings.hpp>
 #include <iw7/common/level_builder.hpp>
 #include <iw7/zone/loader.hpp>
+#include <t7/xpak.hpp>
 
 #include <numbers>
 
@@ -460,26 +464,23 @@ namespace zonetool::t7
 			}
 		}
 
-		namespace
+		std::string t7_map_name(const std::string& t7_bsp_name)
 		{
-			std::string t7_map_name(const std::string& t7_bsp_name)
+			auto name = t7_bsp_name;
+
+			const auto slash = name.find_last_of("/\\");
+			if (slash != std::string::npos)
 			{
-				auto name = t7_bsp_name;
-
-				const auto slash = name.find_last_of("/\\");
-				if (slash != std::string::npos)
-				{
-					name = name.substr(slash + 1);
-				}
-
-				constexpr std::string_view extension = ".d3dbsp";
-				if (name.ends_with(extension))
-				{
-					name.resize(name.size() - extension.size());
-				}
-
-				return name;
+				name = name.substr(slash + 1);
 			}
+
+			constexpr std::string_view extension = ".d3dbsp";
+			if (name.ends_with(extension))
+			{
+				name.resize(name.size() - extension.size());
+			}
+
+			return name;
 		}
 
 		namespace
@@ -1315,10 +1316,32 @@ rotate_object()
 )";
 			}
 
-			std::vector<std::string> dump_mp_level(const std::string& map, const std::string& bsp, const std::string& compass_material,
+			void dump_net_const_strings(const std::string& name, const zonetool::iw7::NetConstStringType type, const auto& strings)
+			{
+				std::vector<const char*> list;
+				for (const auto& string : strings)
+				{
+					list.push_back(string.data());
+				}
+				zonetool::iw7::NetConstStrings ncs{};
+				ncs.name = name.data();
+				ncs.stringType = type;
+				ncs.sourceType = zonetool::iw7::NETCONSTSTRINGSOURCE_MAP;
+				ncs.entryCount = static_cast<unsigned int>(list.size());
+				ncs.stringList = list.data();
+				zonetool::iw7::net_const_strings::dump(&ncs);
+			}
+
+			std::vector<std::string> dump_level(const std::string& map, const std::string& t7_map, const std::string& bsp, const std::string& compass_material,
 				const std::vector<std::string>& fxanim_anims, const std::vector<scene_spawn>& fxanim_scenes, const std::vector<map_entities::entity>& ents)
 			{
-				zonetool::iw7::level_builder::dump_net_const_strings(fxanim_anims);
+				const auto zombies = map.starts_with("cp_");
+				const auto folder = std::format("scripts/{}/maps/{}", zombies ? "cp" : "mp", map);
+				const auto call = utils::string::replace(folder, "/", "\\");
+				if (!zombies)
+				{
+					zonetool::iw7::level_builder::dump_net_const_strings(fxanim_anims);
+				}
 
 				std::string ents_text;
 				auto ents_path = bsp + ".ents";
@@ -1337,23 +1360,27 @@ rotate_object()
 						rotates |= e.is("targetname", "rotating_object");
 					}
 				}
-				std::vector<const char*> model_names;
-				for (const auto& model : models)
+				std::vector<std::string> event_rows;
+				if (zombies) // the base zone holds the ncs_*_level lists
 				{
-					model_names.push_back(model.data());
+					for (const auto* model : zombies_ents::models(ents))
+					{
+						models.insert(xmodel::iw7_name(model->name));
+					}
+					dump_net_const_strings("ncs_anm_" + map, zonetool::iw7::NETCONSTSTRINGTYPE_ANIM, fxanim_anims);
+					event_rows = zombies_level::dump_map_script(map);
+					zombies_level::dump_base(map);
+					for (const auto& rows : {zombies_level::dump_hud_tables(map), zombies_level::dump_impact_effects(map)})
+					{
+						event_rows.insert(event_rows.end(), rows.begin(), rows.end());
+					}
 				}
-				zonetool::iw7::NetConstStrings ncs_mdl{};
-				ncs_mdl.name = "ncs_mdl_level";
-				ncs_mdl.stringType = zonetool::iw7::NETCONSTSTRINGTYPE_XMODEL;
-				ncs_mdl.sourceType = zonetool::iw7::NETCONSTSTRINGSOURCE_MAP;
-				ncs_mdl.entryCount = static_cast<unsigned int>(model_names.size());
-				ncs_mdl.stringList = model_names.data();
-				zonetool::iw7::net_const_strings::dump(&ncs_mdl);
+				dump_net_const_strings(zombies ? "ncs_mdl_" + map : "ncs_mdl_level", zonetool::iw7::NETCONSTSTRINGTYPE_XMODEL, models);
 
-				const auto art_script = std::format("scripts/mp/maps/{}/gen/{}_art", map, map);
+				const auto art_script = std::format("{}/gen/{}_art", folder, map);
 				zonetool::iw7::level_builder::dump_script(art_script, "main()\n{\n}\n");
 
-				const auto sound_script = std::format("scripts/mp/maps/{}/gen/{}_sound", map, map);
+				const auto sound_script = std::format("{}/gen/{}_sound", folder, map);
 				const auto sound_rows = sound::dump_emitters(sound_script, ents);
 
 				std::string sound_cases;
@@ -1391,7 +1418,7 @@ rotate_object()
 					}
 				}
 
-				const auto script = std::format("scripts/mp/maps/{}/{}", map, map);
+				const auto script = std::format("{}/{}", folder, map);
 				std::string map_gsc;
 				map_gsc += "main()\n{\n";
 				for (const auto& anim : fxanim_anims)
@@ -1402,21 +1429,28 @@ rotate_object()
 				{
 					map_gsc += std::format("    precachesound( \"{}\" );\n", alias);
 				}
-				map_gsc += std::format("    scripts\\mp\\maps\\{}\\gen\\{}_art::main();\n", map, map);
-				map_gsc += "    scripts\\mp\\load::main();\n";
-				map_gsc += "    level.outofboundstriggers = getentarray( \"OutOfBounds\", \"targetname\" );\n";
-				if (!compass_material.empty())
+				map_gsc += std::format("    {}\\gen\\{}_art::main();\n", call, map);
+				if (zombies)
 				{
-					map_gsc += std::format("    scripts\\mp\\compass::setupminimap( \"{}\" );\n", compass_material);
+					map_gsc += zombies_level::main_body();
+				}
+				else
+				{
+					map_gsc += "    scripts\\mp\\load::main();\n";
+					map_gsc += "    level.outofboundstriggers = getentarray( \"OutOfBounds\", \"targetname\" );\n";
+					if (!compass_material.empty())
+					{
+						map_gsc += std::format("    scripts\\mp\\compass::setupminimap( \"{}\" );\n", compass_material);
+					}
+					map_gsc += "    game[\"attackers\"] = \"allies\";\n";
+					map_gsc += "    game[\"defenders\"] = \"axis\";\n";
+					map_gsc += "    game[\"allies_outfit\"] = \"urban\";\n";
+					map_gsc += "    game[\"axis_outfit\"] = \"woodland\";\n";
 				}
 				if (!sound_rows.empty())
 				{
-					map_gsc += std::format("    scripts\\mp\\maps\\{}\\gen\\{}_sound::main();\n", map, map);
+					map_gsc += std::format("    {}\\gen\\{}_sound::main();\n", call, map);
 				}
-				map_gsc += "    game[\"attackers\"] = \"allies\";\n";
-				map_gsc += "    game[\"defenders\"] = \"axis\";\n";
-				map_gsc += "    game[\"allies_outfit\"] = \"urban\";\n";
-				map_gsc += "    game[\"axis_outfit\"] = \"woodland\";\n";
 				std::set<std::string> effects;
 				std::string effect_cases;
 				for (const auto& scene : fxanim_scenes)
@@ -1455,7 +1489,15 @@ rotate_object()
 				{
 					map_gsc += "    foreach ( ent in getentarray( \"rotating_object\", \"targetname\" ) )\n        ent thread rotate_object();\n";
 				}
+				if (!event_rows.empty())
+				{
+					map_gsc += std::format("    level thread {}\\{}_events::main();\n", call, map);
+				}
 				map_gsc += "}\n";
+				if (zombies)
+				{
+					map_gsc += zombies_level::functions(ents, t7_map);
+				}
 				if (!fxanim_anims.empty())
 				{
 					map_gsc += play_fxanim_script();
@@ -1489,11 +1531,12 @@ rotate_object()
 				rows.emplace_back("scriptfile," + art_script);
 				rows.emplace_back("scriptfile," + script);
 				rows.insert(rows.end(), sound_rows.begin(), sound_rows.end());
+				rows.insert(rows.end(), event_rows.begin(), event_rows.end());
 				for (const auto& row : sound::dump_bank(map))
 				{
 					rows.push_back(row);
 				}
-				ZONETOOL_INFO("level: %s + %s with %zu script models in ncs_mdl_level%s", script.data(), art_script.data(), models.size(),
+				ZONETOOL_INFO("level: %s + %s with %zu script models in the net const strings%s", script.data(), art_script.data(), models.size(),
 					compass_material.empty() ? "" : (" (compass: " + compass_material + ")").data());
 				return rows;
 			}
@@ -1529,6 +1572,11 @@ rotate_object()
 			}
 
 			return "maps/" + folder + name + ".d3dbsp";
+		}
+
+		std::string world_asset_name(const std::string& name, const std::string& t7_bsp_name)
+		{
+			return zombies_map(t7_bsp_name) ? name + "_" + map_name(t7_bsp_name) : name; // the base map owns the plain name
 		}
 
 		bool remember(const XAssetType type, void* header)
@@ -1573,6 +1621,11 @@ rotate_object()
 			}
 		}
 
+		bool only_map_assets()
+		{
+			return pending_gfxworld.get() && !utils::flags::has_flag("all_assets");
+		}
+
 		void convert_pending_fx()
 		{
 			utils::memory::allocator model_memory;
@@ -1606,38 +1659,82 @@ rotate_object()
 			xmodel::clear();
 		}
 
-		void set_play_area(const std::vector<map_entities::entity>& ents)
+		void set_play_areas(const std::vector<map_entities::entity>& ents)
 		{
 			constexpr auto view_distance = 16384.0f;
-			gfxworld::play_area area;
+			std::vector<gfxworld::play_area> areas;
 			for (const auto& ent : ents)
 			{
 				const auto* name = ent.get("classname");
 				const auto* origin = ent.get("origin");
 				float at[3];
-				if (!name || !origin || (name->find("_spawn") == std::string::npos && *name != "info_player_start")
+				if (!name || !origin || (name->find("_spawn") == std::string::npos && *name != "info_player_start"
+						&& !ent.is("targetname", "initial_spawn_points") && !ent.is("targetname", "player_respawn_point"))
 					|| std::sscanf(origin->data(), "%f %f %f", &at[0], &at[1], &at[2]) != 3)
 				{
 					continue;
 				}
-				for (auto axis = 0; axis < 2; axis++)
+				gfxworld::play_area area{ { at[0] - view_distance, at[1] - view_distance }, { at[0] + view_distance, at[1] + view_distance } };
+				for (auto it = areas.begin(); it != areas.end();)
 				{
-					area.mins[axis] = std::min(area.mins[axis], at[axis] - view_distance);
-					area.maxs[axis] = std::max(area.maxs[axis], at[axis] + view_distance);
+					if (!it->touches(area))
+					{
+						++it;
+						continue;
+					}
+					for (auto axis = 0; axis < 2; axis++)
+					{
+						area.mins[axis] = std::min(area.mins[axis], it->mins[axis]);
+						area.maxs[axis] = std::max(area.maxs[axis], it->maxs[axis]);
+					}
+					areas.erase(it);
+					it = areas.begin();
 				}
+				areas.push_back(area);
 			}
-			if (area.mins[0] <= area.maxs[0])
-			{
-				gfxworld::set_play_area(area);
-			}
+			gfxworld::set_play_areas(std::move(areas));
 		}
 
-		void convert_pending()
+		void read_streams_ahead(const GfxWorld* world, const std::vector<const XModel*>& models)
 		{
+			std::vector<std::uint64_t> keys;
+			std::unordered_set<const Material*> materials;
+			for (auto s = 0; s < world->surfaceCount; s++)
+			{
+				materials.insert(world->dpvs.surfaces[s].material);
+			}
+			for (const auto* model : models)
+			{
+				for (const auto& [mesh, mesh_materials] : xmodel::lod_meshes(model))
+				{
+					xmodel_mesh::add_stream_keys(mesh, keys);
+					materials.insert(mesh_materials.begin(), mesh_materials.end());
+				}
+			}
+			materials.erase(nullptr);
+			for (const auto* material : materials)
+			{
+				gfximage::add_stream_keys(material, keys);
+			}
+			xpak::preload(keys);
+		}
+
+		std::vector<const XModel*> entity_models(const std::vector<map_entities::entity>& ents)
+		{
+			std::vector<const XModel*> models;
+			std::ranges::copy(map_effects::models(ents), std::back_inserter(models));
+			std::ranges::copy(zombies_ents::models(ents), std::back_inserter(models));
+			return models;
+		}
+
+		std::string convert_pending()
+		{
+			const auto map_only = only_map_assets();
 			utils::memory::allocator model_memory;
 			std::vector<std::pair<const XModel*, std::vector<XModel*>>> split;
 			std::unordered_set<const XModel*> generated;
 			std::unordered_set<const XModel*> split_collision;
+			std::unordered_set<const XModel*> collision_only;
 			auto* gfx_world = pending_gfxworld.get();
 
 			std::vector<std::string> model_rows;
@@ -1648,6 +1745,17 @@ rotate_object()
 			if (const auto* map_ents = pending_mapents.get(); map_ents && map_ents->entityString)
 			{
 				ents = map_entities::parse(std::string(map_ents->entityString, strnlen(map_ents->entityString, map_ents->numEntityChars)));
+			}
+
+			if (gfx_world)
+			{
+				auto models = placed_models(gfx_world, pending_mapents.get());
+				std::ranges::copy(entity_models(ents), std::back_inserter(models));
+				if (!map_only)
+				{
+					std::ranges::copy(zone_models(), std::back_inserter(models));
+				}
+				read_streams_ahead(gfx_world, models);
 			}
 
 			if (auto* com_world = pending_comworld.get())
@@ -1664,7 +1772,7 @@ rotate_object()
 					{
 						gfxworld::set_umbra_smallest_hole(std::strtof(hole->data(), nullptr));
 					}
-					set_play_area(ents);
+					set_play_areas(ents);
 				}
 				auto* render_world = split_static_models(gfx_world, model_memory, split);
 				const auto& exposure = exposure_zones::build(gfx_world);
@@ -1672,7 +1780,7 @@ rotate_object()
 				world_material::dump_all(render_world);
 
 				auto placed = placed_models(render_world, pending_mapents.get());
-				for (const auto* model : map_effects::models(ents))
+				for (const auto* model : entity_models(ents))
 				{
 					if (std::ranges::find(placed, model) == placed.end())
 					{
@@ -1680,7 +1788,7 @@ rotate_object()
 					}
 				}
 				auto with_zone = placed;
-				for (const auto* model : zone_models())
+				for (const auto* model : map_only ? std::vector<XModel*>{} : zone_models())
 				{
 					if (std::ranges::find(with_zone, model) == with_zone.end())
 					{
@@ -1718,7 +1826,7 @@ rotate_object()
 				{
 					by_entity.insert(model);
 				}
-				for (const auto* model : map_effects::models(ents))
+				for (const auto* model : entity_models(ents))
 				{
 					by_entity.insert(model);
 				}
@@ -1753,6 +1861,16 @@ rotate_object()
 					added++;
 				}
 				ZONETOOL_INFO("xmodels: %u of the %zu placed models written with the map", added, placed.size());
+
+				if (const auto* clip_map = pending_clipmap.get())
+				{
+					collision_only = clipmap::collision_models(clip_map, split_collision);
+				}
+				for (const auto* model : collision_only)
+				{
+					xmodel::dump_collision(const_cast<XModel*>(model));
+					model_rows.emplace_back("xmodel," + xmodel::collision_name(model));
+				}
 
 				auto only_merged = 0u;
 				for (const auto* model : placed)
@@ -1804,7 +1922,7 @@ rotate_object()
 				map_rows.emplace_back("gfx_map," + name);
 				map_rows.emplace_back("glass_map," + name);
 				map_rows.emplace_back("gfx_map_trzone," + base);
-				map_rows.emplace_back("gfxlightmap,*lightmap0");
+				map_rows.emplace_back("gfxlightmap," + world_asset_name("*lightmap0", gfx_world->name));
 
 				effect_rows = map_effects::convert(ents, base, gfx_world);
 			}
@@ -1833,12 +1951,12 @@ rotate_object()
 
 			if (auto* clip_map = pending_clipmap.get())
 			{
-				clipmap::dump(clip_map, split_collision);
+				clipmap::dump(clip_map, split_collision, collision_only);
 				map_rows.emplace_back("map_ents," + bsp_name(clip_map->name));
 				map_rows.emplace_back("col_map," + bsp_name(clip_map->name));
 			}
 
-			if (gfx_world && !zombies_map(gfx_world->name))
+			if (gfx_world)
 			{
 				std::vector<std::string> fxanim_anims;
 				std::vector<scene_spawn> fxanim_scenes;
@@ -1864,7 +1982,7 @@ rotate_object()
 				{
 					map_rows.emplace_back("material," + compass_mat);
 				}
-				const auto level_rows = dump_mp_level(iw7_map, bsp_name(gfx_world->name), compass_mat, fxanim_anims, fxanim_scenes, ents);
+				const auto level_rows = dump_level(iw7_map, t7_map_name(gfx_world->name), bsp_name(gfx_world->name), compass_mat, fxanim_anims, fxanim_scenes, ents);
 				map_rows.insert(map_rows.end(), level_rows.begin(), level_rows.end());
 			}
 
@@ -1898,12 +2016,16 @@ rotate_object()
 					map_rows.size(), effect_rows.size());
 			}
 
-			for (auto* model : zone_models())
+			if (!map_only)
 			{
-				if (!xmodel::dumped(model->name))
+				for (auto* model : zone_models())
 				{
-					xmodel::dump(model);
+					if (!xmodel::dumped(model->name))
+					{
+						xmodel::dump(model);
+					}
 				}
+				xmodel_mesh::dump_remaining();
 			}
 			pending_model_names.clear();
 
@@ -1915,10 +2037,11 @@ rotate_object()
 			pending_navmesh.clear();
 			pending_glasses.clear();
 
-			xmodel_mesh::dump_remaining();
+			xmodel_mesh::clear();
 			xmodel::clear();
 			sound::clear();
 			static_model_clusters::clear();
+			return gfx_world ? map_name(gfx_world->name) : ""s;
 		}
 
 		namespace
@@ -2000,6 +2123,12 @@ rotate_object()
 			{
 				static const auto catalog = load_techset_zones();
 				return catalog;
+			}
+
+			std::set<std::string>& stock_reference_rows()
+			{
+				static std::set<std::string> rows;
+				return rows;
 			}
 
 			std::set<std::string> used_techsets()
@@ -2212,6 +2341,11 @@ rotate_object()
 			return stock_techsets().contains(name);
 		}
 
+		void reference_stock_asset(const std::string& type, const std::string& name)
+		{
+			stock_reference_rows().insert(type + ",," + name + "\n");
+		}
+
 		void add_stock_techset_rows(const std::string& zone_name)
 		{
 			const auto csv_path = filesystem::get_dump_path() + "zone_source\\" + zone_name + ".csv";
@@ -2247,6 +2381,10 @@ rotate_object()
 			for (const auto& techset : techsets)
 			{
 				rows += "techset," + techset + "\n";
+			}
+			for (const auto& row : stock_reference_rows())
+			{
+				rows += row;
 			}
 			utils::io::write_file(csv_path, rows + csv);
 			ZONETOOL_INFO("zone rows: %zu stock IW7 techsets from %zu techsets zones", techsets.size(), zones.size());

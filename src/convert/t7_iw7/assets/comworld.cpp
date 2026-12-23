@@ -411,6 +411,21 @@ namespace zonetool::t7
 					return std::string_view(asset->primaryLights[i].config.lightDefName).starts_with("cookie_flicker");
 				};
 				const auto rank = [&](const unsigned int i) { return flickers(i) ? 2 : exploder_lit.contains(i) ? 1 : 0; };
+				if (kept.size() + 2 > 2041) // scene light array (0x140E372C0)
+				{
+					auto dropped = kept;
+					std::erase_if(dropped, [&](const unsigned int i) { return rank(i) != 0; });
+					const auto importance = [&](const unsigned int i)
+					{
+						const auto& config = asset->primaryLights[i].config;
+						return std::max({ config._color[0], config._color[1], config._color[2] }) * config.cut_off * config.cut_off;
+					};
+					std::ranges::stable_sort(dropped, [&](const unsigned int a, const unsigned int b) { return importance(a) < importance(b); });
+					dropped.resize(std::min(dropped.size(), kept.size() + 2 - 2041));
+					const std::unordered_set<unsigned int> weakest(dropped.begin(), dropped.end());
+					std::erase_if(kept, [&](const unsigned int i) { return weakest.contains(i); });
+					ZONETOOL_WARNING("comworld: IW7 draws at most 2041 lights, the %zu least important are left out", weakest.size());
+				}
 				std::ranges::stable_sort(kept, [&](const unsigned int a, const unsigned int b) { return rank(a) < rank(b); });
 				const auto first_script = static_cast<unsigned int>(std::ranges::count_if(kept, [&](const unsigned int i) { return rank(i) == 0; }));
 				const auto first_flicker = static_cast<unsigned int>(std::ranges::count_if(kept, [&](const unsigned int i) { return rank(i) < 2; }));

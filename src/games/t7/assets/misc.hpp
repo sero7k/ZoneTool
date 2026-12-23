@@ -264,6 +264,12 @@ namespace zonetool::t7
 		static void read(auto& reader, SoundsImpactTable* asset);
 	};
 
+	class zbarrier
+	{
+	public:
+		static void read(auto& reader, ZBarrierDef* asset);
+	};
+
 	class scriptbundle
 	{
 	public:

@@ -565,7 +565,11 @@ namespace zonetool::jup::converter::t10::mapents
 		void convert_scriptables(const MapEntsUnknown3C0& src, target::MapEntsScriptables& dst, utils::memory::allocator& allocator)
 		{
 			dst.instanceCount = src.instanceCount;
-			std::memcpy(dst.unknown4 + 0x04, &src.serverInstanceCount, 0x28); // serverInstanceCount, serverFixedPartCount, unknown20, serverUsablePartCount, physicsLimits[6]
+			dst.serverInstanceCount = src.serverInstanceCount;
+			dst.serverFixedPartCount = src.serverFixedPartCount;
+			dst.unknown10 = src.unknown20;
+			dst.serverUsablePartCount = src.serverUsablePartCount;
+			std::memcpy(dst.physicsLimits, src.physicsLimits, sizeof(dst.physicsLimits));
 
 			if (src.instances && src.instanceCount)
 			{
@@ -591,20 +595,18 @@ namespace zonetool::jup::converter::t10::mapents
 					std::memcpy(di.unknown4C, &si.unknown3C, 4);
 					const auto u50 = static_cast<std::uint16_t>(si.unknown40 >> 16);
 					const auto decal_list_index = static_cast<std::uint16_t>(si.unknown44 & 0xFFFFu);
-					const std::uint16_t u54 = 0;
 					std::uint16_t u4e{};
 					std::memcpy(&u4e, di.unknown4C + 0x02, sizeof(u4e));
 					const auto u56 = static_cast<std::uint16_t>((si.unknown44 >> 16) | (u4e ? 0u : 0x0800u));
 					std::memcpy(di.unknown4C + 0x04, &u50, 2);
 					std::memcpy(di.unknown4C + 0x06, &decal_list_index, 2);
-					std::memcpy(di.unknown4C + 0x08, &u54, 2);
-					std::memcpy(di.unknown4C + 0x0A, &u56, 2);
+					di.unknown54 = static_cast<unsigned int>(u56) << 16;
 					di.unknown58 = nullptr;
 				}
 			}
 
 			dst.unknown100 = src.unknown170;
-			dst.unknownF8 = copy_bytes(src.unknown168, 0xC * src.unknown170, allocator);
+			dst.unknownF8 = reinterpret_cast<target::MapEntsScriptableLimits*>(copy_bytes(src.unknown168, 0xC * src.unknown170, allocator));
 		}
 
 		void dump_game_objects(const MapEnts* asset, const std::string& map_name, utils::memory::allocator& allocator)
@@ -1235,7 +1237,9 @@ namespace zonetool::jup::converter::t10::mapents
 	{
 		bool convert_scriptable_event(const std::string& def_name, const ScriptableEventDef& src, target::ScriptableEventDef& dst, utils::memory::allocator& allocator)
 		{
-			std::memcpy(dst.unknown0, &src.base, sizeof(dst.unknown0));
+			dst.unknown0 = src.base.name.value;
+			dst.unknown8 = src.base.flags;
+			std::memcpy(dst.unknownC, src.base.unknownC, sizeof(dst.unknownC));
 			const auto* sb = reinterpret_cast<const std::uint8_t*>(&src.data) + 8; // skip base*
 
 			auto alloc = [&](const std::size_t sz) -> std::uint8_t*
@@ -1419,7 +1423,8 @@ namespace zonetool::jup::converter::t10::mapents
 		}
 		result->nextScriptableDef = asset->nextScriptableDef
 			? name_reference<target::ScriptableDef>(asset->nextScriptableDef->name.value, allocator) : nullptr;
-		std::memcpy(result->unknown28, asset->unknown18, sizeof(result->unknown28));
+		std::memcpy(&result->flags, asset->unknown18, sizeof(result->flags));
+		std::memcpy(result->unknown2C, asset->unknown18 + 4, sizeof(result->unknown2C));
 
 		result->numParts = asset->numParts;
 		result->unknown5D = asset->partCount;
@@ -1493,7 +1498,10 @@ namespace zonetool::jup::converter::t10::mapents
 					{
 						const auto& ss = sp.states[s];
 						auto& ds = dp.states[s];
-						std::memcpy(ds.unknown0, &ss.base, 0x14);
+						ds.unknown0 = ss.base.name.value;
+						ds.unknown8 = ss.base.flags;
+						std::memcpy(ds.unknownC, ss.base.unknownC, sizeof(ds.unknownC));
+						ds.unknown10 = ss.base.unknown10;
 						ds.type = static_cast<target::ScriptableStateType>(ss.type);
 
 						if (ss.base.events && ss.base.numEvents)
@@ -1606,9 +1614,7 @@ namespace zonetool::jup::converter::t10::mapents
 			std::vector<bool> placed(count, false);
 			for (auto i = 0u; i < count; i++)
 			{
-				std::uint64_t hash{};
-				std::memcpy(&hash, lists[i].unknown18, sizeof(hash));
-				const auto bucket = static_cast<unsigned int>(hash % count);
+				const auto bucket = static_cast<unsigned int>(lists[i].aliasHash % count);
 				if (entries[bucket].value == 0xFFFF)
 				{
 					entries[bucket].value = static_cast<unsigned short>(i);
@@ -1632,9 +1638,7 @@ namespace zonetool::jup::converter::t10::mapents
 					break;
 				}
 
-				std::uint64_t hash{};
-				std::memcpy(&hash, lists[i].unknown18, sizeof(hash));
-				auto cur = static_cast<unsigned int>(hash % count);
+				auto cur = static_cast<unsigned int>(lists[i].aliasHash % count);
 				while (entries[cur].next != 0xFFFF)
 				{
 					cur = entries[cur].next;
@@ -1685,9 +1689,9 @@ namespace zonetool::jup::converter::t10::mapents
 					target::SndAliasList dl{};
 					dl.count = static_cast<unsigned short>(kept.size());
 					dl.head = allocator.allocate_array<target::SndAlias>(kept.size());
-					std::memcpy(dl.unknown18, &sl.aliasHash, 8);
-					std::memcpy(dl.unknown18 + 8, &sl.distMin, 4);
-					std::memcpy(dl.unknown18 + 12, &sl.distMax, 4);
+					dl.aliasHash = sl.aliasHash;
+					std::memcpy(dl.unknown20, &sl.distMin, 4);
+					std::memcpy(dl.unknown20 + 4, &sl.distMax, 4);
 
 					const auto seq_val = static_cast<std::uint16_t>(0x0008);
 					std::memcpy(dl.unknown2E, &seq_val, 2);
@@ -1697,7 +1701,7 @@ namespace zonetool::jup::converter::t10::mapents
 					const auto is_3d = sl.distMax > 0.0f;
 					dl.unknown2E[0x09] = is_3d ? 1 : 0; // +0x37
 					dl.unknown2E[0x0A] = is_3d ? 1 : 0; // +0x38
-					dl.unknown2E[0x0B] = static_cast<char>((is_3d ? 0x04 : 0x00) | ((sl.looping & 3u) << 3)); // +0x39
+					dl.unknown39[0] = static_cast<char>((is_3d ? 0x04 : 0x00) | ((sl.looping & 3u) << 3));
 
 					for (std::size_t j = 0; j < kept.size(); j++)
 					{
@@ -1709,7 +1713,7 @@ namespace zonetool::jup::converter::t10::mapents
 							convert_snd_alias_data(*sa.modifiers, *da.data, allocator);
 						}
 						da.unknown10 = shared_u10;
-						std::memcpy(da.unknown18, &sa.aliasHash, 8);
+						da.aliasHash = sa.aliasHash;
 						da.asset = name_reference<target::SndAsset>(sa.asset->name.value, allocator);
 						da.unknown30 = sa.unknown38;
 

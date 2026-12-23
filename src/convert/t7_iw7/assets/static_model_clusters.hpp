@@ -49,6 +49,8 @@ namespace zonetool::t7
 		};
 
 		bool keep_separate();
+		constexpr auto proxy_material = "mo/t7_shadow_proxy";
+
 		void make_plan(const GfxWorld* asset, const std::string& map_name);
 		void plan_shadow_proxies(const GfxWorld* asset, const std::string& map_name);
 		void plan_world_proxies(const zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,

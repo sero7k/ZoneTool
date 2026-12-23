@@ -160,6 +160,7 @@ namespace zonetool::sat
 			{
 				for (auto i = 0u; i < probes.bucketCount; i++)
 				{
+					add_stream_entry(walk, buckets[i].size, buckets[i].flags);
 					const auto resident = (buckets[i].flags & 0x80000000) != 0;
 					const auto size = resident ? buckets[i].size : 0;
 					walk.push_stream(XFILE_BLOCK_TEMP);

@@ -487,6 +487,7 @@ namespace zonetool::t7
 					const auto& color_slot = texture_slots[MAP_COLOR];
 					ordered_json texture;
 					texture["image"] = emissive_map.empty() ? "$black" : emissive_map;
+					gfximage::dump_used(emissive_map);
 					texture["semantic"] = color_slot.semantic;
 					texture["samplerState"] = 19;
 					texture["lastCharacter"] = color_slot.last_character;
@@ -609,6 +610,7 @@ namespace zonetool::t7
 
 					ordered_json texture;
 					texture["image"] = maps[i].empty() ? slot.placeholder : maps[i];
+					gfximage::dump_used(maps[i]);
 					texture["semantic"] = slot.semantic;
 					texture["samplerState"] = effect ? 20 : 19;
 					texture["lastCharacter"] = slot.last_character;

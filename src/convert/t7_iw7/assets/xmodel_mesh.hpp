@@ -77,9 +77,12 @@ namespace zonetool::t7
 				const std::vector<std::array<float, 12>>& skin, const float* origin, const float (*axis)[3], float scale, const float* center,
 				std::vector<zonetool::iw7::GfxPackedVertex>& verts, std::vector<zonetool::iw7::Face>& faces);
 
+			void add_stream_keys(const XModelMesh* asset, std::vector<std::uint64_t>& keys);
+
 			void dump(XModelMesh* asset);
 			std::string dump(XModelMesh* asset, const surface_transforms& transforms, const bone_map& bones = {});
 			void dump_remaining();
+			void clear();
 		}
 	}
 }

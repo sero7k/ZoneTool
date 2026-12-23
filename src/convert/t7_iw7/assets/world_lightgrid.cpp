@@ -27,7 +27,7 @@ namespace zonetool::t7
 			constexpr float root_size = cell * cells_per_root;
 			constexpr int max_level = 4;
 			constexpr float fine_texel = 64.0f;
-			constexpr unsigned int max_leaves = 16u << 20;
+			constexpr unsigned int max_leaves = 1u << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
 			constexpr float probe_offset = 1.0f / 32.0f;
 			constexpr float probe_jitter = 0.25f; // breaks the lattice's Delaunay degeneracies
 			constexpr unsigned int probe_budget = 120000;

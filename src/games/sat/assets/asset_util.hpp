@@ -946,11 +946,24 @@ namespace zonetool::sat
 	}
 
 	template <typename Walk>
+	void add_stream_entry(const Walk&, const unsigned int size, const unsigned int flags)
+	{
+		if constexpr (std::is_same_v<Walk, depend_walk>)
+		{
+			if (!(flags & DATA_BLOB_RESIDENT))
+			{
+				xpak::add_build_entry(size | static_cast<std::uint64_t>(flags) << 32);
+			}
+		}
+	}
+
+	template <typename Walk>
 	void walk_data_blob(Walk walk, DataBlob& blob, const std::size_t preload_tail = 0)
 	{
+		add_stream_entry(walk, blob.size, blob.flags);
 		if (!(blob.layout & DATA_BLOB_LAYOUT_NO_PAGES))
 		{
-			walk.array(blob.pages, (blob.layout >> 9) << 4, 3);
+			walk.array(blob.pages, blob.layout >> 9, 3);
 		}
 
 		const auto resident = (blob.flags & DATA_BLOB_RESIDENT) != 0;

@@ -297,7 +297,7 @@ namespace zonetool::sat
 				walk_load_def_set(walk, entry.loadDefs);
 				walk_resident_load_def(walk, entry.loadDef);
 				walk.array(entry.data, entry.dataSize, 0);
-				walk.array(entry.unknown50, entry.unknown50Count, 15);
+				walk.array(entry.probes, entry.probeCount, 15);
 				walk.array(entry.unknown58, entry.unknown58Count, 3);
 			}
 		}

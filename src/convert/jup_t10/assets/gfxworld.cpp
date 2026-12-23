@@ -1850,7 +1850,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 
 			result->blob.size = total_size;
 			result->blob.flags = target::DATA_BLOB_RESIDENT;
-			result->blob.pages = reinterpret_cast<unsigned char*>(pages);
+			result->blob.bufferPages = pages;
 			result->blob.data = blob_data;
 			result->blob.layout = static_cast<target::DataBlobLayout>((8u << 9) | 9u);
 
@@ -1874,7 +1874,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 
 			result->blobs[0].size = sub_size;
 			result->blobs[0].flags = target::DATA_BLOB_RESIDENT;
-			result->blobs[0].pages = reinterpret_cast<unsigned char*>(sub_page);
+			result->blobs[0].bufferPages = sub_page;
 			result->blobs[0].data = sub_data;
 			result->blobs[0].layout = static_cast<target::DataBlobLayout>((1u << 9) | 9u);
 

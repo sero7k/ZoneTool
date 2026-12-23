@@ -12,7 +12,13 @@ namespace zonetool::sat
 		{
 			if (const auto entry = walk.array(unknown10.unknown8, 1, 7))
 			{
-				walk.array(entry->values, entry->valueCount, 7);
+				if (const auto keys = walk.array(entry->values, entry->valueCount, 7))
+				{
+					if constexpr (std::is_same_v<Walk, depend_walk>)
+					{
+						std::for_each_n(keys, entry->valueCount, xpak::add_build_entry);
+					}
+				}
 			}
 
 			walk.string(unknown10.unknown10);

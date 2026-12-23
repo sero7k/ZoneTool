@@ -28,6 +28,8 @@ namespace zonetool::sat
 		std::array<particle_module_field, 3> fields;
 	};
 
+	particle_module_layout get_module_layout(std::uint16_t type);
+
 	class vfx : public walked_asset<vfx, ParticleSystemDef, ASSET_TYPE_VFX>
 	{
 	public:

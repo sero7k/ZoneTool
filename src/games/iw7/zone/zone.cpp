@@ -1358,6 +1358,11 @@ namespace zonetool::iw7
 		fastfile.write(buf_output, buf_output_size);
 		assert(fastfile.size() == header.fileLen);
 
+		if (fastfile.size() > 0x7FFFFFFF)
+		{
+			ZONETOOL_ERROR("%s.ff has %zu bytes, IW7 reads at most 2147483647 (0x140B7F6D0)", this->name_.data(), fastfile.size());
+		}
+
 		const auto path = filesystem::get_output_path() + this->name_ + ".ff";
 		{
 			const timing::scoped_bucket b(g_zone_acc, "build:fastfile_save");

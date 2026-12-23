@@ -43,7 +43,7 @@ namespace zonetool::sat
 		void walk_surface(Walk walk, XSurface& surface)
 		{
 			walk_shared(walk, surface.shared);
-			walk_shared(walk, surface.unknown88);
+			walk_shared(walk, surface.sharedLmap);
 			walk.shared_array(surface.rigidVertLists, surface.rigidVertListCount, 1);
 			if (const auto levels = walk.array(surface.subdivLevels, surface.subdivLevelCount, 7))
 			{
@@ -66,7 +66,7 @@ namespace zonetool::sat
 				}
 			}
 			walk_shared(walk, asset.shared);
-			walk_shared(walk, asset.unknown18);
+			walk_shared(walk, asset.sharedLmap);
 		}
 
 		void add_shared_build_entry(const XSurfaceShared* shared)
@@ -123,7 +123,7 @@ namespace zonetool::sat
 		read.close();
 
 		add_shared_build_entry(asset->shared);
-		add_shared_build_entry(asset->unknown18);
+		add_shared_build_entry(asset->sharedLmap);
 
 		return asset;
 	}

@@ -500,14 +500,14 @@ namespace zonetool
 
 		std::string get_zone_path(const std::string& name)
 		{
+			if (!name.empty() && !fastfile_folder.empty() && std::filesystem::exists(fastfile_folder + name))
+			{
+				return fastfile_folder;
+			}
+
 			if (std::filesystem::exists(zone_folder + name))
 			{
 				return zone_folder;
-			}
-
-			if (!fastfile_folder.empty() && std::filesystem::exists(fastfile_folder + name))
-			{
-				return fastfile_folder;
 			}
 
 			return "";

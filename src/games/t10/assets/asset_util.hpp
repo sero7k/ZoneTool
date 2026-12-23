@@ -925,7 +925,7 @@ namespace zonetool::t10
 	{
 		if (!(blob.layout & DATA_BLOB_LAYOUT_NO_PAGES))
 		{
-			walk.array(blob.pages, (blob.layout >> 9) << 4, 3);
+			walk.array(blob.pages, blob.layout >> 9, 3);
 		}
 
 		const auto resident = (blob.flags & DATA_BLOB_RESIDENT) != 0;

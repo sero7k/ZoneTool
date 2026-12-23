@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "../include.hpp"
+#include "../parallel.hpp"
 #include "gfximage.hpp"
 
 #include <t7/xpak.hpp>
@@ -21,10 +22,7 @@ namespace zonetool::t7
 				std::deque<std::string> image_names;
 				std::unordered_map<std::string, GfxImage*> images_by_name;
 				std::unordered_set<std::string> dumped_images;
-				std::vector<GfxImage*> pending_dumps;
-
-				std::unordered_map<std::string, image_pixels> pending_spec;
-				std::unordered_map<std::string, image_pixels> pending_gloss;
+				std::unordered_map<std::string, GfxImage*> pending_dumps;
 
 				std::string clean_name(const std::string& name)
 				{
@@ -539,14 +537,14 @@ namespace zonetool::t7
 						DirectX::TEX_THRESHOLD_DEFAULT, out));
 				}
 
-				void pack_spec_gloss(const std::string& spec_name, const GfxImage* spec_source, // RGB = _s, A = _g: IW7's specular slot reads gloss from alpha
+				bool pack_spec_gloss(const std::string& spec_name, const GfxImage* spec_source, // RGB = _s, A = _g: IW7's specular slot reads gloss from alpha
 					const image_pixels& spec, const image_pixels& gloss)
 				{
 					DirectX::ScratchImage spec_rgba, gloss_rgba;
 					if (!decompress_rgba(spec, spec_rgba) || !decompress_rgba(gloss, gloss_rgba))
 					{
 						ZONETOOL_WARNING("image \"%s\": could not decode spec/gloss pair for packing", spec_name.data());
-						return;
+						return false;
 					}
 
 					auto* s = spec_rgba.GetImage(0, 0, 0);
@@ -567,7 +565,7 @@ namespace zonetool::t7
 					if (FAILED(DirectX::GenerateMipMaps(*s, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 					{
 						ZONETOOL_WARNING("image \"%s\": mip generation failed for the packed spec/gloss", spec_name.data());
-						return;
+						return false;
 					}
 
 					image_pixels packed{};
@@ -580,6 +578,7 @@ namespace zonetool::t7
 					write_iw7_image(spec_name, spec_source, packed, zonetool::iw7::TS_SPECULAR_MAP);
 					ZONETOOL_INFO("packed gloss into \"%s\" alpha (%ux%u, %u levels)", spec_name.data(),
 						packed.width, packed.height, packed.levels);
+					return true;
 				}
 			}
 
@@ -656,8 +655,20 @@ namespace zonetool::t7
 				image_names.clear();
 				dumped_images.clear();
 				pending_dumps.clear();
-				pending_spec.clear();
-				pending_gloss.clear();
+			}
+
+			void add_stream_keys(const Material* material, std::vector<std::uint64_t>& keys)
+			{
+				for (auto t = 0u; material->textureTable && t < material->textureCount; t++)
+				{
+					if (const auto* image = register_image(material->textureTable[t].image))
+					{
+						for (const auto& part : get_streamed_parts(image))
+						{
+							keys.push_back(part.key);
+						}
+					}
+				}
 			}
 
 			void dump(GfxImage* asset)
@@ -668,10 +679,10 @@ namespace zonetool::t7
 				}
 
 				std::lock_guard _(registry_mutex);
-				pending_dumps.push_back(asset);
+				pending_dumps.emplace(asset->name, asset);
 			}
 
-			void write_image(GfxImage* asset)
+			void write_image(GfxImage* asset, GfxImage* gloss)
 			{
 				const std::string name = asset->name;
 
@@ -683,58 +694,52 @@ namespace zonetool::t7
 					return;
 				}
 
-				const auto semantic = convert_semantic(asset);
-				const auto suffix = suffix_of(name);
-				const auto base = base_of(name);
-
-				if (suffix == "s" || suffix == "g")
+				image_pixels gloss_pixels{};
+				if (gloss && assemble(gloss, gloss_pixels) && pack_spec_gloss(name, asset, pixels, gloss_pixels))
 				{
-					std::lock_guard _(registry_mutex);
-
-					if (suffix == "s")
-					{
-						const auto gloss = pending_gloss.find(base);
-						if (gloss != pending_gloss.end())
-						{
-							pack_spec_gloss(name, asset, pixels, gloss->second);
-							pending_gloss.erase(gloss);
-							return;
-						}
-						write_iw7_image(name, asset, pixels, semantic);
-						pending_spec.emplace(base, std::move(pixels));
-						return;
-					}
-
-					write_iw7_image(name, asset, pixels, semantic);
-
-					const auto spec = pending_spec.find(base);
-					if (spec != pending_spec.end())
-					{
-						const auto* spec_source = find_image(base + "_s");
-						pack_spec_gloss(base + "_s", spec_source ? spec_source : asset, spec->second, pixels);
-						pending_spec.erase(spec);
-						return;
-					}
-
-					pending_gloss.emplace(base, std::move(pixels));
 					return;
 				}
 
-				write_iw7_image(name, asset, pixels, semantic);
+				write_iw7_image(name, asset, pixels, convert_semantic(asset));
+			}
+
+			GfxImage* find_gloss(const std::string& name)
+			{
+				const auto gloss = suffix_of(name) == "s" ? pending_dumps.find(base_of(name) + "_g") : pending_dumps.end();
+				return gloss != pending_dumps.end() ? gloss->second : nullptr;
+			}
+
+			void dump_used(const std::string& name)
+			{
+				std::pair<GfxImage*, GfxImage*> image{};
+				{
+					std::lock_guard _(registry_mutex);
+					const auto found = pending_dumps.find(name);
+					if (found == pending_dumps.end() || !dumped_images.insert(name).second)
+					{
+						return;
+					}
+					image = { found->second, find_gloss(name) };
+				}
+				write_image(image.first, image.second);
 			}
 
 			void flush_dumps()
 			{
-				std::vector<GfxImage*> images;
+				std::vector<std::pair<GfxImage*, GfxImage*>> images;
 				{
 					std::lock_guard _(registry_mutex);
-					images.swap(pending_dumps);
+					for (const auto& [name, image] : pending_dumps)
+					{
+						images.emplace_back(image, find_gloss(name));
+					}
+					pending_dumps.clear();
 				}
 
-				for (auto* image : images)
+				parallel_for(static_cast<std::uint32_t>(images.size()), [&](const std::uint32_t i, std::uint32_t)
 				{
-					write_image(image);
-				}
+					write_image(images[i].first, images[i].second);
+				});
 			}
 		}
 	}

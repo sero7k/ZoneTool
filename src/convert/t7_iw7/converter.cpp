@@ -48,6 +48,8 @@ namespace zonetool::convert::t7_iw7
 {
 	namespace
 	{
+		std::vector<std::pair<std::int32_t, void*>> zone_assets;
+
 		bool convert_only_fx()
 		{
 			const auto* only = zonetool::t7::converter::iw7::option("convert_only");
@@ -83,25 +85,46 @@ namespace zonetool::convert::t7_iw7
 
 			switch (type)
 			{
-			case source::ASSET_TYPE_XANIMPARTS:
-				target::xanim::dump(static_cast<source::XAnimParts*>(header));
-				break;
 			case source::ASSET_TYPE_XMODELMESH:
 				target::xmodel_mesh::dump(static_cast<source::XModelMesh*>(header));
 				break;
 			case source::ASSET_TYPE_IMAGE:
 				target::gfximage::dump(target::gfximage::register_image(static_cast<source::GfxImage*>(header)));
 				break;
+			case source::ASSET_TYPE_XANIMPARTS:
 			case source::ASSET_TYPE_MATERIAL:
-				target::material::dump(static_cast<source::Material*>(header), true);
-				break;
 			case source::ASSET_TYPE_FX:
-				target::fxeffectdef::dump(static_cast<source::FxEffectDef*>(header));
-				target::particlesystem::dump(static_cast<source::FxEffectDef*>(header));
+				zone_assets.emplace_back(type, header);
 				break;
 			default:
 				break;
 			}
+		}
+
+		void dump_zone_assets()
+		{
+			namespace source = zonetool::t7;
+			namespace target = zonetool::t7::converter::iw7;
+
+			for (const auto& [type, header] : zone_assets)
+			{
+				switch (type)
+				{
+				case source::ASSET_TYPE_XANIMPARTS:
+					target::xanim::dump(static_cast<source::XAnimParts*>(header));
+					break;
+				case source::ASSET_TYPE_MATERIAL:
+					target::material::dump(static_cast<source::Material*>(header), true);
+					break;
+				case source::ASSET_TYPE_FX:
+					target::fxeffectdef::dump(static_cast<source::FxEffectDef*>(header));
+					target::particlesystem::dump(static_cast<source::FxEffectDef*>(header));
+					break;
+				default:
+					break;
+				}
+			}
+			target::gfximage::flush_dumps();
 		}
 
 		void setup(const std::filesystem::path& target_game_path)
@@ -121,16 +144,31 @@ namespace zonetool::convert::t7_iw7
 				return;
 			}
 
-			target::gfximage::flush_dumps();
-			target::map::convert_pending();
-			target::map::add_stock_techset_rows(zone_name);
+			if (!target::map::only_map_assets())
+			{
+				dump_zone_assets();
+			}
+			zone_assets.clear();
+
+			const auto map = target::map::convert_pending();
+			target::map::add_stock_techset_rows(map.empty() ? zone_name : map);
 			zonetool::t7::xpak::clear();
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
-			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch",
-				"mp_common", "mp_patch", "en_" + zone_name};
+			std::vector<std::string> zones = {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists",
+				"core_patch"};
+			if (zone_name.starts_with("zm_"))
+			{
+				zones.insert(zones.end(), {"zm_common", "zm_levelcommon", "zm_patch"});
+			}
+			else
+			{
+				zones.insert(zones.end(), {"mp_common", "mp_patch"});
+			}
+			zones.emplace_back("en_" + zone_name);
+			return zones;
 		}
 	}
 

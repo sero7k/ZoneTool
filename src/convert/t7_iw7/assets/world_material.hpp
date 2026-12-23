@@ -107,6 +107,7 @@ namespace zonetool::t7
 				float uv_span[2] = { 1.0f, 1.0f };
 				std::optional<std::array<bool, 2>> uv_clamp;
 				std::optional<uv_bounds> used_uv;
+				std::optional<uv_bounds> world_uv;
 				std::optional<colour_range> used_colour;
 				bool vertex_alpha = false;
 				std::optional<alpha_table> vertex_alpha_map;
@@ -117,6 +118,8 @@ namespace zonetool::t7
 			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props = {});
 
 			void set_world_usage(const Material* material, const uv_bounds& uv);
+
+			void set_world_uv(const Material* material, const uv_bounds& uv);
 
 			void plan_world_atlases(const std::vector<const Material*>& materials);
 
