@@ -5,6 +5,7 @@
 
 #include <DirectXPackedVector.h>
 
+#include "model_collision.hpp"
 #include "xanim.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
@@ -692,6 +693,10 @@ namespace zonetool::t9::converter::t7::xmodel
 				bounds.mins[1], bounds.mins[2], bounds.maxs[0], bounds.maxs[1], bounds.maxs[2]);
 		}
 		add_bones(converted->combinedPartBits, bone_count);
+		if (!skeleton && material_name.empty())
+		{
+			model_collision::add_surfaces(asset, *converted, allocator);
+		}
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);
 		converted_models.emplace(name);

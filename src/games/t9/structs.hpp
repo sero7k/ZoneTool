@@ -1161,16 +1161,20 @@ namespace zonetool::t9
 
 	struct XCollisionMesh
 	{
-		std::uint16_t (*indices)[3];
-		std::uint8_t (*triangles)[3];
-		std::uint32_t* values;
+		std::uint16_t (*vertices16)[3];
+		std::uint8_t (*vertices8)[3];
+		std::uint32_t* strips; // first vertex 14 bits, bits 26 to 29 vertex count - 3, bit 31 = 8 bit vertices
 		std::uint8_t* data;
 		std::uint32_t dataSize;
-		char __pad0[0x2];
-		std::uint16_t valueCount;
-		std::uint16_t triangleCount;
-		std::uint16_t indexCount;
-		char __pad1[0x24];
+		std::uint16_t bone;
+		std::uint16_t stripCount;
+		std::uint16_t vertex8Count;
+		std::uint16_t vertex16Count;
+		float mins[3];
+		float maxs[3];
+		std::uint32_t contents;
+		std::uint32_t surfaceFlags;
+		char __pad1[0x4];
 	};
 
 	struct XCollisionHullEdge

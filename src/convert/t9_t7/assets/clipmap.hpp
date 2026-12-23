@@ -8,6 +8,7 @@ namespace zonetool::t9::converter::t7::clipmap
 	constexpr auto free_dyn_ent_count = 500u; // sub_14146BEA0
 
 	constexpr auto max_world_brushes = 60000u; // 16 bit brush index, the rest for the brush models
+	constexpr auto max_static_models = 65534u; // 16 bit sector links
 
 	struct hull_plane
 	{

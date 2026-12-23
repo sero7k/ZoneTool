@@ -38,9 +38,9 @@ namespace zonetool::t9
 			{
 				for (auto i = 0; i < data->meshCount; i++)
 				{
-					reader.read_array(meshes[i].triangles, 0, meshes[i].triangleCount);
-					reader.read_array(meshes[i].indices, 1, meshes[i].indexCount);
-					reader.read_array(meshes[i].values, 3, meshes[i].valueCount);
+					reader.read_array(meshes[i].vertices8, 0, meshes[i].vertex8Count);
+					reader.read_array(meshes[i].vertices16, 1, meshes[i].vertex16Count);
+					reader.read_array(meshes[i].strips, 3, meshes[i].stripCount);
 					reader.read_array(meshes[i].data, 0, meshes[i].dataSize);
 				}
 			}
@@ -131,10 +131,11 @@ namespace zonetool::t9
 			const auto* meshes = stream.read<XCollisionMesh>(header.meshCount, 8);
 			for (auto i = 0; i < header.meshCount; i++)
 			{
-				stream.read<std::uint8_t[3]>(meshes[i].triangleCount, 1);
-				stream.read<std::uint16_t[3]>(meshes[i].indexCount, 2);
-				stream.read<std::uint32_t>(meshes[i].valueCount, 4);
-				stream.read<std::uint8_t>(meshes[i].dataSize, 1);
+				auto& mesh = collision.meshes.emplace_back(meshes[i]);
+				stream.read(mesh.vertices8, mesh.vertex8Count, 1);
+				stream.read(mesh.vertices16, mesh.vertex16Count, 2);
+				stream.read(mesh.strips, mesh.stripCount, 4);
+				stream.read(mesh.data, mesh.dataSize, 1);
 			}
 
 			const auto* shapes = stream.read<XCollisionShape>(header.shapeCount, 8);
@@ -173,9 +174,9 @@ namespace zonetool::t9
 			{
 				const auto& mesh = data.meshes[i];
 				write_raw(file, &mesh);
-				write_raw(file, mesh.triangles, mesh.triangleCount);
-				write_raw(file, mesh.indices, mesh.indexCount);
-				write_raw(file, mesh.values, mesh.valueCount);
+				write_raw(file, mesh.vertices8, mesh.vertex8Count);
+				write_raw(file, mesh.vertices16, mesh.vertex16Count);
+				write_raw(file, mesh.strips, mesh.stripCount);
 				write_raw(file, mesh.data, mesh.dataSize);
 			}
 

@@ -2,7 +2,9 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "model_collision.hpp"
 #include "terrain.hpp"
+#include "xmodel.hpp"
 #include <t9/assets/xcollision.hpp>
 
 namespace zonetool::t9::converter::t7::clipmap
@@ -738,11 +740,21 @@ namespace zonetool::t9::converter::t7::clipmap
 			return (brush.contents & target::CONTENTS_PLAYER_MASK) != 0;
 		}
 
-		mesh_brush place_brush(const mesh_brush& source, const StaticModelPlacement& placement)
+		DirectX::XMVECTOR get_rotation(const StaticModelPlacement& placement)
 		{
 			const auto stored = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(placement.quat));
-			const auto rotation = DirectX::XMQuaternionEqual(stored, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(stored);
-			const auto scale = placement.scale > 0.0f ? placement.scale : 1.0f;
+			return DirectX::XMQuaternionEqual(stored, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(stored);
+		}
+
+		float get_scale(const StaticModelPlacement& placement)
+		{
+			return placement.scale > 0.0f ? placement.scale : 1.0f;
+		}
+
+		mesh_brush place_brush(const mesh_brush& source, const StaticModelPlacement& placement)
+		{
+			const auto rotation = get_rotation(placement);
+			const auto scale = get_scale(placement);
 			const auto origin = to_vec3(placement.origin);
 			const auto rotate = [&](const vec3& v)
 			{
@@ -801,15 +813,7 @@ namespace zonetool::t9::converter::t7::clipmap
 
 		std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped)
 		{
-			const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
-			const auto* asset = loaded ? loaded->collision : model->collision;
-			if (!asset)
-			{
-				return {};
-			}
-
-			const auto* collision_asset = static_cast<const XCollision*>(db_find_asset(ASSET_TYPE_XCOLLISION, xhash_name(asset->name)));
-			const auto collision = read_model_collision(collision_asset ? collision_asset : asset);
+			const auto collision = model_collision::read(model);
 			if (!collision)
 			{
 				return {};
@@ -866,6 +870,113 @@ namespace zonetool::t9::converter::t7::clipmap
 
 			ZONETOOL_INFO("clipmap \"%s\": %zu brushes of %zu placed models, %u models block the player, %u brushes skipped", map_name.data(), placed.size(), models.size(), solid_models, skipped);
 			std::ranges::move(placed, std::back_inserter(brushes));
+		}
+
+		struct model_meshes
+		{
+			std::vector<model_collision::triangle_mesh> meshes;
+			std::uint32_t contents;
+			target::XModel* reference;
+		};
+
+		model_meshes read_bullet_meshes(const XModel* model, utils::memory::allocator& allocator)
+		{
+			model_meshes result{model_collision::read_meshes(model)};
+			for (const auto& mesh : result.meshes)
+			{
+				result.contents |= mesh.contents;
+			}
+
+			if (result.contents && xmodel::dump(model))
+			{
+				result.reference = allocator.allocate<target::XModel>();
+				result.reference->name = allocator.duplicate_string(xhash_name(model->name));
+			}
+
+			return result;
+		}
+
+		target::cStaticModel_t make_static_model(const model_meshes& source, const StaticModelPlacement& placement)
+		{
+			const auto rotation = get_rotation(placement);
+			const auto scale = get_scale(placement);
+			target::cStaticModel_t model{};
+			model.xmodel = source.reference;
+			model.contents = static_cast<target::contents_t>(source.contents);
+			std::copy_n(placement.origin, 3, model.origin);
+			std::array<vec3, 3> axis{};
+			for (auto i = 0; i < 3; i++)
+			{
+				DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(axis[i].data()),
+					DirectX::XMVector3Rotate(DirectX::XMVectorSet(i == 0, i == 1, i == 2, 0.0f), rotation));
+				for (auto row = 0; row < 3; row++)
+				{
+					model.invScaledAxis[row][i] = axis[i][row] / scale;
+				}
+			}
+
+			box bounds;
+			for (const auto& mesh : source.meshes)
+			{
+				for (const auto& point : mesh.triangles | std::views::join)
+				{
+					vec3 world{};
+					for (auto i = 0; i < 3; i++)
+					{
+						world[i] = model.origin[i] + (point[0] * axis[0][i] + point[1] * axis[1][i] + point[2] * axis[2][i]) * scale;
+					}
+
+					bounds.include(world);
+				}
+			}
+
+			std::ranges::copy(bounds.min, model.absmin);
+			std::ranges::copy(bounds.max, model.absmax);
+			return model;
+		}
+
+		void add_static_models(const std::vector<placed_models::placed_model>& models, target::clipMap_t& clip_map, std::vector<collision_triangle>& triangles,
+			std::vector<clip_material>& materials, utils::memory::allocator& allocator, const std::string& map_name) // stops bullets only
+		{
+			const auto first_bent = triangles.size();
+			std::unordered_map<const XModel*, model_meshes> known;
+			std::vector<target::cStaticModel_t> placed;
+			for (const auto& [model, placement, bend] : models)
+			{
+				const auto [found, added] = known.try_emplace(model);
+				if (added)
+				{
+					found->second = read_bullet_meshes(model, allocator);
+				}
+
+				if (!bend)
+				{
+					if (found->second.reference && placed.size() < max_static_models)
+					{
+						placed.emplace_back(make_static_model(found->second, placement));
+					}
+
+					continue;
+				}
+
+				for (const auto& mesh : found->second.meshes)
+				{
+					const auto material = get_material(materials, {mesh.surface_flags, target::CONTENTS_MISSILE_CLIP | target::CONTENTS_BULLET_CLIP});
+					for (const auto& source : mesh.triangles)
+					{
+						auto& triangle = triangles.emplace_back(source, material);
+						for (auto& point : triangle.verts)
+						{
+							point = bend->apply({point, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}}).position;
+						}
+					}
+				}
+			}
+
+			clip_map.numStaticModels = static_cast<target::uint>(placed.size());
+			clip_map.staticModelList = copy_vector(placed, allocator);
+			ZONETOOL_INFO("clipmap \"%s\": %zu of %zu placed models stop bullets, %zu triangles of bent models", map_name.data(), placed.size(), models.size(),
+				triangles.size() - first_bent);
 		}
 
 		std::uint16_t add_brush(submodel_collision& output, const mesh_brush& source)
@@ -1350,9 +1461,15 @@ namespace zonetool::t9::converter::t7::clipmap
 		utils::memory::allocator allocator;
 		const auto& mesh = asset->meshes[0];
 
+		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
+		auto* converted = allocator.allocate<target::clipMap_t>();
+		converted->name = allocator.duplicate_string(world_name);
+		converted->isInUse = 1;
+
 		std::vector<collision_triangle> triangles;
 		std::vector<clip_material> materials;
 		add_mesh_triangles(mesh, asset->table, triangles, materials);
+		add_static_models(models, *converted, triangles, materials, allocator, map_name);
 		const auto mesh_triangles = triangles.size();
 		auto patches = make_mesh_patches(triangles);
 		const auto mesh_patches = patches.size();
@@ -1364,11 +1481,6 @@ namespace zonetool::t9::converter::t7::clipmap
 			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes after the first are not used by an entity and are not converted", map_name.data(),
 				asset->meshCount - 1 - submodels.size());
 		}
-
-		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
-		auto* converted = allocator.allocate<target::clipMap_t>();
-		converted->name = allocator.duplicate_string(world_name);
-		converted->isInUse = 1;
 
 		submodel_collision submodel_output;
 		auto& node_plane = submodel_output.planes.emplace_back();
