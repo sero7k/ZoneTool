@@ -58,8 +58,8 @@ namespace zonetool::t9::converter::t7::model_physics
 				const auto strip = mesh.values[i];
 				const auto first = strip & 0x3FFF;
 				const auto count = (strip >> 26 & 0xF) + 3;
-				const auto small = (strip & 0x80000000) != 0;
-				if (first + count > (small ? mesh.triangleCount : mesh.indexCount))
+				const auto is_short = (strip & 0x80000000) != 0;
+				if (first + count > (is_short ? mesh.triangleCount : mesh.indexCount))
 				{
 					continue;
 				}
@@ -69,7 +69,7 @@ namespace zonetool::t9::converter::t7::model_physics
 					vec3 point{};
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						const auto packed = small ? reinterpret_cast<const std::uint8_t*>(mesh.triangles + first)[axis * count + index]
+						const auto packed = is_short ? reinterpret_cast<const std::uint8_t*>(mesh.triangles + first)[axis * count + index]
 							: reinterpret_cast<const std::uint16_t*>(mesh.indices + first)[axis * count + index];
 						point[axis] = (static_cast<float>(packed) * 0.125f + mesh.mins[axis]) * scale;
 					}
