@@ -316,6 +316,14 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		bool is_two_sided(const Material* asset)
+		{
+			const auto* techset = resolve_techset(asset);
+			const auto* technique = techset ? techset->techniques[5] : nullptr;
+			const auto* shader_set = technique ? technique->passes[0].shaderSet : nullptr;
+			return shader_set && shader_set->layout && !(shader_set->layout->rasterFlags & RASTER_FLAG_CULL_BACK);
+		}
+
 		std::uint32_t get_techset_flags(const Material* asset)
 		{
 			const auto* techset = resolve_techset(asset);
@@ -385,7 +393,42 @@ namespace zonetool::t9::converter::t7::material
 			return find_texture(asset, TEXTURE_SLOT_MIX_MAP1) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL3) ? 3 : 2;
 		}
 
-		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset)
+		std::string add_two_sided_techset(const std::string& name, const std::string& donor_name) // TODO: stock BO3 techset without culling, convert natively
+		{
+			const auto donor = stock_techsets.find(donor_name);
+			if (donors.contains(name) || donor == stock_techsets.end())
+			{
+				return donors.contains(name) ? name : donor_name;
+			}
+
+			static utils::memory::allocator allocator;
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *donor->second;
+			techset->name = allocator.duplicate_string(name);
+			for (const auto index : {2u, 3u, 4u, 5u}) // as in mc/lit_nocull
+			{
+				auto*& technique = techset->techniques[index];
+				if (!technique || !technique->stateMap)
+				{
+					continue;
+				}
+
+				const auto* source = technique;
+				technique = allocator.allocate<target::MaterialTechnique>();
+				*technique = *source;
+				technique->stateMap = allocator.allocate<target::GfxStateMap>();
+				*technique->stateMap = *source->stateMap;
+				technique->stateMap->primitive.cullMode = 0;
+			}
+
+			const auto* material = donors.at(donor_name);
+			donors.emplace(name, material);
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+			return name;
+		}
+
+		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
 		{
 			const auto prefix = std::string(kind) + base;
 			const auto hash = kind == "wc/" ? "#882572b8" : kind == "vd/" ? "#36ede2cf" : "#e6142445";
@@ -415,7 +458,7 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (const auto name = prefix + suffix + hash; donors.contains(name))
 				{
-					return name;
+					return two_sided ? add_two_sided_techset(prefix + "_nocull" + suffix + hash, name) : name;
 				}
 			}
 
@@ -425,12 +468,11 @@ namespace zonetool::t9::converter::t7::material
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
-			const std::string cull = flags & TECHSET_FLAG_TWO_SIDED ? "_nocull" : "";
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
 			std::vector<std::string> bases;
 			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
-				bases = {"lit_alphatest" + cull, "lit_alphatest"};
+				bases = {"lit_alphatest"};
 			}
 			else if (const auto layers = has_swapped_color_and_normal(asset) ? 1u : get_layer_count(asset); layers > 1)
 			{
@@ -443,17 +485,13 @@ namespace zonetool::t9::converter::t7::material
 			}
 			else if (has_detail)
 			{
-				bases = {"lit_detail" + cull, "lit" + cull};
-			}
-			else
-			{
-				bases = {"lit" + cull};
+				bases = {"lit_detail"};
 			}
 
 			bases.emplace_back("lit");
 			for (const auto& base : bases)
 			{
-				if (auto name = find_donor_techset(kind, base, asset); !name.empty())
+				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
 					return name;
 				}

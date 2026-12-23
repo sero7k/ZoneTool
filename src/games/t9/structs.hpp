@@ -735,9 +735,16 @@ namespace zonetool::t9
 		char __pad1[0x4];
 	};
 
+	enum MaterialRasterFlags : std::uint32_t
+	{
+		RASTER_FLAG_CULL_BACK = 0x2,
+	};
+
 	struct MaterialShaderSetLayout
 	{
-		char __pad0[0x38];
+		char __pad0[0x2C];
+		std::uint32_t rasterFlags;
+		char __pad1[0x8];
 	};
 
 	struct MaterialShaderSetInfo
@@ -802,7 +809,6 @@ namespace zonetool::t9
 	{
 		TECHSET_FLAG_ALPHA_TEST = 0x10,
 		TECHSET_FLAG_OPAQUE_DEPTH = 0x10000,
-		TECHSET_FLAG_TWO_SIDED = 0x800000,
 	};
 
 	struct MaterialTechniqueSet
@@ -816,6 +822,7 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(MaterialShaderProgram, 0x18);
+	assert_sizeof(MaterialShaderSetLayout, 0x38);
 	assert_sizeof(MaterialShaderSet, 0x50);
 	assert_sizeof(MaterialShaderArgument, 0xC);
 	assert_sizeof(MaterialPassTable, 0x20);
