@@ -137,8 +137,7 @@ function update_ladder()
 			return;
 		}
 
-		self SetVelocity( ladder.normal * 40 + ( 0, 0, 170 ) );
-		return;
+		self SetOrigin( self.origin + ( 0, 0, 8 ) );
 	}
 
 	right = AnglesToRight( ( 0, angles[ 1 ], 0 ) );
