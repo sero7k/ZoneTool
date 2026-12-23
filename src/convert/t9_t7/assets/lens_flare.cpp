@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "../look.hpp"
+#include "comworld.hpp"
 #include "image.hpp"
 #include "lens_flare.hpp"
 
@@ -12,6 +13,22 @@ namespace zonetool::t9::converter::t7::lens_flare
 	namespace
 	{
 		namespace target = zonetool::t7;
+
+		const Klf* find_sun_flare(const Lighting* lighting)
+		{
+			for (auto i = 0u; lighting && lighting->volumes && i < lighting->volumeCount; i++)
+			{
+				const auto* klf = lighting->volumes[i].modelRefs[0].klf;
+				const auto* loaded = klf ? static_cast<const Klf*>(db_find_asset(ASSET_TYPE_KLF, klf->name)) : nullptr;
+				klf = loaded ? loaded : klf;
+				if (klf && klf->entries && klf->records && klf->entryCount)
+				{
+					return klf;
+				}
+			}
+
+			return nullptr;
+		}
 
 		std::vector<float> make_values(const KlfSpread& spread, const std::uint32_t count) // TODO: the generator of Cold War is not known, the places of random quads differ
 		{
@@ -200,5 +217,10 @@ namespace zonetool::t9::converter::t7::lens_flare
 		write_asset(target::ASSET_TYPE_NEW_LENSFLARE_DEF, converted, name);
 		ZONETOOL_INFO("lens flare \"%s\": %u elements, %zu quads", name.data(), klf->entryCount, quads.size());
 		return name;
+	}
+
+	std::string dump_sun(const Districts* districts)
+	{
+		return dump(find_sun_flare(comworld::find_lighting(districts)));
 	}
 }

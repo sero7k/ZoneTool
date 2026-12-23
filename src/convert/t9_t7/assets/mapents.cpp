@@ -1264,7 +1264,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
 		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps,
-		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& map_name)
+		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& sun_flare, const std::string& map_name)
 	{
 		utils::memory::allocator allocator;
 
@@ -1277,8 +1277,14 @@ namespace zonetool::t9::converter::t7::mapents
 			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
 		}
 
+		auto placed_entities = destructibles::make_entities(entities);
+		if (!sun_flare.empty())
+		{
+			placed_entities.push_back({{"classname", "klf"}, {"assetname", sun_flare}, {"origin", "0 0 0"}}); // sub_1402433A0
+		}
+
 		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, reference,
-			destructibles::make_entities(entities), find_destructible_props(entities), map_name);
+			placed_entities, find_destructible_props(entities), map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);

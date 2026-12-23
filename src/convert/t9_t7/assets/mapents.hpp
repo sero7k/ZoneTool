@@ -110,5 +110,5 @@ namespace zonetool::t9::converter::t7::mapents
 	std::vector<brush_entity> find_brush_entities(const EntityList* entities, const ClipMap* clip_map, std::uint32_t first_brush_model, const std::string& map_name);
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
 		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps,
-		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& map_name);
+		const std::set<std::string>& animated_scenes, const reference_map::converted_map* reference, const std::string& sun_flare, const std::string& map_name);
 }
