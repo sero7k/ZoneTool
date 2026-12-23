@@ -158,6 +158,7 @@ namespace zonetool::t9::converter::t7::light_effects
 		}
 
 		sample.base.color[3] = 0xFF;
+		std::ranges::copy(sample.base.color, sample.amplitude.color);
 		sample.base.emissive = brightest * base;
 		sample.base.unknown24 = 1.0f;
 		sample.amplitude.emissive = brightest * amplitude;
