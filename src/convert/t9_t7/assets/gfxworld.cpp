@@ -385,6 +385,12 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return normalize({(left[2] - right[2]) / std::max(right[0] - left[0], 1.0f), (down[2] - up[2]) / std::max(up[1] - down[1], 1.0f), 1.0f});
 		}
 
+		bool is_far_from_map(const world_geometry& geometry, const auto& mins, const auto& maxs)
+		{
+			const auto margin = 4096.0f;
+			return maxs[0] < geometry.mins[0] - margin || mins[0] > geometry.maxs[0] + margin || maxs[1] < geometry.mins[1] - margin || mins[1] > geometry.maxs[1] + margin;
+		}
+
 		void join_far_tiles(std::vector<terrain::tile>& tiles, const std::vector<bool>& is_far, const unsigned int far_step) // the border samples of a tile that meets a far one move to its longer edges
 		{
 			std::map<std::pair<float, float>, float> heights;
@@ -437,7 +443,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
-			const auto margin = 4096.0f;
 			const auto far_step = 2u;
 
 			auto tiles = terrain::build_tiles(regions, 1, map_name);
@@ -456,8 +461,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::vector<bool> is_far;
 			for (const auto& tile : tiles)
 			{
-				is_far.push_back(tile.maxs[0] < geometry.mins[0] - margin || tile.mins[0] > geometry.maxs[0] + margin
-					|| tile.maxs[1] < geometry.mins[1] - margin || tile.mins[1] > geometry.maxs[1] + margin);
+				is_far.push_back(is_far_from_map(geometry, tile.mins, tile.maxs));
 			}
 
 			join_far_tiles(tiles, is_far, far_step);
@@ -1565,7 +1569,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				input.models.emplace_back(std::move(model));
 
 				auto flags = static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET);
-				if (i < geometry.list_end[0])
+				if (i < geometry.list_end[0] && !is_far_from_map(geometry, geometry.surfaces[i].bounds[0], geometry.surfaces[i].bounds[1]))
 				{
 					flags |= umbra::SCENE_OBJECT_OCCLUDER;
 					occluders++;
