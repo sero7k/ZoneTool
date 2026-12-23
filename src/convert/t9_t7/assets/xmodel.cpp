@@ -6,6 +6,7 @@
 #include <DirectXPackedVector.h>
 
 #include "model_physics.hpp"
+#include "placed_models.hpp"
 #include "xanim.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
@@ -197,7 +198,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			return weights;
 		}
 
-		void scale_positions(const XModelMesh& mesh, std::string& data, const float scale)
+		void place_vertices(const XModelMesh& mesh, std::string& data, const model_part& part, const float scale)
 		{
 			auto vertex_count = 0u;
 			for (auto i = 0u; i < mesh.entryCount; i++)
@@ -205,8 +206,31 @@ namespace zonetool::t9::converter::t7::xmodel
 				vertex_count = std::max<std::uint32_t>(vertex_count, mesh_entry_fits(mesh.surface, data, mesh.entries[i]) ? mesh.entries[i].vertexStart + mesh.entries[i].vertCount : 0);
 			}
 
-			auto* values = reinterpret_cast<float*>(data.data() + mesh.surface->positionOffset);
-			std::for_each_n(values, vertex_count * 3, [&](float& value) { value *= scale; });
+			const auto rotation = DirectX::XMLoadFloat4(&part.rotation);
+			const auto rotate = [&](const float* v)
+			{
+				std::array<float, 3> result{};
+				DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(result.data()), DirectX::XMVector3Rotate(DirectX::XMVectorSet(v[0], v[1], v[2], 0.0f), rotation));
+				return result;
+			};
+
+			auto* positions = reinterpret_cast<position*>(data.data() + mesh.surface->positionOffset);
+			auto* vertices = reinterpret_cast<XSurfaceVertex*>(data.data() + mesh.surface->vertexOffset);
+			const auto is_rotated = part.rotation.w < 1.0f;
+			for (auto v = 0u; v < vertex_count; v++)
+			{
+				const auto rotated = is_rotated ? rotate(positions[v]) : std::array{positions[v][0], positions[v][1], positions[v][2]};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					positions[v][axis] = (rotated[axis] + part.origin[axis]) * scale;
+				}
+
+				if (is_rotated)
+				{
+					vertices[v].normal = pack_unit(rotate(unpack_unit(vertices[v].normal).data())) | (vertices[v].normal & 0xC0000000);
+					vertices[v].tangent = pack_unit(rotate(unpack_unit(vertices[v].tangent).data())) | (vertices[v].tangent & 0xC0000000);
+				}
+			}
 		}
 
 		std::optional<bone_groups> group_by_bone(const position* positions, const XSurfaceVertex* vertices, const std::uint16_t* indices, const std::uint32_t triangle_count,
@@ -262,7 +286,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			const std::uint32_t bone_count, const physical_options* physics, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
+			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -271,9 +295,9 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
-			if (physics && physics->scale != 1.0f)
+			if (source)
 			{
-				scale_positions(*mesh, *data, physics->scale);
+				place_vertices(*mesh, *data, *source, physics->scale);
 			}
 
 			auto has_plain_glass = false;
@@ -349,8 +373,8 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto* source_vertices = reinterpret_cast<const XSurfaceVertex*>(data->data() + mesh->surface->vertexOffset) + entry.vertexStart;
 				std::uint32_t vertex_count = entry.vertCount;
 
-				const auto groups = physics ? group_by_bone(source_positions, source_vertices, source_indices, part.tri_count,
-					read_weights(mesh->surface, *data, entry, std::max(1u, count_bones(find_skeleton(asset)))), physics->bone_map) : std::nullopt;
+				const auto groups = source ? group_by_bone(source_positions, source_vertices, source_indices, part.tri_count,
+					read_weights(mesh->surface, *data, entry, std::max(1u, count_bones(find_skeleton(asset)))), source->bone_map) : std::nullopt;
 				if (groups)
 				{
 					source_indices = groups->indices.data();
@@ -603,6 +627,150 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 	}
 
+	namespace
+	{
+		const DObjAnimMat* find_tag(const XModel* model, const scr_string_t tag)
+		{
+			const auto* skeleton = model->skeleton;
+			if (skeleton && !skeleton->boneNames)
+			{
+				skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
+			}
+
+			for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+			{
+				if (skeleton->boneNames[i] == tag)
+				{
+					return &skeleton->baseMat[i];
+				}
+			}
+
+			return nullptr;
+		}
+
+		bool is_broken_glass(const XModel* model) // thousands of shards, the vehicles hold their whole panes too
+		{
+			static std::unordered_map<const XModel*, bool> known;
+			const auto [entry, added] = known.try_emplace(model, false);
+			if (added)
+			{
+				entry->second = std::ranges::any_of(xmodel::read_surfaces(model, false), [](const xmodel::model_surface& surface)
+				{
+					return surface.indices.size() > 2000 * 3 && surface.material && material::get_glass_kind(surface.material) == material::glass_kind::plain
+						&& !material::get_average_color(surface.material);
+				});
+			}
+
+			return entry->second;
+		}
+
+		std::uint32_t find_bone(const model_part& part, const scr_string_t tag)
+		{
+			const auto* skeleton = find_skeleton(part.model);
+			const auto count = std::min<std::size_t>(count_bones(skeleton), part.bone_map.size());
+			for (auto i = 0u; tag && i < count; i++)
+			{
+				if (skeleton->boneNames[i] == static_cast<std::uint32_t>(tag))
+				{
+					return part.bone_map[i];
+				}
+			}
+
+			return part.bone_map.empty() ? 0 : part.bone_map[0];
+		}
+
+		void add_parts(std::vector<model_part>& parts, model_part part)
+		{
+			const auto attachments = find_attachments(part.model);
+			parts.push_back(part);
+			for (const auto& attachment : attachments)
+			{
+				const auto rotation = DirectX::XMLoadFloat4(&part.rotation);
+				const auto bone_count = std::max(1u, count_bones(find_skeleton(attachment.model)));
+				model_part child{attachment.model, std::vector(bone_count, find_bone(part, attachment.tag))};
+				DirectX::XMStoreFloat4(&child.rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&attachment.rotation), rotation));
+				DirectX::XMFLOAT3 offset{attachment.origin[0], attachment.origin[1], attachment.origin[2]};
+				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), rotation));
+				child.origin = {part.origin[0] + offset.x, part.origin[1] + offset.y, part.origin[2] + offset.z};
+				add_parts(parts, std::move(child));
+			}
+		}
+
+		std::vector<model_part> find_parts(const XModel* model, const physical_options& options)
+		{
+			std::vector<model_part> parts;
+			add_parts(parts, {model, options.bone_map});
+			if (options.wreck)
+			{
+				add_parts(parts, {options.wreck, std::vector(std::max(1u, count_bones(find_skeleton(options.wreck))), options.wreck_bone)});
+			}
+
+			return parts;
+		}
+	}
+
+	std::uint32_t pack_unit(const std::array<float, 3>& v)
+	{
+		auto packed = 0u;
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			const auto value = static_cast<std::uint32_t>(std::lround(std::clamp((v[axis] + 1.0f) * 0.5f, 0.0f, 1.0f) * 1023.0f));
+			packed |= value << (10 * axis);
+		}
+
+		return packed;
+	}
+
+	std::array<float, 3> unpack_unit(const std::uint32_t packed)
+	{
+		std::array<float, 3> result{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			result[axis] = (packed >> (10 * axis) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+		}
+
+		return result;
+	}
+
+	const XModel* find_loaded_model(const XModel* model)
+	{
+		const auto* loaded = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(model->name)));
+		return loaded ? loaded : model;
+	}
+
+	std::vector<attached_model> find_attachments(const XModel* model)
+	{
+		std::vector<attached_model> result;
+		model = find_loaded_model(model);
+		for (auto i = 0; model->attachments && i < model->attachmentCount; i++)
+		{
+			const auto& attachment = model->attachments[i];
+			const auto* child = attachment.model ? find_loaded_model(attachment.model) : nullptr;
+			if (!child || is_broken_glass(child))
+			{
+				continue;
+			}
+
+			const auto* tag = attachment.tag ? find_tag(model, attachment.tag) : nullptr;
+			if (attachment.tag && !tag)
+			{
+				ZONETOOL_WARNING("XModel \"%s\" has no tag for attachment %d", xhash_name(model->name).data(), i);
+			}
+
+			const auto base = tag ? DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(tag->quat)) : DirectX::XMQuaternionIdentity();
+			DirectX::XMFLOAT3 offset{};
+			DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(attachment.origin[0], attachment.origin[1], attachment.origin[2], 0.0f), base));
+			auto& attached = result.emplace_back(child, attachment.tag, std::array{offset.x, offset.y, offset.z});
+			DirectX::XMStoreFloat4(&attached.rotation, DirectX::XMQuaternionMultiply(placed_models::make_rotation(attachment.angles), base));
+			for (auto axis = 0; tag && axis < 3; axis++)
+			{
+				attached.origin[axis] += tag->trans[axis];
+			}
+		}
+
+		return result;
+	}
+
 	bool for_each_triangle(const XModel* source, const triangle_callback& callback)
 	{
 		const auto* asset = source;
@@ -807,23 +975,23 @@ namespace zonetool::t9::converter::t7::xmodel
 		const auto bone_count = skeleton ? count_bones(skeleton) : physics ? static_cast<std::uint32_t>(physics->bones.size() + 1) : 1;
 		mesh_bounds bounds;
 		std::vector<converted_mesh> meshes;
+		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, siege_parts, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, allocator);
 			if (mesh)
 			{
 				meshes.emplace_back(std::move(*mesh));
 			}
 		}
 
-		if (physics && physics->wreck)
+		for (const auto& part : parts | std::views::drop(1))
 		{
-			const physical_options wreck{physics->scale, physics->bones, std::vector(std::max(1u, count_bones(find_skeleton(physics->wreck))), physics->wreck_bone)};
-			auto slots = find_lod_slots(physics->wreck);
+			const auto slots = find_lod_slots(part.model);
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(physics->wreck, name, slots[detail], i, bounds, bone_count, &wreck, 0, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, allocator))
 				{
 					append_mesh(meshes[i], *mesh, allocator);
 				}
@@ -911,7 +1079,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		add_bones(converted->combinedPartBits, bone_count);
 		if (physics)
 		{
-			model_physics::add_collision(*converted, asset, *physics, allocator);
+			model_physics::add_collision(*converted, parts, physics->scale, allocator);
 		}
 		else if (!skeleton && material_name.empty())
 		{

@@ -21,6 +21,22 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<std::vector<Material*>> materials;
 	};
 
+	struct attached_model // in the space of the model that holds it
+	{
+		const XModel* model;
+		scr_string_t tag;
+		std::array<float, 3> origin;
+		DirectX::XMFLOAT4 rotation;
+	};
+
+	struct model_part
+	{
+		const XModel* model;
+		std::vector<std::uint32_t> bone_map; // T9 bone to the bone of the converted model
+		std::array<float, 3> origin{};
+		DirectX::XMFLOAT4 rotation{0.0f, 0.0f, 0.0f, 1.0f};
+	};
+
 	struct kept_bone
 	{
 		std::string name;
@@ -38,6 +54,10 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
 	std::vector<model_surface> read_surfaces(const XModel* asset, bool lowest_detail);
+	std::uint32_t pack_unit(const std::array<float, 3>& v);
+	std::array<float, 3> unpack_unit(std::uint32_t packed);
+	const XModel* find_loaded_model(const XModel* model);
+	std::vector<attached_model> find_attachments(const XModel* model);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
