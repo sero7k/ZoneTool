@@ -215,6 +215,23 @@ vkRM "0.000000"
 		json.close();
 	}
 
+	void dump_loading_image(const std::string& zone_name)
+	{
+		const auto* entry = static_cast<const MapTableEntry*>(db_find_asset(ASSET_TYPE_MAPTABLEENTRY, zone_name));
+		if (!entry || !entry->previewImages[1])
+		{
+			ZONETOOL_WARNING("map table \"%s\": no loading picture", zone_name.data());
+			return;
+		}
+
+		const auto* picture = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(entry->previewImages[1]->name)));
+		const auto folder = std::filesystem::path(filesystem::get_dump_path()) / "zone_source";
+		if (!image::write_picture(picture, folder / (zone_name + ".loadingimage.png")) || !image::write_picture(picture, folder / (zone_name + ".previewimage.png")))
+		{
+			ZONETOOL_WARNING("map table \"%s\": the loading picture cannot be written", zone_name.data());
+		}
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (written_assets.empty())
@@ -420,6 +437,7 @@ namespace zonetool::convert::t9_t7
 			zonetool::t9::converter::t7::write_csv(zone_name);
 			zonetool::t9::converter::t7::dump_language_zone(zone_name);
 			zonetool::t9::converter::t7::dump_workshop_json(zone_name);
+			zonetool::t9::converter::t7::dump_loading_image(zone_name);
 			zonetool::t9::converter::t7::image::clear();
 			zonetool::t9::converter::t7::material::log_mismatches();
 		}
@@ -427,7 +445,7 @@ namespace zonetool::convert::t9_t7
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
 			return {"core_bootstrap", "core_common", "mp_common", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap", "techset_core_common",
-				"techset_" + zone_name};
+				"1080_core_common", "techset_" + zone_name};
 		}
 	}
 

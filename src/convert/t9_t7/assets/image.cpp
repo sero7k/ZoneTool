@@ -814,6 +814,35 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	bool write_picture(const DirectX::Image& picture, const std::filesystem::path& path)
+	{
+		std::filesystem::create_directories(path.parent_path());
+		CoInitializeEx(nullptr, COINIT_MULTITHREADED); // no CoUninitialize, DirectXTex keeps its WIC factory
+		return SUCCEEDED(DirectX::SaveToWICFile(picture, DirectX::WIC_FLAGS_FORCE_SRGB, DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG), path.wstring().data()));
+	}
+
+	bool write_picture(const GfxImage* asset, const std::filesystem::path& path)
+	{
+		const auto* texels = asset ? decode_rgba8(asset) : nullptr;
+		if (!texels)
+		{
+			return false;
+		}
+
+		DirectX::ScratchImage picture;
+		if (FAILED(picture.InitializeFromImage(*texels->GetImage(0, 0, 0))))
+		{
+			return false;
+		}
+
+		for (auto i = 3ull; i < picture.GetPixelsSize(); i += 4)
+		{
+			picture.GetPixels()[i] = 255;
+		}
+
+		return write_picture(*picture.GetImage(0, 0, 0), path);
+	}
+
 	float roughness_to_gloss(const float roughness) // perceptual roughness = (2 / (2 + 2^gloss))^0.25
 	{
 		const auto power = std::pow(std::max(roughness, 0.0001f), 4.0f);

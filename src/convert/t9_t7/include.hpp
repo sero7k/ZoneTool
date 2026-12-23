@@ -14,6 +14,7 @@ namespace zonetool::t9::converter::t7
 	void dump_display_name(const std::string& zone_name);
 	void dump_language_zone(const std::string& zone_name);
 	void dump_workshop_json(const std::string& zone_name);
+	void dump_loading_image(const std::string& zone_name);
 	bool mark_written(zonetool::t7::XAssetType type, const std::string& name);
 	void write_stream(std::uint64_t key, const std::string& data);
 }
