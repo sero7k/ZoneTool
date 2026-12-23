@@ -1598,6 +1598,32 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::memcpy(world.umbraTomes[0].tome, result.data.data(), result.data.size());
 		}
 
+		void build_wind(const Districts* asset, target::GfxWorld& world, utils::memory::allocator& allocator)
+		{
+			const auto* lighting = comworld::find_lighting(asset);
+			const auto* reference = lighting && lighting->windRefCount ? lighting->windRefs[0].windDef : nullptr;
+			const auto* loaded = reference ? static_cast<const WindDef*>(db_find_asset(ASSET_TYPE_WINDDEF, xhash_name(reference->name))) : nullptr;
+			const auto* wind = loaded ? loaded : reference;
+			if (!wind)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": no T9 wind, plants do not move", world.baseName);
+				return;
+			}
+
+			const auto units_per_mph = 17.6f;
+			const auto sway_per_mph = 0.7f; // vegetation vertex shaders of both games
+			world.weatherGrimeVolumeCount = 1;
+			world.weatherGrimeVolumes = allocator.allocate<target::GfxWeatherGrimeVolume>(); // no planes: the whole map
+			auto& volume = world.weatherGrimeVolumes[0];
+			volume.enabled = true;
+			volume.windDirection = wind->direction * 180.0f / std::numbers::pi_v<float>;
+			volume.windSpeed = wind->speed / units_per_mph * sway_per_mph;
+			volume.weatherTiling = 16.0f; // stock
+			std::ranges::fill(volume.weatherTint, 1.0f);
+			std::ranges::fill(volume.weatherTint2, 1.0f);
+			ZONETOOL_INFO("gfxworld \"%s\": wind %g degrees, T9 speed %g, BO3 speed %g", world.baseName, volume.windDirection, wind->speed, volume.windSpeed);
+		}
+
 		void build_settings(target::GfxWorld& world, const GfxWorld* source, utils::memory::allocator& allocator)
 		{
 			world.lightingFlags = 4; // stock
@@ -1764,6 +1790,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		std::ranges::copy(geometry.maxs, world->maxs);
 		sun::build(asset, terrain, map_name, light_count, entities, *world, allocator);
 		build_settings(*world, source, allocator);
+		build_wind(asset, *world, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);
 	}

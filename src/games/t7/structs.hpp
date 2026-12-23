@@ -4807,10 +4807,11 @@ namespace zonetool::t7
 		float windSpeed;
 		float weatherPitch;
 		float weatherYaw;
-		float weatherTiling;
+		float weatherPitch2;
+		float weatherYaw2;
+		float weatherTiling; // sub_141CF0060
 		vec3_t weatherTint;
 		vec3_t weatherTint2;
-		char __pad0[8];
 		GfxImage* weatherGlossMap;
 		GfxImage* weatherColorMap;
 		GfxImage* weatherNormalMap;
