@@ -1,4 +1,5 @@
 #pragma once
+#include "mapents.hpp"
 #include "spline.hpp"
 
 namespace zonetool::t9::converter::t7::placed_models
@@ -11,7 +12,8 @@ namespace zonetool::t9::converter::t7::placed_models
 	};
 
 	DirectX::XMVECTOR make_rotation(const float* angles);
-	std::vector<placed_model> find_vehicles(const EntityList* entities);
+	const VehicleAssemblyPart* find_vehicle_part(const mapents::placed_vehicle& vehicle);
+	std::vector<placed_model> find_vehicles(const EntityList* entities, bool with_destructibles);
 	std::vector<placed_model> find_scene_props(const EntityList* entities);
 	std::vector<placed_model> find_all(const Districts* asset, const EntityList* entities);
 }

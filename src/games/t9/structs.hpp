@@ -2075,29 +2075,39 @@ namespace zonetool::t9
 
 	struct DestructibleStageRecord
 	{
-		char __pad0[0x8];
-		scr_string_t names[4];
+		XHash name; // effect, sound alias or notify
+		scr_string_t kind;
+		scr_string_t unknownC;
+		scr_string_t tag;
+		scr_string_t unknown14;
 	};
 
 	struct DestructibleStage
 	{
-		char __pad0[0x8];
+		XHash notify;
 		PhysPreset* physPreset;
 		DestructibleStageRecord* records;
 		FxEffectDef* effect;
-		scr_string_t names[6];
-		char __pad1[0xC];
+		scr_string_t names[6]; // shown bone, cosmetic bones
+		float breakHealth;
+		float maxTime;
+		std::uint32_t flags;
 		std::uint32_t recordCount;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char __pad0[0x28];
+		std::uint8_t parentPiece;
+		char __pad0[0x3];
+		float parentDamage;
+		float damageScales[5]; // bullet, explosive, melee, impact, entity
+		char __pad1[0xC];
 		scr_string_t name;
-		char __pad1[0x4];
+		char __pad5[0x4];
 		PhysConstraints* physConstraints;
-		char __pad2[0x10];
+		std::int32_t health;
+		char __pad2[0xC];
 		FxEffectDef* effect;
 		char __pad3[0x8];
 		scr_string_t name2;

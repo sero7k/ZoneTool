@@ -13,6 +13,7 @@ namespace zonetool::t9::converter::t7::model_physics
 		using clipmap::vec3;
 		using triangle = std::array<vec3, 3>;
 
+		constexpr auto max_bones = 0x100u;
 		constexpr auto contents_missile_clip_t9 = 0x100000u;
 		constexpr auto contents_missile_clip_t7 = 0x400000u;
 		constexpr auto contents_item_clip = 0x400u;
@@ -90,7 +91,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			return triangles;
 		}
 
-		std::vector<bullet_shape> read_bullet_shapes(const XCollision* collision, const std::uint32_t bone_count, const float scale)
+		std::vector<bullet_shape> read_bullet_shapes(const XCollision* collision, const std::vector<std::uint32_t>& bone_map, const float scale)
 		{
 			std::vector<bullet_shape> shapes;
 			const auto data = read_model_collision(collision);
@@ -101,7 +102,7 @@ namespace zonetool::t9::converter::t7::model_physics
 					continue;
 				}
 
-				const auto bone = mesh.bone < bone_count ? mesh.bone : 0u;
+				const auto bone = mesh.bone < bone_map.size() ? bone_map[mesh.bone] : 0u;
 				auto triangles = read_strips(mesh, scale);
 				const auto same = std::ranges::find_if(shapes, [&](const bullet_shape& shape)
 				{
@@ -438,15 +439,15 @@ namespace zonetool::t9::converter::t7::model_physics
 		return tree;
 	}
 
-	void add_collision(target::XModel& converted, const XModel* source, const float scale, utils::memory::allocator& allocator)
+	void add_collision(target::XModel& converted, const XModel* source, const xmodel::physical_options& options, utils::memory::allocator& allocator)
 	{
-		const auto* collision = find_collision(source);
-		if (!collision)
+		auto shapes = read_bullet_shapes(find_collision(source), options.bone_map, options.scale);
+		if (options.wreck)
 		{
-			return;
+			auto wreck = read_bullet_shapes(find_collision(options.wreck), std::vector(max_bones, options.wreck_bone), options.scale);
+			std::ranges::move(wreck, std::back_inserter(shapes));
 		}
 
-		auto shapes = read_bullet_shapes(collision, converted.numBones, scale);
 		if (shapes.size() > 0xFF)
 		{
 			ZONETOOL_WARNING("XModel \"%s\": %zu bullet shapes, keeping 255", converted.name, shapes.size());
@@ -460,7 +461,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			write_asset(target::ASSET_TYPE_XMODELMESH, converted.collLod, converted.collLod->name);
 		}
 
-		add_physics_shape(converted, source, scale, allocator);
+		add_physics_shape(converted, source, options.scale, allocator);
 		for (auto i = 0u; i < converted.numBones; i++)
 		{
 			converted.boneInfo[i].collmap = 0xFF;

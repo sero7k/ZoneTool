@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "../include.hpp"
+#include "destructibles.hpp"
 #include "placed_models.hpp"
 #include "gfxworld.hpp"
 #include "mapents.hpp"
@@ -18,30 +19,30 @@ namespace zonetool::t9::converter::t7::placed_models
 			placement.scale = scale;
 			return placement;
 		}
+	}
 
-		const XModel* find_vehicle_model(const mapents::placed_vehicle& vehicle)
+	const VehicleAssemblyPart* find_vehicle_part(const mapents::placed_vehicle& vehicle)
+	{
+		const auto* assembly = static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
+		const VehicleAssemblyPart* result = nullptr;
+		auto best = -1;
+		for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
 		{
-			const auto* assembly = static_cast<const VehicleAssembly*>(db_find_asset(ASSET_TYPE_VEHICLEASSEMBLY, xhash_name(xhash(vehicle.assembly))));
-			const XModel* model = nullptr;
-			auto best = -1;
-			for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
+			const auto& part = assembly->destructibleParts[i];
+			if (part.preset.value != xhash(vehicle.preset).value || part.variant.value || !part.model)
 			{
-				const auto& part = assembly->destructibleParts[i];
-				if (part.preset.value != xhash(vehicle.preset).value || part.variant.value || !part.model)
-				{
-					continue;
-				}
-
-				const auto score = !vehicle.locale_slot.empty() && part.localeSlot.value == xhash(vehicle.locale_slot).value ? 2 : !part.localeSlot.value ? 1 : 0;
-				if (score > best)
-				{
-					best = score;
-					model = part.model;
-				}
+				continue;
 			}
 
-			return model;
+			const auto score = !vehicle.locale_slot.empty() && part.localeSlot.value == xhash(vehicle.locale_slot).value ? 2 : !part.localeSlot.value ? 1 : 0;
+			if (score > best)
+			{
+				best = score;
+				result = &part;
+			}
 		}
+
+		return result;
 	}
 
 	DirectX::XMVECTOR make_rotation(const float* angles)
@@ -53,22 +54,27 @@ namespace zonetool::t9::converter::t7::placed_models
 			DirectX::XMQuaternionRotationAxis(DirectX::XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f), angles[1] * radians));
 	}
 
-	std::vector<placed_model> find_vehicles(const EntityList* entities) // TODO: BO3 destructibles, drawn as static models
+	std::vector<placed_model> find_vehicles(const EntityList* entities, const bool with_destructibles)
 	{
 		std::vector<placed_model> models;
 		const auto vehicles = mapents::find_destructible_vehicles(entities);
 		for (const auto& vehicle : vehicles)
 		{
-			if (const auto* model = find_vehicle_model(vehicle))
+			if (!with_destructibles && destructibles::dump(vehicle))
 			{
-				models.emplace_back(model, make_placement(vehicle.origin.data(), vehicle.angles.data(), vehicle.scale));
+				continue;
+			}
+
+			if (const auto* part = find_vehicle_part(vehicle))
+			{
+				models.emplace_back(part->model, make_placement(vehicle.origin.data(), vehicle.angles.data(), vehicle.scale));
 				continue;
 			}
 
 			ZONETOOL_WARNING("placed models: vehicle \"%s\" preset \"%s\" has no model", vehicle.assembly.data(), vehicle.preset.data());
 		}
 
-		ZONETOOL_INFO("placed models: %zu of %zu destructible vehicles", models.size(), vehicles.size());
+		ZONETOOL_INFO("placed models: %zu of %zu vehicles", models.size(), vehicles.size());
 		return models;
 	}
 
@@ -126,7 +132,7 @@ namespace zonetool::t9::converter::t7::placed_models
 			}
 		}
 
-		for (const auto& list : {find_vehicles(entities), find_scene_props(entities)})
+		for (const auto& list : {find_vehicles(entities, true), find_scene_props(entities)})
 		{
 			models.insert(models.end(), list.begin(), list.end());
 		}

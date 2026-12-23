@@ -1700,7 +1700,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		for (const auto& models : {placed_models::find_vehicles(entities), placed_models::find_scene_props(entities)})
+		for (const auto& models : {placed_models::find_vehicles(entities, false), placed_models::find_scene_props(entities)})
 		{
 			for (const auto& placed : models)
 			{

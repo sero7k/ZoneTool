@@ -15,17 +15,17 @@ namespace zonetool::t7
 
 		void read_destructible_stage(auto& reader, DestructibleStage& stage)
 		{
-			reader.read_script_string(stage.unknown0);
-			reader.read_script_strings(stage.unknown4, 4);
-			reader.read_asset(ASSET_TYPE_FX, stage.fx20);
-			reader.read_script_string(stage.unknown28);
+			reader.read_script_string(stage.showBone);
+			reader.read_script_strings(stage.cosmeticBones, 4);
+			reader.read_asset(ASSET_TYPE_FX, stage.effect);
+			reader.read_script_string(stage.effectTag);
 			reader.read_script_string(stage.unknown2C);
-			reader.read_asset(ASSET_TYPE_FX, stage.fx30);
-			reader.read_script_string(stage.unknown38);
-			reader.read_string(stage.string40);
-			reader.read_string(stage.string48);
-			reader.read_string(stage.string50);
-			read_models(reader, stage.models, 3);
+			reader.read_asset(ASSET_TYPE_FX, stage.breakEffect);
+			reader.read_script_string(stage.breakEffectTag);
+			reader.read_string(stage.breakSound);
+			reader.read_string(stage.breakNotify);
+			reader.read_string(stage.loopSound);
+			read_models(reader, stage.spawnModels, 3);
 			reader.read_asset(ASSET_TYPE_PHYSPRESET, stage.physPreset);
 		}
 
@@ -339,8 +339,8 @@ namespace zonetool::t7
 	void destructibledef::read(auto& reader, DestructibleDef* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_asset(ASSET_TYPE_XMODEL, asset->model8);
-		reader.read_asset(ASSET_TYPE_XMODEL, asset->model10);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->model);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->unknown10);
 
 		if (const auto pieces = reader.read_array(asset->pieces, 7, asset->pieceCount))
 		{
@@ -353,10 +353,10 @@ namespace zonetool::t7
 				}
 
 				reader.read_asset(ASSET_TYPE_PHYSCONSTRAINTS, piece.physConstraints);
-				reader.read_string(piece.string378);
-				reader.read_asset(ASSET_TYPE_FX, piece.fx380);
-				reader.read_string(piece.string388);
-				reader.read_script_string(piece.unknown390);
+				reader.read_string(piece.damageSound);
+				reader.read_asset(ASSET_TYPE_FX, piece.burnEffect);
+				reader.read_string(piece.burnSound);
+				reader.read_script_string(piece.label);
 			}
 		}
 	}
