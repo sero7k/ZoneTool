@@ -34,6 +34,23 @@ namespace zonetool::t9::converter::t7::comworld
 			return light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? 4.0f * light.emitterSize[0] * light.emitterSize[1] : 1.0f;
 		}
 
+		float get_near_radius(const ComPrimaryLight& light) // BO3 light grows no more inside it (00439d68), like the light of an area
+		{
+			return light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? std::max(std::sqrt(get_emitter_area(light) / std::numbers::pi_v<float>), omni_reference_radius) : omni_reference_radius;
+		}
+
+		float get_shadow_softness(const ComPrimaryLight& light, const float widest_tangent) // texels, the emitter seen from the range over a texel of a 512 map
+		{
+			const auto stock_softness = 3.0f; // Biodome, Nuk3town
+			if (light.type != COM_PRIMARY_LIGHT_TYPE_AREA)
+			{
+				return stock_softness;
+			}
+
+			const auto emitter = std::sqrt(light.emitterSize[0] * light.emitterSize[1]);
+			return std::clamp(emitter / light.radius * 256.0f / widest_tangent, stock_softness, 8.0f); // BO3 takes 8 samples
+		}
+
 		bool has_shadow(const ComPrimaryLight& light)
 		{
 			const auto smallest_radius = 64.0f; // TODO: every T9 lamp has a shadow, stock BO3 leaves the small ones out
@@ -67,7 +84,8 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto reach = std::max(source.radius + std::max(source.apexOffset[0], 0.0f), 1.0f);
 			const auto fade = std::clamp(source.fade > 0.0f ? source.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
 			const auto color_scale = std::isfinite(source.colorScale) && source.colorScale > 0.0f ? source.colorScale : 1.0f;
-			const auto intensity = color_scale * get_emitter_area(source) * light_unit_scale * get_look().direct_light / (omni_reference_radius * omni_reference_radius);
+			const auto near_radius = get_near_radius(source);
+			const auto intensity = color_scale * get_emitter_area(source) * light_unit_scale * get_look().direct_light / (near_radius * near_radius);
 
 			target::ComPrimaryLight converted{};
 			auto& light = converted.config;
@@ -79,12 +97,12 @@ namespace zonetool::t9::converter::t7::comworld
 				light._color[i] = std::max(source.color[i] * intensity, 0.0f);
 			}
 
-			light.dAttenuation = omni_reference_radius;
+			light.dAttenuation = near_radius;
 			light.specScale = 1.0f;
 			light.cut_off = reach;
 			light.far_edge = std::clamp(1.0f - fade, 0.0f, 0.999f);
 			light.shadowQuality = has_shadow(source) ? target::SHADOW_QUALITY_HARD : target::SHADOW_QUALITY_NONE;
-			light.mShadowPenumbraRadius = 3.0f; // stock Biodome, Nuk3town
+			light.mShadowPenumbraRadius = get_shadow_softness(source, 1.0f);
 			light.shadowUpdate = target::SHADOW_UPDATE_NEVER;
 			light.cosHalfFov = std::numbers::sqrt2_v<float> / 2.0f;
 			light.roundness = 0.5f;
@@ -391,6 +409,7 @@ namespace zonetool::t9::converter::t7::comworld
 
 			const auto widest = std::max(shape.tangents[0], shape.tangents[1]);
 			const auto cos_outer = 1.0f / std::sqrt(1.0f + widest * widest);
+			light.mShadowPenumbraRadius = get_shadow_softness(source, widest);
 			light.type = target::LIGHT_TYPE_SPOT;
 			light.wldDir[0] = -forward[0];
 			light.wldDir[1] = -forward[1];

@@ -92,11 +92,13 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Value | Option |
 |---|---|
 | Sky color, 0.88 0.88 0.82 | `sky_red`, `sky_green`, `sky_blue` |
-| Sun color, 1.1 0.985 0.87 | `sun_red`, `sun_green`, `sun_blue` |
+| Haze before the sky, 0.24 0.394 0.633 of its median light | `haze_red`, `haze_green`, `haze_blue` |
+| Share of the sky that passes the haze, 0.241 0.162 0.105 | `clear_red`, `clear_green`, `clear_blue` |
+| Sun color, 1.19 0.985 0.8 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
 | Haze round the sun, 0.35 | `sun_haze` |
 | Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |
-| Easing of highlights, 0.55 and 0.65 | `highlight_knee`, `highlight_range` |
+| Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
 | Light through leaves, 0.6 | `leaf_light` |
@@ -105,9 +107,10 @@ These rules are relative to the data of the map. Check their result on a new map
 
 | Rule | Place |
 |---|---|
-| Range of the sky picture, from its median light | `compress_sky_range` in `assets/sun.cpp` |
+| Haze before the sky picture, from its median light | `add_sky_haze` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |
+| Shadow softness of area lamps, from the emitter and the range, 8 texels at most | `get_shadow_softness` in `assets/comworld.cpp` |
 | Smallest lamp radius with a shadow, 64 units | `has_shadow` in `assets/comworld.cpp` |
 | Cable ends and sag | `find_cables` in `assets/mapents.cpp`, `add_cables` in `assets/gfxworld.cpp` |

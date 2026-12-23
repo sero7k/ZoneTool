@@ -535,48 +535,7 @@ namespace zonetool::t9::converter::t7::sun
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
-		struct broad_light // mean log luminance of 64x64 texel cells, read back between the cell centres
-		{
-			static constexpr std::size_t cell = 64;
-			std::size_t columns;
-			std::size_t rows;
-			std::vector<float> values;
-
-			void smooth()
-			{
-				const auto source = this->values;
-				for (auto y = 0u; y < this->rows; y++)
-				{
-					for (auto x = 0u; x < this->columns; x++)
-					{
-						auto sum = 0.0f;
-						for (const auto row : {y ? y - 1 : 0u, y, std::min<unsigned int>(y + 1, static_cast<unsigned int>(this->rows) - 1)})
-						{
-							for (const auto column : {x + this->columns - 1, x + this->columns, x + this->columns + 1})
-							{
-								sum += source[row * this->columns + column % this->columns];
-							}
-						}
-
-						this->values[y * this->columns + x] = sum / 9.0f;
-					}
-				}
-			}
-
-			float sample(const std::size_t x, const std::size_t y) const
-			{
-				const auto u = (static_cast<float>(x) + 0.5f) / cell - 0.5f + static_cast<float>(this->columns);
-				const auto v = std::clamp((static_cast<float>(y) + 0.5f) / cell - 0.5f, 0.0f, static_cast<float>(this->rows - 1));
-				const auto column = static_cast<std::size_t>(u);
-				const auto row = static_cast<std::size_t>(v);
-				const auto below = std::min(row + 1, this->rows - 1);
-				const auto get = [&](const std::size_t r, const std::size_t c) { return this->values[r * this->columns + c % this->columns]; };
-				return std::exp(std::lerp(std::lerp(get(row, column), get(row, column + 1), u - static_cast<float>(column)),
-					std::lerp(get(below, column), get(below, column + 1), u - static_cast<float>(column)), v - static_cast<float>(row)));
-			}
-		};
-
-		std::optional<DirectX::ScratchImage> compress_sky_range(const DirectX::Image& surface) // TODO: a match with Cold War pictures of Standoff, not a proof
+		std::optional<DirectX::ScratchImage> add_sky_haze(const DirectX::Image& surface) // TODO: a match with Cold War pictures of Standoff, not a proof
 		{
 			DirectX::ScratchImage light;
 			if (FAILED(DirectX::Decompress(surface, DXGI_FORMAT_R16G16B16A16_FLOAT, light)))
@@ -611,55 +570,39 @@ namespace zonetool::t9::converter::t7::sun
 			const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2);
 			std::ranges::nth_element(samples, middle);
 			const auto median = *middle;
-			const auto knee = median * 0.3f;
-			const auto ease = [&](const float luminance, const float range)
-			{
-				return luminance <= knee ? luminance : knee + range * median * std::log1p(4.0f * (luminance - knee) / median) / std::log1p(4.0f * 6.2f);
-			};
-			broad_light broad{texels.width / broad_light::cell, texels.height / broad_light::cell, {}};
-			for (auto row = 0u; row < broad.rows; row++)
-			{
-				for (auto column = 0u; column < broad.columns; column++)
-				{
-					auto sum = 0.0f;
-					for (auto i = 0u; i < 256; i++)
-					{
-						sum += std::log(std::max(get_luminance(load(column * broad_light::cell + i % 16 * 4, row * broad_light::cell + i / 16 * 4)), 1e-4f));
-					}
-
-					broad.values.push_back(sum / 256.0f);
-				}
-			}
-
-			broad.smooth();
+			const auto& haze = get_look().sky_haze;
+			const auto& clear = get_look().sky_clear;
+			const auto neutral_from = median * 1.9f; // brighter than the measured blue side: white
+			const auto neutral_clear = 0.17f;
+			const auto brightest = median * 12.0f; // the disc of the sun, white in the bloom of BO3 too
 			const auto rows = std::views::iota(std::size_t{}, texels.height);
 			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
 			{
 				for (auto x = 0u; x < texels.width; x++)
 				{
 					const auto color = load(x, y);
-					const auto luminance = get_luminance(color);
-					const auto base = broad.sample(x, y);
-					if (base <= knee || luminance <= 0.0f)
+					const auto position = std::clamp((get_luminance(color) / median - 0.25f) / 0.3f, 0.0f, 1.0f); // dark hills of the picture stay
+					const auto weight = position * position * (3.0f - 2.0f * position);
+					DirectX::XMFLOAT4 light_in_picture;
+					DirectX::XMStoreFloat4(&light_in_picture, color);
+					const auto add_haze = [&](const float value, const int c)
 					{
-						continue;
-					}
-
-					const auto detailed = ease(base, 0.5f) * std::min(luminance / base, 4.0f); // clouds keep their own contrast
-					const auto eased = std::min(detailed, ease(luminance, 0.7f)); // no bright rim beside dark hills
+						return haze[c] * median + clear[c] * std::min(value, neutral_from) + neutral_clear * std::clamp(value, neutral_from, brightest) - neutral_clear * neutral_from;
+					};
+					const auto hazy = DirectX::XMVectorSet(add_haze(light_in_picture.x, 0), add_haze(light_in_picture.y, 1), add_haze(light_in_picture.z, 2), light_in_picture.w);
 					DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x,
-						DirectX::XMVectorScale(color, eased / luminance));
+						DirectX::XMVectorLerp(color, hazy, weight));
 				}
 			});
 
-			ZONETOOL_INFO("sky picture: median light %g, eased above %g", median, knee);
+			ZONETOOL_INFO("sky picture: median light %g", median);
 			return image_compress::compress(light, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
 		}
 
-		std::string ease_sky(const DirectX::Image& surface, const GfxImage* source)
+		std::string make_hazy_sky(const DirectX::Image& surface, const GfxImage* source)
 		{
 			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (xhash_name(source->name) + ".bc6h");
-			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).value();
+			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(get_look().sky_haze).add_value(get_look().sky_clear).value();
 			if (is_dump_current(path, key))
 			{
 				std::ifstream file(path, std::ios::binary);
@@ -670,13 +613,13 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			const auto eased = compress_sky_range(surface);
-			if (!eased)
+			const auto hazy = add_sky_haze(surface);
+			if (!hazy)
 			{
 				return {reinterpret_cast<const char*>(surface.pixels), surface.slicePitch};
 			}
 
-			std::string data(reinterpret_cast<const char*>(eased->GetPixels()), eased->GetPixelsSize());
+			std::string data(reinterpret_cast<const char*>(hazy->GetPixels()), hazy->GetPixelsSize());
 			std::filesystem::create_directories(path.parent_path());
 			std::ofstream(path, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
 			update_dump_cache(path, key);
@@ -738,7 +681,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const auto data = ease_sky(*surface, source);
+			const auto data = make_hazy_sky(*surface, source);
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
