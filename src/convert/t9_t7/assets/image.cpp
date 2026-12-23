@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "../look.hpp"
 
 #include <formats/image_compress.hpp>
 #include <io/output_cache.hpp>
@@ -1418,10 +1419,10 @@ namespace zonetool::t9::converter::t7::image
 			return table;
 		}
 
-		float ease_highlight(const float light) // TODO: a match, the T9 table clips at 1 and doors and windows of dark rooms burnt out
+		float ease_highlight(const float light) // the T9 table clips at 1, doors and windows of dark rooms burnt out
 		{
-			const auto knee = 0.55f;
-			const auto range = 0.65f;
+			const auto knee = get_look().highlight_knee;
+			const auto range = get_look().highlight_range;
 			return light <= knee ? light : knee + (light - knee) / (1.0f + (light - knee) / range);
 		}
 

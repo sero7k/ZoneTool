@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../look.hpp"
 #include "comworld.hpp"
 #include "exposure.hpp"
 #include "image.hpp"
@@ -1268,7 +1269,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto get_exposure_light = [&](const float light)
 			{
 				const auto metered = apply_meter(light, state);
-				const auto shade = std::clamp(std::pow(map_light / metered, 0.3f), 1.0f, 1.8f); // TODO: a match with Cold War pictures of Standoff, not a proof
+				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), 1.0f, get_look().shade_limit);
 				const auto above_lowest = std::clamp(std::log2(metered / lowest_light), 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
 				return metered * std::lerp(1.0f, shade, above_lowest);
 			};
@@ -2006,7 +2007,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
 				const auto share = extinction[c] > 0.0f ? extinction[c] / (extinction[c] + ground_density) : 0.0f;
 				const auto ambient = share * albedo * (1.0f - medium[15]) * medium[12 + c] + (1.0f - share) * ground[7 + c];
-				mie[c] = share * albedo * sun_light[c] * medium[11] * 0.35f; // TODO: a match, the sky around the sun clipped
+				mie[c] = share * albedo * sun_light[c] * medium[11] * get_look().sun_haze;
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
 				extinction[c] += ground_density;
 				inscatter += mie[c] / 3.0f;

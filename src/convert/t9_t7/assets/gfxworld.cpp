@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../look.hpp"
 #include "clipmap.hpp"
 #include "clutter.hpp"
 #include "comworld.hpp"
@@ -1704,10 +1705,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			float record[32]{}; // default sky and sun color record: two 3x4 matrices (TODO: from the T9 sky)
 			static_assert(sizeof(record) == 0x80);
 			std::memcpy(record, stock->unknown600, sizeof(record));
-			const auto sky_match = 0.7f; // TODO: a match with Cold War pictures of Standoff, not a proof
 			for (auto i = 0; i < 24; i++)
 			{
-				record[i] *= i % 4 != 3 ? sky_match : 1.0f;
+				record[i] *= i % 4 != 3 ? get_look().sky_light : 1.0f;
 			}
 
 			std::memcpy(world.unknown600, record, sizeof(record));
