@@ -215,6 +215,25 @@ namespace zonetool::t9::converter::t7::comworld
 			return {forward, normalize(cross(forward, helper)), 0.0f, reach, 0.0f, fade * reach, {tan_outer, tan_outer}, {inner_scale, inner_scale}};
 		}
 
+		float get_emitter_share(const ComPrimaryLight& light) // a T9 area falls with the cosine at its plane (0066_19ABC), a BO3 spot does not (00439d68)
+		{
+			const auto shape = get_cone_shape(light);
+			const auto cos_outer = light.coneEnabled ? light.cosHalfFovOuter : 0.0f;
+			const auto feather = std::max(light.feather, 0.01f);
+			auto source_sum = 0.0f;
+			auto target_sum = 0.0f;
+			for (auto i = 0; i < 256; i++)
+			{
+				const auto angle = (static_cast<float>(i) + 0.5f) / 256.0f * std::numbers::pi_v<float> / 2.0f;
+				const auto ramp = light.coneEnabled ? std::clamp((std::cos(angle) - cos_outer) / ((1.0f - cos_outer) * feather), 0.0f, 1.0f) : 1.0f;
+				const auto edge = std::clamp((1.0f - std::tan(angle) / shape.tangents[0]) / (1.0f - shape.inner_scales[0]), 0.0f, 1.0f);
+				source_sum += ramp * ramp * std::cos(angle) * std::sin(angle);
+				target_sum += edge * edge * (3.0f - 2.0f * edge) * std::sin(angle);
+			}
+
+			return target_sum > 0.0f ? std::min(source_sum / target_sum, 1.0f) : 1.0f;
+		}
+
 		spot_shape get_boxed_shape(const ComPrimaryLight& light)
 		{
 			auto shape = get_cone_shape(light);
@@ -371,6 +390,12 @@ namespace zonetool::t9::converter::t7::comworld
 		{
 			auto converted = convert_omni(source);
 			auto& light = converted.config;
+
+			if (source.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			{
+				const auto share = get_emitter_share(source);
+				std::ranges::transform(light._color, light._color, [&](const float value) { return value * share; });
+			}
 
 			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
 			set_cookie(converted, source, shape);
