@@ -27,85 +27,88 @@ namespace image_compress
 			bool ready = false;
 		};
 
-		gpu_context& get_gpu_context()
+		std::unique_ptr<gpu_context> create_gpu_context()
 		{
-			static gpu_context ctx = []
+			auto context = std::make_unique<gpu_context>();
+			auto& res = *context;
+			if (utils::flags::has_flag("no_gpu"))
 			{
-				gpu_context res;
-				if (utils::flags::has_flag("no_gpu"))
-				{
-					return res;
-				}
+				return context;
+			}
 
-				Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
-				Microsoft::WRL::ComPtr<IDXGIAdapter1> best_adapter;
-				DXGI_ADAPTER_DESC1 best_desc{};
-				if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+			Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+			Microsoft::WRL::ComPtr<IDXGIAdapter1> best_adapter;
+			DXGI_ADAPTER_DESC1 best_desc{};
+			if (SUCCEEDED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))))
+			{
+				Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
+				for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
 				{
-					Microsoft::WRL::ComPtr<IDXGIAdapter1> adapter;
-					for (UINT i = 0; factory->EnumAdapters1(i, &adapter) != DXGI_ERROR_NOT_FOUND; ++i)
+					DXGI_ADAPTER_DESC1 desc{};
+					if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
 					{
-						DXGI_ADAPTER_DESC1 desc{};
-						if (SUCCEEDED(adapter->GetDesc1(&desc)) && !(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE))
+						if (!best_adapter || desc.DedicatedVideoMemory > best_desc.DedicatedVideoMemory)
 						{
-							if (!best_adapter || desc.DedicatedVideoMemory > best_desc.DedicatedVideoMemory)
-							{
-								best_adapter = adapter;
-								best_desc = desc;
-							}
+							best_adapter = adapter;
+							best_desc = desc;
 						}
-						adapter.Reset();
 					}
+					adapter.Reset();
 				}
+			}
 
-				HRESULT hr = E_FAIL;
-				if (best_adapter)
-				{
-					hr = D3D11CreateDevice(best_adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0,
-						D3D11_SDK_VERSION, &res.device, nullptr, nullptr);
-				}
-				if (FAILED(hr))
-				{
-					hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-						D3D11_SDK_VERSION, &res.device, nullptr, nullptr);
-				}
-				if (FAILED(hr) || !res.device)
-				{
-					res.device.Reset();
-					return res;
-				}
+			HRESULT hr = E_FAIL;
+			if (best_adapter)
+			{
+				hr = D3D11CreateDevice(best_adapter.Get(), D3D_DRIVER_TYPE_UNKNOWN, nullptr, 0, nullptr, 0,
+					D3D11_SDK_VERSION, &res.device, nullptr, nullptr);
+			}
+			if (FAILED(hr))
+			{
+				hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+					D3D11_SDK_VERSION, &res.device, nullptr, nullptr);
+			}
+			if (FAILED(hr) || !res.device)
+			{
+				res.device.Reset();
+				return context;
+			}
 
-				if (FAILED(res.compressor.Initialize(res.device.Get())))
-				{
-					res.device.Reset();
-					return res;
-				}
+			if (FAILED(res.compressor.Initialize(res.device.Get())))
+			{
+				res.device.Reset();
+				return context;
+			}
 
-				Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
-				Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
-				DXGI_ADAPTER_DESC desc{};
-				if (SUCCEEDED(res.device.As(&dxgi_device)))
+			Microsoft::WRL::ComPtr<IDXGIDevice> dxgi_device;
+			Microsoft::WRL::ComPtr<IDXGIAdapter> adapter;
+			DXGI_ADAPTER_DESC desc{};
+			if (SUCCEEDED(res.device.As(&dxgi_device)))
+			{
+				dxgi_device->SetGPUThreadPriority(-7);
+				if (SUCCEEDED(dxgi_device->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc)))
 				{
-					dxgi_device->SetGPUThreadPriority(-7);
-					if (SUCCEEDED(dxgi_device->GetAdapter(&adapter)) && SUCCEEDED(adapter->GetDesc(&desc)))
-					{
-						ZONETOOL_INFO("Compressing BC6H and BC7 images on GPU: %ls (%.0f MB VRAM, low priority)",
-							desc.Description, static_cast<double>(desc.DedicatedVideoMemory) / (1024.0 * 1024.0));
-					}
-					else
-					{
-						ZONETOOL_INFO("Compressing BC6H and BC7 images on the GPU (low priority)");
-					}
+					ZONETOOL_INFO("Compressing BC6H and BC7 images on GPU: %ls (%.0f MB VRAM, low priority)",
+						desc.Description, static_cast<double>(desc.DedicatedVideoMemory) / (1024.0 * 1024.0));
 				}
 				else
 				{
-					ZONETOOL_INFO("Compressing BC6H and BC7 images on the GPU");
+					ZONETOOL_INFO("Compressing BC6H and BC7 images on the GPU (low priority)");
 				}
+			}
+			else
+			{
+				ZONETOOL_INFO("Compressing BC6H and BC7 images on the GPU");
+			}
 
-				res.ready = true;
-				return res;
-			}();
-			return ctx;
+			res.ready = true;
+			return context;
+		}
+
+		std::unique_ptr<gpu_context>& get_gpu_context()
+		{
+			static auto context = create_gpu_context();
+			return context;
 		}
 
 		struct compress_bucket
@@ -156,22 +159,8 @@ namespace image_compress
 			entry.ns += ns;
 		}
 
-		std::optional<DirectX::ScratchImage> compress_on_gpu(const DirectX::ScratchImage& source, const DXGI_FORMAT format, const DirectX::TEX_COMPRESS_FLAGS flags)
+		std::optional<DirectX::ScratchImage> compress_with(gpu_context& ctx, const DirectX::ScratchImage& source, const DXGI_FORMAT format, const DirectX::TEX_COMPRESS_FLAGS flags)
 		{
-			static std::mutex mutex;
-
-			if (format != DXGI_FORMAT_BC7_UNORM && format != DXGI_FORMAT_BC7_UNORM_SRGB
-				&& format != DXGI_FORMAT_BC6H_UF16 && format != DXGI_FORMAT_BC6H_SF16)
-			{
-				return {};
-			}
-
-			auto& ctx = get_gpu_context();
-			if (!ctx.ready)
-			{
-				return {};
-			}
-
 			auto metadata = source.GetMetadata();
 			if (DirectX::IsCompressed(metadata.format) || !DirectX::IsValid(metadata.format))
 			{
@@ -189,7 +178,6 @@ namespace image_compress
 			const auto* src_images = source.GetImages();
 			const auto* dst_images = compressed.GetImages();
 
-			std::lock_guard lock(mutex);
 			for (std::size_t i = 0; i < count; i++)
 			{
 				const auto& src_img = src_images[i];
@@ -237,6 +225,38 @@ namespace image_compress
 			}
 
 			return compressed;
+		}
+
+		std::optional<DirectX::ScratchImage> compress_on_gpu(const DirectX::ScratchImage& source, const DXGI_FORMAT format, const DirectX::TEX_COMPRESS_FLAGS flags)
+		{
+			static std::mutex mutex;
+
+			if (format != DXGI_FORMAT_BC7_UNORM && format != DXGI_FORMAT_BC7_UNORM_SRGB
+				&& format != DXGI_FORMAT_BC6H_UF16 && format != DXGI_FORMAT_BC6H_SF16)
+			{
+				return {};
+			}
+
+			std::lock_guard lock(mutex);
+			auto& context = get_gpu_context();
+			for (auto attempt = 0; attempt < 3 && context->ready; attempt++)
+			{
+				if (auto compressed = compress_with(*context, source, format, flags))
+				{
+					return compressed;
+				}
+
+				const auto reason = context->device->GetDeviceRemovedReason();
+				if (reason == S_OK)
+				{
+					break;
+				}
+
+				ZONETOOL_WARNING("The GPU device is lost (0x%08X), a new one is made", static_cast<unsigned int>(reason));
+				context = create_gpu_context();
+			}
+
+			return {};
 		}
 	}
 
