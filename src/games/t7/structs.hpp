@@ -293,7 +293,7 @@ namespace zonetool::t7
 		char unknown24[4];
 		const char* unknown28;
 		char unknown30[4];
-		scr_string_t unknown34;
+		scr_string_t animName;
 		std::uint32_t assetId;
 		char unknown3C[4];
 		const char* assetFileName;

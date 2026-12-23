@@ -519,7 +519,7 @@ namespace zonetool::t9::converter::t7::sound
 				alias.secondary = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
 				alias.secondaryId = alias.secondary ? sound_mix::hash_name(alias.secondary) : 0;
 				alias.unknown28 = nullptr;
-				alias.unknown34 = 0;
+				alias.animName = 0;
 				alias.assetId = entry.entry.id;
 				alias.assetFileName = allocator.duplicate_string(entry.name);
 				std::memset(alias.unknown48, 0, sizeof(alias.unknown48));
