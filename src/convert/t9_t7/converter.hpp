@@ -14,6 +14,7 @@
 #include "assets/navmesh.hpp"
 #include "assets/sound.hpp"
 #include "assets/sun.hpp"
+#include "assets/sun_flare.hpp"
 #include "assets/image.hpp"
 #include "assets/mapents.hpp"
 #include "assets/material.hpp"

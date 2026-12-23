@@ -791,6 +791,67 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_flare(const GfxImage* asset, const float desaturation, const std::array<float, 2>& pivot)
+	{
+		asset = resolve(asset);
+		const auto name = std::format("{}_f{:08x}", xhash_name(asset->name), hash_name(std::format("{} {} {}", desaturation, pivot[0], pivot[1])));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto semantic = zonetool::t7::IMG_SEMANTIC_EFFECT_MAP;
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& source = *texels->GetImage(0, 0, 0);
+		const auto get_size = [](const std::size_t size, const float shift) { return (static_cast<std::size_t>(size * (1.0f + std::abs(shift)) + 0.5f) + 3) & ~std::size_t{3}; };
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, get_size(source.width, pivot[0]), get_size(source.height, pivot[1]), 1, 1)))
+		{
+			return {};
+		}
+
+		const auto& target = *baked.GetImage(0, 0, 0);
+		std::memset(target.pixels, 0, target.slicePitch);
+		const auto left = pivot[0] > 0.0f ? target.width - source.width : 0; // the free half of the quad is empty
+		const auto top = pivot[1] < 0.0f ? target.height - source.height : 0;
+		const auto& values = get_channel_values(DirectX::IsSRGB(source.format));
+		for (auto y = 0u; y < source.height; y++)
+		{
+			for (auto x = 0u; x < source.width; x++)
+			{
+				const auto* texel = source.pixels + y * source.rowPitch + x * 4;
+				std::array<float, 3> color{};
+				for (auto c = 0; c < 3; c++)
+				{
+					color[c] = std::pow(values[texel[c]], 2.2f); // the T9 flare program linearizes the picture
+				}
+
+				const auto luminance = color[0] * 0.2126f + color[1] * 0.7152f + color[2] * 0.0722f;
+				auto* result = target.pixels + (y + top) * target.rowPitch + (x + left) * 4;
+				for (auto c = 0; c < 3; c++)
+				{
+					result[c] = encode_srgb(std::pow(std::lerp(color[c], luminance, desaturation), 2.2f)); // the T7 one takes the root of the texel
+				}
+
+				result[3] = texel[3];
+			}
+		}
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
 		const zonetool::t7::GfxImageSemantic semantic)
 	{

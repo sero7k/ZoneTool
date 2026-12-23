@@ -72,10 +72,9 @@ A T9 zone holds only the top level of the smallest stream part of a picture. The
 
 ## Not converted
 
-- Doors and vehicles that break, and breakable props. They are static models.
-- Scene animations. The props stand still.
 - The Cold War music and announcer.
-- Safeguard spawns. Cold War has no data for them.
+- The second light state of a map.
+- In the sun flare: the size curve of the second axis, and the exact places of random parts.
 
 ## Values that are matched, not proven
 

@@ -1798,28 +1798,95 @@ namespace zonetool::t7
 		char unknown10[0x28];
 	};
 
+	struct NewLensflareSpread // value of a quad: base + step * index + random
+	{
+		float base;
+		float step;
+		float random;
+		std::uint32_t seed;
+	};
+
+	struct NewLensflarePlace
+	{
+		NewLensflareSpread spread;
+		std::uint32_t flags;
+	};
+
 	struct NewLensflareElement
 	{
 		const char* name;
-		char unknown8[0x1A0];
+		std::uint32_t quadCount;
+		char unknownC[0x4];
+		NewLensflarePlace position[2];
+		char unknown38[0x34];
+		NewLensflarePlace offset[2];
+		NewLensflareSpread turn;
+		std::uint32_t flags[3];
+		char unknownB0[0x30];
+		NewLensflareSpread size[2];
+		char unknown100[0x34];
+		float intensity;
+		char unknown138[0xC];
+		float color[3];
+		float distanceCurve[7];
+		char unknown16C[0x34];
+		float tilt;
+		char unknown1A4[0x4];
 		GfxDynamicBuffer buffer;
 		GfxImage* image;
 		char unknown1E8[8];
+	};
+
+	struct NewLensflareGradient
+	{
+		std::uint32_t mode;
+		float values[10];
+	};
+
+	struct NewLensflareLook
+	{
+		std::uint32_t flags;
+		float screenShare;
+		float pictureShare;
+		float tilt;
+		float turnScale[2];
+		float turnOffset[2];
+		NewLensflareGradient offset;
+		NewLensflareGradient size;
+		NewLensflareGradient brightness;
+		NewLensflareGradient turn;
+	};
+
+	struct NewLensflareQuad
+	{
+		float position[2];
+		float unknown8[2];
+		float offset[2];
+		float axes[2][2];
+		std::uint32_t element;
+		float size[2];
+		float color[3];
+	};
+
+	enum NewLensflareFlags : std::uint32_t
+	{
+		NEW_LENSFLARE_FACES_EYE = 0x2,
 	};
 
 	struct NewLensflareDef
 	{
 		const char* name;
 		NewLensflareElement* elements;
-		std::uint8_t* unknown10;
-		std::uint8_t* unknown18;
-		GfxDynamicBuffer buffer20;
-		GfxDynamicBuffer buffer58;
+		NewLensflareLook* looks;
+		NewLensflareQuad* quads;
+		GfxDynamicBuffer quadBuffer;
+		GfxDynamicBuffer lookBuffer;
 		std::uint16_t elementCount;
-		std::uint16_t unknown18Count;
+		std::uint16_t quadCount;
 		char unknown94[4];
 		GfxImage* image;
-		char unknownA0[8];
+		std::uint32_t flags;
+		char unknownA4[4];
 	};
 
 	struct FxNamedReference
@@ -6266,7 +6333,13 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxDynamicBuffer) == 0x38);
 	static_assert(offsetof(NewLensflareElement, buffer) == 0x1A8);
 	static_assert(sizeof(NewLensflareElement) == 0x1F0);
-	static_assert(offsetof(NewLensflareDef, buffer58) == 0x58);
+	static_assert(offsetof(NewLensflareElement, offset) == 0x6C);
+	static_assert(offsetof(NewLensflareElement, size) == 0xE0);
+	static_assert(offsetof(NewLensflareElement, intensity) == 0x134);
+	static_assert(offsetof(NewLensflareElement, color) == 0x144);
+	static_assert(sizeof(NewLensflareLook) == 0xD0);
+	static_assert(sizeof(NewLensflareQuad) == 0x40);
+	static_assert(offsetof(NewLensflareDef, lookBuffer) == 0x58);
 	static_assert(offsetof(NewLensflareDef, image) == 0x98);
 	static_assert(sizeof(NewLensflareDef) == 0xA8);
 	static_assert(sizeof(FxElemVisuals) == 0x40);

@@ -448,7 +448,8 @@ namespace zonetool::convert::t9_t7
 				const auto lights = zonetool::t9::converter::t7::light_effects::dump_flickering(zonetool::t9::converter::t7::comworld::find_lighting(zone_districts), zone_effects, zone_name);
 				effects.insert(effects.end(), lights.begin(), lights.end());
 				const auto animated_scenes = zonetool::t9::converter::t7::scene_props::dump(zone_entities);
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, animated_scenes, reference ? &*reference : nullptr, zone_name);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, animated_scenes, reference ? &*reference : nullptr,
+					zonetool::t9::converter::t7::sun_flare::dump(zone_districts), zone_name);
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);
