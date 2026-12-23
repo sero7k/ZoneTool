@@ -1134,7 +1134,8 @@ namespace zonetool::t9
 	{
 		char __pad0[0x2];
 		std::uint16_t vertCount;
-		std::uint32_t triCount;
+		std::uint16_t triCount;
+		std::uint16_t flags;
 		std::uint32_t vertexStart;
 		std::uint32_t indexStart;
 		XSurface* surface;
