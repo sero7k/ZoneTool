@@ -150,6 +150,31 @@ namespace zonetool::t9::converter::t7::image
 			return &*decoded;
 		}
 
+		void copy_opacity_levels(const DirectX::ScratchImage& mips, const GfxImage* opacity, const float scale) // T9 keeps thin leaves in its small levels
+		{
+			const auto loaded = load_image(opacity);
+			DirectX::ScratchImage levels;
+			if (!loaded || (DirectX::IsCompressed(loaded->GetMetadata().format)
+				? FAILED(DirectX::Decompress(loaded->GetImages(), loaded->GetImageCount(), loaded->GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, levels))
+				: FAILED(DirectX::Convert(loaded->GetImages(), loaded->GetImageCount(), loaded->GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT,
+					DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, levels))))
+			{
+				return;
+			}
+
+			const std::span sources(levels.GetImages(), levels.GetImageCount());
+			for (const auto& target : std::span(mips.GetImages(), mips.GetImageCount()))
+			{
+				const auto source = std::ranges::find_if(sources, [&](const DirectX::Image& level) { return level.width == target.width && level.height == target.height; });
+				const auto* opacities = source != sources.end() ? reinterpret_cast<const float*>(source->pixels) : nullptr;
+				auto* texels = reinterpret_cast<float*>(target.pixels);
+				for (auto i = 0u; opacities && i < target.width * target.height; i++)
+				{
+					texels[i * 4 + 3] = std::min(opacities[i * 4] * scale, 1.0f);
+				}
+			}
+		}
+
 		std::uint8_t encode_unorm(const float value)
 		{
 			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
@@ -404,15 +429,20 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted,
-		const bool cutout = false)
+		const GfxImage* opacity = nullptr, const float opacity_scale = 1.0f)
 	{
 		DirectX::ScratchImage light;
-		if (cutout && FAILED(DirectX::Convert(*baked.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
+		if (opacity && FAILED(DirectX::Convert(*baked.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
 		{
 			return {};
 		}
 
-		const auto mips = cutout ? generate_cutout_mips(*light.GetImage(0, 0, 0)) : generate_rgba8_mips(*baked.GetImage(0, 0, 0));
+		const auto mips = opacity ? generate_cutout_mips(*light.GetImage(0, 0, 0)) : generate_rgba8_mips(*baked.GetImage(0, 0, 0));
+		if (mips && opacity)
+		{
+			copy_opacity_levels(*mips, opacity, opacity_scale);
+		}
+
 		const auto format = DirectX::IsSRGB(baked.GetMetadata().format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM;
 		const auto compressed = mips ? image_compress::compress(*mips, format, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
 		if (!compressed)
@@ -515,7 +545,7 @@ namespace zonetool::t9::converter::t7::image
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
-		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) : std::string(), alpha_scale) + (alpha_mask ? "m" : "");
+		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) + "levels" : std::string(), alpha_scale) + (alpha_mask ? "m" : "");
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -610,6 +640,11 @@ namespace zonetool::t9::converter::t7::image
 			return {};
 		}
 
+		if (alpha)
+		{
+			copy_opacity_levels(*mips, alpha, alpha_scale);
+		}
+
 		const auto compressed = image_compress::compress(*mips, DirectX::IsSRGB(color_surface.format) ? DXGI_FORMAT_BC7_UNORM_SRGB : DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
 		if (!compressed)
 		{
@@ -638,7 +673,7 @@ namespace zonetool::t9::converter::t7::image
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
 			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (alpha_mask ? "m" : "")
-			+ (alpha ? std::format("{}{}", xhash_name(alpha->name), alpha_scale) : std::string());
+			+ (alpha ? std::format("{}levels{}", xhash_name(alpha->name), alpha_scale) : std::string());
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -717,7 +752,7 @@ namespace zonetool::t9::converter::t7::image
 			}
 		});
 
-		return write_baked(name, baked, semantic, converted, alpha != nullptr);
+		return write_baked(name, baked, semantic, converted, alpha, alpha_scale);
 	}
 
 	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
