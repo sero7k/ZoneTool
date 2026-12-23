@@ -86,9 +86,9 @@ namespace zonetool::t9::converter::t7::fx
 		void convert_visual_state(const FxElemDef& elem, const bool curve_b, const std::uint32_t key, target::FxElemVisualState& state)
 		{
 			const auto color = channel_value(elem, FX_CHANNEL_COLOR, curve_b, key)[0];
-			state.color[0] = static_cast<std::uint8_t>(color >> 16);
+			state.color[0] = static_cast<std::uint8_t>(color);
 			state.color[1] = static_cast<std::uint8_t>(color >> 8);
-			state.color[2] = static_cast<std::uint8_t>(color);
+			state.color[2] = static_cast<std::uint8_t>(color >> 16);
 			state.color[3] = static_cast<std::uint8_t>(color >> 24);
 
 			const auto rotation = channel_value(elem, FX_CHANNEL_ROTATION, curve_b, key);
@@ -132,7 +132,7 @@ namespace zonetool::t9::converter::t7::fx
 				weight += alpha;
 				for (auto i = 0; i < 3; i++)
 				{
-					color[i] += alpha * ((value >> (16 - i * 8)) & 0xFF) / 255.0f;
+					color[i] += alpha * ((value >> (i * 8)) & 0xFF) / 255.0f;
 				}
 			}
 
