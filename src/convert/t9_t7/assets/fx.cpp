@@ -183,6 +183,25 @@ namespace zonetool::t9::converter::t7::fx
 			return resolve(ASSET_TYPE_MATERIAL, elem.visualCount <= 1 ? elem.visuals.instance.material : elem.visuals.array ? elem.visuals.array[0].visual.material : nullptr);
 		}
 
+		bool is_absolute_glow(const FxElemDef& elem)
+		{
+			const auto* material = find_sprite_material(elem);
+			return material && (elem.useOldHDRScale || material::get_effect_settings(material).has_ramp);
+		}
+
+		float get_brightest_emissive(const FxElemDef& elem) // T9 applies the curve twice
+		{
+			auto brightest = 0.0f;
+			for (auto key = 0u; key <= elem.recordCount; key++)
+			{
+				const auto start = channel_float(elem, FX_CHANNEL_EMISSIVE, false, key);
+				const auto end = start + channel_float(elem, FX_CHANNEL_EMISSIVE, true, key);
+				brightest = std::max({brightest, start * start, end * end});
+			}
+
+			return brightest;
+		}
+
 		float get_peak(const FxElemDef& elem)
 		{
 			if (!find_sprite_material(elem))
@@ -197,13 +216,8 @@ namespace zonetool::t9::converter::t7::fx
 				peak = material ? std::max(peak, material::get_effect_settings(material).peak) : peak;
 			}
 
-			return peak;
-		}
-
-		bool is_absolute_glow(const FxElemDef& elem)
-		{
-			const auto* material = find_sprite_material(elem);
-			return material && (elem.useOldHDRScale || material::get_effect_settings(material).has_ramp);
+			const auto scale = std::exp2(elem.hdrScale) * get_brightest_emissive(elem);
+			return is_absolute_glow(elem) && scale > 0.0f ? std::clamp(get_look().effect_glow / scale, 1.0f, peak) : peak;
 		}
 
 		float get_hdr_scale(const FxElemDef& elem) // stops (sub_7FF6E15EC360)
@@ -213,7 +227,13 @@ namespace zonetool::t9::converter::t7::fx
 				return elem.hdrScale; // TODO: decals and lens flares
 			}
 
-			return std::exp2(elem.hdrScale) * get_peak(elem) * (is_absolute_glow(elem) ? comworld::light_unit_scale : 1.0f);
+			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
+			if (!is_absolute_glow(elem))
+			{
+				return scale;
+			}
+
+			return std::min(scale, get_look().effect_glow / std::max(get_brightest_emissive(elem), 0.000001f)) * comworld::light_unit_scale;
 		}
 
 		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)

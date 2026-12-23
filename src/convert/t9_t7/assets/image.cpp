@@ -918,9 +918,10 @@ namespace zonetool::t9::converter::t7::image
 			{
 				const auto* source = glows + (y * glow_surface.width + x) * 4;
 				auto* target = values + (y * glow_surface.width + x) * 4;
+				const auto scale = 1.0f / std::max({peak, source[0], source[1], source[2]});
 				for (auto c = 0; c < 3; c++)
 				{
-					target[c] = encode_srgb(source[c] / peak);
+					target[c] = encode_srgb(source[c] * scale);
 				}
 
 				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(glow_surface.width);
@@ -994,9 +995,10 @@ namespace zonetool::t9::converter::t7::image
 				const auto erosion = std::clamp((map_values[source[2]] - erosion_start) / (erosion_end - erosion_start), 0.0f, 1.0f);
 				const auto opacity = std::clamp(erosion * erosion * (3.0f - 2.0f * erosion) * alpha_scale, 0.0f, 1.0f);
 				const auto* glow = get_texel(emissive_surface, emissive_row, map_values[source[1]]);
+				const auto scale = opacity / std::max({peak, glow[0], glow[1], glow[2]});
 				for (auto c = 0; c < 3; c++)
 				{
-					target[c] = encode_srgb(glow[c] / peak * opacity);
+					target[c] = encode_srgb(glow[c] * scale);
 				}
 
 				target[3] = encode_unorm(get_texel(albedo_surface, albedo_row, map_values[source[0]])[3] / 255.0f * opacity);

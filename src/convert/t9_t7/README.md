@@ -102,6 +102,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
 | Light through leaves, 0.6 | `leaf_light` |
+| Highest light of flames and sparks, 4000. The BO3 bloom spreads brighter ones over the picture | `effect_glow` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 
