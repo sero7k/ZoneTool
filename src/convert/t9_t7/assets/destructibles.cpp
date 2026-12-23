@@ -20,6 +20,8 @@ namespace zonetool::t9::converter::t7::destructibles
 			flag_break_on_entity_death = 0x10,
 		};
 
+		constexpr auto entity_death_health = 9000; // the entity death takes 9999 (sub_142379930)
+
 		struct converted_vehicle
 		{
 			std::string model;
@@ -209,13 +211,19 @@ namespace zonetool::t9::converter::t7::destructibles
 					this->add_piece(this->source_.pieces[i], i == 0);
 				}
 
-				if (this->pieces_.size() + this->extra_.size() > max_pieces)
+				const auto max_effects = max_pieces - this->pieces_.size() - this->explodes_;
+				if (this->extra_.size() > max_effects)
 				{
-					ZONETOOL_WARNING("destructible \"%s\": %zu effects do not fit", name.data(), this->pieces_.size() + this->extra_.size() - max_pieces);
-					this->extra_.resize(max_pieces - this->pieces_.size());
+					ZONETOOL_WARNING("destructible \"%s\": %zu effects do not fit", name.data(), this->extra_.size() - max_effects);
+					this->extra_.resize(max_effects);
 				}
 
 				this->pieces_.insert(this->pieces_.end(), this->extra_.begin(), this->extra_.end());
+				if (this->explodes_)
+				{
+					this->add_death_piece();
+				}
+
 				auto* converted = this->allocator_.allocate<target::DestructibleDef>();
 				converted->name = this->allocator_.duplicate_string(name);
 				converted->model = this->make_reference<target::XModel>(model);
@@ -290,10 +298,10 @@ namespace zonetool::t9::converter::t7::destructibles
 
 			void add_effect_piece(const DestructiblePiece& source, const std::uint32_t parent, const std::uint32_t stage_index, const tagged_effect& effect) // as in the stock cars
 			{
-				auto piece = this->make_piece(source);
+				target::DestructiblePiece piece{};
+				piece.health = source.health;
 				piece.parentPiece = static_cast<std::uint8_t>(parent);
 				piece.parentDamage = 1.0f;
-				piece.entityDamageScale = 1.0f;
 				for (auto s = 0u; s < std::size(source.stages) && source.stages[s].names[0]; s++)
 				{
 					auto& stage = piece.stages[s];
@@ -305,6 +313,25 @@ namespace zonetool::t9::converter::t7::destructibles
 				piece.stages[stage_index].breakEffect = this->make_reference<target::FxEffectDef>(effect.effect);
 				piece.stages[stage_index].breakEffectTag = this->get_name(this->find_tag(source, effect.tag));
 				this->extra_.push_back(piece);
+			}
+
+			void add_death_piece() // clients show the wreck only after a piece changes its stage (sub_14235D200)
+			{
+				auto& piece = this->pieces_.emplace_back();
+				piece.parentPiece = 0xFF;
+				piece.health = entity_death_health;
+				this->show(piece, piece.stages[0].showBone, this->bones_.find(this->source_.pieces[0].stages[0].names[0]));
+				this->show(piece, piece.stages[1].showBone, this->bones_.get_dead_bone());
+				piece.stages[0].maxTime = -1.0f;
+				piece.stages[1].maxTime = -1.0f;
+				piece.stages[1].breakHealth = -0.01f;
+				piece.stages[1].flags = flag_break_on_entity_death;
+			}
+
+			static std::uint32_t find_effect_stage(const DestructiblePiece& source, const std::uint32_t stage) // stages below zero health are skipped (sub_14235CAB0)
+			{
+				const auto death = std::ranges::find_if(source.stages, [](const DestructibleStage& candidate) { return candidate.breakHealth <= 0.0f; });
+				return std::min(stage, static_cast<std::uint32_t>(death - std::begin(source.stages)));
 			}
 
 			void add_piece(const DestructiblePiece& source, const bool is_base)
@@ -334,17 +361,18 @@ namespace zonetool::t9::converter::t7::destructibles
 						}
 					}
 
-					const auto effects = find_effects(from);
-					for (auto i = 0u; i < effects.size(); i++)
+					const auto effect_stage = is_base && this->explodes_ ? find_effect_stage(source, s) : s;
+					auto& effect_target = piece.stages[effect_stage];
+					for (const auto& effect : find_effects(from))
 					{
-						if (i)
+						if (effect_target.breakEffect)
 						{
-							this->add_effect_piece(source, index, s, effects[i]);
+							this->add_effect_piece(source, index, effect_stage, effect);
 							continue;
 						}
 
-						to.breakEffect = this->make_reference<target::FxEffectDef>(effects[i].effect);
-						to.breakEffectTag = this->get_name(this->find_tag(source, effects[i].tag));
+						effect_target.breakEffect = this->make_reference<target::FxEffectDef>(effect.effect);
+						effect_target.breakEffectTag = this->get_name(this->find_tag(source, effect.tag));
 					}
 
 					to.breakSound = this->make_sound(from, false);
