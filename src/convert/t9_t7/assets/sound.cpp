@@ -354,7 +354,7 @@ namespace zonetool::t9::converter::t7::sound
 
 			for (const auto& [name, looping] : destructibles::find_sounds(entities))
 			{
-				wanted[xhash_name(name)] = {material::find_stock_sound_name(name), looping};
+				wanted.emplace_back(name, material::find_stock_sound_name(name), looping);
 			}
 
 			return wanted;
