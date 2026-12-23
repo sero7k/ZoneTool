@@ -477,7 +477,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 
 		std::string make_fx_script(const std::string& map, std::unordered_set<std::string>& effect_ids)
 		{
-			static const std::regex loadfx_line(R"re(\s*level\._effect\[\s*"([^"]+)"\s*\]\s*=\s*loadfx\(\s*"([^"]+?)(\.vfx)?"\s*\);\s*)re");
+			static const std::regex loadfx_line(R"re(\s*level\._effect\[\s*"([^"]+)"\s*\]\s*=\s*loadfx\(\s*"([^"]+?)(\.vfx)?"\s*\);\s*)re", std::regex::icase);
 
 			std::string script = "main()\n{\n";
 			for (const auto& line : utils::string::split(fx_source, '\n'))

@@ -821,7 +821,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 
 	void dump(ParticleSystemDef* asset)
 	{
-		if (!asset || !asset->name || !dumped_effects.insert(asset->name).second)
+		if (!asset || !asset->name || dumped_effects.contains(asset->name))
 		{
 			return;
 		}
@@ -831,6 +831,8 @@ namespace zonetool::iw7::converter::h1::particle_system
 			ZONETOOL_WARNING("vfx \"%s\" has no emitters, it is not converted", asset->name);
 			return;
 		}
+
+		dumped_effects.insert(asset->name);
 
 		utils::memory::allocator allocator;
 		const auto converted = convert(asset, allocator);
