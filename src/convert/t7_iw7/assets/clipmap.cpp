@@ -791,7 +791,7 @@ namespace zonetool::t7
 						bodies += model_cost[model].bodies;
 						lod_shapes += model_cost[model].lod_shapes;
 					}
-					if (bodies > static_model_physics_budget || lod_shapes > static_model_physics_budget)
+					if (!static_model_clusters::keep_separate() && (bodies > static_model_physics_budget || lod_shapes > static_model_physics_budget))
 					{
 						std::vector<unsigned int> order(asset->numStaticModels);
 						for (auto i = 0u; i < asset->numStaticModels; i++)

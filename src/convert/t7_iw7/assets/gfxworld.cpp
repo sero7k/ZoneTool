@@ -1377,7 +1377,7 @@ namespace zonetool::t7
 						{
 							for (const auto& [mesh, materials] : xmodel::lod_meshes(src.model))
 							{
-								if (mesh && mesh->numSurfs > 16)
+								if (mesh && mesh->numSurfs > 16 && !static_model_clusters::keep_separate())
 								{
 									known->second = true;
 								}

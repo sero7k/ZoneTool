@@ -48,6 +48,7 @@ namespace zonetool::t7
 			std::vector<int> world_of;
 		};
 
+		bool keep_separate();
 		void make_plan(const GfxWorld* asset, const std::string& map_name);
 		void plan_shadow_proxies(const GfxWorld* asset, const std::string& map_name);
 		void plan_world_proxies(const zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,

@@ -18,6 +18,7 @@
 #include <iw7/assets/xmodel.hpp>
 #include <iw7/assets/xsurface.hpp>
 
+#include <utils/flags.hpp>
 #include <utils/string.hpp>
 
 namespace zonetool::t7
@@ -478,6 +479,12 @@ namespace zonetool::t7
 			}
 		}
 
+		bool keep_separate()
+		{
+			static const auto separate = utils::flags::has_flag("separate_static_models");
+			return separate;
+		}
+
 		void make_plan(const GfxWorld* asset, const std::string& map_name)
 		{
 			clear();
@@ -596,6 +603,13 @@ namespace zonetool::t7
 					}
 					world_ok[i] = ok;
 				}
+			}
+
+			if (keep_separate())
+			{
+				std::ranges::fill(eligible, 0);
+				std::ranges::fill(large_member, 0);
+				std::ranges::fill(world_ok, 0);
 			}
 
 			if (option("atlas_report"))
@@ -1284,7 +1298,7 @@ namespace zonetool::t7
 					tried += utils::string::va(" [%s%.0f units, %g steps a stop, %s: %zu merged, %zu world groups, %zu record bytes, %zu surface "
 						"list bytes, %zu delayed]", world_mode ? "world, " : "", g.cell, g.steps_per_stop, g.by_lights ? "by light set" : "any light set",
 						filled.size(), world_filled.size(), bytes, surface_bytes, delayed);
-					if (bytes <= record_budget && surface_bytes <= surface_budget && delayed <= delayed_budget)
+					if (keep_separate() || (bytes <= record_budget && surface_bytes <= surface_budget && delayed <= delayed_budget))
 					{
 						chosen = &g;
 						chosen_world = world_mode;
@@ -1621,7 +1635,7 @@ namespace zonetool::t7
 				}
 				const auto posed = src.numPosedBones || src.posedBones;
 				const auto scripted = src.targetname || src.hidden || src.sanim;
-				if (posed || scripted || !info.eligible)
+				if (posed || scripted || !info.eligible || keep_separate())
 				{
 					own_shadow++;
 					own_posed += posed ? 1 : 0;
@@ -2021,6 +2035,11 @@ namespace zonetool::t7
 		void plan_world_proxies(const zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,
 			const std::vector<std::uint8_t>& casters, const std::string& map_name)
 		{
+			if (keep_separate())
+			{
+				return;
+			}
+
 			auto& p = current_plan;
 			std::map<std::array<int, 4>, std::vector<unsigned int>> cells;
 			std::size_t surface_count = 0, triangle_count = 0;
@@ -2438,7 +2457,7 @@ namespace zonetool::t7
 				{
 					const auto& src = asset->dpvs.smodelDrawInsts[i];
 					if (current_plan.cluster_of[i] >= 0 || current_plan.iw7_index[i] >= current_plan.proxy_begin || src.numPosedBones
-						|| src.posedBones || !src.model || single_layouts.contains(src.model))
+						|| src.posedBones || !src.model || keep_separate() || single_layouts.contains(src.model))
 					{
 						continue;
 					}
