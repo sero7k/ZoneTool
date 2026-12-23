@@ -9,7 +9,7 @@ namespace zonetool::t9::converter::t7
 		std::array<float, 3> sky_clear{0.241f, 0.162f, 0.105f}; // share of the sky that passes
 		float sky_white = 0.94f; // light round the sun, share of the median sky
 		float sun_glow = 0.03f;
-		std::array<float, 3> sun_light{1.19f, 0.985f, 0.8f};
+		std::array<float, 3> sun_light{1.246f, 0.985f, 0.742f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
 		float shade = 0.3f;
 		float shade_limit = 1.8f;

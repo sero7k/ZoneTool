@@ -5,6 +5,8 @@ namespace zonetool::t9::converter::t7::image
 	using mix_levels = std::array<float, 4>;
 
 	std::uint32_t hash_name(const std::string& name);
+	constexpr auto exposure_ratio = 0.5f / 0.18f; // the T9 meter exposes the mean to 0.5, the BO3 meter to 0.18
+
 	struct display_settings
 	{
 		const GfxWorldToneTrim* trim;

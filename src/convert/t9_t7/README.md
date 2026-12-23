@@ -99,7 +99,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Share of the sky that passes the haze, 0.241 0.162 0.105 | `clear_red`, `clear_green`, `clear_blue` |
 | Sky at 6 medians, 0.94. Between 1.5 and 6 it turns white in a straight line | `sky_white` |
 | Glow of the sky round the sun, 0.03 of what is above 6 medians | `sun_glow` |
-| Sun color, 1.19 0.985 0.8 | `sun_red`, `sun_green`, `sun_blue` |
+| Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
 | Haze round the sun, 0.35 | `sun_haze` |
 | Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |

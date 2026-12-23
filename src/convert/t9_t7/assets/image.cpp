@@ -1834,16 +1834,17 @@ namespace zonetool::t9::converter::t7::image
 			return sample_table(table, coordinate);
 		}
 
-		float get_burnt_weight(const float light) // blasts turn yellow and white like in T9
+		float get_burnt_weight(const rgb& light) // the sun and blasts turn white, signs and flames keep their colour
 		{
-			const auto position = std::clamp((light - 2.0f) / 8.0f, 0.0f, 1.0f);
+			const auto [darkest, brightest] = std::ranges::minmax(light);
+			const auto position = std::clamp((std::max(darkest, brightest / 8.0f) - 2.0f) / 8.0f, 0.0f, 1.0f);
 			return position * position * (3.0f - 2.0f * position);
 		}
 	}
 
 	namespace
 	{
-		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<float(float)>& show, const float exposure_ratio)
+		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<float(float)>& show)
 		{
 			const auto level = std::exp2(-2.5f); // T9 bloom of older trims
 			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
@@ -1905,7 +1906,6 @@ namespace zonetool::t9::converter::t7::image
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings)
 	{
 		const auto bands = 32u; // stock LUT pages, band 0 is the default grade
-		const auto exposure_ratio = 0.5f / 0.18f; // the T9 meter exposes the mean to 0.5, the BO3 meter to 0.18
 		utils::memory::allocator allocator;
 		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
 		image->name = allocator.duplicate_string(name);
@@ -1972,7 +1972,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
 				const auto eased = show_light(table, light, scale);
 				const auto burnt = show_light(table, light, 1.0f);
-				const auto weight = get_burnt_weight(brightest);
+				const auto weight = get_burnt_weight(light);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
@@ -1995,7 +1995,7 @@ namespace zonetool::t9::converter::t7::image
 		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
 			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
 			show(0.05f), show(0.18f), show(0.5f), show(1.0f));
-		set_bloom(*settings.bloom, show, exposure_ratio);
+		set_bloom(*settings.bloom, show);
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
 		image->totalSize = static_cast<std::uint32_t>(texel_count * sizeof(std::uint32_t));
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
