@@ -147,7 +147,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		const Material* find_sprite_material(const FxElemDef& elem)
 		{
-			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL)
+			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL || elem.elemType == FX_ELEM_TYPE_KLF)
 			{
 				return nullptr;
 			}
