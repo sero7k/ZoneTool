@@ -7,6 +7,7 @@
 #include "image.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
+#include "scene_props.hpp"
 #include "spline.hpp"
 #include "sun.hpp"
 #include "terrain.hpp"
@@ -1272,7 +1273,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %u of %zu destructible vehicles placed as static models", added, vehicles.size());
 		}
 
-		void add_scene_props(const EntityList* entities, model_placer& placer) // TODO: BO3 scenes, drawn in their rest pose as static models
+		void add_scene_props(const EntityList* entities, model_placer& placer) // the animated ones are in the client script
 		{
 			const auto scenes = mapents::find_scenes(entities);
 			auto added = 0u;
@@ -1294,10 +1295,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 					const auto& list = bundle->object.lists[i];
 					for (auto k = 0ull; list.objects && k < list.objectCount; k++)
 					{
-						const std::span values(list.objects[k].keyValues, list.objects[k].keyValues ? list.objects[k].keyValueCount : 0);
-						const auto found = std::ranges::find(values, SCRIPT_BUNDLE_KEY_MODEL, &ScriptBundleKeyValue::key);
-						const auto* model = found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
-						added += model && placer.place(model, placement);
+						const auto* model = scene_props::find_model(list.objects[k]);
+						added += model && !scene_props::find_animation(list.objects[k], model) && placer.place(model, placement);
 					}
 				}
 			}

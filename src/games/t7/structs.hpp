@@ -1312,7 +1312,7 @@ namespace zonetool::t7
 		XSURFACE_FLAG_SKINNED = 0x2,
 
 		XSURFACE_FLAG_STREAMED = 0x20,
-
+		XSURFACE_FLAG_BLENDED = 0x80,
 	};
 
 	struct GfxStreamVertex
@@ -2227,6 +2227,8 @@ namespace zonetool::t7
 
 	enum ScriptBundleValueType : std::uint32_t
 	{
+		SCRIPTBUNDLE_VALUE_STRING = 0,
+		SCRIPTBUNDLE_VALUE_INT = 1,
 		SCRIPTBUNDLE_VALUE_XANIM = 3,
 		SCRIPTBUNDLE_VALUE_XANIM_2 = 4,
 		SCRIPTBUNDLE_VALUE_XMODEL = 6,

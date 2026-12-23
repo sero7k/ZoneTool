@@ -416,7 +416,8 @@ namespace zonetool::convert::t9_t7
 			if (zone_entities)
 			{
 				const auto effects = zonetool::t9::converter::t7::fx::dump_placed(zone_effects, zone_name);
-				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, zone_name);
+				const auto animated_scenes = zonetool::t9::converter::t7::scene_props::dump(zone_entities);
+				zonetool::t9::converter::t7::mapents::dump(zone_entities, zone_triggers, ground ? &*ground : nullptr, panes, brush_entities, effects, jumps, animated_scenes, zone_name);
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);

@@ -694,7 +694,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 		std::string make_entity_string(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
 			const std::vector<glasses::pane>& panes, const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects,
-			const std::vector<navmesh::jump>& jumps, const std::string& map_name)
+			const std::vector<navmesh::jump>& jumps, const std::set<std::string>& animated_scenes, const std::string& map_name)
 		{
 			std::string world_text;
 			std::string text;
@@ -752,6 +752,12 @@ namespace zonetool::t9::converter::t7::mapents
 							std::string(find_value(entity, "targetname")).data(), model->data(), std::string(find_value(entity, "model")).data());
 					}
 
+					continue;
+				}
+
+				if (classname == "scriptbundle_scene" && animated_scenes.contains(std::string(find_value(entity, "scriptbundlename"))))
+				{
+					text += make_entity_text(entity);
 					continue;
 				}
 
@@ -1053,7 +1059,8 @@ namespace zonetool::t9::converter::t7::mapents
 	}
 
 	void dump(const EntityList* entities, const TriggerList* triggers, const clipmap::ground_query* ground, const std::vector<glasses::pane>& panes,
-		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps, const std::string& map_name)
+		const std::vector<brush_entity>& brush_entities, const std::vector<fx::placed_effect>& effects, const std::vector<navmesh::jump>& jumps,
+		const std::set<std::string>& animated_scenes, const std::string& map_name)
 	{
 		utils::memory::allocator allocator;
 
@@ -1061,7 +1068,7 @@ namespace zonetool::t9::converter::t7::mapents
 		auto source_entities = read_entities(entities);
 		order_minimap_corners(source_entities, map_name); // corner order read by _airsupport.gsc
 		const auto converted_triggers = convert_triggers(triggers, source_entities, map_name);
-		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, map_name);
+		auto entity_string = make_entity_string(source_entities, converted_triggers, ground, panes, brush_entities, effects, jumps, animated_scenes, map_name);
 
 		auto* converted = allocator.allocate<target::MapEnts>();
 		converted->name = allocator.duplicate_string(world_name);

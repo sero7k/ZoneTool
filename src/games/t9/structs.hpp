@@ -2004,7 +2004,9 @@ namespace zonetool::t9
 		std::uint8_t* indices;
 		char __pad0[0x8];
 		StreamKey* streamKey;
-		char __pad1[0x10];
+		float framerate;
+		float frequency;
+		char __pad1[0x8];
 		std::uint32_t indexCount;
 		std::uint32_t records1Count;
 		std::uint32_t values2Count;
@@ -2016,7 +2018,7 @@ namespace zonetool::t9
 		std::uint32_t dataByte2Count;
 		std::uint32_t dataByte3Count;
 		std::uint32_t dataInt2Count;
-		char __pad3[0x12];
+		std::uint16_t boneCounts[9];
 		std::uint16_t boneNameCount;
 		std::uint16_t records4Count;
 		char __pad4[0x2];

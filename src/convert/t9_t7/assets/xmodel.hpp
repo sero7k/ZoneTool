@@ -25,4 +25,8 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
+	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton);
+	const XSkeleton* find_skeleton(const XModel* asset);
+	std::uint32_t count_bones(const XSkeleton* skeleton);
+	bool dump_animated(const XModel* asset, const std::string& output_name);
 }
