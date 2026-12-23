@@ -344,6 +344,18 @@ namespace zonetool::iw7::converter::h1
 				return *h1_catalog;
 			}
 
+			const stock_catalog& get_catalog_with_files()
+			{
+				if (!h1_catalog)
+				{
+					auto previous_files = game_files::exchange(open_h1_files());
+					const auto _ = gsl::finally([&previous_files] { game_files::set(std::move(previous_files)); });
+					return get_catalog();
+				}
+
+				return *h1_catalog;
+			}
+
 			bool contains_all(const std::vector<std::uint16_t>& values, const std::vector<std::uint16_t>& required)
 			{
 				return std::ranges::all_of(required, [&](const std::uint16_t value) { return std::ranges::find(values, value) != values.end(); });
@@ -956,6 +968,97 @@ namespace zonetool::iw7::converter::h1
 		void use(const std::string& techset, const std::string& material, const std::vector<std::uint16_t>& source_blends)
 		{
 			used_materials.insert_or_assign(material, used_material{techset, normalize_blends(source_blends)});
+		}
+
+		struct stock_zones::open_zone
+		{
+			std::shared_ptr<database> assets;
+			std::unique_ptr<target::loaded_zone> zone;
+			std::unordered_map<std::string, void*> headers;
+		};
+
+		stock_zones::stock_zones() = default;
+		stock_zones::~stock_zones() = default;
+
+		void* stock_zones::find(const std::string& zone_name, const std::int32_t type, const std::string& name)
+		{
+			auto& entry = this->zones_[zone_name];
+			if (!entry)
+			{
+				entry = std::make_unique<open_zone>();
+				auto previous_files = game_files::exchange(open_h1_files());
+				const auto _ = gsl::finally([&previous_files] { game_files::set(std::move(previous_files)); });
+				if (const auto path = game_files::find_zone(zone_name))
+				{
+					entry->assets = db_create();
+					db_scope scope(*entry->assets);
+					entry->zone = target::load_zone(*path);
+					for (const auto& asset : entry->zone->assets)
+					{
+						if (!asset.referenced)
+						{
+							entry->headers.try_emplace(shader_key(asset.type, target::get_asset_name(asset.type, asset.header)), asset.header);
+						}
+					}
+				}
+			}
+
+			const auto header = entry->headers.find(shader_key(type, name));
+			return header == entry->headers.end() ? nullptr : header->second;
+		}
+
+		const target::MaterialTechniqueSet* stock_zones::find_techset(const std::string& name)
+		{
+			const auto& techsets = get_catalog_with_files().techsets;
+			const auto owner = techsets.find(name);
+			return owner == techsets.end() ? nullptr
+				: static_cast<const target::MaterialTechniqueSet*>(this->find(owner->second.zone, target::ASSET_TYPE_TECHNIQUE_SET, name));
+		}
+
+		const target::Material* stock_zones::find_material(const std::string& techset)
+		{
+			const auto& catalog = get_catalog_with_files();
+			const auto owner = catalog.techsets.find(techset);
+			const auto candidates = catalog.materials.find(techset);
+			if (owner == catalog.techsets.end() || candidates == catalog.materials.end())
+			{
+				return nullptr;
+			}
+
+			const auto* stock = choose_stock_material(candidates->second, techset, owner->second, {}, techset);
+			return stock ? static_cast<const target::Material*>(this->find(stock->zone, target::ASSET_TYPE_MATERIAL, stock->name)) : nullptr;
+		}
+
+		std::string stock_zones::find_pixel_shader(const std::string& name)
+		{
+			const auto& shaders = get_catalog_with_files().shaders;
+			const auto owner = shaders.find(shader_key(target::ASSET_TYPE_PIXELSHADER, name));
+			const auto* shader = owner == shaders.end() ? nullptr
+				: static_cast<const target::MaterialPixelShader*>(this->find(owner->second, target::ASSET_TYPE_PIXELSHADER, name));
+			return shader ? std::string(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize) : std::string();
+		}
+
+		void stock_zones::dump_shaders(const target::MaterialTechniqueSet* techset)
+		{
+			std::map<std::string, std::set<std::string>> shader_zones;
+			add_technique_shaders(get_catalog_with_files(), shader_zones, techset);
+			for (const auto& [zone_name, keys] : shader_zones)
+			{
+				for (const auto& key : keys)
+				{
+					if (!this->dumped_shaders_.insert(key).second)
+					{
+						continue;
+					}
+
+					const auto separator = key.find('\t');
+					const auto type = std::stoi(key.substr(0, separator));
+					if (auto* shader = this->find(zone_name, type, key.substr(separator + 1)))
+					{
+						dump_shader(type, shader);
+					}
+				}
+			}
 		}
 
 		void dump_used(const std::function<void(const std::string&, const target::Material*)>& convert)

@@ -1,0 +1,1046 @@
+#include <std_include.hpp>
+#include "shader_join.hpp"
+
+#include <shader-tool/shader.hpp>
+
+namespace zonetool::t7::converter::h1::shader_join
+{
+	namespace
+	{
+		using alys::shader::shader_object;
+		using alys::shader::detail::instruction_t;
+		using alys::shader::detail::operand_t;
+		namespace detail = alys::shader::detail;
+
+		constexpr std::uint32_t input_signature = 'NGSI';
+		constexpr std::uint32_t max_samplers = 16;
+
+		enum file : std::uint32_t
+		{
+			temp = D3D10_SB_OPERAND_TYPE_TEMP,
+			input = D3D10_SB_OPERAND_TYPE_INPUT,
+		};
+
+		bool is_declaration(const std::uint32_t opcode)
+		{
+			return (opcode >= D3D10_SB_OPCODE_DCL_RESOURCE && opcode <= D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS)
+				|| (opcode >= D3D11_SB_OPCODE_DCL_STREAM && opcode <= D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED)
+				|| opcode == D3D10_SB_OPCODE_CUSTOMDATA;
+		}
+
+		std::uint32_t& index_of(operand_t& operand)
+		{
+			return operand.indices[0].value.uint32;
+		}
+
+		std::uint32_t declared_slot(const instruction_t& instruction)
+		{
+			return instruction.operands.at(0).indices[0].value.uint32;
+		}
+
+		std::uint32_t declared_rows(const instruction_t& instruction)
+		{
+			return instruction.operands.at(0).indices[1].value.uint32;
+		}
+
+		void for_each_operand(operand_t& operand, const std::function<void(operand_t&)>& callback)
+		{
+			callback(operand);
+			for (auto i = 0u; i < operand.dimension; i++)
+			{
+				if (auto& extra = operand.indices[i].extra_operand)
+				{
+					extra = std::make_shared<operand_t>(*extra);
+					for_each_operand(*extra, callback);
+				}
+			}
+		}
+
+		operand_t dest(const std::uint32_t reg, const std::uint32_t mask)
+		{
+			return detail::create_operand(temp, mask, {reg});
+		}
+
+		operand_t source(const std::uint32_t type, const std::uint32_t reg, const std::string& components,
+			const std::uint32_t modifier = D3D10_SB_OPERAND_MODIFIER_NONE)
+		{
+			auto operand = detail::create_operand(type, components, {reg});
+			if (modifier != D3D10_SB_OPERAND_MODIFIER_NONE)
+			{
+				operand.extensions.push_back({D3D10_SB_EXTENDED_OPERAND_MODIFIER, static_cast<std::uint8_t>(modifier), 0, 0});
+			}
+
+			return operand;
+		}
+
+		operand_t reg(const std::uint32_t index, const std::string& components)
+		{
+			return source(temp, index, components);
+		}
+
+		operand_t negated(const std::uint32_t index, const std::string& components)
+		{
+			return source(temp, index, components, D3D10_SB_OPERAND_MODIFIER_NEG);
+		}
+
+		operand_t literal(const float x, const float y, const float z, const float w)
+		{
+			return detail::create_literal_operand(x, y, z, w);
+		}
+
+		operand_t literal(const float value)
+		{
+			return literal(value, value, value, value);
+		}
+
+		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
+		{
+			auto instruction = detail::create_instruction(opcode);
+			if (saturate)
+			{
+				instruction.opcode.controls |= 1u << (13 - 11);
+			}
+
+			instruction.operands = std::move(operands);
+			return instruction;
+		}
+
+		class code
+		{
+		public:
+			std::vector<instruction_t> list;
+
+			void op(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
+			{
+				this->list.push_back(make(opcode, std::move(operands), saturate));
+			}
+
+			void mov(const std::uint32_t to, const std::uint32_t mask, const operand_t& value)
+			{
+				this->op(D3D10_SB_OPCODE_MOV, {dest(to, mask), value});
+			}
+
+			void mul(const std::uint32_t to, const std::uint32_t mask, const operand_t& a, const operand_t& b, const bool saturate = false)
+			{
+				this->op(D3D10_SB_OPCODE_MUL, {dest(to, mask), a, b}, saturate);
+			}
+
+			void add(const std::uint32_t to, const std::uint32_t mask, const operand_t& a, const operand_t& b)
+			{
+				this->op(D3D10_SB_OPCODE_ADD, {dest(to, mask), a, b});
+			}
+
+			void mad(const std::uint32_t to, const std::uint32_t mask, const operand_t& a, const operand_t& b, const operand_t& c)
+			{
+				this->op(D3D10_SB_OPCODE_MAD, {dest(to, mask), a, b, c});
+			}
+
+			void bitangent(const std::uint32_t to, const std::uint32_t normal, const std::uint32_t tangent)
+			{
+				this->mul(to, 7, source(input, normal, "zxyz"), source(input, tangent, "yzxy"));
+				this->mad(to, 7, source(input, normal, "yzxy"), source(input, tangent, "zxyz"), negated(to, "xyzx"));
+				this->mul(to, 7, reg(to, "xyzx"), source(input, tangent, "wwww"));
+			}
+
+			void power(const std::uint32_t to, const std::uint32_t mask, const operand_t& value, const float exponent)
+			{
+				this->op(D3D10_SB_OPCODE_LOG, {dest(to, mask), value});
+				this->mul(to, mask, reg(to, "xyzw"), literal(exponent));
+				this->op(D3D10_SB_OPCODE_EXP, {dest(to, mask), reg(to, "xyzw")});
+			}
+		};
+
+		struct surface_input
+		{
+			std::string name;
+			std::uint32_t index;
+			std::uint32_t mask;
+			std::uint32_t shift;
+		};
+
+		bool is_name(const std::string& name, const std::string_view expected)
+		{
+			return utils::string::to_lower(name) == utils::string::to_lower(std::string(expected));
+		}
+
+		class joiner
+		{
+		public:
+			joiner(const std::string& surface, const std::string& light, const light_slots& slots, const options& opt)
+				: surface_(shader_object::parse(surface)), light_(shader_object::parse(light)), slots_(slots), options_(opt)
+			{
+			}
+
+			result run()
+			{
+				this->read_light();
+				this->read_surface();
+				this->split_pixel_parity();
+				this->write_inputs();
+				this->decode();
+				this->assemble();
+				this->result_.bytecode = this->light_.serialize();
+				return std::move(this->result_);
+			}
+
+		private:
+			shader_object surface_;
+			shader_object light_;
+			light_slots slots_;
+			options options_;
+			result result_;
+
+			std::set<std::uint32_t> used_textures_;
+			std::set<std::uint32_t> used_samplers_;
+			std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> light_inputs_;
+			std::map<std::uint32_t, std::uint32_t> input_masks_;
+
+			std::map<std::uint32_t, std::vector<surface_input>> surface_inputs_;
+			std::set<std::uint32_t> read_inputs_;
+			bool reads_face_ = false;
+			bool reads_position_ = false;
+
+			std::uint32_t light_temps_ = 0;
+			std::uint32_t surface_temps_ = 0;
+			std::uint32_t temps_ = 0;
+			std::uint32_t inputs_ = 0;
+			std::uint32_t face_ = 0;
+			std::uint32_t position_ = 0;
+			std::uint32_t targets_ = 0;
+			std::uint32_t work_ = 0;
+			std::uint32_t color_ = 0;
+			std::uint32_t occlusion_ = 0;
+			std::uint32_t other_temps_ = 0;
+			std::uint32_t other_targets_ = 0;
+			std::uint32_t other_position_ = 0;
+			std::uint32_t end_ = 0;
+
+			std::vector<instruction_t> declarations_;
+			code inputs_code_;
+			std::vector<instruction_t> body_;
+			std::vector<instruction_t> other_body_;
+			code decode_code_;
+
+			bool is_material_slot(const std::uint32_t slot) const
+			{
+				return slot == this->slots_.color || slot == this->slots_.normal || slot == this->slots_.specular || slot == this->slots_.occlusion;
+			}
+
+			void read_light()
+			{
+				this->result_.constants_row = this->options_.constants_row;
+				for (const auto& instruction : this->light_.get_instructions())
+				{
+					switch (instruction.opcode.type)
+					{
+					case D3D10_SB_OPCODE_DCL_TEMPS:
+						this->light_temps_ = instruction.operands[0].custom.u.value;
+						break;
+					case D3D10_SB_OPCODE_DCL_RESOURCE:
+					case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
+					case D3D11_SB_OPCODE_DCL_RESOURCE_RAW:
+						if (!this->is_material_slot(declared_slot(instruction)))
+						{
+							this->used_textures_.insert(declared_slot(instruction));
+						}
+						break;
+					case D3D10_SB_OPCODE_DCL_SAMPLER:
+						this->used_samplers_.insert(declared_slot(instruction));
+						break;
+					case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
+						if (declared_slot(instruction) == material_buffer)
+						{
+							if (declared_rows(instruction) > this->options_.constants_row)
+							{
+								throw std::runtime_error("the light shader has more material constants than expected");
+							}
+						}
+						break;
+					default:
+						break;
+					}
+				}
+
+				for (const auto& element : this->light_.get_signature(input_signature))
+				{
+					this->light_inputs_[{element.name, element.semantic_index}] = element.register_;
+				}
+			}
+
+			std::uint32_t take_slot(std::set<std::uint32_t>& used, const std::uint32_t limit) const
+			{
+				std::uint32_t slot = 0;
+				while (used.contains(slot))
+				{
+					slot++;
+				}
+
+				if (slot >= limit)
+				{
+					throw std::runtime_error("no free shader slot");
+				}
+
+				used.insert(slot);
+				return slot;
+			}
+
+			void read_surface()
+			{
+				for (const auto& element : this->surface_.get_signature(input_signature))
+				{
+					this->surface_inputs_[element.register_].push_back({element.name, element.semantic_index, element.mask,
+						static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(element.mask)))});
+				}
+
+				for (const auto& instruction : this->surface_.get_instructions())
+				{
+					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_TEMPS)
+					{
+						this->surface_temps_ = instruction.operands[0].custom.u.value;
+					}
+				}
+
+				this->temps_ = this->light_temps_;
+				this->inputs_ = this->temps_ + this->surface_temps_;
+				this->face_ = this->inputs_ + 16;
+				this->position_ = this->face_ + 1;
+				this->targets_ = this->position_ + 1;
+				this->work_ = this->targets_ + 3;
+				this->color_ = this->work_ + 3;
+				this->occlusion_ = this->color_ + 1;
+				this->end_ = this->occlusion_ + 1;
+
+				auto depth = 0;
+				auto open_blocks = 0;
+				auto returned = false;
+				for (auto instruction : this->surface_.get_instructions())
+				{
+					const auto opcode = instruction.opcode.type;
+					if (is_declaration(opcode))
+					{
+						this->declare(instruction);
+						continue;
+					}
+
+					if (opcode == D3D10_SB_OPCODE_RET)
+					{
+						returned = depth > 0;
+						if (depth > 1)
+						{
+							throw std::runtime_error("the surface shader returns inside nested flow control");
+						}
+						continue;
+					}
+
+					if (opcode == D3D10_SB_OPCODE_IF || opcode == D3D10_SB_OPCODE_LOOP || opcode == D3D10_SB_OPCODE_SWITCH)
+					{
+						depth++;
+					}
+					else if (opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH)
+					{
+						depth--;
+						if (returned)
+						{
+							returned = false;
+							open_blocks++;
+							this->body_.push_back(make(D3D10_SB_OPCODE_ELSE, {}));
+							continue;
+						}
+					}
+
+					if (opcode == D3D10_SB_OPCODE_RETC)
+					{
+						throw std::runtime_error("the surface shader returns early");
+					}
+
+					const auto srgb = this->srgb_components(instruction);
+					for (auto& operand : instruction.operands)
+					{
+						for_each_operand(operand, [this](operand_t& value) { this->remap(value); });
+					}
+
+					this->body_.push_back(instruction);
+					if (srgb)
+					{
+						this->linearize(instruction.operands[0].indices[0].value.uint32, srgb);
+					}
+				}
+
+				for (auto i = 0; i < open_blocks; i++)
+				{
+					this->body_.push_back(make(D3D10_SB_OPCODE_ENDIF, {}));
+				}
+			}
+
+			void declare(instruction_t instruction)
+			{
+				switch (instruction.opcode.type)
+				{
+				case D3D10_SB_OPCODE_DCL_INPUT_PS_SIV:
+					this->reads_position_ = true;
+					break;
+				case D3D10_SB_OPCODE_DCL_INPUT_PS_SGV:
+					this->reads_face_ = true;
+					break;
+				case D3D10_SB_OPCODE_DCL_INPUT_PS:
+					this->read_inputs_.insert(declared_slot(instruction));
+					break;
+				case D3D10_SB_OPCODE_DCL_RESOURCE:
+				{
+					const auto slot = declared_slot(instruction);
+					index_of(instruction.operands[0]) = this->result_.textures[slot] = this->take_slot(this->used_textures_, 128);
+					this->declarations_.push_back(instruction);
+					break;
+				}
+				case D3D10_SB_OPCODE_DCL_SAMPLER:
+				{
+					const auto slot = declared_slot(instruction);
+					index_of(instruction.operands[0]) = this->result_.samplers[slot] = this->take_slot(this->used_samplers_, max_samplers);
+					this->declarations_.push_back(instruction);
+					break;
+				}
+				case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
+					if (declared_slot(instruction) != 0)
+					{
+						throw std::runtime_error("the surface shader reads a scene constant buffer");
+					}
+					this->result_.constants_rows = instruction.operands[0].indices[1].value.uint32;
+					break;
+				case D3D10_SB_OPCODE_CUSTOMDATA:
+				case D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP:
+				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
+				case D3D11_SB_OPCODE_DCL_RESOURCE_RAW:
+					throw std::runtime_error("the surface shader has indexed data");
+				default:
+					break;
+				}
+			}
+
+			const surface_input* find_input(const std::uint32_t slot) const
+			{
+				const auto found = this->surface_inputs_.find(slot);
+				return found == this->surface_inputs_.end() ? nullptr : &found->second.front();
+			}
+
+			void remap(operand_t& operand) const
+			{
+				auto& slot = index_of(operand);
+				switch (operand.type)
+				{
+				case D3D10_SB_OPERAND_TYPE_TEMP:
+					slot += this->temps_;
+					break;
+				case D3D10_SB_OPERAND_TYPE_RESOURCE:
+					slot = this->result_.textures.at(slot);
+					break;
+				case D3D10_SB_OPERAND_TYPE_SAMPLER:
+					slot = this->result_.samplers.at(slot);
+					break;
+				case D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER:
+					if (operand.indices[1].extra_operand)
+					{
+						throw std::runtime_error("the surface shader indexes its constants");
+					}
+					slot = material_buffer;
+					operand.indices[1].value.uint32 += this->result_.constants_row;
+					break;
+				case D3D10_SB_OPERAND_TYPE_OUTPUT:
+					operand.type = temp;
+					slot += this->targets_;
+					break;
+				case D3D10_SB_OPERAND_TYPE_INPUT:
+				{
+					const auto* element = this->find_input(slot);
+					operand.type = temp;
+					if (element && is_name(element->name, "SV_IsFrontFace"))
+					{
+						slot = this->face_;
+					}
+					else if (element && is_name(element->name, "SV_Position"))
+					{
+						slot = this->position_;
+					}
+					else
+					{
+						slot += this->inputs_;
+					}
+					break;
+				}
+				default:
+					break;
+				}
+			}
+
+			std::uint32_t srgb_components(const instruction_t& instruction)
+			{
+				const operand_t* texture = nullptr;
+				const operand_t* sampler = nullptr;
+				for (const auto& operand : instruction.operands)
+				{
+					texture = operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE ? &operand : texture;
+					sampler = operand.type == D3D10_SB_OPERAND_TYPE_SAMPLER ? &operand : sampler;
+				}
+
+				if (!texture)
+				{
+					return 0;
+				}
+
+				const auto slot = texture->indices[0].value.uint32;
+				if (sampler)
+				{
+					this->result_.sampler_of_texture.try_emplace(slot, sampler->indices[0].value.uint32);
+				}
+
+				if (!this->options_.srgb_textures.contains(slot) || instruction.opcode.type == D3D10_SB_OPCODE_RESINFO)
+				{
+					return 0;
+				}
+
+				std::uint32_t mask = 0;
+				const auto written = instruction.operands[0].components.mask;
+				for (auto i = 0u; i < 4; i++)
+				{
+					if ((written & (1u << i)) && texture->components.names[i] != D3D10_SB_4_COMPONENT_W)
+					{
+						mask |= 1u << i;
+					}
+				}
+
+				return mask;
+			}
+
+			void linearize(const std::uint32_t value, const std::uint32_t mask)
+			{
+				const auto low = this->work_, high = this->work_ + 1, test = this->work_ + 2;
+				code linear;
+				linear.mul(low, mask, reg(value, "xyzw"), literal(1.0f / 12.92f));
+				linear.mad(high, mask, reg(value, "xyzw"), literal(1.0f / 1.055f), literal(0.055f / 1.055f));
+				linear.power(high, mask, reg(high, "xyzw"), 2.4f);
+				linear.op(D3D10_SB_OPCODE_GE, {dest(test, mask), literal(0.04045f), reg(value, "xyzw")});
+				linear.op(D3D10_SB_OPCODE_MOVC, {dest(value, mask), reg(test, "xyzw"), reg(low, "xyzw"), reg(high, "xyzw")});
+				this->body_.insert(this->body_.end(), linear.list.begin(), linear.list.end());
+			}
+
+			bool reads_temp(instruction_t instruction, const std::uint32_t index) const
+			{
+				auto found = false;
+				for (auto i = 1u; i < instruction.operands.size(); i++)
+				{
+					for_each_operand(instruction.operands[i], [&](const operand_t& operand)
+					{
+						found |= operand.type == temp && operand.indices[0].value.uint32 == index;
+					});
+				}
+
+				return found;
+			}
+
+			std::vector<instruction_t>::iterator find_parity_block()
+			{
+				auto depth = 0;
+				auto block = this->body_.begin();
+				for (auto it = this->body_.begin(); it != this->body_.end(); ++it)
+				{
+					const auto opcode = it->opcode.type;
+					if (depth == 0)
+					{
+						block = it;
+					}
+
+					if (this->reads_temp(*it, this->position_))
+					{
+						return block;
+					}
+
+					if (opcode == D3D10_SB_OPCODE_IF || opcode == D3D10_SB_OPCODE_LOOP || opcode == D3D10_SB_OPCODE_SWITCH)
+					{
+						depth++;
+					}
+					else if (opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH)
+					{
+						depth--;
+					}
+				}
+
+				return this->body_.end();
+			}
+
+			// BO3 writes one of the two specular chroma values per pixel. The part that reads the parity runs for both.
+			void split_pixel_parity()
+			{
+				if (!this->reads_position_)
+				{
+					return;
+				}
+
+				this->other_temps_ = this->end_;
+				this->other_targets_ = this->other_temps_ + this->surface_temps_;
+				this->other_position_ = this->other_targets_ + 3;
+				this->end_ = this->other_position_ + 1;
+
+				const auto block = this->find_parity_block();
+				const auto is_temp = [this](const std::uint32_t index) { return index >= this->temps_ && index < this->inputs_; };
+				const auto is_target = [this](const std::uint32_t index) { return index >= this->targets_ && index < this->work_; };
+
+				std::set<std::uint32_t> shared;
+				for (auto it = block; it != this->body_.end(); ++it)
+				{
+					auto copy = *it;
+					for (auto& operand : copy.operands)
+					{
+						for_each_operand(operand, [&](operand_t& value)
+						{
+							auto& index = index_of(value);
+							if (value.type != temp)
+							{
+								return;
+							}
+
+							if (is_temp(index))
+							{
+								shared.insert(index);
+								index += this->other_temps_ - this->temps_;
+							}
+							else if (is_target(index))
+							{
+								shared.insert(index);
+								index += this->other_targets_ - this->targets_;
+							}
+							else if (index == this->position_)
+							{
+								index = this->other_position_;
+							}
+						});
+					}
+
+					this->other_body_.push_back(copy);
+				}
+
+				code copies;
+				for (const auto index : shared)
+				{
+					copies.mov(is_temp(index) ? index + this->other_temps_ - this->temps_ : index + this->other_targets_ - this->targets_, 15, reg(index, "xyzw"));
+				}
+
+				this->body_.insert(block, copies.list.begin(), copies.list.end());
+				this->inputs_code_.mov(this->position_, 15, literal(0.5f, 0.5f, 0.0f, 1.0f));
+				this->inputs_code_.mov(this->other_position_, 15, literal(1.5f, 0.5f, 0.0f, 1.0f));
+			}
+
+			std::optional<std::uint32_t> light_input(const std::string& name, const std::uint32_t index, const std::uint32_t mask)
+			{
+				const auto found = this->light_inputs_.find({name, index});
+				if (found == this->light_inputs_.end())
+				{
+					return {};
+				}
+
+				this->input_masks_[found->second] |= mask;
+				return found->second;
+			}
+
+			void write_input(const surface_input& element, const std::uint32_t to)
+			{
+				const auto put = [&](const std::uint32_t type, const std::uint32_t from, const std::string_view components)
+				{
+					for (auto i = 0u; i < components.size(); i++)
+					{
+						if (element.mask & (1u << (element.shift + i)))
+						{
+							this->inputs_code_.mov(to, 1u << (element.shift + i), source(type, from, std::string(4, components[i])));
+						}
+					}
+				};
+				const auto put_default = [&](const std::array<float, 4>& value)
+				{
+					for (auto i = 0u; element.shift + i < 4; i++)
+					{
+						if (element.mask & (1u << (element.shift + i)))
+						{
+							this->inputs_code_.mov(to, 1u << (element.shift + i), literal(value[i]));
+						}
+					}
+				};
+
+				const auto scratch = this->work_;
+				if (is_name(element.name, "COLOR"))
+				{
+					const auto color = this->light_input("COLOR", 0, element.index ? 8 : 15);
+					if (!color)
+					{
+						put_default({1.0f, 1.0f, 1.0f, 1.0f});
+					}
+					else if (element.index)
+					{
+						put(input, *color, "w");
+					}
+					else
+					{
+						this->inputs_code_.power(scratch, 7, source(input, *color, "xyzx", D3D10_SB_OPERAND_MODIFIER_ABS), 2.2f); // T7 vertex shader
+						this->inputs_code_.mov(scratch, 8, source(input, *color, "wwww"));
+						put(temp, scratch, "xyzw");
+					}
+				}
+				else if (is_name(element.name, "TEXCOORD") && element.index == 0)
+				{
+					const auto uv = this->light_input("TEXCOORD", 0, 3);
+					if (!uv)
+					{
+						throw std::runtime_error("the light shader has no texture coordinate");
+					}
+					put(input, *uv, "xy");
+				}
+				else if (is_name(element.name, "TEXCOORD") && element.index <= 3)
+				{
+					const auto normal = this->light_input("TEXCOORD", 1, 7);
+					const auto tangent = this->light_input("TEXCOORD", 2, 15);
+					if (!normal || !tangent)
+					{
+						put_default({element.index == 2 ? 1.0f : 0.0f, element.index == 3 ? 1.0f : 0.0f, element.index == 1 ? 1.0f : 0.0f, 0.0f});
+					}
+					else if (element.index == 3)
+					{
+						this->inputs_code_.bitangent(scratch, *normal, *tangent);
+						put(temp, scratch, "xyz");
+					}
+					else
+					{
+						put(input, element.index == 1 ? *normal : *tangent, "xyz");
+					}
+				}
+				else if (is_name(element.name, "UVOFFSETS"))
+				{
+					put_default({}); // frac(instance origin * 0.1), 0 for the world
+				}
+				else if (!is_name(element.name, "SV_Position"))
+				{
+					throw std::runtime_error(std::format("no H1 value for the surface input {}{}", element.name, element.index));
+				}
+			}
+
+			void write_inputs()
+			{
+				for (const auto slot : this->read_inputs_)
+				{
+					for (const auto& element : this->surface_inputs_.at(slot))
+					{
+						this->write_input(element, this->inputs_ + slot);
+					}
+				}
+
+				if (this->reads_face_)
+				{
+					auto front = literal(0.0f);
+					for (auto& value : front.immediate_values)
+					{
+						value.uint32 = std::numeric_limits<std::uint32_t>::max();
+					}
+					this->inputs_code_.mov(this->face_, 15, front);
+				}
+			}
+
+			void decode_normal(const std::uint32_t target)
+			{
+				auto& c = this->decode_code_;
+				const auto p = this->work_, n = this->work_ + 1, axis = this->work_ + 2;
+				c.mad(p, 3, reg(target, "xyxx"), literal(1.7f), literal(-0.85f));
+				c.op(D3D10_SB_OPCODE_DP2, {dest(p, 4), reg(p, "xyxx"), reg(p, "xyxx")});
+				c.add(p, 8, negated(p, "zzzz"), literal(2.0f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(p, 8), reg(p, "wwww"), literal(0.0f)});
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(p, 8), reg(p, "wwww")});
+				c.mul(p, 3, reg(p, "xyxx"), reg(p, "wwww"));
+				c.mul(p, 3, reg(p, "xyxx"), literal(0.408248f, 0.707107f, 0.0f, 0.0f));
+				c.mad(p, 4, reg(p, "zzzz"), literal(-0.57735f), literal(0.57735f));
+				c.add(n, 5, reg(p, "zzzz"), reg(p, "xxxx"));
+				c.add(n, 1, reg(n, "xxxx"), negated(p, "yyyy"));
+				c.add(n, 4, reg(n, "zzzz"), reg(p, "yyyy"));
+				c.mad(n, 2, reg(p, "xxxx"), literal(-2.0f), reg(p, "zzzz"));
+
+				if (!this->options_.decal)
+				{
+					c.mad(axis, 8, reg(target, "wwww"), literal(3.0f), literal(0.5f));
+					c.op(D3D10_SB_OPCODE_ROUND_NI, {dest(axis, 8), reg(axis, "wwww")});
+					c.op(D3D10_SB_OPCODE_EQ, {dest(axis, 7), reg(axis, "wwww"), literal(1.0f, 2.0f, 3.0f, 0.0f)});
+					const auto flip = [&](const std::uint32_t mask, const std::string& component, const std::string& a, const std::string& b)
+					{
+						c.op(D3D10_SB_OPCODE_OR, {dest(axis, 8), reg(axis, a), reg(axis, b)});
+						c.op(D3D10_SB_OPCODE_MOVC, {dest(n, mask), reg(axis, "wwww"), negated(n, component), reg(n, component)});
+					};
+					flip(1, "xxxx", "yyyy", "zzzz");
+					flip(2, "yyyy", "xxxx", "zzzz");
+					flip(4, "zzzz", "xxxx", "yyyy");
+				}
+
+				c.op(D3D10_SB_OPCODE_DP3, {dest(n, 8), reg(n, "xyzx"), reg(n, "xyzx")});
+				c.op(D3D10_SB_OPCODE_RSQ, {dest(n, 8), reg(n, "wwww")});
+				c.mul(n, 7, reg(n, "xyzx"), reg(n, "wwww"));
+			}
+
+			void decode_specular(const std::uint32_t target, const std::uint32_t gloss)
+			{
+				auto& c = this->decode_code_;
+				const auto chroma = this->work_ + 2;
+				if (this->reads_position_)
+				{
+					const auto other = this->other_targets_ + 2;
+					c.mad(chroma, 1, reg(target, "yyyy"), literal(2.0f), literal(-1.0f));
+					c.mad(chroma, 2, reg(other, "yyyy"), literal(2.0f), literal(-1.0f));
+					c.mad(chroma, 4, reg(chroma, "yyyy"), literal(-0.5f), reg(target, "xxxx"));
+					c.mad(target, 2, reg(chroma, "yyyy"), literal(0.5f), reg(target, "xxxx"));
+					c.mad(target, 1, reg(chroma, "xxxx"), literal(0.5f), reg(chroma, "zzzz"));
+					c.mad(target, 4, reg(chroma, "xxxx"), literal(-0.5f), reg(chroma, "zzzz"));
+					c.op(D3D10_SB_OPCODE_MAX, {dest(target, 7), reg(target, "xyzx"), literal(0.0f)});
+				}
+				else
+				{
+					c.mov(target, 7, reg(target, "xxxx"));
+				}
+
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(target, 7), reg(target, "xyzx")});
+				c.op(D3D10_SB_OPCODE_GE, {dest(chroma, 1), reg(gloss, "zzzz"), literal(0.5f)});
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(chroma, 1), reg(chroma, "xxxx"), literal(-0.5f), literal(-0.001466f)});
+				c.add(chroma, 1, reg(chroma, "xxxx"), reg(gloss, "zzzz"));
+				c.mul(target, 8, reg(chroma, "xxxx"), literal(2.009823f * 17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
+			}
+
+			void decode()
+			{
+				auto& c = this->decode_code_;
+				const auto albedo = this->targets_, normal = this->targets_ + 1, specular = this->targets_ + 2;
+				if (this->options_.decal)
+				{
+					const auto unpremultiply = [&](const std::uint32_t target)
+					{
+						c.op(D3D10_SB_OPCODE_MAX, {dest(this->work_, 8), reg(target, "wwww"), literal(1.0f / 1024.0f)});
+						c.op(D3D10_SB_OPCODE_DIV, {dest(target, 7), reg(target, "xyzx"), reg(this->work_, "wwww")});
+					};
+					for (const auto target : {albedo, normal, specular})
+					{
+						unpremultiply(target);
+					}
+					if (this->reads_position_)
+					{
+						unpremultiply(this->other_targets_ + 2);
+					}
+				}
+
+				c.op(D3D10_SB_OPCODE_MAX, {dest(this->color_, 7), reg(albedo, "xyzx"), literal(0.0f)});
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(this->color_, 7), reg(this->color_, "xyzx")});
+				c.mov(this->color_, 8, reg(albedo, "wwww"));
+
+				if (this->slots_.occlusion)
+				{
+					c.op(D3D10_SB_OPCODE_MAX, {dest(this->occlusion_, 15), reg(specular, "zzzz"), literal(0.0f)});
+					c.op(D3D10_SB_OPCODE_SQRT, {dest(this->occlusion_, 15), reg(this->occlusion_, "xyzw")});
+				}
+
+				if (this->slots_.normal)
+				{
+					const auto vertex_normal = this->light_input("TEXCOORD", 1, 7);
+					const auto vertex_tangent = this->light_input("TEXCOORD", 2, 15);
+					if (!vertex_normal || !vertex_tangent)
+					{
+						throw std::runtime_error("the light shader has no tangent space");
+					}
+
+					this->decode_normal(normal);
+					const auto world_normal = this->work_ + 1, bitangent = this->work_;
+					if (this->slots_.specular)
+					{
+						this->decode_specular(specular, normal);
+					}
+
+					c.bitangent(bitangent, *vertex_normal, *vertex_tangent);
+					c.op(D3D10_SB_OPCODE_DP3, {dest(normal, 1), reg(world_normal, "xyzx"), reg(bitangent, "xyzx")});
+					c.op(D3D10_SB_OPCODE_DP3, {dest(normal, 2), reg(world_normal, "xyzx"), source(input, *vertex_tangent, "xyzx")});
+					c.mov(normal, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
+				}
+			}
+
+			std::optional<std::uint32_t> replacement(const std::uint32_t slot) const
+			{
+				if (slot == this->slots_.color)
+				{
+					return this->color_;
+				}
+				if (slot == this->slots_.normal)
+				{
+					return this->targets_ + 1;
+				}
+				if (slot == this->slots_.specular)
+				{
+					return this->targets_ + 2;
+				}
+				if (slot == this->slots_.occlusion)
+				{
+					return this->occlusion_;
+				}
+
+				return {};
+			}
+
+			void replace_samples(instruction_t& instruction) const
+			{
+				for (auto& operand : instruction.operands)
+				{
+					if (operand.type != D3D10_SB_OPERAND_TYPE_RESOURCE)
+					{
+						continue;
+					}
+
+					const auto value = this->replacement(operand.indices[0].value.uint32);
+					if (!value)
+					{
+						return;
+					}
+
+					if (instruction.opcode.type != D3D10_SB_OPCODE_SAMPLE)
+					{
+						throw std::runtime_error("the light shader reads a material texture without a plain sample");
+					}
+
+					auto from = operand;
+					from.type = temp;
+					index_of(from) = *value;
+					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], from});
+					return;
+				}
+			}
+
+			void replace_vertex_color(instruction_t& instruction) const
+			{
+				const auto color = this->light_inputs_.find({"COLOR", 0});
+				if (color == this->light_inputs_.end())
+				{
+					return;
+				}
+
+				for (auto i = 1u; i < instruction.operands.size(); i++)
+				{
+					auto& operand = instruction.operands[i];
+					if (operand.type == input && operand.indices[0].value.uint32 == color->second)
+					{
+						operand = literal(1.0f);
+					}
+				}
+			}
+
+			void declare_inputs(std::vector<instruction_t>& out)
+			{
+				for (auto& instruction : out)
+				{
+					if (instruction.opcode.type != D3D10_SB_OPCODE_DCL_INPUT_PS)
+					{
+						continue;
+					}
+
+					const auto needed = this->input_masks_.find(declared_slot(instruction));
+					if (needed != this->input_masks_.end())
+					{
+						instruction.operands[0].components.mask |= needed->second;
+						this->input_masks_.erase(needed);
+					}
+				}
+
+				for (const auto& [slot, mask] : this->input_masks_)
+				{
+					auto instruction = make(D3D10_SB_OPCODE_DCL_INPUT_PS, {detail::create_operand(input, mask, {slot})});
+					instruction.opcode.controls = D3D10_SB_INTERPOLATION_LINEAR_CENTROID;
+					out.push_back(instruction);
+				}
+			}
+
+			void assemble()
+			{
+				auto& light = this->light_.get_instructions();
+				for (auto& element : this->light_.get_signature(input_signature))
+				{
+					if (const auto needed = this->input_masks_.find(element.register_); needed != this->input_masks_.end())
+					{
+						if (needed->second & ~static_cast<std::uint32_t>(element.mask))
+						{
+							throw std::runtime_error(std::format("the light shader input {}{} is too narrow", element.name, element.semantic_index));
+						}
+						element.rw_mask |= static_cast<std::uint8_t>(needed->second);
+					}
+				}
+
+				std::vector<instruction_t> out;
+				std::size_t at = 0;
+				auto declares_material_buffer = false;
+				std::optional<instruction_t> temps;
+				for (; at < light.size() && is_declaration(light[at].opcode.type); at++)
+				{
+					auto instruction = light[at];
+					switch (instruction.opcode.type)
+					{
+					case D3D10_SB_OPCODE_DCL_RESOURCE:
+						if (this->is_material_slot(declared_slot(instruction)))
+						{
+							continue;
+						}
+						break;
+					case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
+						if (declared_slot(instruction) == material_buffer)
+						{
+							declares_material_buffer = true;
+							instruction.operands[0].indices[1].value.uint32 = this->result_.constants_row + this->result_.constants_rows;
+						}
+						break;
+					case D3D10_SB_OPCODE_DCL_TEMPS:
+						temps = instruction;
+						continue;
+					default:
+						break;
+					}
+
+					out.push_back(instruction);
+				}
+
+				if (!declares_material_buffer && this->result_.constants_rows)
+				{
+					out.push_back(make(D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER,
+						{detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw", {material_buffer, this->result_.constants_row + this->result_.constants_rows})}));
+				}
+
+				this->declare_inputs(out);
+				out.insert(out.end(), this->declarations_.begin(), this->declarations_.end());
+				if (!temps)
+				{
+					temps = make(D3D10_SB_OPCODE_DCL_TEMPS, {operand_t{}});
+				}
+				temps->operands[0].custom.u.value = this->end_;
+				out.push_back(*temps);
+
+				for (const auto* part : {&this->inputs_code_.list, &this->body_, &this->other_body_, &this->decode_code_.list})
+				{
+					out.insert(out.end(), part->begin(), part->end());
+				}
+
+				for (; at < light.size(); at++)
+				{
+					auto instruction = light[at];
+					this->replace_samples(instruction);
+					this->replace_vertex_color(instruction);
+					out.push_back(instruction);
+				}
+
+				light = std::move(out);
+			}
+		};
+	}
+
+	bool discards(const std::string& program)
+	{
+		return std::ranges::any_of(shader_object::parse(program).get_instructions(), [](const instruction_t& instruction)
+		{
+			return instruction.opcode.type == D3D10_SB_OPCODE_DISCARD;
+		});
+	}
+
+	result join(const std::string& surface, const std::string& light, const light_slots& slots, const options& opt)
+	{
+		return joiner(surface, light, slots, opt).run();
+	}
+}

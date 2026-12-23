@@ -115,6 +115,8 @@ namespace zonetool::t7
 
 			bool readable(const void* ptr, std::size_t size);
 
+			bool keeps_source_vertices(const Material* material);
+
 			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props = {});
 
 			void set_world_usage(const Material* material, const uv_bounds& uv);

@@ -1,0 +1,35 @@
+#pragma once
+
+namespace zonetool::t7::converter::h1::shader_join
+{
+	struct light_slots
+	{
+		std::optional<std::uint32_t> color;
+		std::optional<std::uint32_t> normal;
+		std::optional<std::uint32_t> specular;
+		std::optional<std::uint32_t> occlusion;
+	};
+
+	struct options
+	{
+		std::set<std::uint32_t> srgb_textures;
+		bool decal = false;
+		std::uint32_t constants_row = 0;
+	};
+
+	struct result
+	{
+		std::string bytecode;
+		std::map<std::uint32_t, std::uint32_t> textures;
+		std::map<std::uint32_t, std::uint32_t> samplers;
+		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
+		std::uint32_t constants_row = 0;
+		std::uint32_t constants_rows = 0;
+	};
+
+	constexpr std::uint32_t material_buffer = 3;
+
+	bool discards(const std::string& program);
+
+	result join(const std::string& surface, const std::string& light, const light_slots& slots, const options& opt);
+}

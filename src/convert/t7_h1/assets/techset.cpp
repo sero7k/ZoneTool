@@ -1,0 +1,341 @@
+#include <std_include.hpp>
+#include "techset.hpp"
+
+namespace zonetool::t7::converter::h1::techset
+{
+	namespace
+	{
+		namespace target = zonetool::h1;
+		namespace stock = zonetool::iw7::converter::h1::techset;
+
+		constexpr std::uint32_t color_map = 0xA0AB1041;
+		constexpr std::uint32_t normal_map = 0x59D30D0F;
+		constexpr std::uint32_t specular_map = 0x34ECCCB3;
+		constexpr std::uint32_t occlusion_map = 0x6001F931;
+
+		std::unique_ptr<stock::stock_zones> zones;
+		std::unordered_map<std::string, std::unique_ptr<converted>> techsets;
+		utils::memory::allocator memory;
+
+		const char* get_light_techset(const surface& source)
+		{
+			if (source.model)
+			{
+				return source.decal ? "mc_l_sm_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_t0c0n0sd0_nfwpf" : "mc_l_sm_r0c0n0sd0_nfwpf";
+			}
+
+			return source.decal ? "wc_l_sm_lmpb_ndw_b0c0n0sd0om0_cltrans" : source.alpha_test ? "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf"
+				: "wc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
+		}
+
+		std::uint32_t get_arg_count(const target::MaterialPass& pass)
+		{
+			return pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount;
+		}
+
+		bool is_pixel_arg(const target::MaterialShaderArgument& arg, const std::uint8_t type)
+		{
+			return arg.type == type && arg.shader == target::MTL_SHADER_STAGE_PIXEL;
+		}
+
+		shader_join::light_slots get_slots(const target::MaterialPass& pass)
+		{
+			shader_join::light_slots slots;
+			for (auto i = 0u; i < get_arg_count(pass); i++)
+			{
+				const auto& arg = pass.args[i];
+				if (!is_pixel_arg(arg, target::MTL_ARG_MATERIAL_TEXTURE))
+				{
+					continue;
+				}
+
+				switch (arg.u.nameHash)
+				{
+				case color_map:
+					slots.color = arg.dest;
+					break;
+				case normal_map:
+					slots.normal = arg.dest;
+					break;
+				case specular_map:
+					slots.specular = arg.dest;
+					break;
+				case occlusion_map:
+					slots.occlusion = arg.dest;
+					break;
+				default:
+					break;
+				}
+			}
+
+			return slots;
+		}
+
+		bool is_replaced_texture(const std::uint32_t name_hash)
+		{
+			return name_hash == color_map || name_hash == normal_map || name_hash == specular_map || name_hash == occlusion_map;
+		}
+
+		target::MaterialShaderArgument make_arg(const std::uint8_t type, const std::uint32_t dest, const std::uint32_t name_hash)
+		{
+			target::MaterialShaderArgument arg{};
+			arg.type = type;
+			arg.shader = target::MTL_SHADER_STAGE_PIXEL;
+			arg.dest = static_cast<std::uint16_t>(dest);
+			arg.u.nameHash = name_hash;
+			return arg;
+		}
+
+		void write_args(target::MaterialPass& pass, const surface& source, const shader_join::result& shader,
+			const std::map<std::uint32_t, std::uint32_t>& sampler_textures)
+		{
+			const auto first_stable = pass.args + pass.perPrimArgCount + pass.perObjArgCount;
+			std::vector<target::MaterialShaderArgument> stable;
+			for (auto i = 0u; i < pass.stableArgCount; i++)
+			{
+				const auto& arg = first_stable[i];
+				const auto replaced = (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_TEXTURE) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
+					&& is_replaced_texture(arg.u.nameHash);
+				if (!replaced)
+				{
+					stable.push_back(arg);
+				}
+			}
+
+			for (const auto& texture : source.textures)
+			{
+				if (const auto slot = shader.textures.find(texture.slot); slot != shader.textures.end())
+				{
+					stable.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, slot->second, texture.name_hash));
+				}
+			}
+
+			for (const auto& [from, to] : shader.samplers)
+			{
+				if (const auto texture = sampler_textures.find(from); texture != sampler_textures.end())
+				{
+					stable.push_back(make_arg(target::MTL_ARG_MATERIAL_SAMPLER, to, texture->second));
+				}
+			}
+
+			std::ranges::stable_sort(stable, {}, [](const target::MaterialShaderArgument& arg)
+			{
+				const auto is_named = arg.type == target::MTL_ARG_MATERIAL_CONST || arg.type == target::MTL_ARG_MATERIAL_TEXTURE
+					|| arg.type == target::MTL_ARG_MATERIAL_SAMPLER;
+				return std::pair(arg.type, is_named ? arg.u.nameHash : 0u);
+			});
+
+			const auto first_count = static_cast<std::size_t>(pass.perPrimArgCount + pass.perObjArgCount);
+			auto* args = memory.allocate_array<target::MaterialShaderArgument>(first_count + stable.size());
+			std::copy_n(pass.args, first_count, args);
+			std::ranges::copy(stable, args + first_count);
+			pass.args = args;
+			pass.stableArgCount = static_cast<std::uint8_t>(stable.size());
+		}
+
+		std::map<std::uint32_t, std::uint32_t> choose_sampler_textures(const surface& source, const std::map<std::uint32_t, std::uint32_t>& sampler_of_texture)
+		{
+			std::map<std::uint32_t, std::uint32_t> result;
+			for (const auto& texture : source.textures)
+			{
+				if (const auto sampler = sampler_of_texture.find(texture.slot); sampler != sampler_of_texture.end())
+				{
+					result.try_emplace(sampler->second, texture.name_hash);
+				}
+			}
+
+			return result;
+		}
+
+		class builder
+		{
+		public:
+			builder(const surface& source, converted& out)
+				: source_(source), out_(out)
+			{
+			}
+
+			bool run(const std::string& light_name)
+			{
+				const auto* light = zones->find_techset(light_name);
+				this->out_.stock = zones->find_material(light_name);
+				if (!light || !this->out_.stock)
+				{
+					ZONETOOL_WARNING("H1 techset \"%s\" is missing", light_name.data());
+					return false;
+				}
+
+				this->options_.srgb_textures = this->source_.srgb_textures;
+				this->options_.decal = this->source_.decal;
+				this->options_.constants_row = stock_constant_rows;
+
+				auto* result = memory.allocate<target::MaterialTechniqueSet>();
+				*result = *light;
+				result->name = memory.duplicate_string(this->out_.name);
+				for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
+				{
+					if (light->techniques[i])
+					{
+						result->techniques[i] = this->convert_technique(light->techniques[i], i);
+					}
+				}
+
+				this->out_.techset = result;
+				zones->dump_shaders(light);
+				return !this->out_.joined.empty();
+			}
+
+		private:
+			struct joined_technique
+			{
+				target::MaterialTechnique* technique;
+				bool joined;
+			};
+
+			const surface& source_;
+			converted& out_;
+			shader_join::options options_;
+			std::unordered_map<std::string, joined_technique> techniques_;
+			std::unordered_map<std::string, std::optional<shader_join::result>> shaders_;
+
+			target::MaterialTechnique* convert_technique(const target::MaterialTechnique* light, const std::int32_t index)
+			{
+				auto [entry, inserted] = this->techniques_.try_emplace(light->hdr.name);
+				if (inserted)
+				{
+					entry->second = this->join_technique(light);
+				}
+
+				if (entry->second.joined)
+				{
+					this->out_.joined.insert(index);
+				}
+
+				return entry->second.technique;
+			}
+
+			joined_technique join_technique(const target::MaterialTechnique* light)
+			{
+				const auto size = sizeof(target::MaterialTechniqueHeader) + sizeof(target::MaterialPass) * light->hdr.passCount;
+				auto* technique = reinterpret_cast<target::MaterialTechnique*>(memory.allocate_array<std::uint8_t>(size));
+				std::memcpy(technique, light, size);
+
+				auto joined = false;
+				for (auto i = 0; i < technique->hdr.passCount; i++)
+				{
+					joined |= this->join_pass(technique->passArray[i]);
+				}
+
+				if (joined)
+				{
+					technique->hdr.name = memory.duplicate_string(std::format("{}_{:08x}", light->hdr.name, this->source_.hash));
+				}
+
+				return {technique, joined};
+			}
+
+			bool join_pass(target::MaterialPass& pass)
+			{
+				const auto slots = get_slots(pass);
+				if (!pass.pixelShader || (!slots.color && !slots.normal && !slots.specular && !slots.occlusion))
+				{
+					return false;
+				}
+
+				const std::string light_name = pass.pixelShader->name;
+				const auto* shader = this->join_shader(light_name, slots);
+				if (!shader)
+				{
+					return false;
+				}
+
+				if (this->out_.sampler_textures.empty())
+				{
+					this->out_.sampler_textures = choose_sampler_textures(this->source_, shader->sampler_of_texture);
+				}
+
+				this->out_.constant_rows = shader->constants_rows;
+				pass.pixelShader = memory.allocate<target::MaterialPixelShader>();
+				pass.pixelShader->name = memory.duplicate_string(this->get_shader_name(light_name));
+				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;
+				write_args(pass, this->source_, *shader, this->out_.sampler_textures);
+				return true;
+			}
+
+			std::string get_shader_name(const std::string& light) const
+			{
+				const auto extension = std::min(light.size(), light.find('.'));
+				return std::format("{}_{:08x}{}", light.substr(0, extension), this->source_.hash, light.substr(extension));
+			}
+
+			const shader_join::result* join_shader(const std::string& light_name, const shader_join::light_slots& slots)
+			{
+				auto [entry, inserted] = this->shaders_.try_emplace(light_name);
+				if (inserted)
+				{
+					try
+					{
+						const auto light = zones->find_pixel_shader(light_name);
+						if (light.empty())
+						{
+							throw std::runtime_error("the shader is in no techsets zone");
+						}
+
+						entry->second = shader_join::join(this->source_.program, light, slots, this->options_);
+						this->dump_shader(this->get_shader_name(light_name), entry->second->bytecode);
+					}
+					catch (const std::exception& e)
+					{
+						ZONETOOL_WARNING("Techset \"%s\": cannot join \"%s\": %s", this->out_.name.data(), light_name.data(), e.what());
+					}
+				}
+
+				return entry->second ? &*entry->second : nullptr;
+			}
+
+			void dump_shader(const std::string& name, std::string& bytecode) const
+			{
+				target::MaterialPixelShader shader{};
+				shader.name = name.data();
+				shader.prog.loadDef.program = reinterpret_cast<unsigned char*>(bytecode.data());
+				shader.prog.loadDef.programSize = static_cast<std::uint32_t>(bytecode.size());
+				target::pixel_shader::dump(&shader);
+			}
+		};
+	}
+
+	const converted* get(const surface& source)
+	{
+		if (!zones)
+		{
+			zones = std::make_unique<stock::stock_zones>();
+		}
+
+		const std::string light = get_light_techset(source);
+		const auto name = std::format("{}_{:08x}", light, source.hash);
+		auto [entry, inserted] = techsets.try_emplace(name);
+		if (inserted)
+		{
+			auto result = std::make_unique<converted>();
+			result->name = name;
+			if (builder(source, *result).run(light))
+			{
+				target::techset::dump(result->techset);
+				entry->second = std::move(result);
+			}
+		}
+
+		return entry->second.get();
+	}
+
+	std::uint32_t count()
+	{
+		return static_cast<std::uint32_t>(std::ranges::count_if(techsets, [](const auto& entry) { return entry.second != nullptr; }));
+	}
+
+	void clear()
+	{
+		techsets.clear();
+		zones.reset();
+	}
+}

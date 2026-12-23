@@ -1,0 +1,476 @@
+#include <std_include.hpp>
+#include "material.hpp"
+#include "techset.hpp"
+
+#include <iw7_h1/assets/gfximage.hpp>
+#include <t7_iw7/include.hpp>
+#include <t7_iw7/shader_eval.hpp>
+#include <t7_iw7/assets/gfximage.hpp>
+
+#include <DirectXTex.h>
+#include <utils/cryptography.hpp>
+
+namespace zonetool::t7::converter::h1::material
+{
+	namespace
+	{
+		namespace target = zonetool::h1;
+		namespace stage = zonetool::iw7::converter::h1;
+		namespace shader_eval = zonetool::t7::converter::iw7::shader_eval;
+
+		enum binding_type : std::uint32_t
+		{
+			binding_texture = 2,
+			binding_sampler = 3,
+		};
+
+		struct source_shader
+		{
+			std::shared_ptr<shader_eval::program> program;
+			std::string bytecode;
+			bool alpha_test;
+		};
+
+		struct texture_input
+		{
+			std::string name;
+			const MaterialTextureDef* def;
+		};
+
+		std::unordered_map<const MaterialPixelShader*, source_shader> shaders;
+		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
+		std::map<std::string, std::uint32_t> failures;
+		std::uint32_t converted_materials;
+
+		std::uint32_t hash_name(const std::string_view name)
+		{
+			std::uint32_t hash = 0;
+			for (const auto c : name)
+			{
+				hash = (static_cast<std::uint8_t>(c) | 0x20) ^ (hash * 33);
+			}
+
+			return hash;
+		}
+
+		const source_shader& get_shader(const MaterialPixelShader* shader)
+		{
+			const auto [entry, inserted] = shaders.try_emplace(shader);
+			if (inserted)
+			{
+				const auto& data = shader->prog.loadDef;
+				entry->second.program = shader_eval::program::parse(data.program, data.programSize);
+				entry->second.bytecode.assign(reinterpret_cast<const char*>(data.program), data.programSize);
+				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
+			}
+
+			return entry->second;
+		}
+
+		const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
+		{
+			const auto find = [&](const std::uint32_t hash)
+			{
+				const auto end = asset->textureTable + asset->textureCount;
+				const auto texture = std::find_if(asset->textureTable, end, [&](const MaterialTextureDef& def) { return def.nameHash == hash; });
+				return texture == end ? nullptr : texture;
+			};
+
+			if (const auto* texture = find(hash_name(name)))
+			{
+				return texture;
+			}
+
+			return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;
+		}
+
+		bool is_srgb(const DXGI_FORMAT format)
+		{
+			return DirectX::IsSRGB(format);
+		}
+
+		DXGI_FORMAT get_h1_format(const DXGI_FORMAT format)
+		{
+			switch (format) // Image_GetCardMemoryAmountForMipLevel (0x1405DCDA0) has no size for the other formats
+			{
+			case DXGI_FORMAT_BC1_UNORM_SRGB:
+				return DXGI_FORMAT_BC1_UNORM;
+			case DXGI_FORMAT_BC2_UNORM_SRGB:
+				return DXGI_FORMAT_BC2_UNORM;
+			case DXGI_FORMAT_BC3_UNORM_SRGB:
+				return DXGI_FORMAT_BC3_UNORM;
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+				return DXGI_FORMAT_BC7_UNORM;
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+				return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case DXGI_FORMAT_BC1_UNORM:
+			case DXGI_FORMAT_BC2_UNORM:
+			case DXGI_FORMAT_BC3_UNORM:
+			case DXGI_FORMAT_BC4_UNORM:
+			case DXGI_FORMAT_BC5_UNORM:
+			case DXGI_FORMAT_BC5_SNORM:
+			case DXGI_FORMAT_BC6H_UF16:
+			case DXGI_FORMAT_BC6H_SF16:
+			case DXGI_FORMAT_BC7_UNORM:
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+			case DXGI_FORMAT_R8_UNORM:
+			case DXGI_FORMAT_R8G8_UNORM:
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+				return format;
+			default:
+				return DXGI_FORMAT_UNKNOWN;
+			}
+		}
+
+		std::string get_image_name(const GfxImage* image)
+		{
+			std::string name = image->name;
+			std::ranges::replace_if(name, [](const char c) { return c == '$' || c == '*' || c == '/' || c == '\\' || c == ':' || c == '|'; }, '_');
+			return "t7_" + name;
+		}
+
+		std::optional<std::string> convert_image(const GfxImage* image)
+		{
+			namespace source_image = zonetool::t7::converter::iw7::gfximage;
+
+			source_image::image_pixels pixels;
+			if (!source_image::get_pixels(image, pixels) || pixels.depth != 1 || pixels.faces != 1)
+			{
+				return {};
+			}
+
+			const auto format = get_h1_format(pixels.format);
+			if (format == DXGI_FORMAT_UNKNOWN)
+			{
+				ZONETOOL_WARNING("Image \"%s\" has format %d, H1 cannot create it", image->name, pixels.format);
+				return {};
+			}
+
+			DirectX::ScratchImage levels;
+			if (FAILED(levels.Initialize2D(format, pixels.width, pixels.height, 1, pixels.levels, DirectX::CP_FLAGS_NONE))
+				|| levels.GetPixelsSize() != pixels.data.size())
+			{
+				ZONETOOL_WARNING("Image \"%s\" (%ux%u, %u levels, format %d) has %zu bytes", image->name, pixels.width, pixels.height, pixels.levels,
+					pixels.format, pixels.data.size());
+				return {};
+			}
+
+			std::memcpy(levels.GetPixels(), pixels.data.data(), pixels.data.size());
+			const auto name = get_image_name(image);
+			return stage::gfximage::write(name, levels, target::TS_2D) ? std::optional(name) : std::nullopt;
+		}
+
+		std::string get_image(const MaterialTextureDef* def)
+		{
+			if (!def || !def->image || !def->image->name || def->image->name[0] == ',')
+			{
+				return def ? "$white" : "$black"; // BO3 draws a missing image white (0x1410C1BF0)
+			}
+
+			const auto [entry, inserted] = images.try_emplace(def->image);
+			if (inserted)
+			{
+				entry->second = convert_image(def->image);
+			}
+
+			return entry->second.value_or("$white");
+		}
+
+		std::uint8_t get_sampler_state(const GfxSamplerState state)
+		{
+			std::uint8_t result = target::SAMPLER_FILTER_ANISO16X | target::SAMPLER_MIPMAP_LINEAR;
+			const auto clamps = [](const std::uint32_t mode) { return mode == 1 || mode == 2; }; // sub_141C5D4C0
+			if (clamps((state >> 5) & 3))
+			{
+				result |= target::SAMPLER_CLAMP_U;
+			}
+			if (clamps((state >> 7) & 3))
+			{
+				result |= target::SAMPLER_CLAMP_V;
+			}
+
+			return result;
+		}
+
+		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader)
+		{
+			std::map<std::uint32_t, texture_input> result;
+			for (const auto& binding : shader.program->bindings())
+			{
+				if (binding.input_type != binding_texture)
+				{
+					continue;
+				}
+
+				const auto* def = find_texture(asset, binding.name);
+				if (!def && !binding.name.starts_with("gWeather"))
+				{
+					throw std::runtime_error(std::format("texture \"{}\" is not in the texture table", binding.name));
+				}
+
+				result[binding.bind_point] = {binding.name, def};
+			}
+
+			return result;
+		}
+
+		std::string_view get_constants(const Material* asset, const std::uint32_t technique)
+		{
+			for (const auto* buffer : asset->constantBufferInfo.constantBuffers[technique].psStatic)
+			{
+				if (buffer && buffer->deviceSlot == 0 && buffer->data.loadDef.initData)
+				{
+					return {reinterpret_cast<const char*>(buffer->data.loadDef.initData), buffer->data.loadDef.initDataSize};
+				}
+			}
+
+			return {};
+		}
+
+		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const bool decal, const bool model)
+		{
+			techset::surface result{};
+			result.program = shader.bytecode;
+			result.decal = decal;
+			result.alpha_test = shader.alpha_test;
+			result.model = model;
+
+			auto key = shader.bytecode;
+			for (const auto& [slot, texture] : textures)
+			{
+				const auto hash = texture.def ? texture.def->nameHash : hash_name(texture.name);
+				result.textures.emplace_back(slot, hash);
+				if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
+				{
+					result.srgb_textures.insert(slot);
+				}
+				key += std::format("|{}:{:x}:{}", slot, hash, result.srgb_textures.contains(slot));
+			}
+
+			key += decal ? "d" : "o";
+			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
+			return result;
+		}
+
+		std::uint8_t find_sampler_state(const Material* asset, const source_shader& shader, const techset::converted& techset, const std::uint32_t texture_hash)
+		{
+			for (const auto& [slot, texture] : techset.sampler_textures)
+			{
+				if (texture != texture_hash)
+				{
+					continue;
+				}
+
+				for (const auto& binding : shader.program->bindings())
+				{
+					if (binding.input_type != binding_sampler || binding.bind_point != slot)
+					{
+						continue;
+					}
+
+					const auto hash = hash_name(binding.name);
+					for (auto i = 0; i < asset->samplerCount; i++)
+					{
+						if (asset->samplerTable[i].nameHash == hash)
+						{
+							return get_sampler_state(asset->samplerTable[i].samplerState);
+						}
+					}
+				}
+			}
+
+			return get_sampler_state(0);
+		}
+
+		const char* get_default_image(const target::MaterialTextureDef* stock)
+		{
+			switch (stock ? stock->semantic : static_cast<unsigned char>(target::TS_2D))
+			{
+			case target::TS_NORMAL_MAP:
+				return "$identitynormalmap";
+			case target::TS_SPECULAR_MAP:
+				return "$black";
+			default:
+				return "$white";
+			}
+		}
+
+		void add_unjoined_textures(const techset::converted& techset, std::map<std::uint32_t, target::MaterialTextureDef>& textures, utils::memory::allocator& allocator)
+		{
+			for (const auto* technique : techset.techset->techniques)
+			{
+				for (auto p = 0; technique && p < technique->hdr.passCount; p++)
+				{
+					const auto& pass = technique->passArray[p];
+					for (auto i = 0; i < pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount; i++)
+					{
+						const auto& arg = pass.args[i];
+						if (arg.type != target::MTL_ARG_MATERIAL_TEXTURE || textures.contains(arg.u.nameHash))
+						{
+							continue;
+						}
+
+						const auto end = techset.stock->textureTable + techset.stock->textureCount;
+						const auto stock = std::find_if(techset.stock->textureTable, end, [&](const target::MaterialTextureDef& def) { return def.nameHash == arg.u.nameHash; });
+						target::MaterialTextureDef texture{};
+						if (stock != end)
+						{
+							texture = *stock;
+						}
+						texture.nameHash = arg.u.nameHash;
+						texture.u.image = allocator.allocate<target::GfxImage>();
+						texture.u.image->name = allocator.duplicate_string(get_default_image(stock == end ? nullptr : stock));
+						textures.emplace(arg.u.nameHash, texture);
+					}
+				}
+			}
+		}
+
+		void write_textures(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& inputs,
+			const techset::converted& techset, target::Material* material, utils::memory::allocator& allocator)
+		{
+			std::map<std::uint32_t, target::MaterialTextureDef> textures;
+			for (const auto& input : inputs | std::views::values)
+			{
+				target::MaterialTextureDef texture{};
+				texture.nameHash = input.def ? input.def->nameHash : hash_name(input.name);
+				texture.nameStart = input.name.front();
+				texture.nameEnd = input.name.back();
+				texture.semantic = target::TS_2D;
+				texture.samplerState = find_sampler_state(asset, shader, techset, texture.nameHash);
+				texture.u.image = allocator.allocate<target::GfxImage>();
+				const auto image = get_image(input.def);
+				texture.u.image->name = allocator.duplicate_string(image);
+				stage::add_csv_row("image", image, image.starts_with('$'));
+				textures.emplace(texture.nameHash, texture);
+			}
+
+			add_unjoined_textures(techset, textures, allocator);
+			material->textureCount = static_cast<unsigned char>(textures.size());
+			material->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
+			std::ranges::copy(textures | std::views::values, material->textureTable);
+		}
+
+		void write_constants(const std::string_view constants, const techset::converted& techset, target::Material* material, utils::memory::allocator& allocator)
+		{
+			std::set<std::uint8_t> joined_buffers;
+			auto needs_buffer = false;
+			for (const auto technique : techset.joined)
+			{
+				if (material->constantBufferIndex[technique] == 0xFF)
+				{
+					needs_buffer = true;
+					material->constantBufferIndex[technique] = material->constantBufferCount;
+				}
+				joined_buffers.insert(material->constantBufferIndex[technique]);
+			}
+
+			const auto count = material->constantBufferCount + (needs_buffer ? 1 : 0);
+			auto* buffers = allocator.allocate_array<target::MaterialConstantBufferDef>(count);
+			std::copy_n(material->constantBufferTable, material->constantBufferCount, buffers);
+			for (const auto index : joined_buffers)
+			{
+				auto& buffer = buffers[index];
+				const auto size = (techset::stock_constant_rows + techset.constant_rows) * sizeof(vec4_t);
+				auto* data = allocator.allocate_array<unsigned char>(size);
+				if (buffer.psData)
+				{
+					std::copy_n(buffer.psData, std::min<std::size_t>(buffer.psDataSize, techset::stock_constant_rows * sizeof(vec4_t)), data);
+				}
+
+				std::ranges::copy(constants.substr(0, techset.constant_rows * sizeof(vec4_t)), data + techset::stock_constant_rows * sizeof(vec4_t));
+				buffer.psData = data;
+				buffer.psDataSize = static_cast<unsigned int>(size);
+			}
+
+			material->constantBufferTable = buffers;
+			material->constantBufferCount = static_cast<unsigned char>(count);
+		}
+
+		void write_cull(const Material* asset, const std::uint32_t technique, target::Material* material, utils::memory::allocator& allocator)
+		{
+			const auto* state = asset->techniqueSet->techniques[technique]->stateMap;
+			if (!state || state->primitive.cullMode != 0)
+			{
+				return;
+			}
+
+			auto* states = allocator.allocate_array<target::GfxStateBits>(material->stateBitsCount);
+			std::copy_n(material->stateBitsTable, material->stateBitsCount, states);
+			for (auto i = 0; i < material->stateBitsCount; i++)
+			{
+				auto& bits = states[i].loadBits[target::GFXS_RAWBITS_CULL_INDEX];
+				bits = (bits & ~target::GFXS0_CULL_MASK) | target::GFXS0_CULL_NONE;
+			}
+
+			material->stateBitsTable = states;
+			material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
+		}
+
+		void convert(const Material* asset, const std::string& name, const surface_shader::surface& surface, const bool model)
+		{
+			const auto& shader = get_shader(surface.shader);
+			const auto textures = get_textures(asset, shader);
+			const auto* techset = techset::get(make_surface(shader, textures, surface.decal, model));
+			if (!techset)
+			{
+				throw std::runtime_error("no H1 light shader takes the surface");
+			}
+
+			const auto constants = get_constants(asset, surface.technique);
+			if (constants.empty())
+			{
+				throw std::runtime_error("the material has no constant buffer");
+			}
+
+			utils::memory::allocator allocator;
+			auto* material = allocator.allocate<target::Material>();
+			*material = *techset->stock;
+			material->info.name = allocator.duplicate_string(name);
+			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
+			material->techniqueSet = techset->techset;
+			write_textures(asset, shader, textures, *techset, material, allocator);
+			write_constants(constants, *techset, material, allocator);
+			write_cull(asset, surface.technique, material, allocator);
+
+			target::material::dump(material);
+			stage::add_csv_row("techset", techset->name);
+			stage::add_csv_row("material", name);
+			converted_materials++;
+		}
+	}
+
+	bool dump(const Material* asset, const std::string& name, const bool model)
+	{
+		const auto surface = surface_shader::find(asset);
+		if (!surface)
+		{
+			return false;
+		}
+
+		try
+		{
+			convert(asset, name, *surface, model);
+			return true;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, asset->techniqueSet->name, e.what());
+			failures[e.what()]++;
+			return false;
+		}
+	}
+
+	void finish()
+	{
+		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets", converted_materials, techset::count());
+		for (const auto& [reason, count] : failures)
+		{
+			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
+		}
+
+		techset::clear();
+		shaders.clear();
+		images.clear();
+	}
+}

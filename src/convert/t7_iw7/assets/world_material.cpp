@@ -10,6 +10,8 @@
 #include "../parallel.hpp"
 #include "../map_common.hpp"
 
+#include <t7/surface_shader.hpp>
+#include <utils/flags.hpp>
 #include <utils/string.hpp>
 
 #include <thread>
@@ -20,6 +22,12 @@ namespace zonetool::t7
 	{
 		namespace world_material
 		{
+			bool keeps_source_vertices(const Material* material)
+			{
+				static const auto enabled = utils::flags::has_flag("h1_shaders");
+				return enabled && surface_shader::find(material).has_value();
+			}
+
 			namespace
 			{
 				constexpr unsigned char t7_bucket_lit_opaque = 4;
@@ -140,6 +148,21 @@ namespace zonetool::t7
 					ZONETOOL_INFO("world materials: BO3 decal layer -> IW7 sort key%s", summary.data());
 				}
 
+				void keep_source_vertices(const Material* material, info& result)
+				{
+					if (!keeps_source_vertices(material))
+					{
+						return;
+					}
+
+					result.uv_period[0] = result.uv_period[1] = 1;
+					result.uv_origin[0] = result.uv_origin[1] = 0.0f;
+					result.uv_span[0] = result.uv_span[1] = 1.0f;
+					result.uv_clamp.reset();
+					result.vertex_alpha = false;
+					result.vertex_alpha_map.reset();
+				}
+
 				info classify(const Material* material)
 				{
 					info result{};
@@ -255,6 +278,7 @@ namespace zonetool::t7
 						result.sort_key = iw7_sort_trans;
 					}
 
+					keep_source_vertices(material, result);
 					return result;
 				}
 
@@ -371,6 +395,7 @@ namespace zonetool::t7
 						result.sort_key = iw7_sort_trans;
 					}
 
+					keep_source_vertices(material, result);
 					return result;
 				}
 
@@ -609,7 +634,7 @@ namespace zonetool::t7
 			{
 				std::uint32_t tw, th;
 				auto alpha = false;
-				if (!bake::atlas_tile(material, inf, tw, th, alpha))
+				if (keeps_source_vertices(material) || !bake::atlas_tile(material, inf, tw, th, alpha))
 				{
 					return {};
 				}

@@ -1,0 +1,43 @@
+#pragma once
+
+#include "shader_join.hpp"
+
+#include <iw7_h1/include.hpp>
+#include <iw7_h1/assets/techset.hpp>
+#include <t7/surface_shader.hpp>
+
+namespace zonetool::t7::converter::h1::techset
+{
+	constexpr std::uint32_t stock_constant_rows = 8;
+
+	struct surface_texture
+	{
+		std::uint32_t slot;
+		std::uint32_t name_hash;
+	};
+
+	struct surface
+	{
+		std::string program;
+		std::uint32_t hash;
+		std::vector<surface_texture> textures;
+		std::set<std::uint32_t> srgb_textures;
+		bool decal;
+		bool alpha_test;
+		bool model;
+	};
+
+	struct converted
+	{
+		std::string name;
+		zonetool::h1::MaterialTechniqueSet* techset;
+		const zonetool::h1::Material* stock;
+		std::unordered_set<std::int32_t> joined;
+		std::map<std::uint32_t, std::uint32_t> sampler_textures;
+		std::uint32_t constant_rows;
+	};
+
+	const converted* get(const surface& source);
+	std::uint32_t count();
+	void clear();
+}

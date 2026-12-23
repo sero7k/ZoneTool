@@ -53,6 +53,25 @@ namespace zonetool::iw7::converter::h1
 			std::uint8_t normal_count;
 		};
 
+		class stock_zones
+		{
+		public:
+			stock_zones();
+			~stock_zones();
+
+			const zonetool::h1::MaterialTechniqueSet* find_techset(const std::string& name);
+			const zonetool::h1::Material* find_material(const std::string& techset);
+			std::string find_pixel_shader(const std::string& name);
+			void dump_shaders(const zonetool::h1::MaterialTechniqueSet* techset);
+
+		private:
+			struct open_zone;
+			std::map<std::string, std::unique_ptr<open_zone>> zones_;
+			std::unordered_set<std::string> dumped_shaders_;
+
+			void* find(const std::string& zone_name, std::int32_t type, const std::string& name);
+		};
+
 		world_layers get_world_layers(const std::string& iw7_techset);
 		void set_h1_folder(const std::filesystem::path& folder);
 		std::optional<std::string> read_h1_rawfile(const std::string& zone_name, const std::string& name);

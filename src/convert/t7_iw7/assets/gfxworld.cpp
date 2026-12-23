@@ -942,6 +942,23 @@ namespace zonetool::t7
 					}
 				}
 
+				void restore_source_colors(const GfxWorld* asset, zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
+				{
+					for (auto s = 0u; s < static_cast<unsigned int>(asset->surfaceCount); s++)
+					{
+						if (!world_material::keeps_source_vertices(asset->dpvs.surfaces[s].material))
+						{
+							continue;
+						}
+
+						const auto& geometry = plan.geometry[s];
+						for (auto v = geometry.first_vertex; v < geometry.first_vertex + geometry.vertex_count && v < asset->draw.vertexCount; v++)
+						{
+							std::memcpy(zone->vd.vertices[v].color.array, asset->draw.vd1.data + v * t7_attribute_stride, sizeof(zone->vd.vertices[v].color.array));
+						}
+					}
+				}
+
 				void apply_vertex_alpha_white(zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
 				{
 					std::vector<std::uint8_t> use(zone->vertexCount, 0);
@@ -2174,6 +2191,7 @@ namespace zonetool::t7
 				apply_uv_periods(asset, zone, plan);
 				apply_vertex_alpha_white(zone, plan);
 				apply_vertex_alpha_map(zone, plan);
+				restore_source_colors(asset, zone, plan);
 				convert_surfaces(asset, world, plan, props, sun_count, allocator);
 
 				std::vector<std::uint8_t> occluders(world->dpvs.staticSurfaceCount);

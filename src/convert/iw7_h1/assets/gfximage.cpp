@@ -1043,6 +1043,11 @@ namespace zonetool::iw7::converter::h1::gfximage
 		return name;
 	}
 
+	bool write(const std::string& name, const DirectX::ScratchImage& levels, const target::IMG_TS semantic)
+	{
+		return write_chain(name, levels, semantic);
+	}
+
 	bool dump_loadscreen(const GfxImage* asset, const std::string& out_name)
 	{
 		const auto source = read_rgba(asset);

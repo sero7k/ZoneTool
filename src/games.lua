@@ -67,6 +67,7 @@ games = {
 	converter_requires = {
 		s1_h2 = {"h1"},
 		s1_s2 = {"h1"},
+		t7_h1 = {"iw7"},
 	},
 	converter_stages = {
 		iw3_h1 = {"iw3_iw4", "iw4_iw5", "iw5_h1"},
@@ -75,6 +76,7 @@ games = {
 		iw4_h1 = {"iw4_iw5", "iw5_h1"},
 		iw4_iw6 = {"iw4_iw5", "iw5_iw6"},
 		iw4_iw7 = {"iw4_iw5", "iw5_iw7"},
+		t7_h1 = {"t7_iw7", "iw7_h1"},
 	},
 	converter_dependencies = {
 		s1_s2 = function()
@@ -135,6 +137,11 @@ games = {
 			dependencies.use(flac)
 			gsc_tool.import_engine("iw5")
 			gsc_tool.import_engine("iw7")
+		end,
+		t7_h1 = function()
+			dependencies.use(shader_tool, directxtex)
+			gsc_tool.import_engine("iw7")
+			gsc_tool.import_engine("h1")
 		end,
 		t7_iw7 = function()
 			dependencies.use(shader_tool, directxtex)

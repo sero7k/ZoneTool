@@ -1,0 +1,107 @@
+#include <std_include.hpp>
+#include "converter.hpp"
+
+#include <game.hpp>
+#include <iw7_h1/converter.hpp>
+#include <t7/xpak.hpp>
+#include <t7_iw7/include.hpp>
+#include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/xmodel.hpp>
+
+namespace zonetool::convert::t7_h1
+{
+	namespace
+	{
+		namespace source = zonetool::t7;
+		namespace stage = zonetool::t7::converter::iw7;
+		namespace target = zonetool::t7::converter::h1;
+
+		const source::GfxWorld* world;
+		std::vector<const source::XModel*> models;
+		std::unordered_set<std::string> dumped;
+
+		void dump_asset(const std::int32_t type, void* header)
+		{
+			switch (type)
+			{
+			case source::ASSET_TYPE_GFXWORLD:
+				world = static_cast<const source::GfxWorld*>(header);
+				break;
+			case source::ASSET_TYPE_XMODEL:
+				models.push_back(static_cast<const source::XModel*>(header));
+				break;
+			default:
+				break;
+			}
+		}
+
+		void setup(const std::filesystem::path& target_game_path)
+		{
+			zonetool::iw7::converter::h1::techset::set_h1_folder(target_game_path);
+			source::set_resolve_references(true);
+		}
+
+		void dump_material(const source::Material* material, const std::string& name, const bool model)
+		{
+			if (material && !name.empty() && dumped.insert(name).second)
+			{
+				target::material::dump(material, name, model);
+			}
+		}
+
+		void dump_model_materials(const source::XModel* model)
+		{
+			for (const auto* material : stage::xmodel::materials(model))
+			{
+				dump_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
+			}
+		}
+
+		void finish(const std::string& zone_name)
+		{
+			if (world)
+			{
+				for (auto i = 0; i < world->surfaceCount; i++)
+				{
+					const auto* material = world->dpvs.surfaces[i].material;
+					dump_material(material, material ? material->name : "", false);
+				}
+
+				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+				{
+					dump_model_materials(world->dpvs.smodelDrawInsts[i].model);
+				}
+			}
+
+			for (const auto* model : models)
+			{
+				dump_model_materials(model);
+			}
+
+			target::material::finish();
+			zonetool::iw7::converter::h1::write_csv(zone_name);
+			source::xpak::clear();
+		}
+
+		std::vector<std::string> required_zones(const std::string& zone_name)
+		{
+			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch", "mp_common", "mp_patch",
+				"en_" + zone_name};
+		}
+	}
+
+	const converter& definition()
+	{
+		static const converter t7_h1
+		{
+			.source = "t7",
+			.target = "h1",
+			.dump_asset = dump_asset,
+			.setup = setup,
+			.finish = finish,
+			.required_zones = required_zones,
+		};
+
+		return t7_h1;
+	}
+}
