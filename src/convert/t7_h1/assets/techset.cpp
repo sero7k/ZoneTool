@@ -168,6 +168,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.srgb_textures = this->source_.srgb_textures;
 				this->options_.resolved_normal = this->source_.resolved_normal;
 				this->options_.zero_constants = this->source_.zero_constants;
+				this->options_.zero_buffers = this->source_.zero_buffers;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.constants_row = stock_constant_rows;

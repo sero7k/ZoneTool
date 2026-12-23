@@ -430,6 +430,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 
 					this->replace_resolved_normal(instruction);
+					this->replace_zero_buffer(instruction);
 					const auto srgb = this->srgb_components(instruction);
 					for (auto& operand : instruction.operands)
 					{
@@ -486,9 +487,14 @@ namespace zonetool::t7::converter::h1::shader_join
 						this->result_.constants_rows = declared_rows(instruction);
 					}
 					break;
+				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
+					if (this->options_.zero_buffers.contains(declared_slot(instruction)))
+					{
+						break;
+					}
+					throw std::runtime_error("the surface shader reads a scene buffer");
 				case D3D10_SB_OPCODE_CUSTOMDATA:
 				case D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP:
-				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
 				case D3D11_SB_OPCODE_DCL_RESOURCE_RAW:
 					throw std::runtime_error("the surface shader has indexed data");
 				default:
@@ -576,6 +582,15 @@ namespace zonetool::t7::converter::h1::shader_join
 				value.type = temp;
 				index_of(value) = this->resolved_ - this->temps_;
 				instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
+			}
+
+			void replace_zero_buffer(instruction_t& instruction) const
+			{
+				if (instruction.opcode.type == D3D11_SB_OPCODE_LD_STRUCTURED
+					&& this->options_.zero_buffers.contains(instruction.operands.at(3).indices[0].value.uint32))
+				{
+					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], literal(0.0f)});
+				}
 			}
 
 			std::uint32_t srgb_components(const instruction_t& instruction)

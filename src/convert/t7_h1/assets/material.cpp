@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::material
 			binding_buffer = 0,
 			binding_texture = 2,
 			binding_sampler = 3,
+			binding_structured = 5,
 		};
 
 		constexpr auto resolved_normal = "resolvedNormal";
@@ -43,6 +44,7 @@ namespace zonetool::t7::converter::h1::material
 		std::unordered_map<const MaterialPixelShader*, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
+		std::map<std::string, std::uint32_t> other_shaders;
 		std::uint32_t converted_materials;
 
 		std::uint32_t hash_name(const std::string_view name)
@@ -294,6 +296,13 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			result.zero_constants = get_zero_constants(shader);
+			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
+			{
+				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
+				{
+					result.zero_buffers.insert(binding->bind_point);
+				}
+			}
 
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)
@@ -513,6 +522,8 @@ namespace zonetool::t7::converter::h1::material
 		const auto surface = surface_shader::find(asset);
 		if (!surface)
 		{
+			const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
+			other_shaders[techset.substr(0, techset.find('#'))]++;
 			return false;
 		}
 
@@ -535,6 +546,11 @@ namespace zonetool::t7::converter::h1::material
 		for (const auto& [reason, count] : failures)
 		{
 			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
+		}
+
+		for (const auto& [techset, count] : other_shaders)
+		{
+			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
 		}
 
 		techset::clear();

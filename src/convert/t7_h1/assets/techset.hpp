@@ -24,6 +24,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
 		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants;
+		std::set<std::uint32_t> zero_buffers;
 		std::uint32_t targets;
 		bool decal;
 		bool alpha_test;
