@@ -56,6 +56,26 @@ namespace zonetool::t9::converter::t7::light_effects
 			return value <= 0.0031308f ? value * 12.92f : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
 		}
 
+		std::array<float, 3> get_angles(const target::GfxConfig_Light& light) // the matrix has right, up and forward (sub_1422A69A0)
+		{
+			if (light.type != target::LIGHT_TYPE_SPOT)
+			{
+				return {};
+			}
+
+			const auto& matrix = light.nonSunShadowTransform;
+			const auto degrees = 180.0f / std::numbers::pi_v<float>;
+			const auto pitch = std::asin(std::clamp(light.wldDir[2], -1.0f, 1.0f)) * degrees;
+			if (std::abs(light.wldDir[2]) > 0.9999f)
+			{
+				return {pitch, std::atan2(matrix[0][0], -matrix[1][0]) * degrees, 0.0f};
+			}
+
+			const auto width = std::hypot(matrix[0][0], matrix[1][0], matrix[2][0]);
+			const auto height = std::hypot(matrix[0][1], matrix[1][1], matrix[2][1]);
+			return {pitch, std::atan2(-light.wldDir[1], -light.wldDir[0]) * degrees, std::atan2(-matrix[2][0] / width, matrix[2][1] / height) * degrees};
+		}
+
 		void write_effect(const std::string& name, const FxElemDef& animation, const target::GfxConfig_Light& light, target::LightDescription* description, utils::memory::allocator& allocator)
 		{
 			const auto life = std::max(animation.lifeSpanMsec.base, 1);
@@ -114,6 +134,18 @@ namespace zonetool::t9::converter::t7::light_effects
 		light.bulbDirAndLength[1] = 0.0f;
 		light.bulbDirAndLength[2] = 1.0f;
 		light.bulbDirAndLength[3] = 0.0f;
+		if (light.type == target::LIGHT_TYPE_SPOT) // the effect has one angle for both sides (sub_141C4C5F0)
+		{
+			const auto& matrix = light.nonSunShadowTransform;
+			const auto width = 1.0f / std::hypot(matrix[0][0], matrix[1][0], matrix[2][0]);
+			const auto height = 1.0f / std::hypot(matrix[0][1], matrix[1][1], matrix[2][1]);
+			const auto widest = std::max(width, height);
+			light.superellipse[0] *= width / widest;
+			light.superellipse[1] *= width / widest;
+			light.superellipse[2] *= height / widest;
+			light.superellipse[3] *= height / widest;
+		}
+
 		write_asset(target::ASSET_TYPE_LIGHT_DESCRIPTION, description, name);
 		return description;
 	}
@@ -155,10 +187,7 @@ namespace zonetool::t9::converter::t7::light_effects
 			const auto light = comworld::convert(source).config;
 			write_effect(name, *find_animation(source.animation, effects), light, dump_description(source, name, allocator), allocator);
 
-			const auto degrees = 180.0f / std::numbers::pi_v<float>;
-			const auto pitch = std::asin(std::clamp(light.wldDir[2], -1.0f, 1.0f)) * degrees;
-			const auto yaw = std::atan2(-light.wldDir[1], -light.wldDir[0]) * degrees;
-			placed.push_back({name, {light.origin[0], light.origin[1], light.origin[2]}, {pitch, yaw, 0.0f}, -1, 1.0f});
+			placed.push_back({name, {light.origin[0], light.origin[1], light.origin[2]}, get_angles(light), -1, 1.0f});
 		}
 
 		ZONETOOL_INFO("comworld \"%s\": %zu flickering lights are effects", map_name.data(), placed.size());

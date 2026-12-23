@@ -23,7 +23,8 @@ namespace zonetool::t9::converter::t7::image
 	};
 
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings);
-	zonetool::t7::GfxImage* dump_white_cookie_array(utils::memory::allocator& allocator);
+	unsigned int add_cookie(const std::string& name); // layer + 1, 0 without a picture
+	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator);
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, DXGI_FORMAT format, unsigned int width, unsigned int height,
 		utils::memory::allocator& allocator);
