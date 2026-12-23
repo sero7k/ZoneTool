@@ -1,0 +1,8 @@
+#pragma once
+
+#include <t7_iw7/include.hpp>
+
+namespace zonetool::t7::converter::h1::aipaths
+{
+	void dump(const NavMeshData* asset, const std::string& map_name);
+}

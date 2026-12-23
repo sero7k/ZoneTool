@@ -1523,6 +1523,12 @@ namespace zonetool::t7
 				}
 			}
 
+			walk_mesh get_walk_mesh(const NavMeshData* asset)
+			{
+				auto nav = build_areas(read_mesh(asset->blobs[3]));
+				return {std::move(nav.vertices), std::move(nav.areas), std::move(nav.adjacent)};
+			}
+
 			std::vector<map_entities::entity> convert(const NavMeshData* asset, const std::string& bsp_name, const std::string& t7_entities)
 			{
 				const auto mesh = read_mesh(asset->blobs[3]);

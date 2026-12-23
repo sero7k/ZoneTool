@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/aipaths.hpp"
 
 #include <game.hpp>
 #include <iw7_h1/converter.hpp>
@@ -27,6 +28,7 @@ namespace zonetool::convert::t7_h1
 		};
 
 		const source::GfxWorld* world;
+		const source::NavMeshData* navmesh;
 		std::vector<const source::XModel*> models;
 		std::vector<const source::Material*> volume_decals;
 		std::vector<used_material> used_materials;
@@ -38,6 +40,9 @@ namespace zonetool::convert::t7_h1
 			{
 			case source::ASSET_TYPE_GFXWORLD:
 				world = static_cast<const source::GfxWorld*>(header);
+				break;
+			case source::ASSET_TYPE_NAVMESH:
+				navmesh = static_cast<const source::NavMeshData*>(header);
 				break;
 			case source::ASSET_TYPE_XMODEL:
 				models.push_back(static_cast<const source::XModel*>(header));
@@ -92,6 +97,11 @@ namespace zonetool::convert::t7_h1
 				{
 					add_model_materials(world->dpvs.smodelDrawInsts[i].model);
 				}
+			}
+
+			if (navmesh)
+			{
+				target::aipaths::dump(navmesh, zone_name);
 			}
 
 			for (const auto* material : volume_decals)
