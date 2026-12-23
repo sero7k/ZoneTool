@@ -13,12 +13,22 @@ namespace zonetool::t9::converter::t7::comworld
 
 		bool is_omni(const ComPrimaryLight& light)
 		{
-			if (light.type == COM_PRIMARY_LIGHT_TYPE_OMNI || !light.coneEnabled)
+			if (light.type == COM_PRIMARY_LIGHT_TYPE_AREA)
+			{
+				return false;
+			}
+
+			if (!light.coneEnabled)
 			{
 				return true;
 			}
 
 			return light.cosHalfFovOuter <= std::cos(std::numbers::pi_v<float> * 80.0f / 180.0f);
+		}
+
+		float get_emitter_area(const ComPrimaryLight& light) // area lights store radiance
+		{
+			return light.type == COM_PRIMARY_LIGHT_TYPE_AREA ? 4.0f * light.emitterSize[0] * light.emitterSize[1] : 1.0f;
 		}
 
 		bool is_convertible(const ComPrimaryLight& light)
@@ -58,7 +68,7 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto reach = std::max(source.radius + std::max(source.apexOffset[0], 0.0f), 1.0f);
 			const auto fade = std::clamp(source.fade > 0.0f ? source.fade : 64.0f / std::max(reach, 64.0f), 0.0f, 1.0f);
 			const auto color_scale = std::isfinite(source.colorScale) && source.colorScale > 0.0f ? source.colorScale : 1.0f;
-			const auto intensity = color_scale * light_unit_scale / (omni_reference_radius * omni_reference_radius);
+			const auto intensity = color_scale * get_emitter_area(source) * light_unit_scale / (omni_reference_radius * omni_reference_radius);
 
 			target::ComPrimaryLight converted{};
 			auto& light = converted.config;
@@ -126,7 +136,7 @@ namespace zonetool::t9::converter::t7::comworld
 
 			const float up[3] = {forward[1] * right[2] - forward[2] * right[1], forward[2] * right[0] - forward[0] * right[2], forward[0] * right[1] - forward[1] * right[0]};
 
-			const auto cos_outer = std::clamp(source.cosHalfFovOuter, 0.17f, 0.9999f);
+			const auto cos_outer = std::clamp(source.coneEnabled ? source.cosHalfFovOuter : 0.0f, 0.17f, 0.9999f);
 			const auto cos_inner = std::min(cos_outer + (1.0f - cos_outer) * std::clamp(source.feather, 0.0f, 1.0f), 0.99999f);
 			const auto tan_outer = std::sqrt(1.0f - cos_outer * cos_outer) / cos_outer;
 			const auto tan_inner = std::sqrt(1.0f - cos_inner * cos_inner) / cos_inner;

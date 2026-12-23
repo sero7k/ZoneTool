@@ -2169,7 +2169,7 @@ namespace zonetool::t9
 	enum ComPrimaryLightType : std::uint32_t
 	{
 		COM_PRIMARY_LIGHT_TYPE_SPOT = 2,
-		COM_PRIMARY_LIGHT_TYPE_OMNI = 4,
+		COM_PRIMARY_LIGHT_TYPE_AREA = 4,
 	};
 
 	struct ComPrimaryLight
