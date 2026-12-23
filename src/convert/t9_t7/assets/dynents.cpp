@@ -42,6 +42,7 @@ namespace zonetool::t9::converter::t7::dynents
 				return nullptr;
 			}
 
+			add_run_time_model(name);
 			auto* reference = allocator.allocate<target::XModel>();
 			reference->name = allocator.duplicate_string(name);
 			return reference;
