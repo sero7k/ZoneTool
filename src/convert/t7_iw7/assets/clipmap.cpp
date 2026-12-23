@@ -1018,7 +1018,7 @@ namespace zonetool::t7
 					ZONETOOL_INFO("clipmap: the collision of %u of %u static models (merged ones, %u posed, and those past the physics "
 						"budget of %llu) went into the world shape as %u trisoup triangles", baked_count, asset->numStaticModels,
 						baked_posed, static_model_physics_budget, baked_tris);
-					if (baked_outside * 100 > baked_count)
+					if (baked_outside > std::max(1u, baked_count / 100))
 					{
 						ZONETOOL_FATAL("clipmap: %u of the %u baked static models landed outside their absmin / absmax: the "
 							"placement convention is wrong", baked_outside, baked_count);

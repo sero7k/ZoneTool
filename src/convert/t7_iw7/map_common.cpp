@@ -7,6 +7,7 @@
 #include "assets/exposure_zones.hpp"
 #include "assets/gfximage.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/glass.hpp"
 #include "assets/light_cookies.hpp"
 #include "assets/material_texture.hpp"
 #include "assets/navmesh.hpp"
@@ -27,9 +28,7 @@
 #include "assets/static_model_clusters.hpp"
 #include "parallel.hpp"
 
-#include <iw7/assets/fxworld.hpp>
 #include <iw7/assets/gfximage.hpp>
-#include <iw7/assets/glassworld.hpp>
 #include <iw7/assets/netconststrings.hpp>
 #include <iw7/common/level_builder.hpp>
 #include <iw7/zone/loader.hpp>
@@ -1695,7 +1694,17 @@ rotate_object()
 						}
 					}
 				}
-				world_material::dump_models(model_materials, used_vertex_data(with_zone));
+				auto used = used_vertex_data(with_zone);
+				for (const auto* material : glass::materials(gfx_world))
+				{
+					used[material].uv.add(-1.0f, -1.0f);
+					used[material].uv.add(1.0f, 1.0f);
+					if (seen.insert(material).second)
+					{
+						model_materials.push_back(material);
+					}
+				}
+				world_material::dump_models(model_materials, used);
 
 				static_model_clusters::dump_all();
 
@@ -1722,15 +1731,7 @@ rotate_object()
 				};
 
 				const auto name = bsp_name(gfx_world->name);
-				zonetool::iw7::FxWorld fx_world{};
-				fx_world.name = name.data();
-				zonetool::iw7::fx_world::dump(&fx_world);
-
-				zonetool::iw7::G_GlassData glass_data{};
-				zonetool::iw7::GlassWorld glass_world{};
-				glass_world.name = name.data();
-				glass_world.g_glassData = &glass_data;
-				zonetool::iw7::glass_world::dump(&glass_world);
+				glass::dump(gfx_world, name);
 
 				auto added = 0u; // IW7 drops the whole map when a static model's XModel is missing (0x140574CF0)
 				for (const auto* model : placed)

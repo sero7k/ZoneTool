@@ -93,11 +93,11 @@ namespace zonetool::t7
 			if (const auto def = reader.read_single(field, 7))
 			{
 				reader.read_string(def->name);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material28);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material30);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material38);
-				reader.read_string(def->string40);
-				reader.read_string(def->string48);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->material);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->materialCracked);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->materialShard);
+				reader.read_string(def->crackSound);
+				reader.read_string(def->shatterSound);
 				reader.read_string(def->string50);
 				reader.read_asset(ASSET_TYPE_FX, def->fx58);
 				reader.read_asset(ASSET_TYPE_FX, def->fx60);
@@ -937,7 +937,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->glassCount; i++)
 			{
 				read_glass_def(reader, glasses[i].def);
-				reader.read_stream(glasses[i].unknown48, 3, 8, glasses[i].unknown48Count);
+				reader.read_array(glasses[i].verts, 3, glasses[i].vertCount);
 			}
 		}
 

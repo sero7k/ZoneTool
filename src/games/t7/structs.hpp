@@ -2336,12 +2336,14 @@ namespace zonetool::t7
 	struct GlassDef
 	{
 		const char* name;
-		char unknown8[0x20];
-		Material* material28;
-		Material* material30;
-		Material* material38;
-		const char* string40;
-		const char* string48;
+		char unknown8[4];
+		float halfThickness;
+		char unknown10[0x18];
+		Material* material;
+		Material* materialCracked;
+		Material* materialShard;
+		const char* crackSound;
+		const char* shatterSound;
 		const char* string50;
 		FxEffectDef* fx58;
 		FxEffectDef* fx60;
@@ -2350,11 +2352,19 @@ namespace zonetool::t7
 	struct Glass
 	{
 		GlassDef* def;
-		char unknown8[0x39];
-		std::uint8_t unknown48Count;
+		char unknown8[8];
+		float origin[3];
+		float angles[3];
+		float mins[3];
+		float maxs[3];
+		char unknown40;
+		std::uint8_t vertCount;
 		char unknown42[6];
-		std::uint8_t* unknown48;
-		char unknown50[0x38];
+		float (*verts)[2];
+		float axis[3][3];
+		float center[3];
+		float texCoordScale;
+		char unknown84[4];
 	};
 
 	struct Glasses
@@ -5878,7 +5888,8 @@ namespace zonetool::t7
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
 	static_assert(sizeof(GlassDef) == 0x68);
-	static_assert(offsetof(Glass, unknown48Count) == 0x41);
+	static_assert(offsetof(Glass, vertCount) == 0x41);
+	static_assert(offsetof(Glass, axis) == 0x50);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
 	static_assert(sizeof(DestructibleStage) == 0x78);
