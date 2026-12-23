@@ -51,6 +51,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		const XModel* wreck = nullptr;
 		std::uint32_t wreck_bone = 0;
 		std::vector<attached_model> attachments; // besides those of the model
+		std::vector<attached_model> wreck_attachments;
 	};
 
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);

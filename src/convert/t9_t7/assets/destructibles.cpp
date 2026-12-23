@@ -435,7 +435,8 @@ namespace zonetool::t9::converter::t7::destructibles
 				return nullptr;
 			}
 
-			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), placed_models::find_vehicle_plates(vehicle)};
+			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), placed_models::find_vehicle_plates(vehicle),
+				painted_wreck ? xmodel::find_attachments(default_wreck) : std::vector<xmodel::attached_model>{}}; // a match, the painted van wreck has no wheels of its own
 			if (!xmodel::dump_physical(model, model_name, options))
 			{
 				return nullptr;
