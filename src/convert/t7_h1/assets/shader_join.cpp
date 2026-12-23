@@ -898,12 +898,33 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mov(this->resolved_, 8, reg(axis, "wwww"));
 			}
 
+			bool uses_resolved_normal() const
+			{
+				return this->options_.resolved_normal || !(this->options_.targets & 2);
+			}
+
+			// A decal that writes only its colour keeps the normal and takes a plain dielectric for the rest.
+			void write_missing_targets()
+			{
+				if (!(this->options_.targets & 2))
+				{
+					this->inputs_code_.mov(this->targets_ + 1, 3, reg(this->resolved_, "xyxx"));
+					this->inputs_code_.mov(this->targets_ + 1, 12, literal(0.0f, 0.0f, 0.15f, 1.0f));
+				}
+				if (!(this->options_.targets & 4))
+				{
+					this->inputs_code_.mov(this->targets_ + 2, 15, literal(0.04f, 0.5f, 1.0f, 1.0f));
+				}
+			}
+
 			void write_inputs()
 			{
-				if (this->options_.resolved_normal)
+				if (this->uses_resolved_normal())
 				{
 					this->write_resolved_normal();
 				}
+
+				this->write_missing_targets();
 
 				for (const auto slot : this->read_inputs_)
 				{
@@ -941,7 +962,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.add(n, 4, reg(n, "zzzz"), reg(p, "yyyy"));
 				c.mad(n, 2, reg(p, "xxxx"), literal(-2.0f), reg(p, "zzzz"));
 
-				if (!this->options_.decal || this->options_.resolved_normal)
+				if (!this->options_.decal || this->uses_resolved_normal())
 				{
 					c.mad(axis, 8, reg(this->options_.decal ? this->resolved_ : target, "wwww"), literal(3.0f), literal(0.5f));
 					c.op(D3D10_SB_OPCODE_ROUND_NI, {dest(axis, 8), reg(axis, "wwww")});

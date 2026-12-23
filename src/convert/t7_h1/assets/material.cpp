@@ -216,7 +216,7 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		std::string_view get_constants(const Material* asset, const std::uint32_t technique)
+		std::string_view get_own_constants(const Material* asset, const std::uint32_t technique)
 		{
 			for (const auto* buffer : asset->constantBufferInfo.constantBuffers[technique].psStatic)
 			{
@@ -229,11 +229,42 @@ namespace zonetool::t7::converter::h1::material
 			return {};
 		}
 
-		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const bool decal, const bool model)
+		std::string get_constants(const Material* asset, const surface_shader::surface& surface)
+		{
+			const auto own = get_own_constants(asset, surface.technique);
+			if (surface.shader == surface.constants_shader || own.empty())
+			{
+				return std::string(own);
+			}
+
+			const auto* from = get_shader(surface.constants_shader).program->find_cbuffer("$Globals");
+			const auto* to = get_shader(surface.shader).program->find_cbuffer("$Globals");
+			std::string result(to ? to->size : 0, '\0');
+			for (auto i = 0u; from && to && i < to->variables.size(); i++)
+			{
+				const auto& variable = to->variables[i];
+				const auto source = std::ranges::find(from->variables, variable.name, &shader_eval::cbuffer_variable::name);
+				if (source == from->variables.end())
+				{
+					throw std::runtime_error(std::format("the volume decal has no constant \"{}\"", variable.name));
+				}
+
+				const auto size = std::min(variable.size, source->size);
+				if (source->offset + size <= own.size() && variable.offset + size <= result.size())
+				{
+					std::memcpy(result.data() + variable.offset, own.data() + source->offset, size);
+				}
+			}
+
+			return result;
+		}
+
+		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const surface_shader::surface& surface, const bool model)
 		{
 			techset::surface result{};
 			result.program = shader.bytecode;
-			result.decal = decal;
+			result.targets = surface.targets;
+			result.decal = surface.decal;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
@@ -253,7 +284,7 @@ namespace zonetool::t7::converter::h1::material
 				key += std::format("|{}:{:x}:{}", slot, hash, result.srgb_textures.contains(slot));
 			}
 
-			key += decal ? "d" : "o";
+			key += surface.decal ? "d" : "o";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -417,13 +448,13 @@ namespace zonetool::t7::converter::h1::material
 		{
 			const auto& shader = get_shader(surface.shader);
 			const auto textures = get_textures(asset, shader);
-			const auto* techset = techset::get(make_surface(shader, textures, surface.decal, model));
+			const auto* techset = techset::get(make_surface(shader, textures, surface, model));
 			if (!techset)
 			{
 				throw std::runtime_error("no H1 light shader takes the surface");
 			}
 
-			const auto constants = get_constants(asset, surface.technique);
+			const auto constants = get_constants(asset, surface);
 			if (constants.empty())
 			{
 				throw std::runtime_error("the material has no constant buffer");

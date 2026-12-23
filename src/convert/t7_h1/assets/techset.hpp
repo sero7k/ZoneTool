@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::vector<surface_texture> textures;
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
+		std::uint32_t targets;
 		bool decal;
 		bool alpha_test;
 		bool model;

@@ -8,7 +8,7 @@ namespace zonetool::t7::surface_shader
 	{
 		constexpr std::uint32_t techset_deferred = 2;
 		constexpr std::uint32_t techset_decal = 8;
-		constexpr std::uint32_t gbuffer_targets = 3;
+		constexpr std::string_view volume_decal_prefix = "vd/";
 
 		struct element
 		{
@@ -56,38 +56,97 @@ namespace zonetool::t7::surface_shader
 		{
 			return technique && technique->name && std::string_view(technique->name).ends_with("gbuffer");
 		}
+
+		struct gbuffer_shader
+		{
+			const MaterialPixelShader* shader;
+			std::uint32_t technique;
+		};
+
+		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
+		{
+			for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
+			{
+				const auto* shader = is_gbuffer(techset->techniques[i]) ? techset->techniques[i]->drawMethods[0].pixelShader : nullptr;
+				if (shader && shader->prog.loadDef.program && shader->prog.loadDef.programSize)
+				{
+					return gbuffer_shader{shader, i};
+				}
+			}
+
+			return {};
+		}
+
+		std::string_view get_template(const MaterialTechniqueSet* techset)
+		{
+			const std::string_view name = techset->name ? techset->name : "";
+			const auto slash = name.find('/');
+			return slash == std::string_view::npos ? std::string_view() : name.substr(slash + 1, name.find('#') - slash - 1);
+		}
+
+		// The volume decal shaders project their texture coordinate. The world decal shader of the same template reads it from the vertex.
+		const MaterialTechniqueSet* find_world_techset(const MaterialTechniqueSet* techset)
+		{
+			const MaterialTechniqueSet* result = nullptr;
+			db_enum_assets(ASSET_TYPE_TECHNIQUE_SET, [&](void* header)
+			{
+				const auto* candidate = static_cast<const MaterialTechniqueSet*>(header);
+				if (!result && candidate->name && std::string_view(candidate->name).starts_with("wc/") && get_template(candidate) == get_template(techset)
+					&& find_gbuffer(candidate))
+				{
+					result = candidate;
+				}
+			});
+			return result;
+		}
+
+		std::uint32_t get_targets(const MaterialPixelShader* shader)
+		{
+			const std::string_view program(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
+			std::uint32_t targets = 0;
+			for (const auto& output : read_signature(program, "OSGN"))
+			{
+				targets |= 1u << output.index;
+			}
+
+			return targets;
+		}
 	}
 
 	std::optional<surface> find(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
-		if (!techset || !(techset->renderFlags & techset_deferred))
+		if (!techset || !techset->name || !(techset->renderFlags & techset_deferred))
 		{
 			return {};
 		}
 
-		for (auto i = 0u; i < std::size(techset->techniques); i++)
+		const auto own = find_gbuffer(techset);
+		if (!own)
 		{
-			const auto* technique = techset->techniques[i];
-			const auto* shader = is_gbuffer(technique) ? technique->drawMethods[0].pixelShader : nullptr;
-			if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
-			{
-				continue;
-			}
-
-			const std::string_view program(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
-			const auto projected = std::ranges::any_of(read_signature(program, "ISGN"), [](const element& input)
-			{
-				return input.name == "TEXCOORD" && input.index == 4;
-			});
-			if (projected || read_signature(program, "OSGN").size() != gbuffer_targets)
-			{
-				return {};
-			}
-
-			return surface{shader, i, (techset->renderFlags & techset_decal) != 0};
+			return {};
 		}
 
-		return {};
+		static std::unordered_map<const MaterialTechniqueSet*, std::optional<gbuffer_shader>> volume_decals;
+		static std::mutex mutex;
+		auto drawn = own;
+		if (std::string_view(techset->name).starts_with(volume_decal_prefix))
+		{
+			std::lock_guard _(mutex);
+			const auto [entry, inserted] = volume_decals.try_emplace(techset);
+			if (inserted)
+			{
+				entry->second = find_gbuffer(find_world_techset(techset));
+			}
+			drawn = entry->second;
+		}
+
+		const auto targets = drawn ? get_targets(drawn->shader) : 0;
+		if (!(targets & 1) || targets > 7)
+		{
+			return {};
+		}
+
+		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & techset_decal) != 0};
 	}
 }

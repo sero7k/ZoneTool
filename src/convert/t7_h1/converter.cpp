@@ -19,6 +19,7 @@ namespace zonetool::convert::t7_h1
 
 		const source::GfxWorld* world;
 		std::vector<const source::XModel*> models;
+		std::vector<const source::Material*> volume_decals;
 		std::unordered_set<std::string> dumped;
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -30,6 +31,12 @@ namespace zonetool::convert::t7_h1
 				break;
 			case source::ASSET_TYPE_XMODEL:
 				models.push_back(static_cast<const source::XModel*>(header));
+				break;
+			case source::ASSET_TYPE_MATERIAL:
+				if (const auto* material = static_cast<const source::Material*>(header); std::string_view(material->name).starts_with("vd/"))
+				{
+					volume_decals.push_back(material);
+				}
 				break;
 			default:
 				break;
@@ -72,6 +79,11 @@ namespace zonetool::convert::t7_h1
 				{
 					dump_model_materials(world->dpvs.smodelDrawInsts[i].model);
 				}
+			}
+
+			for (const auto* material : volume_decals)
+			{
+				dump_material(material, material->name, false);
 			}
 
 			for (const auto* model : models)
