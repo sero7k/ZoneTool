@@ -1,0 +1,52 @@
+#include <std_include.hpp>
+
+#include "include.hpp"
+#include "look.hpp"
+
+#include <utils/flags.hpp>
+
+namespace zonetool::t9::converter::t7
+{
+	namespace
+	{
+		look_settings read_settings()
+		{
+			look_settings settings;
+			const std::pair<std::string_view, float*> fields[] =
+			{
+				{"sky_light", &settings.sky_light},
+				{"shade", &settings.shade},
+				{"shade_limit", &settings.shade_limit},
+				{"sun_haze", &settings.sun_haze},
+				{"highlight_knee", &settings.highlight_knee},
+				{"highlight_range", &settings.highlight_range},
+			};
+
+			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))
+			{
+				if (entry.empty())
+				{
+					continue;
+				}
+
+				const auto separator = entry.find('=');
+				const auto field = std::ranges::find(fields, std::string_view(entry).substr(0, separator), &std::pair<std::string_view, float*>::first);
+				if (separator == std::string::npos || field == std::end(fields))
+				{
+					throw std::runtime_error(std::format("unknown look setting \"{}\"", entry));
+				}
+
+				*field->second = std::stof(entry.substr(separator + 1));
+				ZONETOOL_INFO("look: %s", entry.data());
+			}
+
+			return settings;
+		}
+	}
+
+	const look_settings& get_look()
+	{
+		static const auto settings = read_settings();
+		return settings;
+	}
+}
