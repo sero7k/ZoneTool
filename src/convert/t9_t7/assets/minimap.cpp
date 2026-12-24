@@ -302,7 +302,7 @@ namespace zonetool::t9::converter::t7::minimap
 		{
 			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 			{
-				callback(tile.positions[tile.indices[i]].data(), tile.positions[tile.indices[i + 1]].data(), tile.positions[tile.indices[i + 2]].data(), {}, nullptr, scene_part::terrain);
+				callback(tile.positions[tile.indices[i]].data(), tile.positions[tile.indices[i + 2]].data(), tile.positions[tile.indices[i + 1]].data(), {}, nullptr, scene_part::terrain);
 			}
 		}
 

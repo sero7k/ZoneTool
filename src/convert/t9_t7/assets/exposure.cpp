@@ -55,6 +55,12 @@ namespace zonetool::t9::converter::t7::exposure
 			return bounds;
 		}
 
+		struct surface_hit
+		{
+			float distance = FLT_MAX;
+			bool behind = false; // back side
+		};
+
 		class triangle_tree
 		{
 		public:
@@ -67,9 +73,9 @@ namespace zonetool::t9::converter::t7::exposure
 				}
 			}
 
-			float trace(const vec3& origin, const vec3& direction) const
+			surface_hit trace(const vec3& origin, const vec3& direction) const
 			{
-				auto nearest = FLT_MAX;
+				surface_hit nearest;
 				if (this->nodes.empty())
 				{
 					return nearest;
@@ -82,7 +88,7 @@ namespace zonetool::t9::converter::t7::exposure
 				{
 					const auto index = stack[--depth];
 					const auto& node = this->nodes[index];
-					if (!hits_box(node.bounds, origin, inverse, nearest))
+					if (!hits_box(node.bounds, origin, inverse, nearest.distance))
 					{
 						continue;
 					}
@@ -96,7 +102,10 @@ namespace zonetool::t9::converter::t7::exposure
 
 					for (auto i = node.first; i < node.first + node.count; i++)
 					{
-						nearest = std::min(nearest, hit_triangle(this->triangles[i], origin, direction));
+						if (const auto hit = hit_triangle(this->triangles[i], origin, direction); hit.distance < nearest.distance)
+						{
+							nearest = hit;
+						}
 					}
 				}
 
@@ -170,7 +179,7 @@ namespace zonetool::t9::converter::t7::exposure
 				return enter <= leave;
 			}
 
-			static float hit_triangle(const triangle& corners, const vec3& origin, const vec3& direction)
+			static surface_hit hit_triangle(const triangle& corners, const vec3& origin, const vec3& direction)
 			{
 				const vec3 a{corners[3] - corners[0], corners[4] - corners[1], corners[5] - corners[2]};
 				const vec3 b{corners[6] - corners[0], corners[7] - corners[1], corners[8] - corners[2]};
@@ -178,7 +187,7 @@ namespace zonetool::t9::converter::t7::exposure
 				const auto determinant = dot(a, p);
 				if (std::abs(determinant) < 1e-8f)
 				{
-					return FLT_MAX;
+					return {};
 				}
 
 				const vec3 offset{origin[0] - corners[0], origin[1] - corners[1], origin[2] - corners[2]};
@@ -186,7 +195,7 @@ namespace zonetool::t9::converter::t7::exposure
 				const auto q = cross(offset, a);
 				const auto v = dot(direction, q) / determinant;
 				const auto distance = dot(b, q) / determinant;
-				return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && distance > 0.0f ? distance : FLT_MAX;
+				return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && distance > 0.0f ? surface_hit{distance, determinant > 0.0f} : surface_hit{};
 			}
 
 			static float dot(const vec3& a, const vec3& b)
@@ -331,20 +340,21 @@ namespace zonetool::t9::converter::t7::exposure
 		struct view_light
 		{
 			std::array<float, 6> values;
-			bool solid;
+			bool closed; // inside of a wall, or in a gap that is seen from behind
 		};
 
 		view_light measure(const triangle_tree& tree, const cube_finder& finder, const std::vector<light_cube>& cubes, const std::vector<vec3>& origins, const vec3& point)
 		{
 			view_light result{};
 			auto near_hits = 0;
+			auto back_hits = 0;
 			for (auto view = 0; view < 6; view++)
 			{
 				auto sum = 0.0f;
 				for (auto i = 0; i < view_width * view_height; i++)
 				{
 					const auto direction = get_view_direction(view, i);
-					const auto distance = tree.trace(point, direction);
+					const auto [distance, behind] = tree.trace(point, direction);
 					if (distance == FLT_MAX)
 					{
 						sum += sample_cube(cubes[0], direction);
@@ -352,6 +362,7 @@ namespace zonetool::t9::converter::t7::exposure
 					}
 
 					near_hits += distance < 10.0f;
+					back_hits += behind;
 					const auto reach = std::max(distance - 4.0f, 0.0f);
 					const vec3 hit{point[0] + direction[0] * reach, point[1] + direction[1] * reach, point[2] + direction[2] * reach};
 					const auto cube = finder.find(hit);
@@ -362,7 +373,7 @@ namespace zonetool::t9::converter::t7::exposure
 				result.values[view] = std::exp(sum / (view_width * view_height));
 			}
 
-			result.solid = near_hits > view_width * view_height * 3;
+			result.closed = std::max(near_hits, back_hits) > view_width * view_height * 3;
 			return result;
 		}
 
@@ -379,6 +390,110 @@ namespace zonetool::t9::converter::t7::exposure
 
 			return true;
 		}
+
+		class light_grid // the vertices of all blocks, neighbour blocks share their ends
+		{
+		public:
+			light_grid(const vec3& mins, const std::vector<view_block>& blocks, const std::vector<std::vector<view_light>>& lights, const std::array<unsigned int, 3>& counts,
+				const std::array<std::uint16_t, 3>& block_dims) : mins(mins), block_dims(block_dims)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					this->dims[axis] = static_cast<std::size_t>(counts[axis]) * (block_dims[axis] - 1) + 1;
+				}
+
+				this->cells.resize(this->dims[0] * this->dims[1] * this->dims[2]);
+				for (auto i = 0u; i < blocks.size(); i++)
+				{
+					for (auto k = 0u; k < lights[i].size(); k++)
+					{
+						this->cells[this->get_index(blocks[i], k)] = lights[i][k];
+					}
+				}
+			}
+
+			void fill_closed_cells() // BO3 mixes the vertices across walls, a bright gap behind a dark room darkens it
+			{
+				const std::array<std::ptrdiff_t, 3> strides{1, static_cast<std::ptrdiff_t>(this->dims[0]), static_cast<std::ptrdiff_t>(this->dims[0] * this->dims[1])};
+				std::size_t closed = 0;
+				std::size_t filled = 0;
+				for (auto pass = 0; pass < 3; pass++) // a vertex of the same grid box is 3 steps away
+				{
+					const auto source = this->cells;
+					for (auto i = 0u; i < source.size(); i++)
+					{
+						if (!source[i] || !source[i]->closed)
+						{
+							continue;
+						}
+
+						closed += pass == 0;
+						auto light = view_light{{FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX, FLT_MAX}, true};
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							const auto place = i / strides[axis] % this->dims[axis];
+							for (const auto side : {-1, 1})
+							{
+								if ((side < 0 && place == 0) || (side > 0 && place + 1 == this->dims[axis]))
+								{
+									continue;
+								}
+
+								const auto& other = source[i + side * strides[axis]];
+								for (auto view = 0; view < 6 && other && !other->closed; view++)
+								{
+									light.values[view] = std::min(light.values[view], other->values[view]);
+									light.closed = false;
+								}
+							}
+						}
+
+						if (!light.closed)
+						{
+							this->cells[i] = light;
+							filled++;
+						}
+					}
+				}
+
+				ZONETOOL_INFO("exposure grid: %zu of %zu vertices are closed in, %zu take the light of their neighbours", closed, this->cells.size(), filled);
+			}
+
+			void store(std::vector<view_block>& blocks, const std::vector<std::vector<view_light>>& lights) const
+			{
+				for (auto b = 0u; b < blocks.size(); b++)
+				{
+					const auto count = lights[b].size();
+					blocks[b].values.resize(count * 6);
+					for (auto i = 0u; i < count; i++)
+					{
+						const auto& light = this->cells[this->get_index(blocks[b], i)];
+						for (auto view = 0; view < 6; view++)
+						{
+							blocks[b].values[view * count + i] = light->values[view];
+						}
+					}
+				}
+			}
+
+		private:
+			vec3 mins;
+			std::array<std::uint16_t, 3> block_dims;
+			std::array<std::size_t, 3> dims{};
+			std::vector<std::optional<view_light>> cells;
+
+			std::size_t get_index(const view_block& block, const std::size_t vertex) const
+			{
+				const std::array<std::size_t, 3> position{vertex % this->block_dims[0], vertex / this->block_dims[0] % this->block_dims[1], vertex / this->block_dims[0] / this->block_dims[1]};
+				std::array<std::size_t, 3> place{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					place[axis] = static_cast<std::size_t>(std::lround((block.center[axis] - block.half[axis] - this->mins[axis]) / spacing)) + position[axis];
+				}
+
+				return (place[2] * this->dims[1] + place[1]) * this->dims[0] + place[0];
+			}
+		};
 
 		std::vector<view_block> trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
 			const std::optional<mapents::minimap_frame>& camera_area)
@@ -415,11 +530,14 @@ namespace zonetool::t9::converter::t7::exposure
 				}
 			}
 
-			std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](view_block& block)
+			std::vector<std::vector<view_light>> lights(blocks.size());
+			std::vector<std::size_t> order(blocks.size());
+			std::iota(order.begin(), order.end(), std::size_t{0});
+			std::for_each(std::execution::par, order.begin(), order.end(), [&](const std::size_t index)
 			{
-				const auto count = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
-				std::vector<vec3> points(count);
-				for (auto i = 0u; i < count; i++)
+				const auto& block = blocks[index];
+				std::vector<vec3> points(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]);
+				for (auto i = 0u; i < points.size(); i++)
 				{
 					const std::array<std::size_t, 3> position{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
 					for (auto axis = 0; axis < 3; axis++)
@@ -433,41 +551,13 @@ namespace zonetool::t9::converter::t7::exposure
 					return;
 				}
 
-				std::vector<view_light> lights(count);
-				std::ranges::transform(points, lights.begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
-
-				block.values.resize(count * 6);
-				const std::array<std::size_t, 3> strides{1, dims[0], static_cast<std::size_t>(dims[0]) * dims[1]};
-				for (auto i = 0u; i < count; i++)
-				{
-					auto sum = std::array<float, 6>{};
-					auto neighbours = 0;
-					for (auto axis = 0; axis < 3 && lights[i].solid; axis++)
-					{
-						const auto place = i / strides[axis] % dims[axis];
-						for (const auto side : {-1, 1})
-						{
-							if ((side < 0 && place == 0) || (side > 0 && place + 1 == dims[axis]))
-							{
-								continue;
-							}
-
-							const auto& other = lights[i + side * static_cast<std::ptrdiff_t>(strides[axis])];
-							for (auto view = 0; view < 6 && !other.solid; view++)
-							{
-								sum[view] += std::log(other.values[view]);
-							}
-
-							neighbours += !other.solid;
-						}
-					}
-
-					for (auto view = 0; view < 6; view++)
-					{
-						block.values[view * count + i] = neighbours ? std::exp(sum[view] / neighbours) : lights[i].values[view];
-					}
-				}
+				lights[index].resize(points.size());
+				std::ranges::transform(points, lights[index].begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
 			});
+
+			light_grid grid(mins, blocks, lights, counts, dims);
+			grid.fill_closed_cells();
+			grid.store(blocks, lights);
 
 			std::erase_if(blocks, [](const view_block& block) { return block.values.empty(); });
 			return blocks;
@@ -477,7 +567,7 @@ namespace zonetool::t9::converter::t7::exposure
 			const std::optional<mapents::minimap_frame>& camera_area)
 		{
 			fingerprint key;
-			key.add_value(2u).add_value(mins).add_value(maxs); // revision
+			key.add_value(3u).add_value(mins).add_value(maxs); // revision
 			if (camera_area)
 			{
 				key.add_value(camera_area->mins).add_value(camera_area->maxs);
