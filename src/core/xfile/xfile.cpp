@@ -1209,11 +1209,19 @@ namespace zonetool::xfile
 			byte_reader reader(data);
 			const auto target = reader.read<t7_file_header>();
 			const auto base = reader.read<t7_file_header>();
-			reader.read<t9_patch_header>();
-			if (std::memcmp(base.info.signature, header.info.signature, sizeof(header.info.signature)))
+			const auto header_size = reader.read<std::uint64_t>();
+			const auto patch_version = reader.read<float>();
+			const auto flags = reader.read<std::uint32_t>();
+			reader.read<std::array<std::uint64_t, 3>>(); // largest target, source and delta window
+			if (std::memcmp(target.magic, header.magic, sizeof(header.magic)) || target.version != header.version || target.platform.encrypted
+				|| header_size != data.size() - reader.rest().size() || patch_version != 1.0f || flags)
 			{
-				ZONETOOL_WARNING("\"%s\" is for another version of the zone", path.stem().string().data());
-				return;
+				throw std::runtime_error(std::format("{}.fd is not a supported patch", path.stem().string()));
+			}
+
+			if (std::memcmp(&base, &header, sizeof(header))) // 0x1413F000B
+			{
+				throw std::runtime_error(std::format("{}.fd was made for another version of the zone", path.stem().string()));
 			}
 
 			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
