@@ -22,5 +22,6 @@ namespace zonetool::iw7::converter::h1::scriptfile
 	void dump_rawfile(RawFile* asset);
 	std::array<float, 3> get_sky_color_scale();
 	sky_fog_params get_sky_fog();
+	float get_exposure_scale();
 	void finish();
 }

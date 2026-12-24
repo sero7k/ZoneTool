@@ -837,6 +837,19 @@ namespace zonetool::iw7::converter::h1::scriptfile
 			intensity * std::strtof(tint[2].data(), nullptr)};
 	}
 
+	float get_exposure_scale()
+	{
+		const auto* asset = static_cast<const RawFile*>(db_find_asset(ASSET_TYPE_RAWFILE, std::format("vision/{}.vision", filesystem::get_fastfile()).data()));
+		const auto values = parse_vision(asset ? read_rawfile(asset) : "");
+		const auto exposure = values.find("tonemapExposure");
+		if (exposure == values.end())
+		{
+			return 1.0f;
+		}
+
+		return std::exp2(std::strtof(exposure->second.data(), nullptr) - 2.84f) / 1000.0f / 0.18f; // middle gray
+	}
+
 	sky_fog_params get_sky_fog()
 	{
 		sky_fog_params result{};

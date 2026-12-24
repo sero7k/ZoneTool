@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "particle_system.hpp"
 #include "material.hpp"
+#include "scriptfile.hpp"
 #include "xmodel.hpp"
 
 namespace zonetool::iw7::converter::h1::particle_system
@@ -441,6 +442,51 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 		}
 
+		enum class sprite_glow
+		{
+			none,
+			color, // own emissive image
+			mask, // emissive mask over the color image
+		};
+
+		struct sprite_shading
+		{
+			sprite_glow glow;
+			float glow_scale;
+		};
+
+		sprite_shading get_shading(const emitter_source& source)
+		{
+			sprite_shading result{sprite_glow::none, 1.0f};
+			const auto material = source.find(PARTICLE_MODULE_INIT_MATERIAL, &ParticleModuleTypeDef::initMaterial);
+			const auto list = material ? &material->m_linkedAssetList : nullptr;
+			const auto asset = list && list->numAssets > 0 && list->assetList ? list->assetList[0].material : nullptr;
+			if (!asset || !asset->techniqueSet || !asset->techniqueSet->name)
+			{
+				return result;
+			}
+
+			const auto tokens = utils::string::split(asset->techniqueSet->name, '_');
+			if (std::ranges::contains(tokens, "evc"))
+			{
+				result.glow_scale = scriptfile::get_exposure_scale();
+			}
+
+			if (source.modules.contains(PARTICLE_MODULE_EMISSIVE_GRAPH))
+			{
+				result.glow = std::ranges::contains(tokens, "emm") ? sprite_glow::mask : sprite_glow::color;
+				for (auto i = 0; i < asset->constantCount; i++)
+				{
+					if (std::string_view(asset->constantTable[i].name, strnlen(asset->constantTable[i].name, sizeof(asset->constantTable[i].name))) == "emissivePara")
+					{
+						result.glow_scale *= asset->constantTable[i].literal[0];
+					}
+				}
+			}
+
+			return result;
+		}
+
 		int visual_intervals(const emitter_source& source)
 		{
 			auto intervals = 1;
@@ -455,6 +501,10 @@ namespace zonetool::iw7::converter::h1::particle_system
 			if (const auto intensity = source.find(PARTICLE_MODULE_INTENSITY_GRAPH, &ParticleModuleTypeDef::intensityGraph))
 			{
 				intervals = std::max(intervals, curve_intervals(intensity->m_curves, 2));
+			}
+			if (const auto emissive = source.find(PARTICLE_MODULE_EMISSIVE_GRAPH, &ParticleModuleTypeDef::emissiveGraph))
+			{
+				intervals = std::max(intervals, curve_intervals(emissive->m_curves, 2));
 			}
 			if (const auto rotation = source.find(PARTICLE_MODULE_ROTATION_GRAPH, &ParticleModuleTypeDef::rotationGraph))
 			{
@@ -518,6 +568,40 @@ namespace zonetool::iw7::converter::h1::particle_system
 				sample.base.emissiveScale[channel] = intensity.base;
 				sample.amplitude.emissiveScale[channel] = intensity.base + intensity.amplitude;
 			}
+		}
+
+		void set_sprite_light(const emitter_source& source, const sprite_shading& shading, const bool lit, const float time, target::FxElemVisStateSample& sample)
+		{
+			sample_range glow{};
+			if (const auto graph = source.find(PARTICLE_MODULE_EMISSIVE_GRAPH, &ParticleModuleTypeDef::emissiveGraph))
+			{
+				glow = curve_range(graph->m_curves[0], graph->m_curves[1], graph->m_flags, time);
+			}
+
+			const auto set = [&](target::FxElemVisualState& state, const float glow_value)
+			{
+				for (auto channel = 0; channel < 3; channel++)
+				{
+					auto& color = state.color[channel];
+					auto& emissive = state.emissiveScale[channel];
+					const auto intensity = emissive * emissive;
+					color *= color; // the IW7 pixel shader squares it, H1's does not
+					if (!lit)
+					{
+						emissive = intensity * shading.glow_scale;
+						continue;
+					}
+
+					color *= intensity;
+					emissive = shading.glow == sprite_glow::none ? 0.0f : glow_value * shading.glow_scale;
+					if (shading.glow == sprite_glow::color)
+					{
+						emissive = color > 0.0001f ? emissive / color : 0.0f;
+					}
+				}
+			};
+			set(sample.base, glow.base);
+			set(sample.amplitude, glow.base + glow.amplitude);
 		}
 
 		void set_size(const emitter_source& source, const target::FxElemType type, const float time, target::FxElemVisStateSample& sample)
@@ -584,6 +668,8 @@ namespace zonetool::iw7::converter::h1::particle_system
 
 		void set_visual_samples(const emitter_source& source, target::FxElemDef* elem, utils::memory::allocator& allocator)
 		{
+			const auto shading = get_shading(source);
+			const auto lit = (source.state->flags & PARTICLE_STATE_DEF_FLAG_GPU_LIGHTING) != 0;
 			const auto intervals = visual_intervals(source);
 			elem->visStateIntervalCount = static_cast<unsigned char>(intervals);
 			elem->visSamples = allocator.allocate_array<target::FxElemVisStateSample>(intervals + 1);
@@ -593,6 +679,10 @@ namespace zonetool::iw7::converter::h1::particle_system
 				auto& sample = elem->visSamples[i];
 				set_color(source, time, sample);
 				set_intensity(source, time, sample);
+				if (is_sprite(elem->elemType))
+				{
+					set_sprite_light(source, shading, lit, time, sample);
+				}
 				set_size(source, elem->elemType, time, sample);
 				set_rotation(source, intervals, time, sample);
 				if (i)
@@ -687,7 +777,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 				case PARTICLE_MODULE_INIT_ROTATION: case PARTICLE_MODULE_INIT_RUNNER: case PARTICLE_MODULE_INIT_SPAWN:
 				case PARTICLE_MODULE_INIT_SPAWN_SHAPE_BOX: case PARTICLE_MODULE_INIT_SPAWN_SHAPE_CYLINDER: case PARTICLE_MODULE_INIT_SPAWN_SHAPE_SPHERE:
 				case PARTICLE_MODULE_INIT_ORIENTED_SPRITE: case PARTICLE_MODULE_INIT_TAIL: case PARTICLE_MODULE_INIT_CLOUD: case PARTICLE_MODULE_INIT_LIGHT_OMNI:
-				case PARTICLE_MODULE_COLOR_GRAPH: case PARTICLE_MODULE_COLOR_LERP: case PARTICLE_MODULE_INTENSITY_GRAPH: case PARTICLE_MODULE_SIZE_GRAPH:
+				case PARTICLE_MODULE_COLOR_GRAPH: case PARTICLE_MODULE_COLOR_LERP: case PARTICLE_MODULE_INTENSITY_GRAPH: case PARTICLE_MODULE_EMISSIVE_GRAPH: case PARTICLE_MODULE_SIZE_GRAPH:
 				case PARTICLE_MODULE_SIZE_LERP: case PARTICLE_MODULE_ROTATION_GRAPH: case PARTICLE_MODULE_VELOCITY_GRAPH: case PARTICLE_MODULE_GRAVITY:
 				case PARTICLE_MODULE_PHYSICS_RAY_CAST: case PARTICLE_MODULE_TEST_BIRTH: case PARTICLE_MODULE_TEST_DEATH: case PARTICLE_MODULE_TEST_IMPACT:
 					break;
@@ -722,8 +812,8 @@ namespace zonetool::iw7::converter::h1::particle_system
 				elem->elemLitType = target::FX_ELEM_LIT_TYPE_LIGHTGRID_SPAWN_SINGLE;
 				elem->flags = static_cast<target::FxElemDefFlags>(elem->flags | target::FX_ELEM_RECEIVE_DYNAMIC_LIGHT);
 				elem->lightingFrac = 255;
-				elem->hdrLightingFrac = 2.5f;
-				elem->emissiveScaleScale = source.find(PARTICLE_MODULE_INTENSITY_GRAPH, &ParticleModuleTypeDef::intensityGraph) ? 1.0f : 0.0f;
+				elem->hdrLightingFrac = 2.0f * std::numbers::pi_v<float>;
+				elem->emissiveScaleScale = source.modules.contains(PARTICLE_MODULE_EMISSIVE_GRAPH) ? 1.0f : 0.0f;
 			}
 			else if (is_sprite(elem->elemType))
 			{

@@ -1579,6 +1579,11 @@ rotate_object()
 			return zombies_map(t7_bsp_name) ? name + "_" + map_name(t7_bsp_name) : name; // the base map owns the plain name
 		}
 
+		std::vector<const XModel*> placed_entity_models(const MapEnts* map_ents)
+		{
+			return placed_models(nullptr, map_ents);
+		}
+
 		bool remember(const XAssetType type, void* header)
 		{
 			if (!header)

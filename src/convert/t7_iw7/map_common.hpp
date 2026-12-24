@@ -39,6 +39,8 @@ namespace zonetool::t7
 
 		std::string world_asset_name(const std::string& name, const std::string& t7_bsp_name);
 
+		std::vector<const XModel*> placed_entity_models(const MapEnts* map_ents);
+
 		bool remember(XAssetType type, void* header);
 		bool only_map_assets();
 		std::string convert_pending();

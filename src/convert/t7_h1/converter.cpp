@@ -7,6 +7,7 @@
 #include <t7/xpak.hpp>
 #include <t7/zone/loader.hpp>
 #include <t7_iw7/include.hpp>
+#include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/exposure_zones.hpp>
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/world_material.hpp>
@@ -29,6 +30,7 @@ namespace zonetool::convert::t7_h1
 
 		const source::GfxWorld* world;
 		const source::NavMeshData* navmesh;
+		const source::MapEnts* map_ents;
 		std::vector<const source::XModel*> models;
 		std::vector<const source::Material*> volume_decals;
 		std::vector<used_material> used_materials;
@@ -40,6 +42,9 @@ namespace zonetool::convert::t7_h1
 			{
 			case source::ASSET_TYPE_GFXWORLD:
 				world = static_cast<const source::GfxWorld*>(header);
+				break;
+			case source::ASSET_TYPE_MAP_ENTS:
+				map_ents = static_cast<const source::MapEnts*>(header);
 				break;
 			case source::ASSET_TYPE_NAVMESH:
 				navmesh = static_cast<const source::NavMeshData*>(header);
@@ -107,6 +112,11 @@ namespace zonetool::convert::t7_h1
 			for (const auto* material : volume_decals)
 			{
 				add_material(material, material->name, false);
+			}
+
+			for (const auto* model : stage::map::placed_entity_models(map_ents))
+			{
+				add_model_materials(model);
 			}
 
 			for (const auto* model : models)
