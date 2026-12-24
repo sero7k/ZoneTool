@@ -1046,7 +1046,7 @@ namespace zonetool::t8
 	{
 		std::uint32_t offset;
 		std::uint32_t size;
-		char __pad0[0x4];
+		char unknown8[0x38];
 	};
 
 	struct MaterialDataEntries
