@@ -185,17 +185,17 @@ namespace zonetool::t7::converter::h1::world_light
 		this->fit_charts();
 	}
 
-	unsigned int lightmap_atlas::height() const
+	unsigned int lightmap_atlas::get_height() const
 	{
 		return this->height_;
 	}
 
-	const std::vector<lightmap_chart>& lightmap_atlas::charts() const
+	const std::vector<lightmap_chart>& lightmap_atlas::get_charts() const
 	{
 		return this->charts_;
 	}
 
-	const lightmap_triangle& lightmap_atlas::triangle(const unsigned int index) const
+	const lightmap_triangle& lightmap_atlas::get_triangle(const unsigned int index) const
 	{
 		return this->triangles_[index];
 	}

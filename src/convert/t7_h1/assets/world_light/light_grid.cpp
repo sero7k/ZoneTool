@@ -483,7 +483,6 @@ namespace zonetool::t7::converter::h1::world_light
 		const auto fallback = get_fallback(samples, build, scene);
 
 		auto& grid = build.world->lightGrid;
-		grid.lastSunPrimaryLightIndex = 1;
 		grid.stageCount = 1;
 		grid.stageLightingContrastGain = build.allocator.allocate<float>();
 		*grid.stageLightingContrastGain = 0.3f;

@@ -70,9 +70,9 @@ namespace zonetool::t7::converter::h1::world_light
 
 		lightmap_atlas(const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene);
 
-		unsigned int height() const;
-		const std::vector<lightmap_chart>& charts() const;
-		const lightmap_triangle& triangle(unsigned int index) const;
+		unsigned int get_height() const;
+		const std::vector<lightmap_chart>& get_charts() const;
+		const lightmap_triangle& get_triangle(unsigned int index) const;
 		std::vector<chart_sample> rasterize(const lightmap_chart& chart, unsigned int resolution) const; // samples for each texel side
 		void write_coordinates(std::vector<gfxworld::world_surface>& surfaces) const;
 
