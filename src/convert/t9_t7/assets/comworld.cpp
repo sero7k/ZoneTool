@@ -161,6 +161,7 @@ namespace zonetool::t9::converter::t7::comworld
 			float strength = 1.0f;
 			float apex_offset = 0.0f;
 			vec3 middle{}; // of the lit box from the axis of the light
+			bool is_rectangle = false;
 		};
 
 		struct box_side
@@ -342,6 +343,113 @@ namespace zonetool::t9::converter::t7::comworld
 			return target_sum > 0.0f ? std::min(source_sum / target_sum, 1.0f) : 1.0f;
 		}
 
+		vec3 get_box_corner(const ComPrimaryLight& light, const int corner) // from the origin of the light
+		{
+			vec3 point{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto positive = (corner >> axis & 1) != 0;
+				const auto distance = get_box_side(light, axis, positive).distance * (positive ? 1.0f : -1.0f);
+				for (auto i = 0; i < 3; i++)
+				{
+					point[i] += light.boxAxes[axis][i] * distance;
+				}
+			}
+
+			return point;
+		}
+
+		struct box_outline // seen from the apex of the cone, in tangents
+		{
+			vec3 right;
+			std::array<float, 2> low;
+			std::array<float, 2> high;
+		};
+
+		std::optional<box_outline> get_box_outline(const ComPrimaryLight& light, const spot_shape& shape)
+		{
+			const auto turns = 45;
+			const auto widest = shape.tangents[0];
+			const auto up = cross(shape.right, shape.forward);
+			std::optional<box_outline> smallest;
+			auto smallest_area = 4.0f * widest * widest;
+			for (auto turn = 0; turn < turns; turn++)
+			{
+				const auto angle = static_cast<float>(turn) / turns * std::numbers::pi_v<float> / 2.0f;
+				vec3 right{};
+				for (auto i = 0; i < 3; i++)
+				{
+					right[i] = shape.right[i] * std::cos(angle) + up[i] * std::sin(angle);
+				}
+
+				const vec3 sides[2]{right, cross(right, shape.forward)};
+				box_outline outline{right, {widest, widest}, {-widest, -widest}};
+				for (auto corner = 0; corner < 8; corner++)
+				{
+					const auto point = get_box_corner(light, corner);
+					const auto depth = dot(point, shape.forward) + shape.apex_offset;
+					if (depth < 1.0f) // the apex is in the box
+					{
+						return {};
+					}
+
+					for (auto i = 0; i < 2; i++)
+					{
+						const auto tangent = std::clamp(dot(point, sides[i]) / depth, -widest, widest);
+						outline.low[i] = std::min(outline.low[i], tangent);
+						outline.high[i] = std::max(outline.high[i], tangent);
+					}
+				}
+
+				const auto area = (outline.high[0] - outline.low[0]) * (outline.high[1] - outline.low[1]);
+				if (area < smallest_area)
+				{
+					smallest_area = area;
+					smallest = outline;
+				}
+			}
+
+			return smallest;
+		}
+
+		void cut_to_box(spot_shape& shape, const ComPrimaryLight& light) // T9 cuts the cone at the box (0066_19ABC)
+		{
+			const auto outline = get_box_outline(light, shape);
+			if (!outline)
+			{
+				return;
+			}
+
+			auto ramp = std::numeric_limits<float>::max();
+			for (auto side = 0; side < 6; side++)
+			{
+				ramp = std::min(ramp, get_box_side(light, side / 2, side % 2 == 0).ramp);
+			}
+
+			const auto depth = (shape.near_distance + shape.far_distance) * 0.5f + shape.apex_offset;
+			std::array<float, 2> tangents{};
+			for (auto i = 0; i < 2; i++)
+			{
+				tangents[i] = std::max({std::abs(outline->low[i]), std::abs(outline->high[i]), 0.1f / depth});
+			}
+
+			if (tangents[0] * tangents[1] > 0.7f * shape.tangents[0] * shape.tangents[1]) // the circle is the smaller one
+			{
+				return;
+			}
+
+			for (auto i = 0; i < 2; i++)
+			{
+				const auto cone_edge = shape.tangents[i] * shape.inner_scales[i];
+				const auto box_edge = tangents[i] - ramp / depth;
+				shape.inner_scales[i] = std::clamp(std::min(cone_edge, box_edge) / tangents[i], 0.02f, 0.999f);
+			}
+
+			shape.right = outline->right;
+			shape.tangents = tangents;
+			shape.is_rectangle = true;
+		}
+
 		spot_shape get_boxed_shape(const ComPrimaryLight& light)
 		{
 			auto shape = get_cone_shape(light);
@@ -365,6 +473,7 @@ namespace zonetool::t9::converter::t7::comworld
 			{
 				shape.near_distance = std::max(-get_range_on_axis(light, back), 0.0f);
 				shape.far_distance = std::max(get_range_on_axis(light, shape.forward), shape.near_distance + 1.0f);
+				cut_to_box(shape, light);
 				return shape;
 			}
 
@@ -545,6 +654,7 @@ namespace zonetool::t9::converter::t7::comworld
 		void fill_box(spot_shape& shape, const ComPrimaryLight& light) // a rectangle over the T9 box, its middle can lie beside the lamp
 		{
 			const auto softness = 0.3f;
+			shape.is_rectangle = true;
 			const auto depth = shape.far_distance - shape.near_distance;
 			shape.apex_offset = std::max(depth, shape.apex_offset);
 			shape.middle = get_box_middle(light, shape.forward);
@@ -698,19 +808,18 @@ namespace zonetool::t9::converter::t7::comworld
 			auto& light = converted.config;
 
 			auto shape = source.isBoxed ? get_boxed_shape(source) : get_cone_shape(source);
-			const auto fills_box = is_box_filling(source);
 			if (!source.isBoxed)
 			{
 				fit_range(shape, source);
 			}
-			else if (fills_box)
+			else if (is_box_filling(source))
 			{
 				fill_box(shape, source);
 			}
 			else
 			{
 				shape.strength = source.type == COM_PRIMARY_LIGHT_TYPE_AREA ? get_emitter_share(source) : 1.0f;
-				if (has_shadow(source))
+				if (has_shadow(source) && !shape.is_rectangle)
 				{
 					fit_box(shape, source);
 				}
@@ -763,7 +872,7 @@ namespace zonetool::t9::converter::t7::comworld
 			light.cosHalfFov = cos_outer;
 			light.cosHalfCull = cos_outer;
 			light.finalCosHalfFov = cos_outer;
-			light.roundness = fills_box ? 0.0f : 1.0f; // 0 is a rectangle (sub_141C4F6A0)
+			light.roundness = shape.is_rectangle ? 0.0f : 1.0f; // 0 is a rectangle (sub_141C4F6A0)
 			for (auto i = 0; i < 2; i++)
 			{
 				const auto width = shape.tangents[i] / widest; // the casters take it too (sub_141C4C5F0)
