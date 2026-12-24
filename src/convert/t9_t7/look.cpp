@@ -36,6 +36,7 @@ namespace zonetool::t9::converter::t7
 				{"effect_flash", &settings.effect_flash},
 				{"lens_flare", &settings.lens_flare},
 				{"native_sea", &settings.native_sea},
+				{"probe_blur", &settings.probe_blur},
 			};
 
 			for (const auto& entry : utils::string::split(utils::flags::get_flag("look").value_or(""), ','))

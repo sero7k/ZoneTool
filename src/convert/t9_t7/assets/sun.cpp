@@ -397,7 +397,7 @@ namespace zonetool::t9::converter::t7::sun
 				first_level = 0;
 			}
 
-			const auto blurred = copy_blocks ? match_probe_blur(*cube, first_level) : std::nullopt;
+			const auto blurred = copy_blocks && get_look().probe_blur > 0.0f ? match_probe_blur(*cube, first_level) : std::nullopt;
 			std::vector<std::string> levels(reflection_probe_levels);
 			for (auto level = 0u; level < reflection_probe_levels; level++)
 			{
