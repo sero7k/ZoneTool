@@ -152,6 +152,11 @@ namespace zonetool::t7::converter::h1::xmodel
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
 			const auto lods = get_lods(asset, bones, allocator);
+			if (asset->numSubmodels)
+			{
+				ZONETOOL_WARNING("XModel \"%s\": %d submodels are left out", name.data(), asset->numSubmodels);
+			}
+
 			auto* new_asset = allocator.allocate<target::XModel>();
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
@@ -181,6 +186,24 @@ namespace zonetool::t7::converter::h1::xmodel
 			target::xmodel::dump(new_asset);
 			add_csv_row("xmodel", name);
 			converted_models++;
+		}
+
+		void use_scene_anims(const MapEnts* map_ents)
+		{
+			if (!map_ents || !map_ents->entityString)
+			{
+				return;
+			}
+
+			const std::string text(map_ents->entityString, strnlen(map_ents->entityString, map_ents->numEntityChars));
+			for (const auto& entity : stage::map_entities::parse(text))
+			{
+				for (const auto& spawn : stage::map::auto_run_scene(entity))
+				{
+					use(spawn.model);
+					xanim::use(spawn.anim, true);
+				}
+			}
 		}
 	}
 
@@ -219,6 +242,7 @@ namespace zonetool::t7::converter::h1::xmodel
 
 	void finish(const map_source& source)
 	{
+		use_scene_anims(source.map_ents);
 		if (const auto* world = source.gfx_world)
 		{
 			for (auto i = 0u; i < world->dpvs.smodelCount; i++)
@@ -230,12 +254,6 @@ namespace zonetool::t7::converter::h1::xmodel
 		for (const auto* model : stage::map::placed_entity_models(source.map_ents))
 		{
 			use(model);
-		}
-
-		std::ranges::for_each(source.models, use);
-		for (const auto* anim : source.anims)
-		{
-			xanim::use(anim);
 		}
 
 		ZONETOOL_INFO("XModels: %u of %zu converted", converted_models, names.size());

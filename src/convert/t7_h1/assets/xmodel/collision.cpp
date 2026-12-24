@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include <numbers>
 #include "collision.hpp"
 
 #include <iw7_h1/include.hpp>
@@ -6,7 +7,6 @@
 #include <h1/assets/physcollmap.hpp>
 #include <h1/assets/physpreset.hpp>
 
-#include <numbers>
 
 namespace zonetool::t7::converter::h1::xmodel::collision
 {
