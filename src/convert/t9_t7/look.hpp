@@ -11,7 +11,9 @@ namespace zonetool::t9::converter::t7
 		float sun_glow = 0.03f;
 		std::array<float, 3> sun_light{1.246f, 0.985f, 0.742f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
-		float exposure = 1.95f; // Cold War pictures of Standoff, Nuketown, Raid and Hijacked
+		float exposure = 1.47f; // Cold War pictures of Standoff, Nuketown, Raid and Hijacked
+		float shade = 0.3f;
+		float shade_limit = 1.8f;
 		float sun_haze = 0.35f;
 		float highlight_knee = 0.75f;
 		float highlight_range = 0.25f;
