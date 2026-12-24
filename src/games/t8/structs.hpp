@@ -1401,7 +1401,11 @@ namespace zonetool::t8
 		std::uint8_t (*triangles)[0x30];
 		HavokBlobPointer* blob;
 		std::uint32_t triangleCount;
-		char unknown14[0x24];
+		float mins[3];
+		float maxs[3];
+		std::int32_t boneIndex;
+		std::uint32_t contents;
+		std::uint32_t surfaceFlags;
 	};
 
 	assert_sizeof(XModelCollisionSurface, 0x38);
@@ -2240,9 +2244,7 @@ namespace zonetool::t8
 	{
 		float normal[3];
 		float dist;
-		std::uint8_t type;
-		std::uint8_t signbits;
-		std::uint8_t pad[2];
+		std::uint32_t material;
 	};
 
 	struct cLeafBrushNode_s
@@ -2264,9 +2266,21 @@ namespace zonetool::t8
 
 	struct cbrush_t
 	{
-		cplane_s* planes;
+		cplane_s* planes; // without the axial ones
 		float (*verts)[3];
-		char unknown10[0x30];
+		float mins[3];
+		std::uint32_t contents;
+		float maxs[3];
+		std::uint16_t axialMaterials[2][3];
+		std::uint16_t vertCount;
+		std::uint16_t planeCount;
+		char unknown3C[0x4];
+	};
+
+	struct ClipMaterial
+	{
+		std::uint32_t surfaceFlags;
+		std::uint32_t contents;
 	};
 
 	struct ClipInfo
@@ -2284,13 +2298,55 @@ namespace zonetool::t8
 		std::uint32_t numBrushes;
 		cbrush_t* brushes;
 		std::uint32_t materialCount;
-		std::uint32_t (*materials)[2];
+		ClipMaterial* materials;
 	};
+
+	struct CollisionAabbTree
+	{
+		float mins[3];
+		float maxs[3];
+		std::uint32_t firstTriangle;
+		std::uint32_t firstVertex;
+		std::uint8_t triangleCount;
+		std::uint8_t vertexCount;
+		std::uint16_t material;
+	};
+
+	assert_sizeof(CollisionAabbTree, 0x24);
+
+	struct cLeaf_s
+	{
+		std::int32_t firstCollAabbIndex;
+		std::uint32_t brushContents;
+		std::uint32_t terrainContents;
+		float mins[3];
+		float maxs[3];
+		char unknown24[0x4];
+		std::uint32_t leafBrushNode;
+		char unknown2C[0xC];
+	};
+
+	assert_sizeof(cLeaf_s, 0x38);
+
+	struct cmodel_t
+	{
+		float mins[3];
+		float maxs[3];
+		float radius;
+		char unknown1C[0x4];
+		cLeaf_s leaf;
+	};
+
+	assert_sizeof(cmodel_t, 0x58);
 
 	struct cStaticModel_s
 	{
 		XModel* xmodel;
-		char unknown8[0x4C];
+		std::uint32_t contents;
+		float origin[3];
+		float invScaledAxis[3][3];
+		float absmin[3];
+		float absmax[3];
 		scr_string_t targetname;
 		char unknown58[0x8];
 	};
@@ -2385,17 +2441,17 @@ namespace zonetool::t8
 		std::uint32_t numNodes;
 		std::uint8_t (*nodes)[0x18];
 		std::uint32_t numLeafs;
-		std::uint8_t (*leafs)[0x38];
+		cLeaf_s* leafs;
 		std::uint32_t vertCount;
 		float (*verts)[3];
 		std::uint32_t triCount;
 		std::uint32_t (*triIndices)[3];
-		std::uint32_t unknown90Count;
-		std::uint8_t (*unknown98)[0x24];
+		std::uint32_t aabbTreeCount;
+		CollisionAabbTree* aabbTrees;
 		std::uint32_t dataBlockCount;
 		ClipMapDataBlock* dataBlocks;
 		std::uint32_t numSubModels;
-		std::uint8_t (*cmodels)[0x58];
+		cmodel_t* cmodels;
 		char unknownC0[0x8];
 		cbrush_t* box_brush;
 		char box_model[0x58];

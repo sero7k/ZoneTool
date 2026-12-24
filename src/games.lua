@@ -67,8 +67,10 @@ games = {
 	converter_requires = {
 		s1_h2 = {"h1"},
 		s1_s2 = {"h1"},
+		t8_t7 = {"t9"},
 	},
 	converter_stages = {
+		t8_t7 = {"t8_t9", "t9_t7"},
 		iw3_h1 = {"iw3_iw4", "iw4_iw5", "iw5_h1"},
 		iw3_iw6 = {"iw3_iw4", "iw4_iw5", "iw5_iw6"},
 		iw3_iw7 = {"iw3_iw4", "iw4_iw5", "iw5_iw7"},
@@ -145,6 +147,11 @@ games = {
 			gsc_tool.import_engine("iw8")
 		end,
 		t9_t7 = function()
+			dependencies.use(opus, flac)
+			gsc_tool.import_arc()
+		end,
+		t8_t7 = function()
+			games.dependencies.t9()
 			dependencies.use(opus, flac)
 			gsc_tool.import_arc()
 		end,

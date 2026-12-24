@@ -1,87 +1,39 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 
-#include <t7/zone/loader.hpp>
+#include <t9_t7/look.hpp>
+#include <t8/xpak.hpp>
+#include <t9/xpak.hpp>
 
 #include <game.hpp>
 
-namespace zonetool::t8::converter::t7
+namespace zonetool::convert::t9_t7
 {
-	namespace
-	{
-		std::vector<std::string> csv_rows;
-		std::set<std::pair<zonetool::t7::XAssetType, std::string>> written;
-	}
-
-	void write_asset(const zonetool::t7::XAssetType type, void* header, const std::string& name)
-	{
-		const auto data = zonetool::t7::write_converted_asset_file({type, header});
-
-		filesystem::file file(zonetool::t7::get_asset_file_path(type, name));
-		file.open("wb");
-		file.write(data);
-		file.close();
-
-		csv_rows.emplace_back(std::format("{},{}", zonetool::t7::type_to_string(type), name));
-	}
-
-	void write_stream(const std::uint64_t key, const std::string& data)
-	{
-		filesystem::file file(std::format("streams/{:016x}.bin", key));
-		file.open("wb");
-		file.write(data);
-		file.close();
-	}
-
-	bool mark_written(const zonetool::t7::XAssetType type, const std::string& name)
-	{
-		return written.emplace(type, name).second;
-	}
-
-	std::uint32_t hash_name(const std::string& name)
-	{
-		std::uint32_t hash{};
-		for (const auto c : name)
-		{
-			hash = hash * 33 ^ static_cast<std::uint8_t>(c);
-		}
-
-		return hash;
-	}
-
-	void write_csv(const std::string& zone_name)
-	{
-		std::string text = "template,mp_nuketown_x\n";
-		for (const auto& row : csv_rows)
-		{
-			text += row + "\n";
-		}
-
-		filesystem::file file(std::format("zone_source/{}.csv", zone_name));
-		file.open("wb");
-		file.write(text);
-		file.close();
-	}
-
-	void clear_csv()
-	{
-		csv_rows.clear();
-		written.clear();
-	}
+	const converter& definition();
 }
 
 namespace zonetool::convert::t8_t7
 {
 	namespace
 	{
-		std::map<zonetool::t8::XAssetType, std::size_t> skipped_assets;
-		const zonetool::t8::EntityList* zone_entities;
-		const zonetool::t8::TriggerList* zone_triggers;
+		namespace source = zonetool::t8;
+		namespace middle = zonetool::t9;
+
+		std::map<source::XAssetType, std::size_t> skipped_assets;
+		const source::GfxWorld* zone_world;
+		const source::Lighting* zone_lighting;
+		const source::ComWorld* zone_lights;
+		const source::ClipMap* zone_clip_map;
+		const source::EntityList* zone_entities;
+		const source::TriggerList* zone_triggers;
 
 		void clear()
 		{
-			zonetool::t8::converter::t7::clear_csv();
 			skipped_assets.clear();
+			zone_world = nullptr;
+			zone_lighting = nullptr;
+			zone_lights = nullptr;
+			zone_clip_map = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 		}
@@ -90,48 +42,185 @@ namespace zonetool::convert::t8_t7
 		{
 			switch (type)
 			{
-			case zonetool::t8::ASSET_TYPE_PHYSPRESET:
-				zonetool::t8::converter::t7::physpreset::dump(static_cast<const zonetool::t8::PhysPreset*>(header));
+			case source::ASSET_TYPE_GFX_MAP:
+				zone_world = static_cast<const source::GfxWorld*>(header);
 				break;
-			case zonetool::t8::ASSET_TYPE_IMAGE:
-				zonetool::t8::converter::t7::image::dump(static_cast<const zonetool::t8::GfxImage*>(header));
+			case source::ASSET_TYPE_LIGHTING:
+				zone_lighting = static_cast<const source::Lighting*>(header);
 				break;
-			case zonetool::t8::ASSET_TYPE_XMODEL:
-				zonetool::t8::converter::t7::xmodel::dump(static_cast<const zonetool::t8::XModel*>(header));
+			case source::ASSET_TYPE_COM_MAP:
+				zone_lights = static_cast<const source::ComWorld*>(header);
 				break;
-			case zonetool::t8::ASSET_TYPE_XMODELMESH:
+			case source::ASSET_TYPE_COL_MAP:
+				zone_clip_map = static_cast<const source::ClipMap*>(header);
 				break;
-			case zonetool::t8::ASSET_TYPE_ENTITYLIST:
-				zone_entities = static_cast<const zonetool::t8::EntityList*>(header);
+			case source::ASSET_TYPE_ENTITYLIST:
+				zone_entities = static_cast<const source::EntityList*>(header);
 				break;
-			case zonetool::t8::ASSET_TYPE_TRIGGERLIST:
-				zone_triggers = static_cast<const zonetool::t8::TriggerList*>(header);
+			case source::ASSET_TYPE_TRIGGERLIST:
+				zone_triggers = static_cast<const source::TriggerList*>(header);
 				break;
+			case source::ASSET_TYPE_XMODEL:
+			case source::ASSET_TYPE_XMODELMESH:
+			case source::ASSET_TYPE_MATERIAL:
+			case source::ASSET_TYPE_TECHSET:
+			case source::ASSET_TYPE_IMAGE:
+				break; // the map converts what it uses
 			default:
-				skipped_assets[static_cast<zonetool::t8::XAssetType>(type)]++;
+				skipped_assets[static_cast<source::XAssetType>(type)]++;
 				break;
 			}
 		}
 
-		void setup([[maybe_unused]] const std::filesystem::path& target_game_path)
+		void setup(const std::filesystem::path& target_game_path)
 		{
 			clear();
+			middle::xpak::set_reader(source::xpak::read);
+			middle::converter::t7::set_source_game("Black Ops 4");
+			middle::converter::t7::look_settings look; // T8 draws with the light law of BO3, no matches with Cold War
+			look.sky_light = {1.0f, 1.0f, 1.0f};
+			look.sky_picture = 1.0f;
+			look.sun_light = {1.0f, 1.0f, 1.0f};
+			look.direct_light = 1.0f;
+			look.sun_haze = 1.0f;
+			middle::converter::t7::set_default_look(look);
+			source::converter::t9::material::set_reflection_writer([](const std::uint8_t* bytecode, const source::converter::t9::material::reflection& reflection)
+			{
+				middle::converter::t7::material::set_reflection(bytecode, {reflection.constant_buffers, reflection.texture_names, reflection.color_mask});
+			});
+			t9_t7::definition().setup(target_game_path);
+		}
+
+		void set_probe_volume()
+		{
+			const auto* volume = source::converter::t9::lighting::find_probe_volume(zone_lighting);
+			if (!volume || !volume->images[0] || !volume->pixelData)
+			{
+				return;
+			}
+
+			const auto& pixels = *volume->pixelData;
+			auto data = pixels.streaming ? source::xpak::read(pixels.streamKey, pixels.size) : std::optional(std::string(reinterpret_cast<const char*>(pixels.data), pixels.size));
+			if (!data)
+			{
+				ZONETOOL_WARNING("light grid: the stream 0x%llX of 0x%X bytes is not in an xpak", static_cast<unsigned long long>(pixels.streamKey), pixels.size);
+				return;
+			}
+
+			const auto& image = *source::converter::t9::resolve(source::ASSET_TYPE_IMAGE, volume->images[0]);
+			middle::converter::t7::sun::set_probe_volume({{image.width, image.height, image.depth}, static_cast<DXGI_FORMAT>(image.format), std::move(*data)});
+		}
+
+		void add_assets(const source::converter::t9::converted_assets& assets, const std::map<const void*, std::pair<middle::XAssetType, std::string>>& names)
+		{
+			for (const auto& [asset, name] : names)
+			{
+				if (const auto found = assets.known.find(asset); found != assets.known.end())
+				{
+					db_add_asset(name.first, name.second, found->second);
+				}
+			}
+		}
+
+		void convert_map(const std::string& zone_name)
+		{
+			source::converter::t9::converted_assets assets;
+			auto* lighting = source::converter::t9::lighting::convert(zone_lighting, zone_lights, assets);
+			auto* districts = source::converter::t9::gfxworld::convert(zone_world, zone_clip_map, lighting, assets);
+			if (zone_clip_map)
+			{
+				for (auto i = 0u; i < zone_clip_map->numStaticModels; i++)
+				{
+					source::converter::t9::xmodel::convert(zone_clip_map->staticModelList[i].xmodel, assets);
+				}
+
+				middle::converter::t7::set_native_collision(source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, assets));
+			}
+
+			set_probe_volume();
+
+			auto models = std::make_shared<std::unordered_map<const middle::XModel*, const source::XModel*>>();
+			std::map<const void*, std::pair<middle::XAssetType, std::string>> names;
+			db_enum_assets(source::ASSET_TYPE_XMODEL, [&](void* header)
+			{
+				const auto* model = static_cast<const source::XModel*>(header);
+				names.try_emplace(model, middle::ASSET_TYPE_XMODEL, xhash_name(model->name));
+				if (const auto found = assets.known.find(model); found != assets.known.end())
+				{
+					models->emplace(static_cast<const middle::XModel*>(found->second), model);
+				}
+			});
+			db_enum_assets(source::ASSET_TYPE_MATERIAL, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_MATERIAL, xhash_name(static_cast<const source::Material*>(header)->name));
+			});
+			db_enum_assets(source::ASSET_TYPE_IMAGE, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_IMAGE, xhash_name(static_cast<const source::GfxImage*>(header)->name));
+			});
+
+			middle::converter::t7::xmodel::set_collision_reader([models](zonetool::t7::XModel& converted, const middle::XModel* model, utils::memory::allocator& allocator)
+			{
+				const auto found = models->find(model);
+				source::converter::t7::clipmap::add_model_collision(converted, found != models->end() ? found->second : nullptr, allocator);
+			});
+
+			db_clear(); // the asset types of the two games have the same numbers
+			add_assets(assets, names);
+
+			const auto& next = t9_t7::definition();
+			next.dump_asset(middle::ASSET_TYPE_DISTRICTS, districts);
+			middle::EntityList entities{};
+			middle::TriggerList triggers{};
+			static_assert(sizeof(middle::TriggerGroup) == sizeof(source::TriggerGroup) && sizeof(middle::TriggerEntry) == sizeof(source::TriggerEntry)
+				&& offsetof(middle::TriggerEntry, value) == offsetof(source::TriggerEntry, value));
+			if (zone_entities)
+			{
+				entities.groupCount = zone_entities->groupCount;
+				entities.groups = reinterpret_cast<middle::TriggerGroup*>(zone_entities->groups);
+				next.dump_asset(middle::ASSET_TYPE_ENTITYLIST, &entities);
+			}
+
+			if (zone_triggers)
+			{
+				triggers.modelCount = zone_triggers->modelCount;
+				triggers.models = reinterpret_cast<middle::TriggerModel*>(zone_triggers->models);
+				triggers.hullCount = zone_triggers->hullCount;
+				triggers.hulls = reinterpret_cast<middle::TriggerHull*>(zone_triggers->hulls);
+				triggers.slabCount = zone_triggers->slabCount;
+				triggers.slabs = reinterpret_cast<middle::TriggerSlab*>(zone_triggers->slabs);
+				triggers.groupCount = zone_triggers->groupCount;
+				triggers.groups = reinterpret_cast<middle::TriggerGroup*>(zone_triggers->groups);
+				next.dump_asset(middle::ASSET_TYPE_TRIGGERLIST, &triggers);
+			}
+
+			next.finish(zone_name);
+			middle::converter::t7::set_native_collision({});
+			middle::converter::t7::xmodel::set_collision_reader({});
 		}
 
 		void finish(const std::string& zone_name)
 		{
-			if (zone_entities || zone_triggers)
-			{
-				zonetool::t8::converter::t7::mapents::dump(zone_entities, zone_triggers, zone_name);
-			}
-
 			for (const auto& [type, count] : skipped_assets)
 			{
-				ZONETOOL_WARNING("%zu assets of type %s are not converted", count, zonetool::t8::type_to_string(type));
+				ZONETOOL_WARNING("%zu assets of type %s are not converted", count, source::type_to_string(type));
 			}
 
-			zonetool::t8::converter::t7::write_csv(zone_name);
+			if (zone_world)
+			{
+				convert_map(zone_name);
+			}
+			else
+			{
+				ZONETOOL_WARNING("zone \"%s\": no world, only maps are converted", zone_name.data());
+			}
+
 			clear();
+		}
+
+		std::vector<std::string> required_zones([[maybe_unused]] const std::string& zone_name)
+		{
+			return {"core_common", "mp_common"};
 		}
 	}
 
@@ -144,6 +233,7 @@ namespace zonetool::convert::t8_t7
 			.dump_asset = dump_asset,
 			.setup = setup,
 			.finish = finish,
+			.required_zones = required_zones,
 		};
 
 		return t8_t7;

@@ -175,7 +175,7 @@ namespace zonetool::t8
 		read_memmapped_array(reader, asset->leafs, 7, asset->numLeafs);
 		read_memmapped_array(reader, asset->verts, 3, asset->vertCount);
 		read_memmapped_array(reader, asset->triIndices, 3, asset->triCount);
-		reader.read_array(asset->unknown98, 3, asset->unknown90Count);
+		reader.read_array(asset->aabbTrees, 3, asset->aabbTreeCount);
 
 		const auto blocks = reader.read_array(asset->dataBlocks, 7, asset->dataBlockCount);
 		for (auto i = 0u; blocks && i < asset->dataBlockCount; i++)
