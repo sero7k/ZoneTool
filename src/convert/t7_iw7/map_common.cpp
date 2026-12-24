@@ -344,9 +344,9 @@ namespace zonetool::t7
 							if (std::regex_search(entity, def_match, script_key))
 							{
 								if (const auto* def = find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, def_match[1].str().data());
-									def && def->model8 && def->model8->name)
+									def && def->model && def->model->name)
 								{
-									entry_model = def->model8;
+									entry_model = def->model;
 								}
 							}
 						}
