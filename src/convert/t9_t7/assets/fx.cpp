@@ -751,6 +751,27 @@ namespace zonetool::t9::converter::t7::fx
 		return {};
 	}
 
+	std::map<std::string, std::vector<placed_effect>> dump_exploders(const StaticLevelFxList* asset, const std::string_view prefix) // the names without the prefix
+	{
+		std::map<std::string, std::vector<placed_effect>> exploders;
+		for (auto i = 0u; asset && asset->effects && i < asset->effectCount; i++)
+		{
+			const auto& source = asset->effects[i];
+			for (auto k = 0u; source.targets && k < source.targetCount; k++)
+			{
+				const std::string_view target = source.targets[k].name ? source.targets[k].name : "";
+				const auto* effect = target.starts_with(prefix) ? resolve(ASSET_TYPE_FX, source.effect) : nullptr;
+				if (const auto name = effect ? dump(effect) : std::string{}; !name.empty())
+				{
+					exploders[std::string(target.substr(prefix.size()))].push_back({name, {source.origin[0], source.origin[1], source.origin[2]},
+						{source.angles[0], source.angles[1], source.angles[2]}, source.startOffsetMsec, source.scale});
+				}
+			}
+		}
+
+		return exploders;
+	}
+
 	std::vector<placed_effect> dump_placed(const StaticLevelFxList* asset, const std::string& map_name)
 	{
 		std::vector<placed_effect> placed;

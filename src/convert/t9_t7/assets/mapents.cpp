@@ -1195,6 +1195,14 @@ namespace zonetool::t9::converter::t7::mapents
 		return scenes;
 	}
 
+	std::vector<entity> find_vehicle_nodes(const EntityList* entities)
+	{
+		auto nodes = read_entities(entities);
+		std::erase_if(nodes, [](const entity& entity) { return !find_value(entity, "classname").starts_with("info_vehicle_node"); });
+		std::ranges::stable_partition(nodes, [](const entity& entity) { return find_value(entity, "targetname") == "train_start"; });
+		return nodes;
+	}
+
 	std::vector<placed_cable> find_cables(const EntityList* entities) // TODO: the zone does not hold the targets, the ends come from the target names
 	{
 		std::vector<rope_anchor> anchors;

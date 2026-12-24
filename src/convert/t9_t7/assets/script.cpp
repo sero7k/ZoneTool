@@ -255,6 +255,13 @@ function hide_prop_group( name, modes )
 	}
 )";
 
+		constexpr auto train_includes = R"(#using scripts\shared\clientfield_shared;
+#using scripts\mp\gametypes\_globallogic_utils;
+#using scripts\mp\killstreaks\_supplydrop;
+)";
+		constexpr auto train_field = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\" );\n";
+		constexpr auto train_field_client = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\", &set_train_dust, false, false );\n";
+
 		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
 		{
 			std::string text = "\nfunction set_flag_rings()\n{\n\tlevel.map_flag_rings = [];\n";
@@ -303,7 +310,7 @@ function get_flag_cap_indicator( flag, team )
 	}
 
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const std::string& map_name)
+		const bool has_vehicles, const train::scripts& train, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -336,8 +343,9 @@ function main()
 	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{5}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
-			groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
-			areas.empty() ? "" : "#using scripts\\shared\\_oob;\n");
+			groups.empty() ? "" : "\n\thide_prop_groups();", (train.server.empty() ? "" : train_field) + zones, areas + (train.server.empty() ? "" : "\n\tlevel thread run_train();"),
+			std::string(areas.empty() ? "" : "#using scripts\\shared\\_oob;\n") + (train.server.empty() ? "" : train_includes));
+		server += train.server;
 		if (!groups.empty())
 		{
 			server += make_group_script(groups, hide_group_server);
@@ -354,7 +362,7 @@ function main()
 			server += vehicle_script;
 		}
 
-		auto client = std::format(R"(#using scripts\codescripts\struct;
+		auto client = std::format(R"({4}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -363,9 +371,11 @@ function main()
 
 function main()
 {{
-	load::main();{1}{2}{3}
+{5}	load::main();{1}{2}{3}{6}
 }}
-)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera), groups.empty() ? "" : "\n\thide_prop_groups();");
+)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera), groups.empty() ? "" : "\n\thide_prop_groups();",
+			train.client.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n", train.client.empty() ? "" : train_field_client, train.client.empty() ? "" : "\n\trun_train();");
+		client += train.client;
 		if (!groups.empty())
 		{
 			client += make_group_script(groups, hide_group_client);

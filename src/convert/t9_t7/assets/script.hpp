@@ -1,8 +1,9 @@
 #pragma once
 #include "clipmap.hpp"
+#include "train.hpp"
 
 namespace zonetool::t9::converter::t7::script
 {
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		bool has_vehicles, const std::string& map_name);
+		bool has_vehicles, const train::scripts& train, const std::string& map_name);
 }

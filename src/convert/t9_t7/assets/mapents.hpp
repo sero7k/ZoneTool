@@ -103,6 +103,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::vector<destructible_prop> find_destructible_props(const EntityList* entities);
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
 	std::vector<placed_scene> find_scenes(const EntityList* entities);
+	std::vector<entity> find_vehicle_nodes(const EntityList* entities);
 	std::vector<placed_cable> find_cables(const EntityList* entities);
 	std::map<std::string, int> find_flag_rings(const TriggerList* triggers);
 	std::set<std::string> find_room_names(const TriggerList* triggers);
