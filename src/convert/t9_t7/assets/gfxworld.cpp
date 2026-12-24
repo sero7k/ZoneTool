@@ -34,6 +34,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 	{
 		namespace target = zonetool::t7;
 
+		const std::uint8_t water_surface_flags = 0x3; // stock biodome, havoc, ruins
 		const std::uint32_t umbra_surface = 0; // user id types (stock tomes)
 		const std::uint32_t umbra_static_model = 1;
 		const std::uint32_t umbra_volume_decal = 2; // sub_141C98810
@@ -98,6 +99,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return 0x89;
 			case material::world_list::trans:
 				return 0x41;
+			case material::world_list::water:
+				return water_surface_flags;
 			default:
 				return 0x99;
 			}
@@ -110,6 +113,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			case material::world_list::decal:
 				return 1;
 			case material::world_list::forward:
+			case material::world_list::water: // stock water is the end of the forward list
 				return 2;
 			case material::world_list::trans:
 				return 3;
@@ -206,7 +210,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 				selected.emplace_back(i, list, vertex_count);
 			}
 
-			std::ranges::stable_sort(selected, {}, [](const source_surface& surface) { return get_list_order(surface.list); });
+			std::ranges::stable_sort(selected, {}, [](const source_surface& surface)
+			{
+				return std::pair(get_list_order(surface.list), surface.list == material::world_list::water);
+			});
 
 			std::unordered_map<const Material*, target::Material*> materials;
 			for (const auto& entry : selected)
@@ -319,7 +326,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		void insert_surfaces(world_geometry& geometry, const int order, const std::vector<target::GfxSurface>& surfaces)
 		{
-			geometry.surfaces.insert(geometry.surfaces.begin() + geometry.list_end[order], surfaces.begin(), surfaces.end());
+			const auto first = geometry.surfaces.begin() + (order ? geometry.list_end[order - 1] : 0u);
+			auto place = geometry.surfaces.begin() + geometry.list_end[order];
+			if (!surfaces.empty() && surfaces.front().flags != water_surface_flags)
+			{
+				while (place != first && (place - 1)->flags == water_surface_flags)
+				{
+					--place;
+				}
+			}
+
+			geometry.surfaces.insert(place, surfaces.begin(), surfaces.end());
 			for (auto i = order; i < 4; i++)
 			{
 				geometry.list_end[i] += static_cast<unsigned int>(surfaces.size());
@@ -892,8 +909,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 					converted.center[i] = (converted.mins[i] + converted.maxs[i]) * 0.5f;
 				}
 
-				expand_bounds(geometry.mins, geometry.maxs, converted.mins);
-				expand_bounds(geometry.mins, geometry.maxs, converted.maxs);
+				const auto is_sea = xmodel::has_sea(model);
+				if (is_sea)
+				{
+					sea::limit_bounds(converted.placement.origin, converted.mins, converted.maxs);
+				}
+				else
+				{
+					expand_bounds(geometry.mins, geometry.maxs, converted.mins);
+					expand_bounds(geometry.mins, geometry.maxs, converted.maxs);
+				}
+
 				converted.model = found->second;
 				if (const auto* animation = siege::find_animation(source, instance.placement))
 				{
@@ -910,7 +936,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					converted.targetname = zonetool::SL_GetString(group->name.data());
 				}
 
-				converted.flags = 4; // stock majority (mp_nuketown_x 2421 of 4201)
+				converted.flags = is_sea ? target::STATIC_MODEL_NO_SHADOW : 4; // stock majority (mp_nuketown_x 2421 of 4201)
 				converted.umbraGateId = -1;
 				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
 				converted.scaledRadius = instance.placement.radius;
