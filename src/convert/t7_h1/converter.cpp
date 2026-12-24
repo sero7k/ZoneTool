@@ -7,6 +7,7 @@
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/mapents.hpp"
+#include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
 #include "assets/sound.hpp"
 #include "assets/world_light.hpp"
@@ -320,6 +321,8 @@ namespace zonetool::convert::t7_h1
 			{
 				throw std::runtime_error("not converted:" + failed);
 			}
+
+			target::pool_limits::check(zone_name);
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
