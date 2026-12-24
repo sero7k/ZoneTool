@@ -179,7 +179,6 @@ namespace zonetool::t7::converter::h1::attachment
 			fields.scale(OFFSET(hipSpreadDuckedMin), asset->hipSpreadMinScale);
 			fields.scale(OFFSET(hipSpreadProneMin), asset->hipSpreadMinScale);
 			fields.scale(OFFSET(hipSpreadStandMax), asset->hipSpreadMaxScale);
-			fields.scale(OFFSET(hipSpreadSprintMax), asset->hipSpreadMaxScale);
 			fields.scale(OFFSET(hipSpreadDuckedMax), asset->hipSpreadMaxScale);
 			fields.scale(OFFSET(hipSpreadProneMax), asset->hipSpreadMaxScale);
 			fields.scale_time(OFFSET(adsTransInTime), asset->adsTransInTimeScale);

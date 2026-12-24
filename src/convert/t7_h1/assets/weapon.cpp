@@ -386,8 +386,9 @@ namespace zonetool::t7::converter::h1::weapon
 			result->clipSize = asset->clipSize;
 			result->startAmmo = def->startAmmo * clips;
 			result->maxAmmo = def->maxAmmo * clips;
+			result->ammoDropStockMin = def->dropAmmoMin * clips;
+			result->ammoDropStockMax = def->dropAmmoMax * clips;
 			result->hipSpreadStandMax = def->hipSpreadMax;
-			result->hipSpreadSprintMax = def->hipSpreadMax;
 			result->adsViewKickMagMin = def->adsViewKickMinMagnitude;
 			result->hipViewKickMagMin = def->hipViewKickMinMagnitude;
 			result->canHoldBreath = def->holdBreathToSteady;
@@ -457,7 +458,6 @@ namespace zonetool::t7::converter::h1::weapon
 			result->adsDofPhysicalFstop = values.weap_class == target::WEAPCLASS_SNIPER ? 512.0f : 45.0f;
 			result->adsDofPhysicalFocusDistance = 10.0f;
 			result->autosimSpeedScale = 1.0f;
-			result->ammoDropStockMin = 1;
 			result->signatureDamage = 30;
 			result->signatureMidDamage = 30;
 			result->signatureMinDamage = 30;
