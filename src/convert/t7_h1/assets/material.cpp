@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
+#include "shader_join/water_flow.hpp"
 #include "shader_join/water_surface.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
@@ -48,6 +49,7 @@ namespace zonetool::t7::converter::h1::material
 			bool only_emission;
 			bool alpha_holds_glow;
 			bool unlit; // no light and no debug overrides
+			bool reads_depth; // water, blended over the scene
 		};
 
 		struct draw
@@ -169,6 +171,15 @@ namespace zonetool::t7::converter::h1::material
 					{
 						entry->second.bytecode = make_water(source, *program);
 						entry->second.program = std::move(program);
+						return entry->second;
+					}
+
+					if (program->find_cbuffer("$Globals") && program->find_binding("rColorRamp", binding_texture))
+					{
+						const auto& vertex = technique->drawMethods[1].vertexShader->prog.loadDef;
+						entry->second.bytecode = shader_join::make_water_volume(source, {reinterpret_cast<const char*>(vertex.program), vertex.programSize});
+						entry->second.program = std::move(program);
+						entry->second.reads_depth = true;
 						return entry->second;
 					}
 
@@ -424,6 +435,14 @@ namespace zonetool::t7::converter::h1::material
 
 		std::vector<techset::code_constant> get_code_constants(const source_shader& shader)
 		{
+			static const std::unordered_map<std::string, std::uint32_t> indices
+			{
+				{"gameTime", target::CONST_SRC_CODE_GAMETIME},
+				{"renderTargetSize", target::CONST_SRC_CODE_RENDER_TARGET_SIZE},
+				{"eyeOffset", target::CONST_SRC_CODE_EYEOFFSET},
+				{"zNear", target::CONST_SRC_CODE_ZNEAR},
+			};
+
 			std::vector<techset::code_constant> result;
 			const auto* binding = shader.program->find_binding("PerSceneConsts", binding_buffer);
 			const auto* desc = binding ? shader.program->find_cbuffer("PerSceneConsts") : nullptr;
@@ -431,13 +450,9 @@ namespace zonetool::t7::converter::h1::material
 			{
 				const auto& variable = desc->variables[i];
 				const auto row = variable.offset / static_cast<std::uint32_t>(sizeof(vec4_t));
-				if (variable.name == "gameTime")
+				if (const auto index = indices.find(variable.name); index != indices.end())
 				{
-					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(target::CONST_SRC_CODE_GAMETIME));
-				}
-				else if (variable.name == "renderTargetSize")
-				{
-					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(target::CONST_SRC_CODE_RENDER_TARGET_SIZE));
+					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(index->second));
 				}
 			}
 
@@ -526,6 +541,10 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.scene_depth = binding->bind_point;
 			}
+			if (const auto* binding = shader.reads_depth ? shader.program->find_binding("ifloatZScene", binding_texture) : nullptr)
+			{
+				result.water_depth = binding->bind_point;
+			}
 			result.code_constants = get_code_constants(shader);
 			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
 			{
@@ -568,6 +587,11 @@ namespace zonetool::t7::converter::h1::material
 					if (binding.input_type != binding_sampler || binding.bind_point != slot)
 					{
 						continue;
+					}
+
+					if (binding.name.ends_with("Clamp"))
+					{
+						return get_sampler_state(0) | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V;
 					}
 
 					const auto hash = hash_name(binding.name);
@@ -817,7 +841,7 @@ namespace zonetool::t7::converter::h1::material
 					return false;
 				}
 
-				convert(asset, name, shader, std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend, true, lit->decal}, model);
+				convert(asset, name, shader, std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal}, model);
 				return true;
 			}
 
