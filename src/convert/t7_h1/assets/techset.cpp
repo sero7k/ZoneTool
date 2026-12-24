@@ -21,7 +21,8 @@ namespace zonetool::t7::converter::h1::techset
 		{
 			if (source.model)
 			{
-				return source.decal || source.blend ? "mc_l_sm_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_t0c0n0sd0_nfwpf" : "mc_l_sm_r0c0n0sd0_nfwpf";
+				return source.decal || source.blend ? "mc_l_sm_lmpb_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_lmpb_t0c0n0sd0_nfwpf"
+					: "mc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
 			}
 
 			return source.decal || source.blend ? "wc_l_sm_lmpb_ndw_b0c0n0sd0om0_cltrans" : source.alpha_test ? "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf"
