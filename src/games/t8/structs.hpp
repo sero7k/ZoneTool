@@ -919,14 +919,34 @@ namespace zonetool::t8
 		MAPTYPE_CUBE_ARRAY = 5,
 	};
 
+	struct GfxImageFallback
+	{
+		std::uint8_t* pixels;
+		std::uint16_t pixelSize;
+		std::uint16_t width;
+		std::uint16_t height;
+		std::uint16_t unknownE;
+		std::uint32_t format;
+		std::uint64_t unknown18;
+	};
+
+	struct GfxImageStreamPart
+	{
+		std::uint64_t key;
+		char unknown8[0x18];
+		std::uint32_t packedEnd;
+		std::uint16_t width;
+		std::uint16_t height;
+	};
+
 	struct GfxImage
 	{
-		void* unknown0;
+		GfxImageFallback* fallback;
 		void* adapter;
 		void* unknown10;
 		std::uint8_t* pixels;
 		XHash name;
-		void* streamParts;
+		GfxImageStreamPart* streamParts;
 		char unknown38[0x20];
 		std::uint32_t flags;
 		std::uint32_t unknown5C;
@@ -1442,6 +1462,8 @@ namespace zonetool::t8
 	assert_sizeof(DestructibleStage, 0x50);
 	assert_sizeof(DestructiblePiece, 0x2D0);
 	assert_sizeof(CpuOcclusionEntry, 0x50);
+	assert_sizeof(GfxImageFallback, 0x20);
+	assert_sizeof(GfxImageStreamPart, 0x28);
 	assert_sizeof(MaterialShaderProgram, 0x28);
 	assert_sizeof(MaterialShaderSet, 0x40);
 	assert_sizeof(MaterialShaderArgument, 0xC);
