@@ -118,7 +118,7 @@ namespace zonetool::iw7::converter::h1::dynents
 			xmodel::dump_used(source.baseModel->name);
 
 			auto& def = defs.emplace_back();
-			const auto health = std::atoi(get_text(table, row, COLUMN_HEALTH));
+			const auto health = *get_text(table, row, COLUMN_PRESET) ? 0 : std::atoi(get_text(table, row, COLUMN_HEALTH)); // physics props do not break
 			def.type = health ? target::DYNENT_TYPE_DESTRUCT : target::DYNENT_TYPE_CLUTTER;
 			def.health = static_cast<unsigned short>(std::min(health, 0xFFFF));
 			def.pose = std::bit_cast<target::GfxPlacement>(source.initialPose);

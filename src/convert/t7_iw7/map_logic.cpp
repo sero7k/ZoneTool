@@ -783,7 +783,7 @@ add_rattle( alias, origin )
 				}
 
 				const auto effect = find_effect(prop.destroyFx) ? map_effects::iw7_effect_name(prop.destroyFx->name) : std::string{};
-				table += std::format("{},{},{},", map::reserved_dynents + i, std::max(prop.health, 0), effect);
+				table += std::format("{},{},{},", map::reserved_dynents + i, preset ? 0 : prop.health, effect);
 				if (preset)
 				{
 					table += std::format("{},{},{},{},{},{}\n", preset->name, preset->mass * preset_mass_scale, preset->bounce, preset->friction,
