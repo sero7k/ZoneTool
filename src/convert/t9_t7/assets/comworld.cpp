@@ -51,6 +51,8 @@ namespace zonetool::t9::converter::t7::comworld
 			return std::clamp(emitter / light.radius * 256.0f / widest_tangent, stock_softness, 8.0f); // BO3 takes 8 samples
 		}
 
+		constexpr auto fixture_depth = 8.0f; // units, the housing of a lamp casts no shadow in T9
+
 		bool has_shadow(const ComPrimaryLight& light)
 		{
 			const auto smallest_radius = 64.0f; // TODO: every T9 lamp has a shadow, stock BO3 leaves the small ones out
@@ -827,6 +829,13 @@ namespace zonetool::t9::converter::t7::comworld
 
 			std::ranges::transform(light._color, light._color, [&](const float value) { return value * shape.strength; });
 			set_cookie(converted, source, shape);
+			if (has_shadow(source) && source.shadowNear > shape.near_distance && source.shadowNear < fixture_depth) // BO3 draws its casters from the start of the light
+			{
+				shape.near_ramp = std::max(shape.near_ramp - (source.shadowNear - shape.near_distance), 0.0f);
+				shape.near_distance = source.shadowNear;
+				shape.far_distance = std::max(shape.far_distance, shape.near_distance + 1.0f);
+			}
+
 			const auto& forward = shape.forward;
 			const auto up = cross(shape.right, forward);
 			const auto apex_offset = shape.apex_offset;
