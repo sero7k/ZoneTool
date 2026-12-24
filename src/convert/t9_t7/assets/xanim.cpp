@@ -192,6 +192,159 @@ namespace zonetool::t9::converter::t7::xanim
 		}
 	}
 
+	namespace
+	{
+		template <typename T>
+		std::vector<std::uint32_t> read_delta_frames(const T& frames, const std::size_t count, const std::uint32_t frame_count) // they follow the struct
+		{
+			std::vector<std::uint32_t> indices(count);
+			for (auto i = 0ull; i < count; i++)
+			{
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(&frames + 1);
+				indices[i] = frame_count <= max_byte_frame ? bytes[i] : reinterpret_cast<const std::uint16_t*>(bytes)[i];
+			}
+
+			return indices;
+		}
+
+		frame_table make_delta_table(const std::vector<std::uint32_t>& indices, const std::uint32_t frame_count)
+		{
+			frame_table table{};
+			table.source_count = indices.size();
+			for (auto i = 0u; i < indices.size(); i++)
+			{
+				const auto frame = frame_count <= max_byte_frame ? indices[i] : (indices[i] * max_byte_frame + frame_count / 2) / frame_count;
+				if (!table.frames.empty() && table.frames.back() == frame)
+				{
+					table.keys.back() = frame ? i : 0;
+					continue;
+				}
+
+				table.frames.push_back(static_cast<std::uint8_t>(frame));
+				table.keys.push_back(i);
+			}
+
+			return table;
+		}
+
+		template <typename T>
+		T* allocate_delta(const std::size_t frame_count, utils::memory::allocator& allocator)
+		{
+			return reinterpret_cast<T*>(allocator.allocate_array<std::uint8_t>(sizeof(T) + frame_count));
+		}
+
+		target::XAnimPartTrans* convert_delta_trans(const XAnimPartTrans* source, const std::uint32_t frame_count, utils::memory::allocator& allocator)
+		{
+			if (!source)
+			{
+				return nullptr;
+			}
+
+			if (!source->size)
+			{
+				auto* converted = allocate_delta<target::XAnimPartTrans>(0, allocator);
+				std::copy_n(source->u.frame0, 3, converted->u.frame0);
+				return converted;
+			}
+
+			const auto& data = source->u.frames;
+			const auto table = make_delta_table(read_delta_frames(data, source->size + 1u, frame_count), frame_count);
+			const auto count = table.frames.size();
+			auto* converted = allocate_delta<target::XAnimPartTrans>(count, allocator);
+			if (count == 1)
+			{
+				std::copy_n(data.mins, 3, converted->u.frame0);
+				return converted;
+			}
+
+			converted->size = static_cast<std::uint16_t>(count - 1);
+			converted->smallTrans = source->smallTrans;
+			std::copy_n(data.mins, 3, converted->u.frames.mins);
+			std::copy_n(data.size, 3, converted->u.frames.size);
+			std::ranges::copy(table.frames, converted->u.frames.indices._1);
+			if (source->smallTrans)
+			{
+				auto* frames = allocator.allocate_array<std::array<std::uint8_t, 3>>(count);
+				for (auto i = 0ull; i < count; i++)
+				{
+					std::copy_n(data.frames.byteFrames[table.keys[i]], 3, frames[i].data());
+				}
+
+				converted->u.frames.frames._1 = reinterpret_cast<decltype(converted->u.frames.frames._1)>(frames);
+				return converted;
+			}
+
+			auto* frames = allocator.allocate_array<std::array<std::uint16_t, 3>>(count);
+			for (auto i = 0ull; i < count; i++)
+			{
+				std::copy_n(data.frames.shortFrames[table.keys[i]], 3, frames[i].data());
+			}
+
+			converted->u.frames.frames._2 = reinterpret_cast<decltype(converted->u.frames.frames._2)>(frames);
+			return converted;
+		}
+
+		template <typename T, std::size_t N>
+		std::array<std::int16_t, N> convert_delta_quat_key(const std::int16_t (&source)[N])
+		{
+			std::vector<std::int16_t> values;
+			N == 2 ? write_quat2(values, {reinterpret_cast<const std::uint16_t*>(source), N}) : write_quat(values, {reinterpret_cast<const std::uint16_t*>(source), N});
+			std::array<std::int16_t, N> key;
+			std::copy_n(values.begin(), N, key.begin());
+			return key;
+		}
+
+		template <typename T, std::size_t N>
+		T* convert_delta_quat(const auto* source, const std::uint32_t frame_count, utils::memory::allocator& allocator)
+		{
+			if (!source)
+			{
+				return nullptr;
+			}
+
+			const auto table = source->size ? make_delta_table(read_delta_frames(source->u.frames, source->size + 1u, frame_count), frame_count) : frame_table{{0}, {0}, 1};
+			const auto count = table.frames.size();
+			auto* converted = allocate_delta<T>(count, allocator);
+			if (count == 1)
+			{
+				std::ranges::copy(convert_delta_quat_key<T, N>(source->size ? source->u.frames[0] : source->u.frame0), converted->u.frame0);
+				return converted;
+			}
+
+			converted->size = static_cast<std::uint16_t>(count - 1);
+			auto* frames = allocator.allocate_array<std::array<std::int16_t, N>>(count);
+			for (auto i = 0ull; i < count; i++)
+			{
+				frames[i] = convert_delta_quat_key<T, N>(source->u.frames[table.keys[i]]);
+			}
+
+			converted->u.frames.frames = reinterpret_cast<decltype(converted->u.frames.frames)>(frames);
+			std::ranges::copy(table.frames, converted->u.frames.indices._1);
+			return converted;
+		}
+
+		target::XAnimDeltaPart* convert_delta(const XAnim* asset, utils::memory::allocator& allocator)
+		{
+			if (!has_root_motion(asset))
+			{
+				return nullptr;
+			}
+
+			const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
+			auto* converted = allocator.allocate<target::XAnimDeltaPart>();
+			converted->trans = convert_delta_trans(asset->deltaPart->trans, frame_count, allocator);
+			converted->quat2 = convert_delta_quat<target::XAnimDeltaPartQuat2, 2>(asset->deltaPart->quat2, frame_count, allocator);
+			converted->quat = convert_delta_quat<target::XAnimDeltaPartQuat, 4>(asset->deltaPart->quat, frame_count, allocator);
+			if (!converted->quat2 && !converted->quat)
+			{
+				converted->quat2 = allocate_delta<target::XAnimDeltaPartQuat2>(0, allocator);
+				converted->quat2->u.frame0[1] = static_cast<std::int16_t>(DirectX::PackedVector::XMConvertFloatToHalf(1.0f));
+			}
+
+			return converted;
+		}
+	}
+
 	bool has_root_motion(const XAnim* asset)
 	{
 		const auto* part = asset->deltaPart;
@@ -203,6 +356,7 @@ namespace zonetool::t9::converter::t7::xanim
 		void convert_effects(const XAnim* asset, target::XAnimParts* converted, utils::memory::allocator& allocator)
 		{
 			std::vector<target::XAnimNotifyInfo> notifies;
+			std::set<std::pair<std::string, std::string>> playing;
 			for (auto i = 0u; asset->notifies && i < asset->notifyCount; i++)
 			{
 				const auto& notify = asset->notifies[i];
@@ -213,13 +367,34 @@ namespace zonetool::t9::converter::t7::xanim
 					continue;
 				}
 
-				notifies.push_back({zonetool::SL_GetString("play fx"), notify.time, zonetool::SL_GetString(name.data()),
-					zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(notify.boneName)).data())});
+				const auto bone = get_bone_name(static_cast<scr_string_t>(notify.boneName));
+				const auto starts = playing.emplace(name, bone).second; // the second notify of an effect stops it
+				notifies.push_back({zonetool::SL_GetString(starts ? "play fx" : "stop fx"), notify.time, zonetool::SL_GetString(name.data()), zonetool::SL_GetString(bone.data())});
 			}
 
 			notifies.push_back({zonetool::SL_GetString("self notify"), 1.0f, zonetool::SL_GetString("loop_end"), zonetool::SL_GetString("")}); // sub_142342B50 reads a notify of every anim
 			converted->notifyCount = static_cast<std::uint8_t>(std::min<std::size_t>(notifies.size(), 0xFF));
 			converted->notify = copy(notifies, allocator);
+		}
+
+		target::XAnimNotifyInfo* convert_loop_sounds(const std::span<const XAnimNotify> source, const char* kind, utils::memory::allocator& allocator)
+		{
+			std::vector<target::XAnimNotifyInfo> notifies;
+			for (const auto& notify : source)
+			{
+				notifies.push_back({zonetool::SL_GetString(kind), notify.time, zonetool::SL_GetString(xhash_name(notify.effect).data()),
+					zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(notify.boneName)).data())});
+			}
+
+			return copy(notifies, allocator);
+		}
+
+		void convert_sounds(const XAnim* asset, target::XAnimParts* converted, utils::memory::allocator& allocator)
+		{
+			converted->startupNotifyCount = asset->startupNotifyCount;
+			converted->startupNotify = convert_loop_sounds({asset->startupNotifies, asset->startupNotifyCount}, "start looping sound", allocator);
+			converted->shutdownNotifyCount = asset->shutdownNotifyCount;
+			converted->shutdownNotify = convert_loop_sounds({asset->shutdownNotifies, asset->shutdownNotifyCount}, "stop looping sound", allocator);
 		}
 	}
 
@@ -228,10 +403,10 @@ namespace zonetool::t9::converter::t7::xanim
 		return std::format("prop_bone_{}", static_cast<std::uint32_t>(name));
 	}
 
-	bool dump(const XAnim* asset)
+	bool dump(const XAnim* asset, const bool loops)
 	{
 		const auto name = xhash_name(asset->name);
-		if (asset->streamKey || has_root_motion(asset) || !asset->numframes || !asset->framerate || asset->boneNameCount > 0xFF)
+		if (asset->streamKey || (loops && has_root_motion(asset)) || !asset->numframes || !asset->framerate || asset->boneNameCount > 0xFF)
 		{
 			ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d, root motion %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr,
 				has_root_motion(asset));
@@ -285,7 +460,7 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->numframes = static_cast<std::uint16_t>(std::min(frame_count, max_byte_frame));
 		converted->framerate = asset->framerate * converted->numframes / frame_count;
 		converted->frequency = asset->framerate / frame_count;
-		converted->bLoop = true;
+		converted->bLoop = loops;
 		converted->assetType = 7;
 		converted->numBones = asset->boneNameCount;
 		std::copy_n(counts, target::TotalBoneCount, converted->boneCount);
@@ -307,7 +482,11 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->randomDataByteCount = static_cast<std::uint32_t>(out.frame_bytes.size());
 		converted->randomDataByte = copy(out.frame_bytes, allocator);
 
+		converted->deltaPart = convert_delta(asset, allocator);
+		converted->bDelta = converted->deltaPart && converted->deltaPart->quat2;
+		converted->bDelta3D = converted->deltaPart && converted->deltaPart->quat;
 		convert_effects(asset, converted, allocator);
+		convert_sounds(asset, converted, allocator);
 		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
 		return true;
 	}

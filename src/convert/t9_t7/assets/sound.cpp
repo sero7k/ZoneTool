@@ -5,8 +5,10 @@
 #include "glasses.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
+#include "scene_props.hpp"
 #include "sound.hpp"
 #include "sound_mix.hpp"
+#include "train.hpp"
 
 #include <t9/xpak.hpp>
 
@@ -355,6 +357,16 @@ namespace zonetool::t9::converter::t7::sound
 			for (const auto& [name, looping] : destructibles::find_sounds(entities))
 			{
 				wanted.emplace_back(name, material::find_stock_sound_name(name), looping);
+			}
+
+			for (const auto& name : train::find_sounds(entities))
+			{
+				wanted.emplace_back(xhash_from_name(name), name, name.starts_with("amb_train_lp") || name == "hash_2e622899c2b9f6fa");
+			}
+
+			for (const auto& name : scene_props::find_sounds())
+			{
+				wanted.emplace_back(xhash_from_name(name), name, true);
 			}
 
 			return wanted;

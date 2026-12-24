@@ -255,6 +255,80 @@ function hide_prop_group( name, modes )
 	}
 )";
 
+		constexpr auto train_includes = R"(#using scripts\shared\clientfield_shared;
+#using scripts\shared\gameobjects_shared;
+#using scripts\mp\gametypes\_globallogic_audio;
+#using scripts\mp\gametypes\_globallogic_utils;
+#using scripts\mp\killstreaks\_supplydrop;
+)";
+		constexpr auto train_field = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\" );\n\tclientfield::register( \"scriptmover\", \"train_move\", 1, 1, \"int\" );\n";
+		constexpr auto train_field_client = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\", &set_train_dust, false, false );\n\tclientfield::register( \"scriptmover\", \"train_move\", 1, 1, \"int\", &set_train_rumble, false, false );\n";
+
+		constexpr auto event_field = "\tclientfield::register( \"world\", \"scene_event\", 1, 2, \"int\" );\n";
+		constexpr auto event_field_client = "\tclientfield::register( \"world\", \"scene_event\", 1, 2, \"int\", &set_scene_event, false, false );\n";
+		constexpr auto event_script_server = R"(
+function run_scene_event()
+{
+	if ( !util::isFirstRound() )
+	{
+		return;
+	}
+
+	level clientfield::set( "scene_event", 1 );
+	level waittill( "prematch_over" );
+	level clientfield::set( "scene_event", 2 );
+}
+)";
+
+		std::string make_event_script_client(const scene_props::event_script& event)
+		{
+			std::string scenes;
+			for (const auto& name : event.bundles)
+			{
+				scenes += std::format("\n\tstart_scene_event( \"{}\", plays );", name);
+			}
+
+			std::string rumbles;
+			auto last = 0.0f;
+			for (const auto seconds : event.rumble.empty() ? std::vector<float>{} : event.rumble_seconds)
+			{
+				rumbles += std::format("\twait {:.2f};\n\tGetLocalPlayer( client ) PlayRumbleOnEntity( client, \"{}\" );\n", seconds - last, event.rumble);
+				last = seconds;
+			}
+
+			return std::format(R"(
+function set_scene_event( client, old_value, new_value, is_new, is_first, field, was_jump )
+{{
+	if ( new_value == 0 || ( new_value == 2 && old_value != 1 ) )
+	{{
+		return;
+	}}
+
+	plays = new_value == 2;{}
+	if ( plays )
+	{{
+		level thread rumble_scene_event( client );
+	}}
+}}
+
+function start_scene_event( name, plays )
+{{
+	if ( plays )
+	{{
+		level thread scene::play( name );
+	}}
+	else
+	{{
+		level thread scene::init( name );
+	}}
+}}
+
+function rumble_scene_event( client )
+{{
+{}}}
+)", scenes, rumbles);
+		}
+
 		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
 		{
 			std::string text = "\nfunction set_flag_rings()\n{\n\tlevel.map_flag_rings = [];\n";
@@ -303,7 +377,7 @@ function get_flag_cap_indicator( flag, team )
 	}
 
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const std::string& map_name)
+		const bool has_vehicles, const train::scripts& train, const scene_props::event_script& event, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -336,8 +410,15 @@ function main()
 	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{5}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
-			groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
-			areas.empty() ? "" : "#using scripts\\shared\\_oob;\n");
+			groups.empty() ? "" : "\n\thide_prop_groups();", (train.server.empty() ? "" : train_field) + std::string(event.bundles.empty() ? "" : event_field) + zones,
+			areas + (train.server.empty() ? "" : "\n\tlevel thread run_train();") + (event.bundles.empty() ? "" : "\n\tlevel thread run_scene_event();"),
+			std::string(areas.empty() ? "" : "#using scripts\\shared\\_oob;\n") + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes));
+		server += train.server;
+		if (!event.bundles.empty())
+		{
+			server += event_script_server;
+		}
+
 		if (!groups.empty())
 		{
 			server += make_group_script(groups, hide_group_server);
@@ -354,7 +435,7 @@ function main()
 			server += vehicle_script;
 		}
 
-		auto client = std::format(R"(#using scripts\codescripts\struct;
+		auto client = std::format(R"({4}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;
@@ -363,9 +444,17 @@ function main()
 
 function main()
 {{
-	load::main();{1}{2}{3}
+{5}	load::main();{1}{2}{3}{6}
 }}
-)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera), groups.empty() ? "" : "\n\thide_prop_groups();");
+)", map_name, flag_rings.empty() ? "" : "\n\tset_flag_rings();", end_camera.empty() ? "" : std::format("\n\tlevel.endGameXCamName = \"{}\";", end_camera), groups.empty() ? "" : "\n\thide_prop_groups();",
+			std::string(train.client.empty() && event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n") + (event.bundles.empty() ? "" : "#using scripts\\shared\\scene_shared;\n"),
+			std::string(train.client.empty() ? "" : train_field_client) + (event.bundles.empty() ? "" : event_field_client), train.client.empty() ? "" : "\n\trun_train();");
+		client += train.client;
+		if (!event.bundles.empty())
+		{
+			client += make_event_script_client(event);
+		}
+
 		if (!groups.empty())
 		{
 			client += make_group_script(groups, hide_group_client);

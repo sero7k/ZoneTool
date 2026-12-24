@@ -129,7 +129,12 @@ namespace zonetool::t9::converter::t7::mapents
 		bool is_playing_scene(const entity& entity) // the BO3 client script has no scale
 		{
 			const auto scale = std::string(find_value(entity, "modelscale"));
-			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 2) != 0 && (scale.empty() || std::stof(scale) == 1.0f);
+			return is_spawned_scene(entity) && (scale.empty() || std::stof(scale) == 1.0f);
+		}
+
+		bool is_waiting_scene(const entity& entity)
+		{
+			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 2) == 0;
 		}
 
 		bool is_kept_entity(const entity& entity)
@@ -843,9 +848,12 @@ namespace zonetool::t9::converter::t7::mapents
 					continue;
 				}
 
-				if (classname == "scriptbundle_scene" && is_playing_scene(entity) && animated_scenes.contains(std::string(find_value(entity, "scriptbundlename"))))
+				const auto starts_by_script = map_rules::is_event_scene(find_value(entity, "scriptbundlename"));
+				if (classname == "scriptbundle_scene" && (is_playing_scene(entity) || starts_by_script) && animated_scenes.contains(std::string(find_value(entity, "scriptbundlename"))))
 				{
-					text += make_entity_text(entity);
+					auto converted = entity;
+					set_value(converted, "spawnflags", starts_by_script ? "0" : "2");
+					text += make_entity_text(converted);
 					continue;
 				}
 
@@ -1210,10 +1218,31 @@ namespace zonetool::t9::converter::t7::mapents
 
 			const auto scale = std::string(find_value(entity, "modelscale"));
 			scenes.push_back({std::string(find_value(entity, "scriptbundlename")), parse_origin(find_value(entity, "origin")),
-				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), scale.empty() ? 1.0f : std::stof(scale), is_playing_scene(entity)});
+				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), scale.empty() ? 1.0f : std::stof(scale), is_playing_scene(entity), is_waiting_scene(entity)});
 		}
 
 		return scenes;
+	}
+
+	std::vector<entity> find_vehicle_nodes(const EntityList* entities)
+	{
+		auto nodes = read_entities(entities);
+		std::erase_if(nodes, [](const entity& entity) { return !find_value(entity, "classname").starts_with("info_vehicle_node"); });
+		std::ranges::stable_partition(nodes, [](const entity& entity) { return find_value(entity, "targetname") == "train_start"; });
+		return nodes;
+	}
+
+	entity find_named_entity(const EntityList* entities, const std::string_view target_name)
+	{
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "targetname") == target_name)
+			{
+				return entity;
+			}
+		}
+
+		return {};
 	}
 
 	std::vector<placed_cable> find_cables(const EntityList* entities) // TODO: the zone does not hold the targets, the ends come from the target names

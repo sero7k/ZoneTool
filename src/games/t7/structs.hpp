@@ -262,8 +262,10 @@ namespace zonetool::t7
 	enum BGCacheTypes : std::uint32_t
 	{
 		BGCACHE_XMODEL = 2,
+		BGCACHE_RUMBLE = 9,
 		BGCACHE_XCAM = 11,
 		BGCACHE_DESTRUCTIBLEDEF = 12,
+		BGCACHE_SERVER_FX = 24,
 		BGCACHE_CLIENT_FX = 27,
 	};
 
@@ -1995,15 +1997,17 @@ namespace zonetool::t7
 	struct RumbleGraph
 	{
 		const char* name;
-		char unknown8[0x88];
+		float knots[16][2];
+		std::uint16_t knotCount;
 	};
 
 	struct RumbleInfo
 	{
 		const char* name;
-		char unknown8[8];
-		RumbleGraph* unknown10;
-		RumbleGraph* unknown18;
+		int duration;
+		float range;
+		RumbleGraph* highRumbleGraph;
+		RumbleGraph* lowRumbleGraph;
 		char unknown20[0x1C];
 		scr_string_t unknown3C;
 	};

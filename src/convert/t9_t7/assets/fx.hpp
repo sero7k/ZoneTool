@@ -14,5 +14,6 @@ namespace zonetool::t9::converter::t7::fx
 	void set_world(const GfxWorld* world);
 	std::string dump(const FxEffectDef* asset);
 	std::string dump_rattle(const DynModel* source, std::uint32_t index);
+	std::map<std::string, std::vector<placed_effect>> dump_exploders(const StaticLevelFxList* asset, std::string_view prefix);
 	std::vector<placed_effect> dump_placed(const StaticLevelFxList* asset, const std::string& map_name);
 }
