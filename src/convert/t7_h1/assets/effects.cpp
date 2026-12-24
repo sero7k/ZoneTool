@@ -107,11 +107,11 @@ namespace zonetool::t7::converter::h1::effects
 			return static_cast<int>(size);
 		}
 
-		float find_light_scale(const FxEffectDef* asset, const FxElemDef* elem)
+		light_match find_light(const FxEffectDef* asset, const FxElemDef* elem)
 		{
 			const auto found = places.find(asset->name);
 			const auto placed = lighting && found != places.end() && is_sprite(static_cast<FxElemType>(elem->elemType)) && elem->visSamples && elem->velSamples;
-			return placed ? lighting->scale(elem, found->second) : ambient_light_scale;
+			return placed ? lighting->match(elem, found->second) : light_match{ambient_light_scale, 0.0f};
 		}
 
 		int effect_flags(const std::vector<target::FxElemDef>& elems)
@@ -139,7 +139,8 @@ namespace zonetool::t7::converter::h1::effects
 				for (auto i = 0; asset->elemDefs && i < source_counts[kind]; i++, index++)
 				{
 					const auto* elem = &asset->elemDefs[index];
-					const auto converted = convert_element({asset, elem, index, find_light_scale(asset, elem), allocator}, kind == 0);
+					const auto light = find_light(asset, elem);
+					const auto converted = convert_element({asset, elem, index, light.scale, light.level, allocator}, kind == 0);
 					counts[kind] += static_cast<int>(converted.size());
 					elems.insert(elems.end(), converted.begin(), converted.end());
 				}
