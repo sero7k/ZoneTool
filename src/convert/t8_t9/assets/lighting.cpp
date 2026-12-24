@@ -149,6 +149,23 @@ namespace zonetool::t8::converter::t9::lighting
 		return converted;
 	}
 
+	zonetool::t9::FxLightDef* convert_description(const LightDescription* source, converted_assets& assets)
+	{
+		if (!source)
+		{
+			return nullptr;
+		}
+
+		const auto [converted, is_new] = assets.add<target::FxLightDef>(source);
+		if (is_new)
+		{
+			converted->name = convert_name(source->name);
+			convert_light(source->light, converted->light);
+		}
+
+		return converted;
+	}
+
 	const LightingProbeVolume* find_probe_volume(const Lighting* source)
 	{
 		return source && source->volumeCount ? &source->volumes[0].probeVolumes[0] : nullptr;

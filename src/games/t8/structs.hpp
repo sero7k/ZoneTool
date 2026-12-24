@@ -2754,6 +2754,7 @@ namespace zonetool::t8
 		XModel* model;
 		FxEffectDef* effectDef;
 		LightDescription* light;
+		std::uint64_t effectName; // FX_ELEM_TYPE_RUNNER
 	};
 
 	struct FxElemVisualEntry
@@ -2807,9 +2808,36 @@ namespace zonetool::t8
 		char unknown0[0x30];
 	};
 
+	struct FxElemVisualState
+	{
+		std::uint32_t color;
+		float rotationDelta;
+		float rotationTotal;
+		float size[2];
+		float scale[3];
+		float emissive;
+		float unknown24;
+		float lightRadius;
+		float lightAngle;
+		float unknown30;
+	};
+
 	struct FxElemRecord
 	{
-		char unknown0[0x68];
+		FxElemVisualState base;
+		FxElemVisualState amplitude;
+	};
+
+	struct FxFloatRange
+	{
+		float base;
+		float amplitude;
+	};
+
+	struct FxIntRange
+	{
+		std::int32_t base;
+		std::int32_t amplitude;
 	};
 
 	struct FxElemAtlas
@@ -2833,10 +2861,57 @@ namespace zonetool::t8
 		FxElemRecord* records;
 		std::uint64_t* samples3;
 		FxElemVisSample* visSamples;
-		char unknownB0[0x58];
+		std::uint64_t spawnSound;
+		std::uint64_t followSound;
+		std::uint64_t unknownC0;
+		std::uint64_t effectOnImpact;
+		std::uint64_t unknownD0;
+		std::uint64_t effectOnDeath;
+		char unknownE0[0x28];
 		std::int32_t intervalMsec;
 		std::int32_t spawnCount;
-		char unknown110[0x154];
+		FxIntRange spawnCountOneShot;
+		std::int32_t flags;
+		std::int32_t extraFlags;
+		FxIntRange spawnDelayMsec;
+		FxIntRange lifeSpanMsec;
+		FxFloatRange spawnRange;
+		FxFloatRange fadeInRange;
+		FxFloatRange fadeOutRange;
+		FxFloatRange spawnOrigin[3];
+		FxFloatRange spawnOffsetRadius;
+		FxFloatRange spawnOffsetHeight;
+		FxFloatRange spawnAngles[3];
+		FxFloatRange angularVelocity[3];
+		FxFloatRange initialRotation;
+		FxFloatRange gravity;
+		FxFloatRange reflectionFactor;
+		float unknown1B8[4];
+		FxFloatRange emitDensity;
+		FxFloatRange attachedDensity;
+		float collMins[3];
+		float collMaxs[3];
+		float unknown1F0[6];
+		float specularColor[3];
+		float billboardPivot[2];
+		float alphaDissolve;
+		float zFeather;
+		std::uint32_t unknown224;
+		std::uint32_t falloffBeginAngle;
+		std::uint32_t falloffEndAngle;
+		std::uint32_t tintIndex;
+		float spawnFrustumCullRadius;
+		float unknown238[2];
+		float windInfluence;
+		float hdrScale;
+		float levelsInputMin;
+		float levelsInputMax;
+		float levelsOutputMin;
+		float levelsOutputMax;
+		float desaturationAmount;
+		std::uint32_t unknown25C;
+		std::uint16_t spawnIntervalAtMaxWind;
+		std::uint16_t lifespanAtMaxWind;
 		FxElemType elemType;
 		FxElemAtlas atlas;
 		std::uint8_t unknown26D;
@@ -2846,8 +2921,20 @@ namespace zonetool::t8
 		std::uint8_t sample3Count;
 		std::uint8_t visSampleCount;
 		std::uint8_t recordCount;
-		char unknown274[0xC];
+		std::uint8_t displacement;
+		std::uint8_t lightingFrac;
+		std::uint8_t depthMultiplier;
+		std::uint8_t unknown277;
+		std::uint8_t useOldHDRScale;
+		char unknown279[0x7];
 	};
+
+	static_assert(offsetof(FxElemDef, spawnDelayMsec) == 0x120);
+	static_assert(offsetof(FxElemDef, spawnOrigin) == 0x148);
+	static_assert(offsetof(FxElemDef, collMins) == 0x1D8);
+	static_assert(offsetof(FxElemDef, billboardPivot) == 0x214);
+	static_assert(offsetof(FxElemDef, hdrScale) == 0x244);
+	static_assert(offsetof(FxElemDef, useOldHDRScale) == 0x278);
 
 	struct FxEffectDef
 	{

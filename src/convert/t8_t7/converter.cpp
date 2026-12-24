@@ -26,6 +26,7 @@ namespace zonetool::convert::t8_t7
 		const source::ClipMap* zone_clip_map;
 		const source::EntityList* zone_entities;
 		const source::TriggerList* zone_triggers;
+		const source::StaticLevelFxList* zone_effects;
 
 		void clear()
 		{
@@ -36,6 +37,7 @@ namespace zonetool::convert::t8_t7
 			zone_clip_map = nullptr;
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
+			zone_effects = nullptr;
 		}
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -60,6 +62,11 @@ namespace zonetool::convert::t8_t7
 			case source::ASSET_TYPE_TRIGGERLIST:
 				zone_triggers = static_cast<const source::TriggerList*>(header);
 				break;
+			case source::ASSET_TYPE_STATICLEVELFXLIST:
+				zone_effects = static_cast<const source::StaticLevelFxList*>(header);
+				break;
+			case source::ASSET_TYPE_FX:
+			case source::ASSET_TYPE_LIGHTDESCRIPTION:
 			case source::ASSET_TYPE_XMODEL:
 			case source::ASSET_TYPE_XMODELMESH:
 			case source::ASSET_TYPE_MATERIAL:
@@ -83,11 +90,14 @@ namespace zonetool::convert::t8_t7
 			look.sun_light = {1.0f, 1.0f, 1.0f};
 			look.direct_light = 1.0f;
 			look.sun_haze = 1.0f;
+			look.effect_glow = 65504.0f;
+			look.effect_flash = 65504.0f;
 			middle::converter::t7::set_default_look(look);
 			source::converter::t9::material::set_reflection_writer([](const std::uint8_t* bytecode, const source::converter::t9::material::reflection& reflection)
 			{
 				middle::converter::t7::material::set_reflection(bytecode, {reflection.constant_buffers, reflection.texture_names, reflection.color_mask});
 			});
+			middle::converter::t7::image::set_exposure_ratio(1.0f);
 			t9_t7::definition().setup(target_game_path);
 		}
 
@@ -137,6 +147,8 @@ namespace zonetool::convert::t8_t7
 				middle::converter::t7::set_native_collision(source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, assets));
 			}
 
+			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
+			auto* effects = source::converter::t9::fx::convert_placed(zone_effects, assets);
 			set_probe_volume();
 
 			auto models = std::make_shared<std::unordered_map<const middle::XModel*, const source::XModel*>>();
@@ -165,11 +177,21 @@ namespace zonetool::convert::t8_t7
 				source::converter::t7::clipmap::add_model_collision(converted, found != models->end() ? found->second : nullptr, allocator);
 			});
 
+			db_enum_assets(source::ASSET_TYPE_FX, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_FX, xhash_name(static_cast<const source::FxEffectDef*>(header)->name));
+			});
+
 			db_clear(); // the asset types of the two games have the same numbers
 			add_assets(assets, names);
 
 			const auto& next = t9_t7::definition();
 			next.dump_asset(middle::ASSET_TYPE_DISTRICTS, districts);
+			if (effects)
+			{
+				next.dump_asset(middle::ASSET_TYPE_STATICLEVELFXLIST, effects);
+			}
+
 			middle::EntityList entities{};
 			middle::TriggerList triggers{};
 			static_assert(sizeof(middle::TriggerGroup) == sizeof(source::TriggerGroup) && sizeof(middle::TriggerEntry) == sizeof(source::TriggerEntry)
@@ -220,7 +242,7 @@ namespace zonetool::convert::t8_t7
 
 		std::vector<std::string> required_zones([[maybe_unused]] const std::string& zone_name)
 		{
-			return {"core_common", "mp_common"};
+			return {"core_bootstrap", "core_common", "mp_common"};
 		}
 	}
 

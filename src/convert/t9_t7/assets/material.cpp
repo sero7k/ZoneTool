@@ -862,7 +862,7 @@ namespace zonetool::t9::converter::t7::material
 
 			if (field.name == "hdrScale" && !values.empty() && find_constant_value<std::uint32_t>(asset, instance, "relativeHDR").value_or(0))
 			{
-				values[0] /= image::exposure_ratio;
+				values[0] /= image::get_exposure_ratio();
 			}
 
 			return values;
