@@ -581,7 +581,10 @@ namespace zonetool::t7::converter::h1::weapon
 
 	std::string get_name(const WeaponVariantDef* asset)
 	{
-		return std::format("bo3_{}", asset->name);
+		std::string gun = asset->name;
+		gun.resize(gun.size() - (gun.ends_with("_mp") ? 3 : 0));
+		std::erase(gun, '_');
+		return std::format("h2_t7{}_mp", gun); // H1 takes attachments for its known prefixes only
 	}
 
 	void add(const WeaponVariantDef* asset)
