@@ -73,8 +73,9 @@ namespace zonetool::t7::converter::h1::effects
 
 	std::array<float, 3> axes_to_angles(const axes& rotation)
 	{
-		const auto pitch = -std::asin(std::clamp(rotation[0][2], -1.0f, 1.0f));
-		if (std::hypot(rotation[0][0], rotation[0][1]) < 1.0e-3f) // straight up or down
+		const auto level = std::hypot(rotation[0][0], rotation[0][1]);
+		const auto pitch = std::atan2(-rotation[0][2], level);
+		if (level < 1.0e-3f) // straight up or down
 		{
 			return {pitch, std::atan2(-rotation[1][0], rotation[1][1]), 0.0f};
 		}
@@ -85,7 +86,7 @@ namespace zonetool::t7::converter::h1::effects
 	bool rotate_spawn_angles(const unsigned int packed, target::FxElemDef& elem)
 	{
 		const auto rotation = unpack_rotation(packed);
-		const auto turns_yaw_only = rotation[2][2] > 0.9999f;
+		const auto turns_yaw_only = rotation[2][2] > 0.999999f;
 		if (turns_yaw_only)
 		{
 			elem.spawnAngles[1].base += std::atan2(rotation[0][1], rotation[0][0]);

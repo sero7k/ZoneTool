@@ -65,6 +65,7 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				{"a rotation axis of a light or runner", (elem->elemType == FX_ELEM_TYPE_SPOT_LIGHT || elem->elemType == FX_ELEM_TYPE_RUNNER)
 					&& (elem->flags & FX_ELEM_USE_ROTATION_AXIS) && elem->rotationAxis != identity_rotation},
+				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
 				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
@@ -593,6 +594,31 @@ namespace zonetool::t7::converter::h1::effects
 			return result;
 		}
 
+		void set_cloud_particles(const element_context& context, target::FxElemDef& result)
+		{
+			if (result.elemType != target::FX_ELEM_TYPE_CLOUD)
+			{
+				return;
+			}
+
+			const auto& range = context.elem->u.cloudDensityRange;
+			const auto count = std::min(range.base + range.amplitude / 2, 1024);
+			const std::pair<int, std::uint32_t> shapes[]
+			{
+				{1024, target::FX_ELEM_CLOUD_SHAPE_CUBE}, // 1024 >> shape (0x14063A516)
+				{512, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE},
+				{256, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM},
+				{128, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL},
+			};
+
+			const auto& [particles, shape] = *std::ranges::min_element(shapes, {}, [&](const auto& other) { return std::abs(other.first - count); });
+			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shape);
+			if (particles != count)
+			{
+				ZONETOOL_WARNING("effect \"%s\": element %d is a cloud of %d particles, H1 draws %d", context.effect->name, context.index, count, particles);
+			}
+		}
+
 		void set_children(const element_context& context, target::FxElemDef& result)
 		{
 			const auto* elem = context.elem;
@@ -625,6 +651,11 @@ namespace zonetool::t7::converter::h1::effects
 			store_visuals(converted, sound, context.allocator);
 			result.push_back(sound);
 		}
+	}
+
+	bool is_always_there(const FxElemDef* elem)
+	{
+		return elem->spawn.looping.count == std::numeric_limits<int>::max() && elem->spawn.looping.intervalMsec <= elem->lifeSpanMsec.base;
 	}
 
 	bool is_played(const FxElemDef* elem, const effect_variant& variant)
@@ -690,6 +721,7 @@ namespace zonetool::t7::converter::h1::effects
 			converted.extended = {};
 		}
 
+		set_cloud_particles(context, converted);
 		set_children(context, converted);
 		if (!looping)
 		{
