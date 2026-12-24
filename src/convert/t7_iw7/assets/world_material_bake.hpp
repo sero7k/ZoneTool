@@ -175,6 +175,7 @@ namespace zonetool::t7
 			float hdr_scale = 1.0f;
 			bool old_hdr_scale = false;
 			float desaturation = 0.0f;
+			float gloss = 0.0f;
 			std::array<float, 4> levels = { 0.0f, 1.0f, 0.0f, 1.0f };
 			std::array<float, 2> distortion_scale = { 0.0f, 0.0f };
 		};

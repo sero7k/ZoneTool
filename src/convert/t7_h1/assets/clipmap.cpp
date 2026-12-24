@@ -437,7 +437,7 @@ namespace zonetool::t7::converter::h1::clipmap
 				auto& world = this->models_[0].shape.triangles;
 				const auto world_count = world.size();
 				const auto used = count_verts(world);
-				for (std::size_t max_verts = 280000;; max_verts -= 20000) // of 326656, the segments repeat some verts
+				for (std::size_t max_verts = 310000;; max_verts -= 20000) // of 326656, some partitions repeat their verts
 				{
 					const auto budget = used < max_verts ? max_verts - used : 0;
 					auto models = make_static_models(this->source_, this->materials_, budget);

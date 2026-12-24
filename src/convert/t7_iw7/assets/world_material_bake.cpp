@@ -5684,6 +5684,7 @@ namespace zonetool::t7
 				g.old_hdr_scale = read_bool(lit, v);
 			}
 			g.desaturation = value("desaturationAmount", 0, g.desaturation);
+			g.gloss = std::clamp(value("glossRange", 1, g.gloss) / 17.0f, 0.0f, 1.0f);
 			for (auto c = 0u; c < 4; c++)
 			{
 				g.levels[c] = value("levelsControls", c, g.levels[c]);

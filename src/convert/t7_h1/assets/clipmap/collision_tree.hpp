@@ -28,7 +28,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		void write(target::ClipInfo& info, utils::memory::allocator& allocator) const;
 
 	private:
-		std::uint32_t add_vertex(const shared::vec3& vert, std::uint32_t base);
+		void add_verts(const std::vector<shared::collision_triangle>& triangles);
 		int add_partition(const std::vector<shared::collision_triangle>& triangles, std::span<const std::uint32_t> items);
 		void build_node(std::size_t slot, const std::vector<shared::collision_triangle>& triangles, const std::vector<shared::box>& bounds,
 			std::span<std::uint32_t> items, std::uint16_t material);
