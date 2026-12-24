@@ -335,6 +335,12 @@ namespace zonetool::t9::converter::t7::xanim
 			converted->trans = convert_delta_trans(asset->deltaPart->trans, frame_count, allocator);
 			converted->quat2 = convert_delta_quat<target::XAnimDeltaPartQuat2, 2>(asset->deltaPart->quat2, frame_count, allocator);
 			converted->quat = convert_delta_quat<target::XAnimDeltaPartQuat, 4>(asset->deltaPart->quat, frame_count, allocator);
+			if (!converted->quat2 && !converted->quat)
+			{
+				converted->quat2 = allocate_delta<target::XAnimDeltaPartQuat2>(0, allocator);
+				converted->quat2->u.frame0[1] = static_cast<std::int16_t>(DirectX::PackedVector::XMConvertFloatToHalf(1.0f));
+			}
+
 			return converted;
 		}
 	}
@@ -477,6 +483,8 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->randomDataByte = copy(out.frame_bytes, allocator);
 
 		converted->deltaPart = convert_delta(asset, allocator);
+		converted->bDelta = converted->deltaPart && converted->deltaPart->quat2;
+		converted->bDelta3D = converted->deltaPart && converted->deltaPart->quat;
 		convert_effects(asset, converted, allocator);
 		convert_sounds(asset, converted, allocator);
 		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
