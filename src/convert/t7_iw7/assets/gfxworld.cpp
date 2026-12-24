@@ -1109,7 +1109,7 @@ namespace zonetool::t7
 						std::vector<unsigned short> indices;
 						std::vector<unsigned int> pieces;
 					};
-					const auto close = [&](open_surface& o, const bool casts)
+					const auto write_surface = [&](open_surface& o, const bool casts)
 					{
 						if (o.indices.empty())
 						{
@@ -1156,6 +1156,40 @@ namespace zonetool::t7
 						o.verts.clear();
 						o.indices.clear();
 						o.pieces.clear();
+					};
+					const auto close = [&](open_surface& o, const bool casts)
+					{
+						const auto triangles = static_cast<unsigned int>(o.indices.size() / 3);
+						if (triangles <= max_surface_triangles)
+						{
+							write_surface(o, casts);
+							return;
+						}
+
+						for (auto first = 0u; first < triangles; first += max_surface_triangles)
+						{
+							const auto end = std::min(first + max_surface_triangles, triangles);
+							open_surface part{o.material, {}, {}, {0}};
+							std::unordered_map<unsigned short, unsigned short> part_index;
+							for (auto i = first * 3; i < end * 3; i++)
+							{
+								const auto [index, is_new] = part_index.try_emplace(o.indices[i], static_cast<unsigned short>(part.verts.size()));
+								if (is_new)
+								{
+									part.verts.push_back(o.verts[o.indices[i]]);
+								}
+								part.indices.push_back(index->second);
+							}
+							for (const auto piece : o.pieces)
+							{
+								if (piece > first && piece < end)
+								{
+									part.pieces.push_back(piece - first);
+								}
+							}
+							write_surface(part, casts);
+						}
+						o = {};
 					};
 
 					std::vector<water_layers::surface> waters;
