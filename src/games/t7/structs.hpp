@@ -848,6 +848,11 @@ namespace zonetool::t7
 		uint nameHash;
 	};
 
+	enum MaterialShaderArgumentType : std::uint16_t
+	{
+		MTL_ARG_MATERIAL_PIXEL_TEXTURE = 0x201,
+	};
+
 	struct MaterialShaderArgument
 	{
 		unsigned __int16 type;
