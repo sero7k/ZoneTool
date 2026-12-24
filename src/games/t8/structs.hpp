@@ -2233,7 +2233,13 @@ namespace zonetool::t8
 		std::uint32_t checksumSize;
 		std::uint32_t dependencySize;
 		std::uint32_t entryCount;
+		std::uint32_t unknown18[2];
+		std::uint64_t fileSize;
+		std::uint64_t entryOffset;
+		std::uint64_t checksumOffset;
 	};
+
+	assert_sizeof(SndAssetBankHeader, 0x38);
 
 	struct SndAssetBankEntry
 	{

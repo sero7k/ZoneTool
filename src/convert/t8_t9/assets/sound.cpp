@@ -2,6 +2,7 @@
 #include "sound.hpp"
 
 #include <t8/xpak.hpp>
+#include <io/game_files.hpp>
 
 namespace zonetool::t8::converter::t9::sound
 {
@@ -14,32 +15,98 @@ namespace zonetool::t8::converter::t9::sound
 
 		struct bank_sound
 		{
-			const StreamKey* file;
+			const StreamKey* loaded_file;
+			std::string streamed_file;
 			SndAssetBankEntry entry;
 		};
 
 		std::unordered_map<std::uint64_t, bank_sound> bank_sounds;
-		std::unordered_map<const StreamKey*, std::string> bank_files;
+		std::unordered_map<const StreamKey*, std::string> loaded_files;
 
-		void index_bank_file(const SndBankStreamKeys& keys)
+		const std::string& read_loaded_file(const StreamKey* key)
 		{
-			const auto* index = keys.streamKey;
-			if (!index || !index->data || !keys.fileKey || index->size < 0x800)
+			const auto [file, is_new] = loaded_files.try_emplace(key);
+			if (is_new)
 			{
+				file->second = xpak::read(key->pakEntry.key, key->size).value_or("");
+			}
+
+			return file->second;
+		}
+
+		bool is_bank_file(const std::string_view data)
+		{
+			if (data.size() < sizeof(SndAssetBankHeader))
+			{
+				return false;
+			}
+
+			const auto& header = *reinterpret_cast<const SndAssetBankHeader*>(data.data());
+			return header.magic == 0x23585532 && header.entrySize == sizeof(SndAssetBankEntry); // 2UX#
+		}
+
+		void add_entries(const std::string_view data, const std::uint64_t offset, const std::uint32_t count, const bank_sound& file)
+		{
+			if (offset + count * sizeof(SndAssetBankEntry) > data.size())
+			{
+				ZONETOOL_WARNING("a sound bank file has %u entries at 0x%llX of 0x%zX bytes", count, offset, data.size());
 				return;
 			}
 
-			const auto& header = *reinterpret_cast<const SndAssetBankHeader*>(index->data);
-			if (header.magic != 0x23585532 || header.entrySize != sizeof(SndAssetBankEntry) || 0x800 + header.entryCount * sizeof(SndAssetBankEntry) > index->size) // 2UX#
+			const auto* entries = reinterpret_cast<const SndAssetBankEntry*>(data.data() + offset);
+			for (auto i = 0u; i < count; i++)
 			{
-				ZONETOOL_WARNING("sound bank file \"%s\": unknown header", xhash_name(index->name).data());
-				return;
+				auto sound = file;
+				sound.entry = entries[i];
+				bank_sounds.try_emplace(entries[i].id & sound_id_mask, std::move(sound));
+			}
+		}
+
+		std::string find_streamed_file(const std::string& bank_file)
+		{
+			for (const auto& file : game_files::get().list(".sabs"))
+			{
+				const auto name = std::filesystem::path(file).stem().string();
+				if (_stricmp(name.data(), bank_file.data()) == 0)
+				{
+					return file;
+				}
 			}
 
-			const auto* entries = reinterpret_cast<const SndAssetBankEntry*>(index->data + 0x800);
-			for (auto i = 0u; i < header.entryCount; i++)
+			return {};
+		}
+
+		void index_bank(const SndBank* bank)
+		{
+			for (const auto is_patch : {false, true})
 			{
-				bank_sounds.try_emplace(entries[i].id & sound_id_mask, bank_sound{keys.fileKey, entries[i]});
+				const auto& keys = bank->streamKeys[is_patch];
+				if (const auto* index = keys.streamKey; index && index->data && is_bank_file({reinterpret_cast<const char*>(index->data), index->size}))
+				{
+					const std::string_view data(reinterpret_cast<const char*>(index->data), index->size);
+					const auto count = reinterpret_cast<const SndAssetBankHeader*>(index->data)->entryCount;
+					const auto file = count ? find_streamed_file(std::string(bank->name) + (is_patch ? ".p" : "")) : std::string();
+					if (count && file.empty())
+					{
+						ZONETOOL_WARNING("sound bank \"%s\": no file for its %u streamed sounds", bank->name, count);
+						continue;
+					}
+
+					add_entries(data, 0x800, count, {nullptr, file});
+				}
+
+				if (keys.fileKey)
+				{
+					const auto& data = read_loaded_file(keys.fileKey);
+					if (!is_bank_file(data))
+					{
+						ZONETOOL_WARNING("sound bank \"%s\": its loaded file is not a bank file", bank->name);
+						continue;
+					}
+
+					const auto& header = *reinterpret_cast<const SndAssetBankHeader*>(data.data());
+					add_entries(data, header.entryOffset, header.entryCount, {keys.fileKey, {}});
+				}
 			}
 		}
 
@@ -114,10 +181,7 @@ namespace zonetool::t8::converter::t9::sound
 			}
 		}
 
-		for (const auto& keys : source->streamKeys)
-		{
-			index_bank_file(keys);
-		}
+		index_bank(source);
 
 		return converted;
 	}
@@ -130,19 +194,20 @@ namespace zonetool::t8::converter::t9::sound
 			return {};
 		}
 
-		const auto& [key, entry] = sound->second;
-		auto& file = bank_files[key];
-		if (file.empty())
+		const auto& [loaded_file, streamed_file, entry] = sound->second;
+		if (!loaded_file)
 		{
-			file = xpak::read(key->pakEntry.key, key->size).value_or("");
+			std::string data(entry.size, '\0');
+			return game_files::get().read(streamed_file, entry.offset, data.size(), data.data()) ? std::optional(data) : std::nullopt;
 		}
 
+		const auto& file = read_loaded_file(loaded_file);
 		return entry.offset + entry.size <= file.size() ? std::optional(file.substr(entry.offset, entry.size)) : std::nullopt;
 	}
 
 	void clear()
 	{
 		bank_sounds.clear();
-		bank_files.clear();
+		loaded_files.clear();
 	}
 }
