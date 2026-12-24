@@ -142,7 +142,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 		std::uint64_t get_fingerprint(const std::string_view kind, const std::initializer_list<const GfxImage*> sources)
 		{
 			fingerprint result;
-			result.add("iw7_h1_image_6").add(kind);
+			result.add("iw7_h1_image_7").add(kind);
 			for (const auto* source : sources)
 			{
 				if (!source)
