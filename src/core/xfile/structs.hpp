@@ -241,6 +241,16 @@ namespace zonetool
 		std::uint32_t unknown[4];
 	};
 
+	struct jup_asset_table_section
+	{
+		std::uint64_t size;
+		std::uint64_t hash;
+		std::uint64_t diff_size;
+		std::uint64_t dest_window_size;
+		std::uint64_t source_window_size;
+		std::uint64_t diff_window_size;
+	};
+
 	template <typename Header>
 	struct patch_header
 	{
@@ -271,6 +281,7 @@ namespace zonetool
 	static_assert(sizeof(jup_file_header) == 0xE0);
 	static_assert(sizeof(jup_patch_header) == 0x1F8);
 	static_assert(sizeof(jup_file_sections) == 0x40);
+	static_assert(sizeof(jup_asset_table_section) == 0x30);
 
 	enum class t9_chunk : std::uint32_t
 	{

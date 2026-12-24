@@ -3,50 +3,7 @@
 x64-zt is a standalone fastfile unlinker and linker for x64 Call of Duty titles. x64-zt can link, unlink, and convert assets between games with accurate conversions for the source & target engines in mind.
 
 > [!WARNING]
-> `main` currently contains the old x64-zt code. `develop` has been overhauled and is pending a major release. to try the new x64-zt, you can check out [Pre-build releases](https://github.com/auroramod/x64-zt/releases/tag/develop-latest) (which can be unstable and prone to errors)
-
-## Supported games
-
-| Codename | Game |
-|---|---|
-| **IW3** | Call of Duty 4: Modern Warfare *(dumping)* |
-| **IW4** | Modern Warfare 2 *(dumping)* |
-| **IW5** | Modern Warfare 3 *(dumping)* |
-| **IW6** | Ghosts |
-| **S1** | Advanced Warfare |
-| **H1** | Modern Warfare Remastered |
-| **H2** | Modern Warfare 2 Campaign Remastered |
-| **S2** | WWII |
-| **IW7** | Infinite Warfare |
-| **IW8** | Modern Warfare (2019) |
-| **IW9** | Modern Warfare II (2022) |
-| **JUP** | Modern Warfare III (2023) |
-| **T9** | Black Ops Cold War *(experimental)* |
-| **S4** | Vanguard |
-
-<details>
-<summary>Specific features games offer</summary>
-
-| Game | Dump | Build | Maps | Weapons |
-|---|:-:|:-:|:-:|:-:|
-| **IW3** | ✅ | ❌ | ❌ | ❌ |
-| **IW4** | ✅ | ❌ | ❌ | ❌ |
-| **IW5** | ✅ | ❌ | ❌ | ❌ |
-| **IW6** | ✅ | ✅ | ✅ | ✅ |
-| **S1** | ✅ | ✅ | ✅ | ✅ |
-| **H1** | ✅ | ✅ | ✅ | ✅ |
-| **H2** | ✅ | ✅ | ✅ | ✅ |
-| **S2** | ✅ | ✅ | ✅ | ✅ |
-| **IW7** | ✅ | ✅ | ✅ | ✅ |
-| **IW8** | ✅ | ✅ | ✅ | ✅ |
-| **IW9** | ✅ | ✅ | ⚠️ | ❌ |
-| **JUP** | ✅ | ❌ | ❌ | ❌ |
-| **T9** | 🧪 | ❌ | ❌ | ❌ |
-| **S4** | ✅ | ✅ | ✅ | ❌ |
-
-✅ works, ⚠️ partial, 🧪 experimental, ❌ no support [yet]
-
-</details>
+> `main` currently contains the old x64-zt code. `develop` has been overhauled and is pending a major release. to try the new x64-zt, you can check out [Pre-build releases](https://github.com/auroramod/x64-zt/releases/tag/develop-latest) (which can be unstable and/or prone to errors)
 
 ## Asset conversion
 
@@ -54,7 +11,7 @@ Each arrow is one `--target` port. You can "chain" port stuff, so a IW7 map can 
 
 ![x64-zt conversion graph](.github/assets/conversion.svg)
 
-The [x64-zt documentation](https://docs.auroramod.dev/x64-zt#game-conversion-support) has more information about asset conversion ([this includes IW8 backporting](https://docs.auroramod.dev/iw8-backport))
+The [x64-zt documentation](https://docs.auroramod.dev/x64-zt#game-conversion-support) has more information about asset conversion.
 
 ## Quick start
 

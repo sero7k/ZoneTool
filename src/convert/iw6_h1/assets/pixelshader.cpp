@@ -29,6 +29,7 @@ namespace zonetool::iw6
 				utils::memory::allocator allocator;
 				auto* converted_asset = convert(asset, allocator);
 				zonetool::h1::pixel_shader::dump(converted_asset);
+				remove_source_csv_rows("pixelshader", asset->name);
 			}
 		}
 	}

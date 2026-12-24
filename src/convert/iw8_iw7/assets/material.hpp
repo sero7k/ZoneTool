@@ -11,6 +11,28 @@ namespace zonetool::iw8::converter::iw7::material
 		std::array<float, 4> decal_params{};
 	};
 
+	struct base_uv
+	{
+		std::array<float, 4> transform{1.0f, 1.0f, 0.0f, 0.0f};
+		std::array<float, 2> rotation{1.0f, 0.0f};
+
+		bool operator==(const base_uv&) const = default;
+	};
+
+	struct vertex_layers
+	{
+		unsigned int count{1};
+		unsigned int normal_mask{};
+
+		auto operator<=>(const vertex_layers&) const = default;
+	};
+
+	struct source_texture
+	{
+		std::string image;
+		unsigned int index;
+	};
+
 	struct state_definition
 	{
 		std::array<unsigned int, 6> load_bits;
@@ -42,7 +64,9 @@ namespace zonetool::iw8::converter::iw7::material
 
 	bool is_supported(const Material* asset);
 	bool uses_lightmap(const Material* asset);
-	unsigned int get_vertex_layer_count(const Material* asset);
+	base_uv get_base_uv(const Material* asset);
+	vertex_layers get_vertex_layers(const Material* asset);
+	bool is_layered_decal(const Material* asset);
 	float get_sky_intensity();
 	void dump_sun_materials();
 	std::string dump_fallback_nodraw();

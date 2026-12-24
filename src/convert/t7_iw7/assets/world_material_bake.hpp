@@ -27,6 +27,7 @@ namespace zonetool::t7
 			std::uint32_t uv_period[2] = { 1, 1 };
 			float uv_origin[2] = { 0.0f, 0.0f };
 			float uv_span[2] = { 1.0f, 1.0f };
+			bool uv_clamp[2] = { false, false };
 			bool windowed = false;
 			std::string size_from;
 			std::uint32_t width = 0;
@@ -56,6 +57,7 @@ namespace zonetool::t7
 			bool forward_emissive = false;
 			std::string base_techset;
 			bool reveal = false;
+			std::optional<alpha_table> vertex_alpha_map;
 			sample_map coverage_map;
 			sample_map reveal_map;
 			bool coverage_program = false;
@@ -80,17 +82,22 @@ namespace zonetool::t7
 			material_texture::address_mode v = material_texture::address_mode::wrap;
 			sample_map map;
 		};
-		std::optional<alpha_mask> alpha_mask_of(const Material* material);
+		std::optional<alpha_mask> alpha_mask_of(const Material* material, const std::string& technique = "gbuffer");
+		bool shadow_discarded(const Material* material);
 
 		std::string bo3_template(const Material* material);
 
+		MaterialTechniqueSet* sibling_of_missing_techset(const Material* material);
+
 		bool additive_decal(const Material* material);
+
+		bool writes_backlit(const Material* material);
 
 		void set_underlying_gloss(float gloss);
 
-		void set_rel_hdr_exposure(float luminance);
+		void set_rel_hdr_exposure(std::unordered_map<const Material*, float> values, float other);
 
-		float get_rel_hdr_exposure();
+		float get_rel_hdr_exposure(const Material* material = nullptr);
 
 		float estimate_underlying_gloss(const std::vector<const Material*>& materials);
 
@@ -105,6 +112,8 @@ namespace zonetool::t7
 		};
 
 		bool write_material(const Material* material, const info& inf, worker& w);
+
+		std::array<float, 3> transmitted_share(const Material* material, worker& w);
 
 		struct atlas_slot // IW7 image pool is 15616 (0x1403B7590): model materials share atlas images
 		{
@@ -126,7 +135,29 @@ namespace zonetool::t7
 
 		void flush_atlases();
 
+		void try_reuse_atlases();
+
+		bool is_atlas_cached(const Material* material, bool model);
+
 		void share_atlas_materials();
+
+		void share_identical_images();
+
+		void fit_streamed_images_to_memory();
+
+		void reset_cache_stats();
+
+		std::string cache_report();
+
+		void collect_written_techsets(std::set<std::string>& out);
+
+		void collect_written_material_names(std::set<std::string>& out);
+
+		void load_flipbook_cache(bool populate_map = false);
+
+		void save_flipbook_cache();
+
+		void refresh_material_cache(const std::string& name);
 
 		void write_stock_material(const std::string& name, const std::string& techset,
 			const std::vector<std::pair<std::uint32_t, std::string>>& images);
@@ -140,6 +171,22 @@ namespace zonetool::t7
 			std::array<float, 2> distortion_scale = { 0.0f, 0.0f };
 		};
 		effect_globals read_effect_globals(const Material* material);
+		float read_shadow_opacity(const Material* material);
+
+		struct water_globals
+		{
+			float opacity = 1.0f;
+			std::array<std::array<float, 4>, 64> view_colour{};
+			std::shared_ptr<const material_texture::texture> depth_ramp;
+			std::shared_ptr<const material_texture::texture> flow;
+			std::shared_ptr<const material_texture::texture> foam;
+			float foam_scale = 0.0f;
+			std::array<float, 2> foam_power{};
+			float foam_feather = 0.0f;
+			std::array<std::array<float, 2>, 4> foam_tiling{};
+			std::array<std::array<float, 2>, 4> foam_speed{};
+		};
+		water_globals read_water_globals(const Material* material);
 
 		enum class effect_texel
 		{
@@ -147,6 +194,7 @@ namespace zonetool::t7
 			emissive_colour,
 			emissive_mask,
 			distortion,
+			flare,
 		};
 
 		struct effect_image
@@ -161,6 +209,7 @@ namespace zonetool::t7
 			std::string name;
 			std::string techset;
 			const Material* source = nullptr;
+			const GfxImage* source_image = nullptr;
 			std::vector<std::pair<std::uint32_t, std::array<float, 4>>> constants;
 			std::vector<effect_image> images;
 			bool frame_blend = false;

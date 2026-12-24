@@ -1,14 +1,19 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "fxeffectdef.hpp"
 #include "physworld.hpp"
+#include "techset.hpp"
 
+#include <h1/assets/physwaterpreset.hpp>
 #include <h1/assets/physworld.hpp>
 
 namespace zonetool::s2::converter::h1::physworld
 {
 	namespace
 	{
+		std::unordered_set<std::string> dumped_water_presets;
+
 		using point_t = std::array<float, 3>;
 
 		struct tree_node
@@ -246,15 +251,97 @@ namespace zonetool::s2::converter::h1::physworld
 				fields.meshIndex = model.meshIndex < new_asset->meshDataCount ? static_cast<short>(model.meshIndex) : -1;
 			}
 
-			if (asset->waterCount) // TODO: water volumes need a PhysWaterPreset
+			if (asset->waterCount && asset->waters)
 			{
-				ZONETOOL_WARNING("PhysWorld \"%s\": %u water volumes are not converted", asset->name, asset->waterCount);
+				new_asset->waterVolumeDefCount = asset->waterCount;
+				new_asset->waterVolumeDefs = allocator.allocate_array<zonetool::h1::PhysWaterVolumeDef>(asset->waterCount);
+				for (auto i = 0u; i < asset->waterCount; i++)
+				{
+					const auto& water = asset->waters[i];
+					auto& new_water = new_asset->waterVolumeDefs[i];
+					if (water.preset && water.preset->name)
+					{
+						dump_water_preset(water.preset);
+						new_water.physWaterPreset = allocator.allocate<zonetool::h1::PhysWaterPreset>();
+						new_water.physWaterPreset->name = water.preset->name;
+					}
+
+					std::memcpy(new_water.origin, water.origin, sizeof(new_water.origin));
+					new_water.string = static_cast<zonetool::h1::scr_string_t>(water.name);
+					new_water.brushModelIndex = water.brushModelIndex;
+				}
 			}
 
-			ZONETOOL_INFO("PhysWorld \"%s\": %u meshes (%d triangles), %u polytopes, %u brush models", asset->name, new_asset->meshDataCount, triangles,
-				new_asset->polytopeCount, new_asset->brushModelCount);
+			ZONETOOL_INFO("PhysWorld \"%s\": %u meshes (%d triangles), %u polytopes, %u brush models, %u water volumes", asset->name, new_asset->meshDataCount, triangles,
+				new_asset->polytopeCount, new_asset->brushModelCount, new_asset->waterVolumeDefCount);
 			return new_asset;
 		}
+
+		zonetool::h1::FxEffectDef* convert_water_fx(FxEffectDef* fx, utils::memory::allocator& allocator)
+		{
+			if (!fx || !fx->name)
+			{
+				return nullptr;
+			}
+
+			if (techset::is_global_asset(zonetool::h1::ASSET_TYPE_FX, fx->name))
+			{
+				add_csv_row("fx", fx->name, true);
+			}
+			else
+			{
+				auto* resolved = fx->elemDefs ? fx : db_find_x_asset_header_safe(ASSET_TYPE_FX, fx->name).fx;
+				if (!resolved)
+				{
+					ZONETOOL_WARNING("PhysWaterPreset: effect \"%s\" is not loaded", fx->name);
+					return nullptr;
+				}
+
+				fxeffectdef::dump(resolved);
+			}
+
+			const auto stub = allocator.allocate<zonetool::h1::FxEffectDef>();
+			stub->name = fx->name;
+			return stub;
+		}
+	}
+
+	void dump_water_preset(PhysWaterPreset* asset)
+	{
+		if (!asset || !asset->name || !dumped_water_presets.insert(asset->name).second)
+		{
+			return;
+		}
+
+		const auto* resolved = db_find_x_asset_header_safe(ASSET_TYPE_PHYSWATERPRESET, asset->name).physWaterPreset;
+		if (!resolved)
+		{
+			resolved = asset;
+		}
+
+		utils::memory::allocator allocator;
+		zonetool::h1::PhysWaterPreset new_preset{};
+		new_preset.name = resolved->name;
+		new_preset.unknownParams[0] = resolved->unknownParams[0];
+		new_preset.unknownParams[1] = resolved->unknownParams[1];
+		new_preset.unknownParams[2] = resolved->unknownParams[2];
+		new_preset.unknownParams[3] = resolved->unknownParams[3] / 32.174049f;
+		new_preset.unknownParams[4] = resolved->unknownParams[4] * 12.0f;
+		new_preset.unknownParams[5] = resolved->unknownParams[6] * 2.5f;
+		new_preset.unknownParams[6] = resolved->unknownParams[7];
+		std::memcpy(new_preset.sharedParams, resolved->sharedParams, sizeof(new_preset.sharedParams));
+		new_preset.sharedFlags = resolved->sharedFlags;
+
+		new_preset.fx0 = convert_water_fx(resolved->fx[0], allocator);
+		new_preset.fx1 = convert_water_fx(resolved->fx[1], allocator);
+		new_preset.fx2 = convert_water_fx(resolved->fx[2], allocator);
+		new_preset.fx3 = convert_water_fx(resolved->fx[3], allocator);
+		new_preset.fx4 = convert_water_fx(resolved->fx[4], allocator);
+		new_preset.fx5 = convert_water_fx(resolved->fx[5], allocator);
+		new_preset.fx6 = convert_water_fx(resolved->fx[6], allocator);
+
+		zonetool::h1::phys_water_preset::dump(&new_preset);
+		add_csv_row("physwaterpreset", new_preset.name);
 	}
 
 	zonetool::h1::dmPolytopeData convert_polytope(const dmPolytopeData& polytope, utils::memory::allocator& allocator)

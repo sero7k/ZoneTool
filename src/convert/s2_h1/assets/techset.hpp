@@ -23,6 +23,7 @@ namespace zonetool::s2::converter::h1::techset
 		std::unordered_map<std::string, h1_techset_source> sources;
 		std::vector<techset_name> names;
 		std::unordered_set<std::string> global_images;
+		std::unordered_set<std::string> global_assets;
 		std::unordered_map<std::string, std::filesystem::path> shader_sources;
 	};
 
@@ -47,9 +48,11 @@ namespace zonetool::s2::converter::h1::techset
 
 	void set_h1_folder(const std::filesystem::path& folder);
 
-	std::string select(const std::string& s2_techset);
+	std::string select(const std::string& s2_techset, const std::string& fallback_techset);
+	std::optional<std::string> find_h1_original(const std::string& s2_techset);
 	const h1_techset_source* find_source(const std::string& h1_techset);
 	bool is_global_image(const std::string& name);
+	bool is_global_asset(zonetool::h1::XAssetType type, const std::string& name);
 	std::string h1_style_name(const std::string& techset);
 	bool is_global_shader(zonetool::h1::XAssetType type, const std::string& name);
 	std::string load_h1_program(zonetool::h1::XAssetType type, const std::string& name);

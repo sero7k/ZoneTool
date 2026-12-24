@@ -4,10 +4,13 @@
 #include "mapents.hpp"
 #include "havok.hpp"
 #include "material.hpp"
+#include "rawfile.hpp"
 #include "sound.hpp"
 
 #include <iw7/assets/mapents.hpp>
+#include <iw7/assets/physics_asset.hpp>
 #include <iw7/assets/scriptfile.hpp>
+#include <iw7/common/map_ents_builder.hpp>
 
 #include <utils/compression.hpp>
 
@@ -43,20 +46,11 @@ namespace zonetool::iw8::converter::iw7::mapents
 			std::vector<std::tuple<std::string, std::array<float, 3>, float, float>> interval_sounds;
 			std::set<std::string> precache_aliases;
 
-			const auto add_alias = [](const SndAliasLookup& lookup, const SndAliasList* list) -> const char*
-			{
-				if (lookup.name && *lookup.name)
-				{
-					return lookup.name;
-				}
-				return list && list->aliasName && *list->aliasName ? list->aliasName : nullptr;
-			};
-
 			const auto& cse = asset->clientSideEffects;
 			for (auto i = 0u; i < cse.loopSoundCount && cse.loopSounds; i++)
 			{
 				const auto& s = cse.loopSounds[i];
-				if (const auto* alias = add_alias(s.effectSound, s.aliasList); alias && sound::is_alias_dumped(alias))
+				if (const auto* alias = get_alias_name(s.effectSound, s.aliasList); alias && sound::is_alias_dumped(alias))
 				{
 					loop_sounds.push_back({alias, {s.origin[0], s.origin[1], s.origin[2]}});
 					precache_aliases.emplace(alias);
@@ -66,12 +60,18 @@ namespace zonetool::iw8::converter::iw7::mapents
 			for (auto i = 0u; i < cse.intervalSoundCount && cse.intervalSounds; i++)
 			{
 				const auto& s = cse.intervalSounds[i];
-				if (const auto* alias = add_alias(s.effectSound, s.aliasList); alias && sound::is_alias_dumped(alias))
+				if (const auto* alias = get_alias_name(s.effectSound, s.aliasList); alias && sound::is_alias_dumped(alias))
 				{
+					precache_aliases.emplace(alias);
+					if (sound::is_alias_looping(alias))
+					{
+						loop_sounds.push_back({alias, {s.origin[0], s.origin[1], s.origin[2]}}); // rejected by playsoundatpos (0x140B55F7A)
+						continue;
+					}
+
 					const auto dmin = std::max(0.05f, static_cast<float>(s.delayMinMsec) / 1000.0f);
 					const auto dmax = std::max(dmin, static_cast<float>(s.delayMaxMsec) / 1000.0f);
 					interval_sounds.push_back({alias, {s.origin[0], s.origin[1], s.origin[2]}, dmin, dmax});
-					precache_aliases.emplace(alias);
 				}
 			}
 
@@ -116,16 +116,43 @@ zt_interval_sound( origin, alias, min_delay, max_delay )
 				asset->name, loop_sounds.size(), interval_sounds.size());
 
 			const auto sound_call = sound_func.empty() ? std::string{} : "\n    level thread zt_play_map_sounds();";
+			std::string shadow_call;
+			std::string shadow_func;
+			if (rawfile::find_spawn_vision(map))
+			{
+				shadow_call = "\n    level thread zt_refresh_sunshadow();"; // shadow tiles of frame 1 (sub_140E48FA0)
+				shadow_func = std::format(R"(
+zt_refresh_sunshadow()
+{{
+    for ( ;; )
+    {{
+        level waittill( "connected", player );
+        player thread zt_refresh_player_sunshadow();
+    }}
+}}
+
+zt_refresh_player_sunshadow()
+{{
+    self endon( "disconnect" );
+    self waittill( "spawned_player" );
+    wait( 0.5 );
+    self visionsetnakedforplayer( "{}_zt", 0 );
+    wait( 0.5 );
+    self visionsetnakedforplayer( "", 0 );
+}}
+)", map);
+			}
+
 			return std::format(R"(main()
 {{{}
-    scripts\mp\load::main();{}
+    scripts\mp\load::main();{}{}
     scripts\mp\compass::setupminimap( "compass_map_{}" );
     game["attackers"] = "allies";
     game["defenders"] = "axis";
     game["allies_outfit"] = "urban";
     game["axis_outfit"] = "woodland";
 }}
-{})", precache, sound_call, map, sound_func);
+{}{})", precache, sound_call, shadow_call, map, sound_func, shadow_func);
 		}
 
 		void dump_map_script(const std::string& map, const MapEnts* asset)
@@ -227,25 +254,36 @@ zt_interval_sound( origin, alias, min_delay, max_delay )
 				return;
 			}
 
+			const auto contents = target::PHYSICS_CONTENTS_SOLID | target::PHYSICS_CONTENTS_DETAIL | target::PHYSICS_CONTENTS_TRANSLUCENT;
+			std::vector<target::TriggerHull> hulls;
 			dst.trigger.models = allocator.allocate_array<target::TriggerModel>(count);
-			for (auto i = 0u; i < count && src.trigger.models; i++)
+			for (auto i = 0u; i < count; i++)
 			{
-				const auto& m = src.trigger.models[i];
-				dst.trigger.models[i].hullCount = m.hullCount;
-				dst.trigger.models[i].firstHull = static_cast<unsigned short>(m.firstHull);
-				dst.trigger.models[i].flags = m.flags;
-				dst.trigger.models[i].physicsShapeOverrideIdx = 0xFFFF;
+				const auto& source_model = src.trigger.models[i];
+				auto& model = dst.trigger.models[i];
+				model.contents = contents;
+				model.hullCount = source_model.hullCount;
+				model.firstHull = static_cast<unsigned short>(hulls.size());
+				model.flags = source_model.flags;
+
+				for (auto j = 0u; j < source_model.hullCount; j++)
+				{
+					const auto& source_hull = src.trigger.hulls[source_model.firstHull + j];
+					auto& hull = hulls.emplace_back();
+					hull.bounds = std::bit_cast<target::Bounds>(source_hull.triggerSpaceBounds);
+					hull.contents = contents;
+					hull.slabCount = source_hull.slabCount;
+					hull.firstSlab = static_cast<unsigned short>(source_hull.firstSlab);
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						hull.bounds.midPoint[axis] += src.origins[i][axis]; // world space (0x140877A80)
+					}
+				}
 			}
 
-			dst.trigger.hullCount = src.trigger.hullCount;
-			dst.trigger.hulls = allocator.allocate_array<target::TriggerHull>(src.trigger.hullCount);
-			for (auto i = 0u; i < src.trigger.hullCount && src.trigger.hulls; i++)
-			{
-				const auto& h = src.trigger.hulls[i];
-				dst.trigger.hulls[i].bounds = std::bit_cast<target::Bounds>(h.triggerSpaceBounds);
-				dst.trigger.hulls[i].slabCount = h.slabCount;
-				dst.trigger.hulls[i].firstSlab = static_cast<unsigned short>(h.firstSlab);
-			}
+			dst.trigger.hullCount = static_cast<unsigned int>(hulls.size());
+			dst.trigger.hulls = allocator.allocate_array<target::TriggerHull>(hulls.size());
+			std::ranges::copy(hulls, dst.trigger.hulls);
 
 			dst.trigger.slabCount = src.trigger.slabCount;
 			dst.trigger.slabs = convert_array<target::TriggerSlab>(src.trigger.slabs, src.trigger.slabCount, allocator);
@@ -291,6 +329,44 @@ zt_interval_sound( origin, alias, min_delay, max_delay )
 				asset->name, count, converted->clientTriggerBlend.numClientTriggerBlendNodes);
 		}
 
+		void dump_dummy_physics(const PhysicsAsset* asset, utils::memory::allocator& allocator)
+		{
+			std::string body_name(asset->name);
+			body_name.resize(body_name.find("dummy") + 5);
+			const auto is_static = body_name.contains("static");
+			if (is_static)
+			{
+				body_name.erase(body_name.find("static"), 6);
+			}
+
+			target::physics_asset::dump(target::map_ents_builder::generate_physics_asset(asset->name, body_name.data(), allocator,
+				is_static ? 0xD0452309 : 0x7923E35C)); // PBQ_Static, PBQ_Dynamic
+			add_csv_row("physicsasset", asset->name);
+		}
+
+		target::PhysicsAsset* convert_dummy_physics(const PhysicsAsset* asset, utils::memory::allocator& allocator)
+		{
+			if (!asset)
+			{
+				return nullptr;
+			}
+
+			if (!std::string_view(asset->name).contains("dummy"))
+			{
+				ZONETOOL_WARNING("Physics asset \"%s\" is not a dummy, it is not converted", asset->name);
+				return nullptr;
+			}
+
+			if (mark_dumped(ASSET_TYPE_PHYSICSASSET, asset->name))
+			{
+				dump_dummy_physics(asset, allocator);
+			}
+
+			const auto reference = allocator.allocate<target::PhysicsAsset>();
+			reference->name = asset->name;
+			return reference;
+		}
+
 		void convert_submodels(const MapEnts* asset, target::MapEnts* converted, utils::memory::allocator& allocator)
 		{
 			converted->numSubModels = asset->numSubModels;
@@ -302,6 +378,7 @@ zt_interval_sound( origin, alias, min_delay, max_delay )
 
 				cmodel.bounds = std::bit_cast<target::Bounds>(model.bounds);
 				cmodel.radius = model.radius;
+				cmodel.physicsAsset = convert_dummy_physics(model.physicsAsset, allocator);
 				cmodel.physicsShapeOverrideIdx = model.physicsShapeOverrideIdx;
 				cmodel.navObstacleIdx = model.navObstacleIdx;
 				cmodel.edgeFirstIndex = model.edgeFirstIndex;
@@ -338,13 +415,23 @@ zt_interval_sound( origin, alias, min_delay, max_delay )
 		}
 	}
 
+	const char* get_alias_name(const SndAliasLookup& lookup, const SndAliasList* list)
+	{
+		if (lookup.name && *lookup.name)
+		{
+			return lookup.name;
+		}
+
+		return list && list->aliasName && *list->aliasName ? list->aliasName : nullptr;
+	}
+
 	void convert_triggers(const MapTriggers& source, target::MapTriggers& converted, utils::memory::allocator& allocator)
 	{
 		converted.count = source.count;
 		converted.models = convert_array<target::TriggerModel>(source.models, source.count, allocator);
 		for (auto i = 0u; i < source.count; i++)
 		{
-			converted.models[i].physicsAsset = nullptr; // TODO: IW8 physics assets are not converted
+			converted.models[i].physicsAsset = convert_dummy_physics(source.models[i].physicsAsset, allocator);
 		}
 
 		converted.hullCount = source.hullCount;

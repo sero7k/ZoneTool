@@ -1961,45 +1961,107 @@ namespace zonetool::t7
 			return result;
 		}
 
+		namespace
+		{
+			std::vector<bool> top_level(const std::vector<instruction>& instructions)
+			{
+				std::vector<bool> top(instructions.size());
+				auto depth = 0;
+				for (std::size_t i = 0; i < instructions.size(); i++)
+				{
+					const auto op = instructions[i].opcode;
+					if (op == D3D10_SB_OPCODE_ENDIF || op == D3D10_SB_OPCODE_ENDLOOP || op == D3D10_SB_OPCODE_ENDSWITCH)
+					{
+						depth--;
+					}
+					top[i] = depth == 0;
+					if (op == D3D10_SB_OPCODE_IF || op == D3D10_SB_OPCODE_LOOP || op == D3D10_SB_OPCODE_SWITCH)
+					{
+						depth++;
+					}
+				}
+				return top;
+			}
+
+			std::uint32_t component(const operand& op, const std::uint32_t c)
+			{
+				return op.component_count == 1 ? op.swizzle[0] : op.swizzle[c];
+			}
+
+			std::size_t destination_count(const instruction& ins)
+			{
+				switch (ins.opcode)
+				{
+				case D3D10_SB_OPCODE_SINCOS:
+				case D3D10_SB_OPCODE_IMUL:
+				case D3D10_SB_OPCODE_UMUL:
+				case D3D10_SB_OPCODE_UDIV:
+					return 2;
+				}
+				return 1;
+			}
+
+			std::optional<std::size_t> last_top_write(const std::vector<instruction>& instructions, const std::vector<bool>& top,
+				const operand_kind kind, const std::uint32_t index, const std::uint32_t c, const std::size_t before)
+			{
+				for (auto i = before; i-- > 0;)
+				{
+					const auto& ins = instructions[i];
+					for (std::size_t k = 0; k < std::min(destination_count(ins), ins.operands.size()); k++)
+					{
+						const auto& dest = ins.operands[k];
+						if (dest.kind == kind && dest.index[0] == index && (dest.mask & (1u << c)))
+						{
+							return top[i] ? std::optional<std::size_t>(i) : std::nullopt;
+						}
+					}
+				}
+				return std::nullopt;
+			}
+
+			bool made_from_cbuffer(const std::vector<instruction>& instructions, const std::vector<bool>& top, const operand_kind kind,
+				const std::uint32_t index, const std::uint32_t c, const std::size_t before, const std::uint32_t slot)
+			{
+				const auto at = last_top_write(instructions, top, kind, index, c, before);
+				if (!at)
+				{
+					return false;
+				}
+				const auto& ins = instructions[*at];
+				const auto dot = ins.opcode == D3D10_SB_OPCODE_DP2 || ins.opcode == D3D10_SB_OPCODE_DP3 || ins.opcode == D3D10_SB_OPCODE_DP4;
+				for (auto k = destination_count(ins); k < ins.operands.size(); k++)
+				{
+					const auto& op = ins.operands[k];
+					if (op.kind == operand_kind::immediate || (op.kind == operand_kind::cbuffer && op.index[0] == slot && !op.relative))
+					{
+						continue;
+					}
+					if (op.kind != operand_kind::temp)
+					{
+						return false;
+					}
+					for (auto lane = 0u; lane < 4; lane++)
+					{
+						if ((dot || lane == c) && !made_from_cbuffer(instructions, top, op.kind, op.index[0], component(op, lane), *at, slot))
+						{
+							return false;
+						}
+					}
+				}
+				return true;
+			}
+		}
+
 		std::array<std::vector<colour_source>, 2> vertex_colour(const program& vs)
 		{
 			std::array<std::vector<colour_source>, 2> out;
 			const auto* input = vs.find_input("COLOR", 0);
 			const auto& instructions = vs.instructions();
+			const auto top = top_level(instructions);
 
-			std::vector<bool> top(instructions.size());
-			auto depth = 0;
-			for (std::size_t i = 0; i < instructions.size(); i++)
+			const auto last_write = [&](const operand_kind kind, const std::uint32_t index, const std::uint32_t c, const std::size_t at)
 			{
-				const auto op = instructions[i].opcode;
-				if (op == D3D10_SB_OPCODE_ENDIF || op == D3D10_SB_OPCODE_ENDLOOP || op == D3D10_SB_OPCODE_ENDSWITCH)
-				{
-					depth--;
-				}
-				top[i] = depth == 0;
-				if (op == D3D10_SB_OPCODE_IF || op == D3D10_SB_OPCODE_LOOP || op == D3D10_SB_OPCODE_SWITCH)
-				{
-					depth++;
-				}
-			}
-
-			const auto component = [](const operand& op, const std::uint32_t c) -> std::uint32_t
-			{
-				return op.component_count == 1 ? op.swizzle[0] : op.swizzle[c];
-			};
-			const auto last_write = [&](const operand_kind kind, const std::uint32_t index, const std::uint32_t c,
-				const std::size_t at) -> std::optional<std::size_t>
-			{
-				for (auto i = at; i-- > 0;)
-				{
-					const auto& ins = instructions[i];
-					if (!ins.operands.empty() && ins.operands[0].kind == kind && ins.operands[0].index[0] == index
-						&& (ins.operands[0].mask & (1u << c)))
-					{
-						return top[i] ? std::optional<std::size_t>(i) : std::nullopt;
-					}
-				}
-				return std::nullopt;
+				return last_top_write(instructions, top, kind, index, c, at);
 			};
 			const auto input_channel = [&](const operand& op, const std::uint32_t c) -> std::optional<std::uint8_t>
 			{
@@ -2078,6 +2140,31 @@ namespace zonetool::t7
 				}
 			}
 			return out;
+		}
+
+		std::optional<std::array<float, 4>> constant_output(const std::shared_ptr<program>& vs, const signature_desc& output,
+			const std::uint32_t slot, const std::vector<std::uint8_t>& constants)
+		{
+			const auto& instructions = vs->instructions();
+			const auto top = top_level(instructions);
+			for (auto c = 0u; c < 4; c++)
+			{
+				if ((output.mask & (1u << c)) && !made_from_cbuffer(instructions, top, operand_kind::output, output.reg, c, instructions.size(), slot))
+				{
+					return std::nullopt;
+				}
+			}
+
+			machine m(vs);
+			m.set_unbound_resources_zero(true);
+			m.bind_cbuffer(slot, constants.data(), constants.size());
+			m.run();
+			std::array<float, 4> value{};
+			for (auto c = 0u; c < 4; c++)
+			{
+				value[c] = m.output(output.reg, c, 0);
+			}
+			return value;
 		}
 	}
 }

@@ -4,6 +4,9 @@
 #include "world_material.hpp"
 #include "world_material_bake.hpp"
 #include "material.hpp"
+#include "xmodel.hpp"
+#include "exposure_zones.hpp"
+#include "water_layers.hpp"
 #include "../parallel.hpp"
 #include "../map_common.hpp"
 
@@ -27,6 +30,8 @@ namespace zonetool::t7
 
 				constexpr unsigned int t7_techset_deferred = 2;
 				constexpr unsigned int t7_techset_decal = 8;
+				constexpr unsigned int t7_techset_occluder = 0x20000;
+				constexpr unsigned int t7_techset_reveal = 0x1000000;
 
 				constexpr unsigned int t7_game_flag_casts_shadow = 0x40;
 
@@ -34,17 +39,22 @@ namespace zonetool::t7
 				constexpr unsigned char iw7_region_lit_sss = 1;
 				constexpr unsigned char iw7_region_lit_decal = 2;
 				constexpr unsigned char iw7_region_lit_trans = 3;
+				constexpr unsigned char iw7_region_emissive = 4;
 				constexpr unsigned char iw7_region_shadow_only = 11;
 
 				constexpr unsigned char iw7_sort_opaque = 2;
+				constexpr unsigned char iw7_sort_forward_opaque = 3;
+				constexpr unsigned char iw7_sort_trans_behind_glass = 25;
 				constexpr unsigned char iw7_sort_trans = 26;
 				constexpr unsigned char iw7_sort_emissive_fx = 30;
+				constexpr unsigned char iw7_sort_foam = 38;
 
 				constexpr unsigned char iw7_decal_keys[] = { 7, 8, 9, 10, 11, 12, 13, 15, 16, 17 };
 
 				std::unordered_map<const Material*, info> infos;
 				std::unordered_map<const Material*, info> model_infos;
 				std::unordered_map<const Material*, uv_bounds> world_usage;
+				std::unordered_map<const Material*, uv_bounds> world_uvs;
 				std::vector<const Material*> world_atlas_order;
 				std::map<unsigned char, unsigned char> decal_key_for_layer;
 
@@ -139,7 +149,11 @@ namespace zonetool::t7
 					{
 						result.used_uv = found->second;
 					}
-					result.casts_shadow = (material->info.gameFlags & t7_game_flag_casts_shadow) != 0;
+					if (const auto found = world_uvs.find(material); found != world_uvs.end())
+					{
+						result.world_uv = found->second;
+					}
+					result.casts_shadow = (material->info.gameFlags & t7_game_flag_casts_shadow) != 0 && !bake::shadow_discarded(material);
 
 					const auto bucket = static_cast<unsigned char>(material->cameraRegion);
 					const auto flags = techset_flags(material);
@@ -166,7 +180,7 @@ namespace zonetool::t7
 					else if ((flags & t7_techset_deferred) || bucket == t7_bucket_lit_opaque)
 					{
 						result.cls = surface_class::opaque;
-						result.sort_key = iw7_sort_opaque;
+						result.sort_key = (flags & t7_techset_deferred) ? iw7_sort_opaque : iw7_sort_forward_opaque;
 						result.camera_region = iw7_region_lit_opaque;
 					}
 					else if (bucket == t7_bucket_lit_trans || bucket == t7_bucket_lit_post_resolve)
@@ -194,6 +208,25 @@ namespace zonetool::t7
 						result.sort_key = iw7_sort_trans;
 						result.camera_region = iw7_region_lit_trans;
 					}
+					const auto layer = water_layers::layer_of(material);
+					if (layer == water_layers::layer::hidden)
+					{
+						result.cls = surface_class::shadow_only;
+						result.sort_key = iw7_sort_opaque;
+						result.camera_region = iw7_region_shadow_only;
+						result.lightmapped = false;
+						result.casts_shadow = false;
+					}
+					else if (layer == water_layers::layer::water)
+					{
+						result.sort_key = iw7_decal_keys[std::size(iw7_decal_keys) - 1];
+						result.camera_region = iw7_region_lit_decal;
+					}
+					else if (layer == water_layers::layer::foam)
+					{
+						result.sort_key = iw7_sort_foam;
+						result.camera_region = iw7_region_emissive;
+					}
 
 					const auto& plan = bake::get_plan(material, result);
 					result.uv_period[0] = plan.uv_period[0];
@@ -202,8 +235,16 @@ namespace zonetool::t7
 					result.uv_origin[1] = plan.uv_origin[1];
 					result.uv_span[0] = plan.uv_span[0];
 					result.uv_span[1] = plan.uv_span[1];
+					if (plan.supported && !plan.eye)
+					{
+						result.uv_clamp = { plan.uv_clamp[0], plan.uv_clamp[1] };
+					}
 					result.alpha_test = plan.alpha_test;
 					result.vertex_alpha = plan.supported && plan.multiply;
+					if (plan.supported)
+					{
+						result.vertex_alpha_map = plan.vertex_alpha_map;
+					}
 					if (plan.supported && plan.reveal_decal)
 					{
 						result.camera_region = iw7_region_lit_decal;
@@ -223,7 +264,7 @@ namespace zonetool::t7
 					info result{};
 					result.model = true;
 					result.name = converter::iw7::material::get_converted_name(const_cast<Material*>(material));
-					result.casts_shadow = (material->info.gameFlags & t7_game_flag_casts_shadow) != 0;
+					result.casts_shadow = (material->info.gameFlags & t7_game_flag_casts_shadow) != 0 && !bake::shadow_discarded(material);
 					result.lightmapped = false;
 					if (used)
 					{
@@ -243,8 +284,15 @@ namespace zonetool::t7
 					{
 						if (!find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, material->techniqueSet->name))
 						{
-							result.techset_loaded = false;
-							return result;
+							auto* sibling = bake::sibling_of_missing_techset(material);
+							if (!sibling)
+							{
+								result.techset_loaded = false;
+								return result;
+							}
+							ZONETOOL_INFO("model material %s: technique set %s is in no loaded zone, converted with %s", material->name,
+								material->techniqueSet->name, sibling->name);
+							const_cast<Material*>(material)->techniqueSet = sibling;
 						}
 					}
 
@@ -266,14 +314,14 @@ namespace zonetool::t7
 					else if ((flags & t7_techset_deferred) || bucket == t7_bucket_lit_opaque)
 					{
 						result.cls = surface_class::opaque;
-						result.sort_key = iw7_sort_opaque;
+						result.sort_key = (flags & t7_techset_deferred) ? iw7_sort_opaque : iw7_sort_forward_opaque;
 						const auto bo3 = bake::bo3_template(material);
 						result.camera_region = bo3 == "skin" || bo3 == "eye" ? iw7_region_lit_sss : iw7_region_lit_opaque;
 					}
 					else if (bucket == t7_bucket_lit_trans || bucket == t7_bucket_lit_post_resolve)
 					{
 						result.cls = surface_class::trans;
-						result.sort_key = iw7_sort_trans;
+						result.sort_key = bake::bo3_template(material).starts_with("lit_transparent_nocull") ? iw7_sort_trans_behind_glass : iw7_sort_trans;
 						result.camera_region = bake::additive_decal(material) ? iw7_region_lit_decal : iw7_region_lit_trans;
 					}
 					else if (bucket == t7_bucket_emissive_fx)
@@ -303,8 +351,16 @@ namespace zonetool::t7
 					result.uv_origin[1] = plan.uv_origin[1];
 					result.uv_span[0] = plan.uv_span[0];
 					result.uv_span[1] = plan.uv_span[1];
+					if (plan.supported && !plan.eye)
+					{
+						result.uv_clamp = { plan.uv_clamp[0], plan.uv_clamp[1] };
+					}
 					result.alpha_test = plan.alpha_test;
 					result.vertex_alpha = plan.supported && (plan.vertex_alpha || plan.multiply || plan.water);
+					if (plan.supported)
+					{
+						result.vertex_alpha_map = plan.vertex_alpha_map;
+					}
 					if (plan.supported && plan.unlit_emissive)
 					{
 						result.camera_region = iw7_region_lit_decal;
@@ -389,10 +445,16 @@ namespace zonetool::t7
 				world_usage[material] = uv;
 			}
 
+			void set_world_uv(const Material* material, const uv_bounds& uv)
+			{
+				world_uvs[material] = uv;
+			}
+
 			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props)
 			{
 				infos.clear();
 				world_usage.clear();
+				world_uvs.clear();
 				world_atlas_order.clear();
 				bake::clear();
 
@@ -473,7 +535,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				return true;
+				return !bake::shadow_discarded(material);
 			}
 
 			std::map<std::string, std::vector<std::string>> atlas_report(const std::vector<const Material*>& materials,
@@ -522,6 +584,24 @@ namespace zonetool::t7
 				}
 				const auto bo3 = bake::bo3_template(material);
 				return bo3 != "skin" && bo3 != "eye" && bo3.find("_fx") == std::string::npos && !bo3.starts_with("decal_emissive");
+			}
+
+			bool receives_light(const Material* material)
+			{
+				return world_drawable(material) && !global_invisible(material)
+					&& static_cast<unsigned char>(material->cameraRegion) != t7_bucket_not_drawn && !(techset_flags(material) & t7_techset_decal)
+					&& bake::bo3_template(material).find("sky") == std::string::npos;
+			}
+
+			bool receives_decals(const Material* material)
+			{
+				constexpr auto opaque = t7_techset_deferred | t7_techset_occluder;
+				return receives_light(material) && (techset_flags(material) & opaque) == opaque;
+			}
+
+			bool reveal_decal(const Material* material)
+			{
+				return (techset_flags(material) & t7_techset_reveal) != 0;
 			}
 
 			using atlas_key = std::tuple<std::uint32_t, std::uint32_t, bool, std::string, bool>;
@@ -616,6 +696,7 @@ namespace zonetool::t7
 								inf.uv_origin[axis] = origin;
 								inf.uv_span[axis] = atlas_span;
 							}
+							inf.uv_clamp = std::array<bool, 2>{};
 							bake::set_atlas(material, inf, slot);
 							atlas_order.push_back(material);
 						}
@@ -680,6 +761,50 @@ namespace zonetool::t7
 				world_atlas_order = plan_atlases(materials, infos, "t7_watlas", "world materials of placed models");
 			}
 
+			void measure_rel_hdr_exposure(const GfxWorld* world) // relHDRExposure.x (sub_141CEBA30)
+			{
+				std::unordered_map<const Material*, std::pair<float, float>> sums;
+				std::pair<float, float> all{};
+				const auto add = [&](const Material* material, const float ev)
+				{
+					for (auto* sum : { &sums[material], &all })
+					{
+						sum->first += ev;
+						sum->second += 1.0f;
+					}
+				};
+				for (auto s = 0u; s < world->dpvs.staticSurfaceCount; s++)
+				{
+					const auto& surface = world->dpvs.surfaces[s];
+					const float center[3] = { (surface.tris.mins[0] + surface.tris.maxs[0]) * 0.5f, (surface.tris.mins[1] + surface.tris.maxs[1]) * 0.5f,
+						(surface.tris.mins[2] + surface.tris.maxs[2]) * 0.5f };
+					add(surface.material, exposure_zones::ev_at(world, center));
+				}
+				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+				{
+					const auto& instance = world->dpvs.smodelDrawInsts[i];
+					const auto ev = exposure_zones::ev_at(world, instance.center);
+					for (const auto* material : xmodel::materials(instance.model))
+					{
+						add(material, ev);
+					}
+				}
+
+				std::unordered_map<const Material*, float> values;
+				auto low = std::numeric_limits<float>::max(), high = 0.0f;
+				for (const auto& [material, sum] : sums)
+				{
+					const auto value = std::exp2(sum.first / sum.second - 3.0f);
+					values.emplace(material, value);
+					low = std::min(low, value);
+					high = std::max(high, value);
+				}
+				const auto mean = all.second > 0.0f ? std::exp2(all.first / all.second - 3.0f) : 1.0f;
+				ZONETOOL_INFO("materials: BO3 relative glow is 1 at %.1f units on average, %.1f to %.1f for %zu placed materials", mean, low, high,
+					values.size());
+				bake::set_rel_hdr_exposure(std::move(values), mean);
+			}
+
 			void dump_all(const GfxWorld* world)
 			{
 				std::vector<const Material*> materials;
@@ -719,18 +844,7 @@ namespace zonetool::t7
 				}
 
 				bake::set_underlying_gloss(bake::estimate_underlying_gloss(materials));
-				{
-					float rel_hdr = 1.0f;
-					if (world && world->sunVolumes && world->sunVolumeCount)
-					{
-						const auto main = map::main_sun_volume(world);
-						const auto& sun = world->sunVolumes[main].sun.settings[map::lighting_state()];
-						const auto sun_luma = sun.intensity * (0.2126f * sun.color[0] + 0.7152f * sun.color[1] + 0.0722f * sun.color[2]);
-						rel_hdr = std::max(1.0f, 0.18f * sun_luma);
-					}
-					bake::set_rel_hdr_exposure(rel_hdr);
-					ZONETOOL_INFO("world materials: relativeHDR exposure reference %.1f BO3 units", rel_hdr);
-				}
+				measure_rel_hdr_exposure(world);
 
 				std::vector<std::pair<const Material*, info>> jobs;
 				const std::unordered_set<const Material*> in_atlas(world_atlas_order.begin(), world_atlas_order.end());
@@ -747,11 +861,14 @@ namespace zonetool::t7
 				}
 
 				const auto start = std::chrono::steady_clock::now();
+				bake::reset_cache_stats();
+				bake::try_reuse_atlases();
 				const auto result = bake_all(jobs, "world");
 				bake::flush_atlases();
 				const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-				ZONETOOL_INFO("world materials: converted %u of %zu (%.1f MB of images, %.0f s; %s)", result.converted, materials.size(),
-					static_cast<double>(bake::image_bytes()) / (1024.0 * 1024.0), seconds, bake::stage_report().data());
+				ZONETOOL_INFO("world materials: converted %u of %zu (%.1f MB of images, %.0f s; %s; %s)", result.converted, materials.size(),
+					static_cast<double>(bake::image_bytes()) / (1024.0 * 1024.0), seconds, bake::cache_report().data(),
+					bake::stage_report().data());
 				if (!result.failed.empty())
 				{
 					ZONETOOL_WARNING("world materials: %zu not converted", result.failed.size());
@@ -850,12 +967,19 @@ namespace zonetool::t7
 
 				const auto start = std::chrono::steady_clock::now();
 				const auto bytes_before = bake::image_bytes();
+				bake::reset_cache_stats();
+				bake::load_flipbook_cache();
+				bake::try_reuse_atlases();
 				const auto result = bake_all(jobs, "model");
 				bake::flush_atlases();
+				bake::share_identical_images();
 				bake::share_atlas_materials();
+				bake::fit_streamed_images_to_memory();
+				bake::save_flipbook_cache();
 				const auto seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-				ZONETOOL_INFO("model materials: converted %u of %zu (%.1f MB of images, %.0f s; %s)", result.converted, materials.size(),
-					static_cast<double>(bake::image_bytes() - bytes_before) / (1024.0 * 1024.0), seconds, bake::stage_report().data());
+				ZONETOOL_INFO("model materials: converted %u of %zu (%.1f MB of images, %.0f s; %s; %s)", result.converted, materials.size(),
+					static_cast<double>(bake::image_bytes() - bytes_before) / (1024.0 * 1024.0), seconds, bake::cache_report().data(),
+					bake::stage_report().data());
 				if (!result.failed.empty())
 				{
 					ZONETOOL_WARNING("model materials: %zu not baked, written with their source textures", result.failed.size());

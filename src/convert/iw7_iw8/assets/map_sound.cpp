@@ -41,7 +41,7 @@ namespace zonetool::iw7::converter::iw8::map_sound
 				}
 			};
 
-			const std::filesystem::path own = sound_asset_bank::create_path(asset, streamed);
+			const std::filesystem::path own = sound_asset_bank::find_path(asset, streamed);
 			add_path(own);
 			add_path(std::filesystem::path(own).replace_filename("patch_" + own.filename().string()));
 
@@ -49,7 +49,7 @@ namespace zonetool::iw7::converter::iw8::map_sound
 			{
 				if (const auto bank = static_cast<SndBank*>(header); bank->zone)
 				{
-					add_path(sound_asset_bank::create_path(bank, streamed));
+					add_path(sound_asset_bank::find_path(bank, streamed));
 				}
 			});
 

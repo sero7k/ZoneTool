@@ -7,7 +7,7 @@ function core.includes()
 		"%{wks.location}/generated",
 	}
 
-	dependencies.use(gsl, json, glaze, zlib, minizip, lz4, zstd, libtomcrypt, libtommath, directxtex, casclib, shader_tool)
+	dependencies.includes(gsl, json, glaze, zlib, minizip, lz4, zstd, libtomcrypt, libtommath, directxtex, casclib, shader_tool)
 end
 
 function core:project()
@@ -22,8 +22,6 @@ function core:project()
 			"./src/core/**.hpp",
 			"./src/core/**.cpp",
 		}
-
-		links {"common"}
 
 		core.includes()
 end

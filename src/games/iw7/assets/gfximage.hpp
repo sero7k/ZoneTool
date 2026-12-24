@@ -3,6 +3,7 @@
 
 namespace zonetool::iw7
 {
+	std::string get_imagefile_path(std::uint16_t index);
 	std::optional<std::string> read_streamed_image_pixels(const GfxImage* image, unsigned int stream);
 
 	class gfx_image : public asset_interface

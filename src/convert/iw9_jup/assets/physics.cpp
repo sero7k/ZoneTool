@@ -32,6 +32,8 @@ namespace zonetool::iw9::converter::jup::physics
 			result->effectCount = asset->effectCount;
 			result->effects = reinterpret_cast<target::PhysicsAssetEffect*>(asset->effects);
 			std::memcpy(result->unknown70, asset->unknown68, sizeof(result->unknown70));
+			result->unknown7C = asset->unknown74;
+			std::memcpy(result->unknown7D, asset->unknown75, sizeof(result->unknown7D));
 			return result;
 		}
 
@@ -44,6 +46,7 @@ namespace zonetool::iw9::converter::jup::physics
 			result->havokData = asset->havokData;
 			std::memcpy(result->unknown18, asset->unknown18, sizeof(result->unknown18));
 			std::memcpy(result->unknown30, asset->unknown18 + sizeof(result->unknown18), sizeof(result->unknown30));
+			std::memcpy(result->unknown48, asset->unknown40, sizeof(result->unknown48));
 			return result;
 		}
 

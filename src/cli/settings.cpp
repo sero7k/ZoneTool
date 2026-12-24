@@ -209,13 +209,23 @@ namespace zonetool::cli
 		result.game_path = select_game_path(*result.game, requested_path).make_preferred();
 		result.target_path = take_option(args, "-target_path");
 		result.copy_to = take_option(args, "-copy_to");
+		result.cache_path = take_option(args, "-cache_path");
+		if (!result.cache_path && config.contains("cache_path") && config["cache_path"].is_string())
+		{
+			result.cache_path = config["cache_path"].get<std::string>();
+		}
 		take_option(args, "-max_image_size");
 		take_option(args, "-threads");
 		take_option(args, "-display_name");
 		take_option(args, "-look");
 		take_option(args, "-reference_map");
+		take_option(args, "-convert_only");
+		take_option(args, "-map_script");
+		take_option(args, "-iw7_map_name");
+		take_option(args, "-h1_map_name");
 		result.config = config;
 
+		game_files::set_usermaps_folder(result.game_path / "usermaps");
 		game_files::set(result.game->open_files
 			? result.game->open_files(result.game_path)
 			: game_files::open_folder(result.zone_folder()));

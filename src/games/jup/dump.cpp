@@ -455,7 +455,13 @@ namespace zonetool::jup
 
 		prepare_paths(zone_folder, zone_path);
 		const auto required_zones = load_required_zones(converter, zone_path);
-		const auto zone = load_zone(zone_path);
+		load_until_last wanted;
+		if (!converter)
+		{
+			wanted = [type](const XAssetType asset_type) { return asset_type == type; };
+		}
+
+		const auto zone = load_zone(zone_path, {}, wanted);
 
 		std::vector<const loaded_asset*> assets;
 		for (const auto& entry : zone->assets)

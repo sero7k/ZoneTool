@@ -81,7 +81,7 @@ namespace zonetool::t9::converter::t7::lens_flare
 		{
 			target::NewLensflareElement converted{};
 			converted.name = source.name ? allocator.duplicate_string(source.name) : nullptr;
-			converted.quadCount = source.quadCount;
+			converted.count = source.quadCount;
 			converted.turn = {source.turnBase, source.turnStep, source.turnRandom, source.turnSeed};
 			for (auto axis = 0; axis < 2; axis++)
 			{
@@ -90,9 +90,18 @@ namespace zonetool::t9::converter::t7::lens_flare
 				converted.size[axis] = convert(source.size[axis]);
 			}
 
-			std::ranges::copy(source.flags, converted.flags);
+			converted.flags = source.flags[0];
+			converted.scaleType = static_cast<target::LensflareScaleType>(source.flags[1]);
+			converted.scaleGradient.modes[0] = static_cast<target::LensflareGradientMode>(source.flags[2]);
 			std::ranges::copy(source.color, converted.color);
-			std::ranges::copy(source.distanceCurve, converted.distanceCurve);
+			for (auto i = 0; i < 2; i++)
+			{
+				converted.distanceRamps[i] = {source.distanceCurve[i * 2], source.distanceCurve[i * 2 + 1]};
+			}
+
+			converted.distanceScale = source.distanceCurve[4];
+			converted.distanceBias = source.distanceCurve[5];
+			converted.distancePower = source.distanceCurve[6];
 			converted.intensity = source.intensity * get_look().lens_flare;
 			converted.tilt = record.tilt;
 			converted.image = source.image ? reference_image(image::dump_flare(source.image, record.pictureDesaturation, {record.pivot[0] * 2.0f, record.pivot[1] * 2.0f}, record.pictureShare == 0.0f), allocator) : nullptr;
@@ -213,7 +222,7 @@ namespace zonetool::t9::converter::t7::lens_flare
 		converted->quadBuffer = make_buffer(converted->quads, quads.size());
 		converted->lookBuffer = make_buffer(converted->looks, klf->entryCount);
 		converted->image = klf->image ? reference_image(image::dump_flare(klf->image, get_screen_desaturation(*klf), {}, false), allocator) : nullptr;
-		converted->flags = target::NEW_LENSFLARE_FACES_EYE;
+		converted->type = target::LENSFLARE_RADIAL;
 		write_asset(target::ASSET_TYPE_NEW_LENSFLARE_DEF, converted, name);
 		ZONETOOL_INFO("lens flare \"%s\": %u elements, %zu quads", name.data(), klf->entryCount, quads.size());
 		return name;

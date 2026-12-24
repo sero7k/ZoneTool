@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "sound.hpp"
+#include "mapents.hpp"
 
 #include <iw7/assets/sound_bank.hpp>
 #include <iw7/assets/sound_globals.hpp>
@@ -20,6 +21,7 @@ namespace zonetool::iw8::converter::iw7::sound
 
 		std::filesystem::path iw7_game_folder;
 		std::unordered_set<std::string> dumped_aliases;
+		std::unordered_set<std::string> looping_aliases;
 
 		const std::pair<std::size_t, target::SndAliasLookup target::WeaponSFXPackageSounds::*> sound_slots[] =
 		{
@@ -624,6 +626,34 @@ namespace zonetool::iw8::converter::iw7::sound
 			return entry;
 		}
 
+		std::unordered_set<std::string> find_script_aliases()
+		{
+			std::unordered_set<std::string> names;
+			const auto add_name = [&](const char* name)
+			{
+				if (name)
+				{
+					names.emplace(utils::string::to_lower(name));
+				}
+			};
+
+			db_enum_assets(ASSET_TYPE_MAP_ENTS, [&](void* header)
+			{
+				const auto& effects = static_cast<MapEnts*>(header)->clientSideEffects;
+				for (auto i = 0u; i < effects.loopSoundCount && effects.loopSounds; i++)
+				{
+					add_name(mapents::get_alias_name(effects.loopSounds[i].effectSound, effects.loopSounds[i].aliasList));
+				}
+
+				for (auto i = 0u; i < effects.intervalSoundCount && effects.intervalSounds; i++)
+				{
+					add_name(mapents::get_alias_name(effects.intervalSounds[i].effectSound, effects.intervalSounds[i].aliasList));
+				}
+			});
+
+			return names;
+		}
+
 		target::SoundTable convert_sound_table(const SoundTable& table, const std::vector<unsigned int>& channels,
 			const std::vector<int>& volmods, utils::memory::allocator& allocator)
 		{
@@ -773,6 +803,7 @@ namespace zonetool::iw8::converter::iw7::sound
 		}
 
 		utils::memory::allocator allocator;
+		const auto script_aliases = find_script_aliases();
 		std::vector<target::SndAliasList> lists;
 		std::unordered_map<std::string, bool> exported_files;
 		std::size_t alias_count = 0;
@@ -786,6 +817,8 @@ namespace zonetool::iw8::converter::iw7::sound
 			dst_list.id = src_list.id;
 			dst_list.sequence = src_list.sequence;
 			dst_list.head = allocator.allocate_array<target::SndAlias>(src_list.count);
+			const auto is_networked = src_list.count && (std::bit_cast<SndAliasFlags>(src_list.head[0].flags).precached
+				|| (src_list.aliasName && script_aliases.contains(utils::string::to_lower(src_list.aliasName))));
 
 			for (auto j = 0; j < src_list.count; j++)
 			{
@@ -806,6 +839,7 @@ namespace zonetool::iw8::converter::iw7::sound
 				}
 
 				dst_list.head[dst_list.count] = convert_alias(alias, state);
+				dst_list.head[dst_list.count].flags.ignoreDistanceCheck = is_networked; // network sound index (0x140CA320E)
 				if (dst_list.head[dst_list.count].assetFileName)
 				{
 					std::string clean_path(dst_list.head[dst_list.count].assetFileName);
@@ -820,7 +854,12 @@ namespace zonetool::iw8::converter::iw7::sound
 			{
 				if (dst_list.aliasName)
 				{
-					dumped_aliases.emplace(utils::string::to_lower(dst_list.aliasName));
+					const auto alias_name = utils::string::to_lower(dst_list.aliasName);
+					dumped_aliases.emplace(alias_name);
+					if (dst_list.head[0].flags.looping)
+					{
+						looping_aliases.emplace(alias_name);
+					}
 				}
 				lists.emplace_back(dst_list);
 			}
@@ -868,6 +907,11 @@ namespace zonetool::iw8::converter::iw7::sound
 	bool is_alias_dumped(const std::string_view name)
 	{
 		return dumped_aliases.contains(utils::string::to_lower(std::string(name)));
+	}
+
+	bool is_alias_looping(const std::string_view name)
+	{
+		return looping_aliases.contains(utils::string::to_lower(std::string(name)));
 	}
 
 	void set_iw7_folder(const std::filesystem::path& folder)

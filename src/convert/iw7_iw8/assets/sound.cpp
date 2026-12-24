@@ -83,7 +83,7 @@ namespace zonetool::iw7::converter::iw8::sound
 			result.shape = flags.shape;
 			result.type = convert_load_type(flags.type);
 			result.channel = convert_channel(flags.channel);
-			result.unknown = (flags.precached || force_precached) ? 2u : 0u;
+			result.precached = flags.precached || force_precached;
 			return std::bit_cast<int>(result);
 		}
 
@@ -373,7 +373,7 @@ namespace zonetool::iw7::converter::iw8::sound
 
 	const target::SndAssetBankEntry* asset_bank_builder::add(SndBank* bank, const SndStringHash asset_id)
 	{
-		return this->add(sound_asset_bank::create_path(bank, false), asset_id);
+		return this->add(sound_asset_bank::find_path(bank, false), asset_id);
 	}
 
 	const target::SndAssetBankEntry* asset_bank_builder::add(const std::string& path, const SndStringHash asset_id)

@@ -91,5 +91,8 @@ namespace utils::umbra
 	// The optimizer drops targets that land in no cell, so callers diff this against their input.
 	std::vector<std::uint32_t> read_user_ids(const unsigned char* data, std::size_t size);
 
+	bool add_user_ids(std::vector<unsigned char>& data, const std::vector<std::uint32_t>& user_ids, std::uint32_t host_user_id);
+
+	std::uint32_t max_user_ids_per_object(const unsigned char* data, std::size_t size);
 	bool is_tome_accepted_by_iw7(const unsigned char* data, std::size_t size, std::string& reason);
 }

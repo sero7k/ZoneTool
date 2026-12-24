@@ -8,6 +8,8 @@
 
 #include <shared.hpp>
 
+#include <utils/cryptography.hpp>
+
 namespace zonetool::iw8::converter::iw7::xsurface
 {
 	namespace
@@ -202,7 +204,22 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			return (surface.flags & (SURF_FLAG_REACTIVE_MOTION | SURF_FLAG_SELF_VISIBILITY)) == SURF_FLAG_SELF_VISIBILITY;
 		}
 
-		target::GfxPackedVertex convert_vertex(const GfxPackedVertex& vertex, const Bounds& bounds, const std::uint32_t* color, const bool keep_visibility)
+		std::uint32_t convert_tex_coord(const std::uint32_t packed, const material::base_uv& uv)
+		{
+			if (uv == material::base_uv{})
+			{
+				return packed;
+			}
+
+			const auto x = half_float::half_to_float(static_cast<std::uint16_t>(packed)) * uv.transform[0];
+			const auto y = half_float::half_to_float(static_cast<std::uint16_t>(packed >> 16)) * uv.transform[1];
+			const auto u = uv.rotation[0] * x + uv.rotation[1] * y + uv.transform[2];
+			const auto v = uv.rotation[0] * y - uv.rotation[1] * x + uv.transform[3];
+			return half_float::float_to_half(u) | (static_cast<std::uint32_t>(half_float::float_to_half(v)) << 16);
+		}
+
+		target::GfxPackedVertex convert_vertex(const GfxPackedVertex& vertex, const Bounds& bounds, const std::uint32_t* color, const bool keep_visibility,
+			const material::base_uv& uv)
 		{
 			target::GfxPackedVertex result{};
 
@@ -213,7 +230,7 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			result.selfVisibility.packed = keep_visibility ? vertex.selfVisibility : self_visibility::XSurfacePackSelfVisibility(default_visibility);
 
 			result.color.packed = color ? *color : 0xFFFFFFFF;
-			result.texCoord.packed = vertex.texCoord;
+			result.texCoord.packed = convert_tex_coord(vertex.texCoord, uv);
 
 			const auto frame = unpack_tangent_frame(vertex.tangentFrame);
 			result.normal.packed = pack_unit_vec(frame.normal, 3);
@@ -243,7 +260,13 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			return lists;
 		}
 
-		bool convert_surface(const XSurface& surface, const std::string& data, target::XSurface* result, utils::memory::allocator& allocator)
+		const std::uint32_t* find_colors(const XSurface& surface, const std::string& data)
+		{
+			return (surface.flags & SURF_FLAG_VERTCOL) ? data_at<std::uint32_t>(data, surface.sharedColorDataOffset, surface.vertCount) : nullptr;
+		}
+
+		bool convert_surface(const XSurface& surface, const std::string& data, const material::base_uv& uv, target::XSurface* result,
+			utils::memory::allocator& allocator)
 		{
 			const auto vertices = data_at<GfxPackedVertex>(data, surface.sharedVertDataOffset, surface.vertCount);
 			const auto indices = data_at<Face>(data, surface.sharedIndexDataOffset, surface.triCount);
@@ -252,7 +275,7 @@ namespace zonetool::iw8::converter::iw7::xsurface
 				return false;
 			}
 
-			const auto colors = (surface.flags & SURF_FLAG_VERTCOL) ? data_at<std::uint32_t>(data, surface.sharedColorDataOffset, surface.vertCount) : nullptr;
+			const auto colors = find_colors(surface, data);
 
 			result->vertCount = surface.vertCount;
 			result->triCount = surface.triCount;
@@ -264,7 +287,7 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			result->verts0.packedVerts0 = allocator.allocate_array<target::GfxPackedVertex>(surface.vertCount);
 			for (auto i = 0; i < surface.vertCount; i++)
 			{
-				result->verts0.packedVerts0[i] = convert_vertex(vertices[i], surface.surfBounds, colors ? &colors[i] : nullptr, keep_visibility);
+				result->verts0.packedVerts0[i] = convert_vertex(vertices[i], surface.surfBounds, colors ? &colors[i] : nullptr, keep_visibility, uv);
 			}
 
 			result->triIndices = allocator.allocate_array<target::Face>(surface.triCount);
@@ -290,7 +313,18 @@ namespace zonetool::iw8::converter::iw7::xsurface
 		}
 	}
 
-	zonetool::iw7::XModelSurfs* convert(const XModelSurfs* asset, utils::memory::allocator& allocator)
+	std::string get_name(const XModelSurfs* asset, const std::span<const material::base_uv> uvs)
+	{
+		if (std::ranges::all_of(uvs, [](const material::base_uv& uv) { return uv == material::base_uv{}; }))
+		{
+			return asset->name;
+		}
+
+		const auto hash = utils::cryptography::jenkins_one_at_a_time::compute(reinterpret_cast<const char*>(uvs.data()), uvs.size_bytes());
+		return std::format("{}_uv_{:08x}", asset->name, hash);
+	}
+
+	zonetool::iw7::XModelSurfs* convert(const XModelSurfs* asset, const std::span<const material::base_uv> uvs, utils::memory::allocator& allocator)
 	{
 		const auto data = read_shared_data(asset);
 		if (!data)
@@ -300,14 +334,15 @@ namespace zonetool::iw8::converter::iw7::xsurface
 		}
 
 		const auto result = allocator.allocate<target::XModelSurfs>();
-		result->name = asset->name;
+		result->name = allocator.duplicate_string(get_name(asset, uvs));
 		result->numsurfs = asset->numsurfs;
 		result->surfs = allocator.allocate_array<target::XSurface>(asset->numsurfs);
 		std::memcpy(result->partBits, asset->partBits.array, sizeof(result->partBits));
 
 		for (auto i = 0; i < asset->numsurfs; i++)
 		{
-			if (!convert_surface(asset->surfs[i], *data, &result->surfs[i], allocator))
+			const auto uv = static_cast<std::size_t>(i) < uvs.size() ? uvs[i] : material::base_uv{};
+			if (!convert_surface(asset->surfs[i], *data, uv, &result->surfs[i], allocator))
 			{
 				ZONETOOL_ERROR("Surface %d of xmodelsurfs \"%s\" points outside its vertex data", i, asset->name);
 				return nullptr;
@@ -362,17 +397,34 @@ namespace zonetool::iw8::converter::iw7::xsurface
 		return pack_component(value[0]) | (pack_component(value[1]) << 10) | (pack_component(value[2]) << 20) | (alpha << 30);
 	}
 
-	void dump(XModelSurfs* asset)
+	void dump(XModelSurfs* asset, const std::span<const material::base_uv> uvs)
 	{
-		if (!mark_dumped(ASSET_TYPE_XMODEL_SURFS, asset->name))
+		if (!mark_dumped(ASSET_TYPE_XMODEL_SURFS, get_name(asset, uvs)))
 		{
 			return;
 		}
 
 		utils::memory::allocator allocator;
-		if (const auto converted = convert(asset, allocator))
+		if (const auto converted = convert(asset, uvs, allocator))
 		{
 			zonetool::iw7::xsurface::dump(converted);
 		}
+	}
+
+	std::vector<unsigned int> get_vertex_alpha_sums(const XModelSurfs* asset)
+	{
+		std::vector<unsigned int> sums(asset->numsurfs);
+		const auto data = read_shared_data(asset);
+		for (auto i = 0; i < asset->numsurfs; i++)
+		{
+			const auto& surface = asset->surfs[i];
+			const auto colors = data ? find_colors(surface, *data) : nullptr;
+			for (auto vertex = 0; vertex < surface.vertCount; vertex++)
+			{
+				sums[i] += colors ? colors[vertex] >> 24 : 0xFF;
+			}
+		}
+
+		return sums;
 	}
 }

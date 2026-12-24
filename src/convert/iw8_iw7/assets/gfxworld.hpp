@@ -28,6 +28,9 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 	{
 		const XModel* model;
 		const GfxSModelInstanceData* data;
+		const GfxStaticModel* static_model;
+		const GfxStaticModelCollection* collection;
+		unsigned char flags;
 	};
 
 	struct light_grid_probe

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <h1/zone/loader.hpp>
+
 namespace zonetool::iw7::converter::h1
 {
 	namespace techset
@@ -54,6 +56,8 @@ namespace zonetool::iw7::converter::h1
 		world_layers get_world_layers(const std::string& iw7_techset);
 		void set_h1_folder(const std::filesystem::path& folder);
 		std::optional<std::string> read_h1_rawfile(const std::string& zone_name, const std::string& name);
+		std::string read_h1_pixel_shader(const std::string& name);
+		void read_h1_zone(const std::string& zone_name, const std::function<void(const zonetool::h1::loaded_zone&)>& callback);
 		void use(const std::string& techset, const std::string& material, const std::vector<std::uint16_t>& source_blends);
 		void dump_used(const std::function<void(const std::string&, const zonetool::h1::Material*)>& convert);
 		std::optional<std::string> select(const std::string& iw7_techset);

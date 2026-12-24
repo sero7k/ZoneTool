@@ -65,14 +65,14 @@ namespace zonetool::s2::converter::h1::sound
 			return zonetool::h1::SND_DSPBUS_DEFAULT;
 		}
 
-		int convert_flags(const int s2_flags)
+		int convert_flags(const int s2_flags, const zonetool::h1::snd_alias_type_t type)
 		{
 			const auto source = static_cast<std::uint32_t>(s2_flags);
 
 			zonetool::h1::SoundAliasFlags flags{};
 			flags.intValue = (source & 0x1BF) | ((source & 0x7E00) << 1);
 			flags.packed.useContextList = 0;
-			flags.packed.type = zonetool::h1::SAT_LOADED;
+			flags.packed.type = type;
 			return static_cast<int>(flags.intValue);
 		}
 
@@ -273,7 +273,10 @@ namespace zonetool::s2::converter::h1::sound
 					ZONETOOL_WARNING("%s: the audio data is missing", alias_name(alias));
 				}
 
+				file->type = zonetool::h1::SAT_STREAMED;
 				file->exists = false;
+				file->u.streamSnd.filename.info.raw.dir = "";
+				file->u.streamSnd.filename.info.raw.name = "null";
 				return file;
 			}
 
@@ -303,7 +306,7 @@ namespace zonetool::s2::converter::h1::sound
 			result.distMin = alias.distMin;
 			result.distMax = alias.distMax;
 			result.velocityMin = alias.velocityMin;
-			result.flags = convert_flags(alias.flags);
+			result.flags = convert_flags(alias.flags, result.soundFile ? result.soundFile->type : zonetool::h1::SAT_LOADED);
 			result.masterPriority = alias.masterPriority;
 			result.masterPercentage = alias.masterPercentage;
 			result.slavePercentage = alias.slavePercentage;
@@ -385,5 +388,11 @@ namespace zonetool::s2::converter::h1::sound
 		}
 
 		return true;
+	}
+
+	const snd_alias_t* find_alias(const std::string& name)
+	{
+		const auto* asset = db_find_x_asset_header_safe(ASSET_TYPE_SOUND, name).sound;
+		return asset && asset->head && asset->count ? asset->head : nullptr;
 	}
 }

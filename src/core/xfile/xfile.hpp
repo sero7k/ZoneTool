@@ -47,6 +47,7 @@ namespace zonetool::xfile
 		iw9_file_header iw9_header;
 		jup_file_header jup_header;
 		std::string jup_sections;
+		std::string jup_asset_table;
 		t9_file_header t9_header;
 		t7_file_header t7_header;
 		bool is_compressed = true;

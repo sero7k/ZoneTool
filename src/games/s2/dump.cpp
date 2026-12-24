@@ -233,7 +233,7 @@ namespace zonetool::s2
 
 		void prepare_paths(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 		{
-			filesystem::set_zone_folder(zone_folder);
+			filesystem::set_zone_folder(zone_path.has_parent_path() ? zone_path.parent_path() : zone_folder); // usermap pak sits next to its ff
 			filesystem::set_fastfile(zone_path.stem().string());
 			filesystem::set_language("english", "eng");
 		}

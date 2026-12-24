@@ -98,26 +98,26 @@ namespace zonetool::t10
 			walk.pop_stream();
 
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_5, smodels.clutterCollections, smodels.clutterCollectionCount * 0xC, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.collections, smodels.collectionCount * 0x14, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.collections, smodels.collectionCount, 3);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_3, smodels.instanceFlags, smodels.instanceCount, 0);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_3, smodels.collectionBounds, smodels.collectionCount * 0x18, 3);
 			walk_block_assets(walk, XFILE_BLOCK_UNKNOWN_3, ASSET_TYPE_MATERIAL, smodels.materials, smodels.materialCount);
-			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknownC8, smodels.instanceCount * 0xC, 3);
+			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.modelStaticIndirection, smodels.instanceCount, 3);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.smodelInstanceData, smodels.instanceCount * 0x18, 15);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknownE8, smodels.unknown18Count * 0xA, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.smodelSurfData, smodels.surfaceCount * 0x20, 15);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown108, smodels.clutterCollectionCount * 8, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown128, smodels.modelCount * 0x94, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.smodelExpansionData, smodels.modelCount, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown54F0, smodels.unknown34Count * 0xA8, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown5500, smodels.unknown38Count, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown138, smodels.surfaceCount * 8, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.smodelSurfMatIndirection, smodels.surfaceCount, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown148, smodels.unknown20Size, 3);
-			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown160, smodels.surfaceCount, 3);
+			walk_block(walk, XFILE_BLOCK_UNKNOWN_4, smodels.smodelSurfUGBIndirection, smodels.surfaceCount, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.palettes, 0x5310, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown5490, smodels.unknown24Count * 0x14, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown54A0, smodels.unknown28Count * 0x14, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown54B0, smodels.unknown2CCount * 0x58, 3);
-			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown54C0, smodels.unknown24Count * 0x18, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown5490, smodels.runtimeQueue0Count * 0x14, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown54A0, smodels.runtimeQueue1Count * 0x14, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown54B0, smodels.runtimeQueue2Count * 0x58, 3);
+			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_5, smodels.unknown54C0, smodels.runtimeQueue0Count * 0x18, 3);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_3, smodels.unknown54D0, smodels.unknown3CCount * 0xC, 3);
 			walk_block_keyed(walk, XFILE_BLOCK_UNKNOWN_4, smodels.unknown54E0, smodels.unknown54D8Count * 0x60, 3);
 
@@ -230,7 +230,7 @@ namespace zonetool::t10
 			{
 				for (auto i = 0u; i < probes.volumeCount; i++)
 				{
-					walk.array(volumes[i].data, volumes[i].count, 1);
+					walk.array(volumes[i].probes, volumes[i].count, 1);
 				}
 			}
 
@@ -425,18 +425,18 @@ namespace zonetool::t10
 			walk.array(lighting.unknown488, lighting.unknown480Count * 0x54, 3);
 			walk.array(lighting.unknown498, lighting.unknown490Count * 0xC, 3);
 			walk.array(lighting.unknown4A0, (lighting.unknown470Count + 0x1F) >> 5, 3);
-			walk.array(lighting.unknown4B0, lighting.unknown4A8Count * 0x928, 3);
+			walk.array(lighting.exposures, lighting.exposureCount, 3);
 			walk.array(lighting.unknown4C0, lighting.unknown4B8Count * 0x20, 7);
 			walk.array(lighting.unknown4D0, lighting.unknown4C8Count * 0x1525C, 3);
-			walk.array(lighting.unknown4E0, lighting.unknown4D8Count * 0xDC, 3);
-			walk_block(walk, XFILE_BLOCK_UNKNOWN_14, lighting.unknown4E8, lighting.unknown4D8Count * 0xD0, 3);
-			walk.asset(ASSET_TYPE_IMAGE, lighting.unknown4F8);
+			walk.array(lighting.bloomCpuParams, lighting.bloomCount, 3);
+			walk_block(walk, XFILE_BLOCK_UNKNOWN_14, lighting.bloomGpuParams, lighting.bloomCount, 3);
+			walk.asset(ASSET_TYPE_IMAGE, lighting.bloomCurveImage);
 			walk_block(walk, XFILE_BLOCK_UNKNOWN_14, lighting.unknown508, lighting.unknown500Count * 0x290, 3);
 			walk.array(lighting.unknown518, lighting.unknown500Count * 0xB4, 3);
-			walk.asset(ASSET_TYPE_IMAGE, lighting.unknown520);
-			walk.asset(ASSET_TYPE_IMAGE, lighting.unknown528);
-			walk.array(lighting.unknown538, lighting.unknown530Count * 0xF8, 3);
-			walk.array(lighting.unknown548, lighting.unknown540Count * 0x88, 3);
+			walk.asset(ASSET_TYPE_IMAGE, lighting.gradingLut);
+			walk.asset(ASSET_TYPE_IMAGE, lighting.displayLut);
+			walk.array(lighting.atmosphericFogs, lighting.atmosphericFogCount, 3);
+			walk.array(lighting.volumetricFogs, lighting.volumetricFogCount, 3);
 			walk.array(lighting.unknown558, lighting.unknown550Count * 0x78, 3);
 			walk.keyed_string(lighting.unknown560);
 			walk.keyed_string(lighting.unknown568);
@@ -472,13 +472,13 @@ namespace zonetool::t10
 			walk_static_models(walk, world.smodels);
 			walk_lights(walk, world);
 			walk_cells(walk, world.cells);
-			walk.array(world.unknown5820, world.unknown5814Count, 3);
+			walk.array(world.lightmapTransientIndex, world.lightmapCount, 3);
 			walk_lightset(walk, world.lightset);
 			walk_images(walk, world.images);
 			walk.array(world.outdoorLookupMatrices, world.outdoorLookupMatrixCount * 0x40, 63);
-			walk.array(world.unknown5AF0, world.unknown5AE8Count * 0x40, 63);
+			walk.array(world.outdoorLookupMatrices2, world.outdoorLookupMatrixCount2 * 0x40, 63);
 			walk_reflection_probes(walk, world.reflectionProbes);
-			walk.array(world.unknown5B70, world.unknown5B68Count * 0x18, 3);
+			walk.array(world.lightingZoneBounds, world.lightingZoneCount, 3);
 			walk_heightfields(walk, world.heightfields, world.heightfieldCount);
 			walk_heightfields(walk, world.unknown5BB8, world.unknown5BACCount);
 			walk.array(world.unknown6478, world.unknown6470Count * 0x20, 3);

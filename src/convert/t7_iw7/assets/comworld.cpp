@@ -7,8 +7,10 @@
 #include <iw7/assets/comworld.hpp>
 #include "material_texture.hpp"
 #include "gfximage.hpp"
-#include <DirectXTex.h>
+#include "light_cookies.hpp"
+#include "light_fit.hpp"
 #include "../map_entities.hpp"
+#include "../parallel.hpp"
 #include <utils/string.hpp>
 
 namespace zonetool::t7
@@ -23,6 +25,7 @@ namespace zonetool::t7
 				zonetool::iw7::ComWorld* last_converted = nullptr;
 				const ComWorld* last_source = nullptr;
 				std::vector<unsigned int> light_remap;
+				std::vector<drawn_light> last_drawn;
 
 				struct flicker_light
 				{
@@ -50,8 +53,6 @@ namespace zonetool::t7
 				const auto start_lighting_state = map::lighting_state();
 
 				constexpr auto min_color_length_sq = 0.001f; // BO3 light cull threshold (0x141CBF070)
-
-				constexpr auto min_superellipse_roundness = 0.00048828125f;
 
 				constexpr auto stock_shadow_softness = 0.55f;
 				constexpr auto stock_shadow_bias = 0.4f;
@@ -101,80 +102,6 @@ namespace zonetool::t7
 					return id;
 				}
 
-				double superellipse_area(const double a, const double b, const double p)
-				{
-					if (!std::isfinite(p))
-					{
-						return 4.0 * a * b;
-					}
-
-					const auto g1 = std::tgamma(1.0 + 1.0 / p);
-					return 4.0 * a * b * g1 * g1 / std::tgamma(1.0 + 2.0 / p);
-				}
-
-				double equal_area_radius(const double a, const double b, const float roundness)
-				{
-					const auto p = roundness < min_superellipse_roundness
-						? std::numeric_limits<double>::infinity()
-						: 2.0 / static_cast<double>(roundness);
-					return std::sqrt(superellipse_area(a, b, p) / static_cast<double>(pi));
-				}
-
-				struct spot_edges
-				{
-					double inner_x, outer_x, inner_y, outer_y;
-				};
-
-				spot_edges normalized_edges(const GfxConfig_Light& light)
-				{
-					const auto* se = light.superellipse;
-					const auto x_scale = std::max(se[0], se[1]);
-					const auto y_scale = std::max(se[2], se[3]);
-
-					spot_edges edges{};
-					edges.inner_x = x_scale > 0.0f ? se[0] / x_scale : 0.0;
-					edges.outer_x = x_scale > 0.0f ? se[1] / x_scale : 1.0;
-					edges.inner_y = y_scale > 0.0f ? se[2] / y_scale : 0.0;
-					edges.outer_y = y_scale > 0.0f ? se[3] / y_scale : 1.0;
-					return edges;
-				}
-
-				float cone_cos(const double fraction, const double tan_edge)
-				{
-					return static_cast<float>(std::cos(std::atan(fraction * tan_edge)));
-				}
-
-				double cone_tan(const GfxConfig_Light& light)
-				{
-					const auto stored = light.type == LIGHT_TYPE_SPOT ? light.finalCosHalfFov : light.cosHalfFov;
-					const auto final_cos = std::clamp(static_cast<double>(stored), 1e-4, 1.0);
-					const auto tan_final = std::sqrt(std::max(0.0, 1.0 - final_cos * final_cos)) / final_cos;
-					if (light.orthoDist <= 0.0f || light.cut_off <= 0.0f)
-					{
-						return tan_final;
-					}
-
-					return tan_final * (static_cast<double>(light.orthoDist) + light.cut_off) / light.cut_off;
-				}
-
-				float smoothstep(float t)
-				{
-					t = std::clamp(t, 0.0f, 1.0f);
-					return t * t * (3.0f - 2.0f * t);
-				}
-
-				float distance_falloff(const GfxConfig_Light& light, const float radius)
-				{
-					if (light.cut_off <= 0.0f || radius <= 0.0f)
-					{
-						return 1.0f;
-					}
-
-					const auto far_edge = std::clamp(light.far_edge, 0.0f, 0.999f);
-					const auto range = std::max(light.cut_off - light.cut_on, 0.001f);
-					return std::clamp((1.0f - far_edge) * range / radius, 0.001f, 1.0f);
-				}
-
 				bool projection_up(const GfxConfig_Light& light, float* up)
 				{
 					for (auto c = 0; c < 3; c++)
@@ -194,16 +121,16 @@ namespace zonetool::t7
 
 				struct conversion_stats
 				{
-					unsigned int cone_approximated = 0;
-					unsigned int ortho = 0;
-					unsigned int fade_in_dropped = 0;
+					unsigned int moved = 0;
+					unsigned int sized = 0;
+					unsigned int poor = 0;
 					unsigned int cookie_or_ies = 0;
 					unsigned int spec_scale = 0;
 					unsigned int up_fallback = 0;
 				};
 
-				void convert_local_light(const GfxConfig_Light& src, const float cookie_scale, zonetool::iw7::ComPrimaryLight& dst,
-					const unsigned int index, std::unordered_set<unsigned int>& used_ids, conversion_stats& stats)
+				void convert_local_light(const GfxConfig_Light& src, zonetool::iw7::ComPrimaryLight& dst, const unsigned int index,
+					std::unordered_set<unsigned int>& used_ids, conversion_stats& stats)
 				{
 					const auto is_spot = src.type == LIGHT_TYPE_SPOT;
 					dst.type = is_spot ? zonetool::iw7::GFX_LIGHT_TYPE_SPOT : zonetool::iw7::GFX_LIGHT_TYPE_OMNI;
@@ -217,116 +144,16 @@ namespace zonetool::t7
 					dst.entityId = unique_entity_id(src.guid, index, used_ids);
 					dst.uvIntensity = 0.0f;
 					dst.irIntensity = 0.0f;
-
-					const auto edges = normalized_edges(src);
-					const auto tan_edge = cone_tan(src);
-					const auto inner = equal_area_radius(edges.inner_x, edges.inner_y, src.roundness);
-					const auto outer = equal_area_radius(edges.outer_x, edges.outer_y, src.roundness);
-
-					dst.bulbLength[0] = src.bulbDirAndLength[0] * (src.bulbDirAndLength[3] * 0.5f);
-					dst.bulbLength[1] = src.bulbDirAndLength[1] * (src.bulbDirAndLength[3] * 0.5f);
-					dst.bulbLength[2] = src.bulbDirAndLength[2] * (src.bulbDirAndLength[3] * 0.5f);
-
-					for (auto c = 0; c < 3; c++)
-					{
-						dst.origin[c] = src.origin[c];
-						dst.dir[c] = src.wldDir[c];
-					}
+					dst.fadeOffsetRt[0] = 0.0f;
+					dst.fadeOffsetRt[1] = 0.0f;
 
 					if (is_spot)
-					{
-						normalize(dst.dir);
-					}
-
-					const auto range = std::max(src.cut_off - src.cut_on, 0.001f);
-					const auto shift_cut_on = is_spot && src.cut_off > src.cut_on + 1.0f
-						&& src.cut_on >= 20.0f && src.cut_on >= 0.15f * src.cut_off;
-					const auto thin_far_slab = shift_cut_on && src.cut_on >= 0.45f * src.cut_off && range <= 35.0f;
-					float shift_dist = 0.0f;
-					if (thin_far_slab)
-					{
-						shift_dist = src.cut_on;
-					}
-					else if (shift_cut_on)
-					{
-						shift_dist = src.cut_on + std::min(4.5f, 0.15f * range);
-					}
-					const auto effective_cut_off = std::max(src.cut_off - shift_dist, 1.0f);
-
-					if (shift_dist > 0.0f)
 					{
 						for (auto c = 0; c < 3; c++)
 						{
-							dst.origin[c] -= dst.dir[c] * shift_dist;
-							dst.bulbLength[c] = 0.0f;
+							dst.dir[c] = src.wldDir[c];
 						}
-						const auto foot_scale = static_cast<double>(src.cut_off) / static_cast<double>(effective_cut_off);
-						const auto shifted_tan = tan_edge * foot_scale;
-						dst.cosHalfFovOuter = std::clamp(cone_cos(outer, shifted_tan), 0.25f, 0.997f);
-						dst.cosHalfFovInner = std::clamp(cone_cos(inner, shifted_tan), dst.cosHalfFovOuter + 0.002f, 0.9999f);
-					}
-					else
-					{
-						dst.cosHalfFovOuter = std::min(cone_cos(outer, tan_edge), 0.997f);
-						dst.cosHalfFovInner = std::clamp(cone_cos(inner, tan_edge), dst.cosHalfFovOuter + 0.002f, 0.9999f);
-					}
-
-					const auto min_cos = dst.canUseShadowMap ? 0.25f : 0.5f;
-					dst.radius = is_spot ? (effective_cut_off / std::max(dst.cosHalfFovOuter, min_cos)) : effective_cut_off;
-					dst.distanceFalloff = std::max(distance_falloff(src, dst.radius), 0.20f);
-					dst.fadeOffsetRt[0] = 0.0f;
-					dst.fadeOffsetRt[1] = 0.0f;
-					dst.bulbRadius = 1.0f;
-
-					const auto near_span = std::clamp(src.near_edge, 0.001f, 1.0f) * range;
-					const auto far_span = (1.0f - std::clamp(src.far_edge, 0.0f, 0.999f)) * range;
-					const auto d_att = std::max(src.dAttenuation, 1.0f);
-					double bo3_peak = 0.0;
-					double num = 0.0, den = 0.0;
-					constexpr int samples = 64;
-					for (int s = 0; s < samples; s++)
-					{
-						const auto frac = (static_cast<double>(s) + 0.5) / static_cast<double>(samples);
-						const auto d_bo3 = static_cast<double>(src.cut_on) + static_cast<double>(range) * frac;
-						const auto d_iw7 = std::max(1.0, d_bo3 - static_cast<double>(shift_dist));
-						const auto att_bo3 = std::min(1.0, (static_cast<double>(d_att) * d_att) / std::max(d_bo3 * d_bo3, 1e-6));
-						const auto s_near = smoothstep(static_cast<float>((d_bo3 - src.cut_on) / near_span));
-						const auto s_far = smoothstep(static_cast<float>((src.cut_off - d_bo3) / far_span));
-						const auto a_bo3 = att_bo3 * s_near * s_far;
-						bo3_peak = std::max(bo3_peak, a_bo3);
-
-						const auto iw7_t = (static_cast<double>(dst.radius) - d_iw7) / std::max(static_cast<double>(dst.distanceFalloff) * dst.radius, 1e-6);
-						const auto a_iw7 = (1.0 / (d_iw7 * d_iw7)) * smoothstep(static_cast<float>(iw7_t));
-						if (d_iw7 >= 8.0)
-						{
-							num += a_bo3 * a_iw7;
-							den += a_iw7 * a_iw7;
-						}
-					}
-					auto power_scale = den > 1e-12 ? static_cast<float>(num / den) : (d_att * d_att);
-					const auto ref_near = std::max(12.0f, d_att);
-					const auto peak_cap = static_cast<float>(bo3_peak) * ref_near * ref_near;
-					power_scale = std::min(power_scale, peak_cap);
-					power_scale *= cookie_scale;
-					if (src.specScale < 0.01f)
-					{
-						power_scale *= 0.40f;
-					}
-					if (!is_spot && src.shadowQuality != SHADOW_QUALITY_NONE && src.shadowQuality != SHADOW_QUALITY_INVALID)
-					{
-						power_scale *= 0.50f;
-					}
-					for (auto c = 0; c < 3; c++)
-					{
-						dst.color[c] = src._color[c] * src.exploderFade * power_scale * map::bo3_light_scale;
-					}
-
-					if (is_spot)
-					{
-						stats.cone_approximated += (src.roundness < 0.999f
-							|| edges.inner_x != edges.inner_y || edges.outer_x != edges.outer_y);
-						stats.ortho += src.orthoDist > 0.0f;
-
+						normalize(dst.dir);
 						if (!projection_up(src, dst.up))
 						{
 							dst.up[0] = 0.0f;
@@ -345,7 +172,6 @@ namespace zonetool::t7
 						dst.up[2] = 0.0f;
 					}
 
-					stats.fade_in_dropped += (src.cut_on > 0.0f && !shift_cut_on);
 					stats.cookie_or_ies += src.lightDefName[0] != '\0';
 					stats.spec_scale += src.specScale != 1.0f;
 
@@ -355,6 +181,23 @@ namespace zonetool::t7
 					dst.rotationLimit = stock_rotation_limit;
 					dst.translationLimit = 0.0f;
 					dst.defName = stock_light_def;
+				}
+
+				void apply_fit(const light_fit::iw7_light& fit, const GfxConfig_Light& src, const float cookie_scale,
+					zonetool::iw7::ComPrimaryLight& dst)
+				{
+					const auto scale = static_cast<float>(fit.power) * src.exploderFade * cookie_scale * map::bo3_light_scale;
+					for (auto c = 0; c < 3; c++)
+					{
+						dst.origin[c] = static_cast<float>(fit.origin[c]);
+						dst.color[c] = src._color[c] * scale;
+						dst.bulbLength[c] = fit.tube ? src.bulbDirAndLength[c] * (src.bulbDirAndLength[3] * 0.5f) : 0.0f;
+					}
+					dst.radius = static_cast<float>(fit.radius);
+					dst.distanceFalloff = static_cast<float>(fit.falloff);
+					dst.bulbRadius = static_cast<float>(fit.bulb_radius);
+					dst.cosHalfFovOuter = static_cast<float>(fit.cos_outer);
+					dst.cosHalfFovInner = static_cast<float>(fit.cos_inner);
 				}
 
 				const GfxGlobalLightSettings* find_sun(const GfxWorld* world)
@@ -381,28 +224,30 @@ namespace zonetool::t7
 					return nullptr;
 				}
 
-				void convert_sun(const GfxGlobalLightSettings* sun, zonetool::iw7::ComPrimaryLight& dst)
+			}
+
+			zonetool::iw7::ComPrimaryLight convert_sun(const GfxWorld* world)
+			{
+				zonetool::iw7::ComPrimaryLight dst{};
+				dst.type = zonetool::iw7::GFX_LIGHT_TYPE_DIR;
+				const auto* sun = find_sun(world);
+				if (!sun)
 				{
-					std::memset(&dst, 0, sizeof(dst));
-					dst.type = zonetool::iw7::GFX_LIGHT_TYPE_DIR;
-					if (!sun)
-					{
-						return;
-					}
-
-					const auto pitch = sun->pitch * (pi / 180.0f);
-					const auto yaw = sun->yaw * (pi / 180.0f);
-					dst.dir[0] = -std::cos(pitch) * std::cos(yaw);
-					dst.dir[1] = -std::cos(pitch) * std::sin(yaw);
-					dst.dir[2] = std::sin(pitch);
-					normalize(dst.dir);
-
-					constexpr auto sun_diffuse_brdf_balance = 0.72f;
-					for (auto c = 0; c < 3; c++)
-					{
-						dst.color[c] = sun->color[c] * sun->intensity * map::bo3_light_scale * sun_diffuse_brdf_balance;
-					}
+					return dst;
 				}
+
+				const auto pitch = sun->pitch * (pi / 180.0f);
+				const auto yaw = sun->yaw * (pi / 180.0f);
+				dst.dir[0] = -std::cos(pitch) * std::cos(yaw);
+				dst.dir[1] = -std::cos(pitch) * std::sin(yaw);
+				dst.dir[2] = std::sin(pitch);
+				normalize(dst.dir);
+
+				for (auto c = 0; c < 3; c++)
+				{
+					dst.color[c] = sun->color[c] * sun->intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+				}
+				return dst;
 			}
 
 			zonetool::iw7::ComWorld* convert(ComWorld* asset, const GfxWorld* world, utils::memory::allocator& allocator)
@@ -422,10 +267,18 @@ namespace zonetool::t7
 						const auto& c = asset->primaryLights[i].config;
 						ZONETOOL_INFO("light trace %u: type %d guid %08x origin %.2f %.2f %.2f colour %.4f %.4f %.4f dAtt %.3f cut %.2f %.2f "
 							"edge %.3f %.3f state %x exploder %d fade %.3f def \"%s\" cookie angle %.3f rot %.3f scale %.3f %.3f scroll %.3f %.3f "
-							"offset %.3f %.3f cookieIndex %d cull %.1f %.1f %.1f - %.1f %.1f %.1f cullRadius %.1f wldDir %.3f %.3f %.3f cos %.4f final %.4f ortho %.2f vol %d volCookies %d volSamples %u volScale %.3f", i, c.type, c.guid, c.origin[0], c.origin[1], c.origin[2], c._color[0], c._color[1],
+							"offset %.3f %.3f cookieIndex %d cull %.1f %.1f %.1f - %.1f %.1f %.1f cullRadius %.1f wldDir %.3f %.3f %.3f cos %.4f final %.4f ortho %.2f vol %d volCookies %d volSamples %u volScale %.3f "
+							"spec %.5f shadow %d %d round %.5f shape %.4f %.4f %.4f %.4f bulb %.3f len %.3f %.3f %.3f %.3f", i, c.type, c.guid, c.origin[0], c.origin[1], c.origin[2], c._color[0], c._color[1],
 							c._color[2], c.dAttenuation, c.cut_on, c.cut_off, c.near_edge, c.far_edge, c.lightStateMask, c.exploderDisabled,
 							c.exploderFade, c.lightDefName, c.cookieAngle, c.cookieRotation, c.cookieScale[0], c.cookieScale[1], c.cookieScroll[0],
-							c.cookieScroll[1], c.cookieOffset[0], c.cookieOffset[1], asset->primaryLights[i].cookieIndex, c.wldCullMin[0], c.wldCullMin[1], c.wldCullMin[2], c.wldCullMax[0], c.wldCullMax[1], c.wldCullMax[2], c.cullRadius, c.wldDir[0], c.wldDir[1], c.wldDir[2], c.cosHalfFov, c.finalCosHalfFov, c.orthoDist, c.volumetric, c.volumetricCookies, c.volumetricSampleCount, c.volumetricIntensityScale);
+							c.cookieScroll[1], c.cookieOffset[0], c.cookieOffset[1], asset->primaryLights[i].cookieIndex, c.wldCullMin[0], c.wldCullMin[1], c.wldCullMin[2], c.wldCullMax[0], c.wldCullMax[1], c.wldCullMax[2], c.cullRadius, c.wldDir[0], c.wldDir[1], c.wldDir[2], c.cosHalfFov, c.finalCosHalfFov, c.orthoDist, c.volumetric, c.volumetricCookies, c.volumetricSampleCount, c.volumetricIntensityScale,
+							c.specScale, c.shadowQuality, c.shadowUpdate, c.roundness, c.superellipse[0], c.superellipse[1], c.superellipse[2], c.superellipse[3], c.bulbRadius,
+							c.bulbDirAndLength[0], c.bulbDirAndLength[1], c.bulbDirAndLength[2], c.bulbDirAndLength[3]);
+						ZONETOOL_INFO("light trace %u matrix: %.8g %.8g %.8g %.8g | %.8g %.8g %.8g %.8g | %.8g %.8g %.8g %.8g | %.8g %.8g %.8g %.8g", i,
+							c.nonSunShadowTransform[0][0], c.nonSunShadowTransform[0][1], c.nonSunShadowTransform[0][2], c.nonSunShadowTransform[0][3],
+							c.nonSunShadowTransform[1][0], c.nonSunShadowTransform[1][1], c.nonSunShadowTransform[1][2], c.nonSunShadowTransform[1][3],
+							c.nonSunShadowTransform[2][0], c.nonSunShadowTransform[2][1], c.nonSunShadowTransform[2][2], c.nonSunShadowTransform[2][3],
+							c.nonSunShadowTransform[3][0], c.nonSunShadowTransform[3][1], c.nonSunShadowTransform[3][2], c.nonSunShadowTransform[3][3]);
 					}
 					for (auto i = 0u; i < asset->lightExploderCount; i++)
 					{
@@ -480,6 +333,37 @@ namespace zonetool::t7
 					}
 				}
 
+				struct light_cookie
+				{
+					std::optional<light_cookies::slice> image;
+					float mean = 1.0f;
+					bool round = false;
+				};
+				const auto* cookie_images = world ? world->draw.cookieArray : nullptr;
+				std::vector<light_cookie> cookies(cookie_images ? cookie_images->depth : 0);
+				for (auto s = 0u; s < cookies.size(); s++)
+				{
+					auto& cookie = cookies[s];
+					cookie.image = light_cookies::decode(cookie_images, static_cast<int>(s));
+					if (cookie.image)
+					{
+						cookie.mean = std::clamp(static_cast<float>(light_cookies::mean_luminance(*cookie.image)), 0.05f, 1.0f);
+						cookie.round = light_cookies::is_round(*cookie.image);
+					}
+				}
+				const auto cookie_of = [&](const unsigned int i) -> const light_cookie*
+				{
+					const auto slice = static_cast<std::size_t>(asset->primaryLights[i].cookieIndex - 1);
+					return slice < cookies.size() ? &cookies[slice] : nullptr;
+				};
+				const auto fits_cookie = [&](const unsigned int i)
+				{
+					const auto& config = asset->primaryLights[i].config;
+					const auto* cookie = cookie_of(i);
+					return cookie && cookie->round && config.type == LIGHT_TYPE_SPOT && config.cookieRotation == 0.0f
+						&& config.cookieScroll[0] == 0.0f && config.cookieScroll[1] == 0.0f;
+				};
+
 				std::vector<unsigned int> kept;
 				kept.reserve(asset->primaryLightCount);
 				auto never_drawn = 0u, other_states = 0u, exploder_off = 0u, dark = 0u, other_types = 0u, gobo_skipped = 0u;
@@ -513,7 +397,7 @@ namespace zonetool::t7
 						continue;
 					}
 
-					if (std::string_view(config.lightDefName).starts_with("gobo_"))
+					if (std::string_view(config.lightDefName).starts_with("gobo_") && !fits_cookie(i))
 					{
 						gobo_skipped++;
 						continue;
@@ -527,6 +411,21 @@ namespace zonetool::t7
 					return std::string_view(asset->primaryLights[i].config.lightDefName).starts_with("cookie_flicker");
 				};
 				const auto rank = [&](const unsigned int i) { return flickers(i) ? 2 : exploder_lit.contains(i) ? 1 : 0; };
+				if (kept.size() + 2 > 2041) // scene light array (0x140E372C0)
+				{
+					auto dropped = kept;
+					std::erase_if(dropped, [&](const unsigned int i) { return rank(i) != 0; });
+					const auto importance = [&](const unsigned int i)
+					{
+						const auto& config = asset->primaryLights[i].config;
+						return std::max({ config._color[0], config._color[1], config._color[2] }) * config.cut_off * config.cut_off;
+					};
+					std::ranges::stable_sort(dropped, [&](const unsigned int a, const unsigned int b) { return importance(a) < importance(b); });
+					dropped.resize(std::min(dropped.size(), kept.size() + 2 - 2041));
+					const std::unordered_set<unsigned int> weakest(dropped.begin(), dropped.end());
+					std::erase_if(kept, [&](const unsigned int i) { return weakest.contains(i); });
+					ZONETOOL_WARNING("comworld: IW7 draws at most 2041 lights, the %zu least important are left out", weakest.size());
+				}
 				std::ranges::stable_sort(kept, [&](const unsigned int a, const unsigned int b) { return rank(a) < rank(b); });
 				const auto first_script = static_cast<unsigned int>(std::ranges::count_if(kept, [&](const unsigned int i) { return rank(i) == 0; }));
 				const auto first_flicker = static_cast<unsigned int>(std::ranges::count_if(kept, [&](const unsigned int i) { return rank(i) < 2; }));
@@ -535,74 +434,46 @@ namespace zonetool::t7
 				new_asset->primaryLights = allocator.allocate_array<zonetool::iw7::ComPrimaryLight>(new_asset->primaryLightCount);
 
 				const auto* sun = find_sun(world);
-				convert_sun(sun, new_asset->primaryLights[1]);
-
-				std::vector<float> cookie_mean;
-				if (const auto* img = world ? world->draw.cookieArray : nullptr; img && img->pixels && img->depth > 0)
-				{
-					DirectX::ScratchImage scratch;
-					if (SUCCEEDED(scratch.Initialize2D(static_cast<DXGI_FORMAT>(img->format), img->width, img->height, img->depth, img->levelCount))
-						&& scratch.GetPixelsSize() == img->totalSize)
-					{
-						std::size_t offset = 0;
-						for (auto l = 0u; l < img->levelCount; l++)
-						{
-							for (auto s = 0u; s < img->depth; s++)
-							{
-								const auto* level = scratch.GetImage(l, s, 0);
-								std::memcpy(level->pixels, img->pixels + offset, level->slicePitch);
-								offset += level->slicePitch;
-							}
-						}
-						cookie_mean.assign(img->depth, 1.0f);
-						for (auto s = 0u; s < img->depth; s++)
-						{
-							DirectX::ScratchImage rgba;
-							const auto* src_img = scratch.GetImage(0, s, 0);
-							const auto hr = DirectX::IsCompressed(static_cast<DXGI_FORMAT>(img->format))
-								? DirectX::Decompress(*src_img, DXGI_FORMAT_R32G32B32A32_FLOAT, rgba)
-								: DirectX::Convert(*src_img, DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, 0.5f, rgba);
-							if (SUCCEEDED(hr))
-							{
-								const auto* dec = rgba.GetImage(0, 0, 0);
-								double sum = 0.0;
-								for (auto y = 0u; y < dec->height; y++)
-								{
-									const auto* row = reinterpret_cast<const float*>(dec->pixels + y * dec->rowPitch);
-									for (auto x = 0u; x < dec->width; x++)
-									{
-										sum += 0.2126 * row[x * 4 + 0] + 0.7152 * row[x * 4 + 1] + 0.0722 * row[x * 4 + 2];
-									}
-								}
-								const auto mean = sum / static_cast<double>(dec->width * dec->height);
-								cookie_mean[s] = std::clamp(static_cast<float>(mean), 0.05f, 1.0f);
-							}
-						}
-					}
-				}
+				new_asset->primaryLights[1] = convert_sun(world);
 
 				conversion_stats stats{};
 				std::unordered_set<unsigned int> used_ids;
+				std::vector<const GfxConfig_Light*> sources;
+				std::vector<float> cookie_scales;
 				for (auto k = 0u; k < kept.size(); k++)
 				{
 					const auto t7_index = kept[k];
 					const auto& src_light = asset->primaryLights[t7_index];
-					auto cookie_scale = 1.0f;
-					if (src_light.cookieIndex > 0)
-					{
-						const auto slice = static_cast<std::size_t>(src_light.cookieIndex - 1);
-						if (slice < cookie_mean.size())
-						{
-							cookie_scale = cookie_mean[slice];
-						}
-					}
+					const auto* cookie = cookie_of(t7_index);
+					cookie_scales.push_back(cookie && !fits_cookie(t7_index) ? cookie->mean : 1.0f);
+					sources.push_back(&src_light.config);
 					light_remap[t7_index] = k + 2;
-					convert_local_light(src_light.config, cookie_scale, new_asset->primaryLights[k + 2], t7_index,
-						used_ids, stats);
+					convert_local_light(src_light.config, new_asset->primaryLights[k + 2], t7_index, used_ids, stats);
+				}
+
+				const light_fit::fitter fitter(world, sources);
+				std::vector<light_fit::iw7_light> fits(kept.size());
+				const auto fit_light = [&](const std::uint32_t k)
+				{
+					const auto& src = *sources[k];
+					auto& dst = new_asset->primaryLights[k + 2];
+					const auto brightness = std::max({ src._color[0], src._color[1], src._color[2] }) * cookie_scales[k] * map::bo3_light_scale;
+					const auto* shape = fits_cookie(kept[k]) ? &*cookie_of(kept[k])->image : nullptr;
+					fits[k] = fitter.fit(src, shape, brightness, dst.canUseShadowMap);
+					apply_fit(fits[k], src, cookie_scales[k], dst);
+				};
+				parallel_for(static_cast<std::uint32_t>(kept.size()), [&](const std::uint32_t k, std::uint32_t)
+				{
+					fit_light(k);
+				});
+				last_drawn.clear();
+				for (auto k = 0u; k < kept.size(); k++)
+				{
+					last_drawn.push_back({ sources[k], sources[k]->exploderFade * cookie_scales[k] * map::bo3_light_scale });
 				}
 
 				{
-					constexpr auto shadow_slots = 24u; // IW7 has 64 spot shadow maps (0x140E1C620): past 24 shadowed lights per neighbourhood the least important lose the shadow
+					const auto shadow_slots = map::zombies_map(asset->name) ? 24u : 64u; // IW7 has 64 spot shadow maps (0x140E394B0), zombies redraw them all the time
 					constexpr auto neighbourhood = 2048.0f;
 					std::vector<zonetool::iw7::ComPrimaryLight*> shadowed;
 					for (auto k = 0u; k < kept.size(); k++)
@@ -619,7 +490,7 @@ namespace zonetool::t7
 					};
 					std::ranges::sort(shadowed, [&](const auto* a, const auto* b) { return importance(a) > importance(b); });
 					std::vector<zonetool::iw7::ComPrimaryLight*> kept_shadows;
-					auto dropped = 0u;
+					std::vector<std::uint32_t> dropped;
 					for (auto* light : shadowed)
 					{
 						auto sharing = 0u;
@@ -634,13 +505,32 @@ namespace zonetool::t7
 						{
 							light->canUseShadowMap = 0;
 							light->needsDynamicShadows = 0;
-							dropped++;
+							dropped.push_back(static_cast<std::uint32_t>(light - new_asset->primaryLights) - 2);
 							continue;
 						}
 						kept_shadows.push_back(light);
 					}
-					ZONETOOL_INFO("comworld: %zu shadowed lights, %u of the least important left unshadowed where more than %u share a %g-unit neighbourhood",
-						shadowed.size(), dropped, shadow_slots, neighbourhood);
+					parallel_for(static_cast<std::uint32_t>(dropped.size()), [&](const std::uint32_t i, std::uint32_t)
+					{
+						fit_light(dropped[i]);
+					});
+					ZONETOOL_INFO("comworld: %zu shadowed lights, %zu of the least important left unshadowed where more than %u share a %g-unit neighbourhood",
+						shadowed.size(), dropped.size(), shadow_slots, neighbourhood);
+				}
+
+				for (auto k = 0u; k < kept.size(); k++)
+				{
+					const auto& fit = fits[k];
+					const auto shift = std::hypot(fit.origin[0] - sources[k]->origin[0], fit.origin[1] - sources[k]->origin[1], fit.origin[2] - sources[k]->origin[2]);
+					stats.moved += shift > 0.01;
+					stats.sized += fit.bulb_radius > 1.0;
+					stats.poor += fit.error > 1.0;
+					if (option("light_trace"))
+					{
+						ZONETOOL_INFO("light trace %u: iw7 light %u shift %.1f bulb %.0f radius %.1f falloff %.2f cone %.3f %.3f power %.4g error %.3f shadow %d",
+							kept[k], k + 2, shift, fit.bulb_radius, fit.radius, fit.falloff, fit.cos_outer, fit.cos_inner, fit.power, fit.error,
+							new_asset->primaryLights[k + 2].canUseShadowMap);
+					}
 				}
 
 				new_asset->primaryLightEnvCount = new_asset->primaryLightCount;
@@ -709,12 +599,11 @@ namespace zonetool::t7
 					"%u bake-only (state mask 0), %u other states, %u held by an exploder, %u dark, %u gobo projectors, %u other types",
 					new_asset->name, static_cast<unsigned int>(kept.size()), asset->primaryLightCount, start_lighting_state,
 					never_drawn, other_states, exploder_off, dark, gobo_skipped, other_types);
-				ZONETOOL_INFO("comworld \"%s\": sun %s (%.3f %.3f %.3f); circular cones for %u shaped spots, %u ortho spots "
-					"matched at cut_off, %u fade-ins (cut_on) not representable, %u light defs pending, %u per-light spec "
-					"scales not representable, %u spots without a projection up axis",
+				ZONETOOL_INFO("comworld \"%s\": sun %s (%.3f %.3f %.3f); %u lights moved past BO3's near cut, %u with a bulb radius, %u with a poor fit, "
+					"%u light defs pending, %u per-light spec scales not representable, %u spots without a projection up axis",
 					new_asset->name, sun ? "from sun volume" : "MISSING", new_asset->primaryLights[1].color[0],
-					new_asset->primaryLights[1].color[1], new_asset->primaryLights[1].color[2], stats.cone_approximated,
-					stats.ortho, stats.fade_in_dropped, stats.cookie_or_ies, stats.spec_scale, stats.up_fallback);
+					new_asset->primaryLights[1].color[1], new_asset->primaryLights[1].color[2], stats.moved, stats.sized, stats.poor,
+					stats.cookie_or_ies, stats.spec_scale, stats.up_fallback);
 
 				return new_asset;
 			}
@@ -764,51 +653,21 @@ namespace zonetool::t7
 				std::ofstream(dir + "t7_light_flicker.json", std::ios::binary) << json;
 
 				const auto* image = world ? world->draw.cookieArray : nullptr;
-				if (!image || !image->pixels)
+				if (!image)
 				{
-					ZONETOOL_FATAL("comworld: %zu flickering lights, but the world's cookie array has no pixels", flicker_lights.size());
+					ZONETOOL_FATAL("comworld: %zu flickering lights, but the world has no cookie array", flicker_lights.size());
 				}
-				DirectX::ScratchImage scratch;
-				if (FAILED(scratch.Initialize2D(static_cast<DXGI_FORMAT>(image->format), image->width, image->height, image->depth, image->levelCount))
-					|| scratch.GetPixelsSize() != image->totalSize)
+				for (const auto index : slices)
 				{
-					ZONETOOL_FATAL("light cookies \"%s\": %u bytes do not match %ux%u x %u slices, %u levels, format %d", image->name,
-						image->totalSize, image->width, image->height, image->depth, image->levelCount, image->format);
-				}
-				std::size_t offset = 0;
-				for (auto l = 0u; l < image->levelCount; l++)
-				{
-					for (auto s = 0u; s < image->depth; s++)
+					const auto slice = light_cookies::decode(image, index);
+					if (!slice)
 					{
-						const auto* level = scratch.GetImage(l, s, 0);
-						std::memcpy(level->pixels, image->pixels + offset, level->slicePitch);
-						offset += level->slicePitch;
+						ZONETOOL_FATAL("light cookies \"%s\": slice %d of %u does not decode", image->name, index, image->depth);
 					}
-				}
-				for (const auto slice : slices)
-				{
-					if (slice < 0 || slice >= image->depth)
-					{
-						ZONETOOL_FATAL("light cookies \"%s\": slice %d of %u", image->name, slice, image->depth);
-					}
-					DirectX::ScratchImage rgba;
-					const auto* src = scratch.GetImage(0, slice, 0);
-					const auto hr = DirectX::IsCompressed(static_cast<DXGI_FORMAT>(image->format))
-						? DirectX::Decompress(*src, DXGI_FORMAT_R32G32B32A32_FLOAT, rgba)
-						: DirectX::Convert(*src, DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, 0.5f, rgba);
-					if (FAILED(hr))
-					{
-						ZONETOOL_FATAL("light cookies \"%s\": slice %d does not decode", image->name, slice);
-					}
-					const auto* img = rgba.GetImage(0, 0, 0);
-					std::ofstream out(dir + "slice_" + std::to_string(slice) + ".rgba", std::ios::binary);
-					const auto w = static_cast<std::uint32_t>(img->width), h = static_cast<std::uint32_t>(img->height);
-					out.write(reinterpret_cast<const char*>(&w), 4);
-					out.write(reinterpret_cast<const char*>(&h), 4);
-					for (auto y = 0u; y < h; y++)
-					{
-						out.write(reinterpret_cast<const char*>(img->pixels + y * img->rowPitch), static_cast<std::streamsize>(w) * 16);
-					}
+					std::ofstream out(dir + "slice_" + std::to_string(index) + ".rgba", std::ios::binary);
+					out.write(reinterpret_cast<const char*>(&slice->width), 4);
+					out.write(reinterpret_cast<const char*>(&slice->height), 4);
+					out.write(reinterpret_cast<const char*>(slice->rgba.data()), static_cast<std::streamsize>(slice->rgba.size() * sizeof(float)));
 				}
 				ZONETOOL_INFO("comworld: %zu flickering lights and %zu cookie slices written to %s", flicker_lights.size(), slices.size(),
 					dir.data());
@@ -831,6 +690,11 @@ namespace zonetool::t7
 			const ComWorld* source()
 			{
 				return last_source;
+			}
+
+			const std::vector<drawn_light>& drawn_lights()
+			{
+				return last_drawn;
 			}
 
 			unsigned int remap_light(const unsigned int t7_index)

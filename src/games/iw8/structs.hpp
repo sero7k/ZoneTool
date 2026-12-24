@@ -3326,7 +3326,9 @@ namespace zonetool::iw8
 		unsigned int shape : 3;
 		unsigned int type : 3;
 		unsigned int channel : 8;
-		unsigned int unknown : 14;
+		unsigned int unknown : 1;
+		unsigned int precached : 1; // sub_13920F0
+		unsigned int unknown2 : 12;
 	}; assert_sizeof(SndAliasFlags, 0x4);
 
 	enum snd_asset_format : std::int8_t
@@ -9922,6 +9924,14 @@ namespace zonetool::iw8
 		unsigned char surfIndex;
 	}; assert_sizeof(GfxStaticModelSurface, 0x4);
 
+	enum GfxStaticModelFlags : std::uint8_t
+	{
+		GFX_STATIC_MODEL_LIGHTGRID = 0x1,
+		GFX_STATIC_MODEL_LIGHTMAP = 0x2,
+		GFX_STATIC_MODEL_ANIMATED_VERTS = 0x4,
+		GFX_STATIC_MODEL_REACTIVEMOTION = 0x8,
+	};
+
 	struct GfxStaticModel
 	{
 		XModel* model;
@@ -10427,6 +10437,12 @@ namespace zonetool::iw8
 		unsigned char* selfVis;
 		GfxWrappedRWBuffer selfVisBuffer;
 	}; assert_sizeof(GfxMayhemSelfVis, 0x70);
+
+	struct GfxFrustumLightVertex
+	{
+		vec3_t position;
+		unsigned int packedNormal;
+	}; assert_sizeof(GfxFrustumLightVertex, 0x10);
 
 	struct GfxFrustumLights
 	{
@@ -11254,6 +11270,11 @@ namespace zonetool::iw8
 		float minReverbVolume;
 	}; assert_sizeof(CTAudRvbPanInfo, 0x18);
 
+	enum ClientTriggerType : std::uint16_t
+	{
+		CLIENT_TRIGGER_VISIONSET = 0x1,
+	};
+
 	struct ClientTriggers
 	{
 		ClientMapTriggers trigger;
@@ -11835,6 +11856,12 @@ namespace zonetool::iw8
 		PHYSICS_CONTENTS_SOUNDREFLECT = 0x4000000,
 		PHYSICS_CONTENTS_USECLIP = 0x20000000,
 		PHYSICS_CONTENTS_PLAYERTRIGGER = 0x40000000,
+	};
+
+	enum PhysicsShapeUserData : std::uint64_t
+	{
+		PHYSICS_USER_DATA_BRUSH_BASIS = 1ull << 48, // sub_108E3F0
+		PHYSICS_USER_DATA_TRACE_PRIORITY = 1ull << 49, // wins hit ties, sub_163ED30
 	};
 
 	enum SurfaceType

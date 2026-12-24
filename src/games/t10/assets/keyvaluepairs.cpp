@@ -26,7 +26,7 @@ namespace zonetool::t10
 			pair.keyHash = entry["keyHash"].get<unsigned int>();
 			if (!entry["value"].is_null())
 			{
-				pair.value = mem->duplicate_string(entry["value"].get<std::string>());
+				pair.value = mem->duplicate_string(renamed_text_name(entry["value"].get<std::string>()));
 			}
 		}
 

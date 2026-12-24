@@ -24,8 +24,10 @@ namespace zonetool::t7
 			bool image_dumped(const std::string& name);
 
 			bool get_pixels(const GfxImage* image, image_pixels& out);
+			void add_stream_keys(const Material* material, std::vector<std::uint64_t>& keys);
 
 			void dump(GfxImage* asset);
+			void dump_used(const std::string& name);
 			void flush_dumps();
 		}
 	}

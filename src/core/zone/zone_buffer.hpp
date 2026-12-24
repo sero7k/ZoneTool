@@ -24,6 +24,9 @@ namespace zonetool
 		zone_buffer(const std::vector<std::uint8_t>& data);
 		zone_buffer(const std::size_t size);
 
+		zone_buffer(const zone_buffer&) = delete;
+		zone_buffer& operator=(const zone_buffer&) = delete;
+
 		game::game_mode mode = game::h1;
 
 		std::uint32_t zone_stream_runtime;
@@ -40,7 +43,7 @@ namespace zonetool
 
 		std::size_t get_stream_pos()
 		{
-			return this->zone_streams_[this->stream_];
+			return this->current_position();
 		}
 
 		std::size_t create_data_ptr(const std::uint32_t data = 0x0, const std::uint8_t stream = 0xF, std::uint64_t mask = 0);
@@ -48,7 +51,7 @@ namespace zonetool
 		template <typename T>
 		T* get_zone_pointer(const std::uint8_t stream, const std::size_t ptr)
 		{
-			if (this->mode == game::iw7 || this->mode == game::s2 || this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10)
+			if (this->mode == game::iw7 || this->mode == game::s2 || this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10 || this->mode == game::sat)
 			{
 				return reinterpret_cast<T*>(create_data_ptr(0x0, stream, 0x0) | ((ptr + 1) & 0x0FFFFFFFFFFFFFF));
 			}
@@ -59,7 +62,7 @@ namespace zonetool
 		template <typename T = char>
 		T* at()
 		{
-			return reinterpret_cast<T*>(this->buffer_.data() + this->pos_);
+			return reinterpret_cast<T*>(this->buffer_ + this->pos_);
 		}
 
 		template <typename T>
@@ -88,7 +91,7 @@ namespace zonetool
 			sub_zone_buffer buffer{};
 			buffer.start = reinterpret_cast<std::size_t>(data);
 			buffer.end = buffer.start + size * count;
-			buffer.ptr = this->zone_streams_[this->stream_];
+			buffer.ptr = this->current_position();
 			buffer.stream = this->stream_;
 			if (buffer.start == buffer.end || this->find_sub_buffer(data, size * count))
 			{
@@ -172,7 +175,6 @@ namespace zonetool
 			return dest;
 		}
 
-		std::vector<std::uint8_t>* buffer_raw();
 		std::uint8_t* buffer();
 		std::size_t size();
 		void clear();
@@ -180,10 +182,14 @@ namespace zonetool
 		void align(const std::size_t alignment);
 		void inc_stream(const std::uint8_t stream, const std::size_t size);
 		void push_stream(const std::uint8_t stream);
+		void set_heap_streams(std::vector<std::uint8_t> streams);
+		void open_heap();
+		std::pair<std::uint32_t, std::uint32_t> close_heap(); // size, alignment
+		bool has_heap() const;
 		void set_temp_stream(const std::uint8_t stream);
 		void set_pop_aligned_stream(const std::uint8_t stream, const std::size_t alignment);
 		void set_unread_stream(const std::uint8_t stream);
-		void track_preload_walk();
+		void track_preload_walk(std::size_t position = 0);
 		std::size_t preload_walk_position() const;
 		bool writes_file_bytes() const;
 		void pop_stream();
@@ -247,9 +253,16 @@ namespace zonetool
 		std::vector<std::uint8_t> compress_lz4();
 
 	private:
-		std::vector<std::uint8_t> buffer_;
-		std::size_t pos_;
-		std::size_t length_;
+		static constexpr std::size_t commit_chunk_size = 16ull * 1024 * 1024;
+
+		std::uint8_t* buffer_ = nullptr;
+		std::size_t committed_ = 0;
+		std::size_t pos_ = 0;
+		std::size_t length_ = 0;
+
+		void reserve_buffer(std::size_t size);
+		void ensure_committed(std::size_t required);
+		void release_buffer();
 
 		std::uint8_t stream_;
 		std::optional<std::uint8_t> temp_stream_;
@@ -260,15 +273,27 @@ namespace zonetool
 		std::vector<std::size_t> temp_saved_positions_;
 		std::optional<std::size_t> preload_walk_position_;
 
+		struct heap
+		{
+			std::size_t position;
+			std::size_t alignment;
+		};
+
 		bool in_preload_walk_stream() const;
+		bool is_heap_stream() const;
+		std::size_t& current_position();
 
 		std::int32_t shift_size_;
 		std::size_t stream_count_;
 
 		std::vector<std::size_t> zone_streams_;
+		std::vector<std::uint8_t> heap_streams_; // an open heap replaces these streams
+		std::vector<heap> heaps_;
 		std::stack<std::uint8_t> stream_stack_;
 
 		std::vector<const char*> script_strings_;
+		std::unordered_map<std::string_view, std::uint32_t> script_string_lookup_;
+		std::optional<std::uint32_t> null_script_string_;
 
 		std::vector<std::size_t> depth_stencil_state_bits_;
 		std::vector<std::array<std::uint32_t, 4>> blend_state_bits_;

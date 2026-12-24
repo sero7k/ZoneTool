@@ -2,15 +2,19 @@
 
 #include "../include.hpp"
 #include "collisiontile.hpp"
+#include "same_layout.hpp"
 
 namespace zonetool::iw9::converter::jup::collisiontile
 {
 	void dump(CollisionTile* asset)
 	{
-		if (asset->staticModelCollision || asset->havokTileShapeDataSize)
-		{
-			ZONETOOL_WARNING("collisiontile \"%s\": static model collision and havok tile shapes are not converted", xhash_name(asset->name).data()); // TODO: JUP tile collision layout
-		}
+		namespace target = zonetool::jup;
+		static_assert(sizeof(target::VtmSurfaceMapsEntryUnknown30) == sizeof(StaticModelCollisionCompressedInstance));
+		static_assert(offsetof(target::VtmSurfaceMapsData, list) == offsetof(CollisionTile, staticModelCollision));
+		static_assert(offsetof(target::VtmSurfaceMapsData, unknown50) == offsetof(CollisionTile, havokTileShapeData));
+		static_assert(offsetof(target::VtmSurfaceMapsData, unknown68) == offsetof(CollisionTile, unknown68));
+
+		same_layout::dump<target::vtm_surface_maps_data, target::VtmSurfaceMapsData>(asset, target::ASSET_TYPE_VTM_SURFACEMAPSDATA);
 	}
 
 	void dump_map_tile(const XHash& world_name)

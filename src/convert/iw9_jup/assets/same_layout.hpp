@@ -1,7 +1,6 @@
 #pragma once
 
 #define IW9_JUP_SAME_LAYOUT_ASSETS(x) \
-	x(ASSET_TYPE_RAWFILE, rawfile, RawFile) \
 	x(ASSET_TYPE_STRINGTABLE, string_table, StringTable) \
 	x(ASSET_TYPE_LOCALIZE_ENTRY, localize, LocalizeEntry) \
 	x(ASSET_TYPE_SETTINGCONTEXT, setting_context, SettingContext) \
@@ -22,7 +21,6 @@
 	x(ASSET_TYPE_SURFACE_FX, surface_fx, SurfaceFxTable) \
 	x(ASSET_TYPE_IMPACT_FX, impact_fx, FxImpactTable) \
 	x(ASSET_TYPE_IMPACTFXTABLE, impact_fx_table, ImpactFxTable) \
-	x(ASSET_TYPE_IMPACTTYPETOIMPACTFXTABLE, impact_type_to_impact_fx_table, ImpactTypeToImpactFxTable) \
 	x(ASSET_TYPE_HUDOUTLINE, hud_outline, HudOutlineDef) \
 	x(ASSET_TYPE_RAGDOLLASSET, ragdoll_asset, RagdollAsset) \
 	x(ASSET_TYPE_PHYSICSLIBRARY, physics_library, PhysicsLibrary) \
@@ -37,7 +35,6 @@
 	x(ASSET_TYPE_XCOMPOSITEMODEL, composite_model, XCompositeModelDef) \
 	x(ASSET_TYPE_SCRIPTABLEVARIANT, scriptable_variant, ScriptableVariant) \
 	x(ASSET_TYPE_MAPVOXELIZEDSTATEFORMAT, map_voxelized_state_format, MapVoxelizedStateFormat) \
-	x(ASSET_TYPE_DECAL_VOLUME_MATERIAL, decal_volume_material, GfxDecalVolumeMaterial) \
 	x(ASSET_TYPE_DECAL_VOLUME_MASK, decal_volume_mask, GfxDecalVolumeMask) \
 	x(ASSET_TYPE_MATERIALCAMOANIMATIONPARAMS, material_camo_animation_params, MaterialCamoAnimationParams) \
 

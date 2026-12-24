@@ -64,7 +64,7 @@ namespace zonetool::jup
 					if (const auto chunk = walk.array(chunks[i], 1, 7))
 					{
 						walk_compressed_buffer(walk, chunk->buffer);
-						walk_temp_array(walk, chunk->unknown78, chunk->unknown78Count * 0x20, 31);
+						walk_temp_array(walk, chunk->probeData, chunk->probeCount * 0x20, 31);
 					}
 				}
 			}

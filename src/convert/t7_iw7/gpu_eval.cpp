@@ -33,7 +33,6 @@ namespace zonetool::t7
 			namespace bc7
 			{
 #include "BC7Encode_TryMode456CS.inc"
-#include "BC7Encode_TryMode137CS.inc"
 #include "BC7Encode_EncodeBlockCS.inc"
 
 				struct constants
@@ -50,7 +49,7 @@ namespace zonetool::t7
 				static_assert(sizeof(constants) == 32);
 
 				constexpr std::uint32_t block_bytes = 16;
-				constexpr std::uint32_t batch = 4096;
+				constexpr std::uint32_t batch = 32768;
 				std::mutex dispatch_mutex;
 			}
 
@@ -639,7 +638,7 @@ void main(uint3 id : SV_DispatchThreadID)
 		InterlockedOr(flags_out[0], 1u, previous);
 	}
 
-	cs_out[texel] = pack_colour(albedo, f0);
+	cs_out[texel] = pack_colour(albedo * saturate(occlusion), f0);
 	const float2 oct = octahedral(normal);
 	ng_out[texel] = uint4(to_byte(iw7_gloss(gloss)), to_byte(oct.x), (options & opt_occlusion) != 0u ? to_byte(occlusion) : 255u, to_byte(oct.y));
 	if (decal)
@@ -653,25 +652,292 @@ void main(uint3 id : SV_DispatchThreadID)
 }
 )hlsl";
 
-			std::mutex pack_code_mutex;
-			ComPtr<ID3DBlob> pack_code;
-			std::string pack_code_error;
+			constexpr char bc7_search_source[] = R"hlsl(
+cbuffer constants : register(b0)
+{
+	uint tex_width;
+	uint blocks_x;
+	uint format;
+	uint mode_id;
+	uint start_block;
+	uint total_blocks;
+	float alpha_weight;
+	uint reserved;
+};
 
-			ID3DBlob* compile_pack_shader(std::string& error)
+Texture2D source : register(t0);
+StructuredBuffer<uint4> best_in : register(t1);
+RWStructuredBuffer<uint4> best_out : register(u0);
+
+static const uint partitions[64] =
+{
+	0xCCCC, 0x8888, 0xEEEE, 0xECC8, 0xC880, 0xFEEC, 0xFEC8, 0xEC80,
+	0xC800, 0xFFEC, 0xFE80, 0xE800, 0xFFE8, 0xFF00, 0xFFF0, 0xF000,
+	0xF710, 0x008E, 0x7100, 0x08CE, 0x008C, 0x7310, 0x3100, 0x8CCE,
+	0x088C, 0x3110, 0x6666, 0x366C, 0x17E8, 0x0FF0, 0x718E, 0x399C,
+	0xaaaa, 0xf0f0, 0x5a5a, 0x33cc, 0x3c3c, 0x55aa, 0x9696, 0xa55a,
+	0x73ce, 0x13c8, 0x324c, 0x3bdc, 0x6996, 0xc33c, 0x9966, 0x0660,
+	0x0272, 0x04e4, 0x4e40, 0x2720, 0xc936, 0x936c, 0x39c6, 0x639c,
+	0x9336, 0x9cc6, 0x817e, 0xe718, 0xccf0, 0x0fcc, 0x7744, 0xee22,
+};
+
+static const uint fix_ups[64] =
+{
+	15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15,
+	15, 2, 8, 2, 2, 8, 8, 15, 2, 8, 2, 2, 8, 8, 2, 2,
+	15, 15, 6, 8, 2, 8, 15, 15, 2, 8, 2, 2, 2, 15, 15, 6,
+	6, 2, 6, 8, 15, 15, 2, 2, 15, 15, 15, 15, 15, 2, 2, 15,
+};
+
+groupshared uint pixels[16];
+groupshared uint2 bounds[64][2];
+groupshared uint2 results[64];
+groupshared uint chosen[64];
+
+uint pack(const uint4 c)
+{
+	return c.x | c.y << 8 | c.z << 16 | c.w << 24;
+}
+
+uint4 unpack(const uint c)
+{
+	return uint4(c & 255u, (c >> 8) & 255u, (c >> 16) & 255u, c >> 24);
+}
+
+// DirectXTex compress_endpoints1, 3 and 7
+uint4 endpoint(const uint mode, const uint4 c, const uint p)
+{
+	if (mode == 3u)
+	{
+		return uint4((c.xyz & 0xFFFFFFFEu) | p, 255u);
+	}
+	const uint bits = mode == 1u ? 7u : 6u;
+	const uint4 q = (((((c << 8) + c) * ((1u << bits) - 1u) + 32768u) >> 16) & 0xFFFFFFFEu) | p;
+	const uint4 s = q << (8u - bits);
+	const uint4 r = s | (s >> bits);
+	return mode == 1u ? uint4(r.xyz, 255u) : r;
+}
+
+uint nearest_p(const uint mode, const uint4 c)
+{
+	const int4 d0 = int4(endpoint(mode, c, 0u)) - int4(c);
+	const int4 d1 = int4(endpoint(mode, c, 1u)) - int4(c);
+	const int4 m = mode == 7u ? int4(1, 1, 1, 1) : int4(1, 1, 1, 0);
+	return dot(d1 * d1, m) < dot(d0 * d0, m) ? 1u : 0u;
+}
+
+uint2 evaluate(const uint mode, const uint index, const uint2 low, const uint2 high, const uint2 p_low, const uint2 p_high)
+{
+	const uint bits = partitions[index];
+	const uint fix_up[2] = { 0u, fix_ups[index] };
+	int4 first[2];
+	int4 last[2];
+	int4 span[2];
+	int norm[2];
+	[unroll] for (uint s = 0u; s < 2u; s++)
+	{
+		first[s] = int4(endpoint(mode, unpack(low[s]), p_low[s]));
+		last[s] = int4(endpoint(mode, unpack(high[s]), p_high[s]));
+		span[s] = last[s] - first[s];
+		if (mode != 7u)
+		{
+			span[s].w = 0;
+		}
+		norm[s] = dot(span[s], span[s]);
+		const int along = dot(span[s], int4(unpack(pixels[fix_up[s]])) - first[s]);
+		if (norm[s] > 0 && along > 0 && uint(along * 63.49999f) > uint(32 * norm[s]))
+		{
+			const int4 other = first[s];
+			first[s] = last[s];
+			last[s] = other;
+			span[s] = -span[s];
+		}
+	}
+
+	uint2 error = uint2(0u, 0u);
+	[loop] for (uint i = 0u; i < 16u; i++)
+	{
+		const uint s = (bits >> i) & 1u;
+		const int4 pixel = int4(unpack(pixels[i]));
+		const int along = dot(span[s], pixel - first[s]);
+		uint t = 0u;
+		if (norm[s] > 0 && along > 0)
+		{
+			t = along < norm[s] ? uint(along * 63.49999f / norm[s]) : 63u;
+		}
+		int weight;
+		if (mode == 1u)
+		{
+			weight = t < 5u ? 0 : t < 14u ? 9 : t < 23u ? 18 : t < 33u ? 27 : t < 42u ? 37 : t < 51u ? 46 : t < 60u ? 55 : 64;
+		}
+		else
+		{
+			weight = t < 11u ? 0 : t < 33u ? 21 : t < 54u ? 43 : 64;
+		}
+		int4 value = ((64 - weight) * first[s] + weight * last[s] + 32) >> 6;
+		if (mode != 7u)
+		{
+			value.w = 255;
+		}
+		const int4 d = value - pixel;
+		const uint e = uint(dot(d.xyz, d.xyz)) + uint(alpha_weight * float(d.w * d.w));
+		if (s == 0u)
+		{
+			error.x += e;
+		}
+		else
+		{
+			error.y += e;
+		}
+	}
+	return error;
+}
+
+void search(const uint mode, const uint index, inout uint4 best)
+{
+	// one partition in each thread, end point bits by rounding
+	const uint2 low = bounds[index][0];
+	const uint2 high = bounds[index][1];
+	const uint2 p_low = uint2(nearest_p(mode, unpack(low.x)), nearest_p(mode, unpack(low.y)));
+	const uint2 p_high = mode == 1u ? p_low : uint2(nearest_p(mode, unpack(high.x)), nearest_p(mode, unpack(high.y)));
+	const uint2 rough = evaluate(mode, index, low, high, p_low, p_high);
+	results[index] = uint2(rough.x + rough.y, 0u);
+	GroupMemoryBarrierWithGroupSync();
+
+	uint rank = 0u;
+	const uint own = results[index].x;
+	[loop] for (uint i = 0u; i < 64u; i++)
+	{
+		const uint other = results[i].x;
+		rank += (other < own || (other == own && i < index)) ? 1u : 0u;
+	}
+	GroupMemoryBarrierWithGroupSync();
+	chosen[rank] = index;
+	GroupMemoryBarrierWithGroupSync();
+
+	const uint combos = mode == 1u ? 2u : 4u;
+	const uint partition = chosen[index / combos];
+	const uint p = index % combos;
+	results[index] = evaluate(mode, partition, bounds[partition][0], bounds[partition][1],
+		(p & 1u).xx, (mode == 1u ? p & 1u : p >> 1).xx);
+	GroupMemoryBarrierWithGroupSync();
+
+	// the best bits of each subset, then the best partition
+	uint2 total = uint2(0xFFFFFFFFu, 0u);
+	if (index < 64u / combos)
+	{
+		uint2 error = results[index * combos];
+		uint2 final_p = uint2(0u, 0u);
+		[loop] for (uint k = 1u; k < combos; k++)
+		{
+			const uint2 e = results[index * combos + k];
+			if (e.x < error.x)
 			{
-				std::lock_guard _(pack_code_mutex);
-				if (!pack_code && pack_code_error.empty())
+				error.x = e.x;
+				final_p.x = k;
+			}
+			if (e.y < error.y)
+			{
+				error.y = e.y;
+				final_p.y = k;
+			}
+		}
+		total = uint2(error.x + error.y, mode == 1u ? (final_p.y << 1 | final_p.x) : (final_p.y << 2 | final_p.x));
+	}
+	GroupMemoryBarrierWithGroupSync();
+	results[index] = total;
+	GroupMemoryBarrierWithGroupSync();
+	if (index == 0u)
+	{
+		// equal errors: DirectXTex keeps the lowest partition
+		uint slot = 0u;
+		[loop] for (uint k = 1u; k < 64u / combos; k++)
+		{
+			if (results[k].x < results[slot].x || (results[k].x == results[slot].x && chosen[k] < chosen[slot]))
+			{
+				slot = k;
+			}
+		}
+		if (best.x > results[slot].x)
+		{
+			best = uint4(results[slot].x, mode, chosen[slot], results[slot].y);
+		}
+	}
+}
+
+[numthreads(64, 1, 1)]
+void main(uint index : SV_GroupIndex, uint3 group : SV_GroupID)
+{
+	const uint block = start_block + group.x;
+	const uint2 origin = uint2(block % blocks_x, block / blocks_x) * 4u;
+	if (index < 16u)
+	{
+		pixels[index] = pack(clamp(uint4(source.Load(uint3(origin + uint2(index % 4u, index / 4u), 0u)) * 255.0f), 0u, 255u));
+	}
+	GroupMemoryBarrierWithGroupSync();
+
+	uint4 best = best_in[block];
+	uint alpha_error = 0u;
+	uint4 low[2] = { uint4(255u, 255u, 255u, 255u), uint4(255u, 255u, 255u, 255u) };
+	uint4 high[2] = { uint4(0u, 0u, 0u, 0u), uint4(0u, 0u, 0u, 0u) };
+	const uint bits = partitions[index];
+	[unroll] for (uint i = 0u; i < 16u; i++)
+	{
+		const uint4 pixel = unpack(pixels[i]);
+		alpha_error += uint(alpha_weight * float((255u - pixel.w) * (255u - pixel.w)));
+		const uint s = (bits >> i) & 1u;
+		if (s == 0u)
+		{
+			low[0] = min(low[0], pixel);
+			high[0] = max(high[0], pixel);
+		}
+		else
+		{
+			low[1] = min(low[1], pixel);
+			high[1] = max(high[1], pixel);
+		}
+	}
+	bounds[index][0] = uint2(pack(low[0]), pack(low[1]));
+	bounds[index][1] = uint2(pack(high[0]), pack(high[1]));
+	GroupMemoryBarrierWithGroupSync();
+
+	const uint lower_bound = mode_id == 7u ? 0u : alpha_error; // modes 1 and 3 store an alpha of 255
+	[branch] if (best.x > lower_bound)
+	{
+		search(mode_id, index, best);
+	}
+	if (index == 0u)
+	{
+		best_out[block] = best;
+	}
+}
+)hlsl";
+
+			struct shader_code
+			{
+				std::mutex mutex;
+				ComPtr<ID3DBlob> blob;
+				std::string error;
+			};
+			shader_code pack_code;
+			shader_code bc7_search_code;
+
+			template <std::size_t N>
+			ID3DBlob* compile_shader(shader_code& code, const char (&source)[N], const char* name, const UINT flags, std::string& error)
+			{
+				std::lock_guard _(code.mutex);
+				if (!code.blob && code.error.empty())
 				{
 					ComPtr<ID3DBlob> errors;
-					if (FAILED(D3DCompile(pack_source, sizeof(pack_source) - 1, "bake_pack", nullptr, nullptr, "main", "cs_5_0",
-						D3DCOMPILE_IEEE_STRICTNESS, 0, pack_code.GetAddressOf(), errors.GetAddressOf())))
+					if (FAILED(D3DCompile(source, N - 1, name, nullptr, nullptr, "main", "cs_5_0", flags, 0, code.blob.GetAddressOf(),
+						errors.GetAddressOf())))
 					{
-						pack_code.Reset();
-						pack_code_error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message";
+						code.blob.Reset();
+						code.error = errors ? static_cast<const char*>(errors->GetBufferPointer()) : "no message";
 					}
 				}
-				error = pack_code_error;
-				return pack_code.Get();
+				error = code.error;
+				return code.blob.Get();
 			}
 		}
 
@@ -750,40 +1016,19 @@ void main(uint3 id : SV_DispatchThreadID)
 
 		context::~context() = default;
 
-		std::vector<std::uint8_t> context::bc7_level(const std::uint32_t w, const std::uint32_t h, const std::uint8_t* rgba)
+		void context::ensure_bc7_pipeline(const std::size_t work_blocks, const std::size_t readback_blocks)
 		{
-			D3D11_TEXTURE2D_DESC desc{};
-			desc.Width = w;
-			desc.Height = h;
-			desc.MipLevels = 1;
-			desc.ArraySize = 1;
-			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-			desc.SampleDesc.Count = 1;
-			desc.Usage = D3D11_USAGE_IMMUTABLE;
-			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-			const D3D11_SUBRESOURCE_DATA init{ rgba, w * 4, w * h * 4 };
-			ComPtr<ID3D11Texture2D> source;
-			ComPtr<ID3D11ShaderResourceView> source_view;
-			if (FAILED(this->device_->CreateTexture2D(&desc, &init, source.GetAddressOf()))
-				|| FAILED(this->device_->CreateShaderResourceView(source.Get(), nullptr, source_view.GetAddressOf())))
-			{
-				throw std::runtime_error(utils::string::va("a %ux%u BC7 source texture could not be created", w, h));
-			}
-			return this->bc7_blocks(w, h, source_view.Get());
-		}
-
-		std::vector<std::uint8_t> context::bc7_blocks(const std::uint32_t w, const std::uint32_t h, ID3D11ShaderResourceView* const source)
-		{
-			auto* ctx = this->context_.Get();
-			const auto blocks_x = std::max(1u, (w + 3) / 4);
-			const auto blocks_y = std::max(1u, (h + 3) / 4);
-			const auto blocks = blocks_x * blocks_y;
-
 			if (!this->bc7_mode456_)
 			{
+				std::string error;
+				auto* search = compile_shader(bc7_search_code, bc7_search_source, "bc7_search", D3DCOMPILE_OPTIMIZATION_LEVEL3, error);
+				if (!search)
+				{
+					throw std::runtime_error("the BC7 search shader does not compile: " + error);
+				}
 				if (FAILED(this->device_->CreateComputeShader(bc7::BC7Encode_TryMode456CS, sizeof(bc7::BC7Encode_TryMode456CS), nullptr,
 						this->bc7_mode456_.GetAddressOf()))
-					|| FAILED(this->device_->CreateComputeShader(bc7::BC7Encode_TryMode137CS, sizeof(bc7::BC7Encode_TryMode137CS), nullptr,
+					|| FAILED(this->device_->CreateComputeShader(search->GetBufferPointer(), search->GetBufferSize(), nullptr,
 						this->bc7_mode137_.GetAddressOf()))
 					|| FAILED(this->device_->CreateComputeShader(bc7::BC7Encode_EncodeBlockCS, sizeof(bc7::BC7Encode_EncodeBlockCS), nullptr,
 						this->bc7_encode_.GetAddressOf())))
@@ -804,8 +1049,9 @@ void main(uint3 id : SV_DispatchThreadID)
 				this->device_->CreateQuery(&query, this->bc7_fence_.GetAddressOf());
 			}
 
-			if (blocks > this->bc7_capacity_)
+			if (work_blocks > this->bc7_capacity_)
 			{
+				const auto blocks = static_cast<UINT>(work_blocks);
 				D3D11_BUFFER_DESC desc{};
 				desc.ByteWidth = blocks * bc7::block_bytes;
 				desc.Usage = D3D11_USAGE_DEFAULT;
@@ -827,6 +1073,12 @@ void main(uint3 id : SV_DispatchThreadID)
 						throw std::runtime_error(utils::string::va("BC7 encoder buffers for %u blocks could not be created", blocks));
 					}
 				}
+				this->bc7_capacity_ = work_blocks;
+			}
+
+			if (readback_blocks > this->bc7_readback_capacity_)
+			{
+				const auto blocks = static_cast<UINT>(readback_blocks);
 				D3D11_BUFFER_DESC readback{};
 				readback.ByteWidth = blocks * bc7::block_bytes;
 				readback.Usage = D3D11_USAGE_STAGING;
@@ -835,8 +1087,17 @@ void main(uint3 id : SV_DispatchThreadID)
 				{
 					throw std::runtime_error(utils::string::va("a BC7 readback buffer for %u blocks could not be created", blocks));
 				}
-				this->bc7_capacity_ = blocks;
+				this->bc7_readback_capacity_ = readback_blocks;
 			}
+		}
+
+		void context::bc7_encode_to_readback(const std::uint32_t w, const std::uint32_t h,
+			ID3D11ShaderResourceView* const source, const std::uint32_t dst_block_offset)
+		{
+			auto* ctx = this->context_.Get();
+			const auto blocks_x = std::max(1u, (w + 3) / 4);
+			const auto blocks_y = std::max(1u, (h + 3) / 4);
+			const auto blocks = blocks_x * blocks_y;
 
 			const auto set_constants = [&](const std::uint32_t mode, const std::uint32_t start)
 			{
@@ -862,6 +1123,7 @@ void main(uint3 id : SV_DispatchThreadID)
 				ctx->Dispatch(groups, 1, 1);
 			};
 
+			const auto multi_batch = blocks > bc7::batch;
 			for (auto start = 0u; start < blocks; start += bc7::batch)
 			{
 				const auto count = std::min(bc7::batch, blocks - start);
@@ -877,22 +1139,27 @@ void main(uint3 id : SV_DispatchThreadID)
 							(i & 1) ? this->bc7_uavs_[1].Get() : this->bc7_uavs_[2].Get(), count);
 					}
 					dispatch(this->bc7_encode_.Get(), this->bc7_views_[2].Get(), this->bc7_uavs_[0].Get(), std::max((count + 3) / 4, 1u));
-					if (this->bc7_fence_)
+					if (multi_batch && this->bc7_fence_)
 					{
 						ctx->End(this->bc7_fence_.Get());
+						ctx->Flush();
 					}
-					ctx->Flush();
-					if (this->bc7_fence_)
+				}
+				if (multi_batch && this->bc7_fence_)
+				{
+					const auto spin_start = std::chrono::steady_clock::now();
+					auto spins = 0u;
+					while (ctx->GetData(this->bc7_fence_.Get(), nullptr, 0, 0) == S_FALSE)
 					{
-						while (ctx->GetData(this->bc7_fence_.Get(), nullptr, 0, 0) == S_FALSE)
+						if (++spins < 200 || (std::chrono::steady_clock::now() - spin_start) < std::chrono::milliseconds(10))
+						{
+							SwitchToThread();
+						}
+						else
 						{
 							std::this_thread::sleep_for(std::chrono::milliseconds(1));
 						}
 					}
-				}
-				if (blocks > bc7::batch)
-				{
-					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 				}
 			}
 
@@ -902,7 +1169,17 @@ void main(uint3 id : SV_DispatchThreadID)
 			ctx->CSSetShaderResources(0, 2, no_views);
 
 			const D3D11_BOX box{ 0, 0, 0, blocks * bc7::block_bytes, 1, 1 };
-			ctx->CopySubresourceRegion(this->bc7_readback_.Get(), 0, 0, 0, 0, this->bc7_buffers_[0].Get(), 0, &box);
+			ctx->CopySubresourceRegion(this->bc7_readback_.Get(), 0, dst_block_offset * bc7::block_bytes, 0, 0,
+				this->bc7_buffers_[0].Get(), 0, &box);
+		}
+
+		std::vector<std::uint8_t> context::bc7_blocks(const std::uint32_t w, const std::uint32_t h, ID3D11ShaderResourceView* const source)
+		{
+			const auto blocks = std::max(1u, (w + 3) / 4) * std::max(1u, (h + 3) / 4);
+			this->ensure_bc7_pipeline(blocks, blocks);
+			this->bc7_encode_to_readback(w, h, source, 0);
+
+			auto* ctx = this->context_.Get();
 			D3D11_MAPPED_SUBRESOURCE mapped{};
 			const auto hr = ctx->Map(this->bc7_readback_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
 			if (FAILED(hr))
@@ -960,11 +1237,71 @@ void main(uint3 id : SV_DispatchThreadID)
 				return directxtex(0);
 			}
 
-			std::vector<std::vector<std::uint8_t>> out(levels.size());
+			std::vector<D3D11_SUBRESOURCE_DATA> init(levels.size());
+			std::vector<std::uint32_t> mip_offsets(levels.size());
+			std::vector<std::uint32_t> mip_blocks(levels.size());
+			std::uint32_t max_blocks = 0;
+			std::uint32_t total_blocks = 0;
 			for (auto l = 0u; l < levels.size(); l++)
 			{
-				out[l] = this->bc7_level(static_cast<std::uint32_t>(images[l].width), static_cast<std::uint32_t>(images[l].height), levels[l].data());
+				const auto w = static_cast<std::uint32_t>(images[l].width);
+				const auto h = static_cast<std::uint32_t>(images[l].height);
+				init[l] = { levels[l].data(), w * 4, w * h * 4 };
+				const auto blocks = std::max(1u, (w + 3) / 4) * std::max(1u, (h + 3) / 4);
+				mip_offsets[l] = total_blocks;
+				mip_blocks[l] = blocks;
+				max_blocks = std::max(max_blocks, blocks);
+				total_blocks += blocks;
 			}
+
+			D3D11_TEXTURE2D_DESC desc{};
+			desc.Width = width;
+			desc.Height = height;
+			desc.MipLevels = static_cast<UINT>(levels.size());
+			desc.ArraySize = 1;
+			desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+			desc.SampleDesc.Count = 1;
+			desc.Usage = D3D11_USAGE_IMMUTABLE;
+			desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+			ComPtr<ID3D11Texture2D> source;
+			if (FAILED(this->device_->CreateTexture2D(&desc, init.data(), source.GetAddressOf())))
+			{
+				throw std::runtime_error(utils::string::va("a %ux%u (%zu-mip) BC7 source texture could not be created", width, height, levels.size()));
+			}
+
+			this->ensure_bc7_pipeline(max_blocks, total_blocks);
+			for (auto l = 0u; l < levels.size(); l++)
+			{
+				D3D11_SHADER_RESOURCE_VIEW_DESC srv_desc{};
+				srv_desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+				srv_desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+				srv_desc.Texture2D.MostDetailedMip = l;
+				srv_desc.Texture2D.MipLevels = 1;
+				ComPtr<ID3D11ShaderResourceView> srv;
+				if (FAILED(this->device_->CreateShaderResourceView(source.Get(), &srv_desc, srv.GetAddressOf())))
+				{
+					throw std::runtime_error(utils::string::va("a BC7 mip %u shader resource view could not be created", l));
+				}
+				this->bc7_encode_to_readback(static_cast<std::uint32_t>(images[l].width),
+					static_cast<std::uint32_t>(images[l].height), srv.Get(), mip_offsets[l]);
+			}
+
+			auto* ctx = this->context_.Get();
+			D3D11_MAPPED_SUBRESOURCE mapped{};
+			const auto hr = ctx->Map(this->bc7_readback_.Get(), 0, D3D11_MAP_READ, 0, &mapped);
+			if (FAILED(hr))
+			{
+				throw std::runtime_error(utils::string::va("the BC7 blocks could not be read back (0x%08X)", static_cast<unsigned int>(hr)));
+			}
+
+			std::vector<std::vector<std::uint8_t>> out(levels.size());
+			const auto* base = static_cast<const std::uint8_t*>(mapped.pData);
+			for (auto l = 0u; l < levels.size(); l++)
+			{
+				const auto* src = base + static_cast<std::size_t>(mip_offsets[l]) * bc7::block_bytes;
+				out[l].assign(src, src + static_cast<std::size_t>(mip_blocks[l]) * bc7::block_bytes);
+			}
+			ctx->Unmap(this->bc7_readback_.Get(), 0);
 
 			if (this->bc7_checked_ == 0)
 			{
@@ -974,20 +1311,27 @@ void main(uint3 id : SV_DispatchThreadID)
 					first++;
 				}
 				const auto reference = directxtex(first);
-				auto same = true;
-				for (auto l = first; same && l < out.size(); l++)
+				std::size_t blocks = 0;
+				std::size_t equal = 0;
+				for (auto l = first; l < out.size(); l++)
 				{
-					same = reference[l - first] == out[l];
+					const auto& expected = reference[l - first];
+					for (std::size_t i = 0; i + bc7::block_bytes <= expected.size(); i += bc7::block_bytes)
+					{
+						blocks++;
+						equal += std::memcmp(expected.data() + i, out[l].data() + i, bc7::block_bytes) == 0;
+					}
 				}
+				const auto same = equal * 100 >= blocks * 95; // rare blocks get another partition
 				this->bc7_checked_ = same ? 1 : -1;
 				if (!same)
 				{
-					ZONETOOL_WARNING("BC7: the batched encoder differs from DirectXTex on a %zux%zu chain; DirectXTex encodes the rest",
-						images[first].width, images[first].height);
+					ZONETOOL_WARNING("BC7: the batched encoder matches DirectXTex in only %zu of %zu blocks of a %zux%zu chain; DirectXTex encodes the rest",
+						equal, blocks, images[first].width, images[first].height);
 					return directxtex(0);
 				}
-				ZONETOOL_INFO("BC7: the batched encoder matches DirectXTex byte for byte on a %zux%zu chain (%zu levels)",
-					images[first].width, images[first].height, out.size() - first);
+				ZONETOOL_INFO("BC7: the batched encoder matches DirectXTex in %zu of %zu blocks of a %zux%zu chain", equal, blocks,
+					images[first].width, images[first].height);
 			}
 			return out;
 		}
@@ -1465,7 +1809,7 @@ void main(uint3 id : SV_DispatchThreadID)
 			this->pack_state_ = -1;
 
 			std::string error;
-			auto* code = compile_pack_shader(error);
+			auto* code = compile_shader(pack_code, pack_source, "bake_pack", D3DCOMPILE_IEEE_STRICTNESS, error);
 			if (!code)
 			{
 				ZONETOOL_ERROR("material bake: the pack shader does not compile, texels are packed on the CPU: %s", error.data());

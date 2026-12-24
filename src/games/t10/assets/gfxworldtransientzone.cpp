@@ -128,7 +128,7 @@ namespace zonetool::t10
 		void walk_reflection_probes(Walk& walk, GfxTransientReflectionProbes& probes) // sub_2876B50
 		{
 			walk.array(probes.instances, probes.probeCount, 1);
-			walk.array(probes.probes, probes.probeCount * 0xFC, 3);
+			walk.array(probes.probes, probes.probeCount, 3);
 			if (const auto buckets = walk.array(probes.buckets, probes.bucketCount, 7))
 			{
 				for (auto i = 0u; i < probes.bucketCount; i++)

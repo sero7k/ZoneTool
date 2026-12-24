@@ -24,6 +24,8 @@ namespace zonetool::t7
 
 		std::uint32_t contents(std::uint32_t bo3, stats& stats);
 
+		std::uint32_t shot_contents(std::uint32_t iw7_contents);
+
 		std::uint32_t material_crc(std::uint32_t iw7_flags);
 
 		void report(const stats& stats, const char* who);

@@ -37,4 +37,5 @@ function zonetool:project()
 
 		core.includes()
 		games.import()
+		dependencies.import_used()
 end

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "xmodel.hpp"
+#include "havok.hpp"
 #include "material.hpp"
 #include "xsurface.hpp"
 
@@ -81,6 +82,27 @@ namespace zonetool::iw8::converter::iw7::xmodel
 			return values;
 		}
 
+		Material* find_loaded_material(const Material* handle)
+		{
+			const auto material = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, handle->name));
+			return material && material->techniqueSet ? material : nullptr;
+		}
+
+		std::vector<material::base_uv> get_base_uvs(const XModel* asset, const XModelLodInfo& lod)
+		{
+			std::vector<material::base_uv> uvs(lod.numsurfs);
+			for (auto i = 0u; i < lod.numsurfs; i++)
+			{
+				const auto handle = asset->materialHandles[lod.surfIndex + i];
+				if (const auto material = handle ? find_loaded_material(handle) : nullptr)
+				{
+					uvs[i] = material::get_base_uv(material);
+				}
+			}
+
+			return uvs;
+		}
+
 		void convert_lods(const XModel* asset, target::XModel* result, utils::memory::allocator& allocator)
 		{
 			for (auto i = 0; i < asset->numLods; i++)
@@ -98,15 +120,9 @@ namespace zonetool::iw8::converter::iw7::xmodel
 				if (lod.modelSurfsStaging)
 				{
 					new_lod.modelSurfs = allocator.allocate<target::XModelSurfs>();
-					new_lod.modelSurfs->name = lod.modelSurfsStaging->name;
+					new_lod.modelSurfs->name = allocator.duplicate_string(xsurface::get_name(lod.modelSurfsStaging, get_base_uvs(asset, lod)));
 				}
 			}
-		}
-
-		Material* find_loaded_material(const Material* handle)
-		{
-			const auto material = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, handle->name));
-			return material && material->techniqueSet ? material : nullptr;
 		}
 
 		XModelSurfs* find_loaded_surfaces(const XModelSurfs* handle)
@@ -133,7 +149,8 @@ namespace zonetool::iw8::converter::iw7::xmodel
 		{
 			for (auto i = 0; i < asset->numLods; i++)
 			{
-				xsurface::dump(find_loaded_surfaces(asset->lodInfo[i].modelSurfsStaging));
+				const auto& lod = asset->lodInfo[i];
+				xsurface::dump(find_loaded_surfaces(lod.modelSurfsStaging), get_base_uvs(asset, lod));
 			}
 		}
 
@@ -150,11 +167,38 @@ namespace zonetool::iw8::converter::iw7::xmodel
 			return true;
 		}
 
+		bool is_card_material(const Material* handle)
+		{
+			const auto material = handle ? find_loaded_material(handle) : nullptr;
+			return material && std::string_view(material->techniqueSet->name).find("/card_") != std::string_view::npos;
+		}
+
+		XModel remove_card_lod(const XModel* asset)
+		{
+			auto result = *asset;
+			if (asset->numLods < 2)
+			{
+				return result;
+			}
+
+			const auto& card = asset->lodInfo[asset->numLods - 1];
+			const auto* handles = asset->materialHandles + card.surfIndex;
+			if (!card.numsurfs || !std::all_of(handles, handles + card.numsurfs, is_card_material))
+			{
+				return result;
+			}
+
+			result.numLods--;
+			result.numsurfs -= card.numsurfs;
+			result.lodInfo[result.numLods - 1].dist = card.dist;
+			ZONETOOL_WARNING("Xmodel \"%s\" loses its impostor card LOD", asset->name);
+			return result;
+		}
+
 		int convert_flags(const unsigned int flags)
 		{
-			return static_cast<int>(flags & ~(target::XMODEL_FLAG_REACTIVE_MOTION | target::XMODEL_FLAG_HAS_DEFAULT_MODEL
-				| target::XMODEL_FLAG_HAS_ANY_DEFAULT_SURFS | target::XMODEL_FLAG_HAS_ALL_DEFAULT_SURFS
-				| XMODEL_FLAG_SKINNED | XMODEL_FLAG_STREAMED_IMAGES));
+			return target::XMODEL_FLAG_UNK_0x40
+				| (flags & (target::XMODEL_FLAG_ANIMATED_VERTS | target::XMODEL_FLAG_LIGHTMAP_UV | target::XMODEL_FLAG_HAS_RIGID_VERT_LIST));
 		}
 
 		target::XModel* convert(const XModel* asset, utils::memory::allocator& allocator)
@@ -165,7 +209,7 @@ namespace zonetool::iw8::converter::iw7::xmodel
 			result->name = asset->name;
 			result->hasLods = has_surfaces && asset->numLods != 0;
 			result->numLods = has_surfaces ? asset->numLods : 0;
-			result->collLod = asset->collLod;
+			result->collLod = asset->collLod < asset->numLods ? asset->collLod : 0xFF;
 			result->shadowCutoffLod = asset->shadowCutoffLod;
 			result->characterCollBoundsType = asset->characterCollBoundsType;
 			result->impactType = asset->impactType;
@@ -176,7 +220,7 @@ namespace zonetool::iw8::converter::iw7::xmodel
 			result->numClientBones = asset->numClientBones;
 			result->numsurfs = asset->numsurfs;
 			result->scale = asset->scale;
-			result->contents = asset->contents;
+			result->contents = static_cast<int>(havok::convert_contents(static_cast<std::uint32_t>(asset->contents)));
 			result->radius = asset->radius;
 			std::memcpy(&result->bounds, &asset->bounds, sizeof(result->bounds));
 			result->edgeLength = asset->edgeLength;
@@ -471,7 +515,7 @@ namespace zonetool::iw8::converter::iw7::xmodel
 			for (const auto part : parts)
 			{
 				const auto& lod = part->lodInfo[0];
-				const auto converted = xsurface::convert(find_loaded_surfaces(lod.modelSurfsStaging), allocator);
+				const auto converted = xsurface::convert(find_loaded_surfaces(lod.modelSurfsStaging), get_base_uvs(part, lod), allocator);
 				if (!converted || converted->numsurfs != lod.numsurfs)
 				{
 					return nullptr;
@@ -634,23 +678,67 @@ namespace zonetool::iw8::converter::iw7::xmodel
 		return asset != nullptr;
 	}
 
+	unsigned char get_material_skin_index(const XModel* asset, const unsigned char index)
+	{
+		return index < remove_card_lod(asset).numsurfs ? index : 0;
+	}
+
+	float get_mean_vertex_alpha(const Material* material)
+	{
+		std::uint64_t sum{};
+		std::uint64_t count{};
+		const auto is_used = [material](const Material* handle)
+		{
+			return handle && handle->name && std::string_view(handle->name) == material->name;
+		};
+
+		db_enum_assets(ASSET_TYPE_XMODEL, [&](void* header)
+		{
+			const auto* asset = static_cast<XModel*>(header);
+			for (auto i = 0; i < asset->numLods && asset->materialHandles; i++)
+			{
+				const auto& lod = asset->lodInfo[i];
+				const auto* handles = asset->materialHandles + lod.surfIndex;
+				const auto is_used_lod = lod.modelSurfsStaging && std::any_of(handles, handles + lod.numsurfs, is_used);
+				const auto surfaces = is_used_lod ? find_loaded_surfaces(lod.modelSurfsStaging) : nullptr;
+				if (!surfaces)
+				{
+					continue;
+				}
+
+				const auto sums = xsurface::get_vertex_alpha_sums(surfaces);
+				for (auto j = 0u; j < lod.numsurfs; j++)
+				{
+					if (is_used(handles[j]))
+					{
+						sum += sums[j];
+						count += surfaces->surfs[j].vertCount;
+					}
+				}
+			}
+		});
+
+		return count ? static_cast<float>(sum) / static_cast<float>(count) : 255.0f;
+	}
+
 	bool dump(XModel* asset)
 	{
 		utils::memory::allocator allocator;
-		zonetool::iw7::xmodel::dump(convert(asset, allocator));
-		if (!has_loaded_surfaces(asset))
+		const auto model = remove_card_lod(asset);
+		zonetool::iw7::xmodel::dump(convert(&model, allocator));
+		if (!has_loaded_surfaces(&model))
 		{
 			ZONETOOL_WARNING("A LOD of xmodel \"%s\" has no loaded surfaces", asset->name);
 			add_csv_row("xmodel", asset->name);
 			return true;
 		}
 
-		if (!dump_materials(asset))
+		if (!dump_materials(&model))
 		{
 			return false;
 		}
 
-		dump_surfaces(asset);
+		dump_surfaces(&model);
 		add_csv_row("xmodel", asset->name);
 		return true;
 	}

@@ -64,7 +64,7 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 
 		bool is_sprite(const FxElemType type)
 		{
-			return type <= FX_ELEM_TYPE_LINE || type == FX_ELEM_TYPE_TRAIL || type == FX_ELEM_TYPE_CLOUD || type == FX_ELEM_TYPE_SPARK_CLOUD
+			return type <= FX_ELEM_TYPE_FLARE || type == FX_ELEM_TYPE_CLOUD || type == FX_ELEM_TYPE_SPARK_CLOUD
 				|| type == FX_ELEM_TYPE_SPARK_FOUNTAIN;
 		}
 

@@ -5,42 +5,48 @@ namespace zonetool::t10
 {
 	namespace
 	{
-		template <typename Walk, typename T>
-		void walk_program(Walk& walk, T*& field)
+		template <typename Walk>
+		void walk_compute_program(Walk& walk, ComputeShaderProgram*& field) // sub_28682A0
 		{
-			if (const auto program = walk.array(field, 1, 7))
+			if (const auto program = walk.keyed(field, 1, 7))
 			{
-				walk.string(program->debugName);
-				walk.array(program->program, program->programSize, 3);
+				walk.keyed(program->program, program->programSize, 3); // sub_28722F0
+			}
+		}
+
+		template <typename Walk>
+		void walk_lib_function(Walk& walk, LibShaderFunction*& field)
+		{
+			if (const auto function = walk.keyed(field, 1, 7))
+			{
+				walk.keyed(function->program, function->programSize, 3); // sub_2874370
 			}
 		}
 	}
 
 	template <typename Walk>
-	void compute_shader::walk(Walk walk, ComputeShader& asset)
+	void compute_shader::walk(Walk walk, ComputeShader& asset) // sub_2867F40
 	{
-		walk.string(asset.debugName);
-		walk_program(walk, asset.unknown10);
-		walk_program(walk, asset.unknown18);
-		if (const auto programs = walk.array(asset.unknown28, asset.unknown28Count, 7))
+		walk_compute_program(walk, asset.unknown8);
+		walk_compute_program(walk, asset.unknown10);
+		if (const auto programs = walk.keyed(asset.unknown20, asset.unknown20Count, 7))
 		{
-			for (auto i = 0u; i < asset.unknown28Count; i++)
+			for (auto i = 0u; i < asset.unknown20Count; i++)
 			{
-				walk_program(walk, programs[i]);
+				walk_compute_program(walk, programs[i]);
 			}
 		}
 	}
 
 	template <typename Walk>
-	void lib_shader::walk(Walk walk, MaterialLibShader& asset)
+	void lib_shader::walk(Walk walk, MaterialLibShader& asset) // sub_28805F0
 	{
-		walk.string(asset.debugName);
-		walk.array(asset.program, asset.programSize, 3);
-		if (const auto functions = walk.array(asset.functions, asset.functionCount, 7))
+		walk.keyed(asset.program, asset.programSize, 3); // sub_2874370
+		if (const auto functions = walk.keyed(asset.functions, asset.functionCount, 7))
 		{
 			for (auto i = 0u; i < asset.functionCount; i++)
 			{
-				walk_program(walk, functions[i]);
+				walk_lib_function(walk, functions[i]);
 			}
 		}
 	}

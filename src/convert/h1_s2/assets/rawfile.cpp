@@ -137,6 +137,11 @@ namespace zonetool::h1::converter::s2::rawfile
 			const auto text = is_gsc ? scriptfile::patch(name, read_rawfile(*asset)) : convert_dvar_file(*asset, is_sun ? s2_sun_dvar_ids : s2_vision_dvar_ids);
 			zonetool::s2::RawFile new_asset{out_name.data(), 0, static_cast<int>(text.size()), text.data()};
 			zonetool::s2::rawfile::dump(&new_asset);
+
+			if (is_gsc)
+			{
+				scriptfile::add_zone_script(name, text);
+			}
 		}
 		else
 		{

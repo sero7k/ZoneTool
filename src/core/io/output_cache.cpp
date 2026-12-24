@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "output_cache.hpp"
+#include "filesystem.hpp"
 
 #include <utils/flags.hpp>
 #include <utils/io.hpp>
@@ -11,24 +12,29 @@ namespace zonetool
 	{
 		constexpr std::string_view manifest_header = "zonetool output cache 1\n";
 
+		std::mutex active_dump_cache_mutex;
 		output_cache* active_dump_cache{};
+
+		std::string normalize_cache_path(const std::filesystem::path& path)
+		{
+			auto result = path.lexically_normal().generic_string();
+			std::ranges::transform(result, result.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+			return result;
+		}
 
 		std::optional<std::uint64_t> get_file_stamp(const std::filesystem::path& path)
 		{
-			std::error_code error;
-			const auto size = std::filesystem::file_size(path, error);
-			if (error)
+			WIN32_FILE_ATTRIBUTE_DATA data{};
+			if (!GetFileAttributesExW(filesystem::long_path(path).c_str(), GetFileExInfoStandard, &data)
+				|| (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
 			{
 				return {};
 			}
 
-			const auto time = std::filesystem::last_write_time(path, error);
-			if (error)
-			{
-				return {};
-			}
-
-			return fingerprint().add_value(size).add_value(time.time_since_epoch().count()).value();
+			const auto size = (static_cast<std::uint64_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
+			const auto time = static_cast<std::int64_t>(
+				(static_cast<std::uint64_t>(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime);
+			return fingerprint().add_value(size).add_value(time).value();
 		}
 	}
 
@@ -51,7 +57,7 @@ namespace zonetool
 
 	fingerprint& fingerprint::add_file_stamp(const std::filesystem::path& path)
 	{
-		return this->add(path.generic_string()).add_value(get_file_stamp(path).value_or(0));
+		return this->add(normalize_cache_path(path)).add_value(get_file_stamp(path).value_or(0));
 	}
 
 	std::uint64_t fingerprint::value() const
@@ -140,11 +146,13 @@ namespace zonetool
 
 	bool is_dump_current(const std::filesystem::path& output, const std::uint64_t fingerprint)
 	{
+		std::scoped_lock lock(active_dump_cache_mutex);
 		return active_dump_cache && active_dump_cache->is_current(output, fingerprint);
 	}
 
 	void update_dump_cache(const std::filesystem::path& output, const std::uint64_t fingerprint)
 	{
+		std::scoped_lock lock(active_dump_cache_mutex);
 		if (active_dump_cache)
 		{
 			active_dump_cache->update(output, fingerprint);

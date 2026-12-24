@@ -1,5 +1,7 @@
 #pragma once
 
+#include "gfximage.hpp"
+
 namespace zonetool::iw7::converter::iw8::gfxworld
 {
 	struct world_geometry
@@ -28,6 +30,24 @@ namespace zonetool::iw7::converter::iw8::gfxworld
 		const GfxGpuLightGridProbePosition* positions;
 		std::unordered_map<std::uint64_t, std::vector<unsigned int>> cells;
 	};
+
+	struct baked_vertex
+	{
+		std::array<float, 3> position;
+		std::array<float, 3> normal;
+		std::array<float, 3> ambient;
+		std::array<float, 3> highlight;
+		std::array<float, 3> direction;
+	};
+
+	struct baked_vertex_stats
+	{
+		unsigned int vertices;
+		unsigned int outside_lightmap;
+		unsigned int invalid_direction;
+	};
+
+	using lightmap_cache = std::unordered_map<int, std::optional<gfximage::lightmap_texels>>;
 
 	struct light_grid_volume
 	{

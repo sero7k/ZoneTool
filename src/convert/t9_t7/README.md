@@ -83,17 +83,29 @@ Start BOIII. Select Multiplayer, Custom Games, Change Map, Custom Maps, Standoff
 
 A T9 zone holds only the top level of the smallest stream part of a picture. The lower levels are zero. `fill_empty_levels` in `src/games/t9/assets/image.cpp` makes them from the last filled level. This changes the output of each T9 converter, also `t9_iw8`. Dump a `t9_iw8` map again to get the levels.
 
+## Moving parts
+
+- Scene props play the animations of their scenes. A scene that waits for a trigger or a script shows its first shot. Animations keep their root motion and their loop sounds.
+- Props and vehicles that break use BO3 destructibles.
+- Express has its train: path, gates, kills with a killcam, sounds, effects and rumble. The map script starts it.
+- The objects that a Cold War map script moves or removes in a game mode, for example the table of Drive-In, are in `assets/map_rules.cpp`.
+- The sea of Hijacked draws with its own shader. The waves are loops of the Cold War cascades.
+
 ## Not converted
 
-- Doors and vehicles that break, and breakable props. They are static models.
-- Scene animations. The props stand still.
-- The Cold War music and announcer.
+- Weapons, equipment, player movement, HUD and menus.
+- The Cold War music, announcer and voice lines.
 - Safeguard spawns. Cold War has no data for them.
+- User edges of the navmesh. The map entities hold the climbs and jumps as negotiation nodes.
+- Trails, vector fields and sound elements of effects, and effects that an effect emits or attaches.
+- Moving cloud shadows. The sun loses the mean of the cloud picture.
+- Characters in scenes. They stay in their rest pose.
+- Streamed animations, animations of more than 255 bones, and looping animations with root motion.
 - In lens flares: the size curve of the second axis, and the exact places of random parts.
 
 ## Values that are matched, not proven
 
-The converter reads all other values from the map data. It holds no map name, position or asset hash of one map.
+The converter reads all other values from the map data. Only `assets/map_rules.cpp` and `assets/train.cpp` hold names and places of one map. They come from the Cold War map scripts.
 
 These values match Cold War pictures of Standoff. `-look <name>=<value>,...` changes them for a different map.
 

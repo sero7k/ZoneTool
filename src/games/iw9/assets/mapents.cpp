@@ -337,7 +337,7 @@ namespace zonetool::iw9
 				walk_bytes(walk, unknown->unknown60, 0x34 * unknown->unknown58, 3);
 			}
 
-			walk_bytes(walk, data.unknown78, 0x3C * data.unknown74, 3);
+			walk_bytes(walk, data.waveLayers, 0x3C * data.waveLayerCount, 3);
 			walk_bytes(walk, data.unknown88, 0xC * data.unknown80, 3);
 			walk.array(data.unknown90, data.unknown84, 1);
 			walk.array(data.unknownF8, data.unknownEC, 3);
@@ -596,7 +596,7 @@ namespace zonetool::iw9
 			walk_asset_array(walk, ASSET_TYPE_VECTORFIELD, asset.vectorFields, asset.vectorFieldCount);
 			walk_asset_array(walk, ASSET_TYPE_WATERVIS, asset.waterVis, asset.waterVisCount);
 			walk.array(asset.unknown8A8, asset.unknown898, 3);
-			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown8E0, 3, 0x3A0, asset.unknown898);
+			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.waterDynamics, 3, sizeof(GfxWaterDynamics), asset.unknown898);
 			walk_bytes(walk, asset.unknown8E8, 8 * asset.unknown898, 3);
 			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown8F0, 3, 0x24, asset.unknown8BC);
 			walk_bytes(walk, asset.unknown8F8, 0x10 * asset.unknown8BC, 3);

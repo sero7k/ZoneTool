@@ -1879,9 +1879,6 @@ namespace zonetool::iw6
 					}
 					else
 					{
-						ZONETOOL_ERROR("Unable to map code constant %d for technique '%s'!",
-							arg->u.codeConst.index, technique->hdr.name);
-
 						new_arg.type = zonetool::h1::MTL_ARG_LITERAL_CONST;
 						new_arg.u.literalConst = allocator.allocate_array<float>(4);
 
@@ -1891,6 +1888,9 @@ namespace zonetool::iw6
 						}
 						else
 						{
+							ZONETOOL_ERROR("Unable to map code constant %d for technique '%s'!",
+								arg->u.codeConst.index, technique->hdr.name);
+
 							new_arg.u.literalConst[0] = 0.0f;
 							new_arg.u.literalConst[1] = 0.0f;
 							new_arg.u.literalConst[2] = 0.0f;
@@ -4095,7 +4095,7 @@ namespace zonetool::iw6
 				}
 			}
 
-			void dump_statebits_map(const std::string& techset, const std::string& material, GfxStateBits* map, const unsigned char count)
+			void dump_statebits_map(const std::string& techset, const std::string& material, GfxStateBits* map, const unsigned char count, unsigned char lit_state)
 			{
 				constexpr std::array<std::pair<zonetool::h1::GfxDepthStencilMode, GfxDepthStencilMode>, 9> depth_stencil_modes
 				{{
@@ -4119,7 +4119,12 @@ namespace zonetool::iw6
 						ZONETOOL_ERROR("No XGfxGlobals for zone %d, material '%s' gets empty depth stencil states!", map[i].zone, material.data());
 					}
 
-					const auto h1_bits = zonetool::h1::techset::parse_statebits_raw_data(generate_statebits_raw_data(map[i]), material);
+					const bool write_door_depth = i == lit_state && material == "m/mtl_security_door_01";
+					auto h1_bits = zonetool::h1::techset::parse_statebits_raw_data(generate_statebits_raw_data(map[i]), material);
+					if (write_door_depth)
+					{
+						h1_bits.loadBits[zonetool::h1::GFXS_RAWBITS_DEPTH_STENCIL_INDEX] |= zonetool::h1::GFXS1_DEPTHWRITE;
+					}
 
 					ordered_json entry;
 					for (auto j = 0; j < 6; j++)
@@ -4130,7 +4135,13 @@ namespace zonetool::iw6
 					entry["depthStencilStateBits"][zonetool::h1::GFX_DEPTH_STENCIL_MODE_UNK] = 19872279822919;
 					for (const auto& [h1_mode, iw6_mode] : depth_stencil_modes)
 					{
-						entry["depthStencilStateBits"][h1_mode] = get_depth_stencil_state_bits(globals, map[i].depthStencilState[iw6_mode], material);
+						auto bits = get_depth_stencil_state_bits(globals, map[i].depthStencilState[iw6_mode], material);
+						if (write_door_depth && (h1_mode == zonetool::h1::GFX_DEPTH_STENCIL_MODE_DEFAULT ||
+							h1_mode == zonetool::h1::GFX_DEPTH_STENCIL_MODE_MOTION_BLUR_HQ))
+						{
+							bits |= zonetool::h1::GFXS1_DEPTHWRITE;
+						}
+						entry["depthStencilStateBits"][h1_mode] = bits;
 					}
 
 					for (auto j = 0; j < 3; j++)
@@ -4153,6 +4164,7 @@ namespace zonetool::iw6
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator);
 				zonetool::h1::techset::dump(converted_asset);
+				remove_source_csv_rows("techset", asset->name);
 			}
 		}
 	}

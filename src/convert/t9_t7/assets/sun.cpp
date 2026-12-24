@@ -1996,19 +1996,19 @@ namespace zonetool::t9::converter::t7::sun
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			if (state.exposureEvMax <= state.exposureEvMin)
 			{
-				settings.exposureEvMin = 10.0f;
-				settings.exposureEvMax = 11.75f;
+				settings.evmin = 10.0f;
+				settings.evmax = 11.75f;
 				return;
 			}
 
-			settings.exposureEvMin = FLT_MAX;
-			settings.exposureEvMax = -FLT_MAX;
+			settings.evmin = FLT_MAX;
+			settings.evmax = -FLT_MAX;
 			for (auto step = 0; step <= 64; step++) // the probes hold the curve, it can fall
 			{
 				const auto ev = std::lerp(state.exposureEvMin, state.exposureEvMax, step / 64.0f);
 				const auto exposed = ev + get_exposure_compensation(state, ev) + meter_offset;
-				settings.exposureEvMin = std::min(settings.exposureEvMin, exposed);
-				settings.exposureEvMax = std::max(settings.exposureEvMax, exposed);
+				settings.evmin = std::min(settings.evmin, exposed);
+				settings.evmax = std::max(settings.evmax, exposed);
 			}
 		}
 
@@ -2136,8 +2136,8 @@ namespace zonetool::t9::converter::t7::sun
 			set_exposure(settings, state);
 			for (auto i = 1u; i < std::size(sun.settings); i++)
 			{
-				sun.settings[i].exposureEvMin = -32.0f; // stock unused states
-				sun.settings[i].exposureEvMax = 31.0f;
+				sun.settings[i].evmin = -32.0f; // stock unused states
+				sun.settings[i].evmax = 31.0f;
 				sun.settings[i].unknown70 = 4;
 			}
 		}
@@ -2474,8 +2474,8 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto& settings = main.sun.settings[0];
 			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g bias %g", map_name.data(), settings.pitch,
-				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.exposureEvMin,
-				settings.exposureEvMax, settings.exposureBias);
+				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.evmin,
+				settings.evmax, settings.evcmp);
 		}
 
 		if (ambient)

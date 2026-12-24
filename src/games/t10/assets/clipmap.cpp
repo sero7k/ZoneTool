@@ -46,7 +46,7 @@ namespace zonetool::t10
 			}
 
 			walk.keyed_string(asset.unknown30);
-			walk.keyed_string(asset.unknown38);
+			walk.keyed_string(asset.mapName);
 			walk.asset(ASSET_TYPE_WEATHERMAP, asset.weatherMap);
 			walk_asset_array(walk, ASSET_TYPE_LIGHTSTATE, asset.lightStates, asset.lightStateCount);
 			walk.asset(ASSET_TYPE_SNDACOUSTICS, asset.acoustics);
@@ -112,6 +112,10 @@ namespace zonetool::t10
 		}
 
 		this->asset_ = this->parse(name, mem);
+		if (this->asset_ && this->asset_->mapName)
+		{
+			this->asset_->mapName = mem->duplicate_string(renamed_text_name(this->asset_->mapName));
+		}
 	}
 
 	void clip_map::load_depending(zone_base* zone)

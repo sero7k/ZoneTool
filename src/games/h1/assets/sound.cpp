@@ -2,6 +2,9 @@
 #include "sound.hpp"
 
 #include "io/json_reflect.hpp"
+#include "loadedsound.hpp"
+
+#include <utils/flags.hpp>
 
 namespace zonetool::h1
 {
@@ -345,6 +348,60 @@ namespace zonetool::h1
 		};
 
 		constexpr json_reflect::options json_options{.strings = json_reflect::null_string::null, .assets = json_reflect::null_string::null};
+
+		std::string get_streamed_sound_name(const snd_alias_t& alias, const int index)
+		{
+			if (alias.soundFile->u.streamSnd.filename.isLocalized)
+			{
+				return std::format("streamed/{}/{}_{}_{}", filesystem::get_language_name(), filesystem::get_language_code(),
+					alias.aliasName, index);
+			}
+
+			return std::format("streamed/{}_{}", alias.aliasName, index);
+		}
+
+		void convert_streamed_sound(snd_alias_t& alias, const int index, utils::memory::allocator& allocator)
+		{
+			const auto* streamed_file = alias.soundFile;
+			if (!streamed_file || streamed_file->type != SAT_STREAMED || !streamed_file->u.streamSnd.filename.fileIndex)
+			{
+				return;
+			}
+
+			const auto data = loaded_sound::read_stream_file(streamed_file->u.streamSnd.filename);
+			if (!data)
+			{
+				ZONETOOL_WARNING("Could not read the streamed data of sound \"%s\", it stays streamed", alias.aliasName);
+				return;
+			}
+
+			auto* loaded = allocator.allocate<LoadedSound>();
+			loaded->name = allocator.duplicate_string(get_streamed_sound_name(alias, index));
+			loaded_sound::dump_data(loaded, data->data(), data->size(), data->starts_with("fLaC") ? ".flac" : ".wav");
+
+			auto* loaded_file = allocator.allocate<SoundFile>();
+			loaded_file->type = SAT_LOADED;
+			loaded_file->exists = streamed_file->exists;
+			loaded_file->u.loadSnd = loaded;
+			alias.soundFile = loaded_file;
+
+			SoundAliasFlags flags{};
+			flags.intValue = alias.flags;
+			flags.packed.type = SAT_LOADED;
+			alias.flags = flags.intValue;
+		}
+
+		snd_alias_list_t convert_streamed_sounds(const snd_alias_list_t& asset, utils::memory::allocator& allocator)
+		{
+			auto result = asset;
+			result.head = allocator.allocate_array<snd_alias_t>(asset.count);
+			for (auto i = 0; i < asset.count; i++)
+			{
+				result.head[i] = asset.head[i];
+				convert_streamed_sound(result.head[i], i, allocator);
+			}
+			return result;
+		}
 	}
 
 	void sound::json_parse_snd_alias(snd_alias_t* asset, nlohmann::json snddata, zone_memory* mem)
@@ -357,8 +414,19 @@ namespace zonetool::h1
 
 		if (asset->soundFile->type == SAT_LOADED)
 		{
-			asset->soundFile->u.loadSnd = mem->allocate<LoadedSound>();
-			asset->soundFile->u.loadSnd->name = mem->duplicate_string(snddata["soundfile"]["name"].get<std::string>().data());
+			const auto snd_name = snddata["soundfile"]["name"].get<std::string>();
+			if (snd_name.empty())
+			{
+				asset->soundFile->type = SAT_STREAMED;
+				asset->soundFile->exists = false;
+				asset->soundFile->u.streamSnd.filename.info.raw.dir = mem->duplicate_string("");
+				asset->soundFile->u.streamSnd.filename.info.raw.name = mem->duplicate_string("null");
+			}
+			else
+			{
+				asset->soundFile->u.loadSnd = mem->allocate<LoadedSound>();
+				asset->soundFile->u.loadSnd->name = mem->duplicate_string(snd_name.data());
+			}
 		}
 		else if (asset->soundFile->type == SAT_STREAMED)
 		{
@@ -402,14 +470,16 @@ namespace zonetool::h1
 			flags.packed.useNoPanning2D = snddata["flags"]["useNoPanning2D"].get<int>();
 			flags.packed.useOldPanning = snddata["flags"]["useOldPanning"].get<int>();
 			flags.packed.useNoPanning3D = snddata["flags"]["useNoPanning3D"].get<int>();
-			flags.packed.type = snddata["flags"]["type"].get<int>();
+			flags.packed.type = asset->soundFile->type;
 			flags.packed.unused = snddata["flags"]["unused"].get<int>();
 
 			asset->flags = flags.intValue;
 		}
 		else if (snddata["flags"].is_number_integer())
 		{
-			asset->flags = snddata["flags"].get<int>();
+			SoundAliasFlags flags{ snddata["flags"].get<unsigned int>() };
+			flags.packed.type = asset->soundFile->type;
+			asset->flags = flags.intValue;
 		}
 
 		if (!snddata["speakerMap"].is_null())
@@ -993,6 +1063,14 @@ namespace zonetool::h1
 
 	void sound::dump(snd_alias_list_t* asset)
 	{
+		if (utils::flags::has_flag("dump_streamed_sound"))
+		{
+			utils::memory::allocator allocator;
+			auto loaded_asset = convert_streamed_sounds(*asset, allocator);
+			json_dump(&loaded_asset);
+			return;
+		}
+
 		json_dump(asset);
 	}
 }

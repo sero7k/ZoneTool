@@ -55,6 +55,18 @@ namespace zonetool::iw7
 		}
 	}
 
+	MaterialVertexDeclaration* parse_vertexdecl(const std::string& name, const std::string& technique, zone_memory* mem)
+	{
+		const auto asset = vertex_decl::parse(name, mem);
+		if (!asset && techset::vertexdecl_pointers.try_emplace(name).second) // warns once per build
+		{
+			ZONETOOL_WARNING("vertexdecl \"%s\" is missing, technique \"%s\" and all others that use it have no vertex declaration",
+				name.data(), technique.data());
+		}
+
+		return asset;
+	}
+
 	MaterialTechnique* parse_technique(const std::string& name, zone_memory* mem, std::uint32_t index)
 	{
 		const auto path = "techsets\\" + name + ".technique";
@@ -87,7 +99,7 @@ namespace zonetool::iw7
 			if (asset->passArray[i].vertexDecl)
 			{
 				asset->passArray[i].vertexDecl = reader.read_asset<MaterialVertexDeclaration>();
-				asset->passArray[i].vertexDecl = vertex_decl::parse(asset->passArray[i].vertexDecl->name, mem);
+				asset->passArray[i].vertexDecl = parse_vertexdecl(asset->passArray[i].vertexDecl->name, name, mem);
 			}
 
 			if (asset->passArray[i].hullShader)
@@ -194,7 +206,7 @@ namespace zonetool::iw7
 			const std::string file = utils::string::va("%s%s", material.data(), ext.data());
 			std::string path = parent_path + "\\" + file;
 
-			if (filesystem::file(path).exists())
+			if (!filesystem::get_file_path(path).empty())
 			{
 				return path;
 			}

@@ -528,8 +528,8 @@ namespace zonetool::t9::converter::t7::sound
 				alias.name = list.name;
 				alias.id = list.id;
 				alias.unknown10 = nullptr;
-				alias.secondary = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
-				alias.secondaryId = alias.secondary ? sound_mix::hash_name(alias.secondary) : 0;
+				alias.secondaryName = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
+				alias.secondaryId = alias.secondaryName ? sound_mix::hash_name(alias.secondaryName) : 0;
 				alias.unknown28 = nullptr;
 				alias.animName = 0;
 				alias.assetId = entry.entry.id;
@@ -541,11 +541,11 @@ namespace zonetool::t9::converter::t7::sound
 				sound_mix::set_parameters(alias, lists[i].infos[k], lists[i].looping);
 				if (stock.alias) // the same alias in BO3 has the level of the BO3 mix
 				{
-					alias.volumeMin = stock.alias->volumeMin;
-					alias.volumeMax = stock.alias->volumeMax;
+					alias.volMin = stock.alias->volMin;
+					alias.volMax = stock.alias->volMax;
 				}
 
-				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(std::max(alias.distMax, alias.distReverbMax)));
+				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(std::max(alias.distMaxDry, alias.distMaxWet)));
 			}
 		}
 

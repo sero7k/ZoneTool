@@ -16,10 +16,10 @@ namespace zonetool::t10
 
 	namespace
 	{
-		std::string read_build_section(const std::filesystem::path& path)
+		std::string read_build_section(const std::filesystem::path& path, const std::size_t sections_offset)
 		{
 			std::array<char, 0x200> data{};
-			if (!game_files::read(path, sizeof(jup_file_header), data.size(), data.data()))
+			if (!game_files::read(path, sections_offset, data.size(), data.data()))
 			{
 				return {};
 			}
@@ -52,10 +52,27 @@ namespace zonetool::t10
 			return {};
 		}
 
-		std::string make_sections(const std::uint32_t key_capacity)
+		std::string read_current_build_section()
 		{
 			const auto stock_zone = game_files::find_zone("code_pre_gfx");
-			const auto build = stock_zone ? read_build_section(*stock_zone) : std::string{};
+			if (!stock_zone)
+			{
+				return {};
+			}
+
+			// the game checks zones against the build of its patches, base fastfiles keep the build they shipped with
+			const auto patch = std::filesystem::path(*stock_zone).replace_extension(".fp");
+			if (auto build = read_build_section(patch, sizeof(jup_patch_header)); !build.empty())
+			{
+				return build;
+			}
+
+			return read_build_section(*stock_zone, sizeof(jup_file_header));
+		}
+
+		std::string make_sections(const std::uint32_t key_capacity)
+		{
+			const auto build = read_current_build_section();
 			if (build.empty())
 			{
 				throw std::runtime_error("cannot read the build section of code_pre_gfx");
@@ -67,11 +84,16 @@ namespace zonetool::t10
 				sections.append(reinterpret_cast<const char*>(&value), sizeof(value));
 			};
 
-			append(2u);
+			const auto script_string_capacity = static_cast<std::uint32_t>(get_built_script_strings().size());
+
+			append(3u);
 			sections.append(build);
 			append(static_cast<std::uint32_t>(ZONE_SECTION_KEY_CAPACITY));
 			append(static_cast<std::uint32_t>(sizeof(key_capacity)));
 			append(key_capacity);
+			append(static_cast<std::uint32_t>(ZONE_SECTION_SCRIPT_STRING_CAPACITY));
+			append(static_cast<std::uint32_t>(sizeof(script_string_capacity)));
+			append(script_string_capacity);
 			return sections;
 		}
 
@@ -493,7 +515,7 @@ namespace zonetool::t10
 		{
 			XAsset entry{};
 			entry.type = static_cast<XAssetType>(type_hash(static_cast<XAssetType>(asset->type())));
-			entry.header.data = reinterpret_cast<void*>(buf->data_following);
+			entry.header.data = reinterpret_cast<void*>(0xFFFFFFFFFFFFFFFFull); // inline asset (sub_2877616)
 			buf->write(&entry);
 		}
 

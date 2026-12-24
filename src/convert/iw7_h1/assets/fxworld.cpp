@@ -49,17 +49,19 @@ namespace zonetool::iw7::converter::h1::fxworld
 				const auto half_thickness = std::max(source.defs[state.defIndex].halfThickness, 0.5f);
 				float mins[3]{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
 				float maxs[3]{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
+				std::vector<std::array<float, 3>> points;
 				for (auto v = 0u; v < vert_count; v++)
 				{
 					const auto lx = static_cast<float>(source.initGeoData[geo_cursor + v].vert.x) * (1.0f / 32.0f);
 					const auto ly = static_cast<float>(source.initGeoData[geo_cursor + v].vert.y) * (1.0f / 32.0f);
 					for (const auto lz : {-half_thickness, half_thickness})
 					{
+						auto& point = points.emplace_back();
 						for (auto c = 0; c < 3; c++)
 						{
-							const auto p = state.frame.origin[c] + axis[0][c] * lx + axis[1][c] * ly + axis[2][c] * lz;
-							mins[c] = std::min(mins[c], p);
-							maxs[c] = std::max(maxs[c], p);
+							point[c] = state.frame.origin[c] + axis[0][c] * lx + axis[1][c] * ly + axis[2][c] * lz;
+							mins[c] = std::min(mins[c], point[c]);
+							maxs[c] = std::max(maxs[c], point[c]);
 						}
 					}
 				}
@@ -76,7 +78,8 @@ namespace zonetool::iw7::converter::h1::fxworld
 						entry.half_size[c] = std::max((maxs[c] - mins[c]) * 0.5f, 0.5f);
 					}
 
-					dumped_glass_pieces.push_back(entry);
+					entry.points = std::move(points);
+					dumped_glass_pieces.push_back(std::move(entry));
 				}
 			}
 		}
@@ -169,7 +172,7 @@ namespace zonetool::iw7::converter::h1::fxworld
 		record_glass_pieces(source);
 
 		target::FxWorld world{};
-		world.name = asset->name;
+		world.name = allocator.duplicate_string(convert_map_name(asset->name));
 
 		auto& glass = world.glassSys;
 		glass.time = source.time;
@@ -209,7 +212,7 @@ namespace zonetool::iw7::converter::h1::fxworld
 		glass.initPieceStates = copy_array<target::FxGlassInitPieceState>(source.initPieceStates, glass.initPieceCount, allocator);
 
 		target::fx_world::dump(&world);
-		add_csv_row("fx_map", asset->name);
+		add_csv_row("fx_map", world.name);
 	}
 
 	void dump_glass(GlassWorld* asset)
@@ -217,7 +220,7 @@ namespace zonetool::iw7::converter::h1::fxworld
 		utils::memory::allocator allocator;
 
 		target::GlassWorld world{};
-		world.name = asset->name;
+		world.name = allocator.duplicate_string(convert_map_name(asset->name));
 
 		if (const auto* source = asset->g_glassData)
 		{
@@ -240,7 +243,7 @@ namespace zonetool::iw7::converter::h1::fxworld
 		}
 
 		target::glass_world::dump(&world);
-		add_csv_row("glass_map", asset->name);
+		add_csv_row("glass_map", world.name);
 	}
 
 	const std::vector<glass_piece_bounds>& glass_pieces()

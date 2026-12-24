@@ -25,6 +25,8 @@ namespace zonetool::t7
 		{
 			std::string name;
 			std::vector<unsigned int> members;
+			std::vector<std::array<float, 3>> world_vertices;
+			std::vector<std::uint32_t> world_indices;
 			float origin[3]{};
 			float mins[3]{};
 			float maxs[3]{};
@@ -46,8 +48,12 @@ namespace zonetool::t7
 			std::vector<int> world_of;
 		};
 
+		constexpr auto proxy_material = "mo/t7_shadow_proxy";
+
 		void make_plan(const GfxWorld* asset, const std::string& map_name);
 		void plan_shadow_proxies(const GfxWorld* asset, const std::string& map_name);
+		void plan_world_proxies(const zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,
+			const std::vector<std::uint8_t>& casters, const std::string& map_name);
 		const plan& current();
 
 		std::vector<unsigned short> remap_indices(const unsigned short* indices, unsigned int count);
@@ -61,6 +67,8 @@ namespace zonetool::t7
 
 		const std::vector<std::array<float, 6>>& light_probes(unsigned int iw7_index);
 		bool write_probe_simplex(const XModelMesh* mesh, const float p[3], const float n[3], unsigned char out[8]);
+		bool has_probe_simplex(const XModelMesh* mesh);
+		std::string probe_weight_material(const std::string& material);
 
 		std::vector<std::string> model_names();
 		void clear();

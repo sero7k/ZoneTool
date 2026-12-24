@@ -18,13 +18,25 @@ local engine_sources = {
 
 function gsc_tool.import()
 	links {"xsk-gsc-utils"}
+	if next(gsc_tool.engines) ~= nil then
+		links {"xsk-gsc-common"}
+		local names = table.keys(gsc_tool.engines)
+		table.sort(names)
+		for _, name in ipairs(names) do
+			links {"xsk-gsc-" .. name}
+		end
+	end
+	gsc_tool.includes()
+end
+
+function gsc_tool.use_engine(game)
+	gsc_tool.engines[game] = true
+	dependencies.used[gsc_tool] = true
 	gsc_tool.includes()
 end
 
 function gsc_tool.import_engine(game)
-	gsc_tool.engines[game] = true
-	dependencies.used[gsc_tool] = true
-	links {"xsk-gsc-" .. game, "xsk-gsc-common"}
+	gsc_tool.use_engine(game)
 	gsc_tool.import()
 end
 

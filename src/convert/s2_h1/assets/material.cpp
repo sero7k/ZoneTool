@@ -139,6 +139,17 @@ namespace zonetool::s2::converter::h1::material
 			return static_cast<std::uint8_t>(sort_key >= zonetool::h1::MTL_SORTKEY_2D + 2 ? sort_key - 2 : sort_key - 1);
 		}
 
+		std::uint8_t convert_material_sort_key(const Material* asset, const zonetool::h1::MaterialTechniqueSet* techset)
+		{
+			const auto sort_key = convert_sort_key(asset->info.sortKey);
+			if (sort_key == zonetool::h1::MTL_SORTKEY_OPAQUE && !techset->techniques[zonetool::h1::TECHNIQUE_LIT])
+			{
+				return zonetool::h1::MTL_SORTKEY_UNKNOWN38;
+			}
+
+			return sort_key;
+		}
+
 		std::uint8_t convert_camera_region(const std::uint8_t camera_region)
 		{
 			switch (camera_region)
@@ -657,7 +668,7 @@ namespace zonetool::s2::converter::h1::material
 		std::string select_image(const Material* asset, const MaterialTextureDef& texture, const std::uint8_t semantic, const bool native, conversion_stats& stats)
 		{
 			const auto image = texture.u.image ? texture.u.image->name : nullptr;
-			if (is_sky(asset) && semantic == zonetool::h1::TS_COLOR_MAP && image)
+			if (is_sky(asset) && semantic == zonetool::h1::TS_COLOR_MAP && image && texture.u.image->mapType != MAPTYPE_CUBE)
 			{
 				const auto rotation = find_constant(asset, 0xBC8EB53C);
 				const auto rotation_degrees = rotation ? static_cast<int>(std::lround(rotation->literal[2])) : 0;
@@ -877,7 +888,7 @@ namespace zonetool::s2::converter::h1::material
 
 			material->info.name = asset->name;
 			material->info.gameFlags = asset->info.gameFlags;
-			material->info.sortKey = convert_sort_key(asset->info.sortKey);
+			material->info.sortKey = convert_material_sort_key(asset, techset);
 			material->info.textureAtlasRowCount = asset->info.textureAtlasRowCount;
 			material->info.textureAtlasColumnCount = asset->info.textureAtlasColumnCount;
 			material->info.textureAtlasFrameBlend = asset->info.textureAtlasFrameBlend;
@@ -927,6 +938,33 @@ namespace zonetool::s2::converter::h1::material
 			}
 		}
 
+		bool uses_alpha_test(const Material* asset)
+		{
+			const auto owner = find_state_owner(asset);
+			for (auto i = 0; i < owner->stateBitsCount && owner->stateBitsTable; i++)
+			{
+				const auto bits = owner->stateBitsTable[i].loadBits[0];
+				if (!(bits & GFXS0_ATEST_DISABLE) && (bits & GFXS0_ATEST_MASK))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		std::string fallback_techset(const Material* asset, const std::string& s2_techset)
+		{
+			const std::string_view name = asset->name;
+			const std::string prefix = name.starts_with("wc/") ? "wc" : name.starts_with("mc/") ? "mc" : name.starts_with("m/") || s2_techset.starts_with('m') ? "m" : "wc";
+			if (uses_alpha_test(asset))
+			{
+				return prefix + "_l_sm_t0c0n0sd0_nfwpf_frt_aat";
+			}
+
+			return prefix == "m" ? "m_l_sm_lmpb_r0c0n0sd0_nfwpf" : prefix + "_l_sm_r0c0n0sd0_nfwpf";
+		}
+
 		std::unordered_map<std::string, std::string> select_techsets(const std::vector<Material*>& materials)
 		{
 			std::unordered_map<std::string, std::string> result;
@@ -935,7 +973,7 @@ namespace zonetool::s2::converter::h1::material
 				const auto s2_techset = get_techset_name(asset);
 				if (!s2_techset.empty() && !result.contains(s2_techset))
 				{
-					result[s2_techset] = techset::select(s2_techset);
+					result[s2_techset] = techset::select(s2_techset, fallback_techset(asset, s2_techset));
 					ZONETOOL_INFO("techset %s -> %s", s2_techset.data(), result[s2_techset].data());
 				}
 			}
@@ -949,6 +987,12 @@ namespace zonetool::s2::converter::h1::material
 			std::unordered_set<zonetool::h1::MaterialTechniqueSet*> dumped_techsets;
 			for (const auto asset : pending_materials)
 			{
+				if (techset::find_h1_original(get_techset_name(asset)))
+				{
+					remaining.emplace_back(asset);
+					continue;
+				}
+
 				const auto native = techset::convert_native(asset->techniqueSet, srgb_textures(asset));
 				if (!native)
 				{

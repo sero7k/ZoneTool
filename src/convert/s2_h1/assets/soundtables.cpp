@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "sound.hpp"
 #include "soundtables.hpp"
+#include "techset.hpp"
 
 namespace zonetool::s2::converter::h1::soundtables
 {
@@ -21,6 +22,31 @@ namespace zonetool::s2::converter::h1::soundtables
 		{{
 			{{"close_buildings"}, 0.472f, 0.694f, 1.259f, 0.741f, 1.0f, 0.9f, 0.648f, 0.7f, 0.8f, 0.491f, 0.5f, 0.0f, 10.111f, 2.3f, 0.5f, 1.0f},
 		}};
+
+		const std::unordered_map<std::string_view, std::string_view> s2_reverb_renames
+		{
+			{"alleyway_buildings", "alley"},
+			{"alleyway_buildings_slappy", "alley"},
+			{"med_size_vibrant", "small_size_vibrant"},
+			{"pillbox", "bunker_concrete"},
+			{"pillbox_lrg", "bunker_concrete"},
+			{"pillbox_sml", "bunker_concrete"},
+			{"room_stone_sml", "room_concrete"},
+			{"rv_busted_shed", "semi_open_small"},
+			{"rv_paris_exterior_city_slap", "city_street"},
+			{"rv_paris_interior_vehicle", "veh_int"},
+			{"rv_pasture", "field"},
+			{"rv_war_forest", "icbm_exterior_wood"},
+			{"rv_woodlands", "icbm_exterior_wood"},
+			{"semi_open_large", "semi_open_small"},
+			{"semi_open_med", "semi_open_small"},
+			{"stone_passage_sml", "hallway_concrete"},
+			{"stone_underpass", "underpass"},
+			{"tight_vibrant", "small_size_vibrant"},
+			{"zmb_bright_room_small", "small_size_vibrant"},
+		};
+
+		std::unordered_set<std::string> dumped_reverbs;
 
 		const std::unordered_map<std::string_view, std::string_view> s2_dsp_bus_renames
 		{
@@ -102,7 +128,7 @@ namespace zonetool::s2::converter::h1::soundtables
 			return name;
 		}
 
-		void dump_reverb_preset(const std::string& name)
+		bool dump_reverb_preset(const std::string& name)
 		{
 			const auto entry = std::ranges::find_if(map_reverb_presets, [&](const zonetool::h1::ReverbPreset& preset)
 			{
@@ -110,12 +136,22 @@ namespace zonetool::s2::converter::h1::soundtables
 			});
 			if (entry == map_reverb_presets.end())
 			{
-				return;
+				return false;
 			}
 
-			auto preset = *entry;
-			zonetool::h1::reverb_preset::dump(&preset);
-			add_csv_row(zonetool::h1::type_to_string(zonetool::h1::ASSET_TYPE_REVERB_PRESET), name);
+			if (dumped_reverbs.insert(name).second)
+			{
+				auto preset = *entry;
+				zonetool::h1::reverb_preset::dump(&preset);
+				add_csv_row(zonetool::h1::type_to_string(zonetool::h1::ASSET_TYPE_REVERB_PRESET), name);
+			}
+
+			return true;
+		}
+
+		bool has_h1_reverb_preset(const std::string& name)
+		{
+			return dump_reverb_preset(name) || techset::is_global_asset(zonetool::h1::ASSET_TYPE_REVERB_PRESET, name);
 		}
 
 		std::vector<row_t> convert_zones(const std::vector<row_t>& rows)
@@ -146,12 +182,18 @@ namespace zonetool::s2::converter::h1::soundtables
 
 		std::vector<row_t> convert_reverbs(const std::vector<row_t>& rows)
 		{
-			for (const auto& row : rows)
+			std::vector<row_t> reverbs;
+			for (auto row : rows)
 			{
-				dump_reverb_preset(cell(row, 1));
+				if (row.size() > 1 && !row[1].empty())
+				{
+					row[1] = convert_reverb_preset(row[1]);
+				}
+
+				reverbs.emplace_back(std::move(row));
 			}
 
-			return rows;
+			return reverbs;
 		}
 
 		std::vector<row_t> convert_components(const std::vector<row_t>& rows)
@@ -175,8 +217,15 @@ namespace zonetool::s2::converter::h1::soundtables
 			for (const auto& row : rows)
 			{
 				std::string names;
-				for (const auto& name : utils::string::split(cell(row, 1), '+'))
+				for (const auto& part : utils::string::split(cell(row, 1), '+'))
 				{
+					const auto first = part.find_first_not_of(" \t\r\n");
+					if (first == std::string::npos)
+					{
+						continue;
+					}
+
+					const auto name = part.substr(first, part.find_last_not_of(" \t\r\n") - first + 1);
 					names += (names.empty() ? "" : " + ") + name;
 				}
 
@@ -202,6 +251,48 @@ namespace zonetool::s2::converter::h1::soundtables
 
 			return mixes;
 		}
+	}
+
+	std::string convert_reverb_preset(const std::string& name)
+	{
+		if (name.empty())
+		{
+			return {};
+		}
+
+		auto candidate = utils::string::to_lower(name);
+		if (has_h1_reverb_preset(candidate))
+		{
+			return candidate;
+		}
+
+		if (const auto rename = s2_reverb_renames.find(candidate); rename != s2_reverb_renames.end())
+		{
+			return std::string(rename->second);
+		}
+
+		if (candidate.starts_with("rv_paris_"))
+		{
+			candidate.erase(0, 9);
+		}
+		else if (candidate.starts_with("rv_"))
+		{
+			candidate.erase(0, 3);
+		}
+
+		while (!has_h1_reverb_preset(candidate))
+		{
+			const auto end = candidate.rfind('_');
+			if (end == std::string::npos)
+			{
+				ZONETOOL_WARNING("reverb preset \"%s\" has no H1 preset, using \"generic\"", name.data());
+				return "generic";
+			}
+
+			candidate.resize(end);
+		}
+
+		return candidate;
 	}
 
 	void dump(StringTable* asset)

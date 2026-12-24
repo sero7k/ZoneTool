@@ -264,6 +264,30 @@ namespace zonetool::s2::converter::h1::clipmap
 				}
 			}
 
+			zonetool::h1::LeafBrush* convert_node_leaf_brushes(const cLeafBrushNode_s& node, const zonetool::h1::BrushesCollisionTree& tree)
+			{
+				const auto* brushes = node.data.leaf.brushes;
+				if (!brushes)
+				{
+					return nullptr;
+				}
+
+				const auto& brush_tree = this->info.bCollisionTree;
+				const auto count = static_cast<std::uint32_t>(node.leafBrushCount);
+				if (brushes >= brush_tree.leafbrushes && brushes + count <= brush_tree.leafbrushes + brush_tree.numLeafBrushes)
+				{
+					return &tree.leafbrushes[brushes - brush_tree.leafbrushes];
+				}
+
+				const auto new_brushes = this->allocator.allocate_array<zonetool::h1::LeafBrush>(count);
+				for (auto i = 0u; i < count; i++)
+				{
+					new_brushes[i] = static_cast<zonetool::h1::LeafBrush>(brushes[i]);
+				}
+
+				return new_brushes;
+			}
+
 			void convert_leaf_brush_nodes(zonetool::h1::ClipInfo& new_info)
 			{
 				auto& tree = new_info.bCollisionTree;
@@ -286,7 +310,7 @@ namespace zonetool::s2::converter::h1::clipmap
 					new_node.contents = static_cast<int>(node.contents);
 					if (node.leafBrushCount > 0)
 					{
-						new_node.data.leaf.brushes = node.data.leaf.brushes ? &tree.leafbrushes[node.data.leaf.brushes - brush_tree.leafbrushes] : nullptr;
+						new_node.data.leaf.brushes = this->convert_node_leaf_brushes(node, tree);
 					}
 					else
 					{

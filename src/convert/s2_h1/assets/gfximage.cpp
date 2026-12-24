@@ -74,7 +74,17 @@ namespace zonetool::s2::converter::h1::gfximage
 			DXGI_FORMAT_R32G32B32A32_UINT,
 		};
 
-std::unordered_set<std::string> dumped_images;
+		struct pending_image
+		{
+			GfxImage* asset;
+			std::string image_name;
+			bool native;
+			std::uint64_t fingerprint;
+			std::vector<XStreamFileKey> keys;
+		};
+
+		std::unordered_set<std::string> dumped_images;
+		std::vector<pending_image> pending_images;
 
 		fingerprint get_image_fingerprint(const GfxImage* asset)
 		{
@@ -460,9 +470,9 @@ std::unordered_set<std::string> dumped_images;
 			image->dataLen2 = total;
 		}
 
-		void dump_streams(GfxImage* asset, zonetool::h1::GfxImage* image, const std::string& name, const bool native)
+		void dump_streams(GfxImage* asset, zonetool::h1::GfxImage* image, const std::string& name, const bool native,
+			const std::vector<XStreamFileKey>& keys, const std::string& dump_path)
 		{
-			const auto keys = get_image_stream_keys(asset);
 			std::array<std::optional<std::string>, std::extent_v<decltype(GfxImage::streams)>> streams;
 			for (auto i = 0u; i < keys.size() && i < streams.size(); i++)
 			{
@@ -487,39 +497,30 @@ std::unordered_set<std::string> dumped_images;
 			{
 				if (streams[i])
 				{
-					const auto path = std::format("{}streamed_images\\{}_stream{}.pixels", filesystem::get_dump_path(), name, i);
+					const auto path = std::format("{}streamed_images\\{}_stream{}.pixels", dump_path, name, i);
 					utils::io::write_file(path, *streams[i], false);
 				}
 			}
 		}
 
-		void dump_image(GfxImage* asset, const std::string& image_name, const bool native)
+		void process_pending_image(const pending_image& job, const std::string& dump_path)
 		{
-			dumped_images.insert(image_name);
-			add_csv_row("image", image_name);
+			auto image = convert(job.asset);
+			image.name = job.image_name.data();
+			const auto name = clean_name(job.image_name);
 
-			auto image = convert(asset);
-			image.name = image_name.data();
-
-			const auto name = clean_name(image_name);
 			if (image.streamed)
 			{
 				const auto path = "streamed_images\\" + name + ".h1Image";
-				const auto output = filesystem::get_dump_path() + path;
-				const auto fingerprint = get_image_fingerprint(asset).add_value(native).value();
-				if (is_dump_current(output, fingerprint))
-				{
-					return;
-				}
-
-				dump_streams(asset, &image, name, native);
+				const auto output = dump_path + path;
+				dump_streams(job.asset, &image, name, job.native, job.keys, dump_path);
 				dump_header(path, &image);
-				update_dump_cache(output, fingerprint);
+				update_dump_cache(output, job.fingerprint);
 				return;
 			}
 
 			std::optional<std::string> pixels;
-			if (!native && is_packed_specular(asset) && image.pixelData)
+			if (!job.native && is_packed_specular(job.asset) && image.pixelData)
 			{
 				pixels = convert_specular_levels({reinterpret_cast<const char*>(image.pixelData), image.dataLen1}, image.imageFormat, image.width, image.height);
 				if (pixels)
@@ -531,6 +532,38 @@ std::unordered_set<std::string> dumped_images;
 				}
 			}
 
+			dump_header("images\\" + name + ".h1Image", &image);
+		}
+
+		void dump_image(GfxImage* asset, const std::string& image_name, const bool native)
+		{
+			dumped_images.insert(image_name);
+			add_csv_row("image", image_name);
+
+			const auto name = clean_name(image_name);
+			if (is_streamed(asset))
+			{
+				const auto path = "streamed_images\\" + name + ".h1Image";
+				const auto output = filesystem::get_dump_path() + path;
+				const auto keys = get_image_stream_keys(asset);
+				const auto fingerprint = get_image_fingerprint(asset).add_value(native).value();
+				if (is_dump_current(output, fingerprint))
+				{
+					return;
+				}
+
+				pending_images.push_back({asset, image_name, native, fingerprint, {keys.begin(), keys.end()}});
+				return;
+			}
+
+			if (!native && is_packed_specular(asset) && asset->pixelData)
+			{
+				pending_images.push_back({asset, image_name, native, 0, {}});
+				return;
+			}
+
+			auto image = convert(asset);
+			image.name = image_name.data();
 			dump_header("images\\" + name + ".h1Image", &image);
 		}
 	}
@@ -661,5 +694,57 @@ std::unordered_set<std::string> dumped_images;
 
 		dump(asset);
 		return true;
+	}
+
+	void finish()
+	{
+		if (pending_images.empty())
+		{
+			return;
+		}
+
+		auto jobs = std::move(pending_images);
+		pending_images.clear();
+
+		const auto dump_path = filesystem::get_dump_path();
+		filesystem::create_directory(dump_path + "streamed_images");
+		filesystem::create_directory(dump_path + "images");
+
+		const auto thread_count = std::min<std::size_t>(jobs.size(), std::max(1u, utils::flags::get_thread_count()));
+		ZONETOOL_INFO("Dumping %zu images across %zu threads...", jobs.size(), thread_count);
+
+		if (thread_count <= 1)
+		{
+			for (const auto& job : jobs)
+			{
+				process_pending_image(job, dump_path);
+			}
+			return;
+		}
+
+		std::atomic_size_t next_job{0};
+		std::vector<std::thread> workers;
+		workers.reserve(thread_count);
+		for (std::size_t t = 0; t < thread_count; t++)
+		{
+			workers.emplace_back([&]
+			{
+				for (;;)
+				{
+					const auto index = next_job.fetch_add(1, std::memory_order_relaxed);
+					if (index >= jobs.size())
+					{
+						break;
+					}
+
+					process_pending_image(jobs[index], dump_path);
+				}
+			});
+		}
+
+		for (auto& worker : workers)
+		{
+			worker.join();
+		}
 	}
 }

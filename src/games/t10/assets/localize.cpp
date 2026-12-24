@@ -42,7 +42,7 @@ namespace zonetool::t10
 	void localize::read(zone_reader& reader, LocalizeEntry* asset)
 	{
 		reader.push_stream(XFILE_BLOCK_VIRTUAL);
-		reader.read_string(asset->value);
+		read_walk{reader}.keyed_string(asset->value);
 		reader.pop_stream();
 	}
 
@@ -52,7 +52,7 @@ namespace zonetool::t10
 		auto* dest = buf->write(data);
 
 		buf->push_stream(XFILE_BLOCK_VIRTUAL);
-		write_string(buf, dest->value);
+		write_walk{zone, buf}.keyed_string(dest->value);
 		buf->pop_stream();
 	}
 

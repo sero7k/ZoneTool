@@ -325,7 +325,7 @@ namespace zonetool::t9::converter::t7::fx
 			flare.radius = source.flareRadius;
 			elem.visualCount = 1;
 			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
-			elem.extraFlags = target::FX_ELEM_EXTRA_FLARE_OCCLUSION;
+			elem.extraFlags = target::FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY;
 			elem.extended.lensflareDef = make_reference<target::NewLensflareDef>(name, allocator);
 			return true;
 		}

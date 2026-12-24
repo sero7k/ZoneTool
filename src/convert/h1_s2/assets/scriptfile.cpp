@@ -4,6 +4,7 @@
 #include "scriptfile.hpp"
 #include "material.hpp"
 #include "scriptfile/fog.hpp"
+#include "common/stock_zone.hpp"
 
 #include <utils/compression.hpp>
 #include <utils/string.hpp>
@@ -12,6 +13,9 @@ namespace zonetool::h1::converter::s2::scriptfile
 {
 	namespace
 	{
+		std::unordered_map<std::string, std::string> zone_scripts;
+		std::unordered_map<std::string, std::string> extra_scripts;
+
 		std::string convert_name(std::string name)
 		{
 			if (utils::string::is_numeric(name))
@@ -101,6 +105,52 @@ namespace zonetool::h1::converter::s2::scriptfile
 			return add_generated_functions(script, source);
 		}
 
+		std::vector<std::string> find_referenced_scripts(const std::string& source)
+		{
+			static const std::regex reference(R"re((\w+(?:\\\w+)+)\s*(?:::|;))re");
+
+			std::vector<std::string> scripts;
+			for (std::sregex_iterator it(source.begin(), source.end(), reference), end; it != end; ++it)
+			{
+				auto name = utils::string::to_lower((*it)[1].str());
+				std::ranges::replace(name, '\\', '/');
+				scripts.emplace_back(std::move(name));
+			}
+
+			return scripts;
+		}
+
+		bool is_map_script(const std::string& name)
+		{
+			return std::filesystem::path(name).stem().string().starts_with(filesystem::get_fastfile());
+		}
+
+		void add_referenced_scripts(const std::string& script, const std::string& source, std::unordered_set<std::string>& visited)
+		{
+			for (const auto& reference : find_referenced_scripts(source))
+			{
+				const auto name = reference + ".gsc";
+				if (stock_zone::common_scripts().contains(reference) || stock_zone::common_rawfiles().contains(name) || !visited.insert(name).second)
+				{
+					continue;
+				}
+
+				if (const auto zone_script = zone_scripts.find(name); zone_script != zone_scripts.end())
+				{
+					add_referenced_scripts(name, zone_script->second, visited);
+				}
+				else if (const auto extra_script = extra_scripts.find(name); extra_script != extra_scripts.end())
+				{
+					add_csv_row("rawfile", name);
+					add_referenced_scripts(name, extra_script->second, visited);
+				}
+				else
+				{
+					ZONETOOL_WARNING("script \"%s\" uses \"%s\", S2 and the map zone do not have it", script.data(), name.data());
+				}
+			}
+		}
+
 		void dump_minimap(const std::string& source)
 		{
 			static const std::regex setup_minimap(R"re(\bsetupminimap\s*\(\s*"([^"]+)")re");
@@ -140,6 +190,11 @@ namespace zonetool::h1::converter::s2::scriptfile
 		return name.starts_with("maps/createart/") && name.ends_with("_fog_hdr.gsc") ? convert_fog_file(result) : result;
 	}
 
+	void add_zone_script(const std::string& name, const std::string& source)
+	{
+		zone_scripts.insert_or_assign(utils::string::to_lower(name), source);
+	}
+
 	void dump(ScriptFile* asset)
 	{
 		if (!asset->buffer || !asset->bytecode)
@@ -171,9 +226,29 @@ namespace zonetool::h1::converter::s2::scriptfile
 
 		write_file(name, source);
 
-		if (std::filesystem::path(name).stem().string().starts_with(filesystem::get_fastfile()))
+		if (is_map_script(name))
 		{
 			add_csv_row("rawfile", name);
+			add_zone_script(name, source);
 		}
+		else
+		{
+			extra_scripts.insert_or_assign(utils::string::to_lower(name), source);
+		}
+	}
+
+	void finish()
+	{
+		std::unordered_set<std::string> visited;
+		for (const auto& [name, source] : zone_scripts)
+		{
+			if (is_map_script(name) && visited.insert(name).second)
+			{
+				add_referenced_scripts(name, source, visited);
+			}
+		}
+
+		zone_scripts.clear();
+		extra_scripts.clear();
 	}
 }

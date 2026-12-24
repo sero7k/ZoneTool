@@ -514,12 +514,12 @@ namespace zonetool::t10
 	{
 		walk.asset(ASSET_TYPE_PHYSICSASSET, asset.physicsAsset);
 
-		auto& collision = asset.collision; // sub_28836C0
-		walk.array(collision.unknown18, collision.numUnknown18, 3);
-		walk.array(collision.unknown20, collision.numUnknown20, 7);
-		walk.array(collision.unknown28, collision.numUnknown28, 3);
-		walk.array(collision.unknown30, collision.numUnknown30, 3);
-		walk.array(collision.unknown38, collision.unknown38Size, 0);
+		auto& table = asset.entityTable; // sub_28836C0
+		walk.array(table.items, table.itemCount, 3);
+		walk.array(table.keys, table.keyCount, 7);
+		walk.array(table.guids, table.guidCount, 3);
+		walk.array(table.vectors, table.vectorCount, 3);
+		walk.array(table.stringPool, table.stringPoolSize, 0);
 	}
 
 	template class walked_asset<physics_fx_pipeline, PhysicsFXPipeline, ASSET_TYPE_PHYSICS_FX_PIPELINE>;

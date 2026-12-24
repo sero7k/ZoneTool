@@ -14,6 +14,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 	{
 		using pixel_transform = std::function<std::optional<std::string>(std::string_view pixels, std::uint32_t first_level, std::uint32_t level_count)>;
 		using channel_tables = std::array<std::array<std::uint8_t, 256>, 4>;
+		using image_bake = std::function<void(const DirectX::Image& image)>;
 		using color = std::array<float, 3>;
 
 		std::string clean_name(std::string name)
@@ -535,7 +536,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			auto output = transform(to_bt709, value);
 			for (auto& channel : output)
 			{
-				channel = std::pow(std::clamp(channel, 0.0f, 1.0f), 1.0f / 2.4f);
+				channel = std::pow(std::clamp(channel, 0.0f, 1.0f), 1.0f / 2.2f);
 			}
 
 			return output;
@@ -581,7 +582,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			return 0.5f * (lo + hi);
 		}
 
-		color grade_display_color(const std::uint16_t* texels, const std::size_t size, const color& display)
+		color grade_display_color(const std::uint16_t* texels, const std::size_t size, const std::array<color, 3>& white_balance, const color& display)
 		{
 			const std::array<color, 3> bt709_to_bt2020{{{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0114f}, {0.0164f, 0.0880f, 0.8956f}}};
 
@@ -589,6 +590,12 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			for (auto channel = 0u; channel < scene.size(); channel++)
 			{
 				scene[channel] = inverse_iw7_tonemap(display[channel]);
+			}
+
+			scene = transform(white_balance, scene);
+			for (auto& value : scene)
+			{
+				value = std::max(value, 0.0f) * 2.828427f; // r_tonemapUniversalBaseExposureAdjust
 			}
 
 			auto encoded = transform(bt709_to_bt2020, scene);
@@ -659,8 +666,23 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			return asset->width % 4 == 0 && asset->height % 4 == 0 ? DXGI_FORMAT_BC7_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
 		}
 
+		void apply_tables(const DirectX::Image& image, const channel_tables& tables)
+		{
+			for (auto row = 0u; row < image.height; row++)
+			{
+				auto* texel = image.pixels + row * image.rowPitch;
+				for (auto column = 0u; column < image.width; column++, texel += 4)
+				{
+					for (auto channel = 0u; channel < tables.size(); channel++)
+					{
+						texel[channel] = tables[channel][texel[channel]];
+					}
+				}
+			}
+		}
+
 		std::optional<std::string> repack(const GfxImage* asset, const std::string_view pixels, const std::uint32_t first_level,
-			const std::uint32_t level_count, const channel_tables& tables)
+			const std::uint32_t level_count, const image_bake& bake)
 		{
 			const auto width = std::max(1, asset->width >> first_level);
 			const auto height = std::max(1, asset->height >> first_level);
@@ -672,18 +694,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 
 			for (auto i = 0u; i < decoded->GetImageCount(); i++)
 			{
-				const auto& image = decoded->GetImages()[i];
-				for (auto row = 0u; row < image.height; row++)
-				{
-					auto* texel = image.pixels + row * image.rowPitch;
-					for (auto column = 0u; column < image.width; column++, texel += 4)
-					{
-						for (auto channel = 0u; channel < tables.size(); channel++)
-						{
-							texel[channel] = tables[channel][texel[channel]];
-						}
-					}
-				}
+				bake(decoded->GetImages()[i]);
 			}
 
 			if (get_repacked_format(asset) != DXGI_FORMAT_BC7_UNORM)
@@ -707,7 +718,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 		}
 
 		std::optional<std::string> dump_repacked(const GfxImage* asset, const std::string& name, const zonetool::iw7::TextureSemantic semantic,
-			const channel_tables& tables)
+			const image_bake& bake)
 		{
 			if (const auto it = image_dump_status().find(name); it != image_dump_status().end())
 			{
@@ -726,7 +737,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			image.semantic = semantic;
 			const auto dumped = dump_pixels(asset, image, [&](const std::string_view pixels, const std::uint32_t first_level, const std::uint32_t level_count)
 			{
-				return repack(asset, pixels, first_level, level_count, tables);
+				return repack(asset, pixels, first_level, level_count, bake);
 			});
 
 			image_dump_status()[name] = dumped;
@@ -736,6 +747,49 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			}
 
 			return dumped ? std::optional(name) : std::nullopt;
+		}
+
+		std::optional<std::string> dump_repacked(const GfxImage* asset, const std::string& name, const zonetool::iw7::TextureSemantic semantic,
+			const channel_tables& tables)
+		{
+			return dump_repacked(asset, name, semantic, [&tables](const DirectX::Image& image) { apply_tables(image, tables); });
+		}
+
+		std::uint32_t get_name_hash(const GfxImage* asset)
+		{
+			std::uint32_t hash = 2166136261u;
+			for (const auto* character = asset->name; character && *character; character++)
+			{
+				hash = (hash ^ static_cast<unsigned char>(*character)) * 16777619u;
+			}
+
+			return hash;
+		}
+
+		float blend_height(const float height, const float weight, const float sharpness)
+		{
+			const auto low = std::clamp(1.0f - weight - sharpness * std::sqrt(weight), 0.0f, 1.0f);
+			const auto high = std::clamp(1.0f - weight + sharpness * std::sqrt(1.0f - weight), 0.0f, 1.0f);
+			return high > low ? std::clamp((height - low) / (high - low), 0.0f, 1.0f) : height > low ? 1.0f : 0.0f;
+		}
+
+		float get_mean_red(const DirectX::Image& mask, const DirectX::Image& image, const std::size_t row, const std::size_t column)
+		{
+			const auto first_row = row * mask.height / image.height;
+			const auto last_row = std::max(first_row + 1, (row + 1) * mask.height / image.height);
+			const auto first_column = column * mask.width / image.width;
+			const auto last_column = std::max(first_column + 1, (column + 1) * mask.width / image.width);
+
+			auto sum = 0u;
+			for (auto mask_row = first_row; mask_row < last_row; mask_row++)
+			{
+				for (auto mask_column = first_column; mask_column < last_column; mask_column++)
+				{
+					sum += mask.pixels[mask_row * mask.rowPitch + mask_column * 4];
+				}
+			}
+
+			return static_cast<float>(sum) / static_cast<float>((last_row - first_row) * (last_column - first_column)) / 255.0f;
 		}
 
 		std::optional<std::string> transcode_bc1_srgb(const GfxImage* asset, const std::string_view pixels, const std::uint32_t first_level,
@@ -819,9 +873,9 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			dump_header("images\\" + clean_name(name) + ".iw7Image", &image);
 		}
 
-		std::string dump_default_reveal()
+		std::string dump_constant_reveal(const unsigned char coverage)
 		{
-			const std::string name = "~layer_reveal_ff80";
+			const auto name = std::format("~layer_reveal_{:02x}80", coverage);
 			if (!mark_dumped(ASSET_TYPE_IMAGE, name))
 			{
 				return name;
@@ -830,7 +884,8 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			std::string pixels;
 			for (auto i = 0; i < 16; i++)
 			{
-				pixels.append("\xFF\x80\x00\xFF", 4);
+				pixels += static_cast<char>(coverage);
+				pixels.append("\x80\x00\xFF", 3);
 			}
 
 			zonetool::iw7::GfxImage image{};
@@ -889,7 +944,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 		return dumped;
 	}
 
-	std::optional<std::string> dump_grading_clut(const GfxGradingClut* clut)
+	std::optional<std::string> dump_grading_clut(const GfxGradingClut* clut, const std::array<std::array<float, 3>, 3>& white_balance)
 	{
 		const auto* source = clut->hdrClutImage ? static_cast<GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, clut->hdrClutImage->name)) : nullptr;
 		if (!source || clut->inputColorimetry != HDR_GRADING_CLUT_INPUT_COLORIMETRY_BT2020_PQ
@@ -924,7 +979,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 				for (auto red = 0u; red < size; red++, texel += 4)
 				{
 					const color display{red / (size - 1.0f), green / (size - 1.0f), blue / (size - 1.0f)};
-					const auto graded = grade_display_color(texels, size, display);
+					const auto graded = grade_display_color(texels, size, white_balance, display);
 					for (auto channel = 0u; channel < graded.size(); channel++)
 					{
 						texel[channel] = to_byte(graded[channel]);
@@ -1067,14 +1122,8 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			return dump_repacked(asset, name, zonetool::iw7::TS_COLOR_SPECULAR_MAP, tables);
 		}
 
-		std::uint32_t mask_hash = 2166136261u;
-		for (const char* p = tint_mask->name; p && *p; ++p)
-		{
-			mask_hash = (mask_hash ^ static_cast<unsigned char>(*p)) * 16777619u;
-		}
-
 		const auto name = std::format("{}~cs{:02x}{:02x}_t{:02x}{:02x}{:02x}_{:08x}", asset->name, scale, offset,
-			to_byte(tint[0]), to_byte(tint[1]), to_byte(tint[2]), mask_hash);
+			to_byte(tint[0]), to_byte(tint[1]), to_byte(tint[2]), get_name_hash(tint_mask));
 		if (const auto it = image_dump_status().find(name); it != image_dump_status().end())
 		{
 			return it->second ? std::optional(name) : std::nullopt;
@@ -1194,7 +1243,7 @@ namespace zonetool::iw8::converter::iw7::gfximage
 	{
 		if (!mask || (!use_coverage && !use_height))
 		{
-			return dump_default_reveal();
+			return dump_constant_reveal(0xFF);
 		}
 
 		if (use_coverage && use_height)
@@ -1216,7 +1265,125 @@ namespace zonetool::iw8::converter::iw7::gfximage
 			return *name;
 		}
 
-		return dump_default_reveal();
+		return dump_constant_reveal(0xFF);
+	}
+
+	std::optional<std::string> dump_opacity(GfxImage* mask, const opacity_blend& blend)
+	{
+		if (!mask || (!blend.uses_mask && !blend.uses_height))
+		{
+			return dump_constant_reveal(blend.weight);
+		}
+
+		if (!blend.uses_height && blend.weight == 0xFF)
+		{
+			return dump(mask) ? std::optional<std::string>(mask->name) : std::nullopt;
+		}
+
+		const auto weight = blend.weight / 255.0f;
+		const auto sharpness = blend.sharpness / 255.0f;
+		const auto name = std::format("{}~op{:d}{:d}{:02x}{:02x}", mask->name, blend.uses_mask, blend.uses_height, blend.weight, blend.sharpness);
+		return dump_repacked(mask, name, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, [&](const DirectX::Image& image)
+		{
+			for (auto row = 0u; row < image.height; row++)
+			{
+				auto* texel = image.pixels + row * image.rowPitch;
+				for (auto column = 0u; column < image.width; column++, texel += 4)
+				{
+					const auto coverage = blend.uses_mask ? texel[0] / 255.0f : 1.0f;
+					texel[0] = to_byte(coverage * (blend.uses_height ? blend_height(texel[1] / 255.0f, weight, sharpness) : weight));
+				}
+			}
+		});
+	}
+
+	std::optional<std::string> dump_glass_opacity(const GfxImage* transmission, const std::array<float, 3>& tint, const GfxImage* mask)
+	{
+		const auto coverage = mask ? read_highest_mip_decoded(mask, DXGI_FORMAT_R8G8B8A8_UNORM) : std::nullopt;
+		const auto srgb = DirectX::IsSRGB(get_dxgi_format(transmission->format));
+		const auto name = std::format("{}~go{:02x}{:02x}{:02x}_{:08x}", transmission->name, to_byte(tint[0]), to_byte(tint[1]), to_byte(tint[2]),
+			mask ? get_name_hash(mask) : 0);
+		return dump_repacked(transmission, name, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, [&](const DirectX::Image& image)
+		{
+			for (auto row = 0u; row < image.height; row++)
+			{
+				auto* texel = image.pixels + row * image.rowPitch;
+				for (auto column = 0u; column < image.width; column++, texel += 4)
+				{
+					auto transmitted = 0.0f;
+					for (auto channel = 0u; channel < tint.size(); channel++)
+					{
+						transmitted += (srgb ? srgb_to_linear(texel[channel]) : texel[channel] / 255.0f) * tint[channel] / 3.0f;
+					}
+
+					texel[0] = to_byte((1.0f - transmitted) * (coverage ? get_mean_red(*coverage->GetImage(0, 0, 0), image, row, column) : 1.0f));
+				}
+			}
+		});
+	}
+
+	std::optional<std::string> dump_color_coverage(const GfxImage* asset, const GfxImage* mask)
+	{
+		const auto coverage = mask ? read_highest_mip_decoded(mask, DXGI_FORMAT_R8G8B8A8_UNORM) : std::nullopt;
+		const auto srgb = DirectX::IsSRGB(get_dxgi_format(asset->format));
+		const auto name = std::format("{}~cc{:08x}", asset->name, mask ? get_name_hash(mask) : 0);
+		return dump_repacked(asset, name, zonetool::iw7::TS_COLOR_MAP, [&](const DirectX::Image& image)
+		{
+			for (auto row = 0u; row < image.height; row++)
+			{
+				auto* texel = image.pixels + row * image.rowPitch;
+				for (auto column = 0u; column < image.width; column++, texel += 4)
+				{
+					for (auto channel = 0u; channel < 3; channel++)
+					{
+						texel[channel] = srgb ? to_squared_gamma(texel[channel]) : texel[channel];
+					}
+
+					texel[3] = coverage ? to_byte(get_mean_red(*coverage->GetImage(0, 0, 0), image, row, column)) : 0xFF;
+				}
+			}
+		});
+	}
+
+	std::optional<std::array<float, 3>> get_mean_color(const GfxImage* asset, const GfxImage* mask)
+	{
+		const auto decoded = read_highest_mip_decoded(asset, DXGI_FORMAT_R8G8B8A8_UNORM);
+		const auto coverage = mask ? read_highest_mip_decoded(mask, DXGI_FORMAT_R8G8B8A8_UNORM) : std::nullopt;
+		if (!decoded)
+		{
+			return {};
+		}
+
+		const auto& image = *decoded->GetImage(0, 0, 0);
+		const auto srgb = DirectX::IsSRGB(get_dxgi_format(asset->format));
+
+		std::array<double, 3> sum{};
+		auto count = 0u;
+		for (auto row = 0u; row < image.height; row++)
+		{
+			const auto* texel = image.pixels + row * image.rowPitch;
+			for (auto column = 0u; column < image.width; column++, texel += 4)
+			{
+				if (coverage && get_mean_red(*coverage->GetImage(0, 0, 0), image, row, column) < 0.5f)
+				{
+					continue;
+				}
+
+				for (auto channel = 0u; channel < sum.size(); channel++)
+				{
+					sum[channel] += srgb ? srgb_to_linear(texel[channel]) : texel[channel] / 255.0f;
+				}
+
+				count++;
+			}
+		}
+
+		if (!count)
+		{
+			return {};
+		}
+
+		return std::array{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)};
 	}
 
 	std::optional<std::array<std::string, 3>> dump_lightmap(const GfxLightmapRaw& lightmap, const std::string& name, const float scale)

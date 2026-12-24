@@ -94,6 +94,7 @@
 	x(ASSET_TYPE_LIGHT_DEF, light_def, GfxLightDef) \
 	x(ASSET_TYPE_GOBO, gobo, Gobo) \
 	x(ASSET_TYPE_IESPROFILE, ies_profile, GfxLightIesProfile) \
+	x(ASSET_TYPE_PBGCURVE, pbg_curve, PbgCurve) \
 	x(ASSET_TYPE_PBGPOSTFXBUNDLE, pbg_postfx_bundle, PbgPostFxBundle) \
 	x(ASSET_TYPE_LOC_DMG_TABLE, loc_dmg_table, LocDmgTable) \
 	x(ASSET_TYPE_MAYHEM, mayhem, MayhemData) \

@@ -6,7 +6,7 @@ namespace zonetool::t10
 	namespace
 	{
 		template <typename Walk>
-		void walk_node_tree_array(Walk walk, pathnode_tree_t*& field, std::size_t count);
+		void walk_node_tree(Walk walk, pathnode_tree_t*& field);
 
 		template <typename Walk>
 		void walk_node_tree_children(Walk walk, pathnode_tree_t& tree)
@@ -19,19 +19,16 @@ namespace zonetool::t10
 
 			for (auto& child : tree.u.child)
 			{
-				walk_node_tree_array(walk, child, 1);
+				walk_node_tree(walk, child);
 			}
 		}
 
 		template <typename Walk>
-		void walk_node_tree_array(Walk walk, pathnode_tree_t*& field, const std::size_t count)
+		void walk_node_tree(Walk walk, pathnode_tree_t*& field)
 		{
-			if (const auto trees = walk.array(field, count, 7))
+			if (const auto tree = walk.array(field, 1, 7))
 			{
-				for (std::size_t i = 0; i < count; i++)
-				{
-					walk_node_tree_children(walk, trees[i]);
-				}
+				walk_node_tree_children(walk, *tree);
 			}
 		}
 
@@ -65,19 +62,36 @@ namespace zonetool::t10
 		{
 			walk_nodes(walk, asset.nodes, asset.nodeCount);
 			walk_nodes(walk, asset.unknown20, asset.unknown18Count);
-			walk_node_tree_array(walk, asset.nodeTree, asset.nodeTreeCount);
-			walk_node_tree_array(walk, asset.unknown50, asset.unknown48Count);
+
+			if (const auto pairs = walk.array(asset.unknown40, asset.unknown40Count, 3))
+			{
+				for (auto i = 0u; i < asset.unknown40Count; i++)
+				{
+					walk.script_string(pairs[i].unknown0);
+					walk.script_string(pairs[i].unknown4);
+				}
+			}
+
+			if (const auto lists = walk.array(asset.unknown50, asset.unknown50Count, 7))
+			{
+				for (auto i = 0u; i < asset.unknown50Count; i++)
+				{
+					walk.array(lists[i].nodes, lists[i].nodeCount, 3);
+				}
+			}
+
+			walk_node_tree(walk, asset.nodeTree);
+			walk_node_tree(walk, asset.unknown68);
 
 			if (const auto groups = walk.array(asset.dynamicNodeGroups, asset.dynamicNodeGroupCount, 7))
 			{
 				for (auto i = 0; i < asset.dynamicNodeGroupCount; i++)
 				{
-					walk_node_tree_array(walk, groups[i].nodeTree, groups[i].nodeTreeCount);
+					walk_node_tree(walk, groups[i].nodeTree);
 				}
 			}
 
-			walk.array(asset.unknown78, asset.unknown70Count, 1);
-			walk.array(asset.unknownA0, asset.unknownA8Count, 3);
+			walk.array(asset.unknown90, asset.unknown90Count, 3);
 		}
 	}
 

@@ -15,6 +15,7 @@ namespace zonetool::t7
 			};
 			bone_frame frame_of(const zonetool::iw7::DObjAnimMat& mat);
 			std::array<float, 3> to_bone(const bone_frame& bone, const std::array<float, 3>& p);
+			std::array<float, 3> from_bone(const bone_frame& bone, const std::array<float, 3>& p);
 
 			void convert(XModel* asset, zonetool::iw7::XModel* model, const xmodel_mesh::bone_map& bones, utils::memory::allocator& allocator);
 
@@ -23,6 +24,7 @@ namespace zonetool::t7
 				std::array<float, 3> verts[3];
 				std::uint32_t contents;
 				std::uint32_t flags;
+				int bone;
 			};
 			std::vector<triangle> triangles(XModel* asset);
 

@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "xsurface.hpp"
+#include "../xpak.hpp"
 
 namespace zonetool::t10
 {
@@ -10,7 +11,7 @@ namespace zonetool::t10
 		{
 			if (const auto shared = walk.keyed(field, 1, 7))
 			{
-				walk.keyed(shared->data.residentData, (shared->flags & XSURFACE_SHARED_DATA_RESIDENT) ? shared->dataSize : 0, 15); // sub_28ABCF0, context alignment 16 (sub_28CB3F0)
+				walk.keyed(shared->data.residentData, (shared->resident.flags & XSURFACE_SHARED_DATA_RESIDENT) ? shared->resident.size : 0, 15); // sub_28ABCF0, context alignment 16 (sub_28CB3F0)
 			}
 		}
 
@@ -98,6 +99,12 @@ namespace zonetool::t10
 		asset->name = parsed_asset_hash(asset->name, name);
 		walk_xmodel_surfs(parse_walk{read}, *asset);
 		read.close();
+
+		if (asset->shared && !(asset->shared->resident.flags & XSURFACE_SHARED_DATA_RESIDENT))
+		{
+			xpak::add_build_entry(asset->shared->streamKey);
+		}
+
 		return asset;
 	}
 

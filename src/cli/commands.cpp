@@ -24,6 +24,7 @@ namespace zonetool::cli
 		{
 			option{"-dds", "write images as DDS too"},
 			option{"-dump_streamed_image", "read & write imagefile*.pak (streamed images)"},
+			option{"-dump_streamed_sound", "writes soundfile*.pak streams as loaded sounds (h1)"},
 			option{"-castdump", "writes .cast next to each xmodel/xanim"},
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
 			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7, T9 -> T7 and IW7+ only)"},
@@ -31,6 +32,11 @@ namespace zonetool::cli
 			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
 			option{"-look <name=value,...>", "changes the matched light values: sky_red, sky_green, sky_blue, sun_red, sun_green, sun_blue, shade, shade_limit, sun_haze, highlight_knee, highlight_range, mist, mist_light (t9 -> t7)"},
 			option{"-reference_map <zone>", "stock BO3 map with the same layout, fills game mode data that T9 lacks (t9 -> t7)"},
+			option{"-convert_only <type>", "converts only one asset group (e.g. fx for t7 -> iw7)"},
+			option{"-all_assets", "converts every asset of a map zone, not only the ones the map uses (t7 -> iw7)"},
+			option{"-map_script <file>", "adds a GSC file with the events of a zombies map (t7 -> iw7)"},
+			option{"-iw7_map_name <name>", "names the converted map (t7 -> iw7)"},
+			option{"-h1_map_name <name>", "names the converted map (iw7 -> h1)"},
 		};
 
 		const std::array build_options
@@ -50,7 +56,9 @@ namespace zonetool::cli
 			option{"-game <name>", "source game"},
 			option{"-path <folder>", "source game folder"},
 			option{"-target_path <folder>", "target game folder"},
+			option{"-cache_path <folder>", "cache folder (overrides %LOCALAPPDATA%/zonetool)"},
 			option{"-no_cache", "ignores cache and writes all files"},
+			option{"-quiet", "suppresses info logs (warnings and errors still print)"},
 			option{"-threads <n>", "limit worker threads"},
 		};
 

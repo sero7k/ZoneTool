@@ -11,7 +11,7 @@ namespace zonetool::t7
 		{
 			constexpr double plane_epsilon = 0.01;
 			constexpr double weld_epsilon = 0.05;
-			constexpr double hull_extent = 131072.0;
+			constexpr double hull_extent = 524288.0;
 
 			using point = std::array<double, 3>;
 			using dplane = std::array<double, 4>;

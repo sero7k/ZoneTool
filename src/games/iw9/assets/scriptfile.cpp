@@ -3,12 +3,25 @@
 
 namespace zonetool::iw9
 {
+	namespace
+	{
+		std::string bin_path(const std::string& name)
+		{
+			const auto stem = name.ends_with(".gsc") ? name.substr(0, name.size() - 4) : name;
+			return stem + ".gscbin";
+		}
+	}
+
 	ScriptFile* scriptfile::parse(const std::string& name, zone_memory* mem)
 	{
-		auto file = filesystem::file(name + ".gscbin"s);
+		auto file = filesystem::file(bin_path(name));
 		if (!file.exists())
 		{
-			return nullptr;
+			file = filesystem::file(name + ".gscbin"s);
+			if (!file.exists())
+			{
+				return nullptr;
+			}
 		}
 
 		ZONETOOL_INFO("Parsing scriptfile \"%s\"...", name.data());
@@ -93,7 +106,7 @@ namespace zonetool::iw9
 	void scriptfile::dump(ScriptFile* asset)
 	{
 		const auto name = xhash_name(asset->name);
-		auto file = filesystem::file(name + ".gscbin"s);
+		auto file = filesystem::file(bin_path(name));
 		file.open("wb");
 		if (!file.get_fp())
 		{

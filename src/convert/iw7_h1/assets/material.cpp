@@ -5,6 +5,9 @@
 #include "gfximage.hpp"
 #include "techset.hpp"
 #include "scriptfile.hpp"
+#include "material/native_material.hpp"
+#include "material/state_bits.hpp"
+#include "techset/slots.hpp"
 
 #include <utils/string.hpp>
 
@@ -14,8 +17,12 @@ namespace zonetool::iw7::converter::h1::material
 	{
 		namespace target = zonetool::h1;
 
-		std::vector<Material*> pending_materials;
-		std::unordered_map<std::string, Material*> pending_by_name;
+		std::vector<pending_material> pending_materials;
+		std::unordered_map<std::string, std::size_t> pending_by_name;
+
+		std::unordered_map<std::string, const Material*> donor_materials;
+		std::unordered_map<std::string, custom_material> custom_materials;
+		std::unordered_map<std::string, std::optional<std::string>> selected_techsets;
 
 		std::uint32_t texture_name_hash(const std::string_view name)
 		{
@@ -91,46 +98,17 @@ namespace zonetool::iw7::converter::h1::material
 			return tokens.size() > 1 && tokens[1] == "sky";
 		}
 
-		std::optional<std::string> ocean_techset(const std::string_view mat_name)
+		std::optional<std::string> select_techset(const Material* asset)
 		{
-			if (mat_name == "w/water_dome_01" || mat_name == "wc/water_dome_01"
-				|| mat_name == "wc/water_dome_02" || mat_name == "wc/water_dome_03")
+			const std::string iw7_techset = asset->techniqueSet->name;
+			auto [entry, inserted] = selected_techsets.try_emplace(iw7_techset);
+			if (inserted)
 			{
-				return "wc_l_sm_lmpb_ndw_ua_b0c0n0sd0_cltrans_nocast_frt_aat";
+				entry->second = techset::select(iw7_techset);
+				ZONETOOL_INFO("techset %s -> %s", iw7_techset.data(), entry->second ? entry->second->data() : "(none)");
 			}
 
-			if (mat_name == "wc/water_dome_sea_foam")
-			{
-				return "wc_l_sm_lmpb_nofog_ndw_ua_b0c0n0_cltrans_nocast";
-			}
-
-			if (mat_name == "mopw/water_dome_01")
-			{
-				return "mc_l_sm_ndw_ua_b0c0_cltrans";
-			}
-
-			return {};
-		}
-
-		std::array<float, 3> get_sky_rotation_angles()
-		{
-			const auto* clip = static_cast<const clipMap_t*>(db_find_asset(ASSET_TYPE_CLIPMAP,
-				std::format("maps/mp/{}.d3dbsp", filesystem::get_fastfile()).data()));
-			if (!clip || !clip->stages || !clip->stageCount)
-			{
-				return {};
-			}
-
-			const auto& angles = clip->stages[0].skyRotationAngles;
-			for (auto i = 1; i < clip->stageCount; i++)
-			{
-				if (std::memcmp(clip->stages[i].skyRotationAngles, angles, sizeof(vec3_t)))
-				{
-					ZONETOOL_WARNING("clipmap \"%s\": stage %d has a different sky rotation, the sky uses stage 0", clip->name, i);
-				}
-			}
-
-			return {angles[0], angles[1], angles[2]};
+			return entry->second;
 		}
 
 		void set_image(std::unordered_map<std::uint32_t, std::string>& images, const std::string& name, const std::optional<std::string>& image)
@@ -240,26 +218,8 @@ namespace zonetool::iw7::converter::h1::material
 			}
 		}
 
-		std::uint64_t convert_surface_type_bits(const std::uint64_t iw7_bits)
-		{
-			std::uint64_t result{};
-			for (auto i = 0u; i < 63; i++)
-			{
-				if (!(iw7_bits & (1ull << i)))
-				{
-					continue;
-				}
-
-				if (const auto type = convert_surface_type(i + 1))
-				{
-					result |= 1ull << (type - 1);
-				}
-			}
-
-			return result;
-		}
-
 		conversion_stats stats{};
+		native_stats native{};
 		std::unordered_map<std::string, std::uint8_t> camera_regions;
 		std::unordered_map<std::string, std::uint8_t> world_vert_formats;
 		std::unordered_set<std::string> occluder_materials;
@@ -277,16 +237,15 @@ namespace zonetool::iw7::converter::h1::material
 				return false;
 			}
 
-			const auto& bits = material->stateBitsTable[entry].loadBits;
-			return (bits[0] & target::GFXS0_ATEST_DISABLE) && (bits[1] & target::GFXS1_DEPTHWRITE) && !(bits[1] & target::GFXS1_POLYGON_OFFSET_MASK);
+			return is_solid(std::to_array(material->stateBitsTable[entry].loadBits));
 		}
 
-		void convert(const Material* asset, const target::Material* stock)
+		void convert(const std::string& name, const Material* asset, const target::Material* stock)
 		{
 			utils::memory::allocator allocator;
 			auto* material = allocator.allocate<target::Material>();
 			*material = *stock;
-			material->info.name = asset->name;
+			material->info.name = name.data();
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(convert_surface_type_bits(asset->info.surfaceTypeBits));
 			material->info.textureAtlasRowCount = asset->info.textureAtlasRowCount;
 			material->info.textureAtlasColumnCount = asset->info.textureAtlasColumnCount;
@@ -359,94 +318,238 @@ namespace zonetool::iw7::converter::h1::material
 			}
 
 			target::material::dump(material);
-			camera_regions[asset->name] = material->cameraRegion;
-			world_vert_formats[asset->name] = stock->techniqueSet ? stock->techniqueSet->worldVertFormat : 0;
-			if (is_opaque_occluder(material) && std::string_view(asset->name).find("non_occluder") == std::string_view::npos)
+			camera_regions[name] = material->cameraRegion;
+			world_vert_formats[name] = stock->techniqueSet ? stock->techniqueSet->worldVertFormat : 0;
+			if (is_opaque_occluder(material) && !name.contains("non_occluder"))
 			{
-				occluder_materials.insert(asset->name);
+				occluder_materials.insert(name);
 			}
-			add_csv_row("material", asset->name);
+			add_csv_row("material", name);
 			stats.converted++;
+		}
+
+		bool is_native(const Material* asset)
+		{
+			return asset->techniqueSet && asset->techniqueSet->name && techset::native::is_supported(asset->techniqueSet);
+		}
+
+		pending_material& add_pending(const Material* asset)
+		{
+			const auto [entry, inserted] = pending_by_name.try_emplace(asset->name, pending_materials.size());
+			if (inserted)
+			{
+				pending_materials.emplace_back(asset);
+			}
+
+			return pending_materials[entry->second];
+		}
+
+		std::string get_variant_name(const Material* asset, const material_variant& variant)
+		{
+			if (variant.constants.empty())
+			{
+				return get_native_name(asset, variant.usage);
+			}
+
+			std::vector<float> values;
+			for (const auto& constant : variant.constants)
+			{
+				values.insert(values.end(), constant.value.begin(), constant.value.end());
+			}
+
+			return std::format("{}_{:08x}", asset->name, utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(values.data()),
+				values.size() * sizeof(float)));
+		}
+
+		void add_native_material(const native_material& material)
+		{
+			camera_regions[material.name] = material.camera_region;
+			world_vert_formats[material.name] = material.world_vert_format;
+			if (material.occluder)
+			{
+				occluder_materials.insert(material.name);
+			}
+		}
+
+		bool convert_native_material(const Material* asset, const std::string& name, const material_variant& variant)
+		{
+			const auto material = convert_native(asset, name, variant, native);
+			if (material)
+			{
+				add_native_material(*material);
+			}
+
+			return material.has_value();
+		}
+
+		void use_donor(const std::string& name, const Material* asset)
+		{
+			const auto h1_techset = select_techset(asset);
+			if (!h1_techset)
+			{
+				ZONETOOL_WARNING("Material \"%s\" has no H1 techset for \"%s\"", name.data(), asset->techniqueSet->name);
+				return;
+			}
+
+			if (std::string_view(asset->name) != "w/greenhouse_glass_refractive_fn_01_privacy")
+			{
+				prepare_textures(asset);
+			}
+
+			donor_materials.try_emplace(name, asset);
+			techset::use(*h1_techset, name, {});
+		}
+
+		void convert_pending(const pending_material& pending)
+		{
+			auto variants = pending.variants;
+			if (variants.empty() && is_native(pending.asset))
+			{
+				const material_variant variant{techset::native::default_usage(pending.asset->techniqueSet), {}};
+				variants.emplace(get_variant_name(pending.asset, variant), variant);
+			}
+
+			if (variants.empty())
+			{
+				use_donor(pending.asset->name, pending.asset);
+			}
+
+			for (const auto& [name, variant] : variants)
+			{
+				if (!convert_native_material(pending.asset, name, variant))
+				{
+					use_donor(name, pending.asset);
+				}
+			}
 		}
 	}
 
 	void dump(Material* asset)
 	{
-		if (pending_by_name.try_emplace(asset->name, asset).second)
-		{
-			pending_materials.emplace_back(asset);
-		}
+		add_pending(asset);
 	}
 
 	void dump_used(const std::string& name)
 	{
-		if (pending_by_name.contains(name))
-		{
-			return;
-		}
-
-		const auto asset = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
 		if (!asset)
 		{
 			ZONETOOL_WARNING("Material \"%s\" is not loaded", name.data());
 			return;
 		}
 
-		dump(asset);
+		if (is_native(asset))
+		{
+			use(asset, techset::native::default_usage(asset->techniqueSet));
+			return;
+		}
+
+		add_pending(asset);
+	}
+
+	used_material use(const Material* asset, const techset::native::usage usage)
+	{
+		const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, asset->name));
+		auto& pending = add_pending(loaded ? loaded : asset);
+		if (!is_native(pending.asset))
+		{
+			return {asset->name, false};
+		}
+
+		const auto name = get_native_name(asset, usage);
+		pending.variants.try_emplace(name, material_variant{usage, {}});
+		return {name, true};
+	}
+
+	bool has_refracting_effect()
+	{
+		return std::ranges::any_of(pending_materials, [](const pending_material& pending)
+		{
+			return !pending.variants.empty() && is_native(pending.asset) && techset::native::is_refracting_effect(pending.asset->techniqueSet);
+		});
+	}
+
+	used_material use_scene_copy_request()
+	{
+		const auto material = dump_scene_copy_request();
+		add_native_material(material);
+		return {material.name, true};
+	}
+
+	std::string use_effect(const std::string& name, const material_variant& variant)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		auto& pending = add_pending(asset);
+		const auto variant_name = get_variant_name(asset, variant);
+		pending.variants.try_emplace(variant_name, variant);
+		return variant_name;
+	}
+
+	bool has_native_effect(const std::string& name)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		return asset && is_native(asset) && techset::native::is_effect(techset::native::default_usage(asset->techniqueSet));
+	}
+
+	bool refracts_scene(const std::string& name)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		return asset && is_native(asset) && techset::native::is_refracting_effect(asset->techniqueSet);
+	}
+
+	bool has_h1_techset(const std::string& name)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		return !asset || !asset->techniqueSet || !asset->techniqueSet->name || is_native(asset) || select_techset(asset).has_value();
+	}
+
+	void dump_custom(const std::string& name, const std::string& techset, const std::function<void(target::Material*, utils::memory::allocator&)>& fill)
+	{
+		custom_materials.insert_or_assign(name, custom_material{techset, fill});
 	}
 
 	void finish()
 	{
-		if (pending_materials.empty())
+		if (pending_materials.empty() && custom_materials.empty())
 		{
 			return;
 		}
 
-		std::unordered_map<std::string, std::optional<std::string>> selected;
-		for (const auto* asset : pending_materials)
+		for (const auto& [name, custom] : custom_materials)
 		{
-			if (!asset->techniqueSet || !asset->techniqueSet->name)
+			techset::use(custom.techset, name, {});
+		}
+
+		for (const auto& pending : pending_materials)
+		{
+			if (!pending.asset->techniqueSet || !pending.asset->techniqueSet->name)
 			{
-				ZONETOOL_WARNING("Material \"%s\" has no techset", asset->name);
+				ZONETOOL_WARNING("Material \"%s\" has no techset", pending.asset->name);
 				continue;
 			}
 
-			const std::string_view mat_name = asset->name ? asset->name : "";
-			if (mat_name == "w/greenhouse_glass_refractive_fn_01_privacy")
-			{
-				techset::use("distortion_shade_legacydst_blurdst_dat", asset->name, {});
-				continue;
-			}
-
-			if (const auto ocean_ts = ocean_techset(mat_name))
-			{
-				prepare_textures(asset);
-				techset::use(*ocean_ts, asset->name, {});
-				continue;
-			}
-
-			const std::string iw7_techset = asset->techniqueSet->name;
-			auto [entry, inserted] = selected.try_emplace(iw7_techset);
-			if (inserted)
-			{
-				entry->second = techset::select(iw7_techset);
-				ZONETOOL_INFO("techset %s -> %s", iw7_techset.data(), entry->second ? entry->second->data() : "(none)");
-			}
-
-			if (!entry->second)
-			{
-				ZONETOOL_WARNING("Material \"%s\" has no H1 techset for \"%s\"", asset->name, iw7_techset.data());
-				continue;
-			}
-
-			prepare_textures(asset);
-			techset::use(*entry->second, asset->name, {});
+			convert_pending(pending);
 		}
 
 		techset::dump_used([](const std::string& name, const target::Material* stock)
 		{
-			convert(pending_by_name.at(name), stock);
+			if (const auto custom = custom_materials.find(name); custom != custom_materials.end())
+			{
+				utils::memory::allocator allocator;
+				auto* material = allocator.allocate<target::Material>();
+				*material = *stock;
+				material->info.name = allocator.duplicate_string(name);
+				custom->second.fill(material, allocator);
+				target::material::dump(material);
+				add_csv_row("material", name);
+				return;
+			}
+
+			convert(name, donor_materials.at(name), stock);
 		});
+
+		techset::native::finish();
+		log_stats(native);
 
 		ZONETOOL_INFO("Materials: %zu converted; textures: %zu from IW7, %zu fallback; constants: %zu from IW7, %zu stock",
 			stats.converted, stats.source_textures, stats.fallback_textures, stats.source_constants, stats.stock_constants);
@@ -457,6 +560,9 @@ namespace zonetool::iw7::converter::h1::material
 
 		pending_materials.clear();
 		pending_by_name.clear();
+		donor_materials.clear();
+		custom_materials.clear();
+		selected_techsets.clear();
 		material_images.clear();
 	}
 
@@ -522,6 +628,27 @@ namespace zonetool::iw7::converter::h1::material
 		add_csv_row("rawfile", raw_name);
 	}
 
+	std::array<float, 3> get_sky_rotation_angles()
+	{
+		const auto* clip = static_cast<const clipMap_t*>(db_find_asset(ASSET_TYPE_CLIPMAP,
+			std::format("maps/mp/{}.d3dbsp", filesystem::get_fastfile()).data()));
+		if (!clip || !clip->stages || !clip->stageCount)
+		{
+			return {};
+		}
+
+		const auto& angles = clip->stages[0].skyRotationAngles;
+		for (auto i = 1; i < clip->stageCount; i++)
+		{
+			if (std::memcmp(clip->stages[i].skyRotationAngles, angles, sizeof(vec3_t)))
+			{
+				ZONETOOL_WARNING("clipmap \"%s\": stage %d has a different sky rotation, the sky uses stage 0", clip->name, i);
+			}
+		}
+
+		return {angles[0], angles[1], angles[2]};
+	}
+
 	std::optional<std::string> dump_sky_image(const GfxImage* image)
 	{
 		return gfximage::dump_sky(image, get_sky_rotation_angles(), scriptfile::get_sky_color_scale(), scriptfile::get_sky_fog());
@@ -547,5 +674,24 @@ namespace zonetool::iw7::converter::h1::material
 	bool is_occluder(const std::string& name)
 	{
 		return occluder_materials.contains(name);
+	}
+
+	std::uint64_t convert_surface_type_bits(const std::uint64_t iw7_bits)
+	{
+		std::uint64_t result{};
+		for (auto i = 0u; i < 63; i++)
+		{
+			if (!(iw7_bits & (1ull << i)))
+			{
+				continue;
+			}
+
+			if (const auto type = convert_surface_type(i + 1))
+			{
+				result |= 1ull << (type - 1);
+			}
+		}
+
+		return result;
 	}
 }

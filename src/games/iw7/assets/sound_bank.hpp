@@ -41,6 +41,7 @@ namespace zonetool::iw7
 	namespace sound_asset_bank
 	{
 		std::string create_path(SndBank* bank, bool streamed);
+		std::string find_path(const SndBank* bank, bool streamed);
 		std::optional<std::string> read_flac(SndStringHash id);
 
 		namespace flac
