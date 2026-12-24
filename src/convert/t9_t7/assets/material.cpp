@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 #include "../look.hpp"
+#include "shader_patch.hpp"
 
 #include <t7/zone/loader.hpp>
 
@@ -455,6 +456,102 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		std::vector<std::uint32_t> get_layer_registers(const target::MaterialDrawMethod& method)
+		{
+			std::vector<std::uint32_t> registers;
+			for (const auto& argument : std::span(method.args, method.stableArgCount))
+			{
+				if (argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && (argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP || argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2))
+				{
+					registers.push_back(argument.location);
+				}
+			}
+
+			return registers;
+		}
+
+		bool add_base_color(target::MaterialDrawMethod& method, const std::string& name, utils::memory::allocator& allocator)
+		{
+			const auto free_register = std::uint16_t{13};
+			const auto& source = method.pixelShader->prog.loadDef;
+			const auto program = shader_patch::multiply_textures({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize}, get_layer_registers(method), free_register);
+			if (!program)
+			{
+				return false;
+			}
+
+			method.pixelShader = allocator.allocate<target::MaterialPixelShader>(); // one for each method (sub_141CD4550)
+			method.pixelShader->name = allocator.duplicate_string(name + "_ps");
+			auto& definition = method.pixelShader->prog.loadDef;
+			definition.program = allocator.allocate_array<target::byte>(program->size());
+			std::memcpy(definition.program, program->data(), program->size());
+			definition.programSize = static_cast<target::uint>(program->size());
+
+			target::MaterialShaderArgument added{};
+			added.type = target::MTL_ARG_MATERIAL_PIXEL_TEXTURE;
+			added.location = free_register;
+			added.size = 1;
+			added.u.nameHash = TEXTURE_SLOT_BASE_COLOR_MAP;
+			std::vector arguments(method.args, method.args + method.stableArgCount);
+			const auto position = std::ranges::find_if(arguments, [&](const target::MaterialShaderArgument& argument)
+			{
+				return argument.type > added.type || (argument.type == added.type && argument.u.nameHash > added.u.nameHash);
+			});
+			arguments.insert(position, added);
+			method.stableArgCount = static_cast<target::byte>(arguments.size());
+			method.args = allocator.allocate_array<target::MaterialShaderArgument>(arguments.size());
+			std::ranges::copy(arguments, method.args);
+			return true;
+		}
+
+		const target::Material* add_base_color_slot(const target::Material* donor, utils::memory::allocator& allocator)
+		{
+			std::vector textures(donor->textureTable, donor->textureTable + donor->textureCount);
+			auto added = *std::ranges::find(textures, static_cast<std::uint32_t>(TEXTURE_SLOT_COLOR_MAP), &target::MaterialTextureDef::nameHash);
+			added.nameHash = TEXTURE_SLOT_BASE_COLOR_MAP;
+			textures.insert(std::ranges::lower_bound(textures, added.nameHash, {}, &target::MaterialTextureDef::nameHash), added);
+
+			auto* material = allocator.allocate<target::Material>();
+			*material = *donor;
+			material->textureCount = static_cast<decltype(material->textureCount)>(textures.size());
+			material->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
+			std::ranges::copy(textures, material->textureTable);
+			return material;
+		}
+
+		std::string add_base_color_techset(const std::string& donor_name)
+		{
+			const auto name = std::string(donor_name).insert(donor_name.find('#'), "_base");
+			const auto donor = stock_techsets.find(donor_name);
+			const auto gbuffer = 3u;
+			if (donors.contains(name) || donor == stock_techsets.end() || !donor->second->techniques[gbuffer])
+			{
+				return donors.contains(name) ? name : donor_name;
+			}
+
+			static utils::memory::allocator allocator;
+			auto* technique = allocator.allocate<target::MaterialTechnique>();
+			*technique = *donor->second->techniques[gbuffer];
+			technique->name = allocator.duplicate_string(name + ".gbuffer");
+			for (auto& method : technique->drawMethods)
+			{
+				if (method.pixelShader && !add_base_color(method, name, allocator))
+				{
+					ZONETOOL_WARNING("techset \"%s\": its pixel shader cannot take the base colour map", donor_name.data());
+					return donor_name;
+				}
+			}
+
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *donor->second;
+			techset->name = allocator.duplicate_string(name);
+			techset->techniques[gbuffer] = technique;
+			donors.emplace(name, add_base_color_slot(donors.at(donor_name), allocator));
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+			return name;
+		}
+
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
 		{
 			const auto prefix = std::string(kind) + base;
@@ -508,6 +605,20 @@ namespace zonetool::t9::converter::t7::material
 		{
 			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP)
 				&& find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "backlightScatterColor").has_value();
+		}
+
+		bool is_white_image(const GfxImage* image)
+		{
+			const std::array white_hashes{0x1D5701BC91BB0951ull, 0x2BABF948C70FE584ull, 0x136E216E86EE1426ull};
+			const auto name = xhash_name(image->name);
+			return name == "$white" || name == "$white_diffuse" || name == "$white_reveal" || name == "$reveal"
+				|| std::ranges::contains(white_hashes, image->name.value & 0x7FFFFFFFFFFFFFFFull);
+		}
+
+		bool has_base_color(const Material* asset) // T9 multiplies the first two layers by it, not the third (PS of techset 3f182ea9f40c4919)
+		{
+			const auto* base = find_texture(asset, TEXTURE_SLOT_BASE_COLOR_MAP);
+			return base && base->image && !is_white_image(base->image);
 		}
 
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
@@ -567,7 +678,7 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
-					return name;
+					return name.contains("micro_tile") && has_base_color(asset) ? add_base_color_techset(name) : name;
 				}
 			}
 
@@ -1125,21 +1236,6 @@ namespace zonetool::t9::converter::t7::material
 			return color;
 		}
 
-		bool is_white_image(const GfxImage* image)
-		{
-			const std::array white_hashes{0x1D5701BC91BB0951ull, 0x2BABF948C70FE584ull, 0x136E216E86EE1426ull};
-			const auto name = xhash_name(image->name);
-			return name == "$white" || name == "$white_diffuse" || name == "$white_reveal" || name == "$reveal"
-				|| std::ranges::contains(white_hashes, image->name.value & 0x7FFFFFFFFFFFFFFFull);
-		}
-
-		const MaterialTextureDef* find_layer_color_texture(const Material* asset) // TODO: T9 multiplies the first layer by the base colour map, only a white layer is converted
-		{
-			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			const auto* base = find_texture(asset, TEXTURE_SLOT_BASE_COLOR_MAP);
-			return color && base && is_white_image(color->image) ? base : color;
-		}
-
 		std::optional<image::detail_color> find_detail_color(const Material* asset)
 		{
 			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
@@ -1175,6 +1271,7 @@ namespace zonetool::t9::converter::t7::material
 			switch (slot)
 			{
 			case TEXTURE_SLOT_COLOR_MAP:
+			case TEXTURE_SLOT_BASE_COLOR_MAP:
 			case TEXTURE_SLOT_COLOR_MAP_DETAIL2:
 			case TEXTURE_SLOT_COLOR_MAP_DETAIL3:
 				return zonetool::t7::IMG_SEMANTIC_DIFFUSE_MAP;
@@ -1439,7 +1536,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_layer_color_texture(asset) : find_color_texture(asset)
+				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: find_texture(asset, texture.nameHash);
