@@ -46,6 +46,11 @@ namespace zonetool::iw7
 		if (!this->asset_)
 		{
 			this->asset_ = db_find_x_asset_header_safe(XAssetType(this->type()), this->name().data()).domainShader;
+			if (this->asset_ && !this->asset_->prog.loadDef.program)
+			{
+				this->init("," + name, mem); // only referenced in the required zone
+				return;
+			}
 
 			if (DB_IsXAssetDefault(XAssetType(this->type()), this->name().data()))
 			{
