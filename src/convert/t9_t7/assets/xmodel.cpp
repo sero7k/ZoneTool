@@ -297,6 +297,14 @@ namespace zonetool::t9::converter::t7::xmodel
 		{
 			const auto width = sea::get_width(mesh.positions);
 			const auto tile = sea::get_tile_size();
+			for (const auto* material : mesh.materials)
+			{
+				if (material::is_sea(material))
+				{
+					sea::clear_plane(material);
+				}
+			}
+
 			for (auto i = 0u; i < mesh.surfaces.size(); i++)
 			{
 				if (!material::is_sea(mesh.materials[i]))

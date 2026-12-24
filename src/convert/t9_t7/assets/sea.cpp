@@ -26,6 +26,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		GfxWorldWaves waves{};
 		std::optional<sea_light> light;
 		std::unordered_map<std::string, sea_plane> planes;
+		std::unordered_map<std::string, std::string> written_materials;
 
 		struct wave_lattice // all waves that fit a square tile
 		{
@@ -452,6 +453,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		waves = world ? world->waves : GfxWorldWaves{};
 		light = waves.enabled & 1 ? sun::get_sea_light(districts) : std::nullopt;
 		planes.clear();
+		written_materials.clear();
 		if (waves.enabled & 1)
 		{
 			ZONETOOL_INFO("sea: wind %g m/s, inverse age %g, amplitude %g, cascades %g %g %g %g m", waves.windSpeed, waves.inverseAge, waves.amplitude, waves.sizes[0], waves.sizes[1],
@@ -468,6 +470,11 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		}
 
 		return std::min(half * 2.0f, widest_plane);
+	}
+
+	void clear_plane(const Material* source)
+	{
+		planes[xhash_name(source->name)] = {};
 	}
 
 	void limit_bounds(const float* origin, float* mins, float* maxs)
@@ -553,12 +560,18 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 	std::string dump_material(const Material* source)
 	{
 		const auto name = xhash_name(source->name);
+		auto& written = written_materials[name];
+		if (!written.empty())
+		{
+			return written;
+		}
+
 		const auto sea = material::read_sea(source);
 		const auto found = planes.find(name);
 		if (!sea || !(waves.enabled & 1) || found == planes.end() || !light)
 		{
 			ZONETOOL_WARNING("sea \"%s\": the map has no waves or no sky for it, it stays flat and black", name.data());
-			return material::dump_sea(source, {}, {});
+			return written = material::dump_sea(source, {}, {});
 		}
 
 		const auto width = found->second.width;
@@ -661,6 +674,6 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 
 		ZONETOOL_INFO("sea \"%s\": %g units wide, %g tiles, waves run %g m/s, sky %g %g %g, depth %g %g %g, foam %s", name.data(), width, tiles, motion.speed, light->sky[0], light->sky[1],
 			light->sky[2], light->depth[0], light->depth[1], light->depth[2], foam.name.empty() ? "no" : "yes");
-		return material::dump_sea(source, constants, images);
+		return written = material::dump_sea(source, constants, images);
 	}
 }
