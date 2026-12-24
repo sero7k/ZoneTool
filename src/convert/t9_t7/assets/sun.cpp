@@ -1265,6 +1265,37 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto reach = 2048.0f; // geometry behind it is read from the map probe
+			if (exposure::get_cell_count(mins, maxs) > 0x80000000ull) // 4 GB
+			{
+				std::array<float, 3> first{FLT_MAX, FLT_MAX, FLT_MAX};
+				std::array<float, 3> last{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+				const auto frame = mapents::find_minimap_frame(entities);
+				auto count = 0u;
+				for (auto i = 1u; i <= group.localProbeCount; i++)
+				{
+					const auto* origin = group.probes[i].config.origin;
+					if (frame && (origin[0] < frame->mins[0] - 1024.0f || origin[0] > frame->maxs[0] + 1024.0f || origin[1] < frame->mins[1] - 1024.0f || origin[1] > frame->maxs[1] + 1024.0f))
+					{
+						continue;
+					}
+
+					count++;
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						first[axis] = std::min(first[axis], origin[axis]);
+						last[axis] = std::max(last[axis], origin[axis]);
+					}
+				}
+
+				ZONETOOL_INFO("gfxworld \"%s\": probe boxes from %g %g %g to %g %g %g are cut to %g units around %u of %u probes, %g %g %g to %g %g %g", map_name.data(), mins[0], mins[1], mins[2],
+					maxs[0], maxs[1], maxs[2], reach, count, group.localProbeCount, first[0], first[1], first[2], last[0], last[1], last[2]);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::max(mins[axis], first[axis] - reach);
+					maxs[axis] = std::min(maxs[axis], last[axis] + reach);
+				}
+			}
+
 			std::vector<exposure::triangle> triangles;
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material* material, const minimap::scene_part)
 			{
@@ -1703,6 +1734,11 @@ namespace zonetool::t9::converter::t7::sun
 			std::vector<std::vector<std::uint32_t>> tile_triangles(static_cast<std::size_t>(tiles_x) * tiles_y);
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material, const minimap::scene_part)
 			{
+				if (material && material::is_sea(material))
+				{
+					return; // its waves go below the plane
+				}
+
 				std::array<float, 9> projected{};
 				const float* points[3] = {a, b, c};
 				for (auto k = 0; k < 3; k++)
@@ -2260,9 +2296,8 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
 		const auto sky_picture = add_sky_air(*surface, volume->states[0], scale);
-		DirectX::ScratchImage raw, texels;
-		if (!sky_picture || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
-			|| FAILED(DirectX::Decompress(*sky_picture->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		DirectX::ScratchImage texels;
+		if (!sky_picture || FAILED(DirectX::Decompress(*sky_picture->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
 		{
 			return {};
 		}
@@ -2276,16 +2311,14 @@ namespace zonetool::t9::converter::t7::sun
 		};
 
 		const auto& picture = *texels.GetImage(0, 0, 0);
-		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-60.0f, -5.0f};
+		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f};
 		for (auto y = 0u; y < picture.height; y++)
 		{
 			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;
 			const auto radians = angle * std::numbers::pi_v<float> / 180.0f;
-			for (auto* band : {&ambient, &sky, &depth})
+			for (auto* band : {&ambient, &sky})
 			{
-				const auto& light = band == &depth ? *raw.GetImage(0, 0, 0) : picture;
-				const auto* row = reinterpret_cast<const float*>(light.pixels + y * light.rowPitch);
-
+				const auto* row = reinterpret_cast<const float*>(picture.pixels + y * picture.rowPitch);
 				if (angle < band->from || angle > band->to)
 				{
 					continue;
@@ -2312,8 +2345,10 @@ namespace zonetool::t9::converter::t7::sun
 			const auto sun = sun_light[c] * cookie[c] * get_look().sun_light[c] * get_look().direct_light;
 			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
-			result.depth[c] = depth.light[c] / depth.weight * scale / white;
 		}
+
+		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
+		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
 
 		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
 		return result;

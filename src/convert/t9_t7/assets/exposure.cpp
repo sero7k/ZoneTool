@@ -17,6 +17,18 @@ namespace zonetool::t9::converter::t7::exposure
 		const auto spacing = 45.0f; // stock distance of two vertices
 		const auto view_width = 16;
 		const auto view_height = 9;
+		constexpr auto cell = 16.0f;
+
+		std::array<unsigned int, 3> get_cell_dims(const vec3& mins, const vec3& maxs)
+		{
+			std::array<unsigned int, 3> dims{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				dims[axis] = static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / cell)) + 1;
+			}
+
+			return dims;
+		}
 
 		struct box
 		{
@@ -293,13 +305,8 @@ namespace zonetool::t9::converter::t7::exposure
 		class cube_finder // which T9 probe lights a point
 		{
 		public:
-			cube_finder(const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs) : mins(mins)
+			cube_finder(const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs) : mins(mins), dims(get_cell_dims(mins, maxs))
 			{
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					this->dims[axis] = static_cast<unsigned int>(std::ceil((maxs[axis] - mins[axis]) / cell)) + 1;
-				}
-
 				this->indices.resize(static_cast<std::size_t>(this->dims[0]) * this->dims[1] * this->dims[2]);
 				std::vector<unsigned int> layers(this->dims[2]);
 				std::iota(layers.begin(), layers.end(), 0u);
@@ -334,9 +341,8 @@ namespace zonetool::t9::converter::t7::exposure
 			}
 
 		private:
-			static constexpr auto cell = 16.0f;
 			vec3 mins;
-			std::array<unsigned int, 3> dims{};
+			std::array<unsigned int, 3> dims;
 			std::vector<std::uint16_t> indices;
 
 			std::size_t get_index(const unsigned int x, const unsigned int y, const unsigned int z) const
@@ -687,6 +693,12 @@ namespace zonetool::t9::converter::t7::exposure
 
 			return blocks;
 		}
+	}
+
+	std::uint64_t get_cell_count(const std::array<float, 3>& mins, const std::array<float, 3>& maxs)
+	{
+		const auto dims = get_cell_dims(mins, maxs);
+		return static_cast<std::uint64_t>(dims[0]) * dims[1] * dims[2];
 	}
 
 	float measure_horizon(const light_cube& cube)

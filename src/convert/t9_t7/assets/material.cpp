@@ -5,6 +5,8 @@
 #include "shader_patch.hpp"
 
 #include <t7/zone/loader.hpp>
+#include <utils/cryptography.hpp>
+#include <utils/shader_compiler.hpp>
 
 namespace zonetool::t9::converter::t7::material
 {
@@ -470,6 +472,46 @@ namespace zonetool::t9::converter::t7::material
 				technique->stateMap->primitive.cullMode = 0;
 			}
 
+			const auto* material = donors.at(donor_name);
+			donors.emplace(name, material);
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+			return name;
+		}
+
+		std::string add_shaded_techset(const std::string& name, const std::string& donor_name, const std::string_view pixel_shader) // technique 6 draws the color
+		{
+			const auto donor = stock_techsets.find(donor_name);
+			if (donors.contains(name) || donor == stock_techsets.end() || !donor->second->techniques[6])
+			{
+				return donors.contains(name) ? name : donor_name;
+			}
+
+			static utils::memory::allocator allocator;
+			const auto program = utils::shader_compiler::compile(pixel_shader, name.data(), "main", "ps_5_0");
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *donor->second;
+			techset->name = allocator.duplicate_string(name);
+			auto* technique = allocator.allocate<target::MaterialTechnique>();
+			*technique = *donor->second->techniques[6];
+			technique->name = allocator.duplicate_string(name + "_lit");
+			for (auto& method : technique->drawMethods)
+			{
+				if (!method.pixelShader)
+				{
+					continue;
+				}
+
+				method.pixelShader = allocator.allocate<target::MaterialPixelShader>(); // one for each method (sub_141CD4550)
+				method.pixelShader->name = allocator.duplicate_string(name + "_ps");
+				auto& definition = method.pixelShader->prog.loadDef;
+				definition.program = allocator.allocate_array<target::byte>(program.size());
+				std::memcpy(definition.program, program.data(), program.size());
+				definition.programSize = static_cast<target::uint>(program.size());
+				definition.microCodeCrc = utils::cryptography::crc32::compute(definition.program, program.size());
+			}
+
+			techset->techniques[6] = technique;
 			const auto* material = donors.at(donor_name);
 			donors.emplace(name, material);
 			stock_techsets.emplace(name, techset);
@@ -2198,7 +2240,8 @@ namespace zonetool::t9::converter::t7::material
 		return sea;
 	}
 
-	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images)
+	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images,
+		const std::string_view pixel_shader)
 	{
 		const auto* asset = resolve(source);
 		const auto name = "mc/" + xhash_name(asset->name);
@@ -2208,7 +2251,8 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		load_donors();
-		const std::string techset = "mc/water_shore_flow_nonflat#e6142445"; // the sea of stock nuketown_x and biodome
+		const std::string stock_techset = "mc/water_shore_flow_nonflat#e6142445"; // the sea of stock nuketown_x and biodome
+		const auto techset = pixel_shader.empty() ? stock_techset : add_shaded_techset("mc/sea_cascades#e6142445", stock_techset, pixel_shader);
 		const auto donor = donors.find(techset);
 		if (donor == donors.end())
 		{
