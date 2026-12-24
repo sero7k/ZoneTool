@@ -349,27 +349,27 @@ namespace zonetool::t7::converter::h1::shader_join
 			s.op(D3D10_SB_OPCODE_ENDIF, {});
 			return foam;
 		}
+	}
 
-		bool reads_world_position(const std::string& vertex_program) // the foam coordinate
+	bool reads_world_position(const std::string& vertex_program) // the foam coordinate
+	{
+		const auto vertex = shader_eval::program::parse(reinterpret_cast<const std::uint8_t*>(vertex_program.data()), vertex_program.size());
+		const auto output = std::ranges::find_if(vertex->outputs(), [](const shader_eval::signature_desc& element) { return element.semantic == "TEXCOORD" && element.semantic_index == 7; });
+		for (const auto& instruction : vertex->instructions())
 		{
-			const auto vertex = shader_eval::program::parse(reinterpret_cast<const std::uint8_t*>(vertex_program.data()), vertex_program.size());
-			const auto output = std::ranges::find_if(vertex->outputs(), [](const shader_eval::signature_desc& element) { return element.semantic == "TEXCOORD" && element.semantic_index == 7; });
-			for (const auto& instruction : vertex->instructions())
+			if (output == vertex->outputs().end() || instruction.operands.size() < 2 || instruction.operands[0].kind != shader_eval::operand_kind::output
+				|| instruction.operands[0].index[0] != output->reg)
 			{
-				if (output == vertex->outputs().end() || instruction.operands.size() < 2 || instruction.operands[0].kind != shader_eval::operand_kind::output
-					|| instruction.operands[0].index[0] != output->reg)
-				{
-					continue;
-				}
-
-				return std::ranges::any_of(vertex->inputs(), [&](const shader_eval::signature_desc& element)
-				{
-					return element.semantic == "POSITION" && instruction.operands[1].kind == shader_eval::operand_kind::input && instruction.operands[1].index[0] == element.reg;
-				});
+				continue;
 			}
 
-			throw std::runtime_error("the water vertex shader has no foam coordinate");
+			return std::ranges::any_of(vertex->inputs(), [&](const shader_eval::signature_desc& element)
+			{
+				return element.semantic == "POSITION" && instruction.operands[1].kind == shader_eval::operand_kind::input && instruction.operands[1].index[0] == element.reg;
+			});
 		}
+
+		throw std::runtime_error("the water vertex shader has no foam coordinate");
 	}
 
 	std::string make_water_volume(const std::string& program, const std::string& vertex_program) // 6b25a65515, bd5193e3b2, 18522cd62c

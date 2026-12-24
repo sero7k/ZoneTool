@@ -126,7 +126,7 @@ namespace zonetool::t7::converter::h1::material
 			});
 		}
 
-		std::string make_water(const std::string& source, const shader_eval::program& program)
+		std::string make_water(const std::string& source, const std::string& vertex, const shader_eval::program& program)
 		{
 			const auto find_slot = [&](const char* name, const std::uint32_t type)
 			{
@@ -153,8 +153,8 @@ namespace zonetool::t7::converter::h1::material
 			};
 
 			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
-				find_row("PerSceneConsts", "gameTime"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
-				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel")});
+				find_row("PerSceneConsts", "gameTime"), find_row("PerSceneConsts", "eyeOffset"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
+				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel"), shader_join::reads_world_position(vertex)});
 		}
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
@@ -166,18 +166,20 @@ namespace zonetool::t7::converter::h1::material
 				if (cut.bytecode.empty())
 				{
 					const std::string source(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
+					const auto* vertex_shader = technique->drawMethods[1].vertexShader;
+					const auto vertex = vertex_shader && vertex_shader->prog.loadDef.program
+						? std::string(reinterpret_cast<const char*>(vertex_shader->prog.loadDef.program), vertex_shader->prog.loadDef.programSize) : std::string();
 					auto program = shader_eval::program::parse(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
 					if (bake::bo3_template(asset).starts_with("water_shore_flow"))
 					{
-						entry->second.bytecode = make_water(source, *program);
+						entry->second.bytecode = make_water(source, vertex, *program);
 						entry->second.program = std::move(program);
 						return entry->second;
 					}
 
 					if (program->find_cbuffer("$Globals") && program->find_binding("rColorRamp", binding_texture))
 					{
-						const auto& vertex = technique->drawMethods[1].vertexShader->prog.loadDef;
-						entry->second.bytecode = shader_join::make_water_volume(source, {reinterpret_cast<const char*>(vertex.program), vertex.programSize});
+						entry->second.bytecode = shader_join::make_water_volume(source, vertex);
 						entry->second.program = std::move(program);
 						entry->second.reads_depth = true;
 						return entry->second;
