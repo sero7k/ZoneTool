@@ -1203,6 +1203,19 @@ namespace zonetool::t9::converter::t7::mapents
 		return nodes;
 	}
 
+	entity find_named_entity(const EntityList* entities, const std::string_view target_name)
+	{
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "targetname") == target_name)
+			{
+				return entity;
+			}
+		}
+
+		return {};
+	}
+
 	std::vector<placed_cable> find_cables(const EntityList* entities) // TODO: the zone does not hold the targets, the ends come from the target names
 	{
 		std::vector<rope_anchor> anchors;

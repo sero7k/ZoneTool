@@ -256,11 +256,13 @@ function hide_prop_group( name, modes )
 )";
 
 		constexpr auto train_includes = R"(#using scripts\shared\clientfield_shared;
+#using scripts\shared\gameobjects_shared;
+#using scripts\mp\gametypes\_globallogic_audio;
 #using scripts\mp\gametypes\_globallogic_utils;
 #using scripts\mp\killstreaks\_supplydrop;
 )";
-		constexpr auto train_field = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\" );\n";
-		constexpr auto train_field_client = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\", &set_train_dust, false, false );\n";
+		constexpr auto train_field = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\" );\n\tclientfield::register( \"scriptmover\", \"train_move\", 1, 1, \"int\" );\n";
+		constexpr auto train_field_client = "\tclientfield::register( \"scriptmover\", \"train_dust\", 1, 1, \"int\", &set_train_dust, false, false );\n\tclientfield::register( \"scriptmover\", \"train_move\", 1, 1, \"int\", &set_train_rumble, false, false );\n";
 
 		std::string make_flag_script(const std::map<std::string, int>& flag_rings) // same as the scripts of the stock maps
 		{

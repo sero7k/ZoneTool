@@ -256,11 +256,11 @@ namespace zonetool::t7
 	void rumble::read(auto& reader, RumbleInfo* asset)
 	{
 		reader.read_string(asset->name);
-		if (const auto graph = reader.read_single(asset->unknown10, 7))
+		if (const auto graph = reader.read_single(asset->highRumbleGraph, 7))
 		{
 			reader.read_string(graph->name);
 		}
-		if (const auto graph = reader.read_single(asset->unknown18, 7))
+		if (const auto graph = reader.read_single(asset->lowRumbleGraph, 7))
 		{
 			reader.read_string(graph->name);
 		}

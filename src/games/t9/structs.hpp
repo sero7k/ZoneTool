@@ -2777,13 +2777,16 @@ namespace zonetool::t9
 
 	struct RumbleGraph
 	{
-		char __pad0[0x90];
+		XHash name;
+		float knots[16][2];
+		std::uint16_t knotCount;
 	};
 
 	struct RumbleInfo
 	{
 		XHash name;
-		char __pad0[0x8];
+		int duration;
+		float range;
 		RumbleGraph* highRumbleGraph;
 		RumbleGraph* lowRumbleGraph;
 		char __pad1[0x20];
@@ -2791,6 +2794,7 @@ namespace zonetool::t9
 		char __pad2[0x5C];
 	};
 
+	assert_sizeof(RumbleGraph, 0x90);
 	assert_sizeof(RumbleInfo, 0xA0);
 
 	struct BlackboardEntry

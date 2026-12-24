@@ -16,6 +16,8 @@ namespace zonetool::t9::converter::t7::train
 		constexpr auto car_model = "p9_rm_exp_bullet_train_car_complete";
 		constexpr auto rear_model = "p9_rm_exp_bullet_train_engine_reverse_01";
 		constexpr auto dust_effect = 0x443E406921D9DF87ull;
+		constexpr auto crate_effect = 0x4EB3AD36C639ABD8ull;
+		constexpr auto rumble_name = 0x41DCB918F58061F6ull;
 
 		struct path_node
 		{
@@ -154,6 +156,56 @@ namespace zonetool::t9::converter::t7::train
 			return box;
 		}
 
+		std::string dump_effect(const std::uint64_t hash, const zonetool::t7::BGCacheTypes type)
+		{
+			const auto* effect = static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name({hash})));
+			const auto name = effect ? fx::dump(effect) : std::string{};
+			if (name.empty())
+			{
+				ZONETOOL_WARNING("train: effect \"%s\" is not loaded", xhash_name({hash}).data());
+				return {};
+			}
+
+			add_run_time_asset(type, name);
+			return name;
+		}
+
+		zonetool::t7::RumbleGraph* convert_graph(const RumbleGraph* source, utils::memory::allocator& allocator)
+		{
+			if (!source)
+			{
+				return nullptr;
+			}
+
+			auto* graph = allocator.allocate<zonetool::t7::RumbleGraph>();
+			graph->name = allocator.duplicate_string(xhash_name(source->name));
+			std::memcpy(graph->knots, source->knots, sizeof(graph->knots));
+			graph->knotCount = source->knotCount;
+			return graph;
+		}
+
+		std::string dump_rumble(const std::uint64_t hash)
+		{
+			const auto* source = static_cast<const RumbleInfo*>(db_find_asset(ASSET_TYPE_RUMBLE, xhash_name({hash})));
+			if (!source)
+			{
+				ZONETOOL_WARNING("train: rumble \"%s\" is not loaded", xhash_name({hash}).data());
+				return {};
+			}
+
+			utils::memory::allocator allocator;
+			auto* rumble = allocator.allocate<zonetool::t7::RumbleInfo>();
+			const auto name = xhash_name(source->name);
+			rumble->name = allocator.duplicate_string(name);
+			rumble->duration = source->duration;
+			rumble->range = source->range;
+			rumble->highRumbleGraph = convert_graph(source->highRumbleGraph, allocator);
+			rumble->lowRumbleGraph = convert_graph(source->lowRumbleGraph, allocator);
+			write_asset(zonetool::t7::ASSET_TYPE_RUMBLE, rumble, name);
+			add_run_time_asset(zonetool::t7::BGCACHE_RUMBLE, name);
+			return name;
+		}
+
 		const XModel* find_model(const std::string& name)
 		{
 			return static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name));
@@ -220,8 +272,19 @@ function add_train_car( model, mins, maxs, gap, sound )
 	car.box_maxs = maxs;
 	car.gap = gap;
 	car.sound = sound;
+	car.disableFinalKillcam = level.train_cars.size ? true : undefined;
 	car Ghost();
 	level.train_cars[ level.train_cars.size ] = car;
+}
+
+function add_train_camera( engine ) // the killcam of the stock scripts takes killCamEnt
+{
+	camera = Spawn( "script_model", %CAMERA% );
+	camera.angles = engine.angles + ( 0, -10, 0 );
+	camera LinkTo( engine );
+	engine.killCamEnt = camera;
+	engine.killer = Spawn( "script_model", engine.origin ); // no killcam when the killer is the inflictor
+	engine.killer LinkTo( engine );
 }
 
 function run_train()
@@ -230,6 +293,7 @@ function run_train()
 	add_train_path();
 	level.train_cars = [];
 	add_train_cars();
+	add_train_camera( level.train_cars[ 0 ] );
 	level.train_gates = GetEntArray( "train_gate_rail", "targetname" );
 	clips = GetEntArray( "train_gate_rail_brush", "targetname" );
 	for ( i = 0; i < level.train_gates.size; i++ )
@@ -237,6 +301,7 @@ function run_train()
 		gate = level.train_gates[ i ];
 		gate.start_origin = gate.origin;
 		gate.delay = 0.05 * ( i + 1 );
+		gate.disableFinalKillcam = true;
 		gate.clip = ArrayGetClosest( gate.origin, clips );
 		if ( isdefined( gate.clip ) )
 		{
@@ -331,6 +396,7 @@ function drive_train()
 		level.train_cars[ i ].first_frame = Int( delay / 0.05 + 0.5 );
 	}
 
+	level.train_cars[ 0 ].killCamEnt.startTime = GetTime();
 	last_frame = level.train_cars[ level.train_cars.size - 1 ].first_frame + level.train_origins.size;
 	gate_frame = level.train_cars[ level.train_cars.size - 1 ].first_frame + 210;
 	for ( frame = 0; frame <= last_frame || frame < gate_frame; frame++ )
@@ -342,10 +408,7 @@ function drive_train()
 		}
 
 		hit_train_players();
-		if ( frame % 2 == 0 )
-		{
-			hit_train_entities( level.train_cars[ 0 ] );
-		}
+		hit_train_entities( level.train_cars[ 0 ] );
 
 		wait 0.05;
 	}
@@ -364,6 +427,7 @@ function move_train_car( place )
 		self.is_driving = false;
 		self StopLoopSound( 0.2 );
 		self PlaySound( "amb_train_end" );
+		self clientfield::set( "train_move", 0 );
 		return;
 	}
 
@@ -373,6 +437,7 @@ function move_train_car( place )
 		self.angles = level.train_angles[ 0 ];
 		self.is_driving = true;
 		self PlayLoopSound( self.sound );
+		self clientfield::set( "train_move", 1 );
 		return;
 	}
 
@@ -426,7 +491,7 @@ function hit_train_players()
 			continue;
 		}
 
-		player DoDamage( player.health * 2, car.origin, car, car, "none", "MOD_CRUSH" );
+		player DoDamage( player.health * 2, car.origin, isdefined( car.killer ) ? car.killer : car, car, "none", "MOD_CRUSH" );
 		if ( IsAlive( player ) )
 		{
 			player Suicide();
@@ -447,7 +512,7 @@ function hit_train_entities( engine )
 		entity = entities[ i ];
 		if ( isdefined( entity ) && !IsPlayer( entity ) && entity != engine && isdefined( entity.health ) && entity.health > 0 && engine is_in_train_car( entity.origin, 4, 4 ) )
 		{
-			entity DoDamage( entity.health * 2, engine.origin + ( 0, 0, 1 ), engine, engine, "none", "MOD_CRUSH" );
+			entity DoDamage( isdefined( entity.detonated ) ? 100 : entity.health * 2, engine.origin + ( 0, 0, 1 ), engine, engine, "none", "MOD_UNKNOWN" );
 		}
 	}
 
@@ -456,10 +521,36 @@ function hit_train_entities( engine )
 	{
 		if ( engine is_in_train_car( crates[ i ].origin, 20, 40 ) )
 		{
-			PlaySoundAtPosition( "wpn_frag_explode", crates[ i ].origin );
+%CRATE_EFFECT%			PlaySoundAtPosition( "wpn_frag_explode", crates[ i ].origin );
 			crates[ i ] supplydrop::crateDelete( false );
 		}
 	}
+
+	if ( level.gametype != "ctf" )
+	{
+		return;
+	}
+
+	for ( i = 0; i < level.flags.size; i++ )
+	{
+		flag = level.flags[ i ];
+		if ( !isdefined( flag.carrier ) && flag.curOrigin != flag.trigger.baseOrigin && engine is_in_train_car( flag.visuals[ 0 ].origin, 15, 60 ) )
+		{
+			flag return_train_flag();
+		}
+	}
+}
+
+function return_train_flag() // as returnFlag in ctf.gsc
+{
+	team = self gameobjects::get_owner_team();
+	other_team = util::getOtherTeam( team );
+	globallogic_audio::play_2d_on_team( "mpl_flagreturn_sting", team );
+	globallogic_audio::play_2d_on_team( "mpl_flagreturn_sting", other_team );
+	self gameobjects::return_home();
+	self gameobjects::set_visible_team( "any" );
+	globallogic_audio::leader_dialog( "ctfFriendlyFlagReturned", team, undefined, "ctf_flag" );
+	globallogic_audio::leader_dialog( "ctfEnemyFlagReturned", other_team, undefined, "ctf_flag_enemy" );
 }
 
 function move_train_gates( opens )
@@ -517,11 +608,45 @@ function crush_at_train_gate( opens )
 				entity DoDamage( entity.health * 2, self.origin + ( 0, 0, 1 ), self, self, "none", "MOD_CRUSH" );
 			}
 		}
+
+		corpses = GetCorpseArray();
+		for ( i = 0; i < corpses.size; i++ )
+		{
+			if ( DistanceSquared( corpses[ i ].origin, self.origin ) < 10000 )
+			{
+				corpses[ i ] Delete();
+			}
+		}
+
+		if ( level.gametype != "ctf" )
+		{
+			continue;
+		}
+
+		for ( i = 0; i < level.flags.size; i++ )
+		{
+			flag = level.flags[ i ];
+			if ( !isdefined( flag.carrier ) && flag.visuals[ 0 ] IsTouching( self.clip ) )
+			{
+				flag return_train_flag();
+			}
+		}
 	}
 }
 )";
 
 		constexpr auto client_script = R"(
+function set_train_rumble( client, old_value, new_value, is_new, is_first, field, was_jump )
+{
+	if ( new_value )
+	{
+		self PlayRumbleLoopOnEntity( client, "%RUMBLE%" );
+		return;
+	}
+
+	self StopRumble( client, "%RUMBLE%" );
+}
+
 function set_train_dust( client, old_value, new_value, is_new, is_first, field, was_jump )
 {
 	if ( isdefined( self.train_dust ) )
@@ -651,14 +776,14 @@ function watch_train_effects( event )
 			replace(result.server, key, name);
 		}
 
+		const auto camera = mapents::find_named_entity(entities, "train_killcam_pos");
+		replace(result.server, "%CAMERA%", make_vector(camera.empty() ? nodes[0].origin : mapents::parse_origin(mapents::find_value(camera, "origin"))));
+		const auto crate = dump_effect(crate_effect, zonetool::t7::BGCACHE_SERVER_FX);
+		replace(result.server, "%CRATE_EFFECT%", crate.empty() ? "" : std::format("\t\t\tPlayFX( \"{}\", crates[ i ].origin );\n", crate));
+
 		result.client = client_script;
-		const auto* dust = static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name({dust_effect})));
-		const auto dust_name = dust ? fx::dump(dust) : std::string{};
-		replace(result.client, "%DUST%", dust_name);
-		if (!dust_name.empty())
-		{
-			add_run_time_asset(zonetool::t7::BGCACHE_CLIENT_FX, dust_name);
-		}
+		replace(result.client, "%DUST%", dump_effect(dust_effect, zonetool::t7::BGCACHE_CLIENT_FX));
+		replace(result.client, "%RUMBLE%", dump_rumble(rumble_name));
 
 		auto placed_count = 0ull;
 		result.client += "\nfunction add_train_effects()\n{\n\tlevel.train_effects = [];\n";
