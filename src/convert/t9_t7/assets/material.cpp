@@ -129,20 +129,26 @@ namespace zonetool::t9::converter::t7::material
 			return kind == "wc/" && donors.contains(name) ? name : std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
 		}
 
-		bool has_emissive_map(const Material* asset)
+		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
+
+		const MaterialTextureDef* find_emissive_texture(const Material* asset) // TODO: scrolling and flipbook screens stand still
 		{
-			for (auto i = 0; asset->textureTable && i < asset->textureCount; i++)
+			for (const auto slot : {TEXTURE_SLOT_EMISSIVE_MAP, TEXTURE_SLOT_EMISSIVE_MAP1, TEXTURE_SLOT_EMISSIVE_MAP0})
 			{
-				if (asset->textureTable[i].slot == TEXTURE_SLOT_EMISSIVE_MAP)
+				if (const auto* texture = find_texture(asset, slot))
 				{
-					return true;
+					return texture;
 				}
 			}
 
-			return false;
+			return nullptr;
 		}
 
-		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
+		bool has_emissive_map(const Material* asset)
+		{
+			return find_emissive_texture(asset) != nullptr;
+		}
+
 		bool has_swapped_color_and_normal(const Material* asset);
 
 		const MaterialTechniqueSet* resolve_techset(const Material* asset)
@@ -1466,7 +1472,8 @@ namespace zonetool::t9::converter::t7::material
 			{
 				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
-				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP) : slot;
+				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
+					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				if (std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
 					[converted_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == converted_slot; }))
 				{
@@ -1620,6 +1627,7 @@ namespace zonetool::t9::converter::t7::material
 				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
+					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)
 					: find_texture(asset, texture.nameHash);
 				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{

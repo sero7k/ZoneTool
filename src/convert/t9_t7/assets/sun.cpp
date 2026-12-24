@@ -1202,7 +1202,7 @@ namespace zonetool::t9::converter::t7::sun
 				return light;
 			}
 
-			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
+			const auto ev = std::clamp(std::log2(2.0f * light * get_look().meter) + 3.0f, state.exposureEvMin, state.exposureEvMax);
 			return std::exp2(ev + get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // 0x7ff6e094b161, the curve weight only mixes in the adapted value
 		}
 
@@ -2062,7 +2062,52 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
-		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
+		rgb get_sun_cookie(const LightingVolume& volume, const unsigned int state) // TODO: BO3 has no moving cloud shadows, the mean of the picture
+		{
+			rgb result{1.0f, 1.0f, 1.0f};
+			const auto* source = volume.images[state];
+			const auto intensity = volume.states[state].sunCookieIntensity;
+			if (!source || intensity <= 0.0f)
+			{
+				return result;
+			}
+
+			if (zonetool::t9::image::is_placeholder(source))
+			{
+				source = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(source->name)));
+			}
+
+			const auto image = source ? zonetool::t9::load_image(source) : std::nullopt;
+			DirectX::ScratchImage texels;
+			if (!image || FAILED(DirectX::IsCompressed(image->GetMetadata().format)
+				? DirectX::Decompress(*image->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)
+				: DirectX::Convert(*image->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, 0.0f, texels)))
+			{
+				ZONETOOL_WARNING("cannot read the cloud shadow \"%s\", the sun stays without it", xhash_name(volume.images[state]->name).data());
+				return result;
+			}
+
+			std::array<double, 3> sum{};
+			const auto count = texels.GetPixelsSize() / 16;
+			const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
+			for (auto i = 0u; i < count * 4; i++)
+			{
+				if (i % 4 != 3)
+				{
+					sum[i % 4] += values[i];
+				}
+			}
+
+			for (auto c = 0; c < 3; c++)
+			{
+				result[c] = 1.0f + intensity * (static_cast<float>(sum[c] / static_cast<double>(count)) - 1.0f);
+			}
+
+			ZONETOOL_INFO("cloud shadow of the sun \"%s\": intensity %g, mean %g %g %g", xhash_name(source->name).data(), intensity, result[0], result[1], result[2]);
+			return result;
+		}
+
+		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const rgb& cookie, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
 			sun.shadowBiasScale = 1.0f;
@@ -2076,6 +2121,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.yaw = state.sunYaw;
 			auto light = get_sun_light(state);
 			std::ranges::transform(light, get_look().sun_light, light.begin(), [](const float value, const float match) { return value * match * get_look().direct_light; });
+			std::ranges::transform(light, cookie, light.begin(), std::multiplies{});
 			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
 			{
@@ -2292,10 +2338,11 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const auto sun_light = get_sun_light(volume->states[0]);
+		const auto cookie = get_sun_cookie(*volume, 0);
 		sea::sea_light result{};
 		for (auto c = 0; c < 3; c++)
 		{
-			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
+			const auto sun = sun_light[c] * cookie[c] * get_look().sun_light[c] * get_look().direct_light;
 			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
 		}
@@ -2370,7 +2417,7 @@ namespace zonetool::t9::converter::t7::sun
 		std::iota(main.lights, main.lights + light_count, static_cast<target::ushort>(0));
 		if (source_state)
 		{
-			set_sun(main.sun, *source_state, center);
+			set_sun(main.sun, *source_state, get_sun_cookie(lighting->volumes[0], 0), center);
 		}
 
 		const LightingVolumeGroup* probe_group = nullptr;
