@@ -493,7 +493,8 @@ namespace zonetool::t9
 			const auto placements = reinterpret_cast<const StaticModelPlacement*>(instances + count);
 			for (auto i = 0u; i < count; i++)
 			{
-				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex, instances[i].materialOverride, static_cast<std::uint32_t>(models.size())});
+				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex, instances[i].materialOverride, static_cast<std::uint32_t>(models.size()),
+					instances[i].group, instances[i].flags});
 			}
 		}
 	}
@@ -607,13 +608,13 @@ namespace zonetool::t9
 
 	void districts::dump(Districts* asset)
 	{
-		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index\n";
-		for (const auto& [model, placement, deformation_index, material_override, index] : read_static_models(asset))
+		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index,group,flags\n";
+		for (const auto& [model, placement, deformation_index, material_override, index, group, flags] : read_static_models(asset))
 		{
-			text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", xhash_name(model), placement.origin[0], placement.origin[1], placement.origin[2],
+			text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", xhash_name(model), placement.origin[0], placement.origin[1], placement.origin[2],
 				placement.quat[0], placement.quat[1], placement.quat[2], placement.quat[3], placement.scale,
 				placement.mins[0], placement.mins[1], placement.mins[2], placement.maxs[0], placement.maxs[1], placement.maxs[2],
-				static_cast<std::int32_t>(deformation_index));
+				static_cast<std::int32_t>(deformation_index), group, flags);
 		}
 
 		filesystem::file file("maps/" + xhash_name(asset->name) + ".smodels.csv");

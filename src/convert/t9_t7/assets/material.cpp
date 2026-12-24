@@ -519,6 +519,67 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		std::string add_patched_techset(const std::string& donor_name, const std::string_view suffix, const std::function<std::optional<std::vector<std::uint8_t>>(std::span<const std::uint8_t>)>& patch)
+		{
+			const auto name = std::string(donor_name).insert(donor_name.find('#'), suffix);
+			const auto donor = stock_techsets.find(donor_name);
+			if (donors.contains(name) || donor == stock_techsets.end())
+			{
+				return donors.contains(name) ? name : donor_name;
+			}
+
+			static utils::memory::allocator allocator;
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *donor->second;
+			techset->name = allocator.duplicate_string(name);
+			auto patched_count = 0u;
+			for (auto k = 0u; k < std::size(techset->techniques); k++)
+			{
+				if (!techset->techniques[k])
+				{
+					continue;
+				}
+
+				auto* technique = allocator.allocate<target::MaterialTechnique>();
+				*technique = *techset->techniques[k];
+				technique->name = allocator.duplicate_string(std::format("{}.{}", name, k));
+				techset->techniques[k] = technique;
+				for (auto& method : technique->drawMethods)
+				{
+					if (!method.pixelShader)
+					{
+						continue;
+					}
+
+					const auto& source = method.pixelShader->prog.loadDef;
+					const auto program = patch({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize});
+					if (!program)
+					{
+						continue;
+					}
+
+					patched_count++;
+					method.pixelShader = allocator.allocate<target::MaterialPixelShader>(); // one for each method (sub_141CD4550)
+					method.pixelShader->name = allocator.duplicate_string(std::format("{}_{}_ps", name, k));
+					auto& definition = method.pixelShader->prog.loadDef;
+					definition.program = allocator.allocate_array<target::byte>(program->size());
+					std::memcpy(definition.program, program->data(), program->size());
+					definition.programSize = static_cast<target::uint>(program->size());
+				}
+			}
+
+			if (!patched_count)
+			{
+				ZONETOOL_WARNING("techset \"%s\": its pixel shaders cannot take the patch \"%s\"", donor_name.data(), suffix.data());
+				return donor_name;
+			}
+
+			donors.emplace(name, donors.at(donor_name));
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+			return name;
+		}
+
 		std::vector<std::uint32_t> get_layer_registers(const target::MaterialDrawMethod& method)
 		{
 			std::vector<std::uint32_t> registers;
@@ -771,6 +832,33 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		std::string get_glass_techset(const std::string_view kind, const Material* asset)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto backscatter = find_constant_value<std::array<float, 3>>(asset, instance, "backscatterTint");
+			if (backscatter && std::ranges::max(*backscatter) > 0.0f)
+			{
+				const auto backlit = std::string(kind) + "glass_backlit" + get_techset_hash(kind);
+				if (kind == "wc/" && !donors.contains(backlit))
+				{
+					load_donor_zones({"mp_havoc"});
+				}
+
+				if (donors.contains(backlit))
+				{
+					return backlit;
+				}
+			}
+
+			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
+			if (const auto mirror = has_mirror ? find_donor_techset(kind, "lit_transparent", asset) : ""; mirror.contains("_advanced"))
+			{
+				return add_patched_techset(mirror, "_glazed", shader_patch::glaze);
+			}
+
+			return std::string(kind) + "glass" + get_techset_hash(kind);
+		}
+
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
@@ -796,7 +884,7 @@ namespace zonetool::t9::converter::t7::material
 			case world_list::water:
 				return get_water_techset(kind);
 			case world_list::trans:
-				return std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
+				return get_glass_techset(kind, asset);
 			default:
 				return get_opaque_donor_techset(kind, asset);
 			}
@@ -1122,12 +1210,17 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
-			const std::optional<float> hdr_scale, utils::memory::allocator& allocator)
+			const std::optional<float> hdr_scale, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
 			const auto instance = read_material_instance(asset);
 			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
 			write_constants(techset_name, converted, [&](const dxil::cbuffer_field& field, const shader_stage stage)
 			{
+				if (turn && field.name == "uvScroll")
+				{
+					return std::vector(turn->begin(), turn->end());
+				}
+
 				return hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
 			}, allocator);
 		}
@@ -1428,7 +1521,8 @@ namespace zonetool::t9::converter::t7::material
 			return false;
 		}
 
-		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {})
+		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {},
+			const std::optional<std::array<float, 2>>& turn = {})
 		{
 			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
 			{
@@ -1464,7 +1558,7 @@ namespace zonetool::t9::converter::t7::material
 			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(donor->first), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
-			convert_constants(asset, donor->second, donor->first, converted, effect ? std::optional(effect->hdr_scale) : std::nullopt, allocator);
+			convert_constants(asset, donor->second, donor->first, converted, effect ? std::optional(effect->hdr_scale) : std::nullopt, turn, allocator);
 
 			const auto layered = donor->first.find("micro_tile") != std::string::npos;
 			const auto roughening = effect ? std::nullopt : get_normal_roughening(asset);
@@ -1741,7 +1835,7 @@ namespace zonetool::t9::converter::t7::material
 		const auto sky_scale = source ? find_constant_value<float>(source, {}, "skyScale") : std::nullopt;
 		if (sky_scale)
 		{
-			convert_constants(source, donor->second, techset, converted, std::nullopt, allocator);
+			convert_constants(source, donor->second, techset, converted, std::nullopt, std::nullopt, allocator);
 			ZONETOOL_INFO("map \"%s\": sky scale %g, stock %g", map_name.data(), *sky_scale, find_target_constant(donor->second, techset, "skyScale").value_or(0.0f));
 		}
 		else
@@ -2368,11 +2462,23 @@ namespace zonetool::t9::converter::t7::material
 		return convert(&asset, "wc/mtl_t9_cable", find_donor_techset("wc/", "lit", &asset), nullptr, image::dump_flat_color({0.02f, 0.02f, 0.02f}, 1.0f));
 	}
 
-	std::string dump_volume_decal(const Material* source)
+	std::string dump_volume_decal(const Material* source, const float degrees)
 	{
 		const auto* asset = resolve(source);
 		const auto techset = get_donor_techset("vd/", asset, world_list::decal);
-		return techset.empty() ? std::string() : convert(asset, "vd/" + xhash_name(asset->name), techset);
+		if (techset.empty())
+		{
+			return {};
+		}
+
+		const auto name = "vd/" + xhash_name(asset->name);
+		if (degrees == 0.0f)
+		{
+			return convert(asset, name, techset);
+		}
+
+		const auto radians = degrees * std::numbers::pi_v<float> / 180.0f;
+		return convert(asset, std::format("{}_turn{}", name, std::lround(degrees * 10.0f)), add_patched_techset(techset, "_turned", shader_patch::turn_decal), nullptr, {}, std::array{std::cos(radians), std::sin(radians)});
 	}
 
 	effect_settings get_effect_settings(const Material* source)
