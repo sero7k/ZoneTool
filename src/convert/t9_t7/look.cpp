@@ -22,6 +22,7 @@ namespace zonetool::t9::converter::t7
 				{"sun_green", &settings.sun_light[1]},
 				{"sun_blue", &settings.sun_light[2]},
 				{"direct_light", &settings.direct_light},
+				{"meter", &settings.meter},
 				{"sun_haze", &settings.sun_haze},
 				{"highlight_knee", &settings.highlight_knee},
 				{"highlight_range", &settings.highlight_range},

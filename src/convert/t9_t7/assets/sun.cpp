@@ -1202,7 +1202,7 @@ namespace zonetool::t9::converter::t7::sun
 				return light;
 			}
 
-			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
+			const auto ev = std::clamp(std::log2(2.0f * light * get_look().meter) + 3.0f, state.exposureEvMin, state.exposureEvMax);
 			return std::exp2(ev + get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // 0x7ff6e094b161, the curve weight only mixes in the adapted value
 		}
 
