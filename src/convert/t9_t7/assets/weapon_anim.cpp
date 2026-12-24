@@ -649,7 +649,7 @@ namespace zonetool::t9::converter::t7::weapon_anim
 
 		if (!arms)
 		{
-			ZONETOOL_WARNING("BO3 has no view arms");
+			ZONETOOL_WARNING("BO3 has no view arms for \"%s\"", xhash_name(source->name).data());
 			return {};
 		}
 
