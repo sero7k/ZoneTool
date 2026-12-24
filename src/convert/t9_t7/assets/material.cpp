@@ -1518,6 +1518,12 @@ namespace zonetool::t9::converter::t7::material
 		return name;
 	}
 
+	float get_sky_scale(const XModel* model)
+	{
+		const auto* source = find_first_material(model);
+		return source ? find_constant_value<float>(source, {}, "skyScale").value_or(1.0f) : 1.0f;
+	}
+
 	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model) // TODO: stock BO3 sky techset, convert natively
 	{
 		const auto name = std::format("mc/mtl_skybox_{}", map_name);
