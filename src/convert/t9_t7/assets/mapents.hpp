@@ -98,6 +98,7 @@ namespace zonetool::t9::converter::t7::mapents
 	void set_value(entity& entity, const std::string& key, const std::string& value);
 	std::array<float, 3> parse_origin(std::string_view text);
 	std::vector<entity> find_objectives(const EntityList* entities, const TriggerList* triggers);
+	std::optional<std::array<float, 2>> find_spawn_heights(const EntityList* entities);
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
 	std::string find_lut_name(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);

@@ -1320,6 +1320,13 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			const auto heights = mapents::find_spawn_heights(entities);
+			if (heights && maxs[2] - mins[2] > 5 * reach) // no camera is that far above or below the players
+			{
+				mins[2] = std::max(mins[2], (*heights)[0] - reach);
+				maxs[2] = std::min(maxs[2], (*heights)[1] + reach);
+			}
+
 			std::vector<exposure::triangle> triangles;
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material* material, const minimap::scene_part)
 			{

@@ -1079,6 +1079,21 @@ namespace zonetool::t9::converter::t7::mapents
 		return {};
 	}
 
+	std::optional<std::array<float, 2>> find_spawn_heights(const EntityList* entities)
+	{
+		std::array<float, 2> heights{FLT_MAX, -FLT_MAX};
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "classname").contains("spawn") && !find_value(entity, "origin").empty())
+			{
+				const auto height = parse_origin(find_value(entity, "origin"))[2];
+				heights = {std::min(heights[0], height), std::max(heights[1], height)};
+			}
+		}
+
+		return heights[0] <= heights[1] ? std::optional(heights) : std::nullopt;
+	}
+
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities)
 	{
 		std::vector<std::array<float, 3>> corners;
