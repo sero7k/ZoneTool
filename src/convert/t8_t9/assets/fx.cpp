@@ -203,7 +203,7 @@ namespace zonetool::t8::converter::t9::fx
 			converted.zFeather = elem.zFeather;
 			converted.falloffBeginAngle = elem.falloffBeginAngle;
 			converted.falloffEndAngle = elem.falloffEndAngle;
-			converted.tintIndex = elem.tintIndex; // TODO: the T8 tint table
+			converted.tintIndex = elem.tintIndex;
 			converted.windInfluence = elem.windInfluence;
 			converted.hdrScale = elem.hdrScale;
 			converted.levelsInputMin = elem.levelsInputMin;

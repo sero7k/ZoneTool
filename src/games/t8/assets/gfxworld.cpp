@@ -386,7 +386,7 @@ namespace zonetool::t8
 		read_lists(reader, asset->unknown1668, 3);
 		read_lists(reader, asset->unknown1688, 3);
 		read_lists(reader, asset->unknown16A8, 3);
-		read_list(reader, asset->unknown1758, 3);
+		read_list(reader, asset->effectTints, 3);
 		read_lists(reader, asset->unknown1798, 3);
 		read_list(reader, asset->unknown17D8, 3);
 		read_list(reader, asset->unknown17E8, 3);
@@ -405,7 +405,7 @@ namespace zonetool::t8
 
 		reader.read_array(asset->blocks[0], 0, asset->unknown1788.count);
 		reader.read_array(asset->blocks[1], 0, asset->unknown17D8.count);
-		reader.read_array(asset->blocks[2], 0, asset->unknown1758.count);
+		reader.read_array(asset->blocks[2], 0, asset->effectTints.count);
 		reader.read_array(asset->blocks[3], 0, asset->unknown1958.count);
 		reader.read_array(asset->blocks[4], 0, asset->unknown1A28.count);
 

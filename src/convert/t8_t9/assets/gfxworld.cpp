@@ -148,6 +148,12 @@ namespace zonetool::t8::converter::t9::gfxworld
 			std::ranges::fill(category.defaultRecords, std::uint16_t{0xFFFF});
 		}
 
+		constexpr auto effect_tint_category = 6;
+		static_assert(sizeof(GfxWorldEffectTints) == sizeof(target::GfxWorldEffectTints));
+		world->effectTints.count = source->effectTints.count;
+		world->effectTints.values = reinterpret_cast<target::GfxWorldEffectTints*>(source->effectTints.values);
+		std::ranges::copy(source->defaultEffectTints, world->cellData.categories[effect_tint_category].defaultRecords);
+
 		convert_surfaces(source, world, assets);
 		convert_decals(source, world, assets);
 

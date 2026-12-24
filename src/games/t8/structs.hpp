@@ -1995,6 +1995,11 @@ namespace zonetool::t8
 		char unknown38[0x30];
 	};
 
+	struct GfxWorldEffectTints
+	{
+		float colors[32][4];
+	};
+
 	struct GfxWorld
 	{
 		XHash name;
@@ -2031,8 +2036,9 @@ namespace zonetool::t8
 		GfxArray<std::uint8_t[0xB0]> unknown1668[2];
 		GfxArray<std::uint8_t[0xC4]> unknown1688[2];
 		GfxArray<std::uint8_t[0xB4]> unknown16A8[2];
-		char unknown16C8[0x90];
-		GfxArray<std::uint8_t[0x200]> unknown1758;
+		std::uint32_t defaultEffectTints[4]; // one for each light state
+		char unknown16D8[0x80];
+		GfxArray<GfxWorldEffectTints> effectTints;
 		GfxArray<std::uint8_t[0xB4]> unknown1768[2];
 		GfxArray<std::uint8_t[0x54]> unknown1788;
 		GfxArray<std::uint8_t[0xB4]> unknown1798[4];
