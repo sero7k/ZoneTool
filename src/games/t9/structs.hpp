@@ -4994,7 +4994,10 @@ namespace zonetool::t9
 		char __pad0[0x8];
 		char* string0;
 		char* string1;
-		char __pad1[0x470];
+		XHash displayName;
+		XHash name;
+		XHash ammoType;
+		char __pad1[0x458];
 		std::uint64_t entryCount;
 		WeaponTunablesEntry* entries;
 		char __pad2[0x118];
