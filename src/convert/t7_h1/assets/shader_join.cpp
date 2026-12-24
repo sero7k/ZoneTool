@@ -269,6 +269,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::map<std::uint32_t, std::vector<surface_input>> surface_inputs_;
 			std::set<std::uint32_t> read_inputs_;
 			bool reads_face_ = false;
+			instruction_t face_declaration_; // H1 fronts are clockwise too (0x1405DE7B0)
 			bool reads_position_ = false;
 
 			std::uint32_t light_temps_ = 0;
@@ -468,6 +469,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					break;
 				case D3D10_SB_OPCODE_DCL_INPUT_PS_SGV:
 					this->reads_face_ = true;
+					this->face_declaration_ = instruction;
 					break;
 				case D3D10_SB_OPCODE_DCL_INPUT_PS:
 					this->read_inputs_.insert(declared_slot(instruction));
@@ -1079,12 +1081,17 @@ namespace zonetool::t7::converter::h1::shader_join
 
 				if (this->reads_face_)
 				{
-					auto front = literal(0.0f);
-					for (auto& value : front.immediate_values)
+					auto& signature = this->light_.get_signatures()[input_signature];
+					std::uint32_t slot = 0;
+					for (const auto& element : signature)
 					{
-						value.uint32 = std::numeric_limits<std::uint32_t>::max();
+						slot = std::max(slot, element.register_ + 1);
 					}
-					this->inputs_code_.mov(this->face_, 15, front);
+
+					signature.push_back({"SV_IsFrontFace", 0, 0, alys::shader::FFACE, alys::shader::format_uint, slot, 1, 1});
+					index_of(this->face_declaration_.operands.at(0)) = slot;
+					this->declarations_.insert(this->declarations_.begin(), this->face_declaration_);
+					this->inputs_code_.mov(this->face_, 15, source(input, slot, "xxxx"));
 				}
 			}
 

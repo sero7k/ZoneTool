@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
+#include "shader_join/water_surface.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
 #include <iw7_h1/assets/material/state_bits.hpp>
@@ -122,6 +123,37 @@ namespace zonetool::t7::converter::h1::material
 			});
 		}
 
+		std::string make_water(const std::string& source, const shader_eval::program& program)
+		{
+			const auto find_slot = [&](const char* name, const std::uint32_t type)
+			{
+				const auto* binding = program.find_binding(name, type);
+				if (!binding)
+				{
+					throw std::runtime_error(std::format("the water shader has no \"{}\"", name));
+				}
+
+				return binding->bind_point;
+			};
+			const auto find_row = [&](const char* buffer, const char* name)
+			{
+				const auto* desc = program.find_cbuffer(buffer);
+				for (auto i = 0u; desc && i < desc->variables.size(); i++)
+				{
+					if (desc->variables[i].name == name)
+					{
+						return desc->variables[i].offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+					}
+				}
+
+				throw std::runtime_error(std::format("the water shader has no constant \"{}\"", name));
+			};
+
+			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
+				find_row("PerSceneConsts", "gameTime"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
+				find_row("$Globals", "controlVar0")});
+		}
+
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
 			const auto [entry, inserted] = shaders.try_emplace(shader);
@@ -132,6 +164,13 @@ namespace zonetool::t7::converter::h1::material
 				{
 					const std::string source(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
 					auto program = shader_eval::program::parse(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+					if (bake::bo3_template(asset).starts_with("water_shore_flow"))
+					{
+						entry->second.bytecode = make_water(source, *program);
+						entry->second.program = std::move(program);
+						return entry->second;
+					}
+
 					if (!is_unlit(asset, *program))
 					{
 						shaders.erase(entry);
@@ -726,7 +765,7 @@ namespace zonetool::t7::converter::h1::material
 
 			target::Material material{};
 			material.info.name = name.data();
-			material.info.sortKey = target::MTL_SORTKEY_DECAL_STATIC;
+			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
 			material.cameraRegion = target::CAMERA_REGION_NONE;
 			material.techniqueSet = &techset;
 			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
