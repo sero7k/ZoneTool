@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "surfaces.hpp"
 
+#include <t7_iw7/assets/material_texture.hpp>
 #include <t7_iw7/assets/volume_decals.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/world_material_bake.hpp>
@@ -67,17 +68,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 		}
 
-		bool casts_shadow(const Material* material, std::unordered_map<const Material*, bool>& known)
-		{
-			const auto [entry, added] = known.try_emplace(material);
-			if (added)
-			{
-				entry->second = (material->info.gameFlags & material_casts_shadow) && !bake::shadow_discarded(material);
-			}
-
-			return entry->second;
-		}
-
 		std::string_view get_base_name(const std::string_view name)
 		{
 			return name.substr(name.find('/') + 1);
@@ -100,10 +90,14 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 	}
 
+	bool casts_shadow(const Material* material)
+	{
+		return (material->info.gameFlags & material_casts_shadow) && !bake::shadow_discarded(material);
+	}
+
 	void add_surfaces(world_build& build)
 	{
 		const auto* world = build.source.gfx_world;
-		std::unordered_map<const Material*, bool> shadow_materials;
 		for (auto model = 0; model < world->modelCount; model++)
 		{
 			const auto& brush = world->models[model];
@@ -126,7 +120,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
-				surface.casts_sun_shadow = (source.flags & surface_casts_shadow) && casts_shadow(source.material, shadow_materials);
+				surface.casts_sun_shadow = (source.flags & surface_casts_shadow) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
 				build.surfaces.emplace_back(std::move(surface));
 			}
