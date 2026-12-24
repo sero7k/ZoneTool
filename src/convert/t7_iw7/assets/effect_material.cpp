@@ -42,7 +42,7 @@ namespace zonetool::t7
 			{
 				const auto center = [](const FxFloatRange& range) { return range.base + range.amplitude * 0.5f; };
 				const auto first = std::max(elem->fadeOutRange.amplitude != 0.0f ? center(elem->fadeOutRange) : 0.0f, 32.0f);
-				const auto last = std::max(elem->fadeInRange.amplitude != 0.0f ? center(elem->fadeInRange) : 0.0f, first * 2.0f);
+				const auto last = std::max(elem->fadeInRange.amplitude != 0.0f ? center(elem->fadeInRange) : 1024.0f, first * 2.0f);
 				return (last - first) / std::log(last / first);
 			}
 
