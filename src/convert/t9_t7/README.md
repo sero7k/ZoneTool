@@ -106,9 +106,8 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Glow of the sky round the sun, 0.03 of what is above 6 medians | `sun_glow` |
 | Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
-| Exposure, 1.47 times the metered light, more in the shade. Cold War shows the same mean light on Standoff, Nuketown, Raid and Hijacked, 31 pictures | `exposure` |
+| Exposure, 1.95 times the metered light, less near the lowest exposure. Cold War shows the same mean light on Standoff, Nuketown, Raid and Hijacked, 31 pictures | `exposure` |
 | Haze round the sun, 0.35 | `sun_haze` |
-| Darker shade, power 0.3 and limit 1.8 | `shade`, `shade_limit` |
 | Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
