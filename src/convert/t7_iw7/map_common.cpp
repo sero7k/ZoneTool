@@ -1750,6 +1750,10 @@ rotate_object()
 			std::unordered_set<const XModel*> split_collision;
 			std::unordered_set<const XModel*> collision_only;
 			auto* gfx_world = pending_gfxworld.get();
+			if (gfx_world)
+			{
+				gfxworld::split_large_surfaces(gfx_world, model_memory);
+			}
 
 			std::vector<std::string> model_rows;
 			std::vector<std::string> map_rows;

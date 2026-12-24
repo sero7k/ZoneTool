@@ -2427,6 +2427,85 @@ namespace zonetool::t7
 				umbra_play_areas = std::move(areas);
 			}
 
+			void split_large_surfaces(GfxWorld* asset, utils::memory::allocator& allocator)
+			{
+				constexpr auto max_triangles = 0xFFFFu / 3; // the lightmap charts can give each corner its own vertex
+				const auto surface_count = static_cast<unsigned int>(asset->surfaceCount);
+				const auto static_count = asset->dpvs.staticSurfaceCount;
+				std::vector<GfxSurface> surfaces;
+				std::vector<unsigned int> first(surface_count + 1);
+				auto split = 0u;
+				for (auto s = 0u; s < surface_count; s++)
+				{
+					first[s] = static_cast<unsigned int>(surfaces.size());
+					const auto& source = asset->dpvs.surfaces[s];
+					auto done = 0u;
+					do
+					{
+						auto& part = surfaces.emplace_back(source);
+						part.tris.baseIndex = source.tris.baseIndex + static_cast<int>(done * 3);
+						part.tris.triCount = static_cast<unsigned short>(std::min(source.tris.triCount - done, max_triangles));
+						done += part.tris.triCount;
+					} while (done < source.tris.triCount);
+					split += surfaces.size() - first[s] > 1;
+				}
+				first[surface_count] = static_cast<unsigned int>(surfaces.size());
+				if (!split)
+				{
+					return;
+				}
+
+				std::vector<unsigned int> first_slot(static_count + 1);
+				std::vector<ushort> sorted;
+				for (auto k = 0u; k < static_count; k++)
+				{
+					first_slot[k] = static_cast<unsigned int>(sorted.size());
+					const auto s = asset->dpvs.sortedSurfIndex[k];
+					for (auto part = first[s]; part < first[s + 1]; part++)
+					{
+						sorted.push_back(static_cast<ushort>(part));
+					}
+				}
+				first_slot[static_count] = static_cast<unsigned int>(sorted.size());
+				if (surfaces.size() > 0xFFFF)
+				{
+					ZONETOOL_FATAL("gfxworld: %zu surfaces after the large ones are split", surfaces.size());
+				}
+
+				for (auto c = 0; c < asset->dpvsPlanes.cellCount; c++)
+				{
+					auto& cell = asset->cells[c];
+					for (auto t = 0; cell.aabbTree && t < cell.aabbTreeCount; t++)
+					{
+						auto& tree = cell.aabbTree[t];
+						if (tree.surfaceCount)
+						{
+							const auto end = first_slot[tree.startSurfIndex + tree.surfaceCount];
+							tree.startSurfIndex = static_cast<ushort>(first_slot[tree.startSurfIndex]);
+							tree.surfaceCount = static_cast<ushort>(end - tree.startSurfIndex);
+						}
+					}
+				}
+				for (auto m = 0; m < asset->modelCount; m++)
+				{
+					auto& model = asset->models[m];
+					if (model.surfaceCount && model.startSurfIndex != 0xFFFFFFFF)
+					{
+						const auto end = first[model.startSurfIndex + model.surfaceCount];
+						model.startSurfIndex = first[model.startSurfIndex];
+						model.surfaceCount = end - model.startSurfIndex;
+					}
+				}
+
+				asset->dpvs.surfaces = allocator.allocate_array<GfxSurface>(surfaces.size());
+				std::ranges::copy(surfaces, asset->dpvs.surfaces);
+				asset->dpvs.sortedSurfIndex = allocator.allocate_array<ushort>(sorted.size());
+				std::ranges::copy(sorted, asset->dpvs.sortedSurfIndex);
+				asset->dpvs.staticSurfaceCount = first[static_count];
+				asset->surfaceCount = static_cast<int>(surfaces.size());
+				ZONETOOL_INFO("gfxworld: %u surfaces with more than %u triangles split, %zu surfaces in all", split, max_triangles, surfaces.size());
+			}
+
 			void dump(GfxWorld* asset)
 			{
 				auto* world = convert(asset, persistent_allocator);

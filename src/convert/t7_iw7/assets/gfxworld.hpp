@@ -22,6 +22,7 @@ namespace zonetool::t7
 			};
 
 			zonetool::iw7::GfxWorld* convert(GfxWorld* asset, utils::memory::allocator& allocator);
+			void split_large_surfaces(GfxWorld* asset, utils::memory::allocator& allocator);
 			void dump(GfxWorld* asset);
 
 			void set_umbra_smallest_hole(float units);
