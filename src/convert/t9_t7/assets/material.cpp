@@ -118,6 +118,31 @@ namespace zonetool::t9::converter::t7::material
 
 		constexpr std::string_view weapon_camo_techset = "mc/lit_weapon_camo#e6142445";
 
+		void find_plain_camo() // a stock camo that takes the normal map of the gun
+		{
+			const auto is_plain = [](const target::Material* material)
+			{
+				return std::any_of(material->textureTable, material->textureTable + material->textureCount, [](const target::MaterialTextureDef& texture)
+				{
+					return texture.image && texture.image->name && std::string_view(texture.image->name).ends_with("$camo_base_normal");
+				});
+			};
+
+			auto& donor = donors[std::string(weapon_camo_techset)];
+			for (auto zone = donor_zones.begin(); zone != donor_zones.end() && (!donor || !is_plain(donor)); ++zone)
+			{
+				for (const auto& asset : (*zone)->assets)
+				{
+					const auto* material = static_cast<const target::Material*>(asset.header);
+					if (asset.type == target::ASSET_TYPE_MATERIAL && material->techniqueSet && strip_reference(material->techniqueSet->name) == weapon_camo_techset && is_plain(material))
+					{
+						donor = material;
+						break;
+					}
+				}
+			}
+		}
+
 		std::string get_water_techset(const std::string_view kind)
 		{
 			const std::string name = "wc/lit_water_sim_flow_normal_only_sun_expensive#882572b8";
@@ -2347,6 +2372,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		load_donors();
+		find_plain_camo();
 		return convert(&asset, "mc/" + xhash_name(source->name) + "_camo", std::string(weapon_camo_techset), nullptr, xhash_name(color->image->name));
 	}
 
