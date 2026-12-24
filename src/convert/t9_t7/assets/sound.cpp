@@ -484,9 +484,9 @@ namespace zonetool::t9::converter::t7::sound
 		utils::memory::allocator allocator;
 		auto* converted = allocator.allocate<target::SndBank>();
 		converted->name = allocator.duplicate_string(bank_name);
-		converted->unknown8 = allocator.duplicate_string(map_name);
-		converted->unknown10 = allocator.duplicate_string("all");
-		converted->unknown18 = converted->unknown10;
+		converted->zone = allocator.duplicate_string(map_name);
+		converted->language = allocator.duplicate_string("all");
+		converted->unknown18 = converted->language;
 		converted->aliasCount = static_cast<std::int32_t>(lists.size());
 		converted->alias = allocator.allocate_array<target::SndAliasList>(lists.size());
 
@@ -527,7 +527,7 @@ namespace zonetool::t9::converter::t7::sound
 				alias = *source.alias;
 				alias.name = list.name;
 				alias.id = list.id;
-				alias.unknown10 = nullptr;
+				alias.subtitle = nullptr;
 				alias.secondaryName = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
 				alias.secondaryId = alias.secondaryName ? sound_mix::hash_name(alias.secondaryName) : 0;
 				alias.unknown28 = nullptr;
