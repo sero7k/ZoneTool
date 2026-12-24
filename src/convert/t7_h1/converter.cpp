@@ -1,6 +1,16 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 #include "assets/aipaths.hpp"
+#include "assets/atmosphere.hpp"
+#include "assets/clipmap.hpp"
+#include "assets/comworld.hpp"
+#include "assets/effects.hpp"
+#include "assets/gfxworld.hpp"
+#include "assets/mapents.hpp"
+#include "assets/scripts.hpp"
+#include "assets/sound.hpp"
+#include "assets/xanim.hpp"
+#include "assets/xmodel.hpp"
 
 #include <game.hpp>
 #include <iw7_h1/converter.hpp>
@@ -12,6 +22,27 @@
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
+
+#include <utils/string.hpp>
+
+namespace zonetool::t7::converter::h1
+{
+	std::string bsp_name(const map_source& source)
+	{
+		return std::format("maps/mp/{}.d3dbsp", source.map);
+	}
+
+	void add_csv_row(const std::string_view type, const std::string_view name, const bool referenced)
+	{
+		zonetool::iw7::converter::h1::add_csv_row(type, name, referenced);
+	}
+
+	bool has_module(const std::string_view name)
+	{
+		const auto* modules = iw7::option("direct");
+		return !modules || std::ranges::contains(utils::string::split(modules, '+'), name);
+	}
+}
 
 namespace zonetool::convert::t7_h1
 {
@@ -28,10 +59,7 @@ namespace zonetool::convert::t7_h1
 			bool model;
 		};
 
-		const source::GfxWorld* world;
-		const source::NavMeshData* navmesh;
-		const source::MapEnts* map_ents;
-		std::vector<const source::XModel*> models;
+		target::map_source map;
 		std::vector<const source::Material*> volume_decals;
 		std::vector<used_material> used_materials;
 		std::unordered_set<std::string> names;
@@ -41,24 +69,44 @@ namespace zonetool::convert::t7_h1
 			switch (type)
 			{
 			case source::ASSET_TYPE_GFXWORLD:
-				world = static_cast<const source::GfxWorld*>(header);
+				map.gfx_world = static_cast<const source::GfxWorld*>(header);
+				break;
+			case source::ASSET_TYPE_COMWORLD:
+				map.com_world = static_cast<const source::ComWorld*>(header);
+				break;
+			case source::ASSET_TYPE_CLIPMAP:
+				map.clip_map = static_cast<const source::clipMap_t*>(header);
+				break;
+			case source::ASSET_TYPE_GAMEWORLD:
+				map.game_world = static_cast<const source::GameWorld*>(header);
 				break;
 			case source::ASSET_TYPE_MAP_ENTS:
-				map_ents = static_cast<const source::MapEnts*>(header);
+				map.map_ents = static_cast<const source::MapEnts*>(header);
 				break;
 			case source::ASSET_TYPE_NAVMESH:
-				navmesh = static_cast<const source::NavMeshData*>(header);
+				map.navmesh = static_cast<const source::NavMeshData*>(header);
+				break;
+			case source::ASSET_TYPE_GLASSES:
+				map.glasses = static_cast<const source::Glasses*>(header);
 				break;
 			case source::ASSET_TYPE_XMODEL:
-				models.push_back(static_cast<const source::XModel*>(header));
+				map.models.push_back(static_cast<const source::XModel*>(header));
+				break;
+			case source::ASSET_TYPE_XANIMPARTS:
+				map.anims.push_back(static_cast<const source::XAnimParts*>(header));
+				break;
+			case source::ASSET_TYPE_FX:
+				map.effects.push_back(static_cast<const source::FxEffectDef*>(header));
 				break;
 			case source::ASSET_TYPE_MATERIAL:
-				if (const auto* material = static_cast<const source::Material*>(header); std::string_view(material->name).starts_with("vd/"))
+				map.materials.push_back(static_cast<const source::Material*>(header));
+				if (std::string_view(map.materials.back()->name).starts_with("vd/"))
 				{
-					volume_decals.push_back(material);
+					volume_decals.push_back(map.materials.back());
 				}
 				break;
 			default:
+				map.others.emplace_back(type, header);
 				break;
 			}
 		}
@@ -86,8 +134,9 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
-		void finish(const std::string& zone_name)
+		void dump_materials()
 		{
+			const auto* world = map.gfx_world;
 			if (world)
 			{
 				stage::exposure_zones::build(world);
@@ -104,22 +153,17 @@ namespace zonetool::convert::t7_h1
 				}
 			}
 
-			if (navmesh)
-			{
-				target::aipaths::dump(navmesh, zone_name);
-			}
-
 			for (const auto* material : volume_decals)
 			{
 				add_material(material, material->name, false);
 			}
 
-			for (const auto* model : stage::map::placed_entity_models(map_ents))
+			for (const auto* model : stage::map::placed_entity_models(map.map_ents))
 			{
 				add_model_materials(model);
 			}
 
-			for (const auto* model : models)
+			for (const auto* model : map.models)
 			{
 				add_model_materials(model);
 			}
@@ -130,6 +174,43 @@ namespace zonetool::convert::t7_h1
 			}
 
 			target::material::finish();
+		}
+
+		void finish(const std::string& zone_name)
+		{
+			map.zone = zone_name;
+			map.map = zone_name;
+
+			const std::pair<std::string_view, void(*)()> modules[]
+			{
+				{"materials", dump_materials},
+				{"world", [] { target::gfxworld::dump(map); }},
+				{"lights", [] { target::comworld::dump(map); }},
+				{"atmosphere", [] { target::atmosphere::dump(map); }},
+				{"collision", [] { target::clipmap::dump(map); }},
+				{"paths", []
+				{
+					if (map.navmesh)
+					{
+						target::aipaths::dump(map.navmesh, map.map);
+					}
+				}},
+				{"entities", [] { target::mapents::dump(map); }},
+				{"effects", [] { target::effects::dump(map); }},
+				{"scripts", [] { target::scripts::dump(map); }},
+				{"sound", [] { target::sound::dump(map); }},
+				{"models", [] { target::xmodel::finish(); }},
+			};
+
+			for (const auto& [name, dump_module] : modules)
+			{
+				if (target::has_module(name))
+				{
+					ZONETOOL_INFO("t7 to h1: %s", name.data());
+					dump_module();
+				}
+			}
+
 			zonetool::iw7::converter::h1::write_csv(zone_name);
 			source::xpak::clear();
 		}
