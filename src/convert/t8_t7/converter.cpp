@@ -27,6 +27,8 @@ namespace zonetool::convert::t8_t7
 		const source::EntityList* zone_entities;
 		const source::TriggerList* zone_triggers;
 		const source::StaticLevelFxList* zone_effects;
+		const source::NavMesh* zone_navmesh;
+		const source::NavVolume* zone_navvolume;
 
 		void clear()
 		{
@@ -38,6 +40,8 @@ namespace zonetool::convert::t8_t7
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 			zone_effects = nullptr;
+			zone_navmesh = nullptr;
+			zone_navvolume = nullptr;
 		}
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -64,6 +68,12 @@ namespace zonetool::convert::t8_t7
 				break;
 			case source::ASSET_TYPE_STATICLEVELFXLIST:
 				zone_effects = static_cast<const source::StaticLevelFxList*>(header);
+				break;
+			case source::ASSET_TYPE_NAVMESH:
+				zone_navmesh = static_cast<const source::NavMesh*>(header);
+				break;
+			case source::ASSET_TYPE_NAVVOLUME:
+				zone_navvolume = static_cast<const source::NavVolume*>(header);
 				break;
 			case source::ASSET_TYPE_FX:
 			case source::ASSET_TYPE_LIGHTDESCRIPTION:
@@ -121,6 +131,25 @@ namespace zonetool::convert::t8_t7
 			middle::converter::t7::sun::set_probe_volume({{image.width, image.height, image.depth}, static_cast<DXGI_FORMAT>(image.format), std::move(*data)});
 		}
 
+		void set_navigation()
+		{
+			const auto read = [](const auto* data, const std::uint32_t size) { return data ? std::string(reinterpret_cast<const char*>(data), size) : std::string(); };
+			middle::converter::t7::navmesh::native_navigation navigation;
+			if (zone_navmesh)
+			{
+				navigation.settings = read(zone_navmesh->unknown18, zone_navmesh->unknown18Count);
+				navigation.graph = read(zone_navmesh->unknown28, zone_navmesh->unknown28Count);
+				navigation.mesh = read(zone_navmesh->unknown38, zone_navmesh->unknown38Count);
+			}
+
+			for (auto i = 0u; zone_navvolume && i < navigation.volume.size(); i++)
+			{
+				navigation.volume[i] = read(zone_navvolume->blobs[i].data, zone_navvolume->blobs[i].size);
+			}
+
+			middle::converter::t7::navmesh::set_native(std::move(navigation));
+		}
+
 		void add_assets(const source::converter::t9::converted_assets& assets, const std::map<const void*, std::pair<middle::XAssetType, std::string>>& names)
 		{
 			for (const auto& [asset, name] : names)
@@ -152,6 +181,7 @@ namespace zonetool::convert::t8_t7
 			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
 			auto* effects = source::converter::t9::fx::convert_placed(zone_effects, assets);
 			set_probe_volume();
+			set_navigation();
 
 			auto models = std::make_shared<std::unordered_map<const middle::XModel*, const source::XModel*>>();
 			std::map<const void*, std::pair<middle::XAssetType, std::string>> names;
@@ -220,6 +250,7 @@ namespace zonetool::convert::t8_t7
 
 			next.finish(zone_name);
 			middle::converter::t7::set_native_collision({});
+			middle::converter::t7::navmesh::set_native({});
 			middle::converter::t7::xmodel::set_collision_reader({});
 		}
 
