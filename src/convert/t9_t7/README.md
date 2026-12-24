@@ -103,6 +103,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Sky picture, 0.4 of its T9 scale | `sky_picture` |
 | Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
+| Metered light, 1.5 before the limits of the map. Cold War stays at the upper limit in 12 pictures of Raid, also in the garage | `meter` |
 | Haze round the sun, 0.35 | `sun_haze` |
 | Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
@@ -112,6 +113,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Highest light of flames and sparks, 1200. The flames of the tower are as weak as in T9 | `effect_glow` |
 | Highest glow of effects that follow the exposure, 2048 as 99 % of the stock sprites. T9 has flashes of 65536 | `effect_flash` |
 | Brightness of lens flares, 0.1 | `lens_flare` |
+| Sea shader, 1: the law of the Cold War sea, 0: the water shader of BO3 | `native_sea` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 
