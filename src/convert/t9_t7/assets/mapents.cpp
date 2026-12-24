@@ -341,6 +341,78 @@ namespace zonetool::t9::converter::t7::mapents
 			return !is_start || !*rule.mode || std::ranges::find(modes, rule.mode) != modes.end();
 		}
 
+		struct spawn_list
+		{
+			std::vector<std::string_view> classnames;
+			std::size_t limit;
+		};
+
+		float get_distance(const std::array<float, 3>& a, const std::array<float, 3>& b)
+		{
+			return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+		}
+
+		void remove_crowded_spawns(std::vector<entity>& spawns, const std::string& map_name)
+		{
+			static const std::vector<spawn_list> lists = // a BO3 list holds 255 points (sub_141B4D940), team modes add each point for both teams
+			{
+				{{"mp_tdm_spawn"}, 127},
+				{{"mp_dom_spawn", "mp_dom_spawn_flag_a", "mp_dom_spawn_flag_c"}, 127},
+				{{"mp_dm_spawn"}, 255},
+				{{"mp_ctf_spawn_allies", "mp_ctf_spawn_axis"}, 255},
+				{{"mp_dem_spawn_attacker", "mp_dem_spawn_defender"}, 255},
+			};
+
+			for (const auto& list : lists)
+			{
+				auto removed = 0u;
+				while (true)
+				{
+					std::vector<std::pair<std::size_t, std::array<float, 3>>> points;
+					for (auto i = 0u; i < spawns.size(); i++)
+					{
+						if (std::ranges::contains(list.classnames, find_value(spawns[i], "classname")))
+						{
+							points.emplace_back(i, parse_origin(find_value(spawns[i], "origin")));
+						}
+					}
+
+					if (points.size() <= list.limit)
+					{
+						break;
+					}
+
+					std::pair crowded{std::array{FLT_MAX, FLT_MAX}, points.front().first};
+					for (const auto& [index, origin] : points)
+					{
+						std::array nearest{FLT_MAX, FLT_MAX};
+						for (const auto& [other, other_origin] : points)
+						{
+							const auto distance = other != index ? get_distance(origin, other_origin) : FLT_MAX;
+							if (distance < nearest[0])
+							{
+								nearest = {distance, nearest[0]};
+							}
+							else
+							{
+								nearest[1] = std::min(nearest[1], distance);
+							}
+						}
+
+						crowded = std::min(crowded, std::pair{nearest, index});
+					}
+
+					spawns.erase(spawns.begin() + crowded.second);
+					removed++;
+				}
+
+				if (removed)
+				{
+					ZONETOOL_WARNING("mapents \"%s\": %u \"%s\" points left out, BO3 has room for %zu", map_name.data(), removed, list.classnames.front().data(), list.limit);
+				}
+			}
+		}
+
 		std::vector<entity> make_spawns(const std::vector<entity>& entities, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::vector<entity> spawns;
@@ -399,6 +471,7 @@ namespace zonetool::t9::converter::t7::mapents
 				ZONETOOL_INFO("mapents \"%s\": %u spawn points moved out of a wall", map_name.data(), moved);
 			}
 
+			remove_crowded_spawns(spawns, map_name);
 			return spawns;
 		}
 
