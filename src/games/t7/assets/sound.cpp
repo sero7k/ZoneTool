@@ -46,7 +46,7 @@ namespace zonetool::t7
 		}
 
 		reader.read_array(asset->aliasIndex, 3, asset->aliasCount);
-		reader.read_array(asset->unknown40, 3, asset->unknown38Count);
+		reader.read_array(asset->reverbs, 3, asset->reverbCount);
 
 		if (const auto entries = reader.read_array(asset->unknown50, 7, asset->unknown48Count))
 		{
@@ -57,7 +57,7 @@ namespace zonetool::t7
 			}
 		}
 
-		reader.read_array(asset->unknown60, 3, asset->unknown58Count);
+		reader.read_array(asset->rooms, 3, asset->roomCount);
 		reader.read_array(asset->unknown70, 3, asset->unknown68Count);
 
 		if (const auto sets = reader.read_array(asset->unknown220A8, 7, asset->unknown220A0Count))

@@ -340,10 +340,14 @@ namespace zonetool::t7
 		char unknown1C[0xC];
 	};
 
-	struct SndBankUnknown40
+	struct SndReverb
 	{
-		char data[0xA0];
+		char name[0x40];
+		std::uint32_t id;
+		float values[23];
 	};
+
+	assert_sizeof(SndReverb, 0xA0);
 
 	struct SndBankUnknown50
 	{
@@ -353,10 +357,30 @@ namespace zonetool::t7
 		char unknown70[0x18];
 	};
 
-	struct SndBankUnknown60
+	struct SndRoomContext
 	{
-		char data[0x184];
+		std::uint32_t type;
+		std::uint32_t value;
 	};
+
+	struct SndRoom
+	{
+		char name[0x40];
+		std::uint32_t id;
+		std::uint32_t defaultRoom;
+		std::uint32_t reverbId;
+		char reverb[0x40];
+		char unknown8C[0x88];
+		float dryLevel;
+		float wetLevel;
+		std::uint32_t toneId;
+		char duck[0x40];
+		std::uint32_t duckId;
+		SndRoomContext entityContexts[3];
+		SndRoomContext globalContext;
+	};
+
+	assert_sizeof(SndRoom, 0x184);
 
 	struct SndBankUnknown70
 	{
@@ -392,12 +416,12 @@ namespace zonetool::t7
 		std::int32_t aliasCount;
 		SndAliasList* alias;
 		std::uint32_t* aliasIndex;
-		std::int32_t unknown38Count;
-		SndBankUnknown40* unknown40;
+		std::int32_t reverbCount;
+		SndReverb* reverbs;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
-		std::int32_t unknown58Count;
-		SndBankUnknown60* unknown60;
+		std::int32_t roomCount;
+		SndRoom* rooms;
 		std::int32_t unknown68Count;
 		SndBankUnknown70* unknown70;
 		char unknown78[0x22028];
