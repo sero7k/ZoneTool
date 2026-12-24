@@ -1,9 +1,17 @@
 #pragma once
 
-#include "../../include.hpp"
+#include "../effects.hpp"
 
 namespace zonetool::t7::converter::h1::effects
 {
+	struct effect_key
+	{
+		std::string name; // T7 name
+		effect_variant variant{};
+
+		auto operator<=>(const effect_key&) const = default;
+	};
+
 	struct exploder
 	{
 		std::string name;
@@ -15,6 +23,7 @@ namespace zonetool::t7::converter::h1::effects
 	struct placement
 	{
 		std::string effect; // T7 name
+		effect_variant variant{};
 		std::array<float, 3> origin;
 		std::array<float, 3> angles;
 		int delay_ms;

@@ -475,13 +475,18 @@ namespace zonetool::t7
 				world_uvs[material] = uv;
 			}
 
-			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props)
+			void clear()
 			{
 				infos.clear();
 				world_usage.clear();
 				world_uvs.clear();
 				world_atlas_order.clear();
 				bake::clear();
+			}
+
+			void prepare(const GfxWorld* world, const std::vector<const Material*>& world_props)
+			{
+				clear();
 
 				std::map<unsigned char, unsigned int> surfaces_per_layer;
 				const auto count_layer = [&](const Material* material)

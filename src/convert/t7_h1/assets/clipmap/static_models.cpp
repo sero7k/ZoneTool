@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "static_models.hpp"
 #include "clip_source.hpp"
+#include "dynents.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/xmodel_collision.hpp>
@@ -127,7 +128,7 @@ namespace zonetool::t7::converter::h1::clipmap
 			{
 				for (const auto& def : std::span(asset->dynEntDefList[list], asset->dynEntCount[list]))
 				{
-					if (auto* model = get_loaded(def.xModel))
+					if (auto* model = is_native_dynent(def) ? nullptr : get_loaded(def.xModel))
 					{
 						auto& instance = instances.emplace_back();
 						instance.model = model;
@@ -238,6 +239,11 @@ namespace zonetool::t7::converter::h1::clipmap
 			std::vector<shared::collision_triangle> triangles;
 			add_world_triangles(triangles, local, group.triangles, materials);
 			const auto models = shared::dump_collision_models(prefix, triangles, materials.materials());
+			for (const auto& model : models)
+			{
+				add_csv_row("xmodel", model.name);
+			}
+
 			for (const auto* instance : group.instances)
 			{
 				add_world_triangles(output.instanced, *instance, group.triangles, materials);

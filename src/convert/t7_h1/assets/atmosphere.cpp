@@ -16,6 +16,8 @@ namespace zonetool::t7::converter::h1::atmosphere
 		namespace exposure_zones = zonetool::t7::converter::iw7::exposure_zones;
 		namespace stage = zonetool::iw7::converter::h1;
 
+		std::optional<light_settings> map_settings;
+
 		constexpr auto exposure_blend_time = 0.5f;
 
 		constexpr std::pair<std::string_view, float> common_settings[]
@@ -32,8 +34,8 @@ namespace zonetool::t7::converter::h1::atmosphere
 			{"diffusecolorscale", 1.0f},
 			{"aodiminish", 1.0f},
 			{"ssaomode", 1.0f},
-			{"ssaostrength", 0.45f},
-			{"ssaopower", 12.0f},
+			{"ssaostrength", 1.0f}, // BO3 keeps the visible part of the light
+			{"ssaopower", 1.0f},
 			{"ssaominstrengthdepth", 25.0f},
 			{"ssaomaxstrengthdepth", 40.0f},
 			{"ssaowidth", 36.0f},
@@ -70,12 +72,6 @@ namespace zonetool::t7::converter::h1::atmosphere
 		{
 			"sunenable", "spotlimit", "qualityspotshadow", "usedsuncascadecount", "veil", "tonemap", "tonemapauto", "tonemapblend",
 			"tonemaplockautoexposureadjust", "mdao", "ssaomode",
-		};
-
-		struct lightset
-		{
-			std::string name;
-			stage::vision::tonemap_set tonemap;
 		};
 
 		using setting_row = std::pair<std::string_view, std::function<float(const stage::vision::tonemap_set&)>>;
@@ -270,7 +266,7 @@ namespace zonetool::t7::converter::h1::atmosphere
 
 	const light_settings& get_light_settings(const map_source& source)
 	{
-		static const auto settings = [&]
+		if (!map_settings)
 		{
 			light_settings result{.lightset = source.map, .clut = "clut_" + source.map, .blend_time = exposure_blend_time};
 			for (const auto& zone : get_exposure(source).zones)
@@ -281,10 +277,16 @@ namespace zonetool::t7::converter::h1::atmosphere
 				volume.lightset = exposure_zones::vision_name(source.map, zone.level);
 			}
 
-			return result;
-		}();
+			map_settings = std::move(result);
+		}
 
-		return settings;
+		return *map_settings;
+	}
+
+	void clear()
+	{
+		map_settings.reset();
+		sky::clear();
 	}
 
 	void build_sky(gfxworld::world_build& build)

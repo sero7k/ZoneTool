@@ -4,6 +4,14 @@
 
 namespace zonetool::t7::converter::h1::glass
 {
+	struct glass_build
+	{
+		std::vector<target::FxGlassDef> defs;
+		std::vector<target::FxGlassInitPieceState> pieces;
+		std::vector<target::FxGlassGeometryData> geometry;
+		std::map<std::pair<const GlassDef*, float>, unsigned char> def_indices;
+	};
+
 	struct piece_bounds
 	{
 		unsigned short piece_index;

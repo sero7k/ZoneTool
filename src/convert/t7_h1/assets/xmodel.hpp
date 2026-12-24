@@ -31,4 +31,5 @@ namespace zonetool::t7::converter::h1::xmodel
 	std::string use_attached(const std::string& name, const std::string& root, const additions& added); // on a root bone without surfaces
 	bool has_physics(const std::string& name); // a phys_collmap of that name
 	void finish(const map_source& source);
+	void clear();
 }

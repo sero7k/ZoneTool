@@ -34,5 +34,7 @@ namespace zonetool::t7
 		const surface_program& get(const std::uint8_t* bytecode, std::size_t size, bool emission = false);
 
 		const surface_program& coverage(const std::uint8_t* bytecode, std::size_t size);
+
+		void clear();
 	}
 }
