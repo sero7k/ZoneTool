@@ -272,6 +272,18 @@ namespace zonetool::t7::converter::h1::xmodel
 			lods.erase(last, lods.end());
 		}
 
+		void rename_bones(target::XModel* asset, const std::set<std::string>& names)
+		{
+			for (auto& bone : std::span(asset->boneNames, asset->numBones))
+			{
+				const std::string name = SL_ConvertToString(bone);
+				if (names.contains(name))
+				{
+					bone = static_cast<target::scr_string_t>(SL_GetString((name + "_attach").data()));
+				}
+			}
+		}
+
 		struct model_bounds
 		{
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
@@ -332,6 +344,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				auto* skeleton = allocator.allocate<target::XModel>();
 				skeleton->name = model->name;
 				skeleton::convert(model, {}, skeleton, allocator);
+				rename_bones(skeleton, added.taken_bones);
 				const auto part_lods = get_lods(model, shift_bones(model, new_asset->numBones), allocator);
 				const auto place = skeleton::attach(new_asset, skeleton, parent, part.place, allocator);
 				for (const auto& lod : part_lods)

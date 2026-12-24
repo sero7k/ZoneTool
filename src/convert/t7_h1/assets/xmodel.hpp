@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::xmodel
 		std::vector<part> parts;
 		std::vector<overlay> overlays;
 		std::set<std::string> hidden_bones; // H1 hides whole surfaces (0x658D10)
+		std::set<std::string> taken_bones; // H1 hides a name in all models of a gun (0x2BC0A0)
 	};
 
 	std::string use(const XModel* asset); // dumps it once, returns the H1 name
