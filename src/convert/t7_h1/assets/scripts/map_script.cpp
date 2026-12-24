@@ -263,6 +263,67 @@ forget_out_of_bounds()
 }
 )";
 
+		constexpr auto water_functions = R"(
+watch_water()
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.in_water ) && maps\mp\_utility::isreallyalive( player ) )
+            player thread stay_in_water( self );
+    }
+}
+
+stay_in_water( water )
+{
+    self endon( "disconnect" );
+    self.in_water = 1;
+    slow = 0;
+    breath = 13;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( water ) )
+    {
+        deep = ispointinvolume( self.origin + ( 0, 0, 32 ), water );
+
+        if ( deep != slow )
+        {
+            slow = deep;
+            self set_water_speed( slow );
+        }
+
+        if ( !ispointinvolume( self geteye(), water ) )
+            breath = 13;
+        else if ( breath > 0 )
+            breath -= 0.1;
+        else
+        {
+            breath = 1;
+            self dodamage( 20, self.origin );
+        }
+
+        wait( 0.1 );
+    }
+
+    self.in_water = undefined;
+
+    if ( slow )
+        self set_water_speed( 0 );
+}
+
+set_water_speed( slow )
+{
+    if ( slow )
+        self.movespeedscaler = 0.7 * level.baseplayermovescale;
+    else
+        self.movespeedscaler = level.baseplayermovescale;
+
+    self maps\mp\gametypes\_weapons::updatemovespeedscale();
+}
+)";
+
 		std::string make_switch(const std::string& name, const std::string& cases)
 		{
 			return std::format("\n{}()\n{{\n{}}}\n", name, cases.empty() ? "" : "    switch ( self.script_noteworthy )\n    {\n" + cases + "    }\n");
@@ -421,6 +482,12 @@ forget_out_of_bounds()
 		{
 			script += make_threads(mapents::out_of_bounds_name, "watch_out_of_bounds()");
 			functions += out_of_bounds_functions;
+		}
+
+		if (features.water)
+		{
+			script += make_threads(mapents::water_name, "watch_water()");
+			functions += water_functions;
 		}
 
 		return script + "}\n" + functions;
