@@ -1338,6 +1338,12 @@ namespace zonetool::t9::converter::t7::clipmap
 					}
 				}
 
+				const auto corners = std::ranges::count_if(std::span(points, range.vertexCount), [&](const auto& point) { return dot(to_vec3(point), side.normal) > high[0] - 0.1f; });
+				if (corners < 3) // bevel plane of a turned brush, no face
+				{
+					continue;
+				}
+
 				const auto middle = (low[1] + high[1]) * 0.5f;
 				ladders.push_back({{side.normal[0] * high[0] + across[0] * middle, side.normal[1] * high[0] + across[1] * middle, low[2]}, side.normal,
 					high[2] - low[2], (high[1] - low[1]) * 0.5f});
