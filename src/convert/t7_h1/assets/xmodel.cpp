@@ -147,45 +147,170 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::ranges::copy(mip_radii, new_asset->invHighMipRadius);
 		}
 
-		void convert(const XModel* asset, const std::string& name)
+		skeleton::bone_map shift_bones(const XModel* asset, const int first)
 		{
-			utils::memory::allocator allocator;
-			const auto bones = skeleton::map_bones(asset);
-			const auto lods = get_lods(asset, bones, allocator);
-			if (asset->numSubmodels)
+			skeleton::bone_map bones;
+			for (auto i = 0; i < asset->numBones + asset->numCosmeticBones; i++)
 			{
-				ZONETOOL_WARNING("XModel \"%s\": %d submodels are left out", name.data(), asset->numSubmodels);
+				bones.to_iw7.emplace_back(static_cast<std::uint16_t>(first + i));
+				bones.to_bo3.emplace_back(static_cast<std::uint16_t>(i));
 			}
 
+			return bones;
+		}
+
+		void add_lods(std::vector<model_lod>& lods, const std::vector<model_lod>& added, utils::memory::allocator& allocator)
+		{
+			if (lods.empty())
+			{
+				lods = added;
+				return;
+			}
+
+			for (auto i = 0u; i < lods.size() && !added.empty(); i++)
+			{
+				auto& lod = lods[i];
+				const auto& source = added[std::min<std::size_t>(i, added.size() - 1)];
+				auto* surfs = allocator.allocate<zonetool::iw7::XModelSurfs>();
+				*surfs = *lod.surfs;
+				surfs->numsurfs = static_cast<unsigned short>(lod.surfs->numsurfs + source.surfs->numsurfs);
+				surfs->surfs = allocator.allocate_array<zonetool::iw7::XSurface>(surfs->numsurfs);
+				std::copy_n(lod.surfs->surfs, lod.surfs->numsurfs, surfs->surfs);
+				std::copy_n(source.surfs->surfs, source.surfs->numsurfs, surfs->surfs + lod.surfs->numsurfs);
+				for (auto j = 0u; j < std::size(surfs->partBits); j++)
+				{
+					surfs->partBits[j] |= source.surfs->partBits[j];
+				}
+
+				lod.surfs = surfs;
+				lod.materials.insert(lod.materials.end(), source.materials.begin(), source.materials.end());
+				lod.mip_radii.insert(lod.mip_radii.end(), source.mip_radii.begin(), source.mip_radii.end());
+			}
+		}
+
+		struct model_bounds
+		{
+			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
+			std::array<float, 3> maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+
+			void add(const XModel* asset, const std::array<float, 3>& offset)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					this->mins[axis] = std::min(this->mins[axis], asset->mins[axis] + offset[axis]);
+					this->maxs[axis] = std::max(this->maxs[axis], asset->maxs[axis] + offset[axis]);
+				}
+			}
+		};
+
+		void convert(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts)
+		{
+			utils::memory::allocator allocator;
 			auto* new_asset = allocator.allocate<target::XModel>();
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
-			skeleton::convert(asset, bones, new_asset, allocator);
-			convert_surfaces(lods, bones.empty() ? "" : "_" + name, new_asset, allocator);
+
+			std::vector<model_lod> lods;
+			model_bounds bounds;
+			auto is_remapped = !base || !parts.empty();
+			if (base)
+			{
+				const auto bones = skeleton::map_bones(base);
+				is_remapped = is_remapped || !bones.empty();
+				lods = get_lods(base, bones, allocator);
+				skeleton::convert(base, bones, new_asset, allocator);
+				bounds.add(base, {});
+				new_asset->radius = base->radius;
+				if (base->numSubmodels)
+				{
+					ZONETOOL_WARNING("XModel \"%s\": %d submodels are left out", name.data(), base->numSubmodels);
+				}
+			}
+			else
+			{
+				skeleton::make_root(new_asset, root, allocator);
+			}
+
+			for (const auto& part : parts)
+			{
+				const auto* model = find_model(part.model);
+				if (!model)
+				{
+					throw std::runtime_error(std::format("the zone of its part \"{}\" is not loaded", part.model->name));
+				}
+
+				const auto parent = part.bone.empty() ? 0 : skeleton::find_bone(new_asset, part.bone);
+				if (parent < 0)
+				{
+					throw std::runtime_error(std::format("it has no bone \"{}\" for its part \"{}\"", part.bone, model->name));
+				}
+
+				auto* skeleton = allocator.allocate<target::XModel>();
+				skeleton->name = model->name;
+				skeleton::convert(model, {}, skeleton, allocator);
+				add_lods(lods, get_lods(model, shift_bones(model, new_asset->numBones), allocator), allocator);
+				skeleton::attach(new_asset, skeleton, parent, part.place, allocator);
+
+				const auto distance = std::hypot(part.place.position[0], part.place.position[1], part.place.position[2]);
+				bounds.add(model, part.place.position);
+				new_asset->radius = std::max(new_asset->radius, distance + model->radius);
+			}
+
+			convert_surfaces(lods, is_remapped ? "_" + name : "", new_asset, allocator);
 
 			const auto is_skinned = std::ranges::any_of(lods, stage::xmodel_mesh::skinned, &model_lod::mesh);
 			new_asset->lodRampType = is_skinned ? target::XMODEL_LOD_RAMP_SKINNED : target::XMODEL_LOD_RAMP_RIGID;
-			new_asset->collLod = static_cast<char>(find_collision_lod(asset, lods));
-			new_asset->radius = asset->radius;
+			new_asset->collLod = static_cast<char>(base ? find_collision_lod(base, lods) : -1);
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				new_asset->bounds.midPoint[axis] = (asset->mins[axis] + asset->maxs[axis]) * 0.5f;
-				new_asset->bounds.halfSize[axis] = (asset->maxs[axis] - asset->mins[axis]) * 0.5f;
+				new_asset->bounds.midPoint[axis] = (bounds.mins[axis] + bounds.maxs[axis]) * 0.5f;
+				new_asset->bounds.halfSize[axis] = (bounds.maxs[axis] - bounds.mins[axis]) * 0.5f;
 			}
 
-			std::vector<const zonetool::iw7::XModelSurfs*> surfs;
-			std::vector<const Material*> materials;
-			for (const auto& lod : lods)
+			if (base)
 			{
-				surfs.emplace_back(lod.surfs);
-				materials.insert(materials.end(), lod.materials.begin(), lod.materials.end());
+				std::vector<const zonetool::iw7::XModelSurfs*> surfs;
+				std::vector<const Material*> materials;
+				for (const auto& lod : lods)
+				{
+					surfs.emplace_back(lod.surfs);
+					materials.insert(materials.end(), lod.materials.begin(), lod.materials.end());
+				}
+
+				collision::convert_surfaces(base, surfs, materials, new_asset, allocator);
+				collision::convert_physics(base, new_asset, allocator);
 			}
 
-			collision::convert_surfaces(asset, surfs, materials, new_asset, allocator);
-			collision::convert_physics(asset, new_asset, allocator);
 			target::xmodel::dump(new_asset);
 			add_csv_row("xmodel", name);
 			converted_models++;
+		}
+
+		std::string dump(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts)
+		{
+			const auto [entry, inserted] = names.try_emplace(name, name);
+			if (!inserted || !has_module("models"))
+			{
+				return entry->second;
+			}
+
+			try
+			{
+				const auto* model = base ? find_model(base) : nullptr;
+				if (base && !model)
+				{
+					throw std::runtime_error("its zone is not loaded");
+				}
+
+				convert(name, model, root, parts);
+			}
+			catch (const std::exception& e)
+			{
+				ZONETOOL_WARNING("XModel \"%s\" is not converted: %s", name.data(), e.what());
+				entry->second.clear();
+			}
+
+			return entry->second;
 		}
 
 		void use_scene_anims(const MapEnts* map_ents)
@@ -209,35 +334,17 @@ namespace zonetool::t7::converter::h1::xmodel
 
 	std::string use(const XModel* asset)
 	{
-		if (!asset || !asset->name)
-		{
-			return {};
-		}
+		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {}) : "";
+	}
 
-		const auto name = stage::xmodel::iw7_name(asset->name);
-		const auto [entry, inserted] = names.try_emplace(name, name);
-		if (!inserted || !has_module("models"))
-		{
-			return entry->second;
-		}
+	std::string use_merged(const std::string& name, const XModel* base, const std::vector<part>& parts)
+	{
+		return dump(name, base, "", parts);
+	}
 
-		try
-		{
-			const auto* model = find_model(asset);
-			if (!model)
-			{
-				throw std::runtime_error("its zone is not loaded");
-			}
-
-			convert(model, name);
-		}
-		catch (const std::exception& e)
-		{
-			ZONETOOL_WARNING("XModel \"%s\" is not converted: %s", name.data(), e.what());
-			entry->second.clear();
-		}
-
-		return entry->second;
+	std::string use_attached(const std::string& name, const std::string& root, const std::vector<part>& parts)
+	{
+		return dump(name, nullptr, root, parts);
 	}
 
 	void finish(const map_source& source)
