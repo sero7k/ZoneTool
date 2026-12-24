@@ -88,6 +88,7 @@ namespace zonetool::t7::converter::h1::glass
 				}
 			}
 
+			ZONETOOL_WARNING("glass: a pane has no BO3 effect, it breaks with the stock effect \"%s\"", stock_name.data());
 			add_csv_row("fx", stock_name, true); // TODO: a null effect crashes (0x1402F9EE0)
 			return make_stub<target::FxEffectDef>(stock_name, allocator);
 		}
