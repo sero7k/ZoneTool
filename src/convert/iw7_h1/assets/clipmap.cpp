@@ -7,6 +7,7 @@
 #include "collision_brushes.hpp"
 #include "collision_models.hpp"
 #include "collision_shapes.hpp"
+#include "dynents.hpp"
 #include "fxworld.hpp"
 #include "game_modes.hpp"
 #include "scriptfile.hpp"
@@ -1230,6 +1231,11 @@ namespace zonetool::iw7::converter::h1::clipmap
 						continue;
 					}
 
+					if (!list && dynents::is_prop(i))
+					{
+						continue;
+					}
+
 					if (def.type == DYNENT_TYPE_SCRIPTABLEINST && def.instanceIndex >= 0 && converted_instances.contains(def.instanceIndex))
 					{
 						continue;
@@ -1313,6 +1319,10 @@ namespace zonetool::iw7::converter::h1::clipmap
 		std::vector<target::world_triangle> physics_triangles;
 		auto* converted = pending_clipmap ? convert(pending_clipmap, ents, physics_triangles, allocator) : nullptr;
 		const auto path_nodes = aipaths::finish(converted);
+		if (converted && ents)
+		{
+			dynents::convert(ents, converted, allocator);
+		}
 
 		std::vector<entity> entities;
 		if (ents && ents->entityString)

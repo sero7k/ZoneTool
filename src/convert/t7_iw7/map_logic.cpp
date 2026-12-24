@@ -5,6 +5,7 @@
 #include "assets/sound.hpp"
 #include "assets/xmodel.hpp"
 #include "map_common.hpp"
+#include "map_effects.hpp"
 
 #include <utils/string.hpp>
 
@@ -65,6 +66,16 @@ namespace zonetool::t7
 			const FxEffectDef* find_effect(const FxEffectDef* effect)
 			{
 				return effect && effect->name ? find_asset<FxEffectDef>(ASSET_TYPE_FX, effect->name) : nullptr;
+			}
+
+			const PhysPreset* find_preset(const PhysPreset* preset)
+			{
+				if (!preset || !preset->name)
+				{
+					return nullptr;
+				}
+
+				return preset->name[0] == ',' ? find_asset<PhysPreset>(ASSET_TYPE_PHYSPRESET, preset->name + 1) : preset;
 			}
 
 			std::string gsc_vector(const std::string& text)
@@ -709,6 +720,14 @@ add_rattle( alias, origin )
 				}
 			}
 
+			for (const auto* prop : map::placed_dynents().props)
+			{
+				if (find_effect(prop->destroyFx))
+				{
+					result.insert(prop->destroyFx->name);
+				}
+			}
+
 			return result;
 		}
 
@@ -745,6 +764,57 @@ add_rattle( alias, origin )
 				return false;
 			});
 			ZONETOOL_INFO("map logic: %u destructibles, %u bump and %u step sound triggers, %u sound triggers without a sound left out", destructibles, bumps, steps, silent);
+		}
+
+		std::vector<std::string> dump_props(const std::string& map)
+		{
+			constexpr auto preset_mass_scale = 1000.0f;
+
+			const auto props = map::placed_dynents().props;
+			std::string table;
+			auto physical = 0u, breakable = 0u, wrecks = 0u;
+			for (auto i = 0u; i < props.size(); i++)
+			{
+				const auto& prop = *props[i];
+				const auto preset = find_preset(prop.physPreset);
+				if (!preset && prop.health <= 0)
+				{
+					continue;
+				}
+
+				const auto effect = find_effect(prop.destroyFx) ? map_effects::iw7_effect_name(prop.destroyFx->name) : std::string{};
+				table += std::format("{},{},{},", map::reserved_dynents + i, std::max(prop.health, 0), effect);
+				if (preset)
+				{
+					table += std::format("{},{},{},{},{},{}\n", preset->name, preset->mass * preset_mass_scale, preset->bounce, preset->friction,
+						preset->bulletForceScale, preset->explosiveForceScale);
+				}
+				else
+				{
+					table += ",,,,,\n";
+				}
+
+				(preset ? physical : breakable)++;
+				wrecks += prop.destroyedxModel != nullptr;
+			}
+
+			ZONETOOL_INFO("map logic: %u of %zu props have physics, %u only break", physical, props.size(), breakable);
+			if (wrecks)
+			{
+				ZONETOOL_WARNING("map logic: %u props change to a destroyed model in BO3, the prop table has no destroyed model", wrecks);
+			}
+
+			if (table.empty())
+			{
+				return {};
+			}
+
+			const auto name = std::format("maps/mp/{}_props.csv", map);
+			filesystem::file file(name);
+			file.open("wb");
+			file.write(table.data(), table.size(), 1);
+			file.close();
+			return {"stringtable," + name};
 		}
 
 		level_script make_script(const std::vector<entity>& ents)

@@ -16,6 +16,7 @@ namespace zonetool::t7
 		std::vector<const XModel*> models(const std::vector<map_entities::entity>& ents);
 		std::set<std::string> effects(const std::vector<map_entities::entity>& ents);
 		void convert_entities(std::vector<map_entities::entity>& ents);
+		std::vector<std::string> dump_props(const std::string& map);
 		level_script make_script(const std::vector<map_entities::entity>& ents);
 	}
 }

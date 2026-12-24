@@ -1381,6 +1381,7 @@ rotate_object()
 					models.insert(xmodel::iw7_name(model->name));
 				}
 				dump_net_const_strings(zombies ? "ncs_mdl_" + map : "ncs_mdl_level", zonetool::iw7::NETCONSTSTRINGTYPE_XMODEL, models);
+				const auto prop_rows = map_logic::dump_props(map);
 				const auto logic = map_logic::make_script(ents);
 
 				const auto art_script = std::format("{}/gen/{}_art", folder, map);
@@ -1540,6 +1541,7 @@ rotate_object()
 				rows.emplace_back("scriptfile," + script);
 				rows.insert(rows.end(), sound_rows.begin(), sound_rows.end());
 				rows.insert(rows.end(), event_rows.begin(), event_rows.end());
+				rows.insert(rows.end(), prop_rows.begin(), prop_rows.end());
 				for (const auto& row : sound::dump_bank(map))
 				{
 					rows.push_back(row);

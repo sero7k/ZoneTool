@@ -23,13 +23,30 @@ namespace zonetool::t7
 {
 	namespace converter::iw7::map_effects
 	{
+		constexpr std::size_t max_fx_path = 63;
+
+		std::string iw7_effect_name(const std::string& bo3_name) // names over 63 characters: start + FNV-1a of the whole BO3 name
+		{
+			auto name = "vfx/t7/" + bo3_name;
+			if (name.size() <= max_fx_path)
+			{
+				return name;
+			}
+			auto hash = 2166136261u;
+			for (const auto c : bo3_name)
+			{
+				hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
+			}
+			const auto suffix = utils::string::va("_%08x", hash);
+			return name.substr(0, max_fx_path - std::strlen(suffix)) + suffix;
+		}
+
 		namespace
 		{
 			constexpr unsigned char elem_type_model = 7;
 			constexpr unsigned char elem_type_omni_light = 8;
 			constexpr unsigned char elem_type_spot_light = 10;
 			constexpr unsigned char elem_type_runner = 14;
-			constexpr std::size_t max_fx_path = 63;
 
 			struct placement
 			{
@@ -41,22 +58,6 @@ namespace zonetool::t7
 				bool on_at_start = true;
 				int delay_on_ms = 0;
 			};
-
-			std::string iw7_effect_name(const std::string& bo3_name) // names over 63 characters: start + FNV-1a of the whole BO3 name
-			{
-				auto name = "vfx/t7/" + bo3_name;
-				if (name.size() <= max_fx_path)
-				{
-					return name;
-				}
-				auto hash = 2166136261u;
-				for (const auto c : bo3_name)
-				{
-					hash = (hash ^ static_cast<unsigned char>(c)) * 16777619u;
-				}
-				const auto suffix = utils::string::va("_%08x", hash);
-				return name.substr(0, max_fx_path - std::strlen(suffix)) + suffix;
-			}
 
 			void parse_vec3(const std::string* text, float out[3])
 			{

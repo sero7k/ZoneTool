@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "gfxworld.hpp"
 #include "comworld.hpp"
+#include "dynents.hpp"
 #include "gfximage.hpp"
 #include "material.hpp"
 #include "techset.hpp"
@@ -1260,8 +1261,10 @@ namespace zonetool::iw7::converter::h1::gfxworld
 		{
 			const auto cell_count = static_cast<unsigned int>(world->dpvsPlanes.cellCount);
 			const auto cell_words = (cell_count + 31) >> 5;
-			const auto& client_counts = world->dpvsDyn.dynEntClientCount;
-			const auto& word_counts = world->dpvsDyn.dynEntClientWordCount;
+			auto& client_counts = world->dpvsDyn.dynEntClientCount;
+			auto& word_counts = world->dpvsDyn.dynEntClientWordCount;
+			client_counts[0] = dynents::count();
+			word_counts[0] = (client_counts[0] + 31) >> 5;
 			const auto shadow_light_count = world->primaryLightCount - world->lastSunPrimaryLightIndex;
 
 			world->dpvsPlanes.sceneEntCellBits = allocate_zeroed<unsigned int>(allocator, cell_count << 9);
