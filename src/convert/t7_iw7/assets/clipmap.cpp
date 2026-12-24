@@ -200,6 +200,11 @@ namespace zonetool::t7
 					}
 				}
 
+				bool is_ladder(const std::uint32_t bo3_surface_flags)
+				{
+					return (bo3_surface_flags >> 27 & 7) == 1;
+				}
+
 				struct solid
 				{
 					convex::hull hull;
@@ -925,6 +930,7 @@ namespace zonetool::t7
 				}
 
 				builder::mesh_input world{};
+				auto ladder_brushes = 0u;
 				auto skipped_empty_brushes = 0u, failed_brushes = 0u, face_fallback = 0u, skipped_empty_tris = 0u;
 				auto unreferenced_partitions = 0u, unreferenced_tris = 0u;
 				std::map<std::uint32_t, unsigned int> contents_hist;
@@ -965,7 +971,10 @@ namespace zonetool::t7
 					cvx.material_crc = material_crc(flags);
 					cvx.user_data = user_data_brush | flags;
 
-					if (!builder::convex_rejection(cvx.verts))
+					const auto ladder_sides = std::ranges::count_if(s.face_flags, is_ladder);
+					const auto is_partly_ladder = ladder_sides && ladder_sides != std::ranges::ssize(s.face_flags); // a convex has one surface
+					ladder_brushes += ladder_sides ? 1 : 0;
+					if (!is_partly_ladder && !builder::convex_rejection(cvx.verts))
 					{
 						world.convexes.push_back(std::move(cvx));
 						continue;
@@ -1332,6 +1341,7 @@ namespace zonetool::t7
 				}
 				decltype(world.triangles){}.swap(world.triangles);
 				decltype(world.convexes){}.swap(world.convexes);
+				ZONETOOL_INFO("clipmap: %u ladder brushes", ladder_brushes);
 
 				const auto& source_triggers = source_ents->trigger;
 				std::vector<zonetool::iw7::TriggerModel> trigger_models;
