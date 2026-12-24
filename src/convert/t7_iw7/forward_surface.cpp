@@ -649,6 +649,7 @@ namespace zonetool::t7
 					label,
 					decal_blend,
 					literal,
+					branched, // written in both branches of the camo switch
 				};
 
 				kind how = kind::none;
@@ -780,6 +781,26 @@ namespace zonetool::t7
 					loops |= ins.opcode.type == D3D10_SB_OPCODE_LOOP;
 				}
 				return top_level && !after_loop ? last : std::nullopt;
+			}
+
+			bool writes_only_final_alpha(const detail::instruction_t& ins)
+			{
+				return !is_declaration(ins.opcode.type) && !ins.operands.empty() && ins.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT
+					&& ins.operands[0].indices[0].value.uint32 == 0 && ins.operands[0].components.mask == 8;
+			}
+
+			std::optional<std::size_t> find_branched_final_alpha(const std::vector<detail::instruction_t>& instructions)
+			{
+				std::optional<std::size_t> last;
+				for (std::size_t i = 0; i < instructions.size(); i++)
+				{
+					if (writes_only_final_alpha(instructions[i]))
+					{
+						last = i;
+					}
+				}
+
+				return last;
 			}
 
 			struct block
@@ -1049,6 +1070,12 @@ namespace zonetool::t7
 					sources[static_cast<std::uint32_t>(role::alpha)] = { source::kind::label, *at, instructions[*at].operands[0] };
 					result.final_alpha = true;
 				}
+				constexpr auto alpha = static_cast<std::uint32_t>(role::alpha);
+				if (const auto at = emission && sources[alpha].how == source::kind::none ? find_branched_final_alpha(instructions) : std::nullopt)
+				{
+					sources[alpha] = { source::kind::branched, *at, instructions[*at].operands[0] };
+					result.final_alpha = true;
+				}
 				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
 				result.emission = emission.has_value();
 				const auto target_count = emission ? 4u : 3u;
@@ -1058,7 +1085,7 @@ namespace zonetool::t7
 				for (auto r = 0u; r < role_count; r++)
 				{
 					const auto& s = sources[r];
-					if (s.how == source::kind::label || s.how == source::kind::decal_blend)
+					if (s.how == source::kind::label || s.how == source::kind::decal_blend || s.how == source::kind::branched)
 					{
 						const auto want = r == static_cast<std::uint32_t>(role::alpha) || r == static_cast<std::uint32_t>(role::gloss)
 							|| r == occlusion ? 1u : 3u;
@@ -1160,6 +1187,10 @@ namespace zonetool::t7
 						{
 							labelled_role = r;
 						}
+					}
+					if (sources[alpha].how == source::kind::branched && writes_only_final_alpha(ins))
+					{
+						labelled_role = alpha;
 					}
 					if (labelled_role == role_count)
 					{
