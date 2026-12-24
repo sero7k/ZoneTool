@@ -135,6 +135,8 @@ namespace zonetool::convert::t8_t7
 		void convert_map(const std::string& zone_name)
 		{
 			source::converter::t9::converted_assets assets;
+			zone_entities = source::converter::t9::entities::convert(zone_entities, assets);
+			zone_triggers = source::converter::t9::entities::convert(zone_triggers, assets);
 			auto* lighting = source::converter::t9::lighting::convert(zone_lighting, zone_lights, assets);
 			auto* districts = source::converter::t9::gfxworld::convert(zone_world, zone_clip_map, lighting, assets);
 			if (zone_clip_map)
