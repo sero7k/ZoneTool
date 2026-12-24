@@ -27,7 +27,6 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto attachment_count = 64u;
 		constexpr auto attachment_unique_count = 128u;
 		constexpr auto attached_model_count = 5u;
-		constexpr auto TACTICAL_SLOT = 2; // BO3 gives slot 5 to the specialist
 
 		constexpr anim_slot anim_slots[] =
 		{
@@ -48,13 +47,14 @@ namespace zonetool::t9::converter::t7::weapon
 
 		stock_weapons find_class(const WeaponTunables& source)
 		{
+			const auto slot = source.offhandSlot == 5 ? 2 : source.offhandSlot; // slot 5 is the specialist in BO3
 			stock_weapons result;
 			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_WEAPON))
 			{
 				const auto* weapon = static_cast<const target::WeaponVariantDef*>(header);
 				const auto* def = weapon->weapDef;
 				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == source.weapClass && def->inventoryType == source.inventoryType
-					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon) && (!source.offhandSlot || def->offhandSlot == TACTICAL_SLOT)
+					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon) && def->offhandSlot == slot
 					&& weapon->attachmentUniques && weapon->attachmentUniques[0])
 				{
 					result.push_back(weapon);
