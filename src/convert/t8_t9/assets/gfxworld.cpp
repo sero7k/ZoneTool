@@ -59,8 +59,8 @@ namespace zonetool::t8::converter::t9::gfxworld
 				std::ranges::copy(decal.revealTextureUv, target_decal.revealTextureUV);
 				for (auto corner = 0; corner < 4; corner++)
 				{
-					target_decal.cornerU[corner] = decal.uvBaseAndScale[0] + (corner & 1 ? decal.uvBaseAndScale[2] : 0.0f);
-					target_decal.cornerV[corner] = decal.uvBaseAndScale[1] + (corner & 2 ? decal.uvBaseAndScale[3] : 0.0f);
+					target_decal.cornerU[corner] = decal.uvBaseAndScale[0] + (corner & 2 ? decal.uvBaseAndScale[2] : 0.0f);
+					target_decal.cornerV[corner] = decal.uvBaseAndScale[1] + (corner & 1 ? decal.uvBaseAndScale[3] : 0.0f);
 				}
 
 				target_decal.boundSphereRadius = std::hypot(decal.halfExtents[0], decal.halfExtents[1], decal.halfExtents[2]);
