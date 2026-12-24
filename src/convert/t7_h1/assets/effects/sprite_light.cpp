@@ -1,9 +1,9 @@
 #include <std_include.hpp>
 #include "sprite_light.hpp"
+#include "../comworld.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/parallel.hpp>
-#include <t7_iw7/assets/comworld.hpp>
 #include <t7_iw7/assets/probe_lighting.hpp>
 #include <t7_iw7/assets/world_lightmap.hpp>
 
@@ -59,7 +59,7 @@ namespace zonetool::t7::converter::h1::effects
 	struct sprite_light::impl
 	{
 		explicit impl(const GfxWorld* world)
-			: sun(iw7::comworld::convert_sun(world))
+			: sun(comworld::convert_sun(world))
 			, blockers(world)
 			, probes(world, iw7::map::lighting_state())
 		{
@@ -109,7 +109,7 @@ namespace zonetool::t7::converter::h1::effects
 			};
 		}
 
-		zonetool::iw7::ComPrimaryLight sun;
+		target::ComPrimaryLight sun; // fx_compute_sprite_light reads the sun shadow tree
 		iw7::world_lightmap::sun_blockers blockers;
 		iw7::probe_lighting::evaluator probes;
 		double sun_level;
