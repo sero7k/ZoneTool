@@ -1214,7 +1214,7 @@ namespace zonetool::xfile
 			const auto flags = reader.read<std::uint32_t>();
 			reader.read<std::array<std::uint64_t, 3>>(); // largest target, source and delta window
 			if (std::memcmp(target.magic, header.magic, sizeof(header.magic)) || target.version != header.version || target.platform.encrypted
-				|| header_size != data.size() - reader.rest().size() || patch_version != 1.0f || flags)
+				|| header_size != data.size() - reader.remaining() || patch_version != 1.0f || flags)
 			{
 				throw std::runtime_error(std::format("{}.fd is not a supported patch", path.stem().string()));
 			}
