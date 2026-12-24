@@ -498,6 +498,7 @@ namespace zonetool::t7
 						}
 						tri.contents = contents;
 						tri.flags = flags;
+						tri.source_flags = static_cast<std::uint32_t>(src.surfFlags);
 						tri.bone = src.boneIdx;
 						out.push_back(tri);
 					}
