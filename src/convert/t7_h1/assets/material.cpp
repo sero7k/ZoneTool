@@ -818,6 +818,12 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
+			if (surface_shader::writes_only_stencil(asset))
+			{
+				write_invisible(name);
+				return true;
+			}
+
 			if (const auto surface = surface_shader::find(asset))
 			{
 				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);

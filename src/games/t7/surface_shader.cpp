@@ -164,6 +164,15 @@ namespace zonetool::t7::surface_shader
 		return own && get_targets(own->shader) == 2;
 	}
 
+	bool writes_only_stencil(const Material* material)
+	{
+		const auto* techset = material ? material->techniqueSet : nullptr;
+		return techset && std::ranges::any_of(techset->techniques, [](const MaterialTechnique* technique)
+		{
+			return is_lit(technique) && !technique->stateMap->blend[0].writeMask && !technique->stateMap->depth.write;
+		});
+	}
+
 	std::optional<forward_surface> find_forward(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
