@@ -208,7 +208,7 @@ namespace zonetool::t9::converter::t7::train
 
 		const XModel* find_model(const std::string& name)
 		{
-			return static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name));
+			return static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(xhash_from_name(name))));
 		}
 
 		std::string make_vector(const vec3& v)
@@ -746,7 +746,7 @@ function watch_train_effects( event )
 		const auto rear = dump_model(find_model(rear_model));
 		if (!engine || !car || !rear)
 		{
-			ZONETOOL_WARNING("train \"%s\": a model of the train is not loaded, the map has no train", map_name.data());
+			ZONETOOL_WARNING("train \"%s\": engine %d, car %d, rear %d loaded, the map has no train", map_name.data(), engine.has_value(), car.has_value(), rear.has_value());
 			return {};
 		}
 
