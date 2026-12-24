@@ -245,4 +245,9 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		add_csv_row("phys_collmap", collmap->name);
 		new_asset->physCollmap = collmap;
 	}
+
+	void clear()
+	{
+		dumped_presets.clear();
+	}
 }

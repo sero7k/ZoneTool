@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/aipaths.hpp"
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
@@ -8,6 +9,7 @@
 #include "assets/mapents.hpp"
 #include "assets/scripts.hpp"
 #include "assets/sound.hpp"
+#include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
 
@@ -15,11 +17,14 @@
 #include <iw7_h1/converter.hpp>
 #include <t7/xpak.hpp>
 #include <t7/zone/loader.hpp>
+#include <t7/surface_shader.hpp>
 #include <t7_iw7/include.hpp>
+#include <t7_iw7/forward_surface.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/exposure_zones.hpp>
 #include <t7_iw7/assets/glass.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/sound.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
@@ -179,8 +184,35 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
+		void clear()
+		{
+			map = {};
+			volume_decals.clear();
+			used_materials.clear();
+			names.clear();
+			target::aipaths::clear();
+			target::atmosphere::clear();
+			target::comworld::clear();
+			target::effects::clear();
+			target::mapents::clear();
+			target::material::clear();
+			target::sound::clear();
+			target::world_light::clear();
+			target::xanim::clear();
+			target::xmodel::clear();
+			stage::exposure_zones::clear();
+			stage::forward_surface::clear();
+			stage::sound::clear();
+			stage::world_material::clear();
+			stage::xmodel::clear();
+			stage::xmodel_mesh::clear();
+			source::surface_shader::clear();
+			source::xpak::clear();
+		}
+
 		void finish(const std::string& zone_name)
 		{
+			const auto _ = gsl::finally(clear);
 			map.zone = zone_name;
 			map.map = zone_name;
 
@@ -224,7 +256,6 @@ namespace zonetool::convert::t7_h1
 				target::scripts::finish(map);
 			}
 
-			source::xpak::clear();
 			if (!failed.empty())
 			{
 				throw std::runtime_error("not converted:" + failed);

@@ -7,4 +7,5 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 	void convert_surfaces(const XModel* asset, const std::vector<const zonetool::iw7::XModelSurfs*>& lods, const std::vector<const Material*>& materials,
 		target::XModel* new_asset, utils::memory::allocator& allocator);
 	void convert_physics(const XModel* asset, target::XModel* new_asset, utils::memory::allocator& allocator);
+	void clear();
 }

@@ -9,4 +9,5 @@ namespace zonetool::t7::converter::h1::aipaths
 	const std::vector<std::array<float, 3>>& node_origins(); // of the last dump, one node entity each
 	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map,
 		const std::vector<zonetool::iw7::converter::h1::aipaths::sight_triangle>& blockers);
+	void clear();
 }

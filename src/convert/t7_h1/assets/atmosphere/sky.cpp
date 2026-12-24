@@ -30,6 +30,8 @@ namespace zonetool::t7::converter::h1::atmosphere::sky
 		constexpr auto samples_per_side = 2u;
 		constexpr auto max_face_size = 2048u;
 
+		std::optional<std::optional<converted_sky>> map_sky; // no value: not converted yet
+
 		struct sky_source
 		{
 			const GfxSkyBox* box;
@@ -385,7 +387,16 @@ namespace zonetool::t7::converter::h1::atmosphere::sky
 
 	const std::optional<converted_sky>& get(const map_source& source)
 	{
-		static const auto result = convert(source.gfx_world);
-		return result;
+		if (!map_sky)
+		{
+			map_sky = convert(source.gfx_world);
+		}
+
+		return *map_sky;
+	}
+
+	void clear()
+	{
+		map_sky.reset();
 	}
 }

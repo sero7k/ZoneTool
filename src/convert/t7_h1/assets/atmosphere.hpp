@@ -21,5 +21,6 @@ namespace zonetool::t7::converter::h1::atmosphere
 
 	const light_settings& get_light_settings(const map_source& source); // client triggers of the map
 	void build_sky(gfxworld::world_build& build);
+	void clear();
 	void dump(const map_source& source); // vision, lightset, clut, fog and art scripts
 }

@@ -391,6 +391,11 @@ namespace zonetool::t7
 			return built;
 		}
 
+		void clear()
+		{
+			built = {};
+		}
+
 		float ev_at(const GfxWorld* world, const float point[3])
 		{
 			if (!built.base_level)

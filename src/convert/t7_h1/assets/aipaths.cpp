@@ -426,4 +426,9 @@ namespace zonetool::t7::converter::h1::aipaths
 		zonetool::h1::path_data::dump(paths);
 		zonetool::iw7::converter::h1::add_csv_row("aipaths", paths->name);
 	}
+
+	void clear()
+	{
+		origins.clear();
+	}
 }

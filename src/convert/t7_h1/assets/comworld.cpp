@@ -261,4 +261,10 @@ namespace zonetool::t7::converter::h1::comworld
 		target::com_world::dump(&converted.world);
 		add_csv_row("com_map", converted.name);
 	}
+
+	void clear()
+	{
+		converted = {};
+		light_projector::clear();
+	}
 }

@@ -12,6 +12,15 @@ namespace zonetool::t7::surface_shader
 		constexpr std::uint32_t techset_decal = 8;
 		constexpr std::string_view volume_decal_prefix = "vd/";
 
+		struct gbuffer_shader
+		{
+			const MaterialPixelShader* shader;
+			std::uint32_t technique;
+		};
+
+		std::unordered_map<const MaterialTechniqueSet*, std::optional<gbuffer_shader>> volume_decals;
+		std::mutex mutex;
+
 		struct element
 		{
 			std::string_view name;
@@ -64,12 +73,6 @@ namespace zonetool::t7::surface_shader
 			const std::string_view name = technique && technique->name && technique->stateMap ? technique->name : "";
 			return name.substr(name.find('.') + 1) == "lit";
 		}
-
-		struct gbuffer_shader
-		{
-			const MaterialPixelShader* shader;
-			std::uint32_t technique;
-		};
 
 		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
 		{
@@ -135,8 +138,6 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		static std::unordered_map<const MaterialTechniqueSet*, std::optional<gbuffer_shader>> volume_decals;
-		static std::mutex mutex;
 		auto drawn = own;
 		if (std::string_view(techset->name).starts_with(volume_decal_prefix))
 		{
@@ -156,6 +157,12 @@ namespace zonetool::t7::surface_shader
 		}
 
 		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & techset_decal) != 0};
+	}
+
+	void clear()
+	{
+		std::lock_guard _(mutex);
+		volume_decals.clear();
 	}
 
 	bool writes_only_normal(const Material* material)

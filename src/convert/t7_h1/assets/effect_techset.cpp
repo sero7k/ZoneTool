@@ -544,5 +544,6 @@ namespace zonetool::t7::converter::h1::effect_techset
 	{
 		techsets.clear();
 		dumped_shaders.clear();
+		memory.clear();
 	}
 }

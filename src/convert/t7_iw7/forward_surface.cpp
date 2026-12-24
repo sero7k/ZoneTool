@@ -1414,6 +1414,14 @@ namespace zonetool::t7
 			std::unordered_map<const std::uint8_t*, std::unique_ptr<surface_program>> coverage_programs;
 		}
 
+		void clear()
+		{
+			std::lock_guard _(mutex);
+			programs.clear();
+			emission_programs.clear();
+			coverage_programs.clear();
+		}
+
 		const surface_program& get(const std::uint8_t* bytecode, const std::size_t size, const bool emission)
 		{
 			std::lock_guard _(mutex);

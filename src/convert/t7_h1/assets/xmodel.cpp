@@ -257,7 +257,12 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 
 		ZONETOOL_INFO("XModels: %u of %zu converted", converted_models, names.size());
+	}
+
+	void clear()
+	{
 		names.clear();
 		converted_models = 0;
+		collision::clear();
 	}
 }

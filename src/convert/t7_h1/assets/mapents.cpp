@@ -15,6 +15,8 @@ namespace zonetool::t7::converter::h1::mapents
 {
 	namespace
 	{
+		std::optional<std::vector<entity>> converted_entities;
+
 		constexpr const char* net_const_string_tags[target::NETCONSTSTRINGTYPE_ASSET_COUNT]
 		{
 			"mdl", "mat", "rmb", "veh", "vfx", "loc", "snd", "sbx", "snl", "shk", "mnu", "tag",
@@ -101,15 +103,20 @@ namespace zonetool::t7::converter::h1::mapents
 
 	const std::vector<entity>& get_entities(const map_source& source)
 	{
-		static const auto result = [&]
+		if (!converted_entities)
 		{
 			utils::memory::allocator allocator;
 			target::MapTriggers triggers{};
 			clipmap::convert_triggers(source, triggers, allocator);
-			return convert_entities(source, triggers);
-		}();
+			converted_entities = convert_entities(source, triggers);
+		}
 
-		return result;
+		return *converted_entities;
+	}
+
+	void clear()
+	{
+		converted_entities.reset();
 	}
 
 	std::string entity_text(const map_source& source)

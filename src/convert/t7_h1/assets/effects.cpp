@@ -247,4 +247,12 @@ namespace zonetool::t7::converter::h1::effects
 
 		ZONETOOL_INFO("effects: %d converted", count);
 	}
+
+	void clear()
+	{
+		names.clear();
+		waiting.clear();
+		places.clear();
+		lighting.reset();
+	}
 }

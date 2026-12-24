@@ -434,5 +434,6 @@ namespace zonetool::t7::converter::h1::techset
 	{
 		techsets.clear();
 		zones.reset();
+		memory.clear();
 	}
 }

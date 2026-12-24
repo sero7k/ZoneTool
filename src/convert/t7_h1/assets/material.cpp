@@ -898,11 +898,19 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
 		}
 
+	}
+
+	void clear()
+	{
 		dumped_materials.clear();
 		clear_effects();
 		techset::clear();
 		shaders.clear();
 		images.clear();
+		failures.clear();
+		other_shaders.clear();
+		decal_layers.clear();
+		converted_materials = 0;
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
