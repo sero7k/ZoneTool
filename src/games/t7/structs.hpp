@@ -1273,6 +1273,11 @@ namespace zonetool::t7
 
 	typedef const FxEffectDef* FxEffectDefHandle;
 
+	enum PhysPresetFlags
+	{
+		PHYSPRESET_DEFAULT = 0x1,
+	};
+
 	struct PhysPreset
 	{
 		const char* name;
@@ -1820,6 +1825,12 @@ namespace zonetool::t7
 
 	enum FxElemExtraFlags : std::int32_t
 	{
+		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
+		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
+		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
+		FX_ELEM_ABOVE_WATER = 0x80,
+		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
+		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
@@ -2189,7 +2200,7 @@ namespace zonetool::t7
 		float intensity;
 		float lightRadius;
 		float lightFov;
-		float unknown24;
+		float childScale; // 0x1414FFE50
 	};
 
 	struct FxElemVisStateSample
@@ -2231,7 +2242,7 @@ namespace zonetool::t7
 		byte visStateIntervalCount;
 		byte pad_ce[2];
 		FxElemVelStateSample* velSamples;
-		void* inheritSamples;
+		FxFloatRange* inheritSamples;
 		FxElemVisStateSample* visSamples;
 		void* attSamples;
 		FxElemDefVisuals visuals;
@@ -2550,28 +2561,37 @@ namespace zonetool::t7
 
 	struct DestructibleStage
 	{
-		scr_string_t unknown0;
-		scr_string_t unknown4[4];
-		char unknown14[0xC];
+		scr_string_t bones[5];
+		float breakHealth; // of the piece health
+		float maxTime;
+		std::uint32_t flags;
 		FxEffectDef* fx20;
 		scr_string_t unknown28;
 		scr_string_t unknown2C;
-		FxEffectDef* fx30;
-		scr_string_t unknown38;
+		FxEffectDef* breakEffect;
+		scr_string_t breakEffectTag;
 		char unknown3C[4];
-		const char* string40;
-		const char* string48;
-		const char* string50;
-		XModel* models[3];
+		const char* breakSound;
+		const char* breakNotify;
+		const char* loopSound;
+		XModel* spawnModels[3];
 		PhysPreset* physPreset;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char unknown348[0x20];
+		std::uint8_t parent; // 255: none
+		char unknown349[3];
+		float parentDamagePercent;
+		float bulletDamageScale;
+		float explosiveDamageScale;
+		float meleeDamageScale;
+		float impactDamageScale;
+		char unknown360[8];
 		PhysConstraints* physConstraints;
-		char unknown370[8];
+		int health;
+		char unknown374[4];
 		const char* string378;
 		FxEffectDef* fx380;
 		const char* string388;
@@ -3174,6 +3194,12 @@ namespace zonetool::t7
 	typedef uint32_t SndStringHash;
 
 	typedef SndStringHash SndAliasId;
+
+	enum DynEntityFlags
+	{
+		DYNENT_FLAG_PHYSICS = 0x20,
+		DYNENT_FLAG_DESTRUCTIBLE = 0x40,
+	};
 
 	struct DynEntityDef
 	{
@@ -4896,7 +4922,9 @@ namespace zonetool::t7
 
 	struct GfxInteractiveWaveWaterData
 	{
-		char unknown0[0x1C];
+		float height; // 0x141D24B30
+		float mins[3];
+		float maxs[3];
 		std::uint32_t unknown20Count;
 		char* unknown20;
 		std::uint32_t unknown30Count;
@@ -6103,6 +6131,7 @@ namespace zonetool::t7
 	static_assert(offsetof(Glass, axis) == 0x50);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
+	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
 	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);

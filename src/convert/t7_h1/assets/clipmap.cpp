@@ -4,6 +4,7 @@
 #include "glass.hpp"
 #include "clipmap/clip_source.hpp"
 #include "clipmap/collision_tree.hpp"
+#include "clipmap/dynents.hpp"
 #include "clipmap/static_models.hpp"
 #include "clipmap/surface_flags.hpp"
 
@@ -316,6 +317,8 @@ namespace zonetool::t7::converter::h1::clipmap
 				asset->leafs = this->allocator_.allocate_array<target::cLeaf_t>(asset->numLeafs);
 				set_leaf(asset->leafs[1], roots[0].first, roots[0].second);
 				this->write_brush_models(asset, roots);
+
+				write_dynents(this->source_, asset, this->allocator_);
 
 				asset->stageCount = 1;
 				asset->stages = this->allocator_.allocate<target::Stage>();

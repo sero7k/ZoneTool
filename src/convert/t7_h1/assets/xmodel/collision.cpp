@@ -13,6 +13,8 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 	{
 		namespace polytope = target::polytope;
 
+		constexpr auto mass_scale = 1000.0f; // bucket_metal and cardboardbox_empty of both games
+
 		std::unordered_set<std::string> dumped_presets;
 
 		target::Bounds get_bounds(const std::span<const zonetool::iw7::GfxPackedVertex> vertices)
@@ -66,37 +68,6 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 			return result;
 		}
 
-		const PhysPreset* find_preset(const XModel* asset)
-		{
-			const auto* preset = asset->physPreset;
-			return preset && preset->name && preset->name[0] == ',' ? zonetool::t7::converter::iw7::find_asset<const PhysPreset>(ASSET_TYPE_PHYSPRESET, preset->name + 1) : preset;
-		}
-
-		target::PhysPreset* dump_preset(const PhysPreset* asset, utils::memory::allocator& allocator)
-		{
-			auto* preset = allocator.allocate<target::PhysPreset>();
-			preset->name = allocator.duplicate_string(std::format("t7_{}", asset->name));
-			preset->mass = asset->mass;
-			preset->bounce = asset->bounce;
-			preset->friction = asset->friction;
-			preset->bulletForceScale = asset->bulletForceScale;
-			preset->explosiveForceScale = asset->explosiveForceScale;
-			preset->contents = 0x280E491;
-			preset->sndAliasPrefix = "";
-			preset->minMomentum = 250.0f;
-			preset->maxMomentum = 250.0f;
-			preset->maxVolume = 1.0f;
-			preset->minPitch = 1.0f;
-			preset->maxPitch = 1.0f;
-			if (dumped_presets.emplace(preset->name).second)
-			{
-				target::phys_preset::dump(preset);
-				add_csv_row("physpreset", preset->name);
-			}
-
-			return preset;
-		}
-
 		target::dmPolytopeData* make_brush(const BrushWrapper& brush, utils::memory::allocator& allocator)
 		{
 			std::vector<polytope::plane_t> planes;
@@ -141,11 +112,12 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		std::vector<target::dmPolytopeData*> make_polytopes(const XModel* asset, utils::memory::allocator& allocator)
 		{
 			std::vector<target::dmPolytopeData*> result;
+			auto moving_shapes = 0u;
 			for (const auto& collmap : std::span(asset->collmaps, asset->collmaps ? asset->numCollmaps : 0))
 			{
 				if (collmap.boneIndex > 0)
 				{
-					ZONETOOL_WARNING("XModel \"%s\": the physics shape of bone %d is left out", asset->name, collmap.boneIndex);
+					moving_shapes++;
 					continue;
 				}
 
@@ -171,8 +143,44 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 				}
 			}
 
+			if (moving_shapes)
+			{
+				ZONETOOL_INFO("XModel \"%s\": %u physics shapes of moving parts are left out", asset->name, moving_shapes);
+			}
+
 			return result;
 		}
+	}
+
+	const PhysPreset* get_loaded(const PhysPreset* preset)
+	{
+		const auto is_reference = preset && preset->name && preset->name[0] == ',';
+		return is_reference ? zonetool::t7::converter::iw7::find_asset<const PhysPreset>(ASSET_TYPE_PHYSPRESET, preset->name + 1) : preset;
+	}
+
+	target::PhysPreset* dump_preset(const PhysPreset* asset, utils::memory::allocator& allocator)
+	{
+		auto* preset = allocator.allocate<target::PhysPreset>();
+		preset->name = allocator.duplicate_string(std::format("t7_{}", asset->name));
+		preset->mass = asset->flags & PHYSPRESET_DEFAULT ? asset->mass : asset->mass * mass_scale;
+		preset->bounce = asset->bounce;
+		preset->friction = asset->friction;
+		preset->bulletForceScale = asset->bulletForceScale;
+		preset->explosiveForceScale = asset->explosiveForceScale;
+		preset->contents = 0x280E491;
+		preset->sndAliasPrefix = "";
+		preset->minMomentum = 250.0f;
+		preset->maxMomentum = 250.0f;
+		preset->maxVolume = 1.0f;
+		preset->minPitch = 1.0f;
+		preset->maxPitch = 1.0f;
+		if (dumped_presets.emplace(preset->name).second)
+		{
+			target::phys_preset::dump(preset);
+			add_csv_row("physpreset", preset->name);
+		}
+
+		return preset;
 	}
 
 	void convert_surfaces(const XModel* asset, const std::vector<const zonetool::iw7::XModelSurfs*>& lods, const std::vector<const Material*>& materials,
@@ -212,7 +220,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 
 	void convert_physics(const XModel* asset, target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
-		if (const auto* preset = find_preset(asset); preset && preset->name)
+		if (const auto* preset = get_loaded(asset->physPreset); preset && preset->name)
 		{
 			new_asset->physPreset = dump_preset(preset, allocator);
 		}
