@@ -151,7 +151,7 @@ namespace zonetool::t7::converter::h1::material
 
 			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
 				find_row("PerSceneConsts", "gameTime"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
-				find_row("$Globals", "controlVar0")});
+				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel")});
 		}
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
