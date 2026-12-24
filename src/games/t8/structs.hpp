@@ -932,10 +932,10 @@ namespace zonetool::t8
 		float maxs[3];
 		float center[3];
 		float radiusSquared;
+		std::uint32_t unknown58;
 		std::uint32_t partCount;
 		std::uint32_t frameCount;
 		float rate;
-		std::uint32_t unknown64;
 		scr_string_t unknown68;
 		std::uint16_t flags;
 		std::uint16_t shotCount;
@@ -1913,7 +1913,8 @@ namespace zonetool::t8
 	struct GfxWorldAnimation
 	{
 		SAnim* anim;
-		char unknown8[0x8];
+		std::uint32_t modelIndex;
+		std::int32_t unknownC;
 		scr_string_t name;
 		char unknown14[0x4];
 	};

@@ -100,6 +100,59 @@ namespace zonetool::t8::converter::t9::gfxworld
 			return models;
 		}
 
+		target::SAnim* convert_animation(const SAnim* source, converted_assets& assets)
+		{
+			const auto [converted, is_new] = assets.add<target::SAnim>(source);
+			if (!is_new || !source->data)
+			{
+				return converted;
+			}
+
+			converted->name = source->name ? source->name : assets.allocator.duplicate_string(xhash_name(source->nameHash));
+			converted->nameHash = source->nameHash.value;
+			converted->data = assets.allocator.allocate<target::SAnimData>();
+			converted->data->data = source->data->data;
+			converted->data->dataSize = source->data->dataSize;
+			static_assert(sizeof(SAnimShot) == sizeof(target::SAnimShot));
+			converted->shots = reinterpret_cast<target::SAnimShot*>(source->shots);
+			converted->shotCount = source->shotCount;
+			std::ranges::copy(source->mins, converted->mins);
+			std::ranges::copy(source->maxs, converted->maxs);
+			std::ranges::copy(source->center, converted->center);
+			converted->radiusSquared = source->radiusSquared;
+			converted->partCount = source->partCount;
+			converted->frameCount = source->frameCount;
+			converted->rate = source->rate;
+			converted->flags = source->flags;
+			return converted;
+		}
+
+		void convert_animations(const GfxWorld* source, target::GfxWorld* converted, converted_assets& assets)
+		{
+			std::vector<target::GfxWorldAnimation*> animations;
+			for (auto i = 0ull; i < source->animations.count; i++)
+			{
+				const auto& entry = source->animations.values[i];
+				if (!entry.anim || entry.modelIndex >= source->dpvs.smodelCount)
+				{
+					continue;
+				}
+
+				target::StaticModelPlacement placement{};
+				std::memcpy(&placement, &source->dpvs.smodelInsts[entry.modelIndex], sizeof(placement));
+				auto* animation = animations.emplace_back(assets.allocator.allocate<target::GfxWorldAnimation>());
+				std::ranges::copy(placement.quat, animation->quat);
+				std::ranges::copy(placement.origin, animation->origin);
+				animation->scale = placement.scale;
+				animation->anim = convert_animation(entry.anim, assets);
+				animation->modelIndex = entry.modelIndex;
+			}
+
+			converted->animations.count = animations.size();
+			converted->animations.values = assets.allocator.allocate_array<target::GfxWorldAnimation*>(animations.size());
+			std::ranges::copy(animations, converted->animations.values);
+		}
+
 		target::StreamKey* make_model_stream(const std::vector<placed_model>& models, utils::memory::allocator& allocator)
 		{
 			const auto size = sizeof(target::StaticModelStreamHeader) + models.size() * (sizeof(target::StaticModelInstance) + sizeof(target::StaticModelPlacement));
@@ -144,6 +197,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 
 		convert_surfaces(source, world, assets);
 		convert_decals(source, world, assets);
+		convert_animations(source, world, assets);
 
 		auto* districts = allocator.allocate<target::Districts>();
 		districts->name = world->name;
