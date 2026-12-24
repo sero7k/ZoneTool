@@ -65,6 +65,7 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				{"a rotation axis of a light or runner", (elem->elemType == FX_ELEM_TYPE_SPOT_LIGHT || elem->elemType == FX_ELEM_TYPE_RUNNER)
 					&& (elem->flags & FX_ELEM_USE_ROTATION_AXIS) && elem->rotationAxis != identity_rotation},
+				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
 				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
@@ -625,6 +626,11 @@ namespace zonetool::t7::converter::h1::effects
 			store_visuals(converted, sound, context.allocator);
 			result.push_back(sound);
 		}
+	}
+
+	bool is_always_there(const FxElemDef* elem)
+	{
+		return elem->spawn.looping.count == std::numeric_limits<int>::max() && elem->spawn.looping.intervalMsec <= elem->lifeSpanMsec.base;
 	}
 
 	bool is_played(const FxElemDef* elem, const effect_variant& variant)

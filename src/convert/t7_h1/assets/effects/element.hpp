@@ -30,6 +30,7 @@ namespace zonetool::t7::converter::h1::effects
 	}
 
 	std::vector<target::FxElemDef> convert_element(const element_context& context, bool looping);
+	bool is_always_there(const FxElemDef* elem); // a looping element that spawns again before it dies
 	bool is_played(const FxElemDef* elem, const effect_variant& variant);
 	effect_variant whole_size(const effect_variant& variant);
 	effect_variant child_variant(const FxElemDef* elem, const effect_variant& variant); // of the emitted and the attached effect
