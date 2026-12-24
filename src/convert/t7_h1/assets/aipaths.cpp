@@ -2,8 +2,6 @@
 #include "aipaths.hpp"
 
 #include <iw7_h1/converter.hpp>
-#include <iw7_h1/include.hpp>
-#include <iw7_h1/assets/aipaths/path_builder.hpp>
 #include <t7_iw7/assets/navmesh.hpp>
 
 namespace zonetool::t7::converter::h1::aipaths
@@ -16,6 +14,8 @@ namespace zonetool::t7::converter::h1::aipaths
 		using cell = std::pair<int, int>;
 
 		constexpr std::size_t max_nodes = 4000;
+
+		std::vector<vec3> origins;
 
 		struct path_node
 		{
@@ -390,8 +390,15 @@ namespace zonetool::t7::converter::h1::aipaths
 		}
 	}
 
-	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map)
+	const std::vector<std::array<float, 3>>& node_origins()
 	{
+		return origins;
+	}
+
+	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map,
+		const std::vector<target_paths::sight_triangle>& blockers)
+	{
+		origins.clear();
 		const auto mesh = iw7::navmesh::get_walk_mesh(asset);
 		if (mesh.areas.empty())
 		{
@@ -407,6 +414,7 @@ namespace zonetool::t7::converter::h1::aipaths
 			node.constant.wOverlapNode[1] = -1;
 			node.constant.___u9.yaw_orient.localForward[0] = 1.0f;
 			std::ranges::copy(source.origin, node.constant.vLocalOrigin);
+			origins.push_back(source.origin);
 			for (const auto link : source.links)
 			{
 				node.links.push_back({static_cast<std::uint16_t>(link), false});
@@ -414,7 +422,7 @@ namespace zonetool::t7::converter::h1::aipaths
 		}
 
 		utils::memory::allocator allocator;
-		auto* paths = target_paths::build_path_data(allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name)), nodes, clip_map, allocator);
+		auto* paths = target_paths::build_path_data(allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name)), nodes, clip_map, allocator, blockers);
 		zonetool::h1::path_data::dump(paths);
 		zonetool::iw7::converter::h1::add_csv_row("aipaths", paths->name);
 	}

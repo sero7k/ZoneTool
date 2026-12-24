@@ -29,8 +29,8 @@ namespace zonetool::iw7::converter::h1::aipaths
 		}
 	}
 
-	sight_lines::sight_lines(const zonetool::h1::clipMap_t& clipmap, const box& bounds)
-		: bounds_(bounds)
+	sight_lines::sight_lines(const zonetool::h1::clipMap_t& clipmap, const box& bounds, const std::vector<sight_triangle>& blockers)
+		: bounds_(bounds), triangles_(blockers)
 	{
 		for (auto axis = 0; axis < 3; axis++)
 		{
