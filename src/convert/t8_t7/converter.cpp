@@ -218,6 +218,7 @@ namespace zonetool::convert::t8_t7
 			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
 			auto* effects = source::converter::t9::fx::convert_placed(zone_effects, assets);
 			source::converter::t9::entities::convert_models(zone_entities, assets);
+			source::converter::t9::scene::convert_placed(zone_entities, assets);
 			set_probe_volume();
 			set_navigation();
 
@@ -256,6 +257,16 @@ namespace zonetool::convert::t8_t7
 			db_enum_assets(source::ASSET_TYPE_FX, [&](void* header)
 			{
 				names.try_emplace(header, middle::ASSET_TYPE_FX, xhash_name(static_cast<const source::FxEffectDef*>(header)->name));
+			});
+
+			db_enum_assets(source::ASSET_TYPE_SCRIPTBUNDLE, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_SCRIPTBUNDLE, xhash_name(static_cast<const source::ScriptBundle*>(header)->name));
+			});
+
+			db_enum_assets(source::ASSET_TYPE_XANIM, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_XANIM, xhash_name(static_cast<const source::XAnim*>(header)->name));
 			});
 
 			db_enum_assets(source::ASSET_TYPE_KLF, [&](void* header)

@@ -421,7 +421,11 @@ namespace zonetool::t8
 
 	struct ScriptBundleKeyValue
 	{
-		char unknown0[0x30];
+		XHash key;
+		XHash hashValue;
+		char unknown20[0x4];
+		scr_string_t stringValue;
+		char unknown28[0x8];
 	};
 
 	struct ScriptBundleObject;
