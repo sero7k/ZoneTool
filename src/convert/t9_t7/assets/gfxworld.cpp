@@ -602,10 +602,29 @@ namespace zonetool::t9::converter::t7::gfxworld
 				materials.size());
 		}
 
+		struct decal_picture
+		{
+			float degrees;
+			std::array<float, 4> base_and_scale;
+		};
+
+		decal_picture get_decal_picture(const GfxWorldVolumeDecal& decal) // T9 mixes the coordinates of 4 corners, BO3 has a base and a scale
+		{
+			const std::array across{decal.cornerU[2] - decal.cornerU[0], decal.cornerV[2] - decal.cornerV[0]};
+			const std::array along{decal.cornerU[1] - decal.cornerU[0], decal.cornerV[1] - decal.cornerV[0]};
+			auto degrees = std::atan2(across[1], across[0]) * 180.0f / std::numbers::pi_v<float>;
+			degrees += degrees > 90.05f ? -180.0f : degrees < -89.95f ? 180.0f : 0.0f;
+			degrees = std::round(degrees * 10.0f) / 10.0f + 0.0f;
+			const auto cosine = std::cos(degrees * std::numbers::pi_v<float> / 180.0f);
+			const auto sine = std::sin(degrees * std::numbers::pi_v<float> / 180.0f);
+			return {degrees, {cosine * decal.cornerU[0] + sine * decal.cornerV[0], cosine * decal.cornerV[0] - sine * decal.cornerU[0],
+				cosine * across[0] + sine * across[1], cosine * along[1] - sine * along[0]}};
+		}
+
 		void add_volume_decals(const GfxWorld* source, world_geometry& geometry, const std::string& map_name, utils::memory::allocator& allocator)
 		{
-			std::unordered_map<const Material*, target::Material*> materials;
-			auto rotated = 0u;
+			std::map<std::pair<const Material*, float>, target::Material*> materials;
+			auto turned = 0u;
 			for (auto i = 0u; source->volumeDecals.values && i < source->volumeDecals.count; i++)
 			{
 				const auto& decal = source->volumeDecals.values[i];
@@ -615,9 +634,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 					continue;
 				}
 
-				const auto [entry, is_new] = materials.try_emplace(decal.material1);
+				const auto picture = get_decal_picture(decal);
+				const auto [entry, is_new] = materials.try_emplace({decal.material1, picture.degrees});
 				auto& material = entry->second;
-				if (const auto name = is_new ? material::dump_volume_decal(decal.material1) : std::string(); !name.empty())
+				if (const auto name = is_new ? material::dump_volume_decal(decal.material1, picture.degrees) : std::string(); !name.empty())
 				{
 					material = allocator.allocate<target::Material>();
 					material->info.name = allocator.duplicate_string(name);
@@ -640,11 +660,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 				std::copy_n(decal.edgeFeather, 3, converted.edgeFeather);
 				std::copy_n(decal.revealTextureUV, 4, converted.revealTextureUV);
 
-				rotated += std::abs(decal.cornerU[2] - decal.cornerU[0]) < std::abs(decal.cornerU[1] - decal.cornerU[0]); // TODO: BO3 has no corner UVs, a quarter turn is lost
-				converted.uvBaseAndScale[0] = decal.cornerU[0];
-				converted.uvBaseAndScale[1] = decal.cornerV[0];
-				converted.uvBaseAndScale[2] = decal.cornerU[3] - decal.cornerU[0];
-				converted.uvBaseAndScale[3] = decal.cornerV[3] - decal.cornerV[0];
+				turned += picture.degrees != 0.0f;
+				std::ranges::copy(picture.base_and_scale, converted.uvBaseAndScale);
 				converted.material = material;
 				converted.decalSort = decal.decalSort;
 				converted.boundSphereRadius = decal.boundSphereRadius;
@@ -652,8 +669,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 				converted.targetName = group ? zonetool::SL_GetString(group->name.data()) : 0;
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %zu volume decals with %zu materials, %u of them lose a quarter turn of their picture", map_name.data(), geometry.volume_decals.size(),
-				materials.size(), rotated);
+			ZONETOOL_INFO("gfxworld \"%s\": %zu volume decals with %zu materials, %u of them have a turned picture", map_name.data(), geometry.volume_decals.size(),
+				materials.size(), turned);
 		}
 
 		void add_ground_decals(const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator) // drawn as volume decals

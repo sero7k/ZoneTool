@@ -10,6 +10,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 		enum shader_opcode : std::uint32_t
 		{
+			opcode_mad = 0x32,
 			opcode_custom_data = 0x35,
 			opcode_mov = 0x36,
 			opcode_mul = 0x38,
@@ -22,6 +23,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 		{
 			operand_temp = 0x0,
 			operand_input = 0x1,
+			operand_immediate = 0x4,
 			operand_resource = 0x7,
 		};
 
@@ -150,6 +152,160 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return declared && multiplied >= color_registers.size() ? std::optional(std::move(result)) : std::nullopt;
 		}
 
+		struct mad_operands // plain operands only
+		{
+			std::uint32_t* target;
+			std::uint32_t* factor;
+			std::uint32_t* summand;
+		};
+
+		std::optional<mad_operands> read_mad(token_list& instruction)
+		{
+			if ((get_opcode(instruction) != opcode_mad) || instruction[0] >> 31)
+			{
+				return {};
+			}
+
+			std::array<std::size_t, 5> starts{1};
+			for (auto i = 0u; i < 4; i++)
+			{
+				if (starts[i] >= instruction.size() || instruction[starts[i]] >> 31)
+				{
+					return {};
+				}
+
+				const auto type = get_type(instruction[starts[i]]);
+				if (type != operand_temp && type != operand_input && type != operand_immediate)
+				{
+					return {};
+				}
+
+				starts[i + 1] = starts[i] + (type != operand_immediate ? 2 : (instruction[starts[i]] & 3) == 2 ? 5 : 2);
+			}
+
+			return starts[4] == instruction.size() && get_type(instruction[1]) == operand_temp
+				? std::optional(mad_operands{&instruction[1], &instruction[starts[2]], &instruction[starts[3]]}) : std::nullopt;
+		}
+
+		std::vector<std::uint32_t> get_components(const std::uint32_t target)
+		{
+			std::vector<std::uint32_t> components;
+			for (auto i = 0u; i < 4; i++)
+			{
+				if (target >> (4 + i) & 1)
+				{
+					components.push_back(i);
+				}
+			}
+
+			return components;
+		}
+
+		std::optional<std::uint32_t> find_base_register(token_list& instruction) // position in the box x scale (zw) + base (xy)
+		{
+			const auto mad = read_mad(instruction);
+			if (!mad || get_type(mad->factor[0]) != operand_input || get_type(mad->summand[0]) != operand_input || mad->factor[1] != mad->summand[1])
+			{
+				return {};
+			}
+
+			const auto components = get_components(mad->target[0]);
+			const auto reads = [&](const std::uint32_t operand, const std::uint32_t first)
+			{
+				return (operand >> (4 + components[0] * 2) & 3) == first && (operand >> (4 + components[1] * 2) & 3) == first + 1;
+			};
+			return components.size() == 2 && reads(mad->factor[0], 2) && reads(mad->summand[0], 0) ? std::optional(mad->factor[1]) : std::nullopt;
+		}
+
+		bool is_normal_decode(token_list& instruction) // texel x 1.9921875 - 1
+		{
+			const auto mad = read_mad(instruction);
+			return mad && get_type(mad->factor[0]) == operand_immediate && std::count(mad->factor + 1, mad->summand, std::bit_cast<std::uint32_t>(1.9921875f)) == 2;
+		}
+
+		token_list make_turn(const std::uint32_t* target, const std::uint32_t free_temp, const bool is_inverse) // cb0[3].zw = cosine and sine
+		{
+			const auto components = get_components(target[0]);
+			const auto mask = [](const std::uint32_t component) { return 0x00100002u | 0x10u << component; };
+			const auto select = [](const std::uint32_t component) { return 0x0010000Au | component << 4; };
+			const auto constant = [](const std::uint32_t component) { return 0x0020800Au | component << 4; };
+			const auto negate = 0x80000000u;
+			const auto negated = 0x41u;
+			token_list code;
+			for (auto i = 0u; i < 2; i++)
+			{
+				const auto own = components[i];
+				const auto other = components[1 - i];
+				code.insert(code.end(), {make_opcode(opcode_mul, 8), mask(i), free_temp, select(other), target[1], constant(3), 0, 3});
+				if ((i == 0) != is_inverse)
+				{
+					code.insert(code.end(), {make_opcode(opcode_mad, 11), mask(i), free_temp, select(own), target[1], constant(2), 0, 3, select(i) | negate, negated, free_temp});
+				}
+				else
+				{
+					code.insert(code.end(), {make_opcode(opcode_mad, 10), mask(i), free_temp, select(own), target[1], constant(2), 0, 3, select(i), free_temp});
+				}
+			}
+
+			const auto swizzle = 0x00100006u | 1u << (4 + components[1] * 2);
+			code.insert(code.end(), {make_opcode(opcode_mov, 5), target[0], target[1], swizzle, free_temp});
+			return code;
+		}
+
+		std::optional<token_list> turn_code(const std::span<const std::uint32_t> tokens)
+		{
+			auto instructions = split(tokens);
+			std::optional<std::uint32_t> uv_register; // the reveal mask has a lower one
+			for (auto& instruction : instructions)
+			{
+				uv_register = std::max(uv_register, find_base_register(instruction));
+			}
+
+			if (!uv_register)
+			{
+				return {};
+			}
+
+			std::optional<std::uint32_t> free_temp;
+			auto turned = false;
+			token_list result{tokens[0], 0};
+			for (auto i = std::size_t{}; i < instructions.size(); i++)
+			{
+				auto& instruction = instructions[i];
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					free_temp = instruction[1]++;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				const auto is_uv = find_base_register(instruction) == uv_register;
+				if (!free_temp || (!is_uv && !is_normal_decode(instruction)))
+				{
+					continue;
+				}
+
+				const auto target = read_mad(instruction)->target[0];
+				const auto target_register = read_mad(instruction)->target[1];
+				const auto is_summed_later = !is_uv && std::any_of(instructions.begin() + i + 1, instructions.end(), [&](token_list& later)
+				{
+					const auto mad = is_normal_decode(later) ? read_mad(later) : std::nullopt;
+					return mad && get_type(mad->summand[0]) == operand_temp && mad->summand[1] == target_register;
+				});
+				if (is_summed_later)
+				{
+					continue;
+				}
+
+				const std::array operand{target, target_register};
+				const auto turn = make_turn(operand.data(), *free_temp, !is_uv);
+				result.insert(result.end(), turn.begin(), turn.end());
+				turned |= is_uv;
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return turned ? std::optional(std::move(result)) : std::nullopt;
+		}
+
 		void add_md5_block(std::array<std::uint32_t, 4>& state, const std::uint8_t* block)
 		{
 			constexpr std::uint32_t shifts[4][4]{{7, 12, 17, 22}, {5, 9, 14, 20}, {4, 11, 16, 23}, {6, 10, 15, 21}};
@@ -214,57 +370,67 @@ namespace zonetool::t9::converter::t7::shader_patch
 		{
 			std::memcpy(data.data() + offset, &value, sizeof(value));
 		}
-	}
 
-	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register)
-	{
-		const auto header_size = std::size_t{32};
-		const auto part_count = read_word(program, 28);
-		std::vector<std::uint8_t> result(header_size + part_count * sizeof(std::uint32_t));
-		if (program.size() < result.size())
+		std::optional<std::vector<std::uint8_t>> patch_program(const std::span<const std::uint8_t> program, const std::function<std::optional<token_list>(const token_list&)>& patch)
 		{
-			return {};
-		}
-
-		std::memcpy(result.data(), program.data(), header_size);
-		auto patched = false;
-		for (auto i = 0u; i < part_count; i++)
-		{
-			const auto offset = read_word(program, header_size + i * sizeof(std::uint32_t));
-			const auto fourcc = read_word(program, offset);
-			const auto size = read_word(program, offset + 4);
-			if (offset + 8ull + size > program.size())
+			const auto header_size = std::size_t{32};
+			const auto part_count = read_word(program, 28);
+			std::vector<std::uint8_t> result(header_size + part_count * sizeof(std::uint32_t));
+			if (program.size() < result.size())
 			{
 				return {};
 			}
 
-			write_word(result, header_size + i * sizeof(std::uint32_t), static_cast<std::uint32_t>(result.size()));
-			auto body = std::vector(program.begin() + offset + 8, program.begin() + offset + 8 + size);
-			if (fourcc == 0x58454853 || fourcc == 0x52444853) // SHEX, SHDR
+			std::memcpy(result.data(), program.data(), header_size);
+			auto patched = false;
+			for (auto i = 0u; i < part_count; i++)
 			{
-				token_list tokens(size / sizeof(std::uint32_t));
-				std::memcpy(tokens.data(), body.data(), tokens.size() * sizeof(std::uint32_t));
-				const auto code = multiply_code(tokens, color_registers, factor_register);
-				if (!code)
+				const auto offset = read_word(program, header_size + i * sizeof(std::uint32_t));
+				const auto fourcc = read_word(program, offset);
+				const auto size = read_word(program, offset + 4);
+				if (offset + 8ull + size > program.size())
 				{
 					return {};
 				}
 
-				body.resize(code->size() * sizeof(std::uint32_t));
-				std::memcpy(body.data(), code->data(), body.size());
-				patched = true;
+				write_word(result, header_size + i * sizeof(std::uint32_t), static_cast<std::uint32_t>(result.size()));
+				auto body = std::vector(program.begin() + offset + 8, program.begin() + offset + 8 + size);
+				if (fourcc == 0x58454853 || fourcc == 0x52444853) // SHEX, SHDR
+				{
+					token_list tokens(size / sizeof(std::uint32_t));
+					std::memcpy(tokens.data(), body.data(), tokens.size() * sizeof(std::uint32_t));
+					const auto code = patch(tokens);
+					if (!code)
+					{
+						return {};
+					}
+
+					body.resize(code->size() * sizeof(std::uint32_t));
+					std::memcpy(body.data(), code->data(), body.size());
+					patched = true;
+				}
+
+				const auto start = result.size();
+				result.resize(start + 8);
+				write_word(result, start, fourcc);
+				write_word(result, start + 4, static_cast<std::uint32_t>(body.size()));
+				result.insert(result.end(), body.begin(), body.end());
 			}
 
-			const auto start = result.size();
-			result.resize(start + 8);
-			write_word(result, start, fourcc);
-			write_word(result, start + 4, static_cast<std::uint32_t>(body.size()));
-			result.insert(result.end(), body.begin(), body.end());
+			write_word(result, 24, static_cast<std::uint32_t>(result.size()));
+			const auto checksum = get_checksum(std::span(result).subspan(20));
+			std::memcpy(result.data() + 4, checksum.data(), sizeof(checksum));
+			return patched ? std::optional(std::move(result)) : std::nullopt;
 		}
+	}
 
-		write_word(result, 24, static_cast<std::uint32_t>(result.size()));
-		const auto checksum = get_checksum(std::span(result).subspan(20));
-		std::memcpy(result.data() + 4, checksum.data(), sizeof(checksum));
-		return patched ? std::optional(std::move(result)) : std::nullopt;
+	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)
+	{
+		return patch_program(program, [](const token_list& tokens) { return turn_code(tokens); });
 	}
 }
