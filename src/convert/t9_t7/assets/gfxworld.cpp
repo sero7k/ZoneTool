@@ -880,9 +880,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return instance.group && !siege::find_animation(world, instance.placement);
 		}
 
-		std::uint32_t get_flags(const zonetool::t9::static_model_instance& instance)
+		std::uint16_t get_flags(const zonetool::t9::static_model_instance& instance)
 		{
-			return instance.flags & STATIC_MODEL_INSTANCE_NO_SHADOW ? 4u | target::STATIC_MODEL_NO_SHADOW : 4u; // stock majority (mp_nuketown_x 2421 of 4201)
+			return static_cast<std::uint16_t>(instance.flags & STATIC_MODEL_INSTANCE_NO_SHADOW ? 4 | target::STATIC_MODEL_NO_SHADOW : 4); // stock majority (mp_nuketown_x 2421 of 4201)
 		}
 
 		void build_static_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator)
