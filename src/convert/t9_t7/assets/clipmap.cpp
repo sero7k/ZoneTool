@@ -1302,6 +1302,34 @@ namespace zonetool::t9::converter::t7::clipmap
 		return side != this->sides.end() ? side->surface_flags : 0;
 	}
 
+	void add_ladders(std::vector<ladder>& ladders, const std::vector<vec3>& points, const std::vector<brush_side>& sides)
+	{
+		for (const auto& side : sides)
+		{
+			if (!(side.surface_flags & target::SURF_LADDER) || std::abs(side.normal[2]) > 0.5f)
+			{
+				continue;
+			}
+
+			const vec3 across{-side.normal[1], side.normal[0], 0.0f};
+			box bounds;
+			for (const auto& point : points)
+			{
+				bounds.include(vec3{dot(point, side.normal), dot(point, across), point[2]});
+			}
+
+			const auto& [low, high] = bounds;
+			if (std::ranges::count_if(points, [&](const vec3& point) { return dot(point, side.normal) > high[0] - 0.1f; }) < 3) // bevel plane of a turned brush, no face
+			{
+				continue;
+			}
+
+			const auto middle = (low[1] + high[1]) * 0.5f;
+			ladders.push_back({{side.normal[0] * high[0] + across[0] * middle, side.normal[1] * high[0] + across[1] * middle, low[2]}, side.normal,
+				high[2] - low[2], (high[1] - low[1]) * 0.5f});
+		}
+	}
+
 	std::vector<ladder> find_ladders(const ClipMap* asset)
 	{
 		std::vector<ladder> ladders;
@@ -1313,49 +1341,17 @@ namespace zonetool::t9::converter::t7::clipmap
 		const auto& mesh = asset->meshes[0];
 		for (auto i = 0u; mesh.brushVertexRanges && mesh.brushVertices && i < mesh.brushCount; i++)
 		{
-			for (const auto& side : read_brush_sides(mesh, asset->table, i))
+			const auto& range = mesh.brushVertexRanges[i];
+			std::vector<vec3> points;
+			for (auto k = 0u; k < range.vertexCount; k++)
 			{
-				if (!(side.surface_flags & target::SURF_LADDER) || std::abs(side.normal[2]) > 0.5f)
-				{
-					continue;
-				}
-
-				const auto& range = mesh.brushVertexRanges[i];
-				const auto* points = &mesh.brushVertices[static_cast<std::uint32_t>(range.firstVertex)];
-				const vec3 across{-side.normal[1], side.normal[0], 0.0f};
-				vec3 low{FLT_MAX, FLT_MAX, FLT_MAX};
-				vec3 high{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-				for (auto k = 0u; k < range.vertexCount; k++)
-				{
-					const auto point = to_vec3(points[k]);
-					const vec3 local{dot(point, side.normal), dot(point, across), point[2]};
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						low[axis] = std::min(low[axis], local[axis]);
-						high[axis] = std::max(high[axis], local[axis]);
-					}
-				}
-
-				const auto corners = std::ranges::count_if(std::span(points, range.vertexCount), [&](const auto& point) { return dot(to_vec3(point), side.normal) > high[0] - 0.1f; });
-				if (corners < 3) // bevel plane of a turned brush, no face
-				{
-					continue;
-				}
-
-				const auto middle = (low[1] + high[1]) * 0.5f;
-				ladders.push_back({{side.normal[0] * high[0] + across[0] * middle, side.normal[1] * high[0] + across[1] * middle, low[2]}, side.normal,
-					high[2] - low[2], (high[1] - low[1]) * 0.5f});
+				points.push_back(to_vec3(mesh.brushVertices[static_cast<std::uint32_t>(range.firstVertex) + k]));
 			}
+
+			add_ladders(ladders, points, read_brush_sides(mesh, asset->table, i));
 		}
 
 		return ladders;
-	}
-
-	std::vector<hull_plane> find_brush_planes(const mesh_brush& brush)
-	{
-		const auto& bounds = brush.bounds;
-		const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
-		return find_hull_planes(brush.points, 0.02 + extent * 1e-5);
 	}
 
 	target::cplane_t make_plane(const hull_plane& source)

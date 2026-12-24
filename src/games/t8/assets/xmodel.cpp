@@ -122,7 +122,7 @@ namespace zonetool::t8
 		for (auto i = 0u; collisions && i < asset->collisionCount; i++)
 		{
 			read_collision_list(reader, collisions[i].list);
-			reader.read_array(collisions[i].bones, 3, collisions[i].boneCount);
+			reader.read_array(collisions[i].materials, 3, collisions[i].materialCount);
 		}
 
 		reader.read_asset(ASSET_TYPE_PHYSCONSTRAINTS, asset->physConstraints);

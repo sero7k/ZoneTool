@@ -52,6 +52,101 @@ namespace zonetool::t8::converter::t7::clipmap
 			return brush;
 		}
 
+		builder::mesh_brush place_brush(const XModelCollision& collision, const XModelCollisionGeometry& source, const cStaticModel_s& placement)
+		{
+			const auto& inverse = placement.invScaledAxis;
+			builder::vec3 axis[3]{};
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto* a = inverse[(i + 1) % 3];
+				const auto* b = inverse[(i + 2) % 3];
+				axis[i] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+			}
+
+			const auto determinant = inverse[0][0] * axis[0][0] + inverse[0][1] * axis[0][1] + inverse[0][2] * axis[0][2];
+			builder::mesh_brush brush{};
+			brush.contents = source.contents;
+			for (auto i = 0u; i < source.vertexCount; i++)
+			{
+				auto& point = brush.points.emplace_back();
+				for (auto k = 0; k < 3; k++)
+				{
+					point[k] = placement.origin[k];
+					for (auto s = 0; s < 3; s++)
+					{
+						point[k] += source.vertices[i][s] * axis[k][s] / determinant;
+					}
+				}
+
+				brush.bounds.include(point);
+			}
+
+			const auto add_side = [&](const float* normal, const float distance, const std::uint32_t material)
+			{
+				double turned[3]{};
+				auto offset = static_cast<double>(distance);
+				for (auto k = 0; k < 3; k++)
+				{
+					turned[k] = static_cast<double>(inverse[k][0]) * normal[0] + static_cast<double>(inverse[k][1]) * normal[1] + static_cast<double>(inverse[k][2]) * normal[2];
+					offset += turned[k] * placement.origin[k];
+				}
+
+				const auto length = std::sqrt(turned[0] * turned[0] + turned[1] * turned[1] + turned[2] * turned[2]);
+				builder::hull_plane plane{};
+				builder::vec3 direction{};
+				for (auto k = 0; k < 3; k++)
+				{
+					plane.normal[k] = turned[k] / length;
+					direction[k] = static_cast<float>(plane.normal[k]);
+				}
+
+				plane.distance = offset / length;
+				brush.planes.push_back(plane);
+				brush.sides.push_back({direction, material < collision.materialCount ? collision.materials[material].surfaceFlags : 0});
+			};
+
+			for (auto side = 0; side < 2; side++)
+			{
+				for (auto k = 0; k < 3; k++)
+				{
+					float normal[3]{};
+					normal[k] = side ? 1.0f : -1.0f;
+					add_side(normal, side ? source.maxs[k] : -source.mins[k], source.axialMaterials[side][k]);
+				}
+			}
+
+			for (auto i = 0u; i < source.planeCount; i++)
+			{
+				add_side(source.planes[i].normal, source.planes[i].dist, source.planes[i].material);
+			}
+
+			return brush;
+		}
+
+		std::size_t add_model_brushes(const ClipMap* asset, builder::collision_source& output) // clip and floors that are part of a placed model
+		{
+			const auto count = output.world_brushes.size();
+			for (auto i = 0u; i < asset->numStaticModels; i++)
+			{
+				const auto& placement = asset->staticModelList[i];
+				const auto* model = t9::resolve(ASSET_TYPE_XMODEL, placement.xmodel);
+				for (auto c = 0u; model && model->collisions && !model->collisionSurfaceCount && c < model->collisionCount; c++)
+				{
+					const auto& collision = model->collisions[c];
+					for (auto e = 0u; collision.list && e < collision.list->entryCount; e++)
+					{
+						const auto* geometry = collision.list->entries[e].geometry;
+						if (geometry && geometry->contents && geometry->vertexCount)
+						{
+							output.world_brushes.push_back(place_brush(collision, *geometry, placement));
+						}
+					}
+				}
+			}
+
+			return output.world_brushes.size() - count;
+		}
+
 		void find_node_brushes(const ClipInfo& info, const std::uint32_t index, std::set<std::uint32_t>& brushes)
 		{
 			if (index >= info.leafbrushNodesCount)
@@ -234,6 +329,14 @@ namespace zonetool::t8::converter::t7::clipmap
 			std::ranges::copy(asset->cmodels[i].maxs, model.maxs);
 		}
 
+		builder::collision_source brushes;
+		add_brushes(asset, brushes);
+		add_model_brushes(asset, brushes);
+		for (const auto& brush : brushes.world_brushes)
+		{
+			builder::add_ladders(result.ladders, brush.points, brush.sides);
+		}
+
 		result.brush_entities = find_brush_entities(asset, entities, result.brush_models);
 		result.build = [asset, props, &assets](const std::string& map_name)
 		{
@@ -241,9 +344,10 @@ namespace zonetool::t8::converter::t7::clipmap
 			source.props = props;
 			add_triangles(asset, source);
 			add_brushes(asset, source);
+			const auto model_brushes = add_model_brushes(asset, source);
 			add_static_models(asset, source, assets);
-			ZONETOOL_INFO("clipmap \"%s\": %zu triangles, %zu world brushes, %zu brush models, %zu of %u static models stop bullets", map_name.data(), source.triangles.size(),
-				source.world_brushes.size(), source.submodels.size(), source.static_models.size(), asset->numStaticModels);
+			ZONETOOL_INFO("clipmap \"%s\": %zu triangles, %zu world brushes (%zu of placed models), %zu brush models, %zu of %u static models stop bullets", map_name.data(), source.triangles.size(),
+				source.world_brushes.size(), model_brushes, source.submodels.size(), source.static_models.size(), asset->numStaticModels);
 			return builder::build(source, map_name);
 		};
 

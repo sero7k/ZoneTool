@@ -543,7 +543,7 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::mapents::find_objectives(zone_entities, zone_triggers), *ground, zone_name) : std::nullopt;
 			if (zone_districts)
 			{
-				zonetool::t9::converter::t7::script::dump(zonetool::t9::converter::t7::clipmap::find_ladders(zone_clip_map),
+				zonetool::t9::converter::t7::script::dump(native.build ? native.ladders : zonetool::t9::converter::t7::clipmap::find_ladders(zone_clip_map),
 					zonetool::t9::converter::t7::mapents::find_flag_rings(zone_triggers),
 					reference ? reference->end_camera : zonetool::t9::converter::t7::reference_map::dump_end_camera("mp_sector"),
 					!zonetool::t9::converter::t7::mapents::find_destructible_vehicles(zone_entities).empty(),

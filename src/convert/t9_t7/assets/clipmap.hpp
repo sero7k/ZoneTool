@@ -110,6 +110,7 @@ namespace zonetool::t9::converter::t7::clipmap
 	zonetool::t7::cplane_t make_plane(const hull_plane& source);
 	bool is_axial(const hull_plane& plane);
 	std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped);
+	void add_ladders(std::vector<ladder>& ladders, const std::vector<vec3>& points, const std::vector<brush_side>& sides);
 	std::vector<ladder> find_ladders(const ClipMap* asset);
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
 	struct collision_source

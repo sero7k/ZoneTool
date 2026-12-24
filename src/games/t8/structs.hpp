@@ -295,6 +295,7 @@ namespace zonetool::t8
 	struct DestructiblePiece;
 	struct LightDescription;
 	struct XModelCollision;
+	struct ClipMaterial;
 	struct Ragdoll;
 	struct Material;
 	struct FxImpactTable;
@@ -1348,14 +1349,19 @@ namespace zonetool::t8
 
 	struct XModelCollisionPlane
 	{
-		char unknown0[0x14];
+		float normal[3];
+		float dist;
+		std::uint32_t material;
 	};
 
 	struct XModelCollisionGeometry
 	{
 		XModelCollisionPlane* planes;
 		float (*vertices)[3];
-		char unknown10[0x28];
+		float mins[3];
+		std::uint32_t contents;
+		float maxs[3];
+		std::uint16_t axialMaterials[2][3];
 		std::uint16_t vertexCount;
 		std::uint8_t planeCount;
 		char unknown3B[0x5];
@@ -1394,9 +1400,9 @@ namespace zonetool::t8
 	{
 		XModelCollisionList* list;
 		char unknown8[0x8];
-		std::uint32_t boneCount;
+		std::uint32_t materialCount;
 		char unknown14[0x4];
-		std::uint64_t* bones;
+		ClipMaterial* materials;
 	};
 
 	assert_sizeof(XModelCollision, 0x20);

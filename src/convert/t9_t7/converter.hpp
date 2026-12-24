@@ -31,6 +31,7 @@ namespace zonetool::t9::converter::t7
 		std::vector<ClipMapMesh> brush_models; // only their bounds, brush model 1 and up
 		std::vector<mapents::brush_entity> brush_entities;
 		std::vector<glasses::pane> panes;
+		std::vector<clipmap::ladder> ladders;
 		std::function<std::optional<clipmap::ground_query>(const std::string& map_name)> build;
 	};
 
