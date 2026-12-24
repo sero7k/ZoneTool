@@ -51,7 +51,7 @@ namespace zonetool::t7
 
 		void read_mesh_materials(auto& reader, XModel* asset)
 		{
-			if (const auto entries = reader.read_array(asset->meshMaterials, 7, asset->numLods))
+			if (const auto entries = reader.read_inline_array(asset->meshMaterials, 7, asset->numLods))
 			{
 				for (auto i = 0; i < asset->numLods; i++)
 				{
@@ -80,7 +80,7 @@ namespace zonetool::t7
 
 		void read_collmaps(auto& reader, XModel* asset)
 		{
-			if (const auto collmaps = reader.read_array(asset->collmaps, 7, asset->numCollmaps))
+			if (const auto collmaps = reader.read_inline_array(asset->collmaps, 7, asset->numCollmaps))
 			{
 				for (auto i = 0; i < asset->numCollmaps; i++)
 				{
@@ -103,7 +103,7 @@ namespace zonetool::t7
 
 		void read_submodels(auto& reader, XModel* asset)
 		{
-			if (const auto submodels = reader.read_array(asset->submodels, 7, asset->numSubmodels))
+			if (const auto submodels = reader.read_inline_array(asset->submodels, 7, asset->numSubmodels))
 			{
 				for (auto i = 0; i < asset->numSubmodels; i++)
 				{
@@ -169,11 +169,11 @@ namespace zonetool::t7
 		}
 
 		read_mesh_materials(reader, asset);
-		if (const auto surfs = reader.read_array(asset->collSurfs, 7, asset->numCollSurfs))
+		if (const auto surfs = reader.read_inline_array(asset->collSurfs, 7, asset->numCollSurfs))
 		{
 			for (auto i = 0; i < asset->numCollSurfs; i++)
 			{
-				reader.read_array(surfs[i].collTris, 3, surfs[i].numCollTris);
+				reader.read_inline_array(surfs[i].collTris, 3, surfs[i].numCollTris);
 			}
 		}
 

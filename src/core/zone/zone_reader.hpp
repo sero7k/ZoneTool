@@ -136,6 +136,19 @@ namespace zonetool
 		}
 
 		template <typename T>
+		T* read_inline_array(T*& field, const std::size_t alignment, const std::size_t count = 1)
+		{
+			if (!field)
+			{
+				return nullptr;
+			}
+
+			this->align(alignment);
+			field = this->read<T>(count);
+			return this->is_reserved_block() ? nullptr : field;
+		}
+
+		template <typename T>
 		T* read_aliased_array(T*& field, const std::size_t alignment, const std::size_t count = 1)
 		{
 			if (field && this->is_offset(field))
