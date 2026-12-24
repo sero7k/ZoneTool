@@ -158,6 +158,12 @@ namespace zonetool::t7::surface_shader
 		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & techset_decal) != 0};
 	}
 
+	bool writes_only_normal(const Material* material)
+	{
+		const auto own = material ? find_gbuffer(material->techniqueSet) : std::nullopt;
+		return own && get_targets(own->shader) == 2;
+	}
+
 	std::optional<forward_surface> find_forward(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
