@@ -37,6 +37,71 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return result;
 		}
 
+		using skin_matrix = std::array<float, 12>;
+
+		std::vector<skin_matrix> get_pose(const GfxStaticModelDrawInst& inst, XModelMesh* mesh)
+		{
+			std::vector<skin_matrix> pose;
+			for (const auto& bone : std::span(inst.posedBones, inst.posedBones ? inst.numPosedBones : 0))
+			{
+				std::memcpy(pose.emplace_back().data(), bone.m, sizeof(skin_matrix));
+			}
+
+			auto is_complete = true;
+			stage::xmodel_mesh::for_each_vertex(mesh, [&](const float*, const stage::xmodel_mesh::vertex_bones& vertex)
+			{
+				is_complete &= std::ranges::all_of(std::span(vertex.bone).first(vertex.count), [&](const std::uint16_t bone)
+				{
+					return bone < pose.size();
+				});
+			});
+
+			return is_complete ? pose : std::vector<skin_matrix>{};
+		}
+
+		target::GfxWorldVertex convert_posed_vertex(const zonetool::iw7::GfxPackedVertex& source)
+		{
+			target::GfxWorldVertex vertex{};
+			std::ranges::copy(source.xyz, vertex.xyz);
+			vertex.binormalSign = source.tangent.packed >> 30 ? -1.0f : 1.0f;
+			std::memcpy(vertex.color.array, source.color.array, sizeof(vertex.color.array));
+			vertex.texCoord[0] = half_float::half_to_float(static_cast<std::uint16_t>(source.texCoord.packed & 0xFFFF));
+			vertex.texCoord[1] = half_float::half_to_float(static_cast<std::uint16_t>(source.texCoord.packed >> 16));
+			vertex.normal.packed = source.normal.packed;
+			vertex.tangent.packed = source.tangent.packed;
+			return vertex;
+		}
+
+		bool add_geometry(const GfxStaticModelDrawInst& inst, XModelMesh* mesh, const unsigned int index, const std::vector<skin_matrix>& pose,
+			world_surface& surface)
+		{
+			const auto& placement = inst.placement;
+			if (pose.empty())
+			{
+				std::vector<zonetool::iw7::GfxWorldVertex> vertices;
+				const auto added = stage::xmodel_mesh::append_placed_world(mesh, index, 0, mesh->surfs[index].triCount, placement.origin, placement.axis,
+					placement.scale, vertices, surface.indices, std::numeric_limits<unsigned short>::max());
+				surface.vertices = convert_vertices(vertices);
+				return added;
+			}
+
+			constexpr float center[3]{};
+			std::vector<zonetool::iw7::GfxPackedVertex> vertices;
+			std::vector<zonetool::iw7::Face> faces;
+			if (!stage::xmodel_mesh::append_posed(mesh, index, {}, pose, placement.origin, placement.axis, placement.scale, center, vertices, faces))
+			{
+				return false;
+			}
+
+			std::ranges::transform(vertices, std::back_inserter(surface.vertices), convert_posed_vertex);
+			for (const auto& face : faces)
+			{
+				surface.indices.insert(surface.indices.end(), {face.v1, face.v2, face.v3});
+			}
+
+			return true;
+		}
+
 		std::string get_world_material_name(const Material* material)
 		{
 			const std::string_view name = material->name;
@@ -46,13 +111,19 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst)
 	{
-		if (inst.numPosedBones || inst.targetname || inst.sanim)
+		if (inst.targetname || inst.sanim)
 		{
 			return false;
 		}
 
 		const auto lods = stage::xmodel::lod_meshes(inst.model);
-		if (lods.empty() || !needs_surfaces(inst, lods))
+		if (lods.empty() || (!inst.numPosedBones && !needs_surfaces(inst, lods)))
+		{
+			return false;
+		}
+
+		const auto pose = inst.numPosedBones ? get_pose(inst, lods.front().first) : std::vector<skin_matrix>{};
+		if (inst.numPosedBones && pose.empty())
 		{
 			return false;
 		}
@@ -67,9 +138,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 
 			world_surface surface{};
-			std::vector<zonetool::iw7::GfxWorldVertex> vertices;
-			if (!stage::xmodel_mesh::append_placed_world(mesh, i, 0, mesh->surfs[i].triCount, inst.placement.origin, inst.placement.axis, inst.placement.scale,
-				vertices, surface.indices, std::numeric_limits<unsigned short>::max()))
+			if (!add_geometry(inst, mesh, i, pose, surface))
 			{
 				return false;
 			}
@@ -77,7 +146,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
 			surface.casts_sun_shadow = !(inst.flags & static_model_casts_no_shadow) && casts_shadow(materials[i]);
-			surface.vertices = convert_vertices(vertices);
 			if (!surface.indices.empty())
 			{
 				surfaces.emplace_back(std::move(surface));

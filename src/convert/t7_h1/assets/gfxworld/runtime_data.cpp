@@ -2,6 +2,7 @@
 #include "runtime_data.hpp"
 
 #include "light_reach.hpp"
+#include "../clipmap/dynents.hpp"
 #include "../comworld.hpp"
 
 namespace zonetool::t7::converter::h1::gfxworld
@@ -158,6 +159,35 @@ namespace zonetool::t7::converter::h1::gfxworld
 			world->primaryLightEntityShadowVis = local_light_count ? allocator.allocate_array<unsigned int>(static_cast<std::size_t>(local_light_count) << 13) : nullptr;
 			world->lightRegion = allocator.allocate_array<target::GfxLightRegion>(world->primaryLightCount);
 		}
+
+		void allocate_dynent_data(world_build& build)
+		{
+			constexpr auto entities_per_word = 32u;
+			auto* world = build.world;
+			auto& dpvs = world->dpvsDyn;
+			const auto count = static_cast<unsigned int>(clipmap::native_dynents(build.source).size());
+			if (!count)
+			{
+				return;
+			}
+
+			const auto word_count = (count + entities_per_word - 1) / entities_per_word;
+			const auto local_light_count = world->primaryLightCount - world->lastSunPrimaryLightIndex - 1;
+			dpvs.dynEntClientCount[0] = count;
+			dpvs.dynEntClientWordCount[0] = word_count;
+			dpvs.dynEntCellBits[0] = build.allocator.allocate_array<unsigned int>(static_cast<std::size_t>(word_count) * world->dpvsPlanes.cellCount);
+			for (auto& data : dpvs.dynEntVisData[0])
+			{
+				data = build.allocator.allocate_array<unsigned char>(static_cast<std::size_t>(word_count) * entities_per_word);
+			}
+
+			world->sceneDynModel = build.allocator.allocate_array<target::GfxSceneDynModel>(count);
+			world->nonSunPrimaryLightForModelDynEnt = build.allocator.allocate_array<unsigned short>(count);
+			if (local_light_count)
+			{
+				world->primaryLightDynEntShadowVis[0] = build.allocator.allocate_array<unsigned int>(static_cast<std::size_t>(count) * local_light_count);
+			}
+		}
 	}
 
 	void write_runtime_data(world_build& build)
@@ -167,5 +197,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 		write_shadow_geometry(build);
 		allocate_vis_data(world->dpvs, world->surfaceCount, build.allocator);
 		allocate_light_data(world, build.allocator);
+		allocate_dynent_data(build);
 	}
 }

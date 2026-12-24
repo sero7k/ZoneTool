@@ -1256,6 +1256,11 @@ namespace zonetool::t7
 
 	typedef const FxEffectDef* FxEffectDefHandle;
 
+	enum PhysPresetFlags
+	{
+		PHYSPRESET_DEFAULT = 0x1,
+	};
+
 	struct PhysPreset
 	{
 		const char* name;
@@ -3161,6 +3166,12 @@ namespace zonetool::t7
 	typedef uint32_t SndStringHash;
 
 	typedef SndStringHash SndAliasId;
+
+	enum DynEntityFlags
+	{
+		DYNENT_FLAG_PHYSICS = 0x20,
+		DYNENT_FLAG_DESTRUCTIBLE = 0x40,
+	};
 
 	struct DynEntityDef
 	{

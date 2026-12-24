@@ -3,6 +3,7 @@
 #include "game_modes.hpp"
 #include "../aipaths.hpp"
 #include "../clipmap.hpp"
+#include "../clipmap/dynents.hpp"
 #include "../xanim.hpp"
 #include "../xmodel.hpp"
 #include "../scripts/minimap.hpp"
@@ -227,7 +228,7 @@ namespace zonetool::t7::converter::h1::mapents
 			{
 				for (const auto& def : std::span(clip_map->dynEntDefList[list], clip_map->dynEntCount[list]))
 				{
-					const auto model = def.xModel ? xmodel::use(def.xModel) : "";
+					const auto model = def.xModel && !clipmap::is_native_dynent(def) ? xmodel::use(def.xModel) : "";
 					if (model.empty())
 					{
 						continue;

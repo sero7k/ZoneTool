@@ -152,10 +152,6 @@ namespace zonetool::t7::converter::h1::xmodel
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
 			const auto lods = get_lods(asset, bones, allocator);
-			if (asset->numSubmodels)
-			{
-				ZONETOOL_WARNING("XModel \"%s\": %d submodels are left out", name.data(), asset->numSubmodels);
-			}
 
 			auto* new_asset = allocator.allocate<target::XModel>();
 			new_asset->name = name.data();
