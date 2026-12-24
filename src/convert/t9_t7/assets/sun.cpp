@@ -2281,11 +2281,25 @@ namespace zonetool::t9::converter::t7::sun
 			bank.worldfogskysize = 65000.0f;
 		}
 
+		float get_ground_fog_density(const LightingVolumeState& state) // TODO: BO3 has one density for both fogs, this one is right at the trace distance
+		{
+			const auto* ground = state.unknown7CC; // TODO: hint (CodLegacyClient, T9 0xc785f00): start distance, base height, distance scale, fall-off, floor, sky fall-off, sky floor, colour rgb
+			const auto distance = state.unknown724[2];
+			if (ground[2] <= 0.0f || ground[3] <= 0.0f || distance <= 0.0f)
+			{
+				return 0.0f;
+			}
+
+			const auto depth = distance * std::exp2(std::min(ground[1] / ground[3], 0.0f));
+			const auto passed = std::max(std::exp2(std::min((ground[0] - depth) / ground[2], 0.0f)), std::clamp(ground[4], 0.0f, 1.0f));
+			return -std::log2(passed) / distance;
+		}
+
 		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
 		{
-			const auto* ground = state.unknown7CC; // TODO: hint: start distance, base height, distance scale, fall-off, unknown, sky fall-off, sky floor, colour rgb
-			const auto ground_density = ground[2] > 0.0f && ground[3] > 0.0f ? std::exp2(std::min(ground[1] / ground[3], 0.0f)) / ground[2] : 0.0f;
-			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient fog.rs): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
+			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient, T9 0xc785f00): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
+			const auto ground_density = get_ground_fog_density(state);
+			const auto* ground = state.unknown7CC;
 			bank = {};
 			bank.fogintensity = 1.0f;
 			bank.probebakeworldfogdensityscaler = 1.0f;
@@ -2333,7 +2347,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto g = medium[7];
-			bank.halfdist = std::numbers::ln2_v<float> * total / mean_extinction;
+			bank.halfdist = total / mean_extinction; // powers of 2 in both games
 			bank.baseheight = std::min(medium[0], 0.0f);
 			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
 			bank.worldfogskysize = medium[2] > 0.0f ? medium[2] : 65000.0f;
@@ -2366,6 +2380,9 @@ namespace zonetool::t9::converter::t7::sun
 
 			set_fog_off(volume.bank[3]);
 			const auto& bank = volume.bank[0];
+			const auto* ground = state.unknown7CC;
+			ZONETOOL_INFO("gfxworld \"%s\": ground fog from %g, scale %g, floor %g, color %g %g %g, density %g", map_name.data(), ground[0], ground[2], ground[4], ground[7], ground[8], ground[9],
+				get_ground_fog_density(state));
 			ZONETOOL_INFO("gfxworld \"%s\": fog halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g", map_name.data(), bank.halfdist,
 				bank.halfheight, bank.atmospherehazedensity, bank._atmospherehazecolor[0], bank._atmospherehazecolor[1], bank._atmospherehazecolor[2], bank._atmospherefogcolor[0],
 				bank._atmospherefogcolor[1], bank._atmospherefogcolor[2], bank.atmospherehazespread, bank.atmosphereinscatterstrength);
