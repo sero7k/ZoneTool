@@ -593,7 +593,7 @@ namespace zonetool::t7::converter::h1::material
 
 					if (binding.name.ends_with("Clamp"))
 					{
-						return get_sampler_state(0) | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V;
+						return static_cast<std::uint8_t>(get_sampler_state(0) | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V);
 					}
 
 					const auto hash = hash_name(binding.name);
