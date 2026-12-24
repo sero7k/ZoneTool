@@ -311,7 +311,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 	{
 		const auto is_spot = source.type == LIGHT_TYPE_SPOT;
 		const auto scale = source.exploderFade * brightness_scale * map::bo3_light_scale;
-		const auto brightness = std::max({source._color[0], source._color[1], source._color[2]}) * scale;
+		const auto brightness = std::max({source._color[0], source._color[1], source._color[2], 0.001f}) * std::max(scale, 1e-6f);
 
 		converted_light result{};
 		if (is_spot)

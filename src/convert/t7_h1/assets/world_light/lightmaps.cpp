@@ -98,7 +98,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 
 		surface_point get_point(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const chart_sample& sample)
 		{
-			const auto& triangle = atlas.triangle(sample.triangle);
+			const auto& triangle = atlas.get_triangle(sample.triangle);
 			const auto& surface = surfaces[triangle.surface];
 			surface_point result{};
 			auto sign = 1.0f;
@@ -131,7 +131,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 
 		std::optional<std::string> dump_secondary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene)
 		{
-			auto image = make_image(DXGI_FORMAT_R32G32B32A32_FLOAT, atlas.width, atlas.height() * 2);
+			auto image = make_image(DXGI_FORMAT_R32G32B32A32_FLOAT, atlas.width, atlas.get_height() * 2);
 			if (!image)
 			{
 				return {};
@@ -148,14 +148,14 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			};
 
 			std::atomic<std::uint64_t> texel_count{};
-			iw7::parallel_for(static_cast<std::uint32_t>(atlas.charts().size()), [&](const std::uint32_t index, std::uint32_t)
+			iw7::parallel_for(static_cast<std::uint32_t>(atlas.get_charts().size()), [&](const std::uint32_t index, std::uint32_t)
 			{
-				const auto samples = atlas.rasterize(atlas.charts()[index], 1);
+				const auto samples = atlas.rasterize(atlas.get_charts()[index], 1);
 				for (const auto& sample : samples)
 				{
 					const auto light = fit_light(get_point(atlas, surfaces, sample), scene);
 					write(sample.x, sample.y, light.ambient, light.direction.x);
-					write(sample.x, sample.y + atlas.height(), light.directional, light.direction.y);
+					write(sample.x, sample.y + atlas.get_height(), light.directional, light.direction.y);
 				}
 
 				texel_count += samples.size();
@@ -168,17 +168,17 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 		std::optional<std::string> dump_primary(const lightmap_atlas& atlas, const light_scene& scene)
 		{
 			const auto width = atlas.width * sun_resolution;
-			auto image = make_image(DXGI_FORMAT_R8_UNORM, width, atlas.height() * sun_resolution);
+			auto image = make_image(DXGI_FORMAT_R8_UNORM, width, atlas.get_height() * sun_resolution);
 			if (!image)
 			{
 				return {};
 			}
 
-			iw7::parallel_for(static_cast<std::uint32_t>(atlas.charts().size()), [&](const std::uint32_t index, std::uint32_t)
+			iw7::parallel_for(static_cast<std::uint32_t>(atlas.get_charts().size()), [&](const std::uint32_t index, std::uint32_t)
 			{
-				for (const auto& sample : atlas.rasterize(atlas.charts()[index], sun_resolution))
+				for (const auto& sample : atlas.rasterize(atlas.get_charts()[index], sun_resolution))
 				{
-					const auto& triangle = atlas.triangle(sample.triangle);
+					const auto& triangle = atlas.get_triangle(sample.triangle);
 					const auto position = triangle.corners[0] * sample.weights[0] + triangle.corners[1] * sample.weights[1]
 						+ triangle.corners[2] * sample.weights[2];
 					const auto is_lit = scene.has_sun() && dot(triangle.normal, scene.sun_direction()) > 0.0f && scene.sees_sun(position, triangle.normal);
@@ -193,7 +193,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 	void bake(gfxworld::world_build& build, const light_scene& scene)
 	{
 		const lightmap_atlas atlas(build.surfaces, scene);
-		if (atlas.charts().empty())
+		if (atlas.get_charts().empty())
 		{
 			return;
 		}
