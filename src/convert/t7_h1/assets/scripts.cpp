@@ -57,6 +57,7 @@ namespace zonetool::t7::converter::h1::scripts
 				.bumps = find_bumps(entities),
 				.out_of_bounds = has_entity(mapents::out_of_bounds_name),
 				.rotating_objects = has_entity("rotating_object"),
+				.water = has_entity(mapents::water_name),
 			};
 		}
 	}
@@ -71,8 +72,8 @@ namespace zonetool::t7::converter::h1::scripts
 
 		dump_script(std::format("maps/mp/{}.gsc", source.map), map_script::make(source.map, features, sound::used()));
 		add_csv_row("rawfile", source.map);
-		ZONETOOL_INFO("scripts: %zu scene animations, %zu scene effects, %zu bump sounds%s", features.scenes.anims.size(), features.scenes.effects.size(),
-			features.bumps.size(), features.out_of_bounds ? ", out of bounds" : "");
+		ZONETOOL_INFO("scripts: %zu scene animations, %zu scene effects, %zu bump sounds%s%s", features.scenes.anims.size(), features.scenes.effects.size(),
+			features.bumps.size(), features.out_of_bounds ? ", out of bounds" : "", features.water ? ", water" : "");
 	}
 
 	void finish(const map_source& source)
