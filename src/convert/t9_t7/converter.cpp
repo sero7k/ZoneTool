@@ -503,6 +503,7 @@ namespace zonetool::convert::t9_t7
 			if (!zone_weapons.empty() && !zone_districts)
 			{
 				dump_weapons();
+				zonetool::t9::converter::t7::voice::dump();
 				zonetool::t9::converter::t7::sound::dump({}, nullptr, nullptr, nullptr, zone_name);
 				zonetool::t9::converter::t7::dump_xpak_list(zone_name);
 				zonetool::t9::converter::t7::write_csv(zone_name);
