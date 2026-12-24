@@ -371,6 +371,30 @@ namespace zonetool
 
 	static_assert(sizeof(t7_file_header) == 0x248);
 
+	constexpr std::size_t t8_block_count = 9;
+
+#pragma pack(push, 1)
+	struct t8_file_header
+	{
+		char magic[8];
+		std::uint32_t version;
+		t9_platform_data platform;
+		std::uint64_t timestamp;
+		std::uint32_t changelist;
+		std::uint32_t archive_checksum[4];
+		char builder[0x20];
+		std::uint32_t meta_version;
+		char merge_fastfile[0x40];
+		char mission_fastfiles[16][0x40];
+		t9_size_data size;
+		std::uint64_t block_sizes[t8_block_count];
+		char unknown4F0[0x200];
+		t9_fastfile_info info;
+	};
+#pragma pack(pop)
+
+	static_assert(sizeof(t8_file_header) == 0x840);
+
 	struct t9_file_header
 	{
 		std::uint32_t version;

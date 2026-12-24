@@ -17,6 +17,7 @@ namespace zonetool::xfile
 		iw9,
 		jup,
 		t7,
+		t8,
 	};
 
 	struct format
@@ -49,6 +50,7 @@ namespace zonetool::xfile
 		std::string jup_sections;
 		t9_file_header t9_header;
 		t7_file_header t7_header;
+		t8_file_header t8_header;
 		bool is_compressed = true;
 	};
 
