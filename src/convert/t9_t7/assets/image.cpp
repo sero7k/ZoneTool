@@ -200,9 +200,29 @@ namespace zonetool::t9::converter::t7::image
 			}
 		}
 
+		std::atomic_bool has_undefined_texel = false;
+
+		float saturate(const float value) // NaN is 0, as in a shader
+		{
+			if (std::isnan(value))
+			{
+				has_undefined_texel = true;
+			}
+
+			return value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+		}
+
+		void report_undefined_texels(const std::string& name)
+		{
+			if (has_undefined_texel.exchange(false))
+			{
+				ZONETOOL_WARNING("Image \"%s\": some texels are not a number, they are black", name.data());
+			}
+		}
+
 		std::uint8_t encode_unorm(const float value)
 		{
-			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+			return static_cast<std::uint8_t>(saturate(value) * 255.0f + 0.5f);
 		}
 
 		float decode_srgb(const std::uint8_t value)
@@ -224,7 +244,7 @@ namespace zonetool::t9::converter::t7::image
 
 				return values;
 			}();
-			return table[static_cast<std::size_t>(std::clamp(value, 0.0f, 1.0f) * (table.size() - 1) + 0.5f)];
+			return table[static_cast<std::size_t>(saturate(value) * (table.size() - 1) + 0.5f)];
 		}
 
 		const std::array<float, 256>& get_channel_values(const bool is_srgb)
@@ -470,6 +490,7 @@ namespace zonetool::t9::converter::t7::image
 	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted,
 		const GfxImage* opacity = nullptr, const float opacity_scale = 1.0f)
 	{
+		report_undefined_texels(name);
 		DirectX::ScratchImage light;
 		if (opacity && FAILED(DirectX::Convert(*baked.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
 		{
@@ -673,6 +694,7 @@ namespace zonetool::t9::converter::t7::image
 			}
 		});
 
+		report_undefined_texels(name);
 		DirectX::ScratchImage light;
 		if (alpha && FAILED(DirectX::Convert(*tinted.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
 		{
@@ -1520,6 +1542,95 @@ namespace zonetool::t9::converter::t7::image
 
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, converted, name);
 		return name;
+	}
+
+	std::string dump_layers(const std::string& name, const unsigned int size, const std::vector<std::vector<std::uint8_t>>& layers, const DXGI_FORMAT format)
+	{
+		if (const auto [known, added] = converted_images.emplace(name, true); !added)
+		{
+			return name;
+		}
+
+		std::vector<DirectX::ScratchImage> images;
+		for (const auto& texels : layers)
+		{
+			const DirectX::Image surface{size, size, DXGI_FORMAT_R8G8B8A8_UNORM, size * 4, texels.size(), const_cast<std::uint8_t*>(texels.data())};
+			auto image = generate_rgba8_mips(surface);
+			image = image ? image_compress::compress(*image, format, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
+			if (!image)
+			{
+				ZONETOOL_ERROR("Image \"%s\" cannot be made", name.data());
+				return name;
+			}
+
+			images.push_back(std::move(*image));
+		}
+
+		const auto levels = images.front().GetMetadata().mipLevels;
+		std::string pixels;
+		for (auto level = 0u; level < levels; level++)
+		{
+			for (const auto& image : images)
+			{
+				const auto* surface = image.GetImage(level, 0, 0);
+				pixels.append(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
+			}
+		}
+
+		utils::memory::allocator allocator;
+		auto* image = allocator.allocate<zonetool::t7::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->semantic = zonetool::t7::IMG_SEMANTIC_NORMAL_MAP;
+		image->mapType = zonetool::t7::MAPTYPE_2D_ARRAY;
+		image->category = zonetool::t7::IMG_CATEGORY_LOAD_FROM_FILE;
+		image->width = image->width1 = static_cast<std::uint16_t>(size);
+		image->height = image->height1 = static_cast<std::uint16_t>(size);
+		image->depth = static_cast<std::uint16_t>(images.size());
+		image->levelCount = image->levelCount1 = static_cast<std::uint8_t>(levels);
+		image->alignment = 16;
+		image->format = static_cast<std::uint32_t>(format);
+		image->totalSize = static_cast<std::uint32_t>(pixels.size());
+		image->pixels = allocator.allocate_array<std::uint8_t>(pixels.size());
+		std::memcpy(image->pixels, pixels.data(), pixels.size());
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		return name;
+	}
+
+	std::string dump_channels(const std::string& name, const unsigned int size, const std::array<const GfxImage*, 4>& sources)
+	{
+		std::vector<std::uint8_t> texels(static_cast<std::size_t>(size) * size * 4, 0xFF);
+		for (auto channel = 0u; channel < sources.size(); channel++)
+		{
+			const auto image = sources[channel] ? load_image(sources[channel]) : std::nullopt;
+			if (!image)
+			{
+				continue;
+			}
+
+			const auto& surface = *image->GetImage(0, 0, 0);
+			const auto format = DXGI_FORMAT_R8_UNORM;
+			DirectX::ScratchImage red, resized;
+			if (surface.format != format && (DirectX::IsCompressed(surface.format) ? FAILED(DirectX::Decompress(surface, format, red))
+				: FAILED(DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, red))))
+			{
+				continue;
+			}
+
+			const auto& source = surface.format == format ? surface : *red.GetImage(0, 0, 0);
+			if (FAILED(DirectX::Resize(source, size, size, DirectX::TEX_FILTER_FORCE_NON_WIC | DirectX::TEX_FILTER_WRAP, resized)))
+			{
+				continue;
+			}
+
+			const auto& picture = *resized.GetImage(0, 0, 0);
+			for (auto i = 0u; i < size * size; i++)
+			{
+				texels[i * 4 + channel] = picture.pixels[i / size * picture.rowPitch + i % size];
+			}
+		}
+
+		return dump_texels(name, size, size, texels, DXGI_FORMAT_BC7_UNORM, zonetool::t7::IMG_SEMANTIC_UNKNOWN);
 	}
 
 	std::string dump_flat_color(const std::array<float, 3>& color, const float alpha)

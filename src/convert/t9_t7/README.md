@@ -42,6 +42,9 @@ To make a tested version of Standoff, check out its commit first, then run `git 
 | c155 | `3735619` |
 | c156 | `fa62596` |
 | c157 | `1792ab2` |
+| c158 | `42c4408` |
+| c159 | `7b23302` |
+| c161 | `1cd3d6f` |
 
 c139 was made again from a new clone in an empty work folder. It has the same 26108 assets as the first build and the same streamed data, and it plays in the game.
 
@@ -100,6 +103,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Sky picture, 0.4 of its T9 scale | `sky_picture` |
 | Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
+| Exposure, 1.95 times the metered light, less near the lowest exposure. Cold War shows the same mean light on Standoff, Nuketown, Raid and Hijacked, 31 pictures | `exposure` |
 | Haze round the sun, 0.35 | `sun_haze` |
 | Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
@@ -109,6 +113,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Highest light of flames and sparks, 1200. The flames of the tower are as weak as in T9 | `effect_glow` |
 | Highest glow of effects that follow the exposure, 2048 as 99 % of the stock sprites. T9 has flashes of 65536 | `effect_flash` |
 | Brightness of lens flares, 0.1 | `lens_flare` |
+| Sea shader, 1: the law of the Cold War sea, 0: the water shader of BO3 | `native_sea` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 

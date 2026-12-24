@@ -54,6 +54,8 @@ namespace zonetool::t9::converter::t7::image
 	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator);
 	std::string dump_texels(const std::string& name, unsigned int width, unsigned int height, const std::vector<std::uint8_t>& texels, DXGI_FORMAT format,
 		zonetool::t7::GfxImageSemantic semantic); // RGBA in linear light
+	std::string dump_layers(const std::string& name, unsigned int size, const std::vector<std::vector<std::uint8_t>>& layers, DXGI_FORMAT format); // texture array
+	std::string dump_channels(const std::string& name, unsigned int size, const std::array<const GfxImage*, 4>& sources); // the red of each picture
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, DXGI_FORMAT format, unsigned int width, unsigned int height,
 		utils::memory::allocator& allocator);
