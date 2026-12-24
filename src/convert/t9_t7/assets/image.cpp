@@ -199,9 +199,29 @@ namespace zonetool::t9::converter::t7::image
 			}
 		}
 
+		std::atomic_bool has_undefined_texel = false;
+
+		float saturate(const float value) // NaN is 0, as in a shader
+		{
+			if (std::isnan(value))
+			{
+				has_undefined_texel = true;
+			}
+
+			return value > 0.0f ? std::min(value, 1.0f) : 0.0f;
+		}
+
+		void report_undefined_texels(const std::string& name)
+		{
+			if (has_undefined_texel.exchange(false))
+			{
+				ZONETOOL_WARNING("Image \"%s\": some texels are not a number, they are black", name.data());
+			}
+		}
+
 		std::uint8_t encode_unorm(const float value)
 		{
-			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+			return static_cast<std::uint8_t>(saturate(value) * 255.0f + 0.5f);
 		}
 
 		float decode_srgb(const std::uint8_t value)
@@ -223,7 +243,7 @@ namespace zonetool::t9::converter::t7::image
 
 				return values;
 			}();
-			return table[static_cast<std::size_t>(std::clamp(value, 0.0f, 1.0f) * (table.size() - 1) + 0.5f)];
+			return table[static_cast<std::size_t>(saturate(value) * (table.size() - 1) + 0.5f)];
 		}
 
 		const std::array<float, 256>& get_channel_values(const bool is_srgb)
@@ -455,6 +475,7 @@ namespace zonetool::t9::converter::t7::image
 	static std::optional<std::string> write_baked(const std::string& name, const DirectX::ScratchImage& baked, const zonetool::t7::GfxImageSemantic semantic, bool& converted,
 		const GfxImage* opacity = nullptr, const float opacity_scale = 1.0f)
 	{
+		report_undefined_texels(name);
 		DirectX::ScratchImage light;
 		if (opacity && FAILED(DirectX::Convert(*baked.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
 		{
@@ -658,6 +679,7 @@ namespace zonetool::t9::converter::t7::image
 			}
 		});
 
+		report_undefined_texels(name);
 		DirectX::ScratchImage light;
 		if (alpha && FAILED(DirectX::Convert(*tinted.GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, light)))
 		{
