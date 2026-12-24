@@ -2206,7 +2206,7 @@ namespace zonetool::t9::converter::t7::sun
 		};
 
 		const auto& picture = *texels.GetImage(0, 0, 0);
-		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-60.0f, -5.0f};
+		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-90.0f, -45.0f}; // BO3 mixes this colour in at the normal view
 		for (auto y = 0u; y < picture.height; y++)
 		{
 			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;

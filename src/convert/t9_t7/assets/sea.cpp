@@ -19,6 +19,10 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		const auto flow_size = 64u; // cells over the plane
 		const auto widest_plane = 524288.0f; // T9 has 6.3 million units, the edge is two pixels below the horizon
 
+		const auto calm_from = 1500.0f; // units from the ship, the vertex waves end where they look like a lattice
+		const auto calm_to = 5000.0f;
+		const auto rough_from = 3000.0f; // the waves get smaller than a pixel
+		const auto rough_to = 12000.0f;
 		const auto bo3_foam_layer = 2; // the one that T9 never fades out, BO3 has one picture for all layers
 
 		using complex = std::complex<float>;
@@ -61,6 +65,17 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		float square(const float value)
 		{
 			return value * value;
+		}
+
+		float get_ship_distance(const sea_plane& plane, const float x, const float y)
+		{
+			return std::hypot(std::max({plane.ship[0] - x, 0.0f, x - plane.ship[2]}), std::max({plane.ship[1] - y, 0.0f, y - plane.ship[3]}));
+		}
+
+		float get_step(const float value, const float from, const float to)
+		{
+			const auto position = std::clamp((value - from) / (to - from), 0.0f, 1.0f);
+			return position * position * (3.0f - 2.0f * position);
 		}
 
 		float get_frequency(const float k)
@@ -191,6 +206,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		{
 			std::string name;
 			float range; // slope at the end of the scale
+			float mirror; // share of the sky that rough water shows at the horizon
 		};
 
 		normal_map dump_normals(const std::string& name, const std::array<float, 4>& normal_scale)
@@ -231,10 +247,12 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			transform(squeezes);
 			std::vector<std::array<float, 2>> result(count);
 			std::vector<float> sizes(count);
+			auto variance = 0.0;
 			for (auto i = 0u; i < count; i++)
 			{
 				result[i] = {slopes[i].real() / std::max(1.0f + squeezes[i].real(), 0.2f), slopes[i].imag() / std::max(1.0f + squeezes[i].imag(), 0.2f)};
 				sizes[i] = std::max(std::abs(result[i][0]), std::abs(result[i][1]));
+				variance += (square(result[i][0]) + square(result[i][1])) * 0.5 / count;
 			}
 
 			const auto last = sizes.begin() + static_cast<std::ptrdiff_t>(count * 0.998);
@@ -251,8 +269,9 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				texels[i * 4 + 2] = 0;
 			}
 
-			ZONETOOL_INFO("sea: normal map of %g m, slopes up to %g", lattice.size, range);
-			return {image::dump_texels(name, map_size, map_size, texels, DXGI_FORMAT_BC5_UNORM, zonetool::t7::IMG_SEMANTIC_NORMAL_MAP), range};
+			const auto mirror = 1.0f / (1.0f + 22.7f * std::pow(static_cast<float>(variance), 0.75f)); // Bruneton et al. 2010, mean Fresnel at the horizon
+			ZONETOOL_INFO("sea: normal map of %g m, slopes up to %g, mean square %g, mirror %g", lattice.size, range, variance, mirror);
+			return {image::dump_texels(name, map_size, map_size, texels, DXGI_FORMAT_BC5_UNORM, zonetool::t7::IMG_SEMANTIC_NORMAL_MAP), range, mirror};
 		}
 
 		struct wave_motion
@@ -389,8 +408,9 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			std::array<float, 3> milk{}; // light of the air bubbles under the surface
 		};
 
-		foam_mask dump_foam(const std::string& name, const material::sea_material& sea, const std::vector<float>& amounts) // PS 4c2b006b52be1c05
+		foam_mask dump_foam(const std::string& name, const material::sea_material& sea, const sea_plane& plane) // PS 4c2b006b52be1c05
 		{
+			const auto& amounts = plane.foam;
 			const auto shares = read_ramp(sea.foam_ramp);
 			const auto colors = read_ramp(sea.foam_color_ramp);
 			if (amounts.empty() || shares.empty() || colors.empty())
@@ -422,8 +442,13 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 
 				const auto foam = amount > 0.0f ? std::clamp(share[3] - 1.0f + pattern, 0.0f, 1.0f) : 0.0f;
 				const auto exponent = foam > 0.0f ? std::clamp(std::log(std::min(foam, 0.999f)) / texture_level, 0.05f, 20.0f) : 20.0f;
-				texels[i * 4] = static_cast<std::uint8_t>(std::lround((1.0f - std::clamp(color[3], 0.0f, 1.0f)) * 255.0f));
-				texels[i * 4 + 1] = 0;
+				const auto get_position = [&](const unsigned int texel) // the uv is 0 in the middle
+				{
+					return (static_cast<float>(texel < map_size / 2 ? static_cast<int>(texel) : static_cast<int>(texel) - static_cast<int>(map_size)) + 0.5f) / map_size * plane.width;
+				};
+				const auto distance = get_ship_distance(plane, get_position(i % map_size), get_position(i / map_size));
+				texels[i * 4] = static_cast<std::uint8_t>(std::lround(get_step(distance, rough_from, rough_to) * 255.0f));
+				texels[i * 4 + 1] = static_cast<std::uint8_t>(std::lround(std::clamp(color[3], 0.0f, 1.0f) * 255.0f));
 				texels[i * 4 + 2] = static_cast<std::uint8_t>(std::lround((20.0f - exponent) / 19.95f * 255.0f));
 				milk_weight += color[3];
 				for (auto c = 0; c < 3; c++)
@@ -491,10 +516,29 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		return waves.enabled & 1 ? get_tile_meters() * units_per_meter : 4096.0f;
 	}
 
+	void find_ship(const Material* source, const std::span<const float> positions, const std::span<const XSurfaceVertex> vertices)
+	{
+		std::array<float, 4> ship{FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX};
+		for (auto v = 0u; v < vertices.size(); v++)
+		{
+			if ((vertices[v].color >> 16 & 0xFF) >= 32) // foam
+			{
+				for (auto axis = 0; axis < 2; axis++)
+				{
+					ship[axis] = std::min(ship[axis], positions[v * 3 + axis]);
+					ship[axis + 2] = std::max(ship[axis + 2], positions[v * 3 + axis]);
+				}
+			}
+		}
+
+		planes[xhash_name(source->name)].ship = ship[0] <= ship[2] ? ship : std::array{0.0f, 0.0f, 0.0f, 0.0f};
+	}
+
 	void place(const Material* source, const std::span<float> positions, const std::span<XSurfaceVertex> vertices, const std::span<const std::uint16_t> indices, const float width)
 	{
 		const auto up = xmodel::pack_unit({0.0f, 0.0f, 1.0f}) | 0xC0000000;
 		const auto east = xmodel::pack_unit({1.0f, 0.0f, 0.0f}) | 0xC0000000;
+		auto& plane = planes[xhash_name(source->name)];
 		for (auto v = 0u; v < vertices.size(); v++)
 		{
 			for (auto axis = 0; axis < 2; axis++)
@@ -504,11 +548,12 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				vertices[v].texCoord[axis] = DirectX::PackedVector::XMConvertFloatToHalf(position / width);
 			}
 
+			const auto waves_left = 1.0f - get_step(get_ship_distance(plane, positions[v * 3], positions[v * 3 + 1]), calm_from, calm_to);
+			vertices[v].color = (vertices[v].color & 0xFFFFFF00) | static_cast<std::uint32_t>(std::lround(static_cast<float>(vertices[v].color & 0xFF) * waves_left));
 			vertices[v].normal = up;
 			vertices[v].tangent = east;
 		}
 
-		auto& plane = planes[xhash_name(source->name)];
 		plane.width = width;
 		const auto sea = material::read_sea(source);
 		if (!sea || !sea->has_foam)
@@ -587,7 +632,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		static const auto motion = get_motion();
 		static const auto main_waves = find_main_waves();
 		const auto tile = get_tile_meters();
-		const auto foam = dump_foam(name + "_foam_m", *sea, found->second.foam);
+		const auto foam = dump_foam(name + "_foam_m", *sea, found->second);
 		const auto tiles = width_in_meters / tile;
 		const auto refraction = 0.556917f; // PS 4c2b006b52be1c05
 		std::map<std::string, std::vector<float>, std::less<>> constants
@@ -605,8 +650,8 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			{"horizonColor", {0.0f, 0.0f, 0.0f}},
 			{"shoreUVControl", {1.0f, 1.0f, 0.0f, 0.0f}},
 			{"waterColorShallow", scale_color(light->sky, 1.0f)},
-			{"waterColorDeep", scale_color(light->sky, 1.0f)},
-			{"waterColorShallowScatter", scale_color(foam.milk, refraction)},
+			{"waterColorDeep", scale_color(light->sky, normals.mirror)},
+			{"waterColorShallowScatter", scale_color(light->depth, refraction)},
 			{"waterColorDeepScatter", scale_color(light->depth, refraction)},
 			{"foamColor", scale_color(sea->foam_color, 1.0f)},
 			{"foamColorScale", {0.25f}},
@@ -643,7 +688,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			steepest += steepness[i] * main_waves[i].amplitude * std::hypot(main_waves[i].k[0], main_waves[i].k[1]);
 		}
 
-		std::ranges::transform(steepness, steepness.begin(), [steepest](const float value) { return value / std::max(steepest, 1.0f); }); // over 1 the crests fold
+		std::ranges::transform(steepness, steepness.begin(), [steepest](const float value) { return value * std::min(0.6f / std::max(steepest, 0.001f), 1.0f); }); // near 1 the crests fold
 		constants["waveAmplitude"] = amplitudes;
 		constants["waveSteepness"] = steepness;
 		constants["waveFrequency"] = frequencies;
@@ -665,6 +710,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		{
 			{0x6592A6E, dump_flow(name + "_flow_c", motion.spread)},
 			{0x59D30D0F, normals.name},
+			{0xA0AB1041, image::dump_flat_color({foam.milk[0] * refraction, foam.milk[1] * refraction, foam.milk[2] * refraction}, 1.0f)},
 			{0x67098A9B, foam.name.empty() ? image::dump_flat_color({1.0f, 0.0f, 0.0f}, 1.0f) : foam.name},
 		};
 		if (sea->foam_maps[bo3_foam_layer] && image::dump(sea->foam_maps[bo3_foam_layer]))

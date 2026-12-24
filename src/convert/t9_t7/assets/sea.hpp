@@ -13,10 +13,12 @@ namespace zonetool::t9::converter::t7::sea
 	{
 		float width = 0.0f;
 		std::vector<float> foam; // empty without foam
+		std::array<float, 4> ship{}; // mins and maxs of the foam, the view starts there
 	};
 
 	void set_world(const Districts* districts);
 	void clear_plane(const Material* material); // each lod starts new, the finest comes last
+	void find_ship(const Material* material, std::span<const float> positions, std::span<const XSurfaceVertex> vertices);
 	void place(const Material* material, std::span<float> positions, std::span<XSurfaceVertex> vertices, std::span<const std::uint16_t> indices, float width);
 	float get_width(std::span<const float> positions);
 	float get_tile_size();

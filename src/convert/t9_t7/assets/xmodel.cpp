@@ -302,6 +302,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				if (material::is_sea(material))
 				{
 					sea::clear_plane(material);
+					sea::find_ship(material, mesh.positions, mesh.vertices);
 				}
 			}
 
