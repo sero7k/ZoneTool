@@ -75,6 +75,7 @@ namespace zonetool::convert::t8_t7
 			case source::ASSET_TYPE_NAVVOLUME:
 				zone_navvolume = static_cast<const source::NavVolume*>(header);
 				break;
+			case source::ASSET_TYPE_KLF:
 			case source::ASSET_TYPE_SOUND:
 			case source::ASSET_TYPE_FX:
 			case source::ASSET_TYPE_LIGHTDESCRIPTION:
@@ -110,6 +111,7 @@ namespace zonetool::convert::t8_t7
 			look.direct_light = 1.0f;
 			look.sun_haze = 1.0f;
 			look.effect_glow = 65504.0f;
+			look.lens_flare = 1.0f;
 			look.effect_flash = 65504.0f;
 			middle::converter::t7::set_default_look(look);
 			source::converter::t9::material::set_reflection_writer([](const std::uint8_t* bytecode, const source::converter::t9::material::reflection& reflection)
@@ -229,6 +231,11 @@ namespace zonetool::convert::t8_t7
 			db_enum_assets(source::ASSET_TYPE_FX, [&](void* header)
 			{
 				names.try_emplace(header, middle::ASSET_TYPE_FX, xhash_name(static_cast<const source::FxEffectDef*>(header)->name));
+			});
+
+			db_enum_assets(source::ASSET_TYPE_KLF, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_KLF, static_cast<const source::Klf*>(header)->name);
 			});
 
 			db_clear(); // the asset types of the two games have the same numbers

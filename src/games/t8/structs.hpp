@@ -2770,10 +2770,16 @@ namespace zonetool::t8
 		std::uint64_t unknown2D0;
 	};
 
-	struct KlfRecord
+	struct KlfRecord // from the tilt on the T9 record
 	{
-		char unknown0[0x18C];
+		std::uint32_t flags;
+		float scale;
+		float pictureShare;
+		float tilt;
+		char unknown10[0x17C];
 	};
+
+	assert_sizeof(KlfRecord, 0x18C);
 
 	struct Klf
 	{

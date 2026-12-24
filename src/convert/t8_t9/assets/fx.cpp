@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "fx.hpp"
+#include "klf.hpp"
 
 namespace zonetool::t8::converter::t9::fx
 {
@@ -122,8 +123,26 @@ namespace zonetool::t8::converter::t9::fx
 			}
 		}
 
+		void convert_flare(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets) // guid, direction, radius
+		{
+			const auto* klf = elem.extended.klf;
+			if (klf && !klf->entryCount)
+			{
+				klf = static_cast<const Klf*>(db_find_asset(ASSET_TYPE_KLF, klf->name));
+			}
+
+			std::memcpy(&converted.visuals, &elem.visuals, offsetof(target::FxElemDef, flareRadius) + sizeof(converted.flareRadius));
+			converted.extended.klf = klf::convert(klf, assets);
+		}
+
 		void convert_visuals(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets)
 		{
+			if (elem.elemType == FX_ELEM_TYPE_KLF)
+			{
+				convert_flare(elem, converted, assets);
+				return;
+			}
+
 			if (elem.elemType == FX_ELEM_TYPE_DECAL)
 			{
 				converted.visuals.decalArray = assets.allocator.allocate_array<target::FxElemDecalVisuals>(elem.visualCount);
