@@ -2388,6 +2388,12 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		const auto& water = volume->states[0].seaWater;
+		ZONETOOL_INFO("sea: water %d, scattering %g %g %g, absorption %g %g %g per unit, level %g, depth %g", water.enabled, water.scattering[0], water.scattering[1], water.scattering[2],
+			water.absorption[0], water.absorption[1], water.absorption[2], water.level, water.depth);
+		ZONETOOL_INFO("sea: ambient %g %g %g and %g of the sky, fog %g %g %g over %g, sun %g %g %g", water.ambientColor[0], water.ambientColor[1], water.ambientColor[2], water.skyShare,
+			water.fogColor[0], water.fogColor[1], water.fogColor[2], water.fogDistance, water.sunColor[0], water.sunColor[1], water.sunColor[2]);
+
 		const auto sun_light = get_sun_light(volume->states[0]);
 		const auto cookie = get_sun_cookie(*volume, 0);
 		sea::sea_light result{};

@@ -3076,6 +3076,25 @@ namespace zonetool::t9
 		float xyzToRgb[3][3];
 	};
 
+	struct LightingSeaWater // CorePbrSeaWaterConstants (0x7FF6E453F7F0)
+	{
+		float scattering[3]; // per unit
+		float level;
+		float absorption[3];
+		float phase;
+		float ambientColor[3];
+		float skyShare; // of the ambient colour
+		float fogDistance;
+		float fogColor[3];
+		float depth;
+		float bounds[4]; // x0, x1, y0, y1
+		float sunColor[3];
+		bool enabled;
+		char __pad0[0x3];
+	};
+
+	assert_sizeof(LightingSeaWater, 0x64);
+
 	struct LightingVolumeState
 	{
 		float sunShadowDistance;
@@ -3098,7 +3117,7 @@ namespace zonetool::t9
 		LightingAtmosphere atmosphere;
 		char __pad5[0x20];
 		float unknown724[17];
-		char __pad6[0x64];
+		LightingSeaWater seaWater;
 		float unknown7CC[10];
 		char __pad7[0x30];
 	};
