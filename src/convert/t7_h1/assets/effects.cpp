@@ -227,6 +227,11 @@ namespace zonetool::t7::converter::h1::effects
 				}
 			}
 
+			if (iw7::probe::name(asset->loopedSound.sound) && !places.contains({asset->name, variant}))
+			{
+				ZONETOOL_WARNING("effect \"%s\": its looped sound plays only where the map places it", asset->name);
+			}
+
 			if (elems.size() > max_elements)
 			{
 				ZONETOOL_ERROR("effect \"%s\": %zu elements, H1 has %d", asset->name, elems.size(), max_elements);
@@ -256,7 +261,8 @@ namespace zonetool::t7::converter::h1::effects
 
 		void find_loops(const FxEffectDef* asset, const effect_variant& variant, std::set<std::string>& aliases, std::unordered_set<const FxEffectDef*>& seen)
 		{
-			if (!asset || !seen.insert(asset).second)
+			constexpr auto endless = std::numeric_limits<int>::max();
+			if (!asset || asset->msecLoopingLife != endless || !seen.insert(asset).second)
 			{
 				return;
 			}
@@ -278,7 +284,11 @@ namespace zonetool::t7::converter::h1::effects
 					continue;
 				}
 
-				add(elem.followSound.sound);
+				if (is_always_there(&elem))
+				{
+					add(elem.followSound.sound);
+				}
+
 				for (auto i = 0; elem.elemType == FX_ELEM_TYPE_RUNNER && i < elem.visualCount; i++)
 				{
 					find_loops(find_effect((elem.visualCount == 1 ? elem.visuals.instance : elem.visuals.array[i]).effectDef.name), variant, aliases, seen);

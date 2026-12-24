@@ -180,7 +180,7 @@ namespace zonetool::t7::converter::h1::effects
 		const auto ids = effect_ids(effects);
 		const auto exploders = exploder_ids(placements);
 		std::string entries;
-		auto count = 0, stopped = 0;
+		auto count = 0, stopped = 0, silent = 0;
 		for (const auto& place : placements)
 		{
 			const auto id = ids.find({place.effect, place.variant});
@@ -197,6 +197,7 @@ namespace zonetool::t7::converter::h1::effects
 				count++;
 			}
 
+			silent += !starts_on && !make_loop_sounds(place, effects).empty();
 			for (const auto& entry : place.exploders)
 			{
 				if (!entry.on_at_start)
@@ -205,6 +206,11 @@ namespace zonetool::t7::converter::h1::effects
 					count++;
 				}
 			}
+		}
+
+		if (silent)
+		{
+			ZONETOOL_WARNING("createfx: %d effects play a looped sound with their exploder in BO3, H1 plays them without it", silent);
 		}
 
 		if (stopped)

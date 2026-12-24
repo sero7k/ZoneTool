@@ -178,10 +178,17 @@ namespace zonetool::t7::converter::h1::effects
 			}
 		}
 
-		target::FxFlareDef* make_flare(const FxElemDef* elem, const NewLensflareDef* source, const screen_fit& screen, utils::memory::allocator& allocator)
+		target::FxFlareDef* make_flare(const FxElemDef* elem, const NewLensflareDef* source, const NewLensflareElement& layer, const screen_fit& screen,
+			utils::memory::allocator& allocator)
 		{
 			const auto flare = allocator.allocate<target::FxFlareDef>();
 			flare->position = 1.0f;
+			if (layer.scaleType == LENSFLARE_SCREEN_SCALE) // grows with the depth (0x1402D5F0F)
+			{
+				flare->depthScaleRange = {0.0f, 1.0f};
+				flare->depthScaleValue = {0.0f, 1.0f};
+			}
+
 			flare->radialScaleX = screen.size;
 			flare->radialScaleY = screen.size;
 			flare->flags = target::FX_FLARE_SEPARATE_RADIAL_SCALE_Y;
@@ -206,6 +213,8 @@ namespace zonetool::t7::converter::h1::effects
 			utils::memory::allocator& allocator)
 		{
 			constexpr auto world_half_size = 25.0f;
+			constexpr auto screen_half_size = 0.5f * 0.8494f; // 0x1414BC8F6, half of the screen is 0.8494 wide at the depth 1 with cg_fov 65
+			const auto half_size = layer.scaleType == LENSFLARE_WORLD_SCALE ? world_half_size : screen_half_size;
 			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(elem->visStateIntervalCount + 1);
 			for (auto i = 0; i <= elem->visStateIntervalCount; i++)
 			{
@@ -220,8 +229,8 @@ namespace zonetool::t7::converter::h1::effects
 
 				sample.base.color[3] = iw7::map::flare_fade(std::clamp(source.base.intensity, 0.0f, 1.0f));
 				sample.amplitude.color[3] = iw7::map::flare_fade(std::clamp(source.base.intensity + source.amplitude.intensity, 0.0f, 1.0f));
-				sample.base.size[0] = layer.scaleX * world_half_size;
-				sample.base.size[1] = layer.scaleY * world_half_size;
+				sample.base.size[0] = layer.scaleX * half_size;
+				sample.base.size[1] = layer.scaleY * half_size;
 			}
 		}
 
@@ -247,9 +256,9 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			if (layer.scaleType != LENSFLARE_WORLD_SCALE || layer.count != 1)
+			if (layer.count != 1)
 			{
-				ZONETOOL_WARNING("effect \"%s\": lens flare layer %u of element %d is screen scaled or repeated, it is not converted", context.effect->name,
+				ZONETOOL_WARNING("effect \"%s\": lens flare layer %u of element %d is repeated, it is not converted", context.effect->name,
 					index, context.index);
 				return false;
 			}
@@ -293,7 +302,7 @@ namespace zonetool::t7::converter::h1::effects
 
 			set_samples(elem, layer, peak, converted, context.allocator);
 			set_distance_fade(layer, converted);
-			converted.extended.flareDef = make_flare(elem, source, fit_screen(layer, peak), context.allocator);
+			converted.extended.flareDef = make_flare(elem, source, layer, fit_screen(layer, peak), context.allocator);
 			result.push_back(converted);
 		}
 

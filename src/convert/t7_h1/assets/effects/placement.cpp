@@ -15,6 +15,8 @@ namespace zonetool::t7::converter::h1::effects
 	{
 		using iw7::map_entities::entity;
 
+		constexpr auto deepest_water = 256.0f; // the effects of the stock maps are up to 158 below the surface
+
 		std::array<float, 3> read_vector(const entity& ent, const char* key)
 		{
 			std::array<float, 3> result{};
@@ -126,8 +128,9 @@ namespace zonetool::t7::converter::h1::effects
 		return std::ranges::any_of(waters, [&](const GfxInteractiveWaveWater& water)
 		{
 			const auto& box = water.unknown0;
+			const auto depth = box.height - origin[2]; // the box is the surface alone
 			return origin[0] >= box.mins[0] && origin[0] <= box.maxs[0] && origin[1] >= box.mins[1] && origin[1] <= box.maxs[1]
-				&& origin[2] >= box.mins[2] && origin[2] < box.height;
+				&& depth > 0.0f && depth < deepest_water;
 		});
 	}
 

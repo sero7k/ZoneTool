@@ -774,6 +774,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 				c.add(color, 7, reg(color, "xyzx"), reg(emission, "xyzx"));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(color, 7), reg(color, "xyzx"), literal(0.0f)}); // NaN becomes 0
 				c.op(D3D10_SB_OPCODE_MIN, {dest(color, 7), reg(color, "xyzx"), literal(65504.0f)});
 				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(color, "xyzw")});
 				out.insert(out.end(), c.list.begin(), c.list.end());

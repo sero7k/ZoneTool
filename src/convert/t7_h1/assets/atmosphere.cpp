@@ -34,8 +34,8 @@ namespace zonetool::t7::converter::h1::atmosphere
 			{"diffusecolorscale", 1.0f},
 			{"aodiminish", 1.0f},
 			{"ssaomode", 1.0f},
-			{"ssaostrength", 0.45f},
-			{"ssaopower", 12.0f},
+			{"ssaostrength", 1.0f}, // BO3 keeps the visible part of the light
+			{"ssaopower", 1.0f},
 			{"ssaominstrengthdepth", 25.0f},
 			{"ssaomaxstrengthdepth", 40.0f},
 			{"ssaowidth", 36.0f},
