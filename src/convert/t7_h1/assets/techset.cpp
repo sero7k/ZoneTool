@@ -190,14 +190,16 @@ namespace zonetool::t7::converter::h1::techset
 
 				this->options_.srgb_textures = this->source_.srgb_textures;
 				this->options_.resolved_normal = this->source_.resolved_normal;
-				this->options_.zero_constants = this->source_.zero_constants;
+				this->options_.scene_depth = this->source_.scene_depth;
+				this->options_.fixed_constants = this->source_.fixed_constants;
 				this->options_.zero_buffers = this->source_.zero_buffers;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;
-				this->out_.emission = this->source_.emission;
+				this->options_.falloff = this->source_.falloff;
+				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
 				auto* result = memory.allocate<target::MaterialTechniqueSet>();

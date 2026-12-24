@@ -307,22 +307,42 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		std::set<std::pair<std::uint32_t, std::uint32_t>> get_zero_constants(const source_shader& shader)
+		struct fixed_constant
 		{
-			std::set<std::pair<std::uint32_t, std::uint32_t>> result;
-			for (const auto& [buffer, name] : {std::pair("LightingGlobals", "weather"), std::pair("LightingGlobals", "numLights"), std::pair("LightingGlobals", "numDecals"),
-				std::pair("PerSceneConsts", "debugColorOverride"), std::pair("PerSceneConsts", "debugAlphaOverride"), std::pair("PerSceneConsts", "debugNormalOverride"),
-				std::pair("PerSceneConsts", "debugSpecularOverride"), std::pair("PerSceneConsts", "debugGlossOverride"),
-				std::pair("PerSceneConsts", "debugOcclusionOverride"), std::pair("PerSceneConsts", "debugStreamerControl")})
+			const char* buffer;
+			const char* name;
+			float value;
+		};
+
+		std::map<std::pair<std::uint32_t, std::uint32_t>, float> get_fixed_constants(const source_shader& shader)
+		{
+			constexpr auto constants = std::to_array<fixed_constant>(
 			{
-				const auto* binding = shader.program->find_binding(buffer, binding_buffer);
-				const auto* desc = binding ? shader.program->find_cbuffer(buffer) : nullptr;
+				{"LightingGlobals", "weather", 0.0f},
+				{"LightingGlobals", "numLights", 0.0f},
+				{"LightingGlobals", "numDecals", 0.0f},
+				{"PerSceneConsts", "debugColorOverride", 0.0f},
+				{"PerSceneConsts", "debugAlphaOverride", 0.0f},
+				{"PerSceneConsts", "debugNormalOverride", 0.0f},
+				{"PerSceneConsts", "debugSpecularOverride", 0.0f},
+				{"PerSceneConsts", "debugGlossOverride", 0.0f},
+				{"PerSceneConsts", "debugOcclusionOverride", 0.0f},
+				{"PerSceneConsts", "debugStreamerControl", 0.0f},
+				{"PerSceneConsts", "clothPrimaryTint", 1.0f},
+				{"PerSceneConsts", "clothSecondaryTint", 1.0f},
+			});
+
+			std::map<std::pair<std::uint32_t, std::uint32_t>, float> result;
+			for (const auto& constant : constants)
+			{
+				const auto* binding = shader.program->find_binding(constant.buffer, binding_buffer);
+				const auto* desc = binding ? shader.program->find_cbuffer(constant.buffer) : nullptr;
 				for (auto i = 0u; desc && i < desc->variables.size(); i++)
 				{
 					const auto& variable = desc->variables[i];
-					for (auto offset = variable.offset; variable.name == name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
+					for (auto offset = variable.offset; variable.name == constant.name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
 					{
-						result.emplace(binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t)));
+						result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}] = constant.value;
 					}
 				}
 			}
@@ -352,6 +372,37 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
+		std::optional<std::uint32_t> get_falloff(const source_shader& shader)
+		{
+			const auto* globals = shader.program->find_cbuffer("$Globals");
+			if (!globals || !shader.program->find_input("TEXCOORD", 9))
+			{
+				return {};
+			}
+
+			const auto begin = std::ranges::find(globals->variables, "falloffBegin", &shader_eval::cbuffer_variable::name);
+			return begin == globals->variables.end() ? std::nullopt : std::optional(begin->offset);
+		}
+
+		std::array<float, 2> read_falloff(const std::string_view constants, const std::uint32_t offset) // vertex shader a0685b62c7
+		{
+			std::array<float, 2> angles{};
+			if (offset + sizeof(angles) <= constants.size())
+			{
+				std::memcpy(angles.data(), constants.data() + offset, sizeof(angles));
+			}
+
+			if (angles[0] == 0.0f && angles[1] == 0.0f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto begin = std::cos(DirectX::XMConvertToRadians(angles[0]));
+			const auto end = std::cos(DirectX::XMConvertToRadians(angles[1]));
+			const auto scale = 1.0f / (begin * begin - end * end);
+			return {scale, 1.0f - begin * begin * scale};
+		}
+
 		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
@@ -369,7 +420,12 @@ namespace zonetool::t7::converter::h1::material
 				result.resolved_normal = binding->bind_point;
 			}
 
-			result.zero_constants = get_zero_constants(shader);
+			result.fixed_constants = get_fixed_constants(shader);
+			result.falloff = get_falloff(shader).has_value();
+			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
+			{
+				result.scene_depth = binding->bind_point;
+			}
 			result.code_constants = get_code_constants(shader);
 			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
 			{
@@ -586,11 +642,13 @@ namespace zonetool::t7::converter::h1::material
 				throw std::runtime_error("the material has no constant buffer");
 			}
 
-			if (techset->emission)
+			if (techset->extra_row)
 			{
-				const vec4_t scale{map::bo3_light_scale, map::bo3_light_scale * bake::get_rel_hdr_exposure(asset), 0.0f, 0.0f};
-				constants.resize(techset->constant_rows * sizeof(scale));
-				std::memcpy(constants.data() + constants.size() - sizeof(scale), &scale, sizeof(scale));
+				const auto offset = get_falloff(shader);
+				const auto falloff = offset ? read_falloff(constants, *offset) : std::array<float, 2>{};
+				const vec4_t row{map::bo3_light_scale, map::bo3_light_scale * bake::get_rel_hdr_exposure(asset), falloff[0], falloff[1]};
+				constants.resize(techset->constant_rows * sizeof(row));
+				std::memcpy(constants.data() + constants.size() - sizeof(row), &row, sizeof(row));
 			}
 
 			utils::memory::allocator allocator;

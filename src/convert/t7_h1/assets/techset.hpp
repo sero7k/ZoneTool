@@ -30,7 +30,8 @@ namespace zonetool::t7::converter::h1::techset
 		std::vector<surface_texture> textures;
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
-		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants;
+		std::optional<std::uint32_t> scene_depth;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants;
 		std::set<std::uint32_t> zero_buffers;
 		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
@@ -39,6 +40,7 @@ namespace zonetool::t7::converter::h1::techset
 		bool forward;
 		bool emission;
 		bool only_emission;
+		bool falloff;
 		bool alpha_test;
 		bool model;
 	};
@@ -52,7 +54,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::unordered_set<std::int32_t> joined;
 		std::map<std::uint32_t, std::uint32_t> sampler_textures;
 		std::uint32_t constant_rows;
-		bool emission;
+		bool extra_row;
 	};
 
 	const converted* get(const surface& source);
