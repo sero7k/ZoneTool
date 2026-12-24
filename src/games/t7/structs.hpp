@@ -1724,6 +1724,49 @@ namespace zonetool::t7
 		LENSFLARE_WORLD_SCALE = 1,
 	};
 
+	enum FxElemDefFlags : std::uint32_t
+	{
+		FX_ELEM_SPAWN_RELATIVE_TO_EFFECT = 0x2,
+		FX_ELEM_SPAWN_FRUSTUM_CULL = 0x4,
+		FX_ELEM_RUNNER_USES_RAND_ROT = 0x8,
+		FX_ELEM_SPAWN_OFFSET_SPHERE = 0x10,
+		FX_ELEM_SPAWN_OFFSET_CYLINDER = 0x20,
+		FX_ELEM_SPAWN_OFFSET_MASK = 0x30,
+		FX_ELEM_RUN_RELATIVE_TO_SPAWN = 0x40,
+		FX_ELEM_RUN_RELATIVE_TO_EFFECT = 0x80,
+		FX_ELEM_RUN_RELATIVE_TO_OFFSET = 0xC0,
+		FX_ELEM_RUN_RELATIVE_TO_CAMERA = 0x100,
+		FX_ELEM_RUN_MASK = 0x1C0,
+		FX_ELEM_USE_COLLISION = 0x200,
+		FX_ELEM_DIE_ON_TOUCH = 0x400,
+		FX_ELEM_DRAW_PAST_FOG = 0x800,
+		FX_ELEM_DRAW_WITH_VIEWMODEL = 0x1000,
+		FX_ELEM_BLOCK_SIGHT = 0x2000,
+		FX_ELEM_USE_ITEM_CLIP = 0x4000,
+		FX_ELEM_USE_OCCLUSION_QUERY = 0x8000,
+		FX_ELEM_INHERIT_EFFECT_MOVEMENT = 0x10000,
+		FX_ELEM_USE_ATTRACTOR = 0x40000,
+		FX_ELEM_USE_ROTATION_AXIS = 0x800000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_LOCAL = 0x1000000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_WORLD = 0x2000000,
+		FX_ELEM_HAS_GRAVITY = 0x4000000,
+		FX_ELEM_USE_MODEL_PHYSICS = 0x8000000,
+		FX_ELEM_NONUNIFORM_SCALE = 0x10000000,
+	};
+
+	enum FxElemAtlasBehavior : std::uint8_t
+	{
+		FX_ATLAS_START_RANDOM = 0x1,
+		FX_ATLAS_START_INDEXED = 0x2,
+		FX_ATLAS_START_RANGE = 0x3,
+		FX_ATLAS_START_MASK = 0x3,
+		FX_ATLAS_PLAY_OVER_LIFE = 0x4,
+		FX_ATLAS_LOOP_ONLY_N_TIMES = 0x8,
+		FX_ATLAS_BLEND_FRAMES = 0x10,
+		FX_ATLAS_REVERSE = 0x20,
+		FX_ATLAS_ENABLED = 0x80,
+	};
+
 	enum FxElemExtraFlags : std::int32_t
 	{
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
@@ -1829,14 +1872,16 @@ namespace zonetool::t7
 
 	struct FxTrailVertex
 	{
-		char data[0x14];
+		float pos[2];
+		float normal[2];
+		float texCoord;
 	};
 
 	struct FxTrailDef
 	{
 		int scrollTimeMsec;
 		int repeatDist;
-		int unknown8;
+		int splitDist;
 		float fadeInDist;
 		float fadeOutDist;
 		std::uint32_t vertCount;
@@ -2065,14 +2110,41 @@ namespace zonetool::t7
 		FxSpawnDefOneShot oneShot;
 	};
 
+	struct FxElemVec3Range
+	{
+		float base[3];
+		float amplitude[3];
+	};
+
+	struct FxElemVelStateInFrame
+	{
+		FxElemVec3Range velocity;
+		FxElemVec3Range totalDelta;
+	};
+
 	struct FxElemVelStateSample
 	{
-		char data[0x60];
+		FxElemVelStateInFrame local;
+		FxElemVelStateInFrame world;
+	};
+
+	struct FxElemVisualState
+	{
+		std::uint8_t color[4];
+		float rotationDelta;
+		float rotationTotal;
+		float size[2];
+		float scale;
+		float intensity;
+		float lightRadius;
+		float lightFov;
+		float unknown24;
 	};
 
 	struct FxElemVisStateSample
 	{
-		char data[0x50];
+		FxElemVisualState base;
+		FxElemVisualState amplitude;
 	};
 
 	struct FxElemDef
