@@ -30,6 +30,7 @@ namespace zonetool::convert::t8_t7
 		const source::Glasses* zone_glasses;
 		const source::NavMesh* zone_navmesh;
 		const source::NavVolume* zone_navvolume;
+		const source::Maptableentrylevelassets* zone_level_assets;
 		std::vector<const source::SndBank*> zone_sound_banks;
 
 		void clear()
@@ -45,6 +46,7 @@ namespace zonetool::convert::t8_t7
 			zone_glasses = nullptr;
 			zone_navmesh = nullptr;
 			zone_navvolume = nullptr;
+			zone_level_assets = nullptr;
 			zone_sound_banks.clear();
 		}
 
@@ -81,6 +83,9 @@ namespace zonetool::convert::t8_t7
 				break;
 			case source::ASSET_TYPE_NAVVOLUME:
 				zone_navvolume = static_cast<const source::NavVolume*>(header);
+				break;
+			case source::ASSET_TYPE_MAPTABLEENTRYLEVELASSETS:
+				zone_level_assets = static_cast<const source::Maptableentrylevelassets*>(header);
 				break;
 			case source::ASSET_TYPE_SOUND:
 				zone_sound_banks.push_back(static_cast<const source::SndBank*>(header));
@@ -222,6 +227,14 @@ namespace zonetool::convert::t8_t7
 			set_probe_volume();
 			set_navigation();
 
+			middle::MapTableEntry map_table{};
+			map_table.name = assets.allocator.duplicate_string(zone_name);
+			if (zone_level_assets && zone_level_assets->unknown20)
+			{
+				map_table.previewImages[1] = source::converter::t9::image::convert(source::converter::t9::resolve(source::ASSET_TYPE_IMAGE, zone_level_assets->unknown20), assets);
+			}
+
+
 			std::vector<middle::SndBank*> sound_banks;
 			for (const auto* bank : zone_sound_banks)
 			{
@@ -281,6 +294,7 @@ namespace zonetool::convert::t8_t7
 
 			db_clear(); // the asset types of the two games have the same numbers
 			add_assets(assets, names);
+			db_add_asset(middle::ASSET_TYPE_MAPTABLEENTRY, zone_name, &map_table);
 
 			const auto& next = t9_t7::definition();
 			next.dump_asset(middle::ASSET_TYPE_DISTRICTS, districts);
