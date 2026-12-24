@@ -5,6 +5,7 @@
 #include "script.hpp"
 #include "sound.hpp"
 #include "weapon.hpp"
+#include "weapon_anim.hpp"
 #include "weapon_fields.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
@@ -399,14 +400,14 @@ namespace zonetool::t9::converter::t7::weapon
 			return anims;
 		}
 
-		const char** convert_anims(const std::vector<const XAnim*>& anims, const xanim::weapon_options& options, utils::memory::allocator& allocator)
+		const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 		{
 			auto** names = allocator.allocate_array<const char*>(target_anim_count);
 			std::fill_n(names, target_anim_count, "");
 			for (const auto& slot : anim_slots)
 			{
 				const auto* anim = anims[slot.source];
-				if (anim && xanim::dump(anim, &options))
+				if (anim && weapon_anim::dump(anim, rigs))
 				{
 					names[slot.target] = allocator.duplicate_string(xhash_name(anim->name));
 				}
@@ -449,8 +450,8 @@ namespace zonetool::t9::converter::t7::weapon
 
 		utils::memory::allocator allocator;
 		const auto anims = find_anims(*asset);
-		xanim::weapon_options options{find_bones({asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]})};
-		auto bones = options.gun_bones;
+		const auto gun_bones = find_bones({asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]});
+		auto bones = gun_bones;
 		for (const auto* anim : anims)
 		{
 			for (auto i = 0u; anim && i < anim->boneNameCount; i++)
@@ -459,7 +460,29 @@ namespace zonetool::t9::converter::t7::weapon
 			}
 		}
 
+		const auto* arms = anims[anim_slots[0].source] ? weapon_anim::find_source_arms(anims[anim_slots[0].source]) : nullptr;
+		if (!arms)
+		{
+			ZONETOOL_WARNING("weapon \"%s\" has no idle animation or no view arms", name.data());
+			return {};
+		}
+
+		for (auto i = 0u; i < xmodel::count_bones(arms); i++)
+		{
+			bones.emplace(static_cast<scr_string_t>(arms->boneNames[i]));
+		}
+
 		bone_names::resolve(bones);
+		auto rigs = weapon_anim::find_rigs(arms);
+		if (!rigs)
+		{
+			return {};
+		}
+
+		for (const auto bone : gun_bones)
+		{
+			rigs->gun_bones.emplace(xanim::get_bone_name(bone));
+		}
 
 		const auto target_name = name + "_mp";
 		auto* converted = allocator.allocate<target::WeaponVariantDef>();
@@ -476,7 +499,7 @@ namespace zonetool::t9::converter::t7::weapon
 		fill_references(*stock[0], *converted, allocator);
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
-		converted->anims = convert_anims(anims, options, allocator);
+		converted->anims = convert_anims(anims, *rigs, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{
 			def->holdFireTime = 0;

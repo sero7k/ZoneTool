@@ -3,12 +3,29 @@
 
 namespace zonetool::t9::converter::t7::xanim
 {
-	struct weapon_options // the bones of the BO3 arms and of the gun are kept
+	using quaternion = std::array<float, 4>;
+	using vector = std::array<float, 3>;
+
+	struct rotation_key
 	{
-		std::set<scr_string_t> gun_bones;
+		float frame;
+		quaternion value;
 	};
 
+	struct translation_key
+	{
+		float frame;
+		vector value;
+	};
+
+	struct bone_track
+	{
+		std::vector<rotation_key> rotation;
+		std::vector<translation_key> translation;
+	};
+
+	std::vector<bone_track> read_tracks(const XAnim* asset); // translations are offsets from the rest pose
 	bool has_root_motion(const XAnim* asset);
 	std::string get_bone_name(scr_string_t name);
-	bool dump(const XAnim* asset, const weapon_options* weapon = nullptr);
+	bool dump(const XAnim* asset);
 }

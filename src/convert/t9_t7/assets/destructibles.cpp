@@ -160,8 +160,7 @@ namespace zonetool::t9::converter::t7::destructibles
 		private:
 			std::optional<std::uint32_t> get_parent(const std::uint32_t bone) const
 			{
-				const auto roots = this->skeleton_->numRootBones;
-				return bone >= roots ? std::optional<std::uint32_t>(bone - this->skeleton_->parentList[bone - roots]) : std::nullopt;
+				return xmodel::get_parent(this->skeleton_, bone);
 			}
 
 			void add(const scr_string_t name, const bool shown)

@@ -403,7 +403,13 @@ namespace zonetool::t9::converter::t7::sound
 
 		if (!known_lists.contains(get_key(hash)))
 		{
-			ZONETOOL_WARNING("sound alias \"%s\" is in no loaded T9 sound bank", xhash_name(hash).data());
+			auto name = material::find_stock_sound_name(hash);
+			if (find_stock_alias(name).alias)
+			{
+				return name;
+			}
+
+			ZONETOOL_WARNING("sound alias \"%s\" is in no loaded T9 or BO3 sound bank", xhash_name(hash).data());
 			return {};
 		}
 

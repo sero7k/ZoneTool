@@ -70,6 +70,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::uint32_t siege_parts = 0, bool is_weapon = false);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
+	std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, std::uint32_t bone);
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options);
 	bool dump_siege(const XModel* asset, const std::string& output_name, std::uint32_t part_count);
 	bool dump_animated(const XModel* asset, const std::string& output_name);

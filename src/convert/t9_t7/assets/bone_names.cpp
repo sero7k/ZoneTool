@@ -9,7 +9,7 @@ namespace zonetool::t9::converter::t7::bone_names
 	{
 		constexpr const char* target_bones[] =
 		{
-			"j_clavicle_le", "j_clavicle_ri", "j_elbow_bulge_le", "j_elbow_bulge_ri", "j_elbow_le", "j_elbow_ri", "j_index_le_1", "j_index_le_2",
+			"j_elbow_bulge_le", "j_elbow_bulge_ri", "j_elbow_le", "j_elbow_ri", "j_index_le_1", "j_index_le_2",
 			"j_index_le_3", "j_index_ri_1", "j_index_ri_2", "j_index_ri_3", "j_indexbase_le", "j_indexbase_ri", "j_indexretract_le", "j_indexretract_ri",
 			"j_mid_le_1", "j_mid_le_2", "j_mid_le_3", "j_mid_ri_1", "j_mid_ri_2", "j_mid_ri_3", "j_pinky_le_1", "j_pinky_le_2", "j_pinky_le_3",
 			"j_pinky_ri_1", "j_pinky_ri_2", "j_pinky_ri_3", "j_pinkybase_le", "j_pinkybase_ri", "j_ring_le_1", "j_ring_le_2", "j_ring_le_3", "j_ring_ri_1",
@@ -25,7 +25,7 @@ namespace zonetool::t9::converter::t7::bone_names
 
 		constexpr const char* source_bones[] =
 		{
-			"j_bicep_le", "j_bicep_ri", "j_forearm_le", "j_index_inner_pad_le", "j_index_inner_pad_ri", "j_index_knuckle_le", "j_index_knuckle_ri",
+			"j_bicep_le", "j_bicep_ri", "j_clavicle_le", "j_clavicle_ri", "j_forearm_le", "j_index_inner_pad_le", "j_index_inner_pad_ri", "j_index_knuckle_le", "j_index_knuckle_ri",
 			"j_index_tendon_aim_target_le", "j_index_tendon_aim_target_ri", "j_index_tendon_aim_up_le", "j_index_tendon_aim_up_ri", "j_index_tendon_le",
 			"j_index_tendon_le_end", "j_index_tendon_ri", "j_index_tendon_ri_end", "j_mid_tendon_aim_target_le", "j_mid_tendon_aim_target_ri",
 			"j_mid_tendon_aim_up_le", "j_mid_tendon_aim_up_ri", "j_mid_tendon_le", "j_mid_tendon_le_end", "j_mid_tendon_ri", "j_mid_tendon_ri_end",
