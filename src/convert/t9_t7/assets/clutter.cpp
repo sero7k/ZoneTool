@@ -342,8 +342,7 @@ namespace zonetool::t9::converter::t7::clutter
 				return true;
 			}
 
-			const auto distance = get_distance(*area, plant.placement.origin);
-			return distance * distance <= plant.model->lodThresholds[0] * plant.placement.scale;
+			return is_in_range(plant.model, plant.placement.scale, get_distance(*area, plant.placement.origin));
 		}
 
 		instance read_placed(const XModel* model, const GfxWorldClutterInstance& source)
@@ -474,6 +473,11 @@ namespace zonetool::t9::converter::t7::clutter
 
 			return plants;
 		}
+	}
+
+	bool is_in_range(const XModel* model, const float scale, const float distance)
+	{
+		return distance * distance <= model->lodThresholds[0] * scale;
 	}
 
 	float get_distance(const play_area& area, const float* origin)

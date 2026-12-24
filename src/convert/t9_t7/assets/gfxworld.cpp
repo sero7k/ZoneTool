@@ -1383,10 +1383,25 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
+			auto unseen = 0u;
+			std::unordered_map<const target::XModel*, const XModel*> sources;
 			std::vector<float> sizes(geometry.smodels.size());
-			std::ranges::transform(geometry.smodels, sizes.begin(), [&area](const target::GfxStaticModelDrawInst& model)
+			std::ranges::transform(geometry.smodels, sizes.begin(), [&](const target::GfxStaticModelDrawInst& model)
 			{
-				return model.scaledRadius / std::max(clutter::get_distance(area, model.center), 1.0f);
+				const auto [source, added] = sources.try_emplace(model.model, nullptr);
+				if (added)
+				{
+					source->second = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, model.model->name));
+				}
+
+				const auto distance = clutter::get_distance(area, model.center);
+				if (source->second && source->second->lodThresholds[0] > 0.0f && !clutter::is_in_range(source->second, model.placement.scale, distance))
+				{
+					unseen++;
+					return 0.0f;
+				}
+
+				return model.scaledRadius / std::max(distance, 1.0f);
 			});
 
 			std::vector<std::uint32_t> order(sizes.size());
@@ -1412,7 +1427,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 				model.smid = new_indices[model.smid];
 			}
 
-			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, the largest covers %g of its distance", max_models, dropped, largest_dropped);
+			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, %u of them T9 never draws from the ground of the map, the largest covers %g of its distance",
+				max_models, dropped, std::min(unseen, static_cast<unsigned int>(dropped)), largest_dropped);
 		}
 
 		void add_clutter(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<clutter::play_area>& area,
