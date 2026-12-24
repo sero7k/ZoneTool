@@ -1,6 +1,8 @@
 #include <std_include.hpp>
 #include "sound.hpp"
 
+#include "../xpak.hpp"
+
 namespace zonetool::t8
 {
 	namespace
@@ -74,6 +76,49 @@ namespace zonetool::t8
 		{
 			read_stream_keys(reader, keys);
 		}
+	}
+
+	void sound_bank::dump(SndBank* asset)
+	{
+		for (auto i = 0u; i < std::size(asset->streamKeys); i++) // the asset bank file: header in the zone, sounds in an xpak
+		{
+			const auto& keys = asset->streamKeys[i];
+			for (const auto* key : {keys.streamKey, keys.fileKey})
+			{
+				if (!key)
+				{
+					continue;
+				}
+
+				const auto data = xpak::read(key->pakEntry.key, key->size);
+				filesystem::file file(std::format("sound/{}.{}.{}", asset->name, i, key == keys.streamKey ? "index" : "data"));
+				file.open("wb");
+				file.write(data ? *data : key->data ? std::string(reinterpret_cast<const char*>(key->data), key->size) : std::string());
+				file.close();
+			}
+		}
+
+		auto found = 0u;
+		auto count = 0u;
+		for (auto i = 0u; asset->aliases && i < asset->aliasCount; i++)
+		{
+			for (auto k = 0; asset->aliases[i].aliases && k < asset->aliases[i].count; k++)
+			{
+				const auto id = asset->aliases[i].aliases[k].assetId;
+				const auto data = id && count < 600 ? xpak::read(id) : std::nullopt;
+				count += id != 0;
+				found += data.has_value();
+				if (data && found < 6)
+				{
+					filesystem::file file(std::format("sound/{:016x}.bin", id));
+					file.open("wb");
+					file.write(*data);
+					file.close();
+				}
+			}
+		}
+
+		ZONETOOL_INFO("sound bank \"%s\": %u of %u sounds are xpak entries", asset->name, found, count);
 	}
 
 	void snd_driver_globals::read(zone_reader& reader, SndDriverGlobals* asset)

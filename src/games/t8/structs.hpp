@@ -1088,7 +1088,8 @@ namespace zonetool::t8
 
 	struct XPakEntryInfo
 	{
-		char unknown0[0x20];
+		std::uint64_t key;
+		char unknown8[0x18];
 	};
 
 	struct StreamKey
@@ -2072,10 +2073,53 @@ namespace zonetool::t8
 		std::uint16_t next;
 	};
 
+	enum SndAliasFlags : std::uint32_t // the bits of BO3
+	{
+		SND_ALIAS_LOOPING = 0x1,
+		SND_ALIAS_IN_WORLD = 0x2,
+		SND_ALIAS_DISTANCE_LOW_PASS = 0x10,
+		SND_ALIAS_DOPPLER = 0x20,
+		SND_ALIAS_PAUSEABLE = 0x40,
+		SND_ALIAS_TIMESCALE = 0x200,
+		SND_ALIAS_LIMIT_TYPE_SHIFT = 18,
+		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 20,
+		SND_ALIAS_RANDOMIZE_SHIFT = 22,
+	};
+
 	struct SndAlias
 	{
-		char unknown0[0x1C0];
+		XHash name;
+		XHash unknown10;
+		XHash secondary;
+		XHash unknown30;
+		char unknown40[0x8];
+		std::uint64_t assetId;
+		char unknown50[0x58];
+		std::uint32_t flags;
+		std::uint32_t curveFlags;
+		char unknownB0[0xC8];
+		float reverbSend;
+		float centerSend;
+		float volumeMin;
+		float volumeMax;
+		float envelopeShare;
+		std::uint16_t fluxTime;
+		std::uint16_t startDelay;
+		std::uint16_t unknown190[2];
+		std::uint16_t pitchMin;
+		std::uint16_t pitchMax;
+		std::uint16_t distMin;
+		std::uint16_t distMax;
+		std::uint16_t distReverbMax;
+		std::uint16_t unknown19E;
+		std::uint16_t envelopeMin;
+		std::uint16_t envelopeMax;
+		std::uint16_t lowPassMin;
+		std::uint16_t lowPassMax;
+		char unknown1A8[0x18];
 	};
+
+	static_assert(offsetof(SndAlias, flags) == 0xA8 && offsetof(SndAlias, volumeMin) == 0x180 && offsetof(SndAlias, distMin) == 0x198);
 
 	struct SndAliasList
 	{
@@ -2162,6 +2206,34 @@ namespace zonetool::t8
 		std::uint32_t stateCount;
 		SndMusicState* states;
 	};
+
+	struct SndAssetBankHeader
+	{
+		std::uint32_t magic;
+		std::uint32_t version;
+		std::uint32_t entrySize;
+		std::uint32_t checksumSize;
+		std::uint32_t dependencySize;
+		std::uint32_t entryCount;
+	};
+
+	struct SndAssetBankEntry
+	{
+		std::uint64_t id;
+		std::uint64_t unknown8;
+		std::uint64_t offset;
+		std::uint32_t size;
+		std::uint32_t frameCount;
+		std::uint32_t unknown20;
+		std::uint8_t unknown24[2];
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t looping;
+		std::uint8_t format;
+		std::uint8_t unknown2A[6];
+	};
+
+	assert_sizeof(SndAssetBankEntry, 0x30);
 
 	struct SndBankStreamKeys
 	{

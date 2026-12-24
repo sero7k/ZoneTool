@@ -7,6 +7,7 @@ namespace zonetool::t8
 	{
 	public:
 		static void read(zone_reader& reader, SndBank* asset);
+		static void dump(SndBank* asset);
 	};
 
 	class snd_driver_globals

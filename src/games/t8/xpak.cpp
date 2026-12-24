@@ -110,7 +110,7 @@ namespace zonetool::t8::xpak
 			}
 		}
 
-		std::string decompress(const std::string& data, const std::size_t size)
+		std::string decompress(const std::string& data, const std::size_t size, const bool is_exact)
 		{
 			std::string output(size, '\0');
 			std::size_t position{};
@@ -139,6 +139,12 @@ namespace zonetool::t8::xpak
 				position = (position + 0x7F) & ~std::size_t{0x7F};
 			}
 
+			if (!is_exact)
+			{
+				output.resize(written);
+				return output;
+			}
+
 			if (written != size)
 			{
 				throw std::runtime_error(std::format("xpak data has 0x{:X} of 0x{:X} bytes", written, size));
@@ -146,23 +152,36 @@ namespace zonetool::t8::xpak
 
 			return output;
 		}
+
+		std::optional<std::string> read_entry(const std::uint64_t key)
+		{
+			const auto& index = get_index();
+			const auto location = std::ranges::lower_bound(index.entries, key, {}, &entry_location::key);
+			if (location == index.entries.end() || location->key != key)
+			{
+				return {};
+			}
+
+			std::string data(location->size, '\0');
+			if (!game_files::get().read(index.files[location->file], location->offset, data.size(), data.data()))
+			{
+				return {};
+			}
+
+			return data;
+		}
 	}
 
 	std::optional<std::string> read(const std::uint64_t key, const std::size_t size)
 	{
-		const auto& index = get_index();
-		const auto location = std::ranges::lower_bound(index.entries, key, {}, &entry_location::key);
-		if (location == index.entries.end() || location->key != key)
-		{
-			return {};
-		}
+		const auto data = read_entry(key);
+		return data ? std::optional(decompress(*data, size, true)) : std::nullopt;
+	}
 
-		std::string data(location->size, '\0');
-		if (!game_files::get().read(index.files[location->file], location->offset, data.size(), data.data()))
-		{
-			return {};
-		}
-
-		return decompress(data, size);
+	std::optional<std::string> read(const std::uint64_t key)
+	{
+		constexpr std::size_t largest_size = 0x4000000;
+		const auto data = read_entry(key);
+		return data ? std::optional(decompress(*data, largest_size, false)) : std::nullopt;
 	}
 }
