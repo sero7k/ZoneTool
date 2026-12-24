@@ -78,6 +78,35 @@ play_effect( effect, tag, time, period )
     }
 }
 
+play_effect_for_time( effect, tag, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        playfxontag( level._effect[effect], self, tag );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        stopfxontag( level._effect[effect], self, tag );
+    }
+}
+
+play_exploder( id, time )
+{
+    wait( max( 0.05, time ) );
+    common_scripts\_exploder::exploder( id );
+}
+
+play_exploder_for( id, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        common_scripts\_exploder::exploder( id );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        common_scripts\_exploder::stop_exploder_proc( id );
+        common_scripts\_exploder::deactivate_clientside_exploder( id );
+    }
+}
+
 play_endless_effect( effect, tag )
 {
     if ( isdefined( level.players ) )
