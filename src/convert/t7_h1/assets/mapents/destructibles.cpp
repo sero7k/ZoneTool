@@ -9,9 +9,6 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 {
 	namespace
 	{
-		using vec3 = std::array<float, 3>;
-		using matrix = std::array<std::array<float, 3>, 3>;
-
 		std::map<const DestructibleDef*, destructible> objects;
 
 		std::string to_string(const ScrString_t text)
@@ -35,13 +32,6 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 
 			return bones;
 		}
-
-		struct piece_bones
-		{
-			std::set<std::string> first;
-			std::set<std::string> damaged;
-			std::set<std::string> last;
-		};
 
 		piece_bones get_piece_bones(const DestructibleDef* def)
 		{
@@ -154,12 +144,6 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			return result;
 		}
 
-		struct placement
-		{
-			vec3 origin{};
-			matrix axis{{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}}};
-		};
-
 		placement place(const placement& local, const placement& parent)
 		{
 			placement result{.origin = rotate(local.origin, parent.axis)};
@@ -246,5 +230,10 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 		}
 
 		return result;
+	}
+
+	void clear()
+	{
+		objects.clear();
 	}
 }

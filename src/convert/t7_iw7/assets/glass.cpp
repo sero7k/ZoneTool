@@ -210,6 +210,10 @@ namespace zonetool::t7
 
 			target::fx_world::dump(&fx_world);
 			dump_glass_world(name, piece_count, allocator);
+			if (piece_count)
+			{
+				ZONETOOL_WARNING("glass: the panes break with stock IW7 effects and physics");
+			}
 			ZONETOOL_INFO("glass: %u of %u BO3 panes converted, %zu glass defs", piece_count, count, defs.size());
 		}
 	}

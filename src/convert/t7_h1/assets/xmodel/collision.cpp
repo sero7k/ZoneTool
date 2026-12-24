@@ -13,14 +13,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 	{
 		namespace polytope = target::polytope;
 
-		constexpr auto surface_type_shift = 20;
 		constexpr auto mass_scale = 1000.0f; // bucket_metal and cardboardbox_empty of both games
-
-		enum geom_type
-		{
-			GEOM_BRUSH = 2,
-			GEOM_CYLINDER = 3,
-		};
 
 		std::unordered_set<std::string> dumped_presets;
 
@@ -64,7 +57,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 					continue;
 				}
 
-				if ((surface.surfFlags >> surface_type_shift & 0x3F) == type)
+				if ((surface.surfFlags >> 20 & 0x3F) == type)
 				{
 					return &surface;
 				}
@@ -131,11 +124,11 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 				for (const auto& geom : std::span(collmap.geomList ? collmap.geomList->geoms : nullptr, collmap.geomList ? collmap.geomList->count : 0))
 				{
 					target::dmPolytopeData* shape = nullptr;
-					if (geom.type == GEOM_BRUSH && geom.brush)
+					if (geom.type == PHYS_GEOM_BRUSH && geom.brush)
 					{
 						shape = make_brush(*geom.brush, allocator);
 					}
-					else if (geom.type == GEOM_CYLINDER && !geom.brush)
+					else if (geom.type == PHYS_GEOM_CYLINDER && !geom.brush)
 					{
 						shape = make_cylinder(geom, allocator);
 					}
@@ -251,5 +244,10 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		target::phys_collmap::dump(collmap);
 		add_csv_row("phys_collmap", collmap->name);
 		new_asset->physCollmap = collmap;
+	}
+
+	void clear()
+	{
+		dumped_presets.clear();
 	}
 }

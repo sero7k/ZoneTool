@@ -15,8 +15,9 @@ namespace zonetool::iw7::converter::h1::game_modes
 		std::optional<std::string> find_center(const entity& trigger, const MapTriggers& triggers)
 		{
 			const auto model = get(trigger, "model");
+			const auto position = get(trigger, "origin");
 			std::array<float, 3> origin{};
-			if (!model.starts_with('?') || std::sscanf(get(trigger, "origin").data(), "%f %f %f", &origin[0], &origin[1], &origin[2]) != 3)
+			if (!model.starts_with('?') || position.empty() || std::sscanf(position.data(), "%f %f %f", &origin[0], &origin[1], &origin[2]) != 3)
 			{
 				return {};
 			}
@@ -85,7 +86,7 @@ namespace zonetool::iw7::converter::h1::game_modes
 			const auto label = get(zone, "script_label");
 			if (!center || label.empty())
 			{
-				ZONETOOL_WARNING("mapents: hardpoint zone \"%s\" has no center or label", label.data());
+				ZONETOOL_WARNING("mapents: hardpoint zone \"%s\" has no center or label", std::string(label).data());
 				continue;
 			}
 

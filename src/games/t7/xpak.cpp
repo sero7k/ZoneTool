@@ -318,6 +318,7 @@ namespace zonetool::t7::xpak
 
 	std::vector<std::uint8_t> read(const std::uint64_t key, const std::size_t size, const bool allow_short)
 	{
+		std::vector<std::uint8_t> longest;
 		for (const auto& candidate : find_entries(key))
 		{
 			const auto handle = get_handle(*candidate.source);
@@ -327,13 +328,19 @@ namespace zonetool::t7::xpak
 				continue;
 			}
 
-			if (auto pixels = decode(data.get(), candidate.size, size); pixels.size() == size || (allow_short && !pixels.empty()))
+			auto pixels = decode(data.get(), candidate.size, size);
+			if (pixels.size() == size)
 			{
 				return pixels;
 			}
+
+			if (allow_short && pixels.size() > longest.size())
+			{
+				longest = std::move(pixels);
+			}
 		}
 
-		return {};
+		return longest;
 	}
 
 	shared_data read_shared(const std::uint64_t key, const std::size_t size)

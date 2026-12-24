@@ -8,9 +8,16 @@ namespace zonetool::t7::surface_shader
 {
 	namespace
 	{
-		constexpr std::uint32_t techset_deferred = 2;
-		constexpr std::uint32_t techset_decal = 8;
 		constexpr std::string_view volume_decal_prefix = "vd/";
+
+		struct gbuffer_shader
+		{
+			const MaterialPixelShader* shader;
+			std::uint32_t technique;
+		};
+
+		std::unordered_map<const MaterialTechniqueSet*, std::optional<gbuffer_shader>> volume_decals;
+		std::mutex mutex;
 
 		struct element
 		{
@@ -65,12 +72,6 @@ namespace zonetool::t7::surface_shader
 			return name.substr(name.find('.') + 1) == "lit";
 		}
 
-		struct gbuffer_shader
-		{
-			const MaterialPixelShader* shader;
-			std::uint32_t technique;
-		};
-
 		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
 		{
 			for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
@@ -92,8 +93,7 @@ namespace zonetool::t7::surface_shader
 			return slash == std::string_view::npos ? std::string_view() : name.substr(slash + 1, name.find('#') - slash - 1);
 		}
 
-		// The volume decal shaders project their texture coordinate. The world decal shader of the same template reads it from the vertex.
-		const MaterialTechniqueSet* find_world_techset(const MaterialTechniqueSet* techset)
+		const MaterialTechniqueSet* find_world_techset(const MaterialTechniqueSet* techset) // volume decals project their uv
 		{
 			const MaterialTechniqueSet* result = nullptr;
 			db_enum_assets(ASSET_TYPE_TECHNIQUE_SET, [&](void* header)
@@ -124,7 +124,7 @@ namespace zonetool::t7::surface_shader
 	std::optional<surface> find(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
-		if (!techset || !techset->name || !(techset->renderFlags & techset_deferred))
+		if (!techset || !techset->name || !(techset->renderFlags & TECHSET_FLAG_DEFERRED))
 		{
 			return {};
 		}
@@ -135,8 +135,6 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		static std::unordered_map<const MaterialTechniqueSet*, std::optional<gbuffer_shader>> volume_decals;
-		static std::mutex mutex;
 		auto drawn = own;
 		if (std::string_view(techset->name).starts_with(volume_decal_prefix))
 		{
@@ -155,7 +153,13 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & techset_decal) != 0};
+		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
+	}
+
+	void clear()
+	{
+		std::lock_guard _(mutex);
+		volume_decals.clear();
 	}
 
 	bool writes_only_normal(const Material* material)
@@ -194,7 +198,7 @@ namespace zonetool::t7::surface_shader
 
 			const auto& blend = technique->stateMap->blend[0];
 			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
-				(techset->renderFlags & techset_decal) != 0};
+				(techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
 		}
 
 		return {};

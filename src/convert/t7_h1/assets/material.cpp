@@ -70,7 +70,7 @@ namespace zonetool::t7::converter::h1::material
 			const MaterialTextureDef* def;
 		};
 
-		std::unordered_map<const MaterialPixelShader*, source_shader> shaders;
+		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
@@ -91,7 +91,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_shader(const MaterialPixelShader* shader)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, shader_join::unlit_blend::opaque});
 			if (inserted)
 			{
 				const auto& data = shader->prog.loadDef;
@@ -101,6 +101,11 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return entry->second;
+		}
+
+		void remove_incomplete_shaders()
+		{
+			std::erase_if(shaders, [](const auto& entry) { return !entry.second.program || entry.second.bytecode.empty(); });
 		}
 
 		shader_join::unlit_blend get_unlit_blend(const MaterialTechnique* technique)
@@ -161,7 +166,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, get_unlit_blend(technique)});
 			if (inserted)
 			{
 				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
@@ -579,7 +584,13 @@ namespace zonetool::t7::converter::h1::material
 
 			const auto begin = std::cos(DirectX::XMConvertToRadians(angles[0]));
 			const auto end = std::cos(DirectX::XMConvertToRadians(angles[1]));
-			const auto scale = 1.0f / (begin * begin - end * end);
+			const auto range = begin * begin - end * end;
+			if (std::abs(range) < 1e-6f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto scale = 1.0f / range;
 			return {scale, 1.0f - begin * begin * scale};
 		}
 
@@ -832,7 +843,8 @@ namespace zonetool::t7::converter::h1::material
 			};
 
 			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
+			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
+			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
 		}
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
@@ -943,7 +955,14 @@ namespace zonetool::t7::converter::h1::material
 
 	void add_decal_layer(const Material* asset)
 	{
-		if (const auto surface = find_surface(asset); surface && surface->decal)
+		if (surface_shader::writes_only_normal(asset))
+		{
+			return;
+		}
+
+		const auto surface = find_surface(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if ((surface && surface->decal) || (forward && forward->decal))
 		{
 			decal_layers[asset->info.layerSortDecal]++;
 		}
@@ -972,6 +991,7 @@ namespace zonetool::t7::converter::h1::material
 		{
 			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, techset.data(), e.what());
 			failures[e.what()]++;
+			remove_incomplete_shaders();
 		}
 
 		return false;
@@ -994,11 +1014,19 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
 		}
 
+	}
+
+	void clear()
+	{
 		dumped_materials.clear();
 		clear_effects();
 		techset::clear();
 		shaders.clear();
 		images.clear();
+		failures.clear();
+		other_shaders.clear();
+		decal_layers.clear();
+		converted_materials = 0;
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)

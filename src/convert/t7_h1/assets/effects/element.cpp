@@ -2,7 +2,7 @@
 #include "element.hpp"
 #include "lens_flare.hpp"
 #include "light_element.hpp"
-#include "../effects.hpp"
+#include "orientation.hpp"
 #include "../material.hpp"
 #include "../sound.hpp"
 #include "../xmodel.hpp"
@@ -56,19 +56,21 @@ namespace zonetool::t7::converter::h1::effects
 			return static_cast<target::FxElemDefFlags>(flags);
 		}
 
+		constexpr auto identity_rotation = 0u; // w is the largest part
+
 		void report_lost_features(const element_context& context)
 		{
 			const auto* elem = context.elem;
 			const std::pair<const char*, bool> features[]
 			{
-				{"a rotation axis", (elem->flags & FX_ELEM_USE_ROTATION_AXIS) != 0},
+				{"a rotation axis of a light or runner", (elem->elemType == FX_ELEM_TYPE_SPOT_LIGHT || elem->elemType == FX_ELEM_TYPE_RUNNER)
+					&& (elem->flags & FX_ELEM_USE_ROTATION_AXIS) && elem->rotationAxis != identity_rotation},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
-				{"the movement of the effect", (elem->flags & FX_ELEM_INHERIT_EFFECT_MOVEMENT) != 0},
 				{"wind", elem->windInfluence != 0.0f},
 				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
-				{"an attached effect", probe::name(elem->effectAttached.name) != nullptr},
-				{"a following sound", probe::name(elem->followSound.sound) != nullptr},
-				{"an emission density", elem->emitDensity.base != 0.0f || elem->emitDensity.amplitude != 0.0f},
+				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
+				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
+				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},
 			};
 
 			for (const auto& [name, used] : features)
@@ -80,29 +82,131 @@ namespace zonetool::t7::converter::h1::effects
 			}
 		}
 
-		void set_spawn(const FxElemDef* elem, const bool looping, target::FxElemDef& result)
+		float middle(const FxFloatRange& range)
 		{
-			if (!looping)
-			{
-				result.spawn.oneShot.count = convert_range(elem->spawn.oneShot.count);
-				return;
-			}
+			return range.base + range.amplitude * 0.5f;
+		}
 
+		void set_looping_spawn(const FxElemDef* elem, const float each_time, target::FxElemDef& result)
+		{
 			const auto& spawn = elem->spawn.looping;
-			const auto each_time = std::max(static_cast<float>(spawn.spawnCount.base) + static_cast<float>(spawn.spawnCount.amplitude) * 0.5f, 0.0f);
 			const auto rate = each_time > 0.0f ? each_time : 1.0f;
 			result.spawn.looping.intervalMsec = std::max(static_cast<int>(std::lround(static_cast<float>(spawn.intervalMsec) / rate)), 1);
 			result.spawn.looping.count = spawn.count == std::numeric_limits<int>::max() ? spawn.count
 				: std::max(static_cast<int>(std::lround(static_cast<float>(spawn.count) * rate)), 1);
 		}
 
+		std::vector<target::FxElemDef> spawn_together(const element_context& context, const target::FxElemDef& converted) // H1 spawns one at a time
+		{
+			constexpr auto seed_step = 1009;
+			constexpr auto shortest_burst_msec = 50; // three frames
+			const auto& spawn = context.elem->spawn.looping;
+			const auto extra = static_cast<float>(spawn.spawnCount.amplitude) * 0.5f;
+			const auto together = std::clamp(spawn.spawnCount.base, 0, spawn.intervalMsec < shortest_burst_msec ? 1 : std::max(context.max_copies, 1));
+			const auto others = static_cast<float>(spawn.spawnCount.base - together) + extra;
+			std::vector<target::FxElemDef> result;
+			for (auto i = 0; i < together; i++)
+			{
+				set_looping_spawn(context.elem, together == 1 ? 1.0f + others : 1.0f, result.emplace_back(converted));
+				result.back().randomSeed = i * seed_step;
+			}
+
+			if (together != 1 && others > 0.0f)
+			{
+				set_looping_spawn(context.elem, others, result.emplace_back(converted));
+				result.back().randomSeed = together * seed_step;
+			}
+
+			return result;
+		}
+
+		float mean_child_scale(const FxElemDef* elem)
+		{
+			auto sum = 0.0f;
+			for (auto i = 0; elem->visSamples && i < elem->visStateIntervalCount; i++)
+			{
+				const auto& from = elem->visSamples[i];
+				const auto& to = elem->visSamples[i + 1];
+				sum += (from.base.childScale + from.amplitude.childScale * 0.5f + to.base.childScale + to.amplitude.childScale * 0.5f) * 0.5f;
+			}
+
+			return elem->visSamples && elem->visStateIntervalCount ? sum / static_cast<float>(elem->visStateIntervalCount) : 1.0f;
+		}
+
+		void set_emission(const FxElemDef* elem, target::FxElemDef& result)
+		{
+			result.emitDist = convert_range(elem->emitDist);
+			result.emitDistVariance = convert_range(elem->emitDistVariance);
+			if (!(elem->extraFlags & FX_ELEM_EMIT_BY_DENSITY))
+			{
+				return;
+			}
+
+			constexpr auto min_distance = 0.1f; // 0x14150792A
+			const auto distance = [&](const float density)
+			{
+				return std::max(elem->emitSizeForDensity * mean_child_scale(elem) / (density > 0.0f ? density : 1.0f), min_distance);
+			};
+
+			result.emitDist.base = distance(elem->emitDensity.base);
+			result.emitDist.amplitude = distance(elem->emitDensity.base + elem->emitDensity.amplitude) - result.emitDist.base;
+			result.emitDistVariance = {};
+		}
+
+		void set_effect_movement(const FxElemDef* elem, target::FxElemDef& result) // BO3 moves the element with the effect, H1 gives it the velocity at the spawn
+		{
+			if (!(elem->flags & FX_ELEM_INHERIT_EFFECT_MOVEMENT) || !elem->inheritSamples)
+			{
+				return;
+			}
+
+			constexpr auto whole_velocity = 15;
+			auto share = 0.0f;
+			for (const auto& sample : std::span(elem->inheritSamples, elem->inhIntervalCount + 1))
+			{
+				share += middle(sample) / static_cast<float>(elem->inhIntervalCount + 1);
+			}
+
+			const auto steps = static_cast<int>(std::lround(std::clamp(share, 0.0f, 1.0f) * whole_velocity));
+			const auto follows = (elem->flags & FX_ELEM_RUN_MASK) == FX_ELEM_RUN_RELATIVE_TO_EFFECT;
+			if (follows && steps == whole_velocity)
+			{
+				return;
+			}
+
+			if (follows)
+			{
+				result.flags = static_cast<target::FxElemDefFlags>((result.flags & ~target::FX_ELEM_RUN_MASK) | target::FX_ELEM_RUN_RELATIVE_TO_SPAWN);
+			}
+
+			result.flags2 |= steps << target::FX_ELEM2_EFFECT_VELOCITY_SHIFT;
+		}
+
+		void set_orientation(const element_context& context, target::FxElemDef& result)
+		{
+			const auto* elem = context.elem;
+			const auto type = static_cast<FxElemType>(elem->elemType);
+			const auto is_turned = type == FX_ELEM_TYPE_SPRITE_ORIENTED || type == FX_ELEM_TYPE_SPRITE_ROTATED || type == FX_ELEM_TYPE_MODEL || type == FX_ELEM_TYPE_CLOUD;
+			if (!is_turned || !(elem->flags & FX_ELEM_USE_ROTATION_AXIS))
+			{
+				return;
+			}
+
+			if (!rotate_spawn_angles(elem->rotationAxis, result))
+			{
+				ZONETOOL_WARNING("effect \"%s\": element %d turns by random angles around its rotation axis, H1 turns it around its own axes", context.effect->name,
+					context.index);
+			}
+		}
+
 		void set_motion(const FxElemDef* elem, target::FxElemDef& result, utils::memory::allocator& allocator)
 		{
+			const auto is_flat = elem->elemType == FX_ELEM_TYPE_SPRITE_ORIENTED || elem->elemType == FX_ELEM_TYPE_SPRITE_ROTATED; // 0x1414AECC0 reads no velocity
 			for (auto axis = 0; axis < 3; axis++)
 			{
 				result.spawnOrigin[axis] = convert_range(elem->spawnOrigin[axis]);
 				result.spawnAngles[axis] = elem->elemType != FX_ELEM_TYPE_SPRITE_ORIENTED ? convert_range(elem->spawnAngles[axis]) : target::FxFloatRange{}; // 0x1414A9620
-				result.angularVelocity[axis] = convert_range(elem->angularVelocity[axis]);
+				result.angularVelocity[axis] = is_flat ? target::FxFloatRange{} : convert_range(elem->angularVelocity[axis]);
 				result.collBounds.midPoint[axis] = (elem->collMins[axis] + elem->collMaxs[axis]) * 0.5f;
 				result.collBounds.halfSize[axis] = (elem->collMaxs[axis] - elem->collMins[axis]) * 0.5f;
 			}
@@ -139,15 +243,23 @@ namespace zonetool::t7::converter::h1::effects
 			state.scale = source.scale;
 		}
 
-		void set_visual_samples(const FxElemDef* elem, target::FxElemDef& result, utils::memory::allocator& allocator)
+		void set_visual_samples(const element_context& context, target::FxElemDef& result)
 		{
+			const auto* elem = context.elem;
+			const auto scale = static_cast<float>(context.variant.size_percent) / 100.0f;
 			result.visStateIntervalCount = elem->visSamples ? elem->visStateIntervalCount : 1;
-			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(result.visStateIntervalCount + 1);
+			result.visSamples = context.allocator.allocate_array<target::FxElemVisStateSample>(result.visStateIntervalCount + 1);
 			for (auto i = 0; elem->visSamples && i <= elem->visStateIntervalCount; i++)
 			{
 				auto& sample = result.visSamples[i];
 				set_visual_state(elem->visSamples[i].base, sample.base);
 				set_visual_state(elem->visSamples[i].amplitude, sample.amplitude);
+				for (auto axis = 0; axis < 2; axis++)
+				{
+					sample.base.size[axis] *= scale;
+					sample.amplitude.size[axis] *= scale;
+				}
+
 				sample.base.pivot[0] = -elem->billboardPivot[0]; // T7 right (0x1414B335E), H1 left (0x1402D7BF0)
 				sample.base.pivot[1] = elem->billboardPivot[1];
 			}
@@ -296,7 +408,7 @@ namespace zonetool::t7::converter::h1::effects
 			std::vector<target::FxElemVisuals> converted;
 			for (const auto& visual : visuals(context.elem))
 			{
-				if (const auto name = use(visual.effectDef.name); !name.empty())
+				if (const auto name = use(visual.effectDef.name, whole_size(context.variant)); !name.empty())
 				{
 					target::FxElemVisuals runner{};
 					runner.effectDef.handle = name_reference<target::FxEffectDef>(name, context.allocator);
@@ -428,7 +540,8 @@ namespace zonetool::t7::converter::h1::effects
 
 		bool has_children(const FxElemDef* elem)
 		{
-			return probe::name(elem->effectOnImpact.name) || probe::name(elem->effectOnDeath.name) || probe::name(elem->effectEmitted.name);
+			return probe::name(elem->effectOnImpact.name) || probe::name(elem->effectOnDeath.name) || probe::name(elem->effectEmitted.name)
+				|| probe::name(elem->effectAttached.name);
 		}
 
 		bool convert_visuals(const element_context& context, target::FxElemDef& result)
@@ -453,17 +566,26 @@ namespace zonetool::t7::converter::h1::effects
 			target::FxElemDef result{};
 			result.elemType = type;
 			result.flags = convert_flags(elem);
-			set_spawn(elem, looping, result);
+			if (looping)
+			{
+				set_looping_spawn(elem, static_cast<float>(elem->spawn.looping.spawnCount.base) + static_cast<float>(elem->spawn.looping.spawnCount.amplitude) * 0.5f, result);
+			}
+			else
+			{
+				result.spawn.oneShot.count = convert_range(elem->spawn.oneShot.count);
+			}
+
 			set_motion(elem, result, context.allocator);
-			set_visual_samples(elem, result, context.allocator);
+			set_orientation(context, result);
+			set_effect_movement(elem, result);
+			set_visual_samples(context, result);
 			result.spawnRange = convert_range(elem->spawnRange);
 			result.fadeInRange = convert_range(elem->fadeInRange);
 			result.fadeOutRange = convert_range(elem->fadeOutRange);
 			result.spawnFrustumCullRadius = elem->spawnFrustumCullRadius;
 			result.spawnDelayMsec = convert_range(elem->spawnDelayMsec);
 			result.lifeSpanMsec = convert_range(elem->lifeSpanMsec);
-			result.emitDist = convert_range(elem->emitDist);
-			result.emitDistVariance = convert_range(elem->emitDistVariance);
+			set_emission(elem, result);
 			result.atlas.entryCount = 1;
 			result.sortOrder = elem->displacement;
 			result.shadowDensityScale = 1.0f;
@@ -471,11 +593,24 @@ namespace zonetool::t7::converter::h1::effects
 			return result;
 		}
 
-		void set_children(const FxElemDef* elem, target::FxElemDef& result, utils::memory::allocator& allocator)
+		void set_children(const element_context& context, target::FxElemDef& result)
 		{
-			result.effectOnImpact.handle = name_reference<target::FxEffectDef>(use(elem->effectOnImpact.name), allocator);
-			result.effectOnDeath.handle = name_reference<target::FxEffectDef>(use(elem->effectOnDeath.name), allocator);
-			result.effectEmitted.handle = name_reference<target::FxEffectDef>(use(elem->effectEmitted.name), allocator);
+			const auto* elem = context.elem;
+			const auto convert = [&](const FxEffectDefRef& effect, const effect_variant& variant)
+			{
+				return name_reference<target::FxEffectDef>(use(effect.name, variant), context.allocator);
+			};
+
+			const auto inner = child_variant(elem, context.variant);
+			result.effectOnImpact.handle = convert(elem->effectOnImpact, whole_size(context.variant));
+			result.effectOnDeath.handle = convert(elem->effectOnDeath, whole_size(context.variant));
+			result.effectEmitted.handle = convert(elem->effectEmitted, inner);
+			if (!result.effectEmitted.handle && probe::name(elem->effectAttached.name))
+			{
+				result.effectEmitted.handle = convert(elem->effectAttached, inner);
+				result.flags = static_cast<target::FxElemDefFlags>(result.flags | target::FX_ELEM_EMIT_BOLT | target::FX_ELEM_EMIT_ORIENT_BY_ELEM); // 0x1403063FC
+				result.flags2 |= target::FX_ELEM2_EMIT_TRAILS; // starts at the element (0x1402FC3DC)
+			}
 		}
 
 		void add_spawn_sound(const element_context& context, const bool looping, std::vector<target::FxElemDef>& result)
@@ -490,6 +625,30 @@ namespace zonetool::t7::converter::h1::effects
 			store_visuals(converted, sound, context.allocator);
 			result.push_back(sound);
 		}
+	}
+
+	bool is_played(const FxElemDef* elem, const effect_variant& variant)
+	{
+		constexpr auto team = FX_ELEM_DRAW_FOR_FRIENDS | FX_ELEM_DRAW_FOR_ENEMIES;
+		if ((elem->extraFlags & team) && !(elem->extraFlags & (variant.friendly ? FX_ELEM_DRAW_FOR_FRIENDS : FX_ELEM_DRAW_FOR_ENEMIES)))
+		{
+			return false;
+		}
+
+		return elem->extraFlags & FX_ELEM_UNDERWATER ? variant.underwater : !(elem->extraFlags & FX_ELEM_ABOVE_WATER) || !variant.underwater;
+	}
+
+	effect_variant whole_size(const effect_variant& variant)
+	{
+		return {variant.underwater, variant.friendly};
+	}
+
+	effect_variant child_variant(const FxElemDef* elem, const effect_variant& variant)
+	{
+		constexpr auto size_step = 5;
+		auto result = variant;
+		result.size_percent = std::max(static_cast<int>(std::lround(mean_child_scale(elem) * 100.0f / size_step)) * size_step, size_step);
+		return result;
 	}
 
 	bool is_sprite(const FxElemType type)
@@ -531,8 +690,14 @@ namespace zonetool::t7::converter::h1::effects
 			converted.extended = {};
 		}
 
-		set_children(elem, converted, context.allocator);
-		result.push_back(converted);
+		set_children(context, converted);
+		if (!looping)
+		{
+			result.push_back(converted);
+			return result;
+		}
+
+		std::ranges::move(spawn_together(context, converted), std::back_inserter(result));
 		return result;
 	}
 

@@ -85,4 +85,10 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			light.cucTransVector[i] = config.cookieOffset[i];
 		}
 	}
+
+	void clear()
+	{
+		cookies.clear();
+		light_defs.clear();
+	}
 }

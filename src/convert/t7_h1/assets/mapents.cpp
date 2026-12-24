@@ -2,11 +2,14 @@
 #include "mapents.hpp"
 #include "clipmap.hpp"
 #include "mapents/client_triggers.hpp"
+#include "mapents/destructibles.hpp"
 #include "mapents/entities.hpp"
 #include "scripts/destructible_script.hpp"
 
 #include <h1/assets/mapents.hpp>
 #include <h1/assets/netconststrings.hpp>
+
+#include <utils/string.hpp>
 
 #include <xsk/gsc/engine/h1.hpp>
 
@@ -14,6 +17,8 @@ namespace zonetool::t7::converter::h1::mapents
 {
 	namespace
 	{
+		std::optional<std::vector<entity>> converted_entities;
+
 		constexpr const char* net_const_string_tags[target::NETCONSTSTRINGTYPE_ASSET_COUNT]
 		{
 			"mdl", "mat", "rmb", "veh", "vfx", "loc", "snd", "sbx", "snl", "shk", "mnu", "tag",
@@ -41,7 +46,7 @@ namespace zonetool::t7::converter::h1::mapents
 				result += "{\n";
 				for (const auto& pair : ent.keys)
 				{
-					result += std::format("{} \"{}\"\n", context->token_id(pair.key), pair.value);
+					result += std::format("{} \"{}\"\n", context->token_id(utils::string::to_lower(pair.key)), pair.value);
 				}
 
 				result += "}\n";
@@ -105,15 +110,21 @@ namespace zonetool::t7::converter::h1::mapents
 
 	const std::vector<entity>& get_entities(const map_source& source)
 	{
-		static const auto result = [&]
+		if (!converted_entities)
 		{
 			utils::memory::allocator allocator;
 			target::MapTriggers triggers{};
 			clipmap::convert_triggers(source, triggers, allocator);
-			return convert_entities(source, triggers);
-		}();
+			converted_entities = convert_entities(source, triggers);
+		}
 
-		return result;
+		return *converted_entities;
+	}
+
+	void clear()
+	{
+		destructibles::clear();
+		converted_entities.reset();
 	}
 
 	std::string entity_text(const map_source& source)

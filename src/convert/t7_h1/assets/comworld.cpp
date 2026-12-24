@@ -18,26 +18,7 @@ namespace zonetool::t7::converter::h1::comworld
 		constexpr auto first_local_light = 2u;
 		constexpr std::uint16_t no_light = 2047; // last environment of every stock map
 
-		struct converted_world
-		{
-			const ComWorld* source{};
-			target::ComWorld world{};
-			std::string name;
-			std::vector<target::ComPrimaryLight> lights;
-			std::vector<target::ComPrimaryLightEnv> envs;
-			std::map<std::vector<std::uint16_t>, std::uint16_t> env_lookup;
-			std::vector<std::uint16_t> light_remap;
-		};
-
 		converted_world converted;
-
-		enum class light_group
-		{
-			steady,
-			flicker,
-			projector,
-			none,
-		};
 
 		light_group get_group(const GfxConfig_Light& light)
 		{
@@ -260,5 +241,11 @@ namespace zonetool::t7::converter::h1::comworld
 		get_light_env(source, {no_light});
 		target::com_world::dump(&converted.world);
 		add_csv_row("com_map", converted.name);
+	}
+
+	void clear()
+	{
+		converted = {};
+		light_projector::clear();
 	}
 }

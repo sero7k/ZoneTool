@@ -567,6 +567,11 @@ namespace zonetool::t7
 		uint64_t packed;
 	};
 
+	enum MaterialGameFlags : uint32_t
+	{
+		MATERIAL_GAMEFLAG_CASTS_SHADOW = 0x40,
+	};
+
 	struct MaterialInfo
 	{
 		const char* name;
@@ -874,6 +879,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSetFlags : uint
+	{
+		TECHSET_FLAG_DEFERRED = 0x2,
+		TECHSET_FLAG_DECAL = 0x8,
+	};
+
 	struct MaterialTechniqueSet
 	{
 		const char* name;
@@ -1154,6 +1165,12 @@ namespace zonetool::t7
 		uint numverts;
 		vec3_t* verts;
 		cplane_t* planes;
+	};
+
+	enum PhysGeomType : int
+	{
+		PHYS_GEOM_BRUSH = 2,
+		PHYS_GEOM_CYLINDER = 3,
 	};
 
 	struct PhysGeomInfo
@@ -1746,11 +1763,7 @@ namespace zonetool::t7
 		TotalBoneCount
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		char unknown8[0x238];
-	};
+	struct LightDescription;
 
 
 	struct GfxDynamicBuffer
@@ -1812,6 +1825,12 @@ namespace zonetool::t7
 
 	enum FxElemExtraFlags : std::int32_t
 	{
+		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
+		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
+		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
+		FX_ELEM_ABOVE_WATER = 0x80,
+		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
+		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
@@ -2181,7 +2200,7 @@ namespace zonetool::t7
 		float intensity;
 		float lightRadius;
 		float lightFov;
-		float unknown24;
+		float childScale; // 0x1414FFE50
 	};
 
 	struct FxElemVisStateSample
@@ -2223,7 +2242,7 @@ namespace zonetool::t7
 		byte visStateIntervalCount;
 		byte pad_ce[2];
 		FxElemVelStateSample* velSamples;
-		void* inheritSamples;
+		FxFloatRange* inheritSamples;
 		FxElemVisStateSample* visSamples;
 		void* attSamples;
 		FxElemDefVisuals visuals;
@@ -3944,6 +3963,13 @@ namespace zonetool::t7
 		vec3_t mAxisFromFx[3];
 	};
 
+	struct LightDescription
+	{
+		const char* name;
+		GfxConfig_Light config;
+		char unknown238[8];
+	};
+
 	struct ComPrimaryLight
 	{
 		GfxConfig_Light config;
@@ -4672,6 +4698,11 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
+	enum GfxStaticModelFlags : uint16_t
+	{
+		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
+	};
+
 	struct GfxStaticModelDrawInst
 	{
 		GfxPackedPlacement placement;
@@ -4707,6 +4738,11 @@ namespace zonetool::t7
 		unsigned __int16 vertexCount;
 		unsigned __int16 triCount;
 		int baseIndex;
+	};
+
+	enum GfxSurfaceFlags : byte
+	{
+		SURFACE_CASTS_SHADOW = 0x1,
 	};
 
 	struct GfxSurface
@@ -4886,7 +4922,9 @@ namespace zonetool::t7
 
 	struct GfxInteractiveWaveWaterData
 	{
-		char unknown0[0x1C];
+		float height; // 0x141D24B30
+		float mins[3];
+		float maxs[3];
 		std::uint32_t unknown20Count;
 		char* unknown20;
 		std::uint32_t unknown30Count;
