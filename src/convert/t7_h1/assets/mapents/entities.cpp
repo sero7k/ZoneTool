@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "entities.hpp"
+#include "destructibles.hpp"
 #include "game_modes.hpp"
 #include "../aipaths.hpp"
 #include "../clipmap.hpp"
@@ -114,36 +115,6 @@ namespace zonetool::t7::converter::h1::mapents
 			return models;
 		}
 
-		const XModel* find_entity_model(const entity& ent)
-		{
-			const auto* name = ent.get("model");
-			if (const auto* model = name ? iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, name->data()) : nullptr)
-			{
-				return model;
-			}
-
-			constexpr std::string_view prefix = "destructibledef/";
-			const auto* script = ent.get("script");
-			const auto* def = script && script->starts_with(prefix)
-				? iw7::find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->data() + prefix.size()) : nullptr;
-			return def && def->model8 && def->model8->name ? def->model8 : nullptr;
-		}
-
-		void add_companions(const entity& ent, std::vector<entity>& output)
-		{
-			for (const auto& companion : iw7::map::supercar_companions(*ent.get("model")))
-			{
-				const auto name = xmodel::use(iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, companion.data()));
-				if (!name.empty())
-				{
-					auto part = ent;
-					part.set("model", name);
-					part.set("targetname", "supercar_part");
-					output.push_back(part);
-				}
-			}
-		}
-
 		bool convert_model(entity& ent, std::vector<entity>& output)
 		{
 			if (!ent.is("classname", "script_model") || is_brush(ent.get("model")))
@@ -151,14 +122,21 @@ namespace zonetool::t7::converter::h1::mapents
 				return true;
 			}
 
-			const auto name = xmodel::use(find_entity_model(ent));
+			const auto* object = destructibles::find(ent);
+			const auto* model_name = ent.get("model");
+			const auto name = xmodel::use(object ? object->model : model_name ? iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, model_name->data()) : nullptr);
 			if (name.empty())
 			{
-				ZONETOOL_WARNING("mapents: script_model \"%s\" is left out, its model is not loaded", ent.get("model") ? ent.get("model")->data() : "");
+				ZONETOOL_WARNING("mapents: script_model \"%s\" is left out, its model is not loaded", model_name ? model_name->data() : "");
 				return false;
 			}
 
-			add_companions(ent, output);
+			if (object)
+			{
+				std::ranges::move(destructibles::make_parts(*object, ent), std::back_inserter(output));
+				ent.set("targetname", destructibles::target_name);
+			}
+
 			ent.set("model", name);
 			return true;
 		}

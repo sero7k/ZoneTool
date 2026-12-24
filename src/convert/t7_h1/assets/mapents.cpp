@@ -3,6 +3,7 @@
 #include "clipmap.hpp"
 #include "mapents/client_triggers.hpp"
 #include "mapents/entities.hpp"
+#include "scripts/destructible_script.hpp"
 
 #include <h1/assets/mapents.hpp>
 #include <h1/assets/netconststrings.hpp>
@@ -59,6 +60,11 @@ namespace zonetool::t7::converter::h1::mapents
 				{
 					models.insert(*model);
 				}
+			}
+
+			for (const auto& model : scripts::destructible_script::models())
+			{
+				models.insert(model);
 			}
 
 			std::vector<const char*> model_list;

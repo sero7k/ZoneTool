@@ -459,6 +459,11 @@ set_water_speed( slow )
 			functions += scene_functions + make_switch("play_scene_effects", scenes.effect_cases) + make_switch("play_scene_sounds", scenes.sound_cases);
 		}
 
+		if (features.destructibles)
+		{
+			script += std::format("    maps\\mp\\{}_destructibles::main();\n", map);
+		}
+
 		if (features.rotating_objects)
 		{
 			script += make_threads("rotating_object", "rotate_object()");

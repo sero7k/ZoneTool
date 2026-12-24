@@ -2542,28 +2542,37 @@ namespace zonetool::t7
 
 	struct DestructibleStage
 	{
-		scr_string_t unknown0;
-		scr_string_t unknown4[4];
-		char unknown14[0xC];
+		scr_string_t bones[5];
+		float breakHealth; // of the piece health
+		float maxTime;
+		std::uint32_t flags;
 		FxEffectDef* fx20;
 		scr_string_t unknown28;
 		scr_string_t unknown2C;
-		FxEffectDef* fx30;
-		scr_string_t unknown38;
+		FxEffectDef* breakEffect;
+		scr_string_t breakEffectTag;
 		char unknown3C[4];
-		const char* string40;
-		const char* string48;
-		const char* string50;
-		XModel* models[3];
+		const char* breakSound;
+		const char* breakNotify;
+		const char* loopSound;
+		XModel* spawnModels[3];
 		PhysPreset* physPreset;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char unknown348[0x20];
+		std::uint8_t parent; // 255: none
+		char unknown349[3];
+		float parentDamagePercent;
+		float bulletDamageScale;
+		float explosiveDamageScale;
+		float meleeDamageScale;
+		float impactDamageScale;
+		char unknown360[8];
 		PhysConstraints* physConstraints;
-		char unknown370[8];
+		int health;
+		char unknown374[4];
 		const char* string378;
 		FxEffectDef* fx380;
 		const char* string388;
@@ -6084,6 +6093,7 @@ namespace zonetool::t7
 	static_assert(offsetof(Glass, axis) == 0x50);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
+	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
 	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);
