@@ -1,8 +1,10 @@
 #include <std_include.hpp>
 #include "comworld.hpp"
+#include "comworld/light_projector.hpp"
 #include "comworld/light_shape.hpp"
 
 #include <t7_iw7/map_common.hpp>
+#include <t7_iw7/parallel.hpp>
 
 #include <h1/assets/comworld.hpp>
 
@@ -14,7 +16,7 @@ namespace zonetool::t7::converter::h1::comworld
 
 		constexpr auto min_color_length_sq = 0.001f; // BO3 light cull threshold (0x141CBF070)
 		constexpr auto first_local_light = 2u;
-		constexpr std::uint16_t no_light = 2047;
+		constexpr std::uint16_t no_light = 2047; // last environment of every stock map
 
 		struct converted_world
 		{
@@ -64,6 +66,20 @@ namespace zonetool::t7::converter::h1::comworld
 						selected.push_back(i);
 					}
 				}
+			}
+
+			if (first_local_light + selected.size() > no_light)
+			{
+				const auto get_importance = [&](const unsigned int i)
+				{
+					const auto& light = source->primaryLights[i].config;
+					return std::max({light._color[0], light._color[1], light._color[2]}) * light.cut_off * light.cut_off;
+				};
+
+				ZONETOOL_WARNING("comworld: %zu lights, H1 holds %u", selected.size(), no_light - first_local_light);
+				std::ranges::stable_sort(selected, std::greater{}, get_importance);
+				selected.resize(no_light - first_local_light);
+				std::ranges::sort(selected);
 			}
 
 			return selected;
@@ -150,11 +166,34 @@ namespace zonetool::t7::converter::h1::comworld
 			const auto selected = select_lights(source.com_world);
 			converted.lights.resize(first_local_light + selected.size());
 			converted.lights[1] = convert_sun(find_sun(source.gfx_world));
+			std::vector<float> brightness(selected.size(), 1.0f);
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
-				const auto index = first_local_light + i;
-				converted.lights[index] = light_shape::convert(source.com_world->primaryLights[selected[i]].config);
-				converted.light_remap[selected[i]] = static_cast<std::uint16_t>(index);
+				const auto& light = source.com_world->primaryLights[selected[i]];
+				converted.light_remap[selected[i]] = static_cast<std::uint16_t>(first_local_light + i);
+				if (!light_projector::can_project(source.gfx_world, light))
+				{
+					brightness[i] = light_projector::get_mean_brightness(source.gfx_world, light);
+				}
+			}
+
+			std::vector<light_shape::converted_light> lights(selected.size());
+			iw7::parallel_for(static_cast<std::uint32_t>(selected.size()), [&](const std::uint32_t i, std::uint32_t)
+			{
+				lights[i] = light_shape::convert(source.com_world->primaryLights[selected[i]].config, brightness[i]);
+			});
+
+			auto projectors = 0u;
+			for (std::size_t i = 0; i < selected.size(); i++)
+			{
+				const auto& light = source.com_world->primaryLights[selected[i]];
+				if (light_projector::can_project(source.gfx_world, light))
+				{
+					light_projector::project(source.gfx_world, light, lights[i]);
+					projectors++;
+				}
+
+				converted.lights[first_local_light + i] = lights[i].light;
 			}
 
 			converted.world.name = converted.name.data();
@@ -168,8 +207,8 @@ namespace zonetool::t7::converter::h1::comworld
 				add_env({static_cast<std::uint16_t>(i)});
 			}
 
-			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u", selected.size(), source.com_world->primaryLightCount,
-				map::lighting_state());
+			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image", selected.size(),
+				source.com_world->primaryLightCount, map::lighting_state(), projectors);
 		}
 	}
 
