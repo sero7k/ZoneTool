@@ -19,11 +19,14 @@ namespace zonetool::iw7::converter::h1::gfximage
 	std::optional<std::string> dump_rgba(const std::string& name, std::size_t width, std::size_t height, const std::vector<float>& texels,
 		DXGI_FORMAT format, zonetool::h1::IMG_TS semantic, bool cube);
 
+	std::optional<std::string> dump_native(const GfxImage* asset);
+	std::optional<std::string> dump_texture(const std::string& name, const DirectX::ScratchImage& texture, zonetool::h1::MapType map_type);
 	std::optional<std::string> dump_chain(const std::string& name, const DirectX::ScratchImage& rgba, DXGI_FORMAT format,
 		zonetool::h1::IMG_TS semantic, zonetool::h1::IMG_CATEGORY category);
 	bool write(const std::string& name, const DirectX::ScratchImage& levels, zonetool::h1::IMG_TS semantic);
 	bool dump_loadscreen(const GfxImage* asset, const std::string& out_name);
 
+	zonetool::h1::IMG_TS convert_semantic(TextureSemantic semantic);
 	std::optional<DirectX::ScratchImage> read_rgba(const GfxImage* asset);
 	bool is_dumped(const std::string& name);
 }

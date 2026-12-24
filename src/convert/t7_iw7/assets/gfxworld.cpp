@@ -771,8 +771,8 @@ namespace zonetool::t7
 							dst.lightmapIndex = no_lightmap;
 							dst.flags = 0;
 							auto& bounds = world->dpvs.surfacesBounds[i];
+							bounds = {};
 							set_bounds(bounds.bounds, asset->mins, asset->maxs);
-							std::memset(bounds.unk, 0, sizeof(bounds.unk));
 							continue;
 						}
 
@@ -792,8 +792,8 @@ namespace zonetool::t7
 							const auto casts_sun = material.casts_shadow && prop.casts;
 							dst.flags = casts_sun ? static_cast<unsigned char>(1 | (sun_mask << 3)) : 0;
 							auto& bounds = world->dpvs.surfacesBounds[i];
+							bounds = {};
 							set_bounds(bounds.bounds, prop.mins, prop.maxs);
-							std::memset(bounds.unk, 0, sizeof(bounds.unk));
 							continue;
 						}
 
@@ -829,8 +829,8 @@ namespace zonetool::t7
 						}
 
 						auto& bounds = world->dpvs.surfacesBounds[i];
+						bounds = {};
 						set_bounds(bounds.bounds, src.bounds[0], src.bounds[1]);
-						std::memset(bounds.unk, 0, sizeof(bounds.unk));
 					}
 
 					const auto source_static = asset->dpvs.staticSurfaceCount;

@@ -1082,6 +1082,49 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		});
 	}
 
+	target::GfxImage* dump_masked_emissive(const GfxImage* color, const GfxImage* mask)
+	{
+		const auto name = std::format("{}_{}_emissive", get_output_name(color), get_output_name(mask));
+		return dump_once(name, get_fingerprint("masked_emissive", {color, mask}), {}, [&]() -> target::GfxImage*
+		{
+			const std::array sources{color, mask};
+			std::array<std::optional<DirectX::ScratchImage>, 2> pixels;
+			std::size_t width, height;
+			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0] || !pixels[1])
+			{
+				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
+				return nullptr;
+			}
+
+			DirectX::ScratchImage composed;
+			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return nullptr;
+			}
+
+			const auto linear_color = make_linear_table(color);
+			const auto linear_mask = make_linear_table(mask);
+			const auto& image = *composed.GetImage(0, 0, 0);
+			for (auto row = 0u; row < height; row++)
+			{
+				for (auto column = 0u; column < width; column++)
+				{
+					const auto* color_texel = read_texel(pixels[0], row, column);
+					const auto* mask_texel = read_texel(pixels[1], row, column);
+					auto* texel = image.pixels + row * image.rowPitch + column * 4;
+					for (auto channel = 0u; channel < 3; channel++)
+					{
+						texel[channel] = linear_to_srgb(linear_color[color_texel[channel]] * linear_mask[mask_texel[channel]]);
+					}
+
+					texel[3] = 255;
+				}
+			}
+
+			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
+		});
+	}
+
 	target::GfxImage* dump_decal_color(const GfxImage* asset)
 	{
 		const auto name = get_output_name(asset) + "&defaultspec";

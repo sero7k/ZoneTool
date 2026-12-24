@@ -18,6 +18,7 @@ namespace zonetool::iw7::converter::iw8::gfximage
 	zonetool::iw8::GfxImage* dump_decal_color(const GfxImage* asset);
 	zonetool::iw8::GfxImage* dump_alpha(const GfxImage* asset);
 	zonetool::iw8::GfxImage* dump_opacity(const GfxImage* asset);
+	zonetool::iw8::GfxImage* dump_masked_emissive(const GfxImage* color, const GfxImage* mask);
 	zonetool::iw8::GfxImage* dump_transmission(const GfxImage* coverage, bool coverage_in_alpha);
 	zonetool::iw8::GfxImage* dump_layer_mask(const GfxImage* asset);
 	zonetool::iw8::GfxImage* dump_layer_mask(const GfxImage* coverage, const GfxImage* reveal);

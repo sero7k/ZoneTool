@@ -2,13 +2,17 @@
 
 #include "../include.hpp"
 #include "sound.hpp"
+#include "sound_zones.hpp"
 #include "techset.hpp"
 
 #include <iw7/assets/sound_bank.hpp>
 #include <iw7/assets/sound_globals.hpp>
+#include <h1/assets/lpfcurve.hpp>
+#include <h1/assets/reverbcurve.hpp>
 #include <h1/assets/sound.hpp>
 #include <h1/assets/soundcurve.hpp>
 
+#include <formats/audio.hpp>
 #include <utils/string.hpp>
 
 namespace zonetool::iw7::converter::h1::sound
@@ -19,7 +23,7 @@ namespace zonetool::iw7::converter::h1::sound
 
 		std::vector<SndBank*> banks;
 		std::unordered_set<std::string> dumped_sounds;
-		std::unordered_set<std::string> dumped_audio;
+		std::unordered_map<std::string, float> audio_lengths;
 		std::unordered_set<std::string> dumped_curves;
 		std::optional<std::unordered_map<std::string, float>> h1_volmod_values;
 
@@ -151,12 +155,18 @@ namespace zonetool::iw7::converter::h1::sound
 			return *iw7_value / h1_value->second;
 		}
 
-		std::string channel_name(const SndAlias& alias)
+		const snd_entchannel_info_t& find_channel(const SndAlias& alias)
 		{
-			return alias.flags.channel < std::extent_v<decltype(ENTCHANNELS)> ? ENTCHANNELS[alias.flags.channel] : "";
+			const auto* globals = source_globals();
+			if (!globals || alias.flags.channel >= globals->entchannelCount)
+			{
+				ZONETOOL_FATAL("%s: sound channel %u is not in the IW7 sound globals", alias.aliasName, alias.flags.channel);
+			}
+
+			return globals->entchannelInfo[alias.flags.channel];
 		}
 
-		unsigned char convert_dsp_bus(const std::string& channel)
+		unsigned char convert_dsp_bus(const std::string_view channel)
 		{
 			for (const auto& [prefix, bus] : dsp_bus_prefixes)
 			{
@@ -169,36 +179,72 @@ namespace zonetool::iw7::converter::h1::sound
 			return target::SND_DSPBUS_DEFAULT;
 		}
 
-		int convert_flags(const SndAlias& alias, const std::string& channel)
+		int convert_flags(const SndAlias& alias, const bool is_2d)
 		{
-			const auto ambience_bed = channel.starts_with("amb_bed");
-
 			target::SoundAliasFlags flags{};
 			flags.packed.looping = alias.flags.looping == 1 || alias.flags.looping == 3;
 			flags.packed.randomLooping = flags.packed.looping;
-			flags.packed.spatializedIs3D = ambience_bed;
-			flags.packed.fullDryLevel = ambience_bed;
-			flags.packed.noWetLevel = ambience_bed;
+			flags.packed.spatializedIs3D = is_2d; // 1 is 2D
+			flags.packed.fullDryLevel = alias.flags.reverb;
+			flags.packed.noWetLevel = true; // uses wetMixOverride
 			flags.packed.unk9 = 1;
 			flags.packed.type = target::SAT_LOADED;
 			return static_cast<int>(flags.intValue);
 		}
 
-		target::SndCurve* convert_curve(const unsigned char index, utils::memory::allocator& allocator)
+		const SndCurve* find_curve(const SndCurve* curves, const unsigned int count, const unsigned char index)
 		{
-			const auto* globals = source_globals();
-			if (!globals || index >= globals->vfCurveCount)
+			return index < count ? &curves[index] : nullptr;
+		}
+
+		bool is_default(const SndCurve* curve)
+		{
+			return !curve || !std::strcmp(curve->name, "default");
+		}
+
+		float evaluate_curve(const SndCurve& curve, const float fraction)
+		{
+			for (auto i = 1; i < curve.numPoints; i++)
 			{
-				return make_stub<target::SndCurve>("$default", allocator);
+				const auto& start = curve.points[i - 1];
+				const auto& end = curve.points[i];
+				if (fraction <= end[0])
+				{
+					return end[0] > start[0] ? std::lerp(start[1], end[1], std::max(fraction - start[0], 0.0f) / (end[0] - start[0])) : end[1];
+				}
 			}
 
-			const auto& source = globals->vfCurves[index];
-			if (!std::strcmp(source.name, "default") && source.numPoints <= 2)
+			return curve.numPoints > 0 ? curve.points[curve.numPoints - 1][1] : 1.0f;
+		}
+
+		SndCurve make_reverb_curve(const SndCurve& reverb, const SndCurve& falloff)
+		{
+			std::set<float> fractions;
+			for (const auto* curve : {&reverb, &falloff})
 			{
-				return make_stub<target::SndCurve>("$default", allocator);
+				for (auto i = 0; i < curve->numPoints; i++)
+				{
+					fractions.insert(curve->points[i][0]);
+				}
 			}
+
+			SndCurve result{};
+			std::snprintf(result.name, sizeof(result.name), "%s_%s", reverb.name, falloff.name);
+			for (const auto fraction : fractions | std::views::take(16))
+			{
+				auto& point = result.points[result.numPoints++];
+				point[0] = fraction;
+				point[1] = evaluate_curve(reverb, fraction) / std::max(evaluate_curve(falloff, fraction), 0.01f); // H1 multiplies by the falloff
+			}
+
+			return result;
+		}
+
+		template <typename Asset>
+		target::SndCurve* convert_curve(const std::string& type, const SndCurve& source, utils::memory::allocator& allocator)
+		{
 			const auto name = std::format("{}_iw7", source.name);
-			if (dumped_curves.insert(name).second)
+			if (dumped_curves.insert(type + name).second)
 			{
 				target::SndCurve curve{};
 				curve.name = name.data();
@@ -209,11 +255,42 @@ namespace zonetool::iw7::converter::h1::sound
 					curve.knots[i][1] = source.points[i][1];
 				}
 
-				target::sound_curve::dump(&curve);
-				add_csv_row("sndcurve", name);
+				Asset::dump(&curve);
+				add_csv_row(type, name);
 			}
 
 			return make_stub<target::SndCurve>(allocator.duplicate_string(name), allocator);
+		}
+
+		void convert_curves(const SndAlias& alias, target::snd_alias_t& result, utils::memory::allocator& allocator)
+		{
+			result.volumeFalloffCurve = make_stub<target::SndCurve>("$default", allocator);
+			result.lpfCurve = make_stub<target::SndCurve>("$default", allocator);
+			result.reverbSendCurve = make_stub<target::SndCurve>("$default", allocator);
+
+			const auto* globals = source_globals();
+			const auto* falloff = find_curve(globals->vfCurves, globals->vfCurveCount, alias.volumeFalloffCurveIndex);
+			if (falloff && falloff->numPoints > 1)
+			{
+				result.volumeFalloffCurve = convert_curve<target::sound_curve>("sndcurve", *falloff, allocator);
+			}
+
+			const auto* low_pass = find_curve(globals->lpfCurves, globals->lpfCurveCount, alias.lpfCurveIndex);
+			if (!is_default(low_pass))
+			{
+				result.lpfCurve = convert_curve<target::lpf_curve>("lpfcurve", *low_pass, allocator);
+			}
+
+			const auto* reverb = find_curve(globals->rvbCurves, globals->rvbCurveCount, alias.reverbSendCurveIndex);
+			if (falloff && !is_default(reverb))
+			{
+				result.reverbSendCurve = convert_curve<target::reverb_curve>("reverbsendcurve", make_reverb_curve(*reverb, *falloff), allocator);
+			}
+
+			if (!is_default(find_curve(globals->hpfCurves, globals->hpfCurveCount, alias.hpfCurveIndex)))
+			{
+				ZONETOOL_WARNING("%s: H1 has no high-pass curve", alias.aliasName);
+			}
 		}
 
 		void fill_channel_map(target::ChannelMap& map, const float* levels, const int speaker_count, const int input_count)
@@ -275,7 +352,7 @@ namespace zonetool::iw7::converter::h1::sound
 			}
 
 			const auto name = audio_name(alias.assetFileName);
-			if (!dumped_audio.contains(name))
+			if (!audio_lengths.contains(name))
 			{
 				const auto data = iw7::sound_asset_bank::read_flac(alias.assetId);
 				if (!data)
@@ -286,7 +363,8 @@ namespace zonetool::iw7::converter::h1::sound
 				}
 
 				write_file("loaded_sound\\" + name + ".flac", *data);
-				dumped_audio.insert(name);
+				const auto info = audio::read_flac_stream_info(*data);
+				audio_lengths[name] = info && info->sample_rate ? static_cast<float>(info->sample_count) / static_cast<float>(info->sample_rate) : 0.0f;
 			}
 
 			file->exists = true;
@@ -296,7 +374,9 @@ namespace zonetool::iw7::converter::h1::sound
 
 		void convert_alias(const SndAlias& alias, target::snd_alias_t& result, utils::memory::allocator& allocator)
 		{
-			const auto channel = channel_name(alias);
+			const auto& channel = find_channel(alias);
+			const auto is_2d = channel.spatialType == SND_ENTCHAN_TYPE_2D;
+			const auto is_ambience_bed = std::string_view(channel.name).starts_with("amb_bed");
 			const auto volmod = h1_volmod_name(alias);
 			const auto scale = volume_scale(alias, volmod);
 
@@ -306,8 +386,8 @@ namespace zonetool::iw7::converter::h1::sound
 			result.soundFile = convert_sound_file(alias, allocator);
 			result.polyCount = 174;
 			result.polyGlobalCount = 174;
-			result.dspBusIndex = convert_dsp_bus(channel);
-			result.priority = channel.starts_with("amb_bed") ? 255 : 5;
+			result.dspBusIndex = convert_dsp_bus(channel.name);
+			result.priority = is_ambience_bed ? 255 : 5;
 			result.volMin = std::min(alias.volMin * scale, 1.0f);
 			result.volMax = std::min(alias.volMax * scale, 1.0f);
 			result.volModIndex = target::sound::get_vol_mod_index_from_name(volmod.data());
@@ -316,7 +396,7 @@ namespace zonetool::iw7::converter::h1::sound
 			result.distMin = alias.distMin;
 			result.distMax = alias.distMax;
 			result.velocityMin = alias.velocityMin;
-			result.flags = convert_flags(alias, channel);
+			result.flags = convert_flags(alias, is_2d);
 			result.masterPriority = static_cast<unsigned char>(alias.masterPriority);
 			result.masterPercentage = alias.masterPercentage;
 			result.slavePercentage = alias.slavePercentage;
@@ -326,11 +406,10 @@ namespace zonetool::iw7::converter::h1::sound
 			result.lfePercentage = alias.lfePercentage;
 			result.centerPercentage = alias.centerPercentage;
 			result.startDelay = alias.startDelay;
-			result.volumeFalloffCurve = convert_curve(alias.volumeFalloffCurveIndex, allocator);
-			result.envelopMin = alias.envelopMin;
-			result.envelopMax = alias.envelopMax;
-			result.lpfCurve = make_stub<target::SndCurve>("$default", allocator);
-			result.reverbSendCurve = make_stub<target::SndCurve>("$default", allocator);
+			convert_curves(alias, result, allocator);
+			result.envelopMin = is_2d ? 0.0f : alias.envelopMin; // streamed ambience needs 0
+			result.envelopMax = is_2d ? 0.0f : alias.envelopMax;
+			result.wetMixOverride = alias.reverbMultiplier;
 			result.focusPercentage = 1.0f;
 			result.smartpanDistance2d = alias.smartPanDistance2d;
 			result.smartpanDistance3d = alias.smartPanDistance3d;
@@ -380,6 +459,11 @@ namespace zonetool::iw7::converter::h1::sound
 		banks.emplace_back(asset);
 	}
 
+	bool exists(const std::string& name)
+	{
+		return dumped_sounds.contains(name) || find_alias(name);
+	}
+
 	bool dump_used(const std::string& name, const voice_limit* limit)
 	{
 		if (name.empty() || dumped_sounds.contains(name))
@@ -405,6 +489,16 @@ namespace zonetool::iw7::converter::h1::sound
 		{
 			convert_alias(list->head[i], result.head[i], allocator);
 			result.head[i].sequence = i + 1;
+			if (auto*& secondary = result.head[i].secondaryAliasName; secondary && !exists(secondary))
+			{
+				if (*secondary)
+				{
+					ZONETOOL_WARNING("sound alias \"%s\": the secondary alias \"%s\" is in no loaded IW7 sound bank", name.data(), secondary);
+				}
+
+				secondary = nullptr;
+			}
+
 			if (limit)
 			{
 				result.head[i].polyCount = limit->poly_count;
@@ -417,19 +511,19 @@ namespace zonetool::iw7::converter::h1::sound
 		target::sound::dump(&result);
 		add_csv_row("sound", name);
 
-		for (auto i = 0; i < list->count; i++)
+		for (auto i = 0; i < result.count; i++)
 		{
-			if (list->head[i].secondaryAliasName && *list->head[i].secondaryAliasName)
+			if (const auto* secondary = result.head[i].secondaryAliasName)
 			{
 				if (limit)
 				{
 					const voice_limit secondary_limit{limit->poly_count, limit->poly_global_count, limit->poly_global_type, limit->secondary_priority,
 						limit->secondary_priority};
-					dump_used(list->head[i].secondaryAliasName, &secondary_limit);
+					dump_used(secondary, &secondary_limit);
 				}
 				else
 				{
-					dump_used(list->head[i].secondaryAliasName);
+					dump_used(secondary);
 				}
 			}
 		}
@@ -437,35 +531,43 @@ namespace zonetool::iw7::converter::h1::sound
 		return true;
 	}
 
-	std::optional<std::string> map_ambience()
+	std::vector<std::string> channel_buses()
 	{
-		std::unordered_map<std::string, std::size_t> counts;
-		for (const auto* bank : banks)
+		std::vector<std::string> buses;
+		const auto* globals = source_globals();
+		for (auto i = 0u; globals && i < globals->entchannelCount; i++)
 		{
-			const auto& table = bank->soundTable;
-			for (auto i = 0u; i < table.zoneCount; i++)
+			buses.emplace_back(target::sound::get_dsp_bus_name(static_cast<char>(convert_dsp_bus(globals->entchannelInfo[i].name))));
+		}
+
+		return buses;
+	}
+
+	float average_length(const std::string& name)
+	{
+		auto length = 0.0f;
+		auto probability = 0.0f;
+		const auto* list = find_alias(name);
+		for (auto i = 0; list && i < list->count; i++)
+		{
+			const auto& alias = list->head[i];
+			const auto audio = audio_lengths.find(alias.assetFileName ? audio_name(alias.assetFileName) : "");
+			if (audio != audio_lengths.end())
 			{
-				if (table.zones[i].ambientStream && *table.zones[i].ambientStream)
-				{
-					counts[table.zones[i].ambientStream]++;
-				}
+				length += alias.probability * audio->second;
+				probability += alias.probability;
 			}
 		}
 
-		const auto best = std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; });
-		if (best == counts.end())
-		{
-			return {};
-		}
-
-		return best->first;
+		return probability > 0.0f ? length / probability : 0.0f;
 	}
 
 	void finish()
 	{
+		sound_zones::dump();
 		banks.clear();
 		dumped_sounds.clear();
-		dumped_audio.clear();
+		audio_lengths.clear();
 		dumped_curves.clear();
 		h1_volmod_values.reset();
 	}

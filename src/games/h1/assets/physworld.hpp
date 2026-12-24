@@ -9,6 +9,12 @@ namespace zonetool::h1
 		int material;
 	};
 
+	struct world_triangle
+	{
+		std::array<std::array<float, 3>, 3> verts;
+		int material;
+	};
+
 	struct position_hash
 	{
 		std::size_t operator()(const std::array<int, 3>& position) const
@@ -45,6 +51,7 @@ namespace zonetool::h1
 		void write(zone_base* zone, zone_buffer* buffer) override;
 
 		static void dump(PhysWorld* asset);
-		static PhysWorld* generate(clipMap_t* asset, const char* entity_string, utils::memory::allocator& allocator);
+		static PhysWorld* generate(clipMap_t* asset, const char* entity_string, utils::memory::allocator& allocator,
+			const std::vector<world_triangle>& world_triangles = {});
 	};
 }

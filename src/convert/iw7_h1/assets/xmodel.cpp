@@ -1,7 +1,5 @@
 #include <std_include.hpp>
 
-#include <numeric>
-
 #include "../include.hpp"
 #include "xmodel.hpp"
 #include "xsurface.hpp"
@@ -16,7 +14,10 @@ namespace zonetool::iw7::converter::h1::xmodel
 	{
 		namespace target = zonetool::h1;
 
-		std::unordered_set<std::string> dumped_models;
+		std::vector<queued_model> queued_models;
+		std::unordered_map<std::string, std::size_t> queue_indices;
+		std::unordered_set<std::string> dumped_reticles;
+		const std::string static_suffix = "_sm";
 
 		template <typename T>
 		T* make_stub(const char* name, utils::memory::allocator& allocator)
@@ -51,108 +52,127 @@ namespace zonetool::iw7::converter::h1::xmodel
 			return result;
 		}
 
-		target::XModelCollSurf_s convert_coll_surf(const XModelCollSurf_s& surf)
+		bool is_drawn(const model_surface& surface)
 		{
-			target::XModelCollSurf_s new_surf{};
-			std::memcpy(&new_surf.bounds, &surf.bounds, sizeof(new_surf.bounds));
-			new_surf.boneIdx = surf.boneIdx;
-			new_surf.contents = surf.contents;
-			new_surf.surfFlags = static_cast<int>(convert_surface_flags(surf.surfFlags));
-			return new_surf;
+			return surface.kind != xsurface::surface_kind::removed;
 		}
 
-		target::XModelCollSurf_s merge_bone_coll_surfs(const XModel* asset, const XRigidVertList& list)
+		Bounds get_bounds(const std::span<const GfxPackedVertex> vertices)
 		{
-			target::XModelCollSurf_s new_surf{};
-			new_surf.boneIdx = list.boneOffsetIndex;
-			auto found = false;
-			float mins[3]{};
-			float maxs[3]{};
-			for (auto i = 0; list.collisionTree && i < asset->numCollSurfs; i++)
+			Bounds bounds{};
+			for (auto i = 0; i < 3 && !vertices.empty(); i++)
 			{
-				const auto surf = convert_coll_surf(asset->collSurfs[i]);
-				if (surf.boneIdx != new_surf.boneIdx || !surf.contents)
+				const auto [low, high] = std::ranges::minmax(vertices | std::views::transform([&](const GfxPackedVertex& vertex)
 				{
-					continue;
-				}
-
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					const auto min = surf.bounds.midPoint[axis] - surf.bounds.halfSize[axis];
-					const auto max = surf.bounds.midPoint[axis] + surf.bounds.halfSize[axis];
-					mins[axis] = found ? std::min(mins[axis], min) : min;
-					maxs[axis] = found ? std::max(maxs[axis], max) : max;
-				}
-
-				new_surf.contents |= surf.contents;
-				new_surf.surfFlags = found ? new_surf.surfFlags : surf.surfFlags;
-				found = true;
+					return vertex.xyz[i];
+				}));
+				bounds.midPoint[i] = (low + high) * 0.5f;
+				bounds.halfSize[i] = (high - low) * 0.5f + 0.001f;
 			}
 
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				new_surf.bounds.midPoint[axis] = (mins[axis] + maxs[axis]) * 0.5f;
-				new_surf.bounds.halfSize[axis] = (maxs[axis] - mins[axis]) * 0.5f;
-			}
-
-			return new_surf;
+			return bounds;
 		}
 
-		void convert_coll_surfs(const XModel* asset, const std::vector<bool>& drawn, target::XModel* new_asset, utils::memory::allocator& allocator)
+		std::vector<rigid_list> get_rigid_lists(const XModel* asset, const std::vector<model_surface>& surfaces, const int lod_index)
 		{
-			if (!asset->collSurfs || !asset->numCollSurfs)
+			std::vector<rigid_list> lists;
+			const auto& lod = asset->lodInfo[lod_index];
+			for (auto i = 0; i < std::min<int>(lod.numsurfs, lod.modelSurfs->numsurfs); i++)
+			{
+				const auto& surface = lod.modelSurfs->surfs[i];
+				const auto index = lod.surfIndex + i;
+				const auto* vertices = surface.verts0.packedVerts0;
+				for (const auto& list : std::span(surface.rigidVertLists, surface.rigidVertListCount))
+				{
+					lists.push_back({get_bounds({vertices, list.vertCount}), list.boneOffsetIndex, asset->materialHandles ? asset->materialHandles[index] : nullptr, is_drawn(surfaces[index])});
+					vertices += list.vertCount;
+				}
+			}
+
+			return lists;
+		}
+
+		bool has_coll_surf_for_each_list(const XModel* asset, const std::vector<rigid_list>& lists)
+		{
+			if (!asset->collSurfs || asset->numCollSurfs != lists.size())
+			{
+				return false;
+			}
+
+			return std::equal(lists.begin(), lists.end(), asset->collSurfs, [](const rigid_list& list, const XModelCollSurf_s& surf)
+			{
+				const auto is_close = [](const float left, const float right) { return std::abs(left - right) < 0.1f; };
+				return std::ranges::equal(list.bounds.midPoint, surf.bounds.midPoint, is_close) && std::ranges::equal(list.bounds.halfSize, surf.bounds.halfSize, is_close);
+			});
+		}
+
+		XModelCollSurf_s find_coll_surf(const XModel* asset, const Material* material)
+		{
+			const auto* loaded = find_material(material);
+			const auto type = loaded && loaded->info.surfaceTypeBits ? std::countr_zero(static_cast<std::uint64_t>(loaded->info.surfaceTypeBits)) + 1 : 0;
+			const std::span surfs(asset->collSurfs, asset->collSurfs ? asset->numCollSurfs : 0);
+			const auto surf = std::ranges::find_if(surfs, [&](const XModelCollSurf_s& entry)
+			{
+				return (entry.surfFlags >> 19 & 0x3F) == type;
+			});
+			if (surf != surfs.end())
+			{
+				return *surf;
+			}
+
+			const auto is_glass = convert_surface_type(type) == target::SURF_TYPE_GLASS;
+			const auto contents = asset->contents & static_cast<int>(is_glass ? PHYSICS_CONTENTS_GLASS : PHYSICS_CONTENTS_SOLID);
+			return {.contents = contents ? contents : asset->contents, .surfFlags = type << 19};
+		}
+
+		void convert_coll_surfs(const XModel* asset, target::XModel* new_asset, const std::vector<model_surface>& surfaces, const bool has_reticle,
+			utils::memory::allocator& allocator)
+		{
+			if (new_asset->collLod < 0 || new_asset->collLod >= new_asset->numLods)
 			{
 				return;
 			}
 
-			std::vector<target::XModelCollSurf_s> coll_surfs;
-			if (new_asset->collLod < 0)
+			const auto lists = get_rigid_lists(asset, surfaces, new_asset->collLod);
+			const auto is_ordered = has_coll_surf_for_each_list(asset, lists);
+			new_asset->collSurfs = allocator.allocate_array<target::XModelCollSurf_s>(lists.size() + 1);
+			for (auto i = 0u; i < lists.size(); i++)
 			{
-				std::transform(asset->collSurfs, asset->collSurfs + asset->numCollSurfs, std::back_inserter(coll_surfs), convert_coll_surf);
-			}
-			else
-			{
-				const auto& lod = asset->lodInfo[new_asset->collLod];
-				const auto surf_count = std::min<int>(lod.numsurfs, lod.modelSurfs->numsurfs);
-				const auto* surfs = lod.modelSurfs->surfs;
-				const auto list_count = std::accumulate(surfs, surfs + surf_count, 0, [](const int count, const XSurface& surf)
+				if (!lists[i].drawn)
 				{
-					return count + surf.rigidVertListCount;
-				});
-
-				auto list_index = 0; // h1 reads one per rigid vert list (0x1405DA130)
-				for (auto i = 0; i < surf_count; i++)
-				{
-					for (auto j = 0; j < surfs[i].rigidVertListCount; j++, list_index++)
-					{
-						if (drawn[lod.surfIndex + i])
-						{
-							coll_surfs.push_back(list_count == asset->numCollSurfs ? convert_coll_surf(asset->collSurfs[list_index])
-								: merge_bone_coll_surfs(asset, surfs[i].rigidVertLists[j]));
-						}
-					}
+					continue;
 				}
+
+				const auto source = is_ordered ? asset->collSurfs[i] : find_coll_surf(asset, lists[i].material);
+				auto& surf = new_asset->collSurfs[new_asset->numCollSurfs++]; // one for each rigid list (0x14052FD60)
+				std::memcpy(&surf.bounds, &lists[i].bounds, sizeof(surf.bounds));
+				surf.boneIdx = lists[i].bone;
+				surf.contents = source.contents;
+				surf.surfFlags = static_cast<int>(convert_surface_flags(source.surfFlags));
 			}
 
-			new_asset->numCollSurfs = static_cast<unsigned short>(coll_surfs.size());
-			new_asset->collSurfs = allocator.allocate_array<target::XModelCollSurf_s>(coll_surfs.size());
-			std::ranges::copy(coll_surfs, new_asset->collSurfs);
+			new_asset->numCollSurfs += has_reticle && !new_asset->collLod ? 1 : 0;
 		}
 
-		unsigned short* make_inv_high_mip_radius(const XModel* asset, const std::vector<bool>& drawn, const std::optional<std::ptrdiff_t> reticle_index,
+		int get_drawn_count(const std::vector<model_surface>& surfaces, const int first, const int count)
+		{
+			return static_cast<int>(std::count_if(surfaces.begin() + first, surfaces.begin() + first + count, is_drawn));
+		}
+
+		unsigned short* make_inv_high_mip_radius(const XModel* asset, const std::vector<model_surface>& surfaces, const std::optional<int> reticle_index,
 			utils::memory::allocator& allocator)
 		{
 			const auto inv_radius = half_float::float_to_half(asset->radius > 0.0f ? 1.0f / asset->radius : 1.0f);
-			const auto values = allocator.allocate_array<unsigned short>(drawn.size() + 1);
+			const auto values = allocator.allocate_array<unsigned short>(surfaces.size() + 1);
 			auto count = 0;
-			for (auto i = 0u; i < drawn.size(); i++)
+			for (auto i = 0u; i < surfaces.size(); i++)
 			{
 				if (reticle_index && count == *reticle_index)
 				{
 					values[count++] = inv_radius;
 				}
 
-				if (drawn[i])
+				if (is_drawn(surfaces[i]))
 				{
 					values[count++] = asset->invHighMipRadius ? asset->invHighMipRadius[i] : inv_radius;
 				}
@@ -194,53 +214,99 @@ namespace zonetool::iw7::converter::h1::xmodel
 			return surf_count;
 		}
 
-		std::vector<bool> get_drawn_surfs(const XModel* asset, const int lod_count)
+		bool has_reactive_motion(const Material* material)
 		{
-			std::vector<bool> drawn(get_surf_count(asset, lod_count), true);
+			const auto* asset = find_native_techset(material);
+			return asset && techset::native::has_reactive_motion(asset);
+		}
+
+		bool has_techset(const Material* material)
+		{
+			const auto* asset = find_material(material)->techniqueSet;
+			return asset && asset->name;
+		}
+
+		xsurface::surface_kind get_surface_kind(const Material* material, const bool is_native, const techset::native::usage usage)
+		{
+			if (!is_native)
+			{
+				return has_techset(material) && material::has_h1_techset(material->name) ? xsurface::surface_kind::stock : xsurface::surface_kind::removed;
+			}
+
+			if (usage != techset::native::usage::static_model)
+			{
+				return xsurface::surface_kind::native_dynamic;
+			}
+
+			return has_reactive_motion(material) ? xsurface::surface_kind::native_reactive : xsurface::surface_kind::native_static;
+		}
+
+		std::vector<model_surface> get_surfaces(const XModel* asset, const techset::native::usage usage)
+		{
+			const auto lod_count = get_lod_count(asset);
+			std::vector<model_surface> surfaces(get_surf_count(asset, lod_count), {xsurface::surface_kind::stock, "$default"});
 			for (auto i = 0; asset->materialHandles && i < lod_count; i++)
 			{
 				const auto& lod = asset->lodInfo[i];
-				auto drawn_count = 0;
 				for (auto j = lod.surfIndex; j < lod.surfIndex + lod.numsurfs; j++)
 				{
-					const auto* material = asset->materialHandles[j];
-					drawn[j] = !material || material::has_h1_techset(material->name);
-					drawn_count += drawn[j];
+					if (const auto* material = asset->materialHandles[j])
+					{
+						const auto used = material::use(material, usage);
+						surfaces[j] = {get_surface_kind(material, used.native, usage), used.name};
+					}
 				}
 
+				const auto drawn_count = get_drawn_count(surfaces, lod.surfIndex, lod.numsurfs);
 				for (auto j = lod.surfIndex; j < lod.surfIndex + lod.numsurfs; j++)
 				{
 					if (!drawn_count)
 					{
-						drawn[j] = true;
+						surfaces[j].kind = xsurface::surface_kind::stock;
 					}
-					else if (!drawn[j])
+					else if (!is_drawn(surfaces[j]))
 					{
 						ZONETOOL_WARNING("XModel \"%s\": surface %d with material \"%s\" has no H1 techset and is removed", asset->name, j, asset->materialHandles[j]->name);
 					}
 				}
 			}
 
-			return drawn;
+			return surfaces;
 		}
 
-		void dump_lod_surfs(const XModel* asset, const std::vector<bool>& drawn, const target::XSurface* reticle)
+		bool has_native_surfaces_only(const std::vector<model_surface>& surfaces)
 		{
+			return std::none_of(surfaces.begin(), surfaces.end(), [](const model_surface& surface)
+			{
+				return surface.kind == xsurface::surface_kind::stock;
+			});
+		}
+
+		std::vector<std::string> dump_lod_surfs(const XModel* asset, const std::string& suffix, const std::vector<model_surface>& surfaces,
+			const target::XSurface* reticle)
+		{
+			std::vector<std::string> names;
 			auto vertex_lighting_index = 0u;
 			for (auto i = 0; i < get_lod_count(asset); i++)
 			{
 				const auto& lod = asset->lodInfo[i];
 				const auto* surfs = lod.modelSurfs;
-				std::vector<bool> lod_drawn(surfs->numsurfs, true);
-				std::copy_n(drawn.begin() + lod.surfIndex, std::min<int>(lod.numsurfs, surfs->numsurfs), lod_drawn.begin());
-				xsurface::dump(surfs, vertex_lighting_index, lod_drawn, i == 0 ? reticle : nullptr);
+				std::vector<xsurface::surface_kind> kinds(surfs->numsurfs, xsurface::surface_kind::stock);
+				for (auto j = 0; j < std::min<int>(lod.numsurfs, surfs->numsurfs); j++)
+				{
+					kinds[j] = surfaces[lod.surfIndex + j].kind;
+				}
+
+				names.emplace_back(xsurface::dump(surfs, suffix, vertex_lighting_index, kinds, i == 0 ? reticle : nullptr));
 				for (auto j = 0; j < surfs->numsurfs; j++)
 				{
-					vertex_lighting_index += lod_drawn[j] ? surfs->surfs[j].vertCount : 0;
+					vertex_lighting_index += kinds[j] != xsurface::surface_kind::removed ? surfs->surfs[j].vertCount : 0;
 				}
 
 				vertex_lighting_index += i == 0 && reticle ? reticle->vertCount : 0;
 			}
+
+			return names;
 		}
 
 		target::XSurface* make_reticle_surface(const int bone, const float* center, const float half_size, utils::memory::allocator& allocator)
@@ -252,7 +318,6 @@ namespace zonetool::iw7::converter::h1::xmodel
 			surface->triCount = 2;
 			surface->verts0.packedVerts0 = allocator.allocate_array<target::GfxPackedVertex>(4);
 			surface->unknown0 = allocator.allocate_array<target::UnknownXSurface0>(4);
-			surface->blendVertsTable = allocator.allocate_array<target::BlendVertsUnknown>(4);
 			for (auto i = 0; i < 4; i++)
 			{
 				float normal[3]{-1.0f, 0.0f, 0.0f};
@@ -308,15 +373,24 @@ namespace zonetool::iw7::converter::h1::xmodel
 			return nullptr;
 		}
 
-		target::XModel* convert(const XModel* asset, const std::vector<bool>& drawn, const target::XSurface* reticle, const char* reticle_material,
-			utils::memory::allocator& allocator)
+		bool can_convert(const XModel* asset)
 		{
 			const auto bone_count = asset->numBones + asset->numClientBones;
 			const auto lod_count = get_lod_count(asset);
 			if (bone_count > std::numeric_limits<unsigned char>::max() || !lod_count)
 			{
 				ZONETOOL_WARNING("XModel \"%s\" has too many bones (%d) or surfaces (%d)", asset->name, bone_count, asset->numsurfs);
-				return nullptr;
+				return false;
+			}
+
+			for (auto i = 0; i < lod_count; i++)
+			{
+				const auto* surfs = asset->lodInfo[i].modelSurfs;
+				if (!surfs || !surfs->surfs)
+				{
+					ZONETOOL_WARNING("XModel \"%s\" has lod %d surfs that are not loaded", asset->name, i);
+					return false;
+				}
 			}
 
 			if (lod_count < asset->numLods)
@@ -324,11 +398,18 @@ namespace zonetool::iw7::converter::h1::xmodel
 				ZONETOOL_WARNING("XModel \"%s\" keeps %d of %d lods, H1 allows 255 surfaces (%d)", asset->name, lod_count, asset->numLods, asset->numsurfs);
 			}
 
+			return true;
+		}
+
+		target::XModel* convert(const XModel* asset, const std::string& suffix, const std::vector<model_surface>& surfaces,
+			const std::vector<std::string>& surfs_names, const target::XSurface* reticle, const char* reticle_material, utils::memory::allocator& allocator)
+		{
+			const auto lod_count = get_lod_count(asset);
 			const auto new_asset = allocator.allocate<target::XModel>();
-			new_asset->name = asset->name;
-			new_asset->numBones = static_cast<unsigned char>(bone_count);
+			new_asset->name = allocator.duplicate_string(asset->name + suffix);
+			new_asset->numBones = static_cast<unsigned char>(asset->numBones + asset->numClientBones);
 			new_asset->numRootBones = asset->numRootBones;
-			new_asset->numsurfs = static_cast<unsigned char>(std::count(drawn.begin(), drawn.end(), true) + (reticle ? 1 : 0));
+			new_asset->numsurfs = static_cast<unsigned char>(get_drawn_count(surfaces, 0, static_cast<int>(surfaces.size())) + (reticle ? 1 : 0));
 			new_asset->numReactiveMotionParts = asset->numReactiveMotionParts;
 			new_asset->lodRampType = is_skinned(asset) ? target::XMODEL_LOD_RAMP_SKINNED : target::XMODEL_LOD_RAMP_RIGID;
 			new_asset->scale = asset->scale;
@@ -344,14 +425,13 @@ namespace zonetool::iw7::converter::h1::xmodel
 			new_asset->reactiveMotionTweaks = reinterpret_cast<target::ReactiveMotionModelTweaks*>(asset->reactiveMotionTweaks);
 			new_asset->reactiveMotionLOD = asset->numReactiveMotionParts ? 6 : 0;
 
-			const auto lod0_count = std::count(drawn.begin(), drawn.begin() + asset->lodInfo[0].numsurfs, true);
+			const auto lod0_count = get_drawn_count(surfaces, 0, asset->lodInfo[0].numsurfs);
 			std::vector<target::Material*> materials;
-			for (auto i = 0u; i < drawn.size(); i++)
+			for (const auto& surface : surfaces)
 			{
-				if (drawn[i])
+				if (is_drawn(surface))
 				{
-					const auto material = asset->materialHandles ? asset->materialHandles[i] : nullptr;
-					materials.push_back(make_stub<target::Material>(material ? material->name : "$default", allocator));
+					materials.push_back(make_stub<target::Material>(allocator.duplicate_string(surface.material), allocator));
 				}
 			}
 
@@ -369,7 +449,7 @@ namespace zonetool::iw7::converter::h1::xmodel
 				const auto& lod = asset->lodInfo[i];
 				auto& new_lod = new_asset->lodInfo[i];
 				new_lod.dist = lod.dist;
-				new_lod.numsurfs = static_cast<unsigned short>(std::count(drawn.begin() + lod.surfIndex, drawn.begin() + lod.surfIndex + lod.numsurfs, true));
+				new_lod.numsurfs = static_cast<unsigned short>(get_drawn_count(surfaces, lod.surfIndex, lod.numsurfs));
 				new_lod.surfIndex = static_cast<unsigned short>(surf_index);
 				std::memcpy(new_lod.partBits, lod.partBits, sizeof(new_lod.partBits));
 				if (i == 0 && reticle)
@@ -378,87 +458,206 @@ namespace zonetool::iw7::converter::h1::xmodel
 				}
 
 				surf_index += new_lod.numsurfs;
-				new_lod.modelSurfs = make_stub<target::XModelSurfs>(lod.modelSurfs->name, allocator);
+				new_lod.modelSurfs = make_stub<target::XModelSurfs>(allocator.duplicate_string(surfs_names[i]), allocator);
 			}
 
 			new_asset->lodInfo[lod_count - 1].dist = asset->lodInfo[asset->numLods - 1].dist; // cull distance (XModelGetLodForDist 0x140531FF0)
 			new_asset->numLods = static_cast<char>(lod_count);
 			new_asset->collLod = static_cast<char>(asset->collLod >= lod_count && asset->collLod < asset->numLods ? lod_count - 1 : asset->collLod);
 			new_asset->flags = convert_flags(asset->flags);
-			convert_coll_surfs(asset, drawn, new_asset, allocator);
+			convert_coll_surfs(asset, new_asset, surfaces, reticle, allocator);
 			new_asset->contents = asset->contents;
 			new_asset->boneInfo = reinterpret_cast<target::XBoneInfo*>(asset->boneInfo);
 			new_asset->radius = asset->radius;
 			std::memcpy(&new_asset->bounds, &asset->bounds, sizeof(new_asset->bounds));
-			new_asset->invHighMipRadius = make_inv_high_mip_radius(asset, drawn, reticle ? std::optional(lod0_count) : std::nullopt, allocator);
+			new_asset->invHighMipRadius = make_inv_high_mip_radius(asset, surfaces, reticle ? std::optional(lod0_count) : std::nullopt, allocator);
 			new_asset->memUsage = asset->memUsage;
 
 			return new_asset;
 		}
+
+		queued_model* queue(const XModel* asset)
+		{
+			if (const auto entry = queue_indices.find(asset->name); entry != queue_indices.end())
+			{
+				return &queued_models[entry->second];
+			}
+
+			if (!can_convert(asset))
+			{
+				return nullptr;
+			}
+
+			queue_indices.emplace(asset->name, queued_models.size());
+			return &queued_models.emplace_back(queued_model{.asset = asset});
+		}
+
+		std::unordered_set<std::string> get_level_models()
+		{
+			std::unordered_set<std::string> names;
+			if (const auto* strings = static_cast<const NetConstStrings*>(db_find_asset(ASSET_TYPE_NET_CONST_STRINGS, "ncs_mdl_level")))
+			{
+				for (auto i = 0u; i < strings->entryCount; i++)
+				{
+					names.emplace(strings->stringList[i]);
+				}
+			}
+
+			return names;
+		}
+
+		void write(const XModel* asset, const std::string& suffix, const std::vector<model_surface>& surfaces, const std::optional<reticle_surface>& reticle)
+		{
+			utils::memory::allocator allocator;
+			const auto drawn_count = get_drawn_count(surfaces, 0, static_cast<int>(surfaces.size()));
+			const auto* extra_surface = reticle ? make_model_reticle_surface(asset, *reticle, drawn_count, allocator) : nullptr;
+			const auto surfs_names = dump_lod_surfs(asset, suffix, surfaces, extra_surface);
+			auto* converted = convert(asset, suffix, surfaces, surfs_names, extra_surface, extra_surface ? reticle->material.data() : nullptr, allocator);
+			target::xmodel::dump(converted);
+			add_csv_row("xmodel", converted->name);
+		}
+	}
+
+	const Material* find_material(const Material* material)
+	{
+		const auto* loaded = material ? static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name)) : nullptr;
+		return loaded ? loaded : material;
+	}
+
+	const MaterialTechniqueSet* find_native_techset(const Material* material)
+	{
+		const auto* loaded = find_material(material);
+		const auto* asset = loaded ? loaded->techniqueSet : nullptr;
+		return asset && asset->name && techset::native::is_supported(asset) ? asset : nullptr;
 	}
 
 	void dump(XModel* asset, const reticle_surface* reticle)
 	{
-		if (dumped_models.contains(asset->name))
+		if (auto* model = queue(asset); model && reticle)
 		{
-			return;
-		}
-
-		const auto lod_count = get_lod_count(asset);
-		for (auto i = 0; i < lod_count; i++)
-		{
-			const auto* surfs = asset->lodInfo[i].modelSurfs;
-			if (!surfs || !surfs->surfs)
-			{
-				ZONETOOL_WARNING("XModel \"%s\" has lod %d surfs that are not loaded", asset->name, i);
-				return;
-			}
-		}
-
-		dumped_models.insert(asset->name);
-		const auto drawn = get_drawn_surfs(asset, lod_count);
-		for (auto i = 0; asset->materialHandles && i < get_surf_count(asset, lod_count); i++)
-		{
-			if (asset->materialHandles[i] && drawn[i])
-			{
-				material::dump_used(asset->materialHandles[i]->name);
-			}
-		}
-
-		utils::memory::allocator allocator;
-		const auto drawn_count = static_cast<int>(std::count(drawn.begin(), drawn.end(), true));
-		const auto* extra_surface = reticle ? make_model_reticle_surface(asset, *reticle, drawn_count, allocator) : nullptr;
-		dump_lod_surfs(asset, drawn, extra_surface);
-		if (const auto converted = convert(asset, drawn, extra_surface, extra_surface ? reticle->material.data() : nullptr, allocator))
-		{
-			target::xmodel::dump(converted);
-			add_csv_row("xmodel", asset->name);
+			model->reticle = *reticle;
 		}
 	}
 
 	void dump_used(const std::string& name, const reticle_surface* reticle)
 	{
-		if (dumped_models.contains(name))
+		if (dumped_reticles.contains(name))
 		{
 			return;
 		}
 
-		if (const auto asset = static_cast<XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name)))
+		const auto asset = static_cast<XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name));
+		if (!asset)
 		{
-			dump(asset, reticle);
+			ZONETOOL_WARNING("XModel \"%s\" is not loaded", name.data());
 			return;
 		}
 
-		ZONETOOL_WARNING("XModel \"%s\" is not loaded", name.data());
+		dump(asset, reticle);
+		if (auto* model = queue(asset))
+		{
+			model->is_dynamic = true;
+		}
+	}
+
+	std::optional<std::string> dump_static(const XModel* asset)
+	{
+		auto* model = queue(asset);
+		if (!model)
+		{
+			return std::nullopt;
+		}
+
+		if (!model->is_static)
+		{
+			model->is_static = true;
+			model->static_surfaces = get_surfaces(asset, techset::native::usage::static_model);
+		}
+
+		if (has_native_surfaces_only(model->static_surfaces))
+		{
+			return asset->name + static_suffix;
+		}
+
+		model->is_dynamic = true;
+		return std::nullopt;
+	}
+
+	void use_in_world(const XModel* asset)
+	{
+		if (auto* model = queue(asset))
+		{
+			model->is_world = true;
+		}
+	}
+
+	std::uint32_t add_reactive_probe_tuples(const XModel* asset)
+	{
+		auto last_tuple = 0u;
+		for (auto i = 0; asset->materialHandles && i < get_lod_count(asset); i++)
+		{
+			const auto& lod = asset->lodInfo[i];
+			const auto* surfs = lod.modelSurfs;
+			for (auto j = 0; surfs && surfs->surfs && j < std::min<int>(lod.numsurfs, surfs->numsurfs); j++)
+			{
+				if (!has_reactive_motion(asset->materialHandles[lod.surfIndex + j]))
+				{
+					continue;
+				}
+
+				for (auto vertex = 0; vertex < surfs->surfs[j].vertCount; vertex++)
+				{
+					last_tuple = std::max(last_tuple, xsurface::add_vertex_probe_tuple(surfs->surfs[j], vertex));
+				}
+			}
+		}
+
+		return last_tuple;
+	}
+
+	std::unordered_set<std::string> get_dynamic_models()
+	{
+		auto names = get_level_models();
+		for (const auto& model : queued_models)
+		{
+			if (model.is_dynamic)
+			{
+				names.emplace(model.asset->name);
+			}
+		}
+
+		return names;
 	}
 
 	bool is_dumped(const std::string& name)
 	{
-		return dumped_models.contains(name);
+		return queue_indices.contains(name) || dumped_reticles.contains(name);
 	}
+
+	void finish()
+	{
+		const auto dynamic_models = get_dynamic_models();
+		for (const auto& model : queued_models)
+		{
+			const auto has_static_variant = model.is_static && has_native_surfaces_only(model.static_surfaces);
+			if (has_static_variant)
+			{
+				write(model.asset, static_suffix, model.static_surfaces, std::nullopt);
+			}
+
+			if ((!has_static_variant && !model.is_world) || dynamic_models.contains(model.asset->name))
+			{
+				write(model.asset, {}, get_surfaces(model.asset, techset::native::usage::dynamic_model), model.reticle);
+			}
+		}
+
+		queued_models.clear();
+		queue_indices.clear();
+	}
+
 	void dump_reticle(const std::string& name, const scr_string_t bone_name, const std::string& material, const float half_size, const float lod_dist)
 	{
-		if (!dumped_models.insert(name).second)
+		if (!dumped_reticles.insert(name).second)
 		{
 			return;
 		}

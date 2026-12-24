@@ -982,21 +982,23 @@ namespace zonetool::iw7
 		GfxSubdivCache cache;
 	}; assert_sizeof(XSurfaceSubdivInfo, 0x38);
 
-	struct SHProbeSimplexData2
+	struct SHProbeSimplexData2 // SURF_FLAG_MAYHEM_SELFVIS
 	{
-		char __pad0[24];
-	};
+		float unknown0[2];
+		float unknown8[4];
+	}; assert_sizeof(SHProbeSimplexData2, 24);
 
-	struct SHProbeSimplexData1
+	struct SHProbeSimplexData1 // SURF_FLAG_SECONDUV
 	{
-		char __pad0[8];
-	};
+		unsigned char probeIndices[4];
+		unsigned char probeWeights[4];
+	}; assert_sizeof(SHProbeSimplexData1, 8);
 
-	struct SHProbeSimplexData0
+	struct SHProbeSimplexData0 // both flags
 	{
-		SHProbeSimplexData2 a; // coulbereversed?
-		SHProbeSimplexData1 b; // ^
-	};
+		SHProbeSimplexData1 probes;
+		SHProbeSimplexData2 mayhemSelfVis;
+	}; assert_sizeof(SHProbeSimplexData0, 32);
 
 	union SHProbeSimplexDataUnion
 	{
@@ -1426,6 +1428,7 @@ namespace zonetool::iw7
 	{
 		XMODEL_FLAG_NONE = 0x0,
 		XMODEL_FLAG_ANIMATED_VERTS = 0x1,
+		XMODEL_FLAG_NO_CAST_SHADOW = 0x2, // sub_140DCCE40
 		XMODEL_FLAG_SECOND_UV = 0x4,
 		XMODEL_FLAG_REACTIVE_MOTION = 0x8,
 		XMODEL_FLAG_LIGHTMAP_UV = 0x10,
@@ -2334,6 +2337,7 @@ namespace zonetool::iw7
 		MTL_GAMEFLAG_WORLD = 0x2,
 		MTL_GAMEFLAG_LIT = 0x10,
 		MTL_GAMEFLAG_CASTS_SHADOW = 0x80,
+		MTL_GAMEFLAG_CASTS_SHADOW_MASK = 0xC0, // sub_140DCF0C0
 	};
 
 	enum MaterialStateFlags : std::uint8_t
@@ -2363,20 +2367,21 @@ namespace zonetool::iw7
 		GFXS0_CULL_MASK = 0x18,
 		GFXS0_POLYMODE_LINE = 0x20,
 		GFXS0_GAMMAWRITE = 0x40,
+		GFXS0_DEPTHCLIP_DISABLE = 0x80,
+		GFXS0_STENCIL_REF_SHIFT = 0x8,
+		GFXS0_STENCIL_REF_MASK = 0xFF00,
 	};
 
 	enum GfxStateBitRawBits1 : std::uint32_t
 	{
 		GFXS1_DEPTHWRITE = 0x1,
-		GFXS1_DEPTHTEST_SHIFT = 0x1,
+		GFXS1_DEPTHTEST_DISABLE = 0x2,
+		GFXS1_DEPTHTEST_SHIFT = 0x2,
 		GFXS1_DEPTHTEST_ALWAYS = 0x0,
-		GFXS1_DEPTHTEST_LESS = 0x2,
-		GFXS1_DEPTHTEST_EQUAL = 0x4,
-		GFXS1_DEPTHTEST_LESSEQUAL = 0x6,
-		GFXS1_DEPTHTEST_GREAT = 0x8,
-		GFXS1_DEPTHTEST_GREATEQUAL = 0xA,
-		GFXS1_DEPTHTEST_DISABLE = 0xC,
-		GFXS1_DEPTHTEST_MASK = 0xE,
+		GFXS1_DEPTHTEST_GREATEQUAL = 0x4,
+		GFXS1_DEPTHTEST_EQUAL = 0x8,
+		GFXS1_DEPTHTEST_LESSEQUAL = 0xC,
+		GFXS1_DEPTHTEST_MASK = 0xC,
 		GFXS1_POLYGON_OFFSET_SHIFT = 0x4,
 		GFXS1_POLYGON_OFFSET_0 = 0x0,
 		GFXS1_POLYGON_OFFSET_1 = 0x10,
@@ -2435,6 +2440,7 @@ namespace zonetool::iw7
 	enum GfxCameraRegionType : std::uint8_t
 	{
 		CAMERA_REGION_LIT_OPAQUE = 0,
+		CAMERA_REGION_LIT_OPAQUE_SSS = 1,
 		CAMERA_REGION_LIT_DECAL = 2,
 		CAMERA_REGION_LIT_TRANS = 3,
 		CAMERA_REGION_EMISSIVE = 4,
@@ -2583,6 +2589,9 @@ namespace zonetool::iw7
 		STREAM_SRC_NORMAL = 0x3,
 		STREAM_SRC_TANGENT = 0x4,
 		STREAM_SRC_TEXCOORD_1 = 0x6,
+		STREAM_SRC_SELF_VISIBILITY = 0x18,
+		STREAM_SRC_PROBE_INDICES = 0x19,
+		STREAM_SRC_PROBE_WEIGHTS = 0x1A,
 	};
 
 	enum MaterialStreamDestination : std::uint8_t
@@ -6310,7 +6319,10 @@ namespace zonetool::iw7
 	struct GfxSurfaceBounds
 	{
 		Bounds bounds;
-		unsigned int unk[3];
+		unsigned short mipRadius;
+		unsigned char invHighMipRadius[6];
+		char __pad0[3];
+		unsigned char flags;
 	}; assert_sizeof(GfxSurfaceBounds, 36);
 
 	struct GfxWorldDpvsStatic

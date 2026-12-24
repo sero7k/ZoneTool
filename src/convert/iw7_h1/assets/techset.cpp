@@ -938,6 +938,41 @@ namespace zonetool::iw7::converter::h1
 			return result;
 		}
 
+		std::string read_h1_pixel_shader(const std::string& name)
+		{
+			auto previous_files = game_files::exchange(open_h1_files());
+			const auto _ = gsl::finally([&previous_files] { game_files::set(std::move(previous_files)); });
+
+			const auto& catalog = get_catalog();
+			const auto owner = catalog.shaders.find(shader_key(target::ASSET_TYPE_PIXELSHADER, name));
+			if (owner == catalog.shaders.end())
+			{
+				throw std::runtime_error(std::format("H1 pixel shader \"{}\" is in no techsets zone", name));
+			}
+
+			std::string result;
+			with_h1_zone(owner->second, [&](const target::loaded_zone& zone)
+			{
+				for (const auto& asset : zone.assets)
+				{
+					if (asset.referenced || asset.type != target::ASSET_TYPE_PIXELSHADER || target::get_asset_name(asset.type, asset.header) != name)
+					{
+						continue;
+					}
+
+					const auto& program = static_cast<const target::MaterialPixelShader*>(asset.header)->prog.loadDef;
+					result.assign(reinterpret_cast<const char*>(program.program), program.programSize);
+				}
+			});
+
+			if (result.empty())
+			{
+				throw std::runtime_error(std::format("H1 pixel shader \"{}\" has no program", name));
+			}
+
+			return result;
+		}
+
 		std::optional<std::string> select(const std::string& iw7_techset)
 		{
 			auto previous_files = game_files::exchange(open_h1_files());

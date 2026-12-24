@@ -457,7 +457,8 @@ namespace zonetool::h1
 		}
 	}
 
-	PhysWorld* phys_world::generate(clipMap_t* asset, const char* entity_string, utils::memory::allocator& allocator)
+	PhysWorld* phys_world::generate(clipMap_t* asset, const char* entity_string, utils::memory::allocator& allocator,
+		const std::vector<world_triangle>& world_triangles)
 	{
 		std::set<int> model_brushes;
 		std::map<int, int> model_partitions;
@@ -491,6 +492,11 @@ namespace zonetool::h1
 			{
 				add_partition(meshes[0], asset, i, partition_materials[i], {});
 			}
+		}
+
+		for (const auto& [verts, material] : world_triangles)
+		{
+			add_triangle(meshes[0], verts[0], verts[1], verts[2], material);
 		}
 
 		auto* new_asset = allocator.allocate<PhysWorld>();

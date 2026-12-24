@@ -654,6 +654,47 @@ namespace zonetool::iw7::converter::iw8::gfxworld
 			}
 		}
 
+		void sort_static_model_materials(std::vector<const Material*>& materials, target::GfxSModelSurfMatIndirection* indirections,
+			const unsigned int indirection_count)
+		{
+			const auto get_rank = [](const Material* material)
+			{
+				switch (material::get_smodel_camera_region(const_cast<Material*>(material)))
+				{
+				case target::CAMERA_REGION_LIT_TRANS:
+					return 1;
+				case target::CAMERA_REGION_EMISSIVE:
+					return 2;
+				case target::CAMERA_REGION_LIT_DECAL:
+					return 3;
+				default:
+					return 0;
+				}
+			};
+
+			std::vector<unsigned short> order(materials.size());
+			std::iota(order.begin(), order.end(), unsigned short{});
+			std::ranges::stable_sort(order, {}, [&](const unsigned short index)
+			{
+				return get_rank(materials[index]);
+			});
+
+			std::vector<const Material*> sorted(materials.size());
+			std::vector<unsigned short> remap(materials.size());
+			for (auto i = 0u; i < order.size(); i++)
+			{
+				sorted[i] = materials[order[i]];
+				remap[order[i]] = static_cast<unsigned short>(i);
+			}
+
+			for (auto i = 0u; i < indirection_count; i++)
+			{
+				indirections[i].smodelMaterialIndex = remap[indirections[i].smodelMaterialIndex];
+			}
+
+			materials = std::move(sorted);
+		}
+
 		void convert_static_models(const GfxWorld* asset, target::GfxWorld* world, std::vector<target::Bounds>& instance_bounds,
 			utils::memory::allocator& allocator)
 		{
@@ -815,6 +856,7 @@ namespace zonetool::iw7::converter::iw8::gfxworld
 				}
 			}
 
+			sort_static_model_materials(materials, smodels.smodelSurfMatIndirection, total_surfaces); // full region drops later materials (sub_18D7840)
 			smodels.materialCount = static_cast<unsigned int>(materials.size());
 			smodels.materials = make_array<target::Material*>(materials.size(), allocator);
 			for (auto i = 0u; i < materials.size(); i++)

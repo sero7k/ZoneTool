@@ -36,6 +36,12 @@ namespace zonetool::iw7::converter::iw8::material
 		const char* const lit_blend_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_804_0_1_0_0_0_10004020b_0_0_2_0_0"; // TODO: stock vfx_vol_smoke_card techset, convert natively
 		const char* const blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_1004_0_1_0_0_0_10000020b_0_0_2_0_0"; // TODO: stock vfx_particulate_dust_sheet_1 techset, convert natively
 		const char* const two_sided_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_10000020b_0_0_2_0_0";
+		const char* const lit_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_1004_0_1_0_0_0_10004020b_0_0_2_0_0"; // TODO: stock vfx_vol_weather_cloud_misty_sheet_1 techset, convert natively
+		const char* const two_sided_lit_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_10004020b_0_0_2_0_0";
+		const char* const emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_3004_0_1_0_0_0_10002022b_0_0_2_0_0"; // TODO: stock vfx_particulate_ash_loop_emis_3 techset, convert natively
+		const char* const two_sided_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_3004_0_1_0_0_0_10002022b_0_0_2_0_0";
+		const char* const lit_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_tca_802_3004_0_1_0_0_0_10006022b_0_0_3_0_0"; // TODO: stock vfx_pyro_fireball_c techset, convert natively
+		const char* const two_sided_lit_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_tca_8802_3004_0_1_0_0_0_10006022b_0_0_3_0_0";
 		const char* const sun_techset_name = "unlit_6_effect_bad_ta0_4203_1000004_0_1_0_0_0_100000023_0_0_2_0_0"; // TODO: stock sun techset, convert natively
 		const char* const distortion_sprite_techset_name = "elcq/dist_10_distortion_rpl_ta0_0_2_0_0_0"; // TODO: stock vfx_dist_warp_1 techset, convert natively
 		const char* const distortion_atlas_sprite_techset_name = "elcq/dist_10_distortion_rpl_ta0_0_12_0_0_0"; // TODO: stock vfx_dist_blast_wave_loop_1 techset, convert natively
@@ -208,9 +214,21 @@ namespace zonetool::iw7::converter::iw8::material
 			return has_techset_token(asset, "distortion");
 		}
 
+		bool has_masked_emissive(const Material* asset)
+		{
+			return has_techset_token(asset, "emm");
+		}
+
+		bool has_emissive_map(const Material* asset)
+		{
+			return is_blend_sprite(asset) && !is_distortion_sprite(asset) && has_techset_token(asset, "evc")
+				&& (has_techset_token(asset, "em") || has_masked_emissive(asset))
+				&& find_texture(asset, TS_COLOR_MAP, 'c') && find_texture(asset, TS_COLOR_MAP, 'e');
+		}
+
 		bool is_lit_blend_sprite(const Material* asset, const bool lit)
 		{
-			return lit && is_blend_sprite(asset) && !is_distortion_sprite(asset) && !is_atlas(asset); // TODO: lit atlas sprites
+			return lit && is_blend_sprite(asset) && !is_distortion_sprite(asset) && !has_emissive_map(asset);
 		}
 
 		bool is_two_sided(const Material* asset)
@@ -230,12 +248,25 @@ namespace zonetool::iw7::converter::iw8::material
 				return is_atlas(asset) ? distortion_atlas_sprite_techset_name : distortion_sprite_techset_name;
 			}
 
+			const auto two_sided = is_two_sided(asset);
+			if (has_emissive_map(asset))
+			{
+				if (lit)
+				{
+					return two_sided ? two_sided_lit_emissive_sprite_techset_name : lit_emissive_sprite_techset_name;
+				}
+				return two_sided ? two_sided_emissive_sprite_techset_name : emissive_sprite_techset_name;
+			}
+
 			if (is_lit_blend_sprite(asset, lit))
 			{
+				if (is_atlas(asset))
+				{
+					return two_sided ? two_sided_lit_blend_atlas_sprite_techset_name : lit_blend_atlas_sprite_techset_name;
+				}
 				return lit_blend_sprite_techset_name;
 			}
 
-			const auto two_sided = is_two_sided(asset);
 			if (is_blend_sprite(asset))
 			{
 				if (is_atlas(asset))
@@ -264,9 +295,19 @@ namespace zonetool::iw7::converter::iw8::material
 
 		const char* get_cloned_two_sided_sprite_base(const Material* asset, const bool lit)
 		{
-			if (is_distortion_sprite(asset) || is_lit_blend_sprite(asset, lit) || !is_two_sided(asset))
+			if (is_distortion_sprite(asset) || !is_two_sided(asset))
 			{
 				return nullptr;
+			}
+
+			if (has_emissive_map(asset))
+			{
+				return lit ? lit_emissive_sprite_techset_name : emissive_sprite_techset_name;
+			}
+
+			if (is_lit_blend_sprite(asset, lit))
+			{
+				return is_atlas(asset) ? lit_blend_atlas_sprite_techset_name : nullptr;
 			}
 
 			if (is_blend_sprite(asset))
@@ -282,9 +323,19 @@ namespace zonetool::iw7::converter::iw8::material
 			return is_atlas(asset) ? atlas_sprite_techset_name : sprite_techset_name;
 		}
 
-		const char* get_sprite_techset_zone(const Material* asset)
+		const char* get_sprite_techset_zone(const Material* asset, const bool lit)
 		{
 			const auto two_sided = is_two_sided(asset);
+			if (has_emissive_map(asset))
+			{
+				return "techsets_common";
+			}
+
+			if (is_lit_blend_sprite(asset, lit) && is_atlas(asset))
+			{
+				return "techsets_common_base_mp";
+			}
+
 			if (!is_blend_sprite(asset) && !is_distortion_sprite(asset) && has_techset_token(asset, "evc"))
 			{
 				return (is_atlas(asset) || two_sided) ? "techsets_common_base_mp" : "techsets_common";
@@ -300,7 +351,7 @@ namespace zonetool::iw7::converter::iw8::material
 
 		std::vector<target::MaterialConstantDef> convert_atlas_constants(const Material* asset)
 		{
-			if (!is_atlas(asset))
+			if (!is_atlas(asset) && !has_emissive_map(asset))
 			{
 				return {};
 			}
@@ -350,10 +401,24 @@ namespace zonetool::iw7::converter::iw8::material
 				parms.index = target::MATERIAL_CONSTANT_SPRITE_BLEND_PARMS;
 				const std::array<std::uint32_t, 4> stock_parms{0xFFFFFFFF, 0x00FF17E7, 0x0000BC00, 0}; // TODO: stock vfx_particulate_dust_sheet_1 value
 				const std::array<std::uint32_t, 4> stock_lit_parms{0xFFFFFFFF, 0x00FF17E7, 0x4C2B5CD7, 0}; // TODO: stock vfx_vol_smoke_card value
-				std::memcpy(parms.literal, (is_lit_blend_sprite(asset, lit) ? stock_lit_parms : stock_parms).data(), sizeof(parms.literal));
+				const std::array<std::uint32_t, 4> stock_lit_emissive_parms{0xFFFFFFFF, 0x00FF17E7, 0x498E5D35, 0}; // TODO: stock vfx_pyro_fireball_c value
+				const auto& source_parms = !lit ? stock_parms : has_emissive_map(asset) ? stock_lit_emissive_parms : stock_lit_parms;
+				std::memcpy(parms.literal, source_parms.data(), sizeof(parms.literal));
 
 				auto& tint = constants.emplace_back(convert_color_tint(asset));
 				tint.index = target::MATERIAL_CONSTANT_SPRITE_BLEND_TINT;
+
+				if (has_emissive_map(asset))
+				{
+					const auto* emissive = find_constant(asset, "emissivePara");
+					const auto scale = emissive ? emissive->literal[0] : 1.0f;
+					auto& emissive_tint = constants.emplace_back();
+					emissive_tint.index = target::MATERIAL_CONSTANT_LAYER_EMISSIVE;
+					emissive_tint.literal[0] = scale;
+					emissive_tint.literal[1] = scale;
+					emissive_tint.literal[2] = scale;
+					emissive_tint.literal[3] = 1.0f;
+				}
 			}
 			else
 			{
@@ -401,6 +466,19 @@ namespace zonetool::iw7::converter::iw8::material
 				result->textureTable[0].image = image_or_reference(gfximage::dump_color_premultiplied(image), "$black", allocator);
 				result->textureTable[1].index = 0x44;
 				result->textureTable[1].image = image_or_reference(gfximage::dump_transmission(image, true), "$white", allocator);
+
+				if (sprite && has_emissive_map(asset))
+				{
+					const auto* emissive = find_texture(asset, TS_COLOR_MAP, 'e');
+					const auto textures = allocator.allocate_array<target::MaterialTextureDef>(3);
+					textures[0] = result->textureTable[0];
+					textures[1].index = 18;
+					textures[1].image = image_or_reference(has_masked_emissive(asset) ? gfximage::dump_masked_emissive(image, emissive)
+						: gfximage::dump_color(emissive), "$black", allocator);
+					textures[2] = result->textureTable[1];
+					result->textureCount = 3;
+					result->textureTable = textures;
+				}
 			}
 			else
 			{
@@ -2353,10 +2431,11 @@ namespace zonetool::iw7::converter::iw8::material
 			return;
 		}
 
-		zonetool::iw8::material::dump(convert(asset, allocator));
+		const auto converted = convert(asset, allocator);
+		zonetool::iw8::material::dump(converted);
 		add_csv_row("require", "techsets_global_stream_mp");
 		add_csv_row("techset", ","s + techset_name);
-		add_csv_row("image", ",$black");
+		add_image_reference_rows(converted);
 		add_csv_row("material", asset->name);
 	}
 
@@ -2403,7 +2482,7 @@ namespace zonetool::iw7::converter::iw8::material
 
 		utils::memory::allocator allocator;
 		zonetool::iw8::material::dump(convert_effect(asset, effect_kind::sprite, lit, allocator));
-		if (is_lit_blend_sprite(asset, lit))
+		if (is_lit_blend_sprite(asset, lit) && !is_atlas(asset))
 		{
 			donor_techsets.emplace(lit_blend_sprite_techset_name);
 		}
@@ -2413,7 +2492,7 @@ namespace zonetool::iw7::converter::iw8::material
 		}
 		else
 		{
-			add_csv_row("require", get_sprite_techset_zone(asset));
+			add_csv_row("require", get_sprite_techset_zone(asset, lit));
 			add_csv_row("techset", ","s + get_sprite_techset_name(asset, lit));
 		}
 		add_csv_row("material", asset->name);
@@ -2591,6 +2670,18 @@ namespace zonetool::iw7::converter::iw8::material
 		return cull_type;
 	}
 
+	zonetool::iw8::CameraRegion get_smodel_camera_region(Material* asset)
+	{
+		if (!asset)
+		{
+			return zonetool::iw8::CAMERA_REGION_LIT_OPAQUE;
+		}
+
+		asset = find_loaded(asset);
+		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
+		return variant.blend == techset::GENERATED_BLEND_OPAQUE ? zonetool::iw8::CAMERA_REGION_LIT_OPAQUE : get_blend_camera_region(asset);
+	}
+
 	bool has_wind(Material* asset)
 	{
 		if (!asset)
@@ -2622,6 +2713,17 @@ namespace zonetool::iw7::converter::iw8::material
 
 		asset = find_loaded(asset);
 		return asset && !is_blend_sprite(asset) && !is_distortion_sprite(asset);
+	}
+
+	bool is_emissive_sprite(Material* asset)
+	{
+		asset = asset ? find_loaded(asset) : nullptr;
+		return asset && has_emissive_map(asset);
+	}
+
+	bool is_masked_emissive_sprite(Material* asset)
+	{
+		return is_emissive_sprite(asset) && has_masked_emissive(find_loaded(asset));
 	}
 
 	zonetool::iw8::GfxSModelSurfEmitType get_smodel_emit_type(Material* asset)
@@ -2759,7 +2861,7 @@ namespace zonetool::iw7::converter::iw8::material
 			}
 		}
 
-		for (const auto* zone : {"techsets_common_mp", "techsets_common"})
+		for (const auto* zone : {"techsets_common_mp", "techsets_common", "techsets_common_base_mp"})
 		{
 			if (!two_sided_sprite_clones.empty())
 			{
