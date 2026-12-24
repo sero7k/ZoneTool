@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "clip_source.hpp"
 #include "collision_tree.hpp"
+#include "surface_flags.hpp"
 #include "../clipmap.hpp"
 
 namespace zonetool::t7::converter::h1::clipmap
@@ -85,6 +86,27 @@ namespace zonetool::t7::converter::h1::clipmap
 			const auto* ents = source.map_ents ? source.map_ents : source.clip_map ? source.clip_map->mapEnts : nullptr;
 			return ents ? &ents->trigger : nullptr;
 		}
+
+		std::vector<int> water_brushes(const clipMap_t* clip_map)
+		{
+			std::set<int> moving;
+			for (auto model = 1u; clip_map && model < clip_map->numSubModels; model++)
+			{
+				const auto brushes = model_brushes(clip_map, model);
+				moving.insert(brushes.begin(), brushes.end());
+			}
+
+			std::vector<int> brushes;
+			for (auto i = 0; clip_map && i < clip_map->info.numBrushes; i++)
+			{
+				if ((convert_contents(clip_map->info.brushes[i].contents) & target::CONTENTS_WATER) && !moving.contains(i))
+				{
+					brushes.push_back(i);
+				}
+			}
+
+			return brushes;
+		}
 	}
 
 	std::map<unsigned int, unsigned int> volume_triggers(const map_source& source)
@@ -106,6 +128,17 @@ namespace zonetool::t7::converter::h1::clipmap
 		}
 
 		return result;
+	}
+
+	std::optional<unsigned int> water_trigger(const map_source& source)
+	{
+		const auto* triggers = find_triggers(source);
+		if (!triggers || water_brushes(source.clip_map).empty())
+		{
+			return {};
+		}
+
+		return static_cast<unsigned int>(triggers->count + volume_triggers(source).size());
 	}
 
 	void convert_triggers(const map_source& source, target::MapTriggers& triggers, utils::memory::allocator& allocator)
@@ -149,6 +182,17 @@ namespace zonetool::t7::converter::h1::clipmap
 			}
 
 			result.models.push_back({trigger_contents, static_cast<unsigned short>(result.hulls.size() - first_hull), static_cast<unsigned short>(first_hull)});
+		}
+
+		if (const auto brushes = water_brushes(source.clip_map); !brushes.empty())
+		{
+			const auto first_hull = result.hulls.size();
+			for (const auto brush : brushes)
+			{
+				add_hull(result, source.clip_map->info.brushes[brush]);
+			}
+
+			result.models.push_back({trigger_contents, static_cast<unsigned short>(brushes.size()), static_cast<unsigned short>(first_hull)});
 		}
 
 		triggers.count = static_cast<unsigned int>(result.models.size());

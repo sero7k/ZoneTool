@@ -14,6 +14,8 @@ namespace zonetool::t7::converter::h1::clipmap
 {
 	namespace
 	{
+		namespace shared_paths = zonetool::iw7::converter::h1::aipaths;
+
 		constexpr std::uint32_t mantle_contents = target::CONTENTS_SOLID | target::CONTENTS_GLASS | target::CONTENTS_PLAYERCLIP;
 		constexpr std::uint32_t mantle_flags = target::SURF_FLAG_MANTLEON | target::SURF_FLAG_MANTLEOVER;
 
@@ -328,6 +330,36 @@ namespace zonetool::t7::converter::h1::clipmap
 				return asset;
 			}
 
+			std::vector<shared_paths::sight_triangle> sight_blockers() const // solids that are not in the triangle tree
+			{
+				std::vector<shared_paths::sight_triangle> result;
+				const auto add = [&](const vec3& a, const vec3& b, const vec3& c)
+				{
+					result.push_back({a, shared::operator-(b, a), shared::operator-(c, a)});
+				};
+
+				for (const auto& solid : this->world_solids_)
+				{
+					for (const auto& face : solid.hull.faces)
+					{
+						for (std::size_t i = 2; i < face.indices.size(); i++)
+						{
+							add(solid.hull.vertices[face.indices[0]], solid.hull.vertices[face.indices[i - 1]], solid.hull.vertices[face.indices[i]]);
+						}
+					}
+				}
+
+				for (const auto& triangle : this->placed_triangles_)
+				{
+					if (this->materials_.materials()[triangle.material].contents & target::CONTENTS_SOLID)
+					{
+						add(triangle.verts[0], triangle.verts[1], triangle.verts[2]);
+					}
+				}
+
+				return result;
+			}
+
 			target::PhysWorld* build_physics(target::clipMap_t* asset)
 			{
 				std::vector<target::world_triangle> triangles;
@@ -348,12 +380,17 @@ namespace zonetool::t7::converter::h1::clipmap
 			std::vector<shared::box> model_bounds_;
 			std::vector<placed_collision_model> placed_models_;
 			std::vector<shared::collision_triangle> placed_triangles_;
+			std::vector<source_solid> world_solids_;
 
 			void read_world()
 			{
 				auto shape = read_world_shape(this->source_.clip_map);
 				const auto pieces = glass::pieces(this->source_);
 				remove_pane_shapes(shape, pieces);
+				std::ranges::copy_if(shape.solids, std::back_inserter(this->world_solids_), [](const source_solid& solid)
+				{
+					return convert_contents(solid.contents) & target::CONTENTS_SOLID;
+				});
 				this->models_.push_back(make_shape(shape, this->materials_));
 				add_pane_brushes(this->models_[0], this->materials_, pieces);
 			}
@@ -397,13 +434,33 @@ namespace zonetool::t7::converter::h1::clipmap
 
 			void read_static_models()
 			{
-				constexpr std::size_t max_verts = 280000; // of 326656, the segments repeat some verts
 				auto& world = this->models_[0].shape.triangles;
+				const auto world_count = world.size();
 				const auto used = count_verts(world);
-				auto models = make_static_models(this->source_, this->materials_, used < max_verts ? max_verts - used : 0);
-				world.insert(world.end(), models.world.begin(), models.world.end());
-				this->placed_models_ = std::move(models.models);
-				this->placed_triangles_ = std::move(models.instanced);
+				for (std::size_t max_verts = 310000;; max_verts -= 20000) // of 326656, some partitions repeat their verts
+				{
+					const auto budget = used < max_verts ? max_verts - used : 0;
+					auto models = make_static_models(this->source_, this->materials_, budget);
+					world.resize(world_count);
+					world.insert(world.end(), models.world.begin(), models.world.end());
+					if (!budget || this->has_addressable_verts())
+					{
+						this->placed_models_ = std::move(models.models);
+						this->placed_triangles_ = std::move(models.instanced);
+						return;
+					}
+				}
+			}
+
+			bool has_addressable_verts() const
+			{
+				triangle_tree tree(this->materials_.materials());
+				for (const auto& model : this->models_)
+				{
+					tree.add(model.shape.triangles);
+				}
+
+				return tree.has_addressable_verts();
 			}
 
 			void write_materials(target::ClipInfo& info) const
@@ -466,7 +523,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		if (source.navmesh && has_module("paths"))
 		{
-			aipaths::dump(source.navmesh, source.map, *asset);
+			aipaths::dump(source.navmesh, source.map, *asset, builder.sight_blockers());
 		}
 	}
 }

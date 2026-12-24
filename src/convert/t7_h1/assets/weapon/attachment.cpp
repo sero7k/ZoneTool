@@ -14,6 +14,8 @@ namespace zonetool::t7::converter::h1::attachment
 		constexpr auto max_attachments = 64;
 		constexpr auto max_uniques = 128;
 		constexpr auto max_tags = 32;
+		constexpr auto model_slots = 5;
+		constexpr auto clip_slot = 4;
 		constexpr auto attachment_optic = 1;
 		constexpr auto attachment_underbarrel = 2;
 
@@ -52,6 +54,33 @@ namespace zonetool::t7::converter::h1::attachment
 				if (tags[i])
 				{
 					names.emplace(SL_ConvertToString(static_cast<std::uint32_t>(tags[i])));
+				}
+			}
+
+			return names;
+		}
+
+		bool has_same_clip(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)
+		{
+			const auto* model = unique->cosmetics[0].viewModels[0].model;
+			const auto* clip = weapon->attachViewModel ? weapon->attachViewModel[clip_slot] : nullptr;
+			const auto find_name = [](const XModel* asset) { return std::string_view(asset->name + (asset->name[0] == ',' ? 1 : 0)); };
+			return model && clip && find_name(model) == find_name(clip);
+		}
+
+		std::set<std::string> find_replaced_bones(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)
+		{
+			std::set<std::string> names;
+			for (auto* const* models : {weapon->attachViewModel, weapon->attachWorldModel})
+			{
+				for (auto slot = 0; models && slot < model_slots; slot++)
+				{
+					const auto is_replaced = slot == clip_slot ? unique->disableBaseWeaponClip && !has_same_clip(weapon, unique) : unique->disableBaseWeaponAttachment;
+					const auto* model = is_replaced ? find_loaded(ASSET_TYPE_XMODEL, models[slot]) : nullptr;
+					for (auto i = 0; model && i < model->numBones; i++)
+					{
+						names.emplace(SL_ConvertToString(static_cast<std::uint32_t>(model->boneNames[i])));
+					}
 				}
 			}
 
@@ -283,16 +312,40 @@ namespace zonetool::t7::converter::h1::attachment
 #undef OFFSET
 #undef TIME_OFFSET
 
-		target::XModel* convert_model(const std::string& name, const CosmeticVariantModel& source, const WeaponCamo* camo, utils::memory::allocator& allocator)
+		bool has_bone(const XModel* model, const std::string_view name)
 		{
-			const auto* model = source.modelAds ? source.modelAds : source.model;
-			if (!model)
+			model = find_loaded(ASSET_TYPE_XMODEL, model);
+			return model && std::ranges::any_of(std::span(model->boneNames, model->numBones), [&](const auto bone)
 			{
-				return nullptr;
+				return name == SL_ConvertToString(static_cast<std::uint32_t>(bone));
+			});
+		}
+
+		target::XModel* convert_models(const std::string& name, const std::span<const CosmeticVariantModel> sources, const bool keeps_clip, const std::set<std::string>& hidden,
+			const WeaponCamo* camo, utils::memory::allocator& allocator)
+		{
+			std::string root;
+			xmodel::additions added{.taken_bones = hidden};
+			for (const auto& source : sources.subspan(keeps_clip ? 1 : 0))
+			{
+				const auto* model = source.modelAds ? source.modelAds : source.model;
+				if (!model)
+				{
+					continue;
+				}
+
+				const std::string tag = source.tag && *source.tag ? source.tag : "tag_weapon";
+				root = root.empty() ? tag : root;
+				if (tag != root && !has_bone(added.parts.front().model, tag))
+				{
+					ZONETOOL_WARNING("Attachment \"%s\": \"%s\" stands on \"%s\", which its first model does not have", name.data(), model->name, tag.data());
+					continue;
+				}
+
+				added.parts.push_back({model, tag == root ? "" : tag, {std::to_array(source.offset), std::to_array(source.angles)}});
 			}
 
-			const std::string root = source.tag && *source.tag ? source.tag : "tag_weapon";
-			return weapon::convert_attached_model(name, root, {.parts = {{model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}}, camo, allocator);
+			return added.parts.empty() ? nullptr : weapon::convert_attached_model(name, root, added, camo, allocator);
 		}
 
 		target::WeaponAttachment* convert(const WeaponVariantDef* weapon, const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims,
@@ -305,14 +358,17 @@ namespace zonetool::t7::converter::h1::attachment
 			result->type = gun.asset->attachmentType == attachment_optic ? target::ATTACHMENT_SCOPE
 				: gun.asset->attachmentType == attachment_underbarrel ? target::ATTACHMENT_UNDERBARREL : target::ATTACHMENT_OTHER;
 
-			const auto& cosmetic = gun.unique->cosmetics[0];
-			result->viewModels = allocator.allocate_array<target::XModel*>(2);
-			result->viewModels[0] = convert_model(name + "_view", cosmetic.viewModels[0], gun.unique->camo, allocator);
-			result->worldModels = allocator.allocate_array<target::XModel*>(2);
-			result->worldModels[0] = convert_model(name + "_world", cosmetic.worldModels[0], gun.unique->camo, allocator);
-
 			const auto hidden = get_tags(weapon->hideTags);
-			const auto changed = gun.unique->hideTags ? get_tags(gun.unique->hideTags) : hidden;
+			auto changed = gun.unique->hideTags ? get_tags(gun.unique->hideTags) : hidden;
+			changed.merge(find_replaced_bones(weapon, gun.unique));
+
+			const auto& cosmetic = gun.unique->cosmetics[0];
+			const auto keeps_clip = has_same_clip(weapon, gun.unique);
+			result->viewModels = allocator.allocate_array<target::XModel*>(2);
+			result->viewModels[0] = convert_models(name + "_view", cosmetic.viewModels, keeps_clip, changed, gun.unique->camo, allocator);
+			result->worldModels = allocator.allocate_array<target::XModel*>(2);
+			result->worldModels[0] = convert_models(name + "_world", cosmetic.worldModels, keeps_clip, changed, gun.unique->camo, allocator);
+
 			result->hideTags = make_tags(name, changed, hidden, allocator);
 			result->showTags = make_tags(name, hidden, changed, allocator);
 
@@ -341,7 +397,11 @@ namespace zonetool::t7::converter::h1::attachment
 		for (const auto* reference : std::span(weapon->attachmentUniques, weapon->attachmentUniques ? max_uniques : 0))
 		{
 			const auto* unique = find_loaded(ASSET_TYPE_ATTACHMENT_UNIQUE, reference);
-			bones.merge(get_tags(unique ? unique->hideTags : nullptr));
+			if (unique)
+			{
+				bones.merge(get_tags(unique->hideTags));
+				bones.merge(find_replaced_bones(weapon, unique));
+			}
 		}
 
 		return bones;

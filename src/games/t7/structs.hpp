@@ -3612,7 +3612,10 @@ namespace zonetool::t7
 		float attachViewModelRotation[5][3];
 		float attachWorldModelRotation[5][3];
 		WeaponCamo* camo;
-		char unknown360[0x20];
+		bool disableBaseWeaponAttachment;
+		bool disableBaseWeaponClip;
+		bool overrideBaseWeaponAttachmentOffsets;
+		char unknown363[0x1D];
 		GfxImage* image380;
 		GfxImage* image388;
 		char unknown390[0x28];
