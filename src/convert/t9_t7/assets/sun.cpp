@@ -1151,6 +1151,16 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
+		float get_exposure_compensation(const LightingVolumeState& state, const float ev)
+		{
+			const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
+			const auto index = std::min(static_cast<unsigned int>(position), 254u);
+			const auto low = half_float::half_to_float(state.exposureCompensation[index]);
+			const auto high = half_float::half_to_float(state.exposureCompensation[index + 1]);
+			const auto value = low + (high - low) * (position - index);
+			return std::isfinite(value) ? value : 0.0f;
+		}
+
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // log of the light as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
@@ -1193,7 +1203,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
-			return std::exp2(ev - 3.0f) * 0.5f; // TODO: T9 adds a curve to it (0x7ff6e094b18d), 31 Cold War pictures of 4 maps do not show it
+			return std::exp2(ev + get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // 0x7ff6e094b161, the curve weight only mixes in the adapted value
 		}
 
 		std::optional<std::vector<exposure::light_cube>> read_light_cubes(const LightingVolumeGroup& group)
@@ -1231,13 +1241,6 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto map_light = apply_meter(exposure::measure_horizon(cubes->front()), state);
-			const auto lowest_light = apply_meter(0.0f, state);
-			const auto get_exposure_light = [&](const float light)
-			{
-				const auto metered = apply_meter(light, state);
-				const auto above_lowest = std::clamp(std::log2(metered / lowest_light) * 0.5f, 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
-				return metered * std::lerp(1.0f, get_look().exposure, above_lowest);
-			};
 
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
 			std::array<float, 3> maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -1283,7 +1286,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
-			grid.baseValue = map_light * get_look().exposure;
+			grid.baseValue = map_light;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
@@ -1301,7 +1304,7 @@ namespace zonetool::t9::converter::t7::sun
 				probe.pData = allocator.allocate_array<std::uint16_t>(block.values.size());
 				std::ranges::transform(block.values, probe.pData, [&](const float value)
 				{
-					const auto light = get_exposure_light(value);
+					const auto light = apply_meter(value, state);
 					lowest = std::min(lowest, light);
 					highest = std::max(highest, light);
 					return half_float::float_to_half(light / probe.value);
@@ -1967,8 +1970,15 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin + meter_offset;
-			settings.exposureEvMax = state.exposureEvMax + std::log2(get_look().exposure) + meter_offset; // the probes hold the factor
+			settings.exposureEvMin = FLT_MAX;
+			settings.exposureEvMax = -FLT_MAX;
+			for (auto step = 0; step <= 64; step++) // the probes hold the curve, it can fall
+			{
+				const auto ev = std::lerp(state.exposureEvMin, state.exposureEvMax, step / 64.0f);
+				const auto exposed = ev + get_exposure_compensation(state, ev) + meter_offset;
+				settings.exposureEvMin = std::min(settings.exposureEvMin, exposed);
+				settings.exposureEvMax = std::max(settings.exposureEvMax, exposed);
+			}
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
