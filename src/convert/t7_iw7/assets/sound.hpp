@@ -46,7 +46,7 @@ namespace zonetool::t7
 		const script_sound* find_script_sound(const std::string& notify);
 
 		std::vector<std::string> dump_emitters(const std::string& script, const std::vector<map_entities::entity>& ents);
-		std::vector<std::string> dump_bank(const std::string& map);
+		std::vector<std::string> dump_bank(const std::string& map, const std::string& t7_map, const std::vector<map_entities::entity>& ents);
 		void clear();
 	}
 }

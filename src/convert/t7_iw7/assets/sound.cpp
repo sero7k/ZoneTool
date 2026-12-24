@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "../include.hpp"
 #include "sound.hpp"
+#include "sound_rooms.hpp"
 
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
@@ -580,7 +581,7 @@ random_sound( alias, origin, wait_min, wait_max, range )
 			return { "scriptfile," + script };
 		}
 
-		std::vector<std::string> dump_bank(const std::string& map)
+		std::vector<std::string> dump_bank(const std::string& map, const std::string& t7_map, const std::vector<map_entities::entity>& ents)
 		{
 			utils::memory::allocator allocator;
 			std::vector<zonetool::iw7::SndAliasList> lists;
@@ -588,6 +589,9 @@ random_sound( alias, origin, wait_min, wait_max, range )
 			std::set<std::string> missing;
 			std::size_t alias_count = 0;
 			std::size_t audio_size = 0;
+
+			const auto bank = allocator.allocate<zonetool::iw7::SndBankResident>();
+			sound_rooms::add_zones(bank->bank.soundTable, map, t7_map, ents, allocator);
 
 			std::vector<std::pair<std::string, wanted_sound>> queue(wanted.begin(), wanted.end());
 			for (auto i = 0u; i < queue.size(); i++)
@@ -675,7 +679,6 @@ random_sound( alias, origin, wait_min, wait_max, range )
 				return {};
 			}
 
-			const auto bank = allocator.allocate<zonetool::iw7::SndBankResident>();
 			bank->bank.name = allocator.duplicate_string(map + ".all");
 			bank->bank.zone = allocator.duplicate_string(map);
 			bank->bank.gameLanguage = "all";

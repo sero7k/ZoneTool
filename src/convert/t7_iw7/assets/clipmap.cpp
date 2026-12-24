@@ -2,6 +2,7 @@
 #include "../include.hpp"
 #include "clipmap.hpp"
 #include "exposure_zones.hpp"
+#include "sound_rooms.hpp"
 #include "xmodel_collision.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
@@ -657,26 +658,47 @@ namespace zonetool::t7
 					return tri;
 				}
 
-				void write_exposure_triggers(const std::string& map, zonetool::iw7::ClientTriggers& triggers, utils::memory::allocator& allocator)
+				struct client_trigger
 				{
-					const auto& zones = exposure_zones::current().zones;
-					if (zones.empty())
+					unsigned char type;
+					std::string name;
+					std::vector<zonetool::iw7::TriggerHull> hulls;
+				};
+
+				zonetool::iw7::TriggerHull make_zone_hull(const exposure_zones::zone& zone)
+				{
+					zonetool::iw7::TriggerHull hull{};
+					hull.contents = iw7_trigger_contents;
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						hull.bounds.midPoint[axis] = (zone.mins[axis] + zone.maxs[axis]) * 0.5f;
+						hull.bounds.halfSize[axis] = (zone.maxs[axis] - zone.mins[axis]) * 0.5f;
+					}
+					return hull;
+				}
+
+				void write_client_triggers(const std::vector<client_trigger>& source, const std::vector<zonetool::iw7::TriggerSlab>& slabs,
+					zonetool::iw7::ClientTriggers& triggers, utils::memory::allocator& allocator)
+				{
+					if (source.empty())
 					{
 						return;
 					}
 
-					std::map<int, short> names;
+					std::map<std::string, short> names;
 					std::string strings;
-					for (const auto& zone : zones)
+					auto hull_count = 0u;
+					for (const auto& trigger : source)
 					{
-						if (names.try_emplace(zone.level, static_cast<short>(strings.size())).second)
+						hull_count += static_cast<unsigned int>(trigger.hulls.size());
+						if (names.try_emplace(trigger.name, static_cast<short>(strings.size())).second)
 						{
-							strings += exposure_zones::vision_name(map, zone.level);
+							strings += trigger.name;
 							strings.push_back('\0');
 						}
 					}
 
-					const auto count = static_cast<unsigned int>(zones.size());
+					const auto count = static_cast<unsigned int>(source.size());
 					const auto unused = [&]
 					{
 						auto* values = allocator.allocate_array<short>(count);
@@ -685,12 +707,15 @@ namespace zonetool::t7
 					};
 					triggers.trigger.count = count;
 					triggers.trigger.models = allocator.allocate_array<zonetool::iw7::TriggerModel>(count);
-					triggers.trigger.hullCount = count;
-					triggers.trigger.hulls = allocator.allocate_array<zonetool::iw7::TriggerHull>(count);
+					triggers.trigger.hullCount = hull_count;
+					triggers.trigger.hulls = allocator.allocate_array<zonetool::iw7::TriggerHull>(hull_count);
+					triggers.trigger.slabCount = static_cast<unsigned int>(slabs.size());
+					triggers.trigger.slabs = allocator.allocate_array<zonetool::iw7::TriggerSlab>(slabs.size());
+					std::ranges::copy(slabs, triggers.trigger.slabs);
 					triggers.triggerStringLength = static_cast<int>(strings.size());
 					triggers.triggerString = allocator.allocate_array<char>(strings.size());
 					std::memcpy(triggers.triggerString, strings.data(), strings.size());
-					triggers.visionSetTriggers = allocator.allocate_array<short>(count);
+					triggers.visionSetTriggers = unused();
 					triggers.triggerType = allocator.allocate_array<unsigned char>(count);
 					triggers.origins = allocator.allocate_array<zonetool::iw7::vec3_t>(count);
 					triggers.scriptDelay = allocator.allocate_array<float>(count);
@@ -701,23 +726,21 @@ namespace zonetool::t7
 					triggers.audioRvbPanInfo = allocator.allocate_array<zonetool::iw7::CTAudRvbPanInfo>(count);
 					triggers.transientIndex = allocator.allocate_array<short>(count);
 					triggers.linkTo = allocator.allocate_array<zonetool::iw7::ClientEntityLinkToDef*>(count);
+					auto first_hull = 0u;
 					for (auto i = 0u; i < count; i++)
 					{
+						const auto& trigger = source[i];
 						auto& model = triggers.trigger.models[i];
-						auto& hull = triggers.trigger.hulls[i];
 						model.contents = iw7_trigger_contents;
-						model.hullCount = 1;
-						model.firstHull = static_cast<unsigned short>(i);
-						hull.contents = iw7_trigger_contents;
-						for (auto c = 0; c < 3; c++)
-						{
-							triggers.origins[i][c] = (zones[i].mins[c] + zones[i].maxs[c]) * 0.5f;
-							hull.bounds.midPoint[c] = triggers.origins[i][c];
-							hull.bounds.halfSize[c] = (zones[i].maxs[c] - zones[i].mins[c]) * 0.5f;
-						}
-						triggers.visionSetTriggers[i] = names.at(zones[i].level);
-						triggers.triggerType[i] = zonetool::iw7::CLIENT_TRIGGER_VISIONSET;
-						triggers.scriptDelay[i] = 0.5f;
+						model.hullCount = static_cast<unsigned short>(trigger.hulls.size());
+						model.firstHull = static_cast<unsigned short>(first_hull);
+						std::ranges::copy(trigger.hulls, triggers.trigger.hulls + first_hull);
+						first_hull += model.hullCount;
+						std::memcpy(&triggers.origins[i], trigger.hulls.front().bounds.midPoint, sizeof(triggers.origins[i]));
+						const auto is_vision = trigger.type == zonetool::iw7::CLIENT_TRIGGER_VISIONSET;
+						(is_vision ? triggers.visionSetTriggers : triggers.audioTriggers)[i] = names.at(trigger.name);
+						triggers.triggerType[i] = trigger.type;
+						triggers.scriptDelay[i] = is_vision ? 0.5f : 0.0f;
 					}
 				}
 
@@ -1796,7 +1819,21 @@ namespace zonetool::t7
 				mapents->trigger.slabs = allocator.allocate_array<zonetool::iw7::TriggerSlab>(trigger_slabs.size());
 				std::memcpy(mapents->trigger.slabs, trigger_slabs.data(), trigger_slabs.size() * sizeof(zonetool::iw7::TriggerSlab));
 
-				write_exposure_triggers(map::map_name(asset->name), mapents->clientTrigger, allocator);
+				std::vector<client_trigger> client_triggers;
+				for (const auto& [model, zone] : sound_rooms::find_triggers(source_entities))
+				{
+					if (model < source_triggers.count && trigger_models[model].hullCount)
+					{
+						const auto hulls = trigger_hulls.begin() + trigger_models[model].firstHull;
+						client_triggers.push_back({zonetool::iw7::CLIENT_TRIGGER_AUDIO, zone, {hulls, hulls + trigger_models[model].hullCount}});
+					}
+				}
+				for (const auto& zone : exposure_zones::current().zones)
+				{
+					client_triggers.push_back({zonetool::iw7::CLIENT_TRIGGER_VISIONSET, exposure_zones::vision_name(map::map_name(asset->name), zone.level), {make_zone_hull(zone)}});
+				}
+				ZONETOOL_INFO("clipmap: %zu client triggers, %zu of them for exposure", client_triggers.size(), exposure_zones::current().zones.size());
+				write_client_triggers(client_triggers, trigger_slabs, mapents->clientTrigger, allocator);
 
 				mapents->havokEntsShapeData = copy_blob(ents_blob, allocator);
 				mapents->havokEntsShapeDataSize = static_cast<unsigned int>(ents_blob.size());

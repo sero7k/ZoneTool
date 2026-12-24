@@ -37,6 +37,7 @@
 #include <iw7/common/level_builder.hpp>
 #include <iw7/zone/loader.hpp>
 #include <t7/xpak.hpp>
+#include <DirectXTex.h>
 
 #include <numbers>
 
@@ -665,6 +666,71 @@ namespace zonetool::t7
 				ZONETOOL_INFO("compass: wrote material %s from BO3 image %s (%ux%u, %u mips, fmt %d)",
 					mat_name.data(), src_img->name, pixels.width, pixels.height, pixels.levels, static_cast<int>(pixels.format));
 				return mat_name;
+			}
+
+			std::optional<DirectX::ScratchImage> read_loading_picture()
+			{
+				for (const auto& folder : zonetool::t7::xpak::folders())
+				{
+					const auto path = folder / "loadingimage.png";
+					if (!std::filesystem::exists(path))
+					{
+						continue;
+					}
+
+					CoInitializeEx(nullptr, COINIT_MULTITHREADED); // no CoUninitialize, DirectXTex keeps its WIC factory
+					DirectX::ScratchImage file, rgba;
+					if (FAILED(DirectX::LoadFromWICFile(path.wstring().data(), DirectX::WIC_FLAGS_FORCE_RGB | DirectX::WIC_FLAGS_IGNORE_SRGB, nullptr, file)))
+					{
+						ZONETOOL_WARNING("loading screen: cannot read \"%s\"", path.string().data());
+						return {};
+					}
+
+					if (file.GetMetadata().format == DXGI_FORMAT_R8G8B8A8_UNORM)
+					{
+						return file;
+					}
+
+					if (FAILED(DirectX::Convert(*file.GetImage(0, 0, 0), DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, rgba)))
+					{
+						return {};
+					}
+
+					return rgba;
+				}
+
+				return {};
+			}
+
+			std::string dump_loading_screen(const std::string& iw7_map)
+			{
+				const auto picture = read_loading_picture();
+				if (!picture)
+				{
+					ZONETOOL_INFO("loading screen: no loadingimage.png next to the zone");
+					return {};
+				}
+
+				const auto& pixels = *picture->GetImage(0, 0, 0);
+				const auto name = "loadscreen_" + iw7_map;
+				zonetool::iw7::GfxImage image{};
+				image.imageFormat = pixels.format;
+				image.flags = 0x2301;
+				image.mapType = zonetool::iw7::MAPTYPE_2D;
+				image.semantic = zonetool::iw7::TS_COLOR_MAP;
+				image.category = zonetool::iw7::IMG_CATEGORY_LOAD_FROM_FILE;
+				image.dataLen1 = static_cast<unsigned int>(pixels.slicePitch);
+				image.dataLen2 = image.dataLen1;
+				image.width = static_cast<unsigned short>(pixels.width);
+				image.height = static_cast<unsigned short>(pixels.height);
+				image.depth = 1;
+				image.numElements = 1;
+				image.levelCount = 1;
+				image.pixelData = pixels.pixels;
+				image.name = name.data();
+				zonetool::iw7::gfx_image::dump(&image);
+				ZONETOOL_INFO("loading screen: \"%s\" %ux%u", name.data(), image.width, image.height);
+				return name;
 			}
 
 			const GfxVBLOOMGPU& map_bloom(const GfxWorld* world)
@@ -1542,7 +1608,7 @@ rotate_object()
 				rows.insert(rows.end(), sound_rows.begin(), sound_rows.end());
 				rows.insert(rows.end(), event_rows.begin(), event_rows.end());
 				rows.insert(rows.end(), prop_rows.begin(), prop_rows.end());
-				for (const auto& row : sound::dump_bank(map))
+				for (const auto& row : sound::dump_bank(map, t7_map, ents))
 				{
 					rows.push_back(row);
 				}
@@ -2001,6 +2067,11 @@ rotate_object()
 				if (!compass_mat.empty())
 				{
 					map_rows.emplace_back("material," + compass_mat);
+				}
+				const auto loading_screen = dump_loading_screen(iw7_map);
+				if (!loading_screen.empty())
+				{
+					map_rows.emplace_back("image," + loading_screen);
 				}
 				const auto level_rows = dump_level(iw7_map, t7_map_name(gfx_world->name), bsp_name(gfx_world->name), compass_mat, fxanim_anims, fxanim_scenes, ents);
 				map_rows.insert(map_rows.end(), level_rows.begin(), level_rows.end());
