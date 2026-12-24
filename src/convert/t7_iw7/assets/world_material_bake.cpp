@@ -5211,7 +5211,7 @@ namespace zonetool::t7
 				const auto width = l.columns * l.tile_width;
 				const auto height = l.rows * l.tile_height;
 
-				constexpr std::uint32_t bake_cache_revision = 3;
+				constexpr std::uint32_t bake_cache_revision = 4;
 				fingerprint fp;
 				fp.add_value(bake_cache_revision)
 					.add(l.cs)
@@ -6119,7 +6119,7 @@ namespace zonetool::t7
 
 			std::uint64_t material_cache_fingerprint(const Material* material, const info& inf, const plan& p)
 			{
-				constexpr std::uint32_t bake_cache_revision = 7;
+				constexpr std::uint32_t bake_cache_revision = 8;
 				fingerprint fp;
 				fp.add_value(bake_cache_revision).add_value(max_image_size());
 				if (material && readable(material, sizeof(Material)))

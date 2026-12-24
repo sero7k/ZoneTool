@@ -53,6 +53,11 @@ namespace zonetool::t7
 				return false;
 			}
 
+			bool is_red_only(const DXGI_FORMAT format)
+			{
+				return format == DXGI_FORMAT_BC4_UNORM || format == DXGI_FORMAT_R8_UNORM || format == DXGI_FORMAT_R16_UNORM;
+			}
+
 			bool is_hdr(const DXGI_FORMAT format)
 			{
 				switch (format)
@@ -231,6 +236,13 @@ namespace zonetool::t7
 						{
 							ok = false;
 							break;
+						}
+						if (is_red_only(pixels.format)) // DirectXTex copies red to green and blue
+						{
+							for (std::size_t i = 0; i + 4 <= level_bytes.size(); i += 4)
+							{
+								level_bytes[i + 1] = level_bytes[i + 2] = 0;
+							}
 						}
 						if (out->is_float)
 						{
