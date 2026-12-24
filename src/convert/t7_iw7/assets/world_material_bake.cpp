@@ -3638,8 +3638,9 @@ namespace zonetool::t7
 				};
 				p.width = blocks(p.width);
 				p.height = blocks(p.height);
-				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100): at most 2048 x 2048 texels
-						static_cast<std::uint64_t>(p.width) * p.height > 2048ull * 2048ull)
+				const auto max_texels = static_cast<std::uint64_t>(p.width) * p.height > 8192ull * 8192ull ? 4096ull * 4096ull : 2048ull * 2048ull;
+				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100)
+						static_cast<std::uint64_t>(p.width) * p.height > max_texels)
 				{
 					p.width = blocks(p.width / 2);
 					p.height = blocks(p.height / 2);
