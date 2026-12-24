@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "fx.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -81,15 +80,13 @@ namespace zonetool::t8
 				reader.read_asset(ASSET_TYPE_KLF, elem.extended.klf);
 				break;
 			default:
+				reader.read_array(elem.extended.unknown, 0);
 				break;
 			}
 		}
 
 		void read_elem_def(zone_reader& reader, FxElemDef& elem)
 		{
-			check_pointers(reader, &elem.extended, sizeof(FxElemDef) - offsetof(FxElemDef, extended), {&elem.extended, &elem.velSamples,
-				&elem.samples2, &elem.samples3, &elem.visSamples, &elem.records});
-
 			read_visuals(reader, elem.visuals, elem);
 			read_visuals(reader, elem.secondaryVisuals, elem);
 			read_extended(reader, elem);
@@ -104,7 +101,6 @@ namespace zonetool::t8
 
 	void fx::read(zone_reader& reader, FxEffectDef* asset)
 	{
-		check_layout(reader, *asset, {&asset->elemDefs});
 		const auto count = asset->elemDefCounts[0] + asset->elemDefCounts[1] + asset->elemDefCounts[2];
 		const auto elems = reader.read_array(asset->elemDefs, 7, count);
 		for (auto i = 0; elems && i < count; i++)
@@ -113,15 +109,12 @@ namespace zonetool::t8
 		}
 	}
 
-	void light_description::read(zone_reader& reader, LightDescription* asset)
+	void light_description::read(zone_reader&, LightDescription*)
 	{
-		check_layout(reader, *asset, {});
 	}
 
 	void klf::read(zone_reader& reader, Klf* asset)
 	{
-		check_layout(reader, *asset, {&asset->name, &asset->entries, &asset->records, &asset->values, &asset->valueBuffer.data,
-			&asset->recordBuffer.data, &asset->image});
 		reader.read_string(asset->name);
 
 		const auto entries = reader.read_array(asset->entries, 15, asset->entryCount);

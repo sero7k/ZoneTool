@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "xanim.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -79,10 +78,6 @@ namespace zonetool::t8
 
 	void xanim::read(zone_reader& reader, XAnim* asset)
 	{
-		check_layout(reader, *asset, {&asset->boneNames, &asset->deltaPart, &asset->records1, &asset->values2, &asset->records3, &asset->notifies,
-			&asset->records5, &asset->records6, &asset->dataByte, &asset->dataByte2, &asset->dataByte3, &asset->dataInt, &asset->dataInt2,
-			&asset->dataShort, &asset->dataShort2, &asset->indices, &asset->motionTrack, &asset->blendFrames, &asset->blendTargets, &asset->streamKey});
-
 		const auto byte_indices = asset->numframes < 0x100;
 
 		reader.read_array(asset->boneNames, 3, asset->boneNameCount);

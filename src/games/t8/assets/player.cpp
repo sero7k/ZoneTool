@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "player.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -183,7 +182,6 @@ namespace zonetool::t8
 
 	void motion_matching_input::read(zone_reader&, MotionMatchingInput*)
 	{
-
 	}
 
 	void player_animation::read(zone_reader& reader, PlayerAnimation* asset)
@@ -229,7 +227,6 @@ namespace zonetool::t8
 
 	void player_movement_tunables::read(zone_reader&, PlayerMovementTunables*)
 	{
-
 	}
 
 	void player_outfit::read(zone_reader& reader, PlayerOutfit* asset)

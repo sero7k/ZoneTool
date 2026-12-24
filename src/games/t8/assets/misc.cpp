@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "misc.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -61,7 +60,6 @@ namespace zonetool::t8
 
 	void feature::read(zone_reader&, Feature*)
 	{
-
 	}
 
 	void flowgraph::read(zone_reader& reader, Flowgraph* asset)

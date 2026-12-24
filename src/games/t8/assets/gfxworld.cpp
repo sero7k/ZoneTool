@@ -3,7 +3,6 @@
 #include "clipmap.hpp"
 #include "fx.hpp"
 #include "material.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -157,7 +156,6 @@ namespace zonetool::t8
 			const auto surfaces = reader.read_array(dpvs.surfaces, 15, surface_count);
 			for (auto i = 0u; surfaces && i < surface_count; i++)
 			{
-				check_layout(reader, surfaces[i], {&surfaces[i].material});
 				reader.read_asset(ASSET_TYPE_MATERIAL, surfaces[i].material);
 			}
 

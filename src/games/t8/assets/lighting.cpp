@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "lighting.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {

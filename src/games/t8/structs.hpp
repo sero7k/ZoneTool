@@ -2713,6 +2713,7 @@ namespace zonetool::t8
 		FxTrailDef* trailDef;
 		LightDescription* light;
 		Klf* klf;
+		std::uint8_t* unknown;
 	};
 
 	struct FxElemVelSample
@@ -6517,6 +6518,21 @@ namespace zonetool::t8
 
 	assert_sizeof(VehicleSoundDefUnknownA88, 0x28);
 
+	struct VehicleSoundDefUnknown760
+	{
+		const char* unknown0;
+		char unknown8[0x20];
+	};
+
+	struct VehicleSoundDefUnknownA80
+	{
+		const char* unknown0;
+		VehicleSoundDefUnknownA88* unknown8;
+		XHash unknown10;
+		scr_string_t unknown20;
+		scr_string_t unknown24;
+	};
+
 	struct VehicleSoundDef
 	{
 		XHash name;
@@ -6529,12 +6545,9 @@ namespace zonetool::t8
 		char unknown380[0x8];
 		const char* unknown388;
 		char unknown390[0x3D0];
-		const char* unknown760;
-		char unknown768[0x318];
-		const char* unknownA80;
-		VehicleSoundDefUnknownA88* unknownA88;
-		XHash unknownA90;
-		char unknownAA0[0x580];
+		VehicleSoundDefUnknown760 unknown760[20];
+		VehicleSoundDefUnknownA80 unknownA80[20];
+		XHash unknownDA0[40];
 	};
 
 	assert_sizeof(VehicleSoundDef, 0x1020);

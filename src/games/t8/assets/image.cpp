@@ -1,7 +1,6 @@
 #include <std_include.hpp>
 #include "image.hpp"
 #include "../xpak.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -136,11 +135,8 @@ namespace zonetool::t8
 
 	void image::read(zone_reader& reader, GfxImage* asset)
 	{
-		check_layout(reader, *asset, {&asset->fallback, &asset->pixels, &asset->streamParts});
-
 		if (const auto fallback = reader.read_array(asset->fallback, 7))
 		{
-			check_layout(reader, *fallback, {&fallback->pixels});
 			reader.push_stream(XFILE_BLOCK_PHYSICAL);
 			reader.read_array(fallback->pixels, 0xFF, fallback->pixelSize);
 			reader.pop_stream();

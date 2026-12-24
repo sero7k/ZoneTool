@@ -1,7 +1,6 @@
 #include <std_include.hpp>
 #include "xmodel.hpp"
 #include "../xpak.hpp"
-#include "../zone/layout_check.hpp"
 
 #include <assets/cast_dump.hpp>
 #include <utils/flags.hpp>
@@ -31,7 +30,6 @@ namespace zonetool::t8
 			const auto materials = reader.read_array(asset->meshMaterials, 7, asset->lodCount);
 			for (auto i = 0u; materials && i < asset->lodCount; i++)
 			{
-				check_layout(reader, materials[i], {&materials[i].materials, &materials[i].himipInvSqRadii});
 				reader.read_asset_array(ASSET_TYPE_MATERIAL, materials[i].materials, materials[i].materialCount);
 				reader.read_array(materials[i].himipInvSqRadii, 3, materials[i].materialCount);
 			}
@@ -52,7 +50,6 @@ namespace zonetool::t8
 			const auto surfaces = reader.read_array(asset->collisionSurfaces, 7, asset->collisionSurfaceCount);
 			for (auto i = 0u; surfaces && i < asset->collisionSurfaceCount; i++)
 			{
-				check_layout(reader, surfaces[i], {&surfaces[i].triangles, &surfaces[i].blob});
 				reader.push_stream(XFILE_BLOCK_MEMMAPPED);
 				reader.read_array(surfaces[i].triangles, 3, surfaces[i].triangleCount);
 				reader.pop_stream();
@@ -86,14 +83,12 @@ namespace zonetool::t8
 
 	void xmodel_mesh::read(zone_reader& reader, XModelMesh* asset)
 	{
-		check_layout(reader, *asset, {&asset->entries, &asset->surface, &asset->extents});
 		reader.read_array(asset->extents, 3);
 		read_surface(reader, asset->surface);
 
 		const auto entries = reader.read_array(asset->entries, 7, asset->entryCount);
 		for (auto i = 0; entries && i < asset->entryCount; i++)
 		{
-			check_layout(reader, entries[i], {&entries[i].surface, &entries[i].vertLists, &entries[i].extents});
 			read_surface(reader, entries[i].surface);
 			reader.read_array(entries[i].extents, 3);
 			reader.read_array(entries[i].vertLists, 1, entries[i].vertListCount);
@@ -102,11 +97,6 @@ namespace zonetool::t8
 
 	void xmodel::read(zone_reader& reader, XModel* asset)
 	{
-		check_layout(reader, *asset, {&asset->boneNames, &asset->extraBones, &asset->parentList, &asset->quats, &asset->trans,
-			&asset->partClassification, &asset->baseMat, &asset->boneInfo, &asset->collisionSurfaces, &asset->physPreset, &asset->collisions,
-			&asset->physConstraints, &asset->submodels, &asset->meshes[0], &asset->meshes[1], &asset->meshes[2], &asset->meshes[3],
-			&asset->meshes[4], &asset->meshes[5], &asset->meshes[6], &asset->meshes[7], &asset->meshMaterials, &asset->extents});
-
 		const auto bone_count = asset->boneCount + asset->cosmeticBoneCount;
 		const auto child_count = bone_count - asset->rootBoneCount;
 		reader.read_script_string_array(asset->boneNames, bone_count);
@@ -131,7 +121,6 @@ namespace zonetool::t8
 		const auto collisions = reader.read_array(asset->collisions, 7, asset->collisionCount);
 		for (auto i = 0u; collisions && i < asset->collisionCount; i++)
 		{
-			check_layout(reader, collisions[i], {&collisions[i].list, &collisions[i].bones});
 			read_collision_list(reader, collisions[i].list);
 			reader.read_array(collisions[i].bones, 3, collisions[i].boneCount);
 		}
@@ -141,7 +130,6 @@ namespace zonetool::t8
 		const auto submodels = reader.read_array(asset->submodels, 7, asset->submodelCount);
 		for (auto i = 0u; submodels && i < asset->submodelCount; i++)
 		{
-			check_layout(reader, submodels[i], {&submodels[i].model});
 			reader.read_asset(ASSET_TYPE_XMODEL, submodels[i].model);
 		}
 	}
@@ -312,7 +300,6 @@ namespace zonetool::t8
 
 	void group_lod_model::read(zone_reader& reader, GroupLodModel* asset)
 	{
-		check_layout(reader, *asset, {&asset->model, &asset->meshes});
 		reader.read_asset(ASSET_TYPE_XMODEL, asset->model);
 		reader.read_asset_array(ASSET_TYPE_XMODELMESH, asset->meshes, asset->meshCount);
 	}

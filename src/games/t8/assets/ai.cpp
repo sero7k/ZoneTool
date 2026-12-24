@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "ai.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -25,7 +24,6 @@ namespace zonetool::t8
 
 	void aim_table::read(zone_reader&, AimTable*)
 	{
-
 	}
 
 	void ai_type::read(zone_reader& reader, AIType* asset)
@@ -189,7 +187,6 @@ namespace zonetool::t8
 
 	void shoot_table::read(zone_reader&, ShootTable*)
 	{
-
 	}
 
 	void tactical_query::read(zone_reader& reader, TacticalQuery* asset)

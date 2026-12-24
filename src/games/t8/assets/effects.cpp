@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "effects.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -28,7 +27,6 @@ namespace zonetool::t8
 
 	void ballistic_desc::read(zone_reader&, BallisticDesc*)
 	{
-
 	}
 
 	void beam::read(zone_reader& reader, Beam* asset)

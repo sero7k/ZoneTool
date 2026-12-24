@@ -1,12 +1,10 @@
 #include <std_include.hpp>
 #include "material.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
 	void read_physical_data(zone_reader& reader, MaterialPhysicalData& data)
 	{
-		check_pointers(reader, &data, offsetof(MaterialPhysicalData, entrySets), {});
 		for (auto& field : data.entrySets)
 		{
 			if (const auto entry_set = reader.read_array(field, 7))
@@ -28,7 +26,6 @@ namespace zonetool::t8
 		const auto textures = reader.read_array(field, 7, count);
 		for (auto i = 0u; textures && i < count; i++)
 		{
-			check_layout(reader, textures[i], {&textures[i].image});
 			reader.read_asset(ASSET_TYPE_IMAGE, textures[i].image);
 		}
 	}

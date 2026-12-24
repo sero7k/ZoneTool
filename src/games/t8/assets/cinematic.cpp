@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "cinematic.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -31,7 +30,6 @@ namespace zonetool::t8
 
 	void cinematic_camera::read(zone_reader&, CinematicCamera*)
 	{
-
 	}
 
 	void cinematic_sequence::read(zone_reader& reader, CinematicSequence* asset)

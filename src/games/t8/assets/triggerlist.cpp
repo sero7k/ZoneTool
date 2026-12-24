@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "triggerlist.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -11,7 +10,6 @@ namespace zonetool::t8
 			const auto groups = reader.read_array(field, 7, count);
 			for (auto i = 0ull; groups && i < count; i++)
 			{
-				check_layout(reader, groups[i], {&groups[i].entries});
 				const auto entries = reader.read_array(groups[i].entries, 7, groups[i].entryCount);
 				for (auto j = 0u; entries && j < groups[i].entryCount; j++)
 				{
@@ -22,7 +20,6 @@ namespace zonetool::t8
 					}
 
 					const auto is_string = entry.type == TRIGGER_ENTRY_TYPE_STRING;
-					check_layout(reader, entry, {&entry.key, is_string ? &entry.value.string : nullptr});
 					reader.read_string(entry.key);
 					if (is_string)
 					{
@@ -73,7 +70,6 @@ namespace zonetool::t8
 
 	void trigger_list::read(zone_reader& reader, TriggerList* asset)
 	{
-		check_layout(reader, *asset, {&asset->models, &asset->hulls, &asset->slabs, &asset->groups});
 		reader.read_array(asset->models, 3, asset->modelCount);
 		reader.read_array(asset->hulls, 3, asset->hullCount);
 		reader.read_array(asset->slabs, 3, asset->slabCount);
@@ -87,7 +83,6 @@ namespace zonetool::t8
 
 	void entity_list::read(zone_reader& reader, EntityList* asset)
 	{
-		check_layout(reader, *asset, {&asset->groups});
 		read_groups(reader, asset->groups, asset->groupCount);
 	}
 

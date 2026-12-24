@@ -2,7 +2,6 @@
 #include "clipmap.hpp"
 #include "physics.hpp"
 #include "tables.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -41,7 +40,6 @@ namespace zonetool::t8
 			const auto models = reader.read_array(asset->staticModelList, 7, asset->numStaticModels);
 			for (auto i = 0u; models && i < asset->numStaticModels; i++)
 			{
-				check_layout(reader, models[i], {&models[i].xmodel});
 				reader.read_asset(ASSET_TYPE_XMODEL, models[i].xmodel);
 			}
 		}

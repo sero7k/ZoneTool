@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "store.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -103,7 +102,6 @@ namespace zonetool::t8
 
 	void sku::read(zone_reader&, Sku*)
 	{
-
 	}
 
 	void storage_file::read(zone_reader& reader, StorageFile* asset)

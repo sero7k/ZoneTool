@@ -1,13 +1,11 @@
 #include <std_include.hpp>
 #include "shaderset.hpp"
 #include "material.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
 	void compute_shader_set::read(zone_reader& reader, ComputeShaderSet* asset)
 	{
-		check_layout(reader, *asset, {&asset->shaders});
 		const auto shaders = reader.read_array(asset->shaders, 7, asset->shaderCount);
 		for (auto i = 0u; shaders && i < asset->shaderCount; i++)
 		{

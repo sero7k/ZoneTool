@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "rawfile.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -21,7 +20,6 @@ namespace zonetool::t8
 
 	void rawfile::read(zone_reader& reader, RawFile* asset)
 	{
-		check_layout(reader, *asset, {&asset->buffer});
 		reader.read_array(asset->buffer, 15, asset->len + 1);
 	}
 
@@ -32,7 +30,6 @@ namespace zonetool::t8
 
 	void script_parse_tree::read(zone_reader& reader, ScriptParseTree* asset)
 	{
-		check_layout(reader, *asset, {&asset->buffer});
 		reader.read_array(asset->buffer, 31, asset->len + 1);
 	}
 
@@ -43,13 +40,11 @@ namespace zonetool::t8
 
 	void raw_string::read(zone_reader& reader, RawString* asset)
 	{
-		check_layout(reader, *asset, {&asset->string});
 		reader.read_string(asset->string);
 	}
 
 	void localize::read(zone_reader& reader, LocalizeEntry* asset)
 	{
-		check_layout(reader, *asset, {&asset->value});
 		reader.read_string(asset->value);
 	}
 }

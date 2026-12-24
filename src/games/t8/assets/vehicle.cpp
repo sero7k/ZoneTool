@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "vehicle.hpp"
-#include "../zone/layout_check.hpp"
 
 namespace zonetool::t8
 {
@@ -99,11 +98,18 @@ namespace zonetool::t8
 	void vehicle_sound_def::read(zone_reader& reader, VehicleSoundDef* asset)
 	{
 		reader.read_string(asset->unknown388);
-		reader.read_string(asset->unknown760);
-		reader.read_string(asset->unknownA80);
-		if (const auto unknown_a88 = reader.read_array(asset->unknownA88, 7))
+		for (auto& entry : asset->unknown760)
 		{
-			reader.read_string(unknown_a88->unknown0);
+			reader.read_string(entry.unknown0);
+		}
+
+		for (auto& entry : asset->unknownA80)
+		{
+			reader.read_string(entry.unknown0);
+			if (const auto unknown8 = reader.read_array(entry.unknown8, 7))
+			{
+				reader.read_string(unknown8->unknown0);
+			}
 		}
 	}
 }
