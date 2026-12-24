@@ -1208,8 +1208,9 @@ namespace zonetool::t9::converter::t7::sun
 			const auto get_exposure_light = [&](const float light)
 			{
 				const auto metered = apply_meter(light, state);
-				const auto above_lowest = std::clamp(std::log2(metered / lowest_light) * 0.5f, 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
-				return metered * std::lerp(1.0f, get_look().exposure, above_lowest);
+				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), get_look().exposure, get_look().shade_limit);
+				const auto above_lowest = std::clamp(std::log2(metered / lowest_light), 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
+				return metered * std::lerp(1.0f, shade, above_lowest);
 			};
 
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
@@ -1967,7 +1968,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			settings.exposureEvMin = state.exposureEvMin + meter_offset;
-			settings.exposureEvMax = state.exposureEvMax + std::log2(get_look().exposure) + meter_offset; // the probes hold the factor
+			settings.exposureEvMax = state.exposureEvMax + std::log2(get_look().shade_limit) + meter_offset; // the probes hold the factor
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
