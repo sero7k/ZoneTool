@@ -123,10 +123,30 @@ namespace zonetool::t8::converter::t9::fx
 			}
 		}
 
+		const Klf* find_flare(const FxElemDef& elem) // the element holds the guid, a flare of another zone is not in it
+		{
+			if (const auto* klf = klf::resolve(elem.extended.klf); klf && klf->entryCount)
+			{
+				return klf;
+			}
+
+			GUID guid{};
+			std::memcpy(&guid, &elem.visuals, sizeof(guid));
+			const auto name = std::format("{:08x}-{:04x}-{:04x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}", guid.Data1, guid.Data2, guid.Data3,
+				guid.Data4[0], guid.Data4[1], guid.Data4[2], guid.Data4[3], guid.Data4[4], guid.Data4[5], guid.Data4[6], guid.Data4[7]);
+			const Klf* result = nullptr;
+			db_enum_assets(ASSET_TYPE_KLF, [&](void* header)
+			{
+				const auto* klf = static_cast<const Klf*>(header);
+				result = klf->name && klf->entryCount && klf->name == name ? klf : result;
+			});
+			return result;
+		}
+
 		void convert_flare(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets) // guid, direction, radius
 		{
 			std::memcpy(&converted.visuals, &elem.visuals, offsetof(target::FxElemDef, flareRadius) + sizeof(converted.flareRadius));
-			converted.extended.klf = klf::convert(klf::resolve(elem.extended.klf), assets);
+			converted.extended.klf = klf::convert(find_flare(elem), assets);
 		}
 
 		void convert_visuals(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets)
