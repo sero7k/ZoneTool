@@ -2775,9 +2775,10 @@ namespace zonetool::t8
 		std::uint32_t unknown14;
 		std::uint32_t unknown18;
 		std::int32_t msecLife;
-		std::uint16_t unknown20;
+		std::int32_t unknown20;
 		std::uint16_t elemDefCounts[3];
-		std::uint64_t unknown28;
+		std::uint16_t unknown2A;
+		std::uint32_t unknown2C;
 		FxElemDef* elemDefs;
 		char unknown38[0x68];
 	};

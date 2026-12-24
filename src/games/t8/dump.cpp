@@ -193,14 +193,6 @@ namespace zonetool::t8
 			return text;
 		}
 
-		void write_payload(const loaded_zone& zone)
-		{
-			filesystem::file file(std::format("{}.payload", zone.name));
-			file.open("wb");
-			file.write(zone.file.payload);
-			file.close();
-		}
-
 		void write_asset_list(const loaded_zone& zone)
 		{
 			filesystem::file file(std::format("{}.csv", zone.name));
@@ -220,7 +212,6 @@ namespace zonetool::t8
 		filesystem::set_zone_folder(zone_folder);
 		filesystem::set_fastfile(zone_path.stem().string());
 		const auto zone = open_zone(zone_path);
-		write_payload(*zone);
 
 		std::string error;
 		try
