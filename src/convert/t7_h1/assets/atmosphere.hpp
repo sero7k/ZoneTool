@@ -2,8 +2,17 @@
 
 #include "gfxworld.hpp"
 
+#include <iw7_h1/include.hpp>
+#include <iw7_h1/assets/vision.hpp>
+
 namespace zonetool::t7::converter::h1::atmosphere
 {
+	struct lightset
+	{
+		std::string name;
+		zonetool::iw7::converter::h1::vision::tonemap_set tonemap;
+	};
+
 	struct exposure_volume
 	{
 		float mins[3];

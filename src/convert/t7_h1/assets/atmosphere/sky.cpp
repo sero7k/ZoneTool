@@ -32,12 +32,6 @@ namespace zonetool::t7::converter::h1::atmosphere::sky
 
 		std::optional<std::optional<converted_sky>> map_sky; // no value: not converted yet
 
-		struct sky_source
-		{
-			const GfxSkyBox* box;
-			const GfxGlobalLightSettings* sun;
-		};
-
 		struct panorama
 		{
 			std::size_t width;

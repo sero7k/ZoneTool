@@ -10,19 +10,11 @@ namespace zonetool::t7::converter::h1::aipaths
 
 	namespace
 	{
-		using vec3 = std::array<float, 3>;
 		using cell = std::pair<int, int>;
 
 		constexpr std::size_t max_nodes = 4000;
 
 		std::vector<vec3> origins;
-
-		struct path_node
-		{
-			vec3 origin;
-			std::vector<std::size_t> links;
-			std::size_t group;
-		};
 
 		float distance_2d(const vec3& a, const vec3& b)
 		{

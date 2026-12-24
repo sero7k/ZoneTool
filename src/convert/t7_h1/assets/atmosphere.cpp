@@ -74,12 +74,6 @@ namespace zonetool::t7::converter::h1::atmosphere
 			"tonemaplockautoexposureadjust", "mdao", "ssaomode",
 		};
 
-		struct lightset
-		{
-			std::string name;
-			stage::vision::tonemap_set tonemap;
-		};
-
 		using setting_row = std::pair<std::string_view, std::function<float(const stage::vision::tonemap_set&)>>;
 
 		const std::vector<setting_row>& exposure_settings()

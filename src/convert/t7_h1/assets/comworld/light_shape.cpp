@@ -68,26 +68,6 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			return std::sqrt(area / std::numbers::pi);
 		}
 
-		struct sample
-		{
-			double weight;
-			double target;
-			double distance_sq;
-			double depth;
-			double cone_cos;
-		};
-
-		struct shape
-		{
-			double radius;
-			double fade_begin;
-			double fade_end;
-			double cos_outer;
-			double cos_inner;
-			int exponent;
-			double power;
-		};
-
 		double get_level(const shape& light, const sample& s, const bool is_spot) // lmo_sm_lmpb_l0s, lmo_sm_lmpb_l0o
 		{
 			const auto window = (s.distance_sq + 1.0) / (light.radius * light.radius) - 1.0;
