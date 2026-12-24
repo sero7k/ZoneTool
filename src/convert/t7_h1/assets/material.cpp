@@ -483,7 +483,13 @@ namespace zonetool::t7::converter::h1::material
 
 			const auto begin = std::cos(DirectX::XMConvertToRadians(angles[0]));
 			const auto end = std::cos(DirectX::XMConvertToRadians(angles[1]));
-			const auto scale = 1.0f / (begin * begin - end * end);
+			const auto range = begin * begin - end * end;
+			if (std::abs(range) < 1e-6f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto scale = 1.0f / range;
 			return {scale, 1.0f - begin * begin * scale};
 		}
 

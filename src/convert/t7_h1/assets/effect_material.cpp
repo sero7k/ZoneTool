@@ -69,7 +69,13 @@ namespace zonetool::t7::converter::h1::material
 			};
 
 			const auto begin = squared_cosine(elem->falloffBeginAngle);
-			const auto scale = 1.0f / (begin - squared_cosine(elem->falloffEndAngle));
+			const auto range = begin - squared_cosine(elem->falloffEndAngle);
+			if (std::abs(range) < 1e-6f)
+			{
+				return {0.0f, 0.0f, 0.0f, 1.0f};
+			}
+
+			const auto scale = 1.0f / range;
 			return {0.0f, 0.0f, scale, 1.0f - begin * scale};
 		}
 
