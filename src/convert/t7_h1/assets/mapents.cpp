@@ -7,6 +7,8 @@
 #include <h1/assets/mapents.hpp>
 #include <h1/assets/netconststrings.hpp>
 
+#include <utils/string.hpp>
+
 #include <xsk/gsc/engine/h1.hpp>
 
 namespace zonetool::t7::converter::h1::mapents
@@ -40,7 +42,7 @@ namespace zonetool::t7::converter::h1::mapents
 				result += "{\n";
 				for (const auto& pair : ent.keys)
 				{
-					result += std::format("{} \"{}\"\n", context->token_id(pair.key), pair.value);
+					result += std::format("{} \"{}\"\n", context->token_id(utils::string::to_lower(pair.key)), pair.value);
 				}
 
 				result += "}\n";
