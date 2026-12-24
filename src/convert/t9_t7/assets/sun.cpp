@@ -863,45 +863,45 @@ namespace zonetool::t9::converter::t7::sun
 
 		struct light_grid // T9 picture: the three axes side by side, the positive directions in the first half of the depth
 		{
-			DirectX::ScratchImage texels;
+			DirectX::ScratchImage pixels;
+			unsigned int level;
 			unsigned int dims[3];
 			unsigned int offset[3];
 		};
 
-		std::optional<light_grid> load_light_grid(const LightingImageTriple& levels, const unsigned int max_cells)
+		std::optional<light_grid> load_light_grid(const LightingImageTriple& levels, const unsigned int first_level)
 		{
-			for (const auto* image : levels.images) // the grid at full, half and quarter size
+			for (auto level = first_level; level < 3; level++) // the grid at full, half and quarter size
 			{
+				const auto* image = levels.images[level];
 				if (!image || image->mapType != MAPTYPE_3D)
 				{
 					continue;
 				}
 
-				light_grid grid{{}, {image->width / 3u, image->height, image->depth / 2u}, {}};
-				if (image != levels.images[2] && grid.dims[0] * grid.dims[1] * grid.dims[2] > max_cells)
+				auto pixels = zonetool::t9::load_image(image);
+				if (pixels && pixels->GetMetadata().width == image->width)
 				{
-					continue;
-				}
-
-				const auto pixels = zonetool::t9::load_image(image);
-				if (pixels && pixels->GetMetadata().width == image->width && SUCCEEDED(DirectX::Decompress(pixels->GetImages(), pixels->GetImageCount(), pixels->GetMetadata(),
-					DXGI_FORMAT_R32G32B32A32_FLOAT, grid.texels)))
-				{
-					return grid;
+					return light_grid{std::move(*pixels), level, {image->width / 3u, image->height, image->depth / 2u}, {}};
 				}
 			}
 
 			return {};
 		}
 
-		void fill_buried_cells(light_grid& grid) // TODO: T9 cell validity, the coarse map grid holds black cells below the ground
+		std::size_t get_cell_count(const light_grid& grid)
 		{
-			for (auto z = grid.dims[2] - 1; z-- > 0;)
+			return static_cast<std::size_t>(grid.dims[0]) * grid.dims[1] * grid.dims[2];
+		}
+
+		void fill_buried_cells(const DirectX::ScratchImage& texels, const unsigned int depth) // TODO: T9 cell validity, the coarse map grid holds black cells below the ground
+		{
+			for (auto z = depth - 1; z-- > 0;)
 			{
-				for (const auto half : {0u, grid.dims[2]})
+				for (const auto half : {0u, depth})
 				{
-					const auto& slice = *grid.texels.GetImage(0, 0, half + z);
-					const auto& above = *grid.texels.GetImage(0, 0, half + z + 1);
+					const auto& slice = *texels.GetImage(0, 0, half + z);
+					const auto& above = *texels.GetImage(0, 0, half + z + 1);
 					for (auto i = 0u; i < slice.width * slice.height; i++)
 					{
 						auto* cell = reinterpret_cast<float*>(slice.pixels) + i * 4;
@@ -980,11 +980,17 @@ namespace zonetool::t9::converter::t7::sun
 			auto depth = 0u;
 			for (auto* grid : order)
 			{
+				const unsigned int size[] = {(grid->dims[0] + 3) / 4 * 4, (grid->dims[1] + 3) / 4 * 4, grid->dims[2]}; // whole BC6H blocks
+				if (size[0] > width || size[1] > height)
+				{
+					return std::numeric_limits<unsigned int>::max();
+				}
+
 				std::optional<atlas_tower> place;
 				auto z = 0u;
 				for (auto slab = slabs.begin(); slab != slabs.end() && !place; ++slab)
 				{
-					place = find_atlas_place(*slab, grid->dims, width, height);
+					place = find_atlas_place(*slab, size, width, height);
 					z = slab->z;
 				}
 
@@ -992,7 +998,7 @@ namespace zonetool::t9::converter::t7::sun
 				{
 					z = depth;
 					slabs.push_back({z, grid->dims[2], {}, {}});
-					place = find_atlas_place(slabs.back(), grid->dims, width, height);
+					place = find_atlas_place(slabs.back(), size, width, height);
 					depth += grid->dims[2];
 				}
 
@@ -1015,11 +1021,12 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			std::fill_n(dims, 3, 0u);
 			std::ranges::stable_sort(order, std::ranges::greater(), [](const light_grid* grid) { return std::tuple(grid->dims[2], grid->dims[1], grid->dims[0]); });
 			const auto largest_depth = 1024u; // both directions share the 2048 of a D3D11 volume
-			for (const auto width : {128u, 192u, 256u, 384u, 512u})
+			for (const auto width : {128u, 192u, 256u, 384u, 512u, 768u, 1024u})
 			{
-				for (const auto height : {128u, 192u, 256u, 384u})
+				for (const auto height : {128u, 192u, 256u, 384u, 512u, 768u})
 				{
 					const auto depth = pack_light_grids(order, width, height);
 					if (depth <= largest_depth && (!dims[0] || static_cast<std::size_t>(width) * height * depth < static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]))
@@ -1031,7 +1038,61 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			pack_light_grids(order, dims[0], dims[1]);
+			if (dims[0])
+			{
+				pack_light_grids(order, dims[0], dims[1]);
+			}
+		}
+
+		std::vector<std::optional<light_grid>> load_light_grids(const LightingImageTripleList& triples, const unsigned int count, unsigned int* dims)
+		{
+			const std::size_t largest_size = 248 * 280 * 608 * 3; // bytes of the stock volume of mp_redwood
+			std::vector<std::optional<light_grid>> grids(count);
+			for (auto i = 0u; triples.triples && i < count && i < triples.tripleCount; i++)
+			{
+				grids[i] = load_light_grid(triples.triples[i], 0);
+			}
+
+			while (true)
+			{
+				pack_light_grids(grids, dims);
+				std::optional<light_grid>* largest = nullptr;
+				for (auto& grid : grids)
+				{
+					if (grid && grid->level < 2 && (!largest || get_cell_count(*grid) > get_cell_count(**largest)))
+					{
+						largest = &grid;
+					}
+				}
+
+				const auto fits = dims[0] && static_cast<std::size_t>(dims[0]) * dims[1] * dims[2] * 6 <= largest_size;
+				if (fits || !largest)
+				{
+					return grids;
+				}
+
+				*largest = load_light_grid(triples.triples[largest - grids.data()], (*largest)->level + 1);
+			}
+		}
+
+		std::string compress_probe_volume(const std::vector<std::uint32_t>& texels, const unsigned int* dims)
+		{
+			DirectX::ScratchImage slices;
+			const auto slice_size = static_cast<std::size_t>(dims[0]) * dims[1];
+			if (FAILED(slices.Initialize2D(DXGI_FORMAT_R16G16B16A16_FLOAT, dims[0], dims[1], texels.size() / slice_size, 1)))
+			{
+				return {};
+			}
+
+			for (auto i = 0u; i < texels.size(); i++)
+			{
+				const auto color = DirectX::PackedVector::XMLoadFloat3PK(reinterpret_cast<const DirectX::PackedVector::XMFLOAT3PK*>(&texels[i]));
+				const auto& slice = *slices.GetImage(0, i / slice_size, 0);
+				DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(slice.pixels) + i % slice_size, DirectX::XMVectorSetW(color, 1.0f));
+			}
+
+			const auto blocks = image_compress::compress(slices, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+			return blocks ? std::string(reinterpret_cast<const char*>(blocks->GetPixels()), blocks->GetPixelsSize()) : std::string();
 		}
 
 		probe_volume native_volume;
@@ -1070,21 +1131,11 @@ namespace zonetool::t9::converter::t7::sun
 				map_box.size_min[axis] = map_box.size_max[axis] = half;
 			}
 
-			std::vector<std::optional<light_grid>> grids(probes.localReflectionProbeCount + 1);
-			for (auto i = 0u; triples.triples && i < grids.size() && i < triples.tripleCount; i++)
-			{
-				grids[i] = load_light_grid(triples.triples[i], 48000); // about 100 MB for Standoff, T9 holds 11 million cells
-			}
-
-			if (!grids.empty() && grids[0])
-			{
-				fill_buried_cells(*grids[0]);
-			}
-
 			unsigned int dims[3]{};
-			pack_light_grids(grids, dims);
+			const auto grids = load_light_grids(triples, probes.localReflectionProbeCount + 1, dims);
 			const auto loaded = static_cast<unsigned int>(std::ranges::count_if(grids, [](const auto& grid) { return grid.has_value(); }));
-			if (!loaded)
+			const auto full = static_cast<unsigned int>(std::ranges::count_if(grids, [](const auto& grid) { return grid && grid->level == 0; }));
+			if (!loaded || !dims[0])
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": no T9 light grid picture (%llu records), the probe volumes stay neutral", map_name.data(), static_cast<unsigned long long>(triples.tripleCount));
 				return;
@@ -1101,7 +1152,9 @@ namespace zonetool::t9::converter::t7::sun
 			for (auto i = 0u; i < grids.size(); i++)
 			{
 				auto& probe = probes.configs[i];
-				if (!grids[i])
+				DirectX::ScratchImage light_cells;
+				if (!grids[i] || FAILED(DirectX::Decompress(grids[i]->pixels.GetImages(), grids[i]->pixels.GetImageCount(), grids[i]->pixels.GetMetadata(),
+					DXGI_FORMAT_R32G32B32A32_FLOAT, light_cells)))
 				{
 					std::fill_n(probe.volumeCoordMul, 3, 0.0f);
 					std::fill_n(probe.volumeCoordAdd, 3, 0.0f);
@@ -1109,11 +1162,16 @@ namespace zonetool::t9::converter::t7::sun
 				}
 
 				const auto& grid = *grids[i];
+				if (i == 0)
+				{
+					fill_buried_cells(light_cells, grid.dims[2]);
+				}
+
 				const auto light = group.images && i < group.imageCount ? get_probe_light(group.images[i]) : std::nullopt;
 				auto sum = 0.0f;
 				for (auto z = 0u; z < grid.dims[2] * 2; z++)
 				{
-					const auto& slice = *grid.texels.GetImage(0, 0, z);
+					const auto& slice = *light_cells.GetImage(0, 0, z);
 					const auto negative = z / grid.dims[2];
 					for (auto y = 0u; y < grid.dims[1]; y++)
 					{
@@ -1151,15 +1209,16 @@ namespace zonetool::t9::converter::t7::sun
 			std::string data;
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				const auto size = static_cast<unsigned int>(texels[axis].size() * sizeof(std::uint32_t));
-				data.append(reinterpret_cast<const char*>(texels[axis].data()), size);
+				const auto blocks = compress_probe_volume(texels[axis], dims);
+				const auto size = static_cast<unsigned int>(blocks.size());
+				data += blocks;
 				*images[axis] = make_buffer_image(std::format("volume0_state0_probe_{}_texture_{}", axes[axis], map_name), target::MAPTYPE_3D, target::IMG_CATEGORY_LIGHTMAP,
-					DXGI_FORMAT_R11G11B10_FLOAT, dims[0], dims[1], dims[2] * 2, 1, size, allocator);
+					DXGI_FORMAT_BC6H_UF16, dims[0], dims[1], dims[2] * 2, 1, size, allocator);
 			}
 
 			volume.probeVolumes[0].pixelData = make_buffer(volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, data, false, allocator);
-			ZONETOOL_INFO("gfxworld \"%s\": probe volumes %ux%ux%u from %u of %zu T9 light grids, mean over the cube light %g..%g, map box %g %g %g half size %g %g %g",
-				map_name.data(), dims[0], dims[1], dims[2] * 2, loaded, grids.size(), lowest, highest, map_box.origin[0], map_box.origin[1], map_box.origin[2], map_box.size_min[0],
+			ZONETOOL_INFO("gfxworld \"%s\": probe volumes %ux%ux%u from %u of %zu T9 light grids, %u of them at full size, mean over the cube light %g..%g, map box %g %g %g half size %g %g %g",
+				map_name.data(), dims[0], dims[1], dims[2] * 2, loaded, grids.size(), full, lowest, highest, map_box.origin[0], map_box.origin[1], map_box.origin[2], map_box.size_min[0],
 				map_box.size_min[1], map_box.size_min[2]);
 		}
 

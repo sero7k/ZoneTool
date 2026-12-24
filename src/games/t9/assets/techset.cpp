@@ -119,6 +119,10 @@ namespace zonetool::t9
 					if (program)
 					{
 						text += std::format("\tpass {} program {}: {} bytes\n", pass_index, program_index, program->bytecodeSize);
+						filesystem::file shader(std::format("techsets/{}/{}_{}_{}.cso", xhash_name(asset->name), i, pass_index, program_index));
+						shader.open("wb");
+						shader.write(program->bytecode, program->bytecodeSize, 1);
+						shader.close();
 					}
 				}
 			}
