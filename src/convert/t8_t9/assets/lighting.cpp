@@ -12,8 +12,8 @@ namespace zonetool::t8::converter::t9::lighting
 		void convert_light(const ComPrimaryLight& source, target::ComPrimaryLight& converted)
 		{
 			std::ranges::copy(source.projection, converted.projection);
-			converted.type = static_cast<target::ComPrimaryLightType>(source.type);
-			converted.isBoxed = true; // every T8 light has its box
+			converted.type = target::COM_PRIMARY_LIGHT_TYPE_SPOT; // both T8 types store intensity: color / distance^2 (deferred light shader 0c81e1e40f67f6f1)
+			converted.isBoxed = !source.isUnboxed;
 			converted.coneEnabled = true;
 			std::ranges::copy(source.origin, converted.origin);
 			std::ranges::copy(source.dir, converted.dir);
@@ -25,6 +25,8 @@ namespace zonetool::t8::converter::t9::lighting
 			converted.cosHalfFovOuter = source.cosHalfFovOuter;
 			converted.feather = source.feather;
 			converted.radius = source.radius;
+			converted.fade = 1.0f; // 1 / distance^2 - 1 / radius^2
+			converted.apexOffset[0] = source.apexOffset;
 			std::ranges::copy(source.emitterSize, converted.emitterSize);
 			std::ranges::copy(source.boxMax, converted.boxMax);
 			std::ranges::copy(source.boxMin, converted.boxMin);
@@ -32,9 +34,9 @@ namespace zonetool::t8::converter::t9::lighting
 			std::ranges::copy(source.boxMinRamp, converted.boxMinRamp);
 			converted.shadowNear = 1.0f;
 			converted.shadowMapSize = 512;
-			converted.shadowMode = 1;
+			converted.shadowMode = source.castsShadow;
 			std::memcpy(converted.cookieTransform, source.cookieTransform, sizeof(converted.cookieTransform));
-			converted.castsShadow = true;
+			converted.castsShadow = source.castsShadow;
 			std::ranges::copy(source.boundsMin, converted.boundsMin);
 			std::ranges::copy(source.boundsMax, converted.boundsMax);
 			converted.colorScale = 1.0f;
