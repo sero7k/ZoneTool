@@ -409,6 +409,19 @@ namespace zonetool::iw7::converter::h1::techset::native
 			});
 		}
 
+		void read_post_sun_scene(const target::MaterialPass& pass)
+		{
+			const auto count = pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount;
+			for (auto& arg : std::span(pass.args, count))
+			{
+				if ((arg.type == target::MTL_ARG_CODE_TEXTURE || arg.type == target::MTL_ARG_CODE_SAMPLER) &&
+					arg.u.codeSampler == target::TEXTURE_SRC_CODE_RESOLVED_SCENE)
+				{
+					arg.u.codeSampler = target::TEXTURE_SRC_CODE_RESOLVED_POST_SUN;
+				}
+			}
+		}
+
 		bool reads_layer_data(const target::MaterialPass& pass)
 		{
 			if (!pass.vertexDecl)
@@ -460,7 +473,14 @@ namespace zonetool::iw7::converter::h1::techset::native
 			for (auto i = 0u; i < pass_count; i++)
 			{
 				result->passArray[i] = convert_pass(technique->passArray[i], h1_slot, options);
-				result->hdr.flags |= reads_scene(result->passArray[i]) ? get_scene_flag(options) : 0;
+				if (reads_scene(result->passArray[i]))
+				{
+					result->hdr.flags |= get_scene_flag(options);
+					if (result->hdr.flags & target::MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN)
+					{
+						read_post_sun_scene(result->passArray[i]);
+					}
+				}
 				result->hdr.flags |= reads_layer_data(result->passArray[i]) ? target::MTL_TECHFLAG_WORLD_VERTEX_FORMAT : 0;
 			}
 
