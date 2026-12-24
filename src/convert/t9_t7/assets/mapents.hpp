@@ -99,6 +99,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::array<float, 3> parse_origin(std::string_view text);
 	std::vector<entity> find_objectives(const EntityList* entities, const TriggerList* triggers);
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
+	std::string find_lut_name(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
 	std::vector<destructible_prop> find_destructible_props(const EntityList* entities);
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities);

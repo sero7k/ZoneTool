@@ -1066,6 +1066,19 @@ namespace zonetool::t9::converter::t7::mapents
 		return sounds;
 	}
 
+	std::string find_lut_name(const EntityList* entities)
+	{
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "classname") == "worldspawn")
+			{
+				return std::string(find_value(entity, "lutmaterial"));
+			}
+		}
+
+		return {};
+	}
+
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities)
 	{
 		std::vector<std::array<float, 3>> corners;
