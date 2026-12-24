@@ -190,6 +190,11 @@ namespace zonetool::t7::converter::h1::world_light
 		return this->height_;
 	}
 
+	unsigned int lightmap_atlas::get_page_count() const
+	{
+		return this->page_count_;
+	}
+
 	const std::vector<lightmap_chart>& lightmap_atlas::get_charts() const
 	{
 		return this->charts_;
@@ -406,46 +411,114 @@ namespace zonetool::t7::converter::h1::world_light
 		});
 	}
 
+	float lightmap_atlas::size_charts(const float scale)
+	{
+		std::uint64_t area{};
+		for (auto& chart : this->charts_)
+		{
+			const std::array size{chart.maxs[0] - chart.mins[0], chart.maxs[1] - chart.mins[1]};
+			const auto extent = std::max(size[0], size[1]);
+			const auto texel_size = chart.probe_spacing < 65536.0f ? chart.probe_spacing * 0.25f * scale : extent;
+			chart.texel_size = std::max({texel_size, 4.0f * scale, extent / 1024.0f});
+			chart.width = static_cast<unsigned int>(std::ceil(size[0] / chart.texel_size)) + 1 + 2 * margin;
+			chart.height = static_cast<unsigned int>(std::ceil(size[1] / chart.texel_size)) + 1 + 2 * margin;
+			area += static_cast<std::uint64_t>(chart.width) * chart.height;
+		}
+
+		return static_cast<float>(static_cast<double>(area) / (static_cast<double>(width) * max_height));
+	}
+
 	void lightmap_atlas::fit_charts()
 	{
-		for (auto scale = 1.0f; !this->charts_.empty(); scale *= 1.05f)
+		constexpr auto coarsest_scale = 4.0f / 0.9f; // texels per probe
+		if (this->charts_.empty())
 		{
-			std::uint64_t area{};
-			for (auto& chart : this->charts_)
-			{
-				const std::array size{chart.maxs[0] - chart.mins[0], chart.maxs[1] - chart.mins[1]};
-				const auto extent = std::max(size[0], size[1]);
-				const auto texel_size = chart.probe_spacing < 65536.0f ? chart.probe_spacing * 0.25f * scale : extent;
-				chart.texel_size = std::max({texel_size, 4.0f * scale, extent / 1024.0f});
-				chart.width = static_cast<unsigned int>(std::ceil(size[0] / chart.texel_size)) + 1 + 2 * margin;
-				chart.height = static_cast<unsigned int>(std::ceil(size[1] / chart.texel_size)) + 1 + 2 * margin;
-				area += static_cast<std::uint64_t>(chart.width) * chart.height;
-			}
+			return;
+		}
 
-			if (scale > 65536.0f)
+		for (auto page_count = 1u; page_count <= max_pages; page_count++)
+		{
+			for (auto scale = 1.0f; page_count == max_pages || scale <= coarsest_scale; scale *= 1.05f)
 			{
-				ZONETOOL_FATAL("lightmap: %zu charts do not fit %ux%u texels", this->charts_.size(), width, max_height);
-			}
+				const auto needed_pages = this->size_charts(scale);
+				if (scale > 65536.0f)
+				{
+					ZONETOOL_FATAL("lightmap: %zu charts do not fit %u pages of %ux%u texels", this->charts_.size(), max_pages, width, max_height);
+				}
 
-			if (area <= static_cast<std::uint64_t>(width) * max_height && this->pack_charts())
-			{
-				ZONETOOL_INFO("lightmap: %zu triangles in %zu charts, %ux%u, %.2f texels per probe, %.0f%% used", this->triangles_.size(),
-					this->charts_.size(), width, this->height_, 4.0f / scale, 100.0 * static_cast<double>(area) / (static_cast<double>(width) * this->height_));
-				return;
+				if (needed_pages <= static_cast<float>(page_count) && this->pack_charts(page_count))
+				{
+					ZONETOOL_INFO("lightmap: %zu triangles in %zu charts, %u pages of %ux%u, %.2f texels per probe", this->triangles_.size(),
+						this->charts_.size(), page_count, width, this->height_, 4.0f / scale);
+					return;
+				}
 			}
 		}
 	}
 
-	bool lightmap_atlas::pack_charts()
+	void lightmap_atlas::assign_pages(const unsigned int page_count)
 	{
 		std::vector<unsigned int> order(this->charts_.size());
 		std::iota(order.begin(), order.end(), 0u);
+		std::ranges::stable_sort(order, std::less{}, [&](const unsigned int index)
+		{
+			return this->triangles_[this->charts_[index].triangles.front()].surface;
+		});
+
+		const auto get_area = [&](const unsigned int index)
+		{
+			return static_cast<std::uint64_t>(this->charts_[index].width) * this->charts_[index].height;
+		};
+
+		const auto total = std::accumulate(order.begin(), order.end(), std::uint64_t{}, [&](const std::uint64_t sum, const unsigned int index)
+		{
+			return sum + get_area(index);
+		});
+
+		std::uint64_t used{};
+		for (const auto index : order)
+		{
+			this->charts_[index].page = static_cast<unsigned int>(used * page_count / total);
+			used += get_area(index);
+		}
+	}
+
+	bool lightmap_atlas::pack_charts(const unsigned int page_count)
+	{
+		this->assign_pages(page_count);
+		std::vector<unsigned int> heights(page_count);
+		iw7::parallel_for(page_count, [&](const std::uint32_t page, std::uint32_t)
+		{
+			heights[page] = this->pack_page(page);
+		});
+
+		if (std::ranges::contains(heights, 0u))
+		{
+			return false;
+		}
+
+		this->height_ = (std::ranges::max(heights) + 3) & ~3u;
+		this->page_count_ = page_count;
+		return true;
+	}
+
+	unsigned int lightmap_atlas::pack_page(const unsigned int page)
+	{
+		std::vector<unsigned int> order;
+		for (auto i = 0u; i < this->charts_.size(); i++)
+		{
+			if (this->charts_[i].page == page)
+			{
+				order.emplace_back(i);
+			}
+		}
+
 		std::ranges::stable_sort(order, std::greater{}, [&](const unsigned int index)
 		{
 			return std::pair(this->charts_[index].height, this->charts_[index].width);
 		});
 
-		auto used_height = 0u;
+		auto used_height = 1u;
 		std::vector<unsigned int> skyline(width);
 		std::vector<unsigned int> window(width); // sliding maximum
 		for (const auto index : order)
@@ -476,15 +549,14 @@ namespace zonetool::t7::converter::h1::world_light
 
 			if (chart.y + chart.height > max_height)
 			{
-				return false;
+				return 0;
 			}
 
 			std::fill_n(skyline.begin() + chart.x, chart.width, chart.y + chart.height);
 			used_height = std::max(used_height, chart.y + chart.height);
 		}
 
-		this->height_ = (used_height + 3) & ~3u;
-		return true;
+		return used_height;
 	}
 
 	std::vector<chart_sample> lightmap_atlas::rasterize(const lightmap_chart& chart, const unsigned int resolution) const
@@ -549,8 +621,6 @@ namespace zonetool::t7::converter::h1::world_light
 			auto part = surfaces[surface_index];
 			const auto source = std::exchange(part.vertices, {});
 			const auto indices = std::exchange(part.indices, {});
-			part.lightmap = 0;
-
 			auto is_first = true;
 			std::unordered_map<std::uint64_t, unsigned short> remap;
 			const auto finish_part = [&]
@@ -569,18 +639,37 @@ namespace zonetool::t7::converter::h1::world_light
 				remap.clear();
 			};
 
+			std::vector<unsigned int> order;
 			for (; first < this->triangles_.size() && this->triangles_[first].surface == surface_index; first++)
 			{
+				order.emplace_back(static_cast<unsigned int>(first));
+			}
+
+			const auto get_page = [&](const unsigned int triangle)
+			{
+				return this->charts_[this->chart_of_[triangle]].page;
+			};
+
+			std::ranges::stable_sort(order, std::less{}, get_page);
+			part.lightmap = static_cast<unsigned char>(get_page(order.front()));
+			for (const auto triangle : order)
+			{
+				if (get_page(triangle) != part.lightmap)
+				{
+					finish_part();
+					part.lightmap = static_cast<unsigned char>(get_page(triangle));
+				}
+
 				if (part.vertices.size() + 3 > std::numeric_limits<unsigned short>::max())
 				{
 					finish_part();
 				}
 
-				const auto& chart = this->charts_[this->chart_of_[first]];
+				const auto& chart = this->charts_[this->chart_of_[triangle]];
 				for (auto corner = 0u; corner < 3; corner++)
 				{
-					const auto index = indices[this->triangles_[first].first_index + corner];
-					const auto [itr, is_new] = remap.try_emplace(static_cast<std::uint64_t>(this->chart_of_[first]) << 32 | index,
+					const auto index = indices[this->triangles_[triangle].first_index + corner];
+					const auto [itr, is_new] = remap.try_emplace(static_cast<std::uint64_t>(this->chart_of_[triangle]) << 32 | index,
 						static_cast<unsigned short>(part.vertices.size()));
 					if (is_new)
 					{

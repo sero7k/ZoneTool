@@ -29,6 +29,7 @@ namespace zonetool::t7::converter::h1::world_light
 		unsigned int height;
 		unsigned int x;
 		unsigned int y;
+		unsigned int page;
 
 		std::array<float, 2> project(const vector3& position) const;
 		std::array<float, 2> get_texel(const vector3& position) const;
@@ -67,10 +68,12 @@ namespace zonetool::t7::converter::h1::world_light
 	public:
 		static constexpr auto width = 2048u;
 		static constexpr auto max_height = 2048u;
+		static constexpr auto max_pages = 4u;
 
 		lightmap_atlas(const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene);
 
 		unsigned int get_height() const;
+		unsigned int get_page_count() const;
 		const std::vector<lightmap_chart>& get_charts() const;
 		const lightmap_triangle& get_triangle(unsigned int index) const;
 		std::vector<chart_sample> rasterize(const lightmap_chart& chart, unsigned int resolution) const; // samples for each texel side
@@ -82,6 +85,7 @@ namespace zonetool::t7::converter::h1::world_light
 		std::vector<lightmap_chart> charts_;
 		std::vector<unsigned int> chart_of_;
 		unsigned int height_{};
+		unsigned int page_count_{};
 
 		void add_triangles(const std::vector<gfxworld::world_surface>& surfaces);
 		void build_charts();
@@ -90,7 +94,10 @@ namespace zonetool::t7::converter::h1::world_light
 		bool is_folded(const lightmap_chart& chart, float cell_size) const;
 		flat_triangle flatten(const lightmap_chart& chart, unsigned int triangle) const;
 		void measure_charts(const light_scene& scene);
+		float size_charts(float scale); // needed pages
 		void fit_charts();
-		bool pack_charts();
+		void assign_pages(unsigned int page_count);
+		bool pack_charts(unsigned int page_count);
+		unsigned int pack_page(unsigned int page); // used height, 0 if the page is too small
 	};
 }

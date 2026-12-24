@@ -129,7 +129,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return image;
 		}
 
-		std::optional<std::string> dump_secondary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene)
+		std::optional<std::string> dump_secondary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene, const unsigned int page)
 		{
 			auto image = make_image(DXGI_FORMAT_R32G32B32A32_FLOAT, atlas.width, atlas.get_height() * 2);
 			if (!image)
@@ -150,7 +150,13 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			std::atomic<std::uint64_t> texel_count{};
 			iw7::parallel_for(static_cast<std::uint32_t>(atlas.get_charts().size()), [&](const std::uint32_t index, std::uint32_t)
 			{
-				const auto samples = atlas.rasterize(atlas.get_charts()[index], 1);
+				const auto& chart = atlas.get_charts()[index];
+				if (chart.page != page)
+				{
+					return;
+				}
+
+				const auto samples = atlas.rasterize(chart, 1);
 				for (const auto& sample : samples)
 				{
 					const auto light = fit_light(get_point(atlas, surfaces, sample), scene);
@@ -161,11 +167,11 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 				texel_count += samples.size();
 			});
 
-			ZONETOOL_INFO("lightmap: %llu texels with light", texel_count.load());
-			return gfximage::dump_chain("*lightmap0_secondary", *image, DXGI_FORMAT_R16G16B16A16_FLOAT, target::TS_FUNCTION, target::IMG_CATEGORY_LIGHTMAP);
+			ZONETOOL_INFO("lightmap %u: %llu texels with light", page, texel_count.load());
+			return gfximage::dump_chain(std::format("*lightmap{}_secondary", page), *image, DXGI_FORMAT_R16G16B16A16_FLOAT, target::TS_FUNCTION, target::IMG_CATEGORY_LIGHTMAP);
 		}
 
-		std::optional<std::string> dump_primary(const lightmap_atlas& atlas, const light_scene& scene)
+		std::optional<std::string> dump_primary(const lightmap_atlas& atlas, const light_scene& scene, const unsigned int page)
 		{
 			const auto width = atlas.width * sun_resolution;
 			auto image = make_image(DXGI_FORMAT_R8_UNORM, width, atlas.get_height() * sun_resolution);
@@ -176,7 +182,13 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 
 			iw7::parallel_for(static_cast<std::uint32_t>(atlas.get_charts().size()), [&](const std::uint32_t index, std::uint32_t)
 			{
-				for (const auto& sample : atlas.rasterize(atlas.get_charts()[index], sun_resolution))
+				const auto& chart = atlas.get_charts()[index];
+				if (chart.page != page)
+				{
+					return;
+				}
+
+				for (const auto& sample : atlas.rasterize(chart, sun_resolution))
 				{
 					const auto& triangle = atlas.get_triangle(sample.triangle);
 					const auto position = triangle.corners[0] * sample.weights[0] + triangle.corners[1] * sample.weights[1]
@@ -186,7 +198,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 				}
 			});
 
-			return gfximage::dump_chain("*lightmap0_primary", *image, DXGI_FORMAT_BC4_UNORM, target::TS_FUNCTION, target::IMG_CATEGORY_LIGHTMAP);
+			return gfximage::dump_chain(std::format("*lightmap{}_primary", page), *image, DXGI_FORMAT_BC4_UNORM, target::TS_FUNCTION, target::IMG_CATEGORY_LIGHTMAP);
 		}
 	}
 
@@ -198,17 +210,23 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return;
 		}
 
-		const auto primary = dump_primary(atlas, scene);
-		const auto secondary = dump_secondary(atlas, build.surfaces, scene);
-		if (!primary || !secondary)
+		std::vector<gfxworld::lightmap> lightmaps;
+		for (auto page = 0u; page < atlas.get_page_count(); page++)
 		{
-			ZONETOOL_WARNING("GfxWorld \"%s\" has no lightmap", build.source.map.data());
-			return;
+			const auto primary = dump_primary(atlas, scene, page);
+			const auto secondary = dump_secondary(atlas, build.surfaces, scene, page);
+			if (!primary || !secondary)
+			{
+				ZONETOOL_WARNING("GfxWorld \"%s\" has no lightmap", build.source.map.data());
+				return;
+			}
+
+			lightmaps.push_back({*primary, *secondary});
 		}
 
 		const auto surface_count = build.surfaces.size();
 		atlas.write_coordinates(build.surfaces);
-		build.lightmaps.push_back({*primary, *secondary});
+		build.lightmaps = std::move(lightmaps);
 		ZONETOOL_INFO("lightmap: %zu surfaces, %zu after the split", surface_count, build.surfaces.size());
 	}
 }
