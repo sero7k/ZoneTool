@@ -819,7 +819,7 @@ namespace zonetool::t9::converter::t7::material
 			if (field.name == "normalAdjustAndGloss")
 			{
 				const auto adjust = find_constant_value<std::array<float, 3>>(asset, instance, "normalAdjustAndPerceptualRoughness");
-				return adjust ? std::vector{(*adjust)[0], (*adjust)[1], image::roughness_to_gloss((*adjust)[2])} : std::vector<float>{};
+				return adjust ? std::vector{(*adjust)[0], (*adjust)[1], image::roughness_to_gloss((*adjust)[2]) / 17.0f} : std::vector<float>{};
 			}
 
 			if (field.name == "backsideGlossScale")
