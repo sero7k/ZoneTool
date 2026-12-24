@@ -1867,6 +1867,39 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld \"%s\": wind %g degrees, T9 speed %g, BO3 speed %g", world.baseName, volume.windDirection, wind->speed, volume.windSpeed);
 		}
 
+		void log_exposure_volumes(const GfxWorld* world, const char* name) // TODO: hint (CodLegacyClient, T9 0xc7815d0): category 11, BO3 has no such volumes
+		{
+			if (!world || !world->values14.values || !world->cellData.values1)
+			{
+				return;
+			}
+
+			const auto& cells = world->cellData;
+			const auto& category = cells.categories[11];
+			const auto count = static_cast<std::uint32_t>(category.counts[0] + category.counts[1] + category.counts[2] + category.counts[3]);
+			ZONETOOL_INFO("gfxworld \"%s\": %u exposure records, %u volumes, default %u", name, world->values14.count, count, category.defaultRecords[0]);
+			for (auto i = 0u; i < count && category.start + i < cells.values1Count; i++)
+			{
+				const auto entry = cells.values1[category.start + i];
+				const auto index = static_cast<std::uint32_t>(entry >> 2);
+				if ((entry & 3) != 3 || !cells.values5 || index >= cells.values5Count)
+				{
+					ZONETOOL_INFO("exposure volume %u: kind %d, number %u", i, entry & 3, index);
+					continue;
+				}
+
+				const auto* bytes = cells.values5[index];
+				const auto flags = *reinterpret_cast<const std::uint32_t*>(bytes);
+				const auto weight = reinterpret_cast<const float*>(bytes + 4)[11];
+				const auto record = reinterpret_cast<const std::uint16_t*>(bytes + 0x40)[11];
+				const auto* planes = reinterpret_cast<const float*>(bytes + 0x60);
+				const auto* values = record < world->values14.count ? reinterpret_cast<const float*>(world->values14.values[record]) : nullptr;
+				ZONETOOL_INFO("exposure volume %u: flags 0x%X weight %g record %u, EV %g..%g curve share %g, planes %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", i, flags,
+					weight, record, values ? values[4] : 0.0f, values ? values[5] : 0.0f, values ? values[6] : 0.0f, planes[0], planes[1], planes[2], planes[3], planes[4], planes[5], planes[6], planes[7],
+					planes[8], planes[9], planes[10], planes[11], planes[12], planes[13], planes[14], planes[15], planes[16], planes[17], planes[18], planes[19], planes[20], planes[21], planes[22], planes[23]);
+			}
+		}
+
 		void build_settings(target::GfxWorld& world, const Districts* asset, const GfxWorld* source, const EntityList* entities, utils::memory::allocator& allocator)
 		{
 			world.lightingFlags = 4; // stock
@@ -1913,6 +1946,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			display.trim = source && source->toneTrims.values && trim < source->toneTrims.count ? &source->toneTrims.values[trim] : nullptr;
 			display.color = source && source->colorRecords.values && color < source->colorRecords.count ? &source->colorRecords.values[color] : nullptr;
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
+			log_exposure_volumes(source, world.baseName);
 			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
 				source ? source->colorRecords.count : 0, display.grade_table);
 			if (const auto lut = material::dump_lut(world.baseName, mapents::find_lut_name(entities), display); !lut.empty())
