@@ -164,6 +164,17 @@ namespace zonetool::t7::surface_shader
 		return own && get_targets(own->shader) == 2;
 	}
 
+	std::optional<surface> find_scatter_decal(const Material* material)
+	{
+		const auto own = material ? find_gbuffer(material->techniqueSet) : std::nullopt;
+		if (!own || get_targets(own->shader) != 4)
+		{
+			return {};
+		}
+
+		return surface{own->shader, own->shader, own->technique, 4, true};
+	}
+
 	std::optional<forward_surface> find_forward(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;

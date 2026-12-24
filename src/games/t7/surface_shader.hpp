@@ -23,4 +23,5 @@ namespace zonetool::t7::surface_shader
 	std::optional<surface> find(const Material* material);
 	std::optional<forward_surface> find_forward(const Material* material);
 	bool writes_only_normal(const Material* material);
+	std::optional<surface> find_scatter_decal(const Material* material); // writes only the light that passes through
 }

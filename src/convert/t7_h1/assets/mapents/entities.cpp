@@ -313,6 +313,11 @@ namespace zonetool::t7::converter::h1::mapents
 			}
 		}
 
+		if (const auto water = clipmap::water_trigger(source))
+		{
+			added.push_back({{{"classname", "trigger_multiple"}, {"targetname", water_name}, {"model", std::format("?{}", *water)}, {"origin", "0 0 0"}}});
+		}
+
 		append_dynents(source.clip_map, added);
 		std::ranges::move(added, std::back_inserter(result));
 		game_modes::convert(result, triggers);
