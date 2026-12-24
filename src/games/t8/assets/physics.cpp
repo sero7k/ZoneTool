@@ -18,6 +18,18 @@ namespace zonetool::t8
 		reader.read_asset(ASSET_TYPE_IMPACTSOUNDSTABLE, asset->impactSoundsTable);
 	}
 
+	void read_phys_constraint(zone_reader& reader, PhysConstraintDef& constraint)
+	{
+		auto& records = constraint.records;
+		check_layout(reader, constraint, {&constraint.material, &records[0].values, &records[1].values, &records[2].values,
+			&records[3].values, &records[4].values, &records[5].values});
+		reader.read_asset(ASSET_TYPE_MATERIAL, constraint.material);
+		for (auto& record : records)
+		{
+			reader.read_array(record.values, 3, record.valueCount);
+		}
+	}
+
 	void physconstraints::read(zone_reader& reader, PhysConstraints* asset)
 	{
 		check_layout(reader, *asset, {&asset->ragdoll, &asset->bodyInfo, &asset->constraints});
@@ -27,14 +39,7 @@ namespace zonetool::t8
 		const auto constraints = reader.read_array(asset->constraints, 7, asset->constraintCount);
 		for (auto i = 0u; constraints && i < asset->constraintCount; i++)
 		{
-			auto& records = constraints[i].records;
-			check_layout(reader, constraints[i], {&constraints[i].material, &records[0].values, &records[1].values, &records[2].values,
-				&records[3].values, &records[4].values, &records[5].values});
-			reader.read_asset(ASSET_TYPE_MATERIAL, constraints[i].material);
-			for (auto& record : records)
-			{
-				reader.read_array(record.values, 7, record.valueCount);
-			}
+			read_phys_constraint(reader, constraints[i]);
 		}
 	}
 

@@ -248,6 +248,7 @@ namespace zonetool::t8
 	struct GestureTable;
 	struct GfxImage;
 	struct GroupLodModel;
+	struct GfxBuffer;
 	struct Klf;
 	struct LabelStore;
 	struct Laser;
@@ -1446,7 +1447,8 @@ namespace zonetool::t8
 	struct StaticLevelFxTarget
 	{
 		const char* name;
-		char __pad0[0x18];
+		char unknown8[0x10];
+		XHash unknown18;
 	};
 
 	struct StaticLevelFx
@@ -1499,10 +1501,18 @@ namespace zonetool::t8
 		StreamerHintGroup* groups;
 	};
 
-	struct GfxVisArray
+	template <typename T>
+	struct GfxList
 	{
-		std::uint32_t visDataCount;
-		std::uint8_t* visData;
+		std::uint64_t count;
+		T* values;
+	};
+
+	template <typename T>
+	struct GfxArray
+	{
+		std::uint32_t count;
+		T* values;
 	};
 
 	struct GfxVolumeDecal
@@ -1523,27 +1533,12 @@ namespace zonetool::t8
 		std::uint64_t unknownD0;
 	};
 
-	struct GfxStaticModelDrawInst
+	struct GfxWorldVertex
 	{
-		XModel* model;
-		char unknown8[0x1C];
-		scr_string_t name;
-		char unknown28[0x10];
-	};
-
-	struct GfxWorldDpvsStatic
-	{
-		std::uint32_t smodelUpdateFrame;
-		std::uint32_t smodelCount;
-		char unknown8[0x38];
-		GfxVisArray smodelVisData[4];
-		GfxVisArray surfaceVisData[4];
-		GfxVisArray volumeDecalVisData[4];
-		char unknown100[0x148];
-		GfxStaticModelDrawInst* smodelDrawInsts;
-		char unknown250[0x80];
-		std::uint64_t groupLodModelCount;
-		GroupLodModel** groupLodModels;
+		std::uint32_t color;
+		float texCoord[2];
+		std::uint32_t normal;
+		std::uint32_t tangent;
 	};
 
 	struct GfxWorldDraw
@@ -1552,42 +1547,368 @@ namespace zonetool::t8
 		GfxImage* bulbIesProfileImage;
 		std::int32_t cookieCount;
 		GfxImage* cookieArray;
-		char unknown20[0x58];
+		std::uint32_t vertexCount;
+		float (*positions)[3];
+		char positionBuffer[0x20];
+		GfxWorldVertex* vertices;
+		char vertexBuffer[0x20];
 		std::uint32_t indexCount;
 		std::uint16_t* indices;
-		char unknown88[0x20];
+		char indexBuffer[0x20];
+	};
+
+	struct GfxBrushModel // index is TriggerGroup.clipModel, entry 0 is the map
+	{
+		float mins[3];
+		float maxs[3];
+		std::uint32_t surfaceCount;
+		std::uint32_t startSurfIndex;
+		char unknown20[0x30];
+	};
+
+	struct GfxWorldValueTable
+	{
+		char unknown0[0x8];
+		GfxList<std::uint32_t> values;
+	};
+
+	struct GfxWorldDataTable
+	{
+		GfxList<std::uint8_t> data;
+		GfxList<std::uint32_t> values1;
+		GfxList<std::uint32_t> values2;
+	};
+
+	struct GfxSurface
+	{
+		char unknown0[0x48];
+		Material* material;
+		char unknown50[0x10];
+	};
+
+	struct ClipMapModelBoneTable
+	{
+		std::uint8_t entries[32][0x1C];
+		char unknown380[0x10];
+	};
+
+	struct ClipMapModelStateTable
+	{
+		std::uint64_t unknown0;
+		std::uint8_t entries[75][0xE8];
+		char unknown4400[0x38];
+	};
+
+	assert_sizeof(ClipMapModelBoneTable, 0x390);
+	assert_sizeof(ClipMapModelStateTable, 0x4438);
+
+	struct ClipMapModelData
+	{
+		std::uint8_t (*values1)[0x20];
+		std::uint8_t (*values2)[0x40];
+		std::uint8_t (*values3)[0x20];
+		char unknown18[0xF8];
+	};
+
+	struct ClipMapModel
+	{
+		char unknown0[0x18];
+		ClipMapModelBoneTable* bones;
+		ClipMapModelStateTable* states;
+		char unknown28[0x8];
+		XModel** models;
+		std::uint16_t* modelValues;
+		std::uint8_t (*values)[0x20];
+		char unknown48[0x8];
+		ClipMapModelData data;
+		char unknown160[0x68];
+		std::uint16_t (*indices)[2];
+		std::uint32_t indexCount;
+		char unknown1D4[0x18];
+		std::uint16_t dataCount2;
+		char unknown1EE[0x6];
+		std::uint16_t dataCount1;
+		std::uint8_t modelCount;
+		std::uint8_t dataCount3;
+		char unknown1F8;
+		std::uint8_t valueCount;
+		char unknown1FA[0x6];
+	};
+
+	struct GfxStaticModelDrawInst
+	{
+		XModel* model;
+		char unknown8[0x8];
+		ClipMapModel* clipModel;
+		char unknown18[0xC];
+		scr_string_t name;
+		char unknown28[0x10];
+	};
+
+	struct GfxWorldMaterialLists
+	{
+		GfxList<Material*> materials1;
+		GfxList<Material*> materials2;
+		char unknown20[0x8];
+	};
+
+	struct GfxWorldClutterRange
+	{
+		std::uint32_t firstInstance;
+		std::uint32_t unknown4;
+		std::uint32_t unknown8;
+		std::uint32_t instanceCount;
+		char unknown10[0x24];
+	};
+
+	struct GfxWorldClutterModel
+	{
+		char unknown0[0x20];
+		XModel* model;
+		char unknown28[0x8];
+		GfxList<GfxWorldMaterialLists> materialLists;
+		GfxList<GfxWorldClutterRange> ranges;
+		GfxList<std::uint8_t> runtimeData1;
+		GfxList<std::uint8_t> runtimeData2;
+		char unknown70[0x10];
+	};
+
+	struct GfxWorldClutterImage
+	{
+		GfxImage* images[2];
+		char unknown10[0x88];
+	};
+
+	struct GfxWorldClutterEffect
+	{
+		char unknown0[0x8];
+		GfxList<std::uint8_t[0x18]> values1;
+		FxEffectDef* effect;
+		char unknown20[0x8];
+		GfxList<std::uint8_t[0xC]> values2;
+		char unknown38[0x68];
+	};
+
+	struct GfxWorldClutter
+	{
+		char unknown0[0x20];
+		GfxList<GfxWorldClutterModel> models;
+		GfxList<GfxWorldClutterImage> images;
+		GfxList<GfxWorldClutterEffect> effects;
+		GfxBuffer* buffers[6];
+		GfxList<std::uint16_t> indices;
+	};
+
+	struct GfxWorldLodGroup
+	{
+		GroupLodModel* model;
+		char unknown8[0x30];
+		GfxList<std::uint8_t> data;
+		char unknown48[0x8];
+	};
+
+	struct GfxWorldDpvsStatic
+	{
+		std::uint32_t smodelUpdateFrame;
+		std::uint32_t smodelCount;
+		char unknown8[0x4];
+		std::uint32_t cellCount;
+		char unknown10[0x30];
+		GfxArray<std::uint8_t> visData[4][4];
+		GfxWorldValueTable valueTables[3];
+		GfxWorldDataTable dataTables[3];
+		std::uint16_t* cellValues;
+		std::uint32_t values1Count;
+		std::uint32_t values2Count;
+		std::uint32_t* values1;
+		std::uint32_t* values2;
+		std::uint32_t values3Count;
+		GfxSurface* surfaces;
+		GfxStaticModelDrawInst* smodelDrawInsts;
+		std::uint8_t (*smodelValues)[0x40];
+		std::uint64_t* smodelKeys;
+		std::uint8_t (*values3)[0x18];
+		std::uint32_t physicalDataCount;
+		std::uint32_t* values4;
+		MaterialPhysicalData* physicalData;
+		std::uint64_t* runtimeCells;
+		GfxArray<std::uint8_t> data1;
+		GfxArray<std::uint8_t> data2;
+		GfxBuffer* buffers[2];
+		GfxWorldClutter* clutter;
+		GfxList<GfxWorldLodGroup> lodGroups;
+		GfxList<GroupLodModel*> lodModels;
+	};
+
+	struct GfxWorldRuntimeBuffers
+	{
+		std::uint32_t count;
+		GfxArray<std::uint8_t> buffers[10];
+	};
+
+	struct GfxWorldAnimation
+	{
+		SAnim* anim;
+		char unknown8[0x8];
+		scr_string_t name;
+		char unknown14[0x4];
+	};
+
+	struct GfxWorldProbeList
+	{
+		std::uint64_t* values;
+		std::uint32_t count;
+		char unknownC[0x14];
+	};
+
+	struct GfxWorldProbeIndexList
+	{
+		char unknown0[0x8];
+		std::uint64_t* values;
+		std::uint32_t count;
+		char unknown14[0x14];
+	};
+
+	struct GfxWorldVolume
+	{
+		char unknown0[0x1C];
+		std::uint32_t values1Count;
+		std::uint8_t (*values1)[0x28];
+		std::uint32_t probeListCount;
+		GfxWorldProbeList* probeLists;
+		std::uint32_t probeIndexListCount;
+		GfxWorldProbeIndexList* probeIndexLists;
+		Material* material;
+		XHash name;
+		char unknown60[0x48];
+	};
+
+	struct GfxWorldVolumeValue
+	{
+		char unknown0[0x40];
+		XHash name;
+	};
+
+	struct GfxWorldVolumeEntry
+	{
+		GfxWorldVolume volume;
+		std::uint32_t valueCount;
+		GfxWorldVolumeValue* values;
+		char unknownB8[0x28];
+	};
+
+	struct GfxWorldVolumeList
+	{
+		std::uint32_t unknown0;
+		std::uint32_t entryCount;
+		GfxWorldVolumeEntry* entries;
+		GfxArray<std::uint8_t> runtimeData;
+	};
+
+	struct GfxWorldStreamMaterial
+	{
+		Material* material;
+		std::uint64_t unknown8;
+	};
+
+	struct GfxWorldStreamImage
+	{
+		GfxImage* image;
+		std::uint64_t unknown8;
+	};
+
+	struct GfxWorldStreamSet
+	{
+		StreamKey* streamKey;
+		GfxList<GfxWorldStreamMaterial> materials;
+		GfxList<GfxWorldStreamImage> images;
+	};
+
+	struct GfxWorldStreamEntry
+	{
+		char unknown0[0x8];
+		GfxWorldStreamSet set;
+		char unknown30[0x20];
+	};
+
+	struct GfxWorldStreamList
+	{
+		GfxList<GfxWorldStreamEntry> entries;
+		GfxWorldStreamSet set;
+		char unknown38[0x30];
 	};
 
 	struct GfxWorld
 	{
 		XHash name;
 		const char* baseName;
-		std::int32_t surfaceCount;
-		char unknown20[0xB8];
+		std::uint32_t surfaceCount;
+		char unknown1C[0x9C];
+		GfxList<std::uint8_t[0xC]> values1;
+		GfxList<std::uint8_t[0x10]> values2;
 		GfxWorldDraw draw;
-		std::int32_t modelCount;
-		void* models;
+		GfxArray<GfxBrushModel> brushModels;
 		float mins[3];
 		float maxs[3];
 		std::uint32_t checksum;
 		std::int32_t materialMemoryCount;
-		std::uint64_t unknown1B0;
+		std::uint64_t* runtimeValues;
 		GfxWorldDpvsStatic dpvs;
-		char unknown498[0xA8];
+		GfxWorldRuntimeBuffers runtimeBuffers;
 		Material* lutMaterial;
 		Material* lutMaterialAlt;
-		GfxImage* unknown550[4];
-		char unknown570[0x20];
-		std::uint32_t volumeDecalCount;
-		GfxVolumeDecal* volumeDecals;
-		std::uint64_t* unknown5A0;
+		GfxImage* images1[4];
+		GfxList<GfxWorldAnimation> animations;
+		GfxArray<std::uint8_t[0x54]> values3;
+		GfxArray<GfxVolumeDecal> volumeDecals;
+		std::uint64_t* runtimeVolumeDecals;
 		GfxImage* volumeDecalRevealTexture;
-		char unknown5B0[0x1248];
+		char unknown5B0[0x18];
+		GfxWorldVolumeList volumes;
+		GfxArray<std::uint8_t[0xC0]> unknown5E8[2];
+		char unknown608[0x1010];
+		GfxArray<std::uint8_t[0x40]> unknown1618;
+		GfxArray<std::uint8_t[0xB0]> unknown1628[2];
+		char unknown1648[0x10];
+		GfxArray<std::uint8_t[0x40]> unknown1658;
+		GfxArray<std::uint8_t[0xB0]> unknown1668[2];
+		GfxArray<std::uint8_t[0xC4]> unknown1688[2];
+		GfxArray<std::uint8_t[0xB4]> unknown16A8[2];
+		char unknown16C8[0x90];
+		GfxArray<std::uint8_t[0x200]> unknown1758;
+		GfxArray<std::uint8_t[0xB4]> unknown1768[2];
+		GfxArray<std::uint8_t[0x54]> unknown1788;
+		GfxArray<std::uint8_t[0xB4]> unknown1798[4];
+		GfxArray<std::uint8_t[0x90]> unknown17D8;
+		GfxArray<std::uint8_t[0xE0]> unknown17E8;
 		GfxWorldLighting* lighting;
 		StreamerWorld* streamerWorld;
-		char unknown1808[0x258];
-		GfxImage* unknown1A60[10];
+		GfxWorldStreamSet streamSet;
+		GfxWorldStreamList streamList;
+		char unknown1898[0x90];
+		GfxArray<std::uint8_t[0x48]> unknown1928;
+		GfxArray<std::uint8_t[0xB8]> unknown1938[2];
+		GfxArray<std::uint8_t[0xFD0]> unknown1958;
+		char unknown1968[0x90];
+		GfxArray<std::uint8_t[0x48]> unknown19F8;
+		GfxArray<std::uint8_t[0xB8]> unknown1A08[2];
+		GfxArray<std::uint8_t[0x2B0]> unknown1A28;
+		std::uint8_t (*blocks[5])[0x40];
+		GfxImage* images2[10];
 	};
+
+	assert_sizeof(GfxWorldClutterModel, 0x80);
+	assert_sizeof(GfxWorldClutterImage, 0x98);
+	assert_sizeof(GfxWorldClutterEffect, 0xA0);
+	assert_sizeof(GfxWorldClutter, 0x90);
+	assert_sizeof(ClipMapModel, 0x200);
+	assert_sizeof(GfxSurface, 0x60);
+	assert_sizeof(GfxWorldVolumeEntry, 0xE0);
+	assert_sizeof(GfxWorldStreamList, 0x68);
+	assert_sizeof(GfxWorldRuntimeBuffers, 0xA8);
+	assert_sizeof(GfxWorld, 0x1AB0);
+	static_assert(offsetof(GfxWorld, volumes) == 0x5C8);
+	static_assert(offsetof(GfxWorld, lighting) == 0x17F8);
 
 	struct SndIndexEntry
 	{
@@ -1770,185 +2091,60 @@ namespace zonetool::t8
 		std::uint8_t pad[2];
 	};
 
-	struct cbrushside_t
-	{
-		cplane_s* plane;
-		std::uint32_t cflags;
-		std::int32_t sflags;
-	};
-
-	struct ClipMaterial
-	{
-		const char* name;
-		std::int32_t surfaceFlags;
-		std::uint32_t contentFlags;
-	};
-
-	struct cLeafBrushNodeChildren_t
-	{
-		float dist;
-		float range;
-		std::uint16_t childOffset[2];
-	};
-
-	struct cLeafBrushNodeLeaf_t
-	{
-		std::uint16_t* brushes;
-	};
-
-	union cLeafBrushNodeData_t
-	{
-		cLeafBrushNodeLeaf_t leaf;
-		cLeafBrushNodeChildren_t children;
-	};
-
 	struct cLeafBrushNode_s
 	{
 		std::uint8_t axis;
-		std::int16_t leafBrushCount;
+		std::int32_t leafBrushCount;
 		std::uint32_t contents;
-		cLeafBrushNodeData_t data;
+		union
+		{
+			std::uint32_t* brushes;
+			struct
+			{
+				float dist;
+				float range;
+				std::uint32_t childOffset[2];
+			} children;
+		} data;
 	};
 
 	struct cbrush_t
 	{
-		float mins[3];
-		std::uint32_t contents;
-		float maxs[3];
-		std::uint32_t numsides;
-		cbrushside_t* sides;
-		std::uint32_t axial_cflags[2][3];
-		std::int32_t axial_sflags[2][3];
-		std::uint32_t numverts;
+		cplane_s* planes;
 		float (*verts)[3];
-		char __pad0[0x8];
-	};
-
-	struct Bounds
-	{
-		float midPoint[3];
-		float halfSize[3];
+		char unknown10[0x30];
 	};
 
 	struct ClipInfo
 	{
-		std::int32_t planeCount;
+		std::uint32_t planeCount;
 		cplane_s* planes;
-		std::uint32_t numMaterials;
-		ClipMaterial* materials;
-		std::uint32_t numBrushSides;
-		cbrushside_t* brushsides;
 		std::uint32_t leafbrushNodesCount;
 		cLeafBrushNode_s* leafbrushNodes;
 		std::uint32_t numLeafBrushes;
-		std::uint16_t* leafbrushes;
+		std::uint32_t* leafbrushes;
 		std::uint32_t numBrushVerts;
 		float (*brushVerts)[3];
 		std::uint32_t nuinds;
 		std::uint32_t* uinds;
-		std::uint16_t numBrushes;
+		std::uint32_t numBrushes;
 		cbrush_t* brushes;
-		Bounds* brushBounds;
-		std::uint32_t* brushContents;
-	};
-
-	union CollisionAabbTreeIndex
-	{
-		std::int32_t firstChildIndex;
-		std::int32_t partitionIndex;
-	};
-
-	struct CollisionAabbTree
-	{
-		float origin[3];
-		std::uint16_t materialIndex;
-		std::uint16_t childCount;
-		float halfSize[3];
-		CollisionAabbTreeIndex u;
-	};
-
-	struct CollisionPartition
-	{
-		std::uint8_t triCount;
-		std::int32_t firstTri;
-		std::int32_t nuinds;
-		std::int32_t fuind;
-	};
-
-	struct DObjAnimMat
-	{
-		float quat[4];
-		float trans[3];
-		float transWeight;
-	};
-
-	struct cLeaf_s
-	{
-		std::uint32_t firstCollAabbIndex;
-		std::uint32_t collAabbCount;
-		std::uint32_t brushContents;
-		std::uint32_t terrainContents;
-		float mins[3];
-		float maxs[3];
-		std::int64_t leafBrushNode;
-		std::int32_t cluster;
-	};
-
-	struct cNode_t
-	{
-		cplane_s* plane;
-		std::int32_t children[2];
+		std::uint32_t materialCount;
+		std::uint32_t (*materials)[2];
 	};
 
 	struct cStaticModel_s
 	{
-		std::uint16_t writable;
 		XModel* xmodel;
-		std::uint32_t contents;
-		float origin[3];
-		float invScaledAxis[3][3];
-		float absmin[3];
-		float absmax[3];
-		DObjAnimMat* boneMtxs;
-		std::int32_t numBoneMtxs;
+		char unknown8[0x4C];
 		scr_string_t targetname;
+		char unknown58[0x8];
 	};
 
-	struct cmodel_t
+	struct ClipMapDataBlock
 	{
-		float mins[3];
-		float maxs[3];
-		float radius;
-		ClipInfo* info;
-		cLeaf_s leaf;
-	};
-
-	struct LocalClientFxUniqueHandle
-	{
-		std::int32_t localClient;
-		std::int32_t fxHandle;
-	};
-
-	struct DynEntityClient
-	{
-		std::int64_t physObjId;
-		std::uint16_t flags;
-		std::int32_t health;
-		std::uint16_t burnTime;
-		std::uint16_t fadeTime;
-		std::int32_t physicsStartTime;
-		LocalClientFxUniqueHandle fxHandles[10];
-		std::int32_t numFxHandles;
-		char __pad0[0x18];
-	};
-
-	struct DynEntityColl
-	{
-		std::uint16_t sector;
-		std::uint16_t nextEntInSector;
-		float linkMins[3];
-		float linkMaxs[3];
-		std::uint32_t contents;
+		std::uint8_t* data;
+		std::uint32_t size;
 	};
 
 	struct GfxPlacement
@@ -1957,21 +2153,11 @@ namespace zonetool::t8
 		float origin[3];
 	};
 
-	struct GfxEntityPreFrame
+	struct DynEntityDefEffect
 	{
-		std::uint32_t activePartBits[12];
-		std::int32_t modelCount;
-		std::int32_t numBones;
-		std::int32_t numCosmeticBones;
-		std::int32_t boneArrayOffset;
-	};
-
-	struct DynEntityPose
-	{
-		GfxPlacement pose;
-		float radius;
-		GfxEntityPreFrame prevFrame;
-		char __pad0[0x8];
+		FxEffectDef* effect;
+		XHash sound;
+		std::uint64_t unknown18;
 	};
 
 	struct DynEntityDef
@@ -1982,170 +2168,115 @@ namespace zonetool::t8
 		std::uint16_t brushModel;
 		std::uint16_t physicsBrushModel;
 		FxEffectDef* destroyFx;
-		std::uint32_t destroySound;
 		FxEffectDef* rattleFx;
-		std::uint32_t rattleSound;
+		XHash rattleSound;
+		DynEntityDefEffect effects[5];
+		char unknownF8[0x8];
 		FxEffectDef* splashUpFx[3];
+		FxEffectDef* unknown118;
+		char unknown120[0x10];
 		PhysPreset* physPreset;
-		std::int16_t physConstraints[4];
-		std::int32_t health;
-		std::int32_t flags;
-		std::uint32_t contents;
+		char unknown138[0x18];
+		XHash unknown150;
 		scr_string_t targetname;
-		scr_string_t target;
+		ScriptBundleObject bundle;
 	};
 
-	struct DynEntityServer
+	struct ClipMapTerrainPart
 	{
-		std::uint16_t flags;
-		std::int32_t health;
+		float mins[3];
+		float maxs[3];
+		char unknown18[0x8];
+		std::uint16_t bitCount;
+		std::uint16_t width;
+		std::uint16_t height;
+		std::uint16_t* values;
+		std::uint8_t* bits;
+		std::uint8_t* data;
+		std::uint32_t unknown40;
+		std::uint16_t paletteCount;
+		std::uint16_t bitsPerSample;
+		std::uint32_t dataSize;
 	};
 
-	struct PhysConstraint
+	struct ClipMapTerrainMaterial
 	{
-		scr_string_t targetname;
-		std::int32_t type;
-		std::int32_t attach_point_type1;
-		std::int32_t target_index1;
-		scr_string_t target_ent1;
-		scr_string_t target_bone1;
-		std::int32_t attach_point_type2;
-		std::int32_t target_index2;
-		scr_string_t target_ent2;
-		scr_string_t target_bone2;
-		float offset[3];
-		float pos[3];
-		float pos2[3];
-		float dir[3];
-		std::int32_t flags;
-		std::int32_t timeout;
-		std::int32_t min_health;
-		std::int32_t max_health;
-		float distance;
-		float damp;
-		float power;
-		float force_scale[3];
-		float misc_scale;
-		float minAngle;
-		float maxAngle;
-		float minAngleYaw;
-		float maxAngleYaw;
-		Material* material;
-		std::int32_t model;
-		std::int32_t slice_count;
-		float gravity;
-		bool useAntennaXAxis;
-		std::int64_t constraintHandle;
-		std::int32_t rope_index;
-		std::int32_t centity_num[5];
+		XHash name;
+		char unknown10[0x10];
 	};
 
-	struct constraint_t
+	struct ClipMapTerrain
 	{
-		float p[3];
-		std::int32_t type;
-		std::int32_t entity_index;
-		scr_string_t bone_name_hash;
-		std::uint8_t pi1;
-		std::uint8_t pi2;
+		std::uint32_t partCount;
+		std::uint32_t partCountX;
+		std::uint32_t partCountY;
+		char unknownC[0xC];
+		ClipMapTerrainPart* parts;
+		char unknown20[0x78];
+		ClipMapTerrainMaterial** materials;
+		std::uint32_t materialCount;
 	};
 
-	struct par_t
-	{
-		float p[3];
-		float p0[3];
-		float p_prev[3];
-		std::int32_t flags;
-	};
-
-	struct rope_frame_verts_t
-	{
-		std::int32_t num_verts;
-		float v[60][3];
-	};
-
-	struct rope_client_verts_t
-	{
-		rope_frame_verts_t frame_verts[2];
-		std::uint32_t frame_index;
-	};
-
-	struct rope_t
-	{
-		par_t m_particles[30];
-		constraint_t m_constraints[35];
-		std::int32_t m_entity_anchors[3];
-		std::int32_t m_num_particles;
-		std::int32_t m_num_constraints;
-		std::int32_t m_num_entity_anchors;
-		std::int32_t m_num_draw_verts;
-		rope_client_verts_t m_client_verts;
-		float m_min[3];
-		float m_max[3];
-		float m_start[3];
-		float m_end[3];
-		std::int32_t m_in_use;
-		std::int32_t m_visible;
-		std::int32_t m_dist_constraint;
-		std::int32_t m_flags;
-		Material* m_material;
-		float m_seglen;
-		float m_length;
-		float m_width;
-		float m_scale;
-		float m_force_scale[3];
-		std::int32_t m_health;
-		std::int32_t m_frame;
-		std::int32_t m_stable_count;
-		std::int32_t m_static_rope;
-		std::int32_t m_model;
-		std::int32_t m_slice_count;
-	};
-
-	struct clipMap_t
+	struct ClipMap
 	{
 		XHash name;
 		std::int32_t isInUse;
-		ClipInfo info;
-		ClipInfo* pInfo;
+		ClipMapDataBlock* collisionData;
 		std::uint32_t numStaticModels;
 		cStaticModel_s* staticModelList;
+		std::uint32_t models1Count;
+		ClipMapModel** models1;
+		std::uint32_t models2Count;
+		ClipMapModel** models2;
 		std::uint32_t numNodes;
-		cNode_t* nodes;
+		std::uint8_t (*nodes)[0x18];
 		std::uint32_t numLeafs;
-		cLeaf_s* leafs;
+		std::uint8_t (*leafs)[0x38];
 		std::uint32_t vertCount;
 		float (*verts)[3];
-		std::int32_t triCount;
-		std::uint32_t* triIndices;
-		std::uint8_t* triEdgeIsWalkable;
-		std::int32_t partitionCount;
-		CollisionPartition* partitions;
-		std::int32_t aabbTreeCount;
-		CollisionAabbTree* aabbTrees;
+		std::uint32_t triCount;
+		std::uint32_t (*triIndices)[3];
+		std::uint32_t unknown90Count;
+		std::uint8_t (*unknown98)[0x24];
+		std::uint32_t dataBlockCount;
+		ClipMapDataBlock* dataBlocks;
 		std::uint32_t numSubModels;
-		cmodel_t* cmodels;
-		std::int32_t numClusters;
-		std::int32_t clusterBytes;
-		std::uint8_t* visibility;
-		std::int32_t vised;
-		void* mapEnts;
+		std::uint8_t (*cmodels)[0x58];
+		char unknownC0[0x8];
 		cbrush_t* box_brush;
-		cmodel_t box_model;
-		std::uint16_t originalDynEntCount;
+		char box_model[0x58];
+		std::uint32_t unknown128;
+		std::uint32_t unknown12CCount;
+		std::uint32_t* unknown130;
+		std::uint32_t unknown138Count;
+		std::uint16_t* unknown140;
 		std::uint16_t dynEntCount[4];
 		DynEntityDef* dynEntDefList[2];
-		DynEntityPose* dynEntPoseList[2];
-		DynEntityClient* dynEntClientList[2];
-		DynEntityServer* dynEntServerList[2];
-		DynEntityColl* dynEntCollList[4];
-		std::int32_t num_constraints;
-		PhysConstraint* constraints;
-		std::int32_t max_ropes;
-		rope_t* ropes;
+		std::uint8_t (*dynEntPoseList[2])[0xB0];
+		std::uint8_t (*dynEntClientList[2])[0x120];
+		std::uint8_t (*dynEntServerList[2])[0x170];
+		std::uint8_t (*dynEntCollList[4])[0x20];
+		std::uint32_t num_constraints;
+		PhysConstraintDef* constraints;
+		std::uint32_t max_ropes;
+		std::uint8_t (*ropes)[0x11A0];
+		std::uint32_t terrainCount;
+		ClipMapTerrain* terrains;
 		scr_string_t miscModelTargetnameGroups[32];
+		ClipInfo info;
 		std::uint32_t checksum;
 	};
+
+	assert_sizeof(cLeafBrushNode_s, 0x20);
+	assert_sizeof(cbrush_t, 0x40);
+	assert_sizeof(ClipInfo, 0x70);
+	assert_sizeof(cStaticModel_s, 0x60);
+	assert_sizeof(DynEntityDefEffect, 0x20);
+	assert_sizeof(DynEntityDef, 0x188);
+	assert_sizeof(ClipMapTerrainPart, 0x50);
+	assert_sizeof(ClipMapTerrain, 0xA8);
+	assert_sizeof(ClipMap, 0x2D8);
+	static_assert(offsetof(ClipMap, info) == 0x260);
 
 	struct HavokBlob
 	{

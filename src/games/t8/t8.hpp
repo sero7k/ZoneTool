@@ -14,7 +14,7 @@
 	x(ASSET_TYPE_TECHSET, techset, MaterialTechniqueSet) \
 	x(ASSET_TYPE_IMAGE, image, GfxImage) \
 	x(ASSET_TYPE_SOUND, sound_bank, SndBank) \
-	x(ASSET_TYPE_COL_MAP, clip_map, clipMap_t) \
+	x(ASSET_TYPE_COL_MAP, clip_map, ClipMap) \
 	x(ASSET_TYPE_COM_MAP, com_world, ComWorld) \
 	x(ASSET_TYPE_GFX_MAP, gfx_world, GfxWorld) \
 	x(ASSET_TYPE_LOCALIZEENTRY, localize, LocalizeEntry) \

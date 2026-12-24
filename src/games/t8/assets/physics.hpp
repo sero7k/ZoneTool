@@ -3,6 +3,8 @@
 
 namespace zonetool::t8
 {
+	void read_phys_constraint(zone_reader& reader, PhysConstraintDef& constraint);
+
 	class physpreset
 	{
 	public:
