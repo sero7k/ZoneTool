@@ -696,6 +696,59 @@ namespace zonetool::t7
 					modules.push_back(module);
 				}
 
+				bool has_distance_fade(const FxElemDef* elem)
+				{
+					return elem->fadeInRange.amplitude != 0.0f || elem->fadeOutRange.amplitude != 0.0f;
+				}
+
+				float distance_fade(const FxElemDef* elem, const float distance) // sub_1414B1050
+				{
+					const auto& far_range = elem->fadeInRange;
+					const auto& near_range = elem->fadeOutRange;
+					const auto far_fade = far_range.amplitude != 0.0f ? 1.0f - std::clamp((distance - far_range.base) / far_range.amplitude, 0.0f, 1.0f) : 1.0f;
+					const auto near_fade = near_range.amplitude != 0.0f ? std::clamp((distance - near_range.base) / near_range.amplitude, 0.0f, 1.0f) : 1.0f;
+					return std::min(far_fade, near_fade);
+				}
+
+				float distance_fade_end(const FxElemDef* elem)
+				{
+					const auto far_end = elem->fadeInRange.amplitude != 0.0f ? elem->fadeInRange.base + elem->fadeInRange.amplitude : 0.0f;
+					const auto near_end = elem->fadeOutRange.amplitude != 0.0f ? elem->fadeOutRange.base + elem->fadeOutRange.amplitude : 0.0f;
+					return std::max(far_end, near_end);
+				}
+
+				i7::ParticleCurveDef make_distance_fade_curve(convert_context& ctx)
+				{
+					const auto* elem = ctx.elem;
+					const auto end = distance_fade_end(elem);
+					std::set<float> distances{ 0.0f, end };
+					for (const auto& range : { elem->fadeInRange, elem->fadeOutRange })
+					{
+						if (range.amplitude != 0.0f)
+						{
+							distances.insert(std::clamp(range.base, 0.0f, end));
+							distances.insert(std::clamp(range.base + range.amplitude, 0.0f, end));
+						}
+					}
+
+					std::vector<float> fades;
+					for (const auto distance : distances)
+					{
+						fades.push_back(distance_fade(elem, distance));
+					}
+
+					auto curve = make_curve(ctx, fades, 1.0f);
+					auto index = 0;
+					for (const auto distance : distances)
+					{
+						auto& point = curve.controlPoints[index];
+						point.time = distance / end;
+						point.invTimeDelta = index ? 1.0f / (point.time - curve.controlPoints[index - 1].time) : 0.0f;
+						index++;
+					}
+					return curve;
+				}
+
 				void generate_init_spawn_module(convert_context& ctx, std::vector<i7::ParticleModuleDef>& modules)
 				{
 					auto module = new_module(i7::PARTICLE_MODULE_INIT_SPAWN);
@@ -707,6 +760,10 @@ namespace zonetool::t7
 					if (ctx.flare && !ctx.flare->fade.empty())
 					{
 						data.m_curves[0] = make_curve(ctx, ctx.flare->fade, 1.0f); // camera fade (0x140D0C4D0)
+					}
+					else if (has_distance_fade(ctx.elem) && distance_fade_end(ctx.elem) > 0.0f)
+					{
+						data.m_curves[0] = make_distance_fade_curve(ctx);
 					}
 					modules.push_back(module);
 				}
@@ -1504,11 +1561,9 @@ namespace zonetool::t7
 						ctx.emitter_flags |= i7::PARTICLE_EMITTER_DEF_FLAG_USE_BURST_MODE;
 					}
 
-					if (elem->fadeInRange.amplitude != 0.0f || elem->fadeOutRange.amplitude != 0.0f)
+					if (has_distance_fade(elem) && !light_part)
 					{
-						ZONETOOL_INFO("effect \"%s\": element %d camera fades: far [%g, %g], near [%g, %g] (far range capped at max; near fade dropped)",
-							ctx.effect->name, ctx.elem_index, elem->fadeInRange.base, elem->fadeInRange.base + elem->fadeInRange.amplitude,
-							elem->fadeOutRange.base, elem->fadeOutRange.base + elem->fadeOutRange.amplitude);
+						emitter->fadeOutMaxDistance = std::max(distance_fade_end(elem), 0.0f);
 					}
 					if (elem->spawnRange.amplitude != 0.0f && !light_part)
 					{
