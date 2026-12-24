@@ -134,6 +134,15 @@ namespace zonetool::iw7::converter::h1::particle_system
 			});
 		}
 
+		bool has_refracting_visual(const emitter_source& source, const target::FxElemType type)
+		{
+			const auto* list = visual_list(source, type);
+			return is_sprite(type) && list && list->assetList && std::ranges::any_of(std::span(list->assetList, std::max(list->numAssets, 0)), [](const ParticleLinkedAssetDef& asset)
+			{
+				return asset.material && asset.material->name && material::is_refracting_effect(asset.material->name);
+			});
+		}
+
 		const Material* find_first_material(const emitter_source& source, const target::FxElemType type)
 		{
 			const auto* list = visual_list(source, type);
@@ -709,6 +718,10 @@ namespace zonetool::iw7::converter::h1::particle_system
 			{
 				ZONETOOL_WARNING("vfx \"%s\": emitter without visuals is not converted", asset->name);
 				return false;
+			}
+			if (has_refracting_visual(source, *type))
+			{
+				elem->flags2 |= target::FX_ELEM2_USE_EMISSIVE_DRAW; // scene copy (0x1BEEC0)
 			}
 
 			for (const auto& [module_type, _] : source.modules)

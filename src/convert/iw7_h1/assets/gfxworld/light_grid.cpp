@@ -20,20 +20,18 @@ namespace zonetool::iw7::converter::h1::gfxworld
 
 		light_grid::palette_sh to_palette_sh(const probe_values& values)
 		{
-			constexpr auto inv_pi = 1.0f / 3.14159265358979323846f;
 			light_grid::palette_sh sh{};
 			light_grid::probe_sh_to_palette(values.data(), sh);
 			for (auto channel = 0; channel < 3; channel++)
 			{
-				sh.coeffs[0][channel] *= inv_pi;
 				for (auto k = 1; k <= 3; k++)
 				{
-					sh.coeffs[k][channel] *= (2.0f / 3.0f) * inv_pi;
+					sh.coeffs[k][channel] *= 2.0f / 3.0f;
 				}
 
 				for (auto k = 4; k <= 8; k++)
 				{
-					sh.coeffs[k][channel] *= 0.25f * inv_pi;
+					sh.coeffs[k][channel] *= 0.25f;
 				}
 			}
 

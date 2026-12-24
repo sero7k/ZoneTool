@@ -2579,6 +2579,43 @@ namespace zonetool::t7
 				return false;
 			}
 
+			std::vector<plan::uv_constant> repeating_rotations(const material_program& mp)
+			{
+				std::vector<plan::uv_constant> constants;
+				for (const auto* layer : { "1", "2" })
+				{
+					const auto scale_name = std::string("detailScale") + layer;
+					const auto angle_name = std::string("rotateUVs") + layer;
+					const auto* scale = find_variable(mp, scale_name.data());
+					const auto angle = read_float(mp, find_variable(mp, angle_name.data()), 0);
+					const float tiles[2] = { read_float(mp, scale, 0), read_float(mp, scale, 1) };
+					if (!scale || angle == 0.0f || tiles[0] <= 0.0f || tiles[1] <= 0.0f)
+					{
+						continue;
+					}
+					const auto x = std::lround(tiles[0] * std::cos(angle));
+					const auto y = std::lround(tiles[0] * std::sin(angle));
+					if (!x && !y)
+					{
+						return {};
+					}
+					const auto step = std::hypot(x, y) / static_cast<double>(std::gcd(x, y));
+					const auto repeats = std::max(1l, std::lround(tiles[1] / step));
+					constants.push_back({ angle_name, 0, static_cast<float>(std::atan2(y, x)) });
+					constants.push_back({ scale_name, 0, static_cast<float>(std::hypot(x, y)) });
+					constants.push_back({ scale_name, 1, static_cast<float>(repeats * step) });
+				}
+				return constants;
+			}
+
+			void write_constants(material_program& mp, const std::vector<plan::uv_constant>& constants)
+			{
+				for (const auto& c : constants)
+				{
+					write_float(mp, find_variable(mp, c.name.data()), c.component, c.value);
+				}
+			}
+
 			bool has_specular_map(const Material* material)
 			{
 				return find_texture(material, r_hash_string("specColorMap")) != nullptr;
@@ -2912,7 +2949,7 @@ namespace zonetool::t7
 				return *out;
 			}
 
-			plan make_plan(const Material* material, const info& inf)
+			plan make_plan(const Material* material, const info& inf, const bool repeat_rotations = true)
 			{
 				plan p{};
 				if (!inf.techset_loaded)
@@ -3410,6 +3447,14 @@ namespace zonetool::t7
 						describe_material(material).data());
 				}
 
+				const auto& window = inf.used_uv ? inf.used_uv : inf.world_uv;
+				if (repeat_rotations && window && !window->empty() && (window->max[0] - window->min[0] > 1.0f || window->max[1] - window->min[1] > 1.0f))
+				{
+					p.uv_constants = repeating_rotations(mp);
+					write_constants(mp, p.uv_constants);
+					write_constants(lit, p.uv_constants);
+				}
+
 				auto probe_mp = mp;
 				if (p.detail)
 				{
@@ -3486,7 +3531,11 @@ namespace zonetool::t7
 					if (!axis_aligned && !swapped)
 					{
 						repeats[0] = repeats[1] = true;
-						aperiodic = utils::string::va("texture \"%s\" is sampled rotated by a non-right angle", t->name.data());
+						const auto whole = [](const double rate) { return std::fabs(rate - std::round(rate)) < 2e-3; };
+						if (p.uv_constants.empty() || !whole(j[0][0]) || !whole(j[0][1]) || !whole(j[1][0]) || !whole(j[1][1]))
+						{
+							aperiodic = utils::string::va("texture \"%s\" is sampled rotated by a non-right angle", t->name.data());
+						}
 						for (auto base_axis = 0; base_axis < 2; base_axis++)
 						{
 							const auto texels = std::hypot(j[0][base_axis] * w, j[1][base_axis] * h);
@@ -3525,6 +3574,10 @@ namespace zonetool::t7
 								size, rate);
 						}
 					}
+				}
+				if (!p.uv_constants.empty() && !aperiodic.empty())
+				{
+					return make_plan(material, inf, false);
 				}
 				p.size_from = utils::string::va("u: %s; v: %s", density_from[0].data(), density_from[1].data());
 
@@ -3638,8 +3691,9 @@ namespace zonetool::t7
 				};
 				p.width = blocks(p.width);
 				p.height = blocks(p.height);
-				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100): at most 2048 x 2048 texels
-						static_cast<std::uint64_t>(p.width) * p.height > 2048ull * 2048ull)
+				const auto max_texels = static_cast<std::uint64_t>(p.width) * p.height > 8192ull * 8192ull ? 4096ull * 4096ull : 2048ull * 2048ull;
+				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100)
+						static_cast<std::uint64_t>(p.width) * p.height > max_texels)
 				{
 					p.width = blocks(p.width / 2);
 					p.height = blocks(p.height / 2);
@@ -6224,6 +6278,10 @@ namespace zonetool::t7
 					.add_value(p.writes_occlusion)
 					.add_value(get_rel_hdr_exposure(material))
 					.add_value(underlying_gloss);
+				for (const auto& c : p.uv_constants)
+				{
+					fp.add(c.name).add_value(c.component).add_value(c.value);
+				}
 				if (p.water)
 				{
 					const auto layer = water_layers::layer_of(material);
@@ -6468,6 +6526,8 @@ namespace zonetool::t7
 			}
 			use_vertex_colour(mp, inf);
 			use_vertex_colour(lit, inf);
+			write_constants(mp, p.uv_constants);
+			write_constants(lit, p.uv_constants);
 
 			float detail_scale[2] = { 1.0f, 1.0f };
 			float detail_height = 0.0f;
@@ -6506,6 +6566,7 @@ namespace zonetool::t7
 			{
 				coverage_mp = load_program(material, "gbuffer", { nullptr, nullptr, false, false, true });
 				use_vertex_colour(coverage_mp, inf);
+				write_constants(coverage_mp, p.uv_constants);
 			}
 
 			evaluator eval(wk, material, mp, overrides);
@@ -7752,6 +7813,10 @@ namespace zonetool::t7
 			if (!p.surface_sources.empty())
 			{
 				ZONETOOL_INFO("%s material %s: forward surface %s", inf.model ? "model" : "world", name.data(), p.surface_sources.data());
+			}
+			if (!p.uv_constants.empty())
+			{
+				ZONETOOL_WARNING("%s material %s: its rotated layers are turned to the closest angle that repeats", inf.model ? "model" : "world", name.data());
 			}
 			if (p.reduced)
 			{

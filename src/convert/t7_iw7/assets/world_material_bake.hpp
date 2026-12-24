@@ -34,6 +34,14 @@ namespace zonetool::t7
 			std::uint32_t height = 0;
 			std::uint32_t reduced = 0;
 
+			struct uv_constant
+			{
+				std::string name;
+				std::uint32_t component;
+				float value;
+			};
+			std::vector<uv_constant> uv_constants;
+
 			bool alpha_test = false;
 			bool decal = false;
 			bool surface = false;
