@@ -7,9 +7,9 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 	{
 		&zonetool::t7::WeaponDef::playerAnimType, &zonetool::t7::WeaponDef::penetrateType, &zonetool::t7::WeaponDef::impactType,
 		&zonetool::t7::WeaponDef::reticleCenterSize, &zonetool::t7::WeaponDef::reticleSideSize, &zonetool::t7::WeaponDef::hudIconRatio,
-		&zonetool::t7::WeaponDef::ammoCounterIconRatio, &zonetool::t7::WeaponDef::ammoCounterClip, &zonetool::t7::WeaponDef::shotCount,
-		&zonetool::t7::WeaponDef::jamFireTime, &zonetool::t7::WeaponDef::playerDamage, &zonetool::t7::WeaponDef::meleeFromBehindDamage,
-		&zonetool::t7::WeaponDef::meleePowerDamage, &zonetool::t7::WeaponDef::meleePowerDamageLeft, &zonetool::t7::WeaponDef::fireDelay,
+		&zonetool::t7::WeaponDef::ammoCounterIconRatio, &zonetool::t7::WeaponDef::ammoCounterClip,
+		&zonetool::t7::WeaponDef::jamFireTime,
+		&zonetool::t7::WeaponDef::fireDelay,
 		&zonetool::t7::WeaponDef::spinUpTime, &zonetool::t7::WeaponDef::spinDownTime, &zonetool::t7::WeaponDef::introFireTime,
 		&zonetool::t7::WeaponDef::introFireLength, &zonetool::t7::WeaponDef::lastFireTime, &zonetool::t7::WeaponDef::holdFireTime,
 		&zonetool::t7::WeaponDef::slamTime, &zonetool::t7::WeaponDef::castInTime, &zonetool::t7::WeaponDef::castLoopTime,
@@ -74,7 +74,7 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 		&zonetool::t7::WeaponDef::duckedRotMinSpeed, &zonetool::t7::WeaponDef::overheatRate, &zonetool::t7::WeaponDef::cooldownRate,
 		&zonetool::t7::WeaponDef::overheatEndVal, &zonetool::t7::WeaponDef::spinRate, &zonetool::t7::WeaponDef::targetTetherHorzAng,
 		&zonetool::t7::WeaponDef::targetTetherVertAng, &zonetool::t7::WeaponDef::targetLostHorzAng, &zonetool::t7::WeaponDef::targetLostVertAng,
-		&zonetool::t7::WeaponDef::aimAssistRange, &zonetool::t7::WeaponDef::enemyCrosshairRange, &zonetool::t7::WeaponDef::jumpMoveSpeedScale,
+		&zonetool::t7::WeaponDef::enemyCrosshairRange, &zonetool::t7::WeaponDef::jumpMoveSpeedScale,
 		&zonetool::t7::WeaponDef::adsFiringSpeedScale, &zonetool::t7::WeaponDef::sprintFiringSpeedScale, &zonetool::t7::WeaponDef::sprintDurationScale,
 		&zonetool::t7::WeaponDef::sprintRestoreDelay, &zonetool::t7::WeaponDef::idleCrouchFactor, &zonetool::t7::WeaponDef::idleProneFactor,
 		&zonetool::t7::WeaponDef::gunMaxPitch, &zonetool::t7::WeaponDef::gunMaxYaw, &zonetool::t7::WeaponDef::swayMaxAngle,
@@ -138,7 +138,7 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 
 	inline constexpr float zonetool::t7::WeaponVariantDef::* variant_floats[] =
 	{
-		&zonetool::t7::WeaponVariantDef::aimAssistRangeAds, &zonetool::t7::WeaponVariantDef::adsSwayHorizScale,
+		&zonetool::t7::WeaponVariantDef::adsSwayHorizScale,
 		&zonetool::t7::WeaponVariantDef::adsSwayVertScale, &zonetool::t7::WeaponVariantDef::adsFlinchScalar,
 		&zonetool::t7::WeaponVariantDef::adsFiringFlinchScalar, &zonetool::t7::WeaponVariantDef::adsTurnRateScalar,
 		&zonetool::t7::WeaponVariantDef::adsWallRunBobScalar, &zonetool::t7::WeaponVariantDef::adsAdditiveFallScalar,
