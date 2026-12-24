@@ -1240,16 +1240,26 @@ namespace zonetool::t9::converter::t7::sun
 			{
 				std::array<float, 3> first{FLT_MAX, FLT_MAX, FLT_MAX};
 				std::array<float, 3> last{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+				const auto frame = mapents::find_minimap_frame(entities);
+				auto count = 0u;
 				for (auto i = 1u; i <= group.localProbeCount; i++)
 				{
+					const auto* origin = group.probes[i].config.origin;
+					if (frame && (origin[0] < frame->mins[0] - 1024.0f || origin[0] > frame->maxs[0] + 1024.0f || origin[1] < frame->mins[1] - 1024.0f || origin[1] > frame->maxs[1] + 1024.0f))
+					{
+						continue;
+					}
+
+					count++;
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						first[axis] = std::min(first[axis], group.probes[i].config.origin[axis]);
-						last[axis] = std::max(last[axis], group.probes[i].config.origin[axis]);
+						first[axis] = std::min(first[axis], origin[axis]);
+						last[axis] = std::max(last[axis], origin[axis]);
 					}
 				}
 
-				ZONETOOL_INFO("gfxworld \"%s\": probe boxes from %g %g %g to %g %g %g are cut to %g units around the probes", map_name.data(), mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2], reach);
+				ZONETOOL_INFO("gfxworld \"%s\": probe boxes from %g %g %g to %g %g %g are cut to %g units around %u of %u probes, %g %g %g to %g %g %g", map_name.data(), mins[0], mins[1], mins[2],
+					maxs[0], maxs[1], maxs[2], reach, count, group.localProbeCount, first[0], first[1], first[2], last[0], last[1], last[2]);
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					mins[axis] = std::max(mins[axis], first[axis] - reach);
