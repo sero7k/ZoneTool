@@ -63,6 +63,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	attached_model attach(const XModel* model, scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles);
 	std::vector<attached_model> find_attachments(const XModel* model);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
+	bool has_sea(const XModel* asset);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,

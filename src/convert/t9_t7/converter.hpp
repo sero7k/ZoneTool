@@ -12,6 +12,7 @@
 #include "assets/scene_props.hpp"
 #include "assets/script.hpp"
 #include "assets/navmesh.hpp"
+#include "assets/sea.hpp"
 #include "assets/sound.hpp"
 #include "assets/sun.hpp"
 #include "assets/lens_flare.hpp"
