@@ -745,4 +745,19 @@ namespace zonetool::t7::converter::h1::material
 		shaders.clear();
 		images.clear();
 	}
+
+	effect_material use_effect(const Material* asset, const FxElemDef*)
+	{
+		return {asset->name, effect_shading::lit};
+	}
+
+	std::string use_flare(const GfxImage* image)
+	{
+		return image->name;
+	}
+
+	std::string use(const Material*, const std::string& name, const bool)
+	{
+		return name;
+	}
 }

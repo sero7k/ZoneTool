@@ -3755,6 +3755,8 @@ namespace zonetool::h1
 	enum FxFlareFlags : std::uint32_t
 	{
 		FX_FLARE_SEPARATE_RADIAL_SCALE_Y = 0x1,
+		FX_FLARE_SCREEN_CURVES = 0x4,
+		FX_FLARE_DIRECTION_CURVES = 0x8,
 	};
 
 	struct FxFlareDef

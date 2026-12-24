@@ -204,6 +204,7 @@ namespace zonetool::convert::t7_h1
 				{"entities", [] { target::mapents::dump(map); }},
 				{"effects", [] { target::effects::dump(map); }},
 				{"scripts", [] { target::scripts::dump(map); }},
+				{"effects", [] { target::effects::finish(); }},
 				{"sound", [] { target::sound::dump(map); }},
 				{"models", [] { target::xmodel::finish(map); }},
 			};
