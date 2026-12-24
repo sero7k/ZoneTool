@@ -4,6 +4,13 @@
 
 namespace zonetool::t7::converter::h1::scripts::scenes
 {
+	struct looping_sound
+	{
+		std::pair<std::string, std::string> key; // alias and tag
+		std::vector<float> starts;
+		std::vector<float> stops;
+	};
+
 	struct scene_script
 	{
 		std::vector<std::string> anims;

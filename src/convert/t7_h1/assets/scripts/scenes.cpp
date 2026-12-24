@@ -44,6 +44,17 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 			return lines;
 		}
 
+		bool has_tag(const scene_spawn& spawn, const std::string& sound, const std::string& tag)
+		{
+			if (tag.empty() || iw7::map::bone_index(spawn.model, tag) >= 0)
+			{
+				return true;
+			}
+
+			ZONETOOL_WARNING("xanim \"%s\": sound \"%s\" is left out, \"%s\" has no tag \"%s\"", spawn.anim->name, sound.data(), spawn.model->name, tag.data());
+			return false;
+		}
+
 		std::string find_sound(const scene_spawn& spawn, const XAnimNotifyInfo& note, const float time, const bool startup)
 		{
 			const auto type = to_string(note.type);
@@ -56,19 +67,12 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 					script_sound->origin[1], script_sound->origin[2], time, script_sound->seconds);
 			}
 
-			const auto loop = type == "start looping sound";
-			if (name.empty() || (!loop && (startup || type != "sound")))
+			if (name.empty() || startup || type != "sound" || !has_tag(spawn, name, tag))
 			{
 				return "";
 			}
 
-			if (!tag.empty() && iw7::map::bone_index(spawn.model, tag) < 0)
-			{
-				ZONETOOL_WARNING("xanim \"%s\": sound \"%s\" is left out, \"%s\" has no tag \"%s\"", spawn.anim->name, name.data(), spawn.model->name, tag.data());
-				return "";
-			}
-
-			const auto sound = sound::use(name, loop);
+			const auto sound = sound::use(name, false);
 			if (!sound)
 			{
 				return "";
@@ -76,6 +80,76 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 
 			return sound->loop ? std::format("            self thread play_loop_sound( \"{}\", \"{}\", {:.3f} );\n", sound->name, tag, time)
 				: std::format("            self thread play_sound( \"{}\", \"{}\", {:.3f}, {:.3f} );\n", sound->name, tag, time, length_of(spawn.anim));
+		}
+
+		std::vector<looping_sound> find_loops(const scene_spawn& spawn)
+		{
+			std::vector<looping_sound> loops;
+			const auto add = [&](const XAnimNotifyInfo& note, const float time)
+			{
+				const auto type = to_string(note.type);
+				const auto start = type == "start looping sound";
+				if (!start && type != "stop looping sound")
+				{
+					return;
+				}
+
+				const std::pair key{to_string(note.param1), to_string(note.param2)};
+				auto loop = std::ranges::find(loops, key, &looping_sound::key); // alias and tag (0x140249160)
+				if (loop == loops.end())
+				{
+					loop = loops.insert(loop, looping_sound{key, {}, {}});
+				}
+
+				(start ? loop->starts : loop->stops).push_back(time);
+			};
+
+			for (const auto& note : std::span(spawn.anim->startupNotify, spawn.anim->startupNotifyCount))
+			{
+				add(note, 0.0f);
+			}
+
+			for (const auto& note : std::span(spawn.anim->notify, spawn.anim->notifyCount))
+			{
+				add(note, note.time * length_of(spawn.anim));
+			}
+
+			return loops;
+		}
+
+		std::string play_loop(const scene_spawn& spawn, looping_sound loop)
+		{
+			const auto& [name, tag] = loop.key;
+			const auto sound = !name.empty() && !loop.starts.empty() && has_tag(spawn, name, tag) ? sound::use(name, true) : std::nullopt;
+			if (!sound)
+			{
+				return "";
+			}
+
+			std::ranges::sort(loop.starts);
+			std::ranges::sort(loop.stops);
+			if (loop.stops.empty())
+			{
+				return std::format("            self thread play_loop_sound( \"{}\", \"{}\", {:.3f} );\n", sound->name, tag, loop.starts.front());
+			}
+
+			std::string lines;
+			const auto period = length_of(spawn.anim);
+			auto playing_until = -1.0f;
+			for (const auto start : loop.starts)
+			{
+				if (start < playing_until)
+				{
+					continue;
+				}
+
+				const auto stop = std::ranges::upper_bound(loop.stops, start);
+				playing_until = stop != loop.stops.end() ? *stop : loop.stops.front() + period;
+				lines += std::format("            self thread play_loop_sound_for( \"{}\", \"{}\", {:.3f}, {:.3f}, {:.3f} );\n", sound->name, tag, start,
+					playing_until - start, period);
+			}
+
+			return lines;
 		}
 
 		std::string find_sounds(const scene_spawn& spawn)
@@ -91,7 +165,30 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 				lines += find_sound(spawn, note, note.time * length_of(spawn.anim), false);
 			}
 
+			for (const auto& loop : find_loops(spawn))
+			{
+				lines += play_loop(spawn, loop);
+			}
+
 			return lines;
+		}
+
+		void report_unused_notes(const XAnimParts* anim)
+		{
+			static const std::unordered_set<std::string> used{"end", "level notify", "play fx", "sound", "start looping sound", "stop looping sound"};
+			std::map<std::string, unsigned int> unused;
+			for (const auto& note : std::span(anim->notify, anim->notifyCount))
+			{
+				if (const auto type = to_string(note.type); !used.contains(type))
+				{
+					unused[std::format("{} {} {}", type, to_string(note.param1), to_string(note.param2))]++;
+				}
+			}
+
+			for (const auto& [note, count] : unused)
+			{
+				ZONETOOL_WARNING("xanim \"%s\": note \"%s\" x%u has no use in H1", anim->name, note.data(), count);
+			}
 		}
 
 		std::string make_case(const std::string& anim, const std::string& lines)
@@ -114,6 +211,7 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 					result.anims.push_back(anim);
 					result.effect_cases += make_case(anim, find_effects(spawn, result.effects));
 					result.sound_cases += make_case(anim, find_sounds(spawn));
+					report_unused_notes(spawn.anim);
 				}
 			}
 		}

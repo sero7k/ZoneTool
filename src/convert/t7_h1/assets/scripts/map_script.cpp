@@ -122,6 +122,19 @@ play_loop_sound( alias, tag, time )
     ent playloopsound( alias );
 }
 
+play_loop_sound_for( alias, tag, time, seconds, period )
+{
+    ent = self sound_origin( tag );
+
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        ent playloopsound( alias );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        ent stoploopsound();
+    }
+}
+
 play_sound( alias, tag, time, period )
 {
     ent = self sound_origin( tag );
