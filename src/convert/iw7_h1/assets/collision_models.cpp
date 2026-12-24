@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "collision_models.hpp"
+#include "xmodel.hpp"
 
 #include <h1/assets/xmodel.hpp>
 #include <h1/assets/xsurface.hpp>
@@ -240,7 +241,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			set_bounds(model->bounds, model_bounds);
 			model->radius = length(model_bounds.max - model_bounds.min) * 0.5f;
 			model->invHighMipRadius = allocator.allocate_array<unsigned short>(surfaces.size());
-			std::fill_n(model->invHighMipRadius, surfaces.size(), half_float::float_to_half(1.0f / model->radius));
+			std::fill_n(model->invHighMipRadius, surfaces.size(), xmodel::pack_inv_radius(model->radius));
 			model->boneInfo = allocator.allocate<target::XBoneInfo>();
 			model->boneInfo->bounds = model->bounds;
 			model->boneInfo->radiusSquared = model->radius * model->radius;

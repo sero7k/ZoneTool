@@ -38,6 +38,14 @@ namespace zonetool::t7
 				return bake::bo3_template(material);
 			}
 
+			float mean_view_distance(const FxElemDef* elem) // keeps the mean of 1 / distance over the visible range
+			{
+				const auto center = [](const FxFloatRange& range) { return range.base + range.amplitude * 0.5f; };
+				const auto first = std::max(elem->fadeOutRange.amplitude != 0.0f ? center(elem->fadeOutRange) : 0.0f, 32.0f);
+				const auto last = std::max(elem->fadeInRange.amplitude != 0.0f ? center(elem->fadeInRange) : 1024.0f, first * 2.0f);
+				return (last - first) / std::log(last / first);
+			}
+
 			std::string clean(const std::string& name)
 			{
 				auto out = name;
@@ -269,9 +277,10 @@ namespace zonetool::t7
 			else if (tmpl == "effect_distortion")
 			{
 				out.shade = shading::distortion;
-				def.name = "eq/t7_" + key + blend_suffix;
+				const auto distance = mean_view_distance(elem);
+				def.name = "eq/t7_" + key + blend_suffix + utils::string::va("_d%d", static_cast<int>(distance));
 				def.techset = "eq_distortion_scale_zfeather";
-				def.constants.push_back({ constant_distortion, { g.distortion_scale[0], g.distortion_scale[1], 0.0f, 0.0f } });
+				def.constants.push_back({ constant_distortion, { g.distortion_scale[0] * distance / 960.0f, g.distortion_scale[1] * distance / 540.0f, 0.0f, 0.0f } }); // pixels at 1080p to world units
 				def.images = { { slot_colour, key + "_t7fd", bake::effect_texel::distortion } };
 			}
 			else if (tmpl.starts_with("effect_lit_emissive_blend"))

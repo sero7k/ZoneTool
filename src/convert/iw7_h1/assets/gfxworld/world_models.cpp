@@ -279,7 +279,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 
 		float get_inv_high_mip_radius(const GfxStaticModelDrawInst& inst, const XModel* model, const unsigned int surface)
 		{
-			const auto value = model->invHighMipRadius ? half_float::half_to_float(model->invHighMipRadius[model->lodInfo[0].surfIndex + surface]) : 1.0f / std::max(model->radius, 1.0f);
+			const auto value = model->invHighMipRadius ? model->invHighMipRadius[model->lodInfo[0].surfIndex + surface] / 65536.0f : 1.0f / std::max(model->radius, 1.0f);
 			return value / inst.placement.scale;
 		}
 

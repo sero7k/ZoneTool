@@ -36,6 +36,11 @@ namespace zonetool::iw7::converter::h1::xmodel
 		bool is_world;
 	};
 
+	inline unsigned short pack_inv_radius(const float radius) // 1 / 65536 units (0x1402CB0F0)
+	{
+		return static_cast<unsigned short>(std::clamp(std::lround(65536.0f / std::max(radius, 1.0f)), 1l, 65535l));
+	}
+
 	const Material* find_material(const Material* material);
 	const MaterialTechniqueSet* find_native_techset(const Material* material); // null: stock shaders
 	void dump(XModel* asset, const reticle_surface* reticle = nullptr);

@@ -461,6 +461,12 @@ namespace zonetool::iw7::converter::h1::material
 		return {name, true};
 	}
 
+	bool is_refracting_effect(const std::string& name)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		return asset && is_native(asset) && techset::native::is_refracting_effect(asset->techniqueSet);
+	}
+
 	bool has_refracting_effect()
 	{
 		return std::ranges::any_of(pending_materials, [](const pending_material& pending)

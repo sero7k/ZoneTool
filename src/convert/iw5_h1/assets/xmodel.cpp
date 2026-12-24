@@ -187,11 +187,10 @@ namespace zonetool::iw5::converter::h1
 				h1_asset->physCollmap->name = mem.duplicate_string(asset->physCollmap->name.get());
 			}
 
-			// idk
 			h1_asset->invHighMipRadius = mem.allocate_array<unsigned short>(asset->numsurfs);
 			for (unsigned char i = 0; i < asset->numsurfs; i++)
 			{
-				h1_asset->invHighMipRadius[i] = 0xFFFF;
+				h1_asset->invHighMipRadius[i] = static_cast<unsigned short>(std::clamp(65536.0f / std::max(asset->radius, 1.0f), 1.0f, 65535.0f)); // sub_1402CB0F0
 			}
 
 			h1_asset->quantization = 0.0f; //1.0f;
