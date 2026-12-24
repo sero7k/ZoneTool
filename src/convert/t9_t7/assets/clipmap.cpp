@@ -1354,6 +1354,13 @@ namespace zonetool::t9::converter::t7::clipmap
 		return ladders;
 	}
 
+	std::vector<hull_plane> find_brush_planes(const mesh_brush& brush)
+	{
+		const auto& bounds = brush.bounds;
+		const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+		return find_hull_planes(brush.points, 0.02 + extent * 1e-5);
+	}
+
 	target::cplane_t make_plane(const hull_plane& source)
 	{
 		target::cplane_t plane{};
