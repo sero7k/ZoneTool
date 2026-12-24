@@ -18,8 +18,13 @@ namespace zonetool::t8
 		const auto constraints = reader.read_array(asset->constraints, 7, asset->constraintCount);
 		for (auto i = 0u; constraints && i < asset->constraintCount; i++)
 		{
-			check_layout(reader, constraints[i], {&constraints[i].records});
-			reader.read_array(constraints[i].records, 3, constraints[i].recordCount);
+			auto& records = constraints[i].records;
+			check_layout(reader, constraints[i], {&records[0].values, &records[1].values, &records[2].values, &records[3].values,
+				&records[4].values, &records[5].values});
+			for (auto& record : records)
+			{
+				reader.read_array(record.values, 7, record.valueCount);
+			}
 		}
 	}
 

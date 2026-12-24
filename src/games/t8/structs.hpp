@@ -433,13 +433,18 @@ namespace zonetool::t8
 		ImpactSoundsTable* impactSoundsTable;
 	};
 
+	struct PhysConstraintRecord
+	{
+		scr_string_t name;
+		char __pad0[0x14];
+		std::uint64_t valueCount;
+		std::uint64_t* values;
+	};
+
 	struct PhysConstraintDef
 	{
-		char __pad0[0x1A0];
-		std::uint32_t recordCount;
-		char __pad1[0x4];
-		std::uint64_t* records;
-		char __pad2[0x28];
+		char __pad0[0xE8];
+		PhysConstraintRecord records[6];
 	};
 
 	struct PhysConstraints
