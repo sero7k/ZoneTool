@@ -118,6 +118,19 @@ namespace zonetool::t7::converter::h1::effects
 		}
 	}
 
+	bool is_underwater(const map_source& source, const std::array<float, 3>& origin) // 0x141D24600
+	{
+		const auto* world = source.gfx_world;
+		const auto waters = world && world->water.interactiveWaveWaters
+			? std::span<const GfxInteractiveWaveWater>(world->water.interactiveWaveWaters, world->water.interactiveWaveWaterCount) : std::span<const GfxInteractiveWaveWater>{};
+		return std::ranges::any_of(waters, [&](const GfxInteractiveWaveWater& water)
+		{
+			const auto& box = water.unknown0;
+			return origin[0] >= box.mins[0] && origin[0] <= box.maxs[0] && origin[1] >= box.mins[1] && origin[1] <= box.maxs[1]
+				&& origin[2] >= box.mins[2] && origin[2] < box.height;
+		});
+	}
+
 	std::vector<placement> read_placements(const map_source& source)
 	{
 		std::vector<placement> result;
@@ -129,11 +142,13 @@ namespace zonetool::t7::converter::h1::effects
 				continue;
 			}
 
+			const auto origin = read_vector(ent, "origin");
 			const auto* modes = ent.get("script_gameobjectname"); // 0x140208E80
 			result.push_back(
 			{
 				.effect = *effect,
-				.origin = read_vector(ent, "origin"),
+				.variant = {.underwater = is_underwater(source, origin)},
+				.origin = origin,
 				.angles = read_vector(ent, "angles"),
 				.delay_ms = read_number(ent.get("delay")),
 				.exploders = read_exploders(ent),
