@@ -157,6 +157,41 @@ namespace zonetool::t9::converter::t7::xmodel
 			return true;
 		}
 
+		auto lod_step = 1.0f; // most triangles of a kept lod against the next finer one
+
+		std::uint32_t count_triangles(const XModel* asset, const std::size_t slot)
+		{
+			const auto* mesh = resolve_mesh(asset->meshes[slot]);
+			auto count = 0u;
+			for (const auto& entry : std::span(mesh->entries, mesh->entryCount))
+			{
+				count += entry.triCount;
+			}
+
+			return count;
+		}
+
+		void drop_similar_lods(const XModel* asset, std::vector<std::size_t>& slots) // coarsest first, BO3 draws the next finer one instead
+		{
+			if (lod_step >= 1.0f || slots.size() < 3)
+			{
+				return;
+			}
+
+			auto finer = count_triangles(asset, slots.back());
+			for (auto i = slots.size() - 1; i-- > 1;)
+			{
+				const auto count = count_triangles(asset, slots[i]);
+				if (static_cast<float>(count) > static_cast<float>(finer) * lod_step)
+				{
+					slots.erase(slots.begin() + static_cast<std::ptrdiff_t>(i));
+					continue;
+				}
+
+				finer = count;
+			}
+		}
+
 		std::vector<std::size_t> find_lod_slots(const XModel* asset)
 		{
 			std::vector<std::size_t> slots;
@@ -168,6 +203,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				}
 			}
 
+			drop_similar_lods(asset, slots);
 			return slots;
 		}
 
@@ -1202,6 +1238,36 @@ namespace zonetool::t9::converter::t7::xmodel
 				surface.mins[axis] *= scale;
 				surface.maxs[axis] *= scale;
 			}
+		}
+	}
+
+	void limit_lods(const std::vector<const XModel*>& models)
+	{
+		constexpr auto max_meshes = 10000u; // BO3 holds 65536 vertex and index buffers without a check (0x141CE2CE0), 3 or 4 of each mesh
+		const auto count_meshes = [&]
+		{
+			std::size_t count = 0;
+			for (const auto* model : models)
+			{
+				count += model ? find_lod_slots(model).size() : 0;
+			}
+
+			return count;
+		};
+
+		lod_step = 1.0f;
+		const auto total = count_meshes();
+		auto count = total;
+		while (count > max_meshes && lod_step > 0.0f)
+		{
+			lod_step = std::max(0.0f, lod_step - 0.05f);
+			count = count_meshes();
+		}
+
+		ZONETOOL_INFO("%zu models: %zu of %zu lods kept, step %g", models.size(), count, total, lod_step);
+		if (count > max_meshes)
+		{
+			ZONETOOL_WARNING("%zu model meshes, BO3 can run out of buffers over %u", count, max_meshes);
 		}
 	}
 

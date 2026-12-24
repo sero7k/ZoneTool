@@ -480,6 +480,13 @@ namespace zonetool::convert::t9_t7
 				dump_listed_assets();
 			}
 
+			std::vector<const zonetool::t9::XModel*> models(zone_models.begin(), zone_models.end());
+			if (models.empty())
+			{
+				db_enum_assets(zonetool::t9::ASSET_TYPE_XMODEL, [&](void* header) { models.push_back(static_cast<const zonetool::t9::XModel*>(header)); });
+			}
+
+			zonetool::t9::converter::t7::xmodel::limit_lods(models);
 			zone_images.clear();
 			zone_models.clear();
 			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
