@@ -231,7 +231,7 @@ namespace zonetool::t9
 		reader.read_asset_array(ASSET_TYPE_XANIM, asset->anims1, 0x168);
 		read_assets(reader, ASSET_TYPE_XANIM, asset->anims2);
 		read_assets(reader, ASSET_TYPE_XMODEL, asset->models0);
-		reader.read_array(asset->strings0, 3, 0x40);
+		reader.read_array(asset->hideTags, 3, 0x40);
 		reader.read_array(asset->strings1, 3, 0x40);
 		reader.read_array(asset->strings2, 3, 2);
 		read_assets(reader, ASSET_TYPE_XMODEL, asset->models1);

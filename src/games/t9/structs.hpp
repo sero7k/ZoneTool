@@ -5707,7 +5707,7 @@ namespace zonetool::t9
 		char __pad12[0x160];
 		XAnim** anims0;
 		XAnim** anims1;
-		scr_string_t* strings0;
+		scr_string_t* hideTags;
 		scr_string_t* strings1;
 		scr_string_t* strings2;
 		XCam* cams[3];

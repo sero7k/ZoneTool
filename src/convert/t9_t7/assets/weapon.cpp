@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "attachment.hpp"
 #include "bone_names.hpp"
 #include "fx.hpp"
 #include "material.hpp"
@@ -27,6 +28,8 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto attachment_count = 64u;
 		constexpr auto attachment_unique_count = 128u;
 		constexpr auto attached_model_count = 5u;
+		constexpr auto source_hide_tag_count = 64u;
+		constexpr auto target_hide_tag_count = 32u;
 
 		constexpr anim_slot anim_slots[] =
 		{
@@ -279,39 +282,6 @@ namespace zonetool::t9::converter::t7::weapon
 			return converted;
 		}
 
-		target::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator)
-		{
-			if (!source)
-			{
-				return nullptr;
-			}
-
-			const auto name = xhash_name(source->name);
-			if (!xmodel::dump_weapon(source, name))
-			{
-				ZONETOOL_WARNING("weapon model \"%s\" is not converted", name.data());
-				return nullptr;
-			}
-
-			auto* reference = allocator.allocate<target::XModel>();
-			reference->name = allocator.duplicate_string(name);
-			return reference;
-		}
-
-		target::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator)
-		{
-			const auto* loaded = source ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(source->name))) : nullptr;
-			const auto name = loaded ? fx::dump(loaded) : std::string{};
-			if (name.empty())
-			{
-				return nullptr;
-			}
-
-			auto* reference = allocator.allocate<target::FxEffectDef>();
-			reference->name = allocator.duplicate_string(name);
-			return reference;
-		}
-
 		void convert_models_and_effects(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			def.gunModel = convert_model(source.models0[0], allocator);
@@ -412,7 +382,7 @@ namespace zonetool::t9::converter::t7::weapon
 			find(def.sharedWeaponSounds, target::ASSET_TYPE_SHAREDWEAPONSOUNDS, source.sounds[0]);
 		}
 
-		std::set<scr_string_t> find_bones(const std::initializer_list<const XModel*> models)
+		std::set<scr_string_t> find_bones(const std::vector<const XModel*>& models)
 		{
 			std::set<scr_string_t> bones;
 			for (const auto* model : models)
@@ -428,34 +398,6 @@ namespace zonetool::t9::converter::t7::weapon
 			return bones;
 		}
 
-		std::vector<const XAnim*> find_anims(const Weapon& source)
-		{
-			std::vector<const XAnim*> anims(source_anim_count);
-			for (auto i = 0u; source.anims0 && i < source_anim_count; i++)
-			{
-				const auto* anim = source.anims0[i];
-				anims[i] = anim ? static_cast<const XAnim*>(db_find_asset(ASSET_TYPE_XANIM, xhash_name(anim->name))) : nullptr;
-			}
-
-			return anims;
-		}
-
-		const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
-		{
-			auto** names = allocator.allocate_array<const char*>(target_anim_count);
-			std::fill_n(names, target_anim_count, "");
-			for (const auto& slot : anim_slots)
-			{
-				const auto* anim = anims[slot.source];
-				if (anim && weapon_anim::dump(anim, rigs))
-				{
-					names[slot.target] = allocator.duplicate_string(xhash_name(anim->name));
-				}
-			}
-
-			return names;
-		}
-
 		const char* convert_display_name(const Weapon& source, const std::string& name, utils::memory::allocator& allocator)
 		{
 			const auto key = "WEAPON_" + utils::string::to_upper(name);
@@ -468,6 +410,82 @@ namespace zonetool::t9::converter::t7::weapon
 			write_asset(target::ASSET_TYPE_LOCALIZE_ENTRY, &entry, key);
 			return entry.name;
 		}
+	}
+
+	target::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator)
+	{
+		if (!source)
+		{
+			return nullptr;
+		}
+
+		const auto name = xhash_name(source->name);
+		if (!xmodel::dump_weapon(source, name))
+		{
+			ZONETOOL_WARNING("weapon model \"%s\" is not converted", name.data());
+			return nullptr;
+		}
+
+		auto* reference = allocator.allocate<target::XModel>();
+		reference->name = allocator.duplicate_string(name);
+		return reference;
+	}
+
+	target::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator)
+	{
+		const auto* loaded = source ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(source->name))) : nullptr;
+		const auto name = loaded ? fx::dump(loaded) : std::string{};
+		if (name.empty())
+		{
+			return nullptr;
+		}
+
+		auto* reference = allocator.allocate<target::FxEffectDef>();
+		reference->name = allocator.duplicate_string(name);
+		return reference;
+	}
+
+	target::scr_string_t* convert_hide_tags(const scr_string_t* source, utils::memory::allocator& allocator)
+	{
+		auto* tags = allocator.allocate_array<target::scr_string_t>(target_hide_tag_count);
+		std::fill_n(tags, target_hide_tag_count, zonetool::SL_GetString(""));
+		for (auto i = 0u, count = 0u; source && i < source_hide_tag_count && count < target_hide_tag_count; i++)
+		{
+			if (source[i])
+			{
+				tags[count++] = zonetool::SL_GetString(xanim::get_bone_name(source[i]).data());
+			}
+		}
+
+		return tags;
+	}
+
+	std::vector<const XAnim*> find_anims(const XAnim* const* source)
+	{
+		std::vector<const XAnim*> anims(source_anim_count);
+		for (auto i = 0u; source && i < source_anim_count; i++)
+		{
+			const auto* anim = source[i];
+			anims[i] = anim ? static_cast<const XAnim*>(db_find_asset(ASSET_TYPE_XANIM, xhash_name(anim->name))) : nullptr;
+		}
+
+		return anims;
+	}
+
+	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+	{
+		auto** names = allocator.allocate_array<const char*>(target_anim_count);
+		std::fill_n(names, target_anim_count, "");
+		for (const auto& slot : anim_slots)
+		{
+			const auto* anim = anims[slot.source];
+			if (anim && weapon_anim::dump(anim, rigs))
+			{
+				names[slot.target] = allocator.duplicate_string(xhash_name(anim->name));
+			}
+		}
+
+		return names;
 	}
 
 	std::string dump(const Weapon* asset)
@@ -489,8 +507,11 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 
 		utils::memory::allocator allocator;
-		const auto anims = find_anims(*asset);
-		const auto gun_bones = find_bones({asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]});
+		const auto anims = find_anims(asset->anims0);
+		const auto attachments = attachment::find_used(*asset);
+		auto models = attachment::find_view_models(attachments);
+		models.insert(models.end(), {asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]});
+		const auto gun_bones = find_bones(models);
 		auto bones = gun_bones;
 		for (const auto* anim : anims)
 		{
@@ -541,6 +562,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		converted->anims = convert_anims(anims, *rigs, allocator);
+		attachment::convert(attachments, *rigs, *converted, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{
 			def->holdFireTime = 0;
@@ -555,8 +577,7 @@ namespace zonetool::t9::converter::t7::weapon
 		converted->ammoDisplayName = "";
 		converted->ammoName = converted->baseName;
 		converted->clipName = converted->baseName;
-		converted->hideTags = allocator.allocate_array<target::scr_string_t>(32);
-		std::fill_n(converted->hideTags, 32, zonetool::SL_GetString(""));
+		converted->hideTags = convert_hide_tags(asset->hideTags, allocator);
 		def->cosmeticVariants60 = allocator.allocate_array<target::AttachmentCosmeticVariant*>(44);
 
 		write_asset(target::ASSET_TYPE_WEAPON, converted, target_name);

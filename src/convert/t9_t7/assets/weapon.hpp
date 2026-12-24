@@ -1,5 +1,5 @@
 #pragma once
-#include "../include.hpp"
+#include "weapon_anim.hpp"
 
 namespace zonetool::t9::converter::t7::weapon
 {
@@ -9,5 +9,10 @@ namespace zonetool::t9::converter::t7::weapon
 		std::uint32_t target;
 	};
 
+	zonetool::t7::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator);
+	zonetool::t7::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator);
+	zonetool::t7::scr_string_t* convert_hide_tags(const scr_string_t* source, utils::memory::allocator& allocator);
+	std::vector<const XAnim*> find_anims(const XAnim* const* source);
+	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator);
 	std::string dump(const Weapon* asset); // name of its script
 }
