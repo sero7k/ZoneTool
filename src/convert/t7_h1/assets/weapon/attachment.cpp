@@ -64,8 +64,8 @@ namespace zonetool::t7::converter::h1::attachment
 		{
 			const auto* model = unique->cosmetics[0].viewModels[0].model;
 			const auto* clip = weapon->attachViewModel ? weapon->attachViewModel[clip_slot] : nullptr;
-			const auto get_name = [](const XModel* asset) { return std::string_view(asset->name + (asset->name[0] == ',' ? 1 : 0)); };
-			return model && clip && get_name(model) == get_name(clip);
+			const auto find_name = [](const XModel* asset) { return std::string_view(asset->name + (asset->name[0] == ',' ? 1 : 0)); };
+			return model && clip && find_name(model) == find_name(clip);
 		}
 
 		std::set<std::string> find_replaced_bones(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)

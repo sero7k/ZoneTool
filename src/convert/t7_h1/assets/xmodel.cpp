@@ -272,12 +272,12 @@ namespace zonetool::t7::converter::h1::xmodel
 			lods.erase(last, lods.end());
 		}
 
-		void rename_bones(target::XModel* asset, const std::set<std::string>& names)
+		void rename_bones(target::XModel* asset, const std::set<std::string>& taken_bones)
 		{
 			for (auto& bone : std::span(asset->boneNames, asset->numBones))
 			{
 				const std::string name = SL_ConvertToString(bone);
-				if (names.contains(name))
+				if (taken_bones.contains(name))
 				{
 					bone = static_cast<target::scr_string_t>(SL_GetString((name + "_attach").data()));
 				}
