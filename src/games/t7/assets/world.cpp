@@ -196,7 +196,7 @@ namespace zonetool::t7
 			{
 				for (auto i = 0u; i < entry.unknown40Count; i++)
 				{
-					reader.read_array(entries[i].data, 3, entries[i].count);
+					reader.read_array(entries[i].entry.data, 3, entries[i].entry.count);
 					reader.read_string(entries[i].name);
 				}
 			}

@@ -4914,9 +4914,8 @@ namespace zonetool::t7
 
 	struct GfxInteractiveWaveWaterEntry30
 	{
-		std::uint64_t* data;
-		std::uint32_t count;
-		char unknownC[0x1C];
+		char unknown0[8];
+		GfxInteractiveWaveWaterEntry20 entry;
 		const char* name;
 	};
 
@@ -6236,6 +6235,8 @@ namespace zonetool::t7
 	static_assert(offsetof(GfxVolumeDecal, material) == 0x98);
 	static_assert(offsetof(GfxVolumeDecal, targetName) == 0xAC);
 	static_assert(sizeof(GfxVolumeDecal) == 0xB8);
+	static_assert(sizeof(GfxInteractiveWaveWaterEntry20) == 0x20);
+	static_assert(sizeof(GfxInteractiveWaveWaterEntry30) == 0x30);
 	static_assert(sizeof(GfxInteractiveWaveWaterData) == 0x88);
 	static_assert(sizeof(GfxInteractiveWaveWater) == 0xC0);
 	static_assert(sizeof(SAnimUnknown10) == 0x40);
