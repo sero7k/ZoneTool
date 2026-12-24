@@ -2167,6 +2167,85 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
+	std::optional<sea::sea_light> get_sea_light(const Districts* asset)
+	{
+		const auto* lighting = comworld::find_lighting(asset);
+		const auto* volume = lighting && lighting->volumes && lighting->volumeCount ? &lighting->volumes[0] : nullptr;
+		const auto* source = volume ? volume->modelRefs[0].image : nullptr;
+		if (source && zonetool::t9::image::is_placeholder(source))
+		{
+			source = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(source->name)));
+		}
+
+		const auto image = source ? zonetool::t9::load_image(source) : std::nullopt;
+		if (!image || image->GetMetadata().format != DXGI_FORMAT_BC6H_UF16)
+		{
+			return {};
+		}
+
+		const auto* surface = image->GetImage(0, 0, 0);
+		for (auto level = 1u; level < image->GetMetadata().mipLevels && surface->width > 256; level++)
+		{
+			surface = image->GetImage(level, 0, 0);
+		}
+
+		const auto hazy = add_sky_haze(*surface);
+		DirectX::ScratchImage texels;
+		if (FAILED(DirectX::Decompress(hazy ? *hazy->GetImage(0, 0, 0) : *surface, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		{
+			return {};
+		}
+
+		struct band
+		{
+			float from; // degrees over the horizon
+			float to;
+			rgb light{};
+			float weight = 0.0f;
+		};
+
+		const auto& picture = *texels.GetImage(0, 0, 0);
+		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-60.0f, -5.0f};
+		for (auto y = 0u; y < picture.height; y++)
+		{
+			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;
+			const auto radians = angle * std::numbers::pi_v<float> / 180.0f;
+			const auto* row = reinterpret_cast<const float*>(picture.pixels + y * picture.rowPitch);
+			for (auto* band : {&ambient, &sky, &depth})
+			{
+				if (angle < band->from || angle > band->to)
+				{
+					continue;
+				}
+
+				const auto weight = std::cos(radians) * (band == &ambient ? std::sin(radians) : 1.0f);
+				for (auto x = 0u; x < picture.width; x++)
+				{
+					for (auto c = 0; c < 3; c++)
+					{
+						band->light[c] += row[x * 4 + c] * weight;
+					}
+
+					band->weight += weight;
+				}
+			}
+		}
+
+		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
+		const auto sun_light = get_sun_light(volume->states[0]);
+		sea::sea_light result{};
+		for (auto c = 0; c < 3; c++)
+		{
+			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
+			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
+			result.sky[c] = sky.light[c] / sky.weight * scale / white;
+			result.depth[c] = depth.light[c] / depth.weight * scale / white;
+		}
+
+		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
+		return result;
+	}
+
 	std::array<float, 3> get_white_balance(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);

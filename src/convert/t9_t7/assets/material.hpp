@@ -12,6 +12,7 @@ namespace zonetool::t9::converter::t7::material
 		decal,
 		forward,
 		trans,
+		water,
 	};
 
 	enum class shader_stage
@@ -81,6 +82,27 @@ namespace zonetool::t9::converter::t7::material
 		const char* target_range;
 	};
 
+	enum sea_texture_slot : std::uint32_t
+	{
+		sea_slot_foam_ramp = 0xBC2B7332,
+		sea_slot_foam_color_ramp = 0xF3340171,
+	};
+
+	inline constexpr std::array<std::uint32_t, 4> sea_foam_slots{0xC209D474, 0xC209D476, 0xC209D477, 0xD76C43B0};
+
+	struct sea_material
+	{
+		std::array<float, 4> normal_scale; // of the wave cascades
+		std::array<float, 4> reflection; // roughness of the probe, then of the screen
+		std::array<float, 4> highlights; // two GGX alphas and their weights
+		bool has_foam;
+		std::array<std::array<float, 4>, 4> foam_layers; // velocity, share, tiles per unit
+		std::array<float, 3> foam_color;
+		std::array<const GfxImage*, 4> foam_maps;
+		const GfxImage* foam_ramp;
+		const GfxImage* foam_color_ramp;
+	};
+
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
 	void log_mismatches();
@@ -89,12 +111,16 @@ namespace zonetool::t9::converter::t7::material
 	std::vector<const void*> find_stock_assets(zonetool::t7::XAssetType type);
 	const zonetool::t7::SndAlias* find_stock_sound_alias(std::string_view name, const zonetool::t7::SndAliasList** list);
 	std::string dump_lut(const std::string& map_name, const std::string& source_name, const image::display_settings& settings);
+	float get_sky_scale(const XModel* model);
 	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model);
 	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image);
 	std::string dump_sky_model(const std::string& map_name, const std::string& material_name);
 	world_list get_world_list(const Material* asset);
 	std::uint8_t get_decal_sort(const Material* source);
 	bool is_impostor(const Material* asset);
+	bool is_sea(const Material* source);
+	std::optional<sea_material> read_sea(const Material* source);
+	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images);
 	glass_kind get_glass_kind(const Material* source);
 	bool has_unused_colors(const Material* source, std::string_view kind);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
