@@ -1758,11 +1758,7 @@ namespace zonetool::t7
 		TotalBoneCount
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		char unknown8[0x238];
-	};
+	struct LightDescription;
 
 
 	struct GfxDynamicBuffer
@@ -3939,6 +3935,13 @@ namespace zonetool::t7
 		vec3_t wldCullMax;
 		int umbraId;
 		vec3_t mAxisFromFx[3];
+	};
+
+	struct LightDescription
+	{
+		const char* name;
+		GfxConfig_Light config;
+		char unknown238[8];
 	};
 
 	struct ComPrimaryLight
