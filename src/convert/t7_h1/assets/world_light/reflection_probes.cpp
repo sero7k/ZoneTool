@@ -168,25 +168,133 @@ namespace zonetool::t7::converter::h1::world_light
 			return image;
 		}
 
-		void select_surface_probes(gfxworld::world_build& build, const probe_lookup& lookup)
+		using probe_areas = std::map<unsigned char, float>;
+
+		unsigned char get_largest(const probe_areas& areas)
 		{
-			for (auto& surface : build.surfaces)
+			return std::ranges::max_element(areas, {}, [](const auto& entry) { return entry.second; })->first;
+		}
+
+		std::vector<unsigned int> find_parts(const gfxworld::world_surface& surface) // of each triangle: a vertex of its connected part
+		{
+			std::vector<unsigned int> parent(surface.vertices.size());
+			std::iota(parent.begin(), parent.end(), 0u);
+			const auto find = [&](unsigned int vertex)
 			{
-				std::map<unsigned char, float> areas;
-				for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+				while (parent[vertex] != vertex)
 				{
-					const auto a = to_vector(surface.vertices[surface.indices[i]].xyz);
-					const auto b = to_vector(surface.vertices[surface.indices[i + 1]].xyz);
-					const auto c = to_vector(surface.vertices[surface.indices[i + 2]].xyz);
-					areas[lookup.find((a + b + c) * (1.0f / 3.0f))] += length(cross(b - a, c - a));
+					vertex = parent[vertex] = parent[parent[vertex]];
 				}
 
-				if (!areas.empty())
+				return vertex;
+			};
+
+			std::map<std::array<float, 3>, unsigned int> places;
+			for (auto i = 0u; i < surface.vertices.size(); i++)
+			{
+				const auto& xyz = surface.vertices[i].xyz;
+				parent[find(i)] = find(places.try_emplace({xyz[0], xyz[1], xyz[2]}, i).first->second);
+			}
+
+			for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+			{
+				parent[find(surface.indices[i + 1])] = find(surface.indices[i]);
+				parent[find(surface.indices[i + 2])] = find(surface.indices[i]);
+			}
+
+			std::vector<unsigned int> parts;
+			for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+			{
+				parts.push_back(find(surface.indices[i]));
+			}
+
+			return parts;
+		}
+
+		std::map<unsigned char, std::vector<unsigned int>> group_triangles(const gfxworld::world_surface& surface, const probe_lookup& lookup)
+		{
+			const auto parts = find_parts(surface);
+			std::map<unsigned int, probe_areas> areas;
+			for (auto i = 0u; i < parts.size(); i++)
+			{
+				const auto a = to_vector(surface.vertices[surface.indices[i * 3]].xyz);
+				const auto b = to_vector(surface.vertices[surface.indices[i * 3 + 1]].xyz);
+				const auto c = to_vector(surface.vertices[surface.indices[i * 3 + 2]].xyz);
+				areas[parts[i]][lookup.find((a + b + c) * (1.0f / 3.0f))] += length(cross(b - a, c - a));
+			}
+
+			std::map<unsigned char, std::vector<unsigned int>> groups;
+			for (auto i = 0u; i < parts.size(); i++)
+			{
+				groups[get_largest(areas[parts[i]])].push_back(i);
+			}
+
+			return groups;
+		}
+
+		gfxworld::world_surface copy_triangles(const gfxworld::world_surface& surface, const std::vector<unsigned int>& triangles)
+		{
+			auto result = surface;
+			result.vertices.clear();
+			result.indices.clear();
+			std::unordered_map<unsigned short, unsigned short> new_index;
+			for (const auto triangle : triangles)
+			{
+				for (auto corner = 0u; corner < 3; corner++)
 				{
-					surface.reflection_probe = std::ranges::max_element(areas, {}, [](const auto& entry) { return entry.second; })->first;
+					const auto index = surface.indices[triangle * 3 + corner];
+					const auto [entry, is_new] = new_index.try_emplace(index, static_cast<unsigned short>(result.vertices.size()));
+					if (is_new)
+					{
+						result.vertices.push_back(surface.vertices[index]);
+					}
+
+					result.indices.push_back(entry->second);
 				}
 			}
 
+			return result;
+		}
+
+		void select_surface_probes(gfxworld::world_build& build, const probe_lookup& lookup) // BO3 picks a probe per pixel, H1 per surface
+		{
+			const auto surface_count = build.surfaces.size();
+			std::vector<std::map<unsigned char, std::vector<unsigned int>>> groups(surface_count);
+			iw7::parallel_for(static_cast<std::uint32_t>(surface_count), [&](const std::uint32_t i, std::uint32_t)
+			{
+				if (!build.surfaces[i].is_sky)
+				{
+					groups[i] = group_triangles(build.surfaces[i], lookup);
+				}
+			});
+
+			for (auto i = 0u; i < surface_count; i++)
+			{
+				if (groups[i].empty())
+				{
+					continue;
+				}
+
+				const auto source = build.surfaces[i];
+				auto is_first = true;
+				for (const auto& [probe, triangles] : groups[i])
+				{
+					auto part = groups[i].size() == 1 ? source : copy_triangles(source, triangles);
+					part.reflection_probe = probe;
+					if (is_first)
+					{
+						build.surfaces[i] = std::move(part);
+					}
+					else
+					{
+						build.surfaces.push_back(std::move(part));
+					}
+
+					is_first = false;
+				}
+			}
+
+			ZONETOOL_INFO("reflection probes: %zu surfaces, %zu after the split", surface_count, build.surfaces.size());
 			for (auto& model : build.models)
 			{
 				model.reflection_probe = lookup.find(to_vector(model.lighting_origin));

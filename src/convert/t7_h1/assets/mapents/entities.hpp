@@ -7,6 +7,7 @@ namespace zonetool::t7::converter::h1::mapents
 	constexpr auto scene_name = "t7_scene";
 	constexpr auto moving_scene_name = "t7_scene_moving";
 	constexpr auto out_of_bounds_name = "OutOfBounds";
+	constexpr auto water_name = "t7_water";
 
 	struct mode_spawns
 	{

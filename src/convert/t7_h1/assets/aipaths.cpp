@@ -2,8 +2,6 @@
 #include "aipaths.hpp"
 
 #include <iw7_h1/converter.hpp>
-#include <iw7_h1/include.hpp>
-#include <iw7_h1/assets/aipaths/path_builder.hpp>
 #include <t7_iw7/assets/navmesh.hpp>
 
 namespace zonetool::t7::converter::h1::aipaths
@@ -397,7 +395,8 @@ namespace zonetool::t7::converter::h1::aipaths
 		return origins;
 	}
 
-	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map)
+	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map,
+		const std::vector<target_paths::sight_triangle>& blockers)
 	{
 		origins.clear();
 		const auto mesh = iw7::navmesh::get_walk_mesh(asset);
@@ -423,7 +422,7 @@ namespace zonetool::t7::converter::h1::aipaths
 		}
 
 		utils::memory::allocator allocator;
-		auto* paths = target_paths::build_path_data(allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name)), nodes, clip_map, allocator);
+		auto* paths = target_paths::build_path_data(allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name)), nodes, clip_map, allocator, blockers);
 		zonetool::h1::path_data::dump(paths);
 		zonetool::iw7::converter::h1::add_csv_row("aipaths", paths->name);
 	}

@@ -3,6 +3,7 @@
 #include "effects/createfx.hpp"
 #include "effects/element.hpp"
 #include "effects/sprite_light.hpp"
+#include "material.hpp"
 
 #include <t7_iw7/probe.hpp>
 #include <h1/assets/fxeffectdef.hpp>
@@ -228,6 +229,7 @@ namespace zonetool::t7::converter::h1::effects
 		if (source.gfx_world)
 		{
 			lighting = std::make_unique<sprite_light>(source.gfx_world);
+			material::set_effect_world(source.map, source.gfx_world);
 		}
 
 		write_createfx(source, placements, placed_effects(placements));

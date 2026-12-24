@@ -786,9 +786,15 @@ namespace zonetool::t7
 			{
 				std::size_t first;
 				std::size_t last;
+				std::size_t otherwise; // else, or last
+
+				bool holds(const std::size_t i) const
+				{
+					return i >= first && i <= last && (i <= otherwise || i == last);
+				}
 			};
 
-			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal.
+			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal, which an else branch sets.
 			std::vector<block> find_decal_loops(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
 			{
 				const auto* binding = parsed.find_binding("visibleDecals", 2);
@@ -799,6 +805,7 @@ namespace zonetool::t7
 
 				std::vector<block> result;
 				std::size_t first = 0;
+				std::size_t otherwise = 0;
 				auto depth = 0;
 				auto reads = false;
 				for (std::size_t i = 0; i < instructions.size(); i++)
@@ -811,7 +818,12 @@ namespace zonetool::t7
 					if (is_block_start(ins.opcode.type) && depth++ == 0)
 					{
 						first = i;
+						otherwise = 0;
 						reads = false;
+					}
+					if (ins.opcode.type == D3D10_SB_OPCODE_ELSE && depth == 1)
+					{
+						otherwise = i;
 					}
 					reads |= std::ranges::any_of(ins.operands, [&](const detail::operand_t& operand)
 					{
@@ -819,7 +831,7 @@ namespace zonetool::t7
 					});
 					if (is_block_end(ins.opcode.type) && --depth == 0 && reads)
 					{
-						result.push_back({ first, i });
+						result.push_back({ first, i, otherwise ? otherwise : i });
 					}
 				}
 				return result;
@@ -1111,7 +1123,7 @@ namespace zonetool::t7
 					{
 						keep_emission(i - 1);
 					}
-					if (std::ranges::any_of(decals, [&](const block& loop) { return i >= loop.first && i <= loop.last; }))
+					if (std::ranges::any_of(decals, [&](const block& loop) { return loop.holds(i); }))
 					{
 						continue;
 					}

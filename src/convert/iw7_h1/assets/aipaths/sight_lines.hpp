@@ -16,7 +16,7 @@ namespace zonetool::iw7::converter::h1::aipaths
 	class sight_lines
 	{
 	public:
-		sight_lines(const zonetool::h1::clipMap_t& clipmap, const box& bounds);
+		sight_lines(const zonetool::h1::clipMap_t& clipmap, const box& bounds, const std::vector<sight_triangle>& blockers);
 
 		bool is_clear(const vec3& from, const vec3& to) const;
 
