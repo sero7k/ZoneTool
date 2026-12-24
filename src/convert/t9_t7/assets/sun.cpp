@@ -1265,6 +1265,27 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto reach = 2048.0f; // geometry behind it is read from the map probe
+			if (exposure::get_cell_count(mins, maxs) > 0x80000000ull) // 4 GB
+			{
+				std::array<float, 3> first{FLT_MAX, FLT_MAX, FLT_MAX};
+				std::array<float, 3> last{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+				for (auto i = 1u; i <= group.localProbeCount; i++)
+				{
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						first[axis] = std::min(first[axis], group.probes[i].config.origin[axis]);
+						last[axis] = std::max(last[axis], group.probes[i].config.origin[axis]);
+					}
+				}
+
+				ZONETOOL_INFO("gfxworld \"%s\": probe boxes from %g %g %g to %g %g %g are cut to %g units around the probes", map_name.data(), mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2], reach);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::max(mins[axis], first[axis] - reach);
+					maxs[axis] = std::min(maxs[axis], last[axis] + reach);
+				}
+			}
+
 			std::vector<exposure::triangle> triangles;
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material* material, const minimap::scene_part)
 			{
