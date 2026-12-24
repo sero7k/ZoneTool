@@ -3083,6 +3083,25 @@ namespace zonetool::t9
 		float xyzToRgb[3][3];
 	};
 
+	struct LightingSeaWater // CorePbrSeaWaterConstants (0x7FF6E453F7F0)
+	{
+		float scattering[3]; // per unit
+		float level;
+		float absorption[3];
+		float phase;
+		float ambientColor[3];
+		float skyShare; // of the ambient colour
+		float fogDistance;
+		float fogColor[3];
+		float depth;
+		float bounds[4]; // x0, x1, y0, y1
+		float sunColor[3];
+		bool enabled;
+		char __pad0[0x3];
+	};
+
+	assert_sizeof(LightingSeaWater, 0x64);
+
 	struct LightingVolumeState
 	{
 		float sunShadowDistance;
@@ -3105,7 +3124,7 @@ namespace zonetool::t9
 		LightingAtmosphere atmosphere;
 		char __pad5[0x20];
 		float unknown724[17];
-		char __pad6[0x64];
+		LightingSeaWater seaWater;
 		float unknown7CC[10];
 		char __pad7[0x30];
 	};
@@ -4611,16 +4630,25 @@ namespace zonetool::t9
 		char __pad1[0x20];
 	};
 
+	enum StaticModelInstanceFlags
+	{
+		STATIC_MODEL_INSTANCE_NO_SHADOW = 0x4, // all trees of Standoff and Raid, they cast none in the game
+	};
+
 	struct StaticModelInstance
 	{
-		char __pad0[0x10];
+		char __pad0[0x8];
+		std::uint32_t group; // parts of one vehicle or lamp, 0 for none
+		char __pad3[0x4];
 		XHash model;
 		std::uint32_t id;
 		char __pad1[0x4];
 		std::uint32_t materialOverride; // first record, -1 for none
 		char __pad24[0x4];
 		std::uint32_t deformationIndex;
-		char __pad2[0x14];
+		char __pad2[0xC];
+		std::uint32_t flags;
+		char __pad4[0x4];
 	};
 
 	struct StaticModelPlacement
