@@ -13,6 +13,8 @@ namespace zonetool::t7::converter::h1::shader_join
 
 		constexpr std::uint32_t input_signature = 'NGSI';
 		constexpr std::uint32_t max_samplers = 16;
+		constexpr auto dielectric_specular = 0.04f;
+		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
 		enum file : std::uint32_t
 		{
@@ -735,6 +737,16 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto scale = [this](const std::string& component) { return this->last_constant(component); };
 
 				code c;
+				if (this->options_.blend && !this->options_.only_emission && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
+				{
+					const auto [row, component] = *this->options_.glow_scale;
+					const auto hdr_scale = detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, std::string(4, component), {material_buffer, this->result_.constants_row + row});
+					c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 2), reg(emission, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
+					c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 4), hdr_scale, literal(1.0f)});
+					c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 4), reg(emission, "wwww"), hdr_scale, reg(brightness, "zzzz")});
+					c.op(D3D10_SB_OPCODE_DIV, {dest(brightness, 2), reg(brightness, "yyyy"), reg(brightness, "zzzz")}, true);
+					c.op(D3D10_SB_OPCODE_ADD, {dest(color, 8), reg(color, "wwww"), reg(brightness, "yyyy")}, true);
+				}
 				c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 1), reg(this->options_.only_emission ? emission : color, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
 				if (this->options_.only_emission)
 				{
@@ -762,6 +774,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (this->slots_.color)
 				{
 					live[this->targets_] = 15;
+				}
+				if (this->slots_.color && this->options_.transmission)
+				{
+					live[this->targets_ + 2] = 15;
 				}
 				if (this->slots_.normal)
 				{
@@ -1109,7 +1125,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mul(n, 7, reg(n, "xyzx"), reg(n, "wwww"));
 			}
 
-			void decode_specular(const std::uint32_t target, const std::uint32_t gloss)
+			void decode_colored_specular(const std::uint32_t target)
 			{
 				auto& c = this->decode_code_;
 				const auto chroma = this->work_ + 2;
@@ -1127,6 +1143,16 @@ namespace zonetool::t7::converter::h1::shader_join
 				else
 				{
 					c.mov(target, 7, reg(target, "xxxx"));
+				}
+			}
+
+			void decode_specular(const std::uint32_t target, const std::uint32_t gloss)
+			{
+				auto& c = this->decode_code_;
+				const auto chroma = this->work_ + 2;
+				if (!this->options_.transmission)
+				{
+					this->decode_colored_specular(target);
 				}
 
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(target, 7), reg(target, "xyzx")});
@@ -1211,6 +1237,13 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 						unpremultiply(this->other_targets_ + 2);
 					}
+				}
+
+				if (this->options_.transmission) // BO3 lights it from behind, H1 has the light of the front only
+				{
+					this->decode_colored_specular(specular);
+					c.add(albedo, 7, reg(albedo, "xyzx"), reg(specular, "xyzx"));
+					c.mov(specular, 7, literal(dielectric_specular));
 				}
 
 				c.op(D3D10_SB_OPCODE_MAX, {dest(this->color_, 7), reg(albedo, "xyzx"), literal(0.0f)});
@@ -1446,9 +1479,9 @@ namespace zonetool::t7::converter::h1::shader_join
 						{
 							this->add_emission(out, final_color);
 						}
-						if (this->options_.only_emission && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD)
+						if ((this->options_.only_emission || this->options_.blend) && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD)
 						{
-							continue; // alpha 0
+							continue; // glows with alpha 0
 						}
 						for (auto& operand : instruction.operands)
 						{
@@ -1478,6 +1511,22 @@ namespace zonetool::t7::converter::h1::shader_join
 		return std::ranges::any_of(shader_object::parse(program).get_instructions(), [](const instruction_t& instruction)
 		{
 			return instruction.opcode.type == D3D10_SB_OPCODE_DISCARD;
+		});
+	}
+
+	bool has_transmission(const std::string& program)
+	{
+		return std::ranges::any_of(shader_object::parse(program).get_instructions(), [](const instruction_t& instruction)
+		{
+			if (instruction.opcode.type != D3D10_SB_OPCODE_MOV || instruction.operands[0].type != D3D10_SB_OPERAND_TYPE_OUTPUT
+				|| instruction.operands[0].indices[0].value.uint32 != 2 || !(instruction.operands[0].components.mask & 8))
+			{
+				return false;
+			}
+
+			const auto& value = instruction.operands[1];
+			const auto alpha = value.immediate_values[value.components.type == D3D10_SB_OPERAND_1_COMPONENT ? 0 : 3].float32;
+			return value.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 && std::fabs(alpha - transmission_model) < 0.01f;
 		});
 	}
 

@@ -415,6 +415,18 @@ namespace zonetool::t7::converter::h1::material
 			return begin == globals->variables.end() ? std::nullopt : std::optional(begin->offset);
 		}
 
+		std::optional<std::pair<std::uint32_t, char>> get_glow_scale(const source_shader& shader)
+		{
+			const auto* globals = shader.program->find_cbuffer("$Globals");
+			if (!globals)
+			{
+				return {};
+			}
+
+			const auto scale = std::ranges::find(globals->variables, "hdrScale", &shader_eval::cbuffer_variable::name);
+			return scale == globals->variables.end() ? std::nullopt : std::optional(std::pair(scale->offset / 16, "xyzw"[scale->offset % 16 / 4]));
+		}
+
 		std::array<float, 2> read_falloff(const std::string_view constants, const std::uint32_t offset) // vertex shader a0685b62c7
 		{
 			std::array<float, 2> angles{};
@@ -453,6 +465,8 @@ namespace zonetool::t7::converter::h1::material
 
 			result.fixed_constants = get_fixed_constants(shader);
 			result.falloff = get_falloff(shader).has_value();
+			result.transmission = !draw.forward && shader_join::has_transmission(shader.bytecode);
+			result.glow_scale = get_glow_scale(shader);
 			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
 			{
 				result.scene_depth = binding->bind_point;

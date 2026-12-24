@@ -41,6 +41,8 @@ namespace zonetool::t7::converter::h1::techset
 		bool emission;
 		bool only_emission;
 		bool falloff;
+		bool transmission;
+		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
 		bool alpha_test;
 		bool model;
 	};

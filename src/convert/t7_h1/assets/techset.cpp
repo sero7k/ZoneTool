@@ -199,6 +199,9 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;
 				this->options_.falloff = this->source_.falloff;
+				this->options_.blend = this->source_.blend;
+				this->options_.transmission = this->source_.transmission;
+				this->options_.glow_scale = this->source_.glow_scale;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
