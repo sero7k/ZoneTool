@@ -3,6 +3,12 @@
 
 namespace zonetool::t8
 {
+	class xmodel_mesh
+	{
+	public:
+		static void read(zone_reader& reader, XModelMesh* asset);
+	};
+
 	class xmodel
 	{
 	public:

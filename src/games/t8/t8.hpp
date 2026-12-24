@@ -9,6 +9,7 @@
 	x(ASSET_TYPE_PHYSCONSTRAINTS, physconstraints, PhysConstraints) \
 	x(ASSET_TYPE_DESTRUCTIBLEDEF, destructible_def, DestructibleDef) \
 	x(ASSET_TYPE_XMODEL, xmodel, XModel) \
+	x(ASSET_TYPE_XMODELMESH, xmodel_mesh, XModelMesh) \
 	x(ASSET_TYPE_MATERIAL, material, Material) \
 	x(ASSET_TYPE_TECHSET, techset, MaterialTechniqueSet) \
 	x(ASSET_TYPE_IMAGE, image, GfxImage) \
@@ -30,6 +31,7 @@
 	x(ASSET_TYPE_ENTITYFXIMPACTS, entity_fx_impacts, EntityFxImpacts) \
 	x(ASSET_TYPE_ENTITYSOUNDIMPACTS, entity_sound_impacts, EntitySoundImpacts) \
 	x(ASSET_TYPE_SCRIPTBUNDLE, script_bundle, ScriptBundle) \
+	x(ASSET_TYPE_XANIM, xanim, XAnim) \
 	x(ASSET_TYPE_SANIM, sanim, SAnim) \
 	x(ASSET_TYPE_BGCACHE, bg_cache, BGCache) \
 	x(ASSET_TYPE_NAVVOLUME, nav_volume, NavVolume) \
@@ -65,4 +67,5 @@ namespace zonetool::t8
 #include "assets/techset.hpp"
 #include "assets/triggerlist.hpp"
 #include "assets/world.hpp"
+#include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"

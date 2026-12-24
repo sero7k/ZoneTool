@@ -531,6 +531,209 @@ namespace zonetool::t8
 		char __pad1[0x8];
 	};
 
+	struct XAnimPartTransFrames
+	{
+		float mins[3];
+		float size[3];
+		union
+		{
+			std::uint8_t (*byteFrames)[3];
+			std::uint16_t (*shortFrames)[3];
+		} frames;
+	};
+
+	struct XAnimPartTrans
+	{
+		std::uint16_t size;
+		std::uint8_t smallTrans;
+		char __pad0[0x5];
+		union
+		{
+			XAnimPartTransFrames frames;
+			float frame0[3];
+		} u;
+	};
+
+	struct XAnimDeltaPartQuat2
+	{
+		std::uint16_t size;
+		char __pad0[0x6];
+		union
+		{
+			std::int16_t (*frames)[2];
+			std::int16_t frame0[2];
+		} u;
+	};
+
+	struct XAnimDeltaPartQuat
+	{
+		std::uint16_t size;
+		char __pad0[0x6];
+		union
+		{
+			std::int16_t (*frames)[4];
+			std::int16_t frame0[4];
+		} u;
+	};
+
+	struct XAnimDeltaPart
+	{
+		XAnimPartTrans* trans;
+		XAnimDeltaPartQuat2* quat2;
+		XAnimDeltaPartQuat* quat;
+	};
+
+	struct XAnimRecord32
+	{
+		char __pad0[0x20];
+	};
+
+	struct XAnimNotify
+	{
+		XHash effect;
+		char __pad0[0x4];
+		std::uint32_t boneName;
+		char __pad1[0x8];
+		float time;
+		char __pad2[0x4];
+	};
+
+	struct XAnimRecord24
+	{
+		char __pad0[0x18];
+	};
+
+	struct StreamKey;
+
+	struct XAnim
+	{
+		void* unknown0;
+		scr_string_t* boneNames;
+		void* unknown10;
+		XAnimDeltaPart* deltaPart;
+		XAnimRecord32* records1;
+		std::uint32_t* values2;
+		XAnimRecord24* records3;
+		XAnimNotify* notifies;
+		XAnimNotify* records5;
+		XAnimNotify* records6;
+		void* unknown50;
+		std::uint8_t* dataByte;
+		std::uint8_t* dataByte2;
+		std::uint8_t* dataByte3;
+		XHash name;
+		std::uint32_t* dataInt;
+		std::uint32_t* dataInt2;
+		std::uint16_t* dataShort;
+		std::uint16_t* dataShort2;
+		std::uint8_t* indices;
+		char unknownA8[0x8];
+		StreamKey* streamKeys[2];
+		float framerate;
+		float frequency;
+		char unknownC8[0x8];
+		std::uint32_t indexCount;
+		std::uint32_t records1Count;
+		std::uint32_t values2Count;
+		std::uint32_t dataShort2Count;
+		char unknownE0[0x4];
+		std::uint32_t dataByteCount;
+		std::uint32_t dataIntCount;
+		std::uint32_t dataShortCount;
+		std::uint32_t dataByte2Count;
+		std::uint32_t dataByte3Count;
+		std::uint32_t dataInt2Count;
+		std::uint16_t boneCounts[9];
+		std::uint16_t boneNameCount;
+		std::uint16_t notifyCount;
+		std::uint16_t unknown112;
+		std::uint16_t numframes;
+		char unknown116[0xE];
+		std::uint8_t records3Count;
+		std::uint8_t records5Count;
+		std::uint8_t records6Count;
+		char unknown127[0x9];
+	};
+
+	assert_sizeof(XAnim, 0x130);
+
+	enum XSurfaceFlags : std::uint32_t
+	{
+		XSURFACE_FLAG_STREAMED = 0x1,
+		XSURFACE_FLAG_RIGID = 0x8,
+	};
+
+	struct XSurfaceBoneRef
+	{
+		scr_string_t name;
+		std::uint32_t value;
+	};
+
+	struct XSurface
+	{
+		std::uint32_t flags;
+		std::uint32_t vertCount;
+		std::uint32_t skinVertCount;
+		std::uint32_t indexCount;
+		char unknown10[0x10];
+		std::uint8_t* meshData;
+		std::uint32_t meshDataSize;
+		std::uint32_t positionOffset;
+		std::uint32_t vertexOffset;
+		char unknown34[0x4];
+		std::uint32_t weightsOffset;
+		char unknown3C[0x19C];
+		std::uint32_t boneCounts[2];
+		scr_string_t name;
+		char __pad0[0x4];
+		scr_string_t* boneNames;
+		XSurfaceBoneRef* boneRefs;
+		std::uint64_t* boneData;
+	};
+
+	struct XModelExtents
+	{
+		char unknown0[0x30];
+	};
+
+	struct XRigidVertList
+	{
+		std::uint16_t boneOffset;
+		std::uint16_t vertCount;
+		std::uint16_t triOffset;
+		std::uint16_t triCount;
+	};
+
+	struct XModelMeshEntry
+	{
+		std::uint16_t flags;
+		std::uint16_t vertListCount;
+		std::uint16_t vertCount;
+		std::uint16_t triCount;
+		std::uint32_t vertexStart;
+		std::uint32_t indexStart;
+		XSurface* surface;
+		XRigidVertList* vertLists;
+		void* unknown20;
+		XModelExtents* extents;
+	};
+
+	struct XModelMesh
+	{
+		XHash name;
+		XModelMeshEntry* entries;
+		XSurface* surface;
+		XModelExtents* extents;
+		std::uint64_t streamKey;
+		char unknown30[0x1C];
+		std::uint16_t entryCount;
+		char unknown4E[0xA];
+	};
+
+	static_assert(sizeof(XSurface) == 0x200);
+	static_assert(sizeof(XModelMeshEntry) == 0x30);
+	static_assert(sizeof(XModelMesh) == 0x58);
+
 	struct SAnimData
 	{
 		std::uint8_t* data;

@@ -4,6 +4,43 @@
 
 namespace zonetool::t8
 {
+	namespace
+	{
+		void read_surface(zone_reader& reader, XSurface*& field)
+		{
+			const auto surface = reader.read_array(field, 15);
+			if (!surface)
+			{
+				return;
+			}
+
+			reader.push_stream((surface->flags & XSURFACE_FLAG_STREAMED) ? XFILE_BLOCK_STREAMER : XFILE_BLOCK_PHYSICAL);
+			reader.read_array(surface->meshData, 255, surface->meshDataSize);
+			reader.pop_stream();
+
+			const auto bone_count = surface->boneCounts[0] + surface->boneCounts[1];
+			reader.read_array(surface->boneNames, 3, bone_count);
+			reader.read_array(surface->boneRefs, 3, bone_count);
+			reader.read_array(surface->boneData, 3, bone_count);
+		}
+	}
+
+	void xmodel_mesh::read(zone_reader& reader, XModelMesh* asset)
+	{
+		check_layout(reader, *asset, {&asset->entries, &asset->surface, &asset->extents});
+		reader.read_array(asset->extents, 3);
+		read_surface(reader, asset->surface);
+
+		const auto entries = reader.read_array(asset->entries, 7, asset->entryCount);
+		for (auto i = 0; entries && i < asset->entryCount; i++)
+		{
+			check_layout(reader, entries[i], {&entries[i].surface, &entries[i].vertLists, &entries[i].extents});
+			reader.read_array(entries[i].vertLists, 1, entries[i].vertListCount);
+			read_surface(reader, entries[i].surface);
+			reader.read_array(entries[i].extents, 3);
+		}
+	}
+
 	void xmodel::read(zone_reader& reader, XModel* asset)
 	{
 		check_layout(reader, *asset, {&asset->physConstraints, &asset->submodels, &asset->meshes[0], &asset->meshes[1], &asset->meshes[2],
