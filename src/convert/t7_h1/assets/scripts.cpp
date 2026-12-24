@@ -1,9 +1,82 @@
 #include <std_include.hpp>
 #include "scripts.hpp"
+#include "mapents.hpp"
+#include "mapents/entities.hpp"
+#include "scripts/loadscreen.hpp"
+#include "scripts/map_script.hpp"
+#include "scripts/minimap.hpp"
+#include "sound.hpp"
+
+#include <iw7_h1/include.hpp>
+#include <iw7_h1/assets/script_translator.hpp>
 
 namespace zonetool::t7::converter::h1::scripts
 {
+	namespace
+	{
+		void dump_script(const std::string& name, const std::string& text)
+		{
+			zonetool::iw7::converter::h1::script_translator::check({name, text});
+			zonetool::iw7::converter::h1::write_file(name, text);
+			add_csv_row("rawfile", name);
+		}
+
+		std::vector<map_script::bump_sound> find_bumps(const std::vector<mapents::entity>& entities)
+		{
+			std::vector<map_script::bump_sound> bumps;
+			for (const auto& ent : entities)
+			{
+				const auto* alias = ent.is("targetname", "audio_bump_trigger") ? ent.get("script_sound") : nullptr;
+				if (!alias || std::ranges::contains(bumps, *alias, &map_script::bump_sound::trigger))
+				{
+					continue;
+				}
+
+				if (const auto name = sound::use(*alias); !name.empty())
+				{
+					bumps.push_back({*alias, name});
+				}
+			}
+
+			return bumps;
+		}
+
+		map_script::map_features read_features(const map_source& source)
+		{
+			const auto& entities = mapents::get_entities(source);
+			const auto has_entity = [&](const std::string& targetname)
+			{
+				return std::ranges::any_of(entities, [&](const mapents::entity& ent) { return ent.is("targetname", targetname); });
+			};
+
+			return
+			{
+				.compass = minimap::dump(source),
+				.scenes = scenes::read(source),
+				.emitters = map_script::make_emitters(source),
+				.bumps = find_bumps(entities),
+				.out_of_bounds = has_entity(mapents::out_of_bounds_name),
+				.rotating_objects = has_entity("rotating_object"),
+			};
+		}
+	}
+
 	void dump(const map_source& source)
 	{
+		const auto features = read_features(source);
+		if (!features.emitters.empty())
+		{
+			dump_script(std::format("maps/mp/{}_sound.gsc", source.map), map_script::make_sound_script(features.emitters));
+		}
+
+		dump_script(std::format("maps/mp/{}.gsc", source.map), map_script::make(source.map, features, sound::used()));
+		add_csv_row("rawfile", source.map);
+		ZONETOOL_INFO("scripts: %zu scene animations, %zu scene effects, %zu bump sounds%s", features.scenes.anims.size(), features.scenes.effects.size(),
+			features.bumps.size(), features.out_of_bounds ? ", out of bounds" : "");
+	}
+
+	void finish(const map_source& source)
+	{
+		loadscreen::dump(source);
 	}
 }
