@@ -48,6 +48,7 @@
 	x(ASSET_TYPE_COMPUTESHADERSET, compute_shader_set, ComputeShaderSet) \
 	x(ASSET_TYPE_LUAFILE, rawfile, RawFile) \
 	x(ASSET_TYPE_TEXTURECOMBO, texture_combo, TextureCombo) \
+	x(ASSET_TYPE_GAME_MAP, game_map, GameMap) \
 	x(ASSET_TYPE_GROUPLODMODEL, group_lod_model, GroupLodModel)
 
 namespace zonetool::t8
@@ -60,6 +61,7 @@ namespace zonetool::t8
 }
 
 #include "assets/clipmap.hpp"
+#include "assets/gamemap.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/image.hpp"
 #include "assets/impacts.hpp"

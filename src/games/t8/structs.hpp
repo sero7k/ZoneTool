@@ -1152,7 +1152,28 @@ namespace zonetool::t8
 		ComProbeTriggerData* triggerData;
 	};
 
-	struct ComPrimaryLight;
+	struct ComPrimaryLight
+	{
+		float projection[16];
+		std::uint8_t type;
+		char unknown41[0x7];
+		float origin[3];
+		float dir[3];
+		float widthAxis[3];
+		float heightAxis[3];
+		float boxAxes[3][3];
+		float boxCenter[3];
+		float color[3];
+		char unknownB4[0x8];
+		float cosHalfFovOuter;
+		float feather;
+		float reflectorEfficiency;
+		float radius;
+		float fade;
+		char unknownD0[0x188];
+	};
+
+	assert_sizeof(ComPrimaryLight, 0x258);
 
 	struct ComWorld
 	{
@@ -2002,4 +2023,84 @@ namespace zonetool::t8
 	};
 
 	assert_sizeof(TextureComboRecord, 0x30);
+
+	struct GameMapEntity
+	{
+		std::uint8_t (*values)[12];
+		char unknown8[0x68];
+		std::uint16_t valueCount;
+		char unknown72[0x36];
+	};
+
+	struct GameMapLinkValues
+	{
+		std::int32_t count;
+		std::uint16_t* values;
+	};
+
+	union GameMapLinkData
+	{
+		void* pointers[2];
+		GameMapLinkValues values;
+	};
+
+	struct GameMapLink
+	{
+		std::int32_t type;
+		GameMapLinkData data;
+	};
+
+	struct GameMapData
+	{
+		std::uint32_t unknown0;
+		std::uint32_t entityCount;
+		GameMapEntity* entities;
+		std::uint8_t (*runtimeData)[16];
+		std::uint32_t dataSize;
+		std::uint8_t* data;
+		std::int32_t linkCount;
+		GameMapLink* links;
+	};
+
+	struct TacticalPoint
+	{
+		float origin[3];
+		char unknownC[0x20];
+	};
+
+	struct TacticalRegion
+	{
+		float bounds[12];
+		std::int32_t neighborCount;
+		std::uint32_t pointCount;
+		std::uint16_t neighbors[8];
+		std::uint16_t* points;
+	};
+
+	struct TacticalGrid
+	{
+		std::uint32_t pointCount;
+		TacticalPoint* points;
+		std::uint16_t (*distances)[400];
+		float directions[400][3];
+		std::uint16_t directionTable[2592];
+		std::uint32_t nodeCount;
+		GameMapLink* nodes;
+		std::uint32_t regionCount;
+		TacticalRegion* regions;
+	};
+
+	struct GameMap
+	{
+		XHash name;
+		GameMapData data;
+		TacticalGrid* grid;
+		std::uint64_t unknown50;
+		std::uint64_t unknown58;
+	};
+
+	assert_sizeof(GameMapEntity, 0xA8);
+	assert_sizeof(TacticalPoint, 0x2C);
+	assert_sizeof(TacticalRegion, 0x50);
+	assert_sizeof(TacticalGrid, 0x2738);
 }

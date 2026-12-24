@@ -7,7 +7,12 @@ namespace zonetool::t8
 	void com_world::read(zone_reader& reader, ComWorld* asset)
 	{
 		check_layout(reader, *asset, {&asset->primaryLights, &asset->lightExploders, &asset->sunVolumeProbeCounts, &asset->probeGuids, &asset->probeExploders});
-		require_empty("primaryLights", asset->primaryLightCount, asset->primaryLights);
+
+		const auto lights = reader.read_array(asset->primaryLights, 15, asset->primaryLightCount);
+		for (auto i = 0u; lights && i < asset->primaryLightCount; i++)
+		{
+			check_layout(reader, lights[i], {});
+		}
 
 		const auto light_exploders = reader.read_array(asset->lightExploders, 7, asset->lightExploderCount);
 		for (auto i = 0u; light_exploders && i < asset->lightExploderCount; i++)
