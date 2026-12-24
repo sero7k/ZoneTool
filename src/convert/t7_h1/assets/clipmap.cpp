@@ -80,6 +80,8 @@ namespace zonetool::t7::converter::h1::clipmap
 
 			auto brush = shared::make_brush(solid.hull.vertices);
 			brush_faces faces;
+			brush_faces mantle_faces;
+			auto has_mantle = false;
 			for (auto i = 0u; i < solid.hull.faces.size(); i++)
 			{
 				const auto& face = solid.hull.faces[i];
@@ -89,12 +91,9 @@ namespace zonetool::t7::converter::h1::clipmap
 				if (brush)
 				{
 					faces.push_back({normal, materials.get({static_cast<int>(contents), static_cast<int>(flags)})});
-					if (mantle)
-					{
-						const auto material = materials.get({static_cast<int>(target::CONTENTS_MANTLE), static_cast<int>(get_mantle_flags(flags))});
-						add_face(build.shape.triangles, solid, face, material);
-					}
-
+					mantle_faces.push_back({normal, materials.get({static_cast<int>(target::CONTENTS_MANTLE),
+						static_cast<int>(mantle ? get_mantle_flags(flags) : 0u)})});
+					has_mantle |= mantle;
 					continue;
 				}
 
@@ -103,13 +102,24 @@ namespace zonetool::t7::converter::h1::clipmap
 				add_face(build.shape.triangles, solid, face, materials.get({static_cast<int>(face_contents), static_cast<int>(face_flags)}));
 			}
 
-			if (brush)
+			if (!brush)
 			{
-				brush->contents = static_cast<int>(contents);
-				brush->material = faces.front().material;
-				build.shape.brushes.push_back(std::move(*brush));
-				build.faces.push_back(std::move(faces));
+				return;
 			}
+
+			if (has_mantle) // a second volume, as in stock maps
+			{
+				auto volume = *brush;
+				volume.contents = static_cast<int>(target::CONTENTS_MANTLE);
+				volume.material = mantle_faces.front().material;
+				build.shape.brushes.push_back(std::move(volume));
+				build.faces.push_back(std::move(mantle_faces));
+			}
+
+			brush->contents = static_cast<int>(contents);
+			brush->material = faces.front().material;
+			build.shape.brushes.push_back(std::move(*brush));
+			build.faces.push_back(std::move(faces));
 		}
 
 		shape_build make_shape(const source_shape& source, material_table& materials)
@@ -303,6 +313,11 @@ namespace zonetool::t7::converter::h1::clipmap
 				if (!tree.has_addressable_verts())
 				{
 					throw std::runtime_error(std::format("clipmap: {} collision vertices exceed the H1 vertex segment range", tree.vert_count()));
+				}
+
+				if (faces.size() > std::numeric_limits<std::uint16_t>::max())
+				{
+					throw std::runtime_error(std::format("clipmap: {} brushes, H1 has 16 bits for their index", faces.size()));
 				}
 
 				tree.write(info, this->allocator_);
