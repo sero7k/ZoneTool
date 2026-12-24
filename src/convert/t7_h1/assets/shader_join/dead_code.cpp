@@ -184,7 +184,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					result.push_back(this->code_[i]);
 					if (is_componentwise(this->code_[i].opcode.type))
 					{
-						result.back().operands[0].components.mask = this->kept_[i];
+						result.back().operands[0].components.mask = static_cast<std::uint8_t>(this->kept_[i]);
 					}
 				}
 
