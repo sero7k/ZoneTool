@@ -285,6 +285,56 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		float get_probe_source_level(const std::uint32_t level) // T9 reads level 6 x (32 x roughness - 1) / 31, BO3 level 5 x (1 - gloss / 17)
+		{
+			const auto last_level = reflection_probe_levels - 1;
+			const auto gloss = 17.0f * (1.0f - static_cast<float>(level) / 5.0f);
+			const auto roughness = std::pow(2.0f / (2.0f + std::exp2(gloss)), 0.25f);
+			return level == last_level ? static_cast<float>(last_level) : std::clamp(6.0f * (32.0f * roughness - 1.0f) / 31.0f, 0.0f, static_cast<float>(last_level));
+		}
+
+		std::optional<DirectX::ScratchImage> match_probe_blur(const DirectX::ScratchImage& cube, const std::uint32_t first_level)
+		{
+			DirectX::ScratchImage texels;
+			DirectX::ScratchImage result;
+			const auto size = reflection_probe_size / 2;
+			if (FAILED(DirectX::Decompress(cube.GetImages(), cube.GetImageCount(), cube.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)) ||
+				FAILED(result.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, size, size, 1, reflection_probe_levels - 1)))
+			{
+				return {};
+			}
+
+			for (auto level = 1u; level < reflection_probe_levels; level++)
+			{
+				const auto source_level = get_probe_source_level(level);
+				const auto weight = source_level - std::floor(source_level);
+				for (auto face = 0u; face < 6; face++)
+				{
+					const auto* target = result.GetImage(level - 1, face, 0);
+					std::array<DirectX::ScratchImage, 2> sources;
+					for (auto i = 0u; i < sources.size(); i++)
+					{
+						const auto index = std::max(static_cast<std::uint32_t>(source_level) + i, first_level);
+						const auto* image = texels.GetImage(std::min(index, static_cast<std::uint32_t>(texels.GetMetadata().mipLevels) - 1), face, 0);
+						if (FAILED(DirectX::Resize(*image, target->width, target->height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, sources[i])))
+						{
+							return {};
+						}
+					}
+
+					auto* values = reinterpret_cast<float*>(target->pixels);
+					const auto* sharp = reinterpret_cast<const float*>(sources[0].GetPixels());
+					const auto* blurred = reinterpret_cast<const float*>(sources[1].GetPixels());
+					for (auto i = 0u; i < target->slicePitch / sizeof(float); i++)
+					{
+						values[i] = std::lerp(sharp[i], blurred[i], weight);
+					}
+				}
+			}
+
+			return image_compress::compress(result, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+		}
+
 		std::optional<std::vector<std::string>> make_probe_cube(const GfxImage* source)
 		{
 			if (zonetool::t9::image::is_placeholder(source))
@@ -347,12 +397,13 @@ namespace zonetool::t9::converter::t7::sun
 				first_level = 0;
 			}
 
+			const auto blurred = copy_blocks ? match_probe_blur(*cube, first_level) : std::nullopt;
 			std::vector<std::string> levels(reflection_probe_levels);
 			for (auto level = 0u; level < reflection_probe_levels; level++)
 			{
 				for (auto face = 0u; face < 6; face++)
 				{
-					const auto* image = cube->GetImage(first_level + level, face, 0);
+					const auto* image = blurred && level ? blurred->GetImage(level - 1, face, 0) : cube->GetImage(first_level + level, face, 0);
 					levels[level].append(reinterpret_cast<const char*>(image->pixels), image->slicePitch);
 				}
 			}
