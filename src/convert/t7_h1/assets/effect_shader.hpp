@@ -9,6 +9,13 @@ namespace zonetool::t7::converter::h1::effect_shader
 		row_count,
 	};
 
+	struct reflection_options
+	{
+		std::uint32_t normal_slot;
+		std::uint32_t cube_slot;
+		std::uint32_t row; // 2 ^ (-17 * gloss), reflectance, light limit
+	};
+
 	struct sprite_options
 	{
 		std::uint32_t color_slot;
@@ -20,6 +27,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 		bool levels;
 		bool dissolve;
 		bool additive;
+		std::optional<reflection_options> reflection;
 	};
 
 	struct distortion_options

@@ -192,19 +192,7 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			if (type == FX_ELEM_TYPE_SPRITE_ORIENTED) // reads no spawn angles in both games (0x1414A9620, 0x1402D53E0)
-			{
-				auto plain = *elem;
-				std::ranges::fill(plain.spawnAngles, FxFloatRange{});
-				std::ranges::fill(plain.angularVelocity, FxFloatRange{});
-				std::ranges::fill(result.spawnAngles, target::FxFloatRange{});
-				std::ranges::fill(result.angularVelocity, target::FxFloatRange{});
-				result.elemType = target::FX_ELEM_TYPE_SPRITE_ROTATED;
-				rotate_spawn_angles(&plain, result);
-				return;
-			}
-
-			if (!rotate_spawn_angles(elem, result))
+			if (!rotate_spawn_angles(elem->rotationAxis, result))
 			{
 				ZONETOOL_WARNING("effect \"%s\": element %d turns by random angles around its rotation axis, H1 turns it around its own axes", context.effect->name,
 					context.index);
@@ -213,11 +201,12 @@ namespace zonetool::t7::converter::h1::effects
 
 		void set_motion(const FxElemDef* elem, target::FxElemDef& result, utils::memory::allocator& allocator)
 		{
+			const auto is_flat = elem->elemType == FX_ELEM_TYPE_SPRITE_ORIENTED || elem->elemType == FX_ELEM_TYPE_SPRITE_ROTATED; // 0x1414AECC0 reads no velocity
 			for (auto axis = 0; axis < 3; axis++)
 			{
 				result.spawnOrigin[axis] = convert_range(elem->spawnOrigin[axis]);
-				result.spawnAngles[axis] = convert_range(elem->spawnAngles[axis]);
-				result.angularVelocity[axis] = convert_range(elem->angularVelocity[axis]);
+				result.spawnAngles[axis] = elem->elemType != FX_ELEM_TYPE_SPRITE_ORIENTED ? convert_range(elem->spawnAngles[axis]) : target::FxFloatRange{}; // 0x1414A9620
+				result.angularVelocity[axis] = is_flat ? target::FxFloatRange{} : convert_range(elem->angularVelocity[axis]);
 				result.collBounds.midPoint[axis] = (elem->collMins[axis] + elem->collMaxs[axis]) * 0.5f;
 				result.collBounds.halfSize[axis] = (elem->collMaxs[axis] - elem->collMins[axis]) * 0.5f;
 			}
@@ -533,7 +522,7 @@ namespace zonetool::t7::converter::h1::effects
 			{
 			case FX_ELEM_TYPE_SPRITE_BILLBOARD: return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			case FX_ELEM_TYPE_SPRITE_ORIENTED: return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
-			case FX_ELEM_TYPE_SPRITE_ROTATED: return target::FX_ELEM_TYPE_SPRITE_ROTATED;
+			case FX_ELEM_TYPE_SPRITE_ROTATED: return target::FX_ELEM_TYPE_SPRITE_ORIENTED; // spawn angles (0x1414AECC0), H1's type 2 faces the camera
 			case FX_ELEM_TYPE_TAIL: return target::FX_ELEM_TYPE_TAIL;
 			case FX_ELEM_TYPE_LINE: return target::FX_ELEM_TYPE_LINE;
 			case FX_ELEM_TYPE_TRAIL: return target::FX_ELEM_TYPE_TRAIL;

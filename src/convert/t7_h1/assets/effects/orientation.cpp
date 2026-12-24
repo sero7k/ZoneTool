@@ -52,9 +52,9 @@ namespace zonetool::t7::converter::h1::effects
 			return result;
 		}
 
-		bool is_fixed(const FxElemDef* elem, const int angle)
+		bool is_fixed(const target::FxElemDef& elem, const int angle)
 		{
-			return elem->spawnAngles[angle].amplitude == 0.0f && elem->angularVelocity[angle].base == 0.0f && elem->angularVelocity[angle].amplitude == 0.0f;
+			return elem.spawnAngles[angle].amplitude == 0.0f && elem.angularVelocity[angle].base == 0.0f && elem.angularVelocity[angle].amplitude == 0.0f;
 		}
 	}
 
@@ -82,21 +82,21 @@ namespace zonetool::t7::converter::h1::effects
 		return {pitch, std::atan2(rotation[0][1], rotation[0][0]), std::atan2(rotation[1][2], rotation[2][2])};
 	}
 
-	bool rotate_spawn_angles(const FxElemDef* elem, target::FxElemDef& result)
+	bool rotate_spawn_angles(const unsigned int packed, target::FxElemDef& elem)
 	{
-		const auto rotation = unpack_rotation(elem->rotationAxis);
-		const std::array base{elem->spawnAngles[0].base, elem->spawnAngles[1].base, elem->spawnAngles[2].base};
-		const auto turns_up_axis_only = rotation[2][2] > 0.9999f;
-		if (turns_up_axis_only)
+		const auto rotation = unpack_rotation(packed);
+		const auto turns_yaw_only = rotation[2][2] > 0.9999f;
+		if (turns_yaw_only)
 		{
-			result.spawnAngles[1].base = base[1] + std::atan2(rotation[0][1], rotation[0][0]);
+			elem.spawnAngles[1].base += std::atan2(rotation[0][1], rotation[0][0]);
 			return true;
 		}
 
+		const std::array base{elem.spawnAngles[0].base, elem.spawnAngles[1].base, elem.spawnAngles[2].base};
 		const auto angles = axes_to_angles(multiply(angles_to_axes(base), rotation));
 		for (auto i = 0; i < 3; i++)
 		{
-			result.spawnAngles[i].base = angles[i];
+			elem.spawnAngles[i].base = angles[i];
 		}
 
 		return is_fixed(elem, 0) && is_fixed(elem, 1);

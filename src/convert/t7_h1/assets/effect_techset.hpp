@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 		bool levels;
 		bool dissolve;
 		bool additive;
+		bool reflection;
 	};
 
 	struct texture
@@ -46,6 +47,10 @@ namespace zonetool::t7::converter::h1::effect_techset
 
 	constexpr std::uint32_t color_map = 0xA0AB1041;
 	constexpr std::uint32_t emissive_map = 0x34614347;
+	constexpr std::uint32_t normal_map = 0x59D30D0F;
+	constexpr std::uint32_t specular_map = 0x34ECCCB3;
+	constexpr std::uint32_t reflection_probe = 0x7D6E78D6;
+	constexpr std::uint32_t reflection_parms = 0x5EF259AB;
 	constexpr std::uint32_t feather_parms = 0x4D7EA234;
 	constexpr std::uint32_t falloff_parms = 0xBDDE5CF5;
 	constexpr std::uint32_t falloff_begin_color = 0x3D05A1F2;
