@@ -205,9 +205,18 @@ namespace zonetool::t7::converter::h1::gfxworld
 			});
 
 			const auto static_count = std::ranges::count(build.surfaces, 0u, &world_surface::brush_model);
-			if (static_count > max_index)
+			if (build.surfaces.size() > max_index) // brush models name them with 16 bits too
 			{
-				ZONETOOL_FATAL("GfxWorld \"%s\" has %td static surfaces", build.world->name, static_count);
+				ZONETOOL_FATAL("GfxWorld \"%s\" has %zu surfaces, H1 allows %u", build.world->name, build.surfaces.size(), max_index);
+			}
+
+			for (const auto& surface : build.surfaces)
+			{
+				if (surface.indices.size() / 3 > max_index)
+				{
+					ZONETOOL_FATAL("GfxWorld \"%s\": a surface of \"%s\" has %zu triangles, H1 allows %u", build.world->name, surface.material.data(),
+						surface.indices.size() / 3, max_index);
+				}
 			}
 
 			auto& dpvs = build.world->dpvs;

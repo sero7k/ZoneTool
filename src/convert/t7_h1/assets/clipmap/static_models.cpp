@@ -239,6 +239,11 @@ namespace zonetool::t7::converter::h1::clipmap
 			std::vector<shared::collision_triangle> triangles;
 			add_world_triangles(triangles, local, group.triangles, materials);
 			const auto models = shared::dump_collision_models(prefix, triangles, materials.materials());
+			for (const auto& model : models)
+			{
+				add_csv_row("xmodel", model.name);
+			}
+
 			for (const auto* instance : group.instances)
 			{
 				add_world_triangles(output.instanced, *instance, group.triangles, materials);
