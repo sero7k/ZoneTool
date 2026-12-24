@@ -28,6 +28,12 @@ namespace zonetool::t9::converter::t7::map_rules
 					{"dom_bounds", "tdm conf dm ctf koth oic shrp gun"},
 				},
 			},
+			{
+				"mp_drivein_rm",
+				{
+					{"sd_table", "tdm dm dom ctf koth conf gun ball escort prop sas infect oic shrp"},
+				},
+			},
 		};
 
 		const std::unordered_map<std::string, std::vector<disabled_zone>> map_disabled_zones // from the T9 map scripts
