@@ -24,6 +24,7 @@ namespace zonetool::cli
 		{
 			option{"-dds", "write images as DDS too"},
 			option{"-dump_streamed_image", "read & write imagefile*.pak (streamed images)"},
+			option{"-stream_images <file>", "write the loaded images named in <file> as streamed images (H1)"},
 			option{"-dump_streamed_sound", "writes soundfile*.pak streams as loaded sounds (h1)"},
 			option{"-castdump", "writes .cast next to each xmodel/xanim"},
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
