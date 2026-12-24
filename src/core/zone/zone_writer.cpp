@@ -351,6 +351,22 @@ namespace zonetool
 		return this->is_reserved_block() ? nullptr : copy;
 	}
 
+	void* zone_writer::write_inline_array(void** field, const std::size_t alignment, const std::size_t size)
+	{
+		if (!*field)
+		{
+			return nullptr;
+		}
+
+		this->align(alignment);
+		const auto source = *field;
+		const auto copy = this->write_bytes(source, size);
+		this->add_fixup(field, this->following_marker());
+		this->remember_slot(source, field);
+		*field = copy;
+		return this->is_reserved_block() ? nullptr : copy;
+	}
+
 	void zone_writer::write_offset(void** field)
 	{
 		const auto written = this->find_written(*field);
