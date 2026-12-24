@@ -60,6 +60,11 @@ namespace zonetool::iw7
 			{
 				ZONETOOL_FATAL("pixelshader \"%s\" not found.", name.data());
 			}
+
+			if (this->asset_ && !this->asset_->prog.loadDef.program && name != "null.hlsl")
+			{
+				ZONETOOL_WARNING("pixelshader \"%s\" has no program, dump the stock zone that owns it to zonetool_paths", name.data());
+			}
 		}
 	}
 

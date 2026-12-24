@@ -4,6 +4,8 @@
 #include <game.hpp>
 #include <utils/flags.hpp>
 
+#include <combaseapi.h>
+
 namespace zonetool::iw7::converter::h1
 {
 	namespace
@@ -244,6 +246,12 @@ namespace zonetool::convert::iw7_h1
 
 		void setup(const std::filesystem::path& target_game_path)
 		{
+			static CO_MTA_USAGE_COOKIE com_cookie{}; // DirectXTex WIC paths
+			if (FAILED(CoIncrementMTAUsage(&com_cookie)))
+			{
+				ZONETOOL_WARNING("Cannot start COM, some images are left out");
+			}
+
 			target::techset::set_h1_folder(target_game_path);
 		}
 

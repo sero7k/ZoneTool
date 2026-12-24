@@ -926,15 +926,13 @@ namespace zonetool::t7
 					const auto start = atlas.behavior & atlas_start_mask;
 					auto module = new_module(i7::PARTICLE_MODULE_INIT_ATLAS);
 					auto& data = module.moduleData.initAtlas;
-					auto* extra = reinterpret_cast<std::uint8_t*>(&data) + sizeof(i7::ParticleModuleInitAtlas);
 					if (ctx.material.atlas_slots)
 					{
 						data.m_playRate = static_cast<int>(std::lround(atlas.fps * static_cast<double>(ctx.material.atlas_slots) /
 							ctx.material.atlas_range));
 						data.m_startFrame = 0;
 						data.m_loopCount = (atlas.behavior & atlas_loop_only_n_times) ? atlas.loopCount : -1;
-						extra[0] = 0;
-						extra[1] = (atlas.behavior & atlas_play_over_life) ? 1 : 0;
+						data.m_playOverLife = (atlas.behavior & atlas_play_over_life) != 0;
 						modules.push_back(module);
 						return;
 					}
@@ -947,8 +945,8 @@ namespace zonetool::t7
 					data.m_playRate = reverse ? -static_cast<int>(atlas.fps) : atlas.fps;
 					data.m_startFrame = reverse ? frames - 1 - atlas.index : atlas.index;
 					data.m_loopCount = (atlas.behavior & atlas_loop_only_n_times) ? atlas.loopCount : -1;
-					extra[0] = start == 1 || start == 2 ? 1 : 0;
-					extra[1] = (atlas.behavior & atlas_play_over_life) ? 1 : 0;
+					data.m_randomIndex = start == 1 || start == 2;
+					data.m_playOverLife = (atlas.behavior & atlas_play_over_life) != 0;
 					modules.push_back(module);
 				}
 

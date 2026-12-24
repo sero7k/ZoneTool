@@ -248,7 +248,7 @@ namespace zonetool::iw7::converter::h1::weapon
 					continue;
 				}
 
-				if (!xanim::dump_used(anim->name))
+				if (!xanim::dump_viewmodel(anim->name))
 				{
 					ZONETOOL_WARNING("Weapon \"%s\": xanim \"%s\" is not loaded", weapon, anim->name);
 					continue;

@@ -8,6 +8,7 @@
 #include "../gpu.hpp"
 #include "../triangle_bvh.hpp"
 #include "comworld.hpp"
+#include "light_fit.hpp"
 #include "world_sky.hpp"
 #include "world_material.hpp"
 #include "xmodel.hpp"
@@ -1233,7 +1234,7 @@ namespace zonetool::t7
 
 		void bake(const GfxWorld* asset, zonetool::iw7::GfxWorld* world, zonetool::iw7::GfxWorldTransientZone* zone,
 			const sun_blockers& blockers, const std::unordered_map<unsigned int, std::vector<unsigned int>>& pieces,
-			utils::memory::allocator& allocator)
+			const std::vector<std::array<float, 3>>& transmitted, utils::memory::allocator& allocator)
 		{
 			const auto start = std::chrono::steady_clock::now();
 			probe_lighting::evaluator lighting(asset, map::lighting_state());
@@ -1256,6 +1257,30 @@ namespace zonetool::t7
 				const double from[3] = { p[0] + n[0] + sun_dir[0], p[1] + n[1] + sun_dir[1], p[2] + n[2] + sun_dir[2] };
 				const double to[3] = { from[0] + sun_dir[0] * reach, from[1] + sun_dir[1] * reach, from[2] + sun_dir[2] * reach };
 				return !blockers.blocked(from, to);
+			};
+
+			const auto light_behind = [&](const surface_point& p)
+			{
+				const light_fit::vec3 position{ p.position[0], p.position[1], p.position[2] }, normal{ p.normal[0], p.normal[1], p.normal[2] };
+				vec3 light{};
+				for (const auto& source : comworld::drawn_lights())
+				{
+					const auto level = static_cast<float>(light_fit::level_behind(*source.config, position, normal, blockers)) * source.brightness;
+					for (auto c = 0; c < 3; c++)
+					{
+						light[c] += source.config->_color[c] * level / map::bo3_light_scale;
+					}
+				}
+				const auto facing = -(normal[0] * sun_dir[0] + normal[1] * sun_dir[1] + normal[2] * sun_dir[2]);
+				const vec3 back{ -p.normal[0], -p.normal[1], -p.normal[2] };
+				if (sun_on && facing > 0.0 && sun_open(position.data(), back.data()))
+				{
+					for (auto c = 0; c < 3; c++)
+					{
+						light[c] += sun.color[c] * static_cast<float>(facing) / map::bo3_light_scale;
+					}
+				}
+				return light;
 			};
 
 			const auto surface_count = world->surfaceCount;
@@ -1579,8 +1604,16 @@ namespace zonetool::t7
 					static_assert(sizeof(vec3) == sizeof(float[3]));
 					lighting.diffuse(v, p.position.data(), reinterpret_cast<const float(*)[3]>(normals.data()), fit_normals,
 						reinterpret_cast<float(*)[3]>(values.data()));
-					const auto f = fit(p, normals, values);
+					auto f = fit(p, normals, values);
 					const auto t = smp.texel;
+					if (const auto& share = transmitted[set.surface[smp.triangle]]; share[0] + share[1] + share[2] > 0.0f)
+					{
+						const auto light = light_behind(p);
+						for (auto c = 0; c < 3; c++)
+						{
+							f.ambient[c] += light[c] * share[c];
+						}
+					}
 					for (auto c = 0; c < 3; c++)
 					{
 						ambient[static_cast<std::size_t>(t) * 3 + c] = f.ambient[c];

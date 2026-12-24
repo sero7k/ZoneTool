@@ -3398,24 +3398,26 @@ namespace zonetool::t7
 								: "of the world's vertex alpha, fully revealed");
 					}
 				}
-				if (p.decal && !p.multiply && inf.model && inf.used_colour && !inf.used_colour->empty() && inf.used_colour->min[3] < 255)
+				const auto vertex_alpha_surface = p.surface && !p.opaque_surface && !p.forward_emissive && !p.reveal_decal;
+				if (((p.decal && !p.multiply) || vertex_alpha_surface) && inf.model && inf.used_colour && !inf.used_colour->empty()
+					&& inf.used_colour->min[3] < (vertex_alpha_surface ? inf.used_colour->max[3] : 255))
 				{
 					std::uint32_t linearised = 0;
 					const auto read = colour_channels_read(mp, &linearised);
 					if (read & 0x8)
 					{
 						const auto why = read != 0x8 || linearised ? std::string("it reads more of the vertex colour than its raw alpha")
-							: vertex_alpha_mismatch(mp, p.reveal);
+							: vertex_alpha_mismatch(mp, p.reveal, vertex_alpha_surface);
 						if (why.empty())
 						{
 							p.vertex_alpha = true;
-							ZONETOOL_INFO("model material %s: its vertex alpha (%u-%u) %s at run time with IW7's vertex colour decal techset "
+							ZONETOOL_INFO("model material %s: its vertex alpha (%u-%u) %s at run time with IW7's vertex colour techset "
 								"(mco_), its surfaces' vertex rgb written white", describe_material(material).data(), inf.used_colour->min[3],
 								inf.used_colour->max[3], p.reveal ? "reveals it" : "scales its coverage");
 						}
 						else
 						{
-							ZONETOOL_WARNING("model material %s: its vertex alpha (%u-%u) is left out: IW7's vertex colour decal techsets "
+							ZONETOOL_WARNING("model material %s: its vertex alpha (%u-%u) is left out: IW7's vertex colour techsets "
 								"take it another way (%s)", describe_material(material).data(), inf.used_colour->min[3], inf.used_colour->max[3],
 								why.data());
 						}
@@ -3443,7 +3445,7 @@ namespace zonetool::t7
 				if (p.vertex_alpha && p.occlusion)
 				{
 					p.occlusion = false;
-					ZONETOOL_WARNING("model material %s: its occlusion is left out (no stock IW7 vertex colour decal techset has occlusion)",
+					ZONETOOL_WARNING("model material %s: its occlusion is left out (no vertex colour techset for it)",
 						describe_material(material).data());
 				}
 
@@ -3734,6 +3736,10 @@ namespace zonetool::t7
 					{
 						p.techset = p.occlusion ? "wc_l_sm_ndw_blend_i0c0s0o0n0v0pa0" : "wc_l_sm_ndw_blend_i0c0s0n0v0pa0";
 					}
+					else if (p.vertex_alpha)
+					{
+						p.techset = "mco" + mode + "i0c0s0n0pa0";
+					}
 					else if (inf.model)
 					{
 						p.techset = "mo" + mode + (p.forward_emissive ? "i0c0s0o0n0e0pa0" : (p.occlusion ? "i0c0s0o0n0pa0" : "i0c0s0n0pa0"));
@@ -3796,13 +3802,6 @@ namespace zonetool::t7
 						return p;
 					}
 					p.techset = family + (p.occlusion ? "_l_sm_atest_i0c0s0o0n0pa0" : "_l_sm_atest_i0c0s0n0pa0");
-				}
-				else if (!inf.model && !p.detail && writes_backlit(material))
-				{
-					p.transmits = true;
-					p.occlusion = false;
-					p.techset = "wc_l_sm_flag_replace_i0c0s0n0a0t0p0_trans";
-					p.vertex_alpha_map = alpha_table{}; // wind moves vertices by alpha
 				}
 				else
 				{
@@ -4927,6 +4926,52 @@ namespace zonetool::t7
 				}
 			}
 			return true;
+		}
+
+		std::array<float, 3> transmitted_share(const Material* material, worker& wk)
+		{
+			std::array<float, 3> share{};
+			const auto& inf = world_material::get(material);
+			if (inf.cls != surface_class::opaque || !writes_backlit(material))
+			{
+				return share;
+			}
+			const auto& p = get_plan(material, inf);
+			if (!p.supported || p.surface || p.decal)
+			{
+				return share;
+			}
+			auto mp = load_program(material, "gbuffer");
+			use_vertex_colour(mp, inf);
+			evaluator eval(wk, material, mp, {});
+			const grid same_grid{ 64, 64, p.uv_origin[0], p.uv_origin[1], p.uv_span[0], p.uv_span[1], 0 };
+			auto other_grid = same_grid;
+			other_grid.parity_shift = 1;
+			std::array<double, 3> scatter{}, albedo{};
+			for (const auto& t : tiles_of(same_grid.width, same_grid.height))
+			{
+				const auto same = eval.run(same_grid, t);
+				const auto other = p.coloured_specular ? eval.run(other_grid, t, 4) : std::vector<texel_out>{};
+				for (const auto& texel : decode_gbuffer(same, p.coloured_specular ? &other : nullptr, t, false))
+				{
+					if (std::fabs(texel.shading_model - 2.0f / 3.0f) >= 0.01f)
+					{
+						continue;
+					}
+					for (auto c = 0u; c < 3; c++)
+					{
+						scatter[c] += std::max(texel.f0[c], 0.0f);
+						albedo[c] += std::max(texel.albedo[c], 0.0f);
+					}
+				}
+			}
+			for (auto c = 0u; c < 3; c++)
+			{
+				share[c] = albedo[c] > 0.0 ? static_cast<float>(scatter[c] / albedo[c]) : 0.0f;
+			}
+			ZONETOOL_INFO("world material %s: light passes through as %.3g %.3g %.3g of its albedo, %s", inf.name.data(), share[0], share[1],
+				share[2], inf.casts_shadow ? "casts a shadow" : "casts no shadow");
+			return share;
 		}
 
 		std::string bo3_template(const Material* material)
@@ -7664,38 +7709,6 @@ namespace zonetool::t7
 				}
 			}
 
-			if (p.transmits)
-			{
-				std::array<double, 3> scatter{}, albedo{};
-				auto top_other = top;
-				top_other.parity_shift = 1;
-				for (const auto& t : tiles_of(p.width, p.height))
-				{
-					const auto same = eval.run(top, t);
-					const auto other = p.coloured_specular ? eval.run(top_other, t, 4) : std::vector<texel_out>{};
-					for (const auto& texel : decode_gbuffer(same, p.coloured_specular ? &other : nullptr, t, false))
-					{
-						for (auto c = 0u; c < 3; c++)
-						{
-							scatter[c] += std::max(texel.f0[c], 0.0f);
-							albedo[c] += std::max(texel.albedo[c], 0.0f);
-						}
-					}
-				}
-				std::array<float, 4> absorption{ 0.0f, 0.0f, 0.0f, 1.0f };
-				for (auto c = 0u; c < 3; c++)
-				{
-					absorption[c] = albedo[c] > 0.0 ? static_cast<float>(scatter[c] / albedo[c]) : 0.0f;
-				}
-				constants.push_back({ r_hash_string("absorptionScale"), absorption });
-				constants.push_back({ r_hash_string("subsurfaceParams"), { 1.0f, 0.0f, 1.0f, 1.0f } });
-				constants.push_back({ r_hash_string("flagParms"), { 0.0f, 0.0f, 0.0f, 0.0f } });
-				constants.push_back({ r_hash_string("colorTint"), { 1.0f, 1.0f, 1.0f, 1.0f } });
-				backlit_converted = true;
-				ZONETOOL_INFO("world material %s: light passes through as %.3g %.3g %.3g of its albedo, %s", name.data(), absorption[0], absorption[1],
-					absorption[2], inf.casts_shadow ? "casts a shadow" : "casts no shadow");
-			}
-
 			const auto is_fxanim_veg = bo3_template(material) == "fxanim_vegetation";
 			if (!backlit_converted && (backlit || is_fxanim_veg) && inf.model && p.alpha_test && !p.decal && !p.surface
 				&& !p.forward_emissive && !p.detail
@@ -7805,7 +7818,7 @@ namespace zonetool::t7
 				ZONETOOL_INFO("%s material %s: BO3 backlit with a black scatter colour (nothing passes through), a standard surface",
 					inf.model ? "model" : "world", name.data());
 			}
-			else if (backlit)
+			else if (backlit && inf.model)
 			{
 				ZONETOOL_INFO("%s material %s: BO3 backlit scattering kept as a standard surface (no IW7 transmission techset for its layout)",
 					inf.model ? "model" : "world", name.data());

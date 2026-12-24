@@ -818,7 +818,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			ZONETOOL_INFO("clipmap: %u of %u brush model shapes match their cmodel bounds", matching_models, shaped_models);
 
 			new_asset->mapEnts = allocator.allocate<target::MapEnts>();
-			new_asset->mapEnts->name = ents ? ents->name : asset->name;
+			new_asset->mapEnts->name = new_asset->name;
 
 			new_asset->stageCount = asset->stageCount;
 			new_asset->stages = allocator.allocate_array<target::Stage>(asset->stageCount);

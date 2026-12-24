@@ -73,7 +73,6 @@ namespace zonetool::t7
 			bool flat_detail = false;
 			bool occlusion = false;
 			bool coloured_specular = false;
-			bool transmits = false;
 
 			bool writes_normal = true;
 			bool writes_gloss = true;
@@ -121,6 +120,8 @@ namespace zonetool::t7
 		};
 
 		bool write_material(const Material* material, const info& inf, worker& w);
+
+		std::array<float, 3> transmitted_share(const Material* material, worker& w);
 
 		struct atlas_slot // IW7 image pool is 15616 (0x1403B7590): model materials share atlas images
 		{

@@ -95,7 +95,12 @@ namespace zonetool::iw7::converter::h1::xanim
 			new_asset->indices.data = asset->indices.data;
 			new_asset->notify = reinterpret_cast<zonetool::h1::XAnimNotifyInfo*>(asset->notify);
 			new_asset->deltaPart = reinterpret_cast<zonetool::h1::XAnimDeltaPart*>(asset->deltaPart);
+			return new_asset;
+		}
 
+		zonetool::h1::XAnimParts* convert_viewmodel(XAnimParts* asset, utils::memory::allocator& allocator)
+		{
+			const auto new_asset = convert(asset, allocator);
 			try
 			{
 				xanim_retarget::retarget(asset, new_asset, allocator);
@@ -107,27 +112,37 @@ namespace zonetool::iw7::converter::h1::xanim
 
 			return new_asset;
 		}
+
+		bool dump_anim(const std::string& name, zonetool::h1::XAnimParts* (*convert_anim)(XAnimParts*, utils::memory::allocator&))
+		{
+			if (dumped_anims.contains(name))
+			{
+				return true;
+			}
+
+			const auto asset = db_find_x_asset_header_safe(ASSET_TYPE_XANIMPARTS, name).parts;
+			if (!asset || (!asset->numframes && !asset->names))
+			{
+				return false;
+			}
+
+			utils::memory::allocator allocator;
+			collect_notetrack_fx(asset);
+			zonetool::h1::xanim_parts::dump(convert_anim(asset, allocator));
+			add_csv_row(zonetool::h1::type_to_string(zonetool::h1::ASSET_TYPE_XANIMPARTS), asset->name);
+			dumped_anims.insert(name);
+			return true;
+		}
 	}
 
 	bool dump_used(const std::string& name)
 	{
-		if (dumped_anims.contains(name))
-		{
-			return true;
-		}
+		return dump_anim(name, convert);
+	}
 
-		const auto asset = db_find_x_asset_header_safe(ASSET_TYPE_XANIMPARTS, name).parts;
-		if (!asset || (!asset->numframes && !asset->names))
-		{
-			return false;
-		}
-
-		utils::memory::allocator allocator;
-		collect_notetrack_fx(asset);
-		zonetool::h1::xanim_parts::dump(convert(asset, allocator));
-		add_csv_row(zonetool::h1::type_to_string(zonetool::h1::ASSET_TYPE_XANIMPARTS), asset->name);
-		dumped_anims.insert(name);
-		return true;
+	bool dump_viewmodel(const std::string& name)
+	{
+		return dump_anim(name, convert_viewmodel);
 	}
 
 	bool dump_layered(const std::string& name, const xanim_retarget::layered_anim& source)
@@ -138,7 +153,7 @@ namespace zonetool::iw7::converter::h1::xanim
 		}
 
 		utils::memory::allocator allocator;
-		const auto new_asset = convert(source.motion, allocator);
+		const auto new_asset = convert_viewmodel(source.motion, allocator);
 		new_asset->name = allocator.duplicate_string(name);
 		try
 		{

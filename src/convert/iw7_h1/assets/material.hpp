@@ -52,6 +52,7 @@ namespace zonetool::iw7::converter::h1::material
 	used_material use_scene_copy_request();
 	std::string use_effect(const std::string& name, const material_variant& variant);
 	bool has_native_effect(const std::string& name);
+	bool refracts_scene(const std::string& name);
 	bool has_h1_techset(const std::string& name);
 	void dump_custom(const std::string& name, const std::string& techset, const std::function<void(zonetool::h1::Material*, utils::memory::allocator&)>& fill);
 	void dump_load_zone(const std::string& map_name, const GfxImage* load_image);

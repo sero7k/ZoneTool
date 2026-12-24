@@ -497,6 +497,12 @@ namespace zonetool::iw7::converter::h1::material
 		return asset && is_native(asset) && techset::native::is_effect(techset::native::default_usage(asset->techniqueSet));
 	}
 
+	bool refracts_scene(const std::string& name)
+	{
+		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));
+		return asset && is_native(asset) && techset::native::is_refracting_effect(asset->techniqueSet);
+	}
+
 	bool has_h1_techset(const std::string& name)
 	{
 		const auto* asset = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, name));

@@ -15329,6 +15329,22 @@ namespace zonetool::t7
 					{ data::mco_l_sm_ndw_blend_i0c0s0n0pa0_r2_cbt, sizeof(data::mco_l_sm_ndw_blend_i0c0s0n0pa0_r2_cbt) },
 				},
 				{
+					"mco_l_sm_ndw_blend_i0c0s0n0pa0", "techsets_marscrib/mco/metal_painted_wall_grunge_01", 16, 49, 3, 24, 30, 0, 1, 1,
+					data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_constants, 2, data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_textures, 3,
+					{ data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_statebits, sizeof(data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_statebits) },
+					{ data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_statebitsmap, sizeof(data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_statebitsmap) },
+					{ data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_cbi, sizeof(data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_cbi) },
+					{ data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_cbt, sizeof(data::mo_l_sm_ndw_blend_i0c0s0n0pa0_r3_cbt) },
+				},
+				{
+					"mco_l_sm_ndw_blendadd_i0c0s0n0pa0", "techsets_mp_metropolis/mco/cnd_glass_cut_edge", 16, 49, 3, 24, 30, 0, 1, 1,
+					data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_constants, 2, data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_textures, 3,
+					{ data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_statebits, sizeof(data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_statebits) },
+					{ data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_statebitsmap, sizeof(data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_statebitsmap) },
+					{ data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_cbi, sizeof(data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_cbi) },
+					{ data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_cbt, sizeof(data::mo_l_sm_ndw_blendadd_i0c0s0n0pa0_r3_cbt) },
+				},
+				{
 					"mco_l_sm_ndw_blend_i0c0s0n0v0p0", "techsets_prisoner/mco/metal_burned_damage_02", 17, 53, 2, 24, 11, 0, 1, 1,
 					data::mco_l_sm_ndw_blend_i0c0s0n0v0p0_r2_constants, 3, data::mco_l_sm_ndw_blend_i0c0s0n0v0p0_r2_textures, 3,
 					{ data::mco_l_sm_ndw_blend_i0c0s0n0v0p0_r2_statebits, sizeof(data::mco_l_sm_ndw_blend_i0c0s0n0v0p0_r2_statebits) },

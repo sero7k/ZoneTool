@@ -50,10 +50,10 @@ namespace zonetool::convert::t7_iw7
 	{
 		std::vector<std::pair<std::int32_t, void*>> zone_assets;
 
-		bool convert_only_fx()
+		bool convert_only(const std::string_view part)
 		{
 			const auto* only = zonetool::t7::converter::iw7::option("convert_only");
-			return only && std::string_view(only) == "fx";
+			return only && only == part;
 		}
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -61,12 +61,21 @@ namespace zonetool::convert::t7_iw7
 			namespace source = zonetool::t7;
 			namespace target = zonetool::t7::converter::iw7;
 
+			if (convert_only("loadscreen"))
+			{
+				if (type == source::ASSET_TYPE_IMAGE)
+				{
+					target::gfximage::register_image(static_cast<source::GfxImage*>(header));
+				}
+				return;
+			}
+
 			if (target::map::remember(static_cast<source::XAssetType>(type), header))
 			{
 				return;
 			}
 
-			if (convert_only_fx())
+			if (convert_only("fx"))
 			{
 				switch (type)
 				{
@@ -137,9 +146,16 @@ namespace zonetool::convert::t7_iw7
 		{
 			namespace target = zonetool::t7::converter::iw7;
 
-			if (convert_only_fx())
+			if (convert_only("fx"))
 			{
 				target::map::convert_pending_fx();
+				zonetool::t7::xpak::clear();
+				return;
+			}
+
+			if (convert_only("loadscreen"))
+			{
+				target::loadscreen::dump(zone_name, target::map::map_name(zone_name));
 				zonetool::t7::xpak::clear();
 				return;
 			}
@@ -152,6 +168,10 @@ namespace zonetool::convert::t7_iw7
 
 			const auto map = target::map::convert_pending();
 			target::map::add_stock_techset_rows(map.empty() ? zone_name : map);
+			if (!map.empty())
+			{
+				target::loadscreen::dump(zone_name, map);
+			}
 			zonetool::t7::xpak::clear();
 		}
 

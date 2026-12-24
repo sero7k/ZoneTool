@@ -1,5 +1,6 @@
 #pragma once
 
+#include "assets/gfximage.hpp"
 #include "map_entities.hpp"
 
 namespace zonetool::t7
@@ -11,12 +12,12 @@ namespace zonetool::t7
 
 		inline float flare_fade(const float shown) // BO3 adds flares after its tone curve
 		{
-			return shown * shown;
+			return std::pow(shown, 1.85f);
 		}
 
 		inline float flare_light(const float shown)
 		{
-			return 3.664f * flare_fade(shown);
+			return 0.63f * flare_fade(shown);
 		}
 
 		constexpr unsigned short reserved_dynents = 64;
@@ -40,6 +41,7 @@ namespace zonetool::t7
 		std::string world_asset_name(const std::string& name, const std::string& t7_bsp_name);
 
 		std::vector<const XModel*> placed_entity_models(const MapEnts* map_ents);
+		bool dump_picture_material(const std::string& name, gfximage::image_pixels& pixels);
 
 		bool remember(XAssetType type, void* header);
 		bool only_map_assets();

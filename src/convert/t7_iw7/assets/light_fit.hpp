@@ -94,6 +94,7 @@ namespace zonetool::t7
 			};
 
 			double level_in_air(const GfxConfig_Light& config, const vec3& p);
+			double level_behind(const GfxConfig_Light& config, const vec3& p, const vec3& normal, const world_lightmap::sun_blockers& blockers);
 
 			class fitter
 			{

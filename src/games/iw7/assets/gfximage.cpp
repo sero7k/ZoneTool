@@ -537,6 +537,14 @@ namespace zonetool::iw7
 		return out_buffer;
 	}
 
+	std::string get_imagefile_path(const std::uint16_t index)
+	{
+		const auto filename = index == custom_imagefile_index
+			? std::format("{}.pak", filesystem::get_fastfile())
+			: std::format("imagefile{}.pak", index);
+		return filesystem::get_zone_path(filename) + filename;
+	}
+
 	std::optional<std::string> read_streamed_image_pixels(const GfxImage* image, const unsigned int stream)
 	{
 		const auto stream_file = image_stream_file(image, stream);
@@ -545,11 +553,7 @@ namespace zonetool::iw7
 			return {};
 		}
 
-		const auto filename = stream_file.fileIndex == custom_imagefile_index
-			? std::format("{}.pak", filesystem::get_fastfile())
-			: std::format("imagefile{}.pak", stream_file.fileIndex);
-
-		std::ifstream imagefile(filesystem::get_zone_path(filename) + filename, std::ios::binary);
+		std::ifstream imagefile(get_imagefile_path(stream_file.fileIndex), std::ios::binary);
 		if (!imagefile.is_open())
 		{
 			return {};

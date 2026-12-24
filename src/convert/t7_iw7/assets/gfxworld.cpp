@@ -6,6 +6,7 @@
 #include "comworld.hpp"
 #include "probe_lighting.hpp"
 #include "world_material.hpp"
+#include "world_material_bake.hpp"
 #include "material_texture.hpp"
 #include "volume_decals.hpp"
 #include "water_layers.hpp"
@@ -614,6 +615,29 @@ namespace zonetool::t7
 							geometry.first_vertex, geometry.first_vertex + geometry.vertex_count, asset->draw.vertexCount);
 					}
 					return geometry;
+				}
+
+				std::vector<std::array<float, 3>> transmitted_shares(const GfxWorld* asset, const surface_plan& plan, const prop_geometry& props)
+				{
+					world_material::bake::worker worker;
+					std::unordered_map<const Material*, std::array<float, 3>> shares;
+					std::vector<std::array<float, 3>> out(plan.order.size());
+					for (auto i = 0u; i < plan.order.size(); i++)
+					{
+						const auto source = plan.order[i];
+						if (source == plan.sky)
+						{
+							continue;
+						}
+						const auto* material = source < plan.prop_begin ? asset->dpvs.surfaces[source].material : props.surfaces[source - plan.prop_begin].material;
+						const auto [share, added] = shares.try_emplace(material);
+						if (added)
+						{
+							share->second = world_material::bake::transmitted_share(material, worker);
+						}
+						out[i] = share->second;
+					}
+					return out;
 				}
 
 				surface_plan plan_surfaces(const GfxWorld* asset, const world_material::info* sky, const prop_geometry& props)
@@ -2348,7 +2372,7 @@ namespace zonetool::t7
 					{
 						pieces.emplace(plan.remap[plan.prop_begin + k], props.surfaces[k].pieces);
 					}
-					world_lightmap::bake(asset, world, zone, sun_blockers, pieces, allocator);
+					world_lightmap::bake(asset, world, zone, sun_blockers, pieces, transmitted_shares(asset, plan, props), allocator);
 				}
 				reflection_probes::convert(asset, world, allocator);
 				{

@@ -624,7 +624,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->entryCount; i++)
 			{
 				auto& entry = entries[i];
-				reader.read_string(entry.unknown0);
+				reader.read_string(entry.mapName);
 				reader.read_string(entry.unknown10[0]);
 				reader.read_string(entry.unknown10[1]);
 				reader.read_string(entry.unknown10[2]);
@@ -634,8 +634,8 @@ namespace zonetool::t7
 				reader.read_string(entry.unknown40[0]);
 				reader.read_string(entry.unknown40[1]);
 				reader.read_string(entry.unknown40[2]);
-				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown58);
-				reader.read_string(entry.unknown60);
+				reader.read_asset(ASSET_TYPE_IMAGE, entry.previewImage);
+				reader.read_string(entry.loadingImage);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown68);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown70);
 				reader.read_string(entry.unknown80[0]);

@@ -531,15 +531,96 @@ namespace zonetool::t7
 				default: return format;
 				}
 			}
+		}
 
+		bool dump_picture_material(const std::string& name, gfximage::image_pixels& pixels)
+		{
+			const auto* donor = world_techset_donors::find("2d", 4);
+			if (!donor)
+			{
+				return false;
+			}
+
+			const auto srgb = is_srgb_dxgi(pixels.format);
+			zonetool::iw7::GfxImage image{};
+			image.imageFormat = to_unorm_dxgi(pixels.format);
+			image.flags = (srgb ? 0x2000u : 0u) | 0x300u | (pixels.levels <= 1 ? 0x1u : 0u);
+			image.mapType = zonetool::iw7::MAPTYPE_2D;
+			image.semantic = zonetool::iw7::TS_COLOR_MAP;
+			image.category = zonetool::iw7::IMG_CATEGORY_LOAD_FROM_FILE;
+			image.dataLen1 = static_cast<unsigned int>(pixels.data.size());
+			image.dataLen2 = image.dataLen1;
+			image.width = static_cast<unsigned short>(pixels.width);
+			image.height = static_cast<unsigned short>(pixels.height);
+			image.depth = 1;
+			image.numElements = 1;
+			image.levelCount = static_cast<unsigned char>(pixels.levels);
+			image.streamed = 0;
+			image.pixelData = pixels.data.data();
+			image.name = name.data();
+			zonetool::iw7::gfx_image::dump(&image);
+
+			ordered_json j;
+			j["techniqueSet->name"] = donor->techset;
+			j["gameFlags"] = donor->game_flags;
+			j["unkFlags"] = 0;
+			j["sortKey"] = donor->sort_key;
+			j["renderFlags"] = donor->render_flags;
+			j["textureAtlasRowCount"] = donor->atlas_rows;
+			j["textureAtlasColumnCount"] = donor->atlas_columns;
+			j["textureAtlasFrameBlend"] = 0;
+			j["textureAtlasAsArray"] = 0;
+			j["surfaceTypeBits"] = 0;
+			j["stateFlags"] = donor->state_flags;
+			j["cameraRegion"] = donor->camera_region;
+			j["materialType"] = donor->material_type;
+			j["assetFlags"] = 0;
+
+			ordered_json consts = ordered_json::array();
+			for (auto i = 0u; i < donor->constant_count; i++)
+			{
+				const auto& c = donor->constants[i];
+				ordered_json entry;
+				entry["name"] = c.name;
+				entry["nameHash"] = c.hash;
+				entry["literal"] = { c.literal[0], c.literal[1], c.literal[2], c.literal[3] };
+				consts.push_back(entry);
+			}
+			j["constantTable"] = consts;
+
+			ordered_json texs = ordered_json::array();
+			for (auto i = 0u; i < donor->texture_count; i++)
+			{
+				const auto& t = donor->textures[i];
+				ordered_json entry;
+				entry["image"] = i == 0 ? name : std::string(t.stock_image);
+				entry["semantic"] = t.semantic;
+				entry["samplerState"] = t.sampler_state;
+				entry["lastCharacter"] = t.last_character;
+				entry["firstCharacter"] = t.first_character;
+				entry["typeHash"] = t.type_hash;
+				texs.push_back(entry);
+			}
+			j["textureTable"] = texs;
+
+			const auto str = j.dump(4);
+			write_dump_bytes("materials\\" + name + ".json", str.data(), str.size());
+			const auto state = "techsets\\state\\"s + donor->techset + "\\" + name;
+			write_dump_bytes(state + ".statebits", donor->statebits.data, donor->statebits.size);
+			write_dump_bytes(state + ".statebitsmap", donor->statebitsmap.data, donor->statebitsmap.size);
+			if (donor->cbi.data)
+			{
+				const auto cb = "techsets\\constantbuffer\\"s + donor->techset + "\\" + name;
+				write_dump_bytes(cb + ".cbi", donor->cbi.data, donor->cbi.size);
+				write_dump_bytes(cb + ".cbt", donor->cbt.data, donor->cbt.size);
+			}
+			return true;
+		}
+
+		namespace
+		{
 			std::string dump_compass_material(const std::string& t7_name, const std::string& iw7_map)
 			{
-				const auto* donor = world_techset_donors::find("2d", 4);
-				if (!donor)
-				{
-					return {};
-				}
-
 				const GfxImage* src_img = nullptr;
 				const std::string img_candidates[] =
 				{
@@ -587,78 +668,9 @@ namespace zonetool::t7
 				}
 
 				const auto mat_name = "compass_map_" + iw7_map;
-				const auto srgb = is_srgb_dxgi(pixels.format);
-				zonetool::iw7::GfxImage image{};
-				image.imageFormat = to_unorm_dxgi(pixels.format);
-				image.flags = (srgb ? 0x2000u : 0u) | 0x300u | (pixels.levels <= 1 ? 0x1u : 0u);
-				image.mapType = zonetool::iw7::MAPTYPE_2D;
-				image.semantic = zonetool::iw7::TS_COLOR_MAP;
-				image.category = zonetool::iw7::IMG_CATEGORY_LOAD_FROM_FILE;
-				image.dataLen1 = static_cast<unsigned int>(pixels.data.size());
-				image.dataLen2 = image.dataLen1;
-				image.width = static_cast<unsigned short>(pixels.width);
-				image.height = static_cast<unsigned short>(pixels.height);
-				image.depth = 1;
-				image.numElements = 1;
-				image.levelCount = static_cast<unsigned char>(pixels.levels);
-				image.streamed = 0;
-				image.pixelData = pixels.data.data();
-				image.name = mat_name.data();
-				zonetool::iw7::gfx_image::dump(&image);
-
-				ordered_json j;
-				j["techniqueSet->name"] = donor->techset;
-				j["gameFlags"] = donor->game_flags;
-				j["unkFlags"] = 0;
-				j["sortKey"] = donor->sort_key;
-				j["renderFlags"] = donor->render_flags;
-				j["textureAtlasRowCount"] = donor->atlas_rows;
-				j["textureAtlasColumnCount"] = donor->atlas_columns;
-				j["textureAtlasFrameBlend"] = 0;
-				j["textureAtlasAsArray"] = 0;
-				j["surfaceTypeBits"] = 0;
-				j["stateFlags"] = donor->state_flags;
-				j["cameraRegion"] = donor->camera_region;
-				j["materialType"] = donor->material_type;
-				j["assetFlags"] = 0;
-
-				ordered_json consts = ordered_json::array();
-				for (auto i = 0u; i < donor->constant_count; i++)
+				if (!dump_picture_material(mat_name, pixels))
 				{
-					const auto& c = donor->constants[i];
-					ordered_json entry;
-					entry["name"] = c.name;
-					entry["nameHash"] = c.hash;
-					entry["literal"] = { c.literal[0], c.literal[1], c.literal[2], c.literal[3] };
-					consts.push_back(entry);
-				}
-				j["constantTable"] = consts;
-
-				ordered_json texs = ordered_json::array();
-				for (auto i = 0u; i < donor->texture_count; i++)
-				{
-					const auto& t = donor->textures[i];
-					ordered_json entry;
-					entry["image"] = i == 0 ? mat_name : std::string(t.stock_image);
-					entry["semantic"] = t.semantic;
-					entry["samplerState"] = t.sampler_state;
-					entry["lastCharacter"] = t.last_character;
-					entry["firstCharacter"] = t.first_character;
-					entry["typeHash"] = t.type_hash;
-					texs.push_back(entry);
-				}
-				j["textureTable"] = texs;
-
-				const auto str = j.dump(4);
-				write_dump_bytes("materials\\" + mat_name + ".json", str.data(), str.size());
-				const auto state = "techsets\\state\\"s + donor->techset + "\\" + mat_name;
-				write_dump_bytes(state + ".statebits", donor->statebits.data, donor->statebits.size);
-				write_dump_bytes(state + ".statebitsmap", donor->statebitsmap.data, donor->statebitsmap.size);
-				if (donor->cbi.data)
-				{
-					const auto cb = "techsets\\constantbuffer\\"s + donor->techset + "\\" + mat_name;
-					write_dump_bytes(cb + ".cbi", donor->cbi.data, donor->cbi.size);
-					write_dump_bytes(cb + ".cbt", donor->cbt.data, donor->cbt.size);
+					return {};
 				}
 
 				ZONETOOL_INFO("compass: wrote material %s from BO3 image %s (%ux%u, %u mips, fmt %d)",

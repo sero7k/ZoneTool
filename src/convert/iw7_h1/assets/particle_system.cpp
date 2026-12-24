@@ -62,6 +62,11 @@ namespace zonetool::iw7::converter::h1::particle_system
 				|| type == target::FX_ELEM_TYPE_TAIL || type == target::FX_ELEM_TYPE_LINE || type == target::FX_ELEM_TYPE_FLARE;
 		}
 
+		bool has_frame_in_vertex(const target::FxElemType type)
+		{
+			return type != target::FX_ELEM_TYPE_FLARE; // first corner has no frame (0x1402D9380)
+		}
+
 		bool is_light(const target::FxElemType type)
 		{
 			return type == target::FX_ELEM_TYPE_OMNI_LIGHT || type == target::FX_ELEM_TYPE_SPOT_LIGHT;
@@ -134,12 +139,12 @@ namespace zonetool::iw7::converter::h1::particle_system
 			});
 		}
 
-		bool has_refracting_visual(const emitter_source& source, const target::FxElemType type)
+		bool refracts_scene(const emitter_source& source, const target::FxElemType type)
 		{
 			const auto* list = visual_list(source, type);
-			return is_sprite(type) && list && list->assetList && std::ranges::any_of(std::span(list->assetList, std::max(list->numAssets, 0)), [](const ParticleLinkedAssetDef& asset)
+			return is_sprite(type) && std::ranges::any_of(std::span(list->assetList, list->numAssets), [](const ParticleLinkedAssetDef& asset)
 			{
-				return asset.material && asset.material->name && material::is_refracting_effect(asset.material->name);
+				return material::refracts_scene(asset.material->name);
 			});
 		}
 
@@ -170,7 +175,8 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 
 			const auto& info = find_first_material(source, elem->elemType)->info;
-			if (info.textureAtlasColumnCount * info.textureAtlasRowCount > 1 && !source.find(PARTICLE_MODULE_INIT_ATLAS, &ParticleModuleTypeDef::initAtlas))
+			const auto frame_in_vertex = has_frame_in_vertex(elem->elemType) && source.find(PARTICLE_MODULE_INIT_ATLAS, &ParticleModuleTypeDef::initAtlas);
+			if (info.textureAtlasColumnCount * info.textureAtlasRowCount > 1 && !frame_in_vertex)
 			{
 				variant.constants.emplace_back("effectAtlas", std::array{1.0f, 1.0f, 0.0f, 0.0f}); // sub_140D0F950
 			}
@@ -291,7 +297,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 
 			elem->atlas.fps = static_cast<unsigned char>(std::clamp(atlas->m_playRate, 0, 255));
 			elem->atlas.index = static_cast<unsigned char>(std::clamp(atlas->m_startFrame, 0, 255));
-			elem->atlas.behavior |= native ? target::FX_ATLAS_FRAME_IN_VERTEX : 0;
+			elem->atlas.behavior |= native && has_frame_in_vertex(elem->elemType) ? target::FX_ATLAS_FRAME_IN_VERTEX : 0;
 			elem->atlas.behavior |= atlas->m_randomIndex ? target::FX_ATLAS_START_RANDOM : 0;
 			elem->atlas.behavior |= atlas->m_playOverLife ? target::FX_ATLAS_PLAY_OVER_LIFE : 0;
 			if (atlas->m_loopCount >= 0 && (!atlas->m_playOverLife || atlas->m_loopCount <= 1))
@@ -719,11 +725,6 @@ namespace zonetool::iw7::converter::h1::particle_system
 				ZONETOOL_WARNING("vfx \"%s\": emitter without visuals is not converted", asset->name);
 				return false;
 			}
-			if (has_refracting_visual(source, *type))
-			{
-				elem->flags2 |= target::FX_ELEM2_USE_EMISSIVE_DRAW; // scene copy (0x1BEEC0)
-			}
-
 			for (const auto& [module_type, _] : source.modules)
 			{
 				switch (module_type)
@@ -813,6 +814,11 @@ namespace zonetool::iw7::converter::h1::particle_system
 			set_child_effects(source, elem, allocator);
 			set_distance_fade(source, elem);
 			set_occlusion_query(asset, source, elem);
+			if (native && refracts_scene(source, elem->elemType))
+			{
+				elem->flags2 |= target::FX_ELEM2_USE_EMISSIVE_DRAW; // after the scene copy (sub_1402D3E90)
+			}
+
 			return true;
 		}
 

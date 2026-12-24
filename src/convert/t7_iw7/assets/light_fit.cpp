@@ -279,6 +279,16 @@ namespace zonetool::t7
 					return blockers.blocked(start.data(), p.data());
 				}
 
+				bool casts_shadows(const GfxConfig_Light& config)
+				{
+					return config.shadowQuality != SHADOW_QUALITY_NONE && config.shadowQuality != SHADOW_QUALITY_INVALID;
+				}
+
+				double near_plane_of(const bo3_light& light)
+				{
+					return light.ortho + std::max(light.config->cut_on, 1.0f);
+				}
+
 				bool near_sphere(const float* mins, const float* maxs, const vec3& center, const double radius)
 				{
 					auto distance_sq = 0.0;
@@ -571,6 +581,16 @@ namespace zonetool::t7
 				return bo3_level(light, p, normalized(to_light), false);
 			}
 
+			double level_behind(const GfxConfig_Light& config, const vec3& p, const vec3& normal, const world_lightmap::sun_blockers& blockers)
+			{
+				const auto light = make_light(config);
+				const auto level = bo3_level(light, p, add({}, normal, -1.0), false);
+				sample s{};
+				s.position = p;
+				s.normal = normal;
+				return level > 0.0 && casts_shadows(config) && shadowed(blockers, light, light.apex, near_plane_of(light), s) ? 0.0 : level;
+			}
+
 			void sample_pool::add(const sample& s, std::mt19937& random)
 			{
 				this->area += s.area;
@@ -619,7 +639,6 @@ namespace zonetool::t7
 					});
 				};
 
-				std::unordered_map<const Material*, bool> two_sided;
 				for (auto i = 0u; i < world->dpvs.staticSurfaceCount; i++)
 				{
 					const auto& surface = world->dpvs.surfaces[i];
@@ -627,13 +646,7 @@ namespace zonetool::t7
 					{
 						continue;
 					}
-					const auto [material, added] = two_sided.try_emplace(surface.material, false);
-					if (added)
-					{
-						material->second = world_material::bake::writes_backlit(surface.material);
-					}
 					receiver r{};
-					r.two_sided = material->second;
 					const auto first = static_cast<unsigned int>(surface.tris.vertexDataOffset0) / 12u;
 					const auto* indices = world->draw.indices + surface.tris.baseIndex;
 					for (auto k = 0u; k < surface.tris.triCount * 3u; k++)
@@ -647,7 +660,7 @@ namespace zonetool::t7
 				}
 
 				std::vector<const GfxStaticModelDrawInst*> placed;
-				two_sided.clear();
+				std::unordered_map<const Material*, bool> two_sided;
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
 					const auto& inst = world->dpvs.smodelDrawInsts[i];
@@ -786,11 +799,11 @@ namespace zonetool::t7
 
 			void fitter::apply_shadows(const bo3_light& light, std::vector<sample>& samples) const
 			{
-				if (light.config->shadowQuality == SHADOW_QUALITY_NONE || light.config->shadowQuality == SHADOW_QUALITY_INVALID)
+				if (!casts_shadows(*light.config))
 				{
 					return;
 				}
-				const auto near_plane = light.ortho + std::max(light.config->cut_on, 1.0f);
+				const auto near_plane = near_plane_of(light);
 				for (auto& s : samples)
 				{
 					if (s.target > 0.0 && shadowed(*blockers_, light, light.apex, near_plane, s))

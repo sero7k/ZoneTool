@@ -801,6 +801,20 @@ namespace zonetool::iw7::converter::iw8::gfximage
 				result.add(image->name).add_value(image->imageFormat).add_value(image->flags).add_value(image->mapType).add_value(image->width)
 					.add_value(image->height).add_value(image->depth).add_value(image->numElements).add_value(image->levelCount)
 					.add_value(image->streamed).add_value(image->dataLen1).add_value(image->streams);
+					
+				if (image->pixelData)
+				{
+					result.add({reinterpret_cast<const char*>(image->pixelData), static_cast<std::size_t>(image->dataLen1)});
+				}
+
+				if (image->streamed)
+				{
+					for (const auto& file : get_image_stream_files(image))
+					{
+						result.add_value(file.offset).add_value(file.offsetEnd).add_file_stamp(get_imagefile_path(file.fileIndex));
+					}
+				}
+
 				if (const auto max_size = get_max_image_size(); max_size && std::max<std::size_t>(image->width, image->height) > max_size)
 				{
 					result.add_value(max_size);

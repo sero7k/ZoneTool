@@ -5598,12 +5598,12 @@ namespace zonetool::t7
 
 	struct MapTableEntry
 	{
-		const char* unknown0;
+		const char* mapName;
 		char unknown8[8];
 		const char* unknown10[6];
 		const char* unknown40[3];
-		GfxImage* unknown58;
-		const char* unknown60;
+		GfxImage* previewImage;
+		const char* loadingImage;
 		GfxImage* unknown68;
 		GfxImage* unknown70;
 		char unknown78[8];

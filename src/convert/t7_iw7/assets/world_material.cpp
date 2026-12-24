@@ -52,6 +52,7 @@ namespace zonetool::t7
 
 				constexpr unsigned char iw7_sort_opaque = 2;
 				constexpr unsigned char iw7_sort_forward_opaque = 3;
+				constexpr unsigned char iw7_sort_trans_behind_glass = 25;
 				constexpr unsigned char iw7_sort_trans = 26;
 				constexpr unsigned char iw7_sort_emissive_fx = 30;
 				constexpr unsigned char iw7_sort_foam = 38;
@@ -344,7 +345,7 @@ namespace zonetool::t7
 					else if (bucket == t7_bucket_lit_trans || bucket == t7_bucket_lit_post_resolve)
 					{
 						result.cls = surface_class::trans;
-						result.sort_key = iw7_sort_trans;
+						result.sort_key = bake::bo3_template(material).starts_with("lit_transparent_nocull") ? iw7_sort_trans_behind_glass : iw7_sort_trans;
 						result.camera_region = bake::additive_decal(material) ? iw7_region_lit_decal : iw7_region_lit_trans;
 					}
 					else if (bucket == t7_bucket_emissive_fx)

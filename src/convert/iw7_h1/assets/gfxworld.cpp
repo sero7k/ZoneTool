@@ -379,11 +379,16 @@ namespace zonetool::iw7::converter::h1::gfxworld
 			return native_probes.try_emplace(used.name, find_reflection_probe(origin)).first->second; // joins draws (0x14059DAA0)
 		}
 
-		unsigned char convert_surface_flags(const GfxWorld* asset, const unsigned char flags)
+		unsigned char convert_surface_flags(const GfxWorld* asset, const unsigned char flags, const surface_range range)
 		{
 			if (!(flags & GFX_SURFACE_CASTS_SUN_SHADOW))
 			{
 				return 0;
+			}
+
+			if (range == range_lit_decal || range == range_lit_trans)
+			{
+				return target::GFX_SURFACE_CASTS_SUN_SHADOW; // partition bit sorts by distance (0x14059D5C0)
 			}
 
 			const auto partition_count = asset->dpvs.sunShadowOptCount;
@@ -487,7 +492,7 @@ namespace zonetool::iw7::converter::h1::gfxworld
 				const auto is_unlit = surface.material && surface.material->techniqueSet && surface.material->techniqueSet->name
 					&& std::string_view(surface.material->techniqueSet->name).find("_unlit_") != std::string_view::npos;
 				new_surface.laf.fields.primaryLightEnvIndex = used.native || !is_unlit ? sun_env : 0;
-				new_surface.laf.fields.flags = convert_surface_flags(asset, surface.flags);
+				new_surface.laf.fields.flags = convert_surface_flags(asset, surface.flags, i < ranges.size() ? ranges[i] : range_lit_opaque);
 
 				auto& new_bounds = dpvs.surfacesBounds[new_index[i]];
 				new_bounds = std::bit_cast<target::GfxSurfaceBounds>(bounds[i]);
