@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
+#include "shader_join/uv_motion.hpp"
 #include "shader_join/water_surface.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
@@ -48,6 +49,7 @@ namespace zonetool::t7::converter::h1::material
 			bool only_emission;
 			bool alpha_holds_glow;
 			bool unlit; // no light and no debug overrides
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> time; // buffer slot, row that the added code reads
 		};
 
 		struct draw
@@ -331,9 +333,9 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		std::string_view get_own_constants(const Material* asset, const std::uint32_t technique)
+		std::string_view get_static_constants(const std::span<MaterialStaticConstantBuffer* const> buffers)
 		{
-			for (const auto* buffer : asset->constantBufferInfo.constantBuffers[technique].psStatic)
+			for (const auto* buffer : buffers)
 			{
 				if (buffer && buffer->deviceSlot == 0 && buffer->data.loadDef.initData)
 				{
@@ -342,6 +344,78 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return {};
+		}
+
+		std::string_view get_own_constants(const Material* asset, const std::uint32_t technique)
+		{
+			return get_static_constants(asset->constantBufferInfo.constantBuffers[technique].psStatic);
+		}
+
+		bool reads_constant(const shader_eval::program& program, const std::uint32_t slot, const std::uint32_t row)
+		{
+			return std::ranges::any_of(program.instructions(), [&](const shader_eval::instruction& instruction)
+			{
+				return std::ranges::any_of(instruction.operands, [&](const shader_eval::operand& operand)
+				{
+					return operand.kind == shader_eval::operand_kind::cbuffer && operand.index[0] == slot && operand.index[1] == row;
+				});
+			});
+		}
+
+		// decal_emissive_scroll and lit_backlit_scroll move the texture coordinate in the vertex shader, H1 draws them with its own.
+		void add_uv_motion(const Material* asset, const std::uint32_t technique, const MaterialVertexShader* vertex, source_shader& shader, std::string& constants)
+		{
+			const auto from = get_static_constants(asset->constantBufferInfo.constantBuffers[technique].vsStatic);
+			if (from.empty() || !vertex || !vertex->prog.loadDef.program || !vertex->prog.loadDef.programSize)
+			{
+				return;
+			}
+
+			const auto program = shader_eval::program::parse(vertex->prog.loadDef.program, vertex->prog.loadDef.programSize);
+			const auto find = [](const shader_eval::cbuffer_desc* desc, const std::string_view name) -> const shader_eval::cbuffer_variable*
+			{
+				if (!desc)
+				{
+					return nullptr;
+				}
+
+				const auto found = std::ranges::find(desc->variables, name, &shader_eval::cbuffer_variable::name);
+				return found != desc->variables.end() ? &*found : nullptr;
+			};
+
+			const auto* globals = program->find_cbuffer("$Globals");
+			const auto* own = shader.program->find_cbuffer("$Globals");
+			const auto* bound = program->find_binding("$Globals", binding_buffer);
+			const auto* scene = program->find_binding("PerSceneConsts", binding_buffer);
+			const auto* time = find(program->find_cbuffer("PerSceneConsts"), "gameTime");
+			const auto* scroll = find(globals, "scrollUVs");
+			if (!own || !bound || !scene || !time || !scroll || !reads_constant(*program, bound->bind_point, scroll->offset / static_cast<std::uint32_t>(sizeof(vec4_t))))
+			{
+				return;
+			}
+
+			shader_join::uv_motion motion{};
+			motion.time_slot = scene->bind_point;
+			motion.time_row = time->offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+			for (const auto* name : {"rotateUVs", "scrollUVs", "scaleUVs", "offsetUVs", "zoomUVs", "zoomRate", "clampU", "clampV", "rowCount", "columnCount", "imageTime", "uvMotionToggle"})
+			{
+				const auto* source = find(globals, name);
+				const auto* target = find(own, name);
+				if (!source || !target)
+				{
+					continue;
+				}
+
+				const auto size = std::min(source->size, target->size);
+				if (source->offset + size <= from.size() && target->offset + size <= constants.size())
+				{
+					std::memcpy(constants.data() + target->offset, from.data() + source->offset, size);
+					motion.constants[name] = target->offset;
+				}
+			}
+
+			shader.bytecode = shader_join::add_uv_motion(shader.bytecode, motion);
+			shader.time = {motion.time_slot, motion.time_row};
 		}
 
 		std::string get_constants(const Material* asset, const surface_shader::surface& surface)
@@ -439,6 +513,11 @@ namespace zonetool::t7::converter::h1::material
 				{
 					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(target::CONST_SRC_CODE_RENDER_TARGET_SIZE));
 				}
+			}
+
+			if (shader.time && std::ranges::none_of(result, [&](const techset::code_constant& constant) { return std::pair(constant.slot, constant.row) == *shader.time; }))
+			{
+				result.emplace_back(shader.time->first, shader.time->second, static_cast<std::uint16_t>(target::CONST_SRC_CODE_GAMETIME));
 			}
 
 			return result;
@@ -805,19 +884,24 @@ namespace zonetool::t7::converter::h1::material
 
 			if (const auto surface = surface_shader::find(asset))
 			{
-				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
+				auto shader = get_shader(surface->shader);
+				auto constants = get_constants(asset, *surface);
+				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
 				return true;
 			}
 
 			if (const auto lit = surface_shader::find_forward(asset))
 			{
-				const auto& shader = get_forward_shader(asset, lit->shader, asset->techniqueSet->techniques[lit->technique]);
+				auto shader = get_forward_shader(asset, lit->shader, asset->techniqueSet->techniques[lit->technique]);
 				if (lit->additive && !shader.only_emission)
 				{
 					return false;
 				}
 
-				convert(asset, name, shader, std::string(get_own_constants(asset, lit->technique)), {lit->technique, 7, false, lit->blend, true, lit->decal}, model);
+				std::string constants(get_own_constants(asset, lit->technique));
+				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend, true, lit->decal}, model);
 				return true;
 			}
 
