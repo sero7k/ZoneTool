@@ -219,6 +219,11 @@ namespace zonetool::convert::t7_h1
 			}
 
 			zonetool::iw7::converter::h1::write_csv(zone_name);
+			if (target::has_module("scripts"))
+			{
+				target::scripts::finish(map);
+			}
+
 			source::xpak::clear();
 			if (!failed.empty())
 			{

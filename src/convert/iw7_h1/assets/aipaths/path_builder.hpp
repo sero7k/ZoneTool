@@ -22,5 +22,5 @@ namespace zonetool::iw7::converter::h1::aipaths
 	};
 
 	zonetool::h1::PathData* build_path_data(const char* name, const std::vector<path_node>& nodes, const zonetool::h1::clipMap_t& clipmap,
-		utils::memory::allocator& allocator);
+		utils::memory::allocator& allocator, const std::vector<sight_triangle>& blockers = {});
 }

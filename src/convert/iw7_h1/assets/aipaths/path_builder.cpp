@@ -328,7 +328,7 @@ namespace zonetool::iw7::converter::h1::aipaths
 			}
 		}
 
-		sight_lines make_sight_lines(const std::vector<path_node>& nodes, const target::clipMap_t& clipmap)
+		sight_lines make_sight_lines(const std::vector<path_node>& nodes, const target::clipMap_t& clipmap, const std::vector<sight_triangle>& blockers)
 		{
 			box bounds;
 			for (const auto& node : nodes)
@@ -338,12 +338,12 @@ namespace zonetool::iw7::converter::h1::aipaths
 				bounds.include(vec3{origin[0], origin[1], origin[2] + 2048.0f});
 			}
 
-			return {clipmap, bounds};
+			return {clipmap, bounds, blockers};
 		}
 	}
 
 	zonetool::h1::PathData* build_path_data(const char* name, const std::vector<path_node>& nodes, const zonetool::h1::clipMap_t& clipmap,
-		utils::memory::allocator& allocator)
+		utils::memory::allocator& allocator, const std::vector<sight_triangle>& blockers)
 	{
 		const auto zones = find_zones(nodes);
 		auto* asset = allocator.allocate<zonetool::h1::PathData>();
@@ -359,7 +359,7 @@ namespace zonetool::iw7::converter::h1::aipaths
 		asset->nodeTree = allocator.allocate_array<zonetool::h1::pathnode_tree_t>(2 * nodes.size());
 		add_tree(*asset, {tree_nodes, nodes.size()});
 
-		const auto sight = make_sight_lines(nodes, clipmap);
+		const auto sight = make_sight_lines(nodes, clipmap, blockers);
 		const auto stances = find_visible_stances(*asset, sight);
 		add_visibility(*asset, stances, allocator);
 		add_exposure(*asset, stances, sight, allocator);
