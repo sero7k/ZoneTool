@@ -70,9 +70,10 @@ namespace zonetool::t7::converter::h1::material
 			const MaterialTextureDef* def;
 		};
 
-		std::unordered_map<const MaterialPixelShader*, source_shader> shaders;
+		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
+		auto scene_glow = false;
 		std::map<std::string, std::uint32_t> other_shaders;
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
 		std::uint32_t converted_materials;
@@ -92,7 +93,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_shader(const MaterialPixelShader* shader)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, shader_join::unlit_blend::opaque});
 			if (inserted)
 			{
 				const auto& data = shader->prog.loadDef;
@@ -102,6 +103,11 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return entry->second;
+		}
+
+		void remove_incomplete_shaders()
+		{
+			std::erase_if(shaders, [](const auto& entry) { return !entry.second.program || entry.second.bytecode.empty(); });
 		}
 
 		shader_join::unlit_blend get_unlit_blend(const MaterialTechnique* technique)
@@ -162,7 +168,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, get_unlit_blend(technique)});
 			if (inserted)
 			{
 				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
@@ -580,7 +586,13 @@ namespace zonetool::t7::converter::h1::material
 
 			const auto begin = std::cos(DirectX::XMConvertToRadians(angles[0]));
 			const auto end = std::cos(DirectX::XMConvertToRadians(angles[1]));
-			const auto scale = 1.0f / (begin * begin - end * end);
+			const auto range = begin * begin - end * end;
+			if (std::abs(range) < 1e-6f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto scale = 1.0f / range;
 			return {scale, 1.0f - begin * begin * scale};
 		}
 
@@ -596,6 +608,11 @@ namespace zonetool::t7::converter::h1::material
 			result.alpha_scales_glow = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
 			result.alpha_holds_glow = shader.alpha_holds_glow;
 			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
+		}
+
+		bool writes_exposed_glow(const source_shader& shader)
+		{
+			return shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
 		}
 
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
@@ -628,6 +645,12 @@ namespace zonetool::t7::converter::h1::material
 				result.water_depth = binding->bind_point;
 			}
 			result.code_constants = get_code_constants(shader);
+			result.exposed_glow = writes_exposed_glow(shader);
+			result.scene_glow = scene_glow && shader.emission;
+			if (result.scene_glow)
+			{
+				result.code_constants.emplace_back(0, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_HDR_STAGE_PARMS));
+			}
 			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
@@ -658,6 +681,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.weapon_buffer ? "w" : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
+			key += result.scene_glow ? "g" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -840,7 +864,8 @@ namespace zonetool::t7::converter::h1::material
 			};
 
 			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
+			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
+			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
 		}
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
@@ -868,9 +893,8 @@ namespace zonetool::t7::converter::h1::material
 			{
 				const auto offset = get_falloff(shader);
 				const auto falloff = offset ? read_falloff(constants, *offset) : std::array<float, 2>{};
-				const auto relative_glow = map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
-				const auto writes_exposed = shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
-				const vec4_t row{writes_exposed ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
+				const auto relative_glow = scene_glow ? 1.0f : map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
+				const vec4_t row{writes_exposed_glow(shader) ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
 				constants.resize(techset->constant_rows * sizeof(row));
 				std::memcpy(constants.data() + constants.size() - sizeof(row), &row, sizeof(row));
 			}
@@ -962,9 +986,21 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
+	void use_scene_glow()
+	{
+		scene_glow = true;
+	}
+
 	void add_decal_layer(const Material* asset)
 	{
-		if (const auto surface = find_surface(asset); surface && surface->decal)
+		if (surface_shader::writes_only_normal(asset))
+		{
+			return;
+		}
+
+		const auto surface = find_surface(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if ((surface && surface->decal) || (forward && forward->decal))
 		{
 			decal_layers[asset->info.layerSortDecal]++;
 		}
@@ -993,6 +1029,7 @@ namespace zonetool::t7::converter::h1::material
 		{
 			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, techset.data(), e.what());
 			failures[e.what()]++;
+			remove_incomplete_shaders();
 		}
 
 		return false;
@@ -1015,11 +1052,20 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
 		}
 
+	}
+
+	void clear()
+	{
 		dumped_materials.clear();
 		clear_effects();
 		techset::clear();
 		shaders.clear();
 		images.clear();
+		failures.clear();
+		scene_glow = false;
+		other_shaders.clear();
+		decal_layers.clear();
+		converted_materials = 0;
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)

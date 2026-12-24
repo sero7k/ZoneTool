@@ -19,4 +19,5 @@ namespace zonetool::t7::converter::h1::sound
 	bool has_map_zone(const map_source& source);
 
 	void dump(const map_source& source);
+	void clear();
 }

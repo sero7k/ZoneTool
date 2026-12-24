@@ -148,7 +148,6 @@ namespace zonetool::t7::converter::h1::shader_join
 			return opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH;
 		}
 
-		// The engine lighting that a cut forward shader still declares.
 		std::vector<instruction_t> remove_unused_declarations(const std::vector<instruction_t>& instructions)
 		{
 			std::uint32_t temp_count = 0;
@@ -767,6 +766,9 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto emission = this->targets_ + 3, brightness = this->work_;
 				const auto scale = [this](const std::string& component) { return this->last_constant(component); };
 
+				const auto scene = this->options_.scene_glow ? std::optional(detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xxxx",
+					{code_buffer, *this->options_.scene_glow})) : std::nullopt;
+
 				code c;
 				if (this->options_.blend && !this->options_.alpha_holds_glow && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
 				{
@@ -778,13 +780,20 @@ namespace zonetool::t7::converter::h1::shader_join
 					c.op(D3D10_SB_OPCODE_DIV, {dest(brightness, 2), reg(brightness, "yyyy"), reg(brightness, "zzzz")}, true);
 					c.op(D3D10_SB_OPCODE_ADD, {dest(color, 8), reg(color, "wwww"), reg(brightness, "yyyy")}, true);
 				}
+				if (scene)
+				{
+					c.mul(brightness, 2, scale("xxxx"), this->options_.exposed_glow ? *scene : literal(1.0f));
+					c.mul(brightness, 4, scale("yyyy"), *scene);
+				}
+				const auto full = scene ? reg(brightness, "yyyy") : scale("xxxx");
+				const auto least = scene ? reg(brightness, "zzzz") : scale("yyyy");
 				c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 1), reg(this->options_.only_emission ? emission : color, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
 				if (this->options_.only_emission)
 				{
-					c.mul(brightness, 1, reg(brightness, "xxxx"), scale("xxxx"));
+					c.mul(brightness, 1, reg(brightness, "xxxx"), full);
 				}
-				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), scale("yyyy")});
-				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), scale("xxxx")});
+				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), least});
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), full});
 				c.mul(emission, 7, reg(emission, "xyzx"), reg(brightness, "xxxx"));
 				if (this->options_.alpha_scales_glow)
 				{
@@ -802,6 +811,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 				c.add(color, 7, reg(color, "xyzx"), reg(emission, "xyzx"));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(color, 7), reg(color, "xyzx"), literal(0.0f)}); // NaN becomes 0
 				c.op(D3D10_SB_OPCODE_MIN, {dest(color, 7), reg(color, "xyzx"), literal(65504.0f)});
 				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(color, "xyzw")});
 				out.insert(out.end(), c.list.begin(), c.list.end());
@@ -834,6 +844,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (this->adds_emission())
 				{
 					live[this->targets_ + 3] = 15;
+					if (this->options_.scene_glow)
+					{
+						this->result_.code_constants.insert(*this->options_.scene_glow);
+					}
 				}
 
 				this->body_ = remove_dead_code(this->body_, live);
@@ -883,8 +897,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				throw std::runtime_error("the light shader has no position");
 			}
 
-			// BO3 writes one of the two specular chroma values per pixel. The part that reads the parity runs for both.
-			void split_pixel_parity()
+			void split_pixel_parity() // BO3 writes one specular chroma per pixel
 			{
 				if (!this->reads_position_)
 				{
@@ -1064,8 +1077,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
-			// The G-buffer normal under a decal: the vertex normal, on the axis that BO3 picks for it.
-			void write_resolved_normal()
+			void write_resolved_normal() // G-buffer normal under a decal
 			{
 				const auto normal = this->light_input("TEXCOORD", 1, 7);
 				if (!normal)
@@ -1112,8 +1124,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				return this->options_.resolved_normal || !(this->options_.targets & 2);
 			}
 
-			// A decal that writes only its colour keeps the normal and takes a plain dielectric for the rest.
-			void write_missing_targets()
+			void write_missing_targets() // of a color only decal
 			{
 				if (!(this->options_.targets & 1))
 				{
@@ -1415,8 +1426,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
-			// An additive surface adds no fog of its own and hides nothing behind it.
-			void remove_background(instruction_t& instruction) const
+			void remove_background(instruction_t& instruction) const // of an additive surface
 			{
 				const auto writes_alpha = !instruction.operands.empty() && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT
 					&& instruction.operands[0].components.mask == 8;

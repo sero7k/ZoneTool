@@ -100,6 +100,7 @@ namespace zonetool::t7
 
 		const map_exposure& build(const GfxWorld* world);
 		const map_exposure& current();
+		void clear();
 		float ev_at(const GfxWorld* world, const float point[3]);
 
 		std::string vision_name(const std::string& map, int level);

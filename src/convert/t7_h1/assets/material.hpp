@@ -34,7 +34,9 @@ namespace zonetool::t7::converter::h1::material
 	using weapon_values = std::array<float, shader_join::weapon_value_rows * 4>;
 	void use_invisible(const std::string& name);
 	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values);
+	void use_scene_glow(); // no map gives the exposure of the scene
 	void add_decal_layer(const Material* asset);
 	bool dump(const Material* asset, const std::string& name, bool model);
 	void finish();
+	void clear();
 }

@@ -4,6 +4,26 @@
 
 namespace zonetool::t7::converter::h1::comworld::light_shape
 {
+	struct sample
+	{
+		double weight;
+		double target;
+		double distance_sq;
+		double depth;
+		double cone_cos;
+	};
+
+	struct shape
+	{
+		double radius;
+		double fade_begin;
+		double fade_end;
+		double cos_outer;
+		double cos_inner;
+		int exponent;
+		double power;
+	};
+
 	struct projection // of a spot light
 	{
 		std::array<double, 3> forward;

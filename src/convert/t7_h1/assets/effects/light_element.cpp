@@ -18,7 +18,7 @@ namespace zonetool::t7::converter::h1::effects
 		const GfxConfig_Light* find_template(const FxElemDef* elem)
 		{
 			const auto* description = elem->visualCount == 1 ? elem->visuals.instance.lightDescription : nullptr;
-			return description ? reinterpret_cast<const GfxConfig_Light*>(description->unknown8) : nullptr;
+			return description ? &description->config : nullptr;
 		}
 
 		void set_colors(const FxElemVisStateSample& source, target::FxElemVisStateSample& sample, const float base_scale, const float other_scale)

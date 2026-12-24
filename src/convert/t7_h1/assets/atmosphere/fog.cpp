@@ -11,27 +11,10 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 		namespace map = zonetool::t7::converter::iw7::map;
 		namespace world_fog = zonetool::t7::converter::iw7::world_fog;
 
-		using vec3 = std::array<float, 3>;
-
 		constexpr auto ln2 = std::numbers::ln2_v<float>;
 		constexpr auto pi = std::numbers::pi_v<float>;
 		constexpr auto no_sky_fog_distance = 1.0f; // 0 gives NaN
 		constexpr auto far_away = 1000000.0f;
-
-		struct fog_model // transmission = 1 - extinction * (1 - 2^-(absorption * depth))
-		{
-			vec3 radiance; // of thick fog
-			vec3 absorption;
-			float extinction;
-			float distance_scale; // depth = (distance * distance_scale - start) / half_distance
-			float start;
-			float half_distance;
-			float base_height;
-			float half_height;
-			float sun_strength;
-			vec3 sun_direction;
-			float sky_distance;
-		};
 
 		fog_model from_atmosphere(const world_fog::fog& source)
 		{
