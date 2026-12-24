@@ -184,6 +184,82 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
+		void dump_listed_materials()
+		{
+			for (const auto* model : map.models)
+			{
+				add_model_materials(model);
+			}
+
+			for (const auto* material : map.materials)
+			{
+				const std::string_view name = material->name;
+				const auto world = name.starts_with("wc/") || name.starts_with("vd/");
+				add_material(material, world ? material->name : stage::material::get_converted_name(const_cast<source::Material*>(material)), !world);
+			}
+
+			for (const auto& used : used_materials)
+			{
+				target::material::dump(used.material, used.name, used.model);
+			}
+		}
+
+		void dump_listed_models()
+		{
+			for (const auto* model : map.models)
+			{
+				target::xmodel::use(model);
+			}
+
+			for (const auto* anim : map.anims)
+			{
+				target::xanim::use(anim);
+			}
+		}
+
+		void dump_listed_effects()
+		{
+			for (const auto* effect : map.effects)
+			{
+				target::effects::use(effect);
+			}
+
+			target::effects::finish();
+		}
+
+		using dump_step = std::pair<std::string_view, void(*)()>;
+
+		std::vector<dump_step> get_modules()
+		{
+			if (!map.gfx_world)
+			{
+				return
+				{
+					{"materials", dump_listed_materials},
+					{"models", dump_listed_models},
+					{"effects", dump_listed_effects},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
+			return
+			{
+				{"materials", dump_materials},
+				{"world", [] { target::gfxworld::dump(map); }},
+				{"lights", [] { target::comworld::dump(map); }},
+				{"atmosphere", [] { target::atmosphere::dump(map); }},
+				{"collision", [] { target::clipmap::dump(map); }},
+				{"entities", [] { target::mapents::dump(map); }},
+				{"effects", [] { target::effects::dump(map); }},
+				{"scripts", [] { target::scripts::dump(map); }},
+				{"effects", [] { target::effects::finish(); }},
+				{"sound", [] { target::sound::dump(map); }},
+				{"models", [] { target::xmodel::finish(map); }},
+				{"materials", target::material::finish},
+			};
+		}
+
 		void clear()
 		{
 			map = {};
@@ -216,24 +292,8 @@ namespace zonetool::convert::t7_h1
 			map.zone = zone_name;
 			map.map = zone_name;
 
-			const std::pair<std::string_view, void(*)()> modules[]
-			{
-				{"materials", dump_materials},
-				{"world", [] { target::gfxworld::dump(map); }},
-				{"lights", [] { target::comworld::dump(map); }},
-				{"atmosphere", [] { target::atmosphere::dump(map); }},
-				{"collision", [] { target::clipmap::dump(map); }},
-				{"entities", [] { target::mapents::dump(map); }},
-				{"effects", [] { target::effects::dump(map); }},
-				{"scripts", [] { target::scripts::dump(map); }},
-				{"effects", [] { target::effects::finish(); }},
-				{"sound", [] { target::sound::dump(map); }},
-				{"models", [] { target::xmodel::finish(map); }},
-				{"materials", target::material::finish},
-			};
-
 			std::string failed;
-			for (const auto& [name, dump_module] : modules)
+			for (const auto& [name, dump_module] : get_modules())
 			{
 				if (target::has_module(name))
 				{
@@ -251,7 +311,7 @@ namespace zonetool::convert::t7_h1
 			}
 
 			zonetool::iw7::converter::h1::write_csv(zone_name);
-			if (target::has_module("scripts"))
+			if (map.gfx_world && target::has_module("scripts"))
 			{
 				target::scripts::finish(map);
 			}
