@@ -6,7 +6,7 @@ namespace zonetool::t9::converter::t7::sea
 float4 waveTiles; // world units to the uv of each wave map
 float4 waveFrames; // frames a second of each wave map, frame count
 float4 waveRanges; // slope at the end of each wave map
-float4 waterBody; // share of the sky light, share of the foam detail
+float4 waterBody; // light out of the water, share of the foam detail
 float4 foamTint; // and whether the plane has foam
 float4 roughness; // reflection, two highlights, share of the reflection
 float4 highlights; // two weights, mirror at the horizon, open sky for the view angle
@@ -235,9 +235,8 @@ float4 main(float4 pixel : SV_POSITION0, float foam_amount : COLOR1, float2 uv :
 	const float nl = saturate(dot(normal, sunDirection));
 	const float3 sun = nl > 0.0 ? sunColor * nl * get_sun_share(offset, pixel.xy) : 0.0;
 	const float3 light = sun + ambient;
-	const float3 up_light = get_ambient(offset, float3(0.0, 0.0, 1.0));
 
-	float3 body = waterBody.xyz * up_light;
+	float3 body = waterBody.xyz;
 	float cover = 0.0;
 	if (foamTint.w > 0.0 && foam_amount > 0.0)
 	{

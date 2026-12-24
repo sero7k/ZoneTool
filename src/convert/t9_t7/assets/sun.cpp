@@ -285,6 +285,56 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		float get_probe_source_level(const std::uint32_t level) // T9 reads level 6 x (32 x roughness - 1) / 31, BO3 level 5 x (1 - gloss / 17)
+		{
+			const auto last_level = reflection_probe_levels - 1;
+			const auto gloss = 17.0f * (1.0f - static_cast<float>(level) / 5.0f);
+			const auto roughness = std::pow(2.0f / (2.0f + std::exp2(gloss)), 0.25f);
+			return level == last_level ? static_cast<float>(last_level) : std::clamp(6.0f * (32.0f * roughness - 1.0f) / 31.0f, 0.0f, static_cast<float>(last_level));
+		}
+
+		std::optional<DirectX::ScratchImage> match_probe_blur(const DirectX::ScratchImage& cube, const std::uint32_t first_level)
+		{
+			DirectX::ScratchImage texels;
+			DirectX::ScratchImage result;
+			const auto size = reflection_probe_size / 2;
+			if (FAILED(DirectX::Decompress(cube.GetImages(), cube.GetImageCount(), cube.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)) ||
+				FAILED(result.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, size, size, 1, reflection_probe_levels - 1)))
+			{
+				return {};
+			}
+
+			for (auto level = 1u; level < reflection_probe_levels; level++)
+			{
+				const auto source_level = get_probe_source_level(level);
+				const auto weight = source_level - std::floor(source_level);
+				for (auto face = 0u; face < 6; face++)
+				{
+					const auto* target = result.GetImage(level - 1, face, 0);
+					std::array<DirectX::ScratchImage, 2> sources;
+					for (auto i = 0u; i < sources.size(); i++)
+					{
+						const auto index = std::max(static_cast<std::uint32_t>(source_level) + i, first_level);
+						const auto* image = texels.GetImage(std::min(index, static_cast<std::uint32_t>(texels.GetMetadata().mipLevels) - 1), face, 0);
+						if (FAILED(DirectX::Resize(*image, target->width, target->height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, sources[i])))
+						{
+							return {};
+						}
+					}
+
+					auto* values = reinterpret_cast<float*>(target->pixels);
+					const auto* sharp = reinterpret_cast<const float*>(sources[0].GetPixels());
+					const auto* blurred = reinterpret_cast<const float*>(sources[1].GetPixels());
+					for (auto i = 0u; i < target->slicePitch / sizeof(float); i++)
+					{
+						values[i] = std::lerp(sharp[i], blurred[i], weight);
+					}
+				}
+			}
+
+			return image_compress::compress(result, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+		}
+
 		std::optional<std::vector<std::string>> make_probe_cube(const GfxImage* source)
 		{
 			if (zonetool::t9::image::is_placeholder(source))
@@ -347,12 +397,13 @@ namespace zonetool::t9::converter::t7::sun
 				first_level = 0;
 			}
 
+			const auto blurred = copy_blocks ? match_probe_blur(*cube, first_level) : std::nullopt;
 			std::vector<std::string> levels(reflection_probe_levels);
 			for (auto level = 0u; level < reflection_probe_levels; level++)
 			{
 				for (auto face = 0u; face < 6; face++)
 				{
-					const auto* image = cube->GetImage(first_level + level, face, 0);
+					const auto* image = blurred && level ? blurred->GetImage(level - 1, face, 0) : cube->GetImage(first_level + level, face, 0);
 					levels[level].append(reinterpret_cast<const char*>(image->pixels), image->slicePitch);
 				}
 			}
@@ -1226,7 +1277,7 @@ namespace zonetool::t9::converter::t7::sun
 				return light;
 			}
 
-			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
+			const auto ev = std::clamp(std::log2(2.0f * light * get_look().meter) + 3.0f, state.exposureEvMin, state.exposureEvMax);
 			return std::exp2(ev + get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // 0x7ff6e094b161, the curve weight only mixes in the adapted value
 		}
 
@@ -2094,7 +2145,52 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
-		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
+		rgb get_sun_cookie(const LightingVolume& volume, const unsigned int state) // TODO: BO3 has no moving cloud shadows, the mean of the picture
+		{
+			rgb result{1.0f, 1.0f, 1.0f};
+			const auto* source = volume.images[state];
+			const auto intensity = volume.states[state].sunCookieIntensity;
+			if (!source || intensity <= 0.0f)
+			{
+				return result;
+			}
+
+			if (zonetool::t9::image::is_placeholder(source))
+			{
+				source = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(source->name)));
+			}
+
+			const auto image = source ? zonetool::t9::load_image(source) : std::nullopt;
+			DirectX::ScratchImage texels;
+			if (!image || FAILED(DirectX::IsCompressed(image->GetMetadata().format)
+				? DirectX::Decompress(*image->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)
+				: DirectX::Convert(*image->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, 0.0f, texels)))
+			{
+				ZONETOOL_WARNING("cannot read the cloud shadow \"%s\", the sun stays without it", xhash_name(volume.images[state]->name).data());
+				return result;
+			}
+
+			std::array<double, 3> sum{};
+			const auto count = texels.GetPixelsSize() / 16;
+			const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
+			for (auto i = 0u; i < count * 4; i++)
+			{
+				if (i % 4 != 3)
+				{
+					sum[i % 4] += values[i];
+				}
+			}
+
+			for (auto c = 0; c < 3; c++)
+			{
+				result[c] = 1.0f + intensity * (static_cast<float>(sum[c] / static_cast<double>(count)) - 1.0f);
+			}
+
+			ZONETOOL_INFO("cloud shadow of the sun \"%s\": intensity %g, mean %g %g %g", xhash_name(source->name).data(), intensity, result[0], result[1], result[2]);
+			return result;
+		}
+
+		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const rgb& cookie, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
 			sun.shadowBiasScale = 1.0f;
@@ -2108,6 +2204,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.yaw = state.sunYaw;
 			auto light = get_sun_light(state);
 			std::ranges::transform(light, get_look().sun_light, light.begin(), [](const float value, const float match) { return value * match * get_look().direct_light; });
+			std::ranges::transform(light, cookie, light.begin(), std::multiplies{});
 			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
 			{
@@ -2268,6 +2365,35 @@ namespace zonetool::t9::converter::t7::sun
 		native_exposure_bias = bias;
 	}
 
+	namespace
+	{
+		const auto water_multiple_scattering = 2.0f; // TODO: these two are matched to a Cold War picture, gPbrSEAscatteringTex2D is not read
+		const auto water_scene_share = 0.05f;
+
+		rgb get_water_light(const LightingVolumeState& state, const rgb& sky)
+		{
+			const auto pi = std::numbers::pi_v<float>;
+			const auto& water = state.seaWater;
+			const auto refraction = 1.33f;
+			const auto up = std::sin(std::max(state.sunPitch, 1.0f) * pi / 180.0f);
+			const auto up_in_water = std::sqrt(1.0f - (1.0f - up * up) / (refraction * refraction));
+			const auto parallel = (refraction * up - up_in_water) / (refraction * up + up_in_water);
+			const auto crossed = (up - refraction * up_in_water) / (up + refraction * up_in_water);
+			const auto passed = 1.0f - (parallel * parallel + crossed * crossed) * 0.5f;
+			rgb light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto extinction = water.scattering[c] + water.absorption[c];
+				const auto albedo = extinction > 0.0f ? water.scattering[c] / extinction : 0.0f;
+				const auto ambient = (1.0f - water.skyShare) * water.ambientColor[c] + water.skyShare * sky[c] + std::numbers::inv_pi_v<float> * water.fogColor[c];
+				const auto sun = water.sunColor[c] * passed * up_in_water / (1.0f + up_in_water) / (4.0f * pi * pi);
+				light[c] = 0.5569f * albedo * (ambient + sun) * water_multiple_scattering + water_scene_share * sky[c]; // 0.5569: PS 4c2b006b52be1c05
+			}
+
+			return light;
+		}
+	}
+
 	std::optional<sea::sea_light> get_sea_light(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -2334,18 +2460,23 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const auto sun_light = get_sun_light(volume->states[0]);
+		const auto cookie = get_sun_cookie(*volume, 0);
 		sea::sea_light result{};
+		rgb sky_light{};
 		for (auto c = 0; c < 3; c++)
 		{
-			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
-			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
+			const auto sun = sun_light[c] * cookie[c] * get_look().sun_light[c] * get_look().direct_light;
+			sky_light[c] = ambient.light[c] / ambient.weight * scale;
+			const auto white = std::max(sky_light[c] + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
 		}
 
+		result.water = get_water_light(volume->states[0], sky_light);
 		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
 		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
 
-		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
+		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g, sky light %g %g %g, water %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2], sky_light[0], sky_light[1], sky_light[2],
+			result.water[0], result.water[1], result.water[2]);
 		return result;
 	}
 
@@ -2412,7 +2543,7 @@ namespace zonetool::t9::converter::t7::sun
 		std::iota(main.lights, main.lights + light_count, static_cast<target::ushort>(0));
 		if (source_state)
 		{
-			set_sun(main.sun, *source_state, center);
+			set_sun(main.sun, *source_state, get_sun_cookie(lighting->volumes[0], 0), center);
 		}
 
 		const LightingVolumeGroup* probe_group = nullptr;

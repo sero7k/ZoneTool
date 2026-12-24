@@ -29,6 +29,14 @@ namespace zonetool::t9::converter::t7::xmodel
 		DirectX::XMFLOAT4 rotation;
 	};
 
+	struct bone_turn // from the rest pose, in the space of the model
+	{
+		DirectX::XMFLOAT4 rotation;
+		DirectX::XMFLOAT3 origin;
+	};
+
+	using model_pose = std::map<std::string, bone_turn>; // the bones that do not rest
+
 	struct model_part
 	{
 		const XModel* model;
@@ -65,15 +73,18 @@ namespace zonetool::t9::converter::t7::xmodel
 	const DObjAnimMat* find_tag(const XModel* model, scr_string_t tag);
 	attached_model attach(const XModel* model, scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles);
 	std::vector<attached_model> find_attachments(const XModel* model);
-	bool for_each_triangle(const XModel* asset, const triangle_callback& callback);
+	model_pose make_pose(const XModel* model, const std::map<std::string, std::array<float, 3>>& turns);
+	bool follows_pose(const XModel* model, const model_pose& pose);
+	bool for_each_triangle(const XModel* asset, const triangle_callback& callback, const model_pose& pose = {});
 	bool has_sea(const XModel* asset);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,
-		std::uint32_t siege_parts = 0);
+		std::uint32_t siege_parts = 0, const model_pose& pose = {});
 	const XSkeleton* find_skeleton(const XModel* asset);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options);
 	bool dump_siege(const XModel* asset, const std::string& output_name, std::uint32_t part_count);
 	bool dump_animated(const XModel* asset, const std::string& output_name);
+	bool dump_posed(const XModel* asset, const std::string& output_name, const model_pose& pose);
 }
