@@ -123,7 +123,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			const auto along = (kx * std::cos(waves.windDirection) + ky * std::sin(waves.windDirection)) / k;
 			const auto direction = std::tanh(std::log(2.0f) / 4.0f + 4.0f * std::pow(speed / peak_speed, 2.5f) + 0.13f * friction / slowest * std::pow(slowest / speed, 2.5f));
 			const auto side = along < 0.0f ? 1.0f - waves.upwindDamping : 1.0f;
-			const auto density = square(wave_share) * waves.amplitude * 2.0f * side * (long_waves + short_waves) * (1.0f + direction * (2.0f * square(along) - 1.0f)) / (2.0f * pi * square(square(k)));
+			const auto density = (get_look().native_sea > 0.0f ? 1.0f : square(wave_share)) * waves.amplitude * 2.0f * side * (long_waves + short_waves) * (1.0f + direction * (2.0f * square(along) - 1.0f)) / (2.0f * pi * square(square(k)));
 			return std::isfinite(density) ? std::max(density, 0.0f) : 0.0f;
 		}
 
@@ -673,7 +673,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				{"waterBody", {native_body[0], native_body[1], native_body[2], sea.foam_layers[3][2]}},
 				{"foamTint", {sea.foam_color[0], sea.foam_color[1], sea.foam_color[2], sea.has_foam ? 1.0f : 0.0f}},
 				{"roughness", {sea.reflection[0], sea.highlights[0], sea.highlights[1], get_look().sky_picture}},
-				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance), get_open_sky(sea.reflection[0])}},
+				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance * square(wave_share)), get_open_sky(sea.reflection[0])}},
 				{"roughDistance", {rough_from, rough_to, 0.0f, 0.0f}},
 			};
 
