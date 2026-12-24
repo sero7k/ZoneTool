@@ -162,17 +162,17 @@ namespace zonetool::t9
 	void attachment_unique::read(auto& reader, AttachmentUnique* asset)
 	{
 		read_assets(reader, ASSET_TYPE_IMAGE, asset->images0);
-		reader.read_array(asset->strings0, 3, 0x40);
+		reader.read_array(asset->hideTags, 3, 0x40);
 		reader.read_array(asset->strings1, 3, 2);
 
 		for (auto& view : asset->views)
 		{
-			for (auto& set : view.modelSets0)
+			for (auto& set : view.viewModels)
 			{
 				read_assets(reader, ASSET_TYPE_XMODEL, set.models);
 			}
 
-			for (auto& set : view.modelSets1)
+			for (auto& set : view.worldModels)
 			{
 				read_assets(reader, ASSET_TYPE_XMODEL, set.models);
 			}
@@ -180,12 +180,12 @@ namespace zonetool::t9
 			reader.read_asset(ASSET_TYPE_IMAGE, view.image);
 		}
 
-		for (auto& pair : asset->modelPairs0)
+		for (auto& pair : asset->attachViewModels)
 		{
 			read_assets(reader, ASSET_TYPE_XMODEL, pair.models);
 		}
 
-		for (auto& pair : asset->modelPairs1)
+		for (auto& pair : asset->attachWorldModels)
 		{
 			read_assets(reader, ASSET_TYPE_XMODEL, pair.models);
 		}

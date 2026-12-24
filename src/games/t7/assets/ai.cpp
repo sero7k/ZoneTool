@@ -58,8 +58,8 @@ namespace zonetool::t7
 		void read_cosmetic_model(auto& reader, CosmeticVariantModel& model)
 		{
 			reader.read_asset(ASSET_TYPE_XMODEL, model.model);
-			reader.read_asset(ASSET_TYPE_XMODEL, model.model8);
-			reader.read_string(model.string10);
+			reader.read_asset(ASSET_TYPE_XMODEL, model.adsModel);
+			reader.read_string(model.tag);
 		}
 
 		void read_nav_data(auto& reader, HavokBlob& data)
@@ -70,11 +70,11 @@ namespace zonetool::t7
 		void read_attachment_unique_cosmetic(auto& reader, AttachmentUniqueCosmetic& cosmetic)
 		{
 			reader.read_asset(ASSET_TYPE_ATTACHMENT_COSMETIC_VARIANT, cosmetic.cosmeticVariant8);
-			for (auto& model : cosmetic.models)
+			for (auto& model : cosmetic.viewModels)
 			{
 				read_cosmetic_model(reader, model);
 			}
-			for (auto& model : cosmetic.models70)
+			for (auto& model : cosmetic.worldModels)
 			{
 				read_cosmetic_model(reader, model);
 			}
@@ -646,8 +646,8 @@ namespace zonetool::t7
 	void attachment::read(auto& reader, WeaponAttachment* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_string(asset->string8);
-		reader.read_string(asset->string1D8);
+		reader.read_string(asset->displayName);
+		reader.read_string(asset->luiReticle);
 	}
 
 	void attachment_unique::read(auto& reader, WeaponAttachmentUnique* asset)
@@ -657,33 +657,33 @@ namespace zonetool::t7
 		reader.read_string(asset->string10);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image18);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image20);
-		reader.read_string(asset->string40);
-		reader.read_string(asset->string50);
-		reader.read_script_string_array(asset->scr60, 32);
+		reader.read_string(asset->altWeapon);
+		reader.read_string(asset->DualWieldWeapon);
+		reader.read_script_string_array(asset->hideTags, 32);
 		for (auto& cosmetic : asset->cosmetics)
 		{
 			read_attachment_unique_cosmetic(reader, cosmetic);
 		}
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->models248, 5);
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->models250, 5);
-		if (const auto strings = reader.read_array(asset->strings258, 7, 5))
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachViewModels, 5);
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachWorldModels, 5);
+		if (const auto strings = reader.read_array(asset->attachViewModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{
 				reader.read_string(strings[i]);
 			}
 		}
-		if (const auto strings = reader.read_array(asset->strings260, 7, 5))
+		if (const auto strings = reader.read_array(asset->attachWorldModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{
 				reader.read_string(strings[i]);
 			}
 		}
-		reader.read_asset(ASSET_TYPE_WEAPON_CAMO, asset->camo358);
+		reader.read_asset(ASSET_TYPE_WEAPON_CAMO, asset->camo);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image380);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image388);
-		if (const auto strings = reader.read_array(asset->strings3B8, 7, 197))
+		if (const auto strings = reader.read_array(asset->anims, 7, 197))
 		{
 			for (auto i = 0; i < 197; i++)
 			{
@@ -691,28 +691,28 @@ namespace zonetool::t7
 			}
 		}
 		reader.read_stream(asset->unknown3E0, 3, 0x54);
-		reader.read_string(asset->string420);
-		reader.read_string(asset->string428);
-		reader.read_string(asset->string430);
-		reader.read_string(asset->string438);
-		reader.read_string(asset->string440);
-		reader.read_string(asset->string448);
-		reader.read_string(asset->string450);
-		reader.read_string(asset->string458);
-		reader.read_string(asset->string460);
-		reader.read_string(asset->string468);
-		reader.read_string(asset->string470);
-		reader.read_string(asset->string478);
-		reader.read_string(asset->string480);
-		reader.read_string(asset->string488);
-		reader.read_string(asset->string490);
-		reader.read_string(asset->string498);
-		reader.read_string(asset->string4A0);
-		reader.read_string(asset->string4A8);
-		reader.read_string(asset->string4B0);
-		reader.read_string(asset->string4B8);
-		reader.read_string(asset->string500);
-		reader.read_string(asset->string508);
+		reader.read_string(asset->fireSound);
+		reader.read_string(asset->fireSoundPlayer);
+		reader.read_string(asset->fireBurstSound);
+		reader.read_string(asset->fireBurstSoundPlayer);
+		reader.read_string(asset->loopFireSound);
+		reader.read_string(asset->loopFireSoundPlayer);
+		reader.read_string(asset->loopFireSoundLeft);
+		reader.read_string(asset->loopFireSoundPlayerLeft);
+		reader.read_string(asset->loopFireEndSound);
+		reader.read_string(asset->loopFireEndSoundPlayer);
+		reader.read_string(asset->startFireSound);
+		reader.read_string(asset->stopFireSound);
+		reader.read_string(asset->startFireSoundPlayer);
+		reader.read_string(asset->stopFireSoundPlayer);
+		reader.read_string(asset->lastShotSound);
+		reader.read_string(asset->lastShotSoundPlayer);
+		reader.read_string(asset->killcamStartFireSound);
+		reader.read_string(asset->killcamStartFireSoundPlayer);
+		reader.read_string(asset->crackSound);
+		reader.read_string(asset->whizbySound);
+		reader.read_string(asset->rotateLoopSound);
+		reader.read_string(asset->rotateLoopSoundPlayer);
 		reader.read_string(asset->string510);
 		reader.read_string(asset->string518);
 		reader.read_string(asset->string4C0);
@@ -723,12 +723,12 @@ namespace zonetool::t7
 		reader.read_string(asset->string4E8);
 		reader.read_string(asset->string4F0);
 		reader.read_string(asset->string4F8);
-		reader.read_asset(ASSET_TYPE_FX, asset->fx528);
-		reader.read_asset(ASSET_TYPE_FX, asset->fx530);
-		reader.read_asset(ASSET_TYPE_TRACER, asset->tracer550);
-		reader.read_asset(ASSET_TYPE_TRACER, asset->tracer558);
-		reader.read_asset(ASSET_TYPE_LASER, asset->laser560);
-		reader.read_asset(ASSET_TYPE_LASER, asset->laser568);
+		reader.read_asset(ASSET_TYPE_FX, asset->viewFlashEffect);
+		reader.read_asset(ASSET_TYPE_FX, asset->worldFlashEffect);
+		reader.read_asset(ASSET_TYPE_TRACER, asset->tracerType);
+		reader.read_asset(ASSET_TYPE_TRACER, asset->enemyTracerType);
+		reader.read_asset(ASSET_TYPE_LASER, asset->laserType);
+		reader.read_asset(ASSET_TYPE_LASER, asset->laserTypeWorld);
 	}
 
 	void weapon::read(auto& reader, WeaponVariantDef* asset)
