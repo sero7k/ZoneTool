@@ -143,7 +143,7 @@ namespace zonetool::t7::converter::h1::camo
 			material::use_invisible(below.material);
 			for (const auto set : sets)
 			{
-				const auto name = std::format("{}_t7{}", below.material, set); // column 10 of the H1 camo row
+				const auto name = below.material.substr(0, below.material.size() - "_camo"sv.size()) + std::format("_t7{:02}", set); // column 10 of the H1 camo row
 				const auto& camo_set = asset->camoSets[set];
 				if (below.index >= camo_set.materialSetCount || !use_material(camo_set.materialSets[below.index].materials[0], below, name))
 				{
