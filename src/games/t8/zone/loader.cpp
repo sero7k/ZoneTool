@@ -76,6 +76,22 @@ namespace zonetool::t8
 				}
 			};
 
+			loader.is_reference = [](const void* asset)
+			{
+				if constexpr (requires(const S* s) { s->nameHash.value; })
+				{
+					return (static_cast<const S*>(asset)->nameHash.value >> 63) != 0;
+				}
+				else if constexpr (requires(const S* s) { s->name.value; })
+				{
+					return (static_cast<const S*>(asset)->name.value >> 63) != 0;
+				}
+				else
+				{
+					return false;
+				}
+			};
+
 			if constexpr (requires(S* asset) { Asset::dump(asset); })
 			{
 				loader.dump = [](void* asset)
@@ -155,6 +171,10 @@ namespace zonetool::t8
 			std::memcpy(header, data, asset_sizes[type]);
 			reader.pop_stream();
 			zone.assets.emplace_back(asset_type, header);
+			if (!loader.is_reference || !loader.is_reference(header) || !db_find_asset(type, name))
+			{
+				db_add_asset(type, name, header);
+			}
 
 			*field = header;
 			if (insert_slot)

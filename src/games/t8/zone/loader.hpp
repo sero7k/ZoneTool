@@ -22,6 +22,7 @@ namespace zonetool::t8
 		void (*read)(zone_reader& reader, void* asset);
 		std::string (*name)(const void* asset);
 		void (*dump)(void* asset);
+		bool (*is_reference)(const void* asset);
 	};
 
 	const asset_loader& get_asset_loader(XAssetType type);

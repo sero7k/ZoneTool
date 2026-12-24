@@ -29,6 +29,7 @@ namespace zonetool::convert::t8_t7
 		const source::StaticLevelFxList* zone_effects;
 		const source::NavMesh* zone_navmesh;
 		const source::NavVolume* zone_navvolume;
+		std::vector<const source::SndBank*> zone_sound_banks;
 
 		void clear()
 		{
@@ -42,6 +43,7 @@ namespace zonetool::convert::t8_t7
 			zone_effects = nullptr;
 			zone_navmesh = nullptr;
 			zone_navvolume = nullptr;
+			zone_sound_banks.clear();
 		}
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -75,8 +77,10 @@ namespace zonetool::convert::t8_t7
 			case source::ASSET_TYPE_NAVVOLUME:
 				zone_navvolume = static_cast<const source::NavVolume*>(header);
 				break;
-			case source::ASSET_TYPE_KLF:
 			case source::ASSET_TYPE_SOUND:
+				zone_sound_banks.push_back(static_cast<const source::SndBank*>(header));
+				break;
+			case source::ASSET_TYPE_KLF:
 			case source::ASSET_TYPE_FX:
 			case source::ASSET_TYPE_LIGHTDESCRIPTION:
 			case source::ASSET_TYPE_XMODEL:
@@ -202,10 +206,10 @@ namespace zonetool::convert::t8_t7
 			set_navigation();
 
 			std::vector<middle::SndBank*> sound_banks;
-			db_enum_assets(source::ASSET_TYPE_SOUND, [&](void* header)
+			for (const auto* bank : zone_sound_banks)
 			{
-				sound_banks.push_back(source::converter::t9::sound::convert(static_cast<const source::SndBank*>(header), assets));
-			});
+				sound_banks.push_back(source::converter::t9::sound::convert(bank, assets));
+			}
 
 			auto models = std::make_shared<std::unordered_map<const middle::XModel*, const source::XModel*>>();
 			std::map<const void*, std::pair<middle::XAssetType, std::string>> names;
@@ -240,7 +244,7 @@ namespace zonetool::convert::t8_t7
 
 			db_enum_assets(source::ASSET_TYPE_KLF, [&](void* header)
 			{
-				names.try_emplace(header, middle::ASSET_TYPE_KLF, static_cast<const source::Klf*>(header)->name);
+				names.try_emplace(header, middle::ASSET_TYPE_KLF, source::converter::t9::klf::get_name(static_cast<const source::Klf*>(header), assets.allocator));
 			});
 
 			db_enum_assets(source::ASSET_TYPE_PHYSPRESET, [&](void* header)

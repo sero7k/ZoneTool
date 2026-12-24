@@ -3,6 +3,8 @@
 #include "zone/loader.hpp"
 
 #include <game.hpp>
+#include <io/game_files.hpp>
+#include <io/output_cache.hpp>
 
 namespace zonetool::t8
 {
@@ -200,6 +202,30 @@ namespace zonetool::t8
 			file.write(asset_csv(zone.assets));
 			file.close();
 		}
+
+		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::string& zone_name)
+		{
+			std::vector<std::unique_ptr<loaded_zone>> zones;
+			if (!converter || !converter->required_zones)
+			{
+				return zones;
+			}
+
+			for (const auto& name : converter->required_zones(zone_name))
+			{
+				const auto path = game_files::find_zone(name);
+				if (!path)
+				{
+					ZONETOOL_WARNING("Required zone \"%s\" not found", name.data());
+					continue;
+				}
+
+				ZONETOOL_INFO("Loading required zone \"%s\"...", name.data());
+				read_assets(*zones.emplace_back(open_zone(*path)));
+			}
+
+			return zones;
+		}
 	}
 
 	const char* type_to_string(const XAssetType type)
@@ -211,6 +237,10 @@ namespace zonetool::t8
 	{
 		filesystem::set_zone_folder(zone_folder);
 		filesystem::set_fastfile(zone_path.stem().string());
+		filesystem::set_language("english", "eng");
+		const auto _ = gsl::finally(db_clear);
+		const dump_cache_scope cache(filesystem::get_dump_path());
+		const auto required_zones = load_required_zones(converter, zone_path.stem().string());
 		const auto zone = open_zone(zone_path);
 
 		std::string error;
@@ -255,6 +285,7 @@ namespace zonetool::t8
 
 	void verify_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 	{
+		const auto _ = gsl::finally(db_clear);
 		const auto zone = open_zone(zone_path);
 		read_assets(*zone);
 
@@ -270,6 +301,7 @@ namespace zonetool::t8
 
 	std::string list_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 	{
+		const auto _ = gsl::finally(db_clear);
 		const auto zone = open_zone(zone_path);
 		try
 		{

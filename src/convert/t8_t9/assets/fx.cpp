@@ -125,14 +125,8 @@ namespace zonetool::t8::converter::t9::fx
 
 		void convert_flare(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets) // guid, direction, radius
 		{
-			const auto* klf = elem.extended.klf;
-			if (klf && !klf->entryCount)
-			{
-				klf = static_cast<const Klf*>(db_find_asset(ASSET_TYPE_KLF, klf->name));
-			}
-
 			std::memcpy(&converted.visuals, &elem.visuals, offsetof(target::FxElemDef, flareRadius) + sizeof(converted.flareRadius));
-			converted.extended.klf = klf::convert(klf, assets);
+			converted.extended.klf = klf::convert(klf::resolve(elem.extended.klf), assets);
 		}
 
 		void convert_visuals(const FxElemDef& elem, target::FxElemDef& converted, converted_assets& assets)

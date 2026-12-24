@@ -17,6 +17,22 @@ namespace zonetool::t8::converter::t9::klf
 		}
 	}
 
+	const char* get_name(const Klf* asset, utils::memory::allocator& allocator)
+	{
+		return asset->name ? asset->name : allocator.duplicate_string(xhash_name(asset->nameHash));
+	}
+
+	const Klf* resolve(const Klf* asset)
+	{
+		if (!asset || !(asset->nameHash.value >> 63))
+		{
+			return asset;
+		}
+
+		const auto* loaded = static_cast<const Klf*>(db_find_asset(ASSET_TYPE_KLF, xhash_name(asset->nameHash)));
+		return loaded ? loaded : asset;
+	}
+
 	zonetool::t9::Klf* convert(const Klf* source, converted_assets& assets)
 	{
 		if (!source)
@@ -31,7 +47,7 @@ namespace zonetool::t8::converter::t9::klf
 		}
 
 		auto& allocator = assets.allocator;
-		converted->name = source->name;
+		converted->name = get_name(source, allocator);
 		converted->values = source->values;
 		converted->valueCount = source->valueCount;
 		converted->buffer1 = convert_buffer(source->valueBuffer, allocator);
