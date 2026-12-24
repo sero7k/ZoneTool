@@ -257,7 +257,8 @@ namespace zonetool::t9::converter::t7::mapents
 					const auto y = origin[1] + std::sin(angle) * distance;
 					auto unused = 0u;
 					const auto candidate = place_on_ground(std::format("{} {} {}", x, y, origin[2]), ground, unused);
-					if (!ground->is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
+					const auto is_level = std::abs(parse_origin(candidate)[2] - parse_origin(placed)[2]) <= 8.0f;
+					if (is_level && !ground->is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
 					{
 						moved++;
 						return candidate;

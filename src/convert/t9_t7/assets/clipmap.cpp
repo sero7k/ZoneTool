@@ -464,7 +464,7 @@ namespace zonetool::t9::converter::t7::clipmap
 					const auto material = layer < layers.size() ? layers[layer] : plain;
 					auto& block = blocks[{corner / tile.width / 2 * tile.width + corner % tile.width / 4, material}];
 					block.push_back(static_cast<std::uint32_t>(triangles.size()));
-					triangles.push_back({{tile.positions[tile.indices[i]], tile.positions[tile.indices[i + 1]], tile.positions[tile.indices[i + 2]]}, material});
+					triangles.push_back({{tile.positions[tile.indices[i]], tile.positions[tile.indices[i + 2]], tile.positions[tile.indices[i + 1]]}, material});
 				}
 
 				for (auto& [index, items] : blocks)
@@ -519,8 +519,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			std::set<std::uint32_t> unique;
 			for (const auto item : items)
 			{
-				const auto& source = triangles[item].verts;
-				const std::array<vec3, 3> verts{source[0], source[2], source[1]};
+				const auto& verts = triangles[item].verts;
 				for (const auto& vert : verts)
 				{
 					const auto index = add_vertex(output, vert);
