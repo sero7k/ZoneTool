@@ -946,9 +946,51 @@ namespace zonetool::t8
 		char unknown7E[0xA];
 	};
 
+	struct MaterialShaderProgram
+	{
+		XHash name;
+		std::uint64_t unknown10;
+		std::uint8_t* bytecode;
+		std::uint32_t bytecodeSize;
+	};
+
+	struct MaterialShaderSetLayout
+	{
+		char unknown0[0x78];
+	};
+
+	struct MaterialShaderSetInfo
+	{
+		char unknown0[0xB0];
+	};
+
+	struct MaterialShaderSet
+	{
+		MaterialShaderSetLayout* layout;
+		MaterialShaderSetInfo* info;
+		MaterialShaderProgram* programs[6];
+	};
+
+	struct MaterialShaderArgument
+	{
+		std::uint32_t type;
+		std::uint32_t size;
+		std::uint32_t value;
+	};
+
 	struct MaterialDrawMethod
 	{
-		char unknown0[0x38];
+		std::uint8_t unknown0;
+		std::uint8_t argCounts[2];
+		std::uint8_t unknown3;
+		std::uint32_t methodType;
+		std::uint32_t primitiveType;
+		std::uint32_t indexCount;
+		std::uint64_t unknown10;
+		MaterialShaderArgument* args;
+		std::uint64_t* values;
+		MaterialShaderSet* shaderSet;
+		std::uint64_t unknown30;
 	};
 
 	struct MaterialTechnique
@@ -1400,6 +1442,10 @@ namespace zonetool::t8
 	assert_sizeof(DestructibleStage, 0x50);
 	assert_sizeof(DestructiblePiece, 0x2D0);
 	assert_sizeof(CpuOcclusionEntry, 0x50);
+	assert_sizeof(MaterialShaderProgram, 0x28);
+	assert_sizeof(MaterialShaderSet, 0x40);
+	assert_sizeof(MaterialShaderArgument, 0xC);
+	assert_sizeof(MaterialDrawMethod, 0x38);
 	assert_sizeof(MaterialTechnique, 0x100);
 	assert_sizeof(MaterialTextureDef, 0x20);
 	assert_sizeof(MaterialPhysicalData, 0xA0);
