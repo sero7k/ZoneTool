@@ -1078,6 +1078,7 @@ namespace zonetool::t7
 					return zone;
 				}
 
+				constexpr auto max_surface_triangles = 0xFFFFu / 3; // the lightmap charts can give each corner its own vertex
 				constexpr std::size_t prop_surface_vertices = 16384;
 				constexpr unsigned int prop_chunk_triangles = 4096;
 
@@ -1211,6 +1212,10 @@ namespace zonetool::t7
 								for (auto first = 0u; first < triangles; first += prop_chunk_triangles)
 								{
 									const auto n = std::min(prop_chunk_triangles, triangles - first);
+									if (o.indices.size() / 3 + n > max_surface_triangles)
+									{
+										close(o, group.casts_shadow);
+									}
 									const auto piece = static_cast<unsigned int>(o.indices.size() / 3);
 									if (!xmodel_mesh::append_placed_world(mesh, s, first, n, src.placement.origin, src.placement.axis,
 										src.placement.scale, o.verts, o.indices, prop_surface_vertices))
@@ -1253,7 +1258,7 @@ namespace zonetool::t7
 						for (const auto* decal : members)
 						{
 							auto& o = open[decal->material->name];
-							if (o.verts.size() + decal->verts.size() > prop_surface_vertices)
+							if (o.verts.size() + decal->verts.size() > prop_surface_vertices || (o.indices.size() + decal->indices.size()) / 3 > max_surface_triangles)
 							{
 								close(o, false);
 							}
@@ -2429,7 +2434,6 @@ namespace zonetool::t7
 
 			void split_large_surfaces(GfxWorld* asset, utils::memory::allocator& allocator)
 			{
-				constexpr auto max_triangles = 0xFFFFu / 3; // the lightmap charts can give each corner its own vertex
 				const auto surface_count = static_cast<unsigned int>(asset->surfaceCount);
 				const auto static_count = asset->dpvs.staticSurfaceCount;
 				std::vector<GfxSurface> surfaces;
@@ -2444,7 +2448,7 @@ namespace zonetool::t7
 					{
 						auto& part = surfaces.emplace_back(source);
 						part.tris.baseIndex = source.tris.baseIndex + static_cast<int>(done * 3);
-						part.tris.triCount = static_cast<unsigned short>(std::min(source.tris.triCount - done, max_triangles));
+						part.tris.triCount = static_cast<unsigned short>(std::min(source.tris.triCount - done, max_surface_triangles));
 						done += part.tris.triCount;
 					} while (done < source.tris.triCount);
 					split += surfaces.size() - first[s] > 1;
@@ -2503,7 +2507,7 @@ namespace zonetool::t7
 				std::ranges::copy(sorted, asset->dpvs.sortedSurfIndex);
 				asset->dpvs.staticSurfaceCount = first[static_count];
 				asset->surfaceCount = static_cast<int>(surfaces.size());
-				ZONETOOL_INFO("gfxworld: %u surfaces with more than %u triangles split, %zu surfaces in all", split, max_triangles, surfaces.size());
+				ZONETOOL_INFO("gfxworld: %u surfaces with more than %u triangles split, %zu surfaces in all", split, max_surface_triangles, surfaces.size());
 			}
 
 			void dump(GfxWorld* asset)
