@@ -434,13 +434,33 @@ namespace zonetool::t7::converter::h1::clipmap
 
 			void read_static_models()
 			{
-				constexpr std::size_t max_verts = 280000; // of 326656, the segments repeat some verts
 				auto& world = this->models_[0].shape.triangles;
+				const auto world_count = world.size();
 				const auto used = count_verts(world);
-				auto models = make_static_models(this->source_, this->materials_, used < max_verts ? max_verts - used : 0);
-				world.insert(world.end(), models.world.begin(), models.world.end());
-				this->placed_models_ = std::move(models.models);
-				this->placed_triangles_ = std::move(models.instanced);
+				for (std::size_t max_verts = 280000;; max_verts -= 20000) // of 326656, the segments repeat some verts
+				{
+					const auto budget = used < max_verts ? max_verts - used : 0;
+					auto models = make_static_models(this->source_, this->materials_, budget);
+					world.resize(world_count);
+					world.insert(world.end(), models.world.begin(), models.world.end());
+					if (!budget || this->has_addressable_verts())
+					{
+						this->placed_models_ = std::move(models.models);
+						this->placed_triangles_ = std::move(models.instanced);
+						return;
+					}
+				}
+			}
+
+			bool has_addressable_verts() const
+			{
+				triangle_tree tree(this->materials_.materials());
+				for (const auto& model : this->models_)
+				{
+					tree.add(model.shape.triangles);
+				}
+
+				return tree.has_addressable_verts();
 			}
 
 			void write_materials(target::ClipInfo& info) const

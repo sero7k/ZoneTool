@@ -31,6 +31,7 @@ namespace zonetool::t7::converter::h1::world_light
 		unsigned int y;
 		unsigned int page;
 
+		bool is_single_texel() const;
 		std::array<float, 2> project(const vector3& position) const;
 		std::array<float, 2> get_texel(const vector3& position) const;
 	};

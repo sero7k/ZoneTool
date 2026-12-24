@@ -114,6 +114,11 @@ namespace zonetool::t7::converter::h1::world_light
 		}
 	}
 
+	bool lightmap_chart::is_single_texel() const
+	{
+		return this->width == 1;
+	}
+
 	std::array<float, 2> lightmap_chart::project(const vector3& position) const
 	{
 		return {dot(position, this->axis_u), dot(position, this->axis_v)};
@@ -121,6 +126,11 @@ namespace zonetool::t7::converter::h1::world_light
 
 	std::array<float, 2> lightmap_chart::get_texel(const vector3& position) const
 	{
+		if (this->is_single_texel())
+		{
+			return {static_cast<float>(this->x) + 0.5f, static_cast<float>(this->y) + 0.5f};
+		}
+
 		const auto flat = this->project(position);
 		return {static_cast<float>(this->x + margin) + (flat[0] - this->mins[0]) / this->texel_size + 0.5f,
 			static_cast<float>(this->y + margin) + (flat[1] - this->mins[1]) / this->texel_size + 0.5f};
@@ -422,6 +432,12 @@ namespace zonetool::t7::converter::h1::world_light
 			chart.texel_size = std::max({texel_size, 4.0f * scale, extent / 1024.0f});
 			chart.width = static_cast<unsigned int>(std::ceil(size[0] / chart.texel_size)) + 1 + 2 * margin;
 			chart.height = static_cast<unsigned int>(std::ceil(size[1] / chart.texel_size)) + 1 + 2 * margin;
+			if (extent < chart.texel_size)
+			{
+				chart.width = 1;
+				chart.height = 1;
+			}
+
 			area += static_cast<std::uint64_t>(chart.width) * chart.height;
 		}
 
@@ -565,6 +581,17 @@ namespace zonetool::t7::converter::h1::world_light
 		const auto chart_height = chart.height * resolution;
 		std::vector<float> distances(static_cast<std::size_t>(chart_width) * chart_height, std::numeric_limits<float>::max());
 		std::vector<chart_sample> samples(distances.size());
+		if (chart.is_single_texel())
+		{
+			for (auto i = 0u; i < samples.size(); i++)
+			{
+				const auto triangle = chart.triangles[i * chart.triangles.size() / samples.size()];
+				samples[i] = {chart.x * resolution + i % resolution, chart.y * resolution + i / resolution, triangle, {1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f}};
+			}
+
+			return samples;
+		}
+
 		for (const auto triangle : chart.triangles)
 		{
 			std::array<std::array<float, 2>, 3> corners;
