@@ -5,6 +5,7 @@
 #include <t7_iw7/assets/volume_decals.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/world_material_bake.hpp>
+#include <t7_iw7/map_entities.hpp>
 
 namespace zonetool::t7::converter::h1::gfxworld
 {
@@ -68,6 +69,45 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 		}
 
+		// BO3 draws the brush model of a wave_water volume without an entity of the game.
+		std::map<int, std::array<float, 3>> find_water_models(const map_source& source)
+		{
+			std::map<int, std::array<float, 3>> result;
+			if (!source.map_ents || !source.map_ents->entityString)
+			{
+				return result;
+			}
+
+			for (const auto& entity : iw7::map_entities::parse(source.map_ents->entityString))
+			{
+				const auto* model = entity.get("model");
+				if (!entity.is("classname", "wave_water") || !model || !model->starts_with('*'))
+				{
+					continue;
+				}
+
+				auto& origin = result[std::atoi(model->data() + 1)];
+				if (const auto* text = entity.get("origin"))
+				{
+					std::sscanf(text->data(), "%f %f %f", &origin[0], &origin[1], &origin[2]);
+				}
+			}
+
+			return result;
+		}
+
+		void move_to_world(world_surface& surface, const std::array<float, 3>& origin)
+		{
+			surface.brush_model = 0;
+			for (auto& vertex : surface.vertices)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					vertex.xyz[axis] += origin[axis];
+				}
+			}
+		}
+
 		std::string_view get_base_name(const std::string_view name)
 		{
 			return name.substr(name.find('/') + 1);
@@ -98,6 +138,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 	void add_surfaces(world_build& build)
 	{
 		const auto* world = build.source.gfx_world;
+		const auto waters = find_water_models(build.source);
+		auto water_surfaces = 0u;
 		for (auto model = 0; model < world->modelCount; model++)
 		{
 			const auto& brush = world->models[model];
@@ -122,8 +164,18 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.brush_model = static_cast<unsigned int>(model);
 				surface.casts_sun_shadow = (source.flags & surface_casts_shadow) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
+				if (const auto water = waters.find(model); water != waters.end())
+				{
+					move_to_world(surface, water->second);
+					water_surfaces++;
+				}
 				build.surfaces.emplace_back(std::move(surface));
 			}
+		}
+
+		if (!waters.empty())
+		{
+			ZONETOOL_INFO("GfxWorld: %u surfaces of %zu water volumes", water_surfaces, waters.size());
 		}
 	}
 
