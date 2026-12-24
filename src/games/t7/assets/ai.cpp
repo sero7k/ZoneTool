@@ -324,9 +324,9 @@ namespace zonetool::t7
 			reader.read_asset(ASSET_TYPE_IMPACT_SOUND, asset->dudImpactsSoundsTable);
 			reader.read_string(asset->hackerTriggerOriginTag);
 			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->aiTurretAnims);
-			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->bundle1580);
-			reader.read_string(asset->string1588);
-			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->bundle15E8);
+			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->playerTurretAnims);
+			reader.read_string(asset->spawnInfluencer);
+			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->killcambundle);
 		}
 	}
 
@@ -739,7 +739,7 @@ namespace zonetool::t7
 		{
 			read_weapon_def(reader, def);
 		}
-		reader.read_string(asset->string20);
+		reader.read_string(asset->displayName);
 		reader.read_string(asset->altWeapon);
 		reader.read_string(asset->attachmentUnique);
 		reader.read_asset_array(ASSET_TYPE_ATTACHMENT, asset->attachments, 64);
