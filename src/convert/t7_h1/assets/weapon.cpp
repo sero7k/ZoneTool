@@ -31,10 +31,11 @@ namespace zonetool::t7::converter::h1::weapon
 
 		std::vector<xmodel::part> find_parts(XModel** models, const char** tags, const float (&offsets)[5][3], const float (&rotations)[5][3])
 		{
+			constexpr auto scope = 0, ads_scope = 1; // BO3 swaps them when it aims
 			std::vector<xmodel::part> parts;
 			for (auto i = 0; models && i < 5; i++)
 			{
-				if (models[i])
+				if (models[i] && !(i == scope && models[ads_scope]))
 				{
 					parts.push_back({models[i], tags && tags[i] ? tags[i] : "", {std::to_array(offsets[i]), std::to_array(rotations[i])}});
 				}

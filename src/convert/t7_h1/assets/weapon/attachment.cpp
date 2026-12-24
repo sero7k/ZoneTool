@@ -286,13 +286,14 @@ namespace zonetool::t7::converter::h1::attachment
 
 		target::XModel* convert_model(const std::string& name, const CosmeticVariantModel& source, const WeaponCamo* camo, utils::memory::allocator& allocator)
 		{
-			if (!source.model)
+			const auto* model = source.modelAds ? source.modelAds : source.model;
+			if (!model)
 			{
 				return nullptr;
 			}
 
 			const std::string root = source.tag && *source.tag ? source.tag : "tag_weapon";
-			return weapon::convert_attached_model(name, root, {{source.model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, camo, allocator);
+			return weapon::convert_attached_model(name, root, {{model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, camo, allocator);
 		}
 
 		target::WeaponAttachment* convert(const WeaponVariantDef* weapon, const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims,
