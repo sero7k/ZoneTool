@@ -175,23 +175,24 @@ namespace zonetool::t7::converter::h1::weapon
 		return make_model(xmodel::use(asset), allocator);
 	}
 
-	target::XModel* convert_model(const std::string& name, const XModel* asset, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator)
+	target::XModel* convert_model(const std::string& name, const XModel* asset, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
-		const auto overlays = asset ? camo::use(camo) : std::vector<xmodel::overlay>{};
-		if (!asset || (parts.empty() && overlays.empty()))
+		added.overlays = asset ? camo::use(camo) : std::vector<xmodel::overlay>{};
+		if (!asset || (added.parts.empty() && added.overlays.empty() && added.hidden_bones.empty()))
 		{
 			return convert_model(asset, allocator);
 		}
 
 		use_materials(asset);
-		use_materials(parts);
-		return make_model(xmodel::use_merged(name, asset, parts, overlays), allocator);
+		use_materials(added.parts);
+		return make_model(xmodel::use_merged(name, asset, added), allocator);
 	}
 
-	target::XModel* convert_attached_model(const std::string& name, const std::string& root, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator)
+	target::XModel* convert_attached_model(const std::string& name, const std::string& root, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
-		use_materials(parts);
-		return make_model(xmodel::use_attached(name, root, parts, camo::use(camo)), allocator);
+		use_materials(added.parts);
+		added.overlays = camo::use(camo);
+		return make_model(xmodel::use_attached(name, root, added), allocator);
 	}
 
 	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator)

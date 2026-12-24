@@ -101,7 +101,16 @@ namespace zonetool::t7::converter::h1::view_anim
 		view_track decode(const XAnimParts* asset, utils::memory::allocator& allocator)
 		{
 			const auto* source = stage::xanim::convert(const_cast<XAnimParts*>(asset), allocator);
-			return {tracks::decode(source), source->numframes};
+			auto bones = tracks::decode(source);
+			for (auto& bone : bones)
+			{
+				if (bone.rotation.empty())
+				{
+					bone.rotation.emplace_back(0, cast::quat_t{}); // not the rest pose
+				}
+			}
+
+			return {std::move(bones), source->numframes};
 		}
 
 		std::string rumble_note(const std::string_view rumble)

@@ -292,7 +292,7 @@ namespace zonetool::t7::converter::h1::attachment
 			}
 
 			const std::string root = source.tag && *source.tag ? source.tag : "tag_weapon";
-			return weapon::convert_attached_model(name, root, {{model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, camo, allocator);
+			return weapon::convert_attached_model(name, root, {.parts = {{model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}}, camo, allocator);
 		}
 
 		target::WeaponAttachment* convert(const WeaponVariantDef* weapon, const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims,
@@ -333,6 +333,18 @@ namespace zonetool::t7::converter::h1::attachment
 		attachment.resize(std::min(attachment.size(), attachment.find('_')));
 		std::erase(gun, '_');
 		return attachment + gun;
+	}
+
+	std::set<std::string> find_hidden_bones(const WeaponVariantDef* weapon)
+	{
+		auto bones = get_tags(weapon->hideTags);
+		for (const auto* reference : std::span(weapon->attachmentUniques, weapon->attachmentUniques ? max_uniques : 0))
+		{
+			const auto* unique = find_loaded(ASSET_TYPE_ATTACHMENT_UNIQUE, reference);
+			bones.merge(get_tags(unique ? unique->hideTags : nullptr));
+		}
+
+		return bones;
 	}
 
 	std::vector<target::WeaponAttachment*> convert(const WeaponVariantDef* weapon, const target::WeaponDef* base, weapon::anim_set& anims,

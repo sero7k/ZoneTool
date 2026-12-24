@@ -26,8 +26,8 @@ namespace zonetool::t7::converter::h1::weapon
 	const class_values& get_class_values(const WeaponDef* def);
 
 	target::XModel* convert_model(const XModel* asset, utils::memory::allocator& allocator);
-	target::XModel* convert_model(const std::string& name, const XModel* asset, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator);
-	target::XModel* convert_attached_model(const std::string& name, const std::string& root, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator);
+	target::XModel* convert_model(const std::string& name, const XModel* asset, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator);
+	target::XModel* convert_attached_model(const std::string& name, const std::string& root, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator);
 	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator);
 	target::FxEffectDef* convert_effect(const FxEffectDef* asset, utils::memory::allocator& allocator);
 	target::TracerDef* convert_tracer(const TracerDef* asset, utils::memory::allocator& allocator);
