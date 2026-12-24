@@ -6,6 +6,7 @@
 #include "fx.hpp"
 #include "lens_flare.hpp"
 #include "light_effects.hpp"
+#include "map_rules.hpp"
 #include "material.hpp"
 #include "xmodel.hpp"
 
@@ -797,7 +798,8 @@ namespace zonetool::t9::converter::t7::fx
 		for (auto i = 0u; asset && asset->effects && i < asset->effectCount; i++)
 		{
 			const auto& source = asset->effects[i];
-			if (source.targetCount)
+			if (source.targetCount && std::none_of(source.targets, source.targets + source.targetCount, [&map_name](const auto& target)
+				{ return target.name && map_rules::is_started_exploder(map_name, target.name); }))
 			{
 				waiting++; // TODO: exploders
 				continue;

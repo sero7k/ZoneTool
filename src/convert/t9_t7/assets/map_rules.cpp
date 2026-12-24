@@ -34,6 +34,32 @@ namespace zonetool::t9::converter::t7::map_rules
 					{"sd_table", "tdm dm dom ctf koth conf gun ball escort prop sas infect oic shrp"},
 				},
 			},
+			{
+				"mp_black_sea",
+				{
+					{"12v12_bounds", "ctf"},
+					{"pole_turret", "ctf"},
+					{"zipline_flags", "ctf"},
+					{"6v6_bounds", "tdm dm dom koth conf gun ball escort prop sas infect oic shrp sd dem"},
+					{"magicbox_zbarrier", ""},
+					{"sv_holdout_aetherfungus", ""},
+					{"defend_corpses_1", ""},
+					{"defend_corpses_2", ""},
+					{"defend_corpses_3", ""},
+					{"hvt_mechz_corpses", ""},
+					{"hvt_mimic_corpses", ""},
+					{"hvt_raz_corpses", ""},
+					{"hvt_steiner_corpses", ""},
+					{"payload_teleport_corpses", ""},
+					{"payload_noteleport_corpses", ""},
+					{"retrieval_corpses", ""},
+					{"secure_corpses", ""},
+					{"hordehunt_corpses_1", ""},
+					{"hordehunt_corpses_2", ""},
+					{"hordehunt_corpses_3", ""},
+					{"fishing_setup", ""},
+				},
+			},
 		};
 
 		const std::unordered_map<std::string, std::vector<disabled_zone>> map_disabled_zones // from the T9 map scripts
@@ -90,6 +116,11 @@ namespace zonetool::t9::converter::t7::map_rules
 					{"collision_clip_wall_128x128x10", {-1245.0f, 110.0f, -108.0f}, {0.0f, 0.0f, 0.0f}},
 				},
 			},
+		};
+
+		const std::unordered_map<std::string, std::unordered_set<std::string>> map_started_exploders // from the T9 map scripts
+		{
+			{"mp_black_sea", {"fxexp_main_ship_oil_fire_level"}},
 		};
 
 		const std::unordered_map<std::string, moved_spawn> map_moved_spawns // from the T9 map scripts
@@ -180,6 +211,12 @@ namespace zonetool::t9::converter::t7::map_rules
 	{
 		const auto found = map_out_of_bounds_areas.find(map_name);
 		return found != map_out_of_bounds_areas.end() ? found->second : std::vector<out_of_bounds_area>{};
+	}
+
+	bool is_started_exploder(const std::string& map_name, const std::string& exploder)
+	{
+		const auto found = map_started_exploders.find(map_name);
+		return found != map_started_exploders.end() && found->second.contains(exploder);
 	}
 
 	const scene_event* find_scene_event()

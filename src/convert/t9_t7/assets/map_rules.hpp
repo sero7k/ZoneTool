@@ -53,6 +53,7 @@ namespace zonetool::t9::converter::t7::map_rules
 	std::vector<prop_group> find_used_groups();
 	std::vector<disabled_zone> find_disabled_zones(const std::string& map_name);
 	std::vector<out_of_bounds_area> find_out_of_bounds_areas(const std::string& map_name);
+	bool is_started_exploder(const std::string& map_name, const std::string& exploder);
 	const scene_event* find_scene_event();
 	bool is_event_scene(std::string_view bundle);
 	std::vector<script_clip> find_script_clips();
