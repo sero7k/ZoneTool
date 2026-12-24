@@ -3099,13 +3099,15 @@ namespace zonetool::t9
 		float exposureEvMax;
 		float exposureCurveWeight;
 		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
-		char __pad3[0x2B4];
+		char __pad3[0x228];
+		float sunCookieIntensity;
+		char __pad4[0x88];
 		LightingAtmosphere atmosphere;
-		char __pad4[0x20];
+		char __pad5[0x20];
 		float unknown724[17];
-		char __pad5[0x64];
+		char __pad6[0x64];
 		float unknown7CC[10];
-		char __pad6[0x30];
+		char __pad7[0x30];
 	};
 
 	struct LightingVolume
