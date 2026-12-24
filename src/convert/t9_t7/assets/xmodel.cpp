@@ -1096,13 +1096,18 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, find_skeleton(asset));
 	}
 
+	bool dump_weapon(const XModel* asset, const std::string& output_name)
+	{
+		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, true);
+	}
+
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options)
 	{
 		return dump(asset, output_name, {}, nullptr, &options);
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts)
+		const std::uint32_t siege_parts, const bool is_weapon)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1191,6 +1196,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		if (skeleton)
 		{
 			convert_skeleton(skeleton, *converted, allocator);
+			if (is_weapon)
+			{
+				converted->boneNames[0] = zonetool::SL_GetString(xanim::get_bone_name(skeleton->boneNames[0]).data());
+			}
 		}
 		else if (physics)
 		{
@@ -1241,7 +1250,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
 		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
-		converted->flags = skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock animated props, stock siege models, stock sky models
+		converted->flags = is_weapon ? 0x4600000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock animated props, stock siege models, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],

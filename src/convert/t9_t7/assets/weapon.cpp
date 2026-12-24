@@ -1,0 +1,487 @@
+#include <std_include.hpp>
+#include "bone_names.hpp"
+#include "fx.hpp"
+#include "material.hpp"
+#include "sound.hpp"
+#include "weapon.hpp"
+#include "weapon_fields.hpp"
+#include "xanim.hpp"
+#include "xmodel.hpp"
+
+#include <t9/zone/loader.hpp>
+
+#include <utils/string.hpp>
+
+namespace zonetool::t9::converter::t7::weapon
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+
+		using stock_weapons = std::vector<const target::WeaponVariantDef*>;
+
+		constexpr auto source_anim_count = 404u;
+		constexpr auto target_anim_count = 197u;
+		constexpr auto attachment_count = 64u;
+		constexpr auto attachment_unique_count = 128u;
+		constexpr auto attached_model_count = 5u;
+
+		constexpr anim_slot anim_slots[] =
+		{
+			{169, 1}, // idle
+			{180, 4}, // fire
+			{197, 10}, // last shot
+			{198, 11}, // rechamber
+			{199, 12}, // melee
+			{236, 40}, {238, 41}, {240, 42}, {242, 43}, {244, 44}, // reload, empty, start, end, quick
+			{252, 50}, {256, 51}, {258, 52}, {264, 57}, {265, 58}, // raise, first raise, drop, quick raise, quick drop
+			{275, 72}, {276, 73}, {277, 74}, // sprint
+			{287, 84}, {288, 85}, {289, 86}, {290, 87}, {291, 88}, {292, 89}, // crawl
+			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
+			{385, 173}, {386, 174}, // aim up, down
+			{43, 177}, {45, 179}, {49, 181}, {55, 183}, // jump, land, fall, walk
+		};
+
+		stock_weapons find_class(const std::int32_t weapon_class, const std::int32_t fire_type)
+		{
+			stock_weapons result;
+			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_WEAPON))
+			{
+				const auto* weapon = static_cast<const target::WeaponVariantDef*>(header);
+				const auto* def = weapon->weapDef;
+				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == weapon_class && def->inventoryType == 0
+					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon))
+				{
+					result.push_back(weapon);
+				}
+			}
+
+			std::ranges::stable_partition(result, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->fireType == fire_type; });
+			return result;
+		}
+
+		template <typename T>
+		T get_median(std::vector<T> values)
+		{
+			const auto middle = values.begin() + values.size() / 2;
+			std::ranges::nth_element(values, middle);
+			return *middle;
+		}
+
+		void fill_from_class(const stock_weapons& stock, target::WeaponVariantDef& converted)
+		{
+			const auto fill = [&](auto& output, const auto& fields, const auto& get_source)
+			{
+				for (const auto field : fields)
+				{
+					using value_type = std::remove_cvref_t<decltype(output.*field)>;
+					std::vector<std::conditional_t<std::is_same_v<value_type, bool>, std::uint8_t, value_type>> values;
+					for (const auto* weapon : stock)
+					{
+						values.push_back(get_source(weapon).*field);
+					}
+
+					output.*field = static_cast<value_type>(get_median(values));
+				}
+			};
+
+			const auto get_def = [](const target::WeaponVariantDef* weapon) -> const target::WeaponDef& { return *weapon->weapDef; };
+			const auto get_variant = [](const target::WeaponVariantDef* weapon) -> const target::WeaponVariantDef& { return *weapon; };
+			fill(*converted.weapDef, weapon_fields::def_ints, get_def);
+			fill(*converted.weapDef, weapon_fields::def_floats, get_def);
+			fill(*converted.weapDef, weapon_fields::def_bools, get_def);
+			fill(converted, weapon_fields::variant_ints, get_variant);
+			fill(converted, weapon_fields::variant_floats, get_variant);
+			fill(converted, weapon_fields::variant_bools, get_variant);
+		}
+
+		void convert_numbers(const WeaponTunables& source, const WeaponStyleSettings& style, target::WeaponVariantDef& converted)
+		{
+			auto& def = *converted.weapDef;
+			def.weaponClass = source.weapClass;
+			def.fireType = source.fireType;
+			def.inventoryType = source.inventoryType;
+
+			def.damage = style.damage[0];
+			def.damage2 = style.damage[1];
+			def.damage3 = style.damage[2];
+			def.damage4 = style.damage[3];
+			def.damage5 = style.damage[4];
+			def.minDamage = style.damage[5];
+			def.maxDamageRange = style.damageRange[0];
+			def.damageRange2 = style.damageRange[1];
+			def.damageRange3 = style.damageRange[2];
+			def.damageRange4 = style.damageRange[3];
+			def.damageRange5 = style.damageRange[4];
+			def.minDamageRange = style.damageRange[5];
+			def.meleeDamage = style.meleeDamage;
+			def.startAmmo = style.startAmmo;
+			def.maxAmmo = style.maxAmmo;
+			def.ammoCountClipRelative = style.ammoCountClipRelative;
+			converted.clipSize = style.clipSize;
+
+			def.moveSpeedScale = source.moveSpeedScale;
+			def.adsMoveSpeedScale = source.adsMoveSpeedScale;
+			def.firingSpeedScale = source.firingSpeedScale;
+			def.boltAction = source.boltAction;
+			converted.silenced = source.silenced;
+
+			def.fireTime = source.fireTime;
+			def.rechamberTime = source.rechamberTime;
+			def.rechamberBoltTime = source.rechamberBoltTime;
+			def.raiseTime = source.raiseTime;
+			def.dropTime = source.dropTime;
+			def.firstRaiseTime = source.firstRaiseTime;
+			def.emptyRaiseTime = source.emptyRaiseTime;
+			def.emptyDropTime = source.emptyDropTime;
+			def.reloadAddTime = source.reloadAddTime;
+			def.reloadEmptyAddTime = source.reloadEmptyAddTime;
+			def.reloadQuickAddTime = source.reloadQuickAddTime;
+			def.reloadQuickEmptyAddTime = source.reloadQuickEmptyAddTime;
+			def.reloadStartTime = source.reloadStartTime;
+			def.reloadStartAddTime = source.reloadStartAddTime;
+			def.reloadEndTime = source.reloadEndTime;
+			converted.reloadTime = source.reloadTime;
+			converted.reloadEmptyTime = source.reloadEmptyTime;
+			converted.reloadQuickTime = source.reloadQuickTime;
+			converted.reloadQuickEmptyTime = source.reloadQuickEmptyTime;
+			converted.adsTransInTime = source.adsTransInTime;
+			converted.adsTransOutTime = source.adsTransOutTime;
+
+			converted.adsZoom1_focalLength = source.adsZoom1FocalLength;
+			converted.adsZoom1_fStop = source.adsZoom1FStop;
+			converted.adsZoom2_focalLength = source.adsZoom2FocalLength;
+			converted.adsZoom2_fStop = source.adsZoom2FStop;
+			converted.adsZoom3_focalLength = source.adsZoom3FocalLength;
+			converted.adsZoom3_fStop = source.adsZoom3FStop;
+			converted.adsZoomInFrac = source.adsZoomInFrac;
+			converted.adsZoomOutFrac = source.adsZoomOutFrac;
+
+			def.hipSpreadStandMin = source.hipSpreadStandMin;
+			def.hipSpreadDuckedMin = source.hipSpreadDuckedMin;
+			def.hipSpreadProneMin = source.hipSpreadProneMin;
+			def.hipSpreadSlideMin = source.hipSpreadSlideMin;
+			def.hipSpreadMax = source.hipSpreadMax;
+			def.hipSpreadDuckedMax = source.hipSpreadDuckedMax;
+			def.hipSpreadProneMax = source.hipSpreadProneMax;
+			def.hipSpreadSlideMax = source.hipSpreadSlideMax;
+			def.hipSpreadDecayRate = source.hipSpreadDecayRate;
+			def.hipSpreadDuckedDecay = source.hipSpreadDuckedDecay;
+			def.hipSpreadProneDecay = source.hipSpreadProneDecay;
+			def.fHipSpreadSlideDecay = source.hipSpreadSlideDecay;
+			def.hipSpreadFireAdd = source.hipSpreadFireAdd;
+			def.hipSpreadTurnAdd = source.hipSpreadTurnAdd;
+			def.hipSpreadMoveAdd = source.hipSpreadMoveAdd;
+			def.hipSpreadSprintAdd = source.hipSpreadSprintAdd;
+		}
+
+		void convert_recoil(const WeaponTunables& source, target::WeaponVariantDef& converted)
+		{
+			auto& def = *converted.weapDef;
+			def.adsGunKickPitchMin = source.adsGunKickPitchMin;
+			def.adsGunKickPitchMax = source.adsGunKickPitchMax;
+			def.adsGunKickYawMin = source.adsGunKickYawMin;
+			def.adsGunKickYawMax = source.adsGunKickYawMax;
+			def.hipGunKickPitchMin = source.hipGunKickPitchMin;
+			def.hipGunKickPitchMax = source.hipGunKickPitchMax;
+			def.hipGunKickYawMin = source.hipGunKickYawMin;
+			def.hipGunKickYawMax = source.hipGunKickYawMax;
+			def.adsViewKickPitchMin = source.adsViewKickPitchMin;
+			def.adsViewKickPitchMax = source.adsViewKickPitchMax;
+			def.adsViewKickYawMin = source.adsViewKickYawMin;
+			def.adsViewKickYawMax = source.adsViewKickYawMax;
+			def.adsViewKickMinMagnitude = source.adsViewKickMinMagnitude;
+			def.hipViewKickPitchMin = source.hipViewKickPitchMin;
+			def.hipViewKickPitchMax = source.hipViewKickPitchMax;
+			def.hipViewKickYawMin = source.hipViewKickYawMin;
+			def.hipViewKickYawMax = source.hipViewKickYawMax;
+			def.hipViewKickMinMagnitude = source.hipViewKickMinMagnitude;
+			converted.adsViewKickCenterSpeed = source.adsViewKickCenterSpeed;
+			converted.hipViewKickCenterSpeed = source.hipViewKickCenterSpeed;
+		}
+
+		target::TracerDef* convert_tracer(const Tracer* const* source, utils::memory::allocator& allocator)
+		{
+			const auto* tracer = source ? *source : nullptr;
+			if (!tracer)
+			{
+				return nullptr;
+			}
+
+			const auto name = xhash_name(tracer->name);
+			const auto* loaded = static_cast<const Tracer*>(db_find_asset(ASSET_TYPE_TRACER, name));
+			if (!loaded || !loaded->material)
+			{
+				ZONETOOL_WARNING("tracer \"%s\" has no material", name.data());
+				return nullptr;
+			}
+
+			auto* converted = allocator.allocate<target::TracerDef>();
+			converted->name = allocator.duplicate_string(name);
+			converted->type = static_cast<std::int32_t>(loaded->type);
+			converted->drawInterval = loaded->drawInterval;
+			converted->speed = loaded->speed;
+			converted->beamLength = loaded->beamLength;
+			converted->beamWidth = loaded->beamWidth;
+			converted->screwRadius = loaded->screwRadius;
+			converted->screwDist = loaded->screwDist;
+			converted->fadeTime = loaded->fadeTime;
+			converted->fadeScale = loaded->fadeScale;
+			converted->texRepeatRate = loaded->texRepeatRate;
+			converted->curvePoints = 2; // all stock tracers
+			converted->curveRadius = 6.0f; // all stock tracers
+			std::memcpy(converted->colors, loaded->colors, sizeof(converted->colors));
+			converted->material = allocator.allocate<target::Material>();
+			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, false}));
+			if (mark_written(target::ASSET_TYPE_TRACER, name))
+			{
+				write_asset(target::ASSET_TYPE_TRACER, converted, name);
+			}
+
+			return converted;
+		}
+
+		target::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator)
+		{
+			if (!source)
+			{
+				return nullptr;
+			}
+
+			const auto name = xhash_name(source->name);
+			if (!xmodel::dump_weapon(source, name))
+			{
+				ZONETOOL_WARNING("weapon model \"%s\" is not converted", name.data());
+				return nullptr;
+			}
+
+			auto* reference = allocator.allocate<target::XModel>();
+			reference->name = allocator.duplicate_string(name);
+			return reference;
+		}
+
+		target::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator)
+		{
+			const auto* loaded = source ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(source->name))) : nullptr;
+			const auto name = loaded ? fx::dump(loaded) : std::string{};
+			if (name.empty())
+			{
+				return nullptr;
+			}
+
+			auto* reference = allocator.allocate<target::FxEffectDef>();
+			reference->name = allocator.duplicate_string(name);
+			return reference;
+		}
+
+		void convert_models_and_effects(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
+		{
+			def.gunModel = convert_model(source.models0[0], allocator);
+			def.worldModel = convert_model(source.models3[0], allocator);
+			def.worldClipModel = convert_model(source.models3[3], allocator);
+			def.viewFlashEffect = convert_effect(source.effects0[0], allocator);
+			def.worldFlashEffect = convert_effect(source.effects0[3], allocator);
+			def.viewShellEjectEffect = convert_effect(source.effects2[0], allocator);
+			def.worldShellEjectEffect = convert_effect(source.effects2[1], allocator);
+			def.viewLastShotEjectEffect = convert_effect(source.effects2[2], allocator);
+			def.worldLastShotEjectEffect = convert_effect(source.effects2[3], allocator);
+			def.tracerType = convert_tracer(source.tracers0, allocator);
+			def.enemyTracerType = convert_tracer(source.tracers1, allocator);
+		}
+
+		void convert_sounds(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
+		{
+			for (const auto field : weapon_fields::def_strings)
+			{
+				def.*field = "";
+			}
+
+			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias)); };
+			def.fireSound = convert(source.fireSound);
+			def.fireSoundPlayer = convert(source.fireSoundPlayer);
+			def.emptyFireSound = convert(source.emptyFireSound);
+			def.emptyFireSoundPlayer = convert(source.emptyFireSoundPlayer);
+			def.shellCasing = convert(source.shellCasing);
+			def.shellCasingPlayer = convert(source.shellCasingPlayer);
+		}
+
+		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator) // TODO: impacts and rumble of T9
+		{
+			auto& def = *converted.weapDef;
+			const auto& stock_def = *stock.weapDef;
+			def.viewmodelTag = stock_def.viewmodelTag;
+			def.stowedModelTag = stock_def.stowedModelTag;
+			def.worldModelTagRight = stock_def.worldModelTagRight;
+			def.worldModelTagLeft = stock_def.worldModelTagLeft;
+			def.sharedWeaponSounds = stock_def.sharedWeaponSounds;
+			def.reticleSide = stock_def.reticleSide;
+			def.fireTypeIcon = stock_def.fireTypeIcon;
+			def.fireTypeString = stock_def.fireTypeString;
+			def.fireRumble = stock_def.fireRumble;
+			def.underwaterTracerType = stock_def.underwaterTracerType;
+			def.normalImpactsFXTable = stock_def.normalImpactsFXTable;
+			def.exitImpactsFxTable = stock_def.exitImpactsFxTable;
+			def.normalImpactsSoundsTable = stock_def.normalImpactsSoundsTable;
+			def.exitImpactsSoundsTable = stock_def.exitImpactsSoundsTable;
+			def.aiVsAiAccuracyGraph = stock_def.aiVsAiAccuracyGraph;
+			def.aiVsPlayerAccuracyGraph = stock_def.aiVsPlayerAccuracyGraph;
+			def.unknown1300Count = stock_def.unknown1300Count;
+			def.unknown1304Count = stock_def.unknown1304Count;
+			def.unknown12E0 = stock_def.unknown12E0;
+			def.unknown12E8 = stock_def.unknown12E8;
+			def.unknown12F0 = stock_def.unknown12F0;
+			def.unknown12F8 = stock_def.unknown12F8;
+			def.unknown1198 = stock_def.unknown1198;
+			def.unknown11A0 = stock_def.unknown11A0;
+			def.unknown13B0 = stock_def.unknown13B0;
+
+			converted.attachments = allocator.allocate_array<target::WeaponAttachment*>(attachment_count);
+			converted.attachments[0] = stock.attachments[0];
+			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
+			converted.attachmentUniques[0] = stock.attachmentUniques[0]; // neutral values
+		}
+
+		void convert_attached_models(const Weapon& source, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+		{
+			converted.attachViewModels = allocator.allocate_array<target::XModel*>(attached_model_count);
+			converted.attachWorldModels = allocator.allocate_array<target::XModel*>(attached_model_count);
+			converted.attachViewModelTags = allocator.allocate_array<const char*>(attached_model_count);
+			converted.attachWorldModelTags = allocator.allocate_array<const char*>(attached_model_count);
+			std::fill_n(converted.attachViewModelTags, attached_model_count, "");
+			std::fill_n(converted.attachWorldModelTags, attached_model_count, "");
+			for (auto i = 0u; i < std::size(source.models1); i++)
+			{
+				const auto slot = attached_model_count - std::size(source.models1) + i; // the clip is the last one in both games
+				converted.attachViewModels[slot] = convert_model(source.models1[i], allocator);
+				converted.attachWorldModels[slot] = convert_model(source.models2[i], allocator);
+				std::ranges::copy(source.modelOrigins1[i], converted.attachViewModelOrigins[slot]);
+				std::ranges::copy(source.modelAngles1[i], converted.attachViewModelAngles[slot]);
+				std::ranges::copy(source.modelOrigins2[i], converted.attachWorldModelOrigins[slot]);
+				std::ranges::copy(source.modelAngles2[i], converted.attachWorldModelAngles[slot]);
+			}
+		}
+
+		std::set<scr_string_t> find_bones(const std::initializer_list<const XModel*> models)
+		{
+			std::set<scr_string_t> bones;
+			for (const auto* model : models)
+			{
+				const auto* skeleton = model ? xmodel::find_skeleton(xmodel::find_loaded_model(model)) : nullptr;
+				const auto count = xmodel::count_bones(skeleton);
+				for (auto i = 0u; i < count; i++)
+				{
+					bones.emplace(static_cast<scr_string_t>(skeleton->boneNames[i]));
+				}
+			}
+
+			return bones;
+		}
+
+		std::vector<const XAnim*> find_anims(const Weapon& source)
+		{
+			std::vector<const XAnim*> anims(source_anim_count);
+			for (auto i = 0u; source.anims0 && i < source_anim_count; i++)
+			{
+				const auto* anim = source.anims0[i];
+				anims[i] = anim ? static_cast<const XAnim*>(db_find_asset(ASSET_TYPE_XANIM, xhash_name(anim->name))) : nullptr;
+			}
+
+			return anims;
+		}
+
+		const char** convert_anims(const std::vector<const XAnim*>& anims, const xanim::weapon_options& options, utils::memory::allocator& allocator)
+		{
+			auto** names = allocator.allocate_array<const char*>(target_anim_count);
+			std::fill_n(names, target_anim_count, "");
+			for (const auto& slot : anim_slots)
+			{
+				const auto* anim = anims[slot.source];
+				if (anim && xanim::dump(anim, &options))
+				{
+					names[slot.target] = allocator.duplicate_string(xhash_name(anim->name));
+				}
+			}
+
+			return names;
+		}
+
+		const char* convert_display_name(const Weapon& source, const std::string& name, utils::memory::allocator& allocator)
+		{
+			const auto key = "WEAPON_" + utils::string::to_upper(name);
+			const auto* text = static_cast<const LocalizeEntry*>(db_find_asset(ASSET_TYPE_LOCALIZEENTRY, xhash_name(source.displayName)));
+			const std::string_view value = text && text->value ? text->value : "";
+			const auto is_plain = !value.empty() && std::ranges::all_of(value, [](const unsigned char c) { return c >= ' ' && c < 0x7F; });
+			target::LocalizeEntry entry{};
+			entry.name = allocator.duplicate_string(key);
+			entry.value = allocator.duplicate_string(is_plain ? std::string(value) : name);
+			write_asset(target::ASSET_TYPE_LOCALIZE_ENTRY, &entry, key);
+			return entry.name;
+		}
+	}
+
+	bool dump(const Weapon* asset)
+	{
+		const auto name = xhash_name(asset->name);
+		const auto* tunables = asset->tunables;
+		const auto* style = asset->styles[0].settings;
+		if (!tunables || !style)
+		{
+			ZONETOOL_WARNING("weapon \"%s\" has no numbers", name.data());
+			return false;
+		}
+
+		const auto stock = find_class(tunables->weapClass, tunables->fireType);
+		if (stock.empty())
+		{
+			ZONETOOL_WARNING("weapon \"%s\": BO3 has no weapon of class %d", name.data(), tunables->weapClass);
+			return false;
+		}
+
+		utils::memory::allocator allocator;
+		const auto anims = find_anims(*asset);
+		xanim::weapon_options options{find_bones({asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]})};
+		auto bones = options.gun_bones;
+		for (const auto* anim : anims)
+		{
+			for (auto i = 0u; anim && i < anim->boneNameCount; i++)
+			{
+				bones.emplace(static_cast<scr_string_t>(anim->boneNames[i]));
+			}
+		}
+
+		bone_names::resolve(bones);
+
+		const auto target_name = name + "_mp";
+		auto* converted = allocator.allocate<target::WeaponVariantDef>();
+		auto* def = allocator.allocate<target::WeaponDef>();
+		converted->name = allocator.duplicate_string(target_name);
+		converted->baseName = allocator.duplicate_string(name);
+		converted->sessionMode = stock[0]->sessionMode;
+		converted->weapDef = def;
+		def->name = "";
+		fill_from_class(stock, *converted);
+		convert_numbers(*tunables, *style, *converted);
+		convert_recoil(*tunables, *converted);
+		convert_sounds(*asset, *def, allocator);
+		fill_references(*stock[0], *converted, allocator);
+		convert_models_and_effects(*asset, *def, allocator);
+		convert_attached_models(*asset, *converted, allocator);
+		converted->anims = convert_anims(anims, options, allocator);
+
+		converted->displayName = convert_display_name(*asset, name, allocator);
+		converted->altWeapon = "";
+		converted->attachmentUnique = "";
+		converted->ammoDisplayName = "";
+		converted->ammoName = converted->baseName;
+		converted->clipName = converted->baseName;
+		converted->hideTags = allocator.allocate_array<target::scr_string_t>(32);
+		std::fill_n(converted->hideTags, 32, zonetool::SL_GetString(""));
+		def->cosmeticVariants60 = allocator.allocate_array<target::AttachmentCosmeticVariant*>(44);
+
+		write_asset(target::ASSET_TYPE_WEAPON, converted, target_name);
+		add_run_time_asset(target::BGCACHE_WEAPON, target_name);
+		ZONETOOL_INFO("weapon \"%s\": class %d, fire type %d, damage %d to %d, clip %d, fire time %d ms, missing numbers from %zu stock weapons", target_name.data(),
+			def->weaponClass, def->fireType, def->damage, def->minDamage, converted->clipSize, def->fireTime, stock.size());
+		return true;
+	}
+}

@@ -734,7 +734,7 @@ namespace zonetool::t7
 	void weapon::read(auto& reader, WeaponVariantDef* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_string(asset->string8);
+		reader.read_string(asset->baseName);
 		if (const auto def = reader.read_single(asset->weapDef, 7))
 		{
 			read_weapon_def(reader, def);

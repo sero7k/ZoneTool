@@ -2159,10 +2159,16 @@ namespace zonetool::t9
 
 	struct XAnimNotify
 	{
-		XHash effect;
-		char __pad0[0x4];
+		union
+		{
+			XHash effect;
+			XHash sound;
+		};
+
+		std::uint32_t text; // name of a rumble or of a notify
 		std::uint32_t boneName;
-		char __pad1[0x8];
+		char __pad1[0x4];
+		std::uint32_t type;
 		float time;
 		char __pad2[0x4];
 	};
@@ -2236,7 +2242,10 @@ namespace zonetool::t9
 		char __pad4[0x2];
 		std::uint16_t numframes;
 		std::uint16_t nameCount;
-		char __pad5[0xD];
+		char __pad5[0x6];
+		bool looping;
+		std::uint8_t assetType;
+		char __pad7[0x5];
 		std::uint8_t records3Count;
 		std::uint8_t records5Count;
 		std::uint8_t records6Count;
@@ -5239,11 +5248,25 @@ namespace zonetool::t9
 	struct Tracer
 	{
 		XHash name;
-		char __pad0[0x8];
+		std::uint64_t type;
 		Material* material;
-		char __pad1[0xC0];
+		std::int32_t drawInterval;
+		char __pad0[0x4];
+		float speed;
+		char __pad1[0x4];
+		float beamLength;
+		float beamWidth;
+		char __pad2[0x3C];
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		char __pad3[0x4];
+		float colors[5][4];
+		char __pad4[0x4];
 		Beam* beam;
-		char __pad2[0x10];
+		char __pad5[0x10];
 		ValueArray values;
 	};
 
@@ -5608,7 +5631,18 @@ namespace zonetool::t9
 	struct Weapon
 	{
 		XHash name;
-		char __pad0[0x4C8];
+		char __pad13[0x8];
+		XHash displayName;
+		char __pad0[0x60];
+		XHash fireSound;
+		XHash fireSoundPlayer;
+		char __pad10[0xE0];
+		XHash emptyFireSound;
+		XHash emptyFireSoundPlayer;
+		char __pad11[0x1E8];
+		XHash shellCasing;
+		XHash shellCasingPlayer;
+		char __pad12[0x160];
 		XAnim** anims0;
 		XAnim** anims1;
 		scr_string_t* strings0;
@@ -5643,9 +5677,15 @@ namespace zonetool::t9
 		XModel* models0[2];
 		XModel* model0;
 		XModel* models1[3];
-		char __pad3[0x58];
+		scr_string_t modelTags1[3];
+		float modelOrigins1[3][3];
+		float modelAngles1[3][3];
+		char __pad3[0x4];
 		XModel* models2[3];
-		char __pad4[0x58];
+		scr_string_t modelTags2[3];
+		float modelOrigins2[3][3];
+		float modelAngles2[3][3];
+		char __pad4[0x4];
 		FxEffectDef* effects0[14];
 		FxEffectDef* effect0;
 		TagFx* tagFx1[3];

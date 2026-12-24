@@ -2,6 +2,7 @@
 #include "converter.hpp"
 
 #include <t7/zone/loader.hpp>
+#include <t9/zone/loader.hpp>
 
 #include <game.hpp>
 #include <io/output_cache.hpp>
@@ -392,6 +393,7 @@ namespace zonetool::convert::t9_t7
 		std::vector<const zonetool::t9::SndBank*> zone_sound_banks;
 		std::vector<zonetool::t9::GfxImage*> zone_images;
 		std::vector<zonetool::t9::XModel*> zone_models;
+		std::vector<const zonetool::t9::Weapon*> zone_weapons;
 
 		void dump_listed_assets()
 		{
@@ -415,6 +417,9 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
 				zone_models.push_back(static_cast<zonetool::t9::XModel*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_WEAPON:
+				zone_weapons.push_back(static_cast<const zonetool::t9::Weapon*>(header));
 				break;
 			case zonetool::t9::ASSET_TYPE_DISTRICTS:
 				zone_districts = static_cast<zonetool::t9::Districts*>(header);
@@ -456,8 +461,50 @@ namespace zonetool::convert::t9_t7
 			zonetool::t9::converter::t7::material::set_bo3_folder(target_game_path);
 		}
 
+		void find_wanted_weapons() // -weapons <name>+<name>
+		{
+			for (const auto& name : utils::string::split(utils::flags::get_flag("weapons").value_or(""), '+'))
+			{
+				const auto* weapon = static_cast<const zonetool::t9::Weapon*>(zonetool::t9::db_find_asset(zonetool::t9::ASSET_TYPE_WEAPON, name));
+				if (weapon)
+				{
+					zone_weapons.push_back(weapon);
+				}
+				else if (!name.empty())
+				{
+					ZONETOOL_WARNING("weapon \"%s\" is in no loaded zone", name.data());
+				}
+			}
+		}
+
+		void dump_weapons()
+		{
+			for (const auto* weapon : zone_weapons)
+			{
+				zonetool::t9::converter::t7::weapon::dump(weapon);
+			}
+
+			zone_weapons.clear();
+		}
+
 		void finish(const std::string& zone_name)
 		{
+			if (zone_districts) // a map takes only the named weapons
+			{
+				zone_weapons.clear();
+			}
+
+			find_wanted_weapons();
+			if (!zone_weapons.empty() && !zone_districts)
+			{
+				dump_weapons();
+				zonetool::t9::converter::t7::sound::dump({}, nullptr, nullptr, nullptr, zone_name);
+				zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+				zonetool::t9::converter::t7::write_csv(zone_name);
+				zonetool::t9::converter::t7::image::clear();
+				return;
+			}
+
 			if (!zone_districts) // a map converts what it uses
 			{
 				dump_listed_assets();
@@ -528,6 +575,7 @@ namespace zonetool::convert::t9_t7
 			}
 
 			zonetool::t9::converter::t7::glasses::dump(zone_glasses, panes, zone_name);
+			dump_weapons();
 			zonetool::t9::converter::t7::sound::dump(zone_sound_banks, zone_entities, zone_triggers, zone_glasses, zone_name);
 			zone_sound_banks.clear();
 			zone_districts = nullptr;

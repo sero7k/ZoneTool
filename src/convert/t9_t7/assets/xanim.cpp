@@ -1,6 +1,10 @@
 #include <std_include.hpp>
+#include "bone_names.hpp"
 #include "fx.hpp"
+#include "sound.hpp"
 #include "xanim.hpp"
+
+#include <t9/zone/loader.hpp>
 
 #include <DirectXPackedVector.h>
 
@@ -150,12 +154,50 @@ namespace zonetool::t9::converter::t7::xanim
 			out.bytes.insert(out.bytes.end(), table.frames.begin(), table.frames.end());
 		}
 
-		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::uint32_t bone_count, const std::size_t stride)
+		class bone_map // the kept bones of an animation
+		{
+		public:
+			explicit bone_map(const std::size_t count)
+				: kept_(count, true)
+			{
+			}
+
+			void drop(const std::size_t bone)
+			{
+				this->kept_[bone] = false;
+			}
+
+			bool has(const std::size_t bone) const
+			{
+				return this->kept_.at(bone);
+			}
+
+			std::uint32_t count(const std::size_t first, const std::size_t last) const
+			{
+				return static_cast<std::uint32_t>(std::count(this->kept_.begin() + first, this->kept_.begin() + last, true));
+			}
+
+			std::uint8_t get(const std::size_t bone) const
+			{
+				return static_cast<std::uint8_t>(this->count(0, bone));
+			}
+
+		private:
+			std::vector<bool> kept_;
+		};
+
+		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const bone_map& bones, const std::uint32_t first_bone,
+			const std::uint32_t bone_count, const std::size_t stride)
 		{
 			for (auto i = 0u; i < bone_count; i++)
 			{
 				const auto table = read_frames(in, frame_count);
 				const auto data = in.frame_shorts.take(table.source_count * stride);
+				if (!bones.has(first_bone + i))
+				{
+					continue;
+				}
+
 				write_frames(out, table);
 				for (const auto key : table.keys)
 				{
@@ -165,15 +207,23 @@ namespace zonetool::t9::converter::t7::xanim
 		}
 
 		template <typename T>
-		void convert_translations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::uint32_t bone_count,
+		std::uint32_t convert_translations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const bone_map& bones, const std::uint32_t bone_count,
 			data_stream<T>& source_frames, auto& target_frames)
 		{
+			auto written = 0u;
 			for (auto i = 0u; i < bone_count; i++)
 			{
-				out.bytes.push_back(in.bytes.take(1)[0]);
+				const auto bone = in.bytes.take(1)[0];
 				const auto table = read_frames(in, frame_count);
 				const auto bounds = in.ints.take(6);
 				const auto data = source_frames.take(table.source_count * 3);
+				if (!bones.has(bone))
+				{
+					continue;
+				}
+
+				written++;
+				out.bytes.push_back(bones.get(bone));
 				write_frames(out, table);
 				out.ints.insert(out.ints.end(), bounds.begin(), bounds.end());
 				for (const auto key : table.keys)
@@ -181,6 +231,8 @@ namespace zonetool::t9::converter::t7::xanim
 					target_frames.insert(target_frames.end(), data.begin() + key * 3, data.begin() + key * 3 + 3);
 				}
 			}
+
+			return written;
 		}
 
 		template <typename T>
@@ -223,12 +275,39 @@ namespace zonetool::t9::converter::t7::xanim
 		}
 	}
 
+	namespace
+	{
+		void convert_weapon_notifies(const XAnim* asset, target::XAnimParts* converted, utils::memory::allocator& allocator)
+		{
+			std::vector<target::XAnimNotifyInfo> notifies;
+			const auto empty = zonetool::SL_GetString("");
+			for (auto i = 0u; asset->notifies && i < asset->notifyCount; i++)
+			{
+				const auto& notify = asset->notifies[i];
+				const auto name = notify.sound.value ? sound::add_alias(notify.sound) : std::string{};
+				if (!name.empty())
+				{
+					notifies.push_back({zonetool::SL_GetString("sound"), notify.time, zonetool::SL_GetString(name.data()), empty});
+				}
+			}
+
+			notifies.push_back({zonetool::SL_GetString("self notify"), 1.0f, zonetool::SL_GetString("end"), empty}); // TODO: rumble and notify names, T9 encrypts them
+			converted->notifyCount = static_cast<std::uint8_t>(std::min<std::size_t>(notifies.size(), 0xFF));
+			converted->notify = copy(notifies, allocator);
+		}
+	}
+
 	std::string get_bone_name(const scr_string_t name)
 	{
+		if (const auto* known = bone_names::find(name))
+		{
+			return *known;
+		}
+
 		return std::format("prop_bone_{}", static_cast<std::uint32_t>(name));
 	}
 
-	bool dump(const XAnim* asset)
+	bool dump(const XAnim* asset, const weapon_options* weapon)
 	{
 		const auto name = xhash_name(asset->name);
 		if (asset->streamKey || has_root_motion(asset) || !asset->numframes || !asset->framerate || asset->boneNameCount > 0xFF)
@@ -250,29 +329,66 @@ namespace zonetool::t9::converter::t7::xanim
 		const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
 		const auto& counts = asset->boneCounts;
 
-		convert_rotations(in, out, frame_count, counts[target::TwoDRotatedBoneCount], 2);
-		convert_rotations(in, out, frame_count, counts[target::NormalRotatedBoneCount], 4);
+		bone_map bones(asset->boneNameCount);
+		for (auto i = 0u; weapon && i < asset->boneNameCount; i++)
+		{
+			if (!weapon->gun_bones.contains(asset->boneNames[i]) && !bone_names::is_target_bone(get_bone_name(asset->boneNames[i])))
+			{
+				bones.drop(i);
+			}
+		}
+
+		std::uint32_t converted_counts[target::TotalBoneCount]{};
+		std::uint32_t first_bones[target::NormalTranslatedBoneCount]{};
+		for (auto i = 0u, bone = 0u; i < target::NormalTranslatedBoneCount; i++)
+		{
+			first_bones[i] = bone;
+			converted_counts[i] = bones.count(bone, bone + counts[i]);
+			bone += counts[i];
+		}
+
+		convert_rotations(in, out, frame_count, bones, first_bones[target::TwoDRotatedBoneCount], counts[target::TwoDRotatedBoneCount], 2);
+		convert_rotations(in, out, frame_count, bones, first_bones[target::NormalRotatedBoneCount], counts[target::NormalRotatedBoneCount], 4);
 		for (auto i = 0u; i < counts[target::TwoDStaticRotatedBoneCount]; i++)
 		{
-			write_quat2(out.shorts, in.shorts.take(2));
+			const auto data = in.shorts.take(2);
+			if (bones.has(first_bones[target::TwoDStaticRotatedBoneCount] + i))
+			{
+				write_quat2(out.shorts, data);
+			}
 		}
 
 		for (auto i = 0u; i < counts[target::NormalStaticRotatedBoneCount]; i++)
 		{
-			write_quat(out.shorts, in.shorts.take(4));
+			const auto data = in.shorts.take(4);
+			if (bones.has(first_bones[target::NormalStaticRotatedBoneCount] + i))
+			{
+				write_quat(out.shorts, data);
+			}
 		}
 
-		convert_translations(in, out, frame_count, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes);
-		convert_translations(in, out, frame_count, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts);
+		converted_counts[target::NormalTranslatedBoneCount] = convert_translations(in, out, frame_count, bones, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes);
+		converted_counts[target::PreciseTranslatedBoneCount] = convert_translations(in, out, frame_count, bones, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts);
 		for (auto i = 0u; i < counts[target::StaticTranslatedBoneCount]; i++)
 		{
-			out.bytes.push_back(in.bytes.take(1)[0]);
+			const auto bone = in.bytes.take(1)[0];
 			const auto value = in.ints.take(3);
-			out.ints.insert(out.ints.end(), value.begin(), value.end());
+			if (bones.has(bone))
+			{
+				converted_counts[target::StaticTranslatedBoneCount]++;
+				out.bytes.push_back(bones.get(bone));
+				out.ints.insert(out.ints.end(), value.begin(), value.end());
+			}
 		}
 
-		const auto unmoved = in.bytes.take(counts[target::NoneTranslatedBoneCount]);
-		out.bytes.insert(out.bytes.end(), unmoved.begin(), unmoved.end());
+		for (const auto bone : in.bytes.take(counts[target::NoneTranslatedBoneCount]))
+		{
+			if (bones.has(bone))
+			{
+				converted_counts[target::NoneTranslatedBoneCount]++;
+				out.bytes.push_back(bones.get(bone));
+			}
+		}
 
 		if (!mark_written(target::ASSET_TYPE_XANIMPARTS, name))
 		{
@@ -285,15 +401,18 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->numframes = static_cast<std::uint16_t>(std::min(frame_count, max_byte_frame));
 		converted->framerate = asset->framerate * converted->numframes / frame_count;
 		converted->frequency = asset->framerate / frame_count;
-		converted->bLoop = true;
-		converted->assetType = 7;
-		converted->numBones = asset->boneNameCount;
-		std::copy_n(counts, target::TotalBoneCount, converted->boneCount);
-		converted->boneCount[target::TotalBoneCount] = asset->boneNameCount;
-		converted->names = allocator.allocate_array<target::ScrString_t>(asset->boneNameCount);
+		converted->bLoop = !weapon || asset->looping;
+		converted->assetType = weapon ? asset->assetType : 7;
+		converted->numBones = static_cast<std::uint16_t>(bones.count(0, asset->boneNameCount));
+		std::ranges::copy(converted_counts, converted->boneCount);
+		converted->boneCount[target::TotalBoneCount] = converted->numBones;
+		converted->names = allocator.allocate_array<target::ScrString_t>(converted->numBones);
 		for (auto i = 0u; i < asset->boneNameCount; i++)
 		{
-			converted->names[i] = zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(asset->boneNames[i])).data());
+			if (bones.has(i))
+			{
+				converted->names[bones.get(i)] = zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(asset->boneNames[i])).data());
+			}
 		}
 
 		converted->dataByteCount = static_cast<std::uint32_t>(out.bytes.size());
@@ -307,7 +426,7 @@ namespace zonetool::t9::converter::t7::xanim
 		converted->randomDataByteCount = static_cast<std::uint32_t>(out.frame_bytes.size());
 		converted->randomDataByte = copy(out.frame_bytes, allocator);
 
-		convert_effects(asset, converted, allocator);
+		weapon ? convert_weapon_notifies(asset, converted, allocator) : convert_effects(asset, converted, allocator);
 		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
 		return true;
 	}

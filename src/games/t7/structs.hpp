@@ -262,6 +262,7 @@ namespace zonetool::t7
 	enum BGCacheTypes : std::uint32_t
 	{
 		BGCACHE_XMODEL = 2,
+		BGCACHE_WEAPON = 7,
 		BGCACHE_XCAM = 11,
 		BGCACHE_DESTRUCTIBLEDEF = 12,
 		BGCACHE_CLIENT_FX = 27,
@@ -5086,8 +5087,8 @@ namespace zonetool::t7
 	struct WeaponVariantDef
 	{
 		const char* name;
-		const char* string8;
-		char unknown10[0x8];
+		const char* baseName;
+		std::int32_t sessionMode;
 		WeaponDef* weapDef;
 		const char* displayName;
 		const char* altWeapon;
@@ -5100,66 +5101,10 @@ namespace zonetool::t7
 		XModel** attachWorldModels;
 		const char** attachViewModelTags;
 		const char** attachWorldModelTags;
-		float attachViewModelOffsetX1;
-		float attachViewModelOffsetY1;
-		float attachViewModelOffsetZ1;
-		float attachViewModelOffsetX2;
-		float attachViewModelOffsetY2;
-		float attachViewModelOffsetZ2;
-		float attachViewModelOffsetX3;
-		float attachViewModelOffsetY3;
-		float attachViewModelOffsetZ3;
-		float attachViewModelOffsetX4;
-		float attachViewModelOffsetY4;
-		float attachViewModelOffsetZ4;
-		float attachViewModelOffsetX5;
-		float attachViewModelOffsetY5;
-		float attachViewModelOffsetZ5;
-		float attachWorldModelOffsetX1;
-		float attachWorldModelOffsetY1;
-		float attachWorldModelOffsetZ1;
-		float attachWorldModelOffsetX2;
-		float attachWorldModelOffsetY2;
-		float attachWorldModelOffsetZ2;
-		float attachWorldModelOffsetX3;
-		float attachWorldModelOffsetY3;
-		float attachWorldModelOffsetZ3;
-		float attachWorldModelOffsetX4;
-		float attachWorldModelOffsetY4;
-		float attachWorldModelOffsetZ4;
-		float attachWorldModelOffsetX5;
-		float attachWorldModelOffsetY5;
-		float attachWorldModelOffsetZ5;
-		float attachViewModelOffsetPitch1;
-		float attachViewModelOffsetYaw1;
-		float attachViewModelOffsetRoll1;
-		float attachViewModelOffsetPitch2;
-		float attachViewModelOffsetYaw2;
-		float attachViewModelOffsetRoll2;
-		float attachViewModelOffsetPitch3;
-		float attachViewModelOffsetYaw3;
-		float attachViewModelOffsetRoll3;
-		float attachViewModelOffsetPitch4;
-		float attachViewModelOffsetYaw4;
-		float attachViewModelOffsetRoll4;
-		float attachViewModelOffsetPitch5;
-		float attachViewModelOffsetYaw5;
-		float attachViewModelOffsetRoll5;
-		float attachWorldModelOffsetPitch1;
-		float attachWorldModelOffsetYaw1;
-		float attachWorldModelOffsetRoll1;
-		float attachWorldModelOffsetPitch2;
-		float attachWorldModelOffsetYaw2;
-		float attachWorldModelOffsetRoll2;
-		float attachWorldModelOffsetPitch3;
-		float attachWorldModelOffsetYaw3;
-		float attachWorldModelOffsetRoll3;
-		float attachWorldModelOffsetPitch4;
-		float attachWorldModelOffsetYaw4;
-		float attachWorldModelOffsetRoll4;
-		float attachWorldModelOffsetPitch5;
-		float attachWorldModelOffsetYaw5;
-		float attachWorldModelOffsetRoll5;
+		float attachViewModelOrigins[5][3];
+		float attachWorldModelOrigins[5][3];
+		float attachViewModelAngles[5][3];
+		float attachWorldModelAngles[5][3];
 		float stowedModelOffsetsF;
 		float stowedModelOffsetsR;
 		float stowedModelOffsetsU;
@@ -6887,9 +6832,20 @@ namespace zonetool::t7
 	struct TracerDef
 	{
 		const char* name;
-		char unknown8[8];
+		std::int32_t type;
 		Material* material;
-		char unknown18[0x80];
+		std::int32_t drawInterval;
+		float speed;
+		float beamLength;
+		float beamWidth;
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		std::int32_t curvePoints;
+		float curveRadius;
+		float colors[5][4];
 	};
 
 	struct WeaponCamoBaseMaterial

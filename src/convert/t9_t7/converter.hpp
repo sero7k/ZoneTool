@@ -21,4 +21,5 @@
 #include "assets/material.hpp"
 #include "assets/minimap.hpp"
 #include "assets/reference_map.hpp"
+#include "assets/weapon.hpp"
 #include "assets/xmodel.hpp"

@@ -49,6 +49,9 @@ namespace zonetool::t9::converter::t7::sound
 			const target::SndAlias* alias;
 		};
 
+		std::vector<wanted_alias> added_aliases;
+		std::unordered_map<std::uint64_t, const SndAliasList*> known_lists;
+
 		std::string md5(const std::string_view data)
 		{
 			hash_state state{};
@@ -386,6 +389,27 @@ namespace zonetool::t9::converter::t7::sound
 		}
 	}
 
+	std::string add_alias(const XHash hash)
+	{
+		if (!hash.value)
+		{
+			return {};
+		}
+
+		if (known_lists.empty())
+		{
+			known_lists = index_aliases({});
+		}
+
+		if (!known_lists.contains(get_key(hash)))
+		{
+			ZONETOOL_WARNING("sound alias \"%s\" is in no loaded T9 sound bank", xhash_name(hash).data());
+			return {};
+		}
+
+		return added_aliases.emplace_back(hash, xhash_name(hash), false).name;
+	}
+
 	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const TriggerList* triggers, const Glasses* glasses, const std::string& map_name)
 	{
 		std::vector<const SndRoom*> rooms;
@@ -398,6 +422,9 @@ namespace zonetool::t9::converter::t7::sound
 		}
 
 		auto wanted = find_wanted_aliases(entities, triggers, glasses, rooms);
+		wanted.insert(wanted.end(), added_aliases.begin(), added_aliases.end());
+		added_aliases.clear();
+		known_lists.clear();
 		const auto stock_template = find_stock_alias("amb_rattle_metal");
 		if (wanted.empty() || !stock_template.alias)
 		{
