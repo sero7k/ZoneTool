@@ -66,7 +66,7 @@ namespace zonetool::t7::converter::h1::material
 			const MaterialTextureDef* def;
 		};
 
-		std::unordered_map<const MaterialPixelShader*, source_shader> shaders;
+		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
@@ -87,7 +87,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_shader(const MaterialPixelShader* shader)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, shader_join::unlit_blend::opaque});
 			if (inserted)
 			{
 				const auto& data = shader->prog.loadDef;
@@ -97,6 +97,11 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return entry->second;
+		}
+
+		void remove_incomplete_shaders()
+		{
+			std::erase_if(shaders, [](const auto& entry) { return !entry.second.program || entry.second.bytecode.empty(); });
 		}
 
 		shader_join::unlit_blend get_unlit_blend(const MaterialTechnique* technique)
@@ -157,7 +162,7 @@ namespace zonetool::t7::converter::h1::material
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
-			const auto [entry, inserted] = shaders.try_emplace(shader);
+			const auto [entry, inserted] = shaders.try_emplace({shader, get_unlit_blend(technique)});
 			if (inserted)
 			{
 				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
@@ -870,6 +875,7 @@ namespace zonetool::t7::converter::h1::material
 		{
 			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, techset.data(), e.what());
 			failures[e.what()]++;
+			remove_incomplete_shaders();
 		}
 
 		return false;
