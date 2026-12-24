@@ -117,7 +117,10 @@ namespace zonetool::t7::converter::h1::effects
 			static_assert(sizeof(target::FxElemVelStateSample) == sizeof(FxElemVelStateSample));
 			result.velIntervalCount = elem->velIntervalCount;
 			result.velSamples = allocator.allocate_array<target::FxElemVelStateSample>(elem->velIntervalCount + 1);
-			std::memcpy(result.velSamples, elem->velSamples, sizeof(FxElemVelStateSample) * (elem->velIntervalCount + 1));
+			if (elem->velSamples)
+			{
+				std::memcpy(result.velSamples, elem->velSamples, sizeof(FxElemVelStateSample) * (elem->velIntervalCount + 1));
+			}
 		}
 
 		void set_visual_state(const FxElemVisualState& source, target::FxElemVisualState& state)
@@ -138,7 +141,7 @@ namespace zonetool::t7::converter::h1::effects
 		{
 			result.visStateIntervalCount = elem->visStateIntervalCount;
 			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(elem->visStateIntervalCount + 1);
-			for (auto i = 0; i <= elem->visStateIntervalCount; i++)
+			for (auto i = 0; elem->visSamples && i <= elem->visStateIntervalCount; i++)
 			{
 				auto& sample = result.visSamples[i];
 				set_visual_state(elem->visSamples[i].base, sample.base);
@@ -497,7 +500,8 @@ namespace zonetool::t7::converter::h1::effects
 		std::vector<target::FxElemDef> result;
 		const auto* elem = context.elem;
 		const auto type = convert_type(static_cast<FxElemType>(elem->elemType));
-		if (!type || !elem->velSamples || !elem->visSamples)
+		const auto needs_samples = type != target::FX_ELEM_TYPE_RUNNER;
+		if (!type || (needs_samples && (!elem->velSamples || !elem->visSamples)))
 		{
 			ZONETOOL_WARNING("effect \"%s\": element %d of type %u is not converted", context.effect->name, context.index, elem->elemType);
 			return result;
