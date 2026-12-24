@@ -111,6 +111,28 @@ namespace zonetool::t8::converter::t9::entities
 		return converted;
 	}
 
+	void convert_models(const EntityList* source, converted_assets& assets)
+	{
+		for (auto i = 0ull; source && i < source->groupCount; i++)
+		{
+			const auto& group = source->groups[i];
+			for (auto j = 0u; group.entries && j < group.entryCount; j++)
+			{
+				const auto& entry = group.entries[j];
+				if (!entry.key || std::string_view(entry.key) != "model")
+				{
+					continue;
+				}
+
+				const auto name = entry.type == TRIGGER_ENTRY_TYPE_HASH ? xhash_name(entry.value.hash) : entry.type == TRIGGER_ENTRY_TYPE_STRING && entry.value.string ? entry.value.string : "";
+				if (const auto* model = name.empty() ? nullptr : static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, name)))
+				{
+					xmodel::convert(model, assets);
+				}
+			}
+		}
+	}
+
 	TriggerList* convert(const TriggerList* source, converted_assets& assets)
 	{
 		if (!source)

@@ -180,6 +180,7 @@ namespace zonetool::convert::t8_t7
 
 			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
 			auto* effects = source::converter::t9::fx::convert_placed(zone_effects, assets);
+			source::converter::t9::entities::convert_models(zone_entities, assets);
 			set_probe_volume();
 			set_navigation();
 
