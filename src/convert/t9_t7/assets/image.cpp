@@ -416,6 +416,20 @@ namespace zonetool::t9::converter::t7::image
 			return nullptr;
 		}
 
+		if (DirectX::IsCompressed(metadata.format) && (metadata.width % 4 || metadata.height % 4)) // D3D11 refuses it
+		{
+			const auto format = metadata.format == DXGI_FORMAT_BC6H_UF16 || metadata.format == DXGI_FORMAT_BC6H_SF16 ? DXGI_FORMAT_R16G16B16A16_FLOAT
+				: DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+			DirectX::ScratchImage texels;
+			if (FAILED(DirectX::Decompress(image->GetImages(), image->GetImageCount(), metadata, format, texels)))
+			{
+				ZONETOOL_WARNING("Image \"%s\" of %zux%zu cannot be decompressed", name.data(), metadata.width, metadata.height);
+				return nullptr;
+			}
+
+			return convert(name, &texels, semantic, allocator);
+		}
+
 		const auto stream = should_stream(metadata);
 		const auto pixels = stream ? std::string() : copy_levels(*image);
 
