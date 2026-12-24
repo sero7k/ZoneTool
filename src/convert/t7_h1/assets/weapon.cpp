@@ -2,8 +2,10 @@
 #include "weapon.hpp"
 #include "weapon/attachment.hpp"
 #include "weapon/camo.hpp"
+#include "weapon/impact.hpp"
 #include "weapon/parts.hpp"
 #include "weapon/reticle.hpp"
+#include "weapon/trail.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
 #include <h1/assets/weapondef.hpp>
@@ -185,8 +187,8 @@ namespace zonetool::t7::converter::h1::weapon
 		void convert_effects(const WeaponDef* def, target::WeaponDef* result, utils::memory::allocator& allocator)
 		{
 #define CONVERT_EFFECT(__name__) result->__name__ = convert_effect(def->__name__, allocator);
-			CONVERT_EFFECT(viewFlashEffect);
-			CONVERT_EFFECT(worldFlashEffect);
+			result->viewFlashEffect = trail::convert_flash(def->viewFlashEffect, def->tracerType, allocator);
+			result->worldFlashEffect = trail::convert_flash(def->worldFlashEffect, def->tracerType, allocator);
 			CONVERT_EFFECT(viewShellEjectEffect);
 			CONVERT_EFFECT(worldShellEjectEffect);
 			CONVERT_EFFECT(viewLastShotEjectEffect);
@@ -625,6 +627,7 @@ namespace zonetool::t7::converter::h1::weapon
 		view_anim::finish();
 		camo::finish();
 		reticle::finish();
+		impact::dump();
 		weapons.clear();
 		strings.clear();
 	}

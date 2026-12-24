@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::xmodel
 		std::vector<part> parts;
 		std::vector<overlay> overlays;
 		std::set<std::string> hidden_bones; // H1 hides whole surfaces (0x658D10)
+		std::vector<std::pair<std::string, std::string>> second_names; // a bone, the name of its copy
 		std::set<std::string> taken_bones; // H1 hides a name in all models of a gun (0x2BC0A0)
 	};
 

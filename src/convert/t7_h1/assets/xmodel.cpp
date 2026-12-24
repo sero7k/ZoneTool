@@ -359,6 +359,18 @@ namespace zonetool::t7::converter::h1::xmodel
 				new_asset->radius = std::max(new_asset->radius, distance + model->radius);
 			}
 
+			for (const auto& [bone, second_name] : added.second_names)
+			{
+				const auto parent = skeleton::find_bone(new_asset, bone);
+				if (parent >= 0 && skeleton::find_bone(new_asset, second_name) < 0)
+				{
+					auto* copy = allocator.allocate<target::XModel>();
+					copy->name = new_asset->name;
+					skeleton::make_root(copy, second_name, allocator);
+					skeleton::attach(new_asset, copy, parent, {}, allocator);
+				}
+			}
+
 			if (!added.hidden_bones.empty())
 			{
 				split_surfaces(lods, new_asset, added.hidden_bones, allocator);

@@ -188,10 +188,12 @@ namespace zonetool::t7::converter::h1::weapon
 	target::XModel* convert_model(const std::string& name, const XModel* asset, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
 		added.overlays = asset ? camo::use(camo) : std::vector<xmodel::overlay>{};
-		if (!asset || (added.parts.empty() && added.overlays.empty() && added.hidden_bones.empty()))
+		if (!asset)
 		{
-			return convert_model(asset, allocator);
+			return nullptr;
 		}
+
+		added.second_names = {{"tag_flash", "tag_flash_silenced"}, {"tag_laser1", "tag_laser"}}; // 0x1401FEA60, 0x140969E40
 
 		use_materials(asset);
 		use_materials(added.parts);
@@ -241,8 +243,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 		if (asset->type)
 		{
-			ZONETOOL_WARNING("Tracer \"%s\" is a standing beam, H1 has no such tracer", asset->name);
-			return nullptr;
+			return nullptr; // trail::use
 		}
 
 		auto* tracer = allocator.allocate<target::TracerDef>();
