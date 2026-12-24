@@ -257,8 +257,8 @@ namespace zonetool::t7::xpak
 					const auto remaining = size - written;
 					if (type == XPAK_BLOCK_LZ4)
 					{
-						const auto result = LZ4_decompress_safe(block, reinterpret_cast<char*>(out.data() + written),
-							static_cast<int>(block_size), static_cast<int>(remaining));
+						const auto result = LZ4_decompress_safe_partial(block, reinterpret_cast<char*>(out.data() + written),
+							static_cast<int>(block_size), static_cast<int>(remaining), static_cast<int>(remaining));
 						if (result <= 0)
 						{
 							return {};
