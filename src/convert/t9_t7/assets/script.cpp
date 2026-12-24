@@ -386,8 +386,23 @@ function heal( seconds )
 		}
 	}
 
+	std::string write_shared(const std::string& name, const std::string& source)
+	{
+		try
+		{
+			write_script(std::format("scripts/mp/{}.gsc", name), source, xsk::arc::instance::server);
+			write_script(std::format("scripts/mp/{}.csc", name), source, xsk::arc::instance::client);
+			return "scripts\\mp\\" + name;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_ERROR("script \"%s\": %s", name.data(), e.what());
+			return {};
+		}
+	}
+
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const std::vector<std::string>& scripts, const std::string& map_name)
+		const bool has_vehicles, const std::vector<std::string>& scripts, const std::string& shared_script, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -411,6 +426,8 @@ function heal( seconds )
 			includes += std::format("#using {};\n", script);
 		}
 
+		const auto shared_include = shared_script.empty() ? std::string{} : std::format("#using {};\n", shared_script);
+		includes += shared_include;
 		auto server = std::format(R"({6}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
@@ -446,7 +463,7 @@ function main()
 			server += vehicle_script;
 		}
 
-		auto client = std::format(R"(#using scripts\codescripts\struct;
+		auto client = shared_include + std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;

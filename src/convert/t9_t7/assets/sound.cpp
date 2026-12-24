@@ -416,6 +416,23 @@ namespace zonetool::t9::converter::t7::sound
 		return added_aliases.emplace_back(hash, xhash_name(hash), false).name;
 	}
 
+	bool add_alias(const std::string& name)
+	{
+		if (known_lists.empty())
+		{
+			known_lists = index_aliases({});
+		}
+
+		const auto hash = xhash(name);
+		if (!known_lists.contains(get_key(hash)))
+		{
+			return false;
+		}
+
+		added_aliases.emplace_back(hash, name, false);
+		return true;
+	}
+
 	void dump(const std::vector<const SndBank*>& banks, const EntityList* entities, const TriggerList* triggers, const Glasses* glasses, const std::string& map_name)
 	{
 		std::vector<const SndRoom*> rooms;
