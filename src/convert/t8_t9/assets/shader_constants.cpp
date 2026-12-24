@@ -10,6 +10,8 @@ namespace zonetool::t8::converter::t9::shader_constants
 
 		constexpr auto material_buffer = 0u;
 		constexpr auto dielectric_specular = 0.04f;
+		constexpr auto color_slot = 0xA0AB1041;
+		constexpr auto sky_cloud_slot = 0x404EF853; // only sky shaders have it
 
 		struct slot_names
 		{
@@ -66,6 +68,7 @@ namespace zonetool::t8::converter::t9::shader_constants
 						this->find_tint(entry);
 						this->find_height(entry);
 						this->find_flat_gloss(entry);
+						this->find_sky_scale(entry);
 						break;
 					case value_kind::add:
 						this->find_range(entry);
@@ -195,6 +198,26 @@ namespace zonetool::t8::converter::t9::shader_constants
 				if (constant && this->has_literal(entry, 1.0f / 17.0f))
 				{
 					this->flat_gloss_.emplace(constant->index);
+				}
+			}
+
+			void find_sky_scale(const value& entry) // the last factor of the picture with its clouds
+			{
+				if (std::ranges::none_of(this->slots_, [](const auto& slot) { return slot.second == sky_cloud_slot; }))
+				{
+					return;
+				}
+
+				const auto* constant = this->find_operand(entry, value_kind::constant);
+				const auto reads_color = [this](const std::uint32_t index)
+				{
+					const auto& part = this->get(index);
+					return part.kind == value_kind::sample && this->slots_.contains(part.index) && this->slots_.at(part.index) == color_slot;
+				};
+
+				if (constant && !constant->negative && std::ranges::any_of(this->shader_.find_all(static_cast<std::uint32_t>(&entry - this->shader_.values.data())), reads_color))
+				{
+					this->found_["skyScale"] = {constant->index};
 				}
 			}
 
