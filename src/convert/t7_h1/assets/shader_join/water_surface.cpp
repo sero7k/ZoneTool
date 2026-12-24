@@ -229,7 +229,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		instructions.push_back(make(D3D10_SB_OPCODE_MOV, {make_target(1, 7), read_temp(normal, "xyzx")}));
 		instructions.push_back(make(D3D10_SB_OPCODE_MOV, {make_target(1, 8), read_temp(get_index(gloss_target), gloss)}));
 		instructions.push_back(make(D3D10_SB_OPCODE_MOV, {make_target(2, 7), read_constant(0, layout.fresnel_row, "zzzz")}));
-		instructions.push_back(make(D3D10_SB_OPCODE_MOV, {make_target(2, 8), literal(1.0f)}));
+		instructions.push_back(make(D3D10_SB_OPCODE_MOV, {make_target(2, 8), read_constant(0, layout.reflection_row, "yyyy")})); // dims only the reflection
 		instructions.push_back(make(D3D10_SB_OPCODE_RET, {}));
 
 		const auto output = std::ranges::find(instructions, D3D10_SB_OPCODE_DCL_OUTPUT, [](const instruction_t& instruction) { return instruction.opcode.type; });

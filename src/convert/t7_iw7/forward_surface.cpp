@@ -741,13 +741,60 @@ namespace zonetool::t7
 				return {};
 			}
 
+			// The scalar that the full program writes to alpha, if it is ready before the light loops.
+			std::optional<std::size_t> find_final_alpha(const std::vector<detail::instruction_t>& instructions)
+			{
+				std::optional<scalar> alpha;
+				for (const auto& ins : instructions)
+				{
+					if (is_declaration(ins.opcode.type) || ins.operands.empty() || ins.operands[0].type != D3D10_SB_OPERAND_TYPE_OUTPUT
+						|| ins.operands[0].indices[0].value.uint32 != 0 || !(ins.operands[0].components.mask & 8))
+					{
+						continue;
+					}
+					const auto& value = ins.operands.back(); // mov, or movc of the program that sorts its fragments
+					if (alpha || (ins.opcode.type != D3D10_SB_OPCODE_MOV && ins.opcode.type != D3D10_SB_OPCODE_MOVC)
+						|| value.type != D3D10_SB_OPERAND_TYPE_TEMP || !value.extensions.empty())
+					{
+						return {};
+					}
+					alpha = scalar{ value.indices[0].value.uint32, static_cast<std::uint32_t>(value.components.names[3]) };
+				}
+
+				std::optional<std::size_t> last;
+				auto depth = 0;
+				auto top_level = false;
+				auto loops = false;
+				auto after_loop = false;
+				for (std::size_t i = 0; alpha && i < instructions.size(); i++)
+				{
+					const auto& ins = instructions[i];
+					depth -= is_block_end(ins.opcode.type) ? 1 : 0;
+					if (!is_declaration(ins.opcode.type) && writes(ins, *alpha))
+					{
+						last = i;
+						top_level = depth == 0 && components_of(ins.operands[0]).size() == 1;
+						after_loop = loops;
+					}
+					depth += is_block_start(ins.opcode.type) ? 1 : 0;
+					loops |= ins.opcode.type == D3D10_SB_OPCODE_LOOP;
+				}
+				return top_level && !after_loop ? last : std::nullopt;
+			}
+
 			struct block
 			{
 				std::size_t first;
 				std::size_t last;
+				std::size_t otherwise; // else, or last
+
+				bool holds(const std::size_t i) const
+				{
+					return i >= first && i <= last && (i <= otherwise || i == last);
+				}
 			};
 
-			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal.
+			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal, which an else branch sets.
 			std::vector<block> find_decal_loops(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
 			{
 				const auto* binding = parsed.find_binding("visibleDecals", 2);
@@ -758,6 +805,7 @@ namespace zonetool::t7
 
 				std::vector<block> result;
 				std::size_t first = 0;
+				std::size_t otherwise = 0;
 				auto depth = 0;
 				auto reads = false;
 				for (std::size_t i = 0; i < instructions.size(); i++)
@@ -770,7 +818,12 @@ namespace zonetool::t7
 					if (is_block_start(ins.opcode.type) && depth++ == 0)
 					{
 						first = i;
+						otherwise = 0;
 						reads = false;
+					}
+					if (ins.opcode.type == D3D10_SB_OPCODE_ELSE && depth == 1)
+					{
+						otherwise = i;
 					}
 					reads |= std::ranges::any_of(ins.operands, [&](const detail::operand_t& operand)
 					{
@@ -778,7 +831,7 @@ namespace zonetool::t7
 					});
 					if (is_block_end(ins.opcode.type) && --depth == 0 && reads)
 					{
-						result.push_back({ first, i });
+						result.push_back({ first, i, otherwise ? otherwise : i });
 					}
 				}
 				return result;
@@ -1003,6 +1056,11 @@ namespace zonetool::t7
 					set_literal(occlusion, 1.0f, 1.0f, 1.0f, 1.0f);
 					result.only_emission = true;
 				}
+				if (const auto at = emission ? find_final_alpha(instructions) : std::nullopt)
+				{
+					sources[static_cast<std::uint32_t>(role::alpha)] = { source::kind::label, *at, instructions[*at].operands[0] };
+					result.final_alpha = true;
+				}
 				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
 				result.emission = emission.has_value();
 				const auto target_count = emission ? 4u : 3u;
@@ -1065,7 +1123,7 @@ namespace zonetool::t7
 					{
 						keep_emission(i - 1);
 					}
-					if (std::ranges::any_of(decals, [&](const block& loop) { return i >= loop.first && i <= loop.last; }))
+					if (std::ranges::any_of(decals, [&](const block& loop) { return loop.holds(i); }))
 					{
 						continue;
 					}

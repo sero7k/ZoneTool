@@ -46,6 +46,7 @@ namespace zonetool::t7::converter::h1::material
 			bool alpha_test;
 			bool emission;
 			bool only_emission;
+			bool alpha_holds_glow;
 			bool unlit; // no light and no debug overrides
 		};
 
@@ -151,7 +152,7 @@ namespace zonetool::t7::converter::h1::material
 
 			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
 				find_row("PerSceneConsts", "gameTime"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
-				find_row("$Globals", "controlVar0")});
+				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel")});
 		}
 
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
@@ -189,6 +190,7 @@ namespace zonetool::t7::converter::h1::material
 				entry->second.bytecode.assign(cut.bytecode.begin(), cut.bytecode.end());
 				entry->second.emission = cut.emission;
 				entry->second.only_emission = cut.only_emission;
+				entry->second.alpha_holds_glow = cut.final_alpha;
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -485,7 +487,21 @@ namespace zonetool::t7::converter::h1::material
 			return {scale, 1.0f - begin * begin * scale};
 		}
 
-		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
+		void set_glow_blend(const source_shader& shader, const MaterialTechnique* technique, techset::surface& result)
+		{
+			if (shader.unlit || !shader.emission || !result.blend)
+			{
+				return;
+			}
+
+			const auto& blend = technique->stateMap->blend[0];
+			result.glow_scale = get_glow_scale(shader);
+			result.alpha_scales_glow = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
+			result.alpha_holds_glow = shader.alpha_holds_glow;
+			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
+		}
+
+		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
 			result.program = shader.bytecode;
@@ -505,7 +521,7 @@ namespace zonetool::t7::converter::h1::material
 			result.fixed_constants = get_fixed_constants(shader);
 			result.falloff = get_falloff(shader).has_value();
 			result.transmission = !draw.forward && shader_join::has_transmission(shader.bytecode);
-			result.glow_scale = get_glow_scale(shader);
+			set_glow_blend(shader, asset->techniqueSet->techniques[draw.technique], result);
 			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
 			{
 				result.scene_depth = binding->bind_point;
@@ -532,6 +548,8 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
+			key += result.alpha_scales_glow ? "s" : "";
+			key += result.adds_glow ? "a" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -715,7 +733,7 @@ namespace zonetool::t7::converter::h1::material
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.forward);
-			const auto* techset = techset::get(make_surface(shader, textures, draw, model));
+			const auto* techset = techset::get(make_surface(asset, shader, textures, draw, model));
 			if (!techset)
 			{
 				throw std::runtime_error("no H1 light shader takes the surface");
