@@ -340,9 +340,36 @@ namespace zonetool::t7
 		char unknown1C[0xC];
 	};
 
-	struct SndBankUnknown40
+	struct SndReverbEarly // sub_14226A910
 	{
-		char data[0xA0];
+		float preDelay;
+		float lowPass;
+		float diffusion;
+		float feedback;
+		float delay;
+		float gain;
+	};
+
+	struct SndReverbLate // sub_14226B4F0
+	{
+		float lowPass;
+		float diffusion;
+		float gain;
+		float width;
+		float highPass;
+		float decay;
+		float modulation;
+		float delay;
+	};
+
+	struct SndReverb
+	{
+		char name[64];
+		std::uint32_t id;
+		float gain;
+		SndReverbEarly early;
+		SndReverbLate nearField;
+		SndReverbLate farField;
 	};
 
 	struct SndBankUnknown50
@@ -360,7 +387,9 @@ namespace zonetool::t7
 		std::uint32_t isDefault;
 		std::uint32_t reverbId;
 		char reverbName[64];
-		char unknown8C[0x90];
+		char unknown8C[0x88];
+		float dryLevel;
+		float wetLevel;
 		std::uint32_t loopId;
 		char duckName[64];
 		std::uint32_t duckId;
@@ -401,8 +430,8 @@ namespace zonetool::t7
 		std::int32_t aliasCount;
 		SndAliasList* alias;
 		std::uint32_t* aliasIndex;
-		std::int32_t unknown38Count;
-		SndBankUnknown40* unknown40;
+		std::int32_t reverbCount;
+		SndReverb* reverbs;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
 		std::int32_t ambientRoomCount;
@@ -6404,6 +6433,9 @@ namespace zonetool::t7
 	static_assert(sizeof(StructuredTable) == 0x38);
 	static_assert(sizeof(SndVolumeGroup) == 0x9C);
 	static_assert(sizeof(SndCurve) == 0x84);
+	static_assert(sizeof(SndReverb) == 0xA0);
+	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
+	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndDriverGlobals) == 0x78);
 	static_assert(offsetof(ComputeShaderStage, args) == 0x28);
 	static_assert(sizeof(ComputeShaderStage) == 0x38);
