@@ -26,7 +26,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void ballistic_desc::read(zone_reader& reader, BallisticDesc* asset)
+	void ballistic_desc::read(zone_reader&, BallisticDesc*)
 	{
 
 	}

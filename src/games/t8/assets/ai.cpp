@@ -31,7 +31,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void aim_table::read(zone_reader& reader, AimTable* asset)
+	void aim_table::read(zone_reader&, AimTable*)
 	{
 
 	}
@@ -195,7 +195,7 @@ namespace zonetool::t8
 		reader.read_string(asset->unknown270);
 	}
 
-	void shoot_table::read(zone_reader& reader, ShootTable* asset)
+	void shoot_table::read(zone_reader&, ShootTable*)
 	{
 
 	}

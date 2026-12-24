@@ -13,7 +13,11 @@ namespace zonetool::t8
 	{
 	public:
 		static void read(zone_reader& reader, XModel* asset);
+		static void dump(XModel* asset);
 	};
+
+	std::optional<std::string> read_mesh_data(const XModelMesh* mesh);
+	bool mesh_entry_fits(const XSurface* surface, const std::string& data, const XModelMeshEntry& entry);
 
 	class group_lod_model
 	{

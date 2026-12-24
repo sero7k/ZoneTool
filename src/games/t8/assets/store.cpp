@@ -101,7 +101,7 @@ namespace zonetool::t8
 		reader.read_asset_array(ASSET_TYPE_RANK, asset->unknown18, asset->unknown18Count);
 	}
 
-	void sku::read(zone_reader& reader, Sku* asset)
+	void sku::read(zone_reader&, Sku*)
 	{
 
 	}

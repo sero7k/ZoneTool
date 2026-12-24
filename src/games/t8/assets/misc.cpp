@@ -59,7 +59,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void feature::read(zone_reader& reader, Feature* asset)
+	void feature::read(zone_reader&, Feature*)
 	{
 
 	}

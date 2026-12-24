@@ -248,7 +248,7 @@ namespace zonetool::t8
 		reader.read_array(asset->unknown20, 7, asset->unknown20Count * asset->unknown18);
 	}
 
-	void bullet_penetration::read(zone_reader& reader, BulletPenetration* asset)
+	void bullet_penetration::read(zone_reader&, BulletPenetration*)
 	{
 
 	}
@@ -446,7 +446,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void feature_table::read(zone_reader& reader, FeatureTable* asset)
+	void feature_table::read(zone_reader&, FeatureTable*)
 	{
 
 	}
@@ -468,7 +468,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void loc_dmg_table::read(zone_reader& reader, LocDmgTable* asset)
+	void loc_dmg_table::read(zone_reader&, LocDmgTable*)
 	{
 
 	}

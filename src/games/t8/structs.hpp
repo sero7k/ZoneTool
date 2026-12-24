@@ -799,6 +799,14 @@ namespace zonetool::t8
 		std::uint32_t value;
 	};
 
+	struct XSurfaceVertex
+	{
+		std::uint32_t color;
+		std::uint16_t texCoord[2];
+		std::uint32_t normal;
+		std::uint32_t tangent;
+	};
+
 	struct XSurface
 	{
 		std::uint32_t flags;
@@ -992,6 +1000,58 @@ namespace zonetool::t8
 		STREAM_KEY_LOCATION_STREAMER_CPU = 1,
 		STREAM_KEY_LOCATION_MASK = 3,
 	};
+
+	struct XPakSection
+	{
+		std::uint64_t count;
+		std::uint64_t offset;
+		std::uint64_t size;
+	};
+
+	struct XPakHeader
+	{
+		std::uint32_t magic;
+		std::uint16_t unknown4;
+		std::uint16_t version;
+		std::uint64_t revision;
+		std::uint64_t size;
+		XPakSection data;
+		XPakSection index;
+		XPakSection references;
+		XPakSection meta;
+		char comment[0x188];
+	};
+
+	struct XPakIndexEntry
+	{
+		std::uint64_t key;
+		std::uint64_t offset;
+		std::uint64_t size;
+	};
+
+	enum XPakBlockType : std::uint32_t
+	{
+		XPAK_BLOCK_RAW = 0x0,
+		XPAK_BLOCK_LZ4 = 0x3,
+		XPAK_BLOCK_OODLE = 0x8,
+		XPAK_BLOCK_SKIP = 0xCF,
+	};
+
+	struct XPakBlock
+	{
+		std::uint32_t size : 24;
+		XPakBlockType type : 8;
+	};
+
+	struct XPakBlockHeader
+	{
+		std::uint32_t count;
+		std::uint32_t outputOffset;
+		XPakBlock blocks[30];
+	};
+
+	assert_sizeof(XPakHeader, 0x200);
+	assert_sizeof(XPakBlockHeader, 0x80);
 
 	struct XPakEntryInfo
 	{
@@ -1581,7 +1641,16 @@ namespace zonetool::t8
 
 	struct GfxSurface
 	{
-		char unknown0[0x48];
+		float mins[3];
+		std::uint32_t baseVertex;
+		float maxs[3];
+		std::uint32_t unknown1C;
+		float himipRadiusInvSq;
+		std::uint16_t unknown24;
+		std::uint16_t triCount;
+		std::uint32_t baseIndex;
+		std::uint32_t unknown2C;
+		char unknown30[0x18];
 		Material* material;
 		char unknown50[0x10];
 	};
@@ -1644,6 +1713,19 @@ namespace zonetool::t8
 		scr_string_t name;
 		char unknown28[0x10];
 	};
+
+	struct GfxStaticModelInst
+	{
+		float quat[4];
+		float origin[3];
+		float scale;
+		float mins[3];
+		float maxs[3];
+		std::uint32_t index;
+		float radius;
+	};
+
+	assert_sizeof(GfxStaticModelInst, 0x40);
 
 	struct GfxWorldMaterialLists
 	{
@@ -1725,7 +1807,7 @@ namespace zonetool::t8
 		std::uint32_t values3Count;
 		GfxSurface* surfaces;
 		GfxStaticModelDrawInst* smodelDrawInsts;
-		std::uint8_t (*smodelValues)[0x40];
+		GfxStaticModelInst* smodelInsts;
 		std::uint64_t* smodelKeys;
 		std::uint8_t (*values3)[0x18];
 		std::uint32_t physicalDataCount;

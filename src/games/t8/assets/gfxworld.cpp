@@ -75,7 +75,7 @@ namespace zonetool::t8
 				}
 			}
 
-			reader.read_array(dpvs.smodelValues, 3, dpvs.smodelCount);
+			reader.read_array(dpvs.smodelInsts, 3, dpvs.smodelCount);
 			reader.read_array(dpvs.smodelKeys, 7, dpvs.smodelCount);
 		}
 
@@ -265,6 +265,87 @@ namespace zonetool::t8
 
 			read_stream_set(reader, list.set);
 		}
+
+		void write_world_mesh(const GfxWorld* asset)
+		{
+			const auto& data = asset->draw;
+			if (!data.positions || !data.vertices || !data.indices || !asset->dpvs.surfaces)
+			{
+				return;
+			}
+
+			std::string text;
+			for (auto i = 0u; i < data.vertexCount; i++)
+			{
+				text += std::format("v {} {} {}\n", data.positions[i][0], data.positions[i][1], data.positions[i][2]);
+			}
+
+			for (auto i = 0u; i < data.vertexCount; i++)
+			{
+				const auto& vertex = data.vertices[i];
+				text += std::format("vt {} {}\n", vertex.texCoord[0], 1.0f - vertex.texCoord[1]);
+			}
+
+			for (auto i = 0u; i < data.vertexCount; i++)
+			{
+				float normal[3]{};
+				for (auto j = 0; j < 3; j++)
+				{
+					normal[j] = static_cast<float>((data.vertices[i].normal >> (10 * j)) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+				}
+
+				text += std::format("vn {} {} {}\n", normal[0], normal[1], normal[2]);
+			}
+
+			for (auto i = 0u; i < asset->surfaceCount; i++)
+			{
+				const auto& surface = asset->dpvs.surfaces[i];
+				const auto index_count = surface.triCount * 3u;
+				if (surface.baseIndex + index_count > data.indexCount)
+				{
+					ZONETOOL_WARNING("gfxworld surface %u is outside the index data", i);
+					continue;
+				}
+
+				text += std::format("g surface_{}\nusemtl {}\n", i, surface.material ? xhash_name(surface.material->name) : "");
+				const auto* indices = data.indices + surface.baseIndex;
+				for (auto j = 0u; j < index_count; j += 3)
+				{
+					text += 'f';
+					for (auto k = 0u; k < 3; k++)
+					{
+						const auto vertex = surface.baseVertex + indices[j + k] + 1;
+						text += std::format(" {}/{}/{}", vertex, vertex, vertex);
+					}
+
+					text += '\n';
+				}
+			}
+
+			filesystem::file file("maps/" + xhash_name(asset->name) + ".gfxworld.obj");
+			file.open("wb");
+			file.write(text);
+			file.close();
+		}
+
+		void write_static_models(const GfxWorld* asset)
+		{
+			const auto& dpvs = asset->dpvs;
+			std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z\n";
+			for (auto i = 0u; dpvs.smodelDrawInsts && dpvs.smodelInsts && i < dpvs.smodelCount; i++)
+			{
+				const auto model = dpvs.smodelDrawInsts[i].model;
+				const auto& inst = dpvs.smodelInsts[i];
+				text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", model ? xhash_name(model->name) : "", inst.origin[0], inst.origin[1],
+					inst.origin[2], inst.quat[0], inst.quat[1], inst.quat[2], inst.quat[3], inst.scale, inst.mins[0], inst.mins[1], inst.mins[2],
+					inst.maxs[0], inst.maxs[1], inst.maxs[2]);
+			}
+
+			filesystem::file file("maps/" + xhash_name(asset->name) + ".smodels.csv");
+			file.open("wb");
+			file.write(text);
+			file.close();
+		}
 	}
 
 	void gfx_world::read(zone_reader& reader, GfxWorld* asset)
@@ -334,5 +415,11 @@ namespace zonetool::t8
 		{
 			reader.read_asset(ASSET_TYPE_IMAGE, image);
 		}
+	}
+
+	void gfx_world::dump(GfxWorld* asset)
+	{
+		write_world_mesh(asset);
+		write_static_models(asset);
 	}
 }

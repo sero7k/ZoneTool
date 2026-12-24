@@ -46,7 +46,7 @@ games = {
 			dependencies.use(zlib, lz4)
 		end,
 		t8 = function()
-			dependencies.use(zlib, lz4)
+			dependencies.use(directxtex, lz4)
 		end,
 		t9 = function()
 			dependencies.use(directxtex)

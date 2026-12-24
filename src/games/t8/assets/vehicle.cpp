@@ -7,12 +7,6 @@ namespace zonetool::t8
 	void vehicle::read(zone_reader& reader, Vehicle* asset)
 	{
 		reader.read_array(asset->unknown140, 3, asset->unknown140Count);
-		for (auto& entry : asset->unknown398)
-		{
-		}
-		for (auto& entry : asset->unknown7A0)
-		{
-		}
 		for (auto& entry : asset->unknownF38)
 		{
 			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, entry.unknown0);

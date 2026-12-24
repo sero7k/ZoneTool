@@ -202,7 +202,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void motion_matching_input::read(zone_reader& reader, MotionMatchingInput* asset)
+	void motion_matching_input::read(zone_reader&, MotionMatchingInput*)
 	{
 
 	}
@@ -248,7 +248,7 @@ namespace zonetool::t8
 		reader.read_asset(ASSET_TYPE_FX, asset->unknownA0);
 	}
 
-	void player_movement_tunables::read(zone_reader& reader, PlayerMovementTunables* asset)
+	void player_movement_tunables::read(zone_reader&, PlayerMovementTunables*)
 	{
 
 	}

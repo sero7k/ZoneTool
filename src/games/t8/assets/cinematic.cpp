@@ -29,7 +29,7 @@ namespace zonetool::t8
 		}
 	}
 
-	void cinematic_camera::read(zone_reader& reader, CinematicCamera* asset)
+	void cinematic_camera::read(zone_reader&, CinematicCamera*)
 	{
 
 	}

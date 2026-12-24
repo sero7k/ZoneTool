@@ -101,13 +101,13 @@ namespace zonetool::t8
 		reader.read_array(asset->unknownB0, 3);
 		for (auto& entry : asset->unknownC0)
 		{
-			for (auto& entry : entry.unknown8)
+			for (auto& record : entry.unknown8)
 			{
-				read_attachment_unique_unknown_c0_unknown8(reader, entry, *asset);
+				read_attachment_unique_unknown_c0_unknown8(reader, record, *asset);
 			}
-			for (auto& entry : entry.unknown58)
+			for (auto& record : entry.unknown58)
 			{
-				read_attachment_unique_unknown_c0_unknown8(reader, entry, *asset);
+				read_attachment_unique_unknown_c0_unknown8(reader, record, *asset);
 			}
 			reader.read_asset(ASSET_TYPE_IMAGE, entry.unknownD8);
 		}
