@@ -85,6 +85,7 @@ namespace zonetool::t7
 			std::vector<const DynEntityDef*> jointed;
 		};
 		model_dynents placed_dynents();
+		std::vector<const DynEntityDef*> rattle_points();
 		std::vector<std::string> supercar_companions(const std::string& model_name);
 	}
 }

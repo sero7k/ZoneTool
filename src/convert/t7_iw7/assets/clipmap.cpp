@@ -131,7 +131,7 @@ namespace zonetool::t7
 						dynents.props.size(), dynents.jointed.size());
 					if (effects_only || breakable)
 					{
-						ZONETOOL_WARNING("clipmap: %u BO3 dynents have no model (rattle effects) and are left out; %u break in BO3 and do not in IW7",
+						ZONETOOL_WARNING("clipmap: %u BO3 dynents have no model, the map script plays their rattle effects; %u break in BO3 and do not in IW7",
 							effects_only, breakable);
 					}
 				}

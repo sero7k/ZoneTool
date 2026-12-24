@@ -624,7 +624,28 @@ rattle_explosions()
             if ( distancesquared( level.rattles[i].origin, position ) < 360000 )
                 playsoundatpos( level.rattles[i].origin, level.rattles[i].alias );
         }
+
+        played = 0;
+
+        for ( i = 0; i < level.rattle_effects.size && played < 12; i++ )
+        {
+            point = level.rattle_effects[i];
+
+            if ( distancesquared( point.origin, position ) < 65536 )
+            {
+                playfx( level._effect[point.effect], point.origin );
+                played++;
+            }
+        }
     }
+}
+
+add_rattle_effect( effect, origin )
+{
+    point = spawnstruct();
+    point.effect = effect;
+    point.origin = origin;
+    level.rattle_effects[level.rattle_effects.size] = point;
 }
 
 add_rattle( alias, origin )
@@ -677,6 +698,14 @@ add_rattle( alias, origin )
 							}
 						}
 					}
+				}
+			}
+
+			for (const auto* point : map::rattle_points())
+			{
+				if (find_effect(point->rattleFx))
+				{
+					result.insert(point->rattleFx->name);
 				}
 			}
 
@@ -767,9 +796,19 @@ add_rattle( alias, origin )
 					}
 				}
 			}
+			for (const auto* point : map::rattle_points())
+			{
+				if (find_effect(point->rattleFx))
+				{
+					const auto& origin = point->pose.origin;
+					result.effects.insert(point->rattleFx->name);
+					rattles += std::format("    add_rattle_effect( \"{}\", ( {:.1f}, {:.1f}, {:.1f} ) );\n", point->rattleFx->name, origin[0], origin[1], origin[2]);
+				}
+			}
 			if (!rattles.empty())
 			{
-				result.main += "    level.rattles = [];\n" + rattles + "    level thread rattle_sounds();\n";
+				result.main += "    level.rattles = [];\n    level.rattle_effects = [];\n    add_rattles();\n    level thread rattle_sounds();\n";
+				result.functions += "\nadd_rattles()\n{\n" + rattles + "}\n";
 				result.functions += rattle_script;
 			}
 

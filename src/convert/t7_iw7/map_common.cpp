@@ -2308,6 +2308,25 @@ rotate_object()
 			return out;
 		}
 
+		std::vector<const DynEntityDef*> rattle_points()
+		{
+			std::vector<const DynEntityDef*> points;
+			const auto* clip_map = pending_clipmap.get();
+			for (auto list = 0; clip_map && list < 2; list++)
+			{
+				for (auto i = 0; i < clip_map->dynEntCount[list]; i++)
+				{
+					const auto& def = clip_map->dynEntDefList[list][i];
+					if (!def.xModel && def.rattleFx)
+					{
+						points.push_back(&def);
+					}
+				}
+			}
+
+			return points;
+		}
+
 		model_dynents placed_dynents()
 		{
 			model_dynents out;
