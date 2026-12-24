@@ -402,7 +402,8 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto* techset = resolve_techset(asset);
-			for (const auto technique_index : {3u, 4u, 5u, 6u, 7u}) // the decals of 5 hold 0 for what their shader does not read
+			std::span<const std::uint8_t> unread;
+			for (const auto technique_index : {3u, 4u, 5u, 6u, 7u}) // a technique holds 0 for what its shader does not read
 			{
 				const auto* program = get_program(techset, technique_index, stage);
 				const auto cbuffers = program && program->bytecode ? get_constant_buffers(program->bytecode, program->bytecodeSize) : std::vector<dxil::cbuffer>{};
@@ -411,11 +412,17 @@ namespace zonetool::t9::converter::t7::material
 				const auto data = get_constant_data(asset, technique_index, stage);
 				if (field && field->offset + field->size <= data.size())
 				{
-					return data.subspan(field->offset, field->size);
+					const auto value = data.subspan(field->offset, field->size);
+					if (std::ranges::any_of(value, [](const std::uint8_t byte) { return byte != 0; }))
+					{
+						return value;
+					}
+
+					unread = unread.empty() ? value : unread;
 				}
 			}
 
-			return {};
+			return unread;
 		}
 
 		template <typename T>
@@ -764,6 +771,15 @@ namespace zonetool::t9::converter::t7::material
 			std::vector<std::string> bases;
 			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
+				if (backlit)
+				{
+					bases.emplace_back("fxanim_backlit_alphatest");
+					if (kind == "mcs/" && !donors.contains(std::string("mcs/fxanim_backlit_alphatest") + get_techset_hash(kind)))
+					{
+						load_donor_zones({"mp_ruins"});
+					}
+				}
+
 				if (wind)
 				{
 					bases.emplace_back("fxanim_vegetation");
@@ -1004,7 +1020,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale"})
 			{
 				if (name.starts_with(prefix))
 				{
