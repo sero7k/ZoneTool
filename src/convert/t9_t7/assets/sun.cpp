@@ -1700,6 +1700,11 @@ namespace zonetool::t9::converter::t7::sun
 			std::vector<std::vector<std::uint32_t>> tile_triangles(static_cast<std::size_t>(tiles_x) * tiles_y);
 			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material, const minimap::scene_part)
 			{
+				if (material && material::is_sea(material))
+				{
+					return; // its waves go below the plane
+				}
+
 				std::array<float, 9> projected{};
 				const float* points[3] = {a, b, c};
 				for (auto k = 0; k < 3; k++)
