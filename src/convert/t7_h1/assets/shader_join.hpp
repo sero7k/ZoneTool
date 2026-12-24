@@ -29,6 +29,9 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool blend = false;
 		bool transmission = false; // specular target holds the light color that passes through
 		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
+		bool alpha_scales_glow = false;
+		bool alpha_holds_glow = false;
+		bool adds_glow = false;
 		bool additive = false;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;

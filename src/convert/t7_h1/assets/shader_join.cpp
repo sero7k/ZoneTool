@@ -739,7 +739,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto scale = [this](const std::string& component) { return this->last_constant(component); };
 
 				code c;
-				if (this->options_.blend && !this->options_.only_emission && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
+				if (this->options_.blend && !this->options_.alpha_holds_glow && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
 				{
 					const auto [row, component] = *this->options_.glow_scale;
 					const auto hdr_scale = detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, std::string(4, component), {material_buffer, this->result_.constants_row + row});
@@ -757,6 +757,14 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), scale("yyyy")});
 				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), scale("xxxx")});
 				c.mul(emission, 7, reg(emission, "xyzx"), reg(brightness, "xxxx"));
+				if (this->options_.alpha_scales_glow)
+				{
+					c.mul(emission, 7, reg(emission, "xyzx"), reg(color, "wwww"));
+				}
+				if (this->options_.adds_glow)
+				{
+					c.mov(color, 8, literal(0.0f));
+				}
 				for (const auto semantic : {16u, 25u})
 				{
 					if (const auto fog = this->light_inputs_.find({"TEXCOORD", semantic}); fog != this->light_inputs_.end())
