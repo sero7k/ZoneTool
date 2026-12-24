@@ -93,8 +93,7 @@ namespace zonetool::t7::surface_shader
 			return slash == std::string_view::npos ? std::string_view() : name.substr(slash + 1, name.find('#') - slash - 1);
 		}
 
-		// The volume decal shaders project their texture coordinate. The world decal shader of the same template reads it from the vertex.
-		const MaterialTechniqueSet* find_world_techset(const MaterialTechniqueSet* techset)
+		const MaterialTechniqueSet* find_world_techset(const MaterialTechniqueSet* techset) // volume decals project their uv
 		{
 			const MaterialTechniqueSet* result = nullptr;
 			db_enum_assets(ASSET_TYPE_TECHNIQUE_SET, [&](void* header)

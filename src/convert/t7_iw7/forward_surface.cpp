@@ -665,8 +665,7 @@ namespace zonetool::t7
 				detail::operand_t relative;
 			};
 
-			// movc color, relativeHDR, color * brightness, color
-			std::optional<emission_source> find_emission(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			std::optional<emission_source> find_emission(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions) // movc color, relativeHDR, color * brightness, color
 			{
 				const auto* globals = parsed.find_cbuffer("$Globals");
 				const auto* binding = parsed.find_binding("$Globals", 0);
@@ -741,8 +740,7 @@ namespace zonetool::t7
 				return {};
 			}
 
-			// The scalar that the full program writes to alpha, if it is ready before the light loops.
-			std::optional<std::size_t> find_final_alpha(const std::vector<detail::instruction_t>& instructions)
+			std::optional<std::size_t> find_final_alpha(const std::vector<detail::instruction_t>& instructions) // no value: ready after the light loops
 			{
 				std::optional<scalar> alpha;
 				for (const auto& ins : instructions)
@@ -794,8 +792,7 @@ namespace zonetool::t7
 				}
 			};
 
-			// The loops over the bullet decals of the tile. Without them the program gives the surface without a decal, which an else branch sets.
-			std::vector<block> find_decal_loops(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			std::vector<block> find_decal_loops(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions) // bullet decals of the tile
 			{
 				const auto* binding = parsed.find_binding("visibleDecals", 2);
 				if (!binding)

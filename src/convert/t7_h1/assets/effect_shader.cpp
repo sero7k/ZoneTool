@@ -508,7 +508,6 @@ namespace zonetool::t7::converter::h1::effect_shader
 			code.insert(code.size(), rest);
 		}
 
-		// The signs of the H1 axes come from the screen direction of the texture coordinates.
 		code.op(D3D11_SB_OPCODE_DERIV_RTX_COARSE, {dest(along_x, mask_xy), vertex(uv, "xyxx")});
 		code.op(D3D11_SB_OPCODE_DERIV_RTY_COARSE, {dest(along_y, mask_xy), vertex(uv, "xyxx")});
 		code.mul(dest(side, mask_xy), reg(along_x, "xyxx"), vertex(axis_u, "xxxx"));
@@ -518,7 +517,6 @@ namespace zonetool::t7::converter::h1::effect_shader
 		code.op(D3D10_SB_OPCODE_LT, {dest(side, mask_xy), reg(side, "xyxx"), literal(0.0f)});
 		code.op(D3D10_SB_OPCODE_MOVC, {dest(side, mask_xy), reg(side, "xyxx"), literal(-1.0f), literal(1.0f)});
 
-		// BO3: pixels = (texel * 2 - 1) * distortionScale * color * projected axis, v against the texture
 		code.mad(dest(offset, mask_xy), reg(texel, "xyxx"), literal(2.0f), literal(-1.0f));
 		code.mul(dest(offset, mask_xy), reg(offset, "xyxx"), look("xyxx"));
 		code.mul(dest(offset, mask_xy), reg(offset, "xyxx"), reg(side, "xyxx"));
