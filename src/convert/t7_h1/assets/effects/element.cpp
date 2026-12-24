@@ -115,12 +115,14 @@ namespace zonetool::t7::converter::h1::effects
 			result.useItemClip = (elem->flags & FX_ELEM_USE_ITEM_CLIP) != 0;
 
 			static_assert(sizeof(target::FxElemVelStateSample) == sizeof(FxElemVelStateSample));
-			result.velIntervalCount = elem->velIntervalCount;
-			result.velSamples = allocator.allocate_array<target::FxElemVelStateSample>(elem->velIntervalCount + 1);
-			if (elem->velSamples)
+			result.velIntervalCount = elem->velSamples ? elem->velIntervalCount : 1;
+			result.velSamples = allocator.allocate_array<target::FxElemVelStateSample>(result.velIntervalCount + 1);
+			if (!elem->velSamples)
 			{
-				std::memcpy(result.velSamples, elem->velSamples, sizeof(FxElemVelStateSample) * (elem->velIntervalCount + 1));
+				return;
 			}
+
+			std::memcpy(result.velSamples, elem->velSamples, sizeof(FxElemVelStateSample) * (elem->velIntervalCount + 1));
 		}
 
 		void set_visual_state(const FxElemVisualState& source, target::FxElemVisualState& state)
@@ -139,8 +141,8 @@ namespace zonetool::t7::converter::h1::effects
 
 		void set_visual_samples(const FxElemDef* elem, target::FxElemDef& result, utils::memory::allocator& allocator)
 		{
-			result.visStateIntervalCount = elem->visStateIntervalCount;
-			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(elem->visStateIntervalCount + 1);
+			result.visStateIntervalCount = elem->visSamples ? elem->visStateIntervalCount : 1;
+			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(result.visStateIntervalCount + 1);
 			for (auto i = 0; elem->visSamples && i <= elem->visStateIntervalCount; i++)
 			{
 				auto& sample = result.visSamples[i];
@@ -500,8 +502,8 @@ namespace zonetool::t7::converter::h1::effects
 		std::vector<target::FxElemDef> result;
 		const auto* elem = context.elem;
 		const auto type = convert_type(static_cast<FxElemType>(elem->elemType));
-		const auto needs_samples = type != target::FX_ELEM_TYPE_RUNNER;
-		if (!type || (needs_samples && (!elem->velSamples || !elem->visSamples)))
+		const auto is_drawn = type != target::FX_ELEM_TYPE_RUNNER && type != target::FX_ELEM_TYPE_SOUND && type != target::FX_ELEM_TYPE_DECAL && type != target::FX_ELEM_TYPE_MODEL;
+		if (!type || (is_drawn && !elem->visSamples))
 		{
 			ZONETOOL_WARNING("effect \"%s\": element %d of type %u is not converted", context.effect->name, context.index, elem->elemType);
 			return result;

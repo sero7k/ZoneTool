@@ -228,6 +228,12 @@ namespace zonetool::t7::converter::h1::weapon
 			return nullptr;
 		}
 
+		if (asset->type)
+		{
+			ZONETOOL_WARNING("Tracer \"%s\" is a standing beam, H1 has no such tracer", asset->name);
+			return nullptr;
+		}
+
 		auto* tracer = allocator.allocate<target::TracerDef>();
 		tracer->name = allocator.duplicate_string(std::format("bo3_{}", asset->name));
 		tracer->drawInterval = asset->drawInterval;

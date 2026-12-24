@@ -6076,7 +6076,8 @@ namespace zonetool::t7
 	struct TracerDef
 	{
 		const char* name;
-		char unknown8[0x8];
+		int type; // 1: a beam that fades
+		char unknownC[0x4];
 		Material* material;
 		int drawInterval;
 		float speed;

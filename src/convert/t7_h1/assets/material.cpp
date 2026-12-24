@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
+#include "shader_join/water_surface.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
 #include <iw7_h1/assets/material/state_bits.hpp>
@@ -45,6 +46,7 @@ namespace zonetool::t7::converter::h1::material
 			bool alpha_test;
 			bool emission;
 			bool only_emission;
+			bool alpha_holds_glow;
 			bool unlit; // no light and no debug overrides
 		};
 
@@ -123,6 +125,37 @@ namespace zonetool::t7::converter::h1::material
 			});
 		}
 
+		std::string make_water(const std::string& source, const shader_eval::program& program)
+		{
+			const auto find_slot = [&](const char* name, const std::uint32_t type)
+			{
+				const auto* binding = program.find_binding(name, type);
+				if (!binding)
+				{
+					throw std::runtime_error(std::format("the water shader has no \"{}\"", name));
+				}
+
+				return binding->bind_point;
+			};
+			const auto find_row = [&](const char* buffer, const char* name)
+			{
+				const auto* desc = program.find_cbuffer(buffer);
+				for (auto i = 0u; desc && i < desc->variables.size(); i++)
+				{
+					if (desc->variables[i].name == name)
+					{
+						return desc->variables[i].offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+					}
+				}
+
+				throw std::runtime_error(std::format("the water shader has no constant \"{}\"", name));
+			};
+
+			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
+				find_row("PerSceneConsts", "gameTime"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
+				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel")});
+		}
+
 		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
 			const auto [entry, inserted] = shaders.try_emplace(shader);
@@ -133,6 +166,13 @@ namespace zonetool::t7::converter::h1::material
 				{
 					const std::string source(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
 					auto program = shader_eval::program::parse(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+					if (bake::bo3_template(asset).starts_with("water_shore_flow"))
+					{
+						entry->second.bytecode = make_water(source, *program);
+						entry->second.program = std::move(program);
+						return entry->second;
+					}
+
 					if (!is_unlit(asset, *program))
 					{
 						shaders.erase(entry);
@@ -151,6 +191,7 @@ namespace zonetool::t7::converter::h1::material
 				entry->second.bytecode.assign(cut.bytecode.begin(), cut.bytecode.end());
 				entry->second.emission = cut.emission;
 				entry->second.only_emission = cut.only_emission;
+				entry->second.alpha_holds_glow = cut.final_alpha;
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -416,6 +457,18 @@ namespace zonetool::t7::converter::h1::material
 			return begin == globals->variables.end() ? std::nullopt : std::optional(begin->offset);
 		}
 
+		std::optional<std::pair<std::uint32_t, char>> get_glow_scale(const source_shader& shader)
+		{
+			const auto* globals = shader.program->find_cbuffer("$Globals");
+			if (!globals)
+			{
+				return {};
+			}
+
+			const auto scale = std::ranges::find(globals->variables, "hdrScale", &shader_eval::cbuffer_variable::name);
+			return scale == globals->variables.end() ? std::nullopt : std::optional(std::pair(scale->offset / 16, "xyzw"[scale->offset % 16 / 4]));
+		}
+
 		std::array<float, 2> read_falloff(const std::string_view constants, const std::uint32_t offset) // vertex shader a0685b62c7
 		{
 			std::array<float, 2> angles{};
@@ -435,7 +488,21 @@ namespace zonetool::t7::converter::h1::material
 			return {scale, 1.0f - begin * begin * scale};
 		}
 
-		techset::surface make_surface(const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
+		void set_glow_blend(const source_shader& shader, const MaterialTechnique* technique, techset::surface& result)
+		{
+			if (shader.unlit || !shader.emission || !result.blend)
+			{
+				return;
+			}
+
+			const auto& blend = technique->stateMap->blend[0];
+			result.glow_scale = get_glow_scale(shader);
+			result.alpha_scales_glow = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
+			result.alpha_holds_glow = shader.alpha_holds_glow;
+			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
+		}
+
+		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
 			result.program = shader.bytecode;
@@ -454,6 +521,8 @@ namespace zonetool::t7::converter::h1::material
 
 			result.fixed_constants = get_fixed_constants(shader);
 			result.falloff = get_falloff(shader).has_value();
+			result.transmission = !draw.forward && shader_join::has_transmission(shader.bytecode);
+			set_glow_blend(shader, asset->techniqueSet->techniques[draw.technique], result);
 			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
 			{
 				result.scene_depth = binding->bind_point;
@@ -487,6 +556,8 @@ namespace zonetool::t7::converter::h1::material
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			key += result.weapon_buffer ? "w" : "";
+			key += result.alpha_scales_glow ? "s" : "";
+			key += result.adds_glow ? "a" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -670,7 +741,7 @@ namespace zonetool::t7::converter::h1::material
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.forward);
-			const auto* techset = techset::get(make_surface(shader, textures, draw, model));
+			const auto* techset = techset::get(make_surface(asset, shader, textures, draw, model));
 			if (!techset)
 			{
 				throw std::runtime_error("no H1 light shader takes the surface");
@@ -727,7 +798,7 @@ namespace zonetool::t7::converter::h1::material
 
 			target::Material material{};
 			material.info.name = name.data();
-			material.info.sortKey = target::MTL_SORTKEY_DECAL_STATIC;
+			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
 			material.cameraRegion = target::CAMERA_REGION_NONE;
 			material.techniqueSet = &techset;
 			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
