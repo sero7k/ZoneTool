@@ -57,6 +57,7 @@ namespace zonetool::t7::converter::h1::techset
 		bool extra_row;
 	};
 
+	zonetool::iw7::converter::h1::techset::stock_zones& get_zones();
 	const converted* get(const surface& source);
 	void dump_material(zonetool::h1::Material* material, const converted& techset);
 	std::uint32_t count();

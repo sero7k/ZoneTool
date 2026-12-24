@@ -135,7 +135,7 @@ namespace zonetool::t7::converter::h1::effects
 
 	sprite_light::~sprite_light() = default;
 
-	float sprite_light::scale(const FxElemDef* elem, const std::vector<placement>& places) const
+	light_match sprite_light::match(const FxElemDef* elem, const std::vector<placement>& places) const
 	{
 		std::vector<sprite_sample> samples;
 		for (const auto& place : places)
@@ -149,18 +149,19 @@ namespace zonetool::t7::converter::h1::effects
 			levels[i] = this->impl_->evaluate(samples[i]);
 		});
 
-		auto sum = 0.0, total = 0.0;
+		auto sum = 0.0, level = 0.0, total = 0.0;
 		for (auto i = 0u; i < samples.size(); i++)
 		{
 			sum += samples[i].weight * std::log(std::max(levels[i].source, 1.0e-6) / std::max(levels[i].target, 1.0e-6));
+			level += samples[i].weight * std::log(std::max(levels[i].source, 1.0e-6));
 			total += samples[i].weight;
 		}
 
 		if (total <= 0.0)
 		{
-			return ambient_light_scale;
+			return {ambient_light_scale, 0.0f};
 		}
 
-		return static_cast<float>(std::exp(sum / total));
+		return {static_cast<float>(std::exp(sum / total)), static_cast<float>(std::exp(level / total))};
 	}
 }

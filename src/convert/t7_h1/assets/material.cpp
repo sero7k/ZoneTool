@@ -114,23 +114,6 @@ namespace zonetool::t7::converter::h1::material
 			return entry->second;
 		}
 
-		const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
-		{
-			const auto find = [&](const std::uint32_t hash)
-			{
-				const auto end = asset->textureTable + asset->textureCount;
-				const auto texture = std::find_if(asset->textureTable, end, [&](const MaterialTextureDef& def) { return def.nameHash == hash; });
-				return texture == end ? nullptr : texture;
-			};
-
-			if (const auto* texture = find(hash_name(name)))
-			{
-				return texture;
-			}
-
-			return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;
-		}
-
 		bool is_srgb(const DXGI_FORMAT format)
 		{
 			return DirectX::IsSRGB(format);
@@ -750,19 +733,50 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		dumped_materials.clear();
+		clear_effects();
 		techset::clear();
 		shaders.clear();
 		images.clear();
 	}
 
-	effect_material use_effect(const Material* asset, const FxElemDef*)
+	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
 	{
-		return {asset->name, effect_shading::lit};
+		const auto find = [&](const std::uint32_t hash)
+		{
+			const auto end = asset->textureTable + asset->textureCount;
+			const auto texture = std::find_if(asset->textureTable, end, [&](const MaterialTextureDef& def) { return def.nameHash == hash; });
+			return texture == end ? nullptr : texture;
+		};
+
+		if (const auto* texture = find(hash_name(name)))
+		{
+			return texture;
+		}
+
+		return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;
 	}
 
-	std::string use_flare(const GfxImage* image)
+	std::string use_image(const MaterialTextureDef* def)
 	{
-		return image->name;
+		return get_image(def);
+	}
+
+	bool is_srgb_image(const MaterialTextureDef* def)
+	{
+		return def && def->image && is_srgb(static_cast<DXGI_FORMAT>(def->image->format));
+	}
+
+	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler)
+	{
+		for (auto i = 0; i < asset->samplerCount; i++)
+		{
+			if (asset->samplerTable[i].nameHash == hash_name(sampler))
+			{
+				return get_sampler_state(asset->samplerTable[i].samplerState);
+			}
+		}
+
+		return get_sampler_state(0);
 	}
 
 	std::string use(const Material* asset, const std::string& name, const bool model)

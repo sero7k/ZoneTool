@@ -234,7 +234,7 @@ namespace zonetool::t7::converter::h1::effects
 			std::optional<material::effect_material> look;
 			for (const auto& visual : visuals(context.elem))
 			{
-				const auto one = visual.material ? material::use_effect(visual.material, context.elem) : material::effect_material{};
+				const auto one = visual.material ? material::use_effect(visual.material, context.elem, context.light_level) : material::effect_material{};
 				if (one.name.empty())
 				{
 					continue;

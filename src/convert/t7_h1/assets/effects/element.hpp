@@ -10,6 +10,7 @@ namespace zonetool::t7::converter::h1::effects
 		const FxElemDef* elem;
 		int index;
 		float light_scale; // hdrLightingFrac of the lit sprites
+		float light_level; // 0 when the effect has no place
 		utils::memory::allocator& allocator;
 	};
 

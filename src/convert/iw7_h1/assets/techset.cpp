@@ -1076,13 +1076,24 @@ namespace zonetool::iw7::converter::h1
 			target::material::dump(material);
 		}
 
-		std::string stock_zones::find_pixel_shader(const std::string& name)
+		std::string stock_zones::find_shader(const std::int32_t type, const std::string& name)
 		{
 			const auto& shaders = get_catalog_with_files().shaders;
-			const auto owner = shaders.find(shader_key(target::ASSET_TYPE_PIXELSHADER, name));
-			const auto* shader = owner == shaders.end() ? nullptr
-				: static_cast<const target::MaterialPixelShader*>(this->find(owner->second, target::ASSET_TYPE_PIXELSHADER, name));
-			return shader ? std::string(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize) : std::string();
+			const auto owner = shaders.find(shader_key(type, name));
+			auto* header = owner == shaders.end() ? nullptr : this->find(owner->second, type, name);
+			if (!header)
+			{
+				return {};
+			}
+
+			const auto read = [](const auto* shader) { return std::string(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize); };
+			return type == target::ASSET_TYPE_VERTEXSHADER ? read(static_cast<const target::MaterialVertexShader*>(header))
+				: read(static_cast<const target::MaterialPixelShader*>(header));
+		}
+
+		std::string stock_zones::find_pixel_shader(const std::string& name)
+		{
+			return this->find_shader(target::ASSET_TYPE_PIXELSHADER, name);
 		}
 
 		void stock_zones::dump_shaders(const target::MaterialTechniqueSet* techset)

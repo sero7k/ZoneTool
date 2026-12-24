@@ -383,13 +383,19 @@ namespace zonetool::t7::converter::h1::techset
 		};
 	}
 
-	const converted* get(const surface& source)
+	stock::stock_zones& get_zones()
 	{
 		if (!zones)
 		{
 			zones = std::make_unique<stock::stock_zones>();
 		}
 
+		return *zones;
+	}
+
+	const converted* get(const surface& source)
+	{
+		get_zones();
 		const std::string light = get_light_techset(source);
 		const auto name = std::format("{}_{:08x}", light, source.hash);
 		auto [entry, inserted] = techsets.try_emplace(name);
