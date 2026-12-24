@@ -84,6 +84,11 @@ namespace zonetool::t7::converter::h1::material
 			return {levels[0], 1.0f / std::max(levels[1] - levels[0], 0.0001f), levels[3] - levels[2], levels[2]};
 		}
 
+		float get_dissolve(const FxElemDef* elem) // 0x1414B40DA
+		{
+			return 1.0f / std::max(elem->alphaDissolve, 1.0f / 256.0f);
+		}
+
 		float peak_intensity(const FxElemDef* elem)
 		{
 			auto peak = 0.0f;
@@ -121,7 +126,10 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.glow = 0.0f;
 				share = 0.0f;
+				return;
 			}
+
+			share = std::exp2(std::round(std::log2(share) * 8.0f) / 8.0f); // one material for places with nearly the same light
 		}
 
 		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend)
@@ -249,7 +257,7 @@ namespace zonetool::t7::converter::h1::material
 		look.dissolve = !is_cloud && elem->alphaDissolve != 1.0f;
 		look.additive = state && state->blend[0].rgbOp && state->blend[0].rgbDst == D3D11_BLEND_ONE;
 		result.additive = look.additive;
-		values.constants[effect_techset::effect_look] = {constants->desaturation, share, 1.0f / (share + 1.0f), elem->alphaDissolve};
+		values.constants[effect_techset::effect_look] = {constants->desaturation, share, 1.0f / (share + 1.0f), get_dissolve(elem)};
 		values.constants[effect_techset::effect_levels] = get_levels(constants->levels);
 		if (elem->falloffBeginAngle != elem->falloffEndAngle)
 		{
@@ -259,8 +267,6 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		result.name = write(source->name, look, values);
-		ZONETOOL_INFO("Effect material \"%s\": %s, blend %u %u, light %g, glow %g, share %g, dissolve %g, feather %g", result.name.data(), name.data(),
-			state ? state->blend[0].rgbSrc : 0u, state ? state->blend[0].rgbDst : 0u, light, result.glow, share, elem->alphaDissolve, elem->zFeather);
 		if (name.contains("specular"))
 		{
 			ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted", source->name);

@@ -1,8 +1,10 @@
 #include <std_include.hpp>
 #include "material.hpp"
 #include "techset.hpp"
+#include "shader_join/unlit_surface.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
+#include <iw7_h1/assets/material/state_bits.hpp>
 #include <t7_iw7/include.hpp>
 #include <t7_iw7/forward_surface.hpp>
 #include <t7_iw7/map_common.hpp>
@@ -11,6 +13,7 @@
 #include <t7_iw7/assets/world_material_bake.hpp>
 
 #include <DirectXTex.h>
+#include <d3d11.h>
 #include <utils/cryptography.hpp>
 
 namespace zonetool::t7::converter::h1::material
@@ -33,6 +36,7 @@ namespace zonetool::t7::converter::h1::material
 		};
 
 		constexpr auto resolved_normal = "resolvedNormal";
+		constexpr auto exposed_glow = 0.25f; // a shader without relHDRExposure, as in t7_iw7
 
 		struct source_shader
 		{
@@ -41,6 +45,7 @@ namespace zonetool::t7::converter::h1::material
 			bool alpha_test;
 			bool emission;
 			bool only_emission;
+			bool unlit; // no light and no debug overrides
 		};
 
 		struct draw
@@ -92,7 +97,32 @@ namespace zonetool::t7::converter::h1::material
 			return entry->second;
 		}
 
-		const source_shader& get_forward_shader(const MaterialPixelShader* shader)
+		shader_join::unlit_blend get_unlit_blend(const MaterialTechnique* technique)
+		{
+			const auto& blend = technique->stateMap->blend[0];
+			const auto scales_color = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
+			if (!blend.rgbOp || blend.rgbDst == D3D11_BLEND_ZERO)
+			{
+				return shader_join::unlit_blend::opaque;
+			}
+
+			if (blend.rgbDst == D3D11_BLEND_ONE)
+			{
+				return scales_color ? shader_join::unlit_blend::additive_alpha : shader_join::unlit_blend::additive;
+			}
+
+			return scales_color ? shader_join::unlit_blend::alpha : shader_join::unlit_blend::premultiplied;
+		}
+
+		bool is_unlit(const Material* asset, const shader_eval::program& program)
+		{
+			return !bake::bo3_template(asset).starts_with("sky") && std::ranges::all_of(program.bindings(), [&](const shader_eval::binding_desc& binding)
+			{
+				return binding.input_type != binding_structured && (binding.input_type != binding_texture || material::find_texture(asset, binding.name));
+			});
+		}
+
+		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
 		{
 			const auto [entry, inserted] = shaders.try_emplace(shader);
 			if (inserted)
@@ -100,8 +130,20 @@ namespace zonetool::t7::converter::h1::material
 				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
 				if (cut.bytecode.empty())
 				{
-					shaders.erase(entry);
-					throw std::runtime_error("forward shader: " + cut.reason);
+					const std::string source(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
+					auto program = shader_eval::program::parse(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+					if (!is_unlit(asset, *program))
+					{
+						shaders.erase(entry);
+						throw std::runtime_error("forward shader: " + cut.reason);
+					}
+
+					entry->second.program = std::move(program);
+					entry->second.bytecode = shader_join::make_unlit_surface(source, get_unlit_blend(technique));
+					entry->second.emission = true;
+					entry->second.only_emission = true;
+					entry->second.unlit = true;
+					return entry->second;
 				}
 
 				entry->second.program = shader_eval::program::parse(cut.bytecode.data(), cut.bytecode.size());
@@ -300,6 +342,11 @@ namespace zonetool::t7::converter::h1::material
 
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> get_fixed_constants(const source_shader& shader)
 		{
+			constexpr auto unlit_constants = std::to_array<fixed_constant>(
+			{
+				{"LightingGlobals", "fogConstants", 0.0f},
+				{"PerSceneConsts", "relHDRExposure", 1.0f},
+			});
 			constexpr auto constants = std::to_array<fixed_constant>(
 			{
 				{"LightingGlobals", "weather", 0.0f},
@@ -317,7 +364,7 @@ namespace zonetool::t7::converter::h1::material
 			});
 
 			std::map<std::pair<std::uint32_t, std::uint32_t>, float> result;
-			for (const auto& constant : constants)
+			for (const auto& constant : shader.unlit ? std::span<const fixed_constant>(unlit_constants) : std::span<const fixed_constant>(constants))
 			{
 				const auto* binding = shader.program->find_binding(constant.buffer, binding_buffer);
 				const auto* desc = binding ? shader.program->find_cbuffer(constant.buffer) : nullptr;
@@ -621,7 +668,7 @@ namespace zonetool::t7::converter::h1::material
 				throw std::runtime_error("no H1 light shader takes the surface");
 			}
 
-			if (constants.empty())
+			if (constants.empty() && shader.program->find_cbuffer("$Globals"))
 			{
 				throw std::runtime_error("the material has no constant buffer");
 			}
@@ -630,7 +677,9 @@ namespace zonetool::t7::converter::h1::material
 			{
 				const auto offset = get_falloff(shader);
 				const auto falloff = offset ? read_falloff(constants, *offset) : std::array<float, 2>{};
-				const vec4_t row{map::bo3_light_scale, map::bo3_light_scale * bake::get_rel_hdr_exposure(asset), falloff[0], falloff[1]};
+				const auto relative_glow = map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
+				const auto writes_exposed = shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
+				const vec4_t row{writes_exposed ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
 				constants.resize(techset->constant_rows * sizeof(row));
 				std::memcpy(constants.data() + constants.size() - sizeof(row), &row, sizeof(row));
 			}
@@ -655,8 +704,34 @@ namespace zonetool::t7::converter::h1::material
 			converted_materials++;
 		}
 
+		void write_invisible(const std::string& name)
+		{
+			target::MaterialTechniqueSet techset{};
+			techset.name = "t7_invisible";
+			target::techset::dump(&techset);
+
+			target::Material material{};
+			material.info.name = name.data();
+			material.info.sortKey = target::MTL_SORTKEY_DECAL_STATIC;
+			material.cameraRegion = target::CAMERA_REGION_NONE;
+			material.techniqueSet = &techset;
+			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
+			std::ranges::fill(material.constantBufferIndex, static_cast<unsigned char>(0xFF));
+			target::material::dump(&material);
+			stage::material::dump_statebits_map(techset.name, name, {stage::material::default_state()});
+			stage::add_csv_row("techset", techset.name);
+			stage::add_csv_row("material", name);
+		}
+
 		bool convert(const Material* asset, const std::string& name, const bool model)
 		{
+			if (surface_shader::writes_only_normal(asset))
+			{
+				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
+				write_invisible(name);
+				return true;
+			}
+
 			if (const auto surface = surface_shader::find(asset))
 			{
 				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
@@ -665,7 +740,7 @@ namespace zonetool::t7::converter::h1::material
 
 			if (const auto lit = surface_shader::find_forward(asset))
 			{
-				const auto& shader = get_forward_shader(lit->shader);
+				const auto& shader = get_forward_shader(asset, lit->shader, asset->techniqueSet->techniques[lit->technique]);
 				if (lit->additive && !shader.only_emission)
 				{
 					return false;

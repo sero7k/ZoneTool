@@ -270,8 +270,6 @@ namespace zonetool::t7::converter::h1::effect_techset
 
 			zones.dump_shaders(stock);
 			target::techset::dump(result);
-			ZONETOOL_INFO("Effect techset \"%s\": stock material \"%s\", sort key %u, camera region %u, game flags 0x%X, state flags 0x%X", name.data(),
-				material->name, material->info.sortKey, material->cameraRegion, material->info.gameFlags, material->stateFlags);
 			return {result, material};
 		}
 
