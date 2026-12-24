@@ -1,0 +1,206 @@
+#include <std_include.hpp>
+#include "surfaces.hpp"
+
+#include <t7_iw7/assets/volume_decals.hpp>
+#include <t7_iw7/assets/world_material.hpp>
+#include <t7_iw7/assets/world_material_bake.hpp>
+
+namespace zonetool::t7::converter::h1::gfxworld
+{
+	namespace
+	{
+		namespace bake = zonetool::t7::converter::iw7::world_material::bake;
+		namespace volume_decals = zonetool::t7::converter::iw7::volume_decals;
+
+		constexpr auto material_casts_shadow = 0x40u;
+		constexpr auto surface_casts_shadow = 1;
+		constexpr auto decal_cell_size = 1024.0f;
+
+		void unpack_unit_vector(const std::uint32_t packed, float* out)
+		{
+			auto length = 0.0f;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				out[axis] = (static_cast<float>((packed >> (axis * 10)) & 0x3FF) - 512.0f) / 511.0f;
+				length += out[axis] * out[axis];
+			}
+
+			length = std::sqrt(length);
+			for (auto axis = 0; axis < 3 && length > 0.0f; axis++)
+			{
+				out[axis] /= length;
+			}
+		}
+
+		target::GfxWorldVertex convert_vertex(const world_vertex_position& position, const world_vertex_attributes& attributes)
+		{
+			float normal[3], tangent[3];
+			unpack_unit_vector(attributes.normal, normal);
+			unpack_unit_vector(attributes.tangent, tangent);
+			auto vertex = make_vertex(position.xyz, attributes.uv, normal, tangent, (attributes.tangent >> 30) > 1 ? 1.0f : -1.0f);
+			std::memcpy(vertex.color.array, attributes.color, sizeof(attributes.color));
+			return vertex;
+		}
+
+		void convert_geometry(const GfxWorld* world, const srfTriangles_t& tris, world_surface& surface)
+		{
+			const auto* positions = reinterpret_cast<const world_vertex_position*>(world->draw.vd0.data + tris.vertexDataOffset0);
+			const auto* attributes = reinterpret_cast<const world_vertex_attributes*>(world->draw.vd1.data + tris.vertexDataOffset1);
+			const auto first_vertex = static_cast<unsigned int>(tris.vertexDataOffset0) / static_cast<unsigned int>(sizeof(world_vertex_position));
+			std::unordered_map<unsigned short, unsigned short> new_index;
+			surface.indices.reserve(tris.triCount * 3u);
+			for (const auto index : std::span(world->draw.indices + tris.baseIndex, tris.triCount * 3u))
+			{
+				if (first_vertex + index >= world->draw.vertexCount)
+				{
+					ZONETOOL_FATAL("GfxWorld \"%s\": a surface of \"%s\" reads vertex %u of %u", world->name, surface.material.data(), first_vertex + index,
+						world->draw.vertexCount);
+				}
+
+				const auto [entry, added] = new_index.try_emplace(index, static_cast<unsigned short>(surface.vertices.size()));
+				if (added)
+				{
+					surface.vertices.emplace_back(convert_vertex(positions[index], attributes[index]));
+				}
+
+				surface.indices.emplace_back(entry->second);
+			}
+		}
+
+		bool casts_shadow(const Material* material, std::unordered_map<const Material*, bool>& known)
+		{
+			const auto [entry, added] = known.try_emplace(material);
+			if (added)
+			{
+				entry->second = (material->info.gameFlags & material_casts_shadow) && !bake::shadow_discarded(material);
+			}
+
+			return entry->second;
+		}
+
+		std::string_view get_base_name(const std::string_view name)
+		{
+			return name.substr(name.find('/') + 1);
+		}
+
+		void add_decal(world_surface& surface, const volume_decals::projected& decal)
+		{
+			const auto first = static_cast<unsigned short>(surface.vertices.size());
+			for (const auto& source : decal.verts)
+			{
+				auto vertex = make_vertex(source.xyz, source.uv, decal.normal, decal.tangent, decal.binormal_sign);
+				vertex.color.array[3] = source.alpha;
+				surface.vertices.emplace_back(vertex);
+			}
+
+			for (const auto index : decal.indices)
+			{
+				surface.indices.emplace_back(static_cast<unsigned short>(first + index));
+			}
+		}
+	}
+
+	void add_surfaces(world_build& build)
+	{
+		const auto* world = build.source.gfx_world;
+		std::unordered_map<const Material*, bool> shadow_materials;
+		for (auto model = 0; model < world->modelCount; model++)
+		{
+			const auto& brush = world->models[model];
+			for (auto i = 0u; i < brush.surfaceCount; i++)
+			{
+				const auto index = brush.startSurfIndex + i;
+				if (index >= static_cast<unsigned int>(world->surfaceCount))
+				{
+					ZONETOOL_FATAL("GfxWorld \"%s\": brush model %d has surface %u of %d", world->name, model, index, world->surfaceCount);
+				}
+
+				const auto& source = world->dpvs.surfaces[index];
+				if (!source.material || !source.tris.triCount)
+				{
+					continue;
+				}
+
+				world_surface surface{};
+				surface.material = source.material->name;
+				surface.source_material = source.material;
+				surface.source_surface = index;
+				surface.brush_model = static_cast<unsigned int>(model);
+				surface.casts_sun_shadow = (source.flags & surface_casts_shadow) && casts_shadow(source.material, shadow_materials);
+				convert_geometry(world, source.tris, surface);
+				build.surfaces.emplace_back(std::move(surface));
+			}
+		}
+	}
+
+	void add_volume_decals(world_build& build)
+	{
+		const auto* world = build.source.gfx_world;
+		std::map<std::string_view, const Material*> materials;
+		for (const auto& decal : std::span(world->volumeDecals, world->volumeDecalCount))
+		{
+			if (decal.material)
+			{
+				materials.emplace(get_base_name(decal.material->name), decal.material);
+			}
+		}
+
+		volume_decals::prepare(world);
+		std::map<std::tuple<std::string, int, int, int>, world_surface> surfaces; // near decals of one material share a surface
+		const auto finish = [&](world_surface& surface)
+		{
+			if (!surface.indices.empty())
+			{
+				build.surfaces.emplace_back(std::exchange(surface, {}));
+			}
+		};
+
+		for (const auto& decal : volume_decals::build(world))
+		{
+			const auto* material = materials.at(get_base_name(decal.material->name));
+			const auto get_cell = [&](const int axis) { return static_cast<int>(std::floor(decal.origin[axis] / decal_cell_size)); };
+			auto& surface = surfaces[{material->name, get_cell(0), get_cell(1), get_cell(2)}];
+			constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
+			if (surface.vertices.size() + decal.verts.size() > limit || surface.indices.size() + decal.indices.size() > limit * 3)
+			{
+				finish(surface);
+			}
+
+			surface.material = material->name;
+			surface.source_material = material;
+			add_decal(surface, decal);
+		}
+
+		for (auto& surface : surfaces | std::views::values)
+		{
+			finish(surface);
+		}
+	}
+
+	target::Bounds get_bounds(const world_surface& surface)
+	{
+		target::Bounds result{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			const auto [min, max] = std::ranges::minmax(surface.vertices | std::views::transform([&](const target::GfxWorldVertex& vertex) { return vertex.xyz[axis]; }));
+			result.midPoint[axis] = (min + max) * 0.5f;
+			result.halfSize[axis] = (max - min) * 0.5f;
+		}
+
+		return result;
+	}
+
+	float get_max_edge_length(const world_surface& surface)
+	{
+		auto result = 0.0f;
+		for (auto i = 0u; i < surface.indices.size(); i++)
+		{
+			const auto next = i % 3 == 2 ? i - 2 : i + 1;
+			const auto& a = surface.vertices[surface.indices[i]].xyz;
+			const auto& b = surface.vertices[surface.indices[next]].xyz;
+			result = std::max(result, std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+		}
+
+		return result;
+	}
+}
