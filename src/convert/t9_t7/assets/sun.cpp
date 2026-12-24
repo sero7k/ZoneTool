@@ -1321,10 +1321,10 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto heights = mapents::find_spawn_heights(entities);
-			if (heights && maxs[2] - mins[2] > 5 * reach) // no camera is that far above or below the players
+			if (heights && maxs[2] - mins[2] > 4 * reach) // no player is that far above or below
 			{
-				mins[2] = std::max(mins[2], (*heights)[0] - reach);
-				maxs[2] = std::min(maxs[2], (*heights)[1] + reach);
+				mins[2] = std::max(mins[2], (*heights)[0] - reach / 2);
+				maxs[2] = std::min(maxs[2], (*heights)[1] + reach / 2);
 			}
 
 			std::vector<exposure::triangle> triangles;
