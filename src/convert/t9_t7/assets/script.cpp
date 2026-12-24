@@ -423,7 +423,9 @@ function main()
 {{
 {4}	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{5}
+	SetDvar( "compassmaxrange", "2100" );
+	SetDvar( "doublejump_enabled", 0 );
+	SetDvar( "wallrun_enabled", 0 );{1}{2}{3}{5}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
 			groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
