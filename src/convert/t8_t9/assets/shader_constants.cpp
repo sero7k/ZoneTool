@@ -49,11 +49,17 @@ namespace zonetool::t8::converter::t9::shader_constants
 				: shader_(method.shaderSet->programs[1]->bytecode, method.shaderSet->programs[1]->bytecodeSize, material_buffer)
 			{
 				const auto pixel_texture = 0x101u;
+				const auto pixel_code_texture = 0x401u;
+				const auto resolved_scene = 0xEu;
 				for (auto i = 0; method.args && i < method.argCounts[0] + method.argCounts[1]; i++)
 				{
 					if ((method.args[i].type & 0xFFFF) == pixel_texture)
 					{
 						this->slots_[method.args[i].type >> 16 & 0xFF] = method.args[i].value;
+					}
+					else if ((method.args[i].type & 0xFFFF) == pixel_code_texture && method.args[i].value == resolved_scene)
+					{
+						this->scene_ = method.args[i].type >> 16 & 0xFF;
 					}
 				}
 			}
@@ -75,6 +81,7 @@ namespace zonetool::t8::converter::t9::shader_constants
 						break;
 					case value_kind::sample:
 						this->find_scale(entry);
+						this->find_distortion(entry);
 						break;
 					default:
 						break;
@@ -111,11 +118,18 @@ namespace zonetool::t8::converter::t9::shader_constants
 			std::map<std::uint32_t, std::uint32_t> slots_; // texture register to the hash of its name
 			std::map<std::string, std::vector<std::optional<std::uint32_t>>> found_;
 			std::set<std::uint32_t> flat_gloss_;
+			std::optional<std::uint32_t> scene_; // texture register
 			bool has_color_specular_ = false;
 
 			const value& get(const std::uint32_t index) const
 			{
 				return this->shader_.values[index];
+			}
+
+			bool is_color(const std::uint32_t index) const
+			{
+				const auto& entry = this->get(index);
+				return entry.kind == value_kind::sample && this->slots_.contains(entry.index) && this->slots_.at(entry.index) == color_slot;
 			}
 
 			const slot_names* find_slot(const std::uint32_t index) const
@@ -209,13 +223,7 @@ namespace zonetool::t8::converter::t9::shader_constants
 				}
 
 				const auto* constant = this->find_operand(entry, value_kind::constant);
-				const auto reads_color = [this](const std::uint32_t index)
-				{
-					const auto& part = this->get(index);
-					return part.kind == value_kind::sample && this->slots_.contains(part.index) && this->slots_.at(part.index) == color_slot;
-				};
-
-				if (constant && !constant->negative && std::ranges::any_of(this->shader_.find_all(static_cast<std::uint32_t>(&entry - this->shader_.values.data())), reads_color))
+				if (constant && !constant->negative && std::ranges::any_of(this->shader_.find_all(static_cast<std::uint32_t>(&entry - this->shader_.values.data())), [this](const std::uint32_t child) { return this->is_color(child); }))
 				{
 					this->found_["skyScale"] = {constant->index};
 				}
@@ -311,6 +319,29 @@ namespace zonetool::t8::converter::t9::shader_constants
 								this->set(slot->range, 2, 0, low->index);
 								this->set(slot->range, 2, 1, high.index);
 							}
+						}
+					}
+				}
+			}
+
+			void find_distortion(const value& entry) // PS of techset 6aae01c8ade153ce
+			{
+				if (entry.index != this->scene_)
+				{
+					return;
+				}
+
+				for (const auto operand : entry.operands)
+				{
+					for (const auto index : this->shader_.find_all(operand))
+					{
+						const auto& part = this->get(index);
+						const auto* constant = part.kind == value_kind::multiply ? this->find_operand(part, value_kind::constant) : nullptr;
+						const auto children = constant ? this->shader_.find_all(index) : std::vector<std::uint32_t>{};
+						const auto color = std::ranges::find_if(children, [this](const std::uint32_t child) { return this->is_color(child); });
+						if (color != children.end())
+						{
+							this->set("distortionScale", 2, this->get(*color).component, constant->index);
 						}
 					}
 				}
