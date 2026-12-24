@@ -2313,6 +2313,71 @@ namespace zonetool::t9::converter::t7::sun
 			bank.worldfogskysize = 65000.0f;
 		}
 
+		struct fog_layer // one exponent with a start, all that BO3 has
+		{
+			float density;
+			float start;
+			float medium_share; // of the light
+			float ground_share;
+		};
+
+		fog_layer join_fog(const float medium, const float ground, const float ground_start)
+		{
+			const auto both = medium + ground;
+			const auto start = std::max(ground_start, 0.0f);
+			if (both <= 0.0f || ground <= 0.0f || start <= 0.0f)
+			{
+				const auto share = both > 0.0f ? medium / both : 0.0f;
+				return {both, 0.0f, share, 1.0f - share};
+			}
+
+			std::array<float, 15> distances{}; // 64 to 8192 units
+			std::array<float, distances.size()> passed{};
+			for (auto i = 0u; i < distances.size(); i++)
+			{
+				distances[i] = 64.0f * std::exp2(static_cast<float>(i) * 0.5f);
+				passed[i] = std::exp2(-distances[i] * medium - std::max(distances[i] - start, 0.0f) * ground);
+			}
+
+			const auto get_passed = [&](const fog_layer& layer, const float distance) { return std::exp2(-std::max(distance - layer.start, 0.0f) * layer.density); };
+			fog_layer best{};
+			auto best_error = std::numeric_limits<float>::max();
+			for (auto i = 0; i <= 32; i++)
+			{
+				for (auto k = 0; k <= 64; k++)
+				{
+					const fog_layer layer{medium + ground * static_cast<float>(k) / 64.0f, start * static_cast<float>(i) / 32.0f};
+					auto error = 0.0f;
+					for (auto d = 0u; d < distances.size(); d++)
+					{
+						const auto difference = get_passed(layer, distances[d]) - passed[d];
+						error += difference * difference;
+					}
+
+					if (error < best_error)
+					{
+						best_error = error;
+						best = layer;
+					}
+				}
+			}
+
+			auto weight = 0.0f;
+			for (auto d = 0u; d < distances.size(); d++)
+			{
+				const auto fogged = 1.0f - get_passed(best, distances[d]);
+				const auto before = std::exp2(-std::min(distances[d], start) * medium);
+				const auto behind = before - passed[d];
+				best.medium_share += fogged * (1.0f - before + behind * medium / both);
+				best.ground_share += fogged * behind * ground / both;
+				weight += fogged * fogged;
+			}
+
+			best.medium_share /= weight;
+			best.ground_share /= weight;
+			return best;
+		}
+
 		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
 		{
 			const auto* ground = state.unknown7CC; // TODO: hint: start distance, base height, distance scale, fall-off, unknown, sky fall-off, sky floor, colour rgb
@@ -2329,15 +2394,17 @@ namespace zonetool::t9::converter::t7::sun
 			float mie[3]{};
 			float rayleigh[3]{};
 			auto inscatter = 0.0f;
+			auto start = 0.0f;
 			for (auto c = 0; c < 3; c++)
 			{
 				extinction[c] = medium[4 + c] + medium[8 + c];
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
-				const auto share = extinction[c] > 0.0f ? extinction[c] / (extinction[c] + ground_density) : 0.0f;
-				const auto ambient = share * albedo * (1.0f - medium[15]) * medium[12 + c] + (1.0f - share) * ground[7 + c];
-				mie[c] = share * albedo * sun_light[c] * medium[11] * get_look().sun_haze;
+				const auto layer = join_fog(extinction[c], ground_density, ground[0]);
+				const auto ambient = layer.medium_share * albedo * (1.0f - medium[15]) * medium[12 + c] + layer.ground_share * ground[7 + c];
+				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * get_look().sun_haze;
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
-				extinction[c] += ground_density;
+				extinction[c] = layer.density;
+				start += layer.start / 3.0f;
 				inscatter += mie[c] / 3.0f;
 			}
 
@@ -2365,6 +2432,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto g = medium[7];
+			bank.basedist = start;
 			bank.halfdist = std::numbers::ln2_v<float> * total / mean_extinction;
 			bank.baseheight = std::min(medium[0], 0.0f);
 			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
@@ -2398,7 +2466,7 @@ namespace zonetool::t9::converter::t7::sun
 
 			set_fog_off(volume.bank[3]);
 			const auto& bank = volume.bank[0];
-			ZONETOOL_INFO("gfxworld \"%s\": fog halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g", map_name.data(), bank.halfdist,
+			ZONETOOL_INFO("gfxworld \"%s\": fog from %g halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g", map_name.data(), bank.basedist, bank.halfdist,
 				bank.halfheight, bank.atmospherehazedensity, bank._atmospherehazecolor[0], bank._atmospherehazecolor[1], bank._atmospherehazecolor[2], bank._atmospherefogcolor[0],
 				bank._atmospherefogcolor[1], bank._atmospherefogcolor[2], bank.atmospherehazespread, bank.atmosphereinscatterstrength);
 		}
