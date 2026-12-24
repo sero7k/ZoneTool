@@ -1259,7 +1259,8 @@ namespace zonetool::t8
 	{
 		XHash name;
 		XHash unknown10;
-		std::uint64_t unknown20;
+		std::uint32_t flags; // the T9 MaterialTechniqueSetFlags
+		std::uint32_t unknown24;
 		MaterialTechnique* techniques[16];
 	};
 
@@ -1320,7 +1321,9 @@ namespace zonetool::t8
 		MaterialPhysicalData physicalData;
 		std::uint8_t textureCount;
 		std::uint8_t samplerCount;
-		char unknown132[0x6];
+		char unknown132;
+		std::uint8_t drawList; // the T9 MaterialDrawList
+		char unknown134[0x4];
 	};
 
 	struct XModelMeshMaterials
@@ -1423,7 +1426,12 @@ namespace zonetool::t8
 		XModelMeshMaterials* meshMaterials;
 		std::uint8_t (*extents)[0x30];
 		std::uint32_t lodCount;
-		char unknownCC[0x74];
+		float averageTriArea[8];
+		char unknownEC[0x20];
+		float mins[3];
+		float maxs[3];
+		float radius;
+		char unknown128[0x18];
 		std::uint32_t collisionSurfaceCount;
 		std::uint16_t cosmeticBoneCount;
 		char unknown146[0x4];
@@ -1495,10 +1503,22 @@ namespace zonetool::t8
 		char unknownB4[0x8];
 		float cosHalfFovOuter;
 		float feather;
-		float reflectorEfficiency;
+		char unknownC4[0x8];
 		float radius;
-		float fade;
-		char unknownD0[0x188];
+		char unknownD0[0x8];
+		float emitterSize[2];
+		float boxMax[3];
+		float boxMin[3];
+		float boxMaxRamp[3];
+		float boxMinRamp[3];
+		char unknown110[0x18];
+		float cookieTransform[2][4];
+		char unknown148[0x6C];
+		std::uint32_t lightStateMask;
+		char unknown1B8[0x18];
+		float boundsMin[3];
+		float boundsMax[3];
+		char unknown1E8[0x70];
 	};
 
 	assert_sizeof(ComPrimaryLight, 0x258);
@@ -1633,7 +1653,7 @@ namespace zonetool::t8
 		float unknownA8[4];
 		Material* material;
 		Material* forwardMaterial;
-		std::uint32_t unknownC8;
+		std::uint32_t decalSort;
 		std::uint32_t targetName;
 		std::uint64_t unknownD0;
 	};
@@ -3698,52 +3718,18 @@ namespace zonetool::t8
 
 	assert_sizeof(LightingUnknown18Unknown10E0Unknown20, 0x30);
 
-	struct LightingUnknown18Unknown10E0
-	{
-		std::uint64_t unknown8Count;
-		GfxImage** unknown8;
-		std::uint8_t (*unknown10)[0x144];
-		std::uint8_t (*unknown18)[0x25C];
-		LightingUnknown18Unknown10E0Unknown20 unknown20;
-		std::uint32_t unknown10Count;
-		std::uint32_t unknown18Count;
-	};
-
-	assert_sizeof(LightingUnknown18Unknown10E0, 0x58);
-
-	struct LightingUnknown18Unknown1240Unknown18
+	struct LightingPixelData
 	{
 		XHash name;
-		char unknown10[0x29];
+		std::uint64_t streamKey;
+		char unknown18[0x21];
 		bool streaming;
 		char unknown3A[0x2];
-		std::uint32_t unknown40Count;
-		std::uint8_t* unknown40;
+		std::uint32_t size;
+		std::uint8_t* data;
 	};
 
-	assert_sizeof(LightingUnknown18Unknown1240Unknown18, 0x48);
-
-	struct LightingUnknown18Unknown1240
-	{
-		GfxImage* unknown0;
-		GfxImage* unknown8;
-		GfxImage* unknown10;
-		LightingUnknown18Unknown1240Unknown18* unknown18;
-		std::uint64_t unknown28Count;
-		std::uint32_t* unknown28;
-	};
-
-	assert_sizeof(LightingUnknown18Unknown1240, 0x30);
-
-	struct LightingUnknown18Unknown1308
-	{
-		XModel* unknown0;
-		char unknown8[0x10];
-		GfxImage* unknown18;
-		Klf* unknown20;
-	};
-
-	assert_sizeof(LightingUnknown18Unknown1308, 0x28);
+	assert_sizeof(LightingPixelData, 0x48);
 
 	struct LightingUnknown18Unknown13A8Unknown8Unknown40
 	{
@@ -3784,23 +3770,118 @@ namespace zonetool::t8
 
 	assert_sizeof(LightingUnknown18Unknown13A8, 0x40);
 
-	struct LightingUnknown18
+	struct LightingAtmosphere
 	{
-		char unknown0[0xEA0];
+		float unitsToMeters;
+		float groundRadius;
+		float topRadius;
+		float altitudeOffset;
+		char unknown10[0x10];
+		float rayleighHeight;
+		float mieHeight;
+		char unknown28[0xA4];
+		float rayleighExtinction[9];
+		float mieExtinction;
+		char unknownF4[0x28];
+		float wavelengthToXyz[9][3];
+		float xyzToRgb[3][3];
+	};
+
+	assert_sizeof(LightingAtmosphere, 0x1AC);
+
+	struct LightingState // the BO3 GfxGlobalLightSettings with the air of T9
+	{
+		float sunPitch;
+		float sunYaw;
+		float sunColor[3];
+		float sunIntensity;
+		float sunSpecularScale;
+		float sunPenumbra;
+		char skyboxModel[64];
+		bool sunShadow;
+		char unknown61[0x7];
+		float exposureBias;
+		float exposureEvMin;
+		float exposureEvMax;
+		char unknown74[0x88];
+		LightingAtmosphere air;
+		float medium[17]; // height, fall-off, distance, samples, scattering, g, absorption, sun factor, ambient, ambient cut
+		char unknown2EC[0x50];
+		float groundFog[10]; // start, height, distance, fall-off, unknown, sky fall-off, sky floor, colour
+		char unknown364[0x30];
+	};
+
+	assert_sizeof(LightingState, 0x394);
+
+	struct LightingReflectionProbe
+	{
+		float exposure;
+		float avgCubeColor[3];
+		float volumeCoordMul[3];
+		float volumeCoordAdd[3];
+		std::uint16_t firstBlend;
+		std::uint16_t numBlends;
+		std::uint8_t config[0x108];
+		float exploderFade[2];
+		bool exploderDisabled[2];
+		std::int32_t umbraId;
+	};
+
+	assert_sizeof(LightingReflectionProbe, 0x144);
+
+	struct LightingProbeGroup
+	{
+		std::uint64_t imageCount;
+		GfxImage** images;
+		LightingReflectionProbe* probes;
+		std::uint8_t (*blends)[0x25C];
+		LightingUnknown18Unknown10E0Unknown20 occlusion;
+		std::uint32_t localProbeCount;
+		std::uint32_t blendCount;
+	};
+
+	assert_sizeof(LightingProbeGroup, 0x58);
+
+	struct LightingSky
+	{
+		XModel* model;
+		char unknown8[0x10];
+		GfxImage* image;
+		Klf* flare;
+	};
+
+	assert_sizeof(LightingSky, 0x28);
+
+	struct LightingProbeVolume
+	{
+		GfxImage* images[3];
+		LightingPixelData* pixelData;
+		std::uint64_t unknown28Count;
+		std::uint32_t* unknown28;
+	};
+
+	assert_sizeof(LightingProbeVolume, 0x30);
+
+	struct LightingVolume
+	{
+		char unknown0[0x10];
+		float sunShadowDistance;
+		char unknown14[0x3C];
+		LightingState states[4];
 		LightingUnknown18UnknownEA0 unknownEA0[4];
 		std::uint32_t unknown10A8Count;
 		char unknown10A4[0x4];
 		std::uint16_t* unknown10A8;
 		LightingUnknown18Unknown10E0Unknown20 unknown10B0;
-		LightingUnknown18Unknown10E0 unknown10E0[4];
-		LightingUnknown18Unknown1240 unknown1240[4];
+		LightingProbeGroup groups[4];
+		LightingProbeVolume probeVolumes[4];
 		char unknown1300[0x8];
-		LightingUnknown18Unknown1308 unknown1308[4];
+		LightingSky skies[4];
 		LightingUnknown18Unknown13A8 unknown13A8[4];
 		char unknown14A8[0x18];
 	};
 
-	assert_sizeof(LightingUnknown18, 0x14C0);
+	assert_sizeof(LightingVolume, 0x14C0);
 
 	struct LightingUnknown30
 	{
@@ -3864,9 +3945,9 @@ namespace zonetool::t8
 	struct Lighting
 	{
 		XHash name;
-		std::uint32_t unknown18Count;
+		std::uint32_t volumeCount;
 		char unknown14[0x4];
-		LightingUnknown18* unknown18;
+		LightingVolume* volumes;
 		std::uint32_t unknown28Count;
 		char unknown24[0x4];
 		std::uint8_t (*unknown28)[0x10];

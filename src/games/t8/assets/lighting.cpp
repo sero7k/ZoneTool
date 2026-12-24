@@ -37,30 +37,32 @@ namespace zonetool::t8
 			reader.read_array(value.unknown28, 3, value.unknown28Count);
 		}
 
-		void read_lighting_unknown18_unknown1240_unknown18(zone_reader& reader, LightingUnknown18Unknown1240Unknown18& value)
+		void read_lighting_unknown18_unknown1240_unknown18(zone_reader& reader, LightingPixelData& value)
 		{
 			reader.push_stream(value.streaming ? XFILE_BLOCK_STREAMER : XFILE_BLOCK_PHYSICAL);
-			reader.read_array(value.unknown40, value.streaming ? 0xFFFF : 0x7FFF, value.unknown40Count);
+			reader.read_array(value.data, value.streaming ? 0xFFFF : 0x7FFF, value.size);
 			reader.pop_stream();
 		}
 
-		void read_lighting_unknown18_unknown1240(zone_reader& reader, LightingUnknown18Unknown1240& value)
+		void read_lighting_unknown18_unknown1240(zone_reader& reader, LightingProbeVolume& value)
 		{
-			reader.read_asset(ASSET_TYPE_IMAGE, value.unknown0);
-			reader.read_asset(ASSET_TYPE_IMAGE, value.unknown8);
-			reader.read_asset(ASSET_TYPE_IMAGE, value.unknown10);
-			if (const auto unknown18 = reader.read_array(value.unknown18, 7))
+			for (auto& image : value.images)
+			{
+				reader.read_asset(ASSET_TYPE_IMAGE, image);
+			}
+
+			if (const auto unknown18 = reader.read_array(value.pixelData, 7))
 			{
 				read_lighting_unknown18_unknown1240_unknown18(reader, *unknown18);
 			}
 			reader.read_array(value.unknown28, 1, value.unknown28Count);
 		}
 
-		void read_lighting_unknown18_unknown1308(zone_reader& reader, LightingUnknown18Unknown1308& value)
+		void read_lighting_unknown18_unknown1308(zone_reader& reader, LightingSky& value)
 		{
-			reader.read_asset(ASSET_TYPE_XMODEL, value.unknown0);
-			reader.read_asset(ASSET_TYPE_IMAGE, value.unknown18);
-			reader.read_asset(ASSET_TYPE_KLF, value.unknown20);
+			reader.read_asset(ASSET_TYPE_XMODEL, value.model);
+			reader.read_asset(ASSET_TYPE_IMAGE, value.image);
+			reader.read_asset(ASSET_TYPE_KLF, value.flare);
 		}
 
 		void read_lighting_unknown18_unknown13_a8(zone_reader& reader, LightingUnknown18Unknown13A8& value)
@@ -81,7 +83,7 @@ namespace zonetool::t8
 			reader.read_array(value.unknown38, 3, value.unknown38Count);
 		}
 
-		void read_lighting_unknown18(zone_reader& reader, LightingUnknown18& value)
+		void read_lighting_unknown18(zone_reader& reader, LightingVolume& value)
 		{
 			for (auto& entry : value.unknownEA0)
 			{
@@ -91,18 +93,18 @@ namespace zonetool::t8
 				}
 			}
 			reader.read_array(value.unknown10A8, 1, value.unknown10A8Count);
-			for (auto& entry : value.unknown10E0)
+			for (auto& entry : value.groups)
 			{
-				reader.read_array(entry.unknown10, 15, entry.unknown10Count + 1);
-				reader.read_array(entry.unknown18, 15, entry.unknown18Count);
-				read_lighting_unknown18_unknown10_e0_unknown20(reader, entry.unknown20);
-				reader.read_asset_array(ASSET_TYPE_IMAGE, entry.unknown8, entry.unknown8Count);
+				reader.read_array(entry.probes, 15, entry.localProbeCount + 1);
+				reader.read_array(entry.blends, 15, entry.blendCount);
+				read_lighting_unknown18_unknown10_e0_unknown20(reader, entry.occlusion);
+				reader.read_asset_array(ASSET_TYPE_IMAGE, entry.images, entry.imageCount);
 			}
-			for (auto& entry : value.unknown1240)
+			for (auto& entry : value.probeVolumes)
 			{
 				read_lighting_unknown18_unknown1240(reader, entry);
 			}
-			for (auto& entry : value.unknown1308)
+			for (auto& entry : value.skies)
 			{
 				read_lighting_unknown18_unknown1308(reader, entry);
 			}
@@ -141,10 +143,10 @@ namespace zonetool::t8
 
 	void lighting::read(zone_reader& reader, Lighting* asset)
 	{
-		const auto unknown18 = reader.read_array(asset->unknown18, 15, asset->unknown18Count);
-		for (auto i = 0ull; unknown18 && i < asset->unknown18Count; i++)
+		const auto volumes = reader.read_array(asset->volumes, 15, asset->volumeCount);
+		for (auto i = 0ull; volumes && i < asset->volumeCount; i++)
 		{
-			read_lighting_unknown18(reader, unknown18[i]);
+			read_lighting_unknown18(reader, volumes[i]);
 		}
 
 		reader.read_array(asset->unknown28, 3, asset->unknown28Count);

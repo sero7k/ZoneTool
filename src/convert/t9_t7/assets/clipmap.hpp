@@ -112,6 +112,17 @@ namespace zonetool::t9::converter::t7::clipmap
 	std::vector<mesh_brush> read_model_brushes(const XModel* model, unsigned int& skipped);
 	std::vector<ladder> find_ladders(const ClipMap* asset);
 	std::vector<collision_triangle> make_brush_faces(const mesh_brush& brush, std::uint16_t material);
+	struct collision_source
+	{
+		std::vector<collision_triangle> triangles;
+		std::vector<clip_material> materials;
+		std::vector<mesh_brush> world_brushes;
+		std::vector<std::vector<mesh_brush>> submodels; // brush model 1 and up
+		std::vector<zonetool::t7::cStaticModel_t> static_models;
+	};
+
+	std::vector<hull_plane> find_brush_planes(const mesh_brush& brush);
+	std::optional<ground_query> build(const collision_source& source, const std::string& map_name);
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
 		const std::vector<placed_models::placed_model>& models, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name);
 }

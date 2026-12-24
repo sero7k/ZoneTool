@@ -175,13 +175,6 @@ namespace zonetool::t9::converter::t7::clipmap
 			return planes;
 		}
 
-		std::vector<hull_plane> find_brush_planes(const mesh_brush& brush)
-		{
-			const auto& bounds = brush.bounds;
-			const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
-			return find_hull_planes(brush.points, 0.02 + extent * 1e-5);
-		}
-
 		void add_brush_face(const std::vector<vec3>& points, const vec3& normal, const float distance, const std::uint16_t material,
 			std::vector<collision_triangle>& triangles)
 		{
@@ -1189,19 +1182,8 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 		}
 
-		void add_submodel(submodel_collision& output, const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty,
-			unsigned int& hulls)
+		void add_submodel(submodel_collision& output, const std::vector<mesh_brush>& source_brushes)
 		{
-			auto source_brushes = read_mesh_brushes(mesh, table, skipped, empty);
-			if (source_brushes.empty())
-			{
-				if (auto hull = read_mesh_hull(mesh, table))
-				{
-					source_brushes.emplace_back(std::move(*hull)); // TODO: T9 triangle mesh as its convex hull
-					hulls++;
-				}
-			}
-
 			auto& model = output.models.emplace_back();
 			box bounds;
 			std::uint32_t contents = 0;
@@ -1234,6 +1216,22 @@ namespace zonetool::t9::converter::t7::clipmap
 			model.radius = std::sqrt(extent[0] * extent[0] + extent[1] * extent[1] + extent[2] * extent[2]);
 			model.leaf.brushContents = static_cast<target::contents_t>(contents);
 			model.leaf.leafBrushNode = static_cast<target::intptr_t_0>(output.nodes.size() - 1);
+		}
+
+		void add_submodel(submodel_collision& output, const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty,
+			unsigned int& hulls)
+		{
+			auto source_brushes = read_mesh_brushes(mesh, table, skipped, empty);
+			if (source_brushes.empty())
+			{
+				if (auto hull = read_mesh_hull(mesh, table))
+				{
+					source_brushes.emplace_back(std::move(*hull)); // TODO: T9 triangle mesh as its convex hull
+					hulls++;
+				}
+			}
+
+			add_submodel(output, source_brushes);
 		}
 
 		void fill_submodels(target::clipMap_t& converted, submodel_collision& output, const target::cmodel_t& world_model, utils::memory::allocator& allocator)
@@ -1345,6 +1343,13 @@ namespace zonetool::t9::converter::t7::clipmap
 		}
 
 		return ladders;
+	}
+
+	std::vector<hull_plane> find_brush_planes(const mesh_brush& brush)
+	{
+		const auto& bounds = brush.bounds;
+		const auto extent = std::max({bounds.max[0] - bounds.min[0], bounds.max[1] - bounds.min[1], bounds.max[2] - bounds.min[2]});
+		return find_hull_planes(brush.points, 0.02 + extent * 1e-5);
 	}
 
 	target::cplane_t make_plane(const hull_plane& source)
@@ -1611,6 +1616,120 @@ namespace zonetool::t9::converter::t7::clipmap
 		return true;
 	}
 
+	namespace
+	{
+		submodel_collision make_submodel_output() // the first plane, node and leaf are of the empty world node
+		{
+			submodel_collision output;
+			auto& node_plane = output.planes.emplace_back();
+			node_plane.normal[2] = 1.0f;
+			node_plane.type = 2;
+			output.nodes.emplace_back();
+			output.node_brushes.emplace_back();
+			return output;
+		}
+
+		std::optional<ground_query> write_clip_map(target::clipMap_t* converted, submodel_collision& submodel_output, std::vector<collision_triangle>& triangles,
+			const std::vector<collision_patch>& patches, std::vector<clip_material>& materials, const std::vector<mesh_brush>& world_brushes, const std::string& map_name,
+			utils::memory::allocator& allocator)
+		{
+			auto& info = converted->info;
+			fill_materials(info, materials, allocator);
+
+			converted->numLeafs = 2;
+			converted->leafs = allocator.allocate_array<target::cLeaf_t>(2);
+			collision_output output;
+			auto world_bounds = add_collision(output, triangles, patches, materials, converted->leafs[1]);
+			add_world_brushes(submodel_output, world_brushes, converted->leafs[1], world_bounds);
+			if (!world_bounds.empty())
+			{
+				std::ranges::copy(world_bounds.min, converted->leafs[1].mins);
+				std::ranges::copy(world_bounds.max, converted->leafs[1].maxs);
+			}
+
+			info.nuinds = static_cast<target::uint>(output.unique_indices.size());
+			info.uinds = copy_vector(output.unique_indices, allocator);
+
+			converted->numNodes = 1;
+			converted->nodes = allocator.allocate_array<target::cNode_t>(1);
+			converted->nodes[0].children[0] = -2;
+			converted->nodes[0].children[1] = -2;
+
+			converted->vertCount = static_cast<target::uint>(output.verts.size());
+			converted->verts = reinterpret_cast<target::vec3_t*>(copy_vector(output.verts, allocator));
+			converted->triCount = static_cast<int>(output.tri_verts.size());
+			converted->triIndices = copy_vector(output.tri_indices, allocator);
+			converted->triEdgeIsWalkable = make_walkable_edges(output, allocator);
+			converted->partitionCount = static_cast<int>(output.partitions.size());
+			converted->partitions = copy_vector(output.partitions, allocator);
+			converted->aabbTreeCount = static_cast<int>(output.aabb_trees.size());
+			converted->aabbTrees = copy_vector(output.aabb_trees, allocator);
+
+			target::cmodel_t world_model{};
+			if (!world_bounds.empty())
+			{
+				std::ranges::copy(world_bounds.min, world_model.mins);
+				std::ranges::copy(world_bounds.max, world_model.maxs);
+				world_model.radius = length(subtract(world_bounds.max, world_bounds.min)) * 0.5f;
+			}
+
+			fill_submodels(*converted, submodel_output, world_model, allocator);
+			converted->nodes[0].plane = &info.planes[0];
+			converted->mapEnts = allocator.allocate<target::MapEnts>();
+			converted->mapEnts->name = converted->name;
+			converted->box_brush = allocator.allocate<target::cbrush_t>();
+			const auto all_contents = static_cast<target::contents_t>(-1);
+			converted->box_brush->contents = all_contents;
+			std::fill_n(&converted->box_brush->axial_cflags[0][0], 6, all_contents);
+			std::fill_n(&converted->box_brush->axial_sflags[0][0], 6, -1);
+			converted->box_model.leaf.brushContents = all_contents;
+			std::fill_n(converted->box_model.leaf.mins, 3, FLT_MAX);
+			std::fill_n(converted->box_model.leaf.maxs, 3, -FLT_MAX);
+
+			ZONETOOL_INFO("clipmap \"%s\": %u brushes, %u sides, %zu brush nodes, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
+				static_cast<unsigned int>(info.numBrushes), info.numBrushSides, submodel_output.nodes.size(), output.aabb_trees.size(), output.partitions.size(), output.verts.size());
+			if (output.partitions.size() + info.numBrushes > 500000) // hunk of 15 MB, 2 bytes for each thread context (0x1420D83A0)
+			{
+				ZONETOOL_WARNING("clipmap \"%s\": %zu partitions and %u brushes can be too many for the BO3 hunk", map_name.data(), output.partitions.size(), static_cast<unsigned int>(info.numBrushes));
+			}
+
+			write_asset(target::ASSET_TYPE_CLIPMAP, converted, converted->name);
+			for (const auto& brush : world_brushes)
+			{
+				const auto faces = make_brush_faces(brush, get_material(materials, {0, brush.contents}));
+				triangles.insert(triangles.end(), faces.begin(), faces.end());
+			}
+
+			std::erase_if(triangles, [&](const collision_triangle& triangle)
+			{
+				return !(materials[triangle.material].contents & target::CONTENTS_PLAYER_MASK);
+			});
+
+			return ground_query(std::move(triangles));
+		}
+	}
+
+	std::optional<ground_query> build(const collision_source& source, const std::string& map_name)
+	{
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::clipMap_t>();
+		converted->name = allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name));
+		converted->isInUse = 1;
+		converted->numStaticModels = static_cast<target::uint>(source.static_models.size());
+		converted->staticModelList = copy_vector(source.static_models, allocator);
+
+		auto submodel_output = make_submodel_output();
+		for (const auto& submodel : source.submodels)
+		{
+			add_submodel(submodel_output, submodel);
+		}
+
+		auto triangles = source.triangles;
+		auto materials = source.materials;
+		dynents::convert(*converted, nullptr, allocator);
+		return write_clip_map(converted, submodel_output, triangles, make_mesh_patches(triangles), materials, source.world_brushes, map_name, allocator);
+	}
+
 	std::optional<ground_query> dump(const ClipMap* asset, const TerrainGfx* terrain, const std::vector<const ClipMapMesh*>& submodels,
 		const std::vector<placed_models::placed_model>& models, const std::optional<mapents::minimap_frame>& play_area, const std::string& map_name)
 	{
@@ -1644,12 +1763,7 @@ namespace zonetool::t9::converter::t7::clipmap
 				asset->meshCount - 1 - submodels.size());
 		}
 
-		submodel_collision submodel_output;
-		auto& node_plane = submodel_output.planes.emplace_back();
-		node_plane.normal[2] = 1.0f;
-		node_plane.type = 2;
-		submodel_output.nodes.emplace_back();
-		submodel_output.node_brushes.emplace_back();
+		auto submodel_output = make_submodel_output();
 		auto skipped_brushes = 0u;
 		auto empty_brushes = 0u;
 		auto hull_brushes = 0u;
@@ -1658,86 +1772,13 @@ namespace zonetool::t9::converter::t7::clipmap
 			add_submodel(submodel_output, *submodel, asset->table, skipped_brushes, empty_brushes, hull_brushes);
 		}
 
-		auto& info = converted->info;
-		fill_materials(info, materials, allocator);
-
-		converted->numLeafs = 2;
-		converted->leafs = allocator.allocate_array<target::cLeaf_t>(2);
-		collision_output output;
-		auto world_bounds = add_collision(output, triangles, patches, materials, converted->leafs[1]);
-		add_world_brushes(submodel_output, world_brushes, converted->leafs[1], world_bounds);
-		if (!world_bounds.empty())
-		{
-			std::ranges::copy(world_bounds.min, converted->leafs[1].mins);
-			std::ranges::copy(world_bounds.max, converted->leafs[1].maxs);
-		}
-
-		info.nuinds = static_cast<target::uint>(output.unique_indices.size());
-		info.uinds = copy_vector(output.unique_indices, allocator);
-
-		converted->numNodes = 1;
-		converted->nodes = allocator.allocate_array<target::cNode_t>(1);
-		converted->nodes[0].children[0] = -2;
-		converted->nodes[0].children[1] = -2;
-
-		converted->vertCount = static_cast<target::uint>(output.verts.size());
-		converted->verts = reinterpret_cast<target::vec3_t*>(copy_vector(output.verts, allocator));
-		converted->triCount = static_cast<int>(output.tri_verts.size());
-		converted->triIndices = copy_vector(output.tri_indices, allocator);
-		converted->triEdgeIsWalkable = make_walkable_edges(output, allocator);
-		converted->partitionCount = static_cast<int>(output.partitions.size());
-		converted->partitions = copy_vector(output.partitions, allocator);
-		converted->aabbTreeCount = static_cast<int>(output.aabb_trees.size());
-		converted->aabbTrees = copy_vector(output.aabb_trees, allocator);
-
-		target::cmodel_t world_model{};
-		if (!world_bounds.empty())
-		{
-			std::ranges::copy(world_bounds.min, world_model.mins);
-			std::ranges::copy(world_bounds.max, world_model.maxs);
-			world_model.radius = length(subtract(world_bounds.max, world_bounds.min)) * 0.5f;
-		}
-
-		fill_submodels(*converted, submodel_output, world_model, allocator);
-		converted->nodes[0].plane = &info.planes[0];
 		if (!submodels.empty())
 		{
-			ZONETOOL_INFO("clipmap \"%s\": %zu brush models, %u brushes, %u sides, %u skipped, %u empty, %u mesh hulls", map_name.data(), submodels.size(),
-				info.numBrushes, info.numBrushSides, skipped_brushes, empty_brushes, hull_brushes);
+			ZONETOOL_INFO("clipmap \"%s\": %zu brush models, %u skipped, %u empty, %u mesh hulls", map_name.data(), submodels.size(), skipped_brushes, empty_brushes, hull_brushes);
 		}
 
-		converted->mapEnts = allocator.allocate<target::MapEnts>();
-		converted->mapEnts->name = converted->name;
-		converted->box_brush = allocator.allocate<target::cbrush_t>();
-		const auto all_contents = static_cast<target::contents_t>(-1);
-		converted->box_brush->contents = all_contents;
-		std::fill_n(&converted->box_brush->axial_cflags[0][0], 6, all_contents);
-		std::fill_n(&converted->box_brush->axial_sflags[0][0], 6, -1);
-		converted->box_model.leaf.brushContents = all_contents;
-		std::fill_n(converted->box_model.leaf.mins, 3, FLT_MAX);
-		std::fill_n(converted->box_model.leaf.maxs, 3, -FLT_MAX);
-
+		ZONETOOL_INFO("clipmap \"%s\": %zu mesh triangles in %zu patches", map_name.data(), mesh_triangles, mesh_patches);
 		dynents::convert(*converted, asset, allocator);
-
-		ZONETOOL_INFO("clipmap \"%s\": %zu mesh triangles in %zu patches, %zu brush nodes, %zu aabb nodes, %zu partitions, %zu verts", map_name.data(),
-			mesh_triangles, mesh_patches, submodel_output.nodes.size(), output.aabb_trees.size(), output.partitions.size(), output.verts.size());
-		if (output.partitions.size() + info.numBrushes > 500000) // hunk of 15 MB, 2 bytes for each thread context (0x1420D83A0)
-		{
-			ZONETOOL_WARNING("clipmap \"%s\": %zu partitions and %u brushes can be too many for the BO3 hunk", map_name.data(), output.partitions.size(), static_cast<unsigned int>(info.numBrushes));
-		}
-
-		write_asset(target::ASSET_TYPE_CLIPMAP, converted, world_name);
-		for (const auto& brush : world_brushes)
-		{
-			const auto faces = make_brush_faces(brush, get_material(materials, {0, brush.contents}));
-			triangles.insert(triangles.end(), faces.begin(), faces.end());
-		}
-
-		std::erase_if(triangles, [&](const collision_triangle& triangle)
-		{
-			return !(materials[triangle.material].contents & target::CONTENTS_PLAYER_MASK);
-		});
-
-		return ground_query(std::move(triangles));
+		return write_clip_map(converted, submodel_output, triangles, patches, materials, world_brushes, map_name, allocator);
 	}
 }

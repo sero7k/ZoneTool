@@ -983,9 +983,32 @@ namespace zonetool::t9::converter::t7::sun
 			pack_light_grids(order, dims[0], dims[1]);
 		}
 
+		probe_volume native_volume;
+
+		void write_probe_volume(target::GfxSunVolume& volume, const probe_volume& source, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			const char* axes[] = {"x", "y", "z"};
+			target::GfxImage** images[] = {&volume.probeVolumes[0].X, &volume.probeVolumes[0].Y, &volume.probeVolumes[0].Z};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				*images[axis] = make_buffer_image(std::format("volume0_state0_probe_{}_texture_{}", axes[axis], map_name), target::MAPTYPE_3D, target::IMG_CATEGORY_LIGHTMAP,
+					source.format, source.dims[0], source.dims[1], source.dims[2], 1, static_cast<unsigned int>(source.data.size() / 3), allocator);
+			}
+
+			volume.probeVolumes[0].pixelData = make_buffer(volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, source.data, false, allocator);
+			ZONETOOL_INFO("gfxworld \"%s\": probe volumes %ux%ux%u of format %u go over as they are", map_name.data(), source.dims[0], source.dims[1], source.dims[2],
+				static_cast<unsigned int>(source.format));
+		}
+
 		void build_probe_volumes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingImageTripleList& triples, const std::string& map_name,
 			utils::memory::allocator& allocator)
 		{
+			if (!native_volume.data.empty())
+			{
+				write_probe_volume(volume, native_volume, map_name, allocator);
+				return;
+			}
+
 			auto& probes = volume.reflectionProbes[0];
 			auto& map_box = probes.configs[0].config;
 			for (auto axis = 0; axis < 3; axis++) // the reaches of the T9 map box can have the other sign
@@ -2188,6 +2211,11 @@ namespace zonetool::t9::converter::t7::sun
 				state.outdoorTree = dummies.shadow_tree;
 			}
 		}
+	}
+
+	void set_probe_volume(probe_volume volume)
+	{
+		native_volume = std::move(volume);
 	}
 
 	std::optional<sea::sea_light> get_sea_light(const Districts* asset)

@@ -22,3 +22,16 @@
 #include "assets/minimap.hpp"
 #include "assets/reference_map.hpp"
 #include "assets/xmodel.hpp"
+
+namespace zonetool::t9::converter::t7
+{
+	struct native_collision // of a source whose clip map is not the one of T9
+	{
+		std::vector<ClipMapMesh> brush_models; // only their bounds, brush model 1 and up
+		std::vector<mapents::brush_entity> brush_entities;
+		std::function<std::optional<clipmap::ground_query>(const std::string& map_name)> build;
+	};
+
+	void set_native_collision(native_collision collision);
+	void set_source_game(const std::string& name);
+}

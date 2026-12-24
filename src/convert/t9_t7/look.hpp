@@ -21,4 +21,5 @@ namespace zonetool::t9::converter::t7
 	};
 
 	const look_settings& get_look();
+	void set_default_look(const look_settings& settings); // before the first use
 }

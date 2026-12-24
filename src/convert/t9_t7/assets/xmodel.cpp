@@ -18,6 +18,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		using position = float[3];
 
 		std::unordered_set<std::string> converted_models;
+		collision_reader read_collision;
 		std::unordered_map<std::string, std::unique_ptr<model_variant>> variants;
 
 		struct mesh_bounds
@@ -1060,6 +1061,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		return false;
 	}
 
+	void set_collision_reader(collision_reader reader)
+	{
+		read_collision = std::move(reader);
+	}
+
 	bool dump(const XModel* asset)
 	{
 		return dump(asset, {}, {});
@@ -1254,7 +1260,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 		else if (!skeleton && material_name.empty())
 		{
-			model_physics::add_static_collision(*converted, asset, allocator);
+			read_collision ? read_collision(*converted, asset, allocator) : model_physics::add_static_collision(*converted, asset, allocator);
 		}
 
 		write_asset(target::ASSET_TYPE_XMODEL, converted, name);

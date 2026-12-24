@@ -197,8 +197,15 @@ namespace zonetool::t9::converter::t7::material
 			return value;
 		}
 
+		std::unordered_map<const std::uint8_t*, shader_reflection> reflections;
+
 		const std::vector<dxil::cbuffer>& get_constant_buffers(const std::uint8_t* bytecode, const std::size_t size)
 		{
+			if (const auto reflection = reflections.find(bytecode); reflection != reflections.end())
+			{
+				return reflection->second.constant_buffers;
+			}
+
 			static std::unordered_map<const std::uint8_t*, std::vector<dxil::cbuffer>> known;
 			const auto [entry, added] = known.try_emplace(bytecode);
 			if (added)
@@ -228,7 +235,9 @@ namespace zonetool::t9::converter::t7::material
 			for (const auto technique : {3u, 11u, 12u, 13u, 14u})
 			{
 				const auto* program = added ? get_pixel_program(techset, technique) : nullptr;
-				entry->second |= program && program->bytecode && (dxil::read_input_mask(program->bytecode, program->bytecodeSize, "COLOR", 0) & 7) != 0;
+				const auto reflection = program ? reflections.find(program->bytecode) : reflections.end();
+				entry->second |= reflection != reflections.end() ? (reflection->second.color_mask & 7) != 0
+					: program && program->bytecode && (dxil::read_input_mask(program->bytecode, program->bytecodeSize, "COLOR", 0) & 7) != 0;
 			}
 
 			return entry->second;
@@ -241,7 +250,8 @@ namespace zonetool::t9::converter::t7::material
 			const auto* program = added && !get_pixel_program(techset, 13) && !get_pixel_program(techset, 14) ? get_pixel_program(techset, 3) : nullptr;
 			if (program && program->bytecode)
 			{
-				const auto names = dxil::read_srv_names(program->bytecode, program->bytecodeSize);
+				const auto reflection = reflections.find(program->bytecode);
+				const auto names = reflection != reflections.end() ? reflection->second.texture_names : dxil::read_srv_names(program->bytecode, program->bytecodeSize);
 				entry->second = std::ranges::contains(names, "normalMap") && std::ranges::none_of(names, [](const std::string& name) { return name.contains("olor"); });
 			}
 
@@ -475,7 +485,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto prefix = std::string(kind) + base;
 			const auto hash = get_techset_hash(kind);
 			const auto has_specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && !has_swapped_color_and_normal(asset); // impostor atlases: transmission colour
-			const auto has_gloss = find_texture(asset, TEXTURE_SLOT_ROUGHNESS) || find_texture(asset, TEXTURE_SLOT_AO_MAP);
+			const auto has_gloss = find_texture(asset, TEXTURE_SLOT_ROUGHNESS) || find_texture(asset, target_slot_gloss_map) || find_texture(asset, TEXTURE_SLOT_AO_MAP);
 			const auto full_specular = has_specular && find_constant_value<std::uint32_t>(asset, read_material_instance(asset), "useColorSpec").value_or(0);
 
 			std::vector<const char*> suffixes;
@@ -805,6 +815,11 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (field.name == layer.target_range)
 				{
+					if (const auto gloss = find_constant_value<std::array<float, 2>>(asset, instance, field.name)) // T8 has the gloss of BO3
+					{
+						return {gloss->begin(), gloss->end()};
+					}
+
 					const auto range = get_gloss_range(asset, instance, layer, donor);
 					return range ? std::vector(range->begin(), range->end()) : std::vector<float>{};
 				}
@@ -1500,6 +1515,11 @@ namespace zonetool::t9::converter::t7::material
 			write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 			return name;
 		}
+	}
+
+	void set_reflection(const std::uint8_t* bytecode, shader_reflection reflection)
+	{
+		reflections[bytecode] = std::move(reflection);
 	}
 
 	std::string dump_lut(const std::string& map_name, const std::string& source_name, const image::display_settings& settings) // TODO: stock BO3 LUT material
