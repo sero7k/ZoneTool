@@ -2204,9 +2204,8 @@ namespace zonetool::t9::converter::t7::sun
 
 		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
 		const auto sky_picture = add_sky_air(*surface, volume->states[0], scale);
-		DirectX::ScratchImage raw, texels;
-		if (!sky_picture || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
-			|| FAILED(DirectX::Decompress(*sky_picture->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		DirectX::ScratchImage texels;
+		if (!sky_picture || FAILED(DirectX::Decompress(*sky_picture->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
 		{
 			return {};
 		}
@@ -2220,16 +2219,14 @@ namespace zonetool::t9::converter::t7::sun
 		};
 
 		const auto& picture = *texels.GetImage(0, 0, 0);
-		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-90.0f, -45.0f}; // BO3 mixes this colour in at the normal view
+		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f};
 		for (auto y = 0u; y < picture.height; y++)
 		{
 			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;
 			const auto radians = angle * std::numbers::pi_v<float> / 180.0f;
-			for (auto* band : {&ambient, &sky, &depth})
+			for (auto* band : {&ambient, &sky})
 			{
-				const auto& light = band == &depth ? *raw.GetImage(0, 0, 0) : picture;
-				const auto* row = reinterpret_cast<const float*>(light.pixels + y * light.rowPitch);
-
+				const auto* row = reinterpret_cast<const float*>(picture.pixels + y * picture.rowPitch);
 				if (angle < band->from || angle > band->to)
 				{
 					continue;
@@ -2255,8 +2252,10 @@ namespace zonetool::t9::converter::t7::sun
 			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
 			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
-			result.depth[c] = depth.light[c] / depth.weight * scale / white;
 		}
+
+		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
+		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
 
 		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
 		return result;
