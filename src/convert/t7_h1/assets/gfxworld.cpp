@@ -65,7 +65,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		void add_static_models(world_build& build)
 		{
 			const auto& dpvs = build.source.gfx_world->dpvs;
-			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u;
+			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u, failed = 0u;
 			for (auto i = 0u; i < dpvs.smodelCount; i++)
 			{
 				const auto& inst = dpvs.smodelDrawInsts[i];
@@ -78,6 +78,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 				if (add_model_surfaces(build, inst))
 				{
 					joined++;
+					continue;
+				}
+
+				if (xmodel::use(inst.model).empty())
+				{
+					failed++;
 					continue;
 				}
 
@@ -99,6 +105,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 			if (hidden || brush_models || posed)
 			{
 				ZONETOOL_WARNING("GfxWorld static models: %u hidden and %u brush models left out, %u posed ones drawn in their bind pose", hidden, brush_models, posed);
+			}
+
+			if (failed)
+			{
+				ZONETOOL_WARNING("GfxWorld static models: %u left out, their model is not converted", failed);
 			}
 
 			if (build.models.size() > max_index)
