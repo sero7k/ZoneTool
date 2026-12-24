@@ -3,6 +3,7 @@
 #include "weapon/attachment.hpp"
 #include "weapon/camo.hpp"
 #include "weapon/parts.hpp"
+#include "weapon/reticle.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
 #include <h1/assets/weapondef.hpp>
@@ -621,6 +622,7 @@ namespace zonetool::t7::converter::h1::weapon
 		dump_strings(zone);
 		view_anim::finish();
 		camo::finish();
+		reticle::finish();
 		weapons.clear();
 		strings.clear();
 	}

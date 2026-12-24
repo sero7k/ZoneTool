@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "camo.hpp"
 #include "parts.hpp"
+#include "reticle.hpp"
 #include "../effects.hpp"
 #include "../material.hpp"
 #include "../sound.hpp"
@@ -95,9 +96,19 @@ namespace zonetool::t7::converter::h1::weapon
 			asset = asset->name[0] == ',' ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, asset->name + 1) : asset;
 			for (const auto* material : asset ? stage::xmodel::materials(asset) : std::vector<const Material*>{})
 			{
-				if (material)
+				if (!material)
 				{
-					material::use(material, stage::material::get_converted_name(const_cast<Material*>(material)), true);
+					continue;
+				}
+
+				const auto name = stage::material::get_converted_name(const_cast<Material*>(material));
+				if (reticle::is_reticle(material))
+				{
+					reticle::use(material, name);
+				}
+				else
+				{
+					material::use(material, name, true);
 				}
 			}
 		}
