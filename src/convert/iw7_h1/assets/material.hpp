@@ -47,6 +47,7 @@ namespace zonetool::iw7::converter::h1::material
 	void dump(Material* asset);
 	void dump_used(const std::string& name);
 	used_material use(const Material* asset, techset::native::usage usage);
+	bool is_refracting_effect(const std::string& name);
 	bool has_refracting_effect();
 	used_material use_scene_copy_request();
 	std::string use_effect(const std::string& name, const material_variant& variant);
