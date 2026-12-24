@@ -726,7 +726,7 @@ namespace zonetool::t7::converter::h1::material
 
 			target::Material material{};
 			material.info.name = name.data();
-			material.info.sortKey = target::MTL_SORTKEY_DECAL_STATIC;
+			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
 			material.cameraRegion = target::CAMERA_REGION_NONE;
 			material.techniqueSet = &techset;
 			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
