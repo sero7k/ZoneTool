@@ -215,6 +215,7 @@ namespace zonetool::cli
 			result.cache_path = config["cache_path"].get<std::string>();
 		}
 		take_option(args, "-max_image_size");
+		take_option(args, "-stream_images");
 		take_option(args, "-threads");
 		take_option(args, "-convert_only");
 		take_option(args, "-direct");
