@@ -33,7 +33,6 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		const auto wave_share = 0.45f; // matched to a Cold War picture of Hijacked, the next two as well
 		const auto sky_share = 0.56f;
 		const std::array water_body{0.09f, 0.17f, 0.155f}; // of the sky
-		const std::array native_body{0.055f, 0.154f, 0.135f}; // of the sky light, T9 shows the scene behind the water
 
 		using complex = std::complex<float>;
 
@@ -670,7 +669,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				{"waveTiles", tiles},
 				{"waveFrames", frames},
 				{"waveRanges", ranges},
-				{"waterBody", {native_body[0], native_body[1], native_body[2], sea.foam_layers[3][2]}},
+				{"waterBody", {light->water[0], light->water[1], light->water[2], sea.foam_layers[3][2]}},
 				{"foamTint", {sea.foam_color[0], sea.foam_color[1], sea.foam_color[2], sea.has_foam ? 1.0f : 0.0f}},
 				{"roughness", {sea.reflection[0], sea.highlights[0], sea.highlights[1], get_look().sky_picture}},
 				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance * square(wave_share)), get_open_sky(sea.reflection[0])}},

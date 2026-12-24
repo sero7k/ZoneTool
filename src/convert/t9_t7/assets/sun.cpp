@@ -2323,6 +2323,35 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
+	namespace
+	{
+		const auto water_multiple_scattering = 2.0f; // TODO: these two are matched to a Cold War picture, gPbrSEAscatteringTex2D is not read
+		const auto water_scene_share = 0.05f;
+
+		rgb get_water_light(const LightingVolumeState& state, const rgb& sky)
+		{
+			const auto pi = std::numbers::pi_v<float>;
+			const auto& water = state.seaWater;
+			const auto refraction = 1.33f;
+			const auto up = std::sin(std::max(state.sunPitch, 1.0f) * pi / 180.0f);
+			const auto up_in_water = std::sqrt(1.0f - (1.0f - up * up) / (refraction * refraction));
+			const auto parallel = (refraction * up - up_in_water) / (refraction * up + up_in_water);
+			const auto crossed = (up - refraction * up_in_water) / (up + refraction * up_in_water);
+			const auto passed = 1.0f - (parallel * parallel + crossed * crossed) * 0.5f;
+			rgb light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto extinction = water.scattering[c] + water.absorption[c];
+				const auto albedo = extinction > 0.0f ? water.scattering[c] / extinction : 0.0f;
+				const auto ambient = (1.0f - water.skyShare) * water.ambientColor[c] + water.skyShare * sky[c] + std::numbers::inv_pi_v<float> * water.fogColor[c];
+				const auto sun = water.sunColor[c] * passed * up_in_water / (1.0f + up_in_water) / (4.0f * pi * pi);
+				light[c] = 0.5569f * albedo * (ambient + sun) * water_multiple_scattering + water_scene_share * sky[c]; // 0.5569: PS 4c2b006b52be1c05
+			}
+
+			return light;
+		}
+	}
+
 	std::optional<sea::sea_light> get_sea_light(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -2388,26 +2417,24 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		const auto& water = volume->states[0].seaWater;
-		ZONETOOL_INFO("sea: water %d, scattering %g %g %g, absorption %g %g %g per unit, level %g, depth %g", water.enabled, water.scattering[0], water.scattering[1], water.scattering[2],
-			water.absorption[0], water.absorption[1], water.absorption[2], water.level, water.depth);
-		ZONETOOL_INFO("sea: ambient %g %g %g and %g of the sky, fog %g %g %g over %g, sun %g %g %g", water.ambientColor[0], water.ambientColor[1], water.ambientColor[2], water.skyShare,
-			water.fogColor[0], water.fogColor[1], water.fogColor[2], water.fogDistance, water.sunColor[0], water.sunColor[1], water.sunColor[2]);
-
 		const auto sun_light = get_sun_light(volume->states[0]);
 		const auto cookie = get_sun_cookie(*volume, 0);
 		sea::sea_light result{};
+		rgb sky_light{};
 		for (auto c = 0; c < 3; c++)
 		{
 			const auto sun = sun_light[c] * cookie[c] * get_look().sun_light[c] * get_look().direct_light;
-			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
+			sky_light[c] = ambient.light[c] / ambient.weight * scale;
+			const auto white = std::max(sky_light[c] + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
 		}
 
+		result.water = get_water_light(volume->states[0], sky_light);
 		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
 		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
 
-		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
+		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g, sky light %g %g %g, water %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2], sky_light[0], sky_light[1], sky_light[2],
+			result.water[0], result.water[1], result.water[2]);
 		return result;
 	}
 

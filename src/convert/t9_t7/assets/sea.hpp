@@ -6,6 +6,7 @@ namespace zonetool::t9::converter::t7::sea
 	struct sea_light // radiance over the white of the BO3 water shader
 	{
 		std::array<float, 3> sky;
+		std::array<float, 3> water; // radiance that comes out of the water
 		float sun_azimuth; // radians
 		float sun_height;
 	};
