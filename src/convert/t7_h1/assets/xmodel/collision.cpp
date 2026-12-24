@@ -1,8 +1,7 @@
 #include <std_include.hpp>
 #include "collision.hpp"
+#include "../clipmap/surface_flags.hpp"
 
-#include <iw7_h1/include.hpp>
-#include <t7_iw7/surface_parms.hpp>
 #include <h1/assets/physcollmap.hpp>
 #include <h1/assets/physpreset.hpp>
 
@@ -12,7 +11,6 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 {
 	namespace
 	{
-		namespace surface_parms = zonetool::t7::converter::iw7::surface_parms;
 		namespace polytope = target::polytope;
 
 		constexpr auto surface_type_shift = 20;
@@ -24,18 +22,6 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		};
 
 		std::unordered_set<std::string> dumped_presets;
-
-		int get_contents(const std::uint32_t contents)
-		{
-			surface_parms::stats stats{};
-			return static_cast<int>(surface_parms::contents(contents, stats));
-		}
-
-		int get_surface_flags(const std::uint32_t flags)
-		{
-			surface_parms::stats stats{};
-			return static_cast<int>(zonetool::iw7::converter::h1::convert_surface_flags(surface_parms::surface_flags(flags, stats)));
-		}
 
 		target::Bounds get_bounds(const std::span<const zonetool::iw7::GfxPackedVertex> vertices)
 		{
@@ -72,7 +58,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 			const XModelCollSurf* result = nullptr;
 			for (const auto& surface : std::span(asset->collSurfs, asset->numCollSurfs))
 			{
-				if (!get_contents(surface.contents) || !touches(bounds, surface))
+				if (!clipmap::convert_contents(surface.contents) || !touches(bounds, surface))
 				{
 					continue;
 				}
@@ -200,7 +186,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 	void convert_surfaces(const XModel* asset, const std::vector<const zonetool::iw7::XModelSurfs*>& lods, const std::vector<const Material*>& materials,
 		target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
-		new_asset->contents = get_contents(asset->contents);
+		new_asset->contents = static_cast<int>(clipmap::convert_contents(asset->contents));
 		if (new_asset->collLod < 0)
 		{
 			return;
@@ -221,8 +207,8 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 				vertices += list.vertCount;
 				if (const auto* source = find_surface(asset, new_surface.bounds, material))
 				{
-					new_surface.contents = get_contents(source->contents);
-					new_surface.surfFlags = get_surface_flags(source->surfFlags);
+					new_surface.contents = static_cast<int>(clipmap::convert_contents(source->contents));
+					new_surface.surfFlags = static_cast<int>(clipmap::convert_surface_flags(source->surfFlags));
 				}
 			}
 		}
