@@ -893,12 +893,13 @@ namespace zonetool::t8
 		std::uint32_t partCount;
 		std::uint32_t frameCount;
 		float rate;
-		scr_string_t unknown5C;
+		std::uint32_t unknown64;
+		scr_string_t unknown68;
 		std::uint16_t flags;
 		std::uint16_t shotCount;
 		char __pad2[0x4];
 		std::uint16_t eventCount;
-		char __pad3[0x6];
+		char __pad3[0x2];
 	};
 
 	struct TriggerModel
