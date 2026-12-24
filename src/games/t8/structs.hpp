@@ -222,6 +222,11 @@ namespace zonetool::t8
 	using scr_string_t = std::uint32_t;
 
 	struct FxEffectDef;
+	struct DestructiblePiece;
+	struct LightDescription;
+	struct XModelCollision;
+	struct Ragdoll;
+	struct Material;
 	struct FxImpactTable;
 	struct GfxWorldLighting;
 	struct ImpactSoundsTable;
@@ -441,19 +446,42 @@ namespace zonetool::t8
 		std::uint64_t* values;
 	};
 
+	struct Ragdoll
+	{
+		XHash name;
+		char unknown10[0xB88];
+		ImpactSoundsTable* impactSoundsTable;
+		char unknownBA0[0x18];
+	};
+
+	assert_sizeof(Ragdoll, 0xBB8);
+
 	struct PhysConstraintDef
 	{
-		char __pad0[0xE8];
+		char unknown0[0xA8];
+		Material* material;
+		char unknownB0[0x38];
 		PhysConstraintRecord records[6];
+	};
+
+	assert_sizeof(PhysConstraintDef, 0x1D8);
+
+	struct PhysConstraintBodyInfo
+	{
+		char unknown0[0x140];
 	};
 
 	struct PhysConstraints
 	{
 		XHash name;
 		std::uint32_t constraintCount;
-		char __pad0[0x14];
+		char unknown14[0x4];
+		Ragdoll* ragdoll;
+		PhysConstraintBodyInfo* bodyInfo;
 		PhysConstraintDef* constraints;
 	};
+
+	assert_sizeof(PhysConstraints, 0x30);
 
 	struct StreamerIndexTable
 	{
@@ -469,20 +497,54 @@ namespace zonetool::t8
 		std::uint32_t unknown34;
 	};
 
+	struct StreamerGroupRecord
+	{
+		char unknown0[0x18];
+		std::uint64_t valueCount;
+		std::uint32_t* values;
+	};
+
+	assert_sizeof(StreamerGroupRecord, 0x28);
+
+	struct StreamerGroup
+	{
+		char unknown0[0x10];
+		std::uint64_t recordCount;
+		StreamerGroupRecord* records;
+	};
+
+	assert_sizeof(StreamerGroup, 0x20);
+
+	struct StreamerValueList
+	{
+		char unknown0[0x10];
+		std::uint64_t valueCount;
+		std::uint64_t* values;
+	};
+
+	assert_sizeof(StreamerValueList, 0x20);
+
 	struct StreamerWorld
 	{
 		XHash name;
-		char __pad0[0x8];
+		char unknown10[0x8];
 		StreamerIndexTable tables[4];
-		char __pad1[0x30];
+		std::uint64_t triplesCount;
+		float (*triples)[3];
+		std::uint64_t groupCount;
+		StreamerGroup* groups;
+		std::uint64_t valueListCount;
+		StreamerValueList* valueLists;
 		std::uint64_t recordCount;
 		StreamerRecord* records;
 		std::uint64_t values1Count;
 		std::uint32_t* values1;
 		std::uint64_t values2Count;
 		std::uint32_t* values2;
-		char __pad2[0x8];
+		char unknownF8[0x8];
 	};
+
+	assert_sizeof(StreamerWorld, 0x100);
 
 	static_assert(sizeof(PhysConstraintDef) == 0x1D8);
 	static_assert(sizeof(StreamerRecord) == 0x38);
@@ -683,10 +745,11 @@ namespace zonetool::t8
 		char unknown34[0x4];
 		std::uint32_t weightsOffset;
 		char unknown3C[0x1A4];
-		std::uint32_t boneCounts[2];
+		std::uint32_t boneCount;
+		char unknown1E4[0x4];
 		scr_string_t* boneNames;
 		XSurfaceBoneRef* boneRefs;
-		std::uint64_t* boneData;
+		std::uint64_t unknown1F8;
 	};
 
 	struct XModelExtents
@@ -705,7 +768,8 @@ namespace zonetool::t8
 	struct XModelMeshEntry
 	{
 		std::uint16_t flags;
-		std::uint16_t vertListCount;
+		std::uint8_t vertListCount;
+		std::uint8_t unknown3;
 		std::uint16_t vertCount;
 		std::uint16_t triCount;
 		std::uint32_t vertexStart;
@@ -1089,24 +1153,103 @@ namespace zonetool::t8
 		float rot[3];
 	};
 
+	struct XModelCollisionPlane
+	{
+		char unknown0[0x14];
+	};
+
+	struct XModelCollisionGeometry
+	{
+		XModelCollisionPlane* planes;
+		float (*vertices)[3];
+		char unknown10[0x28];
+		std::uint16_t vertexCount;
+		std::uint8_t planeCount;
+		char unknown3B[0x5];
+	};
+
+	assert_sizeof(XModelCollisionGeometry, 0x40);
+
+	struct XModelCollisionEntry
+	{
+		XModelCollisionGeometry* geometry;
+		std::uint8_t (*transform)[0x40];
+	};
+
+	assert_sizeof(XModelCollisionEntry, 0x10);
+
+	struct HavokBlobPointer
+	{
+		std::uint8_t* data;
+		std::uint32_t size;
+		char unknownC[0x4];
+	};
+
+	assert_sizeof(HavokBlobPointer, 0x10);
+
+	struct XModelCollisionList
+	{
+		std::uint32_t entryCount;
+		char unknown4[0x4];
+		XModelCollisionEntry* entries;
+		HavokBlobPointer* blob;
+	};
+
+	assert_sizeof(XModelCollisionList, 0x18);
+
+	struct XModelCollision
+	{
+		XModelCollisionList* list;
+		char unknown8[0x8];
+		std::uint32_t boneCount;
+		char unknown14[0x4];
+		std::uint64_t* bones;
+	};
+
+	assert_sizeof(XModelCollision, 0x20);
+
+	struct XModelCollisionSurface
+	{
+		std::uint8_t (*triangles)[0x30];
+		HavokBlobPointer* blob;
+		std::uint32_t triangleCount;
+		char unknown14[0x24];
+	};
+
+	assert_sizeof(XModelCollisionSurface, 0x38);
+
 	struct XModel
 	{
 		XHash name;
 		scr_string_t* boneNames;
-		void* unknown18[6];
-		char unknown48[0x20];
+		std::uint64_t* extraBones;
+		std::uint8_t* parentList;
+		std::int16_t (*quats)[4];
+		float (*trans)[4];
+		std::uint8_t* partClassification;
+		float (*baseMat)[8];
+		std::uint8_t (*boneInfo)[0x2C];
+		XModelCollisionSurface* collisionSurfaces;
+		PhysPreset* physPreset;
+		XModelCollision* collisions;
 		PhysConstraints* physConstraints;
 		XSubmodel* submodels;
 		XModelMesh* meshes[8];
 		XModelMeshMaterials* meshMaterials;
-		char unknownC0[0x8];
+		std::uint8_t (*extents)[0x30];
 		std::uint32_t lodCount;
-		char unknownCC[0x78];
+		char unknownCC[0x74];
+		std::uint32_t collisionSurfaceCount;
 		std::uint16_t cosmeticBoneCount;
 		char unknown146[0x4];
 		std::uint8_t submodelCount;
-		char unknown14B[0x5];
+		std::uint8_t boneCount;
+		std::uint8_t rootBoneCount;
+		std::uint8_t collisionCount;
+		char unknown14E[0x2];
 	};
+
+	assert_sizeof(XModel, 0x150);
 
 	struct GroupLodModel
 	{
@@ -2103,4 +2246,190 @@ namespace zonetool::t8
 	assert_sizeof(TacticalPoint, 0x2C);
 	assert_sizeof(TacticalRegion, 0x50);
 	assert_sizeof(TacticalGrid, 0x2738);
+
+	struct GfxBuffer
+	{
+		std::uint8_t* data;
+		std::uint32_t stride;
+		std::uint32_t count;
+		char unknown10[0x30];
+	};
+
+	struct KlfEntry
+	{
+		const char* name;
+		std::uint32_t quadCount;
+		char unknownC[0x27C];
+		GfxBuffer buffer;
+		GfxImage* image;
+		std::uint64_t unknown2D0;
+	};
+
+	struct KlfRecord
+	{
+		char unknown0[0x18C];
+	};
+
+	struct Klf
+	{
+		const char* name;
+		XHash nameHash;
+		XHash unknown18;
+		KlfEntry* entries;
+		KlfRecord* records;
+		std::uint64_t* values;
+		GfxBuffer valueBuffer;
+		GfxBuffer recordBuffer;
+		std::uint16_t entryCount;
+		std::uint16_t valueCount;
+		GfxImage* image;
+		std::uint64_t unknownD0;
+	};
+
+	enum FxElemType : std::uint8_t
+	{
+		FX_ELEM_TYPE_SPRITE_BILLBOARD = 0,
+		FX_ELEM_TYPE_SPRITE_ORIENTED = 1,
+		FX_ELEM_TYPE_SPRITE_ROTATED = 2,
+		FX_ELEM_TYPE_TAIL = 3,
+		FX_ELEM_TYPE_LINE = 4,
+		FX_ELEM_TYPE_TRAIL = 5,
+		FX_ELEM_TYPE_CLOUD = 6,
+		FX_ELEM_TYPE_MODEL = 7,
+		FX_ELEM_TYPE_LIGHT = 8,
+		FX_ELEM_TYPE_UNKNOWN_9 = 9,
+		FX_ELEM_TYPE_SOUND = 10,
+		FX_ELEM_TYPE_KLF = 11,
+		FX_ELEM_TYPE_LIGHT_ANIMATION = 12,
+		FX_ELEM_TYPE_DECAL = 13,
+		FX_ELEM_TYPE_RUNNER = 14,
+		FX_ELEM_TYPE_UNKNOWN_15 = 15,
+		FX_ELEM_TYPE_UNKNOWN_16 = 16,
+		FX_ELEM_TYPE_VECTOR_FIELD = 17,
+	};
+
+	struct LightDescription
+	{
+		XHash name;
+		ComPrimaryLight light;
+	};
+
+	union FxElemVisual
+	{
+		const void* anonymous;
+		Material* material;
+		XModel* model;
+		FxEffectDef* effectDef;
+		LightDescription* light;
+	};
+
+	struct FxElemVisualEntry
+	{
+		FxElemVisual visual;
+		char unknown8[0x38];
+	};
+
+	struct FxElemDecalVisuals
+	{
+		Material* materials[2];
+	};
+
+	union FxElemVisuals
+	{
+		FxElemVisual instance;
+		FxElemVisualEntry* array;
+		FxElemDecalVisuals* decalArray;
+		char data[0x40];
+	};
+
+	struct FxTrailVertex
+	{
+		char unknown0[0x14];
+	};
+
+	struct FxTrailDef
+	{
+		char unknown0[0x14];
+		std::int32_t vertCount;
+		FxTrailVertex* verts;
+		std::int32_t indCount;
+		std::uint16_t* inds;
+	};
+
+	union FxElemExtendedDef
+	{
+		FxTrailDef* trailDef;
+		LightDescription* light;
+		Klf* klf;
+	};
+
+	struct FxElemVelSample
+	{
+		char unknown0[0x60];
+	};
+
+	struct FxElemVisSample
+	{
+		char unknown0[0x30];
+	};
+
+	struct FxElemRecord
+	{
+		char unknown0[0x68];
+	};
+
+	struct FxElemAtlas
+	{
+		std::uint8_t behavior;
+		std::uint8_t index;
+		std::uint8_t fps;
+		std::uint8_t loopCount;
+		std::uint8_t colIndexBits;
+		std::uint8_t rowIndexBits;
+		std::uint8_t entryCount[2];
+	};
+
+	struct FxElemDef
+	{
+		FxElemVisuals visuals;
+		FxElemVisuals secondaryVisuals;
+		FxElemExtendedDef extended;
+		FxElemVelSample* velSamples;
+		std::uint64_t* samples2;
+		FxElemRecord* records;
+		std::uint64_t* samples3;
+		FxElemVisSample* visSamples;
+		char unknownB0[0x58];
+		std::int32_t intervalMsec;
+		std::int32_t spawnCount;
+		char unknown110[0x154];
+		FxElemType elemType;
+		FxElemAtlas atlas;
+		std::uint8_t unknown26D;
+		std::uint8_t visualCount;
+		std::uint8_t velSampleCount;
+		std::uint8_t sample2Count;
+		std::uint8_t sample3Count;
+		std::uint8_t visSampleCount;
+		std::uint8_t recordCount;
+		char unknown274[0xC];
+	};
+
+	struct FxEffectDef
+	{
+		XHash name;
+		std::uint32_t unknown10;
+		std::uint32_t unknown14;
+		std::uint32_t unknown18;
+		std::int32_t msecLife;
+		std::uint16_t unknown20;
+		std::uint16_t elemDefCounts[3];
+		std::uint64_t unknown28;
+		FxElemDef* elemDefs;
+		char unknown38[0x68];
+	};
+
+	assert_sizeof(GfxBuffer, 0x40);
+	assert_sizeof(KlfEntry, 0x2D8);
+	assert_sizeof(FxElemDef, 0x280);
 }

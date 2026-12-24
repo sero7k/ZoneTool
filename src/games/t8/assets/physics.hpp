@@ -9,6 +9,12 @@ namespace zonetool::t8
 		static void read(zone_reader& reader, PhysPreset* asset);
 	};
 
+	class ragdoll
+	{
+	public:
+		static void read(zone_reader& reader, Ragdoll* asset);
+	};
+
 	class physconstraints
 	{
 	public:

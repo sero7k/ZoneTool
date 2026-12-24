@@ -116,10 +116,31 @@ namespace zonetool::t8
 	void streamer_world::read(zone_reader& reader, StreamerWorld* asset)
 	{
 		check_layout(reader, *asset, {&asset->tables[0].indices, &asset->tables[1].indices, &asset->tables[2].indices,
-			&asset->tables[3].indices, &asset->records, &asset->values1, &asset->values2});
+			&asset->tables[3].indices, &asset->triples, &asset->groups, &asset->valueLists, &asset->records, &asset->values1, &asset->values2});
 		for (auto& table : asset->tables)
 		{
 			reader.read_array(table.indices, 3, table.indexCount);
+		}
+
+		reader.read_array(asset->triples, 3, asset->triplesCount);
+
+		const auto groups = reader.read_array(asset->groups, 7, asset->groupCount);
+		for (auto i = 0ull; groups && i < asset->groupCount; i++)
+		{
+			check_layout(reader, groups[i], {&groups[i].records});
+			const auto records = reader.read_array(groups[i].records, 7, groups[i].recordCount);
+			for (auto j = 0ull; records && j < groups[i].recordCount; j++)
+			{
+				check_layout(reader, records[j], {&records[j].values});
+				reader.read_array(records[j].values, 3, records[j].valueCount);
+			}
+		}
+
+		const auto lists = reader.read_array(asset->valueLists, 7, asset->valueListCount);
+		for (auto i = 0ull; lists && i < asset->valueListCount; i++)
+		{
+			check_layout(reader, lists[i], {&lists[i].values});
+			reader.read_array(lists[i].values, 7, lists[i].valueCount);
 		}
 
 		reader.read_array(asset->records, 7, asset->recordCount);
