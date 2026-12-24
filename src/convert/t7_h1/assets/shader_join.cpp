@@ -270,6 +270,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			bool reads_face_ = false;
 			instruction_t face_declaration_; // H1 fronts are clockwise too (0x1405DE7B0)
 			bool reads_position_ = false;
+			instruction_t position_declaration_;
 
 			std::uint32_t light_temps_ = 0;
 			std::uint32_t surface_temps_ = 0;
@@ -465,6 +466,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 				case D3D10_SB_OPCODE_DCL_INPUT_PS_SIV:
 					this->reads_position_ = true;
+					this->position_declaration_ = instruction;
 					break;
 				case D3D10_SB_OPCODE_DCL_INPUT_PS_SGV:
 					this->reads_face_ = true;
@@ -826,6 +828,33 @@ namespace zonetool::t7::converter::h1::shader_join
 				});
 			}
 
+			operand_t read_position()
+			{
+				for (auto& element : this->light_.get_signatures()[input_signature])
+				{
+					if (!is_name(element.name, "SV_Position"))
+					{
+						continue;
+					}
+
+					element.rw_mask = 15;
+					auto& instructions = this->light_.get_instructions();
+					const auto declared = std::ranges::find(instructions, D3D10_SB_OPCODE_DCL_INPUT_PS_SIV, [](const instruction_t& instruction) { return instruction.opcode.type; });
+					if (declared == instructions.end())
+					{
+						index_of(this->position_declaration_.operands.at(0)) = element.register_;
+						this->declarations_.insert(this->declarations_.begin(), this->position_declaration_);
+					}
+					else
+					{
+						declared->operands[0].components.mask = 15;
+					}
+					return source(input, element.register_, "xyzw");
+				}
+
+				throw std::runtime_error("the light shader has no position");
+			}
+
 			void split_pixel_parity() // BO3 writes one specular chroma per pixel
 			{
 				if (!this->reads_position_)
@@ -836,7 +865,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (this->options_.forward)
 				{
 					this->reads_position_ = false;
-					this->inputs_code_.mov(this->position_, 15, literal(0.5f, 0.5f, 1.0f, 1.0f));
+					this->inputs_code_.mov(this->position_, 15, this->options_.scene_position ? this->read_position() : literal(0.5f, 0.5f, 1.0f, 1.0f));
 					return;
 				}
 
@@ -1055,6 +1084,10 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			void write_missing_targets() // of a color only decal
 			{
+				if (!(this->options_.targets & 1))
+				{
+					this->inputs_code_.mov(this->targets_, 15, literal(0.0f));
+				}
 				if (!(this->options_.targets & 2))
 				{
 					this->inputs_code_.mov(this->targets_ + 1, 3, reg(this->resolved_, "xyxx"));
@@ -1254,6 +1287,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					this->decode_colored_specular(specular);
 					c.add(albedo, 7, reg(albedo, "xyzx"), reg(specular, "xyzx"));
+					if (!(this->options_.targets & 1))
+					{
+						c.mov(albedo, 8, reg(specular, "wwww"));
+					}
 					c.mov(specular, 7, literal(dielectric_specular));
 				}
 

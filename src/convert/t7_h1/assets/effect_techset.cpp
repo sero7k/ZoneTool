@@ -61,6 +61,19 @@ namespace zonetool::t7::converter::h1::effect_techset
 			return *row;
 		}
 
+		std::uint32_t need_material_row(const target::MaterialPass& pass, const std::uint32_t name_hash)
+		{
+			for (const auto& arg : get_args(pass))
+			{
+				if (arg.type == target::MTL_ARG_MATERIAL_CONST && (arg.shader & target::MTL_SHADER_STAGE_PIXEL) && arg.u.nameHash == name_hash)
+				{
+					return arg.dest;
+				}
+			}
+
+			throw std::runtime_error(std::format("the stock effect technique has no material constant {:x}", name_hash));
+		}
+
 		std::uint32_t need_slot(const target::MaterialPass& pass, const std::uint8_t type, const std::uint32_t value)
 		{
 			for (const auto& arg : get_args(pass))
@@ -102,6 +115,10 @@ namespace zonetool::t7::converter::h1::effect_techset
 			const auto stock = get_args(pass);
 			const auto first_count = static_cast<std::size_t>(pass.perPrimArgCount) + pass.perObjArgCount;
 			std::vector<target::MaterialShaderArgument> stable(stock.begin() + first_count, stock.end());
+			std::erase_if(stable, [](const target::MaterialShaderArgument& arg)
+			{
+				return (arg.type == target::MTL_ARG_MATERIAL_TEXTURE || arg.type == target::MTL_ARG_MATERIAL_SAMPLER) && arg.u.nameHash == specular_map;
+			});
 			stable.insert(stable.end(), added.begin(), added.end());
 			std::ranges::stable_sort(stable, {}, [](const target::MaterialShaderArgument& arg)
 			{
@@ -156,6 +173,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			const std::pair<bool, char> flags[]
 			{
 				{look.srgb_color, 's'}, {look.mask, 'e'}, {look.mask && look.srgb_mask, 'm'}, {look.levels, 'l'}, {look.dissolve, 'd'}, {look.additive, 'a'},
+				{look.reflection, 'r'},
 			};
 
 			std::string result = look.type == kind::flare ? "_t7f" : "_t7";
@@ -181,6 +199,12 @@ namespace zonetool::t7::converter::h1::effect_techset
 			options.levels = look.levels;
 			options.dissolve = look.dissolve;
 			options.additive = look.additive;
+
+			if (look.reflection)
+			{
+				options.reflection = effect_shader::reflection_options{need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, normal_map),
+					need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, reflection_probe), need_material_row(pass, reflection_parms)};
+			}
 
 			std::vector<target::MaterialShaderArgument> added;
 			if (look.mask)
@@ -499,6 +523,15 @@ namespace zonetool::t7::converter::h1::effect_techset
 				result.nameStart = names[i] == color_map ? 'c' : 'e';
 				result.nameEnd = 'p';
 				result.semantic = target::TS_2D;
+				const auto stock_end = techset.stock->textureTable + techset.stock->textureCount;
+				const auto stock = std::find_if(techset.stock->textureTable, stock_end, [&](const auto& entry) { return entry.nameHash == names[i]; });
+				if (stock != stock_end && (names[i] == normal_map || names[i] == reflection_probe))
+				{
+					result.nameStart = stock->nameStart;
+					result.nameEnd = stock->nameEnd;
+					result.semantic = stock->semantic;
+				}
+
 				result.samplerState = source->sampler_state;
 				result.u.image = allocator.allocate<target::GfxImage>();
 				result.u.image->name = allocator.duplicate_string(source->image);

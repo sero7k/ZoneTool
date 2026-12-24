@@ -124,12 +124,12 @@ namespace zonetool::t7::converter::h1::effect_shader
 				return static_cast<std::uint32_t>(found - this->list_.begin());
 			}
 
-			std::uint32_t find_sample(const std::uint32_t slot)
+			std::uint32_t find_sample(const std::uint32_t slot, const std::uint32_t opcode = D3D10_SB_OPCODE_SAMPLE)
 			{
 				for (auto i = 0u; i < this->list_.size(); i++)
 				{
 					auto& instruction = this->list_[i];
-					if (instruction.opcode.type == D3D10_SB_OPCODE_SAMPLE && slot_of(instruction.operands.at(2)) == slot)
+					if (instruction.opcode.type == opcode && slot_of(instruction.operands.at(2)) == slot)
 					{
 						return i;
 					}
@@ -146,6 +146,16 @@ namespace zonetool::t7::converter::h1::effect_shader
 			void cut(const std::uint32_t index)
 			{
 				this->list_.erase(this->list_.begin() + index, this->list_.end());
+			}
+
+			void erase(const std::uint32_t first, const std::uint32_t last)
+			{
+				this->list_.erase(this->list_.begin() + first, this->list_.begin() + last);
+			}
+
+			std::uint32_t find_code() const
+			{
+				return static_cast<std::uint32_t>(std::ranges::find_if_not(this->list_, is_declaration) - this->list_.begin());
 			}
 
 			void insert(const std::uint32_t index, const std::vector<instruction_t>& code)
@@ -270,7 +280,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 			}
 
 		private:
-			static constexpr std::uint32_t work_registers = 6;
+			static constexpr std::uint32_t work_registers = 7;
 
 			shader_object shader_;
 			std::vector<instruction_t>& list_;
@@ -334,6 +344,101 @@ namespace zonetool::t7::converter::h1::effect_shader
 			code.add(dest(next, mask_all), reg(next, "xyzw"), negate(reg(to, "xyzw")));
 			code.mad(dest(to, mask_all), vertex(blend->input, "zzzz"), reg(next, "xyzw"), reg(to, "xyzw"));
 		}
+
+		void normalize(writer& code, const std::uint32_t value)
+		{
+			code.op(D3D10_SB_OPCODE_DP3, {dest(value, mask_w), reg(value, "xyzx"), reg(value, "xyzx")});
+			code.op(D3D10_SB_OPCODE_MAX, {dest(value, mask_w), reg(value, "wwww"), literal(1e-30f)});
+			code.op(D3D10_SB_OPCODE_RSQ, {dest(value, mask_w), reg(value, "wwww")});
+			code.mul(dest(value, mask_xyz), reg(value, "xyzx"), reg(value, "wwww"));
+		}
+
+		struct reflection_samples
+		{
+			instruction_t normal;
+			instruction_t cube;
+		};
+
+		reflection_samples take_reflection(writer& code, const reflection_options& options) // the stock reflection is all code before the depth feather
+		{
+			reflection_samples result{code.at(code.find_sample(options.normal_slot)), code.at(code.find_sample(options.cube_slot, D3D10_SB_OPCODE_SAMPLE_L))};
+			const auto cube = code.find_sample(options.cube_slot, D3D10_SB_OPCODE_SAMPLE_L);
+			for (auto i = cube; i < code.size(); i++)
+			{
+				if (code.at(i).opcode.type == D3D10_SB_OPCODE_DIV)
+				{
+					code.erase(code.find_code(), i);
+					break;
+				}
+			}
+
+			return result;
+		}
+
+		// PS f3b3722f8a, a Schlick fresnel for gEnvBRDFGlass
+		void reflect(writer& code, const reflection_options& options, const reflection_samples& samples, const std::uint32_t uv, const std::uint32_t position)
+		{
+			const auto bump = code.temp(0), normal = code.temp(1), view = code.temp(3), along_u = code.temp(4), along_v = code.temp(5), result = code.temp(6);
+			const auto parms = [&](const std::string& components) { return constant(material_buffer, options.row, components); };
+
+			code.op(D3D11_SB_OPCODE_DERIV_RTX_COARSE, {dest(bump, mask_xyz), vertex(position, "xyzx")});
+			code.op(D3D11_SB_OPCODE_DERIV_RTY_COARSE, {dest(normal, mask_xyz), vertex(position, "xyzx")});
+			code.op(D3D11_SB_OPCODE_DERIV_RTX_COARSE, {dest(view, mask_xy), vertex(uv, "xyxx")});
+			code.op(D3D11_SB_OPCODE_DERIV_RTY_COARSE, {dest(view, 4 | mask_w), vertex(uv, "xxxy")});
+			code.mul(dest(result, mask_x), reg(view, "yyyy"), reg(view, "zzzz"));
+			code.mad(dest(result, mask_x), reg(view, "xxxx"), reg(view, "wwww"), negate(reg(result, "xxxx")));
+			code.op(D3D10_SB_OPCODE_LT, {dest(result, mask_x), reg(result, "xxxx"), literal(0.0f)});
+			code.op(D3D10_SB_OPCODE_MOVC, {dest(result, mask_x), reg(result, "xxxx"), literal(-1.0f), literal(1.0f)});
+			code.mul(dest(along_u, mask_xyz), reg(normal, "xyzx"), reg(view, "yyyy"));
+			code.mad(dest(along_u, mask_xyz), reg(bump, "xyzx"), reg(view, "wwww"), negate(reg(along_u, "xyzx")));
+			code.mul(dest(along_u, mask_xyz), reg(along_u, "xyzx"), reg(result, "xxxx"));
+			code.mul(dest(along_v, mask_xyz), reg(bump, "xyzx"), reg(view, "zzzz"));
+			code.mad(dest(along_v, mask_xyz), reg(normal, "xyzx"), reg(view, "xxxx"), negate(reg(along_v, "xyzx")));
+			code.mul(dest(along_v, mask_xyz), reg(along_v, "xyzx"), reg(result, "xxxx"));
+			normalize(code, along_u);
+			normalize(code, along_v);
+
+			code.mul(dest(view, mask_xyz), reg(bump, "zxyz"), reg(normal, "yzxy"));
+			code.mad(dest(normal, mask_xyz), reg(bump, "yzxy"), reg(normal, "zxyz"), negate(reg(view, "xyzx")));
+			code.mov(dest(view, mask_xyz), negate(vertex(position, "xyzx")));
+			normalize(code, view);
+			normalize(code, normal);
+			code.op(D3D10_SB_OPCODE_DP3, {dest(result, mask_x), reg(normal, "xyzx"), reg(view, "xyzx")});
+			code.op(D3D10_SB_OPCODE_LT, {dest(result, mask_x), reg(result, "xxxx"), literal(0.0f)});
+			code.op(D3D10_SB_OPCODE_MOVC, {dest(normal, mask_xyz), reg(result, "xxxx"), negate(reg(normal, "xyzx")), reg(normal, "xyzx")});
+
+			code.sample(samples.normal, bump, vertex(uv, "xyxx"), options.normal_slot);
+			code.mad(dest(bump, mask_xy), reg(bump, "xyxx"), literal(1.99219f), literal(-1.0f));
+			code.op(D3D10_SB_OPCODE_DP2, {dest(bump, mask_w), reg(bump, "xyxx"), reg(bump, "xyxx")});
+			code.add(dest(bump, mask_w), literal(1.0f), negate(reg(bump, "wwww")), true);
+			code.op(D3D10_SB_OPCODE_SQRT, {dest(bump, mask_w), reg(bump, "wwww")});
+			code.mul(dest(normal, mask_xyz), reg(normal, "xyzx"), reg(bump, "wwww"));
+			code.mad(dest(normal, mask_xyz), reg(along_u, "xyzx"), reg(bump, "xxxx"), reg(normal, "xyzx"));
+			code.mad(dest(normal, mask_xyz), reg(along_v, "xyzx"), reg(bump, "yyyy"), reg(normal, "xyzx"));
+			normalize(code, normal);
+
+			code.mul(dest(bump, 4), reg(bump, "zzzz"), reg(bump, "zzzz"));
+			code.mad(dest(bump, 4), reg(bump, "zzzz"), literal(1.0f / 3.0f), parms("xxxx"));
+			code.op(D3D10_SB_OPCODE_LOG, {dest(bump, 4), reg(bump, "zzzz")});
+			code.mad(dest(bump, 4), reg(bump, "zzzz"), literal(6.0f / 17.0f), literal(6.0f)); // 6 * (1 - gloss)
+			code.op(D3D10_SB_OPCODE_MIN, {dest(bump, 4), reg(bump, "zzzz"), literal(6.0f)});
+			code.op(D3D10_SB_OPCODE_ROUND_NI, {dest(bump, 4), reg(bump, "zzzz")});
+
+			code.op(D3D10_SB_OPCODE_DP3, {dest(view, mask_w), reg(normal, "xyzx"), reg(view, "xyzx")});
+			code.add(dest(bump, mask_w), reg(view, "wwww"), reg(view, "wwww"));
+			code.mad(dest(normal, mask_xyz), reg(normal, "xyzx"), reg(bump, "wwww"), negate(reg(view, "xyzx")));
+			code.sample(samples.cube, along_u, reg(normal, "xyzx"), options.cube_slot);
+			code.at(code.size() - 1).operands.at(4) = reg(bump, "zzzz");
+			code.op(D3D10_SB_OPCODE_DP3, {dest(result, mask_x), reg(along_u, "xyzx"), literal(1.0f / 3.0f)});
+
+			code.add(dest(view, mask_w), literal(1.0f), negate(reg(view, "wwww")), true);
+			code.mul(dest(view, mask_x), reg(view, "wwww"), reg(view, "wwww"));
+			code.mul(dest(view, mask_x), reg(view, "xxxx"), reg(view, "xxxx"));
+			code.mul(dest(view, mask_x), reg(view, "xxxx"), reg(view, "wwww"));
+			code.add(dest(view, mask_y), literal(1.0f), negate(parms("yyyy")));
+			code.mad(dest(view, mask_x), reg(view, "xxxx"), reg(view, "yyyy"), parms("yyyy"));
+			code.mul(dest(result, mask_x), reg(result, "xxxx"), reg(view, "xxxx"));
+		}
 	}
 
 	std::string make_sprite(const std::string& stock, const sprite_options& options)
@@ -345,11 +450,13 @@ namespace zonetool::t7::converter::h1::effect_shader
 		const auto fog = code.find_input("TEXCOORD", 11, mask_xyz);
 		const auto fog_light = code.find_input("TEXCOORD", 12, mask_xyz);
 		const auto fog_amount = fog && !fog_light ? std::optional(code.need_input("TEXCOORD", 0, mask_w)) : std::nullopt;
-		auto next_frame = code.find_input("TEXCOORD", 5, mask_xyz);
-		if (!next_frame)
+		auto position_or_frame = code.find_input("TEXCOORD", 5, mask_xyz); // reflecting techniques: position from the eye
+		if (!position_or_frame)
 		{
-			next_frame = code.find_input("TEXCOORD", 3, mask_xyz);
+			position_or_frame = code.find_input("TEXCOORD", 3, mask_xyz);
 		}
+
+		const auto next_frame = options.reflection ? std::nullopt : position_or_frame;
 
 		code.use_rows(material_buffer, row_count);
 		if (options.mask_slot)
@@ -357,28 +464,57 @@ namespace zonetool::t7::converter::h1::effect_shader
 			code.copy_texture(options.color_slot, *options.mask_slot);
 		}
 
+		std::optional<reflection_samples> reflection;
+		if (options.reflection)
+		{
+			reflection = take_reflection(code, *options.reflection);
+		}
+
 		const auto first = code.find_sample(options.color_slot);
 		const auto stock_sample = code.at(first);
-		const auto feather = code.at(first - 1);
-		code.cut(first);
+		auto depth = first;
+		if (reflection)
+		{
+			while (depth > code.find_code() && code.at(depth).opcode.type != D3D10_SB_OPCODE_MIN)
+			{
+				depth--;
+			}
+		}
+		else
+		{
+			depth--;
+		}
+
+		const auto feather = code.at(depth);
+		code.cut(std::min(first, depth + 1));
 
 		const auto tint_value = [&](const std::string& components)
 		{
 			return options.color_row ? constant(code_buffer, *options.color_row, components) : vertex(tint, components);
 		};
 
-		if (is_declaration(feather))
+		if (is_declaration(feather) || depth == first)
 		{
 			code.mov(dest(work, mask_x), literal(1.0f)); // the unlit technique does not read the scene depth
 		}
 		else
 		{
 			const auto& result = feather.operands[0];
-			if (feather.opcode.type != D3D10_SB_OPCODE_MIN || result.components.mask != mask_x)
+			if (feather.opcode.type != D3D10_SB_OPCODE_MIN || !std::has_single_bit(result.components.mask))
 			{
 				throw std::runtime_error("the stock effect shader has no depth feather before its color");
 			}
-			code.mov(dest(work, mask_x), reg(result.indices[0].value.uint32, "xxxx"));
+			code.mov(dest(work, mask_x), reg(result.indices[0].value.uint32, std::string(4, "xyzw"[std::countr_zero(result.components.mask)])));
+		}
+
+		if (reflection)
+		{
+			if (!position_or_frame)
+			{
+				throw std::runtime_error("the stock effect shader has no position");
+			}
+
+			reflect(code, *options.reflection, *reflection, uv, *position_or_frame);
 		}
 
 		std::optional<frame_blend> blend;
@@ -438,6 +574,15 @@ namespace zonetool::t7::converter::h1::effect_shader
 		}
 
 		code.mul(dest(color, mask_xyz), reg(color, "xyzx"), tint_value("xyzx"));
+		if (reflection)
+		{
+			const auto result = code.temp(6);
+			code.op(D3D10_SB_OPCODE_DP3, {dest(other, mask_x), tint_value("xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
+			code.op(D3D10_SB_OPCODE_MIN, {dest(other, mask_x), reg(other, "xxxx"), constant(material_buffer, options.reflection->row, "zzzz")});
+			code.mul(dest(other, mask_x), reg(other, "xxxx"), reg(result, "xxxx"));
+			code.mad(dest(color, mask_xyz), reg(other, "xxxx"), reg(color, "wwww"), reg(color, "xyzx"));
+		}
+
 		code.mul(dest(color, mask_xyz), reg(color, "xyzx"), constant(code_buffer, options.hdr_row, "xxxx"));
 		if (options.additive)
 		{

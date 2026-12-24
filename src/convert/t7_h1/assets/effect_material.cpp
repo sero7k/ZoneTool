@@ -2,9 +2,11 @@
 #include "effect_techset.hpp"
 #include "material.hpp"
 
+#include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/include.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/probe.hpp>
+#include <t7_iw7/assets/probe_lighting.hpp>
 #include <t7_iw7/assets/world_material_bake.hpp>
 
 #include <d3d11.h>
@@ -20,6 +22,59 @@ namespace zonetool::t7::converter::h1::material
 
 		std::unordered_map<std::string, bool> written;
 		std::unordered_map<const Material*, std::optional<bake::effect_globals>> globals;
+
+		std::string probe_map;
+		const GfxWorld* probe_world{};
+		std::optional<std::string> probe_image;
+
+		std::string dump_probe()
+		{
+			const auto& probes = probe_world->sunVolumes[iw7::map::main_sun_volume(probe_world)].reflectionProbes[iw7::map::lighting_state()];
+			const auto data = iw7::probe_lighting::read_stream_buffer(probes.pixelData, "effect probe cube");
+			const auto cube = iw7::probe_lighting::decode_probe_cube(probes.probeImages, data.data(), data.size(), 0);
+			DirectX::ScratchImage image;
+			if (FAILED(image.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, cube.size, cube.size, 1, cube.levels.size())))
+			{
+				throw std::runtime_error("cannot make the cube image");
+			}
+
+			for (auto level = 0u; level < cube.levels.size(); level++)
+			{
+				const auto size = std::max(1u, cube.size >> level);
+				for (auto face = 0u; face < 6; face++)
+				{
+					auto* pixel = reinterpret_cast<float*>(image.GetImage(level, face, 0)->pixels);
+					const auto* source = &cube.levels[level][static_cast<std::size_t>(face) * size * size * 3];
+					for (auto i = 0u; i < size * size; i++, pixel += 4, source += 3)
+					{
+						std::copy_n(source, 3, pixel);
+						pixel[3] = 1.0f;
+					}
+				}
+			}
+
+			const auto name = probe_map + "_effect_probe";
+			return zonetool::iw7::converter::h1::gfximage::dump_chain(name, image, DXGI_FORMAT_R11G11B10_FLOAT, zonetool::h1::TS_FUNCTION,
+				zonetool::h1::IMG_CATEGORY_LOAD_FROM_FILE) ? name : "";
+		}
+
+		std::string get_probe()
+		{
+			if (!probe_image)
+			{
+				probe_image = "";
+				try
+				{
+					probe_image = probe_world ? dump_probe() : "";
+				}
+				catch (const std::exception& e)
+				{
+					ZONETOOL_WARNING("Effect probe of \"%s\": %s", probe_map.data(), e.what());
+				}
+			}
+
+			return *probe_image;
+		}
 
 		const bake::effect_globals* get_globals(const Material* asset)
 		{
@@ -138,7 +193,7 @@ namespace zonetool::t7::converter::h1::material
 			share = std::exp2(std::round(std::log2(share) * 8.0f) / 8.0f); // one material for places with nearly the same light
 		}
 
-		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend)
+		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend, const bool reflection)
 		{
 			if (elem->elemType == FX_ELEM_TYPE_CLOUD)
 			{
@@ -146,7 +201,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			const auto falloff = elem->falloffBeginAngle != elem->falloffEndAngle;
-			return std::format("effect_zf{}_blend{}_ndw", falloff ? "_falloff" : "", frame_blend ? "_tab" : "");
+			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection ? "_fl" : "");
 		}
 
 		effect_techset::texture make_texture(const Material* asset, const std::uint32_t name_hash, const MaterialTextureDef* def)
@@ -184,6 +239,13 @@ namespace zonetool::t7::converter::h1::material
 
 			return entry->second ? values.material : "";
 		}
+	}
+
+	void set_effect_world(const std::string& map, const GfxWorld* world)
+	{
+		probe_map = map;
+		probe_world = world;
+		probe_image.reset();
 	}
 
 	effect_material use_effect(const Material* asset, const FxElemDef* elem, const float light)
@@ -258,7 +320,27 @@ namespace zonetool::t7::converter::h1::material
 			}
 		}
 
-		look.stock = get_sprite_techset(elem, values.frame_blend);
+		if (name.contains("specular"))
+		{
+			const auto* normal = find_texture(source, "normalMap");
+			look.reflection = normal && !is_cloud && !values.frame_blend && !get_probe().empty();
+			if (look.reflection)
+			{
+				constexpr auto reflectance = 0.014f;
+				values.textures.push_back(make_texture(source, effect_techset::normal_map, normal));
+				values.textures.push_back({effect_techset::reflection_probe, get_probe(), zonetool::h1::SAMPLER_FILTER_LINEAR | zonetool::h1::SAMPLER_MIPMAP_LINEAR
+					| zonetool::h1::SAMPLER_CLAMP_U | zonetool::h1::SAMPLER_CLAMP_V});
+				values.constants[effect_techset::reflection_parms] = {std::exp2(-17.0f * constants->gloss), reflectance * mean_color(elem),
+					bake::get_rel_hdr_exposure(source) * iw7::map::bo3_light_scale, 0.0f};
+			}
+			else
+			{
+				ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted%s", source->name,
+					values.frame_blend ? ", H1 has no reflection with frame blend" : "");
+			}
+		}
+
+		look.stock = get_sprite_techset(elem, values.frame_blend, look.reflection);
 		look.levels = constants->levels != std::array{0.0f, 1.0f, 0.0f, 1.0f};
 		look.dissolve = !is_cloud && elem->alphaDissolve != 1.0f;
 		look.additive = state && state->blend[0].rgbOp && state->blend[0].rgbDst == D3D11_BLEND_ONE;
@@ -273,11 +355,6 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		result.name = write(source->name, look, values);
-		if (name.contains("specular"))
-		{
-			ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted", source->name);
-		}
-
 		return result;
 	}
 
@@ -310,6 +387,7 @@ namespace zonetool::t7::converter::h1::material
 	{
 		written.clear();
 		globals.clear();
+		set_effect_world("", nullptr);
 		effect_techset::clear();
 	}
 }
