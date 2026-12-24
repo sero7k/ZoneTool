@@ -537,7 +537,7 @@ namespace zonetool::t7::converter::h1::material
 
 			result.fixed_constants = get_fixed_constants(shader);
 			result.falloff = get_falloff(shader).has_value();
-			result.transmission = !draw.forward && shader_join::has_transmission(shader.bytecode);
+			result.transmission = !draw.forward && (draw.targets == 4 || shader_join::has_transmission(shader.bytecode));
 			set_glow_blend(shader, asset->techniqueSet->techniques[draw.technique], result);
 			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
 			{
@@ -801,6 +801,12 @@ namespace zonetool::t7::converter::h1::material
 			converted_materials++;
 		}
 
+		std::optional<surface_shader::surface> find_surface(const Material* asset)
+		{
+			const auto surface = surface_shader::find(asset);
+			return surface ? surface : surface_shader::find_scatter_decal(asset);
+		}
+
 		void write_invisible(const std::string& name)
 		{
 			target::MaterialTechniqueSet techset{};
@@ -829,7 +835,7 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
-			if (const auto surface = surface_shader::find(asset))
+			if (const auto surface = find_surface(asset))
 			{
 				convert(asset, name, get_shader(surface->shader), get_constants(asset, *surface), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
 				return true;
@@ -853,7 +859,7 @@ namespace zonetool::t7::converter::h1::material
 
 	void add_decal_layer(const Material* asset)
 	{
-		if (const auto surface = surface_shader::find(asset); surface && surface->decal)
+		if (const auto surface = find_surface(asset); surface && surface->decal)
 		{
 			decal_layers[asset->info.layerSortDecal]++;
 		}

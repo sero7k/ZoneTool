@@ -1088,6 +1088,10 @@ namespace zonetool::t7::converter::h1::shader_join
 			// A decal that writes only its colour keeps the normal and takes a plain dielectric for the rest.
 			void write_missing_targets()
 			{
+				if (!(this->options_.targets & 1))
+				{
+					this->inputs_code_.mov(this->targets_, 15, literal(0.0f));
+				}
 				if (!(this->options_.targets & 2))
 				{
 					this->inputs_code_.mov(this->targets_ + 1, 3, reg(this->resolved_, "xyxx"));
@@ -1287,6 +1291,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					this->decode_colored_specular(specular);
 					c.add(albedo, 7, reg(albedo, "xyzx"), reg(specular, "xyzx"));
+					if (!(this->options_.targets & 1))
+					{
+						c.mov(albedo, 8, reg(specular, "wwww"));
+					}
 					c.mov(specular, 7, literal(dielectric_specular));
 				}
 
