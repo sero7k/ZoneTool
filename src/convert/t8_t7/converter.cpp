@@ -10,6 +10,7 @@ namespace zonetool::t8::converter::t7
 	namespace
 	{
 		std::vector<std::string> csv_rows;
+		std::set<std::pair<zonetool::t7::XAssetType, std::string>> written;
 	}
 
 	void write_asset(const zonetool::t7::XAssetType type, void* header, const std::string& name)
@@ -22,6 +23,30 @@ namespace zonetool::t8::converter::t7
 		file.close();
 
 		csv_rows.emplace_back(std::format("{},{}", zonetool::t7::type_to_string(type), name));
+	}
+
+	void write_stream(const std::uint64_t key, const std::string& data)
+	{
+		filesystem::file file(std::format("streams/{:016x}.bin", key));
+		file.open("wb");
+		file.write(data);
+		file.close();
+	}
+
+	bool mark_written(const zonetool::t7::XAssetType type, const std::string& name)
+	{
+		return written.emplace(type, name).second;
+	}
+
+	std::uint32_t hash_name(const std::string& name)
+	{
+		std::uint32_t hash{};
+		for (const auto c : name)
+		{
+			hash = hash * 33 ^ static_cast<std::uint8_t>(c);
+		}
+
+		return hash;
 	}
 
 	void write_csv(const std::string& zone_name)
@@ -41,6 +66,7 @@ namespace zonetool::t8::converter::t7
 	void clear_csv()
 	{
 		csv_rows.clear();
+		written.clear();
 	}
 }
 
@@ -66,6 +92,14 @@ namespace zonetool::convert::t8_t7
 			{
 			case zonetool::t8::ASSET_TYPE_PHYSPRESET:
 				zonetool::t8::converter::t7::physpreset::dump(static_cast<const zonetool::t8::PhysPreset*>(header));
+				break;
+			case zonetool::t8::ASSET_TYPE_IMAGE:
+				zonetool::t8::converter::t7::image::dump(static_cast<const zonetool::t8::GfxImage*>(header));
+				break;
+			case zonetool::t8::ASSET_TYPE_XMODEL:
+				zonetool::t8::converter::t7::xmodel::dump(static_cast<const zonetool::t8::XModel*>(header));
+				break;
+			case zonetool::t8::ASSET_TYPE_XMODELMESH:
 				break;
 			case zonetool::t8::ASSET_TYPE_ENTITYLIST:
 				zone_entities = static_cast<const zonetool::t8::EntityList*>(header);

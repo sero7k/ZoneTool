@@ -109,7 +109,7 @@ namespace zonetool::t8
 
 		const auto bone_count = asset->boneCount + asset->cosmeticBoneCount;
 		const auto child_count = bone_count - asset->rootBoneCount;
-		reader.read_array(asset->boneNames, 3, bone_count);
+		reader.read_script_string_array(asset->boneNames, bone_count);
 		reader.read_array(asset->extraBones, 3, asset->boneCount);
 		reader.read_array(asset->parentList, 0, child_count);
 		reader.read_array(asset->quats, 7, child_count);

@@ -167,10 +167,14 @@ namespace zonetool::t8
 		{
 			if (const auto strings = reader.read_array(list.strings, 7, list.stringCount))
 			{
+				std::vector<std::uint32_t> ids(list.stringCount);
 				for (auto i = 0; i < list.stringCount; i++)
 				{
 					reader.read_string(strings[i]);
+					ids[i] = strings[i] ? SL_GetString(strings[i]) : 0;
 				}
+
+				reader.set_script_strings(std::move(ids));
 			}
 		}
 	}
