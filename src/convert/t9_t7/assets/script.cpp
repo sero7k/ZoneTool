@@ -214,6 +214,101 @@ function keep_vehicle_attacker()
 }
 )"; // stock falloff up to the deadly radius, the stock call starts at the origin in the ground
 
+		std::string make_zip_line_script(const std::vector<mapents::zip_line>& lines) // T9 moves the player by its own law (sub_7FF6E38742C0)
+		{
+			std::string text = "\nfunction run_zip_lines()\n{\n";
+			for (const auto& line : lines)
+			{
+				text += std::format("\tadd_zip_line( ( {}, {}, {} ), ( {}, {}, {} ), {}, {}, \"{}\" );\n", line.start[0], line.start[1], line.start[2], line.end[0], line.end[1], line.end[2],
+					line.radius, line.height, line.modes);
+			}
+
+			return text + R"(}
+
+function add_zip_line( start, end, radius, height, modes )
+{
+	gametype = ToLower( GetDvarString( "g_gametype" ) );
+	names = StrTok( modes, " " );
+	used = names.size == 0;
+	for ( i = 0; i < names.size; i++ )
+	{
+		used = used || names[ i ] == gametype;
+	}
+
+	if ( !used )
+	{
+		return;
+	}
+
+	trigger = Spawn( "trigger_radius_use", start + ( 0, 0, 16 ), 0, radius, height );
+	trigger TriggerIgnoreTeam();
+	trigger SetCursorHint( "HINT_NOICON" );
+	trigger SetHintString( "Hold ^3[{+activate}]^7 to use the zip line" );
+	trigger thread watch_zip_line( end );
+}
+
+function watch_zip_line( end )
+{
+	while ( true )
+	{
+		self waittill( "trigger", player );
+		if ( IsPlayer( player ) && IsAlive( player ) && !isdefined( player.zip_line ) && !( player IsMantling() ) && player GetStance() != "prone" )
+		{
+			player thread ride_zip_line( end );
+		}
+	}
+}
+
+function delete_zip_line( player )
+{
+	player util::waittill_any( "disconnect", "zip_line_end" );
+	self Delete();
+}
+
+function ride_zip_line( end )
+{
+	self endon( "disconnect" );
+	mover = Spawn( "script_origin", self.origin );
+	self.zip_line = mover;
+	mover thread delete_zip_line( self );
+	direction = VectorNormalize( end - self.origin );
+	speed = VectorDot( self GetVelocity(), direction );
+	if ( speed < 0 )
+	{
+		speed = 0;
+	}
+
+	self PlayerLinkTo( mover );
+	while ( IsAlive( self ) && !( self JumpButtonPressed() ) )
+	{
+		left = Distance( mover.origin, end );
+		if ( left < 90 )
+		{
+			break;
+		}
+
+		if ( left < 500 )
+		{
+			speed = ( speed > 400 ? speed - 45 : 400 );
+		}
+		else if ( speed < 1000 )
+		{
+			speed += 12.8;
+		}
+
+		direction = VectorNormalize( end - mover.origin );
+		mover MoveTo( mover.origin + VectorScale( direction, speed * 0.05 ), 0.05 );
+		wait 0.05;
+	}
+
+	self Unlink();
+	self SetVelocity( VectorScale( direction, speed ) );
+	self.zip_line = undefined;
+	self notify( "zip_line_end" );
+}
+)"; // 256 units/s2 up to 1000, 900 down to 400 in the last 500
+		}
+
 		std::string make_group_script(const std::vector<map_rules::prop_group>& groups, const std::string_view hide_group)
 		{
 			std::string text = "\nfunction hide_prop_groups()\n{\n";
@@ -377,7 +472,7 @@ function get_flag_cap_indicator( flag, team )
 	}
 
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const train::scripts& train, const scene_props::event_script& event, const std::string& map_name)
+		const bool has_vehicles, const train::scripts& train, const scene_props::event_script& event, const std::vector<mapents::zip_line>& zip_lines, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -411,7 +506,7 @@ function main()
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
 			groups.empty() ? "" : "\n\thide_prop_groups();", (train.server.empty() ? "" : train_field) + std::string(event.bundles.empty() ? "" : event_field) + zones,
-			areas + (train.server.empty() ? "" : "\n\tlevel thread run_train();") + (event.bundles.empty() ? "" : "\n\tlevel thread run_scene_event();"),
+			areas + (zip_lines.empty() ? "" : "\n\trun_zip_lines();") + (train.server.empty() ? "" : "\n\tlevel thread run_train();") + (event.bundles.empty() ? "" : "\n\tlevel thread run_scene_event();"),
 			std::string(areas.empty() ? "" : "#using scripts\\shared\\_oob;\n") + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes));
 		server += train.server;
 		if (!event.bundles.empty())
@@ -428,6 +523,12 @@ function main()
 		{
 			server += make_ladder_script(ladders);
 			ZONETOOL_INFO("map script \"%s\": %zu ladders", map_name.data(), ladders.size());
+		}
+
+		if (!zip_lines.empty())
+		{
+			server += make_zip_line_script(zip_lines);
+			ZONETOOL_INFO("map script \"%s\": %zu zip line starts", map_name.data(), zip_lines.size());
 		}
 
 		if (has_vehicles)

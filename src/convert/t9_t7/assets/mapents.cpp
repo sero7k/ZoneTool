@@ -1357,6 +1357,29 @@ namespace zonetool::t9::converter::t7::mapents
 		return {};
 	}
 
+	std::vector<zip_line> find_zip_lines(const EntityList* entities)
+	{
+		std::vector<zip_line> lines;
+		const auto source = read_entities(entities);
+		for (const auto& entity : source)
+		{
+			const auto target = find_value(entity, "target");
+			const auto end = find_value(entity, "script_noteworthy") == "zipline_start" && !target.empty()
+				? std::ranges::find_if(source, [&](const auto& other) { return find_value(other, "targetname") == target; }) : source.end();
+			if (end == source.end())
+			{
+				continue;
+			}
+
+			const auto radius = std::string(find_value(entity, "radius"));
+			const auto height = std::string(find_value(entity, "height"));
+			lines.push_back({parse_origin(find_value(entity, "origin")), parse_origin(find_value(*end, "origin")), radius.empty() ? 96.0f : std::stof(radius),
+				height.empty() ? 128.0f : std::stof(height), std::string(find_value(entity, "script_gameobjectname"))});
+		}
+
+		return lines;
+	}
+
 	std::vector<placed_cable> find_cables(const EntityList* entities) // TODO: the zone does not hold the targets, the ends come from the target names
 	{
 		std::vector<rope_anchor> anchors;

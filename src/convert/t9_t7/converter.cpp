@@ -548,7 +548,7 @@ namespace zonetool::convert::t9_t7
 					reference ? reference->end_camera : zonetool::t9::converter::t7::reference_map::dump_end_camera("mp_sector"),
 					!zonetool::t9::converter::t7::mapents::find_destructible_vehicles(zone_entities).empty(),
 					zonetool::t9::converter::t7::train::make_scripts(zone_entities, zone_effects, zone_name),
-					zonetool::t9::converter::t7::scene_props::find_event_script(), zone_name);
+					zonetool::t9::converter::t7::scene_props::find_event_script(), zonetool::t9::converter::t7::mapents::find_zip_lines(zone_entities), zone_name);
 				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, reference ? reference->climbs : std::vector<zonetool::t9::converter::t7::navmesh::climb>{}, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, reference ? reference->path_nodes : std::vector<zonetool::t9::converter::t7::navmesh::path_node>{}, zone_name);
 			}
