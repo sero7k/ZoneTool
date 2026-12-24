@@ -182,18 +182,6 @@ namespace zonetool::t8
 
 		static_assert(std::size(asset_type_names) == ASSET_TYPE_COUNT);
 
-		std::size_t count_encrypted_strings(const XAssetList& list)
-		{
-			std::size_t count{};
-			for (auto i = 0; i < list.stringCount; i++)
-			{
-				const auto text = list.strings[i];
-				count += text && (text[0] & 0xC0) == 0x80;
-			}
-
-			return count;
-		}
-
 		std::string asset_csv(const std::vector<loaded_asset>& assets)
 		{
 			std::string text;
@@ -317,8 +305,7 @@ namespace zonetool::t8
 			counts[type]++;
 		}
 
-		auto text = std::format("strings: {} ({} encrypted)\nassets: {}\n", zone->list.stringCount,
-			count_encrypted_strings(zone->list), zone->list.assetCount);
+		auto text = std::format("strings: {}\nassets: {}\n", zone->list.stringCount, zone->list.assetCount);
 		for (std::size_t type = 0; type < counts.size(); type++)
 		{
 			if (counts[type])

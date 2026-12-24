@@ -2,6 +2,7 @@
 #include "t8.hpp"
 #include "loader.hpp"
 #include "layout_check.hpp"
+#include "string_cipher.hpp"
 
 #include <game.hpp>
 
@@ -26,6 +27,7 @@ namespace zonetool::t8
 			.asset_alignment = 7,
 			.pop_alignment = 15,
 			.offset_format = zone_offset_format::treyarch,
+			.decrypt_string = decrypt_string,
 		};
 
 		constexpr std::array<std::size_t, ASSET_TYPE_COUNT> asset_sizes
