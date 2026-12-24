@@ -53,7 +53,7 @@ namespace zonetool::t8::converter::t9::lighting
 			converted.exposureEvMin = source.exposureEvMin - meter_offset;
 			converted.exposureEvMax = source.exposureEvMax - meter_offset;
 			converted.exposureCurveWeight = 1.0f;
-			std::ranges::fill(converted.exposureCompensation, DirectX::PackedVector::XMConvertFloatToHalf(0.0f)); // TODO: exposureBias, its sign is not proven
+			std::ranges::fill(converted.exposureCompensation, DirectX::PackedVector::XMConvertFloatToHalf(0.0f));
 			auto& air = converted.atmosphere;
 			air.unitsToMeters = source.air.unitsToMeters;
 			air.groundRadius = source.air.groundRadius;

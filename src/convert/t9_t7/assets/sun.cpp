@@ -984,6 +984,7 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		probe_volume native_volume;
+		float native_exposure_bias{};
 
 		void write_probe_volume(target::GfxSunVolume& volume, const probe_volume& source, const std::string& map_name, utils::memory::allocator& allocator)
 		{
@@ -1980,6 +1981,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
+			settings.exposureBias = native_exposure_bias;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			if (state.exposureEvMax <= state.exposureEvMin)
 			{
@@ -2216,6 +2218,11 @@ namespace zonetool::t9::converter::t7::sun
 	void set_probe_volume(probe_volume volume)
 	{
 		native_volume = std::move(volume);
+	}
+
+	void set_exposure_bias(const float bias)
+	{
+		native_exposure_bias = bias;
 	}
 
 	std::optional<sea::sea_light> get_sea_light(const Districts* asset)

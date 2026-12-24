@@ -113,6 +113,7 @@ namespace zonetool::convert::t8_t7
 
 		void set_probe_volume()
 		{
+			middle::converter::t7::sun::set_exposure_bias(zone_lighting && zone_lighting->volumeCount ? zone_lighting->volumes[0].states[0].exposureBias : 0.0f);
 			const auto* volume = source::converter::t9::lighting::find_probe_volume(zone_lighting);
 			if (!volume || !volume->images[0] || !volume->pixelData)
 			{
