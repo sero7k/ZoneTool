@@ -33,7 +33,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		const auto wave_share = 0.45f; // matched to a Cold War picture of Hijacked, the next two as well
 		const auto sky_share = 0.56f;
 		const std::array water_body{0.09f, 0.17f, 0.155f}; // of the sky
-		const std::array native_body{0.109f, 0.188f, 0.183f}; // of the sky light, T9 shows the scene behind the water
+		const std::array native_body{0.055f, 0.154f, 0.135f}; // of the sky light, T9 shows the scene behind the water
 
 		using complex = std::complex<float>;
 
@@ -215,6 +215,13 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		float get_mirror(const double variance) // Bruneton et al. 2010, mean Fresnel at the horizon
 		{
 			return 1.0f / (1.0f + 22.7f * std::pow(static_cast<float>(variance), 0.75f));
+		}
+
+		float get_open_sky(const float roughness) // PS 4c2b006b52be1c05, how far the mirror of the probe follows the light on the water
+		{
+			const auto power = std::log2(std::max(2.0f / square(square(roughness)) - 2.0f, 1e-6f));
+			const auto rough = 4.364185f + 0.352942f * power - (2.419086f - 0.142299f * power) * (6.0f - 0.352942f * power);
+			return std::exp2(std::max(0.705882f * power - 1.950897f, rough));
 		}
 
 		struct normal_map
@@ -665,8 +672,8 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				{"waveRanges", ranges},
 				{"waterBody", {native_body[0], native_body[1], native_body[2], sea.foam_layers[3][2]}},
 				{"foamTint", {sea.foam_color[0], sea.foam_color[1], sea.foam_color[2], sea.has_foam ? 1.0f : 0.0f}},
-				{"roughness", {sea.reflection[0], sea.highlights[0], sea.highlights[1], 0.0f}},
-				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance), 0.0f}},
+				{"roughness", {sea.reflection[0], sea.highlights[0], sea.highlights[1], get_look().sky_picture}},
+				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance), get_open_sky(sea.reflection[0])}},
 				{"roughDistance", {rough_from, rough_to, 0.0f, 0.0f}},
 			};
 

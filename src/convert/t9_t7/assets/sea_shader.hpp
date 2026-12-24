@@ -8,8 +8,8 @@ float4 waveFrames; // frames a second of each wave map, frame count
 float4 waveRanges; // slope at the end of each wave map
 float4 waterBody; // share of the sky light, share of the foam detail
 float4 foamTint; // and whether the plane has foam
-float4 roughness; // reflection, two highlights
-float4 highlights; // two weights, mirror at the horizon
+float4 roughness; // reflection, two highlights, share of the reflection
+float4 highlights; // two weights, mirror at the horizon, open sky for the view angle
 float4 roughDistance;
 float4 foamScroll[4]; // velocity, share, tiles per unit
 float4 unused[30]; // the materials keep the size of the stock buffer
@@ -229,8 +229,8 @@ float4 main(float4 pixel : SV_POSITION0, float foam_amount : COLOR1, float2 uv :
 	const float smooth = 1.0 - roughness.x;
 	const float3 lobe = normalize(lerp(normal, mirrored, smooth * (sqrt(smooth) + roughness.x)));
 	const float3 sky = probeCubes.SampleLevel(linearSampler, float4(lobe, 0.0), roughness.x * 6.19355 - 0.193548) * probeExposure;
-	const float open = dot(ambient, luminance) * 1.26816;
-	const float3 reflection = sky * open / max(open + dot(sky, luminance), 0.000001);
+	const float open = dot(ambient, luminance) * max(1.26816, highlights.w * nv);
+	const float3 reflection = roughness.w * sky * open / max(open + dot(sky, luminance), 0.000001);
 
 	const float nl = saturate(dot(normal, sunDirection));
 	const float3 sun = nl > 0.0 ? sunColor * nl * get_sun_share(offset, pixel.xy) : 0.0;
