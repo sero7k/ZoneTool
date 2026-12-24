@@ -56,4 +56,11 @@ namespace zonetool::t7::converter::h1::world_light
 	{
 		return get_probes(build).find(to_vector(origin));
 	}
+
+	void clear()
+	{
+		current_probes.reset();
+		current_scene.reset();
+		current_world = nullptr;
+	}
 }

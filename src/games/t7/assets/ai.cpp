@@ -15,17 +15,16 @@ namespace zonetool::t7
 
 		void read_destructible_stage(auto& reader, DestructibleStage& stage)
 		{
-			reader.read_script_string(stage.unknown0);
-			reader.read_script_strings(stage.unknown4, 4);
+			reader.read_script_strings(stage.bones, 5);
 			reader.read_asset(ASSET_TYPE_FX, stage.fx20);
 			reader.read_script_string(stage.unknown28);
 			reader.read_script_string(stage.unknown2C);
-			reader.read_asset(ASSET_TYPE_FX, stage.fx30);
-			reader.read_script_string(stage.unknown38);
-			reader.read_string(stage.string40);
-			reader.read_string(stage.string48);
-			reader.read_string(stage.string50);
-			read_models(reader, stage.models, 3);
+			reader.read_asset(ASSET_TYPE_FX, stage.breakEffect);
+			reader.read_script_string(stage.breakEffectTag);
+			reader.read_string(stage.breakSound);
+			reader.read_string(stage.breakNotify);
+			reader.read_string(stage.loopSound);
+			read_models(reader, stage.spawnModels, 3);
 			reader.read_asset(ASSET_TYPE_PHYSPRESET, stage.physPreset);
 		}
 
