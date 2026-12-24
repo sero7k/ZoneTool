@@ -113,6 +113,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Highest light of flames and sparks, 1200. The flames of the tower are as weak as in T9 | `effect_glow` |
 | Highest glow of effects that follow the exposure, 2048 as 99 % of the stock sprites. T9 has flashes of 65536 | `effect_flash` |
 | Brightness of lens flares, 0.1 | `lens_flare` |
+| Sea shader, 1: the law of the Cold War sea, 0: the water shader of BO3 | `native_sea` |
 
 These rules are relative to the data of the map. Check their result on a new map.
 

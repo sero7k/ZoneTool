@@ -1,13 +1,15 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 #include "sea.hpp"
+#include "sea_shader.hpp"
+#include "../look.hpp"
 
 #include <DirectXPackedVector.h>
 
 #include <complex>
 #include <execution>
 
-namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, BO3 gets one moment of it as a normal map and its main waves in the vertex shader
+namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, BO3 gets loops of its cascades and its main waves in the vertex shader
 {
 	namespace
 	{
@@ -24,11 +26,14 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		const auto rough_from = 12000.0f; // the waves get smaller than a pixel
 		const auto rough_to = 60000.0f;
 		const auto mask_size = 512u;
+		const auto loop_frames = 128u;
+		const std::array loop_seconds{16.0f, 16.0f, 12.8f, 4.0f}; // seven frames for the shortest wave of a cascade
 		const auto bo3_foam_layer = 2; // the one that T9 never fades out, BO3 has one picture for all layers
 
 		const auto wave_share = 0.45f; // matched to a Cold War picture of Hijacked, the next two as well
 		const auto sky_share = 0.56f;
 		const std::array water_body{0.09f, 0.17f, 0.155f}; // of the sky
+		const std::array native_body{0.109f, 0.188f, 0.183f}; // of the sky light, T9 shows the scene behind the water
 
 		using complex = std::complex<float>;
 
@@ -88,9 +93,9 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			return std::sqrt(gravity * k * (1.0f + square(k / 370.0f)));
 		}
 
-		float get_wave_number(const unsigned int index, const float size)
+		float get_wave_number(const unsigned int index, const float size, const unsigned int count = map_size)
 		{
-			return 2.0f * pi / size * static_cast<float>(index < map_size / 2 ? static_cast<int>(index) : static_cast<int>(index) - static_cast<int>(map_size));
+			return 2.0f * pi / size * static_cast<float>(index < count / 2 ? static_cast<int>(index) : static_cast<int>(index) - static_cast<int>(count));
 		}
 
 		float get_spectrum(const float kx, const float ky) // Elfouhaily et al. 1997 (0x7FF6E453F390)
@@ -165,11 +170,11 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 			return lattice;
 		}
 
-		void transform(complex* values, const unsigned int stride) // inverse FFT without the division
+		void transform(complex* values, const unsigned int stride, const unsigned int size) // inverse FFT without the division
 		{
-			std::vector<complex> line(map_size);
-			const auto bits = std::countr_zero(map_size);
-			for (auto i = 0u; i < map_size; i++)
+			std::vector<complex> line(size);
+			const auto bits = std::countr_zero(size);
+			for (auto i = 0u; i < size; i++)
 			{
 				auto reversed = 0u;
 				for (auto b = 0; b < bits; b++)
@@ -180,12 +185,12 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				line[reversed] = values[i * stride];
 			}
 
-			for (auto length = 2u; length <= map_size; length *= 2)
+			for (auto length = 2u; length <= size; length *= 2)
 			{
 				for (auto i = 0u; i < length / 2; i++)
 				{
 					const auto turn = std::polar(1.0f, 2.0f * pi * static_cast<float>(i) / static_cast<float>(length));
-					for (auto start = i; start < map_size; start += length)
+					for (auto start = i; start < size; start += length)
 					{
 						const auto odd = line[start + length / 2] * turn;
 						line[start + length / 2] = line[start] - odd;
@@ -194,17 +199,22 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				}
 			}
 
-			for (auto i = 0u; i < map_size; i++)
+			for (auto i = 0u; i < size; i++)
 			{
 				values[i * stride] = line[i];
 			}
 		}
 
-		void transform(std::vector<complex>& grid)
+		void transform(std::vector<complex>& grid, const unsigned int size)
 		{
-			const auto lines = std::views::iota(0u, map_size);
-			std::for_each(std::execution::par, lines.begin(), lines.end(), [&](const unsigned int y) { transform(grid.data() + y * map_size, 1); });
-			std::for_each(std::execution::par, lines.begin(), lines.end(), [&](const unsigned int x) { transform(grid.data() + x, map_size); });
+			const auto lines = std::views::iota(0u, size);
+			std::for_each(std::execution::par, lines.begin(), lines.end(), [&](const unsigned int y) { transform(grid.data() + y * size, 1, size); });
+			std::for_each(std::execution::par, lines.begin(), lines.end(), [&](const unsigned int x) { transform(grid.data() + x, size, size); });
+		}
+
+		float get_mirror(const double variance) // Bruneton et al. 2010, mean Fresnel at the horizon
+		{
+			return 1.0f / (1.0f + 22.7f * std::pow(static_cast<float>(variance), 0.75f));
 		}
 
 		struct normal_map
@@ -248,8 +258,8 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				}
 			}
 
-			transform(slopes);
-			transform(squeezes);
+			transform(slopes, map_size);
+			transform(squeezes, map_size);
 			const std::array to_sun{std::cos(light->sun_azimuth), std::sin(light->sun_azimuth)};
 			const auto steepest = 0.48f * std::tan(std::max(light->sun_height, 0.05f)); // BO3 divides by N.L, its blend of four samples doubles a slope
 			std::vector<std::array<float, 2>> result(count);
@@ -278,9 +288,91 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 				texels[i * 4 + 2] = 0;
 			}
 
-			const auto mirror = 1.0f / (1.0f + 22.7f * std::pow(static_cast<float>(variance), 0.75f)); // Bruneton et al. 2010, mean Fresnel at the horizon
+			const auto mirror = get_mirror(variance);
 			ZONETOOL_INFO("sea: normal map of %g m, slopes up to %g, mean square %g, mirror %g", lattice.size, range, variance, mirror);
 			return {image::dump_texels(name, map_size, map_size, texels, DXGI_FORMAT_BC5_UNORM, zonetool::t7::IMG_SEMANTIC_NORMAL_MAP), range, mirror};
+		}
+
+		struct wave_loop // a cascade as a texture array, one slice a frame
+		{
+			std::string name;
+			float range; // slope at the end of the scale
+			double variance;
+		};
+
+		wave_loop dump_loop(const std::string& name, const unsigned int cascade, const std::array<float, 4>& normal_scale)
+		{
+			const auto count = fft_size * fft_size;
+			const auto size = waves.sizes[cascade];
+			const auto shortest = pi * fft_size / size;
+			const auto longest = cascade == 1 ? 0.0f : pi * fft_size / waves.sizes[cascade - 1]; // the first cascade is empty, its waves would be longer than the main wave
+			random_source random{waves.seed + cascade};
+			std::vector<complex> height(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				const auto kx = get_wave_number(i % fft_size, size, fft_size);
+				const auto ky = get_wave_number(i / fft_size, size, fft_size);
+				const auto k = std::hypot(kx, ky);
+				const auto real = random.next_normal();
+				const auto imaginary = random.next_normal();
+				const auto energy = k > longest && k < shortest ? get_spectrum(kx, ky) * square(2.0f * pi / size) : 0.0f;
+				height[i] = complex(real, imaginary) * std::sqrt(energy * 0.25f);
+			}
+
+			std::vector<std::vector<std::array<float, 2>>> frames(loop_frames);
+			for (auto frame = 0u; frame < loop_frames; frame++)
+			{
+				std::vector<complex> slopes(count), squeezes(count);
+				for (auto i = 0u; i < count; i++)
+				{
+					const auto x = i % fft_size, y = i / fft_size;
+					const auto kx = get_wave_number(x, size, fft_size);
+					const auto ky = get_wave_number(y, size, fft_size);
+					const auto k = std::hypot(kx, ky);
+					if (k <= 0.0f)
+					{
+						continue;
+					}
+
+					const auto turns = std::max(std::round(get_frequency(k) * loop_seconds[cascade] / (2.0f * pi)), 1.0f);
+					const auto turn = std::polar(1.0f, -2.0f * pi * std::fmod(turns * static_cast<float>(frame) / loop_frames, 1.0f));
+					const auto opposite = (fft_size - y) % fft_size * fft_size + (fft_size - x) % fft_size;
+					const auto wave = height[i] * turn + std::conj(height[opposite] * turn);
+					slopes[i] = wave * complex(0.0f, 1.0f) * complex(kx, ky) * normal_scale[cascade];
+					squeezes[i] = wave * complex(-kx * kx / k, -ky * ky / k) * waves.choppiness[cascade];
+				}
+
+				transform(slopes, fft_size);
+				transform(squeezes, fft_size);
+				frames[frame].resize(count);
+				for (auto i = 0u; i < count; i++)
+				{
+					frames[frame][i] = {slopes[i].real() / std::max(1.0f + squeezes[i].real(), 0.2f), slopes[i].imag() / std::max(1.0f + squeezes[i].imag(), 0.2f)};
+				}
+			}
+
+			wave_loop result{name, 0.01f, 0.0};
+			for (const auto& slope : frames | std::views::join)
+			{
+				result.range = std::max({result.range, std::abs(slope[0]), std::abs(slope[1])});
+				result.variance += (square(slope[0]) + square(slope[1])) * 0.5 / count / loop_frames;
+			}
+
+			std::vector<std::vector<std::uint8_t>> layers(loop_frames, std::vector<std::uint8_t>(count * 4, 0xFF));
+			for (auto frame = 0u; frame < loop_frames; frame++)
+			{
+				for (auto i = 0u; i < count; i++)
+				{
+					for (auto c = 0; c < 2; c++)
+					{
+						layers[frame][i * 4 + c] = static_cast<std::uint8_t>(std::lround((0.5f + frames[frame][i][c] / result.range * 0.5f) * 255.0f));
+					}
+				}
+			}
+
+			image::dump_layers(name, fft_size, layers, DXGI_FORMAT_BC5_UNORM);
+			ZONETOOL_INFO("sea: cascade of %g m, slopes up to %g, mean square %g", size, result.range, result.variance);
+			return result;
 		}
 
 		struct wave_motion
@@ -497,6 +589,108 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		{
 			return {color[0] * scale, color[1] * scale, color[2] * scale};
 		}
+
+		void add_vertex_waves(std::map<std::string, std::vector<float>, std::less<>>& constants, const float width_in_meters)
+		{
+			static const auto main_waves = find_main_waves();
+			std::vector amplitudes(4, 0.0f), steepness(4, 0.0f), frequencies(4, 0.0f);
+			for (auto i = 0u; i < main_waves.size(); i++)
+			{
+				const auto& wave = main_waves[i];
+				const auto k = std::max(std::hypot(wave.k[0], wave.k[1]), 1e-6f);
+				constants[std::format("wave{}K", i)] = {wave.k[0] * width_in_meters, wave.k[1] * width_in_meters, wave.k[0] / k, wave.k[1] / k};
+				amplitudes[i] = wave.amplitude * units_per_meter;
+				steepness[i] = wave.choppiness;
+				frequencies[i] = get_frequency(k);
+			}
+
+			auto steepest = 0.0f;
+			for (auto i = 0u; i < main_waves.size(); i++)
+			{
+				steepest += steepness[i] * main_waves[i].amplitude * std::hypot(main_waves[i].k[0], main_waves[i].k[1]);
+			}
+
+			std::ranges::transform(steepness, steepness.begin(), [steepest](const float value) { return value * std::min(0.6f / std::max(steepest, 0.001f), 1.0f); }); // near 1 the crests fold
+			constants["waveAmplitude"] = amplitudes;
+			constants["waveSteepness"] = steepness;
+			constants["waveFrequency"] = frequencies;
+		}
+
+		std::string dump_ramps(const std::string& name, const material::sea_material& sea)
+		{
+			const auto shares = read_ramp(sea.foam_ramp);
+			const auto colors = read_ramp(sea.foam_color_ramp);
+			const auto width = 1024u;
+			const auto height = 4u;
+			std::vector<std::uint8_t> texels(width * height * 4);
+			for (auto i = 0u; !shares.empty() && !colors.empty() && i < width * height; i++)
+			{
+				const auto value = sample(i / width < height / 2 ? shares : colors, (static_cast<float>(i % width) + 0.5f) / width);
+				for (auto c = 0; c < 4; c++)
+				{
+					texels[i * 4 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(value[c], 0.0f, 1.0f) * 255.0f));
+				}
+			}
+
+			return image::dump_texels(name, width, height, texels, DXGI_FORMAT_R8G8B8A8_UNORM, zonetool::t7::IMG_SEMANTIC_UNKNOWN);
+		}
+
+		std::string dump_native(const Material* source, const material::sea_material& sea, const float width)
+		{
+			const auto name = xhash_name(source->name);
+			static std::map<std::array<float, 4>, std::array<wave_loop, 3>> loops;
+			auto& cascades = loops[sea.normal_scale];
+			auto variance = 0.0;
+			std::vector tiles(4, 0.0f), frames(4, static_cast<float>(loop_frames)), ranges(4, 0.0f);
+			for (auto i = 0u; i < cascades.size(); i++)
+			{
+				const auto cascade = i + 1;
+				if (cascades[i].name.empty())
+				{
+					cascades[i] = dump_loop(std::format("sea_cascade{}_{:08x}_n", cascade, image::hash_name(std::format("{}{}{}{}{}{}", waves.seed, waves.windSpeed, waves.windDirection,
+						waves.inverseAge, waves.amplitude, sea.normal_scale[cascade]))), cascade, sea.normal_scale);
+				}
+
+				variance += cascades[i].variance;
+				tiles[i] = 1.0f / (waves.sizes[cascade] * units_per_meter);
+				frames[i] = static_cast<float>(loop_frames) / loop_seconds[cascade];
+				ranges[i] = cascades[i].range;
+			}
+
+			std::map<std::string, std::vector<float>, std::less<>> constants
+			{
+				{"useVertexWaves", {std::bit_cast<float>(sea.has_foam ? 1u : 0u)}}, // the far plane has no vertices for it
+				{"waveTiles", tiles},
+				{"waveFrames", frames},
+				{"waveRanges", ranges},
+				{"waterBody", {native_body[0], native_body[1], native_body[2], sea.foam_layers[3][2]}},
+				{"foamTint", {sea.foam_color[0], sea.foam_color[1], sea.foam_color[2], sea.has_foam ? 1.0f : 0.0f}},
+				{"roughness", {sea.reflection[0], sea.highlights[0], sea.highlights[1], 0.0f}},
+				{"highlights", {sea.highlights[2], sea.highlights[3], get_mirror(variance), 0.0f}},
+				{"roughDistance", {rough_from, rough_to, 0.0f, 0.0f}},
+			};
+
+			auto& scroll = constants["foamScroll"];
+			for (const auto& layer : sea.foam_layers)
+			{
+				scroll.insert(scroll.end(), layer.begin(), layer.end());
+			}
+
+			add_vertex_waves(constants, width / units_per_meter);
+			std::map<std::uint32_t, std::string> images
+			{
+				{0x59D30D0F, cascades[0].name},
+				{0x6592A6E, cascades[1].name},
+				{0x73502222, cascades[2].name},
+			};
+			if (sea.has_foam)
+			{
+				images[0xA0AB1041] = image::dump_channels(name + "_foam_m", 2048, sea.foam_maps);
+				images[0x67098A9B] = dump_ramps(name + "_foam_ramps", sea);
+			}
+
+			return material::dump_sea(source, constants, images, pixel_shader);
+		}
 	}
 
 	void set_world(const Districts* districts)
@@ -577,6 +771,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 
 			const auto waves_left = 1.0f - get_step(get_ship_distance(plane, positions[v * 3], positions[v * 3 + 1]), calm_from, calm_to);
 			vertices[v].color = (vertices[v].color & 0xFFFFFF00) | static_cast<std::uint32_t>(std::lround(static_cast<float>(vertices[v].color & 0xFF) * waves_left));
+			vertices[v].color = (vertices[v].color & 0x00FFFFFF) | (vertices[v].color >> 16 & 0xFF) << 24; // foam, the vertex shader passes the alpha
 			vertices[v].normal = up;
 			vertices[v].tangent = east;
 		}
@@ -647,6 +842,11 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		}
 
 		const auto width = found->second.width;
+		if (get_look().native_sea > 0.0f)
+		{
+			return written = dump_native(source, *sea, width);
+		}
+
 		const auto width_in_meters = width / units_per_meter;
 		static std::map<std::array<float, 4>, normal_map> normal_maps;
 		auto& normals = normal_maps[sea->normal_scale];
@@ -657,7 +857,6 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		}
 
 		static const auto motion = get_motion();
-		static const auto main_waves = find_main_waves();
 		const auto tile = get_tile_meters();
 		const auto foam = dump_foam(name + "_foam_m", *sea, found->second);
 		const auto tiles = width_in_meters / tile;
@@ -699,28 +898,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		constants["controlVar0"] = powers;
 		constants["controlVar1"] = levels;
 
-		std::vector amplitudes(4, 0.0f), steepness(4, 0.0f), frequencies(4, 0.0f);
-		for (auto i = 0u; i < main_waves.size(); i++)
-		{
-			const auto& wave = main_waves[i];
-			const auto k = std::max(std::hypot(wave.k[0], wave.k[1]), 1e-6f);
-			constants[std::format("wave{}K", i)] = {wave.k[0] * width_in_meters, wave.k[1] * width_in_meters, wave.k[0] / k, wave.k[1] / k};
-			amplitudes[i] = wave.amplitude * units_per_meter;
-			steepness[i] = wave.choppiness;
-			frequencies[i] = get_frequency(k);
-		}
-
-		auto steepest = 0.0f;
-		for (auto i = 0u; i < main_waves.size(); i++)
-		{
-			steepest += steepness[i] * main_waves[i].amplitude * std::hypot(main_waves[i].k[0], main_waves[i].k[1]);
-		}
-
-		std::ranges::transform(steepness, steepness.begin(), [steepest](const float value) { return value * std::min(0.6f / std::max(steepest, 0.001f), 1.0f); }); // near 1 the crests fold
-		constants["waveAmplitude"] = amplitudes;
-		constants["waveSteepness"] = steepness;
-		constants["waveFrequency"] = frequencies;
-
+		add_vertex_waves(constants, width_in_meters);
 		std::array<std::vector<float>, 2> scroll, scale;
 		for (auto layer = 0u; layer < 4; layer++)
 		{

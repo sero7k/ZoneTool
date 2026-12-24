@@ -120,7 +120,8 @@ namespace zonetool::t9::converter::t7::material
 	bool is_impostor(const Material* asset);
 	bool is_sea(const Material* source);
 	std::optional<sea_material> read_sea(const Material* source);
-	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images);
+	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images,
+		std::string_view pixel_shader = {}); // empty: the stock one
 	glass_kind get_glass_kind(const Material* source);
 	bool has_unused_colors(const Material* source, std::string_view kind);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
