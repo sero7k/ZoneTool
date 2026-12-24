@@ -2,6 +2,7 @@
 #include "model_surfaces.hpp"
 
 #include "surfaces.hpp"
+#include "../material.hpp"
 
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
@@ -35,6 +36,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 			return result;
 		}
+
+		std::string get_world_material_name(const Material* material)
+		{
+			const std::string_view name = material->name;
+			return std::format("mopw/{}", name.substr(name.find('/') + 1));
+		}
 	}
 
 	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst)
@@ -67,7 +74,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				return false;
 			}
 
-			surface.material = materials[i]->name;
+			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
 			surface.casts_sun_shadow = !(inst.flags & static_model_casts_no_shadow) && casts_shadow(materials[i]);
 			surface.vertices = convert_vertices(vertices);

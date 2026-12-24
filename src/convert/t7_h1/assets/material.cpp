@@ -65,6 +65,7 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::string, std::uint32_t> other_shaders;
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
 		std::uint32_t converted_materials;
+		std::unordered_map<std::string, bool> dumped_materials;
 
 		std::uint32_t hash_name(const std::string_view name)
 		{
@@ -705,11 +706,18 @@ namespace zonetool::t7::converter::h1::material
 
 	bool dump(const Material* asset, const std::string& name, const bool model)
 	{
+		const auto [entry, is_new] = dumped_materials.emplace(name, false);
+		if (!is_new)
+		{
+			return entry->second;
+		}
+
 		const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
 		try
 		{
 			if (convert(asset, name, model))
 			{
+				entry->second = true;
 				return true;
 			}
 
@@ -741,6 +749,7 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
 		}
 
+		dumped_materials.clear();
 		techset::clear();
 		shaders.clear();
 		images.clear();
@@ -756,8 +765,9 @@ namespace zonetool::t7::converter::h1::material
 		return image->name;
 	}
 
-	std::string use(const Material*, const std::string& name, const bool)
+	std::string use(const Material* asset, const std::string& name, const bool model)
 	{
+		dump(asset, name, model);
 		return name;
 	}
 }

@@ -178,8 +178,6 @@ namespace zonetool::convert::t7_h1
 			{
 				target::material::dump(used.material, used.name, used.model);
 			}
-
-			target::material::finish();
 		}
 
 		void finish(const std::string& zone_name)
@@ -207,6 +205,7 @@ namespace zonetool::convert::t7_h1
 				{"effects", [] { target::effects::finish(); }},
 				{"sound", [] { target::sound::dump(map); }},
 				{"models", [] { target::xmodel::finish(map); }},
+				{"materials", target::material::finish},
 			};
 
 			std::string failed;
