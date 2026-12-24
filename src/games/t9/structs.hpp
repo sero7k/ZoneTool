@@ -5395,9 +5395,16 @@ namespace zonetool::t9
 	struct WeaponCamoLayer
 	{
 		Material* material;
-		char __pad0[0x20];
+		float translation[2];
+		float scale[2];
+		float rotation;
+		float normalMapBlend;
+		float glossMapBlend;
+		char __pad0[0x4];
 		GfxImage* image;
-		char __pad1[0x10];
+		char __pad1[0xC];
+		std::uint16_t flags;
+		std::uint16_t __pad2;
 	};
 
 	assert_sizeof(WeaponCamoLayer, 0x40);

@@ -2,6 +2,7 @@
 #include "attachment.hpp"
 #include "material.hpp"
 #include "sound.hpp"
+#include "weapon_camo.hpp"
 #include "xanim.hpp"
 
 #include <t9/zone/loader.hpp>
@@ -284,6 +285,7 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->worldFlashEffect = weapon::convert_effect(source.effects0[2], allocator);
 			converted->adsDofStart = source.adsDofStart;
 			converted->adsDofEnd = source.adsDofEnd;
+			converted->camo = weapon_camo::convert(source.camo, allocator);
 			converted->laserType = convert_laser(source.lasers[0], allocator);
 			converted->laserTypeWorld = convert_laser(source.lasers[2], allocator);
 			std::ranges::copy(source.viewFlashOffsets[0], converted->viewFlashOffset);

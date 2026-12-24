@@ -7015,13 +7015,27 @@ namespace zonetool::t7
 		GfxImage* image;
 	};
 
+	enum WeaponCamoFlags : std::uint32_t
+	{
+		WEAPON_CAMO_USE_NORMAL_MAP = 0x2,
+		WEAPON_CAMO_USE_GLOSS_MAP = 0x8,
+	};
+
 	struct WeaponCamoMaterial
 	{
-		char unknown0[8];
+		std::uint32_t flags;
+		char unknown4[4];
 		Material* material;
-		char unknown10[0x20];
-		GfxImage* image;
-		char unknown38[0x10];
+		float translation[2];
+		float scale[2];
+		float rotation;
+		float normalMapBlend;
+		float glossMapBlend;
+		char unknown2C[4];
+		GfxImage* detailNormalMap;
+		float detailNormalHeight;
+		float detailNormalScale[2];
+		char unknown44[4];
 	};
 
 	struct WeaponCamoMaterialSet
@@ -7029,7 +7043,8 @@ namespace zonetool::t7
 		std::uint16_t baseMaterialCount;
 		char unknown2[6];
 		WeaponCamoBaseMaterial* baseMaterials;
-		char unknown10[8];
+		std::uint32_t materialCount;
+		char unknown14[4];
 		WeaponCamoMaterial materials[3];
 		char unknownF0[0x48];
 	};

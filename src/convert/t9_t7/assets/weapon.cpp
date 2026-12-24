@@ -7,6 +7,7 @@
 #include "sound.hpp"
 #include "weapon.hpp"
 #include "weapon_anim.hpp"
+#include "weapon_camo.hpp"
 #include "weapon_fields.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
@@ -568,6 +569,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		converted->anims = convert_anims(anims, *rigs, allocator);
+		def->camo = weapon_camo::convert(asset->camo, allocator);
 		attachment::convert(attachments, *rigs, *converted, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{

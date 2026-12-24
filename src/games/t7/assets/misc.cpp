@@ -41,7 +41,7 @@ namespace zonetool::t7
 				for (auto& material : material_set.materials)
 				{
 					reader.read_asset(ASSET_TYPE_MATERIAL, material.material);
-					reader.read_asset(ASSET_TYPE_IMAGE, material.image);
+					reader.read_asset(ASSET_TYPE_IMAGE, material.detailNormalMap);
 				}
 			}
 		}

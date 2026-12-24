@@ -116,6 +116,8 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		constexpr std::string_view weapon_camo_techset = "mc/lit_weapon_camo#e6142445";
+
 		std::string get_water_techset(const std::string_view kind)
 		{
 			const std::string name = "wc/lit_water_sim_flow_normal_only_sun_expensive#882572b8";
@@ -1455,6 +1457,12 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
+				if (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP) // the maps of the base material
+				{
+					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
@@ -2322,6 +2330,24 @@ namespace zonetool::t9::converter::t7::material
 		static const Material asset{};
 		load_donors();
 		return convert(&asset, "wc/mtl_t9_cable", find_donor_techset("wc/", "lit", &asset), nullptr, image::dump_flat_color({0.02f, 0.02f, 0.02f}, 1.0f));
+	}
+
+	std::string dump_camo(const Material* source) // the base material gives all but the color, as in Cold War
+	{
+		static const Material asset{};
+		const auto* color = find_texture(resolve(source), TEXTURE_SLOT_COLOR_MAP);
+		if (!color)
+		{
+			return {};
+		}
+
+		if (!image::dump(color->image, get_semantic(TEXTURE_SLOT_COLOR_MAP)))
+		{
+			return {};
+		}
+
+		load_donors();
+		return convert(&asset, "mc/" + xhash_name(source->name) + "_camo", std::string(weapon_camo_techset), nullptr, xhash_name(color->image->name));
 	}
 
 	std::string dump_volume_decal(const Material* source)

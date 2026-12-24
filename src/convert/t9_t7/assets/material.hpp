@@ -151,6 +151,7 @@ namespace zonetool::t9::converter::t7::material
 	std::optional<std::array<float, 2>> read_ground_tint_height(const Material* source);
 	void set_ground_blend(const Material* source, const image::ground_blend& blend);
 	std::string dump_cable();
+	std::string dump_camo(const Material* source);
 	std::string dump_volume_decal(const Material* source);
 	effect_settings get_effect_settings(const Material* source);
 	std::string dump_effect(const Material* source, const effect_sprite& sprite);
