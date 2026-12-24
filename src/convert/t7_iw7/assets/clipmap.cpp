@@ -9,6 +9,7 @@
 
 #include "../convex.hpp"
 #include "../map_common.hpp"
+#include "../map_logic.hpp"
 #include "../surface_parms.hpp"
 #include "../zombies_ents.hpp"
 
@@ -1130,9 +1131,9 @@ namespace zonetool::t7
 							if (const auto* script = e.get("script"); script && script->starts_with(prefix))
 							{
 								if (const auto* def = find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->substr(prefix.size()).data());
-									def && def->model8)
+									def && def->model)
 								{
-									veh_model = def->model8;
+									veh_model = def->model;
 								}
 							}
 						}
@@ -1625,6 +1626,7 @@ namespace zonetool::t7
 					}
 					std::ranges::move(more_objects, std::back_inserter(entities));
 				}
+				map_logic::convert_entities(entities);
 				map_entities::keep_spawnable(entities);
 				const auto dynents = map::placed_dynents();
 				for (const auto* def : dynents.jointed)
@@ -1648,9 +1650,9 @@ namespace zonetool::t7
 							continue;
 						}
 						if (const auto* def = find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->substr(prefix.size()).data());
-							def && def->model8 && def->model8->name)
+							def && def->model && def->model->name)
 						{
-							e.set("model", xmodel::iw7_name(def->model8->name));
+							e.set("model", xmodel::iw7_name(def->model->name));
 							resolved_destructibles++;
 						}
 					}

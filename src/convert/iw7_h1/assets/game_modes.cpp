@@ -79,6 +79,7 @@ namespace zonetool::iw7::converter::h1::game_modes
 			return name == "hardpoint_zone" || name == "koth_zone_center";
 		});
 
+		const auto has_headquarters = std::ranges::any_of(entities, [](const entity& ent) { return get(ent, "targetname") == "hq_hardpoint"; });
 		for (const auto& zone : zones)
 		{
 			const auto center = find_center(zone, triggers);
@@ -93,6 +94,11 @@ namespace zonetool::iw7::converter::h1::game_modes
 			entities.emplace_back(rename_trigger(zone, "hp_zone_trigger", "hp"));
 			entities.push_back({{"classname", "script_origin"}, {"targetname", "hp_zone_center"}, {"origin", *center},
 				{"script_index", index}, {"script_gameobjectname", "hp"}});
+			if (has_headquarters)
+			{
+				continue;
+			}
+
 			entities.emplace_back(rename_trigger(zone, "radiotrigger", "hq"));
 			entities.push_back({{"classname", "script_origin"}, {"targetname", "hq_hardpoint"}, {"origin", *center},
 				{"target", "hq_visuals"}, {"script_gameobjectname", "hq"}});

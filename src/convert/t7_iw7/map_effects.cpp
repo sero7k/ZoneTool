@@ -3,6 +3,7 @@
 #include "probe.hpp"
 #include "map_common.hpp"
 #include "map_effects.hpp"
+#include "map_logic.hpp"
 #include "parallel.hpp"
 
 #include "assets/effect_material.hpp"
@@ -987,6 +988,10 @@ namespace zonetool::t7
 			std::unordered_set<const XModel*> seen;
 			auto placed = placements(ents, false);
 			std::ranges::move(scene_placements(ents), std::back_inserter(placed));
+			for (const auto& name : map_logic::effects(ents))
+			{
+				placed.push_back({ .effect = name });
+			}
 			for (const auto* effect : collect(placed, false))
 			{
 				const auto count = effect->elemDefCountLooping + effect->elemDefCountOneShot + effect->elemDefCountEmission;
@@ -1052,6 +1057,10 @@ namespace zonetool::t7
 						ZONETOOL_WARNING("script effect \"%s\" is not loaded", name.data());
 					}
 				}
+			}
+			for (const auto& name : map_logic::effects(ents))
+			{
+				seeds.push_back({ .effect = name });
 			}
 			const auto effects = collect(seeds, true);
 

@@ -19,6 +19,7 @@
 #include "assets/world_techset_donors.hpp"
 #include "map_effects.hpp"
 #include "map_entities.hpp"
+#include "map_logic.hpp"
 #include "zombies_ents.hpp"
 #include "zombies_level.hpp"
 #include "assets/xmodel.hpp"
@@ -344,9 +345,9 @@ namespace zonetool::t7
 							if (std::regex_search(entity, def_match, script_key))
 							{
 								if (const auto* def = find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, def_match[1].str().data());
-									def && def->model8 && def->model8->name)
+									def && def->model && def->model->name)
 								{
-									entry_model = def->model8;
+									entry_model = def->model;
 								}
 							}
 						}
@@ -1375,7 +1376,12 @@ rotate_object()
 						event_rows.insert(event_rows.end(), rows.begin(), rows.end());
 					}
 				}
+				for (const auto* model : map_logic::models(ents))
+				{
+					models.insert(xmodel::iw7_name(model->name));
+				}
 				dump_net_const_strings(zombies ? "ncs_mdl_" + map : "ncs_mdl_level", zonetool::iw7::NETCONSTSTRINGTYPE_XMODEL, models);
+				const auto logic = map_logic::make_script(ents);
 
 				const auto art_script = std::format("{}/gen/{}_art", folder, map);
 				zonetool::iw7::level_builder::dump_script(art_script, "main()\n{\n}\n");
@@ -1451,7 +1457,7 @@ rotate_object()
 				{
 					map_gsc += std::format("    {}\\gen\\{}_sound::main();\n", call, map);
 				}
-				std::set<std::string> effects;
+				auto effects = logic.effects;
 				std::string effect_cases;
 				for (const auto& scene : fxanim_scenes)
 				{
@@ -1489,6 +1495,7 @@ rotate_object()
 				{
 					map_gsc += "    foreach ( ent in getentarray( \"rotating_object\", \"targetname\" ) )\n        ent thread rotate_object();\n";
 				}
+				map_gsc += logic.main;
 				if (!event_rows.empty())
 				{
 					map_gsc += std::format("    level thread {}\\{}_events::main();\n", call, map);
@@ -1517,6 +1524,7 @@ rotate_object()
 				{
 					map_gsc += rotate_object_script();
 				}
+				map_gsc += logic.functions;
 				zonetool::iw7::level_builder::dump_script(script, map_gsc);
 
 				std::vector<std::string> rows;
@@ -1729,6 +1737,7 @@ rotate_object()
 			std::vector<const XModel*> models;
 			std::ranges::copy(map_effects::models(ents), std::back_inserter(models));
 			std::ranges::copy(zombies_ents::models(ents), std::back_inserter(models));
+			std::ranges::copy(map_logic::models(ents), std::back_inserter(models));
 			return models;
 		}
 
