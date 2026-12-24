@@ -8,6 +8,7 @@
 #include "collision_models.hpp"
 #include "collision_shapes.hpp"
 #include "fxworld.hpp"
+#include "game_modes.hpp"
 #include "scriptfile.hpp"
 #include "sound.hpp"
 #include "xanim.hpp"
@@ -909,7 +910,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			return token.size() >= 2 && token.front() == '"' ? token.substr(1, token.size() - 2) : token;
 		}
 
-		using entity = std::vector<std::pair<std::string, std::string>>;
+		using game_modes::entity;
 
 		std::vector<entity> read_entities(const MapEnts* asset)
 		{
@@ -1041,7 +1042,8 @@ namespace zonetool::iw7::converter::h1::clipmap
 				const auto& spawn = source.spawns[i];
 				auto& new_spawn = converted.spawns[i];
 				new_spawn.index = spawn.index;
-				new_spawn.name = static_cast<target::scr_string_t>(spawn.name);
+				const std::string name(game_modes::find_spawn_class(SL_ConvertToString(spawn.name)));
+				new_spawn.name = static_cast<target::scr_string_t>(SL_GetString(name.data()));
 				new_spawn.target = static_cast<target::scr_string_t>(spawn.target);
 				new_spawn.script_noteworthy = static_cast<target::scr_string_t>(spawn.script_noteworthy);
 				new_spawn.targetname = static_cast<target::scr_string_t>(SL_GetString(""));
@@ -1318,6 +1320,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			entities = read_entities(ents);
 			const auto converted_instances = append_scriptable_models(ents, entities);
 			append_dynent_models(ents, converted_instances, entities);
+			game_modes::convert_entities(entities, ents->trigger);
 			for (const auto& origin : path_nodes)
 			{
 				entities.push_back({{"classname", "node_pathnode"}, {"origin", format_vec3(origin.data())}, {"angles", "0 0 0"}});
