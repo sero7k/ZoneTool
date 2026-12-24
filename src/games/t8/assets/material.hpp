@@ -3,6 +3,8 @@
 
 namespace zonetool::t8
 {
+	void read_physical_data(zone_reader& reader, MaterialPhysicalData& data);
+
 	class material
 	{
 	public:

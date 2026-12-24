@@ -7,4 +7,10 @@ namespace zonetool::t8
 	public:
 		static void read(zone_reader& reader, XAnim* asset);
 	};
+
+	class xcam
+	{
+	public:
+		static void read(zone_reader& reader, XCam* asset);
+	};
 }

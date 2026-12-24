@@ -8,4 +8,10 @@ namespace zonetool::t8
 	public:
 		static void read(zone_reader& reader, SndBank* asset);
 	};
+
+	class snd_driver_globals
+	{
+	public:
+		static void read(zone_reader& reader, SndDriverGlobals* asset);
+	};
 }

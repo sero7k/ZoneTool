@@ -4,15 +4,15 @@
 
 namespace zonetool::t8
 {
+	void read_gfx_buffer(zone_reader& reader, GfxBuffer& buffer)
+	{
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(buffer.data, 255, static_cast<std::size_t>(buffer.count) * buffer.stride);
+		reader.pop_stream();
+	}
+
 	namespace
 	{
-		void read_gfx_buffer(zone_reader& reader, GfxBuffer& buffer)
-		{
-			reader.push_stream(XFILE_BLOCK_PHYSICAL);
-			reader.read_array(buffer.data, 255, static_cast<std::size_t>(buffer.count) * buffer.stride);
-			reader.pop_stream();
-		}
-
 		void read_visual(zone_reader& reader, FxElemVisual& visual, const FxElemType type)
 		{
 			switch (type)
@@ -140,5 +140,33 @@ namespace zonetool::t8
 		read_gfx_buffer(reader, asset->valueBuffer);
 		read_gfx_buffer(reader, asset->recordBuffer);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image);
+	}
+
+	void fx_library_volume::read(zone_reader& reader, FxLibraryVolume* asset)
+	{
+		reader.read_array(asset->unknown18, 7, asset->unknown18Count);
+		reader.read_array(asset->unknown28, 7, asset->unknown28Count);
+		reader.read_array(asset->unknown38, 7, asset->unknown38Count);
+		reader.read_array(asset->unknown48, 3, asset->unknown48Count);
+		reader.read_array(asset->unknown58, 1, asset->unknown58Count);
+		reader.read_array(asset->unknown68, 0xFF, asset->unknown68Count);
+		reader.read_array(asset->unknown78, 3, asset->unknown78Count);
+		reader.read_array(asset->unknown88, 3, asset->unknown88Count);
+		reader.read_asset_array(ASSET_TYPE_MATERIAL, asset->unknown98, asset->unknown98Count);
+		reader.read_asset_array(ASSET_TYPE_IMAGE, asset->unknownA8, asset->unknownA8Count);
+		reader.read_array(asset->unknownB8, 0xFF, asset->unknownB8Count);
+		reader.read_array(asset->unknownC8, 0xFF, asset->unknownC8Count);
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(asset->unknown240, 0xFF, asset->unknown240Count);
+		reader.pop_stream();
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(asset->unknown248, 0xFF, asset->unknown248Count);
+		reader.pop_stream();
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(asset->unknown250, 0xFF, asset->unknown250Count);
+		reader.pop_stream();
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(asset->unknown258, 0xFF, asset->unknown258Count);
+		reader.pop_stream();
 	}
 }

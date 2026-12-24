@@ -14,4 +14,10 @@ namespace zonetool::t8
 	public:
 		static void read(zone_reader& reader, ScriptParseTreeForced* asset);
 	};
+
+	class anim_tree
+	{
+	public:
+		static void read(zone_reader& reader, AnimTree* asset);
+	};
 }

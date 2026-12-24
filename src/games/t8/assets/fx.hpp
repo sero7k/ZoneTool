@@ -3,6 +3,8 @@
 
 namespace zonetool::t8
 {
+	void read_gfx_buffer(zone_reader& reader, GfxBuffer& buffer);
+
 	class fx
 	{
 	public:
@@ -19,5 +21,11 @@ namespace zonetool::t8
 	{
 	public:
 		static void read(zone_reader& reader, Klf* asset);
+	};
+
+	class fx_library_volume
+	{
+	public:
+		static void read(zone_reader& reader, FxLibraryVolume* asset);
 	};
 }

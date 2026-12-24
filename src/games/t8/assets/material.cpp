@@ -4,26 +4,23 @@
 
 namespace zonetool::t8
 {
-	namespace
+	void read_physical_data(zone_reader& reader, MaterialPhysicalData& data)
 	{
-		void read_physical_data(zone_reader& reader, MaterialPhysicalData& data)
+		check_pointers(reader, &data, offsetof(MaterialPhysicalData, entrySets), {});
+		for (auto& field : data.entrySets)
 		{
-			check_pointers(reader, &data, offsetof(MaterialPhysicalData, entrySets), {});
-			for (auto& field : data.entrySets)
+			if (const auto entry_set = reader.read_array(field, 7))
 			{
-				if (const auto entry_set = reader.read_array(field, 7))
+				for (auto& entry : entry_set->entries)
 				{
-					for (auto& entry : entry_set->entries)
-					{
-						reader.read_array(entry, 3);
-					}
+					reader.read_array(entry, 3);
 				}
 			}
-
-			reader.push_stream(XFILE_BLOCK_PHYSICAL);
-			reader.read_array(data.data, 0xFF, data.dataSize);
-			reader.pop_stream();
 		}
+
+		reader.push_stream(XFILE_BLOCK_PHYSICAL);
+		reader.read_array(data.data, 0xFF, data.dataSize);
+		reader.pop_stream();
 	}
 
 	void material::read(zone_reader& reader, Material* asset)

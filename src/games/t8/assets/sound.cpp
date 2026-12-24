@@ -83,4 +83,15 @@ namespace zonetool::t8
 			read_stream_keys(reader, keys);
 		}
 	}
+
+	void snd_driver_globals::read(zone_reader& reader, SndDriverGlobals* asset)
+	{
+		reader.read_array(asset->unknown18, 7, asset->unknown18Count);
+		reader.read_array(asset->unknown28, 7, asset->unknown28Count);
+		reader.read_array(asset->unknown38, 7, asset->unknown38Count);
+		reader.read_array(asset->unknown48, 7, asset->unknown48Count);
+		reader.read_array(asset->unknown58, 7, asset->unknown58Count);
+		reader.read_array(asset->unknown68, 7, asset->unknown68Count);
+		reader.read_array(asset->unknown78, 7, asset->unknown78Count);
+	}
 }

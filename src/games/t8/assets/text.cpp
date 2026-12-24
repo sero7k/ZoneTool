@@ -20,4 +20,9 @@ namespace zonetool::t8
 		reader.read_array(asset->includes, 7, asset->includeCount);
 		reader.read_array(asset->scripts, 7, asset->scriptCount);
 	}
+
+	void anim_tree::read(zone_reader& reader, AnimTree* asset)
+	{
+		reader.read_array(asset->unknown28, 15, asset->unknown28Count + 1);
+	}
 }

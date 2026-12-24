@@ -104,4 +104,24 @@ namespace zonetool::t8
 		reader.read_array(asset->values2, 3, asset->values2Count);
 		reader.read_array(asset->records1, 3, asset->records1Count);
 	}
+
+	void xcam::read(zone_reader& reader, XCam* asset)
+	{
+		if (const auto unknown58 = reader.read_array(asset->unknown58, 7))
+		{
+			reader.read_array(unknown58->unknown8, 3, unknown58->unknown8Count);
+		}
+
+		const auto unknown60 = reader.read_array(asset->unknown60, 7, asset->unknown60Count);
+		for (auto i = 0ull; unknown60 && i < asset->unknown60Count; i++)
+		{
+			reader.read_array(unknown60[i].unknown10, 3, unknown60[i].unknown10Count);
+		}
+
+		reader.read_array(asset->unknown68, 3, asset->unknown68Count);
+		reader.read_array(asset->unknown70, 3, asset->unknown70Count);
+		reader.read_array(asset->unknown78, 7, asset->unknown78Count);
+		reader.read_array(asset->unknown88, 7, asset->unknown88Count);
+		reader.read_array(asset->unknown98, 7, asset->unknown98Count);
+	}
 }
