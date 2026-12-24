@@ -202,17 +202,30 @@ namespace zonetool::convert::t7_h1
 				{"models", [] { target::xmodel::finish(); }},
 			};
 
+			std::string failed;
 			for (const auto& [name, dump_module] : modules)
 			{
 				if (target::has_module(name))
 				{
 					ZONETOOL_INFO("t7 to h1: %s", name.data());
-					dump_module();
+					try
+					{
+						dump_module();
+					}
+					catch (const std::exception& e)
+					{
+						ZONETOOL_ERROR("t7 to h1: %s stopped: %s", name.data(), e.what());
+						failed += std::format(" {}", name);
+					}
 				}
 			}
 
 			zonetool::iw7::converter::h1::write_csv(zone_name);
 			source::xpak::clear();
+			if (!failed.empty())
+			{
+				throw std::runtime_error("not converted:" + failed);
+			}
 		}
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
