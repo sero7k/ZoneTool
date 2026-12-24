@@ -4,5 +4,5 @@
 
 namespace zonetool::t7::converter::h1::aipaths
 {
-	void dump(const NavMeshData* asset, const std::string& map_name);
+	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map);
 }

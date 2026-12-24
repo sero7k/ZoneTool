@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "clipmap.hpp"
+#include "aipaths.hpp"
 #include "glass.hpp"
 #include "clipmap/clip_source.hpp"
 #include "clipmap/collision_tree.hpp"
@@ -462,5 +463,10 @@ namespace zonetool::t7::converter::h1::clipmap
 		auto* physics = builder.build_physics(asset);
 		target::phys_world::dump(physics);
 		add_csv_row("phys_worldmap", physics->name);
+
+		if (source.navmesh && has_module("paths"))
+		{
+			aipaths::dump(source.navmesh, source.map, *asset);
+		}
 	}
 }

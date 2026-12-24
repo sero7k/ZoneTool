@@ -2,10 +2,14 @@
 #include "aipaths.hpp"
 
 #include <iw7_h1/converter.hpp>
+#include <iw7_h1/include.hpp>
+#include <iw7_h1/assets/aipaths/path_builder.hpp>
 #include <t7_iw7/assets/navmesh.hpp>
 
 namespace zonetool::t7::converter::h1::aipaths
 {
+	namespace target_paths = zonetool::iw7::converter::h1::aipaths;
+
 	namespace
 	{
 		using vec3 = std::array<float, 3>;
@@ -386,7 +390,7 @@ namespace zonetool::t7::converter::h1::aipaths
 		}
 	}
 
-	void dump(const NavMeshData* asset, const std::string& map_name)
+	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map)
 	{
 		const auto mesh = iw7::navmesh::get_walk_mesh(asset);
 		if (mesh.areas.empty())
@@ -394,23 +398,24 @@ namespace zonetool::t7::converter::h1::aipaths
 			return;
 		}
 
-		const auto nodes = build_nodes(mesh);
-		const auto path = std::format("maps/mp/{}_waypoints.csv", map_name);
-		filesystem::file file(path);
-		file.open("wb");
-		file.write(std::format("{}\n", nodes.size()));
-		for (const auto& node : nodes)
+		std::vector<target_paths::path_node> nodes;
+		for (const auto& source : build_nodes(mesh))
 		{
-			std::string links;
-			for (const auto link : node.links)
+			auto& node = nodes.emplace_back();
+			node.constant.type = zonetool::h1::NODE_PATHNODE;
+			node.constant.wOverlapNode[0] = -1;
+			node.constant.wOverlapNode[1] = -1;
+			node.constant.___u9.yaw_orient.localForward[0] = 1.0f;
+			std::ranges::copy(source.origin, node.constant.vLocalOrigin);
+			for (const auto link : source.links)
 			{
-				links += std::format("{}{}", links.empty() ? "" : " ", link);
+				node.links.push_back({static_cast<std::uint16_t>(link), false});
 			}
-
-			file.write(std::format("{:.2f} {:.2f} {:.2f},{},pathnode,0 0 0\n", node.origin[0], node.origin[1], node.origin[2], links));
 		}
 
-		file.close();
-		zonetool::iw7::converter::h1::add_csv_row("aipaths", path);
+		utils::memory::allocator allocator;
+		auto* paths = target_paths::build_path_data(allocator.duplicate_string(std::format("maps/mp/{}.d3dbsp", map_name)), nodes, clip_map, allocator);
+		zonetool::h1::path_data::dump(paths);
+		zonetool::iw7::converter::h1::add_csv_row("aipaths", paths->name);
 	}
 }

@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "converter.hpp"
-#include "assets/aipaths.hpp"
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
@@ -192,13 +191,6 @@ namespace zonetool::convert::t7_h1
 				{"lights", [] { target::comworld::dump(map); }},
 				{"atmosphere", [] { target::atmosphere::dump(map); }},
 				{"collision", [] { target::clipmap::dump(map); }},
-				{"paths", []
-				{
-					if (map.navmesh)
-					{
-						target::aipaths::dump(map.navmesh, map.map);
-					}
-				}},
 				{"entities", [] { target::mapents::dump(map); }},
 				{"effects", [] { target::effects::dump(map); }},
 				{"scripts", [] { target::scripts::dump(map); }},
