@@ -77,6 +77,21 @@ namespace zonetool::t7::converter::h1::glass
 			return make_stub<target::snd_alias_list_t>(alias && *alias ? sound::use(alias) : "", allocator);
 		}
 
+		target::FxEffectDef* convert_effect(const std::initializer_list<const FxEffectDef*> choices, const std::string& stock_name,
+			utils::memory::allocator& allocator)
+		{
+			for (const auto* effect : choices)
+			{
+				if (const auto name = effect ? effects::use(effect) : ""; !name.empty())
+				{
+					return make_stub<target::FxEffectDef>(name, allocator);
+				}
+			}
+
+			add_csv_row("fx", stock_name, true); // TODO: a null effect crashes (0x1402F9EE0)
+			return make_stub<target::FxEffectDef>(stock_name, allocator);
+		}
+
 		target::FxGlassDef convert_def(const Glass& pane, utils::memory::allocator& allocator)
 		{
 			const auto& source = *pane.def;
@@ -90,10 +105,11 @@ namespace zonetool::t7::converter::h1::glass
 			def.color.packed = 0xFFFFFFFF;
 			def.material = make_stub<target::Material>(source.material->name, allocator);
 			def.materialShattered = make_stub<target::Material>(cracked->name, allocator);
+			add_csv_row("physpreset", "glass_chunk", true);
 			def.physPreset = make_stub<target::PhysPreset>("glass_chunk", allocator); // TODO: stock H1 preset
-			def.shatterEffect = make_stub<target::FxEffectDef>(effects::use(source.fx60), allocator);
-			def.shatterSmallEffect = def.shatterEffect;
-			def.pieceBreakEffect = make_stub<target::FxEffectDef>(effects::use(source.fx58), allocator);
+			def.shatterEffect = convert_effect({source.fx60, source.fx58}, "vfx/code/func_glass_shatter_64x64", allocator);
+			def.shatterSmallEffect = convert_effect({source.fx60, source.fx58}, "vfx/code/func_glass_shatter_32x32", allocator);
+			def.pieceBreakEffect = convert_effect({source.fx58, source.fx60}, "vfx/code/func_glass_shatter_singlepiece", allocator);
 			def.damagedSound = convert_sound(source.crackSound, allocator);
 			def.destroyedSound = convert_sound(source.shatterSound, allocator);
 			def.destroyedQuietSound = def.destroyedSound;
