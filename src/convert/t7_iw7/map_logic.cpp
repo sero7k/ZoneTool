@@ -112,7 +112,14 @@ namespace zonetool::t7
 						hidden += std::format("    def.hidden[def.hidden.size] = \"{}\";\n", bone);
 					}
 
-					return std::format("\n{}()\n{{\n    def = spawnstruct();\n    def.pieces = [];\n    def.hidden = [];\n{}{}    return def;\n}}\n", function, hidden, body);
+					std::string models;
+					for (const auto& name : part_names(this->model_))
+					{
+						models += std::format("    def.models[def.models.size] = \"{}\";\n", name);
+					}
+
+					return std::format("\n{}()\n{{\n    def = spawnstruct();\n    def.pieces = [];\n    def.hidden = [];\n    def.models = [];\n{}{}{}    return def;\n}}\n",
+						function, models, hidden, body);
 				}
 
 			private:
@@ -275,9 +282,21 @@ destructible_think()
     self.piece_effect_tag = [];
     self.effect_queue = [];
     self.car_dead = 0;
+    self.body = [];
+    self.body[0] = self;
+
+    for ( i = 0; i < def.models.size; i++ )
+    {
+        part = spawn( "script_model", self.origin );
+        part.angles = self.angles;
+        part setmodel( def.models[i] );
+        part linkto( self );
+        part thread destructible_part( self, def );
+        self.body[self.body.size] = part;
+    }
 
     for ( i = 0; i < def.hidden.size; i++ )
-        self hidepart( def.hidden[i] );
+        self destructible_hide( def.hidden[i] );
 
     self thread destructible_effects();
 
@@ -302,12 +321,43 @@ destructible_think()
     }
 }
 
+destructible_part( car, def )
+{
+    self setcandamage( 1 );
+
+    for (;;)
+    {
+        self.health = 1000000;
+        self waittill( "damage", damage, attacker, direction, point, type, model, tag, part );
+
+        if ( isdefined( damage ) && damage > 0 && isdefined( type ) && !destructible_is_explosive( type ) )
+            car destructible_hit( def, damage, attacker, type, tag, part );
+    }
+}
+
+destructible_hide( bone )
+{
+    for ( i = 0; i < self.body.size; i++ )
+        self.body[i] hidepart( bone );
+}
+
+destructible_show( bone )
+{
+    for ( i = 0; i < self.body.size; i++ )
+        self.body[i] showpart( bone );
+}
+
+destructible_is_explosive( type )
+{
+    return type == "MOD_EXPLOSIVE" || type == "MOD_GRENADE" || type == "MOD_GRENADE_SPLASH" || type == "MOD_PROJECTILE" || type == "MOD_PROJECTILE_SPLASH";
+}
+
 destructible_hit( def, damage, attacker, type, tag, part )
 {
     if ( !isdefined( type ) )
         type = "MOD_UNKNOWN";
 
-    if ( type == "MOD_EXPLOSIVE" || type == "MOD_GRENADE" || type == "MOD_GRENADE_SPLASH" || type == "MOD_PROJECTILE" || type == "MOD_PROJECTILE_SPLASH" )
+    if ( destructible_is_explosive( type ) )
     {
         for ( i = 0; i < def.pieces.size; i++ )
         {
@@ -403,10 +453,10 @@ destructible_timeout( def, index, stage, attacker )
 destructible_enter_stage( index, stage )
 {
     for ( i = 0; i < stage.hide.size; i++ )
-        self hidepart( stage.hide[i] );
+        self destructible_hide( stage.hide[i] );
 
     for ( i = 0; i < stage.show.size; i++ )
-        self showpart( stage.show[i] );
+        self destructible_show( stage.show[i] );
 
     if ( isdefined( stage.effect ) )
         self destructible_effect( index, stage.effect, stage.effect_tag );
@@ -687,6 +737,33 @@ add_rattle( alias, origin )
 						}
 					}
 				}
+			}
+
+			return result;
+		}
+
+		std::vector<const XModel*> destructible_models(const std::vector<entity>& ents)
+		{
+			std::vector<const XModel*> result;
+			for (const auto* definition : find_definitions(ents) | std::views::values)
+			{
+				const auto* model = definition->model && definition->model->name ? find_asset<XModel>(ASSET_TYPE_XMODEL, definition->model->name) : nullptr;
+				if (model && std::ranges::find(result, model) == result.end())
+				{
+					result.push_back(model);
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<std::string> part_names(const XModel* model)
+		{
+			std::vector<std::string> result;
+			const auto count = xmodel::part_count(model, max_model_surfaces);
+			for (auto i = 1u; i < count; i++)
+			{
+				result.push_back(xmodel::iw7_name(std::format("{}_t7_part_{}_of_{}", model->name, i, count).data()));
 			}
 
 			return result;

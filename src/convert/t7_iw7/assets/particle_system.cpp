@@ -2119,19 +2119,22 @@ namespace zonetool::t7
 				return convert(asset, allocator, standalone_references());
 			}
 
-			void dump(FxEffectDef* asset, const references& refs)
+			bool dump(FxEffectDef* asset, const references& refs)
 			{
 				if (!is_readable(asset, sizeof(FxEffectDef)) || !safe_name(asset->name))
 				{
-					return;
+					return false;
 				}
 				utils::memory::allocator allocator;
 				std::vector<zonetool::iw7::ParticleSystemDef*> children;
-				zonetool::iw7::particle_system::dump(convert(asset, allocator, refs, &children));
+				auto* effect = convert(asset, allocator, refs, &children);
+				zonetool::iw7::particle_system::dump(effect);
 				for (auto* child : children)
 				{
 					zonetool::iw7::particle_system::dump(child);
 				}
+
+				return effect->numEmitters > 0 || !children.empty();
 			}
 
 			void dump(FxEffectDef* asset)

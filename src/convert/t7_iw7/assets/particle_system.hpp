@@ -46,7 +46,7 @@ namespace zonetool::t7
 			zonetool::iw7::ParticleSystemDef* convert(FxEffectDef* asset, utils::memory::allocator& allocator, const references& refs);
 			zonetool::iw7::ParticleSystemDef* convert(FxEffectDef* asset, utils::memory::allocator& allocator);
 			void dump(FxEffectDef* asset);
-			void dump(FxEffectDef* asset, const references& refs);
+			bool dump(FxEffectDef* asset, const references& refs); // false: nothing of it is drawn
 		}
 	}
 }

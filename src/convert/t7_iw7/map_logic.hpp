@@ -13,7 +13,11 @@ namespace zonetool::t7
 			std::set<std::string> effects;
 		};
 
+		constexpr auto max_model_surfaces = 64u; // H1 draws about 95 surfaces of an entity
+
 		std::vector<const XModel*> models(const std::vector<map_entities::entity>& ents);
+		std::vector<const XModel*> destructible_models(const std::vector<map_entities::entity>& ents);
+		std::vector<std::string> part_names(const XModel* model);
 		std::set<std::string> effects(const std::vector<map_entities::entity>& ents);
 		void convert_entities(std::vector<map_entities::entity>& ents);
 		std::vector<std::string> dump_props(const std::string& map);

@@ -23,6 +23,7 @@ namespace zonetool::t7
 
 			unsigned int lod_count(const XModel* asset);
 			float lod_dist(const XModel* asset, unsigned int lod);
+			std::uint32_t part_count(const XModel* asset, std::uint32_t max_surfaces);
 
 			std::vector<std::vector<float>> himip_inv_sq_radii(const XModel* asset);
 

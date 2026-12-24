@@ -168,27 +168,9 @@ namespace zonetool::t7
 				return out;
 			}
 
-			std::vector<XModel*> static_parts(XModel* model, utils::memory::allocator& memory)
+			std::vector<XModel*> split_model(XModel* model, const std::uint32_t count, utils::memory::allocator& memory)
 			{
-				constexpr auto max_surfaces = 16u;
 				const auto lods = xmodel::lod_meshes(model);
-				auto count = 1u;
-				for (const auto& [mesh, materials] : lods)
-				{
-					count = std::max(count, (mesh->numSurfs + max_surfaces - 1) / max_surfaces);
-				}
-				if (count == 1 || lods.size() != xmodel::lod_count(model))
-				{
-					return {};
-				}
-				for (const auto& [mesh, materials] : lods)
-				{
-					if (mesh->numSurfs < count || !xmodel_mesh::rigid_with_data(mesh))
-					{
-						return {};
-					}
-				}
-
 				std::vector<XModel*> parts;
 				for (auto part = 0u; part < count; part++)
 				{
@@ -232,6 +214,34 @@ namespace zonetool::t7
 					parts.push_back(copy);
 				}
 				return parts;
+			}
+
+			std::vector<XModel*> static_parts(XModel* model, utils::memory::allocator& memory)
+			{
+				const auto count = xmodel::part_count(model, 16);
+				const auto rigid = std::ranges::all_of(xmodel::lod_meshes(model), [](const auto& lod) { return xmodel_mesh::rigid_with_data(lod.first); });
+				return count > 1 && rigid ? split_model(model, count, memory) : std::vector<XModel*>{};
+			}
+
+			void split_destructible_models(std::vector<const XModel*>& placed, std::unordered_set<const XModel*>& by_entity,
+				std::unordered_set<const XModel*>& generated, const std::vector<map_entities::entity>& ents, utils::memory::allocator& memory)
+			{
+				for (const auto* model : map_logic::destructible_models(ents))
+				{
+					const auto count = xmodel::part_count(model, map_logic::max_model_surfaces);
+					if (count == 1)
+					{
+						continue;
+					}
+
+					const auto parts = split_model(const_cast<XModel*>(model), count, memory);
+					parts.front()->name = model->name;
+					std::erase(placed, model);
+					placed.insert(placed.end(), parts.begin(), parts.end());
+					by_entity.insert(parts.begin(), parts.end());
+					generated.insert(parts.begin(), parts.end());
+					ZONETOOL_INFO("destructible model %s: %u parts", model->name, count);
+				}
 			}
 
 			GfxWorld* split_static_models(GfxWorld* world, utils::memory::allocator& memory,
@@ -1446,6 +1456,13 @@ rotate_object()
 				{
 					models.insert(xmodel::iw7_name(model->name));
 				}
+				for (const auto* model : map_logic::destructible_models(ents))
+				{
+					for (const auto& part : map_logic::part_names(model))
+					{
+						models.insert(part);
+					}
+				}
 				dump_net_const_strings(zombies ? "ncs_mdl_" + map : "ncs_mdl_level", zonetool::iw7::NETCONSTSTRINGTYPE_XMODEL, models);
 				const auto prop_rows = map_logic::dump_props(map);
 				const auto logic = map_logic::make_script(ents);
@@ -1924,6 +1941,7 @@ rotate_object()
 				}
 				const auto statics = placed_models(render_world, nullptr);
 				const std::unordered_set<const XModel*> placed_static(statics.begin(), statics.end());
+				split_destructible_models(placed, by_entity, generated, ents, model_memory);
 				const auto needed = [&](const XModel* model)
 				{
 					return by_entity.contains(model) || split_collision.contains(model) || !static_model_clusters::only_clustered(model);

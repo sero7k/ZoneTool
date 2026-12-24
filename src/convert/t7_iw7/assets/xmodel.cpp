@@ -564,6 +564,19 @@ namespace zonetool::t7
 				return kept_lods(asset)[lod].dist;
 			}
 
+			std::uint32_t part_count(const XModel* asset, const std::uint32_t max_surfaces)
+			{
+				const auto lods = lod_meshes(asset);
+				auto count = 1u;
+				for (const auto& [mesh, materials] : lods)
+				{
+					count = std::max(count, (mesh->numSurfs + max_surfaces - 1) / max_surfaces);
+				}
+
+				const auto divisible = std::ranges::all_of(lods, [&](const auto& lod) { return lod.first->numSurfs >= count; });
+				return divisible && lods.size() == lod_count(asset) ? count : 1;
+			}
+
 			std::vector<std::vector<float>> himip_inv_sq_radii(const XModel* asset)
 			{
 				std::vector<std::vector<float>> out;

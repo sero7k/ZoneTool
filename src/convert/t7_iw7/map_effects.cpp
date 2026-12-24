@@ -1074,11 +1074,15 @@ namespace zonetool::t7
 				lighting.emplace(lit, world);
 				refs.light_scale = std::bind_front(&sprite_lighting::scale, &*lighting);
 			}
+			std::set<std::string> undrawn;
 			for (const auto* effect : effects)
 			{
 				try
 				{
-					particlesystem::dump(const_cast<FxEffectDef*>(effect), refs);
+					if (!particlesystem::dump(const_cast<FxEffectDef*>(effect), refs))
+					{
+						undrawn.insert(effect->name);
+					}
 				}
 				catch (const std::exception& e)
 				{
@@ -1102,10 +1106,21 @@ namespace zonetool::t7
 					flip_placed.size(), flip_defs.size());
 			}
 
+			auto scripted = map_logic::effects(ents);
+			for (const auto& p : scene_placements(ents))
+			{
+				scripted.insert(p.effect);
+			}
+
 			std::map<std::string, std::string> ids;
 			std::map<std::string, unsigned int> base_count;
 			for (const auto& p : seeds)
 			{
+				if (undrawn.contains(p.effect) && !scripted.contains(p.effect)) // H1 draws its default effect in place of an empty one
+				{
+					continue;
+				}
+
 				if (find_effect(p.effect) && !ids.contains(p.effect))
 				{
 					ids[p.effect] = "";
