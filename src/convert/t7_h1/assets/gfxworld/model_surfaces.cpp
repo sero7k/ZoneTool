@@ -15,7 +15,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 		constexpr auto max_grid_lit_radius = 256.0f;
 		constexpr auto max_lod_surfaces = 16; // buildzone turns more into script models
-		constexpr auto static_model_casts_no_shadow = 1;
 
 		using lod_mesh = std::pair<XModelMesh*, std::vector<const Material*>>;
 
@@ -76,7 +75,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
-			surface.casts_sun_shadow = !(inst.flags & static_model_casts_no_shadow) && casts_shadow(materials[i]);
+			surface.casts_sun_shadow = !(inst.flags & STATIC_MODEL_CASTS_NO_SHADOW) && casts_shadow(materials[i]);
 			surface.vertices = convert_vertices(vertices);
 			if (!surface.indices.empty())
 			{

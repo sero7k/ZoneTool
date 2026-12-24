@@ -13,8 +13,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 		namespace bake = zonetool::t7::converter::iw7::world_material::bake;
 		namespace volume_decals = zonetool::t7::converter::iw7::volume_decals;
 
-		constexpr auto material_casts_shadow = 0x40u;
-		constexpr auto surface_casts_shadow = 1;
 		constexpr auto decal_cell_size = 1024.0f;
 
 		void unpack_unit_vector(const std::uint32_t packed, float* out)
@@ -92,7 +90,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 	bool casts_shadow(const Material* material)
 	{
-		return (material->info.gameFlags & material_casts_shadow) && !bake::shadow_discarded(material);
+		return (material->info.gameFlags & MATERIAL_GAMEFLAG_CASTS_SHADOW) && !bake::shadow_discarded(material);
 	}
 
 	void add_surfaces(world_build& build)
@@ -120,7 +118,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
-				surface.casts_sun_shadow = (source.flags & surface_casts_shadow) && casts_shadow(source.material);
+				surface.casts_sun_shadow = (source.flags & SURFACE_CASTS_SHADOW) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
 				build.surfaces.emplace_back(std::move(surface));
 			}

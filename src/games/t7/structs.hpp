@@ -567,6 +567,11 @@ namespace zonetool::t7
 		uint64_t packed;
 	};
 
+	enum MaterialGameFlags : uint32_t
+	{
+		MATERIAL_GAMEFLAG_CASTS_SHADOW = 0x40,
+	};
+
 	struct MaterialInfo
 	{
 		const char* name;
@@ -874,6 +879,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSetFlags : uint
+	{
+		TECHSET_FLAG_DEFERRED = 0x2,
+		TECHSET_FLAG_DECAL = 0x8,
+	};
+
 	struct MaterialTechniqueSet
 	{
 		const char* name;
@@ -1154,6 +1165,12 @@ namespace zonetool::t7
 		uint numverts;
 		vec3_t* verts;
 		cplane_t* planes;
+	};
+
+	enum PhysGeomType : int
+	{
+		PHYS_GEOM_BRUSH = 2,
+		PHYS_GEOM_CYLINDER = 3,
 	};
 
 	struct PhysGeomInfo
@@ -4652,6 +4669,11 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
+	enum GfxStaticModelFlags : uint16_t
+	{
+		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
+	};
+
 	struct GfxStaticModelDrawInst
 	{
 		GfxPackedPlacement placement;
@@ -4687,6 +4709,11 @@ namespace zonetool::t7
 		unsigned __int16 vertexCount;
 		unsigned __int16 triCount;
 		int baseIndex;
+	};
+
+	enum GfxSurfaceFlags : byte
+	{
+		SURFACE_CASTS_SHADOW = 0x1,
 	};
 
 	struct GfxSurface

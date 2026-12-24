@@ -19,7 +19,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 	namespace
 	{
 		constexpr auto max_index = std::numeric_limits<unsigned short>::max();
-		constexpr auto static_model_casts_no_shadow = 1;
 
 		using material_map = std::unordered_map<std::string, target::Material*>;
 
@@ -96,7 +95,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				model.scale = inst.placement.scale;
 				model.bounds = make_bounds(inst.mins, inst.maxs);
 				std::memcpy(model.lighting_origin, inst.center, sizeof(model.lighting_origin));
-				model.casts_shadow = !(inst.flags & static_model_casts_no_shadow);
+				model.casts_shadow = !(inst.flags & STATIC_MODEL_CASTS_NO_SHADOW);
 				model.lighting_flags = target::STATIC_MODEL_FLAG_LIGHTGRID_LIGHTING;
 				build.models.emplace_back(model);
 			}

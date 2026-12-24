@@ -13,14 +13,6 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 	{
 		namespace polytope = target::polytope;
 
-		constexpr auto surface_type_shift = 20;
-
-		enum geom_type
-		{
-			GEOM_BRUSH = 2,
-			GEOM_CYLINDER = 3,
-		};
-
 		std::unordered_set<std::string> dumped_presets;
 
 		target::Bounds get_bounds(const std::span<const zonetool::iw7::GfxPackedVertex> vertices)
@@ -63,7 +55,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 					continue;
 				}
 
-				if ((surface.surfFlags >> surface_type_shift & 0x3F) == type)
+				if ((surface.surfFlags >> 20 & 0x3F) == type)
 				{
 					return &surface;
 				}
@@ -160,11 +152,11 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 				for (const auto& geom : std::span(collmap.geomList ? collmap.geomList->geoms : nullptr, collmap.geomList ? collmap.geomList->count : 0))
 				{
 					target::dmPolytopeData* shape = nullptr;
-					if (geom.type == GEOM_BRUSH && geom.brush)
+					if (geom.type == PHYS_GEOM_BRUSH && geom.brush)
 					{
 						shape = make_brush(*geom.brush, allocator);
 					}
-					else if (geom.type == GEOM_CYLINDER && !geom.brush)
+					else if (geom.type == PHYS_GEOM_CYLINDER && !geom.brush)
 					{
 						shape = make_cylinder(geom, allocator);
 					}
