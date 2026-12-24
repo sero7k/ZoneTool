@@ -69,9 +69,14 @@ namespace zonetool::iw7::converter::h1::xmodel
 			return coll_surfs;
 		}
 
+		unsigned short pack_inv_radius(const float radius) // 1 / 65536 units (0x1402CB0F0)
+		{
+			return static_cast<unsigned short>(std::clamp(std::lround(65536.0f / std::max(radius, 1.0f)), 1l, 65535l));
+		}
+
 		unsigned short* make_inv_high_mip_radius(const XModel* asset, const std::vector<bool>& drawn, utils::memory::allocator& allocator)
 		{
-			const auto inv_radius = half_float::float_to_half(asset->radius > 0.0f ? 1.0f / asset->radius : 1.0f);
+			const auto inv_radius = pack_inv_radius(asset->radius);
 			const auto values = allocator.allocate_array<unsigned short>(drawn.size());
 			auto count = 0;
 			for (auto i = 0u; i < drawn.size(); i++)
@@ -376,7 +381,7 @@ namespace zonetool::iw7::converter::h1::xmodel
 		model->radius = radius;
 		model->bounds = model->boneInfo->bounds;
 		model->invHighMipRadius = allocator.allocate<unsigned short>();
-		*model->invHighMipRadius = half_float::float_to_half(1.0f / radius);
+		*model->invHighMipRadius = pack_inv_radius(radius);
 		target::xmodel::dump(model);
 		add_csv_row("xmodel", name);
 	}
