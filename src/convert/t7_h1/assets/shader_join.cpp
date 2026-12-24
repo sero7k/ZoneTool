@@ -633,15 +633,23 @@ namespace zonetool::t7::converter::h1::shader_join
 				else if (this->options_.weapon_buffer == slot)
 				{
 					const auto& offset = instruction.operands[2];
-					const auto row = offset.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 ? (offset.immediate_values[0].uint32 - weapon_values_offset) / sizeof(vec4_t) : weapon_value_rows;
-					if (row >= weapon_value_rows || offset.immediate_values[0].uint32 % sizeof(vec4_t))
+					const auto position = offset.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 ? offset.immediate_values[0].uint32 - weapon_values_offset : ~0u;
+					const auto row = position / sizeof(vec4_t);
+					const auto first_component = position % sizeof(vec4_t) / sizeof(float);
+					auto components = instruction.operands[3].components;
+					for (auto& component : components.names)
+					{
+						component = static_cast<std::remove_reference_t<decltype(component)>>(std::min<std::size_t>(component + first_component, D3D10_SB_4_COMPONENT_W));
+					}
+
+					if (row >= weapon_value_rows)
 					{
 						throw std::runtime_error("the surface shader reads another weapon value");
 					}
 
 					auto value = detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw",
 						{0, static_cast<std::uint32_t>(this->result_.constants_rows - weapon_value_rows + row)});
-					value.components = instruction.operands[3].components;
+					value.components = components;
 					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 				}
 			}
