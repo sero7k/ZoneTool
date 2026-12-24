@@ -109,6 +109,22 @@ namespace zonetool::t9::converter::t7::material
 	const std::filesystem::path& get_bo3_folder();
 	std::string find_stock_sound_name(XHash hash);
 	std::vector<const void*> find_stock_assets(zonetool::t7::XAssetType type);
+
+	template <typename T>
+	T* find_stock_asset(const zonetool::t7::XAssetType type, const XHash hash) // the asset of the same name in BO3
+	{
+		for (const auto* header : hash.value ? find_stock_assets(type) : std::vector<const void*>{})
+		{
+			auto* asset = static_cast<T*>(const_cast<void*>(header));
+			if (asset->name && xhash(asset->name).value == (hash.value & 0x7FFFFFFFFFFFFFFFull))
+			{
+				return asset;
+			}
+		}
+
+		return nullptr;
+	}
+
 	const zonetool::t7::SndAlias* find_stock_sound_alias(std::string_view name, const zonetool::t7::SndAliasList** list);
 	std::string dump_lut(const std::string& map_name, const std::string& source_name, const image::display_settings& settings);
 	float get_sky_scale(const XModel* model);

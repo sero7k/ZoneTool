@@ -1164,6 +1164,7 @@ namespace zonetool::t7
 
 	struct FxEffectDef;
 	struct FxImpactTable;
+	struct ImpactFx;
 	struct SoundsImpactTable;
 	struct XModel;
 
@@ -5031,10 +5032,10 @@ namespace zonetool::t7
 		const char* throwBackType;
 		WeaponCamo* camo;
 		FxEffectDef* movementDirectionFinalImpactEffect;
-		FxImpactTable* normalImpactsFXTable;
-		FxImpactTable* exitImpactsFxTable;
-		FxImpactTable* bounceImpactsFXTable;
-		FxImpactTable* dudImpactsFXTable;
+		ImpactFx* normalImpactsFXTable;
+		ImpactFx* exitImpactsFxTable;
+		ImpactFx* bounceImpactsFXTable;
+		ImpactFx* dudImpactsFXTable;
 		SoundsImpactTable* normalImpactsSoundsTable;
 		SoundsImpactTable* exitImpactsSoundsTable;
 		SoundsImpactTable* bounceImpactsSoundsTable;

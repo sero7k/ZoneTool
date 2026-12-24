@@ -538,20 +538,6 @@ namespace zonetool::t9::converter::t7::weapon_anim
 			}
 		};
 
-		const char* find_stock_rumble(const XHash hash)
-		{
-			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_RUMBLE))
-			{
-				const auto* name = static_cast<const target::RumbleInfo*>(header)->name;
-				if (name && xhash(name).value == (hash.value & 0x7FFFFFFFFFFFFFFFull))
-				{
-					return name;
-				}
-			}
-
-			return nullptr;
-		}
-
 		void convert_notifies(const XAnim* asset, target::XAnimParts& converted, utils::memory::allocator& allocator)
 		{
 			std::vector<target::XAnimNotifyInfo> notifies;
@@ -559,11 +545,11 @@ namespace zonetool::t9::converter::t7::weapon_anim
 			for (auto i = 0u; asset->notifies && i < asset->notifyCount; i++)
 			{
 				const auto& notify = asset->notifies[i];
-				const auto* rumble = notify.sound.value ? find_stock_rumble(notify.sound) : nullptr;
+				const auto* rumble = material::find_stock_asset<target::RumbleInfo>(target::ASSET_TYPE_RUMBLE, notify.sound);
 				const auto name = notify.sound.value && !rumble ? sound::add_alias(notify.sound) : std::string{};
 				if (rumble || !name.empty())
 				{
-					notifies.push_back({zonetool::SL_GetString(rumble ? "rumble" : "sound"), notify.time, zonetool::SL_GetString(rumble ? rumble : name.data()), empty});
+					notifies.push_back({zonetool::SL_GetString(rumble ? "rumble" : "sound"), notify.time, zonetool::SL_GetString(rumble ? rumble->name : name.data()), empty});
 				}
 			}
 

@@ -343,7 +343,7 @@ namespace zonetool::t9::converter::t7::weapon
 			def.shellCasingPlayer = convert(source.shellCasingPlayer);
 		}
 
-		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator) // TODO: impacts and rumble of T9
+		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 		{
 			auto& def = *converted.weapDef;
 			const auto& stock_def = *stock.weapDef;
@@ -351,16 +351,10 @@ namespace zonetool::t9::converter::t7::weapon
 			def.stowedModelTag = stock_def.stowedModelTag;
 			def.worldModelTagRight = stock_def.worldModelTagRight;
 			def.worldModelTagLeft = stock_def.worldModelTagLeft;
-			def.sharedWeaponSounds = stock_def.sharedWeaponSounds;
 			def.reticleSide = stock_def.reticleSide;
 			def.fireTypeIcon = stock_def.fireTypeIcon;
 			def.fireTypeString = stock_def.fireTypeString;
-			def.fireRumble = stock_def.fireRumble;
 			def.underwaterTracerType = stock_def.underwaterTracerType;
-			def.normalImpactsFXTable = stock_def.normalImpactsFXTable;
-			def.exitImpactsFxTable = stock_def.exitImpactsFxTable;
-			def.normalImpactsSoundsTable = stock_def.normalImpactsSoundsTable;
-			def.exitImpactsSoundsTable = stock_def.exitImpactsSoundsTable;
 			def.aiVsAiAccuracyGraph = stock_def.aiVsAiAccuracyGraph;
 			def.aiVsPlayerAccuracyGraph = stock_def.aiVsPlayerAccuracyGraph;
 			def.unknown1300Count = stock_def.unknown1300Count;
@@ -397,6 +391,25 @@ namespace zonetool::t9::converter::t7::weapon
 				std::ranges::copy(source.modelOrigins2[i], converted.attachWorldModelOrigins[slot]);
 				std::ranges::copy(source.modelAngles2[i], converted.attachWorldModelAngles[slot]);
 			}
+		}
+
+		void find_shared_assets(const Weapon& source, target::WeaponDef& def) // the same names in both games
+		{
+			const auto find = [&](auto*& field, const target::XAssetType type, const auto* asset)
+			{
+				field = asset ? material::find_stock_asset<std::remove_reference_t<decltype(*field)>>(type, asset->name) : nullptr;
+				if (asset && !field)
+				{
+					ZONETOOL_WARNING("weapon \"%s\": BO3 has no %s \"%s\"", xhash_name(source.name).data(), target::type_to_string(type), xhash_name(asset->name).data());
+				}
+			};
+
+			find(def.normalImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[0]);
+			find(def.exitImpactsFxTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[1]);
+			find(def.normalImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[0]);
+			find(def.exitImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[1]);
+			find(def.fireRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[0]);
+			find(def.sharedWeaponSounds, target::ASSET_TYPE_SHAREDWEAPONSOUNDS, source.sounds[0]);
 		}
 
 		std::set<scr_string_t> find_bones(const std::initializer_list<const XModel*> models)
@@ -524,6 +537,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_recoil(*tunables, *converted);
 		convert_sounds(*asset, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
+		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		converted->anims = convert_anims(anims, *rigs, allocator);
