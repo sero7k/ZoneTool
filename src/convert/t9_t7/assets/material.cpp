@@ -482,13 +482,6 @@ namespace zonetool::t9::converter::t7::material
 
 			static utils::memory::allocator allocator;
 			const auto program = utils::shader_compiler::compile(pixel_shader, name.data(), "main", "ps_5_0");
-			auto* shader = allocator.allocate<target::MaterialPixelShader>();
-			shader->name = allocator.duplicate_string(name + "_ps");
-			shader->prog.loadDef.program = allocator.allocate_array<target::byte>(program.size());
-			std::memcpy(shader->prog.loadDef.program, program.data(), program.size());
-			shader->prog.loadDef.programSize = static_cast<target::uint>(program.size());
-			shader->prog.loadDef.microCodeCrc = utils::cryptography::crc32::compute(shader->prog.loadDef.program, program.size());
-
 			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
 			*techset = *donor->second;
 			techset->name = allocator.duplicate_string(name);
@@ -497,7 +490,18 @@ namespace zonetool::t9::converter::t7::material
 			technique->name = allocator.duplicate_string(name + "_lit");
 			for (auto& method : technique->drawMethods)
 			{
-				method.pixelShader = method.pixelShader ? shader : nullptr;
+				if (!method.pixelShader)
+				{
+					continue;
+				}
+
+				method.pixelShader = allocator.allocate<target::MaterialPixelShader>(); // one for each method (sub_141CD4550)
+				method.pixelShader->name = allocator.duplicate_string(name + "_ps");
+				auto& definition = method.pixelShader->prog.loadDef;
+				definition.program = allocator.allocate_array<target::byte>(program.size());
+				std::memcpy(definition.program, program.data(), program.size());
+				definition.programSize = static_cast<target::uint>(program.size());
+				definition.microCodeCrc = utils::cryptography::crc32::compute(definition.program, program.size());
 			}
 
 			techset->techniques[6] = technique;
