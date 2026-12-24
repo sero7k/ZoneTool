@@ -1,14 +1,225 @@
 #include <std_include.hpp>
 #include "comworld.hpp"
+#include "comworld/light_shape.hpp"
+
+#include <t7_iw7/map_common.hpp>
+
+#include <h1/assets/comworld.hpp>
 
 namespace zonetool::t7::converter::h1::comworld
 {
+	namespace
+	{
+		namespace map = zonetool::t7::converter::iw7::map;
+
+		constexpr auto min_color_length_sq = 0.001f; // BO3 light cull threshold (0x141CBF070)
+		constexpr auto first_local_light = 2u;
+		constexpr std::uint16_t no_light = 2047;
+
+		struct converted_world
+		{
+			const ComWorld* source{};
+			target::ComWorld world{};
+			std::string name;
+			std::vector<target::ComPrimaryLight> lights;
+			std::vector<target::ComPrimaryLightEnv> envs;
+			std::map<std::vector<std::uint16_t>, std::uint16_t> env_lookup;
+			std::vector<std::uint16_t> light_remap;
+		};
+
+		converted_world converted;
+
+		enum class light_group
+		{
+			steady,
+			flicker,
+			projector,
+			none,
+		};
+
+		light_group get_group(const GfxConfig_Light& light)
+		{
+			const auto state = 1u << map::lighting_state();
+			const auto* color = light._color;
+			const auto length_sq = color[0] * color[0] + color[1] * color[1] + color[2] * color[2];
+			if ((light.type != LIGHT_TYPE_SPOT && light.type != LIGHT_TYPE_OMNI) || !(light.lightStateMask & state)
+				|| light.exploderDisabled || length_sq < min_color_length_sq)
+			{
+				return light_group::none;
+			}
+
+			const std::string_view def = light.lightDefName;
+			return def.starts_with("cookie_flicker") ? light_group::flicker : def.starts_with("gobo_") ? light_group::projector : light_group::steady;
+		}
+
+		std::vector<unsigned int> select_lights(const ComWorld* source)
+		{
+			std::vector<unsigned int> selected;
+			for (const auto group : {light_group::steady, light_group::flicker, light_group::projector})
+			{
+				for (auto i = 0u; i < source->primaryLightCount; i++)
+				{
+					if (get_group(source->primaryLights[i].config) == group)
+					{
+						selected.push_back(i);
+					}
+				}
+			}
+
+			return selected;
+		}
+
+		const GfxGlobalLightSettings* find_sun(const GfxWorld* world)
+		{
+			if (!world || !world->sunVolumes || !world->sunVolumeCount)
+			{
+				return nullptr;
+			}
+
+			const auto state = map::lighting_state();
+			const auto get_sun = [&](const GfxSunVolume& volume) -> const GfxGlobalLightSettings*
+			{
+				return volume.sun.lightStateMask & (1u << state) ? &volume.sun.settings[state] : nullptr;
+			};
+
+			if (const auto* sun = get_sun(world->sunVolumes[map::main_sun_volume(world)]))
+			{
+				return sun;
+			}
+
+			for (auto i = 0u; i < world->sunVolumeCount; i++)
+			{
+				if (const auto* sun = get_sun(world->sunVolumes[i]))
+				{
+					return sun;
+				}
+			}
+
+			return nullptr;
+		}
+
+		target::ComPrimaryLight convert_sun(const GfxGlobalLightSettings* sun)
+		{
+			target::ComPrimaryLight light{};
+			if (!sun)
+			{
+				ZONETOOL_WARNING("comworld: the map has no sun in lighting state %u", map::lighting_state());
+				return light;
+			}
+
+			constexpr auto to_radians = std::numbers::pi_v<float> / 180.0f;
+			const auto pitch = sun->pitch * to_radians;
+			const auto yaw = sun->yaw * to_radians;
+			light.type = target::GFX_LIGHT_TYPE_DIR;
+			light.dir[0] = -std::cos(pitch) * std::cos(yaw);
+			light.dir[1] = -std::cos(pitch) * std::sin(yaw);
+			light.dir[2] = std::sin(pitch);
+			for (auto i = 0; i < 3; i++)
+			{
+				light.color[i] = sun->color[i] * sun->intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+			}
+
+			return light;
+		}
+
+		void update_envs()
+		{
+			converted.world.primaryLightEnvs = converted.envs.data();
+			converted.world.primaryLightEnvCount = static_cast<unsigned int>(converted.envs.size());
+		}
+
+		std::uint16_t add_env(const std::vector<std::uint16_t>& lights)
+		{
+			target::ComPrimaryLightEnv env{};
+			std::ranges::copy(lights, env.primaryLightIndices);
+			env.numIndices = static_cast<unsigned char>(lights.size());
+			const auto index = static_cast<std::uint16_t>(converted.envs.size());
+			converted.envs.push_back(env);
+			converted.env_lookup.emplace(lights, index);
+			update_envs();
+			return index;
+		}
+
+		void convert(const map_source& source)
+		{
+			converted = {};
+			converted.source = source.com_world;
+			converted.name = bsp_name(source);
+			converted.light_remap.resize(source.com_world->primaryLightCount);
+
+			const auto selected = select_lights(source.com_world);
+			converted.lights.resize(first_local_light + selected.size());
+			converted.lights[1] = convert_sun(find_sun(source.gfx_world));
+			for (std::size_t i = 0; i < selected.size(); i++)
+			{
+				const auto index = first_local_light + i;
+				converted.lights[index] = light_shape::convert(source.com_world->primaryLights[selected[i]].config);
+				converted.light_remap[selected[i]] = static_cast<std::uint16_t>(index);
+			}
+
+			converted.world.name = converted.name.data();
+			converted.world.isInUse = 1;
+			converted.world.primaryLightCount = static_cast<unsigned int>(converted.lights.size());
+			converted.world.primaryLights = converted.lights.data();
+
+			add_env({});
+			for (std::size_t i = 1; i < converted.lights.size(); i++)
+			{
+				add_env({static_cast<std::uint16_t>(i)});
+			}
+
+			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u", selected.size(), source.com_world->primaryLightCount,
+				map::lighting_state());
+		}
+	}
+
 	const target::ComWorld* get(const map_source& source)
 	{
-		return nullptr;
+		if (!source.com_world)
+		{
+			return nullptr;
+		}
+
+		if (converted.source != source.com_world)
+		{
+			convert(source);
+		}
+
+		return &converted.world;
+	}
+
+	std::uint16_t get_light_env(const map_source& source, std::vector<std::uint16_t> lights)
+	{
+		if (!get(source))
+		{
+			return 0;
+		}
+
+		lights.resize(std::min<std::size_t>(lights.size(), 4));
+		std::ranges::sort(lights);
+		const auto env = converted.env_lookup.find(lights);
+		return env != converted.env_lookup.end() ? env->second : add_env(lights);
+	}
+
+	std::optional<std::uint16_t> find_light(const map_source& source, const unsigned int source_light)
+	{
+		if (!get(source) || source_light >= converted.light_remap.size() || !converted.light_remap[source_light])
+		{
+			return {};
+		}
+
+		return converted.light_remap[source_light];
 	}
 
 	void dump(const map_source& source)
 	{
+		if (!get(source))
+		{
+			return;
+		}
+
+		get_light_env(source, {no_light});
+		target::com_world::dump(&converted.world);
+		add_csv_row("com_map", converted.name);
 	}
 }

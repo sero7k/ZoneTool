@@ -1,0 +1,245 @@
+#include <std_include.hpp>
+#include "skeleton.hpp"
+
+#include <t7_iw7/assets/xmodel.hpp>
+#include <t7_iw7/assets/xmodel_collision.hpp>
+
+namespace zonetool::t7::converter::h1::xmodel::skeleton
+{
+	namespace
+	{
+		namespace stage = zonetool::t7::converter::iw7;
+
+		constexpr auto max_bones = 254;
+
+		int get_bone_count(const XModel* asset)
+		{
+			return asset->numBones + asset->numCosmeticBones;
+		}
+
+		std::vector<int> get_parents(const XModel* asset)
+		{
+			std::vector<int> parents(get_bone_count(asset), -1);
+			for (auto i = static_cast<int>(asset->numRootBones); i < get_bone_count(asset); i++)
+			{
+				const auto value = static_cast<int>(asset->parentList[i - asset->numRootBones]);
+				parents[i] = i < asset->numBones ? i - value : value;
+			}
+
+			return parents;
+		}
+
+		template <typename F>
+		void for_each_vertex(const XModel* asset, F&& callback)
+		{
+			for (const auto& mesh : stage::xmodel::lod_meshes(asset) | std::views::keys)
+			{
+				stage::xmodel_mesh::for_each_vertex(mesh, callback);
+			}
+		}
+
+		std::vector<double> get_weights(const XModel* asset)
+		{
+			std::vector<double> weights(get_bone_count(asset));
+			for_each_vertex(asset, [&](const float*, const stage::xmodel_mesh::vertex_bones& vertex)
+			{
+				for (auto i = 0u; i < vertex.count; i++)
+				{
+					if (vertex.bone[i] < weights.size())
+					{
+						weights[vertex.bone[i]] += vertex.weight[i];
+					}
+				}
+			});
+
+			return weights;
+		}
+
+		void add_cosmetic_extents(const XModel* asset, const bone_map& bones, const target::XModel* new_asset, std::vector<bone_extent>& extents)
+		{
+			std::vector<stage::xmodel_collision::bone_frame> frames;
+			for (auto i = 0; i < new_asset->numBones; i++)
+			{
+				zonetool::iw7::DObjAnimMat mat{};
+				static_assert(sizeof(mat) == sizeof(new_asset->baseMat[i]));
+				std::memcpy(&mat, &new_asset->baseMat[i], sizeof(mat));
+				frames.emplace_back(stage::xmodel_collision::frame_of(mat));
+			}
+
+			for_each_vertex(asset, [&](const float* xyz, const stage::xmodel_mesh::vertex_bones& vertex)
+			{
+				const auto source = vertex.bone[0];
+				if (source < asset->numBones || source >= get_bone_count(asset))
+				{
+					return;
+				}
+
+				const auto bone = bones(source);
+				const auto local = stage::xmodel_collision::to_bone(frames[bone], {xyz[0], xyz[1], xyz[2]});
+				auto& extent = extents[bone];
+				auto distance = 0.0f;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					extent.mins[axis] = std::min(extent.mins[axis], local[axis]);
+					extent.maxs[axis] = std::max(extent.maxs[axis], local[axis]);
+					distance += local[axis] * local[axis];
+				}
+
+				extent.radius_squared = std::max(extent.radius_squared, distance);
+			});
+		}
+
+		void convert_bone_info(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
+		{
+			std::vector<bone_extent> extents(new_asset->numBones);
+			for (auto i = 0; i < asset->numBones; i++)
+			{
+				const auto& info = asset->boneInfo[i];
+				auto& extent = extents[bones(static_cast<std::uint16_t>(i))];
+				std::copy_n(info.bounds[0], 3, extent.mins.begin());
+				std::copy_n(info.bounds[1], 3, extent.maxs.begin());
+				extent.radius_squared = info.radiusSquared;
+			}
+
+			if (asset->numCosmeticBones)
+			{
+				add_cosmetic_extents(asset, bones, new_asset, extents);
+			}
+
+			new_asset->boneInfo = allocator.allocate_array<target::XBoneInfo>(new_asset->numBones);
+			for (auto i = 0; i < new_asset->numBones; i++)
+			{
+				const auto& extent = extents[i];
+				auto& info = new_asset->boneInfo[i];
+				for (auto axis = 0; axis < 3 && extent.mins[axis] <= extent.maxs[axis]; axis++)
+				{
+					info.bounds.midPoint[axis] = (extent.mins[axis] + extent.maxs[axis]) * 0.5f;
+					info.bounds.halfSize[axis] = (extent.maxs[axis] - extent.mins[axis]) * 0.5f;
+				}
+
+				info.radiusSquared = extent.radius_squared;
+			}
+		}
+	}
+
+	bone_map map_bones(const XModel* asset)
+	{
+		const auto count = get_bone_count(asset);
+		if (count <= max_bones)
+		{
+			return {};
+		}
+
+		const auto parents = get_parents(asset);
+		auto weights = get_weights(asset);
+		std::vector<int> child_counts(count);
+		for (const auto parent : parents)
+		{
+			if (parent >= 0)
+			{
+				child_counts[parent]++;
+			}
+		}
+
+		std::vector<int> merged(count, -1);
+		for (auto left = count; left > max_bones; left--)
+		{
+			auto lightest = -1;
+			for (auto i = static_cast<int>(asset->numBones); i < count; i++)
+			{
+				const auto is_leaf = merged[i] < 0 && !child_counts[i] && parents[i] >= 0;
+				if (is_leaf && (lightest < 0 || weights[i] < weights[lightest]))
+				{
+					lightest = i;
+				}
+			}
+
+			if (lightest < 0)
+			{
+				throw std::runtime_error(std::format("{} bones, H1 allows {}", count, max_bones));
+			}
+
+			const auto parent = parents[lightest];
+			merged[lightest] = parent;
+			weights[parent] += weights[lightest];
+			child_counts[parent]--;
+		}
+
+		bone_map bones;
+		bones.to_iw7.resize(count);
+		for (auto i = 0; i < count; i++)
+		{
+			if (merged[i] < 0)
+			{
+				bones.to_iw7[i] = static_cast<std::uint16_t>(bones.to_bo3.size());
+				bones.to_bo3.emplace_back(static_cast<std::uint16_t>(i));
+			}
+		}
+
+		for (auto i = 0; i < count; i++)
+		{
+			auto bone = i;
+			while (merged[bone] >= 0)
+			{
+				bone = merged[bone];
+			}
+
+			bones.to_iw7[i] = bones.to_iw7[bone];
+		}
+
+		ZONETOOL_WARNING("XModel \"%s\": %d cosmetic bones are merged into their parents, H1 allows %d bones", asset->name, count - max_bones, max_bones);
+		return bones;
+	}
+
+	void convert(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
+	{
+		const auto count = std::min(get_bone_count(asset), max_bones);
+		const auto child_count = count - asset->numRootBones;
+		const auto parents = get_parents(asset);
+		new_asset->numBones = static_cast<unsigned char>(count);
+		new_asset->numRootBones = asset->numRootBones;
+		new_asset->boneNames = allocator.allocate_array<target::scr_string_t>(count);
+		new_asset->partClassification = allocator.allocate_array<unsigned char>(count);
+		new_asset->baseMat = allocator.allocate_array<target::DObjAnimMat>(count);
+		new_asset->parentList = allocator.allocate_array<unsigned char>(child_count);
+		new_asset->tagAngles = allocator.allocate_array<target::XModelAngle>(child_count);
+		new_asset->tagPositions = allocator.allocate_array<target::XModelTagPos>(child_count);
+
+		const auto* positions = reinterpret_cast<const vec3_t*>(asset->tagPositions);
+		const auto pack_angle = [](const short value)
+		{
+			return zonetool::QuatInt16::ToInt16(half_float::half_to_float(value));
+		};
+
+		for (auto i = 0; i < count; i++)
+		{
+			const auto source = bones.empty() ? i : static_cast<int>(bones.to_bo3[i]);
+			new_asset->boneNames[i] = static_cast<target::scr_string_t>(asset->boneNames[source]);
+			new_asset->partClassification[i] = asset->partClassification && source < asset->numBones ? asset->partClassification[source] : 0;
+			static_assert(sizeof(target::DObjAnimMat) == sizeof(DObjAnimMat));
+			std::memcpy(&new_asset->baseMat[i], &asset->baseMat[source], sizeof(target::DObjAnimMat));
+			if (i < asset->numRootBones)
+			{
+				continue;
+			}
+
+			const auto child = i - asset->numRootBones;
+			const auto source_child = source - asset->numRootBones;
+			const auto distance = i - static_cast<int>(bones(static_cast<std::uint16_t>(parents[source])));
+			if (distance < 1 || distance > std::numeric_limits<unsigned char>::max())
+			{
+				throw std::runtime_error(std::format("the parent of bone {} is {} bones back", i, distance));
+			}
+
+			new_asset->parentList[child] = static_cast<unsigned char>(distance);
+			const auto& angles = asset->tagAngles[source_child];
+			new_asset->tagAngles[child] = {pack_angle(angles.x), pack_angle(angles.y), pack_angle(angles.z), pack_angle(angles.w)};
+			if (positions)
+			{
+				new_asset->tagPositions[child] = {positions[source_child][0], positions[source_child][1], positions[source_child][2]};
+			}
+		}
+
+		convert_bone_info(asset, bones, new_asset, allocator);
+	}
+}
