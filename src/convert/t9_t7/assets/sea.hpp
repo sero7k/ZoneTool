@@ -16,6 +16,7 @@ namespace zonetool::t9::converter::t7::sea
 	};
 
 	void set_world(const Districts* districts);
+	void clear_plane(const Material* material); // each lod starts new, the finest comes last
 	void place(const Material* material, std::span<float> positions, std::span<XSurfaceVertex> vertices, std::span<const std::uint16_t> indices, float width);
 	float get_width(std::span<const float> positions);
 	float get_tile_size();

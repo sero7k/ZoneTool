@@ -2190,8 +2190,9 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const auto hazy = add_sky_haze(*surface);
-		DirectX::ScratchImage texels;
-		if (FAILED(DirectX::Decompress(hazy ? *hazy->GetImage(0, 0, 0) : *surface, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		DirectX::ScratchImage raw, texels;
+		if (!hazy || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
+			|| FAILED(DirectX::Decompress(*hazy->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
 		{
 			return {};
 		}
@@ -2210,9 +2211,11 @@ namespace zonetool::t9::converter::t7::sun
 		{
 			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;
 			const auto radians = angle * std::numbers::pi_v<float> / 180.0f;
-			const auto* row = reinterpret_cast<const float*>(picture.pixels + y * picture.rowPitch);
 			for (auto* band : {&ambient, &sky, &depth})
 			{
+				const auto& light = band == &depth ? *raw.GetImage(0, 0, 0) : picture;
+				const auto* row = reinterpret_cast<const float*>(light.pixels + y * light.rowPitch);
+
 				if (angle < band->from || angle > band->to)
 				{
 					continue;
