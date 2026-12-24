@@ -45,7 +45,7 @@ namespace zonetool::t7
 		}
 
 		reader.read_array(asset->aliasIndex, 3, asset->aliasCount);
-		reader.read_array(asset->unknown40, 3, asset->unknown38Count);
+		reader.read_array(asset->reverbs, 3, asset->reverbCount);
 
 		if (const auto entries = reader.read_array(asset->unknown50, 7, asset->unknown48Count))
 		{

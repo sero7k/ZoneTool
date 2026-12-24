@@ -15,6 +15,8 @@ namespace zonetool::t7::converter::h1::aipaths
 
 		constexpr std::size_t max_nodes = 4000;
 
+		std::vector<vec3> origins;
+
 		struct path_node
 		{
 			vec3 origin;
@@ -388,9 +390,15 @@ namespace zonetool::t7::converter::h1::aipaths
 		}
 	}
 
+	const std::vector<std::array<float, 3>>& node_origins()
+	{
+		return origins;
+	}
+
 	void dump(const NavMeshData* asset, const std::string& map_name, const zonetool::h1::clipMap_t& clip_map,
 		const std::vector<target_paths::sight_triangle>& blockers)
 	{
+		origins.clear();
 		const auto mesh = iw7::navmesh::get_walk_mesh(asset);
 		if (mesh.areas.empty())
 		{
@@ -406,6 +414,7 @@ namespace zonetool::t7::converter::h1::aipaths
 			node.constant.wOverlapNode[1] = -1;
 			node.constant.___u9.yaw_orient.localForward[0] = 1.0f;
 			std::ranges::copy(source.origin, node.constant.vLocalOrigin);
+			origins.push_back(source.origin);
 			for (const auto link : source.links)
 			{
 				node.links.push_back({static_cast<std::uint16_t>(link), false});
