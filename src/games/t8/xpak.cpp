@@ -178,7 +178,7 @@ namespace zonetool::t8::xpak
 		return data ? std::optional(decompress(*data, size, true)) : std::nullopt;
 	}
 
-	std::optional<std::string> read(const std::uint64_t key)
+	std::optional<std::string> read_whole(const std::uint64_t key)
 	{
 		constexpr std::size_t largest_size = 0x4000000;
 		const auto data = read_entry(key);

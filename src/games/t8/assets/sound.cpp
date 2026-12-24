@@ -105,7 +105,7 @@ namespace zonetool::t8
 			for (auto k = 0; asset->aliases[i].aliases && k < asset->aliases[i].count; k++)
 			{
 				const auto id = asset->aliases[i].aliases[k].assetId;
-				const auto data = id && count < 600 ? xpak::read(id) : std::nullopt;
+				const auto data = id && count < 600 ? xpak::read_whole(id) : std::nullopt;
 				count += id != 0;
 				found += data.has_value();
 				if (data && found < 6)

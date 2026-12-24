@@ -75,6 +75,7 @@ namespace zonetool::convert::t8_t7
 			case source::ASSET_TYPE_NAVVOLUME:
 				zone_navvolume = static_cast<const source::NavVolume*>(header);
 				break;
+			case source::ASSET_TYPE_SOUND:
 			case source::ASSET_TYPE_FX:
 			case source::ASSET_TYPE_LIGHTDESCRIPTION:
 			case source::ASSET_TYPE_XMODEL:
@@ -92,7 +93,15 @@ namespace zonetool::convert::t8_t7
 		void setup(const std::filesystem::path& target_game_path)
 		{
 			clear();
-			middle::xpak::set_reader(source::xpak::read);
+			middle::xpak::set_reader([](const std::uint64_t key, const std::size_t size)
+			{
+				if (auto sound = source::converter::t9::sound::read(key))
+				{
+					return sound;
+				}
+
+				return size ? source::xpak::read(key, size) : source::xpak::read_whole(key);
+			});
 			middle::converter::t7::set_source_game("Black Ops 4");
 			middle::converter::t7::look_settings look; // T8 draws with the light law of BO3, no matches with Cold War
 			look.sky_light = {1.0f, 1.0f, 1.0f};
@@ -185,6 +194,12 @@ namespace zonetool::convert::t8_t7
 			set_probe_volume();
 			set_navigation();
 
+			std::vector<middle::SndBank*> sound_banks;
+			db_enum_assets(source::ASSET_TYPE_SOUND, [&](void* header)
+			{
+				sound_banks.push_back(source::converter::t9::sound::convert(static_cast<const source::SndBank*>(header), assets));
+			});
+
 			auto models = std::make_shared<std::unordered_map<const middle::XModel*, const source::XModel*>>();
 			std::map<const void*, std::pair<middle::XAssetType, std::string>> names;
 			db_enum_assets(source::ASSET_TYPE_XMODEL, [&](void* header)
@@ -221,6 +236,11 @@ namespace zonetool::convert::t8_t7
 
 			const auto& next = t9_t7::definition();
 			next.dump_asset(middle::ASSET_TYPE_DISTRICTS, districts);
+			for (auto* bank : sound_banks)
+			{
+				next.dump_asset(middle::ASSET_TYPE_SOUND_BANK, bank);
+			}
+
 			if (effects)
 			{
 				next.dump_asset(middle::ASSET_TYPE_STATICLEVELFXLIST, effects);
@@ -272,6 +292,7 @@ namespace zonetool::convert::t8_t7
 				ZONETOOL_WARNING("zone \"%s\": no world, only maps are converted", zone_name.data());
 			}
 
+			source::converter::t9::sound::clear();
 			clear();
 		}
 
