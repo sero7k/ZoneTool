@@ -519,9 +519,9 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
-		std::string add_turned_techset(const std::string& donor_name) // volume decals whose picture is turned in its box
+		std::string add_patched_techset(const std::string& donor_name, const std::string_view suffix, const std::function<std::optional<std::vector<std::uint8_t>>(std::span<const std::uint8_t>)>& patch)
 		{
-			const auto name = std::string(donor_name).insert(donor_name.find('#'), "_turned");
+			const auto name = std::string(donor_name).insert(donor_name.find('#'), suffix);
 			const auto donor = stock_techsets.find(donor_name);
 			if (donors.contains(name) || donor == stock_techsets.end())
 			{
@@ -532,7 +532,7 @@ namespace zonetool::t9::converter::t7::material
 			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
 			*techset = *donor->second;
 			techset->name = allocator.duplicate_string(name);
-			auto turned_count = 0u;
+			auto patched_count = 0u;
 			for (auto k = 0u; k < std::size(techset->techniques); k++)
 			{
 				if (!techset->techniques[k])
@@ -552,13 +552,13 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					const auto& source = method.pixelShader->prog.loadDef;
-					const auto program = shader_patch::turn_decal({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize});
+					const auto program = patch({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize});
 					if (!program)
 					{
 						continue;
 					}
 
-					turned_count++;
+					patched_count++;
 					method.pixelShader = allocator.allocate<target::MaterialPixelShader>(); // one for each method (sub_141CD4550)
 					method.pixelShader->name = allocator.duplicate_string(std::format("{}_{}_ps", name, k));
 					auto& definition = method.pixelShader->prog.loadDef;
@@ -568,9 +568,9 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			if (!turned_count)
+			if (!patched_count)
 			{
-				ZONETOOL_WARNING("techset \"%s\": its pixel shaders cannot turn the picture of a decal", donor_name.data());
+				ZONETOOL_WARNING("techset \"%s\": its pixel shaders cannot take the patch \"%s\"", donor_name.data(), suffix.data());
 				return donor_name;
 			}
 
@@ -834,19 +834,29 @@ namespace zonetool::t9::converter::t7::material
 
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
-			const auto glass = std::string(kind) + "glass" + get_techset_hash(kind);
-			if (!find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "backscatterTint"))
+			const auto instance = read_material_instance(asset);
+			const auto backscatter = find_constant_value<std::array<float, 3>>(asset, instance, "backscatterTint");
+			if (backscatter && std::ranges::max(*backscatter) > 0.0f)
 			{
-				return glass;
+				const auto backlit = std::string(kind) + "glass_backlit" + get_techset_hash(kind);
+				if (kind == "wc/" && !donors.contains(backlit))
+				{
+					load_donor_zones({"mp_havoc"});
+				}
+
+				if (donors.contains(backlit))
+				{
+					return backlit;
+				}
 			}
 
-			const auto backlit = std::string(kind) + "glass_backlit" + get_techset_hash(kind);
-			if (kind == "wc/" && !donors.contains(backlit))
+			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
+			if (const auto mirror = has_mirror ? find_donor_techset(kind, "lit_transparent", asset) : ""; mirror.contains("_advanced"))
 			{
-				load_donor_zones({"mp_havoc"});
+				return add_patched_techset(mirror, "_glazed", shader_patch::glaze);
 			}
 
-			return donors.contains(backlit) ? backlit : glass;
+			return std::string(kind) + "glass" + get_techset_hash(kind);
 		}
 
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
@@ -2468,7 +2478,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const auto radians = degrees * std::numbers::pi_v<float> / 180.0f;
-		return convert(asset, std::format("{}_turn{}", name, std::lround(degrees * 10.0f)), add_turned_techset(techset), nullptr, {}, std::array{std::cos(radians), std::sin(radians)});
+		return convert(asset, std::format("{}_turn{}", name, std::lround(degrees * 10.0f)), add_patched_techset(techset, "_turned", shader_patch::turn_decal), nullptr, {}, std::array{std::cos(radians), std::sin(radians)});
 	}
 
 	effect_settings get_effect_settings(const Material* source)

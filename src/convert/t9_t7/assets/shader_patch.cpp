@@ -10,10 +10,15 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 		enum shader_opcode : std::uint32_t
 		{
+			opcode_div = 0x0E,
+			opcode_exp = 0x19,
+			opcode_log = 0x2F,
 			opcode_mad = 0x32,
+			opcode_max = 0x34,
 			opcode_custom_data = 0x35,
 			opcode_mov = 0x36,
 			opcode_mul = 0x38,
+			opcode_ret = 0x3E,
 			opcode_sample = 0x45,
 			opcode_dcl_resource = 0x58,
 			opcode_dcl_temps = 0x68,
@@ -23,6 +28,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 		{
 			operand_temp = 0x0,
 			operand_input = 0x1,
+			operand_output = 0x2,
 			operand_immediate = 0x4,
 			operand_resource = 0x7,
 		};
@@ -306,6 +312,106 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return turned ? std::optional(std::move(result)) : std::nullopt;
 		}
 
+		bool is_opacity(const token_list& instruction, const std::uint32_t color_register) // color.w x vertex alpha
+		{
+			const auto reads = [&](const std::size_t color, const std::size_t input)
+			{
+				return instruction[color] == 0x0010003A && instruction[color + 1] == color_register && (instruction[input] & ~0x30u) == 0x0010100A;
+			};
+			return get_opcode(instruction) == opcode_mul && instruction.size() == 7 && (instruction[1] & 0xFF) == 0x82 && (reads(3, 5) || reads(5, 3));
+		}
+
+		std::optional<std::uint32_t> find_view_angle(token_list& instruction) // uv of the reflectance table = (N.V, gloss) x 0.984375 + 0.0078125
+		{
+			const auto mad = read_mad(instruction);
+			const auto is_table_uv = mad && get_type(instruction[3]) == operand_temp && get_type(mad->factor[0]) == operand_immediate
+				&& std::count(mad->factor + 1, mad->summand, std::bit_cast<std::uint32_t>(0.984375f)) == 2;
+			return is_table_uv ? std::optional(get_components(mad->target[0])[0]) : std::nullopt;
+		}
+
+		// T9 glass: opacity + (1 - opacity) x (1 - N.V)^3.4, and the light it mirrors is not multiplied by the opacity
+		std::optional<token_list> glaze_code(const std::span<const std::uint32_t> tokens)
+		{
+			auto instructions = split(tokens);
+			std::optional<std::uint32_t> free_temp;
+			std::optional<std::uint32_t> color_register;
+			std::optional<std::array<std::uint32_t, 2>> opacity;
+			auto has_edge = false;
+			auto is_done = false;
+			token_list result{tokens[0], 0};
+			const auto one = std::bit_cast<std::uint32_t>(1.0f);
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					free_temp = instruction[1]++;
+				}
+
+				if (const auto sample = read_sample(instruction); sample && !color_register && sample->texture[1] == 0)
+				{
+					color_register = sample->target[1];
+				}
+
+				const auto is_opacity_code = free_temp && color_register && !opacity && is_opacity(instruction, *color_register);
+				if (is_opacity_code)
+				{
+					opacity = {instruction[1], instruction[2]};
+				}
+
+				const auto mad = has_edge && !is_done ? read_mad(instruction) : std::nullopt;
+				if (mad && mad->target[0] == 0x00100072 && mad->target[1] == *color_register && get_type(mad->factor[0]) == operand_temp
+					&& mad->factor[1] == *color_register && get_type(mad->summand[0]) == operand_temp)
+				{
+					result.insert(result.end(), {make_opcode(opcode_div, 7), mad->target[0], mad->summand[1], mad->summand[0], mad->summand[1], 0x00100006, *free_temp});
+					is_done = true;
+				}
+
+				if (get_opcode(instruction) == opcode_ret && opacity && get_type((*opacity)[0]) == operand_output)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), (*opacity)[0], (*opacity)[1], 0x0010000A, *free_temp});
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				if (is_opacity_code)
+				{
+					result[result.size() - 6] = 0x00100022; // y
+					result[result.size() - 5] = *free_temp;
+					if (get_type((*opacity)[0]) == operand_temp)
+					{
+						result.insert(result.end(), {make_opcode(opcode_mov, 5), (*opacity)[0], (*opacity)[1], 0x0010001A, *free_temp});
+					}
+				}
+
+				const auto angle = opacity && !has_edge ? find_view_angle(instruction) : std::nullopt;
+				if (!angle)
+				{
+					continue;
+				}
+
+				const auto component = instruction[3] >> (4 + *angle * 2) & 3;
+				const auto x = 0x0010000Au;
+				const auto y = 0x0010001Au;
+				const auto temp = *free_temp;
+				result.insert(result.end(), {make_opcode(opcode_mad, 9), 0x00100012, temp, 0x0010000Au | component << 4, instruction[4], 0x00004001, std::bit_cast<std::uint32_t>(-1.0f), 0x00004001, one});
+				result.insert(result.end(), {make_opcode(opcode_max, 7), 0x00100012, temp, x, temp, 0x00004001, std::bit_cast<std::uint32_t>(0.000001f)});
+				result.insert(result.end(), {make_opcode(opcode_log, 5), 0x00100012, temp, x, temp});
+				result.insert(result.end(), {make_opcode(opcode_mul, 7), 0x00100012, temp, x, temp, 0x00004001, std::bit_cast<std::uint32_t>(3.4f)});
+				result.insert(result.end(), {make_opcode(opcode_exp, 5), 0x00100012, temp, x, temp});
+				result.insert(result.end(), {make_opcode(opcode_mad, 10), 0x00100022, temp, x | 0x80000000u, 0x41, temp, y, temp, y, temp});
+				result.insert(result.end(), {make_opcode(opcode_mad, 9), 0x00100012, temp, x, temp, 0x00004001, one, y, temp});
+				result.insert(result.end(), {make_opcode(opcode_max, 7), 0x00100012, temp, x, temp, 0x00004001, std::bit_cast<std::uint32_t>(0.001f)});
+				if (get_type((*opacity)[0]) == operand_temp)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), (*opacity)[0], (*opacity)[1], x, temp});
+				}
+
+				has_edge = true;
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return is_done ? std::optional(std::move(result)) : std::nullopt;
+		}
+
 		void add_md5_block(std::array<std::uint32_t, 4>& state, const std::uint8_t* block)
 		{
 			constexpr std::uint32_t shifts[4][4]{{7, 12, 17, 22}, {5, 9, 14, 20}, {4, 11, 16, 23}, {6, 10, 15, 21}};
@@ -432,5 +538,10 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)
 	{
 		return patch_program(program, [](const token_list& tokens) { return turn_code(tokens); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> glaze(const std::span<const std::uint8_t> program)
+	{
+		return patch_program(program, [](const token_list& tokens) { return glaze_code(tokens); });
 	}
 }
