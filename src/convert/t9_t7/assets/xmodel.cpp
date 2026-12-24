@@ -293,6 +293,45 @@ namespace zonetool::t9::converter::t7::xmodel
 			return part && physics && std::ranges::any_of(physics->attachments, [&](const attached_model& extra) { return extra.model == part->model; });
 		}
 
+		void place_sea(converted_mesh& mesh, mesh_bounds& bounds)
+		{
+			const auto width = sea::get_width(mesh.positions);
+			const auto tile = sea::get_tile_size();
+			for (const auto* material : mesh.materials)
+			{
+				if (material::is_sea(material))
+				{
+					sea::clear_plane(material);
+				}
+			}
+
+			for (auto i = 0u; i < mesh.surfaces.size(); i++)
+			{
+				if (!material::is_sea(mesh.materials[i]))
+				{
+					continue;
+				}
+
+				const auto& surface = mesh.surfaces[i];
+				const auto base = static_cast<std::size_t>(surface.baseVertOffset);
+				sea::place(mesh.materials[i], std::span(mesh.positions).subspan(base * 3, surface.vertCount * 3u), std::span(mesh.vertices).subspan(base, surface.vertCount),
+					std::span(mesh.indices).subspan(surface.baseIndexOffset, surface.triCount * 3u), width);
+				mesh.uv_densities[i] = 1.0f / (tile * tile);
+			}
+
+			bounds = {};
+			for (auto i = 0u; i + 2 < mesh.positions.size(); i += 3)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					bounds.mins[axis] = std::min(bounds.mins[axis], mesh.positions[i + axis]);
+					bounds.maxs[axis] = std::max(bounds.maxs[axis], mesh.positions[i + axis]);
+				}
+
+				bounds.radius = std::max(bounds.radius, std::hypot(mesh.positions[i], mesh.positions[i + 1], mesh.positions[i + 2]));
+			}
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
 			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
 		{
@@ -494,6 +533,11 @@ namespace zonetool::t9::converter::t7::xmodel
 				result.uv_densities.emplace_back(part_area > 0.0 ? static_cast<float>(part_uv_area / part_area) : 0.0f);
 
 				total_tris += part.tri_count;
+			}
+
+			if (std::ranges::any_of(result.materials, material::is_sea))
+			{
+				place_sea(result, bounds);
 			}
 
 			result.are_extra.assign(parts.size(), is_extra(source, physics));
@@ -998,6 +1042,22 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		return surfaces;
+	}
+
+	bool has_sea(const XModel* asset)
+	{
+		const auto slots = asset ? find_lod_slots(asset) : std::vector<std::size_t>{};
+		const auto* mesh = slots.empty() ? nullptr : resolve_mesh(asset->meshes[slots.front()]);
+		for (auto i = 0u; mesh && i < mesh->entryCount; i++)
+		{
+			const auto* material = find_material(asset, slots.front(), i);
+			if (material && material::is_sea(material))
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	bool dump(const XModel* asset)

@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "converter.hpp"
 #include "../look.hpp"
+#include "sea.hpp"
 
 #include <t7/zone/loader.hpp>
 
@@ -38,14 +39,9 @@ namespace zonetool::t9::converter::t7::material
 			return name && name[0] == ',' ? name + 1 : (name ? name : "");
 		}
 
-		void load_donors()
+		void load_donor_zones(const std::initializer_list<std::string_view> zone_names)
 		{
-			if (!donor_zones.empty())
-			{
-				return;
-			}
-
-			for (const std::string_view zone_name : {"core_common", "mp_common", "mp_nuketown_x", "core_pre_gfx", "core_gfx", "core_patch", "core_ui", "mp_aerospace", "mp_biodome"})
+			for (const auto zone_name : zone_names)
 			{
 				const auto path = bo3_folder / "zone" / std::format("{}.ff", zone_name);
 				if (!std::filesystem::exists(path))
@@ -109,6 +105,25 @@ namespace zonetool::t9::converter::t7::material
 
 				(is_donor_zone ? donor_zones : techset_zones).emplace_back(std::move(zone));
 			}
+		}
+
+		void load_donors()
+		{
+			if (donor_zones.empty())
+			{
+				load_donor_zones({"core_common", "mp_common", "mp_nuketown_x", "core_pre_gfx", "core_gfx", "core_patch", "core_ui", "mp_aerospace", "mp_biodome"});
+			}
+		}
+
+		std::string get_water_techset(const std::string_view kind)
+		{
+			const std::string name = "wc/lit_water_sim_flow_normal_only_sun_expensive#882572b8";
+			if (kind == "wc/" && !donors.contains(name))
+			{
+				load_donor_zones({"mp_havoc"});
+			}
+
+			return kind == "wc/" && donors.contains(name) ? name : std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
 		}
 
 		bool has_emissive_map(const Material* asset)
@@ -619,6 +634,8 @@ namespace zonetool::t9::converter::t7::material
 				return find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_reveal" : "lit_decal", asset);
 			case world_list::forward:
 				return find_donor_techset(kind, "lit_emissive", asset);
+			case world_list::water:
+				return get_water_techset(kind);
 			case world_list::trans:
 				return std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
 			default:
@@ -730,7 +747,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -791,6 +808,18 @@ namespace zonetool::t9::converter::t7::material
 					const auto range = get_gloss_range(asset, instance, layer, donor);
 					return range ? std::vector(range->begin(), range->end()) : std::vector<float>{};
 				}
+			}
+
+			if (field.name == "normalMapScale")
+			{
+				const auto scale = find_constant_value<std::array<float, 2>>(asset, instance, "normalTileScale");
+				return scale ? std::vector(scale->begin(), scale->end()) : std::vector<float>{};
+			}
+
+			if (field.name == "normalAdjustAndGloss")
+			{
+				const auto adjust = find_constant_value<std::array<float, 3>>(asset, instance, "normalAdjustAndPerceptualRoughness");
+				return adjust ? std::vector{(*adjust)[0], (*adjust)[1], image::roughness_to_gloss((*adjust)[2]) / 17.0f} : std::vector<float>{};
 			}
 
 			if (field.name == "backsideGlossScale")
@@ -883,8 +912,9 @@ namespace zonetool::t9::converter::t7::material
 			return loaded ? loaded : material;
 		}
 
-		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
-			const std::optional<float> hdr_scale, utils::memory::allocator& allocator)
+		using constant_reader = std::function<std::vector<float>(const dxil::cbuffer_field& field, shader_stage stage)>;
+
+		void write_constants(const std::string& techset_name, target::Material* converted, const constant_reader& read, utils::memory::allocator& allocator)
 		{
 			const auto found = stock_techsets.find(techset_name);
 			if (found == stock_techsets.end())
@@ -892,8 +922,6 @@ namespace zonetool::t9::converter::t7::material
 				return;
 			}
 
-			const auto instance = read_material_instance(asset);
-			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
 			const auto convert_buffers = [&](auto& slots, const dxil::cbuffer* globals, const shader_stage stage)
 			{
 				for (auto& slot : slots)
@@ -910,7 +938,7 @@ namespace zonetool::t9::converter::t7::material
 					std::memcpy(buffer->data.loadDef.initData, source.initData, source.initDataSize);
 					for (const auto& field : globals->fields)
 					{
-						const auto values = hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
+						const auto values = read(field, stage);
 						if (values.empty())
 						{
 							add_mismatch(std::format("{}: constant {} keeps the stock value", techset_name, field.name));
@@ -932,6 +960,17 @@ namespace zonetool::t9::converter::t7::material
 				convert_buffers(buffers.vsStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::vertexShader), shader_stage::vertex);
 				convert_buffers(buffers.psStatic, find_target_globals(found->second, k, &target::MaterialDrawMethod::pixelShader), shader_stage::pixel);
 			}
+		}
+
+		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
+			const std::optional<float> hdr_scale, utils::memory::allocator& allocator)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
+			write_constants(techset_name, converted, [&](const dxil::cbuffer_field& field, const shader_stage stage)
+			{
+				return hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
+			}, allocator);
 		}
 
 		std::optional<std::string> convert_mask(const Material* asset, const std::uint32_t slot)
@@ -1463,7 +1502,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
-	std::string dump_lut(const std::string& map_name, const image::display_settings& settings) // TODO: stock BO3 LUT material
+	std::string dump_lut(const std::string& map_name, const std::string& source_name, const image::display_settings& settings) // TODO: stock BO3 LUT material
 	{
 		const auto name = std::format("luts_{}", map_name);
 		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
@@ -1500,7 +1539,7 @@ namespace zonetool::t9::converter::t7::material
 		converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
 		*converted->textureTable = donor->textureTable[0];
 		const GfxImage* grade = nullptr;
-		if (const auto* lut = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(xhash("lut_" + map_name)))))
+		if (const auto* lut = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(xhash(source_name)))))
 		{
 			for (auto i = 0; lut->textureTable && i < lut->textureCount && !grade; i++)
 			{
@@ -1510,12 +1549,18 @@ namespace zonetool::t9::converter::t7::material
 
 		if (!grade)
 		{
-			ZONETOOL_WARNING("gfxworld \"%s\": no T9 LUT material \"lut_%s\", the grade is the identity", map_name.data(), map_name.data());
+			ZONETOOL_WARNING("gfxworld \"%s\": no T9 LUT material \"%s\", the grade is the identity", map_name.data(), source_name.data());
 		}
 
 		converted->textureTable->image = make_reference<target::GfxImage>(image::dump_grade_lut(std::format("img_luts_{}", map_name), grade, settings), allocator);
 		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 		return name;
+	}
+
+	float get_sky_scale(const XModel* model)
+	{
+		const auto* source = find_first_material(model);
+		return source ? find_constant_value<float>(source, {}, "skyScale").value_or(1.0f) : 1.0f;
 	}
 
 	std::string dump_sky(const std::string& map_name, const std::string& image_name, const XModel* model) // TODO: stock BO3 sky techset, convert natively
@@ -1794,6 +1839,8 @@ namespace zonetool::t9::converter::t7::material
 		case DRAW_LIST_DEPTH_HACK_TRANS:
 		case DRAW_LIST_OIT:
 			return world_list::trans;
+		case DRAW_LIST_WATER:
+			return is_sea(asset) ? world_list::forward : world_list::water;
 		default:
 			return has_emissive_map(asset) ? world_list::forward : world_list::opaque;
 		}
@@ -1891,6 +1938,11 @@ namespace zonetool::t9::converter::t7::material
 	bool has_unused_colors(const Material* source, const std::string_view kind) // BO3 multiplies the colour by the vertex rgb (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
+		if (is_sea(asset))
+		{
+			return false; // red is the height of the waves in both games
+		}
+
 		const auto instance = read_material_instance(asset);
 		if (has_wind(kind, asset) && get_donor_techset(kind, asset, get_world_list(asset)).contains("/fxanim_"))
 		{
@@ -1994,9 +2046,103 @@ namespace zonetool::t9::converter::t7::material
 		return &material;
 	}
 
+	bool is_sea(const Material* source)
+	{
+		static std::unordered_map<const Material*, bool> known;
+		const auto* asset = resolve(source);
+		const auto [entry, added] = known.try_emplace(asset, false);
+		if (added)
+		{
+			entry->second = asset->drawList == DRAW_LIST_WATER && find_constant_value<std::array<float, 4>>(asset, {}, "waterWavesCascadeFFT_NormalScale").has_value();
+		}
+
+		return entry->second;
+	}
+
+	std::optional<sea_material> read_sea(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		sea_material sea{};
+		const auto read = [asset](const std::string_view name, auto& value)
+		{
+			const auto found = find_constant_value<std::remove_reference_t<decltype(value)>>(asset, {}, name);
+			value = found.value_or(value);
+			return found.has_value();
+		};
+		if (!read("waterWavesCascadeFFT_NormalScale", sea.normal_scale) || !read("waterWavesCascadeFFT_SpecularConstants_1", sea.reflection)
+			|| !read("waterWavesCascadeFFT_SpecularConstants_2", sea.highlights))
+		{
+			return {};
+		}
+
+		sea.has_foam = read("boatFoamCtrlVarA", sea.foam_layers[0]) && read("boatFoamCtrlVarB", sea.foam_layers[1]) && read("boatFoamCtrlVarC", sea.foam_layers[2]);
+		read("boatFoamDetailCtrlVar", sea.foam_layers[3]);
+		read("boatFoamTint", sea.foam_color);
+		const auto get_image = [asset](const std::uint32_t slot) -> const GfxImage*
+		{
+			const auto* texture = find_texture(asset, slot);
+			return texture ? resolve_image(texture->image) : nullptr;
+		};
+		for (auto i = 0u; i < sea.foam_maps.size(); i++)
+		{
+			sea.foam_maps[i] = get_image(sea_foam_slots[i]);
+		}
+
+		sea.foam_ramp = get_image(sea_slot_foam_ramp);
+		sea.foam_color_ramp = get_image(sea_slot_foam_color_ramp);
+		return sea;
+	}
+
+	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images)
+	{
+		const auto* asset = resolve(source);
+		const auto name = "mc/" + xhash_name(asset->name);
+		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
+		{
+			return name;
+		}
+
+		load_donors();
+		const std::string techset = "mc/water_shore_flow_nonflat#e6142445"; // the sea of stock nuketown_x and biodome
+		const auto donor = donors.find(techset);
+		if (donor == donors.end())
+		{
+			ZONETOOL_ERROR("Material \"%s\": no stock BO3 material uses techset \"%s\"", name.data(), techset.data());
+			return name;
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = allocator.allocate<target::Material>();
+		*converted = *donor->second;
+		converted->info.name = allocator.duplicate_string(name);
+		converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
+		converted->enemyMaterial = nullptr;
+		converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
+		for (auto i = 0; i < converted->textureCount; i++)
+		{
+			auto& texture = converted->textureTable[i];
+			texture = donor->second->textureTable[i];
+			const auto image = images.find(texture.nameHash);
+			texture.image = make_reference<target::GfxImage>(image != images.end() ? image->second : get_default_image(texture), allocator);
+		}
+
+		write_constants(techset, converted, [&](const dxil::cbuffer_field& field, shader_stage)
+		{
+			const auto value = constants.find(field.name);
+			return value != constants.end() ? value->second : std::vector<float>{};
+		}, allocator);
+		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
+		return name;
+	}
+
 	std::string dump(const Material* source)
 	{
 		const auto* asset = resolve(source);
+		if (is_sea(asset))
+		{
+			return sea::dump_material(asset);
+		}
+
 		return convert(asset, "mc/" + xhash_name(asset->name), get_donor_techset("mc/", asset, get_world_list(asset)));
 	}
 
