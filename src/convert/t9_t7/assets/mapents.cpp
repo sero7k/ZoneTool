@@ -749,7 +749,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 			entity glass{{"classname", "glass"}, {"origin", std::string(find_value(source, "origin"))}, {"model", std::format("*{}", pane->brush_model)},
 				{"type", glasses::get_def_name(*pane->source)}};
-			for (const auto key : {"angles", "_color"})
+			for (const auto key : {"angles", "_color", "noFrameShards"})
 			{
 				if (const auto value = find_value(source, key); !value.empty())
 				{
@@ -796,7 +796,7 @@ namespace zonetool::t9::converter::t7::mapents
 				const auto& entity = entities[index];
 				const auto classname = find_value(entity, "classname");
 				const auto brush = std::ranges::find(brush_entities, index, &brush_entity::group);
-				if (brush != brush_entities.end())
+				if (brush != brush_entities.end() && classname != "glass")
 				{
 					auto converted = entity;
 					set_value(converted, "model", std::format("*{}", brush->brush_model));

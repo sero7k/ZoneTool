@@ -30,6 +30,18 @@ namespace zonetool::t8::converter::t9::gfxworld
 				target_surface.material = material::convert(surface.material, assets);
 				target_surface.materialOverride = no_index;
 			}
+
+			converted->brushModels.count = source->brushModels.count;
+			converted->brushModels.values = assets.allocator.allocate_array<target::GfxBrushModel>(source->brushModels.count);
+			for (auto i = 0u; i < source->brushModels.count; i++)
+			{
+				const auto& model = source->brushModels.values[i];
+				auto& target_model = converted->brushModels.values[i];
+				std::ranges::copy(model.mins, target_model.mins);
+				std::ranges::copy(model.maxs, target_model.maxs);
+				target_model.surfaceCount = model.surfaceCount;
+				target_model.startSurfIndex = model.startSurfIndex;
+			}
 		}
 
 		void convert_decals(const GfxWorld* source, target::GfxWorld* converted, converted_assets& assets)

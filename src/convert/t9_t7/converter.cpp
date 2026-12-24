@@ -483,14 +483,14 @@ namespace zonetool::convert::t9_t7
 			zone_images.clear();
 			zone_models.clear();
 			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
-			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
+			const auto& native = zonetool::t9::converter::t7::get_native_collision();
+			const auto panes = native.build ? native.panes : zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
 			for (const auto& pane : panes)
 			{
 				submodels.push_back(pane.mesh);
 			}
 
-			const auto& native = zonetool::t9::converter::t7::get_native_collision();
 			const auto brush_entities = native.build ? native.brush_entities : zonetool::t9::converter::t7::mapents::find_brush_entities(zone_entities, zone_clip_map,
 				static_cast<std::uint32_t>(submodels.size() + 1), zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> brush_meshes;

@@ -254,6 +254,59 @@ namespace zonetool::t8::converter::t9::fx
 		return converted;
 	}
 
+	zonetool::t9::Glasses* convert_glasses(const Glasses* source, converted_assets& assets)
+	{
+		if (!source || !source->entries || !source->entryCount)
+		{
+			return nullptr;
+		}
+
+		std::unordered_map<const GlassDef*, target::GlassDef*> defs;
+		auto& allocator = assets.allocator;
+		auto* converted = allocator.allocate<target::Glasses>();
+		converted->name = convert_name(source->name);
+		converted->entryCount = source->entryCount;
+		converted->entries = allocator.allocate_array<target::GlassEntry>(source->entryCount);
+		std::ranges::copy(source->limits, converted->limits);
+		for (auto i = 0u; i < source->entryCount; i++)
+		{
+			const auto& entry = source->entries[i];
+			auto& target_entry = converted->entries[i];
+			auto& def = defs[entry.def];
+			if (!def && entry.def)
+			{
+				def = allocator.allocate<target::GlassDef>();
+				def->name = convert_name(entry.def->name);
+				std::ranges::copy(entry.def->unknown8, def->unknown8);
+				for (auto k = 0; k < 3; k++)
+				{
+					def->materials[k] = material::convert(resolve(ASSET_TYPE_MATERIAL, entry.def->materials[k]), assets);
+					def->sounds[k] = convert_name(entry.def->sounds[k]);
+				}
+
+				for (auto k = 0; k < 2; k++)
+				{
+					def->effects[k] = convert(resolve(ASSET_TYPE_FX, entry.def->effects[k]), assets);
+				}
+			}
+
+			target_entry.def = def;
+			target_entry.index = entry.index;
+			target_entry.clipMesh[0] = static_cast<std::uint16_t>(entry.brushModel);
+			std::ranges::copy(entry.origin, target_entry.origin);
+			std::ranges::copy(entry.angles, target_entry.angles);
+			std::ranges::copy(entry.mins, target_entry.mins);
+			std::ranges::copy(entry.maxs, target_entry.maxs);
+			target_entry.radius = entry.radius;
+			target_entry.unknown44 = entry.isPlanar;
+			target_entry.outlineCount = entry.outlineCount;
+			target_entry.outline = entry.outline;
+			std::ranges::copy(entry.unknown58, target_entry.unknown50);
+		}
+
+		return converted;
+	}
+
 	zonetool::t9::StaticLevelFxList* convert_placed(const StaticLevelFxList* source, converted_assets& assets)
 	{
 		if (!source)

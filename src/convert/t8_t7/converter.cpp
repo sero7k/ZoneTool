@@ -27,6 +27,7 @@ namespace zonetool::convert::t8_t7
 		const source::EntityList* zone_entities;
 		const source::TriggerList* zone_triggers;
 		const source::StaticLevelFxList* zone_effects;
+		const source::Glasses* zone_glasses;
 		const source::NavMesh* zone_navmesh;
 		const source::NavVolume* zone_navvolume;
 		std::vector<const source::SndBank*> zone_sound_banks;
@@ -41,6 +42,7 @@ namespace zonetool::convert::t8_t7
 			zone_entities = nullptr;
 			zone_triggers = nullptr;
 			zone_effects = nullptr;
+			zone_glasses = nullptr;
 			zone_navmesh = nullptr;
 			zone_navvolume = nullptr;
 			zone_sound_banks.clear();
@@ -70,6 +72,9 @@ namespace zonetool::convert::t8_t7
 				break;
 			case source::ASSET_TYPE_STATICLEVELFXLIST:
 				zone_effects = static_cast<const source::StaticLevelFxList*>(header);
+				break;
+			case source::ASSET_TYPE_GLASSES:
+				zone_glasses = static_cast<const source::Glasses*>(header);
 				break;
 			case source::ASSET_TYPE_NAVMESH:
 				zone_navmesh = static_cast<const source::NavMesh*>(header);
@@ -187,6 +192,7 @@ namespace zonetool::convert::t8_t7
 			zone_triggers = source::converter::t9::entities::convert(zone_triggers, assets);
 			auto* lighting = source::converter::t9::lighting::convert(zone_lighting, zone_lights, assets);
 			auto* districts = source::converter::t9::gfxworld::convert(zone_world, lighting, assets);
+			auto* glasses = source::converter::t9::fx::convert_glasses(zone_glasses, assets);
 			zonetool::t9::ClipMap* props = nullptr;
 			if (zone_clip_map)
 			{
@@ -196,7 +202,17 @@ namespace zonetool::convert::t8_t7
 					source::converter::t9::xmodel::convert(zone_clip_map->staticModelList[i].xmodel, assets);
 				}
 
-				middle::converter::t7::set_native_collision(source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, props, assets));
+				auto collision = source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, props, assets);
+				for (auto i = 0u; glasses && i < glasses->entryCount; i++)
+				{
+					const auto& entry = glasses->entries[i];
+					if (entry.def && entry.clipMesh[0] && entry.clipMesh[0] <= collision.brush_models.size())
+					{
+						collision.panes.push_back({&entry, &collision.brush_models[entry.clipMesh[0] - 1], entry.clipMesh[0]});
+					}
+				}
+
+				middle::converter::t7::set_native_collision(std::move(collision));
 			}
 
 			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
@@ -265,6 +281,11 @@ namespace zonetool::convert::t8_t7
 			if (props)
 			{
 				next.dump_asset(middle::ASSET_TYPE_COL_MAP, props);
+			}
+
+			if (glasses)
+			{
+				next.dump_asset(middle::ASSET_TYPE_GLASSES, glasses);
 			}
 
 			if (effects)

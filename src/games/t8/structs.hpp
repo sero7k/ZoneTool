@@ -1562,7 +1562,13 @@ namespace zonetool::t8
 	{
 		GlassDef* def;
 		std::uint32_t index;
-		char unknownC[0x3C];
+		std::uint32_t brushModel;
+		std::uint32_t unknown10;
+		float origin[3];
+		float angles[3];
+		float mins[3];
+		float maxs[3];
+		float radius;
 		bool isPlanar;
 		std::uint8_t outlineCount;
 		float (*outline)[2];
@@ -1576,7 +1582,8 @@ namespace zonetool::t8
 		GlassEntry* entries;
 		std::uint32_t unknown20Count;
 		std::uint8_t (*unknown28)[0x1C];
-		char unknown30[0x28];
+		std::uint32_t limits[9];
+		char __pad0[0x4];
 	};
 
 	struct StaticLevelFxTarget
@@ -1694,11 +1701,11 @@ namespace zonetool::t8
 
 	struct GfxBrushModel // index is TriggerGroup.clipModel, entry 0 is the map
 	{
+		char unknown0[0x30];
 		float mins[3];
 		float maxs[3];
 		std::uint32_t surfaceCount;
 		std::uint32_t startSurfIndex;
-		char unknown20[0x30];
 	};
 
 	struct GfxWorldValueTable
