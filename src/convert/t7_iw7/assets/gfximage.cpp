@@ -354,7 +354,7 @@ namespace zonetool::t7
 				{
 					const auto* pixels = asset->pixels;
 					const auto size = asset->totalSize;
-					if (!pixels || !size)
+					if (!pixels || !size || asset->streaming)
 					{
 						return false;
 					}
