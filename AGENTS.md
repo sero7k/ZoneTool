@@ -35,7 +35,7 @@ The `v2` branch is a standalone rewrite of x64-zt with the assistance of AI to h
 | `s1` | Advanced Warfare | `docs/S1_SUPPORT.md` |
 | `s2` | WWII | `docs/S2_SUPPORT.md`, `docs/IMPROVE_H1_S2.md` |
 | `s4` | Vanguard 1.14 | `docs/S4_SUPPORT.md`, `docs/S4_TO_IW8_LOCKIN.md` |
-| `t8` | Black Ops 4 (container and asset types only, no asset reader; `inspect` and `listzone`) | none yet |
+| `t8` | Black Ops 4 (`inspect` works on the asset list; the asset readers are drafts from hint sources, none is verified) | none yet |
 | `t9` | Black Ops Cold War | `docs/T9_SUPPORT_AND_T9_IN_IW8.md` |
 
 IW4 exists only as a stage of the x86 converter chain (`iw3_iw4`, `iw4_iw5`). Other games are not supported yet. They need to be added or re-added. "Add a new game" tells how.

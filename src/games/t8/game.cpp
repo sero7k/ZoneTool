@@ -5,6 +5,8 @@
 
 namespace zonetool::t8
 {
+	void dump_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path, const converter* converter);
+	void verify_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path);
 	std::string list_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path);
 	std::string inspect_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path);
 
@@ -38,6 +40,8 @@ namespace zonetool::t8
 				.version = 0x27F,
 				.block_count = 9,
 			},
+			.dump_zone = dump_zone,
+			.verify_zone = verify_zone,
 			.list_zone = list_zone,
 			.inspect_zone = inspect_zone,
 		};

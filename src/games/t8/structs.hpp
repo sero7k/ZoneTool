@@ -218,4 +218,1343 @@ namespace zonetool::t8
 	};
 
 	assert_sizeof(XHash, 0x10);
+
+	using scr_string_t = std::uint32_t;
+
+	struct FxEffectDef;
+	struct FxImpactTable;
+	struct GfxWorldLighting;
+	struct ImpactSoundsTable;
+	struct MaterialTechniqueSet;
+	struct PhysConstraints;
+	struct StreamerWorld;
+	struct SurfaceFxTable;
+	struct EntityFxImpacts;
+	struct XModel;
+	struct XModelMesh;
+
+	struct RawFile
+	{
+		XHash name;
+		std::int32_t len;
+		char __pad0[0x4];
+		const char* buffer;
+	};
+
+	struct ScriptParseTree
+	{
+		XHash name;
+		std::uint8_t* buffer;
+		std::int32_t len;
+		char __pad0[0x4];
+	};
+
+	struct LocalizeEntry
+	{
+		const char* value;
+		XHash name;
+	};
+
+	struct RawString
+	{
+		XHash name;
+		const char* string;
+	};
+
+	struct StringTableCell
+	{
+		char* string;
+		std::uint64_t hashString;
+		char __pad0[0x4];
+		std::uint8_t type;
+		char __pad1[0x3];
+	};
+
+	struct StringTable
+	{
+		XHash name;
+		std::int32_t columnCount;
+		std::int32_t rowCount;
+		char __pad0[0x4];
+		std::int32_t hashCount;
+		StringTableCell* values;
+		std::int32_t* cellIndices;
+		std::int16_t* cellOrder;
+		XHash* hashes;
+	};
+
+	struct StructuredTableCell
+	{
+		char* string;
+		std::int32_t type;
+		char __pad0[0x4];
+	};
+
+	struct StructuredTableProperty
+	{
+		char* name;
+		char __pad0[0x8];
+	};
+
+	struct StructuredTable
+	{
+		XHash name;
+		char __pad0[0x4];
+		std::int32_t propertyCount;
+		std::int32_t entryCount;
+		char __pad1[0x4];
+		StructuredTableCell* cells;
+		std::int32_t* cellIndices;
+		StructuredTableProperty* properties;
+		std::int32_t* propertyIndices;
+	};
+
+	struct KeyValuePair
+	{
+		std::uint64_t key;
+		const char* value;
+	};
+
+	struct KeyValuePairs
+	{
+		XHash name;
+		std::int32_t numVariables;
+		char __pad0[0x4];
+		KeyValuePair* keyValuePairs;
+	};
+
+	struct BGCacheInfo
+	{
+		std::uint64_t type;
+		XHash name;
+		std::uint64_t asset;
+	};
+
+	struct BGCache
+	{
+		XHash name;
+		BGCacheInfo* infos;
+		std::uint32_t infoCount;
+		char __pad0[0x4];
+	};
+
+	struct ScriptBundleKeyValue
+	{
+		char unknown0[0x30];
+	};
+
+	struct ScriptBundleObject;
+
+	struct ScriptBundleObjectList
+	{
+		scr_string_t name;
+		char __pad0[0x4];
+		std::uint64_t objectCount;
+		ScriptBundleObject* objects;
+	};
+
+	struct ScriptBundleObject
+	{
+		std::uint64_t keyValueCount;
+		ScriptBundleKeyValue* keyValues;
+		std::uint64_t listCount;
+		ScriptBundleObjectList* lists;
+	};
+
+	struct ScriptBundle
+	{
+		XHash name;
+		XHash type;
+		ScriptBundleObject object;
+	};
+
+	struct SurfaceSoundDef
+	{
+		XHash name;
+		XHash sounds[40];
+	};
+
+	struct EntitySoundImpacts
+	{
+		XHash name;
+		XHash sounds[72];
+	};
+
+	struct ImpactSoundsTable
+	{
+		XHash name;
+		SurfaceSoundDef* surfaceSoundDef;
+		EntitySoundImpacts* entitySoundImpacts[4];
+	};
+
+	struct SurfaceFxTable
+	{
+		XHash name;
+		FxEffectDef* effects[40];
+	};
+
+	struct EntityFxImpactGroup
+	{
+		FxEffectDef* effects[6];
+	};
+
+	struct EntityFxImpacts
+	{
+		XHash name;
+		EntityFxImpactGroup groups[12];
+	};
+
+	struct FxImpactTable
+	{
+		XHash name;
+		SurfaceFxTable* surfaceFxTable;
+		EntityFxImpacts* entityFxImpacts;
+	};
+
+	struct PhysPreset
+	{
+		XHash name;
+		std::int32_t flags;
+		float mass;
+		float bounce;
+		float friction;
+		float damping_linear;
+		float damping_angular;
+		float bulletForceScale;
+		float explosiveForceScale;
+		std::int32_t canFloat;
+		float gravityScale;
+		float centerOfMassOffset[3];
+		float buoyancyBoxMin[3];
+		float buoyancyBoxMax[3];
+		char __pad0[0x4];
+		FxEffectDef* fx;
+		FxImpactTable* impactFxTable;
+		ImpactSoundsTable* impactSoundsTable;
+	};
+
+	struct DestructibleStageRecord
+	{
+		XHash name; // effect, sound alias or notify
+		scr_string_t kind;
+		scr_string_t unknownC;
+		scr_string_t tag;
+		scr_string_t unknown14;
+	};
+
+	struct DestructibleStage
+	{
+		XHash notify;
+		PhysPreset* physPreset;
+		DestructibleStageRecord* records;
+		FxEffectDef* effect;
+		scr_string_t names[6]; // shown bone, cosmetic bones
+		float breakHealth;
+		float maxTime;
+		std::uint32_t flags;
+		std::uint32_t recordCount;
+	};
+
+	struct DestructiblePiece
+	{
+		DestructibleStage stages[7];
+		char unknown230[0x30];
+		PhysConstraints* physConstraints;
+		char unknown268[0x8];
+		XHash damageSound;
+		FxEffectDef* burnEffect;
+		XHash burnSound;
+		char unknown298[0x38];
+	};
+
+	struct DestructibleDef
+	{
+		XHash name;
+		XModel* models[3];
+		std::int32_t pieceCount;
+		char __pad0[0x4];
+		DestructiblePiece* pieces;
+		char __pad1[0x8];
+	};
+
+	struct SAnimData
+	{
+		std::uint8_t* data;
+		char __pad0[0x68];
+		std::uint32_t dataSize;
+		char __pad1[0xC];
+	};
+
+	struct SAnimShot
+	{
+		std::uint16_t startFrame;
+		std::uint16_t endFrame;
+		std::uint32_t unknown4;
+		scr_string_t name;
+	};
+
+	struct SAnim
+	{
+		const char* name;
+		XHash nameHash;
+		SAnimData* data;
+		SAnimShot* shots;
+		std::uint8_t (*events)[0x1C];
+		float mins[3];
+		float maxs[3];
+		float center[3];
+		float radiusSquared;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		float rate;
+		scr_string_t unknown5C;
+		std::uint16_t flags;
+		std::uint16_t shotCount;
+		char __pad2[0x4];
+		std::uint16_t eventCount;
+		char __pad3[0x6];
+	};
+
+	struct TriggerModel
+	{
+		std::uint32_t contents;
+		std::uint16_t hullCount;
+		std::uint16_t firstHull;
+	};
+
+	struct TriggerHull
+	{
+		float midPoint[3];
+		float halfSize[3];
+		std::uint32_t contents;
+		std::uint16_t slabCount;
+		std::uint16_t firstSlab;
+	};
+
+	struct TriggerSlab
+	{
+		float dir[3];
+		float midPoint;
+		float halfSize;
+	};
+
+	enum TriggerEntryType : std::uint16_t
+	{
+		TRIGGER_ENTRY_TYPE_STRING = 2,
+		TRIGGER_ENTRY_TYPE_VECTOR = 3,
+		TRIGGER_ENTRY_TYPE_HASH = 4,
+		TRIGGER_ENTRY_TYPE_FLOAT = 5,
+		TRIGGER_ENTRY_TYPE_INT = 6,
+	};
+
+	union TriggerEntryValue
+	{
+		const char* string;
+		float vector[3];
+		XHash hash;
+		float number;
+		std::uint32_t integer;
+	};
+
+	struct TriggerEntry
+	{
+		const char* key;
+		TriggerEntryValue value;
+		TriggerEntryType type;
+		char __pad0[0x6];
+	};
+
+	struct TriggerGroup
+	{
+		std::uint32_t entryCount;
+		char __pad0[0x4];
+		TriggerEntry* entries;
+		std::int32_t clipModel;
+		std::uint32_t unknown14;
+		float origin[3];
+		float angles[3];
+	};
+
+	struct TriggerList
+	{
+		XHash name;
+		std::uint32_t modelCount;
+		char __pad0[0x4];
+		TriggerModel* models;
+		std::uint32_t hullCount;
+		char __pad1[0x4];
+		TriggerHull* hulls;
+		std::uint32_t slabCount;
+		char __pad2[0x4];
+		TriggerSlab* slabs;
+		std::uint64_t groupCount;
+		TriggerGroup* groups;
+	};
+
+	struct EntityList
+	{
+		XHash name;
+		std::uint64_t groupCount;
+		TriggerGroup* groups;
+	};
+
+	enum StreamKeyLocation : std::uint8_t
+	{
+		STREAM_KEY_LOCATION_STREAMER = 0,
+		STREAM_KEY_LOCATION_STREAMER_CPU = 1,
+		STREAM_KEY_LOCATION_MASK = 3,
+	};
+
+	struct XPakEntryInfo
+	{
+		char unknown0[0x20];
+	};
+
+	struct StreamKey
+	{
+		XHash name;
+		XPakEntryInfo pakEntry;
+		std::uint8_t* data;
+		std::uint64_t unknown38;
+		std::uint32_t size;
+		std::uint16_t unknown44;
+		std::uint8_t unknown46;
+		std::uint8_t flags;
+	};
+
+	struct CpuOcclusionEntry
+	{
+		float mins[3];
+		bool unknownC;
+		float maxs[3];
+		scr_string_t name;
+		std::uint64_t vertexCount;
+		float (*vertices)[3];
+		std::uint64_t indexCount;
+		std::uint32_t* indices;
+		std::uint64_t planeCount;
+		float (*planes)[4];
+	};
+
+	struct CpuOcclusionData
+	{
+		XHash name;
+		std::int32_t entryCount;
+		char __pad0[0x4];
+		CpuOcclusionEntry* entries;
+		std::uint64_t unknown28Count;
+		void* unknown28;
+		std::uint64_t unknown38Count;
+		void* unknown38;
+		std::uint64_t nameCount;
+		scr_string_t* names;
+		float (*runtimeData1)[4];
+		float* runtimeData2;
+	};
+
+	enum GfxImageMapType : std::uint8_t
+	{
+		MAPTYPE_NONE = 0,
+		MAPTYPE_2D = 1,
+		MAPTYPE_2D_ARRAY = 2,
+		MAPTYPE_3D = 3,
+		MAPTYPE_CUBE = 4,
+		MAPTYPE_CUBE_ARRAY = 5,
+	};
+
+	struct GfxImage
+	{
+		void* unknown0;
+		void* adapter;
+		void* unknown10;
+		std::uint8_t* pixels;
+		XHash name;
+		void* streamParts;
+		char unknown38[0x20];
+		std::uint32_t flags;
+		std::uint32_t unknown5C;
+		std::uint32_t pixelSize;
+		std::uint32_t format;
+		std::uint16_t width;
+		std::uint16_t height;
+		std::uint16_t depth;
+		char unknown6E[0x9];
+		std::uint8_t alignment;
+		std::uint8_t unknown78;
+		GfxImageMapType mapType;
+		std::uint8_t levelCount;
+		std::uint8_t awaitStream;
+		std::uint8_t streaming;
+		std::uint8_t streamPartCount;
+		char unknown7E[0xA];
+	};
+
+	struct MaterialDrawMethod
+	{
+		char unknown0[0x38];
+	};
+
+	struct MaterialTechnique
+	{
+		XHash name;
+		MaterialDrawMethod drawMethods[4];
+		std::uint32_t unknownF0;
+		std::uint16_t unknownF4;
+		std::uint8_t hashCount;
+		std::uint64_t* hashes;
+	};
+
+	struct MaterialTechniqueSet
+	{
+		XHash name;
+		XHash unknown10;
+		std::uint64_t unknown20;
+		MaterialTechnique* techniques[16];
+	};
+
+	struct MaterialTextureDef
+	{
+		GfxImage* image;
+		std::uint32_t nameHash;
+		float uvScale[2];
+		std::uint8_t texSizeShift[2];
+		std::uint16_t uvOffset[3];
+		std::uint16_t usage;
+		std::uint8_t isMatureContent;
+	};
+
+	struct MaterialDataEntry
+	{
+		std::uint32_t offset;
+		std::uint32_t size;
+		char __pad0[0x4];
+	};
+
+	struct MaterialDataEntries
+	{
+		MaterialDataEntry* entries[8];
+	};
+
+	struct MaterialPhysicalData
+	{
+		char unknown0[0x30];
+		MaterialDataEntries* entrySets[12];
+		std::uint64_t dataSize;
+		std::uint8_t* data;
+	};
+
+	struct Material
+	{
+		XHash name;
+		char unknown10[0x20];
+		MaterialTechniqueSet* techniqueSet;
+		MaterialTextureDef* textureTable;
+		std::uint64_t* samplerTable;
+		char unknown48[0x48];
+		MaterialPhysicalData physicalData;
+		std::uint8_t textureCount;
+		std::uint8_t samplerCount;
+		char unknown132[0x6];
+	};
+
+	struct XModelMeshMaterials
+	{
+		std::uint16_t materialCount;
+		Material** materials;
+		float* himipInvSqRadii;
+	};
+
+	struct XSubmodel
+	{
+		XModel* model;
+		scr_string_t boneName;
+		float trans[3];
+		float rot[3];
+	};
+
+	struct XModel
+	{
+		XHash name;
+		scr_string_t* boneNames;
+		void* unknown18[6];
+		char unknown48[0x20];
+		PhysConstraints* physConstraints;
+		XSubmodel* submodels;
+		XModelMesh* meshes[8];
+		XModelMeshMaterials* meshMaterials;
+		char unknownC0[0x8];
+		std::uint32_t lodCount;
+		char unknownCC[0x78];
+		std::uint16_t cosmeticBoneCount;
+		char unknown146[0x4];
+		std::uint8_t submodelCount;
+		char unknown14B[0x5];
+	};
+
+	struct GroupLodModel
+	{
+		XHash name;
+		XModel* model;
+		std::uint64_t meshCount;
+		XModelMesh** meshes;
+		char __pad0[0x8];
+	};
+
+	struct ComLightTriggerData
+	{
+		std::int32_t delayOn;
+		std::int32_t delayOff;
+		std::int32_t fadeIn;
+		std::int32_t fadeOut;
+		std::uint16_t primaryLightIndex;
+		bool reversed;
+	};
+
+	struct ComLightExploder
+	{
+		XHash name;
+		std::int32_t triggerCount;
+		ComLightTriggerData* triggerData;
+	};
+
+	struct ComProbeTriggerData
+	{
+		std::int32_t probeId;
+		std::int32_t volumeId;
+		std::int32_t delayOn;
+		std::int32_t delayOff;
+		std::int32_t fadeIn;
+		std::int32_t fadeOut;
+		bool reversed;
+	};
+
+	struct ComProbeExploder
+	{
+		XHash name;
+		std::int32_t triggerCount;
+		ComProbeTriggerData* triggerData;
+	};
+
+	struct ComPrimaryLight;
+
+	struct ComWorld
+	{
+		XHash name;
+		bool isInUse;
+		std::uint32_t primaryLightCount;
+		ComPrimaryLight* primaryLights;
+		std::uint32_t lightExploderCount;
+		ComLightExploder* lightExploders;
+		std::uint32_t sunVolumeCount;
+		std::uint32_t* sunVolumeProbeCounts;
+		std::uint32_t probeCount;
+		std::uint32_t* probeGuids;
+		std::uint32_t probeExploderCount;
+		ComProbeExploder* probeExploders;
+	};
+
+	struct GlassDef
+	{
+		XHash name;
+		char unknown8[0x20];
+		Material* materials[3];
+		XHash sounds[3];
+		FxEffectDef* effects[2];
+	};
+
+	struct GlassEntry
+	{
+		GlassDef* def;
+		std::uint32_t index;
+		std::uint16_t clipMesh[2];
+		float origin[3];
+		float angles[3];
+		float mins[3];
+		float maxs[3];
+		float radius;
+		std::uint8_t unknown44;
+		std::uint8_t outlineCount;
+		std::uint8_t unknown46;
+		char __pad0[0x1];
+		float (*outline)[2];
+		char unknown50[0x38];
+		char __pad1[0x8];
+	};
+
+	struct Glasses
+	{
+		XHash name;
+		std::uint32_t entryCount;
+		char __pad0[0x4];
+		GlassEntry* entries;
+		std::uint8_t* data;
+		std::uint32_t dataSize;
+		char __pad1[0x4];
+		std::uint32_t limits[9];
+		char __pad2[0x4];
+	};
+
+	struct StaticLevelFxTarget
+	{
+		const char* name;
+		char __pad0[0x18];
+	};
+
+	struct StaticLevelFx
+	{
+		FxEffectDef* effect;
+		float origin[3];
+		float angles[3];
+		std::int32_t startOffsetMsec;
+		float scale;
+		std::uint32_t flags;
+		std::uint32_t unknown2C[3];
+		std::uint32_t targetCount;
+		char __pad1[0x4];
+		const char* name;
+		StaticLevelFxTarget* targets;
+	};
+
+	struct StaticLevelFxList
+	{
+		XHash name;
+		std::uint32_t effectCount;
+		char __pad0[0x4];
+		StaticLevelFx* effects;
+		std::uint32_t stringCount;
+		char __pad1[0x4];
+		const char** strings;
+	};
+
+	struct StreamerHintGroup
+	{
+		char __pad0[0x14];
+		std::int32_t entryCount;
+		std::uint32_t (*entries)[2];
+		std::int32_t indexCount;
+		char __pad1[0x4];
+		std::uint16_t* indices;
+		std::int32_t valueCount;
+		char __pad2[0x4];
+		std::uint32_t (*values)[2];
+	};
+
+	struct StreamerHint
+	{
+		XHash name;
+		std::int32_t recordCount;
+		char __pad0[0x4];
+		std::uint8_t (*records)[0x18];
+		std::int32_t groupCount;
+		char __pad1[0x4];
+		StreamerHintGroup* groups;
+	};
+
+	struct GfxVisArray
+	{
+		std::uint32_t visDataCount;
+		std::uint8_t* visData;
+	};
+
+	struct GfxVolumeDecal
+	{
+		std::uint64_t id;
+		bool hidden;
+		float localToWorld[4][3];
+		float worldToLocal[4][3];
+		float halfExtents[3];
+		float edgeFeather[3];
+		float revealTextureUv[4];
+		float uvBaseAndScale[4];
+		float unknownA8[4];
+		Material* material;
+		Material* forwardMaterial;
+		std::uint32_t unknownC8;
+		std::uint32_t targetName;
+		std::uint64_t unknownD0;
+	};
+
+	struct GfxStaticModelDrawInst
+	{
+		XModel* model;
+		char unknown8[0x1C];
+		scr_string_t name;
+		char unknown28[0x10];
+	};
+
+	struct GfxWorldDpvsStatic
+	{
+		std::uint32_t smodelUpdateFrame;
+		std::uint32_t smodelCount;
+		char unknown8[0x38];
+		GfxVisArray smodelVisData[4];
+		GfxVisArray surfaceVisData[4];
+		GfxVisArray volumeDecalVisData[4];
+		char unknown100[0x148];
+		GfxStaticModelDrawInst* smodelDrawInsts;
+		char unknown250[0x80];
+		std::uint64_t groupLodModelCount;
+		GroupLodModel** groupLodModels;
+	};
+
+	struct GfxWorldDraw
+	{
+		std::uint32_t bulbIesProfileCount;
+		GfxImage* bulbIesProfileImage;
+		std::int32_t cookieCount;
+		GfxImage* cookieArray;
+		char unknown20[0x58];
+		std::uint32_t indexCount;
+		std::uint16_t* indices;
+		char unknown88[0x20];
+	};
+
+	struct GfxWorld
+	{
+		XHash name;
+		const char* baseName;
+		std::int32_t surfaceCount;
+		char unknown20[0xB8];
+		GfxWorldDraw draw;
+		std::int32_t modelCount;
+		void* models;
+		float mins[3];
+		float maxs[3];
+		std::uint32_t checksum;
+		std::int32_t materialMemoryCount;
+		std::uint64_t unknown1B0;
+		GfxWorldDpvsStatic dpvs;
+		char unknown498[0xA8];
+		Material* lutMaterial;
+		Material* lutMaterialAlt;
+		GfxImage* unknown550[4];
+		char unknown570[0x20];
+		std::uint32_t volumeDecalCount;
+		GfxVolumeDecal* volumeDecals;
+		std::uint64_t* unknown5A0;
+		GfxImage* volumeDecalRevealTexture;
+		char unknown5B0[0x1248];
+		GfxWorldLighting* lighting;
+		StreamerWorld* streamerWorld;
+		char unknown1808[0x258];
+		GfxImage* unknown1A60[10];
+	};
+
+	struct SndIndexEntry
+	{
+		std::uint16_t value;
+		std::uint16_t next;
+	};
+
+	struct SndAlias
+	{
+		char unknown0[0x1C0];
+	};
+
+	struct SndAliasList
+	{
+		XHash name;
+		SndAlias* aliases;
+		std::int32_t count;
+		std::int32_t sequence;
+		float cullDistance;
+		bool spatial;
+	};
+
+	struct SndDuck
+	{
+		char name[0x40];
+		XHash id;
+		float fadeIn;
+		float fadeOut;
+		float startDelay;
+		float distance;
+		float length;
+		XHash fadeInCurve;
+		XHash fadeOutCurve;
+		float* attenuation;
+		float* filter;
+		float* unknown98;
+		bool updateWhilePaused;
+		bool trackAmplitude;
+		bool disableInSplitscreen;
+		float aliasAttenuation;
+		float aliasLpf;
+		XHash duckAlias;
+	};
+
+	struct SndAmbient
+	{
+		char unknown0[0x238];
+	};
+
+	struct SndDialogScriptIdLookup
+	{
+		XHash scriptId;
+		XHash aliasId;
+	};
+
+	struct SndBankStreamKeys
+	{
+		StreamKey* streamKey;
+		std::uint8_t* data;
+		std::uint32_t dataSize;
+		StreamKey* fileKey;
+		std::uint8_t* fileData;
+		std::uint32_t fileDataSize;
+	};
+
+	struct SndBank
+	{
+		const char* name;
+		XHash nameHash;
+		const char* zone;
+		const char* gameLanguage;
+		const char* soundLanguage;
+		std::uint32_t aliasCount;
+		SndAliasList* aliases;
+		SndIndexEntry* aliasIndex;
+		std::uint32_t reverbCount;
+		void* reverbs;
+		std::uint32_t duckCount;
+		SndDuck* ducks;
+		std::uint32_t ambientCount;
+		SndAmbient* ambients;
+		std::uint32_t scriptIdLookupCount;
+		SndDialogScriptIdLookup* scriptIdLookups;
+		std::uint32_t unknown90Count;
+		void* unknown98;
+		std::uint32_t unknownA0Count;
+		void* unknownA8;
+		std::uint32_t unknownB0Count;
+		void* unknownB8;
+		std::uint32_t unknownC0Count;
+		void* unknownC8;
+		SndBankStreamKeys streamKeys[2];
+		bool patchZone;
+	};
+
+	assert_sizeof(KeyValuePair, 0x10);
+	assert_sizeof(StringTableCell, 0x18);
+	assert_sizeof(ScriptBundleKeyValue, 0x30);
+	assert_sizeof(ScriptBundleObjectList, 0x18);
+	assert_sizeof(TriggerEntry, 0x20);
+	assert_sizeof(TriggerGroup, 0x30);
+	assert_sizeof(DestructibleStage, 0x50);
+	assert_sizeof(DestructiblePiece, 0x2D0);
+	assert_sizeof(CpuOcclusionEntry, 0x50);
+	assert_sizeof(MaterialTechnique, 0x100);
+	assert_sizeof(MaterialTextureDef, 0x20);
+	assert_sizeof(MaterialPhysicalData, 0xA0);
+	assert_sizeof(XModelMeshMaterials, 0x18);
+	assert_sizeof(XSubmodel, 0x28);
+	assert_sizeof(ComLightTriggerData, 0x14);
+	assert_sizeof(ComProbeTriggerData, 0x1C);
+	assert_sizeof(GfxVolumeDecal, 0xD8);
+	assert_sizeof(GfxStaticModelDrawInst, 0x38);
+	assert_sizeof(GfxWorldDpvsStatic, 0x2E0);
+	assert_sizeof(GfxWorldDraw, 0xA8);
+	assert_sizeof(SndAliasList, 0x28);
+	assert_sizeof(SndDuck, 0xC0);
+	assert_sizeof(SndAmbient, 0x238);
+	assert_sizeof(SndBankStreamKeys, 0x30);
+
+	struct cplane_s
+	{
+		float normal[3];
+		float dist;
+		std::uint8_t type;
+		std::uint8_t signbits;
+		std::uint8_t pad[2];
+	};
+
+	struct cbrushside_t
+	{
+		cplane_s* plane;
+		std::uint32_t cflags;
+		std::int32_t sflags;
+	};
+
+	struct ClipMaterial
+	{
+		const char* name;
+		std::int32_t surfaceFlags;
+		std::uint32_t contentFlags;
+	};
+
+	struct cLeafBrushNodeChildren_t
+	{
+		float dist;
+		float range;
+		std::uint16_t childOffset[2];
+	};
+
+	struct cLeafBrushNodeLeaf_t
+	{
+		std::uint16_t* brushes;
+	};
+
+	union cLeafBrushNodeData_t
+	{
+		cLeafBrushNodeLeaf_t leaf;
+		cLeafBrushNodeChildren_t children;
+	};
+
+	struct cLeafBrushNode_s
+	{
+		std::uint8_t axis;
+		std::int16_t leafBrushCount;
+		std::uint32_t contents;
+		cLeafBrushNodeData_t data;
+	};
+
+	struct cbrush_t
+	{
+		float mins[3];
+		std::uint32_t contents;
+		float maxs[3];
+		std::uint32_t numsides;
+		cbrushside_t* sides;
+		std::uint32_t axial_cflags[2][3];
+		std::int32_t axial_sflags[2][3];
+		std::uint32_t numverts;
+		float (*verts)[3];
+		char __pad0[0x8];
+	};
+
+	struct Bounds
+	{
+		float midPoint[3];
+		float halfSize[3];
+	};
+
+	struct ClipInfo
+	{
+		std::int32_t planeCount;
+		cplane_s* planes;
+		std::uint32_t numMaterials;
+		ClipMaterial* materials;
+		std::uint32_t numBrushSides;
+		cbrushside_t* brushsides;
+		std::uint32_t leafbrushNodesCount;
+		cLeafBrushNode_s* leafbrushNodes;
+		std::uint32_t numLeafBrushes;
+		std::uint16_t* leafbrushes;
+		std::uint32_t numBrushVerts;
+		float (*brushVerts)[3];
+		std::uint32_t nuinds;
+		std::uint32_t* uinds;
+		std::uint16_t numBrushes;
+		cbrush_t* brushes;
+		Bounds* brushBounds;
+		std::uint32_t* brushContents;
+	};
+
+	union CollisionAabbTreeIndex
+	{
+		std::int32_t firstChildIndex;
+		std::int32_t partitionIndex;
+	};
+
+	struct CollisionAabbTree
+	{
+		float origin[3];
+		std::uint16_t materialIndex;
+		std::uint16_t childCount;
+		float halfSize[3];
+		CollisionAabbTreeIndex u;
+	};
+
+	struct CollisionPartition
+	{
+		std::uint8_t triCount;
+		std::int32_t firstTri;
+		std::int32_t nuinds;
+		std::int32_t fuind;
+	};
+
+	struct DObjAnimMat
+	{
+		float quat[4];
+		float trans[3];
+		float transWeight;
+	};
+
+	struct cLeaf_s
+	{
+		std::uint32_t firstCollAabbIndex;
+		std::uint32_t collAabbCount;
+		std::uint32_t brushContents;
+		std::uint32_t terrainContents;
+		float mins[3];
+		float maxs[3];
+		std::int64_t leafBrushNode;
+		std::int32_t cluster;
+	};
+
+	struct cNode_t
+	{
+		cplane_s* plane;
+		std::int32_t children[2];
+	};
+
+	struct cStaticModel_s
+	{
+		std::uint16_t writable;
+		XModel* xmodel;
+		std::uint32_t contents;
+		float origin[3];
+		float invScaledAxis[3][3];
+		float absmin[3];
+		float absmax[3];
+		DObjAnimMat* boneMtxs;
+		std::int32_t numBoneMtxs;
+		scr_string_t targetname;
+	};
+
+	struct cmodel_t
+	{
+		float mins[3];
+		float maxs[3];
+		float radius;
+		ClipInfo* info;
+		cLeaf_s leaf;
+	};
+
+	struct LocalClientFxUniqueHandle
+	{
+		std::int32_t localClient;
+		std::int32_t fxHandle;
+	};
+
+	struct DynEntityClient
+	{
+		std::int64_t physObjId;
+		std::uint16_t flags;
+		std::int32_t health;
+		std::uint16_t burnTime;
+		std::uint16_t fadeTime;
+		std::int32_t physicsStartTime;
+		LocalClientFxUniqueHandle fxHandles[10];
+		std::int32_t numFxHandles;
+		char __pad0[0x18];
+	};
+
+	struct DynEntityColl
+	{
+		std::uint16_t sector;
+		std::uint16_t nextEntInSector;
+		float linkMins[3];
+		float linkMaxs[3];
+		std::uint32_t contents;
+	};
+
+	struct GfxPlacement
+	{
+		float quat[4];
+		float origin[3];
+	};
+
+	struct GfxEntityPreFrame
+	{
+		std::uint32_t activePartBits[12];
+		std::int32_t modelCount;
+		std::int32_t numBones;
+		std::int32_t numCosmeticBones;
+		std::int32_t boneArrayOffset;
+	};
+
+	struct DynEntityPose
+	{
+		GfxPlacement pose;
+		float radius;
+		GfxEntityPreFrame prevFrame;
+		char __pad0[0x8];
+	};
+
+	struct DynEntityDef
+	{
+		GfxPlacement pose;
+		XModel* xModel;
+		XModel* destroyedxModel;
+		std::uint16_t brushModel;
+		std::uint16_t physicsBrushModel;
+		FxEffectDef* destroyFx;
+		std::uint32_t destroySound;
+		FxEffectDef* rattleFx;
+		std::uint32_t rattleSound;
+		FxEffectDef* splashUpFx[3];
+		PhysPreset* physPreset;
+		std::int16_t physConstraints[4];
+		std::int32_t health;
+		std::int32_t flags;
+		std::uint32_t contents;
+		scr_string_t targetname;
+		scr_string_t target;
+	};
+
+	struct DynEntityServer
+	{
+		std::uint16_t flags;
+		std::int32_t health;
+	};
+
+	struct PhysConstraint
+	{
+		scr_string_t targetname;
+		std::int32_t type;
+		std::int32_t attach_point_type1;
+		std::int32_t target_index1;
+		scr_string_t target_ent1;
+		scr_string_t target_bone1;
+		std::int32_t attach_point_type2;
+		std::int32_t target_index2;
+		scr_string_t target_ent2;
+		scr_string_t target_bone2;
+		float offset[3];
+		float pos[3];
+		float pos2[3];
+		float dir[3];
+		std::int32_t flags;
+		std::int32_t timeout;
+		std::int32_t min_health;
+		std::int32_t max_health;
+		float distance;
+		float damp;
+		float power;
+		float force_scale[3];
+		float misc_scale;
+		float minAngle;
+		float maxAngle;
+		float minAngleYaw;
+		float maxAngleYaw;
+		Material* material;
+		std::int32_t model;
+		std::int32_t slice_count;
+		float gravity;
+		bool useAntennaXAxis;
+		std::int64_t constraintHandle;
+		std::int32_t rope_index;
+		std::int32_t centity_num[5];
+	};
+
+	struct constraint_t
+	{
+		float p[3];
+		std::int32_t type;
+		std::int32_t entity_index;
+		scr_string_t bone_name_hash;
+		std::uint8_t pi1;
+		std::uint8_t pi2;
+	};
+
+	struct par_t
+	{
+		float p[3];
+		float p0[3];
+		float p_prev[3];
+		std::int32_t flags;
+	};
+
+	struct rope_frame_verts_t
+	{
+		std::int32_t num_verts;
+		float v[60][3];
+	};
+
+	struct rope_client_verts_t
+	{
+		rope_frame_verts_t frame_verts[2];
+		std::uint32_t frame_index;
+	};
+
+	struct rope_t
+	{
+		par_t m_particles[30];
+		constraint_t m_constraints[35];
+		std::int32_t m_entity_anchors[3];
+		std::int32_t m_num_particles;
+		std::int32_t m_num_constraints;
+		std::int32_t m_num_entity_anchors;
+		std::int32_t m_num_draw_verts;
+		rope_client_verts_t m_client_verts;
+		float m_min[3];
+		float m_max[3];
+		float m_start[3];
+		float m_end[3];
+		std::int32_t m_in_use;
+		std::int32_t m_visible;
+		std::int32_t m_dist_constraint;
+		std::int32_t m_flags;
+		Material* m_material;
+		float m_seglen;
+		float m_length;
+		float m_width;
+		float m_scale;
+		float m_force_scale[3];
+		std::int32_t m_health;
+		std::int32_t m_frame;
+		std::int32_t m_stable_count;
+		std::int32_t m_static_rope;
+		std::int32_t m_model;
+		std::int32_t m_slice_count;
+	};
+
+	struct clipMap_t
+	{
+		XHash name;
+		std::int32_t isInUse;
+		ClipInfo info;
+		ClipInfo* pInfo;
+		std::uint32_t numStaticModels;
+		cStaticModel_s* staticModelList;
+		std::uint32_t numNodes;
+		cNode_t* nodes;
+		std::uint32_t numLeafs;
+		cLeaf_s* leafs;
+		std::uint32_t vertCount;
+		float (*verts)[3];
+		std::int32_t triCount;
+		std::uint32_t* triIndices;
+		std::uint8_t* triEdgeIsWalkable;
+		std::int32_t partitionCount;
+		CollisionPartition* partitions;
+		std::int32_t aabbTreeCount;
+		CollisionAabbTree* aabbTrees;
+		std::uint32_t numSubModels;
+		cmodel_t* cmodels;
+		std::int32_t numClusters;
+		std::int32_t clusterBytes;
+		std::uint8_t* visibility;
+		std::int32_t vised;
+		void* mapEnts;
+		cbrush_t* box_brush;
+		cmodel_t box_model;
+		std::uint16_t originalDynEntCount;
+		std::uint16_t dynEntCount[4];
+		DynEntityDef* dynEntDefList[2];
+		DynEntityPose* dynEntPoseList[2];
+		DynEntityClient* dynEntClientList[2];
+		DynEntityServer* dynEntServerList[2];
+		DynEntityColl* dynEntCollList[4];
+		std::int32_t num_constraints;
+		PhysConstraint* constraints;
+		std::int32_t max_ropes;
+		rope_t* ropes;
+		scr_string_t miscModelTargetnameGroups[32];
+		std::uint32_t checksum;
+	};
+
+	struct HavokBlob
+	{
+		std::uint32_t size;
+		char __pad0[0x4];
+		std::uint8_t* data;
+	};
+
+	struct NavVolume
+	{
+		XHash name;
+		HavokBlob blobs[4];
+	};
 }

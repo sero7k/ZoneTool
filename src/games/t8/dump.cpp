@@ -2,6 +2,8 @@
 #include "t8.hpp"
 #include "zone/loader.hpp"
 
+#include <game.hpp>
+
 namespace zonetool::t8
 {
 	namespace
@@ -191,6 +193,33 @@ namespace zonetool::t8
 
 			return count;
 		}
+
+		std::string asset_csv(const std::vector<loaded_asset>& assets)
+		{
+			std::string text;
+			for (const auto& asset : assets)
+			{
+				text += std::format("{},{}\n", type_to_string(asset.type), get_asset_name(asset.type, asset.header));
+			}
+
+			return text;
+		}
+
+		void write_payload(const loaded_zone& zone)
+		{
+			filesystem::file file(std::format("{}.payload", zone.name));
+			file.open("wb");
+			file.write(zone.file.payload);
+			file.close();
+		}
+
+		void write_asset_list(const loaded_zone& zone)
+		{
+			filesystem::file file(std::format("{}.csv", zone.name));
+			file.open("wb");
+			file.write(asset_csv(zone.assets));
+			file.close();
+		}
 	}
 
 	const char* type_to_string(const XAssetType type)
@@ -198,10 +227,70 @@ namespace zonetool::t8
 		return type < ASSET_TYPE_COUNT ? asset_type_names[type] : "unknown";
 	}
 
+	void dump_zone(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path, const converter* converter)
+	{
+		filesystem::set_zone_folder(zone_folder);
+		filesystem::set_fastfile(zone_path.stem().string());
+		const auto zone = open_zone(zone_path);
+		write_payload(*zone);
+
+		std::string error;
+		try
+		{
+			read_assets(*zone);
+		}
+		catch (const std::exception& e)
+		{
+			error = e.what();
+		}
+
+		write_asset_list(*zone);
+		if (converter && !error.empty())
+		{
+			throw std::runtime_error(error);
+		}
+
+		for (const auto& asset : zone->assets)
+		{
+			const auto& loader = get_asset_loader(asset.type);
+			if (converter)
+			{
+				converter->dump_asset(asset.type, asset.header);
+			}
+			else if (loader.dump)
+			{
+				loader.dump(asset.header);
+			}
+		}
+
+		if (converter && converter->finish)
+		{
+			converter->finish(zone->name);
+		}
+
+		if (!error.empty())
+		{
+			throw std::runtime_error(std::format("dumped {} assets, stopped at {}", zone->assets.size(), error));
+		}
+	}
+
+	void verify_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
+	{
+		read_assets(*open_zone(zone_path));
+	}
+
 	std::string list_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 	{
 		const auto zone = open_zone(zone_path);
-		ZONETOOL_WARNING("Zone \"%s\": T8 has no asset readers, the list has no asset names", zone->name.data());
+		try
+		{
+			read_assets(*zone);
+			return asset_csv(zone->assets);
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_WARNING("Zone \"%s\": the list has no asset names, %s", zone->name.data(), e.what());
+		}
 
 		std::string text;
 		for (auto i = 0; i < zone->list.assetCount; i++)
