@@ -466,6 +466,42 @@ namespace zonetool::t7::converter::h1::gfxworld
 		return vertex;
 	}
 
+	void trace_probe(const world_build& build)
+	{
+		struct ray { const char* name; float from[3]; float yaw; float pitch; };
+		std::vector<ray> rays;
+		for (auto p = 0; p < 7; p++) for (auto y = 0; y < 5; y++) rays.push_back({"tower", {-2199.25f, 216.67f, 0.0f}, -3.0f + y * 0.5f, 13.5f + p * 0.5f});
+		for (auto p = 0; p < 4; p++) for (auto y = 0; y < 5; y++) rays.push_back({"noise", {1716.0f, 506.0f, 32.0f}, 292.0f + y * 4.0f, -12.0f + p * 5.0f});
+		std::map<std::string, int> seen;
+		for (const auto& r : rays)
+		{
+			const auto rad = 3.14159265f / 180.0f;
+			const float d[3]{std::cos(r.yaw * rad) * std::cos(r.pitch * rad), std::sin(r.yaw * rad) * std::cos(r.pitch * rad), std::sin(r.pitch * rad)};
+			std::vector<std::pair<float, std::string>> hits;
+			for (const auto& surface : build.surfaces)
+			{
+				for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+				{
+					const auto* a = surface.vertices[surface.indices[i]].xyz; const auto* b = surface.vertices[surface.indices[i + 1]].xyz; const auto* c = surface.vertices[surface.indices[i + 2]].xyz;
+					float e1[3], e2[3], q[3];
+					for (auto k = 0; k < 3; k++) { e1[k] = b[k] - a[k]; e2[k] = c[k] - a[k]; q[k] = r.from[k] - a[k]; }
+					const float h[3]{d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]};
+					const auto det = e1[0] * h[0] + e1[1] * h[1] + e1[2] * h[2];
+					if (std::fabs(det) < 1e-9f) continue;
+					const auto u = (q[0] * h[0] + q[1] * h[1] + q[2] * h[2]) / det;
+					const float g[3]{q[1] * e1[2] - q[2] * e1[1], q[2] * e1[0] - q[0] * e1[2], q[0] * e1[1] - q[1] * e1[0]};
+					const auto v = (d[0] * g[0] + d[1] * g[1] + d[2] * g[2]) / det;
+					const auto t = (e2[0] * g[0] + e2[1] * g[1] + e2[2] * g[2]) / det;
+					if (u >= 0 && v >= 0 && u + v <= 1 && t > 1) hits.emplace_back(t, std::format("{} lm{} probe{} {}", surface.material, surface.lightmap, surface.reflection_probe, surface.source_material && surface.source_material->techniqueSet ? surface.source_material->techniqueSet->name : ""));
+				}
+			}
+			std::ranges::sort(hits);
+			std::string line;
+			for (auto i = 0u; i < hits.size() && i < 3; i++) line += std::format(" | {:.0f} {}", hits[i].first, hits[i].second);
+			if (seen[line]++ == 0) ZONETOOL_INFO("RAY %s yaw %.1f pitch %.1f%s", r.name, r.yaw, r.pitch, line.data());
+		}
+	}
+
 	void dump(const map_source& source)
 	{
 		if (!source.gfx_world)
@@ -485,6 +521,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		world_light::build_light_grid(build);
 		set_neutral_light(build);
 
+		trace_probe(build);
 		write_surfaces(build);
 		write_static_models(build);
 		write_brush_models(build);
