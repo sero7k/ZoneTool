@@ -22,6 +22,7 @@
 #include <utils/io.hpp>
 
 #include <numeric>
+#include <span>
 
 namespace zonetool::t7
 {
@@ -538,6 +539,30 @@ namespace zonetool::t7
 						}
 					}
 					mp.textures.emplace_back(std::move(tb));
+				}
+				const auto& draw_method = mp.technique->drawMethods[method];
+				for (const auto& argument : std::span(draw_method.args, draw_method.stableArgCount))
+				{
+					const auto reflected = std::ranges::any_of(prog.bindings(), [&](const auto& binding)
+					{
+						return binding.input_type == sit_texture && argument.location >= binding.bind_point && argument.location < binding.bind_point + std::max(binding.bind_count, 1u);
+					});
+					if (mp.forward || argument.type != MTL_ARG_MATERIAL_PIXEL_TEXTURE || reflected || !samplers.contains(argument.location))
+					{
+						continue;
+					}
+
+					const auto* def = find_texture(material, argument.u.nameHash);
+					if (!def || !def->image)
+					{
+						throw std::runtime_error(utils::string::va("texture 0x%08X is not in the material's texture table", argument.u.nameHash));
+					}
+					if (!readable(def->image, sizeof(GfxImage)) || (def->image->name && def->image->name[0] == ','))
+					{
+						mp.textures.push_back({ argument.location, "unreflected", nullptr, { 1.0f, 1.0f, 1.0f, 1.0f } });
+						continue;
+					}
+					mp.textures.push_back({ argument.location, "unreflected", def->image });
 				}
 
 				const auto revealed = bo3_template(material).find("reveal_script") != std::string::npos;
