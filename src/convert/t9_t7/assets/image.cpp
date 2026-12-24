@@ -739,7 +739,7 @@ namespace zonetool::t9::converter::t7::image
 		mask = mask ? resolve(mask) : nullptr;
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
-			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (alpha_mask ? "m" : "")
+			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (detail.strength != 1.0f ? std::format("over{}", detail.strength) : std::string()) + (alpha_mask ? "m" : "")
 			+ (alpha ? std::format("{}levels{}", xhash_name(alpha->name), alpha_scale) : std::string());
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
@@ -792,7 +792,7 @@ namespace zonetool::t9::converter::t7::image
 				auto* texel = values + (y * width + x) * 4;
 				for (auto c = 0; c < 3; c++)
 				{
-					auto value = base[c] * (1.0f + amount * (tint[c] - 1.0f));
+					auto value = std::lerp(1.0f, base[c], detail.strength) * (1.0f + amount * (tint[c] - 1.0f));
 					if (detail.color_light) // PS of techset 1d5cd87ad569dfff
 					{
 						const auto twice = 2.0f * base[c];

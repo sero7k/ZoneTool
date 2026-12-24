@@ -1038,6 +1038,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto* color = find_color_texture(asset);
 			const auto* alpha = find_opacity_texture(asset);
 			const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+			thickness = thickness ? thickness : find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP_THICK); // PS of techset 5ab18c83de065fa8
 			const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
 			return color ? image::convert_leaf_scatter(color->image, tint.value, tint.mask, alpha ? alpha->image : nullptr, tint.alpha_mask, thickness ? thickness->image : nullptr)
 				: std::nullopt;
@@ -1403,7 +1404,7 @@ namespace zonetool::t9::converter::t7::material
 		const MaterialTextureDef* find_color_texture(const Material* asset) // TODO: BO3 layered techsets, the layer colour stands in for a blank base colour
 		{
 			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
-			if (!color || is_color_image(resolve_image(color->image)))
+			if (!color || is_color_image(resolve_image(color->image)) || find_texture(asset, TEXTURE_SLOT_UNDER_COLOR_MAP))
 			{
 				return color;
 			}
@@ -1433,6 +1434,13 @@ namespace zonetool::t9::converter::t7::material
 
 		std::optional<image::detail_color> find_detail_color(const Material* asset)
 		{
+			if (const auto* under = find_texture(asset, TEXTURE_SLOT_UNDER_COLOR_MAP); under && under->image && !is_white_image(under->image)) // PS of techset 5e1eb19176957273
+			{
+				const auto constants = read_material_instance(asset);
+				return image::detail_color{under->image, find_constant_value<std::array<float, 2>>(asset, constants, "baseTexScale").value_or(std::array{1.0f, 1.0f}), false, {}, false,
+					find_constant_value<float>(asset, constants, "blendStrength").value_or(1.0f)};
+			}
+
 			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
 			const auto* softlight = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP);
 			if (!detail && !softlight)
@@ -1733,7 +1741,8 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
+				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && find_texture(asset, TEXTURE_SLOT_DECAL_MAP) ? find_texture(asset, TEXTURE_SLOT_DECAL_MAP) // backscatter of the water
+					: texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)

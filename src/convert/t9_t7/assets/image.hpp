@@ -24,6 +24,7 @@ namespace zonetool::t9::converter::t7::image
 		bool softlight;
 		std::array<float, 3> color; // without a map
 		bool color_light; // soft light with the color and the map swapped
+		float strength = 1.0f; // of the color over the map
 	};
 
 	struct ground_blend // a blade takes the color of the ground at its foot
