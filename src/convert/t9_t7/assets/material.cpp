@@ -754,6 +754,15 @@ namespace zonetool::t9::converter::t7::material
 			std::vector<std::string> bases;
 			if ((flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH) && !terrain_layers.contains(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 			{
+				if (backlit)
+				{
+					bases.emplace_back("fxanim_backlit_alphatest");
+					if (kind == "mcs/" && !donors.contains(std::string("mcs/fxanim_backlit_alphatest") + get_techset_hash(kind)))
+					{
+						load_donor_zones({"mp_ruins"});
+					}
+				}
+
 				if (wind)
 				{
 					bases.emplace_back("fxanim_vegetation");
@@ -994,7 +1003,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale"})
 			{
 				if (name.starts_with(prefix))
 				{
