@@ -192,12 +192,20 @@ namespace zonetool::t9::converter::t7::mapents
 				|| (key.first == "targetname" && key.second == "destructible");
 		}
 
+		bool is_editor_key(const std::string_view key) // no stock BO3 entity has them, long entities stop the load (MAX_SPAWN_VARS)
+		{
+			return key.starts_with("mco(") || key.starts_with("grouplod_") || key.starts_with("clayer_");
+		}
+
 		std::string make_entity_text(const entity& entity)
 		{
 			auto text = std::string("{\n");
 			for (const auto& [key, value] : entity)
 			{
-				text += std::format("\"{}\" \"{}\"\n", key, value);
+				if (!is_editor_key(key))
+				{
+					text += std::format("\"{}\" \"{}\"\n", key, value);
+				}
 			}
 
 			return text + "}\n";
