@@ -57,7 +57,7 @@ namespace zonetool::t9::converter::t7::exposure
 				if (!this->triangles.empty())
 				{
 					this->nodes.reserve(this->triangles.size());
-					this->add_node(0, static_cast<std::uint32_t>(this->triangles.size()));
+					this->add_node(0, static_cast<std::uint32_t>(this->triangles.size()), 0);
 				}
 			}
 
@@ -70,21 +70,39 @@ namespace zonetool::t9::converter::t7::exposure
 				}
 
 				const vec3 inverse{1.0f / direction[0], 1.0f / direction[1], 1.0f / direction[2]};
-				std::array<std::uint32_t, 64> stack{};
+				if (get_entry(this->nodes[0].bounds, origin, inverse, FLT_MAX) == FLT_MAX)
+				{
+					return nearest;
+				}
+
+				std::array<std::pair<std::uint32_t, float>, 128> stack{};
 				auto depth = 1u;
 				while (depth)
 				{
-					const auto index = stack[--depth];
-					const auto& node = this->nodes[index];
-					if (!hits_box(node.bounds, origin, inverse, nearest.distance))
+					const auto [index, entry] = stack[--depth];
+					if (entry > nearest.distance)
 					{
 						continue;
 					}
 
+					const auto& node = this->nodes[index];
 					if (!node.count)
 					{
-						stack[depth++] = node.first;
-						stack[depth++] = index + 1;
+						auto near_child = std::pair{index + 1, get_entry(this->nodes[index + 1].bounds, origin, inverse, nearest.distance)};
+						auto far_child = std::pair{node.first, get_entry(this->nodes[node.first].bounds, origin, inverse, nearest.distance)};
+						if (far_child.second < near_child.second)
+						{
+							std::swap(near_child, far_child);
+						}
+
+						for (const auto& child : {far_child, near_child})
+						{
+							if (child.second != FLT_MAX)
+							{
+								stack[depth++] = child;
+							}
+						}
+
 						continue;
 					}
 
@@ -103,8 +121,9 @@ namespace zonetool::t9::converter::t7::exposure
 		private:
 			std::vector<triangle> triangles;
 			std::vector<tree_node> nodes;
+			static constexpr auto max_depth = 100u;
 
-			void add_node(const std::uint32_t first, const std::uint32_t count)
+			void add_node(const std::uint32_t first, const std::uint32_t count, const std::uint32_t depth)
 			{
 				const auto index = this->nodes.size();
 				this->nodes.push_back({{}, first, count});
@@ -114,10 +133,9 @@ namespace zonetool::t9::converter::t7::exposure
 				{
 					const auto& corners = this->triangles[i];
 					const auto part = get_bounds(corners);
+					expand(bounds, part);
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						bounds.mins[axis] = std::min(bounds.mins[axis], part.mins[axis]);
-						bounds.maxs[axis] = std::max(bounds.maxs[axis], part.maxs[axis]);
 						const auto middle = corners[axis] + corners[axis + 3] + corners[axis + 6];
 						middles.mins[axis] = std::min(middles.mins[axis], middle);
 						middles.maxs[axis] = std::max(middles.maxs[axis], middle);
@@ -139,20 +157,79 @@ namespace zonetool::t9::converter::t7::exposure
 					}
 				}
 
-				const auto half = count / 2;
-				const auto begin = this->triangles.begin() + first;
-				std::nth_element(begin, begin + half, begin + count, [axis](const triangle& a, const triangle& b)
-				{
-					return a[axis] + a[axis + 3] + a[axis + 6] < b[axis] + b[axis + 3] + b[axis + 6];
-				});
-
+				const auto half = this->split(first, count, axis, middles, max_depth - depth);
 				this->nodes[index].count = 0;
-				this->add_node(first, half);
+				this->add_node(first, half, depth + 1);
 				this->nodes[index].first = static_cast<std::uint32_t>(this->nodes.size());
-				this->add_node(first + half, count - half);
+				this->add_node(first + half, count - half, depth + 1);
 			}
 
-			static bool hits_box(const box& bounds, const vec3& origin, const vec3& inverse, const float nearest)
+			std::uint32_t split(const std::uint32_t first, const std::uint32_t count, const int axis, const box& middles, const std::uint32_t levels) // the cheapest of 16 cuts by area
+			{
+				constexpr auto bin_count = 16;
+				const auto begin = this->triangles.begin() + first;
+				const auto get_middle = [axis](const triangle& corners) { return corners[axis] + corners[axis + 3] + corners[axis + 6]; };
+				const auto width = middles.maxs[axis] - middles.mins[axis];
+				if (width > 0.0f && std::bit_width(count) + 2u < levels)
+				{
+					const auto get_bin = [&](const triangle& corners)
+					{
+						return std::clamp(static_cast<int>((get_middle(corners) - middles.mins[axis]) / width * bin_count), 0, bin_count - 1);
+					};
+					std::array<box, bin_count> bins{};
+					std::array<std::uint32_t, bin_count> counts{};
+					for (auto i = begin; i != begin + count; ++i)
+					{
+						const auto bin = get_bin(*i);
+						expand(bins[bin], get_bounds(*i));
+						counts[bin]++;
+					}
+
+					std::array<float, bin_count> costs{};
+					box left;
+					box right;
+					auto left_count = 0u;
+					auto right_count = 0u;
+					for (auto i = 0; i + 1 < bin_count; i++)
+					{
+						expand(left, bins[i]);
+						left_count += counts[i];
+						costs[i] += left_count ? get_area(left) * static_cast<float>(left_count) : FLT_MAX;
+						const auto other = bin_count - 1 - i;
+						expand(right, bins[other]);
+						right_count += counts[other];
+						costs[other - 1] += right_count ? get_area(right) * static_cast<float>(right_count) : FLT_MAX;
+					}
+
+					const auto best = static_cast<int>(std::ranges::min_element(costs.begin(), costs.end() - 1) - costs.begin());
+					const auto middle = std::partition(begin, begin + count, [&](const triangle& corners) { return get_bin(corners) <= best; });
+					const auto part = static_cast<std::uint32_t>(middle - begin);
+					if (part && part < count)
+					{
+						return part;
+					}
+				}
+
+				std::nth_element(begin, begin + count / 2, begin + count, [&](const triangle& a, const triangle& b) { return get_middle(a) < get_middle(b); });
+				return count / 2;
+			}
+
+			static void expand(box& bounds, const box& part)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					bounds.mins[axis] = std::min(bounds.mins[axis], part.mins[axis]);
+					bounds.maxs[axis] = std::max(bounds.maxs[axis], part.maxs[axis]);
+				}
+			}
+
+			static float get_area(const box& bounds)
+			{
+				const auto x = bounds.maxs[0] - bounds.mins[0], y = bounds.maxs[1] - bounds.mins[1], z = bounds.maxs[2] - bounds.mins[2];
+				return x * y + y * z + z * x;
+			}
+
+			static float get_entry(const box& bounds, const vec3& origin, const vec3& inverse, const float nearest)
 			{
 				auto enter = 0.0f;
 				auto leave = nearest;
@@ -164,7 +241,7 @@ namespace zonetool::t9::converter::t7::exposure
 					leave = std::min(leave, std::max(a, b));
 				}
 
-				return enter <= leave;
+				return enter <= leave ? enter : FLT_MAX;
 			}
 
 			static surface_hit hit_triangle(const triangle& corners, const vec3& origin, const vec3& direction)
