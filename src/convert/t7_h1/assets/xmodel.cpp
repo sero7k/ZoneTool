@@ -27,6 +27,7 @@ namespace zonetool::t7::converter::h1::xmodel
 		};
 
 		std::unordered_map<std::string, std::string> names;
+		std::unordered_set<std::string> physics_models;
 		std::uint32_t converted_models;
 
 		template <typename T>
@@ -279,6 +280,10 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				collision::convert_surfaces(base, surfs, materials, new_asset, allocator);
 				collision::convert_physics(base, new_asset, allocator);
+				if (new_asset->physCollmap)
+				{
+					physics_models.insert(name);
+				}
 			}
 
 			target::xmodel::dump(new_asset);
@@ -347,6 +352,11 @@ namespace zonetool::t7::converter::h1::xmodel
 		return dump(name, nullptr, root, parts);
 	}
 
+	bool has_physics(const std::string& name)
+	{
+		return physics_models.contains(name);
+	}
+
 	void finish(const map_source& source)
 	{
 		use_scene_anims(source.map_ents);
@@ -365,6 +375,7 @@ namespace zonetool::t7::converter::h1::xmodel
 
 		ZONETOOL_INFO("XModels: %u of %zu converted", converted_models, names.size());
 		names.clear();
+		physics_models.clear();
 		converted_models = 0;
 	}
 }

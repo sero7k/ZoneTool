@@ -1,0 +1,373 @@
+#include <std_include.hpp>
+#include "attachment.hpp"
+#include "../sound.hpp"
+
+#include <h1/assets/weaponattachment.hpp>
+#include <t7_iw7/map_common.hpp>
+
+namespace zonetool::t7::converter::h1::attachment
+{
+	namespace
+	{
+		namespace stage = zonetool::t7::converter::iw7;
+
+		constexpr auto max_attachments = 64;
+		constexpr auto max_uniques = 128;
+		constexpr auto max_tags = 32;
+		constexpr auto attachment_optic = 1;
+		constexpr auto attachment_underbarrel = 2;
+
+		struct gun_attachment
+		{
+			const WeaponAttachment* asset;
+			const WeaponAttachmentUnique* unique;
+			const WeaponAttachmentUnique* none;
+		};
+
+		template <typename T>
+		const T* find_loaded(const XAssetType type, const T* asset)
+		{
+			return asset && asset->name && asset->name[0] == ',' ? stage::find_asset<T>(type, asset->name + 1) : asset;
+		}
+
+		const WeaponAttachmentUnique* find_unique(const WeaponVariantDef* weapon, const int index)
+		{
+			for (const auto* reference : std::span(weapon->attachmentUniques, weapon->attachmentUniques ? max_uniques : 0))
+			{
+				const auto* unique = find_loaded(ASSET_TYPE_ATTACHMENT_UNIQUE, reference);
+				if (unique && unique->cosmetics[0].attachmentIndex == index && !unique->cosmetics[1].attachmentIndex)
+				{
+					return unique;
+				}
+			}
+
+			return nullptr;
+		}
+
+		std::set<std::string> get_tags(const scr_string_t* tags)
+		{
+			std::set<std::string> names;
+			for (auto i = 0; tags && i < max_tags; i++)
+			{
+				if (tags[i])
+				{
+					names.emplace(SL_ConvertToString(static_cast<std::uint32_t>(tags[i])));
+				}
+			}
+
+			return names;
+		}
+
+		target::scr_string_t* make_tags(const std::string& name, const std::set<std::string>& tags, const std::set<std::string>& other, utils::memory::allocator& allocator)
+		{
+			constexpr auto max_changed_tags = 4u;
+			auto* result = allocator.allocate_array<target::scr_string_t>(max_changed_tags);
+			auto count = 0u;
+			for (const auto& tag : tags)
+			{
+				if (other.contains(tag))
+				{
+					continue;
+				}
+
+				if (count == max_changed_tags)
+				{
+					ZONETOOL_WARNING("Attachment \"%s\" changes more than %u tags", name.data(), max_changed_tags);
+					break;
+				}
+
+				result[count++] = static_cast<target::scr_string_t>(SL_GetString(tag.data()));
+			}
+
+			return result;
+		}
+
+		class field_list
+		{
+		public:
+			field_list(const target::WeaponDef* base, utils::memory::allocator& allocator)
+				: base_(base), allocator_(allocator)
+			{
+			}
+
+			void set(const target::WAFieldType type, const std::size_t offset, const float value)
+			{
+				this->add(type, offset, 0, target::FIELD_OP_NUMBER_SET, {.p_float = value});
+			}
+
+			void set(const target::WAFieldType type, const std::size_t offset, const std::string& name, const std::uint8_t index = 0)
+			{
+				this->add(type, offset, index, target::FIELD_OP_STRING_SET, {.string = this->allocator_.duplicate_string(name)});
+			}
+
+			void multiply(const target::WAFieldType type, const std::size_t offset, const float value)
+			{
+				if (value != 1.0f)
+				{
+					this->add(type, offset, 0, target::FIELD_OP_NUMBER_ADD_MULTIPLY, {.p_float = value}); // stock xmag
+				}
+			}
+
+			void scale(const std::size_t offset, const float value)
+			{
+				if (value != 1.0f)
+				{
+					this->set(target::WAFIELD_TYPE_FLOAT, offset, *this->get<float>(offset) * value);
+				}
+			}
+
+			void scale_time(const std::size_t offset, const float value)
+			{
+				const auto time = *this->get<int>(offset);
+				if (value != 1.0f && time)
+				{
+					this->set(target::WAFIELD_TYPE_FLOAT32, offset, std::round(static_cast<float>(time) * value));
+				}
+			}
+
+			void write(target::WeaponAttachment* result)
+			{
+				std::ranges::stable_sort(this->fields_, {}, [](const field& entry) { return std::pair(entry.offset, entry.value.index); });
+				result->numFields = static_cast<unsigned int>(this->fields_.size());
+				result->fields = this->allocator_.allocate_array<target::WAField>(this->fields_.size());
+				result->fieldOffsets = this->allocator_.allocate_array<unsigned short>(this->fields_.size());
+				for (auto i = 0u; i < this->fields_.size(); i++)
+				{
+					result->fields[i] = this->fields_[i].value;
+					result->fieldOffsets[i] = this->fields_[i].offset;
+				}
+			}
+
+		private:
+			const target::WeaponDef* base_;
+			utils::memory::allocator& allocator_;
+			std::vector<field> fields_;
+
+			template <typename T>
+			const T* get(const std::size_t offset) const
+			{
+				return reinterpret_cast<const T*>(reinterpret_cast<const char*>(this->base_) + offset);
+			}
+
+			void add(const target::WAFieldType type, const std::size_t offset, const std::uint8_t index, const target::WAFieldCode code, const target::WAFieldParm parm)
+			{
+				auto& entry = this->fields_.emplace_back();
+				entry.offset = static_cast<unsigned short>(offset);
+				entry.value.index = index;
+				entry.value.type = static_cast<unsigned char>(type);
+				entry.value.code = static_cast<unsigned char>(code);
+				entry.value.parm = parm;
+			}
+		};
+
+#define OFFSET(__name__) offsetof(target::WeaponDef, __name__)
+#define TIME_OFFSET(__name__) (offsetof(target::WeaponDef, stateTimers) + offsetof(target::StateTimers, __name__))
+
+		void convert_values(const WeaponAttachment* asset, field_list& fields)
+		{
+			fields.multiply(target::WAFIELD_TYPE_FLOAT, OFFSET(maxDamageRange), asset->damageRangeScale);
+			fields.multiply(target::WAFIELD_TYPE_FLOAT, OFFSET(minDamageRange), asset->damageRangeScale);
+			fields.multiply(target::WAFIELD_TYPE_INT, OFFSET(startAmmo), asset->clipSizeScale);
+			fields.multiply(target::WAFIELD_TYPE_INT, OFFSET(maxAmmo), asset->clipSizeScale);
+			fields.multiply(target::WAFIELD_TYPE_INT, OFFSET(clipSize), asset->clipSizeScale);
+			fields.scale(OFFSET(aimAssistRange), asset->aimAssistRangeScale);
+			fields.scale(OFFSET(aimAssistRangeAds), asset->aimAssistRangeAdsScale);
+			fields.scale(OFFSET(adsMoveSpeedScale), asset->adsMoveSpeedScale);
+			fields.scale(OFFSET(adsViewKickCenterSpeed), asset->adsViewKickCenterSpeedScale);
+			fields.scale(OFFSET(adsIdleAmount), asset->adsIdleAmountScale);
+			fields.scale(OFFSET(hipSpreadStandMin), asset->hipSpreadMinScale);
+			fields.scale(OFFSET(hipSpreadDuckedMin), asset->hipSpreadMinScale);
+			fields.scale(OFFSET(hipSpreadProneMin), asset->hipSpreadMinScale);
+			fields.scale(OFFSET(hipSpreadStandMax), asset->hipSpreadMaxScale);
+			fields.scale(OFFSET(hipSpreadSprintMax), asset->hipSpreadMaxScale);
+			fields.scale(OFFSET(hipSpreadDuckedMax), asset->hipSpreadMaxScale);
+			fields.scale(OFFSET(hipSpreadProneMax), asset->hipSpreadMaxScale);
+			fields.scale_time(OFFSET(adsTransInTime), asset->adsTransInTimeScale);
+			fields.scale_time(OFFSET(adsTransOutTime), asset->adsTransOutTimeScale);
+			fields.scale_time(TIME_OFFSET(fireTime), asset->fireTimeScale);
+			fields.scale_time(TIME_OFFSET(reloadTime), asset->reloadTimeScale);
+			fields.scale_time(TIME_OFFSET(reloadEmptyTime), asset->reloadEmptyTimeScale);
+			fields.scale_time(TIME_OFFSET(reloadAddTime), asset->reloadAddTimeScale);
+			fields.scale_time(TIME_OFFSET(reloadEmptyAddTime), asset->reloadEmptyAddTimeScale);
+
+			const auto set_changed = [&](const std::size_t offset, const float value, const float unset)
+			{
+				if (value != unset)
+				{
+					fields.set(target::WAFIELD_TYPE_FLOAT, offset, value);
+				}
+			};
+
+			constexpr auto unset_focal_length = 1000.0f;
+			if (asset->adsFocalLength1 < unset_focal_length)
+			{
+				fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(adsZoomFov), weapon::get_zoom_fov(asset->adsFocalLength1));
+			}
+
+			set_changed(OFFSET(adsZoomInFrac), asset->adsZoomInFrac, 0.0f);
+			set_changed(OFFSET(adsZoomOutFrac), asset->adsZoomOutFrac, 0.0f);
+			if (asset->adsSwayOverride)
+			{
+				constexpr auto unset_sway = -2.0f;
+				set_changed(OFFSET(adsSwayMaxAngle), asset->adsSwayMaxAngle, 0.0f);
+				set_changed(OFFSET(adsSwayLerpSpeed), asset->adsSwayLerpSpeed, 0.0f);
+				set_changed(OFFSET(adsSwayPitchScale), asset->adsSwayPitchScale, unset_sway);
+				set_changed(OFFSET(adsSwayYawScale), asset->adsSwayYawScale, unset_sway);
+				set_changed(OFFSET(adsSwayHorizScale), asset->adsSwayHorizScale, unset_sway);
+				set_changed(OFFSET(adsSwayVertScale), asset->adsSwayVertScale, unset_sway);
+			}
+
+			if (asset->silenced)
+			{
+				fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(silenced), 1.0f);
+				fields.set(target::WAFIELD_TYPE_STRING, OFFSET(fireRumble), "silencer_fire"); // stock silencer
+			}
+		}
+
+		void convert_sounds(const gun_attachment& gun, field_list& fields)
+		{
+			const auto set = [&](const std::size_t offset, const char* WeaponAttachmentUnique::* sound, const char* WeaponAttachmentUnique::* killcam_sound)
+			{
+				const std::string_view shot = gun.unique->*sound ? gun.unique->*sound : "";
+				const std::string_view killcam = gun.unique->*killcam_sound ? gun.unique->*killcam_sound : "";
+				const auto unchanged = gun.none && gun.none->*sound && shot == gun.none->*sound;
+				const std::string alias(shot.empty() || unchanged ? killcam : shot);
+				if (const auto name = sound::use(alias); !name.empty())
+				{
+					fields.set(target::WAFIELD_TYPE_SOUND, offset, name);
+				}
+			};
+
+			set(OFFSET(fireSound), &WeaponAttachmentUnique::fireSound, &WeaponAttachmentUnique::killcamStartFireSound);
+			set(OFFSET(fireSoundPlayer), &WeaponAttachmentUnique::fireSoundPlayer, &WeaponAttachmentUnique::killcamStartFireSoundPlayer);
+		}
+
+		void convert_effects(const gun_attachment& gun, field_list& fields, utils::memory::allocator& allocator)
+		{
+			const auto set = [&](const std::size_t offset, FxEffectDef* WeaponAttachmentUnique::* effect)
+			{
+				const auto* asset = gun.unique->*effect;
+				const auto* unchanged = gun.none ? gun.none->*effect : nullptr;
+				if (!asset || (unchanged && std::string_view(unchanged->name) == asset->name))
+				{
+					return;
+				}
+
+				if (const auto* converted = weapon::convert_effect(asset, allocator))
+				{
+					fields.set(target::WAFIELD_TYPE_FX, offset, converted->name);
+				}
+			};
+
+			set(OFFSET(viewFlashEffect), &WeaponAttachmentUnique::viewFlashEffect);
+			set(OFFSET(worldFlashEffect), &WeaponAttachmentUnique::worldFlashEffect);
+		}
+
+		void convert_anims(const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims, field_list& fields)
+		{
+			for (auto i = 0; gun.unique->szXAnims && i < NUM_WEAP_ANIMS; i++)
+			{
+				const auto* name = gun.unique->szXAnims[i];
+				const auto slots = name && *name ? weapon::find_slots(i) : std::vector<target::weapAnimFiles_t>{};
+				const auto converted = slots.empty() ? "" : weapon::convert_anim(i, name, anims);
+				for (const auto slot : slots)
+				{
+					const auto* current = base->szXAnims[slot];
+					if (!converted.empty() && (!current || converted != current->name))
+					{
+						fields.set(target::WAFIELD_TYPE_ANIM, OFFSET(szXAnims), converted, static_cast<std::uint8_t>(slot));
+					}
+				}
+			}
+		}
+
+#undef OFFSET
+#undef TIME_OFFSET
+
+		target::XModel* convert_model(const std::string& name, const CosmeticVariantModel& source, utils::memory::allocator& allocator)
+		{
+			if (!source.model)
+			{
+				return nullptr;
+			}
+
+			const std::string root = source.tag && *source.tag ? source.tag : "tag_weapon";
+			return weapon::convert_attached_model(name, root, {{source.model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, allocator);
+		}
+
+		target::WeaponAttachment* convert(const WeaponVariantDef* weapon, const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims,
+			utils::memory::allocator& allocator)
+		{
+			const auto name = get_name(weapon, gun.asset);
+			auto* result = allocator.allocate<target::WeaponAttachment>();
+			result->szInternalName = allocator.duplicate_string(name);
+			result->szDisplayName = gun.asset->displayName ? gun.asset->displayName : "";
+			result->type = gun.asset->attachmentType == attachment_optic ? target::ATTACHMENT_SCOPE
+				: gun.asset->attachmentType == attachment_underbarrel ? target::ATTACHMENT_UNDERBARREL : target::ATTACHMENT_OTHER;
+
+			const auto& cosmetic = gun.unique->cosmetics[0];
+			result->viewModels = allocator.allocate_array<target::XModel*>(2);
+			result->viewModels[0] = convert_model(name + "_view", cosmetic.viewModels[0], allocator);
+			result->worldModels = allocator.allocate_array<target::XModel*>(2);
+			result->worldModels[0] = convert_model(name + "_world", cosmetic.worldModels[0], allocator);
+
+			const auto hidden = get_tags(weapon->hideTags);
+			const auto changed = gun.unique->hideTags ? get_tags(gun.unique->hideTags) : hidden;
+			result->hideTags = make_tags(name, changed, hidden, allocator);
+			result->showTags = make_tags(name, hidden, changed, allocator);
+
+			field_list fields(base, allocator);
+			convert_values(gun.asset, fields);
+			convert_sounds(gun, fields);
+			convert_effects(gun, fields, allocator);
+			convert_anims(gun, base, anims, fields);
+			fields.write(result);
+			return result;
+		}
+	}
+
+	std::string get_name(const WeaponVariantDef* weapon, const WeaponAttachment* asset)
+	{
+		std::string attachment = asset->name;
+		std::string gun = weapon->baseName;
+		attachment.resize(std::min(attachment.size(), attachment.find('_')));
+		std::erase(gun, '_');
+		return attachment + gun;
+	}
+
+	std::vector<target::WeaponAttachment*> convert(const WeaponVariantDef* weapon, const target::WeaponDef* base, weapon::anim_set& anims,
+		utils::memory::allocator& allocator)
+	{
+		std::vector<target::WeaponAttachment*> converted;
+		for (auto i = 1; weapon->attachments && i < max_attachments; i++)
+		{
+			const auto* asset = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments[i]);
+			const auto* unique = asset ? find_unique(weapon, asset->attachmentIndex) : nullptr;
+			if (!asset || !unique)
+			{
+				continue;
+			}
+
+			const std::string_view name = asset->name;
+			if (name == "dw" || name.starts_with("dualoptic") || name.starts_with("gmod"))
+			{
+				ZONETOOL_WARNING("Weapon \"%s\": attachment \"%s\" is not supported", weapon->name, asset->name);
+				continue;
+			}
+
+			try
+			{
+				auto* attachment = convert(weapon, {asset, unique, find_unique(weapon, 0)}, base, anims, allocator);
+				target::weapon_attachment::dump(attachment);
+				add_csv_row("attachment", attachment->szInternalName);
+				converted.emplace_back(allocator.allocate<target::WeaponAttachment>())->szInternalName = attachment->szInternalName;
+			}
+			catch (const std::exception& e)
+			{
+				ZONETOOL_WARNING("Weapon \"%s\": attachment \"%s\" is not converted: %s", weapon->name, asset->name, e.what());
+			}
+		}
+
+		return converted;
+	}
+}

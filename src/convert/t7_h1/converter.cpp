@@ -8,6 +8,7 @@
 #include "assets/mapents.hpp"
 #include "assets/scripts.hpp"
 #include "assets/sound.hpp"
+#include "assets/weapon.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
 
@@ -98,6 +99,9 @@ namespace zonetool::convert::t7_h1
 			case source::ASSET_TYPE_FX:
 				map.effects.push_back(static_cast<const source::FxEffectDef*>(header));
 				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::add(static_cast<const source::WeaponVariantDef*>(header));
+				break;
 			case source::ASSET_TYPE_MATERIAL:
 				map.materials.push_back(static_cast<const source::Material*>(header));
 				if (std::string_view(map.materials.back()->name).starts_with("vd/"))
@@ -179,12 +183,22 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
-		void finish(const std::string& zone_name)
-		{
-			map.zone = zone_name;
-			map.map = zone_name;
+		using dump_step = std::pair<std::string_view, void(*)()>;
 
-			const std::pair<std::string_view, void(*)()> modules[]
+		std::vector<dump_step> get_modules()
+		{
+			if (!map.gfx_world && !target::weapon::is_empty())
+			{
+				return
+				{
+					{"weapons", [] { target::weapon::dump(map.zone); }},
+					{"effects", target::effects::finish},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
+			return
 			{
 				{"materials", dump_materials},
 				{"world", [] { target::gfxworld::dump(map); }},
@@ -199,9 +213,15 @@ namespace zonetool::convert::t7_h1
 				{"models", [] { target::xmodel::finish(map); }},
 				{"materials", target::material::finish},
 			};
+		}
+
+		void finish(const std::string& zone_name)
+		{
+			map.zone = zone_name;
+			map.map = zone_name;
 
 			std::string failed;
-			for (const auto& [name, dump_module] : modules)
+			for (const auto& [name, dump_module] : get_modules())
 			{
 				if (target::has_module(name))
 				{
@@ -219,7 +239,7 @@ namespace zonetool::convert::t7_h1
 			}
 
 			zonetool::iw7::converter::h1::write_csv(zone_name);
-			if (target::has_module("scripts"))
+			if (map.gfx_world && target::has_module("scripts"))
 			{
 				target::scripts::finish(map);
 			}

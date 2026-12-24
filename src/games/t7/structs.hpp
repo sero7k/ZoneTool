@@ -2841,9 +2841,10 @@ namespace zonetool::t7
 	struct CosmeticVariantModel
 	{
 		XModel* model;
-		XModel* model8;
-		const char* string10;
-		char unknown18[0x18];
+		XModel* modelAds;
+		const char* tag;
+		float offset[3];
+		float angles[3];
 	};
 
 	struct CosmeticVariant
@@ -3383,6 +3384,90 @@ namespace zonetool::t7
 	struct LaserDef;
 	struct FlameTable;
 	struct BeamDef;
+	enum weapType_t : std::int32_t
+	{
+		WEAPTYPE_BULLET = 0,
+		WEAPTYPE_GRENADE = 1,
+		WEAPTYPE_PROJECTILE = 2,
+	};
+
+	enum weapClass_t : std::int32_t
+	{
+		WEAPCLASS_RIFLE = 0,
+		WEAPCLASS_MG = 1,
+		WEAPCLASS_SMG = 2,
+		WEAPCLASS_SPREAD = 3,
+		WEAPCLASS_PISTOL = 4,
+		WEAPCLASS_GRENADE = 5,
+		WEAPCLASS_ROCKETLAUNCHER = 6,
+	};
+
+	enum playerAnimType_t : std::int32_t
+	{
+		PLAYERANIMTYPE_SNIPER = 15,
+	};
+
+	enum ImpactType : std::int32_t
+	{
+		IMPACT_TYPE_NONE = 0,
+		IMPACT_TYPE_BULLET_SMALL = 1,
+		IMPACT_TYPE_BULLET_LARGE = 2,
+		IMPACT_TYPE_BULLET_AP = 3,
+		IMPACT_TYPE_BULLET_EXPLODE = 4,
+		IMPACT_TYPE_SHOTGUN = 5,
+		IMPACT_TYPE_SHOTGUN_EXPLODE = 6,
+	};
+
+	enum weapFireType_t : std::int32_t
+	{
+		WEAPON_FIRETYPE_FULLAUTO = 0,
+		WEAPON_FIRETYPE_SINGLESHOT = 1,
+		WEAPON_FIRETYPE_BURSTFIRE = 2,
+		WEAPON_FIRETYPE_AUTOBURSTFIRE = 3,
+	};
+
+	enum weapAnimFiles_t : std::int32_t
+	{
+		WEAP_ANIM_IDLE = 1,
+		WEAP_ANIM_EMPTY_IDLE = 2,
+		WEAP_ANIM_FIRE = 4,
+		WEAP_ANIM_HOLD_FIRE = 7,
+		WEAP_ANIM_LASTSHOT = 10,
+		WEAP_ANIM_RECHAMBER = 11,
+		WEAP_ANIM_MELEE_SWIPE = 12,
+		WEAP_ANIM_MELEE_MISS = 13,
+		WEAP_ANIM_MELEE_FATAL = 21,
+		WEAP_ANIM_RELOAD = 40,
+		WEAP_ANIM_RELOAD_EMPTY = 41,
+		WEAP_ANIM_RELOAD_START = 42,
+		WEAP_ANIM_RELOAD_END = 43,
+		WEAP_ANIM_RAISE = 50,
+		WEAP_ANIM_FIRST_RAISE = 51,
+		WEAP_ANIM_DROP = 52,
+		WEAP_ANIM_ALT_RAISE = 53,
+		WEAP_ANIM_ALT_DROP = 54,
+		WEAP_ANIM_QUICK_RAISE = 57,
+		WEAP_ANIM_QUICK_DROP = 58,
+		WEAP_ANIM_EMPTY_RAISE = 59,
+		WEAP_ANIM_EMPTY_DROP = 60,
+		WEAP_ANIM_SPRINT_IN = 72,
+		WEAP_ANIM_SPRINT_LOOP = 73,
+		WEAP_ANIM_SPRINT_OUT = 74,
+		WEAP_ANIM_MANTLE_WALL_IN = 96,
+		WEAP_ANIM_MANTLE_WALL_IN_LOW = 98,
+		WEAP_ANIM_MANTLE_OVER = 100,
+		WEAP_ANIM_DETONATE = 103,
+		WEAP_ANIM_ADS_FIRE = 104,
+		WEAP_ANIM_ADS_LASTSHOT = 106,
+		WEAP_ANIM_ADS_RECHAMBER = 108,
+		WEAP_ANIM_ADS_UP = 173,
+		WEAP_ANIM_ADS_DOWN = 174,
+		WEAP_ANIM_JUMP = 177,
+		WEAP_ANIM_JUMP_LAND = 179,
+		WEAP_ANIM_WALK = 183,
+		NUM_WEAP_ANIMS = 197,
+	};
+
 	struct WeaponCamo;
 
 	struct TagFxEntry
@@ -3404,18 +3489,88 @@ namespace zonetool::t7
 	struct WeaponAttachment
 	{
 		const char* name;
-		const char* string8;
-		char unknown10[0x1C8];
-		const char* string1D8;
+		const char* displayName;
+		int attachmentIndex;
+		int attachmentType;
+		char unknown18[0x1C];
+		bool silenced;
+		bool dualMag;
+		bool laserSight;
+		bool infrared;
+		char unknown38[0x4];
+		float damageRangeScale;
+		float damageScale[6];
+		float damageRangeScales[6];
+		char unknown70[0x30];
+		float aimAssistRangeScale;
+		float aimAssistRangeAdsScale;
+		char unknownA8[0x8];
+		float adsTurnRateScalar;
+		char unknownB4[0x10];
+		float adsFocalLength1;
+		float adsFStop1;
+		float adsFocalLength2;
+		float adsFStop2;
+		float adsFocalLength3;
+		float adsFStop3;
+		float adsZoomFov1;
+		float adsZoomFov2;
+		float adsZoomFov3;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		float adsTransInTimeScale;
+		float adsTransOutTimeScale;
+		float adsRecoilReductionRate;
+		float adsRecoilReductionLimit;
+		float adsViewKickCenterSpeedScale;
+		float adsIdleAmountScale;
+		char unknown108[0x18];
+		int swayOverride;
+		float swayMaxAngle;
+		float swayLerpSpeed;
+		float swayPitchScale;
+		float swayYawScale;
+		float swayHorizScale;
+		float swayVertScale;
+		int adsSwayOverride;
+		float adsSwayMaxAngle;
+		float adsSwayLerpSpeed;
+		float adsSwayTransitionSpeed;
+		float adsSwayPitchScale;
+		float adsSwayYawScale;
+		float adsSwayHorizScale;
+		float adsSwayVertScale;
+		float adsMoveSpeedScale;
+		float adsFiringSpeedScale;
+		char unknown164[0x8];
+		float hipSpreadMinScale;
+		float hipSpreadMaxScale;
+		char unknown174[0x14];
+		float fireTimeScale;
+		float burstDelayTimeScale;
+		float reloadTimeScale;
+		float reloadEmptyTimeScale;
+		float reloadAddTimeScale;
+		float reloadEmptyAddTimeScale;
+		float reloadQuickTimeScale;
+		float reloadQuickEmptyTimeScale;
+		float reloadQuickAddTimeScale;
+		float reloadQuickEmptyAddTimeScale;
+		int perks[3];
+		char unknown1BC[0x4];
+		float clipSizeScale;
+		char unknown1C4[0x14];
+		const char* reticleWidget;
 		char unknown1E0[0x40];
 	};
 
 	struct AttachmentUniqueCosmetic
 	{
-		char unknown0[0x8];
-		AttachmentCosmeticVariant* cosmeticVariant8;
-		CosmeticVariantModel models[2];
-		CosmeticVariantModel models70[2];
+		int attachmentIndex;
+		char unknown4[0x4];
+		AttachmentCosmeticVariant* cosmeticVariant;
+		CosmeticVariantModel viewModels[2];
+		CosmeticVariantModel worldModels[2];
 		const char* stringD0;
 		const char* stringD8;
 		const char* stringE0;
@@ -3434,28 +3589,31 @@ namespace zonetool::t7
 		char unknown48[0x8];
 		const char* string50;
 		char unknown58[0x8];
-		scr_string_t* scr60;
+		scr_string_t* hideTags;
 		AttachmentUniqueCosmetic cosmetics[2];
-		XModel** models248;
-		XModel** models250;
-		const char** strings258;
-		const char** strings260;
-		char unknown268[0xF0];
-		WeaponCamo* camo358;
+		XModel** attachViewModel;
+		XModel** attachWorldModel;
+		const char** attachViewModelTag;
+		const char** attachWorldModelTag;
+		float attachViewModelOffset[5][3];
+		float attachWorldModelOffset[5][3];
+		float attachViewModelRotation[5][3];
+		float attachWorldModelRotation[5][3];
+		WeaponCamo* camo;
 		char unknown360[0x20];
 		GfxImage* image380;
 		GfxImage* image388;
 		char unknown390[0x28];
-		const char** strings3B8;
+		const char** szXAnims;
 		char unknown3C0[0x20];
-		char* unknown3E0;
+		char* locationDamageMultipliers;
 		char unknown3E8[0x38];
-		const char* string420;
-		const char* string428;
-		const char* string430;
-		const char* string438;
-		const char* string440;
-		const char* string448;
+		const char* fireSound;
+		const char* fireSoundPlayer;
+		const char* fireBurstSound;
+		const char* fireBurstSoundPlayer;
+		const char* loopFireSound;
+		const char* loopFireSoundPlayer;
 		const char* string450;
 		const char* string458;
 		const char* string460;
@@ -3466,9 +3624,9 @@ namespace zonetool::t7
 		const char* string488;
 		const char* string490;
 		const char* string498;
-		const char* string4A0;
-		const char* string4A8;
-		const char* string4B0;
+		const char* killcamStartFireSound;
+		const char* killcamStartFireSoundPlayer;
+		const char* crackSound;
 		const char* string4B8;
 		const char* string4C0;
 		const char* string4C8;
@@ -3483,13 +3641,13 @@ namespace zonetool::t7
 		const char* string510;
 		const char* string518;
 		char unknown520[0x8];
-		FxEffectDef* fx528;
-		FxEffectDef* fx530;
+		FxEffectDef* viewFlashEffect;
+		FxEffectDef* worldFlashEffect;
 		char unknown538[0x18];
-		TracerDef* tracer550;
-		TracerDef* tracer558;
-		LaserDef* laser560;
-		LaserDef* laser568;
+		TracerDef* tracerType;
+		TracerDef* enemyTracerType;
+		LaserDef* laserType;
+		LaserDef* laserTypeWorld;
 		char unknown570[0x2D0];
 	};
 
@@ -3511,13 +3669,13 @@ namespace zonetool::t7
 		XModel* handModel;
 		const char* modeName;
 		AttachmentCosmeticVariant** attachmentCosmeticVariants;
-		int playerAnimType;
-		int weaponType;
-		int weaponClass;
+		playerAnimType_t playerAnimType;
+		weapType_t weaponType;
+		weapClass_t weaponClass;
 		int penetrateType;
-		int impactType;
+		ImpactType impactType;
 		int inventoryType;
-		int fireType;
+		weapFireType_t fireType;
 		int clipType;
 		int barrelType;
 		char unknown8C[0x204];
@@ -3939,7 +4097,9 @@ namespace zonetool::t7
 		bool keepCrosshairWhenADS;
 		bool altWeaponAdsOnly;
 		bool altWeaponDisableSwitching;
-		char unknownE9D[0x6B];
+		char unknownE9D[0x5B];
+		int burstCount;
+		char unknownEFC[0xC];
 		GfxImage* killIcon;
 		int killIconRatio;
 		bool flipKillIcon;
@@ -4280,7 +4440,13 @@ namespace zonetool::t7
 		char unknown200[0x8];
 		float adsViewKickCenterSpeed;
 		float hipViewKickCenterSpeed;
-		char unknown210[0x34];
+		char unknown210[0x1C];
+		float adsFocalLength1;
+		float adsFStop1;
+		float adsFocalLength2;
+		float adsFStop2;
+		float adsFocalLength3;
+		float adsFStop3;
 		float adsZoomFov1;
 		float adsZoomFov2;
 		float adsZoomFov3;
@@ -5910,9 +6076,21 @@ namespace zonetool::t7
 	struct TracerDef
 	{
 		const char* name;
-		char unknown8[8];
+		char unknown8[0x8];
 		Material* material;
-		char unknown18[0x80];
+		int drawInterval;
+		float speed;
+		float beamLength;
+		float beamWidth;
+		float tailRadius;
+		float unknown2C;
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		float colors[5][4];
+		char unknown94[0x4];
 	};
 
 	struct WeaponCamoBaseMaterial
