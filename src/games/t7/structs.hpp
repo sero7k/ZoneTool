@@ -1807,6 +1807,12 @@ namespace zonetool::t7
 
 	enum FxElemExtraFlags : std::int32_t
 	{
+		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
+		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
+		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
+		FX_ELEM_ABOVE_WATER = 0x80,
+		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
+		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
 		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
@@ -2176,7 +2182,7 @@ namespace zonetool::t7
 		float intensity;
 		float lightRadius;
 		float lightFov;
-		float unknown24;
+		float childScale; // 0x1414FFE50
 	};
 
 	struct FxElemVisStateSample
@@ -2218,7 +2224,7 @@ namespace zonetool::t7
 		byte visStateIntervalCount;
 		byte pad_ce[2];
 		FxElemVelStateSample* velSamples;
-		void* inheritSamples;
+		FxFloatRange* inheritSamples;
 		FxElemVisStateSample* visSamples;
 		void* attSamples;
 		FxElemDefVisuals visuals;
@@ -4866,7 +4872,9 @@ namespace zonetool::t7
 
 	struct GfxInteractiveWaveWaterData
 	{
-		char unknown0[0x1C];
+		float height; // 0x141D24B30
+		float mins[3];
+		float maxs[3];
 		std::uint32_t unknown20Count;
 		char* unknown20;
 		std::uint32_t unknown30Count;

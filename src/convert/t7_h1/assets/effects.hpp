@@ -4,8 +4,17 @@
 
 namespace zonetool::t7::converter::h1::effects
 {
-	std::string use(const FxEffectDef* asset); // "" when it is not loaded
-	std::string use(const char* name);
+	struct effect_variant // BO3 picks the elements while it plays, H1 has one effect for each case
+	{
+		bool underwater{};
+		bool friendly{}; // seen by the team of the effect
+		int size_percent{100};
+
+		auto operator<=>(const effect_variant&) const = default;
+	};
+
+	std::string use(const FxEffectDef* asset, const effect_variant& variant = {}); // "" when it is not loaded
+	std::string use(const char* name, const effect_variant& variant = {});
 	void dump(const map_source& source); // the createfx scripts and the effects used so far
 	void finish(); // the effects used after dump()
 }

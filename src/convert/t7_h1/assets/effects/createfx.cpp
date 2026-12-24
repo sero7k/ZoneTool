@@ -38,6 +38,19 @@ namespace zonetool::t7::converter::h1::effects
 				create, id, make_vector(place.origin), make_vector(place.angles), id, make_seconds(delay_ms));
 		}
 
+		std::string make_loop_sounds(const placement& place, const std::vector<effect_name>& effects)
+		{
+			std::string entries;
+			const auto effect = std::ranges::find(effects, effect_key{place.effect, place.variant}, &effect_name::source);
+			for (const auto& alias : effect->loop_sounds)
+			{
+				entries += std::format("\tent = createLoopSound();\n\tent set_origin_and_angles( {}, {} );\n\tent.v[ \"soundalias\" ] = \"{}\";\n\n\n", // 0x14020C5B0
+					make_vector(place.origin), make_vector(place.angles), alias);
+			}
+
+			return entries;
+		}
+
 		std::string make_exploder_entry(const std::string& id, const placement& place, const exploder& source, const unsigned int number)
 		{
 			const auto delay = source.delay_ms > 0 ? source.delay_ms : place.delay_ms;
@@ -63,12 +76,12 @@ namespace zonetool::t7::converter::h1::effects
 			return found != renamed.end() ? found->second : mode;
 		}
 
-		std::string make_mode_effects(const std::vector<placement>& placements, const std::map<std::string, std::string>& ids)
+		std::string make_mode_effects(const std::vector<placement>& placements, const std::map<effect_key, std::string>& ids)
 		{
 			std::string script;
 			for (const auto& place : placements)
 			{
-				const auto id = ids.find(place.effect);
+				const auto id = ids.find({place.effect, place.variant});
 				if (place.game_modes.empty() || id == ids.end())
 				{
 					continue;
@@ -106,19 +119,19 @@ namespace zonetool::t7::converter::h1::effects
 		}
 	}
 
-	std::map<std::string, std::string> effect_ids(const std::vector<effect_name>& effects)
+	std::map<effect_key, std::string> effect_ids(const std::vector<effect_name>& effects)
 	{
 		const auto base_name = [](const std::string& name) { return name.substr(name.find_last_of('/') + 1); };
 		std::map<std::string, int> counts;
 		for (const auto& effect : effects)
 		{
-			counts[base_name(effect.source)]++;
+			counts[base_name(effect.source.name)]++;
 		}
 
-		std::map<std::string, std::string> ids;
+		std::map<effect_key, std::string> ids;
 		for (const auto& effect : effects)
 		{
-			auto id = base_name(effect.source);
+			auto id = base_name(effect.source.name);
 			if (counts[id] > 1 || id.size() > max_id_length)
 			{
 				id = effect.target.substr(effect.target.find('/') + 1);
@@ -170,7 +183,7 @@ namespace zonetool::t7::converter::h1::effects
 		auto count = 0, stopped = 0;
 		for (const auto& place : placements)
 		{
-			const auto id = ids.find(place.effect);
+			const auto id = ids.find({place.effect, place.variant});
 			if (id == ids.end() || !place.game_modes.empty())
 			{
 				continue;
@@ -179,7 +192,7 @@ namespace zonetool::t7::converter::h1::effects
 			const auto starts_on = place.exploders.empty() || std::ranges::any_of(place.exploders, &exploder::on_at_start);
 			if (starts_on)
 			{
-				entries += make_entry("createOneshotEffect", id->second, place, place.delay_ms) + "\n\n";
+				entries += make_entry("createOneshotEffect", id->second, place, place.delay_ms) + "\n\n" + make_loop_sounds(place, effects);
 				stopped += !place.exploders.empty();
 				count++;
 			}

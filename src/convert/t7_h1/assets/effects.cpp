@@ -3,6 +3,7 @@
 #include "effects/createfx.hpp"
 #include "effects/element.hpp"
 #include "effects/sprite_light.hpp"
+#include "sound.hpp"
 
 #include <t7_iw7/probe.hpp>
 #include <h1/assets/fxeffectdef.hpp>
@@ -12,14 +13,17 @@ namespace zonetool::t7::converter::h1::effects
 	namespace
 	{
 		constexpr auto max_name_length = 63u; // 0x14020CF10
+		constexpr auto max_elements = 64; // 0x1402FC0CC
 
-		std::unordered_map<std::string, std::string> names;
-		std::deque<const FxEffectDef*> waiting;
-		std::unordered_map<std::string, std::vector<placement>> places; // by T7 name, children included
+		std::map<effect_key, std::string> names;
+		std::deque<std::pair<const FxEffectDef*, effect_variant>> waiting;
+		std::map<effect_key, std::vector<placement>> places; // children included
 		std::unique_ptr<sprite_light> lighting;
 
-		std::string make_name(const std::string& source) // start and hash of a long name
+		std::string make_name(const std::string& effect, const effect_variant& variant) // start and hash of a long name
 		{
+			const auto source = effect + (variant.underwater ? "_in_water" : "") + (variant.friendly ? "_friendly" : "")
+				+ (variant.size_percent != 100 ? std::format("_x{}", variant.size_percent) : "");
 			const auto name = "vfx/t7/" + source;
 			if (name.size() <= max_name_length)
 			{
@@ -41,42 +45,98 @@ namespace zonetool::t7::converter::h1::effects
 			return asset->elemDefs ? asset->elemDefCountLooping + asset->elemDefCountOneShot + asset->elemDefCountEmission : 0;
 		}
 
-		std::vector<std::string> find_children(const FxEffectDef* asset)
+		std::span<const FxElemDef> elements(const FxEffectDef* asset)
 		{
-			std::vector<std::string> children;
-			const auto add = [&](const char* name)
+			return {asset->elemDefs, static_cast<std::size_t>(element_count(asset))};
+		}
+
+		std::vector<effect_key> find_children(const FxEffectDef* asset, const effect_variant& variant)
+		{
+			std::vector<effect_key> children;
+			const auto add = [&](const char* name, const effect_variant& child)
 			{
 				if (iw7::probe::name(name))
 				{
-					children.emplace_back(name);
+					children.push_back({name, child});
 				}
 			};
 
-			for (const auto& elem : std::span(asset->elemDefs, element_count(asset)))
+			for (const auto& elem : elements(asset))
 			{
-				for (auto i = 0; elem.elemType == FX_ELEM_TYPE_RUNNER && i < elem.visualCount; i++)
+				if (!is_played(&elem, variant))
 				{
-					add((elem.visualCount == 1 ? elem.visuals.instance : elem.visuals.array[i]).effectDef.name);
+					continue;
 				}
 
-				add(elem.effectOnImpact.name);
-				add(elem.effectOnDeath.name);
-				add(elem.effectEmitted.name);
+				for (auto i = 0; elem.elemType == FX_ELEM_TYPE_RUNNER && i < elem.visualCount; i++)
+				{
+					add((elem.visualCount == 1 ? elem.visuals.instance : elem.visuals.array[i]).effectDef.name, whole_size(variant));
+				}
+
+				add(elem.effectOnImpact.name, whole_size(variant));
+				add(elem.effectOnDeath.name, whole_size(variant));
+				add(elem.effectEmitted.name, child_variant(&elem, variant));
+				add(elem.effectAttached.name, child_variant(&elem, variant));
 			}
 
 			return children;
 		}
 
-		void add_place(const placement& place, const std::string& effect, std::unordered_set<std::string>& seen)
+		const FxEffectDef* find_effect(const char* name)
 		{
-			const auto* asset = seen.insert(effect).second ? iw7::find_asset<FxEffectDef>(ASSET_TYPE_FX, effect.data()) : nullptr;
-			if (!asset)
+			return iw7::probe::name(name) ? iw7::find_asset<FxEffectDef>(ASSET_TYPE_FX, name) : nullptr;
+		}
+
+		void collect_flags(const FxEffectDef* asset, int& flags, std::unordered_set<const FxEffectDef*>& seen)
+		{
+			if (!asset || !seen.insert(asset).second)
 			{
 				return;
 			}
 
-			places[effect].push_back(place);
-			for (const auto& child : find_children(asset))
+			for (const auto& elem : elements(asset))
+			{
+				flags |= elem.extraFlags;
+			}
+
+			for (const auto& underwater : {false, true})
+			{
+				for (const auto& friendly : {false, true})
+				{
+					for (const auto& child : find_children(asset, {underwater, friendly}))
+					{
+						collect_flags(find_effect(child.name.data()), flags, seen);
+					}
+				}
+			}
+		}
+
+		effect_variant find_variant(const FxEffectDef* asset, const effect_variant& wanted) // the plain one when the effect makes no difference
+		{
+			if (!wanted.underwater && !wanted.friendly)
+			{
+				return wanted;
+			}
+
+			auto flags = 0;
+			std::unordered_set<const FxEffectDef*> seen;
+			collect_flags(asset, flags, seen);
+			auto result = wanted;
+			result.underwater &= (flags & (FX_ELEM_UNDERWATER | FX_ELEM_ABOVE_WATER)) != 0;
+			result.friendly &= (flags & (FX_ELEM_DRAW_FOR_FRIENDS | FX_ELEM_DRAW_FOR_ENEMIES)) != 0;
+			return result;
+		}
+
+		void add_place(const placement& place, const effect_key& effect, std::set<effect_key>& seen)
+		{
+			const auto* asset = find_effect(effect.name.data());
+			if (!asset || !seen.insert(effect).second)
+			{
+				return;
+			}
+
+			places[{effect.name, find_variant(asset, effect.variant)}].push_back(place);
+			for (const auto& child : find_children(asset, effect.variant))
 			{
 				add_place(place, child, seen);
 			}
@@ -86,8 +146,8 @@ namespace zonetool::t7::converter::h1::effects
 		{
 			for (const auto& place : placements)
 			{
-				std::unordered_set<std::string> seen;
-				add_place(place, place.effect, seen);
+				std::set<effect_key> seen;
+				add_place(place, {place.effect, place.variant}, seen);
 			}
 		}
 
@@ -107,9 +167,9 @@ namespace zonetool::t7::converter::h1::effects
 			return static_cast<int>(size);
 		}
 
-		light_match find_light(const FxEffectDef* asset, const FxElemDef* elem)
+		light_match find_light(const FxEffectDef* asset, const effect_variant& variant, const FxElemDef* elem)
 		{
-			const auto found = places.find(asset->name);
+			const auto found = places.find({asset->name, variant});
 			const auto placed = lighting && found != places.end() && is_sprite(static_cast<FxElemType>(elem->elemType)) && elem->visSamples && elem->velSamples;
 			return placed ? lighting->match(elem, found->second) : light_match{ambient_light_scale, 0.0f};
 		}
@@ -127,27 +187,52 @@ namespace zonetool::t7::converter::h1::effects
 			return flags;
 		}
 
-		void dump_effect(const FxEffectDef* asset)
+		int copies_of_bursts(const FxEffectDef* asset)
+		{
+			constexpr auto most_copies = 8;
+			auto count = 0, bursts = 0;
+			for (const auto& elem : elements(asset))
+			{
+				const auto looping = &elem - asset->elemDefs < asset->elemDefCountLooping;
+				count += 1 + (iw7::probe::name(elem.spawnSound.sound) ? 1 : 0);
+				bursts += looping && elem.spawn.looping.spawnCount.base > 1 ? 1 : 0;
+			}
+
+			return bursts ? std::clamp((max_elements - count) / bursts, 1, most_copies) : 1;
+		}
+
+		void dump_effect(const FxEffectDef* asset, const effect_variant& variant)
 		{
 			utils::memory::allocator allocator;
 			std::vector<target::FxElemDef> elems;
 			int counts[3]{};
 			const int source_counts[3]{asset->elemDefCountLooping, asset->elemDefCountOneShot, asset->elemDefCountEmission};
+			const auto copies = copies_of_bursts(asset);
 			auto index = 0;
 			for (auto kind = 0; kind < 3; kind++)
 			{
 				for (auto i = 0; asset->elemDefs && i < source_counts[kind]; i++, index++)
 				{
 					const auto* elem = &asset->elemDefs[index];
-					const auto light = find_light(asset, elem);
-					const auto converted = convert_element({asset, elem, index, light.scale, light.level, allocator}, kind == 0);
+					if (!is_played(elem, variant))
+					{
+						continue;
+					}
+
+					const auto light = find_light(asset, variant, elem);
+					const auto converted = convert_element({asset, elem, index, light.scale, light.level, variant, copies, allocator}, kind == 0);
 					counts[kind] += static_cast<int>(converted.size());
 					elems.insert(elems.end(), converted.begin(), converted.end());
 				}
 			}
 
+			if (elems.size() > max_elements)
+			{
+				ZONETOOL_ERROR("effect \"%s\": %zu elements, H1 has %d", asset->name, elems.size(), max_elements);
+			}
+
 			target::FxEffectDef effect{};
-			effect.name = allocator.duplicate_string(names.at(asset->name));
+			effect.name = allocator.duplicate_string(names.at({asset->name, variant}));
 			effect.flags = effect_flags(elems);
 			effect.msecLoopingLife = counts[0] ? asset->msecLoopingLife : 0;
 			effect.elemDefCountLooping = counts[0];
@@ -168,24 +253,59 @@ namespace zonetool::t7::converter::h1::effects
 			add_csv_row("fx", effect.name);
 		}
 
+		void find_loops(const FxEffectDef* asset, const effect_variant& variant, std::set<std::string>& aliases, std::unordered_set<const FxEffectDef*>& seen)
+		{
+			if (!asset || !seen.insert(asset).second)
+			{
+				return;
+			}
+
+			const auto add = [&](const char* alias) // BO3 plays it again in each frame (0x1414F6080, 0x141507670)
+			{
+				const auto played = iw7::probe::name(alias) ? sound::use(alias, true) : std::nullopt;
+				if (played)
+				{
+					aliases.insert(played->name);
+				}
+			};
+
+			add(asset->loopedSound.sound);
+			for (const auto& elem : elements(asset).first(asset->elemDefs ? asset->elemDefCountLooping : 0))
+			{
+				if (!is_played(&elem, variant))
+				{
+					continue;
+				}
+
+				add(elem.followSound.sound);
+				for (auto i = 0; elem.elemType == FX_ELEM_TYPE_RUNNER && i < elem.visualCount; i++)
+				{
+					find_loops(find_effect((elem.visualCount == 1 ? elem.visuals.instance : elem.visuals.array[i]).effectDef.name), variant, aliases, seen);
+				}
+			}
+		}
+
 		std::vector<effect_name> placed_effects(const std::vector<placement>& placements)
 		{
-			std::set<std::string> used;
+			std::set<effect_key> used;
 			for (const auto& place : placements)
 			{
-				used.insert(place.effect);
+				used.insert({place.effect, place.variant});
 			}
 
 			std::vector<effect_name> result;
-			for (const auto& name : used)
+			for (const auto& key : used)
 			{
-				if (const auto converted = use(name.data()); !converted.empty())
+				if (const auto converted = use(key.name.data(), key.variant); !converted.empty())
 				{
-					result.push_back({name, converted});
+					std::set<std::string> loops;
+					std::unordered_set<const FxEffectDef*> seen;
+					find_loops(find_effect(key.name.data()), key.variant, loops, seen);
+					result.push_back({key, converted, {loops.begin(), loops.end()}});
 				}
 				else
 				{
-					ZONETOOL_WARNING("placed effect \"%s\" is not loaded", name.data());
+					ZONETOOL_WARNING("placed effect \"%s\" is not loaded", key.name.data());
 				}
 			}
 
@@ -193,23 +313,24 @@ namespace zonetool::t7::converter::h1::effects
 		}
 	}
 
-	std::string use(const FxEffectDef* asset)
+	std::string use(const FxEffectDef* asset, const effect_variant& variant)
 	{
-		return asset ? use(asset->name) : "";
+		return asset ? use(asset->name, variant) : "";
 	}
 
-	std::string use(const char* name)
+	std::string use(const char* name, const effect_variant& variant)
 	{
-		const auto* asset = iw7::probe::name(name) ? iw7::find_asset<FxEffectDef>(ASSET_TYPE_FX, name) : nullptr;
+		const auto* asset = find_effect(name);
 		if (!asset)
 		{
 			return "";
 		}
 
-		const auto [entry, added] = names.try_emplace(asset->name, make_name(asset->name));
+		const auto found = find_variant(asset, variant);
+		const auto [entry, added] = names.try_emplace({asset->name, found}, make_name(asset->name, found));
 		if (added)
 		{
-			waiting.push_back(asset);
+			waiting.emplace_back(asset, found);
 		}
 
 		return entry->second;
@@ -239,9 +360,9 @@ namespace zonetool::t7::converter::h1::effects
 		auto count = 0;
 		while (!waiting.empty())
 		{
-			const auto* asset = waiting.front();
+			const auto [asset, variant] = waiting.front();
 			waiting.pop_front();
-			dump_effect(asset);
+			dump_effect(asset, variant);
 			count++;
 		}
 
