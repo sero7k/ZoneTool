@@ -14,7 +14,8 @@ namespace zonetool::t7::converter::h1::shader_join
 	{
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
-		std::set<std::pair<std::uint32_t, std::uint32_t>> zero_constants; // buffer slot, row
+		std::optional<std::uint32_t> scene_depth;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
@@ -24,6 +25,9 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		bool emission = false; // target 3, added to the light
 		bool only_emission = false;
+		bool falloff = false;
+		bool additive = false;
+		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;
 	};
 
@@ -35,7 +39,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::map<std::uint32_t, std::uint32_t> samplers;
 		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
 		std::uint32_t constants_row = 0;
-		std::uint32_t constants_rows = 0; // with emission, the last row is its scale and its least relative scale
+		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 
 	constexpr std::uint32_t code_buffer = 2;
