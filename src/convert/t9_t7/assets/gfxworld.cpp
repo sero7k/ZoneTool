@@ -1706,7 +1706,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld \"%s\": wind %g degrees, T9 speed %g, BO3 speed %g", world.baseName, volume.windDirection, wind->speed, volume.windSpeed);
 		}
 
-		void build_settings(target::GfxWorld& world, const Districts* asset, const GfxWorld* source, utils::memory::allocator& allocator)
+		void build_settings(target::GfxWorld& world, const Districts* asset, const GfxWorld* source, const EntityList* entities, utils::memory::allocator& allocator)
 		{
 			world.lightingFlags = 4; // stock
 			world.skyDynIntensity.factor0 = 1.0f;
@@ -1754,7 +1754,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
 			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
 				source ? source->colorRecords.count : 0, display.grade_table);
-			if (const auto lut = material::dump_lut(world.baseName, display); !lut.empty())
+			if (const auto lut = material::dump_lut(world.baseName, mapents::find_lut_name(entities), display); !lut.empty())
 			{
 				auto* material = allocator.allocate<target::Material>();
 				material->info.name = allocator.duplicate_string(lut);
@@ -1873,7 +1873,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		std::ranges::copy(geometry.mins, world->mins);
 		std::ranges::copy(geometry.maxs, world->maxs);
 		sun::build(asset, terrain, map_name, light_count, entities, *world, allocator);
-		build_settings(*world, asset, source, allocator);
+		build_settings(*world, asset, source, entities, allocator);
 		build_wind(asset, *world, allocator);
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world_name);

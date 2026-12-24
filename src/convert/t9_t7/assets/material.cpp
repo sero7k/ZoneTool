@@ -1463,7 +1463,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
-	std::string dump_lut(const std::string& map_name, const image::display_settings& settings) // TODO: stock BO3 LUT material
+	std::string dump_lut(const std::string& map_name, const std::string& source_name, const image::display_settings& settings) // TODO: stock BO3 LUT material
 	{
 		const auto name = std::format("luts_{}", map_name);
 		if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
@@ -1500,7 +1500,7 @@ namespace zonetool::t9::converter::t7::material
 		converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
 		*converted->textureTable = donor->textureTable[0];
 		const GfxImage* grade = nullptr;
-		if (const auto* lut = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(xhash("lut_" + map_name)))))
+		if (const auto* lut = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, xhash_name(xhash(source_name)))))
 		{
 			for (auto i = 0; lut->textureTable && i < lut->textureCount && !grade; i++)
 			{
@@ -1510,7 +1510,7 @@ namespace zonetool::t9::converter::t7::material
 
 		if (!grade)
 		{
-			ZONETOOL_WARNING("gfxworld \"%s\": no T9 LUT material \"lut_%s\", the grade is the identity", map_name.data(), map_name.data());
+			ZONETOOL_WARNING("gfxworld \"%s\": no T9 LUT material \"%s\", the grade is the identity", map_name.data(), source_name.data());
 		}
 
 		converted->textureTable->image = make_reference<target::GfxImage>(image::dump_grade_lut(std::format("img_luts_{}", map_name), grade, settings), allocator);
