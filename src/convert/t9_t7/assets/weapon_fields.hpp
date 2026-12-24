@@ -152,6 +152,31 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 		&zonetool::t7::WeaponVariantDef::noAmmoOnDpadIcon, &zonetool::t7::WeaponVariantDef::usingLeftHandProneIK,
 	};
 
+	inline constexpr std::int32_t zonetool::t7::WeaponDef::* equipment_ints[] =
+	{
+		&zonetool::t7::WeaponDef::weaponType, &zonetool::t7::WeaponDef::offhandClass, &zonetool::t7::WeaponDef::offhandSlot,
+		&zonetool::t7::WeaponDef::reticleMinOfs, &zonetool::t7::WeaponDef::sharedAmmoCap, &zonetool::t7::WeaponDef::meleeDelay,
+		&zonetool::t7::WeaponDef::quickTossTime, &zonetool::t7::WeaponDef::meleeAltTime, &zonetool::t7::WeaponDef::fuseTime,
+		&zonetool::t7::WeaponDef::aifuseTime, &zonetool::t7::WeaponDef::projectileSpeed, &zonetool::t7::WeaponDef::projectileSpeedRelativeUp,
+		&zonetool::t7::WeaponDef::curveballMaxRadius, &zonetool::t7::WeaponDef::auxiliaryTraceCount,
+	};
+
+	inline constexpr float zonetool::t7::WeaponDef::* equipment_floats[] =
+	{
+		&zonetool::t7::WeaponDef::whizbyRange, &zonetool::t7::WeaponDef::standMoveR, &zonetool::t7::WeaponDef::standMoveU,
+		&zonetool::t7::WeaponDef::duckedMoveR, &zonetool::t7::WeaponDef::duckedMoveU, &zonetool::t7::WeaponDef::proneMoveR,
+		&zonetool::t7::WeaponDef::proneMoveU, &zonetool::t7::WeaponDef::damageToOwnerScalar, &zonetool::t7::WeaponDef::meleeChargeMinRange,
+		&zonetool::t7::WeaponDef::auxiliaryTraceRadius, &zonetool::t7::WeaponDef::vehicleProjectileDamageScalar,
+		&zonetool::t7::WeaponDef::vehicleProjectileSplashDamageScalar,
+	};
+
+	inline constexpr bool zonetool::t7::WeaponDef::* equipment_bools[] =
+	{
+		&zonetool::t7::WeaponDef::clipOnly, &zonetool::t7::WeaponDef::canUseUnderWater, &zonetool::t7::WeaponDef::waterMovement,
+		&zonetool::t7::WeaponDef::destroyableByTrophySystem, &zonetool::t7::WeaponDef::drawOffhandModelInHand, &zonetool::t7::WeaponDef::ignoresFlakJacket,
+		&zonetool::t7::WeaponDef::timedDetonation, &zonetool::t7::WeaponDef::offhandHoldIsCancelable,
+	};
+
 	inline constexpr const char* zonetool::t7::WeaponDef::* def_strings[] = // the engine reads them without a null check
 	{
 		&zonetool::t7::WeaponDef::modeName, &zonetool::t7::WeaponDef::parentWeaponName, &zonetool::t7::WeaponDef::projectileSound,

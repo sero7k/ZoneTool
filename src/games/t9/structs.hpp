@@ -5019,7 +5019,9 @@ namespace zonetool::t9
 		XHash displayName;
 		XHash name;
 		XHash ammoType;
-		char __pad1[0x458];
+		char __pad1[0x450];
+		std::int32_t offhandSlot; // lethal 1, tactical 2, health 5
+		char __pad32[0x4];
 		std::uint64_t entryCount;
 		WeaponTunablesEntry* entries;
 		char __pad2[0xB8];
@@ -5090,7 +5092,9 @@ namespace zonetool::t9
 		float lowAmmoWarningThreshold;
 		char __pad17[0x38];
 		float moveSpeedScale;
-		char __pad18[0x300];
+		char __pad18[0x2F0];
+		std::int32_t healTime;
+		char __pad33[0xC];
 		std::int32_t adsTransInTime;
 		std::int32_t adsTransOutTime;
 		char __pad19[0x30];

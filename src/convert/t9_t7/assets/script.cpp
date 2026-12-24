@@ -302,8 +302,92 @@ function get_flag_cap_indicator( flag, team )
 		}
 	}
 
+	std::string dump_healing(const std::string& weapon_name, const std::int32_t heal_time)
+	{
+		const auto source = std::format(R"(#using scripts\codescripts\struct;
+#using scripts\shared\callbacks_shared;
+#using scripts\shared\system_shared;
+
+#namespace {0};
+
+function autoexec __init__sytem__()
+{{
+	system::register( "{0}", &__init__, undefined, undefined );
+}}
+
+function __init__()
+{{
+	level.{0}_weapon = GetWeapon( "{0}" );
+	callback::on_spawned( &watch_use );
+}}
+
+function watch_use()
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self notify( "{0}_watch" );
+	self endon( "{0}_watch" );
+	while ( true )
+	{{
+		self waittill( "grenade_fire", item, weapon );
+		if ( weapon != level.{0}_weapon )
+		{{
+			continue;
+		}}
+
+		if ( isdefined( item ) )
+		{{
+			item Delete();
+		}}
+
+		self thread heal( {1} );
+	}}
+}}
+
+function stop_on_damage()
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self endon( "{0}_end" );
+	self waittill( "damage" );
+	self notify( "{0}_end" );
+}}
+
+function heal( seconds )
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self notify( "{0}_end" );
+	self endon( "{0}_end" );
+	self thread stop_on_damage();
+	rate = self.maxhealth / seconds;
+	health = self.health;
+	while ( self.health < self.maxhealth )
+	{{
+		wait 0.05;
+		health = Max( health, self.health ) + rate * 0.05;
+		self.health = Int( Min( health, self.maxhealth ) );
+	}}
+
+	self notify( "{0}_end" );
+}}
+)", weapon_name, static_cast<float>(heal_time) / 1000.0f);
+
+		const auto script = "scripts\\mp\\" + weapon_name;
+		try
+		{
+			write_script(std::format("scripts/mp/{}.gsc", weapon_name), source, xsk::arc::instance::server);
+			return script;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_ERROR("weapon script \"%s\": %s", weapon_name.data(), e.what());
+			return {};
+		}
+	}
+
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const std::string& map_name)
+		const bool has_vehicles, const std::vector<std::string>& scripts, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -319,6 +403,12 @@ function get_flag_cap_indicator( flag, team )
 		{
 			areas += std::format("\n\ttrigger = Spawn( \"trigger_radius\", ( {}, {}, {} ), 0, {}, {} );\n\ttrigger thread oob::run_oob_trigger();", area.origin[0], area.origin[1],
 				area.origin[2], area.radius, area.height);
+		}
+
+		std::string includes = areas.empty() ? "" : "#using scripts\\shared\\_oob;\n";
+		for (const auto& script : scripts)
+		{
+			includes += std::format("#using {};\n", script);
 		}
 
 		auto server = std::format(R"({6}#using scripts\codescripts\struct;
@@ -337,7 +427,7 @@ function main()
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
 			groups.empty() ? "" : "\n\thide_prop_groups();", zones, areas,
-			areas.empty() ? "" : "#using scripts\\shared\\_oob;\n");
+			includes);
 		if (!groups.empty())
 		{
 			server += make_group_script(groups, hide_group_server);

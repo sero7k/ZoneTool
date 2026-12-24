@@ -2,6 +2,7 @@
 #include "bone_names.hpp"
 #include "fx.hpp"
 #include "material.hpp"
+#include "script.hpp"
 #include "sound.hpp"
 #include "weapon.hpp"
 #include "weapon_fields.hpp"
@@ -25,6 +26,7 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto attachment_count = 64u;
 		constexpr auto attachment_unique_count = 128u;
 		constexpr auto attached_model_count = 5u;
+		constexpr auto TACTICAL_SLOT = 2; // BO3 gives slot 5 to the specialist
 
 		constexpr anim_slot anim_slots[] =
 		{
@@ -42,21 +44,22 @@ namespace zonetool::t9::converter::t7::weapon
 			{43, 177}, {45, 179}, {49, 181}, {55, 183}, // jump, land, fall, walk
 		};
 
-		stock_weapons find_class(const std::int32_t weapon_class, const std::int32_t fire_type)
+		stock_weapons find_class(const WeaponTunables& source)
 		{
 			stock_weapons result;
 			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_WEAPON))
 			{
 				const auto* weapon = static_cast<const target::WeaponVariantDef*>(header);
 				const auto* def = weapon->weapDef;
-				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == weapon_class && def->inventoryType == 0
-					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon))
+				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == source.weapClass && def->inventoryType == source.inventoryType
+					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon) && (!source.offhandSlot || def->offhandSlot == TACTICAL_SLOT)
+					&& weapon->attachmentUniques && weapon->attachmentUniques[0])
 				{
 					result.push_back(weapon);
 				}
 			}
 
-			std::ranges::stable_partition(result, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->fireType == fire_type; });
+			std::ranges::stable_partition(result, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->fireType == source.fireType; });
 			return result;
 		}
 
@@ -90,6 +93,13 @@ namespace zonetool::t9::converter::t7::weapon
 			fill(*converted.weapDef, weapon_fields::def_ints, get_def);
 			fill(*converted.weapDef, weapon_fields::def_floats, get_def);
 			fill(*converted.weapDef, weapon_fields::def_bools, get_def);
+			if (stock[0]->weapDef->offhandSlot)
+			{
+				fill(*converted.weapDef, weapon_fields::equipment_ints, get_def);
+				fill(*converted.weapDef, weapon_fields::equipment_floats, get_def);
+				fill(*converted.weapDef, weapon_fields::equipment_bools, get_def);
+			}
+
 			fill(converted, weapon_fields::variant_ints, get_variant);
 			fill(converted, weapon_fields::variant_floats, get_variant);
 			fill(converted, weapon_fields::variant_bools, get_variant);
@@ -419,7 +429,7 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 	}
 
-	bool dump(const Weapon* asset)
+	std::string dump(const Weapon* asset)
 	{
 		const auto name = xhash_name(asset->name);
 		const auto* tunables = asset->tunables;
@@ -427,14 +437,14 @@ namespace zonetool::t9::converter::t7::weapon
 		if (!tunables || !style)
 		{
 			ZONETOOL_WARNING("weapon \"%s\" has no numbers", name.data());
-			return false;
+			return {};
 		}
 
-		const auto stock = find_class(tunables->weapClass, tunables->fireType);
+		const auto stock = find_class(*tunables);
 		if (stock.empty())
 		{
-			ZONETOOL_WARNING("weapon \"%s\": BO3 has no weapon of class %d", name.data(), tunables->weapClass);
-			return false;
+			ZONETOOL_WARNING("weapon \"%s\": BO3 has no weapon of class %d, slot %d", name.data(), tunables->weapClass, tunables->offhandSlot);
+			return {};
 		}
 
 		utils::memory::allocator allocator;
@@ -467,6 +477,13 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		converted->anims = convert_anims(anims, options, allocator);
+		if (tunables->healTime) // used at once, not thrown
+		{
+			def->holdFireTime = 0;
+			def->projectileModel = def->worldModel;
+			converted->anims[6] = converted->anims[4];
+			converted->anims[7] = converted->anims[1];
+		}
 
 		converted->displayName = convert_display_name(*asset, name, allocator);
 		converted->altWeapon = "";
@@ -482,6 +499,6 @@ namespace zonetool::t9::converter::t7::weapon
 		add_run_time_asset(target::BGCACHE_WEAPON, target_name);
 		ZONETOOL_INFO("weapon \"%s\": class %d, fire type %d, damage %d to %d, clip %d, fire time %d ms, missing numbers from %zu stock weapons", target_name.data(),
 			def->weaponClass, def->fireType, def->damage, def->minDamage, converted->clipSize, def->fireTime, stock.size());
-		return true;
+		return tunables->healTime ? script::dump_healing(name, tunables->healTime) : std::string{};
 	}
 }

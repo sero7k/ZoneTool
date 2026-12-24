@@ -9,5 +9,5 @@ namespace zonetool::t9::converter::t7::weapon
 		std::uint32_t target;
 	};
 
-	bool dump(const Weapon* asset);
+	std::string dump(const Weapon* asset); // name of its script
 }
