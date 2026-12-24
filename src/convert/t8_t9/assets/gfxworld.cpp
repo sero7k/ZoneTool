@@ -65,7 +65,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 			target::StaticModelPlacement placement;
 		};
 
-		std::vector<placed_model> find_static_models(const GfxWorld* source, const ClipMap* clip_map, converted_assets& assets)
+		std::vector<placed_model> find_static_models(const GfxWorld* source, converted_assets& assets)
 		{
 			std::vector<placed_model> models;
 			const auto add = [&](const XModel* model, const target::StaticModelPlacement& placement)
@@ -84,31 +84,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 				add(source->dpvs.smodelDrawInsts[i].model, placement);
 			}
 
-			auto props = 0u;
-			for (auto i = 0u; clip_map && clip_map->dynEntDefList[0] && i < clip_map->dynEntCount[0]; i++) // TODO: physics props, they stand still here
-			{
-				const auto& prop = clip_map->dynEntDefList[0][i];
-				if (!prop.xModel)
-				{
-					continue;
-				}
-
-				target::StaticModelPlacement placement{};
-				std::ranges::copy(prop.pose.quat, placement.quat);
-				std::ranges::copy(prop.pose.origin, placement.origin);
-				placement.scale = 1.0f;
-				placement.radius = prop.xModel->radius;
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					placement.mins[axis] = placement.origin[axis] - placement.radius;
-					placement.maxs[axis] = placement.origin[axis] + placement.radius;
-				}
-
-				add(prop.xModel, placement);
-				props++;
-			}
-
-			ZONETOOL_INFO("gfxworld: %u static models and %u physics props of the T8 map", source->dpvs.smodelCount, props);
+			ZONETOOL_INFO("gfxworld: %u static models", source->dpvs.smodelCount);
 			return models;
 		}
 
@@ -136,7 +112,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 		}
 	}
 
-	target::Districts* convert(const GfxWorld* source, const ClipMap* clip_map, target::Lighting* lighting, converted_assets& assets)
+	target::Districts* convert(const GfxWorld* source, target::Lighting* lighting, converted_assets& assets)
 	{
 		auto& allocator = assets.allocator;
 		auto* world = allocator.allocate<target::GfxWorld>();
@@ -162,7 +138,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 		districts->world = world;
 		districts->districtCount = 1;
 		districts->districts = allocator.allocate<target::District>();
-		districts->districts[0].streamKeys[target::DISTRICT_STREAM_KEY_STATIC_MODELS] = make_model_stream(find_static_models(source, clip_map, assets), allocator);
+		districts->districts[0].streamKeys[target::DISTRICT_STREAM_KEY_STATIC_MODELS] = make_model_stream(find_static_models(source, assets), allocator);
 		return districts;
 	}
 }

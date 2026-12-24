@@ -1061,6 +1061,32 @@ namespace zonetool::t9::converter::t7::xmodel
 		return false;
 	}
 
+	void scale_collision(target::XModel& model, const float scale, utils::memory::allocator& allocator)
+	{
+		for (auto i = 0; scale != 1.0f && i < model.numCollSurfs; i++)
+		{
+			auto& surface = model.collSurfs[i];
+			const auto* source = surface.collTris;
+			surface.collTris = allocator.allocate_array<target::XModelCollTri>(surface.numCollTris);
+			for (auto k = 0; k < surface.numCollTris; k++)
+			{
+				auto& triangle = surface.collTris[k] = source[k];
+				triangle.plane[3] *= scale;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					triangle.svec[axis] /= scale;
+					triangle.tvec[axis] /= scale;
+				}
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				surface.mins[axis] *= scale;
+				surface.maxs[axis] *= scale;
+			}
+		}
+	}
+
 	void set_collision_reader(collision_reader reader)
 	{
 		read_collision = std::move(reader);
@@ -1257,6 +1283,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		if (physics)
 		{
 			model_physics::add_collision(*converted, parts, physics->scale, allocator);
+			if (read_collision && !converted->numCollSurfs)
+			{
+				read_collision(*converted, asset, allocator);
+				scale_collision(*converted, physics->scale, allocator);
+			}
 		}
 		else if (!skeleton && material_name.empty())
 		{

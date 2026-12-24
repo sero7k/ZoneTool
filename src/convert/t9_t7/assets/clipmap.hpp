@@ -119,6 +119,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::vector<mesh_brush> world_brushes;
 		std::vector<std::vector<mesh_brush>> submodels; // brush model 1 and up
 		std::vector<zonetool::t7::cStaticModel_t> static_models;
+		const ClipMap* props{}; // holds the dynamic models
 	};
 
 	std::vector<hull_plane> find_brush_planes(const mesh_brush& brush);

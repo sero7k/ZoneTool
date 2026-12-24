@@ -121,6 +121,7 @@ namespace zonetool::convert::t8_t7
 				middle::converter::t7::material::set_reflection(bytecode, {reflection.constant_buffers, reflection.texture_names, reflection.color_mask});
 			});
 			middle::converter::t7::image::set_exposure_ratio(1.0f);
+			middle::converter::t7::dynents::use_target_flags(true);
 			t9_t7::definition().setup(target_game_path);
 		}
 
@@ -181,15 +182,17 @@ namespace zonetool::convert::t8_t7
 			zone_entities = source::converter::t9::entities::convert(zone_entities, assets);
 			zone_triggers = source::converter::t9::entities::convert(zone_triggers, assets);
 			auto* lighting = source::converter::t9::lighting::convert(zone_lighting, zone_lights, assets);
-			auto* districts = source::converter::t9::gfxworld::convert(zone_world, zone_clip_map, lighting, assets);
+			auto* districts = source::converter::t9::gfxworld::convert(zone_world, lighting, assets);
+			zonetool::t9::ClipMap* props = nullptr;
 			if (zone_clip_map)
 			{
+				props = source::converter::t9::dynents::convert(zone_clip_map, assets);
 				for (auto i = 0u; i < zone_clip_map->numStaticModels; i++)
 				{
 					source::converter::t9::xmodel::convert(zone_clip_map->staticModelList[i].xmodel, assets);
 				}
 
-				middle::converter::t7::set_native_collision(source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, assets));
+				middle::converter::t7::set_native_collision(source::converter::t7::clipmap::convert(zone_clip_map, zone_entities, props, assets));
 			}
 
 			source::converter::t9::material::convert(source::converter::t9::resolve(source::ASSET_TYPE_MATERIAL, zone_world->lutMaterial), assets);
@@ -240,6 +243,11 @@ namespace zonetool::convert::t8_t7
 				names.try_emplace(header, middle::ASSET_TYPE_KLF, static_cast<const source::Klf*>(header)->name);
 			});
 
+			db_enum_assets(source::ASSET_TYPE_PHYSPRESET, [&](void* header)
+			{
+				names.try_emplace(header, middle::ASSET_TYPE_PHYSPRESET, xhash_name(static_cast<const source::PhysPreset*>(header)->name));
+			});
+
 			db_clear(); // the asset types of the two games have the same numbers
 			add_assets(assets, names);
 
@@ -248,6 +256,11 @@ namespace zonetool::convert::t8_t7
 			for (auto* bank : sound_banks)
 			{
 				next.dump_asset(middle::ASSET_TYPE_SOUND_BANK, bank);
+			}
+
+			if (props)
+			{
+				next.dump_asset(middle::ASSET_TYPE_COL_MAP, props);
 			}
 
 			if (effects)

@@ -2469,7 +2469,11 @@ namespace zonetool::t8
 		FxEffectDef* unknown118;
 		char unknown120[0x10];
 		PhysPreset* physPreset;
-		char unknown138[0x18];
+		std::int16_t physConstraints[4];
+		std::int32_t health;
+		std::int32_t flags; // the bits of BO3
+		std::uint32_t contents;
+		float scale;
 		XHash unknown150;
 		scr_string_t targetname;
 		ScriptBundleObject bundle;

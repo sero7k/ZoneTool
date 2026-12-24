@@ -223,7 +223,8 @@ namespace zonetool::t8::converter::t7::clipmap
 		converted.collLod = converted.meshes[converted.numLods - 1];
 	}
 
-	zonetool::t9::converter::t7::native_collision convert(const ClipMap* asset, const EntityList* entities, t9::converted_assets& assets)
+	zonetool::t9::converter::t7::native_collision convert(const ClipMap* asset, const EntityList* entities, const zonetool::t9::ClipMap* props,
+		t9::converted_assets& assets)
 	{
 		zonetool::t9::converter::t7::native_collision result;
 		for (auto i = 1u; i < asset->numSubModels; i++)
@@ -234,9 +235,10 @@ namespace zonetool::t8::converter::t7::clipmap
 		}
 
 		result.brush_entities = find_brush_entities(asset, entities, result.brush_models);
-		result.build = [asset, &assets](const std::string& map_name)
+		result.build = [asset, props, &assets](const std::string& map_name)
 		{
 			builder::collision_source source;
+			source.props = props;
 			add_triangles(asset, source);
 			add_brushes(asset, source);
 			add_static_models(asset, source, assets);

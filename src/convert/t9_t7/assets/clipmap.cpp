@@ -1726,7 +1726,7 @@ namespace zonetool::t9::converter::t7::clipmap
 
 		auto triangles = source.triangles;
 		auto materials = source.materials;
-		dynents::convert(*converted, nullptr, allocator);
+		dynents::convert(*converted, source.props, allocator);
 		return write_clip_map(converted, submodel_output, triangles, make_mesh_patches(triangles), materials, source.world_brushes, map_name, allocator);
 	}
 

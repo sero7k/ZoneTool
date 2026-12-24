@@ -21,6 +21,8 @@ namespace zonetool::t9::converter::t7::dynents
 			flag_client = 0x200,
 		};
 
+		auto has_target_flags = false;
+
 		struct counters
 		{
 			std::uint32_t props;
@@ -79,6 +81,12 @@ namespace zonetool::t9::converter::t7::dynents
 			converted.health = source.health;
 			converted.flags = flag_client | (converted.physPreset ? flag_physics : converted.destroyedxModel ? 0 : flag_breaks);
 			converted.contents = static_cast<target::contents_t>(model_physics::convert_contents(source.contents | (converted.physPreset ? contents_item_clip : 0u)));
+			if (has_target_flags)
+			{
+				converted.flags = static_cast<int>(source.flags);
+				converted.contents = static_cast<target::contents_t>(source.contents);
+			}
+
 			return true;
 		}
 
@@ -101,6 +109,11 @@ namespace zonetool::t9::converter::t7::dynents
 	std::uint32_t count(const ClipMap* clip_map)
 	{
 		return static_cast<std::uint32_t>(std::ranges::count_if(get_entries(clip_map), [](const ClipMapDynModel& entry) { return entry.dynModel != nullptr; })) + free_count;
+	}
+
+	void use_target_flags(const bool enabled)
+	{
+		has_target_flags = enabled;
 	}
 
 	void convert(target::clipMap_t& converted, const ClipMap* clip_map, utils::memory::allocator& allocator)
