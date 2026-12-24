@@ -41,6 +41,7 @@ namespace zonetool::t9::converter::t7::weapon
 			{275, 72}, {276, 73}, {277, 74}, // sprint
 			{287, 84}, {288, 85}, {289, 86}, {290, 87}, {291, 88}, {292, 89}, // crawl
 			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
+			{330, 109}, {331, 110}, {332, 111}, {333, 112}, // slide in, in from the air, loop, out
 			{385, 173}, {386, 174}, // aim up, down
 			{43, 177}, {45, 179}, {49, 181}, {55, 183}, // jump, land, fall, walk
 		};
@@ -145,6 +146,13 @@ namespace zonetool::t9::converter::t7::weapon
 			def.firstRaiseTime = source.firstRaiseTime;
 			def.emptyRaiseTime = source.emptyRaiseTime;
 			def.emptyDropTime = source.emptyDropTime;
+			def.meleeTime = source.meleeTime;
+			def.sprintInTime = source.sprintInTime;
+			def.sprintLoopTime = source.sprintLoopTime;
+			def.sprintOutTime = source.sprintOutTime;
+			def.slideInTime = source.slideInTime;
+			def.slideLoopTime = source.slideLoopTime;
+			def.slideOutTime = source.slideOutTime;
 			def.reloadAddTime = source.reloadAddTime;
 			def.reloadEmptyAddTime = source.reloadEmptyAddTime;
 			def.reloadQuickAddTime = source.reloadQuickAddTime;
