@@ -470,8 +470,13 @@ namespace zonetool::t7::converter::h1::gfxworld
 	{
 		struct ray { const char* name; float from[3]; float yaw; float pitch; };
 		std::vector<ray> rays;
-		for (auto p = 0; p < 7; p++) for (auto y = 0; y < 5; y++) rays.push_back({"tower", {-2199.25f, 216.67f, 0.0f}, -3.0f + y * 0.5f, 13.5f + p * 0.5f});
-		for (auto p = 0; p < 4; p++) for (auto y = 0; y < 5; y++) rays.push_back({"noise", {1716.0f, 506.0f, 32.0f}, 292.0f + y * 4.0f, -12.0f + p * 5.0f});
+		const auto scan = [&](const char* name, const float x, const float y, const float z, const float yaw, const float pitch, const float yaw_step, const float pitch_step, const int columns, const int rows)
+		{
+			for (auto p = 0; p < rows; p++) for (auto c = 0; c < columns; c++) rays.push_back({name, {x, y, z}, yaw + c * yaw_step, pitch + p * pitch_step});
+		};
+		scan("flagc", 1450.0f, 100.0f, 0.0f, 52.0f, -16.0f, 3.0f, 3.0f, 25, 14);
+		scan("window5", 1716.0f, 506.0f, 0.0f, 150.0f, -10.0f, 4.0f, 4.0f, 16, 12);
+		scan("poster", 1300.0f, 150.0f, 0.0f, 20.0f, -8.0f, 4.0f, 4.0f, 16, 10);
 		std::map<std::string, int> seen;
 		for (const auto& r : rays)
 		{
@@ -498,7 +503,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			std::ranges::sort(hits);
 			std::string line;
 			for (auto i = 0u; i < hits.size() && i < 3; i++) line += std::format(" | {:.0f} {}", hits[i].first, hits[i].second);
-			if (seen[line]++ == 0) ZONETOOL_INFO("RAY %s yaw %.1f pitch %.1f%s", r.name, r.yaw, r.pitch, line.data());
+			auto key = std::string(r.name); for (auto i = 0u; i < hits.size() && i < 3; i++) key += hits[i].second; if (seen[key]++ == 0) ZONETOOL_INFO("RAY %s yaw %.1f pitch %.1f%s", r.name, r.yaw, r.pitch, line.data());
 		}
 	}
 
