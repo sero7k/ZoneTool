@@ -184,28 +184,6 @@ namespace zonetool::t9::converter::t7::train
 			return graph;
 		}
 
-		std::string dump_rumble(const std::uint64_t hash)
-		{
-			const auto* source = static_cast<const RumbleInfo*>(db_find_asset(ASSET_TYPE_RUMBLE, xhash_name({hash})));
-			if (!source)
-			{
-				ZONETOOL_WARNING("train: rumble \"%s\" is not loaded", xhash_name({hash}).data());
-				return {};
-			}
-
-			utils::memory::allocator allocator;
-			auto* rumble = allocator.allocate<zonetool::t7::RumbleInfo>();
-			const auto name = xhash_name(source->name);
-			rumble->name = allocator.duplicate_string(name);
-			rumble->duration = source->duration;
-			rumble->range = source->range;
-			rumble->highRumbleGraph = convert_graph(source->highRumbleGraph, allocator);
-			rumble->lowRumbleGraph = convert_graph(source->lowRumbleGraph, allocator);
-			write_asset(zonetool::t7::ASSET_TYPE_RUMBLE, rumble, name);
-			add_run_time_asset(zonetool::t7::BGCACHE_RUMBLE, name);
-			return name;
-		}
-
 		const XModel* find_model(const std::string& name)
 		{
 			return static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(xhash_from_name(name))));
@@ -731,6 +709,28 @@ function watch_train_effects( event )
 				text.replace(at, from.size(), to);
 			}
 		}
+	}
+
+	std::string dump_rumble(const std::uint64_t hash)
+	{
+		const auto* source = static_cast<const RumbleInfo*>(db_find_asset(ASSET_TYPE_RUMBLE, xhash_name({hash})));
+		if (!source)
+		{
+			ZONETOOL_WARNING("rumble \"%s\" is not loaded", xhash_name({hash}).data());
+			return {};
+		}
+
+		utils::memory::allocator allocator;
+		auto* rumble = allocator.allocate<zonetool::t7::RumbleInfo>();
+		const auto name = xhash_name(source->name);
+		rumble->name = allocator.duplicate_string(name);
+		rumble->duration = source->duration;
+		rumble->range = source->range;
+		rumble->highRumbleGraph = convert_graph(source->highRumbleGraph, allocator);
+		rumble->lowRumbleGraph = convert_graph(source->lowRumbleGraph, allocator);
+		write_asset(zonetool::t7::ASSET_TYPE_RUMBLE, rumble, name);
+		add_run_time_asset(zonetool::t7::BGCACHE_RUMBLE, name);
+		return name;
 	}
 
 	scripts make_scripts(const EntityList* entities, const StaticLevelFxList* effects, const std::string& map_name)

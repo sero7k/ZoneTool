@@ -2159,10 +2159,11 @@ namespace zonetool::t9
 
 	struct XAnimNotify
 	{
-		XHash effect;
+		XHash effect; // or the sound
 		char __pad0[0x4];
 		std::uint32_t boneName;
-		char __pad1[0x8];
+		char __pad1[0x4];
+		scr_string_t kind;
 		float time;
 		char __pad2[0x4];
 	};
@@ -2202,8 +2203,8 @@ namespace zonetool::t9
 		std::uint64_t* values2;
 		XAnimRecord24* records3;
 		XAnimNotify* notifies;
-		XAnimRecord32* records5;
-		XAnimRecord32* records6;
+		XAnimNotify* shutdownNotifies;
+		XAnimNotify* startupNotifies;
 		XAnimExtra* extra;
 		std::uint8_t* dataByte;
 		std::uint8_t* dataByte2;
@@ -2236,11 +2237,13 @@ namespace zonetool::t9
 		char __pad4[0x2];
 		std::uint16_t numframes;
 		std::uint16_t nameCount;
-		char __pad5[0xD];
+		char __pad5[0x6];
+		bool isLooped;
+		char __pad6[0x6];
 		std::uint8_t records3Count;
-		std::uint8_t records5Count;
-		std::uint8_t records6Count;
-		char __pad6[0x8];
+		std::uint8_t shutdownNotifyCount;
+		std::uint8_t startupNotifyCount;
+		char __pad7[0x8];
 	};
 
 	struct DestructibleStageRecord

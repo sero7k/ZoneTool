@@ -75,6 +75,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::array<float, 3> angles;
 		float scale;
 		bool plays;
+		bool waits; // stays in its first shot
 	};
 
 	struct rope_anchor

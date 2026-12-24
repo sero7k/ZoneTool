@@ -38,6 +38,25 @@ namespace zonetool::t9::converter::t7::map_rules
 			{"mp_express_rm", {{{1248, 1658, -30}, 50, 150}, {{1296, 1708, -30}, 50, 150}}},
 		};
 
+		const std::unordered_map<std::string, scene_event> map_scene_events // from the T9 map scripts
+		{
+			{
+				"mp_jungle_rm",
+				{
+					{
+						"p8_fxanim_mp_jun_napalm_drop_bundle",
+						"p8_fxanim_mp_seaside_parrots_orange_flock_01_bundle",
+						"p8_fxanim_mp_seaside_parrots_orange_flock_02_bundle",
+						"p8_fxanim_mp_seaside_parrots_scarlet_flock_01_bundle",
+						"p8_fxanim_mp_seaside_parrots_scarlet_flock_02_bundle",
+						"p8_fxanim_mp_seaside_parrots_yellow_flock_01_bundle",
+						"p8_fxanim_mp_seaside_parrots_yellow_flock_02_bundle",
+					},
+					"napalm_rumble",
+				},
+			},
+		};
+
 		const std::unordered_map<std::string, std::vector<out_of_bounds_area>> map_out_of_bounds_areas // from the T9 map scripts
 		{
 			{"mp_nuketown6", {{{-735, 1592, -50}, 200, 200}}},
@@ -72,6 +91,7 @@ namespace zonetool::t9::converter::t7::map_rules
 			{"mp_village_rm", {"1251 -1009 8", "1287 -955 68", "0 105 0"}},
 		};
 
+		const scene_event* event = nullptr;
 		const moved_spawn* spawn = nullptr;
 		const std::vector<prop_group>* groups = nullptr;
 		std::vector<script_clip> clips;
@@ -94,6 +114,8 @@ namespace zonetool::t9::converter::t7::map_rules
 	{
 		const auto found = map_groups.find(map_name);
 		groups = found != map_groups.end() ? &found->second : nullptr;
+		const auto found_event = map_scene_events.find(map_name);
+		event = found_event != map_scene_events.end() ? &found_event->second : nullptr;
 		const auto moved = map_moved_spawns.find(map_name);
 		spawn = moved != map_moved_spawns.end() ? &moved->second : nullptr;
 		const auto found_clips = map_script_clips.find(map_name);
@@ -152,6 +174,16 @@ namespace zonetool::t9::converter::t7::map_rules
 	{
 		const auto found = map_out_of_bounds_areas.find(map_name);
 		return found != map_out_of_bounds_areas.end() ? found->second : std::vector<out_of_bounds_area>{};
+	}
+
+	const scene_event* find_scene_event()
+	{
+		return event;
+	}
+
+	bool is_event_scene(const std::string_view bundle)
+	{
+		return event && std::ranges::any_of(event->bundles, [bundle](const std::string& name) { return xhash_name(xhash_from_name(name)) == bundle; });
 	}
 
 	std::vector<script_clip> find_script_clips()

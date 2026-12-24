@@ -82,8 +82,8 @@ namespace zonetool::t9
 
 		reader.read_array(asset->boneNames, 3, asset->boneNameCount);
 		reader.read_array(asset->notifies, 7, asset->notifyCount);
-		reader.read_array(asset->records6, 7, asset->records6Count);
-		reader.read_array(asset->records5, 7, asset->records5Count);
+		reader.read_array(asset->startupNotifies, 7, asset->startupNotifyCount);
+		reader.read_array(asset->shutdownNotifies, 7, asset->shutdownNotifyCount);
 		reader.read_array(asset->records3, 3, asset->records3Count);
 		read_delta_part(reader, asset->deltaPart, byte_indices);
 
