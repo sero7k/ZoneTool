@@ -51,6 +51,8 @@ namespace zonetool::t9::converter::t7::image
 	unsigned int add_cookie(const std::string& name); // layer + 1, 0 without a picture
 	std::array<float, 3> get_cookie_average(const std::string& name);
 	zonetool::t7::GfxImage* dump_cookie_array(utils::memory::allocator& allocator);
+	std::string dump_texels(const std::string& name, unsigned int width, unsigned int height, const std::vector<std::uint8_t>& texels, DXGI_FORMAT format,
+		zonetool::t7::GfxImageSemantic semantic); // RGBA in linear light
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, DXGI_FORMAT format, unsigned int width, unsigned int height,
 		utils::memory::allocator& allocator);

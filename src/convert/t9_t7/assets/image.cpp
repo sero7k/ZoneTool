@@ -1494,6 +1494,33 @@ namespace zonetool::t9::converter::t7::image
 		return image;
 	}
 
+	std::string dump_texels(const std::string& name, const unsigned int width, const unsigned int height, const std::vector<std::uint8_t>& texels, const DXGI_FORMAT format,
+		const zonetool::t7::GfxImageSemantic semantic)
+	{
+		if (const auto [known, added] = converted_images.emplace(name, true); !added)
+		{
+			return name;
+		}
+
+		const DirectX::Image surface{width, height, DXGI_FORMAT_R8G8B8A8_UNORM, width * 4, texels.size(), const_cast<std::uint8_t*>(texels.data())};
+		auto image = generate_rgba8_mips(surface);
+		if (image && format != DXGI_FORMAT_R8G8B8A8_UNORM)
+		{
+			image = image_compress::compress(*image, format, DirectX::TEX_COMPRESS_DEFAULT);
+		}
+
+		utils::memory::allocator allocator;
+		auto* converted = image ? convert(name, &*image, semantic, allocator) : nullptr;
+		if (!converted)
+		{
+			ZONETOOL_ERROR("Image \"%s\" cannot be made", name.data());
+			return name;
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, converted, name);
+		return name;
+	}
+
 	std::string dump_flat_color(const std::array<float, 3>& color, const float alpha)
 	{
 		const auto size = 4u;

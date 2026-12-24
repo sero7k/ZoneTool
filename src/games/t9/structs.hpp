@@ -4470,6 +4470,22 @@ namespace zonetool::t9
 
 	static_assert(sizeof(GfxBrushModel) == 0x50);
 
+	struct GfxWorldWaves // Elfouhaily spectrum (0x7FF6E4351FE0)
+	{
+		std::uint8_t enabled;
+		std::uint32_t seed;
+		float sizes[4]; // meters
+		float windDirection; // radians
+		float upwindDamping;
+		float windSpeed; // meters per second
+		float inverseAge;
+		float amplitude;
+		float choppiness[4];
+		float timeOffset;
+	};
+
+	static_assert(sizeof(GfxWorldWaves) == 0x40);
+
 	struct GfxWorld
 	{
 		XHash name;
@@ -4501,7 +4517,8 @@ namespace zonetool::t9
 		std::uint32_t data2Size;
 		char __pad4[0x54];
 		GfxWorldVolumeList volumes;
-		char __pad5[0xC8];
+		GfxWorldWaves waves;
+		char __pad5[0x88];
 		GfxWorldRuntimeGrid runtimeGrid;
 		GfxWorldCellData cellData;
 		char __pad6[0x1010];

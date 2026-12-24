@@ -1124,16 +1124,6 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
-		float get_exposure_compensation(const LightingVolumeState& state, const float ev)
-		{
-			const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
-			const auto index = std::min(static_cast<unsigned int>(position), 254u);
-			const auto low = half_float::half_to_float(state.exposureCompensation[index]);
-			const auto high = half_float::half_to_float(state.exposureCompensation[index + 1]);
-			const auto value = low + (high - low) * (position - index);
-			return std::isfinite(value) ? value : 0.0f;
-		}
-
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // log of the light as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
@@ -1176,7 +1166,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
-			return std::exp2(ev - get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // TODO: sign from the light of 14 Cold War pictures, no asm proof
+			return std::exp2(ev - 3.0f) * 0.5f; // TODO: T9 adds a curve to it (0x7ff6e094b18d), 31 Cold War pictures of 4 maps do not show it
 		}
 
 		std::optional<std::vector<exposure::light_cube>> read_light_cubes(const LightingVolumeGroup& group)
@@ -1218,7 +1208,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto get_exposure_light = [&](const float light)
 			{
 				const auto metered = apply_meter(light, state);
-				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), 1.0f, get_look().shade_limit);
+				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), get_look().exposure, get_look().shade_limit);
 				const auto above_lowest = std::clamp(std::log2(metered / lowest_light), 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
 				return metered * std::lerp(1.0f, shade, above_lowest);
 			};
@@ -1288,7 +1278,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
-			grid.baseValue = map_light;
+			grid.baseValue = map_light * get_look().exposure;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
@@ -1967,11 +1957,8 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin - get_exposure_compensation(state, state.exposureEvMin) + meter_offset; // the probes hold the compensation
-			settings.exposureEvMax = state.exposureEvMax - get_exposure_compensation(state, state.exposureEvMax) + meter_offset;
-			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
-				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),
-				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
+			settings.exposureEvMin = state.exposureEvMin + meter_offset;
+			settings.exposureEvMax = state.exposureEvMax + std::log2(get_look().shade_limit) + meter_offset; // the probes hold the factor
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
@@ -2186,6 +2173,88 @@ namespace zonetool::t9::converter::t7::sun
 				state.outdoorTree = dummies.shadow_tree;
 			}
 		}
+	}
+
+	std::optional<sea::sea_light> get_sea_light(const Districts* asset)
+	{
+		const auto* lighting = comworld::find_lighting(asset);
+		const auto* volume = lighting && lighting->volumes && lighting->volumeCount ? &lighting->volumes[0] : nullptr;
+		const auto* source = volume ? volume->modelRefs[0].image : nullptr;
+		if (source && zonetool::t9::image::is_placeholder(source))
+		{
+			source = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(source->name)));
+		}
+
+		const auto image = source ? zonetool::t9::load_image(source) : std::nullopt;
+		if (!image || image->GetMetadata().format != DXGI_FORMAT_BC6H_UF16)
+		{
+			return {};
+		}
+
+		const auto* surface = image->GetImage(0, 0, 0);
+		for (auto level = 1u; level < image->GetMetadata().mipLevels && surface->width > 256; level++)
+		{
+			surface = image->GetImage(level, 0, 0);
+		}
+
+		const auto hazy = add_sky_haze(*surface);
+		DirectX::ScratchImage raw, texels;
+		if (!hazy || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
+			|| FAILED(DirectX::Decompress(*hazy->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		{
+			return {};
+		}
+
+		struct band
+		{
+			float from; // degrees over the horizon
+			float to;
+			rgb light{};
+			float weight = 0.0f;
+		};
+
+		const auto& picture = *texels.GetImage(0, 0, 0);
+		band ambient{0.0f, 90.0f}, sky{2.0f, 45.0f}, depth{-60.0f, -5.0f};
+		for (auto y = 0u; y < picture.height; y++)
+		{
+			const auto angle = 90.0f - (static_cast<float>(y) + 0.5f) / static_cast<float>(picture.height) * 180.0f;
+			const auto radians = angle * std::numbers::pi_v<float> / 180.0f;
+			for (auto* band : {&ambient, &sky, &depth})
+			{
+				const auto& light = band == &depth ? *raw.GetImage(0, 0, 0) : picture;
+				const auto* row = reinterpret_cast<const float*>(light.pixels + y * light.rowPitch);
+
+				if (angle < band->from || angle > band->to)
+				{
+					continue;
+				}
+
+				const auto weight = std::cos(radians) * (band == &ambient ? std::sin(radians) : 1.0f);
+				for (auto x = 0u; x < picture.width; x++)
+				{
+					for (auto c = 0; c < 3; c++)
+					{
+						band->light[c] += row[x * 4 + c] * weight;
+					}
+
+					band->weight += weight;
+				}
+			}
+		}
+
+		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
+		const auto sun_light = get_sun_light(volume->states[0]);
+		sea::sea_light result{};
+		for (auto c = 0; c < 3; c++)
+		{
+			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
+			const auto white = std::max(ambient.light[c] / ambient.weight * scale + 0.5f * sun, 0.001f); // PS_water_shore_flow_nonflat: half of the sun at any angle
+			result.sky[c] = sky.light[c] / sky.weight * scale / white;
+			result.depth[c] = depth.light[c] / depth.weight * scale / white;
+		}
+
+		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2]);
+		return result;
 	}
 
 	std::array<float, 3> get_white_balance(const Districts* asset)
