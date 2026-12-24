@@ -199,7 +199,7 @@ namespace zonetool::convert::t7_h1
 				{"effects", [] { target::effects::dump(map); }},
 				{"scripts", [] { target::scripts::dump(map); }},
 				{"sound", [] { target::sound::dump(map); }},
-				{"models", [] { target::xmodel::finish(); }},
+				{"models", [] { target::xmodel::finish(map); }},
 			};
 
 			for (const auto& [name, dump_module] : modules)
