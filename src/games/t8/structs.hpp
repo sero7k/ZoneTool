@@ -248,6 +248,8 @@ namespace zonetool::t8
 	struct GestureTable;
 	struct GfxImage;
 	struct GroupLodModel;
+	struct Sku;
+	struct Talent;
 	struct GfxBuffer;
 	struct Klf;
 	struct LabelStore;
@@ -343,14 +345,20 @@ namespace zonetool::t8
 		char __pad1[0x3];
 	};
 
+	struct StringTableString
+	{
+		const char* value;
+		const char* unknown8;
+	};
+
 	struct StringTable
 	{
 		XHash name;
 		std::int32_t columnCount;
 		std::int32_t rowCount;
-		char __pad0[0x4];
+		std::int32_t stringCount;
 		std::int32_t hashCount;
-		std::uint64_t unknown20;
+		StringTableString* strings;
 		StringTableCell* values;
 		std::int16_t* cellOrder;
 		XHash* hashes;
@@ -735,19 +743,42 @@ namespace zonetool::t8
 
 	struct StreamKey;
 
+	struct XAnimBlendTarget
+	{
+		scr_string_t name;
+		std::uint32_t unknown4;
+	};
+
+	struct XAnimBlendFrames
+	{
+		std::uint16_t count;
+		std::uint16_t* frames;
+		float (*values)[3];
+	};
+
+	struct XAnimMotionTrack
+	{
+		std::uint8_t (*samples)[0x16];
+		std::uint32_t sampleCount;
+		char unknownC[0x5C];
+	};
+
+	assert_sizeof(XAnimBlendFrames, 0x18);
+	assert_sizeof(XAnimMotionTrack, 0x68);
+
 	struct XAnim
 	{
-		void* unknown0;
+		XAnimBlendTarget* blendTargets;
 		scr_string_t* boneNames;
-		void* unknown10;
+		XAnimBlendFrames* blendFrames;
 		XAnimDeltaPart* deltaPart;
 		XAnimRecord32* records1;
-		std::uint32_t* values2;
+		std::uint64_t* values2;
 		XAnimRecord24* records3;
 		XAnimNotify* notifies;
 		XAnimNotify* records5;
 		XAnimNotify* records6;
-		void* unknown50;
+		XAnimMotionTrack* motionTrack;
 		std::uint8_t* dataByte;
 		std::uint8_t* dataByte2;
 		std::uint8_t* dataByte3;
@@ -758,7 +789,8 @@ namespace zonetool::t8
 		std::uint16_t* dataShort2;
 		std::uint8_t* indices;
 		char unknownA8[0x8];
-		StreamKey* streamKeys[2];
+		StreamKey* streamKey;
+		std::uint64_t unknownB8;
 		float framerate;
 		float frequency;
 		char unknownC8[0x8];
@@ -778,7 +810,8 @@ namespace zonetool::t8
 		std::uint16_t notifyCount;
 		std::uint16_t unknown112;
 		std::uint16_t numframes;
-		char unknown116[0xE];
+		std::uint16_t blendTargetCount;
+		char unknown118[0xC];
 		std::uint8_t records3Count;
 		std::uint8_t records5Count;
 		std::uint8_t records6Count;
@@ -1090,10 +1123,10 @@ namespace zonetool::t8
 		std::int32_t entryCount;
 		char __pad0[0x4];
 		CpuOcclusionEntry* entries;
-		std::uint64_t unknown28Count;
-		void* unknown28;
-		std::uint64_t unknown38Count;
-		void* unknown38;
+		std::uint64_t unknown20Count;
+		std::uint8_t (*unknown28)[0x28];
+		std::uint64_t unknown30Count;
+		std::uint8_t (*unknown38)[0x28];
 		std::uint64_t nameCount;
 		scr_string_t* names;
 		float (*runtimeData1)[4];
@@ -1189,6 +1222,12 @@ namespace zonetool::t8
 		std::uint32_t value;
 	};
 
+	struct MaterialDebugData
+	{
+		char unknown0[0x10];
+		std::uint8_t (*data)[0x2000];
+	};
+
 	struct MaterialDrawMethod
 	{
 		std::uint8_t unknown0;
@@ -1197,11 +1236,13 @@ namespace zonetool::t8
 		std::uint32_t methodType;
 		std::uint32_t primitiveType;
 		std::uint32_t indexCount;
-		std::uint64_t unknown10;
+		std::uint16_t unknown10;
+		std::uint8_t valueCount;
+		char unknown13[0x5];
 		MaterialShaderArgument* args;
 		std::uint64_t* values;
 		MaterialShaderSet* shaderSet;
-		std::uint64_t unknown30;
+		MaterialDebugData* debugData;
 	};
 
 	struct MaterialTechnique
@@ -1253,6 +1294,20 @@ namespace zonetool::t8
 		std::uint8_t* data;
 	};
 
+	struct MaterialImageSetEntry
+	{
+		GfxImage* image;
+		std::uint64_t unknown8;
+	};
+
+	struct MaterialImageSet
+	{
+		std::uint32_t* indices;
+		MaterialImageSetEntry* images;
+		std::uint32_t indexCount;
+		std::uint32_t imageCount;
+	};
+
 	struct Material
 	{
 		XHash name;
@@ -1260,7 +1315,8 @@ namespace zonetool::t8
 		MaterialTechniqueSet* techniqueSet;
 		MaterialTextureDef* textureTable;
 		std::uint64_t* samplerTable;
-		char unknown48[0x48];
+		std::uint64_t unknown48;
+		MaterialImageSet* imageSets[4][2];
 		MaterialPhysicalData physicalData;
 		std::uint8_t textureCount;
 		std::uint8_t samplerCount;
@@ -1476,32 +1532,21 @@ namespace zonetool::t8
 	{
 		GlassDef* def;
 		std::uint32_t index;
-		std::uint16_t clipMesh[2];
-		float origin[3];
-		float angles[3];
-		float mins[3];
-		float maxs[3];
-		float radius;
-		std::uint8_t unknown44;
+		char unknownC[0x3C];
+		bool isPlanar;
 		std::uint8_t outlineCount;
-		std::uint8_t unknown46;
-		char __pad0[0x1];
 		float (*outline)[2];
-		char unknown50[0x38];
-		char __pad1[0x8];
+		char unknown58[0x38];
 	};
 
 	struct Glasses
 	{
 		XHash name;
 		std::uint32_t entryCount;
-		char __pad0[0x4];
 		GlassEntry* entries;
-		std::uint8_t* data;
-		std::uint32_t dataSize;
-		char __pad1[0x4];
-		std::uint32_t limits[9];
-		char __pad2[0x4];
+		std::uint32_t unknown20Count;
+		std::uint8_t (*unknown28)[0x1C];
+		char unknown30[0x28];
 	};
 
 	struct StaticLevelFxTarget
@@ -2099,6 +2144,13 @@ namespace zonetool::t8
 		std::uint32_t fileDataSize;
 	};
 
+	struct SndBankBlob
+	{
+		XHash name;
+		std::uint32_t size;
+		std::uint8_t* data;
+	};
+
 	struct SndBank
 	{
 		const char* name;
@@ -2117,14 +2169,14 @@ namespace zonetool::t8
 		SndAmbient* ambients;
 		std::uint32_t scriptIdLookupCount;
 		SndDialogScriptIdLookup* scriptIdLookups;
-		std::uint32_t unknown90Count;
-		void* unknown98;
-		std::uint32_t unknownA0Count;
-		void* unknownA8;
+		std::uint32_t unknown88Count;
+		XHash (*unknown90)[3];
+		std::uint32_t unknown98Count;
+		std::uint8_t (*unknownA0)[0x28];
 		std::uint32_t musicSetCount;
 		SndMusicSet* musicSets;
-		std::uint32_t unknownC0Count;
-		void* unknownC8;
+		std::uint32_t unknownB8Count;
+		SndBankBlob* unknownC0;
 		SndBankStreamKeys streamKeys[2];
 		bool patchZone;
 	};
@@ -2380,7 +2432,7 @@ namespace zonetool::t8
 		std::int32_t fileSize;
 		std::uint8_t* file;
 		std::uint64_t unknown30;
-		std::uint64_t unknown38;
+		TTFDef* fallback;
 		std::uint8_t* runtimeData;
 		std::uint32_t runtimeSize;
 	};
@@ -2404,7 +2456,11 @@ namespace zonetool::t8
 		std::uint32_t threadGroups[3];
 		std::uint32_t argCount;
 		MaterialShaderArgument* args;
-		char unknown40[0x18];
+		std::uint16_t unknown40;
+		std::uint8_t textureCount;
+		std::uint8_t samplerCount;
+		MaterialTextureDef* textureTable;
+		std::uint64_t* samplerTable;
 	};
 
 	struct ComputeShader
@@ -2423,19 +2479,25 @@ namespace zonetool::t8
 	assert_sizeof(ShaderProgram, 0x58);
 	assert_sizeof(ComputeShader, 0x170);
 
-	struct TextureComboImage
+	struct TextureComboMaterial
 	{
-		GfxImage* image;
+		Material* material;
 		std::uint64_t index;
 	};
 
 	struct TextureComboRecord
 	{
-		GfxImage* unknown0;
-		TextureComboImage* images;
-		std::uint32_t imageCount;
+		std::uint64_t unknown0;
+		TextureComboMaterial* materials;
+		std::uint32_t materialCount;
 		GfxImage* image;
 		char unknown20[0x10];
+	};
+
+	struct TextureComboImage
+	{
+		GfxImage* image;
+		char unknown8[0x10];
 	};
 
 	struct TextureCombo
@@ -2443,7 +2505,8 @@ namespace zonetool::t8
 		XHash name;
 		TextureComboRecord* records;
 		std::uint32_t recordCount;
-		char unknown20[0x80];
+		char unknown20[0x8];
+		TextureComboImage images[5];
 	};
 
 	assert_sizeof(TextureComboRecord, 0x30);
@@ -2514,13 +2577,21 @@ namespace zonetool::t8
 		TacticalRegion* regions;
 	};
 
+	struct GameMapHashTable
+	{
+		std::uint64_t unknown0;
+		XHash hashes[2][0x8000];
+		char unknown100008[0xE0000];
+	};
+
+	assert_sizeof(GameMapHashTable, 0x1E0008);
+
 	struct GameMap
 	{
 		XHash name;
 		GameMapData data;
 		TacticalGrid* grid;
-		std::uint64_t unknown50;
-		std::uint64_t unknown58;
+		GameMapHashTable* tables[2];
 	};
 
 	assert_sizeof(GameMapEntity, 0xA8);
@@ -2722,22 +2793,6 @@ namespace zonetool::t8
 
 	assert_sizeof(AimTable, 0x330);
 
-	struct AITypeUnknownAA0Unknown0
-	{
-		XHash name;
-		XHash unknown10;
-		ScriptBundleObject unknown20;
-	};
-
-	assert_sizeof(AITypeUnknownAA0Unknown0, 0x40);
-
-	struct AITypeUnknownAA0
-	{
-		AITypeUnknownAA0Unknown0* unknown0;
-	};
-
-	assert_sizeof(AITypeUnknownAA0, 0x8);
-
 	struct AIType
 	{
 		XHash name;
@@ -2777,7 +2832,7 @@ namespace zonetool::t8
 		AimTable* unknownA88;
 		ShootTable* unknownA90;
 		ScriptBundle* unknownA98;
-		AITypeUnknownAA0 unknownAA0[5];
+		ScriptBundle* unknownAA0[5];
 		ScriptBundle* unknownAC8;
 		ScriptBundle* unknownAD0;
 		XHash unknownAD8;
@@ -4538,66 +4593,34 @@ namespace zonetool::t8
 		char unknown50[0x30];
 		ScriptBundleObject unknown80;
 		char unknownA0[0x110];
-		AITypeUnknownAA0* unknown1B0;
+		ScriptBundle** unknown1B0;
 	};
 
 	assert_sizeof(PlayerRoleTemplate, 0x1B8);
 
-	struct PlayerSoundsTableUnknown10Unknown0
-	{
-		XHash name;
-		char unknown10[0x280];
-	};
-
-	assert_sizeof(PlayerSoundsTableUnknown10Unknown0, 0x290);
-
-	struct PlayerSoundsTableUnknown10
-	{
-		PlayerSoundsTableUnknown10Unknown0* unknown0;
-	};
-
-	assert_sizeof(PlayerSoundsTableUnknown10, 0x8);
-
 	struct PlayerSoundsTable
 	{
 		XHash name;
-		PlayerSoundsTableUnknown10 unknown10[3];
+		SurfaceSoundDef* unknown10[3];
 		char unknown28[0x590];
-		PlayerSoundsTableUnknown10 unknown5B8[8];
-		PlayerSoundsTableUnknown10 unknown5F8[3];
+		SurfaceSoundDef* unknown5B8[8];
+		SurfaceSoundDef* unknown5F8[3];
 		XHash unknown610;
 		char unknown620[0x560];
-		PlayerSoundsTableUnknown10 unknownB80[8];
+		SurfaceSoundDef* unknownB80[8];
 	};
 
 	assert_sizeof(PlayerSoundsTable, 0xBC0);
-
-	struct PlayerTalentTemplateUnknown18Unknown0
-	{
-		XHash name;
-		XHash unknown10;
-		char unknown20[0xF8];
-		ScriptBundleObject unknown118;
-	};
-
-	assert_sizeof(PlayerTalentTemplateUnknown18Unknown0, 0x138);
-
-	struct PlayerTalentTemplateUnknown18
-	{
-		PlayerTalentTemplateUnknown18Unknown0* unknown0;
-	};
-
-	assert_sizeof(PlayerTalentTemplateUnknown18, 0x8);
 
 	struct PlayerTalentTemplate
 	{
 		XHash name;
 		std::uint32_t unknown18Count;
 		char unknown14[0x4];
-		PlayerTalentTemplateUnknown18* unknown18;
+		Talent** unknown18;
 		std::uint32_t unknown28Count;
 		char unknown24[0x4];
-		PlayerTalentTemplateUnknown18* unknown28;
+		Talent** unknown28;
 	};
 
 	assert_sizeof(PlayerTalentTemplate, 0x30);
@@ -4967,26 +4990,11 @@ namespace zonetool::t8
 
 	assert_sizeof(GameTypeTable, 0x28);
 
-	struct LabelStoreUnknown18Unknown0
-	{
-		XHash name;
-		char unknown10[0x8];
-	};
-
-	assert_sizeof(LabelStoreUnknown18Unknown0, 0x18);
-
-	struct LabelStoreUnknown18
-	{
-		LabelStoreUnknown18Unknown0* unknown0;
-	};
-
-	assert_sizeof(LabelStoreUnknown18, 0x8);
-
 	struct LabelStore
 	{
 		XHash name;
 		std::uint64_t unknown18Count;
-		LabelStoreUnknown18* unknown18;
+		Sku** unknown18;
 	};
 
 	assert_sizeof(LabelStore, 0x20);
@@ -5246,34 +5254,19 @@ namespace zonetool::t8
 
 	assert_sizeof(BulletPenetration, 0x1F0);
 
-	struct CgMediaTableUnknown10Unknown0
-	{
-		XHash name;
-		PlayerSoundsTableUnknown10 unknown10[8];
-	};
-
-	assert_sizeof(CgMediaTableUnknown10Unknown0, 0x50);
-
-	struct CgMediaTableUnknown10
-	{
-		CgMediaTableUnknown10Unknown0* unknown0;
-	};
-
-	assert_sizeof(CgMediaTableUnknown10, 0x8);
-
 	struct CgMediaTable
 	{
 		XHash name;
-		CgMediaTableUnknown10 unknown10[4];
-		CgMediaTableUnknown10 unknown30[4];
-		CgMediaTableUnknown10 unknown50[4];
-		CgMediaTableUnknown10 unknown70[4];
-		CgMediaTableUnknown10 unknown90[4];
-		CgMediaTableUnknown10 unknownB0[4];
-		CgMediaTableUnknown10 unknownD0[4];
-		CgMediaTableUnknown10 unknownF0[4];
-		CgMediaTableUnknown10 unknown110[4];
-		CgMediaTableUnknown10 unknown130[4];
+		FootstepTable* unknown10[4];
+		FootstepTable* unknown30[4];
+		FootstepTable* unknown50[4];
+		FootstepTable* unknown70[4];
+		FootstepTable* unknown90[4];
+		FootstepTable* unknownB0[4];
+		FootstepTable* unknownD0[4];
+		FootstepTable* unknownF0[4];
+		FootstepTable* unknown110[4];
+		FootstepTable* unknown130[4];
 		SurfaceSoundDef* unknown150;
 		SurfaceSoundDef* unknown158;
 		Material* unknown160;
@@ -5494,7 +5487,7 @@ namespace zonetool::t8
 	struct FootstepTable
 	{
 		XHash name;
-		PlayerSoundsTableUnknown10 unknown10[8];
+		SurfaceSoundDef* unknown10[8];
 	};
 
 	assert_sizeof(FootstepTable, 0x50);
@@ -5767,7 +5760,7 @@ namespace zonetool::t8
 		XHash name;
 		scr_string_t unknown10;
 		std::uint32_t unknown18Count;
-		AITypeUnknownAA0* unknown18;
+		ScriptBundle** unknown18;
 	};
 
 	assert_sizeof(ScriptBundleList, 0x20);
@@ -6752,20 +6745,12 @@ namespace zonetool::t8
 
 	assert_sizeof(GestureTable, 0x68);
 
-	struct SharedWeaponSoundsUnknown20
-	{
-		XHash name;
-		char unknown10[0x480];
-	};
-
-	assert_sizeof(SharedWeaponSoundsUnknown20, 0x490);
-
 	struct SharedWeaponSounds
 	{
 		XHash name;
 		SurfaceSoundDef* unknown10;
 		SurfaceSoundDef* unknown18;
-		SharedWeaponSoundsUnknown20* unknown20[9];
+		EntitySoundImpacts* unknown20[9];
 		char unknown68[0x1C0];
 	};
 

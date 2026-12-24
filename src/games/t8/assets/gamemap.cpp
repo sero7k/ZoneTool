@@ -42,7 +42,7 @@ namespace zonetool::t8
 	void game_map::read(zone_reader& reader, GameMap* asset)
 	{
 		auto& data = asset->data;
-		check_layout(reader, *asset, {&data.entities, &data.runtimeData, &data.data, &data.links, &asset->grid});
+		check_layout(reader, *asset, {&data.entities, &data.runtimeData, &data.data, &data.links, &asset->grid, &asset->tables[0], &asset->tables[1]});
 
 		const auto entity_count = data.entityCount + 0x80;
 		const auto entities = reader.read_array(data.entities, 7, entity_count);
@@ -59,5 +59,10 @@ namespace zonetool::t8
 
 		read_links(reader, data.links, data.linkCount);
 		read_grid(reader, asset->grid);
+
+		for (auto& table : asset->tables)
+		{
+			reader.read_array(table, 7);
+		}
 	}
 }

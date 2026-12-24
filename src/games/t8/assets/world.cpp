@@ -42,11 +42,11 @@ namespace zonetool::t8
 			check_layout(reader, entries[i], {&entries[i].vertices, &entries[i].indices, &entries[i].planes});
 			reader.read_array(entries[i].vertices, 3, entries[i].vertexCount);
 			reader.read_array(entries[i].indices, 3, entries[i].indexCount);
-			reader.read_array(entries[i].planes, 3, entries[i].planeCount);
+			reader.read_array(entries[i].planes, 15, entries[i].planeCount);
 		}
 
-		require_empty("unknown28", asset->unknown28Count, asset->unknown28);
-		require_empty("unknown38", asset->unknown38Count, asset->unknown38);
+		reader.read_array(asset->unknown28, 7, asset->unknown20Count);
+		reader.read_array(asset->unknown38, 7, asset->unknown30Count);
 		reader.read_array(asset->names, 3, asset->nameCount);
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);
@@ -60,7 +60,7 @@ namespace zonetool::t8
 
 	void glasses::read(zone_reader& reader, Glasses* asset)
 	{
-		check_layout(reader, *asset, {&asset->entries, &asset->data});
+		check_layout(reader, *asset, {&asset->entries, &asset->unknown28});
 		const auto entries = reader.read_array(asset->entries, 7, asset->entryCount);
 		for (auto i = 0u; entries && i < asset->entryCount; i++)
 		{
@@ -82,9 +82,7 @@ namespace zonetool::t8
 			reader.read_array(entries[i].outline, 3, entries[i].outlineCount);
 		}
 
-		reader.push_stream(XFILE_BLOCK_MEMMAPPED);
-		reader.read_array(asset->data, 0, asset->dataSize);
-		reader.pop_stream();
+		reader.read_array(asset->unknown28, 3, asset->unknown20Count);
 	}
 
 	void static_level_fx_list::read(zone_reader& reader, StaticLevelFxList* asset)

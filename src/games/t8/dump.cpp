@@ -264,7 +264,17 @@ namespace zonetool::t8
 
 	void verify_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 	{
-		read_assets(*open_zone(zone_path));
+		const auto zone = open_zone(zone_path);
+		read_assets(*zone);
+
+		for (auto block = static_cast<std::uint8_t>(XFILE_BLOCK_VIRTUAL); block < XFILE_BLOCK_MEMMAPPED; block++)
+		{
+			const auto position = zone->reader->block_position(block);
+			if (position != zone->file.block_sizes[block])
+			{
+				throw std::runtime_error(std::format("block {} holds 0x{:X} of 0x{:X} bytes", block, position, zone->file.block_sizes[block]));
+			}
+		}
 	}
 
 	std::string list_zone([[maybe_unused]] const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)

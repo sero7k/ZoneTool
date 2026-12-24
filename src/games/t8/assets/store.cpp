@@ -69,7 +69,7 @@ namespace zonetool::t8
 		const auto unknown18 = reader.read_array(asset->unknown18, 7, asset->unknown18Count);
 		for (auto i = 0ull; unknown18 && i < asset->unknown18Count; i++)
 		{
-			reader.read_array(unknown18[i].unknown0, 7);
+			reader.read_asset(ASSET_TYPE_SKU, unknown18[i]);
 		}
 	}
 

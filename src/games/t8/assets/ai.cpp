@@ -6,14 +6,6 @@ namespace zonetool::t8
 {
 	namespace
 	{
-		void read_ai_type_unknown_aa0(zone_reader& reader, AITypeUnknownAA0& value)
-		{
-			if (const auto unknown0 = reader.read_array(value.unknown0, 7))
-			{
-				read_script_bundle_object(reader, unknown0->unknown20);
-			}
-		}
-
 		void read_anim_selector_table_unknown10(zone_reader& reader, AnimSelectorTableUnknown10& value)
 		{
 			reader.read_array(value.unknown10, 7, value.unknown10Count);
@@ -68,7 +60,7 @@ namespace zonetool::t8
 		reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->unknownA98);
 		for (auto& entry : asset->unknownAA0)
 		{
-			read_ai_type_unknown_aa0(reader, entry);
+			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, entry);
 		}
 		reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->unknownAC8);
 		reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, asset->unknownAD0);

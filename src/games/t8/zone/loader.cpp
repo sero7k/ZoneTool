@@ -106,6 +106,11 @@ namespace zonetool::t8
 			return std::format("{} \"{}\"", type_to_string(asset.type), get_asset_name(asset.type, asset.header));
 		}
 
+		bool stays_in_block(const std::int32_t type)
+		{
+			return type == ASSET_TYPE_NAVMESH || type == ASSET_TYPE_NAVVOLUME || type == ASSET_TYPE_FXLIBRARYVOLUME;
+		}
+
 		void read_inline_asset(loaded_zone& zone, const std::int32_t type, void** field, void** insert_slot)
 		{
 			if (type < 0 || type >= ASSET_TYPE_COUNT || !asset_sizes[type])
@@ -118,7 +123,8 @@ namespace zonetool::t8
 			const auto& loader = asset_loaders()[type];
 
 			reader.push_asset();
-			reader.align(7);
+			reader.push_stream(stays_in_block(type) ? XFILE_BLOCK_VIRTUAL : reader.current_stream());
+			reader.align(type == ASSET_TYPE_FXLIBRARYVOLUME ? 15 : 7);
 			const auto position = zone.file.payload.size() - reader.remaining();
 			const auto data = reader.read_bytes(asset_sizes[type]);
 			if (!loader.read && has_inline_pointers(reader, data, asset_sizes[type]))
@@ -147,6 +153,7 @@ namespace zonetool::t8
 
 			const auto header = static_cast<void*>(reader.allocate<std::uint8_t>(asset_sizes[type]));
 			std::memcpy(header, data, asset_sizes[type]);
+			reader.pop_stream();
 			zone.assets.emplace_back(asset_type, header);
 
 			*field = header;

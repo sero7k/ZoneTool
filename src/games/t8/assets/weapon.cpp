@@ -180,7 +180,7 @@ namespace zonetool::t8
 		reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, asset->unknown18);
 		for (auto& pointer : asset->unknown20)
 		{
-			reader.read_array(pointer, 7);
+			reader.read_asset(ASSET_TYPE_ENTITYSOUNDIMPACTS, pointer);
 		}
 	}
 

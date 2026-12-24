@@ -24,18 +24,23 @@ namespace zonetool::t8
 			}
 
 			reader.read_array(shader_set->layout, 7);
-			for (auto& program : shader_set->programs)
+			for (const auto stage : {0, 3, 1, 2, 4, 5})
 			{
-				read_program(reader, program);
+				read_program(reader, shader_set->programs[stage]);
 			}
 			reader.read_array(shader_set->info, 7);
 		}
 
 		void read_draw_method(zone_reader& reader, MaterialDrawMethod& method)
 		{
-			check_layout(reader, method, {&method.args, &method.shaderSet});
 			reader.read_array(method.args, 3, method.argCounts[0] + method.argCounts[1]);
+			reader.read_array(method.values, 3, method.valueCount);
 			read_shader_set(reader, method.shaderSet);
+
+			if (const auto debug_data = reader.read_array(method.debugData, 7))
+			{
+				reader.read_array(debug_data->data, 0);
+			}
 		}
 	}
 

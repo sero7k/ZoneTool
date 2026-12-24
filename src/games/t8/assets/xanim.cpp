@@ -81,7 +81,7 @@ namespace zonetool::t8
 	{
 		check_layout(reader, *asset, {&asset->boneNames, &asset->deltaPart, &asset->records1, &asset->values2, &asset->records3, &asset->notifies,
 			&asset->records5, &asset->records6, &asset->dataByte, &asset->dataByte2, &asset->dataByte3, &asset->dataInt, &asset->dataInt2,
-			&asset->dataShort, &asset->dataShort2, &asset->indices});
+			&asset->dataShort, &asset->dataShort2, &asset->indices, &asset->motionTrack, &asset->blendFrames, &asset->blendTargets, &asset->streamKey});
 
 		const auto byte_indices = asset->numframes < 0x100;
 
@@ -103,6 +103,21 @@ namespace zonetool::t8
 		reader.read_stream(asset->indices, byte_indices ? 0 : 1, byte_indices ? 1 : sizeof(std::uint16_t), asset->indexCount);
 		reader.read_array(asset->values2, 3, asset->values2Count);
 		reader.read_array(asset->records1, 3, asset->records1Count);
+
+		if (const auto track = reader.read_array(asset->motionTrack, 7))
+		{
+			reader.read_array(track->samples, 1, track->sampleCount);
+		}
+
+		const auto blend_frames = reader.read_array(asset->blendFrames, 7, asset->blendTargetCount);
+		for (auto i = 0u; blend_frames && i < asset->blendTargetCount; i++)
+		{
+			reader.read_array(blend_frames[i].frames, 1, blend_frames[i].count);
+			reader.read_array(blend_frames[i].values, 3, blend_frames[i].count);
+		}
+
+		reader.read_array(asset->blendTargets, 3, asset->blendTargetCount);
+		reader.read_asset(ASSET_TYPE_STREAMKEY, asset->streamKey);
 	}
 
 	void xcam::read(zone_reader& reader, XCam* asset)

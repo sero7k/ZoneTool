@@ -23,7 +23,14 @@ namespace zonetool::t8
 
 	void string_table::read(zone_reader& reader, StringTable* asset)
 	{
-		check_layout(reader, *asset, {&asset->values, &asset->cellOrder, &asset->hashes});
+		check_layout(reader, *asset, {&asset->strings, &asset->values, &asset->cellOrder, &asset->hashes});
+
+		const auto strings = reader.read_array(asset->strings, 7, asset->stringCount);
+		for (auto i = 0; strings && i < asset->stringCount; i++)
+		{
+			reader.read_string(strings[i].value);
+			reader.read_string(strings[i].unknown8);
+		}
 
 		const auto cell_count = asset->columnCount * asset->rowCount;
 		const auto values = reader.read_array(asset->values, 7, cell_count);
@@ -124,22 +131,6 @@ namespace zonetool::t8
 			}
 		}
 
-		void read_player_sounds_table_unknown10(zone_reader& reader, PlayerSoundsTableUnknown10& value)
-		{
-			reader.read_array(value.unknown0, 7);
-		}
-
-		void read_cg_media_table_unknown10(zone_reader& reader, CgMediaTableUnknown10& value)
-		{
-			if (const auto unknown0 = reader.read_array(value.unknown0, 7))
-			{
-				for (auto& entry : unknown0->unknown10)
-				{
-					read_player_sounds_table_unknown10(reader, entry);
-				}
-			}
-		}
-
 		void read_d_log_event_unknown40_unknown10(zone_reader& reader, DLogEventUnknown40Unknown10& value)
 		{
 			reader.read_string(value.unknown10);
@@ -216,13 +207,6 @@ namespace zonetool::t8
 			read_script_bundle_object(reader, value.unknown118);
 		}
 
-		void read_ai_type_unknown_aa0(zone_reader& reader, AITypeUnknownAA0& value)
-		{
-			if (const auto unknown0 = reader.read_array(value.unknown0, 7))
-			{
-				read_script_bundle_object(reader, unknown0->unknown20);
-			}
-		}
 	}
 
 	void arena_seasons::read(zone_reader& reader, ArenaSeasons* asset)
@@ -257,43 +241,43 @@ namespace zonetool::t8
 	{
 		for (auto& entry : asset->unknown10)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown30)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown50)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown70)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown90)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknownB0)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknownD0)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknownF0)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown110)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		for (auto& entry : asset->unknown130)
 		{
-			read_cg_media_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_FOOTSTEPTABLE, entry);
 		}
 		reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, asset->unknown150);
 		reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, asset->unknown158);
@@ -455,7 +439,7 @@ namespace zonetool::t8
 	{
 		for (auto& entry : asset->unknown10)
 		{
-			read_player_sounds_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, entry);
 		}
 	}
 
@@ -540,7 +524,7 @@ namespace zonetool::t8
 		const auto unknown18 = reader.read_array(asset->unknown18, 7, asset->unknown18Count);
 		for (auto i = 0ull; unknown18 && i < asset->unknown18Count; i++)
 		{
-			read_ai_type_unknown_aa0(reader, unknown18[i]);
+			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, unknown18[i]);
 		}
 	}
 }

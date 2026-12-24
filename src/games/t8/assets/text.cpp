@@ -6,7 +6,8 @@ namespace zonetool::t8
 {
 	void ttf::read(zone_reader& reader, TTFDef* asset)
 	{
-		check_layout(reader, *asset, {&asset->file, &asset->runtimeData});
+		check_layout(reader, *asset, {&asset->file, &asset->runtimeData, &asset->fallback});
+		reader.read_asset(ASSET_TYPE_TTF, asset->fallback);
 		reader.read_array(asset->file, 15, asset->fileSize + 1);
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);

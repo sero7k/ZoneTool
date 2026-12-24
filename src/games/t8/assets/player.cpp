@@ -102,27 +102,6 @@ namespace zonetool::t8
 			}
 		}
 
-		void read_ai_type_unknown_aa0(zone_reader& reader, AITypeUnknownAA0& value)
-		{
-			if (const auto unknown0 = reader.read_array(value.unknown0, 7))
-			{
-				read_script_bundle_object(reader, unknown0->unknown20);
-			}
-		}
-
-		void read_player_sounds_table_unknown10(zone_reader& reader, PlayerSoundsTableUnknown10& value)
-		{
-			reader.read_array(value.unknown0, 7);
-		}
-
-		void read_player_talent_template_unknown18(zone_reader& reader, PlayerTalentTemplateUnknown18& value)
-		{
-			if (const auto unknown0 = reader.read_array(value.unknown0, 7))
-			{
-				read_script_bundle_object(reader, unknown0->unknown118);
-			}
-		}
-
 		void read_spray_or_gesture_item_unknown20_unknown18(zone_reader& reader, SprayOrGestureItemUnknown20Unknown18& value)
 		{
 			reader.read_asset(ASSET_TYPE_GESTURE, value.unknown0);
@@ -360,7 +339,7 @@ namespace zonetool::t8
 		const auto unknown1_b0 = reader.read_array(asset->unknown1B0, 7, 4);
 		for (auto i = 0ull; unknown1_b0 && i < 4; i++)
 		{
-			read_ai_type_unknown_aa0(reader, unknown1_b0[i]);
+			reader.read_asset(ASSET_TYPE_SCRIPTBUNDLE, unknown1_b0[i]);
 		}
 	}
 
@@ -368,19 +347,19 @@ namespace zonetool::t8
 	{
 		for (auto& entry : asset->unknown10)
 		{
-			read_player_sounds_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, entry);
 		}
 		for (auto& entry : asset->unknown5B8)
 		{
-			read_player_sounds_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, entry);
 		}
 		for (auto& entry : asset->unknown5F8)
 		{
-			read_player_sounds_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, entry);
 		}
 		for (auto& entry : asset->unknownB80)
 		{
-			read_player_sounds_table_unknown10(reader, entry);
+			reader.read_asset(ASSET_TYPE_SURFACESOUNDDEF, entry);
 		}
 	}
 
@@ -389,13 +368,13 @@ namespace zonetool::t8
 		const auto unknown18 = reader.read_array(asset->unknown18, 7, asset->unknown18Count);
 		for (auto i = 0ull; unknown18 && i < asset->unknown18Count; i++)
 		{
-			read_player_talent_template_unknown18(reader, unknown18[i]);
+			reader.read_asset(ASSET_TYPE_TALENT, unknown18[i]);
 		}
 
 		const auto unknown28 = reader.read_array(asset->unknown28, 7, asset->unknown28Count);
 		for (auto i = 0ull; unknown28 && i < asset->unknown28Count; i++)
 		{
-			read_player_talent_template_unknown18(reader, unknown28[i]);
+			reader.read_asset(ASSET_TYPE_TALENT, unknown28[i]);
 		}
 	}
 

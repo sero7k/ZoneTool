@@ -33,8 +33,8 @@ namespace zonetool::t8
 	void sound_bank::read(zone_reader& reader, SndBank* asset)
 	{
 		check_layout(reader, *asset, {&asset->name, &asset->zone, &asset->gameLanguage, &asset->soundLanguage, &asset->aliases,
-			&asset->aliasIndex, &asset->reverbs, &asset->ducks, &asset->ambients, &asset->scriptIdLookups, &asset->unknown98,
-			&asset->unknownA8, &asset->musicSets, &asset->unknownC8, &asset->streamKeys[0].streamKey, &asset->streamKeys[0].data,
+			&asset->aliasIndex, &asset->reverbs, &asset->ducks, &asset->ambients, &asset->scriptIdLookups, &asset->unknown90,
+			&asset->unknownA0, &asset->musicSets, &asset->unknownC0, &asset->streamKeys[0].streamKey, &asset->streamKeys[0].data,
 			&asset->streamKeys[0].fileKey, &asset->streamKeys[0].fileData, &asset->streamKeys[1].streamKey, &asset->streamKeys[1].data,
 			&asset->streamKeys[1].fileKey, &asset->streamKeys[1].fileData});
 
@@ -61,9 +61,9 @@ namespace zonetool::t8
 		for (auto i = 0u; ducks && i < asset->duckCount; i++)
 		{
 			check_layout(reader, ducks[i], {&ducks[i].attenuation, &ducks[i].filter, &ducks[i].unknown98});
-			reader.read_array(ducks[i].attenuation, 15, 64);
-			reader.read_array(ducks[i].filter, 15, 64);
-			reader.read_array(ducks[i].unknown98, 15, 64);
+			reader.read_array(ducks[i].attenuation, 31, 64);
+			reader.read_array(ducks[i].filter, 31, 64);
+			reader.read_array(ducks[i].unknown98, 31, 64);
 		}
 
 		const auto ambients = reader.read_array(asset->ambients, 7, asset->ambientCount);
@@ -73,10 +73,15 @@ namespace zonetool::t8
 		}
 
 		reader.read_array(asset->scriptIdLookups, 7, asset->scriptIdLookupCount);
-		require_empty("unknown98", asset->unknown90Count, asset->unknown98);
-		require_empty("unknownA8", asset->unknownA0Count, asset->unknownA8);
+		reader.read_array(asset->unknown90, 7, asset->unknown88Count);
+		reader.read_array(asset->unknownA0, 7, asset->unknown98Count);
 		read_music_sets(reader, asset);
-		require_empty("unknownC8", asset->unknownC0Count, asset->unknownC8);
+
+		const auto blobs = reader.read_array(asset->unknownC0, 7, asset->unknownB8Count);
+		for (auto i = 0u; blobs && i < asset->unknownB8Count; i++)
+		{
+			reader.read_array(blobs[i].data, 15, blobs[i].size);
+		}
 
 		for (auto& keys : asset->streamKeys)
 		{

@@ -124,7 +124,7 @@ namespace zonetool::t8
 			&asset->recordBuffer.data, &asset->image});
 		reader.read_string(asset->name);
 
-		const auto entries = reader.read_array(asset->entries, 7, asset->entryCount);
+		const auto entries = reader.read_array(asset->entries, 15, asset->entryCount);
 		for (auto i = 0u; entries && i < asset->entryCount; i++)
 		{
 			reader.read_string(entries[i].name);
