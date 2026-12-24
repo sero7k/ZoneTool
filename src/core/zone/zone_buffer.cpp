@@ -199,6 +199,7 @@ namespace zonetool
 
 		if (!this->writes_file_bytes())
 		{
+			this->ensure_committed(std::min(this->pos_ + size * count, this->length_)); // callers write to the returned pointer
 			if (this->stream_count_ > 0)
 			{
 				this->current_position() += size * count;
