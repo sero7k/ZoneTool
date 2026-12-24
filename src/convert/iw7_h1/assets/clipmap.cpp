@@ -159,25 +159,80 @@ namespace zonetool::iw7::converter::h1::clipmap
 
 		int add_partition(collision_output& output, const std::vector<collision_triangle>& triangles, const std::span<const std::uint32_t> items)
 		{
-			const auto segment = static_cast<std::uint32_t>(output.verts.size() > 60000 ? std::min<std::size_t>((output.verts.size() - 60000) / 1024, 0xFF) : 0);
 			target::CollisionPartition partition{};
 			partition.triCount = static_cast<unsigned char>(items.size());
-			partition.firstVertSegment = static_cast<unsigned char>(segment);
-			partition.firstTri = static_cast<int>(output.tri_indices.size() / 3);
+			partition.firstTri = static_cast<int>(output.tri_verts.size());
 			for (const auto item : items)
 			{
 				const auto& source = triangles[item].verts;
-				const std::array<vec3, 3> verts{source[0], source[2], source[1]}; // front face order (0x4CEB40)
-				for (const auto& vert : verts)
-				{
-					output.tri_indices.push_back(static_cast<std::uint16_t>(add_vertex(output, vert, segment * 1024)));
-				}
-
-				output.tri_verts.push_back(verts);
+				output.tri_verts.push_back({source[0], source[2], source[1]}); // front face order (0x4CEB40)
 			}
 
 			output.partitions.push_back(partition);
 			return static_cast<int>(output.partitions.size() - 1);
+		}
+
+		std::span<const std::array<vec3, 3>> partition_verts(const collision_output& output, const target::CollisionPartition& partition)
+		{
+			return std::span(output.tri_verts).subspan(partition.firstTri, partition.triCount);
+		}
+
+		std::vector<std::uint32_t> order_partitions(const collision_output& output)
+		{
+			box centers;
+			std::vector<vec3> partition_centers;
+			for (const auto& partition : output.partitions)
+			{
+				box bounds;
+				for (const auto& vert : partition_verts(output, partition) | std::views::join)
+				{
+					bounds.include(vert);
+				}
+
+				centers.include(partition_centers.emplace_back(bounds.center()));
+			}
+
+			std::vector<std::uint64_t> codes;
+			for (const auto& center : partition_centers)
+			{
+				auto code = 0ull;
+				for (auto bit = 15; bit >= 0; bit--)
+				{
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						const auto size = std::max(centers.max[axis] - centers.min[axis], 1.0f);
+						const auto cell = static_cast<std::uint32_t>((center[axis] - centers.min[axis]) / size * 65535.0f);
+						code = code << 1 | (cell >> bit & 1);
+					}
+				}
+
+				codes.push_back(code);
+			}
+
+			std::vector<std::uint32_t> order(output.partitions.size());
+			std::iota(order.begin(), order.end(), 0u);
+			std::ranges::stable_sort(order, {}, [&](const std::uint32_t index)
+			{
+				return codes[index];
+			});
+
+			return order;
+		}
+
+		void add_partition_verts(collision_output& output) // neighbours share verts only inside of one 16 bit window
+		{
+			output.tri_indices.resize(output.tri_verts.size() * 3);
+			for (const auto index : order_partitions(output))
+			{
+				auto& partition = output.partitions[index];
+				const auto segment = static_cast<std::uint32_t>(output.verts.size() > 60000 ? std::min<std::size_t>((output.verts.size() - 60000) / 1024, 0xFF) : 0);
+				partition.firstVertSegment = static_cast<unsigned char>(segment);
+				auto tri_index = static_cast<std::size_t>(partition.firstTri) * 3;
+				for (const auto& vert : partition_verts(output, partition) | std::views::join)
+				{
+					output.tri_indices[tri_index++] = static_cast<std::uint16_t>(add_vertex(output, vert, segment * 1024));
+				}
+			}
 		}
 
 		void build_node(collision_output& output, const std::size_t slot, const std::vector<collision_triangle>& triangles,
@@ -258,6 +313,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 				set.models.push_back(add_collision(set.output, builder, model.triangles));
 			}
 
+			add_partition_verts(set.output);
 			return set;
 		}
 
@@ -704,6 +760,39 @@ namespace zonetool::iw7::converter::h1::clipmap
 			ZONETOOL_INFO("clipmap: generated %zu breakable glass brushes", pieces.size());
 		}
 
+		box get_spawn_bounds(const MapEnts* ents)
+		{
+			box bounds;
+			if (ents)
+			{
+				for (const auto& spawn : std::span(ents->spawnList.spawns, ents->spawnList.spawnsCount))
+				{
+					bounds.include(vec3{spawn.origin[0], spawn.origin[1], spawn.origin[2]});
+				}
+			}
+
+			return bounds;
+		}
+
+		void remove_unreachable_clip(const collision_builder& builder, collision_shape& world, const MapEnts* ents) // vista trees and rocks
+		{
+			auto reachable = get_spawn_bounds(ents);
+			if (reachable.empty())
+			{
+				return;
+			}
+
+			reachable.expand(8192.0f);
+			const auto removed = std::erase_if(world.triangles, [&](const collision_triangle& triangle)
+			{
+				const auto bounds = triangle_bounds(triangle);
+				const auto stops_shots = (builder.materials[triangle.material].contents & (PHYSICS_CONTENTS_SOLID | PHYSICS_CONTENTS_GLASS | PHYSICS_CONTENTS_VEHICLE)) != 0;
+				return !stops_shots && (bounds.min[0] > reachable.max[0] || bounds.max[0] < reachable.min[0]
+					|| bounds.min[1] > reachable.max[1] || bounds.max[1] < reachable.min[1]);
+			});
+			ZONETOOL_INFO("clipmap: %zu player clip triangles are more than 8192 units away from every spawn point and left out", removed);
+		}
+
 		target::clipMap_t* convert(clipMap_t* asset, MapEnts* ents, std::vector<target::world_triangle>& physics_triangles,
 			utils::memory::allocator& allocator)
 		{
@@ -743,6 +832,12 @@ namespace zonetool::iw7::converter::h1::clipmap
 				collision = build_collision(builder, world, models);
 				ZONETOOL_INFO("clipmap: moved %zu shot triangles to %zu models, %zu of %zu verts are left", shot_triangles.size(), shot_models.size(),
 					collision.output.verts.size(), vert_count);
+			}
+
+			if (!has_addressable_verts(collision.output))
+			{
+				remove_unreachable_clip(builder, world, ents);
+				collision = build_collision(builder, world, models);
 			}
 
 			if (!has_addressable_verts(collision.output))
