@@ -436,6 +436,24 @@ namespace zonetool::t7
 			}
 		}
 
+		std::optional<found_sound> find(const std::string& alias)
+		{
+			const auto* found = find_list(alias);
+			return found ? std::optional{found_sound{found->first, found->second}} : std::nullopt;
+		}
+
+		std::string file_name(const SndAlias& alias)
+		{
+			return iw7_file_name(alias);
+		}
+
+		std::optional<std::string> read_flac(const SndBank* bank, const SndAlias& alias)
+		{
+			const auto location = alias.assetFileName ? find_audio_location(bank, alias) : std::nullopt;
+			const auto data = location ? read_audio(*location, alias) : std::nullopt;
+			return data ? std::optional{add_seek_table(data->flac, iw7_file_name(alias))} : std::nullopt;
+		}
+
 		std::optional<played_sound> use(const std::string& alias, const bool loop)
 		{
 			const auto* found = find_list(alias);

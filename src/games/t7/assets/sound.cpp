@@ -56,7 +56,7 @@ namespace zonetool::t7
 			}
 		}
 
-		reader.read_array(asset->unknown60, 3, asset->unknown58Count);
+		reader.read_array(asset->ambientRooms, 3, asset->ambientRoomCount);
 		reader.read_array(asset->unknown70, 3, asset->unknown68Count);
 
 		if (const auto sets = reader.read_array(asset->unknown220A8, 7, asset->unknown220A0Count))

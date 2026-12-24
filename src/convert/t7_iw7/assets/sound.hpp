@@ -41,6 +41,16 @@ namespace zonetool::t7
 			float seconds;
 		};
 
+		struct found_sound
+		{
+			const SndBank* bank;
+			const SndAliasList* list;
+		};
+
+		std::optional<found_sound> find(const std::string& alias);
+		std::string file_name(const SndAlias& alias);
+		std::optional<std::string> read_flac(const SndBank* bank, const SndAlias& alias); // with a seek table
+
 		std::optional<played_sound> use(const std::string& alias, bool loop);
 		std::vector<std::string> used();
 		const script_sound* find_script_sound(const std::string& notify);

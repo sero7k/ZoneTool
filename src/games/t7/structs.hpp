@@ -353,9 +353,18 @@ namespace zonetool::t7
 		char unknown70[0x18];
 	};
 
-	struct SndBankUnknown60
+	struct SndAmbientRoom
 	{
-		char data[0x184];
+		char name[64];
+		std::uint32_t id;
+		std::uint32_t isDefault;
+		std::uint32_t reverbId;
+		char reverbName[64];
+		char unknown8C[0x90];
+		std::uint32_t loopId;
+		char duckName[64];
+		std::uint32_t duckId;
+		std::uint32_t contexts[4][2];
 	};
 
 	struct SndBankUnknown70
@@ -396,8 +405,8 @@ namespace zonetool::t7
 		SndBankUnknown40* unknown40;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
-		std::int32_t unknown58Count;
-		SndBankUnknown60* unknown60;
+		std::int32_t ambientRoomCount;
+		SndAmbientRoom* ambientRooms;
 		std::int32_t unknown68Count;
 		SndBankUnknown70* unknown70;
 		char unknown78[0x22028];
@@ -5134,6 +5143,8 @@ namespace zonetool::t7
 	static_assert(sizeof(SndAlias) == 0xD8);
 	static_assert(sizeof(SndAliasList) == 0x28);
 	static_assert(sizeof(SndBankUnknown50) == 0x88);
+	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
+	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndBankUnknownGroup) == 0x180);
 	static_assert(sizeof(SndBankUnknownSet) == 0x50);
 	static_assert(offsetof(SndBank, unknown220A8) == 0x220A8);
@@ -5814,15 +5825,32 @@ namespace zonetool::t7
 		ComputeShader** shaders;
 	};
 
+	struct SndVolumeGroup
+	{
+		char name[64];
+		char parent[64];
+		std::uint32_t id;
+		std::uint32_t parentIndex;
+		char unknown88[4];
+		float levels[4];
+	};
+
+	struct SndCurve
+	{
+		char name[64];
+		std::uint32_t id;
+		float points[8][2];
+	};
+
 	struct SndDriverGlobals
 	{
 		const char* name;
-		std::uint32_t unknown10Count;
+		std::uint32_t volumeGroupCount;
 		char unknownC[4];
-		std::uint8_t* unknown10;
-		std::uint32_t unknown20Count;
+		SndVolumeGroup* volumeGroups;
+		std::uint32_t curveCount;
 		char unknown1C[4];
-		std::uint8_t* unknown20;
+		SndCurve* curves;
 		std::uint32_t unknown30Count;
 		char unknown2C[4];
 		std::uint8_t* unknown30;
@@ -5869,6 +5897,8 @@ namespace zonetool::t7
 	static_assert(sizeof(ShellshockParams) == 0xB0);
 	static_assert(sizeof(StructuredTableCell) == 0x18);
 	static_assert(sizeof(StructuredTable) == 0x38);
+	static_assert(sizeof(SndVolumeGroup) == 0x9C);
+	static_assert(sizeof(SndCurve) == 0x84);
 	static_assert(sizeof(SndDriverGlobals) == 0x78);
 	static_assert(offsetof(ComputeShaderStage, args) == 0x28);
 	static_assert(sizeof(ComputeShaderStage) == 0x38);
