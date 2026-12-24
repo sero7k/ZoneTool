@@ -232,23 +232,27 @@ namespace zonetool::t9::converter::t7::sound_mix
 	{
 		const auto* source = find_source_globals();
 		static const auto* globals = find_target_globals();
-		if (!info || !source || !globals)
+		if (!info || !globals)
 		{
-			ZONETOOL_WARNING("sound alias \"%s\": the stock parameters stay (%s)", alias.name, !info ? "no T9 parameters" : !source ? "no T9 globals" : "no stock globals");
+			ZONETOOL_WARNING("sound alias \"%s\": the stock parameters stay (%s)", alias.name, !info ? "no T9 parameters" : "no stock globals");
 			return;
 		}
 
-		const auto group = info->volumeGroup < source->groupCount ? source->groups[info->volumeGroup].name : XHash{};
-		const auto pan = info->pan < source->panCount ? source->pans[info->pan].name : XHash{};
-		const auto duck = info->duckGroup < source->duckGroupCount ? source->duckGroups[info->duckGroup] : XHash{};
-		alias.volumeGroup = find_row(globals->groups, globals->groupCount, group, "grp_ambience");
-		alias.pan = find_row(globals->pans, globals->panCount, pan, "default");
-		alias.duckGroup = find_row(globals->duckGroups, globals->duckGroupCount, duck, get_duck_group(duck));
-		alias.bus = convert_bus(info->bus);
-
-		const auto scale = get_group_scale(globals->groups[alias.volumeGroup].name);
+		auto scale = 1.0f;
 		alias.flags = convert_flags(info->flags, looping);
-		alias.curveFlags = convert_curves(info->curveFlags, *source, *globals);
+		if (source)
+		{
+			const auto group = info->volumeGroup < source->groupCount ? source->groups[info->volumeGroup].name : XHash{};
+			const auto pan = info->pan < source->panCount ? source->pans[info->pan].name : XHash{};
+			const auto duck = info->duckGroup < source->duckGroupCount ? source->duckGroups[info->duckGroup] : XHash{};
+			alias.volumeGroup = find_row(globals->groups, globals->groupCount, group, "grp_ambience");
+			alias.pan = find_row(globals->pans, globals->panCount, pan, "default");
+			alias.duckGroup = find_row(globals->duckGroups, globals->duckGroupCount, duck, get_duck_group(duck));
+			alias.bus = convert_bus(info->bus);
+			alias.curveFlags = convert_curves(info->curveFlags, *source, *globals);
+			scale = get_group_scale(globals->groups[alias.volumeGroup].name);
+		}
+
 		alias.reverbSend = info->reverbSend;
 		alias.centerSend = info->centerSend;
 		alias.volumeMin = info->volumeMin * scale;
@@ -265,6 +269,11 @@ namespace zonetool::t9::converter::t7::sound_mix
 		alias.envelopeMax = info->envelopeMax;
 		alias.lowPassMin = info->lowPassMin;
 		alias.lowPassMax = info->lowPassMax;
+		if (!source)
+		{
+			return; // TODO: T8 groups, pans, curves and priorities, the stock template stays
+		}
+
 		alias.fadeIn = info->fadeIn;
 		alias.fadeOut = info->fadeOut;
 		alias.dopplerScale = info->dopplerScale;

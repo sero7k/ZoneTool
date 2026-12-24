@@ -954,17 +954,17 @@ namespace zonetool::xfile
 			return result;
 		}
 
-		std::string read_t9_patch_delta(const std::string_view data, const t9_file_header& target)
+		std::string read_t9_patch_delta(const std::string_view data, const t9_platform_data& platform, const t9_size_data& size)
 		{
-			switch (target.platform.compression)
+			switch (platform.compression)
 			{
 			case t9_compression::bdelta_uncompressed:
 				return std::string(data);
 			case t9_compression::bdelta_zlib:
-				return inflate_zlib(data, MAX_WBITS, target.size.size);
+				return inflate_zlib(data, MAX_WBITS, size.size);
 			}
 
-			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(target.platform.compression)));
+			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(platform.compression)));
 		}
 
 		void apply_t9_patch(const std::filesystem::path& path, const format& format, t9_file_header& header, std::string& zone)
@@ -987,7 +987,7 @@ namespace zonetool::xfile
 				throw std::runtime_error("patch file is for another version of the zone");
 			}
 
-			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target), zone);
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
 			if (zone.size() != target.size.size)
 			{
 				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
@@ -1068,6 +1068,89 @@ namespace zonetool::xfile
 			file.t7_header = header;
 			return file;
 		}
+
+		t8_file_header read_t8_header(byte_reader& reader, const format& format)
+		{
+			const auto header = reader.read<t8_file_header>();
+			const auto magic = std::string(header.magic, sizeof(header.magic));
+			if (magic != format.unsigned_magic)
+			{
+				throw std::runtime_error(std::format("unknown magic \"{}\"", magic));
+			}
+
+			if (header.version != format.version)
+			{
+				throw std::runtime_error(std::format("version 0x{:X} is not 0x{:X}", header.version, format.version));
+			}
+
+			return header;
+		}
+
+		void apply_t8_patch(const std::filesystem::path& path, const format& format, t8_file_header& header, std::string& zone)
+		{
+			const auto patch_path = std::filesystem::path(path).replace_extension(".fd");
+
+			std::string data;
+			if (!game_files::read(patch_path, data))
+			{
+				return;
+			}
+
+			byte_reader reader(data);
+			const auto target = read_t8_header(reader, format);
+			const auto base = reader.read<t8_file_header>();
+			const auto patch = reader.read<t9_patch_header>();
+
+			if (patch.size != 2 * sizeof(t8_file_header) + sizeof(t9_patch_header))
+			{
+				throw std::runtime_error(std::format("patch header size 0x{:X} is not valid", patch.size));
+			}
+
+			if (std::memcmp(&base, &header, sizeof(header)))
+			{
+				throw std::runtime_error("patch file is for another version of the zone");
+			}
+
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
+			if (zone.size() != target.size.size)
+			{
+				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
+			}
+
+			header = target;
+		}
+
+		fastfile read_t8(const std::filesystem::path& path, const std::string_view data, const format& format)
+		{
+			if (format.block_count != t8_block_count)
+			{
+				throw std::runtime_error(std::format("T8 zones have {} blocks", t8_block_count));
+			}
+
+			byte_reader reader(data);
+			auto header = read_t8_header(reader, format);
+			if (header.platform.encrypted)
+			{
+				throw std::runtime_error("encrypted zones are not supported");
+			}
+
+			auto zone = read_t9_blocks(reader, header.platform, header.size);
+			if (zone.size() != header.size.size)
+			{
+				throw std::runtime_error(std::format("zone size 0x{:X} does not match data size 0x{:X}", header.size.size, zone.size()));
+			}
+
+			apply_t8_patch(path, format, header, zone);
+
+			fastfile file{};
+			file.magic = std::string(format.unsigned_magic);
+			file.version = header.version;
+			file.is_signed = false;
+			file.block_sizes.assign(std::begin(header.block_sizes), std::end(header.block_sizes));
+			file.payload = std::move(zone);
+			file.t8_header = header;
+			return file;
+		}
 	}
 
 	std::string read_iw7_asset_file(const std::filesystem::path& path, const XStreamFile& stream_file, const format& format)
@@ -1113,6 +1196,11 @@ namespace zonetool::xfile
 		if (format.container == container::t7)
 		{
 			return read_t7(data, format);
+		}
+
+		if (format.container == container::t8)
+		{
+			return read_t8(path, data, format);
 		}
 
 		struct

@@ -10,6 +10,8 @@ namespace zonetool::t9::xpak
 {
 	namespace
 	{
+		stream_reader read_stream;
+
 		std::optional<std::uint32_t> find_file(pak_index& index, std::unordered_map<std::string, std::optional<std::uint32_t>>& known,
 			const std::string& name)
 		{
@@ -183,8 +185,18 @@ namespace zonetool::t9::xpak
 		}
 	}
 
+	void set_reader(stream_reader reader)
+	{
+		read_stream = std::move(reader);
+	}
+
 	std::optional<std::string> read(const std::uint64_t key, const std::size_t size)
 	{
+		if (read_stream)
+		{
+			return read_stream(key, size);
+		}
+
 		const auto& index = get_index();
 		const auto location = std::ranges::lower_bound(index.entries, key, {}, &entry_location::key);
 		if (location == index.entries.end() || location->key != key)

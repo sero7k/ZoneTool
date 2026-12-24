@@ -26,6 +26,15 @@ namespace zonetool::t9::converter::t7::navmesh
 		float yaw;
 	};
 
+	struct native_navigation // Havok tagfiles of the BO3 objects (T8)
+	{
+		std::string settings;
+		std::string graph;
+		std::string mesh;
+		std::array<std::string, 4> volume; // settings and volume of the small and the large agents
+	};
+
+	void set_native(native_navigation navigation);
 	std::vector<std::array<float, 3>> read_ground(const NavMesh* mesh); // one point in each cell of 64 units where a player can stand
 	std::vector<jump> dump(const NavMesh* mesh, const std::vector<climb>& climbs, const std::string& map_name);
 	void dump_path_nodes(const std::vector<jump>& jumps, const std::vector<path_node>& path, const std::string& map_name);

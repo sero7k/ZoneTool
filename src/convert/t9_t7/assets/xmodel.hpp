@@ -62,6 +62,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<attached_model> wreck_attachments;
 	};
 
+	using collision_reader = std::function<void(zonetool::t7::XModel& converted, const XModel* source, utils::memory::allocator& allocator)>;
+
+	void limit_lods(const std::vector<const XModel*>& models);
+	void set_collision_reader(collision_reader reader); // for models without a T9 collision asset
 	const XModel* apply_overrides(const XModel* asset, material::override_list overrides);
 	std::vector<model_surface> read_surfaces(const XModel* asset, bool lowest_detail);
 	std::uint32_t pack_unit(const std::array<float, 3>& v);

@@ -23,6 +23,8 @@ namespace zonetool::t9::converter::t7
 		std::set<std::string> run_time_models;
 		std::set<std::pair<zonetool::t7::BGCacheTypes, std::string>> stock_run_time_assets;
 		std::unordered_set<std::string> written;
+		native_collision collision;
+		std::string source_game = "Black Ops Cold War";
 
 		std::vector<std::string> find_names(const std::string& data)
 		{
@@ -83,6 +85,21 @@ namespace zonetool::t9::converter::t7
 
 			return asset.name.starts_with("mc/mtl_skybox_") || asset.name.starts_with("compass_map_") || asset.name.starts_with("skybox_");
 		}
+	}
+
+	void set_native_collision(native_collision source)
+	{
+		collision = std::move(source);
+	}
+
+	const native_collision& get_native_collision()
+	{
+		return collision;
+	}
+
+	void set_source_game(const std::string& name)
+	{
+		source_game = name;
 	}
 
 	bool mark_written(const zonetool::t7::XAssetType type, const std::string& name)
@@ -213,8 +230,8 @@ vkRM "0.000000"
 		const auto title = utils::flags::get_flag("display_name").value_or(zone_name);
 		filesystem::file json(std::format("zone_source/{}.workshop.json", zone_name));
 		json.open("wb");
-		json.write(std::format("{{\n    \"Description\": \"Converted from Black Ops Cold War with ZoneTool\",\n    \"FolderName\": \"{}\",\n"
-			"    \"PublisherID\": \"{}\",\n    \"Tags\": \"Map,Multiplayer\",\n    \"Title\": \"{}\",\n    \"Type\": \"map\"\n}}\n", zone_name, xhash(zone_name).value, title)); // BOIII finds a map by this number
+		json.write(std::format("{{\n    \"Description\": \"Converted from {} with ZoneTool\",\n    \"FolderName\": \"{}\",\n"
+			"    \"PublisherID\": \"{}\",\n    \"Tags\": \"Map,Multiplayer\",\n    \"Title\": \"{}\",\n    \"Type\": \"map\"\n}}\n", source_game, zone_name, xhash(zone_name).value, title)); // BOIII finds a map by this number
 		json.close();
 	}
 
@@ -463,20 +480,33 @@ namespace zonetool::convert::t9_t7
 				dump_listed_assets();
 			}
 
+			std::vector<const zonetool::t9::XModel*> models(zone_models.begin(), zone_models.end());
+			if (models.empty())
+			{
+				db_enum_assets(zonetool::t9::ASSET_TYPE_XMODEL, [&](void* header) { models.push_back(static_cast<const zonetool::t9::XModel*>(header)); });
+			}
+
+			zonetool::t9::converter::t7::xmodel::limit_lods(models);
 			zone_images.clear();
 			zone_models.clear();
 			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
-			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
+			const auto& native = zonetool::t9::converter::t7::get_native_collision();
+			const auto panes = native.build ? native.panes : zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
 			for (const auto& pane : panes)
 			{
 				submodels.push_back(pane.mesh);
 			}
 
-			const auto brush_entities = zonetool::t9::converter::t7::mapents::find_brush_entities(zone_entities, zone_clip_map,
+			const auto brush_entities = native.build ? native.brush_entities : zonetool::t9::converter::t7::mapents::find_brush_entities(zone_entities, zone_clip_map,
 				static_cast<std::uint32_t>(submodels.size() + 1), zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> brush_meshes;
-			for (const auto& brush : brush_entities)
+			for (const auto& model : native.brush_models)
+			{
+				brush_meshes.push_back(&model);
+			}
+
+			for (const auto& brush : native.build ? std::vector<zonetool::t9::converter::t7::mapents::brush_entity>{} : brush_entities)
 			{
 				if (brush.brush_model == submodels.size() + 1)
 				{
@@ -498,7 +528,11 @@ namespace zonetool::convert::t9_t7
 			}
 
 			std::optional<zonetool::t9::converter::t7::clipmap::ground_query> ground;
-			if (zone_clip_map)
+			if (native.build)
+			{
+				ground = native.build(zone_name);
+			}
+			else if (zone_clip_map)
 			{
 				ground = zonetool::t9::converter::t7::clipmap::dump(zone_clip_map, zone_terrain, submodels,
 					zonetool::t9::converter::t7::placed_models::find_all(zone_districts, zone_entities),

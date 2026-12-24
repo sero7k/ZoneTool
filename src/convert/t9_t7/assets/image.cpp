@@ -93,6 +93,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		std::unordered_map<std::string, bool> converted_images;
+		auto exposure_ratio = 0.5f / 0.18f;
 		std::unordered_map<std::string, float> peaks;
 		std::unordered_map<std::string, std::optional<leaf_scatter>> leaf_scatters;
 
@@ -2077,8 +2078,8 @@ namespace zonetool::t9::converter::t7::image
 			{
 				const auto surface = 0.15f;
 				const auto shown = show(light);
-				const auto before = get_tone_signal(surface / exposure_ratio);
-				const auto after = get_tone_signal((surface + shown * shown) / exposure_ratio);
+				const auto before = get_tone_signal(surface / get_exposure_ratio());
+				const auto after = get_tone_signal((surface + shown * shown) / get_exposure_ratio());
 				const auto amount = (after - before) / (1.0f - before);
 				return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
 			};
@@ -2110,7 +2111,7 @@ namespace zonetool::t9::converter::t7::image
 				radius_rows[i][3] = sigma * std::numbers::sqrt3_v<float>; // BO3 blurs with a box
 			}
 
-			bloom.vRGB1[3] = level * exposure_ratio * input_scale;
+			bloom.vRGB1[3] = level * get_exposure_ratio() * input_scale;
 			bloom.vLUM1[3] = 0.2126f;
 			bloom.vRGB2[3] = 0.7152f;
 			bloom.vLUM2[3] = 0.0722f;
@@ -2122,6 +2123,16 @@ namespace zonetool::t9::converter::t7::image
 			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
 			ZONETOOL_INFO("bloom: scale %g power %g gain %g, light 0.05 0.5 100 adds %g %g %g", input_scale, power, gain, get_target(low), get_target(high), highest);
 		}
+	}
+
+	float get_exposure_ratio()
+	{
+		return exposure_ratio;
+	}
+
+	void set_exposure_ratio(const float ratio)
+	{
+		exposure_ratio = ratio;
 	}
 
 	std::string dump_grade_lut(const std::string& name, const GfxImage* grade, display_settings settings)
@@ -2153,6 +2164,29 @@ namespace zonetool::t9::converter::t7::image
 			picture = converted.GetImage(0, 0, 0);
 		}
 
+		if (picture && picture->width == image->width && picture->height == image->height) // a BO3 LUT page (T8)
+		{
+			auto* page = allocator.allocate_array<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height);
+			for (auto y = 0u; y < image->height; y++)
+			{
+				std::memcpy(page + y * image->width, picture->pixels + y * picture->rowPitch, image->width * sizeof(std::uint32_t));
+			}
+
+			const auto show = [page, image](const float exposed) // the green of the grey axis
+			{
+				const auto position = get_tone_signal(exposed) * (lut_size - 1);
+				const auto low = std::min(static_cast<unsigned int>(position), lut_size - 2);
+				const auto read = [&](const unsigned int i) { return static_cast<float>(page[i * image->width + i * lut_size + i] >> 10 & 1023) / 1023.0f; };
+				return std::lerp(read(low), read(low + 1), position - static_cast<float>(low));
+			};
+			set_bloom(*settings.bloom, show); // TODO: the bloom of the source game
+			image->pixels = reinterpret_cast<zonetool::t7::byte*>(page);
+			image->totalSize = static_cast<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height * sizeof(std::uint32_t));
+			ZONETOOL_INFO("LUT \"%s\": page of \"%s\", exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(), xhash_name(grade->name).data(), show(0.05f), show(0.18f), show(0.5f), show(1.0f));
+			write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+			return name;
+		}
+
 		if (picture && (picture->width < lut_size * lut_size || picture->height < lut_size * 4))
 		{
 			ZONETOOL_WARNING("LUT \"%s\": T9 grade picture %zux%zu is smaller than 4 tables of 32^3", name.data(), picture->width, picture->height);
@@ -2172,7 +2206,7 @@ namespace zonetool::t9::converter::t7::image
 		std::array<float, lut_size> inputs{};
 		for (auto i = 0u; i < lut_size; i++)
 		{
-			inputs[i] = get_exposed_value(static_cast<float>(i) / (lut_size - 1)) * exposure_ratio;
+			inputs[i] = get_exposed_value(static_cast<float>(i) / (lut_size - 1)) * get_exposure_ratio();
 		}
 
 		if (settings.color && !is_identity(*settings.color))

@@ -20,6 +20,8 @@ namespace zonetool::t9::converter::t7::navmesh
 		constexpr auto units_per_metre = 39.3700787f;
 		constexpr auto jump_spawnflags = 0x400; // stock procedural bot jumps
 
+		native_navigation native;
+
 		std::optional<std::string> read_tagfile(const StreamKey* key)
 		{
 			if (!key)
@@ -167,13 +169,14 @@ namespace zonetool::t9::converter::t7::navmesh
 			std::erase_if(edges, [](const auto& edge) { return (edge.flags & target::HKAI_EDGE_USER) != 0; });
 		}
 
-		std::string convert_mesh(const tagfile::file& file, const tagfile::value& source, const std::string& map_name)
+		std::string convert_mesh(const tagfile::file& file, const tagfile::value& source, const tagfile::value& tree_source, const std::string& map_name)
 		{
 			using mesh = target::hkaiNavMesh;
 
 			auto faces = get_elements<target::hkaiNavMeshFace>(file, source["faces"]);
 			auto edges = get_elements<target::hkaiNavMeshEdge>(file, source["edges"]);
 			const auto materials = get_elements<std::uint32_t>(file, source["faceData"]);
+			const auto material_stride = std::max<std::size_t>(source["faceDataStriding"].as_int(), 1);
 			const auto edge_count = edges.size();
 			remove_user_edges(faces, edges);
 
@@ -182,12 +185,12 @@ namespace zonetool::t9::converter::t7::navmesh
 			{
 				faces[i].startUserEdgeIndex = -1; // TODO: traversals need BO3 negotiation nodes
 				faces[i].numUserEdges = 0;
-				face_data.push_back({materials[i] & 0xFFFF, 0});
+				face_data.push_back({materials.at(i * material_stride) & 0xFFFF, 0});
 			}
 
 			packfile::writer output;
 			const auto mediator = output.add_object("hkaiStaticTreeNavMeshQueryMediator", sizeof(target::hkaiStaticTreeNavMeshQueryMediator));
-			const auto tree = add_tree(output, file, source["cachedFaceIterator"].deref()["tree"].deref());
+			const auto tree = add_tree(output, file, tree_source);
 			const auto object = output.add_object("hkaiNavMesh", sizeof(mesh));
 			output.set_object(mediator + offsetof(target::hkaiStaticTreeNavMeshQueryMediator, tree), tree);
 			output.set_object(mediator + offsetof(target::hkaiStaticTreeNavMeshQueryMediator, navMesh), object);
@@ -432,7 +435,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			return output.finish();
 		}
 
-		std::string convert_volume(const tagfile::file& file, const tagfile::value& source)
+		std::string convert_volume(const tagfile::file& file, const tagfile::value& source, const tagfile::value& tree_source)
 		{
 			using volume = target::hkaiNavVolume;
 
@@ -450,7 +453,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			copy_array<target::hkaiNavVolumeCell>(output, object + offsetof(volume, cells), file, source["cells"]);
 			copy_array<target::hkaiNavVolumeEdge>(output, object + offsetof(volume, edges), file, source["edges"]);
 
-			const auto tree = add_tree(output, file, source["cachedCellIterator"].deref()["tree"].deref());
+			const auto tree = add_tree(output, file, tree_source);
 			output.set_object(mediator + offsetof(target::hkaiAabbTreeNavVolumeMediator, navVolume), object);
 			output.set_object(mediator + offsetof(target::hkaiAabbTreeNavVolumeMediator, tree), tree);
 			return output.finish();
@@ -462,6 +465,58 @@ namespace zonetool::t9::converter::t7::navmesh
 			blob.size = static_cast<std::uint32_t>(data.size());
 			blob.data = data.data();
 			return blob;
+		}
+
+		tagfile::value get_volume_tree(const tagfile::value& layer)
+		{
+			return layer["navVolume"].deref()["cachedCellIterator"].deref()["tree"].deref();
+		}
+
+		std::vector<jump> write_mesh(const tagfile::file& settings_file, const tagfile::value& settings, const tagfile::file& graph_file, const tagfile::value& graph,
+			const tagfile::file& mesh_file, const tagfile::value& mesh, const tagfile::value& tree, const std::vector<climb>& climbs, const std::string& map_name)
+		{
+			auto jumps = find_jumps(mesh_file, mesh, map_name);
+			add_climbs(jumps, climbs, mesh_file, mesh, map_name);
+			std::string blobs[] =
+			{
+				convert_mesh_settings(settings_file, settings),
+				jumps.empty() ? make_empty_array("hkaiUserEdgePairArray", sizeof(target::hkaiUserEdgePairArray)) : make_edge_pairs(jumps),
+				convert_graph(graph_file, graph),
+				convert_mesh(mesh_file, mesh, tree, map_name),
+				make_string_object(),
+				make_empty_array("hkaiNavMeshClearanceCacheSeeder", sizeof(target::hkaiNavMeshClearanceCacheSeeder)),
+			};
+
+			const auto name = std::format("maps/mp/{}_navmesh", map_name);
+			target::NavMeshData converted{};
+			converted.name = name.data();
+			std::ranges::transform(blobs, converted.blobs, make_blob);
+			write_asset(target::ASSET_TYPE_NAVMESH, &converted, name);
+			return jumps;
+		}
+
+		template <std::size_t N>
+		void write_volume(std::string (&blobs)[N], const std::string& map_name)
+		{
+			const auto name = std::format("maps/mp/{}_navvolume", map_name);
+			target::NavVolume converted{};
+			converted.name = name.data();
+			std::ranges::transform(blobs, converted.data, make_blob);
+			write_asset(target::ASSET_TYPE_NAVVOLUME, &converted, name);
+		}
+
+		void write_native_volume(const std::string& map_name)
+		{
+			std::string blobs[4];
+			for (auto i = 0u; i < std::size(blobs); i += 2)
+			{
+				const tagfile::file settings(native.volume[i]);
+				const tagfile::file volume(native.volume[i + 1]);
+				blobs[i] = convert_volume_settings(settings, settings.root());
+				blobs[i + 1] = convert_volume(volume, volume.root()["navVolume"].deref(), volume.root()["tree"].deref());
+			}
+
+			write_volume(blobs, map_name);
 		}
 	}
 
@@ -482,6 +537,11 @@ namespace zonetool::t9::converter::t7::navmesh
 		const auto end = this->get_origin(1);
 		const auto yaw = std::atan2(end[1] - begin[1], end[0] - begin[0]) * 180.0f / std::numbers::pi_v<float>;
 		return yaw < 0.0f ? yaw + 360.0f : yaw;
+	}
+
+	void set_native(native_navigation navigation)
+	{
+		native = std::move(navigation);
 	}
 
 	std::vector<std::array<float, 3>> read_ground(const NavMesh* mesh)
@@ -535,6 +595,14 @@ namespace zonetool::t9::converter::t7::navmesh
 
 	std::vector<jump> dump(const NavMesh* mesh, const std::vector<climb>& climbs, const std::string& map_name)
 	{
+		if (!native.mesh.empty())
+		{
+			const tagfile::file settings(native.settings);
+			const tagfile::file graph(native.graph);
+			const tagfile::file file(native.mesh);
+			return write_mesh(settings, settings.root(), graph, graph.root(), file, file.root()["navMesh"].deref(), file.root()["tree"].deref(), climbs, map_name);
+		}
+
 		const auto shared_data = mesh ? read_tagfile(mesh->streamKey1) : std::nullopt;
 		const auto cell_data = mesh && mesh->entryCount ? read_tagfile(mesh->entries[0].streamKey) : std::nullopt;
 		if (!shared_data || !cell_data)
@@ -550,24 +618,8 @@ namespace zonetool::t9::converter::t7::navmesh
 
 		const tagfile::file shared(*shared_data);
 		const tagfile::file cell(*cell_data);
-		auto jumps = find_jumps(cell, cell.root()["navMesh"].deref(), map_name);
-		add_climbs(jumps, climbs, cell, cell.root()["navMesh"].deref(), map_name);
-		std::string blobs[] =
-		{
-			convert_mesh_settings(shared, shared.root()["generationSettings"]),
-			jumps.empty() ? make_empty_array("hkaiUserEdgePairArray", sizeof(target::hkaiUserEdgePairArray)) : make_edge_pairs(jumps),
-			convert_graph(cell, cell.root()["clusterGraph"].deref()),
-			convert_mesh(cell, cell.root()["navMesh"].deref(), map_name),
-			make_string_object(),
-			make_empty_array("hkaiNavMeshClearanceCacheSeeder", sizeof(target::hkaiNavMeshClearanceCacheSeeder)),
-		};
-
-		const auto name = std::format("maps/mp/{}_navmesh", map_name);
-		target::NavMeshData converted{};
-		converted.name = name.data();
-		std::ranges::transform(blobs, converted.blobs, make_blob);
-		write_asset(target::ASSET_TYPE_NAVMESH, &converted, name);
-		return jumps;
+		const auto source = cell.root()["navMesh"].deref();
+		return write_mesh(shared, shared.root()["generationSettings"], cell, cell.root()["clusterGraph"].deref(), cell, source, source["cachedFaceIterator"].deref()["tree"].deref(), climbs, map_name);
 	}
 
 	void dump_path_nodes(const std::vector<jump>& jumps, const std::vector<path_node>& path, const std::string& map_name)
@@ -656,6 +708,12 @@ namespace zonetool::t9::converter::t7::navmesh
 
 	void dump(const NavVolume* volume, const std::string& map_name)
 	{
+		if (!native.volume[0].empty())
+		{
+			write_native_volume(map_name);
+			return;
+		}
+
 		const auto data = volume && volume->entryCount ? read_tagfile(volume->entries[0].streamKey1) : std::nullopt;
 		if (!data)
 		{
@@ -683,16 +741,12 @@ namespace zonetool::t9::converter::t7::navmesh
 		std::string blobs[] =
 		{
 			convert_volume_settings(file, small_layer["generationSettings"]),
-			convert_volume(file, small_layer["navVolume"].deref()),
+			convert_volume(file, small_layer["navVolume"].deref(), get_volume_tree(small_layer)),
 			convert_volume_settings(file, large_layer["generationSettings"]),
-			convert_volume(file, large_layer["navVolume"].deref()),
+			convert_volume(file, large_layer["navVolume"].deref(), get_volume_tree(large_layer)),
 		};
 
-		const auto name = std::format("maps/mp/{}_navvolume", map_name);
-		target::NavVolume converted{};
-		converted.name = name.data();
-		std::ranges::transform(blobs, converted.data, make_blob);
-		write_asset(target::ASSET_TYPE_NAVVOLUME, &converted, name);
+		write_volume(blobs, map_name);
 		ZONETOOL_INFO("navvolume \"%s\": %zu of %zu layers", map_name.data(), used_layers.size(), layers.size());
 	}
 }

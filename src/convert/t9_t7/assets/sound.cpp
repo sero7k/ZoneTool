@@ -183,8 +183,45 @@ namespace zonetool::t9::converter::t7::sound
 			return output;
 		}
 
+		std::optional<bank_entry> copy_flac(const SndAsset* asset, const std::string& name, const bool looping) // BO3 plays it as it is
+		{
+			constexpr std::array frame_rates{8000u, 12000u, 16000u, 24000u, 32000u, 44100u, 48000u, 96000u, 192000u};
+			auto payload = read_payload(asset);
+			const auto start = payload ? payload->find("fLaC") : std::string::npos;
+			if (start == std::string::npos || payload->size() < start + 26)
+			{
+				ZONETOOL_WARNING("sound asset \"%s\": %s", xhash_name(asset->name).data(), payload ? "no FLAC data" : "no data");
+				return {};
+			}
+
+			payload->erase(0, start);
+			const auto* info = reinterpret_cast<const std::uint8_t*>(payload->data()) + 18; // STREAMINFO: rate 20 bits, channels 3, bits 5, frames 36
+			const auto rate = std::ranges::find(frame_rates, static_cast<unsigned int>(info[0] << 12 | info[1] << 4 | info[2] >> 4));
+			if (rate == frame_rates.end())
+			{
+				ZONETOOL_WARNING("sound asset \"%s\": unknown frame rate", xhash_name(asset->name).data());
+				return {};
+			}
+
+			bank_entry result{name};
+			result.entry.id = sound_mix::hash_name(name);
+			result.entry.size = static_cast<std::uint32_t>(payload->size());
+			result.entry.frameCount = static_cast<std::uint32_t>(info[4] << 24 | info[5] << 16 | info[6] << 8 | info[7]);
+			result.entry.frameRateIndex = static_cast<std::uint8_t>(rate - frame_rates.begin());
+			result.entry.channelCount = static_cast<std::uint8_t>((info[2] >> 1 & 7) + 1);
+			result.entry.looping = looping;
+			result.entry.format = target::SND_ASSET_FORMAT_FLAC;
+			result.data = std::move(*payload);
+			return result;
+		}
+
 		std::optional<bank_entry> convert_asset(const SndAsset* asset, const std::string& name, const bool looping)
 		{
+			if (asset->format == target::SND_ASSET_FORMAT_FLAC) // T8
+			{
+				return copy_flac(asset, name, looping);
+			}
+
 			if (asset->format != 0x0D || asset->frameRateIndex != 6 || !asset->channelCount)
 			{
 				ZONETOOL_WARNING("sound asset \"%s\": format %u, rate index %u, %u channels not converted", xhash_name(asset->name).data(), asset->format,

@@ -29,6 +29,7 @@ namespace zonetool
 		std::size_t pop_alignment = 15;
 		std::optional<std::uint64_t> asset_relative_tag;
 		zone_offset_format offset_format = zone_offset_format::infinity_ward;
+		void (*decrypt_string)(char* text, std::size_t length){};
 	};
 
 	struct zone_offset

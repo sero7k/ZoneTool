@@ -827,7 +827,7 @@ namespace zonetool::t9::converter::t7::mapents
 
 			entity glass{{"classname", "glass"}, {"origin", std::string(find_value(source, "origin"))}, {"model", std::format("*{}", pane->brush_model)},
 				{"type", glasses::get_def_name(*pane->source)}};
-			for (const auto key : {"angles", "_color"})
+			for (const auto key : {"angles", "_color", "noFrameShards"})
 			{
 				if (const auto value = find_value(source, key); !value.empty())
 				{
@@ -874,7 +874,7 @@ namespace zonetool::t9::converter::t7::mapents
 				const auto& entity = entities[index];
 				const auto classname = find_value(entity, "classname");
 				const auto brush = std::ranges::find(brush_entities, index, &brush_entity::group);
-				if (brush != brush_entities.end())
+				if (brush != brush_entities.end() && classname != "glass")
 				{
 					auto converted = entity;
 					set_value(converted, "model", std::format("*{}", brush->brush_model));
@@ -1158,6 +1158,21 @@ namespace zonetool::t9::converter::t7::mapents
 		}
 
 		return {};
+	}
+
+	std::optional<std::array<float, 2>> find_spawn_heights(const EntityList* entities)
+	{
+		std::array<float, 2> heights{FLT_MAX, -FLT_MAX};
+		for (const auto& entity : read_entities(entities))
+		{
+			if (find_value(entity, "classname").contains("spawn") && !find_value(entity, "origin").empty())
+			{
+				const auto height = parse_origin(find_value(entity, "origin"))[2];
+				heights = {std::min(heights[0], height), std::max(heights[1], height)};
+			}
+		}
+
+		return heights[0] <= heights[1] ? std::optional(heights) : std::nullopt;
 	}
 
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities)

@@ -43,6 +43,13 @@ namespace zonetool::t9::converter::t7::material
 		std::vector<std::uint8_t> physical_data;
 	};
 
+	struct shader_reflection // for shaders without names in their container
+	{
+		std::vector<dxil::cbuffer> constant_buffers;
+		std::vector<std::string> texture_names;
+		std::uint32_t color_mask;
+	};
+
 	using override_list = std::span<const GfxWorldMaterialOverride>;
 
 	struct effect_settings
@@ -103,6 +110,7 @@ namespace zonetool::t9::converter::t7::material
 		const GfxImage* foam_color_ramp;
 	};
 
+	void set_reflection(const std::uint8_t* bytecode, shader_reflection reflection);
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
 	void log_mismatches();

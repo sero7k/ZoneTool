@@ -9,9 +9,11 @@ namespace zonetool::t9::converter::t7
 {
 	namespace
 	{
+		look_settings default_look;
+
 		look_settings read_settings()
 		{
-			look_settings settings;
+			auto settings = default_look;
 			const std::pair<std::string_view, float*> fields[] =
 			{
 				{"sky_red", &settings.sky_light[0]},
@@ -56,6 +58,11 @@ namespace zonetool::t9::converter::t7
 
 			return settings;
 		}
+	}
+
+	void set_default_look(const look_settings& settings)
+	{
+		default_look = settings;
 	}
 
 	const look_settings& get_look()

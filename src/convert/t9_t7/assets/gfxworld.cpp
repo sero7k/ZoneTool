@@ -1,6 +1,6 @@
 #include <std_include.hpp>
 
-#include "../include.hpp"
+#include "../converter.hpp"
 #include "../look.hpp"
 #include "clipmap.hpp"
 #include "clutter.hpp"
@@ -770,14 +770,67 @@ namespace zonetool::t9::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %zu boxes for %u ground decals and %u spline decals", geometry.volume_decals.size() - before, source->decals.count, source->splineDecals.count);
 		}
 
-		void add_glass_models(const GfxWorld* source, const std::vector<glasses::pane>& panes, world_geometry& geometry, utils::memory::allocator& allocator)
+		bool add_glass_surface(const GfxWorld* source, const GfxWorldSurface& surface, world_geometry& geometry, target::GfxBrushModel& model,
+			std::unordered_map<const Material*, target::Material*>& materials, utils::memory::allocator& allocator)
 		{
 			const auto& data = source->vertexData;
+			const auto vertex_count = get_used_vertex_count(data, surface);
+			if (!surface.material || !vertex_count || vertex_count > 0xFFFF)
+			{
+				return false;
+			}
+
+			const auto base_vertex = data.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
+			const auto base_index = data.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
+			float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
+			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			for (auto v = surface.baseVertex; v < surface.baseVertex + vertex_count; v++)
+			{
+				expand_bounds(mins, maxs, data.positions[v]);
+				geometry.extra_positions.push_back({data.positions[v][0], data.positions[v][1], data.positions[v][2]});
+				geometry.extra_vertices.push_back(data.vertices[v]);
+			}
+
+			const auto* indices = data.indices + surface.baseIndex;
+			geometry.extra_indices.insert(geometry.extra_indices.end(), indices, indices + surface.triCount * 3u);
+
+			auto& material = materials[surface.material];
+			if (!material)
+			{
+				material = allocator.allocate<target::Material>();
+				material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
+			}
+
+			auto converted = make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs, get_uv_density(data, surface), material,
+				material::world_list::trans);
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				converted.tris.mins[axis] = mins[axis] - 1.0f; // stock glass surfaces: tris bounds are the surface bounds +1
+				converted.tris.maxs[axis] = maxs[axis] + 1.0f;
+				model.bounds[0][axis] = model.surfaceCount ? std::min(model.bounds[0][axis], mins[axis]) : mins[axis];
+				model.bounds[1][axis] = model.surfaceCount ? std::max(model.bounds[1][axis], maxs[axis]) : maxs[axis];
+			}
+
+			geometry.brush_surfaces.push_back(converted);
+			if (!model.surfaceCount++)
+			{
+				model.startSurfIndex = static_cast<unsigned int>(geometry.brush_surfaces.size() - 1); // made absolute in build_cells
+			}
+
+			return true;
+		}
+
+		void add_glass_models(const GfxWorld* source, const std::vector<glasses::pane>& panes, world_geometry& geometry, utils::memory::allocator& allocator)
+		{
 			std::unordered_map<const Material*, target::Material*> materials;
 			for (const auto& pane : panes)
 			{
-				auto& model = geometry.brush_models.emplace_back();
-				model.startSurfIndex = 0xFFFFFFFF;
+				while (geometry.brush_models.size() < pane.brush_model)
+				{
+					geometry.brush_models.emplace_back().startSurfIndex = 0xFFFFFFFF;
+				}
+
+				auto& model = geometry.brush_models[pane.brush_model - 1];
 				const auto index = pane.source->clipMesh[0];
 				if (index >= source->brushModels.count || !source->brushModels.values[index].surfaceCount)
 				{
@@ -786,51 +839,16 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const auto& source_model = source->brushModels.values[index];
-				const auto& surface = source->draw.surfaces[source_model.startSurfIndex];
-				const auto vertex_count = get_used_vertex_count(data, surface);
-				if (source_model.surfaceCount != 1 || !surface.material || !vertex_count || vertex_count > 0xFFFF)
+				for (auto i = 0u; i < source_model.surfaceCount; i++)
 				{
-					ZONETOOL_WARNING("gfxworld: glass pane %u is not converted, %u surfaces and %u vertices", pane.source->index, source_model.surfaceCount, vertex_count);
-					continue;
+					if (!add_glass_surface(source, source->draw.surfaces[source_model.startSurfIndex + i], geometry, model, materials, allocator))
+					{
+						ZONETOOL_WARNING("gfxworld: surface %u of glass pane %u is not converted", i, pane.source->index);
+					}
 				}
-
-				const auto base_vertex = data.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
-				const auto base_index = data.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
-				float mins[3]{FLT_MAX, FLT_MAX, FLT_MAX};
-				float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-				for (auto v = surface.baseVertex; v < surface.baseVertex + vertex_count; v++)
-				{
-					expand_bounds(mins, maxs, data.positions[v]);
-					geometry.extra_positions.push_back({data.positions[v][0], data.positions[v][1], data.positions[v][2]});
-					geometry.extra_vertices.push_back(data.vertices[v]);
-				}
-
-				const auto* indices = data.indices + surface.baseIndex;
-				geometry.extra_indices.insert(geometry.extra_indices.end(), indices, indices + surface.triCount * 3u);
-
-				auto& material = materials[surface.material];
-				if (!material)
-				{
-					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
-				}
-
-				auto converted = make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs, get_uv_density(data, surface), material,
-					material::world_list::trans);
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					converted.tris.mins[axis] = mins[axis] - 1.0f; // stock glass surfaces: tris bounds are the surface bounds +1
-					converted.tris.maxs[axis] = maxs[axis] + 1.0f;
-				}
-
-				std::ranges::copy(mins, model.bounds[0]);
-				std::ranges::copy(maxs, model.bounds[1]);
-				geometry.brush_surfaces.push_back(converted);
-				model.surfaceCount = 1;
-				model.startSurfIndex = static_cast<unsigned int>(geometry.brush_surfaces.size() - 1); // made absolute in build_cells
 			}
 
-			ZONETOOL_INFO("gfxworld: %zu glass brush models, %zu surfaces", geometry.brush_models.size(), geometry.brush_surfaces.size());
+			ZONETOOL_INFO("gfxworld: %zu glass panes, %zu brush models, %zu surfaces", panes.size(), geometry.brush_models.size(), geometry.brush_surfaces.size());
 		}
 
 		void add_brush_entity_models(const std::vector<const ClipMapMesh*>& meshes, world_geometry& geometry)
@@ -2046,8 +2064,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
 		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
-		add_glass_models(source, panes, geometry, allocator);
-		add_brush_entity_models(brush_meshes, geometry);
+		if (get_native_collision().build)
+		{
+			add_brush_entity_models(brush_meshes, geometry);
+			add_glass_models(source, panes, geometry, allocator);
+		}
+		else
+		{
+			add_glass_models(source, panes, geometry, allocator);
+			add_brush_entity_models(brush_meshes, geometry);
+		}
+
 		add_volume_decals(source, geometry, map_name, allocator);
 		add_ground_decals(source, geometry, allocator);
 		world->volumeDecalCount = static_cast<unsigned int>(geometry.volume_decals.size());
