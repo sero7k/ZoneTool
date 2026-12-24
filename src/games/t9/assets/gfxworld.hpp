@@ -10,6 +10,8 @@ namespace zonetool::t9
 		std::uint32_t deformation_index;
 		std::uint32_t material_override;
 		std::uint32_t index; // GfxWorldDrawData.namedValues
+		std::uint32_t group;
+		std::uint32_t flags;
 	};
 
 	std::vector<static_model_instance> read_static_models(const Districts* asset);

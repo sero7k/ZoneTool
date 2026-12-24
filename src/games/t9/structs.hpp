@@ -4604,16 +4604,25 @@ namespace zonetool::t9
 		char __pad1[0x20];
 	};
 
+	enum StaticModelInstanceFlags
+	{
+		STATIC_MODEL_INSTANCE_NO_SHADOW = 0x4, // all trees of Standoff and Raid, they cast none in the game
+	};
+
 	struct StaticModelInstance
 	{
-		char __pad0[0x10];
+		char __pad0[0x8];
+		std::uint32_t group; // parts of one vehicle or lamp, 0 for none
+		char __pad3[0x4];
 		XHash model;
 		std::uint32_t id;
 		char __pad1[0x4];
 		std::uint32_t materialOverride; // first record, -1 for none
 		char __pad24[0x4];
 		std::uint32_t deformationIndex;
-		char __pad2[0x14];
+		char __pad2[0xC];
+		std::uint32_t flags;
+		char __pad4[0x4];
 	};
 
 	struct StaticModelPlacement

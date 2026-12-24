@@ -236,6 +236,91 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
+		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
+		{
+			const auto roots = skeleton->numRootBones;
+			return bone >= roots && bone < skeleton->numBones ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
+		}
+
+		std::string get_bone_name(const XSkeleton* skeleton, const std::uint32_t bone)
+		{
+			const auto* name = zonetool::SL_ConvertToString(static_cast<std::uint32_t>(skeleton->boneNames[bone]));
+			return name ? name : "";
+		}
+
+		const bone_turn* find_turn(const XSkeleton* skeleton, const model_pose& pose, const std::uint32_t bone)
+		{
+			for (std::optional<std::uint32_t> i = bone; i; i = get_parent(skeleton, *i))
+			{
+				if (const auto found = pose.find(get_bone_name(skeleton, *i)); found != pose.end())
+				{
+					return &found->second;
+				}
+			}
+
+			return nullptr;
+		}
+
+		void pose_vertices(const XModel* model, const XModelMesh& mesh, std::string& data, const model_pose& pose)
+		{
+			const auto* skeleton = pose.empty() ? nullptr : find_skeleton(model);
+			const auto bone_count = count_bones(skeleton);
+			std::vector<const bone_turn*> turns;
+			for (auto i = 0u; i < bone_count; i++)
+			{
+				turns.emplace_back(find_turn(skeleton, pose, i));
+			}
+
+			if (std::ranges::all_of(turns, [](const bone_turn* turn) { return !turn; }))
+			{
+				return;
+			}
+
+			auto* positions = reinterpret_cast<position*>(data.data() + mesh.surface->positionOffset);
+			auto* vertices = reinterpret_cast<XSurfaceVertex*>(data.data() + mesh.surface->vertexOffset);
+			std::unordered_set<std::uint32_t> done;
+			for (const auto& entry : std::span(mesh.entries, mesh.entryCount))
+			{
+				if (!mesh_entry_fits(mesh.surface, data, entry))
+				{
+					continue;
+				}
+
+				const auto weights = read_weights(mesh.surface, data, entry, bone_count);
+				for (auto v = 0u; v < entry.vertCount; v++)
+				{
+					const auto index = entry.vertexStart + v;
+					const auto is_turned = std::ranges::any_of(weights[v].bones, [&](const std::uint16_t bone) { return turns[bone] != nullptr; });
+					if (!is_turned || !done.emplace(index).second)
+					{
+						continue;
+					}
+
+					const auto turn = [&](const std::array<float, 3>& source, const bool is_point)
+					{
+						const auto vector = DirectX::XMVectorSet(source[0], source[1], source[2], 0.0f);
+						auto sum = DirectX::XMVectorZero();
+						for (auto i = 0; i < 4; i++)
+						{
+							const auto* part = turns[weights[v].bones[i]];
+							auto moved = part ? DirectX::XMVector3Rotate(vector, DirectX::XMLoadFloat4(&part->rotation)) : vector;
+							moved = part && is_point ? DirectX::XMVectorAdd(moved, DirectX::XMLoadFloat3(&part->origin)) : moved;
+							sum = DirectX::XMVectorAdd(sum, DirectX::XMVectorScale(moved, static_cast<float>(weights[v].weights[i]) / 255.0f));
+						}
+
+						std::array<float, 3> result{};
+						DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(result.data()), is_point ? sum : DirectX::XMVector3Normalize(sum));
+						return result;
+					};
+
+					const auto moved = turn({positions[index][0], positions[index][1], positions[index][2]}, true);
+					std::ranges::copy(moved, positions[index]);
+					vertices[index].normal = pack_unit(turn(unpack_unit(vertices[index].normal), false)) | (vertices[index].normal & 0xC0000000);
+					vertices[index].tangent = pack_unit(turn(unpack_unit(vertices[index].tangent), false)) | (vertices[index].tangent & 0xC0000000);
+				}
+			}
+		}
+
 		std::optional<bone_groups> group_by_bone(const position* positions, const XSurfaceVertex* vertices, const std::uint16_t* indices, const std::uint32_t triangle_count,
 			const std::vector<XSurfaceWeights>& weights, const std::vector<std::uint32_t>& bone_map) // stock destructibles: a hidden bone drops its list
 		{
@@ -334,7 +419,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
+			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const model_pose& pose,
+			utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -343,6 +429,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				return {};
 			}
 
+			pose_vertices(asset, *mesh, *data, pose);
 			if (source)
 			{
 				place_vertices(*mesh, *data, *source, physics->scale);
@@ -728,12 +815,6 @@ namespace zonetool::t9::converter::t7::xmodel
 			return entry->second;
 		}
 
-		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
-		{
-			const auto roots = skeleton->numRootBones;
-			return bone >= roots ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
-		}
-
 		std::optional<std::uint32_t> find_bone(const model_part& part, const std::uint32_t name)
 		{
 			const auto* skeleton = find_skeleton(part.model);
@@ -911,7 +992,42 @@ namespace zonetool::t9::converter::t7::xmodel
 		return result;
 	}
 
-	bool for_each_triangle(const XModel* source, const triangle_callback& callback)
+	model_pose make_pose(const XModel* model, const std::map<std::string, std::array<float, 3>>& turns)
+	{
+		const auto* skeleton = find_skeleton(find_loaded_model(model));
+		std::vector<bone_turn> posed;
+		model_pose pose;
+		for (auto i = 0u; i < count_bones(skeleton) && skeleton->boneNames && skeleton->baseMat; i++)
+		{
+			const auto name = get_bone_name(skeleton, i);
+			const auto rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(skeleton->baseMat[i].quat));
+			const auto origin = DirectX::XMLoadFloat3(reinterpret_cast<const DirectX::XMFLOAT3*>(skeleton->baseMat[i].trans));
+			const auto parent = get_parent(skeleton, i);
+			const auto parent_turn = parent && *parent < i ? posed[*parent] : bone_turn{{0.0f, 0.0f, 0.0f, 1.0f}, {}};
+			const auto parent_rotation = DirectX::XMLoadFloat4(&parent_turn.rotation);
+			const auto found = turns.find(name);
+			const auto own_turn = found != turns.end() ? placed_models::make_rotation(found->second.data()) : DirectX::XMQuaternionIdentity();
+			const auto turn = DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(DirectX::XMQuaternionConjugate(rotation), DirectX::XMQuaternionMultiply(own_turn, rotation)), parent_rotation);
+			const auto moved = DirectX::XMVectorAdd(DirectX::XMVector3Rotate(origin, parent_rotation), DirectX::XMLoadFloat3(&parent_turn.origin));
+			auto& result = posed.emplace_back();
+			DirectX::XMStoreFloat4(&result.rotation, turn);
+			DirectX::XMStoreFloat3(&result.origin, DirectX::XMVectorSubtract(moved, DirectX::XMVector3Rotate(origin, turn)));
+			if (std::abs(result.rotation.w) < 0.99999f)
+			{
+				pose.emplace(name, result);
+			}
+		}
+
+		return pose;
+	}
+
+	bool follows_pose(const XModel* model, const model_pose& pose)
+	{
+		const auto* skeleton = pose.empty() ? nullptr : find_skeleton(model);
+		return std::ranges::any_of(std::views::iota(0u, count_bones(skeleton)), [&](const std::uint32_t bone) { return find_turn(skeleton, pose, bone) != nullptr; });
+	}
+
+	bool for_each_triangle(const XModel* source, const triangle_callback& callback, const model_pose& pose)
 	{
 		const auto* asset = source;
 		if (zonetool::t9::xmodel::is_placeholder(asset))
@@ -932,12 +1048,13 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		const auto slot = slots.back();
 		const auto* mesh = resolve_mesh(asset->meshes[slot]);
-		const auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
+		auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
 		if (!data)
 		{
 			return false;
 		}
 
+		pose_vertices(asset, *mesh, *data, pose);
 		for (auto i = 0u; i < mesh->entryCount; i++)
 		{
 			const auto& entry = mesh->entries[i];
@@ -1097,13 +1214,18 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, find_skeleton(asset));
 	}
 
+	bool dump_posed(const XModel* asset, const std::string& output_name, const model_pose& pose)
+	{
+		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
+	}
+
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options)
 	{
 		return dump(asset, output_name, {}, nullptr, &options);
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts)
+		const std::uint32_t siege_parts, const model_pose& pose)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1135,7 +1257,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::optional<converted_mesh> impostor;
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1158,7 +1280,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, allocator))
 				{
 					append_mesh(meshes[i], *mesh);
 				}

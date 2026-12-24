@@ -101,6 +101,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities);
 	std::string find_lut_name(const EntityList* entities);
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
+	std::map<std::string, std::array<float, 3>> find_bone_turns(const EntityList* entities, const float* origin);
 	std::vector<destructible_prop> find_destructible_props(const EntityList* entities);
 	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
 	std::vector<placed_scene> find_scenes(const EntityList* entities);

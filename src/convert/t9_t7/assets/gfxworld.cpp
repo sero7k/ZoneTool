@@ -875,13 +875,23 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return xmodel::apply_overrides(model, material::get_overrides(world, instance.material_override));
 		}
 
+		bool is_grouped(const GfxWorld* world, const zonetool::t9::static_model_instance& instance)
+		{
+			return instance.group && !siege::find_animation(world, instance.placement);
+		}
+
+		std::uint32_t get_flags(const zonetool::t9::static_model_instance& instance)
+		{
+			return instance.flags & STATIC_MODEL_INSTANCE_NO_SHADOW ? 4u | target::STATIC_MODEL_NO_SHADOW : 4u; // stock majority (mp_nuketown_x 2421 of 4201)
+		}
+
 		void build_static_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator)
 		{
 			std::unordered_map<const XModel*, target::XModel*> models;
 			auto missing = 0u;
 			for (const auto& instance : map_rules::read_static_models(asset))
 			{
-				if (instance.deformation_index != 0xFFFFFFFF)
+				if (instance.deformation_index != 0xFFFFFFFF || is_grouped(source, instance))
 				{
 					continue;
 				}
@@ -936,7 +946,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					converted.targetname = zonetool::SL_GetString(group->name.data());
 				}
 
-				converted.flags = is_sea ? target::STATIC_MODEL_NO_SHADOW : 4; // stock majority (mp_nuketown_x 2421 of 4201)
+				converted.flags = is_sea ? target::STATIC_MODEL_NO_SHADOW : get_flags(instance);
 				converted.umbraGateId = -1;
 				converted.smid = static_cast<target::uint>(geometry.smodels.size() - 1);
 				converted.scaledRadius = instance.placement.radius;
@@ -1072,14 +1082,35 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			bool place(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
 			void place_attachments(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
+			void place_group(const GfxWorld* source, const EntityList* entities, std::span<const zonetool::t9::static_model_instance* const> members);
 
 			std::uint32_t attachment_count = 0;
 
 		private:
 			world_geometry& geometry;
 			utils::memory::allocator& allocator;
-			std::unordered_map<const XModel*, std::pair<target::XModel*, std::array<float, 6>>> models;
+			std::map<std::pair<const XModel*, std::uint32_t>, std::pair<target::XModel*, std::array<float, 6>>> models; // by model and posed group
+
+			bool place_one(const XModel* model, const StaticModelPlacement& placement, const xmodel::model_pose& pose = {}, std::uint32_t group = 0);
 		};
+
+		std::array<float, 6> get_model_bounds(const XModel* model, const xmodel::model_pose& pose)
+		{
+			std::array<float, 6> bounds{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
+			xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material*)
+			{
+				for (const auto* point : {a, b, c})
+				{
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						bounds[axis] = std::min(bounds[axis], point[axis]);
+						bounds[axis + 3] = std::max(bounds[axis + 3], point[axis]);
+					}
+				}
+			}, pose);
+
+			return bounds;
+		}
 
 		StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
 		{
@@ -1110,27 +1141,114 @@ namespace zonetool::t9::converter::t7::gfxworld
 		{
 			model = xmodel::apply_overrides(xmodel::find_loaded_model(model), overrides);
 			this->place_attachments(model, placement, overrides);
+			return this->place_one(model, placement);
+		}
 
-			auto [found, inserted] = this->models.try_emplace(model);
-			if (inserted && xmodel::dump(model))
+		void model_placer::place_group(const GfxWorld* source, const EntityList* entities, const std::span<const zonetool::t9::static_model_instance* const> members)
+		{
+			struct group_part
 			{
-				std::array<float, 6> bounds{FLT_MAX, FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX, -FLT_MAX};
-				xmodel::for_each_triangle(model, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs&, const Material*)
-				{
-					for (const auto* point : {a, b, c})
-					{
-						for (auto axis = 0; axis < 3; axis++)
-						{
-							bounds[axis] = std::min(bounds[axis], point[axis]);
-							bounds[axis + 3] = std::max(bounds[axis + 3], point[axis]);
-						}
-					}
-				});
+				xmodel::attached_model attachment;
+				bool is_placed = false;
+			};
 
-				if (bounds[0] <= bounds[3])
+			std::vector<group_part> parts;
+			const zonetool::t9::static_model_instance* root = members.front();
+			for (const auto* member : members)
+			{
+				const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(member->model)));
+				const auto attachments = model ? xmodel::find_attachments(model) : std::vector<xmodel::attached_model>{};
+				if (attachments.size() > parts.size())
+				{
+					root = member;
+					parts.clear();
+					std::ranges::transform(attachments, std::back_inserter(parts), [](const xmodel::attached_model& attachment) { return group_part{attachment}; });
+				}
+			}
+
+			const auto turns = mapents::find_bone_turns(entities, root->placement.origin);
+			const auto* root_model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(root->model)));
+			const auto pose = turns.empty() || !root_model ? xmodel::model_pose{} : xmodel::make_pose(root_model, turns);
+			const auto get_distance = [](const zonetool::t9::static_model_instance& member, const StaticModelPlacement& placement, const std::array<float, 6>& bounds)
+			{
+				const float middle[3]{(bounds[0] + bounds[3]) * 0.5f, (bounds[1] + bounds[4]) * 0.5f, (bounds[2] + bounds[5]) * 0.5f};
+				const auto center = place_child(placement, DirectX::XMQuaternionIdentity(), middle);
+				const auto& expected = member.placement;
+				return std::hypot(center.origin[0] - (expected.mins[0] + expected.maxs[0]) * 0.5f, center.origin[1] - (expected.mins[1] + expected.maxs[1]) * 0.5f,
+					center.origin[2] - (expected.mins[2] + expected.maxs[2]) * 0.5f);
+			};
+
+			for (const auto* member : members)
+			{
+				const auto* model = find_instance_model(source, *member);
+				if (!model)
+				{
+					continue;
+				}
+
+				const auto bounds = get_model_bounds(model, {});
+				auto placement = member->placement;
+				auto distance = get_distance(*member, placement, bounds);
+				group_part* found = nullptr;
+				for (auto& part : parts) // T9 lists a part at the origin of the vehicle, only its bounds show the tag
+				{
+					if (part.is_placed || xhash_name(part.attachment.model->name) != xhash_name(member->model))
+					{
+						continue;
+					}
+
+					const auto child = place_child(root->placement, DirectX::XMLoadFloat4(&part.attachment.rotation), part.attachment.origin.data());
+					if (const auto child_distance = get_distance(*member, child, bounds); child_distance < distance)
+					{
+						distance = child_distance;
+						placement = child;
+						found = &part;
+					}
+				}
+
+				auto part_pose = pose;
+				if (found)
+				{
+					found->is_placed = true;
+					const auto turn = pose.find(found->attachment.tag ? zonetool::SL_ConvertToString(static_cast<std::uint32_t>(found->attachment.tag)) : "");
+					if (turn != pose.end())
+					{
+						const auto rotation = DirectX::XMLoadFloat4(&turn->second.rotation);
+						const auto& origin = found->attachment.origin;
+						DirectX::XMFLOAT3 moved{};
+						DirectX::XMStoreFloat3(&moved, DirectX::XMVectorAdd(DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), rotation),
+							DirectX::XMLoadFloat3(&turn->second.origin)));
+						placement = place_child(root->placement, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&found->attachment.rotation), rotation), &moved.x);
+						part_pose.clear();
+					}
+				}
+
+				if (!xmodel::follows_pose(model, part_pose))
+				{
+					part_pose.clear();
+				}
+
+				if (this->place_one(model, placement, part_pose, part_pose.empty() ? 0 : member->group))
+				{
+					this->geometry.smodels.back().flags = get_flags(*member);
+					if (const auto* group = map_rules::find_model_group(*member))
+					{
+						this->geometry.smodels.back().targetname = zonetool::SL_GetString(group->name.data());
+					}
+				}
+			}
+		}
+
+		bool model_placer::place_one(const XModel* model, const StaticModelPlacement& placement, const xmodel::model_pose& pose, const std::uint32_t group)
+		{
+			auto [found, inserted] = this->models.try_emplace({model, group});
+			const auto name = group ? std::format("{}_pose{}", xhash_name(model->name), group) : xhash_name(model->name);
+			if (inserted && (group ? xmodel::dump_posed(model, name, pose) : xmodel::dump(model)))
+			{
+				if (const auto bounds = get_model_bounds(model, pose); bounds[0] <= bounds[3])
 				{
 					found->second.first = this->allocator.allocate<target::XModel>();
-					found->second.first->name = this->allocator.duplicate_string(xhash_name(model->name));
+					found->second.first->name = this->allocator.duplicate_string(name);
 					found->second.second = bounds;
 				}
 			}
@@ -1862,13 +1980,24 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_static_brushes(source, entities, geometry, allocator);
 		add_cables(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
-		for (const auto& instance : map_rules::read_static_models(asset))
+		const auto instances = map_rules::read_static_models(asset);
+		std::map<std::uint32_t, std::vector<const zonetool::t9::static_model_instance*>> groups;
+		for (const auto& instance : instances)
 		{
 			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
-			if (model && instance.deformation_index == 0xFFFFFFFF)
+			if (instance.deformation_index == 0xFFFFFFFF && is_grouped(source, instance))
+			{
+				groups[instance.group].emplace_back(&instance);
+			}
+			else if (model && instance.deformation_index == 0xFFFFFFFF)
 			{
 				placer.place_attachments(model, instance.placement, material::get_overrides(source, instance.material_override));
 			}
+		}
+
+		for (const auto& [_, members] : groups)
+		{
+			placer.place_group(source, entities, members);
 		}
 
 		for (const auto& models : {placed_models::find_vehicles(entities, false), placed_models::find_scene_props(entities)})

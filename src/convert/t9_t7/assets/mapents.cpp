@@ -1204,6 +1204,30 @@ namespace zonetool::t9::converter::t7::mapents
 		return vehicles;
 	}
 
+	std::map<std::string, std::array<float, 3>> find_bone_turns(const EntityList* entities, const float* origin) // tank turrets, trailer doors
+	{
+		constexpr std::string_view prefix = "br.";
+		std::map<std::string, std::array<float, 3>> turns;
+		for (const auto& entity : read_entities(entities))
+		{
+			const auto place = parse_origin(find_value(entity, "origin"));
+			if (find_value(entity, "classname") != "vehicleassembly" || std::max({std::abs(place[0] - origin[0]), std::abs(place[1] - origin[1]), std::abs(place[2] - origin[2])}) > 1.0f)
+			{
+				continue;
+			}
+
+			for (const auto& [key, value] : entity)
+			{
+				if (key.starts_with(prefix))
+				{
+					turns[key.substr(prefix.size())] = parse_origin(value);
+				}
+			}
+		}
+
+		return turns;
+	}
+
 	std::vector<destructible_prop> find_destructible_props(const EntityList* entities)
 	{
 		std::vector<destructible_prop> props;
