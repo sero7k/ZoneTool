@@ -12,4 +12,5 @@ namespace zonetool::t7::converter::h1::mapents
 	const std::vector<entity>& get_entities(const map_source& source); // of H1, built once
 	std::string entity_text(const map_source& source);
 	void dump(const map_source& source);
+	void clear();
 }

@@ -567,6 +567,11 @@ namespace zonetool::t7
 		uint64_t packed;
 	};
 
+	enum MaterialGameFlags : uint32_t
+	{
+		MATERIAL_GAMEFLAG_CASTS_SHADOW = 0x40,
+	};
+
 	struct MaterialInfo
 	{
 		const char* name;
@@ -874,6 +879,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSetFlags : uint
+	{
+		TECHSET_FLAG_DEFERRED = 0x2,
+		TECHSET_FLAG_DECAL = 0x8,
+	};
+
 	struct MaterialTechniqueSet
 	{
 		const char* name;
@@ -1156,6 +1167,12 @@ namespace zonetool::t7
 		cplane_t* planes;
 	};
 
+	enum PhysGeomType : int
+	{
+		PHYS_GEOM_BRUSH = 2,
+		PHYS_GEOM_CYLINDER = 3,
+	};
+
 	struct PhysGeomInfo
 	{
 		BrushWrapper* brush;
@@ -1255,6 +1272,11 @@ namespace zonetool::t7
 	};
 
 	typedef const FxEffectDef* FxEffectDefHandle;
+
+	enum PhysPresetFlags
+	{
+		PHYSPRESET_DEFAULT = 0x1,
+	};
 
 	struct PhysPreset
 	{
@@ -1741,11 +1763,7 @@ namespace zonetool::t7
 		TotalBoneCount
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		char unknown8[0x238];
-	};
+	struct LightDescription;
 
 
 	struct GfxDynamicBuffer
@@ -2543,28 +2561,37 @@ namespace zonetool::t7
 
 	struct DestructibleStage
 	{
-		scr_string_t unknown0;
-		scr_string_t unknown4[4];
-		char unknown14[0xC];
+		scr_string_t bones[5];
+		float breakHealth; // of the piece health
+		float maxTime;
+		std::uint32_t flags;
 		FxEffectDef* fx20;
 		scr_string_t unknown28;
 		scr_string_t unknown2C;
-		FxEffectDef* fx30;
-		scr_string_t unknown38;
+		FxEffectDef* breakEffect;
+		scr_string_t breakEffectTag;
 		char unknown3C[4];
-		const char* string40;
-		const char* string48;
-		const char* string50;
-		XModel* models[3];
+		const char* breakSound;
+		const char* breakNotify;
+		const char* loopSound;
+		XModel* spawnModels[3];
 		PhysPreset* physPreset;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char unknown348[0x20];
+		std::uint8_t parent; // 255: none
+		char unknown349[3];
+		float parentDamagePercent;
+		float bulletDamageScale;
+		float explosiveDamageScale;
+		float meleeDamageScale;
+		float impactDamageScale;
+		char unknown360[8];
 		PhysConstraints* physConstraints;
-		char unknown370[8];
+		int health;
+		char unknown374[4];
 		const char* string378;
 		FxEffectDef* fx380;
 		const char* string388;
@@ -3167,6 +3194,12 @@ namespace zonetool::t7
 	typedef uint32_t SndStringHash;
 
 	typedef SndStringHash SndAliasId;
+
+	enum DynEntityFlags
+	{
+		DYNENT_FLAG_PHYSICS = 0x20,
+		DYNENT_FLAG_DESTRUCTIBLE = 0x40,
+	};
 
 	struct DynEntityDef
 	{
@@ -3930,6 +3963,13 @@ namespace zonetool::t7
 		vec3_t mAxisFromFx[3];
 	};
 
+	struct LightDescription
+	{
+		const char* name;
+		GfxConfig_Light config;
+		char unknown238[8];
+	};
+
 	struct ComPrimaryLight
 	{
 		GfxConfig_Light config;
@@ -4658,6 +4698,11 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
+	enum GfxStaticModelFlags : uint16_t
+	{
+		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
+	};
+
 	struct GfxStaticModelDrawInst
 	{
 		GfxPackedPlacement placement;
@@ -4693,6 +4738,11 @@ namespace zonetool::t7
 		unsigned __int16 vertexCount;
 		unsigned __int16 triCount;
 		int baseIndex;
+	};
+
+	enum GfxSurfaceFlags : byte
+	{
+		SURFACE_CASTS_SHADOW = 0x1,
 	};
 
 	struct GfxSurface
@@ -6081,6 +6131,7 @@ namespace zonetool::t7
 	static_assert(offsetof(Glass, axis) == 0x50);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
+	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
 	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);

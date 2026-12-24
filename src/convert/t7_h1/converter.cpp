@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/aipaths.hpp"
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
@@ -8,6 +9,7 @@
 #include "assets/mapents.hpp"
 #include "assets/scripts.hpp"
 #include "assets/sound.hpp"
+#include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
 
@@ -15,11 +17,14 @@
 #include <iw7_h1/converter.hpp>
 #include <t7/xpak.hpp>
 #include <t7/zone/loader.hpp>
+#include <t7/surface_shader.hpp>
 #include <t7_iw7/include.hpp>
+#include <t7_iw7/forward_surface.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/exposure_zones.hpp>
 #include <t7_iw7/assets/glass.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/sound.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
@@ -179,12 +184,66 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
-		void finish(const std::string& zone_name)
+		void dump_listed_materials()
 		{
-			map.zone = zone_name;
-			map.map = zone_name;
+			for (const auto* model : map.models)
+			{
+				add_model_materials(model);
+			}
 
-			const std::pair<std::string_view, void(*)()> modules[]
+			for (const auto* material : map.materials)
+			{
+				const std::string_view name = material->name;
+				const auto world = name.starts_with("wc/") || name.starts_with("vd/");
+				add_material(material, world ? material->name : stage::material::get_converted_name(const_cast<source::Material*>(material)), !world);
+			}
+
+			for (const auto& used : used_materials)
+			{
+				target::material::dump(used.material, used.name, used.model);
+			}
+		}
+
+		void dump_listed_models()
+		{
+			for (const auto* model : map.models)
+			{
+				target::xmodel::use(model);
+			}
+
+			for (const auto* anim : map.anims)
+			{
+				target::xanim::use(anim);
+			}
+		}
+
+		void dump_listed_effects()
+		{
+			for (const auto* effect : map.effects)
+			{
+				target::effects::use(effect);
+			}
+
+			target::effects::finish();
+		}
+
+		using dump_step = std::pair<std::string_view, void(*)()>;
+
+		std::vector<dump_step> get_modules()
+		{
+			if (!map.gfx_world)
+			{
+				return
+				{
+					{"materials", dump_listed_materials},
+					{"models", dump_listed_models},
+					{"effects", dump_listed_effects},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
+			return
 			{
 				{"materials", dump_materials},
 				{"world", [] { target::gfxworld::dump(map); }},
@@ -199,9 +258,42 @@ namespace zonetool::convert::t7_h1
 				{"models", [] { target::xmodel::finish(map); }},
 				{"materials", target::material::finish},
 			};
+		}
+
+		void clear()
+		{
+			map = {};
+			volume_decals.clear();
+			used_materials.clear();
+			names.clear();
+			target::aipaths::clear();
+			target::atmosphere::clear();
+			target::comworld::clear();
+			target::effects::clear();
+			target::mapents::clear();
+			target::material::clear();
+			target::sound::clear();
+			target::world_light::clear();
+			target::xanim::clear();
+			target::xmodel::clear();
+			stage::exposure_zones::clear();
+			stage::forward_surface::clear();
+			stage::sound::clear();
+			stage::world_material::clear();
+			stage::xmodel::clear();
+			stage::xmodel_mesh::clear();
+			source::surface_shader::clear();
+			source::xpak::clear();
+		}
+
+		void finish(const std::string& zone_name)
+		{
+			const auto _ = gsl::finally(clear);
+			map.zone = zone_name;
+			map.map = zone_name;
 
 			std::string failed;
-			for (const auto& [name, dump_module] : modules)
+			for (const auto& [name, dump_module] : get_modules())
 			{
 				if (target::has_module(name))
 				{
@@ -219,12 +311,11 @@ namespace zonetool::convert::t7_h1
 			}
 
 			zonetool::iw7::converter::h1::write_csv(zone_name);
-			if (target::has_module("scripts"))
+			if (map.gfx_world && target::has_module("scripts"))
 			{
 				target::scripts::finish(map);
 			}
 
-			source::xpak::clear();
 			if (!failed.empty())
 			{
 				throw std::runtime_error("not converted:" + failed);

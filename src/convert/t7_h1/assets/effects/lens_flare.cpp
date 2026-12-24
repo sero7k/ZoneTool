@@ -15,12 +15,6 @@ namespace zonetool::t7::converter::h1::effects
 
 		using screen_quarter = std::array<std::array<double, screen_steps + 1>, screen_steps + 1>;
 
-		struct screen_fit
-		{
-			std::vector<float> axis;
-			target::FxFloatRange size{1.0f, 0.0f};
-		};
-
 		const NewLensflareDef* find_flare(const FxElemDef* elem)
 		{
 			const auto* flare = elem->extended.lensflareDef;

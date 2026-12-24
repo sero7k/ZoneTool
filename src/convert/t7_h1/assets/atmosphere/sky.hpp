@@ -4,6 +4,12 @@
 
 namespace zonetool::t7::converter::h1::atmosphere::sky
 {
+	struct sky_source
+	{
+		const GfxSkyBox* box;
+		const GfxGlobalLightSettings* sun;
+	};
+
 	struct converted_sky
 	{
 		std::string material;
@@ -12,4 +18,5 @@ namespace zonetool::t7::converter::h1::atmosphere::sky
 	};
 
 	const std::optional<converted_sky>& get(const map_source& source);
+	void clear();
 }

@@ -281,6 +281,7 @@ namespace zonetool::t7
 				def.name = "eq/t7_" + key + blend_suffix + utils::string::va("_d%d", static_cast<int>(distance));
 				def.techset = "eq_distortion_scale_zfeather";
 				def.constants.push_back({ constant_distortion, { g.distortion_scale[0] * distance / 960.0f, g.distortion_scale[1] * distance / 540.0f, 0.0f, 0.0f } }); // pixels at 1080p to world units
+				ZONETOOL_WARNING("effect material %s: IW7 scales heat haze with the distance, its strength is right only at %.0f units", material->name, distance);
 				def.images = { { slot_colour, key + "_t7fd", bake::effect_texel::distortion } };
 			}
 			else if (tmpl.starts_with("effect_lit_emissive_blend"))

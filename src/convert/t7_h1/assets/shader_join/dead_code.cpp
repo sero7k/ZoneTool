@@ -268,8 +268,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->kept_[index] = all_components;
 			}
 
-			// Registers in "held" stay live in the whole block, because a jump can reach a reader of them.
-			void visit(const std::size_t begin, const std::size_t end, live_registers& live, const live_registers& held)
+			void visit(const std::size_t begin, const std::size_t end, live_registers& live, const live_registers& held) // a jump can reach a reader of "held"
 			{
 				for (auto i = end; i-- > begin;)
 				{

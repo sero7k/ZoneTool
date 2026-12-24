@@ -19,7 +19,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 	namespace
 	{
 		constexpr auto max_index = std::numeric_limits<unsigned short>::max();
-		constexpr auto static_model_casts_no_shadow = 1;
 
 		using material_map = std::unordered_map<std::string, target::Material*>;
 
@@ -65,7 +64,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		void add_static_models(world_build& build)
 		{
 			const auto& dpvs = build.source.gfx_world->dpvs;
-			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u;
+			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u, failed = 0u;
 			for (auto i = 0u; i < dpvs.smodelCount; i++)
 			{
 				const auto& inst = dpvs.smodelDrawInsts[i];
@@ -81,6 +80,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 					continue;
 				}
 
+				if (xmodel::use(inst.model).empty())
+				{
+					failed++;
+					continue;
+				}
+
 				posed += inst.numPosedBones ? 1u : 0u;
 				placed_model model{};
 				model.model = inst.model;
@@ -90,7 +95,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				model.scale = inst.placement.scale;
 				model.bounds = make_bounds(inst.mins, inst.maxs);
 				std::memcpy(model.lighting_origin, inst.center, sizeof(model.lighting_origin));
-				model.casts_shadow = !(inst.flags & static_model_casts_no_shadow);
+				model.casts_shadow = !(inst.flags & STATIC_MODEL_CASTS_NO_SHADOW);
 				model.lighting_flags = target::STATIC_MODEL_FLAG_LIGHTGRID_LIGHTING;
 				build.models.emplace_back(model);
 			}
@@ -99,6 +104,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 			if (hidden || brush_models || posed)
 			{
 				ZONETOOL_WARNING("GfxWorld static models: %u hidden and %u brush models left out, %u posed ones drawn in their bind pose", hidden, brush_models, posed);
+			}
+
+			if (failed)
+			{
+				ZONETOOL_WARNING("GfxWorld static models: %u left out, their model is not converted", failed);
 			}
 
 			if (build.models.size() > max_index)

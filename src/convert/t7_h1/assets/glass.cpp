@@ -18,14 +18,6 @@ namespace zonetool::t7::converter::h1::glass
 		constexpr auto vertex_scale = 32.0f;
 		constexpr auto high_mip_radius_per_texel = 52.189148f; // every IW7 pane of the maps ported before
 
-		struct glass_build
-		{
-			std::vector<target::FxGlassDef> defs;
-			std::vector<target::FxGlassInitPieceState> pieces;
-			std::vector<target::FxGlassGeometryData> geometry;
-			std::map<std::pair<const GlassDef*, float>, unsigned char> def_indices;
-		};
-
 		std::span<const Glass> get_panes(const map_source& source)
 		{
 			return source.glasses && source.glasses->glasses ? std::span<const Glass>(source.glasses->glasses, source.glasses->glassCount)
@@ -88,6 +80,7 @@ namespace zonetool::t7::converter::h1::glass
 				}
 			}
 
+			ZONETOOL_WARNING("glass: a pane has no BO3 effect, it breaks with the stock effect \"%s\"", stock_name.data());
 			add_csv_row("fx", stock_name, true); // TODO: a null effect crashes (0x1402F9EE0)
 			return make_stub<target::FxEffectDef>(stock_name, allocator);
 		}

@@ -17,4 +17,5 @@ namespace zonetool::t7::converter::h1::effects
 	std::string use(const char* name, const effect_variant& variant = {});
 	void dump(const map_source& source); // the createfx scripts and the effects used so far
 	void finish(); // the effects used after dump()
+	void clear();
 }

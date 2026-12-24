@@ -7,12 +7,6 @@ namespace zonetool::t7::converter::h1::mapents::game_modes
 {
 	namespace
 	{
-		struct trigger_box
-		{
-			std::array<float, 3> mins;
-			std::array<float, 3> maxs;
-		};
-
 		using name_table = std::unordered_map<std::string, std::string>;
 
 		const name_table mode_names
