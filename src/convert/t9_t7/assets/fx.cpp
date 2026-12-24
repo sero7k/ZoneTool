@@ -129,6 +129,16 @@ namespace zonetool::t9::converter::t7::fx
 			sample.amplitude.emissive = end * end - sample.base.emissive;
 		}
 
+		void convert_color_space(target::FxElemVisualState& state) // BT.709 to BT.2020, vertex shader of all T9 sprite techsets
+		{
+			const std::array<float, 3> color{static_cast<float>(state.color[0]), static_cast<float>(state.color[1]), static_cast<float>(state.color[2])};
+			const std::array<std::array<float, 3>, 3> rows{{{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0114f}, {0.0164f, 0.0880f, 0.8956f}}};
+			for (auto i = 0u; i < 3u; i++)
+			{
+				state.color[i] = static_cast<std::uint8_t>(std::lround(rows[i][0] * color[0] + rows[i][1] * color[1] + rows[i][2] * color[2]));
+			}
+		}
+
 		void apply_tint(const FxElemDef& elem, const bool is_absolute, target::FxElemVisualState& state)
 		{
 			const auto& tint = tints->colors[elem.tintIndex];
@@ -517,6 +527,12 @@ namespace zonetool::t9::converter::t7::fx
 			{
 				std::fill_n(elem.visSamples[key].base.color, 3, std::uint8_t{0xFF});
 				std::fill_n(elem.visSamples[key].amplitude.color, 3, std::uint8_t{0xFF});
+			}
+
+			for (auto key = 0u; sprite && key <= source.recordCount; key++)
+			{
+				convert_color_space(elem.visSamples[key].base);
+				convert_color_space(elem.visSamples[key].amplitude);
 			}
 
 			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)

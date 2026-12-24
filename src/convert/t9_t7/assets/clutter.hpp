@@ -15,6 +15,7 @@ namespace zonetool::t9::converter::t7::clutter
 		std::vector<std::array<float, 3>> ground; // where a player can stand
 	};
 
+	bool is_in_range(const XModel* model, float scale, float distance);
 	float get_distance(const play_area& area, const float* origin);
 	std::vector<instance> build(const GfxWorld* world, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<play_area>& area, const std::string& map_name);
 }
