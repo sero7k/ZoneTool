@@ -26,6 +26,7 @@ namespace dxil
 		part_dxil = 0x4C495844,
 		part_stat = 0x54415453,
 		part_rdef = 0x46454452,
+		part_isg1 = 0x31475349,
 	};
 
 	struct container_header
@@ -42,6 +43,26 @@ namespace dxil
 	{
 		std::uint32_t fourcc;
 		std::uint32_t size;
+	};
+
+	struct signature_header
+	{
+		std::uint32_t element_count;
+		std::uint32_t element_offset;
+	};
+
+	struct signature_element
+	{
+		std::uint32_t stream;
+		std::uint32_t name_offset;
+		std::uint32_t semantic_index;
+		std::uint32_t system_value;
+		std::uint32_t component_type;
+		std::uint32_t register_index;
+		std::uint8_t mask;
+		std::uint8_t read_mask;
+		std::uint16_t padding;
+		std::uint32_t min_precision;
 	};
 
 	struct rdef_header
@@ -352,5 +373,6 @@ namespace dxil
 	std::vector<cbuffer> read_cbuffers(const std::uint8_t* data, std::size_t size);
 	std::vector<cbuffer> read_structured_buffers(const std::uint8_t* data, std::size_t size);
 	std::vector<std::string> read_srv_names(const std::uint8_t* data, std::size_t size);
+	std::uint8_t read_input_mask(const std::uint8_t* data, std::size_t size, std::string_view semantic, std::uint32_t semantic_index);
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, std::string_view name);
 }

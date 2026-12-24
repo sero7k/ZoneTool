@@ -968,7 +968,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 					auto& group = parts.back();
 					const auto first = static_cast<std::uint16_t>(group.vertices.size());
-					const auto color_mask = material::has_motion_colors(surface.material, "wc/") ? 0xFFFFFFu : 0u;
+					const auto color_mask = material::has_unused_colors(surface.material, "wc/") ? 0xFFFFFFu : 0u;
 					for (auto v = 0u; v < surface.vertices.size(); v++)
 					{
 						const auto& vertex = surface.vertices[v];
