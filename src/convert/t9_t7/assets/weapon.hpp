@@ -3,6 +3,8 @@
 
 namespace zonetool::t9::converter::t7::weapon
 {
+	constexpr auto target_anim_count = 197u;
+
 	struct anim_slot
 	{
 		std::uint32_t source;

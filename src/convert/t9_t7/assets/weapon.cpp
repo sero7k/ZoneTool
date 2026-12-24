@@ -24,7 +24,6 @@ namespace zonetool::t9::converter::t7::weapon
 		using stock_weapons = std::vector<const target::WeaponVariantDef*>;
 
 		constexpr auto source_anim_count = 404u;
-		constexpr auto target_anim_count = 197u;
 		constexpr auto attachment_count = 64u;
 		constexpr auto attachment_unique_count = 128u;
 		constexpr auto attached_model_count = 5u;
@@ -513,7 +512,14 @@ namespace zonetool::t9::converter::t7::weapon
 		models.insert(models.end(), {asset->models0[0], asset->models1[0], asset->models1[1], asset->models1[2]});
 		const auto gun_bones = find_bones(models);
 		auto bones = gun_bones;
-		for (const auto* anim : anims)
+		auto used_anims = anims;
+		for (const auto& attachment : attachments)
+		{
+			const auto own_anims = find_anims(attachment.unique->anims0);
+			used_anims.insert(used_anims.end(), own_anims.begin(), own_anims.end());
+		}
+
+		for (const auto* anim : used_anims)
 		{
 			for (auto i = 0u; anim && i < anim->boneNameCount; i++)
 			{

@@ -3887,7 +3887,8 @@ namespace zonetool::t7
 		GfxImage* image388;
 		char unknown390[0x28];
 		const char** anims;
-		char unknown3C0[0x20];
+		std::uint8_t animOverrides[25]; // one bit for each anim
+		char unknown3D9[0x7];
 		char* unknown3E0;
 		char unknown3E8[0x38];
 		const char* fireSound;
@@ -3925,7 +3926,8 @@ namespace zonetool::t7
 		char unknown520[0x8];
 		FxEffectDef* viewFlashEffect;
 		FxEffectDef* worldFlashEffect;
-		char unknown538[0x18];
+		float viewFlashOffset[3];
+		float worldFlashOffset[3];
 		TracerDef* tracerType;
 		TracerDef* enemyTracerType;
 		LaserDef* laserType;
@@ -7081,9 +7083,9 @@ namespace zonetool::t7
 	{
 		const char* name;
 		Material* material;
-		char unknown10[0x28];
+		float beam[10];
 		FxEffectDef* effect;
-		char unknown40[0x30];
+		float dot[12];
 	};
 
 	struct PlayerFx

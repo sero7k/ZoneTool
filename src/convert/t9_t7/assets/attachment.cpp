@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "attachment.hpp"
+#include "material.hpp"
 #include "sound.hpp"
 #include "xanim.hpp"
 
@@ -12,6 +13,8 @@ namespace zonetool::t9::converter::t7::attachment
 		namespace target = zonetool::t7;
 
 		constexpr auto attached_model_count = 5u;
+		constexpr auto unset_focal_length = 300.0f;
+		constexpr auto neutral_attachment = "gmod0"; // a stock attachment that changes nothing
 
 		constexpr attachment_slot attachment_slots[] = // BO3 has 43 names, the T9 types without a BO3 name take free ones of the same place
 		{
@@ -138,6 +141,131 @@ namespace zonetool::t9::converter::t7::attachment
 			std::ranges::copy(source.ikLeftHandProneRotation, converted.ikLeftHandProneRotation);
 		}
 
+		using source_floats = float (Attachment::*)[6];
+		using target_float = float target::WeaponAttachment::*;
+
+		constexpr std::pair<float Attachment::*, target_float> scale_fields[] =
+		{
+			{&Attachment::adsFlinchScalar, &target::WeaponAttachment::adsFlinchScalar},
+			{&Attachment::adsFiringFlinchScalar, &target::WeaponAttachment::adsFiringFlinchScalar},
+			{&Attachment::adsTurnRateScalar, &target::WeaponAttachment::adsTurnRateScalar},
+			{&Attachment::adsZoomInFrac, &target::WeaponAttachment::adsZoomInFrac},
+			{&Attachment::adsZoomOutFrac, &target::WeaponAttachment::adsZoomOutFrac},
+			{&Attachment::adsTransInTimeScale, &target::WeaponAttachment::adsTransInTimeScale},
+			{&Attachment::adsTransOutTimeScale, &target::WeaponAttachment::adsTransOutTimeScale},
+			{&Attachment::adsIdleAmountScale, &target::WeaponAttachment::adsIdleAmountScale},
+			{&Attachment::adsScopeBlurAmount, &target::WeaponAttachment::adsScopeBlurAmount},
+			{&Attachment::adsScopeBlurStart, &target::WeaponAttachment::adsScopeBlurStart},
+			{&Attachment::adsMoveSpeedScale, &target::WeaponAttachment::adsMoveSpeedScale},
+			{&Attachment::adsFiringSpeedScale, &target::WeaponAttachment::adsFiringSpeedScale},
+			{&Attachment::hipSpreadMinScale, &target::WeaponAttachment::hipSpreadMinScale},
+			{&Attachment::hipSpreadMaxScale, &target::WeaponAttachment::hipSpreadMaxScale},
+			{&Attachment::fireTimeScale, &target::WeaponAttachment::fireTimeScale},
+			{&Attachment::burstDelayTimeScale, &target::WeaponAttachment::burstDelayTimeScale},
+			{&Attachment::reloadTimeScale, &target::WeaponAttachment::reloadTimeScale},
+			{&Attachment::reloadEmptyTimeScale, &target::WeaponAttachment::reloadEmptyTimeScale},
+			{&Attachment::reloadAddTimeScale, &target::WeaponAttachment::reloadAddTimeScale},
+			{&Attachment::reloadEmptyAddTimeScale, &target::WeaponAttachment::reloadEmptyAddTimeScale},
+			{&Attachment::reloadQuickTimeScale, &target::WeaponAttachment::reloadQuickTimeScale},
+			{&Attachment::reloadQuickEmptyTimeScale, &target::WeaponAttachment::reloadQuickEmptyTimeScale},
+			{&Attachment::reloadQuickAddTimeScale, &target::WeaponAttachment::reloadQuickAddTimeScale},
+			{&Attachment::reloadQuickEmptyAddTimeScale, &target::WeaponAttachment::reloadQuickEmptyAddTimeScale},
+			{&Attachment::clipSizeScale, &target::WeaponAttachment::clipSizeScale},
+			{&Attachment::damageRangeScale, &target::WeaponAttachment::damageRangeScale},
+			{&Attachment::adsSwayMaxAngle, &target::WeaponAttachment::adsSwayMaxAngle},
+			{&Attachment::adsSwayLerpSpeed, &target::WeaponAttachment::adsSwayLerpSpeed},
+			{&Attachment::adsSwayTransitionLerpSpeed, &target::WeaponAttachment::adsSwayTransitionLerpSpeed},
+			{&Attachment::adsSwayPitchScale, &target::WeaponAttachment::adsSwayPitchScale},
+			{&Attachment::adsSwayYawScale, &target::WeaponAttachment::adsSwayYawScale},
+			{&Attachment::adsSwayHorizScale, &target::WeaponAttachment::adsSwayHorizScale},
+			{&Attachment::adsSwayVertScale, &target::WeaponAttachment::adsSwayVertScale},
+		};
+
+		constexpr std::pair<source_floats, std::array<target_float, 6>> damage_fields[] = // one for each damage step
+		{
+			{&Attachment::damageScales, {&target::WeaponAttachment::damageScale1, &target::WeaponAttachment::damageScale2, &target::WeaponAttachment::damageScale3, &target::WeaponAttachment::damageScale4, &target::WeaponAttachment::damageScale5, &target::WeaponAttachment::damageScale6}},
+			{&Attachment::damageRangeScales, {&target::WeaponAttachment::damageRangeScale1, &target::WeaponAttachment::damageRangeScale2, &target::WeaponAttachment::damageRangeScale3, &target::WeaponAttachment::damageRangeScale4, &target::WeaponAttachment::damageRangeScale5, &target::WeaponAttachment::damageRangeScale6}},
+			{&Attachment::multishotBaseDamageScales, {&target::WeaponAttachment::multishotBaseDamageScale1, &target::WeaponAttachment::multishotBaseDamageScale2, &target::WeaponAttachment::multishotBaseDamageScale3, &target::WeaponAttachment::multishotBaseDamageScale4, &target::WeaponAttachment::multishotBaseDamageScale5, &target::WeaponAttachment::multishotBaseDamageScale6}},
+			{&Attachment::multishotBaseDamageRangeScales, {&target::WeaponAttachment::multishotBaseDamageRangeScale1, &target::WeaponAttachment::multishotBaseDamageRangeScale2, &target::WeaponAttachment::multishotBaseDamageRangeScale3, &target::WeaponAttachment::multishotBaseDamageRangeScale4, &target::WeaponAttachment::multishotBaseDamageRangeScale5, &target::WeaponAttachment::multishotBaseDamageRangeScale6}},
+		};
+
+		target::WeaponAttachment* convert_tunables(const Attachment& source, const attachment_slot& slot, const target::WeaponAttachment& neutral, const std::string& weapon_name,
+			utils::memory::allocator& allocator)
+		{
+			auto* converted = allocator.allocate<target::WeaponAttachment>();
+			*converted = neutral;
+			const auto name = std::format("{}_{}", weapon_name, slot.name);
+			converted->name = allocator.duplicate_string(name);
+			converted->attachmentType = static_cast<std::int32_t>(slot.target);
+			for (const auto& [source_field, target_field] : scale_fields)
+			{
+				converted->*target_field = source.*source_field;
+			}
+
+			for (const auto& [source_field, target_fields] : damage_fields)
+			{
+				for (auto i = 0u; i < target_fields.size(); i++)
+				{
+					converted->*target_fields[i] = (source.*source_field)[i];
+				}
+			}
+
+			if (source.adsZoom1_focalLength != unset_focal_length)
+			{
+				converted->adsZoom1_focalLength = source.adsZoom1_focalLength;
+				converted->adsZoom1_fStop = source.adsZoom1_fStop;
+				converted->adsZoom2_focalLength = source.adsZoom2_focalLength;
+				converted->adsZoom2_fStop = source.adsZoom2_fStop;
+				converted->adsZoom3_focalLength = source.adsZoom3_focalLength;
+				converted->adsZoom3_fStop = source.adsZoom3_fStop;
+			}
+
+			converted->silenced = source.silenced;
+			converted->dualMag = source.dualMag;
+			converted->laserSight = source.laserSight;
+			converted->infrared = source.infrared;
+			converted->adsSwayOverride = source.adsSwayOverride;
+			converted->clipSize = source.clipSize;
+			write_asset(target::ASSET_TYPE_ATTACHMENT, converted, name);
+			return converted;
+		}
+
+		target::LaserDef* convert_laser(const Laser* source, utils::memory::allocator& allocator)
+		{
+			const auto name = source ? xhash_name(source->name) : std::string{};
+			const auto* loaded = source ? static_cast<const Laser*>(db_find_asset(ASSET_TYPE_LASER, name)) : nullptr;
+			if (!loaded || !loaded->material)
+			{
+				return nullptr;
+			}
+
+			auto* converted = allocator.allocate<target::LaserDef>();
+			converted->name = allocator.duplicate_string(name);
+			std::ranges::copy(loaded->beam, converted->beam);
+			std::ranges::copy(loaded->dot, converted->dot);
+			converted->effect = weapon::convert_effect(loaded->effect, allocator);
+			converted->material = allocator.allocate<target::Material>();
+			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, false}));
+			if (mark_written(target::ASSET_TYPE_LASER, name))
+			{
+				write_asset(target::ASSET_TYPE_LASER, converted, name);
+			}
+
+			return converted;
+		}
+
+		void set_anims(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+		{
+			converted.anims = weapon::convert_anims(weapon::find_anims(source.anims0), rigs, allocator);
+			for (auto i = 0u; i < std::size(converted.animOverrides) * 8; i++)
+			{
+				if (i < weapon::target_anim_count && *converted.anims[i])
+				{
+					converted.animOverrides[i / 8] |= 1 << (i % 8);
+				}
+			}
+		}
+
 		target::WeaponAttachmentUnique* convert_unique(const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
 			const std::string& weapon_name, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 		{
@@ -156,11 +284,11 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->worldFlashEffect = weapon::convert_effect(source.effects0[2], allocator);
 			converted->adsDofStart = source.adsDofStart;
 			converted->adsDofEnd = source.adsDofEnd;
-			if (const auto anims = weapon::find_anims(source.anims0); std::ranges::any_of(anims, [](const XAnim* anim) { return anim; }))
-			{
-				converted->anims = weapon::convert_anims(anims, rigs, allocator);
-			}
-
+			converted->laserType = convert_laser(source.lasers[0], allocator);
+			converted->laserTypeWorld = convert_laser(source.lasers[2], allocator);
+			std::ranges::copy(source.viewFlashOffsets[0], converted->viewFlashOffset);
+			std::ranges::copy(source.worldFlashOffsets[0], converted->worldFlashOffset);
+			set_anims(source, *converted, rigs, allocator);
 			write_asset(target::ASSET_TYPE_ATTACHMENT_UNIQUE, converted, name);
 			return converted;
 		}
@@ -201,5 +329,27 @@ namespace zonetool::t9::converter::t7::attachment
 		}
 
 		return models;
+	}
+
+	void convert(const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+	{
+		const auto* neutral_unique = converted.attachmentUniques[0];
+		const auto* neutral = material::find_stock_asset<target::WeaponAttachment>(target::ASSET_TYPE_ATTACHMENT, xhash(neutral_attachment));
+		if (!neutral || !neutral_unique->altWeapon || !neutral_unique->DualWieldWeapon)
+		{
+			ZONETOOL_WARNING("weapon \"%s\": no neutral BO3 attachment", converted.name);
+			return;
+		}
+
+		for (const auto& [unique, tunables, slot] : attachments)
+		{
+			converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, allocator);
+			if (slot->target)
+			{
+				converted.attachments[slot->target] = convert_tunables(*tunables, *slot, *neutral, converted.baseName, allocator);
+			}
+		}
+
+		ZONETOOL_INFO("weapon \"%s\": %zu attachments", converted.name, attachments.size());
 	}
 }
