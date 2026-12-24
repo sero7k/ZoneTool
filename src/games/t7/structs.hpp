@@ -6101,9 +6101,15 @@ namespace zonetool::t7
 
 	struct WeaponCamoMaterial
 	{
-		char unknown0[8];
+		int flags;
+		char unknown4[0x4];
 		Material* material;
-		char unknown10[0x20];
+		float offset[2];
+		float scale[2];
+		float rotation;
+		float normalBlend;
+		float glossBlend;
+		float unknown2C;
 		GfxImage* image;
 		char unknown38[0x10];
 	};

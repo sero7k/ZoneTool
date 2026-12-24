@@ -71,6 +71,7 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
 		std::uint32_t converted_materials;
 		std::unordered_map<std::string, bool> dumped_materials;
+		std::optional<weapon_values> shader_values;
 
 		std::uint32_t hash_name(const std::string_view name)
 		{
@@ -466,6 +467,12 @@ namespace zonetool::t7::converter::h1::material
 				}
 			}
 
+			if (const auto* binding = shader_values ? shader.program->find_binding("shaderConstantSetBuffer", binding_structured) : nullptr)
+			{
+				result.zero_buffers.erase(binding->bind_point);
+				result.weapon_buffer = binding->bind_point;
+			}
+
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)
 			{
@@ -479,6 +486,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
+			key += result.weapon_buffer ? "w" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -673,6 +681,13 @@ namespace zonetool::t7::converter::h1::material
 				throw std::runtime_error("the material has no constant buffer");
 			}
 
+			if (shader_values)
+			{
+				const auto rows = techset->constant_rows - (techset->extra_row ? 1 : 0);
+				constants.resize(rows * sizeof(vec4_t));
+				std::memcpy(constants.data() + constants.size() - sizeof(weapon_values), shader_values->data(), sizeof(weapon_values));
+			}
+
 			if (techset->extra_row)
 			{
 				const auto offset = get_falloff(shader);
@@ -858,5 +873,17 @@ namespace zonetool::t7::converter::h1::material
 	{
 		dump(asset, name, model);
 		return name;
+	}
+
+	void use_invisible(const std::string& name)
+	{
+		write_invisible(name);
+	}
+
+	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values)
+	{
+		shader_values = values;
+		const auto _ = gsl::finally([] { shader_values.reset(); });
+		return dump(asset, name, true);
 	}
 }

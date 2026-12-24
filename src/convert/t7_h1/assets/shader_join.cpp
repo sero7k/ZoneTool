@@ -437,7 +437,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 
 					this->replace_scene_load(instruction);
-					this->replace_zero_buffer(instruction);
+					this->replace_buffer_load(instruction);
 					const auto srgb = this->srgb_components(instruction);
 					for (auto& operand : instruction.operands)
 					{
@@ -495,11 +495,11 @@ namespace zonetool::t7::converter::h1::shader_join
 				case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
 					if (declared_slot(instruction) == 0)
 					{
-						this->result_.constants_rows = declared_rows(instruction);
+						this->result_.constants_rows = declared_rows(instruction) + (this->options_.weapon_buffer ? weapon_value_rows : 0);
 					}
 					break;
 				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
-					if (this->options_.zero_buffers.contains(declared_slot(instruction)))
+					if (this->options_.zero_buffers.contains(declared_slot(instruction)) || this->options_.weapon_buffer == declared_slot(instruction))
 					{
 						break;
 					}
@@ -614,12 +614,31 @@ namespace zonetool::t7::converter::h1::shader_join
 				instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 			}
 
-			void replace_zero_buffer(instruction_t& instruction) const
+			void replace_buffer_load(instruction_t& instruction) const
 			{
-				if (instruction.opcode.type == D3D11_SB_OPCODE_LD_STRUCTURED
-					&& this->options_.zero_buffers.contains(instruction.operands.at(3).indices[0].value.uint32))
+				if (instruction.opcode.type != D3D11_SB_OPCODE_LD_STRUCTURED)
+				{
+					return;
+				}
+
+				const auto slot = instruction.operands.at(3).indices[0].value.uint32;
+				if (this->options_.zero_buffers.contains(slot))
 				{
 					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], literal(0.0f)});
+				}
+				else if (this->options_.weapon_buffer == slot)
+				{
+					const auto& offset = instruction.operands[2];
+					const auto row = offset.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 ? (offset.immediate_values[0].uint32 - weapon_values_offset) / sizeof(vec4_t) : weapon_value_rows;
+					if (row >= weapon_value_rows || offset.immediate_values[0].uint32 % sizeof(vec4_t))
+					{
+						throw std::runtime_error("the surface shader reads another weapon value");
+					}
+
+					auto value = detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw",
+						{0, static_cast<std::uint32_t>(this->result_.constants_rows - weapon_value_rows + row)});
+					value.components = instruction.operands[3].components;
+					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 				}
 			}
 

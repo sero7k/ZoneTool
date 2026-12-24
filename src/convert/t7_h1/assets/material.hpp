@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shader_join.hpp"
+
 namespace zonetool::t7::converter::h1::material
 {
 	enum class effect_shading
@@ -27,6 +29,10 @@ namespace zonetool::t7::converter::h1::material
 	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler);
 	bool is_srgb_image(const MaterialTextureDef* def);
 	std::string use(const Material* asset, const std::string& name, bool model);
+
+	using weapon_values = std::array<float, shader_join::weapon_value_rows * 4>;
+	void use_invisible(const std::string& name);
+	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values);
 	void add_decal_layer(const Material* asset);
 	bool dump(const Material* asset, const std::string& name, bool model);
 	void finish();

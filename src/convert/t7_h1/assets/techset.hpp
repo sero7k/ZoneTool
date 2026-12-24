@@ -33,6 +33,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::optional<std::uint32_t> scene_depth;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants;
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::uint32_t> weapon_buffer;
 		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
 		bool decal;

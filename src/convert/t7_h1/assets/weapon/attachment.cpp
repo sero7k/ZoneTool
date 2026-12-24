@@ -284,7 +284,7 @@ namespace zonetool::t7::converter::h1::attachment
 #undef OFFSET
 #undef TIME_OFFSET
 
-		target::XModel* convert_model(const std::string& name, const CosmeticVariantModel& source, utils::memory::allocator& allocator)
+		target::XModel* convert_model(const std::string& name, const CosmeticVariantModel& source, const WeaponCamo* camo, utils::memory::allocator& allocator)
 		{
 			if (!source.model)
 			{
@@ -292,7 +292,7 @@ namespace zonetool::t7::converter::h1::attachment
 			}
 
 			const std::string root = source.tag && *source.tag ? source.tag : "tag_weapon";
-			return weapon::convert_attached_model(name, root, {{source.model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, allocator);
+			return weapon::convert_attached_model(name, root, {{source.model, "", {std::to_array(source.offset), std::to_array(source.angles)}}}, camo, allocator);
 		}
 
 		target::WeaponAttachment* convert(const WeaponVariantDef* weapon, const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims,
@@ -307,9 +307,9 @@ namespace zonetool::t7::converter::h1::attachment
 
 			const auto& cosmetic = gun.unique->cosmetics[0];
 			result->viewModels = allocator.allocate_array<target::XModel*>(2);
-			result->viewModels[0] = convert_model(name + "_view", cosmetic.viewModels[0], allocator);
+			result->viewModels[0] = convert_model(name + "_view", cosmetic.viewModels[0], gun.unique->camo, allocator);
 			result->worldModels = allocator.allocate_array<target::XModel*>(2);
-			result->worldModels[0] = convert_model(name + "_world", cosmetic.worldModels[0], allocator);
+			result->worldModels[0] = convert_model(name + "_world", cosmetic.worldModels[0], gun.unique->camo, allocator);
 
 			const auto hidden = get_tags(weapon->hideTags);
 			const auto changed = gun.unique->hideTags ? get_tags(gun.unique->hideTags) : hidden;

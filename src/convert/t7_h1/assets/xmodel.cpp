@@ -24,6 +24,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::vector<const Material*> materials;
 			std::vector<float> mip_radii;
 			float distance;
+			std::vector<std::string> overlays; // the materials of the last surfaces
 		};
 
 		std::unordered_map<std::string, std::string> names;
@@ -134,7 +135,8 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				for (auto j = 0u; j < lod.materials.size(); j++)
 				{
-					const auto material = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					const auto material = j < lod.materials.size() - lod.overlays.size() ? stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]))
+						: lod.overlays[j - (lod.materials.size() - lod.overlays.size())];
 					materials.emplace_back(make_stub<target::Material>(material.empty() ? "$default" : material, allocator));
 					mip_radii.emplace_back(stage::xmodel::inv_high_mip_radius(lod.mip_radii[j]));
 				}
@@ -189,6 +191,35 @@ namespace zonetool::t7::converter::h1::xmodel
 			}
 		}
 
+		void add_overlays(std::vector<model_lod>& lods, const std::vector<overlay>& overlays, utils::memory::allocator& allocator)
+		{
+			for (auto& lod : lods)
+			{
+				const auto count = static_cast<std::size_t>(lod.surfs->numsurfs);
+				std::vector<zonetool::iw7::XSurface> surfaces(lod.surfs->surfs, lod.surfs->surfs + count);
+				for (const auto& [below, material] : overlays)
+				{
+					for (auto i = 0u; i < count; i++)
+					{
+						if (std::string_view(lod.materials[i]->name) == below->name)
+						{
+							surfaces.emplace_back(surfaces[i]);
+							lod.materials.emplace_back(lod.materials[i]);
+							lod.mip_radii.emplace_back(lod.mip_radii[i]);
+							lod.overlays.emplace_back(material);
+						}
+					}
+				}
+
+				auto* surfs = allocator.allocate<zonetool::iw7::XModelSurfs>();
+				*surfs = *lod.surfs;
+				surfs->numsurfs = static_cast<unsigned short>(surfaces.size());
+				surfs->surfs = allocator.allocate_array<zonetool::iw7::XSurface>(surfaces.size());
+				std::ranges::copy(surfaces, surfs->surfs);
+				lod.surfs = surfs;
+			}
+		}
+
 		struct model_bounds
 		{
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
@@ -204,7 +235,8 @@ namespace zonetool::t7::converter::h1::xmodel
 			}
 		};
 
-		void convert(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts)
+		void convert(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts,
+			const std::vector<overlay>& overlays)
 		{
 			utils::memory::allocator allocator;
 			auto* new_asset = allocator.allocate<target::XModel>();
@@ -213,7 +245,7 @@ namespace zonetool::t7::converter::h1::xmodel
 
 			std::vector<model_lod> lods;
 			model_bounds bounds;
-			auto is_remapped = !base || !parts.empty();
+			auto is_remapped = !base || !parts.empty() || !overlays.empty();
 			if (base)
 			{
 				const auto bones = skeleton::map_bones(base);
@@ -257,6 +289,11 @@ namespace zonetool::t7::converter::h1::xmodel
 				new_asset->radius = std::max(new_asset->radius, distance + model->radius);
 			}
 
+			if (!overlays.empty())
+			{
+				add_overlays(lods, overlays, allocator);
+			}
+
 			convert_surfaces(lods, is_remapped ? "_" + name : "", new_asset, allocator);
 
 			const auto is_skinned = std::ranges::any_of(lods, stage::xmodel_mesh::skinned, &model_lod::mesh);
@@ -291,7 +328,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			converted_models++;
 		}
 
-		std::string dump(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts)
+		std::string dump(const std::string& name, const XModel* base, const std::string& root, const std::vector<part>& parts, const std::vector<overlay>& overlays)
 		{
 			const auto [entry, inserted] = names.try_emplace(name, name);
 			if (!inserted || !has_module("models"))
@@ -307,7 +344,7 @@ namespace zonetool::t7::converter::h1::xmodel
 					throw std::runtime_error("its zone is not loaded");
 				}
 
-				convert(name, model, root, parts);
+				convert(name, model, root, parts, overlays);
 			}
 			catch (const std::exception& e)
 			{
@@ -339,17 +376,17 @@ namespace zonetool::t7::converter::h1::xmodel
 
 	std::string use(const XModel* asset)
 	{
-		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {}) : "";
+		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {}, {}) : "";
 	}
 
-	std::string use_merged(const std::string& name, const XModel* base, const std::vector<part>& parts)
+	std::string use_merged(const std::string& name, const XModel* base, const std::vector<part>& parts, const std::vector<overlay>& overlays)
 	{
-		return dump(name, base, "", parts);
+		return dump(name, base, "", parts, overlays);
 	}
 
-	std::string use_attached(const std::string& name, const std::string& root, const std::vector<part>& parts)
+	std::string use_attached(const std::string& name, const std::string& root, const std::vector<part>& parts, const std::vector<overlay>& overlays)
 	{
-		return dump(name, nullptr, root, parts);
+		return dump(name, nullptr, root, parts, overlays);
 	}
 
 	bool has_physics(const std::string& name)

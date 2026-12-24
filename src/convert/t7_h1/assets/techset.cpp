@@ -193,6 +193,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.scene_depth = this->source_.scene_depth;
 				this->options_.fixed_constants = this->source_.fixed_constants;
 				this->options_.zero_buffers = this->source_.zero_buffers;
+				this->options_.weapon_buffer = this->source_.weapon_buffer;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.forward = this->source_.forward;

@@ -17,6 +17,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> scene_depth;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::uint32_t> weapon_buffer; // its weapon values follow the constants
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;
@@ -42,6 +43,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 
+	constexpr std::uint32_t weapon_values_offset = 0xC0;
+	constexpr std::uint32_t weapon_value_rows = 4;
 	constexpr std::uint32_t code_buffer = 2;
 	constexpr std::uint32_t material_buffer = 3;
 

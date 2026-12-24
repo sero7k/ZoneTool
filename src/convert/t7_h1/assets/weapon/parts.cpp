@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "camo.hpp"
 #include "parts.hpp"
 #include "../effects.hpp"
 #include "../material.hpp"
@@ -163,22 +164,23 @@ namespace zonetool::t7::converter::h1::weapon
 		return make_model(xmodel::use(asset), allocator);
 	}
 
-	target::XModel* convert_model(const std::string& name, const XModel* asset, const std::vector<xmodel::part>& parts, utils::memory::allocator& allocator)
+	target::XModel* convert_model(const std::string& name, const XModel* asset, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
-		if (!asset || parts.empty())
+		const auto overlays = asset ? camo::use(camo) : std::vector<xmodel::overlay>{};
+		if (!asset || (parts.empty() && overlays.empty()))
 		{
 			return convert_model(asset, allocator);
 		}
 
 		use_materials(asset);
 		use_materials(parts);
-		return make_model(xmodel::use_merged(name, asset, parts), allocator);
+		return make_model(xmodel::use_merged(name, asset, parts, overlays), allocator);
 	}
 
-	target::XModel* convert_attached_model(const std::string& name, const std::string& root, const std::vector<xmodel::part>& parts, utils::memory::allocator& allocator)
+	target::XModel* convert_attached_model(const std::string& name, const std::string& root, const std::vector<xmodel::part>& parts, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
 		use_materials(parts);
-		return make_model(xmodel::use_attached(name, root, parts), allocator);
+		return make_model(xmodel::use_attached(name, root, parts, camo::use(camo)), allocator);
 	}
 
 	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator)

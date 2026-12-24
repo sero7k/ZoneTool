@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "weapon.hpp"
 #include "weapon/attachment.hpp"
+#include "weapon/camo.hpp"
 #include "weapon/parts.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
@@ -481,9 +482,9 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto view_parts = find_parts(asset->attachViewModel, asset->attachViewModelTag, asset->attachViewModelOffset, asset->attachViewModelRotation);
 			const auto world_parts = find_parts(asset->attachWorldModel, asset->attachWorldModelTag, asset->attachWorldModelOffset, asset->attachWorldModelRotation);
 			result->gunModel = allocator.allocate_array<target::XModel*>(2);
-			result->gunModel[0] = convert_model(name + "_view", def->gunModel, view_parts, allocator);
+			result->gunModel[0] = convert_model(name + "_view", def->gunModel, view_parts, def->camo, allocator);
 			result->worldModel = allocator.allocate_array<target::XModel*>(2);
-			result->worldModel[0] = convert_model(name + "_world", def->worldModel, world_parts, allocator);
+			result->worldModel[0] = convert_model(name + "_world", def->worldModel, world_parts, def->camo, allocator);
 			if (!result->gunModel[0] || !result->worldModel[0])
 			{
 				throw std::runtime_error("its models are not converted");
@@ -619,6 +620,7 @@ namespace zonetool::t7::converter::h1::weapon
 		ZONETOOL_INFO("Weapons: %u of %zu converted", converted, weapons.size());
 		dump_strings(zone);
 		view_anim::finish();
+		camo::finish();
 		weapons.clear();
 		strings.clear();
 	}
