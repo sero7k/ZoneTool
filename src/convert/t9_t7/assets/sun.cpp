@@ -1124,16 +1124,6 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
-		float get_exposure_compensation(const LightingVolumeState& state, const float ev)
-		{
-			const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
-			const auto index = std::min(static_cast<unsigned int>(position), 254u);
-			const auto low = half_float::half_to_float(state.exposureCompensation[index]);
-			const auto high = half_float::half_to_float(state.exposureCompensation[index + 1]);
-			const auto value = low + (high - low) * (position - index);
-			return std::isfinite(value) ? value : 0.0f;
-		}
-
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // log of the light as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
@@ -1176,7 +1166,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto ev = std::clamp(std::log2(2.0f * light) + 3.0f, state.exposureEvMin, state.exposureEvMax);
-			return std::exp2(ev - get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // TODO: sign from the light of 14 Cold War pictures, no asm proof
+			return std::exp2(ev - 3.0f) * 0.5f; // TODO: T9 adds a curve to it (0x7ff6e094b18d), 31 Cold War pictures of 4 maps do not show it
 		}
 
 		std::optional<std::vector<exposure::light_cube>> read_light_cubes(const LightingVolumeGroup& group)
@@ -1218,7 +1208,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto get_exposure_light = [&](const float light)
 			{
 				const auto metered = apply_meter(light, state);
-				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), 1.0f, get_look().shade_limit);
+				const auto shade = std::clamp(std::pow(map_light / metered, get_look().shade), get_look().exposure, get_look().shade_limit);
 				const auto above_lowest = std::clamp(std::log2(metered / lowest_light), 0.0f, 1.0f); // T9 stops at its lowest exposure, dark rooms are dark enough there
 				return metered * std::lerp(1.0f, shade, above_lowest);
 			};
@@ -1267,7 +1257,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
-			grid.baseValue = map_light;
+			grid.baseValue = map_light * get_look().exposure;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
@@ -1946,11 +1936,8 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			settings.exposureEvMin = state.exposureEvMin - get_exposure_compensation(state, state.exposureEvMin) + meter_offset; // the probes hold the compensation
-			settings.exposureEvMax = state.exposureEvMax - get_exposure_compensation(state, state.exposureEvMax) + meter_offset;
-			ZONETOOL_INFO("exposure curve at EV %g..%g: %g %g %g %g %g", state.exposureEvMin, state.exposureEvMax, get_exposure_compensation(state, state.exposureEvMin),
-				get_exposure_compensation(state, state.exposureEvMin + 1.0f), get_exposure_compensation(state, (state.exposureEvMin + state.exposureEvMax) * 0.5f),
-				get_exposure_compensation(state, state.exposureEvMax - 1.0f), get_exposure_compensation(state, state.exposureEvMax));
+			settings.exposureEvMin = state.exposureEvMin + meter_offset;
+			settings.exposureEvMax = state.exposureEvMax + std::log2(get_look().shade_limit) + meter_offset; // the probes hold the factor
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
