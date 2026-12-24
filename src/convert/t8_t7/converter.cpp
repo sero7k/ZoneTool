@@ -190,6 +190,47 @@ namespace zonetool::convert::t8_t7
 			}
 		}
 
+		const source::GfxImage* find_loading_picture(const std::string& map_name)
+		{
+			const source::GfxImage* picture{};
+			db_enum_assets(source::ASSET_TYPE_MAPTABLE, [&](void* header)
+			{
+				const auto* table = static_cast<const source::MapTable*>(header);
+				const auto* images = static_cast<const source::Maptableloadingimages*>(db_find_asset(source::ASSET_TYPE_MAPTABLELOADINGIMAGES, xhash_name(table->name)));
+				for (auto i = 0u; images && i < table->unknown18Count && i * 2 < images->unknown18Count; i++)
+				{
+					if (table->unknown18[i].unknown0 && map_name == table->unknown18[i].unknown0)
+					{
+						picture = images->unknown18[i * 2];
+					}
+				}
+			});
+
+			return picture;
+		}
+
+		void set_map_pictures(const std::string& map_name, middle::MapTableEntry& entry, middle::MapTableCompassSet& compass, source::converter::t9::converted_assets& assets)
+		{
+			const auto convert_picture = [&](const source::GfxImage* picture)
+			{
+				return source::converter::t9::image::convert(source::converter::t9::resolve(source::ASSET_TYPE_IMAGE, picture), assets);
+			};
+
+			entry.name = assets.allocator.duplicate_string(map_name);
+			if (const auto* picture = find_loading_picture(map_name))
+			{
+				entry.previewImages[1] = convert_picture(picture);
+			}
+
+			if (zone_level_assets && zone_level_assets->unknown20 && zone_level_assets->unknown40Count)
+			{
+				compass.images[1] = convert_picture(zone_level_assets->unknown20);
+				compass.images[2] = convert_picture(zone_level_assets->unknown40[0]);
+				entry.compassSetCount = 1;
+				entry.compassSets = &compass;
+			}
+		}
+
 		void convert_map(const std::string& zone_name)
 		{
 			source::converter::t9::converted_assets assets;
@@ -228,11 +269,8 @@ namespace zonetool::convert::t8_t7
 			set_navigation();
 
 			middle::MapTableEntry map_table{};
-			map_table.name = assets.allocator.duplicate_string(zone_name);
-			if (zone_level_assets && zone_level_assets->unknown20)
-			{
-				map_table.previewImages[1] = source::converter::t9::image::convert(source::converter::t9::resolve(source::ASSET_TYPE_IMAGE, zone_level_assets->unknown20), assets);
-			}
+			middle::MapTableCompassSet compass{};
+			set_map_pictures(zone_name, map_table, compass, assets);
 
 
 			std::vector<middle::SndBank*> sound_banks;
@@ -370,7 +408,7 @@ namespace zonetool::convert::t8_t7
 
 		std::vector<std::string> required_zones([[maybe_unused]] const std::string& zone_name)
 		{
-			return {"core_bootstrap", "core_common", "mp_common"};
+			return {"core_bootstrap", "core_common", "1080_core_common", "mp_common"};
 		}
 	}
 
