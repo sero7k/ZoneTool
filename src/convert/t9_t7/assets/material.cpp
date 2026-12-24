@@ -206,6 +206,19 @@ namespace zonetool::t9::converter::t7::material
 			return entry->second;
 		}
 
+		bool reads_vertex_color(const MaterialTechniqueSet* techset) // rgb in a lit pixel shader
+		{
+			static std::unordered_map<const MaterialTechniqueSet*, bool> known;
+			const auto [entry, added] = known.try_emplace(techset, false);
+			for (const auto technique : {3u, 11u, 12u, 13u, 14u})
+			{
+				const auto* program = added ? get_pixel_program(techset, technique) : nullptr;
+				entry->second |= program && program->bytecode && (dxil::read_input_mask(program->bytecode, program->bytecodeSize, "COLOR", 0) & 7) != 0;
+			}
+
+			return entry->second;
+		}
+
 		bool writes_only_normals(const MaterialTechniqueSet* techset) // gbuffer decal PS without a colour map
 		{
 			static std::unordered_map<const MaterialTechniqueSet*, bool> known;
@@ -1875,7 +1888,7 @@ namespace zonetool::t9::converter::t7::material
 		return has_swapped_color_and_normal(resolve(source));
 	}
 
-	bool has_motion_colors(const Material* source, const std::string_view kind) // vertex rgb is wind data, BO3 multiplies the colour by it (PS_gbuffer_lit 002bc6fb)
+	bool has_unused_colors(const Material* source, const std::string_view kind) // BO3 multiplies the colour by the vertex rgb (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
 		const auto instance = read_material_instance(asset);
@@ -1884,7 +1897,8 @@ namespace zonetool::t9::converter::t7::material
 			return false; // the shader bends the vertices by it
 		}
 
-		return is_impostor(asset) || find_constant_value<std::array<float, 3>>(asset, instance, "vertexColorScale").has_value()
+		return !reads_vertex_color(resolve_techset(asset)) || is_impostor(asset)
+			|| find_constant_value<std::array<float, 3>>(asset, instance, "vertexColorScale").has_value()
 			|| find_constant_value<std::array<float, 4>>(asset, instance, "flagParams").has_value();
 	}
 

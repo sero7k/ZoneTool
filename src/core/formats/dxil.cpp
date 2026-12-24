@@ -1230,6 +1230,41 @@ namespace dxil
 		}
 	}
 
+	std::uint8_t read_input_mask(const std::uint8_t* data, const std::size_t size, const std::string_view semantic, const std::uint32_t semantic_index)
+	{
+		const auto header = read_struct<container_header>(data, size, 0);
+		if (header.magic != part_dxbc || header.size > size)
+		{
+			return 0;
+		}
+
+		for (auto i = 0u; i < header.part_count; i++)
+		{
+			const auto offset = read_struct<std::uint32_t>(data, header.size, sizeof(container_header) + i * sizeof(std::uint32_t));
+			const auto part = read_struct<part_header>(data, header.size, offset);
+			const auto part_data = offset + sizeof(part_header);
+			if (part.fourcc != part_isg1 || part.size > header.size - part_data)
+			{
+				continue;
+			}
+
+			const auto* signature = data + part_data;
+			const auto info = read_struct<signature_header>(signature, part.size, 0);
+			for (auto element = 0u; element < info.element_count; element++)
+			{
+				const auto entry = read_struct<signature_element>(signature, part.size, info.element_offset + element * sizeof(signature_element));
+				const auto name_size = entry.name_offset < part.size ? part.size - entry.name_offset : 0;
+				const auto* name = reinterpret_cast<const char*>(signature + entry.name_offset);
+				if (entry.semantic_index == semantic_index && std::string_view(name, strnlen(name, name_size)) == semantic)
+				{
+					return entry.read_mask;
+				}
+			}
+		}
+
+		return 0;
+	}
+
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, const std::string_view name)
 	{
 		for (const auto& entry : cbuffers)

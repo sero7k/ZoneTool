@@ -96,7 +96,7 @@ namespace zonetool::t9::converter::t7::material
 	std::uint8_t get_decal_sort(const Material* source);
 	bool is_impostor(const Material* asset);
 	glass_kind get_glass_kind(const Material* source);
-	bool has_motion_colors(const Material* source, std::string_view kind);
+	bool has_unused_colors(const Material* source, std::string_view kind);
 	std::optional<std::array<float, 3>> get_average_color(const Material* asset);
 	std::optional<image::opacity_mask> read_opacity(const Material* source);
 	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
