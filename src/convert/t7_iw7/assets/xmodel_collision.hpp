@@ -24,6 +24,7 @@ namespace zonetool::t7
 				std::array<float, 3> verts[3];
 				std::uint32_t contents;
 				std::uint32_t flags;
+				std::uint32_t source_flags;
 				int bone;
 			};
 			std::vector<triangle> triangles(XModel* asset);

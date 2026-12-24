@@ -19,6 +19,7 @@
 #include <t7_iw7/include.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/exposure_zones.hpp>
+#include <t7_iw7/assets/glass.hpp>
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
@@ -154,6 +155,11 @@ namespace zonetool::convert::t7_h1
 			}
 
 			for (const auto* material : volume_decals)
+			{
+				add_material(material, material->name, false);
+			}
+
+			for (const auto* material : stage::glass::materials(map.glasses))
 			{
 				add_material(material, material->name, false);
 			}
