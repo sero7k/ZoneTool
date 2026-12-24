@@ -832,6 +832,23 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		std::string get_glass_techset(const std::string_view kind, const Material* asset)
+		{
+			const auto glass = std::string(kind) + "glass" + get_techset_hash(kind);
+			if (!find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "backscatterTint"))
+			{
+				return glass;
+			}
+
+			const auto backlit = std::string(kind) + "glass_backlit" + get_techset_hash(kind);
+			if (kind == "wc/" && !donors.contains(backlit))
+			{
+				load_donor_zones({"mp_havoc"});
+			}
+
+			return donors.contains(backlit) ? backlit : glass;
+		}
+
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
@@ -857,7 +874,7 @@ namespace zonetool::t9::converter::t7::material
 			case world_list::water:
 				return get_water_techset(kind);
 			case world_list::trans:
-				return std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
+				return get_glass_techset(kind, asset);
 			default:
 				return get_opaque_donor_techset(kind, asset);
 			}
