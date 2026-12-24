@@ -393,7 +393,7 @@ namespace zonetool::t7
 		std::uint32_t dependencySize;
 		std::uint32_t entryCount;
 		std::uint32_t dependencyCount;
-		std::uint32_t unknown1C;
+		std::uint32_t buildVersion;
 		std::uint64_t fileSize;
 		std::uint64_t entryOffset;
 		std::uint64_t checksumOffset;
@@ -512,44 +512,6 @@ namespace zonetool::t7
 		std::int32_t unknown220A0Count;
 		SndBankUnknownSet* unknown220A8;
 	};
-
-#pragma pack(push, 4)
-	struct SndAssetBankHeader
-	{
-		std::uint32_t magic;
-		std::uint32_t version;
-		std::uint32_t entrySize;
-		std::uint32_t checksumSize;
-		std::uint32_t dependencySize;
-		std::uint32_t entryCount;
-		std::uint32_t dependencyCount;
-		std::uint32_t buildVersion;
-		std::uint64_t fileSize;
-		std::uint64_t entryOffset;
-		std::uint64_t checksumOffset;
-		std::uint8_t checksumChecksum[16];
-		char dependencies[8][64];
-	};
-
-	enum SndAssetFormat : std::uint8_t
-	{
-		SND_ASSET_FORMAT_FLAC = 8,
-	};
-
-	struct SndAssetBankEntry
-	{
-		std::uint32_t id;
-		std::uint32_t size;
-		std::uint32_t frameCount;
-		std::uint32_t unknownC;
-		std::uint64_t offset;
-		std::uint8_t frameRateIndex;
-		std::uint8_t channelCount;
-		std::uint8_t looping;
-		std::uint8_t format;
-		std::uint8_t unknown1C[8];
-	};
-#pragma pack(pop)
 
 	enum GfxCameraRegion : int8_t
 	{
@@ -5627,8 +5589,6 @@ namespace zonetool::t7
 	static_assert(sizeof(LocalizeEntry) == 0x10);
 	static_assert(sizeof(RawFile) == 0x18);
 	static_assert(sizeof(ScriptParseTree) == 0x18);
-	static_assert(sizeof(SndAssetBankHeader) == 0x248);
-	static_assert(sizeof(SndAssetBankEntry) == 0x24);
 	static_assert(sizeof(BGCacheInfo) == 0x84);
 	static_assert(sizeof(BGCache) == 0x18);
 	static_assert(sizeof(SndAlias) == 0xD8);

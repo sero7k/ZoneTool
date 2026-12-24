@@ -262,7 +262,7 @@ namespace zonetool::t9::converter::t7::sound
 			header.dependencySize = 0x40;
 			header.entryCount = static_cast<std::uint32_t>(entries.size());
 			header.dependencyCount = 8;
-			header.unknown1C = 2;
+			header.buildVersion = 2;
 			header.fileSize = file.size();
 			std::memcpy(header.checksum, md5(checksums).data(), 16);
 			std::strncpy(header.dependencies[0], "mp_common", 0x3F);

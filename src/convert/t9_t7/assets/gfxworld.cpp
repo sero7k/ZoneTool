@@ -1825,15 +1825,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
-			float record[32]{}; // default sky and sun color record: two 3x4 matrices (TODO: from the T9 sky)
-			static_assert(sizeof(record) == 0x80);
-			std::memcpy(record, stock->unknown600, sizeof(record));
-			for (auto i = 0; i < 24; i++)
+			auto& colors = world.skyColorSets[0];
+			colors = stock->skyColorSets[0]; // TODO: from the T9 sky
+			for (auto row = 0; row < 3; row++)
 			{
-				record[i] *= i % 4 != 3 ? get_look().sky_light[i / 4 % 3] : 1.0f;
+				for (auto column = 0; column < 3; column++)
+				{
+					colors.skyMatrix[row][column] *= get_look().sky_light[row];
+					colors.sunMatrix[row][column] *= get_look().sky_light[row];
+				}
 			}
 
-			std::memcpy(world.unknown600, record, sizeof(record));
 			world.lensPackCount = stock->lensPackCount; // engine lens table, the same in every stock map
 			world.lensPackData = copy_array(stock->lensPackData, stock->lensPackCount, allocator);
 		}
