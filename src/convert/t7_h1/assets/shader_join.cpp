@@ -990,7 +990,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					put_default({}); // frac(instance origin * 0.1), 0 for the world
 				}
-				else if (is_name(element.name, "OFFPOSITION") && this->light_input("TEXCOORD", 5, 7))
+				else if ((is_name(element.name, "OFFPOSITION") || (is_name(element.name, "TEXCOORD") && element.index == 10)) && this->light_input("TEXCOORD", 5, 7)) // from the eye
 				{
 					put(input, *this->light_input("TEXCOORD", 5, 7), "xyz");
 				}
