@@ -433,7 +433,7 @@ namespace zonetool::t8
 		ImpactSoundsTable* impactSoundsTable;
 	};
 
-	struct PhysConstraint
+	struct PhysConstraintDef
 	{
 		char __pad0[0x1A0];
 		std::uint32_t recordCount;
@@ -447,7 +447,7 @@ namespace zonetool::t8
 		XHash name;
 		std::uint32_t constraintCount;
 		char __pad0[0x14];
-		PhysConstraint* constraints;
+		PhysConstraintDef* constraints;
 	};
 
 	struct StreamerIndexTable
@@ -479,7 +479,7 @@ namespace zonetool::t8
 		char __pad2[0x8];
 	};
 
-	static_assert(sizeof(PhysConstraint) == 0x1D8);
+	static_assert(sizeof(PhysConstraintDef) == 0x1D8);
 	static_assert(sizeof(StreamerRecord) == 0x38);
 
 	struct DestructibleStageRecord
