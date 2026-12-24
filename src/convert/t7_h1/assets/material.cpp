@@ -733,7 +733,8 @@ namespace zonetool::t7::converter::h1::material
 			};
 
 			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			return keys[decal_layers.size() <= keys.size() ? std::min(rank, keys.size() - 1) : rank * keys.size() / decal_layers.size()];
+			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
+			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
 		}
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
@@ -833,7 +834,14 @@ namespace zonetool::t7::converter::h1::material
 
 	void add_decal_layer(const Material* asset)
 	{
-		if (const auto surface = surface_shader::find(asset); surface && surface->decal)
+		if (surface_shader::writes_only_normal(asset))
+		{
+			return;
+		}
+
+		const auto surface = surface_shader::find(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if ((surface && surface->decal) || (forward && forward->decal))
 		{
 			decal_layers[asset->info.layerSortDecal]++;
 		}
