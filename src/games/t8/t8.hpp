@@ -43,6 +43,11 @@
 	x(ASSET_TYPE_RAWSTRING, raw_string, RawString) \
 	x(ASSET_TYPE_STREAMERWORLD, streamer_world, StreamerWorld) \
 	x(ASSET_TYPE_STREAMKEY, stream_key, StreamKey) \
+	x(ASSET_TYPE_TTF, ttf, TTFDef) \
+	x(ASSET_TYPE_SCRIPTPARSETREEFORCED, script_parse_tree_forced, ScriptParseTreeForced) \
+	x(ASSET_TYPE_COMPUTESHADERSET, compute_shader_set, ComputeShaderSet) \
+	x(ASSET_TYPE_LUAFILE, rawfile, RawFile) \
+	x(ASSET_TYPE_TEXTURECOMBO, texture_combo, TextureCombo) \
 	x(ASSET_TYPE_GROUPLODMODEL, group_lod_model, GroupLodModel)
 
 namespace zonetool::t8
@@ -61,10 +66,12 @@ namespace zonetool::t8
 #include "assets/material.hpp"
 #include "assets/physics.hpp"
 #include "assets/rawfile.hpp"
+#include "assets/shaderset.hpp"
 #include "assets/sound.hpp"
 #include "assets/streamkey.hpp"
 #include "assets/tables.hpp"
 #include "assets/techset.hpp"
+#include "assets/text.hpp"
 #include "assets/triggerlist.hpp"
 #include "assets/world.hpp"
 #include "assets/xanim.hpp"

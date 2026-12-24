@@ -20,4 +20,21 @@ namespace zonetool::t8
 
 		reader.read_array(asset->streamParts, 7, asset->streamPartCount);
 	}
+
+	void texture_combo::read(zone_reader& reader, TextureCombo* asset)
+	{
+		check_layout(reader, *asset, {&asset->records});
+		const auto records = reader.read_array(asset->records, 7, asset->recordCount);
+		for (auto i = 0u; records && i < asset->recordCount; i++)
+		{
+			check_layout(reader, records[i], {&records[i].unknown0, &records[i].images, &records[i].image});
+			reader.read_asset(ASSET_TYPE_IMAGE, records[i].unknown0);
+			const auto images = reader.read_array(records[i].images, 7, records[i].imageCount);
+			for (auto j = 0u; images && j < records[i].imageCount; j++)
+			{
+				reader.read_asset(ASSET_TYPE_IMAGE, images[j].image);
+			}
+			reader.read_asset(ASSET_TYPE_IMAGE, records[i].image);
+		}
+	}
 }

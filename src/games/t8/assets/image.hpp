@@ -8,4 +8,10 @@ namespace zonetool::t8
 	public:
 		static void read(zone_reader& reader, GfxImage* asset);
 	};
+
+	class texture_combo
+	{
+	public:
+		static void read(zone_reader& reader, TextureCombo* asset);
+	};
 }

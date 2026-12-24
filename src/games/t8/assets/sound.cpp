@@ -13,13 +13,28 @@ namespace zonetool::t8
 			reader.read_asset(ASSET_TYPE_STREAMKEY, keys.fileKey);
 			reader.read_array(keys.fileData, 0, keys.fileDataSize);
 		}
+
+		void read_music_sets(zone_reader& reader, SndBank* asset)
+		{
+			const auto sets = reader.read_array(asset->musicSets, 7, asset->musicSetCount);
+			for (auto i = 0u; sets && i < asset->musicSetCount; i++)
+			{
+				check_layout(reader, sets[i], {&sets[i].states});
+				const auto states = reader.read_array(sets[i].states, 7, sets[i].stateCount);
+				for (auto j = 0u; states && j < sets[i].stateCount; j++)
+				{
+					check_layout(reader, states[j], {&states[j].loops});
+					reader.read_array(states[j].loops, 7, states[j].loopCount);
+				}
+			}
+		}
 	}
 
 	void sound_bank::read(zone_reader& reader, SndBank* asset)
 	{
 		check_layout(reader, *asset, {&asset->name, &asset->zone, &asset->gameLanguage, &asset->soundLanguage, &asset->aliases,
 			&asset->aliasIndex, &asset->reverbs, &asset->ducks, &asset->ambients, &asset->scriptIdLookups, &asset->unknown98,
-			&asset->unknownA8, &asset->unknownB8, &asset->unknownC8, &asset->streamKeys[0].streamKey, &asset->streamKeys[0].data,
+			&asset->unknownA8, &asset->musicSets, &asset->unknownC8, &asset->streamKeys[0].streamKey, &asset->streamKeys[0].data,
 			&asset->streamKeys[0].fileKey, &asset->streamKeys[0].fileData, &asset->streamKeys[1].streamKey, &asset->streamKeys[1].data,
 			&asset->streamKeys[1].fileKey, &asset->streamKeys[1].fileData});
 
@@ -40,15 +55,15 @@ namespace zonetool::t8
 		}
 
 		reader.read_array(asset->aliasIndex, 1, asset->aliasCount);
-		require_empty("reverbs", asset->reverbCount, asset->reverbs);
+		reader.read_array(asset->reverbs, 7, asset->reverbCount);
 
 		const auto ducks = reader.read_array(asset->ducks, 7, asset->duckCount);
 		for (auto i = 0u; ducks && i < asset->duckCount; i++)
 		{
 			check_layout(reader, ducks[i], {&ducks[i].attenuation, &ducks[i].filter, &ducks[i].unknown98});
-			reader.read_array(ducks[i].attenuation, 15, 32);
-			reader.read_array(ducks[i].filter, 15, 32);
-			reader.read_array(ducks[i].unknown98, 15, 32);
+			reader.read_array(ducks[i].attenuation, 15, 64);
+			reader.read_array(ducks[i].filter, 15, 64);
+			reader.read_array(ducks[i].unknown98, 15, 64);
 		}
 
 		const auto ambients = reader.read_array(asset->ambients, 7, asset->ambientCount);
@@ -60,7 +75,7 @@ namespace zonetool::t8
 		reader.read_array(asset->scriptIdLookups, 7, asset->scriptIdLookupCount);
 		require_empty("unknown98", asset->unknown90Count, asset->unknown98);
 		require_empty("unknownA8", asset->unknownA0Count, asset->unknownA8);
-		require_empty("unknownB8", asset->unknownB0Count, asset->unknownB8);
+		read_music_sets(reader, asset);
 		require_empty("unknownC8", asset->unknownC0Count, asset->unknownC8);
 
 		for (auto& keys : asset->streamKeys)

@@ -13,6 +13,19 @@ namespace zonetool::t8
 		}
 	}
 
+	bool has_inline_pointers(const zone_reader& reader, const void* data, const std::size_t size)
+	{
+		for (std::size_t offset = 0; offset + sizeof(void*) <= size; offset += sizeof(void*))
+		{
+			if (reader.is_inline(read_pointer(data, offset)))
+			{
+				return true;
+			}
+		}
+
+		return false;
+	}
+
 	std::string describe_pointers(const zone_reader& reader, const void* data, const std::size_t size)
 	{
 		std::string text;

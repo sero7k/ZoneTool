@@ -26,7 +26,7 @@ namespace zonetool::t8
 
 	void string_table::read(zone_reader& reader, StringTable* asset)
 	{
-		check_layout(reader, *asset, {&asset->values, &asset->cellIndices, &asset->cellOrder, &asset->hashes});
+		check_layout(reader, *asset, {&asset->values, &asset->cellOrder, &asset->hashes});
 
 		const auto cell_count = asset->columnCount * asset->rowCount;
 		const auto values = reader.read_array(asset->values, 7, cell_count);
@@ -40,7 +40,6 @@ namespace zonetool::t8
 			}
 		}
 
-		reader.read_array(asset->cellIndices, 3, cell_count);
 		reader.read_array(asset->cellOrder, 1, cell_count);
 		reader.read_array(asset->hashes, 7, asset->hashCount);
 	}

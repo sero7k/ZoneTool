@@ -115,18 +115,21 @@ namespace zonetool::t8
 			reader.align(7);
 			const auto position = zone.file.payload.size() - reader.remaining();
 			const auto data = reader.read_bytes(asset_sizes[type]);
-			if (!loader.read)
+			if (!loader.read && has_inline_pointers(reader, data, asset_sizes[type]))
 			{
 				throw std::runtime_error(std::format("{} at 0x{:X} (after {}): the layout is unknown, inline pointers at {}",
 					type_to_string(asset_type), position, zone.assets.empty() ? "none" : describe_asset(zone.assets.back()),
 					describe_pointers(reader, data, asset_sizes[type])));
 			}
 
-			const auto name = loader.name(data);
+			const auto name = get_asset_name(asset_type, data);
 			reader.push_stream(XFILE_BLOCK_VIRTUAL);
 			try
 			{
-				loader.read(reader, data);
+				if (loader.read)
+				{
+					loader.read(reader, data);
+				}
 			}
 			catch (const std::exception& e)
 			{

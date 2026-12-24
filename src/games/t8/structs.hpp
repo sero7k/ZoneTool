@@ -277,8 +277,8 @@ namespace zonetool::t8
 		std::int32_t rowCount;
 		char __pad0[0x4];
 		std::int32_t hashCount;
+		std::uint64_t unknown20;
 		StringTableCell* values;
-		std::int32_t* cellIndices;
 		std::int16_t* cellOrder;
 		XHash* hashes;
 	};
@@ -682,10 +682,8 @@ namespace zonetool::t8
 		std::uint32_t vertexOffset;
 		char unknown34[0x4];
 		std::uint32_t weightsOffset;
-		char unknown3C[0x19C];
+		char unknown3C[0x1A4];
 		std::uint32_t boneCounts[2];
-		scr_string_t name;
-		char __pad0[0x4];
 		scr_string_t* boneNames;
 		XSurfaceBoneRef* boneRefs;
 		std::uint64_t* boneData;
@@ -1380,6 +1378,13 @@ namespace zonetool::t8
 		bool spatial;
 	};
 
+	struct SndReverb
+	{
+		char name[0x40];
+		XHash id;
+		float values[28];
+	};
+
 	struct SndDuck
 	{
 		char name[0x40];
@@ -1413,6 +1418,42 @@ namespace zonetool::t8
 		XHash aliasId;
 	};
 
+	struct SndMusicAsset
+	{
+		char name[0x40];
+		XHash aliasId;
+		bool looping;
+		bool completeLoop;
+		bool removeAfterPlay;
+		bool playAsFirstRandom;
+		bool startSync;
+		bool stopSync;
+		bool completeOnStop;
+		std::uint32_t loopStartOffset;
+		std::uint32_t bpm;
+		char unknown60[0x28];
+	};
+
+	struct SndMusicState
+	{
+		char name[0x40];
+		XHash id;
+		SndMusicAsset intro;
+		SndMusicAsset exit;
+		std::uint32_t loopCount;
+		SndMusicAsset* loops;
+		std::int32_t order;
+		char unknown174[0xC];
+	};
+
+	struct SndMusicSet
+	{
+		char name[0x40];
+		XHash id;
+		std::uint32_t stateCount;
+		SndMusicState* states;
+	};
+
 	struct SndBankStreamKeys
 	{
 		StreamKey* streamKey;
@@ -1434,7 +1475,7 @@ namespace zonetool::t8
 		SndAliasList* aliases;
 		SndIndexEntry* aliasIndex;
 		std::uint32_t reverbCount;
-		void* reverbs;
+		SndReverb* reverbs;
 		std::uint32_t duckCount;
 		SndDuck* ducks;
 		std::uint32_t ambientCount;
@@ -1445,14 +1486,18 @@ namespace zonetool::t8
 		void* unknown98;
 		std::uint32_t unknownA0Count;
 		void* unknownA8;
-		std::uint32_t unknownB0Count;
-		void* unknownB8;
+		std::uint32_t musicSetCount;
+		SndMusicSet* musicSets;
 		std::uint32_t unknownC0Count;
 		void* unknownC8;
 		SndBankStreamKeys streamKeys[2];
 		bool patchZone;
 	};
 
+	assert_sizeof(SndReverb, 0xC0);
+	assert_sizeof(SndMusicAsset, 0x88);
+	assert_sizeof(SndMusicState, 0x180);
+	assert_sizeof(SndMusicSet, 0x60);
 	assert_sizeof(KeyValuePair, 0x10);
 	assert_sizeof(StringTableCell, 0x18);
 	assert_sizeof(ScriptBundleKeyValue, 0x30);
@@ -1882,4 +1927,79 @@ namespace zonetool::t8
 		XHash name;
 		HavokBlob blobs[4];
 	};
+
+	struct TTFDef
+	{
+		XHash name;
+		XHash unknown10;
+		std::int32_t fileSize;
+		std::uint8_t* file;
+		std::uint64_t unknown30;
+		std::uint64_t unknown38;
+		std::uint8_t* runtimeData;
+		std::uint32_t runtimeSize;
+	};
+
+	struct ScriptParseTreeForced
+	{
+		XHash name;
+		std::uint32_t includeCount;
+		std::uint32_t scriptCount;
+		XHash* includes;
+		XHash* scripts;
+	};
+
+	struct ShaderProgram
+	{
+		XHash name;
+		std::uint64_t unknown10;
+		std::uint8_t* bytecode;
+		std::uint32_t bytecodeSize;
+		std::uint32_t unknown24;
+		std::uint32_t threadGroups[3];
+		std::uint32_t argCount;
+		MaterialShaderArgument* args;
+		char unknown40[0x18];
+	};
+
+	struct ComputeShader
+	{
+		XHash name;
+		ShaderProgram programs[4];
+	};
+
+	struct ComputeShaderSet
+	{
+		XHash name;
+		std::uint32_t shaderCount;
+		ComputeShader** shaders;
+	};
+
+	assert_sizeof(ShaderProgram, 0x58);
+	assert_sizeof(ComputeShader, 0x170);
+
+	struct TextureComboImage
+	{
+		GfxImage* image;
+		std::uint64_t index;
+	};
+
+	struct TextureComboRecord
+	{
+		GfxImage* unknown0;
+		TextureComboImage* images;
+		std::uint32_t imageCount;
+		GfxImage* image;
+		char unknown20[0x10];
+	};
+
+	struct TextureCombo
+	{
+		XHash name;
+		TextureComboRecord* records;
+		std::uint32_t recordCount;
+		char unknown20[0x80];
+	};
+
+	assert_sizeof(TextureComboRecord, 0x30);
 }
