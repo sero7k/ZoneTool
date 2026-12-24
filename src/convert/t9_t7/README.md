@@ -97,10 +97,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Value | Option |
 |---|---|
 | Sky color, 0.88 0.88 0.82 | `sky_red`, `sky_green`, `sky_blue` |
-| Haze before the sky, 0.24 0.394 0.633 of its median light | `haze_red`, `haze_green`, `haze_blue` |
-| Share of the sky that passes the haze, 0.241 0.162 0.105 | `clear_red`, `clear_green`, `clear_blue` |
-| Sky at 6 medians, 0.94. Between 1.5 and 6 it turns white in a straight line | `sky_white` |
-| Glow of the sky round the sun, 0.03 of what is above 6 medians | `sun_glow` |
+| Sky picture, 0.4 of its T9 scale | `sky_picture` |
 | Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
 | Exposure, 1.47 times the metered light, more in the shade. Cold War shows the same mean light on Standoff, Nuketown, Raid and Hijacked, 31 pictures | `exposure` |
@@ -119,7 +116,7 @@ These rules are relative to the data of the map. Check their result on a new map
 
 | Rule | Place |
 |---|---|
-| Haze before the sky picture, from its median light | `add_sky_haze` in `assets/sun.cpp` |
+| Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |

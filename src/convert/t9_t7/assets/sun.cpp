@@ -535,7 +535,63 @@ namespace zonetool::t9::converter::t7::sun
 			set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, false, allocator);
 		}
 
-		std::optional<DirectX::ScratchImage> add_sky_haze(const DirectX::Image& surface) // TODO: a match with Cold War pictures of Standoff, not a proof
+		std::array<float, 3> get_sun_light(const LightingVolumeState& state);
+
+		struct sky_air // the air before the sky picture, for one row of it
+		{
+			rgb passed{}; // share of the picture that is left
+			rgb light{}; // of the ground fog and the ambient
+			rgb sun{}; // times the phase
+		};
+
+		sky_air get_sky_air(const LightingVolumeState& state, const float elevation) // TODO: hint (CodLegacyClient, T9 0xc785f00 and its sky program): all powers are of 2
+		{
+			const auto* medium = state.unknown724; // as in set_fog
+			const auto* ground = state.unknown7CC;
+			const auto eye = 64.0f; // units over the map origin
+			const auto up = std::sin(elevation);
+			const auto sun_light = get_sun_light(state);
+
+			const auto get_depth = [](const float value) { return value < 0.0f ? std::exp2(value) : value + 1.0f; };
+			auto ground_share = 0.0f;
+			if (ground[2] > 0.0f && ground[5] > 0.0f)
+			{
+				const auto level = (ground[1] - eye) / ground[5];
+				const auto depth = up > 0.0f ? get_depth(level) * ground[5] / up : std::numeric_limits<float>::max();
+				ground_share = 1.0f - std::max(std::exp2(std::min((ground[0] - depth) / ground[2], 0.0f)), std::clamp(ground[6], 0.0f, 1.0f));
+			}
+
+			const auto top = (medium[0] - eye) * medium[1];
+			const auto drop = up * medium[2] * medium[1];
+			const auto distance = std::abs(drop) > 1e-6f ? medium[2] * (get_depth(top) - get_depth(top - drop)) / drop : medium[2] * std::min(get_depth(top), 1.0f);
+			const auto steps = 64;
+			const auto length = medium[2] / static_cast<float>(steps);
+			sky_air result{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto extinction = medium[4 + c] + medium[8 + c];
+				const auto albedo = extinction > 0.0f ? medium[4 + c] / extinction : 0.0f;
+				const auto sky_passed = std::exp2(-distance * extinction);
+				auto passed = 1.0f;
+				auto scattered = 0.0f;
+				for (auto i = 0; i < steps; i++)
+				{
+					const auto height = eye + up * length * (static_cast<float>(i) + 0.5f);
+					const auto density = std::exp2(std::min((medium[0] - height) * medium[1], 0.0f));
+					const auto left = std::exp2(-length * extinction * density);
+					scattered += passed * (1.0f - left);
+					passed *= left;
+				}
+
+				result.passed[c] = sky_passed * (1.0f - ground_share);
+				result.light[c] = sky_passed * ground_share * ground[7 + c] + scattered * albedo * (1.0f - medium[15]) * medium[12 + c];
+				result.sun[c] = scattered * albedo * sun_light[c] * medium[11];
+			}
+
+			return result;
+		}
+
+		std::optional<DirectX::ScratchImage> add_sky_air(const DirectX::Image& surface, const LightingVolumeState& state, const float scale)
 		{
 			DirectX::ScratchImage light;
 			if (FAILED(DirectX::Decompress(surface, DXGI_FORMAT_R16G16B16A16_FLOAT, light)))
@@ -543,72 +599,43 @@ namespace zonetool::t9::converter::t7::sun
 				return {};
 			}
 
+			const auto pi = std::numbers::pi_v<float>;
+			const DirectX::XMMATRIX bt2020_to_bt709(1.6605f, -0.1246f, -0.0182f, 0.0f, -0.5876f, 1.1329f, -0.1006f, 0.0f, -0.0728f, -0.0083f, 1.1187f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 			const auto& texels = *light.GetImage(0, 0, 0);
-			const auto load = [&texels](const std::size_t x, const std::size_t y)
-			{
-				return DirectX::PackedVector::XMLoadHalf4(reinterpret_cast<const DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x);
-			};
-			const auto get_luminance = [](const DirectX::FXMVECTOR color)
-			{
-				return DirectX::XMVectorGetX(DirectX::XMVector3Dot(color, DirectX::XMVectorSet(0.2126f, 0.7152f, 0.0722f, 0.0f)));
-			};
-
-			std::vector<float> samples;
-			for (auto y = 0u; y < texels.height / 2; y += 16)
-			{
-				for (auto x = 0u; x < texels.width; x += 16)
-				{
-					samples.push_back(get_luminance(load(x, y)));
-				}
-			}
-
-			if (samples.empty())
-			{
-				return {};
-			}
-
-			const auto middle = samples.begin() + static_cast<std::ptrdiff_t>(samples.size() / 2);
-			std::ranges::nth_element(samples, middle);
-			const auto median = *middle;
-			const auto& haze = get_look().sky_haze;
-			const auto& clear = get_look().sky_clear;
-			const auto neutral_from = median * 1.5f; // brighter than the measured blue side: turns white
-			const auto glow_from = median * 6.0f;
-			const auto glow_light = median * get_look().sky_white;
-			const auto disc_from = median * 10.0f; // the disc of the sun stands out of its glow
-			const auto brightest = median * 20.0f;
+			const auto sun_elevation = state.sunPitch * pi / 180.0f;
+			const auto g = state.unknown724[7];
+			const auto k = 1.55f * g - 0.55f * g * g * g; // Schlick's phase
 			const auto rows = std::views::iota(std::size_t{}, texels.height);
 			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
 			{
+				const auto elevation = (0.5f - (static_cast<float>(y) + 0.5f) / static_cast<float>(texels.height)) * pi;
+				const auto air = get_sky_air(state, elevation);
+				auto* row = reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch);
 				for (auto x = 0u; x < texels.width; x++)
 				{
-					const auto color = load(x, y);
-					const auto luminance = get_luminance(color);
-					const auto position = std::clamp((luminance / median - 0.25f) / 0.3f, 0.0f, 1.0f); // dark hills of the picture stay
-					const auto weight = position * position * (3.0f - 2.0f * position);
-					DirectX::XMFLOAT4 light_in_picture;
-					DirectX::XMStoreFloat4(&light_in_picture, color);
-					const auto whiteness = (std::clamp(luminance, neutral_from, glow_from) - neutral_from) / (glow_from - neutral_from);
-					const auto sun = get_look().sun_glow * (std::clamp(luminance, glow_from, disc_from) - glow_from) + (std::clamp(luminance, disc_from, brightest) - disc_from);
-					const auto add_haze = [&](const float value, const int c)
+					const auto azimuth = (0.5f - (static_cast<float>(x) + 0.5f) / static_cast<float>(texels.width)) * 2.0f * pi; // from the sun, the middle column
+					const auto angle = std::cos(elevation) * std::cos(sun_elevation) * std::cos(azimuth) + std::sin(elevation) * std::sin(sun_elevation);
+					const auto phase = (1.0f - k * k) / (4.0f * pi * (1.0f - k * angle) * (1.0f - k * angle));
+					DirectX::XMFLOAT4 color;
+					DirectX::XMStoreFloat4(&color, DirectX::XMVectorMax(DirectX::XMVector3Transform(DirectX::PackedVector::XMLoadHalf4(row + x), bt2020_to_bt709), DirectX::XMVectorZero()));
+					const auto get_light = [&](const float value, const int c)
 					{
-						const auto full = haze[c] * median + clear[c] * neutral_from;
-						return haze[c] * median + clear[c] * std::min(value, neutral_from) + (glow_light - full) * whiteness + sun;
+						return std::min(value * get_look().sky_picture * air.passed[c] + (air.light[c] + phase * air.sun[c]) / scale, 65000.0f);
 					};
-					const auto hazy = DirectX::XMVectorSet(add_haze(light_in_picture.x, 0), add_haze(light_in_picture.y, 1), add_haze(light_in_picture.z, 2), light_in_picture.w);
-					DirectX::PackedVector::XMStoreHalf4(reinterpret_cast<DirectX::PackedVector::XMHALF4*>(texels.pixels + y * texels.rowPitch) + x,
-						DirectX::XMVectorLerp(color, hazy, weight));
+					DirectX::PackedVector::XMStoreHalf4(row + x, DirectX::XMVectorSet(get_light(color.x, 0), get_light(color.y, 1), get_light(color.z, 2), 1.0f));
 				}
 			});
 
-			ZONETOOL_INFO("sky picture: median light %g", median);
+			const auto air = get_sky_air(state, pi / 12.0f);
+			ZONETOOL_INFO("sky: at 15 degrees %g %g %g of the picture pass, light of the air %g %g %g, sun %g %g %g", air.passed[0], air.passed[1], air.passed[2], air.light[0],
+				air.light[1], air.light[2], air.sun[0], air.sun[1], air.sun[2]);
 			return image_compress::compress(light, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
 		}
 
-		std::string make_hazy_sky(const DirectX::Image& surface, const GfxImage* source)
+		std::string make_sky(const DirectX::Image& surface, const GfxImage* source, const LightingVolumeState& state, const float scale)
 		{
 			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (xhash_name(source->name) + ".bc6h");
-			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(get_look().sky_haze).add_value(get_look().sky_clear).add_value(get_look().sky_white).add_value(get_look().sun_glow).value();
+			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(state.unknown724).add_value(state.unknown7CC).add_value(get_sun_light(state)).add_value(state.sunPitch).add_value(scale).add_value(get_look().sky_picture).value();
 			if (is_dump_current(path, key))
 			{
 				std::ifstream file(path, std::ios::binary);
@@ -619,13 +646,13 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			const auto hazy = add_sky_haze(surface);
-			if (!hazy)
+			const auto sky = add_sky_air(surface, state, scale);
+			if (!sky)
 			{
 				return {reinterpret_cast<const char*>(surface.pixels), surface.slicePitch};
 			}
 
-			std::string data(reinterpret_cast<const char*>(hazy->GetPixels()), hazy->GetPixelsSize());
+			std::string data(reinterpret_cast<const char*>(sky->GetPixels()), sky->GetPixelsSize());
 			std::filesystem::create_directories(path.parent_path());
 			std::ofstream(path, std::ios::binary).write(data.data(), static_cast<std::streamsize>(data.size()));
 			update_dump_cache(path, key);
@@ -639,8 +666,8 @@ namespace zonetool::t9::converter::t7::sun
 			return rotation < 0.0f ? rotation + 360.0f : rotation;
 		}
 
-		bool build_sky(target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& settings, const LightingModelRef& ref, const std::string& map_name,
-			utils::memory::allocator& allocator)
+		bool build_sky(target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& settings, const LightingModelRef& ref, const LightingVolumeState& air,
+			const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto* source = ref.image;
 			if (source && zonetool::t9::image::is_placeholder(source))
@@ -687,7 +714,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto name = std::format("skybox_{}", map_name);
-			const auto data = make_hazy_sky(*surface, source);
+			const auto data = make_sky(*surface, source, air, material::get_sky_scale(ref.model));
 			skybox.image = allocator.allocate<target::GfxSkyBoxImage>();
 			skybox.image->image = make_buffer_image(name, target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16,
 				static_cast<unsigned int>(surface->width), static_cast<unsigned int>(surface->height), 1, 1, static_cast<unsigned int>(data.size()), allocator,
@@ -710,8 +737,8 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		bool build_state(target::GfxSunVolume& volume, const unsigned int volume_index, const unsigned int state, const std::string& map_name,
-			const rgb& ambient, const state_dummies& dummies, const LightingModelRef* sky_ref, const LightingVolumeGroup* probe_group,
-			utils::memory::allocator& allocator)
+			const rgb& ambient, const state_dummies& dummies, const LightingModelRef* sky_ref, const LightingVolumeState* air,
+			const LightingVolumeGroup* probe_group, utils::memory::allocator& allocator)
 		{
 			const auto prefix = std::format("volume{}_state{}", volume_index, state);
 			const auto is_main = volume_index == 0 && state == 0;
@@ -724,7 +751,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			build_probe_volume(volume.probeVolumes[state], prefix, map_name, allocator);
-			if (!is_main || !sky_ref || !build_sky(volume.skyboxes[state], volume.sun.settings[state], *sky_ref, map_name, allocator))
+			if (!is_main || !sky_ref || !air || !build_sky(volume.skyboxes[state], volume.sun.settings[state], *sky_ref, *air, map_name, allocator))
 			{
 				build_skybox(volume.skyboxes[state], std::format("skybox_{}_black_{}", map_name, prefix), allocator);
 			}
@@ -2207,10 +2234,11 @@ namespace zonetool::t9::converter::t7::sun
 			surface = image->GetImage(level, 0, 0);
 		}
 
-		const auto hazy = add_sky_haze(*surface);
+		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
+		const auto sky_picture = add_sky_air(*surface, volume->states[0], scale);
 		DirectX::ScratchImage raw, texels;
-		if (!hazy || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
-			|| FAILED(DirectX::Decompress(*hazy->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		if (!sky_picture || FAILED(DirectX::Decompress(*surface, DXGI_FORMAT_R32G32B32A32_FLOAT, raw))
+			|| FAILED(DirectX::Decompress(*sky_picture->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
 		{
 			return {};
 		}
@@ -2252,7 +2280,6 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		const auto scale = material::get_sky_scale(volume->modelRefs[0].model);
 		const auto sun_light = get_sun_light(volume->states[0]);
 		sea::sea_light result{};
 		for (auto c = 0; c < 3; c++)
@@ -2355,8 +2382,8 @@ namespace zonetool::t9::converter::t7::sun
 		{
 			for (auto state = 0u; state < 4; state++)
 			{
-				t9_probes |= build_state(world.sunVolumes[v], v, state, map_name, ambient.value_or(rgb{1.0f, 1.0f, 1.0f}), dummies, sky_ref, probe_group,
-					allocator);
+				t9_probes |= build_state(world.sunVolumes[v], v, state, map_name, ambient.value_or(rgb{1.0f, 1.0f, 1.0f}), dummies, sky_ref, source_state,
+					probe_group, allocator);
 			}
 		}
 
