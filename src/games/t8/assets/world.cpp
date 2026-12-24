@@ -108,6 +108,20 @@ namespace zonetool::t8
 		}
 	}
 
+	void streamer_world::read(zone_reader& reader, StreamerWorld* asset)
+	{
+		check_layout(reader, *asset, {&asset->tables[0].indices, &asset->tables[1].indices, &asset->tables[2].indices,
+			&asset->tables[3].indices, &asset->records, &asset->values1, &asset->values2});
+		for (auto& table : asset->tables)
+		{
+			reader.read_array(table.indices, 3, table.indexCount);
+		}
+
+		reader.read_array(asset->records, 7, asset->recordCount);
+		reader.read_array(asset->values1, 3, asset->values1Count);
+		reader.read_array(asset->values2, 3, asset->values2Count);
+	}
+
 	void streamer_hint::read(zone_reader& reader, StreamerHint* asset)
 	{
 		check_layout(reader, *asset, {&asset->records, &asset->groups});

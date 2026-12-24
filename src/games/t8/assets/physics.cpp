@@ -12,6 +12,17 @@ namespace zonetool::t8
 		reader.read_asset(ASSET_TYPE_IMPACTSOUNDSTABLE, asset->impactSoundsTable);
 	}
 
+	void physconstraints::read(zone_reader& reader, PhysConstraints* asset)
+	{
+		check_layout(reader, *asset, {&asset->constraints});
+		const auto constraints = reader.read_array(asset->constraints, 7, asset->constraintCount);
+		for (auto i = 0u; constraints && i < asset->constraintCount; i++)
+		{
+			check_layout(reader, constraints[i], {&constraints[i].records});
+			reader.read_array(constraints[i].records, 3, constraints[i].recordCount);
+		}
+	}
+
 	void destructible_def::read(zone_reader& reader, DestructibleDef* asset)
 	{
 		check_layout(reader, *asset, {&asset->models[0], &asset->models[1], &asset->models[2], &asset->pieces});

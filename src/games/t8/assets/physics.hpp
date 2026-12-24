@@ -9,6 +9,12 @@ namespace zonetool::t8
 		static void read(zone_reader& reader, PhysPreset* asset);
 	};
 
+	class physconstraints
+	{
+	public:
+		static void read(zone_reader& reader, PhysConstraints* asset);
+	};
+
 	class destructible_def
 	{
 	public:

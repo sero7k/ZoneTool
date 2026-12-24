@@ -27,6 +27,12 @@ namespace zonetool::t8
 		static void read(zone_reader& reader, StaticLevelFxList* asset);
 	};
 
+	class streamer_world
+	{
+	public:
+		static void read(zone_reader& reader, StreamerWorld* asset);
+	};
+
 	class streamer_hint
 	{
 	public:

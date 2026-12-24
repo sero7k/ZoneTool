@@ -433,6 +433,55 @@ namespace zonetool::t8
 		ImpactSoundsTable* impactSoundsTable;
 	};
 
+	struct PhysConstraint
+	{
+		char __pad0[0x1A0];
+		std::uint32_t recordCount;
+		char __pad1[0x4];
+		std::uint64_t* records;
+		char __pad2[0x28];
+	};
+
+	struct PhysConstraints
+	{
+		XHash name;
+		std::uint32_t constraintCount;
+		char __pad0[0x14];
+		PhysConstraint* constraints;
+	};
+
+	struct StreamerIndexTable
+	{
+		XHash type;
+		std::uint64_t indexCount;
+		std::uint32_t* indices;
+	};
+
+	struct StreamerRecord
+	{
+		std::uint64_t name;
+		char __pad0[0x2C];
+		std::uint32_t unknown34;
+	};
+
+	struct StreamerWorld
+	{
+		XHash name;
+		char __pad0[0x8];
+		StreamerIndexTable tables[4];
+		char __pad1[0x30];
+		std::uint64_t recordCount;
+		StreamerRecord* records;
+		std::uint64_t values1Count;
+		std::uint32_t* values1;
+		std::uint64_t values2Count;
+		std::uint32_t* values2;
+		char __pad2[0x8];
+	};
+
+	static_assert(sizeof(PhysConstraint) == 0x1D8);
+	static_assert(sizeof(StreamerRecord) == 0x38);
+
 	struct DestructibleStageRecord
 	{
 		XHash name; // effect, sound alias or notify

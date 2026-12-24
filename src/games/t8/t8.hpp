@@ -6,6 +6,7 @@
 
 #define T8_READ_ONLY_ASSETS(x) \
 	x(ASSET_TYPE_PHYSPRESET, physpreset, PhysPreset) \
+	x(ASSET_TYPE_PHYSCONSTRAINTS, physconstraints, PhysConstraints) \
 	x(ASSET_TYPE_DESTRUCTIBLEDEF, destructible_def, DestructibleDef) \
 	x(ASSET_TYPE_XMODEL, xmodel, XModel) \
 	x(ASSET_TYPE_MATERIAL, material, Material) \
@@ -38,6 +39,7 @@
 	x(ASSET_TYPE_ENTITYLIST, entity_list, EntityList) \
 	x(ASSET_TYPE_CPU_OCCLUSION_DATA, cpu_occlusion_data, CpuOcclusionData) \
 	x(ASSET_TYPE_RAWSTRING, raw_string, RawString) \
+	x(ASSET_TYPE_STREAMERWORLD, streamer_world, StreamerWorld) \
 	x(ASSET_TYPE_STREAMKEY, stream_key, StreamKey) \
 	x(ASSET_TYPE_GROUPLODMODEL, group_lod_model, GroupLodModel)
 
