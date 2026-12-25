@@ -107,8 +107,9 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			void sample(const std::uint32_t to, const std::uint32_t mask, const operand_t& uv, const char* texture, const std::string& components, const char* sampler)
 			{
-				this->op(D3D10_SB_OPCODE_SAMPLE, {write(to, mask), uv, detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, components, {this->find_slot(texture, binding_texture)}),
-					detail::create_operand(D3D10_SB_OPERAND_TYPE_SAMPLER, 0u, {this->find_slot(sampler, binding_sampler)})});
+				auto state = detail::create_operand(D3D10_SB_OPERAND_TYPE_SAMPLER, 0u, {this->find_slot(sampler, binding_sampler)});
+				state.components.type = D3D10_SB_OPERAND_0_COMPONENT;
+				this->op(D3D10_SB_OPCODE_SAMPLE, {write(to, mask), uv, detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, components, {this->find_slot(texture, binding_texture)}), state});
 			}
 
 			operand_t texture(const char* name) const
