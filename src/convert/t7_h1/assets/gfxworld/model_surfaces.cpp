@@ -110,7 +110,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				return lods.front();
 			}
 
-			const auto distance = area.distance(inst.placement.origin) / inst.placement.scale;
+			const auto distance = area.distance(inst.center) / inst.placement.scale;
 			auto lod = 0u;
 			while (lod + 1 < lods.size() && distance > stage::xmodel::lod_dist(inst.model, lod))
 			{
