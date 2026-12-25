@@ -9,6 +9,7 @@
 
 #include <t7_iw7/probe.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/sound.hpp>
 #include <t7/surface_shader.hpp>
 
 namespace zonetool::t7::converter::h1::effects
@@ -66,12 +67,9 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				{"a rotation axis of a light or runner", (elem->elemType == FX_ELEM_TYPE_SPOT_LIGHT || elem->elemType == FX_ELEM_TYPE_RUNNER)
 					&& (elem->flags & FX_ELEM_USE_ROTATION_AXIS) && elem->rotationAxis != identity_rotation},
-				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
-				{"wind", elem->windInfluence != 0.0f},
 				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
 				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
-				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},
 			};
 
 			for (const auto& [name, used] : features)
@@ -80,6 +78,12 @@ namespace zonetool::t7::converter::h1::effects
 				{
 					ZONETOOL_WARNING("effect \"%s\": element %d uses %s, H1 has no such feature", context.effect->name, context.index, name);
 				}
+			}
+
+			const auto* sound = elem->followSound.sound;
+			if (probe::name(sound) && iw7::sound::find(sound) && !is_always_there(elem))
+			{
+				ZONETOOL_WARNING("effect \"%s\": the sound \"%s\" does not follow element %d", context.effect->name, sound, context.index);
 			}
 		}
 
@@ -215,8 +219,9 @@ namespace zonetool::t7::converter::h1::effects
 
 			if (!rotate_spawn_angles(elem->rotationAxis, result))
 			{
-				ZONETOOL_WARNING("effect \"%s\": element %d turns by random angles around its rotation axis, H1 turns it around its own axes", context.effect->name,
-					context.index);
+				ZONETOOL_WARNING("effect \"%s\": element %d (type %u) turns around its rotation axis, H1 turns it around its own axes, random pitch %g yaw %g roll %g, "
+					"speed %g %g %g", context.effect->name, context.index, elem->elemType, elem->spawnAngles[0].amplitude, elem->spawnAngles[1].amplitude,
+					elem->spawnAngles[2].amplitude, elem->angularVelocity[0].base, elem->angularVelocity[1].base, elem->angularVelocity[2].base);
 			}
 		}
 
