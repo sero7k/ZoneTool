@@ -35,7 +35,7 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 		{
 			"level._effect", "level._enablelastvalidposition", "level.add_raps_drop_locations", "level.add_raps_omit_locations", "level.cleandepositpoints",
 			"level.domflagbasefxoverride", "level.destructible_callbacks", "level.disablefxaniminsplitscreencount", "level.domflagcapfxoverride", "level.endgamexcamname", "level.escort_drop_accel", "level.escort_drop_height",
-			"level.escort_drop_speed", "level.levelescortdisable", "level.end_game_video", "level.end_game_video.duration", "level.end_game_video.name", "level.raps_hurt_trigger_immune_duration_ms", "level.team_free_targeting",
+			"level.escort_drop_speed", "level.levelescortdisable", "level.end_game_video", "level.end_game_video.duration", "level.end_game_video.name", "level.raps_hurt_trigger_immune_duration_ms", "level.remotemissile_kill_z", "level.team_free_targeting",
 			"level.update_escort_robot_path",
 		};
 
@@ -68,6 +68,11 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 			const events& found() const
 			{
 				return this->events_;
+			}
+
+			bool starts_scenes() const
+			{
+				return this->library_.calls("scene");
 			}
 
 			void report(const std::unordered_set<std::string>& replaced) const
@@ -148,6 +153,13 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 					if (test && test->name == "getgametypesetting")
 					{
 						this->read_statements(code, *condition.body);
+					}
+					else if (test && test->name == "isprophuntgametype") // no mode of H1
+					{
+						for (const auto& call : script_source::find_calls(condition))
+						{
+							this->used_.insert(call.node);
+						}
 					}
 
 					return true;
@@ -450,6 +462,11 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 	const events& get(const map_source& source)
 	{
 		return get_reader(source).found();
+	}
+
+	bool starts_scenes(const map_source& source)
+	{
+		return get_reader(source).starts_scenes();
 	}
 
 	void report(const map_source& source)

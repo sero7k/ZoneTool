@@ -246,6 +246,14 @@ namespace zonetool::t7::converter::h1::scripts::script_source
 		return result;
 	}
 
+	bool library::calls(const std::string& space) const
+	{
+		return std::ranges::any_of(this->functions_, [&](const std::unique_ptr<function>& entry)
+		{
+			return std::ranges::contains(find_calls(*entry->code->body), space, &call::space);
+		});
+	}
+
 	bool library::reads(const std::string& variable) const
 	{
 		auto count = 0;
