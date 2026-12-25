@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "umbra_tome.hpp"
 
+#include <iw7_h1/assets/map_data/vector3.hpp>
 #include <t7_iw7/map_entities.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <utils/umbra/tome.hpp>
@@ -10,10 +11,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 	namespace
 	{
 		namespace umbra = utils::umbra;
+		namespace map_data = zonetool::iw7::converter::h1::map_data;
 		namespace map_entities = zonetool::t7::converter::iw7::map_entities;
 		namespace world_material = zonetool::t7::converter::iw7::world_material;
 
 		constexpr auto world_half_size = 262144.0f;
+		constexpr auto occluder_id = 0x70000000u; // type without a use, a scene takes an id once
 		constexpr auto box_target = umbra::SCENE_OBJECT_TARGET | umbra::SCENE_OBJECT_VOLUME;
 
 		std::optional<float> get_smallest_hole(const MapEnts* ents)
@@ -75,6 +78,30 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return input.add_box_model(mins, maxs);
 		}
 
+		float get_size(const umbra::scene_view_volume& volume)
+		{
+			return std::hypot(volume.maxs[0] - volume.mins[0], volume.maxs[1] - volume.mins[1], volume.maxs[2] - volume.mins[2]);
+		}
+
+		umbra::tome_model make_target(umbra::tome_model model, const float distance) // a strip flat on a wall also counts in front of it
+		{
+			const auto index_count = model.indices.size();
+			for (std::size_t i = 0; i + 2 < index_count; i += 3)
+			{
+				const auto corner = [&](const std::size_t index) { return map_data::to_vector(&model.vertices[model.indices[i + index] * 3u]); };
+				const std::array corners{corner(0), corner(1), corner(2)};
+				const auto offset = map_data::normalize(map_data::cross(corners[2] - corners[0], corners[1] - corners[0])) * distance;
+				for (const auto& position : corners)
+				{
+					const auto moved = position + offset;
+					model.indices.push_back(static_cast<std::uint32_t>(model.vertices.size() / 3));
+					model.vertices.insert(model.vertices.end(), {moved.x, moved.y, moved.z});
+				}
+			}
+
+			return model;
+		}
+
 		umbra::tome_model make_model(const world_surface& surface)
 		{
 			umbra::tome_model result;
@@ -101,7 +128,9 @@ namespace zonetool::t7::converter::h1::gfxworld
 		umbra::tome_input input;
 		input.name = world->baseName;
 		input.params.smallest_hole = get_smallest_hole(build.source.map_ents).value_or(input.params.smallest_hole);
-		input.view_volumes.emplace_back(get_view_volume(build.source));
+		const auto view_volume = get_view_volume(build.source);
+		input.view_volumes.emplace_back(view_volume);
+		input.params.minimum_accurate_distance = get_size(view_volume); // the game asks for 256 units only
 
 		const auto world_box = add_box_model(input, {{0.0f, 0.0f, 0.0f}, {world_half_size, world_half_size, world_half_size}});
 		auto occluders = 0u;
@@ -115,15 +144,15 @@ namespace zonetool::t7::converter::h1::gfxworld
 				continue;
 			}
 
-			auto flags = static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET);
+			auto model = make_model(surface);
+			input.models.emplace_back(make_target(model, input.params.smallest_hole + 1.0f));
+			input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), user_id, umbra::SCENE_OBJECT_TARGET});
 			if (surface.source_material && world_material::receives_decals(surface.source_material))
 			{
-				flags |= umbra::SCENE_OBJECT_OCCLUDER;
+				input.models.emplace_back(std::move(model));
+				input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), occluder_id | sorted, umbra::SCENE_OBJECT_OCCLUDER});
 				occluders++;
 			}
-
-			input.models.emplace_back(make_model(surface));
-			input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), user_id, flags});
 		}
 
 		for (auto i = 0u; i < dpvs.smodelCount; i++)
@@ -147,7 +176,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		std::vector<std::uint32_t> dropped;
 		for (const auto& object : input.objects)
 		{
-			if (!present.contains(object.user_id))
+			if (object.flags & umbra::SCENE_OBJECT_TARGET && !present.contains(object.user_id))
 			{
 				dropped.emplace_back(object.user_id);
 			}
