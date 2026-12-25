@@ -36,24 +36,56 @@ namespace zonetool::t7::converter::h1::comworld
 			return def.starts_with("cookie_flicker") ? light_group::flicker : def.starts_with("gobo_") ? light_group::projector : light_group::steady;
 		}
 
-		void report_dropped(const ComWorld* source)
+		std::uint32_t hash_exploder(const std::string_view name) // 0x1402009D0
 		{
-			const auto state = 1u << map::lighting_state();
-			auto off = 0u;
-			auto exploders = 0u;
-			auto others = 0u;
-			for (const auto& light : std::span(source->primaryLights, source->primaryLightCount))
+			std::uint32_t hash = 5381;
+			for (const auto c : name)
 			{
-				if (get_group(light.config) == light_group::none)
+				hash = hash * 33 + static_cast<std::uint32_t>(std::tolower(static_cast<unsigned char>(c)));
+			}
+
+			return hash;
+		}
+
+		std::unordered_set<unsigned int> find_end_game_lights(const ComWorld* source)
+		{
+			std::unordered_set<unsigned int> lights;
+			for (const auto& exploder : std::span(source->lightExploders, source->lightExploderCount))
+			{
+				if (static_cast<std::uint32_t>(exploder.nameHash) == hash_exploder("exploder_mp_endgame_lights")) // top three players, _end_game_flow.csc
 				{
-					(!(light.config.lightStateMask & state) ? off : light.config.exploderDisabled ? exploders : others)++;
+					std::ranges::transform(std::span(exploder.triggerData, exploder.triggerCount), std::inserter(lights, lights.end()), &ComLightTriggerData::primaryLightIndex);
 				}
 			}
 
-			if (off || exploders || others)
+			return lights;
+		}
+
+		void report_dropped(const ComWorld* source)
+		{
+			const auto state = 1u << map::lighting_state();
+			const auto end_game_lights = find_end_game_lights(source);
+			auto off = 0u;
+			auto end_game = 0u;
+			auto exploders = 0u;
+			auto others = 0u;
+			for (auto i = 0u; i < source->primaryLightCount; i++)
 			{
-				ZONETOOL_WARNING("comworld: %u lights left out: %u are off in lighting state %u, %u wait for a script exploder, %u have no color or no known type",
-					off + exploders + others, off, map::lighting_state(), exploders, others);
+				const auto& light = source->primaryLights[i].config;
+				if (get_group(light) == light_group::none)
+				{
+					(!(light.lightStateMask & state) ? off : !light.exploderDisabled ? others : end_game_lights.contains(i) ? end_game : exploders)++;
+				}
+			}
+
+			if (off || end_game)
+			{
+				ZONETOOL_INFO("comworld: %u lights are off in lighting state %u, %u belong to the end of a BO3 match", off, map::lighting_state(), end_game);
+			}
+
+			if (exploders || others)
+			{
+				ZONETOOL_WARNING("comworld: %u lights left out: %u wait for a script exploder, %u have no color or no known type", exploders + others, exploders, others);
 			}
 		}
 
