@@ -870,6 +870,33 @@ namespace zonetool::t7::converter::h1::material
 			material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
 		}
 
+		void write_polygon_offset(const Material* asset, const std::uint32_t technique, target::Material* material, utils::memory::allocator& allocator)
+		{
+			const auto* state = asset->techniqueSet->techniques[technique]->stateMap;
+			if (!state || state->primitive.polygonOffset == 0)
+			{
+				return;
+			}
+
+			const std::uint32_t offset = state->primitive.polygonOffset;
+			auto* states = allocator.allocate_array<target::GfxStateBits>(material->stateBitsCount);
+			std::copy_n(material->stateBitsTable, material->stateBitsCount, states);
+			for (auto i = 0; i < material->stateBitsCount; i++)
+			{
+				auto& bits = states[i].loadBits[target::GFXS_RAWBITS_DEPTH_STENCIL_INDEX];
+				if ((bits & target::GFXS1_POLYGON_OFFSET_MASK) == target::GFXS1_POLYGON_OFFSET_SHADOWMAP)
+				{
+					continue;
+				}
+
+				bits = (bits & ~target::GFXS1_POLYGON_OFFSET_MASK) | (offset << target::GFXS1_POLYGON_OFFSET_SHIFT);
+				states[i].rasterizerState = static_cast<unsigned char>((states[i].rasterizerState & ~target::RASTERIZER_STATE_POLYGON_OFFSET_MASK)
+					| (offset << target::RASTERIZER_STATE_POLYGON_OFFSET_SHIFT));
+			}
+
+			material->stateBitsTable = states;
+		}
+
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.technique, draw.forward);
@@ -908,6 +935,7 @@ namespace zonetool::t7::converter::h1::material
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
 			write_cull(asset, draw.technique, material, allocator);
+			write_polygon_offset(asset, draw.technique, material, allocator);
 
 			techset::dump_material(material, *techset);
 			stage::add_csv_row("techset", techset->name);
