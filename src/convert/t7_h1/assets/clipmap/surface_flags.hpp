@@ -8,8 +8,15 @@ namespace zonetool::t7::converter::h1::clipmap
 {
 	using zonetool::iw7::converter::h1::clipmap::collision_material;
 
+	struct dropped_parms
+	{
+		std::map<std::uint32_t, std::size_t> contents;
+		std::map<std::uint32_t, std::size_t> surface_types;
+	};
+
 	std::uint32_t convert_surface_flags(std::uint32_t t7_flags);
 	std::uint32_t convert_contents(std::uint32_t t7_contents);
+	void report_dropped_parms();
 
 	class material_table
 	{

@@ -543,5 +543,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		{
 			aipaths::dump(source.navmesh, source.map, *asset, builder.sight_blockers());
 		}
+
+		report_dropped_parms();
 	}
 }

@@ -145,7 +145,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 
 			if (moving_shapes)
 			{
-				ZONETOOL_INFO("XModel \"%s\": %u physics shapes of moving parts are left out", asset->name, moving_shapes);
+				ZONETOOL_WARNING("XModel \"%s\": %u physics shapes of moving parts are left out", asset->name, moving_shapes);
 			}
 
 			return result;
