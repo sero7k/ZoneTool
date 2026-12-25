@@ -9,6 +9,9 @@
 #include "xmodel.hpp"
 #include "xmodel_mesh.hpp"
 
+#include <io/game_files.hpp>
+#include <utils/io.hpp>
+
 #include <array>
 
 namespace zonetool::t7
@@ -19,6 +22,83 @@ namespace zonetool::t7
 		{
 			std::map<std::string, const Material*> mesh_materials;
 			std::vector<std::unique_ptr<Material>> mesh_copies;
+			std::map<std::string, techset_lender> lenders; // by zone
+
+			std::string mesh_techset_name(const Material* material)
+			{
+				return "wc/" + world_material::bake::bo3_template(material) + "#882572b8";
+			}
+
+			template <typename T>
+			void read_mesh_techsets(const std::filesystem::path& path, const T& callback)
+			{
+				techset_lender lender{ db_create() };
+				db_scope _(*lender.assets);
+				lender.zone = load_zone(path);
+				for (const auto& asset : lender.zone->assets)
+				{
+					const auto* techset = asset.type == ASSET_TYPE_TECHNIQUE_SET ? static_cast<const MaterialTechniqueSet*>(asset.header) : nullptr;
+					if (techset && techset->name && std::string_view(techset->name).starts_with("wc/"))
+					{
+						callback(asset.header, techset->name);
+					}
+				}
+				lenders[path.stem().string()] = std::move(lender);
+			}
+
+			std::unordered_map<std::string, std::string> find_techset_zones()
+			{
+				std::vector<std::filesystem::path> zones;
+				auto signature = "t7 mesh techsets 1\n"s;
+				for (const auto& path : game_files::list_zones())
+				{
+					const auto name = path.stem().string();
+					if (name.starts_with("mp_") || name.starts_with("zm_") || name.starts_with("cp_"))
+					{
+						std::error_code error;
+						zones.push_back(path);
+						signature += std::format("zone {} {}\n", name, std::filesystem::file_size(path, error));
+					}
+				}
+
+				std::unordered_map<std::string, std::string> result;
+				const auto cache_path = filesystem::get_cache_path("t7_mesh_techsets.txt");
+				std::string data;
+				if (utils::io::read_file(cache_path, &data) && data.starts_with(signature))
+				{
+					for (const auto& line : utils::string::split(data.substr(signature.size()), '\n'))
+					{
+						const auto fields = utils::string::split(line, '\t');
+						if (fields.size() == 2)
+						{
+							result.try_emplace(fields[1], fields[0]);
+						}
+					}
+					return result;
+				}
+
+				ZONETOOL_INFO("Reading the mesh techsets of %zu BO3 zones...", zones.size());
+				for (const auto& path : zones)
+				{
+					try
+					{
+						read_mesh_techsets(path, [&](void*, const std::string& name) { result.try_emplace(name, path.stem().string()); });
+					}
+					catch (const std::exception& e)
+					{
+						ZONETOOL_WARNING("zone \"%s\": %s", path.stem().string().data(), e.what());
+					}
+					lenders.erase(path.stem().string());
+				}
+
+				data = signature;
+				for (const auto& [techset, zone] : result)
+				{
+					data += std::format("{}\t{}\n", zone, techset);
+				}
+				utils::io::write_file(cache_path, data);
+				return result;
+			}
 
 			double dot(const float* a, const double* b)
 			{
@@ -46,7 +126,7 @@ namespace zonetool::t7
 					return mesh;
 				}
 				auto* techset = find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET,
-					("wc/" + world_material::bake::bo3_template(material) + "#882572b8").data());
+					mesh_techset_name(material).data());
 				if (!techset)
 				{
 					return nullptr;
@@ -343,10 +423,57 @@ namespace zonetool::t7
 			}
 		}
 
+		void load_mesh_techsets(const GfxWorld* asset) // a BO3 zone holds only the techsets that its own meshes use
+		{
+			std::set<std::string> missing;
+			for (auto i = 0u; i < asset->volumeDecalCount; i++)
+			{
+				const auto& decal = asset->volumeDecals[i];
+				const auto name = decal.material && !decal.hidden ? mesh_techset_name(decal.material) : "";
+				if (!name.empty() && !find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, name.data()))
+				{
+					missing.insert(name);
+				}
+			}
+			if (missing.empty())
+			{
+				return;
+			}
+
+			static const auto zones = find_techset_zones();
+			for (const auto& name : missing)
+			{
+				const auto zone = zones.find(name);
+				const auto path = zone != zones.end() ? game_files::find_zone(zone->second) : std::nullopt;
+				if (!path)
+				{
+					continue;
+				}
+
+				std::vector<std::pair<std::string, void*>> found;
+				read_mesh_techsets(*path, [&](void* header, const std::string& techset)
+				{
+					if (missing.contains(techset))
+					{
+						found.emplace_back(techset, header);
+					}
+				});
+				for (const auto& [techset, header] : found)
+				{
+					if (!find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, techset.data()))
+					{
+						db_add_asset(ASSET_TYPE_TECHNIQUE_SET, techset, header);
+						ZONETOOL_INFO("volume decals: techset \"%s\" comes from zone \"%s\"", techset.data(), zone->second.data());
+					}
+				}
+			}
+		}
+
 		std::vector<const Material*> prepare(const GfxWorld* asset)
 		{
 			mesh_materials.clear();
 			mesh_copies.clear();
+			load_mesh_techsets(asset);
 
 			std::map<std::string, std::map<unsigned int, unsigned int>> sorts;
 			std::map<std::string, const Material*> sources;
