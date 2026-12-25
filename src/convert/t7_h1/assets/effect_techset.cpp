@@ -203,7 +203,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 				}
 			}
 
-			return result;
+			return look.particles ? std::format("{}{}of{}", result, look.particles, look.drawn_particles) : result;
 		}
 
 		void convert_sprite_pass(const look& look, const std::string& suffix, target::MaterialPass& pass, const std::int32_t index)
@@ -257,6 +257,12 @@ namespace zonetool::t7::converter::h1::effect_techset
 
 			pass.pixelShader = dump_shader<target::MaterialPixelShader>(make_name(pass.pixelShader->name, suffix),
 				is_flare ? effect_shader::make_flare(stock, options) : effect_shader::make_sprite(stock, options), target::pixel_shader::dump);
+			if (look.particles)
+			{
+				const auto vertex = effect_shader::make_cloud_vertex(read_shader(target::ASSET_TYPE_VERTEXSHADER, pass.vertexShader->name),
+					static_cast<float>(look.particles) / static_cast<float>(look.drawn_particles));
+				pass.vertexShader = dump_shader<target::MaterialVertexShader>(make_name(pass.vertexShader->name, suffix), vertex, target::vertex_shader::dump);
+			}
 			add_args(pass, added);
 		}
 

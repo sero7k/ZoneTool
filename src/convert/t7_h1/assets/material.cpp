@@ -64,6 +64,7 @@ namespace zonetool::t7::converter::h1::material
 			bool forward;
 			bool layered;
 			bool multiplies;
+			bool bends_normal;
 			int digit;
 		};
 
@@ -87,6 +88,7 @@ namespace zonetool::t7::converter::h1::material
 		auto has_map_probes = false;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
+		std::uint32_t bending_decals;
 		std::unordered_map<std::string, bool> dumped_materials;
 
 		std::uint32_t hash_name(const std::string_view name)
@@ -698,6 +700,7 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.multiplies = draw.multiplies;
+			result.bends_normal = draw.bends_normal;
 			result.writes_occlusion = writes_occlusion(*asset->techniqueSet->techniques[draw.technique]->stateMap);
 			result.map_probes = has_map_probes;
 			result.blend = draw.blend;
@@ -755,6 +758,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.multiplies ? "x" : "";
 			key += result.writes_occlusion ? "" : "k";
 			key += result.map_probes ? "m" : "";
+			key += result.bends_normal ? "N" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
@@ -1037,6 +1041,21 @@ namespace zonetool::t7::converter::h1::material
 			return key != decal_sort_keys.end() ? key->second : target::MTL_SORTKEY_DECAL_BOTTOM_1;
 		}
 
+		void write_scaling_blend(const target::Material& material, const techset::converted& techset, const std::string& name)
+		{
+			constexpr std::uint32_t scale = (target::GFXS_BLEND_ZERO << target::GFXS3_SRCBLEND_RGB_SHIFT) | (target::GFXS_BLEND_SRCCOLOR << target::GFXS3_DSTBLEND_RGB_SHIFT)
+				| (target::GFXS_BLENDOP_ADD << target::GFXS3_BLENDOP_RGB_SHIFT);
+			std::vector<stage::material::load_bits> states;
+			for (const auto& entry : std::span(material.stateBitsTable, material.stateBitsCount))
+			{
+				auto& state = states.emplace_back(std::to_array(entry.loadBits));
+				auto& blend = state[target::GFXS_RAWBITS_BLEND_INDEX];
+				blend = (blend & ~target::GFXS3_BLEND_RGB_MASK) | scale;
+			}
+
+			stage::material::dump_statebits_map(techset.name, name, states);
+		}
+
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.forward);
@@ -1077,16 +1096,27 @@ namespace zonetool::t7::converter::h1::material
 			write_primitive_state(asset, draw, material, allocator);
 
 			techset::dump_material(material, *techset);
+			if (draw.bends_normal)
+			{
+				write_scaling_blend(*material, *techset, name);
+			}
 			stage::add_csv_row("techset", techset->name);
 			stage::add_csv_row("material", name);
 			converted_materials++;
 			darkening_decals += draw.multiplies ? 1 : 0;
+			bending_decals += draw.bends_normal ? 1 : 0;
 		}
 
 		std::optional<surface_shader::surface> find_surface(const Material* asset)
 		{
 			const auto surface = surface_shader::find(asset);
-			return surface ? surface : surface_shader::find_scatter_decal(asset);
+			if (surface)
+			{
+				return surface;
+			}
+
+			const auto normal_decal = surface_shader::find_normal_decal(asset);
+			return normal_decal ? normal_decal : surface_shader::find_scatter_decal(asset);
 		}
 
 		void write_invisible(const std::string& name)
@@ -1152,19 +1182,12 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
-			if (surface_shader::writes_only_normal(asset))
-			{
-				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
-				write_invisible(name);
-				return true;
-			}
-
 			if (const auto surface = find_surface(asset))
 			{
 				auto shader = get_shader(surface->shader);
 				auto constants = get_constants(asset, *surface);
 				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies, digit}, model);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies, (surface->targets & 3) == 2, digit}, model);
 				return true;
 			}
 
@@ -1178,7 +1201,7 @@ namespace zonetool::t7::converter::h1::material
 
 				std::string constants(get_own_constants(asset, lit->technique));
 				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false, digit}, model);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false, false, digit}, model);
 				return true;
 			}
 
@@ -1193,7 +1216,7 @@ namespace zonetool::t7::converter::h1::material
 		std::ranges::transform(decals, std::inserter(uses, uses.end()), [](const decal_use& use) { return std::pair(use.material, use.layer); });
 		for (const auto& [asset, layer] : uses)
 		{
-			if (!asset || asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+			if (!asset || asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
 			{
 				continue;
 			}
@@ -1268,7 +1291,7 @@ namespace zonetool::t7::converter::h1::material
 
 	void finish()
 	{
-		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below, %u that bend its normal", converted_materials, techset::count(), darkening_decals, bending_decals);
 		if (!surface_layers.empty())
 		{
 			ZONETOOL_INFO("%zu materials for world decals with their own layer", surface_layers.size());
@@ -1306,6 +1329,7 @@ namespace zonetool::t7::converter::h1::material
 		surface_layers.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
+		bending_decals = 0;
 		has_map_probes = false;
 	}
 

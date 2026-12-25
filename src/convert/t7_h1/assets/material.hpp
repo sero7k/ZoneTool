@@ -19,6 +19,13 @@ namespace zonetool::t7::converter::h1::material
 		bool glow_uses_intensity;
 	};
 
+	struct cloud_size
+	{
+		std::uint32_t particles;
+		std::uint32_t shape; // H1 draws 1024 >> shape (0x14063A516)
+	};
+
+	cloud_size get_cloud_size(const FxElemDef* elem);
 	struct decal_use
 	{
 		const Material* material;

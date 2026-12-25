@@ -353,8 +353,14 @@ namespace zonetool::t7::converter::h1::effects
 			}
 		}
 
-		void store_visuals(const std::vector<target::FxElemVisuals>& converted, target::FxElemDef& result, utils::memory::allocator& allocator)
+		void store_visuals(const element_context& context, const std::vector<target::FxElemVisuals>& converted, target::FxElemDef& result)
 		{
+			if (converted.size() < context.elem->visualCount)
+			{
+				ZONETOOL_WARNING("effect \"%s\": %zu of %u visuals of element %d are left out", context.effect->name, context.elem->visualCount - converted.size(),
+					context.elem->visualCount, context.index);
+			}
+
 			result.visualCount = static_cast<unsigned char>(converted.size());
 			if (converted.size() == 1)
 			{
@@ -362,7 +368,7 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			result.visuals.array = allocator.allocate_array<target::FxElemVisuals>(converted.size());
+			result.visuals.array = context.allocator.allocate_array<target::FxElemVisuals>(converted.size());
 			std::ranges::copy(converted, result.visuals.array);
 		}
 
@@ -397,7 +403,7 @@ namespace zonetool::t7::converter::h1::effects
 				result.elemType = target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			set_atlas(context.elem, result);
 			set_light(context, *look, result);
 			return true;
@@ -420,7 +426,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -442,7 +448,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -473,7 +479,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -623,22 +629,11 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			const auto& range = context.elem->u.cloudDensityRange;
-			const auto count = std::min(range.base + range.amplitude / 2, 1024);
-			const std::pair<int, std::uint32_t> shapes[]
+			constexpr std::array shapes
 			{
-				{1024, target::FX_ELEM_CLOUD_SHAPE_CUBE}, // 1024 >> shape (0x14063A516)
-				{512, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE},
-				{256, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM},
-				{128, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL},
+				target::FX_ELEM_CLOUD_SHAPE_CUBE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL,
 			};
-
-			const auto& [particles, shape] = *std::ranges::min_element(shapes, {}, [&](const auto& other) { return std::abs(other.first - count); });
-			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shape);
-			if (particles != count)
-			{
-				ZONETOOL_WARNING("effect \"%s\": element %d is a cloud of %d particles, H1 draws %d", context.effect->name, context.index, count, particles);
-			}
+			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shapes[material::get_cloud_size(context.elem).shape]);
 		}
 
 		void set_children(const element_context& context, target::FxElemDef& result)
@@ -670,7 +665,8 @@ namespace zonetool::t7::converter::h1::effects
 			}
 
 			auto sound = make_element(context, target::FX_ELEM_TYPE_SOUND, looping);
-			store_visuals(converted, sound, context.allocator);
+			sound.visualCount = 1;
+			sound.visuals.instance = converted.front();
 			result.push_back(sound);
 		}
 	}
@@ -732,6 +728,12 @@ namespace zonetool::t7::converter::h1::effects
 
 		if (!convert_visuals(context, converted))
 		{
+			if (elem->visualCount)
+			{
+				ZONETOOL_WARNING("effect \"%s\": element %d of type %u is not drawn, its %u visuals do not convert", context.effect->name, context.index,
+					static_cast<std::uint32_t>(elem->elemType), elem->visualCount);
+			}
+
 			if (!has_children(elem))
 			{
 				return result;

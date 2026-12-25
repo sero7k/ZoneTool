@@ -24,6 +24,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t targets = 7;
 		bool decal = false;
 		bool multiplies = false; // the decal darkens the color below it
+		bool bends_normal = false; // the decal scales the light below it
+		bool single_light = false; // the pass adds one light
 		bool writes_occlusion = true;
 		bool map_probes = false; // the cubes of this map
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
