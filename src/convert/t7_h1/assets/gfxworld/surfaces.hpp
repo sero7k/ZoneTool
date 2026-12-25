@@ -23,4 +23,5 @@ namespace zonetool::t7::converter::h1::gfxworld
 	void add_volume_decals(world_build& build);
 	target::Bounds get_bounds(const world_surface& surface);
 	float get_max_edge_length(const world_surface& surface);
+	target::GfxSurfaceBounds get_surface_bounds(const world_surface& surface);
 }
