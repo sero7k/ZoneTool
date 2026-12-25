@@ -290,6 +290,7 @@ namespace zonetool::t7::converter::h1::thermal
 				| (static_cast<std::uint32_t>(pass) << target::GFXS1_STENCIL_FRONT_PASS_SHIFT) | (static_cast<std::uint32_t>(test) << target::GFXS1_STENCIL_FRONT_FUNC_SHIFT)
 				| (static_cast<std::uint32_t>(pass) << target::GFXS1_STENCIL_BACK_PASS_SHIFT) | (static_cast<std::uint32_t>(test) << target::GFXS1_STENCIL_BACK_FUNC_SHIFT);
 			state[2] = stencil_bit | (stencil_bit << target::GFXS2_STENCIL_WRITEMASK_SHIFT) | (stencil_bit << target::GFXS2_STENCIL_REF_SHIFT);
+			state[3] |= target::GFXS3_BLEND_COLORWRITE_R | target::GFXS3_BLEND_COLORWRITE_G | target::GFXS3_BLEND_COLORWRITE_B;
 			return state;
 		}
 
