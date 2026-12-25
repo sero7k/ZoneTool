@@ -277,6 +277,10 @@ blast( attacker, radius, inner, outer )
         self radiusdamage( origin, radius, inner, outer );
 
     physicsexplosionsphere( origin, radius, radius / 2, 1 );
+
+    if ( isdefined( level.rattle ) )
+        [[ level.rattle ]]( origin, radius );
+
     self damage_piece( 0, 10000, attacker, undefined, undefined, -1, 1 );
 }
 
@@ -355,6 +359,9 @@ explode( attacker )
 
     earthquake( 0.5, 0.5, self.origin, 800 );
     origin = self.origin + ( 0, 0, 80 );
+
+    if ( isdefined( level.rattle ) )
+        [[ level.rattle ]]( origin, 256 );
 
     if ( isdefined( attacker ) )
         self radiusdamage( origin, 256, 300, 75, attacker, "MOD_EXPLOSIVE" );
