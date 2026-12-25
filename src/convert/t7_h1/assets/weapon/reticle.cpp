@@ -44,10 +44,13 @@ namespace zonetool::t7::converter::h1::reticle
 		{
 			for (const auto* buffer : buffers)
 			{
-				if (buffer && buffer->deviceSlot == 0 && buffer->data.loadDef.initData && buffer->data.loadDef.initDataSize >= values_offset + sizeof(values))
+				if (buffer && buffer->deviceSlot == 0 && buffer->data.loadDef.initData && buffer->data.loadDef.initDataSize >= values_offset + offsetof(values, multiplier))
 				{
 					values result{};
-					std::memcpy(&result, reinterpret_cast<const char*>(buffer->data.loadDef.initData) + values_offset, sizeof(result));
+					const auto is_whole = buffer->data.loadDef.initDataSize >= values_offset + sizeof(values);
+					std::memcpy(&result, reinterpret_cast<const char*>(buffer->data.loadDef.initData) + values_offset, is_whole ? sizeof(result) : offsetof(values, multiplier));
+					result.multiplier = is_whole ? result.multiplier : 1.0f; // reticle_dynamic has none
+					result.glow_multiplier = is_whole ? result.glow_multiplier : 1.0f;
 					return result;
 				}
 			}

@@ -3,6 +3,7 @@
 #include "comworld/light_projector.hpp"
 #include "comworld/light_shape.hpp"
 
+#include <t7_iw7/assets/light_cookies.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/parallel.hpp>
 
@@ -158,21 +159,28 @@ namespace zonetool::t7::converter::h1::comworld
 			const auto selected = select_lights(source.com_world);
 			converted.lights.resize(first_local_light + selected.size());
 			converted.lights[1] = comworld::convert_sun(source.gfx_world);
-			std::vector<float> brightness(selected.size(), 1.0f);
+			std::vector<const GfxConfig_Light*> configs;
+			std::vector<const iw7::light_cookies::slice*> cookies;
+			converted.image_brightness.assign(converted.lights.size(), 1.0f);
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
 				const auto& light = source.com_world->primaryLights[selected[i]];
 				converted.light_remap[selected[i]] = static_cast<std::uint16_t>(first_local_light + i);
-				if (!light_projector::can_project(source.gfx_world, light))
+				const auto* cookie = light_projector::get_cookie(source.gfx_world, light);
+				const auto is_projected = light_projector::can_project(source.gfx_world, light);
+				configs.push_back(&light.config);
+				cookies.push_back(is_projected ? nullptr : cookie);
+				if (is_projected)
 				{
-					brightness[i] = light_projector::get_mean_brightness(source.gfx_world, light);
+					converted.image_brightness[first_local_light + i] = static_cast<float>(iw7::light_cookies::mean_luminance(*cookie));
 				}
 			}
 
+			const iw7::light_fit::fitter fitter(source.gfx_world, configs);
 			std::vector<light_shape::converted_light> lights(selected.size());
 			iw7::parallel_for(static_cast<std::uint32_t>(selected.size()), [&](const std::uint32_t i, std::uint32_t)
 			{
-				lights[i] = light_shape::convert(source.com_world->primaryLights[selected[i]].config, brightness[i]);
+				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i]);
 			});
 
 			auto projectors = 0u;
@@ -245,6 +253,11 @@ namespace zonetool::t7::converter::h1::comworld
 		}
 
 		return converted.light_remap[source_light];
+	}
+
+	float get_image_brightness(const std::uint16_t light)
+	{
+		return converted.image_brightness[light];
 	}
 
 	void dump(const map_source& source)

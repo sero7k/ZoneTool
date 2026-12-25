@@ -4,6 +4,7 @@
 #include <iw7_h1/assets/gfxworld/light_grid.hpp>
 
 #include "light_grid.hpp"
+#include "surface_lights.hpp"
 #include "../comworld.hpp"
 
 #include <t7_iw7/assets/world_material.hpp>
@@ -66,31 +67,23 @@ namespace zonetool::t7::converter::h1::world_light
 			return true;
 		}
 
-		float get_light_reach(const target::ComPrimaryLight& light, const vector3& position) // l0o and l0s shaders
+		float get_light_reach(const std::uint16_t index, const target::ComPrimaryLight& light, const vector3& position)
 		{
-			const auto offset = position - to_vector(light.origin);
-			const auto square = dot(offset, offset);
-			const auto depth = -dot(offset, to_vector(light.dir));
-			if (square >= light.radius * light.radius
-				|| (light.type == target::GFX_LIGHT_TYPE_SPOT && depth <= std::sqrt(square) * light.cosHalfFovOuter))
-			{
-				return 0.0f;
-			}
-
-			return get_luminance(to_vector(light.color)) / (1.0f + square);
+			const auto to_light = normalize(to_vector(light.origin) - position);
+			return surface_lights::get_level(light, position, to_light) * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
 		}
 
 		std::vector<std::uint16_t> find_lights(const target::ComWorld* com_world, const light_scene& scene, const vector3& position)
 		{
 			std::vector<std::pair<float, std::uint16_t>> order;
-			for (auto i = 2u; com_world && i < com_world->primaryLightCount; i++)
+			for (std::uint16_t i = 2; com_world && i < com_world->primaryLightCount; i++)
 			{
 				const auto& light = com_world->primaryLights[i];
 				if (light.type == target::GFX_LIGHT_TYPE_SPOT || light.type == target::GFX_LIGHT_TYPE_OMNI)
 				{
-					if (const auto reach = get_light_reach(light, position); reach > 0.0f)
+					if (const auto reach = get_light_reach(i, light, position); reach > 0.0f)
 					{
-						order.emplace_back(reach, static_cast<std::uint16_t>(i));
+						order.emplace_back(reach, i);
 					}
 				}
 			}
@@ -111,7 +104,7 @@ namespace zonetool::t7::converter::h1::world_light
 				}
 
 				const auto& source = com_world->primaryLights[light.second];
-				if (!source.canUseShadowMap || !scene.is_blocked(position, to_vector(source.origin)))
+				if (!surface_lights::is_shadowed(source, scene, position, normalize(to_vector(source.origin) - position)))
 				{
 					result.push_back(light.second);
 				}
