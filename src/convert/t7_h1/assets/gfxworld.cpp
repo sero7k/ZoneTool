@@ -75,7 +75,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 					continue;
 				}
 
-				if ((inst.numPosedBones || !foliage.contains(inst.model)) && add_model_surfaces(build, inst, area))
+				if ((inst.numPosedBones || !foliage.contains(inst.model)) && add_model_surfaces(build, i, area))
 				{
 					joined++;
 					continue;

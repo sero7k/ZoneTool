@@ -11,6 +11,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 		std::string material; // H1 name
 		const Material* source_material{};
 		std::optional<unsigned int> source_surface; // no value: volume decal, static model or sky
+		std::optional<unsigned int> source_model;
+		std::vector<unsigned int> source_decals;
 		unsigned int brush_model{}; // 0: static world
 		std::vector<target::GfxWorldVertex> vertices;
 		std::vector<unsigned short> indices;
