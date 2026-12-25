@@ -69,7 +69,7 @@ namespace zonetool::t7::converter::h1::effects
 			}
 
 			const auto& color = this->sun.color;
-			this->sun_level = luminance(color[0], color[1], color[2]) / iw7::map::sun_diffuse_brdf_balance;
+			this->sun_level = luminance(color[0], color[1], color[2]);
 		}
 
 		double ambient(const float (&origin)[3]) const
