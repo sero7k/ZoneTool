@@ -15,8 +15,9 @@ namespace zonetool::t9::converter::t7::exposure
 		using vec3 = std::array<float, 3>;
 
 		const auto spacing = 45.0f; // stock distance of two vertices
-		const auto view_width = 16;
-		const auto view_height = 9;
+		const auto view_width = 15;
+		const auto view_height = 10;
+		const auto view_extent = 0.8391f; // field of view 80
 		constexpr auto cell = 16.0f;
 
 		std::array<unsigned int, 3> get_cell_dims(const vec3& mins, const vec3& maxs)
@@ -396,15 +397,15 @@ namespace zonetool::t9::converter::t7::exposure
 			return cube.light[(static_cast<std::size_t>(face) * cube_size + row) * cube_size + column];
 		}
 
-		vec3 get_view_direction(const int view, const int pixel) // 90 degrees wide, 16:9
+		vec3 get_view_direction(const int view, const int pixel) // 16:9
 		{
 			const auto axis = view % 3;
 			const auto side = axis == 0 ? 1 : 0;
 			const auto up = axis == 2 ? 1 : 2;
 			vec3 direction{};
 			direction[axis] = view < 3 ? 1.0f : -1.0f;
-			direction[side] = (pixel % view_width + 0.5f) * 2.0f / view_width - 1.0f;
-			direction[up] = ((pixel / view_width + 0.5f) * 2.0f / view_height - 1.0f) * 9.0f / 16.0f;
+			direction[side] = ((pixel % view_width + 0.5f) * 2.0f / view_width - 1.0f) * view_extent;
+			direction[up] = ((pixel / view_width + 0.5f) * 2.0f / view_height - 1.0f) * view_extent * 9.0f / 16.0f;
 			const auto length = std::sqrt(1.0f + direction[side] * direction[side] + direction[up] * direction[up]);
 			for (auto& value : direction)
 			{
@@ -413,6 +414,29 @@ namespace zonetool::t9::converter::t7::exposure
 
 			return direction;
 		}
+
+		class view_meter // the last level of the T9 scene mips at 1920x1080: 3x2 texels (0x7FF6E09042D3)
+		{
+		public:
+			void add(const int pixel, const float light)
+			{
+				this->blocks[pixel / view_width * 2 / view_height * 3 + pixel % view_width * 3 / view_width] += light;
+			}
+
+			float get_light() const
+			{
+				auto sum = 0.0f;
+				for (const auto block : this->blocks)
+				{
+					sum += std::log(std::max(block * 6.0f / (view_width * view_height), 0.001f));
+				}
+
+				return std::exp(sum / static_cast<float>(this->blocks.size()));
+			}
+
+		private:
+			std::array<float, 6> blocks{};
+		};
 
 		struct view_light
 		{
@@ -427,14 +451,14 @@ namespace zonetool::t9::converter::t7::exposure
 			auto back_hits = 0;
 			for (auto view = 0; view < 6; view++)
 			{
-				auto sum = 0.0f;
+				view_meter meter;
 				for (auto i = 0; i < view_width * view_height; i++)
 				{
 					const auto direction = get_view_direction(view, i);
 					const auto [distance, behind] = tree.trace(point, direction);
 					if (distance == FLT_MAX)
 					{
-						sum += sample_cube(cubes[0], direction);
+						meter.add(i, sample_cube(cubes[0], direction));
 						continue;
 					}
 
@@ -444,10 +468,10 @@ namespace zonetool::t9::converter::t7::exposure
 					const vec3 hit{point[0] + direction[0] * reach, point[1] + direction[1] * reach, point[2] + direction[2] * reach};
 					const auto cube = finder.find(hit);
 					const vec3 from_probe{hit[0] - origins[cube][0], hit[1] - origins[cube][1], hit[2] - origins[cube][2]};
-					sum += sample_cube(cubes[cube], cube ? from_probe : direction);
+					meter.add(i, sample_cube(cubes[cube], cube ? from_probe : direction));
 				}
 
-				result.values[view] = std::exp(sum / (view_width * view_height));
+				result.values[view] = meter.get_light();
 			}
 
 			result.closed = std::max(near_hits, back_hits) > view_width * view_height * 3;
@@ -644,7 +668,7 @@ namespace zonetool::t9::converter::t7::exposure
 			const std::optional<mapents::minimap_frame>& camera_area)
 		{
 			fingerprint key;
-			key.add_value(3u).add_value(mins).add_value(maxs); // revision
+			key.add_value(4u).add_value(mins).add_value(maxs); // revision
 			if (camera_area)
 			{
 				key.add_value(camera_area->mins).add_value(camera_area->maxs);
@@ -706,13 +730,16 @@ namespace zonetool::t9::converter::t7::exposure
 		auto sum = 0.0f;
 		for (const auto view : {0, 1, 3, 4})
 		{
+			view_meter meter;
 			for (auto i = 0; i < view_width * view_height; i++)
 			{
-				sum += sample_cube(cube, get_view_direction(view, i));
+				meter.add(i, sample_cube(cube, get_view_direction(view, i)));
 			}
+
+			sum += std::log(meter.get_light());
 		}
 
-		return std::exp(sum / (4 * view_width * view_height));
+		return std::exp(sum / 4.0f);
 	}
 
 	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
