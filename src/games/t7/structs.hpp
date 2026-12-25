@@ -4611,6 +4611,13 @@ namespace zonetool::t7
 	};
 
 
+	enum GfxUmbraUserId // 0x141C988C0
+	{
+		UMBRA_USER_ID_SURFACE = 0x00000, // sortedSurfIndex slot
+		UMBRA_USER_ID_SMODEL = 0x10000,
+		UMBRA_USER_ID_VOLUME_DECAL = 0x20000,
+	};
+
 	struct GfxUmbraTome
 	{
 		uint tomeSize;
