@@ -3,7 +3,6 @@
 #include "clip_source.hpp"
 #include "dynents.hpp"
 #include "../mapents/destructibles.hpp"
-#include "../scripts/map_events.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/xmodel_collision.hpp>
@@ -190,27 +189,6 @@ namespace zonetool::t7::converter::h1::clipmap
 			}
 		}
 
-		void add_script_clips(const map_source& source, std::vector<model_instance>& instances)
-		{
-			for (const auto& clip : scripts::map_events::get(source).clips)
-			{
-				auto* model = iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, clip.name.data());
-				if (!model)
-				{
-					ZONETOOL_WARNING("clipmap: \"%s\" of the BO3 map script is not loaded, its collision is missing", clip.name.data());
-					continue;
-				}
-
-				auto& instance = instances.emplace_back();
-				instance.model = model;
-				instance.solid = true;
-				instance.place.origin = clip.origin;
-				float axis[3][3]{};
-				iw7::map::angles_to_axis(clip.angles.data(), axis);
-				instance.place.axis = to_matrix(axis);
-			}
-		}
-
 		std::uint16_t get_material(material_table& materials, const model_collision::triangle& triangle, const bool solid)
 		{
 			return solid ? materials.get(triangle.contents, triangle.source_flags) : materials.get_shot(triangle.contents, triangle.source_flags);
@@ -303,7 +281,6 @@ namespace zonetool::t7::converter::h1::clipmap
 		const auto dynent_count = instances.size() - static_count;
 		add_vehicles(source, instances);
 		const auto vehicle_count = instances.size() - static_count - dynent_count;
-		add_script_clips(source, instances);
 
 		static_collision output;
 		std::map<XModel*, std::vector<model_collision::triangle>> triangles;
