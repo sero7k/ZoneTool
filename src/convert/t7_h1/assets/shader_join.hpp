@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t targets = 7;
 		bool decal = false;
 		bool multiply = false; // the albedo target scales the surface below
+		std::array<std::uint8_t, 3> written{15, 15, 15}; // components of each target
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		bool emission = false; // target 3, added to the light
 		bool only_emission = false;

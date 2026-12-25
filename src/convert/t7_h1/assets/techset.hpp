@@ -38,6 +38,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::uint32_t targets;
 		bool decal;
 		bool multiply;
+		std::array<std::uint8_t, 3> written;
 		bool blend;
 		bool forward;
 		bool emission;

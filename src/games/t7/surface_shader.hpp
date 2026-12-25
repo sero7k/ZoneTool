@@ -10,6 +10,7 @@ namespace zonetool::t7::surface_shader
 		std::uint32_t targets;
 		bool decal;
 		bool multiply;
+		std::array<std::uint8_t, 3> written; // components of each target
 	};
 
 	struct forward_surface
