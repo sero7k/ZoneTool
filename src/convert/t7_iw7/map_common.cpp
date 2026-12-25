@@ -396,22 +396,11 @@ namespace zonetool::t7
 							}
 						}
 					}
-					static const std::regex bundle_key(R"re("scriptbundlename" "([^"]*)")re");
-					for (std::sregex_iterator e(ents.begin(), ents.end(), entity_block), end; e != end; ++e)
+					for (const auto& entity : map_entities::parse(ents))
 					{
-						const auto entity = e->str();
-						if (entity.find("\"classname\" \"scriptbundle_scene\"") == std::string::npos
-							|| entity.find("\"auto-run\" \"play\"") == std::string::npos)
+						for (const auto& spawn : auto_run_scene(entity))
 						{
-							continue;
-						}
-						std::smatch bundle;
-						if (std::regex_search(entity, bundle, bundle_key))
-						{
-							for (const auto& spawn : resolve_scriptbundle_scene(bundle[1].str()))
-							{
-								add(spawn.model);
-							}
+							add(spawn.model);
 						}
 					}
 					for (const auto& name : missing)
@@ -2262,7 +2251,9 @@ rotate_object()
 		std::vector<scene_spawn> auto_run_scene(const map_entities::entity& ent)
 		{
 			const auto* bundle = ent.get("scriptbundlename");
-			if (!bundle || !ent.is("classname", "scriptbundle_scene") || !ent.is("auto-run", "play"))
+			const auto* flags = ent.get("spawnflags");
+			const auto plays = flags && (std::strtoul(flags->data(), nullptr, 10) & 2); // SPAWNFLAG_SCRIPTBUNDLE_PLAY
+			if (!bundle || !ent.is("classname", "scriptbundle_scene") || !(plays || ent.is("auto-run", "play")))
 			{
 				return {};
 			}
