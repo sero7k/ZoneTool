@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clipmap.hpp"
+#include "comworld.hpp"
 #include "mapents.hpp"
 #include "physpreset.hpp"
 #include "sound.hpp"
@@ -352,7 +353,12 @@ namespace zonetool::h1::converter::s2::clipmap
 		void convert_stages(const clipMap_t* asset, zonetool::s2::clipMap_t* new_asset, utils::memory::allocator& allocator)
 		{
 			new_asset->stageCount = asset->stageCount;
-			new_asset->stages = retype<zonetool::s2::Stage>(asset->stages);
+			new_asset->stages = copy_array(retype<zonetool::s2::Stage>(asset->stages), asset->stageCount, allocator);
+			for (auto i = 0u; new_asset->stages && i < new_asset->stageCount; i++)
+			{
+				auto& stage = new_asset->stages[i];
+				stage.sunPrimaryLightIndex = comworld::find_first_equal_sun(stage.sunPrimaryLightIndex); // surface light lists name one sun
+			}
 			new_asset->stageTrigger = mapents::convert_triggers(asset->stageTrigger, allocator);
 		}
 

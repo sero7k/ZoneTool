@@ -16,6 +16,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 	void bind_vertex_resources(shader_stage& stage, const std::map<std::uint32_t, std::uint8_t>& sampler_states);
 	void bind_pixel_resources(shader_stage& stage, const std::map<std::uint32_t, std::uint8_t>& sampler_states, const pixel_options& options);
 	void convert_lighting(shader_stage& stage, const pixel_options& options);
+	std::optional<std::uint32_t> add_atmosphere(shader_stage& stage); // temps of the result and of the mode
 	void append_multiply_pass(shader_stage& stage, const shader_stage& multiply); // dual source blend
 	void convert_outputs(shader_stage& stage, const pixel_options& options);
 	void convert_interface_output(shader_stage& stage);

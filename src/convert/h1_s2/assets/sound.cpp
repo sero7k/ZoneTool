@@ -4,6 +4,7 @@
 #include "sound.hpp"
 #include "common/stock_zone.hpp"
 #include "loadedsound.hpp"
+#include "netconststrings.hpp"
 
 namespace zonetool::h1::converter::s2::sound
 {
@@ -370,6 +371,7 @@ namespace zonetool::h1::converter::s2::sound
 
 		zonetool::s2::sound::dump(&list);
 		add_csv_row(zonetool::s2::type_to_string(zonetool::s2::ASSET_TYPE_SOUND), asset->name);
+		netconststrings::add_level_sound(asset->name);
 	}
 
 	bool dump_used(const std::string& name)

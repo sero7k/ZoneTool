@@ -508,7 +508,7 @@ namespace zonetool::iw8::converter::iw7::physicsasset
 			system.motionProperties = make_array<void>(0);
 			system.motionCinfos = make_array<target::hknpMotionCinfo>(motions.size());
 			system.bodyCinfos = make_array<target::hknpBodyCinfo>(count);
-			system.constraintCinfos = make_array<void>(0);
+			system.constraintCinfos = make_array<target::hknpConstraintCinfo>(0);
 			system.referencedObjects = make_array<void*>(count);
 
 			const auto system_offset = writer.add_object(system, "hknpPhysicsSystemData");

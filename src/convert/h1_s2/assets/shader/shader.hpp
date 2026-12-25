@@ -70,8 +70,13 @@ namespace zonetool::h1::converter::s2::shader
 	struct foliage_wind
 	{
 		std::uint32_t time_row;
-		std::uint32_t wind_row;
-		std::uint32_t params_row;
+	};
+
+	enum class self_visibility
+	{
+		none,
+		wind_stream,
+		own_stream,
 	};
 
 	struct atmos_fog_rows
@@ -97,6 +102,8 @@ namespace zonetool::h1::converter::s2::shader
 		std::vector<stable_literal_row> stable_literal_rows;
 		bool sprite{};
 		bool sprite_gamma_color{};
+		bool sprite_atlas_frame{};
+		self_visibility visibility{};
 		bool lit_instance_rows{};
 		std::optional<primary_lights> lights;
 		std::optional<foliage_wind> wind;
@@ -126,5 +133,6 @@ namespace zonetool::h1::converter::s2::shader
 	patched_program patch_program(const unsigned char* program, unsigned int size, bool is_vertex_shader, const program_patch& patch);
 	patched_program merge_light_program(const unsigned char* lit, unsigned int lit_size, const unsigned char* light, unsigned int light_size, const light_merge& merge);
 	std::pair<std::set<std::uint32_t>, std::set<std::uint32_t>> declared_slots(const unsigned char* program, unsigned int size);
+	bool reads_packed_self_visibility(const unsigned char* program, unsigned int size);
 	bool squares_color(const unsigned char* program, unsigned int size);
 }

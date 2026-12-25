@@ -4199,6 +4199,7 @@ namespace zonetool::iw8
 
 	enum MaterialTechniqueFlags : std::uint16_t
 	{
+		TECHNIQUE_FLAG_PREVIOUS_SCENE = 0x1,
 		TECHNIQUE_FLAG_RESOLVED_SCENE = 0x2,
 	};
 
@@ -4238,6 +4239,13 @@ namespace zonetool::iw8
 	struct TechniqueMask
 	{
 		unsigned __int64 mask[4];
+	};
+
+	enum MaterialTechniqueSetFlags : std::uint64_t
+	{
+		TECHNIQUE_SET_ANIMATED_VERTS = 0x4,
+		TECHNIQUE_SET_EFFECT_LIGHTMAP_SH = 0x800, // sub_1802800
+		TECHNIQUE_SET_SHARED_STATIC_DEPTH = 0x1000, // sub_18D7B00
 	};
 
 	struct MaterialTechniqueSet
@@ -5188,6 +5196,7 @@ namespace zonetool::iw8
 
 	enum PARTICLE_MODULE_FLAG : std::uint32_t
 	{
+		PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES = 0x10,
 		PARTICLE_MODULE_FLAG_USE_OCCLUSION_QUERY_WORLD_SIZE = 0x4000,
 	};
 
@@ -6296,6 +6305,12 @@ namespace zonetool::iw8
 		Scriptable_ShaderParamType_Placeholder3 = 0xC,
 		Scriptable_ShaderParamType_Placeholder4 = 0xD,
 		Scriptable_ShaderParamType_Count = 0xE,
+	};
+
+	enum ScriptableFlag : std::uint32_t
+	{
+		SCRIPTABLE_FLAG_ANIMATION = 0x20,
+		SCRIPTABLE_FLAG_CLIENT_ANIMATION = 0x10000,
 	};
 
 	enum Scriptable_TeamFilter : std::int32_t

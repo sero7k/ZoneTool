@@ -13,7 +13,7 @@ namespace zonetool::h1::converter::s2::techset
 	{
 		constexpr std::array<std::uint8_t, 18> stream_slot_order{0, 1, 5, 21, 2, 3, 4, 9, 10, 16, 17, 18, 19, 20, 26, 6, 7, 29};
 
-		std::map<std::tuple<const MaterialVertexDeclaration*, bool, bool>, zonetool::s2::MaterialVertexDeclaration*> converted_decls;
+		std::map<std::tuple<const MaterialVertexDeclaration*, bool, bool, shader::self_visibility>, zonetool::s2::MaterialVertexDeclaration*> converted_decls;
 		std::unordered_map<const zonetool::s2::MaterialVertexDeclaration*, std::string> decl_routing_names;
 
 		std::uint8_t convert_stream_source(const std::uint8_t source)
@@ -47,7 +47,7 @@ namespace zonetool::h1::converter::s2::techset
 			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_VISIBILITY: src = "v0"; break;
 			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_AMBIENT: src = "v1"; break;
 			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_HIGHLIGHT: src = "v2"; break;
-			case 16: src = "l"; break;
+			case zonetool::s2::STREAM_SRC_LIGHTMAP_UNWRAP: src = "l"; break;
 			default: src = std::format("s{}", s2_source); break;
 			}
 
@@ -109,14 +109,15 @@ namespace zonetool::h1::converter::s2::techset
 		}
 	}
 
-	zonetool::s2::MaterialVertexDeclaration* convert_decl(const MaterialVertexDeclaration* decl, const bool wind, const bool lightmap)
+	zonetool::s2::MaterialVertexDeclaration* convert_decl(const MaterialVertexDeclaration* decl, const bool wind, const bool lightmap,
+		const shader::self_visibility visibility)
 	{
 		if (!decl)
 		{
 			return nullptr;
 		}
 
-		if (const auto entry = converted_decls.find({decl, wind, lightmap}); entry != converted_decls.end())
+		if (const auto entry = converted_decls.find({decl, wind, lightmap, visibility}); entry != converted_decls.end())
 		{
 			return entry->second;
 		}
@@ -138,17 +139,16 @@ namespace zonetool::h1::converter::s2::techset
 
 		if (wind)
 		{
-			const auto has_normal = std::ranges::any_of(streams, [](const decl_stream& stream)
-			{
-				return stream.routing.source == zonetool::s2::STREAM_SRC_NORMAL;
-			});
-
-			if (!has_normal)
-			{
-				streams.emplace_back(decl_stream{{zonetool::s2::STREAM_SRC_NORMAL, zonetool::s2::STREAM_DST_NORMAL, 0xF}, "nn"});
-			}
-
 			streams.emplace_back(decl_stream{{zonetool::s2::STREAM_SRC_WIND, zonetool::s2::STREAM_DST_COLOR_1, 0xF}, "ec1"});
+		}
+
+		if (visibility == shader::self_visibility::wind_stream)
+		{
+			streams.emplace_back(decl_stream{{zonetool::s2::STREAM_SRC_WIND, zonetool::s2::STREAM_DST_COLOR_1, 0xF}, "ec1"});
+		}
+		else if (visibility == shader::self_visibility::own_stream)
+		{
+			streams.emplace_back(decl_stream{{zonetool::s2::STREAM_SRC_SELF_VISIBILITY, zonetool::s2::STREAM_DST_TEXCOORD_7, 0x1}, "s26t7"});
 		}
 
 		auto* result = native_allocator.allocate<zonetool::s2::MaterialVertexDeclaration>();
@@ -187,8 +187,16 @@ namespace zonetool::h1::converter::s2::techset
 		result->streamCount = static_cast<unsigned char>(streams.size());
 		result->hasOptionalSource = decl->hasOptionalSource;
 
-		converted_decls.emplace(std::make_tuple(decl, wind, lightmap), result);
+		converted_decls.emplace(std::make_tuple(decl, wind, lightmap, visibility), result);
 		return result;
+	}
+
+	bool reads_lightmap_unwrap(const MaterialVertexDeclaration* decl)
+	{
+		return decl && std::any_of(decl->routing.data, decl->routing.data + decl->streamCount, [](const MaterialStreamRouting& routing)
+		{
+			return convert_stream_source(routing.source) == zonetool::s2::STREAM_SRC_LIGHTMAP_UNWRAP;
+		});
 	}
 
 	bool has_lightmap_stream(const zonetool::s2::MaterialVertexDeclaration* decl)

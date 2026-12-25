@@ -106,10 +106,31 @@ namespace zonetool::h1::converter::s2::xmodel
 			return static_cast<short>(std::clamp(std::lround(value * 32768.0f), -32767l, 32767l));
 		}
 
+		bool is_player_body_model(const std::string_view name)
+		{
+			return name.starts_with("body_") || name.starts_with("mp_body_") || name.starts_with("fullbody_")
+				|| name.starts_with("head_") || name.starts_with("viewhands_");
+		}
+
+		bool has_iw7_material(const XModel* asset)
+		{
+			for (auto i = 0; asset->materialHandles && i < asset->numsurfs; i++)
+			{
+				const auto* material = asset->materialHandles[i];
+				const auto* techset = material && material->techniqueSet ? material->techniqueSet->name : nullptr;
+				if (techset && std::string_view(techset).ends_with("_iw7"))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		std::vector<bone_rig::transform> corrected_bind_pose(const XModel* asset)
 		{
-			const auto* corrections = body_axis_corrections();
-			if (!corrections)
+			const auto* corrections = is_player_body_model(asset->name) ? body_axis_corrections() : nullptr;
+			if (is_player_body_model(asset->name) && !corrections)
 			{
 				ZONETOOL_WARNING("xmodel \"%s\": body rig \"body_usmc_desert_assault_mp\" or \"usa_esc_m_assault_r1c1\" is not loaded, the model keeps the h1 bone axes",
 					asset->name);
@@ -290,7 +311,7 @@ namespace zonetool::h1::converter::s2::xmodel
 			base->lightingBone = 0xFFFF;
 			base->lightingProbeSpacing = 96.0f;
 
-			const auto sways = has_surface_flag(asset, SURF_FLAG_REACTIVE_MOTION);
+			const auto sways = has_surface_flag(asset, SURF_FLAG_REACTIVE_MOTION) && !has_iw7_material(asset); // sway forces instanced draws (0x1407C685B)
 			if (sways)
 			{
 				std::ranges::copy(grass_sway_params, base->swayParams);
@@ -332,6 +353,14 @@ namespace zonetool::h1::converter::s2::xmodel
 		void write_model(const XModel* asset, const char* name, utils::memory::allocator& allocator)
 		{
 			xsurface::assign_base_vert_indices(asset);
+			xsurface::set_reactive_motion(asset);
+			if (has_iw7_material(asset))
+			{
+				for (auto i = 0; i < get_lod_count(asset); i++)
+				{
+					xsurface::set_preserve_iw7_vertices(asset->lodInfo[i].modelSurfs);
+				}
+			}
 			dump_lod_surfs(asset);
 
 			const auto converted = convert(asset, allocator);

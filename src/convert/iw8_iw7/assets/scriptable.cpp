@@ -23,6 +23,40 @@ namespace zonetool::iw8::converter::iw7::scriptable
 			return map + "_scriptables";
 		}
 
+		target::Scriptable_TeamFilter convert_team_filter(const Scriptable_TeamFilter filter)
+		{
+			switch (filter)
+			{
+			case Scriptable_Team_Filter_Bad:
+				return target::Scriptable_Team_Filter_Bad;
+			case Scriptable_Team_Filter_Axis:
+				return target::Scriptable_Team_Filter_Axis;
+			case Scriptable_Team_Filter_Allies:
+				return target::Scriptable_Team_Filter_Allies;
+			case Scriptable_Team_Filter_Three:
+				return target::Scriptable_Team_Filter_Three;
+			case Scriptable_Team_Filter_Neutral:
+				return target::Scriptable_Team_Filter_Neutral;
+			case Scriptable_Team_Filter_Dead:
+				return target::Scriptable_Team_Filter_Dead;
+			case Scriptable_Team_Filter_My_Team:
+				return target::Scriptable_Team_Filter_My_Team;
+			case Scriptable_Team_Filter_Enemy_Team:
+				return target::Scriptable_Team_Filter_Enemy_Team;
+			case Scriptable_Team_Filter_All_But_My_Team:
+				return target::Scriptable_Team_Filter_All_But_My_Team;
+			case Scriptable_Team_Filter_All_But_Enemy_Team:
+				return target::Scriptable_Team_Filter_All_But_Enemy_Team;
+			case Scriptable_Team_Filter_Enemy_Team_And_Me:
+				return target::Scriptable_Team_Filter_Enemy_Team_And_Me;
+			case Scriptable_Team_Filter_Just_Me:
+				return target::Scriptable_Team_Filter_Just_Me;
+			default:
+				ZONETOOL_WARNING("Scriptable team filter %d has no IW7 value", static_cast<int>(filter));
+				return target::Scriptable_Team_Filter_Bad;
+			}
+		}
+
 		std::optional<target::Scriptable_EventType> convert_event_type(const Scriptable_EventType type)
 		{
 			switch (type)
@@ -331,7 +365,6 @@ namespace zonetool::iw8::converter::iw7::scriptable
 				result.eventStreamBufferOffsetClient = event.eventStreamBufferOffsetClient;
 				result.allowMissingTag = event.allowMissingTag;
 				result.useRootOnMissingTag = event.useRootOnMissingTag;
-				result.allowNearestVehicleVelocity = event.allowNearestVehicleVelocity;
 				result.isViewmodel = event.isViewmodel;
 				result.killOnExit = event.killOnExit;
 				result.useDynamicScriptedBeamLength = event.useDynamicScriptedBeamLength;
@@ -425,9 +458,6 @@ namespace zonetool::iw8::converter::iw7::scriptable
 				case Scriptable_EventType_Model:
 					result.data.model.model = this->convert_model(
 						event.data.model.dataType == SCRIPTABLE_MODEL_DATA_COMPOSITE_MODEL ? nullptr : event.data.model.data.model);
-					result.data.model.hudOutlineColor = event.data.model.hudOutlineColor;
-					result.data.model.hudOutlineActive = event.data.model.hudOutlineActive;
-					result.data.model.hudOutlineFill = event.data.model.hudOutlineFill;
 					result.data.model.neverMoves = event.data.model.neverMoves;
 					result.data.model.dynamicSimulation = event.data.model.dynamicSimulation;
 					result.data.model.activatePhysics = event.data.model.activatePhysics;
@@ -492,7 +522,7 @@ namespace zonetool::iw8::converter::iw7::scriptable
 				{
 					const auto& source = event.data.teamSelector;
 					auto& converted = result.data.teamSelector;
-					converted.teamFilter = static_cast<target::Scriptable_TeamFilter>(source.teamFilter); // equal enum
+					converted.teamFilter = convert_team_filter(source.teamFilter);
 					converted.testLocalPlayer = source.testLocalPlayer;
 					this->convert_events(source.eventsPass, source.eventPassCount, converted.eventsPass, converted.eventPassCount);
 					this->convert_events(source.eventsFail, source.eventFailCount, converted.eventsFail, converted.eventFailCount);

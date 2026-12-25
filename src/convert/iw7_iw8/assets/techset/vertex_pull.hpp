@@ -7,6 +7,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 	enum model_draws : std::uint32_t // tables in the draw buffer
 	{
 		MODEL_DRAWS_SCENE = 0,
+		MODEL_DRAWS_COLOR_PAGES = 0x240000, // after the scene or shadow draws
 		MODEL_DRAWS_SHADOW = 0x2C0000,
 	};
 

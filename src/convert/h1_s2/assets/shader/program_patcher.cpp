@@ -13,6 +13,30 @@ namespace zonetool::h1::converter::s2::shader
 {
 	namespace
 	{
+		bool is_exposure_reciprocal(const alys::shader::detail::instruction_t& instruction)
+		{
+			if (instruction.opcode.type != D3D10_SB_OPCODE_DIV || instruction.operands.size() != 3)
+			{
+				return false;
+			}
+
+			const auto& numerator = instruction.operands[1];
+			const auto& denominator = instruction.operands[2];
+			if (numerator.type != D3D10_SB_OPERAND_TYPE_IMMEDIATE32 || numerator.immediate_values[0].uint32 != 0x3F800000u)
+			{
+				return false;
+			}
+
+			if (denominator.type != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER || denominator.indices[0].value.uint32 != 5u
+				|| denominator.indices[1].representation != D3D10_SB_OPERAND_INDEX_IMMEDIATE32
+				|| denominator.indices[1].value.uint32 != 3u)
+			{
+				return false;
+			}
+
+			return denominator.components.names[0] == D3D10_SB_4_COMPONENT_X;
+		}
+
 		void remap_constant_buffers(alys::shader::detail::operand_t& operand)
 		{
 			for (auto& index : operand.indices)
@@ -80,6 +104,41 @@ namespace zonetool::h1::converter::s2::shader
 			lightmap.rw_mask = 0x3;
 			inputs.emplace_back(lightmap);
 
+			return result;
+		}
+
+		struct visibility_input
+		{
+			std::uint32_t position;
+			std::uint32_t packed;
+		};
+
+		bool is_position_input(const signature_element& element)
+		{
+			return (element.name == "POSITION" || element.name == "SV_POSITION") && element.semantic_index == 0;
+		}
+
+		visibility_input add_visibility_input(alys::shader::shader_object::signature& inputs, const self_visibility visibility)
+		{
+			const auto position = std::ranges::find_if(inputs, is_position_input);
+			if (position == inputs.end())
+			{
+				throw std::runtime_error("self visibility on a vertex shader without a position");
+			}
+
+			const auto last = std::ranges::max(inputs, {}, &signature_element::register_);
+			const visibility_input result{position->register_, last.register_ + 1};
+			const auto wind_stream = visibility == self_visibility::wind_stream;
+
+			signature_element packed{};
+			packed.name = wind_stream ? "COLOR" : "TEXCOORD";
+			packed.semantic_index = wind_stream ? 1 : zonetool::s2::STREAM_DST_TEXCOORD_7 - zonetool::s2::STREAM_DST_TEXCOORD_0;
+			packed.system_value_type = alys::shader::NONE;
+			packed.component_type = wind_stream ? alys::shader::format_float : alys::shader::format_uint;
+			packed.register_ = result.packed;
+			packed.mask = wind_stream ? 0xF : 0x1;
+			packed.rw_mask = packed.mask;
+			inputs.emplace_back(packed);
 			return result;
 		}
 
@@ -281,15 +340,24 @@ namespace zonetool::h1::converter::s2::shader
 					if (patch.wind)
 					{
 						this->wind_inputs_ = add_wind_inputs(inputs->second);
-						this->input_registers_ = order_wind_inputs(inputs->second, this->wind_inputs_->declare_normal);
+						this->input_registers_ = order_wind_inputs(inputs->second);
 						this->wind_inputs_->color = this->input_registers_.at(this->wind_inputs_->color);
-						this->wind_inputs_->normal = this->input_registers_.at(this->wind_inputs_->normal);
 						if (this->lightmap_)
 						{
 							this->lightmap_->texcoord = this->input_registers_.at(this->lightmap_->texcoord);
 							this->lightmap_->lightmap = this->input_registers_.at(this->lightmap_->lightmap);
 						}
 					}
+				}
+
+				if (is_vertex_shader && patch.visibility != self_visibility::none)
+				{
+					if (inputs == signatures.end() || patch.sprite)
+					{
+						throw std::runtime_error("self visibility on a shader without vertex inputs");
+					}
+
+					this->visibility_input_ = add_visibility_input(inputs->second, patch.visibility);
 				}
 
 				if (patch.wind && !this->wind_inputs_)
@@ -305,7 +373,7 @@ namespace zonetool::h1::converter::s2::shader
 				this->first_code_ = std::ranges::find_if_not(this->instructions_, is_declaration) - this->instructions_.begin();
 				const auto last_input = std::find_if(this->instructions_.rbegin(), this->instructions_.rend(), is_input_declaration);
 				this->last_input_index_ = this->instructions_.rend() - last_input - 1;
-				if ((this->lightmap_ || this->wind_inputs_) && (last_input == this->instructions_.rend() || this->first_code_ == static_cast<std::ptrdiff_t>(this->instructions_.size())))
+				if ((this->lightmap_ || this->wind_inputs_ || this->visibility_input_) && (last_input == this->instructions_.rend() || this->first_code_ == static_cast<std::ptrdiff_t>(this->instructions_.size())))
 				{
 					throw std::runtime_error("vertex shader has no input declarations or code");
 				}
@@ -381,6 +449,11 @@ namespace zonetool::h1::converter::s2::shader
 				{
 					this->wind_temp_ = this->temp_count_;
 					this->temp_count_ += wind_temp_count;
+				}
+
+				if (this->visibility_input_)
+				{
+					this->visibility_temp_ = this->temp_count_++;
 				}
 
 				if (this->pixel_lighting_ && patch.grid == light_grid::probe_buffer && reads_sun_color(this->instructions_)
@@ -471,9 +544,16 @@ namespace zonetool::h1::converter::s2::shader
 					this->redirect_sun_color(i, instruction);
 					this->patch_declaration_masks(instruction);
 					this->redirect_lightmap_input(i, instruction);
+					this->redirect_visibility_input(i, instruction);
 					this->redirect_sprite_inputs(i, instruction);
 					if (this->patch_model_lighting(instruction))
 					{
+						continue;
+					}
+
+					if (i >= this->first_code_ && is_exposure_reciprocal(instruction))
+					{
+						this->assembler_.mul(instruction.operands[0], asm_::cb(5, 3).select("w"), asm_::l(1.0f / 0.18f));
 						continue;
 					}
 
@@ -509,6 +589,8 @@ namespace zonetool::h1::converter::s2::shader
 			std::optional<lightmap_input> lightmap_;
 			std::optional<wind_inputs> wind_inputs_;
 			std::unordered_map<std::uint32_t, std::uint32_t> input_registers_;
+			std::optional<visibility_input> visibility_input_;
+			std::uint32_t visibility_temp_{};
 			std::uint32_t wind_temp_{};
 			bool wind_emitted_{};
 			std::optional<std::vector<std::pair<std::uint32_t, sprite_input>>> sprite_inputs_;
@@ -680,26 +762,20 @@ namespace zonetool::h1::converter::s2::shader
 				}
 
 				const auto& dest = instruction.operands[0];
-				const auto position = std::ranges::find_if(instruction.operands, [](const operand_t& operand)
-				{
-					return operand.type == D3D10_SB_OPERAND_TYPE_INPUT;
-				});
-
 				const auto adds_base = instruction.opcode.type == D3D10_SB_OPCODE_MAD && instruction.operands[3].type == D3D10_SB_OPERAND_TYPE_TEMP
 					&& instruction.operands[3].indices[0].value.uint32 != dest.indices[0].value.uint32;
 
 				if (index == this->first_code_ || (instruction.opcode.type != D3D10_SB_OPCODE_MUL && !adds_base) || dest.type != D3D10_SB_OPERAND_TYPE_TEMP
-					|| dest.components.mask != 0x7
-					|| position == instruction.operands.end())
+					|| dest.components.mask != 0x7)
 				{
 					throw std::runtime_error("reactive motion offset is not a position weight times cb9 into a temp xyz");
 				}
 
 				const auto temp = *this->first_temp_ + this->wind_temp_;
-				std::array<operand_t, 3> world;
-				for (auto row = 0u; row < world.size(); row++)
+				std::array<operand_t, 2> origin;
+				for (auto row = 0u; row < origin.size(); row++)
 				{
-					world[row] = asm_::cb(0, row).select("xyzx").swz();
+					origin[row] = asm_::cb(0, row).select("wwww").swz();
 				}
 
 				if (this->instance_input_)
@@ -707,16 +783,16 @@ namespace zonetool::h1::converter::s2::shader
 					const auto row_index = temp + wind_temp_count - 1;
 					this->assembler_.imad(asm_::r(row_index).x(), asm_::v(*this->instance_input_).x(),
 						uint_literal(this->lit_instance_rows_ ? s2_lit_instance_rows : 1u << s2_instance_row_shift), uint_literal(0));
-					for (auto row = 0u; row < world.size(); row++)
+					for (auto row = 0u; row < origin.size(); row++)
 					{
-						world[row] = asm_::cb(s2_instance_matrix_buffer, 0).select("xyzx").swz();
-						world[row].indices[1].representation = D3D10_SB_OPERAND_INDEX_IMMEDIATE32_PLUS_RELATIVE;
-						world[row].indices[1].value.uint32 = row;
-						world[row].indices[1].extra_operand = std::make_shared<operand_t>(asm_::r(row_index).x().scalar());
+						origin[row] = asm_::cb(s2_instance_matrix_buffer, 0).select("wwww").swz();
+						origin[row].indices[1].representation = D3D10_SB_OPERAND_INDEX_IMMEDIATE32_PLUS_RELATIVE;
+						origin[row].indices[1].value.uint32 = row;
+						origin[row].indices[1].extra_operand = std::make_shared<operand_t>(asm_::r(row_index).x().scalar());
 					}
 				}
 
-				emit_foliage_wind(this->assembler_, dest, position->indices[0].value.uint32, *this->wind_inputs_, *this->patch_.wind, world, temp);
+				emit_foliage_wind(this->assembler_, dest, *this->wind_inputs_, *this->patch_.wind, origin, temp);
 				if (adds_base)
 				{
 					this->assembler_.add(dest, asm_::r(dest.indices[0].value.uint32).select("xyzx"), instruction.operands[3]);
@@ -761,7 +837,7 @@ namespace zonetool::h1::converter::s2::shader
 
 					if (const auto& wind = this->patch_.wind)
 					{
-						rows = std::max({rows, wind->time_row + 1, wind->wind_row + 1, wind->params_row + 1});
+						rows = std::max(rows, wind->time_row + 1);
 					}
 
 					if (this->fog_temp_)
@@ -913,6 +989,11 @@ namespace zonetool::h1::converter::s2::shader
 					this->assembler_.mov(asm_::r(*this->scratch_temp_).zw(), asm_::v(this->lightmap_->lightmap).xxxy());
 				}
 
+				if (this->visibility_input_)
+				{
+					this->emit_self_visibility();
+				}
+
 				if (this->sprite_inputs_)
 				{
 					this->assembler_.dcl_input_sgv(asm_::v(0).x(), asm_::vertex_id);
@@ -921,7 +1002,8 @@ namespace zonetool::h1::converter::s2::shader
 					{
 						return input.second == sprite_input::atlas_step;
 					});
-					emit_sprite_fetch(this->assembler_, *this->first_temp_ + this->sprite_temp_, atlas_blend);
+					const auto atlas = this->patch_.sprite_atlas_frame ? sprite_atlas::absolute_frame : atlas_blend ? sprite_atlas::blend_step : sprite_atlas::none;
+					emit_sprite_fetch(this->assembler_, *this->first_temp_ + this->sprite_temp_, atlas);
 					if (this->patch_.sprite_gamma_color)
 					{
 						const auto color = *this->first_temp_ + this->sprite_temp_ + static_cast<std::uint32_t>(sprite_input::color);
@@ -1029,6 +1111,40 @@ namespace zonetool::h1::converter::s2::shader
 				}
 			}
 
+			void emit_self_visibility()
+			{
+				auto& a = this->assembler_;
+				const auto temp = *this->first_temp_ + this->visibility_temp_;
+				const auto packed = this->visibility_input_->packed;
+				if (this->patch_.visibility == self_visibility::wind_stream)
+				{
+					const auto literal = [](const float value) { return asm_::l(value, value, value, value); };
+					a.mad(asm_::r(temp).select("xyzw"), asm_::v(packed).select("xyzw"), literal(255.0f), literal(0.5f));
+					a.ftou(asm_::r(temp).select("xyzw"), asm_::r(temp).select("xyzw"));
+					a.imad(asm_::r(temp).xy(), asm_::r(temp).select("ywyy"), uint_literal(256), asm_::r(temp).select("xzxx"));
+					a.imad(asm_::r(temp).w(), asm_::r(temp).y(), uint_literal(65536), asm_::r(temp).x());
+				}
+				else
+				{
+					a.mov(asm_::r(temp).w(), asm_::v(packed).x());
+				}
+
+				a.mov(asm_::r(temp).xyz(), asm_::v(this->visibility_input_->position).select("xyzx"));
+			}
+
+			void redirect_visibility_input(const std::ptrdiff_t index, instruction_t& instruction) const
+			{
+				if (!this->visibility_input_ || index < this->first_code_)
+				{
+					return;
+				}
+
+				for (auto& operand : instruction.operands)
+				{
+					redirect_input(operand, this->visibility_input_->position, *this->first_temp_ + this->visibility_temp_);
+				}
+			}
+
 			void redirect_lightmap_input(const std::ptrdiff_t index, instruction_t& instruction) const
 			{
 				if (!this->lightmap_ || index < this->first_code_)
@@ -1108,11 +1224,13 @@ namespace zonetool::h1::converter::s2::shader
 
 				if (this->wind_inputs_ && index == this->last_input_index_)
 				{
-					this->assembler_.dcl_input(asm_::v(this->wind_inputs_->color).xyz());
-					if (this->wind_inputs_->declare_normal)
-					{
-						this->assembler_.dcl_input(asm_::v(this->wind_inputs_->normal).xyz());
-					}
+					this->assembler_.dcl_input(asm_::v(this->wind_inputs_->color).select("xyzw"));
+				}
+
+				if (this->visibility_input_ && index == this->last_input_index_)
+				{
+					const auto input = asm_::v(this->visibility_input_->packed);
+					this->assembler_.dcl_input(this->patch_.visibility == self_visibility::wind_stream ? input.select("xyzw") : input.x());
 				}
 
 				if (this->vs_lighting_ && index == static_cast<std::ptrdiff_t>(this->vs_lighting_->position_write))
@@ -1121,6 +1239,33 @@ namespace zonetool::h1::converter::s2::shader
 				}
 			}
 		};
+	}
+
+	bool reads_packed_self_visibility(const unsigned char* program, const unsigned int size)
+	{
+		auto shader = alys::shader::shader_object::parse({reinterpret_cast<const char*>(program), size});
+		const auto& signatures = shader.get_signatures();
+		const auto inputs = signatures.find(alys::shader::chunk_isgn);
+		if (inputs == signatures.end())
+		{
+			return false;
+		}
+
+		const auto position = std::ranges::find_if(inputs->second, is_position_input);
+		if (position == inputs->second.end() || !(position->rw_mask & 0x8))
+		{
+			return false;
+		}
+
+		return std::ranges::any_of(shader.get_instructions(), [&](const alys::shader::detail::instruction_t& instruction)
+		{
+			const auto opcode = instruction.opcode.type;
+			return (opcode == D3D10_SB_OPCODE_AND || opcode == D3D10_SB_OPCODE_USHR || opcode == D3D11_SB_OPCODE_UBFE)
+				&& std::ranges::any_of(instruction.operands, [&](const alys::shader::detail::operand_t& operand)
+				{
+					return operand.type == D3D10_SB_OPERAND_TYPE_INPUT && operand.indices[0].value.uint32 == position->register_;
+				});
+		});
 	}
 
 	patched_program patch_program(const unsigned char* program, const unsigned int size, const bool is_vertex_shader, const program_patch& patch)

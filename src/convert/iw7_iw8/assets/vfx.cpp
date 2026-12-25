@@ -4,6 +4,7 @@
 #include "vfx.hpp"
 #include "lightdef.hpp"
 #include "material.hpp"
+#include "physics_fx.hpp"
 #include "xmodel.hpp"
 
 #include <iw8/assets/vfx.hpp>
@@ -164,6 +165,20 @@ namespace zonetool::iw7::converter::iw8::vfx
 						converted.lightDef = allocator.allocate<target::GfxLightDef>();
 						converted.lightDef->name = asset.lightDef->name;
 						lightdef::dump(asset.lightDef);
+					}
+					break;
+				case PARTICLE_MODULE_PHYSICS_LIGHT:
+					if (const auto pipeline = asset.physicsFXData.physicsFXPipeline)
+					{
+						converted.physicsFXData.physicsFXPipeline = allocator.allocate<target::PhysicsFXPipeline>();
+						converted.physicsFXData.physicsFXPipeline->name = pipeline->name;
+						physics_fx::dump(pipeline);
+					}
+					if (const auto shape = asset.physicsFXData.physicsFXShape)
+					{
+						converted.physicsFXData.physicsFXShape = allocator.allocate<target::PhysicsFXShape>();
+						converted.physicsFXData.physicsFXShape->name = shape->name;
+						physics_fx::dump(shape);
 					}
 					break;
 				case PARTICLE_MODULE_INIT_SOUND:
@@ -643,6 +658,11 @@ namespace zonetool::iw7::converter::iw8::vfx
 				converted.m_ignoreContentItem = ray_cast.m_ignoreContentItem;
 				return target::PARTICLE_MODULE_PHYSICS_RAY_CAST;
 			}
+			case PARTICLE_MODULE_PHYSICS_LIGHT:
+				result.physicsLight.m_ignoreEmitterOrientation = data.physicsLight.m_ignoreEmitterOrientation;
+				result.physicsLight.m_useSurfaceType = data.physicsLight.m_useSurfaceType;
+				convert_linked_assets(data.physicsLight.m_linkedAssetList, module.moduleType, result.physicsLight.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_PHYSICS_LIGHT;
 			case PARTICLE_MODULE_POSITION_GRAPH:
 				convert_curves(data.positionGraph.m_curves, result.positionGraph.m_curves, allocator);
 				return target::PARTICLE_MODULE_POSITION_GRAPH;
@@ -704,11 +724,16 @@ namespace zonetool::iw7::converter::iw8::vfx
 			dropped_modules& dropped, utils::memory::allocator& allocator)
 		{
 			result.disabled = group.disabled;
-			result.moduleDefs = allocator.allocate_array<target::ParticleModuleDef>(group.moduleDefs ? group.numModules : 0);
+			result.moduleDefs = allocator.allocate_array<target::ParticleModuleDef>(group.moduleDefs ? group.numModules + 1 : 1); // spark module
 
 			for (auto i = 0; group.moduleDefs && i < group.numModules; i++)
 			{
 				const auto& module = group.moduleDefs[i];
+				if (module.moduleType == PARTICLE_MODULE_INIT_CLOUD) // see convert_spark_cloud
+				{
+					continue;
+				}
+
 				auto& converted = result.moduleDefs[result.numModules];
 				const auto type = convert_module_data(module, converted.moduleData, allocator);
 				if (!type)
@@ -747,13 +772,13 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return type >= target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_FIRST && type <= target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_LAST;
 		}
 
-		bool is_cloud_state(const ParticleStateDef& state)
-		{
-			return state.elementType == PARTICLE_ELEMENT_TYPE_CLOUD || state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD;
-		}
-
 		unsigned int convert_element_type(const unsigned int type)
 		{
+			if (type == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD)
+			{
+				return target::PARTICLE_ELEMENT_TYPE_TAIL;
+			}
+
 			return type < PARTICLE_ELEMENT_TYPE_CLOUD ? type : type - 2;
 		}
 
@@ -858,11 +883,182 @@ namespace zonetool::iw7::converter::iw8::vfx
 			}
 		}
 
+		const ParticleModuleInitCloud* find_cloud(const ParticleStateDef& state)
+		{
+			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
+			{
+				const auto& group = state.moduleGroupDefs[i];
+				for (auto j = 0; group.moduleDefs && j < group.numModules; j++)
+				{
+					if (group.moduleDefs[j].moduleType == PARTICLE_MODULE_INIT_CLOUD)
+					{
+						return &group.moduleDefs[j].moduleData.initCloud;
+					}
+				}
+			}
+
+			return nullptr;
+		}
+
+		unsigned int source_point_count(const ParticleModuleInitCloud& cloud)
+		{
+			return 1024u >> (cloud.m_pointCountShift & 3);
+		}
+
+		unsigned int spark_point_count(const ParticleModuleInitCloud& cloud)
+		{
+			return std::min(source_point_count(cloud), 256u); // 0x4000 effect quads per frame
+		}
+
+		float evaluate_curve(const ParticleCurveDef& curve, const float time)
+		{
+			if (!curve.controlPoints || curve.numControlPoints <= 0)
+			{
+				return 0.0f;
+			}
+
+			for (auto i = 1; i < curve.numControlPoints; i++)
+			{
+				const auto& start = curve.controlPoints[i - 1];
+				const auto& end = curve.controlPoints[i];
+				if (time <= end.time && end.time > start.time)
+				{
+					return curve.scale * std::lerp(start.value, end.value, std::clamp((time - start.time) / (end.time - start.time), 0.0f, 1.0f));
+				}
+			}
+
+			return curve.scale * curve.controlPoints[curve.numControlPoints - 1].value;
+		}
+
+		struct cloud_expansion
+		{
+			std::vector<float> times;
+			std::vector<float> speeds; // one for each interval
+		};
+
+		cloud_expansion get_cloud_expansion(const ParticleModuleInitCloud& cloud, const float life)
+		{
+			const auto randomized = (cloud.m_flags & PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES) != 0;
+			std::set<float> times{0.0f, 1.0f};
+			for (auto i = 0; i < (randomized ? 2 : 1); i++)
+			{
+				const auto& curve = cloud.curves[i];
+				for (auto j = 0; curve.controlPoints && j < curve.numControlPoints; j++)
+				{
+					times.insert(std::clamp(curve.controlPoints[j].time, 0.0f, 1.0f));
+				}
+			}
+
+			const auto radius = [&](const float time)
+			{
+				const auto value = evaluate_curve(cloud.curves[0], time);
+				return randomized ? std::midpoint(value, evaluate_curve(cloud.curves[1], time)) : value;
+			};
+
+			cloud_expansion result{{times.begin(), times.end()}, {}};
+			for (auto i = 1u; i < result.times.size(); i++)
+			{
+				const auto start = result.times[i - 1];
+				const auto end = result.times[i];
+				result.speeds.emplace_back((radius(end) - radius(start)) / ((end - start) * life));
+			}
+
+			return result;
+		}
+
+		target::ParticleCurveDef make_velocity_curve(const cloud_expansion& expansion, const float velocity, const float direction,
+			utils::memory::allocator& allocator)
+		{
+			target::ParticleCurveDef result{};
+			result.numControlPoints = static_cast<int>(expansion.speeds.size() * 2);
+			result.controlPoints = allocator.allocate_array<target::ParticleCurveControlPointDef>(result.numControlPoints);
+
+			for (const auto speed : expansion.speeds)
+			{
+				result.scale = std::max(result.scale, std::abs(velocity + direction * speed));
+			}
+
+			for (auto i = 0; i < result.numControlPoints; i++)
+			{
+				const auto interval = i / 2;
+				const auto start = expansion.times[interval];
+				const auto end = expansion.times[interval + 1];
+				auto& point = result.controlPoints[i];
+				point.time = i % 2 ? end : (i ? start + (end - start) * 0.001f : start);
+				point.value = result.scale > 0.0f ? (velocity + direction * expansion.speeds[interval]) / result.scale : 0.0f;
+				point.invTimeDelta = i ? 1.0f / (point.time - result.controlPoints[i - 1].time) : 0.0f;
+			}
+
+			return result;
+		}
+
+		target::ParticleModuleDef& add_module(target::ParticleModuleGroupDef& group, const target::ParticleModuleType type)
+		{
+			auto& module = group.moduleDefs[group.numModules++];
+			module.moduleType = type;
+			module.moduleData.moduleBase.m_type[0] = static_cast<unsigned char>(type);
+			return module;
+		}
+
+		void convert_spark_cloud(const ParticleModuleInitCloud& cloud, const float life, target::ParticleStateDef& result,
+			utils::memory::allocator& allocator)
+		{
+			auto* attributes_module = find_module(result, target::PARTICLE_MODULE_INIT_ATTRIBUTES);
+			if (!attributes_module)
+			{
+				throw std::runtime_error("spark cloud has no attributes");
+			}
+
+			auto& attributes = attributes_module->moduleData.initAttributes;
+			const auto alpha_scale = static_cast<float>(source_point_count(cloud)) / static_cast<float>(spark_point_count(cloud));
+			attributes.m_colorMin.v[3] = std::min(attributes.m_colorMin.v[3] * alpha_scale, 1.0f);
+			attributes.m_colorMax.v[3] = std::min(attributes.m_colorMax.v[3] * alpha_scale, 1.0f);
+
+			const auto halve_size = [](target::float4& size) // IW7 clouds store the full size
+			{
+				size.v[0] *= 0.5f;
+				size.v[1] *= 0.5f;
+			};
+
+			halve_size(attributes.m_sizeMin);
+			halve_size(attributes.m_sizeMax);
+			if (auto* lerp = find_module(result, target::PARTICLE_MODULE_SIZE_LERP))
+			{
+				halve_size(lerp->moduleData.sizeLerp.m_sizeBegin);
+				halve_size(lerp->moduleData.sizeLerp.m_sizeEnd);
+			}
+
+			if (auto* graph = find_module(result, target::PARTICLE_MODULE_SIZE_GRAPH))
+			{
+				for (const auto index : {0, 1, 3, 4})
+				{
+					graph->moduleData.sizeGraph.m_curves[index].scale *= 0.5f;
+				}
+
+				halve_size(graph->moduleData.sizeGraph.m_sizeBegin);
+				halve_size(graph->moduleData.sizeGraph.m_sizeEnd);
+			}
+
+			auto& tail = add_module(result.moduleGroupDefs[0], target::PARTICLE_MODULE_INIT_TAIL).moduleData.initTail;
+			tail.m_tailLeading = true;
+			tail.m_scaleWithVelocity = true;
+
+			const auto expansion = get_cloud_expansion(cloud, life);
+			auto& graph = add_module(result.moduleGroupDefs[1], target::PARTICLE_MODULE_VELOCITY_GRAPH).moduleData.velocityGraph;
+			graph.m_flags = target::PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				graph.m_curves[axis] = make_velocity_curve(expansion, attributes.m_velocityMin.v[axis], -1.0f, allocator);
+				graph.m_curves[axis + 3] = make_velocity_curve(expansion, attributes.m_velocityMax.v[axis], 1.0f, allocator);
+			}
+		}
+
 		void convert_state(const ParticleStateDef& state, target::ParticleStateDef& result, dropped_modules& dropped,
 			utils::memory::allocator& allocator)
 		{
 			result.elementType = convert_element_type(state.elementType);
-			result.flags = convert_state_flags(state.flags);
+			result.flags = convert_state_flags(state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD
+				? state.flags | PARTICLE_STATE_DEF_FLAG_IS_SPRITE | PARTICLE_STATE_DEF_FLAG_HAS_VELOCITY_CURVE_LOCAL : state.flags);
 			result.moduleGroupDefs = allocator.allocate_array<target::ParticleModuleGroupDef>(3);
 
 			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
@@ -982,6 +1178,10 @@ namespace zonetool::iw7::converter::iw8::vfx
 			for (auto i = 0; i < result.numStates; i++)
 			{
 				convert_state(emitter.stateDefs[i], result.stateDefs[i], dropped, allocator);
+				if (const auto* cloud = find_cloud(emitter.stateDefs[i]))
+				{
+					convert_spark_cloud(*cloud, std::midpoint(emitter.particleLife.min, emitter.particleLife.max), result.stateDefs[i], allocator);
+				}
 			}
 
 			result.particleSpawnRate = convert_range(emitter.particleSpawnRate);
@@ -989,6 +1189,16 @@ namespace zonetool::iw7::converter::iw8::vfx
 			result.particleDelay = convert_range(emitter.particleDelay);
 			result.particleCountMax = emitter.particleCountMax;
 			result.particleBurstCount = {emitter.particleBurstCount.min, emitter.particleBurstCount.max};
+			if (const auto* cloud = result.numStates ? find_cloud(emitter.stateDefs[0]) : nullptr)
+			{
+				const auto count = static_cast<int>(spark_point_count(*cloud));
+				result.particleSpawnRate.min *= static_cast<float>(count);
+				result.particleSpawnRate.max *= static_cast<float>(count);
+				result.particleCountMax *= count;
+				result.particleBurstCount.min *= count;
+				result.particleBurstCount.max *= count;
+			}
+
 			result.emitterLife = convert_range(emitter.emitterLife);
 			result.emitterDelay = convert_range(emitter.emitterDelay);
 			result.randomSeed = emitter.randomSeed;
@@ -1009,17 +1219,10 @@ namespace zonetool::iw7::converter::iw8::vfx
 			result.particleSpawnShapeRange = convert_range(emitter.particleSpawnShapeRange);
 		}
 
-		bool has_cloud_state(const ParticleEmitterDef& emitter)
+		template <typename Predicate>
+		bool any_state(const ParticleEmitterDef& emitter, Predicate&& predicate)
 		{
-			for (auto i = 0; emitter.stateDefs && i < emitter.numStates; i++)
-			{
-				if (is_cloud_state(emitter.stateDefs[i]))
-				{
-					return true;
-				}
-			}
-
-			return false;
+			return emitter.stateDefs && std::any_of(emitter.stateDefs, emitter.stateDefs + emitter.numStates, predicate);
 		}
 
 		target::ParticleSystemDef* convert(const ParticleSystemDef* asset, utils::memory::allocator& allocator)
@@ -1046,10 +1249,17 @@ namespace zonetool::iw7::converter::iw8::vfx
 			result->emitterDefs = allocator.allocate_array<target::ParticleEmitterDef>(num_emitters);
 			for (auto i = 0; i < num_emitters; i++)
 			{
-				if (has_cloud_state(asset->emitterDefs[i]))
+				const auto& emitter = asset->emitterDefs[i];
+				if (any_state(emitter, [](const auto& state) { return state.elementType == PARTICLE_ELEMENT_TYPE_CLOUD; }))
 				{
 					ZONETOOL_WARNING("VFX \"%s\": emitter %d is a cloud emitter, IW8 has no cloud element, dropped", asset->name, i);
 					continue;
+				}
+
+				if (any_state(emitter, [](const auto& state) { return state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD; }))
+				{
+					ZONETOOL_WARNING("VFX \"%s\": spark cloud emitter %d converted to %u sparks for each cloud", asset->name, i,
+						find_cloud(emitter.stateDefs[0]) ? spark_point_count(*find_cloud(emitter.stateDefs[0])) : 0);
 				}
 
 				emitter_index[i] = result->numEmitters;

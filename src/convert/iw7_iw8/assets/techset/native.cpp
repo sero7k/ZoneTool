@@ -178,7 +178,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 				bind_pixel_resources(*result.pixel, get_sampler_states(asset), options);
 				convert_lighting(*result.pixel, options);
-				convert_constants(*result.pixel, options.fogged);
+				convert_constants(*result.pixel, options.fogged, options.fogged ? add_atmosphere(*result.pixel) : std::nullopt);
 			}
 			else if (prepass)
 			{
@@ -442,7 +442,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 			}
 
 			result.lit = *slot == (TECHNIQUE_LIT + 5);
-			result.reads_scene = reads_scene_color(*converted.pixel);
+			result.reads_scene = result.blended && reads_scene_color(*converted.pixel);
 			const auto single_target = multiply_pass || result.reads_scene || is_dual_source_blend(get_source_state(asset, *slot).loadBits[2]);
 			if (result.blended && !single_target)
 			{
@@ -599,6 +599,8 @@ namespace zonetool::iw7::converter::iw8::techset::native
 			const auto suffix = utils::cryptography::sha1::compute(techset.name, true).substr(0, 16);
 			auto* empty_pixel_shader = make_empty_pixel_shader(allocator);
 			auto alpha_test = false;
+			auto animated_verts = false;
+			auto directional_effect = false;
 			for (const auto& pass : passes)
 			{
 				const auto vertex_program = pass.vertex->program.serialize();
@@ -636,9 +638,19 @@ namespace zonetool::iw7::converter::iw8::techset::native
 					return arg.type == target::MTL_ARG_CODE_CONST && (arg.index == target::CONST_SRC_CODE_OBJECT_ID || arg.index == target::CONST_SRC_CODE_HDR_OUTPUT_TRANSFORM);
 				});
 
+				directional_effect |= std::ranges::any_of(args, [](const target::MaterialShaderArgument& arg)
+				{
+					return arg.type == target::MTL_ARG_CODE_TEXTURE && arg.index == CODE_TEXTURE_EFFECT_LIGHTMAP_SH;
+				});
+				const auto moves_with_time = std::ranges::any_of(args, [](const target::MaterialShaderArgument& arg)
+				{
+					return arg.type == target::MTL_ARG_CODE_CONST && (arg.shader & target::MTL_SHADER_STAGE_VS) != 0 && arg.index == target::CONST_SRC_CODE_GAME_TIME;
+				});
+
 				for (const auto& plan : pass.plans)
 				{
 					alpha_test |= (plan.state.depth_stencil_rasterizer & IW8_DEPTH_ALPHA_TEST) != 0;
+					animated_verts |= plan.type == target::TECHNIQUE_DEPTH_PREPASS && moves_with_time;
 					const technique_definition definition
 					{
 						.type = plan.type,
@@ -662,6 +674,16 @@ namespace zonetool::iw7::converter::iw8::techset::native
 			auto* asset = allocator.allocate<target::MaterialTechniqueSet>();
 			asset->name = allocator.duplicate_string(techset.name);
 			asset->flags = get_flags(techset, type, alpha_test);
+			if (directional_effect)
+			{
+				asset->flags |= target::TECHNIQUE_SET_EFFECT_LIGHTMAP_SH;
+			}
+
+			if (animated_verts)
+			{
+				asset->flags = (asset->flags & ~target::TECHNIQUE_SET_SHARED_STATIC_DEPTH) | target::TECHNIQUE_SET_ANIMATED_VERTS;
+			}
+
 			asset->materialType = techset.type;
 			asset->maskedTechniques = allocator.allocate_array<target::MaterialTechnique*>(techniques.size());
 			auto index = 0u;
@@ -673,6 +695,17 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 			target::technique_set::dump(asset);
 			target::pixel_shader::dump(empty_pixel_shader);
+		}
+
+		const char* find_sprite_techset(const std::string_view name) // IW7 sprite with the pixel math of the spark cloud
+		{
+			const auto cloud = name.starts_with(',') ? name.substr(1) : name;
+			if (cloud == "particle_cloud_spark_blend_ct_lin")
+			{
+				return "effect_blend_lin_ct_nofog_ndw_nocast";
+			}
+
+			return nullptr;
 		}
 
 		bool is_shadow_only(const Material* asset)
@@ -857,6 +890,14 @@ namespace zonetool::iw7::converter::iw8::techset::native
 	const MaterialTechniqueSet* find_loaded_techset(const Material* asset)
 	{
 		const auto* techset = asset->techniqueSet;
+		if (const auto* sprite_name = techset ? find_sprite_techset(techset->name) : nullptr)
+		{
+			if (const auto* loaded = static_cast<const MaterialTechniqueSet*>(db_find_asset(ASSET_TYPE_TECHNIQUE_SET, sprite_name)))
+			{
+				return loaded;
+			}
+		}
+
 		if (techset && !techset->techniques)
 		{
 			if (const auto* loaded = static_cast<const MaterialTechniqueSet*>(db_find_asset(ASSET_TYPE_TECHNIQUE_SET, techset->name)))
