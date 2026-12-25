@@ -637,8 +637,8 @@ namespace dxil
 		return this->bit_count - this->bit_position;
 	}
 
-	bitcode_reader::bitcode_reader(const std::uint8_t* data, const std::size_t size)
-		: stream(data, size)
+	bitcode_reader::bitcode_reader(const std::uint8_t* data, const std::size_t size, const bool with_code)
+		: stream(data, size), with_code(with_code)
 	{
 	}
 
@@ -674,7 +674,7 @@ namespace dxil
 		this->stream.align32();
 		const auto word_count = this->stream.read(32);
 
-		const auto parsed = id == block_blockinfo || id == block_module || id == block_constants || id == block_metadata || id == block_type;
+		const auto parsed = id == block_blockinfo || id == block_module || id == block_constants || id == block_metadata || id == block_type || (id == block_function && this->with_code);
 		if (!parsed)
 		{
 			this->stream.skip_words(word_count);
@@ -920,6 +920,9 @@ namespace dxil
 		case block_metadata:
 			this->add_metadata(entry);
 			break;
+		case block_function:
+			this->add_instruction(entry);
+			break;
 		}
 	}
 
@@ -976,6 +979,13 @@ namespace dxil
 				type.name = std::move(this->struct_name);
 				this->struct_name.clear();
 			}
+			break;
+		case type_code_void:
+			type.kind = type_void;
+			break;
+		case type_code_function:
+			type.kind = type_function;
+			type.elements.push_back(operand(entry, 1));
 			break;
 		case type_code_opaque:
 			type.name = std::move(this->struct_name);
@@ -1039,7 +1049,58 @@ namespace dxil
 		this->module.metadata.push_back(std::move(metadata));
 	}
 
-	std::optional<std::span<const std::uint8_t>> find_bitcode(const std::uint8_t* data, const std::size_t size)
+	void bitcode_reader::add_instruction(const record& entry) // one function without arguments, the entry point
+	{
+		const auto id = this->module.global_value_count + this->module.constants.size() + this->instruction_count;
+		instruction added{entry.code, {}, {}};
+		auto has_value = true;
+		switch (entry.code)
+		{
+		case function_declare_blocks:
+		case function_return:
+		case function_branch:
+		case function_switch:
+		case function_unreachable:
+		case function_debug_location_again:
+		case function_debug_location:
+		case function_store:
+		case function_store_atomic:
+			return;
+		case function_binary:
+			added.operands = {id - operand(entry, 0), id - operand(entry, 1)};
+			added.values = {operand(entry, 2)};
+			break;
+		case function_extract_value:
+			added.operands = {id - operand(entry, 0)};
+			added.values.assign(entry.operands.begin() + 1, entry.operands.end());
+			break;
+		case function_call:
+		{
+			if (!(operand(entry, 1) & call_flag_explicit_type))
+			{
+				throw error("call without a function type");
+			}
+
+			const auto type = operand(entry, 2);
+			const auto return_type = type < this->module.types.size() && !this->module.types[type].elements.empty() ? this->module.types[type].elements[0] : this->module.types.size();
+			has_value = return_type >= this->module.types.size() || this->module.types[return_type].kind != type_void;
+			std::transform(entry.operands.begin() + std::min<std::size_t>(entry.operands.size(), 4), entry.operands.end(), std::back_inserter(added.operands),
+				[id](const std::uint64_t relative) { return id - relative; });
+			break;
+		}
+		}
+
+		if (!has_value)
+		{
+			this->module.void_calls.push_back(std::move(added));
+			return;
+		}
+
+		this->module.instructions.emplace(id, std::move(added));
+		this->instruction_count++;
+	}
+
+	std::optional<std::span<const std::uint8_t>> find_bitcode(const std::uint8_t* data, const std::size_t size, const bool with_code)
 	{
 		const auto header = read_struct<container_header>(data, size, 0);
 		if (header.magic != part_dxbc || header.size > size)
@@ -1053,7 +1114,7 @@ namespace dxil
 			const auto offset = read_struct<std::uint32_t>(data, header.size, sizeof(container_header) + i * sizeof(std::uint32_t));
 			const auto part = read_struct<part_header>(data, header.size, offset);
 			const auto part_data = offset + sizeof(part_header);
-			if (part.size > header.size - part_data || (part.fourcc != part_stat && part.fourcc != part_dxil))
+			if (part.size > header.size - part_data || ((part.fourcc != part_stat || with_code) && part.fourcc != part_dxil))
 			{
 				continue;
 			}
@@ -1076,15 +1137,15 @@ namespace dxil
 		return program;
 	}
 
-	bitcode_module read_module(const std::uint8_t* data, const std::size_t size)
+	bitcode_module read_module(const std::uint8_t* data, const std::size_t size, const bool with_code)
 	{
-		const auto bitcode = find_bitcode(data, size);
+		const auto bitcode = find_bitcode(data, size, with_code);
 		if (!bitcode)
 		{
 			throw error("container has no program part");
 		}
 
-		return bitcode_reader(bitcode->data(), bitcode->size()).read();
+		return bitcode_reader(bitcode->data(), bitcode->size(), with_code).read();
 	}
 
 	namespace
@@ -1263,6 +1324,56 @@ namespace dxil
 		}
 
 		return 0;
+	}
+
+	bool scales_opacity_by_texture_alpha(const std::uint8_t* data, const std::size_t size)
+	{
+		bitcode_module module{};
+		try
+		{
+			module = read_module(data, size, true);
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+
+		const auto find_integer = [&](const std::uint64_t id) -> std::optional<std::int64_t>
+		{
+			const auto index = id - module.global_value_count;
+			return id >= module.global_value_count && index < module.constants.size() && module.constants[index].is_integer ? std::optional(module.constants[index].value) : std::nullopt;
+		};
+		const auto find_instruction = [&](const std::uint64_t id) -> const instruction*
+		{
+			const auto found = module.instructions.find(id);
+			return found != module.instructions.end() ? &found->second : nullptr;
+		};
+
+		std::vector<std::uint64_t> factors;
+		for (const auto& call : module.void_calls)
+		{
+			if (call.operands.size() == 5 && find_integer(call.operands[0]) == dx_store_output && find_integer(call.operands[1]) == 0 && find_integer(call.operands[3]) == 3)
+			{
+				factors.push_back(call.operands[4]);
+			}
+		}
+
+		for (auto i = std::size_t{}; i < factors.size(); i++)
+		{
+			const auto* value = find_instruction(factors[i]);
+			if (value && value->code == function_binary && value->values[0] == binary_multiply)
+			{
+				factors.insert(factors.end(), value->operands.begin(), value->operands.end());
+			}
+
+			const auto* sample = value && value->code == function_extract_value && value->values == std::vector<std::uint64_t>{3} ? find_instruction(value->operands[0]) : nullptr;
+			if (sample && sample->code == function_call && !sample->operands.empty() && find_integer(sample->operands[0]) == dx_sample)
+			{
+				return true;
+			}
+		}
+
+		return false;
 	}
 
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, const std::string_view name)

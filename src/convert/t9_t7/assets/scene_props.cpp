@@ -103,6 +103,7 @@ namespace zonetool::t9::converter::t7::scene_props
 			result.key = zonetool::SL_GetString(key.data());
 			result.value = zonetool::SL_GetString(value.data());
 			result.type = type;
+			result.number = type == target::SCRIPTBUNDLE_VALUE_INT ? std::stoi(value) : 0;
 			return result;
 		}
 
