@@ -24,6 +24,12 @@ namespace zonetool::t7::converter::iw7
 		return target_folder;
 	}
 
+	std::string normalize_name(std::string name)
+	{
+		std::ranges::replace(name, '\\', '/');
+		return utils::string::to_lower(std::move(name));
+	}
+
 	const char* option(const std::string& name)
 	{
 		static std::mutex mutex;

@@ -8,7 +8,7 @@ namespace zonetool::t7
 		{
 			float mins[3];
 			float maxs[3];
-			int level;
+			int level; // half EV steps, plus level_stride for each set of limits
 		};
 
 		struct map_exposure
@@ -27,6 +27,8 @@ namespace zonetool::t7
 			{
 				return std::max(std::min(value * this->compensation, this->high), this->low);
 			}
+
+			bool operator==(const exposure_limits&) const = default;
 		};
 
 		struct matrix
@@ -72,10 +74,21 @@ namespace zonetool::t7
 			float origin[3]{};
 			int size[3]{};
 			std::vector<float> values;
+			std::vector<std::uint32_t> limits; // of each cell
+
+			std::size_t index(const int x, const int y, const int z) const
+			{
+				return (static_cast<std::size_t>(z) * this->size[1] + y) * this->size[0] + x;
+			}
 
 			float& at(const int x, const int y, const int z)
 			{
-				return this->values[(static_cast<std::size_t>(z) * this->size[1] + y) * this->size[0] + x];
+				return this->values[this->index(x, y, z)];
+			}
+
+			std::uint32_t limits_at(const int x, const int y, const int z) const
+			{
+				return this->limits[this->index(x, y, z)];
 			}
 		};
 

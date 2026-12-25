@@ -26,7 +26,9 @@
 #include <t7_iw7/assets/exposure_zones.hpp>
 #include <t7_iw7/assets/glass.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7_iw7/assets/material_texture.hpp>
 #include <t7_iw7/assets/sound.hpp>
+#include <t7_iw7/assets/volume_decals.hpp>
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
@@ -293,7 +295,12 @@ namespace zonetool::convert::t7_h1
 		{
 			const auto _ = gsl::finally(clear);
 			map.zone = zone_name;
-			map.map = zone_name;
+			const auto* map_name = source::converter::iw7::option("h1_map_name");
+			map.map = map_name ? map_name : zone_name;
+			if (map.gfx_world)
+			{
+				stage::volume_decals::load_mesh_techsets(map.gfx_world);
+			}
 
 			std::string failed;
 			for (const auto& [name, dump_module] : get_modules())

@@ -28,7 +28,7 @@ namespace zonetool::t7::converter::h1::effects
 	class sprite_light
 	{
 	public:
-		explicit sprite_light(const GfxWorld* world);
+		explicit sprite_light(const map_source& source);
 		~sprite_light();
 
 		light_match match(const FxElemDef* elem, const std::vector<placement>& places) const;

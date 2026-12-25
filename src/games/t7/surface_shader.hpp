@@ -9,6 +9,7 @@ namespace zonetool::t7::surface_shader
 		std::uint32_t technique;
 		std::uint32_t targets;
 		bool decal;
+		bool multiplies; // the color below it, by its blend state
 	};
 
 	struct forward_surface

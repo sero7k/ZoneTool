@@ -72,7 +72,7 @@ namespace zonetool::t7::converter::h1::scripts::loadscreen
 	void dump(const map_source& source)
 	{
 		std::string source_name;
-		const auto picture = find_picture(source.map, source_name);
+		const auto picture = find_picture(source.zone, source_name);
 		if (!picture)
 		{
 			ZONETOOL_WARNING("load screen: BO3 has no picture for \"%s\"", source.map.data());

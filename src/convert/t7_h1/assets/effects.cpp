@@ -373,7 +373,7 @@ namespace zonetool::t7::converter::h1::effects
 		collect_places(read_scene_placements(source));
 		if (source.gfx_world)
 		{
-			lighting = std::make_unique<sprite_light>(source.gfx_world);
+			lighting = std::make_unique<sprite_light>(source);
 			material::set_effect_world(source.map, source.gfx_world);
 		}
 
