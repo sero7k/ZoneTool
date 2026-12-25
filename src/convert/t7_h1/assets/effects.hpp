@@ -9,6 +9,7 @@ namespace zonetool::t7::converter::h1::effects
 		bool underwater{};
 		bool friendly{}; // seen by the team of the effect
 		int size_percent{100};
+		int light_step{}; // places where the ratio of BO3 light to H1 light is 2^n of the mean
 
 		auto operator<=>(const effect_variant&) const = default;
 	};

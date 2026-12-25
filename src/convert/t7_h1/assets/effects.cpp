@@ -26,7 +26,7 @@ namespace zonetool::t7::converter::h1::effects
 		std::string make_name(const std::string& effect, const effect_variant& variant) // start and hash of a long name
 		{
 			const auto source = effect + (variant.underwater ? "_in_water" : "") + (variant.friendly ? "_friendly" : "")
-				+ (variant.size_percent != 100 ? std::format("_x{}", variant.size_percent) : "");
+				+ (variant.size_percent != 100 ? std::format("_x{}", variant.size_percent) : "") + (variant.light_step ? std::format("_light{}", variant.light_step) : "");
 			const auto name = "vfx/t7/" + source;
 			if (name.size() <= max_name_length)
 			{
@@ -170,10 +170,87 @@ namespace zonetool::t7::converter::h1::effects
 			return static_cast<int>(size);
 		}
 
+		bool is_lit_sprite(const FxElemDef* elem)
+		{
+			return is_sprite(static_cast<FxElemType>(elem->elemType)) && elem->visSamples && elem->velSamples;
+		}
+
+		void find_lit_sprites(const FxEffectDef* asset, const effect_variant& variant, std::vector<const FxElemDef*>& sprites, std::set<effect_key>& seen)
+		{
+			if (!asset || !seen.insert({asset->name, variant}).second)
+			{
+				return;
+			}
+
+			for (const auto& elem : elements(asset))
+			{
+				if (is_played(&elem, variant) && is_lit_sprite(&elem))
+				{
+					sprites.push_back(&elem);
+				}
+			}
+
+			for (const auto& child : find_children(asset, variant))
+			{
+				find_lit_sprites(find_effect(child.name.data()), child.variant, sprites, seen);
+			}
+		}
+
+		void split_by_light(std::vector<placement>& placements) // one scale cannot serve a place at a lamp and one in the open
+		{
+			std::map<effect_key, std::vector<placement*>> groups;
+			for (auto& place : placements)
+			{
+				groups[{place.effect, place.variant}].push_back(&place);
+			}
+
+			for (const auto& [key, members] : groups)
+			{
+				std::vector<const FxElemDef*> sprites;
+				std::set<effect_key> seen;
+				find_lit_sprites(find_effect(key.name.data()), key.variant, sprites, seen);
+
+				std::vector<placement> all;
+				std::ranges::transform(members, std::back_inserter(all), [](const placement* place) { return *place; });
+				std::vector<float> steps(members.size());
+				for (const auto* sprite : members.size() > 1 ? sprites : std::vector<const FxElemDef*>{})
+				{
+					const auto mean = lighting->match(sprite, all).scale;
+					for (std::size_t i = 0; i < all.size(); i++)
+					{
+						const auto step = std::log2(lighting->match(sprite, {all[i]}).scale / mean);
+						steps[i] = std::abs(step) > std::abs(steps[i]) ? step : steps[i];
+					}
+				}
+
+				for (std::size_t i = 0; i < members.size(); i++)
+				{
+					members[i]->variant.light_step = static_cast<int>(steps[i]); // less than twice or half stays together
+				}
+
+				std::vector<placement> kept;
+				std::ranges::copy_if(all, std::back_inserter(kept), [&](const placement& place) { return !static_cast<int>(steps[&place - all.data()]); });
+				if (kept.size() == all.size())
+				{
+					continue;
+				}
+
+				auto change = 1.0f;
+				for (const auto* sprite : kept.empty() ? std::vector<const FxElemDef*>{} : sprites)
+				{
+					const auto factor = lighting->match(sprite, kept).scale / lighting->match(sprite, all).scale;
+					change = std::abs(std::log2(factor)) > std::abs(std::log2(change)) ? factor : change;
+				}
+
+				ZONETOOL_INFO("effect \"%s\": %zu of %zu places get their own light scale, the scale of the others changes by %.3f at most", key.name.data(),
+					all.size() - kept.size(), all.size(), change);
+			}
+		}
+
 		light_match find_light(const FxEffectDef* asset, const effect_variant& variant, const FxElemDef* elem)
 		{
 			const auto found = places.find({asset->name, variant});
-			const auto placed = lighting && found != places.end() && is_sprite(static_cast<FxElemType>(elem->elemType)) && elem->visSamples && elem->velSamples;
+			const auto placed = lighting && found != places.end() && is_lit_sprite(elem);
 			return placed ? lighting->match(elem, found->second) : light_match{ambient_light_scale, 0.0f, 1.0f};
 		}
 
@@ -375,14 +452,16 @@ namespace zonetool::t7::converter::h1::effects
 			return;
 		}
 
-		const auto placements = read_placements(source);
-		collect_places(placements);
-		collect_places(read_scene_placements(source));
+		auto placements = read_placements(source);
 		if (source.gfx_world)
 		{
 			lighting = std::make_unique<sprite_light>(source);
 			material::set_effect_world(source.map, source.gfx_world);
+			split_by_light(placements);
 		}
+
+		collect_places(placements);
+		collect_places(read_scene_placements(source));
 
 		write_createfx(source, placements, placed_effects(placements));
 		finish();

@@ -687,7 +687,7 @@ namespace zonetool::t7::converter::h1::effects
 
 	effect_variant whole_size(const effect_variant& variant)
 	{
-		return {variant.underwater, variant.friendly};
+		return {variant.underwater, variant.friendly, 100, variant.light_step};
 	}
 
 	effect_variant child_variant(const FxElemDef* elem, const effect_variant& variant)
