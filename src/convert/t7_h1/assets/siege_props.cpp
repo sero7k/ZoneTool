@@ -363,7 +363,14 @@ namespace zonetool::t7::converter::h1::siege_props
 	{
 		if (!std::exchange(is_read, true) && source.gfx_world && has_module("models") && has_module("entities") && has_module("scripts"))
 		{
-			read(source.gfx_world);
+			if (stage::option("moving_props"))
+			{
+				read(source.gfx_world);
+			}
+			else if (source.gfx_world->numSiegeAnimsAutoPlay)
+			{
+				ZONETOOL_WARNING("%u static models do not move, H1 does not draw their moving copies yet", source.gfx_world->numSiegeAnimsAutoPlay); // TODO
+			}
 		}
 
 		return placed;
