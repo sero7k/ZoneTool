@@ -9,6 +9,9 @@
 #include "xmodel.hpp"
 #include "xmodel_mesh.hpp"
 
+#include <io/game_files.hpp>
+#include <utils/io.hpp>
+
 #include <array>
 
 namespace zonetool::t7
@@ -19,10 +22,93 @@ namespace zonetool::t7
 		{
 			std::map<std::string, const Material*> mesh_materials;
 			std::vector<std::unique_ptr<Material>> mesh_copies;
+			std::map<std::string, techset_lender> lenders; // by zone
+
+			std::string mesh_techset_name(const Material* material)
+			{
+				return "wc/" + world_material::bake::bo3_template(material) + "#882572b8";
+			}
+
+			template <typename T>
+			void read_mesh_techsets(const std::filesystem::path& path, const T& callback)
+			{
+				techset_lender lender{ db_create() };
+				db_scope _(*lender.assets);
+				lender.zone = load_zone(path);
+				for (const auto& asset : lender.zone->assets)
+				{
+					const auto* techset = asset.type == ASSET_TYPE_TECHNIQUE_SET ? static_cast<const MaterialTechniqueSet*>(asset.header) : nullptr;
+					if (techset && techset->name && std::string_view(techset->name).starts_with("wc/"))
+					{
+						callback(asset.header, techset->name);
+					}
+				}
+				lenders[path.stem().string()] = std::move(lender);
+			}
+
+			std::unordered_map<std::string, std::string> find_techset_zones()
+			{
+				std::vector<std::filesystem::path> zones;
+				auto signature = "t7 mesh techsets 1\n"s;
+				for (const auto& path : game_files::list_zones())
+				{
+					const auto name = path.stem().string();
+					if (name.starts_with("mp_") || name.starts_with("zm_") || name.starts_with("cp_"))
+					{
+						std::error_code error;
+						zones.push_back(path);
+						signature += std::format("zone {} {}\n", name, std::filesystem::file_size(path, error));
+					}
+				}
+
+				std::unordered_map<std::string, std::string> result;
+				const auto cache_path = filesystem::get_cache_path("t7_mesh_techsets.txt");
+				std::string data;
+				if (utils::io::read_file(cache_path, &data) && data.starts_with(signature))
+				{
+					for (const auto& line : utils::string::split(data.substr(signature.size()), '\n'))
+					{
+						const auto fields = utils::string::split(line, '\t');
+						if (fields.size() == 2)
+						{
+							result.try_emplace(fields[1], fields[0]);
+						}
+					}
+					return result;
+				}
+
+				ZONETOOL_INFO("Reading the mesh techsets of %zu BO3 zones...", zones.size());
+				for (const auto& path : zones)
+				{
+					try
+					{
+						read_mesh_techsets(path, [&](void*, const std::string& name) { result.try_emplace(name, path.stem().string()); });
+					}
+					catch (const std::exception& e)
+					{
+						ZONETOOL_WARNING("zone \"%s\": %s", path.stem().string().data(), e.what());
+					}
+					lenders.erase(path.stem().string());
+				}
+
+				data = signature;
+				for (const auto& [techset, zone] : result)
+				{
+					data += std::format("{}\t{}\n", zone, techset);
+				}
+				utils::io::write_file(cache_path, data);
+				return result;
+			}
 
 			double dot(const float* a, const double* b)
 			{
 				return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+			}
+
+			std::array<float, 3> unpack_normal(const std::uint32_t packed)
+			{
+				const auto component = [&](const unsigned int shift) { return (static_cast<float>((packed >> shift) & 0x3FF) - 512.0f) / 511.0f; };
+				return { component(0), component(10), component(20) };
 			}
 
 			bool overlaps(const float* mins_a, const float* maxs_a, const float* mins_b, const float* maxs_b)
@@ -46,7 +132,7 @@ namespace zonetool::t7
 					return mesh;
 				}
 				auto* techset = find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET,
-					("wc/" + world_material::bake::bo3_template(material) + "#882572b8").data());
+					mesh_techset_name(material).data());
 				if (!techset)
 				{
 					return nullptr;
@@ -157,6 +243,9 @@ namespace zonetool::t7
 						for (auto k = 0; k < 3; k++)
 						{
 							p.world[k] = a.world[k] + (b.world[k] - a.world[k]) * f;
+						}
+						for (auto k = 0; k < 4; k++)
+						{
 							p.local[k] = a.local[k] + (b.local[k] - a.local[k]) * f;
 						}
 					}
@@ -202,7 +291,7 @@ namespace zonetool::t7
 				return parts;
 			}
 
-			double coverage(const box& b, const std::array<double, 3>& p)
+			double coverage(const box& b, const std::array<double, 4>& p)
 			{
 				auto feather = 1.0;
 				for (auto axis = 0; axis < 3; axis++)
@@ -230,25 +319,28 @@ namespace zonetool::t7
 				return feather * texel[0];
 			}
 
-			void project(box& b, const std::vector<float>& triangles)
+			void project(box& b, const std::vector<xmodel_mesh::placed_corner>& corners_of_triangles)
 			{
 				const auto& decal = *b.source;
 				std::map<std::array<int, 3>, unsigned short> known;
-				for (std::size_t t = 0; t + 9 <= triangles.size(); t += 9)
+				for (std::size_t t = 0; t + 3 <= corners_of_triangles.size(); t += 3)
 				{
 					polygon whole(3);
 					for (auto v = 0; v < 3; v++)
 					{
+						const auto& corner = corners_of_triangles[t + v];
+						const double normal[3] = { corner.normal[0], corner.normal[1], corner.normal[2] };
 						double d[3];
 						for (auto k = 0; k < 3; k++)
 						{
-							whole[v].world[k] = triangles[t + v * 3 + k];
+							whole[v].world[k] = corner.position[k];
 							d[k] = whole[v].world[k] - decal.localToWld[3][k];
 						}
 						for (auto axis = 0; axis < 3; axis++)
 						{
 							whole[v].local[axis] = dot(decal.localToWld[axis], d) / decal.halfExtents[axis];
 						}
+						whole[v].local[3] = dot(decal.localToWld[0], normal);
 					}
 
 					double e[2][3];
@@ -260,11 +352,12 @@ namespace zonetool::t7
 					const double front[3] = { e[0][2] * e[1][1] - e[0][1] * e[1][2], e[0][0] * e[1][2] - e[0][2] * e[1][0],
 						e[0][1] * e[1][0] - e[0][0] * e[1][1] };
 					const auto area = std::sqrt(front[0] * front[0] + front[1] * front[1] + front[2] * front[2]);
-					if (area <= 0.0 || dot(decal.localToWld[0], front) < 0.5 * area)
+					if (area <= 0.0)
 					{
 						continue;
 					}
 
+					whole = clip(whole, 3, 0.5, -1.0); // BO3 tests the normal of the pixel
 					for (auto axis = 0; axis < 3 && !whole.empty(); axis++)
 					{
 						whole = clip(whole, axis, 1.0, 1.0);
@@ -343,10 +436,57 @@ namespace zonetool::t7
 			}
 		}
 
+		void load_mesh_techsets(const GfxWorld* asset) // a BO3 zone holds only the techsets that its own meshes use
+		{
+			std::set<std::string> missing;
+			for (auto i = 0u; i < asset->volumeDecalCount; i++)
+			{
+				const auto& decal = asset->volumeDecals[i];
+				const auto name = decal.material && !decal.hidden ? mesh_techset_name(decal.material) : "";
+				if (!name.empty() && !find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, name.data()))
+				{
+					missing.insert(name);
+				}
+			}
+			if (missing.empty())
+			{
+				return;
+			}
+
+			static const auto zones = find_techset_zones();
+			for (const auto& name : missing)
+			{
+				const auto zone = zones.find(name);
+				const auto path = zone != zones.end() ? game_files::find_zone(zone->second) : std::nullopt;
+				if (!path)
+				{
+					continue;
+				}
+
+				std::vector<std::pair<std::string, void*>> found;
+				read_mesh_techsets(*path, [&](void* header, const std::string& techset)
+				{
+					if (missing.contains(techset))
+					{
+						found.emplace_back(techset, header);
+					}
+				});
+				for (const auto& [techset, header] : found)
+				{
+					if (!find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, techset.data()))
+					{
+						db_add_asset(ASSET_TYPE_TECHNIQUE_SET, techset, header);
+						ZONETOOL_INFO("volume decals: techset \"%s\" comes from zone \"%s\"", techset.data(), zone->second.data());
+					}
+				}
+			}
+		}
+
 		std::vector<const Material*> prepare(const GfxWorld* asset)
 		{
 			mesh_materials.clear();
 			mesh_copies.clear();
+			load_mesh_techsets(asset);
 
 			std::map<std::string, std::map<unsigned int, unsigned int>> sorts;
 			std::map<std::string, const Material*> sources;
@@ -394,7 +534,7 @@ namespace zonetool::t7
 			{
 				return std::ranges::any_of(boxes, [&](const box& b) { return overlaps(b.mins, b.maxs, mins, maxs); });
 			};
-			const auto receive = [&](const std::vector<float>& triangles, const float* mins, const float* maxs)
+			const auto receive = [&](const std::vector<xmodel_mesh::placed_corner>& triangles, const float* mins, const float* maxs)
 			{
 				for (auto& b : boxes)
 				{
@@ -414,10 +554,12 @@ namespace zonetool::t7
 				}
 				const auto* positions = reinterpret_cast<const float*>(asset->draw.vd0.data + surface.tris.vertexDataOffset0);
 				const auto* indices = asset->draw.indices + surface.tris.baseIndex;
-				std::vector<float> triangles;
-				for (auto i = 0u; i < surface.tris.triCount * 3u; i++)
+				const auto* normals = reinterpret_cast<const std::uint32_t*>(asset->draw.vd1.data + surface.tris.vertexDataOffset1);
+				std::vector<xmodel_mesh::placed_corner> triangles(surface.tris.triCount * 3u);
+				for (auto i = 0u; i < triangles.size(); i++)
 				{
-					triangles.insert(triangles.end(), positions + indices[i] * 3, positions + indices[i] * 3 + 3);
+					std::copy_n(positions + indices[i] * 3, 3, triangles[i].position.begin());
+					triangles[i].normal = unpack_normal(normals[indices[i] * 5 + 3]);
 				}
 				receive(triangles, surface.tris.mins, surface.tris.maxs);
 			}
@@ -439,7 +581,7 @@ namespace zonetool::t7
 				{
 					if (materials[s] && world_material::receives_decals(materials[s]))
 					{
-						receive(xmodel_mesh::placed_triangles(mesh, s, inst.placement.origin, inst.placement.axis, inst.placement.scale),
+						receive(xmodel_mesh::placed_corners(mesh, s, inst.placement.origin, inst.placement.axis, inst.placement.scale),
 							inst.mins, inst.maxs);
 					}
 				}

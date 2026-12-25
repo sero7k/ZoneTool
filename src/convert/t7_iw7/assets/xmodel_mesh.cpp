@@ -690,10 +690,10 @@ namespace zonetool::t7
 				return true;
 			}
 
-			std::vector<float> placed_triangles(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
+			std::vector<placed_corner> placed_corners(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
 				const float scale)
 			{
-				std::vector<float> out;
+				std::vector<placed_corner> out;
 				const auto count = static_cast<unsigned int>(asset->surfs[surface].triCount);
 				for (auto first = 0u; first < count; first += 4096)
 				{
@@ -703,9 +703,25 @@ namespace zonetool::t7
 					{
 						for (const auto index : indices)
 						{
-							out.insert(out.end(), verts[index].xyz, verts[index].xyz + 3);
+							auto& corner = out.emplace_back();
+							for (auto k = 0; k < 3; k++)
+							{
+								corner.position[k] = verts[index].xyz[k];
+								corner.normal[k] = static_cast<float>((verts[index].normal.packed >> (k * 10)) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+							}
 						}
 					}
+				}
+				return out;
+			}
+
+			std::vector<float> placed_triangles(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
+				const float scale)
+			{
+				std::vector<float> out;
+				for (const auto& corner : placed_corners(asset, surface, origin, axis, scale))
+				{
+					out.insert(out.end(), corner.position.begin(), corner.position.end());
 				}
 				return out;
 			}

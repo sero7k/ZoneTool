@@ -1,5 +1,7 @@
 #pragma once
 
+#include <t7/zone/loader.hpp>
+
 namespace zonetool::t7
 {
 	namespace converter::iw7::volume_decals
@@ -25,7 +27,7 @@ namespace zonetool::t7
 		struct point
 		{
 			std::array<double, 3> world;
-			std::array<double, 3> local;
+			std::array<double, 4> local; // the last one is the cosine to the normal of the decal
 		};
 		using polygon = std::vector<point>;
 
@@ -39,6 +41,13 @@ namespace zonetool::t7
 			std::shared_ptr<const material_texture::decoded> reveal;
 		};
 
+		struct techset_lender
+		{
+			std::shared_ptr<database> assets;
+			std::unique_ptr<loaded_zone> zone;
+		};
+
+		void load_mesh_techsets(const GfxWorld* asset);
 		std::vector<const Material*> prepare(const GfxWorld* asset);
 		std::vector<projected> build(const GfxWorld* asset);
 	}
