@@ -76,7 +76,7 @@ namespace zonetool::t7::converter::h1::clipmap
 	bool is_native_dynent(const DynEntityDef& def)
 	{
 		const auto* model = get_model(def);
-		if (!model || is_jointed(def))
+		if (!model || (is_jointed(def) && !breaks(def))) // H1 has no joints, but a prop that only breaks needs none
 		{
 			return false;
 		}
