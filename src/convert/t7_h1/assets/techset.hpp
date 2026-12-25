@@ -38,6 +38,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::uint32_t targets;
 		bool decal;
 		bool multiplies;
+		bool bends_normal;
 		bool blend;
 		bool forward;
 		bool emission;

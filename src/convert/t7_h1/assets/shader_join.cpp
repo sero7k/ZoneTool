@@ -15,6 +15,9 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t max_samplers = 16;
 		constexpr auto dielectric_specular = 0.04f;
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
+		constexpr auto typical_albedo = 0.2f;
+		constexpr auto typical_gloss = 0.7f; // of the normal target, 0.4
+		constexpr auto least_light = 1.0f / 8192.0f;
 
 		constexpr std::uint32_t saturate_control = 1u << (13 - 11); // of the opcode controls
 
@@ -743,6 +746,48 @@ namespace zonetool::t7::converter::h1::shader_join
 				return this->options_.multiplies && this->slots_.normal;
 			}
 
+			bool bends_normal() const
+			{
+				return this->options_.bends_normal && this->slots_.normal;
+			}
+
+			void read_typical_surface() // the surface below is not known
+			{
+				auto& c = this->decode_code_;
+				const auto albedo = this->targets_, normal = this->targets_ + 1, specular = this->targets_ + 2;
+				c.mov(albedo, 7, literal(typical_albedo));
+				c.mov(albedo, 8, reg(normal, "wwww"));
+				c.mov(normal, 4, literal(typical_gloss));
+				for (const auto target : {specular, this->other_targets_ + 2})
+				{
+					if (target == specular || this->reads_position_)
+					{
+						c.mov(target, 15, literal(dielectric_specular, 0.5f, 1.0f, 0.0f)); // no chroma
+					}
+				}
+			}
+
+			void scale_light(std::vector<instruction_t>& out, const std::uint32_t flat, const std::uint32_t bent) const
+			{
+				const auto alpha = this->targets_ + 3;
+				code c;
+				if (this->options_.single_light)
+				{
+					c.mov(bent, 7, literal(1.0f));
+				}
+				else
+				{
+					c.add(bent, 7, reg(bent, "xyzx"), literal(least_light));
+					c.add(flat, 7, reg(flat, "xyzx"), literal(least_light));
+					c.op(D3D10_SB_OPCODE_DIV, {dest(bent, 7), reg(bent, "xyzx"), reg(flat, "xyzx")});
+					c.add(bent, 7, reg(bent, "xyzx"), literal(-1.0f));
+					c.mad(bent, 7, reg(bent, "xyzx"), reg(alpha, "xxxx"), literal(1.0f));
+				}
+				c.mov(bent, 8, literal(1.0f));
+				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(bent, "xyzw")});
+				out.insert(out.end(), c.list.begin(), c.list.end());
+			}
+
 			void read_darkening()
 			{
 				auto& c = this->decode_code_;
@@ -1330,6 +1375,12 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 
+				if (this->bends_normal())
+				{
+					c.mov(this->targets_ + 3, 1, reg(normal, "wwww"));
+					this->read_typical_surface();
+				}
+
 				if (this->options_.transmission)
 				{
 					this->decode_colored_specular(specular);
@@ -1640,7 +1691,8 @@ namespace zonetool::t7::converter::h1::shader_join
 					temps = make(D3D10_SB_OPCODE_DCL_TEMPS, {count});
 				}
 				const auto final_color = this->end_;
-				temps->operands[0].custom.u.value = this->end_ + (this->adds_emission() || this->darkens() ? 1 : 0);
+				const auto keeps_color = this->adds_emission() || this->darkens() || this->bends_normal();
+				temps->operands[0].custom.u.value = this->end_ + (this->bends_normal() ? 2 : keeps_color ? 1 : 0);
 				out.push_back(*temps);
 
 				for (const auto* part : {&this->inputs_code_.list, &this->body_, &this->other_body_, &this->decode_code_.list})
@@ -1648,12 +1700,26 @@ namespace zonetool::t7::converter::h1::shader_join
 					out.insert(out.end(), part->begin(), part->end());
 				}
 
+				const auto light_begin = at;
+				auto is_flat = false;
 				for (; at < light.size(); at++)
 				{
 					auto instruction = light[at];
-					if (this->adds_emission() || this->darkens())
+					if (keeps_color)
 					{
-						if (instruction.opcode.type == D3D10_SB_OPCODE_RET)
+						if (instruction.opcode.type == D3D10_SB_OPCODE_RET && this->bends_normal())
+						{
+							if (!is_flat && !this->options_.single_light)
+							{
+								is_flat = true;
+								out.push_back(make(D3D10_SB_OPCODE_MOV, {dest(final_color + 1, 15), reg(final_color, "xyzw")}));
+								out.push_back(make(D3D10_SB_OPCODE_MOV, {dest(this->targets_ + 1, 15), literal(0.0f, 0.0f, 0.0f, 1.0f)}));
+								at = light_begin - 1;
+								continue;
+							}
+							this->scale_light(out, final_color, final_color + 1);
+						}
+						else if (instruction.opcode.type == D3D10_SB_OPCODE_RET)
 						{
 							this->adds_emission() ? this->add_emission(out, final_color) : this->darken(out, final_color);
 						}
