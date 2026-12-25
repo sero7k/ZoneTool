@@ -311,6 +311,49 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
+		light_amounts measure_long_triangles(const target::ComWorld* world, const light_scene& scene, const backlit_materials& backlit,
+			const gfxworld::placed_model& model, const std::pair<XModelMesh*, std::vector<const Material*>>& mesh, const std::vector<std::uint16_t>& reaching)
+		{
+			constexpr auto long_edge = 8.0f; // the patch size of measure
+			light_amounts amounts;
+			auto total_area = 0.0f;
+			for (auto i = 0; i < mesh.first->numSurfs; i++)
+			{
+				const auto is_two_sided = is_backlit(backlit, mesh.second[i]);
+				const auto vertices = iw7::xmodel_mesh::placed_triangles(mesh.first, i, model.origin, model.axis, model.scale);
+				for (auto first = std::size_t{}; first + 9 <= vertices.size(); first += 9)
+				{
+					const corners triangle{to_vector(&vertices[first]), to_vector(&vertices[first + 3]), to_vector(&vertices[first + 6])};
+					const auto front = cross(triangle[2] - triangle[0], triangle[1] - triangle[0]);
+					const auto area = length(front) * 0.5f;
+					total_area += area;
+					const auto longest = std::max({length(triangle[1] - triangle[0]), length(triangle[2] - triangle[1]), length(triangle[0] - triangle[2])});
+					if (longest <= long_edge || area <= 0.0f)
+					{
+						continue;
+					}
+
+					const auto normal = normalize(front);
+					for (const auto light : reaching)
+					{
+						auto level = measure(world->primaryLights[light], scene, triangle, normal);
+						level += is_two_sided ? measure(world->primaryLights[light], scene, triangle, normal * -1.0f) : 0.0f;
+						if (level > 0.0f)
+						{
+							amounts[light] += level * get_luminance(to_vector(world->primaryLights[light].color)) * comworld::get_image_brightness(light);
+						}
+					}
+				}
+			}
+
+			for (auto& amount : amounts | std::views::values)
+			{
+				amount /= total_area;
+			}
+
+			return amounts;
+		}
+
 		void light_model(const target::ComWorld* world, const light_scene& scene, const backlit_materials& backlit, gfxworld::placed_model& model)
 		{
 			constexpr auto sample_count = 128u;
@@ -330,7 +373,8 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			iw7::xmodel_mesh::model_space_vertices(meshes.front().first, vertices);
 			const auto backlit_vertices = find_backlit_vertices(meshes.front(), backlit);
 			light_amounts amounts;
-			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1)
+			auto samples = 0;
+			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1, samples++)
 			{
 				const auto position = to_vector(model.origin) + rotate(vertices[i].data()) * model.scale;
 				const auto normal = normalize(rotate(vertices[i].data() + 3));
@@ -352,6 +396,11 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				{
 					add_lights(normal * -1.0f);
 				}
+			}
+
+			for (const auto& [light, mean] : measure_long_triangles(world, scene, backlit, model, meshes.front(), reaching))
+			{
+				amounts[light] = std::max(amounts[light], mean * static_cast<float>(samples)); // a lamp can shine between the vertices
 			}
 
 			model.lights = sort_lights(amounts);
