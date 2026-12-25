@@ -123,7 +123,7 @@ namespace zonetool::t7::converter::h1::mapents
 		{
 			std::vector<entity> models;
 			const auto* bundle = scene.get("scriptbundlename");
-			if (!bundle || !scene.is("auto-run", "init"))
+			if (!bundle || !scene.is("auto-run", "init") || !iw7::map::auto_run_scene(scene).empty())
 			{
 				return models;
 			}

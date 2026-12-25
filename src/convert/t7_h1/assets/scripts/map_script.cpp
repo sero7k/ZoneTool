@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "map_script.hpp"
+#include "submodels.hpp"
 #include "../mapents.hpp"
 #include "../mapents/entities.hpp"
 #include "../sound.hpp"
@@ -65,6 +66,7 @@ play_scene( moving )
     else
         self scriptmodelplayanim( self.script_noteworthy );
 
+    self show_submodels();
     self thread play_scene_sounds();
     self play_scene_effects();
 }
@@ -508,6 +510,20 @@ set_water_speed( slow )
 		}
 
 		std::string functions;
+		if (!features.submodels.empty() || !scenes.anims.empty())
+		{
+			script += "    level.submodels = [];\n" + features.submodels;
+			functions += submodels::functions();
+		}
+
+		if (!features.submodels.empty())
+		{
+			script += std::format("\n    foreach ( ent in getentarray( \"script_model\", \"classname\" ) )\n    {{\n        targetname = \"\";\n\n"
+				"        if ( isdefined( ent.targetname ) )\n            targetname = ent.targetname;\n\n"
+				"        if ( targetname != \"{}\" && targetname != \"{}\" )\n            ent show_submodels();\n    }}\n", mapents::scene_name,
+				mapents::moving_scene_name);
+		}
+
 		if (!scenes.anims.empty())
 		{
 			script += make_threads(mapents::scene_name, "play_scene( 0 )") + make_threads(mapents::moving_scene_name, "play_scene( 1 )");
