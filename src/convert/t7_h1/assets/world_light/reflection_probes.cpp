@@ -102,20 +102,13 @@ namespace zonetool::t7::converter::h1::world_light
 			return sum / (static_cast<float>(light.size()) * iw7::map::bo3_light_scale);
 		}
 
-		std::vector<vector3> get_face_light(const light_scene& scene, const vector3& position, const unsigned int face, const unsigned int size,
-			const float mean_light)
-		{
-			std::vector<vector3> normals;
-			for (auto i = 0u; i < size * size; i++)
-			{
-				float direction[3];
-				iw7::probe_lighting::face_direction(face, (static_cast<float>(i % size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f,
-					(static_cast<float>(i / size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f, direction);
-				normals.push_back(normalize(to_vector(direction)));
-			}
+		using axis_light = std::array<vector3, 6>; // of the directions of the cube faces
 
-			std::vector<vector3> light(normals.size());
-			scene.diffuse(position, normals, light);
+		axis_light get_axis_light(const light_scene& scene, const vector3& position, const float mean_light)
+		{
+			static const std::array<vector3, 6> axes{vector3{1.0f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, -1.0f}};
+			axis_light light{};
+			scene.diffuse(position, axes, light);
 			for (auto& value : light)
 			{
 				value = value * (1.0f / iw7::map::bo3_light_scale);
@@ -123,6 +116,20 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			return light;
+		}
+
+		vector3 get_light(const axis_light& light, const vector3& direction) // the joined shaders do the same
+		{
+			return light[direction.x < 0.0f ? 1 : 0] * (direction.x * direction.x) + light[direction.y < 0.0f ? 3 : 2] * (direction.y * direction.y)
+				+ light[direction.z < 0.0f ? 5 : 4] * (direction.z * direction.z);
+		}
+
+		vector3 get_texel_direction(const unsigned int face, const unsigned int index, const unsigned int size)
+		{
+			float direction[3];
+			iw7::probe_lighting::face_direction(face, (static_cast<float>(index % size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f,
+				(static_cast<float>(index / size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f, direction);
+			return normalize(to_vector(direction));
 		}
 
 		vector3 filter_texel(const iw7::probe_lighting::probe_cube& cube, const float (*rotation)[3], const float level, const unsigned int face,
@@ -164,31 +171,40 @@ namespace zonetool::t7::converter::h1::world_light
 			const auto is_local = source.index != 0;
 			const auto* rotation = is_local ? source.probe->config.rotation : nullptr;
 			const auto exposure = source.probe->exposure;
-			for (auto level = 0u; level < cube_levels; level++)
+			const auto axis_light = get_axis_light(scene, position, mean_light);
+			for (auto level = 0u; level < cube_levels - 1; level++)
 			{
 				const auto gloss = std::clamp((1.0f - static_cast<float>(level) / 6.0f) * 16.0f / 17.0f, 0.0f, 1.0f); // H1 level 6 - 6 * gloss
 				const auto source_level = 5.0f * (1.0f - gloss) + (is_local ? std::numbers::sqrt2_v<float> - 0.8448f : 0.0f);
 				const auto scale = is_local ? exposure : std::lerp(mean_light, exposure, gloss);
-				const auto limit = get_specular_limit(gloss) * mean_light;
+				const auto limit_scale = get_specular_limit(gloss);
 				const auto size = cube_size >> level;
 				for (auto face = 0u; face < 6; face++)
 				{
-					const auto light = get_face_light(scene, position, face, size, mean_light);
 					auto* pixel = reinterpret_cast<float*>(image.GetImage(level, face, 0)->pixels);
 					for (auto i = 0u; i < size * size; i++, pixel += 4)
 					{
+						const auto light = get_light(axis_light, get_texel_direction(face, i, size));
+						const auto limit = limit_scale * get_luminance(light);
 						auto color = filter_texel(cube, rotation, source_level, face, i % size, i / size, size) * scale;
 						if (is_local)
 						{
 							color = color * (limit / (limit + get_luminance(color)));
 						}
 
-						pixel[0] = std::clamp(color.x / light[i].x, 0.0f, 65024.0f); // H1 multiplies the cube with the baked light of this direction
-						pixel[1] = std::clamp(color.y / light[i].y, 0.0f, 65024.0f);
-						pixel[2] = std::clamp(color.z / light[i].z, 0.0f, 65024.0f);
+						pixel[0] = std::clamp(color.x / light.x, 0.0f, 65024.0f); // H1 multiplies the cube with the baked light of this direction
+						pixel[1] = std::clamp(color.y / light.y, 0.0f, 65024.0f);
+						pixel[2] = std::clamp(color.z / light.z, 0.0f, 65024.0f);
 						pixel[3] = 1.0f;
 					}
 				}
+			}
+
+			for (auto face = 0u; face < axis_light.size(); face++) // H1 reads the levels 0 to 6 only
+			{
+				const auto value = axis_light[face] * iw7::map::bo3_light_scale;
+				const std::array<float, 4> pixel{value.x, value.y, value.z, 1.0f};
+				std::memcpy(image.GetImage(cube_levels - 1, face, 0)->pixels, pixel.data(), sizeof(pixel));
 			}
 
 			return image;

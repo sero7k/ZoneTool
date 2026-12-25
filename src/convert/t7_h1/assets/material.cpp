@@ -75,6 +75,7 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
+		auto has_map_probes = false;
 		std::uint32_t converted_materials;
 		std::unordered_map<std::string, bool> dumped_materials;
 
@@ -621,6 +622,7 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.writes_occlusion = writes_occlusion(*asset->techniqueSet->techniques[draw.technique]->stateMap);
+			result.map_probes = has_map_probes;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
@@ -668,6 +670,8 @@ namespace zonetool::t7::converter::h1::material
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
+			key += result.writes_occlusion ? "" : "k";
+			key += result.map_probes ? "m" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -1076,6 +1080,12 @@ namespace zonetool::t7::converter::h1::material
 		other_shaders.clear();
 		decal_layers.clear();
 		converted_materials = 0;
+		has_map_probes = false;
+	}
+
+	void use_map_probes()
+	{
+		has_map_probes = true;
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)

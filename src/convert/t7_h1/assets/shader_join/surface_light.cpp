@@ -16,6 +16,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t saturate_bit = 1u << (13 - 11);
 		constexpr std::uint32_t dimension_mask = 0x1F;
 		constexpr auto wrap = 0.62f;
+		constexpr auto probe_light_level = 7.0f;
 
 		bool is_temp(const operand_t& operand)
 		{
@@ -83,6 +84,12 @@ namespace zonetool::t7::converter::h1::shader_join
 
 				const auto has_light = this->diffuse_count_ > 0;
 				const auto lit = has_light ? this->visibility_count_ > this->diffuse_count_ : this->visibility_count_ == 0;
+				const auto has_reflection = this->cube_direction_ && this->registers_.map_probes;
+				if (this->reflection_count_ != (has_reflection ? 1u : 0u))
+				{
+					return {};
+				}
+
 				if (!lit || this->ambient_count_ != (this->cube_direction_ ? 1u : 0u) || (!has_light && !this->cube_direction_))
 				{
 					return {};
@@ -116,6 +123,8 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t diffuse_count_ = 0;
 			std::uint32_t visibility_count_ = 0;
 			std::uint32_t ambient_count_ = 0;
+			std::uint32_t reflection_count_ = 0;
+			std::optional<value> cube_color_;
 
 			void op(const std::uint32_t opcode, std::vector<operand_t> operands)
 			{
@@ -277,11 +286,117 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->diffuse_count_++;
 			}
 
+			void write_ambient_luminance(const instruction_t& instruction)
+			{
+				if (!this->registers_.map_probes)
+				{
+					return;
+				}
+
+				const auto& color = instruction.operands[0];
+				std::string components;
+				for (auto i = 0u; i < 4; i++)
+				{
+					components += (color.components.mask & ~get_alpha_mask(instruction) & (1u << i)) ? std::string(1, "xyzw"[i]) : "";
+				}
+
+				this->op(D3D10_SB_OPCODE_DP3, {dest(this->registers_.probe, 8), source(slot_of(color), components + components.back()), this->luminance()});
+			}
+
 			void scale_color(const instruction_t& instruction, const operand_t& factor)
 			{
 				const auto& color = instruction.operands[0];
 				const auto reg = slot_of(color);
 				this->op(D3D10_SB_OPCODE_MUL, {dest(reg, color.components.mask & ~get_alpha_mask(instruction)), source(reg, "xyzw"), factor});
+			}
+
+			operand_t luminance() const
+			{
+				return detail::create_literal_operand(0.2126f, 0.7152f, 0.0722f, 0.0f);
+			}
+
+			void read_probe_light(const instruction_t& sample) // squared axes, like the light volumes of BO3
+			{
+				const auto probe = this->registers_.probe, work = this->registers_.work;
+				const auto& direction = sample.operands[1];
+				this->op(D3D10_SB_OPCODE_MOV, {dest(probe, 7), literal(0.0f)});
+				for (auto axis = 0u; axis < 3; axis++)
+				{
+					const auto component = source(slot_of(direction), std::string(4, "xyzw"[direction.components.names[axis]]));
+					this->op(D3D10_SB_OPCODE_MOV, {dest(work, 7), literal(0.0f)});
+					this->op(D3D10_SB_OPCODE_ADD, {dest(work, 1u << axis), component, literal(1e-7f)});
+					auto read = sample;
+					read.operands[0] = dest(work, 7);
+					read.operands[1] = source(work, "xyzx");
+					read.operands[2] = detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, "xyzw", {slot_of(sample.operands[2])});
+					read.operands[4] = literal(probe_light_level);
+					this->out_.push_back(std::move(read));
+					this->op(D3D10_SB_OPCODE_MUL, {dest(work, 8), component, component});
+					this->op(D3D10_SB_OPCODE_MAD, {dest(probe, 7), source(work, "xyzx"), source(work, "wwww"), source(probe, "xyzx")});
+				}
+			}
+
+			void write_reflection(const instruction_t& instruction, const operand_t& cube) // 546f6b1eda: color * limit / (limit + luminance)
+			{
+				const auto probe = this->registers_.probe, limit = this->registers_.limit, work = this->registers_.work;
+				const auto& to = instruction.operands[0];
+				auto cube_components = std::string();
+				for (auto i = 0u; i < 4; i++)
+				{
+					if (to.components.mask & (1u << i))
+					{
+						cube_components += "xyzw"[cube.components.names[i]];
+					}
+				}
+
+				this->op(D3D10_SB_OPCODE_MUL, {dest(work, 7), source(slot_of(cube), cube_components + cube_components.back()), source(probe, "xyzx")});
+				this->op(D3D10_SB_OPCODE_DP3, {dest(work, 8), source(work, "xyzx"), this->luminance()});
+				this->op(D3D10_SB_OPCODE_DP3, {dest(limit, 4), source(probe, "xyzx"), this->luminance()});
+				this->op(D3D10_SB_OPCODE_MUL, {dest(limit, 4), source(limit, "zzzz"), source(limit, "yyyy")});
+				this->op(D3D10_SB_OPCODE_MAX, {dest(limit, 4), source(limit, "zzzz"), literal(1e-6f)});
+				this->op(D3D10_SB_OPCODE_DIV, {dest(limit, 4), source(work, "wwww"), source(limit, "zzzz")});
+				this->op(D3D10_SB_OPCODE_ADD, {dest(limit, 4), negated(source(limit, "zzzz")), literal(1.0f)});
+				this->op(D3D10_SB_OPCODE_MAX, {dest(limit, 4), source(limit, "zzzz"), literal(0.0f)});
+				this->op(D3D10_SB_OPCODE_MUL, {dest(limit, 8), source(limit, "xxxx"), source(probe, "wwww")});
+				this->op(D3D10_SB_OPCODE_MAD, {dest(limit, 4), source(limit, "wwww"), source(limit, "zzzz"), source(work, "wwww")});
+				this->op(D3D10_SB_OPCODE_MAX, {dest(limit, 4), source(limit, "zzzz"), literal(1e-6f)});
+				this->op(D3D10_SB_OPCODE_DIV, {dest(limit, 4), source(limit, "wwww"), source(limit, "zzzz")});
+				this->op(D3D10_SB_OPCODE_MUL, {dest(limit, 4), source(limit, "zzzz"), source(this->registers_.brdf, "wwww")});
+
+				std::string placed;
+				for (auto i = 0u, next = 0u; i < 4; i++)
+				{
+					placed += "xyz"[(to.components.mask & (1u << i)) && next < 3 ? next++ : 0];
+				}
+
+				this->op(D3D10_SB_OPCODE_MUL, {to, source(work, placed), source(limit, "zzzz")});
+				this->reflection_count_++;
+			}
+
+			std::optional<operand_t> find_cube_factor(const instruction_t& instruction) const
+			{
+				if (!this->cube_color_ || instruction.opcode.type != D3D10_SB_OPCODE_MUL || std::popcount(instruction.operands[0].components.mask) != 3)
+				{
+					return {};
+				}
+
+				for (auto i = 1u; i <= 2; i++)
+				{
+					const auto& operand = instruction.operands[i];
+					if (is_temp(operand) && slot_of(operand) == this->cube_color_->first.first && this->last_write(operand) == this->cube_color_->second)
+					{
+						return operand;
+					}
+				}
+
+				return {};
+			}
+
+			std::size_t last_write(const operand_t& operand) const
+			{
+				const auto first = operand.components.names[std::countr_zero(static_cast<unsigned int>(this->light_[this->at_].operands[0].components.mask))];
+				const auto found = this->writes_.find({slot_of(operand), first});
+				return found == this->writes_.end() ? 0 : found->second;
 			}
 
 			static std::uint32_t get_alpha_mask(const instruction_t& instruction)
@@ -325,10 +440,36 @@ namespace zonetool::t7::converter::h1::shader_join
 					return;
 				}
 
+				if (this->registers_.map_probes)
+				{
+					if (const auto cube = this->find_cube_factor(instruction))
+					{
+						if (!this->ambient_count_)
+						{
+							return;
+						}
+
+						this->write_reflection(instruction, *cube);
+						this->remember(instruction);
+						this->cube_color_.reset();
+						return;
+					}
+
+					if (this->samples(instruction, D3D10_SB_RESOURCE_DIMENSION_TEXTURECUBE))
+					{
+						this->read_probe_light(instruction);
+						this->out_.push_back(instruction);
+						this->remember(instruction);
+						this->cube_color_ = value{{slot_of(instruction.operands[0]), 0}, this->at_};
+						return;
+					}
+				}
+
 				const auto is_ambient = this->is_ambient_volume(instruction) || this->is_ambient_lightmap(instruction);
 				this->out_.push_back(instruction);
 				if (is_ambient)
 				{
+					this->write_ambient_luminance(instruction);
 					this->scale_color(instruction, source(this->registers_.surface, "xxxx"));
 					this->ambient_count_++;
 				}

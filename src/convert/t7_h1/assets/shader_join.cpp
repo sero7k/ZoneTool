@@ -398,7 +398,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
-				this->end_ = this->resolved_ + 4;
+				this->end_ = this->resolved_ + 7;
 
 				auto depth = 0;
 				auto open_blocks = 0;
@@ -1235,13 +1235,30 @@ namespace zonetool::t7::converter::h1::shader_join
 					return;
 				}
 
-				const light_registers registers{this->resolved_ + 1, this->resolved_ + 2, this->resolved_ + 3};
+				const light_registers registers{this->resolved_ + 1, this->resolved_ + 2, this->resolved_ + 3, this->resolved_ + 4,
+					this->resolved_ + 5, this->resolved_ + 6, this->options_.map_probes};
 				if (auto light = use_bo3_light(this->light_.get_instructions(), registers))
 				{
 					this->light_.get_instructions() = std::move(*light);
 					this->surface_light_ = registers;
 					this->result_.has_bo3_light = true;
 				}
+			}
+
+			void write_reflection_limit(const std::uint32_t specular, const std::uint32_t facing) // 546f6b1eda, the cubes have it for N.V 0.5
+			{
+				auto& c = this->decode_code_;
+				const auto limit = this->surface_light_->limit;
+				c.mad(limit, 1, reg(specular, "wwww"), literal(-16.0f / 17.0f), literal(1.0f));
+				c.mad(limit, 2, reg(limit, "xxxx"), literal(-10.0f), literal(6.85741f));
+				c.mad(limit, 4, reg(limit, "xxxx"), literal(-50.397625f), literal(-5.0f));
+				c.mad(limit, 4, reg(limit, "zzzz"), reg(limit, "xxxx"), literal(7.085f));
+				c.op(D3D10_SB_OPCODE_EXP, {dest(limit, 6), reg(limit, "xyzw")});
+				c.mul(limit, 6, reg(limit, "xyzw"), literal(0.0f, 9.13681f, 9.70809f, 0.0f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(limit, 2), reg(limit, "yyyy"), reg(limit, "zzzz")});
+				c.mul(limit, 1, reg(limit, "yyyy"), reg(facing, "yyyy"));
+				c.mul(limit, 2, reg(limit, "yyyy"), literal(0.5f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(limit, 3), reg(limit, "xyxx"), literal(1.26816f)});
 			}
 
 			void write_surface_light(const std::uint32_t specular, const std::uint32_t world_normal)
@@ -1252,7 +1269,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 
 				auto& c = this->decode_code_;
-				const auto [brdf, surface, scratch] = *this->surface_light_;
+				const auto brdf = this->surface_light_->brdf, surface = this->surface_light_->surface, scratch = this->surface_light_->scratch;
 				const auto view = *this->light_input("TEXCOORD", 5, 7); // from the eye
 				c.op(D3D10_SB_OPCODE_DP3, {dest(scratch, 1), source(input, view, "xyzx"), source(input, view, "xyzx")});
 				c.op(D3D10_SB_OPCODE_RSQ, {dest(scratch, 1), reg(scratch, "xxxx")});
@@ -1279,6 +1296,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.add(brdf, 8, reg(brdf, "wwww"), reg(surface, "xxxx"));
 				c.op(D3D10_SB_OPCODE_ADD, {dest(brdf, 8), reg(brdf, "wwww"), literal(-1.0f)}, true);
 				c.mov(this->occlusion_, 15, literal(1.0f));
+				if (this->options_.map_probes)
+				{
+					this->write_reflection_limit(specular, scratch);
+				}
 
 				c.mul(scratch, 7, reg(specular, "xyzx"), reg(specular, "xyzx")); // H1 takes the specular part from the diffuse light
 				if (this->options_.decal || this->options_.blend)
