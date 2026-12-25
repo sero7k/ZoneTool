@@ -64,25 +64,12 @@ namespace zonetool::t7::converter::h1::weapon::impact
 				row.nonflesh[surface] = row.nonflesh[same];
 			}
 		}
-
-		void convert_blood(const target::FxImpactEntry& stock, target::FxImpactEntry& row, utils::memory::allocator& allocator)
-		{
-			for (auto i = 0u; i < std::size(stock.flesh); i++)
-			{
-				if (stock.flesh[i] && stock.flesh[i]->name && *stock.flesh[i]->name)
-				{
-					const std::string name = stock.flesh[i]->name;
-					row.flesh[i] = make_reference<target::FxEffectDef>("fx", name.starts_with(',') ? name.substr(1) : name, allocator);
-				}
-			}
-		}
 	}
 
 	void dump()
 	{
 		utils::memory::allocator allocator;
 		target::FxImpactTable table{"bo3", allocator.allocate_array<target::FxImpactEntry>(row_count)};
-		const auto* stock = target::db_find_x_asset_header_safe(target::ASSET_TYPE_IMPACT_FX, "").impactFx;
 		for (const auto& [row, name] : tables)
 		{
 			const auto* source = iw7::find_asset<ImpactFx>(ASSET_TYPE_IMPACT_FX, name);
@@ -95,15 +82,6 @@ namespace zonetool::t7::converter::h1::weapon::impact
 			}
 
 			convert_row(surfaces, table.table[row], allocator);
-			if (stock && stock->table)
-			{
-				convert_blood(stock->table[row], table.table[row], allocator);
-			}
-		}
-
-		if (!stock)
-		{
-			ZONETOOL_WARNING("The impact table of H1 is not loaded, the BO3 table has no blood");
 		}
 
 		target::impact_fx::dump(&table);
