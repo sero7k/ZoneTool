@@ -485,7 +485,7 @@ namespace zonetool::t7
 			const auto* found = find_list(alias);
 			if (!found)
 			{
-				ZONETOOL_WARNING("sound \"%s\" is in no loaded BO3 sound bank", alias.data());
+				ZONETOOL_INFO("sound \"%s\" is in no bank of the map, BO3 is silent too", alias.data()); // 0x14258AA70
 				return {};
 			}
 			const auto* list = found->second;
@@ -712,7 +712,7 @@ random_sound( alias, origin, wait_min, wait_max, range )
 			}
 			for (const auto& name : missing)
 			{
-				ZONETOOL_WARNING("secondary sound \"%s\" is in no loaded BO3 sound bank", name.data());
+				ZONETOOL_INFO("secondary sound \"%s\" is in no bank of the map, BO3 is silent too", name.data());
 			}
 			if (lists.empty())
 			{

@@ -80,7 +80,7 @@ namespace zonetool::t7::converter::h1::mapents
 		bool is_client_sound_trigger(const entity& ent)
 		{
 			const auto* name = ent.get("targetname");
-			return name && (*name == "ambient_package" || *name == "audio_step_trigger" || *name == "audio_material_trigger");
+			return name && (*name == "ambient_package" || *name == "audio_material_trigger");
 		}
 
 		std::vector<entity> make_scene_models(const entity& scene)
