@@ -308,7 +308,6 @@ namespace zonetool::t7::converter::h1::siege_props
 			using key = std::tuple<const XModel*, const SAnim*, long>;
 			std::map<key, const sway*> made;
 			std::map<std::pair<const SAnim*, long>, std::string> anim_names;
-			auto still = 0u;
 			for (const auto& entry : std::span(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0))
 			{
 				const auto found = instances.find(entry.smid);
@@ -322,7 +321,6 @@ namespace zonetool::t7::converter::h1::siege_props
 				if (!is_loaded(anim))
 				{
 					ZONETOOL_WARNING("static model \"%s\" does not move, its animation \"%s\" is not loaded", found->second->model->name, anim && anim->name ? anim->name : "");
-					still++;
 					continue;
 				}
 
@@ -333,7 +331,6 @@ namespace zonetool::t7::converter::h1::siege_props
 				if (!model || (!anim_names.contains(anim_key) && anim_names.size() >= max_anims))
 				{
 					ZONETOOL_WARNING("static model \"%s\" does not move, %s", inst.model->name, model ? "the map has too many animations for H1" : "its zone is not loaded");
-					still++;
 					continue;
 				}
 
@@ -352,7 +349,6 @@ namespace zonetool::t7::converter::h1::siege_props
 				if (!prop->second)
 				{
 					ZONETOOL_WARNING("static model \"%s\" does not move, its moving copy did not convert", model->name);
-					still++;
 					continue;
 				}
 
@@ -361,9 +357,9 @@ namespace zonetool::t7::converter::h1::siege_props
 				instances.erase(found);
 			}
 
-			if (!placed.empty() || still)
+			if (!placed.empty())
 			{
-				ZONETOOL_INFO("siege props: %zu static models move with %zu animations, %u stay still", placed.size(), anim_names.size(), still);
+				ZONETOOL_INFO("siege props: %zu static models move with %zu animations", placed.size(), anim_names.size());
 			}
 		}
 	}
@@ -372,14 +368,7 @@ namespace zonetool::t7::converter::h1::siege_props
 	{
 		if (!std::exchange(is_read, true) && source.gfx_world && has_module("models") && has_module("entities") && has_module("scripts"))
 		{
-			if (stage::option("moving_props"))
-			{
-				read(source.gfx_world);
-			}
-			else if (source.gfx_world->numSiegeAnimsAutoPlay)
-			{
-				ZONETOOL_WARNING("%u static models do not move, H1 does not draw their moving copies yet", source.gfx_world->numSiegeAnimsAutoPlay); // TODO
-			}
+			read(source.gfx_world);
 		}
 
 		return placed;
