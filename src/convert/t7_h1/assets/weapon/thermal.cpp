@@ -213,7 +213,7 @@ namespace zonetool::t7::converter::h1::thermal
 			if (type == kind::screen)
 			{
 				auto scene = make_arg(target::MTL_ARG_CODE_TEXTURE, scene_slot);
-				scene.u.codeSampler = target::TEXTURE_SRC_CODE_RESOLVED_SCENE;
+				scene.u.codeSampler = target::TEXTURE_SRC_CODE_RESOLVED_POST_SUN;
 				stable.push_back(scene);
 			}
 			for (const auto texture : {target::MTL_ARG_MATERIAL_TEXTURE, target::MTL_ARG_MATERIAL_SAMPLER})
@@ -231,10 +231,9 @@ namespace zonetool::t7::converter::h1::thermal
 			return static_cast<std::uint32_t>(light_row);
 		}
 
-		bool has_technique(const kind type, const std::int32_t index) // a sort key is all lit or not at all (1.15 0x693D1E)
+		bool has_technique(const std::int32_t index)
 		{
-			const auto is_lit = index >= target::TECHNIQUE_LIT && index <= target::TECHNIQUE_LIT_SUN_DYNAMIC_BRANCHING_DFOG;
-			return (is_lit && type == kind::screen) || (index >= target::TECHNIQUE_UNLIT && index <= target::TECHNIQUE_EMISSIVE_SHADOW_DFOG);
+			return index >= target::TECHNIQUE_UNLIT && index <= target::TECHNIQUE_EMISSIVE_SHADOW_DFOG;
 		}
 
 		target::MaterialTechniqueSet* convert_techset(const std::string& name, const kind type)
@@ -250,7 +249,7 @@ namespace zonetool::t7::converter::h1::thermal
 			auto* technique = memory.allocate<target::MaterialTechnique>();
 			*technique = *light;
 			technique->hdr.name = memory.duplicate_string(name);
-			technique->hdr.flags = type == kind::screen ? target::MTL_TECHFLAG_NEEDS_RESOLVED_SCENE : 0;
+			technique->hdr.flags = type == kind::screen ? target::MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN : 0;
 			auto& pass = technique->passArray[0];
 			const auto pixel = zones.find_shader(target::ASSET_TYPE_PIXELSHADER, pass.pixelShader->name);
 			if (pixel.empty())
@@ -273,7 +272,7 @@ namespace zonetool::t7::converter::h1::thermal
 			result->name = memory.duplicate_string(name);
 			for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 			{
-				result->techniques[i] = has_technique(type, i) ? technique : nullptr;
+				result->techniques[i] = has_technique(i) ? technique : nullptr;
 			}
 
 			zones.dump_shaders(stock);
@@ -335,17 +334,17 @@ namespace zonetool::t7::converter::h1::thermal
 			utils::memory::allocator allocator;
 			auto* material = allocator.allocate<target::Material>();
 			material->info.name = allocator.duplicate_string(name);
-			material->info.sortKey = type == kind::screen ? target::MTL_SORTKEY_VIEWMODEL_EFFECT : target::MTL_SORTKEY_UNKNOWN55; // stock thermal body
+			material->info.sortKey = type == kind::screen ? target::MTL_SORTKEY_UNKNOWN48 : target::MTL_SORTKEY_UNKNOWN55; // copies the scene (0x1400EAA30)
 			material->info.textureAtlasColumnCount = 1;
 			material->info.textureAtlasRowCount = 1;
 			material->stateFlags = target::STATE_FLAG_CULL_BACK | target::STATE_FLAG_USES_DEPTH_BUFFER | target::STATE_FLAG_USES_STENCIL_BUFFER;
-			material->cameraRegion = type == kind::screen ? target::CAMERA_REGION_LIT_TRANS : target::CAMERA_REGION_EMISSIVE; // the glass of a scope, then the bodies in it
+			material->cameraRegion = target::CAMERA_REGION_EMISSIVE;
 			material->materialType = stock->materialType;
 			material->techniqueSet = convert_techset(techset_name, type);
 			std::ranges::fill(material->constantBufferIndex, static_cast<unsigned char>(0xFF));
 			for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 			{
-				material->stateBitsEntry[i] = has_technique(type, i) ? 0 : 0xFF;
+				material->stateBitsEntry[i] = has_technique(i) ? 0 : 0xFF;
 			}
 
 			material->textureCount = 1;
