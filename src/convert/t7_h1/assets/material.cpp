@@ -842,12 +842,13 @@ namespace zonetool::t7::converter::h1::material
 		void write_polygon_offset(const Material* asset, const std::uint32_t technique, target::Material* material, utils::memory::allocator& allocator)
 		{
 			const auto* state = asset->techniqueSet->techniques[technique]->stateMap;
-			if (!state || state->primitive.polygonOffset == 0)
+			const auto is_projected = std::string_view(asset->name).starts_with("vd/"); // BO3 draws a box, H1 triangles on the wall
+			const std::uint32_t offset = is_projected ? 1u : state ? state->primitive.polygonOffset : 0u;
+			if (!offset)
 			{
 				return;
 			}
 
-			const std::uint32_t offset = state->primitive.polygonOffset;
 			auto* states = allocator.allocate_array<target::GfxStateBits>(material->stateBitsCount);
 			std::copy_n(material->stateBitsTable, material->stateBitsCount, states);
 			for (auto i = 0; i < material->stateBitsCount; i++)
