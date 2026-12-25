@@ -304,9 +304,19 @@ namespace zonetool::t7::converter::h1::siege_props
 				}
 			}
 
+			std::set<const SAnim*> waiting;
+			for (const auto& entry : std::span(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0))
+			{
+				if (instances.contains(entry.smid) && entry.worldSanimIndex < world->numSiegeAnims && is_loaded(world->siegeAnims[entry.worldSanimIndex]))
+				{
+					waiting.insert(world->siegeAnims[entry.worldSanimIndex]);
+				}
+			}
+
 			using key = std::tuple<const XModel*, const SAnim*, long>;
 			std::map<key, const sway*> made;
-			std::map<std::pair<const SAnim*, long>, std::string> anim_names;
+			std::map<const SAnim*, std::map<long, std::string>> anim_names; // by scale
+			std::size_t anim_count = 0;
 			for (const auto& entry : std::span(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0))
 			{
 				const auto found = instances.find(entry.smid);
@@ -326,8 +336,8 @@ namespace zonetool::t7::converter::h1::siege_props
 				const auto& inst = *found->second;
 				const auto* model = inst.model->name[0] == ',' ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, inst.model->name + 1) : inst.model;
 				const auto thousandths = std::lround(inst.placement.scale * 1000.0f);
-				const std::pair anim_key(anim, thousandths);
-				if (!model || (!anim_names.contains(anim_key) && anim_names.size() >= max_anims))
+				auto& scaled_names = anim_names[anim];
+				if (!model || (scaled_names.empty() && anim_count >= max_anims))
 				{
 					ZONETOOL_WARNING("static model \"%s\" does not move, %s", inst.model->name, model ? "the map has too many animations for H1" : "its zone is not loaded");
 					continue;
@@ -338,9 +348,14 @@ namespace zonetool::t7::converter::h1::siege_props
 				{
 					if (auto made_prop = make(model, anim, static_cast<float>(thousandths) / 1000.0f); made_prop && !xmodel::use_with_root(&made_prop->model, made_prop->scale).empty())
 					{
-						auto& name = anim_names[anim_key];
-						name = name.empty() ? dump_anim(anim, *made_prop, anim->name + get_scale_suffix(made_prop->scale)) : name;
-						made_prop->anim = name;
+						waiting.erase(anim);
+						if (!scaled_names.contains(thousandths) && (scaled_names.empty() || anim_count + waiting.size() < max_anims))
+						{
+							scaled_names[thousandths] = dump_anim(anim, *made_prop, anim->name + get_scale_suffix(made_prop->scale));
+							anim_count++;
+						}
+
+						made_prop->anim = std::ranges::min_element(scaled_names, {}, [&](const auto& name) { return std::abs(name.first - thousandths); })->second;
 						prop->second = props.emplace_back(std::move(made_prop)).get();
 					}
 				}
@@ -358,7 +373,7 @@ namespace zonetool::t7::converter::h1::siege_props
 
 			if (!placed.empty())
 			{
-				ZONETOOL_INFO("siege props: %zu static models move with %zu animations", placed.size(), anim_names.size());
+				ZONETOOL_INFO("siege props: %zu static models move with %zu animations", placed.size(), anim_count);
 			}
 		}
 	}
