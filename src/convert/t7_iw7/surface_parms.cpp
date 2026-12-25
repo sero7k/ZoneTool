@@ -63,8 +63,9 @@ namespace zonetool::t7
 			constexpr std::uint32_t shared_contents = 0x1 | 0x2 | 0x10 | 0x20 | 0x40 | 0x80 | 0x200 | 0x400 | 0x800
 				| 0x1000 | 0x2000 | 0x10000 | 0x20000 | 0x01000000 | 0x80000000;
 			constexpr std::uint32_t bo3_playervehicleclip = 0x40000;
+			constexpr std::uint32_t bo3_view_scan = 0x20000000; // only in the mask of 0x141C33330
 			constexpr std::uint32_t known_contents = shared_contents | bo3_playervehicleclip | 0x80000 | 0x400000
-				| 0x08000000 | 0x10000000;
+				| 0x08000000 | 0x10000000 | bo3_view_scan;
 
 			constexpr std::uint32_t crc_default = 0x1AB7BC33;
 			constexpr std::uint32_t crc_wood = 0x0AD71E4E;
