@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "xmodel.hpp"
+#include "material.hpp"
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
@@ -133,8 +134,13 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				for (auto j = 0u; j < lod.materials.size(); j++)
 				{
-					const auto material = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
-					materials.emplace_back(make_stub<target::Material>(material.empty() ? "$default" : material, allocator));
+					const auto material_name = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					if (!material_name.empty() && has_module("materials"))
+					{
+						material::use(lod.materials[j], material_name, true);
+					}
+
+					materials.emplace_back(make_stub<target::Material>(material_name.empty() ? "$default" : material_name, allocator));
 					mip_radii.emplace_back(stage::xmodel::inv_high_mip_radius(lod.mip_radii[j]));
 				}
 			}

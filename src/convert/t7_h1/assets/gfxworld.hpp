@@ -18,6 +18,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 		bool is_sky{};
 		unsigned char lightmap{no_lightmap};
 		unsigned char reflection_probe{};
+		std::vector<std::uint16_t> lights; // H1 indices, without the sun
+		std::vector<std::uint16_t> baked_lights; // more than H1 draws on one surface
 	};
 
 	struct placed_model
@@ -33,6 +35,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		unsigned char reflection_probe;
 		unsigned short lighting_flags; // one of STATIC_MODEL_FLAG_*_LIGHTING
 		target::GfxStaticModelLighting lighting;
+		std::vector<std::uint16_t> lights;
 	};
 
 	struct lightmap

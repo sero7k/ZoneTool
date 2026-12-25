@@ -4,6 +4,7 @@
 #include "world_light/light_grid.hpp"
 #include "world_light/lightmaps.hpp"
 #include "world_light/reflection_probes.hpp"
+#include "world_light/surface_lights.hpp"
 
 namespace zonetool::t7::converter::h1::world_light
 {
@@ -39,6 +40,7 @@ namespace zonetool::t7::converter::h1::world_light
 
 	void bake_lightmaps(gfxworld::world_build& build)
 	{
+		surface_lights::assign(build, get_scene(build));
 		lightmaps::bake(build, get_scene(build));
 	}
 

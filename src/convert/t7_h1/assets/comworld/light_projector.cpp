@@ -15,22 +15,6 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		std::unordered_map<int, std::optional<light_cookies::slice>> cookies;
 		std::unordered_map<int, std::string> light_defs;
 
-		const light_cookies::slice* get_cookie(const GfxWorld* world, const ComPrimaryLight& source)
-		{
-			if (!world || source.cookieIndex <= 0)
-			{
-				return nullptr;
-			}
-
-			const auto [entry, inserted] = cookies.try_emplace(source.cookieIndex);
-			if (inserted)
-			{
-				entry->second = light_cookies::decode(world->draw.cookieArray, source.cookieIndex - 1);
-			}
-
-			return entry->second ? &*entry->second : nullptr;
-		}
-
 		const std::string& get_light_def(const int index, const light_cookies::slice& cookie)
 		{
 			const auto [entry, inserted] = light_defs.try_emplace(index);
@@ -57,16 +41,26 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		}
 	}
 
+	const light_cookies::slice* get_cookie(const GfxWorld* world, const ComPrimaryLight& source)
+	{
+		if (!world || source.cookieIndex <= 0)
+		{
+			return nullptr;
+		}
+
+		const auto [entry, inserted] = cookies.try_emplace(source.cookieIndex);
+		if (inserted)
+		{
+			entry->second = light_cookies::decode(world->draw.cookieArray, source.cookieIndex - 1);
+		}
+
+		return entry->second ? &*entry->second : nullptr;
+	}
+
 	bool can_project(const GfxWorld* world, const ComPrimaryLight& source) // H1 finds the image coordinates with the shadow map matrix
 	{
 		return source.config.type == LIGHT_TYPE_SPOT && source.config.shadowQuality != SHADOW_QUALITY_NONE
 			&& source.config.shadowQuality != SHADOW_QUALITY_INVALID && get_cookie(world, source);
-	}
-
-	float get_mean_brightness(const GfxWorld* world, const ComPrimaryLight& source)
-	{
-		const auto* cookie = get_cookie(world, source);
-		return cookie ? static_cast<float>(light_cookies::mean_luminance(*cookie)) : 1.0f;
 	}
 
 	void project(const GfxWorld* world, const ComPrimaryLight& source, light_shape::converted_light& converted)
