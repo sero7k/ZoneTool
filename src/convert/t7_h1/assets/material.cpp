@@ -817,10 +817,23 @@ namespace zonetool::t7::converter::h1::material
 			material->constantBufferCount = static_cast<unsigned char>(count);
 		}
 
-		void write_cull(const Material* asset, const std::uint32_t technique, target::Material* material, utils::memory::allocator& allocator)
+		std::uint32_t get_polygon_offset(const Material* asset, const GfxStateMap* state, const draw& draw)
 		{
-			const auto* state = asset->techniqueSet->techniques[technique]->stateMap;
-			if (!state || state->primitive.cullMode != 0)
+			if (std::string_view(asset->name).starts_with("vd/"))
+			{
+				return target::GFXS1_POLYGON_OFFSET_2; // its triangles lie on the surface below
+			}
+
+			const auto offset = draw.decal && state ? static_cast<std::uint32_t>(state->primitive.polygonOffset) : 0u;
+			return std::min(offset << target::GFXS1_POLYGON_OFFSET_SHIFT, static_cast<std::uint32_t>(target::GFXS1_POLYGON_OFFSET_2));
+		}
+
+		void write_primitive_state(const Material* asset, const draw& draw, target::Material* material, utils::memory::allocator& allocator)
+		{
+			const auto* state = asset->techniqueSet->techniques[draw.technique]->stateMap;
+			const auto offset = get_polygon_offset(asset, state, draw);
+			const auto two_sided = state && state->primitive.cullMode == 0;
+			if (!offset && !two_sided)
 			{
 				return;
 			}
@@ -829,12 +842,23 @@ namespace zonetool::t7::converter::h1::material
 			std::copy_n(material->stateBitsTable, material->stateBitsCount, states);
 			for (auto i = 0; i < material->stateBitsCount; i++)
 			{
-				auto& bits = states[i].loadBits[target::GFXS_RAWBITS_CULL_INDEX];
-				bits = (bits & ~target::GFXS0_CULL_MASK) | target::GFXS0_CULL_NONE;
+				if (two_sided)
+				{
+					auto& bits = states[i].loadBits[target::GFXS_RAWBITS_CULL_INDEX];
+					bits = (bits & ~target::GFXS0_CULL_MASK) | target::GFXS0_CULL_NONE;
+				}
+				if (offset)
+				{
+					states[i].loadBits[1] = (states[i].loadBits[1] & ~target::GFXS1_POLYGON_OFFSET_MASK) | offset;
+					states[i].rasterizerState = static_cast<unsigned char>((states[i].rasterizerState & ~target::RASTERIZER_STATE_POLYGON_OFFSET_MASK) | (offset >> 2));
+				}
 			}
 
 			material->stateBitsTable = states;
-			material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
+			if (two_sided)
+			{
+				material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
+			}
 		}
 
 		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
@@ -888,7 +912,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
-			write_cull(asset, draw.technique, material, allocator);
+			write_primitive_state(asset, draw, material, allocator);
 
 			techset::dump_material(material, *techset);
 			stage::add_csv_row("techset", techset->name);
