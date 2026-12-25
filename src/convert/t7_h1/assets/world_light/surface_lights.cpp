@@ -337,6 +337,44 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return models;
 		}
 
+		light_amounts measure_long_triangles(const target::ComWorld* world, const light_scene& scene, const gfxworld::placed_model& model, XModelMesh* mesh,
+			const std::vector<std::uint16_t>& reaching, const bool is_transmitting)
+		{
+			constexpr auto long_side = 8.0f; // of a patch of measure
+			light_amounts amounts;
+			auto total_area = 0.0f;
+			for (auto i = 0; i < mesh->numSurfs; i++)
+			{
+				const auto vertices = iw7::xmodel_mesh::placed_triangles(mesh, i, model.origin, model.axis, model.scale);
+				for (std::size_t first = 0; first + 9 <= vertices.size(); first += 9)
+				{
+					const corners triangle{to_vector(&vertices[first]), to_vector(&vertices[first + 3]), to_vector(&vertices[first + 6])};
+					const auto front = cross(triangle[2] - triangle[0], triangle[1] - triangle[0]);
+					const auto area = length(front) * 0.5f;
+					total_area += area;
+					if (get_longest_side(triangle) <= long_side || area <= 0.0f)
+					{
+						continue;
+					}
+
+					for (const auto light : reaching)
+					{
+						if (const auto amount = measure(world, light, scene, triangle, normalize(front), is_transmitting).total; amount > 0.0f)
+						{
+							amounts[light] += amount;
+						}
+					}
+				}
+			}
+
+			for (auto& amount : amounts | std::views::values)
+			{
+				amount /= total_area;
+			}
+
+			return amounts;
+		}
+
 		void light_model(const target::ComWorld* world, const light_scene& scene, const bool is_transmitting, gfxworld::placed_model& model)
 		{
 			constexpr auto sample_count = 128u;
@@ -357,7 +395,8 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			light_amounts amounts;
 			light_amounts unblocked;
 			auto sun_amount = 0.0f;
-			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1)
+			auto samples = 0;
+			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1, samples++)
 			{
 				const auto position = to_vector(model.origin) + rotate(vertices[i].data()) * model.scale;
 				const auto normal = normalize(rotate(vertices[i].data() + 3));
@@ -381,6 +420,12 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 						unblocked[index] += level * get_luminance(to_vector(light.color));
 					}
 				}
+			}
+
+			for (const auto& [light, mean] : measure_long_triangles(world, scene, model, meshes.front().first, reaching, is_transmitting))
+			{
+				amounts[light] = std::max(amounts[light], mean * static_cast<float>(samples)); // a lamp can shine between the vertices
+				unblocked[light] = std::max(unblocked[light], amounts[light]);
 			}
 
 			model.lights = sort_lights(amounts);
