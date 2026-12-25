@@ -159,10 +159,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 				}
 
 				world_surface surface{};
-				surface.material = material::use_layer(source.material, source.decalSort);
+				surface.material = source.material->name;
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
+				surface.decal_layer = source.decalSort;
 				surface.casts_sun_shadow = (source.flags & SURFACE_CASTS_SHADOW) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
 				if (const auto water = waters.find(model); water != waters.end())
@@ -198,7 +199,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 
 		volume_decals::prepare(world);
-		std::map<std::tuple<std::string, int, int, int>, world_surface> surfaces; // near decals of one material share a surface
+		std::map<std::tuple<std::string, std::uint8_t, int, int, int>, world_surface> surfaces; // near decals of one material and layer share a surface
 		const auto finish = [&](world_surface& surface)
 		{
 			if (!surface.indices.empty())
@@ -210,17 +211,17 @@ namespace zonetool::t7::converter::h1::gfxworld
 		for (const auto& decal : volume_decals::build(world))
 		{
 			const auto* material = materials.at(get_base_name(decal.material->name));
-			const auto name = material::use_layer(material, decal.sort);
 			const auto get_cell = [&](const int axis) { return static_cast<int>(std::floor(decal.origin[axis] / decal_cell_size)); };
-			auto& surface = surfaces[{name, get_cell(0), get_cell(1), get_cell(2)}];
+			auto& surface = surfaces[{material->name, decal.sort, get_cell(0), get_cell(1), get_cell(2)}];
 			constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
 			if (surface.vertices.size() + decal.verts.size() > limit || surface.indices.size() + decal.indices.size() > limit * 3)
 			{
 				finish(surface);
 			}
 
-			surface.material = name;
+			surface.material = material->name;
 			surface.source_material = material;
+			surface.decal_layer = decal.sort;
 			add_decal(surface, decal);
 		}
 

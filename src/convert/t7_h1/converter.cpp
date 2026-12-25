@@ -4,6 +4,7 @@
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
+#include "assets/decal_order.hpp"
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/mapents.hpp"
@@ -71,9 +72,9 @@ namespace zonetool::convert::t7_h1
 
 		target::map_source map;
 		std::vector<const source::Material*> volume_decals;
+		std::vector<target::gfxworld::world_surface> world_surfaces;
 		std::vector<used_material> used_materials;
 		std::unordered_set<std::string> names;
-		std::unordered_set<const source::XModel*> decal_models;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -136,31 +137,20 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
-		void add_decal_group(const std::vector<const source::Material*>& materials)
-		{
-			std::vector<target::material::decal_use> decals;
-			for (const auto* material : materials)
-			{
-				if (material)
-				{
-					decals.emplace_back(material, material->info.layerSortDecal);
-				}
-			}
-
-			target::material::add_decal_layers(decals);
-		}
-
 		void add_model_materials(const source::XModel* model)
 		{
-			const auto materials = stage::xmodel::materials(model);
-			if (model && decal_models.insert(model).second)
-			{
-				add_decal_group(materials);
-			}
-
-			for (const auto* material : materials)
+			for (const auto* material : stage::xmodel::materials(model))
 			{
 				add_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
+			}
+		}
+
+		void make_world_surfaces()
+		{
+			if (map.gfx_world && world_surfaces.empty())
+			{
+				world_surfaces = target::gfxworld::make_surfaces(map);
+				target::decal_order::build(map, world_surfaces);
 			}
 		}
 
@@ -171,20 +161,17 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::exposure_zones::build(world);
 				stage::world_material::measure_rel_hdr_exposure(world);
-				std::vector<target::material::decal_use> world_decals;
-				for (const auto& decal : std::span(world->volumeDecals, world->volumeDecalCount))
-				{
-					world_decals.emplace_back(decal.material, static_cast<std::uint8_t>(decal.decalSort));
-				}
-
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
-					world_decals.emplace_back(material, world->dpvs.surfaces[i].decalSort);
 					add_material(material, material ? material->name : "", false);
 				}
 
-				target::material::add_decal_layers(world_decals);
+				make_world_surfaces();
+				for (const auto& surface : world_surfaces)
+				{
+					add_material(surface.source_material, surface.material, false);
+				}
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
@@ -207,14 +194,6 @@ namespace zonetool::convert::t7_h1
 				add_model_materials(model);
 			}
 
-			for (const auto* model : map.models)
-			{
-				if (decal_models.insert(model).second)
-				{
-					add_decal_group(stage::xmodel::materials(model));
-				}
-			}
-
 			for (const auto& used : used_materials)
 			{
 				target::material::dump(used.material, used.name, used.model);
@@ -228,7 +207,7 @@ namespace zonetool::convert::t7_h1
 				add_model_materials(model);
 			}
 
-			add_decal_group(map.materials);
+			target::decal_order::build(map, world_surfaces);
 			for (const auto* material : map.materials)
 			{
 				const std::string_view name = material->name;
@@ -284,7 +263,11 @@ namespace zonetool::convert::t7_h1
 			return
 			{
 				{"materials", dump_materials},
-				{"world", [] { target::gfxworld::dump(map); }},
+				{"world", []
+				{
+					make_world_surfaces();
+					target::gfxworld::dump(map, std::move(world_surfaces));
+				}},
 				{"lights", [] { target::comworld::dump(map); }},
 				{"atmosphere", [] { target::atmosphere::dump(map); }},
 				{"collision", [] { target::clipmap::dump(map); }},
@@ -304,10 +287,11 @@ namespace zonetool::convert::t7_h1
 			volume_decals.clear();
 			used_materials.clear();
 			names.clear();
-			decal_models.clear();
+			world_surfaces.clear();
 			target::aipaths::clear();
 			target::atmosphere::clear();
 			target::comworld::clear();
+			target::decal_order::clear();
 			target::effects::clear();
 			target::mapents::clear();
 			target::material::clear();
