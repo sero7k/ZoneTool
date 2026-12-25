@@ -33,7 +33,7 @@ namespace zonetool::t7::converter::h1::siege_props
 			const auto& frames = *anim->frames;
 			const auto fits = [&](const std::uint32_t offset, const std::uint64_t size) { return offset + size <= frames.dataSize; };
 			const auto stream_size = static_cast<std::uint64_t>(frames.frameCount) * frames.boneCount * sizeof(std::uint16_t) * 4;
-			return frames.dataSize <= frames.stream.dataSize && frames.boneCount && frames.boneCount <= 254 && frames.frameCount > 1
+			return frames.dataSize <= frames.stream.dataSize && frames.boneCount && frames.boneCount < 254 && frames.frameCount > 1
 				&& frames.rotationFormat == DXGI_FORMAT_R16G16B16A16_FLOAT && frames.translationFormat == DXGI_FORMAT_R16G16B16A16_FLOAT
 				&& frames.rotationRowSize == frames.boneCount * sizeof(std::uint16_t) * 4 && frames.translationRowSize == frames.rotationRowSize
 				&& fits(frames.pivotOffset, frames.boneCount * sizeof(vec4)) && fits(frames.rotationOffset, stream_size) && fits(frames.translationOffset, stream_size);
@@ -171,7 +171,7 @@ namespace zonetool::t7::converter::h1::siege_props
 			parts.framerate = frames_per_second * static_cast<float>(last_key) / static_cast<float>(frames.frameCount);
 			parts.frequency = frames_per_second / static_cast<float>(frames.frameCount);
 			auto names = prop.bone_names;
-			parts.names = reinterpret_cast<target::scr_string_t*>(names.data());
+			parts.names = reinterpret_cast<target::scr_string_t*>(names.data() + 1);
 			parts.dataByte = bytes.data();
 			parts.dataShort = counts.data();
 			parts.dataInt = ranges.data();
@@ -188,8 +188,9 @@ namespace zonetool::t7::converter::h1::siege_props
 			{
 				stage::xmodel_mesh::for_each_vertex(mesh, [&](const float* xyz, const stage::xmodel_mesh::vertex_bones& vertex)
 				{
-					for (const auto bone : std::span(vertex.bone).first(vertex.count))
+					for (const auto index : std::span(vertex.bone).first(vertex.count))
 					{
+						const auto bone = index + 1u;
 						if (bone >= prop.bone_info.size())
 						{
 							is_valid = false;
@@ -219,9 +220,16 @@ namespace zonetool::t7::converter::h1::siege_props
 			auto prop = std::make_unique<sway>();
 			const auto& frames = *anim->frames;
 			prop->scale = scale;
+			prop->bone_names.emplace_back(static_cast<ScrString_t>(SL_GetString("tag_origin")));
+			auto& root = prop->base_mats.emplace_back();
+			root.quat[3] = 1.0f;
+			root.transWeight = 2.0f;
+			prop->bone_info.emplace_back();
 			for (auto bone = 0u; bone < frames.boneCount; bone++)
 			{
 				prop->bone_names.emplace_back(static_cast<ScrString_t>(SL_GetString(std::format("siege_{}", bone).data())));
+				prop->parents.emplace_back(static_cast<unsigned char>(bone + 1));
+				prop->angles.push_back({.w = 0x3C00}); // half float 1.0
 				auto& mat = prop->base_mats.emplace_back();
 				mat.quat[3] = 1.0f;
 				mat.transWeight = 2.0f;
@@ -230,6 +238,7 @@ namespace zonetool::t7::converter::h1::siege_props
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					mat.trans[axis] = pivot[axis] * scale;
+					prop->positions.emplace_back(mat.trans[axis]);
 					info.bounds[0][axis] = FLT_MAX;
 					info.bounds[1][axis] = -FLT_MAX;
 				}
@@ -254,13 +263,13 @@ namespace zonetool::t7::converter::h1::siege_props
 			auto& result = prop->model;
 			result = *model;
 			result.name = prop->name.data();
-			result.numBones = static_cast<byte>(frames.boneCount);
-			result.numRootBones = result.numBones;
+			result.numBones = static_cast<byte>(prop->bone_names.size());
+			result.numRootBones = 1; // H1 puts the others at the origin (0x14051C430)
 			result.numCosmeticBones = 0;
 			result.boneNames = prop->bone_names.data();
-			result.parentList = nullptr;
-			result.tagAngles = nullptr;
-			result.tagPositions = nullptr;
+			result.parentList = prop->parents.data();
+			result.tagAngles = prop->angles.data();
+			result.tagPositions = reinterpret_cast<decltype(result.tagPositions)>(prop->positions.data());
 			result.partClassification = nullptr;
 			result.baseMat = prop->base_mats.data();
 			result.boneInfo = prop->bone_info.data();
@@ -331,7 +340,7 @@ namespace zonetool::t7::converter::h1::siege_props
 				const auto [prop, is_new] = made.try_emplace({model, anim, thousandths});
 				if (is_new)
 				{
-					if (auto made_prop = make(model, anim, static_cast<float>(thousandths) / 1000.0f); made_prop && !xmodel::use(&made_prop->model, made_prop->scale).empty())
+					if (auto made_prop = make(model, anim, static_cast<float>(thousandths) / 1000.0f); made_prop && !xmodel::use_with_root(&made_prop->model, made_prop->scale).empty())
 					{
 						auto& name = anim_names[anim_key];
 						name = name.empty() ? dump_anim(anim, *made_prop, anim->name + get_scale_suffix(made_prop->scale)) : name;

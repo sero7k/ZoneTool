@@ -344,7 +344,7 @@ namespace zonetool::t7::converter::h1::mapents
 				AxisToAngles(inst->placement.axis, angles);
 				auto& ent = output.emplace_back();
 				ent.set("classname", "script_model");
-				ent.set("model", xmodel::use(&prop->model, prop->scale));
+				ent.set("model", xmodel::use_with_root(&prop->model, prop->scale));
 				ent.set("targetname", scene_name);
 				ent.set("script_noteworthy", prop->anim);
 				ent.set("origin", write_vector(inst->placement.origin));

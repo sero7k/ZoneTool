@@ -11,6 +11,9 @@ namespace zonetool::t7::converter::h1::siege_props
 		std::vector<ScrString_t> bone_names;
 		std::vector<DObjAnimMat> base_mats;
 		std::vector<XBoneInfo> bone_info;
+		std::vector<unsigned char> parents;
+		std::vector<std::remove_pointer_t<decltype(XModel::tagAngles)>> angles;
+		std::vector<float> positions;
 		std::string anim;
 		float scale;
 	};
