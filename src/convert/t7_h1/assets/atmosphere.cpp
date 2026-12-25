@@ -103,7 +103,7 @@ namespace zonetool::t7::converter::h1::atmosphere
 		{
 			if (!exposure_zones::current().base_level)
 			{
-				exposure_zones::build(source.gfx_world);
+				exposure_zones::build(source.gfx_world, max_exposure_zones);
 			}
 
 			return exposure_zones::current();

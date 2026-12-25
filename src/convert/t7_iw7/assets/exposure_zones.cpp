@@ -347,7 +347,7 @@ namespace zonetool::t7
 			}
 		}
 
-		const map_exposure& build(const GfxWorld* world)
+		const map_exposure& build(const GfxWorld* world, const std::size_t max_zones)
 		{
 			built = {};
 			if (!world->sunVolumes || !world->sunVolumeCount)
@@ -365,7 +365,7 @@ namespace zonetool::t7
 			const auto cells = sample(grid);
 			auto tolerance = 0.5f;
 			built.zones = merge(cells, to_ev(base), tolerance);
-			while (built.zones.size() > 329) // sub_140877970
+			while (built.zones.size() > max_zones)
 			{
 				tolerance += 0.25f;
 				built.zones = merge(cells, to_ev(base), tolerance);

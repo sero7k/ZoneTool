@@ -98,7 +98,7 @@ namespace zonetool::t7
 			float high = std::numeric_limits<float>::lowest();
 		};
 
-		const map_exposure& build(const GfxWorld* world);
+		const map_exposure& build(const GfxWorld* world, std::size_t max_zones = 329); // sub_140877970
 		const map_exposure& current();
 		void clear();
 		float ev_at(const GfxWorld* world, const float point[3]);

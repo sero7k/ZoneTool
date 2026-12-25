@@ -7,6 +7,8 @@
 
 namespace zonetool::t7::converter::h1::atmosphere
 {
+	constexpr std::size_t max_exposure_zones = 8192; // trigger hulls have 16 bit indices
+
 	struct lightset
 	{
 		std::string name;

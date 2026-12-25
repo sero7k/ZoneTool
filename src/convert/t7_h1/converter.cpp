@@ -145,7 +145,7 @@ namespace zonetool::convert::t7_h1
 			const auto* world = map.gfx_world;
 			if (world)
 			{
-				stage::exposure_zones::build(world);
+				stage::exposure_zones::build(world, target::atmosphere::max_exposure_zones);
 				stage::world_material::measure_rel_hdr_exposure(world);
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
