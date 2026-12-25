@@ -5,6 +5,7 @@
 #include "weapon/impact.hpp"
 #include "weapon/parts.hpp"
 #include "weapon/reticle.hpp"
+#include "weapon/shell.hpp"
 #include "weapon/thermal.hpp"
 #include "weapon/trail.hpp"
 
@@ -208,14 +209,12 @@ namespace zonetool::t7::converter::h1::weapon
 
 		void convert_effects(const WeaponDef* def, target::WeaponDef* result, utils::memory::allocator& allocator)
 		{
-#define CONVERT_EFFECT(__name__) result->__name__ = convert_effect(def->__name__, allocator);
 			result->viewFlashEffect = trail::convert_flash(def->viewFlashEffect, def->tracerType, allocator);
 			result->worldFlashEffect = trail::convert_flash(def->worldFlashEffect, def->tracerType, allocator);
-			CONVERT_EFFECT(viewShellEjectEffect);
-			CONVERT_EFFECT(worldShellEjectEffect);
-			CONVERT_EFFECT(viewLastShotEjectEffect);
-			CONVERT_EFFECT(worldLastShotEjectEffect);
-#undef CONVERT_EFFECT
+			result->viewShellEjectEffect = shell::convert(def->viewShellEjectEffect, def->shellCasingPlayer, allocator);
+			result->worldShellEjectEffect = shell::convert(def->worldShellEjectEffect, def->shellCasing, allocator);
+			result->viewLastShotEjectEffect = shell::convert(def->viewLastShotEjectEffect, def->shellCasingPlayer, allocator);
+			result->worldLastShotEjectEffect = shell::convert(def->worldLastShotEjectEffect, def->shellCasing, allocator);
 			result->tracerType = convert_tracer(def->tracerType, allocator);
 		}
 

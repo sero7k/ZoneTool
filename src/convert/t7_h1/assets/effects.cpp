@@ -336,7 +336,8 @@ namespace zonetool::t7::converter::h1::effects
 		const auto* asset = find_effect(name);
 		if (!asset)
 		{
-			return "";
+			const auto added = name ? names.find({name, {}}) : names.end(); // add()
+			return added != names.end() ? added->second : "";
 		}
 
 		const auto found = find_variant(asset, variant);
