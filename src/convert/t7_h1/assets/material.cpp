@@ -327,7 +327,33 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
-		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader, const bool forward)
+		bool reads_texture(const shader_eval::program& program, const std::uint32_t slot)
+		{
+			return std::ranges::any_of(program.instructions(), [&](const shader_eval::instruction& instruction)
+			{
+				return std::ranges::any_of(instruction.operands, [&](const shader_eval::operand& operand)
+				{
+					return operand.kind == shader_eval::operand_kind::resource && operand.index[0] == slot;
+				});
+			});
+		}
+
+		void add_unnamed_textures(const Material* asset, const std::uint32_t technique, const shader_eval::program& program,
+			std::map<std::uint32_t, texture_input>& textures) // a patched shader has no name for its own texture
+		{
+			const auto& method = asset->techniqueSet->techniques[technique]->drawMethods[0];
+			for (const auto& argument : std::span(method.args, method.args ? method.stableArgCount : 0))
+			{
+				const auto defs = std::span(asset->textureTable, asset->textureCount);
+				const auto def = std::ranges::find(defs, argument.u.nameHash, &MaterialTextureDef::nameHash);
+				if (argument.type == MTL_ARG_MATERIAL_PIXEL_TEXTURE && !textures.contains(argument.location) && def != defs.end() && reads_texture(program, argument.location))
+				{
+					textures[argument.location] = {std::format("t{}", argument.location), &*def};
+				}
+			}
+		}
+
+		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader, const std::uint32_t technique, const bool forward)
 		{
 			std::map<std::uint32_t, texture_input> result;
 			for (const auto& binding : shader.program->bindings())
@@ -348,6 +374,11 @@ namespace zonetool::t7::converter::h1::material
 				}
 
 				result[binding.bind_point] = {binding.name, def};
+			}
+
+			if (!forward)
+			{
+				add_unnamed_textures(asset, technique, *shader.program, result);
 			}
 
 			return result;
@@ -841,7 +872,7 @@ namespace zonetool::t7::converter::h1::material
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
-			const auto textures = get_textures(asset, shader, draw.forward);
+			const auto textures = get_textures(asset, shader, draw.technique, draw.forward);
 			const auto* techset = techset::get(make_surface(asset, shader, textures, draw, model));
 			if (!techset)
 			{
