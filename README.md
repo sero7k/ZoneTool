@@ -21,6 +21,8 @@ x64-zt is a standalone fastfile unlinker and linker for x64 Call of Duty titles.
 | **IW8** | Modern Warfare (2019) |
 | **IW9** | Modern Warfare II (2022) |
 | **JUP** | Modern Warfare III (2023) |
+| **T7** | Black Ops III |
+| **T8** | Black Ops 4 *(experimental)* |
 | **T9** | Black Ops Cold War *(experimental)* |
 | **S4** | Vanguard |
 
@@ -41,6 +43,8 @@ x64-zt is a standalone fastfile unlinker and linker for x64 Call of Duty titles.
 | **IW8** | ✅ | ✅ | ✅ | ✅ |
 | **IW9** | ✅ | ✅ | ⚠️ | ❌ |
 | **JUP** | ✅ | ❌ | ❌ | ❌ |
+| **T7** | ✅ | ⚠️ | ⚠️ | ❌ |
+| **T8** | 🧪 | ❌ | ❌ | ❌ |
 | **T9** | 🧪 | ❌ | ❌ | ❌ |
 | **S4** | ✅ | ✅ | ✅ | ❌ |
 
