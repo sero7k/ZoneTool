@@ -213,9 +213,21 @@ namespace zonetool::t7::converter::h1::effects
 
 		if (total <= 0.0)
 		{
-			return {ambient_light_scale, 0.0f};
+			return {ambient_light_scale, 0.0f, 1.0f};
 		}
 
-		return {static_cast<float>(std::exp(sum / total)), static_cast<float>(std::exp(level / total))};
+		light_match result{static_cast<float>(std::exp(sum / total)), static_cast<float>(std::exp(level / total)), 0.0f};
+		for (auto i = 0u; i < samples.size(); i++)
+		{
+			const auto excess = static_cast<float>(levels[i].target * result.scale / std::max(levels[i].source, 1.0e-6));
+			if (samples[i].weight > 0.0 && excess > result.worst)
+			{
+				result.worst = excess;
+				result.worst_place = samples[i].origin;
+				result.worst_level = static_cast<float>(levels[i].source);
+			}
+		}
+
+		return result;
 	}
 }
