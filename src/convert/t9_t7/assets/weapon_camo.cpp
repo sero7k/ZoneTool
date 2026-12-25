@@ -72,11 +72,12 @@ namespace zonetool::t9::converter::t7::weapon_camo
 		for (auto i = 0ull; i < count; i++)
 		{
 			const auto& entry = loaded->entries[i];
+			const auto& base = entry.materials ? entry : loaded->entries[0];
 			auto& set = converted->camoSets[i];
 			set.materialSetCount = 1;
 			set.materialSets = allocator.allocate<target::WeaponCamoMaterialSet>();
-			set.materialSets->baseMaterialCount = entry.count;
-			set.materialSets->baseMaterials = convert_base_materials(loaded->entries[0], allocator); // the game loads each array inline
+			set.materialSets->baseMaterialCount = base.count;
+			set.materialSets->baseMaterials = convert_base_materials(base, allocator); // the game loads each array inline
 			set.materialSets->materialCount = 1;
 			convert_layer(entry.layers[0], set.materialSets->materials[0], allocator);
 		}
