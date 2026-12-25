@@ -101,7 +101,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 				std::vector<unsigned short> models;
 				for (auto model = 0u; model < dpvs.smodelCount; model++)
 				{
-					if (dpvs.smodelDrawInsts[model].sunShadowFlags && (sun || reaches(light, dpvs.smodelInsts[model].bounds)))
+					const auto& inst = dpvs.smodelDrawInsts[model];
+					if (sun ? inst.sunShadowFlags : !(inst.flags & target::STATIC_MODEL_FLAG_NO_CAST_SHADOW) && reaches(light, dpvs.smodelInsts[model].bounds))
 					{
 						models.emplace_back(static_cast<unsigned short>(model));
 					}
