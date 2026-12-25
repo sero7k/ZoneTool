@@ -66,6 +66,7 @@ namespace zonetool::t7::converter::h1::effects
 			const target::ComPrimaryLight* light;
 			double source_brightness;
 			double target_brightness;
+			std::uint16_t index;
 		};
 
 		explicit impl(const map_source& source)
@@ -96,9 +97,8 @@ namespace zonetool::t7::converter::h1::effects
 
 				const auto& config = source.com_world->primaryLights[i].config;
 				const auto& light = world->primaryLights[*index];
-				const auto image = static_cast<double>(comworld::get_image_brightness(*index));
-				this->lights.push_back({&config, &light, luminance(config._color[0], config._color[1], config._color[2]) * config.exploderFade * iw7::map::bo3_light_scale * image,
-					luminance(light.color[0], light.color[1], light.color[2]) * image});
+				this->lights.push_back({&config, &light, luminance(config._color[0], config._color[1], config._color[2]) * config.exploderFade * iw7::map::bo3_light_scale,
+					luminance(light.color[0], light.color[1], light.color[2]), *index});
 			}
 		}
 
@@ -128,8 +128,9 @@ namespace zonetool::t7::converter::h1::effects
 
 				if (!this->blockers.blocked(position.data(), end.data()))
 				{
-					result.source += iw7::light_fit::level_in_air(*local.source, position) * local.source_brightness;
-					result.target += comworld::light_shape::get_level(*local.light, position, to_light) * local.target_brightness;
+					const auto image = static_cast<double>(comworld::get_image_level(local.index, position));
+					result.source += iw7::light_fit::level_in_air(*local.source, position) * local.source_brightness * image;
+					result.target += comworld::light_shape::get_level(*local.light, position, to_light) * local.target_brightness * image;
 				}
 			}
 

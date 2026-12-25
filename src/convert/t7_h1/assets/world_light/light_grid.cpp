@@ -43,10 +43,17 @@ namespace zonetool::t7::converter::h1::world_light
 			return result;
 		}
 
-		light_grid::palette_sh sample_light(const light_scene& scene, const vector3& position)
+		light_grid::palette_sh sample_light(const target::ComWorld* world, const light_scene& scene, const std::span<const std::uint16_t> lights,
+			const vector3& position)
 		{
 			direction_colors colors{};
 			scene.diffuse(position, get_directions(), colors);
+			for (const auto index : lights)
+			{
+				const auto to_light = normalize(to_vector(world->primaryLights[index].origin) - position);
+				surface_lights::add_light(world, index, scene, position, to_light, get_directions(), colors);
+			}
+
 			return to_palette(colors);
 		}
 
@@ -70,7 +77,7 @@ namespace zonetool::t7::converter::h1::world_light
 		float get_light_reach(const std::uint16_t index, const target::ComPrimaryLight& light, const vector3& position)
 		{
 			const auto to_light = normalize(to_vector(light.origin) - position);
-			return surface_lights::get_level(light, position, to_light) * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
+			return surface_lights::get_level(light, position, to_light) * get_luminance(to_vector(light.color)) * comworld::get_image_level(index, {position.x, position.y, position.z});
 		}
 
 		std::vector<std::uint16_t> find_lights(const target::ComWorld* com_world, const light_scene& scene, const vector3& position)
@@ -98,11 +105,6 @@ namespace zonetool::t7::converter::h1::world_light
 
 			for (const auto& light : order)
 			{
-				if (result.size() == 4)
-				{
-					break;
-				}
-
 				const auto& source = com_world->primaryLights[light.second];
 				if (!surface_lights::is_shadowed(source, scene, position, normalize(to_vector(source.origin) - position)))
 				{
@@ -110,7 +112,18 @@ namespace zonetool::t7::converter::h1::world_light
 				}
 			}
 
-			std::ranges::sort(result);
+			return result; // brightest first
+		}
+
+		voxel_light sample_voxel(const target::ComWorld* world, const light_scene& scene, const vector3& position)
+		{
+			auto lights = find_lights(world, scene, position);
+			const auto count = std::min<std::size_t>(lights.size(), 4);
+			voxel_light result{sample_light(world, scene, std::span(lights).subspan(count), position)};
+			result.has_baked_lights = lights.size() > count;
+			lights.resize(count);
+			std::ranges::sort(lights);
+			result.lights = std::move(lights);
 			return result;
 		}
 
@@ -251,6 +264,7 @@ namespace zonetool::t7::converter::h1::world_light
 			const auto layer_size = static_cast<std::size_t>(width) * grid.count()[1];
 			std::vector<unsigned int> colors(layer_size);
 			std::vector<light_grid::grid_sample> samples;
+			auto cut_voxels = 0u;
 			for (auto z = 0; z < grid.count()[2]; z++)
 			{
 				std::vector<std::optional<voxel_light>> layer(layer_size);
@@ -262,7 +276,7 @@ namespace zonetool::t7::converter::h1::world_light
 						if (grid.has_near_probe(voxel))
 						{
 							const auto position = grid.get_position(voxel);
-							layer[static_cast<std::size_t>(row) * width + x] = voxel_light{sample_light(scene, position), find_lights(com_world, scene, position)};
+							layer[static_cast<std::size_t>(row) * width + x] = sample_voxel(com_world, scene, position);
 						}
 					}
 				});
@@ -279,6 +293,7 @@ namespace zonetool::t7::converter::h1::world_light
 					const std::array neighbors{voxel[0] ? colors[i - 1] : 0, voxel[1] ? colors[i - width] : 0, lower_colors[i]};
 					colors[i] = palette.add(layer[i]->color, neighbors);
 
+					cut_voxels += layer[i]->has_baked_lights;
 					auto& sample = samples.emplace_back();
 					std::ranges::transform(grid.get_coordinates(voxel), sample.grid_pos, [](const int value) { return static_cast<unsigned short>(value); });
 					sample.value.color_index = colors[i];
@@ -288,10 +303,16 @@ namespace zonetool::t7::converter::h1::world_light
 				}
 			}
 
+			if (cut_voxels)
+			{
+				ZONETOOL_WARNING("light grid: %u of %zu voxels see more than 4 lights, the weakest are baked without shadows of moving objects", cut_voxels, samples.size());
+			}
+
 			return samples;
 		}
 
-		void light_model(gfxworld::placed_model& model, const std::vector<model_vertex>& vertices, const light_scene& scene, light_grid::palette_sh& color)
+		void light_model(const target::ComWorld* world, gfxworld::placed_model& model, const std::vector<model_vertex>& vertices, const light_scene& scene,
+			light_grid::palette_sh& color)
 		{
 			direction_colors sum{};
 			std::array<float, direction_count> weights{};
@@ -305,6 +326,11 @@ namespace zonetool::t7::converter::h1::world_light
 				const auto position = to_vector(model.origin) + rotate(model, vertex.position) * model.scale;
 				direction_colors light{};
 				scene.diffuse(position, get_directions(), light);
+				for (const auto index : model.baked_lights)
+				{
+					surface_lights::add_light(world, index, scene, position, normal, get_directions(), light);
+				}
+
 				for (auto k = 0u; k < direction_count; k++)
 				{
 					const auto facing = std::max(dot(normal, get_directions()[k]), 0.0f);
@@ -334,7 +360,7 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			color = to_palette(sum);
-			model.lighting.ambientLightingInfo.primaryLightWeight = facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
+			model.lighting.ambientLightingInfo.primaryLightWeight = !model.sees_sun ? model.light_visibility : facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
 		}
 
 		void light_models(gfxworld::world_build& build, const light_scene& scene, light_palette& palette)
@@ -352,7 +378,7 @@ namespace zonetool::t7::converter::h1::world_light
 			iw7::parallel_for(static_cast<std::uint32_t>(build.models.size()), [&](const std::uint32_t index, std::uint32_t)
 			{
 				auto& model = build.models[index];
-				light_model(model, vertices.at(model.model), scene, colors[index]);
+				light_model(comworld::get(build.source), model, vertices.at(model.model), scene, colors[index]);
 			});
 
 			for (auto i = 0u; i < build.models.size(); i++)
@@ -419,7 +445,7 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			const auto center = bounds.is_empty() ? to_vector(build.source.gfx_world->mins) : bounds.center();
-			return sample_light(scene, {center.x, center.y, bounds.is_empty() ? center.z : bounds.maxs.z});
+			return sample_light(nullptr, scene, {}, {center.x, center.y, bounds.is_empty() ? center.z : bounds.maxs.z});
 		}
 	}
 
