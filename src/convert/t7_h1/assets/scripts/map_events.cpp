@@ -26,6 +26,7 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 			"init", "main", "precache", "register", "setupminimap", // loading, minimap, client fields
 			"luiload", // menus
 			"connectpaths", "disconnectpaths", "add_ball_return_trigger",
+			"getnodesinradius", "setenablenode", "linktraversal", "unlinktraversal", // of BO3 nodes, aipaths makes its own graph
 		};
 
 		const std::unordered_set<std::string> bo3_dvars{"compassmaxrange", "phys_buoyancy", "phys_ragdoll_buoyancy"};

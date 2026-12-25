@@ -2560,6 +2560,11 @@ namespace zonetool::t7
 		char unknown34[0x24];
 	};
 
+	enum DestructibleStageFlags : std::uint32_t
+	{
+		DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT = 0x4, // 0x142375DB8
+	};
+
 	struct DestructibleStage
 	{
 		scr_string_t bones[5];

@@ -474,7 +474,6 @@ step_to( goal )
 			{
 				{"idle", "ai_zombie_base_idle_ad_v1"},
 				{"attack", "ai_zombie_base_ad_attack_v1"},
-				{"attack", "ai_zombie_base_ad_attack_v2"},
 				{"death", "ai_zombie_base_death_v1"},
 				{"death", "ai_zombie_base_death_v2"},
 			};

@@ -191,6 +191,19 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		return bones;
 	}
 
+	void make_root(const XModel* asset, target::XModel* new_asset, utils::memory::allocator& allocator)
+	{
+		new_asset->numBones = 1;
+		new_asset->numRootBones = 1;
+		new_asset->boneNames = allocator.allocate<target::scr_string_t>();
+		*new_asset->boneNames = static_cast<target::scr_string_t>(asset->boneNames[0]);
+		new_asset->partClassification = allocator.allocate<unsigned char>();
+		new_asset->baseMat = allocator.allocate<target::DObjAnimMat>();
+		new_asset->baseMat->quat[3] = 1.0f;
+		new_asset->baseMat->transWeight = 2.0f;
+		new_asset->boneInfo = allocator.allocate<target::XBoneInfo>();
+	}
+
 	void convert(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
 		const auto count = std::min(get_bone_count(asset), max_bones);

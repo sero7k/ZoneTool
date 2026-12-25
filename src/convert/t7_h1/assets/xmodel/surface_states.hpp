@@ -17,4 +17,6 @@ namespace zonetool::t7::converter::h1::xmodel::surface_states
 	void separate_rigid(zonetool::iw7::XModelSurfs* surfs); // BO3 can store the bones of a surface as lists and as weights
 	bool split(zonetool::iw7::XModelSurfs* surfs, std::vector<const Material*>& materials, std::vector<float>& mip_radii, const std::vector<unsigned int>& states,
 		utils::memory::allocator& allocator); // H1 skips a surface when one of its bones is hidden (1.4 0x1405B47D7)
+	bool take_out(zonetool::iw7::XModelSurfs* surfs, std::vector<const Material*>& materials, std::vector<float>& mip_radii, const std::vector<unsigned int>& states,
+		const float* origin, utils::memory::allocator& allocator); // keeps the bones with state 1, on one bone at the origin
 }
