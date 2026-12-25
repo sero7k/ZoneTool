@@ -115,37 +115,57 @@ namespace zonetool::iw7::converter::h1::xsurface
 
 		void convert_blend_verts(const XSurface* surface, target::XSurface* new_surface, utils::memory::allocator& allocator)
 		{
-			std::size_t blend_size = 0;
-			for (auto bone_count = 1u; bone_count <= 8; bone_count++)
+			if (!surface->blendVerts)
 			{
-				new_surface->blendVertCounts[bone_count - 1] = static_cast<short>(surface->blendVertCounts[bone_count - 1]);
-				blend_size += surface->blendVertCounts[bone_count - 1] * (bone_count * 2 - 1);
+				return;
 			}
 
-			if (!blend_size || !surface->blendVerts)
+			std::array<std::vector<unsigned short>, 8> levels;
+			const auto* in = surface->blendVerts;
+			for (auto bone_count = 1u; bone_count <= 8; bone_count++)
+			{
+				for (auto i = 0; i < surface->blendVertCounts[bone_count - 1]; i++)
+				{
+					auto new_bone_count = bone_count;
+					while (new_surface->blendVertCounts[new_bone_count - 1] == std::numeric_limits<short>::max()) // signed (sp 0x1E1023)
+					{
+						new_bone_count++;
+					}
+
+					auto& out = levels[new_bone_count - 1];
+					const auto first_bone = static_cast<unsigned short>(*in++ * 64);
+					out.push_back(first_bone);
+					for (auto bone = 1u; bone < bone_count; bone++)
+					{
+						out.push_back(static_cast<unsigned short>(*in++ * 64));
+						out.push_back(*in++);
+					}
+
+					for (auto bone = bone_count; bone < new_bone_count; bone++)
+					{
+						out.push_back(first_bone);
+						out.push_back(0);
+					}
+
+					new_surface->blendVertCounts[new_bone_count - 1]++;
+					in++;
+				}
+			}
+
+			std::vector<unsigned short> blend_verts;
+			for (const auto& level : levels)
+			{
+				blend_verts.insert(blend_verts.end(), level.begin(), level.end());
+			}
+
+			if (blend_verts.empty())
 			{
 				return;
 			}
 
 			new_surface->blendVertsTable = allocator.allocate_array<target::BlendVertsUnknown>(surface->vertCount);
-			new_surface->blendVerts = allocator.allocate_array<unsigned short>(blend_size);
-			const auto* in = surface->blendVerts;
-			auto* out = new_surface->blendVerts;
-			for (auto bone_count = 1u; bone_count <= 8; bone_count++)
-			{
-				for (auto i = 0; i < surface->blendVertCounts[bone_count - 1]; i++)
-				{
-					*out++ = static_cast<unsigned short>(*in++ * 64);
-					for (auto bone = 1u; bone < bone_count; bone++)
-					{
-						*out++ = static_cast<unsigned short>(*in++ * 64);
-						*out++ = *in++;
-					}
-
-					in++;
-				}
-			}
-
+			new_surface->blendVerts = allocator.allocate_array<unsigned short>(blend_verts.size());
+			std::ranges::copy(blend_verts, new_surface->blendVerts);
 			generate_blend_verts_table(new_surface);
 		}
 
