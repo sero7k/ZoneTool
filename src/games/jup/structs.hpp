@@ -1868,12 +1868,8 @@ namespace zonetool::jup
 	struct pathlink_s
 	{
 		float fDist;
-		unsigned short nodeNum;
-		char disconnectCount;
-		char negotiationLink;
-		char flags;
-		char ubBadPlaceCount[3];
-		unsigned int unknownC;
+		unsigned int nodeNum;
+		char unknown8[8];
 	}; assert_sizeof(pathlink_s, 0x10);
 
 	union PathNodeParentUnion
@@ -1884,9 +1880,9 @@ namespace zonetool::jup
 
 	struct tacpoint_ref_t
 	{
-		unsigned short m_PointID;
+		unsigned int m_PointID;
 		char m_GraphIDPlusOne;
-	};
+	}; assert_sizeof(tacpoint_ref_t, 0x8);
 
 	struct pathnode_constant_t
 	{
@@ -1902,9 +1898,8 @@ namespace zonetool::jup
 		vec3_t angles;
 		PathNodeParentUnion parent;
 		float minUseDistSq;
-		unsigned short wOverlapNode[2];
+		unsigned int overlapNode[2];
 		tacpoint_ref_t tacpointRef;
-		char unknown48[8];
 		pathlink_s* Links;
 		unsigned short totalLinkCount;
 		unsigned short type;
@@ -1948,6 +1943,12 @@ namespace zonetool::jup
 		pathnode_tree_t* nodeTree;
 	}; assert_sizeof(PathDynamicNodeGroup, 0x18);
 
+	struct PathNodeRange
+	{
+		unsigned int first;
+		unsigned int count;
+	};
+
 	struct PathData
 	{
 		XHash name;
@@ -1957,7 +1958,11 @@ namespace zonetool::jup
 		unsigned int unknown18Count;
 		unsigned int unknown1C;
 		pathnode_t* unknown20;
-		char unknown28[0x14];
+		PathNodeRange unknown28;
+		PathNodeRange unknown30;
+		bool unknown38;
+		bool parentIndexResolved;
+		unsigned short version;
 		int nodeTreeCount;
 		pathnode_tree_t* nodeTree;
 		int unknown48Count;
@@ -1970,7 +1975,12 @@ namespace zonetool::jup
 		int unknown70Count;
 		unsigned int unknown74;
 		unsigned short* unknown78;
-		char unknown80[0x20];
+		unsigned int fixedNodeCount;
+		unsigned int maxDynamicSpawnedNodeCount;
+		unsigned int ttlosSize;
+		unsigned int unknown8C;
+		XHash ttlos;
+		char unknown98[8];
 		unsigned int* unknownA0;
 		int unknownA8Count;
 		unsigned int unknownAC;
@@ -2249,7 +2259,9 @@ namespace zonetool::jup
 
 	struct tacpoint_t
 	{
-		char unknown0[0x30];
+		vec3_t m_Pos;
+		char unknownC[0x20];
+		int m_NextPoint;
 	}; assert_sizeof(tacpoint_t, 0x30);
 
 	struct TacVisGraphEntry
@@ -2275,7 +2287,10 @@ namespace zonetool::jup
 
 	struct tacpoint_search_node_t
 	{
-		char unknown0[0x20];
+		vec3_t m_MidPoint;
+		vec3_t m_HalfSize;
+		int m_PointListRoot;
+		unsigned int unknown1C;
 		tacpoint_search_node_t** m_ChildNodes;
 	}; assert_sizeof(tacpoint_search_node_t, 0x28);
 
@@ -2955,8 +2970,11 @@ namespace zonetool::jup
 	struct GfxDecalVolume
 	{
 		vec3_t origin;
-		char unknownC[0xC];
-		char unknown18[0x18];
+		unsigned int packedRotation; // 10, 10, 9 bits
+		unsigned int packedHalfSize;
+		unsigned int unknown14;
+		unsigned short uvTransform[6];
+		unsigned int unknown24[3];
 	}; assert_sizeof(GfxDecalVolume, 0x30);
 
 	struct GfxTransientDecalVolumes
@@ -3300,6 +3318,12 @@ namespace zonetool::jup
 		unsigned int size;
 		unsigned int flags;
 	}; assert_sizeof(SndAssetData, 0x10);
+
+	enum SndLoadType : unsigned char
+	{
+		SND_LOAD_TYPE_LOADED = 1,
+		SND_LOAD_TYPE_STREAMED = 8,
+	};
 
 	struct SndAsset
 	{
@@ -4646,7 +4670,7 @@ namespace zonetool::jup
 		float unknownBC;
 		float unknownC0;
 		float unknownC4;
-		float unknownC8;
+		unsigned int unknownC8;
 		unsigned short fadeMsec;
 		unsigned short loopFadeMsec;
 		unsigned short maxDurationDsec;
@@ -5212,7 +5236,9 @@ namespace zonetool::jup
 		char unknown38[0x18];
 		unsigned short unknown50[6];
 		unsigned int flags;
-		vec3_t colorTint;
+		unsigned int packedColorTint;
+		unsigned int unknown64;
+		unsigned int unknown68;
 		float alphaDissolveParms;
 		unsigned short emissiveScale;
 		unsigned short unknown72;
@@ -6035,6 +6061,12 @@ namespace zonetool::jup
 
 	enum MaterialUnknown10 : std::uint32_t
 	{
+		MATERIAL_UNKNOWN10_VERTEX_BLEND = 0x2,
+		MATERIAL_UNKNOWN10_GPU_PARTICLE = 0x8000,
+		MATERIAL_UNKNOWN10_LIT = 0x10000,
+		MATERIAL_UNKNOWN10_MODEL = 0x80000,
+		MATERIAL_UNKNOWN10_WORLD = 0x200000,
+		MATERIAL_UNKNOWN10_EFFECT = 0x400000,
 		MATERIAL_UNKNOWN10_DECAL_VOLUME = 0x800000,
 	};
 
@@ -6520,10 +6552,29 @@ namespace zonetool::jup
 
 	struct XAnimDynamicBoneProperties
 	{
-		char unknown0[0x100];
+		unsigned int boneName;
+		int parentDynamicBoneIndex;
+		int dynamicBoneChainRootIndex;
+		float chainLength;
+		float invMass;
+		vec3_t centerOfMass;
+		float invInertiaTensor;
+		vec3_t twistAxis;
+		float minTwistAngle;
+		float maxTwistAngle;
+		char unknown38[0x34];
+		vec4_t localBasePoseQuat;
+		vec3_t localBasePoseTrans;
+		char unknown88[0x20];
+		char unknownA8[0x10];
+		unsigned char unknownB8[2];
+		unsigned char unknownBA[0xA];
+		char unknownC4[0x3C];
 		XAnimDynamicBoneNoise noise;
 		char unknown1A8[0x10];
 	}; assert_sizeof(XAnimDynamicBoneProperties, 0x1B8);
+	assert_offsetof(XAnimDynamicBoneProperties, localBasePoseTrans, 0x7C);
+	assert_offsetof(XAnimDynamicBoneProperties, unknownB8, 0xB8);
 	assert_offsetof(XAnimDynamicBoneProperties, noise.translation.axis, 0x110);
 	assert_offsetof(XAnimDynamicBoneProperties, noise.rotation.axis, 0x160);
 
@@ -6947,13 +6998,18 @@ namespace zonetool::jup
 		ParticleEmitterDef* emitterDefs;
 		int version;
 		int numEmitters;
-		char unknown18[0x22];
+		char unknown18[0x14];
+		float unknown2C;
+		float sunDistance;
+		int preRollMSec;
+		unsigned short unknown38;
 		unsigned short numScriptStrings;
 		scr_string_t* scriptStrings;
 		char unknown48[8];
 		ParticleSystemGraph graph;
 	}; assert_sizeof(ParticleSystemDef, 0x80);
 	assert_offsetof(ParticleSystemDef, numEmitters, 0x14);
+	assert_offsetof(ParticleSystemDef, sunDistance, 0x30);
 	assert_offsetof(ParticleSystemDef, numScriptStrings, 0x3A);
 	assert_offsetof(ParticleSystemDef, graph, 0x50);
 
@@ -7053,30 +7109,37 @@ namespace zonetool::jup
 		unsigned int groupIDs[4];
 		ParticleFloatRange emitByDistanceDensity;
 		unsigned int m_dataFlags;
-		char unknown8C[0xB];
+		char unknown8C[0x8];
+		unsigned char drawClass;
+		unsigned char unknown95;
+		char unknown96;
 		unsigned char numUnknown98;
 		unsigned int* unknown98;
 		unsigned int* unknownA0;
 		int numUnknownA0;
-		char unknownAC[0x14];
+		unsigned int unknownAC;
+		float unknownB0;
+		char unknownB4[0xC];
 	}; assert_sizeof(ParticleEmitterDef, 0xC0);
+	assert_offsetof(ParticleEmitterDef, unknownB0, 0xB0);
 	assert_offsetof(ParticleEmitterDef, fadeCurveDef, 0x50);
 
 	enum ParticleElementType : std::uint32_t
 	{
-		PARTICLE_ELEMENT_TYPE_BILLBOARD_SPRITE = 0x0,
-		PARTICLE_ELEMENT_TYPE_BEAM = 0x1,
-		PARTICLE_ELEMENT_TYPE_DECAL = 0x2,
-		PARTICLE_ELEMENT_TYPE_FLARE = 0x3,
-		PARTICLE_ELEMENT_TYPE_GEO_TRAIL = 0x4,
-		PARTICLE_ELEMENT_TYPE_LIGHT_OMNI = 0x5,
-		PARTICLE_ELEMENT_TYPE_LIGHT_SPOT = 0x6,
-		PARTICLE_ELEMENT_TYPE_MODEL = 0x7,
-		PARTICLE_ELEMENT_TYPE_ORIENTED_SPRITE = 0x8,
-		PARTICLE_ELEMENT_TYPE_RUNNER = 0x9,
-		PARTICLE_ELEMENT_TYPE_TAIL = 0xA,
-		PARTICLE_ELEMENT_TYPE_VECTOR_FIELD = 0xB,
-		PARTICLE_ELEMENT_TYPE_VOLUMETRIC = 0xC,
+		PARTICLE_ELEMENT_TYPE_BILLBOARD_SPRITE = 0,
+		PARTICLE_ELEMENT_TYPE_BEAM = 1,
+		PARTICLE_ELEMENT_TYPE_DECAL = 2,
+		PARTICLE_ELEMENT_TYPE_FLARE = 4,
+		PARTICLE_ELEMENT_TYPE_GEO_TRAIL = 5,
+		PARTICLE_ELEMENT_TYPE_LIGHT_OMNI = 7,
+		PARTICLE_ELEMENT_TYPE_LIGHT_SPOT = 8,
+		PARTICLE_ELEMENT_TYPE_MAYHEM = 9,
+		PARTICLE_ELEMENT_TYPE_MODEL = 10,
+		PARTICLE_ELEMENT_TYPE_ORIENTED_SPRITE = 11,
+		PARTICLE_ELEMENT_TYPE_RUNNER = 12,
+		PARTICLE_ELEMENT_TYPE_TAIL = 13,
+		PARTICLE_ELEMENT_TYPE_VECTOR_FIELD = 14,
+		PARTICLE_ELEMENT_TYPE_VOLUMETRIC = 15,
 	};
 
 	enum ParticleStateDefFlags : std::uint64_t
@@ -8583,7 +8646,19 @@ namespace zonetool::jup
 	struct ScriptableEventSoundDef
 	{
 		ScriptableEventBaseDef* base;
-		char unknown8[0x30];
+		char unknown8[2];
+		bool unknownA;
+		bool unknownB;
+		bool unknownC;
+		bool unknownD;
+		char unknownE[2];
+		float unknown10;
+		float unknown14;
+		float unknown18;
+		float unknown1C;
+		char unknown20[8];
+		std::uint64_t soundAlias;
+		char unknown30[8];
 		MaterialSfxTable* materialSfxTable;
 		char unknown40[0x10];
 	}; assert_sizeof(ScriptableEventSoundDef, 0x50);
@@ -9088,9 +9163,15 @@ namespace zonetool::jup
 		unsigned char serverInstancedPartCount;
 		unsigned char serverControlledPartCount;
 		unsigned char* serverParts;
-		char unknown50[0x11];
+		unsigned char unknown50[4];
+		unsigned int maxNumDynEntPartsBase;
+		unsigned int unknown58;
+		unsigned short eventStreamSizeRequiredServer;
+		unsigned short eventStreamSizeRequiredClient;
+		unsigned char usablePartCount;
 		unsigned char numUnknown38;
-		char unknown62[6];
+		char unknown62[2];
+		unsigned int ffMemCost;
 		scr_string_t animationTreeName;
 		char unknown6C[0x20];
 		unsigned int numXModels;
@@ -12578,9 +12659,17 @@ namespace zonetool::jup
 		unsigned char* unknown10;
 	}; assert_sizeof(GfxWorldUnknown5CE0, 0x18);
 
+	struct GfxWorldUnknown5708Entry
+	{
+		char unknown0[0x50];
+		unsigned int bufferSize;
+		char unknown54[0x14];
+	}; assert_sizeof(GfxWorldUnknown5708Entry, 0x68);
+
 	struct GfxWorldUnknown5708
 	{
-		char unknown0[0x4F8];
+		GfxWorldUnknown5708Entry unknown0[12];
+		char unknown4E0[0x18];
 		unsigned int unknown4F8;
 		char unknown4FC[0x4];
 		unsigned char* unknown500;
@@ -12620,7 +12709,8 @@ namespace zonetool::jup
 		unsigned char* unknown5C0;
 		GfxWorldUnknown5CE0 unknown5C8;
 		GfxWorldUnknown5CE0 unknown5E0[11];
-		char unknown6E8[0x18];
+		unsigned short unknown6E8[11];
+		char unknown6FE[0x2];
 	}; assert_sizeof(GfxWorldUnknown5708, 0x700);
 
 	struct GfxWorldUnknown5E50Entry
@@ -12665,6 +12755,15 @@ namespace zonetool::jup
 		std::uint64_t unknown30;
 		unsigned char* unknown38;
 	}; assert_sizeof(GfxWorldUnknown1358, 0x40);
+
+	struct GfxWorldShadowCasterRange
+	{
+		unsigned short smodelCollectionCount;
+		unsigned short surfaceCount;
+		unsigned int firstSmodelCollection;
+		unsigned int firstSurface;
+		char unknownC[0x8];
+	}; assert_sizeof(GfxWorldShadowCasterRange, 0x14);
 
 	struct GfxWorldUnknown13A0
 	{
@@ -13024,8 +13123,8 @@ namespace zonetool::jup
 		unsigned int unknownC;
 		FxGlassGlobals glassGlob;
 		FxGlassSystem glassSys;
+		char unknownC0[0xC];
 		unsigned int transientZoneCount;
-		char unknownC4[0xC];
 		FxWorldTransientZone* transientZones[1536];
 		char unknown30D0[0xC8];
 	}; assert_sizeof(FxWorld, 0x3198);
@@ -14141,13 +14240,38 @@ namespace zonetool::jup
 		char* unknown58;
 	}; assert_sizeof(MapEntsUnknown218Record60, 0x60);
 
+	struct WaterWaveLayer
+	{
+		bool enabled;
+		bool unknown1;
+		unsigned char layerIndex;
+		float unknown4[2];
+		float angle;
+		float unknown10;
+		float unknown14;
+		float unknown18[4];
+		float remapMin;
+		float remapMax;
+		float remapOutput;
+		float unknown34[2];
+		float angleDegrees;
+	}; assert_sizeof(WaterWaveLayer, 0x40);
+
+	enum WaterBodyType : unsigned int
+	{
+		WATER_BODY_TILES = 0,
+		WATER_BODY_MESH = 1,
+	};
+
 	struct MapEntsUnknown218
 	{
 		const char* unknown0;
 		char unknown8[0x10];
 		const char* unknown18;
 		const char* unknown20;
-		char unknown28[0xC];
+		unsigned int unknown28;
+		unsigned int unknown2C;
+		WaterBodyType waterBodyType;
 		unsigned int unknown34;
 		unsigned int* unknown38;
 		unsigned int unknown40;
@@ -14223,6 +14347,45 @@ namespace zonetool::jup
 		unsigned int* unknown28;
 		unsigned int* unknown30;
 	}; assert_sizeof(MapEntsUnknownB70, 0x38);
+
+	struct GfxWaterParticleLayer
+	{
+		char unknown0[0x10];
+		char unknown10[0x10];
+		char unknown20[0x8];
+		char unknown28[0x20];
+	}; assert_sizeof(GfxWaterParticleLayer, 0x48);
+
+	struct GfxWaterDynamics
+	{
+		unsigned int flags;
+		unsigned int waveCount;
+		char unknown8[0xC];
+		unsigned int unknown14;
+		vec3_t baseColor;
+		char unknown24[0xC0];
+		GfxWaterParticleLayer particleLayers[4];
+		char unknown204[0x44];
+		char unknown248[0x4];
+		char unknown24C[0x1C];
+		char unknown268[0x5C];
+		char unknown2C4[0x8];
+		char unknown2CC[0x4C];
+		char unknown318[0x8];
+		char unknown320[0x20];
+		char unknown340[0x20];
+		char unknown360[0x4C];
+		char unknown3AC[0x8];
+	}; assert_sizeof(GfxWaterDynamics, 0x3B4);
+
+	struct GfxWaterRawMesh
+	{
+		unsigned int firstIndex;
+		unsigned int indexCount;
+		unsigned short tileIndex;
+		unsigned short bodyIndex;
+		Bounds bounds;
+	}; assert_sizeof(GfxWaterRawMesh, 0x24);
 
 	struct MapEnts
 	{
@@ -14318,11 +14481,11 @@ namespace zonetool::jup
 		unsigned int unknown8C0;
 		unsigned int unknown8C4;
 		char unknown8C8[0x4];
-		unsigned int unknown8CC;
+		unsigned int waterRawMeshCount;
 		unsigned int unknown8D0;
 		unsigned int unknown8D4;
-		char* unknown8D8;
-		char* unknown8E0;
+		GfxWaterDynamics* waterDynamics;
+		vec2_t* waterMaxDisplacement;
 		char* unknown8E8;
 		char* unknown8F0;
 		unsigned short* unknown8F8;
@@ -14330,7 +14493,7 @@ namespace zonetool::jup
 		char* unknown908;
 		char* unknown910;
 		MapEntsUnknown218 unknown918;
-		char* unknownB30;
+		GfxWaterRawMesh* waterRawMeshes;
 		char* unknownB38;
 		char* unknownB40;
 		unsigned short* unknownB48;
@@ -14344,7 +14507,7 @@ namespace zonetool::jup
 	assert_offsetof(MapEnts, effects, 0x690);
 	assert_offsetof(MapEnts, mayhems, 0x788);
 	assert_offsetof(MapEnts, unknown858, 0x858);
-	assert_offsetof(MapEnts, unknown8D8, 0x8D8);
+	assert_offsetof(MapEnts, waterDynamics, 0x8D8);
 	assert_offsetof(MapEnts, unknown918, 0x918);
 
 	struct StaticModelCollisionInstance
@@ -18072,6 +18235,14 @@ namespace zonetool::jup
 		GfxImage** images;
 	}; assert_sizeof(WaterWorldTile, 0x40);
 
+	struct GfxWaterTile
+	{
+		char unknown0[0x20];
+		int unknown20[7];
+		unsigned int bodyMaskSlices[8];
+		char unknown5C[0x38];
+	}; assert_sizeof(GfxWaterTile, 0x94);
+
 	struct WaterWorld
 	{
 		char unknown0[0x2C];
@@ -18086,7 +18257,7 @@ namespace zonetool::jup
 		char* unknown50;
 		GfxImage** unknown58;
 		GfxImage** unknown60;
-		char* unknown68;
+		GfxWaterTile* waterTiles;
 		char unknown70[8];
 		unsigned int* unknown78;
 		char unknown80[8];
@@ -18123,7 +18294,15 @@ namespace zonetool::jup
 	struct WaterVis
 	{
 		XHash name;
-		char unknown8[0x178];
+		char unknown8[0x48];
+		float unknown50;
+		float unknown54;
+		char unknown58[0x64];
+		unsigned int unknownBC;
+		unsigned char unknownC0;
+		unsigned char unknownC1[6];
+		unsigned char unknownC7;
+		char unknownC8[0xB8];
 		GfxImage* images[7];
 		FxCombinedDef effects[3];
 		char unknown1D0[0x10];

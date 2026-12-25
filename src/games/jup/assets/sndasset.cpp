@@ -8,6 +8,14 @@ namespace zonetool::jup
 	{
 		walk_snd_asset_data(walk, asset.data);
 		walk.array(asset.unknown28, asset.unknown28Size, 0);
+
+		if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+		{
+			if (asset.loadType == SND_LOAD_TYPE_STREAMED)
+			{
+				xpak::add_build_entry(*reinterpret_cast<const std::uint64_t*>(asset.unknown18));
+			}
+		}
 	}
 
 	template <typename Walk>

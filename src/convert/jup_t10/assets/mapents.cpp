@@ -313,6 +313,7 @@ namespace zonetool::jup::converter::t10::mapents
 			{
 				const auto def = allocator.allocate<target::ScriptBrushModelDef>();
 				def->name = target::xhash(std::format("{}_brushmodel_{}", map_name, i));
+				def->navObstacleIdx = 0xFFFF;
 				result[i] = def;
 
 				const auto submodel = i + 1;
@@ -322,8 +323,7 @@ namespace zonetool::jup::converter::t10::mapents
 					def->physicsAsset = physics_reference(cmodel.physicsAsset, allocator);
 					std::memcpy(def->midPoint, cmodel.bounds.midPoint, sizeof(def->midPoint));
 					std::memcpy(def->halfSize, cmodel.bounds.halfSize, sizeof(def->halfSize));
-					def->unknown78 = cmodel.physicsShapeOverrideIdx;
-					def->unknown7A = cmodel.navObstacleIdx;
+					def->navObstacleIdx = cmodel.navObstacleIdx;
 				}
 
 				def->unknown7C = submodel + 1;
@@ -565,7 +565,11 @@ namespace zonetool::jup::converter::t10::mapents
 		void convert_scriptables(const MapEntsUnknown3C0& src, target::MapEntsScriptables& dst, utils::memory::allocator& allocator)
 		{
 			dst.instanceCount = src.instanceCount;
-			std::memcpy(dst.unknown4 + 0x04, &src.serverInstanceCount, 0x28); // serverInstanceCount, serverFixedPartCount, unknown20, serverUsablePartCount, physicsLimits[6]
+			dst.serverInstanceCount = src.serverInstanceCount;
+			dst.serverFixedPartCount = src.serverFixedPartCount;
+			dst.unknown10 = src.unknown20;
+			dst.serverUsablePartCount = src.serverUsablePartCount;
+			std::memcpy(dst.physicsLimits, src.physicsLimits, sizeof(dst.physicsLimits));
 
 			if (src.instances && src.instanceCount)
 			{
@@ -589,20 +593,20 @@ namespace zonetool::jup::converter::t10::mapents
 					di.script_noteworthy = si.script_noteworthy;
 					di.unknown48 = si.unknown38;
 					std::memcpy(di.unknown4C, &si.unknown3C, 4);
-					const auto u50 = static_cast<std::uint16_t>(si.unknown40 & 0xFFFFu);
+					const auto u50 = static_cast<std::uint16_t>(si.unknown40 >> 16);
 					const auto decal_list_index = static_cast<std::uint16_t>(si.unknown44 & 0xFFFFu);
-					const std::uint16_t u54 = 0;
-					const auto u56 = static_cast<std::uint16_t>((si.unknown44 >> 16) & 0xFFFFu);
+					std::uint16_t u4e{};
+					std::memcpy(&u4e, di.unknown4C + 0x02, sizeof(u4e));
+					const auto u56 = static_cast<std::uint16_t>((si.unknown44 >> 16) | (u4e ? 0u : 0x0800u));
 					std::memcpy(di.unknown4C + 0x04, &u50, 2);
 					std::memcpy(di.unknown4C + 0x06, &decal_list_index, 2);
-					std::memcpy(di.unknown4C + 0x08, &u54, 2);
-					std::memcpy(di.unknown4C + 0x0A, &u56, 2);
+					di.unknown54 = static_cast<unsigned int>(u56) << 16;
 					di.unknown58 = nullptr;
 				}
 			}
 
 			dst.unknown100 = src.unknown170;
-			dst.unknownF8 = copy_bytes(src.unknown168, 0xC * src.unknown170, allocator);
+			dst.unknownF8 = reinterpret_cast<target::MapEntsScriptableLimits*>(copy_bytes(src.unknown168, 0xC * src.unknown170, allocator));
 		}
 
 		void dump_game_objects(const MapEnts* asset, const std::string& map_name, utils::memory::allocator& allocator)
@@ -736,6 +740,141 @@ namespace zonetool::jup::converter::t10::mapents
 			add_csv_row(target::type_to_string(target::ASSET_TYPE_MAP_FX_OBJECTS), target::get_asset_name(target::ASSET_TYPE_MAP_FX_OBJECTS, result));
 		}
 
+		const WaterVis* find_water_vis(const MapEnts* asset, const unsigned int body)
+		{
+			if (!asset->waterVis || !asset->unknown8A0 || asset->unknown8A0[body] >= asset->waterVisCount)
+			{
+				return nullptr;
+			}
+
+			const auto* vis = asset->waterVis[asset->unknown8A0[body]];
+			return vis ? static_cast<const WaterVis*>(db_find_asset(ASSET_TYPE_WATERVIS, xhash_name(vis->name))) : nullptr;
+		}
+
+		target::GfxWaterDynamics* convert_water_dynamics(const MapEnts* asset, utils::memory::allocator& allocator)
+		{
+			if (!asset->waterDynamics || !asset->unknown890)
+			{
+				return nullptr;
+			}
+
+			const auto result = allocator.allocate_array<target::GfxWaterDynamics>(asset->unknown890);
+			for (auto i = 0u; i < asset->unknown890; i++)
+			{
+				const auto& source = asset->waterDynamics[i];
+				auto& converted = result[i];
+
+				converted.flags = source.flags | target::WATER_DYNAMICS_FLAG_UNKNOWN_800 | target::WATER_DYNAMICS_FLAG_UNKNOWN_1000;
+				if (asset->unknown808 && i < asset->unknown800 && asset->unknown808[i].waterBodyType == WATER_BODY_MESH)
+				{
+					converted.flags |= target::WATER_DYNAMICS_FLAG_BODY_MASK_WEIGHT;
+				}
+
+				const auto* vis = find_water_vis(asset, i);
+				if (vis && vis->unknownBC == 1)
+				{
+					converted.flags |= target::WATER_DYNAMICS_FLAG_UNKNOWN_10;
+				}
+
+				converted.waveCount = source.waveCount;
+				std::memcpy(converted.unknown8, source.unknown8, sizeof(converted.unknown8));
+				converted.unknown14 = source.unknown14;
+				std::memcpy(converted.baseColor, source.baseColor, sizeof(converted.baseColor));
+				std::memcpy(converted.unknown30, source.unknown24, sizeof(converted.unknown30));
+				for (auto j = 0u; j < std::size(converted.particleLayers); j++)
+				{
+					const auto& layer = source.particleLayers[j];
+					auto& converted_layer = converted.particleLayers[j];
+					std::memcpy(converted_layer.unknown0, layer.unknown0, sizeof(converted_layer.unknown0));
+					std::memcpy(converted_layer.unknown10, layer.unknown20, sizeof(converted_layer.unknown10));
+					std::memcpy(converted_layer.unknown18, layer.unknown28, sizeof(converted_layer.unknown18));
+				}
+
+				if (asset->waterMaxDisplacement)
+				{
+					std::memcpy(converted.maxDisplacement, asset->waterMaxDisplacement[i], sizeof(converted.maxDisplacement));
+				}
+
+				std::memcpy(converted.unknown1E0, source.unknown204, sizeof(converted.unknown1E0));
+				std::memcpy(converted.unknown224, source.unknown24C, sizeof(converted.unknown224));
+				converted.unknown238 = 0.2f; // TODO: stock T10 value
+				std::memcpy(converted.unknown23C, source.unknown24C + 0x18, sizeof(converted.unknown23C));
+				std::ranges::fill(converted.unknown240, 1.0f);
+				std::memcpy(converted.unknown24C, source.unknown268, sizeof(converted.unknown24C));
+				std::memcpy(converted.unknown2A8, source.unknown2CC, sizeof(converted.unknown2A8));
+				std::memcpy(converted.unknown2F4, source.unknown320, sizeof(converted.unknown2F4));
+				std::memcpy(converted.unknown320, source.unknown340, sizeof(converted.unknown320));
+				std::memcpy(converted.unknown390, source.unknown3AC, sizeof(converted.unknown390));
+			}
+
+			return result;
+		}
+
+		target::GfxWaterRawMesh* convert_water_raw_meshes(const MapEnts* asset, const std::string& map_name, utils::memory::allocator& allocator)
+		{
+			if (!asset->waterRawMeshes || !asset->waterRawMeshCount)
+			{
+				return nullptr;
+			}
+
+			const auto count = asset->waterRawMeshCount;
+			const auto result = allocator.allocate_array<target::GfxWaterRawMesh>(count);
+			static_assert(sizeof(target::GfxWaterRawMesh) == sizeof(GfxWaterRawMesh));
+			std::memcpy(result, asset->waterRawMeshes, count * sizeof(target::GfxWaterRawMesh));
+
+			for (auto body = 0u; asset->unknown808 && body < asset->unknown800; body++)
+			{
+				if (asset->unknown808[body].waterBodyType != WATER_BODY_MESH)
+				{
+					continue;
+				}
+
+				target::GfxWaterRawMesh* first{};
+				vec3_t mins{};
+				vec3_t maxs{};
+				for (auto i = 0u; i < count; i++)
+				{
+					const auto& mesh = asset->waterRawMeshes[i];
+					if (mesh.bodyIndex != body)
+					{
+						continue;
+					}
+
+					const auto is_first = !first;
+					if (is_first)
+					{
+						first = &result[i];
+						first->tileIndex = 0;
+					}
+					else if (mesh.firstIndex != first->firstIndex + first->indexCount)
+					{
+						ZONETOOL_WARNING("mapents \"%s\": the raw meshes of water body %u are not contiguous", map_name.data(), body);
+						break;
+					}
+					else
+					{
+						first->indexCount += mesh.indexCount;
+					}
+
+					for (auto axis = 0u; axis < 3; axis++)
+					{
+						const auto low = mesh.bounds.midPoint[axis] - mesh.bounds.halfSize[axis];
+						const auto high = mesh.bounds.midPoint[axis] + mesh.bounds.halfSize[axis];
+						mins[axis] = is_first ? low : std::min(mins[axis], low);
+						maxs[axis] = is_first ? high : std::max(maxs[axis], high);
+					}
+				}
+
+				for (auto axis = 0u; first && axis < 3; axis++)
+				{
+					first->bounds.midPoint[axis] = (mins[axis] + maxs[axis]) * 0.5f;
+					first->bounds.halfSize[axis] = (maxs[axis] - mins[axis]) * 0.5f;
+				}
+			}
+
+			return result;
+		}
+
 		target::MapEnts* convert(const MapEnts* asset, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto result = allocator.allocate<target::MapEnts>();
@@ -786,7 +925,9 @@ namespace zonetool::jup::converter::t10::mapents
 				std::memcpy(dst.unknown8, src.unknown8, sizeof(dst.unknown8));
 				dst.unknown18 = src.unknown18 ? allocator.duplicate_string(src.unknown18) : nullptr;
 				dst.unknown20 = src.unknown20 ? allocator.duplicate_string(src.unknown20) : nullptr;
-				std::memcpy(dst.unknown28, src.unknown28, sizeof(dst.unknown28));
+				dst.unknown28 = src.unknown28;
+				dst.unknown2C = src.unknown2C;
+				dst.waterBodyType = static_cast<target::WaterBodyType>(src.waterBodyType);
 
 				dst.unknown34 = src.unknown34;
 				dst.unknown38 = copy_array(src.unknown38, src.unknown34, allocator);
@@ -936,56 +1077,7 @@ namespace zonetool::jup::converter::t10::mapents
 
 				result->unknown630 = asset->unknown890;
 				result->unknown640 = copy_array(asset->unknown8A0, asset->unknown890, allocator);
-				if (asset->unknown8D8 && asset->unknown890)
-				{
-					static constexpr std::uint32_t t10_water_body_defaults[230] = {
-						0x0000187Cu, 0x00000005u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000004u, 0x00000000u, 0x00000000u,
-						0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3D58846Eu, 0x3F666666u, 0x00000000u, 0x3DA75F73u,
-						0x3E20A0B2u, 0x3E1505BAu, 0x3F5DEF7Eu, 0x3EC82CA7u, 0x3ED23989u, 0x00000000u, 0x00000000u, 0x3F800000u,
-						0x3D000000u, 0x3ACDE16Au, 0x40B00000u, 0x3E30EDB7u, 0x406EF94Au, 0xB33BBD2Eu, 0x3F800000u, 0x00000000u,
-						0x3B268CCEu, 0x40B00000u, 0x3E8F2101u, 0x4093B41Au, 0xBF2FA02Eu, 0x3F3A41C1u, 0x00000000u, 0x3B86A88Au,
-						0x40B00000u, 0x3EE771ADu, 0x40B6AF4Au, 0x3F3AC4D1u, 0x3F2F14C6u, 0x00000000u, 0x3BDA11E4u, 0x40B00000u,
-						0x3F3B6760u, 0x40E19DB0u, 0xBEA63714u, 0x3F722271u, 0x00000000u, 0x3C3075A6u, 0x40B00000u, 0x3F97A51Bu,
-						0x410B68AAu, 0x3EBE6805u, 0x3F6DA39Eu, 0x00000000u, 0x00000000u, 0x3FD043D4u, 0x3E589EA0u, 0x3E589EA0u,
-						0xBF800000u, 0xB33BBD2Eu, 0x3F7C28F6u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F000000u,
-						0x3F1B26CAu, 0xBE59364Eu, 0x40400000u, 0x3F155864u, 0x3F1709E8u, 0x3F1709E8u, 0xBF5DB3DCu, 0x3EFFFFF1u,
-						0x3F7EB852u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F000000u, 0x3F200000u, 0xBE800000u,
-						0x40400000u, 0x3E5630A9u, 0x3FD2A158u, 0x3FD2A158u, 0xBF5DB3D7u, 0xBF000001u, 0x3F81EB85u, 0x3F800000u,
-						0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F000000u, 0x3F25294Bu, 0xBE94A52Au, 0x40400000u, 0x3D99999Au,
-						0x4092DB3Au, 0x4092DB3Au, 0xBF800000u, 0xB33BBD2Eu, 0x3F833333u, 0x3F800000u, 0x3F800000u, 0x3F800000u,
-						0x3F800000u, 0x3F000000u, 0x3F2AAAABu, 0xBEAAAAABu, 0x4359A400u, 0x42BE4596u, 0x00000000u, 0x00000000u,
-						0x41000000u, 0x3903126Fu, 0xBE800000u, 0xBE800000u, 0x3FAAAAABu, 0x43000000u, 0x3C000000u, 0x40DFFFFFu,
-						0x3F800000u, 0x3F800000u, 0x80000000u, 0x3C033333u, 0x00000000u, 0x3F833333u, 0x42800000u, 0x3C800000u,
-						0x00000000u, 0x3F800000u, 0x3DCCCCCDu, 0x00000000u, 0x3F800000u, 0x40000000u, 0x3E4CCCCDu, 0x00000000u,
-						0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3FF3CF3Eu, 0x3EF3CF3Eu, 0x3F000000u, 0x3F800000u, 0x3E19999Au,
-						0x3F800000u, 0x3F000000u, 0x80000000u, 0x3F634EFCu, 0x3F704DB6u, 0x3F800000u, 0x3D228B52u, 0x3E800000u,
-						0x3D000000u, 0x3F800000u, 0x3F800000u, 0x00000000u, 0x3E800000u, 0x3E800000u, 0x40000000u, 0x40000000u,
-						0x40000000u, 0xBF800000u, 0x3FBFE770u, 0xBEFF9DBFu, 0x3F833333u, 0x3B833333u, 0x3F800000u, 0x3E800000u,
-						0x44800000u, 0x3A800000u, 0x41200000u, 0x44400000u, 0x3AAAAAABu, 0x41195C01u, 0x40800000u, 0x3F79999Au,
-						0x00000000u, 0x3F800000u, 0x40000000u, 0x3F000000u, 0x00000000u, 0x40000000u, 0xBF800000u, 0x3F800000u,
-						0x3B800000u, 0x3F800000u, 0x41000000u, 0x41000000u, 0xC0400000u, 0x00000000u, 0x00000000u, 0x00000000u,
-						0x3E800000u, 0x43800000u, 0x3B800000u, 0x41000000u, 0x3F000000u, 0x3E4CCCCDu, 0x459C4000u, 0x00000000u,
-						0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-						0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-						0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x41F00000u, 0x420C0000u,
-					};
-					result->unknown678 = allocator.allocate_array<char>(static_cast<std::size_t>(asset->unknown890) * 0x398);
-					for (auto i = 0u; i < asset->unknown890; i++)
-					{
-						const auto* s = asset->unknown8D8 + static_cast<std::size_t>(i) * 0x3B4;
-						auto* d = result->unknown678 + static_cast<std::size_t>(i) * 0x398;
-						std::memcpy(d, t10_water_body_defaults, 0x398);
-						std::memcpy(d + 0x030, s + 0x024, 0x34);
-						std::memcpy(d + 0x064, s + 0x058, 0x8C);
-						std::memcpy(d + 0x1F4, s + 0x218, 0x0C);
-						std::memcpy(d + 0x224, s + 0x24C, 0x18);
-						std::memcpy(d + 0x26C, s + 0x288, 0x18);
-						std::memcpy(d + 0x2C0, s + 0x2E4, 0x18);
-						std::memcpy(d + 0x320, s + 0x340, 0x18);
-						std::memcpy(d + 0x390, s + 0x3AC, 0x08);
-					}
-				}
-
+				result->waterDynamics = convert_water_dynamics(asset, allocator);
 				result->unknown648 = asset->unknown8A8;
 				std::memcpy(result->unknown64C, asset->unknown8AC, sizeof(result->unknown64C));
 				result->unknown658 = asset->unknown8B8;
@@ -993,17 +1085,17 @@ namespace zonetool::jup::converter::t10::mapents
 				result->unknown660 = asset->unknown8C0;
 				result->unknown664 = asset->unknown8C4;
 				std::memcpy(result->unknown668, asset->unknown8C8, sizeof(result->unknown668));
-				result->unknown66C = asset->unknown8CC;
+				result->waterRawMeshCount = asset->waterRawMeshCount;
 				result->unknown670 = asset->unknown8D0;
 				result->unknown674 = asset->unknown8D4;
 
-				result->unknown680 = copy_bytes(asset->unknown8E0, 8 * asset->unknown890, allocator);
+				result->unknown680 = copy_bytes(reinterpret_cast<const char*>(asset->waterMaxDisplacement), sizeof(vec2_t) * asset->unknown890, allocator);
 				result->unknown690 = copy_bytes(asset->unknown8F0, 0x10 * asset->unknown8B8, allocator);
 				result->unknown698 = copy_array(asset->unknown8F8, asset->unknown8C0 + asset->unknown8BC, allocator);
 				result->unknown6A0 = copy_array(asset->unknown900, asset->unknown8C4, allocator);
 				result->unknown6A8 = copy_bytes(asset->unknown908, 0x18 * asset->unknown8A8, allocator);
 				result->unknown6B0 = copy_bytes(asset->unknown910, 0x24 * asset->unknown850, allocator);
-				result->unknown8D8 = copy_bytes(asset->unknownB30, 0x24 * asset->unknown8CC, allocator);
+				result->waterRawMeshes = convert_water_raw_meshes(asset, map_name, allocator);
 				result->unknown8E0 = copy_bytes(asset->unknownB38, 0x1C * asset->unknown890, allocator);
 				result->unknown8E8 = copy_bytes(asset->unknownB40, 0x10 * asset->unknown8D0, allocator);
 				result->unknown8F0 = copy_array(asset->unknownB48, asset->unknown8D4, allocator);
@@ -1143,9 +1235,11 @@ namespace zonetool::jup::converter::t10::mapents
 
 	namespace
 	{
-		bool convert_scriptable_event(const ScriptableEventDef& src, target::ScriptableEventDef& dst, utils::memory::allocator& allocator)
+		bool convert_scriptable_event(const std::string& def_name, const ScriptableEventDef& src, target::ScriptableEventDef& dst, utils::memory::allocator& allocator)
 		{
-			std::memcpy(dst.unknown0, &src.base, sizeof(dst.unknown0));
+			dst.unknown0 = src.base.name.value;
+			dst.unknown8 = src.base.flags;
+			std::memcpy(dst.unknownC, src.base.unknownC, sizeof(dst.unknownC));
 			const auto* sb = reinterpret_cast<const std::uint8_t*>(&src.data) + 8; // skip base*
 
 			auto alloc = [&](const std::size_t sz) -> std::uint8_t*
@@ -1191,12 +1285,60 @@ namespace zonetool::jup::converter::t10::mapents
 				dst.data = d;
 				return true;
 			}
+			case SCRIPTABLE_EVENT_COLLISION: // 0x07 -> 0x08 (0x28)
+			{
+				dst.type = 0x08;
+				auto* d = alloc(0x28);
+				const auto& collision = src.data.collision;
+				std::memcpy(d, sb, 0x8);
+				*reinterpret_cast<target::XModel**>(d + 0x20) = collision.model ? xmodel::reference(collision.model, allocator) : nullptr;
+				dst.data = d;
+				return true;
+			}
+			case 0x09: // -> 0x0A (0x18)
+			{
+				dst.type = 0x0A;
+				auto* d = alloc(0x18);
+				const auto& data = src.data.type09;
+				std::memcpy(d, sb, 0x8);
+				*reinterpret_cast<target::XModel**>(d + 0x10) = data.unknown10 ? xmodel::reference(data.unknown10, allocator) : nullptr;
+				dst.data = d;
+				return true;
+			}
+			case SCRIPTABLE_EVENT_MOVE: // 0x29 -> 0x2A (0x2C)
+			{
+				dst.type = 0x2A;
+				auto* d = alloc(0x2C);
+				std::memcpy(d, sb, 0x28);
+				dst.data = d;
+				return true;
+			}
+			case 0x33: // -> 0x34 (0x10)
+			{
+				dst.type = 0x34;
+				auto* d = alloc(0x10);
+				std::memcpy(d, sb, 0x10);
+				dst.data = d;
+				return true;
+			}
+			case 0x3B: // -> 0x3C (0x1)
+			{
+				dst.type = 0x3C;
+				auto* d = alloc(0x1);
+				d[0] = sb[0];
+				dst.data = d;
+				return true;
+			}
 			case SCRIPTABLE_EVENT_PFX: // 0x10 -> 0x11 (0xD0)
 			{
 				dst.type = 0x11;
 				auto* d = alloc(0xD0);
 				const auto& sp = src.data.particleFX;
 				std::memcpy(d, sb, 0x38);
+				std::uint16_t flags{};
+				std::memcpy(&flags, sb, sizeof(flags));
+				flags = static_cast<std::uint16_t>((flags & 0x7) | ((flags & ~0x7) << 1) | 0x8);
+				std::memcpy(d, &flags, sizeof(flags));
 				d[0x04] = 0; // keyed_ids count 0 (JUP u30 not converted to u64 keyed ids)
 				d[0x05] = 0; // keyed_ids count 0
 				std::memset(d + 0x18, 0, 0x20); // clear keyed_ids pointers
@@ -1213,16 +1355,23 @@ namespace zonetool::jup::converter::t10::mapents
 			case SCRIPTABLE_EVENT_SOUND: // 0x11 -> 0x12 (0xB0)
 			{
 				dst.type = 0x12;
-				auto* d = alloc(0xB0);
+				const auto sound = allocator.allocate<target::ScriptableEventSoundDef>();
 				const auto& ss = src.data.sound;
-				std::memcpy(d + 0x0C, sb + 0x08, 0x18);
-				std::memcpy(d + 0x40, sb + 0x20, 8); // sound alias hash
-				*reinterpret_cast<target::MaterialSfxTable**>(d + 0x60) = ss.materialSfxTable
+				sound->unknown2 = ss.unknownA;
+				sound->unknown5 = ss.unknownB;
+				sound->unknown6 = ss.unknownC;
+				sound->unknown7 = ss.unknownD;
+				sound->unknownC = ss.unknown10;
+				sound->unknown18 = ss.unknown14;
+				sound->unknown1C = ss.unknown18;
+				sound->unknown20 = ss.unknown1C;
+				sound->soundAlias = ss.soundAlias;
+				sound->materialSfxTable = ss.materialSfxTable
 					? name_reference<target::MaterialSfxTable>(ss.materialSfxTable->name.value, allocator) : nullptr;
-				*reinterpret_cast<float*>(d + 0x8C) = 100.0f;
-				*reinterpret_cast<float*>(d + 0x98) = -1.0f;
-				*reinterpret_cast<std::uint32_t*>(d + 0xA8) = 0x101u;
-				dst.data = d;
+				sound->unknown8C = 100.0f;
+				sound->unknown98 = -1.0f;
+				sound->unknownA8 = 0x101;
+				dst.data = reinterpret_cast<std::uint8_t*>(sound);
 				return true;
 			}
 			case SCRIPTABLE_EVENT_EXPLOSION: // 0x12 -> 0x13 (0x70)
@@ -1254,6 +1403,7 @@ namespace zonetool::jup::converter::t10::mapents
 				return true;
 			}
 			default:
+				ZONETOOL_WARNING("scriptable \"%s\": event type 0x%X is not converted", def_name.data(), src.type);
 				return false;
 			}
 		}
@@ -1273,7 +1423,8 @@ namespace zonetool::jup::converter::t10::mapents
 		}
 		result->nextScriptableDef = asset->nextScriptableDef
 			? name_reference<target::ScriptableDef>(asset->nextScriptableDef->name.value, allocator) : nullptr;
-		std::memcpy(result->unknown28, asset->unknown18, sizeof(result->unknown28));
+		std::memcpy(&result->flags, asset->unknown18, sizeof(result->flags));
+		std::memcpy(result->unknown2C, asset->unknown18 + 4, sizeof(result->unknown2C));
 
 		result->numParts = asset->numParts;
 		result->unknown5D = asset->partCount;
@@ -1285,7 +1436,13 @@ namespace zonetool::jup::converter::t10::mapents
 			std::memcpy(result->serverParts, asset->serverParts, asset->serverInstancedPartCount);
 		}
 
-		std::memcpy(result->unknown68, asset->unknown50, 0x14);
+		std::memcpy(result->unknown1B, asset->unknown50, sizeof(result->unknown1B));
+		result->maxNumDynEntPartsBase = asset->maxNumDynEntPartsBase;
+		result->unknown6C = asset->unknown58;
+		result->eventStreamSizeRequiredServer = asset->eventStreamSizeRequiredServer;
+		result->eventStreamSizeRequiredClient = asset->eventStreamSizeRequiredClient;
+		result->usablePartCount = asset->usablePartCount;
+		result->ffMemCost = asset->ffMemCost;
 		result->animationTreeName = asset->animationTreeName;
 		std::memcpy(result->unknown8C, asset->unknown6C, 0x18);
 		std::memcpy(result->unknown8C + 0x18, asset->unknown6C + 0x1C, 4); // maxDistance (JUP +0x88 -> T10 +0xA4)
@@ -1341,7 +1498,10 @@ namespace zonetool::jup::converter::t10::mapents
 					{
 						const auto& ss = sp.states[s];
 						auto& ds = dp.states[s];
-						std::memcpy(ds.unknown0, &ss.base, 0x14);
+						ds.unknown0 = ss.base.name.value;
+						ds.unknown8 = ss.base.flags;
+						std::memcpy(ds.unknownC, ss.base.unknownC, sizeof(ds.unknownC));
+						ds.unknown10 = ss.base.unknown10;
 						ds.type = static_cast<target::ScriptableStateType>(ss.type);
 
 						if (ss.base.events && ss.base.numEvents)
@@ -1351,7 +1511,7 @@ namespace zonetool::jup::converter::t10::mapents
 							for (auto e = 0u; e < ss.base.numEvents; e++)
 							{
 								target::ScriptableEventDef de{};
-								if (convert_scriptable_event(ss.base.events[e], de, allocator))
+								if (convert_scriptable_event(xhash_name(asset->name), ss.base.events[e], de, allocator))
 								{
 									converted.push_back(de);
 								}
@@ -1454,9 +1614,7 @@ namespace zonetool::jup::converter::t10::mapents
 			std::vector<bool> placed(count, false);
 			for (auto i = 0u; i < count; i++)
 			{
-				std::uint64_t hash{};
-				std::memcpy(&hash, lists[i].unknown18, sizeof(hash));
-				const auto bucket = static_cast<unsigned int>(hash % count);
+				const auto bucket = static_cast<unsigned int>(lists[i].aliasHash % count);
 				if (entries[bucket].value == 0xFFFF)
 				{
 					entries[bucket].value = static_cast<unsigned short>(i);
@@ -1480,9 +1638,7 @@ namespace zonetool::jup::converter::t10::mapents
 					break;
 				}
 
-				std::uint64_t hash{};
-				std::memcpy(&hash, lists[i].unknown18, sizeof(hash));
-				auto cur = static_cast<unsigned int>(hash % count);
+				auto cur = static_cast<unsigned int>(lists[i].aliasHash % count);
 				while (entries[cur].next != 0xFFFF)
 				{
 					cur = entries[cur].next;
@@ -1533,9 +1689,9 @@ namespace zonetool::jup::converter::t10::mapents
 					target::SndAliasList dl{};
 					dl.count = static_cast<unsigned short>(kept.size());
 					dl.head = allocator.allocate_array<target::SndAlias>(kept.size());
-					std::memcpy(dl.unknown18, &sl.aliasHash, 8);
-					std::memcpy(dl.unknown18 + 8, &sl.distMin, 4);
-					std::memcpy(dl.unknown18 + 12, &sl.distMax, 4);
+					dl.aliasHash = sl.aliasHash;
+					std::memcpy(dl.unknown20, &sl.distMin, 4);
+					std::memcpy(dl.unknown20 + 4, &sl.distMax, 4);
 
 					const auto seq_val = static_cast<std::uint16_t>(0x0008);
 					std::memcpy(dl.unknown2E, &seq_val, 2);
@@ -1545,7 +1701,7 @@ namespace zonetool::jup::converter::t10::mapents
 					const auto is_3d = sl.distMax > 0.0f;
 					dl.unknown2E[0x09] = is_3d ? 1 : 0; // +0x37
 					dl.unknown2E[0x0A] = is_3d ? 1 : 0; // +0x38
-					dl.unknown2E[0x0B] = static_cast<char>((is_3d ? 0x04 : 0x00) | ((sl.looping & 3u) << 3)); // +0x39
+					dl.unknown39[0] = static_cast<char>((is_3d ? 0x04 : 0x00) | ((sl.looping & 3u) << 3));
 
 					for (std::size_t j = 0; j < kept.size(); j++)
 					{
@@ -1557,7 +1713,7 @@ namespace zonetool::jup::converter::t10::mapents
 							convert_snd_alias_data(*sa.modifiers, *da.data, allocator);
 						}
 						da.unknown10 = shared_u10;
-						std::memcpy(da.unknown18, &sa.aliasHash, 8);
+						da.aliasHash = sa.aliasHash;
 						da.asset = name_reference<target::SndAsset>(sa.asset->name.value, allocator);
 						da.unknown30 = sa.unknown38;
 
@@ -1592,8 +1748,7 @@ namespace zonetool::jup::converter::t10::mapents
 				}
 			}
 
-			const auto loaded_u32 = static_cast<std::uint32_t>(std::min<std::uint64_t>(loaded_bytes, 0xFFFFFFFFull));
-			std::memcpy(dst.unknown50, &loaded_u32, 4);
+			dst.loadedAssetSize = static_cast<unsigned int>(std::min<std::uint64_t>(loaded_bytes, 0xFFFFFFFFull));
 			const auto bank_flags = is_transient ? 0ull : 0x10000ull;
 			std::memcpy(dst.unknown58, &bank_flags, 8);
 		}

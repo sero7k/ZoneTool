@@ -13,7 +13,7 @@ namespace zonetool::iw9::converter::jup::vfx
 		{
 			if (type <= 5) return type;
 			if (type == 6) return 7;
-			if (type == 7) return 0xA;
+			if (type == 7) return 9;
 			if (type >= 8 && type <= 0xB) return static_cast<std::uint16_t>(type + 3);
 			if (type >= 0xC && type <= 0x16) return static_cast<std::uint16_t>(type + 4);
 			if (type >= 0x17 && type <= 0x1C) return static_cast<std::uint16_t>(type + 5);
@@ -23,8 +23,8 @@ namespace zonetool::iw9::converter::jup::vfx
 			if (type >= 0x27 && type <= 0x2B) return static_cast<std::uint16_t>(type + 2);
 			if (type == 0x2C) return 0x3A;
 			if (type >= 0x2D && type <= 0x31) return static_cast<std::uint16_t>(type + 1);
-			if (type == 0x32 || type == 0x33) return 0x33;
-			if (type >= 0x34 && type <= 0x39) return type;
+			if (type == 0x32) return 0x3D;
+			if (type >= 0x33 && type <= 0x39) return type;
 			if (type == 0x3A || type == 0x3B) return static_cast<std::uint16_t>(type + 1);
 			if (type >= 0x3C && type <= 0x47) return static_cast<std::uint16_t>(type + 2);
 			return {};
@@ -46,7 +46,28 @@ namespace zonetool::iw9::converter::jup::vfx
 			case 9: return 12;
 			case 10: return 13;
 			case 11: return 14;
+			case 12: return 15;
 			default: return {};
+			}
+		}
+
+		std::uint64_t map_state_flags(const std::uint64_t flags, const std::uint32_t element_type)
+		{
+			const auto low_mask = (1ull << 39) - 1;
+			const auto tail_flag = element_type == PARTICLE_ELEMENT_TYPE_TAIL ? 1ull << 50 : 0ull;
+			return (flags & low_mask) | ((flags & ~low_mask) << 1) | tail_flag;
+		}
+
+		std::uint8_t map_draw_class(const std::uint8_t draw_class)
+		{
+			switch (draw_class)
+			{
+			case 2: return 0x12;
+			case 6: return 0x10;
+			case 7: return 0x1E;
+			case 8: return 0x1F;
+			case 11: return 3;
+			default: return draw_class;
 			}
 		}
 
@@ -96,22 +117,22 @@ namespace zonetool::iw9::converter::jup::vfx
 			}
 		}
 
-		void patch_module_data(const std::uint16_t source_type, std::uint8_t* data)
+		void patch_module_data(const std::uint16_t source_type, const std::uint8_t draw_class, std::uint8_t* data)
 		{
 			auto dword_at = [data](const std::size_t offset) -> std::uint32_t&
 			{
 				return *reinterpret_cast<std::uint32_t*>(data + offset);
 			};
 
-			if (source_type == 0x0B && dword_at(0x5C) == 0)
+			if (source_type == 0x0B)
 			{
-				dword_at(0x5C) = 1;
+				dword_at(0x5C) = draw_class;
 			}
 			else if (source_type == 0x13)
 			{
-				if (dword_at(0x04) == 3)
+				if (dword_at(0x04) >= 3)
 				{
-					dword_at(0x04) = 4;
+					dword_at(0x04)++;
 				}
 				dword_at(0x08) = ((dword_at(0x08) & 0xFFu) << 8) | 0x10000u;
 			}
@@ -123,14 +144,32 @@ namespace zonetool::iw9::converter::jup::vfx
 			{
 				dword_at(0x04) += 0x01000000u;
 			}
+			else if (source_type == 0x20)
+			{
+				dword_at(0x08) = 0;
+				dword_at(0x0C) = 0;
+			}
+			else if (source_type == 0x23 && dword_at(0x38) != 0)
+			{
+				dword_at(0x38) |= 4u;
+			}
+			else if (source_type == 0x33)
+			{
+				std::fill_n(reinterpret_cast<float*>(data + 0x30), 4, 1.0f);
+			}
 			else if (source_type == 0x3C)
 			{
+				if (dword_at(0x00) & 0x1000u)
+				{
+					dword_at(0x00) &= ~0x1000u;
+					std::memset(data + 0x70, 0, 0x20);
+				}
 				dword_at(0x00) |= 0x20u;
 			}
 		}
 
 		target::ParticleModuleDef* convert_modules(const ParticleModuleDef* modules, const int count, int& out_count,
-			const std::string& owner, utils::memory::allocator& allocator)
+			const std::uint8_t draw_class, const std::string& owner, utils::memory::allocator& allocator)
 		{
 			out_count = 0;
 			if (!modules || count <= 0)
@@ -168,7 +207,7 @@ namespace zonetool::iw9::converter::jup::vfx
 					std::memcpy(data + 0x40, reinterpret_cast<const std::uint8_t*>(&source.moduleData) + 0x50, 0x30);
 				}
 
-				patch_module_data(source.moduleType, data);
+				patch_module_data(source.moduleType, draw_class, data);
 
 				target::ParticleModuleDef dst{};
 				dst.moduleData = data;
@@ -189,8 +228,8 @@ namespace zonetool::iw9::converter::jup::vfx
 			return result;
 		}
 
-		target::ParticleStateDef* convert_states(const ParticleStateDef* states, const int count, const std::string& owner,
-			utils::memory::allocator& allocator)
+		target::ParticleStateDef* convert_states(const ParticleStateDef* states, const int count, const std::uint8_t draw_class,
+			const std::string& owner, utils::memory::allocator& allocator)
 		{
 			if (!states || count <= 0)
 			{
@@ -208,7 +247,7 @@ namespace zonetool::iw9::converter::jup::vfx
 					ZONETOOL_WARNING("vfx \"%s\": element type %u has no JUP mapping", owner.data(), source.elementType);
 				}
 				dst.elementType = element_type.value_or(source.elementType);
-				dst.flags = source.flags;
+				dst.flags = map_state_flags(source.flags, source.elementType);
 				std::memcpy(dst.pad, source.pad, sizeof(dst.pad));
 
 				if (source.moduleGroupDefs)
@@ -217,7 +256,7 @@ namespace zonetool::iw9::converter::jup::vfx
 					for (auto j = 0; j < 3; j++)
 					{
 						groups[j].moduleDefs = convert_modules(source.moduleGroupDefs[j].moduleDefs,
-							source.moduleGroupDefs[j].numModules, groups[j].numModules, owner, allocator);
+							source.moduleGroupDefs[j].numModules, groups[j].numModules, draw_class, owner, allocator);
 					}
 					dst.moduleGroupDefs = groups;
 				}
@@ -240,7 +279,9 @@ namespace zonetool::iw9::converter::jup::vfx
 			for (auto i = 0; i < count; i++)
 			{
 				std::memcpy(&result[i], &emitters[i], offsetof(ParticleEmitterDef, unknownA0));
-				result[i].stateDefs = convert_states(emitters[i].stateDefs, emitters[i].numStates, owner, allocator);
+				result[i].drawClass = map_draw_class(emitters[i].drawClass);
+				result[i].unknownB0 = -1.0f;
+				result[i].stateDefs = convert_states(emitters[i].stateDefs, emitters[i].numStates, result[i].drawClass, owner, allocator);
 			}
 
 			return result;
@@ -254,7 +295,10 @@ namespace zonetool::iw9::converter::jup::vfx
 			result->emitterDefs = convert_emitters(asset->emitterDefs, asset->numEmitters, owner, allocator);
 			result->version = asset->version;
 			result->numEmitters = asset->numEmitters;
-			std::memcpy(result->unknown18, &asset->flags, 0x1C);
+			std::memcpy(result->unknown18, &asset->flags, sizeof(result->unknown18));
+			result->sunDistance = asset->sunDistance;
+			result->preRollMSec = asset->preRollMSec;
+			result->unknown38 = asset->unknown3C;
 			result->numScriptStrings = asset->numScriptStrings;
 			result->scriptStrings = asset->scriptStrings;
 			std::memcpy(result->unknown48, asset->unknown48, sizeof(result->unknown48));

@@ -145,7 +145,6 @@ namespace zonetool::s2::converter::h1::techset
 				{CONST_SRC_CODE_FRUSTUM_GRID_LIGHT_PARAMS, {0.0f, 0.0f, 0.0f, 0.0f}},
 				{CONST_SRC_CODE_ATMOS_FOG_PARMS_7, {0.0f, 1.0f, std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}},
 				{CONST_SRC_CODE_VDH_HEIGHT_RANGE, {300.0f, 600.0f, 0.0f, 0.0f}}, // TODO: map value (2.5 0x1407F3586)
-				{CONST_SRC_CODE_UNKNOWN_260, {0.0f, 0.0f, 0.0f, 0.0f}}, // TODO: hull shader bias on the material tessellation parms, default not proven
 			};
 
 			for (std::int32_t index = CONST_SRC_CODE_AIR_LIGHT_PARAMS; index <= CONST_SRC_CODE_AIR_LIGHT_ATTENUATION_7; index++)
@@ -206,8 +205,7 @@ namespace zonetool::s2::converter::h1::techset
 					const auto literal = code_literals.find(arg.u.codeConst.index);
 					if (literal == code_literals.end() || arg.u.codeConst.rowCount != 1)
 					{
-						throw std::runtime_error(utils::string::va("code constant %u (stages 0x%X, dest %u, row %u+%u) has no h1 source", arg.u.codeConst.index, arg.shader, arg.dest,
-							arg.u.codeConst.firstRow, arg.u.codeConst.rowCount));
+						throw std::runtime_error(utils::string::va("code constant %u has no h1 source", arg.u.codeConst.index));
 					}
 
 					static std::unordered_set<std::uint16_t> logged;

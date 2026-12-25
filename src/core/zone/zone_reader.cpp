@@ -59,7 +59,7 @@ namespace zonetool
 		for (std::size_t i = 0; i < block_sizes.size(); i++)
 		{
 			const auto reserve_only = std::ranges::contains(layout.reserved_blocks, i);
-			this->blocks_.emplace_back(allocate_block(block_sizes[i], reserve_only), block_sizes[i], 0, 0, 0);
+			this->blocks_.emplace_back(allocate_block(block_sizes[i], reserve_only), block_sizes[i], 0, 0, 0, 0);
 		}
 	}
 
@@ -134,6 +134,11 @@ namespace zonetool
 			throw std::runtime_error("stream stack is empty");
 		}
 
+		if (this->in_preload_walk_stream())
+		{
+			this->preload_walk_position_ = (this->preload_walk_position_ + this->layout_.pop_alignment) & ~this->layout_.pop_alignment;
+		}
+
 		const auto state = this->stream_stack_.back();
 		this->stream_stack_.pop_back();
 
@@ -173,6 +178,17 @@ namespace zonetool
 
 	void zone_reader::align(const std::size_t alignment)
 	{
+		if (auto* const heap = this->current_heap())
+		{
+			heap->position = (heap->position + alignment) & ~alignment;
+			return;
+		}
+
+		if (this->in_preload_walk_stream())
+		{
+			this->preload_walk_position_ = (this->preload_walk_position_ + alignment) & ~alignment;
+		}
+
 		auto& block = this->current_block();
 		block.position = ((block.base + block.position + alignment) & ~alignment) - block.base;
 		block.largest_alignment = std::max(block.largest_alignment, alignment);
@@ -220,6 +236,95 @@ namespace zonetool
 		return this->blocks_[block].position;
 	}
 
+	std::size_t zone_reader::block_extent(const std::uint8_t block) const
+	{
+		return std::max(this->blocks_[block].position, this->blocks_[block].extent);
+	}
+
+	void zone_reader::track_preload_walk(const std::size_t position)
+	{
+		this->preload_walk_position_ = position;
+	}
+
+	std::size_t zone_reader::preload_walk_position() const
+	{
+		return this->preload_walk_position_;
+	}
+
+	bool zone_reader::in_preload_walk_stream() const
+	{
+		return this->current_block_ == this->layout_.temp_block || this->current_block_ == this->layout_.pop_aligned_block;
+	}
+
+	void zone_reader::push_heap(const std::size_t size)
+	{
+		this->heaps_.emplace_back(static_cast<std::uint8_t*>(this->allocate_bytes(size)), size, 0);
+	}
+
+	void zone_reader::pop_heap()
+	{
+		const auto heap = this->heaps_.back();
+		this->heaps_.pop_back();
+		if (heap.position != heap.size)
+		{
+			this->defer_error(std::format("heap position 0x{:X} is not 0x{:X}", heap.position, heap.size));
+		}
+	}
+
+	bool zone_reader::is_heap_block() const
+	{
+		return std::ranges::contains(this->layout_.heap_blocks, this->current_block_);
+	}
+
+	bool zone_reader::has_heap() const
+	{
+		return !this->heaps_.empty();
+	}
+
+	void zone_reader::skip(const std::size_t size)
+	{
+		if (this->remaining() < size)
+		{
+			throw std::runtime_error(std::format("skip of 0x{:X} bytes passes the end of the zone", size));
+		}
+
+		this->data_position_ += size;
+	}
+
+	std::size_t zone_reader::stream_depth() const
+	{
+		return this->stream_stack_.size();
+	}
+
+	void zone_reader::recover(const std::size_t remaining, const std::size_t stream_depth)
+	{
+		while (this->stream_stack_.size() > stream_depth)
+		{
+			this->pop_stream();
+		}
+
+		this->data_position_ = this->data_.size() - remaining;
+		this->asset_depth_ = 0;
+		this->heaps_.clear();
+		this->deferred_error_.clear();
+	}
+
+	void zone_reader::defer_error(std::string error)
+	{
+		if (this->deferred_error_.empty())
+		{
+			this->deferred_error_ = std::move(error);
+		}
+	}
+
+	void zone_reader::throw_deferred_error()
+	{
+		if (!this->deferred_error_.empty())
+		{
+			throw std::runtime_error(std::exchange(this->deferred_error_, {}));
+		}
+	}
+
 	std::size_t zone_reader::remaining() const
 	{
 		return this->data_.size() - this->data_position_;
@@ -238,6 +343,23 @@ namespace zonetool
 
 	void* zone_reader::read_bytes(const std::size_t size)
 	{
+		if (auto* const heap = this->current_heap())
+		{
+			if (heap->position + size > heap->size)
+			{
+				throw std::runtime_error(std::format("heap overflows at 0x{:X} + 0x{:X} (size 0x{:X})", heap->position, size, heap->size));
+			}
+
+			auto* const destination = heap->memory + heap->position;
+			if (this->current_block_ != this->layout_.runtime_block)
+			{
+				this->read_raw(destination, size);
+			}
+
+			heap->position += size;
+			return destination;
+		}
+
 		auto& block = this->current_block();
 		const auto is_runtime = this->current_block_ == this->layout_.runtime_block || this->is_unread_block();
 		if (block.position + size > block.size)
@@ -266,7 +388,13 @@ namespace zonetool
 			this->read_raw(destination, size);
 		}
 
+		if (this->in_preload_walk_stream())
+		{
+			this->preload_walk_position_ += size;
+		}
+
 		block.position += size;
+		block.extent = std::max(block.extent, block.position);
 		return destination;
 	}
 
@@ -401,6 +529,11 @@ namespace zonetool
 	zone_reader::block& zone_reader::current_block()
 	{
 		return this->blocks_[this->current_block_];
+	}
+
+	zone_reader::heap* zone_reader::current_heap()
+	{
+		return !this->heaps_.empty() && this->is_heap_block() ? &this->heaps_.back() : nullptr;
 	}
 
 	bool zone_reader::is_unread_block() const

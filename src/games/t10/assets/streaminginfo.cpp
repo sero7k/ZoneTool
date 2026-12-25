@@ -134,29 +134,44 @@ namespace zonetool::t10
 			}
 		}
 
-		template <typename T>
-		void rename_references(T* references, const unsigned int count, zone_memory* mem)
+		void rename_reference(const char*& name, zone_memory* mem)
+		{
+			if (!name)
+			{
+				return;
+			}
+
+			const auto renamed = renamed_text_name(name);
+			if (renamed != name)
+			{
+				name = mem->duplicate_string(renamed);
+			}
+		}
+
+		void rename_asset_references(TransientAssetReference* references, const unsigned int count, zone_memory* mem)
 		{
 			for (auto i = 0u; references && i < count; i++)
 			{
-				if (!references[i].name)
+				if (reference_has_name(references[i].type))
 				{
-					continue;
+					rename_reference(references[i].name, mem);
 				}
-
-				const auto renamed = renamed_text_name(references[i].name);
-				if (renamed != references[i].name)
+				else if (references[i].nameHash.value)
 				{
-					references[i].name = mem->duplicate_string(renamed);
+					references[i].nameHash = xhash_from_name(renamed_asset_name(xhash_name(references[i].nameHash)));
 				}
 			}
 		}
 
 		void rename_transient_references(TransientInfo& info, zone_memory* mem)
 		{
-			rename_references(info.forcedStubAssets, info.forcedStubAssetCount, mem);
-			rename_references(info.transientFiles, info.transientFileCount, mem);
-			rename_references(info.transientAssets, info.transientAssetCount, mem);
+			rename_asset_references(info.forcedStubAssets, info.forcedStubAssetCount, mem);
+			rename_asset_references(info.transientAssets, info.transientAssetCount, mem);
+
+			for (auto i = 0u; info.transientFiles && i < info.transientFileCount; i++)
+			{
+				rename_reference(info.transientFiles[i].name, mem);
+			}
 		}
 
 		template <typename Walk>

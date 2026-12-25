@@ -219,5 +219,8 @@ namespace zonetool::t7
 		};
 
 		std::array<std::vector<colour_source>, 2> vertex_colour(const program& vs);
+
+		std::optional<std::array<float, 4>> constant_output(const std::shared_ptr<program>& vs, const signature_desc& output,
+			std::uint32_t slot, const std::vector<std::uint8_t>& constants);
 	}
 }

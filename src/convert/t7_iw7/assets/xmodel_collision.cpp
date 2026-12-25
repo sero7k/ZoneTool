@@ -222,6 +222,17 @@ namespace zonetool::t7
 				return out;
 			}
 
+			std::array<float, 3> from_bone(const bone_frame& bone, const std::array<float, 3>& p)
+			{
+				const bone_frame inverse{{-bone.q[0], -bone.q[1], -bone.q[2], bone.q[3]}, {}};
+				auto out = to_bone(inverse, p);
+				for (auto k = 0; k < 3; k++)
+				{
+					out[k] = static_cast<float>(out[k] + bone.t[k]);
+				}
+				return out;
+			}
+
 			void convert(XModel* asset, zonetool::iw7::XModel* model, const xmodel_mesh::bone_map& bones, utils::memory::allocator& allocator)
 			{
 				const auto bone_count = asset->numBones + asset->numCosmeticBones;
@@ -487,6 +498,8 @@ namespace zonetool::t7
 						}
 						tri.contents = contents;
 						tri.flags = flags;
+						tri.source_flags = static_cast<std::uint32_t>(src.surfFlags);
+						tri.bone = src.boneIdx;
 						out.push_back(tri);
 					}
 				}

@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "gfximage.hpp"
 
+#include <formats/image_compress.hpp>
 #include <formats/xpak.hpp>
 #include <jup/xpak.hpp>
 #include <utils/io.hpp>
@@ -91,6 +92,167 @@ namespace zonetool::jup::converter::t10::gfximage
 
 			return true;
 		}
+
+		DXGI_FORMAT get_mask_format(const unsigned char format)
+		{
+			switch (format)
+			{
+			case GFX_PF_R8G8B8A8: return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case GFX_PF_BC1: return DXGI_FORMAT_BC1_UNORM;
+			case GFX_PF_BC1_SRGB: return DXGI_FORMAT_BC1_UNORM_SRGB;
+			case GFX_PF_BC3: return DXGI_FORMAT_BC3_UNORM;
+			case GFX_PF_BC3_SRGB: return DXGI_FORMAT_BC3_UNORM_SRGB;
+			case GFX_PF_BC7: return DXGI_FORMAT_BC7_UNORM;
+			case GFX_PF_BC7_SRGB: return DXGI_FORMAT_BC7_UNORM_SRGB;
+			default: return DXGI_FORMAT_UNKNOWN;
+			}
+		}
+
+		std::optional<DirectX::ScratchImage> decode_mask(const GfxImage* asset, const std::size_t max_size)
+		{
+			const auto format = get_mask_format(asset->format);
+			if (format == DXGI_FORMAT_UNKNOWN || !(asset->flags & IMG_FLAG_STREAMED) || !asset->streams)
+			{
+				return {};
+			}
+
+			for (auto i = asset->streamedPartCount & 0xF; i > 0; i--)
+			{
+				const auto& stream = asset->streams[i - 1];
+				if (stream.width > max_size || stream.height > max_size)
+				{
+					continue;
+				}
+
+				auto data = zonetool::jup::xpak::read(stream.key);
+				DirectX::Image image{};
+				image.width = stream.width;
+				image.height = stream.height;
+				image.format = format;
+				if (!data || FAILED(DirectX::ComputePitch(format, image.width, image.height, image.rowPitch, image.slicePitch))
+					|| data->size() < image.slicePitch)
+				{
+					continue;
+				}
+
+				image.pixels = reinterpret_cast<std::uint8_t*>(data->data());
+				const auto is_srgb = DirectX::IsSRGB(format);
+				DirectX::ScratchImage result;
+				if (FAILED(DirectX::IsCompressed(format)
+					? DirectX::Decompress(image, is_srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM, result)
+					: result.InitializeFromImage(image)))
+				{
+					return {};
+				}
+
+				if (!is_srgb)
+				{
+					return result;
+				}
+
+				DirectX::ScratchImage linear;
+				if (FAILED(DirectX::Convert(*result.GetImages(), DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_FORCE_NON_WIC,
+					DirectX::TEX_THRESHOLD_DEFAULT, linear)))
+				{
+					return {};
+				}
+
+				return linear;
+			}
+
+			return {};
+		}
+
+		void dump_resident_mask(target::GfxImage& image, const DirectX::ScratchImage& levels)
+		{
+			std::string pixels;
+			for (auto level = 0u; level < levels.GetImageCount(); level++)
+			{
+				const auto& source = levels.GetImages()[level];
+				pixels.append(reinterpret_cast<const char*>(source.pixels), source.slicePitch);
+				pixels.resize((pixels.size() + 15) & ~static_cast<std::size_t>(15));
+			}
+
+			image.flags = target::IMG_FLAG_MAPTYPE_2D;
+			image.format = static_cast<unsigned char>(target::GFX_PF_BC4);
+			image.width = static_cast<unsigned short>(levels.GetMetadata().width);
+			image.height = static_cast<unsigned short>(levels.GetMetadata().height);
+			image.depth = 1;
+			image.numElements = 1;
+			image.levelCount = static_cast<unsigned char>(levels.GetImageCount());
+			image.totalSize = static_cast<unsigned int>(pixels.size());
+			image.streamedPartCount = 0;
+			image.streams = nullptr;
+			image.pixels.residentData = pixels.data();
+			target::gfx_image::dump(&image);
+			dumped_images.emplace(image.name.value);
+			add_csv_row(target::type_to_string(target::ASSET_TYPE_IMAGE), target::get_asset_name(target::ASSET_TYPE_IMAGE, &image));
+		}
+	}
+
+	std::uint64_t get_channel_name(const std::uint64_t image, const unsigned int channel)
+	{
+		return target::xhash(std::format("hash_{:016x}_channel{}", image, channel)).value;
+	}
+
+	bool dump_channel(const GfxImage* asset, const unsigned int channel)
+	{
+		const auto source = decode_mask(asset, 512);
+		if (!source)
+		{
+			return false;
+		}
+
+		const auto& rgba = *source->GetImages();
+		DirectX::ScratchImage mask;
+		if (FAILED(mask.Initialize2D(DXGI_FORMAT_R8_UNORM, rgba.width, rgba.height, 1, 1)))
+		{
+			return false;
+		}
+
+		const auto& red = *mask.GetImages();
+		for (std::size_t y = 0; y < rgba.height; y++)
+		{
+			for (std::size_t x = 0; x < rgba.width; x++)
+			{
+				red.pixels[y * red.rowPitch + x] = rgba.pixels[y * rgba.rowPitch + x * 4 + channel];
+			}
+		}
+
+		const auto level_count = std::max(1, std::bit_width(std::min(rgba.width, rgba.height)) - 2);
+		DirectX::ScratchImage levels;
+		if (level_count > 1 && FAILED(DirectX::GenerateMipMaps(red, DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, level_count, levels)))
+		{
+			return false;
+		}
+
+		const auto compressed = image_compress::compress(level_count > 1 ? levels : mask, DXGI_FORMAT_BC4_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+		if (!compressed)
+		{
+			return false;
+		}
+
+		static_assert(sizeof(target::GfxImage) == sizeof(GfxImage));
+		target::GfxImage image;
+		std::memcpy(&image, asset, sizeof(image));
+		image.name.value = get_channel_name(asset->name.value & 0x7FFFFFFFFFFFFFFFull, channel);
+		dump_resident_mask(image, *compressed);
+		return true;
+	}
+
+	void dump_white_channel(const std::uint64_t name)
+	{
+		std::array<std::uint8_t, 8> block{0xFF, 0xFF};
+		DirectX::ScratchImage white;
+		if (FAILED(white.Initialize2D(DXGI_FORMAT_BC4_UNORM, 4, 4, 1, 1)))
+		{
+			return;
+		}
+
+		std::memcpy(white.GetPixels(), block.data(), block.size());
+		target::GfxImage image{};
+		image.name.value = name;
+		dump_resident_mask(image, white);
 	}
 
 	void trim_to_present_streams(target::GfxImage& image, const std::string& name, const stream_reader& read)

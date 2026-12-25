@@ -9,6 +9,7 @@
 #include <formats/iwi/iwi.hpp>
 
 #include <formats/compression.hpp>
+#include <formats/image_compress.hpp>
 
 #include <utils/cryptography.hpp>
 #include <utils/flags.hpp>
@@ -255,11 +256,10 @@ namespace zonetool::h1
 	{
 		const auto image_path = utils::string::va("streamed_images\\%s_stream%i.pixels",
 			clean_name(name).data(), stream);
-		const auto full_path = filesystem::get_file_path(image_path) + image_path;
-
-		if (utils::io::file_exists(full_path))
+		const auto base = filesystem::get_file_path(image_path);
+		if (!base.empty())
 		{
-			return {full_path};
+			return {base + image_path};
 		}
 
 		return {};
@@ -598,33 +598,40 @@ namespace zonetool::h1
 		const auto sides = image->mapType == MAPTYPE_CUBE ? 6 : 1;
 
 		std::vector<DirectX::Image> images{};
-		for (int idx = 0; idx < image->numElements; idx++)
+		const auto add_image = [&](const int level)
 		{
-			for (int s = 0; s < sides; s++)
+			DirectX::Image img{};
+			img.pixels = data;
+
+			img.width = std::max(1, image->width >> level);
+			img.height = std::max(1, image->height >> level);
+			img.format = DXGI_FORMAT(image->imageFormat);
+
+			DirectX::ComputePitch(img.format, img.width, img.height, img.rowPitch, img.slicePitch);
+
+			images.push_back(img);
+
+			data += img.slicePitch;
+			data_used += img.slicePitch;
+		};
+
+		if (image->mapType == MAPTYPE_3D)
+		{
+			for (int i = 0; i < image->levelCount; i++)
 			{
-				for (int d = 0; d < image->depth; d++)
+				for (int d = 0; d < std::max(1, image->depth >> i); d++)
 				{
-					for (int i = 0; i < image->levelCount; i++)
-					{
-						DirectX::Image img{};
-						img.pixels = data;
-
-						img.width = std::max(1, image->width >> i);
-						img.height = std::max(1, image->height >> i);
-						img.format = DXGI_FORMAT(image->imageFormat);
-
-						size_t rowPitch = 0;
-						size_t slicePitch = 0;
-						DirectX::ComputePitch(img.format, img.width, img.height, rowPitch, slicePitch);
-
-						img.rowPitch = rowPitch;
-						img.slicePitch = slicePitch;
-
-						images.push_back(img);
-
-						data += slicePitch;
-						data_used += slicePitch;
-					}
+					add_image(i);
+				}
+			}
+		}
+		else
+		{
+			for (int s = 0; s < image->numElements * sides; s++)
+			{
+				for (int i = 0; i < image->levelCount; i++)
+				{
+					add_image(i);
 				}
 			}
 		}
@@ -670,8 +677,134 @@ namespace zonetool::h1
 		}
 	}
 
+	namespace
+	{
+		bool is_stream_requested(const GfxImage* image)
+		{
+			static const auto names = []
+			{
+				std::unordered_set<std::string> result;
+				const auto path = utils::flags::get_flag("stream_images");
+				std::ifstream file(path.value_or(""));
+				for (std::string line; std::getline(file, line);)
+				{
+					line.erase(line.find_last_not_of(" \r") + 1);
+					result.emplace(utils::string::to_lower(line));
+				}
+				return result;
+			}();
+
+			return names.contains(utils::string::to_lower(image->name));
+		}
+
+		std::optional<DirectX::ScratchImage> make_mip_chain(const GfxImage* image)
+		{
+			const auto levels = static_cast<std::size_t>(std::bit_width(static_cast<unsigned int>(std::max(image->width, image->height))));
+			const auto source_format = image->imageFormat;
+			const auto compressed = DirectX::IsCompressed(source_format);
+			const auto format = compressed ? source_format : DXGI_FORMAT_BC7_UNORM;
+
+			DirectX::ScratchImage source;
+			if (FAILED(source.Initialize2D(source_format, image->width, image->height, 1, image->levelCount)) || source.GetPixelsSize() != image->dataLen1)
+			{
+				return {};
+			}
+			std::memcpy(source.GetPixels(), image->pixelData, image->dataLen1);
+
+			DirectX::ScratchImage base;
+			if (compressed && FAILED(DirectX::Decompress(*source.GetImage(0, 0, 0), DXGI_FORMAT_UNKNOWN, base)))
+			{
+				return {};
+			}
+
+			auto filter = DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC;
+			if (image->semantic == TS_COLOR_MAP)
+			{
+				filter |= DirectX::TEX_FILTER_SRGB;
+			}
+
+			DirectX::ScratchImage mips;
+			if (FAILED(DirectX::GenerateMipMaps(compressed ? *base.GetImage(0, 0, 0) : *source.GetImage(0, 0, 0), filter, levels, mips)))
+			{
+				return {};
+			}
+
+			auto chain = image_compress::compress(mips, format, DirectX::TEX_COMPRESS_DEFAULT);
+			for (auto level = 0u; chain && compressed && level < image->levelCount; level++)
+			{
+				const auto* original = source.GetImage(level, 0, 0);
+				std::memcpy(chain->GetImage(level, 0, 0)->pixels, original->pixels, original->slicePitch);
+			}
+			return chain;
+		}
+
+		bool dump_as_streamed(const GfxImage* asset)
+		{
+			if (asset->streamed || !asset->pixelData || asset->mapType != MAPTYPE_2D || asset->numElements != 1 || asset->width % 32 || asset->height % 32
+				|| std::max(asset->width, asset->height) < 512)
+			{
+				return false;
+			}
+
+			const auto chain = make_mip_chain(asset);
+			if (!chain)
+			{
+				ZONETOOL_WARNING("image \"%s\" stays loaded, its mips cannot be made", asset->name);
+				return false;
+			}
+
+			const auto& metadata = chain->GetMetadata();
+			auto image = *asset;
+			image.imageFormat = metadata.format;
+			image.flags = 0;
+			image.streamed = 1;
+			image.width = 1;
+			image.height = 1;
+			image.levelCount = 1;
+			image.dataLen1 = 0;
+			image.pixelData = nullptr;
+
+			auto size = chain->GetPixelsSize();
+			for (auto level = 0u; level < 4; level++)
+			{
+				std::string pixels;
+				const auto last = level == 3 ? metadata.mipLevels : level + 1;
+				for (std::size_t mip = level; mip < last; mip++)
+				{
+					const auto* data = chain->GetImage(mip, 0, 0);
+					pixels.append(reinterpret_cast<const char*>(data->pixels), data->slicePitch);
+				}
+
+				auto& stream = image.streams[3 - level];
+				stream.width = static_cast<unsigned short>(metadata.width >> level);
+				stream.height = static_cast<unsigned short>(metadata.height >> level);
+				stream.levelCountAndSize.pixelSize = static_cast<int>(size);
+				stream.levelCountAndSize.levelCount = static_cast<int>(metadata.mipLevels - level);
+				size -= chain->GetImage(level, 0, 0)->slicePitch;
+
+				utils::io::write_file(std::format("{}streamed_images\\{}_stream{}.pixels", filesystem::get_dump_path(), clean_name(asset->name), 3 - level), pixels, false);
+			}
+			image.dataLen2 = image.streams[3].levelCountAndSize.pixelSize;
+
+			assetmanager::dumper write;
+			if (!write.open(std::format("streamed_images\\{}.h1Image", clean_name(asset->name))))
+			{
+				return false;
+			}
+			write.dump_single(&image);
+			write.dump_string(asset->name);
+			write.close();
+			return true;
+		}
+	}
+
 	void gfx_image::dump(GfxImage* asset)
 	{
+		if (is_stream_requested(asset) && dump_as_streamed(asset))
+		{
+			return;
+		}
+
 		if (utils::flags::has_flag("dds"))
 		{
 			dump_image_dds(asset);

@@ -3,6 +3,10 @@
 #include "../include.hpp"
 #include "gfxworld.hpp"
 #include "gfximage.hpp"
+#include "decalvolume.hpp"
+#include "mapents.hpp"
+#include "modellight.hpp"
+#include "sunshadow.hpp"
 #include "material.hpp"
 #include "xmodel.hpp"
 #include "xsurface.hpp"
@@ -19,6 +23,39 @@
 
 namespace zonetool::iw8::converter::iw7::gfxworld
 {
+	namespace
+	{
+		float unpack_quaternion_component(const unsigned short value)
+		{
+			return static_cast<float>(value) / 65535.0f * 2.0f - 1.0f;
+		}
+	}
+
+	zonetool::iw7::GfxPackedPlacement convert_placement(const GfxSModelInstanceData& instance)
+	{
+		const auto x = unpack_quaternion_component(instance.orientation[0]);
+		const auto y = unpack_quaternion_component(instance.orientation[1]);
+		const auto z = unpack_quaternion_component(instance.orientation[2]);
+		const auto w = unpack_quaternion_component(instance.orientation[3]);
+
+		const float axis[3][3]
+		{
+			{1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z), 2.0f * (x * z - w * y)},
+			{2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)},
+			{2.0f * (x * z + w * y), 2.0f * (y * z - w * x), 1.0f - 2.0f * (x * x + y * y)},
+		};
+
+		zonetool::iw7::GfxPackedPlacement placement{};
+		for (auto i = 0; i < 3; i++)
+		{
+			placement.origin[i] = static_cast<float>(instance.translation[i]) / 4096.0f;
+		}
+
+		std::memcpy(placement.axis, axis, sizeof(axis));
+		placement.scale = instance.scale;
+		return placement;
+	}
+
 	namespace
 	{
 		namespace target = zonetool::iw7;
@@ -43,8 +80,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			vertex.normal.packed = xsurface::pack_unit_vec(frame.normal, 3);
 			vertex.tangent.packed = xsurface::pack_unit_vec(frame.tangent, frame.binormal_sign < 0.0f ? 3 : 0);
 
-			const auto default_color = data.layerCount > 1 ? 0u : 0xFFFFFFFFu;
-			vertex.color.packed = data.colorOffset ? read_at<std::uint32_t>(verts.auxData, data.colorOffset + 4 * index) : default_color;
+			vertex.color.packed = data.colorOffset ? read_at<std::uint32_t>(verts.auxData, data.colorOffset + 4 * index) : 0xFFFFFFFF;
 
 			const auto tex_coord = read_at<std::array<float, 2>>(verts.auxData, data.texCoordOffset + 8 * data.layerCount * index);
 			std::memcpy(vertex.texCoord, tex_coord.data(), sizeof(vertex.texCoord));
@@ -58,18 +94,6 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return vertex;
 		}
 
-		std::uint32_t convert_normal_transform(const std::uint32_t packed)
-		{
-			std::uint32_t converted{};
-			for (auto i = 0; i < 4; i++)
-			{
-				const auto value = static_cast<float>((packed >> (i * 8)) & 0xFF);
-				converted |= static_cast<std::uint32_t>(std::lround(value * 127.0f / 127.5f)) << (i * 8);
-			}
-
-			return converted;
-		}
-
 		template <typename T>
 		void append_bytes(std::vector<unsigned char>& data, const T& value)
 		{
@@ -78,20 +102,30 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 		}
 
 		void append_vertex_layers(std::vector<unsigned char>& layer_data, const GfxWorldDrawVerts& verts, const GfxWorldSurfData& data,
-			const unsigned int index, const unsigned int layer_count)
+			const unsigned int index, const material::vertex_layers& layers)
 		{
-			for (auto layer = 1u; layer < layer_count; layer++)
+			for (auto layer = 1u; layer < layers.count; layer++)
 			{
 				const auto source = layer < data.layerCount ? layer : 0u;
 				append_bytes(layer_data, read_at<std::array<float, 2>>(verts.auxData, data.texCoordOffset + 8 * (data.layerCount * index + source)));
 			}
 
-			for (auto layer = 1u; layer < layer_count; layer++)
+			for (auto layer = 1u; layer < layers.count; layer++)
 			{
+				if (!(layers.normal_mask & (1u << layer)))
+				{
+					continue;
+				}
+
 				const auto offset = layer < data.layerCount ? data.normalTransformOffset[layer - 1] : 0u;
 				const auto transform = offset ? read_at<std::uint32_t>(verts.auxData, offset + 4 * index) : 0xFF8080FFu;
-				append_bytes(layer_data, convert_normal_transform(transform));
+				append_bytes(layer_data, transform);
 			}
+		}
+
+		const Material* find_loaded_material(const GfxSurface& surface)
+		{
+			return surface.material ? static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, surface.material->name)) : nullptr;
 		}
 
 		void build_layer_data(const GfxWorld* asset, world_geometry& geometry)
@@ -99,18 +133,18 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			const auto& surfaces = asset->surfaces;
 			geometry.surface_layer_offsets.resize(surfaces.count);
 
-			std::map<std::pair<unsigned int, unsigned int>, unsigned int> block_offsets;
+			std::map<std::pair<unsigned int, material::vertex_layers>, unsigned int> block_offsets;
 			for (auto i = 0u; i < surfaces.count; i++)
 			{
 				const auto& surface = surfaces.surfaces[i];
-				const auto* material = surface.material ? static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, surface.material->name)) : nullptr;
-				const auto layer_count = material ? material::get_vertex_layer_count(material) : 1u;
-				if (layer_count < 2)
+				const auto material = find_loaded_material(surface);
+				const auto layers = material ? material::get_vertex_layers(material) : material::vertex_layers{};
+				if (layers.count < 2)
 				{
 					continue;
 				}
 
-				const auto key = std::make_pair(static_cast<unsigned int>(surface.surfDataIndex), layer_count);
+				const auto key = std::make_pair(static_cast<unsigned int>(surface.surfDataIndex), layers);
 				if (const auto block_offset = block_offsets.find(key); block_offset != block_offsets.end())
 				{
 					geometry.surface_layer_offsets[i] = block_offset->second;
@@ -125,7 +159,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				const auto& verts = asset->draw.transientZones[data.transientZone]->drawVerts;
 				for (auto j = 0u; j < geometry.blocks[surface.surfDataIndex].vertex_count; j++)
 				{
-					append_vertex_layers(geometry.layer_data, verts, data, j, layer_count);
+					append_vertex_layers(geometry.layer_data, verts, data, j, layers);
 				}
 			}
 		}
@@ -201,6 +235,12 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return source ? make_named<T>(source->name, allocator) : nullptr;
 		}
 
+		target::Material* dump_sun_material(const Material* handle, utils::memory::allocator& allocator)
+		{
+			auto* material = handle ? static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, handle->name)) : nullptr;
+			return material && material::dump(material) ? make_named<target::Material>(material->name, allocator) : nullptr;
+		}
+
 		void convert_planes(const GfxWorld* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
 		{
 			const auto& planes = asset->dpvsPlanes;
@@ -262,13 +302,18 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return copy;
 		}
 
-		target::GfxAabbTree convert_aabb_tree(const GfxAabbTree& tree, const std::vector<static_model_range>& smodel_ranges, utils::memory::allocator& allocator)
+		unsigned int shift_surface_index(const GfxWorld* asset, const world_geometry& geometry, const unsigned int index)
+		{
+			return index < asset->surfaces.litDecalSurfsEnd ? index : index + static_cast<unsigned int>(geometry.decals.size());
+		}
+
+		target::GfxAabbTree convert_aabb_tree(const GfxAabbTree& tree, const unsigned int start_surface, const std::vector<static_model_range>& smodel_ranges, utils::memory::allocator& allocator)
 		{
 			target::GfxAabbTree converted{};
 			converted.bounds = std::bit_cast<target::Bounds>(tree.bounds);
 			converted.childCount = tree.childCount;
 			converted.surfaceCount = static_cast<unsigned short>(tree.surfaceCount);
-			converted.startSurfIndex = tree.startSurfIndex;
+			converted.startSurfIndex = start_surface;
 			converted.childrenOffset = tree.childrenOffset / static_cast<int>(sizeof(GfxAabbTree)) * static_cast<int>(sizeof(target::GfxAabbTree));
 
 			const auto smodels = expand_static_models(tree.smodelIndexes, tree.smodelIndexCount, smodel_ranges);
@@ -303,17 +348,22 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				zone->aabbTrees[i].aabbTree = allocator.allocate_array<target::GfxAabbTree>(count);
 				for (auto j = 0; j < count; j++)
 				{
-					zone->aabbTrees[i].aabbTree[j] = convert_aabb_tree(trees[j], smodel_ranges, allocator);
+					zone->aabbTrees[i].aabbTree[j] = convert_aabb_tree(trees[j], shift_surface_index(asset, geometry, trees[j].startSurfIndex), smodel_ranges, allocator);
 				}
 			}
 
 			return zone;
 		}
 
-		void convert_lightmaps(const GfxWorld* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
+		void convert_lightmaps(const GfxWorld* asset, const world_geometry& geometry, const sunshadow::shadow_tree& sun_shadow, target::GfxWorld* world, utils::memory::allocator& allocator)
 		{
 			const auto& source = asset->draw;
 			auto& draw = world->draw;
+			if (!sun_shadow.is_loaded())
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\" has no compressed sun shadow, its lightmaps are always in the sun", asset->name);
+			}
+
 			if (source.lightmapType == GFX_LIGHTMAP_TYPE_AB_LIGHTING)
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\" has AB lightmaps, they are not converted", asset->name);
@@ -330,7 +380,12 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				{
 					const auto index = atlas->firstLightmapIndex + j;
 					const auto name = std::format("*lightmap{}", index);
-					const auto textures = index < draw.lightMapCount ? gfximage::dump_lightmap(atlas->lightmaps[j], name, source.bakedLightScale) : std::nullopt;
+					const auto bake_sun_shadow = [&](const std::size_t width, const std::size_t height)
+					{
+						return sunshadow::bake_lightmap(sun_shadow, asset, geometry, index, width, height);
+					};
+					const auto textures = index < draw.lightMapCount
+						? gfximage::dump_lightmap(atlas->lightmaps[j], name, source.bakedLightScale, bake_sun_shadow) : std::nullopt;
 					if (!textures)
 					{
 						continue;
@@ -361,10 +416,39 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				return;
 			}
 
-			const auto* material = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, surface.material->name));
+			const auto material = find_loaded_material(surface);
 			if (material && material::uses_lightmap(material))
 			{
 				ZONETOOL_WARNING("A surface of gfxworld \"%s\" has no lightmap, but its material \"%s\" uses one", asset->name, material->name);
+			}
+		}
+
+		void convert_decal_surface(const GfxWorld* asset, const world_geometry& geometry, const decal_surface& decal, target::GfxWorld* world,
+			const unsigned int index, utils::memory::allocator& allocator)
+		{
+			auto& surface = world->dpvs.surfaces[index];
+			surface.tris.firstVertex = decal.first_vertex;
+			surface.tris.vertexCount = static_cast<unsigned short>(decal.vertex_count);
+			surface.tris.triCount = static_cast<unsigned short>(decal.vertex_count / 3);
+			surface.tris.baseIndex = decal.base_index;
+			surface.tris.maxEdgeLength = get_max_edge_length(geometry, surface.tris);
+			surface.material = make_named<target::Material>(decal.material.data(), allocator);
+			surface.lightmapIndex = get_lightmap_index(world, asset->surfaces.surfaces[decal.source_surface]);
+
+			auto& bounds = world->dpvs.surfacesBounds[index].bounds;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				auto low = std::numeric_limits<float>::max();
+				auto high = std::numeric_limits<float>::lowest();
+				for (auto i = 0u; i < decal.vertex_count; i++)
+				{
+					const auto value = geometry.vertices[decal.first_vertex + i].xyz[axis];
+					low = std::min(low, value);
+					high = std::max(high, value);
+				}
+
+				bounds.midPoint[axis] = (low + high) * 0.5f;
+				bounds.halfSize[axis] = (high - low) * 0.5f;
 			}
 		}
 
@@ -372,27 +456,30 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 		{
 			const auto& surfaces = asset->surfaces;
 			auto& dpvs = world->dpvs;
+			const auto decal_count = static_cast<unsigned int>(geometry.decals.size());
+			const auto surface_count = surfaces.count + decal_count;
 
-			world->surfaceCount = surfaces.count;
-			dpvs.staticSurfaceCount = surfaces.count;
+			world->surfaceCount = surface_count;
+			dpvs.staticSurfaceCount = surface_count;
 			dpvs.litOpaqueSurfsBegin = surfaces.litOpaqueSurfsBegin;
 			dpvs.litOpaqueSurfsEnd = surfaces.litOpaqueSurfsEnd;
 			dpvs.litDecalSurfsBegin = surfaces.litDecalSurfsBegin;
-			dpvs.litDecalSurfsEnd = surfaces.litDecalSurfsEnd;
-			dpvs.litTransSurfsBegin = surfaces.litTransSurfsBegin;
-			dpvs.litTransSurfsEnd = surfaces.litTransSurfsEnd;
-			dpvs.emissiveSurfsBegin = surfaces.emissiveSurfsBegin;
-			dpvs.emissiveSurfsEnd = surfaces.emissiveSurfsEnd;
+			dpvs.litDecalSurfsEnd = surfaces.litDecalSurfsEnd + decal_count;
+			dpvs.litTransSurfsBegin = surfaces.litTransSurfsBegin + decal_count;
+			dpvs.litTransSurfsEnd = surfaces.litTransSurfsEnd + decal_count;
+			dpvs.emissiveSurfsBegin = surfaces.emissiveSurfsBegin + decal_count;
+			dpvs.emissiveSurfsEnd = surfaces.emissiveSurfsEnd + decal_count;
 
-			dpvs.surfaces = allocator.allocate_array<target::GfxSurface>(surfaces.count);
-			dpvs.surfacesBounds = allocator.allocate_array<target::GfxSurfaceBounds>(surfaces.count);
-			dpvs.sortedSurfIndex = allocator.allocate_array<unsigned int>(surfaces.count);
+			dpvs.surfaces = allocator.allocate_array<target::GfxSurface>(surface_count);
+			dpvs.surfacesBounds = allocator.allocate_array<target::GfxSurfaceBounds>(surface_count);
+			dpvs.sortedSurfIndex = allocator.allocate_array<unsigned int>(surface_count);
 			for (auto i = 0u; i < surfaces.count; i++)
 			{
-				dpvs.sortedSurfIndex[i] = asset->dpvs.sortedSurfIndex[i];
+				const auto index = shift_surface_index(asset, geometry, i);
+				dpvs.sortedSurfIndex[index] = shift_surface_index(asset, geometry, asset->dpvs.sortedSurfIndex[i]);
 
 				const auto& surface = surfaces.surfaces[i];
-				auto& converted = dpvs.surfaces[i];
+				auto& converted = dpvs.surfaces[index];
 
 				converted.tris.vertexLayerData = geometry.surface_layer_offsets[i];
 				converted.tris.firstVertex = geometry.blocks[surface.surfDataIndex].first_vertex;
@@ -405,10 +492,17 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				warn_missing_lightmap(asset, surface, converted.lightmapIndex);
 				converted.flags = (surface.flags & target::GFX_SURFACE_CASTS_SUN_SHADOW) | ((surface.flags & GFX_SURFACE_SUN_SHADOW_OPT_MASK) << 2);
 
-				dpvs.surfacesBounds[i].bounds = std::bit_cast<target::Bounds>(surfaces.surfaceBounds[i].bounds);
+				dpvs.surfacesBounds[index].bounds = std::bit_cast<target::Bounds>(surfaces.surfaceBounds[i].bounds);
 			}
 
-			dpvs.surfaceVisDataCount = (surfaces.count + 31) >> 5;
+			for (auto i = 0u; i < decal_count; i++)
+			{
+				const auto index = surfaces.litDecalSurfsEnd + i;
+				dpvs.sortedSurfIndex[index] = index;
+				convert_decal_surface(asset, geometry, geometry.decals[i], world, index, allocator);
+			}
+
+			dpvs.surfaceVisDataCount = (surface_count + 31) >> 5;
 
 			dpvs.surfaceCastsSunShadow = allocator.allocate_array<unsigned int>(dpvs.surfaceVisDataCount);
 			for (auto i = dpvs.litOpaqueSurfsBegin; i < dpvs.litOpaqueSurfsEnd; i++)
@@ -467,7 +561,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				std::memcpy(converted.probePosition, instance.probePosition, sizeof(converted.probePosition));
 				converted.probeImageIndex = instance.probeImageIndex;
 				converted.lodLevel = instance.lodLevel;
-				converted.flags = instance.flags;
+				converted.volumeFlags = instance.flags & (target::REFLECTION_PROBE_VOLUME_NO_PARALLAX | target::REFLECTION_PROBE_VOLUME_VIEW_MASK);
 				std::memcpy(converted.probeRotation, instance.probeRotation, sizeof(converted.probeRotation));
 				converted.volumeObb = std::bit_cast<target::GfxReflectionProbeObb>(instance.volumeObb);
 				converted.priority = instance.priority;
@@ -580,84 +674,6 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return sample;
 		}
 
-		std::optional<std::array<float, 3>> read_static_model_volume_ambient(const GfxWorld* asset, const unsigned int instance_index)
-		{
-			if (!asset->smodels.modelStaticIndirection)
-			{
-				return {};
-			}
-
-			const auto& indirection = asset->smodels.modelStaticIndirection[instance_index];
-			if (indirection.worldTransient >= asset->draw.transientZoneCount || !asset->draw.transientZones[indirection.worldTransient])
-			{
-				return {};
-			}
-
-			const auto* atlas = asset->draw.transientZones[indirection.worldTransient]->gpuLightGrid.tempLightGridVolumeData;
-			if (!atlas || indirection.lightingInstanceIndirection >= atlas->m_numVolumes || !atlas->m_textures[0].pixels)
-			{
-				return {};
-			}
-
-			const auto& texture = atlas->m_textures[0].desc;
-			if (texture.format != GFX_PF_R11G11B10F || texture.totalSize < texture.width * texture.height * texture.depth * 4u)
-			{
-				return {};
-			}
-
-			const auto& packing = atlas->m_packingParams[indirection.lightingInstanceIndirection];
-			const auto* texels = reinterpret_cast<const DirectX::PackedVector::XMFLOAT3PK*>(atlas->m_textures[0].pixels);
-			const std::array<unsigned int, 3> size{texture.width, texture.height, texture.depth};
-			std::array<unsigned int, 3> first{};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				first[axis] = static_cast<unsigned int>(packing.m_uvBias[axis] * size[axis]);
-				if (first[axis] + packing.m_volumeSize[axis] > size[axis])
-				{
-					return {};
-				}
-			}
-
-			std::array<float, 3> ambient{};
-			for (auto z = first[2]; z < first[2] + packing.m_volumeSize[2]; z++)
-			{
-				for (auto y = first[1]; y < first[1] + packing.m_volumeSize[1]; y++)
-				{
-					for (auto x = first[0]; x < first[0] + packing.m_volumeSize[0]; x++)
-					{
-						DirectX::XMFLOAT3 value{};
-						DirectX::XMStoreFloat3(&value, DirectX::PackedVector::XMLoadFloat3PK(&texels[(z * size[1] + y) * size[0] + x]));
-						ambient[0] += value.x;
-						ambient[1] += value.y;
-						ambient[2] += value.z;
-					}
-				}
-			}
-
-			const auto scale = asset->draw.bakedLightScale / (packing.m_volumeSize[0] * packing.m_volumeSize[1] * packing.m_volumeSize[2]);
-			for (auto& channel : ambient)
-			{
-				channel *= scale;
-			}
-
-			return ambient;
-		}
-
-		void apply_ambient(light_grid_probe& probe, const std::array<float, 3>& ambient) // keeps the grid L1 direction, the LGV ratio texture is not decoded
-		{
-			for (auto channel = 0; channel < 3; channel++)
-			{
-				auto* coefficients = &probe.coefficients[channel * 9];
-				const auto scale = coefficients[0] > 0.0f ? ambient[channel] / coefficients[0] : 0.0f;
-				for (auto i = 1; i < 9; i++)
-				{
-					coefficients[i] *= scale;
-				}
-
-				coefficients[0] = ambient[channel];
-			}
-		}
-
 		target::GfxSHProbeData convert_fallback_probe(const GfxSHProbeData& probe, const float scale)
 		{
 			target::GfxSHProbeData result{};
@@ -756,8 +772,35 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			}
 		}
 
+		std::array<float, 3> transform_point(const target::GfxPackedPlacement& placement, const std::array<float, 3>& point)
+		{
+			std::array<float, 3> result{placement.origin[0], placement.origin[1], placement.origin[2]};
+			for (auto i = 0; i < 3; i++)
+			{
+				for (auto j = 0; j < 3; j++)
+				{
+					result[i] += placement.axis[j][i] * point[j] * placement.scale;
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<std::vector<xsurface::surface_point>> group_points(const modellight::probe_lattice& lattice, const std::vector<xsurface::surface_point>& points)
+		{
+			std::vector<std::vector<xsurface::surface_point>> groups(lattice.points.size());
+			for (const auto& point : points)
+			{
+				const auto weights = lattice.get_weights(point.position);
+				const auto nearest = std::ranges::max_element(weights.probeWeights) - weights.probeWeights;
+				groups[weights.probeIndices[nearest] - 1].emplace_back(point);
+			}
+
+			return groups;
+		}
+
 		void convert_light_grid(const GfxWorld* asset, target::GfxWorld* world, const std::vector<static_model_range>& smodel_ranges,
-			utils::memory::allocator& allocator)
+			const sunshadow::shadow_tree& sun_shadow, utils::memory::allocator& allocator)
 		{
 			auto& grid = world->lightGrid;
 			const std::array<int, 9> unknown{0, 0, 5, 5, 6, 32, 32, 64, 0};
@@ -794,69 +837,93 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 
 			const auto probes = decode_light_grid(asset);
 			auto& dpvs = world->dpvs;
-			probe_data.gpuVisibleProbesCount = dpvs.smodelCount;
-			probe_data.gpuVisibleProbePositions = allocator.allocate_array<target::GfxGpuLightGridProbePosition>(dpvs.smodelCount);
-			probe_data.gpuVisibleProbesData = allocator.allocate_array<target::GfxSHProbeData>(dpvs.smodelCount + 0x2000); // gfx_world::write writes 0x2000 more
+			probe_data.gpuVisibleProbesCount = 0;
+			for (auto collection = 0u; collection < smodel_ranges.size(); collection++)
+			{
+				const auto* model = asset->smodels.models[asset->smodels.collections[collection].smodelIndex].model;
+				const auto* lattice = smodel_ranges[collection].count ? modellight::find_lattice(model) : nullptr;
+				probe_data.gpuVisibleProbesCount += smodel_ranges[collection].count * (2 + static_cast<unsigned int>(lattice ? lattice->points.size() : 0));
+			}
+
+			probe_data.gpuVisibleProbePositions = allocator.allocate_array<target::GfxGpuLightGridProbePosition>(probe_data.gpuVisibleProbesCount);
+			probe_data.gpuVisibleProbesData = allocator.allocate_array<target::GfxSHProbeData>(probe_data.gpuVisibleProbesCount + 0x2000); // gfx_world::write writes 0x2000 more
+			std::unordered_map<const XModel*, std::vector<xsurface::surface_point>> model_points;
+			auto next_probe = 0u;
 			for (auto collection = 0u; collection < smodel_ranges.size(); collection++)
 			{
 				const auto& range = smodel_ranges[collection];
+				if (!range.count)
+				{
+					continue;
+				}
+
+				const auto* model = asset->smodels.models[asset->smodels.collections[collection].smodelIndex].model;
+				auto& points = model_points[model];
+				if (points.empty() && sun_shadow.is_loaded())
+				{
+					points = xmodel::sample_points(model, 600);
+				}
+
+				const auto* lattice = modellight::find_lattice(model);
+				const auto groups = lattice ? group_points(*lattice, points) : std::vector<std::vector<xsurface::surface_point>>{};
 				for (auto i = range.first; i < range.first + range.count; i++)
 				{
+					auto& draw = dpvs.smodelDrawInsts[i];
 					const auto* origin = dpvs.smodelInsts[i].lightingOrigin;
-					std::memcpy(probe_data.gpuVisibleProbePositions[i].origin, origin, sizeof(probe_data.gpuVisibleProbePositions[i].origin));
-
 					auto probe = sample_light_grid(probes, origin);
-					if (const auto ambient = read_static_model_volume_ambient(asset, asset->smodels.collections[collection].firstInstance + i - range.first))
+					const auto volume = modellight::find_volume(asset, asset->smodels.collections[collection].firstInstance + i - range.first);
+					if (volume)
 					{
-						apply_ambient(probe, *ambient);
+						modellight::read_average(asset, *volume, probe);
 					}
 
-					probe_data.gpuVisibleProbesData[i] = pack_light_grid_probe(probe);
-					dpvs.smodelDrawInsts[i].firstProbe = i;
-					dpvs.smodelDrawInsts[i].probeCount = 1;
+					probe.sun_visibility = sun_shadow.get_visibility(points, draw.placement, probe.sun_visibility);
+
+					const auto add_probe = [&](const float* position, const light_grid_probe& value)
+					{
+						std::memcpy(probe_data.gpuVisibleProbePositions[next_probe].origin, position, sizeof(probe_data.gpuVisibleProbePositions[next_probe].origin));
+						probe_data.gpuVisibleProbesData[next_probe++] = pack_light_grid_probe(value);
+					};
+
+					draw.firstProbe = next_probe;
+					add_probe(origin, probe);
+					for (auto j = 0u; lattice && j < lattice->points.size(); j++)
+					{
+						auto point_probe = probe;
+						const auto position = transform_point(draw.placement, lattice->points[j]);
+						if (volume)
+						{
+							modellight::read_point(asset, *volume, position, point_probe);
+						}
+
+						point_probe.sun_visibility = sun_shadow.get_visibility(groups[j], draw.placement, probe.sun_visibility);
+						add_probe(position.data(), point_probe);
+					}
+
+					add_probe(origin, probe); // the far probe
+					draw.probeCount = static_cast<unsigned short>(next_probe - draw.firstProbe);
+					draw.unk2 = static_cast<unsigned short>(lattice ? lattice->get_axis_count() : 0);
 				}
 			}
 		}
 
-		target::GfxShadowGeometry convert_shadow_geometry(const GfxShadowGeometry& geometry, const std::vector<static_model_range>& smodel_ranges,
+		target::GfxShadowGeometry convert_shadow_geometry(const GfxWorld* asset, const world_geometry& world_data, const GfxShadowGeometry& geometry, const std::vector<static_model_range>& smodel_ranges,
 			utils::memory::allocator& allocator)
 		{
 			auto converted = std::bit_cast<target::GfxShadowGeometry>(geometry);
+			if (geometry.surfaceCount)
+			{
+				converted.sortedSurfIndex = allocator.allocate_array<unsigned int>(geometry.surfaceCount);
+				for (auto i = 0u; i < geometry.surfaceCount; i++)
+				{
+					converted.sortedSurfIndex[i] = shift_surface_index(asset, world_data, geometry.sortedSurfIndex[i]);
+				}
+			}
 
 			const auto smodels = expand_static_models(geometry.smodelIndex, geometry.smodelCount, smodel_ranges);
 			converted.smodelCount = static_cast<unsigned short>(smodels.size());
 			converted.smodelIndex = copy_indexes(smodels, allocator);
 			return converted;
-		}
-
-		float unpack_quaternion_component(const unsigned short value)
-		{
-			return static_cast<float>(value) / 65535.0f * 2.0f - 1.0f;
-		}
-
-		target::GfxPackedPlacement convert_placement(const GfxSModelInstanceData& instance)
-		{
-			const auto x = unpack_quaternion_component(instance.orientation[0]);
-			const auto y = unpack_quaternion_component(instance.orientation[1]);
-			const auto z = unpack_quaternion_component(instance.orientation[2]);
-			const auto w = unpack_quaternion_component(instance.orientation[3]);
-
-			const float axis[3][3]
-			{
-				{1.0f - 2.0f * (y * y + z * z), 2.0f * (x * y + w * z), 2.0f * (x * z - w * y)},
-				{2.0f * (x * y - w * z), 1.0f - 2.0f * (x * x + z * z), 2.0f * (y * z + w * x)},
-				{2.0f * (x * z + w * y), 2.0f * (y * z - w * x), 1.0f - 2.0f * (x * x + y * y)},
-			};
-
-			target::GfxPackedPlacement placement{};
-			for (auto i = 0; i < 3; i++)
-			{
-				placement.origin[i] = static_cast<float>(instance.translation[i]) / 4096.0f;
-			}
-
-			std::memcpy(placement.axis, axis, sizeof(axis));
-			placement.scale = instance.scale;
-			return placement;
 		}
 
 		target::Bounds transform_bounds(const Bounds& bounds, const target::GfxPackedPlacement& placement)
@@ -875,9 +942,47 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return result;
 		}
 
-		unsigned short get_cull_dist(const XModel*, const float)
+		float get_lod_scale(const unsigned int index)
 		{
-			return 0;
+			const std::array<float, 16> scales{0.25f, 0.375f, 0.5f, 0.625f, 0.75f, 0.875f, 1.0f, 1.125f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f, 3.0f, 3.5f, 4.0f};
+			return scales[index];
+		}
+
+		float get_last_lod_dist(const XModel* model)
+		{
+			return model->numLods ? model->lodInfo[model->numLods - 1].dist : 0.0f;
+		}
+
+		unsigned int convert_lod_index(const XModel* model, const unsigned char instance_flags, const float scale)
+		{
+			auto reach = 0.0f;
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto extent = std::abs(model->bounds.midPoint[i]) + model->bounds.halfSize[i];
+				reach += extent * extent;
+			}
+
+			const auto lod_scale = get_lod_scale(instance_flags & 0xF) / scale + std::sqrt(reach) / std::max(get_last_lod_dist(model), 1.0f);
+			auto index = 0u;
+			while (index < 15 && get_lod_scale(index) < lod_scale * 0.999f)
+			{
+				index++;
+			}
+
+			return index;
+		}
+
+		unsigned short get_cull_dist(const XModel* model, const unsigned int lod_index, const float scale)
+		{
+			const auto distance = std::ceil(get_last_lod_dist(model) * get_lod_scale(lod_index) * scale);
+			return distance > std::numeric_limits<unsigned short>::max() ? 0 : static_cast<unsigned short>(distance);
+		}
+
+		unsigned char get_sun_shadow_flags(const GfxStaticModelCollection& collection, const XModel* model, const float scale)
+		{
+			const auto* size = model->bounds.halfSize;
+			const auto half_diagonal = std::sqrt(size[0] * size[0] + size[1] * size[1] + size[2] * size[2]) * scale;
+			return half_diagonal < 64.0f ? 0 : collection.flags & 0x1F; // a shadow tile holds 256 surfaces
 		}
 
 		std::vector<static_model_range> convert_static_models(const GfxWorld* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
@@ -890,7 +995,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			for (auto i = 0u; i < smodels.collectionCount; i++)
 			{
 				const auto& collection = smodels.collections[i];
-				const auto* model = smodels.models[collection.smodelIndex].model;
+				const auto& static_model = smodels.models[collection.smodelIndex];
+				const auto* model = static_model.model;
 				ranges[i].first = static_cast<unsigned int>(instances.size());
 				if (!model || !xmodel::is_supported(model))
 				{
@@ -901,7 +1007,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				ranges[i].count = collection.instanceCount;
 				for (auto j = 0u; j < collection.instanceCount; j++)
 				{
-					instances.push_back({model, &smodels.smodelInstanceData[collection.firstInstance + j]});
+					const auto instance = collection.firstInstance + j;
+					instances.push_back({model, &smodels.smodelInstanceData[instance], &static_model, &collection, smodels.instanceFlags[instance]});
 				}
 			}
 
@@ -925,9 +1032,14 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				draw.placement = convert_placement(*instance.data);
 				draw.model = make_named<target::XModel>(instance.model->name, allocator);
 				draw.modelLightmapInfo.lightmapIndex = -1; // TODO: lightmaps are not converted
-				draw.flags = target::STATIC_MODEL_FLAG_SCALE_9 | target::STATIC_MODEL_FLAG_LIGHTGRID_LIGHTING | target::STATIC_MODEL_FLAG_ALLOW_FXMARK;
-				draw.cullDist = get_cull_dist(instance.model, draw.placement.scale);
-				draw.sunShadowFlags = 1;
+
+				const auto scale = draw.placement.scale;
+				const auto lod_index = convert_lod_index(instance.model, instance.flags, scale);
+				const auto animated_flag = instance.static_model->flags & GFX_STATIC_MODEL_ANIMATED_VERTS ? target::STATIC_MODEL_FLAG_ANIMATED_VERTS : 0;
+				draw.flags = static_cast<unsigned short>(lod_index | target::STATIC_MODEL_FLAG_LIGHTGRID_LIGHTING | target::STATIC_MODEL_FLAG_ALLOW_FXMARK | animated_flag);
+				draw.cullDist = get_cull_dist(instance.model, lod_index, scale);
+				draw.sunShadowFlags = get_sun_shadow_flags(*instance.collection, instance.model, scale);
+				draw.firstMtlSkinIndex = xmodel::get_material_skin_index(instance.model, instance.static_model->firstMtlSkinIndex);
 
 				auto& inst = dpvs.smodelInsts[i];
 				inst.bounds = transform_bounds(instance.model->bounds, draw.placement);
@@ -945,7 +1057,27 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			return ranges;
 		}
 
-		void convert_lights(const GfxWorld* asset, target::GfxWorld* world, const std::vector<static_model_range>& smodel_ranges,
+		target::GfxFrustumLights convert_light_volume(const GfxFrustumLights& volumes, const unsigned int light, utils::memory::allocator& allocator)
+		{
+			target::GfxFrustumLights volume{};
+			volume.indexCount = volumes.indicesCounts[light];
+			volume.vertexCount = volumes.verticesCounts[light];
+			volume.indices = allocator.allocate_array<unsigned short>(volume.indexCount);
+			std::copy_n(volumes.indices + volumes.indicesOffsets[light], volume.indexCount, volume.indices);
+
+			const auto* vertices = reinterpret_cast<const GfxFrustumLightVertex*>(volumes.vertices) + volumes.verticesOffsets[light];
+			auto* converted = allocator.allocate_array<target::GfxFrustumLightVertex>(volume.vertexCount);
+			for (auto i = 0u; i < volume.vertexCount; i++)
+			{
+				std::memcpy(converted[i].position, vertices[i].position, sizeof(converted[i].position));
+				converted[i].normal.packed = vertices[i].packedNormal;
+			}
+
+			volume.vertices = reinterpret_cast<char*>(converted);
+			return volume;
+		}
+
+		void convert_lights(const GfxWorld* asset, const world_geometry& geometry, target::GfxWorld* world, const std::vector<static_model_range>& smodel_ranges,
 			utils::memory::allocator& allocator)
 		{
 			const auto light_count = asset->primaryLightCount;
@@ -954,6 +1086,11 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			world->movingScriptablePrimaryLightCount = asset->movingScriptablePrimaryLightCount;
 
 			world->frustumLights = allocator.allocate_array<target::GfxFrustumLights>(light_count);
+			for (auto i = 0u; i < std::min(light_count, asset->frustumLights.lightCount); i++)
+			{
+				world->frustumLights[i] = convert_light_volume(asset->frustumLights, i, allocator);
+			}
+
 			world->lightRegion = allocator.allocate_array<target::GfxLightRegion>(light_count);
 
 			world->lightViewFrustums = allocator.allocate_array<target::GfxLightViewFrustum>(light_count);
@@ -974,7 +1111,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			world->shadowGeomOptimized = allocator.allocate_array<target::GfxShadowGeometry>(light_count);
 			for (auto i = 0u; i < light_count && asset->shadowGeomOptimized; i++)
 			{
-				world->shadowGeomOptimized[i] = convert_shadow_geometry(asset->shadowGeomOptimized[i], smodel_ranges, allocator);
+				world->shadowGeomOptimized[i] = convert_shadow_geometry(asset, geometry, asset->shadowGeomOptimized[i], smodel_ranges, allocator);
 			}
 
 			world->lightAABB = std::bit_cast<target::GfxLightAABB>(asset->lightAABB);
@@ -990,7 +1127,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			}
 		}
 
-		void convert_models(const GfxWorld* asset, target::GfxWorld* world, utils::memory::allocator& allocator)
+		void convert_models(const GfxWorld* asset, const world_geometry& geometry, target::GfxWorld* world, utils::memory::allocator& allocator)
 		{
 			world->modelCount = asset->modelCount;
 			world->models = allocator.allocate_array<target::GfxBrushModel>(asset->modelCount);
@@ -1002,8 +1139,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				converted.writable.bounds = std::bit_cast<target::Bounds>(model.bounds);
 				converted.bounds = std::bit_cast<target::Bounds>(model.bounds);
 				converted.radius = model.radius;
-				converted.startSurfIndex = model.startSurfIndex;
-				converted.surfaceCount = static_cast<unsigned short>(model.surfaceCount);
+				converted.startSurfIndex = shift_surface_index(asset, geometry, model.startSurfIndex);
+				converted.surfaceCount = static_cast<unsigned short>(model.surfaceCount + (i ? 0 : geometry.decals.size())); // model 0 is the world
 			}
 		}
 
@@ -1029,8 +1166,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			dpvs.reflectionProbeVisDataCount = (world->draw.reflectionProbeData.reflectionProbeInstanceCount + 31) >> 5;
 
 			auto& dyn = world->dpvsDyn;
-			dyn.dynEntClientCount[0] = 64; // TODO: dynents are not converted, reserve as v1 h1_iw7 does
-			dyn.dynEntClientWordCount[0] = 2;
+			dyn.dynEntClientCount[0] = mapents::get_dynent_count();
+			dyn.dynEntClientWordCount[0] = (dyn.dynEntClientCount[0] + 31) >> 5;
 
 			const auto static_light_count = world->primaryLightCount - world->lastSunPrimaryLightIndex - world->movingScriptablePrimaryLightCount - 1;
 			world->staticSpotOmniPrimaryLightCountAligned = (static_light_count + 31) & ~31u;
@@ -1191,13 +1328,16 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			{
 				const auto surf_idx = dpvs.sortedSurfIndex[i];
 				const auto user_id = utils::umbra::USER_ID_SURFACE | (i & utils::umbra::USER_ID_INDEX_MASK);
-				if (surf_idx >= asset->surfaces.count)
+				if (surf_idx >= dpvs.staticSurfaceCount)
 				{
 					input.objects.push_back({view_box_model, user_id, box_target});
 					continue;
 				}
 
-				const auto& src_surf = asset->surfaces.surfaces[surf_idx];
+				const auto decal_index = surf_idx - asset->surfaces.litDecalSurfsEnd;
+				const auto is_volume_decal = surf_idx >= asset->surfaces.litDecalSurfsEnd && decal_index < geometry.decals.size();
+				const auto source_index = surf_idx < asset->surfaces.litDecalSurfsEnd ? surf_idx : surf_idx - static_cast<unsigned int>(geometry.decals.size());
+				const auto& src_surf = asset->surfaces.surfaces[is_volume_decal ? geometry.decals[decal_index].source_surface : source_index];
 				const auto* mat = src_surf.material ? static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, src_surf.material->name)) : nullptr;
 				if (mat && (mat->contents & PHYSICS_CONTENTS_SKY))
 				{
@@ -1250,7 +1390,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				input.models.emplace_back(std::move(model));
 				const auto model_index = static_cast<unsigned int>(input.models.size() - 1);
 				auto flags = box_target;
-				if (is_opaque_umbra_occluder(src_surf))
+				if (!is_volume_decal && is_opaque_umbra_occluder(src_surf))
 				{
 					flags |= utils::umbra::SCENE_OBJECT_OCCLUDER;
 					occluders++;
@@ -1321,23 +1461,34 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 
 				const auto ids = utils::umbra::read_user_ids(result.data.data(), result.data.size());
 				const std::unordered_set<unsigned int> present(ids.begin(), ids.end());
-				auto dropped = 0u;
+				std::vector<std::uint32_t> dropped;
+				const utils::umbra::tome_object* always_visible = nullptr;
 				for (auto& object : input.objects)
 				{
 					if (!present.contains(object.user_id))
 					{
-						dropped++;
+						dropped.push_back(object.user_id);
 						object.model = view_box_model;
 						object.flags = box_target;
 					}
+					else if (object.model == view_box_model)
+					{
+						always_visible = &object;
+					}
 				}
 
-				if (!dropped)
+				if (dropped.empty())
 				{
 					break;
 				}
 
-				ZONETOOL_WARNING("umbra: optimizer dropped %u of %zu targets", dropped, input.objects.size());
+				ZONETOOL_WARNING("umbra: optimizer dropped %zu of %zu targets", dropped.size(), input.objects.size());
+				if (always_visible && utils::umbra::add_user_ids(result.data, dropped, always_visible->user_id))
+				{
+					utils::umbra::inspect_tome(result.data.data(), result.data.size(), result.stats);
+					ZONETOOL_INFO("umbra: added the dropped targets to an always visible object");
+					break;
+				}
 				if (attempt > 0)
 				{
 					ZONETOOL_WARNING("umbra: targets still missing after retry, using single-cell fallback");
@@ -1386,7 +1537,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			world->sortKeyEmissiveEnd = 40;
 
 			convert_planes(asset, world, allocator);
-			convert_lightmaps(asset, world, allocator);
+			const sunshadow::shadow_tree sun_shadow(asset->draw);
+			convert_lightmaps(asset, geometry, sun_shadow, world, allocator);
 			convert_surfaces(asset, geometry, world, allocator);
 			convert_reflection_probes(asset, world, allocator);
 			const auto smodel_ranges = convert_static_models(asset, world, allocator);
@@ -1398,24 +1550,23 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 			world->draw.indexCount = static_cast<unsigned int>(geometry.indices.size());
 			world->draw.indices = geometry.indices.data();
 
-			convert_light_grid(asset, world, smodel_ranges, allocator);
-			convert_lights(asset, world, smodel_ranges, allocator);
+			convert_light_grid(asset, world, smodel_ranges, sun_shadow, allocator);
+			convert_lights(asset, geometry, world, smodel_ranges, allocator);
 			convert_voxel_trees(asset, world, allocator);
 			convert_heightfields(asset, world, allocator);
 			for (auto i = 0; i < asset->heightfieldCount; i++)
 			{
 				dump_world_image(asset->heightfields[i].image);
 			}
-			convert_models(asset, world, allocator);
+			convert_models(asset, geometry, world, allocator);
 
 			world->bounds = std::bit_cast<target::Bounds>(asset->bounds);
 			world->checksum = asset->checksum;
 
-			material::dump_sun_materials();
 			world->sun = std::bit_cast<target::sunflare_t>(asset->sun);
 			world->sun.hasValidData = true;
-			world->sun.spriteMaterial = make_named<target::Material>("sun", allocator);
-			world->sun.flareMaterial = make_named<target::Material>("sun_flare", allocator);
+			world->sun.spriteMaterial = dump_sun_material(asset->sun.spriteMaterial, allocator);
+			world->sun.flareMaterial = dump_sun_material(asset->sun.flareMaterial, allocator);
 			if (const auto* com = static_cast<const ComWorld*>(db_find_asset(ASSET_TYPE_COMWORLD, asset->name));
 				com && com->primaryLightCount > 1)
 			{
@@ -1425,21 +1576,8 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 				world->sun.sunFxPosition[1] = dir[1] * sign;
 				world->sun.sunFxPosition[2] = dir[2] * sign;
 			}
-			if (world->sun.spriteSize <= 0.0f)
-			{
-				world->sun.spriteSize = 32.0f;
-				world->sun.flareMinSize = 64.0f;
-				world->sun.flareMaxSize = 180.0f;
-				world->sun.flareMaxAlpha = 0.65f;
-				world->sun.flareMinDot = 0.8f;
-				world->sun.flareMaxDot = 1.0f;
-				world->sun.flareFadeInTime = 250;
-				world->sun.flareFadeOutTime = 500;
-			}
-			ZONETOOL_INFO("gfxworld sun: pos=(%.3f %.3f %.3f) sprite=%.1f flare=(%.1f..%.1f alpha %.2f)",
-				world->sun.sunFxPosition[0], world->sun.sunFxPosition[1], world->sun.sunFxPosition[2],
-				world->sun.spriteSize, world->sun.flareMinSize, world->sun.flareMaxSize,
-				world->sun.flareMaxAlpha);
+			world->sun.blindMaxDarken = 0.0f; // IW8 does not draw blind and glare
+			world->sun.glareMaxLighten = 0.0f;
 
 			std::memcpy(world->outdoorLookupMatrix, asset->outdoorLookupMatrix, sizeof(world->outdoorLookupMatrix));
 			world->outdoorImage = make_named<target::GfxImage>(asset->outdoorImage, allocator);
@@ -1500,6 +1638,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 
 		utils::memory::allocator allocator;
 		auto geometry = build_geometry(asset);
+		decalvolume::project(asset, geometry, allocator);
 		auto* world = convert(asset, geometry, allocator);
 
 		dump_materials(asset);

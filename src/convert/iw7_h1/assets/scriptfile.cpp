@@ -3,466 +3,215 @@
 #include "../include.hpp"
 #include "scriptfile.hpp"
 #include "clipmap.hpp"
+#include "map_art.hpp"
 #include "material.hpp"
 #include "particle_system.hpp"
+#include "script_translator.hpp"
 #include "sound.hpp"
+#include "vision.hpp"
 #include "xanim.hpp"
 
 #include <utils/compression.hpp>
 #include <utils/string.hpp>
 
-#include <xsk/gsc/engine/iw7.hpp>
-
 namespace zonetool::iw7::converter::h1::scriptfile
 {
 	namespace
 	{
-		std::string map_source;
 		std::string fx_source;
 		std::string createfx_source;
 		std::string sound_source;
-		std::string vision_source;
 		bool has_map = false;
+		std::optional<script_translator::translation> map_scripts;
 
-		xsk::gsc::iw7::context& source_context()
+		const script_translator::translation& translated_scripts()
 		{
-			static auto context = []
+			if (!map_scripts)
 			{
-				auto result = std::make_unique<xsk::gsc::iw7::context>(xsk::gsc::instance::server);
-				result->init(xsk::gsc::build::prod, {});
-				return result;
-			}();
-			return *context;
+				map_scripts = script_translator::translate(filesystem::get_fastfile());
+			}
+
+			return *map_scripts;
 		}
 
-		std::string decompile(const ScriptFile* asset)
+		std::string make_anim_effect_threads(const std::vector<std::string>& animations, std::string& dispatch)
 		{
-			auto& context = source_context();
-			const auto stack = utils::compression::zlib::decompress({asset->buffer, static_cast<std::size_t>(asset->compressedLen)});
-			const auto assembly = context.disassembler().disassemble(
-				std::vector<std::uint8_t>{asset->bytecode, asset->bytecode + asset->bytecodeLen},
-				std::vector<std::uint8_t>{stack.begin(), stack.end()});
-			const auto tree = context.decompiler().decompile(*assembly);
-			const auto source = context.printer().print(*tree);
-			return {source.begin(), source.end()};
-		}
-
-		std::string read_rawfile(const RawFile* asset)
-		{
-			if (asset->compressedLen > 0)
-			{
-				return utils::compression::zlib::decompress({asset->buffer, static_cast<std::size_t>(asset->compressedLen)});
-			}
-
-			return {asset->buffer, static_cast<std::size_t>(asset->len)};
-		}
-
-		std::string make_map_script(const std::string& map)
-		{
-			static const std::regex game_line(R"re(\s*game\[\s*"(attackers|defenders)"\s*\] = "(\w+)";\s*)re");
-
-			std::string teams;
-			for (const auto& line : utils::string::split(map_source, '\n'))
-			{
-				std::smatch match;
-				if (std::regex_match(line, match, game_line))
-				{
-					teams += std::format("    game[\"{}\"] = \"{}\";\n", match[1].str(), match[2].str());
-				}
-			}
-
-			if (teams.empty())
-			{
-				teams = "    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n";
-			}
-
-			std::string ambience;
-			if (const auto alias = sound::map_ambience(); alias && sound::dump_used(*alias))
-			{
-				ambience = std::format("    ambientplay( \"{}\" );\n", *alias);
-			}
-
-			std::string precache;
-			const auto animations = clipmap::scriptable_animations();
+			std::string threads;
+			auto thread_index = 0u;
 			for (const auto& animation : animations)
 			{
-				precache += std::format("    precachempanim( \"{}\" );\n", animation);
-			}
-
-			std::string minimap;
-			const auto compass = "compass_map_" + map;
-			if (db_find_asset(ASSET_TYPE_MATERIAL, compass))
-			{
-				material::dump_used(compass);
-				minimap = std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", compass);
-			}
-
-			const auto animate = animations.empty() ? ""s : "    thread play_scriptable_anims();\n"s;
-			const auto has_vista_cars = map_source.find("vista_car") != std::string::npos;
-			const auto drive_cars = has_vista_cars ? "    thread setup_vista_driving_cars();\n"s : ""s;
-			auto script = std::format("main()\n{{\n{}    maps\\createart\\{}_art::main();\n    maps\\mp\\{}_fx::main();\n    maps\\mp\\_load::main();\n{}{}{}{}{}}}\n",
-				precache, map, map, minimap, ambience, animate, drive_cars, teams);
-
-			if (!animations.empty())
-			{
-				std::string dispatch;
-				std::string fx_threads;
-				auto thread_index = 0u;
-				for (const auto& animation : animations)
+				const auto& entries = xanim::get_notetrack_fx(animation);
+				if (entries.empty())
 				{
-					const auto& entries = xanim::get_notetrack_fx(animation);
-					if (entries.empty())
-					{
-						continue;
-					}
-
-					const auto fn_name = std::format("play_anim_fx_{}", thread_index++);
-					dispatch += std::format("        if ( model.script_noteworthy == \"{}\" )\n            model thread {}();\n", animation, fn_name);
-
-					std::unordered_map<std::string, std::string> fx_vars;
-					std::string loads;
-					std::string loop_body;
-					auto cursor = 0.0f;
-					for (const auto& entry : entries)
-					{
-						auto [it, inserted] = fx_vars.try_emplace(entry.fx, std::format("fx_{}", fx_vars.size()));
-						if (inserted)
-						{
-							loads += std::format("    {} = loadfx( \"{}\" );\n", it->second, entry.fx);
-						}
-
-						if (const auto delta = entry.time - cursor; delta >= 0.05f)
-						{
-							loop_body += std::format("        wait( {:.3f} );\n", delta);
-							cursor = entry.time;
-						}
-
-						loop_body += std::format("        playfxontag( {}, self, \"{}\" );\n", it->second, entry.tag);
-					}
-
-					const auto tail = std::max(entries.front().duration - cursor, 0.05f);
-					loop_body += std::format("        wait( {:.3f} );\n", tail);
-					fx_threads += std::format("\n{}()\n{{\n    level endon( \"game_ended\" );\n{}    for ( ;; )\n    {{\n{}    }}\n}}\n", fn_name, loads, loop_body);
-				}
-
-				script +=
-					"\nplay_scriptable_anims()\n"
-					"{\n"
-					"    foreach ( model in getentarray( \"iw7_scriptable_anim\", \"targetname\" ) )\n"
-					"    {\n"
-					"        model scriptmodelplayanim( model.script_noteworthy );\n"
-					"        if ( isdefined( model.script_sound ) )\n"
-					"            model playloopsound( model.script_sound );\n"
-					+ dispatch +
-					"    }\n"
-					"}\n"
-					+ fx_threads;
-			}
-
-			if (has_vista_cars)
-			{
-				script +=
-					"\nsetup_vista_driving_cars()\n"
-					"{\n"
-					"    foreach ( car in getentarray( \"vista_car\", \"targetname\" ) )\n"
-					"        car thread vista_car_drive();\n"
-					"}\n"
-					"\nvista_car_drive()\n"
-					"{\n"
-					"    level endon( \"game_ended\" );\n"
-					"    if ( !isdefined( self.target ) )\n"
-					"        return;\n"
-					"    node = common_scripts\\utility::getstruct( self.target, \"targetname\" );\n"
-					"    while ( isdefined( node ) )\n"
-					"    {\n"
-					"        dist = distance( self.origin, node.origin );\n"
-					"        if ( dist > 1 )\n"
-					"        {\n"
-					"            self.angles = vectortoangles( node.origin - self.origin );\n"
-					"            self moveto( node.origin, dist / 800 );\n"
-					"            self waittill( \"movedone\" );\n"
-					"        }\n"
-					"        if ( isdefined( node.target ) )\n"
-					"            node = common_scripts\\utility::getstruct( node.target, \"targetname\" );\n"
-					"        else\n"
-					"            break;\n"
-					"    }\n"
-					"}\n";
-			}
-
-			return script;
-		}
-
-		constexpr std::pair<std::string_view, std::string_view> stock_lightset_rows[]
-		{
-			{"sunenable", "1"},
-			{"sunshadowscale", "1"},
-			{"sunshadowscale_time", "1"},
-			{"spotlimit", "4"},
-			{"qualityspotshadow", "1"},
-			{"usedsuncascadecount", "3"},
-			{"sunsamplesizenear", "0.25"},
-			{"sunsamplesizenear_time", "0"},
-			{"sunfilterradius", "0.2"},
-			{"sunfilterradius_time", "0"},
-			{"spotfilterradius", "1.5"},
-			{"spotfilterradius_time", "0"},
-			{"specularcolorscale", "1"},
-			{"specularcolorscale_time", "0"},
-			{"diffusecolorscale", "1"},
-			{"diffusecolorscale_time", "0"},
-			{"veil", "1"},
-			{"veilstrength", "0.05"},
-			{"veilstrength_time", "0"},
-			{"veilbackgroundstrength", "0.665"},
-			{"veilbackgroundstrength_time", "0"},
-			{"tonemap", "2"},
-			{"tonemapauto", "1"},
-			{"tonemapblend", "1"},
-			{"tonemaplockautoexposureadjust", "0"},
-			{"tonemapautoexposureadjust", "0"},
-			{"tonemapautoexposureadjust_time", "0"},
-			{"tonemapexposure", "-10"},
-			{"tonemapexposure_time", "0"},
-			{"tonemapexposureadjust", "0"},
-			{"tonemapexposureadjust_time", "0"},
-			{"tonemapmaxexposure", "-10"},
-			{"tonemapmaxexposure_time", "0"},
-			{"tonemapadaptspeed", "0.02"},
-			{"tonemapadaptspeed_time", "0"},
-			{"tonemapdarkev", "5.66"},
-			{"tonemapdarkev_time", "0"},
-			{"tonemapmidev", "11.62"},
-			{"tonemapmidev_time", "0"},
-			{"tonemaplightev", "15.08"},
-			{"tonemaplightev_time", "0"},
-			{"tonemapdarkexposureadjust", "-2.7"},
-			{"tonemapdarkexposureadjust_time", "0"},
-			{"tonemapmidexposureadjust", "-0.21"},
-			{"tonemapmidexposureadjust_time", "0"},
-			{"tonemaplightexposureadjust", "1.47"},
-			{"tonemaplightexposureadjust_time", "0"},
-			{"tonemapminexposureadjust", "-3.17"},
-			{"tonemapminexposureadjust_time", "0"},
-			{"tonemapmaxexposureadjust", "2.3"},
-			{"tonemapmaxexposureadjust_time", "0"},
-			{"tonemapwhite", "512"},
-			{"tonemapwhite_time", "0"},
-			{"tonemapshoulder", "0.96"},
-			{"tonemapshoulder_time", "0"},
-			{"tonemapcrossover", "3"},
-			{"tonemapcrossover_time", "0"},
-			{"tonemaptoe", "0.3"},
-			{"tonemaptoe_time", "0"},
-			{"tonemapblack", "0.01"},
-			{"tonemapblack_time", "0"},
-			{"aodiminish", "1"},
-			{"aodiminish_time", "0"},
-			{"ssaostrength", "0.45"},
-			{"ssaostrength_time", "0"},
-			{"ssaopower", "12"},
-			{"ssaopower_time", "0"},
-			{"ssaominstrengthdepth", "25"},
-			{"ssaominstrengthdepth_time", "0"},
-			{"ssaomaxstrengthdepth", "40"},
-			{"ssaomaxstrengthdepth_time", "0"},
-			{"hemiaostrength", "0.5"},
-			{"hemiaostrength_time", "0"},
-			{"hemiaopower", "1"},
-			{"hemiaopower_time", "0"},
-			{"hemiaorejectionfalloff", "0.5"},
-			{"hemiaorejectionfalloff_time", "0"},
-			{"mdao", "1"},
-			{"mdaooccluderculldistance", "1000"},
-			{"mdaooccluderculldistance_time", "0"},
-			{"mdaooccluderfadeoutstartdistance", "900"},
-			{"mdaooccluderfadeoutstartdistance_time", "0"},
-			{"mdaocapsulestrength", "1"},
-			{"mdaocapsulestrength_time", "0"},
-			{"mdaovolumestrength", "1"},
-			{"mdaovolumestrength_time", "0"},
-			{"ssaowidth", "36"},
-			{"ssaowidth_time", "0"},
-			{"ssaogapfalloff", "0.25"},
-			{"ssaogapfalloff_time", "0"},
-			{"ssaogradientfalloff", "0.05"},
-			{"ssaogradientfalloff_time", "0"},
-			{"tessellationfactor", "60"},
-			{"tessellationfactor_time", "0"},
-			{"tessellationcutoffdistance", "960"},
-			{"tessellationcutoffdistance_time", "0"},
-			{"tessellationcutofffalloff", "320"},
-			{"tessellationcutofffalloff_time", "0"},
-			{"ssaomode", "1"},
-			{"ssaofadedepth", "2500"},
-			{"ssaofadedepth_time", "0"},
-			{"ssaorejectdepth", "2500"},
-			{"ssaorejectdepth_time", "0"},
-		};
-
-		std::unordered_map<std::string, std::string> parse_vision(const std::string& source)
-		{
-			static const std::regex key_line(R"re(\s*(\w+)\s+"([^"]*)"\s*)re");
-
-			std::unordered_map<std::string, std::string> values;
-			for (const auto& line : utils::string::split(source, '\n'))
-			{
-				std::smatch match;
-				if (std::regex_match(line, match, key_line))
-				{
-					values[match[1].str()] = match[2].str();
-				}
-			}
-
-			return values;
-		}
-
-		std::string vision_value(const std::unordered_map<std::string, std::string>& values, const std::string& key, const std::string& fallback)
-		{
-			const auto value = values.find(key);
-			return value != values.end() && !value->second.empty() ? value->second : fallback;
-		}
-
-		std::array<std::string, 3> vision_vector(const std::unordered_map<std::string, std::string>& values, const std::string& key, const std::string& fallback)
-		{
-			auto parts = utils::string::split(vision_value(values, key, fallback), ' ');
-			std::erase(parts, "");
-			if (parts.size() != 3)
-			{
-				parts = utils::string::split(fallback, ' ');
-			}
-
-			return {parts[0], parts[1], parts[2]};
-		}
-
-		std::string make_vision()
-		{
-			return
-				"r_glow \"0\"\n"
-				"r_glowRadius0 \"0\"\n"
-				"r_glowBloomPinch \"0\"\n"
-				"r_glowBloomCutoff \"0\"\n"
-				"r_glowBloomDesaturation \"0\"\n"
-				"r_glowBloomIntensity0 \"0\"\n"
-				"r_glowUseAltCutoff \"0\"\n"
-				"r_filmEnable \"0\"\n"
-				"r_filmContrast \"1\"\n"
-				"r_filmBrightness \"0\"\n"
-				"r_filmDesaturation \"0\"\n"
-				"r_filmDesaturationDark \"0\"\n"
-				"r_filmInvert \"0\"\n"
-				"r_filmLightTint \"1 1 1\"\n"
-				"r_filmMediumTint \"1 1 1\"\n"
-				"r_filmDarkTint \"1 1 1\"\n"
-				"r_volumeLightScatter \"0\"\n"
-				"r_unlitSurfaceHDRScalar \"1\"\n"
-				"r_chromaticAberrationMode \"0\"\n";
-		}
-
-		std::string make_lightsets(const std::string& map)
-		{
-			const std::unordered_map<std::string, std::string> iw7_keys =
-			{
-				{"tonemap", "tonemapmode"},
-				{"tonemapwhite", "tonemapwhitepoint"},
-				{"tonemapblack", "tonemapblackpoint"},
-				{"sunsamplesizenear", "sunshadowsamplesizenear"},
-				{"ssaostrength", "r_ssaostrength"},
-				{"mdaooccluderculldistance", "r_mdaoculldistance"},
-				{"mdaooccluderfadeoutstartdistance", "r_mdaofadeoutdistance"},
-			};
-
-			std::unordered_map<std::string, std::string> values;
-			for (const auto& [key, value] : parse_vision(vision_source))
-			{
-				values[utils::string::to_lower(key)] = value;
-			}
-
-			auto csv = std::format("name,{}\n", map);
-			for (const auto& [row, stock_value] : stock_lightset_rows)
-			{
-				if (row == "tonemapexposure" || row == "tonemapmaxexposure" || row == "tonemapexposureadjust" || row == "tonemapcrossover"
-					|| row == "tonemapdarkev" || row == "tonemapmidev" || row == "tonemaplightev"
-					|| row == "tonemapdarkexposureadjust" || row == "tonemapmidexposureadjust" || row == "tonemaplightexposureadjust"
-					|| row == "tonemapminexposureadjust" || row == "tonemapmaxexposureadjust" || row == "tonemapwhite")
-				{
-					csv += std::format("{},{}\n", row, stock_value);
 					continue;
 				}
 
-				const auto key = iw7_keys.find(std::string(row));
-				auto value = vision_value(values, key == iw7_keys.end() ? std::string(row) : key->second, std::string(stock_value));
-				if (row == "veilstrength")
+				const auto thread = std::format("play_anim_fx_{}", thread_index++);
+				dispatch += std::format("        if ( model.script_noteworthy == \"{}\" )\n            model thread {}();\n", animation, thread);
+
+				std::unordered_map<std::string, std::string> variables;
+				std::string loads;
+				std::string loop_body;
+				auto cursor = 0.0f;
+				for (const auto& entry : entries)
 				{
-					const auto parsed = std::strtof(value.data(), nullptr);
-					if (parsed > 0.08f)
+					const auto [variable, inserted] = variables.try_emplace(entry.fx, std::format("fx_{}", variables.size()));
+					if (inserted)
 					{
-						value = std::string(stock_value);
+						loads += std::format("    {} = loadfx( \"{}\" );\n", variable->second, entry.fx);
 					}
+
+					if (const auto delta = entry.time - cursor; delta >= 0.05f)
+					{
+						loop_body += std::format("        wait( {:.3f} );\n", delta);
+						cursor = entry.time;
+					}
+
+					loop_body += std::format("        playfxontag( {}, self, \"{}\" );\n", variable->second, entry.tag);
 				}
 
-				csv += std::format("{},{}\n", row, value);
+				loop_body += std::format("        wait( {:.3f} );\n", std::max(entries.front().duration - cursor, 0.05f));
+				threads += std::format("\n{}()\n{{\n    level endon( \"game_ended\" );\n{}    for ( ;; )\n    {{\n{}    }}\n}}\n", thread, loads, loop_body);
 			}
 
-			return csv;
+			return threads;
 		}
 
-		std::string make_fog_script(const std::string& map)
+		std::string make_anim_script(const std::vector<std::string>& animations)
 		{
-			const auto values = parse_vision(vision_source);
-			const auto color = vision_vector(values, "fogColor", "1 1 1");
-			const auto sun_color = vision_vector(values, "fogSunColor", "1 1 1");
-			const auto sun_dir = vision_vector(values, "fogSunDir", "1 0 0");
-			const auto sun_enabled = values.contains("fogSunDensity") && values.contains("fogSunColor");
+			std::string dispatch;
+			const auto threads = make_anim_effect_threads(animations, dispatch);
+			return
+				"\nplay_scriptable_anims()\n"
+				"{\n"
+				"    foreach ( model in getentarray( \"iw7_scriptable_anim\", \"targetname\" ) )\n"
+				"    {\n"
+				"        model scriptmodelplayanim( model.script_noteworthy );\n"
+				"        if ( isdefined( model.script_sound ) )\n"
+				"            model playloopsound( model.script_sound );\n"
+				+ dispatch +
+				"    }\n"
+				"}\n"
+				+ threads;
+		}
 
-			const auto intensity_to_ev = [](const float intensity)
+		std::string make_out_of_bounds_script()
+		{
+			return
+				"\nwatch_out_of_bounds()\n"
+				"{\n"
+				"    foreach ( trigger in level.outofboundstriggers )\n"
+				"        trigger thread watch_out_of_bounds_trigger();\n"
+				"}\n"
+				"\nwatch_out_of_bounds_trigger()\n"
+				"{\n"
+				"    level endon( \"game_ended\" );\n"
+				"    for ( ;; )\n"
+				"    {\n"
+				"        self waittill( \"trigger\", player );\n"
+				"        if ( isplayer( player ) && !isdefined( player.out_of_bounds ) && maps\\mp\\_utility::isreallyalive( player ) )\n"
+				"            player thread count_out_of_bounds( self );\n"
+				"    }\n"
+				"}\n"
+				"\ncount_out_of_bounds( trigger )\n"
+				"{\n"
+				"    self endon( \"disconnect\" );\n"
+				"    level endon( \"game_ended\" );\n"
+				"    self notify( \"out_of_bounds\" );\n"
+				"    self.out_of_bounds = 1;\n"
+				"    if ( !isdefined( self.out_of_bounds_time ) )\n"
+				"        self.out_of_bounds_time = 3;\n"
+				"    timer = self maps\\mp\\gametypes\\_hud_util::createtimer( \"objective\", 1.4 );\n"
+				"    timer maps\\mp\\gametypes\\_hud_util::setpoint( \"CENTER\", \"CENTER\", 0, -80 );\n"
+				"    timer settimer( self.out_of_bounds_time );\n"
+				"    while ( self.out_of_bounds_time > 0 && self istouching( trigger ) && maps\\mp\\_utility::isreallyalive( self ) )\n"
+				"    {\n"
+				"        wait 0.05;\n"
+				"        self.out_of_bounds_time = self.out_of_bounds_time - 0.05;\n"
+				"    }\n"
+				"    timer maps\\mp\\gametypes\\_hud_util::destroyelem();\n"
+				"    self.out_of_bounds = undefined;\n"
+				"    if ( self.out_of_bounds_time > 0 )\n"
+				"    {\n"
+				"        self thread forget_out_of_bounds();\n"
+				"        return;\n"
+				"    }\n"
+				"    self.out_of_bounds_time = undefined;\n"
+				"    self maps\\mp\\_utility::_suicide();\n"
+				"}\n"
+				"\nforget_out_of_bounds()\n"
+				"{\n"
+				"    self endon( \"disconnect\" );\n"
+				"    self endon( \"out_of_bounds\" );\n"
+				"    wait 3;\n"
+				"    self.out_of_bounds_time = undefined;\n"
+				"}\n";
+		}
+
+		std::string make_default_main(const std::string& map)
+		{
+			std::string script = "\nmap_main()\n{\n    maps\\mp\\_load::main();\n";
+			if (const auto compass = "compass_map_" + map; db_find_asset(ASSET_TYPE_MATERIAL, compass))
 			{
-				return 2.84f + std::log2(1000.0f * std::max(intensity, 0.001f));
-			};
-			const auto raw_color = std::strtof(vision_value(values, "fogColorIntensity", "1").data(), nullptr);
-			const auto raw_sun = std::strtof(vision_value(values, "fogSunColorIntensity", "1").data(), nullptr);
-			const auto hdr_color = intensity_to_ev(raw_color);
-			const auto hdr_sun = intensity_to_ev(raw_sun);
+				material::dump_used(compass);
+				script += std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", compass);
+			}
 
-			const auto sun_dir_x = std::strtof(sun_dir[0].data(), nullptr);
-			const auto sun_dir_y = std::strtof(sun_dir[1].data(), nullptr);
-			const auto sun_dir_z = std::fabs(std::strtof(sun_dir[2].data(), nullptr));
-			const auto start_dist = vision_value(values, "fogStartDist", "0");
-			const auto halfway_dist = std::strtof(vision_value(values, "fogDensity", "10000").data(), nullptr);
+			return script + "    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n}\n";
+		}
 
-			auto emit_fog_entry = [&](const std::string_view vision_name)
-			{
-				std::string out;
-				out += std::format("\tent = maps\\mp\\_art::create_vision_set_fog( \"{}\" );\n", vision_name);
-				out += std::format("\tent.startDist = {};\n", start_dist);
-				out += std::format("\tent.halfwayDist = {};\n", halfway_dist);
-				out += std::format("\tent.red = {};\n\tent.green = {};\n\tent.blue = {};\n", color[0], color[1], color[2]);
-				out += std::format("\tent.HDRColorIntensity = {};\n", hdr_color);
-				out += std::format("\tent.maxOpacity = {};\n", vision_value(values, "fogMaxOpacity", "1"));
-				out += "\tent.transitionTime = 0;\n";
-				out += std::format("\tent.sunFogEnabled = {};\n", sun_enabled ? 1 : 0);
-				out += std::format("\tent.sunRed = {};\n\tent.sunGreen = {};\n\tent.sunBlue = {};\n", sun_color[0], sun_color[1], sun_color[2]);
-				out += std::format("\tent.HDRSunColorIntensity = {};\n", hdr_sun);
-				out += std::format("\tent.sunDir = ( {}, {}, {} );\n", sun_dir_x, sun_dir_y, sun_dir_z);
-				out += std::format("\tent.sunBeginFadeAngle = {};\n", vision_value(values, "fogSunBeginFadeAngle", "0"));
-				out += std::format("\tent.sunEndFadeAngle = {};\n", vision_value(values, "fogSunEndFadeAngle", "180"));
-				out += "\tent.normalFogScale = 1;\n";
-				out += "\tent.skyFogIntensity = 0;\n";
-				out += "\tent.skyFogMinAngle = 0;\n";
-				out += "\tent.skyFogMaxAngle = 0;\n";
-				return out;
-			};
-
+		std::string make_map_script(const std::string& map, const std::string& source)
+		{
+			const auto animations = clipmap::scriptable_animations();
 			std::string script = "main()\n{\n";
-			script += emit_fog_entry(map);
-			script += "\n";
-			script += emit_fog_entry("");
-			return script + "}\n";
+			for (const auto& animation : animations)
+			{
+				script += std::format("    precachempanim( \"{}\" );\n", animation);
+			}
+
+			script += std::format("    maps\\createart\\{}_art::main();\n    maps\\mp\\{}_fx::main();\n    map_main();\n", map, map);
+
+			std::string functions;
+			if (!animations.empty())
+			{
+				script += "    thread play_scriptable_anims();\n";
+				functions += make_anim_script(animations);
+			}
+
+			if (translated_scripts().has_out_of_bounds)
+			{
+				script += "    thread watch_out_of_bounds();\n";
+				functions += make_out_of_bounds_script();
+			}
+
+			return script + "}\n" + (source.empty() ? make_default_main(filesystem::get_fastfile()) : "\n" + source) + functions;
 		}
 
-		std::string make_art_script(const std::string& map)
+		void dump_script(const std::string& name, const std::string& source)
 		{
-			return std::format("main()\n{{\n    level.tweakfile = 1;\n    maps\\createart\\{}_fog_hdr::main();\n}}\n", map);
+			write_file(name, source);
+			add_csv_row("rawfile", name);
+		}
+
+		void dump_map_scripts(const std::string& map)
+		{
+			const auto map_script = std::format("maps/mp/{}.gsc", map);
+			std::string map_source;
+			for (const auto& script : translated_scripts().scripts)
+			{
+				if (script.name == map_script)
+				{
+					map_source = script.source;
+					continue;
+				}
+
+				script_translator::check(script);
+				dump_script(script.name, script.source);
+			}
+
+			const script_translator::translated_script main{map_script, make_map_script(map, map_source)};
+			script_translator::check(main);
+			dump_script(main.name, main.source);
 		}
 
 		std::string strip_line(std::string line)
@@ -477,7 +226,7 @@ namespace zonetool::iw7::converter::h1::scriptfile
 
 		std::string make_fx_script(const std::string& map, std::unordered_set<std::string>& effect_ids)
 		{
-			static const std::regex loadfx_line(R"re(\s*level\._effect\[\s*"([^"]+)"\s*\]\s*=\s*loadfx\(\s*"([^"]+?)(\.vfx)?"\s*\);\s*)re");
+			static const std::regex loadfx_line(R"re(\s*level\._effect\[\s*"([^"]+)"\s*\]\s*=\s*loadfx\(\s*"([^"]+?)(\.vfx)?"\s*\);\s*)re", std::regex::icase);
 
 			std::string script = "main()\n{\n";
 			for (const auto& line : utils::string::split(fx_source, '\n'))
@@ -489,6 +238,12 @@ namespace zonetool::iw7::converter::h1::scriptfile
 					continue;
 				}
 
+				if (match[1].length() > 63 || match[2].length() > 63) // buffer of the client parser (0x14020A510)
+				{
+					ZONETOOL_WARNING("effect \"%s\" is left out, H1 reads at most 63 characters", match[2].str().data());
+					continue;
+				}
+
 				if (!particle_system::dump_used(match[2].str()))
 				{
 					continue;
@@ -496,6 +251,11 @@ namespace zonetool::iw7::converter::h1::scriptfile
 
 				effect_ids.insert(match[1].str());
 				script += std::format("\tlevel._effect[ \"{}\" ] = loadfx( \"{}\" );\n", match[1].str(), match[2].str());
+			}
+
+			if (effect_ids.size() > 256) // client effect table (0x14020A150)
+			{
+				ZONETOOL_WARNING("%zu map effects, H1 keeps the first 256", effect_ids.size());
 			}
 
 			return script + std::format("\n/#\n    if ( getdvar( \"clientSideEffects\" ) != \"1\" )\n        maps\\createfx\\{}_fx::main();\n#/\n}}\n", map);
@@ -607,11 +367,20 @@ namespace zonetool::iw7::converter::h1::scriptfile
 				count, body, sound_count, sound_body);
 		}
 
-		void dump_script(const std::string& name, const std::string& source)
+		std::string read_effect_script(const std::string& rawfile_source, const std::string& path)
 		{
-			write_file(name, source);
-			add_csv_row("rawfile", name);
+			return rawfile_source.empty() ? script_translator::read(path) : rawfile_source;
 		}
+	}
+
+	std::string read_rawfile(const RawFile* asset)
+	{
+		if (asset->compressedLen > 0)
+		{
+			return utils::compression::zlib::decompress({asset->buffer, static_cast<std::size_t>(asset->compressedLen)});
+		}
+
+		return {asset->buffer, static_cast<std::size_t>(asset->len)};
 	}
 
 	void dump(ScriptFile* asset)
@@ -623,63 +392,37 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		}
 
 		has_map = true;
-		try
-		{
-			map_source = decompile(asset);
-		}
-		catch (const std::exception& e)
-		{
-			ZONETOOL_WARNING("scriptfile \"%s\" does not decompile: %s", asset->name, e.what());
-		}
+	}
+
+	std::set<std::string> script_models()
+	{
+		return has_map ? translated_scripts().models : std::set<std::string>{};
 	}
 
 	std::array<float, 3> get_sky_color_scale()
 	{
-		const auto* asset = static_cast<const RawFile*>(db_find_asset(ASSET_TYPE_RAWFILE, std::format("vision/{}.vision", filesystem::get_fastfile()).data()));
-		if (!asset)
-		{
-			return {1.0f, 1.0f, 1.0f};
-		}
-
-		const auto values = parse_vision(read_rawfile(asset));
-		const auto intensity = std::strtof(vision_value(values, "r_hdrSkyIntensity", "1").data(), nullptr);
-		const auto tint = vision_vector(values, "r_hdrSkyColorTint", "1 1 1");
-		return {intensity * std::strtof(tint[0].data(), nullptr), intensity * std::strtof(tint[1].data(), nullptr),
-			intensity * std::strtof(tint[2].data(), nullptr)};
+		const auto vision = vision::map_vision();
+		return {vision.sky_intensity * vision.sky_tint[0], vision.sky_intensity * vision.sky_tint[1], vision.sky_intensity * vision.sky_tint[2]};
 	}
 
 	sky_fog_params get_sky_fog()
 	{
-		sky_fog_params result{};
-		const auto* asset = static_cast<const RawFile*>(db_find_asset(ASSET_TYPE_RAWFILE, std::format("vision/{}.vision", filesystem::get_fastfile()).data()));
-		if (!asset)
+		const auto fog = vision::map_vision().fog;
+		return
 		{
-			return result;
-		}
-
-		const auto values = parse_vision(read_rawfile(asset));
-		const auto sky_intensity = std::strtof(vision_value(values, "fogSkyIntensity", "0").data(), nullptr);
-		if (sky_intensity <= 0.0f)
-		{
-			return result;
-		}
-
-		const auto color = vision_vector(values, "fogColor", "1 1 1");
-		const auto sun_color = vision_vector(values, "fogSunColor", "1 1 1");
-		const auto sun_dir = vision_vector(values, "fogSunDir", "1 0 0");
-		result.enabled = true;
-		result.color = {std::strtof(color[0].data(), nullptr), std::strtof(color[1].data(), nullptr), std::strtof(color[2].data(), nullptr)};
-		result.color_intensity = std::strtof(vision_value(values, "fogColorIntensity", "1").data(), nullptr);
-		result.sun_enabled = values.contains("fogSunDensity") && values.contains("fogSunColor");
-		result.sun_color = {std::strtof(sun_color[0].data(), nullptr), std::strtof(sun_color[1].data(), nullptr), std::strtof(sun_color[2].data(), nullptr)};
-		result.sun_color_intensity = std::strtof(vision_value(values, "fogSunColorIntensity", "1").data(), nullptr);
-		result.sun_dir = {std::strtof(sun_dir[0].data(), nullptr), std::strtof(sun_dir[1].data(), nullptr), std::strtof(sun_dir[2].data(), nullptr)};
-		result.sun_begin_angle = std::strtof(vision_value(values, "fogSunBeginFadeAngle", "0").data(), nullptr);
-		result.sun_end_angle = std::strtof(vision_value(values, "fogSunEndFadeAngle", "180").data(), nullptr);
-		result.sky_intensity = sky_intensity;
-		result.sky_min_angle = std::strtof(vision_value(values, "fogSkyMinAngle", "80").data(), nullptr);
-		result.sky_max_angle = std::strtof(vision_value(values, "fogSkyMaxAngle", "90").data(), nullptr);
-		return result;
+			.enabled = fog.sky_intensity > 0.0f,
+			.color = fog.color,
+			.color_intensity = fog.color_intensity,
+			.sun_enabled = fog.sun_color_intensity > 0.0f,
+			.sun_color = fog.sun_color,
+			.sun_color_intensity = fog.sun_color_intensity,
+			.sun_dir = fog.sun_direction,
+			.sun_begin_angle = fog.sun_begin_angle,
+			.sun_end_angle = fog.sun_end_angle,
+			.sky_intensity = fog.sky_intensity,
+			.sky_min_angle = fog.sky_min_angle,
+			.sky_max_angle = fog.sky_max_angle,
+		};
 	}
 
 	void dump_rawfile(RawFile* asset)
@@ -698,13 +441,9 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		{
 			sound_source = read_rawfile(asset);
 		}
-		else if (name == std::format("vision/{}.vision", map))
-		{
-			vision_source = read_rawfile(asset);
-		}
 		else if (name == map)
 		{
-			dump_script(name, read_rawfile(asset));
+			dump_script(get_map_name(), read_rawfile(asset));
 		}
 	}
 
@@ -713,26 +452,26 @@ namespace zonetool::iw7::converter::h1::scriptfile
 		if (has_map)
 		{
 			const auto map = filesystem::get_fastfile();
-			dump_script(std::format("maps/mp/{}.gsc", map), make_map_script(map));
-			std::unordered_set<std::string> effect_ids;
-			dump_script(std::format("maps/mp/{}_fx.gsc", map), make_fx_script(map, effect_ids));
-			dump_script(std::format("maps/createfx/{}_fx.gsc", map), make_createfx_script(effect_ids));
-			dump_script(std::format("maps/createart/{}_art.gsc", map), make_art_script(map));
-			dump_script(std::format("maps/createart/{}_fog_hdr.gsc", map), make_fog_script(map));
-			dump_script(std::format("vision/{}.vision", map), make_vision());
-			write_file(std::format("maps/createart/{}_lightsets_hdr.csv", map), make_lightsets(map));
-			add_csv_row("stringtable", std::format("maps/createart/{}_lightsets_hdr.csv", map));
-			if (vision_source.empty())
+			const auto folder = std::format("scripts/mp/maps/{}/", map);
+			const auto target_map = get_map_name();
+			dump_map_scripts(target_map);
+			fx_source = read_effect_script(fx_source, folder + map + "_fx");
+			createfx_source = read_effect_script(createfx_source, folder + "gen/" + map + "_fx");
+			if (std::ranges::contains(translated_scripts().scripts, std::format("maps/mp/{}_sound.gsc", target_map), &script_translator::translated_script::name))
 			{
-				ZONETOOL_WARNING("vision \"vision/%s.vision\" is not in the zone, the fog uses default values", map.data());
+				sound_source.clear();
 			}
+
+			std::unordered_set<std::string> effect_ids;
+			dump_script(std::format("maps/mp/{}_fx.gsc", target_map), make_fx_script(target_map, effect_ids));
+			dump_script(std::format("maps/createfx/{}_fx.gsc", target_map), make_createfx_script(effect_ids));
+			map_art::dump(translated_scripts().visions);
 		}
 
-		map_source.clear();
+		map_scripts.reset();
 		fx_source.clear();
 		createfx_source.clear();
 		sound_source.clear();
-		vision_source.clear();
 		has_map = false;
 	}
 }

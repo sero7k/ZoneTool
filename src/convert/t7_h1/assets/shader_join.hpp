@@ -1,0 +1,60 @@
+#pragma once
+
+namespace zonetool::t7::converter::h1::shader_join
+{
+	struct light_slots
+	{
+		std::optional<std::uint32_t> color;
+		std::optional<std::uint32_t> normal;
+		std::optional<std::uint32_t> specular;
+		std::optional<std::uint32_t> occlusion;
+	};
+
+	struct options
+	{
+		std::set<std::uint32_t> srgb_textures;
+		std::optional<std::uint32_t> resolved_normal;
+		std::optional<std::uint32_t> scene_depth;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
+		std::set<std::uint32_t> zero_buffers;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
+		std::set<std::uint32_t> bound_textures;
+		std::set<std::uint32_t> bound_samplers;
+		std::uint32_t targets = 7;
+		bool decal = false;
+		bool multiplies = false; // the decal darkens the color below it
+		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
+		bool emission = false; // target 3, added to the light
+		bool only_emission = false;
+		bool falloff = false;
+		bool blend = false;
+		bool scene_position = false; // the surface compares its depth with the scene
+		bool transmission = false; // specular target holds the light color that passes through
+		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
+		bool alpha_scales_glow = false;
+		bool alpha_holds_glow = false;
+		bool adds_glow = false;
+		bool additive = false;
+		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
+		std::uint32_t constants_row = 0;
+	};
+
+	struct result
+	{
+		std::string bytecode;
+		std::set<std::uint32_t> code_constants;
+		std::map<std::uint32_t, std::uint32_t> textures;
+		std::map<std::uint32_t, std::uint32_t> samplers;
+		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
+		std::uint32_t constants_row = 0;
+		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
+	};
+
+	constexpr std::uint32_t code_buffer = 2;
+	constexpr std::uint32_t material_buffer = 3;
+
+	bool discards(const std::string& program);
+	bool has_transmission(const std::string& program);
+
+	result join(const std::string& surface, const std::string& light, const light_slots& slots, const options& opt);
+}

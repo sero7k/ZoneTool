@@ -40,7 +40,7 @@ namespace zonetool::iw9::converter::jup::fxworld
 		result->unknownC = asset->unknownC;
 		std::memcpy(&result->glassGlob, &asset->glassGlob, sizeof(result->glassGlob));
 		convert_glass_system(asset->glassSys, result->glassSys);
-		result->transientZoneCount = asset->transientZoneCount; // TODO: stock JUP count is at +0xCC
+		result->transientZoneCount = asset->transientZoneCount;
 		std::memcpy(result->transientZones, asset->transientZones, sizeof(result->transientZones));
 		std::memcpy(result->unknown30D0, asset->unknown30D0, sizeof(asset->unknown30D0));
 
@@ -60,5 +60,26 @@ namespace zonetool::iw9::converter::jup::fxworld
 
 		target::fx_world_transient_zone::dump(result);
 		add_csv_row(target::type_to_string(target::ASSET_TYPE_FXWORLD_TRANSIENT_ZONE), target::get_asset_name(target::ASSET_TYPE_FXWORLD_TRANSIENT_ZONE, result));
+	}
+
+	void dump(WaterVis* asset)
+	{
+		static_assert(sizeof(target::FxCombinedDef) == sizeof(FxCombinedDef));
+
+		constexpr auto split = 0x54;
+		constexpr float stock_wake_values[] = {0.0f, 1000.0f, 1.0f, 1.0f, 0.0f};
+
+		target::WaterVis converted{};
+		converted.name.value = asset->name.value;
+		const auto settings = reinterpret_cast<char*>(&converted) + offsetof(target::WaterVis, unknown8);
+		std::memcpy(settings, asset->unknown8, split);
+		std::memcpy(settings + split, stock_wake_values, sizeof(stock_wake_values));
+		std::memcpy(settings + split + sizeof(stock_wake_values), asset->unknown8 + split, offsetof(target::WaterVis, images) - offsetof(target::WaterVis, unknown8) - split - sizeof(stock_wake_values));
+		std::memcpy(converted.images, asset->images, sizeof(converted.images));
+		std::memcpy(converted.effects, asset->effects, sizeof(converted.effects));
+		std::memcpy(converted.unknown1D0, asset->unknown1C0, sizeof(converted.unknown1D0));
+
+		target::water_vis::dump(&converted);
+		add_csv_row(target::type_to_string(target::ASSET_TYPE_WATERVIS), target::get_asset_name(target::ASSET_TYPE_WATERVIS, &converted));
 	}
 }

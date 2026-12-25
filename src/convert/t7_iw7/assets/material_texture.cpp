@@ -166,7 +166,7 @@ namespace zonetool::t7
 					}
 					else
 					{
-						hr = DirectX::Convert(part, target, DirectX::TEX_FILTER_POINT | DirectX::TEX_FILTER_SRGB_IN | DirectX::TEX_FILTER_SRGB_OUT,
+						hr = DirectX::Convert(part, target, DirectX::TEX_FILTER_POINT | DirectX::TEX_FILTER_SRGB_IN | DirectX::TEX_FILTER_SRGB_OUT | DirectX::TEX_FILTER_FORCE_NON_WIC,
 							DirectX::TEX_THRESHOLD_DEFAULT, converted);
 					}
 					if (FAILED(hr))

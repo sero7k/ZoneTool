@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "../include.hpp"
 #include "navmesh.hpp"
+#include "../zombies_ents.hpp"
 
 #include <utils/string.hpp>
 
@@ -587,6 +588,35 @@ namespace zonetool::t7
 					std::size_t edge_conflicts = 0;
 				};
 
+				void join_shared_edges(std::vector<std::vector<std::uint32_t>>& areas)
+				{
+					std::map<std::uint32_t, std::vector<std::uint32_t>> owners;
+					for (std::uint32_t a = 0; a < areas.size(); a++)
+					{
+						for (const auto v : areas[a])
+						{
+							owners[v].push_back(a);
+						}
+					}
+					for (const auto& [vertex, pair] : owners)
+					{
+						if (pair.size() != 2)
+						{
+							continue;
+						}
+						auto& a = areas[pair[0]];
+						auto& b = areas[pair[1]];
+						const auto in_a = static_cast<std::size_t>(std::ranges::find(a, vertex) - a.begin());
+						const auto in_b = static_cast<std::size_t>(std::ranges::find(b, vertex) - b.begin());
+						if (a.size() > 3 && b.size() > 3 && a[(in_a + 1) % a.size()] == b[(in_b + b.size() - 1) % b.size()]
+							&& b[(in_b + 1) % b.size()] == a[(in_a + a.size() - 1) % a.size()])
+						{
+							a.erase(a.begin() + in_a);
+							b.erase(b.begin() + in_b);
+						}
+					}
+				}
+
 				nav_areas build_areas(const havok_mesh& mesh)
 				{
 					nav_areas out{};
@@ -677,6 +707,7 @@ namespace zonetool::t7
 						out.steep_dropped += steep ? 1 : 0;
 						return steep;
 					});
+					join_shared_edges(out.areas);
 
 					std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::pair<std::uint32_t, std::uint32_t>>> directed;
 					for (std::uint32_t a = 0; a < out.areas.size(); a++)
@@ -695,13 +726,17 @@ namespace zonetool::t7
 					for (const auto& [edge, owners] : directed)
 					{
 						const auto twin = directed.find({ edge.second, edge.first });
-						if (twin == directed.end())
+						if (edge.first > edge.second || twin == directed.end())
 						{
 							continue;
 						}
-						if (owners.size() == 1 && twin->second.size() == 1)
+						const auto [a, in_a] = owners[0];
+						const auto [b, in_b] = twin->second[0];
+						if (owners.size() == 1 && twin->second.size() == 1
+							&& !std::ranges::contains(out.adjacent[a], static_cast<std::int32_t>(b))) // one edge per pair (0x140EBFA40)
 						{
-							out.adjacent[owners[0].first][owners[0].second] = static_cast<std::int32_t>(twin->second[0].first);
+							out.adjacent[a][in_a] = static_cast<std::int32_t>(b);
+							out.adjacent[b][in_b] = static_cast<std::int32_t>(a);
 						}
 						else
 						{
@@ -1143,6 +1178,71 @@ namespace zonetool::t7
 					return out;
 				}
 
+				std::optional<float> floor_height(const nav_areas& nav, const vec3& at, const float reach)
+				{
+					std::optional<float> best;
+					for (const auto& area : nav.areas)
+					{
+						auto inside = false;
+						for (std::size_t i = 0, k = area.size() - 1; i < area.size(); k = i++)
+						{
+							const auto& a = nav.vertices[area[i]];
+							const auto& b = nav.vertices[area[k]];
+							if ((a[1] > at[1]) != (b[1] > at[1]) && at[0] < (b[0] - a[0]) * (at[1] - a[1]) / (b[1] - a[1]) + a[0])
+							{
+								inside = !inside;
+							}
+						}
+						if (!inside)
+						{
+							continue;
+						}
+						const auto& a = nav.vertices[area[0]];
+						for (std::size_t i = 2; i < area.size(); i++)
+						{
+							const auto& b = nav.vertices[area[i - 1]];
+							const auto& c = nav.vertices[area[i]];
+							const vec3 u{ b[0] - a[0], b[1] - a[1], b[2] - a[2] };
+							const vec3 v{ c[0] - a[0], c[1] - a[1], c[2] - a[2] };
+							const auto up = u[0] * v[1] - u[1] * v[0];
+							if (std::abs(up) < 1.0f)
+							{
+								continue;
+							}
+							const auto s = ((at[0] - a[0]) * v[1] - (at[1] - a[1]) * v[0]) / up;
+							const auto t = (u[0] * (at[1] - a[1]) - u[1] * (at[0] - a[0])) / up;
+							const auto z = a[2] + s * u[2] + t * v[2];
+							if (std::abs(z - at[2]) <= reach && (!best || std::abs(z - at[2]) < std::abs(*best - at[2])))
+							{
+								best = z;
+							}
+							break;
+						}
+					}
+					return best;
+				}
+
+				void add_window_links(const nav_areas& nav, const std::vector<map_entities::entity>& ents, std::vector<traversal>& links)
+				{
+					auto count = 0u, off_mesh = 0u;
+					for (const auto& hole : zombies_ents::windows(ents))
+					{
+						auto start = zombies_ents::offset(hole.origin, hole.yaw, { -16.0f, 0.0f, 0.0f });
+						auto end = zombies_ents::offset(hole.origin, hole.yaw, { 82.0f, 0.0f, 0.0f });
+						const auto start_floor = floor_height(nav, start, 64.0f);
+						const auto end_floor = floor_height(nav, end, 64.0f);
+						off_mesh += !start_floor || !end_floor;
+						start[2] = start_floor.value_or(start[2]) + 16.0f;
+						end[2] = end_floor.value_or(end[2]) + 16.0f;
+						links.push_back({ start, end, hole.yaw, "window", "wall_over_40" });
+						count++;
+					}
+					if (count)
+					{
+						ZONETOOL_INFO("navmesh: %u window links, %u with an end off the mesh", count, off_mesh);
+					}
+				}
+
 				struct node_tree
 				{
 					int axis = -1;
@@ -1381,11 +1481,16 @@ namespace zonetool::t7
 					}
 					for (const auto& [offset, edges] : areas)
 					{
+						std::set<std::uint64_t> neighbours;
 						for (std::size_t k = 0; k < edges.size(); k++)
 						{
 							if (!edges[k].adjacent)
 							{
 								continue;
+							}
+							if (!neighbours.insert(edges[k].adjacent).second)
+							{
+								throw std::runtime_error("NavPower check: two areas share more than one edge");
 							}
 							const auto other = areas.find(edges[k].adjacent);
 							if (other == areas.end())
@@ -1418,6 +1523,12 @@ namespace zonetool::t7
 				}
 			}
 
+			walk_mesh get_walk_mesh(const NavMeshData* asset)
+			{
+				auto nav = build_areas(read_mesh(asset->blobs[3]));
+				return {std::move(nav.vertices), std::move(nav.areas), std::move(nav.adjacent)};
+			}
+
 			std::vector<map_entities::entity> convert(const NavMeshData* asset, const std::string& bsp_name, const std::string& t7_entities)
 			{
 				const auto mesh = read_mesh(asset->blobs[3]);
@@ -1426,7 +1537,8 @@ namespace zonetool::t7
 				check_image(image);
 
 				std::map<std::string, unsigned int> skipped;
-				const auto links = read_traversals(t7_entities, skipped);
+				auto links = read_traversals(t7_entities, skipped);
+				add_window_links(nav, map_entities::parse(t7_entities), links);
 				std::vector<std::string> names;
 				std::vector<zonetool::iw7::nav_link_creation_data_s> records(links.size());
 				std::vector<map_entities::entity> nodes;

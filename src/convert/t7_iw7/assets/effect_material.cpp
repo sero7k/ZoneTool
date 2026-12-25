@@ -38,6 +38,14 @@ namespace zonetool::t7
 				return bake::bo3_template(material);
 			}
 
+			float mean_view_distance(const FxElemDef* elem) // keeps the mean of 1 / distance over the visible range
+			{
+				const auto center = [](const FxFloatRange& range) { return range.base + range.amplitude * 0.5f; };
+				const auto first = std::max(elem->fadeOutRange.amplitude != 0.0f ? center(elem->fadeOutRange) : 0.0f, 32.0f);
+				const auto last = std::max(elem->fadeInRange.amplitude != 0.0f ? center(elem->fadeInRange) : 1024.0f, first * 2.0f);
+				return (last - first) / std::log(last / first);
+			}
+
 			std::string clean(const std::string& name)
 			{
 				auto out = name;
@@ -96,6 +104,16 @@ namespace zonetool::t7
 				return { 1.0f / d, d, d, std::numeric_limits<float>::quiet_NaN() };
 			}
 
+			const Material* loaded_material(const Material* material)
+			{
+				if (!material || !probe::readable(material, sizeof(Material)) || !probe::terminated(material->name))
+				{
+					return nullptr;
+				}
+				const auto* loaded = find_asset<Material>(ASSET_TYPE_MATERIAL, material->info.name);
+				return loaded ? loaded : material;
+			}
+
 			const bake::effect_globals* globals_of(const Material* material)
 			{
 				auto found = globals.find(material);
@@ -117,16 +135,61 @@ namespace zonetool::t7
 			}
 		}
 
-		converted request(const Material* material, const FxElemDef* elem)
+		shadow_map shadow_opacity(const Material* material, const FxElemDef* elem, const float alpha)
 		{
-			converted out{};
-			if (!material || !probe::readable(material, sizeof(Material)) || !probe::terminated(material->name))
+			shadow_map out{};
+			material = loaded_material(material);
+			if (!material)
 			{
 				return out;
 			}
-			if (const auto* loaded = find_asset<Material>(ASSET_TYPE_MATERIAL, material->info.name))
+			const std::span textures(material->textureTable, material->textureCount);
+			const auto colour = std::ranges::find(textures, slot_colour, &MaterialTextureDef::nameHash);
+			const auto image = colour != textures.end() ? material_texture::decode(colour->image) : nullptr;
+			if (!image)
 			{
-				material = loaded;
+				return out;
+			}
+
+			const auto columns = 1u << elem->atlas.colIndexBits;
+			const auto rows = 1u << elem->atlas.rowIndexBits;
+			auto level = 0u;
+			while (level + 1 < image->level_count() && image->width >> (level + 1) >= columns * 64)
+			{
+				level++;
+			}
+			std::uint32_t width, height;
+			image->level_size(level, width, height);
+			const auto frame_width = std::max(1u, width / columns);
+			const auto frame_height = std::max(1u, height / rows);
+
+			const auto scale = bake::read_shadow_opacity(material) * alpha;
+			shadow_map texels{};
+			for (auto y = 0u; y < height; y++)
+			{
+				for (auto x = 0u; x < width; x++)
+				{
+					float texel[4];
+					image->fetch(level, x, y, texel);
+					const auto cell = y % frame_height * 8 / frame_height * 8 + x % frame_width * 8 / frame_width;
+					out[cell] += std::min(texel[3] * scale, 1.0f);
+					texels[cell]++;
+				}
+			}
+			for (auto i = 0u; i < out.size(); i++)
+			{
+				out[i] /= std::max(texels[i], 1.0f);
+			}
+			return out;
+		}
+
+		converted request(const Material* material, const FxElemDef* elem)
+		{
+			converted out{};
+			material = loaded_material(material);
+			if (!material)
+			{
+				return out;
 			}
 			if (!world_material::readable(material->techniqueSet, sizeof(MaterialTechniqueSet)) || !material->techniqueSet->name)
 			{
@@ -214,9 +277,11 @@ namespace zonetool::t7
 			else if (tmpl == "effect_distortion")
 			{
 				out.shade = shading::distortion;
-				def.name = "eq/t7_" + key + blend_suffix;
+				const auto distance = mean_view_distance(elem);
+				def.name = "eq/t7_" + key + blend_suffix + utils::string::va("_d%d", static_cast<int>(distance));
 				def.techset = "eq_distortion_scale_zfeather";
-				def.constants.push_back({ constant_distortion, { g.distortion_scale[0], g.distortion_scale[1], 0.0f, 0.0f } });
+				def.constants.push_back({ constant_distortion, { g.distortion_scale[0] * distance / 960.0f, g.distortion_scale[1] * distance / 540.0f, 0.0f, 0.0f } }); // pixels at 1080p to world units
+				ZONETOOL_WARNING("effect material %s: IW7 scales heat haze with the distance, its strength is right only at %.0f units", material->name, distance);
 				def.images = { { slot_colour, key + "_t7fd", bake::effect_texel::distortion } };
 			}
 			else if (tmpl.starts_with("effect_lit_emissive_blend"))
@@ -224,10 +289,11 @@ namespace zonetool::t7
 				const auto grey = grey_vertex_colour(elem);
 				out.shade = grey ? shading::emissive_colour : shading::emissive_mask;
 				out.old_hdr_scale = g.old_hdr_scale;
+				out.hdr_scale = g.old_hdr_scale ? g.hdr_scale / bake::get_rel_hdr_exposure() : g.hdr_scale; // oit_apply_ship
 				def.name = "eq/t7_" + key + (grey ? "_em" : "_emm") + blend_suffix + feather_suffix(elem->zFeather);
 				def.techset = grey ? "eq_effect_zfeather_blend_tab_lin_ndw_nocast_evc_em" : "eq_effect_zfeather_blendadd_tab_lin_ndw_nocast_evc_emm";
 				def.constants.push_back({ constant_feather, feather(elem->zFeather) });
-				def.constants.push_back({ constant_emissive, { g.hdr_scale * map::bo3_light_scale, 0.0f, 0.0f, 0.0f } });
+				def.constants.push_back({ constant_emissive, { 1.0f, 0.0f, 0.0f, 0.0f } });
 				def.images = { colour("_t7fc"), grey
 					? bake::effect_image{ slot_emissive, key + "_t7fe", bake::effect_texel::emissive_colour }
 					: bake::effect_image{ slot_emissive, key + "_t7fm", bake::effect_texel::emissive_mask } };
@@ -265,6 +331,34 @@ namespace zonetool::t7
 			return out;
 		}
 
+		converted request_flare(const NewLensflareDef* flare, const std::uint32_t layer)
+		{
+			converted out{};
+			const auto& element = flare->elements[layer];
+			const auto* image = probe::readable(element.image, sizeof(GfxImage)) ? element.image : nullptr;
+			if (const auto* loaded = image && probe::terminated(image->name) ? find_asset<GfxImage>(ASSET_TYPE_IMAGE, image->name) : nullptr)
+			{
+				image = loaded;
+			}
+			if (!image)
+			{
+				ZONETOOL_WARNING("lens flare %s: layer %u has no image; the layer is left out", flare->name, layer);
+				return out;
+			}
+
+			bake::effect_material_def def{};
+			def.name = "el/t7_lf_" + clean(image->name);
+			def.techset = "el_effectunlit_add_lin_nofog_ndw_nocast_evc";
+			def.source_image = image;
+			def.images = { { slot_colour, clean(image->name) + "_t7lf", bake::effect_texel::flare } };
+
+			out.name = def.name;
+			out.shade = shading::additive;
+			std::lock_guard _(mutex);
+			queue.emplace(def.name, std::move(def));
+			return out;
+		}
+
 		std::vector<std::string> requested_materials()
 		{
 			std::lock_guard _(mutex);
@@ -290,7 +384,8 @@ namespace zonetool::t7
 				}
 				catch (const std::exception& e)
 				{
-					ZONETOOL_ERROR("effect material %s (%s): not written: %s", name.data(), def.source->name, e.what());
+					ZONETOOL_ERROR("effect material %s (%s): not written: %s", name.data(),
+						def.source ? def.source->name : def.source_image->name, e.what());
 				}
 			}
 			ZONETOOL_INFO("effect materials: %u of %zu written", written, queue.size());

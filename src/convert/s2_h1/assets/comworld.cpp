@@ -20,10 +20,9 @@ namespace zonetool::s2::converter::h1::comworld
 			new_light.canUseShadowMap = light.type == zonetool::h1::GFX_LIGHT_TYPE_SPOT ? light.canUseShadowMap : 0;
 			new_light.physicallyBased = light.type != zonetool::h1::GFX_LIGHT_TYPE_DIR;
 			new_light.exponent = light.exponent;
-			const auto intensity = light.type == zonetool::h1::GFX_LIGHT_TYPE_DIR ? light.intensity : light.intensity / 36.12686f; // TODO: s2 to h1 spot and omni unit scale, from in-game controls, not proven in asm
 			for (auto i = 0; i < 3; i++)
 			{
-				new_light.color[i] = light.color[i] * intensity;
+				new_light.color[i] = light.color[i] * light.intensity;
 				new_light.dir[i] = light.dir[i];
 				new_light.up[i] = light.up[i];
 				new_light.origin[i] = light.origin[i];

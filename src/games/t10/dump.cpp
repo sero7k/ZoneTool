@@ -433,30 +433,6 @@ namespace zonetool::t10
 			}
 		}
 
-		void write_encrypted_script_strings(const loaded_zone& zone)
-		{
-			if (zone.encrypted_script_strings.empty())
-			{
-				return;
-			}
-
-			std::string text;
-			for (const auto& string : zone.encrypted_script_strings)
-			{
-				for (const auto value : string)
-				{
-					text += std::format("{:02x}", static_cast<std::uint8_t>(value));
-				}
-
-				text += '\n';
-			}
-
-			filesystem::file file("scriptstrings\\" + zone.name + ".txt");
-			file.open("wb");
-			file.write(text);
-			file.close();
-		}
-
 		void prepare_paths(const std::filesystem::path& zone_folder, const std::filesystem::path& zone_path)
 		{
 			filesystem::set_zone_folder(zone_folder);
@@ -598,7 +574,6 @@ namespace zonetool::t10
 		});
 
 		write_asset_csv(*zone, converter);
-		write_encrypted_script_strings(*zone);
 		if (converter && converter->finish)
 		{
 			converter->finish(zone->name);

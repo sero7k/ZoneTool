@@ -47,6 +47,11 @@ namespace zonetool::jup
 					}
 				}
 
+				if (extension == ".xpak")
+				{
+					this->list_usermaps(extension, names);
+				}
+
 				return names;
 			}
 
@@ -71,6 +76,23 @@ namespace zonetool::jup
 			}
 
 		private:
+			void list_usermaps(const std::string_view extension, std::vector<std::string>& names) const
+			{
+				std::error_code error;
+				for (const auto& entry : std::filesystem::directory_iterator(this->game_path_ / "usermaps", error))
+				{
+					if (!entry.is_directory())
+					{
+						continue;
+					}
+
+					for (const auto& name : game_files::open_folder(entry.path())->list(extension))
+					{
+						names.emplace_back((std::filesystem::path("usermaps") / entry.path().filename() / name).string());
+					}
+				}
+			}
+
 			std::filesystem::path game_path_;
 			std::unique_ptr<game_files::source> root_;
 		};

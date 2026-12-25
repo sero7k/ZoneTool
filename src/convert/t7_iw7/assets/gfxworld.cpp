@@ -6,6 +6,10 @@
 #include "comworld.hpp"
 #include "probe_lighting.hpp"
 #include "world_material.hpp"
+#include "world_material_bake.hpp"
+#include "material_texture.hpp"
+#include "volume_decals.hpp"
+#include "water_layers.hpp"
 #include "world_lightmap.hpp"
 #include "reflection_probes.hpp"
 #include "world_lights.hpp"
@@ -62,6 +66,8 @@ namespace zonetool::t7
 				constexpr unsigned short t7_smodel_no_shadow = 0x1;
 
 				float umbra_smallest_hole = 0.0f;
+
+				std::vector<play_area> umbra_play_areas;
 
 				float t7_unit_component(const std::uint32_t k)
 				{
@@ -611,6 +617,29 @@ namespace zonetool::t7
 					return geometry;
 				}
 
+				std::vector<std::array<float, 3>> transmitted_shares(const GfxWorld* asset, const surface_plan& plan, const prop_geometry& props)
+				{
+					world_material::bake::worker worker;
+					std::unordered_map<const Material*, std::array<float, 3>> shares;
+					std::vector<std::array<float, 3>> out(plan.order.size());
+					for (auto i = 0u; i < plan.order.size(); i++)
+					{
+						const auto source = plan.order[i];
+						if (source == plan.sky)
+						{
+							continue;
+						}
+						const auto* material = source < plan.prop_begin ? asset->dpvs.surfaces[source].material : props.surfaces[source - plan.prop_begin].material;
+						const auto [share, added] = shares.try_emplace(material);
+						if (added)
+						{
+							share->second = world_material::bake::transmitted_share(material, worker);
+						}
+						out[i] = share->second;
+					}
+					return out;
+				}
+
 				surface_plan plan_surfaces(const GfxWorld* asset, const world_material::info* sky, const prop_geometry& props)
 				{
 					surface_plan plan{};
@@ -766,8 +795,8 @@ namespace zonetool::t7
 							dst.lightmapIndex = no_lightmap;
 							dst.flags = 0;
 							auto& bounds = world->dpvs.surfacesBounds[i];
+							bounds = {};
 							set_bounds(bounds.bounds, asset->mins, asset->maxs);
-							std::memset(bounds.unk, 0, sizeof(bounds.unk));
 							continue;
 						}
 
@@ -787,8 +816,8 @@ namespace zonetool::t7
 							const auto casts_sun = material.casts_shadow && prop.casts;
 							dst.flags = casts_sun ? static_cast<unsigned char>(1 | (sun_mask << 3)) : 0;
 							auto& bounds = world->dpvs.surfacesBounds[i];
+							bounds = {};
 							set_bounds(bounds.bounds, prop.mins, prop.maxs);
-							std::memset(bounds.unk, 0, sizeof(bounds.unk));
 							continue;
 						}
 
@@ -824,8 +853,8 @@ namespace zonetool::t7
 						}
 
 						auto& bounds = world->dpvs.surfacesBounds[i];
+						bounds = {};
 						set_bounds(bounds.bounds, src.bounds[0], src.bounds[1]);
-						std::memset(bounds.unk, 0, sizeof(bounds.unk));
 					}
 
 					const auto source_static = asset->dpvs.staticSurfaceCount;
@@ -864,8 +893,30 @@ namespace zonetool::t7
 					{
 						if (world->dpvs.surfaces[i].flags & 1)
 						{
-							world->dpvs.surfaceCastsSunShadow[i >> 5] |= 0x80000000u >> (i & 31);
+							world->dpvs.surfaceCastsSunShadow[i >> 5] |= 1u << (i & 31);
 						}
+					}
+				}
+
+				void record_world_uvs(const GfxWorld* asset)
+				{
+					std::unordered_map<const Material*, world_material::uv_bounds> bounds;
+					for (auto s = 0; s < asset->surfaceCount; s++)
+					{
+						const auto& surface = asset->dpvs.surfaces[s];
+						auto& uv = bounds[surface.material];
+						const auto first = static_cast<unsigned int>(surface.tris.vertexDataOffset0) / t7_position_stride;
+						for (auto i = 0u; i < surface.tris.triCount * 3u; i++)
+						{
+							const auto v = first + asset->draw.indices[surface.tris.baseIndex + i];
+							float at[2];
+							std::memcpy(at, asset->draw.vd1.data + v * t7_attribute_stride + 4, sizeof(at));
+							uv.add(at[0], at[1]);
+						}
+					}
+					for (const auto& [material, uv] : bounds)
+					{
+						world_material::set_world_uv(material, uv);
 					}
 				}
 
@@ -915,6 +966,23 @@ namespace zonetool::t7
 					}
 				}
 
+				void restore_source_colors(const GfxWorld* asset, zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
+				{
+					for (auto s = 0u; s < static_cast<unsigned int>(asset->surfaceCount); s++)
+					{
+						if (!world_material::keeps_source_vertices(asset->dpvs.surfaces[s].material))
+						{
+							continue;
+						}
+
+						const auto& geometry = plan.geometry[s];
+						for (auto v = geometry.first_vertex; v < geometry.first_vertex + geometry.vertex_count && v < asset->draw.vertexCount; v++)
+						{
+							std::memcpy(zone->vd.vertices[v].color.array, asset->draw.vd1.data + v * t7_attribute_stride, sizeof(zone->vd.vertices[v].color.array));
+						}
+					}
+				}
+
 				void apply_vertex_alpha_white(zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
 				{
 					std::vector<std::uint8_t> use(zone->vertexCount, 0);
@@ -942,6 +1010,38 @@ namespace zonetool::t7
 					{
 						ZONETOOL_INFO("gfxworld: vertex rgb white on %u vertices of surfaces that take only BO3's vertex alpha (%u also used by "
 							"other surfaces)", whitened, shared);
+					}
+				}
+
+				void apply_vertex_alpha_map(zonetool::iw7::GfxWorldTransientZone* zone, const surface_plan& plan)
+				{
+					std::vector<const world_material::info*> owner(zone->vertexCount, nullptr);
+					auto changed = 0u, shared = 0u;
+					for (auto s = 0u; s < plan.materials.size(); s++)
+					{
+						const auto& material = *plan.materials[s];
+						const auto& geometry = plan.geometry[s];
+						for (auto v = geometry.first_vertex; v < geometry.first_vertex + geometry.vertex_count; v++)
+						{
+							if (owner[v])
+							{
+								shared += owner[v]->vertex_alpha_map != material.vertex_alpha_map ? 1u : 0u;
+								continue;
+							}
+							owner[v] = &material;
+							if (material.vertex_alpha_map)
+							{
+								auto& alpha = zone->vd.vertices[v].color.array[3];
+								const auto fitted = (*material.vertex_alpha_map)[alpha];
+								changed += fitted != alpha ? 1u : 0u;
+								alpha = fitted;
+							}
+						}
+					}
+					if (changed)
+					{
+						ZONETOOL_INFO("gfxworld: vertex alpha of %u vertices written for their IW7 techset (%u also used by surfaces with another "
+							"rule)", changed, shared);
 					}
 				}
 
@@ -1004,6 +1104,19 @@ namespace zonetool::t7
 
 				constexpr std::size_t prop_surface_vertices = 16384;
 				constexpr unsigned int prop_chunk_triangles = 4096;
+
+				zonetool::iw7::GfxWorldVertex decal_vertex(const volume_decals::projected& decal, const volume_decals::vertex& source)
+				{
+					zonetool::iw7::GfxWorldVertex v{};
+					std::memcpy(v.xyz, source.xyz, sizeof(v.xyz));
+					std::memcpy(v.texCoord, source.uv, sizeof(v.texCoord));
+					v.color.array[0] = v.color.array[1] = v.color.array[2] = 255;
+					v.color.array[3] = source.alpha;
+					v.normal.packed = iw7_pack_unit(decal.normal, 3);
+					v.tangent.packed = iw7_pack_unit(decal.tangent, decal.binormal_sign > 0.0f ? 0 : 3);
+					v.binormalSign = decal.binormal_sign;
+					return v;
+				}
 
 				prop_geometry place_world_groups(const GfxWorld* asset, zonetool::iw7::GfxWorldTransientZone* zone,
 					utils::memory::allocator& allocator)
@@ -1068,6 +1181,24 @@ namespace zonetool::t7
 						o.pieces.clear();
 					};
 
+					std::vector<water_layers::surface> waters;
+					for (auto s = 0u; s < asset->dpvs.staticSurfaceCount; s++)
+					{
+						const auto& source = asset->dpvs.surfaces[s];
+						if (!water_layers::layered(source.material))
+						{
+							continue;
+						}
+						const auto geometry = measure_surface(asset, source);
+						auto& water = waters.emplace_back();
+						water.material = source.material;
+						water.verts.assign(zone->vd.vertices + geometry.first_vertex, zone->vd.vertices + geometry.first_vertex + geometry.vertex_count);
+						for (auto i = 0u; i < source.tris.triCount * 3u; i++)
+						{
+							water.indices.push_back(static_cast<unsigned short>(asset->draw.indices[source.tris.baseIndex + i] - geometry.min_index));
+						}
+					}
+
 					for (const auto& group : clusters.world_clusters)
 					{
 						out.group_begin.push_back(static_cast<unsigned int>(out.surfaces.size()));
@@ -1080,12 +1211,22 @@ namespace zonetool::t7
 							{
 								ZONETOOL_FATAL("gfxworld: world group %s member %u (%s) has no mesh", group.name.data(), i, src.model->name);
 							}
-							const auto lod = std::min<std::size_t>(clusters.member_lod[i], meshes.size() - 1);
+							const auto all_water = std::ranges::all_of(meshes[0].second, water_layers::layered);
+							const auto lod = all_water ? 0 : std::min<std::size_t>(clusters.member_lod[i], meshes.size() - 1);
 							const auto& [mesh, mats] = meshes[lod];
 							for (auto s = 0u; s < mats.size(); s++)
 							{
 								if (!mats[s])
 								{
+									continue;
+								}
+								if (water_layers::layered(mats[s]))
+								{
+									auto& water = waters.emplace_back();
+									water.material = mats[s];
+									water.model = true;
+									xmodel_mesh::append_placed_world(mesh, s, 0, mesh->surfs[s].triCount, src.placement.origin, src.placement.axis,
+										src.placement.scale, water.verts, water.indices, 0xFFFF);
 									continue;
 								}
 								auto& o = open[mats[s]->name];
@@ -1116,6 +1257,53 @@ namespace zonetool::t7
 						{
 							close(o, group.casts_shadow);
 						}
+					}
+
+					const auto decals = volume_decals::build(asset);
+					std::map<std::array<int, 3>, std::vector<const volume_decals::projected*>> places;
+					for (const auto& decal : decals)
+					{
+						std::array<int, 3> place;
+						for (auto k = 0; k < 3; k++)
+						{
+							place[k] = static_cast<int>(std::floor(decal.origin[k] / 1024.0f));
+						}
+						places[place].push_back(&decal);
+					}
+					for (const auto& [place, members] : places)
+					{
+						out.group_begin.push_back(static_cast<unsigned int>(out.surfaces.size()));
+						std::map<std::string, open_surface> open;
+						for (const auto* decal : members)
+						{
+							auto& o = open[decal->material->name];
+							if (o.verts.size() + decal->verts.size() > prop_surface_vertices)
+							{
+								close(o, false);
+							}
+							o.material = decal->material;
+							o.pieces.push_back(static_cast<unsigned int>(o.indices.size() / 3));
+							const auto first = static_cast<unsigned short>(o.verts.size());
+							for (const auto& v : decal->verts)
+							{
+								o.verts.push_back(decal_vertex(*decal, v));
+							}
+							for (const auto index : decal->indices)
+							{
+								o.indices.push_back(static_cast<unsigned short>(first + index));
+							}
+						}
+						for (auto& [name, o] : open)
+						{
+							close(o, false);
+						}
+					}
+
+					for (auto& layer : water_layers::build(asset, std::move(waters)))
+					{
+						out.group_begin.push_back(static_cast<unsigned int>(out.surfaces.size()));
+						open_surface o{ layer.material, std::move(layer.verts), std::move(layer.indices), { 0 } };
+						close(o, false);
 					}
 
 					{
@@ -1156,8 +1344,8 @@ namespace zonetool::t7
 						std::memcpy(grown + before, vertices.data(), sizeof(zonetool::iw7::GfxWorldVertex) * vertices.size());
 						zone->vd.vertices = grown;
 						zone->vertexCount = before + static_cast<unsigned int>(vertices.size());
-						ZONETOOL_INFO("gfxworld: %zu world groups of static models as %zu static world surfaces (%zu vertices, %zu triangles)",
-							clusters.world_clusters.size(), out.surfaces.size(), vertices.size(), out.indices.size() / 3);
+						ZONETOOL_INFO("gfxworld: %zu world groups of static models, %zu volume decals and the water as %zu static world surfaces (%zu vertices, %zu triangles)",
+							clusters.world_clusters.size(), decals.size(), out.surfaces.size(), vertices.size(), out.indices.size() / 3);
 					}
 					return out;
 				}
@@ -1252,7 +1440,7 @@ namespace zonetool::t7
 						{
 							for (const auto& [mesh, materials] : xmodel::lod_meshes(src.model))
 							{
-								if (mesh && mesh->numSurfs > 16)
+								if (mesh && mesh->numSurfs > 16 && !static_model_clusters::keep_separate())
 								{
 									known->second = true;
 								}
@@ -1462,6 +1650,53 @@ namespace zonetool::t7
 					}
 				}
 
+				bool in_play_area(const float* mins, const float* maxs)
+				{
+					return umbra_play_areas.empty() || std::ranges::any_of(umbra_play_areas, [&](const play_area& area)
+					{
+						return mins[0] >= area.mins[0] && mins[1] >= area.mins[1] && maxs[0] <= area.maxs[0] && maxs[1] <= area.maxs[1];
+					});
+				}
+
+				std::uint32_t drop_far_triangles(utils::umbra::tome_model& model)
+				{
+					if (umbra_play_areas.empty())
+					{
+						return 0;
+					}
+					const auto before = model.indices.size();
+					std::vector<std::uint32_t> kept;
+					for (std::size_t i = 0; i + 2 < before; i += 3)
+					{
+						play_area box;
+						for (auto axis = 0u; axis < 2; axis++)
+						{
+							std::tie(box.mins[axis], box.maxs[axis]) = std::minmax({ model.vertices[model.indices[i] * 3 + axis],
+								model.vertices[model.indices[i + 1] * 3 + axis], model.vertices[model.indices[i + 2] * 3 + axis] });
+						}
+						if (std::ranges::any_of(umbra_play_areas, [&](const play_area& area) { return area.touches(box); }))
+						{
+							kept.insert(kept.end(), { model.indices[i], model.indices[i + 1], model.indices[i + 2] });
+						}
+					}
+					model.indices = std::move(kept);
+
+					std::vector<std::uint32_t> remap(model.vertices.size() / 3, UINT32_MAX);
+					std::vector<float> vertices;
+					for (auto& index : model.indices)
+					{
+						auto& slot = remap[index];
+						if (slot == UINT32_MAX)
+						{
+							slot = static_cast<std::uint32_t>(vertices.size() / 3);
+							vertices.insert(vertices.end(), &model.vertices[index * 3], &model.vertices[index * 3] + 3);
+						}
+						index = slot;
+					}
+					model.vertices = std::move(vertices);
+					return static_cast<std::uint32_t>((before - model.indices.size()) / 3);
+				}
+
 				constexpr float umbra_view_half_extent = 262144.0f;
 				constexpr auto umbra_box_target = utils::umbra::SCENE_OBJECT_TARGET | utils::umbra::SCENE_OBJECT_VOLUME;
 
@@ -1494,7 +1729,7 @@ namespace zonetool::t7
 						sorted_slot[world->dpvs.sortedSurfIndex[k]] = k;
 					}
 
-					auto occluders = 0u, triangles = 0u;
+					auto occluders = 0u, triangles = 0u, far_surfaces = 0u, far_triangles = 0u;
 					for (auto i = 0u; i < static_count; i++)
 					{
 						const auto& surface = world->dpvs.surfaces[i];
@@ -1509,6 +1744,8 @@ namespace zonetool::t7
 
 						umbra::tome_model model{};
 						std::vector<int> remap(surface.tris.vertexCount, -1);
+						float surf_mins[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
+						float surf_maxs[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
 						for (auto k = 0u; k < surface.tris.triCount * 3u; k++)
 						{
 							const auto index = world->draw.indices[surface.tris.baseIndex + k];
@@ -1517,14 +1754,49 @@ namespace zonetool::t7
 								const auto* xyz = zone->vd.vertices[surface.tris.firstVertex + index].xyz;
 								remap[index] = static_cast<int>(model.vertices.size() / 3);
 								model.vertices.insert(model.vertices.end(), xyz, xyz + 3);
+								for (auto c = 0; c < 3; c++)
+								{
+									surf_mins[c] = std::min(surf_mins[c], xyz[c]);
+									surf_maxs[c] = std::max(surf_maxs[c], xyz[c]);
+								}
 							}
 							model.indices.push_back(static_cast<std::uint32_t>(remap[index]));
 						}
 						triangles += surface.tris.triCount;
+						auto thin_axes = 0;
+						for (auto c = 0; c < 3; c++)
+						{
+							if (surf_maxs[c] - surf_mins[c] < input.params.smallest_hole)
+							{
+								thin_axes++;
+							}
+						}
+						if (thin_axes >= 2 && !model.vertices.empty())
+						{
+							const float mins[3] = { surf_mins[0] - 256.0f, surf_mins[1] - 256.0f, surf_mins[2] - 256.0f };
+							const float maxs[3] = { surf_maxs[0] + 256.0f, surf_maxs[1] + 256.0f, surf_maxs[2] + 256.0f };
+							input.objects.push_back({ input.add_box_model(mins, maxs), user_id, umbra_box_target });
+							continue;
+						}
+						const auto occludes = material.cls == world_material::surface_class::opaque && !material.alpha_test;
+						if (!in_play_area(surf_mins, surf_maxs))
+						{
+							far_surfaces++;
+							input.objects.push_back({ input.add_box_model(surf_mins, surf_maxs), user_id, umbra_box_target });
+							far_triangles += occludes ? drop_far_triangles(model) : 0;
+							if (occludes && !model.indices.empty())
+							{
+								occluders++;
+								input.models.emplace_back(std::move(model));
+								input.objects.push_back({ static_cast<std::uint32_t>(input.models.size() - 1), user_id,
+									static_cast<std::uint32_t>(umbra::SCENE_OBJECT_OCCLUDER) });
+							}
+							continue;
+						}
 						input.models.emplace_back(std::move(model));
 
 						auto flags = static_cast<std::uint32_t>(umbra::SCENE_OBJECT_TARGET);
-						if (material.cls == world_material::surface_class::opaque && !material.alpha_test)
+						if (occludes)
 						{
 							flags |= umbra::SCENE_OBJECT_OCCLUDER;
 							occluders++;
@@ -1538,6 +1810,7 @@ namespace zonetool::t7
 						std::vector<std::array<float, 6>> member_bounds;
 						umbra::tome_model occluder{};
 						static_model_clusters::umbra_geometry(i, member_bounds, occluder.vertices, occluder.indices);
+						far_triangles += drop_far_triangles(occluder);
 						const auto user_id = umbra::USER_ID_SMODEL | (i + 1);
 						if (member_bounds.empty())
 						{
@@ -1582,6 +1855,8 @@ namespace zonetool::t7
 						}
 					}
 					ZONETOOL_INFO("umbra: %u static models occlude with %u opaque triangles", smodel_occluders, smodel_occluder_triangles);
+					ZONETOOL_INFO("umbra: %u surfaces reach past the play area (targets by their box), %u far triangles do not occlude",
+						far_surfaces, far_triangles);
 
 					const auto* com_world = comworld::converted();
 					auto bounded_lights = 0u;
@@ -1646,6 +1921,31 @@ namespace zonetool::t7
 
 						const auto ids = umbra::read_user_ids(result.data.data(), result.data.size());
 						const std::unordered_set<std::uint32_t> present(ids.begin(), ids.end());
+						std::vector<std::uint32_t> dropped_ids;
+						const umbra::tome_object* always_visible = nullptr;
+						for (const auto& object : input.objects)
+						{
+							if (!(object.flags & umbra::SCENE_OBJECT_TARGET))
+							{
+								continue;
+							}
+							if (!present.contains(object.user_id))
+							{
+								dropped_ids.push_back(object.user_id);
+							}
+							else if (object.model == view_box)
+							{
+								always_visible = &object;
+							}
+						}
+						if (!dropped_ids.empty() && always_visible && umbra::add_user_ids(result.data, dropped_ids, always_visible->user_id))
+						{
+							umbra::inspect_tome(result.data.data(), result.data.size(), result.stats);
+							ZONETOOL_INFO("umbra: the optimizer left out %zu of %zu objects; added them to always visible object 0x%X",
+								dropped_ids.size(), input.objects.size(), always_visible->user_id);
+							break;
+						}
+
 						std::uint32_t dropped[8]{};
 						auto missing = 0u;
 						for (auto o = 0u; o < input.objects.size(); o++)
@@ -1703,6 +2003,31 @@ namespace zonetool::t7
 						ZONETOOL_INFO("umbra: the optimizer left out %u of %zu objects (%u surfaces, %u static models, %u lights, %u reflection "
 							"probe instances); generating again with them as %s", missing, input.objects.size(), dropped[0], dropped[1],
 							dropped[4], dropped[5], how.data());
+						for (auto o = 0u; o < input.objects.size(); o++)
+						{
+							const auto& object = input.objects[o];
+							if (present.contains(object.user_id) || !(object.flags & umbra::SCENE_OBJECT_TARGET))
+							{
+								continue;
+							}
+							const auto kind = (object.user_id >> 28) & 7;
+							const auto idx = object.user_id & umbra::USER_ID_INDEX_MASK;
+							const auto& b = original_bounds.at(o);
+							const auto dx = b[3] - b[0], dy = b[4] - b[1], dz = b[5] - b[2];
+							if (kind == 0 && idx < static_count)
+							{
+								const auto surf_idx = world->dpvs.sortedSurfIndex[idx];
+								const auto& surface = world->dpvs.surfaces[surf_idx];
+								const auto* mat_name = surface.material && surface.material->name ? surface.material->name : "?";
+								ZONETOOL_INFO("umbra:   dropped surface slot %u (surf %u, \"%s\", %u tris, size %.2f x %.2f x %.2f, min %.1f %.1f %.1f max %.1f %.1f %.1f)",
+									idx, surf_idx, mat_name, surface.tris.triCount, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5]);
+							}
+							else
+							{
+								ZONETOOL_INFO("umbra:   dropped object kind %u id 0x%X (size %.2f x %.2f x %.2f, min %.1f %.1f %.1f max %.1f %.1f %.1f)",
+									kind, object.user_id, dx, dy, dz, b[0], b[1], b[2], b[3], b[4], b[5]);
+							}
+						}
 					}
 
 					const auto& stats = result.stats;
@@ -1801,7 +2126,7 @@ namespace zonetool::t7
 				static_model_clusters::make_plan(asset, map::map_name(asset->name));
 
 				world->draw.iesLookupTexture = allocator.allocate<zonetool::iw7::GfxImage>();
-				world->draw.iesLookupTexture->name = "*ieslookup";
+				world->draw.iesLookupTexture->name = allocator.duplicate_string(map::world_asset_name("*ieslookup", asset->name));
 				{
 					unsigned char ies_pixels[4] = { 0xFF, 0x00, 0x00, 0x00 };
 					zonetool::iw7::GfxImage ies{};
@@ -1819,13 +2144,13 @@ namespace zonetool::t7
 					ies.levelCount = 1;
 					ies.streamed = 0;
 					ies.pixelData = ies_pixels;
-					ies.name = "*ieslookup";
+					ies.name = world->draw.iesLookupTexture->name;
 					zonetool::iw7::gfx_image::dump(&ies);
 				}
 
 				{
-					std::vector<const Material*> props;
-					std::unordered_set<const Material*> seen;
+					auto props = volume_decals::prepare(asset);
+					std::unordered_set<const Material*> seen(props.begin(), props.end());
 					for (const auto& group : static_model_clusters::current().world_clusters)
 					{
 						for (const auto i : group.members)
@@ -1843,6 +2168,7 @@ namespace zonetool::t7
 						}
 					}
 					world_material::prepare(asset, props);
+					record_world_uvs(asset);
 				}
 				static_model_clusters::plan_shadow_proxies(asset, map::map_name(asset->name));
 
@@ -1882,14 +2208,29 @@ namespace zonetool::t7
 
 				const auto static_count = asset->dpvs.staticSurfaceCount + (sky ? 1u : 0u) + static_cast<unsigned int>(props.surfaces.size());
 				world->dpvs.surfaceVisDataCount = (static_count + 31) >> 5;
-				world->dpvs.smodelVisDataCount = (static_model_clusters::current().iw7_count + 31) >> 5;
 				world->dpvs.primaryLightVisDataCount = (world->primaryLightCount + 31) >> 5;
 
 				const auto plan = plan_surfaces(asset, sky ? &sky_info : nullptr, props);
 				world->surfaceCount = static_cast<unsigned int>(plan.order.size());
 				apply_uv_periods(asset, zone, plan);
 				apply_vertex_alpha_white(zone, plan);
+				apply_vertex_alpha_map(zone, plan);
+				restore_source_colors(asset, zone, plan);
 				convert_surfaces(asset, world, plan, props, sun_count, allocator);
+
+				std::vector<std::uint8_t> occluders(world->dpvs.staticSurfaceCount);
+				std::vector<std::uint8_t> casters(world->dpvs.staticSurfaceCount);
+				std::vector<std::uint8_t> sun_occluders(world->dpvs.staticSurfaceCount);
+				for (auto i = 0u; i < world->dpvs.staticSurfaceCount; i++)
+				{
+					const auto& material = *plan.materials[plan.order[i]];
+					occluders[i] = plan.order[i] != plan.sky && material.cls == world_material::surface_class::opaque && !material.alpha_test;
+					const auto blocks = occluders[i] || (plan.order[i] != plan.sky && material.cls == world_material::surface_class::shadow_only);
+					casters[i] = blocks && (world->dpvs.surfaces[i].flags & 1);
+					sun_occluders[i] = casters[i] && plan.order[i] < plan.prop_begin;
+				}
+				static_model_clusters::plan_world_proxies(world, zone, casters, base_name);
+				world->dpvs.smodelVisDataCount = (static_model_clusters::current().iw7_count + 31) >> 5;
 				convert_static_models(asset, world, sun_count, allocator);
 				{
 					auto* root = zone->aabbTrees[0].aabbTree; // IW7 tests smodelIndexes only on leaf nodes: every static model must be in a leaf
@@ -1985,9 +2326,10 @@ namespace zonetool::t7
 
 				world->materialLod0SizeThreshold = 0.5f;
 
+				const auto prop_dynents = static_cast<unsigned int>(map::placed_dynents().props.size());
 				for (auto i = 0; i < 2; i++)
 				{
-					world->dpvsDyn.dynEntClientCount[i] = i == 0 ? map::reserved_dynents : 0;
+					world->dpvsDyn.dynEntClientCount[i] = i == 0 ? map::reserved_dynents + prop_dynents : 0;
 					world->dpvsDyn.dynEntClientWordCount[i] = (world->dpvsDyn.dynEntClientCount[i] + 31) >> 5;
 				}
 
@@ -2006,19 +2348,6 @@ namespace zonetool::t7
 
 				world->lightRegion = allocator.allocate_array<zonetool::iw7::GfxLightRegion>(world->primaryLightCount);
 
-				std::vector<std::uint8_t> occluders(world->dpvs.staticSurfaceCount);
-				for (auto i = 0u; i < world->dpvs.staticSurfaceCount; i++)
-				{
-					const auto& material = *plan.materials[plan.order[i]];
-					occluders[i] = plan.order[i] != plan.sky && material.cls == world_material::surface_class::opaque && !material.alpha_test;
-				}
-				std::vector<std::uint8_t> sun_occluders(world->dpvs.staticSurfaceCount);
-				for (auto i = 0u; i < world->dpvs.staticSurfaceCount; i++)
-				{
-					const auto& material = *plan.materials[plan.order[i]];
-					const auto blocks = occluders[i] || (plan.order[i] != plan.sky && material.cls == world_material::surface_class::shadow_only);
-					sun_occluders[i] = blocks && (world->dpvs.surfaces[i].flags & 1) && plan.order[i] < plan.prop_begin;
-				}
 				{
 					std::map<std::string, std::uint32_t> left_out;
 					for (auto i = 0u; i < world->dpvs.staticSurfaceCount; i++)
@@ -2043,7 +2372,7 @@ namespace zonetool::t7
 					{
 						pieces.emplace(plan.remap[plan.prop_begin + k], props.surfaces[k].pieces);
 					}
-					world_lightmap::bake(asset, world, zone, sun_blockers, pieces, allocator);
+					world_lightmap::bake(asset, world, zone, sun_blockers, pieces, transmitted_shares(asset, plan, props), allocator);
 				}
 				reflection_probes::convert(asset, world, allocator);
 				{
@@ -2115,6 +2444,11 @@ namespace zonetool::t7
 			void set_umbra_smallest_hole(const float units)
 			{
 				umbra_smallest_hole = units;
+			}
+
+			void set_play_areas(std::vector<play_area> areas)
+			{
+				umbra_play_areas = std::move(areas);
 			}
 
 			void dump(GfxWorld* asset)

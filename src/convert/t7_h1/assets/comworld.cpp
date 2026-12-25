@@ -1,0 +1,280 @@
+#include <std_include.hpp>
+#include "comworld.hpp"
+#include "comworld/light_projector.hpp"
+#include "comworld/light_shape.hpp"
+
+#include <t7_iw7/assets/light_cookies.hpp>
+#include <t7_iw7/map_common.hpp>
+#include <t7_iw7/parallel.hpp>
+
+#include <h1/assets/comworld.hpp>
+
+namespace zonetool::t7::converter::h1::comworld
+{
+	namespace
+	{
+		namespace map = zonetool::t7::converter::iw7::map;
+
+		constexpr auto min_color_length_sq = 0.001f; // BO3 light cull threshold (0x141CBF070)
+		constexpr auto first_local_light = 2u;
+		constexpr std::uint16_t no_light = 2047; // last environment of every stock map
+
+		converted_world converted;
+
+		light_group get_group(const GfxConfig_Light& light)
+		{
+			const auto state = 1u << map::lighting_state();
+			const auto* color = light._color;
+			const auto length_sq = color[0] * color[0] + color[1] * color[1] + color[2] * color[2];
+			if ((light.type != LIGHT_TYPE_SPOT && light.type != LIGHT_TYPE_OMNI) || !(light.lightStateMask & state)
+				|| light.exploderDisabled || length_sq < min_color_length_sq)
+			{
+				return light_group::none;
+			}
+
+			const std::string_view def = light.lightDefName;
+			return def.starts_with("cookie_flicker") ? light_group::flicker : def.starts_with("gobo_") ? light_group::projector : light_group::steady;
+		}
+
+		std::vector<unsigned int> select_lights(const ComWorld* source)
+		{
+			std::vector<unsigned int> selected;
+			for (const auto group : {light_group::steady, light_group::flicker, light_group::projector})
+			{
+				for (auto i = 0u; i < source->primaryLightCount; i++)
+				{
+					if (get_group(source->primaryLights[i].config) == group)
+					{
+						selected.push_back(i);
+					}
+				}
+			}
+
+			if (first_local_light + selected.size() > no_light)
+			{
+				const auto get_importance = [&](const unsigned int i)
+				{
+					const auto& light = source->primaryLights[i].config;
+					return std::max({light._color[0], light._color[1], light._color[2]}) * light.cut_off * light.cut_off;
+				};
+
+				ZONETOOL_WARNING("comworld: %zu lights, H1 holds %u", selected.size(), no_light - first_local_light);
+				std::ranges::stable_sort(selected, std::greater{}, get_importance);
+				selected.resize(no_light - first_local_light);
+				std::ranges::sort(selected);
+			}
+
+			return selected;
+		}
+
+		const GfxSunVolume* find_sun(const GfxWorld* world)
+		{
+			if (!world || !world->sunVolumes || !world->sunVolumeCount)
+			{
+				return nullptr;
+			}
+
+			const auto has_sun = [](const GfxSunVolume& volume)
+			{
+				return (volume.sun.lightStateMask & (1u << map::lighting_state())) != 0;
+			};
+
+			const auto& main_volume = world->sunVolumes[map::main_sun_volume(world)];
+			if (has_sun(main_volume))
+			{
+				return &main_volume;
+			}
+
+			const std::span volumes(world->sunVolumes, world->sunVolumeCount);
+			const auto found = std::ranges::find_if(volumes, has_sun);
+			return found != volumes.end() ? &*found : nullptr;
+		}
+
+		std::pair<float, float> get_sun_angles(const GfxSunVolume& volume) // pitch, yaw
+		{
+			const auto state = map::lighting_state();
+			const auto& sun = volume.sun.settings[state];
+			const auto& sst = volume.multiResSST[state];
+			const auto& tree = sst.config.uniformMip;
+			if (!sst.shadowTree || tree.spanInInches <= 0.0f || (tree.pitch == sun.pitch && tree.yaw == sun.yaw))
+			{
+				return {sun.pitch, sun.yaw};
+			}
+
+			ZONETOOL_INFO("comworld: sun at %g %g, its world shadows fall from %g %g", sun.pitch, sun.yaw, tree.pitch, tree.yaw);
+			return {tree.pitch, tree.yaw};
+		}
+
+		target::ComPrimaryLight convert_sun(const GfxSunVolume* volume)
+		{
+			target::ComPrimaryLight light{};
+			if (!volume)
+			{
+				ZONETOOL_WARNING("comworld: the map has no sun in lighting state %u", map::lighting_state());
+				return light;
+			}
+
+			constexpr auto to_radians = std::numbers::pi_v<float> / 180.0f;
+			const auto& sun = volume->sun.settings[map::lighting_state()];
+			const auto [sun_pitch, sun_yaw] = get_sun_angles(*volume);
+			const auto pitch = sun_pitch * to_radians;
+			const auto yaw = sun_yaw * to_radians;
+			light.type = target::GFX_LIGHT_TYPE_DIR;
+			light.dir[0] = -std::cos(pitch) * std::cos(yaw);
+			light.dir[1] = -std::cos(pitch) * std::sin(yaw);
+			light.dir[2] = std::sin(pitch);
+			for (auto i = 0; i < 3; i++)
+			{
+				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+			}
+
+			return light;
+		}
+
+		void update_envs()
+		{
+			converted.world.primaryLightEnvs = converted.envs.data();
+			converted.world.primaryLightEnvCount = static_cast<unsigned int>(converted.envs.size());
+		}
+
+		std::uint16_t add_env(const std::vector<std::uint16_t>& lights)
+		{
+			target::ComPrimaryLightEnv env{};
+			std::ranges::copy(lights, env.primaryLightIndices);
+			env.numIndices = static_cast<unsigned char>(lights.size());
+			const auto index = static_cast<std::uint16_t>(converted.envs.size());
+			converted.envs.push_back(env);
+			converted.env_lookup.emplace(lights, index);
+			update_envs();
+			return index;
+		}
+
+		void convert(const map_source& source)
+		{
+			converted = {};
+			converted.source = source.com_world;
+			converted.name = bsp_name(source);
+			converted.light_remap.resize(source.com_world->primaryLightCount);
+
+			const auto selected = select_lights(source.com_world);
+			converted.lights.resize(first_local_light + selected.size());
+			converted.lights[1] = comworld::convert_sun(source.gfx_world);
+			std::vector<const GfxConfig_Light*> configs;
+			std::vector<const iw7::light_cookies::slice*> cookies;
+			converted.image_brightness.assign(converted.lights.size(), 1.0f);
+			for (std::size_t i = 0; i < selected.size(); i++)
+			{
+				const auto& light = source.com_world->primaryLights[selected[i]];
+				converted.light_remap[selected[i]] = static_cast<std::uint16_t>(first_local_light + i);
+				const auto* cookie = light_projector::get_cookie(source.gfx_world, light);
+				const auto is_projected = light_projector::can_project(source.gfx_world, light);
+				configs.push_back(&light.config);
+				cookies.push_back(is_projected ? nullptr : cookie);
+				if (is_projected)
+				{
+					converted.image_brightness[first_local_light + i] = static_cast<float>(iw7::light_cookies::mean_luminance(*cookie));
+				}
+			}
+
+			const iw7::light_fit::fitter fitter(source.gfx_world, configs);
+			std::vector<light_shape::converted_light> lights(selected.size());
+			iw7::parallel_for(static_cast<std::uint32_t>(selected.size()), [&](const std::uint32_t i, std::uint32_t)
+			{
+				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i]);
+			});
+
+			auto projectors = 0u;
+			for (std::size_t i = 0; i < selected.size(); i++)
+			{
+				const auto& light = source.com_world->primaryLights[selected[i]];
+				if (light_projector::can_project(source.gfx_world, light))
+				{
+					light_projector::project(source.gfx_world, light, lights[i]);
+					projectors++;
+				}
+
+				converted.lights[first_local_light + i] = lights[i].light;
+			}
+
+			converted.world.name = converted.name.data();
+			converted.world.isInUse = 1;
+			converted.world.primaryLightCount = static_cast<unsigned int>(converted.lights.size());
+			converted.world.primaryLights = converted.lights.data();
+
+			add_env({});
+			for (std::size_t i = 1; i < converted.lights.size(); i++)
+			{
+				add_env({static_cast<std::uint16_t>(i)});
+			}
+
+			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image", selected.size(),
+				source.com_world->primaryLightCount, map::lighting_state(), projectors);
+		}
+	}
+
+	target::ComPrimaryLight convert_sun(const GfxWorld* world)
+	{
+		return convert_sun(find_sun(world));
+	}
+
+	const target::ComWorld* get(const map_source& source)
+	{
+		if (!source.com_world)
+		{
+			return nullptr;
+		}
+
+		if (converted.source != source.com_world)
+		{
+			convert(source);
+		}
+
+		return &converted.world;
+	}
+
+	std::uint16_t get_light_env(const map_source& source, std::vector<std::uint16_t> lights)
+	{
+		if (!get(source))
+		{
+			return 0;
+		}
+
+		lights.resize(std::min<std::size_t>(lights.size(), 4));
+		std::ranges::sort(lights);
+		const auto env = converted.env_lookup.find(lights);
+		return env != converted.env_lookup.end() ? env->second : add_env(lights);
+	}
+
+	std::optional<std::uint16_t> find_light(const map_source& source, const unsigned int source_light)
+	{
+		if (!get(source) || source_light >= converted.light_remap.size() || !converted.light_remap[source_light])
+		{
+			return {};
+		}
+
+		return converted.light_remap[source_light];
+	}
+
+	float get_image_brightness(const std::uint16_t light)
+	{
+		return converted.image_brightness[light];
+	}
+
+	void dump(const map_source& source)
+	{
+		if (!get(source))
+		{
+			return;
+		}
+
+		get_light_env(source, {no_light});
+		target::com_world::dump(&converted.world);
+		add_csv_row("com_map", converted.name);
+	}
+
+	void clear()
+	{
+		converted = {};
+		light_projector::clear();
+	}
+}

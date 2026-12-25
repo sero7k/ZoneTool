@@ -634,7 +634,7 @@ namespace zonetool::iw5::converter::iw7
 				std::memcpy(new_asset->stages[i].origin, asset->stages[i].origin, sizeof(float[3]));
 				new_asset->stages[i].triggerIndex = asset->stages[i].triggerIndex;
 				new_asset->stages[i].sunPrimaryLightIndex = static_cast<char>(asset->stages[i].sunPrimaryLightIndex);
-				new_asset->stages[i].entityUID = 0x3A83126F;
+				new_asset->stages[i].luminanceScale = 0.001f;
 			}
 
 			if (new_asset->stageCount > 1)

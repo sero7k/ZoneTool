@@ -46,7 +46,7 @@ namespace zonetool::iw7::converter::iw8::xmodel
 			const auto materials = allocator.allocate_array<target::Material*>(asset->numsurfs);
 			for (auto i = 0; i < asset->numsurfs; i++)
 			{
-				const auto name = material::dump_lit(asset->materialHandles[i], techset::GENERATED_TECHSET_STATIC_MODEL);
+				const auto name = material::dump_lit(asset->materialHandles[i], techset::native::geometry::static_model);
 				if (!name.empty())
 				{
 					materials[i] = allocator.allocate<target::Material>();

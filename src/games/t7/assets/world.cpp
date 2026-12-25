@@ -196,7 +196,7 @@ namespace zonetool::t7
 			{
 				for (auto i = 0u; i < entry.unknown40Count; i++)
 				{
-					reader.read_array(entries[i].data, 3, entries[i].count);
+					reader.read_array(entries[i].entry.data, 3, entries[i].entry.count);
 					reader.read_string(entries[i].name);
 				}
 			}
@@ -386,7 +386,7 @@ namespace zonetool::t7
 	void sanim::read(auto& reader, SAnim* asset)
 	{
 		reader.read_string(asset->name);
-		if (const auto data = reader.read_single(asset->unknown8, 7))
+		if (const auto data = reader.read_single(asset->frames, 7))
 		{
 			read_stream_buffer(reader, data->stream);
 		}
@@ -637,8 +637,8 @@ namespace zonetool::t7
 		reader.read_stream(asset->unknown1628, 3, 0x90, asset->unknown1628Count);
 		reader.read_stream(asset->unknown1638, 3, 0x90, asset->unknown1638Count);
 		reader.read_stream(asset->unknown1B48, 3, 0x180, asset->unknown1B48Count);
-		reader.read_stream(asset->unknown1B58, 3, 0x1D0, asset->unknown1B58Count);
-		reader.read_stream(asset->unknown1B68, 3, 0x1D0, asset->unknown1B68Count);
+		reader.read_array(asset->bloomVolumes, 3, asset->bloomVolumeCount);
+		reader.read_array(asset->fallbackBloomVolumes, 3, asset->fallbackBloomVolumeCount);
 		reader.read_stream(asset->unknown1B88, 3, 0x40, asset->unknown1B88Count);
 		reader.read_stream(asset->unknown1B98, 3, 0x90, asset->unknown1B98Count);
 		reader.read_stream(asset->unknown1BA8, 3, 0x90, asset->unknown1BA8Count);

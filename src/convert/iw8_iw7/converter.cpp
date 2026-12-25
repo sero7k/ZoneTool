@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/scriptable.hpp"
+#include "assets/techset/native.hpp"
 
 #include <game.hpp>
 
@@ -103,7 +105,10 @@ namespace zonetool::iw8::converter::iw7
 
 		if (std::ranges::any_of(csv_rows, [](const std::string& row) { return row.starts_with("gfx_map,"); }))
 		{
-			netconststrings::dump_level_strings();
+			netconststrings::dump_level_strings(zone_name);
+			rawfile::dump_shadow_refresh_vision(zone_name);
+			impactfx::dump_map_table(zone_name);
+			scriptable::dump_animation_tree(zone_name);
 		}
 
 		std::ranges::stable_partition(csv_rows, [](const std::string& row) { return row.starts_with("require,"); });
@@ -172,6 +177,9 @@ namespace zonetool::convert::iw8_iw7
 			case source::ASSET_TYPE_GFXWORLD:
 				target::gfxworld::dump(header_as<source::GfxWorld>(header));
 				break;
+			case source::ASSET_TYPE_VFX:
+				target::vfx::dump(header_as<source::ParticleSystemDef>(header));
+				break;
 			case source::ASSET_TYPE_XANIMPARTS:
 				target::xanim::dump(header_as<source::XAnimParts>(header));
 				break;
@@ -195,6 +203,7 @@ namespace zonetool::convert::iw8_iw7
 		void setup(const std::filesystem::path& target_game_path)
 		{
 			zonetool::iw8::converter::iw7::sound::set_iw7_folder(target_game_path);
+			zonetool::iw8::converter::iw7::impactfx::set_iw7_folder(target_game_path);
 		}
 
 		void finish(const std::string& zone_name)
@@ -206,7 +215,7 @@ namespace zonetool::convert::iw8_iw7
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
 			std::vector<std::string> zones{"global_mp", "global_stream_mp", "common", "common_core_mp", "common_base_mp", "common_mp", "techsets_common",
-				"techsets_common_mp"};
+				"techsets_common_mp", "techsets_common_base_mp", "techsets_common_core_mp", "techsets_global_stream_mp", "code_post_gfx"};
 			if (zone_name.starts_with("techsets_"))
 			{
 				zones.emplace_back(zone_name.substr(9));
@@ -214,6 +223,7 @@ namespace zonetool::convert::iw8_iw7
 			else
 			{
 				zones.emplace_back("techsets_" + zone_name);
+				zones.emplace_back("ww_" + zone_name);
 			}
 
 			return zones;

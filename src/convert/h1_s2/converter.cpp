@@ -135,6 +135,7 @@ namespace zonetool::h1::converter::s2
 		xsurface::finish();
 		netconststrings::finish();
 		scriptable::finish();
+		scriptfile::finish();
 		comworld::clear();
 		techset::clear();
 		sound::clear();

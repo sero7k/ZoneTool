@@ -2,7 +2,9 @@
 #include "../include.hpp"
 #include "world_material_bake.hpp"
 
+#include "gfximage.hpp"
 #include "material_texture.hpp"
+#include "water_layers.hpp"
 #include "world_techset_donors.hpp"
 #include "material.hpp"
 #include "../shader_eval.hpp"
@@ -86,7 +88,8 @@ namespace zonetool::t7
 				std::atomic<std::uint64_t> write{ 0 };
 			};
 			stage_clock stage_ns;
-			float rel_hdr_exposure = 1.0f;
+			std::unordered_map<const Material*, float> rel_hdr_exposures;
+			auto rel_hdr_exposure = 1.0f;
 
 			class timed
 			{
@@ -130,6 +133,7 @@ namespace zonetool::t7
 					uv_offsets,
 					front_face,
 					view_offset,
+					constant,
 					zero,
 				};
 
@@ -137,6 +141,7 @@ namespace zonetool::t7
 				std::uint32_t reg;
 				std::uint32_t mask;
 				std::uint32_t semantic_index = 0;
+				std::array<float, 4> value = { 0.0f, 0.0f, 0.0f, 0.0f };
 			};
 
 			struct material_program
@@ -213,12 +218,13 @@ namespace zonetool::t7
 
 			void address_modes(const GfxSamplerState state, material_texture::address_mode& u, material_texture::address_mode& v)
 			{
-				const auto mode = [](std::uint32_t bits) // sampler address bit layout is inferred from which materials set the bits, not read from BO3's sampler creation
+				const auto mode = [](std::uint32_t bits) // sub_141C5D4C0
 				{
 					switch (bits & 3)
 					{
-					case 1: return material_texture::address_mode::clamp;
-					case 2: return material_texture::address_mode::mirror;
+					case 1:
+					case 2: return material_texture::address_mode::clamp; // 2 is border
+					case 3: return material_texture::address_mode::mirror;
 					default: return material_texture::address_mode::wrap;
 					}
 				};
@@ -277,6 +283,41 @@ namespace zonetool::t7
 				}
 				const auto& b = state->blend[0];
 				return b.rgbOp == 1 && b.rgbDst == 2 && (b.rgbSrc == 2 || b.rgbSrc == 5);
+			}
+
+			std::optional<std::array<float, 4>> constant_interpolator(const Material* material, const material_program& mp,
+				const shader_eval::signature_desc& input)
+			{
+				const auto* vs = mp.technique->drawMethods[mp.draw_method].vertexShader;
+				if (!vs || !vs->prog.loadDef.program || !vs->prog.loadDef.programSize)
+				{
+					return std::nullopt;
+				}
+				try
+				{
+					const auto prog = get_program(vs, vs->prog.loadDef.program, vs->prog.loadDef.programSize);
+					const auto* globals = prog->find_binding("$Globals", sit_cbuffer);
+					const auto output = std::ranges::find_if(prog->outputs(), [&](const shader_eval::signature_desc& e)
+					{
+						return !_stricmp(e.semantic.data(), input.semantic.data()) && e.semantic_index == input.semantic_index;
+					});
+					if (!globals || output == prog->outputs().end())
+					{
+						return std::nullopt;
+					}
+					for (const auto* buffer : material->constantBufferInfo.constantBuffers[mp.technique_index].vsStatic)
+					{
+						if (buffer && buffer->deviceSlot == globals->bind_point && buffer->data.loadDef.initData)
+						{
+							const auto& data = buffer->data.loadDef;
+							return shader_eval::constant_output(prog, *output, globals->bind_point, { data.initData, data.initData + data.initDataSize });
+						}
+					}
+				}
+				catch (const std::exception&)
+				{
+				}
+				return std::nullopt;
 			}
 
 			material_program load_program(const Material* material, const char* technique, const program_options& options = {})
@@ -368,11 +409,11 @@ namespace zonetool::t7
 					std::vector<std::uint8_t> data(size, 0);
 					if (mp.forward && b.name == "PerSceneConsts" && desc)
 					{
-						for (const auto& v : desc->variables) // relHDRExposure (1, 1, 0, 0): RB_CallExecuteRenderCommands 0x140338300
+						for (const auto& v : desc->variables) // relHDRExposure (sub_141CEBA30)
 						{
 							if (v.name == "relHDRExposure" && v.offset + 8 <= data.size())
 							{
-								const float value[2] = { rel_hdr_exposure, 1.0f };
+								const float value[2] = { get_rel_hdr_exposure(material), 1.0f };
 								std::memcpy(data.data() + v.offset, value, sizeof(value));
 							}
 						}
@@ -567,7 +608,9 @@ namespace zonetool::t7
 					}
 					else if (mp.forward && !_stricmp(s.data(), "TEXCOORD") && e.semantic_index >= 4)
 					{
-						ib.what = input_binding::kind::zero;
+						const auto value = constant_interpolator(material, mp, e);
+						ib.what = value ? input_binding::kind::constant : input_binding::kind::zero;
+						ib.value = value.value_or(ib.value);
 					}
 					else if (!_stricmp(s.data(), "TEXCOORD") && e.semantic_index == 4 && prog.find_binding("modelInstanceBuffer", sit_structured))
 					{
@@ -640,6 +683,29 @@ namespace zonetool::t7
 						std::memcpy(data.data() + var->offset + component * 4, &value, 4);
 					}
 				}
+			}
+
+			std::array<float, 4> read_vertex_constant(const Material* material, const material_program& mp, const std::string& name)
+			{
+				const auto* vs = mp.technique->drawMethods[mp.draw_method].vertexShader;
+				const auto prog = get_program(vs, vs->prog.loadDef.program, vs->prog.loadDef.programSize);
+				const auto* binding = prog->find_binding("$Globals", sit_cbuffer);
+				const auto* globals = prog->find_cbuffer("$Globals");
+				if (binding && globals)
+				{
+					const auto variable = std::ranges::find(globals->variables, name, &shader_eval::cbuffer_variable::name);
+					for (const auto* buffer : material->constantBufferInfo.constantBuffers[mp.technique_index].vsStatic)
+					{
+						std::array<float, 4> value;
+						if (buffer && buffer->deviceSlot == binding->bind_point && buffer->data.loadDef.initData && variable != globals->variables.end()
+							&& variable->offset + sizeof(value) <= buffer->data.loadDef.initDataSize)
+						{
+							std::memcpy(&value, buffer->data.loadDef.initData + variable->offset, sizeof(value));
+							return value;
+						}
+					}
+				}
+				throw std::runtime_error(utils::string::va("%s: no vertex shader constant %s", material->name, name.data()));
 			}
 
 			const texture_binding* find_binding(const material_program& mp, const char* name)
@@ -981,6 +1047,9 @@ namespace zonetool::t7
 						case input_binding::kind::uv_offsets:
 						case input_binding::kind::zero:
 							break;
+						case input_binding::kind::constant:
+							std::copy(in.value.begin(), in.value.end(), values);
+							break;
 						case input_binding::kind::view_offset:
 							values[2] = -100.0f;
 							break;
@@ -1279,6 +1348,12 @@ namespace zonetool::t7
 					case input_binding::kind::view_offset:
 						constant(0.0f, 0.0f, -100.0f, 0.0f);
 						break;
+					case input_binding::kind::constant:
+					{
+						const auto& value = mp.inputs[i].value;
+						constant(value[0], value[1], value[2], value[3]);
+						break;
+					}
 					case input_binding::kind::uv_offsets:
 					case input_binding::kind::zero:
 						constant(0.0f, 0.0f, 0.0f, 0.0f);
@@ -1872,7 +1947,29 @@ namespace zonetool::t7
 			}
 
 			constexpr std::uint32_t stream_min_size = 128; // pixelSize is 26 bits (top part under 64 MB); pak file index 431 (0xA7DB10)
+
+			std::uint32_t max_image_size()
+			{
+				static const auto size = [] {
+					const auto* value = option("max_image_size");
+					return value ? static_cast<std::uint32_t>(std::strtoul(value, nullptr, 10)) : 0u;
+				}();
+				return size;
+			}
+
 			constexpr std::size_t stream_max_part = (1u << 26) - 1;
+
+			void write_streamed_record(const zonetool::iw7::GfxImage& image)
+			{
+				assetmanager::dumper write;
+				if (!write.open("streamed_images\\" + std::string(image.name) + ".iw7Image"))
+				{
+					throw std::runtime_error(utils::string::va("could not write the streamed image record of %s", image.name));
+				}
+				write.dump_single(&image);
+				write.dump_string(image.name);
+				write.close();
+			}
 
 			void write_streamed_image(const std::string& name, const std::uint32_t width, const std::uint32_t height, const DXGI_FORMAT format,
 				const zonetool::iw7::TextureSemantic semantic, const std::uint32_t flags,
@@ -1940,14 +2037,7 @@ namespace zonetool::t7
 					file.close();
 				}
 
-				assetmanager::dumper write;
-				if (!write.open("streamed_images\\" + name + ".iw7Image"))
-				{
-					throw std::runtime_error(utils::string::va("could not write the streamed image record of %s", name.data()));
-				}
-				write.dump_single(&image);
-				write.dump_string(image.name);
-				write.close();
+				write_streamed_record(image);
 			}
 
 			std::mutex written_mutex;
@@ -1955,10 +2045,211 @@ namespace zonetool::t7
 
 			std::mutex json_mutex;
 			std::mutex cache_mutex;
+			std::unordered_map<std::string, std::uint64_t> written_fps;
 			std::unordered_map<std::string, std::string> written_json;
+			std::unordered_map<std::string, std::string> written_techsets;
 			std::unordered_set<std::string> atlas_written;
 			std::mutex flipbook_mutex;
 			std::unordered_map<const Material*, flipbook_screen> flipbook_map;
+
+			struct flipbook_cache_entry
+			{
+				std::uint64_t fp = 0;
+				flipbook_screen screen;
+			};
+			std::unordered_map<std::string, flipbook_cache_entry> flipbook_cache;
+			std::unordered_map<std::string, std::uint64_t> flipbook_fps;
+
+			struct cache_stats_counters
+			{
+				std::atomic<std::uint32_t> hits{ 0 };
+				std::atomic<std::uint32_t> atlas_hits{ 0 };
+				std::atomic<std::uint32_t> miss_fingerprint{ 0 };
+				std::atomic<std::uint32_t> miss_json{ 0 };
+				std::atomic<std::uint32_t> miss_statebits{ 0 };
+				std::atomic<std::uint32_t> miss_image{ 0 };
+				std::atomic<std::uint32_t> miss_flipbook{ 0 };
+
+				void reset()
+				{
+					this->hits = 0;
+					this->atlas_hits = 0;
+					this->miss_fingerprint = 0;
+					this->miss_json = 0;
+					this->miss_statebits = 0;
+					this->miss_image = 0;
+					this->miss_flipbook = 0;
+				}
+			};
+			cache_stats_counters cache_stats;
+
+			bool baked_image_name(const std::string& img)
+			{
+				return img.find("_t7m_") != std::string::npos
+					|| img.find("_t7_") != std::string::npos
+					|| img.ends_with("_t7")
+					|| img.starts_with("t7_atlas_")
+					|| img.starts_with("t7_watlas_")
+					|| img.starts_with("t7_shared_");
+			}
+
+			bool image_exists_on_disk(const std::filesystem::path& dump_root, const std::string& img)
+			{
+				const auto c = clean_name(img);
+				if (std::filesystem::exists(dump_root / "images" / (c + ".iw7Image")))
+				{
+					return true;
+				}
+				return std::filesystem::exists(dump_root / "streamed_images" / (c + ".iw7Image"))
+					&& std::filesystem::exists(dump_root / "streamed_images" / (c + "_stream0.pixels"));
+			}
+
+			std::filesystem::path streamed_image_path(const std::string& file)
+			{
+				return std::filesystem::path(filesystem::get_dump_path()) / "streamed_images" / file;
+			}
+
+			std::filesystem::path streamed_part_path(const std::string& name, const std::uint32_t part)
+			{
+				return streamed_image_path(utils::string::va("%s_stream%u.pixels", name.data(), part));
+			}
+
+			zonetool::iw7::GfxImage read_streamed_record(const std::string& name)
+			{
+				zone_memory mem(0x1000);
+				assetmanager::reader read(&mem);
+				if (!read.open(streamed_image_path(name + ".iw7Image").string(), false))
+				{
+					throw std::runtime_error(utils::string::va("could not read the streamed image record of %s", name.data()));
+				}
+				const auto image = *read.read_single<zonetool::iw7::GfxImage>();
+				read.close();
+				return image;
+			}
+
+			std::optional<std::uint64_t> streamed_image_fingerprint(const std::string& name, const bool all_parts)
+			{
+				const auto image = read_streamed_record(name);
+				fingerprint fp;
+				fp.add_value(image.imageFormat).add_value(image.flags).add_value(image.semantic).add_value(image.streams);
+				for (auto part = 0u; part < (all_parts ? std::size(image.streams) : 1u); part++)
+				{
+					if (!image.streams[part].levelCountAndSize.levelCount)
+					{
+						break;
+					}
+					std::string pixels;
+					if (!utils::io::read_file(streamed_part_path(name, part).string(), &pixels))
+					{
+						return {};
+					}
+					fp.add(pixels);
+				}
+				return fp.value();
+			}
+
+			std::map<std::uint64_t, std::vector<std::string>> group_identical_images(const std::vector<std::string>& images, const bool all_parts)
+			{
+				std::vector<std::optional<std::uint64_t>> prints(images.size());
+				parallel_for(static_cast<std::uint32_t>(images.size()), [&](const std::uint32_t i, std::uint32_t)
+				{
+					prints[i] = streamed_image_fingerprint(images[i], all_parts);
+				});
+				std::map<std::uint64_t, std::vector<std::string>> groups;
+				for (auto i = 0u; i < images.size(); i++)
+				{
+					if (prints[i])
+					{
+						groups[*prints[i]].push_back(images[i]);
+					}
+				}
+				std::erase_if(groups, [](const auto& group) { return group.second.size() < 2; });
+				return groups;
+			}
+
+			void move_streamed_image(const std::string& from, const std::string& to)
+			{
+				auto image = read_streamed_record(from);
+				for (auto part = 0u; part < std::size(image.streams); part++)
+				{
+					if (image.streams[part].levelCountAndSize.levelCount)
+					{
+						std::filesystem::rename(streamed_part_path(from, part), streamed_part_path(to, part));
+					}
+				}
+				image.name = to.data();
+				write_streamed_record(image);
+			}
+
+			void remove_streamed_image(const std::string& name)
+			{
+				std::error_code error;
+				std::filesystem::remove(streamed_image_path(name + ".iw7Image"), error);
+				for (auto part = 0u; part < 4; part++)
+				{
+					std::filesystem::remove(streamed_part_path(name, part), error);
+				}
+			}
+
+			std::filesystem::path flipbook_cache_path()
+			{
+				return std::filesystem::path(filesystem::get_dump_path()) / ".t7_iw7_flipbooks";
+			}
+
+			bool verify_material_files(const std::filesystem::path& dump_root, const std::string& name, const std::string& data,
+				std::string& out_techset, std::vector<std::string>& out_images, const bool track_stats)
+			{
+				try
+				{
+					const auto j = json::parse(data);
+					if (j.contains("techniqueSet->name") && j["techniqueSet->name"].is_string())
+					{
+						out_techset = j["techniqueSet->name"].get<std::string>();
+						const auto state_base = dump_root / "techsets" / "state" / out_techset / clean_name(name);
+						if (!std::filesystem::exists(state_base.string() + ".statebits")
+							|| !std::filesystem::exists(state_base.string() + ".statebitsmap"))
+						{
+							if (track_stats)
+							{
+								cache_stats.miss_statebits++;
+							}
+							return false;
+						}
+					}
+					if (j.contains("textureTable") && j["textureTable"].is_array())
+					{
+						for (const auto& entry : j["textureTable"])
+						{
+							if (!entry.contains("image") || !entry["image"].is_string())
+							{
+								continue;
+							}
+							const auto img = entry["image"].get<std::string>();
+							if (baked_image_name(img))
+							{
+								if (!image_exists_on_disk(dump_root, img))
+								{
+									if (track_stats)
+									{
+										cache_stats.miss_image++;
+									}
+									return false;
+								}
+								out_images.push_back(img);
+							}
+						}
+					}
+				}
+				catch (const std::exception&)
+				{
+					if (track_stats)
+					{
+						cache_stats.miss_json++;
+					}
+					return false;
+				}
+				return true;
+			}
 
 			bool claim_image(const std::string& image, const std::string& material, const bool shared)
 			{
@@ -1976,9 +2267,26 @@ namespace zonetool::t7
 				return false;
 			}
 
-			std::size_t write_levels(const std::string& name, const std::uint32_t width, const std::uint32_t height, const DXGI_FORMAT format,
-				const zonetool::iw7::TextureSemantic semantic, const std::uint32_t flags, const std::vector<std::vector<std::uint8_t>>& compressed)
+			std::size_t write_levels(const std::string& name, std::uint32_t width, std::uint32_t height, const DXGI_FORMAT format,
+				const zonetool::iw7::TextureSemantic semantic, const std::uint32_t flags, const std::vector<std::vector<std::uint8_t>>& all_levels)
 			{
+				auto drop = 0u;
+				if (const auto max_size = max_image_size())
+				{
+					while (drop + 1 < all_levels.size() && std::max(width >> drop, height >> drop) > max_size)
+					{
+						drop++;
+					}
+				}
+				std::vector<std::vector<std::uint8_t>> trimmed;
+				if (drop)
+				{
+					trimmed.assign(all_levels.begin() + drop, all_levels.end());
+					width = std::max(1u, width >> drop);
+					height = std::max(1u, height >> drop);
+				}
+				const auto& compressed = drop ? trimmed : all_levels;
+
 				std::size_t total = 0;
 				for (const auto& level : compressed)
 				{
@@ -2049,6 +2357,9 @@ namespace zonetool::t7
 				std::uint32_t expected = 0;
 				std::uint32_t received = 0;
 				bool written = false;
+				bool reused = false;
+				std::uint64_t group_fp = 0;
+				std::vector<std::pair<const Material*, info>> members;
 				std::vector<std::vector<std::vector<std::uint8_t>>> cs;
 				std::vector<std::vector<std::vector<std::uint8_t>>> ng;
 				std::vector<std::vector<std::vector<std::uint8_t>>> a;
@@ -2059,7 +2370,7 @@ namespace zonetool::t7
 			std::map<std::string, atlas_pending> atlases;
 
 			std::vector<std::vector<std::uint8_t>> compose_atlas(const atlas_pending& a, const std::vector<std::vector<std::vector<std::uint8_t>>>& tiles,
-				const DXGI_FORMAT format = DXGI_FORMAT_BC7_UNORM)
+				const DXGI_FORMAT format = DXGI_FORMAT_BC7_UNORM, gpu_eval::context* gpu = nullptr)
 			{
 				const std::size_t block_bytes = format == DXGI_FORMAT_BC4_UNORM ? 8 : 16;
 				const auto& l = a.layout;
@@ -2068,6 +2379,8 @@ namespace zonetool::t7
 				const auto levels = mip_count(width, height);
 				std::vector<std::vector<std::uint8_t>> out;
 				std::vector<std::uint8_t> rgba;
+				std::vector<std::vector<std::uint8_t>> tail_rgba;
+				std::uint32_t tail_w = 0, tail_h = 0;
 				for (auto level = 0u; level < levels; level++)
 				{
 					const auto atlas_w = std::max(1u, width >> level);
@@ -2149,25 +2462,57 @@ namespace zonetool::t7
 						}
 					}
 					rgba = std::move(half);
-					out.emplace_back(compress_level(rgba, atlas_w, atlas_h, format));
+					if (format == DXGI_FORMAT_BC7_UNORM && gpu)
+					{
+						if (tail_rgba.empty())
+						{
+							tail_w = atlas_w;
+							tail_h = atlas_h;
+						}
+						tail_rgba.push_back(rgba);
+					}
+					else
+					{
+						out.emplace_back(compress_level(rgba, atlas_w, atlas_h, format));
+					}
+				}
+				if (!tail_rgba.empty())
+				{
+					auto compressed = gpu->compress_bc7(tail_w, tail_h, tail_rgba);
+					for (auto& lvl : compressed)
+					{
+						out.emplace_back(std::move(lvl));
+					}
 				}
 				return out;
 			}
 
-			std::size_t write_atlas(const atlas_pending& a)
+			std::filesystem::path atlas_image_path(const std::string& name, const std::uint32_t width, const std::uint32_t height)
+			{
+				const auto folder = std::max(width, height) >= stream_min_size ? "streamed_images" : "images";
+				return std::filesystem::path(filesystem::get_dump_path()) / folder / (clean_name(name) + ".iw7Image");
+			}
+
+			std::size_t write_atlas(const atlas_pending& a, gpu_eval::context* gpu = nullptr)
 			{
 				const auto& l = a.layout;
 				const auto width = l.columns * l.tile_width;
 				const auto height = l.rows * l.tile_height;
 				claim_image(l.cs, l.cs, false);
 				claim_image(l.ng, l.cs, false);
-				auto bytes = write_levels(l.cs, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300, compose_atlas(a, a.cs))
-					+ write_levels(l.ng, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308, compose_atlas(a, a.ng));
+				auto bytes = write_levels(l.cs, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300, compose_atlas(a, a.cs, DXGI_FORMAT_BC7_UNORM, gpu))
+					+ write_levels(l.ng, width, height, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308, compose_atlas(a, a.ng, DXGI_FORMAT_BC7_UNORM, gpu));
 				if (!l.a.empty())
 				{
 					claim_image(l.a, l.cs, false);
 					bytes += write_levels(l.a, width, height, DXGI_FORMAT_BC4_UNORM, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, 0x300,
 						compose_atlas(a, a.a, DXGI_FORMAT_BC4_UNORM));
+				}
+				if (a.group_fp != 0 && a.received == a.expected)
+				{
+					const auto cache_path = atlas_image_path(l.cs, width, height);
+					std::lock_guard _(cache_mutex);
+					update_dump_cache(cache_path, a.group_fp);
 				}
 				return bytes;
 			}
@@ -2176,6 +2521,9 @@ namespace zonetool::t7
 			{
 				atlas_pending done;
 				done.layout = a.layout;
+				done.expected = a.expected;
+				done.received = a.received;
+				done.group_fp = a.group_fp;
 				done.cs = std::move(a.cs);
 				done.ng = std::move(a.ng);
 				done.a = std::move(a.a);
@@ -2187,7 +2535,7 @@ namespace zonetool::t7
 			}
 
 			std::size_t deposit_tile(const atlas_slot& slot, std::vector<std::vector<std::uint8_t>> cs_tile, std::vector<std::vector<std::uint8_t>> ng_tile,
-				std::vector<std::vector<std::uint8_t>> a_tile = {})
+				std::vector<std::vector<std::uint8_t>> a_tile = {}, gpu_eval::context* gpu = nullptr)
 			{
 				atlas_pending done;
 				{
@@ -2206,7 +2554,7 @@ namespace zonetool::t7
 					}
 					done = take_atlas(a);
 				}
-				return write_atlas(done);
+				return write_atlas(done, gpu);
 			}
 
 			std::mutex plan_mutex;
@@ -2231,6 +2579,48 @@ namespace zonetool::t7
 				return false;
 			}
 
+			std::vector<plan::uv_constant> repeating_rotations(const material_program& mp)
+			{
+				std::vector<plan::uv_constant> constants;
+				for (const auto* layer : { "1", "2" })
+				{
+					const auto scale_name = std::string("detailScale") + layer;
+					const auto angle_name = std::string("rotateUVs") + layer;
+					const auto* scale = find_variable(mp, scale_name.data());
+					const auto angle = read_float(mp, find_variable(mp, angle_name.data()), 0);
+					const float tiles[2] = { read_float(mp, scale, 0), read_float(mp, scale, 1) };
+					if (!scale || angle == 0.0f || tiles[0] <= 0.0f || tiles[1] <= 0.0f)
+					{
+						continue;
+					}
+					const auto x = std::lround(tiles[0] * std::cos(angle));
+					const auto y = std::lround(tiles[0] * std::sin(angle));
+					if (!x && !y)
+					{
+						return {};
+					}
+					const auto step = std::hypot(x, y) / static_cast<double>(std::gcd(x, y));
+					const auto repeats = std::max(1l, std::lround(tiles[1] / step));
+					constants.push_back({ angle_name, 0, static_cast<float>(std::atan2(y, x)) });
+					constants.push_back({ scale_name, 0, static_cast<float>(std::hypot(x, y)) });
+					constants.push_back({ scale_name, 1, static_cast<float>(repeats * step) });
+				}
+				return constants;
+			}
+
+			void write_constants(material_program& mp, const std::vector<plan::uv_constant>& constants)
+			{
+				for (const auto& c : constants)
+				{
+					write_float(mp, find_variable(mp, c.name.data()), c.component, c.value);
+				}
+			}
+
+			bool has_specular_map(const Material* material)
+			{
+				return find_texture(material, r_hash_string("specColorMap")) != nullptr;
+			}
+
 			const MaterialTechniqueSet* sibling_techset(const Material* material)
 			{
 				const std::string name = material->techniqueSet->name;
@@ -2250,6 +2640,11 @@ namespace zonetool::t7
 				if (!erase_token(base, "_emissive"))
 				{
 					throw std::runtime_error("forward-lit material whose technique set has no _emissive sibling");
+				}
+
+				if (!has_specular_map(material))
+				{
+					erase_token(base, "_advanced");
 				}
 
 				std::vector<std::string> candidates = { base };
@@ -2310,6 +2705,83 @@ namespace zonetool::t7
 					throw std::runtime_error("coverage depends on more than one texture channel");
 				}
 				return { found, channel };
+			}
+
+			std::pair<float, float> read_reveal(const material_program& mp)
+			{
+				return { read_float(mp, find_variable(mp, "alphaRevealSoftEdge"), 0),
+					std::clamp(read_float(mp, find_variable(mp, "alphaRevealRamp"), 0), 0.0f, 1.0f) };
+			}
+
+			std::pair<float, float> bo3_reveal_edges(const float soft, const float ramp, const float vertex_alpha)
+			{
+				const auto a = std::clamp(vertex_alpha * 0.998f + 0.001f, 0.0f, 1.0f);
+				return { std::clamp(1.0f - a - soft * std::pow(a, ramp), 0.0f, 1.0f),
+					std::clamp(1.0f - a + soft * std::pow(1.0f - a, ramp), 0.0f, 1.0f) };
+			}
+
+			float iw7_reveal_soft_edge(const float soft, const float ramp)
+			{
+				return soft * std::pow(0.5f, ramp - 0.5f);
+			}
+
+			std::pair<float, float> iw7_reveal_edges(const float soft, const float vertex_alpha)
+			{
+				const auto root = [](const float v)
+				{
+					return std::bit_cast<float>((std::bit_cast<std::int32_t>(v) >> 1) + 0x1FBD1DF5);
+				};
+				return { std::clamp(1.0f - vertex_alpha - soft * root(vertex_alpha), 0.0f, 1.0f),
+					std::clamp(1.0f - vertex_alpha + soft * root(1.0f - vertex_alpha), 0.0f, 1.0f) };
+			}
+
+			alpha_table fit_reveal_alpha(const float soft, const float ramp)
+			{
+				constexpr auto samples = 64;
+				using curve = std::array<float, samples>;
+				const auto curve_of = [](const std::pair<float, float>& edges)
+				{
+					curve out;
+					for (auto i = 0; i < samples; i++)
+					{
+						out[i] = std::clamp(((i + 0.5f) / samples - edges.first) / std::max(edges.second - edges.first, 1e-9f), 0.0f, 1.0f);
+					}
+					return out;
+				};
+				const auto iw7_soft = iw7_reveal_soft_edge(soft, ramp);
+				std::vector<curve> iw7(256);
+				for (auto a = 0; a < 256; a++)
+				{
+					iw7[a] = curve_of(iw7_reveal_edges(iw7_soft, a / 255.0f));
+				}
+
+				alpha_table out{};
+				for (auto a = 0; a < 256; a++)
+				{
+					const auto bo3 = curve_of(bo3_reveal_edges(soft, ramp, a / 255.0f));
+					auto best = std::numeric_limits<float>::max();
+					for (auto distance = 0; distance < 256; distance++)
+					{
+						for (const auto candidate : { a - distance, a + distance })
+						{
+							if (candidate < 0 || candidate > 255)
+							{
+								continue;
+							}
+							auto error = 0.0f;
+							for (auto i = 0; i < samples; i++)
+							{
+								error += (iw7[candidate][i] - bo3[i]) * (iw7[candidate][i] - bo3[i]);
+							}
+							if (error < best - 1e-5f)
+							{
+								best = error;
+								out[a] = static_cast<std::uint8_t>(candidate);
+							}
+						}
+					}
+				}
+				return out;
 			}
 
 			std::string vertex_alpha_mismatch(const material_program& mp, const bool reveal, const bool surface = false)
@@ -2408,13 +2880,10 @@ namespace zonetool::t7
 					return {};
 				}
 
-				const auto soft = read_float(mp, find_variable(mp, "alphaRevealSoftEdge"), 0);
-				const auto ramp = std::clamp(read_float(mp, find_variable(mp, "alphaRevealRamp"), 0), 0.0f, 1.0f);
-				const auto bo3_reveal = [&](const float r, const float a) -> std::optional<float>
+				const auto [soft, ramp] = read_reveal(mp);
+				const auto bo3_reveal = [soft = soft, ramp = ramp](const float r, const float a) -> std::optional<float>
 				{
-					const auto a1 = std::clamp(a * 0.998f + 0.001f, 0.0f, 1.0f);
-					const auto e0 = std::clamp(1.0f - a1 - soft * std::pow(a1, ramp), 0.0f, 1.0f);
-					const auto e1 = std::clamp(1.0f - a1 + soft * std::pow(1.0f - a1, ramp), 0.0f, 1.0f);
+					const auto [e0, e1] = bo3_reveal_edges(soft, ramp, a);
 					if (!(e1 > e0))
 					{
 						return std::nullopt;
@@ -2480,7 +2949,7 @@ namespace zonetool::t7
 				return *out;
 			}
 
-			plan make_plan(const Material* material, const info& inf)
+			plan make_plan(const Material* material, const info& inf, const bool repeat_rotations = true)
 			{
 				plan p{};
 				if (!inf.techset_loaded)
@@ -2504,10 +2973,22 @@ namespace zonetool::t7
 				if (bo3.starts_with("lit_water_sim_flow") || bo3.starts_with("water_shore_flow") || bo3.starts_with("lit_transparent_water_flow"))
 				{
 					p.water = true;
-					p.techset = inf.model ? "mco_l_sm_ua_replace_i0c0s0n0p0" : "w_l_sm_ndw_blend_i0c0s0n0a0tm0pa0_nop_sraf0_osn_trans";
+					const auto layer = water_layers::layer_of(material);
+					p.techset = inf.model ? "mco_l_sm_ua_replace_i0c0s0n0p0"
+						: layer == water_layers::layer::water ? "wc_l_sm_ndw_ua_blendadd_i0c0s0n0p0_nocast_sref0_osn"
+						: layer == water_layers::layer::foam ? "wc_l_sm_ndw_ua_blend_i0c0s0n0v0pa0"
+						: "w_l_sm_ndw_blend_i0c0s0n0a0tm0pa0_nop_sraf0_osn_trans";
 					if (!world_techset_donors::find(p.techset, inf.camera_region))
 					{
 						p.reason = utils::string::va("no donor for techset %s in camera region %u", p.techset.data(), inf.camera_region);
+						return p;
+					}
+					if (layer == water_layers::layer::foam)
+					{
+						const auto& foam = water_layers::material_of(material).foam;
+						std::ranges::copy(foam.origin, p.uv_origin);
+						std::ranges::copy(foam.period, p.uv_span);
+						p.supported = true;
 						return p;
 					}
 					float tiling[2];
@@ -2554,7 +3035,7 @@ namespace zonetool::t7
 						{
 							return t.name.starts_with("emissive") || t.name == "flickerLookupMap" || t.name == "distortionMap";
 						});
-						const auto passthrough_emissive = bo3 == "emissive_decal" || bo3 == "emissive_passthrough_transparent";
+						const auto passthrough_emissive = bo3 == "emissive_decal" || bo3 == "emissive_passthrough_transparent" || bo3 == "emissive_add";
 						p.unlit_emissive = (adds(lit.technique) && emission_only) || passthrough_emissive;
 					}
 					if (p.unlit_emissive)
@@ -2907,37 +3388,45 @@ namespace zonetool::t7
 				{
 					const auto script = bo3_template(material).find("_script") != std::string::npos;
 					const auto one_colour = inf.model && inf.used_colour && inf.used_colour->uniform();
-					if (script || one_colour)
+					if (script || one_colour || !inf.model)
 					{
 						p.reveal = false;
 						reveal_evaluated = true;
 						ZONETOOL_INFO("%s material %s: alpha test on a reveal %s, its coverage baked (no stock IW7 atest techset has reveal)",
 							inf.model ? "model" : "world", describe_material(material).data(),
-							script ? "BO3 drives by a script constant, fully revealed" : "at its surfaces' one vertex alpha");
+							script ? "BO3 drives by a script constant, fully revealed" : one_colour ? "at its surfaces' one vertex alpha"
+								: "of the world's vertex alpha, fully revealed");
 					}
 				}
-				if (p.decal && !p.multiply && inf.model && inf.used_colour && !inf.used_colour->empty() && inf.used_colour->min[3] < 255)
+				const auto vertex_alpha_surface = p.surface && !p.opaque_surface && !p.forward_emissive && !p.reveal_decal;
+				if (((p.decal && !p.multiply) || vertex_alpha_surface) && inf.model && inf.used_colour && !inf.used_colour->empty()
+					&& inf.used_colour->min[3] < (vertex_alpha_surface ? inf.used_colour->max[3] : 255))
 				{
 					std::uint32_t linearised = 0;
 					const auto read = colour_channels_read(mp, &linearised);
 					if (read & 0x8)
 					{
 						const auto why = read != 0x8 || linearised ? std::string("it reads more of the vertex colour than its raw alpha")
-							: vertex_alpha_mismatch(mp, p.reveal);
+							: vertex_alpha_mismatch(mp, p.reveal, vertex_alpha_surface);
 						if (why.empty())
 						{
 							p.vertex_alpha = true;
-							ZONETOOL_INFO("model material %s: its vertex alpha (%u-%u) %s at run time with IW7's vertex colour decal techset "
+							ZONETOOL_INFO("model material %s: its vertex alpha (%u-%u) %s at run time with IW7's vertex colour techset "
 								"(mco_), its surfaces' vertex rgb written white", describe_material(material).data(), inf.used_colour->min[3],
 								inf.used_colour->max[3], p.reveal ? "reveals it" : "scales its coverage");
 						}
 						else
 						{
-							ZONETOOL_WARNING("model material %s: its vertex alpha (%u-%u) is left out: IW7's vertex colour decal techsets "
+							ZONETOOL_WARNING("model material %s: its vertex alpha (%u-%u) is left out: IW7's vertex colour techsets "
 								"take it another way (%s)", describe_material(material).data(), inf.used_colour->min[3], inf.used_colour->max[3],
 								why.data());
 						}
 					}
+				}
+				if (p.reveal && (!inf.model || p.vertex_alpha))
+				{
+					const auto [soft, ramp] = read_reveal(mp);
+					p.vertex_alpha_map = fit_reveal_alpha(soft, ramp);
 				}
 				const auto* detail_binding = find_binding(mp, "detailMap");
 				p.detail = detail_binding && detail_binding->image && find_variable(mp, "detailScale") && find_variable(mp, "detailScaleHeight")
@@ -2956,8 +3445,16 @@ namespace zonetool::t7
 				if (p.vertex_alpha && p.occlusion)
 				{
 					p.occlusion = false;
-					ZONETOOL_WARNING("model material %s: its occlusion is left out (no stock IW7 vertex colour decal techset has occlusion)",
+					ZONETOOL_WARNING("model material %s: its occlusion is left out (no vertex colour techset for it)",
 						describe_material(material).data());
+				}
+
+				const auto& window = inf.used_uv ? inf.used_uv : inf.world_uv;
+				if (repeat_rotations && window && !window->empty() && (window->max[0] - window->min[0] > 1.0f || window->max[1] - window->min[1] > 1.0f))
+				{
+					p.uv_constants = repeating_rotations(mp);
+					write_constants(mp, p.uv_constants);
+					write_constants(lit, p.uv_constants);
 				}
 
 				auto probe_mp = mp;
@@ -3003,15 +3500,28 @@ namespace zonetool::t7
 					}
 				}
 
+				const auto colours_albedo = [](const material_program& prog, const std::uint32_t slot)
+				{
+					const auto& outputs = prog.taint.output_textures[prog.target_reg[0] >= 0 ? prog.target_reg[0] : 0];
+					const auto albedo = outputs[0] | outputs[1] | outputs[2];
+					return albedo.test(slot * 4) || albedo.test(slot * 4 + 1) || albedo.test(slot * 4 + 2) || albedo.test(slot * 4 + 3);
+				};
+
 				const auto texel = 1.0f / 4096.0f;
 				std::uint32_t period[2] = { 1, 1 };
 				double density[2] = { 0.0, 0.0 };
 				std::string density_from[2];
 				std::string aperiodic;
+				bool clamps[2] = { false, false };
+				bool repeats[2] = { false, false };
 				for (const auto& [prog, probe] : probes)
 				{
 					const auto* t = binding_by_slot(*prog, probe.texture_slot);
 					if (!t || !t->image || (p.detail && t->name == "detailMap"))
+					{
+						continue;
+					}
+					if (p.multiply && !p.identity && !colours_albedo(*prog, probe.texture_slot))
 					{
 						continue;
 					}
@@ -3022,7 +3532,12 @@ namespace zonetool::t7
 					const auto swapped = std::fabs(j[0][0]) < 1e-4 && std::fabs(j[1][1]) < 1e-4;
 					if (!axis_aligned && !swapped)
 					{
-						aperiodic = utils::string::va("texture \"%s\" is sampled rotated by a non-right angle", t->name.data());
+						repeats[0] = repeats[1] = true;
+						const auto whole = [](const double rate) { return std::fabs(rate - std::round(rate)) < 2e-3; };
+						if (p.uv_constants.empty() || !whole(j[0][0]) || !whole(j[0][1]) || !whole(j[1][0]) || !whole(j[1][1]))
+						{
+							aperiodic = utils::string::va("texture \"%s\" is sampled rotated by a non-right angle", t->name.data());
+						}
 						for (auto base_axis = 0; base_axis < 2; base_axis++)
 						{
 							const auto texels = std::hypot(j[0][base_axis] * w, j[1][base_axis] * h);
@@ -3042,6 +3557,7 @@ namespace zonetool::t7
 						{
 							continue;
 						}
+						((tex_axis == 0 ? t->u : t->v) == material_texture::address_mode::clamp ? clamps : repeats)[base_axis] = true;
 						std::uint32_t num, den;
 						if (to_fraction(static_cast<float>(rate), num, den))
 						{
@@ -3060,6 +3576,10 @@ namespace zonetool::t7
 								size, rate);
 						}
 					}
+				}
+				if (!p.uv_constants.empty() && !aperiodic.empty())
+				{
+					return make_plan(material, inf, false);
 				}
 				p.size_from = utils::string::va("u: %s; v: %s", density_from[0].data(), density_from[1].data());
 
@@ -3086,7 +3606,8 @@ namespace zonetool::t7
 					}
 					p.size_from = utils::string::va("u: %s; v: %s", density_from[0].data(), density_from[1].data());
 				}
-				const auto windowable = inf.used_uv && !inf.used_uv->empty();
+				const auto& used_uv = inf.used_uv || aperiodic.empty() ? inf.used_uv : inf.world_uv;
+				const auto windowable = used_uv && !used_uv->empty();
 				if (!aperiodic.empty() && !windowable)
 				{
 					p.reason = aperiodic;
@@ -3150,12 +3671,13 @@ namespace zonetool::t7
 				{
 					p.uv_origin[axis] = 0.0f;
 					p.uv_span[axis] = static_cast<float>(period[axis]);
+					p.uv_clamp[axis] = clamps[axis] && !repeats[axis];
 					if (windowable)
 					{
 						const auto margin = window_margin / density[axis];
-						const auto lo = static_cast<double>(inf.used_uv->min[axis]) - margin;
-						const auto hi = static_cast<double>(inf.used_uv->max[axis]) + margin;
-						if (!aperiodic.empty() || hi - lo < static_cast<double>(period[axis]))
+						const auto lo = static_cast<double>(used_uv->min[axis]) - margin;
+						const auto hi = static_cast<double>(used_uv->max[axis]) + margin;
+						if (!aperiodic.empty() || (clamps[axis] && repeats[axis]) || hi - lo < static_cast<double>(period[axis]))
 						{
 							p.uv_origin[axis] = static_cast<float>(lo);
 							p.uv_span[axis] = static_cast<float>(hi - lo);
@@ -3171,8 +3693,9 @@ namespace zonetool::t7
 				};
 				p.width = blocks(p.width);
 				p.height = blocks(p.height);
-				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100): at most 2048 x 2048 texels
-						static_cast<std::uint64_t>(p.width) * p.height > 2048ull * 2048ull)
+				const auto max_texels = static_cast<std::uint64_t>(p.width) * p.height > 8192ull * 8192ull ? 4096ull * 4096ull : 2048ull * 2048ull;
+				while (static_cast<std::uint64_t>(p.width) * p.height * 4 / 3 > stream_max_part || p.width > 16384 || p.height > 16384 || // IW7 stops a level past 17.5 GB of streamed images (0x1404B7100)
+						static_cast<std::uint64_t>(p.width) * p.height > max_texels)
 				{
 					p.width = blocks(p.width / 2);
 					p.height = blocks(p.height / 2);
@@ -3212,6 +3735,10 @@ namespace zonetool::t7
 					if (p.reveal_decal)
 					{
 						p.techset = p.occlusion ? "wc_l_sm_ndw_blend_i0c0s0o0n0v0pa0" : "wc_l_sm_ndw_blend_i0c0s0n0v0pa0";
+					}
+					else if (p.vertex_alpha)
+					{
+						p.techset = "mco" + mode + "i0c0s0n0pa0";
 					}
 					else if (inf.model)
 					{
@@ -3335,6 +3862,18 @@ namespace zonetool::t7
 				std::string image;
 			};
 
+			unsigned char sampler_state(const world_techset_donors::donor_texture& texture, const info& inf)
+			{
+				if (!inf.uv_clamp || texture.type_hash == hash_detail_map)
+				{
+					return texture.sampler_state;
+				}
+				const auto clamps = ((*inf.uv_clamp)[0] ? zonetool::iw7::SAMPLER_CLAMP_U : 0) | ((*inf.uv_clamp)[1] ? zonetool::iw7::SAMPLER_CLAMP_V : 0);
+				const auto wrapped = texture.sampler_state
+					& ~(zonetool::iw7::SAMPLER_CLAMP_U | zonetool::iw7::SAMPLER_CLAMP_V | zonetool::iw7::SAMPLER_CLAMP_W);
+				return static_cast<unsigned char>(wrapped | clamps);
+			}
+
 			void write_material_json(const std::string& name, const world_techset_donors::techset_donor& donor, const info& inf,
 				std::uint8_t state_flags, const std::vector<std::pair<std::uint32_t, std::array<float, 4>>>& constants,
 				const std::vector<iw7_texture_slot>& images, const bool atlas_frame_blend = false)
@@ -3414,7 +3953,7 @@ namespace zonetool::t7
 					ordered_json entry;
 					entry["image"] = image;
 					entry["semantic"] = t.semantic;
-					entry["samplerState"] = t.sampler_state;
+					entry["samplerState"] = sampler_state(t, inf);
 					entry["lastCharacter"] = t.last_character;
 					entry["firstCharacter"] = t.first_character;
 					entry["typeHash"] = t.type_hash;
@@ -3427,6 +3966,7 @@ namespace zonetool::t7
 				{
 					std::lock_guard _(json_mutex);
 					written_json[name] = str;
+					written_techsets[c_name] = donor.techset;
 				}
 				write_file("materials\\" + c_name + ".json", str.data(), str.size());
 
@@ -3477,7 +4017,7 @@ namespace zonetool::t7
 			{
 				auto lit = load_program(material, "lit", { nullptr, nullptr, true });
 				use_vertex_colour(lit, inf);
-				const auto ldr_scale = bo3_template(material) == "emissive_decal" ? rel_hdr_exposure * 0.25f : 1.0f;
+				const auto ldr_scale = bo3_template(material) == "emissive_decal" ? get_rel_hdr_exposure(material) * 0.25f : 1.0f;
 				const auto falloff_scale = remove_emissive_falloff(lit) * ldr_scale;
 				const auto alpha_scaled = (lit.technique->stateMap && lit.technique->stateMap->blend[0].rgbSrc == 5)
 					|| bo3_template(material) == "emissive_decal";
@@ -3566,12 +4106,229 @@ namespace zonetool::t7
 					name.data(), peak, scale, peak > 0.0f ? "" : ": emits nothing at rest");
 			}
 
+			constexpr std::uint32_t hash_scroll0 = 1506292936u;
+			constexpr std::uint32_t hash_scroll1 = 1506292937u;
+			constexpr std::uint32_t hash_uv_anim = 1894494101u;
+
+			struct flow_motion
+			{
+				std::array<float, 2> mean{};
+				std::array<float, 2> spread{}; // main axis, one deviation long
+				float mean_length = 0.0f;
+			};
+
+			flow_motion measure_flow(const material_texture::decoded& flow)
+			{
+				double sum[2]{}, square[2]{}, product = 0.0, length = 0.0;
+				for (auto y = 0u; y < flow.height; y++)
+				{
+					for (auto x = 0u; x < flow.width; x++)
+					{
+						float t4[4];
+						flow.fetch(0, x, y, t4);
+						const auto fx = 1.0 - 2.0 * t4[0];
+						const auto fy = 2.0 * t4[1] - 1.0;
+						sum[0] += fx;
+						sum[1] += fy;
+						square[0] += fx * fx;
+						square[1] += fy * fy;
+						product += fx * fy;
+						length += std::sqrt(fx * fx + fy * fy);
+					}
+				}
+				const auto count = static_cast<double>(flow.width) * flow.height;
+				const double mean[2] = { sum[0] / count, sum[1] / count };
+				const auto xx = square[0] / count - mean[0] * mean[0];
+				const auto yy = square[1] / count - mean[1] * mean[1];
+				const auto xy = product / count - mean[0] * mean[1];
+				const auto deviation = std::sqrt(std::max((xx + yy) * 0.5 + std::hypot((xx - yy) * 0.5, xy), 0.0));
+				const auto angle = 0.5 * std::atan2(2.0 * xy, xx - yy);
+				return { { static_cast<float>(mean[0]), static_cast<float>(mean[1]) },
+					{ static_cast<float>(std::cos(angle) * deviation), static_cast<float>(std::sin(angle) * deviation) },
+					static_cast<float>(length / count) };
+			}
+
+			float water_normal_strength(const material_program& lit, const char* name, const flow_motion& motion)
+			{
+				const auto* adjust = find_variable(lit, name);
+				const auto scale = read_float(lit, adjust, 0);
+				const auto offset = read_float(lit, adjust, 1);
+				if (std::fabs(offset + scale * 0.5f) > 1e-4f * std::max(1.0f, std::fabs(scale)))
+				{
+					throw std::runtime_error(utils::string::va("water whose normal offset %g is not -%g / 2", offset, scale));
+				}
+				auto flow_scale = 1.0f;
+				if (const auto* with_flow = find_variable(lit, "scaleNormalsWithFlow"); with_flow && read_bool(lit, with_flow))
+				{
+					const auto* range = find_variable(lit, "normalsFlowScaleMin");
+					flow_scale = motion.mean_length * read_float(lit, range, 1) + read_float(lit, range, 0);
+				}
+				return scale * 0.5f * flow_scale;
+			}
+
+			float share_of_two_layers(const material_texture::decoded& normal, const float strength) // two layers tilt as much as one
+			{
+				constexpr auto count = 4096u;
+				std::vector<std::array<float, 2>> encoded(count);
+				auto wanted = 0.0f;
+				for (auto i = 0u; i < count; i++)
+				{
+					float texel[4];
+					normal.fetch(0, static_cast<std::uint32_t>(std::fmod(i * 0.7548776662466927, 1.0) * normal.width),
+						static_cast<std::uint32_t>(std::fmod(i * 0.5698402909980532, 1.0) * normal.height), texel);
+					const float n[3] = { (texel[0] * 2.0f - 1.0f) * strength, (texel[1] * 2.0f - 1.0f) * strength, 1.0f };
+					octahedral(n, encoded[i][0], encoded[i][1]);
+					wanted += std::hypot(n[0], n[1]) / std::hypot(n[0], n[1], n[2]) / count;
+				}
+				const auto tilt = [&](const float share)
+				{
+					auto sum = 0.0f;
+					for (auto i = 0u; i < count; i++)
+					{
+						const auto& a = encoded[i];
+						const auto& b = encoded[(i + count / 2) % count];
+						const auto g = (a[0] + b[0] - 1.0f) * 2.0f * share;
+						const auto h = (a[1] + b[1] - 1.0f) * 2.0f * share;
+						const auto x = (g + h) * 0.5f, y = (g - h) * 0.5f;
+						const auto z = std::max(1.0f - std::fabs(x) - std::fabs(y), 0.0f);
+						sum += std::hypot(x, y) / std::max(std::hypot(x, y, z), 1e-6f) / count;
+					}
+					return sum;
+				};
+				auto low = 0.0f, high = 1.0f;
+				for (auto i = 0; i < 16; i++)
+				{
+					const auto middle = (low + high) * 0.5f;
+					(tilt(middle) < wanted ? low : high) = middle;
+				}
+				return (low + high) * 0.5f;
+			}
+
+			image_levels flat_image(const std::array<std::uint8_t, 4>& texel)
+			{
+				image_levels image{ 4, 4 };
+				for (const auto texels : { 16u, 4u, 1u })
+				{
+					auto& level = image.rgba.emplace_back();
+					for (auto i = 0u; i < texels; i++)
+					{
+						level.insert(level.end(), texel.begin(), texel.end());
+					}
+				}
+				return image;
+			}
+
+			std::array<std::uint8_t, 4> normal_gloss_texel(const float n[3], const float gloss)
+			{
+				float g, a;
+				octahedral(n, g, a);
+				return { to_byte(iw7_gloss(gloss)), to_byte(g), 255, to_byte(a) };
+			}
+
+			void write_water_surface(const Material* material, const info& inf, worker& wk, const world_techset_donors::techset_donor& donor)
+			{
+				const auto lit = load_program(material, "lit", { .forward = true });
+				const auto* normal_binding = find_binding(lit, "normalMap");
+				const auto* flow_binding = find_binding(lit, "flowMap");
+				const auto normal = normal_binding ? material_texture::decode(normal_binding->image) : nullptr;
+				const auto flow = flow_binding ? material_texture::decode(flow_binding->image) : nullptr;
+				if (!normal || !flow)
+				{
+					throw std::runtime_error("water without a normal map or a flow map");
+				}
+				const auto gloss = std::clamp(read_float(lit, find_variable(lit, "normalAdjustAndGloss"), 2), 0.0f, 1.0f);
+				const auto speed = read_float(lit, find_variable(lit, "flowParams"), 1);
+				const auto motion = measure_flow(*flow);
+				const auto strength = water_normal_strength(lit, "normalAdjustAndGloss", motion);
+				const auto share = share_of_two_layers(*normal, strength);
+
+				image_levels ng_levels{ normal->width, normal->height };
+				for (auto l = 0u; l < normal->level_count(); l++)
+				{
+					timed _(stage_ns.pack);
+					std::uint32_t w, h;
+					normal->level_size(l, w, h);
+					auto& level = ng_levels.rgba.emplace_back(static_cast<std::size_t>(w) * h * 4);
+					for (auto i = 0u; i < w * h; i++)
+					{
+						float texel[4];
+						normal->fetch(l, i % w, i / w, texel);
+						const float n[3] = { (texel[0] * 2.0f - 1.0f) * strength, (texel[1] * 2.0f - 1.0f) * strength, 1.0f };
+						std::ranges::copy(normal_gloss_texel(n, gloss), &level[i * 4]);
+					}
+				}
+
+				const auto base = image_base_name(inf.name);
+				const auto cs_name = base + "_packed_cs", ng_name = base + "_packed_ng";
+				claim_image(cs_name, inf.name, false);
+				claim_image(ng_name, inf.name, false);
+				total_image_bytes += write_image(cs_name, flat_image({ 255, 255, 255, to_byte(0.02f) }), DXGI_FORMAT_BC7_UNORM,
+					zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300, wk.gpu.get());
+				total_image_bytes += write_image(ng_name, ng_levels, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308,
+					wk.gpu.get());
+
+				constexpr auto second_scale = 0.55f;
+				const std::array<float, 4> scroll0 = { share, 1.0f, (motion.mean[0] + motion.spread[0]) * speed, (motion.mean[1] + motion.spread[1]) * speed };
+				const std::array<float, 4> scroll1 = { share, second_scale, (motion.mean[0] - motion.spread[0]) * speed * second_scale,
+					(motion.mean[1] - motion.spread[1]) * speed * second_scale };
+				write_material_json(inf.name, donor, inf, iw7_state_flags(donor, lit.technique),
+					{ { hash_scroll0, scroll0 }, { hash_scroll1, scroll1 }, { hash_uv_anim, { 0.0f, 0.0f, 0.0f, 0.0f } },
+						{ r_hash_string("colorTint"), { 1.0f, 1.0f, 1.0f, 1.0f } } },
+					{ { hash_color_map, cs_name }, { hash_normal_map, ng_name } });
+				ZONETOOL_INFO("water %s: normal strength %.3f as two layers of %.3f, scrolls (%.3f, %.3f) and (%.3f, %.3f) periods a second, gloss %.2f",
+					inf.name.data(), strength, share, scroll0[2], scroll0[3], scroll1[2], scroll1[3], gloss);
+			}
+
+			void write_water_foam(const Material* material, const info& inf, worker& wk, const world_techset_donors::techset_donor& donor)
+			{
+				const auto lit = load_program(material, "lit", { .forward = true });
+				const auto* tint = find_variable(lit, "foamColor");
+				const auto& foam = water_layers::material_of(material).foam;
+
+				image_levels ar_levels{ foam.size[0], foam.size[1] };
+				for (auto l = 0u; l < mip_count(foam.size[0], foam.size[1]); l++)
+				{
+					timed _(stage_ns.pack);
+					const auto w = std::max(1u, foam.size[0] >> l), h = std::max(1u, foam.size[1] >> l);
+					auto& level = ar_levels.rgba.emplace_back(static_cast<std::size_t>(w) * h * 4, std::uint8_t{ 255 });
+					parallel_for(h, [&](const std::uint32_t y, std::uint32_t)
+					{
+						for (auto x = 0u; x < w; x++)
+						{
+							const auto amount = foam.amount((static_cast<float>(x) + 0.5f) / static_cast<float>(w),
+								(static_cast<float>(y) + 0.5f) / static_cast<float>(h), 1.0f / static_cast<float>(w), 1.0f / static_cast<float>(h));
+							auto* texel = &level[(static_cast<std::size_t>(y) * w + x) * 4];
+							texel[0] = to_byte(foam.base(amount));
+							texel[1] = to_byte(foam.threshold(amount));
+						}
+					});
+				}
+
+				std::array<std::uint8_t, 4> colour{};
+				for (auto c = 0u; c < 3; c++)
+				{
+					colour[c] = to_byte(std::sqrt(std::clamp(read_float(lit, tint, c), 0.0f, 1.0f)));
+				}
+				constexpr float flat[3] = { 0.0f, 0.0f, 1.0f };
+				const auto base = image_base_name(inf.name);
+				const auto cs_name = base + "_packed_cs", ng_name = base + "_packed_ng", ar_name = base + "_packed_ar";
+				claim_image(cs_name, inf.name, false);
+				claim_image(ng_name, inf.name, false);
+				claim_image(ar_name, inf.name, false);
+				total_image_bytes += write_image(cs_name, flat_image(colour), DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_COLOR_SPECULAR_MAP, 0x2300,
+					wk.gpu.get());
+				total_image_bytes += write_image(ng_name, flat_image(normal_gloss_texel(flat, 0.0f)), DXGI_FORMAT_BC7_UNORM,
+					zonetool::iw7::TS_NORMAL_OCCLUSSION_GLOSS_MAP, 0x308, wk.gpu.get());
+				total_image_bytes += write_image(ar_name, ar_levels, DXGI_FORMAT_BC7_UNORM, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, 0x300,
+					wk.gpu.get());
+				write_material_json(inf.name, donor, inf, iw7_state_flags(donor, lit.technique),
+					{ { hash_uv_anim, { foam.scroll[0], foam.scroll[1], 0.0f, 0.0f } }, { r_hash_string("revealParams"), { foam.softness, 0.5f, 0.0f, 0.0f } },
+						{ r_hash_string("colorTint"), { 1.0f, 1.0f, 1.0f, 1.0f } } },
+					{ { hash_color_map, cs_name }, { hash_normal_map, ng_name }, { hash_spec_occlusion_map, ar_name } });
+			}
+
 			void write_water(const Material* material, const info& inf, worker& wk, const world_techset_donors::techset_donor& donor)
 			{
-				constexpr std::uint32_t hash_scroll0 = 1506292936u;
-				constexpr std::uint32_t hash_scroll1 = 1506292937u;
-				constexpr std::uint32_t hash_uv_anim = 1894494101u;
-
 				const auto lit = load_program(material, "lit", { nullptr, nullptr, true });
 				const auto shore = bo3_template(material).starts_with("water_shore_flow");
 				const auto value = [&](const char* name, const std::uint32_t component) -> std::optional<float>
@@ -3672,44 +4429,10 @@ namespace zonetool::t7
 				const auto opacity = shore ? 1.0f : std::clamp(required("opacityScale", 0), 0.0f, 1.0f) * depth_weight;
 
 				const auto gloss = std::clamp(shore ? required("reflectionGloss", 0) : required("normalAdjustAndGloss", 2), 0.0f, 1.0f);
-				const auto* scale_name = shore ? "normalScale" : "normalAdjustAndGloss";
-				const auto scale = required(scale_name, 0);
-				const auto offset = required(scale_name, 1);
-				if (std::fabs(offset + scale * 0.5f) > 1e-4f * std::max(1.0f, std::fabs(scale)))
-				{
-					throw std::runtime_error(utils::string::va("water whose normal offset %g is not -%g / 2", offset, scale));
-				}
 				const auto speed = required("flowParams", 1);
-
-				double mean[2] = { 0.0, 0.0 };
-				double mean_length = 0.0;
-				{
-					std::uint32_t w, h;
-					flow->level_size(0, w, h);
-					for (auto y = 0u; y < h; y++)
-					{
-						for (auto x = 0u; x < w; x++)
-						{
-							float t4[4];
-							flow->fetch(0, x, y, t4);
-							const auto fx = 1.0 - 2.0 * t4[0];
-							const auto fy = 2.0 * t4[1] - 1.0;
-							mean[0] += fx;
-							mean[1] += fy;
-							mean_length += std::sqrt(fx * fx + fy * fy);
-						}
-					}
-					mean[0] /= static_cast<double>(w) * h;
-					mean[1] /= static_cast<double>(w) * h;
-					mean_length /= static_cast<double>(w) * h;
-				}
-				auto flow_scale = 1.0f;
-				if (const auto* with_flow = find_variable(lit, "scaleNormalsWithFlow"); with_flow && read_bool(lit, with_flow))
-				{
-					flow_scale = static_cast<float>(mean_length) * required("normalsFlowScaleMin", 1) + required("normalsFlowScaleMin", 0);
-				}
-				const auto strength = scale * 0.5f * flow_scale;
-				const std::array<float, 2> scroll = { static_cast<float>(mean[0]) * speed, static_cast<float>(mean[1]) * speed };
+				const auto motion = measure_flow(*flow);
+				const auto strength = water_normal_strength(lit, shore ? "normalScale" : "normalAdjustAndGloss", motion);
+				const std::array<float, 2> scroll = { motion.mean[0] * speed, motion.mean[1] * speed };
 
 				const auto levels_of = [&](const std::shared_ptr<const material_texture::decoded>& d, const auto& texel)
 				{
@@ -3778,8 +4501,8 @@ namespace zonetool::t7
 				const std::string colour_text = colour ? colour_source
 					: utils::string::va("%s (%.4f, %.4f, %.4f)", colour_source, tint[0], tint[1], tint[2]);
 				const auto weight = opacity * std::clamp(tint[3], 0.0f, 1.0f);
-				const std::string flow_text = utils::string::va("flow (%.3f, %.3f) x %.3f a second, normal strength %.3f (a %.3f / 2 x flow scale %.3f)",
-					mean[0], mean[1], speed, strength, scale, flow_scale);
+				const std::string flow_text = utils::string::va("flow (%.3f, %.3f) x %.3f a second, normal strength %.3f", motion.mean[0], motion.mean[1],
+					speed, strength);
 
 				if (inf.model)
 				{
@@ -3997,7 +4720,12 @@ namespace zonetool::t7
 					backlit = true;
 				}
 
-				pack_colour(s.albedo, s.f0, cs_texel);
+				float occluded[3];
+				for (auto c = 0; c < 3; c++)
+				{
+					occluded[c] = s.albedo[c] * std::clamp(s.occlusion, 0.0f, 1.0f); // BO3 deferred_lighting: ambient x occlusion
+				}
+				pack_colour(occluded, s.f0, cs_texel);
 
 				float g_ga, a_ga;
 				octahedral(s.normal, g_ga, a_ga);
@@ -4109,13 +4837,14 @@ namespace zonetool::t7
 			}
 		}
 
-		std::optional<alpha_mask> alpha_mask_of(const Material* material)
+		std::optional<alpha_mask> alpha_mask_of(const Material* material, const std::string& technique)
 		{
 			static std::mutex mutex;
-			static std::unordered_map<const Material*, std::optional<alpha_mask>> cache;
+			static std::map<std::pair<const Material*, std::string>, std::optional<alpha_mask>> cache;
+			const std::pair key{ material, technique };
 			{
 				std::lock_guard _(mutex);
-				if (const auto found = cache.find(material); found != cache.end())
+				if (const auto found = cache.find(key); found != cache.end())
 				{
 					return found->second;
 				}
@@ -4123,7 +4852,7 @@ namespace zonetool::t7
 			std::optional<alpha_mask> result;
 			try
 			{
-				const auto mp = load_program(material, "gbuffer");
+				const auto mp = load_program(material, technique.data());
 				if (mp.taint.discard_textures.any())
 				{
 					const auto [binding, channel] = coverage_source(mp, true, false);
@@ -4170,7 +4899,79 @@ namespace zonetool::t7
 			{
 			}
 			std::lock_guard _(mutex);
-			return cache.emplace(material, std::move(result)).first->second;
+			return cache.emplace(key, std::move(result)).first->second;
+		}
+
+		bool shadow_discarded(const Material* material)
+		{
+			if (!writes_backlit(material))
+			{
+				return false;
+			}
+			const auto mask = alpha_mask_of(material, "build shadowmap depth");
+			if (!mask)
+			{
+				return false;
+			}
+			for (auto y = 0u; y < mask->image->height; y++)
+			{
+				for (auto x = 0u; x < mask->image->width; x++)
+				{
+					float texel[4];
+					mask->image->fetch(0, x, y, texel);
+					if (texel[mask->channel] >= 0.5f)
+					{
+						return false;
+					}
+				}
+			}
+			return true;
+		}
+
+		std::array<float, 3> transmitted_share(const Material* material, worker& wk)
+		{
+			std::array<float, 3> share{};
+			const auto& inf = world_material::get(material);
+			if (inf.cls != surface_class::opaque || !writes_backlit(material))
+			{
+				return share;
+			}
+			const auto& p = get_plan(material, inf);
+			if (!p.supported || p.surface || p.decal)
+			{
+				return share;
+			}
+			auto mp = load_program(material, "gbuffer");
+			use_vertex_colour(mp, inf);
+			evaluator eval(wk, material, mp, {});
+			const grid same_grid{ 64, 64, p.uv_origin[0], p.uv_origin[1], p.uv_span[0], p.uv_span[1], 0 };
+			auto other_grid = same_grid;
+			other_grid.parity_shift = 1;
+			std::array<double, 3> scatter{}, albedo{};
+			for (const auto& t : tiles_of(same_grid.width, same_grid.height))
+			{
+				const auto same = eval.run(same_grid, t);
+				const auto other = p.coloured_specular ? eval.run(other_grid, t, 4) : std::vector<texel_out>{};
+				for (const auto& texel : decode_gbuffer(same, p.coloured_specular ? &other : nullptr, t, false))
+				{
+					if (std::fabs(texel.shading_model - 2.0f / 3.0f) >= 0.01f)
+					{
+						continue;
+					}
+					for (auto c = 0u; c < 3; c++)
+					{
+						scatter[c] += std::max(texel.f0[c], 0.0f);
+						albedo[c] += std::max(texel.albedo[c], 0.0f);
+					}
+				}
+			}
+			for (auto c = 0u; c < 3; c++)
+			{
+				share[c] = albedo[c] > 0.0 ? static_cast<float>(scatter[c] / albedo[c]) : 0.0f;
+			}
+			ZONETOOL_INFO("world material %s: light passes through as %.3g %.3g %.3g of its albedo, %s", inf.name.data(), share[0], share[1],
+				share[2], inf.casts_shadow ? "casts a shadow" : "casts no shadow");
+			return share;
 		}
 
 		std::string bo3_template(const Material* material)
@@ -4189,6 +4990,41 @@ namespace zonetool::t7
 				name.erase(0, slash + 1);
 			}
 			return name;
+		}
+
+		MaterialTechniqueSet* sibling_of_missing_techset(const Material* material)
+		{
+			std::string name = material->techniqueSet->name;
+			name.erase(0, name.starts_with(',') ? 1 : 0);
+			const auto at = name.find("_fullspec");
+			if (at == std::string::npos)
+			{
+				return nullptr;
+			}
+			name.erase(at, std::strlen("_fullspec"));
+			auto* techset = find_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, name.data());
+			for (auto i = 0; techset && i < 12; i++)
+			{
+				const auto* ps = techset->techniques[i] ? techset->techniques[i]->drawMethods[0].pixelShader : nullptr;
+				if (!ps || !ps->prog.loadDef.program)
+				{
+					continue;
+				}
+				const auto program = get_program(ps);
+				const auto* binding = program->find_binding("$Globals", sit_cbuffer);
+				const auto* globals = program->find_cbuffer("$Globals");
+				for (const auto* buffer : material->constantBufferInfo.constantBuffers[i].psStatic)
+				{
+					if (binding && globals && buffer && buffer->deviceSlot == binding->bind_point
+						&& buffer->data.loadDef.initDataSize != ((globals->size + 15) & ~15u))
+					{
+						ZONETOOL_WARNING("material %s: %s has another constant layout (%u bytes, not %u)", material->name, name.data(),
+							globals->size, buffer->data.loadDef.initDataSize);
+						return nullptr;
+					}
+				}
+			}
+			return techset;
 		}
 
 		bool additive_decal(const Material* material)
@@ -4244,6 +5080,7 @@ namespace zonetool::t7
 			programs.clear();
 			material_texture::clear_cache();
 			total_image_bytes = 0;
+			rel_hdr_exposures.clear();
 			rel_hdr_exposure = 1.0f;
 			{
 				std::lock_guard written(written_mutex);
@@ -4257,12 +5094,20 @@ namespace zonetool::t7
 			{
 				std::lock_guard json(json_mutex);
 				written_json.clear();
+				written_techsets.clear();
 				atlas_written.clear();
+			}
+			{
+				std::lock_guard cache(cache_mutex);
+				written_fps.clear();
 			}
 			{
 				std::lock_guard fb(flipbook_mutex);
 				flipbook_map.clear();
+				flipbook_cache.clear();
+				flipbook_fps.clear();
 			}
+			cache_stats.reset();
 			std::lock_guard checked(gpu_programs_mutex);
 			gpu_programs.clear();
 		}
@@ -4391,7 +5236,182 @@ namespace zonetool::t7
 				a.ng.resize(a.cs.size());
 				a.a.resize(slot.a.empty() ? 0 : a.cs.size());
 			}
+			a.members.emplace_back(material, inf);
 			a.expected++;
+		}
+
+		std::uint64_t material_cache_fingerprint(const Material* material, const info& inf, const plan& p);
+
+		void try_reuse_atlases()
+		{
+			const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
+			std::lock_guard _(atlas_mutex);
+			for (auto& [atlas_name, a] : atlases)
+			{
+				if (a.written || a.expected == 0 || a.members.empty())
+				{
+					continue;
+				}
+				const auto& l = a.layout;
+				const auto width = l.columns * l.tile_width;
+				const auto height = l.rows * l.tile_height;
+
+				constexpr std::uint32_t bake_cache_revision = 3;
+				fingerprint fp;
+				fp.add_value(bake_cache_revision)
+					.add(l.cs)
+					.add(l.ng)
+					.add(l.a)
+					.add_value(l.columns)
+					.add_value(l.rows)
+					.add_value(l.tile_width)
+					.add_value(l.tile_height)
+					.add_value(a.expected)
+					.add_value(underlying_gloss)
+					.add_value(max_image_size());
+
+				std::vector<std::pair<std::string, std::uint64_t>> member_fps;
+				member_fps.reserve(a.members.size());
+				auto all_supported = true;
+				for (const auto& [material, inf] : a.members)
+				{
+					const auto& p = get_plan(material, inf);
+					if (!p.supported)
+					{
+						all_supported = false;
+						break;
+					}
+					member_fps.emplace_back(inf.name, material_cache_fingerprint(material, inf, p));
+				}
+				if (!all_supported)
+				{
+					continue;
+				}
+				std::ranges::sort(member_fps);
+				for (const auto& [mname, mfp] : member_fps)
+				{
+					fp.add(mname).add_value(mfp);
+				}
+				a.group_fp = fp.value();
+
+				const auto cache_path = atlas_image_path(l.cs, width, height);
+				bool current = false;
+				{
+					std::lock_guard cl(cache_mutex);
+					current = is_dump_current(cache_path, a.group_fp);
+				}
+				if (!current)
+				{
+					continue;
+				}
+				if (!image_exists_on_disk(dump_root, l.cs)
+					|| !image_exists_on_disk(dump_root, l.ng)
+					|| (!l.a.empty() && !image_exists_on_disk(dump_root, l.a)))
+				{
+					cache_stats.miss_image++;
+					continue;
+				}
+
+				struct verified_member
+				{
+					std::string name;
+					std::string data;
+					std::string techset;
+					std::vector<std::string> images;
+				};
+				std::vector<verified_member> verified;
+				verified.reserve(a.members.size());
+				auto ok = true;
+				for (const auto& [material, inf] : a.members)
+				{
+					const auto json_path = dump_root / "materials" / (clean_name(inf.name) + ".json");
+					bool member_current = false;
+					{
+						std::lock_guard cl(cache_mutex);
+						member_current = is_dump_current(json_path, a.group_fp);
+					}
+					if (!member_current)
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					std::string data;
+					if (!utils::io::read_file(json_path.string(), &data))
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					std::string techset;
+					std::vector<std::string> imgs;
+					if (!verify_material_files(dump_root, inf.name, data, techset, imgs, true))
+					{
+						ok = false;
+						break;
+					}
+					const auto has_img = [&](const std::string& target)
+					{
+						return std::ranges::find(imgs, target) != imgs.end();
+					};
+					if (!has_img(l.cs) || !has_img(l.ng) || (!l.a.empty() && !has_img(l.a)))
+					{
+						cache_stats.miss_json++;
+						ok = false;
+						break;
+					}
+					verified.push_back({ inf.name, std::move(data), std::move(techset), std::move(imgs) });
+				}
+				if (!ok)
+				{
+					continue;
+				}
+
+				claim_image(l.cs, l.cs, true);
+				claim_image(l.ng, l.cs, true);
+				if (!l.a.empty())
+				{
+					claim_image(l.a, l.cs, true);
+				}
+				{
+					std::lock_guard cl(cache_mutex);
+					for (const auto& m : verified)
+					{
+						written_fps[clean_name(m.name)] = a.group_fp;
+					}
+				}
+				{
+					std::lock_guard jl(json_mutex);
+					for (auto& m : verified)
+					{
+						for (const auto& img : m.images)
+						{
+							claim_image(img, m.name, true);
+						}
+						if (!m.techset.empty())
+						{
+							written_techsets[clean_name(m.name)] = m.techset;
+						}
+						written_json[m.name] = std::move(m.data);
+						atlas_written.insert(m.name);
+					}
+				}
+				a.written = true;
+				a.reused = true;
+				cache_stats.atlas_hits += static_cast<std::uint32_t>(verified.size());
+			}
+		}
+
+		bool is_atlas_cached(const Material* material, const bool model)
+		{
+			std::lock_guard _(atlas_mutex);
+			const auto member = atlas_members.find({ material, model });
+			if (member == atlas_members.end())
+			{
+				return false;
+			}
+			const auto atlas = atlases.find(member->second.cs);
+			return atlas != atlases.end() && atlas->second.reused;
 		}
 
 		void flush_atlases()
@@ -4437,6 +5457,195 @@ namespace zonetool::t7
 			ZONETOOL_INFO("model materials: %u atlas members draw as %u shared materials", shared, groups);
 		}
 
+		void share_identical_images()
+		{
+			std::unordered_set<std::string> flipbook_sheets;
+			{
+				std::lock_guard _(flipbook_mutex);
+				for (const auto& [material, screen] : flipbook_map)
+				{
+					flipbook_sheets.insert(screen.sheet_image);
+				}
+			}
+
+			std::lock_guard _(json_mutex);
+			std::map<std::string, std::set<std::string>> users;
+			for (const auto& [name, data] : written_json)
+			{
+				for (const auto& entry : json::parse(data).at("textureTable"))
+				{
+					const auto image = entry.at("image").get<std::string>();
+					if (baked_image_name(image) && !image.starts_with("t7_atlas_") && !image.starts_with("t7_watlas_")
+						&& !flipbook_sheets.contains(image))
+					{
+						users[image].insert(name);
+					}
+				}
+			}
+
+			std::vector<std::string> images;
+			for (const auto& [image, materials] : users)
+			{
+				if (std::filesystem::exists(streamed_image_path(image + ".iw7Image")))
+				{
+					images.push_back(image);
+				}
+			}
+			std::vector<std::string> candidates;
+			for (const auto& [print, group] : group_identical_images(images, false))
+			{
+				candidates.insert(candidates.end(), group.begin(), group.end());
+			}
+
+			std::unordered_map<std::string, std::string> shared_names;
+			std::set<std::string> materials;
+			std::uint64_t saved = 0;
+			const auto groups = group_identical_images(candidates, true);
+			for (const auto& [print, group] : groups)
+			{
+				const std::string shared = utils::string::va("t7_shared_%016llX", print);
+				const auto image = read_streamed_record(group.front());
+				const auto top = std::ranges::max(image.streams, {}, [](const auto& stream) { return stream.levelCountAndSize.pixelSize; });
+				saved += static_cast<std::uint64_t>(top.levelCountAndSize.pixelSize) * (group.size() - 1);
+				if (std::ranges::find(group, shared) == group.end())
+				{
+					move_streamed_image(group.front(), shared);
+				}
+				for (const auto& name : group)
+				{
+					if (name != shared)
+					{
+						shared_names.emplace(name, shared);
+						materials.insert(users.at(name).begin(), users.at(name).end());
+					}
+				}
+			}
+
+			for (const auto& material : materials)
+			{
+				auto& data = written_json.at(material);
+				auto j = ordered_json::parse(data);
+				for (auto& entry : j.at("textureTable"))
+				{
+					if (const auto found = shared_names.find(entry.at("image").get<std::string>()); found != shared_names.end())
+					{
+						entry["image"] = found->second;
+					}
+				}
+				data = j.dump(4);
+				write_file("materials\\" + clean_name(material) + ".json", data.data(), data.size());
+				refresh_material_cache(material);
+			}
+			for (const auto& [name, shared] : shared_names)
+			{
+				remove_streamed_image(name);
+			}
+			ZONETOOL_INFO("materials: %zu of %zu streamed images are identical, shared as %zu images (%.1f MB less)", shared_names.size(),
+				images.size(), groups.size(), static_cast<double>(saved) / (1024.0 * 1024.0));
+		}
+
+		namespace
+		{
+			int detail_rank(const std::string& image) // images of low rank lose detail first
+			{
+				if (image.starts_with("t7_atlas_") || image.starts_with("t7_watlas_"))
+				{
+					return 4;
+				}
+				if (image.starts_with("vd_"))
+				{
+					return 2;
+				}
+				if (image.starts_with("t7_shared_"))
+				{
+					return 1;
+				}
+				return image.find("_t7m_") != std::string::npos ? 0 : 3;
+			}
+
+			std::uint32_t part_count(const zonetool::iw7::GfxImage& image)
+			{
+				return static_cast<std::uint32_t>(std::ranges::count_if(image.streams, [](const auto& stream)
+				{
+					return stream.levelCountAndSize.levelCount != 0;
+				}));
+			}
+
+			std::uint64_t streamed_memory(const zonetool::iw7::GfxImage& image, const std::uint32_t parts)
+			{
+				return (image.streams[parts - 1].levelCountAndSize.pixelSize + 0xFFFull) & ~0xFFFull;
+			}
+		}
+
+		void fit_streamed_images_to_memory()
+		{
+			constexpr auto budget = 3600ull << 20; // IW7 has room for 3739 MB, effects come later
+			std::set<std::string> names;
+			{
+				std::lock_guard _(json_mutex);
+				for (const auto& [material, data] : written_json)
+				{
+					for (const auto& entry : json::parse(data).at("textureTable"))
+					{
+						names.insert(entry.at("image").get<std::string>());
+					}
+				}
+			}
+
+			std::uint64_t total = 0;
+			std::vector<std::pair<std::string, zonetool::iw7::GfxImage>> large;
+			for (const auto& name : names)
+			{
+				if (!std::filesystem::exists(streamed_image_path(name + ".iw7Image")))
+				{
+					continue;
+				}
+				const auto image = read_streamed_record(name);
+				const auto parts = part_count(image);
+				if (!parts)
+				{
+					continue;
+				}
+				total += streamed_memory(image, parts);
+				if (parts > 1 && std::max(image.streams[parts - 1].width, image.streams[parts - 1].height) > 1024)
+				{
+					large.emplace_back(name, image);
+				}
+			}
+			std::ranges::sort(large, {}, [](const auto& entry)
+			{
+				const auto& [name, image] = entry;
+				return std::tuple(detail_rank(name), -static_cast<std::int64_t>(streamed_memory(image, part_count(image))), name);
+			});
+
+			const auto before = total;
+			auto dropped = 0u;
+			for (auto& [name, image] : large)
+			{
+				if (total <= budget)
+				{
+					break;
+				}
+				const auto parts = part_count(image);
+				total -= streamed_memory(image, parts) - streamed_memory(image, parts - 1);
+				std::filesystem::remove(streamed_part_path(name, parts - 1));
+				image.streams[parts - 1] = {};
+				image.dataLen2 = image.streams[parts - 2].levelCountAndSize.pixelSize;
+				image.name = name.data();
+				write_streamed_record(image);
+				dropped++;
+			}
+			if (dropped)
+			{
+				ZONETOOL_WARNING("materials: %llu MB of streamed images are more than IW7 can load: %u images lost their largest level (%llu MB left)",
+					before >> 20, dropped, total >> 20);
+			}
+			if (total > budget)
+			{
+				ZONETOOL_ERROR("materials: %llu MB of streamed images are still above %llu MB", total >> 20, budget >> 20);
+			}
+		}
+
 		void write_stock_material(const std::string& name, const std::string& techset,
 			const std::vector<std::pair<std::uint32_t, std::string>>& images)
 		{
@@ -4475,6 +5684,7 @@ namespace zonetool::t7
 				g.old_hdr_scale = read_bool(lit, v);
 			}
 			g.desaturation = value("desaturationAmount", 0, g.desaturation);
+			g.gloss = std::clamp(value("glossRange", 1, g.gloss) / 17.0f, 0.0f, 1.0f);
 			for (auto c = 0u; c < 4; c++)
 			{
 				g.levels[c] = value("levelsControls", c, g.levels[c]);
@@ -4482,6 +5692,109 @@ namespace zonetool::t7
 			for (auto c = 0u; c < 2; c++)
 			{
 				g.distortion_scale[c] = value("distortionScale", c, g.distortion_scale[c]);
+			}
+			return g;
+		}
+
+		float read_shadow_opacity(const Material* material)
+		{
+			if (!has_technique(material->techniqueSet, "build shadowmap depth"))
+			{
+				return 0.0f;
+			}
+			const auto depth = load_program(material, "build shadowmap depth", { .forward = true, .constants_only = true });
+			return read_float(depth, find_variable(depth, "translucentShadowOpacity"), 0);
+		}
+
+		namespace
+		{
+			std::array<float, 4> mean_colour(const material_texture::decoded& image)
+			{
+				std::array<double, 4> sum{};
+				for (auto y = 0u; y < image.height; y++)
+				{
+					for (auto x = 0u; x < image.width; x++)
+					{
+						float texel[4];
+						image.fetch(0, x, y, texel);
+						for (auto c = 0u; c < sum.size(); c++)
+						{
+							sum[c] += texel[c];
+						}
+					}
+				}
+				std::array<float, 4> mean{};
+				for (auto c = 0u; c < mean.size(); c++)
+				{
+					mean[c] = static_cast<float>(sum[c] / image.width / image.height);
+				}
+				return mean;
+			}
+		}
+
+		water_globals read_water_globals(const Material* material)
+		{
+			const auto lit = load_program(material, "lit", { .forward = true });
+			const auto value = [&](const char* name, const std::uint32_t component)
+			{
+				const auto* v = find_variable(lit, name);
+				if (!v)
+				{
+					throw std::runtime_error(utils::string::va("%s: water without %s", material->name, name));
+				}
+				return read_float(lit, v, component);
+			};
+			const auto texture = [&](const char* name)
+			{
+				const auto* binding = find_binding(lit, name);
+				const auto image = binding ? material_texture::decode(binding->image) : nullptr;
+				return image ? std::make_shared<const material_texture::texture>(image, binding->u, binding->v) : nullptr;
+			};
+
+			water_globals g{};
+			g.opacity = std::clamp(value("opacityScale", 1), 0.0f, 1.0f);
+			g.depth_ramp = texture("rColorRamp");
+			g.flow = texture("flowMap");
+			const auto view_ramp = texture("colorMap");
+			const auto flat_colour = view_ramp ? nullptr : texture("decalMap");
+			if (!g.depth_ramp || !g.flow || (!view_ramp && !flat_colour))
+			{
+				throw std::runtime_error(utils::string::va("%s: water without a colour map, a depth ramp or a flow map", material->name));
+			}
+			if (view_ramp)
+			{
+				for (auto i = 0u; i < g.view_colour.size(); i++)
+				{
+					view_ramp->sample((static_cast<float>(i) + 0.5f) / static_cast<float>(g.view_colour.size()), 0.0f, 0.0f, 0, 0, g.view_colour[i].data());
+				}
+			}
+			else
+			{
+				g.view_colour.fill(mean_colour(flat_colour->image()));
+				for (auto& colour : g.view_colour)
+				{
+					for (auto c = 0u; c < colour.size(); c++)
+					{
+						colour[c] *= value("decalTint", c);
+					}
+				}
+			}
+
+			const auto* with_foam = find_variable(lit, "useFoam");
+			g.foam = with_foam && read_bool(lit, with_foam) ? texture("foamBase") : nullptr;
+			if (g.foam)
+			{
+				g.foam_scale = value("foamColorScale", 0);
+				g.foam_power = { value("foamSpacing", 0), value("foamSpacing", 1) };
+				g.foam_feather = value("foamZFeather", 0);
+				for (auto i = 0u; i < 4; i++)
+				{
+					const auto* pair = i < 2 ? "01" : "23";
+					const auto tiling = read_vertex_constant(material, lit, utils::string::va("foamMaskScale%s", pair));
+					const auto speed = read_vertex_constant(material, lit, utils::string::va("foamMaskScroll%s", pair));
+					g.foam_tiling[i] = { tiling[i % 2 * 2], tiling[i % 2 * 2 + 1] };
+					g.foam_speed[i] = { speed[i % 2 * 2], speed[i % 2 * 2 + 1] };
+				}
 			}
 			return g;
 		}
@@ -4589,6 +5902,15 @@ namespace zonetool::t7
 							}
 							o[3] = in[3];
 							break;
+						case effect_texel::flare:
+							for (auto k = 0; k < 3; k++)
+							{
+								const auto sampled = colour.srgb ? srgb_decode(in[k] / 255.0f) : in[k] / 255.0f;
+								const auto shown = std::pow(sampled, 1.0f / 2.2f); // BO3 flare ps encodes
+								o[k] = unit_byte(std::sqrt(map::flare_fade(shown)));
+							}
+							o[3] = 255;
+							break;
 						}
 					}
 				});
@@ -4689,22 +6011,23 @@ namespace zonetool::t7
 				throw std::runtime_error(utils::string::va("no stock donor material for techset %s", def.techset.data()));
 			}
 			const auto* material = def.source;
-			const auto globals = read_effect_globals(material);
+			const auto globals = material ? read_effect_globals(material) : effect_globals{};
+			const auto* source_name = material ? material->name : def.name.data();
 
 			const auto image_of = [&](const std::uint32_t hash) -> const GfxImage*
 			{
-				const auto* t = find_texture(material, hash);
+				const auto* t = material ? find_texture(material, hash) : nullptr;
 				return t && readable(t->image, sizeof(GfxImage)) ? t->image : nullptr;
 			};
-			const auto* colour_image = image_of(hash_color_map);
+			const auto* colour_image = material ? image_of(hash_color_map) : def.source_image;
 			if (!colour_image)
 			{
-				throw std::runtime_error(utils::string::va("effect material %s has no colour map", material->name));
+				throw std::runtime_error(utils::string::va("effect material %s has no colour map", source_name));
 			}
 			const auto colour = material_texture::decode(colour_image);
 			if (!colour || colour->is_float)
 			{
-				throw std::runtime_error(utils::string::va("effect material %s: colour map %s does not decode", material->name,
+				throw std::runtime_error(utils::string::va("effect material %s: colour map %s does not decode", source_name,
 					colour_image->name));
 			}
 			std::shared_ptr<const material_texture::decoded> mask_image;
@@ -4732,7 +6055,7 @@ namespace zonetool::t7
 				if (colour->width % def.source_columns || colour->height % def.source_rows)
 				{
 					throw std::runtime_error(utils::string::va("effect material %s: colour map %ux%u is not a grid of %ux%u frames",
-						material->name, colour->width, colour->height, def.source_columns, def.source_rows));
+						source_name, colour->width, colour->height, def.source_columns, def.source_rows));
 				}
 			}
 
@@ -4793,9 +6116,10 @@ namespace zonetool::t7
 			}
 
 			auto atlas_donor = *donor;
-			atlas_donor.atlas_rows = sub_atlas ? static_cast<unsigned char>(sub_rows) : std::max<unsigned char>(1, material->info.textureAtlasRowCount);
+			atlas_donor.atlas_rows = sub_atlas ? static_cast<unsigned char>(sub_rows)
+				: std::max<unsigned char>(1, material ? material->info.textureAtlasRowCount : 1);
 			atlas_donor.atlas_columns = sub_atlas ? static_cast<unsigned char>(sub_columns)
-				: std::max<unsigned char>(1, material->info.textureAtlasColumnCount);
+				: std::max<unsigned char>(1, material ? material->info.textureAtlasColumnCount : 1);
 			auto constants = def.constants;
 			constexpr std::uint32_t atlas_hash = 1128936273u;
 			for (auto i = 0u; i < donor->constant_count; i++)
@@ -4815,11 +6139,14 @@ namespace zonetool::t7
 			inf.casts_shadow = false;
 			inf.lightmapped = false;
 			const MaterialTechnique* lit = nullptr;
-			for (const auto* technique : material->techniqueSet->techniques)
+			if (material)
 			{
-				if (technique && technique_name(technique) == "lit")
+				for (const auto* technique : material->techniqueSet->techniques)
 				{
-					lit = technique;
+					if (technique && technique_name(technique) == "lit")
+					{
+						lit = technique;
+					}
 				}
 			}
 			write_material_json(def.name, atlas_donor, inf, iw7_state_flags(*donor, lit), constants, slots, def.frame_blend);
@@ -4838,12 +6165,111 @@ namespace zonetool::t7
 
 			std::uint64_t material_cache_fingerprint(const Material* material, const info& inf, const plan& p)
 			{
-				constexpr std::uint32_t revision = 1;
+				constexpr std::uint32_t bake_cache_revision = 7;
 				fingerprint fp;
-				fp.add_value(revision);
-				if (material && material->name)
+				fp.add_value(bake_cache_revision).add_value(max_image_size());
+				if (material && readable(material, sizeof(Material)))
 				{
-					fp.add(material->name);
+					if (material->name)
+					{
+						fp.add(material->name);
+					}
+					fp.add_value(static_cast<std::uint32_t>(material->cameraRegion))
+						.add_value(material->info.gameFlags)
+						.add_value(material->info.layerSortDecal)
+						.add_value(material->info.textureAtlasRowCount)
+						.add_value(material->info.textureAtlasColumnCount);
+
+					if (readable(material->techniqueSet, sizeof(MaterialTechniqueSet)))
+					{
+						if (material->techniqueSet->name)
+						{
+							fp.add(material->techniqueSet->name);
+						}
+						fp.add_value(material->techniqueSet->renderFlags);
+						for (auto i = 0; i < 12; i++)
+						{
+							const auto* tech = material->techniqueSet->techniques[i];
+							if (!tech || !readable(tech, sizeof(MaterialTechnique)))
+							{
+								fp.add_value(0u);
+								continue;
+							}
+							fp.add_value(1u);
+							if (tech->name)
+							{
+								fp.add(tech->name);
+							}
+							for (auto m = 0; m < 2; m++)
+							{
+								const auto* ps = tech->drawMethods[m].pixelShader;
+								if (ps && readable(ps, sizeof(MaterialPixelShader)))
+								{
+									fp.add_value(ps->prog.loadDef.programSize)
+										.add_value(ps->prog.loadDef.microCodeCrc);
+								}
+								else
+								{
+									fp.add_value(0u).add_value(0u);
+								}
+							}
+						}
+					}
+
+					fp.add_value(material->constantCount);
+					if (material->constantCount && readable(material->constantTable, sizeof(MaterialConstantDef) * material->constantCount))
+					{
+						for (auto i = 0u; i < material->constantCount; i++)
+						{
+							const auto& c = material->constantTable[i];
+							fp.add_value(c.nameHash)
+								.add(std::string_view(c.name, sizeof(c.name)))
+								.add(std::string_view(reinterpret_cast<const char*>(c.literal), sizeof(c.literal)));
+						}
+					}
+
+					fp.add_value(material->textureCount);
+					if (material->textureCount && readable(material->textureTable, sizeof(MaterialTextureDef) * material->textureCount))
+					{
+						for (auto i = 0u; i < material->textureCount; i++)
+						{
+							const auto& t = material->textureTable[i];
+							fp.add_value(t.nameHash)
+								.add(std::string_view(reinterpret_cast<const char*>(t.uvScale), sizeof(t.uvScale)))
+								.add(std::string_view(reinterpret_cast<const char*>(t.texSizeShift), sizeof(t.texSizeShift)))
+								.add(std::string_view(reinterpret_cast<const char*>(t.uvOffset), sizeof(t.uvOffset)))
+								.add_value(t.usage)
+								.add_value(t.isMatureContent);
+							if (t.image && readable(t.image, sizeof(GfxImage)))
+							{
+								const auto* img = t.image;
+								if (img->name)
+								{
+									fp.add(img->name);
+								}
+								fp.add_value(img->format)
+									.add_value(img->width)
+									.add_value(img->height)
+									.add_value(img->totalSize)
+									.add_value(img->hash)
+									.add_value(img->streamedPartCount);
+								const auto parts = std::min<std::uint32_t>(img->streamedPartCount, 4);
+								for (auto k = 0u; k < parts; k++)
+								{
+									const auto& sp = img->streamedParts[k];
+									fp.add_value(sp.levelCountAndSize.pixelSize)
+										.add_value(sp.width)
+										.add_value(sp.height)
+										.add_value(sp.xpakEntry.key);
+								}
+								if (parts == 0 && img->pixels && img->totalSize > 0 && img->totalSize <= (256u << 10)
+									&& readable(img->pixels, img->totalSize))
+								{
+									fp.add(std::string_view(reinterpret_cast<const char*>(img->pixels), img->totalSize));
+								}
+							}
+						}
+					}
 				}
 				fp.add(inf.name)
 					.add_value(inf.model)
@@ -4852,13 +6278,29 @@ namespace zonetool::t7
 					.add_value(inf.camera_region)
 					.add_value(inf.casts_shadow)
 					.add_value(inf.lightmapped)
-					.add(p.techset)
+					.add_value(inf.used_uv.has_value());
+				if (inf.used_uv)
+				{
+					fp.add_value(inf.used_uv->min[0])
+						.add_value(inf.used_uv->min[1])
+						.add_value(inf.used_uv->max[0])
+						.add_value(inf.used_uv->max[1]);
+				}
+				fp.add_value(inf.used_colour.has_value());
+				if (inf.used_colour)
+				{
+					fp.add(std::string_view(reinterpret_cast<const char*>(inf.used_colour->min), sizeof(inf.used_colour->min)))
+						.add(std::string_view(reinterpret_cast<const char*>(inf.used_colour->max), sizeof(inf.used_colour->max)));
+				}
+				fp.add(p.techset)
 					.add_value(p.width)
 					.add_value(p.height)
 					.add_value(p.uv_origin[0])
 					.add_value(p.uv_origin[1])
 					.add_value(p.uv_span[0])
 					.add_value(p.uv_span[1])
+					.add_value(p.uv_clamp[0])
+					.add_value(p.uv_clamp[1])
 					.add_value(p.reduced)
 					.add_value(p.decal)
 					.add_value(p.alpha_test)
@@ -4867,68 +6309,154 @@ namespace zonetool::t7
 					.add_value(p.multiply)
 					.add_value(p.water)
 					.add_value(p.eye)
-					.add_value(rel_hdr_exposure)
+					.add_value(p.surface)
+					.add_value(p.opaque_surface)
+					.add_value(p.reveal)
+					.add_value(p.reveal_decal)
+					.add_value(p.coverage_program)
+					.add_value(p.detail)
+					.add_value(p.flat_detail)
+					.add_value(p.occlusion)
+					.add_value(p.coloured_specular)
+					.add_value(p.writes_normal)
+					.add_value(p.writes_gloss)
+					.add_value(p.writes_specular)
+					.add_value(p.writes_occlusion)
+					.add_value(get_rel_hdr_exposure(material))
 					.add_value(underlying_gloss);
+				for (const auto& c : p.uv_constants)
+				{
+					fp.add(c.name).add_value(c.component).add_value(c.value);
+				}
+				if (p.water)
+				{
+					const auto layer = water_layers::layer_of(material);
+					fp.add_value(static_cast<std::uint32_t>(layer));
+					if (layer == water_layers::layer::foam)
+					{
+						const auto& foam = water_layers::material_of(material).foam;
+						fp.add_value(foam.scale)
+							.add_value(foam.repeats)
+							.add_value(foam.size)
+							.add_value(foam.scroll)
+							.add_value(foam.base_power)
+							.add_value(foam.reveal_power)
+							.add_value(foam.reveal_floor)
+							.add_value(foam.softness);
+					}
+				}
 				return fp.value();
 			}
 
-			bool reuse_cached_material(const std::string& name, const std::filesystem::path& json_path, const std::uint64_t fp)
+			bool reuse_cached_material(const Material* material, const std::string& name, const std::filesystem::path& json_path, const std::uint64_t fp)
 			{
 				{
 					std::lock_guard _(cache_mutex);
 					if (!is_dump_current(json_path, fp))
 					{
+						cache_stats.miss_fingerprint++;
 						return false;
 					}
 				}
 				std::string data;
 				if (!utils::io::read_file(json_path.string(), &data))
 				{
+					cache_stats.miss_json++;
 					return false;
 				}
-				try
+				const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
+				std::string techset;
+				std::vector<std::string> images;
+				if (!verify_material_files(dump_root, name, data, techset, images, true))
 				{
-					const auto j = json::parse(data);
-					const auto dump_root = std::filesystem::path(filesystem::get_dump_path());
-					if (j.contains("techniqueSet->name") && j["techniqueSet->name"].is_string())
+					return false;
+				}
+
+				if (material && material->name)
+				{
+					std::optional<flipbook_screen> restored_fb;
 					{
-						const auto ts = j["techniqueSet->name"].get<std::string>();
-						const auto state = dump_root / "techsets" / "state" / ts / (clean_name(name) + ".statebits");
-						if (!std::filesystem::exists(state))
+						std::lock_guard _(flipbook_mutex);
+						if (const auto found = flipbook_cache.find(material->name); found != flipbook_cache.end())
 						{
+							if (found->second.fp != fp)
+							{
+								cache_stats.miss_flipbook++;
+								return false;
+							}
+							restored_fb = found->second.screen;
+						}
+					}
+					if (restored_fb)
+					{
+						const auto fb_json_path = dump_root / "materials" / (clean_name(restored_fb->vfx_material) + ".json");
+						std::string fb_data;
+						if (!utils::io::read_file(fb_json_path.string(), &fb_data))
+						{
+							cache_stats.miss_flipbook++;
 							return false;
 						}
-					}
-					if (j.contains("textureTable") && j["textureTable"].is_array())
-					{
-						for (const auto& entry : j["textureTable"])
+						std::string fb_ts;
+						std::vector<std::string> fb_imgs;
+						if (!verify_material_files(dump_root, restored_fb->vfx_material, fb_data, fb_ts, fb_imgs, false)
+							|| !image_exists_on_disk(dump_root, restored_fb->sheet_image))
 						{
-							if (!entry.contains("image") || !entry["image"].is_string())
+							cache_stats.miss_flipbook++;
+							return false;
+						}
+						claim_image(restored_fb->sheet_image, name, true);
+						for (const auto& img : fb_imgs)
+						{
+							claim_image(img, restored_fb->vfx_material, true);
+						}
+						{
+							std::lock_guard jl(json_mutex);
+							if (!fb_ts.empty())
 							{
-								continue;
+								written_techsets[clean_name(restored_fb->vfx_material)] = fb_ts;
 							}
-							const auto img = entry["image"].get<std::string>();
-							if (img.find("_t7") != std::string::npos)
-							{
-								const auto img_path = dump_root / "images" / (clean_name(img) + ".iw7Image");
-								if (!std::filesystem::exists(img_path))
-								{
-									return false;
-								}
-							}
+							written_json[restored_fb->vfx_material] = std::move(fb_data);
+						}
+						{
+							std::lock_guard _(flipbook_mutex);
+							flipbook_map.emplace(material, *restored_fb);
+							flipbook_fps[material->name] = fp;
 						}
 					}
 				}
-				catch (const std::exception&)
+
+				for (const auto& img : images)
 				{
-					return false;
+					claim_image(img, name, true);
 				}
 				{
 					std::lock_guard _(json_mutex);
+					if (!techset.empty())
+					{
+						written_techsets[clean_name(name)] = techset;
+					}
 					written_json[name] = std::move(data);
 				}
+				{
+					std::lock_guard _(cache_mutex);
+					written_fps[clean_name(name)] = fp;
+				}
+				cache_stats.hits++;
 				return true;
 			}
+
+		void refresh_material_cache(const std::string& name)
+		{
+			const auto key = clean_name(name);
+			std::lock_guard _(cache_mutex);
+			const auto found = written_fps.find(key);
+			if (found == written_fps.end() || found->second == 0)
+			{
+				return;
+			}
+			const auto json_path = std::filesystem::path(filesystem::get_dump_path()) / "materials" / (key + ".json");
+			update_dump_cache(json_path, found->second);
+		}
 
 		bool write_material(const Material* material, const info& inf, worker& wk)
 		{
@@ -4944,22 +6472,40 @@ namespace zonetool::t7
 			const std::string& name = inf.name;
 
 			auto in_atlas = false;
+			auto atlas_reused = false;
+			std::uint64_t atlas_group_fp = 0;
 			{
 				std::lock_guard _(atlas_mutex);
-				in_atlas = atlas_members.contains({ material, inf.model });
+				const auto found = atlas_members.find({ material, inf.model });
+				if (found != atlas_members.end())
+				{
+					in_atlas = true;
+					const auto atlas = atlases.find(found->second.cs);
+					if (atlas != atlases.end())
+					{
+						atlas_reused = atlas->second.reused;
+						atlas_group_fp = atlas->second.group_fp;
+					}
+				}
+			}
+			if (atlas_reused)
+			{
+				return true;
 			}
 			const auto json_path = std::filesystem::path(filesystem::get_dump_path()) / "materials" / (clean_name(name) + ".json");
 			const auto cache_fp = in_atlas ? 0ull : material_cache_fingerprint(material, inf, p);
-			if (!in_atlas && reuse_cached_material(name, json_path, cache_fp))
+			if (!in_atlas && reuse_cached_material(material, name, json_path, cache_fp))
 			{
 				return true;
 			}
 			const auto finish = [&]()
 			{
-				if (!in_atlas)
+				const auto fp_to_store = in_atlas ? atlas_group_fp : cache_fp;
+				if (fp_to_store != 0)
 				{
 					std::lock_guard _(cache_mutex);
-					update_dump_cache(json_path, cache_fp);
+					update_dump_cache(json_path, fp_to_store);
+					written_fps[clean_name(name)] = fp_to_store;
 				}
 				return true;
 			};
@@ -4970,6 +6516,7 @@ namespace zonetool::t7
 				for (auto i = 0u; i < donor->texture_count; i++)
 				{
 					images.push_back({ donor->textures[i].type_hash, donor->textures[i].stock_image });
+					gfximage::dump_used(donor->textures[i].stock_image);
 				}
 				write_material_json(name, *donor, inf, donor->state_flags, {}, images);
 				return finish();
@@ -4997,7 +6544,9 @@ namespace zonetool::t7
 			}
 			if (p.water)
 			{
-				write_water(material, inf, wk, *donor);
+				const auto layer = water_layers::layer_of(material);
+				(layer == water_layers::layer::water ? write_water_surface : layer == water_layers::layer::foam ? write_water_foam : write_water)(
+					material, inf, wk, *donor);
 				return finish();
 			}
 			auto* const gpu = wk.gpu.get();
@@ -5023,6 +6572,8 @@ namespace zonetool::t7
 			}
 			use_vertex_colour(mp, inf);
 			use_vertex_colour(lit, inf);
+			write_constants(mp, p.uv_constants);
+			write_constants(lit, p.uv_constants);
 
 			float detail_scale[2] = { 1.0f, 1.0f };
 			float detail_height = 0.0f;
@@ -5061,6 +6612,7 @@ namespace zonetool::t7
 			{
 				coverage_mp = load_program(material, "gbuffer", { nullptr, nullptr, false, false, true });
 				use_vertex_colour(coverage_mp, inf);
+				write_constants(coverage_mp, p.uv_constants);
 			}
 
 			evaluator eval(wk, material, mp, overrides);
@@ -5429,7 +6981,7 @@ namespace zonetool::t7
 				}
 				if (gpu_pack)
 				{
-					total_image_bytes += deposit_tile(*slot, std::move(cs_blocks), std::move(ng_blocks), std::move(a_levels));
+					total_image_bytes += deposit_tile(*slot, std::move(cs_blocks), std::move(ng_blocks), std::move(a_levels), gpu);
 				}
 				else
 				{
@@ -5439,7 +6991,7 @@ namespace zonetool::t7
 						cs_levels = compress_levels(cs_image, DXGI_FORMAT_BC7_UNORM, gpu);
 						ng_levels = compress_levels(ng_image, DXGI_FORMAT_BC7_UNORM, gpu);
 					}
-					total_image_bytes += deposit_tile(*slot, std::move(cs_levels), std::move(ng_levels), std::move(a_levels));
+					total_image_bytes += deposit_tile(*slot, std::move(cs_levels), std::move(ng_levels), std::move(a_levels), gpu);
 				}
 			}
 			else
@@ -5486,10 +7038,8 @@ namespace zonetool::t7
 					total_image_bytes += write_image(name_r, coverage, DXGI_FORMAT_BC1_UNORM, zonetool::iw7::TS_ALPHA_REVEAL_THICKNESS_MAP, 0x300, gpu);
 					images.push_back({ hash_spec_occlusion_map, name_r });
 
-					const auto soft = read_float(mp, find_variable(mp, "alphaRevealSoftEdge"), 0);
-					const auto ramp = std::clamp(read_float(mp, find_variable(mp, "alphaRevealRamp"), 0), 0.0f, 1.0f);
-					const auto fitted = soft * std::pow(0.5f, ramp - 0.5f);
-					constants.push_back({ r_hash_string("revealParams"), { fitted, 0.5f, 0.0f, 0.0f } });
+					const auto [soft, ramp] = read_reveal(mp);
+					constants.push_back({ r_hash_string("revealParams"), { iw7_reveal_soft_edge(soft, ramp), 0.5f, 0.0f, 0.0f } });
 				}
 				else if (slot && !slot->a.empty())
 				{
@@ -5882,7 +7432,7 @@ namespace zonetool::t7
 									eq_inf.camera_region = eq_donor->camera_region;
 									eq_inf.casts_shadow = false;
 									eq_inf.lightmapped = false;
-									const auto em_val = (emissive_scale > 0.0f ? emissive_scale : hdr_scale * tint_peak) * map::bo3_light_scale;
+									const auto em_val = emissive_scale > 0.0f ? emissive_scale / get_rel_hdr_exposure(material) : hdr_scale * tint_peak;
 									const std::vector<std::pair<std::uint32_t, std::array<float, 4>>> eq_consts = {
 										{ 1128936273u, { static_cast<float>(cols), static_cast<float>(rows), 1.0f, 1.0f } },
 										{ 1300144692u, { 60000.0f, 1.0f / 60000.0f, 1.0f / 60000.0f, std::numeric_limits<float>::quiet_NaN() } },
@@ -5905,7 +7455,11 @@ namespace zonetool::t7
 									const auto fps = std::clamp(1.0f / image_time, 1.0f, 60.0f);
 									{
 										std::lock_guard _(flipbook_mutex);
-										flipbook_map.emplace(material, flipbook_screen{ name, vfx_mat, fb_img, rows, cols, fps, em_val });
+										flipbook_map.insert_or_assign(material, flipbook_screen{ name, vfx_mat, fb_img, rows, cols, fps, em_val });
+										if (material && material->name)
+										{
+											flipbook_fps[material->name] = cache_fp;
+										}
 									}
 									registered_flipbook = true;
 									ZONETOOL_INFO("model material %s: registered native flipbook %ux%u @ %.2f fps (%s -> %s)", name.data(), cols, rows, fps, color_img->name, vfx_mat.data());
@@ -6265,7 +7819,7 @@ namespace zonetool::t7
 				ZONETOOL_INFO("%s material %s: BO3 backlit with a black scatter colour (nothing passes through), a standard surface",
 					inf.model ? "model" : "world", name.data());
 			}
-			else if (backlit)
+			else if (backlit && inf.model)
 			{
 				ZONETOOL_INFO("%s material %s: BO3 backlit scattering kept as a standard surface (no IW7 transmission techset for its layout)",
 					inf.model ? "model" : "world", name.data());
@@ -6273,6 +7827,10 @@ namespace zonetool::t7
 			if (!p.surface_sources.empty())
 			{
 				ZONETOOL_INFO("%s material %s: forward surface %s", inf.model ? "model" : "world", name.data(), p.surface_sources.data());
+			}
+			if (!p.uv_constants.empty())
+			{
+				ZONETOOL_WARNING("%s material %s: its rotated layers are turned to the closest angle that repeats", inf.model ? "model" : "world", name.data());
 			}
 			if (p.reduced)
 			{
@@ -6298,14 +7856,16 @@ namespace zonetool::t7
 			underlying_gloss = gloss;
 		}
 
-		void set_rel_hdr_exposure(const float luminance)
+		void set_rel_hdr_exposure(std::unordered_map<const Material*, float> values, const float other)
 		{
-			rel_hdr_exposure = std::max(1.0f, luminance);
+			rel_hdr_exposures = std::move(values);
+			rel_hdr_exposure = other;
 		}
 
-		float get_rel_hdr_exposure()
+		float get_rel_hdr_exposure(const Material* material)
 		{
-			return rel_hdr_exposure;
+			const auto found = rel_hdr_exposures.find(material);
+			return found == rel_hdr_exposures.end() ? rel_hdr_exposure : found->second;
 		}
 
 		float estimate_underlying_gloss(const std::vector<const Material*>& materials)
@@ -6348,6 +7908,122 @@ namespace zonetool::t7
 		const std::unordered_map<const Material*, flipbook_screen>& flipbook_screens()
 		{
 			return flipbook_map;
+		}
+
+		void reset_cache_stats()
+		{
+			cache_stats.reset();
+		}
+
+		std::string cache_report()
+		{
+			return utils::string::va("cache: reused %u single + %u atlas (misses: fp %u, json %u, statebits %u, image %u, flipbook %u)",
+				cache_stats.hits.load(), cache_stats.atlas_hits.load(), cache_stats.miss_fingerprint.load(),
+				cache_stats.miss_json.load(), cache_stats.miss_statebits.load(), cache_stats.miss_image.load(),
+				cache_stats.miss_flipbook.load());
+		}
+
+		void collect_written_techsets(std::set<std::string>& out)
+		{
+			std::lock_guard _(json_mutex);
+			for (const auto& [name, ts] : written_techsets)
+			{
+				if (!ts.empty())
+				{
+					out.insert(ts);
+				}
+			}
+		}
+
+		void collect_written_material_names(std::set<std::string>& out)
+		{
+			std::lock_guard _(json_mutex);
+			for (const auto& [name, ts] : written_techsets)
+			{
+				out.insert(name);
+			}
+		}
+
+		void load_flipbook_cache(const bool populate_map)
+		{
+			std::string data;
+			if (!utils::io::read_file(flipbook_cache_path().string(), &data))
+			{
+				return;
+			}
+			try
+			{
+				const auto j = json::parse(data);
+				if (!j.is_object())
+				{
+					return;
+				}
+				std::lock_guard _(flipbook_mutex);
+				for (const auto& [bo3_name, entry] : j.items())
+				{
+					if (!entry.is_object())
+					{
+						continue;
+					}
+					flipbook_cache_entry e{};
+					if (entry.contains("fp") && entry["fp"].is_string())
+					{
+						e.fp = std::stoull(entry["fp"].get<std::string>(), nullptr, 16);
+					}
+					e.screen.material_name = entry.value("material_name", "");
+					e.screen.vfx_material = entry.value("vfx_material", "");
+					e.screen.sheet_image = entry.value("sheet_image", "");
+					e.screen.rows = entry.value("rows", 1u);
+					e.screen.cols = entry.value("cols", 1u);
+					e.screen.fps = entry.value("fps", 10.0f);
+					e.screen.emissive = entry.value("emissive", 1.0f);
+					if (e.screen.vfx_material.empty() || e.screen.sheet_image.empty())
+					{
+						continue;
+					}
+					flipbook_cache[bo3_name] = e;
+					if (populate_map)
+					{
+						if (const auto* mat = find_asset<const Material>(ASSET_TYPE_MATERIAL, bo3_name.data()))
+						{
+							flipbook_map.try_emplace(mat, e.screen);
+						}
+					}
+				}
+			}
+			catch (const std::exception&)
+			{
+			}
+		}
+
+		void save_flipbook_cache()
+		{
+			ordered_json j = ordered_json::object();
+			{
+				std::lock_guard _(flipbook_mutex);
+				for (const auto& [material, screen] : flipbook_map)
+				{
+					if (!material || !material->name)
+					{
+						continue;
+					}
+					const std::string bo3_name = material->name;
+					const auto fp_it = flipbook_fps.find(bo3_name);
+					const auto fp = fp_it != flipbook_fps.end() ? fp_it->second : 0ull;
+					ordered_json entry;
+					entry["fp"] = utils::string::va("%llX", static_cast<unsigned long long>(fp));
+					entry["material_name"] = screen.material_name;
+					entry["vfx_material"] = screen.vfx_material;
+					entry["sheet_image"] = screen.sheet_image;
+					entry["rows"] = screen.rows;
+					entry["cols"] = screen.cols;
+					entry["fps"] = screen.fps;
+					entry["emissive"] = screen.emissive;
+					j[bo3_name] = entry;
+				}
+			}
+			const auto text = j.dump(2);
+			utils::io::write_file(flipbook_cache_path().string(), text);
 		}
 
 		std::string stage_report()

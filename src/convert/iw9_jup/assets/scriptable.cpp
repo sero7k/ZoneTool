@@ -158,7 +158,7 @@ namespace zonetool::iw9::converter::jup::scriptable
 		void convert_sound_event(const ScriptableEventSoundDef& source, target::ScriptableEventSoundDef& dst, target::ScriptableEventBaseDef* base)
 		{
 			dst.base = base;
-			std::memcpy(dst.unknown8, &source.stateful, sizeof(dst.unknown8));
+			std::memcpy(dst.unknown8, &source.stateful, offsetof(target::ScriptableEventSoundDef, materialSfxTable) - offsetof(target::ScriptableEventSoundDef, unknown8));
 			dst.materialSfxTable = nullptr;
 		}
 
@@ -368,8 +368,14 @@ namespace zonetool::iw9::converter::jup::scriptable
 			result->serverControlledPartCount = asset->serverControlledPartCount;
 			result->serverParts = asset->serverParts;
 			std::memcpy(result->unknown50, &asset->unknown48, sizeof(result->unknown50));
+			result->maxNumDynEntPartsBase = asset->maxNumDynEntPartsBase;
+			std::memcpy(&result->unknown58, asset->unknown50, sizeof(result->unknown58));
+			result->eventStreamSizeRequiredServer = asset->eventStreamSizeRequiredServer;
+			result->eventStreamSizeRequiredClient = asset->eventStreamSizeRequiredClient;
+			result->usablePartCount = asset->usablePartCount;
 			result->numUnknown38 = asset->numUnknown30;
 			std::memcpy(result->unknown62, asset->unknown5A, sizeof(result->unknown62));
+			result->ffMemCost = asset->ffMemCost;
 			result->animationTreeName = asset->animationTreeName;
 			std::memcpy(result->unknown6C, asset->unknown64, sizeof(result->unknown6C));
 			result->numXModels = asset->numXModels;

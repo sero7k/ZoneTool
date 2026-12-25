@@ -272,23 +272,63 @@ namespace zonetool::t7
 
 	using scr_string_t = std::uint32_t;
 
+	enum SndAliasFlags : std::uint32_t
+	{
+		SND_ALIAS_LOOPING = 1 << 0,
+		SND_ALIAS_3D = 1 << 1,
+		SND_ALIAS_DISTANCE_LPF = 1 << 4,
+	};
+
 	struct SndAlias
 	{
 		const char* name;
-		char unknown8[8];
-		const char* unknown10;
-		const char* unknown18;
-		char unknown20[8];
+		std::uint32_t id;
+		char unknownC[4];
+		const char* subtitle;
+		const char* secondaryName;
+		std::uint32_t secondaryId;
+		char unknown24[4];
 		const char* unknown28;
 		char unknown30[4];
 		scr_string_t unknown34;
-		char unknown38[8];
-		const char* unknown40;
+		std::uint32_t assetId;
+		char unknown3C[4];
+		const char* assetFileName;
 		char unknown48[8];
 		const char* unknown50;
 		char unknown58[8];
 		const char* unknown60;
-		char unknown68[0x70];
+		std::uint32_t flags;
+		std::uint32_t curveFlags; // 6 bits each: dry max at 2, wet max, dry min, wet min
+		char unknown70[0x2C];
+		float reverbSend;
+		float centerSend;
+		float volMin;
+		float volMax;
+		float envelopPercentage;
+		char unknownB0[4];
+		std::uint16_t pitchMin;
+		std::uint16_t pitchMax;
+		std::uint16_t distMin;
+		std::uint16_t distMaxDry;
+		std::uint16_t distMaxWet;
+		std::uint16_t envelopMin;
+		std::uint16_t envelopMax;
+		std::uint16_t lpfDistMin;
+		std::uint16_t lpfDistMax;
+		std::uint16_t fadeIn;
+		std::uint16_t fadeOut;
+		char unknownCA[4];
+		std::uint8_t probability;
+		std::uint8_t occlusion;
+		std::uint8_t priorityMin;
+		std::uint8_t priorityMax;
+		std::uint8_t pan;
+		std::uint8_t limitCount;
+		std::uint8_t entityLimitCount;
+		std::uint8_t duckGroup;
+		std::uint8_t bus;
+		std::uint8_t volumeGroup;
 	};
 
 	struct SndAliasList
@@ -300,9 +340,36 @@ namespace zonetool::t7
 		char unknown1C[0xC];
 	};
 
-	struct SndBankUnknown40
+	struct SndReverbEarly // sub_14226A910
 	{
-		char data[0xA0];
+		float preDelay;
+		float lowPass;
+		float diffusion;
+		float feedback;
+		float delay;
+		float gain;
+	};
+
+	struct SndReverbLate // sub_14226B4F0
+	{
+		float lowPass;
+		float diffusion;
+		float gain;
+		float width;
+		float highPass;
+		float decay;
+		float modulation;
+		float delay;
+	};
+
+	struct SndReverb
+	{
+		char name[64];
+		std::uint32_t id;
+		float gain;
+		SndReverbEarly early;
+		SndReverbLate nearField;
+		SndReverbLate farField;
 	};
 
 	struct SndBankUnknown50
@@ -313,9 +380,20 @@ namespace zonetool::t7
 		char unknown70[0x18];
 	};
 
-	struct SndBankUnknown60
+	struct SndAmbientRoom
 	{
-		char data[0x184];
+		char name[64];
+		std::uint32_t id;
+		std::uint32_t isDefault;
+		std::uint32_t reverbId;
+		char reverbName[64];
+		char unknown8C[0x88];
+		float dryLevel;
+		float wetLevel;
+		std::uint32_t loopId;
+		char duckName[64];
+		std::uint32_t duckId;
+		std::uint32_t contexts[4][2];
 	};
 
 	struct SndBankUnknown70
@@ -346,18 +424,18 @@ namespace zonetool::t7
 	struct SndBank
 	{
 		const char* name;
-		const char* unknown8;
-		const char* unknown10;
+		const char* zone;
+		const char* language;
 		const char* unknown18;
 		std::int32_t aliasCount;
 		SndAliasList* alias;
 		std::uint32_t* aliasIndex;
-		std::int32_t unknown38Count;
-		SndBankUnknown40* unknown40;
+		std::int32_t reverbCount;
+		SndReverb* reverbs;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
-		std::int32_t unknown58Count;
-		SndBankUnknown60* unknown60;
+		std::int32_t ambientRoomCount;
+		SndAmbientRoom* ambientRooms;
 		std::int32_t unknown68Count;
 		SndBankUnknown70* unknown70;
 		char unknown78[0x22028];
@@ -365,22 +443,43 @@ namespace zonetool::t7
 		SndBankUnknownSet* unknown220A8;
 	};
 
+#pragma pack(push, 4)
+	struct SndAssetBankHeader
+	{
+		std::uint32_t magic;
+		std::uint32_t version;
+		std::uint32_t entrySize;
+		std::uint32_t checksumSize;
+		std::uint32_t dependencySize;
+		std::uint32_t entryCount;
+		std::uint32_t dependencyCount;
+		std::uint32_t buildVersion;
+		std::uint64_t fileSize;
+		std::uint64_t entryOffset;
+		std::uint64_t checksumOffset;
+		std::uint8_t checksumChecksum[16];
+		char dependencies[8][64];
+	};
 
+	enum SndAssetFormat : std::uint8_t
+	{
+		SND_ASSET_FORMAT_FLAC = 8,
+	};
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+	struct SndAssetBankEntry
+	{
+		std::uint32_t id;
+		std::uint32_t size;
+		std::uint32_t frameCount;
+		std::uint32_t unknownC;
+		std::uint64_t offset;
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t looping;
+		std::uint8_t format;
+		std::uint8_t unknown1C[8];
+	};
+#pragma pack(pop)
 
 	enum GfxCameraRegion : int8_t
 	{
@@ -402,6 +501,7 @@ namespace zonetool::t7
 		CAMERA_REGION_OIT = 0xF,
 		CAMERA_REGION_COUNT = 0x10,
 		CAMERA_REGION_NONE = 0x10,
+		CAMERA_REGION_NOT_DRAWN = 0x11,
 	};
 
 	struct GfxConstantBuffer
@@ -466,6 +566,11 @@ namespace zonetool::t7
 	{
 		GfxDrawSurfFields fields;
 		uint64_t packed;
+	};
+
+	enum MaterialGameFlags : uint32_t
+	{
+		MATERIAL_GAMEFLAG_CASTS_SHADOW = 0x40,
 	};
 
 	struct MaterialInfo
@@ -775,6 +880,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSetFlags : uint
+	{
+		TECHSET_FLAG_DEFERRED = 0x2,
+		TECHSET_FLAG_DECAL = 0x8,
+	};
+
 	struct MaterialTechniqueSet
 	{
 		const char* name;
@@ -1057,6 +1168,12 @@ namespace zonetool::t7
 		cplane_t* planes;
 	};
 
+	enum PhysGeomType : int
+	{
+		PHYS_GEOM_BRUSH = 2,
+		PHYS_GEOM_CYLINDER = 3,
+	};
+
 	struct PhysGeomInfo
 	{
 		BrushWrapper* brush;
@@ -1156,6 +1273,11 @@ namespace zonetool::t7
 	};
 
 	typedef const FxEffectDef* FxEffectDefHandle;
+
+	enum PhysPresetFlags
+	{
+		PHYSPRESET_DEFAULT = 0x1,
+	};
 
 	struct PhysPreset
 	{
@@ -1642,11 +1764,7 @@ namespace zonetool::t7
 		TotalBoneCount
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		char unknown8[0x238];
-	};
+	struct LightDescription;
 
 
 	struct GfxDynamicBuffer
@@ -1657,13 +1775,133 @@ namespace zonetool::t7
 		char unknown10[0x28];
 	};
 
+	enum LensflareScaleType : std::uint32_t
+	{
+		LENSFLARE_SCREEN_SCALE = 0,
+		LENSFLARE_WORLD_SCALE = 1,
+	};
+
+	enum FxElemDefFlags : std::uint32_t
+	{
+		FX_ELEM_SPAWN_RELATIVE_TO_EFFECT = 0x2,
+		FX_ELEM_SPAWN_FRUSTUM_CULL = 0x4,
+		FX_ELEM_RUNNER_USES_RAND_ROT = 0x8,
+		FX_ELEM_SPAWN_OFFSET_SPHERE = 0x10,
+		FX_ELEM_SPAWN_OFFSET_CYLINDER = 0x20,
+		FX_ELEM_SPAWN_OFFSET_MASK = 0x30,
+		FX_ELEM_RUN_RELATIVE_TO_SPAWN = 0x40,
+		FX_ELEM_RUN_RELATIVE_TO_EFFECT = 0x80,
+		FX_ELEM_RUN_RELATIVE_TO_OFFSET = 0xC0,
+		FX_ELEM_RUN_RELATIVE_TO_CAMERA = 0x100,
+		FX_ELEM_RUN_MASK = 0x1C0,
+		FX_ELEM_USE_COLLISION = 0x200,
+		FX_ELEM_DIE_ON_TOUCH = 0x400,
+		FX_ELEM_DRAW_PAST_FOG = 0x800,
+		FX_ELEM_DRAW_WITH_VIEWMODEL = 0x1000,
+		FX_ELEM_BLOCK_SIGHT = 0x2000,
+		FX_ELEM_USE_ITEM_CLIP = 0x4000,
+		FX_ELEM_USE_OCCLUSION_QUERY = 0x8000,
+		FX_ELEM_INHERIT_EFFECT_MOVEMENT = 0x10000,
+		FX_ELEM_USE_ATTRACTOR = 0x40000,
+		FX_ELEM_USE_ROTATION_AXIS = 0x800000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_LOCAL = 0x1000000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_WORLD = 0x2000000,
+		FX_ELEM_HAS_GRAVITY = 0x4000000,
+		FX_ELEM_USE_MODEL_PHYSICS = 0x8000000,
+		FX_ELEM_NONUNIFORM_SCALE = 0x10000000,
+	};
+
+	enum FxElemAtlasBehavior : std::uint8_t
+	{
+		FX_ATLAS_START_RANDOM = 0x1,
+		FX_ATLAS_START_INDEXED = 0x2,
+		FX_ATLAS_START_RANGE = 0x3,
+		FX_ATLAS_START_MASK = 0x3,
+		FX_ATLAS_PLAY_OVER_LIFE = 0x4,
+		FX_ATLAS_LOOP_ONLY_N_TIMES = 0x8,
+		FX_ATLAS_BLEND_FRAMES = 0x10,
+		FX_ATLAS_REVERSE = 0x20,
+		FX_ATLAS_ENABLED = 0x80,
+	};
+
+	enum FxElemExtraFlags : std::int32_t
+	{
+		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
+		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
+		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
+		FX_ELEM_ABOVE_WATER = 0x80,
+		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
+		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
+	};
+
+	enum LensflareType : std::uint32_t
+	{
+		LENSFLARE_DIRECTIONAL = 1,
+		LENSFLARE_RADIAL = 2,
+	};
+
+	enum LensflareGradientMode : std::uint32_t
+	{
+		LENSFLARE_GRADIENT_NONE = 0,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN = 1,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN_X = 2,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN_Y = 3,
+		LENSFLARE_GRADIENT_SPRITE_TO_SOURCE = 4,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN = 5,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN_X = 6,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN_Y = 7,
+	};
+
+	enum LensflareGradientMixMode : std::uint32_t
+	{
+		LENSFLARE_GRADIENT_MULTIPLY = 0,
+		LENSFLARE_GRADIENT_ADD = 1,
+		LENSFLARE_GRADIENT_MIN = 2,
+		LENSFLARE_GRADIENT_MAX = 3,
+	};
+
+	struct LensflareDistanceRamp
+	{
+		float slope;
+		float offset;
+	};
+
+	struct LensflareGradient
+	{
+		LensflareGradientMode modes[2];
+		LensflareGradientMixMode mixMode;
+		float radialPosBegin[2];
+		float radialPosEnd[2];
+		float innerValue[2];
+		float outerValue[2];
+		float power[2];
+	};
+
 	struct NewLensflareElement
 	{
 		const char* name;
-		char unknown8[0x1A0];
+		std::uint32_t count;
+		char unknownC[0x9C];
+		LensflareScaleType scaleType;
+		LensflareGradient scaleGradient;
+		float scaleX;
+		char unknownE4[0xC];
+		float scaleY;
+		char unknownF4[0xC];
+		LensflareGradient colorGradient;
+		char unknown134[0x10];
+		float color[3];
+		LensflareDistanceRamp distanceRamps[2];
+		float distanceScale;
+		float distanceBias;
+		float distancePower;
+		char unknown16C[0x3C];
 		GfxDynamicBuffer buffer;
 		GfxImage* image;
-		char unknown1E8[8];
+		float colorIntensity;
+		float grimeIntensity;
 	};
 
 	struct NewLensflareDef
@@ -1678,7 +1916,8 @@ namespace zonetool::t7
 		std::uint16_t unknown18Count;
 		char unknown94[4];
 		GfxImage* image;
-		char unknownA0[8];
+		LensflareType type;
+		char unknownA4[4];
 	};
 
 	struct FxNamedReference
@@ -1696,14 +1935,16 @@ namespace zonetool::t7
 
 	struct FxTrailVertex
 	{
-		char data[0x14];
+		float pos[2];
+		float normal[2];
+		float texCoord;
 	};
 
 	struct FxTrailDef
 	{
 		int scrollTimeMsec;
 		int repeatDist;
-		int unknown8;
+		int splitDist;
 		float fadeInDist;
 		float fadeOutDist;
 		std::uint32_t vertCount;
@@ -1932,14 +2173,41 @@ namespace zonetool::t7
 		FxSpawnDefOneShot oneShot;
 	};
 
+	struct FxElemVec3Range
+	{
+		float base[3];
+		float amplitude[3];
+	};
+
+	struct FxElemVelStateInFrame
+	{
+		FxElemVec3Range velocity;
+		FxElemVec3Range totalDelta;
+	};
+
 	struct FxElemVelStateSample
 	{
-		char data[0x60];
+		FxElemVelStateInFrame local;
+		FxElemVelStateInFrame world;
+	};
+
+	struct FxElemVisualState
+	{
+		std::uint8_t color[4];
+		float rotationDelta;
+		float rotationTotal;
+		float size[2];
+		float scale;
+		float intensity;
+		float lightRadius;
+		float lightFov;
+		float childScale; // 0x1414FFE50
 	};
 
 	struct FxElemVisStateSample
 	{
-		char data[0x50];
+		FxElemVisualState base;
+		FxElemVisualState amplitude;
 	};
 
 	struct FxElemDef
@@ -1975,7 +2243,7 @@ namespace zonetool::t7
 		byte visStateIntervalCount;
 		byte pad_ce[2];
 		FxElemVelStateSample* velSamples;
-		void* inheritSamples;
+		FxFloatRange* inheritSamples;
 		FxElemVisStateSample* visSamples;
 		void* attSamples;
 		FxElemDefVisuals visuals;
@@ -2151,6 +2419,50 @@ namespace zonetool::t7
 		EntitySoundImpacts* entitySound18;
 	};
 
+	struct ZBarrierBoard
+	{
+		XModel* boardModel;
+		XModel* alternateBoardModel;
+		XModel* upgradedBoardModel;
+		const char* tearAnim;
+		const char* boardAnim;
+		FxEffectDef* repairFx[2];
+		float repairFxOffset[2][3];
+		std::uint32_t repairSound;
+		std::uint32_t repairHoverSound;
+		std::int32_t pauseAndRepeatRepairSound;
+		float pauseBetweenRepSoundsMin;
+		float pauseBetweenRepSoundsMax;
+		scr_string_t zombieTearAnimState;
+		scr_string_t zombieTearAnimSubState;
+		std::int32_t numRepsToTear;
+	};
+
+	struct ZBarrierDef
+	{
+		const char* name;
+		std::uint32_t generalRepairSounds[2];
+		std::uint32_t upgradedGeneralRepairSounds[2];
+		std::int32_t useDelayBetweenGeneralRepSounds;
+		float delayBetweenGeneralRepSounds;
+		std::int32_t earthquakeOnRepair;
+		float earthquakeMinScale;
+		float earthquakeMaxScale;
+		float earthquakeMinDuration;
+		float earthquakeMaxDuration;
+		float earthquakeRadius;
+		char unknown38[4];
+		std::int32_t autoHideOpenPieces;
+		std::int32_t taunts;
+		std::int32_t reachThroughAttacks;
+		scr_string_t zombieTauntAnimState;
+		scr_string_t zombieReachThroughAnimState;
+		std::int32_t numAttackSlots;
+		float attackSpotHorzOffset;
+		XModel* collisionModel;
+		ZBarrierBoard boards[6];
+	};
+
 	enum ScriptBundleValueType : std::uint32_t
 	{
 		SCRIPTBUNDLE_VALUE_XANIM = 3,
@@ -2203,12 +2515,14 @@ namespace zonetool::t7
 	struct GlassDef
 	{
 		const char* name;
-		char unknown8[0x20];
-		Material* material28;
-		Material* material30;
-		Material* material38;
-		const char* string40;
-		const char* string48;
+		char unknown8[4];
+		float halfThickness;
+		char unknown10[0x18];
+		Material* material;
+		Material* materialCracked;
+		Material* materialShard;
+		const char* crackSound;
+		const char* shatterSound;
 		const char* string50;
 		FxEffectDef* fx58;
 		FxEffectDef* fx60;
@@ -2217,11 +2531,19 @@ namespace zonetool::t7
 	struct Glass
 	{
 		GlassDef* def;
-		char unknown8[0x39];
-		std::uint8_t unknown48Count;
+		char unknown8[8];
+		float origin[3];
+		float angles[3];
+		float mins[3];
+		float maxs[3];
+		char unknown40;
+		std::uint8_t vertCount;
 		char unknown42[6];
-		std::uint8_t* unknown48;
-		char unknown50[0x38];
+		float (*verts)[2];
+		float axis[3][3];
+		float center[3];
+		float texCoordScale;
+		char unknown84[4];
 	};
 
 	struct Glasses
@@ -2240,28 +2562,37 @@ namespace zonetool::t7
 
 	struct DestructibleStage
 	{
-		scr_string_t unknown0;
-		scr_string_t unknown4[4];
-		char unknown14[0xC];
+		scr_string_t bones[5];
+		float breakHealth; // of the piece health
+		float maxTime;
+		std::uint32_t flags;
 		FxEffectDef* fx20;
 		scr_string_t unknown28;
 		scr_string_t unknown2C;
-		FxEffectDef* fx30;
-		scr_string_t unknown38;
+		FxEffectDef* breakEffect;
+		scr_string_t breakEffectTag;
 		char unknown3C[4];
-		const char* string40;
-		const char* string48;
-		const char* string50;
-		XModel* models[3];
+		const char* breakSound;
+		const char* breakNotify;
+		const char* loopSound;
+		XModel* spawnModels[3];
 		PhysPreset* physPreset;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char unknown348[0x20];
+		std::uint8_t parent; // 255: none
+		char unknown349[3];
+		float parentDamagePercent;
+		float bulletDamageScale;
+		float explosiveDamageScale;
+		float meleeDamageScale;
+		float impactDamageScale;
+		char unknown360[8];
 		PhysConstraints* physConstraints;
-		char unknown370[8];
+		int health;
+		char unknown374[4];
 		const char* string378;
 		FxEffectDef* fx380;
 		const char* string388;
@@ -2864,6 +3195,12 @@ namespace zonetool::t7
 	typedef uint32_t SndStringHash;
 
 	typedef SndStringHash SndAliasId;
+
+	enum DynEntityFlags
+	{
+		DYNENT_FLAG_PHYSICS = 0x20,
+		DYNENT_FLAG_DESTRUCTIBLE = 0x40,
+	};
 
 	struct DynEntityDef
 	{
@@ -3627,6 +3964,13 @@ namespace zonetool::t7
 		vec3_t mAxisFromFx[3];
 	};
 
+	struct LightDescription
+	{
+		const char* name;
+		GfxConfig_Light config;
+		char unknown238[8];
+	};
+
 	struct ComPrimaryLight
 	{
 		GfxConfig_Light config;
@@ -3987,11 +4331,10 @@ namespace zonetool::t7
 		float penumbra_inches;
 		char skyboxmodel[64];
 		bool shadow;
-		char __pad0[24];
-		float ev;
 		float evcmp;
 		float evmin;
 		float evmax;
+		int unknown70;
 		float sunCookieIntensity;
 		char sunCookieLightDefName[64];
 		float sunCookieScale;
@@ -4001,6 +4344,7 @@ namespace zonetool::t7
 		float2 sunCookieScroll;
 		uint sunCookieIndex;
 		float sunVolumetricCookieIntensity;
+		char unused[24];
 	};
 
 
@@ -4042,7 +4386,8 @@ namespace zonetool::t7
 		uint16_t* pData;
 		uint16_t numBlends;
 		GfxExposureProbeBlend* blends;
-		char unknown48[8];
+		bool priority;
+		char unknown49[7];
 	};
 
 	struct GfxExposureGrid
@@ -4173,6 +4518,14 @@ namespace zonetool::t7
 		GfxSkyBoxImage* image;
 	};
 
+	struct GfxSkyColorSet
+	{
+		vec4_t skyMatrix[3]; // w: sun pitch, sun yaw, cone scale
+		vec4_t sunMatrix[3]; // w: cone bias, view pitch, view yaw
+		vec4_t skyViewGain; // w: view cone scale
+		vec4_t sunViewGain; // w: view cone bias
+	};
+
 	struct GfxVBLOOMGPU
 	{
 		vec4_t vRGB1;
@@ -4194,6 +4547,16 @@ namespace zonetool::t7
 		vec4_t vMXG;
 		vec4_t vMXB;
 		char nLVI[32];
+	};
+
+	struct GfxBloomVolume
+	{
+		vec4_t planes[6];
+		float edgeScale[6];
+		float weight;
+		uint lightingStateMask;
+		vec4_t unknown80;
+		GfxVBLOOMGPU bloom;
 	};
 
 	struct GfxVCOLORGPU
@@ -4336,6 +4699,11 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
+	enum GfxStaticModelFlags : uint16_t
+	{
+		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
+	};
+
 	struct GfxStaticModelDrawInst
 	{
 		GfxPackedPlacement placement;
@@ -4371,6 +4739,11 @@ namespace zonetool::t7
 		unsigned __int16 vertexCount;
 		unsigned __int16 triCount;
 		int baseIndex;
+	};
+
+	enum GfxSurfaceFlags : byte
+	{
+		SURFACE_CASTS_SHADOW = 0x1,
 	};
 
 	struct GfxSurface
@@ -4542,15 +4915,16 @@ namespace zonetool::t7
 
 	struct GfxInteractiveWaveWaterEntry30
 	{
-		std::uint64_t* data;
-		std::uint32_t count;
-		char unknownC[0x1C];
+		char unknown0[8];
+		GfxInteractiveWaveWaterEntry20 entry;
 		const char* name;
 	};
 
 	struct GfxInteractiveWaveWaterData
 	{
-		char unknown0[0x1C];
+		float height; // 0x141D24B30
+		float mins[3];
+		float maxs[3];
 		std::uint32_t unknown20Count;
 		char* unknown20;
 		std::uint32_t unknown30Count;
@@ -4638,7 +5012,19 @@ namespace zonetool::t7
 	struct SAnimUnknown8
 	{
 		StreamWrappedBuffer stream;
-		char unknown40[0x48];
+		char unknown40[0x18];
+		std::uint32_t pivotRowSize;
+		std::uint32_t rotationRowSize;
+		std::uint32_t translationRowSize;
+		std::uint32_t pivotOffset; // float4 of each bone
+		std::uint32_t rotationOffset; // half4 of each bone and frame, turns around the pivot
+		std::uint32_t translationOffset; // half4 of each bone and frame
+		std::uint32_t boneCount;
+		std::uint32_t frameCount;
+		std::uint32_t dataSize;
+		std::uint32_t rotationFormat; // DXGI
+		std::uint32_t translationFormat;
+		std::uint32_t unknown84;
 	};
 
 	struct SAnimUnknown18
@@ -4656,11 +5042,13 @@ namespace zonetool::t7
 	struct SAnim
 	{
 		const char* name;
-		SAnimUnknown8* unknown8;
+		SAnimUnknown8* frames;
 		SAnimUnknown10* unknown10;
 		SAnimUnknown18* unknown18;
 		SAnimUnknown20* unknown20;
-		char unknown28[0x2C];
+		vec3_t mins;
+		vec3_t maxs;
+		char unknown40[0x14];
 		std::uint32_t unknown28Count;
 		char unknown58[8];
 		scr_string_t unknown60;
@@ -4764,7 +5152,8 @@ namespace zonetool::t7
 		GfxVolumeDecal* volumeDecals;
 		GfxImagePtr volumeDecalRevealTexture;
 		GfxWorldWaterDisk water;
-		char unknown600[0x1010];
+		GfxSkyColorSet skyColorSets[32];
+		char unknown1600[0x10];
 		std::uint32_t unknown1618Count;
 		char unknown1614[0x4];
 		char* unknown1618;
@@ -4778,12 +5167,12 @@ namespace zonetool::t7
 		std::uint32_t unknown1B48Count;
 		char unknown1B44[0x4];
 		char* unknown1B48;
-		std::uint32_t unknown1B58Count;
+		std::uint32_t bloomVolumeCount;
 		char unknown1B54[0x4];
-		char* unknown1B58;
-		std::uint32_t unknown1B68Count;
+		GfxBloomVolume* bloomVolumes;
+		std::uint32_t fallbackBloomVolumeCount;
 		char unknown1B64[0x4];
-		char* unknown1B68;
+		GfxBloomVolume* fallbackBloomVolumes;
 		char unknown1B70[0x10];
 		std::uint32_t unknown1B88Count;
 		char unknown1B84[0x4];
@@ -4848,11 +5237,15 @@ namespace zonetool::t7
 	static_assert(sizeof(LocalizeEntry) == 0x10);
 	static_assert(sizeof(RawFile) == 0x18);
 	static_assert(sizeof(ScriptParseTree) == 0x18);
+	static_assert(sizeof(SndAssetBankHeader) == 0x248);
+	static_assert(sizeof(SndAssetBankEntry) == 0x24);
 	static_assert(sizeof(BGCacheInfo) == 0x84);
 	static_assert(sizeof(BGCache) == 0x18);
 	static_assert(sizeof(SndAlias) == 0xD8);
 	static_assert(sizeof(SndAliasList) == 0x28);
 	static_assert(sizeof(SndBankUnknown50) == 0x88);
+	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
+	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndBankUnknownGroup) == 0x180);
 	static_assert(sizeof(SndBankUnknownSet) == 0x50);
 	static_assert(offsetof(SndBank, unknown220A8) == 0x220A8);
@@ -5306,12 +5699,12 @@ namespace zonetool::t7
 
 	struct MapTableEntry
 	{
-		const char* unknown0;
+		const char* mapName;
 		char unknown8[8];
 		const char* unknown10[6];
 		const char* unknown40[3];
-		GfxImage* unknown58;
-		const char* unknown60;
+		GfxImage* previewImage;
+		const char* loadingImage;
 		GfxImage* unknown68;
 		GfxImage* unknown70;
 		char unknown78[8];
@@ -5533,15 +5926,32 @@ namespace zonetool::t7
 		ComputeShader** shaders;
 	};
 
+	struct SndVolumeGroup
+	{
+		char name[64];
+		char parent[64];
+		std::uint32_t id;
+		std::uint32_t parentIndex;
+		char unknown88[4];
+		float levels[4];
+	};
+
+	struct SndCurve
+	{
+		char name[64];
+		std::uint32_t id;
+		float points[8][2];
+	};
+
 	struct SndDriverGlobals
 	{
 		const char* name;
-		std::uint32_t unknown10Count;
+		std::uint32_t volumeGroupCount;
 		char unknownC[4];
-		std::uint8_t* unknown10;
-		std::uint32_t unknown20Count;
+		SndVolumeGroup* volumeGroups;
+		std::uint32_t curveCount;
 		char unknown1C[4];
-		std::uint8_t* unknown20;
+		SndCurve* curves;
 		std::uint32_t unknown30Count;
 		char unknown2C[4];
 		std::uint8_t* unknown30;
@@ -5588,6 +5998,11 @@ namespace zonetool::t7
 	static_assert(sizeof(ShellshockParams) == 0xB0);
 	static_assert(sizeof(StructuredTableCell) == 0x18);
 	static_assert(sizeof(StructuredTable) == 0x38);
+	static_assert(sizeof(SndVolumeGroup) == 0x9C);
+	static_assert(sizeof(SndCurve) == 0x84);
+	static_assert(sizeof(SndReverb) == 0xA0);
+	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
+	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndDriverGlobals) == 0x78);
 	static_assert(offsetof(ComputeShaderStage, args) == 0x28);
 	static_assert(sizeof(ComputeShaderStage) == 0x38);
@@ -5685,6 +6100,10 @@ namespace zonetool::t7
 	static_assert(sizeof(LightDescription) == 0x240);
 	static_assert(sizeof(GfxLightDef) == 0x28);
 	static_assert(sizeof(GfxDynamicBuffer) == 0x38);
+	static_assert(offsetof(NewLensflareElement, scaleType) == 0xA8);
+	static_assert(offsetof(NewLensflareElement, scaleX) == 0xE0);
+	static_assert(offsetof(NewLensflareElement, color) == 0x144);
+	static_assert(offsetof(NewLensflareElement, distancePower) == 0x168);
 	static_assert(offsetof(NewLensflareElement, buffer) == 0x1A8);
 	static_assert(sizeof(NewLensflareElement) == 0x1F0);
 	static_assert(offsetof(NewLensflareDef, buffer58) == 0x58);
@@ -5715,13 +6134,18 @@ namespace zonetool::t7
 	static_assert(sizeof(SurfaceSoundDef) == 0xA8);
 	static_assert(sizeof(FootstepTableDef) == 0x40);
 	static_assert(sizeof(EntitySoundImpacts) == 0x110);
+	static_assert(sizeof(ZBarrierBoard) == 0x70);
+	static_assert(sizeof(ZBarrierDef) == 0x300);
+	static_assert(offsetof(ZBarrierDef, collisionModel) == 0x58);
 	static_assert(sizeof(SoundsImpactTable) == 0x20);
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
 	static_assert(sizeof(GlassDef) == 0x68);
-	static_assert(offsetof(Glass, unknown48Count) == 0x41);
+	static_assert(offsetof(Glass, vertCount) == 0x41);
+	static_assert(offsetof(Glass, axis) == 0x50);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
+	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
 	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);
@@ -5794,6 +6218,7 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxWorldFogVolume) == 0x270);
 	static_assert(sizeof(GfxWorldFogModifierVolume) == 0x30);
 	static_assert(sizeof(GfxLutVolume) == 0x3C);
+	static_assert(sizeof(GfxBloomVolume) == 0x1D0);
 	static_assert(sizeof(GfxGenericVolume) == 0xC);
 	static_assert(sizeof(GfxConfig_LightAttenuationVolume) == 0x90);
 	static_assert(sizeof(cplane_t) == 0x14);
@@ -5825,6 +6250,8 @@ namespace zonetool::t7
 	static_assert(offsetof(GfxVolumeDecal, material) == 0x98);
 	static_assert(offsetof(GfxVolumeDecal, targetName) == 0xAC);
 	static_assert(sizeof(GfxVolumeDecal) == 0xB8);
+	static_assert(sizeof(GfxInteractiveWaveWaterEntry20) == 0x20);
+	static_assert(sizeof(GfxInteractiveWaveWaterEntry30) == 0x30);
 	static_assert(sizeof(GfxInteractiveWaveWaterData) == 0x88);
 	static_assert(sizeof(GfxInteractiveWaveWater) == 0xC0);
 	static_assert(sizeof(SAnimUnknown10) == 0x40);
@@ -5838,6 +6265,7 @@ namespace zonetool::t7
 	static_assert(offsetof(GfxWorld, siegeAnims) == 0x580);
 	static_assert(offsetof(GfxWorld, water) == 0x5E0);
 	static_assert(offsetof(GfxWorld, vbloom) == 0x1640);
+	static_assert(offsetof(GfxWorld, fallbackBloomVolumes) == 0x1B68);
 	static_assert(offsetof(GfxWorld, vcolor) == 0x1BB0);
 	static_assert(offsetof(GfxWorld, unknown2038) == 0x2038);
 	static_assert(sizeof(GfxWorld) == 0x2040);

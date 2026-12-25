@@ -1,10 +1,13 @@
 #include <std_include.hpp>
 #include "../include.hpp"
+#include "../parallel.hpp"
 #include "gfximage.hpp"
 
 #include <t7/xpak.hpp>
 
+#include <io/output_cache.hpp>
 #include <iw7/assets/gfximage.hpp>
+#include <utils/flags.hpp>
 
 #include <DirectXTex.h>
 
@@ -21,10 +24,7 @@ namespace zonetool::t7
 				std::deque<std::string> image_names;
 				std::unordered_map<std::string, GfxImage*> images_by_name;
 				std::unordered_set<std::string> dumped_images;
-				std::vector<GfxImage*> pending_dumps;
-
-				std::unordered_map<std::string, image_pixels> pending_spec;
-				std::unordered_map<std::string, image_pixels> pending_gloss;
+				std::unordered_map<std::string, GfxImage*> pending_dumps;
 
 				std::string clean_name(const std::string& name)
 				{
@@ -70,26 +70,78 @@ namespace zonetool::t7
 					return format;
 				}
 
-				std::size_t level_bytes(const DXGI_FORMAT format, const std::uint32_t width,
-					const std::uint32_t height, const std::uint32_t level)
+				struct level_pitch
 				{
-					std::size_t row_pitch = 0, slice_pitch = 0;
-					if (FAILED(DirectX::ComputePitch(format, std::max(1u, width >> level),
-						std::max(1u, height >> level), row_pitch, slice_pitch)))
+					std::size_t row = 0;
+					std::size_t slice = 0;
+				};
+
+				level_pitch get_pitch(const DXGI_FORMAT format, const std::uint32_t width,
+					const std::uint32_t height, const std::uint32_t level, const bool padded)
+				{
+					auto level_width = std::max(1u, width >> level);
+					auto level_height = std::max(1u, height >> level);
+					const auto padded_blocks = padded && DirectX::IsCompressed(format); // 8x8 blocks, mod tools zones
+					if (padded_blocks)
 					{
-						return 0;
+						level_width = (level_width + 31) / 32 * 32;
+						level_height = (level_height + 31) / 32 * 32;
 					}
-					return slice_pitch;
+
+					level_pitch out;
+					if (FAILED(DirectX::ComputePitch(format, level_width, level_height, out.row, out.slice)))
+					{
+						return {};
+					}
+
+					if (padded && !padded_blocks)
+					{
+						out.row = (out.row + 63) / 64 * 64; // rows of 64 bytes, at least 4 of them
+						out.slice = out.row * std::max(4u, level_height);
+					}
+					return out;
+				}
+
+				std::size_t level_bytes(const DXGI_FORMAT format, const std::uint32_t width,
+					const std::uint32_t height, const std::uint32_t level, const bool padded = false)
+				{
+					return get_pitch(format, width, height, level, padded).slice;
+				}
+
+				std::uint32_t slice_count(const std::uint32_t depth, const bool array, const std::uint32_t level)
+				{
+					return array ? depth : std::max(1u, depth >> level);
+				}
+
+				std::vector<std::uint8_t> remove_padding(const std::uint8_t* src, const DXGI_FORMAT format,
+					const std::uint32_t width, const std::uint32_t height, const std::uint32_t depth, const bool array,
+					const std::uint32_t first, const std::uint32_t count)
+				{
+					std::vector<std::uint8_t> out;
+					for (auto l = first; l < first + count; l++)
+					{
+						const auto from = get_pitch(format, width, height, l, true);
+						const auto to = get_pitch(format, width, height, l, false);
+						for (auto s = 0u; s < slice_count(depth, array, l); s++)
+						{
+							for (std::size_t row = 0; row < to.slice / to.row; row++)
+							{
+								out.insert(out.end(), src + row * from.row, src + row * from.row + to.row);
+							}
+							src += from.slice;
+						}
+					}
+					return out;
 				}
 
 				std::size_t range_bytes(const DXGI_FORMAT format, const std::uint32_t width,
-					const std::uint32_t height, const std::uint32_t depth, const std::uint32_t first,
-					const std::uint32_t count)
+					const std::uint32_t height, const std::uint32_t depth, const bool array,
+					const std::uint32_t first, const std::uint32_t count, const bool padded = false)
 				{
 					std::size_t total = 0;
 					for (auto l = first; l < first + count; l++)
 					{
-						total += level_bytes(format, width, height, l) * std::max(1u, depth >> l);
+						total += level_bytes(format, width, height, l, padded) * slice_count(depth, array, l);
 					}
 					return total;
 				}
@@ -97,6 +149,11 @@ namespace zonetool::t7
 				std::uint32_t face_count(const GfxImage* asset)
 				{
 					return (asset->mapType == MAPTYPE_CUBE || asset->mapType == MAPTYPE_CUBE_ARRAY) ? 6 : 1;
+				}
+
+				bool is_array(const GfxImage* asset)
+				{
+					return asset->mapType == MAPTYPE_2D_ARRAY;
 				}
 
 				std::uint32_t mip_levels(std::uint32_t width, std::uint32_t height)
@@ -155,6 +212,7 @@ namespace zonetool::t7
 
 					const auto format = static_cast<DXGI_FORMAT>(asset->format);
 					const auto faces = face_count(asset);
+					const auto array = is_array(asset);
 					const auto& largest = parts.front();
 					const auto width = largest.width;
 					const auto height = largest.height;
@@ -187,33 +245,36 @@ namespace zonetool::t7
 					}
 
 					std::vector<std::size_t> face_stride(payloads.size()); // BO3 creates the texture with the image's level count: the extra smallest-part levels go
-					auto first_level = 0u;
-					auto consistent = true;
-					for (auto i = 0u; i < payloads.size() && consistent; i++)
+					const auto lines_up = [&](const bool padded)
 					{
-						const auto own = range_bytes(format, width, height, depth, first_level, part_levels[i]);
-						consistent = part_levels[i] && payloads[i].size() % faces == 0;
-						if (!consistent)
+						auto first_level = 0u;
+						for (auto i = 0u; i < payloads.size(); i++)
 						{
-							break;
-						}
-						face_stride[i] = payloads[i].size() / faces;
-						if (face_stride[i] != own)
-						{
-							auto whole_levels = false;
-							const auto smallest = i + 1 == parts.size();
-							for (auto extra = 1u; smallest && first_level + part_levels[i] + extra <= mip_levels(width, height); extra++)
+							if (!part_levels[i] || payloads[i].size() % faces)
 							{
-								whole_levels |= range_bytes(format, width, height, depth, first_level, part_levels[i] + extra) == face_stride[i];
+								return false;
 							}
-							consistent = whole_levels;
+							face_stride[i] = payloads[i].size() / faces;
+							if (face_stride[i] != range_bytes(format, width, height, depth, array, first_level, part_levels[i], padded))
+							{
+								auto whole_levels = false;
+								const auto smallest = i + 1 == parts.size();
+								for (auto extra = 1u; smallest && first_level + part_levels[i] + extra <= mip_levels(width, height); extra++)
+								{
+									whole_levels |= range_bytes(format, width, height, depth, array, first_level, part_levels[i] + extra, padded) == face_stride[i];
+								}
+								if (!whole_levels)
+								{
+									return false;
+								}
+							}
+							first_level += part_levels[i];
 						}
-						first_level += part_levels[i];
-					}
-					if (consistent && payloads.size() == parts.size() && total_levels != asset->levelCount)
-					{
-						consistent = false;
-					}
+						return payloads.size() != parts.size() || total_levels == asset->levelCount;
+					};
+					auto consistent = lines_up(false);
+					const auto padded = !consistent && lines_up(true);
+					consistent |= padded;
 
 					if (!consistent)
 					{
@@ -229,7 +290,7 @@ namespace zonetool::t7
 						std::size_t covered = 0;
 						while (levels < 16)
 						{
-							const auto next = level_bytes(format, width, height, levels) * std::max(1u, depth >> levels);
+							const auto next = level_bytes(format, width, height, levels) * (array ? depth : std::max(1u, depth >> levels));
 							if (!next || covered + next > data.size())
 							{
 								break;
@@ -245,23 +306,36 @@ namespace zonetool::t7
 							return false;
 						}
 
+						std::string sizes;
+						for (auto i = 0u; i < parts.size(); i++)
+						{
+							sizes += utils::string::va(" %ux%u/%u/%u", parts[i].width, parts[i].height, parts[i].levels, parts[i].bytes);
+						}
 						ZONETOOL_WARNING("image \"%s\": streamed parts do not line up with their mip ranges, keeping "
-							"%u level(s) of the largest part", asset->name, levels);
+							"%u level(s) of the largest part (format %d, %u levels, parts%s)", asset->name, levels, format, asset->levelCount, sizes.data());
 						out.data.assign(data.begin(), data.begin() + covered);
 						out.levels = levels;
 					}
 					else
 					{
 						out.data.clear();
-						out.data.reserve(range_bytes(format, width, height, depth, 0, total_levels) * faces);
+						out.data.reserve(range_bytes(format, width, height, depth, array, 0, total_levels) * faces);
 						for (auto face = 0u; face < faces; face++)
 						{
 							auto level = 0u;
 							for (auto i = 0u; i < payloads.size(); i++)
 							{
-								const auto face_bytes = range_bytes(format, width, height, depth, level, part_levels[i]);
+								const auto face_bytes = range_bytes(format, width, height, depth, array, level, part_levels[i]);
 								const auto* src = payloads[i].data() + face * face_stride[i];
-								out.data.insert(out.data.end(), src, src + face_bytes);
+								if (padded)
+								{
+									const auto tight = remove_padding(src, format, width, height, depth, array, level, part_levels[i]);
+									out.data.insert(out.data.end(), tight.begin(), tight.end());
+								}
+								else
+								{
+									out.data.insert(out.data.end(), src, src + face_bytes);
+								}
 								level += part_levels[i];
 							}
 						}
@@ -289,23 +363,47 @@ namespace zonetool::t7
 					const auto height = asset->height1 ? asset->height1 : asset->height;
 					const auto depth = std::max<std::uint32_t>(1, asset->depth);
 					const auto faces = face_count(asset);
+					const auto array = is_array(asset);
 
-					auto levels = 0u;
-					std::size_t covered = 0;
-					while (covered * faces < size && levels < 16)
+					const auto format = static_cast<DXGI_FORMAT>(asset->format);
+					const auto count_levels = [&](const bool padded)
 					{
-						covered += level_bytes(static_cast<DXGI_FORMAT>(asset->format), width, height, levels) * std::max(1u, depth >> levels);
-						levels++;
+						auto levels = 0u;
+						std::size_t covered = 0;
+						while (covered * faces < size && levels < 16)
+						{
+							covered += level_bytes(format, width, height, levels, padded) * slice_count(depth, array, levels);
+							levels++;
+						}
+						return covered * faces == size ? levels : 0u;
+					};
+					auto levels = count_levels(false);
+					const auto padded = !levels;
+					if (padded)
+					{
+						levels = count_levels(true);
 					}
 
-					if (covered * faces != size)
+					if (!levels)
 					{
 						ZONETOOL_WARNING("image \"%s\": loaded mip data is %u bytes, not a whole mip chain of %ux%u "
 							"(format %d)", asset->name, size, width, height, asset->format);
 						return false;
 					}
 
-					out.data.assign(pixels, pixels + size);
+					if (padded)
+					{
+						out.data.clear();
+						for (auto face = 0u; face < faces; face++)
+						{
+							const auto tight = remove_padding(pixels + face * (size / faces), format, width, height, depth, array, 0, levels);
+							out.data.insert(out.data.end(), tight.begin(), tight.end());
+						}
+					}
+					else
+					{
+						out.data.assign(pixels, pixels + size);
+					}
 					out.width = width;
 					out.height = height;
 					out.depth = depth;
@@ -441,14 +539,14 @@ namespace zonetool::t7
 						DirectX::TEX_THRESHOLD_DEFAULT, out));
 				}
 
-				void pack_spec_gloss(const std::string& spec_name, const GfxImage* spec_source, // RGB = _s, A = _g: IW7's specular slot reads gloss from alpha
+				bool pack_spec_gloss(const std::string& spec_name, const GfxImage* spec_source, // RGB = _s, A = _g: IW7's specular slot reads gloss from alpha
 					const image_pixels& spec, const image_pixels& gloss)
 				{
 					DirectX::ScratchImage spec_rgba, gloss_rgba;
 					if (!decompress_rgba(spec, spec_rgba) || !decompress_rgba(gloss, gloss_rgba))
 					{
 						ZONETOOL_WARNING("image \"%s\": could not decode spec/gloss pair for packing", spec_name.data());
-						return;
+						return false;
 					}
 
 					auto* s = spec_rgba.GetImage(0, 0, 0);
@@ -466,10 +564,10 @@ namespace zonetool::t7
 					}
 
 					DirectX::ScratchImage mips;
-					if (FAILED(DirectX::GenerateMipMaps(*s, DirectX::TEX_FILTER_DEFAULT, 0, mips)))
+					if (FAILED(DirectX::GenerateMipMaps(*s, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 					{
 						ZONETOOL_WARNING("image \"%s\": mip generation failed for the packed spec/gloss", spec_name.data());
-						return;
+						return false;
 					}
 
 					image_pixels packed{};
@@ -482,6 +580,53 @@ namespace zonetool::t7
 					write_iw7_image(spec_name, spec_source, packed, zonetool::iw7::TS_SPECULAR_MAP);
 					ZONETOOL_INFO("packed gloss into \"%s\" alpha (%ux%u, %u levels)", spec_name.data(),
 						packed.width, packed.height, packed.levels);
+					return true;
+				}
+				void add_image_fingerprint(fingerprint& fp, const GfxImage* asset)
+				{
+					fp.add(asset->name ? asset->name : "")
+						.add_value(asset->format)
+						.add_value(asset->mapType)
+						.add_value(asset->semantic)
+						.add_value(asset->width)
+						.add_value(asset->height)
+						.add_value(asset->width1)
+						.add_value(asset->height1)
+						.add_value(asset->depth)
+						.add_value(asset->levelCount)
+						.add_value(asset->totalSize)
+						.add_value(asset->streamedPartCount);
+
+					const auto parts = get_streamed_parts(asset);
+					fp.add_value(parts.size());
+					for (const auto& part : parts)
+					{
+						fp.add_value(part.index)
+							.add_value(part.levels)
+							.add_value(part.bytes)
+							.add_value(part.width)
+							.add_value(part.height)
+							.add_value(part.key);
+					}
+
+					if (parts.empty() && asset->pixels && asset->totalSize)
+					{
+						fp.add(std::string_view(reinterpret_cast<const char*>(asset->pixels), asset->totalSize));
+					}
+				}
+
+				std::uint64_t image_cache_fingerprint(const GfxImage* asset, const GfxImage* gloss)
+				{
+					fingerprint fp;
+					fp.add_value(cache_revision::t7_iw7_image)
+						.add_value(utils::flags::has_flag("dds"))
+						.add_value(gloss != nullptr);
+					add_image_fingerprint(fp, asset);
+					if (gloss)
+					{
+						add_image_fingerprint(fp, gloss);
+					}
+					return fp.value();
 				}
 			}
 
@@ -558,8 +703,20 @@ namespace zonetool::t7
 				image_names.clear();
 				dumped_images.clear();
 				pending_dumps.clear();
-				pending_spec.clear();
-				pending_gloss.clear();
+			}
+
+			void add_stream_keys(const Material* material, std::vector<std::uint64_t>& keys)
+			{
+				for (auto t = 0u; material->textureTable && t < material->textureCount; t++)
+				{
+					if (const auto* image = register_image(material->textureTable[t].image))
+					{
+						for (const auto& part : get_streamed_parts(image))
+						{
+							keys.push_back(part.key);
+						}
+					}
+				}
 			}
 
 			void dump(GfxImage* asset)
@@ -570,12 +727,23 @@ namespace zonetool::t7
 				}
 
 				std::lock_guard _(registry_mutex);
-				pending_dumps.push_back(asset);
+				pending_dumps.emplace(asset->name, asset);
 			}
 
-			void write_image(GfxImage* asset)
+			void write_image(GfxImage* asset, GfxImage* gloss)
 			{
 				const std::string name = asset->name;
+				const auto cleaned = clean_name(name);
+				const auto out_path = std::filesystem::path(filesystem::get_dump_path()) / "images" / (cleaned + ".iw7Image");
+				const auto fp = image_cache_fingerprint(asset, gloss);
+				const bool dds_ok = !utils::flags::has_flag("dds")
+					|| std::filesystem::exists(std::filesystem::path(filesystem::get_dump_path()) / "images" / (cleaned + ".dds"));
+				if (dds_ok && is_dump_current(out_path, fp))
+				{
+					std::lock_guard _(registry_mutex);
+					dumped_images.insert(name);
+					return;
+				}
 
 				image_pixels pixels{};
 				if (!assemble(asset, pixels))
@@ -585,58 +753,54 @@ namespace zonetool::t7
 					return;
 				}
 
-				const auto semantic = convert_semantic(asset);
-				const auto suffix = suffix_of(name);
-				const auto base = base_of(name);
-
-				if (suffix == "s" || suffix == "g")
+				image_pixels gloss_pixels{};
+				if (gloss && assemble(gloss, gloss_pixels) && pack_spec_gloss(name, asset, pixels, gloss_pixels))
 				{
-					std::lock_guard _(registry_mutex);
-
-					if (suffix == "s")
-					{
-						const auto gloss = pending_gloss.find(base);
-						if (gloss != pending_gloss.end())
-						{
-							pack_spec_gloss(name, asset, pixels, gloss->second);
-							pending_gloss.erase(gloss);
-							return;
-						}
-						write_iw7_image(name, asset, pixels, semantic);
-						pending_spec.emplace(base, std::move(pixels));
-						return;
-					}
-
-					write_iw7_image(name, asset, pixels, semantic);
-
-					const auto spec = pending_spec.find(base);
-					if (spec != pending_spec.end())
-					{
-						const auto* spec_source = find_image(base + "_s");
-						pack_spec_gloss(base + "_s", spec_source ? spec_source : asset, spec->second, pixels);
-						pending_spec.erase(spec);
-						return;
-					}
-
-					pending_gloss.emplace(base, std::move(pixels));
+					update_dump_cache(out_path, fp);
 					return;
 				}
 
-				write_iw7_image(name, asset, pixels, semantic);
+				write_iw7_image(name, asset, pixels, convert_semantic(asset));
+				update_dump_cache(out_path, fp);
+			}
+
+			GfxImage* find_gloss(const std::string& name)
+			{
+				const auto gloss = suffix_of(name) == "s" ? pending_dumps.find(base_of(name) + "_g") : pending_dumps.end();
+				return gloss != pending_dumps.end() ? gloss->second : nullptr;
+			}
+
+			void dump_used(const std::string& name)
+			{
+				std::pair<GfxImage*, GfxImage*> image{};
+				{
+					std::lock_guard _(registry_mutex);
+					const auto found = pending_dumps.find(name);
+					if (found == pending_dumps.end() || !dumped_images.insert(name).second)
+					{
+						return;
+					}
+					image = { found->second, find_gloss(name) };
+				}
+				write_image(image.first, image.second);
 			}
 
 			void flush_dumps()
 			{
-				std::vector<GfxImage*> images;
+				std::vector<std::pair<GfxImage*, GfxImage*>> images;
 				{
 					std::lock_guard _(registry_mutex);
-					images.swap(pending_dumps);
+					for (const auto& [name, image] : pending_dumps)
+					{
+						images.emplace_back(image, find_gloss(name));
+					}
+					pending_dumps.clear();
 				}
 
-				for (auto* image : images)
+				parallel_for(static_cast<std::uint32_t>(images.size()), [&](const std::uint32_t i, std::uint32_t)
 				{
-					write_image(image);
-				}
+					write_image(images[i].first, images[i].second);
+				});
 			}
 		}
 	}

@@ -13,11 +13,9 @@
 #include <h1/assets/vertexdecl.hpp>
 #include <h1/assets/pixelshader.hpp>
 
-#include <shader-tool/shader.hpp>
+#include <formats/dxbc.hpp>
 
 #include <utils/cryptography.hpp>
-
-namespace asm_ = alys::shader::literals;
 
 #define EXPERIMENTAL_DB_MERGE
 
@@ -1253,13 +1251,6 @@ namespace zonetool::iw6
 				dynamic_branching_data_t db;
 			};
 
-			alys::shader::detail::operand_t uint_literal(const std::uint32_t value)
-			{
-				auto result = asm_::l(0.0f);
-				result.immediate_values[0].uint32 = value;
-				return result;
-			}
-
 			std::optional<std::uint32_t> get_light_color_index(const std::uint16_t index)
 			{
 				if (index >= zonetool::h1::CONST_SRC_CODE_LIGHT_DIFFUSE_DB_ARRAY_0 && index <= zonetool::h1::CONST_SRC_CODE_LIGHT_DIFFUSE_DB_ARRAY_3)
@@ -1311,7 +1302,7 @@ namespace zonetool::iw6
 
 					for (auto light = light_index; light < 4; light++)
 					{
-						a.ieq(rt.x(), rel_addr, uint_literal(light - light_index));
+						a.ieq(rt.x(), rel_addr, dxbc::uint_literal(light - light_index));
 						a.if_nz(rt.x());
 						a.mov(rs.x(), cb_types.select(alys::shader::component_x + light));
 						a.endif();
@@ -1879,9 +1870,6 @@ namespace zonetool::iw6
 					}
 					else
 					{
-						ZONETOOL_ERROR("Unable to map code constant %d for technique '%s'!",
-							arg->u.codeConst.index, technique->hdr.name);
-
 						new_arg.type = zonetool::h1::MTL_ARG_LITERAL_CONST;
 						new_arg.u.literalConst = allocator.allocate_array<float>(4);
 
@@ -1891,6 +1879,9 @@ namespace zonetool::iw6
 						}
 						else
 						{
+							ZONETOOL_ERROR("Unable to map code constant %d for technique '%s'!",
+								arg->u.codeConst.index, technique->hdr.name);
+
 							new_arg.u.literalConst[0] = 0.0f;
 							new_arg.u.literalConst[1] = 0.0f;
 							new_arg.u.literalConst[2] = 0.0f;
@@ -2198,55 +2189,6 @@ namespace zonetool::iw6
 				std::unordered_map<std::uint32_t, alys::shader::detail::instruction_t> outputs;
 			};
 
-			bool is_dcl_opcode(std::uint32_t t)
-			{
-				switch (t)
-				{
-				case D3D10_SB_OPCODE_DCL_RESOURCE:
-				case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
-				case D3D10_SB_OPCODE_DCL_SAMPLER:
-				case D3D10_SB_OPCODE_DCL_INDEX_RANGE:
-				case D3D10_SB_OPCODE_DCL_GS_OUTPUT_PRIMITIVE_TOPOLOGY:
-				case D3D10_SB_OPCODE_DCL_GS_INPUT_PRIMITIVE:
-				case D3D10_SB_OPCODE_DCL_MAX_OUTPUT_VERTEX_COUNT:
-				case D3D10_SB_OPCODE_DCL_INPUT:
-				case D3D10_SB_OPCODE_DCL_INPUT_SGV:
-				case D3D10_SB_OPCODE_DCL_INPUT_SIV:
-				case D3D10_SB_OPCODE_DCL_INPUT_PS:
-				case D3D10_SB_OPCODE_DCL_INPUT_PS_SGV:
-				case D3D10_SB_OPCODE_DCL_INPUT_PS_SIV:
-				case D3D10_SB_OPCODE_DCL_OUTPUT:
-				case D3D10_SB_OPCODE_DCL_OUTPUT_SGV:
-				case D3D10_SB_OPCODE_DCL_OUTPUT_SIV:
-				case D3D10_SB_OPCODE_DCL_TEMPS:
-				case D3D10_SB_OPCODE_DCL_INDEXABLE_TEMP:
-				case D3D10_SB_OPCODE_DCL_GLOBAL_FLAGS:
-				case D3D11_SB_OPCODE_DCL_INTERFACE:
-				case D3D11_SB_OPCODE_DCL_FUNCTION_BODY:
-				case D3D11_SB_OPCODE_DCL_FUNCTION_TABLE:
-				case D3D11_SB_OPCODE_DCL_INPUT_CONTROL_POINT_COUNT:
-				case D3D11_SB_OPCODE_DCL_OUTPUT_CONTROL_POINT_COUNT:
-				case D3D11_SB_OPCODE_DCL_TESS_DOMAIN:
-				case D3D11_SB_OPCODE_DCL_TESS_PARTITIONING:
-				case D3D11_SB_OPCODE_DCL_TESS_OUTPUT_PRIMITIVE:
-				case D3D11_SB_OPCODE_DCL_HS_MAX_TESSFACTOR:
-				case D3D11_SB_OPCODE_DCL_HS_FORK_PHASE_INSTANCE_COUNT:
-				case D3D11_SB_OPCODE_DCL_HS_JOIN_PHASE_INSTANCE_COUNT:
-				case D3D11_SB_OPCODE_DCL_THREAD_GROUP:
-				case D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_TYPED:
-				case D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_RAW:
-				case D3D11_SB_OPCODE_DCL_UNORDERED_ACCESS_VIEW_STRUCTURED:
-				case D3D11_SB_OPCODE_DCL_THREAD_GROUP_SHARED_MEMORY_RAW:
-				case D3D11_SB_OPCODE_DCL_THREAD_GROUP_SHARED_MEMORY_STRUCTURED:
-				case D3D11_SB_OPCODE_DCL_RESOURCE_RAW:
-				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
-					return true;
-
-				default:
-					return false;
-				}
-			}
-
 			bool is_hs_opcode(std::uint32_t t)
 			{
 				switch (t)
@@ -2261,22 +2203,9 @@ namespace zonetool::iw6
 				}
 			}
 
-			bool is_customdata_dcl(alys::shader::detail::instruction_t& ins)
-			{
-				if (ins.opcode.type == D3D10_SB_OPCODE_CUSTOMDATA)
-				{
-					if (ins.operands[0].custom.u.value == D3D10_SB_CUSTOMDATA_DCL_IMMEDIATE_CONSTANT_BUFFER)
-					{
-						return true;
-					}
-				}
-				return false;
-			}
-
 			bool is_header_opcode(alys::shader::detail::instruction_t& ins)
 			{
-				auto opcode_type = ins.opcode.type;
-				return is_dcl_opcode(opcode_type) || is_hs_opcode(opcode_type) || is_customdata_dcl(ins);
+				return dxbc::is_declaration(ins) || is_hs_opcode(ins.opcode.type);
 			}
 
 			bool is_input_dcl(std::uint32_t t)
@@ -4095,7 +4024,7 @@ namespace zonetool::iw6
 				}
 			}
 
-			void dump_statebits_map(const std::string& techset, const std::string& material, GfxStateBits* map, const unsigned char count)
+			void dump_statebits_map(const std::string& techset, const std::string& material, GfxStateBits* map, const unsigned char count, unsigned char lit_state)
 			{
 				constexpr std::array<std::pair<zonetool::h1::GfxDepthStencilMode, GfxDepthStencilMode>, 9> depth_stencil_modes
 				{{
@@ -4119,7 +4048,12 @@ namespace zonetool::iw6
 						ZONETOOL_ERROR("No XGfxGlobals for zone %d, material '%s' gets empty depth stencil states!", map[i].zone, material.data());
 					}
 
-					const auto h1_bits = zonetool::h1::techset::parse_statebits_raw_data(generate_statebits_raw_data(map[i]), material);
+					const bool write_door_depth = i == lit_state && material == "m/mtl_security_door_01";
+					auto h1_bits = zonetool::h1::techset::parse_statebits_raw_data(generate_statebits_raw_data(map[i]), material);
+					if (write_door_depth)
+					{
+						h1_bits.loadBits[zonetool::h1::GFXS_RAWBITS_DEPTH_STENCIL_INDEX] |= zonetool::h1::GFXS1_DEPTHWRITE;
+					}
 
 					ordered_json entry;
 					for (auto j = 0; j < 6; j++)
@@ -4130,7 +4064,13 @@ namespace zonetool::iw6
 					entry["depthStencilStateBits"][zonetool::h1::GFX_DEPTH_STENCIL_MODE_UNK] = 19872279822919;
 					for (const auto& [h1_mode, iw6_mode] : depth_stencil_modes)
 					{
-						entry["depthStencilStateBits"][h1_mode] = get_depth_stencil_state_bits(globals, map[i].depthStencilState[iw6_mode], material);
+						auto bits = get_depth_stencil_state_bits(globals, map[i].depthStencilState[iw6_mode], material);
+						if (write_door_depth && (h1_mode == zonetool::h1::GFX_DEPTH_STENCIL_MODE_DEFAULT ||
+							h1_mode == zonetool::h1::GFX_DEPTH_STENCIL_MODE_MOTION_BLUR_HQ))
+						{
+							bits |= zonetool::h1::GFXS1_DEPTHWRITE;
+						}
+						entry["depthStencilStateBits"][h1_mode] = bits;
 					}
 
 					for (auto j = 0; j < 3; j++)
@@ -4153,6 +4093,7 @@ namespace zonetool::iw6
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator);
 				zonetool::h1::techset::dump(converted_asset);
+				remove_source_csv_rows("techset", asset->name);
 			}
 		}
 	}

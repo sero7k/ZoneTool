@@ -48,6 +48,29 @@ namespace zonetool::s1
 
 				return out_buffer;
 			}
+
+			std::string remove_turrets(const std::string& source)
+			{
+				std::string out_buffer;
+				out_buffer.reserve(source.size());
+
+				std::size_t entity_start = 0;
+				while (entity_start < source.size())
+				{
+					auto entity_end = source.find("\n}", entity_start);
+					entity_end = entity_end == std::string::npos ? source.size() : entity_end + 2;
+
+					const std::string_view entity{source.data() + entity_start, entity_end - entity_start};
+					if (entity.find("\"classname\" \"misc_turret\"") == std::string_view::npos)
+					{
+						out_buffer.append(entity);
+					}
+
+					entity_start = entity_end;
+				}
+
+				return out_buffer;
+			}
 		}
 
 		namespace mapents
@@ -58,8 +81,8 @@ namespace zonetool::s1
 
 				REINTERPRET_CAST_SAFE(name);
 
-				const auto str = convert_mapents_ids(
-					std::string{asset->entityString, static_cast<size_t>(asset->numEntityChars)});
+				const auto str = remove_turrets(convert_mapents_ids(
+					std::string{asset->entityString, static_cast<size_t>(asset->numEntityChars)}));
 				new_asset->entityString = allocator.duplicate_string(str);
 				new_asset->numEntityChars = static_cast<int>(str.size());
 

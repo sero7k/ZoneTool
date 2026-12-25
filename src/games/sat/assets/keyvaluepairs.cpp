@@ -1,0 +1,114 @@
+#include <std_include.hpp>
+#include "keyvaluepairs.hpp"
+
+namespace zonetool::sat
+{
+	namespace
+	{
+		template <typename Walk>
+		void walk_key_value_pairs(Walk walk, KeyValuePairs& asset)
+		{
+			if (const auto pairs = walk.array(asset.keyValuePairs, asset.numVariables, 7))
+			{
+				for (auto i = 0; i < asset.numVariables; i++)
+				{
+					walk.string(pairs[i].value);
+				}
+			}
+		}
+	}
+
+	KeyValuePairs* key_value_pairs::parse(const std::string& name, zone_memory* mem)
+	{
+		auto file = filesystem::file("keyvaluepairs\\"s + name + ".json"s);
+		if (!file.exists())
+		{
+			return nullptr;
+		}
+
+		file.open("rb");
+		const auto data = json::parse(file.read_bytes(file.size()));
+		file.close();
+
+		auto* asset = mem->allocate<KeyValuePairs>();
+		asset->name = xhash_from_name(name);
+		asset->numVariables = static_cast<int>(data.size());
+		asset->keyValuePairs = mem->allocate<KeyValuePair>(asset->numVariables);
+		for (auto i = 0; i < asset->numVariables; i++)
+		{
+			const auto& entry = data[i];
+			auto& pair = asset->keyValuePairs[i];
+			pair.keyHash = entry["keyHash"].get<std::uint64_t>();
+			if (!entry["value"].is_null())
+			{
+				pair.value = mem->duplicate_string(renamed_text_name(entry["value"].get<std::string>()));
+			}
+		}
+
+		return asset;
+	}
+
+	void key_value_pairs::init(const std::string& name, zone_memory* mem)
+	{
+		this->name_ = name;
+
+		if (this->referenced())
+		{
+			this->asset_ = mem->allocate<KeyValuePairs>();
+			this->asset_->name = xhash_reference(name.substr(1));
+			return;
+		}
+
+		this->asset_ = this->parse(name, mem);
+	}
+
+	void key_value_pairs::prepare(zone_buffer* buf, zone_memory* mem)
+	{
+	}
+
+	void key_value_pairs::load_depending(zone_base* zone)
+	{
+	}
+
+	std::string key_value_pairs::name()
+	{
+		return this->name_;
+	}
+
+	std::int32_t key_value_pairs::type()
+	{
+		return ASSET_TYPE_KEY_VALUE_PAIRS;
+	}
+
+	void key_value_pairs::read(zone_reader& reader, KeyValuePairs* asset)
+	{
+		reader.push_stream(XFILE_BLOCK_VIRTUAL);
+		walk_key_value_pairs(read_walk{reader}, *asset);
+		reader.pop_stream();
+	}
+
+	void key_value_pairs::write(zone_base* zone, zone_buffer* buf)
+	{
+		auto* dest = buf->write(this->asset_);
+		buf->push_stream(XFILE_BLOCK_VIRTUAL);
+		walk_key_value_pairs(content_walk{}, *dest);
+		walk_key_value_pairs(write_walk{zone, buf}, *dest);
+		buf->pop_stream();
+	}
+
+	void key_value_pairs::dump(KeyValuePairs* asset)
+	{
+		auto file = filesystem::file("keyvaluepairs\\"s + xhash_name(asset->name) + ".json"s);
+		file.open("wb");
+
+		ordered_json data = ordered_json::array();
+		for (auto i = 0; i < asset->numVariables; i++)
+		{
+			const auto& pair = asset->keyValuePairs[i];
+			data.push_back({{"keyHash", pair.keyHash}, {"value", pair.value ? ordered_json(pair.value) : ordered_json()}});
+		}
+
+		file.write(data.dump(4));
+		file.close();
+	}
+}

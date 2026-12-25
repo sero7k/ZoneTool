@@ -1,5 +1,6 @@
 #pragma once
 #include "../jup.hpp"
+#include "../xpak.hpp"
 
 namespace zonetool::jup
 {
@@ -8,6 +9,14 @@ namespace zonetool::jup
 	{
 		const auto resident = (data.flags & 0x80000000) != 0;
 		walk.array(data.data, resident ? data.size : 0, 127);
+
+		if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+		{
+			if (!resident)
+			{
+				xpak::add_build_entry(data.size | (static_cast<std::uint64_t>(data.flags) << 32));
+			}
+		}
 	}
 
 	template <typename Walk>

@@ -87,7 +87,7 @@ namespace zonetool::s2::converter::h1::xmodel
 
 		unsigned short* make_inv_high_mip_radius(const float radius, const unsigned char numsurfs, utils::memory::allocator& allocator)
 		{
-			const auto inv_radius = half_float::float_to_half(radius > 0.0f ? 1.0f / radius : 1.0f);
+			const auto inv_radius = static_cast<unsigned short>(std::clamp(65536.0f / std::max(radius, 1.0f), 1.0f, 65535.0f)); // sub_1402CB0F0
 			const auto values = allocator.allocate_array<unsigned short>(numsurfs);
 			std::fill_n(values, numsurfs, inv_radius);
 			return values;

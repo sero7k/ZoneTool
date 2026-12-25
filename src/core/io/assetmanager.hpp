@@ -54,21 +54,50 @@ namespace zonetool
 		{
 		private:
 			filesystem::file file;
+			std::vector<std::uint8_t> out_buffer;
 			std::vector<dump_entry> dump_entries;
+			std::unordered_map<std::uintptr_t, std::uint32_t> exact_start_index;
+			std::vector<std::pair<std::uint32_t, dump_entry>> range_entries;
 
 			template <typename T>
 			bool get_entry_dumped(dump_entry entry, std::uint32_t* index, std::uint32_t* array_index)
 			{
-				for (std::size_t i = 0; i < dump_entries.size(); i++)
+				std::uint32_t best = UINT32_MAX;
+				std::uint32_t best_array_index = 0;
+
+				if (const auto it = exact_start_index.find(entry.start); it != exact_start_index.end())
 				{
-					if (dump_entries[i].start <= entry.start && dump_entries[i].end >= entry.end
-						&& (entry.start - dump_entries[i].start) % sizeof(T) == 0)
+					const auto idx = it->second;
+					if (dump_entries[idx].end >= entry.end)
 					{
-						*index = static_cast<std::uint32_t>(i);
-						*array_index = static_cast<std::uint32_t>((entry.start - dump_entries[i].start) / sizeof(T));
-						return true;
+						best = idx;
+						best_array_index = 0;
 					}
 				}
+
+				for (const auto& [idx, r] : range_entries)
+				{
+					if (idx >= best)
+					{
+						break;
+					}
+
+					if (r.start <= entry.start && r.end >= entry.end
+						&& (entry.start - r.start) % sizeof(T) == 0)
+					{
+						best = idx;
+						best_array_index = static_cast<std::uint32_t>((entry.start - r.start) / sizeof(T));
+						break;
+					}
+				}
+
+				if (best != UINT32_MAX)
+				{
+					*index = best;
+					*array_index = best_array_index;
+					return true;
+				}
+
 				*index = 0;
 				*array_index = 0;
 				return false;
@@ -76,64 +105,89 @@ namespace zonetool
 
 			void add_entry_dumped(dump_entry entry)
 			{
+				const auto idx = static_cast<std::uint32_t>(dump_entries.size());
 				dump_entries.push_back(entry);
+				exact_start_index.emplace(entry.start, idx);
+				if (entry.end > entry.start)
+				{
+					range_entries.emplace_back(idx, entry);
+				}
+			}
+
+			void append_bytes(const void* data, const std::size_t size)
+			{
+				if (size == 0)
+				{
+					return;
+				}
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(data);
+				out_buffer.insert(out_buffer.end(), bytes, bytes + size);
 			}
 
 			void write_type(dump_type type)
 			{
-				file.write(&type);
+				out_buffer.push_back(static_cast<std::uint8_t>(type));
 			}
 
 			void write_existing(std::uint8_t existing)
 			{
-				file.write(&existing);
+				out_buffer.push_back(existing);
 			}
 
 			void write_char_internal(std::int8_t c)
 			{
 				write_type(DUMP_TYPE_CHAR);
-				file.write(&c);
+				append_bytes(&c, sizeof(c));
 			}
 
 			void write_short_internal(std::int16_t s)
 			{
 				write_type(DUMP_TYPE_SHORT);
-				file.write(&s);
+				append_bytes(&s, sizeof(s));
 			}
 
 			void write_int_internal(std::int32_t s)
 			{
 				write_type(DUMP_TYPE_INT);
-				file.write(&s);
+				append_bytes(&s, sizeof(s));
 			}
 
 			void write_float_internal(float f)
 			{
 				write_type(DUMP_TYPE_FLOAT);
-				file.write(&f);
+				append_bytes(&f, sizeof(f));
 			}
 
 			void write_int64_internal(std::int64_t i64)
 			{
 				write_type(DUMP_TYPE_INT64);
-				file.write(&i64);
+				append_bytes(&i64, sizeof(i64));
 			}
 
 			void write_string_internal(const char* str)
 			{
-				file.write_string(str);
+				append_bytes(str, std::strlen(str) + 1);
 			}
 
 			template <typename T>
 			void write_internal(const T* data, std::size_t size = sizeof(T), std::size_t count = 1)
 			{
-				file.write(data, size, count);
+				append_bytes(data, size * count);
 			}
 
 			template <typename T>
 			void write_array_internal(const T* value, std::uint32_t array_size)
 			{
-				file.write(value, sizeof(T), array_size);
+				append_bytes(value, sizeof(T) * array_size);
+			}
+
+			void flush_buffer()
+			{
+				if (file.get_fp() && !out_buffer.empty())
+				{
+					file.write(out_buffer.data(), 1, out_buffer.size());
+					out_buffer.clear();
+				}
 			}
 
 		public:
@@ -149,16 +203,23 @@ namespace zonetool
 
 			~dumper()
 			{
-				file.close();
-				dump_entries.clear();
+				close();
 			}
 
 			void initialize(const std::string& name, bool use_path = true)
 			{
+				close();
 				file = filesystem::file(name);
 				file.open("wb", use_path);
 
+				out_buffer.clear();
+				if (is_open())
+				{
+					out_buffer.reserve(64 * 1024);
+				}
 				dump_entries.clear();
+				exact_start_index.clear();
+				range_entries.clear();
 			}
 
 			bool is_open()
@@ -171,6 +232,10 @@ namespace zonetool
 				if (!is_open())
 				{
 					file.open("wb");
+					if (is_open())
+					{
+						out_buffer.reserve(64 * 1024);
+					}
 				}
 				return is_open();
 			}
@@ -186,7 +251,12 @@ namespace zonetool
 
 			auto close()
 			{
+				flush_buffer();
 				file.close();
+				out_buffer.clear();
+				dump_entries.clear();
+				exact_start_index.clear();
+				range_entries.clear();
 			}
 
 			void dump_char(std::int8_t c)
@@ -369,8 +439,54 @@ namespace zonetool
 		{
 		private:
 			filesystem::file file;
+			std::vector<std::uint8_t> buffer;
+			std::size_t pos = 0;
+			bool open_flag = false;
 			std::vector<dump_entry> read_entries;
 			zone_memory* memory;
+
+			void load_into_memory()
+			{
+				buffer.clear();
+				pos = 0;
+				open_flag = false;
+				if (!file.get_fp())
+				{
+					return;
+				}
+
+				const auto file_size = file.size();
+				if (file_size > 0)
+				{
+					buffer.resize(file_size);
+					file.read(buffer.data(), 1, file_size);
+				}
+				file.close();
+				open_flag = true;
+			}
+
+			void read_bytes(void* dest, const std::size_t total)
+			{
+				if (total == 0)
+				{
+					return;
+				}
+
+				if (pos + total > buffer.size())
+				{
+					const auto avail = pos < buffer.size() ? buffer.size() - pos : 0;
+					if (avail > 0)
+					{
+						std::memcpy(dest, buffer.data() + pos, avail);
+					}
+					std::memset(reinterpret_cast<std::uint8_t*>(dest) + avail, 0, total - avail);
+					pos = buffer.size();
+					return;
+				}
+
+				std::memcpy(dest, buffer.data() + pos, total);
+				pos += total;
+			}
 
 			template <typename T>
 			std::uintptr_t get_entry_read(dump_info info)
@@ -385,12 +501,12 @@ namespace zonetool
 
 			void read_type(dump_type* type)
 			{
-				file.read(type);
+				read_bytes(type, sizeof(*type));
 			}
 
 			void read_existing(std::uint8_t* existing)
 			{
-				file.read(existing);
+				read_bytes(existing, sizeof(*existing));
 			}
 
 			void read_char_internal(std::int8_t* c)
@@ -402,7 +518,7 @@ namespace zonetool
 					printf("Reader error: Type not DUMP_TYPE_CHAR but %i\n", type);
 					throw std::runtime_error("Reader error: Type not DUMP_TYPE_CHAR");
 				}
-				file.read(c);
+				read_bytes(c, sizeof(*c));
 			}
 
 			void read_short_internal(std::int16_t* s)
@@ -414,7 +530,7 @@ namespace zonetool
 					printf("Reader error: Type not DUMP_TYPE_SHORT but %i\n", type);
 					throw std::runtime_error("Reader error: Type not DUMP_TYPE_SHORT");
 				}
-				file.read(s);
+				read_bytes(s, sizeof(*s));
 			}
 
 			void read_int_internal(std::int32_t* i)
@@ -426,7 +542,7 @@ namespace zonetool
 					printf("Reader error: Type not DUMP_TYPE_INT but %i\n", type);
 					throw std::runtime_error("Reader error: Type not DUMP_TYPE_INT");
 				}
-				file.read(i);
+				read_bytes(i, sizeof(*i));
 			}
 
 			void read_float_internal(float* f)
@@ -438,7 +554,7 @@ namespace zonetool
 					printf("Reader error: Type not DUMP_TYPE_FLOAT but %i\n", type);
 					throw std::runtime_error("Reader error: Type not DUMP_TYPE_FLOAT");
 				}
-				file.read(f);
+				read_bytes(f, sizeof(*f));
 			}
 
 			void read_int64_internal(std::int64_t* i)
@@ -450,24 +566,43 @@ namespace zonetool
 					printf("Reader error: Type not DUMP_TYPE_INT64 but %i\n", type);
 					throw std::runtime_error("Reader error: Type not DUMP_TYPE_INT64");
 				}
-				file.read(i);
+				read_bytes(i, sizeof(*i));
 			}
 
 			void read_string_internal(std::string* str)
 			{
-				file.read_string(str);
+				str->clear();
+				if (pos >= buffer.size())
+				{
+					return;
+				}
+
+				const auto* start = buffer.data() + pos;
+				const auto remaining = buffer.size() - pos;
+				const auto* nul = static_cast<const std::uint8_t*>(std::memchr(start, 0, remaining));
+				if (nul)
+				{
+					const auto len = static_cast<std::size_t>(nul - start);
+					str->assign(reinterpret_cast<const char*>(start), len);
+					pos += len + 1;
+				}
+				else
+				{
+					str->assign(reinterpret_cast<const char*>(start), remaining);
+					pos = buffer.size();
+				}
 			}
 
 			template <typename T>
 			void read_internal(T* value, std::size_t size = sizeof(T), std::size_t count = 1)
 			{
-				file.read(value, size, count);
+				read_bytes(value, size * count);
 			}
 
 			template <typename T>
 			void read_array_internal(T* value, std::uint32_t array_size)
 			{
-				file.read(value, sizeof(T), array_size);
+				read_bytes(value, sizeof(T) * array_size);
 			}
 
 		public:
@@ -484,21 +619,20 @@ namespace zonetool
 
 			~reader()
 			{
-				file.close();
-				read_entries.clear();
+				close();
 			}
 
 			void initialize(const std::string& name, bool use_path = true)
 			{
 				file = filesystem::file(name);
 				file.open("rb", use_path);
-
+				load_into_memory();
 				read_entries.clear();
 			}
 
 			bool is_open()
 			{
-				return file.get_fp() != nullptr;
+				return open_flag;
 			}
 
 			auto open()
@@ -506,6 +640,7 @@ namespace zonetool
 				if (!is_open())
 				{
 					file.open("rb");
+					load_into_memory();
 				}
 				return is_open();
 			}
@@ -522,6 +657,10 @@ namespace zonetool
 			auto close()
 			{
 				file.close();
+				buffer.clear();
+				pos = 0;
+				open_flag = false;
+				read_entries.clear();
 			}
 
 			std::int8_t read_char()

@@ -3,6 +3,8 @@
 
 namespace zonetool::h1
 {
+	void dump_clut_ass(Clut* asset);
+
 	class clut : public asset_interface
 	{
 	private:

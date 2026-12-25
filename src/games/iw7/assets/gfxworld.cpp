@@ -21,65 +21,6 @@ namespace zonetool::iw7
 			return asset;
 		}
 
-		MaterialTechnique* Material_GetTechnique(const Material* material, int techType, zone_base* zone)
-		{
-			if (!material || !material->techniqueSet || techType < 0 || techType >= TECHNIQUE_COUNT)
-			{
-				return nullptr;
-			}
-
-			const auto techset = get_asset<MaterialTechniqueSet>(ASSET_TYPE_TECHNIQUE_SET, material->techniqueSet->name, zone);
-			if (!techset || !techset->techniques)
-			{
-				return nullptr;
-			}
-
-			const auto word = static_cast<unsigned int>(techType) >> 6;
-			const auto bit = 1ull << (static_cast<unsigned int>(techType) & TECHNIQUE_MASK);
-			if (!(techset->techniqueMask[word] & bit))
-			{
-				return nullptr;
-			}
-
-			const auto index = static_cast<unsigned int>(techset->techniqueMaskStartIndex[word])
-				+ static_cast<unsigned int>(std::popcount(techset->techniqueMask[word] & (bit - 1)));
-			return index < techset->techniqueCount ? techset->techniques[index] : nullptr;
-		}
-
-		bool Material_IsEmissive(Material* material, zone_base* zone)
-		{
-			return material->techniqueSet &&
-				Material_GetTechnique(material, TECHNIQUE_EMISSIVE, zone);
-		}
-
-		bool Material_IsTransparent(Material* material, zone_base* zone)
-		{
-			return material->techniqueSet &&
-				Material_GetTechnique(material, TECHNIQUE_LIT, zone) &&
-				material->info.sortKey >= 18 && material->info.sortKey <= 32;
-		}
-
-		bool Material_IsDecal(Material* material, zone_base* zone)
-		{
-			return material->techniqueSet &&
-				Material_GetTechnique(material, TECHNIQUE_LIT, zone) &&
-				material->info.sortKey >= 7 && material->info.sortKey <= 17;
-		}
-
-		bool Material_IsOpaque(Material* material, zone_base* zone)
-		{
-			return material->techniqueSet &&
-				Material_GetTechnique(material, TECHNIQUE_LIT, zone) &&
-				material->info.sortKey < 7;
-		}
-
-		bool Material_IsShadowCaster(Material* material, zone_base* zone)
-		{
-			return material->techniqueSet &&
-				!Material_GetTechnique(material, TECHNIQUE_LIT, zone) &&
-				Material_GetTechnique(material, TECHNIQUE_BUILD_SHADOWMAP_DEPTH, zone);
-		}
-
 		void sort_dpvs_surfaces(GfxWorld* asset, zone_base* zone)
 		{
 			try
@@ -88,27 +29,22 @@ namespace zonetool::iw7
 				const unsigned int surfaceCount = asset->models->surfaceCount;
 
 				// Categorize surfaces into different types
-				std::vector<unsigned int> opaque, decal, trans, shadow_caster, emissive;
+				std::vector<unsigned int> opaque, decal, trans, emissive;
 
 				for (unsigned int surf_idx = 0; surf_idx < surfaceCount; ++surf_idx)
 				{
 					auto& surf = asset->dpvs.surfaces[surf_idx];
 					auto* surf_material = get_asset<Material>(ASSET_TYPE_MATERIAL, surf.material->name, zone);
+					const auto sort_key = surf_material ? surf_material->info.sortKey : asset->sortKeyOpaqueBegin; // game sort order (0x140DF56E0)
 
-					if (!surf_material || Material_IsOpaque(surf_material, zone))
-						opaque.push_back(surf_idx);
-					else if (Material_IsDecal(surf_material, zone))
-						decal.push_back(surf_idx);
-					else if (Material_IsTransparent(surf_material, zone))
-						trans.push_back(surf_idx);
-					else if (Material_IsShadowCaster(surf_material, zone))
-						shadow_caster.push_back(surf_idx);
-					else if (Material_IsEmissive(surf_material, zone))
+					if (sort_key >= asset->sortKeyEmissiveBegin)
 						emissive.push_back(surf_idx);
-					else if (surf_material->cameraRegion == CAMERA_REGION_NONE_2)
-						shadow_caster.push_back(surf_idx);
+					else if (sort_key >= asset->sortKeyTransBegin)
+						trans.push_back(surf_idx);
+					else if (sort_key >= asset->sortKeyDecalBegin)
+						decal.push_back(surf_idx);
 					else
-						opaque.push_back(surf_idx); // this is most likely "missing" material
+						opaque.push_back(surf_idx);
 				}
 
 				// Allocate arrays for sorted surfaces and their bounds
@@ -133,7 +69,6 @@ namespace zonetool::iw7
 				append_surfaces(opaque);
 				append_surfaces(decal);
 				append_surfaces(trans);
-				append_surfaces(shadow_caster);
 				append_surfaces(emissive);
 
 				// Exception check if index doesn't match the surface count
@@ -203,7 +138,7 @@ namespace zonetool::iw7
 				asset->dpvs.litDecalSurfsEnd = asset->dpvs.litDecalSurfsBegin + static_cast<unsigned int>(decal.size());
 				asset->dpvs.litTransSurfsBegin = asset->dpvs.litDecalSurfsEnd;
 				asset->dpvs.litTransSurfsEnd = asset->dpvs.litTransSurfsBegin + static_cast<unsigned int>(trans.size());
-				asset->dpvs.emissiveSurfsBegin = asset->dpvs.litTransSurfsEnd + static_cast<unsigned int>(shadow_caster.size());
+				asset->dpvs.emissiveSurfsBegin = asset->dpvs.litTransSurfsEnd;
 				asset->dpvs.emissiveSurfsEnd = asset->dpvs.emissiveSurfsBegin + static_cast<unsigned int>(emissive.size());
 
 				// Free allocated memory

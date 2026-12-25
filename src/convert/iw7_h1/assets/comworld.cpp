@@ -78,7 +78,7 @@ namespace zonetool::iw7::converter::h1::comworld
 		target::ComWorld* convert(const ComWorld* asset, utils::memory::allocator& allocator)
 		{
 			const auto new_asset = allocator.allocate<target::ComWorld>();
-			new_asset->name = asset->name;
+			new_asset->name = allocator.duplicate_string(convert_map_name(asset->name));
 			new_asset->isInUse = 1;
 			new_asset->primaryLightCount = asset->primaryLightCount;
 			new_asset->primaryLights = allocator.allocate_array<target::ComPrimaryLight>(asset->primaryLightCount);

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "fxworld.hpp"
+#include "material.hpp"
 #include "xmodel.hpp"
 
 namespace zonetool::jup::converter::t10::fxworld
@@ -121,6 +122,62 @@ namespace zonetool::jup::converter::t10::fxworld
 			}
 			return result;
 		}
+
+		target::GfxWaterTile* convert_water_tiles(const WaterWorld& world, utils::memory::allocator& allocator)
+		{
+			if (!world.waterTiles || !world.cellCount)
+			{
+				return nullptr;
+			}
+
+			const auto map_ents = find_map_ents();
+			const auto has_cell_bodies = map_ents && map_ents->unknown8B8 == world.cellCount
+				&& map_ents->unknown8F0 && map_ents->unknown8F8;
+			const auto body_index_limit = map_ents ? map_ents->unknown8BC + map_ents->unknown8C0 : 0u;
+
+			const auto result = allocator.allocate_array<target::GfxWaterTile>(world.cellCount);
+			for (auto i = 0u; i < world.cellCount; i++)
+			{
+				const auto& tile = world.waterTiles[i];
+				auto& converted = result[i];
+
+				std::memcpy(converted.bodyMaskSlices, tile.bodyMaskSlices, sizeof(converted.bodyMaskSlices));
+				std::ranges::fill(converted.bodyIndices, 0xFFFFFFFFu);
+				if (has_cell_bodies)
+				{
+					const auto* cell_ref = map_ents->unknown8F0 + static_cast<std::size_t>(i) * 0x10;
+					const auto body_count = static_cast<unsigned char>(cell_ref[4]);
+					std::uint16_t first_body{};
+					std::memcpy(&first_body, cell_ref + 8, sizeof(first_body));
+					for (auto k = 0u; k < body_count && k < std::size(converted.bodyIndices); k++)
+					{
+						if (static_cast<unsigned int>(first_body) + k < body_index_limit)
+						{
+							converted.bodyIndices[k] = map_ents->unknown8F8[first_body + k];
+							converted.bodyCount++;
+						}
+					}
+				}
+
+				std::memcpy(converted.unknown60, tile.unknown0, sizeof(converted.unknown60));
+				converted.unknown80[1] = 1.0f;
+				if (world.unknown50)
+				{
+					std::uint16_t slot5{};
+					std::memcpy(&slot5, world.unknown50 + static_cast<std::size_t>(i) * 0x30 + 0x1C, sizeof(slot5));
+					if (slot5 == 0xFFFFu)
+					{
+						converted.unknown80[1] = 0.0f;
+						converted.unknown80[2] = 1.0f / 255.0f;
+					}
+				}
+
+				std::memcpy(converted.unknown90, tile.unknown20, sizeof(converted.unknown90));
+				converted.firstBorderLine = 0xFFFFFFFF;
+			}
+
+			return result;
+		}
 	}
 
 	void dump(WaterSystem* asset)
@@ -163,58 +220,7 @@ namespace zonetool::jup::converter::t10::fxworld
 		dst.unknown58 = convert_image_refs(src.unknown58, src.unknown58Count, allocator);
 		dst.unknown60 = convert_image_refs(src.unknown60, src.unknown60Count, allocator);
 
-		if (src.unknown68 && src.cellCount)
-		{
-			const auto map_ents = find_map_ents();
-			const auto has_cell_bodies = map_ents && map_ents->unknown8B8 == src.cellCount
-				&& map_ents->unknown8F0 && map_ents->unknown8F8;
-			const auto body_index_limit = map_ents ? map_ents->unknown8BC + map_ents->unknown8C0 : 0u;
-
-			dst.unknown68 = allocator.allocate_array<char>(static_cast<std::size_t>(src.cellCount) * 0xD0);
-			for (auto i = 0u; i < src.cellCount; i++)
-			{
-				const auto* s = src.unknown68 + static_cast<std::size_t>(i) * 0x94;
-				auto* d = dst.unknown68 + static_cast<std::size_t>(i) * 0xD0;
-
-				std::memcpy(d + 0x00, s + 0x3C, 0x20);
-				std::uint32_t body_indices[8];
-				std::fill(std::begin(body_indices), std::end(body_indices), 0xFFFFFFFFu);
-				if (has_cell_bodies)
-				{
-					const auto* cell_ref = map_ents->unknown8F0 + static_cast<std::size_t>(i) * 0x10;
-					const auto count0 = static_cast<unsigned int>(static_cast<unsigned char>(cell_ref[4]));
-					std::uint16_t off0{};
-					std::memcpy(&off0, cell_ref + 8, sizeof(off0));
-					for (auto k = 0u; k < std::min(count0, 8u); k++)
-					{
-						if (static_cast<unsigned int>(off0) + k < body_index_limit)
-						{
-							body_indices[k] = map_ents->unknown8F8[off0 + k];
-						}
-					}
-				}
-				std::memcpy(d + 0x20, body_indices, sizeof(body_indices));
-
-				std::memcpy(d + 0x60, s + 0x00, 0x20);
-
-				float u80[4]{0.0f, 1.0f, 0.0f, 0.0f};
-				if (src.unknown50)
-				{
-					std::uint16_t slot5{};
-					std::memcpy(&slot5, src.unknown50 + static_cast<std::size_t>(i) * 0x30 + 0x1C, sizeof(slot5));
-					if (slot5 == 0xFFFFu)
-					{
-						u80[1] = 0.0f;
-						u80[2] = 1.0f / 255.0f;
-					}
-				}
-				std::memcpy(d + 0x80, u80, sizeof(u80));
-
-				std::memcpy(d + 0x90, s + 0x20, 0x1C);
-				const std::uint32_t sentinel = 0xFFFFFFFFu;
-				std::memcpy(d + 0xB0, &sentinel, sizeof(sentinel));
-			}
-		}
+		dst.waterTiles = convert_water_tiles(src, allocator);
 
 		const auto grid_count = static_cast<std::size_t>(src.unknown78Width) * src.unknown78Height;
 		if (src.unknown78 && grid_count)
@@ -250,10 +256,16 @@ namespace zonetool::jup::converter::t10::fxworld
 		result->name.value = asset->name.value;
 
 		std::memcpy(result->unknown8, asset->unknown8, sizeof(result->unknown8));
-		std::memcpy(&result->unknown6C, asset->unknown8 + 0x48, sizeof(result->unknown6C));
-		std::memcpy(&result->unknown70, asset->unknown8 + 0x4C, sizeof(result->unknown70));
-		result->unknown74 = 1024.0f; // TODO: stock value, no JUP field
-		std::memcpy(result->unknown78, asset->unknown8 + 0x50, sizeof(result->unknown78));
+		std::ranges::fill(result->unknown50, 0.0331048f); // TODO: stock T10 values, no JUP field
+		result->unknown68 = 1000.0f;
+		result->unknown6C = asset->unknown50;
+		result->unknown70 = asset->unknown54;
+		result->unknown74 = 1024.0f;
+		std::memcpy(result->unknown78, asset->unknown58, sizeof(result->unknown78));
+		result->unknownDC = asset->unknownBC;
+		result->unknownE0 = asset->unknownC0;
+		std::memcpy(result->unknownE2, asset->unknownC1, sizeof(result->unknownE2));
+		std::memcpy(result->unknownE8, asset->unknownC8, sizeof(result->unknownE8));
 
 		for (auto i = 0u; i < std::size(asset->images); i++)
 		{
@@ -339,6 +351,11 @@ namespace zonetool::jup::converter::t10::fxworld
 			}
 		}
 
+		target::Material* convert_material(const Material* source, const bool is_gpu, utils::memory::allocator& allocator)
+		{
+			return source ? name_reference<target::Material>(material::reference_effect_material(source, is_gpu), allocator) : nullptr;
+		}
+
 		void convert_linked_assets(const std::uint16_t jup_type, const ParticleLinkedAssetListDef& src,
 			target::ParticleLinkedAssetListDef& dst, utils::memory::allocator& allocator)
 		{
@@ -364,7 +381,7 @@ namespace zonetool::jup::converter::t10::fxworld
 				case 0x05:
 					for (auto k = 0u; k < 3u; k++)
 					{
-						da.decal.materials[k] = sa.decal.materials[k] ? name_reference<target::Material>(sa.decal.materials[k]->name.value, allocator) : nullptr;
+						da.decal.materials[k] = convert_material(sa.decal.materials[k], false, allocator);
 					}
 					break;
 				case 0x0C:
@@ -372,7 +389,7 @@ namespace zonetool::jup::converter::t10::fxworld
 					da.lightDef = sa.lightDef ? name_reference<target::GfxLightDef>(sa.lightDef->name.value, allocator) : nullptr;
 					break;
 				case 0x0E:
-					da.material = sa.material ? name_reference<target::Material>(sa.material->name.value, allocator) : nullptr;
+					da.material = convert_material(sa.material, false, allocator);
 					break;
 				case 0x11:
 				case 0x21:
@@ -393,6 +410,36 @@ namespace zonetool::jup::converter::t10::fxworld
 			}
 		}
 
+		bool is_gpu_emitter(const ParticleEmitterDef& emitter)
+		{
+			for (auto s = 0; emitter.stateDefs && s < emitter.numStates; s++)
+			{
+				for (auto g = 0; emitter.stateDefs[s].moduleGroupDefs && g < 3; g++)
+				{
+					const auto& group = emitter.stateDefs[s].moduleGroupDefs[g];
+					for (auto m = 0; group.moduleDefs && m < group.numModules; m++)
+					{
+						if (group.moduleDefs[m].moduleType == 0x08)
+						{
+							return true;
+						}
+					}
+				}
+			}
+
+			return false;
+		}
+
+		void use_cpu_materials(const std::uint8_t* source, std::uint8_t* converted, utils::memory::allocator& allocator)
+		{
+			const auto& assets = *reinterpret_cast<const ParticleLinkedAssetListDef*>(source + 0x10);
+			auto& converted_assets = *reinterpret_cast<target::ParticleLinkedAssetListDef*>(converted + 0x10);
+			for (auto i = 0; assets.assetList && i < assets.numAssets; i++)
+			{
+				converted_assets.assetList[i].material = convert_material(assets.assetList[i].material, true, allocator);
+			}
+		}
+
 		bool map_jup_module_type(const std::uint16_t jup_type, std::uint16_t& t10_type)
 		{
 			if (jup_type == 0x08 || jup_type == 0x26 || jup_type == 0x27)
@@ -407,6 +454,47 @@ namespace zonetool::jup::converter::t10::fxworld
 			if (jup_type <= 0x2D) { t10_type = static_cast<std::uint16_t>(jup_type + 3); return true; }
 			if (jup_type <= 0x49) { t10_type = static_cast<std::uint16_t>(jup_type + 4); return true; }
 			return false;
+		}
+
+		const std::uint8_t* make_size_uniform(const std::uint16_t jup_type, const std::uint8_t* src, utils::memory::allocator& allocator)
+		{
+			if (!src)
+			{
+				return nullptr;
+			}
+
+			const auto duplicate = [&](const std::size_t size)
+			{
+				auto* copy = allocator.allocate_array<std::uint8_t>(size);
+				std::memcpy(copy, src, size);
+				return copy;
+			};
+
+			switch (jup_type)
+			{
+			case 0x01: // InitAttributes
+			case 0x3C: // SizeLerp
+			{
+				auto* copy = duplicate(jup_type == 0x01 ? 0x90 : 0x30);
+				for (const auto offset : {0x10, 0x20})
+				{
+					auto* size = reinterpret_cast<float*>(copy + offset);
+					size[1] = size[0];
+					size[2] = size[0];
+				}
+				return copy;
+			}
+			case 0x3B: // SizeGraph
+			{
+				auto* copy = duplicate(0x90);
+				auto* curves = reinterpret_cast<ParticleCurveDef*>(copy + 0x10);
+				curves[1] = curves[2] = curves[0];
+				curves[4] = curves[5] = curves[3];
+				return copy;
+			}
+			default:
+				return src;
+			}
 		}
 
 		std::uint8_t* convert_module_data(const std::uint16_t jup_type, const std::uint8_t* src, utils::memory::allocator& allocator)
@@ -439,6 +527,7 @@ namespace zonetool::jup::converter::t10::fxworld
 			{
 				auto* dst = alloc(0x90);
 				std::memcpy(dst, src, 0x70);
+				*reinterpret_cast<float*>(dst + 0x08) = 1.0f;
 				copy_curve(sc(0x70)[0], *reinterpret_cast<target::ParticleCurveDef*>(dst + 0x70), false, allocator);
 				copy_curve(sc(0x70)[1], *reinterpret_cast<target::ParticleCurveDef*>(dst + 0x80), false, allocator);
 				return dst;
@@ -511,6 +600,8 @@ namespace zonetool::jup::converter::t10::fxworld
 			{
 				auto* dst = alloc(0x110);
 				std::memcpy(dst, src, 0x110);
+				*reinterpret_cast<std::uint32_t*>(dst + 0x5C) = 0; // effect class none, TODO: convert classes of maps with a PBG block
+				*reinterpret_cast<float*>(dst + 0xE4) = 1.0f;
 				convert_linked_assets(jup_type, *reinterpret_cast<const ParticleLinkedAssetListDef*>(src + 0x10),
 					*reinterpret_cast<target::ParticleLinkedAssetListDef*>(dst + 0x10), allocator);
 				return dst;
@@ -717,6 +808,11 @@ namespace zonetool::jup::converter::t10::fxworld
 			return out;
 		}
 
+		std::uint32_t convert_emitter_flags(const std::uint32_t flags)
+		{
+			return (flags & 0x7FFFFu) | ((flags >> 1) & 0xFFF80000u);
+		}
+
 		void convert_graph(const ParticleSystemGraph& src, target::ParticleSystemGraph& dst, utils::memory::allocator& allocator)
 		{
 			dst.numUnknown0 = src.numUnknown0;
@@ -834,6 +930,7 @@ namespace zonetool::jup::converter::t10::fxworld
 		std::memcpy(result->unknown48, asset->unknown48, sizeof(result->unknown48));
 		convert_graph(asset->graph, result->graph, allocator);
 
+		const auto vfx_name = xhash_name(asset->name);
 		std::vector<int> kept_emitters;
 		if (asset->emitterDefs && asset->numEmitters > 0)
 		{
@@ -852,7 +949,11 @@ namespace zonetool::jup::converter::t10::fxworld
 						}
 					}
 				}
-				if (!is_volumetric)
+				if (is_volumetric)
+				{
+					ZONETOOL_WARNING("vfx \"%s\": volumetric emitter %i is not converted", vfx_name.data(), i);
+				}
+				else
 				{
 					kept_emitters.push_back(i);
 				}
@@ -896,7 +997,7 @@ namespace zonetool::jup::converter::t10::fxworld
 				std::memcpy(dpb + 0x5C, seb + 0x6C, 4); // gravityOptions/instanceAction/instancePool
 
 				auto has_light = false;
-				auto had_compute = false;
+				const auto had_compute = is_gpu_emitter(se);
 				if (se.stateDefs && se.numStates > 0)
 				{
 					de.stateDefs = allocator.allocate_array<target::ParticleStateDef>(se.numStates);
@@ -926,7 +1027,6 @@ namespace zonetool::jup::converter::t10::fxworld
 									const auto& sm = sg.moduleDefs[m];
 									if (sm.moduleType == 0x08)
 									{
-										had_compute = true;
 										continue;
 									}
 									if (sm.moduleType == 0x0C || sm.moduleType == 0x0D)
@@ -937,13 +1037,26 @@ namespace zonetool::jup::converter::t10::fxworld
 									std::uint16_t t10_type{};
 									if (!map_jup_module_type(sm.moduleType, t10_type))
 									{
+										ZONETOOL_WARNING("vfx \"%s\": particle module 0x%X is not converted", vfx_name.data(), sm.moduleType);
 										continue;
 									}
 
-									auto* mdata = convert_module_data(sm.moduleType, sm.moduleData, allocator);
+									const auto* source_data = sm.moduleData;
+									if (ds.elementType == target::PARTICLE_ELEMENT_TYPE_MODEL)
+									{
+										source_data = make_size_uniform(sm.moduleType, source_data, allocator); // t10 scales models per axis (0x855C0D0)
+									}
+
+									auto* mdata = convert_module_data(sm.moduleType, source_data, allocator);
 									if (!mdata)
 									{
+										ZONETOOL_WARNING("vfx \"%s\": particle module 0x%X has no data converter", vfx_name.data(), sm.moduleType);
 										continue;
+									}
+
+									if (had_compute && sm.moduleType == 0x0E)
+									{
+										use_cpu_materials(sm.moduleData, mdata, allocator);
 									}
 
 									target::ParticleModuleDef dm{};
@@ -973,9 +1086,11 @@ namespace zonetool::jup::converter::t10::fxworld
 
 				if (had_compute)
 				{
+					ZONETOOL_WARNING("vfx \"%s\": GPU emitter %i becomes a CPU emitter", vfx_name.data(), kept_emitters[out_i]);
 					eflags &= ~0x10000000u;
 				}
-				*reinterpret_cast<unsigned int*>(deb + 0x40) = eflags;
+				*reinterpret_cast<unsigned int*>(deb + 0x40) = convert_emitter_flags(eflags);
+				dp->unknown60 = se.unknown95;
 				*reinterpret_cast<std::uint64_t*>(dpb + 0x50) = convert_data_flags(se.m_dataFlags, has_light);
 
 				de.numUnknown50 = se.numUnknown98;

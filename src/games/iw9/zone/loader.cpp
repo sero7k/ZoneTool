@@ -132,7 +132,7 @@ namespace zonetool::iw9
 				for (auto i = 0; i < list.count; i++)
 				{
 					reader.read_string(strings[i]);
-					ids[i] = strings[i] ? SL_GetString(strings[i]) : 0;
+					ids[i] = strings[i] ? SL_GetString(decrypt_script_string(strings[i]).data()) : 0;
 				}
 			}
 			reader.pop_stream();

@@ -17,4 +17,5 @@ namespace zonetool::s2::converter::h1::gfximage
 	bool dump_used(const std::string& name);
 	std::optional<std::string> dump_native_used(const std::string& name);
 	bool is_srgb_image(const std::string& name);
+	void finish();
 }

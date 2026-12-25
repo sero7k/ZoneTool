@@ -26,6 +26,12 @@ namespace zonetool::iw6::converter::h1
 		removed_csv_rows.insert(std::format("{},{}", type, name));
 	}
 
+	void remove_source_csv_rows(const std::string_view type, const std::string_view name)
+	{
+		remove_csv_row(type, name);
+		remove_csv_row(type, std::format(",{}", name));
+	}
+
 	void update_csv_rows(const std::string& zone_name)
 	{
 		if (csv_rows.empty() && removed_csv_rows.empty())

@@ -1,0 +1,542 @@
+#include <std_include.hpp>
+#include "map_script.hpp"
+#include "../mapents.hpp"
+#include "../mapents/entities.hpp"
+#include "../sound.hpp"
+
+namespace zonetool::t7::converter::h1::scripts::map_script
+{
+	namespace
+	{
+		constexpr auto emitter_functions = R"(
+loop_sound( alias, origin )
+{
+    ent = spawn( "script_origin", origin );
+    ent playloopsound( alias );
+    ent willneverchange();
+}
+
+random_sound( alias, origin, wait_min, wait_max, range )
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        wait( randomfloatrange( wait_min, wait_max ) );
+
+        if ( !isdefined( level.players ) )
+            continue;
+
+        foreach ( player in level.players )
+        {
+            if ( distancesquared( player.origin, origin ) < range * range )
+            {
+                playsoundatpos( origin, alias );
+                break;
+            }
+        }
+    }
+}
+)";
+
+		constexpr auto scene_functions = R"(
+play_scene( moving )
+{
+    delay = 0;
+
+    if ( isdefined( self.script_delay_min ) )
+        delay = float( self.script_delay_min );
+
+    if ( isdefined( self.script_delay_max ) && float( self.script_delay_max ) > delay )
+        delay += randomfloat( float( self.script_delay_max ) - delay );
+
+    if ( delay > 0 )
+    {
+        self hide();
+        wait( delay );
+        self show();
+    }
+
+    if ( moving )
+    {
+        self notsolid();
+        self scriptmodelplayanimdeltamotion( self.script_noteworthy );
+    }
+    else
+        self scriptmodelplayanim( self.script_noteworthy );
+
+    self thread play_scene_sounds();
+    self play_scene_effects();
+}
+
+play_effect( effect, tag, time, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        playfxontag( level._effect[effect], self, tag );
+    }
+}
+
+play_effect_for_time( effect, tag, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        playfxontag( level._effect[effect], self, tag );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        stopfxontag( level._effect[effect], self, tag );
+    }
+}
+
+play_exploder( id, time )
+{
+    wait( max( 0.05, time ) );
+    common_scripts\_exploder::exploder( id );
+}
+
+play_exploder_for( id, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        common_scripts\_exploder::exploder( id );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        common_scripts\_exploder::stop_exploder_proc( id );
+        common_scripts\_exploder::deactivate_clientside_exploder( id );
+    }
+}
+
+play_endless_effect( effect, tag )
+{
+    if ( isdefined( level.players ) )
+    {
+        foreach ( player in level.players )
+            self thread play_effect_for( effect, tag, player );
+    }
+
+    for (;;)
+    {
+        level waittill( "connected", player );
+        self thread play_effect_for( effect, tag, player );
+    }
+}
+
+play_effect_for( effect, tag, player )
+{
+    player endon( "disconnect" );
+    player waittill( "spawned_player" );
+    playfxontagforclients( level._effect[effect], self, tag, player );
+}
+
+sound_origin( tag )
+{
+    ent = spawn( "script_origin", self.origin );
+
+    if ( tag == "" )
+        ent linkto( self );
+    else
+        ent linkto( self, tag, ( 0, 0, 0 ), ( 0, 0, 0 ) );
+
+    return ent;
+}
+
+play_loop_sound( alias, tag, time )
+{
+    ent = self sound_origin( tag );
+
+    if ( time > 0 )
+        wait( time );
+
+    ent playloopsound( alias );
+}
+
+play_loop_sound_for( alias, tag, time, seconds, period )
+{
+    ent = self sound_origin( tag );
+
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        ent playloopsound( alias );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        ent stoploopsound();
+    }
+}
+
+play_sound( alias, tag, time, period )
+{
+    ent = self sound_origin( tag );
+
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        ent playsoundonmovingent( alias );
+    }
+}
+
+play_script_sound( alias, origin, time, seconds )
+{
+    wait( time );
+    ent = spawn( "script_origin", origin );
+    ent playloopsound( alias );
+    wait( seconds );
+    ent stoploopsound();
+    wait( 0.05 );
+    ent delete();
+}
+)";
+
+		constexpr auto rotate_function = R"(
+rotate_object()
+{
+    axis = "yaw";
+    angle = 36000;
+    seconds = 1200;
+    start_angles = self.angles;
+
+    if ( isdefined( self.script_noteworthy ) )
+        axis = self.script_noteworthy;
+
+    if ( isdefined( self.script_duration ) && float( self.script_duration ) != 0 )
+        seconds = float( self.script_duration ) * 100;
+
+    if ( seconds < 0 )
+    {
+        angle *= -1;
+        seconds *= -1;
+    }
+
+    for (;;)
+    {
+        if ( axis == "roll" )
+            self rotateroll( angle, seconds );
+        else if ( axis == "pitch" )
+            self rotatepitch( angle, seconds );
+        else
+            self rotateyaw( angle, seconds );
+
+        self waittill( "rotatedone" );
+        self.angles = start_angles;
+    }
+}
+)";
+
+		constexpr auto bump_functions = R"(
+watch_bump( alias )
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.bump_trigger ) )
+            player thread play_bump( self, alias );
+    }
+}
+
+play_bump( trigger, alias )
+{
+    self endon( "disconnect" );
+    self.bump_trigger = trigger;
+    self playsound( alias );
+
+    while ( self istouching( trigger ) && maps\mp\_utility::isreallyalive( self ) )
+        wait( 0.1 );
+
+    self.bump_trigger = undefined;
+}
+)";
+
+		constexpr auto out_of_bounds_functions = R"(
+watch_out_of_bounds()
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.out_of_bounds ) && maps\mp\_utility::isreallyalive( player ) )
+            player thread count_out_of_bounds( self );
+    }
+}
+
+count_out_of_bounds( trigger )
+{
+    self endon( "disconnect" );
+    level endon( "game_ended" );
+    self notify( "out_of_bounds" );
+    self.out_of_bounds = 1;
+
+    if ( !isdefined( self.out_of_bounds_time ) )
+        self.out_of_bounds_time = 3;
+
+    timer = self maps\mp\gametypes\_hud_util::createtimer( "objective", 1.4 );
+    timer maps\mp\gametypes\_hud_util::setpoint( "CENTER", "CENTER", 0, -80 );
+    timer settimer( self.out_of_bounds_time );
+
+    while ( self.out_of_bounds_time > 0 && self istouching( trigger ) && maps\mp\_utility::isreallyalive( self ) )
+    {
+        wait( 0.05 );
+        self.out_of_bounds_time = self.out_of_bounds_time - 0.05;
+    }
+
+    timer maps\mp\gametypes\_hud_util::destroyelem();
+    self.out_of_bounds = undefined;
+
+    if ( self.out_of_bounds_time > 0 )
+    {
+        self thread forget_out_of_bounds();
+        return;
+    }
+
+    self.out_of_bounds_time = undefined;
+    self maps\mp\_utility::_suicide();
+}
+
+forget_out_of_bounds()
+{
+    self endon( "disconnect" );
+    self endon( "out_of_bounds" );
+    wait( 3 );
+    self.out_of_bounds_time = undefined;
+}
+)";
+
+		constexpr auto water_functions = R"(
+watch_water()
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.in_water ) && maps\mp\_utility::isreallyalive( player ) )
+            player thread stay_in_water( self );
+    }
+}
+
+stay_in_water( water )
+{
+    self endon( "disconnect" );
+    self.in_water = 1;
+    slow = 0;
+    breath = 13;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( water ) )
+    {
+        deep = ispointinvolume( self.origin + ( 0, 0, 32 ), water );
+
+        if ( deep != slow )
+        {
+            slow = deep;
+            self set_water_speed( slow );
+        }
+
+        if ( !ispointinvolume( self geteye(), water ) )
+            breath = 13;
+        else if ( breath > 0 )
+            breath -= 0.1;
+        else
+        {
+            breath = 1;
+            radiusdamage( self.origin + anglestoforward( self.angles ) * 5, 1, 20, 20, undefined, "MOD_TRIGGER_HURT" );
+        }
+
+        wait( 0.1 );
+    }
+
+    self.in_water = undefined;
+
+    if ( slow )
+        self set_water_speed( 0 );
+}
+
+set_water_speed( slow )
+{
+    if ( slow )
+        self.movespeedscaler = 0.7 * level.baseplayermovescale;
+    else
+        self.movespeedscaler = level.baseplayermovescale;
+
+    self maps\mp\gametypes\_weapons::updatemovespeedscale();
+}
+)";
+
+		std::string make_switch(const std::string& name, const std::string& cases)
+		{
+			return std::format("\n{}()\n{{\n{}}}\n", name, cases.empty() ? "" : "    switch ( self.script_noteworthy )\n    {\n" + cases + "    }\n");
+		}
+
+		std::string make_threads(const std::string& targetname, const std::string& call)
+		{
+			return std::format("\n    foreach ( ent in getentarray( \"{}\", \"targetname\" ) )\n        ent thread {};\n", targetname, call);
+		}
+
+		std::string gsc_vector(const std::array<float, 3>& v)
+		{
+			return std::format("( {:.1f}, {:.1f}, {:.1f} )", v[0], v[1], v[2]);
+		}
+
+		float read_float(const std::string* text, const float fallback)
+		{
+			return text ? std::strtof(text->data(), nullptr) : fallback;
+		}
+
+		std::string make_line(const std::string& name, const std::array<float, 3>& start, const std::array<float, 3>& end, const float range)
+		{
+			const auto length = std::hypot(end[0] - start[0], end[1] - start[1], end[2] - start[2]);
+			const auto count = std::max(1, static_cast<int>(std::ceil(length / std::max(range * 0.5f, 1.0f))));
+			std::string body;
+			for (auto i = 0; i < count; i++)
+			{
+				std::array<float, 3> point{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					point[axis] = std::lerp(start[axis], end[axis], (static_cast<float>(i) + 0.5f) / static_cast<float>(count));
+				}
+
+				body += std::format("    loop_sound( \"{}\", {} );\n", name, gsc_vector(point));
+			}
+
+			return body;
+		}
+	}
+
+	std::string make_emitters(const map_source& source)
+	{
+		std::string body;
+		std::map<std::pair<std::string, bool>, std::optional<sound::played_sound>> known;
+		for (const auto& ent : mapents::read_source(source))
+		{
+			const auto* alias = ent.get("script_sound");
+			const auto line = ent.is("script_label", "line_emitter") && ent.get("targetOrigin");
+			const auto random = ent.is("script_label", "random");
+			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
+			{
+				continue;
+			}
+
+			if (ent.get("script_string") || ent.is("script_int", "0"))
+			{
+				ZONETOOL_WARNING("sound \"%s\" at %s waits for a script notify, it plays from the start", alias->data(), ent.get("origin")->data());
+			}
+
+			const auto [entry, inserted] = known.try_emplace({*alias, !random});
+			if (inserted)
+			{
+				entry->second = sound::use(*alias, !random);
+			}
+
+			const auto& played = entry->second;
+			if (!played)
+			{
+				continue;
+			}
+
+			const auto origin = mapents::read_vector(ent.get("origin"));
+			if (line)
+			{
+				body += make_line(played->name, origin, mapents::read_vector(ent.get("targetOrigin")), played->range);
+			}
+			else if (played->loop)
+			{
+				body += std::format("    loop_sound( \"{}\", {} );\n", played->name, gsc_vector(origin));
+			}
+			else
+			{
+				const auto wait_min = std::max(0.05f, read_float(ent.get("script_wait_min"), 1.0f));
+				const auto wait_max = std::max(wait_min + 0.05f, read_float(ent.get("script_wait_max"), 3.0f));
+				body += std::format("    thread random_sound( \"{}\", {}, {:.2f}, {:.2f}, {:.0f} );\n", played->name, gsc_vector(origin), wait_min, wait_max,
+					played->range);
+			}
+		}
+
+		return body;
+	}
+
+	std::string make_sound_script(const std::string& emitters)
+	{
+		return "main()\n{\n" + emitters + "}\n" + emitter_functions;
+	}
+
+	std::string make(const std::string& map, const map_features& features, const std::vector<std::string>& sounds)
+	{
+		const auto& scenes = features.scenes;
+		std::string script = "main()\n{\n";
+		for (const auto& anim : scenes.anims)
+		{
+			script += std::format("    precachempanim( \"{}\" );\n", anim);
+		}
+
+		for (const auto& name : sounds)
+		{
+			script += std::format("    precachesound( \"{}\" );\n", name);
+		}
+
+		script += std::format("    maps\\createart\\{0}_art::main();\n    maps\\mp\\{0}_fx::main();\n    maps\\mp\\_load::main();\n", map);
+		if (!features.compass.empty())
+		{
+			script += std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", features.compass);
+		}
+
+		script += "    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n";
+		for (const auto& effect : scenes.effects)
+		{
+			script += std::format("    level._effect[\"{0}\"] = loadfx( \"{0}\" );\n", effect);
+		}
+
+		if (!features.emitters.empty())
+		{
+			script += std::format("    maps\\mp\\{}_sound::main();\n", map);
+		}
+
+		std::string functions;
+		if (!scenes.anims.empty())
+		{
+			script += make_threads(mapents::scene_name, "play_scene( 0 )") + make_threads(mapents::moving_scene_name, "play_scene( 1 )");
+			functions += scene_functions + make_switch("play_scene_effects", scenes.effect_cases) + make_switch("play_scene_sounds", scenes.sound_cases);
+		}
+
+		if (features.destructibles)
+		{
+			script += std::format("    maps\\mp\\{}_destructibles::main();\n", map);
+		}
+
+		if (features.rotating_objects)
+		{
+			script += make_threads("rotating_object", "rotate_object()");
+			functions += rotate_function;
+		}
+
+		if (!features.bumps.empty())
+		{
+			script += "\n    foreach ( ent in getentarray( \"audio_bump_trigger\", \"targetname\" ) )\n    {\n";
+			for (const auto& bump : features.bumps)
+			{
+				script += std::format("        if ( isdefined( ent.script_sound ) && ent.script_sound == \"{}\" )\n            ent thread watch_bump( \"{}\" );\n",
+					bump.trigger, bump.sound);
+			}
+
+			script += "    }\n";
+			functions += bump_functions;
+		}
+
+		if (features.out_of_bounds)
+		{
+			script += make_threads(mapents::out_of_bounds_name, "watch_out_of_bounds()");
+			functions += out_of_bounds_functions;
+		}
+
+		if (features.water)
+		{
+			script += make_threads(mapents::water_name, "watch_water()");
+			functions += water_functions;
+		}
+
+		return script + "}\n" + functions;
+	}
+}

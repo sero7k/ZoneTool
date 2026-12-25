@@ -27,31 +27,6 @@ namespace zonetool::jup::converter::t10::xmodel
 			return names;
 		}
 
-		std::uint64_t* convert_bone_names(const unsigned int* names, const std::size_t count, unsigned int& unresolved,
-			utils::memory::allocator& allocator)
-		{
-			if (!names || !count)
-			{
-				return nullptr;
-			}
-
-			const auto result = allocator.allocate_array<std::uint64_t>(count);
-			for (auto i = 0u; i < count; i++)
-			{
-				const auto& known = known_bone_names();
-				if (const auto name = known.find(names[i]); name != known.end())
-				{
-					result[i] = bone_hash_64(name->second);
-					continue;
-				}
-
-				result[i] = bone_hash_64(std::format("#{:08x}", names[i]));
-				unresolved++;
-			}
-
-			return result;
-		}
-
 		template <typename T>
 		T* copy_array(const T* source, const std::size_t count, utils::memory::allocator& allocator)
 		{
@@ -87,9 +62,14 @@ namespace zonetool::jup::converter::t10::xmodel
 				ZONETOOL_WARNING("xmodel \"%s\": %u skeleton unknown8 entries have no T10 conversion", name.data(), skeleton->numUnknown8);
 			}
 
-			if (skeleton->proceduralBones || skeleton->dynamicBones)
+			if (skeleton->proceduralBones)
 			{
-				ZONETOOL_WARNING("xmodel \"%s\": procedural and dynamic bones have no T10 conversion", name.data());
+				ZONETOOL_WARNING("xmodel \"%s\": procedural bones have no T10 conversion", name.data());
+			}
+
+			if (skeleton->dynamicBones)
+			{
+				result->dynamicBones = name_reference<target::XAnimDynamicBones>(skeleton->dynamicBones->name.value, allocator);
 			}
 
 			auto unresolved = 0u;
@@ -163,7 +143,7 @@ namespace zonetool::jup::converter::t10::xmodel
 			{
 				if (asset->materialHandles[i])
 				{
-					result[i] = name_reference<target::Material>(asset->materialHandles[i]->name.value, allocator);
+					result[i] = name_reference<target::Material>(material::reference_model_material(asset->materialHandles[i]), allocator);
 				}
 			}
 
@@ -266,6 +246,31 @@ namespace zonetool::jup::converter::t10::xmodel
 		}
 
 		return hash;
+	}
+
+	std::uint64_t* convert_bone_names(const unsigned int* names, const std::size_t count, unsigned int& unresolved,
+		utils::memory::allocator& allocator)
+	{
+		if (!names || !count)
+		{
+			return nullptr;
+		}
+
+		const auto result = allocator.allocate_array<std::uint64_t>(count);
+		for (auto i = 0u; i < count; i++)
+		{
+			const auto& known = known_bone_names();
+			if (const auto name = known.find(names[i]); name != known.end())
+			{
+				result[i] = bone_hash_64(name->second);
+				continue;
+			}
+
+			result[i] = bone_hash_64(std::format("#{:08x}", names[i]));
+			unresolved++;
+		}
+
+		return result;
 	}
 
 	target::XModel* reference(const XModel* asset, utils::memory::allocator& allocator)

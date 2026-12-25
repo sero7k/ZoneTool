@@ -67,7 +67,9 @@ namespace zonetool::h1
 							const auto constant = reinterpret_cast<float*>(&cbt->__data__[cbt->__offset_data__[o]]); \
 							for (auto j = 0; j < 4; j++) \
 							{ \
-								constant[j] = mat->constantTable[o].literal[j]; \
+								auto& literal = mat->constantTable[o].literal[j]; \
+								literal = std::isnan(literal) ? constant[j] : literal; \
+								constant[j] = literal; \
 							} \
 						} \
 
@@ -76,6 +78,26 @@ namespace zonetool::h1
 					COPY_CONSTANT_TABLE_VALUES(dsData, dsOffsetData);
 					COPY_CONSTANT_TABLE_VALUES(psData, psOffsetData);
 				}
+			}
+		}
+
+		void remove_unused_state_bits(Material* material, const MaterialTechniqueSet* techset)
+		{
+			auto used_count = 0;
+			for (auto i = 0; i < MaterialTechniqueType::TECHNIQUE_COUNT; i++)
+			{
+				if (material->stateBitsEntry[i] != 0xFF)
+				{
+					const auto pass_count = techset->techniques[i] ? techset->techniques[i]->hdr.passCount : 1;
+					used_count = std::max(used_count, material->stateBitsEntry[i] + pass_count);
+				}
+			}
+
+			if (used_count && used_count < material->stateBitsCount)
+			{
+				ZONETOOL_INFO("Material %s has %u statebits but only %i are used, removing unused statebits.", material->name,
+					material->stateBitsCount, used_count);
+				material->stateBitsCount = static_cast<unsigned char>(used_count);
 			}
 		}
 
@@ -348,12 +370,6 @@ namespace zonetool::h1
 			ZONETOOL_FATAL("Material %s is referencing more statebit entries than it has!", mat->name);
 		}
 
-		if (max_state_index < mat->stateBitsCount - 1)
-		{
-			ZONETOOL_INFO("Material %s has %u statebits but only %u are used, removing unused statebits.", mat->name, mat->stateBitsCount, max_state_index + 1);
-			mat->stateBitsCount = static_cast<unsigned char>(max_state_index + 1);
-		}
-
 		fixup_statebits_from_stateflags(mat);
 
 		return mat;
@@ -429,6 +445,10 @@ namespace zonetool::h1
 		if (data->techniqueSet)
 		{
 			zone->add_asset_of_type(ASSET_TYPE_TECHNIQUE_SET, data->techniqueSet->name);
+			if (const auto techset = zone->find_asset(ASSET_TYPE_TECHNIQUE_SET, data->techniqueSet->name))
+			{
+				remove_unused_state_bits(data, static_cast<MaterialTechniqueSet*>(techset->pointer()));
+			}
 		}
 
 		for (auto i = 0; i < data->textureCount; i++)

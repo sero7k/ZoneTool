@@ -9,6 +9,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <nmmintrin.h>
+#include <numeric>
 
 namespace utils::umbra
 {
@@ -276,7 +278,7 @@ namespace utils::umbra
 			}
 		}
 
-		int run_generator(const std::string& command_line, const std::string& output_path, std::string& error)
+		int run_generator(const std::string& command_line, const std::string& output_path, std::string& error, const log_callback& log)
 		{
 			SECURITY_ATTRIBUTES inheritable{};
 			inheritable.nLength = sizeof(inheritable);
@@ -310,7 +312,12 @@ namespace utils::umbra
 				return -1;
 			}
 
-			WaitForSingleObject(process.hProcess, INFINITE);
+			constexpr DWORD heartbeat_ms = 60000;
+			auto minutes = 0;
+			while (WaitForSingleObject(process.hProcess, heartbeat_ms) == WAIT_TIMEOUT)
+			{
+				log("still generating, " + std::to_string(++minutes) + " min elapsed");
+			}
 			DWORD exit_code = static_cast<DWORD>(-1);
 			GetExitCodeProcess(process.hProcess, &exit_code);
 			CloseHandle(process.hThread);
@@ -449,7 +456,7 @@ namespace utils::umbra
 		DeleteFileA(tome_path.c_str());
 
 		const auto started = std::chrono::steady_clock::now();
-		const auto exit_code = run_generator(command, output_path, result.error);
+		const auto exit_code = run_generator(command, output_path, result.error, log);
 		result.generation_seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 
 		forward_lines(output_path, log);
@@ -623,6 +630,97 @@ namespace utils::umbra
 		return ids;
 	}
 
+	bool add_user_ids(std::vector<unsigned char>& data, const std::vector<std::uint32_t>& user_ids, const std::uint32_t host_user_id)
+	{
+		auto ids = read_user_ids(data.data(), data.size());
+		const auto host = std::find(ids.begin(), ids.end(), host_user_id);
+		if (host == ids.end())
+		{
+			return false;
+		}
+
+		tome_header header{};
+		std::memcpy(&header, data.data(), sizeof(header));
+
+		std::vector<std::uint32_t> starts(header.m_numObjects + 1u);
+		if (header.m_userIDStarts)
+		{
+			std::memcpy(starts.data(), data.data() + header.m_userIDStarts, starts.size() * 4);
+		}
+		else
+		{
+			std::iota(starts.begin(), starts.end(), 0u);
+			header.m_userIDStarts = (header.m_size + 15) & ~15u;
+			header.m_size = header.m_userIDStarts + static_cast<std::uint32_t>(starts.size()) * 4;
+		}
+		const auto host_end = std::upper_bound(starts.begin(), starts.end(), static_cast<std::uint32_t>(host - ids.begin()));
+		ids.insert(ids.begin() + *host_end, user_ids.begin(), user_ids.end());
+		for (auto start = host_end; start != starts.end(); ++start)
+		{
+			*start += static_cast<std::uint32_t>(user_ids.size());
+		}
+
+		header.m_userIDs = (header.m_size + 15) & ~15u;
+		header.m_size = (header.m_userIDs + static_cast<std::uint32_t>(ids.size()) * 4 + 15) & ~15u;
+
+		auto patched = data;
+		patched.resize(header.m_size);
+		std::memcpy(patched.data(), &header, sizeof(header));
+		std::memcpy(patched.data() + header.m_userIDStarts, starts.data(), starts.size() * 4);
+		std::memcpy(patched.data() + header.m_userIDs, ids.data(), ids.size() * 4);
+
+		auto crc = 0xFFFFFFFFu;
+		for (std::size_t offset = offsetof(tome_header, m_size); offset < patched.size(); offset += 4)
+		{
+			std::uint32_t value;
+			std::memcpy(&value, patched.data() + offset, 4);
+			crc = _mm_crc32_u32(crc, value);
+		}
+		crc = ~crc;
+		std::memcpy(patched.data() + offsetof(tome_header, m_crc32), &crc, 4);
+
+		std::string reason;
+		if (!is_tome_accepted_by_iw7(patched.data(), patched.size(), reason))
+		{
+			return false;
+		}
+		data = std::move(patched);
+		return true;
+	}
+
+	std::uint32_t max_user_ids_per_object(const unsigned char* data, const std::size_t size)
+	{
+		tome_header header{};
+		if (size < sizeof(header))
+		{
+			return 0;
+		}
+
+		std::memcpy(&header, data, sizeof(header));
+		if (header.m_numObjects <= 0)
+		{
+			return 0;
+		}
+		if (!header.m_userIDStarts)
+		{
+			return 1;
+		}
+		if (header.m_userIDStarts + (header.m_numObjects + 1ull) * 4 > size)
+		{
+			return 0;
+		}
+
+		std::vector<std::uint32_t> starts(header.m_numObjects + 1u);
+		std::memcpy(starts.data(), data + header.m_userIDStarts, starts.size() * 4);
+
+		std::uint32_t longest = 0;
+		for (std::size_t i = 1; i < starts.size(); i++)
+		{
+			longest = std::max(longest, starts[i] - starts[i - 1]);
+		}
+		return longest;
+	}
+
 	bool is_tome_accepted_by_iw7(const unsigned char* data, const std::size_t size, std::string& reason)
 	{
 		if (!data || size < 12)
@@ -649,6 +747,12 @@ namespace utils::umbra
 		if (tome_size > size)
 		{
 			reason = "m_size " + std::to_string(tome_size) + " exceeds the buffer (" + std::to_string(size) + ")";
+			return false;
+		}
+		const auto user_ids = max_user_ids_per_object(data, tome_size);
+		if (user_ids > 0x1000) // stack buffer (sub_1405FAA30)
+		{
+			reason = "an object has " + std::to_string(user_ids) + " user IDs, the limit is 4096";
 			return false;
 		}
 		return true;

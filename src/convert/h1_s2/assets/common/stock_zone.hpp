@@ -21,4 +21,5 @@ namespace zonetool::h1::converter::s2::stock_zone
 	const s2_zone& common_zone();
 	bool is_stock_asset(zonetool::s2::XAssetType type, const char* name);
 	const std::unordered_map<std::string, std::string>& common_rawfiles();
+	const std::unordered_set<std::string>& common_scripts();
 }

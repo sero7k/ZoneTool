@@ -42,7 +42,9 @@ namespace zonetool::jup::converter::t10::comworld
 		void convert_light(const ComPrimaryLight& light, target::ComPrimaryLight& result)
 		{
 			std::memcpy(result.unknown20, light.unknown8, sizeof(result.unknown20));
-			result.intensity = (light.type == 2 || light.type == 3) ? light.intensity * 0.001f : light.intensity;
+			const auto is_local = light.type == 2 || light.type == 3;
+			const auto bulb_radius = std::max(light.bulbRadius, 1.0f);
+			result.intensity = is_local ? light.intensity / (bulb_radius * bulb_radius) : light.intensity;
 			std::memcpy(result.colorLinearSrgb, light.colorLinearSrgb, sizeof(result.colorLinearSrgb));
 			std::memcpy(result.dir, light.dir, sizeof(result.dir));
 			std::memcpy(result.up, light.up, sizeof(result.up));
@@ -69,7 +71,7 @@ namespace zonetool::jup::converter::t10::comworld
 			result.unknownC4 = light.unknownA8;
 			result.rotationLimit = light.rotationLimit;
 			result.translationLimit = light.translationLimit;
-			result.unknownD0 = light.type == 2 || light.type == 3 ? 1.0f : 0.0f;
+			result.unknownD0 = is_local ? 1.0f : 0.0f;
 			result.lightStateIndex = light.lightStateIndex;
 			result.type = light.type;
 			result.canUseShadowMap = light.canUseShadowMap;

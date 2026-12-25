@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "game_files.hpp"
 
+#include <shared_mutex>
 #include <utils/io.hpp>
 
 namespace zonetool::game_files
@@ -14,17 +15,87 @@ namespace zonetool::game_files
 			return path.extension() == extension;
 		}
 
+		struct handle_cache
+		{
+			std::shared_mutex mutex;
+			std::unordered_map<std::wstring, HANDLE> handles;
+
+			~handle_cache()
+			{
+				this->clear();
+			}
+
+			void clear()
+			{
+				std::unique_lock lock(this->mutex);
+				for (const auto& [_, handle] : this->handles)
+				{
+					CloseHandle(handle);
+				}
+				this->handles.clear();
+			}
+
+			HANDLE get(const std::filesystem::path& path)
+			{
+				const auto key = path.wstring();
+				{
+					std::shared_lock lock(this->mutex);
+					if (const auto it = this->handles.find(key); it != this->handles.end())
+					{
+						return it->second;
+					}
+				}
+
+				const auto handle = CreateFileW(key.c_str(), GENERIC_READ,
+					FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+					FILE_ATTRIBUTE_NORMAL, nullptr);
+				if (handle == INVALID_HANDLE_VALUE)
+				{
+					return INVALID_HANDLE_VALUE;
+				}
+
+				std::unique_lock lock(this->mutex);
+				const auto [it, inserted] = this->handles.emplace(key, handle);
+				if (!inserted)
+				{
+					CloseHandle(handle);
+				}
+				return it->second;
+			}
+		};
+
+		handle_cache read_handles;
+
 		bool read_disk(const std::filesystem::path& path, const std::uint64_t offset, const std::size_t size, void* buffer)
 		{
-			std::ifstream stream(path, std::ios::binary);
-			if (!stream)
+			const auto handle = read_handles.get(path);
+			if (handle == INVALID_HANDLE_VALUE)
 			{
 				return false;
 			}
 
-			stream.seekg(static_cast<std::streamoff>(offset));
-			stream.read(static_cast<char*>(buffer), static_cast<std::streamsize>(size));
-			return static_cast<std::size_t>(stream.gcount()) == size;
+			auto* dst = static_cast<std::uint8_t*>(buffer);
+			auto remaining = size;
+			auto pos = offset;
+			while (remaining > 0)
+			{
+				const auto chunk = static_cast<DWORD>(std::min<std::size_t>(remaining, 0x7FFFF000u));
+				OVERLAPPED overlapped{};
+				overlapped.Offset = static_cast<DWORD>(pos & 0xFFFFFFFFu);
+				overlapped.OffsetHigh = static_cast<DWORD>(pos >> 32);
+
+				DWORD bytes_read = 0;
+				if (!ReadFile(handle, dst, chunk, &bytes_read, &overlapped) || bytes_read == 0)
+				{
+					return false;
+				}
+
+				dst += bytes_read;
+				pos += bytes_read;
+				remaining -= bytes_read;
+			}
+
+			return true;
 		}
 
 		class folder_source final : public source
@@ -84,18 +155,62 @@ namespace zonetool::game_files
 		};
 	}
 
+	namespace
+	{
+		std::filesystem::path usermaps_folder = "usermaps";
+
+		std::optional<std::filesystem::path> find_usermap_zone(const std::filesystem::path& file_name)
+		{
+			const auto& usermaps = usermaps_folder;
+			std::error_code error;
+			if (!std::filesystem::is_directory(usermaps, error))
+			{
+				return {};
+			}
+
+			auto map = file_name.stem().string();
+			constexpr std::string_view load_suffix = "_load";
+			if (map.ends_with(load_suffix))
+			{
+				map.resize(map.size() - load_suffix.size());
+			}
+
+			if (const auto direct = usermaps / map / file_name; std::filesystem::is_regular_file(direct, error))
+			{
+				return std::filesystem::absolute(direct);
+			}
+
+			for (const auto& folder : std::filesystem::directory_iterator(usermaps, error))
+			{
+				if (const auto path = folder.path() / file_name; folder.is_directory(error) && std::filesystem::is_regular_file(path, error))
+				{
+					return std::filesystem::absolute(path);
+				}
+			}
+
+			return {};
+		}
+	}
+
 	std::unique_ptr<source> open_folder(const std::filesystem::path& folder)
 	{
 		return std::make_unique<folder_source>(folder);
 	}
 
+	void set_usermaps_folder(const std::filesystem::path& folder)
+	{
+		usermaps_folder = folder;
+	}
+
 	void set(std::unique_ptr<source> source)
 	{
+		read_handles.clear();
 		current_source = std::move(source);
 	}
 
 	std::unique_ptr<source> exchange(std::unique_ptr<source> source)
 	{
+		read_handles.clear();
 		return std::exchange(current_source, std::move(source));
 	}
 
@@ -134,6 +249,11 @@ namespace zonetool::game_files
 			{
 				return get().path(entry);
 			}
+		}
+
+		if (const auto usermap = find_usermap_zone(file_name))
+		{
+			return usermap;
 		}
 
 		if (std::filesystem::is_regular_file(file_name))

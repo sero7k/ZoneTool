@@ -141,6 +141,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 					}
 					break;
 				case PARTICLE_MODULE_INIT_MODEL:
+				case PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH:
 					if (asset.model)
 					{
 						converted.model = allocator.allocate<target::XModel>();
@@ -157,6 +158,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 					}
 					break;
 				case PARTICLE_MODULE_INIT_LIGHT_OMNI:
+				case PARTICLE_MODULE_INIT_LIGHT_SPOT:
 					if (asset.lightDef)
 					{
 						converted.lightDef = allocator.allocate<target::GfxLightDef>();
@@ -164,7 +166,12 @@ namespace zonetool::iw7::converter::iw8::vfx
 						lightdef::dump(asset.lightDef);
 					}
 					break;
+				case PARTICLE_MODULE_INIT_SOUND:
+					converted.sound = asset.sound;
+					break;
 				case PARTICLE_MODULE_INIT_RUNNER:
+				case PARTICLE_MODULE_TEST_AGE:
+				case PARTICLE_MODULE_TEST_BIRTH:
 				case PARTICLE_MODULE_TEST_DEATH:
 				case PARTICLE_MODULE_TEST_IMPACT:
 					converted.particleSystem = convert_child_system(asset.particleSystem, allocator);
@@ -220,6 +227,24 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return std::cbrt(pi * (outer * outer - inner * inner) * height);
 		}
 
+		float ellipsoid_volume_cube_root(const ParticleModuleInitSpawnShapeEllipsoid& ellipsoid)
+		{
+			const auto pi = std::numbers::pi_v<float>;
+			const auto& inner = ellipsoid.m_radiusMin.v;
+			const auto& outer = ellipsoid.m_radiusMax.v;
+
+			if (ellipsoid.m_spawnFlags & PARTICLE_SPAWN_ONLY_ON_SURFACE)
+			{
+				const auto p = 1.6075f; // Thomsen surface approximation
+				const auto x = std::pow(outer[0], p);
+				const auto y = std::pow(outer[1], p);
+				const auto z = std::pow(outer[2], p);
+				return std::cbrt(4.0f * pi * std::pow((x * y + x * z + y * z) / 3.0f, 1.0f / p));
+			}
+
+			return std::cbrt(4.0f / 3.0f * pi * std::abs(outer[0] * outer[1] * outer[2] - inner[0] * inner[1] * inner[2]));
+		}
+
 		template <typename T, typename S>
 		void convert_spawn_shape(const S& shape, T& result, const target::ParticleModuleType type)
 		{
@@ -249,7 +274,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return !(module.moduleData.moduleBase.m_flags & PARTICLE_MODULE_FLAG_DISABLED);
 		}
 
-		std::optional<target::ParticleModuleType> convert_module_data(const ParticleModuleDef& module, const bool lit,
+		std::optional<target::ParticleModuleType> convert_module_data(const ParticleModuleDef& module,
 			target::ParticleModuleTypeDef& result, utils::memory::allocator& allocator)
 		{
 			const auto& data = module.moduleData;
@@ -285,6 +310,72 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.initAttributes.m_velocityMax = convert_float4(attributes.m_velocityMax);
 				return target::PARTICLE_MODULE_INIT_ATTRIBUTES;
 			}
+			case PARTICLE_MODULE_INIT_BEAM:
+			{
+				const auto& beam = data.initBeam;
+				auto& converted = result.initBeam;
+				converted.m_beamFlags = static_cast<target::ParticleModuleInitBeamFlags>(beam.m_beamFlags);
+				converted.m_splitDistance = beam.m_splitDistance;
+				converted.m_startPos = convert_float4(beam.m_startPos);
+				converted.m_endPos = convert_float4(beam.m_endPos);
+				converted.m_offset = convert_float4(beam.m_offset);
+				converted.m_curvePoint1 = convert_float4(beam.m_curvePoint1);
+				converted.m_curvePoint2 = convert_float4(beam.m_curvePoint2);
+				converted.m_scrollRateUV = beam.m_scrollRateUV;
+				converted.m_scrollRateSpiralGraph = beam.m_scrollRateSpiralGraph;
+				converted.m_spiralRepeatDistance = beam.m_spiralRepeatDistance;
+				convert_linked_assets(beam.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_BEAM;
+			}
+			case PARTICLE_MODULE_INIT_GEO_TRAIL:
+			{
+				const auto& trail = data.initGeoTrail;
+				auto& converted = result.initGeoTrail;
+				converted.m_numPointsMax = trail.m_numPointsMax;
+				converted.m_splitDistance = trail.m_splitDistance;
+				converted.m_splitAngle = trail.m_splitAngle;
+				converted.m_centerOffset = trail.m_centerOffset;
+				converted.m_numSheets = trail.m_numSheets;
+				converted.m_fadeInDistance = trail.m_fadeInDistance;
+				converted.m_fadeOutDistance = trail.m_fadeOutDistance;
+				converted.m_tileDistance = trail.m_tileDistance;
+				converted.m_tileOffset = convert_range(trail.m_tileOffset);
+				converted.m_scrollTime = trail.m_scrollTime;
+				converted.m_useLocalVelocity = trail.m_useLocalVelocity;
+				converted.m_useVerticalTexture = trail.m_useVerticalTexture;
+				converted.m_cameraFacing = trail.m_cameraFacing;
+				converted.m_fixLeadingEdge = trail.m_fixLeadingEdge;
+				converted.m_clampUVs = trail.m_clampUVs;
+				return target::PARTICLE_MODULE_INIT_GEO_TRAIL;
+			}
+			case PARTICLE_MODULE_INIT_LIGHT_SPOT:
+			{
+				const auto& spot = data.initLightSpot;
+				auto& converted = result.initLightSpot;
+				converted.m_fovOuter = spot.m_fovOuter;
+				converted.m_fovInner = spot.m_fovInner;
+				converted.m_bulbRadius = spot.m_bulbRadius;
+				converted.m_bulbLength = spot.m_bulbLength;
+				converted.m_distanceFalloff = 1.0f;
+				converted.m_fovCollimation = 1.5708f; // stock value
+				converted.m_brightness = spot.m_brightness;
+				converted.m_intensityUV = spot.m_intensityUV;
+				converted.m_intensityIR = spot.m_intensityIR;
+				converted.m_shadowSoftness = spot.m_shadowSoftness;
+				converted.m_shadowBias = spot.m_shadowBias;
+				converted.m_shadowArea = spot.m_shadowArea;
+				converted.m_shadowNearPlane = spot.m_shadowNearPlane;
+				converted.m_toneMappingScaleFactor = spot.m_toneMappingScaleFactor;
+				converted.m_disableVolumetric = spot.m_disableVolumetric;
+				converted.m_disableShadowMap = spot.m_disableShadowMap;
+				converted.m_disableDynamicShadows = spot.m_disableDynamicShadows;
+				converted.m_scriptScale = true;
+				convert_linked_assets(spot.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_LIGHT_SPOT;
+			}
+			case PARTICLE_MODULE_INIT_SOUND:
+				convert_linked_assets(data.initSound.m_linkedAssetList, module.moduleType, result.initSound.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_SOUND;
 			case PARTICLE_MODULE_INIT_CAMERA_OFFSET:
 				return target::PARTICLE_MODULE_INIT_CAMERA_OFFSET;
 			case PARTICLE_MODULE_INIT_FLARE:
@@ -341,18 +432,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 				for (auto i = 0; data.initMaterial.m_linkedAssetList.assetList && i < data.initMaterial.m_linkedAssetList.numAssets; i++)
 				{
 					const auto mat = data.initMaterial.m_linkedAssetList.assetList[i].material;
-					material::dump_sprite(mat, lit);
-					if (const auto feather = material::get_zfeather_parms(mat))
-					{
-						result.initMaterial.m_materialData.featureEnabledFlags |= 0x10;
-						std::memcpy(result.initMaterial.m_materialData.featherParms0, feather->data(),
-							sizeof(result.initMaterial.m_materialData.featherParms0));
-					}
-					if (const auto eye_offset = material::get_eye_offset_parms(mat))
-					{
-						std::memcpy(result.initMaterial.m_materialData.eyeOffsetParms, eye_offset->data(),
-							sizeof(result.initMaterial.m_materialData.eyeOffsetParms));
-					}
+					material::dump_effect(mat);
 				}
 				return target::PARTICLE_MODULE_INIT_MATERIAL;
 			}
@@ -454,6 +534,36 @@ namespace zonetool::iw7::converter::iw8::vfx
 				converted.m_directionQuat = convert_float4(cylinder.m_directionQuat);
 				fill_constant_curves(converted.m_curves, allocator);
 				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_CYLINDER;
+			}
+			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID:
+			{
+				const auto& ellipsoid = data.initSpawnShapeEllipsoid;
+				auto& converted = result.initSpawnShapeEllipsoid;
+				convert_spawn_shape(ellipsoid, converted, target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID);
+				converted.m_volumeCubeRoot = ellipsoid_volume_cube_root(ellipsoid);
+				converted.m_offset = std::bit_cast<target::float4>(ellipsoid.m_pad);
+				converted.m_radiusMin = convert_float4(ellipsoid.m_radiusMin);
+				converted.m_radiusMax = convert_float4(ellipsoid.m_radiusMax);
+				fill_constant_curves(converted.m_curves, allocator);
+				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID;
+			}
+			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH:
+			{
+				const auto& mesh = data.initSpawnShapeMesh;
+				auto& converted = result.initSpawnShapeMesh;
+				convert_spawn_shape(mesh, converted, target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH);
+				converted.m_volumeCubeRoot = mesh.m_volumeCubeRoot;
+				converted.m_offset = converted.m_calculationOffset;
+				convert_linked_assets(mesh.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				converted.m_numMeshAssets = mesh.m_meshAssetData ? mesh.m_numMeshAssets : 0;
+				converted.m_meshAssetData = allocator.allocate_array<target::ParticleSpawnMeshAssetDef>(converted.m_numMeshAssets);
+				for (auto i = 0u; i < converted.m_numMeshAssets; i++)
+				{
+					converted.m_meshAssetData[i].m_numVertsTotal = mesh.m_meshAssetData[i].m_numVertsTotal;
+					converted.m_meshAssetData[i].m_numTrisTotal = mesh.m_meshAssetData[i].m_numTrisTotal;
+				}
+				fill_constant_curves(converted.m_curves, allocator);
+				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH;
 			}
 			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_SPHERE:
 			{
@@ -559,18 +669,38 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.velocityGraph.m_velocityBegin = convert_float4(data.velocityGraph.m_velocityBegin);
 				result.velocityGraph.m_velocityEnd = convert_float4(data.velocityGraph.m_velocityEnd);
 				return target::PARTICLE_MODULE_VELOCITY_GRAPH;
+			case PARTICLE_MODULE_TEST_AGE:
+				convert_test(data.testAge, module.moduleType, result.testAge, allocator);
+				result.testAge.m_age = data.testAge.m_age;
+				return target::PARTICLE_MODULE_TEST_AGE;
+			case PARTICLE_MODULE_TEST_BIRTH:
+				convert_test(data.testBirth, module.moduleType, result.testBirth, allocator);
+				return target::PARTICLE_MODULE_TEST_BIRTH;
 			case PARTICLE_MODULE_TEST_DEATH:
 				convert_test(data.testDeath, module.moduleType, result.testDeath, allocator);
 				return target::PARTICLE_MODULE_TEST_DEATH;
 			case PARTICLE_MODULE_TEST_IMPACT:
 				convert_test(data.testImpact, module.moduleType, result.testImpact, allocator);
 				return target::PARTICLE_MODULE_TEST_IMPACT;
+			case PARTICLE_MODULE_EMISSIVE_GRAPH:
+				result.emissiveGraph.firstCurve = true;
+				fill_constant_curves(result.emissiveGraph.m_curves, allocator);
+				for (auto i = 0; i < 2; i++)
+				{
+					auto* curves = result.emissiveGraph.m_curves + i * 5;
+					for (auto channel = 0; channel < 3; channel++)
+					{
+						curves[channel].scale = 1.0f;
+					}
+					curves[3] = convert_curve(data.emissiveGraph.m_curves[i], allocator);
+				}
+				return target::PARTICLE_MODULE_EMISSIVE_GRAPH;
 			default:
 				return {};
 			}
 		}
 
-		void convert_group(const ParticleModuleGroupDef& group, const bool lit, target::ParticleModuleGroupDef& result,
+		void convert_group(const ParticleModuleGroupDef& group, target::ParticleModuleGroupDef& result,
 			dropped_modules& dropped, utils::memory::allocator& allocator)
 		{
 			result.disabled = group.disabled;
@@ -580,7 +710,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 			{
 				const auto& module = group.moduleDefs[i];
 				auto& converted = result.moduleDefs[result.numModules];
-				const auto type = convert_module_data(module, lit, converted.moduleData, allocator);
+				const auto type = convert_module_data(module, converted.moduleData, allocator);
 				if (!type)
 				{
 					dropped.insert(module.moduleType);
@@ -664,6 +794,70 @@ namespace zonetool::iw7::converter::iw8::vfx
 			}
 		}
 
+		void square_curve(target::ParticleCurveDef& curve)
+		{
+			curve.scale = curve.scale > 0.0f ? curve.scale * curve.scale : 0.0f;
+			for (auto i = 0; curve.controlPoints && i < curve.numControlPoints; i++)
+			{
+				const auto v = curve.controlPoints[i].value;
+				curve.controlPoints[i].value = v > 0.0f ? v * v : 0.0f;
+			}
+		}
+
+		target::ParticleModuleDef* find_module(target::ParticleStateDef& state, const target::ParticleModuleType type)
+		{
+			for (auto i = 0; i < 3; i++)
+			{
+				auto& group = state.moduleGroupDefs[i];
+				for (auto j = 0; j < group.numModules; j++)
+				{
+					if (group.moduleDefs[j].moduleType == type)
+					{
+						return &group.moduleDefs[j];
+					}
+				}
+			}
+
+			return nullptr;
+		}
+
+		template <typename Predicate>
+		bool uses_material(const ParticleStateDef& state, Predicate&& predicate)
+		{
+			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
+			{
+				const auto& group = state.moduleGroupDefs[i];
+				for (auto j = 0; group.moduleDefs && j < group.numModules; j++)
+				{
+					const auto& module = group.moduleDefs[j];
+					if (module.moduleType != PARTICLE_MODULE_INIT_MATERIAL)
+					{
+						continue;
+					}
+
+					const auto& list = module.moduleData.initMaterial.m_linkedAssetList;
+					for (auto k = 0; list.assetList && k < list.numAssets; k++)
+					{
+						if (predicate(list.assetList[k].material))
+						{
+							return true;
+						}
+					}
+				}
+			}
+
+			return false;
+		}
+
+		void square_intensity(target::ParticleStateDef& state)
+		{
+			if (auto* intensity = find_module(state, target::PARTICLE_MODULE_INTENSITY_GRAPH))
+			{
+				square_curve(intensity->moduleData.intensityGraph.m_curves[0]);
+				square_curve(intensity->moduleData.intensityGraph.m_curves[1]);
+			}
+		}
+
 		void convert_state(const ParticleStateDef& state, target::ParticleStateDef& result, dropped_modules& dropped,
 			utils::memory::allocator& allocator)
 		{
@@ -673,12 +867,16 @@ namespace zonetool::iw7::converter::iw8::vfx
 
 			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
 			{
-				convert_group(state.moduleGroupDefs[i], state.flags & PARTICLE_STATE_DEF_FLAG_GPU_LIGHTING, result.moduleGroupDefs[i], dropped, allocator);
+				convert_group(state.moduleGroupDefs[i], result.moduleGroupDefs[i], dropped, allocator);
 			}
 
-			if (state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_OMNI)
+			if (state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_OMNI || state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_SPOT)
 			{
 				scale_light_intensity(result, 1.0f / 56.0f); // stock iw7 / iw8 omni intensity
+			}
+			else if (uses_material(state, material::is_native_effect))
+			{
+				square_intensity(result);
 			}
 
 			if (has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_SIZE_GRAPH; }))
@@ -691,7 +889,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.flags &= ~static_cast<unsigned long long>(target::PARTICLE_STATE_DEF_FLAG_HAS_SPAWN_SHAPE);
 			}
 
-			if (!has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_INIT_SOUND; })) // TODO: convert the IW7 sound module
+			if (!has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_INIT_SOUND; }))
 			{
 				result.flags &= ~static_cast<unsigned long long>(target::PARTICLE_STATE_DEF_FLAG_PLAY_SOUNDS);
 			}
@@ -701,6 +899,12 @@ namespace zonetool::iw7::converter::iw8::vfx
 		{
 			for (auto i = 0; i < emitter.numStates; i++)
 			{
+				const auto type = emitter.stateDefs[i].elementType;
+				if (type == target::PARTICLE_ELEMENT_TYPE_BEAM || type == target::PARTICLE_ELEMENT_TYPE_GEO_TRAIL)
+				{
+					return true;
+				}
+
 				if (emitter.stateDefs[i].flags & (target::PARTICLE_STATE_DEF_FLAG_HAS_EMISSIVE | target::PARTICLE_STATE_DEF_FLAG_HAS_INTENSITY
 					| target::PARTICLE_STATE_DEF_FLAG_HAS_LIGHTING_FRACTION))
 				{
@@ -818,20 +1022,6 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return false;
 		}
 
-		bool has_unconverted_element(const ParticleEmitterDef& emitter) // TODO: convert the beam, geo trail and spot light modules
-		{
-			for (auto i = 0; emitter.stateDefs && i < emitter.numStates; i++)
-			{
-				const auto type = emitter.stateDefs[i].elementType;
-				if (type == PARTICLE_ELEMENT_TYPE_BEAM || type == PARTICLE_ELEMENT_TYPE_GEO_TRAIL || type == PARTICLE_ELEMENT_TYPE_LIGHT_SPOT)
-				{
-					return true;
-				}
-			}
-
-			return false;
-		}
-
 		target::ParticleSystemDef* convert(const ParticleSystemDef* asset, utils::memory::allocator& allocator)
 		{
 			const auto result = allocator.allocate<target::ParticleSystemDef>();
@@ -850,6 +1040,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 
 			const auto num_emitters = asset->emitterDefs ? asset->numEmitters : 0;
 			std::vector<int> emitter_index(num_emitters, -1);
+
 			dropped_modules dropped;
 
 			result->emitterDefs = allocator.allocate_array<target::ParticleEmitterDef>(num_emitters);
@@ -858,12 +1049,6 @@ namespace zonetool::iw7::converter::iw8::vfx
 				if (has_cloud_state(asset->emitterDefs[i]))
 				{
 					ZONETOOL_WARNING("VFX \"%s\": emitter %d is a cloud emitter, IW8 has no cloud element, dropped", asset->name, i);
-					continue;
-				}
-
-				if (has_unconverted_element(asset->emitterDefs[i]))
-				{
-					ZONETOOL_WARNING("VFX \"%s\": emitter %d has an element without an IW8 conversion, dropped", asset->name, i);
 					continue;
 				}
 

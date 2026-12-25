@@ -1252,6 +1252,11 @@ namespace zonetool::h1
 					}
 
 					std::optional<DirectX::ScratchImage> compressed;
+					if (DirectX::IsCompressed(format) && (meta.width % 4 != 0 || meta.height % 4 != 0))
+					{
+						compressed = std::move(mips);
+					}
+					else
 					{
 						const timing::scoped_bucket b(g_img_acc, "packed_write:compress");
 						const auto compress_flags = (format == DXGI_FORMAT_BC7_UNORM && !utils::flags::has_flag("bc7_slow"))
@@ -1268,7 +1273,7 @@ namespace zonetool::h1
 					utils::memory::allocator allocator;
 					auto* image = convert(source, allocator);
 					image->name = name.data();
-					image->imageFormat = format;
+					image->imageFormat = compressed->GetMetadata().format;
 					image->mapType = zonetool::iw7::MAPTYPE_2D;
 					image->semantic = semantic;
 					std::memset(image->streams, 0, sizeof(image->streams));
@@ -1278,7 +1283,12 @@ namespace zonetool::h1
 					{
 						const auto max_dim = std::max(compressed->GetMetadata().width, compressed->GetMetadata().height);
 						std::size_t stream0_mip = 0;
-						while ((max_dim >> stream0_mip) > 128 && stream0_mip < 3 && stream0_mip + 1 < mip_levels)
+						const auto& top = compressed->GetMetadata();
+						const auto block_aligned = [&](const std::size_t mip)
+						{
+							return !DirectX::IsCompressed(top.format) || (((top.width >> mip) % 4) == 0 && ((top.height >> mip) % 4) == 0);
+						};
+						while ((max_dim >> stream0_mip) > 128 && stream0_mip < 3 && stream0_mip + 1 < mip_levels && block_aligned(stream0_mip + 1))
 						{
 							stream0_mip++;
 						}
@@ -1974,6 +1984,50 @@ namespace zonetool::h1
 				write.close();
 
 				ZONETOOL_INFO("Scaled sky cubemap \"%s\" by %g", asset->name, scale);
+			}
+
+			bool dump_clut(Clut* asset, const std::string& name)
+			{
+				if (!asset || !asset->pixels)
+				{
+					return false;
+				}
+
+				const auto texels = asset->width * asset->height * asset->depth;
+				const auto edge = static_cast<unsigned int>(std::lround(std::cbrt(static_cast<double>(texels))));
+				if (!edge || edge * edge * edge != texels)
+				{
+					ZONETOOL_WARNING("clut \"%s\" (%ux%ux%u) is not a cube", asset->name, asset->width, asset->height, asset->depth);
+					return false;
+				}
+
+				zonetool::iw7::GfxImage image{};
+				image.imageFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
+				image.flags = zonetool::iw7::IMG_DISK_FLAG_NOPICMIP | zonetool::iw7::IMG_DISK_FLAG_NOMIPMAPS | zonetool::iw7::IMG_DISK_FLAG_CLAMP_U
+					| zonetool::iw7::IMG_DISK_FLAG_CLAMP_V | zonetool::iw7::IMG_DISK_FLAG_MAPTYPE_3D;
+				image.mapType = zonetool::iw7::MAPTYPE_3D;
+				image.semantic = zonetool::iw7::TS_COLOR_MAP;
+				image.category = zonetool::iw7::IMG_CATEGORY_LOAD_FROM_FILE;
+				image.width = static_cast<unsigned short>(edge);
+				image.height = static_cast<unsigned short>(edge);
+				image.depth = static_cast<unsigned short>(edge);
+				image.numElements = 1;
+				image.levelCount = 1;
+				image.dataLen1 = 4 * texels;
+				image.dataLen2 = image.dataLen1;
+				image.pixelData = asset->pixels;
+				image.name = name.data();
+
+				assetmanager::dumper write;
+				if (!write.open("images\\"s + clean_name(name) + ".iw7Image"))
+				{
+					return false;
+				}
+				write.dump_single(&image);
+				write.dump_string(image.name);
+				write.dump_array(image.pixelData, image.dataLen1);
+				write.close();
+				return true;
 			}
 		}
 	}

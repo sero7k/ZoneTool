@@ -11,6 +11,8 @@ namespace zonetool::iw7
 {
 	namespace map_ents_builder
 	{
+		PhysicsAsset* generate_physics_asset(const char* name, const char* body_name, utils::memory::allocator& allocator,
+			std::uint32_t body_quality_crc = 0x7923E35Cu); // PBQ_Dynamic
 		std::string fix_entity_model_references(const std::string& source, const std::vector<clip_collision::bounds>& cmodel_bounds,
 			const MapTriggers& triggers);
 		std::string add_default_entities(const std::string& source, const clip_collision::bounds* world);

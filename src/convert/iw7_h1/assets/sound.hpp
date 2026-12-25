@@ -12,7 +12,9 @@ namespace zonetool::iw7::converter::h1::sound
 		unsigned char secondary_priority;
 	};
 
+	bool exists(const std::string& name);
 	bool dump_used(const std::string& name, const voice_limit* limit = nullptr);
-	std::optional<std::string> map_ambience();
+	std::vector<std::string> channel_buses();
+	float average_length(const std::string& name);
 	void finish();
 }

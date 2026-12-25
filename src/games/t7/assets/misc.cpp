@@ -93,11 +93,11 @@ namespace zonetool::t7
 			if (const auto def = reader.read_single(field, 7))
 			{
 				reader.read_string(def->name);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material28);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material30);
-				reader.read_asset(ASSET_TYPE_MATERIAL, def->material38);
-				reader.read_string(def->string40);
-				reader.read_string(def->string48);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->material);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->materialCracked);
+				reader.read_asset(ASSET_TYPE_MATERIAL, def->materialShard);
+				reader.read_string(def->crackSound);
+				reader.read_string(def->shatterSound);
 				reader.read_string(def->string50);
 				reader.read_asset(ASSET_TYPE_FX, def->fx58);
 				reader.read_asset(ASSET_TYPE_FX, def->fx60);
@@ -624,7 +624,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->entryCount; i++)
 			{
 				auto& entry = entries[i];
-				reader.read_string(entry.unknown0);
+				reader.read_string(entry.mapName);
 				reader.read_string(entry.unknown10[0]);
 				reader.read_string(entry.unknown10[1]);
 				reader.read_string(entry.unknown10[2]);
@@ -634,8 +634,8 @@ namespace zonetool::t7
 				reader.read_string(entry.unknown40[0]);
 				reader.read_string(entry.unknown40[1]);
 				reader.read_string(entry.unknown40[2]);
-				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown58);
-				reader.read_string(entry.unknown60);
+				reader.read_asset(ASSET_TYPE_IMAGE, entry.previewImage);
+				reader.read_string(entry.loadingImage);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown68);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown70);
 				reader.read_string(entry.unknown80[0]);
@@ -847,8 +847,8 @@ namespace zonetool::t7
 	void snd_driver_globals::read(auto& reader, SndDriverGlobals* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_stream(asset->unknown10, 3, 0x9C, asset->unknown10Count);
-		reader.read_stream(asset->unknown20, 3, 0x84, asset->unknown20Count);
+		reader.read_array(asset->volumeGroups, 3, asset->volumeGroupCount);
+		reader.read_array(asset->curves, 3, asset->curveCount);
 		reader.read_stream(asset->unknown30, 3, 0x60, asset->unknown30Count);
 		reader.read_stream(asset->unknown40, 3, 0x44, asset->unknown40Count);
 		reader.read_stream(asset->unknown50, 3, 0x498, asset->unknown50Count);
@@ -914,6 +914,28 @@ namespace zonetool::t7
 		reader.read_asset(ASSET_TYPE_ENTITYSOUNDIMPACTS, asset->entitySound18);
 	}
 
+	void zbarrier::read(auto& reader, ZBarrierDef* asset)
+	{
+		reader.read_string(asset->name);
+		reader.read_script_string(asset->zombieTauntAnimState);
+		reader.read_script_string(asset->zombieReachThroughAnimState);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->collisionModel);
+		for (auto& board : asset->boards)
+		{
+			reader.read_asset(ASSET_TYPE_XMODEL, board.boardModel);
+			reader.read_asset(ASSET_TYPE_XMODEL, board.alternateBoardModel);
+			reader.read_asset(ASSET_TYPE_XMODEL, board.upgradedBoardModel);
+			reader.read_string(board.tearAnim);
+			reader.read_string(board.boardAnim);
+			for (auto& effect : board.repairFx)
+			{
+				reader.read_asset(ASSET_TYPE_FX, effect);
+			}
+			reader.read_script_string(board.zombieTearAnimState);
+			reader.read_script_string(board.zombieTearAnimSubState);
+		}
+	}
+
 	void scriptbundle::read(auto& reader, ScriptBundle* asset)
 	{
 		reader.read_string(asset->name);
@@ -937,7 +959,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->glassCount; i++)
 			{
 				read_glass_def(reader, glasses[i].def);
-				reader.read_stream(glasses[i].unknown48, 3, 8, glasses[i].unknown48Count);
+				reader.read_array(glasses[i].verts, 3, glasses[i].vertCount);
 			}
 		}
 
@@ -1037,6 +1059,8 @@ namespace zonetool::t7
 	template void entitysoundimpacts::read(zone_script_writer&, EntitySoundImpacts*);
 	template void impact_sound::read(zone_reader&, SoundsImpactTable*);
 	template void impact_sound::read(zone_script_writer&, SoundsImpactTable*);
+	template void zbarrier::read(zone_reader&, ZBarrierDef*);
+	template void zbarrier::read(zone_script_writer&, ZBarrierDef*);
 	template void scriptbundle::read(zone_reader&, ScriptBundle*);
 	template void scriptbundle::read(zone_script_writer&, ScriptBundle*);
 	template void glasses::read(zone_reader&, Glasses*);

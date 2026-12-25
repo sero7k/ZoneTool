@@ -24,6 +24,7 @@ namespace zonetool
 		std::vector<std::uint8_t> unread_blocks;
 		std::vector<std::uint8_t> reserved_blocks;
 		std::vector<std::uint8_t> inherited_blocks; // push keeps the current block
+		std::vector<std::uint8_t> heap_blocks; // an open heap replaces these blocks
 		std::size_t asset_alignment = 3;
 		bool untagged_offsets = true;
 		std::size_t pop_alignment = 15;
@@ -73,6 +74,21 @@ namespace zonetool
 		std::size_t remaining() const;
 		std::uint8_t current_block_index() const;
 		std::size_t block_position(std::uint8_t block) const;
+		std::size_t block_extent(std::uint8_t block) const;
+		void track_preload_walk(std::size_t position = 0);
+		std::size_t preload_walk_position() const;
+
+		void push_heap(std::size_t size);
+		void pop_heap();
+		bool is_heap_block() const;
+		bool has_heap() const;
+
+		void skip(std::size_t size);
+		std::size_t stream_depth() const;
+		void recover(std::size_t remaining, std::size_t stream_depth);
+
+		void defer_error(std::string error);
+		void throw_deferred_error();
 
 		void read_raw(void* destination, std::size_t size);
 		void* read_bytes(std::size_t size);
@@ -314,6 +330,14 @@ namespace zonetool
 			std::size_t position;
 			std::size_t base;
 			std::size_t largest_alignment;
+			std::size_t extent;
+		};
+
+		struct heap
+		{
+			std::uint8_t* memory;
+			std::size_t size;
+			std::size_t position;
 		};
 
 		std::string_view data_;
@@ -338,6 +362,9 @@ namespace zonetool
 		std::vector<deferred_offset> deferred_offsets_;
 		std::vector<std::size_t> string_positions_;
 		std::unordered_set<const void*> inserted_;
+		std::vector<heap> heaps_;
+		std::size_t preload_walk_position_{};
+		std::string deferred_error_;
 
 		template <typename T>
 		static void** field_address(T*& field)
@@ -346,6 +373,8 @@ namespace zonetool
 		}
 
 		block& current_block();
+		heap* current_heap();
+		bool in_preload_walk_stream() const;
 		bool is_unread_block() const;
 		bool is_reserved_block() const;
 		zone_offset split_offset(const void* pointer) const;

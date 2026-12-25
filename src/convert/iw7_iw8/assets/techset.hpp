@@ -1,43 +1,9 @@
 #pragma once
 
+#include <utils/cryptography.hpp>
+
 namespace zonetool::iw7::converter::iw8::techset
 {
-	enum generated_techset : std::uint8_t
-	{
-		GENERATED_TECHSET_WORLD,
-		GENERATED_TECHSET_STATIC_MODEL,
-		GENERATED_TECHSET_SKY,
-		GENERATED_TECHSET_BRUSH_MODEL,
-		GENERATED_TECHSET_COUNT,
-	};
-
-	enum generated_blend : std::uint8_t
-	{
-		GENERATED_BLEND_OPAQUE,
-		GENERATED_BLEND_ALPHA,
-		GENERATED_BLEND_ADD,
-		GENERATED_BLEND_MULTIPLY,
-	};
-
-	struct generated_variant
-	{
-		generated_techset techset;
-		generated_blend blend = GENERATED_BLEND_OPAQUE;
-		bool lit = true;
-		bool exposure_compensated = false;
-		bool uv_anim = false;
-		bool water = false;
-		bool h1_ocean = false;
-		bool h1_ocean_foam = false;
-		bool effect = false;
-		bool near_fade = false;
-		bool vertex_color = false;
-		bool alpha_test = false;
-		bool two_sided = false;
-		bool visible = true;
-		bool casts_shadow = true;
-	};
-
 	struct technique_definition
 	{
 		zonetool::iw8::MaterialTechniqueType type;
@@ -49,20 +15,26 @@ namespace zonetool::iw7::converter::iw8::techset
 		std::uint64_t custom_buffer_flags;
 		unsigned char precompiled_index;
 		zonetool::iw8::GfxStateBits state_bits;
-		std::vector<zonetool::iw8::MaterialShaderArgument> args;
+		std::vector<zonetool::iw8::MaterialShaderArgument> args; // object arguments first
 		std::vector<unsigned char> vertex_decls;
+		unsigned char prim_arg_count;
+		unsigned char object_arg_count;
+		std::vector<unsigned char> input_elements;
 	};
 
-	inline constexpr unsigned char h1_ocean_constant_base = 0xE7;
-	inline constexpr unsigned short h1_ocean_constant_row = 9;
-	inline constexpr std::array<std::uint32_t, 17> h1_ocean_constant_hashes
+	zonetool::iw8::MaterialPixelShader* make_empty_pixel_shader(utils::memory::allocator& allocator);
+	zonetool::iw8::MaterialTechnique* make_technique(const technique_definition& definition, const std::string& suffix,
+		zonetool::iw8::MaterialVertexShader* vertex_shader, zonetool::iw8::MaterialPixelShader* pixel_shader, utils::memory::allocator& allocator);
+
+	template <typename Shader>
+	Shader* make_shader(const std::string& program, utils::memory::allocator& allocator)
 	{
-		105790181u, 1033475292u, 1053693182u, 1069609438u, 1192193178u, 1192193179u, 1668524960u, 1668524961u, 2639530239u,
-		2748500635u, 2855173199u, 3044320614u, 3346571058u, 3348684887u, 3379990750u, 3654906817u, 3754247760u,
-	};
-
-	bool uses_world_vertices(generated_techset techset);
-	std::string get_techset_name(const generated_variant& variant);
-	zonetool::iw8::MaterialGeometryType get_material_type(generated_techset techset);
-	void dump_techset(const generated_variant& variant);
+		auto* shader = allocator.allocate<Shader>();
+		shader->name = allocator.duplicate_string(utils::cryptography::sha1::compute(program, true).substr(0, 32));
+		shader->debugName = shader->name;
+		shader->prog.loadDef.program = allocator.allocate_array<char>(program.size());
+		std::memcpy(shader->prog.loadDef.program, program.data(), program.size());
+		shader->prog.loadDef.programSize = static_cast<unsigned int>(program.size());
+		return shader;
+	}
 }

@@ -62,7 +62,7 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 			}
 		}
 
-		bool has_material_visual(const FxElemType type)
+		bool is_sprite(const FxElemType type)
 		{
 			return type <= FX_ELEM_TYPE_FLARE || type == FX_ELEM_TYPE_CLOUD || type == FX_ELEM_TYPE_SPARK_CLOUD
 				|| type == FX_ELEM_TYPE_SPARK_FOUNTAIN;
@@ -126,7 +126,7 @@ namespace zonetool::s2::converter::h1::fxeffectdef
 			case FX_ELEM_TYPE_SPOT_LIGHT:
 				break;
 			default:
-				result.material = has_material_visual(type) ? reference_material(visual.material, allocator) : nullptr;
+				result.material = is_sprite(type) ? reference_material(visual.material, allocator) : nullptr;
 				break;
 			}
 

@@ -1,0 +1,1149 @@
+#include <std_include.hpp>
+#include "material.hpp"
+#include "techset.hpp"
+#include "shader_join/unlit_surface.hpp"
+#include "shader_join/uv_motion.hpp"
+#include "shader_join/water_flow.hpp"
+#include "shader_join/water_surface.hpp"
+
+#include <iw7_h1/assets/gfximage.hpp>
+#include <iw7_h1/assets/material/state_bits.hpp>
+#include <t7_iw7/include.hpp>
+#include <t7_iw7/forward_surface.hpp>
+#include <t7_iw7/map_common.hpp>
+#include <t7_iw7/shader_eval.hpp>
+#include <t7_iw7/assets/gfximage.hpp>
+#include <t7_iw7/assets/world_material_bake.hpp>
+
+#include <DirectXTex.h>
+#include <d3d11.h>
+#include <utils/cryptography.hpp>
+
+namespace zonetool::t7::converter::h1::material
+{
+	namespace
+	{
+		namespace target = zonetool::h1;
+		namespace stage = zonetool::iw7::converter::h1;
+		namespace shader_eval = zonetool::t7::converter::iw7::shader_eval;
+		namespace forward_surface = zonetool::t7::converter::iw7::forward_surface;
+		namespace bake = zonetool::t7::converter::iw7::world_material::bake;
+		namespace map = zonetool::t7::converter::iw7::map;
+
+		enum binding_type : std::uint32_t
+		{
+			binding_buffer = 0,
+			binding_texture = 2,
+			binding_sampler = 3,
+			binding_structured = 5,
+		};
+
+		constexpr auto resolved_normal = "resolvedNormal";
+		constexpr auto exposed_glow = 0.25f; // a shader without relHDRExposure, as in t7_iw7
+
+		struct source_shader
+		{
+			std::shared_ptr<shader_eval::program> program;
+			std::string bytecode;
+			bool alpha_test;
+			bool emission;
+			bool only_emission;
+			bool alpha_holds_glow;
+			bool unlit; // no light and no debug overrides
+			bool reads_depth; // water, blended over the scene
+			std::optional<std::pair<std::uint32_t, std::uint32_t>> time; // buffer slot, row that the added code reads
+		};
+
+		struct draw
+		{
+			std::uint32_t technique;
+			std::uint32_t targets;
+			bool decal;
+			bool blend;
+			bool forward;
+			bool layered;
+			bool multiplies;
+		};
+
+		struct texture_input
+		{
+			std::string name;
+			const MaterialTextureDef* def;
+		};
+
+		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
+		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
+		std::map<std::string, std::uint32_t> failures;
+		std::map<std::string, std::uint32_t> other_shaders;
+		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
+		std::uint32_t converted_materials;
+		std::uint32_t darkening_decals;
+		std::unordered_map<std::string, bool> dumped_materials;
+
+		std::uint32_t hash_name(const std::string_view name)
+		{
+			std::uint32_t hash = 0;
+			for (const auto c : name)
+			{
+				hash = (static_cast<std::uint8_t>(c) | 0x20) ^ (hash * 33);
+			}
+
+			return hash;
+		}
+
+		const source_shader& get_shader(const MaterialPixelShader* shader)
+		{
+			const auto [entry, inserted] = shaders.try_emplace({shader, shader_join::unlit_blend::opaque});
+			if (inserted)
+			{
+				const auto& data = shader->prog.loadDef;
+				entry->second.program = shader_eval::program::parse(data.program, data.programSize);
+				entry->second.bytecode.assign(reinterpret_cast<const char*>(data.program), data.programSize);
+				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
+			}
+
+			return entry->second;
+		}
+
+		void remove_incomplete_shaders()
+		{
+			std::erase_if(shaders, [](const auto& entry) { return !entry.second.program || entry.second.bytecode.empty(); });
+		}
+
+		shader_join::unlit_blend get_unlit_blend(const MaterialTechnique* technique)
+		{
+			const auto& blend = technique->stateMap->blend[0];
+			const auto scales_color = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
+			if (!blend.rgbOp || blend.rgbDst == D3D11_BLEND_ZERO)
+			{
+				return shader_join::unlit_blend::opaque;
+			}
+
+			if (blend.rgbDst == D3D11_BLEND_ONE)
+			{
+				return scales_color ? shader_join::unlit_blend::additive_alpha : shader_join::unlit_blend::additive;
+			}
+
+			return scales_color ? shader_join::unlit_blend::alpha : shader_join::unlit_blend::premultiplied;
+		}
+
+		bool is_unlit(const Material* asset, const shader_eval::program& program)
+		{
+			return !bake::bo3_template(asset).starts_with("sky") && std::ranges::all_of(program.bindings(), [&](const shader_eval::binding_desc& binding)
+			{
+				return binding.input_type != binding_structured && (binding.input_type != binding_texture || material::find_texture(asset, binding.name));
+			});
+		}
+
+		std::string make_water(const std::string& source, const std::string& vertex, const shader_eval::program& program)
+		{
+			const auto find_slot = [&](const char* name, const std::uint32_t type)
+			{
+				const auto* binding = program.find_binding(name, type);
+				if (!binding)
+				{
+					throw std::runtime_error(std::format("the water shader has no \"{}\"", name));
+				}
+
+				return binding->bind_point;
+			};
+			const auto find_row = [&](const char* buffer, const char* name)
+			{
+				const auto* desc = program.find_cbuffer(buffer);
+				for (auto i = 0u; desc && i < desc->variables.size(); i++)
+				{
+					if (desc->variables[i].name == name)
+					{
+						return desc->variables[i].offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+					}
+				}
+
+				throw std::runtime_error(std::format("the water shader has no constant \"{}\"", name));
+			};
+
+			return shader_join::make_water_surface(source, {find_slot("colorMap", binding_texture), find_slot("controlMap", binding_texture), find_slot("PerSceneConsts", binding_buffer),
+				find_row("PerSceneConsts", "gameTime"), find_row("PerSceneConsts", "eyeOffset"), find_row("$Globals", "shoreUVControl"), find_row("$Globals", "foamMaskScroll01"), find_row("$Globals", "foamMaskScale01"),
+				find_row("$Globals", "controlVar0"), find_row("$Globals", "probeReflectionLevel"), shader_join::reads_world_position(vertex)});
+		}
+
+		const source_shader& get_forward_shader(const Material* asset, const MaterialPixelShader* shader, const MaterialTechnique* technique)
+		{
+			const auto [entry, inserted] = shaders.try_emplace({shader, get_unlit_blend(technique)});
+			if (inserted)
+			{
+				const auto& cut = forward_surface::get(shader->prog.loadDef.program, shader->prog.loadDef.programSize, true);
+				if (cut.bytecode.empty())
+				{
+					const std::string source(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
+					const auto* vertex_shader = technique->drawMethods[1].vertexShader;
+					const auto vertex = vertex_shader && vertex_shader->prog.loadDef.program
+						? std::string(reinterpret_cast<const char*>(vertex_shader->prog.loadDef.program), vertex_shader->prog.loadDef.programSize) : std::string();
+					auto program = shader_eval::program::parse(shader->prog.loadDef.program, shader->prog.loadDef.programSize);
+					if (bake::bo3_template(asset).starts_with("water_shore_flow"))
+					{
+						entry->second.bytecode = make_water(source, vertex, *program);
+						entry->second.program = std::move(program);
+						return entry->second;
+					}
+
+					if (program->find_cbuffer("$Globals") && program->find_binding("rColorRamp", binding_texture))
+					{
+						entry->second.bytecode = shader_join::make_water_volume(source, vertex);
+						entry->second.program = std::move(program);
+						entry->second.reads_depth = true;
+						return entry->second;
+					}
+
+					if (!is_unlit(asset, *program))
+					{
+						shaders.erase(entry);
+						throw std::runtime_error("forward shader: " + cut.reason);
+					}
+
+					entry->second.program = std::move(program);
+					entry->second.bytecode = shader_join::make_unlit_surface(source, get_unlit_blend(technique));
+					entry->second.emission = true;
+					entry->second.only_emission = true;
+					entry->second.unlit = true;
+					return entry->second;
+				}
+
+				entry->second.program = shader_eval::program::parse(cut.bytecode.data(), cut.bytecode.size());
+				entry->second.bytecode.assign(cut.bytecode.begin(), cut.bytecode.end());
+				entry->second.emission = cut.emission;
+				entry->second.only_emission = cut.only_emission;
+				entry->second.alpha_holds_glow = cut.final_alpha;
+				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
+			}
+
+			return entry->second;
+		}
+
+		bool is_srgb(const DXGI_FORMAT format)
+		{
+			return DirectX::IsSRGB(format);
+		}
+
+		DXGI_FORMAT get_h1_format(const DXGI_FORMAT format)
+		{
+			switch (format) // Image_GetCardMemoryAmountForMipLevel (0x1405DCDA0) has no size for the other formats
+			{
+			case DXGI_FORMAT_BC1_UNORM_SRGB:
+				return DXGI_FORMAT_BC1_UNORM;
+			case DXGI_FORMAT_BC2_UNORM_SRGB:
+				return DXGI_FORMAT_BC2_UNORM;
+			case DXGI_FORMAT_BC3_UNORM_SRGB:
+				return DXGI_FORMAT_BC3_UNORM;
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+				return DXGI_FORMAT_BC7_UNORM;
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+				return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case DXGI_FORMAT_BC1_UNORM:
+			case DXGI_FORMAT_BC2_UNORM:
+			case DXGI_FORMAT_BC3_UNORM:
+			case DXGI_FORMAT_BC4_UNORM:
+			case DXGI_FORMAT_BC5_UNORM:
+			case DXGI_FORMAT_BC5_SNORM:
+			case DXGI_FORMAT_BC6H_UF16:
+			case DXGI_FORMAT_BC6H_SF16:
+			case DXGI_FORMAT_BC7_UNORM:
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+			case DXGI_FORMAT_R8_UNORM:
+			case DXGI_FORMAT_R8G8_UNORM:
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+				return format;
+			default:
+				return DXGI_FORMAT_UNKNOWN;
+			}
+		}
+
+		std::string get_image_name(const GfxImage* image)
+		{
+			std::string name = image->name;
+			std::ranges::replace_if(name, [](const char c) { return c == '$' || c == '*' || c == '/' || c == '\\' || c == ':' || c == '|'; }, '_');
+			return "t7_" + name;
+		}
+
+		std::optional<std::string> convert_image(const GfxImage* image)
+		{
+			namespace source_image = zonetool::t7::converter::iw7::gfximage;
+
+			source_image::image_pixels pixels;
+			if (!source_image::get_pixels(image, pixels) || pixels.depth != 1 || pixels.faces != 1)
+			{
+				return {};
+			}
+
+			const auto format = get_h1_format(pixels.format);
+			if (format == DXGI_FORMAT_UNKNOWN)
+			{
+				ZONETOOL_WARNING("Image \"%s\" has format %d, H1 cannot create it", image->name, pixels.format);
+				return {};
+			}
+
+			DirectX::ScratchImage levels;
+			if (FAILED(levels.Initialize2D(format, pixels.width, pixels.height, 1, pixels.levels, DirectX::CP_FLAGS_NONE))
+				|| levels.GetPixelsSize() != pixels.data.size())
+			{
+				ZONETOOL_WARNING("Image \"%s\" (%ux%u, %u levels, format %d) has %zu bytes", image->name, pixels.width, pixels.height, pixels.levels,
+					pixels.format, pixels.data.size());
+				return {};
+			}
+
+			std::memcpy(levels.GetPixels(), pixels.data.data(), pixels.data.size());
+			const auto name = get_image_name(image);
+			return stage::gfximage::write(name, levels, target::TS_2D) ? std::optional(name) : std::nullopt;
+		}
+
+		std::string get_image(const MaterialTextureDef* def)
+		{
+			if (!def || !def->image || !def->image->name || def->image->name[0] == ',')
+			{
+				return def ? "$white" : "$black"; // BO3 draws a missing image white (0x1410C1BF0)
+			}
+
+			const auto [entry, inserted] = images.try_emplace(def->image);
+			if (inserted)
+			{
+				entry->second = convert_image(def->image);
+			}
+
+			return entry->second.value_or("$white");
+		}
+
+		std::uint8_t get_sampler_state(const GfxSamplerState state)
+		{
+			std::uint8_t result = target::SAMPLER_FILTER_ANISO16X | target::SAMPLER_MIPMAP_LINEAR;
+			const auto clamps = [](const std::uint32_t mode) { return mode == 1 || mode == 2; }; // sub_141C5D4C0
+			if (clamps((state >> 5) & 3))
+			{
+				result |= target::SAMPLER_CLAMP_U;
+			}
+			if (clamps((state >> 7) & 3))
+			{
+				result |= target::SAMPLER_CLAMP_V;
+			}
+
+			return result;
+		}
+
+		std::map<std::uint32_t, texture_input> get_textures(const Material* asset, const source_shader& shader, const bool forward)
+		{
+			std::map<std::uint32_t, texture_input> result;
+			for (const auto& binding : shader.program->bindings())
+			{
+				if (binding.input_type != binding_texture || binding.name == resolved_normal)
+				{
+					continue;
+				}
+
+				const auto* def = find_texture(asset, binding.name);
+				if (!def && forward)
+				{
+					continue; // engine lighting, the joined shader does not read it
+				}
+				if (!def && !binding.name.starts_with("gWeather"))
+				{
+					throw std::runtime_error(std::format("texture \"{}\" is not in the texture table", binding.name));
+				}
+
+				result[binding.bind_point] = {binding.name, def};
+			}
+
+			return result;
+		}
+
+		std::string_view get_static_constants(const std::span<MaterialStaticConstantBuffer* const> buffers)
+		{
+			for (const auto* buffer : buffers)
+			{
+				if (buffer && buffer->deviceSlot == 0 && buffer->data.loadDef.initData)
+				{
+					return {reinterpret_cast<const char*>(buffer->data.loadDef.initData), buffer->data.loadDef.initDataSize};
+				}
+			}
+
+			return {};
+		}
+
+		std::string_view get_own_constants(const Material* asset, const std::uint32_t technique)
+		{
+			return get_static_constants(asset->constantBufferInfo.constantBuffers[technique].psStatic);
+		}
+
+		bool reads_constant(const shader_eval::program& program, const std::uint32_t slot, const std::uint32_t row)
+		{
+			return std::ranges::any_of(program.instructions(), [&](const shader_eval::instruction& instruction)
+			{
+				return std::ranges::any_of(instruction.operands, [&](const shader_eval::operand& operand)
+				{
+					return operand.kind == shader_eval::operand_kind::cbuffer && operand.index[0] == slot && operand.index[1] == row;
+				});
+			});
+		}
+
+		// decal_emissive_scroll and lit_backlit_scroll move the texture coordinate in the vertex shader, H1 draws them with its own.
+		void add_uv_motion(const Material* asset, const std::uint32_t technique, const MaterialVertexShader* vertex, source_shader& shader, std::string& constants)
+		{
+			const auto from = get_static_constants(asset->constantBufferInfo.constantBuffers[technique].vsStatic);
+			if (from.empty() || !vertex || !vertex->prog.loadDef.program || !vertex->prog.loadDef.programSize)
+			{
+				return;
+			}
+
+			const auto program = shader_eval::program::parse(vertex->prog.loadDef.program, vertex->prog.loadDef.programSize);
+			const auto find = [](const shader_eval::cbuffer_desc* desc, const std::string_view name) -> const shader_eval::cbuffer_variable*
+			{
+				if (!desc)
+				{
+					return nullptr;
+				}
+
+				const auto found = std::ranges::find(desc->variables, name, &shader_eval::cbuffer_variable::name);
+				return found != desc->variables.end() ? &*found : nullptr;
+			};
+
+			const auto* globals = program->find_cbuffer("$Globals");
+			const auto* own = shader.program->find_cbuffer("$Globals");
+			const auto* bound = program->find_binding("$Globals", binding_buffer);
+			const auto* scene = program->find_binding("PerSceneConsts", binding_buffer);
+			const auto* time = find(program->find_cbuffer("PerSceneConsts"), "gameTime");
+			const auto* scroll = find(globals, "scrollUVs");
+			if (!own || !bound || !scene || !time || !scroll || !reads_constant(*program, bound->bind_point, scroll->offset / static_cast<std::uint32_t>(sizeof(vec4_t))))
+			{
+				return;
+			}
+
+			shader_join::uv_motion motion{};
+			motion.time_slot = scene->bind_point;
+			motion.time_row = time->offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+			for (const auto* name : {"rotateUVs", "scrollUVs", "scaleUVs", "offsetUVs", "zoomUVs", "zoomRate", "clampU", "clampV", "rowCount", "columnCount", "imageTime", "uvMotionToggle"})
+			{
+				const auto* source = find(globals, name);
+				const auto* target = find(own, name);
+				if (!source || !target)
+				{
+					continue;
+				}
+
+				const auto size = std::min(source->size, target->size);
+				if (source->offset + size <= from.size() && target->offset + size <= constants.size())
+				{
+					std::memcpy(constants.data() + target->offset, from.data() + source->offset, size);
+					motion.constants[name] = target->offset;
+				}
+			}
+
+			shader.bytecode = shader_join::add_uv_motion(shader.bytecode, motion);
+			shader.time = {motion.time_slot, motion.time_row};
+		}
+
+		std::string get_constants(const Material* asset, const surface_shader::surface& surface)
+		{
+			const auto own = get_own_constants(asset, surface.technique);
+			if (surface.shader == surface.constants_shader || own.empty())
+			{
+				return std::string(own);
+			}
+
+			const auto* from = get_shader(surface.constants_shader).program->find_cbuffer("$Globals");
+			const auto* to = get_shader(surface.shader).program->find_cbuffer("$Globals");
+			std::string result(to ? to->size : 0, '\0');
+			for (auto i = 0u; from && to && i < to->variables.size(); i++)
+			{
+				const auto& variable = to->variables[i];
+				const auto source = std::ranges::find(from->variables, variable.name, &shader_eval::cbuffer_variable::name);
+				if (source == from->variables.end())
+				{
+					throw std::runtime_error(std::format("the volume decal has no constant \"{}\"", variable.name));
+				}
+
+				const auto size = std::min(variable.size, source->size);
+				if (source->offset + size <= own.size() && variable.offset + size <= result.size())
+				{
+					std::memcpy(result.data() + variable.offset, own.data() + source->offset, size);
+				}
+			}
+
+			return result;
+		}
+
+		struct fixed_constant
+		{
+			const char* buffer;
+			const char* name;
+			float value;
+		};
+
+		std::map<std::pair<std::uint32_t, std::uint32_t>, float> get_fixed_constants(const source_shader& shader)
+		{
+			constexpr auto unlit_constants = std::to_array<fixed_constant>(
+			{
+				{"LightingGlobals", "fogConstants", 0.0f},
+				{"PerSceneConsts", "relHDRExposure", 1.0f},
+			});
+			constexpr auto constants = std::to_array<fixed_constant>(
+			{
+				{"LightingGlobals", "weather", 0.0f},
+				{"LightingGlobals", "numLights", 0.0f},
+				{"LightingGlobals", "numDecals", 0.0f},
+				{"PerSceneConsts", "debugColorOverride", 0.0f},
+				{"PerSceneConsts", "debugAlphaOverride", 0.0f},
+				{"PerSceneConsts", "debugNormalOverride", 0.0f},
+				{"PerSceneConsts", "debugSpecularOverride", 0.0f},
+				{"PerSceneConsts", "debugGlossOverride", 0.0f},
+				{"PerSceneConsts", "debugOcclusionOverride", 0.0f},
+				{"PerSceneConsts", "debugStreamerControl", 0.0f},
+				{"PerSceneConsts", "clothPrimaryTint", 1.0f},
+				{"PerSceneConsts", "clothSecondaryTint", 1.0f},
+			});
+
+			std::map<std::pair<std::uint32_t, std::uint32_t>, float> result;
+			for (const auto& constant : shader.unlit ? std::span<const fixed_constant>(unlit_constants) : std::span<const fixed_constant>(constants))
+			{
+				const auto* binding = shader.program->find_binding(constant.buffer, binding_buffer);
+				const auto* desc = binding ? shader.program->find_cbuffer(constant.buffer) : nullptr;
+				for (auto i = 0u; desc && i < desc->variables.size(); i++)
+				{
+					const auto& variable = desc->variables[i];
+					for (auto offset = variable.offset; variable.name == constant.name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
+					{
+						result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}] = constant.value;
+					}
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<techset::code_constant> get_code_constants(const source_shader& shader)
+		{
+			static const std::unordered_map<std::string, std::uint32_t> indices
+			{
+				{"gameTime", target::CONST_SRC_CODE_GAMETIME},
+				{"renderTargetSize", target::CONST_SRC_CODE_RENDER_TARGET_SIZE},
+				{"eyeOffset", target::CONST_SRC_CODE_EYEOFFSET},
+				{"zNear", target::CONST_SRC_CODE_ZNEAR},
+			};
+
+			std::vector<techset::code_constant> result;
+			const auto* binding = shader.program->find_binding("PerSceneConsts", binding_buffer);
+			const auto* desc = binding ? shader.program->find_cbuffer("PerSceneConsts") : nullptr;
+			for (auto i = 0u; desc && i < desc->variables.size(); i++)
+			{
+				const auto& variable = desc->variables[i];
+				const auto row = variable.offset / static_cast<std::uint32_t>(sizeof(vec4_t));
+				if (const auto index = indices.find(variable.name); index != indices.end())
+				{
+					result.emplace_back(binding->bind_point, row, static_cast<std::uint16_t>(index->second));
+				}
+			}
+
+			if (shader.time && std::ranges::none_of(result, [&](const techset::code_constant& constant) { return std::pair(constant.slot, constant.row) == *shader.time; }))
+			{
+				result.emplace_back(shader.time->first, shader.time->second, static_cast<std::uint16_t>(target::CONST_SRC_CODE_GAMETIME));
+			}
+
+			return result;
+		}
+
+		std::optional<std::uint32_t> get_falloff(const source_shader& shader)
+		{
+			const auto* globals = shader.program->find_cbuffer("$Globals");
+			if (!globals || !shader.program->find_input("TEXCOORD", 9))
+			{
+				return {};
+			}
+
+			const auto begin = std::ranges::find(globals->variables, "falloffBegin", &shader_eval::cbuffer_variable::name);
+			return begin == globals->variables.end() ? std::nullopt : std::optional(begin->offset);
+		}
+
+		std::optional<std::pair<std::uint32_t, char>> get_glow_scale(const source_shader& shader)
+		{
+			const auto* globals = shader.program->find_cbuffer("$Globals");
+			if (!globals)
+			{
+				return {};
+			}
+
+			const auto scale = std::ranges::find(globals->variables, "hdrScale", &shader_eval::cbuffer_variable::name);
+			return scale == globals->variables.end() ? std::nullopt : std::optional(std::pair(scale->offset / 16, "xyzw"[scale->offset % 16 / 4]));
+		}
+
+		std::array<float, 2> read_falloff(const std::string_view constants, const std::uint32_t offset) // vertex shader a0685b62c7
+		{
+			std::array<float, 2> angles{};
+			if (offset + sizeof(angles) <= constants.size())
+			{
+				std::memcpy(angles.data(), constants.data() + offset, sizeof(angles));
+			}
+
+			if (angles[0] == 0.0f && angles[1] == 0.0f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto begin = std::cos(DirectX::XMConvertToRadians(angles[0]));
+			const auto end = std::cos(DirectX::XMConvertToRadians(angles[1]));
+			const auto range = begin * begin - end * end;
+			if (std::abs(range) < 1e-6f)
+			{
+				return {0.0f, 1.0f};
+			}
+
+			const auto scale = 1.0f / range;
+			return {scale, 1.0f - begin * begin * scale};
+		}
+
+		void set_glow_blend(const source_shader& shader, const MaterialTechnique* technique, techset::surface& result)
+		{
+			if (shader.unlit || !shader.emission || !result.blend)
+			{
+				return;
+			}
+
+			const auto& blend = technique->stateMap->blend[0];
+			result.glow_scale = get_glow_scale(shader);
+			result.alpha_scales_glow = blend.rgbSrc == D3D11_BLEND_SRC_ALPHA;
+			result.alpha_holds_glow = shader.alpha_holds_glow;
+			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
+		}
+
+		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
+		{
+			techset::surface result{};
+			result.program = shader.bytecode;
+			result.targets = draw.targets;
+			result.decal = draw.decal;
+			result.multiplies = draw.multiplies;
+			result.blend = draw.blend;
+			result.forward = draw.forward;
+			result.emission = shader.emission;
+			result.only_emission = shader.only_emission;
+			result.alpha_test = shader.alpha_test;
+			result.model = model;
+			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
+			{
+				result.resolved_normal = binding->bind_point;
+			}
+
+			result.fixed_constants = get_fixed_constants(shader);
+			result.falloff = get_falloff(shader).has_value();
+			result.transmission = !draw.forward && (draw.targets == 4 || shader_join::has_transmission(shader.bytecode));
+			set_glow_blend(shader, asset->techniqueSet->techniques[draw.technique], result);
+			if (const auto* binding = shader.program->find_binding("floatZSampler", binding_texture))
+			{
+				result.scene_depth = binding->bind_point;
+			}
+			if (const auto* binding = shader.reads_depth ? shader.program->find_binding("ifloatZScene", binding_texture) : nullptr)
+			{
+				result.water_depth = binding->bind_point;
+			}
+			result.code_constants = get_code_constants(shader);
+			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
+			{
+				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
+				{
+					result.zero_buffers.insert(binding->bind_point);
+				}
+			}
+
+			auto key = shader.bytecode;
+			for (const auto& [slot, texture] : textures)
+			{
+				const auto hash = texture.def ? texture.def->nameHash : hash_name(texture.name);
+				result.textures.emplace_back(slot, hash);
+				if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
+				{
+					result.srgb_textures.insert(slot);
+				}
+				key += std::format("|{}:{:x}:{}", slot, hash, result.srgb_textures.contains(slot));
+			}
+
+			key += draw.decal ? "d" : draw.blend ? "b" : "o";
+			key += result.alpha_scales_glow ? "s" : "";
+			key += result.adds_glow ? "a" : "";
+			key += result.multiplies ? "m" : "";
+			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
+			return result;
+		}
+
+		std::uint8_t find_sampler_state(const Material* asset, const source_shader& shader, const techset::converted& techset, const std::uint32_t texture_hash)
+		{
+			for (const auto& [slot, texture] : techset.sampler_textures)
+			{
+				if (texture != texture_hash)
+				{
+					continue;
+				}
+
+				for (const auto& binding : shader.program->bindings())
+				{
+					if (binding.input_type != binding_sampler || binding.bind_point != slot)
+					{
+						continue;
+					}
+
+					if (binding.name.ends_with("Clamp"))
+					{
+						return static_cast<std::uint8_t>(get_sampler_state(0) | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V);
+					}
+
+					const auto hash = hash_name(binding.name);
+					for (auto i = 0; i < asset->samplerCount; i++)
+					{
+						if (asset->samplerTable[i].nameHash == hash)
+						{
+							return get_sampler_state(asset->samplerTable[i].samplerState);
+						}
+					}
+				}
+			}
+
+			return get_sampler_state(0);
+		}
+
+		std::string get_default_image(const target::MaterialTextureDef* stock)
+		{
+			const std::string name = stock && stock->u.image && stock->u.image->name ? stock->u.image->name : "";
+			if (name.starts_with('~') || name.starts_with('$'))
+			{
+				return name;
+			}
+
+			switch (stock ? stock->semantic : static_cast<unsigned char>(target::TS_2D))
+			{
+			case target::TS_NORMAL_MAP:
+				return "$identitynormalmap";
+			case target::TS_SPECULAR_MAP:
+				return "$black";
+			default:
+				return "$white";
+			}
+		}
+
+		void add_unjoined_textures(const techset::converted& techset, std::map<std::uint32_t, target::MaterialTextureDef>& textures, utils::memory::allocator& allocator)
+		{
+			for (const auto* technique : techset.techset->techniques)
+			{
+				for (auto p = 0; technique && p < technique->hdr.passCount; p++)
+				{
+					const auto& pass = technique->passArray[p];
+					for (auto i = 0; i < pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount; i++)
+					{
+						const auto& arg = pass.args[i];
+						if (arg.type != target::MTL_ARG_MATERIAL_TEXTURE || textures.contains(arg.u.nameHash))
+						{
+							continue;
+						}
+
+						const auto end = techset.stock->textureTable + techset.stock->textureCount;
+						const auto stock = std::find_if(techset.stock->textureTable, end, [&](const target::MaterialTextureDef& def) { return def.nameHash == arg.u.nameHash; });
+						target::MaterialTextureDef texture{};
+						if (stock != end)
+						{
+							texture = *stock;
+						}
+						texture.nameHash = arg.u.nameHash;
+						texture.u.image = allocator.allocate<target::GfxImage>();
+						const auto image = get_default_image(stock == end ? nullptr : stock);
+						texture.u.image->name = allocator.duplicate_string(image);
+						stage::add_csv_row("image", image, true);
+						textures.emplace(arg.u.nameHash, texture);
+					}
+				}
+			}
+		}
+
+		void write_textures(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& inputs,
+			const techset::converted& techset, target::Material* material, utils::memory::allocator& allocator)
+		{
+			std::map<std::uint32_t, target::MaterialTextureDef> textures;
+			for (const auto& input : inputs | std::views::values)
+			{
+				target::MaterialTextureDef texture{};
+				texture.nameHash = input.def ? input.def->nameHash : hash_name(input.name);
+				texture.nameStart = input.name.front();
+				texture.nameEnd = input.name.back();
+				texture.semantic = target::TS_2D;
+				texture.samplerState = find_sampler_state(asset, shader, techset, texture.nameHash);
+				texture.u.image = allocator.allocate<target::GfxImage>();
+				const auto image = get_image(input.def);
+				texture.u.image->name = allocator.duplicate_string(image);
+				stage::add_csv_row("image", image, image.starts_with('$'));
+				textures.emplace(texture.nameHash, texture);
+			}
+
+			add_unjoined_textures(techset, textures, allocator);
+			material->textureCount = static_cast<unsigned char>(textures.size());
+			material->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
+			std::ranges::copy(textures | std::views::values, material->textureTable);
+		}
+
+		void write_constants(const std::string_view constants, const techset::converted& techset, target::Material* material, utils::memory::allocator& allocator)
+		{
+			std::set<std::uint8_t> joined_buffers;
+			auto needs_buffer = false;
+			for (const auto technique : techset.joined)
+			{
+				if (material->constantBufferIndex[technique] == 0xFF)
+				{
+					needs_buffer = true;
+					material->constantBufferIndex[technique] = material->constantBufferCount;
+				}
+				joined_buffers.insert(material->constantBufferIndex[technique]);
+			}
+
+			const auto count = material->constantBufferCount + (needs_buffer ? 1 : 0);
+			auto* buffers = allocator.allocate_array<target::MaterialConstantBufferDef>(count);
+			std::copy_n(material->constantBufferTable, material->constantBufferCount, buffers);
+			for (const auto index : joined_buffers)
+			{
+				auto& buffer = buffers[index];
+				const auto size = (techset::stock_constant_rows + techset.constant_rows) * sizeof(vec4_t);
+				auto* data = allocator.allocate_array<unsigned char>(size);
+				if (buffer.psData)
+				{
+					std::copy_n(buffer.psData, std::min<std::size_t>(buffer.psDataSize, techset::stock_constant_rows * sizeof(vec4_t)), data);
+				}
+
+				std::ranges::copy(constants.substr(0, techset.constant_rows * sizeof(vec4_t)), data + techset::stock_constant_rows * sizeof(vec4_t));
+				buffer.psData = data;
+				buffer.psDataSize = static_cast<unsigned int>(size);
+			}
+
+			material->constantBufferTable = buffers;
+			material->constantBufferCount = static_cast<unsigned char>(count);
+		}
+
+		std::uint32_t get_polygon_offset(const Material* asset, const GfxStateMap* state, const draw& draw)
+		{
+			if (std::string_view(asset->name).starts_with("vd/"))
+			{
+				return target::GFXS1_POLYGON_OFFSET_2; // its triangles lie on the surface below
+			}
+
+			const auto offset = draw.decal && state ? static_cast<std::uint32_t>(state->primitive.polygonOffset) : 0u;
+			return std::min(offset << target::GFXS1_POLYGON_OFFSET_SHIFT, static_cast<std::uint32_t>(target::GFXS1_POLYGON_OFFSET_2));
+		}
+
+		void write_primitive_state(const Material* asset, const draw& draw, target::Material* material, utils::memory::allocator& allocator)
+		{
+			const auto* state = asset->techniqueSet->techniques[draw.technique]->stateMap;
+			const auto offset = get_polygon_offset(asset, state, draw);
+			const auto two_sided = state && state->primitive.cullMode == 0;
+			if (!offset && !two_sided)
+			{
+				return;
+			}
+
+			auto* states = allocator.allocate_array<target::GfxStateBits>(material->stateBitsCount);
+			std::copy_n(material->stateBitsTable, material->stateBitsCount, states);
+			for (auto i = 0; i < material->stateBitsCount; i++)
+			{
+				if (two_sided)
+				{
+					auto& bits = states[i].loadBits[target::GFXS_RAWBITS_CULL_INDEX];
+					bits = (bits & ~target::GFXS0_CULL_MASK) | target::GFXS0_CULL_NONE;
+				}
+				if (offset)
+				{
+					states[i].loadBits[1] = (states[i].loadBits[1] & ~target::GFXS1_POLYGON_OFFSET_MASK) | offset;
+					states[i].rasterizerState = static_cast<unsigned char>((states[i].rasterizerState & ~target::RASTERIZER_STATE_POLYGON_OFFSET_MASK) | (offset >> 2));
+				}
+			}
+
+			material->stateBitsTable = states;
+			if (two_sided)
+			{
+				material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
+			}
+		}
+
+		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
+		{
+			constexpr std::array<std::uint8_t, 10> keys
+			{
+				target::MTL_SORTKEY_DECAL_BOTTOM_1, target::MTL_SORTKEY_DECAL_BOTTOM_2, target::MTL_SORTKEY_DECAL_BOTTOM_3, target::MTL_SORTKEY_DECAL_STATIC,
+				target::MTL_SORTKEY_DECAL_MID_1, target::MTL_SORTKEY_DECAL_MID_2, target::MTL_SORTKEY_DECAL_MID_3,
+				target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
+			};
+
+			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
+			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
+			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
+		}
+
+		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
+		{
+			const auto textures = get_textures(asset, shader, draw.forward);
+			const auto* techset = techset::get(make_surface(asset, shader, textures, draw, model));
+			if (!techset)
+			{
+				throw std::runtime_error("no H1 light shader takes the surface");
+			}
+
+			if (constants.empty() && shader.program->find_cbuffer("$Globals"))
+			{
+				throw std::runtime_error("the material has no constant buffer");
+			}
+
+			if (techset->extra_row)
+			{
+				const auto offset = get_falloff(shader);
+				const auto falloff = offset ? read_falloff(constants, *offset) : std::array<float, 2>{};
+				const auto relative_glow = map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
+				const auto writes_exposed = shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
+				const vec4_t row{writes_exposed ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
+				constants.resize(techset->constant_rows * sizeof(row));
+				std::memcpy(constants.data() + constants.size() - sizeof(row), &row, sizeof(row));
+			}
+
+			utils::memory::allocator allocator;
+			auto* material = allocator.allocate<target::Material>();
+			*material = *techset->stock;
+			material->info.name = allocator.duplicate_string(name);
+			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
+			material->techniqueSet = techset->techset;
+			if (draw.decal || draw.layered)
+			{
+				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+			}
+			write_textures(asset, shader, textures, *techset, material, allocator);
+			write_constants(constants, *techset, material, allocator);
+			write_primitive_state(asset, draw, material, allocator);
+
+			techset::dump_material(material, *techset);
+			stage::add_csv_row("techset", techset->name);
+			stage::add_csv_row("material", name);
+			converted_materials++;
+			darkening_decals += draw.multiplies ? 1 : 0;
+		}
+
+		std::optional<surface_shader::surface> find_surface(const Material* asset)
+		{
+			const auto surface = surface_shader::find(asset);
+			return surface ? surface : surface_shader::find_scatter_decal(asset);
+		}
+
+		void write_invisible(const std::string& name)
+		{
+			target::MaterialTechniqueSet techset{};
+			techset.name = "t7_invisible";
+			target::techset::dump(&techset);
+
+			target::Material material{};
+			material.info.name = name.data();
+			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
+			material.cameraRegion = target::CAMERA_REGION_NONE;
+			material.techniqueSet = &techset;
+			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
+			std::ranges::fill(material.constantBufferIndex, static_cast<unsigned char>(0xFF));
+			target::material::dump(&material);
+			stage::material::dump_statebits_map(techset.name, name, {stage::material::default_state()});
+			stage::add_csv_row("techset", techset.name);
+			stage::add_csv_row("material", name);
+		}
+
+		void write_not_drawn(const Material* asset, const std::string& name, const bool model)
+		{
+			const std::string stock_name = "wc_shadowcaster";
+			auto& zones = techset::get_zones();
+			const auto casts_shadow = !model && (asset->info.gameFlags & MATERIAL_GAMEFLAG_CASTS_SHADOW);
+			const auto* stock_techset = casts_shadow ? zones.find_techset(stock_name) : nullptr;
+			const auto* stock = stock_techset ? zones.find_material(stock_name) : nullptr;
+			if (!stock)
+			{
+				write_invisible(name);
+				return;
+			}
+
+			auto material = *stock;
+			material.info.name = name.data();
+			zones.dump_shaders(stock_techset);
+			auto techset = *stock_techset;
+			target::techset::dump(&techset);
+			zones.dump_material(&material, stock_name);
+			stage::add_csv_row("techset", stock_name);
+			stage::add_csv_row("material", name);
+		}
+
+		bool shows_menu(const Material* asset)
+		{
+			const std::string_view techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "";
+			return techset.substr(techset.find('/') + 1).starts_with("ui_3d");
+		}
+
+		bool convert(const Material* asset, const std::string& name, const bool model)
+		{
+			if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
+			{
+				write_not_drawn(asset, name, model);
+				return true;
+			}
+
+			if (shows_menu(asset))
+			{
+				ZONETOOL_WARNING("Material \"%s\" shows a BO3 menu, H1 has no such surface", asset->name);
+				write_invisible(name);
+				return true;
+			}
+
+			if (surface_shader::writes_only_normal(asset))
+			{
+				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
+				write_invisible(name);
+				return true;
+			}
+
+			if (const auto surface = find_surface(asset))
+			{
+				auto shader = get_shader(surface->shader);
+				auto constants = get_constants(asset, *surface);
+				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies}, model);
+				return true;
+			}
+
+			if (const auto lit = surface_shader::find_forward(asset))
+			{
+				auto shader = get_forward_shader(asset, lit->shader, asset->techniqueSet->techniques[lit->technique]);
+				if (lit->additive && !shader.only_emission)
+				{
+					return false;
+				}
+
+				std::string constants(get_own_constants(asset, lit->technique));
+				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false}, model);
+				return true;
+			}
+
+			return false;
+		}
+	}
+
+	void add_decal_layer(const Material* asset)
+	{
+		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+		{
+			return;
+		}
+
+		const auto surface = find_surface(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if ((surface && surface->decal) || (forward && forward->decal))
+		{
+			decal_layers[asset->info.layerSortDecal]++;
+		}
+	}
+
+	bool dump(const Material* asset, const std::string& name, const bool model)
+	{
+		const auto [entry, is_new] = dumped_materials.emplace(name, false);
+		if (!is_new)
+		{
+			return entry->second;
+		}
+
+		const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
+		try
+		{
+			if (convert(asset, name, model))
+			{
+				entry->second = true;
+				return true;
+			}
+
+			other_shaders[techset.substr(0, techset.find('#'))]++;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_WARNING("Material \"%s\" (%s): %s", asset->name, techset.data(), e.what());
+			failures[e.what()]++;
+			remove_incomplete_shaders();
+		}
+
+		return false;
+	}
+
+	void finish()
+	{
+		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		for (const auto& [reason, count] : failures)
+		{
+			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
+		}
+
+		for (const auto& [layer, count] : decal_layers)
+		{
+			ZONETOOL_INFO("BO3 decal layer %u x%u: sort key %u", layer, count, get_decal_sort_key(layer));
+		}
+		for (const auto& [techset, count] : other_shaders)
+		{
+			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
+		}
+
+	}
+
+	void clear()
+	{
+		dumped_materials.clear();
+		clear_effects();
+		techset::clear();
+		shaders.clear();
+		images.clear();
+		failures.clear();
+		other_shaders.clear();
+		decal_layers.clear();
+		converted_materials = 0;
+		darkening_decals = 0;
+	}
+
+	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
+	{
+		const auto find = [&](const std::uint32_t hash)
+		{
+			const auto end = asset->textureTable + asset->textureCount;
+			const auto texture = std::find_if(asset->textureTable, end, [&](const MaterialTextureDef& def) { return def.nameHash == hash; });
+			return texture == end ? nullptr : texture;
+		};
+
+		if (const auto* texture = find(hash_name(name)))
+		{
+			return texture;
+		}
+
+		return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;
+	}
+
+	std::string use_image(const MaterialTextureDef* def)
+	{
+		return get_image(def);
+	}
+
+	bool is_srgb_image(const MaterialTextureDef* def)
+	{
+		return def && def->image && is_srgb(static_cast<DXGI_FORMAT>(def->image->format));
+	}
+
+	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler)
+	{
+		for (auto i = 0; i < asset->samplerCount; i++)
+		{
+			if (asset->samplerTable[i].nameHash == hash_name(sampler))
+			{
+				return get_sampler_state(asset->samplerTable[i].samplerState);
+			}
+		}
+
+		return get_sampler_state(0);
+	}
+
+	std::string use(const Material* asset, const std::string& name, const bool model)
+	{
+		dump(asset, name, model);
+		return name;
+	}
+}

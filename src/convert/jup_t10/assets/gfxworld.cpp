@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "gfxworld.hpp"
 #include "gfximage.hpp"
+#include "gradinglut.hpp"
 #include "material.hpp"
 #include "xsurface.hpp"
 #include "xmodel.hpp"
@@ -98,29 +99,15 @@ namespace zonetool::jup::converter::t10::gfxworld
 			std::optional<float> mid_ev;
 			std::optional<float> min_ev_bias;
 			std::optional<float> max_ev_bias;
+			float min_bias_limit;
+			float max_bias_limit;
 			std::string clut_name;
-			std::optional<float> fog_ev;
-			std::optional<float> fog_start_dist;
-			std::optional<float> fog_half_dist;
-			std::optional<float> fog_base_z;
-			std::optional<float> fog_half_height;
-			std::optional<std::array<float, 3>> fog_color;
-			std::optional<std::array<float, 3>> fog_sun_color;
-			std::optional<float> fog_sun_blend;
-			std::optional<std::array<float, 3>> fog_sun_dir;
-			std::optional<float> vol_fog_phase;
-			std::optional<float> vol_fog_anisotropy;
 		};
 
 		float srgb_to_linear(const float value)
 		{
 			const auto c = std::clamp(value, 0.0f, 1.0f);
 			return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
-		}
-
-		void write_f32(unsigned char* base, const std::size_t offset, const float value)
-		{
-			std::memcpy(base + offset, &value, sizeof(value));
 		}
 
 		std::string read_rawfile_text(const RawFile* raw)
@@ -209,20 +196,21 @@ namespace zonetool::jup::converter::t10::gfxworld
 		float exposure_bias_at(const vision_params& vision, const float ev)
 		{
 			if (!vision.mid_ev || !vision.min_ev_bias || !vision.max_ev_bias ||
-				!(vision.min_ev < *vision.mid_ev && *vision.mid_ev < vision.max_ev))
+				!(vision.min_ev < *vision.mid_ev && *vision.mid_ev < vision.max_ev) ||
+				!(*vision.min_ev_bias < vision.exposure_bias && vision.exposure_bias < *vision.max_ev_bias))
 			{
 				return vision.exposure_bias;
 			}
 
-			const auto clamped = std::clamp(ev, vision.min_ev, vision.max_ev);
-			if (clamped <= *vision.mid_ev)
-			{
-				const auto t = (clamped - vision.min_ev) / (*vision.mid_ev - vision.min_ev);
-				return *vision.min_ev_bias + (vision.exposure_bias - *vision.min_ev_bias) * t;
-			}
-
-			const auto t = (clamped - *vision.mid_ev) / (vision.max_ev - *vision.mid_ev);
-			return vision.exposure_bias + (*vision.max_ev_bias - vision.exposure_bias) * t;
+			constexpr auto gamma = 2.2f;
+			const auto encoded_key = [](const float bias) { return std::pow(0.18f * std::exp2(bias), 1.0f / gamma); };
+			const auto min_key = encoded_key(*vision.min_ev_bias);
+			const auto mid_key = encoded_key(vision.exposure_bias);
+			const auto max_key = encoded_key(*vision.max_ev_bias);
+			const auto range = vision.max_ev - vision.min_ev;
+			const auto exponent = std::log((mid_key - min_key) / (max_key - min_key)) / std::log((*vision.mid_ev - vision.min_ev) / range);
+			const auto key = min_key + (max_key - min_key) * std::pow(std::max((ev - vision.min_ev) / range, 0.0f), exponent);
+			return std::clamp(std::log2(std::pow(key, gamma) / 0.18f), vision.min_bias_limit, vision.max_bias_limit);
 		}
 
 		std::string find_map_vision_text(const GfxWorld* world)
@@ -273,18 +261,88 @@ namespace zonetool::jup::converter::t10::gfxworld
 			found.min_ev_bias = parse_vision_float(text, "#x08c03304fd2546cc7");
 			found.max_ev_bias = parse_vision_float(text, "#x0e83a78dfd9da3a8d");
 			found.clut_name = parse_vision_string(text, "#x0296239ab95968496").value_or("");
-			found.fog_ev = parse_vision_float(text, "#x088a6fb1edae5abaa");
-			found.fog_start_dist = parse_vision_float(text, "#x0ea9d54ab6004bf27");
-			found.fog_half_dist = parse_vision_float(text, "#x0905f173a5ca3fef");
-			found.fog_base_z = parse_vision_float(text, "#x076b0f04ffbf82174");
-			found.fog_half_height = parse_vision_float(text, "#x0ce13b28db3e95954");
-			found.fog_color = parse_vision_vec3(text, "#x056abb99d944feebb");
-			found.fog_sun_color = parse_vision_vec3(text, "#x0d4128630ca211ea9");
-			found.fog_sun_blend = parse_vision_float(text, "#x090db71099e9df4a6");
-			found.fog_sun_dir = parse_vision_vec3(text, "#x0909e0343c33f0296");
-			found.vol_fog_phase = parse_vision_float(text, "#x0271fa2759f436466");
-			found.vol_fog_anisotropy = parse_vision_float(text, "#x0c7825d11b554f22c");
+			found.min_bias_limit = parse_vision_float(text, "#x066de1d1d8c817a25").value_or(-6.0f);
+			found.max_bias_limit = parse_vision_float(text, "#x01b4040b94566e453").value_or(6.0f);
 			return found;
+		}
+
+		void convert_exposure(const vision_params& vision, target::GfxPbgExposure& entry)
+		{
+			entry.minEv = float_to_fp16(-18.0f);
+			entry.maxEv = float_to_fp16(18.0f);
+			for (auto i = 0u; i < std::size(entry.evBias); i++)
+			{
+				entry.evBias[i] = float_to_fp16(exposure_bias_at(vision, -18.0f + static_cast<float>(i) * 0.125f));
+				entry.adjustedEvBias[i] = 0;
+			}
+		}
+
+		void set_linear_bloom(target::GfxPbgBloomGpuParams& bloom)
+		{
+			for (auto i = 0u; i < std::size(bloom.curves); i++)
+			{
+				auto& curve = bloom.curves[i];
+				std::ranges::fill(curve.offset, 0.0f);
+				std::ranges::fill(curve.gain, 1.0f);
+				std::ranges::fill(curve.gamma, 1.0f);
+				bloom.exponents[i] = 1.0f;
+			}
+		}
+
+		void read_vision_float(const std::string& text, const std::string_view key, float& value)
+		{
+			value = parse_vision_float(text, key).value_or(value);
+		}
+
+		void read_vision_color(const std::string& text, const std::string_view key, vec3_t& value)
+		{
+			if (const auto color = parse_vision_vec3(text, key))
+			{
+				std::ranges::transform(*color, value, srgb_to_linear);
+			}
+		}
+
+		void convert_atmospheric_fog(const std::string& vision, target::GfxPbgAtmosphericFog& fog)
+		{
+			read_vision_float(vision, "#x0fb2293284913da5", fog.ev);
+			read_vision_float(vision, "#x0f20b8d6f1754f879", fog.startDistance);
+			read_vision_float(vision, "#x0905f173a5ca3fef", fog.halfDistance);
+			read_vision_float(vision, "#x02a65b4ca7c41ba30", fog.maxDistance);
+			read_vision_float(vision, "#x0c7a0e6bd3ee8ef97", fog.skyDistance);
+			read_vision_float(vision, "#x09cb2745a40b818db", fog.absorption);
+			read_vision_float(vision, "#x02d725e6a9e05ce42", fog.baseHeight);
+			read_vision_float(vision, "#x056e86cc101cec126", fog.halfHeight);
+			fog.depthBelowBase = parse_vision_float(vision, "#x07b2c7881b36c84b9").value_or(0.0f);
+			fog.constantDensity = parse_vision_float(vision, "#x0df72a5f7f292b5c7").value_or(0.0f);
+			read_vision_color(vision, "#x056abb99d944feebb", fog.color);
+			read_vision_color(vision, "#x0d4128630ca211ea9", fog.sunColor);
+			read_vision_float(vision, "#x089a94552cff79a58", fog.sunAnisotropy);
+			read_vision_float(vision, "#x090db71099e9df4a6", fog.sunBlend);
+			read_vision_float(vision, "#x062c8f547e67a3753", fog.sunStartAngle);
+			read_vision_float(vision, "#x0fea33e4ef0b55969", fog.sunEndAngle);
+			fog.unknown2C = 1.0f;
+
+			if (const auto direction = parse_vision_vec3(vision, "#x0909e0343c33f0296"))
+			{
+				constexpr auto rad_to_deg = 180.0f / 3.14159265358979323846f;
+				const auto& d = *direction;
+				fog.sunPitch = std::asin(std::clamp(d[2], -1.0f, 1.0f)) * rad_to_deg;
+				fog.sunYaw = std::atan2(-d[1], -d[0]) * rad_to_deg;
+			}
+		}
+
+		void convert_volumetric_fog(const std::string& vision, target::GfxPbgVolumetricFog& fog)
+		{
+			read_vision_float(vision, "#x04990438cf2a8553d", fog.density);
+			read_vision_float(vision, "#x076b0f04ffbf82174", fog.baseHeight);
+			read_vision_float(vision, "#x0ce13b28db3e95954", fog.halfHeight);
+			read_vision_color(vision, "#x09b31889c6fbe799c", fog.color);
+			read_vision_float(vision, "#x0509dc618c2d756d5", fog.anisotropy);
+			fog.scale = parse_vision_float(vision, "#x0235f7a0a2d539f42").value_or(1.0f);
+			fog.sunScale = parse_vision_float(vision, "#x086bbbf9e810f61a6").value_or(1.0f);
+			fog.lightScale = parse_vision_float(vision, "#x0f3b0d5749527c5b7").value_or(1.0f);
+			fog.ambientScale = parse_vision_float(vision, "#x0a1d06c162f884cdc").value_or(1.0f);
+			std::ranges::fill(fog.unknown30, 1.0f);
 		}
 
 		void dump_vision_set(const GfxWorld* world)
@@ -303,52 +361,61 @@ namespace zonetool::jup::converter::t10::gfxworld
 			add_csv_row(target::type_to_string(target::ASSET_TYPE_VISIONSET), target::get_asset_name(target::ASSET_TYPE_VISIONSET, &vision));
 		}
 
-		std::optional<std::uint64_t> dump_converted_clut(const std::string& clut_name, const target::GfxImage* template_lut)
+		void dump_grading_clut(const GfxGradingClut* asset, utils::memory::allocator& allocator)
 		{
-			if (clut_name.empty() || !template_lut)
-			{
-				return {};
-			}
+			gfximage::dump(asset->hdrClutImage);
 
-			const auto src_pixels = material::load_jup_grading_clut_pixels(clut_name);
-			if (!src_pixels)
-			{
-				return {};
-			}
+			target::GfxGradingClut converted{};
+			converted.name.value = asset->name.value;
+			converted.inputColorimetry = static_cast<target::GfxHdrGradingClutInputColorimetry>(asset->inputColorimetry);
+			converted.outputColorimetry = static_cast<target::GfxHdrGradingClutOutputColorimetry>(asset->outputColorimetry);
+			converted.clutSize = asset->clutSize;
+			converted.hdrClutImage = name_reference<target::GfxImage>(asset->hdrClutImage->name.value, allocator);
+			target::grading_clut::dump(&converted);
+			add_csv_row(target::type_to_string(target::ASSET_TYPE_GRADING_CLUT), target::get_asset_name(target::ASSET_TYPE_GRADING_CLUT, &converted));
+		}
 
-			std::vector<std::uint32_t> dst_pixels(1024u * 32u);
-			for (auto bi = 0u; bi < 32u; bi++)
-			{
-				for (auto gi = 0u; gi < 32u; gi++)
-				{
-					for (auto ri = 0u; ri < 32u; ri++)
-					{
-						const auto src_off = ((bi * 32u + gi) * 32u + ri) * 8u;
-						unsigned short rgba[4]{};
-						std::memcpy(rgba, src_pixels->data() + src_off, sizeof(rgba));
-						const auto r10 = (static_cast<std::uint32_t>(rgba[0]) * 1023u + 32767u) / 65535u;
-						const auto g10 = (static_cast<std::uint32_t>(rgba[1]) * 1023u + 32767u) / 65535u;
-						const auto b10 = (static_cast<std::uint32_t>(rgba[2]) * 1023u + 32767u) / 65535u;
-						dst_pixels[gi * 1024u + bi * 32u + ri] = r10 | (g10 << 10) | (b10 << 20) | (3u << 30);
-					}
-				}
-			}
-
+		target::GfxImage* dump_lut_strip(const std::string& name, std::vector<std::uint32_t> pixels, const target::GfxImage* template_lut, utils::memory::allocator& allocator)
+		{
 			target::GfxImage converted = *template_lut;
-			converted.name = target::xhash(clut_name + "_t10_clut");
+			converted.name = target::xhash(name);
 			converted.width = 1024;
 			converted.height = 32;
 			converted.depth = 1;
 			converted.numElements = 1;
-			converted.totalSize = static_cast<unsigned int>(dst_pixels.size() * sizeof(std::uint32_t));
+			converted.totalSize = static_cast<unsigned int>(pixels.size() * sizeof(std::uint32_t));
 			converted.streamedPartCount = 0;
 			converted.streams = nullptr;
-			converted.pixels.residentData = reinterpret_cast<char*>(dst_pixels.data());
+			converted.pixels.residentData = reinterpret_cast<char*>(pixels.data());
 
 			target::gfx_image::dump(&converted);
 			add_csv_row(target::type_to_string(target::ASSET_TYPE_IMAGE),
 				target::get_asset_name(target::ASSET_TYPE_IMAGE, &converted));
-			return converted.name.value;
+			return name_reference<target::GfxImage>(converted.name.value, allocator);
+		}
+
+		target::GfxImage* dump_converted_clut(const std::string& clut_name, const target::GfxImage* template_lut, utils::memory::allocator& allocator)
+		{
+			target::GfxImage* result = nullptr;
+			if (clut_name.empty() || !template_lut)
+			{
+				return result;
+			}
+
+			const auto found = material::find_jup_grading_clut(clut_name, [&](const GfxGradingClut* clut)
+			{
+				dump_grading_clut(clut, allocator);
+				if (clut->hdrClutImage->totalSize == 32u * 32u * 32u * 8u)
+				{
+					result = dump_lut_strip(clut_name + "_t10_clut", grading_lut::convert(clut->hdrClutImage->pixels.residentData), template_lut, allocator);
+				}
+			});
+
+			if (!result)
+			{
+				ZONETOOL_WARNING("grading CLUT \"%s\" %s, the stock T10 LUT stays", clut_name.data(), found ? "is not 32x32x32 RGBA16" : "not found");
+			}
+			return result;
 		}
 
 		std::uint64_t dump_default_water_image()
@@ -396,21 +463,23 @@ namespace zonetool::jup::converter::t10::gfxworld
 			}
 
 			*result = *src;
+			result->pbgFlags = static_cast<unsigned short>(src->pbgFlags & ~target::PBG_FLAG_VISIBILITY); // glare from the vision set
 			result->unknown458 = copy_array(src->unknown458, src->unknown450Count, allocator);
 			result->unknown468 = copy_bytes<unsigned char>(src->unknown468, src->unknown460Count * 0x50, allocator);
 			result->unknown478 = copy_bytes<unsigned char>(src->unknown478, src->unknown470Count * 0xD8, allocator);
 			result->unknown488 = copy_bytes<unsigned char>(src->unknown488, src->unknown480Count * 0x54, allocator);
 			result->unknown498 = copy_bytes<unsigned char>(src->unknown498, src->unknown490Count * 0xC, allocator);
 			result->unknown4A0 = copy_array(src->unknown4A0, (src->unknown470Count + 0x1F) >> 5, allocator);
-			result->unknown4B0 = copy_bytes<unsigned char>(src->unknown4B0, src->unknown4A8Count * 0x928, allocator);
+			result->exposures = copy_array(src->exposures, src->exposureCount, allocator);
 			result->unknown4C0 = copy_bytes<unsigned char>(src->unknown4C0, src->unknown4B8Count * 0x20, allocator);
 			result->unknown4D0 = copy_bytes<unsigned char>(src->unknown4D0, src->unknown4C8Count * 0x1525C, allocator);
-			result->unknown4E0 = copy_bytes<unsigned char>(src->unknown4E0, src->unknown4D8Count * 0xDC, allocator);
-			result->unknown4E8 = copy_bytes<unsigned char>(src->unknown4E8, src->unknown4D8Count * 0xD0, allocator);
+			result->bloomCpuParams = copy_array(src->bloomCpuParams, src->bloomCount, allocator);
+			result->bloomGpuParams = copy_array(src->bloomGpuParams, src->bloomCount, allocator);
+			std::for_each_n(result->bloomGpuParams, result->bloomCount, set_linear_bloom);
 			result->unknown508 = copy_bytes<unsigned char>(src->unknown508, src->unknown500Count * 0x290, allocator);
 			result->unknown518 = copy_bytes<unsigned char>(src->unknown518, src->unknown500Count * 0xB4, allocator);
-			result->unknown538 = copy_bytes<unsigned char>(src->unknown538, src->unknown530Count * 0xF8, allocator);
-			result->unknown548 = copy_bytes<unsigned char>(src->unknown548, src->unknown540Count * 0x88, allocator);
+			result->atmosphericFogs = copy_array(src->atmosphericFogs, src->atmosphericFogCount, allocator);
+			result->volumetricFogs = copy_array(src->volumetricFogs, src->volumetricFogCount, allocator);
 			result->unknown558 = copy_bytes<unsigned char>(src->unknown558, src->unknown550Count * 0x78, allocator);
 			result->unknown560 = src->unknown560 ? allocator.duplicate_string(src->unknown560) : nullptr;
 			result->unknown568 = src->unknown568 ? allocator.duplicate_string(src->unknown568) : nullptr;
@@ -433,140 +502,41 @@ namespace zonetool::jup::converter::t10::gfxworld
 			};
 
 			const auto vision = find_map_vision(world);
-			result->unknown4F8 = copy_lut(src->unknown4F8);
+			result->bloomCurveImage = copy_lut(src->bloomCurveImage);
 
-			if (vision && !vision->clut_name.empty())
+			if (const auto converted_lut = vision ? dump_converted_clut(vision->clut_name, src->gradingLut, allocator) : nullptr)
 			{
-				if (const auto clut_hash = dump_converted_clut(vision->clut_name, src->unknown520))
-				{
-					result->unknown520 = name_reference<target::GfxImage>(*clut_hash, allocator);
-					result->unknown528 = name_reference<target::GfxImage>(*clut_hash, allocator);
-					ZONETOOL_INFO("gfxworld \"%s\": converted grading CLUT \"%s\" -> hash_%016llx",
-						xhash_name(world->name).data(), vision->clut_name.data(), *clut_hash);
-				}
-				else
-				{
-					result->unknown520 = copy_lut(src->unknown520);
-					result->unknown528 = copy_lut(src->unknown528);
-				}
+				result->gradingLut = converted_lut;
+				result->displayLut = dump_lut_strip(vision->clut_name + "_t10_identity", grading_lut::identity(), src->gradingLut, allocator);
+				ZONETOOL_INFO("gfxworld \"%s\": converted grading CLUT \"%s\" -> hash_%016llx",
+					xhash_name(world->name).data(), vision->clut_name.data(), converted_lut->name.value);
 			}
 			else
 			{
-				result->unknown520 = copy_lut(src->unknown520);
-				result->unknown528 = copy_lut(src->unknown528);
+				result->gradingLut = copy_lut(src->gradingLut);
+				result->displayLut = copy_lut(src->displayLut);
 			}
 
-			if (vision && result->unknown4B0 && result->unknown4A8Count)
+			if (!vision)
 			{
-				const auto min_fp16 = float_to_fp16(vision->min_ev);
-				const auto max_fp16 = float_to_fp16(vision->max_ev);
-				std::array<unsigned short, 289> bias_curve{};
-				for (auto j = 0u; j < bias_curve.size(); j++)
-				{
-					bias_curve[j] = float_to_fp16(exposure_bias_at(*vision, -18.0f + static_cast<float>(j) * 0.125f));
-				}
-
-				for (auto i = 0u; i < result->unknown4A8Count; i++)
-				{
-					auto* entry = result->unknown4B0 + i * 0x928;
-					std::memcpy(entry + 0x00, &min_fp16, sizeof(min_fp16));
-					std::memcpy(entry + 0x02, &max_fp16, sizeof(max_fp16));
-					std::memcpy(entry + 0x20, bias_curve.data(), sizeof(bias_curve));
-				}
-
-				ZONETOOL_INFO("gfxworld \"%s\": patched PBG exposure EV [%.2f, %.2f] bias %.3f",
-					xhash_name(world->name).data(), vision->min_ev, vision->max_ev, vision->exposure_bias);
+				ZONETOOL_WARNING("gfxworld \"%s\": no map vision text, the exposure and fog are stock values", xhash_name(world->name).data());
+				return result;
 			}
 
-			if (vision && result->unknown538 && result->unknown530Count && vision->fog_color)
+			for (auto i = 0u; i < result->exposureCount; i++)
 			{
-				for (auto i = 0u; i < result->unknown530Count; i++)
-				{
-					auto* entry = result->unknown538 + i * 0xF8;
-					if (vision->fog_ev)
-					{
-						write_f32(entry, 0x04, *vision->fog_ev);
-					}
-					if (vision->fog_start_dist)
-					{
-						write_f32(entry, 0x08, *vision->fog_start_dist);
-					}
-					if (vision->fog_half_dist)
-					{
-						write_f32(entry, 0x0C, *vision->fog_half_dist);
-					}
-					write_f32(entry, 0x18, 0.0f);
-					if (vision->fog_base_z)
-					{
-						write_f32(entry, 0x1C, *vision->fog_base_z);
-					}
-					if (vision->fog_half_height)
-					{
-						write_f32(entry, 0x20, *vision->fog_half_height);
-					}
-					write_f32(entry, 0x2C, 1.0f);
-					write_f32(entry, 0x30, srgb_to_linear((*vision->fog_color)[0]));
-					write_f32(entry, 0x34, srgb_to_linear((*vision->fog_color)[1]));
-					write_f32(entry, 0x38, srgb_to_linear((*vision->fog_color)[2]));
-					if (vision->fog_sun_color)
-					{
-						write_f32(entry, 0x3C, srgb_to_linear((*vision->fog_sun_color)[0]));
-						write_f32(entry, 0x40, srgb_to_linear((*vision->fog_sun_color)[1]));
-						write_f32(entry, 0x44, srgb_to_linear((*vision->fog_sun_color)[2]));
-					}
-					write_f32(entry, 0x48, 0.25f);
-					if (vision->fog_sun_blend)
-					{
-						write_f32(entry, 0x4C, *vision->fog_sun_blend);
-					}
-					if (vision->fog_sun_dir)
-					{
-						constexpr float rad_to_deg = 180.0f / 3.14159265358979323846f;
-						const auto& d = *vision->fog_sun_dir;
-						const auto pitch = std::asin(std::clamp(d[2], -1.0f, 1.0f)) * rad_to_deg;
-						const auto yaw = std::atan2(-d[1], -d[0]) * rad_to_deg;
-						write_f32(entry, 0x50, pitch);
-						write_f32(entry, 0x54, yaw);
-					}
-				}
-
-				ZONETOOL_INFO("gfxworld \"%s\": patched PBG atmospheric fog (EV=%.2f start=%.0f half=%.0f baseZ=%.0f halfH=%.0f)",
-					xhash_name(world->name).data(), vision->fog_ev.value_or(0.0f), vision->fog_start_dist.value_or(0.0f),
-					vision->fog_half_dist.value_or(0.0f), vision->fog_base_z.value_or(0.0f), vision->fog_half_height.value_or(0.0f));
+				convert_exposure(*vision, result->exposures[i]);
 			}
 
-			if (vision && result->unknown548 && result->unknown540Count)
+			const auto text = find_map_vision_text(world);
+			for (auto i = 0u; i < result->atmosphericFogCount; i++)
 			{
-				for (auto i = 0u; i < result->unknown540Count; i++)
-				{
-					auto* entry = result->unknown548 + i * 0x88;
-					write_f32(entry, 0x00, 0.03f);
-					if (vision->fog_base_z)
-					{
-						write_f32(entry, 0x04, *vision->fog_base_z);
-					}
-					if (vision->fog_half_height)
-					{
-						write_f32(entry, 0x08, *vision->fog_half_height);
-					}
-					if (vision->fog_color)
-					{
-						write_f32(entry, 0x0C, (*vision->fog_color)[0]);
-						write_f32(entry, 0x10, (*vision->fog_color)[1]);
-						write_f32(entry, 0x14, (*vision->fog_color)[2]);
-					}
-					write_f32(entry, 0x18, vision->vol_fog_phase.value_or(1.5f));
-					write_f32(entry, 0x1C, vision->vol_fog_anisotropy.value_or(0.5f));
-					write_f32(entry, 0x20, 5.0f);
-					write_f32(entry, 0x24, 30.0f);
-					for (auto off = 0x30u; off <= 0x44u; off += 4u)
-					{
-						write_f32(entry, off, 1.0f);
-					}
-				}
+				convert_atmospheric_fog(text, result->atmosphericFogs[i]);
+			}
 
-				ZONETOOL_INFO("gfxworld \"%s\": enabled PBG volumetric fog (dens=0.030 aniso=%.2f lightScatter=30.0)",
-					xhash_name(world->name).data(), vision->vol_fog_anisotropy.value_or(0.5f));
+			for (auto i = 0u; i < result->volumetricFogCount; i++)
+			{
+				convert_volumetric_fog(text, result->volumetricFogs[i]);
 			}
 
 			return result;
@@ -1372,6 +1342,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 				result[i].transientGfxWorldPlaced = source[i].transientGfxWorldPlaced;
 				result[i].clutterIndex = source[i].clutterIndex;
 				result[i].flags = source[i].flags & ~target::STATIC_MODEL_COLLECTION_FLAG_UNKNOWN_40;
+				result[i].pad = source[i].pad;
 				stripped += (source[i].flags & STATIC_MODEL_COLLECTION_FLAG_UNKNOWN_40) != 0;
 			}
 
@@ -1489,7 +1460,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 						result.models[i].model = xmodel::reference(model, allocator);
 					}
 
-					result.models[i].flags = static_cast<unsigned char>(smodels.models[i].unknown8[0] & ~target::STATIC_MODEL_FLAG_UNKNOWN_10);
+					result.models[i].flags = static_cast<unsigned char>(smodels.models[i].unknown8[0]);
 					std::memcpy(result.models[i].unknown9, smodels.models[i].unknown8 + 1, sizeof(result.models[i].unknown9));
 				}
 			}
@@ -1574,6 +1545,23 @@ namespace zonetool::jup::converter::t10::gfxworld
 			}
 		}
 
+		void convert_static_shadow_casters(const GfxWorldUnknown13A0& source, target::GfxWorldUnknown6480& result, utils::memory::allocator& allocator)
+		{
+			result.unknown20Count = source.unknown0;
+			result.unknown24Count = source.unknown4;
+			result.unknown28Count = source.unknown8;
+			result.unknown2CCount = source.unknown28;
+			result.unknown0 = copy_bytes<unsigned short>(source.unknown10, source.unknown0 * sizeof(unsigned short), allocator);
+			result.unknown10 = copy_bytes<unsigned int>(source.unknown18, source.unknown4 * sizeof(unsigned int), allocator);
+			result.unknown18 = copy_bytes<unsigned char>(source.unknown20, source.unknown8 * 0x14, allocator);
+			result.unknown30 = copy_bytes<unsigned int>(source.unknown30, source.unknown28 * sizeof(unsigned int), allocator);
+			if (source.unknown0)
+			{
+				result.unknown8 = allocator.allocate_array<unsigned char>(source.unknown0);
+				std::memset(result.unknown8, 7, source.unknown0); // stock value
+			}
+		}
+
 		target::GfxWorld* convert(const GfxWorld* asset, utils::memory::allocator& allocator)
 		{
 			const auto result = allocator.allocate<target::GfxWorld>();
@@ -1620,6 +1608,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 			convert_reflection_probes(asset->reflectionProbes, data->reflectionProbes, allocator);
 			convert_dpvs_counts(asset->dpvs, *data);
 			convert_umbra(asset->umbra, data->umbra, allocator);
+			convert_static_shadow_casters(asset->unknown13A0, data->unknown6480, allocator);
 
 			const auto world_name = xhash_name(asset->name);
 			convert_shaders(asset->unknown1400, data->shaders, world_name, allocator);
@@ -1663,6 +1652,12 @@ namespace zonetool::jup::converter::t10::gfxworld
 			return result;
 		}
 
+		unsigned int convert_decal_rotation(const unsigned int packed)
+		{
+			const auto third = (packed >> 20) & 0x1FF;
+			return (packed & 0xC00FFFFF) | (std::min((third * 511 + 127) / 255, 0x3FFu) << 20);
+		}
+
 		target::GfxTransientDecalVolumes* convert_transient_decal_volumes(const GfxTransientDecalVolumes* source, utils::memory::allocator& allocator)
 		{
 			if (!source)
@@ -1688,10 +1683,13 @@ namespace zonetool::jup::converter::t10::gfxworld
 				for (auto i = 0u; i < source->decalVolumeCount; i++)
 				{
 					std::memcpy(converted[i].origin, volumes[i].origin, sizeof(converted[i].origin));
-					std::memcpy(converted[i].unknownC, volumes[i].unknownC, sizeof(converted[i].unknownC));
+					converted[i].packedRotation = convert_decal_rotation(volumes[i].packedRotation);
+					converted[i].packedHalfSize = volumes[i].packedHalfSize;
+					converted[i].unknown14 = volumes[i].unknown14;
 					converted[i].unknown18[0] = 0x3C00; // half 1.0
 					converted[i].unknown18[3] = 0x3C00;
-					std::memcpy(converted[i].unknown24, volumes[i].unknown18, sizeof(converted[i].unknown24));
+					std::memcpy(converted[i].uvTransform, volumes[i].uvTransform, sizeof(converted[i].uvTransform));
+					std::memcpy(converted[i].unknown30, volumes[i].unknown24, sizeof(converted[i].unknown30));
 				}
 				result->decalVolumes = reinterpret_cast<char*>(converted);
 			}
@@ -1852,7 +1850,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 
 			result->blob.size = total_size;
 			result->blob.flags = target::DATA_BLOB_RESIDENT;
-			result->blob.pages = reinterpret_cast<unsigned char*>(pages);
+			result->blob.bufferPages = pages;
 			result->blob.data = blob_data;
 			result->blob.layout = static_cast<target::DataBlobLayout>((8u << 9) | 9u);
 
@@ -1876,7 +1874,7 @@ namespace zonetool::jup::converter::t10::gfxworld
 
 			result->blobs[0].size = sub_size;
 			result->blobs[0].flags = target::DATA_BLOB_RESIDENT;
-			result->blobs[0].pages = reinterpret_cast<unsigned char*>(sub_page);
+			result->blobs[0].bufferPages = sub_page;
 			result->blobs[0].data = sub_data;
 			result->blobs[0].layout = static_cast<target::DataBlobLayout>((1u << 9) | 9u);
 
@@ -1889,14 +1887,22 @@ namespace zonetool::jup::converter::t10::gfxworld
 			{
 				const auto list = allocator.allocate<target::GfxLightGridChunkList>();
 				std::memcpy(list->unknown0, source.chunks->unknown0, sizeof(list->unknown0));
-				list->chunkCount = source.chunks->chunkCount;
-				list->chunks = allocator.allocate_array<target::GfxLightGridChunk*>(list->chunkCount);
-				for (auto i = 0u; i < list->chunkCount; i++)
+				list->chunks = allocator.allocate_array<target::GfxLightGridChunk*>(source.chunks->chunkCount);
+				for (auto i = 0u; i < source.chunks->chunkCount; i++)
 				{
-					list->chunks[i] = convert_light_grid_chunk(source.chunks->chunks[i], zone_name, allocator);
+					if (auto* chunk = convert_light_grid_chunk(source.chunks->chunks[i], zone_name, allocator))
+					{
+						list->chunks[list->chunkCount++] = chunk;
+					}
 				}
 
-				result.chunks = list;
+				if (list->chunkCount != source.chunks->chunkCount)
+				{
+					ZONETOOL_WARNING("gfxworldtransientzone \"%s\": %u of %u light grid chunks have no data", zone_name.data(),
+						source.chunks->chunkCount - list->chunkCount, source.chunks->chunkCount);
+				}
+
+				result.chunks = list->chunkCount ? list : nullptr;
 			}
 
 			if (source.unknown18 && source.unknown18Count)

@@ -31,9 +31,14 @@ namespace zonetool::t7
 			constexpr float global_priority = -1.0e9f;
 			constexpr auto sh_normals = 64u;
 
-			float bo3_lod(const std::uint32_t level)
+			float bo3_gloss(const std::uint32_t level)
 			{
-				return std::max(0.0f, 1.17647f * static_cast<float>(level) + (std::sqrt(2.0f) - 0.8448f));
+				return std::clamp((1.0f - static_cast<float>(level) / 5.0f) * 20.0f / 17.0f, 0.0f, 1.0f);
+			}
+
+			float bo3_lod(const float gloss, const bool local)
+			{
+				return 5.0f * (1.0f - gloss) + (local ? std::sqrt(2.0f) - 0.8448f : 0.0f);
 			}
 
 			float dot(const float* a, const float* b)
@@ -293,7 +298,7 @@ namespace zonetool::t7
 							const auto bmax = std::max(blend.blend_maxs[m], min_box_blend);
 							lo[m] = -(blend.size_min[m] + bmin);
 							hi[m] = blend.size_max[m] + bmax;
-							feather[m] = (bmin + bmax) / 2.0f;
+							feather[m] = std::min(bmin, bmax);
 						}
 					}
 
@@ -358,8 +363,16 @@ namespace zonetool::t7
 				inst.volumeFlags = 1;
 			}
 
-			void resample(const probe_lighting::probe_cube& cube, const float (*rotation)[3], const float raw_exposure,
-				const float light_scale, const float diff_lum, DirectX::ScratchImage& out)
+			float bo3_specular_limit(const float gloss)
+			{
+				constexpr auto n_dot_v = 0.5f;
+				const auto r = 1.0f - gloss;
+				return std::max({ 1.26816f, 9.13681f * n_dot_v * std::exp2(6.85741f - 10.0f * r),
+					9.70809f * n_dot_v * std::exp2(7.085f - 5.0f * r - 2.015905f * 25.0f * r * r) });
+			}
+
+			void resample(const probe_lighting::probe_cube& cube, const float (*rotation)[3], const float exposure,
+				const bool local, const float diff_lum, DirectX::ScratchImage& out)
 			{
 				if (FAILED(out.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, cube_size, cube_size, 1, cube_levels)))
 				{
@@ -369,9 +382,10 @@ namespace zonetool::t7
 				for (auto m = 0u; m < cube_levels; m++)
 				{
 					const auto size = cube_size >> m;
-					const auto lod = bo3_lod(m);
-					const auto clamp_k = std::max(2.0f, 8.0f * std::exp2(-0.55f * static_cast<float>(m)));
-					const auto clamp_num = clamp_k * diff_lum;
+					const auto gloss = bo3_gloss(m);
+					const auto lod = bo3_lod(gloss, local);
+					const auto limit = bo3_specular_limit(gloss) * diff_lum;
+					const auto scale = local ? exposure : diff_lum + (exposure - diff_lum) * gloss;
 					for (auto face = 0u; face < 6; face++)
 					{
 						const auto* img = out.GetImage(m, face, 0);
@@ -394,13 +408,13 @@ namespace zonetool::t7
 										{
 											v /= len;
 										}
-										float local[3];
+										float in_box[3];
 										for (auto k = 0; k < 3; k++)
 										{
-											local[k] = rotation ? dot(d, rotation[k]) : d[k];
+											in_box[k] = rotation ? dot(d, rotation[k]) : d[k];
 										}
 										float rgb[3];
-										cube.sample(lod, local, rgb);
+										cube.sample(lod, in_box, rgb);
 										for (auto c = 0; c < 3; c++)
 										{
 											sum[c] += rgb[c];
@@ -410,20 +424,16 @@ namespace zonetool::t7
 								float raw[3];
 								for (auto c = 0; c < 3; c++)
 								{
-									raw[c] = sum[c] * raw_exposure * inv_samples;
+									raw[c] = sum[c] * scale * inv_samples;
 								}
-								auto clamp_scale = 1.0f;
-								if (diff_lum > 0.0f)
+								auto limited = 1.0f;
+								if (local && limit > 0.0f)
 								{
-									const auto spec_lum = 0.2126f * raw[0] + 0.7152f * raw[1] + 0.0722f * raw[2];
-									if (spec_lum > 1e-6f)
-									{
-										clamp_scale = clamp_num / (clamp_num + spec_lum);
-									}
+									limited = limit / (limit + 0.2126f * raw[0] + 0.7152f * raw[1] + 0.0722f * raw[2]);
 								}
 								for (auto c = 0; c < 3; c++)
 								{
-									row[x * 4 + c] = raw[c] * clamp_scale * light_scale;
+									row[x * 4 + c] = raw[c] * limited * map::bo3_light_scale;
 								}
 								row[x * 4 + 3] = 1.0f;
 							}
@@ -639,7 +649,6 @@ namespace zonetool::t7
 			}
 
 			std::vector<std::vector<std::uint8_t>> cubes(probes.size());
-			std::vector<float> vol_ratios(probes.size(), 1.0f);
 			for (auto v = 0u; v < asset->sunVolumeCount; v++)
 			{
 				std::vector<unsigned int> mine;
@@ -665,28 +674,8 @@ namespace zonetool::t7
 					const auto cube = probe_lighting::decode_probe_cube(array.probeImages, data.data(), data.size(), s.index);
 					const auto* rot = s.index ? probe.config.rotation : nullptr;
 
-					double cube_lum_sum = 0.0;
-					for (auto n = 0u; n < sh_normals; n++)
-					{
-						float local[3];
-						for (auto c = 0; c < 3; c++)
-						{
-							local[c] = rot ? dot(normals[n].data(), rot[c]) : normals[n][c];
-						}
-						float rgb[3];
-						cube.sample(6.0f, local, rgb);
-						cube_lum_sum += (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) * static_cast<double>(probe.exposure);
-					}
-					const auto mean_cube_lum = cube_lum_sum / static_cast<double>(sh_normals);
-					const auto vol_ratio = mean_cube_lum > 1e-6
-						? static_cast<float>(std::clamp(diff_lum[k] / mean_cube_lum, 0.05, 1.0))
-						: 1.0f;
-					vol_ratios[k] = vol_ratio;
-
 					DirectX::ScratchImage levels;
-					const auto spec_balance = k < local_count ? 0.80f : 0.95f;
-					resample(cube, rot, probe.exposure * vol_ratio * spec_balance, map::bo3_light_scale,
-						static_cast<float>(diff_lum[k]), levels);
+					resample(cube, rot, probe.exposure, k < local_count, static_cast<float>(diff_lum[k]), levels);
 					cubes[k] = encode(levels);
 				});
 			}
@@ -703,7 +692,7 @@ namespace zonetool::t7
 				pixels.insert(pixels.end(), c.begin(), c.end());
 			}
 
-			const std::string image_name = "*reflection_probe_array";
+			const auto image_name = map::world_asset_name("*reflection_probe_array", asset->name);
 			{
 				zonetool::iw7::GfxImage image{};
 				image.imageFormat = DXGI_FORMAT_BC6H_UF16;
@@ -722,14 +711,6 @@ namespace zonetool::t7
 				image.pixelData = pixels.data();
 				image.name = image_name.data();
 				zonetool::iw7::gfx_image::dump(&image);
-			}
-
-			if (!vol_ratios.empty())
-			{
-				auto sorted = vol_ratios;
-				std::sort(sorted.begin(), sorted.end());
-				ZONETOOL_INFO("reflection probes: volume energy ratio min %.3f, median %.3f, max %.3f (%zu probes)",
-					sorted.front(), sorted[sorted.size() / 2], sorted.back(), sorted.size());
 			}
 
 			auto& data = world->draw.reflectionProbeData;

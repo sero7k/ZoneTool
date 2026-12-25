@@ -4,6 +4,7 @@
 #include "oodle.hpp"
 
 #include "../log.hpp"
+#include "../parallel.hpp"
 
 #include <formats/vcdiff.hpp>
 #include <io/game_files.hpp>
@@ -156,9 +157,14 @@ namespace zonetool::xfile
 		template <typename DecompressedSize>
 		std::string decompress_blocks(byte_reader& reader, const std::uint64_t total_size, const std::uint8_t codec)
 		{
-			std::string result;
-			result.resize(total_size);
+			struct block_job
+			{
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
 
+			std::vector<block_job> jobs;
 			std::size_t written = 0;
 			while (written < total_size)
 			{
@@ -173,16 +179,57 @@ namespace zonetool::xfile
 					throw std::runtime_error("block container exceeds its declared size");
 				}
 
-				try
-				{
-					decompress_block(codec, block, result.data() + written, decompressed_size);
-				}
-				catch (const std::exception& e)
-				{
-					throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), written));
-				}
-
+				jobs.push_back({block, written, decompressed_size});
 				written += decompressed_size;
+			}
+
+			std::string result;
+			result.resize(total_size);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
+				{
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), job.out_offset));
+					}
+				}
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
+				{
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
+				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
@@ -601,9 +648,14 @@ namespace zonetool::xfile
 			const auto total_size = reader.read<std::uint32_t>();
 			const auto codec = iw8_block_codec(static_cast<std::uint8_t>(reader.read<std::uint32_t>() >> 24));
 
-			std::string result;
-			result.resize(total_size);
+			struct block_job
+			{
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
 
+			std::vector<block_job> jobs;
 			std::size_t written = 0;
 			while (written < total_size)
 			{
@@ -619,16 +671,57 @@ namespace zonetool::xfile
 					throw std::runtime_error("block container exceeds its declared size");
 				}
 
-				try
-				{
-					decompress_block(codec, block, result.data() + written, decompressed_size);
-				}
-				catch (const std::exception& e)
-				{
-					throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), written));
-				}
-
+				jobs.push_back({block, written, decompressed_size});
 				written += decompressed_size;
+			}
+
+			std::string result;
+			result.resize(total_size);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
+				{
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} at output offset 0x{:X}", e.what(), job.out_offset));
+					}
+				}
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
+				{
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
+				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
@@ -697,9 +790,17 @@ namespace zonetool::xfile
 			return decompress_iw8_iwc(result);
 		}
 
-		std::string_view read_jup_sections(const std::string_view data)
+		struct jup_sections_view
+		{
+			std::string_view sections;
+			std::string_view asset_table;
+			std::string_view resident;
+		};
+
+		jup_sections_view read_jup_sections(const std::string_view data, const bool is_patch)
 		{
 			byte_reader reader(data);
+			jup_asset_table_section asset_table{};
 			const auto magic = reader.read_view(4);
 			if (magic != "TAFF" && magic != "TAFA")
 			{
@@ -709,8 +810,12 @@ namespace zonetool::xfile
 			const auto count = reader.read<std::uint32_t>();
 			for (auto i = 0u; i < count; i++)
 			{
-				reader.skip(sizeof(std::uint32_t));
-				reader.skip(reader.read<std::uint32_t>());
+				const auto tag = reader.read<std::uint32_t>();
+				byte_reader section(reader.read_view(reader.read<std::uint32_t>()));
+				if (tag == 0x7337DACF)
+				{
+					asset_table = section.read<jup_asset_table_section>();
+				}
 			}
 
 			if (magic == "TAFA")
@@ -718,11 +823,15 @@ namespace zonetool::xfile
 				reader.skip(0x124); // signature (t10 sub_29D4B20)
 			}
 
-			return data.substr(0, data.size() - reader.remaining());
+			jup_sections_view view{};
+			view.sections = data.substr(0, reader.position());
+			view.asset_table = reader.read_view(is_patch ? asset_table.diff_size : asset_table.size);
+			view.resident = reader.rest();
+			return view;
 		}
 
 		template <typename Header>
-		std::string read_resident_data(const std::string_view data, const format& format, const bool is_signed)
+		std::string read_resident_data(const std::string_view data, const format& format, const bool is_signed, const bool is_patch = false)
 		{
 			if constexpr (std::is_same_v<Header, iw9_file_header>)
 			{
@@ -730,7 +839,7 @@ namespace zonetool::xfile
 			}
 			else if constexpr (std::is_same_v<Header, jup_file_header>)
 			{
-				return read_iw9_resident_data(data.substr(read_jup_sections(data).size()), format, is_signed);
+				return read_iw9_resident_data(read_jup_sections(data, is_patch).resident, format, is_signed);
 			}
 			else
 			{
@@ -740,7 +849,7 @@ namespace zonetool::xfile
 
 		template <typename Header>
 		std::optional<patch_header<Header>> read_iw8_patch(const std::filesystem::path& path, const format& format,
-			const Header& header, std::string& zone)
+			const Header& header, std::string& zone, fastfile& file)
 		{
 			const auto patch_path = std::filesystem::path(path).replace_extension(".fp");
 
@@ -768,13 +877,23 @@ namespace zonetool::xfile
 				return {};
 			}
 
+			if constexpr (std::is_same_v<Header, jup_file_header>)
+			{
+				const auto view = read_jup_sections(std::string_view(data).substr(reader.position()), true);
+				file.jup_sections = view.sections;
+				if (!view.asset_table.empty())
+				{
+					file.jup_asset_table = vcdiff::apply(view.asset_table, file.jup_asset_table);
+				}
+			}
+
 			if (!patch.resident_diff_compressed_size)
 			{
 				return patch;
 			}
 
 			const auto is_signed = std::string_view(patch.target.magic, sizeof(patch.target.magic)) == format.signed_magic;
-			const auto delta = read_resident_data<Header>(reader.rest(), format, is_signed);
+			const auto delta = read_resident_data<Header>(reader.rest(), format, is_signed, true);
 			if (delta.size() != patch.resident_diff_size)
 			{
 				throw std::runtime_error(std::format("patch size 0x{:X} is not 0x{:X}", delta.size(), patch.resident_diff_size));
@@ -796,11 +915,13 @@ namespace zonetool::xfile
 			const auto resident = reader.rest();
 			if constexpr (std::is_same_v<Header, jup_file_header>)
 			{
-				file.jup_sections = read_jup_sections(resident);
+				const auto view = read_jup_sections(resident, false);
+				file.jup_sections = view.sections;
+				file.jup_asset_table = view.asset_table;
 			}
 
 			auto zone = read_resident_data<Header>(resident, format, file.is_signed);
-			if (const auto patch = read_iw8_patch(path, format, header, zone))
+			if (const auto patch = read_iw8_patch(path, format, header, zone, file))
 			{
 				header = patch->target;
 			}
@@ -908,8 +1029,16 @@ namespace zonetool::xfile
 		{
 			const auto codec = t9_block_codec(platform.compression);
 
-			std::string result;
-			result.reserve(size.size);
+			struct block_job
+			{
+				std::size_t position;
+				std::string_view input;
+				std::size_t out_offset;
+				std::size_t out_size;
+			};
+
+			std::vector<block_job> jobs;
+			std::size_t out_total = 0;
 
 			while (true)
 			{
@@ -938,33 +1067,74 @@ namespace zonetool::xfile
 					throw std::runtime_error(std::format("block at 0x{:X} is larger than its aligned size", position));
 				}
 
-				const auto start = result.size();
-				result.resize(start + stream.decompressed_size);
+				jobs.push_back({position, block.substr(0, stream.compressed_size), out_total, stream.decompressed_size});
+				out_total += stream.decompressed_size;
+			}
 
-				try
+			std::string result;
+			result.resize(std::max<std::size_t>(out_total, size.size));
+			result.resize(out_total);
+
+			const auto run_range = [&](const std::size_t begin, const std::size_t end)
+			{
+				for (std::size_t i = begin; i < end; i++)
 				{
-					decompress_block(codec, block.substr(0, stream.compressed_size), result.data() + start, stream.decompressed_size);
+					const auto& job = jobs[i];
+					try
+					{
+						decompress_block(codec, job.input, result.data() + job.out_offset, job.out_size);
+					}
+					catch (const std::exception& e)
+					{
+						throw std::runtime_error(std::format("{} in block at 0x{:X}", e.what(), job.position));
+					}
 				}
-				catch (const std::exception& e)
+			};
+
+			if (jobs.size() >= 4 && codec != codec_none)
+			{
+				std::mutex err_mutex;
+				std::exception_ptr first_err;
+				zonetool::parallel::for_each(jobs.size(), 1, [&](const std::size_t begin, const std::size_t end)
 				{
-					throw std::runtime_error(std::format("{} in block at 0x{:X}", e.what(), position));
+					try
+					{
+						run_range(begin, end);
+					}
+					catch (...)
+					{
+						std::lock_guard lock(err_mutex);
+						if (!first_err)
+						{
+							first_err = std::current_exception();
+						}
+					}
+				});
+
+				if (first_err)
+				{
+					std::rethrow_exception(first_err);
 				}
+			}
+			else
+			{
+				run_range(0, jobs.size());
 			}
 
 			return result;
 		}
 
-		std::string read_t9_patch_delta(const std::string_view data, const t9_file_header& target)
+		std::string read_t9_patch_delta(const std::string_view data, const t9_platform_data& platform, const t9_size_data& size)
 		{
-			switch (target.platform.compression)
+			switch (platform.compression)
 			{
 			case t9_compression::bdelta_uncompressed:
 				return std::string(data);
 			case t9_compression::bdelta_zlib:
-				return inflate_zlib(data, MAX_WBITS, target.size.size);
+				return inflate_zlib(data, MAX_WBITS, size.size);
 			}
 
-			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(target.platform.compression)));
+			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(platform.compression)));
 		}
 
 		void apply_t9_patch(const std::filesystem::path& path, const format& format, t9_file_header& header, std::string& zone)
@@ -987,7 +1157,7 @@ namespace zonetool::xfile
 				throw std::runtime_error("patch file is for another version of the zone");
 			}
 
-			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target), zone);
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
 			if (zone.size() != target.size.size)
 			{
 				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
@@ -1028,7 +1198,42 @@ namespace zonetool::xfile
 			return file;
 		}
 
-		fastfile read_t7(const std::string_view data, const format& format)
+		void apply_t7_patch(const std::filesystem::path& path, t7_file_header& header, std::string& zone)
+		{
+			std::string data;
+			if (!game_files::read(std::filesystem::path(path).replace_extension(".fd"), data))
+			{
+				return;
+			}
+
+			byte_reader reader(data);
+			const auto target = reader.read<t7_file_header>();
+			const auto base = reader.read<t7_file_header>();
+			const auto header_size = reader.read<std::uint64_t>();
+			const auto patch_version = reader.read<float>();
+			const auto flags = reader.read<std::uint32_t>();
+			reader.read<std::array<std::uint64_t, 3>>(); // largest target, source and delta window
+			if (std::memcmp(target.magic, header.magic, sizeof(header.magic)) || target.version != header.version || target.platform.encrypted
+				|| header_size != data.size() - reader.remaining() || patch_version != 1.0f || flags)
+			{
+				throw std::runtime_error(std::format("{}.fd is not a supported patch", path.stem().string()));
+			}
+
+			if (std::memcmp(&base, &header, sizeof(header))) // 0x1413F000B
+			{
+				throw std::runtime_error(std::format("{}.fd was made for another version of the zone", path.stem().string()));
+			}
+
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
+			if (zone.size() != target.size.size)
+			{
+				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
+			}
+
+			header = target;
+		}
+
+		fastfile read_t7(const std::filesystem::path& path, const std::string_view data, const format& format)
 		{
 			if (format.block_count != t7_block_count)
 			{
@@ -1036,7 +1241,7 @@ namespace zonetool::xfile
 			}
 
 			byte_reader reader(data);
-			const auto header = reader.read<t7_file_header>();
+			auto header = reader.read<t7_file_header>();
 			const auto magic = std::string(header.magic, sizeof(header.magic));
 			if (magic != format.unsigned_magic)
 			{
@@ -1058,6 +1263,8 @@ namespace zonetool::xfile
 			{
 				throw std::runtime_error(std::format("zone size 0x{:X} does not match data size 0x{:X}", header.size.size, zone.size()));
 			}
+
+			apply_t7_patch(path, header, zone);
 
 			fastfile file{};
 			file.magic = magic;
@@ -1112,7 +1319,7 @@ namespace zonetool::xfile
 
 		if (format.container == container::t7)
 		{
-			return read_t7(data, format);
+			return read_t7(path, data, format);
 		}
 
 		struct
@@ -1446,6 +1653,8 @@ namespace zonetool::xfile
 				{
 					output.append(file.jup_sections);
 				}
+
+				output.append(file.jup_asset_table);
 			}
 
 			output.append(resident);

@@ -3326,7 +3326,9 @@ namespace zonetool::iw8
 		unsigned int shape : 3;
 		unsigned int type : 3;
 		unsigned int channel : 8;
-		unsigned int unknown : 14;
+		unsigned int unknown : 1;
+		unsigned int precached : 1; // sub_13920F0
+		unsigned int unknown2 : 12;
 	}; assert_sizeof(SndAliasFlags, 0x4);
 
 	enum snd_asset_format : std::int8_t
@@ -4065,14 +4067,32 @@ namespace zonetool::iw8
 		CONST_SRC_CODE_CAMERA_POSITION = 0x0,
 		CONST_SRC_CODE_CAMERA_OFFSET = 0x1,
 		CONST_SRC_CODE_GAME_TIME = 0x2,
+		CONST_SRC_CODE_VIEWMODEL_SHADOW_CASCADE = 0x3,
 		CONST_SRC_CODE_RENDER_TARGET_SIZE = 0x4,
+		CONST_SRC_CODE_PREVIOUS_VIEW_PROJECTION_MATRIX_R0 = 0x7,
+		CONST_SRC_CODE_PREVIOUS_CAMERA_OFFSET = 0xC,
+		CONST_SRC_CODE_CLIP_SPACE_LOOKUP_SCALE = 0xD,
+		CONST_SRC_CODE_OBJECT_ID = 0xF,
+		CONST_SRC_CODE_SCENE_VIEW_PROJECTION_MATRIX = 0x13,
+		CONST_SRC_CODE_HDR_OUTPUT_TRANSFORM = 0x36,
 		CONST_SRC_CODE_RESOLUTION_SCALE = 0x67,
+		CONST_SRC_CODE_VIEW_MATRIX = 0xA0,
 		CONST_SRC_CODE_VIEW_PROJECTION_MATRIX = 0xA4,
+		CONST_SRC_CODE_WORLD_MATRIX = 0xAA,
+	};
+
+	enum HdrOutputTransform : std::uint32_t
+	{
+		HDR_OUTPUT_TRANSFORM_NONE = 0x0,
+		HDR_OUTPUT_TRANSFORM_LINEAR = 0x4,
 	};
 
 	enum ShaderCodeBuffers : std::uint16_t
 	{
+		BUFFER_SRC_CODE_LIGHT_GRID_VOLUME_PLANES = 0x1B,
+		BUFFER_SRC_CODE_LIGHT_GRID_VOLUME_TRANSFORMS = 0x1C,
 		BUFFER_SRC_CODE_LIGHTMAP_PACKING = 0x28,
+		BUFFER_SRC_CODE_GLASS_VERTICES = 0x2F,
 		BUFFER_SRC_CODE_SCREEN_TILES = 0x2C,
 		BUFFER_SRC_CODE_WORLD_SURFACE_DATA = 0x2D,
 	};
@@ -4104,6 +4124,20 @@ namespace zonetool::iw8
 		unsigned __int64 depthStencilRasterizerBits;
 		unsigned __int64 blendBits;
 	}; assert_sizeof(GfxStateBits, 0x10);
+
+	enum MaterialInputElement : std::uint8_t
+	{
+		MTL_INPUT_POSITION = 0,
+		MTL_INPUT_PACKED_POSITION = 1,
+		MTL_INPUT_COLOR = 2,
+		MTL_INPUT_TEXCOORD = 3,
+		MTL_INPUT_NORMAL = 4,
+		MTL_INPUT_TANGENT = 5,
+		MTL_INPUT_TANGENT_FRAME = 6,
+		MTL_INPUT_EMITTER_INDEX = 7,
+		MTL_INPUT_LIGHTING_TEXCOORD = 8,
+		MTL_INPUT_SELF_VISIBILITY = 11,
+	};
 
 	struct MaterialInputLayout
 	{
@@ -4161,6 +4195,11 @@ namespace zonetool::iw8
 		MTL_CONSTANT_LAYOUT_BMODEL_TESS_QUERY = 0x2D,
 		MTL_CONSTANT_LAYOUT_BMODEL_TESS_VEL = 0x2E,
 		MTL_CONSTANT_LAYOUT_BMODEL_TESS_LIT_LMAP = 0x2F,
+	};
+
+	enum MaterialTechniqueFlags : std::uint16_t
+	{
+		TECHNIQUE_FLAG_RESOLVED_SCENE = 0x2,
 	};
 
 	struct MaterialTechnique
@@ -5098,6 +5137,12 @@ namespace zonetool::iw8
 		ParticleFloatRange particleSpawnShapeRange;
 		unsigned int pad[1];
 	}; assert_sizeof(ParticleEmitterDef, 0xA0);
+
+	enum ParticleEmitterDefFlags : std::uint32_t
+	{
+		PARTICLE_EMITTER_DEF_FLAG_NVG_ON = 0x1000,
+		PARTICLE_EMITTER_DEF_FLAG_THERMAL_ON = 0x4000,
+	};
 
 	enum ParticleElementType : std::uint32_t
 	{
@@ -9922,6 +9967,14 @@ namespace zonetool::iw8
 		unsigned char surfIndex;
 	}; assert_sizeof(GfxStaticModelSurface, 0x4);
 
+	enum GfxStaticModelFlags : std::uint8_t
+	{
+		GFX_STATIC_MODEL_LIGHTGRID = 0x1,
+		GFX_STATIC_MODEL_LIGHTMAP = 0x2,
+		GFX_STATIC_MODEL_ANIMATED_VERTS = 0x4,
+		GFX_STATIC_MODEL_REACTIVEMOTION = 0x8,
+	};
+
 	struct GfxStaticModel
 	{
 		XModel* model;
@@ -10427,6 +10480,12 @@ namespace zonetool::iw8
 		unsigned char* selfVis;
 		GfxWrappedRWBuffer selfVisBuffer;
 	}; assert_sizeof(GfxMayhemSelfVis, 0x70);
+
+	struct GfxFrustumLightVertex
+	{
+		vec3_t position;
+		unsigned int packedNormal;
+	}; assert_sizeof(GfxFrustumLightVertex, 0x10);
 
 	struct GfxFrustumLights
 	{
@@ -11254,6 +11313,11 @@ namespace zonetool::iw8
 		float minReverbVolume;
 	}; assert_sizeof(CTAudRvbPanInfo, 0x18);
 
+	enum ClientTriggerType : std::uint16_t
+	{
+		CLIENT_TRIGGER_VISIONSET = 0x1,
+	};
+
 	struct ClientTriggers
 	{
 		ClientMapTriggers trigger;
@@ -11835,6 +11899,12 @@ namespace zonetool::iw8
 		PHYSICS_CONTENTS_SOUNDREFLECT = 0x4000000,
 		PHYSICS_CONTENTS_USECLIP = 0x20000000,
 		PHYSICS_CONTENTS_PLAYERTRIGGER = 0x40000000,
+	};
+
+	enum PhysicsShapeUserData : std::uint64_t
+	{
+		PHYSICS_USER_DATA_BRUSH_BASIS = 1ull << 48, // sub_108E3F0
+		PHYSICS_USER_DATA_TRACE_PRIORITY = 1ull << 49, // wins hit ties, sub_163ED30
 	};
 
 	enum SurfaceType

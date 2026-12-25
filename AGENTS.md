@@ -35,6 +35,7 @@ The `v2` branch is a standalone rewrite of x64-zt with the assistance of AI to h
 | `s1` | Advanced Warfare | `docs/S1_SUPPORT.md` |
 | `s2` | WWII | `docs/S2_SUPPORT.md`, `docs/IMPROVE_H1_S2.md` |
 | `s4` | Vanguard 1.14 | `docs/S4_SUPPORT.md`, `docs/S4_TO_IW8_LOCKIN.md` |
+| `sat` | Black Ops 7 (changelist 29269900) | `docs/SAT_LOCKIN.md` |
 | `t9` | Black Ops Cold War | `docs/T9_SUPPORT_AND_T9_IN_IW8.md` |
 
 IW4 exists only as a stage of the x86 converter chain (`iw3_iw4`, `iw4_iw5`). Other games are not supported yet. They need to be added or re-added. "Add a new game" tells how.
@@ -194,8 +195,16 @@ Without a command, `zonetool.exe` opens an interactive console that waits for in
 - `dumpasset` finds only assets that the zone holds, not referenced ones (`type,,name` rows in the CSV). Type names are the CSV type names. IW7 also searches the converter required zones, so `dumpasset weapon <name> <view zone> --target iw8` converts the weapon with its view model loaded.
 - With `--target`, a converter loads its `required_zones` (h1_s2: `common_core_mp`, `common_mp` and others) and can also dump common-zone assets that a converted asset uses (h1_s2 `dump_used`: images, xanims, sounds with their loaded sounds). The S2 `buildzone` skips the ones S2 already ships through the `ignore` rows.
 - H1 to S2 output can need S2x: a map zone cannot replace a rawfile that S2 `common_mp` already holds, so h1_s2 writes such files as `override/<name>` and S2x loads `override/<name>` first. This covers `vision/<map>.vision` when `common_mp` has the same name, and `override/animtrees/destructibles.atr` (the stock tree plus the H1 scriptable anims it lacks, since S2 looks scriptable anims up in the hardcoded `destructibles` tree). h1_s2 reads `<S2 folder>/zone/common_mp.ff` to find them. A hand-filtered `zone_source/<map>.csv` needs the `rawfile,override/...` rows.
-- Flags for `dumpzone`: `-dds` writes DDS images. `-dump_streamed_image` reads `imagefile*.pak` and writes streamed images. `-castdump` writes a `.cast` file next to each xmodel and xanim; IW6, S1, H1, H2, IW7 and T9 share `src/core/assets/cast_dump.hpp`. See `docs/S2_SUPPORT.md`.
+- Flags for `dumpzone`: `-dds` writes DDS images. `-dump_streamed_image` reads `imagefile*.pak` (SAT: the `.xpak` index and its `.xsub` files) and writes streamed images. `-dump_streamed_sound` (H1) reads `soundfile*.pak`, writes the audio to `loaded_sound/streamed/` and writes the aliases as loaded sounds, so a built zone does not need the `.pak` data. `-castdump` writes a `.cast` file next to each xmodel and xanim; IW6, S1, H1, H2, IW7 and T9 share `src/core/assets/cast_dump.hpp`. SAT writes only xmodels, with `assets/xmodel_cast.cpp`. See `docs/S2_SUPPORT.md`.
+- Flag for `dumpzone` of H1: `-stream_images <file>` writes the loaded images that `<file>` names (one name on each line) as streamed images, with a full mip chain. Name only images that models use: the game streams by model and surface distance, and a 2D or effect image stays at its lowest level.
 - Flag for `dumpzone --target iw7` of IW8: `-lambert` converts materials to the stock lambert techsets. Without it, the converter uses the stock PBR techsets.
+- Flag for `dumpzone --target iw7` of T7: `-separate_static_models` keeps each static model and its collision separate. Use it when the IW7 zone is only a step to H1. IW7 cannot draw such a zone.
+- Flag for `dumpzone --target h1` of IW7: `-h1_map_name <name>` names the converted map: its scripts, art files, sound table and CSV. Build the zone with that name. H1 loads `zone/<map>.ff` before `usermaps/<map>/<map>.ff`, so a map whose name exists in `zone/` needs a new name.
+- Flags for `dumpzone --target iw7` of T7: a map zone writes only the assets that the map uses. `-all_assets` writes all of them. `-iw7_map_name <name>` names the converted map. A `zm_<name>` map becomes `cp_<name>` and loads on top of `cp_zmb` through `<map>.base` in the usermap folder. `-map_script <file>` adds a GSC file with the events of one zombies map.
+- `dumpzone <map> --target h1` of T7 converts the whole map without an IW7 step: world, light, collision, entities, effects, sounds, scripts and the load screen zone. The converter joins the BO3 surface shader with the H1 light shader (`src/convert/t7_h1/assets/shader_join.cpp`). Give the MWR folder with `-target_path`. A zone without a world, and `dumpasset`, convert their own materials, models, anims and effects.
+- Flag for `dumpzone --target h1` of T7: `-direct <modules>` converts only the named parts, joined with `+`: `materials`, `world`, `lights`, `atmosphere`, `collision`, `paths`, `entities`, `effects`, `scripts`, `sound`, `models`. Use it to test one part. The zone needs all of them.
+- Flag for `dumpzone --target iw7` of T7: `-h1_shaders` keeps the BO3 texture coordinates and vertex colors of the surfaces that the T7 to H1 converter draws. Use it with `-separate_static_models` when the IW7 zone is only a step to H1.
+- T10 to SAT: run `dumpzone <map> --target sat -dump_streamed_image -target_path <BO7 folder>` with `-path` at the BO6 folder. T10 reads streamed data from the `.xpak` files in the game folder, `cod24`, `usermaps` and `xpak_cache`. The game downloads the largest textures on demand, so the dump writes the largest size that is on disk. The first run writes the SAT techset catalog to `%LOCALAPPDATA%/zonetool/t10/sat_techsets.txt`. `docs/T10_SAT_LOCKIN.md` gives the steps for the `srv_`, `techsets_`, `eng_`, `ens_` and `ww_` zones.
 - Flags for `dumpzone --target iw8` of IW7: `-max_image_size <n>` limits the longest side of a converted image to `n` pixels. `-no_gpu` compresses BC6H and BC7 images on the CPU. Without it, the converter uses a D3D11 GPU and falls back to the CPU. The GPU path is about 12 times faster.
 - Flags for `buildzone`: `-more_memory` doubles the zone memory limit. `-keep_mp_traverse_nodes` keeps invalid mp traverse nodes in aipaths (H2). `-uncompressed` writes a stored IW8 zone (`\x01IWC` body), which `mw120rproxy` needs. `-copy_to <folder>` copies the built `.ff` and `.pak` to that folder, for example a mod package folder.
 - The `require` row in a build CSV loads another zone into the asset database. There is no `loadzone` command.
@@ -297,6 +306,7 @@ Stream facts:
 - IW8 blocks: TEMP 1, TEMP_PRELOAD 2 (aligns to 32 on pop), RUNTIME 4, VIRTUAL 5, SCRIPT 6, PHYSICAL 7. IW8 has 11 blocks.
 - S4 blocks: TEMP 1, TEMP_PRELOAD 2, RUNTIME 6, VIRTUAL 7, SCRIPT 8, PHYSICAL 9. S4 has 10 blocks. In the S4 asm, `Load_Stream` with `ecx` 1 reads nothing, and `ecx` 0 reads the data.
 - IW9 blocks: TEMP 1, TEMP_PRELOAD 2 (aligns to 32 on pop), PHYSICAL 6, SCRIPT 10, RUNTIME 11, VIRTUAL 15. IW9 has 16 blocks. Blocks 3, 4, 5, 7, 9, 13 and 14 remap to 15. In the IW9 1.25 asm, `Load_Stream` with `ecx` 1 reads nothing, and `ecx` 0 reads the data.
+- SAT blocks: the same numbers as IW9. Blocks 4 and 5 remap to 3, and blocks 7, 9, 13 and 14 remap to 15. Block 6 (PHYSICAL) is not proven. Each pointer and string inside an asset is a keyed scope: bit 60 inline, bit 61 no key, bit 62 not tracked, bit 63 shared heap, and the low 60 bits are the key. In the walk code, `shared_array` marks a field that stock zones share by content, and `array` marks a field that they never share.
 - RUNTIME data holds no file bytes. The game zero-fills it.
 - Data read in TEMP is lost after `pop_stream`. Copy it with `duplicate` (`keep_temp`) if you keep it. Two TEMP reads without `keep_temp` return the same address; `assetmanager` deduplicates them on dump, and `write_shared_array` writes an offset pointer with 0 inline bytes. `verifyzone` follows the offset and passes, while the game reads inline-only fields unconditionally and drifts the stream.
 - Modern IW engines compile two `Load_XAsset` switches (normal and preload). Always inspect the active switch that the asset loop calls in the target build. A field that pushes block 1 in the unused copy can push block 2 in the active copy.
@@ -382,7 +392,7 @@ Address forms of the dumps:
 
 | Dumps | Addresses |
 |---|---|
-| `h1` (1.15), `iw8`, `iw9`, `s4`, `s4_1.10`, `t10_s6` | RVAs (image base 0). `asm_slice.py` accepts an RVA or a `0x140...` address |
+| `h1` (1.15), `iw8`, `iw9`, `s4`, `s4_1.10`, `t10_s6`, `sat` | RVAs (image base 0). `asm_slice.py` accepts an RVA or a `0x140...` address |
 | `h1_1.4`, `h2`, `iw6`, `iw7`, `s1`, `s2`, `t7` | Full addresses with image base `0x140000000` |
 | `t9` | Full addresses with image base `0x7ff6d7c90000`. Always give a full address, never an RVA |
 
@@ -875,6 +885,7 @@ Run these after a change to a reader, writer or the container code:
 | S1 | 3058 of 3058 | `mp_prison` |
 | S2 | 268 of 268 | `common`, `mp_aachen_v2` |
 | S4 | 3746 of 3746 | `code_pre_gfx`, `mp_radar` |
+| SAT | 8383 of 8383 `mp_sat*` zones with the language zones. No full count: 136 of 407 types have no reader, and these zones do not hold them | `code_pre_gfx`, `mp_sat_sm_liminal`, `mp_sat_rm_nt2025`, `mp_sat_sm_abyss` and its `srv_`, `eng_` and `techsets_` zones |
 | T9 | No full count yet | none |
 
 The total changes when the zone folder changes. A zone that passed before and fails now is a regression.
@@ -964,18 +975,18 @@ Docs, commit messages and user-facing text use ASD-STE100 style:
 
 This section is for agents that work alone for a long time, for example during a map port or a version upgrade.
 
-### Finish the job (no lazy shortcuts)
+### Before you report a blocker
 
-Strong models fail here mostly by stopping too early, not by lacking ability. Follow these rules before reporting a blocker or handing back a partial fix:
+Do these checks before you report a blocker or a partial fix:
 
-1. **Diff a shared stock control first — every single time.** When porting between games or client builds, dump one shared stock asset or map from BOTH builds (for example `mp_rust` 1.20 vs 1.67) and run a short Python script over every field, byte, flag bit, and index. One shared control diff catches swapped offsets, shifted enums, string encryption, and codec changes in 10 seconds instead of 30 minutes of guessing.
+1. **Diff a shared stock control first.** When porting between games or client builds, dump one shared stock asset or map from BOTH builds (for example `mp_rust` 1.20 vs 1.67) and run a short Python script over every field, byte, flag bit, and index. One shared control diff catches swapped offsets, shifted enums, string encryption, and codec changes in 10 seconds instead of 30 minutes of guessing.
 2. **Trace the full end-to-end pipeline, not just the first layer.** If a subsystem is silent or broken, verify every link from disk to renderer/audio engine:
    - Audio: struct layout -> enum/channel index tables (`soundglobals`) -> loaded `StreamKey` audio codec & engine validator ASM -> streamed `.sabs` routing & VFS name collisions -> `MapEnts` emitters/triggers.
    - Rendering: vertex/normal packing -> pixel format enum -> `vision`/`sun`/`fogspline` lookup by active map name -> `GfxWorld` lighting/sky structs -> material texture/constant indices.
    - Scripts & HUD: decompile/disassemble a working stock map in the target build (`mp_hideout`, `mp_rust`, `common_base_mp`), check `localize` encryption, and verify `stringtable` filenames against the active map name.
 3. **Search the repo, `deps/`, and sibling client/proxy repos before concluding something is missing.** Check `deps/gsc-tool` (cipher tables, token/dvar hashes), stock zones in the target install, and the client proxy repo before inventing workarounds or dropping features.
 4. **Prove claims mathematically on the actual bytes.** Decode bitfields (octahedrals, quaternions, FLAC seekpoints), cross-correlate transcoded audio against a stock control, check every branch of the target exe's validator ASM, and survey 100% of dumped assets instead of sampling one.
-5. **Do not stop at partial answers when the next check is cheap.** If a 30-second script or a 1-second `asm_slice.py` lookup can prove or falsify the next link in the chain, run it right now instead of handing back an incomplete report.
+5. **Run the next cheap check before you report.** If a 30-second script or a 1-second `asm_slice.py` lookup can prove or falsify the next link in the chain, run it and put the result in the report.
 
 ### Work loop
 
@@ -1022,7 +1033,7 @@ grep -n "struct GfxStateBits" -A12 src/games/h1/structs.hpp
 grep -n "r_smodelInstancedRenderer" re_reference/iw7/ship/strings.txt
 ```
 
-- Dump names: `h1` (1.15, RVAs), `h1_1.4` (full addresses), `h2`, `iw6`, `iw7`, `iw8` (1.20), `iw8_1.67` (full addresses `0x7ff7...`), `iw9`, `s1`, `s2`, `s4` (1.14), `s4_1.10`, `t7`, `t9`.
+- Dump names: `h1` (1.15, RVAs), `h1_1.4` (full addresses), `h2`, `iw6`, `iw7`, `iw8` (1.20), `iw8_1.67` (full addresses `0x7ff7...`), `iw9`, `s1`, `s2`, `s4` (1.14), `s4_1.10`, `t7`, `t9`, `t10_s6`, `sat` (Black Ops 7, RVAs).
 - `-l` maps a call stack to function names. `-a` prints the lines around an address. `-c` lists every call site of a function.
 - `-r` searches the text of each line with a regex, not an address. Use it for a string label, a global or a field offset.
 - The build log names each asset that it parses. Search the log for the asset name.

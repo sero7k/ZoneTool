@@ -902,10 +902,10 @@ namespace zonetool::iw7
 					data->id = snd_hash_name(data->name);
 				}
 
-				data->ambientEventIndex = get_value<unsigned short>(get());
-				data->numEvents = get_value<unsigned short>(get());
 				data->timeMin = get_value<float>(get());
 				data->timeMax = get_value<float>(get());
+				data->ambientEventIndex = get_value<unsigned short>(get());
+				data->numEvents = get_value<unsigned short>(get());
 
 				data++;
 			}
@@ -995,8 +995,8 @@ namespace zonetool::iw7
 				};
 
 				data->id = get_value<SndStringHash>(get());
-				data->ambientElementIndex = get_value<unsigned short>(get());
 				data->weight = get_value<float>(get());
+				data->ambientElementIndex = get_value<unsigned short>(get());
 
 				data++;
 			}
@@ -1863,7 +1863,7 @@ namespace zonetool::iw7
 
 				data->id = get_value<SndStringHash>(get());
 				data->presetName = get_value<SndStringHash>(get());
-				data->entChannelIdx = get_value<int>(get());
+				data->entChannelIdx = get_value_index<int>(get(), ENTCHANNELS, std::extent_v<decltype(ENTCHANNELS)>);
 				data->scale = get_value<float>(get());
 
 				data++;
@@ -2256,7 +2256,7 @@ namespace zonetool::iw7
 
 				data->id = get_value<SndStringHash>(get());
 				data->presetName = get_value<SndStringHash>(get());
-				data->entChannelIdx = get_value<int>(get());
+				data->entChannelIdx = get_value_index<int>(get(), ENTCHANNELS, std::extent_v<decltype(ENTCHANNELS)>);
 
 				data++;
 			}
@@ -3046,9 +3046,9 @@ namespace zonetool::iw7
 			}
 		}
 
-		std::string create_path(SndBank* bank, bool streamed)
+		std::string get_file_name(const SndBank* bank, const bool streamed)
 		{
-			auto path = filesystem::get_zone_folder();
+			std::string path;
 			if (bank->soundLanguage && bank->soundLanguage != "all"s)
 			{
 				path.append(bank->soundLanguage);
@@ -3072,9 +3072,25 @@ namespace zonetool::iw7
 			return path;
 		}
 
-		std::string create_path(std::string name, std::string language_folder, std::string language_prefix)
+		std::string create_path(SndBank* bank, bool streamed)
 		{
-			auto path = filesystem::get_zone_folder();
+			return filesystem::get_output_path() + get_file_name(bank, streamed);
+		}
+
+		std::string find_path(const std::string& name)
+		{
+			const auto folder = filesystem::get_zone_path(name);
+			return (folder.empty() ? filesystem::get_zone_folder() : folder) + name;
+		}
+
+		std::string find_path(const SndBank* bank, const bool streamed)
+		{
+			return find_path(get_file_name(bank, streamed));
+		}
+
+		std::string find_path(const std::string& name, const std::string& language_folder, const std::string& language_prefix)
+		{
+			std::string path;
 			if (!language_folder.empty())
 			{
 				path.append(language_folder);
@@ -3093,7 +3109,7 @@ namespace zonetool::iw7
 			}
 			path.append(name);
 
-			return path;
+			return find_path(path);
 		}
 
 		bool validate_header(SndAssetBankHeader* header)
@@ -3200,7 +3216,7 @@ namespace zonetool::iw7
 
 		bool dump_internal(std::string name, std::string language_folder, std::string language_prefix, const std::unordered_set<SndStringHash>& primed_ids)
 		{
-			const auto path = create_path(name, language_folder, language_prefix);
+			const auto path = find_path(name, language_folder, language_prefix);
 			auto file = filesystem::file(path);
 			file.open("rb", false, false);
 			if (!file.get_fp())
@@ -3550,10 +3566,9 @@ namespace zonetool::iw7
 			file.close();
 		}
 
-		const std::unordered_map<SndStringHash, streamed_entry_ref>& get_bank_entries()
+		const std::unordered_map<SndStringHash, streamed_entry_ref>& get_bank_entries(const std::string& directory)
 		{
 			static std::unordered_map<std::string, std::unordered_map<SndStringHash, streamed_entry_ref>> index;
-			const auto& directory = filesystem::get_zone_folder();
 			if (const auto itr = index.find(directory); itr != index.end())
 			{
 				return itr->second;
@@ -3598,17 +3613,36 @@ namespace zonetool::iw7
 			return entries;
 		}
 
+		const streamed_entry_ref* find_bank_entry(const SndStringHash id)
+		{
+			const streamed_entry_ref* result = nullptr;
+			for (const auto& directory : { filesystem::get_zone_path(filesystem::get_fastfile() + ".ff"), filesystem::get_zone_folder() })
+			{
+				if (directory.empty())
+				{
+					continue;
+				}
+
+				const auto& entries = get_bank_entries(directory);
+				if (const auto itr = entries.find(id); itr != entries.end() && (!result || result->entry.size < itr->second.entry.size))
+				{
+					result = &itr->second;
+				}
+			}
+
+			return result;
+		}
+
 		std::optional<std::string> read_flac(SndStringHash id)
 		{
-			const auto& entries = get_bank_entries();
-			const auto itr = entries.find(id);
-			if (itr == entries.end() || itr->second.entry.format != SND_ASSET_FORMAT_FLAC)
+			const auto* bank_entry = find_bank_entry(id);
+			if (!bank_entry || bank_entry->entry.format != SND_ASSET_FORMAT_FLAC)
 			{
 				return {};
 			}
 
-			const auto& entry = itr->second.entry;
-			auto file = filesystem::file(itr->second.path);
+			const auto& entry = bank_entry->entry;
+			auto file = filesystem::file(bank_entry->path);
 			file.open("rb", false, false);
 			if (!file.get_fp())
 			{
@@ -3737,6 +3771,15 @@ namespace zonetool::iw7
 		timescale::parse(asset, mem, data["TimescaleEntrys"]);
 
 		zone::parse(asset, mem, data["ZoneDefs"]);
+		const auto zone_id = snd_hash_name(asset->zone);
+		for (auto i = 0u; i < asset->soundTable.zoneCount; ++i)
+		{
+			if (asset->soundTable.zones[i].id == zone_id)
+			{
+				asset->soundTable.id = zone_id;
+				break;
+			}
+		}
 
 		unk::parse(asset, mem, data["Unks"]);
 

@@ -1,0 +1,13 @@
+#pragma once
+
+#include "light_shape.hpp"
+
+#include <t7_iw7/assets/light_cookies.hpp>
+
+namespace zonetool::t7::converter::h1::comworld::light_projector
+{
+	const iw7::light_cookies::slice* get_cookie(const GfxWorld* world, const ComPrimaryLight& source);
+	bool can_project(const GfxWorld* world, const ComPrimaryLight& source);
+	void project(const GfxWorld* world, const ComPrimaryLight& source, light_shape::converted_light& converted);
+	void clear();
+}

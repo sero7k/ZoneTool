@@ -148,6 +148,9 @@ namespace zonetool::convert::s2_h1
 			case source::ASSET_TYPE_GLASSWORLD:
 				target::glassworld::dump(header_as<source::GlassWorld>(header));
 				break;
+			case source::ASSET_TYPE_PHYSWATERPRESET:
+				target::physworld::dump_water_preset(header_as<source::PhysWaterPreset>(header));
+				break;
 			case source::ASSET_TYPE_PHYSWORLDMAP:
 				target::physworld::dump(header_as<source::PhysWorld>(header));
 				break;
@@ -185,9 +188,6 @@ namespace zonetool::convert::s2_h1
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
 				break;
-			case source::ASSET_TYPE_PATHDATA:
-				target::aipaths::dump(header_as<source::PathData>(header));
-				break;
 			case source::ASSET_TYPE_RAWFILE:
 				target::rawfile::dump(header_as<source::RawFile>(header));
 				break;
@@ -208,10 +208,11 @@ namespace zonetool::convert::s2_h1
 		{
 			target::clipmap::finish();
 			target::gfxworld::reference_models();
+			target::scriptfile::finish();
 			target::material::finish();
 			target::gfxworld::finish();
 			target::comworld::finish();
-			target::scriptfile::finish();
+			target::gfximage::finish();
 			target::write_csv(zone_name);
 		}
 

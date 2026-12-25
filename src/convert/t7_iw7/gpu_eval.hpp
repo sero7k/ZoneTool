@@ -132,7 +132,8 @@ namespace zonetool::t7
 				const std::vector<std::vector<std::uint8_t>>& levels);
 
 		private:
-			std::vector<std::uint8_t> bc7_level(std::uint32_t w, std::uint32_t h, const std::uint8_t* rgba);
+			void ensure_bc7_pipeline(std::size_t work_blocks, std::size_t readback_blocks);
+			void bc7_encode_to_readback(std::uint32_t w, std::uint32_t h, ID3D11ShaderResourceView* source, std::uint32_t dst_block_offset);
 			std::vector<std::uint8_t> bc7_blocks(std::uint32_t w, std::uint32_t h, ID3D11ShaderResourceView* source);
 			context() = default;
 
@@ -185,7 +186,8 @@ namespace zonetool::t7
 			Microsoft::WRL::ComPtr<ID3D11Buffer> bc7_readback_;
 			Microsoft::WRL::ComPtr<ID3D11Query> bc7_fence_;
 			std::size_t bc7_capacity_ = 0;
-			int bc7_checked_ = 0; // 0 not yet, 1 matches DirectXTex, -1 differs (DirectXTex is used)
+			std::size_t bc7_readback_capacity_ = 0;
+			int bc7_checked_ = 0; // 0 not yet, 1 ok, -1 DirectXTex is used
 
 			ID3D11PixelShader* pixel_shader_ = nullptr;
 			ID3D11VertexShader* vertex_shader_ = nullptr;

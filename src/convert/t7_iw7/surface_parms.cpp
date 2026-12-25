@@ -151,6 +151,20 @@ namespace zonetool::t7
 			return out;
 		}
 
+		std::uint32_t shot_contents(const std::uint32_t iw7_contents)
+		{
+			auto out = iw7_contents & (0x2 | 0x20 | 0x80 | 0x1000 | 0x2000);
+			if (iw7_contents & 0x1)
+			{
+				out |= 0x80 | 0x1000 | 0x2000;
+			}
+			if (iw7_contents & 0x10)
+			{
+				out |= 0x80 | 0x2000;
+			}
+			return out;
+		}
+
 		std::uint32_t material_crc(const std::uint32_t iw7_flags)
 		{
 			return material_crcs[(iw7_flags >> iw7_type_shift) & 0x3F];

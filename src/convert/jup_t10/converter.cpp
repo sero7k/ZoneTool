@@ -14,6 +14,7 @@ namespace zonetool::jup::converter::t10
 	namespace
 	{
 		std::vector<std::string> csv_rows;
+		std::vector<std::pair<std::string, std::string>> server_assets;
 		std::filesystem::path target_folder;
 
 		int csv_type_tier(const std::string_view type)
@@ -23,12 +24,12 @@ namespace zonetool::jup::converter::t10
 				type == "lightstate" || type == "xmodelsurfs" || type == "xmodeldetailcollision" ||
 				type == "physicsfxshape" || type == "physicssfxeventasset" || type == "decalvolumemask" ||
 				type == "gfxumbratome" || type == "edgelist" || type == "collisiontile" || type == "techset" ||
-				type == "sndasset")
+				type == "sndasset" || type == "dynamicbones")
 			{
 				return 0;
 			}
 			if (type == "lightdef" || type == "decalvolumematerial" || type == "physicsasset" ||
-				type == "soundbank" || type == "soundbanktransient")
+				type == "soundbank" || type == "soundbanktransient" || type == "gradingclut")
 			{
 				return 1;
 			}
@@ -44,7 +45,8 @@ namespace zonetool::jup::converter::t10
 			{
 				return 4;
 			}
-			if (type == "scriptable" || type == "watersystem" || type == "watervis")
+			if (type == "scriptable" || type == "watersystem" || type == "watervis" || type == "surfacefx" ||
+				type == "impacttypetoimpactfxtable")
 			{
 				return 5;
 			}
@@ -69,6 +71,14 @@ namespace zonetool::jup::converter::t10
 
 			return 10;
 		}
+
+		void write_text(const std::string& name, const std::string& text)
+		{
+			filesystem::file file(name);
+			file.open("wb");
+			file.write(text);
+			file.close();
+		}
 	}
 
 	const std::filesystem::path& t10_folder()
@@ -79,6 +89,13 @@ namespace zonetool::jup::converter::t10
 	void set_t10_folder(const std::filesystem::path& folder)
 	{
 		target_folder = folder;
+	}
+
+	bool has_t10_zone(const std::string& name)
+	{
+		auto previous_files = game_files::exchange(zonetool::t10::definition().open_files(target_folder));
+		const auto _ = gsl::finally([&previous_files] { game_files::set(std::move(previous_files)); });
+		return game_files::find_zone(name).has_value();
 	}
 
 	t10_zone load_t10_zone(const std::string& name, const zonetool::t10::load_stop& stop)
@@ -107,6 +124,33 @@ namespace zonetool::jup::converter::t10
 		}
 	}
 
+	void add_server_asset(const std::string_view type, const std::string_view name)
+	{
+		server_assets.emplace_back(type, name);
+	}
+
+	void write_server_csv(const std::string& zone_name)
+	{
+		if (server_assets.empty())
+		{
+			return;
+		}
+
+		std::string text;
+		for (const auto& [type, name] : server_assets)
+		{
+			if (const auto rename = std::format("rename,{},{}\n", name, zone_name); !text.contains(rename))
+			{
+				text += rename;
+			}
+
+			text += std::format("{},{}\n", type, name);
+		}
+
+		write_text("srv_" + zone_name + ".csv", text);
+		server_assets.clear();
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (csv_rows.empty())
@@ -131,10 +175,7 @@ namespace zonetool::jup::converter::t10
 			text += row + "\n";
 		}
 
-		filesystem::file csv(zone_name + ".csv");
-		csv.open("wb");
-		csv.write(text);
-		csv.close();
+		write_text(zone_name + ".csv", text);
 		csv_rows.clear();
 	}
 }
@@ -170,6 +211,9 @@ namespace zonetool::convert::jup_t10
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
 				break;
+			case source::ASSET_TYPE_DECAL_VOLUME_MATERIAL:
+				target::material::dump(header_as<source::GfxDecalVolumeMaterial>(header));
+				break;
 			case source::ASSET_TYPE_IMAGE:
 				target::gfximage::dump(header_as<source::GfxImage>(header));
 				break;
@@ -181,6 +225,15 @@ namespace zonetool::convert::jup_t10
 				break;
 			case source::ASSET_TYPE_XMODEL:
 				target::xmodel::dump(header_as<source::XModel>(header));
+				break;
+			case source::ASSET_TYPE_XANIM_DYNAMICBONES:
+				target::dynamicbones::dump(header_as<source::XAnimDynamicBones>(header));
+				break;
+			case source::ASSET_TYPE_NAVMESH:
+				target::navmesh::dump(header_as<source::NavMeshData>(header));
+				break;
+			case source::ASSET_TYPE_PATHDATA:
+				target::pathdata::dump(header_as<source::PathData>(header));
 				break;
 			case source::ASSET_TYPE_XMODEL_SURFS:
 				target::xsurface::dump(header_as<source::XModelSurfs>(header));
@@ -254,6 +307,12 @@ namespace zonetool::convert::jup_t10
 			case source::ASSET_TYPE_VTM_SURFACEMAPSDATA:
 				target::collisiontile::dump(header_as<source::VtmSurfaceMapsData>(header));
 				break;
+			case source::ASSET_TYPE_IMPACTTYPETOIMPACTFXTABLE:
+				target::impactfx::dump(header_as<source::ImpactTypeToImpactFxTable>(header));
+				break;
+			case source::ASSET_TYPE_SURFACE_FX:
+				target::impactfx::dump(header_as<source::SurfaceFxTable>(header));
+				break;
 			default:
 				skipped_types[type]++;
 				break;
@@ -274,10 +333,12 @@ namespace zonetool::convert::jup_t10
 
 			skipped_types.clear();
 			zonetool::jup::converter::t10::netconststrings::dump_t10_level_tables();
+			zonetool::jup::converter::t10::material::dump_missing_jup_materials();
 			zonetool::jup::converter::t10::material::dump_missing_jup_images();
 			zonetool::jup::converter::t10::material::dump_minimap_alias(zone_name);
 			zonetool::jup::converter::t10::material::dump_donor_techsets(zone_name);
 			zonetool::jup::converter::t10::gfximage::reset();
+			zonetool::jup::converter::t10::write_server_csv(zone_name);
 			zonetool::jup::converter::t10::write_csv(zone_name);
 		}
 

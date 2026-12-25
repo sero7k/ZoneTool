@@ -8,6 +8,8 @@
 
 #include <shared.hpp>
 
+#include <utils/cryptography.hpp>
+
 namespace zonetool::iw8::converter::iw7::xsurface
 {
 	namespace
@@ -243,7 +245,12 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			return lists;
 		}
 
-		bool convert_surface(const XSurface& surface, const std::string& data, target::XSurface* result, utils::memory::allocator& allocator)
+		const std::uint32_t* find_colors(const XSurface& surface, const std::string& data)
+		{
+			return (surface.flags & SURF_FLAG_VERTCOL) ? data_at<std::uint32_t>(data, surface.sharedColorDataOffset, surface.vertCount) : nullptr;
+		}
+
+		bool convert_surface(const XSurface& surface, const std::string& data, const probe_weights& get_weights, target::XSurface* result, utils::memory::allocator& allocator)
 		{
 			const auto vertices = data_at<GfxPackedVertex>(data, surface.sharedVertDataOffset, surface.vertCount);
 			const auto indices = data_at<Face>(data, surface.sharedIndexDataOffset, surface.triCount);
@@ -252,7 +259,7 @@ namespace zonetool::iw8::converter::iw7::xsurface
 				return false;
 			}
 
-			const auto colors = (surface.flags & SURF_FLAG_VERTCOL) ? data_at<std::uint32_t>(data, surface.sharedColorDataOffset, surface.vertCount) : nullptr;
+			const auto colors = find_colors(surface, data);
 
 			result->vertCount = surface.vertCount;
 			result->triCount = surface.triCount;
@@ -284,13 +291,55 @@ namespace zonetool::iw8::converter::iw7::xsurface
 			result->subdivLevelCount = result->subdiv ? surface.subdivLevelCount : 0;
 			convert_tension(surface, data, result, allocator);
 			result->flags = convert_flags(*result);
+			if (get_weights)
+			{
+				result->flags |= target::SURF_FLAG_SECONDUV | target::SURF_FLAG_MAYHEM_CUSTOM_CHANNELS; // has probe weights
+				result->shProbeSimplexVertData.data1 = allocator.allocate_array<target::SHProbeSimplexData1>(surface.vertCount);
+				for (auto i = 0; i < surface.vertCount; i++)
+				{
+					result->shProbeSimplexVertData.data1[i] = get_weights(unpack_position(vertices[i].xyz, surface.surfBounds));
+				}
+			}
 
 			std::memcpy(result->partBits, surface.partBits.array, sizeof(result->partBits));
 			return true;
 		}
 	}
 
-	zonetool::iw7::XModelSurfs* convert(const XModelSurfs* asset, utils::memory::allocator& allocator)
+	std::vector<surface_point> sample_points(const XModelSurfs* asset, const std::size_t max_count)
+	{
+		const auto data = read_shared_data(asset);
+		if (!data)
+		{
+			return {};
+		}
+
+		auto total = static_cast<std::size_t>(0);
+		for (auto i = 0; i < asset->numsurfs; i++)
+		{
+			total += asset->surfs[i].vertCount;
+		}
+
+		const auto step = std::max<std::size_t>(1, (total + max_count - 1) / max_count);
+		std::vector<surface_point> points;
+		auto next = static_cast<std::size_t>(0);
+		for (auto i = 0; i < asset->numsurfs; i++)
+		{
+			const auto& surface = asset->surfs[i];
+			const auto* vertices = data_at<GfxPackedVertex>(*data, surface.sharedVertDataOffset, surface.vertCount);
+			for (; vertices && next < surface.vertCount; next += step)
+			{
+				const auto& vertex = vertices[next];
+				points.push_back({unpack_position(vertex.xyz, surface.surfBounds), unpack_tangent_frame(vertex.tangentFrame).normal});
+			}
+
+			next -= std::min<std::size_t>(next, surface.vertCount);
+		}
+
+		return points;
+	}
+
+	zonetool::iw7::XModelSurfs* convert(const XModelSurfs* asset, utils::memory::allocator& allocator, const probe_weights& get_weights)
 	{
 		const auto data = read_shared_data(asset);
 		if (!data)
@@ -300,14 +349,14 @@ namespace zonetool::iw8::converter::iw7::xsurface
 		}
 
 		const auto result = allocator.allocate<target::XModelSurfs>();
-		result->name = asset->name;
+		result->name = allocator.duplicate_string(asset->name);
 		result->numsurfs = asset->numsurfs;
 		result->surfs = allocator.allocate_array<target::XSurface>(asset->numsurfs);
 		std::memcpy(result->partBits, asset->partBits.array, sizeof(result->partBits));
 
 		for (auto i = 0; i < asset->numsurfs; i++)
 		{
-			if (!convert_surface(asset->surfs[i], *data, &result->surfs[i], allocator))
+			if (!convert_surface(asset->surfs[i], *data, get_weights, &result->surfs[i], allocator))
 			{
 				ZONETOOL_ERROR("Surface %d of xmodelsurfs \"%s\" points outside its vertex data", i, asset->name);
 				return nullptr;
@@ -372,6 +421,17 @@ namespace zonetool::iw8::converter::iw7::xsurface
 		utils::memory::allocator allocator;
 		if (const auto converted = convert(asset, allocator))
 		{
+			zonetool::iw7::xsurface::dump(converted);
+		}
+	}
+
+
+	void dump_vertex_lit(const XModelSurfs* asset, const std::string& name, const probe_weights& get_weights)
+	{
+		utils::memory::allocator allocator;
+		if (auto* converted = convert(asset, allocator, get_weights))
+		{
+			converted->name = allocator.duplicate_string(name);
 			zonetool::iw7::xsurface::dump(converted);
 		}
 	}

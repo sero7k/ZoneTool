@@ -82,33 +82,6 @@ namespace zonetool::iw7
 				return convex;
 			}
 
-			PhysicsAsset* generate_physics_asset(const char* name, const char* body_name, utils::memory::allocator& allocator)
-			{
-				const auto physics_asset = allocator.allocate<PhysicsAsset>();
-				physics_asset->name = name;
-
-				builder::physics_asset_input physics{};
-				physics.body_name = body_name;
-
-				const auto blob = builder::build_physics_asset(physics);
-				if (!blob.empty())
-				{
-					const auto memory = allocator.allocate_array<char>(blob.size());
-					std::memcpy(memory, blob.data(), blob.size());
-					physics_asset->havokData = memory;
-					physics_asset->havokDataSize = static_cast<unsigned int>(blob.size());
-				}
-
-				physics_asset->numRigidBodies = 1;
-				physics_asset->numConstraints = 0;
-				physics_asset->numSFXEventAssets = 1;
-				physics_asset->sfxEventAssets = allocator.allocate_array<PhysicsSFXEventAsset*>(1);
-				physics_asset->numVFXEventAssets = 1;
-				physics_asset->vfxEventAssets = allocator.allocate_array<PhysicsVFXEventAsset*>(1);
-
-				return physics_asset;
-			}
-
 			const xsk::gsc::iw7::context& iw7_tokens()
 			{
 				static const auto context = []
@@ -119,6 +92,35 @@ namespace zonetool::iw7
 				}();
 				return *context;
 			}
+		}
+
+		PhysicsAsset* generate_physics_asset(const char* name, const char* body_name, utils::memory::allocator& allocator,
+			const std::uint32_t body_quality_crc)
+		{
+			const auto physics_asset = allocator.allocate<PhysicsAsset>();
+			physics_asset->name = name;
+
+			builder::physics_asset_input physics{};
+			physics.body_name = body_name;
+			physics.body_quality_crc = body_quality_crc;
+
+			const auto blob = builder::build_physics_asset(physics);
+			if (!blob.empty())
+			{
+				const auto memory = allocator.allocate_array<char>(blob.size());
+				std::memcpy(memory, blob.data(), blob.size());
+				physics_asset->havokData = memory;
+				physics_asset->havokDataSize = static_cast<unsigned int>(blob.size());
+			}
+
+			physics_asset->numRigidBodies = 1;
+			physics_asset->numConstraints = 0;
+			physics_asset->numSFXEventAssets = 1;
+			physics_asset->sfxEventAssets = allocator.allocate_array<PhysicsSFXEventAsset*>(1);
+			physics_asset->numVFXEventAssets = 1;
+			physics_asset->vfxEventAssets = allocator.allocate_array<PhysicsVFXEventAsset*>(1);
+
+			return physics_asset;
 		}
 
 		std::string fix_entity_model_references(const std::string& source, const std::vector<clip_collision::bounds>& cmodel_bounds,

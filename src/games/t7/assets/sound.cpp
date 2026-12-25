@@ -8,10 +8,10 @@ namespace zonetool::t7
 		void read_alias(auto& reader, SndAlias* alias)
 		{
 			reader.read_string(alias->name);
-			reader.read_string(alias->unknown10);
-			reader.read_string(alias->unknown18);
+			reader.read_string(alias->subtitle);
+			reader.read_string(alias->secondaryName);
 			reader.read_string(alias->unknown28);
-			reader.read_string(alias->unknown40);
+			reader.read_string(alias->assetFileName);
 			reader.read_string(alias->unknown50);
 			reader.read_string(alias->unknown60);
 		}
@@ -32,8 +32,8 @@ namespace zonetool::t7
 	void sound_bank::read(auto& reader, SndBank* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_string(asset->unknown8);
-		reader.read_string(asset->unknown10);
+		reader.read_string(asset->zone);
+		reader.read_string(asset->language);
 		reader.read_string(asset->unknown18);
 
 		if (const auto lists = reader.read_array(asset->alias, 7, asset->aliasCount))
@@ -45,7 +45,7 @@ namespace zonetool::t7
 		}
 
 		reader.read_array(asset->aliasIndex, 3, asset->aliasCount);
-		reader.read_array(asset->unknown40, 3, asset->unknown38Count);
+		reader.read_array(asset->reverbs, 3, asset->reverbCount);
 
 		if (const auto entries = reader.read_array(asset->unknown50, 7, asset->unknown48Count))
 		{
@@ -56,7 +56,7 @@ namespace zonetool::t7
 			}
 		}
 
-		reader.read_array(asset->unknown60, 3, asset->unknown58Count);
+		reader.read_array(asset->ambientRooms, 3, asset->ambientRoomCount);
 		reader.read_array(asset->unknown70, 3, asset->unknown68Count);
 
 		if (const auto sets = reader.read_array(asset->unknown220A8, 7, asset->unknown220A0Count))

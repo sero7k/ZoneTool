@@ -142,7 +142,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 		std::uint64_t get_fingerprint(const std::string_view kind, const std::initializer_list<const GfxImage*> sources)
 		{
 			fingerprint result;
-			result.add("iw7_h1_image_5").add(kind);
+			result.add("iw7_h1_image_7").add(kind);
 			for (const auto* source : sources)
 			{
 				if (!source)
@@ -155,6 +155,18 @@ namespace zonetool::iw7::converter::h1::gfximage
 				result.add(image->name).add_value(image->imageFormat).add_value(image->flags).add_value(image->mapType).add_value(image->width)
 					.add_value(image->height).add_value(image->depth).add_value(image->numElements).add_value(image->levelCount)
 					.add_value(image->streamed).add_value(image->dataLen1).add_value(image->streams);
+				if (image->pixelData)
+				{
+					result.add({reinterpret_cast<const char*>(image->pixelData), static_cast<std::size_t>(image->dataLen1)});
+				}
+
+				if (image->streamed)
+				{
+					for (const auto& file : get_image_stream_files(image))
+					{
+						result.add_value(file.offset).add_value(file.offsetEnd).add_file_stamp(get_imagefile_path(file.fileIndex));
+					}
+				}
 			}
 
 			return result.value();
@@ -226,6 +238,73 @@ namespace zonetool::iw7::converter::h1::gfximage
 			return name;
 		}
 
+		bool is_loadable(const DXGI_FORMAT format) // Image_GetCardMemoryAmountForMipLevel
+		{
+			switch (format)
+			{
+			case DXGI_FORMAT_R32G32B32A32_FLOAT:
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+			case DXGI_FORMAT_R16G16B16A16_UNORM:
+			case DXGI_FORMAT_R32G32_FLOAT:
+			case DXGI_FORMAT_R10G10B10A2_UNORM:
+			case DXGI_FORMAT_R11G11B10_FLOAT:
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+			case DXGI_FORMAT_R16G16_FLOAT:
+			case DXGI_FORMAT_R16G16_SNORM:
+			case DXGI_FORMAT_R32_FLOAT:
+			case DXGI_FORMAT_R8G8_UNORM:
+			case DXGI_FORMAT_R8G8_SNORM:
+			case DXGI_FORMAT_R16_FLOAT:
+			case DXGI_FORMAT_R16_UNORM:
+			case DXGI_FORMAT_R8_UNORM:
+			case DXGI_FORMAT_A8_UNORM:
+			case DXGI_FORMAT_BC1_UNORM:
+			case DXGI_FORMAT_BC2_UNORM:
+			case DXGI_FORMAT_BC3_UNORM:
+			case DXGI_FORMAT_BC4_UNORM:
+			case DXGI_FORMAT_BC5_UNORM:
+			case DXGI_FORMAT_BC5_SNORM:
+			case DXGI_FORMAT_BC6H_UF16:
+			case DXGI_FORMAT_BC6H_SF16:
+			case DXGI_FORMAT_BC7_UNORM:
+			case DXGI_FORMAT_BC7_UNORM_SRGB:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		target::GfxImage make_image(const std::string& name, const DirectX::TexMetadata& metadata, const target::MapType map_type)
+		{
+			target::GfxImage image{};
+			image.imageFormat = metadata.format;
+			image.mapType = map_type;
+			image.semantic = target::TS_2D;
+			image.category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+			image.width = static_cast<unsigned short>(metadata.width);
+			image.height = static_cast<unsigned short>(metadata.height);
+			image.depth = static_cast<unsigned short>(metadata.depth);
+			image.numElements = static_cast<unsigned short>(map_type == target::MAPTYPE_ARRAY ? metadata.arraySize : 1);
+			image.levelCount = static_cast<unsigned char>(metadata.mipLevels);
+			image.flags = metadata.mipLevels > 1 ? 0 : target::IMAGE_FLAG_NOMIPMAPS;
+			image.name = name.data();
+			return image;
+		}
+
+		bool repeat_slice(const DirectX::ScratchImage& texture, DirectX::ScratchImage& result)
+		{
+			const auto& metadata = texture.GetMetadata();
+			if (FAILED(result.Initialize2D(metadata.format, metadata.width, metadata.height, 2, metadata.mipLevels)))
+			{
+				return false;
+			}
+
+			std::memcpy(result.GetPixels(), texture.GetPixels(), texture.GetPixelsSize());
+			std::memcpy(result.GetPixels() + texture.GetPixelsSize(), texture.GetPixels(), texture.GetPixelsSize());
+			return true;
+		}
+
 		bool write_chain(const std::string& name, const DirectX::ScratchImage& chain, const target::IMG_TS semantic,
 			const target::IMG_CATEGORY category = target::IMG_CATEGORY_LOAD_FROM_FILE)
 		{
@@ -243,9 +322,14 @@ namespace zonetool::iw7::converter::h1::gfximage
 			image.numElements = 1;
 			image.levelCount = static_cast<unsigned char>(metadata.mipLevels);
 			image.name = name.data();
+			if (metadata.mipLevels == 1)
+			{
+				image.flags = 2; // no picmip (sub_1405DCED0)
+			}
 
+			const auto whole_blocks = !DirectX::IsCompressed(metadata.format) || (metadata.width % 32 == 0 && metadata.height % 32 == 0); // each of the 4 streams
 			const auto streamed = !cube && category == target::IMG_CATEGORY_LOAD_FROM_FILE && std::max(metadata.width, metadata.height) >= 512
-				&& metadata.mipLevels >= 4;
+				&& metadata.mipLevels >= 4 && whole_blocks;
 			if (!streamed)
 			{
 				image.dataLen1 = static_cast<unsigned int>(chain.GetPixelsSize());
@@ -291,8 +375,21 @@ namespace zonetool::iw7::converter::h1::gfximage
 
 		bool write_rgba(const std::string& name, const DirectX::ScratchImage& rgba, const DXGI_FORMAT format, const target::IMG_TS semantic)
 		{
-			DirectX::ScratchImage mips;
 			const auto& metadata = rgba.GetMetadata();
+			if (DirectX::IsCompressed(format) && (metadata.width % 4 || metadata.height % 4))
+			{
+				DirectX::ScratchImage blocks;
+				if (FAILED(DirectX::Resize(rgba.GetImages(), rgba.GetImageCount(), metadata, (metadata.width + 3) / 4 * 4, (metadata.height + 3) / 4 * 4,
+					DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, blocks)))
+				{
+					ZONETOOL_WARNING("Cannot resize image \"%s\"", name.data());
+					return false;
+				}
+
+				return write_rgba(name, blocks, format, semantic);
+			}
+
+			DirectX::ScratchImage mips;
 			if (metadata.width == 1 && metadata.height == 1)
 			{
 				if (FAILED(mips.InitializeFromImage(*rgba.GetImage(0, 0, 0))))
@@ -300,7 +397,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 					return false;
 				}
 			}
-			else if (FAILED(DirectX::GenerateMipMaps(rgba.GetImages(), rgba.GetImageCount(), metadata, DirectX::TEX_FILTER_BOX, 0, mips)))
+			else if (FAILED(DirectX::GenerateMipMaps(rgba.GetImages(), rgba.GetImageCount(), metadata, DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
 			{
 				ZONETOOL_WARNING("Cannot make the mip levels of image \"%s\"", name.data());
 				return false;
@@ -398,29 +495,6 @@ namespace zonetool::iw7::converter::h1::gfximage
 				|| asset->semantic == TS_ALPHA_REVEAL_THICKNESS_MAP;
 		}
 
-		target::IMG_TS convert_semantic(const TextureSemantic semantic)
-		{
-			switch (semantic)
-			{
-			case TS_FUNCTION:
-				return target::TS_FUNCTION;
-			case TS_COLOR_MAP:
-				return target::TS_COLOR_MAP;
-			case TS_DETAIL_MAP:
-				return target::TS_DETAIL_MAP;
-			case TS_NORMAL_MAP:
-				return target::TS_NORMAL_MAP;
-			case TS_SPECULAR_MAP:
-				return target::TS_SPECULAR_MAP;
-			case TS_DISPLACEMENT_MAP:
-				return target::TS_DISPLACEMENT_MAP;
-			case TS_PARALLAX_MAP:
-				return target::TS_PARALLAX_MAP;
-			default:
-				return target::TS_2D;
-			}
-		}
-
 		bool copy_image(const GfxImage* asset, const std::string& name)
 		{
 			target::GfxImage image{};
@@ -433,6 +507,7 @@ namespace zonetool::iw7::converter::h1::gfximage
 			image.depth = asset->depth;
 			image.numElements = asset->numElements;
 			image.levelCount = asset->levelCount;
+			image.flags = asset->flags & IMG_DISK_FLAG_NOPICMIP ? target::IMAGE_FLAG_NOMIPMAPS : 0;
 			image.name = name.data();
 
 			static_assert(sizeof(image.streams) == sizeof(asset->streams));
@@ -481,6 +556,36 @@ namespace zonetool::iw7::converter::h1::gfximage
 			image.streamed = 1;
 			dump_header(image_path(name, true), &image);
 			return true;
+		}
+
+		bool convert_image(const GfxImage* asset, const std::string& name)
+		{
+			const auto rgba = read_rgba(asset);
+			if (!rgba)
+			{
+				return false;
+			}
+
+			const auto format = static_cast<DXGI_FORMAT>(asset->imageFormat);
+			if (DirectX::FormatDataType(format) == DirectX::FORMAT_TYPE_FLOAT)
+			{
+				DirectX::ScratchImage half;
+				return SUCCEEDED(DirectX::Convert(rgba->GetImages(), rgba->GetImageCount(), rgba->GetMetadata(), DXGI_FORMAT_R16G16B16A16_FLOAT,
+					DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, half)) && write_chain(name, half, convert_semantic(asset->semantic));
+			}
+
+			auto compressed = image_compress::compress(*rgba, DXGI_FORMAT_BC7_UNORM, DirectX::TEX_COMPRESS_DEFAULT);
+			if (!compressed)
+			{
+				return false;
+			}
+
+			if (DirectX::IsSRGB(format))
+			{
+				compressed->OverrideFormat(DXGI_FORMAT_BC7_UNORM_SRGB);
+			}
+
+			return write_chain(name, *compressed, convert_semantic(asset->semantic));
 		}
 
 		std::array<float, 3> get_cube_direction(const std::size_t face, const float s, const float t)
@@ -581,6 +686,34 @@ namespace zonetool::iw7::converter::h1::gfximage
 		}
 	}
 
+	zonetool::h1::IMG_TS convert_semantic(const TextureSemantic semantic)
+	{
+		switch (semantic)
+		{
+		case TS_FUNCTION:
+			return target::TS_FUNCTION;
+		case TS_COLOR_MAP:
+		case TS_THINFILM_MAP:
+		case TS_COLOR_SPECULAR_MAP:
+		case TS_ALPHA_REVEAL_THICKNESS_MAP:
+			return target::TS_COLOR_MAP;
+		case TS_DETAIL_MAP:
+			return target::TS_DETAIL_MAP;
+		case TS_NORMAL_MAP:
+		case TS_NORMAL_OCCLUSSION_GLOSS_MAP:
+			return target::TS_NORMAL_MAP;
+		case TS_SPECULAR_MAP:
+		case TS_SPECULAR_OCCLUSION_MAP:
+			return target::TS_SPECULAR_MAP;
+		case TS_DISPLACEMENT_MAP:
+			return target::TS_DISPLACEMENT_MAP;
+		case TS_PARALLAX_MAP:
+			return target::TS_PARALLAX_MAP;
+		default:
+			return target::TS_2D;
+		}
+	}
+
 	std::optional<DirectX::ScratchImage> read_rgba(const GfxImage* asset)
 	{
 		const auto source = load_source(find_loaded(asset));
@@ -633,6 +766,28 @@ namespace zonetool::iw7::converter::h1::gfximage
 		return dump_cached(out_name, get_fingerprint("copy", {loaded}), [&]
 		{
 			return copy_image(loaded, out_name);
+		});
+	}
+
+	std::optional<std::string> dump_native(const GfxImage* asset)
+	{
+		const auto* loaded = find_loaded(asset);
+		if (!has_pixels(loaded))
+		{
+			return {};
+		}
+
+		const auto name = std::format("iw7_{}", loaded->name);
+		return dump_cached(name, get_fingerprint("native", {loaded}), [&]
+		{
+			const auto format = static_cast<DXGI_FORMAT>(loaded->imageFormat);
+			if (is_loadable(format))
+			{
+				return copy_image(loaded, name);
+			}
+
+			ZONETOOL_WARNING("Image \"%s\" gets a new format, H1 cannot load format %d", loaded->name, format);
+			return convert_image(loaded, name);
 		});
 	}
 
@@ -770,6 +925,32 @@ namespace zonetool::iw7::converter::h1::gfximage
 
 			return write_chain(name, *compressed, target::TS_COLOR_MAP);
 		});
+	}
+
+	std::optional<std::string> dump_texture(const std::string& name, const DirectX::ScratchImage& texture, const target::MapType map_type)
+	{
+		const auto& metadata = texture.GetMetadata();
+		if (map_type == target::MAPTYPE_ARRAY && metadata.arraySize == 1)
+		{
+			DirectX::ScratchImage repeated; // one slice binds as texture2d
+			return repeat_slice(texture, repeated) ? dump_texture(name, repeated, map_type) : std::nullopt;
+		}
+
+		const auto subresources = metadata.arraySize * metadata.mipLevels;
+		if (!is_loadable(metadata.format) || !texture.GetPixelsSize() || subresources > 4096) // load_texture stack buffer
+		{
+			ZONETOOL_WARNING("Image \"%s\" cannot load in H1: format %d, %zu subresources, %zu bytes", name.data(), metadata.format, subresources,
+				texture.GetPixelsSize());
+			return {};
+		}
+
+		auto image = make_image(name, metadata, map_type);
+		image.dataLen1 = static_cast<unsigned int>(texture.GetPixelsSize());
+		image.dataLen2 = image.dataLen1;
+		image.pixelData = texture.GetPixels();
+		dump_header(image_path(name, false), &image);
+		register_image(name);
+		return name;
 	}
 
 	std::optional<std::string> dump_used(const std::string& name)
@@ -1023,6 +1204,11 @@ namespace zonetool::iw7::converter::h1::gfximage
 
 		register_image(name);
 		return name;
+	}
+
+	bool write(const std::string& name, const DirectX::ScratchImage& levels, const target::IMG_TS semantic)
+	{
+		return write_chain(name, levels, semantic);
 	}
 
 	bool dump_loadscreen(const GfxImage* asset, const std::string& out_name)
