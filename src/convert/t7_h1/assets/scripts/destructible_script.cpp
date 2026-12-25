@@ -437,14 +437,21 @@ remove_parts()
 			return stage.physPreset && !stage.spawnModels[0];
 		}
 
+		bool stays(const DestructiblePiece& piece, const DestructibleStage& stage) // the base piece keeps its last bones (0x14237B470)
+		{
+			const auto* next = &stage + 1;
+			return stage.bones[0] && (next == std::end(piece.stages) || (!next->bones[0] && next->breakHealth >= stage.breakHealth));
+		}
+
 		std::string make_piece(const destructible& object, const DestructiblePiece& piece, std::set<std::string>& effects)
 		{
 			constexpr auto no_parent = 255;
 			auto script = std::format("    piece = def add_piece( {}, {:g}, {}, {:g}, {:g}, {:g} );\n", piece.parent == no_parent ? -1 : piece.parent,
 				piece.parentDamagePercent, piece.health, piece.bulletDamageScale, piece.explosiveDamageScale, piece.meleeDamageScale);
+			const auto is_base = &piece == object.def->pieces;
 			for (const auto& stage : piece.stages)
 			{
-				if (stage.breakHealth < 0.0f)
+				if (stage.breakHealth < 0.0f || (is_base && stays(piece, stage)))
 				{
 					if (const auto bones = get_bones(object, stage); !bones.empty())
 					{
