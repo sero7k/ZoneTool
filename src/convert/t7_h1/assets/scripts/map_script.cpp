@@ -275,7 +275,7 @@ play_steps( trigger, own, other )
     {
         wait( 0.05 );
 
-        if ( distance2dsquared( self.origin, last ) < 3600 )
+        if ( distance2dsquared( self.origin, last ) < 77 * 77 )
             continue;
 
         last = self.origin;
