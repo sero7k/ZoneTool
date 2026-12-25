@@ -14,18 +14,18 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 			return yaw ? *yaw : "";
 		}
 
+		const GfxImage* find_named_picture(const std::string& name)
+		{
+			const auto* image = iw7::find_asset<GfxImage>(ASSET_TYPE_IMAGE, ("i_" + name).data());
+			const auto* material = image ? nullptr : iw7::find_asset<Material>(ASSET_TYPE_MATERIAL, name.data());
+			return material && material->textureTable && material->textureCount ? material->textureTable[0].image : image;
+		}
+
 		const GfxImage* find_picture(const std::string& map)
 		{
 			for (const auto* suffix : {"_t7", "_full", ""})
 			{
-				const auto name = std::format("compass_map_{}{}", map, suffix);
-				const auto* image = iw7::find_asset<GfxImage>(ASSET_TYPE_IMAGE, ("i_" + name).data());
-				const auto* material = image ? nullptr : iw7::find_asset<Material>(ASSET_TYPE_MATERIAL, name.data());
-				if (material && material->textureTable && material->textureCount)
-				{
-					image = material->textureTable[0].image;
-				}
-
+				const auto* image = find_named_picture(std::format("compass_map_{}{}", map, suffix));
 				if (image)
 				{
 					return image;
@@ -33,6 +33,21 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 			}
 
 			return nullptr;
+		}
+
+		std::string find_other_map_name(const map_source& source) // the map script can use the pictures of another map name
+		{
+			constexpr std::string_view prefix = "compass_map_";
+			for (const auto* material : source.materials)
+			{
+				const std::string_view name = material->name;
+				if (name.starts_with(prefix) && !name.ends_with("_full") && !name.ends_with("_scrambled") && !name.ends_with("_t7"))
+				{
+					return std::string(name.substr(prefix.size()));
+				}
+			}
+
+			return "";
 		}
 	}
 
@@ -46,6 +61,11 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 	std::string dump(const map_source& source)
 	{
 		const auto* image = find_picture(source.map);
+		if (!image)
+		{
+			image = find_picture(find_other_map_name(source));
+		}
+
 		const auto pixels = picture::read(image);
 		if (!pixels)
 		{
