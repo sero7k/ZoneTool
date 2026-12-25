@@ -119,6 +119,20 @@ namespace zonetool::t7::converter::h1::xmodel::surfaces
 			std::ranges::copy(blends, surface.blendVerts);
 		}
 
+		int find_single_bone(const surface_bones& bones, const source::Face& face)
+		{
+			auto single = -1;
+			for (const auto vertex : {face.v1, face.v2, face.v3})
+			{
+				for_each_bone(bones, vertex, [&](const int bone)
+				{
+					single = single == -1 || single == bone ? bone : -2;
+				});
+			}
+
+			return single;
+		}
+
 		void copy_rigid_lists(const surface_bones& bones, const std::vector<std::uint32_t>& vertices, source::XSurface& surface, utils::memory::allocator& allocator)
 		{
 			std::vector<source::XRigidVertList> lists;
@@ -226,6 +240,69 @@ namespace zonetool::t7::converter::h1::xmodel::surfaces
 		{
 			surface.partBits[added / 32] |= get_bit(added);
 		}
+	}
+
+	void make_rigid(source::XSurface& surface, utils::memory::allocator& allocator)
+	{
+		const auto bones = get_bones(surface);
+		if (bones.blends.empty())
+		{
+			return;
+		}
+
+		std::map<int, std::vector<source::Face>> faces;
+		for (const auto& face : std::span(surface.triIndices, surface.triCount))
+		{
+			faces[find_single_bone(bones, face)].emplace_back(face);
+		}
+
+		if (faces.empty() || faces.begin()->first < 0 || faces.size() > std::numeric_limits<unsigned char>::max())
+		{
+			return;
+		}
+
+		std::vector<source::GfxPackedVertex> vertices;
+		std::vector<source::Face> triangles;
+		std::vector<source::XRigidVertList> lists;
+		for (const auto& [bone, bone_faces] : faces)
+		{
+			std::map<unsigned short, unsigned short> new_indices;
+			auto& list = lists.emplace_back();
+			list.boneOffsetIndex = static_cast<unsigned short>(bone);
+			list.triOffset = static_cast<unsigned short>(triangles.size());
+			list.triCount = static_cast<unsigned short>(bone_faces.size());
+			const auto add = [&](const unsigned short vertex)
+			{
+				const auto [entry, is_new] = new_indices.try_emplace(vertex, static_cast<unsigned short>(vertices.size()));
+				if (is_new)
+				{
+					vertices.emplace_back(surface.verts0.packedVerts0[vertex]);
+				}
+
+				return entry->second;
+			};
+
+			for (const auto& face : bone_faces)
+			{
+				const auto v1 = add(face.v1), v2 = add(face.v2), v3 = add(face.v3);
+				triangles.push_back({v1, v2, v3});
+			}
+
+			list.vertCount = static_cast<unsigned short>(new_indices.size());
+		}
+
+		surface.flags &= ~source::SURF_FLAG_SKINNED;
+		surface.vertCount = static_cast<unsigned short>(vertices.size());
+		surface.verts0.packedVerts0 = allocator.allocate_array<source::GfxPackedVertex>(vertices.size());
+		std::ranges::copy(vertices, surface.verts0.packedVerts0);
+		surface.triIndices = allocator.allocate_array<source::Face>(triangles.size());
+		std::ranges::copy(triangles, surface.triIndices);
+		surface.rigidVertListCount = static_cast<unsigned char>(lists.size());
+		surface.rigidVertLists = allocator.allocate_array<source::XRigidVertList>(lists.size());
+		std::ranges::copy(lists, surface.rigidVertLists);
+		std::ranges::fill(surface.blendVertCounts, static_cast<unsigned short>(0));
+		surface.blendVertSize = 0;
+		surface.blendVerts = nullptr;
 	}
 
 	std::vector<surface_piece> split(const source::XModelSurfs* surfs, const std::set<int>& bones, utils::memory::allocator& allocator)

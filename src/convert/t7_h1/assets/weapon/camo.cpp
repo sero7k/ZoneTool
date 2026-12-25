@@ -207,7 +207,7 @@ namespace zonetool::t7::converter::h1::camo
 		}
 	}
 
-	std::vector<xmodel::overlay> use(const WeaponCamo* asset, const std::set<std::string>& materials)
+	std::vector<xmodel::overlay> use(const WeaponCamo* asset, const std::set<std::string>& used)
 	{
 		asset = asset && asset->name && asset->name[0] == ',' ? stage::find_asset<WeaponCamo>(ASSET_TYPE_WEAPON_CAMO, asset->name + 1) : asset;
 		if (!asset || !asset->camoSets)
@@ -215,10 +215,10 @@ namespace zonetool::t7::converter::h1::camo
 			return {};
 		}
 
-		auto twins = find_twins(asset, find_sets(asset), materials);
+		auto twins = find_twins(asset, find_sets(asset), used);
 		if (const auto set = find_pattern_set(asset))
 		{
-			for (const auto& [name, twin] : find_twins(asset, {*set}, materials))
+			for (const auto& [name, twin] : find_twins(asset, {*set}, used))
 			{
 				auto& target = twins[name];
 				target.below = twin.below;

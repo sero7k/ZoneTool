@@ -431,6 +431,17 @@ namespace zonetool::t7::converter::h1::xmodel
 				add_tag_group(lods, new_asset, group, tags, allocator);
 			}
 
+			if (is_remapped)
+			{
+				for (auto& lod : lods)
+				{
+					for (auto& surface : std::span(lod.surfs->surfs, lod.surfs->numsurfs))
+					{
+						surfaces::make_rigid(surface, allocator);
+					}
+				}
+			}
+
 			if (!added.overlays.empty())
 			{
 				add_overlays(lods, added.overlays, allocator);
