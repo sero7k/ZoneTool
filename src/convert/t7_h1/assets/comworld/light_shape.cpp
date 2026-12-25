@@ -83,8 +83,9 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			{
 				const auto& source = receivers.samples[i];
 				const auto& view = views[i];
+				const auto facing = source.two_sided ? std::abs(view.facing) : view.facing;
 				samples[i] = {source.area, source.target, view.distance * view.distance, view.distance * view.cone_cos, view.cone_cos,
-					view.visible ? std::clamp(view.facing, 0.0, 1.0) : 0.0};
+					view.visible ? std::clamp(facing, 0.0, 1.0) : 0.0};
 			}
 
 			return samples;
