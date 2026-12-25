@@ -48,6 +48,7 @@ namespace utils::umbra
 		bool verify = true;
 		bool keep_files = true;
 
+		// ZT_UMBRA_ACCURATE_DISTANCE: units with accurate occlusion, 0 is 4 x smallest occluder; more culls more, but can hide far things (WMD), so check the tome. Summit uses 20000.
 		static scene_params default_params();
 		std::uint32_t add_box_model(const float* mins, const float* maxs);
 	};

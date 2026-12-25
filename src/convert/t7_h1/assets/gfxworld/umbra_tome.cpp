@@ -185,7 +185,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		world->umbraTomeSize = static_cast<unsigned int>(result.data.size());
 		world->umbraTomeData = build.allocator.allocate_array<char>(result.data.size());
 		std::memcpy(world->umbraTomeData, result.data.data(), result.data.size());
-		ZONETOOL_INFO("umbra: %zu bytes, %u surfaces (%u occluders), %u static models, %zu dropped targets, hole %g, %.1f s", result.data.size(),
-			dpvs.staticSurfaceCount, occluders, dpvs.smodelCount, dropped.size(), input.params.smallest_hole, result.generation_seconds);
+		ZONETOOL_INFO("umbra: %zu bytes, %u surfaces (%u occluders), %u static models, %zu dropped targets, hole %g, accurate distance %g (0: default), %.1f s", result.data.size(),
+			dpvs.staticSurfaceCount, occluders, dpvs.smodelCount, dropped.size(), input.params.smallest_hole, input.params.minimum_accurate_distance, result.generation_seconds);
 	}
 }
