@@ -787,6 +787,12 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.code_constants.emplace_back(0, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_HDR_STAGE_PARMS));
 			}
+			if (result.map_probes && std::ranges::none_of(result.code_constants, [](const techset::code_constant& constant) { return constant.index == target::CONST_SRC_CODE_EYEOFFSET; }))
+			{
+				constexpr auto no_slot = std::numeric_limits<std::uint32_t>::max();
+				result.code_constants.emplace_back(no_slot, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_EYEOFFSET));
+			}
+
 			for (const auto* buffer : {"modelInstanceBuffer", script_constants}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
@@ -832,7 +838,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.writes_occlusion ? "" : "k";
 			key += result.writes_gloss ? "" : "g";
 			key += result.writes_specular ? "" : "r";
-			key += result.map_probes ? "m" : "";
+			key += result.map_probes ? "p" : "";
 			key += result.bends_normal ? "N" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			key += result.specular_boost ? "p" : "";

@@ -31,6 +31,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool single_light = false; // the pass adds one light
 		bool writes_occlusion = true;
 		bool map_probes = false; // the cubes of this map
+		std::uint32_t eye_row = 0; // of the code constant buffer, only for map_probes
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		bool emission = false; // target 3, added to the light
 		bool only_emission = false;

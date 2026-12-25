@@ -125,6 +125,19 @@ namespace zonetool::t7::converter::h1::world_light
 				+ light[direction.z < 0.0f ? 5 : 4] * (direction.z * direction.z);
 		}
 
+		float get_box_reach(const GfxConfig_Probe& config, const vector3& direction) // 1 / distance from the probe to its box (546f6b1eda)
+		{
+			auto reach = 0.0f;
+			for (const auto& plane : config.wldClipPlanes)
+			{
+				const auto normal = to_vector(plane);
+				const auto height = std::abs(dot(normal, to_vector(config.origin)) - plane[3]);
+				reach = std::max(reach, -dot(normal, direction) / std::max(height, 1.0f));
+			}
+
+			return reach;
+		}
+
 		vector3 get_texel_direction(const unsigned int face, const unsigned int index, const unsigned int size)
 		{
 			float direction[3];
@@ -185,7 +198,8 @@ namespace zonetool::t7::converter::h1::world_light
 					auto* pixel = reinterpret_cast<float*>(image.GetImage(level, face, 0)->pixels);
 					for (auto i = 0u; i < size * size; i++, pixel += 4)
 					{
-						const auto light = get_light(axis_light, get_texel_direction(face, i, size));
+						const auto direction = get_texel_direction(face, i, size);
+						const auto light = get_light(axis_light, direction);
 						const auto limit = limit_scale * get_luminance(light);
 						auto color = filter_texel(cube, rotation, source_level, face, i % size, i / size, size) * scale;
 						if (is_local)
@@ -196,7 +210,7 @@ namespace zonetool::t7::converter::h1::world_light
 						pixel[0] = std::clamp(color.x / light.x, 0.0f, 65024.0f); // H1 multiplies the cube with the baked light of this direction
 						pixel[1] = std::clamp(color.y / light.y, 0.0f, 65024.0f);
 						pixel[2] = std::clamp(color.z / light.z, 0.0f, 65024.0f);
-						pixel[3] = 1.0f;
+						pixel[3] = is_local ? get_box_reach(source.probe->config, direction) : 0.0f;
 					}
 				}
 			}
@@ -204,7 +218,7 @@ namespace zonetool::t7::converter::h1::world_light
 			for (auto face = 0u; face < axis_light.size(); face++) // H1 reads the levels 0 to 6 only
 			{
 				const auto value = axis_light[face] * iw7::map::bo3_light_scale;
-				const std::array<float, 4> pixel{value.x, value.y, value.z, 1.0f};
+				const std::array<float, 4> pixel{value.x, value.y, value.z, get_axis(position, face / 2)};
 				std::memcpy(image.GetImage(cube_levels - 1, face, 0)->pixels, pixel.data(), sizeof(pixel));
 			}
 
@@ -553,7 +567,7 @@ namespace zonetool::t7::converter::h1::world_light
 				if (const auto image = convert_probe(probes[index], data, array.probeImages, scene))
 				{
 					std::lock_guard lock(dump_mutex);
-					gfximage::dump_chain(draw.reflectionProbes[index]->name, *image, DXGI_FORMAT_R11G11B10_FLOAT, target::TS_FUNCTION,
+					gfximage::dump_chain(draw.reflectionProbes[index]->name, *image, DXGI_FORMAT_R16G16B16A16_FLOAT, target::TS_FUNCTION,
 						target::IMG_CATEGORY_AUTO_GENERATED);
 				}
 			});
