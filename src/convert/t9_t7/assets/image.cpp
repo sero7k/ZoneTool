@@ -2191,7 +2191,7 @@ namespace zonetool::t9::converter::t7::image
 			picture = converted.GetImage(0, 0, 0);
 		}
 
-		if (picture && picture->width == image->width && picture->height == image->height) // a BO3 LUT page (T8)
+		if (picture && !settings.trim && !settings.color && picture->width == image->width && picture->height == image->height) // a BO3 LUT page (T8)
 		{
 			auto* page = allocator.allocate_array<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height);
 			for (auto y = 0u; y < image->height; y++)
