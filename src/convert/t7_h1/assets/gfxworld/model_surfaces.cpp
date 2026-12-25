@@ -21,7 +21,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		bool needs_surfaces(const GfxStaticModelDrawInst& inst, const std::vector<lod_mesh>& lods)
 		{
 			const auto is_large = inst.model->radius * inst.placement.scale > max_grid_lit_radius;
-			return is_large || std::ranges::any_of(lods, [](const lod_mesh& lod) { return lod.first->numSurfs > max_lod_surfaces; });
+			return is_large || is_brush_model(inst.model) || std::ranges::any_of(lods, [](const lod_mesh& lod) { return lod.first->numSurfs > max_lod_surfaces; });
 		}
 
 		std::vector<target::GfxWorldVertex> convert_vertices(const std::vector<zonetool::iw7::GfxWorldVertex>& source)
@@ -106,6 +106,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 			const std::string_view name = material->name;
 			return std::format("mopw/{}", name.substr(name.find('/') + 1));
 		}
+	}
+
+	bool is_brush_model(const XModel* model)
+	{
+		return model->name[0] == '*';
 	}
 
 	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst)
