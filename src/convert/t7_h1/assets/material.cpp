@@ -961,9 +961,9 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
-			if (surface_shader::writes_only_normal(asset))
+			if (surface_shader::writes_no_color(asset))
 			{
-				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
+				ZONETOOL_WARNING("Material \"%s\" changes only the normal and occlusion below it, H1 has no such decal", asset->name);
 				write_invisible(name, model);
 				return true;
 			}
@@ -997,7 +997,7 @@ namespace zonetool::t7::converter::h1::material
 
 	void add_decal_layer(const Material* asset)
 	{
-		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_no_color(asset))
 		{
 			return;
 		}
