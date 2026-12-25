@@ -1057,6 +1057,13 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			other_shaders[techset.substr(0, techset.find('#'))]++;
+			if (asset->techniqueSet && asset->techniqueSet->renderFlags & TECHSET_FLAG_DECAL)
+			{
+				ZONETOOL_WARNING("Material \"%s\" is a decal without color, H1 has no such decal", asset->name);
+				write_invisible(name);
+				entry->second = true;
+				return true;
+			}
 		}
 		catch (const std::exception& e)
 		{
