@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shader_join.hpp"
+
 namespace zonetool::t7::converter::h1::material
 {
 	enum class effect_shading
@@ -19,11 +21,13 @@ namespace zonetool::t7::converter::h1::material
 		bool glow_uses_intensity;
 	};
 
-	struct decal_use
+	struct cloud_size
 	{
-		const Material* material;
-		std::uint8_t layer;
+		std::uint32_t particles;
+		std::uint32_t shape; // H1 draws 1024 >> shape (0x14063A516)
 	};
+
+	cloud_size get_cloud_size(const FxElemDef* elem);
 
 	void set_effect_world(const std::string& map, const GfxWorld* world);
 	effect_material use_effect(const Material* asset, const FxElemDef* elem, float light); // light on its sprites in H1 units
@@ -36,10 +40,16 @@ namespace zonetool::t7::converter::h1::material
 	bool is_srgb_image(const MaterialTextureDef* def);
 	std::uint32_t count_digits(const Material* asset); // of the number that a BO3 script shows with it
 	std::string use(const Material* asset, const std::string& name, bool model, int digit = 0);
-	void add_decal_layers(std::span<const decal_use> decals); // that can lie on each other
-	std::string use_layer(const Material* asset, std::uint8_t layer); // the layer of a world surface wins (0x141CF535D)
+	bool is_decal(const Material* asset); // that H1 draws
 	bool dump(const Material* asset, const std::string& name, bool model, int digit = 0);
 	void use_map_probes(); // the shaders know that the cubes are made by this converter
+
+	using weapon_values = std::array<float, shader_join::weapon_value_rows * 4>;
+	void set_dumped(const std::string& name); // another converter writes it
+	void use_invisible(const std::string& name);
+	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values);
+	bool use_over_gun(const Material* asset, const std::string& name, const weapon_values& values); // the client fills the gun's own textures in
+	void use_scene_glow(); // no map gives the exposure of the scene
 	void finish();
 	void clear();
 }

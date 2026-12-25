@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "map_script.hpp"
+#include "submodels.hpp"
 #include "../mapents.hpp"
 #include "../mapents/entities.hpp"
 #include "../sound.hpp"
@@ -65,6 +66,7 @@ play_scene( moving )
     else
         self scriptmodelplayanim( self.script_noteworthy );
 
+    self show_submodels();
     self thread play_scene_sounds();
     self play_scene_effects();
 }
@@ -366,6 +368,42 @@ set_water_speed( slow )
 }
 )";
 
+		constexpr auto undertow_functions = R"(
+watch_undertow()
+{
+    level endon( "game_ended" );
+    parts = strtok( self.script_parameters, " " );
+    force = ( float( parts[0] ), float( parts[1] ), float( parts[2] ) );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.undertow ) )
+            player thread push_in_undertow( self, vectornormalize( force ), length( force ) );
+    }
+}
+
+push_in_undertow( volume, direction, speed )
+{
+    self endon( "disconnect" );
+    self.undertow = volume;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( volume ) )
+    {
+        velocity = self getvelocity();
+        missing = speed - vectordot( velocity, direction );
+
+        if ( missing > 0 && ispointinvolume( self.origin, volume ) )
+            self setvelocity( velocity + direction * min( missing, 2 * 0.05 * max( speed, 100 ) ) );
+
+        wait( 0.05 );
+    }
+
+    self.undertow = undefined;
+}
+)";
+
 		std::string make_switch(const std::string& name, const std::string& cases)
 		{
 			return std::format("\n{}()\n{{\n{}}}\n", name, cases.empty() ? "" : "    switch ( self.script_noteworthy )\n    {\n" + cases + "    }\n");
@@ -418,7 +456,7 @@ set_water_speed( slow )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
-				if (alias)
+				if (alias && !ent.is("targetname", "audio_bump_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
@@ -508,6 +546,20 @@ set_water_speed( slow )
 		}
 
 		std::string functions;
+		if (!features.submodels.empty() || !scenes.anims.empty())
+		{
+			script += "    level.submodels = [];\n" + features.submodels;
+			functions += submodels::functions();
+		}
+
+		if (!features.submodels.empty())
+		{
+			script += std::format("\n    foreach ( ent in getentarray( \"script_model\", \"classname\" ) )\n    {{\n        targetname = \"\";\n\n"
+				"        if ( isdefined( ent.targetname ) )\n            targetname = ent.targetname;\n\n"
+				"        if ( targetname != \"{}\" && targetname != \"{}\" )\n            ent show_submodels();\n    }}\n", mapents::scene_name,
+				mapents::moving_scene_name);
+		}
+
 		if (!scenes.anims.empty())
 		{
 			script += make_threads(mapents::scene_name, "play_scene( 0 )") + make_threads(mapents::moving_scene_name, "play_scene( 1 )");
@@ -553,6 +605,12 @@ set_water_speed( slow )
 		{
 			script += make_threads(mapents::water_name, "watch_water()");
 			functions += water_functions;
+		}
+
+		if (features.undertow)
+		{
+			script += make_threads(mapents::undertow_name, "watch_undertow()");
+			functions += undertow_functions;
 		}
 
 		return script + "}\n" + functions;

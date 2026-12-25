@@ -18,12 +18,17 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
 		std::optional<std::pair<std::uint32_t, float>> script_value; // buffer slot, scriptVector0.x
+		std::optional<std::uint32_t> weapon_buffer; // its weapon values follow the constants
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;
 		std::uint32_t targets = 7;
 		bool decal = false;
 		bool multiplies = false; // the decal darkens the color below it
+		bool writes_gloss = true;
+		bool writes_specular = true;
+		bool bends_normal = false; // the decal scales the light below it
+		bool single_light = false; // the pass adds one light
 		bool writes_occlusion = true;
 		bool map_probes = false; // the cubes of this map
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
@@ -36,8 +41,14 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
 		bool alpha_scales_glow = false;
 		bool alpha_holds_glow = false;
+		bool specular_boost = false; // specular is above 1
 		bool adds_glow = false;
+		std::optional<std::uint32_t> scene_glow; // row of the code constant buffer that scales the least glow
+		bool exposed_glow = false; // the scene scales the whole glow
 		bool additive = false;
+		bool over_gun = false; // the surface covers the material of the light shader
+		std::optional<std::uint32_t> gun_normal; // textures of the surface that hold the gun's own maps
+		std::optional<std::uint32_t> gun_gloss;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;
 	};
@@ -55,6 +66,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 
+	constexpr std::uint32_t weapon_values_offset = 0xB0;
+	constexpr std::uint32_t weapon_value_rows = 5;
 	constexpr std::uint32_t code_buffer = 2;
 	constexpr std::uint32_t material_buffer = 3;
 

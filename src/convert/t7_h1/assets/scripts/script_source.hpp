@@ -2,6 +2,7 @@
 
 #include "../../include.hpp"
 
+#undef CONST // windows macro, a token of the script parser
 #include <xsk/arc/engine/t7.hpp>
 
 namespace zonetool::t7::converter::h1::scripts::script_source

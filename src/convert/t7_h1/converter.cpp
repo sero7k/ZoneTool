@@ -4,15 +4,17 @@
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
+#include "assets/decal_order.hpp"
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/glass.hpp"
 #include "assets/mapents.hpp"
-#include "assets/mapents/destructibles.hpp"
 #include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
 #include "assets/siege_props.hpp"
 #include "assets/wind.hpp"
 #include "assets/sound.hpp"
+#include "assets/weapon.hpp"
 #include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
@@ -72,9 +74,9 @@ namespace zonetool::convert::t7_h1
 
 		target::map_source map;
 		std::vector<const source::Material*> volume_decals;
+		std::vector<target::gfxworld::world_surface> world_surfaces;
 		std::vector<used_material> used_materials;
 		std::unordered_set<std::string> names;
-		std::unordered_set<const source::XModel*> decal_models;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -110,6 +112,9 @@ namespace zonetool::convert::t7_h1
 			case source::ASSET_TYPE_FX:
 				map.effects.push_back(static_cast<const source::FxEffectDef*>(header));
 				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::add(static_cast<const source::WeaponVariantDef*>(header));
+				break;
 			case source::ASSET_TYPE_MATERIAL:
 				map.materials.push_back(static_cast<const source::Material*>(header));
 				if (std::string_view(map.materials.back()->name).starts_with("vd/"))
@@ -137,31 +142,20 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
-		void add_decal_group(const std::vector<const source::Material*>& materials)
-		{
-			std::vector<target::material::decal_use> decals;
-			for (const auto* material : materials)
-			{
-				if (material)
-				{
-					decals.emplace_back(material, material->info.layerSortDecal);
-				}
-			}
-
-			target::material::add_decal_layers(decals);
-		}
-
 		void add_model_materials(const source::XModel* model)
 		{
-			const auto materials = stage::xmodel::materials(model);
-			if (model && decal_models.insert(model).second)
-			{
-				add_decal_group(materials);
-			}
-
-			for (const auto* material : materials)
+			for (const auto* material : stage::xmodel::materials(model))
 			{
 				add_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
+			}
+		}
+
+		void make_world_surfaces()
+		{
+			if (map.gfx_world && world_surfaces.empty())
+			{
+				world_surfaces = target::gfxworld::make_surfaces(map);
+				target::decal_order::build(map, world_surfaces);
 			}
 		}
 
@@ -172,20 +166,17 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::exposure_zones::build(world);
 				stage::world_material::measure_rel_hdr_exposure(world);
-				std::vector<target::material::decal_use> world_decals;
-				for (const auto& decal : std::span(world->volumeDecals, world->volumeDecalCount))
-				{
-					world_decals.emplace_back(decal.material, static_cast<std::uint8_t>(decal.decalSort));
-				}
-
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
-					world_decals.emplace_back(material, world->dpvs.surfaces[i].decalSort);
 					add_material(material, material ? material->name : "", false);
 				}
 
-				target::material::add_decal_layers(world_decals);
+				make_world_surfaces();
+				for (const auto& surface : world_surfaces)
+				{
+					add_material(surface.source_material, surface.material, false);
+				}
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
@@ -200,20 +191,12 @@ namespace zonetool::convert::t7_h1
 
 			for (const auto* material : stage::glass::materials(map.glasses))
 			{
-				add_material(material, material->name, false);
+				add_material(material, target::glass::get_material_name(material), true);
 			}
 
 			for (const auto* model : stage::map::placed_entity_models(map.map_ents))
 			{
 				add_model_materials(model);
-			}
-
-			for (const auto* model : map.models)
-			{
-				if (decal_models.insert(model).second)
-				{
-					add_decal_group(stage::xmodel::materials(model));
-				}
 			}
 
 			for (const auto& used : used_materials)
@@ -229,7 +212,7 @@ namespace zonetool::convert::t7_h1
 				add_model_materials(model);
 			}
 
-			add_decal_group(map.materials);
+			target::decal_order::build(map, world_surfaces);
 			for (const auto* material : map.materials)
 			{
 				const std::string_view name = material->name;
@@ -270,6 +253,17 @@ namespace zonetool::convert::t7_h1
 
 		std::vector<dump_step> get_modules()
 		{
+			if (!map.gfx_world && !target::weapon::is_empty())
+			{
+				return
+				{
+					{"weapons", [] { target::weapon::dump(map.zone); }},
+					{"effects", target::effects::finish},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
 			if (!map.gfx_world)
 			{
 				return
@@ -285,7 +279,11 @@ namespace zonetool::convert::t7_h1
 			return
 			{
 				{"materials", dump_materials},
-				{"world", [] { target::gfxworld::dump(map); }},
+				{"world", []
+				{
+					make_world_surfaces();
+					target::gfxworld::dump(map, std::move(world_surfaces));
+				}},
 				{"lights", [] { target::comworld::dump(map); }},
 				{"atmosphere", [] { target::atmosphere::dump(map); }},
 				{"collision", [] { target::clipmap::dump(map); }},
@@ -305,10 +303,11 @@ namespace zonetool::convert::t7_h1
 			volume_decals.clear();
 			used_materials.clear();
 			names.clear();
-			decal_models.clear();
+			world_surfaces.clear();
 			target::aipaths::clear();
 			target::atmosphere::clear();
 			target::comworld::clear();
+			target::decal_order::clear();
 			target::effects::clear();
 			target::mapents::clear();
 			target::material::clear();
@@ -339,7 +338,10 @@ namespace zonetool::convert::t7_h1
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::material::use_map_probes();
 				target::wind::read_weather(map);
-				target::mapents::destructibles::read(map);
+			}
+			else
+			{
+				target::material::use_scene_glow();
 			}
 
 			std::string failed;

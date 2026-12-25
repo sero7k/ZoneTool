@@ -649,6 +649,7 @@ namespace zonetool::t7
 					label,
 					decal_blend,
 					literal,
+					branched, // written in both branches of the camo switch
 				};
 
 				kind how = kind::none;
@@ -778,6 +779,206 @@ namespace zonetool::t7
 					loops |= ins.opcode.type == D3D10_SB_OPCODE_LOOP;
 				}
 				return top_level && !after_loop ? last : std::nullopt;
+			}
+
+			bool writes_only_final_alpha(const detail::instruction_t& ins)
+			{
+				return !is_declaration(ins.opcode.type) && !ins.operands.empty() && ins.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT
+					&& ins.operands[0].indices[0].value.uint32 == 0 && ins.operands[0].components.mask == 8;
+			}
+
+			std::optional<std::size_t> find_branched_final_alpha(const std::vector<detail::instruction_t>& instructions)
+			{
+				std::optional<std::size_t> last;
+				for (std::size_t i = 0; i < instructions.size(); i++)
+				{
+					if (writes_only_final_alpha(instructions[i]))
+					{
+						last = i;
+					}
+				}
+
+				return last;
+			}
+
+			struct camo_alpha // mask * (surface + glow), mask * surface * input, or mask * surface
+			{
+				scalar mask;
+				std::size_t surface;
+				std::optional<detail::operand_t> hdr_scale;
+				std::optional<detail::operand_t> input;
+			};
+
+			std::uint32_t component_of(const detail::operand_t& value, const std::uint32_t written)
+			{
+				const auto single = value.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE;
+				return static_cast<std::uint32_t>(value.components.names[single ? 0 : written]);
+			}
+
+			std::optional<scalar> scalar_of(const detail::operand_t& value, const std::uint32_t written)
+			{
+				if (value.type != D3D10_SB_OPERAND_TYPE_TEMP || !value.extensions.empty())
+				{
+					return {};
+				}
+				return scalar{ value.indices[0].value.uint32, component_of(value, written) };
+			}
+
+			std::vector<std::size_t> find_writers(const std::vector<detail::instruction_t>& instructions, const std::size_t end, const std::optional<scalar>& value)
+			{
+				std::vector<std::size_t> writers;
+				for (std::size_t i = 0; value && i < end; i++)
+				{
+					if (!is_declaration(instructions[i].opcode.type) && writes(instructions[i], *value))
+					{
+						writers.push_back(i);
+					}
+				}
+				return writers;
+			}
+
+			std::optional<detail::operand_t> find_hdr_scale(const shader_eval::program& parsed)
+			{
+				const auto* globals = parsed.find_cbuffer("$Globals");
+				const auto* binding = parsed.find_binding("$Globals", 0);
+				if (!globals || !binding)
+				{
+					return {};
+				}
+				const auto variable = std::ranges::find(globals->variables, "hdrScale", &shader_eval::cbuffer_variable::name);
+				if (variable == globals->variables.end())
+				{
+					return {};
+				}
+				return detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, std::string(4, "xyzw"[variable->offset % 16 / 4]),
+					{ binding->bind_point, variable->offset / 16 });
+			}
+
+			std::optional<camo_alpha> find_camo_alpha(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			{
+				const auto end = find_branched_final_alpha(instructions);
+				if (!end || instructions[*end].opcode.type != D3D10_SB_OPCODE_MUL)
+				{
+					return {};
+				}
+
+				const auto mask = scalar_of(instructions[*end].operands[1], 3);
+				std::vector<std::uint32_t> mask_writers;
+				for (const auto i : find_writers(instructions, *end, mask))
+				{
+					if (const auto type = static_cast<std::uint32_t>(instructions[i].opcode.type); type != D3D11_SB_OPCODE_LD_STRUCTURED)
+					{
+						mask_writers.push_back(type);
+					}
+				}
+				const auto sums = find_writers(instructions, *end, scalar_of(instructions[*end].operands[2], 3));
+				if (mask_writers != std::vector<std::uint32_t>{ D3D10_SB_OPCODE_DP3, D3D10_SB_OPCODE_MOV } || sums.empty())
+				{
+					return {};
+				}
+
+				const auto& sum = instructions[sums.back()];
+				const auto written = components_of(sum.operands[0]);
+				if (written.size() != 1)
+				{
+					return {};
+				}
+
+				camo_alpha result{ *mask };
+				auto surface = scalar_of(sum.operands[1], written[0]);
+				if (sum.opcode.type == D3D10_SB_OPCODE_ADD)
+				{
+					surface = scalar_of(sum.operands[2], written[0]);
+					result.hdr_scale = find_hdr_scale(parsed);
+					const auto glows = find_writers(instructions, sums.back(), scalar_of(sum.operands[1], written[0]));
+					if (!result.hdr_scale || glows.empty() || instructions[glows.back()].opcode.type != D3D10_SB_OPCODE_DP3)
+					{
+						return {};
+					}
+				}
+				else if (sum.opcode.type == D3D10_SB_OPCODE_MUL && sum.operands[2].type == D3D10_SB_OPERAND_TYPE_INPUT)
+				{
+					result.input = detail::create_operand(D3D10_SB_OPERAND_TYPE_INPUT, std::string(4, "xyzw"[component_of(sum.operands[2], written[0])]),
+						{ sum.operands[2].indices[0].value.uint32 });
+				}
+				else if (sum.opcode.type == D3D10_SB_OPCODE_MAD && sum.operands[1].type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER) // the debug override is its last writer
+				{
+					result.surface = sums.back();
+					return result;
+				}
+				else
+				{
+					return {};
+				}
+
+				const auto writers = find_writers(instructions, sums.back(), surface);
+				if (writers.empty() || components_of(instructions[writers.back()].operands[0]).size() != 1)
+				{
+					return {};
+				}
+				result.surface = writers.back();
+				return result;
+			}
+
+			struct specular_boost // brightness = lerp(1, sparkle, mask * facing), scales the reflected light at the end
+			{
+				std::size_t first;
+				std::size_t last;
+				std::size_t view; // mul view, 1 / length, input
+			};
+
+			bool reads_constant(const detail::instruction_t& ins, const std::uint32_t slot, const std::uint32_t row)
+			{
+				return std::ranges::any_of(ins.operands, [&](const detail::operand_t& value)
+				{
+					return value.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && value.dimension == 2 && value.indices[0].value.uint32 == slot
+						&& value.indices[1].value.uint32 == row;
+				});
+			}
+
+			std::optional<specular_boost> find_specular_boost(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			{
+				const auto* globals = parsed.find_cbuffer("$Globals");
+				const auto* binding = parsed.find_binding("$Globals", 0);
+				if (!globals || !binding)
+				{
+					return {};
+				}
+				const auto boost = std::ranges::find(globals->variables, "specularBoost", &shader_eval::cbuffer_variable::name);
+				const auto scale = std::ranges::find(globals->variables, "twinkleScale", &shader_eval::cbuffer_variable::name);
+				if (boost == globals->variables.end() || scale == globals->variables.end())
+				{
+					return {};
+				}
+
+				const auto reads = [&](const shader_eval::cbuffer_variable& variable)
+				{
+					return std::ranges::find_if(instructions, [&](const detail::instruction_t& ins)
+					{
+						return !is_declaration(ins.opcode.type) && reads_constant(ins, binding->bind_point, variable.offset / 16);
+					});
+				};
+				const auto first = reads(*scale);
+				const auto last = std::find_if(first, instructions.end(), [](const detail::instruction_t& ins)
+				{
+					return ins.opcode.type == D3D10_SB_OPCODE_MAD && components_of(ins.operands[0]).size() == 1 && ins.operands[1].type == D3D10_SB_OPERAND_TYPE_TEMP
+						&& ins.operands[2].type == D3D10_SB_OPERAND_TYPE_TEMP && ins.operands[3].type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+						&& ins.operands.at(0).indices[0].value.uint32 == ins.operands[2].indices[0].value.uint32;
+				});
+				const auto facing = std::find_if(first, last, [](const detail::instruction_t& ins) { return ins.opcode.type == D3D10_SB_OPCODE_DP3; });
+				if (last == instructions.end() || facing == last)
+				{
+					return {};
+				}
+
+				const auto begin = static_cast<std::size_t>(first - instructions.begin());
+				const auto writers = find_writers(instructions, begin, scalar_of(facing->operands[2], 0));
+				if (writers.empty() || instructions[writers.back()].opcode.type != D3D10_SB_OPCODE_MUL
+					|| instructions[writers.back()].operands[2].type != D3D10_SB_OPERAND_TYPE_INPUT)
+				{
+					return {};
+				}
+				return specular_boost{ begin, static_cast<std::size_t>(last - instructions.begin()), writers.back() };
 			}
 
 			struct block
@@ -1058,6 +1259,19 @@ namespace zonetool::t7
 					sources[static_cast<std::uint32_t>(role::alpha)] = { source::kind::label, *at, instructions[*at].operands[0] };
 					result.final_alpha = true;
 				}
+				constexpr auto alpha = static_cast<std::uint32_t>(role::alpha);
+				const auto camo = !result.final_alpha ? find_camo_alpha(*parsed, instructions) : std::nullopt;
+				if (camo)
+				{
+					sources[alpha] = { source::kind::label, camo->surface, instructions[camo->surface].operands[0] };
+					result.final_alpha = true;
+				}
+				if (const auto at = emission && sources[alpha].how == source::kind::none ? find_branched_final_alpha(instructions) : std::nullopt)
+				{
+					sources[alpha] = { source::kind::branched, *at, instructions[*at].operands[0] };
+					result.final_alpha = true;
+				}
+				const auto boost = find_specular_boost(*parsed, instructions);
 				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
 				result.emission = emission.has_value();
 				const auto target_count = emission ? 4u : 3u;
@@ -1067,7 +1281,7 @@ namespace zonetool::t7
 				for (auto r = 0u; r < role_count; r++)
 				{
 					const auto& s = sources[r];
-					if (s.how == source::kind::label || s.how == source::kind::decal_blend)
+					if (s.how == source::kind::label || s.how == source::kind::decal_blend || s.how == source::kind::branched)
 					{
 						const auto want = r == static_cast<std::uint32_t>(role::alpha) || r == static_cast<std::uint32_t>(role::gloss)
 							|| r == occlusion ? 1u : 3u;
@@ -1143,7 +1357,7 @@ namespace zonetool::t7
 					}
 					if (i == *temps_at)
 					{
-						ins.operands[0].custom.u.value = first_temp + role_count + (emission ? 1 : 0);
+						ins.operands[0].custom.u.value = first_temp + role_count + (emission ? 1 : 0) + (camo ? 1 : 0);
 					}
 					if (i == *code_at && conditional_occlusion)
 					{
@@ -1169,6 +1383,10 @@ namespace zonetool::t7
 						{
 							labelled_role = r;
 						}
+					}
+					if (sources[alpha].how == source::kind::branched && writes_only_final_alpha(ins))
+					{
+						labelled_role = alpha;
 					}
 					if (labelled_role == role_count)
 					{
@@ -1213,6 +1431,69 @@ namespace zonetool::t7
 				{
 					out.push_back(detail::create_instruction(open_blocks.back()));
 					open_blocks.pop_back();
+				}
+
+				if (camo)
+				{
+					const auto value_of = [](const std::uint32_t temp, const std::string& swizzle)
+					{
+						return detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, swizzle, { temp });
+					};
+					const auto put_into = [&](const D3D10_SB_OPCODE_TYPE type, const std::uint32_t temp, const std::uint32_t written, const std::vector<detail::operand_t>& values, const bool saturate = false)
+					{
+						auto ins = detail::create_instruction(type);
+						ins.opcode.controls |= saturate ? D3D10_SB_INSTRUCTION_SATURATE_MASK >> 11 : 0;
+						ins.operands.push_back(detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, written, { temp }));
+						ins.operands.insert(ins.operands.end(), values.begin(), values.end());
+						out.push_back(std::move(ins));
+					};
+
+					const auto written = 1u << components_of(sources[alpha].dest)[0];
+					const auto surface = value_of(first_temp + alpha, std::string(4, "xyzw"[components_of(sources[alpha].dest)[0]]));
+					const auto light = first_temp + role_count, glow = light + 1;
+					if (camo->hdr_scale)
+					{
+						put_into(D3D10_SB_OPCODE_DP3, glow, 1, { value_of(light, "xyzx"), detail::create_literal_operand(0.299f, 0.587f, 0.114f, 0.0f) });
+						put_into(D3D10_SB_OPCODE_MAX, glow, 2, { *camo->hdr_scale, detail::create_literal_operand(1.0f, 1.0f, 1.0f, 1.0f) });
+						put_into(D3D10_SB_OPCODE_MOVC, glow, 2, { emission->relative, *camo->hdr_scale, value_of(glow, "yyyy") });
+						put_into(D3D10_SB_OPCODE_DIV, glow, 1, { value_of(glow, "xxxx"), value_of(glow, "yyyy") }, true);
+						put_into(D3D10_SB_OPCODE_ADD, first_temp + alpha, written, { surface, value_of(glow, "xxxx") });
+					}
+					else if (camo->input)
+					{
+						put_into(D3D10_SB_OPCODE_MUL, first_temp + alpha, written, { surface, *camo->input });
+					}
+					put_into(D3D10_SB_OPCODE_MUL, first_temp + alpha, written, { surface, value_of(camo->mask.first, std::string(4, "xyzw"[camo->mask.second])) });
+				}
+
+				if (boost && sources[specular].how != source::kind::literal)
+				{
+					const auto& view = instructions[boost->view];
+					const auto length = scalar_of(view.operands[1], 0);
+					if (!length)
+					{
+						throw std::runtime_error("the view direction of the specular boost has no length");
+					}
+					const auto single = detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, 1u << length->second, { length->first });
+					const auto& towards = view.operands[2];
+					auto squared = detail::create_instruction(D3D10_SB_OPCODE_DP3);
+					squared.operands = std::vector<detail::operand_t>{ single, towards, towards };
+					out.push_back(squared);
+					auto inverse = detail::create_instruction(D3D10_SB_OPCODE_RSQ);
+					inverse.operands = std::vector<detail::operand_t>{ single, view.operands[1] };
+					out.push_back(inverse);
+					out.push_back(view);
+					out.insert(out.end(), instructions.begin() + boost->first, instructions.begin() + boost->last + 1);
+
+					const auto& brightness = instructions[boost->last].operands[0];
+					auto to = sources[specular].dest;
+					to.type = D3D10_SB_OPERAND_TYPE_TEMP;
+					to.indices[0].value.uint32 = first_temp + specular;
+					auto scale = detail::create_instruction(D3D10_SB_OPCODE_MUL);
+					scale.operands = std::vector<detail::operand_t>{ to, detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, std::string("xyzw"), { first_temp + specular }),
+						detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, std::string(4, "xyzw"[components_of(brightness)[0]]), { brightness.indices[0].value.uint32 }) };
+					out.push_back(scale);
+					result.specular_boost = true;
 				}
 
 				const auto put = [&](const role r, const std::uint32_t target, const std::uint32_t mask)

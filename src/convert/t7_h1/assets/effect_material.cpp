@@ -259,6 +259,18 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
+	cloud_size get_cloud_size(const FxElemDef* elem)
+	{
+		const auto& range = elem->u.cloudDensityRange;
+		cloud_size result{static_cast<std::uint32_t>(std::clamp(range.base + range.amplitude / 2, 1, 1024)), 0};
+		while (result.shape < 3 && (1024u >> (result.shape + 1)) >= result.particles)
+		{
+			result.shape++;
+		}
+
+		return result;
+	}
+
 	void set_effect_world(const std::string& map, const GfxWorld* world)
 	{
 		probe_map = map;
@@ -359,6 +371,12 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		look.stock = get_sprite_techset(elem, values.frame_blend, look.reflection);
+		if (is_cloud)
+		{
+			const auto size = get_cloud_size(elem);
+			look.drawn_particles = 1024u >> size.shape;
+			look.particles = size.particles < look.drawn_particles ? size.particles : 0;
+		}
 		look.trail_fade = fades_along_trail(elem) && !values.frame_blend && !look.reflection;
 		if (look.trail_fade)
 		{

@@ -3,7 +3,6 @@
 #include "../../include.hpp"
 
 #include <t7_iw7/map_entities.hpp>
-#include <t7_iw7/assets/xmodel_mesh.hpp>
 
 namespace zonetool::t7::converter::h1::mapents::destructibles
 {
@@ -37,11 +36,10 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 		std::set<std::string> hidden; // at the start
 	};
 
-	void read(const map_source& source); // the bone states, before the models
-	std::vector<unsigned int> get_bone_states(const XModel* model, const iw7::xmodel_mesh::bone_map& bones); // of each H1 bone, empty if the model has no states
 	const DestructibleDef* find_def(const iw7::map_entities::entity& ent);
 	const destructible* find(const iw7::map_entities::entity& ent);
 	std::vector<iw7::map_entities::entity> make_parts(const destructible& object, const iw7::map_entities::entity& ent);
 	std::vector<const destructible*> used(); // by the entities so far
+	std::map<std::string, std::set<int>> get_bone_stages(const XModel* model); // empty: no damage states
 	void clear();
 }

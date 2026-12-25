@@ -36,11 +36,15 @@ namespace zonetool::t7::converter::h1::techset
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants;
 		std::set<std::uint32_t> zero_buffers;
 		std::optional<std::pair<std::uint32_t, float>> script_value;
+		std::optional<std::uint32_t> weapon_buffer;
 		std::vector<code_constant> code_constants;
 		std::optional<shader_join::vertex_wind> wind;
 		std::uint32_t targets;
 		bool decal;
 		bool multiplies;
+		bool writes_gloss = true;
+		bool writes_specular = true;
+		bool bends_normal;
 		bool writes_occlusion = true;
 		bool map_probes = false;
 		bool blend;
@@ -53,8 +57,14 @@ namespace zonetool::t7::converter::h1::techset
 		bool alpha_scales_glow; // the blend state multiplies the color with alpha
 		bool alpha_holds_glow; // alpha is final, else the glow raises it
 		bool adds_glow;
+		bool specular_boost;
+		bool scene_glow; // the least glow follows the scene
+		bool exposed_glow;
 		bool alpha_test;
 		bool model;
+		bool over_gun; // a camo in the shader of a gun, for guns of other games
+		std::optional<std::uint32_t> gun_normal;
+		std::optional<std::uint32_t> gun_gloss;
 	};
 
 	struct converted

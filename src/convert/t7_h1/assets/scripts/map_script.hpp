@@ -14,6 +14,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 	{
 		std::string compass;
 		scenes::scene_script scenes;
+		std::string submodels;
 		std::string emitters;
 		std::vector<bump_sound> bumps; // by the BO3 alias of the trigger
 		bool out_of_bounds;
@@ -21,6 +22,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 		bool destructibles;
 		bool events; // of the BO3 map script
 		bool water;
+		bool undertow;
 	};
 
 	std::string make_emitters(const map_source& source); // body of the sound script

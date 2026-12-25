@@ -58,6 +58,7 @@ namespace zonetool::t7::converter::h1::mapents
 			"pbg_box",
 			"reflection_probe",
 			"umbra_volume",
+			"wave_water",
 		};
 
 		const std::unordered_set<std::string> editor_keys{"_color", "guid"};
@@ -123,7 +124,7 @@ namespace zonetool::t7::converter::h1::mapents
 		{
 			std::vector<entity> models;
 			const auto* bundle = scene.get("scriptbundlename");
-			if (!bundle || !scene.is("auto-run", "init"))
+			if (!bundle || !scene.is("auto-run", "init") || !iw7::map::auto_run_scene(scene).empty())
 			{
 				return models;
 			}
@@ -181,7 +182,7 @@ namespace zonetool::t7::converter::h1::mapents
 				return true;
 			}
 
-			if (name == "info_volume")
+			if (name == "info_volume" || name == "undertow_volume")
 			{
 				const auto* model = ent.get("model");
 				const auto volume = model && model->starts_with('*') ? volumes.find(std::strtoul(model->data() + 1, nullptr, 10)) : volumes.end();
@@ -192,6 +193,19 @@ namespace zonetool::t7::converter::h1::mapents
 
 				ent.set("classname", "trigger_multiple");
 				ent.set("model", std::format("?{}", volume->second));
+				if (name == "undertow_volume")
+				{
+					const auto* force = ent.get("force");
+					if (!force)
+					{
+						ZONETOOL_WARNING("mapents: an undertow_volume without a force is left out");
+						return false;
+					}
+
+					ent.set("script_parameters", std::string(*force));
+					ent.set("targetname", undertow_name);
+				}
+
 				return true;
 			}
 
@@ -223,7 +237,7 @@ namespace zonetool::t7::converter::h1::mapents
 				return false;
 			}
 
-			unknown[name]++;
+			unknown[name] += !ent.is("targetname", "ball_start"); // game_modes
 			if (!ent.get("targetname"))
 			{
 				return false;
@@ -382,6 +396,11 @@ namespace zonetool::t7::converter::h1::mapents
 
 		for (const auto& [name, count] : unknown)
 		{
+			if (!count)
+			{
+				continue;
+			}
+
 			ZONETOOL_WARNING("mapents: %u entities of class \"%s\", no part of the converter knows it", count, name.data());
 		}
 

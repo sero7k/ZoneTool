@@ -25,4 +25,5 @@ namespace zonetool::t7::converter::h1::gfxworld
 	world_surface copy_triangles(const world_surface& surface, const std::vector<unsigned int>& triangles);
 	target::Bounds get_bounds(const world_surface& surface);
 	float get_max_edge_length(const world_surface& surface);
+	target::GfxSurfaceBounds get_surface_bounds(const world_surface& surface);
 }
