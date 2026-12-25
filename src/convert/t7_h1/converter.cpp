@@ -72,6 +72,7 @@ namespace zonetool::convert::t7_h1
 		std::vector<const source::Material*> volume_decals;
 		std::vector<used_material> used_materials;
 		std::unordered_set<std::string> names;
+		std::unordered_set<const source::XModel*> decal_models;
 
 		void dump_asset(const std::int32_t type, void* header)
 		{
@@ -131,13 +132,32 @@ namespace zonetool::convert::t7_h1
 			if (material && !name.empty() && names.insert(name).second)
 			{
 				used_materials.emplace_back(material, name, model);
-				target::material::add_decal_layer(material);
 			}
+		}
+
+		void add_decal_group(const std::vector<const source::Material*>& materials)
+		{
+			std::vector<target::material::decal_use> decals;
+			for (const auto* material : materials)
+			{
+				if (material)
+				{
+					decals.emplace_back(material, material->info.layerSortDecal);
+				}
+			}
+
+			target::material::add_decal_layers(decals);
 		}
 
 		void add_model_materials(const source::XModel* model)
 		{
-			for (const auto* material : stage::xmodel::materials(model))
+			const auto materials = stage::xmodel::materials(model);
+			if (model && decal_models.insert(model).second)
+			{
+				add_decal_group(materials);
+			}
+
+			for (const auto* material : materials)
 			{
 				add_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
 			}
@@ -150,11 +170,20 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::exposure_zones::build(world);
 				stage::world_material::measure_rel_hdr_exposure(world);
+				std::vector<target::material::decal_use> world_decals;
+				for (const auto& decal : std::span(world->volumeDecals, world->volumeDecalCount))
+				{
+					world_decals.emplace_back(decal.material, static_cast<std::uint8_t>(decal.decalSort));
+				}
+
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
+					world_decals.emplace_back(material, world->dpvs.surfaces[i].decalSort);
 					add_material(material, material ? material->name : "", false);
 				}
+
+				target::material::add_decal_layers(world_decals);
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
@@ -198,6 +227,7 @@ namespace zonetool::convert::t7_h1
 				add_model_materials(model);
 			}
 
+			add_decal_group(map.materials);
 			for (const auto* material : map.materials)
 			{
 				const std::string_view name = material->name;
@@ -273,6 +303,7 @@ namespace zonetool::convert::t7_h1
 			volume_decals.clear();
 			used_materials.clear();
 			names.clear();
+			decal_models.clear();
 			target::aipaths::clear();
 			target::atmosphere::clear();
 			target::comworld::clear();

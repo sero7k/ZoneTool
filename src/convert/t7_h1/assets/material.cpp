@@ -78,7 +78,12 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::tuple<const GfxImage*, std::uint32_t, std::uint32_t>, std::optional<std::string>> reversed_images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
-		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
+		using layer_counts = std::map<std::uint8_t, std::uint32_t, std::greater<>>; // BO3 draws the highest layer first
+		layer_counts decal_layers;
+		std::vector<layer_counts> decal_groups; // materials that can lie on each other
+		std::map<std::uint8_t, std::uint8_t> decal_sort_keys;
+		std::optional<std::uint8_t> surface_layer; // of the material in work
+		std::unordered_set<std::string> surface_layers;
 		auto has_map_probes = false;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
@@ -947,7 +952,26 @@ namespace zonetool::t7::converter::h1::material
 			}
 		}
 
-		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
+		std::uint32_t count_lost_orders(const std::span<const std::uint8_t> layers) // of layers with one sort key
+		{
+			auto lost = 0u;
+			for (const auto& group : decal_groups)
+			{
+				for (std::size_t i = 0; i < layers.size(); i++)
+				{
+					const auto first = group.find(layers[i]);
+					for (auto j = i + 1; j < layers.size() && first != group.end(); j++)
+					{
+						const auto second = group.find(layers[j]);
+						lost += second != group.end() ? std::min(first->second, second->second) : 0;
+					}
+				}
+			}
+
+			return lost;
+		}
+
+		void assign_decal_sort_keys()
 		{
 			constexpr std::array<std::uint8_t, 10> keys
 			{
@@ -956,9 +980,61 @@ namespace zonetool::t7::converter::h1::material
 				target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
 			};
 
-			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
-			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
+			struct split
+			{
+				std::uint32_t lost{std::numeric_limits<std::uint32_t>::max()};
+				std::size_t begin{};
+			};
+
+			std::vector<std::uint8_t> layers;
+			std::ranges::copy(decal_layers | std::views::keys, std::back_inserter(layers));
+			const auto key_count = std::min(keys.size(), layers.size());
+			std::vector splits(key_count + 1, std::vector<split>(layers.size() + 1)); // the best one of the first layers on the first keys
+			splits[0][0].lost = 0;
+			for (std::size_t begin = 0; begin < layers.size(); begin++)
+			{
+				for (auto end = begin + 1; end <= layers.size(); end++)
+				{
+					const auto lost = count_lost_orders(std::span(layers).subspan(begin, end - begin));
+					for (std::size_t key = 0; key < key_count; key++)
+					{
+						const auto before = splits[key][begin].lost;
+						if (before != std::numeric_limits<std::uint32_t>::max() && before + lost < splits[key + 1][end].lost)
+						{
+							splits[key + 1][end] = {before + lost, begin};
+						}
+					}
+				}
+			}
+
+			auto end = layers.size();
+			for (auto key = key_count; key > 0; key--)
+			{
+				const auto begin = splits[key][end].begin;
+				for (auto i = begin; i < end; i++)
+				{
+					decal_sort_keys[layers[i]] = keys[key - 1];
+				}
+
+				end = begin;
+			}
+
+			if (splits[key_count][layers.size()].lost)
+			{
+				ZONETOOL_WARNING("%zu BO3 decal layers on %zu H1 sort keys, %u pairs of materials lose their order", layers.size(), keys.size(),
+					splits[key_count][layers.size()].lost);
+			}
+		}
+
+		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
+		{
+			if (decal_sort_keys.empty() && !decal_layers.empty())
+			{
+				assign_decal_sort_keys();
+			}
+
+			const auto key = decal_sort_keys.lower_bound(layer); // an effect mark can have a layer that the map does not have
+			return key != decal_sort_keys.end() ? key->second : target::MTL_SORTKEY_DECAL_BOTTOM_1;
 		}
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
@@ -994,7 +1070,7 @@ namespace zonetool::t7::converter::h1::material
 			material->techniqueSet = techset->techset;
 			if (draw.decal || draw.layered)
 			{
-				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+				material->info.sortKey = get_decal_sort_key(surface_layer.value_or(asset->info.layerSortDecal));
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
@@ -1110,19 +1186,47 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
-	void add_decal_layer(const Material* asset)
+	void add_decal_layers(const std::span<const decal_use> decals)
 	{
-		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+		layer_counts group;
+		std::set<std::pair<const Material*, std::uint8_t>> uses;
+		std::ranges::transform(decals, std::inserter(uses, uses.end()), [](const decal_use& use) { return std::pair(use.material, use.layer); });
+		for (const auto& [asset, layer] : uses)
 		{
-			return;
+			if (!asset || asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+			{
+				continue;
+			}
+
+			const auto surface = find_surface(asset);
+			const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+			if ((surface && surface->decal) || (forward && forward->decal))
+			{
+				group[layer]++;
+				decal_layers[layer]++;
+			}
 		}
 
-		const auto surface = find_surface(asset);
-		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
-		if ((surface && surface->decal) || (forward && forward->decal))
+		if (group.size() > 1)
 		{
-			decal_layers[asset->info.layerSortDecal]++;
+			decal_groups.push_back(std::move(group));
 		}
+	}
+
+	std::string use_layer(const Material* asset, const std::uint8_t layer)
+	{
+		const auto* techset = asset->techniqueSet;
+		if (!techset || !(techset->renderFlags & TECHSET_FLAG_DECAL) || layer == asset->info.layerSortDecal)
+		{
+			return asset->name;
+		}
+
+		const auto name = std::format("{}_layer{}", asset->name, layer);
+		surface_layers.insert(name);
+		surface_layer = layer;
+		const auto _ = gsl::finally([] { surface_layer.reset(); });
+		dump(asset, name, false);
+		return name;
 	}
 
 	bool dump(const Material* asset, const std::string& name, const bool model, const int digit)
@@ -1144,6 +1248,13 @@ namespace zonetool::t7::converter::h1::material
 
 			ZONETOOL_WARNING("Material \"%s\" (%s) has no surface or lit shader, it is not converted", asset->name, techset.data());
 			other_shaders[techset.substr(0, techset.find('#'))]++;
+			if (asset->techniqueSet && asset->techniqueSet->renderFlags & TECHSET_FLAG_DECAL)
+			{
+				ZONETOOL_WARNING("Material \"%s\" is a decal without color, H1 has no such decal", asset->name);
+				write_invisible(name);
+				entry->second = true;
+				return true;
+			}
 		}
 		catch (const std::exception& e)
 		{
@@ -1158,6 +1269,11 @@ namespace zonetool::t7::converter::h1::material
 	void finish()
 	{
 		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		if (!surface_layers.empty())
+		{
+			ZONETOOL_INFO("%zu materials for world decals with their own layer", surface_layers.size());
+		}
+
 		for (const auto& [reason, count] : failures)
 		{
 			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
@@ -1185,6 +1301,9 @@ namespace zonetool::t7::converter::h1::material
 		failures.clear();
 		other_shaders.clear();
 		decal_layers.clear();
+		decal_groups.clear();
+		decal_sort_keys.clear();
+		surface_layers.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
 		has_map_probes = false;
