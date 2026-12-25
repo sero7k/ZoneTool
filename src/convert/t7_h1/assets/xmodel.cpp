@@ -404,7 +404,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			auto is_own_mesh = is_merged || mesh_scale != 1.0f;
 			if (base)
 			{
-				const auto bones = skeleton::map_bones(base);
+				const auto bones = skeleton::map_bones(base, added.max_bones);
 				lods = get_lods(base, mesh_scale, bones, get_bone_states(base, bones), allocator);
 				skeleton::convert(base, bones, new_asset, allocator);
 				bounds.add(base, {});
@@ -596,7 +596,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			{
 				for (const auto& spawn : stage::map::auto_run_scene(entity))
 				{
-					use(spawn.model);
+					use_scene(spawn.model);
 					xanim::use(spawn.anim, true);
 				}
 			}
@@ -606,6 +606,11 @@ namespace zonetool::t7::converter::h1::xmodel
 	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name) + digit_suffix(digit), asset, "", {}, mesh_scale, digit) : "";
+	}
+
+	std::string use_scene(const XModel* asset)
+	{
+		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {.max_bones = 64}) : "";
 	}
 
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added)

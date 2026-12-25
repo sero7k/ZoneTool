@@ -13,7 +13,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 	{
 		namespace stage = zonetool::t7::converter::iw7;
 
-		constexpr auto max_bones = 254;
+		constexpr auto h1_max_bones = 254;
 
 		int get_bone_count(const XModel* asset)
 		{
@@ -58,7 +58,12 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 			return weights;
 		}
 
-		void add_cosmetic_extents(const XModel* asset, const bone_map& bones, const target::XModel* new_asset, std::vector<bone_extent>& extents)
+		bool is_kept(const bone_map& bones, const int bone)
+		{
+			return bones.empty() || bones.to_bo3[bones(static_cast<std::uint16_t>(bone))] == bone;
+		}
+
+		void add_mesh_extents(const XModel* asset, const bone_map& bones, const target::XModel* new_asset, std::vector<bone_extent>& extents)
 		{
 			std::vector<stage::xmodel_collision::bone_frame> frames;
 			for (auto i = 0; i < new_asset->numBones; i++)
@@ -72,7 +77,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 			for_each_vertex(asset, [&](const float* xyz, const stage::xmodel_mesh::vertex_bones& vertex)
 			{
 				const auto source = vertex.bone[0];
-				if (source < asset->numBones || source >= get_bone_count(asset))
+				if (source >= get_bone_count(asset) || (source < asset->numBones && is_kept(bones, source)))
 				{
 					return;
 				}
@@ -124,6 +129,11 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 			std::vector<bone_extent> extents(new_asset->numBones);
 			for (auto i = 0; i < asset->numBones; i++)
 			{
+				if (!is_kept(bones, i))
+				{
+					continue;
+				}
+
 				const auto& info = asset->boneInfo[i];
 				auto& extent = extents[bones(static_cast<std::uint16_t>(i))];
 				std::copy_n(info.bounds[0], 3, extent.mins.begin());
@@ -131,9 +141,9 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 				extent.radius_squared = info.radiusSquared;
 			}
 
-			if (asset->numCosmeticBones)
+			if (asset->numCosmeticBones || !bones.empty())
 			{
-				add_cosmetic_extents(asset, bones, new_asset, extents);
+				add_mesh_extents(asset, bones, new_asset, extents);
 			}
 
 			new_asset->boneInfo = allocator.allocate_array<target::XBoneInfo>(new_asset->numBones);
@@ -152,7 +162,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		}
 	}
 
-	bone_map map_bones(const XModel* asset)
+	bone_map map_bones(const XModel* asset, const int max_bones)
 	{
 		const auto count = get_bone_count(asset);
 		if (count <= max_bones)
@@ -175,13 +185,21 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		for (auto left = count; left > max_bones; left--)
 		{
 			auto lightest = -1;
-			for (auto i = static_cast<int>(asset->numBones); i < count; i++)
+			const auto first = left > h1_max_bones ? static_cast<int>(asset->numBones) : 0;
+			for (auto i = first; i < count; i++)
 			{
 				const auto is_leaf = merged[i] < 0 && !child_counts[i] && parents[i] >= 0;
-				if (is_leaf && (lightest < 0 || weights[i] < weights[lightest]))
+				const auto* bone_name = SL_ConvertToString(asset->boneNames[i]);
+				const auto is_tag = left <= h1_max_bones && bone_name && std::string_view(bone_name).starts_with("tag_");
+				if (is_leaf && !is_tag && (lightest < 0 || weights[i] < weights[lightest]))
 				{
 					lightest = i;
 				}
+			}
+
+			if (lightest < 0 && left <= h1_max_bones)
+			{
+				break;
 			}
 
 			if (lightest < 0)
@@ -217,7 +235,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 			bones.to_iw7[i] = bones.to_iw7[bone];
 		}
 
-		ZONETOOL_WARNING("XModel \"%s\": %d cosmetic bones are merged into their parents, H1 allows %d bones", asset->name, count - max_bones, max_bones);
+		ZONETOOL_INFO("XModel \"%s\": %zu of %d bones are merged into their parents", asset->name, count - bones.to_bo3.size(), count);
 		return bones;
 	}
 
@@ -236,7 +254,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 
 	void convert(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
-		const auto count = std::min(get_bone_count(asset), max_bones);
+		const auto count = bones.empty() ? get_bone_count(asset) : static_cast<int>(bones.to_bo3.size());
 		const auto child_count = count - asset->numRootBones;
 		const auto parents = get_parents(asset);
 		new_asset->numBones = static_cast<unsigned char>(count);
@@ -316,9 +334,9 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 	{
 		const auto count = new_asset->numBones;
 		const auto total = count + part->numBones;
-		if (part->numRootBones != 1 || total > max_bones)
+		if (part->numRootBones != 1 || total > h1_max_bones)
 		{
-			throw std::runtime_error(std::format("\"{}\" has {} root bones and makes {} bones, H1 allows {}", part->name, part->numRootBones, total, max_bones));
+			throw std::runtime_error(std::format("\"{}\" has {} root bones and makes {} bones, H1 allows {}", part->name, part->numRootBones, total, h1_max_bones));
 		}
 
 		const auto rotation = get_rotation(place.angles);

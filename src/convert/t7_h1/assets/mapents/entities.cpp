@@ -90,7 +90,7 @@ namespace zonetool::t7::converter::h1::mapents
 			std::vector<entity> models;
 			for (const auto& spawn : iw7::map::auto_run_scene(scene))
 			{
-				const auto model = xmodel::use(spawn.model);
+				const auto model = xmodel::use_scene(spawn.model);
 				const auto anim = xanim::use(spawn.anim, true);
 				if (model.empty() || anim.empty())
 				{
@@ -131,7 +131,7 @@ namespace zonetool::t7::converter::h1::mapents
 
 			for (const auto& spawn : iw7::map::resolve_scriptbundle_scene(*bundle))
 			{
-				if (const auto model = xmodel::use(spawn.model); !model.empty())
+				if (const auto model = xmodel::use_scene(spawn.model); !model.empty())
 				{
 					ZONETOOL_WARNING("mapents: scene \"%s\" waits for a script of BO3, its model stays still", bundle->data());
 					auto& result = models.emplace_back();
