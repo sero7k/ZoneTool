@@ -253,7 +253,7 @@ namespace zonetool::convert::t7_h1
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
-			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch", "mp_common", "mp_patch",
+			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch", "mp_common", "mp_patch", "en_core_patch",
 				"en_" + zone_name};
 		}
 	}

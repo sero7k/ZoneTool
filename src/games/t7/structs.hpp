@@ -300,7 +300,9 @@ namespace zonetool::t7
 		const char* unknown60;
 		std::uint32_t flags;
 		std::uint32_t curveFlags; // 6 bits each: dry max at 2, wet max, dry min, wet min
-		char unknown70[0x2C];
+		std::uint32_t unknown70;
+		std::uint32_t contexts[4][2]; // type and value
+		char unknown94[8];
 		float reverbSend;
 		float centerSend;
 		float volMin;

@@ -150,12 +150,13 @@ namespace zonetool::t7::converter::h1::weapon
 
 		void convert_sounds(const WeaponDef* def, const class_values& values, target::WeaponDef* result, utils::memory::allocator& allocator)
 		{
-			const auto* shot = def->fireSound && *def->fireSound ? def->fireSound : def->killcamStartFireSound;
-			const auto* shot_player = def->fireSoundPlayer && *def->fireSoundPlayer ? def->fireSoundPlayer : def->killcamStartFireSoundPlayer;
-			result->fireSound = convert_sound(shot, allocator);
-			result->fireSoundPlayer = convert_sound(shot_player, allocator);
-			result->fireLastSound = convert_sound(def->lastShotSound, allocator);
-			result->fireLastSoundPlayer = convert_sound(def->lastShotSoundPlayer, allocator);
+			const auto gun_shot = find_shot_sounds(def);
+			const auto shot = convert_shot_sounds(gun_shot, gun_shot, values);
+			result->fireSound = make_sound(shot.world, allocator);
+			result->fireSoundPlayer = make_sound(shot.player, allocator);
+			const auto last_shot = convert_shot_sounds({def->lastShotSound ? def->lastShotSound : "", def->lastShotSoundPlayer ? def->lastShotSoundPlayer : ""}, gun_shot, values);
+			result->fireLastSound = make_sound(last_shot.world, allocator);
+			result->fireLastSoundPlayer = make_sound(last_shot.player, allocator);
 #define CONVERT_SOUND(__name__) result->__name__ = convert_sound(def->__name__, allocator);
 			CONVERT_SOUND(emptyFireSound);
 			CONVERT_SOUND(emptyFireSoundPlayer);

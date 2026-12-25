@@ -11,6 +11,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 		const char* arms_root;
 		const char* gun;
 		std::string (*palm)(const char* finger, const char* side);
+		bool keeps_arm_directions; // else the shoulders
 	};
 
 	std::shared_ptr<const arm_rigs> make_rigs(std::optional<bone_rig::skeleton> source, const source_bones& bones);

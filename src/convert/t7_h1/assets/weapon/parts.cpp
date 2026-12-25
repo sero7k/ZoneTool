@@ -17,12 +17,12 @@ namespace zonetool::t7::converter::h1::weapon
 	{
 		namespace stage = zonetool::t7::converter::iw7;
 
-		constexpr class_values rifle{target::WEAPCLASS_RIFLE, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 450};
-		constexpr class_values sniper{target::WEAPCLASS_SNIPER, target::PLAYERANIMTYPE_SNIPER, "lrg", "melee_swing_large", "weapon_heavy", "", 600};
-		constexpr class_values mg{target::WEAPCLASS_MG, target::PLAYERANIMTYPE_AUTORIFLE, "lrg", "melee_swing_large", "weapon_heavy", "", 450};
-		constexpr class_values smg{target::WEAPCLASS_SMG, target::PLAYERANIMTYPE_SMG, "sml", "melee_swing_small", "weapon_heavy", "", 300};
-		constexpr class_values spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 500};
-		constexpr class_values pistol{target::WEAPCLASS_PISTOL, target::PLAYERANIMTYPE_PISTOL, "handgun", "melee_swing_small", "weapon_light", "_pistol", 150};
+		constexpr class_values rifle{target::WEAPCLASS_RIFLE, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 450, 0.365f};
+		constexpr class_values sniper{target::WEAPCLASS_SNIPER, target::PLAYERANIMTYPE_SNIPER, "lrg", "melee_swing_large", "weapon_heavy", "", 600, 0.47f};
+		constexpr class_values mg{target::WEAPCLASS_MG, target::PLAYERANIMTYPE_AUTORIFLE, "lrg", "melee_swing_large", "weapon_heavy", "", 450, 0.38f};
+		constexpr class_values smg{target::WEAPCLASS_SMG, target::PLAYERANIMTYPE_SMG, "sml", "melee_swing_small", "weapon_heavy", "", 300, 0.35f};
+		constexpr class_values spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 500, 0.47f};
+		constexpr class_values pistol{target::WEAPCLASS_PISTOL, target::PLAYERANIMTYPE_PISTOL, "handgun", "melee_swing_small", "weapon_light", "_pistol", 150, 0.335f};
 
 		struct anim_slot
 		{
@@ -90,6 +90,12 @@ namespace zonetool::t7::converter::h1::weapon
 			{target::WEAP_ANIM_ADDITIVE_MANTLE_OVER_24, "h1_vm_mp_mantle_27_over"},
 			{target::WEAP_ANIM_ADDITIVE_MANTLE_OVER_16, "h1_vm_mp_mantle_21_over"},
 		};
+
+		std::string find_first(const std::initializer_list<const char*> names)
+		{
+			const auto name = std::ranges::find_if(names, [](const char* entry) { return entry && *entry; });
+			return name != names.end() ? *name : "";
+		}
 
 		bool is_thermal_screen(const Material* asset)
 		{
@@ -174,6 +180,32 @@ namespace zonetool::t7::converter::h1::weapon
 		}
 	}
 
+	shot_sounds find_shot_sounds(const WeaponDef* def)
+	{
+		return {find_first({def->fireSound, def->loopFireSound, def->killcamStartFireSound}), find_first({def->fireSoundPlayer, def->loopFireSoundPlayer, def->killcamStartFireSoundPlayer})};
+	}
+
+	shot_sounds find_shot_sounds(const WeaponAttachmentUnique* unique, const WeaponAttachmentUnique* none)
+	{
+		const auto find = [](const WeaponAttachmentUnique* asset)
+		{
+			return asset ? shot_sounds{find_first({asset->fireSound, asset->loopFireSound, asset->killcamStartFireSound}),
+				find_first({asset->fireSoundPlayer, asset->loopFireSoundPlayer, asset->killcamStartFireSoundPlayer})} : shot_sounds{};
+		};
+
+		auto sounds = find(unique);
+		const auto unchanged = find(none);
+		sounds.world = sounds.world == unchanged.world ? "" : sounds.world;
+		sounds.player = sounds.player == unchanged.player ? "" : sounds.player;
+		return sounds;
+	}
+
+	shot_sounds convert_shot_sounds(const shot_sounds& sounds, const shot_sounds& gun, const class_values& values)
+	{
+		constexpr auto world_volume = 0.708f; // stock guns
+		return {sound::use_shot(sounds.world, gun.world, world_volume), sound::use_shot(sounds.player, gun.player, values.shot_volume)};
+	}
+
 	target::XModel* convert_model(const XModel* asset, utils::memory::allocator& allocator)
 	{
 		if (!asset)
@@ -205,17 +237,21 @@ namespace zonetool::t7::converter::h1::weapon
 		return make_model(xmodel::use_attached(name, root, added), allocator);
 	}
 
-	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator)
+	target::snd_alias_list_t* make_sound(const std::string& name, utils::memory::allocator& allocator)
 	{
-		const auto sound = name ? sound::use(name) : "";
-		if (sound.empty())
+		if (name.empty())
 		{
 			return nullptr;
 		}
 
 		auto* list = allocator.allocate<target::snd_alias_list_t>();
-		list->name = allocator.duplicate_string(sound);
+		list->name = allocator.duplicate_string(name);
 		return list;
+	}
+
+	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator)
+	{
+		return make_sound(name ? sound::use_foley(name) : "", allocator);
 	}
 
 	target::FxEffectDef* convert_effect(const FxEffectDef* asset, utils::memory::allocator& allocator)

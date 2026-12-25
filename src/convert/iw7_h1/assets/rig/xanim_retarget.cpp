@@ -20,6 +20,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 		int iw7_gun;
 		int h1_body;
 		int h1_weapon;
+		bool keeps_arm_directions;
 	};
 
 	namespace
@@ -214,7 +215,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 		std::shared_ptr<const arm_rigs> load_rigs()
 		{
 			const auto* iw7_model = db_find_x_asset_header_safe(ASSET_TYPE_XMODEL, "viewmodel_base_viewhands_iw7").model;
-			auto rigs = make_rigs(load_skeleton<XModel, DObjAnimMat>(iw7_model), {"j_mainroot", "j_gun", iw7_palm_bone});
+			auto rigs = make_rigs(load_skeleton<XModel, DObjAnimMat>(iw7_model), {"j_mainroot", "j_gun", iw7_palm_bone, false});
 			if (!rigs)
 			{
 				ZONETOOL_WARNING("the iw7 \"viewmodel_base_viewhands_iw7\" or h1 \"viewmodel_base_viewhands\" arm rig is not loaded or has another bind pose, viewmodel anims keep the iw7 arm bones");
@@ -395,7 +396,6 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 				const auto iw7_elbow = this->iw7_world_[iw7.find(side_bone("elbow", side))].position;
 				const auto iw7_wrist = this->iw7_world_[iw7.find(side_bone("wrist", side))].position;
 
-				const auto start = this->shoulder_target(side);
 				const auto upper = length(h1.bind_local[elbow].position);
 				const auto lower = length(h1.bind_local[wrist].position);
 
@@ -406,7 +406,19 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 				}
 
 				auto& arm = this->arms_[side];
-				arm = solve_two_bone(start, this->hand_position(side), upper, lower, last_normal);
+				auto start = this->shoulder_target(side);
+				const auto hand = this->hand_position(side);
+				if (this->rigs_.keeps_arm_directions)
+				{
+					const auto elbow_position = add(hand, scale(normalize(sub(iw7_elbow, iw7_wrist)), lower));
+					start = add(elbow_position, scale(normalize(sub(iw7_shoulder, iw7_elbow)), upper));
+					arm = {elbow_position, hand, last_normal, hand};
+				}
+				else
+				{
+					arm = solve_two_bone(start, hand, upper, lower, last_normal);
+				}
+
 				return {this->h1_rotation(shoulder, frame_rotation(sub(arm.elbow, start), arm.normal)), start};
 			}
 
@@ -528,6 +540,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 		result->iw7_gun = result->iw7.find(bones.gun);
 		result->h1_body = result->h1.find(body_tag);
 		result->h1_weapon = result->h1.find("tag_weapon");
+		result->keeps_arm_directions = bones.keeps_arm_directions;
 		result->h1_to_iw7 = build_bone_map(result->iw7, result->h1, bones);
 
 		std::unordered_map<std::string, std::string> h1_to_h1;

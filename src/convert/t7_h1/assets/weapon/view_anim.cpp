@@ -88,7 +88,7 @@ namespace zonetool::t7::converter::h1::view_anim
 		{
 			if (!arm_rigs)
 			{
-				arm_rigs = retarget::make_rigs(load_arms(), {bone_rig::body_tag, gun_bone, palm_bone});
+				arm_rigs = retarget::make_rigs(load_arms(), {bone_rig::body_tag, gun_bone, palm_bone, true});
 				if (!arm_rigs)
 				{
 					throw std::runtime_error(std::format("the arms \"{}\" or H1's are not loaded", arms_model));
@@ -135,7 +135,7 @@ namespace zonetool::t7::converter::h1::view_anim
 			{
 				const std::string_view type = SL_ConvertToString(static_cast<std::uint32_t>(note.type));
 				const std::string value = SL_ConvertToString(static_cast<std::uint32_t>(note.param1));
-				auto name = type == "sound" ? sound::use(value) : type == "rumble" ? rumble_note(value) : "";
+				auto name = type == "sound" ? sound::use_foley(value) : type == "rumble" ? rumble_note(value) : "";
 				if (name.empty())
 				{
 					continue;

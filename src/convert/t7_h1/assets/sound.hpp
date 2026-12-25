@@ -11,6 +11,8 @@ namespace zonetool::t7::converter::h1::sound
 		float range;
 	};
 
+	std::string use_shot(const std::string& alias, const std::string& gun_shot, float volume); // of the loudest layer of the gun without attachments
+	std::string use_foley(const std::string& alias);
 	std::string use(const std::string& alias); // "" when BO3 has no such sound or no audio
 	std::optional<played_sound> use(const std::string& alias, bool loop);
 	std::vector<std::string> used();

@@ -252,22 +252,19 @@ namespace zonetool::t7::converter::h1::attachment
 			}
 		}
 
-		void convert_sounds(const gun_attachment& gun, field_list& fields)
+		void convert_sounds(const WeaponDef* def, const gun_attachment& gun, field_list& fields)
 		{
-			const auto set = [&](const std::size_t offset, const char* WeaponAttachmentUnique::* sound, const char* WeaponAttachmentUnique::* killcam_sound)
+			const auto shot = weapon::convert_shot_sounds(weapon::find_shot_sounds(gun.unique, gun.none), weapon::find_shot_sounds(def), weapon::get_class_values(def));
+			const auto set = [&](const std::size_t offset, const std::string& name)
 			{
-				const std::string_view shot = gun.unique->*sound ? gun.unique->*sound : "";
-				const std::string_view killcam = gun.unique->*killcam_sound ? gun.unique->*killcam_sound : "";
-				const auto unchanged = gun.none && gun.none->*sound && shot == gun.none->*sound;
-				const std::string alias(shot.empty() || unchanged ? killcam : shot);
-				if (const auto name = sound::use(alias); !name.empty())
+				if (!name.empty())
 				{
 					fields.set(target::WAFIELD_TYPE_SOUND, offset, name);
 				}
 			};
 
-			set(OFFSET(fireSound), &WeaponAttachmentUnique::fireSound, &WeaponAttachmentUnique::killcamStartFireSound);
-			set(OFFSET(fireSoundPlayer), &WeaponAttachmentUnique::fireSoundPlayer, &WeaponAttachmentUnique::killcamStartFireSoundPlayer);
+			set(OFFSET(fireSound), shot.world);
+			set(OFFSET(fireSoundPlayer), shot.player);
 		}
 
 		void convert_effects(const gun_attachment& gun, field_list& fields, utils::memory::allocator& allocator)
@@ -374,7 +371,7 @@ namespace zonetool::t7::converter::h1::attachment
 
 			field_list fields(base, allocator);
 			convert_values(gun.asset, fields);
-			convert_sounds(gun, fields);
+			convert_sounds(weapon->weapDef, gun, fields);
 			convert_effects(gun, fields, allocator);
 			convert_anims(gun, base, anims, fields);
 			fields.write(result);

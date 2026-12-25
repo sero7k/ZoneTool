@@ -15,6 +15,13 @@ namespace zonetool::t7::converter::h1::weapon
 		const char* phys_preset;
 		const char* mantle_suffix;
 		int position_reload_time;
+		float shot_volume; // of the player
+	};
+
+	struct shot_sounds
+	{
+		std::string world;
+		std::string player;
 	};
 
 	struct anim_set
@@ -24,10 +31,14 @@ namespace zonetool::t7::converter::h1::weapon
 	};
 
 	const class_values& get_class_values(const WeaponDef* def);
+	shot_sounds find_shot_sounds(const WeaponDef* def);
+	shot_sounds find_shot_sounds(const WeaponAttachmentUnique* unique, const WeaponAttachmentUnique* none); // "" keeps the gun's
+	shot_sounds convert_shot_sounds(const shot_sounds& sounds, const shot_sounds& gun, const class_values& values);
 
 	target::XModel* convert_model(const XModel* asset, utils::memory::allocator& allocator);
 	target::XModel* convert_model(const std::string& name, const XModel* asset, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator);
 	target::XModel* convert_attached_model(const std::string& name, const std::string& root, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator);
+	target::snd_alias_list_t* make_sound(const std::string& name, utils::memory::allocator& allocator);
 	target::snd_alias_list_t* convert_sound(const char* name, utils::memory::allocator& allocator);
 	target::FxEffectDef* convert_effect(const FxEffectDef* asset, utils::memory::allocator& allocator);
 	target::TracerDef* convert_tracer(const TracerDef* asset, utils::memory::allocator& allocator);
