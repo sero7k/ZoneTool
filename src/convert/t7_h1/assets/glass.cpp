@@ -96,8 +96,8 @@ namespace zonetool::t7::converter::h1::glass
 			def.texVecs[0][0] = scale;
 			def.texVecs[1][1] = -scale;
 			def.color.packed = 0xFFFFFFFF;
-			def.material = make_stub<target::Material>(source.material->name, allocator);
-			def.materialShattered = make_stub<target::Material>(cracked->name, allocator);
+			def.material = make_stub<target::Material>(get_material_name(source.material), allocator);
+			def.materialShattered = make_stub<target::Material>(get_material_name(cracked), allocator);
 			add_csv_row("physpreset", "glass_chunk", true);
 			def.physPreset = make_stub<target::PhysPreset>("glass_chunk", allocator); // TODO: stock H1 preset
 			def.shatterEffect = convert_effect({source.fx60, source.fx58}, "vfx/code/func_glass_shatter_64x64", allocator);
@@ -217,6 +217,11 @@ namespace zonetool::t7::converter::h1::glass
 			target::glass_world::dump(&world);
 			add_csv_row("glass_map", name);
 		}
+	}
+
+	std::string get_material_name(const Material* material) // pieces have model vertices (R_GlassMeshVertIter_Begin)
+	{
+		return std::string(material->name) + "_glass";
 	}
 
 	std::vector<piece_bounds> pieces(const map_source& source)
