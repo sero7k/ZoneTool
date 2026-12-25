@@ -203,6 +203,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.zero_buffers = this->source_.zero_buffers;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
+				this->options_.multiplies = this->source_.multiplies;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;

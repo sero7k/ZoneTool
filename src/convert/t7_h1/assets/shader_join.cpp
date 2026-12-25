@@ -734,6 +734,43 @@ namespace zonetool::t7::converter::h1::shader_join
 				return this->options_.emission && this->slots_.normal;
 			}
 
+			bool darkens() const
+			{
+				return this->options_.multiplies && this->slots_.normal;
+			}
+
+			void read_darkening()
+			{
+				auto& c = this->decode_code_;
+				const auto albedo = this->targets_, normal = this->targets_ + 1, amount = this->targets_ + 3;
+				c.op(D3D10_SB_OPCODE_DP3, {dest(amount, 1), reg(albedo, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)}, true);
+				c.add(amount, 1, negated(amount, "xxxx"), literal(1.0f));
+				c.mov(albedo, 7, literal(0.0f));
+				c.mov(albedo, 8, this->options_.targets & 2 ? reg(normal, "wwww") : reg(amount, "xxxx"));
+			}
+
+			void darken(std::vector<instruction_t>& out, const std::uint32_t color) const // BO3 covers the light with alpha and hides the color below by its own amount
+			{
+				const auto amount = this->targets_ + 3;
+				code c;
+				if (!(this->options_.targets & 2))
+				{
+					c.mov(color, 7, literal(0.0f));
+				}
+				for (const auto semantic : {17u, 26u})
+				{
+					if (const auto fog = this->light_inputs_.find({"TEXCOORD", semantic}); fog != this->light_inputs_.end())
+					{
+						c.add(amount, 2, reg(amount, "xxxx"), this->options_.targets & 2 ? negated(color, "wwww") : literal(0.0f));
+						c.mad(color, 7, source(input, fog->second, "xyzx"), reg(amount, "yyyy"), reg(color, "xyzx"));
+						c.op(D3D10_SB_OPCODE_MAX, {dest(color, 7), reg(color, "xyzx"), literal(0.0f)});
+						c.mov(color, 8, reg(amount, "xxxx"));
+					}
+				}
+				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(color, "xyzw")});
+				out.insert(out.end(), c.list.begin(), c.list.end());
+			}
+
 			void add_emission(std::vector<instruction_t>& out, const std::uint32_t color) const
 			{
 				const auto emission = this->targets_ + 3, brightness = this->work_;
@@ -1267,6 +1304,11 @@ namespace zonetool::t7::converter::h1::shader_join
 					store(this->other_targets_ + 2);
 				}
 
+				if (this->darkens())
+				{
+					this->read_darkening();
+				}
+
 				if (this->options_.decal)
 				{
 					const auto unpremultiply = [&](const std::uint32_t target)
@@ -1510,7 +1552,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					temps = make(D3D10_SB_OPCODE_DCL_TEMPS, {count});
 				}
 				const auto final_color = this->end_;
-				temps->operands[0].custom.u.value = this->end_ + (this->adds_emission() ? 1 : 0);
+				temps->operands[0].custom.u.value = this->end_ + (this->adds_emission() || this->darkens() ? 1 : 0);
 				out.push_back(*temps);
 
 				for (const auto* part : {&this->inputs_code_.list, &this->body_, &this->other_body_, &this->decode_code_.list})
@@ -1521,11 +1563,11 @@ namespace zonetool::t7::converter::h1::shader_join
 				for (; at < light.size(); at++)
 				{
 					auto instruction = light[at];
-					if (this->adds_emission())
+					if (this->adds_emission() || this->darkens())
 					{
 						if (instruction.opcode.type == D3D10_SB_OPCODE_RET)
 						{
-							this->add_emission(out, final_color);
+							this->adds_emission() ? this->add_emission(out, final_color) : this->darken(out, final_color);
 						}
 						if ((this->options_.only_emission || this->options_.blend) && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD)
 						{
