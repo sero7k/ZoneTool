@@ -40,6 +40,7 @@ add_piece( parent, parent_share, health, bullet_scale, explosive_scale, melee_sc
     piece.explosive_scale = explosive_scale;
     piece.melee_scale = melee_scale;
     piece.stages = [];
+    piece.last_bones = [];
     self.pieces[self.pieces.size] = piece;
     return piece;
 }
@@ -198,6 +199,11 @@ end_stage( index, stage, next, attacker, direction, point )
         if ( next.loop_sound != "" )
             self playloopsound( next.loop_sound );
     }
+    else
+    {
+        foreach ( bone in self.destructible_def.pieces[index].last_bones )
+            self showpart( bone );
+    }
 
     if ( isdefined( stage.model ) )
     {
@@ -323,16 +329,18 @@ explode( attacker )
     self stoploopsound();
     wait( 0.05 );
     self remove_parts();
-    self showallparts();
-    self detachall();
 
     if ( self.destructible_def.dead.size > 0 )
     {
+        self showallparts();
+        self detachall();
         self setmodel( self.destructible_def.dead[0].model );
 
         for ( i = 1; i < self.destructible_def.dead.size; i++ )
             self attach( self.destructible_def.dead[i].model, "tag_origin", 1 );
     }
+    else
+        self show_last_stages();
 
     earthquake( 0.5, 0.5, self.origin, 800 );
     origin = self.origin + ( 0, 0, 30 );
@@ -341,6 +349,25 @@ explode( attacker )
         radiusdamage( origin, 256, 300, 75, attacker, "MOD_EXPLOSIVE" );
     else
         radiusdamage( origin, 256, 300, 75 );
+}
+
+show_last_stages()
+{
+    for ( i = 0; i < self.destructible_def.pieces.size; i++ )
+    {
+        piece = self.destructible_def.pieces[i];
+
+        if ( !piece.last_bones.size || self.piece_stage[i] >= piece.stages.size )
+            continue;
+
+        foreach ( bone in piece.stages[self.piece_stage[i]].bones )
+            self hidepart( bone );
+
+        foreach ( bone in piece.last_bones )
+            self showpart( bone );
+
+        self.piece_stage[i] = piece.stages.size;
+    }
 }
 
 remove_parts()
@@ -414,8 +441,19 @@ remove_parts()
 				piece.parentDamagePercent, piece.health, piece.bulletDamageScale, piece.explosiveDamageScale, piece.meleeDamageScale);
 			for (const auto& stage : piece.stages)
 			{
-				if (stage.breakHealth < 0.0f || falls_off_without_model(stage))
+				if (stage.breakHealth < 0.0f)
 				{
+					if (const auto bones = get_bones(object, stage); !bones.empty())
+					{
+						script += std::format("    piece.last_bones = strtok( \"{}\", \" \" );\n", bones);
+					}
+
+					break;
+				}
+
+				if (falls_off_without_model(stage))
+				{
+					ZONETOOL_WARNING("destructible \"%s\": a part does not fall off, H1 moves no bones", object.def->name);
 					break;
 				}
 

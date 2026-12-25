@@ -237,13 +237,20 @@ namespace zonetool::t7::converter::h1::mapents
 		{
 			auto placed = 0u;
 			auto breakable = 0u;
+			auto missing = 0u;
 			for (auto list = 0; clip_map && list < 2; list++)
 			{
 				for (const auto& def : std::span(clip_map->dynEntDefList[list], clip_map->dynEntCount[list]))
 				{
-					const auto model = def.xModel && !clipmap::is_native_dynent(def) ? xmodel::use(def.xModel) : "";
+					if (clipmap::is_native_dynent(def))
+					{
+						continue;
+					}
+
+					const auto model = xmodel::use(def.xModel);
 					if (model.empty())
 					{
+						missing++;
 						continue;
 					}
 
@@ -265,6 +272,11 @@ namespace zonetool::t7::converter::h1::mapents
 					placed++;
 					breakable += def.destroyFx || def.destroyedxModel ? 1 : 0;
 				}
+			}
+
+			if (missing)
+			{
+				ZONETOOL_WARNING("mapents: %u dynents are missing, they have no model or it did not convert", missing);
 			}
 
 			if (placed)

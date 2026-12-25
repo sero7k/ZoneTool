@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "destructibles.hpp"
 #include "entities.hpp"
+#include "../mapents.hpp"
 #include "../xmodel.hpp"
 
 #include <t7_iw7/map_common.hpp>
@@ -10,6 +11,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 	namespace
 	{
 		std::map<const DestructibleDef*, destructible> objects;
+		std::map<std::string, std::map<std::string, unsigned int>> model_states;
 
 		std::string to_string(const ScrString_t text)
 		{
@@ -67,6 +69,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 				const auto* part = get_loaded(submodel.model);
 				if (!part)
 				{
+					ZONETOOL_WARNING("destructible \"%s\": the part \"%s\" is missing, its model is not loaded", def->name, submodel.model ? submodel.model->name : "");
 					continue;
 				}
 
@@ -97,6 +100,52 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 				return is_state || (!model_bones.contains(bone) && !pieces.first.contains(bone));
 			});
 			return result;
+		}
+
+		void add_model_states(const DestructibleDef* def, const XModel* model)
+		{
+			std::map<std::string, std::set<std::size_t>> stages; // that show the bone
+			for (const auto& piece : std::span(def->pieces, def->pieceCount))
+			{
+				for (const auto& stage : piece.stages)
+				{
+					for (const auto bone : stage.bones)
+					{
+						if (bone)
+						{
+							stages[to_string(bone)].insert((&piece - def->pieces) * std::size(piece.stages) + (&stage - piece.stages));
+						}
+					}
+				}
+			}
+
+			std::map<std::set<std::size_t>, unsigned int> ids;
+			std::map<std::string, unsigned int> states;
+			for (const auto& [bone, used] : stages)
+			{
+				states[bone] = ids.try_emplace(used, static_cast<unsigned int>(ids.size() + 1)).first->second;
+			}
+
+			const auto part_state = static_cast<unsigned int>(ids.size() + 1);
+			const auto model_bones = get_bones(model);
+			for (const auto& submodel : std::span(model->submodels, model->submodels ? model->numSubmodels : 0))
+			{
+				if (const auto* part = get_loaded(submodel.model); part && part->name)
+				{
+					auto part_states = states;
+					for (const auto& bone : get_bones(part))
+					{
+						if (!model_bones.contains(bone))
+						{
+							part_states.try_emplace(bone, part_state); // hidden with the part
+						}
+					}
+
+					model_states.try_emplace(part->name, std::move(part_states));
+				}
+			}
+
+			model_states[model->name] = std::move(states);
 		}
 
 		matrix get_axis(const float* angles)
@@ -159,6 +208,37 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			const auto& mat = model->baseMat[bone];
 			return {{mat.trans[0], mat.trans[1], mat.trans[2]}, get_quat_axis(mat.quat)};
 		}
+	}
+
+	void read(const map_source& source)
+	{
+		for (const auto& ent : read_source(source))
+		{
+			const auto* def = ent.is("classname", "script_model") ? find_def(ent) : nullptr;
+			const auto* model = def ? get_loaded(def->model8) : nullptr;
+			if (model && model->name && !model_states.contains(model->name))
+			{
+				add_model_states(def, model);
+			}
+		}
+	}
+
+	std::vector<unsigned int> get_bone_states(const XModel* model, const iw7::xmodel_mesh::bone_map& bones)
+	{
+		const auto found = model_states.find(model->name);
+		if (found == model_states.end())
+		{
+			return {};
+		}
+
+		std::vector<unsigned int> result(bones.empty() ? model->numBones + model->numCosmeticBones : bones.to_bo3.size());
+		for (std::size_t i = 0; i < result.size(); i++)
+		{
+			const auto state = found->second.find(to_string(model->boneNames[bones.empty() ? i : bones.to_bo3[i]]));
+			result[i] = state == found->second.end() ? 0 : state->second;
+		}
+
+		return result;
 	}
 
 	const DestructibleDef* find_def(const iw7::map_entities::entity& ent)
@@ -243,5 +323,6 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 	void clear()
 	{
 		objects.clear();
+		model_states.clear();
 	}
 }

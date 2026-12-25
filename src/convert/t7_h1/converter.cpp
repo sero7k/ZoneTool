@@ -7,6 +7,7 @@
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/mapents.hpp"
+#include "assets/mapents/destructibles.hpp"
 #include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
 #include "assets/siege_props.hpp"
@@ -336,6 +337,7 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::material::use_map_probes();
+				target::mapents::destructibles::read(map);
 			}
 
 			std::string failed;
