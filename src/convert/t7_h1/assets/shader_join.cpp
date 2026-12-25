@@ -1082,7 +1082,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto normal = this->light_input("TEXCOORD", 1, 7);
 				if (!normal)
 				{
-					this->inputs_code_.mov(this->resolved_, 15, literal(0.5f, 0.5f, 0.0f, 0.0f));
+					this->inputs_code_.mov(this->resolved_, 15, literal(0.5f, 0.5f, 0.001466f, 0.0f));
 					return;
 				}
 
@@ -1115,7 +1115,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_RSQ, {dest(dots, 4), reg(dots, "zzzz")});
 				c.mul(dots, 3, reg(dots, "xyxx"), reg(dots, "zzzz"));
 				c.mad(this->resolved_, 3, reg(dots, "xyxx"), literal(1.0f / 1.7f), literal(0.5f));
-				c.mov(this->resolved_, 4, literal(0.15f)); // 0 is the sky, it writes no normal
+				c.mov(this->resolved_, 4, literal(0.001466f)); // 0 is no surface
 				c.mov(this->resolved_, 8, reg(axis, "wwww"));
 			}
 
