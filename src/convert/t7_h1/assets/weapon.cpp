@@ -36,7 +36,15 @@ namespace zonetool::t7::converter::h1::weapon
 		const char* convert_fire_rumble(const char* name)
 		{
 			const std::string_view rumble = name;
-			return rumble == "lmg_fire" ? "heavygun_fire" : rumble == "assault_fire_semi" ? "assault_fire" : name;
+			for (const auto* stock : {"assault_fire", "smg_fire", "sniper_fire", "heavygun_fire", "pistol_fire", "shotgun_fire"})
+			{
+				if (rumble == stock)
+				{
+					return stock;
+				}
+			}
+
+			return rumble == "lmg_fire" ? "heavygun_fire" : rumble == "assault_fire_semi" ? "assault_fire" : "";
 		}
 
 		target::weapFireType_t convert_fire_type(const WeaponDef* def)
