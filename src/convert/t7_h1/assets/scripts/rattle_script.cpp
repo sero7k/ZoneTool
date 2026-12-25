@@ -26,18 +26,35 @@ watch_weapon( event )
 
     for (;;)
     {
-        self waittill( event, shot );
+        self waittill( event, shot, weapon );
 
-        if ( isdefined( shot ) )
-            shot thread watch_explosion();
+        if ( isdefined( shot ) && isdefined( weapon ) )
+            shot thread watch_explosion( get_radius( weapon ) );
     }
 }
 
-watch_explosion()
+get_radius( weapon )
+{
+    if ( issubstr( weapon, "rpg" ) )
+        return 300;
+
+    if ( issubstr( weapon, "concussion" ) )
+        return 512;
+
+    if ( issubstr( weapon, "flash" ) )
+        return 800;
+
+    if ( issubstr( weapon, "smoke" ) )
+        return 0;
+
+    return 256;
+}
+
+watch_explosion( radius )
 {
     self endon( "end_explode" );
     self waittill( "explode", origin );
-    rattle( origin, 256 );
+    rattle( origin, radius );
 }
 
 rattle( origin, radius )
