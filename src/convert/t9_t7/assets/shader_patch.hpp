@@ -9,5 +9,6 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> turn_decal(std::span<const std::uint8_t> program);
 
 	// gives a transparent surface the opacity law of T9 glass, for the blend by source alpha
+	std::optional<std::vector<std::uint8_t>> fade_decal(std::span<const std::uint8_t> program, std::uint32_t color_register);
 	std::optional<std::vector<std::uint8_t>> glaze(std::span<const std::uint8_t> program);
 }

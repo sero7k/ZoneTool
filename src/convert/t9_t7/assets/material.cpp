@@ -243,6 +243,19 @@ namespace zonetool::t9::converter::t7::material
 			return entry->second;
 		}
 
+		bool fades_reveal_decal(const MaterialTechniqueSet* techset) // coverage = reveal law x mask x colour alpha
+		{
+			static std::unordered_map<const MaterialTechniqueSet*, bool> known;
+			const auto [entry, added] = known.try_emplace(techset, false);
+			const auto* program = added ? get_pixel_program(techset, 13) : nullptr;
+			if (program && program->bytecode)
+			{
+				entry->second = dxil::scales_opacity_by_texture_alpha(program->bytecode, program->bytecodeSize);
+			}
+
+			return entry->second;
+		}
+
 		bool writes_only_normals(const MaterialTechniqueSet* techset) // gbuffer decal PS without a colour map
 		{
 			static std::unordered_map<const MaterialTechniqueSet*, bool> known;
@@ -526,7 +539,8 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
-		std::string add_patched_techset(const std::string& donor_name, const std::string_view suffix, const std::function<std::optional<std::vector<std::uint8_t>>(std::span<const std::uint8_t>)>& patch)
+		std::string add_patched_techset(const std::string& donor_name, const std::string_view suffix,
+			const std::function<std::optional<std::vector<std::uint8_t>>(std::span<const std::uint8_t>, const target::MaterialDrawMethod&)>& patch)
 		{
 			const auto name = std::string(donor_name).insert(donor_name.find('#'), suffix);
 			const auto donor = stock_techsets.find(donor_name);
@@ -559,7 +573,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					const auto& source = method.pixelShader->prog.loadDef;
-					const auto program = patch({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize});
+					const auto program = patch({reinterpret_cast<const std::uint8_t*>(source.program), source.programSize}, method);
 					if (!program)
 					{
 						continue;
@@ -869,10 +883,25 @@ namespace zonetool::t9::converter::t7::material
 			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
 			if (const auto mirror = has_mirror ? find_donor_techset(kind, "lit_transparent", asset) : ""; mirror.contains("_advanced"))
 			{
-				return add_patched_techset(mirror, "_glazed", shader_patch::glaze);
+				return add_patched_techset(mirror, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
 			}
 
 			return std::string(kind) + "glass" + get_techset_hash(kind);
+		}
+
+		std::string get_decal_techset(const std::string_view kind, const std::string& base, const Material* asset)
+		{
+			const auto name = find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? base + "_reveal" : base, asset);
+			if (name.empty() || !find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) || !fades_reveal_decal(resolve_techset(asset)))
+			{
+				return name;
+			}
+
+			return add_patched_techset(name, "_faded", [](const auto program, const target::MaterialDrawMethod& method)
+			{
+				const auto registers = get_layer_registers(method);
+				return registers.empty() ? std::nullopt : shader_patch::fade_decal(program, registers[0]);
+			});
 		}
 
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
@@ -888,14 +917,19 @@ namespace zonetool::t9::converter::t7::material
 
 				if (has_wind(kind, asset))
 				{
-					if (auto name = find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "fxanim_decal_reveal" : "fxanim_decal", asset); !name.empty())
+					if (auto name = get_decal_techset(kind, "fxanim_decal", asset); !name.empty())
 					{
 						return name;
 					}
 				}
 
-				return find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_reveal" : "lit_decal", asset);
+				return get_decal_techset(kind, "lit_decal", asset);
 			case world_list::forward:
+				if (kind == "mcs/" && find_donor_techset(kind, "lit_emissive", asset).empty())
+				{
+					load_donor_zones({"mp_waterpark"});
+				}
+
 				return find_donor_techset(kind, "lit_emissive", asset);
 			case world_list::water:
 				return get_water_techset(kind);
@@ -2494,7 +2528,8 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const auto radians = degrees * std::numbers::pi_v<float> / 180.0f;
-		return convert(asset, std::format("{}_turn{}", name, std::lround(degrees * 10.0f)), add_patched_techset(techset, "_turned", shader_patch::turn_decal), nullptr, {}, std::array{std::cos(radians), std::sin(radians)});
+		const auto turned = add_patched_techset(techset, "_turned", [](const auto program, const auto&) { return shader_patch::turn_decal(program); });
+		return convert(asset, std::format("{}_turn{}", name, std::lround(degrees * 10.0f)), turned, nullptr, {}, std::array{std::cos(radians), std::sin(radians)});
 	}
 
 	effect_settings get_effect_settings(const Material* source)

@@ -312,6 +312,100 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return turned ? std::optional(std::move(result)) : std::nullopt;
 		}
 
+		struct reveal_code // the volume decals of BO3 use the box mask only as the threshold of the reveal map
+		{
+			std::size_t mask = 0; // mask x 0.998 + 0.001
+			std::size_t coverage = 0;
+			std::size_t color = 0;
+		};
+
+		std::optional<reveal_code> find_reveal_code(std::vector<token_list>& instructions, const std::uint32_t color_register)
+		{
+			reveal_code code;
+			for (auto i = std::size_t{}; i < instructions.size(); i++)
+			{
+				auto& instruction = instructions[i];
+				if (const auto sample = read_sample(instruction); sample && sample->texture[1] == color_register)
+				{
+					code.color = i;
+				}
+
+				if (const auto mad = !code.mask ? read_mad(instruction) : std::nullopt; mad && get_type(mad->factor[0]) == operand_immediate && mad->factor[1] == std::bit_cast<std::uint32_t>(0.998f))
+				{
+					code.mask = i;
+				}
+
+				if (code.mask && !code.coverage && get_opcode(instruction) == opcode_div)
+				{
+					code.coverage = i;
+				}
+			}
+
+			const auto is_output = code.coverage && get_type(instructions[code.coverage][1]) == operand_output;
+			return code.coverage && code.color && (is_output || code.color < code.coverage) ? std::optional(code) : std::nullopt;
+		}
+
+		std::optional<token_list> fade_code(const std::span<const std::uint32_t> tokens, const std::uint32_t color_register) // coverage x mask x color.w
+		{
+			auto instructions = split(tokens);
+			const auto code = find_reveal_code(instructions, color_register);
+			if (!code)
+			{
+				return {};
+			}
+
+			const auto x = 0x0010000Au;
+			const auto y = 0x0010001Au;
+			const auto z = 0x0010002Au;
+			std::optional<std::uint32_t> free_temp;
+			std::array<std::uint32_t, 2> coverage{};
+			token_list result{tokens[0], 0};
+			for (auto i = std::size_t{}; i < instructions.size(); i++)
+			{
+				auto& instruction = instructions[i];
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					free_temp = instruction[1]++;
+				}
+
+				if (i == code->mask)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), 0x00100012, *free_temp, instruction[3], instruction[4]});
+				}
+
+				if (i == code->coverage)
+				{
+					coverage = {instruction[1], instruction[2]};
+					instruction[1] = 0x00100042; // z
+					instruction[2] = *free_temp;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				if (i == code->color)
+				{
+					auto alpha = instruction;
+					const auto sample = *read_sample(alpha);
+					sample.target[0] = 0x00100022; // y
+					sample.target[1] = *free_temp;
+					sample.texture[0] |= 0xFF0; // wwww
+					result.insert(result.end(), alpha.begin(), alpha.end());
+				}
+
+				if (i == code->coverage)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mul, 7), 0x00100042, *free_temp, z, *free_temp, x, *free_temp});
+				}
+
+				if (i == std::max(code->coverage, code->color))
+				{
+					result.insert(result.end(), {make_opcode(opcode_mul, 7), coverage[0], coverage[1], z, *free_temp, y, *free_temp});
+				}
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return result;
+		}
+
 		bool is_opacity(const token_list& instruction, const std::uint32_t color_register) // color.w x vertex alpha
 		{
 			const auto reads = [&](const std::size_t color, const std::size_t input)
@@ -538,6 +632,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)
 	{
 		return patch_program(program, [](const token_list& tokens) { return turn_code(tokens); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> fade_decal(const std::span<const std::uint8_t> program, const std::uint32_t color_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return fade_code(tokens, color_register); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> glaze(const std::span<const std::uint8_t> program)
