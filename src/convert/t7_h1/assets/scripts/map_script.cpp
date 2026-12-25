@@ -501,7 +501,8 @@ push_in_undertow( volume, direction, speed )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
-				if (alias && !ent.is("targetname", "audio_step_trigger") && !ent.is("targetname", "audio_bump_trigger"))
+				const auto is_bump = alias && ent.is("targetname", "audio_bump_trigger") && !sound::use(*alias).empty(); // watch_bump plays it
+				if (alias && !is_bump && !ent.is("targetname", "audio_step_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");

@@ -252,12 +252,20 @@ namespace zonetool::t7::converter::h1::mapents
 			auto placed = 0u;
 			auto breakable = 0u;
 			auto missing = 0u;
+			auto rattling = 0u;
+			auto free_slots = 0u; // BO3 fills them while it runs (0x14146FB30)
 			for (auto list = 0; clip_map && list < 2; list++)
 			{
 				for (const auto& def : std::span(clip_map->dynEntDefList[list], clip_map->dynEntCount[list]))
 				{
 					if (clipmap::is_native_dynent(def))
 					{
+						continue;
+					}
+
+					if (!def.xModel && !def.brushModel)
+					{
+						(def.rattleFx || def.rattleSound ? rattling : free_slots)++;
 						continue;
 					}
 
@@ -290,7 +298,17 @@ namespace zonetool::t7::converter::h1::mapents
 
 			if (missing)
 			{
-				ZONETOOL_WARNING("mapents: %u dynents are missing, they have no model or it did not convert", missing);
+				ZONETOOL_WARNING("mapents: %u dynents are missing, they are brushes or their model did not convert", missing);
+			}
+
+			if (rattling)
+			{
+				ZONETOOL_WARNING("mapents: %u effects of things that rattle near explosions are left out", rattling);
+			}
+
+			if (free_slots)
+			{
+				ZONETOOL_INFO("mapents: %u dynents are free slots of BO3", free_slots);
 			}
 
 			if (placed)

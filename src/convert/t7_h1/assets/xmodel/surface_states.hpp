@@ -13,4 +13,6 @@ namespace zonetool::t7::converter::h1::xmodel::surface_states
 
 	bool is_skinned(XModelMesh* mesh); // false when each vertex follows the bone of its list
 	void separate_rigid(zonetool::iw7::XModelSurfs* surfs); // BO3 can store the bones of a surface as lists and as weights
+	bool take_out(zonetool::iw7::XModelSurfs* surfs, std::vector<const Material*>& materials, std::vector<float>& mip_radii, const std::vector<unsigned int>& states,
+		const float* origin, utils::memory::allocator& allocator); // keeps the bones with state 1, on one bone at the origin
 }

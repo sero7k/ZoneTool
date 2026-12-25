@@ -31,6 +31,7 @@ namespace zonetool::t7::converter::h1::xmodel
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added);
 	std::string use_attached(const std::string& name, const std::string& root, const additions& added); // on a root bone without surfaces
 	bool has_physics(const std::string& name); // a phys_collmap of that name
+	std::string use_bones(const XModel* asset, const std::set<std::string>& bones, const std::string& origin_bone, const PhysPreset* preset); // a part that falls off, empty without a mesh
 	void finish(const map_source& source);
 	void clear();
 }

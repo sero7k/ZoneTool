@@ -532,6 +532,57 @@ namespace zonetool::t7::converter::h1::xmodel
 			return entry->second;
 		}
 
+		void convert_part(const XModel* asset, const std::string& name, const std::set<std::string>& bone_names, const std::string& origin_bone, const PhysPreset* preset)
+		{
+			utils::memory::allocator allocator;
+			const auto bones = skeleton::map_bones(asset);
+			const auto bone_count = bones.empty() ? static_cast<std::size_t>(asset->numBones + asset->numCosmeticBones) : bones.to_bo3.size();
+			std::vector<unsigned int> states(bone_count);
+			const float* origin = nullptr;
+			for (std::size_t i = 0; i < bone_count; i++)
+			{
+				const auto source = bones.empty() ? i : bones.to_bo3[i];
+				const std::string bone = SL_ConvertToString(asset->boneNames[source]);
+				states[i] = bone_names.contains(bone);
+				origin = bone == origin_bone ? asset->baseMat[source].trans : origin;
+			}
+
+			if (!origin)
+			{
+				throw std::runtime_error(std::format("it has no bone {}", origin_bone));
+			}
+
+			auto lods = get_lods(asset, 1.0f, bones, {}, allocator);
+			std::erase_if(lods, [&](model_lod& lod)
+			{
+				auto* surfs = allocator.allocate<zonetool::iw7::XModelSurfs>();
+				*surfs = *lod.surfs;
+				lod.surfs = surfs;
+				return !surface_states::take_out(surfs, lod.materials, lod.mip_radii, states, origin, allocator);
+			});
+			if (lods.empty())
+			{
+				throw std::runtime_error("its bones have no mesh");
+			}
+
+			auto* new_asset = allocator.allocate<target::XModel>();
+			new_asset->name = name.data();
+			new_asset->scale = 1.0f;
+			new_asset->collLod = -1;
+			new_asset->lodRampType = target::XMODEL_LOD_RAMP_RIGID;
+			skeleton::make_root(asset, new_asset, allocator);
+			convert_surfaces(lods, "_" + name, 0, new_asset, allocator);
+			new_asset->bounds = collision::get_bounds(*lods.front().surfs);
+			new_asset->radius = std::hypot(std::abs(new_asset->bounds.midPoint[0]) + new_asset->bounds.halfSize[0],
+				std::abs(new_asset->bounds.midPoint[1]) + new_asset->bounds.halfSize[1], std::abs(new_asset->bounds.midPoint[2]) + new_asset->bounds.halfSize[2]);
+			new_asset->boneInfo->bounds = new_asset->bounds;
+			new_asset->boneInfo->radiusSquared = new_asset->radius * new_asset->radius;
+			collision::make_box(preset, new_asset, allocator);
+			target::xmodel::dump(new_asset);
+			add_csv_row("xmodel", name);
+			converted_models++;
+		}
+
 		void use_scene_anims(const MapEnts* map_ents)
 		{
 			if (!map_ents || !map_ents->entityString)
@@ -588,6 +639,34 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 
 		return result;
+	}
+
+	std::string use_bones(const XModel* asset, const std::set<std::string>& bones, const std::string& origin_bone, const PhysPreset* preset)
+	{
+		const auto* model = asset && asset->name ? find_model(asset) : nullptr;
+		if (!model)
+		{
+			return {};
+		}
+
+		const auto name = stage::xmodel::iw7_name(model->name) + "_" + origin_bone;
+		const auto [entry, inserted] = names.try_emplace(name, name);
+		if (!inserted || !has_module("models"))
+		{
+			return entry->second;
+		}
+
+		try
+		{
+			convert_part(model, name, bones, origin_bone, preset);
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_INFO("XModel \"%s\" has no part to throw off: %s", name.data(), e.what());
+			entry->second.clear();
+		}
+
+		return entry->second;
 	}
 
 	void finish(const map_source& source)

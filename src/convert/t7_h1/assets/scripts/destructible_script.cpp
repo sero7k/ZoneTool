@@ -149,6 +149,9 @@ damage_piece( index, amount, attacker, direction, point, from, explosive )
     if ( isdefined( first ) && first.flags & 1 && !explosive )
         return;
 
+    if ( isdefined( first ) && first.flags & 4 && piece.parent >= 0 && self.piece_health[piece.parent] > 0 && self.piece_health[index] - amount <= first.end_health )
+        return;
+
     self.piece_health[index] -= amount;
 
     while ( isdefined( piece.stages[self.piece_stage[index]] ) )
@@ -186,7 +189,7 @@ end_stage( index, stage, next, attacker, direction, point )
         playsoundatpos( self.origin, stage.sound );
 
     if ( isdefined( stage.model ) )
-        self launch_piece( stage.model, stage.bones[0], direction, point );
+        self launch_piece( stage, direction, point );
 
     foreach ( bone in stage.bones )
         self hidepart( bone );
@@ -292,11 +295,16 @@ play_effect_sound( sound, time )
     ent delete();
 }
 
-launch_piece( model, bone, direction, point )
+launch_piece( stage, direction, point )
 {
-    ent = spawn( "script_model", self gettagorigin( bone ) );
-    ent.angles = self gettagangles( bone );
-    ent setmodel( model );
+    ent = spawn( "script_model", self gettagorigin( stage.bones[0] ) );
+
+    if ( isdefined( stage.is_own_part ) )
+        ent.angles = self.angles;
+    else
+        ent.angles = self gettagangles( stage.bones[0] );
+
+    ent setmodel( stage.model );
 
     if ( !isdefined( direction ) )
         direction = ( 0, 0, 1 );
@@ -394,6 +402,13 @@ remove_parts()
 			return alias && *alias ? sound::use(std::string(alias)) : "";
 		}
 
+		std::vector<const XModel*> get_state_models(const destructible& object)
+		{
+			std::vector<const XModel*> models{object.model};
+			std::ranges::transform(object.damaged, std::back_inserter(models), &XSubmodel::model);
+			return models;
+		}
+
 		std::string get_bones(const destructible& object, const DestructibleStage& stage)
 		{
 			std::string result;
@@ -406,6 +421,33 @@ remove_parts()
 			}
 
 			return result;
+		}
+
+		std::set<std::string> split_bones(const std::string& bones)
+		{
+			std::istringstream stream(bones);
+			return {std::istream_iterator<std::string>(stream), {}};
+		}
+
+		std::string get_thrown_bones(const destructible& object, const DestructibleStage& stage) // H1 moves models, not bones
+		{
+			const auto* preset = !stage.spawnModels[0] && stage.breakHealth >= 0.0f ? stage.physPreset : nullptr;
+			const auto bones = preset ? get_bones(object, stage) : "";
+			if (bones.empty())
+			{
+				return "";
+			}
+
+			const auto origin_bone = bones.substr(0, bones.find(' '));
+			for (const auto* model : get_state_models(object))
+			{
+				if (const auto name = xmodel::use_bones(model, split_bones(bones), origin_bone, preset); !name.empty())
+				{
+					return name;
+				}
+			}
+
+			return "";
 		}
 
 		std::string make_stage(const destructible& object, const DestructiblePiece& piece, const DestructibleStage& stage, std::set<std::string>& effects)
@@ -421,20 +463,23 @@ remove_parts()
 			const auto bones = get_bones(object, stage);
 			const auto effect_loop = effects::use_loop(effect.empty() ? nullptr : stage.breakEffect);
 			auto script = std::format("    piece add_stage( \"{}\", {:g}, {}, \"{}\", \"{}\", \"{}\", {:g}, \"{}\", \"{}\", \"{}\" );\n", bones,
-				stage.breakHealth * static_cast<float>(piece.health), stage.flags, effect, tag, effect_loop.sound, effect_loop.seconds, get_sound(stage.breakSound), get_sound(stage.loopSound),
+				stage.breakHealth * static_cast<float>(piece.health), stage.physPreset ? stage.flags : stage.flags & ~DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT, effect, tag, effect_loop.sound, effect_loop.seconds, get_sound(stage.breakSound), get_sound(stage.loopSound),
 				stage.breakNotify ? stage.breakNotify : "");
 			const auto model = bones.empty() || !stage.spawnModels[0] ? "" : xmodel::use(stage.spawnModels[0]);
 			if (!model.empty())
 			{
 				script += std::format("    piece.stages[piece.stages.size - 1].model = \"{}\";\n", model);
 			}
+			else if (const auto part = get_thrown_bones(object, stage); !part.empty())
+			{
+				script += std::format("    piece.stages[piece.stages.size - 1].model = \"{}\";\n    piece.stages[piece.stages.size - 1].is_own_part = 1;\n", part);
+			}
+			else if (stage.physPreset && !stage.spawnModels[0] && !bones.empty())
+			{
+				ZONETOOL_WARNING("destructible \"%s\": the part \"%s\" vanishes, it has no mesh to throw off", object.def->name, bones.data());
+			}
 
 			return script;
-		}
-
-		bool falls_off_without_model(const DestructibleStage& stage) // H1 moves models, not bones
-		{
-			return stage.physPreset && !stage.spawnModels[0];
 		}
 
 		bool stays(const DestructiblePiece& piece, const DestructibleStage& stage) // the base piece keeps its last bones (0x14237B470)
@@ -458,12 +503,6 @@ remove_parts()
 						script += std::format("    piece.last_bones = strtok( \"{}\", \" \" );\n", bones);
 					}
 
-					break;
-				}
-
-				if (falls_off_without_model(stage))
-				{
-					ZONETOOL_WARNING("destructible \"%s\": a part does not fall off, H1 moves no bones", object.def->name);
 					break;
 				}
 
@@ -518,6 +557,7 @@ remove_parts()
 				for (const auto& stage : piece.stages)
 				{
 					names.insert(xmodel::use(stage.spawnModels[0]));
+					names.insert(get_thrown_bones(*object, stage));
 				}
 			}
 		}

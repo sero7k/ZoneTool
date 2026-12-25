@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "collision.hpp"
 #include "../clipmap/surface_flags.hpp"
+#include "../mapents/destructibles.hpp"
 
 #include <h1/assets/physcollmap.hpp>
 #include <h1/assets/physpreset.hpp>
@@ -139,12 +140,14 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		std::vector<target::dmPolytopeData*> make_polytopes(const XModel* asset, utils::memory::allocator& allocator)
 		{
 			std::vector<target::dmPolytopeData*> result;
+			const auto stages = mapents::destructibles::get_bone_stages(asset); // these parts fall off as own models
 			auto moving_shapes = 0u;
 			for (const auto& collmap : std::span(asset->collmaps, asset->collmaps ? asset->numCollmaps : 0))
 			{
 				if (collmap.boneIndex > 0)
 				{
-					moving_shapes++;
+					const auto* bone = collmap.boneIndex < asset->numBones + asset->numCosmeticBones ? SL_ConvertToString(asset->boneNames[collmap.boneIndex]) : nullptr;
+					moving_shapes += bone && stages.contains(bone) ? 0 : 1;
 					continue;
 				}
 
@@ -176,6 +179,31 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 			}
 
 			return result;
+		}
+
+		void convert_preset(const PhysPreset* source, target::XModel* new_asset, utils::memory::allocator& allocator)
+		{
+			if (const auto* preset = get_loaded(source); preset && preset->name)
+			{
+				new_asset->physPreset = dump_preset(preset, allocator);
+			}
+		}
+
+		void dump_shapes(const std::vector<target::dmPolytopeData*>& shapes, target::XModel* new_asset, utils::memory::allocator& allocator)
+		{
+			auto* collmap = allocator.allocate<target::PhysCollmap>();
+			collmap->name = new_asset->name;
+			collmap->count = static_cast<unsigned int>(shapes.size());
+			collmap->geoms = allocator.allocate_array<target::PhysGeomInfo>(shapes.size());
+			for (auto i = 0u; i < collmap->count; i++)
+			{
+				collmap->geoms[i].data = shapes[i];
+			}
+
+			polytope::set_collmap_mass(collmap);
+			target::phys_collmap::dump(collmap);
+			add_csv_row("phys_collmap", collmap->name);
+			new_asset->physCollmap = collmap;
 		}
 	}
 
@@ -245,32 +273,39 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 		std::ranges::copy(surfaces, new_asset->collSurfs);
 	}
 
+	target::Bounds get_bounds(const zonetool::iw7::XModelSurfs& surfs)
+	{
+		std::vector<zonetool::iw7::GfxPackedVertex> vertices;
+		for (const auto& surface : std::span(surfs.surfs, surfs.numsurfs))
+		{
+			vertices.insert(vertices.end(), surface.verts0.packedVerts0, surface.verts0.packedVerts0 + surface.vertCount);
+		}
+
+		return get_bounds(std::span<const zonetool::iw7::GfxPackedVertex>(vertices));
+	}
+
+	void make_box(const PhysPreset* preset, target::XModel* new_asset, utils::memory::allocator& allocator)
+	{
+		std::array<float, 3> mins{};
+		std::array<float, 3> maxs{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			const auto half_size = std::max(new_asset->bounds.halfSize[axis], 1.0f);
+			mins[axis] = new_asset->bounds.midPoint[axis] - half_size;
+			maxs[axis] = new_asset->bounds.midPoint[axis] + half_size;
+		}
+
+		convert_preset(preset, new_asset, allocator);
+		dump_shapes({polytope::make_polytope(polytope::to_vec3(mins.data()), polytope::to_vec3(maxs.data()), {}, true, allocator)}, new_asset, allocator);
+	}
+
 	void convert_physics(const XModel* asset, target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
-		if (const auto* preset = get_loaded(asset->physPreset); preset && preset->name)
+		convert_preset(asset->physPreset, new_asset, allocator);
+		if (const auto shapes = make_polytopes(asset, allocator); !shapes.empty())
 		{
-			new_asset->physPreset = dump_preset(preset, allocator);
+			dump_shapes(shapes, new_asset, allocator);
 		}
-
-		const auto shapes = make_polytopes(asset, allocator);
-		if (shapes.empty())
-		{
-			return;
-		}
-
-		auto* collmap = allocator.allocate<target::PhysCollmap>();
-		collmap->name = new_asset->name;
-		collmap->count = static_cast<unsigned int>(shapes.size());
-		collmap->geoms = allocator.allocate_array<target::PhysGeomInfo>(shapes.size());
-		for (auto i = 0u; i < collmap->count; i++)
-		{
-			collmap->geoms[i].data = shapes[i];
-		}
-
-		polytope::set_collmap_mass(collmap);
-		target::phys_collmap::dump(collmap);
-		add_csv_row("phys_collmap", collmap->name);
-		new_asset->physCollmap = collmap;
 	}
 
 	void clear()

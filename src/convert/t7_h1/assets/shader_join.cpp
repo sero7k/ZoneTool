@@ -547,7 +547,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 						auto& name = texture.components.names[i];
 						variance |= name >= D3D10_SB_4_COMPONENT_Z ? mask & (1u << i) : 0;
-						name = name == D3D10_SB_4_COMPONENT_X ? D3D10_SB_4_COMPONENT_Y : D3D10_SB_4_COMPONENT_X;
+						name = static_cast<std::uint8_t>(name == D3D10_SB_4_COMPONENT_X ? D3D10_SB_4_COMPONENT_Y : D3D10_SB_4_COMPONENT_X);
 					}
 					convert.mad(to, mask, reg(to, "xyzw"), literal(1.0f / 1.9921875f), literal(1.0f / 1.9921875f));
 					if (variance)
