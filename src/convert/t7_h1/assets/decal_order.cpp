@@ -237,12 +237,88 @@ namespace zonetool::t7::converter::h1::decal_order
 			return std::min(used <= count ? rank : rank * count / used, count - 1);
 		}
 
+		std::vector<int> find_first_keys() // over the layers that overlap
+		{
+			const auto count = layers.size();
+			std::vector<int> first(count, 0);
+			for (std::size_t upper = 0; upper < count; upper++)
+			{
+				for (std::size_t lower = 0; lower < upper; lower++)
+				{
+					if (overlaps[lower * count + upper])
+					{
+						first[upper] = std::max(first[upper], first[lower] + 1);
+					}
+				}
+			}
+
+			return first;
+		}
+
+		std::vector<int> find_last_keys() // under the layers that overlap
+		{
+			const auto count = layers.size();
+			std::vector<int> last(count, static_cast<int>(keys.size()) - 1);
+			for (auto lower = count; lower-- > 0;)
+			{
+				for (auto upper = lower + 1; upper < count; upper++)
+				{
+					if (overlaps[lower * count + upper])
+					{
+						last[lower] = std::min(last[lower], last[upper] - 1);
+					}
+				}
+			}
+
+			return last;
+		}
+
+		std::unordered_map<const Material*, int> choose_keys(const std::vector<int>& first, const std::vector<int>& last) // that most surfaces of a material can have
+		{
+			struct votes
+			{
+				std::array<int, keys.size()> fitting{};
+				int wanted{};
+			};
+
+			std::unordered_map<const Material*, votes> materials;
+			for (std::size_t i = 0; i < layers.size(); i++)
+			{
+				auto& entry = materials[layers[i].first];
+				entry.wanted = get_first_key(layers[i].second);
+				for (auto key = first[i]; key <= last[i]; key++)
+				{
+					entry.fitting[key]++;
+				}
+			}
+
+			std::unordered_map<const Material*, int> chosen;
+			for (const auto& [material, entry] : materials)
+			{
+				auto best = entry.wanted;
+				for (auto key = 0; key < static_cast<int>(keys.size()); key++)
+				{
+					const auto is_closer = std::abs(key - entry.wanted) < std::abs(best - entry.wanted);
+					if (entry.fitting[key] > entry.fitting[best] || (entry.fitting[key] == entry.fitting[best] && is_closer))
+					{
+						best = key;
+					}
+				}
+
+				chosen.emplace(material, best);
+			}
+
+			return chosen;
+		}
+
 		std::size_t assign_keys()
 		{
 			const auto count = layers.size();
+			const auto last = find_last_keys();
+			const auto chosen = choose_keys(find_first_keys(), last);
 			for (std::size_t upper = 0; upper < count; upper++)
 			{
-				auto key = get_first_key(layers[upper].second);
+				auto key = std::min(chosen.at(layers[upper].first), last[upper]);
 				for (std::size_t lower = 0; lower < upper; lower++)
 				{
 					if (overlaps[lower * count + upper])
@@ -252,18 +328,6 @@ namespace zonetool::t7::converter::h1::decal_order
 				}
 
 				layer_keys.push_back(key);
-			}
-
-			for (auto lower = count; lower-- > 0;)
-			{
-				layer_keys[lower] = std::min(layer_keys[lower], static_cast<int>(keys.size()) - 1);
-				for (auto upper = lower + 1; upper < count; upper++)
-				{
-					if (overlaps[lower * count + upper])
-					{
-						layer_keys[lower] = std::min(layer_keys[lower], layer_keys[upper] - 1);
-					}
-				}
 			}
 
 			const auto lost = std::ranges::count_if(layer_keys, [](const int key) { return key < 0; });
