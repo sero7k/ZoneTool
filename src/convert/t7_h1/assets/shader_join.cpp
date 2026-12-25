@@ -1328,6 +1328,13 @@ namespace zonetool::t7::converter::h1::shader_join
 					store(this->other_targets_ + 2);
 				}
 
+				if (this->options_.multiply)
+				{
+					c.op(D3D10_SB_OPCODE_DP3, {dest(this->work_, 1), reg(albedo, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
+					c.mov(albedo, 7, literal(0.0f));
+					c.add(albedo, 8, negated(this->work_, "xxxx"), literal(1.0f)); // black that covers what the factor takes away
+				}
+
 				if (this->options_.decal)
 				{
 					const auto unpremultiply = [&](const std::uint32_t target)
