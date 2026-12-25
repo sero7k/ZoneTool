@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "material.hpp"
 #include "techset.hpp"
+#include "wind.hpp"
 #include "shader_join/unlit_surface.hpp"
 #include "shader_join/uv_motion.hpp"
 #include "shader_join/water_flow.hpp"
@@ -706,6 +707,7 @@ namespace zonetool::t7::converter::h1::material
 			result.only_emission = shader.only_emission;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
+			result.wind = wind::find(asset, model);
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
 			{
 				result.resolved_normal = binding->bind_point;
@@ -756,6 +758,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.writes_occlusion ? "" : "k";
 			key += result.map_probes ? "m" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
+			key += result.wind ? shader_join::get_key(*result.wind) : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -1269,6 +1272,7 @@ namespace zonetool::t7::converter::h1::material
 	void finish()
 	{
 		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		wind::finish();
 		if (!surface_layers.empty())
 		{
 			ZONETOOL_INFO("%zu materials for world decals with their own layer", surface_layers.size());
@@ -1295,6 +1299,7 @@ namespace zonetool::t7::converter::h1::material
 		dumped_materials.clear();
 		clear_effects();
 		techset::clear();
+		wind::clear();
 		shaders.clear();
 		images.clear();
 		reversed_images.clear();
