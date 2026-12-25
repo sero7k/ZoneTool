@@ -324,7 +324,7 @@ namespace zonetool::t7
 				vec3 random_point_in(const bo3_light& light, std::mt19937& random)
 				{
 					const auto cut_off = static_cast<double>(light.config->cut_off);
-					std::uniform_real_distribution unit(-1.0, 1.0);
+					const auto unit = [](std::mt19937& generator) { return generator() / static_cast<double>(std::mt19937::max()) * 2.0 - 1.0; }; // the same on every compiler
 					if (!light.spot)
 					{
 						vec3 offset{};

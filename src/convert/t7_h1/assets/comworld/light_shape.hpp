@@ -44,7 +44,6 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		std::array<double, 3> right;
 		std::array<double, 3> up;
 		double tangent; // at the edge
-		const iw7::light_cookies::slice* cookie{}; // the levels hold it
 	};
 
 	struct converted_light

@@ -334,11 +334,23 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			double level; // BO3's light there
 		};
 
-		void set_depth(image_ray& ray, const GfxConfig_Light& source, const shape_image& image, const double depth)
+		struct source_light
+		{
+			const GfxConfig_Light& config;
+			const light_cookies::slice* cookie;
+			double brightness;
+		};
+
+		double get_level(const source_light& light, const vec3& position)
+		{
+			return light_fit::level_in_air(light.config, position, light.cookie) * light.brightness;
+		}
+
+		void set_depth(image_ray& ray, const source_light& source, const shape_image& image, const double depth)
 		{
 			ray.depth = depth;
 			ray.distance_sq = depth * depth * dot(ray.direction, ray.direction);
-			ray.level = light_fit::level_in_air(source, add(image.origin, ray.direction, depth), image.cookie);
+			ray.level = get_level(source, add(image.origin, ray.direction, depth));
 		}
 
 		std::array<double, 6> solve(std::array<std::array<double, 7>, 6> rows)
@@ -366,7 +378,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			return result;
 		}
 
-		std::vector<image_ray> smooth_depths(std::vector<image_ray> rays, const GfxConfig_Light& source, const shape_image& image, const double furthest) // a prop has no outline in the image, a wall is linear in 1 / depth
+		std::vector<image_ray> smooth_depths(std::vector<image_ray> rays, const source_light& source, const shape_image& image, const double furthest) // a prop has no outline in the image, a wall is linear in 1 / depth
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			constexpr auto passes = 12u;
@@ -441,7 +453,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			}
 		}
 
-		std::vector<image_ray> find_room(std::vector<image_ray> rays, const GfxConfig_Light& source, const shape_image& image) // the convex room behind the props, a wall is linear in 1 / depth
+		std::vector<image_ray> find_room(std::vector<image_ray> rays, const source_light& source, const shape_image& image) // the convex room behind the props, a wall is linear in 1 / depth
 		{
 			constexpr auto size = static_cast<int>(shape_image_size);
 			constexpr auto passes = 4;
@@ -480,11 +492,11 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			return rays;
 		}
 
-		std::vector<image_ray> cast_rays(const GfxConfig_Light& source, const light_fit::fitter& fitter, const shape_image& image, const double offset, const double lit_depth)
+		std::vector<image_ray> cast_rays(const source_light& source, const light_fit::fitter& fitter, const shape_image& image, const double offset, const double lit_depth)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			constexpr auto last = shape_image_size - 1;
-			const auto reach = std::max(source.cut_off - offset, near_plane + 1.0);
+			const auto reach = std::max(source.config.cut_off - offset, near_plane + 1.0);
 			std::vector<image_ray> rays(shape_image_size * shape_image_size);
 			for (auto i = 0u; i < rays.size(); i++)
 			{
@@ -513,7 +525,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			std::ranges::for_each(image.levels, [&](float& level) { level /= brightest; });
 		}
 
-		bool has_edges(const GfxConfig_Light& source, const std::vector<image_ray>& rays, const shape& light, const shape_image& image, const double nearest,
+		bool has_edges(const source_light& source, const std::vector<image_ray>& rays, const shape& light, const shape_image& image, const double nearest,
 			const double ambient) // between two texels on one surface
 		{
 			const auto get_error = [&](const std::uint32_t texel, const double depth) // against BO3
@@ -521,7 +533,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				const auto& direction = rays[texel].direction;
 				const auto size_sq = dot(direction, direction);
 				const sample s{.distance_sq = depth * depth * size_sq, .depth = depth, .cone_cos = 1.0 / std::sqrt(size_sq)};
-				const auto wanted = depth == rays[texel].depth ? rays[texel].level : light_fit::level_in_air(source, add(image.origin, direction, depth), image.cookie);
+				const auto wanted = depth == rays[texel].depth ? rays[texel].level : get_level(source, add(image.origin, direction, depth));
 				return std::log2((ambient + light.power * image.levels[texel] * get_level(light, s, true)) / (ambient + wanted));
 			};
 			const auto is_step = [&](const std::uint32_t a, const std::uint32_t b)
@@ -553,9 +565,9 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 					auto cone = max_cos;
 					for (const auto& s : samples)
 					{
-						if (s.target > threshold * share && s.cone_cos > limit)
+						if (s.target > threshold * share && s.cone_cos > min_cos)
 						{
-							cone = std::min(cone, s.cone_cos);
+							cone = std::min(cone, std::max(s.cone_cos, limit));
 						}
 					}
 
@@ -575,12 +587,12 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			double depth;
 		};
 
-		std::vector<rim_point> find_rim(const GfxConfig_Light& source, const light_fit::fitter& fitter, const projection& cone, const vec3& origin, const shape& light,
+		std::vector<rim_point> find_rim(const source_light& source, const light_fit::fitter& fitter, const projection& cone, const vec3& origin, const shape& light,
 			const double nearest)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			constexpr auto count = 180u;
-			const auto reach = std::max(source.cut_off - light.offset, near_plane + 1.0);
+			const auto reach = std::max(source.config.cut_off - light.offset, near_plane + 1.0);
 			std::vector<rim_point> points;
 			for (auto i = 0u; i < count; i++)
 			{
@@ -598,8 +610,8 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			return points;
 		}
 
-		double get_rim_step(const GfxConfig_Light& source, const std::vector<rim_point>& points, const vec3& forward, const vec3& origin, const shape& light,
-			const shape_image* image, const light_cookies::slice* cookie, const double ambient) // stops against BO3, four fifths of the rim have less
+		double get_rim_step(const source_light& source, const std::vector<rim_point>& points, const vec3& forward, const vec3& origin, const shape& light,
+			const shape_image* image, const double ambient) // stops against BO3, 95 % of the rim has less
 		{
 			constexpr auto turn = 5.0 * std::numbers::pi / 180.0;
 			if (points.empty())
@@ -618,7 +630,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 					const auto size_sq = dot(direction, direction);
 					const sample s{.distance_sq = point.depth * point.depth * size_sq, .depth = point.depth, .cone_cos = 1.0 / std::sqrt(size_sq)};
 					const auto level = light.power * get_level(light, s, true) * (image ? light_shape::get_level(*image, position) : 1.0);
-					return std::log2((ambient + level) / (ambient + light_fit::level_in_air(source, position, cookie)));
+					return std::log2((ambient + level) / (ambient + get_level(source, position)));
 				};
 				auto step = 0.0;
 				for (auto i = 0; i < 8; i++)
@@ -630,26 +642,26 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				steps.push_back(step);
 			}
 
-			const auto place = steps.begin() + steps.size() * 4 / 5;
+			const auto place = steps.begin() + steps.size() * 19 / 20;
 			std::ranges::nth_element(steps, place);
 			return *place;
 		}
 
-		image_fit fit_image(const GfxConfig_Light& source, const projection& cone, const light_fit::fitter& fitter, const light_fit::light_receivers& receivers,
-			const light_cookies::slice* cookie, const shape& round)
+		image_fit fit_image(const source_light& source, const projection& cone, const light_fit::fitter& fitter, const light_fit::light_receivers& receivers,
+			const shape& round)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			constexpr auto widest_cone = 0.05;
 			const auto get_nearest = [&](const shape& light) { return std::min(light.fade_end, (receivers.lit.depth - light.offset) * 0.25); };
 			const auto ambient = std::min(receivers.lit.level, 1.0);
 			const auto round_origin = add(receivers.origin, round.direction, round.offset);
-			const auto round_rim = find_rim(source, fitter, cone, round_origin, round, get_nearest(get_source_shape(source, receivers, round.offset, receivers.lit.depth)));
-			const auto largest_rim = std::max(get_rim_step(source, round_rim, cone.forward, round_origin, round, nullptr, cookie, ambient), largest_step);
+			const auto round_rim = find_rim(source, fitter, cone, round_origin, round, get_nearest(get_source_shape(source.config, receivers, round.offset, receivers.lit.depth)));
+			const auto largest_rim = std::max(get_rim_step(source, round_rim, cone.forward, round_origin, round, nullptr, ambient), largest_step);
 			image_fit best{.error = std::numeric_limits<double>::max()};
 			for (const auto& offset : receivers.offsets)
 			{
-				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1], .cookie = cookie};
-				auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
+				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1]};
+				auto samples = make_samples(receivers, fitter.view_receivers(source.config, receivers, image.origin, true, near_plane));
 				auto furthest = 0.0;
 				for (std::size_t i = 0; i < samples.size(); i++)
 				{
@@ -663,7 +675,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 
 				for (const auto lit_cone : furthest > 0.0 ? find_cones(samples, receivers.lit.threshold, {round.cos_outer, widest_cone}) : std::vector<double>{})
 				{
-					auto candidate = get_source_shape(source, receivers, offset.distance, receivers.lit.depth);
+					auto candidate = get_source_shape(source.config, receivers, offset.distance, receivers.lit.depth);
 					candidate.direction = offset.direction;
 					const auto nearest = get_nearest(candidate);
 					image.tangent = get_tangent(lit_cone);
@@ -698,7 +710,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 										continue;
 									}
 
-									if (get_rim_step(source, rim, cone.forward, image.origin, candidate, &image, cookie, ambient) > largest_rim ||
+									if (get_rim_step(source, rim, cone.forward, image.origin, candidate, &image, ambient) > largest_rim ||
 										has_edges(source, surfaces, candidate, image, nearest, ambient))
 									{
 										best.has_edges = true;
@@ -788,7 +800,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 
 		if (light.canUseShadowMap && !is_projected && !receivers.samples.empty())
 		{
-			auto image = fit_image(source, result.cone, fitter, receivers, cookie, best);
+			auto image = fit_image({source, cookie, brightness}, result.cone, fitter, receivers, best);
 			const auto error = image.image.levels.empty() ? result.error : get_error_on_surfaces(source, fitter, receivers, image.light, &image.image);
 			if (error < result.error)
 			{
