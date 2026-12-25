@@ -77,9 +77,9 @@ namespace
 			return false;
 		}
 
-		std::fseek(file, 0, SEEK_END);
-		const auto size = std::ftell(file);
-		std::fseek(file, 0, SEEK_SET);
+		_fseeki64(file, 0, SEEK_END);
+		const auto size = _ftelli64(file); // a scene can be larger than 2 GB
+		_fseeki64(file, 0, SEEK_SET);
 		out.resize(static_cast<std::size_t>(size));
 		const auto read = std::fread(out.data(), 1, out.size(), file);
 		std::fclose(file);
