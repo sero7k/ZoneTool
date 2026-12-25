@@ -354,7 +354,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		light.radius = static_cast<float>(best.radius);
 		light.fadeOffset[0] = static_cast<float>(best.fade_begin); // sub_140093510
 		light.fadeOffset[1] = static_cast<float>(best.fade_end);
-		light.bulbRadius = source.specScale > 0.0f ? std::max(source.bulbRadius, 3.0f) : 65536.0f; // spreads the highlight until it is gone
+		light.bulbRadius = std::max(source.bulbRadius, 3.0f) / std::clamp(source.specScale, 1e-5f, 1.0f); // a large bulb has a weak highlight
 		light.cosHalfFovOuter = static_cast<float>(best.cos_outer);
 		light.cosHalfFovInner = static_cast<float>(best.cos_inner);
 		light.cosHalfFovExpanded = light.cosHalfFovOuter;
