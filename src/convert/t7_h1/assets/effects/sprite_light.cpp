@@ -17,19 +17,6 @@ namespace zonetool::t7::converter::h1::effects
 		constexpr auto source_direct_share = 0.25; // fx_compute_sprite_light
 		constexpr auto target_direct_share = 0.5; // 0x14062C4B0
 
-		struct light_levels
-		{
-			double source;
-			double target;
-		};
-
-		struct sprite_sample
-		{
-			std::array<float, 3> origin;
-			float size;
-			double weight;
-		};
-
 		double luminance(const double red, const double green, const double blue)
 		{
 			return red * 0.2126 + green * 0.7152 + blue * 0.0722;

@@ -210,4 +210,9 @@ namespace zonetool::t7::converter::h1::sound::rooms
 		add_csv_row("stringtable", path);
 		used_zones.clear();
 	}
+
+	void clear()
+	{
+		used_zones.clear();
+	}
 }

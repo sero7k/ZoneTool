@@ -94,4 +94,9 @@ namespace zonetool::t7::converter::h1::xanim
 
 		return entry->second;
 	}
+
+	void clear()
+	{
+		names.clear();
+	}
 }

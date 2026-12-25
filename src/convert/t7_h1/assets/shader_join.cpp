@@ -148,7 +148,6 @@ namespace zonetool::t7::converter::h1::shader_join
 			return opcode == D3D10_SB_OPCODE_ENDIF || opcode == D3D10_SB_OPCODE_ENDLOOP || opcode == D3D10_SB_OPCODE_ENDSWITCH;
 		}
 
-		// The engine lighting that a cut forward shader still declares.
 		std::vector<instruction_t> remove_unused_declarations(const std::vector<instruction_t>& instructions)
 		{
 			std::uint32_t temp_count = 0;
@@ -794,6 +793,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 				c.add(color, 7, reg(color, "xyzx"), reg(emission, "xyzx"));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(color, 7), reg(color, "xyzx"), literal(0.0f)}); // NaN becomes 0
 				c.op(D3D10_SB_OPCODE_MIN, {dest(color, 7), reg(color, "xyzx"), literal(65504.0f)});
 				c.op(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, 15u, {0u}), reg(color, "xyzw")});
 				out.insert(out.end(), c.list.begin(), c.list.end());
@@ -875,8 +875,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				throw std::runtime_error("the light shader has no position");
 			}
 
-			// BO3 writes one of the two specular chroma values per pixel. The part that reads the parity runs for both.
-			void split_pixel_parity()
+			void split_pixel_parity() // BO3 writes one specular chroma per pixel
 			{
 				if (!this->reads_position_)
 				{
@@ -1056,13 +1055,12 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
-			// The G-buffer normal under a decal: the vertex normal, on the axis that BO3 picks for it.
-			void write_resolved_normal()
+			void write_resolved_normal() // G-buffer normal under a decal
 			{
 				const auto normal = this->light_input("TEXCOORD", 1, 7);
 				if (!normal)
 				{
-					this->inputs_code_.mov(this->resolved_, 15, literal(0.5f, 0.5f, 0.0f, 0.0f));
+					this->inputs_code_.mov(this->resolved_, 15, literal(0.5f, 0.5f, 0.001466f, 0.0f));
 					return;
 				}
 
@@ -1095,7 +1093,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_RSQ, {dest(dots, 4), reg(dots, "zzzz")});
 				c.mul(dots, 3, reg(dots, "xyxx"), reg(dots, "zzzz"));
 				c.mad(this->resolved_, 3, reg(dots, "xyxx"), literal(1.0f / 1.7f), literal(0.5f));
-				c.mov(this->resolved_, 4, literal(0.0f));
+				c.mov(this->resolved_, 4, literal(0.001466f)); // 0 is no surface
 				c.mov(this->resolved_, 8, reg(axis, "wwww"));
 			}
 
@@ -1104,8 +1102,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				return this->options_.resolved_normal || !(this->options_.targets & 2);
 			}
 
-			// A decal that writes only its colour keeps the normal and takes a plain dielectric for the rest.
-			void write_missing_targets()
+			void write_missing_targets() // of a color only decal
 			{
 				if (!(this->options_.targets & 1))
 				{
@@ -1407,8 +1404,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
-			// An additive surface adds no fog of its own and hides nothing behind it.
-			void remove_background(instruction_t& instruction) const
+			void remove_background(instruction_t& instruction) const // of an additive surface
 			{
 				const auto writes_alpha = !instruction.operands.empty() && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT
 					&& instruction.operands[0].components.mask == 8;

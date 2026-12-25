@@ -317,10 +317,6 @@ namespace zonetool::t7::converter::h1::xmodel
 				skeleton::convert(base, bones, new_asset, allocator);
 				bounds.add(base, {});
 				new_asset->radius = base->radius;
-				if (base->numSubmodels)
-				{
-					ZONETOOL_WARNING("XModel \"%s\": %d submodels are left out", name.data(), base->numSubmodels);
-				}
 			}
 			else
 			{
@@ -493,8 +489,13 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 
 		ZONETOOL_INFO("XModels: %u of %zu converted", converted_models, names.size());
+	}
+
+	void clear()
+	{
 		names.clear();
 		physics_models.clear();
 		converted_models = 0;
+		collision::clear();
 	}
 }

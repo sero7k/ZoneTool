@@ -87,4 +87,10 @@ namespace zonetool::t7::converter::h1::sound
 		alias::finish();
 		wanted.clear();
 	}
+
+	void clear()
+	{
+		wanted.clear();
+		rooms::clear();
+	}
 }

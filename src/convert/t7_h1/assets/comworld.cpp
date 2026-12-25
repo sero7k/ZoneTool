@@ -18,26 +18,7 @@ namespace zonetool::t7::converter::h1::comworld
 		constexpr auto first_local_light = 2u;
 		constexpr std::uint16_t no_light = 2047; // last environment of every stock map
 
-		struct converted_world
-		{
-			const ComWorld* source{};
-			target::ComWorld world{};
-			std::string name;
-			std::vector<target::ComPrimaryLight> lights;
-			std::vector<target::ComPrimaryLightEnv> envs;
-			std::map<std::vector<std::uint16_t>, std::uint16_t> env_lookup;
-			std::vector<std::uint16_t> light_remap;
-		};
-
 		converted_world converted;
-
-		enum class light_group
-		{
-			steady,
-			flicker,
-			projector,
-			none,
-		};
 
 		light_group get_group(const GfxConfig_Light& light)
 		{
@@ -85,54 +66,65 @@ namespace zonetool::t7::converter::h1::comworld
 			return selected;
 		}
 
-		const GfxGlobalLightSettings* find_sun(const GfxWorld* world)
+		const GfxSunVolume* find_sun(const GfxWorld* world)
 		{
 			if (!world || !world->sunVolumes || !world->sunVolumeCount)
 			{
 				return nullptr;
 			}
 
-			const auto state = map::lighting_state();
-			const auto get_sun = [&](const GfxSunVolume& volume) -> const GfxGlobalLightSettings*
+			const auto has_sun = [](const GfxSunVolume& volume)
 			{
-				return volume.sun.lightStateMask & (1u << state) ? &volume.sun.settings[state] : nullptr;
+				return (volume.sun.lightStateMask & (1u << map::lighting_state())) != 0;
 			};
 
-			if (const auto* sun = get_sun(world->sunVolumes[map::main_sun_volume(world)]))
+			const auto& main_volume = world->sunVolumes[map::main_sun_volume(world)];
+			if (has_sun(main_volume))
 			{
-				return sun;
+				return &main_volume;
 			}
 
-			for (auto i = 0u; i < world->sunVolumeCount; i++)
-			{
-				if (const auto* sun = get_sun(world->sunVolumes[i]))
-				{
-					return sun;
-				}
-			}
-
-			return nullptr;
+			const std::span volumes(world->sunVolumes, world->sunVolumeCount);
+			const auto found = std::ranges::find_if(volumes, has_sun);
+			return found != volumes.end() ? &*found : nullptr;
 		}
 
-		target::ComPrimaryLight convert_sun(const GfxGlobalLightSettings* sun)
+		std::pair<float, float> get_sun_angles(const GfxSunVolume& volume) // pitch, yaw
+		{
+			const auto state = map::lighting_state();
+			const auto& sun = volume.sun.settings[state];
+			const auto& sst = volume.multiResSST[state];
+			const auto& tree = sst.config.uniformMip;
+			if (!sst.shadowTree || tree.spanInInches <= 0.0f || (tree.pitch == sun.pitch && tree.yaw == sun.yaw))
+			{
+				return {sun.pitch, sun.yaw};
+			}
+
+			ZONETOOL_INFO("comworld: sun at %g %g, its world shadows fall from %g %g", sun.pitch, sun.yaw, tree.pitch, tree.yaw);
+			return {tree.pitch, tree.yaw};
+		}
+
+		target::ComPrimaryLight convert_sun(const GfxSunVolume* volume)
 		{
 			target::ComPrimaryLight light{};
-			if (!sun)
+			if (!volume)
 			{
 				ZONETOOL_WARNING("comworld: the map has no sun in lighting state %u", map::lighting_state());
 				return light;
 			}
 
 			constexpr auto to_radians = std::numbers::pi_v<float> / 180.0f;
-			const auto pitch = sun->pitch * to_radians;
-			const auto yaw = sun->yaw * to_radians;
+			const auto& sun = volume->sun.settings[map::lighting_state()];
+			const auto [sun_pitch, sun_yaw] = get_sun_angles(*volume);
+			const auto pitch = sun_pitch * to_radians;
+			const auto yaw = sun_yaw * to_radians;
 			light.type = target::GFX_LIGHT_TYPE_DIR;
 			light.dir[0] = -std::cos(pitch) * std::cos(yaw);
 			light.dir[1] = -std::cos(pitch) * std::sin(yaw);
 			light.dir[2] = std::sin(pitch);
 			for (auto i = 0; i < 3; i++)
 			{
-				light.color[i] = sun->color[i] * sun->intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
 			}
 
 			return light;
@@ -260,5 +252,11 @@ namespace zonetool::t7::converter::h1::comworld
 		get_light_env(source, {no_light});
 		target::com_world::dump(&converted.world);
 		add_csv_row("com_map", converted.name);
+	}
+
+	void clear()
+	{
+		converted = {};
+		light_projector::clear();
 	}
 }

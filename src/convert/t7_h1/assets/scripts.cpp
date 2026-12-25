@@ -1,7 +1,9 @@
 #include <std_include.hpp>
 #include "scripts.hpp"
 #include "mapents.hpp"
+#include "mapents/destructibles.hpp"
 #include "mapents/entities.hpp"
+#include "scripts/destructible_script.hpp"
 #include "scripts/loadscreen.hpp"
 #include "scripts/map_script.hpp"
 #include "scripts/minimap.hpp"
@@ -57,6 +59,7 @@ namespace zonetool::t7::converter::h1::scripts
 				.bumps = find_bumps(entities),
 				.out_of_bounds = has_entity(mapents::out_of_bounds_name),
 				.rotating_objects = has_entity("rotating_object"),
+				.destructibles = has_entity(mapents::destructibles::target_name),
 				.water = has_entity(mapents::water_name),
 			};
 		}
@@ -68,6 +71,11 @@ namespace zonetool::t7::converter::h1::scripts
 		if (!features.emitters.empty())
 		{
 			dump_script(std::format("maps/mp/{}_sound.gsc", source.map), map_script::make_sound_script(features.emitters));
+		}
+
+		if (features.destructibles)
+		{
+			dump_script(std::format("maps/mp/{}_destructibles.gsc", source.map), destructible_script::make());
 		}
 
 		dump_script(std::format("maps/mp/{}.gsc", source.map), map_script::make(source.map, features, sound::used()));
