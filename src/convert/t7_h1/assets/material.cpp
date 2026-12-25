@@ -49,6 +49,7 @@ namespace zonetool::t7::converter::h1::material
 			bool emission;
 			bool only_emission;
 			bool alpha_holds_glow;
+			bool specular_boost;
 			bool unlit; // no light and no debug overrides
 			bool reads_depth; // water, blended over the scene
 			std::optional<std::pair<std::uint32_t, std::uint32_t>> time; // buffer slot, row that the added code reads
@@ -215,6 +216,7 @@ namespace zonetool::t7::converter::h1::material
 				entry->second.emission = cut.emission;
 				entry->second.only_emission = cut.only_emission;
 				entry->second.alpha_holds_glow = cut.final_alpha;
+				entry->second.specular_boost = cut.specular_boost;
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -628,6 +630,7 @@ namespace zonetool::t7::converter::h1::material
 			result.forward = draw.forward;
 			result.emission = shader.emission;
 			result.only_emission = shader.only_emission;
+			result.specular_boost = shader.specular_boost;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
@@ -684,6 +687,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.weapon_buffer ? "w" : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
+			key += result.specular_boost ? "p" : "";
 			key += result.scene_glow ? "g" : "";
 			key += result.multiplies ? "m" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());

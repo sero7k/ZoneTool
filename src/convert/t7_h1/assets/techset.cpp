@@ -216,6 +216,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.alpha_scales_glow = this->source_.alpha_scales_glow;
 				this->options_.alpha_holds_glow = this->source_.alpha_holds_glow;
 				this->options_.adds_glow = this->source_.adds_glow;
+				this->options_.specular_boost = this->source_.specular_boost;
 				this->options_.exposed_glow = this->source_.exposed_glow;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;

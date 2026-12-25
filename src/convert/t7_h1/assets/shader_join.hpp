@@ -34,6 +34,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
 		bool alpha_scales_glow = false;
 		bool alpha_holds_glow = false;
+		bool specular_boost = false; // specular is above 1
 		bool adds_glow = false;
 		std::optional<std::uint32_t> scene_glow; // row of the code constant buffer that scales the least glow
 		bool exposed_glow = false; // the scene scales the whole glow
