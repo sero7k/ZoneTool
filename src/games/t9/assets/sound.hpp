@@ -7,6 +7,11 @@ namespace zonetool::t9
 	{
 	public:
 		static void read(auto& reader, SndBank* asset);
+
+		static bool is_placeholder(const SndBank* asset)
+		{
+			return asset->name.value >> 63;
+		}
 	};
 
 	class sound_asset
