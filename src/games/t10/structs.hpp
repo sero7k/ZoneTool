@@ -1194,6 +1194,11 @@ namespace zonetool::t10
 		unsigned char bytes[16];
 	}; assert_sizeof(MapEntsGuid, 0x10);
 
+	enum MapEntsEntityKey : std::uint64_t
+	{
+		MAPENTS_ENTITY_KEY_CLASSNAME = 0x85D9EDA284F364CD,
+	};
+
 	struct MapEntsEntityTable
 	{
 		unsigned int itemCount;
@@ -3884,24 +3889,25 @@ namespace zonetool::t10
 		char unknown30[0xF8];
 	}; assert_sizeof(GameProps, 0x128);
 
-	struct SightConfigShape
+	struct SightConfigEntry;
+
+	struct SightConfigPoint
 	{
-		char* unknown0;
-		char unknown8[0x48];
-	}; assert_sizeof(SightConfigShape, 0x50);
+		unsigned int unknown0[7];
+	}; assert_sizeof(SightConfigPoint, 0x1C);
 
 	struct SightConfigShapeList
 	{
-		char* unknown0;
+		SightConfigEntry* unknown0;
 		int count;
 		char unknownC[0x4];
-		char* unknown10;
+		SightConfigPoint* unknown10;
 		char unknown18[0x50];
 	}; assert_sizeof(SightConfigShapeList, 0x68);
 
 	union SightConfigEntryData
 	{
-		SightConfigShape shape;
+		SightConfigEntry* unknown0;
 		SightConfigShapeList shapeList;
 	};
 
@@ -3916,11 +3922,11 @@ namespace zonetool::t10
 	struct SightConfig
 	{
 		XHash name;
-		char unknown8[0x18];
+		char unknown8[0x20];
 		SightConfigEntry* entries;
 		int entryCount;
 		char unknown2C[0x4];
-	}; assert_sizeof(SightConfig, 0x30);
+	}; assert_sizeof(SightConfig, 0x38);
 
 	struct SightConfigTemplate
 	{
@@ -4110,27 +4116,32 @@ namespace zonetool::t10
 		CameraTransitionCurve curveAxis;
 	}; assert_sizeof(CameraTransitionDef, 0x18);
 
-	struct CameraDefUnknownEntry
+	struct KeyedCurveKey
 	{
-		unsigned char valueCount;
-		std::uint64_t* values;
-		unsigned int dataSize;
-		unsigned char* data;
-	}; assert_sizeof(CameraDefUnknownEntry, 0x20);
+		std::uint64_t* unknown0;
+		unsigned char unknown0Count;
+		char unknown9[3];
+		unsigned int unknown10Size;
+		char* unknown10;
+	}; assert_sizeof(KeyedCurveKey, 0x18);
 
-	struct CameraDefUnknownList
+	struct KeyedCurve
 	{
-		CameraDefUnknownEntry* entries;
-		unsigned char entryCount;
-	}; assert_sizeof(CameraDefUnknownList, 0x10);
+		KeyedCurveKey* keys;
+		unsigned char keyCount;
+		char unknown9[7];
+	}; assert_sizeof(KeyedCurve, 0x10);
 
 	struct CameraDef
 	{
 		XHash name;
-		char unknown8[0x120];
-		CameraDefUnknownList unknown128;
-		char unknown138[0x138];
-	}; assert_sizeof(CameraDef, 0x270);
+		KeyedCurve unknown8;
+		char unknown18[0x28];
+		KeyedCurve unknown40;
+		char unknown50[8];
+		KeyedCurve unknown58;
+		char unknown68[0x2C8];
+	}; assert_sizeof(CameraDef, 0x330);
 
 	struct HudOutlineDef
 	{
@@ -4189,22 +4200,6 @@ namespace zonetool::t10
 		XAnimAimConstraint aimConstraint;
 		XAnimDistanceDrivenOffsetConstraint distanceDrivenOffsetConstraint;
 	};
-
-	struct KeyedCurveKey
-	{
-		std::uint64_t* unknown0;
-		unsigned char unknown0Count;
-		char unknown9[3];
-		unsigned int unknown10Size;
-		char* unknown10;
-	}; assert_sizeof(KeyedCurveKey, 0x18);
-
-	struct KeyedCurve
-	{
-		KeyedCurveKey* keys;
-		unsigned char keyCount;
-		char unknown9[7];
-	}; assert_sizeof(KeyedCurve, 0x10);
 
 	struct BoneFollowerMappingGraph
 	{
@@ -5177,8 +5172,9 @@ namespace zonetool::t10
 	struct SoundEvent
 	{
 		XHash name;
-		char unknown8[0x20];
-	}; assert_sizeof(SoundEvent, 0x28);
+		SoundEvent* unknown8;
+		char unknown10[0x10];
+	}; assert_sizeof(SoundEvent, 0x20);
 
 	struct SoundCone;
 	struct SndFutz;
@@ -5773,10 +5769,12 @@ namespace zonetool::t10
 
 	enum GfxDecalVolumeMaterialFlags : std::uint32_t
 	{
+		DECAL_VOLUME_MATERIAL_FLAG_UNK_1 = 0x1,
 		DECAL_VOLUME_MATERIAL_FLAG_COLOR = 0x4,
 		DECAL_VOLUME_MATERIAL_FLAG_NORMAL = 0x8,
 		DECAL_VOLUME_MATERIAL_FLAG_EMISSIVE = 0x10,
 		DECAL_VOLUME_MATERIAL_FLAG_UNK_40 = 0x40, // TODO: stock data only
+		DECAL_VOLUME_MATERIAL_FLAG_DISPLACEMENT = 0x100,
 		DECAL_VOLUME_MATERIAL_FLAG_UNK_400 = 0x400, // TODO: stock data only
 	};
 
@@ -14907,93 +14905,127 @@ namespace zonetool::t10
 	struct BehaviorSequencerValue
 	{
 		unsigned char type;
-		char unknown1[0x3];
+		char unknown1[0x7];
 		scr_string_t value;
-		char unknown8[0x8];
-	}; assert_sizeof(BehaviorSequencerValue, 0x10);
+		char unknownC[0xC];
+	}; assert_sizeof(BehaviorSequencerValue, 0x18);
 
 	struct BehaviorSequencerValueList
 	{
 		scr_string_t name;
-		int valueCount;
+		unsigned int valueCount;
 		BehaviorSequencerValue* values;
 	}; assert_sizeof(BehaviorSequencerValueList, 0x10);
 
+	struct BehaviorSequencerParam
+	{
+		char unknown0[0x4];
+		unsigned int valueCount;
+		scr_string_t name;
+		char unknownC[0x4];
+		BehaviorSequencerValue* values;
+	}; assert_sizeof(BehaviorSequencerParam, 0x18);
+
 	struct BehaviorSequencerParamSet
 	{
-		char unknown0[0x8];
 		BehaviorSequencerValueList lists[8];
+		char unknown80[0x8];
 	}; assert_sizeof(BehaviorSequencerParamSet, 0x88);
+
+	struct BehaviorSequencerParamList
+	{
+		BehaviorSequencerParam params[16];
+		char unknown180[0x8];
+	}; assert_sizeof(BehaviorSequencerParamList, 0x188);
 
 	struct BehaviorSequencerBranch
 	{
-		char unknown0[0x8];
-		BehaviorSequencerValue* unknown8;
-		int numUnknown8;
+		BehaviorSequencerValue* values;
+		char unknown8[0x4];
+		unsigned int valueCount;
+		scr_string_t unknown10;
 		char unknown14[0x4];
-		scr_string_t unknown18;
-		char unknown1C[0xC];
-		BehaviorSequencerValue* unknown28;
-		int numUnknown28;
-		char unknown34[0x4];
-		scr_string_t unknown38;
-		char unknown3C[0x4];
-	}; assert_sizeof(BehaviorSequencerBranch, 0x40);
+	}; assert_sizeof(BehaviorSequencerBranch, 0x18);
 
 	union BehaviorSequencerStepData
 	{
 		BehaviorSequencerParamSet params;
-		BehaviorSequencerBranch branch;
-	}; assert_sizeof(BehaviorSequencerStepData, 0x88);
+		BehaviorSequencerBranch branches[2];
+		BehaviorSequencerParamList paramList;
+		scr_string_t strings[2];
+	}; assert_sizeof(BehaviorSequencerStepData, 0x188);
 
 	struct BehaviorSequencerStep
 	{
-		char unknown0[0x4];
-		int numUnknown8;
+		unsigned int* unknown0;
 		unsigned int* unknown8;
-		int numUnknown18;
-		char unknown14[0x4];
-		unsigned int* unknown18;
 		BehaviorSequencerStepData data;
 		unsigned char dataType;
-		char unknownA9[0xF];
-		scr_string_t unknownB8;
-		scr_string_t unknownBC;
-		scr_string_t unknownC0;
-		scr_string_t unknownC4;
-	}; assert_sizeof(BehaviorSequencerStep, 0xC8);
+		char unknown199[0x7];
+		BehaviorSequencerParamList unknown1A0[2];
+		unsigned int numUnknown0;
+		unsigned int numUnknown8;
+		char unknown4B8[0x8];
+		scr_string_t unknown4C0;
+		scr_string_t unknown4C4;
+		char unknown4C8[0x60];
+		scr_string_t unknown528;
+		scr_string_t unknown52C;
+		char unknown530[0x8];
+	}; assert_sizeof(BehaviorSequencerStep, 0x538);
 
 	struct BehaviorSequencerUnknown10
 	{
 		scr_string_t unknown0;
-		unsigned char hasUnknown8;
-		char unknown5[0x3];
-		scr_string_t unknown8;
-		char unknownC[0xC];
-	}; assert_sizeof(BehaviorSequencerUnknown10, 0x18);
+		char unknown4[0x4];
+		unsigned char type;
+		char unknown9[0x7];
+		scr_string_t unknown10;
+		char unknown14[0x14];
+	}; assert_sizeof(BehaviorSequencerUnknown10, 0x28);
+
+	struct BehaviorSequencerUnknown18
+	{
+		scr_string_t unknown0;
+		char unknown4[0x4];
+	}; assert_sizeof(BehaviorSequencerUnknown18, 0x8);
+
+	struct BehaviorSequencerUnknown28
+	{
+		unsigned int unknown0[24];
+	}; assert_sizeof(BehaviorSequencerUnknown28, 0x60);
+
+	struct BehaviorSequencerUnknown30
+	{
+		scr_string_t unknown0;
+		char unknown4[0x4];
+		unsigned char valueType;
+		char unknown9[0x7];
+		scr_string_t value;
+		char unknown14[0xC];
+		unsigned char type;
+		char unknown21[0x7];
+	}; assert_sizeof(BehaviorSequencerUnknown30, 0x28);
+
+	union BehaviorSequencerUnknown38Data
+	{
+		scr_string_t string;
+		BehaviorSequencerValueList list;
+		BehaviorSequencerParam param;
+	}; assert_sizeof(BehaviorSequencerUnknown38Data, 0x18);
+
+	struct BehaviorSequencerUnknown38
+	{
+		BehaviorSequencerUnknown38Data data;
+		unsigned char type;
+		char unknown19[0x7];
+	}; assert_sizeof(BehaviorSequencerUnknown38, 0x20);
 
 	struct BehaviorSequencerUnknown40
 	{
-		char unknown[0x58];
-	}; assert_sizeof(BehaviorSequencerUnknown40, 0x58);
-
-	struct BehaviorSequencerUnknown50
-	{
 		scr_string_t unknown0;
-		unsigned char hasUnknown8;
-		char unknown5[0x3];
-		scr_string_t unknown8;
-		char unknownC[0x8];
-		unsigned char type;
-		char unknown15[0x3];
-	}; assert_sizeof(BehaviorSequencerUnknown50, 0x18);
-
-	struct BehaviorSequencerUnknown60
-	{
-		BehaviorSequencerValueList list;
-		unsigned char type;
-		char unknown11[0x7];
-	}; assert_sizeof(BehaviorSequencerUnknown60, 0x18);
+		char unknown4[0x4];
+	}; assert_sizeof(BehaviorSequencerUnknown40, 0x8);
 
 	struct BehaviorSequencer
 	{
@@ -15001,26 +15033,25 @@ namespace zonetool::t10
 		scr_string_t unknown8;
 		char unknownC[0x4];
 		BehaviorSequencerUnknown10* unknown10;
-		int numUnknown10;
-		int numUnknown20;
-		scr_string_t* unknown20;
-		int stepCount;
-		char unknown2C[0x4];
+		BehaviorSequencerUnknown18* unknown18;
 		BehaviorSequencerStep* steps;
-		int numUnknown40;
-		char unknown3C[0x4];
+		BehaviorSequencerUnknown28* unknown28;
+		BehaviorSequencerUnknown30* unknown30;
+		BehaviorSequencerUnknown38* unknown38;
 		BehaviorSequencerUnknown40* unknown40;
-		int numUnknown50;
-		char unknown4C[0x4];
-		BehaviorSequencerUnknown50* unknown50;
-		int numUnknown60;
-		char unknown5C[0x4];
-		BehaviorSequencerUnknown60* unknown60;
+		unsigned int numUnknown10;
+		unsigned int numUnknown18;
+		unsigned int stepCount;
+		unsigned int numUnknown28;
+		unsigned int numUnknown30;
+		unsigned int numUnknown38;
+		unsigned int numUnknown40;
+		char unknown64[0x4];
 		scr_string_t unknown68;
 		scr_string_t unknown6C;
 		scr_string_t unknown70;
-		char unknown74[0x14];
-	}; assert_sizeof(BehaviorSequencer, 0x88);
+		char unknown74[0xC];
+	}; assert_sizeof(BehaviorSequencer, 0x80);
 
 	struct AIEvent
 	{
@@ -15656,8 +15687,8 @@ namespace zonetool::t10
 	struct EnemySelector
 	{
 		XHash name;
-		char unknown8[0x88];
-	}; assert_sizeof(EnemySelector, 0x90);
+		char unknown8[0x90];
+	}; assert_sizeof(EnemySelector, 0x98);
 
 	struct TTFDef
 	{
@@ -17922,13 +17953,55 @@ namespace zonetool::t10
 		char unknown18C0[0x18];
 	}; assert_sizeof(SuitDef, 0x18D8);
 
+	enum LuaFileConstantType : std::uint8_t
+	{
+		LUA_FILE_CONSTANT_VALUE = 1,
+		LUA_FILE_CONSTANT_HASHES = 2,
+		LUA_FILE_CONSTANT_STRING = 3,
+		LUA_FILE_CONSTANT_INTS = 4,
+	};
+
+	struct LuaFileConstant
+	{
+		union
+		{
+			std::uint64_t value;
+			std::uint64_t* hashes;
+			const char* string;
+			int* ints;
+		} data;
+		int count;
+		char unknownC[5];
+		LuaFileConstantType type;
+		char unknown12[0xE];
+	}; assert_sizeof(LuaFileConstant, 0x20);
+
+	struct LuaFileImages
+	{
+		unsigned int count;
+		unsigned int unknown4;
+		GfxImage** images;
+	}; assert_sizeof(LuaFileImages, 0x10);
+
 	struct LuaFile
 	{
 		XHash name;
+		std::uint64_t unknown10Count;
+		std::uint64_t* unknown10;
+		char unknown18[8];
+		LuaFileImages images;
+		LuaFile** luaFiles;
+		unsigned short luaFileCount;
+		char unknown3A[2];
 		int len;
-		char strippingType;
 		const char* buffer;
-	}; assert_sizeof(LuaFile, 0x18);
+		unsigned int constantCount;
+		char unknown4C[4];
+		LuaFileConstant* constants;
+		unsigned int unknown60Count;
+		char unknown5C[4];
+		LuaFileConstant* unknown60;
+	}; assert_sizeof(LuaFile, 0x68);
 
 	struct FxParticleSimAnimationHeader
 	{
@@ -18121,6 +18194,34 @@ namespace zonetool::t10
 		bool loaded;
 		const char** strings;
 	}; assert_sizeof(ScriptStringList, 0x10);
+
+	enum script_string_cipher_type : std::uint8_t
+	{
+		SCRIPT_STRING_CIPHER_ADD,
+		SCRIPT_STRING_CIPHER_SUB,
+		SCRIPT_STRING_CIPHER_MUL,
+		SCRIPT_STRING_CIPHER_ROTATE,
+	};
+
+	struct script_string_cipher
+	{
+		script_string_cipher_type type;
+		std::uint16_t start;
+		std::uint32_t key;
+		const char* rotations;
+	};
+
+	struct script_string_cipher_set
+	{
+		std::uint8_t id;
+		script_string_cipher ciphers[64];
+	};
+
+	struct script_string_splitmix_cipher
+	{
+		std::uint8_t id;
+		std::uint64_t seed;
+	};
 
 	struct AIInteraction;
 
@@ -19904,7 +20005,10 @@ namespace zonetool::t10
 		WeatherStateEntry* entries;
 		char unknown28[4];
 		unsigned char numUnknown110;
-		char unknown2D[0x13];
+		char unknown2D[7];
+		float cycleDuration;
+		float unknown38;
+		float unknown3C;
 		KeyedCurve curve;
 		char unknown50[8];
 		WeatherStateGrid grid;
@@ -19915,6 +20019,7 @@ namespace zonetool::t10
 		unsigned char* unknown118;
 	}; assert_sizeof(WeatherStateDef, 0x120);
 	assert_offsetof(WeatherStateDef, numUnknown110, 0x2C);
+	assert_offsetof(WeatherStateDef, cycleDuration, 0x34);
 	assert_offsetof(WeatherStateDef, curve, 0x40);
 	assert_offsetof(WeatherStateDef, grid, 0x58);
 

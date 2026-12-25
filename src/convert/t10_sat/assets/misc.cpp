@@ -158,7 +158,7 @@ namespace zonetool::t10::converter::sat::misc
 			values.emplace_back(asset->keyValuePairs[0].value);
 
 			const auto region = get_region_prefix(asset);
-			for (const auto* zone : {"mp25", "boot", "codhq25a", "common25"})
+			for (const auto* zone : map_packages)
 			{
 				for (const auto* kind : {"", "_ccs", "_tr"})
 				{

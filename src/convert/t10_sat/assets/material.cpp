@@ -192,6 +192,81 @@ namespace zonetool::t10::converter::sat::material
 			return values;
 		}
 
+		material_constant make_constant(const float x, const float y, const float z, const float w)
+		{
+			return std::bit_cast<material_constant>(std::array{x, y, z, w});
+		}
+
+		material_constant get_neutral_constant(const unsigned int slot)
+		{
+			switch (slot)
+			{
+			case 0x24:
+				return make_constant(-1.0f, 0.0f, 0.0f, 1.0f);
+			case 0x41:
+				return make_constant(0.0f, 2.0f, 1.0f, 0.5f);
+			case 0x42:
+				return make_constant(1.0f, 1.0f, 0.0f, 0.0f);
+			case 0x43:
+				return make_constant(0.0f, 0.0f, 0.34f, 0.1f);
+			case 0x44:
+				return make_constant(0.0f, 1.0f, 1.0f, 1.0f);
+			case 0x45:
+				return make_constant(0.0f, 8.0f, 1.5f, 1.0f);
+			default:
+				return {};
+			}
+		}
+
+		const char* get_neutral_image(const unsigned int slot)
+		{
+			switch (slot)
+			{
+			case 0x0A:
+			case 0x14:
+			case 0x4A:
+			case 0x4C:
+			case 0x4D:
+			case 0x4E:
+			case 0x51:
+			case 0x52:
+			case 0x55:
+				return "$white";
+			default:
+				return "$black";
+			}
+		}
+
+		bool has_layout_bit(const unsigned int* words, const unsigned int bit)
+		{
+			return words[bit / 32] & 0x80000000u >> bit % 32;
+		}
+
+		void match_layout(material_slots& values, const std::array<unsigned int, 8>& layout, const unsigned int layer_count, utils::memory::allocator& allocator)
+		{
+			const auto match = [&](auto& slots, const unsigned int* global, const unsigned int* layer, const unsigned int first, const unsigned int stride,
+				const auto& get_neutral)
+			{
+				const auto is_used = [&](const unsigned int slot)
+				{
+					return slot < first ? has_layout_bit(global, slot) : has_layout_bit(layer, (slot - first) % stride);
+				};
+
+				std::erase_if(slots, [&](const auto& entry) { return !is_used(entry.first); });
+				for (auto slot = 0u; slot < first + layer_count * stride; slot++)
+				{
+					if (is_used(slot) && !slots.contains(static_cast<unsigned char>(slot)))
+					{
+						slots[static_cast<unsigned char>(slot)] = get_neutral(slot < first ? slot : first + (slot - first) % stride);
+					}
+				}
+			};
+
+			match(values.textures, &layout[3], &layout[7], 0x47, 0x10,
+				[&](const unsigned int slot) { return name_reference<GfxImage>(xhash(get_neutral_image(slot)).value, allocator); });
+			match(values.constants, &layout[0], &layout[6], 0x5A, 0x0B, get_neutral_constant);
+		}
+
 		template <typename Key, typename Value>
 		unsigned char add_unique(std::vector<Key>& keys, std::vector<Value>& table, const Key& key, const Value& value)
 		{
@@ -289,7 +364,7 @@ namespace zonetool::t10::converter::sat::material
 		}
 	}
 
-	target::Material convert(Material* asset, const techset_features* techset, utils::memory::allocator& allocator)
+	target::Material convert(Material* asset, const techset_catalog::techset* techset, utils::memory::allocator& allocator)
 	{
 		target::Material result{};
 		copy_field(result.name, asset->name);
@@ -312,8 +387,13 @@ namespace zonetool::t10::converter::sat::material
 		else
 		{
 			const auto source_values = read_slots(*asset);
-			const auto features = techset ? *techset : estimate_techset_features(*asset, source_values);
-			const auto values = convert_slots(*asset, source_values, features, allocator);
+			const auto features = techset ? techset->features : estimate_techset_features(*asset, source_values);
+			auto values = convert_slots(*asset, source_values, features, allocator);
+			if (techset)
+			{
+				match_layout(values, techset->layout, asset->bufferLayout.layerCount, allocator);
+			}
+
 			write_textures(values, result, allocator);
 			write_constants(values, result, allocator);
 			write_buffer_layout(values, result, allocator);
@@ -333,7 +413,7 @@ namespace zonetool::t10::converter::sat::material
 			log_removed_slots(*asset);
 			if (const auto techset = techset_catalog::find_techset(*asset, result))
 			{
-				result = convert(asset, &techset->features, allocator);
+				result = convert(asset, &*techset, allocator);
 				result.techniqueSet = name_reference<target::MaterialTechniqueSet>(techset->name, allocator);
 			}
 		}

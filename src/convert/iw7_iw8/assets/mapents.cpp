@@ -204,9 +204,9 @@ namespace zonetool::iw7::converter::iw8::mapents
 			return script;
 		}
 
-		std::string decompile_map_script(const std::string& map)
+		std::string decompile_script(const std::string& name)
 		{
-			const auto* asset = static_cast<const ScriptFile*>(db_find_asset(ASSET_TYPE_SCRIPTFILE, std::format("scripts/mp/maps/{}/{}", map, map).data()));
+			const auto* asset = static_cast<const ScriptFile*>(db_find_asset(ASSET_TYPE_SCRIPTFILE, name.data()));
 			if (!asset || !asset->buffer || !asset->bytecode)
 			{
 				return {};
@@ -280,6 +280,12 @@ namespace zonetool::iw7::converter::iw8::mapents
 			return asset && asset->len ? rawfile::read_text(asset) : std::string{};
 		}
 
+		std::string get_script_text(const std::string& name)
+		{
+			const auto text = get_rawfile_text(name + ".gsc");
+			return text.empty() ? decompile_script(name) : text;
+		}
+
 		std::unordered_map<std::string, std::string> read_effect_paths(const std::string& source)
 		{
 			std::unordered_map<std::string, std::string> paths;
@@ -293,7 +299,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 
 		std::string get_stock_createfx_script(const std::string& map)
 		{
-			return get_rawfile_text(std::format("{}/gen/{}_fx.gsc", rawfile::get_map_script_folder(map), map));
+			return get_script_text(std::format("{}/gen/{}_fx", rawfile::get_map_script_folder(map), map));
 		}
 
 		std::vector<createfx_oneshot> read_stock_oneshots(const std::string& source)
@@ -383,7 +389,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 		{
 			const auto stock_script = get_stock_createfx_script(map);
 			const auto paths = read_effect_paths(stock_script.empty() ? map_script
-				: get_rawfile_text(std::format("{}/{}_fx.gsc", rawfile::get_map_script_folder(map), map)));
+				: get_script_text(std::format("{}/{}_fx", rawfile::get_map_script_folder(map), map)));
 			const auto oneshots = stock_script.empty() ? read_script_oneshots(map_script) : read_stock_oneshots(stock_script);
 
 			std::vector<target::ClientOneshotEffectDef> converted;
@@ -417,7 +423,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 
 		std::string get_stock_createfx_sound_script(const std::string& map)
 		{
-			return get_rawfile_text(std::format("{}/gen/{}_sound.gsc", rawfile::get_map_script_folder(map), map));
+			return get_script_text(std::format("{}/gen/{}_sound", rawfile::get_map_script_folder(map), map));
 		}
 
 		std::vector<createfx_sound> read_stock_sounds(const std::string& source)
@@ -466,6 +472,25 @@ namespace zonetool::iw7::converter::iw8::mapents
 						sounds.back().delay_max = std::stof(value);
 					}
 				}
+			}
+
+			return sounds;
+		}
+
+		std::vector<createfx_sound> read_generated_sounds(const std::string& source)
+		{
+			static const std::regex loop(R"re(\bloop_sound\(\s*"([^"]+)"\s*,\s*\(([^)]*)\)\s*\);)re");
+			static const std::regex random(R"re(\brandom_sound\(\s*"([^"]+)"\s*,\s*\(([^)]*)\)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*[\d.]+\s*\);)re");
+
+			std::vector<createfx_sound> sounds;
+			for (auto it = std::sregex_iterator(source.begin(), source.end(), loop); it != std::sregex_iterator(); ++it)
+			{
+				sounds.push_back({(*it)[1].str(), (*it)[2].str(), "0, 0, 0", 0.0f, 0.0f, false});
+			}
+
+			for (auto it = std::sregex_iterator(source.begin(), source.end(), random); it != std::sregex_iterator(); ++it)
+			{
+				sounds.push_back({(*it)[1].str(), (*it)[2].str(), "0, 0, 0", std::stof((*it)[3].str()), std::stof((*it)[4].str()), true});
 			}
 
 			return sounds;
@@ -536,7 +561,12 @@ namespace zonetool::iw7::converter::iw8::mapents
 		bool convert_client_sounds(const std::string& map, const std::string& map_script, target::ClientSideEffects& effects, utils::memory::allocator& allocator)
 		{
 			const auto stock_script = get_stock_createfx_sound_script(map);
-			const auto sounds = stock_script.empty() ? read_script_sounds(map_script) : read_stock_sounds(stock_script);
+			auto sounds = stock_script.empty() ? read_script_sounds(map_script) : read_stock_sounds(stock_script);
+			if (sounds && sounds->empty())
+			{
+				sounds = read_generated_sounds(stock_script);
+			}
+
 			if (!sounds)
 			{
 				return false;
@@ -1250,6 +1280,74 @@ namespace zonetool::iw7::converter::iw8::mapents
 		converted.windingPoints = convert_array<target::TriggerWindingPoint>(source.windingPoints, source.windingPointCount, allocator);
 	}
 
+	void convert_client_triggers(const ClientTriggers& source, target::ClientTriggers& converted, utils::memory::allocator& allocator)
+	{
+		const auto count = source.trigger.count;
+		if (!count)
+		{
+			return;
+		}
+
+		auto& trigger = converted.trigger;
+		trigger.count = count;
+		trigger.models = allocator.allocate_array<target::ClientTriggerModel>(count);
+		trigger.hullCount = source.trigger.hullCount;
+		trigger.hulls = allocator.allocate_array<target::ClientTriggerHull>(source.trigger.hullCount);
+		trigger.slabCount = source.trigger.slabCount;
+		trigger.slabs = convert_array<target::TriggerSlab>(source.trigger.slabs, source.trigger.slabCount, allocator);
+
+		const auto map = filesystem::get_fastfile();
+		converted.triggerType = allocator.allocate_array<unsigned short>(count);
+		converted.priority = allocator.allocate_array<float>(count);
+		converted.detailSoundBank = allocator.allocate_array<target::SndBankTransient*>(count);
+		converted.parent = allocator.allocate_array<short>(count);
+		converted.spatialTree = allocator.allocate<target::SpatialPartition_Tree>();
+		converted.spatialTree->alwaysListLength = count;
+		converted.spatialTree->alwaysList = allocator.allocate_array<unsigned int>(count);
+		for (auto i = 0u; i < count; i++)
+		{
+			const auto& model = source.trigger.models[i];
+			trigger.models[i].hullCount = model.hullCount;
+			trigger.models[i].firstHull = model.firstHull;
+			trigger.models[i].flags = model.flags;
+			for (auto j = 0u; j < model.hullCount; j++)
+			{
+				const auto& hull = source.trigger.hulls[model.firstHull + j];
+				auto& result = trigger.hulls[model.firstHull + j];
+				result.triggerSpaceBounds = std::bit_cast<target::Bounds>(hull.bounds);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					result.triggerSpaceBounds.midPoint[axis] -= source.origins[i][axis];
+				}
+
+				result.slabCount = hull.slabCount;
+				result.firstSlab = hull.firstSlab;
+			}
+
+			const auto audio = source.audioTriggers[i];
+			converted.triggerType[i] = source.triggerType[i];
+			converted.priority[i] = audio >= 0 && source.triggerString + audio != map ? 50.0f : 0.0f; // stock priorities
+			converted.parent[i] = -1;
+			converted.spatialTree->alwaysList[i] = i;
+		}
+
+		converted.triggerStringLength = source.triggerStringLength;
+		converted.triggerString = source.triggerString;
+		converted.visionSetTriggers = source.visionSetTriggers;
+		converted.origins = reinterpret_cast<target::vec3_t*>(source.origins);
+		converted.scriptDelay = source.scriptDelay;
+		converted.audioTriggers = source.audioTriggers;
+		converted.blendLookup = source.blendLookup;
+		converted.npcTriggers = source.npcTriggers;
+		converted.audioStateIds = source.audioStateIds;
+		converted.audioRvbPanInfo = convert_array<target::CTAudRvbPanInfo>(source.audioRvbPanInfo, count, allocator);
+		converted.linkTo = allocator.allocate_array<target::ClientEntityLinkToDef*>(count);
+		for (auto i = 0u; i < count; i++)
+		{
+			converted.linkTo[i] = source.linkTo && source.linkTo[i] ? convert_array<target::ClientEntityLinkToDef>(source.linkTo[i], 1, allocator) : nullptr;
+		}
+	}
+
 	void convert_scriptables(const ScriptableMapEnts& source, target::ScriptableMapEnts& converted, utils::memory::allocator& allocator)
 	{
 		std::vector<std::pair<const ScriptableInstance*, const ScriptableDef*>> server_instances;
@@ -1301,7 +1399,8 @@ namespace zonetool::iw7::converter::iw8::mapents
 		converted->entityString = entity_string.data();
 		converted->numEntityChars = static_cast<int>(entity_string.size() + 1);
 
-		convert_triggers(asset->trigger, converted->trigger, allocator); // TODO: client triggers are not converted
+		convert_triggers(asset->trigger, converted->trigger, allocator);
+		convert_client_triggers(asset->clientTrigger, converted->clientTrigger, allocator);
 
 		converted->clientTriggerBlend.numClientTriggerBlendNodes = asset->clientTriggerBlend.numClientTriggerBlendNodes;
 		converted->clientTriggerBlend.blendNodes = convert_array<target::ClientTriggerBlendNode>(asset->clientTriggerBlend.blendNodes,
@@ -1339,7 +1438,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 		converted->scriptableMapEnts.spatialPopulationTree = make_leaf_tree(allocator); // TODO: scriptable spatial population
 
 		const auto map = filesystem::get_fastfile();
-		const auto map_script = decompile_map_script(map);
+		const auto map_script = decompile_script(std::format("scripts/mp/maps/{}/{}", map, map));
 		const auto script_effects = convert_oneshot_effects(map, map_script, converted->clientSideEffects, allocator); // TODO: reactive ents are not baked
 		const auto script_sounds = convert_client_sounds(map, map_script, converted->clientSideEffects, allocator);
 		const auto& effects = converted->clientSideEffects;

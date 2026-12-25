@@ -127,6 +127,19 @@ namespace zonetool::t10::converter::sat::comworld
 			return convert_array<target::ComPrimaryLight>(lights, count, allocator, convert_light);
 		}
 
+		void add_glass_piece_bits(target::ComWorldData& result, utils::memory::allocator& allocator)
+		{
+			db_enum_assets(ASSET_TYPE_GLASSWORLD, [&](void* header)
+			{
+				const auto* glass = static_cast<const GlassWorld*>(header)->g_glassData;
+				if (glass && glass->pieceCount)
+				{
+					result.glassPieceWordCount = (glass->pieceCount + 31) / 32;
+					result.glassPieceBits = allocator.allocate_array<unsigned int>(result.glassPieceWordCount);
+				}
+			});
+		}
+
 		void convert_data(const ComWorldData& source, target::ComWorldData& result, const std::string& name, utils::memory::allocator& allocator)
 		{
 			copy_field(result.unknown0, source.unknown0);
@@ -169,6 +182,7 @@ namespace zonetool::t10::converter::sat::comworld
 			result.numUmbraGates = source.numUmbraGates;
 			result.umbraGateNames = source.umbraGateNames;
 			copy_field(result.umbraGateInitialStates, source.umbraGateInitialStates);
+			add_glass_piece_bits(result, allocator);
 			result.unknown1E8 = 1;
 			result.unknown1EC = 1.0f;
 		}

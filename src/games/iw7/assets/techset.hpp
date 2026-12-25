@@ -48,6 +48,33 @@ namespace zonetool::iw7
 
 	namespace shader
 	{
+		enum arg_group : std::uint32_t
+		{
+			ARG_GROUP_PER_PRIM,
+			ARG_GROUP_PER_OBJECT,
+			ARG_GROUP_STABLE,
+			ARG_GROUP_COUNT,
+			MATERIAL_CONSTANT_BUFFER = 3,
+		};
+
+		struct source_arg
+		{
+			arg_group group;
+			MaterialShaderArgument arg;
+		};
+
+		struct vertex_layer_format // of MaterialTechniqueSet::worldVertFormat
+		{
+			std::uint32_t stride;
+			std::uint32_t coords; // layers 1 and up
+			std::uint32_t normal_transforms;
+			bool second_color; // after the normal transforms
+		};
+
+		extern vertex_layer_format get_vertex_layer_format(std::uint8_t format);
+		extern std::uint8_t find_vertex_layer_format(std::uint32_t coords, std::uint32_t normal_transforms);
+		extern std::vector<source_arg> collect_args(const MaterialPass& pass, std::uint8_t stage);
+		extern std::uint32_t hash_name(const char* name);
 		extern const char* parse_debug_name(const char* name, zone_memory* mem);
 		extern void dump_debug_name(const std::string& name, const std::string& debug_name);
 	}

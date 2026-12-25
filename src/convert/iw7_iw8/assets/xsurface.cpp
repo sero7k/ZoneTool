@@ -256,20 +256,6 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			return (surface.flags & SURF_FLAG_VERTCOL_NONE) ? 0xFFFFFFFFu : color.packed;
 		}
 
-		bool uses_wind_material(const XModel* model, const XModelSurfs* asset, const int index)
-		{
-			for (auto lod = 0; model && model->materialHandles && lod < model->numLods; lod++)
-			{
-				const auto& info = model->lodInfo[lod];
-				if (info.modelSurfs == asset && info.surfIndex + index < model->numsurfs)
-				{
-					return material::has_wind(model->materialHandles[info.surfIndex + index]);
-				}
-			}
-
-			return false;
-		}
-
 		template <typename T>
 		unsigned int append(std::string& data, const T* values, const std::size_t count)
 		{
@@ -452,7 +438,7 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			return result;
 		}
 
-		std::uint16_t convert_flags(const XSurface& surface, const bool wind)
+		std::uint16_t convert_flags(const XSurface& surface)
 		{
 			std::uint16_t result = target::SURF_FLAG_SELF_VISIBILITY;
 			if (surface.blendVertSize)
@@ -460,7 +446,7 @@ namespace zonetool::iw7::converter::iw8::xsurface
 				result |= target::SURF_FLAG_SKINNED;
 			}
 
-			if (wind || has_vertex_colors(surface))
+			if (has_vertex_colors(surface))
 			{
 				result |= target::SURF_FLAG_VERTCOL;
 			}
@@ -468,7 +454,7 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			return result;
 		}
 
-		bool convert_surface(const XModel* model, const XSurface& surface, const bool wind, target::XSurface* result, std::string& data,
+		bool convert_surface(const XModel* model, const XSurface& surface, target::XSurface* result, std::string& data,
 			utils::memory::allocator& allocator)
 		{
 			if (!surface.verts0.packedVerts0 || !surface.triIndices)
@@ -476,7 +462,7 @@ namespace zonetool::iw7::converter::iw8::xsurface
 				return false;
 			}
 
-			result->flags = convert_flags(surface, wind);
+			result->flags = convert_flags(surface);
 			result->vertCount = surface.vertCount;
 			result->triCount = surface.triCount;
 			result->rigidVertListCount = surface.rigidVertListCount;
@@ -524,13 +510,12 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			for (auto i = 0; i < asset->numsurfs; i++)
 			{
 				const auto& surface = asset->surfs[i];
-				const auto wind = uses_wind_material(model, asset, i);
-				if (surface.flags & (SURF_FLAG_SUBDIV | SURF_FLAG_TENSION | (wind ? 0 : SURF_FLAG_REACTIVE_MOTION)))
+				if (surface.flags & (SURF_FLAG_SUBDIV | SURF_FLAG_TENSION | SURF_FLAG_REACTIVE_MOTION))
 				{
 					ZONETOOL_WARNING("Surface %d of xmodelsurfs \"%s\" has the unsupported flags 0x%X", i, asset->name, surface.flags);
 				}
 
-				if (!convert_surface(model, surface, wind, &result->surfs[i], data, allocator))
+				if (!convert_surface(model, surface, &result->surfs[i], data, allocator))
 				{
 					ZONETOOL_ERROR("Surface %d of xmodelsurfs \"%s\" has no vertex data", i, asset->name);
 					return nullptr;
@@ -586,6 +571,28 @@ namespace zonetool::iw7::converter::iw8::xsurface
 	{
 		const auto skinned_bounds = get_skinned_bounds(model);
 		return skinned_bounds ? *skinned_bounds : compute_bounds(surface.verts0.packedVerts0, surface.vertCount);
+	}
+
+	std::array<std::uint32_t, 4> get_vertex_data(const XSurface& surface, const int vertex) // color, self visibility, probe indices, probe weights
+	{
+		std::array<std::uint32_t, 4> result{0xFFFFFFFF, 0, 0, 0xFF};
+		const auto& data = surface.verts0.packedVerts0[vertex];
+		if (!(surface.flags & SURF_FLAG_VERTCOL_NONE))
+		{
+			result[0] = data.color.packed;
+		}
+
+		result[1] = (surface.flags & SURF_FLAG_SELF_VISIBILITY) ? data.selfVisibility.packed
+			: pack_default_self_visibility(unpack_unit_vec(data.normal.packed));
+		if (surface.shProbeSimplexVertData.data && (surface.flags & SURF_FLAG_SECONDUV))
+		{
+			const auto& probes = (surface.flags & SURF_FLAG_MAYHEM_SELFVIS) ? surface.shProbeSimplexVertData.data0[vertex].probes
+				: surface.shProbeSimplexVertData.data1[vertex];
+			result[2] = std::bit_cast<std::array<std::uint32_t, 2>>(probes)[0];
+			result[3] = std::bit_cast<std::array<std::uint32_t, 2>>(probes)[1];
+		}
+
+		return result;
 	}
 
 	void dump(const XModel* model, XModelSurfs* asset)

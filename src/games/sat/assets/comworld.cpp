@@ -82,7 +82,7 @@ namespace zonetool::sat
 				}
 			}
 
-			walk.array(data.unknown1E0, data.unknown1E0Count, 3);
+			walk.array(data.glassPieceBits, data.glassPieceWordCount, 3);
 		}
 
 		template <typename Walk>

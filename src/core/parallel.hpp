@@ -39,7 +39,8 @@ namespace zonetool::parallel
 					return;
 				}
 
-				if (g_in_pool || this->workers_.empty() || count <= grain)
+				std::unique_lock run_lock(this->run_mutex_, std::defer_lock);
+				if (g_in_pool || this->workers_.empty() || count <= grain || !run_lock.try_lock())
 				{
 					fn(std::size_t{0}, count);
 					return;
@@ -145,6 +146,7 @@ namespace zonetool::parallel
 			}
 
 			std::vector<std::thread> workers_;
+			std::mutex run_mutex_;
 			std::mutex mutex_;
 			std::condition_variable cv_;
 			std::condition_variable done_cv_;

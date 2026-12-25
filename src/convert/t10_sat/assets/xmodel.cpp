@@ -1,5 +1,5 @@
 #include <std_include.hpp>
-#include "streamed_data.hpp"
+#include "data_blob.hpp"
 #include "xmodel.hpp"
 
 namespace zonetool::t10::converter::sat::xmodel
@@ -68,7 +68,14 @@ namespace zonetool::t10::converter::sat::xmodel
 		result.lodInfo = same_layout<target::XModelLodInfo>(asset->lodInfo);
 		result.himipRadiusInvSq = asset->himipRadiusInvSq;
 		copy_field(result.unknownA0, asset->unknownB0);
-		result.mdaoVolumes = same_layout<target::MdaoVolume>(asset->mdaoVolumes);
+		result.mdaoVolumes = convert_array<target::MdaoVolume>(asset->mdaoVolumes, asset->mdaoVolumeCount, allocator, [&](const MdaoVolume& from, target::MdaoVolume& to)
+		{
+			copy_field(to.unknown0, from.unknown0);
+			if (!data_blob::convert_texture(from.data, to.data, allocator))
+			{
+				ZONETOOL_WARNING("Model \"%s\": the streamed data of an MDAO volume is not on disk", asset->name);
+			}
+		});
 		result.decalVolumesInfo = same_layout<target::XModelDecalVolumesInfo>(asset->decalVolumesInfo);
 		result.materialAnimation = reference<target::MaterialAnimation>(asset->materialAnimation);
 		result.unknownC0 = asset->unknownD0;
@@ -78,14 +85,6 @@ namespace zonetool::t10::converter::sat::xmodel
 		if (asset->blendShapeInfo)
 		{
 			ZONETOOL_WARNING("Model \"%s\": BO7 has no blend shape info", asset->name);
-		}
-
-		for (auto i = 0u; asset->mdaoVolumes && i < asset->mdaoVolumeCount; i++)
-		{
-			if (!streamed_data::dump_blob(asset->mdaoVolumes[i].data))
-			{
-				ZONETOOL_WARNING("Model \"%s\": the streamed data of MDAO volume %u is not on disk", asset->name, i);
-			}
 		}
 
 		dump_target<target::xmodel>(target::ASSET_TYPE_XMODEL, &result);
