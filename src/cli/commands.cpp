@@ -34,6 +34,8 @@ namespace zonetool::cli
 			option{"-separate_static_models", "keeps each static model separate, for a zone that goes on to H1 (t7 -> iw7)"},
 			option{"-h1_shaders", "keeps the BO3 vertices of surfaces that t7 -> h1 draws (t7 -> iw7)"},
 			option{"-direct <modules>", "converts only these parts of a map, joined with + (t7 -> h1)"},
+			option{"-camos <sets>", "converts only these camo sets of a weapon, joined with + (t7 -> h1)"},
+			option{"-menu_images <names>", "also converts these images, joined with + (t7 -> h1)"},
 			option{"-all_assets", "converts every asset of a map zone, not only the ones the map uses (t7 -> iw7)"},
 			option{"-map_script <file>", "adds a GSC file with the events of a zombies map (t7 -> iw7)"},
 			option{"-iw7_map_name <name>", "names the converted map (t7 -> iw7)"},

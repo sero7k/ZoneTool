@@ -468,7 +468,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 
 					this->replace_scene_load(instruction);
-					this->replace_zero_buffer(instruction);
+					this->replace_buffer_load(instruction);
 					const auto srgb = this->srgb_components(instruction);
 					for (auto& operand : instruction.operands)
 					{
@@ -535,11 +535,11 @@ namespace zonetool::t7::converter::h1::shader_join
 				case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
 					if (declared_slot(instruction) == 0)
 					{
-						this->result_.constants_rows = declared_rows(instruction);
+						this->result_.constants_rows = declared_rows(instruction) + (this->options_.weapon_buffer ? weapon_value_rows : 0);
 					}
 					break;
 				case D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED:
-					if (this->options_.zero_buffers.contains(declared_slot(instruction)))
+					if (this->options_.zero_buffers.contains(declared_slot(instruction)) || this->options_.weapon_buffer == declared_slot(instruction))
 					{
 						break;
 					}
@@ -654,12 +654,39 @@ namespace zonetool::t7::converter::h1::shader_join
 				instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 			}
 
-			void replace_zero_buffer(instruction_t& instruction) const
+			void replace_buffer_load(instruction_t& instruction) const
 			{
-				if (instruction.opcode.type == D3D11_SB_OPCODE_LD_STRUCTURED
-					&& this->options_.zero_buffers.contains(instruction.operands.at(3).indices[0].value.uint32))
+				if (instruction.opcode.type != D3D11_SB_OPCODE_LD_STRUCTURED)
+				{
+					return;
+				}
+
+				const auto slot = instruction.operands.at(3).indices[0].value.uint32;
+				if (this->options_.zero_buffers.contains(slot))
 				{
 					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], literal(0.0f)});
+				}
+				else if (this->options_.weapon_buffer == slot)
+				{
+					const auto& offset = instruction.operands[2];
+					const auto position = offset.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 ? offset.immediate_values[0].uint32 - weapon_values_offset : ~0u;
+					const auto row = position / sizeof(vec4_t);
+					const auto first_component = position % sizeof(vec4_t) / sizeof(float);
+					auto components = instruction.operands[3].components;
+					for (auto& component : components.names)
+					{
+						component = static_cast<std::remove_reference_t<decltype(component)>>(std::min<std::size_t>(component + first_component, D3D10_SB_4_COMPONENT_W));
+					}
+
+					if (row >= weapon_value_rows)
+					{
+						throw std::runtime_error("the surface shader reads another weapon value");
+					}
+
+					auto value = detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzw",
+						{0, static_cast<std::uint32_t>(this->result_.constants_rows - weapon_value_rows + row)});
+					value.components = components;
+					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 				}
 			}
 
@@ -811,6 +838,9 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto emission = this->targets_ + 3, brightness = this->work_;
 				const auto scale = [this](const std::string& component) { return this->last_constant(component); };
 
+				const auto scene = this->options_.scene_glow ? std::optional(detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xxxx",
+					{code_buffer, *this->options_.scene_glow})) : std::nullopt;
+
 				code c;
 				if (this->options_.blend && !this->options_.alpha_holds_glow && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
 				{
@@ -822,13 +852,20 @@ namespace zonetool::t7::converter::h1::shader_join
 					c.op(D3D10_SB_OPCODE_DIV, {dest(brightness, 2), reg(brightness, "yyyy"), reg(brightness, "zzzz")}, true);
 					c.op(D3D10_SB_OPCODE_ADD, {dest(color, 8), reg(color, "wwww"), reg(brightness, "yyyy")}, true);
 				}
+				if (scene)
+				{
+					c.mul(brightness, 2, scale("xxxx"), this->options_.exposed_glow ? *scene : literal(1.0f));
+					c.mul(brightness, 4, scale("yyyy"), *scene);
+				}
+				const auto full = scene ? reg(brightness, "yyyy") : scale("xxxx");
+				const auto least = scene ? reg(brightness, "zzzz") : scale("yyyy");
 				c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 1), reg(this->options_.only_emission ? emission : color, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
 				if (this->options_.only_emission)
 				{
-					c.mul(brightness, 1, reg(brightness, "xxxx"), scale("xxxx"));
+					c.mul(brightness, 1, reg(brightness, "xxxx"), full);
 				}
-				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), scale("yyyy")});
-				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), scale("xxxx")});
+				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), least});
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), full});
 				c.mul(emission, 7, reg(emission, "xyzx"), reg(brightness, "xxxx"));
 				if (this->options_.alpha_scales_glow)
 				{
@@ -879,6 +916,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (this->adds_emission())
 				{
 					live[this->targets_ + 3] = 15;
+					if (this->options_.scene_glow)
+					{
+						this->result_.code_constants.insert(*this->options_.scene_glow);
+					}
 				}
 
 				this->body_ = remove_dead_code(this->body_, live);
@@ -1392,7 +1433,14 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(this->color_, 7), reg(albedo, "xyzx")});
 				c.mov(this->color_, 8, reg(albedo, "wwww"));
 
-				c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
+				if (this->options_.specular_boost)
+				{
+					c.op(D3D10_SB_OPCODE_MAX, {dest(specular, 15), reg(specular, "xyzw"), literal(0.0f)});
+				}
+				else
+				{
+					c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
+				}
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(specular, 15), reg(specular, "xyzw")});
 				c.mov(this->occlusion_, 15, reg(specular, "wwww"));
 				if (this->surface_light_)
@@ -1645,6 +1693,21 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
+			void keep_diffuse_positive(instruction_t& instruction) const // 1 - specular
+			{
+				if (instruction.opcode.type != D3D10_SB_OPCODE_MAD || instruction.operands[3].type != D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+					|| instruction.operands[1].extensions.empty() || (instruction.operands[0].components.mask & 7) != 7)
+				{
+					return;
+				}
+
+				const auto& value = instruction.operands[3];
+				if (std::ranges::all_of(std::array{0, 1, 2}, [&](const int i) { return value.immediate_values[i].float32 == 1.0f; }))
+				{
+					instruction = make(D3D10_SB_OPCODE_MAD, instruction.operands, true);
+				}
+			}
+
 			void remove_background(instruction_t& instruction) const // of an additive surface
 			{
 				const auto writes_alpha = !instruction.operands.empty() && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT
@@ -1813,6 +1876,10 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 					this->replace_samples(instruction);
 					this->replace_vertex_color(instruction);
+					if (this->options_.specular_boost)
+					{
+						this->keep_diffuse_positive(instruction);
+					}
 					if (this->options_.additive)
 					{
 						this->remove_background(instruction);

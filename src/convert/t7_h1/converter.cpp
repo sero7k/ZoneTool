@@ -11,6 +11,7 @@
 #include "assets/scripts.hpp"
 #include "assets/siege_props.hpp"
 #include "assets/sound.hpp"
+#include "assets/weapon.hpp"
 #include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
@@ -30,6 +31,7 @@
 #include <t7_iw7/assets/sound.hpp>
 #include <t7_iw7/assets/volume_decals.hpp>
 #include <t7_iw7/assets/world_material.hpp>
+#include <t7_iw7/assets/world_material_bake.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
 #include <utils/string.hpp>
@@ -106,6 +108,9 @@ namespace zonetool::convert::t7_h1
 				break;
 			case source::ASSET_TYPE_FX:
 				map.effects.push_back(static_cast<const source::FxEffectDef*>(header));
+				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::add(static_cast<const source::WeaponVariantDef*>(header));
 				break;
 			case source::ASSET_TYPE_MATERIAL:
 				map.materials.push_back(static_cast<const source::Material*>(header));
@@ -238,6 +243,17 @@ namespace zonetool::convert::t7_h1
 
 		std::vector<dump_step> get_modules()
 		{
+			if (!map.gfx_world && !target::weapon::is_empty())
+			{
+				return
+				{
+					{"weapons", [] { target::weapon::dump(map.zone); }},
+					{"effects", target::effects::finish},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
 			if (!map.gfx_world)
 			{
 				return
@@ -294,6 +310,20 @@ namespace zonetool::convert::t7_h1
 			source::xpak::clear();
 		}
 
+		void dump_menu_images()
+		{
+			const auto* image_names = source::converter::iw7::option("menu_images");
+			for (const auto& name : image_names ? utils::string::split(image_names, '+') : std::vector<std::string>{})
+			{
+				const auto* image = stage::find_asset<source::GfxImage>(source::ASSET_TYPE_IMAGE, name.data());
+				const auto written = image ? target::material::use_image(image) : "";
+				if (written.empty())
+				{
+					ZONETOOL_WARNING("Image \"%s\" is not converted", name.data());
+				}
+			}
+		}
+
 		void finish(const std::string& zone_name)
 		{
 			const auto _ = gsl::finally(clear);
@@ -305,6 +335,13 @@ namespace zonetool::convert::t7_h1
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::material::use_map_probes();
 			}
+			else
+			{
+				target::material::use_scene_glow();
+				stage::world_material::bake::set_rel_hdr_exposure({}, 429.5f); // sprites: daylight of mp_nuketown_x
+			}
+
+			dump_menu_images();
 
 			std::string failed;
 			for (const auto& [name, dump_module] : get_modules())
@@ -340,7 +377,7 @@ namespace zonetool::convert::t7_h1
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
-			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch", "mp_common", "mp_patch",
+			return {"core_pre_gfx", "core_gfx", "core_common", "core_ui", "core_frontend", "core_specialists", "core_patch", "mp_common", "mp_patch", "en_core_patch",
 				"en_" + zone_name};
 		}
 	}

@@ -209,6 +209,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.scene_position = this->source_.water_depth.has_value();
 				this->options_.fixed_constants = this->source_.fixed_constants;
 				this->options_.zero_buffers = this->source_.zero_buffers;
+				this->options_.weapon_buffer = this->source_.weapon_buffer;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.multiplies = this->source_.multiplies;
@@ -224,6 +225,8 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.alpha_scales_glow = this->source_.alpha_scales_glow;
 				this->options_.alpha_holds_glow = this->source_.alpha_holds_glow;
 				this->options_.adds_glow = this->source_.adds_glow;
+				this->options_.specular_boost = this->source_.specular_boost;
+				this->options_.exposed_glow = this->source_.exposed_glow;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
@@ -305,9 +308,15 @@ namespace zonetool::t7::converter::h1::techset
 				this->set_bound_slots(pass);
 				const auto free_row = get_first_free_row(pass);
 				this->options_.code_constants.clear();
+				this->options_.scene_glow.reset();
 				for (auto i = 0u; i < this->source_.code_constants.size(); i++)
 				{
 					const auto& constant = this->source_.code_constants[i];
+					if (constant.index == target::CONST_SRC_CODE_HDR_STAGE_PARMS)
+					{
+						this->options_.scene_glow = free_row + i;
+						continue;
+					}
 					this->options_.code_constants[{constant.slot, constant.row}] = free_row + i;
 				}
 

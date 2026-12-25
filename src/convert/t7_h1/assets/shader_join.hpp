@@ -17,6 +17,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> scene_depth;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::uint32_t> weapon_buffer; // its weapon values follow the constants
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;
@@ -35,7 +36,10 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
 		bool alpha_scales_glow = false;
 		bool alpha_holds_glow = false;
+		bool specular_boost = false; // specular is above 1
 		bool adds_glow = false;
+		std::optional<std::uint32_t> scene_glow; // row of the code constant buffer that scales the least glow
+		bool exposed_glow = false; // the scene scales the whole glow
 		bool additive = false;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;
@@ -54,6 +58,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 
+	constexpr std::uint32_t weapon_values_offset = 0xB0;
+	constexpr std::uint32_t weapon_value_rows = 5;
 	constexpr std::uint32_t code_buffer = 2;
 	constexpr std::uint32_t material_buffer = 3;
 

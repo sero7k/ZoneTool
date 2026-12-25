@@ -39,6 +39,32 @@ namespace zonetool::t7::converter::h1::sound::alias
 			{"grp_whizby", target::SND_DSPBUS_WEAPONS, "bullet_whizby"},
 		};
 
+		struct context_state
+		{
+			std::string_view type;
+			std::string_view value;
+		};
+
+		constexpr context_state context_states[]
+		{
+			{"water", "over"},
+			{"ringoff_plr", "outdoor"},
+			{"plr_body", ""}, // prophet and reaper have servos
+			{"plr_vehicle", ""},
+			{"boot", ""},
+			{"movement", "loud"},
+			{"foley", "normal"},
+			{"perspective", "player"},
+			{"mode", "mp"},
+			{"plr_gender", "male"},
+			{"plr_stance", "stand"},
+			{"healthstate", "human"},
+			{"battle", "silent"},
+			{"mature", "explicit"},
+			{"laststand", ""},
+			{"igc", ""},
+		};
+
 		std::unordered_map<std::string, std::uint32_t> audio_files;
 		std::unordered_set<std::string> dumped_curves;
 
@@ -53,6 +79,26 @@ namespace zonetool::t7::converter::h1::sound::alias
 		const SndDriverGlobals* driver_globals()
 		{
 			return iw7::find_asset<SndDriverGlobals>(ASSET_TYPE_SNDDRIVER_GLOBALS, "singleton");
+		}
+
+		constexpr std::uint32_t hash_name(const std::string_view name) // SND_HashName
+		{
+			auto hash = name.empty() ? 0u : 5381u;
+			for (const auto character : name)
+			{
+				hash = static_cast<unsigned char>(character) + 65599u * hash;
+			}
+
+			return hash;
+		}
+
+		bool is_active(const SndAlias& source)
+		{
+			return std::ranges::all_of(source.contexts, [](const auto& context)
+			{
+				const auto state = std::ranges::find_if(context_states, [&](const context_state& entry) { return hash_name(entry.type) == context[0]; });
+				return state == std::end(context_states) || hash_name(state->value) == context[1];
+			});
 		}
 
 		const SndVolumeGroup* find_group(const SndAlias& source)
@@ -94,6 +140,12 @@ namespace zonetool::t7::converter::h1::sound::alias
 			const auto level = 20.0f * std::log10(volume * (group ? group->levels[1] : 1.0f));
 			const auto loudness = std::pow(10.0f, (0.24f * level - 4.42f) / 20.0f); // t7_iw7 sound.cpp iw7_volume
 			return std::min(1.0f, 0.5f * loudness / mod);
+		}
+
+		float find_level(const SndAlias& source)
+		{
+			const auto* group = find_group(source);
+			return source.volMax * (group ? group->levels[1] : 1.0f);
 		}
 
 		template <typename Asset>
@@ -171,7 +223,77 @@ namespace zonetool::t7::converter::h1::sound::alias
 			return use_curve<target::lpf_curve>("lpfcurve", name, points, allocator);
 		}
 
-		target::SpeakerMap* make_speaker_map(utils::memory::allocator& allocator)
+		const SndPan* find_pan(const SndAlias& source)
+		{
+			const auto* globals = driver_globals();
+			return globals && source.pan < globals->panCount ? &globals->pans[source.pan] : nullptr;
+		}
+
+		bool is_subwoofer_only(const SndAlias& source)
+		{
+			const auto* pan = find_pan(source);
+			return pan && pan->lfe > 0.0f && !pan->front && !pan->surround && !pan->center;
+		}
+
+		const SndAlias* find_active(const std::string& alias)
+		{
+			const auto found = stage::find(alias);
+			const auto variants = found ? std::span(found->list->head, found->list->count) : std::span<const SndAlias>{};
+			const auto source = std::ranges::find_if(variants, is_active);
+			return source == variants.end() ? nullptr : &*source;
+		}
+
+		std::string find_secondary(const SndAlias& source, const bool is_weapon)
+		{
+			auto name = source.secondaryName ? utils::string::to_lower(source.secondaryName) : "";
+			for (const auto* layer = find_active(name); is_weapon && layer && layer->flags & SND_ALIAS_3D && is_subwoofer_only(*layer); layer = find_active(name))
+			{
+				name = layer->secondaryName ? utils::string::to_lower(layer->secondaryName) : ""; // H1 pans no 3D sound to the subwoofer alone
+			}
+
+			return name;
+		}
+
+		std::array<float, 6> get_speaker_levels(const SndPan& pan, const bool is_surround)
+		{
+			if (is_surround)
+			{
+				return {pan.front * pan.left, pan.front * pan.right, pan.center, pan.lfe, pan.surround * pan.left, pan.surround * pan.right};
+			}
+
+			const auto level = std::max({pan.front, pan.center, pan.surround});
+			return {level * pan.left, level * pan.right, 0.0f, 0.0f, 0.0f, 0.0f};
+		}
+
+		target::SpeakerMap* make_speaker_map(const SndPan& pan, utils::memory::allocator& allocator)
+		{
+			auto* map = allocator.allocate<target::SpeakerMap>();
+			map->name = allocator.duplicate_string(std::format("t7_{}", pan.name)); // isDefault is false in stock guns
+			for (auto inputs = 1; inputs <= 2; inputs++)
+			{
+				for (auto layout = 0; layout < 2; layout++)
+				{
+					auto& channels = map->channelMaps[inputs - 1][layout];
+					channels.speakerCount = layout ? 6 : 2;
+					const auto speaker_levels = get_speaker_levels(pan, layout != 0);
+					for (auto speaker = 0; speaker < channels.speakerCount; speaker++)
+					{
+						auto& levels = channels.speakers[speaker];
+						levels.speaker = static_cast<char>(speaker);
+						levels.numLevels = static_cast<char>(inputs);
+						const auto is_shared = speaker == 2 || speaker == 3;
+						for (auto input = 0; input < inputs; input++)
+						{
+							levels.levels[input] = speaker_levels[speaker] * (inputs == 1 ? 1.0f : is_shared ? 0.5f : speaker % 2 == input ? 1.0f : 0.0f);
+						}
+					}
+				}
+			}
+
+			return map;
+		}
+
+		target::SpeakerMap* make_speaker_map(const float mono_level, utils::memory::allocator& allocator)
 		{
 			auto* map = allocator.allocate<target::SpeakerMap>();
 			map->isDefault = true;
@@ -189,7 +311,7 @@ namespace zonetool::t7::converter::h1::sound::alias
 						levels.numLevels = static_cast<char>(inputs);
 						for (auto input = 0; input < inputs; input++)
 						{
-							levels.levels[input] = inputs == 1 ? 0.5f * front_only[speaker] : speaker == input ? 1.0f : 0.0f;
+							levels.levels[input] = inputs == 1 ? mono_level * front_only[speaker] : speaker == input ? 1.0f : 0.0f;
 						}
 					}
 				}
@@ -246,6 +368,17 @@ namespace zonetool::t7::converter::h1::sound::alias
 			return static_cast<int>(flags.intValue);
 		}
 
+		void convert_mix(const SndAlias& source, const weapon_mix& mix, target::snd_alias_t& result)
+		{
+			const auto is_3d = (source.flags & SND_ALIAS_3D) != 0;
+			const auto* mod = mix.layer == weapon_layer::shot ? is_3d ? "wpn_npc_shot" : "wpn_plr_shot" : is_3d ? "wpn_foley_npc" : "wpn_foley_plr";
+			const auto level = find_level(source) * mix.scale;
+			result.volMax = std::min(1.0f, level);
+			result.volMin = std::min(1.0f, source.volMax > 0.0f ? level * source.volMin / source.volMax : 0.0f);
+			result.volModIndex = target::sound::get_vol_mod_index_from_name(mod);
+			result.dspBusIndex = static_cast<unsigned char>(target::SND_DSPBUS_WEAPONS);
+		}
+
 		void convert(const SndAlias& source, const sound_list& sound, target::snd_alias_t& result, utils::memory::allocator& allocator)
 		{
 			const auto is_3d = (source.flags & SND_ALIAS_3D) != 0;
@@ -284,8 +417,38 @@ namespace zonetool::t7::converter::h1::sound::alias
 			result.focusPercentage = 1.0f;
 			result.smartpanAttenuation3d = 1.0f;
 			result.threshold = 0.5011872f; // stock value
-			result.speakerMap = make_speaker_map(allocator);
+			const auto* pan = sound.mix ? find_pan(source) : nullptr;
+			result.speakerMap = pan ? make_speaker_map(*pan, allocator) : make_speaker_map(sound.mix ? 1.0f : 0.5f, allocator);
+			if (sound.mix)
+			{
+				convert_mix(source, *sound.mix, result);
+			}
 		}
+	}
+
+	bool has_variant(const std::string& alias)
+	{
+		const auto found = stage::find(alias);
+		return found && std::ranges::any_of(std::span(found->list->head, found->list->count), is_active);
+	}
+
+	float find_loudest(const std::string& alias)
+	{
+		auto loudest = 0.0f;
+		std::set<std::string> layers;
+		for (auto name = alias; !name.empty() && layers.insert(name).second;)
+		{
+			const auto* source = find_active(name);
+			if (!source)
+			{
+				break;
+			}
+
+			loudest = is_subwoofer_only(*source) ? loudest : std::max(loudest, find_level(*source));
+			name = source->secondaryName ? utils::string::to_lower(source->secondaryName) : "";
+		}
+
+		return loudest;
 	}
 
 	bool dump(const sound_list& sound, const std::function<bool(const std::string&)>& use_secondary)
@@ -300,6 +463,11 @@ namespace zonetool::t7::converter::h1::sound::alias
 		std::vector<target::snd_alias_t> aliases;
 		for (const auto& source : std::span(found->list->head, found->list->count))
 		{
+			if (!is_active(source))
+			{
+				continue;
+			}
+
 			auto* file = source.assetFileName ? convert_file(found->bank, source, allocator) : nullptr;
 			if (!file)
 			{
@@ -317,9 +485,8 @@ namespace zonetool::t7::converter::h1::sound::alias
 			convert(source, sound, result, allocator);
 			result.soundFile = file;
 			result.sequence = static_cast<int>(aliases.size());
-			if (source.secondaryName && *source.secondaryName)
+			if (const auto secondary = find_secondary(source, sound.mix.has_value()); !secondary.empty())
 			{
-				const auto secondary = utils::string::to_lower(source.secondaryName);
 				result.secondaryAliasName = use_secondary(secondary) ? allocator.duplicate_string(secondary) : nullptr;
 			}
 		}

@@ -347,6 +347,17 @@ namespace zonetool::t7::converter::h1::effects
 		return entry->second;
 	}
 
+	std::string add(const FxEffectDef* asset)
+	{
+		const auto [entry, added] = names.try_emplace({asset->name, {}}, make_name(asset->name, {}));
+		if (added)
+		{
+			dump_effect(asset, {});
+		}
+
+		return entry->second;
+	}
+
 	void dump(const map_source& source)
 	{
 		if (!source.map_ents)
