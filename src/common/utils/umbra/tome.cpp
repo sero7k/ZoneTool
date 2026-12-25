@@ -334,7 +334,7 @@ namespace utils::umbra
 		params.backface_limit = env_float("ZT_UMBRA_BACKFACE_LIMIT", 100.0f);
 		params.cluster_size = 0.0f;
 		params.object_group_cost = 0.0f;
-		params.minimum_accurate_distance = 0.0f;
+		params.minimum_accurate_distance = env_float("ZT_UMBRA_ACCURATE_DISTANCE", 0.0f); // can hide far things, check the tome
 		params.output_flags = 0;
 		params.thread_count = 0;
 		return params;
