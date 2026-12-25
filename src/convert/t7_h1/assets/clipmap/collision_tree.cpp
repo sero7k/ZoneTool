@@ -11,13 +11,14 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		constexpr std::uint32_t segment_size = 1024;
 		constexpr std::uint32_t max_segment = 0xFF;
+		constexpr std::size_t max_indices = 0x10000;
 
-		std::uint64_t get_morton_code(const vec3& vert)
+		std::uint64_t get_morton_code(const vec3& point)
 		{
 			std::uint64_t code{};
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				const auto cell = static_cast<std::uint32_t>(std::clamp((vert[axis] + 131072.0f) / 4.0f, 0.0f, 65535.0f));
+				const auto cell = static_cast<std::uint32_t>(std::clamp((point[axis] + 131072.0f) / 4.0f, 0.0f, 65535.0f));
 				for (auto bit = 0; bit < 16; bit++)
 				{
 					code |= static_cast<std::uint64_t>(cell >> bit & 1) << (bit * 3 + axis);
@@ -79,59 +80,28 @@ namespace zonetool::t7::converter::h1::clipmap
 	{
 	}
 
-	void triangle_tree::add_verts(const std::vector<collision_triangle>& triangles)
-	{
-		std::vector<std::pair<std::uint64_t, vec3>> verts;
-		for (const auto& triangle : triangles)
-		{
-			for (const auto& vert : triangle.verts)
-			{
-				verts.emplace_back(get_morton_code(vert), vert);
-			}
-		}
-
-		std::ranges::sort(verts);
-		verts.erase(std::ranges::unique(verts).begin(), verts.end());
-
-		auto& output = this->output_;
-		output.vert_lookup.clear();
-		for (const auto& [code, vert] : verts)
-		{
-			output.vert_lookup.emplace(vert, static_cast<std::uint32_t>(output.verts.size()));
-			output.verts.push_back(vert);
-		}
-	}
-
 	int triangle_tree::add_partition(const std::vector<collision_triangle>& triangles, const std::span<const std::uint32_t> items)
 	{
 		auto& output = this->output_;
+		const auto last_vert = output.verts.size() + items.size() * 3;
+		const auto lowest = last_vert > max_indices ? (last_vert - max_indices + segment_size - 1) / segment_size * segment_size : 0;
 		std::map<vec3, std::uint32_t> indices;
 		for (const auto item : items)
 		{
 			for (const auto& vert : triangles[item].verts)
 			{
-				indices.emplace(vert, output.vert_lookup.at(vert));
+				auto& index = output.vert_lookup.try_emplace(vert, static_cast<std::uint32_t>(output.verts.size())).first->second;
+				if (index < lowest || index == output.verts.size())
+				{
+					index = static_cast<std::uint32_t>(output.verts.size());
+					output.verts.push_back(vert);
+				}
+
+				indices.emplace(vert, index);
 			}
 		}
 
-		const auto get_base = [&]
-		{
-			const auto lowest = std::ranges::min(indices | std::views::values);
-			return std::min(lowest / segment_size, max_segment) * segment_size;
-		};
-
-		auto base = get_base();
-		if (std::ranges::max(indices | std::views::values) - base > std::numeric_limits<std::uint16_t>::max())
-		{
-			for (auto& [vert, index] : indices)
-			{
-				index = static_cast<std::uint32_t>(output.verts.size());
-				output.verts.push_back(vert);
-			}
-
-			base = get_base();
-		}
-
+		const auto base = std::min(std::ranges::min(indices | std::views::values) / segment_size, max_segment) * segment_size;
 		target::CollisionPartition partition{};
 		partition.triCount = static_cast<unsigned char>(items.size());
 		partition.firstVertSegment = static_cast<unsigned char>(base / segment_size);
@@ -168,7 +138,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		if (items.size() <= 16)
 		{
 			trees[slot].childCount = 0;
-			trees[slot].u.partitionIndex = this->add_partition(triangles, items);
+			this->leaves_.push_back({get_morton_code(node_bounds.center()), slot, items});
 			return;
 		}
 
@@ -183,7 +153,6 @@ namespace zonetool::t7::converter::h1::clipmap
 
 	shared::collision_roots triangle_tree::add(const std::vector<collision_triangle>& triangles)
 	{
-		this->add_verts(triangles);
 		auto& trees = this->output_.aabb_trees;
 		shared::collision_roots roots{.first = static_cast<unsigned int>(trees.size())};
 		std::map<std::uint16_t, std::vector<std::uint32_t>> by_material;
@@ -204,12 +173,19 @@ namespace zonetool::t7::converter::h1::clipmap
 			this->build_node(slot++, triangles, bounds, items, material);
 		}
 
+		std::ranges::sort(this->leaves_, {}, &tree_leaf::code); // the materials share verts
+		for (const auto& leaf : this->leaves_)
+		{
+			trees[leaf.slot].u.partitionIndex = this->add_partition(triangles, leaf.items);
+		}
+
+		this->leaves_.clear();
 		return roots;
 	}
 
 	bool triangle_tree::has_addressable_verts() const
 	{
-		return this->output_.verts.size() <= max_segment * segment_size + 0x10000;
+		return this->output_.verts.size() <= max_segment * segment_size + max_indices;
 	}
 
 	std::size_t triangle_tree::vert_count() const

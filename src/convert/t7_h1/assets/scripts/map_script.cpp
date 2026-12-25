@@ -78,6 +78,35 @@ play_effect( effect, tag, time, period )
     }
 }
 
+play_effect_for_time( effect, tag, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        playfxontag( level._effect[effect], self, tag );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        stopfxontag( level._effect[effect], self, tag );
+    }
+}
+
+play_exploder( id, time )
+{
+    wait( max( 0.05, time ) );
+    common_scripts\_exploder::exploder( id );
+}
+
+play_exploder_for( id, time, seconds, period )
+{
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        common_scripts\_exploder::exploder( id );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        common_scripts\_exploder::stop_exploder_proc( id );
+        common_scripts\_exploder::deactivate_clientside_exploder( id );
+    }
+}
+
 play_endless_effect( effect, tag )
 {
     if ( isdefined( level.players ) )
@@ -120,6 +149,19 @@ play_loop_sound( alias, tag, time )
         wait( time );
 
     ent playloopsound( alias );
+}
+
+play_loop_sound_for( alias, tag, time, seconds, period )
+{
+    ent = self sound_origin( tag );
+
+    for ( next = gettime() + time * 1000; ; next += period * 1000 )
+    {
+        wait( max( 0.05, ( next - gettime() ) / 1000 ) );
+        ent playloopsound( alias );
+        wait( max( 0.05, ( next - gettime() ) / 1000 + seconds ) );
+        ent stoploopsound();
+    }
 }
 
 play_sound( alias, tag, time, period )
@@ -301,7 +343,7 @@ stay_in_water( water )
         else
         {
             breath = 1;
-            self dodamage( 20, self.origin );
+            radiusdamage( self.origin + anglestoforward( self.angles ) * 5, 1, 20, 20, undefined, "MOD_TRIGGER_HURT" );
         }
 
         wait( 0.1 );
