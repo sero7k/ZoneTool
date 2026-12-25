@@ -630,6 +630,18 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
+	std::size_t count_scene_bones(const XModel* asset)
+	{
+		const auto* model = find_model(asset);
+		if (!model)
+		{
+			return 0;
+		}
+
+		const auto scene = scene_bones.find(model->name);
+		return scene == scene_bones.end() || scene->second.empty() ? model->numBones + model->numCosmeticBones : scene->second.to_bo3.size();
+	}
+
 	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name) + digit_suffix(digit), asset, "", {}, mesh_scale, digit) : "";

@@ -3,6 +3,7 @@
 #include "xmodel.hpp"
 
 #include <h1/assets/xanim.hpp>
+#include <t7_iw7/map_common.hpp>
 #include <t7_iw7/map_entities.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
@@ -19,6 +20,9 @@ namespace zonetool::t7::converter::h1::siege_props
 		constexpr auto frames_per_second = 30.0f;
 		constexpr std::size_t max_anims = 208; // H1 has 255 for the map and the game (1.15 0x90D50)
 		constexpr std::size_t max_props = 360; // H1 sends 1024 entities (1.15 0x55C9D0), a full lobby on Evac needs 540
+		constexpr std::size_t skeleton_size = 262128; // of all objects in a frame (1.15 0x343200)
+		constexpr std::size_t match_size = 138000; // 18 players on Hunted beside its scene models
+		constexpr std::size_t bone_size = 32;
 
 		std::vector<std::unique_ptr<sway>> props;
 		std::vector<placed_sway> placed;
@@ -323,6 +327,31 @@ namespace zonetool::t7::converter::h1::siege_props
 			return spawns;
 		}
 
+		std::size_t count_object_bones(const map_source& source) // scenes and script models
+		{
+			std::size_t count = 0;
+			for (const auto& ent : stage::map_entities::parse(source.map_ents ? source.map_ents->entityString : ""))
+			{
+				for (const auto& spawn : stage::map::auto_run_scene(ent))
+				{
+					count += spawn.model ? xmodel::count_scene_bones(spawn.model) : 0;
+				}
+
+				const auto* name = ent.is("classname", "script_model") ? ent.get("model") : nullptr;
+				const auto* model = name ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, name->data()) : nullptr;
+				count += model ? model->numBones : 0;
+			}
+
+			return count;
+		}
+
+		std::size_t get_max_bones(const map_source& source) // leaves a fifth of the skeleton memory free
+		{
+			const auto used = match_size + count_object_bones(source) * bone_size;
+			const auto size = skeleton_size / 5 * 4;
+			return size > used ? (size - used) / bone_size : 0;
+		}
+
 		void read(const map_source& source)
 		{
 			const auto* world = source.gfx_world;
@@ -337,7 +366,14 @@ namespace zonetool::t7::converter::h1::siege_props
 
 			const std::span all_entries(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0);
 			std::vector entries(all_entries.begin(), all_entries.end());
-			if (entries.size() > max_props)
+			const auto count_bones = [&](const auto& entry) -> std::size_t
+			{
+				const auto* anim = entry.worldSanimIndex < world->numSiegeAnims ? world->siegeAnims[entry.worldSanimIndex] : nullptr;
+				return is_loaded(anim) ? anim->frames->boneCount + 2 : 0; // the root and the head of the skeleton
+			};
+			const auto max_bones = get_max_bones(source);
+			const auto total_bones = std::transform_reduce(entries.begin(), entries.end(), std::size_t{}, std::plus{}, count_bones);
+			if (entries.size() > max_props || total_bones > max_bones)
 			{
 				const auto spawns = find_spawns(source);
 				std::ranges::stable_sort(entries, {}, [&](const auto& entry)
@@ -345,8 +381,21 @@ namespace zonetool::t7::converter::h1::siege_props
 					const auto inst = instances.find(entry.smid);
 					return inst == instances.end() ? FLT_MAX : spawn_distance(spawns, inst->second->placement.origin);
 				});
-				ZONETOOL_WARNING("siege props: %zu props stand still, H1 cannot send more than %zu, the farthest from the spawn points are left out", entries.size() - max_props, max_props);
-				entries.resize(max_props);
+
+				std::vector<std::remove_const_t<std::remove_pointer_t<decltype(world->siegeAnimsAutoPlay)>>> kept;
+				std::size_t bones = 0;
+				for (const auto& entry : entries)
+				{
+					if (const auto entry_bones = count_bones(entry); kept.size() < max_props && bones + entry_bones <= max_bones)
+					{
+						kept.emplace_back(entry);
+						bones += entry_bones;
+					}
+				}
+
+				ZONETOOL_WARNING("siege props: %zu of %zu props stand still, H1 has room for %zu props with %zu bones, those near the spawn points move",
+					entries.size() - kept.size(), entries.size(), max_props, max_bones);
+				entries = std::move(kept);
 			}
 
 			std::set<const SAnim*> waiting;
