@@ -45,7 +45,16 @@ namespace zonetool::t7::converter::h1::wind
 				}
 			}
 
-			return volumes.empty() ? nullptr : &volumes[std::ranges::max_element(counts) - counts.begin()];
+			const GfxWeatherGrimeVolume* result = nullptr;
+			for (auto i = 0u; i < volumes.size(); i++) // a volume that is off only keeps the wind out of a room
+			{
+				if (volumes[i].enabled && (!result || counts[i] > counts[result - volumes.data()]))
+				{
+					result = &volumes[i];
+				}
+			}
+
+			return result;
 		}
 
 		const shader_eval::cbuffer_variable* find_variable(const shader_eval::program& program, const char* buffer, const char* name)
@@ -162,7 +171,7 @@ namespace zonetool::t7::converter::h1::wind
 		const auto* volume = find_main_volume(source);
 		if (!volume)
 		{
-			ZONETOOL_INFO("Wind: the map has no weather volume, its foliage stands still");
+			ZONETOOL_INFO("Wind: no weather volume of the map is on, its foliage stands still");
 			return;
 		}
 
