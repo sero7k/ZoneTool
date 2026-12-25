@@ -514,7 +514,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		bool has_edges(const GfxConfig_Light& source, const std::vector<image_ray>& rays, const shape& light, const shape_image& image, const double nearest,
 			const double ambient) // between two texels on one surface
 		{
-			constexpr auto largest_step = 0.6; // stops
+			constexpr auto largest_step = 0.45; // stops
 			const auto get_error = [&](const std::uint32_t texel, const double depth) // against BO3
 			{
 				const auto& direction = rays[texel].direction;
@@ -574,10 +574,12 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			for (const auto& offset : receivers.offsets)
 			{
 				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1]};
-				const auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
+				auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
 				auto furthest = 0.0;
-				for (const auto& s : samples)
+				for (std::size_t i = 0; i < samples.size(); i++)
 				{
+					auto& s = samples[i];
+					s.weight = receivers.samples[i].in_air ? 0.0 : s.weight;
 					if (s.target > receivers.lit.threshold && s.cone_cos > widest_cone)
 					{
 						furthest = std::max(furthest, std::sqrt(s.distance_sq));
