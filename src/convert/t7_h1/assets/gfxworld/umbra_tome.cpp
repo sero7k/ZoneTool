@@ -54,23 +54,10 @@ namespace zonetool::t7::converter::h1::gfxworld
 				return result;
 			}
 
-			std::vector<std::array<float, 2>> corners;
-			for (const auto& entity : map_entities::parse(source.map_ents->entityString))
+			if (const auto area = map_entities::find_minimap_area(map_entities::parse(source.map_ents->entityString)))
 			{
-				const auto* origin = entity.is("targetname", "minimap_corner") ? entity.get("origin") : nullptr;
-				std::array<float, 2> corner{};
-				if (origin && std::sscanf(origin->data(), "%f %f", &corner[0], &corner[1]) == 2)
-				{
-					corners.emplace_back(corner);
-				}
-			}
-
-			if (corners.size() == 2)
-			{
-				for (auto axis = 0; axis < 2; axis++)
-				{
-					std::tie(result.mins[axis], result.maxs[axis]) = std::minmax(corners[0][axis], corners[1][axis]);
-				}
+				std::ranges::copy(area->mins, result.mins);
+				std::ranges::copy(area->maxs, result.maxs);
 			}
 
 			return result;
