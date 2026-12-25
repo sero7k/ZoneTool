@@ -1160,6 +1160,11 @@ namespace zonetool::t7
 			});
 		}
 
+		double sun_blockers::last_crossing(const double from[3], const double to[3]) const
+		{
+			return impl_->opaque->last_crossing(from, to, 1e-7, 1.0);
+		}
+
 		std::pair<int, std::uint32_t> sun_blockers::blocker(const double from[3], const double to[3], const std::uint32_t* ignore_model) const
 		{
 			const auto& d = *impl_;

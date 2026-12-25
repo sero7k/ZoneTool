@@ -14,6 +14,25 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 
 		std::unordered_map<int, std::optional<light_cookies::slice>> cookies;
 		std::unordered_map<int, std::string> light_defs;
+		std::string shape_def;
+
+		void dump_light_def(const std::string& name, const light_cookies::slice& picture)
+		{
+			stage::gfximage::dump_rgba(name, picture.width, picture.height, picture.rgba, DXGI_FORMAT_BC6H_UF16, target::TS_2D, false);
+
+			target::GfxImage white{};
+			white.name = "$white";
+			target::GfxImage image{};
+			image.name = name.data();
+			target::GfxLightDef def{};
+			def.name = name.data();
+			def.attenuation.image = &white; // physically based lights do not read it
+			def.attenuation.samplerState = target::SAMPLER_FILTER_LINEAR | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V;
+			def.cucoloris.image = &image;
+			def.cucoloris.samplerState = target::SAMPLER_FILTER_LINEAR | target::SAMPLER_MIPMAP_LINEAR;
+			target::gfx_light_def::dump(&def);
+			add_csv_row("image", white.name, true);
+		}
 
 		const std::string& get_light_def(const int index, const light_cookies::slice& cookie)
 		{
@@ -21,20 +40,7 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			if (inserted)
 			{
 				entry->second = std::format("light_cuc_{}_{}", filesystem::get_fastfile(), index);
-				stage::gfximage::dump_rgba(entry->second, cookie.width, cookie.height, cookie.rgba, DXGI_FORMAT_BC6H_UF16, target::TS_2D, false);
-
-				target::GfxImage white{};
-				white.name = "$white";
-				target::GfxImage image{};
-				image.name = entry->second.data();
-				target::GfxLightDef def{};
-				def.name = entry->second.data();
-				def.attenuation.image = &white; // physically based lights do not read it
-				def.attenuation.samplerState = target::SAMPLER_FILTER_LINEAR | target::SAMPLER_CLAMP_U | target::SAMPLER_CLAMP_V;
-				def.cucoloris.image = &image;
-				def.cucoloris.samplerState = target::SAMPLER_FILTER_LINEAR | target::SAMPLER_MIPMAP_LINEAR;
-				target::gfx_light_def::dump(&def);
-				add_csv_row("image", white.name, true);
+				dump_light_def(entry->second, cookie);
 			}
 
 			return entry->second;
@@ -98,8 +104,42 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		}
 	}
 
+	void project_shapes(const std::span<const shaped_light> lights) // on one picture, H1 holds 32 light defs (0x10B3C80)
+	{
+		if (lights.empty())
+		{
+			return;
+		}
+
+		constexpr auto size = light_shape::shape_image_size;
+		const auto columns = static_cast<std::uint32_t>(std::ceil(std::sqrt(static_cast<double>(lights.size()))));
+		light_cookies::slice picture{columns * size, columns * size, std::vector<float>(static_cast<std::size_t>(columns) * columns * size * size * 4)};
+		shape_def = std::format("light_shapes_{}", filesystem::get_fastfile());
+		for (auto i = 0u; i < lights.size(); i++)
+		{
+			const std::array place{i % columns, i / columns};
+			for (auto texel = 0u; texel < size * size; texel++)
+			{
+				const auto row = place[1] * size + texel / size;
+				const auto column = place[0] * size + texel % size;
+				std::fill_n(picture.rgba.begin() + (static_cast<std::size_t>(row) * picture.width + column) * 4, 3, lights[i].image->levels[texel]);
+			}
+
+			auto& light = *lights[i].light;
+			light.defName = shape_def.data();
+			for (auto axis = 0; axis < 2; axis++)
+			{
+				light.cucScaleVector[axis] = 1.0f / columns;
+				light.cucTransVector[axis] = (place[axis] + 0.5f) / columns - 0.5f;
+			}
+		}
+
+		dump_light_def(shape_def, picture);
+	}
+
 	void clear()
 	{
+		shape_def.clear();
 		cookies.clear();
 		light_defs.clear();
 	}

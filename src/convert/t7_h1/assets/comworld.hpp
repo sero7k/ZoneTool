@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../include.hpp"
+#include "comworld/light_shape.hpp"
 
 namespace zonetool::t7::converter::h1::comworld
 {
@@ -12,6 +12,7 @@ namespace zonetool::t7::converter::h1::comworld
 		std::string name;
 		std::vector<target::ComPrimaryLight> lights;
 		std::vector<const ComPrimaryLight*> projectors; // source of a light with an image
+		std::vector<std::optional<light_shape::shape_image>> shapes;
 		std::vector<target::ComPrimaryLightEnv> envs;
 		std::map<std::vector<std::uint16_t>, std::uint16_t> env_lookup;
 		std::vector<std::uint16_t> light_remap;

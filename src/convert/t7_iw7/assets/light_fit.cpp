@@ -901,6 +901,12 @@ namespace zonetool::t7
 			{
 				return this->view_samples(make_light(config), origin, casts_shadow, near_plane, receivers.samples);
 			}
+
+			double fitter::open_share(const vec3& from, const vec3& to) const
+			{
+				const auto crossing = blockers_ ? blockers_->last_crossing(to.data(), from.data()) : -1.0;
+				return crossing < 0.0 ? 1.0 : 1.0 - crossing;
+			}
 		}
 	}
 }

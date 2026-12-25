@@ -36,12 +36,26 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		double slope[2]; // tangent at the edge of the image, seen from the H1 light
 	};
 
+	struct shape_image // what the H1 formula needs to give BO3's light, up is the first row
+	{
+		std::vector<float> levels;
+		std::array<double, 3> origin;
+		std::array<double, 3> forward;
+		std::array<double, 3> right;
+		std::array<double, 3> up;
+		double tangent; // at the edge
+	};
+
 	struct converted_light
 	{
 		target::ComPrimaryLight light;
 		projection cone;
+		std::optional<shape_image> image;
 	};
 
+	constexpr auto shape_image_size = 128u;
+
+	double get_level(const shape_image& image, const std::array<double, 3>& position);
 	double get_level(const target::ComPrimaryLight& light, const std::array<double, 3>& position, const std::array<double, 3>& normal); // times its color
-	converted_light convert(const GfxConfig_Light& source, const iw7::light_fit::fitter& fitter, const iw7::light_cookies::slice* cookie);
+	converted_light convert(const GfxConfig_Light& source, const iw7::light_fit::fitter& fitter, const iw7::light_cookies::slice* cookie, bool is_projected);
 }

@@ -117,6 +117,7 @@ namespace zonetool::t7
 				light_receivers find_receivers(const GfxConfig_Light& light, const light_cookies::slice* cookie, double brightness) const;
 				std::vector<sample_view> view_receivers(const GfxConfig_Light& light, const light_receivers& receivers, const vec3& origin,
 					bool casts_shadow, double near_plane) const;
+				double open_share(const vec3& from, const vec3& to) const; // of the way up to the first surface
 
 			private:
 				std::vector<sample> sample_surfaces(const bo3_light& light, double brightness) const;
