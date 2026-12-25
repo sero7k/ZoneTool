@@ -20,6 +20,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 	struct map_features
 	{
 		std::string compass;
+		std::string compass_range;
 		scenes::scene_script scenes;
 		std::string submodels;
 		std::string emitters;

@@ -2281,7 +2281,7 @@ rotate_object()
 				const auto* type = SL_ConvertToString(note.type);
 				const auto* name = SL_ConvertToString(note.param1);
 				const auto* tag = SL_ConvertToString(note.param2);
-				if (!type || std::strcmp(type, "play fx") != 0 || !name || !tag)
+				if (!type || (std::strcmp(type, "play fx") != 0 && std::strcmp(type, "play unmanaged fx") != 0) || !name || !tag)
 				{
 					continue;
 				}

@@ -29,7 +29,7 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 			"getnodesinradius", "setenablenode", "linktraversal", "unlinktraversal", // of BO3 nodes, aipaths makes its own graph
 		};
 
-		const std::unordered_set<std::string> bo3_dvars{"compassmaxrange", "phys_buoyancy", "phys_ragdoll_buoyancy"};
+		const std::unordered_set<std::string> bo3_dvars{"phys_buoyancy", "phys_ragdoll_buoyancy"};
 
 		const std::unordered_set<std::string> bo3_settings // of modes and killstreaks that H1 does not have
 		{
@@ -322,6 +322,14 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 				{
 					this->events_.exploders.insert(std::get<std::string>(name));
 					return true;
+				}
+
+				if (call.name == "setdvar" && std::get<std::string>(name) == "compassmaxrange")
+				{
+					const auto range = call.argument(1);
+					this->events_.compass_range = std::holds_alternative<std::string>(range) ? std::get<std::string>(range)
+						: std::holds_alternative<float>(range) ? std::format("{:g}", std::get<float>(range)) : "";
+					return !this->events_.compass_range.empty();
 				}
 
 				return call.name == "setdvar" && bo3_dvars.contains(std::get<std::string>(name));

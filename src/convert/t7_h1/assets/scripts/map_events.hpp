@@ -35,6 +35,7 @@ namespace zonetool::t7::converter::h1::scripts::map_events
 		std::vector<script_trigger> out_of_bounds;
 		std::vector<trigger_sound> sounds;
 		std::set<std::string> exploders;
+		std::string compass_range;
 	};
 
 	const events& get(const map_source& source); // read once
