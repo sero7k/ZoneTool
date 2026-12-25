@@ -23,6 +23,9 @@ namespace zonetool::t7::converter::h1::effects
 	{
 		float scale; // BO3 light / H1 light of the sprites
 		float level; // BO3 light in H1 units
+		float worst; // the most that a sprite is too bright at one place
+		std::array<float, 3> worst_place;
+		float worst_level; // BO3 light there
 	};
 
 	std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place); // over its life

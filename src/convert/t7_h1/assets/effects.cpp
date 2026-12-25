@@ -174,7 +174,7 @@ namespace zonetool::t7::converter::h1::effects
 		{
 			const auto found = places.find({asset->name, variant});
 			const auto placed = lighting && found != places.end() && is_sprite(static_cast<FxElemType>(elem->elemType)) && elem->visSamples && elem->velSamples;
-			return placed ? lighting->match(elem, found->second) : light_match{ambient_light_scale, 0.0f};
+			return placed ? lighting->match(elem, found->second) : light_match{ambient_light_scale, 0.0f, 1.0f};
 		}
 
 		int effect_flags(const std::vector<target::FxElemDef>& elems)
@@ -223,6 +223,12 @@ namespace zonetool::t7::converter::h1::effects
 					}
 
 					const auto light = find_light(asset, variant, elem);
+					if (light.worst > 2.0f)
+					{
+						ZONETOOL_INFO("effect \"%s\": the light of element %d is up to %.1f times that of BO3 (%g), at %.0f %.0f %.0f, scale %g for %zu places", asset->name, index,
+							light.worst, light.worst_level, light.worst_place[0], light.worst_place[1], light.worst_place[2], light.scale, places.at({asset->name, variant}).size());
+					}
+
 					const auto converted = convert_element({asset, elem, index, light.scale, light.level, variant, copies, allocator}, kind == 0);
 					counts[kind] += static_cast<int>(converted.size());
 					elems.insert(elems.end(), converted.begin(), converted.end());
