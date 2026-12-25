@@ -16,7 +16,7 @@ namespace zonetool::t7::converter::h1::siege_props
 		using vec4 = std::array<float, 4>;
 
 		constexpr auto frames_per_second = 30.0f;
-		constexpr std::size_t max_anims = 80; // H1 has 127 for the map and the game (1.4 0x140078990)
+		constexpr std::size_t max_anims = 208; // H1 has 255 for the map and the game (1.15 0x90D50)
 
 		std::vector<std::unique_ptr<sway>> props;
 		std::vector<placed_sway> placed;
