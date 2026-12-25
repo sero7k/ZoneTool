@@ -61,9 +61,15 @@ namespace zonetool::t7::surface_shader
 			return result;
 		}
 
+		bool has_program(const MaterialPixelShader* shader)
+		{
+			return shader && shader->prog.loadDef.program && shader->prog.loadDef.programSize;
+		}
+
 		bool is_gbuffer(const MaterialTechnique* technique)
 		{
-			return technique && technique->name && std::string_view(technique->name).ends_with("gbuffer");
+			return technique && technique->name && std::string_view(technique->name).ends_with("gbuffer")
+				&& has_program(technique->drawMethods[0].pixelShader);
 		}
 
 		bool is_lit(const MaterialTechnique* technique)
@@ -72,18 +78,24 @@ namespace zonetool::t7::surface_shader
 			return name.substr(name.find('.') + 1) == "lit";
 		}
 
-		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
+		std::optional<std::uint32_t> find_technique(const MaterialTechniqueSet* techset, bool (*is_wanted)(const MaterialTechnique*), const std::uint32_t slot)
 		{
 			for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
 			{
-				const auto* shader = is_gbuffer(techset->techniques[i]) ? techset->techniques[i]->drawMethods[0].pixelShader : nullptr;
-				if (shader && shader->prog.loadDef.program && shader->prog.loadDef.programSize)
+				if (is_wanted(techset->techniques[i]))
 				{
-					return gbuffer_shader{shader, i};
+					return i;
 				}
 			}
 
-			return {};
+			return techset && techset->techniques[slot] ? std::optional(slot) : std::nullopt; // our own BO3 zones have other technique names
+		}
+
+		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
+		{
+			const auto technique = find_technique(techset, is_gbuffer, TECHNIQUE_GBUFFER);
+			const auto* shader = technique ? techset->techniques[*technique]->drawMethods[0].pixelShader : nullptr;
+			return has_program(shader) ? std::optional(gbuffer_shader{shader, *technique}) : std::nullopt;
 		}
 
 		std::string_view get_template(const MaterialTechniqueSet* techset)
@@ -195,25 +207,16 @@ namespace zonetool::t7::surface_shader
 	std::optional<forward_surface> find_forward(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
-		for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
+		const auto index = find_technique(techset, is_lit, TECHNIQUE_LIT);
+		const auto* technique = index ? techset->techniques[*index] : nullptr;
+		const auto* shader = technique && technique->stateMap ? technique->drawMethods[1].pixelShader : nullptr;
+		if (!has_program(shader))
 		{
-			const auto* technique = techset->techniques[i];
-			if (!is_lit(technique))
-			{
-				continue;
-			}
-
-			const auto* shader = technique->drawMethods[1].pixelShader;
-			if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
-			{
-				return {};
-			}
-
-			const auto& blend = technique->stateMap->blend[0];
-			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
-				(techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
+			return {};
 		}
 
-		return {};
+		const auto& blend = technique->stateMap->blend[0];
+		return forward_surface{shader, *index, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
+			(techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
 	}
 }

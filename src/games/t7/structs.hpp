@@ -880,6 +880,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSlot : uint
+	{
+		TECHNIQUE_GBUFFER = 3,
+		TECHNIQUE_LIT = 6,
+	};
+
 	enum MaterialTechniqueSetFlags : uint
 	{
 		TECHSET_FLAG_DEFERRED = 0x2,
