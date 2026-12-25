@@ -251,6 +251,51 @@ play_bump( trigger, alias )
 }
 )";
 
+		constexpr auto step_functions = R"(
+watch_steps( own, other )
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.step_trigger ) )
+            player thread play_steps( self, own, other );
+    }
+}
+
+play_steps( trigger, own, other )
+{
+    self endon( "disconnect" );
+    self.step_trigger = trigger;
+    last = self.origin;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( trigger ) )
+    {
+        wait( 0.05 );
+
+        if ( distance2dsquared( self.origin, last ) < 3600 )
+            continue;
+
+        last = self.origin;
+
+        if ( !self isonground() )
+            continue;
+
+        foreach ( player in level.players )
+        {
+            if ( player == self )
+                self playsoundtoplayer( own, player );
+            else if ( other != "" && !isbot( player ) )
+                self playsoundtoplayer( other, player );
+        }
+    }
+
+    self.step_trigger = undefined;
+}
+)";
+
 		constexpr auto out_of_bounds_functions = R"(
 watch_out_of_bounds()
 {
@@ -368,6 +413,42 @@ set_water_speed( slow )
 }
 )";
 
+		constexpr auto undertow_functions = R"(
+watch_undertow()
+{
+    level endon( "game_ended" );
+    parts = strtok( self.script_parameters, " " );
+    force = ( float( parts[0] ), float( parts[1] ), float( parts[2] ) );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.undertow ) )
+            player thread push_in_undertow( self, vectornormalize( force ), length( force ) );
+    }
+}
+
+push_in_undertow( volume, direction, speed )
+{
+    self endon( "disconnect" );
+    self.undertow = volume;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( volume ) )
+    {
+        velocity = self getvelocity();
+        missing = speed - vectordot( velocity, direction );
+
+        if ( missing > 0 && ispointinvolume( self.origin, volume ) )
+            self setvelocity( velocity + direction * min( missing, 2 * 0.05 * max( speed, 100 ) ) );
+
+        wait( 0.05 );
+    }
+
+    self.undertow = undefined;
+}
+)";
+
 		std::string make_switch(const std::string& name, const std::string& cases)
 		{
 			return std::format("\n{}()\n{{\n{}}}\n", name, cases.empty() ? "" : "    switch ( self.script_noteworthy )\n    {\n" + cases + "    }\n");
@@ -420,7 +501,7 @@ set_water_speed( slow )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
-				if (alias)
+				if (alias && !ent.is("targetname", "audio_step_trigger") && !ent.is("targetname", "audio_bump_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
@@ -559,6 +640,19 @@ set_water_speed( slow )
 			functions += bump_functions;
 		}
 
+		if (!features.steps.empty())
+		{
+			script += "\n    foreach ( ent in getentarray( \"audio_step_trigger\", \"targetname\" ) )\n    {\n";
+			for (const auto& step : features.steps)
+			{
+				script += std::format("        if ( isdefined( ent.script_label ) && ent.script_label == \"{}\" )\n            ent thread watch_steps( \"{}\", \"{}\" );\n",
+					step.label, step.own, step.other);
+			}
+
+			script += "    }\n";
+			functions += step_functions;
+		}
+
 		if (features.out_of_bounds)
 		{
 			script += make_threads(mapents::out_of_bounds_name, "watch_out_of_bounds()");
@@ -569,6 +663,12 @@ set_water_speed( slow )
 		{
 			script += make_threads(mapents::water_name, "watch_water()");
 			functions += water_functions;
+		}
+
+		if (features.undertow)
+		{
+			script += make_threads(mapents::undertow_name, "watch_undertow()");
+			functions += undertow_functions;
 		}
 
 		return script + "}\n" + functions;
