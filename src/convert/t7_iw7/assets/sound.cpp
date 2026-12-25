@@ -106,6 +106,10 @@ namespace zonetool::t7
 					}
 					banks->second.push_back(std::move(bank));
 				}
+				if (banks->second.empty())
+				{
+					ZONETOOL_WARNING("sound bank \"%s\" has no file in zone/snd/%s, its sounds have no audio", name.data(), language.data());
+				}
 				return banks->second;
 			}
 
