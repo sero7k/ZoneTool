@@ -293,7 +293,8 @@ namespace zonetool::convert::t7_h1
 		{
 			const auto _ = gsl::finally(clear);
 			map.zone = zone_name;
-			map.map = zone_name;
+			const auto* map_name = source::converter::iw7::option("h1_map_name");
+			map.map = map_name ? map_name : zone_name;
 			if (map.gfx_world)
 			{
 				target::material::use_map_probes();

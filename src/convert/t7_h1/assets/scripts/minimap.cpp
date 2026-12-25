@@ -45,7 +45,7 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 
 	std::string dump(const map_source& source)
 	{
-		const auto* image = find_picture(source.map);
+		const auto* image = find_picture(source.zone);
 		const auto pixels = picture::read(image);
 		if (!pixels)
 		{
