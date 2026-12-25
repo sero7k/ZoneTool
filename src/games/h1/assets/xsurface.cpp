@@ -141,6 +141,65 @@ namespace zonetool::h1
 		return ASSET_TYPE_XMODEL_SURFS;
 	}
 
+	std::size_t get_vertex_size(const XSurface& surface)
+	{
+		return (surface.flags & 8) != 0 ? sizeof(GfxPackedMotionVertex) : sizeof(GfxPackedVertex);
+	}
+
+	std::size_t get_blend_vert_size(const XSurface& surface)
+	{
+		auto size = 0;
+		for (auto i = 0; i < 8; i++)
+		{
+			size += (2 * i + 1) * surface.blendVertCounts[i];
+		}
+
+		return size;
+	}
+
+	template <typename T>
+	void share_array(T*& data, T* const& previous, const std::size_t size)
+	{
+		if (data && previous && size && !std::memcmp(data, previous, size))
+		{
+			data = previous;
+		}
+	}
+
+	void share_arrays(XSurface& surface, const XSurface& previous)
+	{
+		if (surface.vertCount != previous.vertCount || surface.triCount != previous.triCount
+			|| get_vertex_size(surface) != get_vertex_size(previous))
+		{
+			return;
+		}
+
+		share_array(surface.verts0.verts0, previous.verts0.verts0, get_vertex_size(surface) * surface.vertCount);
+		share_array(surface.triIndices, previous.triIndices, sizeof(Face) * surface.triCount);
+		share_array(surface.triIndices2, previous.triIndices2, sizeof(Face) * surface.triCount);
+		share_array(surface.unknown0, previous.unknown0, 16 * surface.vertCount);
+		share_array(surface.blendVertsTable, previous.blendVertsTable, 32 * surface.vertCount);
+		if (!std::memcmp(surface.blendVertCounts, previous.blendVertCounts, sizeof(surface.blendVertCounts)))
+		{
+			share_array(surface.blendVerts, previous.blendVerts, 2 * get_blend_vert_size(surface));
+		}
+	}
+
+	template <typename T>
+	void write_shared_stream(zone_buffer* buf, T* data, T** dest, const std::uint64_t alignment, const std::size_t size, const std::size_t count)
+	{
+		if (const auto written = buf->find_sub_buffer(data, size * count))
+		{
+			*dest = written;
+			return;
+		}
+
+		buf->align(alignment);
+		buf->insert_sub_buffer(data, count, size);
+		buf->write_stream(data, size, count);
+		buf->clear_pointer(dest);
+	}
+
 	void write_xsurface(zone_base* zone, zone_buffer* buf, XSurface* dest, XSurface* data)
 	{
 		dest->vb0 = nullptr;
@@ -158,31 +217,17 @@ namespace zonetool::h1
 
 		if (data->verts0.verts0)
 		{
-			buf->align(15);
-			if ((data->flags & 8) != 0)
-			{
-				buf->write(reinterpret_cast<GfxPackedMotionVertex*>(data->verts0.verts0), data->vertCount);
-			}
-			else
-			{
-				buf->write(reinterpret_cast<GfxPackedVertex*>(data->verts0.verts0), data->vertCount);
-			}
-
-			buf->clear_pointer(&dest->verts0.verts0);
+			write_shared_stream(buf, data->verts0.verts0, &dest->verts0.verts0, 15, get_vertex_size(*data), data->vertCount);
 		}
 
 		if (data->triIndices)
 		{
-			buf->align(15);
-			buf->write(data->triIndices, data->triCount);
-			buf->clear_pointer(&dest->triIndices);
+			write_shared_stream(buf, data->triIndices, &dest->triIndices, 15, sizeof(Face), data->triCount);
 		}
 
 		if (data->triIndices2)
 		{
-			buf->align(15);
-			buf->write(data->triIndices2, data->triCount);
-			buf->clear_pointer(&dest->triIndices2);
+			write_shared_stream(buf, data->triIndices2, &dest->triIndices2, 15, sizeof(Face), data->triCount);
 		}
 
 		if (data->rigidVertLists)
@@ -215,30 +260,17 @@ namespace zonetool::h1
 
 		if (data->unknown0)
 		{
-			buf->align(15);
-			buf->write_stream(data->unknown0, 16, data->vertCount);
-			buf->clear_pointer(&dest->unknown0);
+			write_shared_stream(buf, data->unknown0, &dest->unknown0, 15, 16, data->vertCount);
 		}
 
 		if (data->blendVerts)
 		{
-			buf->align(1);
-			buf->write_stream(data->blendVerts, 2, (data->blendVertCounts[0]
-				+ 3 * data->blendVertCounts[1]
-				+ 5 * data->blendVertCounts[2]
-				+ 7 * data->blendVertCounts[3]
-				+ 9 * data->blendVertCounts[4]
-				+ 11 * data->blendVertCounts[5]
-				+ 13 * data->blendVertCounts[6]
-				+ 15 * data->blendVertCounts[7]));
-			buf->clear_pointer(&dest->blendVerts);
+			write_shared_stream(buf, data->blendVerts, &dest->blendVerts, 1, 2, get_blend_vert_size(*data));
 		}
 
 		if (data->blendVertsTable)
 		{
-			buf->align(0);
-			buf->write_stream(data->blendVertsTable, 32, data->vertCount);
-			buf->clear_pointer(&dest->blendVertsTable);
+			write_shared_stream(buf, data->blendVertsTable, &dest->blendVertsTable, 0, 32, data->vertCount);
 		}
 
 		if (data->lmapUnwrap)
@@ -491,6 +523,11 @@ namespace zonetool::h1
 			dest->surfs = buf->write(data->surfs, data->numsurfs);
 			for (unsigned short surf = 0; surf < data->numsurfs; surf++)
 			{
+				for (unsigned short previous = 0; previous < surf; previous++)
+				{
+					share_arrays(data->surfs[surf], data->surfs[previous]);
+				}
+
 				write_xsurface(zone, buf, &dest->surfs[surf], &data->surfs[surf]);
 			}
 		}
