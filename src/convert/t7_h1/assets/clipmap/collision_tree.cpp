@@ -12,19 +12,23 @@ namespace zonetool::t7::converter::h1::clipmap
 		constexpr std::uint32_t segment_size = 1024;
 		constexpr std::uint32_t max_segment = 0xFF;
 
-		std::uint64_t get_morton_code(const vec3& vert)
+		void sort_by_place(const std::span<vec3> verts) // near verts get near indices
 		{
-			std::uint64_t code{};
-			for (auto axis = 0; axis < 3; axis++)
+			if (verts.size() <= 16)
 			{
-				const auto cell = static_cast<std::uint32_t>(std::clamp((vert[axis] + 131072.0f) / 4.0f, 0.0f, 65535.0f));
-				for (auto bit = 0; bit < 16; bit++)
-				{
-					code |= static_cast<std::uint64_t>(cell >> bit & 1) << (bit * 3 + axis);
-				}
+				return;
 			}
 
-			return code;
+			box bounds;
+			for (const auto& vert : verts)
+			{
+				bounds.include(vert);
+			}
+
+			const auto half = verts.size() / 2;
+			std::ranges::nth_element(verts, verts.begin() + half, {}, [axis = bounds.longest_axis()](const vec3& vert) { return vert[axis]; });
+			sort_by_place(verts.first(half));
+			sort_by_place(verts.subspan(half));
 		}
 
 		template <typename T>
@@ -81,21 +85,19 @@ namespace zonetool::t7::converter::h1::clipmap
 
 	void triangle_tree::add_verts(const std::vector<collision_triangle>& triangles)
 	{
-		std::vector<std::pair<std::uint64_t, vec3>> verts;
+		std::vector<vec3> verts;
 		for (const auto& triangle : triangles)
 		{
-			for (const auto& vert : triangle.verts)
-			{
-				verts.emplace_back(get_morton_code(vert), vert);
-			}
+			verts.insert(verts.end(), triangle.verts.begin(), triangle.verts.end());
 		}
 
 		std::ranges::sort(verts);
 		verts.erase(std::ranges::unique(verts).begin(), verts.end());
+		sort_by_place(verts);
 
 		auto& output = this->output_;
 		output.vert_lookup.clear();
-		for (const auto& [code, vert] : verts)
+		for (const auto& vert : verts)
 		{
 			output.vert_lookup.emplace(vert, static_cast<std::uint32_t>(output.verts.size()));
 			output.verts.push_back(vert);
@@ -123,10 +125,17 @@ namespace zonetool::t7::converter::h1::clipmap
 		auto base = get_base();
 		if (std::ranges::max(indices | std::views::values) - base > std::numeric_limits<std::uint16_t>::max())
 		{
+			const auto end = output.verts.size() + indices.size();
 			for (auto& [vert, index] : indices)
 			{
-				index = static_cast<std::uint32_t>(output.verts.size());
-				output.verts.push_back(vert);
+				const auto [copy, added] = this->copies_.try_emplace(vert, static_cast<std::uint32_t>(output.verts.size()));
+				if (added || end - copy->second / segment_size * segment_size > std::numeric_limits<std::uint16_t>::max())
+				{
+					copy->second = static_cast<std::uint32_t>(output.verts.size());
+					output.verts.push_back(vert);
+				}
+
+				index = copy->second;
 			}
 
 			base = get_base();

@@ -259,6 +259,15 @@ namespace zonetool::t7::converter::h1::glass
 			add_piece(build, *pane, entry->second);
 		}
 
+		for (const auto& pane : get_panes(source))
+		{
+			if (!is_convertible(pane))
+			{
+				ZONETOOL_WARNING("glass: the pane at %g %g %g is left out, material \"%s\", %u verts", pane.center[0], pane.center[1], pane.center[2],
+					pane.def && pane.def->material ? pane.def->material->name : "", pane.vertCount);
+			}
+		}
+
 		const auto name = bsp_name(source);
 		dump_fx_world(name, build, allocator);
 		dump_glass_world(name, build.pieces.size(), allocator);

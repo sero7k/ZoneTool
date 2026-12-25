@@ -36,6 +36,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		const std::vector<shared::collision_material>& materials_;
 		shared::collision_output output_;
+		std::map<shared::vec3, std::uint32_t> copies_; // verts that a partition could not reach
 	};
 
 	void write_static_models(const std::vector<placed_collision_model>& models, target::ClipInfo& info, utils::memory::allocator& allocator);
