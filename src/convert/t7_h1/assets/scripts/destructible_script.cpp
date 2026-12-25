@@ -263,7 +263,7 @@ blast( attacker, radius, inner, outer )
         radiusdamage( origin, radius, inner, outer );
 
     physicsexplosionsphere( origin, radius, radius / 2, 1 );
-    self damage_piece( 0, 10000, attacker );
+    self damage_piece( 0, 10000, attacker, undefined, undefined, -1, 1 );
 }
 
 launch_piece( model, bone, direction, point )

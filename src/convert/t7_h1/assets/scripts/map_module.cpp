@@ -20,7 +20,7 @@ namespace zonetool::t7::converter::h1::scripts::map_module
 
 	const map_module* find(const map_source& source)
 	{
-		const std::array modules{&nuketown_x};
+		const std::array modules{&metro, &mountain, &nuketown_x};
 		const auto found = std::ranges::find_if(modules, [&](const map_module* module) { return has_script(source, module->script); });
 		return found == modules.end() ? nullptr : *found;
 	}
