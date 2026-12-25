@@ -798,7 +798,7 @@ namespace zonetool::t9::converter::t7::fx
 		for (auto i = 0u; asset && asset->effects && i < asset->effectCount; i++)
 		{
 			const auto& source = asset->effects[i];
-			if (source.targetCount && std::none_of(source.targets, source.targets + source.targetCount, [&map_name](const auto& target)
+			if (source.targetCount && std::none_of(source.targets, source.targets + (source.targets ? source.targetCount : 0), [&map_name](const auto& target)
 				{ return target.name && map_rules::is_started_exploder(map_name, target.name); }))
 			{
 				waiting++; // TODO: exploders
