@@ -3454,6 +3454,7 @@ namespace zonetool::t7
 		WEAPCLASS_PISTOL = 4,
 		WEAPCLASS_GRENADE = 5,
 		WEAPCLASS_ROCKETLAUNCHER = 6,
+		WEAPCLASS_PISTOL_SPREAD = 13,
 	};
 
 	enum playerAnimType_t : std::int32_t

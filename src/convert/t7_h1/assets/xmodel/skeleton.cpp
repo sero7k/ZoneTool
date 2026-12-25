@@ -303,28 +303,36 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 	{
 		const auto count = new_asset->numBones;
 		const auto total = count + part->numBones;
-		if (part->numRootBones != 1 || total > max_bones)
+		const auto roots = static_cast<std::size_t>(part->numRootBones);
+		if ((roots != 1 && state != shown::always) || total > max_bones)
 		{
 			throw std::runtime_error(std::format("\"{}\" has {} root bones and makes {} bones, H1 allows {}", part->name, part->numRootBones, total, max_bones));
 		}
 
-		const auto rotation = get_rotation(place.angles);
-		const target::XModelAngle angles{QuatInt16::ToInt16(rotation.v[0]), QuatInt16::ToInt16(rotation.v[1]), QuatInt16::ToInt16(rotation.v[2]), QuatInt16::ToInt16(rotation.v[3])};
+		const bone_rig::transform own_place{get_rotation(place.angles), {place.position[0], place.position[1], place.position[2]}};
 		const auto offset = state == shown::ads ? hidden_distance : 0.0f; // the ADS anims move it back
-		const target::XModelTagPos position{place.position[0] - offset, place.position[1], place.position[2]};
-		const auto distance = static_cast<unsigned char>(count - parent);
+		std::vector<unsigned char> distances;
+		std::vector<target::XModelAngle> angles;
+		std::vector<target::XModelTagPos> positions;
+		for (auto i = 0u; i < roots; i++)
+		{
+			const auto root = i == 0 ? own_place : bone_rig::compose(own_place, get_transform(part->baseMat[i]));
+			distances.emplace_back(static_cast<unsigned char>(count + i - parent));
+			angles.push_back({QuatInt16::ToInt16(root.rotation.v[0]), QuatInt16::ToInt16(root.rotation.v[1]), QuatInt16::ToInt16(root.rotation.v[2]), QuatInt16::ToInt16(root.rotation.v[3])});
+			positions.push_back({root.position.v[0] - offset, root.position.v[1], root.position.v[2]});
+		}
 
 		const auto children = static_cast<std::size_t>(count - new_asset->numRootBones);
-		const auto part_children = static_cast<std::size_t>(part->numBones - 1);
-		append(new_asset->parentList, children, &distance, 1, allocator);
-		append(new_asset->parentList, children + 1, part->parentList, part_children, allocator);
-		append(new_asset->tagAngles, children, &angles, 1, allocator);
-		append(new_asset->tagAngles, children + 1, part->tagAngles, part_children, allocator);
-		append(new_asset->tagPositions, children, &position, 1, allocator);
-		append(new_asset->tagPositions, children + 1, part->tagPositions, part_children, allocator);
+		const auto part_children = part->numBones - roots;
+		append(new_asset->parentList, children, distances.data(), roots, allocator);
+		append(new_asset->parentList, children + roots, part->parentList, part_children, allocator);
+		append(new_asset->tagAngles, children, angles.data(), roots, allocator);
+		append(new_asset->tagAngles, children + roots, part->tagAngles, part_children, allocator);
+		append(new_asset->tagPositions, children, positions.data(), roots, allocator);
+		append(new_asset->tagPositions, children + roots, part->tagPositions, part_children, allocator);
 		append(new_asset->boneNames, count, part->boneNames, part->numBones, allocator);
 		append(new_asset->partClassification, count, part->partClassification, part->numBones, allocator);
-		const auto placed = bone_rig::compose(get_transform(new_asset->baseMat[parent]), {rotation, {place.position[0], place.position[1], place.position[2]}});
+		const auto placed = bone_rig::compose(get_transform(new_asset->baseMat[parent]), own_place);
 		append(new_asset->baseMat, count, part->baseMat, part->numBones, allocator);
 		for (auto i = static_cast<int>(count); i < total; i++)
 		{

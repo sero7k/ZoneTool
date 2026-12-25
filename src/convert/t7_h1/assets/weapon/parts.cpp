@@ -23,6 +23,7 @@ namespace zonetool::t7::converter::h1::weapon
 		constexpr class_values smg{target::WEAPCLASS_SMG, target::PLAYERANIMTYPE_SMG, "sml", "melee_swing_small", "weapon_heavy", "", 300, 0.395f};
 		constexpr class_values spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 500, 0.435f};
 		constexpr class_values pistol{target::WEAPCLASS_PISTOL, target::PLAYERANIMTYPE_PISTOL, "handgun", "melee_swing_small", "weapon_light", "_pistol", 150, 0.335f};
+		constexpr class_values pistol_spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_PISTOL, "handgun", "melee_swing_small", "weapon_light", "_pistol", 150, 0.435f};
 
 		struct anim_slot
 		{
@@ -175,6 +176,7 @@ namespace zonetool::t7::converter::h1::weapon
 		case WEAPCLASS_SMG: return smg;
 		case WEAPCLASS_SPREAD: return spread;
 		case WEAPCLASS_PISTOL: return pistol;
+		case WEAPCLASS_PISTOL_SPREAD: return pistol_spread;
 		case WEAPCLASS_RIFLE: return def->playerAnimType == PLAYERANIMTYPE_SNIPER ? sniper : rifle;
 		default: throw std::runtime_error(std::format("weapon class {} is not supported", static_cast<int>(def->weaponClass)));
 		}
