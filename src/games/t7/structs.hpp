@@ -2438,7 +2438,7 @@ namespace zonetool::t7
 		scr_string_t key;
 		scr_string_t value;
 		ScriptBundleValueType type;
-		char unknownC[4];
+		int number; // SCRIPTBUNDLE_VALUE_INT, 0 drops the key (sub_140160CC0)
 		ScriptBundleValue asset;
 	};
 
