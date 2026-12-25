@@ -802,13 +802,14 @@ namespace
 	{
 		if (argc < 9)
 		{
-			std::printf("usage: umbra-tomegen query <scene> <tome> x y z yaw pitch [--fov deg] [--jobs N] [--threshold D]\n");
+			std::printf("usage: umbra-tomegen query <scene> <tome> x y z yaw pitch [--fov deg] [--jobs N] [--threshold D] [--repeat N]\n");
 			return 2;
 		}
 
 		float eye[3] = { static_cast<float>(std::atof(argv[4])), static_cast<float>(std::atof(argv[5])), static_cast<float>(std::atof(argv[6])) };
 		const auto yaw = static_cast<float>(std::atof(argv[7])) * 3.14159265f / 180.0f;
 		const auto pitch = static_cast<float>(std::atof(argv[8])) * 3.14159265f / 180.0f;
+		auto repeat = 0;
 		float fov_deg = 65.0f;
 		int jobs = 4;
 		float threshold = 256.0f;
@@ -817,6 +818,7 @@ namespace
 			if (!std::strcmp(argv[i], "--fov") && i + 1 < argc) fov_deg = static_cast<float>(std::atof(argv[++i]));
 			else if (!std::strcmp(argv[i], "--jobs") && i + 1 < argc) jobs = std::max(1, std::atoi(argv[++i]));
 			else if (!std::strcmp(argv[i], "--threshold") && i + 1 < argc) threshold = static_cast<float>(std::atof(argv[++i]));
+			else if (!std::strcmp(argv[i], "--repeat") && i + 1 < argc) repeat = std::atoi(argv[++i]);
 		}
 
 		loaded_scene scene;
@@ -861,6 +863,19 @@ namespace
 			}
 			for (std::size_t w = 0; w < mask.size(); w++) mask[w] |= job_mask[w];
 		}
+		if (repeat > 0)
+		{
+			const auto started = std::chrono::steady_clock::now();
+			for (auto run = 0; run < repeat; run++)
+			{
+				Umbra::Visibility visibility;
+				visibility.setOutputObjectMask(job_mask.data());
+				query.queryPortalVisibility(0, visibility, camera, 0.0f, threshold);
+			}
+
+			std::printf("query time %.3f ms\n", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count() / repeat);
+		}
+
 		for (int job = 1; job < jobs; job++)
 		{
 			buffers[0].combine(buffers[job]);
