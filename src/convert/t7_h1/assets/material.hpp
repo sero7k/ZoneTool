@@ -28,7 +28,7 @@ namespace zonetool::t7::converter::h1::material
 	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler);
 	bool is_srgb_image(const MaterialTextureDef* def);
 	std::string use(const Material* asset, const std::string& name, bool model);
-	void add_decal_layer(const Material* asset);
+	void add_decal_layers(std::span<const Material* const> materials); // that can lie on each other
 	bool dump(const Material* asset, const std::string& name, bool model);
 	void finish();
 	void clear();
