@@ -70,7 +70,12 @@ namespace zonetool::t7::converter::h1::weapon
 			case IMPACT_TYPE_BULLET_AP: return target::IMPACT_TYPE_BULLET_AP;
 			case IMPACT_TYPE_BULLET_EXPLODE: return target::IMPACT_TYPE_BULLET_EXPLODE;
 			case IMPACT_TYPE_SHOTGUN: return target::IMPACT_TYPE_SHOTGUN;
-			case IMPACT_TYPE_SHOTGUN_EXPLODE: return target::IMPACT_TYPE_SHOTGUN_EXPLODE;
+			case IMPACT_TYPE_GRENADE_BOUNCE: return target::IMPACT_TYPE_GRENADE_BOUNCE;
+			case IMPACT_TYPE_GRENADE_EXPLODE:
+			case IMPACT_TYPE_RIFLE_GRENADE: return target::IMPACT_TYPE_GRENADE_EXPLODE;
+			case IMPACT_TYPE_ROCKET_EXPLODE:
+			case IMPACT_TYPE_ROCKET_EXPLODE_XTREME: return target::IMPACT_TYPE_ROCKET_EXPLODE;
+			case IMPACT_TYPE_PROJECTILE_DUD: return target::IMPACT_TYPE_PROJECTILE_DUD;
 			default: return target::IMPACT_TYPE_NONE;
 			}
 		}
@@ -188,6 +193,53 @@ namespace zonetool::t7::converter::h1::weapon
 			CONVERT_EFFECT(worldLastShotEjectEffect);
 #undef CONVERT_EFFECT
 			result->tracerType = convert_tracer(def->tracerType, allocator);
+		}
+
+		target::weapProjExposion_t convert_explosion_type(const int type)
+		{
+			switch (type)
+			{
+			case 1: return target::WEAPPROJEXP_GRENADE;
+			case 2: return target::WEAPPROJEXP_ROCKET;
+			default: return target::WEAPPROJEXP_NONE;
+			}
+		}
+
+		void convert_projectile(const WeaponDef* def, target::WeaponDef* result, utils::memory::allocator& allocator)
+		{
+			if (def->requireLockonToFire)
+			{
+				throw std::runtime_error("it fires at locked targets only");
+			}
+
+			const auto model = [&](const XModel* asset) { return asset ? convert_model(asset, allocator) : nullptr; };
+			result->weapType = target::WEAPTYPE_PROJECTILE;
+			result->projectileModel = model(def->projectileModel);
+			result->rocketModel = model(def->rocketModel);
+			result->projExplosion = convert_explosion_type(def->projExplosionType);
+			result->explosionRadius = def->explosionRadius;
+			result->explosionRadiusMin = def->explosionRadiusMin;
+			result->explosionInnerDamage = def->explosionInnerDamage;
+			result->explosionOuterDamage = def->explosionOuterDamage;
+			result->projectileSpeed = def->projectileSpeed;
+			result->projectileSpeedUp = def->projectileSpeedUp;
+			result->projectileSpeedForward = def->projectileSpeedForward;
+			result->projectileActivateDist = def->projectileActivateDist;
+			result->projectileCurvature = def->projectileCurvature;
+			result->projIgnitionDelay = def->projIgnitionDelay;
+			result->projImpactExplode = def->projImpactExplode;
+			result->projExplosionEffectForceNormalUp = def->projExplosionEffectForceNormalUp;
+			result->projLifetime = 5.0f; // stock RPG
+			result->explodeCount = 1;
+			std::ranges::fill(result->projectileColor, 1.0f);
+			result->projTrailEffect = convert_effect(def->projTrailEffect, allocator);
+			result->projExplosionEffect = convert_effect(def->projExplosionEffect, allocator);
+			result->projDudEffect = convert_effect(def->projDudEffect, allocator);
+			result->projIgnitionEffect = convert_effect(def->projIgnitionEffect, allocator);
+			result->projExplosionSound = convert_sound(def->projExplosionSound, allocator);
+			result->projDudSound = convert_sound(def->projDudSound, allocator);
+			result->projIgnitionSound = convert_sound(def->projIgnitionSound, allocator);
+			result->projectileSound = convert_sound(def->projectileSound, allocator);
 		}
 
 		void convert_notetracks(const char* name, const std::vector<std::string>& sounds, target::WeaponDef* result, utils::memory::allocator& allocator)
@@ -539,12 +591,17 @@ namespace zonetool::t7::converter::h1::weapon
 			convert_damage(def, result, allocator);
 			convert_sounds(def, values, result, allocator);
 			convert_effects(def, result, allocator);
+			if (def->weaponType == WEAPTYPE_PROJECTILE)
+			{
+				convert_projectile(def, result, allocator);
+			}
+
 			return result;
 		}
 
 		void dump(const WeaponVariantDef* asset)
 		{
-			if (asset->weapDef->weaponType != WEAPTYPE_BULLET)
+			if (asset->weapDef->weaponType != WEAPTYPE_BULLET && asset->weapDef->weaponType != WEAPTYPE_PROJECTILE)
 			{
 				throw std::runtime_error(std::format("weapon type {} is not supported", static_cast<int>(asset->weapDef->weaponType)));
 			}
@@ -575,7 +632,7 @@ namespace zonetool::t7::converter::h1::weapon
 			std::map<std::string, std::string> strings;
 			for (const auto& name : names)
 			{
-				const auto* entry = name.empty() ? nullptr : stage::find_asset<LocalizeEntry>(ASSET_TYPE_LOCALIZE_ENTRY, name.data());
+				const auto* entry = name.empty() ? nullptr : stage::find_asset<LocalizeEntry>(ASSET_TYPE_LOCALIZE_ENTRY, utils::string::to_upper(name).data());
 				if (entry && entry->value)
 				{
 					strings.emplace(name, entry->value);
