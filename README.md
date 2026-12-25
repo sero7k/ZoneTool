@@ -11,7 +11,13 @@ Each arrow is one `--target` port. You can "chain" port stuff, so a IW7 map can 
 
 ![x64-zt conversion graph](.github/assets/conversion.svg)
 
-Some routes are in work on their own branches and are not on `main` yet: T9 → T7 on [`t9-t7`](https://github.com/sero7k/ZoneTool/tree/t9-t7), T7 → H1 and T10 → SAT on [`t7-iw7-h1-shoothouse`](https://github.com/sero7k/ZoneTool/tree/t7-iw7-h1-shoothouse).
+### Compatibility
+
+What each route converts. The dot shows how far the route is, as in the graph.
+
+![x64-zt compatibility by route and asset](.github/assets/compatibility.svg)
+
+Some routes are in work on their own branches and are not on `main` yet: T9 → T7 on [`t9-t7`](https://github.com/sero7k/ZoneTool/tree/t9-t7), T7 → H1 and T10 → SAT on [`direct/all`](https://github.com/sero7k/ZoneTool/tree/direct/all). T7 → H1 converts directly, without a step through IW7.
 
 The [x64-zt documentation](https://docs.auroramod.dev/x64-zt#game-conversion-support) has more information about asset conversion.
 
