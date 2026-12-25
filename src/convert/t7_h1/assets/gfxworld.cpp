@@ -361,7 +361,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			for (auto i = 0u; i < world->surfaceCount; i++)
 			{
 				const auto& source = build.surfaces[i];
-				dpvs.surfacesBounds[i].bounds = get_bounds(source);
+				dpvs.surfacesBounds[i] = get_surface_bounds(source);
 
 				auto& surface = dpvs.surfaces[i];
 				surface.material = get_material(build, source.material, materials);
