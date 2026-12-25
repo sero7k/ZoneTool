@@ -139,6 +139,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		const auto* world = build.source.gfx_world;
 		const auto waters = find_water_models(build.source);
 		auto water_surfaces = 0u;
+		auto lost_surfaces = 0u;
 		for (auto model = 0; model < world->modelCount; model++)
 		{
 			const auto& brush = world->models[model];
@@ -153,6 +154,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto& source = world->dpvs.surfaces[index];
 				if (!source.material || !source.tris.triCount)
 				{
+					lost_surfaces += source.tris.triCount ? 1u : 0u;
 					continue;
 				}
 
@@ -170,6 +172,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 				}
 				build.surfaces.emplace_back(std::move(surface));
 			}
+		}
+
+		if (lost_surfaces)
+		{
+			ZONETOOL_WARNING("GfxWorld \"%s\": %u surfaces have no material and are left out", world->name, lost_surfaces);
 		}
 
 		if (!waters.empty())
