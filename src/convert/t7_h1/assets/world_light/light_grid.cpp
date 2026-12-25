@@ -70,7 +70,7 @@ namespace zonetool::t7::converter::h1::world_light
 		float get_light_reach(const std::uint16_t index, const target::ComPrimaryLight& light, const vector3& position)
 		{
 			const auto to_light = normalize(to_vector(light.origin) - position);
-			return surface_lights::get_level(light, position, to_light) * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
+			return surface_lights::get_level(light, position, to_light) * get_luminance(to_vector(light.color)) * comworld::get_image_level(index, {position.x, position.y, position.z});
 		}
 
 		std::vector<std::uint16_t> find_lights(const target::ComWorld* com_world, const light_scene& scene, const vector3& position)
@@ -334,7 +334,7 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			color = to_palette(sum);
-			model.lighting.ambientLightingInfo.primaryLightWeight = !model.sees_sun ? 1.0f : facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
+			model.lighting.ambientLightingInfo.primaryLightWeight = !model.sees_sun ? model.light_visibility : facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
 		}
 
 		void light_models(gfxworld::world_build& build, const light_scene& scene, light_palette& palette)

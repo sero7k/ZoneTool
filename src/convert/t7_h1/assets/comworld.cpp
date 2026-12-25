@@ -161,7 +161,8 @@ namespace zonetool::t7::converter::h1::comworld
 			converted.lights[1] = comworld::convert_sun(source.gfx_world);
 			std::vector<const GfxConfig_Light*> configs;
 			std::vector<const iw7::light_cookies::slice*> cookies;
-			converted.image_brightness.assign(converted.lights.size(), 1.0f);
+			converted.projectors.assign(converted.lights.size(), nullptr);
+			converted.gfx_world = source.gfx_world;
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
 				const auto& light = source.com_world->primaryLights[selected[i]];
@@ -172,7 +173,7 @@ namespace zonetool::t7::converter::h1::comworld
 				cookies.push_back(is_projected ? nullptr : cookie);
 				if (is_projected)
 				{
-					converted.image_brightness[first_local_light + i] = static_cast<float>(iw7::light_cookies::mean_luminance(*cookie));
+					converted.projectors[first_local_light + i] = &light;
 				}
 			}
 
@@ -255,9 +256,10 @@ namespace zonetool::t7::converter::h1::comworld
 		return converted.light_remap[source_light];
 	}
 
-	float get_image_brightness(const std::uint16_t light)
+	float get_image_level(const std::uint16_t light, const std::array<double, 3>& position)
 	{
-		return converted.image_brightness[light];
+		const auto* source = converted.projectors[light];
+		return source ? light_projector::get_level(converted.gfx_world, *source, position) : 1.0f;
 	}
 
 	void dump(const map_source& source)

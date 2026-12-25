@@ -39,6 +39,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		target::GfxStaticModelLighting lighting;
 		bool sees_sun{true};
 		std::vector<std::uint16_t> lights;
+		float light_visibility{1.0f}; // share of their light that arrives
 	};
 
 	struct lightmap

@@ -72,7 +72,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 					continue;
 				}
 
-				const auto color = to_vector(light.color) * comworld::get_image_brightness(index);
+				const auto color = to_vector(light.color) * comworld::get_image_level(index, {point.position.x, point.position.y, point.position.z});
 				for (auto i = 0u; i < fit_count; i++)
 				{
 					result[i] = result[i] + color * surface_lights::get_level(light, point.position, normals[i]);
@@ -220,7 +220,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 					const auto& surface = surfaces[triangle.surface];
 					if (!surface.sees_sun)
 					{
-						const auto visible = surface_lights::get_visibility(surface.lights, scene, world, position, triangle.normal);
+						const auto visible = surface_lights::get_visibility(surface.lights, scene, world, position, triangle.normal, surface.transmits_light);
 						image->GetPixels()[static_cast<std::size_t>(sample.y) * width + sample.x] = static_cast<std::uint8_t>(visible * 255.0f + 0.5f);
 						continue;
 					}

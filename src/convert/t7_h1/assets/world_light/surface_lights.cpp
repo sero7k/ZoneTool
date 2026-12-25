@@ -101,8 +101,10 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				&& std::ranges::any_of(subdivide(triangle), [&](const corners& part) { return sees_sun(scene, part, normal); });
 		}
 
-		light_amount measure(const target::ComPrimaryLight& light, const light_scene& scene, const corners& triangle, const vector3& normal)
+		light_amount measure(const target::ComWorld* world, const std::uint16_t index, const light_scene& scene, const corners& triangle,
+			const vector3& normal, const bool is_transmitting)
 		{
+			const auto& light = world->primaryLights[index];
 			if (!gfxworld::reaches(light, get_bounds(triangle)))
 			{
 				return {};
@@ -111,13 +113,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			const auto center = (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f);
 			if (get_longest_side(triangle) <= std::max(8.0f, length(center - to_vector(light.origin)) * 0.25f))
 			{
-				const auto level = get_level(light, center, normal);
-				if (level <= 0.0f || is_shadowed(light, scene, center, normal))
-				{
-					return {};
-				}
-
-				const auto amount = level * length(cross(triangle[1] - triangle[0], triangle[2] - triangle[0])) * 0.5f;
+				const auto amount = get_visible_level(world, index, scene, center, normal, is_transmitting) * length(cross(triangle[1] - triangle[0], triangle[2] - triangle[0])) * 0.5f;
 				const auto in_sun = dot(normal, scene.sun_direction()) > 0.0f && scene.sees_sun(center, normal);
 				return {amount, in_sun ? amount : 0.0f};
 			}
@@ -125,7 +121,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			light_amount result{};
 			for (const auto& part : subdivide(triangle))
 			{
-				const auto amount = measure(light, scene, part, normal);
+				const auto amount = measure(world, index, scene, part, normal, is_transmitting);
 				result.total += amount.total;
 				result.in_sun += amount.in_sun;
 			}
@@ -155,12 +151,11 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				lit.sees_sun = scene.has_sun() && (sees_sun(scene, triangle, normal) || (surface.transmits_light && sees_sun(scene, triangle, normal * -1.0f)));
 				for (const auto light : reaching)
 				{
-					const auto brightness = get_luminance(to_vector(world->primaryLights[light].color)) * comworld::get_image_brightness(light);
-					const auto amount = measure(world->primaryLights[light], scene, triangle, normal);
+					const auto amount = measure(world, light, scene, triangle, normal, surface.transmits_light);
 					if (amount.total > 0.0f)
 					{
 						const auto is_drawn = !lit.sees_sun || amount.in_sun >= amount.total * 0.9f; // lights without a shadow map use the sun visibility
-						(is_drawn ? lit.lights : lit.baked).emplace(light, amount.total * brightness);
+						(is_drawn ? lit.lights : lit.baked).emplace(light, amount.total);
 					}
 				}
 			}
@@ -311,22 +306,38 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
-		void find_transmitting(std::vector<gfxworld::world_surface>& surfaces)
+		std::unordered_map<const XModel*, bool> find_transmitting(gfxworld::world_build& build) // also marks the surfaces
 		{
 			std::unordered_map<const Material*, bool> materials;
-			for (auto& surface : surfaces)
+			const auto is_transmitting = [&](const Material* material)
 			{
-				const auto [entry, is_new] = materials.try_emplace(surface.source_material, false);
-				if (is_new && surface.source_material)
+				const auto [entry, is_new] = materials.try_emplace(material, false);
+				if (is_new && material)
 				{
-					entry->second = iw7::world_material::bake::writes_backlit(surface.source_material);
+					entry->second = iw7::world_material::bake::writes_backlit(material);
 				}
 
-				surface.transmits_light = entry->second;
+				return entry->second;
+			};
+			for (auto& surface : build.surfaces)
+			{
+				surface.transmits_light = is_transmitting(surface.source_material);
 			}
+
+			std::unordered_map<const XModel*, bool> models;
+			for (const auto& model : build.models)
+			{
+				if (const auto [entry, is_new] = models.try_emplace(model.model, false); is_new)
+				{
+					const auto meshes = iw7::xmodel::lod_meshes(model.model);
+					entry->second = !meshes.empty() && std::ranges::any_of(meshes.front().second, is_transmitting);
+				}
+			}
+
+			return models;
 		}
 
-		void light_model(const target::ComWorld* world, const light_scene& scene, gfxworld::placed_model& model)
+		void light_model(const target::ComWorld* world, const light_scene& scene, const bool is_transmitting, gfxworld::placed_model& model)
 		{
 			constexpr auto sample_count = 128u;
 			const auto reaching = find_reaching(world, model.bounds);
@@ -344,6 +355,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			std::vector<std::array<float, 6>> vertices;
 			iw7::xmodel_mesh::model_space_vertices(meshes.front().first, vertices);
 			light_amounts amounts;
+			light_amounts unblocked;
 			auto sun_amount = 0.0f;
 			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1)
 			{
@@ -356,11 +368,17 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 
 				for (const auto index : reaching)
 				{
-					const auto& light = world->primaryLights[index];
-					const auto level = get_level(light, position, normal);
-					if (level > 0.0f && !is_shadowed(light, scene, position, normal))
+					const auto amount = get_visible_level(world, index, scene, position, normal, is_transmitting);
+					if (amount > 0.0f)
 					{
-						amounts[index] += level * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
+						amounts[index] += amount;
+					}
+
+					const auto& light = world->primaryLights[index];
+					const auto level = get_level(light, position, normal) + (is_transmitting ? get_level(light, position, normal * -1.0f) : 0.0f);
+					if (level > 0.0f)
+					{
+						unblocked[index] += level * get_luminance(to_vector(light.color));
 					}
 				}
 			}
@@ -369,6 +387,15 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			const auto local_amount = std::accumulate(amounts.begin(), amounts.end(), 0.0f, [](const float sum, const auto& amount) { return sum + amount.second; });
 			model.sees_sun = sun_amount >= local_amount; // one visibility for all lights without a shadow map
 			model.lights.resize(std::min(model.lights.size(), model.sees_sun ? max_lights_in_sun : max_lights_in_sun + 1));
+			auto visible = 0.0f;
+			auto all = 0.0f;
+			for (const auto index : model.lights)
+			{
+				visible += amounts.at(index);
+				all += unblocked.at(index);
+			}
+
+			model.light_visibility = all > 0.0f ? std::min(visible / all, 1.0f) : 1.0f;
 		}
 	}
 
@@ -384,20 +411,34 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		return light.canUseShadowMap && scene.is_blocked(start, origin + normalize(start - origin)); // near plane of the shadow map
 	}
 
+	float get_visible_level(const target::ComWorld* world, const std::uint16_t index, const light_scene& scene, const vector3& position,
+		const vector3& normal, const bool is_transmitting)
+	{
+		const auto& light = world->primaryLights[index];
+		const auto front = get_level(light, position, normal);
+		const auto back = is_transmitting && front <= 0.0f ? get_level(light, position, normal * -1.0f) : 0.0f;
+		if (front + back <= 0.0f || is_shadowed(light, scene, position, front > 0.0f ? normal : normal * -1.0f))
+		{
+			return 0.0f;
+		}
+
+		return (front + back) * get_luminance(to_vector(light.color)) * comworld::get_image_level(index, to_double(position));
+	}
+
 	float get_visibility(const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world, const vector3& position,
-		const vector3& normal)
+		const vector3& normal, const bool is_transmitting)
 	{
 		auto visible = 0.0f;
 		auto all = 0.0f;
 		for (const auto index : lights)
 		{
 			const auto& light = world->primaryLights[index];
-			const auto level = get_level(light, position, normal) * get_luminance(to_vector(light.color));
-			all += level;
-			visible += level > 0.0f && !is_shadowed(light, scene, position, normal) ? level : 0.0f;
+			const auto back = is_transmitting ? get_level(light, position, normal * -1.0f) : 0.0f;
+			all += (get_level(light, position, normal) + back) * get_luminance(to_vector(light.color));
+			visible += get_visible_level(world, index, scene, position, normal, is_transmitting);
 		}
 
-		return all > 0.0f ? visible / all : 1.0f;
+		return all > 0.0f ? std::min(visible / all, 1.0f) : 1.0f;
 	}
 
 	void assign(gfxworld::world_build& build, const light_scene& scene)
@@ -408,7 +449,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return;
 		}
 
-		find_transmitting(build.surfaces);
+		const auto transmitting = find_transmitting(build);
 		std::vector<std::vector<gfxworld::world_surface>> parts(build.surfaces.size());
 		iw7::parallel_for(static_cast<std::uint32_t>(parts.size()), [&](const std::uint32_t i, std::uint32_t)
 		{
@@ -418,7 +459,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		});
 		iw7::parallel_for(static_cast<std::uint32_t>(build.models.size()), [&](const std::uint32_t i, std::uint32_t)
 		{
-			light_model(world, scene, build.models[i]);
+			light_model(world, scene, transmitting.at(build.models[i].model), build.models[i]);
 		});
 
 		const auto surface_count = build.surfaces.size();
