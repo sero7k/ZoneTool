@@ -279,14 +279,17 @@ blast( attacker, radius, inner, outer )
 
 play_effect_sound( sound, time )
 {
-    self endon( "exploded" );
-    self playloopsound( sound );
+    ent = spawn( "script_origin", self.origin );
+    ent playloopsound( sound );
 
     if ( time > 0 )
-    {
-        wait( time );
-        self stoploopsound();
-    }
+        self common_scripts\utility::waittill_notify_or_timeout( "exploded", time );
+    else
+        self waittill( "exploded" );
+
+    ent stoploopsound();
+    wait( 0.05 );
+    ent delete();
 }
 
 launch_piece( model, bone, direction, point )
