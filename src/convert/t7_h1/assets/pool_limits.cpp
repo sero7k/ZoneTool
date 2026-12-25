@@ -10,19 +10,19 @@ namespace zonetool::t7::converter::h1::pool_limits
 	{
 		constexpr pool pools[] // g_poolSize (0x10B3C80) of the running client
 		{
-			{"physpreset", 512},
-			{"phys_collmap", 1024},
-			{"xanim", 20000},
-			{"xmodel", 4352},
-			{"material", 28672},
-			{"techset", 2750},
-			{"image", 46528},
-			{"sound", 32000},
-			{"loaded_sound", 32000},
-			{"fx", 4096},
-			{"rawfile", 1024},
-			{"netconststrings", 128},
-			{"clut", 32},
+			{"physpreset", 512, 49},
+			{"phys_collmap", 1024, 126},
+			{"xanim", 20000, 12121},
+			{"xmodel", 4352, 1890},
+			{"material", 16383, 9391}, // the renderer sorts them with 14 bits (0x694423)
+			{"techset", 2750, 1010},
+			{"image", 46528, 25784},
+			{"sound", 32000, 17206},
+			{"loaded_sound", 32000, 0}, // 0 = not measured
+			{"fx", 4096, 1348},
+			{"rawfile", 1024, 483},
+			{"netconststrings", 128, 0},
+			{"clut", 32, 0},
 		};
 
 		std::map<std::string, unsigned int> count_assets(const std::string& zone_name)
@@ -51,25 +51,26 @@ namespace zonetool::t7::converter::h1::pool_limits
 		auto counts = count_assets(zone_name);
 		std::string report;
 		std::string exceeded;
-		for (const auto& [type, size] : pools)
+		for (const auto& [type, size, others] : pools)
 		{
 			const auto count = counts[std::string(type)];
-			const auto text = std::format(" {} {} of {}", type, count, size);
+			const auto available = size - others;
+			const auto text = std::format(" {} {} of {}", type, count, available);
 			if (count)
 			{
 				report += text;
 			}
 
-			if (count > size)
+			if (count > available)
 			{
 				exceeded += text;
 			}
 		}
 
-		ZONETOOL_INFO("asset pools without the common zones:%s", report.data());
+		ZONETOOL_INFO("asset pools, places that the other zones of a match leave free:%s", report.data());
 		if (!exceeded.empty())
 		{
-			ZONETOOL_FATAL("\"%s\" does not fit the H1 asset pools:%s", zone_name.data(), exceeded.data());
+			ZONETOOL_ERROR("\"%s\" does not fit the H1 asset pools, the game stops when it loads or in the match:%s", zone_name.data(), exceeded.data());
 		}
 	}
 }
