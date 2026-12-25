@@ -339,7 +339,8 @@ namespace zonetool::t7::converter::h1::techset
 					{
 						this->options_.bound_textures.insert(arg.dest);
 					}
-					else if (is_pixel_arg(arg, target::MTL_ARG_CODE_SAMPLER) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
+					else if (is_pixel_arg(arg, target::MTL_ARG_CODE_SAMPLER)
+						|| (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER) && !is_replaced_texture(arg.u.nameHash)))
 					{
 						this->options_.bound_samplers.insert(arg.dest);
 					}
