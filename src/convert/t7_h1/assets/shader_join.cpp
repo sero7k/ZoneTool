@@ -264,6 +264,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			std::set<std::uint32_t> used_textures_;
 			std::set<std::uint32_t> used_samplers_;
+			std::set<std::uint32_t> light_samplers_;
 			std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> light_inputs_;
 			std::map<std::uint32_t, std::uint32_t> input_masks_;
 
@@ -303,6 +304,26 @@ namespace zonetool::t7::converter::h1::shader_join
 				return slot == this->slots_.color || slot == this->slots_.normal || slot == this->slots_.specular || slot == this->slots_.occlusion;
 			}
 
+			void read_light_samplers(const instruction_t& instruction) // without those of the replaced textures
+			{
+				if (is_declaration(instruction.opcode.type))
+				{
+					return;
+				}
+
+				const auto is_replaced = std::ranges::any_of(instruction.operands, [this](const operand_t& operand)
+				{
+					return operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE && this->is_material_slot(operand.indices[0].value.uint32);
+				});
+				for (const auto& operand : instruction.operands)
+				{
+					if (!is_replaced && operand.type == D3D10_SB_OPERAND_TYPE_SAMPLER)
+					{
+						this->light_samplers_.insert(operand.indices[0].value.uint32);
+					}
+				}
+			}
+
 			void read_light()
 			{
 				this->result_.constants_row = this->options_.constants_row;
@@ -323,9 +344,6 @@ namespace zonetool::t7::converter::h1::shader_join
 							this->used_textures_.insert(declared_slot(instruction));
 						}
 						break;
-					case D3D10_SB_OPCODE_DCL_SAMPLER:
-						this->used_samplers_.insert(declared_slot(instruction));
-						break;
 					case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
 						if (declared_slot(instruction) == material_buffer)
 						{
@@ -336,10 +354,12 @@ namespace zonetool::t7::converter::h1::shader_join
 						}
 						break;
 					default:
+						this->read_light_samplers(instruction);
 						break;
 					}
 				}
 
+				this->used_samplers_.insert(this->light_samplers_.begin(), this->light_samplers_.end());
 				for (const auto& element : this->light_.get_signature(input_signature))
 				{
 					this->light_inputs_[{element.name, element.semantic_index}] = element.register_;
@@ -1577,6 +1597,12 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 					case D3D10_SB_OPCODE_DCL_RESOURCE:
 						if (this->is_material_slot(declared_slot(instruction)))
+						{
+							continue;
+						}
+						break;
+					case D3D10_SB_OPCODE_DCL_SAMPLER:
+						if (!this->light_samplers_.contains(declared_slot(instruction)))
 						{
 							continue;
 						}
