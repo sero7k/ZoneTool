@@ -9,7 +9,6 @@
 
 #include <t7_iw7/probe.hpp>
 #include <t7_iw7/assets/material.hpp>
-#include <t7_iw7/assets/sound.hpp>
 #include <t7/surface_shader.hpp>
 
 namespace zonetool::t7::converter::h1::effects
@@ -78,12 +77,6 @@ namespace zonetool::t7::converter::h1::effects
 				{
 					ZONETOOL_WARNING("effect \"%s\": element %d uses %s, H1 has no such feature", context.effect->name, context.index, name);
 				}
-			}
-
-			const auto* sound = elem->followSound.sound;
-			if (probe::name(sound) && iw7::sound::find(sound) && !is_always_there(elem))
-			{
-				ZONETOOL_WARNING("effect \"%s\": the sound \"%s\" does not follow element %d", context.effect->name, sound, context.index);
 			}
 		}
 
@@ -458,9 +451,8 @@ namespace zonetool::t7::converter::h1::effects
 			return true;
 		}
 
-		bool add_sound(const char* alias, std::vector<target::FxElemVisuals>& converted, utils::memory::allocator& allocator)
+		bool add_sound(const std::string& name, std::vector<target::FxElemVisuals>& converted, utils::memory::allocator& allocator)
 		{
-			const auto name = probe::name(alias) ? sound::use(alias) : "";
 			if (name.empty())
 			{
 				return false;
@@ -477,7 +469,7 @@ namespace zonetool::t7::converter::h1::effects
 			std::vector<target::FxElemVisuals> converted;
 			for (const auto& visual : visuals(context.elem))
 			{
-				add_sound(visual.soundName.sound, converted, context.allocator);
+				add_sound(probe::name(visual.soundName.sound) ? sound::use(visual.soundName.sound) : "", converted, context.allocator);
 			}
 
 			if (converted.empty())
@@ -662,10 +654,10 @@ namespace zonetool::t7::converter::h1::effects
 			}
 		}
 
-		void add_spawn_sound(const element_context& context, const bool looping, std::vector<target::FxElemDef>& result)
+		void add_spawn_sound(const element_context& context, const std::string& name, const bool looping, std::vector<target::FxElemDef>& result)
 		{
 			std::vector<target::FxElemVisuals> converted;
-			if (!add_sound(context.elem->spawnSound.sound, converted, context.allocator))
+			if (!add_sound(name, converted, context.allocator))
 			{
 				return;
 			}
@@ -724,7 +716,16 @@ namespace zonetool::t7::converter::h1::effects
 		}
 
 		report_lost_features(context);
-		add_spawn_sound(context, looping, result);
+		if (const auto* alias = elem->spawnSound.sound; probe::name(alias))
+		{
+			add_spawn_sound(context, sound::use(alias), looping, result);
+		}
+
+		if (const auto* alias = elem->followSound.sound; probe::name(alias) && !is_always_there(elem))
+		{
+			add_spawn_sound(context, sound::use_once(alias), looping, result); // stays where the element starts
+		}
+
 		auto converted = make_element(context, *type, looping);
 		if (type == target::FX_ELEM_TYPE_FLARE)
 		{

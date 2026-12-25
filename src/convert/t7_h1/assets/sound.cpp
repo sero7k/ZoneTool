@@ -12,18 +12,28 @@ namespace zonetool::t7::converter::h1::sound
 	namespace
 	{
 		std::map<std::string, alias::sound_list> wanted;
+
+		std::optional<played_sound> want(const std::string& alias, const std::optional<iw7::sound::played_sound>& played)
+		{
+			if (!played)
+			{
+				return {};
+			}
+
+			wanted.try_emplace(played->name, played->name, utils::string::to_lower(alias), played->loop);
+			return played_sound{played->name, played->loop, played->range};
+		}
 	}
 
 	std::optional<played_sound> use(const std::string& alias, const bool loop)
 	{
-		const auto played = alias.empty() ? std::nullopt : iw7::sound::use(alias, loop);
-		if (!played)
-		{
-			return {};
-		}
+		return want(alias, alias.empty() ? std::nullopt : iw7::sound::use(alias, loop));
+	}
 
-		wanted.try_emplace(played->name, played->name, utils::string::to_lower(alias), played->loop);
-		return played_sound{played->name, played->loop, played->range};
+	std::string use_once(const std::string& alias)
+	{
+		const auto played = want(alias, alias.empty() ? std::nullopt : iw7::sound::use_once(alias));
+		return played ? played->name : "";
 	}
 
 	std::string use(const std::string& alias)

@@ -485,7 +485,7 @@ namespace zonetool::t7
 			return data ? std::optional{add_seek_table(data->flac, iw7_file_name(alias))} : std::nullopt;
 		}
 
-		std::optional<played_sound> use(const std::string& alias, const bool loop)
+		std::optional<played_sound> use_alias(const std::string& alias, const bool can_loop, const bool must_loop)
 		{
 			const auto* found = find_list(alias);
 			if (!found)
@@ -504,9 +504,20 @@ namespace zonetool::t7
 			}
 			const auto loops = (list->head->flags & SND_ALIAS_LOOPING) != 0;
 			const auto name = utils::string::to_lower(alias);
-			played_sound played{ loop && !loops ? name + "_loop" : name, loop || loops, list->head->distMaxDry * 2.0f };
+			const auto* suffix = must_loop && !loops ? "_loop" : loops && !can_loop ? "_once" : "";
+			played_sound played{ name + suffix, can_loop && (must_loop || loops), list->head->distMaxDry * 2.0f };
 			wanted.try_emplace(played.name, name, played.loop);
 			return played;
+		}
+
+		std::optional<played_sound> use(const std::string& alias, const bool loop)
+		{
+			return use_alias(alias, true, loop);
+		}
+
+		std::optional<played_sound> use_once(const std::string& alias)
+		{
+			return use_alias(alias, false, false);
 		}
 
 		std::vector<std::string> used()
