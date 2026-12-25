@@ -123,7 +123,6 @@ namespace zonetool::convert::t8_t7
 			look.sky_picture = 1.0f;
 			look.sun_light = {1.0f, 1.0f, 1.0f};
 			look.direct_light = 1.0f;
-			look.meter = 1.0f;
 			look.leaf_light = 1.0f;
 			look.probe_blur = 0.0f;
 			look.sun_haze = 1.0f;

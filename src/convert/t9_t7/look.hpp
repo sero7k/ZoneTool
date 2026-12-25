@@ -8,7 +8,6 @@ namespace zonetool::t9::converter::t7
 		float sky_picture = 0.4f; // of its T9 scale
 		std::array<float, 3> sun_light{1.246f, 0.985f, 0.742f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
-		float meter = 1.5f; // 12 Cold War cameras on Raid
 		float sun_haze = 0.35f;
 		float highlight_knee = 0.75f;
 		float highlight_range = 0.25f;

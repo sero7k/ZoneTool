@@ -1161,6 +1161,27 @@ namespace zonetool::t9::converter::t7::image
 		return static_cast<float>(sum / count / 255.0);
 	}
 
+	std::optional<std::array<float, 2>> get_average_flow(const GfxImage* asset) // T9: (1 - 2 x red, 2 x green - 1)
+	{
+		const auto* texels = decode_rgba8(resolve(asset));
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto count = surface.width * surface.height;
+		std::array<double, 2> sum{};
+		for (auto i = 0ull; i < count; i++)
+		{
+			sum[0] += surface.pixels[i * 4];
+			sum[1] += surface.pixels[i * 4 + 1];
+		}
+
+		const auto scale = 2.0 / (static_cast<double>(count) * 255.0);
+		return std::array{static_cast<float>(1.0 - sum[0] * scale), static_cast<float>(sum[1] * scale - 1.0)};
+	}
+
 	float get_normal_variance(const GfxImage* asset) // mean of blue x blue / 3
 	{
 		static std::unordered_map<std::string, float> known;

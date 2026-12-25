@@ -1285,17 +1285,147 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
-		float get_exposure_compensation(const LightingVolumeState& state, const float ev)
+		class exposure_law
 		{
-			const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
-			const auto index = std::min(static_cast<unsigned int>(position), 254u);
-			const auto low = half_float::half_to_float(state.exposureCompensation[index]);
-			const auto high = half_float::half_to_float(state.exposureCompensation[index + 1]);
-			const auto value = low + (high - low) * (position - index);
-			return std::isfinite(value) ? value : 0.0f;
-		}
+		public:
+			exposure_law(const LightingVolumeState& state, const GfxWorld* world)
+			{
+				this->outside.minimum = state.exposureEvMin;
+				this->outside.maximum = state.exposureEvMax;
+				std::ranges::copy(state.exposureCompensation, this->outside.compensation.begin());
+				if (world && world->cellData.values1)
+				{
+					this->read_volumes(*world);
+				}
+			}
 
-		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // log of the light as the T9 meter weights it
+			float apply(const float light, const std::array<float, 3>& point) const // metered light to the light that the map is exposed for
+			{
+				const auto metered = std::log2(2.0f * light) + 3.0f;
+				auto ev = 0.0f;
+				auto rest = 1.0f;
+				for (const auto kind : {2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
+				{
+					auto sum = 0.0f;
+					auto total = 0.0f;
+					for (const auto& volume : this->volumes)
+					{
+						const auto weight = volume.kind == kind ? get_weight(volume, point) : 0.0f;
+						sum += weight;
+						total += weight > 0.0f ? weight * volume.limits.get_ev(metered) : 0.0f;
+					}
+
+					ev += rest * total / std::max(sum, 1.0f);
+					rest *= 1.0f - std::min(sum, 1.0f);
+				}
+
+				ev += rest > 0.0f ? rest * this->outside.get_ev(metered) : 0.0f;
+				return std::exp2(ev - 3.0f) * 0.5f;
+			}
+
+			std::pair<float, float> get_range() const // the curve can fall
+			{
+				auto lowest = FLT_MAX;
+				auto highest = -FLT_MAX;
+				const auto add = [&](const ev_limits& limits)
+				{
+					for (auto step = 0; step <= 64; step++)
+					{
+						const auto ev = limits.get_ev(std::lerp(limits.minimum, limits.maximum, step / 64.0f));
+						lowest = std::min(lowest, ev);
+						highest = std::max(highest, ev);
+					}
+				};
+
+				add(this->outside);
+				for (const auto& volume : this->volumes)
+				{
+					add(volume.limits);
+				}
+
+				return {lowest, highest};
+			}
+
+		private:
+			struct ev_limits
+			{
+				float minimum;
+				float maximum;
+				std::array<std::uint16_t, 256> compensation;
+
+				float get_ev(const float metered) const // 0x7ff6e094b161, the curve weight only mixes in the adapted value
+				{
+					const auto ev = this->maximum > this->minimum ? std::clamp(metered, this->minimum, this->maximum) : this->minimum;
+					const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
+					const auto index = std::min(static_cast<unsigned int>(position), 254u);
+					const auto value = std::lerp(half_float::half_to_float(this->compensation[index]), half_float::half_to_float(this->compensation[index + 1]), position - index);
+					return ev + (std::isfinite(value) ? value : 0.0f);
+				}
+			};
+
+			struct exposure_volume
+			{
+				unsigned int kind;
+				float weight;
+				const GfxWorldCategoryVolume* source;
+				ev_limits limits;
+			};
+
+			ev_limits outside{};
+			std::vector<exposure_volume> volumes;
+
+			void read_volumes(const GfxWorld& world)
+			{
+				const auto category_index = 11u;
+				const auto start_bank = 0x10u;
+				const auto& cells = world.cellData;
+				const auto& category = cells.categories[category_index];
+				const auto count = std::accumulate(std::begin(category.counts), std::end(category.counts), 0u);
+				for (auto i = category.start; i < category.start + count && i < cells.values1Count; i++)
+				{
+					const auto kind = cells.values1[i] & 3u;
+					const auto index = static_cast<unsigned int>(cells.values1[i] >> 2);
+					const auto* list = kind == 2 ? cells.boxVolumes : kind == 3 ? cells.outerVolumes : nullptr;
+					if (!list || index >= (kind == 2 ? cells.values4Count : cells.values5Count))
+					{
+						ZONETOOL_WARNING("exposure volume %u of kind %u is not converted", index, kind);
+						continue;
+					}
+
+					const auto& volume = list[index];
+					const auto record = volume.records[category_index];
+					if (!(volume.flags & 1u) || !(volume.flags & start_bank) || record >= world.exposureRecords.count)
+					{
+						continue;
+					}
+
+					const auto& source = world.exposureRecords.values[record];
+					exposure_volume target{kind, volume.weights[category_index], &volume, {source.evMin, source.evMax, {}}};
+					std::ranges::copy(source.compensation, target.limits.compensation.begin());
+					this->volumes.push_back(target);
+					ZONETOOL_INFO("exposure volume %u of kind %u: weight %g, EV %g..%g, planes %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", index, kind,
+						target.weight, source.evMin, source.evMax, volume.planes[0][0], volume.planes[0][1], volume.planes[0][2], volume.planes[0][3], volume.planes[1][0], volume.planes[1][1],
+						volume.planes[1][2], volume.planes[1][3], volume.planes[2][0], volume.planes[2][1], volume.planes[2][2], volume.planes[2][3], volume.planes[3][0], volume.planes[3][1],
+						volume.planes[3][2], volume.planes[3][3], volume.planes[4][0], volume.planes[4][1], volume.planes[4][2], volume.planes[4][3], volume.planes[5][0], volume.planes[5][1],
+						volume.planes[5][2], volume.planes[5][3]);
+				}
+			}
+
+			static float get_weight(const exposure_volume& volume, const std::array<float, 3>& point)
+			{
+				auto inside = 1.0f;
+				for (auto i = 0; i < 6; i++)
+				{
+					const auto* plane = volume.source->planes[i];
+					const auto distance = plane[0] * point[0] + plane[1] * point[1] + plane[2] * point[2] + plane[3];
+					inside *= std::clamp(distance * volume.source->falloffs[i], 0.0f, 1.0f);
+				}
+
+				return std::min(inside * inside * (3.0f - 2.0f * inside) * volume.weight, 1.0f);
+			}
+		};
+
+		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
 			if (!cube)
@@ -1322,22 +1452,11 @@ namespace zonetool::t9::converter::t7::sun
 				for (auto i = 0u; i < size * size; i++)
 				{
 					const auto* texel = values + i * 4;
-					light.push_back(std::log(std::max((0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2]) * probe_exposure, 0.001f)));
+					light.push_back((0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2]) * probe_exposure);
 				}
 			}
 
 			return light;
-		}
-
-		float apply_meter(const float light, const LightingVolumeState& state)
-		{
-			if (state.exposureEvMax <= state.exposureEvMin)
-			{
-				return light;
-			}
-
-			const auto ev = std::clamp(std::log2(2.0f * light * get_look().meter) + 3.0f, state.exposureEvMin, state.exposureEvMax);
-			return std::exp2(ev + get_exposure_compensation(state, ev) - 3.0f) * 0.5f; // 0x7ff6e094b161, the curve weight only mixes in the adapted value
 		}
 
 		std::optional<std::vector<exposure::light_cube>> read_light_cubes(const LightingVolumeGroup& group)
@@ -1364,7 +1483,7 @@ namespace zonetool::t9::converter::t7::sun
 			return cubes;
 		}
 
-		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, const Districts* districts,
+		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const Districts* districts,
 			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto cubes = read_light_cubes(group);
@@ -1374,7 +1493,7 @@ namespace zonetool::t9::converter::t7::sun
 				return;
 			}
 
-			const auto map_light = apply_meter(exposure::measure_horizon(cubes->front()), state);
+			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX});
 
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
 			std::array<float, 3> maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -1474,13 +1593,22 @@ namespace zonetool::t9::converter::t7::sun
 				probe.dY = block.dims[1];
 				probe.dZ = block.dims[2];
 				probe.pData = allocator.allocate_array<std::uint16_t>(block.values.size());
-				std::ranges::transform(block.values, probe.pData, [&](const float value)
+				const auto vertex_count = block.values.size() / 6;
+				for (auto k = 0u; k < block.values.size(); k++)
 				{
-					const auto light = apply_meter(value, state);
+					const auto vertex = k % vertex_count;
+					const std::array<std::size_t, 3> position{vertex % block.dims[0], vertex / block.dims[0] % block.dims[1], vertex / block.dims[0] / block.dims[1]};
+					std::array<float, 3> point{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						point[axis] = block.center[axis] + block.half[axis] * (2.0f * static_cast<float>(position[axis]) / static_cast<float>(block.dims[axis] - 1) - 1.0f);
+					}
+
+					const auto light = law.apply(block.values[k], point);
 					lowest = std::min(lowest, light);
 					highest = std::max(highest, light);
-					return half_float::float_to_half(light / probe.value);
-				});
+					probe.pData[k] = half_float::float_to_half(light / probe.value);
+				}
 
 				probe.numBlends = 1;
 				probe.blends = allocator.allocate<target::GfxExposureProbeBlend>();
@@ -2132,26 +2260,13 @@ namespace zonetool::t9::converter::t7::sun
 			return true;
 		}
 
-		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
+		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
 			settings.exposureBias = native_exposure_bias;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
-			if (state.exposureEvMax <= state.exposureEvMin)
-			{
-				settings.exposureEvMin = 10.0f;
-				settings.exposureEvMax = 11.75f;
-				return;
-			}
-
-			settings.exposureEvMin = FLT_MAX;
-			settings.exposureEvMax = -FLT_MAX;
-			for (auto step = 0; step <= 64; step++) // the probes hold the curve, it can fall
-			{
-				const auto ev = std::lerp(state.exposureEvMin, state.exposureEvMax, step / 64.0f);
-				const auto exposed = ev + get_exposure_compensation(state, ev) + meter_offset;
-				settings.exposureEvMin = std::min(settings.exposureEvMin, exposed);
-				settings.exposureEvMax = std::max(settings.exposureEvMax, exposed);
-			}
+			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
+			settings.exposureEvMin = lowest + meter_offset;
+			settings.exposureEvMax = highest + meter_offset;
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
@@ -2204,7 +2319,7 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
-		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const float* center)
+		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const GfxWorld* source, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
 			sun.shadowBiasScale = 1.0f;
@@ -2229,7 +2344,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.shadow = false;
 			settings.unknown61 = 1;
 			settings.unknown70 = 4;
-			set_exposure(settings, state);
+			set_exposure(settings, state, source);
 			for (auto i = 1u; i < std::size(sun.settings); i++)
 			{
 				sun.settings[i].exposureEvMin = -32.0f; // stock unused states
@@ -2411,16 +2526,17 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto g = medium[7];
 			bank.basedist = start;
-			bank.halfdist = total / mean_extinction; // powers of 2 in both games
+			const auto trace_distance = medium[2] > 0.0f ? medium[2] : 65000.0f;
+			const auto haze_limit = 1.0f - std::exp2(-mean_extinction * std::max(trace_distance - start, 0.0f)); // T9 stops at the trace distance
+			bank.halfdist = total / mean_extinction * haze_limit; // powers of 2 in both games
 			bank.baseheight = std::min(medium[0], 0.0f);
 			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
-			bank.worldfogskysize = medium[2] > 0.0f ? medium[2] : 65000.0f;
 			bank.atmospherefogdensity = 1.0f;
 			bank.atmospherehazedensity = haze;
 			bank.atmospherehazespread = 1.0f - (1.55f * g - 0.55f * g * g * g);
 			bank.atmospherehazefadedist = 1.0f;
 			bank.atmosphereinscatterstrength = std::log2(inscatter);
-			bank.atmosphereextinctionstrength = 1.0f;
+			bank.atmosphereextinctionstrength = haze_limit;
 			bank.atmospheresunstrength = 1.0f;
 		}
 
@@ -2587,6 +2703,52 @@ namespace zonetool::t9::converter::t7::sun
 		return result;
 	}
 
+	namespace
+	{
+		std::optional<rgb> get_measured_white(const LightingVolume& volume) // TODO: T9 measures it at the eye (sub_7FF6E0986EC0), this is the mean of the light grids
+		{
+			rgb sum{};
+			auto count = 0u;
+			for (auto g = 0u; g < 4 && !count; g++)
+			{
+				const auto& group = volume.groups[g];
+				const auto& triples = volume.imageTripleLists[g];
+				for (auto i = 1u; group.probes && triples.triples && i < triples.tripleCount && i <= group.localProbeCount; i++)
+				{
+					const auto grid = load_light_grid(triples.triples[i], 1);
+					DirectX::ScratchImage cells;
+					if (!grid || FAILED(DirectX::Decompress(grid->pixels.GetImages(), grid->pixels.GetImageCount(), grid->pixels.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, cells)))
+					{
+						continue;
+					}
+
+					const auto* values = reinterpret_cast<const float*>(cells.GetPixels());
+					const auto value_count = cells.GetPixelsSize() / sizeof(float);
+					for (auto c = 0u; c < 3; c++)
+					{
+						auto light = 0.0f;
+						for (auto v = static_cast<std::size_t>(c); v < value_count; v += 4)
+						{
+							light += values[v];
+						}
+
+						sum[c] += std::sqrt(light * 4.0f / static_cast<float>(value_count) * group.probes[i].exposure);
+					}
+
+					count++;
+				}
+			}
+
+			if (!count)
+			{
+				return {};
+			}
+
+			std::ranges::transform(sum, sum.begin(), [count](const float value) { return value / static_cast<float>(count); });
+			return sum;
+		}
+	}
+
 	std::array<float, 3> get_white_balance(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -2596,21 +2758,22 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const auto& state = lighting->volumes[0].states[0];
-		const auto measured = std::clamp(state.exposureAutoWhite, 0.0f, 1.0f); // TODO: T9 measures the white at the eye, here it is neutral
+		const auto share = std::clamp(state.exposureAutoWhite, 0.0f, 1.0f);
+		const auto measured = (share > 0.0f ? get_measured_white(lighting->volumes[0]) : std::nullopt).value_or(rgb{1.0f, 1.0f, 1.0f});
 		std::array<float, 3> white{};
 		for (auto c = 0; c < 3; c++)
 		{
-			white[c] = std::max(state.exposureWhite[c] + (1.0f - state.exposureWhite[c]) * measured, 0.05f);
+			white[c] = std::max(std::lerp(state.exposureWhite[c], measured[c], share), 0.05f);
 		}
 
 		const auto brightest = std::ranges::max(white);
 		std::ranges::transform(white, white.begin(), [brightest](const float value) { return brightest / value; });
-		ZONETOOL_INFO("exposure white %g %g %g, measured share %g, balance %g %g %g", state.exposureWhite[0], state.exposureWhite[1], state.exposureWhite[2], state.exposureAutoWhite,
-			white[0], white[1], white[2]);
+		ZONETOOL_INFO("exposure white %g %g %g, measured %g %g %g, share %g, balance %g %g %g", state.exposureWhite[0], state.exposureWhite[1], state.exposureWhite[2], measured[0], measured[1],
+			measured[2], share, white[0], white[1], white[2]);
 		return white;
 	}
 
-	void build(const Districts* asset, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, const EntityList* entities, target::GfxWorld& world,
+	void build(const Districts* asset, const GfxWorld* source, const TerrainRegionList* terrain, const std::string& map_name, const unsigned int light_count, const EntityList* entities, target::GfxWorld& world,
 		utils::memory::allocator& allocator)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -2650,7 +2813,7 @@ namespace zonetool::t9::converter::t7::sun
 		std::iota(main.lights, main.lights + light_count, static_cast<target::ushort>(0));
 		if (source_state)
 		{
-			set_sun(main.sun, *source_state, center);
+			set_sun(main.sun, *source_state, source, center);
 		}
 
 		const LightingVolumeGroup* probe_group = nullptr;
@@ -2687,7 +2850,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, *source_state, asset, terrain, entities, map_name, allocator);
+			set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{

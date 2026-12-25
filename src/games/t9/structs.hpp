@@ -937,6 +937,7 @@ namespace zonetool::t9
 		TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL3 = 0x4ED66431,
 		TEXTURE_SLOT_EMISSIVE_MAP = 0x34614347,
 		TEXTURE_SLOT_REVEAL_MAP = 0x34D849D5,
+		TEXTURE_SLOT_FLOW_MAP = 0x06592A6E,
 		TEXTURE_SLOT_THICKNESS_MAP = 0x2335512A,
 		TEXTURE_SLOT_SPEC_COLOR_MAP_THICK = 0xE86F76D9,
 		TEXTURE_SLOT_MIX_MAP = 0x04429A80,
@@ -4441,6 +4442,31 @@ namespace zonetool::t9
 		std::uint32_t start;
 	};
 
+	struct GfxWorldCategoryVolume // weight: planes x fall-offs, smoothstep (0x7FF6E453AEA0)
+	{
+		std::uint32_t flags; // light states 0..3, banks 4..11, categories
+		float weights[15];
+		std::uint16_t records[15];
+		char __pad0[0x2];
+		float planes[6][4];
+		float falloffs[6];
+	};
+
+	assert_sizeof(GfxWorldCategoryVolume, 0xD8);
+
+	struct GfxWorldExposureRecord
+	{
+		float white[3];
+		float autoWhite;
+		float evMin;
+		float evMax;
+		float curveWeight;
+		std::uint16_t compensation[256]; // halves, EV -32..32
+		char __pad0[0x220];
+	};
+
+	assert_sizeof(GfxWorldExposureRecord, 0x43C);
+
 	struct GfxWorldCellData
 	{
 		GfxWorldVolumeCategory categories[15];
@@ -4453,8 +4479,8 @@ namespace zonetool::t9
 		std::uint16_t* values1;
 		std::uint8_t (*values2)[0x8C];
 		std::uint8_t (*values3)[0x78];
-		std::uint8_t (*values4)[0xD8];
-		std::uint8_t (*values5)[0xD8];
+		GfxWorldCategoryVolume* boxVolumes; // kind 2, over kind 3
+		GfxWorldCategoryVolume* outerVolumes; // kind 3
 		std::uint32_t blockCounts[4];
 		std::uint8_t (*blocks[4])[128];
 	};
@@ -4563,7 +4589,7 @@ namespace zonetool::t9
 		GfxArray<GfxWorldToneTrim> toneTrims;
 		GfxArray<GfxWorldColorRecord> colorRecords;
 		GfxArray<GfxWorldEffectTints> effectTints;
-		GfxArray<std::uint8_t[0x43C]> values14;
+		GfxArray<GfxWorldExposureRecord> exposureRecords;
 		GfxArray<std::uint8_t[0x94]> values15;
 		GfxArray<std::uint8_t[0x60]> values16;
 		GfxArray<std::uint8_t[0x14]> values17;

@@ -2,6 +2,7 @@
 #include "converter.hpp"
 
 #include <t9/assets/xmodel.hpp>
+#include <t9/zone/loader.hpp>
 
 #include <DirectXPackedVector.h>
 
@@ -276,20 +277,64 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
 		{
 			const auto roots = skeleton->numRootBones;
-			return bone >= roots && bone < skeleton->numBones ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
+			return bone >= roots && bone < count_bones(skeleton) ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
 		}
 
-		std::string get_bone_name(const XSkeleton* skeleton, const std::uint32_t bone)
+		struct bone_name
 		{
-			const auto* name = zonetool::SL_ConvertToString(static_cast<std::uint32_t>(skeleton->boneNames[bone]));
-			return name ? name : "";
+			scr_string_t id;
+			std::size_t length;
+			std::string plain;
+		};
+
+		bone_name read_bone_name(const scr_string_t id) // most are encrypted: method, unknown, length + 1, text
+		{
+			constexpr std::size_t header_size = 3;
+			const auto* data = get_script_string(id);
+			const std::string_view text = data ? data : "";
+			if (text.empty() || static_cast<std::uint8_t>(text[0]) < 0x80)
+			{
+				return {id, text.size(), std::string(text)};
+			}
+
+			if (text.size() < header_size)
+			{
+				return {id, 0, {}};
+			}
+
+			const auto stored = text.substr(header_size);
+			const auto length = static_cast<std::size_t>(static_cast<std::uint8_t>(text[2])) - 1;
+			const auto is_plain = stored.size() == length && std::ranges::all_of(stored, [](const unsigned char c) { return c < 0x80 && (std::isalnum(c) || c == '_'); });
+			return {id, length, is_plain ? std::string(stored) : std::string{}};
+		}
+
+		std::vector<scr_string_t> find_name_candidates(const std::vector<bone_name>& bones, const std::string& name) // the ids of a zone are in alphabetical order
+		{
+			std::vector<scr_string_t> candidates;
+			for (auto i = bones.begin(); i != bones.end(); ++i)
+			{
+				if (i->plain == name)
+				{
+					return {i->id};
+				}
+
+				const auto is_plain = [](const bone_name& bone) { return !bone.plain.empty(); };
+				const auto before = std::find_if(std::make_reverse_iterator(i), bones.rend(), is_plain);
+				const auto after = std::find_if(i, bones.end(), is_plain);
+				if (i->plain.empty() && i->length == name.size() && (before == bones.rend() || before->plain < name) && (after == bones.end() || name < after->plain))
+				{
+					candidates.push_back(i->id);
+				}
+			}
+
+			return candidates;
 		}
 
 		const bone_turn* find_turn(const XSkeleton* skeleton, const model_pose& pose, const std::uint32_t bone)
 		{
 			for (std::optional<std::uint32_t> i = bone; i; i = get_parent(skeleton, *i))
 			{
-				if (const auto found = pose.find(get_bone_name(skeleton, *i)); found != pose.end())
+				if (const auto found = pose.find(skeleton->boneNames[*i]); found != pose.end())
 				{
 					return &found->second;
 				}
@@ -1029,14 +1074,76 @@ namespace zonetool::t9::converter::t7::xmodel
 		return result;
 	}
 
-	model_pose make_pose(const XModel* model, const std::map<std::string, std::array<float, 3>>& turns)
+	bone_turns find_turned_bones(const std::span<const XModel* const> models, const std::map<std::string, std::array<float, 3>>& turns)
+	{
+		std::set<scr_string_t> ids;
+		for (const auto* model : models)
+		{
+			const auto* skeleton = find_skeleton(model);
+			for (auto i = 0u; i < count_bones(skeleton) && skeleton->boneNames; i++)
+			{
+				ids.insert(skeleton->boneNames[i]);
+			}
+		}
+
+		std::vector<bone_name> bones;
+		std::ranges::transform(ids, std::back_inserter(bones), read_bone_name);
+
+		struct turned_bone
+		{
+			const std::string* name;
+			const std::array<float, 3>* angles;
+			std::vector<scr_string_t> candidates;
+			std::optional<scr_string_t> first;
+			std::optional<scr_string_t> last;
+		};
+
+		std::vector<turned_bone> turned;
+		for (const auto& [name, angles] : turns)
+		{
+			turned.push_back({&name, &angles, find_name_candidates(bones, name)});
+		}
+
+		std::optional<scr_string_t> previous;
+		for (auto& bone : turned)
+		{
+			const auto found = std::ranges::find_if(bone.candidates, [&](const scr_string_t id) { return !previous || id > *previous; });
+			bone.first = found == bone.candidates.end() ? std::nullopt : std::optional(*found);
+			previous = bone.first ? bone.first : previous;
+		}
+
+		previous.reset();
+		for (auto& bone : std::views::reverse(turned))
+		{
+			const auto found = std::find_if(bone.candidates.rbegin(), bone.candidates.rend(), [&](const scr_string_t id) { return !previous || id < *previous; });
+			bone.last = found == bone.candidates.rend() ? std::nullopt : std::optional(*found);
+			previous = bone.last ? bone.last : previous;
+		}
+
+		bone_turns result;
+		for (const auto& bone : turned)
+		{
+			if (bone.first && bone.first == bone.last)
+			{
+				result.emplace(*bone.first, *bone.angles);
+				continue;
+			}
+
+			ZONETOOL_WARNING("XModel \"%s\": bone \"%s\" is not posed, %zu bones fit its name", models.empty() ? "" : xhash_name(models.front()->name).data(), bone.name->data(),
+				bone.candidates.size());
+		}
+
+		return result;
+	}
+
+	model_pose make_pose(const XModel* model, const bone_turns& turns)
 	{
 		const auto* skeleton = find_skeleton(find_loaded_model(model));
 		std::vector<bone_turn> posed;
 		model_pose pose;
 		for (auto i = 0u; i < count_bones(skeleton) && skeleton->boneNames && skeleton->baseMat; i++)
 		{
-			const auto name = get_bone_name(skeleton, i);
+			const auto name = skeleton->boneNames[i];
 			const auto rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(skeleton->baseMat[i].quat));
 			const auto origin = DirectX::XMLoadFloat3(reinterpret_cast<const DirectX::XMFLOAT3*>(skeleton->baseMat[i].trans));
 			const auto parent = get_parent(skeleton, i);

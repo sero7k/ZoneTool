@@ -44,8 +44,14 @@ namespace zonetool::t9::converter::t7::material
 
 		void load_donor_zones(const std::initializer_list<std::string_view> zone_names)
 		{
+			static std::set<std::string_view> known_zones;
 			for (const auto zone_name : zone_names)
 			{
+				if (!known_zones.emplace(zone_name).second)
+				{
+					continue;
+				}
+
 				const auto path = bo3_folder / "zone" / std::format("{}.ff", zone_name);
 				if (!std::filesystem::exists(path))
 				{
@@ -861,6 +867,11 @@ namespace zonetool::t9::converter::t7::material
 		{
 			const auto hash = get_techset_hash(kind);
 			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
+			if (kind == "mc/" && !donors.contains(std::string(kind) + base + hash))
+			{
+				load_donor_zones({"mp_waterpark"});
+			}
+
 			for (const std::string name : {base, "lit_decal_normal"})
 			{
 				if (const auto techset = std::string(kind) + name + hash; donors.contains(techset))
@@ -1106,6 +1117,34 @@ namespace zonetool::t9::converter::t7::material
 			return values;
 		}
 
+		std::vector<float> convert_flow_constant(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // TODO: one direction for the whole flow map
+		{
+			const auto* map = find_texture(asset, TEXTURE_SLOT_FLOW_MAP);
+			const auto params = map ? find_constant_value<std::array<float, 4>>(asset, instance, "flowParams") : std::nullopt;
+			const auto tiling = params ? find_constant_value<std::array<float, 2>>(asset, instance, "normalTileScale") : std::nullopt;
+			const auto flow = tiling ? image::get_average_flow(map->image) : std::nullopt;
+			if (!flow)
+			{
+				return {};
+			}
+
+			if (name == "normalTiling")
+			{
+				return {(*tiling)[0], (*tiling)[1]};
+			}
+
+			if (name == "normalScrolling")
+			{
+				return {(*flow)[0] * (*params)[1], (*flow)[1] * (*params)[1], 0.0f, 0.0f};
+			}
+
+			const auto adjust = find_constant_value<std::array<float, 3>>(asset, instance, "normalAdjustAndPerceptualRoughness").value_or(std::array{1.0f, 1.0f, 1.0f});
+			const auto scale = find_constant_value<std::uint32_t>(asset, instance, "scaleNormalsWithFlow").value_or(0)
+				? find_constant_value<std::array<float, 2>>(asset, instance, "normalsFlowScaleMin").value_or(std::array{1.0f, 0.0f}) : std::array{1.0f, 0.0f};
+			const auto height = std::hypot(adjust[0], adjust[1]) * std::numbers::sqrt2_v<float> * 0.5f;
+			return {height * (scale[0] + scale[1] * std::hypot((*flow)[0], (*flow)[1])), 0.0f};
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
@@ -1120,6 +1159,14 @@ namespace zonetool::t9::converter::t7::material
 
 					const auto range = get_gloss_range(asset, instance, layer, donor);
 					return range ? std::vector(range->begin(), range->end()) : std::vector<float>{};
+				}
+			}
+
+			if (field.name == "normalTiling" || field.name == "normalScrolling" || field.name == "normalHeights")
+			{
+				if (auto values = convert_flow_constant(asset, instance, field.name); !values.empty())
+				{
+					return values;
 				}
 			}
 
