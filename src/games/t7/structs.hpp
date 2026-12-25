@@ -501,6 +501,7 @@ namespace zonetool::t7
 		CAMERA_REGION_OIT = 0xF,
 		CAMERA_REGION_COUNT = 0x10,
 		CAMERA_REGION_NONE = 0x10,
+		CAMERA_REGION_NOT_DRAWN = 0x11,
 	};
 
 	struct GfxConstantBuffer
