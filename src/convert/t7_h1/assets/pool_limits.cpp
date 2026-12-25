@@ -12,14 +12,14 @@ namespace zonetool::t7::converter::h1::pool_limits
 		{
 			{"physpreset", 512, 49},
 			{"phys_collmap", 1024, 126},
-			{"xanim", 20000, 12121},
-			{"xmodel", 4352, 1890},
-			{"material", 16383, 9391}, // the renderer sorts them with 14 bits (0x694423)
-			{"techset", 2750, 1010},
-			{"image", 46528, 25784},
+			{"xanim", 20000, 12604},
+			{"xmodel", 4352, 2212},
+			{"material", 16383, 10051}, // the renderer sorts them with 14 bits (0x694423)
+			{"techset", 2750, 1054},
+			{"image", 46528, 27397},
 			{"sound", 32000, 17206},
 			{"loaded_sound", 32000, 0}, // 0 = not measured
-			{"fx", 4096, 1348},
+			{"fx", 4096, 1432},
 			{"rawfile", 1024, 483},
 			{"netconststrings", 128, 0},
 			{"clut", 32, 0},
