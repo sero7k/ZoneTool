@@ -208,7 +208,10 @@ namespace zonetool::convert::t7_h1
 
 			for (const auto* model : map.models)
 			{
-				add_model_materials(model);
+				for (const auto* material : stage::xmodel::materials(model))
+				{
+					target::material::add_decal_layer(material);
+				}
 			}
 
 			for (const auto& used : used_materials)
