@@ -23,12 +23,12 @@ namespace zonetool::t7::converter::h1::clipmap
 		explicit triangle_tree(const std::vector<shared::collision_material>& materials);
 
 		shared::collision_roots add(const std::vector<shared::collision_triangle>& triangles);
+		void add_verts();
 		bool has_addressable_verts() const;
 		std::size_t vert_count() const;
 		void write(target::ClipInfo& info, utils::memory::allocator& allocator) const;
 
 	private:
-		void add_verts(const std::vector<shared::collision_triangle>& triangles);
 		int add_partition(const std::vector<shared::collision_triangle>& triangles, std::span<const std::uint32_t> items);
 		void build_node(std::size_t slot, const std::vector<shared::collision_triangle>& triangles, const std::vector<shared::box>& bounds,
 			std::span<std::uint32_t> items, std::uint16_t material);

@@ -11,13 +11,15 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		constexpr std::uint32_t segment_size = 1024;
 		constexpr std::uint32_t max_segment = 0xFF;
+		constexpr std::uint32_t window_size = 60000; // a partition adds at most 48 verts to its 16 bit window
 
-		std::uint64_t get_morton_code(const vec3& vert)
+		std::uint64_t get_morton_code(const vec3& point, const box& bounds)
 		{
 			std::uint64_t code{};
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				const auto cell = static_cast<std::uint32_t>(std::clamp((vert[axis] + 131072.0f) / 4.0f, 0.0f, 65535.0f));
+				const auto size = std::max(bounds.max[axis] - bounds.min[axis], 1.0f);
+				const auto cell = static_cast<std::uint32_t>((point[axis] - bounds.min[axis]) / size * 65535.0f);
 				for (auto bit = 0; bit < 16; bit++)
 				{
 					code |= static_cast<std::uint64_t>(cell >> bit & 1) << (bit * 3 + axis);
@@ -25,6 +27,37 @@ namespace zonetool::t7::converter::h1::clipmap
 			}
 
 			return code;
+		}
+
+		std::span<const std::array<vec3, 3>> get_triangles(const shared::collision_output& output, const target::CollisionPartition& partition)
+		{
+			return std::span(output.tri_verts).subspan(partition.firstTri, partition.triCount);
+		}
+
+		std::vector<std::uint32_t> order_partitions(const shared::collision_output& output)
+		{
+			box bounds;
+			std::vector<vec3> centers;
+			for (const auto& partition : output.partitions)
+			{
+				box partition_bounds;
+				for (const auto& vert : get_triangles(output, partition) | std::views::join)
+				{
+					partition_bounds.include(vert);
+				}
+
+				bounds.include(centers.emplace_back(partition_bounds.center()));
+			}
+
+			std::vector<std::pair<std::uint64_t, std::uint32_t>> order;
+			for (auto i = 0u; i < centers.size(); i++)
+			{
+				order.emplace_back(get_morton_code(centers[i], bounds), i);
+			}
+
+			std::ranges::sort(order);
+			const auto indices = order | std::views::values;
+			return {indices.begin(), indices.end()};
 		}
 
 		template <typename T>
@@ -79,73 +112,48 @@ namespace zonetool::t7::converter::h1::clipmap
 	{
 	}
 
-	void triangle_tree::add_verts(const std::vector<collision_triangle>& triangles)
+	void triangle_tree::add_verts()
 	{
-		std::vector<std::pair<std::uint64_t, vec3>> verts;
-		for (const auto& triangle : triangles)
-		{
-			for (const auto& vert : triangle.verts)
-			{
-				verts.emplace_back(get_morton_code(vert), vert);
-			}
-		}
-
-		std::ranges::sort(verts);
-		verts.erase(std::ranges::unique(verts).begin(), verts.end());
-
 		auto& output = this->output_;
+		output.verts.clear();
 		output.vert_lookup.clear();
-		for (const auto& [code, vert] : verts)
+		output.tri_indices.assign(output.tri_verts.size() * 3, 0);
+		for (const auto index : order_partitions(output))
 		{
-			output.vert_lookup.emplace(vert, static_cast<std::uint32_t>(output.verts.size()));
-			output.verts.push_back(vert);
+			auto& partition = output.partitions[index];
+			const auto vert_count = static_cast<std::uint32_t>(output.verts.size());
+			const auto segment = vert_count > window_size ? std::min((vert_count - window_size) / segment_size, max_segment) : 0;
+			const auto base = segment * segment_size;
+			partition.firstVertSegment = static_cast<unsigned char>(segment);
+			auto tri_index = static_cast<std::size_t>(partition.firstTri) * 3;
+			for (const auto& vert : get_triangles(output, partition) | std::views::join)
+			{
+				const auto [found, is_new] = output.vert_lookup.try_emplace(vert, static_cast<std::uint32_t>(output.verts.size()));
+				if (!is_new && found->second < base)
+				{
+					found->second = static_cast<std::uint32_t>(output.verts.size());
+				}
+
+				if (found->second == output.verts.size())
+				{
+					output.verts.push_back(vert);
+				}
+
+				output.tri_indices[tri_index++] = static_cast<std::uint16_t>(found->second - base);
+			}
 		}
 	}
 
 	int triangle_tree::add_partition(const std::vector<collision_triangle>& triangles, const std::span<const std::uint32_t> items)
 	{
 		auto& output = this->output_;
-		std::map<vec3, std::uint32_t> indices;
-		for (const auto item : items)
-		{
-			for (const auto& vert : triangles[item].verts)
-			{
-				indices.emplace(vert, output.vert_lookup.at(vert));
-			}
-		}
-
-		const auto get_base = [&]
-		{
-			const auto lowest = std::ranges::min(indices | std::views::values);
-			return std::min(lowest / segment_size, max_segment) * segment_size;
-		};
-
-		auto base = get_base();
-		if (std::ranges::max(indices | std::views::values) - base > std::numeric_limits<std::uint16_t>::max())
-		{
-			for (auto& [vert, index] : indices)
-			{
-				index = static_cast<std::uint32_t>(output.verts.size());
-				output.verts.push_back(vert);
-			}
-
-			base = get_base();
-		}
-
 		target::CollisionPartition partition{};
 		partition.triCount = static_cast<unsigned char>(items.size());
-		partition.firstVertSegment = static_cast<unsigned char>(base / segment_size);
-		partition.firstTri = static_cast<int>(output.tri_indices.size() / 3);
+		partition.firstTri = static_cast<int>(output.tri_verts.size());
 		for (const auto item : items)
 		{
 			const auto& source = triangles[item].verts;
-			const std::array verts{source[0], source[2], source[1]}; // front face order (0x4CEB40)
-			for (const auto& vert : verts)
-			{
-				output.tri_indices.push_back(static_cast<std::uint16_t>(indices.at(vert) - base));
-			}
-
-			output.tri_verts.push_back(verts);
+			output.tri_verts.push_back({source[0], source[2], source[1]}); // front face order (0x4CEB40)
 		}
 
 		output.partitions.push_back(partition);
@@ -183,7 +191,6 @@ namespace zonetool::t7::converter::h1::clipmap
 
 	shared::collision_roots triangle_tree::add(const std::vector<collision_triangle>& triangles)
 	{
-		this->add_verts(triangles);
 		auto& trees = this->output_.aabb_trees;
 		shared::collision_roots roots{.first = static_cast<unsigned int>(trees.size())};
 		std::map<std::uint16_t, std::vector<std::uint32_t>> by_material;

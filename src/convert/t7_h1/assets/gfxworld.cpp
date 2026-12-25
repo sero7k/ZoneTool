@@ -191,6 +191,60 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 		}
 
+		std::pair<world_surface, world_surface> split_surface(const world_surface& surface)
+		{
+			using triangle = std::array<unsigned short, 3>;
+			std::vector<triangle> triangles;
+			for (auto i = 0u; i + 2 < surface.indices.size(); i += 3)
+			{
+				triangles.push_back({surface.indices[i], surface.indices[i + 1], surface.indices[i + 2]});
+			}
+
+			const auto bounds = get_bounds(surface);
+			const auto axis = std::ranges::max_element(bounds.halfSize) - std::begin(bounds.halfSize);
+			const auto half = triangles.begin() + triangles.size() / 2;
+			std::ranges::nth_element(triangles, half, {}, [&](const triangle& item)
+			{
+				return surface.vertices[item[0]].xyz[axis] + surface.vertices[item[1]].xyz[axis] + surface.vertices[item[2]].xyz[axis];
+			});
+
+			const auto make_part = [&](const std::span<const triangle> items)
+			{
+				auto part = surface;
+				part.vertices.clear();
+				part.indices.clear();
+				std::unordered_map<unsigned short, unsigned short> moved;
+				for (const auto index : items | std::views::join)
+				{
+					const auto [vertex, is_new] = moved.try_emplace(index, static_cast<unsigned short>(part.vertices.size()));
+					if (is_new)
+					{
+						part.vertices.push_back(surface.vertices[index]);
+					}
+
+					part.indices.push_back(vertex->second);
+				}
+
+				return part;
+			};
+
+			return {make_part({triangles.begin(), half}), make_part({half, triangles.end()})};
+		}
+
+		void split_large_surfaces(world_build& build)
+		{
+			for (std::size_t i = 0; i < build.surfaces.size(); i++)
+			{
+				while (build.surfaces[i].indices.size() / 3 > max_index)
+				{
+					auto [first, second] = split_surface(build.surfaces[i]);
+					ZONETOOL_INFO("GfxWorld: a surface of \"%s\" with %zu triangles is split", first.material.data(), build.surfaces[i].indices.size() / 3);
+					build.surfaces[i] = std::move(first);
+					build.surfaces.push_back(std::move(second));
+				}
+			}
+		}
+
 		void sort_surfaces(world_build& build)
 		{
 			std::ranges::stable_sort(build.surfaces, [](const world_surface& a, const world_surface& b)
@@ -298,6 +352,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		{
 			auto* world = build.world;
 			auto& dpvs = world->dpvs;
+			split_large_surfaces(build);
 			sort_surfaces(build);
 			world->surfaceCount = static_cast<unsigned int>(build.surfaces.size());
 			dpvs.surfaces = build.allocator.allocate_array<target::GfxSurface>(world->surfaceCount);
