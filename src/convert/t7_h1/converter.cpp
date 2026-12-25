@@ -307,6 +307,10 @@ namespace zonetool::convert::t7_h1
 			const auto _ = gsl::finally(clear);
 			map.zone = zone_name;
 			map.map = zone_name;
+			if (!map.gfx_world)
+			{
+				target::material::use_scene_glow();
+			}
 
 			std::string failed;
 			for (const auto& [name, dump_module] : get_modules())

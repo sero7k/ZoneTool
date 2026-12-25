@@ -48,6 +48,8 @@ namespace zonetool::t7::converter::h1::techset
 		bool alpha_scales_glow; // the blend state multiplies the color with alpha
 		bool alpha_holds_glow; // alpha is final, else the glow raises it
 		bool adds_glow;
+		bool scene_glow; // the least glow follows the scene
+		bool exposed_glow;
 		bool alpha_test;
 		bool model;
 	};

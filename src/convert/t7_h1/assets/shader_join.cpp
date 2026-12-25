@@ -758,6 +758,9 @@ namespace zonetool::t7::converter::h1::shader_join
 				const auto emission = this->targets_ + 3, brightness = this->work_;
 				const auto scale = [this](const std::string& component) { return this->last_constant(component); };
 
+				const auto scene = this->options_.scene_glow ? std::optional(detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xxxx",
+					{code_buffer, *this->options_.scene_glow})) : std::nullopt;
+
 				code c;
 				if (this->options_.blend && !this->options_.alpha_holds_glow && this->options_.glow_scale) // the glow hides a part of the background (9dea4b99ce)
 				{
@@ -769,13 +772,20 @@ namespace zonetool::t7::converter::h1::shader_join
 					c.op(D3D10_SB_OPCODE_DIV, {dest(brightness, 2), reg(brightness, "yyyy"), reg(brightness, "zzzz")}, true);
 					c.op(D3D10_SB_OPCODE_ADD, {dest(color, 8), reg(color, "wwww"), reg(brightness, "yyyy")}, true);
 				}
+				if (scene)
+				{
+					c.mul(brightness, 2, scale("xxxx"), this->options_.exposed_glow ? *scene : literal(1.0f));
+					c.mul(brightness, 4, scale("yyyy"), *scene);
+				}
+				const auto full = scene ? reg(brightness, "yyyy") : scale("xxxx");
+				const auto least = scene ? reg(brightness, "zzzz") : scale("yyyy");
 				c.op(D3D10_SB_OPCODE_DP3, {dest(brightness, 1), reg(this->options_.only_emission ? emission : color, "xyzx"), literal(0.299f, 0.587f, 0.114f, 0.0f)});
 				if (this->options_.only_emission)
 				{
-					c.mul(brightness, 1, reg(brightness, "xxxx"), scale("xxxx"));
+					c.mul(brightness, 1, reg(brightness, "xxxx"), full);
 				}
-				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), scale("yyyy")});
-				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), scale("xxxx")});
+				c.op(D3D10_SB_OPCODE_MAX, {dest(brightness, 1), reg(brightness, "xxxx"), least});
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(brightness, 1), reg(emission, "wwww"), reg(brightness, "xxxx"), full});
 				c.mul(emission, 7, reg(emission, "xyzx"), reg(brightness, "xxxx"));
 				if (this->options_.alpha_scales_glow)
 				{
@@ -826,6 +836,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (this->adds_emission())
 				{
 					live[this->targets_ + 3] = 15;
+					if (this->options_.scene_glow)
+					{
+						this->result_.code_constants.insert(*this->options_.scene_glow);
+					}
 				}
 
 				this->body_ = remove_dead_code(this->body_, live);

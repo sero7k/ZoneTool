@@ -316,6 +316,44 @@ namespace zonetool::t7
 				return count == 1 ? found : std::nullopt;
 			}
 
+			std::optional<std::size_t> find_scope_crush(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions,
+				const std::size_t from, const detail::operand_t& color) // after the debug override
+			{
+				const auto* globals = parsed.find_cbuffer("$Globals");
+				const auto* binding = parsed.find_binding("$Globals", 0);
+				const auto crush = globals ? std::ranges::find(globals->variables, "scopeCrush", &shader_eval::cbuffer_variable::name)
+					: std::vector<shader_eval::cbuffer_variable>::const_iterator{};
+				if (!binding || !globals || crush == globals->variables.end() || color.type != D3D10_SB_OPERAND_TYPE_TEMP)
+				{
+					return {};
+				}
+
+				const auto is_crush = [&](const detail::operand_t& op)
+				{
+					return op.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && op.dimension == 2 && op.indices[0].value.uint32 == binding->bind_point
+						&& op.indices[1].representation == D3D10_SB_OPERAND_INDEX_IMMEDIATE32 && op.indices[1].value.uint32 == crush->offset / 16;
+				};
+				auto reads_crush = false;
+				for (auto i = from + 1; i < instructions.size(); i++)
+				{
+					const auto& ins = instructions[i];
+					if (is_block_start(ins.opcode.type) || is_block_end(ins.opcode.type) || ins.operands.empty())
+					{
+						return {};
+					}
+
+					const auto reads = std::any_of(ins.operands.begin() + 1, ins.operands.end(), is_crush);
+					const auto& to = ins.operands[0];
+					if (reads_crush && !reads && to.type == D3D10_SB_OPERAND_TYPE_TEMP && to.indices[0].value.uint32 == color.indices[0].value.uint32
+						&& components_of(to) == components_of(color))
+					{
+						return i;
+					}
+					reads_crush |= reads;
+				}
+				return {};
+			}
+
 			std::optional<std::pair<std::size_t, detail::operand_t>> gloss_power_anchor(const std::vector<detail::instruction_t>& instructions,
 				const std::uint32_t scene_slot, const std::uint32_t* override_registers, const std::size_t override_count)
 			{
@@ -1057,6 +1095,10 @@ namespace zonetool::t7
 				{
 					sources[static_cast<std::uint32_t>(role::alpha)] = { source::kind::label, *at, instructions[*at].operands[0] };
 					result.final_alpha = true;
+				}
+				if (const auto at = with_emission && labels[specular].found ? find_scope_crush(*parsed, instructions, labels[specular].index, labels[specular].dest) : std::nullopt)
+				{
+					sources[specular] = { source::kind::label, *at, instructions[*at].operands[0] };
 				}
 				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
 				result.emission = emission.has_value();

@@ -21,7 +21,8 @@ namespace zonetool::t7::converter::h1::techset
 		{
 			if (source.model)
 			{
-				return source.decal || source.blend ? "mc_l_sm_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_t0c0n0sd0_nfwpf" : "mc_l_sm_r0c0n0sd0_nfwpf";
+				return source.decal || source.blend ? "mc_l_sm_lmpb_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_lmpb_t0c0n0sd0_nfwpf"
+					: "mc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
 			}
 
 			return source.decal || source.blend ? "wc_l_sm_lmpb_ndw_b0c0n0sd0om0_cltrans" : source.alpha_test ? "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf"
@@ -214,6 +215,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.alpha_scales_glow = this->source_.alpha_scales_glow;
 				this->options_.alpha_holds_glow = this->source_.alpha_holds_glow;
 				this->options_.adds_glow = this->source_.adds_glow;
+				this->options_.exposed_glow = this->source_.exposed_glow;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
@@ -295,9 +297,15 @@ namespace zonetool::t7::converter::h1::techset
 				this->set_bound_slots(pass);
 				const auto free_row = get_first_free_row(pass);
 				this->options_.code_constants.clear();
+				this->options_.scene_glow.reset();
 				for (auto i = 0u; i < this->source_.code_constants.size(); i++)
 				{
 					const auto& constant = this->source_.code_constants[i];
+					if (constant.index == target::CONST_SRC_CODE_HDR_STAGE_PARMS)
+					{
+						this->options_.scene_glow = free_row + i;
+						continue;
+					}
 					this->options_.code_constants[{constant.slot, constant.row}] = free_row + i;
 				}
 

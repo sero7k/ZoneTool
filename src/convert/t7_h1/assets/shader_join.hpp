@@ -34,6 +34,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool alpha_scales_glow = false;
 		bool alpha_holds_glow = false;
 		bool adds_glow = false;
+		std::optional<std::uint32_t> scene_glow; // row of the code constant buffer that scales the least glow
+		bool exposed_glow = false; // the scene scales the whole glow
 		bool additive = false;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;
