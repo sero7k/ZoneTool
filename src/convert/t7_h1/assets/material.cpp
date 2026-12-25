@@ -731,7 +731,7 @@ namespace zonetool::t7::converter::h1::material
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
-			key += result.multiplies ? "m" : "";
+			key += result.multiplies ? "x" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
