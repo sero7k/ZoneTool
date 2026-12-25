@@ -1,9 +1,11 @@
 #include <std_include.hpp>
 #include "sprite_light.hpp"
 #include "../comworld.hpp"
+#include "../comworld/light_shape.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/parallel.hpp>
+#include <t7_iw7/assets/light_fit.hpp>
 #include <t7_iw7/assets/probe_lighting.hpp>
 #include <t7_iw7/assets/world_lightmap.hpp>
 
@@ -58,10 +60,18 @@ namespace zonetool::t7::converter::h1::effects
 
 	struct sprite_light::impl
 	{
-		explicit impl(const GfxWorld* world)
-			: sun(comworld::convert_sun(world))
-			, blockers(world)
-			, probes(world, iw7::map::lighting_state())
+		struct local_light
+		{
+			const GfxConfig_Light* source;
+			const target::ComPrimaryLight* light;
+			double source_brightness;
+			double target_brightness;
+		};
+
+		explicit impl(const map_source& source)
+			: sun(comworld::convert_sun(source.gfx_world))
+			, blockers(source.gfx_world)
+			, probes(source.gfx_world, iw7::map::lighting_state())
 		{
 			for (auto volume = 0u; volume < this->probes.volume_count(); volume++)
 			{
@@ -70,6 +80,60 @@ namespace zonetool::t7::converter::h1::effects
 
 			const auto& color = this->sun.color;
 			this->sun_level = luminance(color[0], color[1], color[2]) / iw7::map::sun_diffuse_brdf_balance;
+			this->add_local_lights(source);
+		}
+
+		void add_local_lights(const map_source& source)
+		{
+			const auto* world = comworld::get(source);
+			for (auto i = 0u; world && i < source.com_world->primaryLightCount; i++)
+			{
+				const auto index = comworld::find_light(source, i);
+				if (!index)
+				{
+					continue;
+				}
+
+				const auto& config = source.com_world->primaryLights[i].config;
+				const auto& light = world->primaryLights[*index];
+				const auto image = static_cast<double>(comworld::get_image_brightness(*index));
+				this->lights.push_back({&config, &light, luminance(config._color[0], config._color[1], config._color[2]) * config.exploderFade * iw7::map::bo3_light_scale * image,
+					luminance(light.color[0], light.color[1], light.color[2]) * image});
+			}
+		}
+
+		light_levels evaluate_local_lights(const iw7::light_fit::vec3& position) const
+		{
+			light_levels result{};
+			for (const auto& local : this->lights)
+			{
+				iw7::light_fit::vec3 to_light{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					to_light[axis] = local.light->origin[axis] - position[axis];
+				}
+
+				const auto distance = std::hypot(to_light[0], to_light[1], to_light[2]);
+				if (distance >= local.light->radius || distance < 1.0e-3)
+				{
+					continue;
+				}
+
+				auto end = position;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					to_light[axis] /= distance;
+					end[axis] += to_light[axis] * std::max(distance - 1.0, 0.0); // near plane of the shadow map
+				}
+
+				if (!this->blockers.blocked(position.data(), end.data()))
+				{
+					result.source += iw7::light_fit::level_in_air(*local.source, position) * local.source_brightness;
+					result.target += comworld::light_shape::get_level(*local.light, position, to_light) * local.target_brightness;
+				}
+			}
+
+			return result;
 		}
 
 		double ambient(const float (&origin)[3]) const
@@ -102,10 +166,11 @@ namespace zonetool::t7::converter::h1::effects
 			const float origin[3]{sample.origin[0], sample.origin[1], sample.origin[2]};
 			const auto harmonic = std::max(this->ambient(origin), 0.0);
 			const auto center = static_cast<double>(iw7::world_lightmap::sun_fraction(this->blockers, this->sun.dir, origin, nullptr));
+			const auto local = this->evaluate_local_lights({origin[0], origin[1], origin[2]});
 			return
 			{
-				harmonic * ambient_light_scale + this->sun_level * source_direct_share * this->sun_seen(sample),
-				harmonic + this->sun_level * target_direct_share * center,
+				harmonic * ambient_light_scale + (this->sun_level * this->sun_seen(sample) + local.source) * source_direct_share,
+				harmonic + (this->sun_level * center + local.target) * target_direct_share,
 			};
 		}
 
@@ -113,10 +178,11 @@ namespace zonetool::t7::converter::h1::effects
 		iw7::world_lightmap::sun_blockers blockers;
 		iw7::probe_lighting::evaluator probes;
 		double sun_level;
+		std::vector<local_light> lights;
 	};
 
-	sprite_light::sprite_light(const GfxWorld* world)
-		: impl_(std::make_unique<impl>(world))
+	sprite_light::sprite_light(const map_source& source)
+		: impl_(std::make_unique<impl>(source))
 	{
 	}
 
