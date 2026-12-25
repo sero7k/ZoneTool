@@ -814,7 +814,7 @@ namespace zonetool::t7
 			}
 
 			std::vector<sample_view> fitter::view_samples(const bo3_light& light, const vec3& origin, const bool casts_shadow,
-				const std::vector<sample>& samples) const
+				const double near_plane, const std::vector<sample>& samples) const
 			{
 				std::vector<sample_view> views(samples.size());
 				for (auto i = 0u; i < samples.size(); i++)
@@ -825,7 +825,7 @@ namespace zonetool::t7
 					view.distance = std::max(length(to_light), 1e-6);
 					view.facing = s.in_air ? 1.0 : dot(s.normal, to_light) / view.distance;
 					view.cone_cos = light.spot ? -dot(to_light, light.axis) / view.distance : 1.0;
-					view.visible = !casts_shadow || view.cone_cos <= light.widest_cone || !shadowed(*blockers_, light, origin, 8.0, s); // shadow map near plane
+					view.visible = !casts_shadow || view.cone_cos <= light.widest_cone || !shadowed(*blockers_, light, origin, near_plane, s);
 				}
 				return views;
 			}
@@ -851,7 +851,7 @@ namespace zonetool::t7
 				for (const auto& offset : emitter_offsets(light, surfaces))
 				{
 					const auto origin = add(light.origin, offset.direction, offset.distance);
-					const auto views = this->view_samples(light, origin, casts_shadow, samples);
+					const auto views = this->view_samples(light, origin, casts_shadow, 8.0, samples); // shadow map near plane
 					for (auto& candidate : candidates(light, origin, offset.distance, lit, surfaces))
 					{
 						for (auto i = 0u; i < samples.size(); i++)
@@ -870,6 +870,37 @@ namespace zonetool::t7
 					}
 				}
 				return best;
+			}
+
+			light_receivers fitter::find_receivers(const GfxConfig_Light& config, const light_cookies::slice* cookie, const double brightness) const
+			{
+				auto light = make_light(config);
+				light.cookie = cookie;
+				light_receivers result{};
+				result.origin = light.origin;
+				result.ortho = light.ortho;
+				if (light.spot)
+				{
+					result.outer_tangent = std::max(equal_area_slope(light, light.outer), 1e-6);
+					result.inner_tangent = equal_area_slope(light, light.inner);
+				}
+				const auto surfaces = this->sample_surfaces(light, brightness);
+				result.lit = measure(light, surfaces);
+				if (!(result.lit.threshold > 1e-4))
+				{
+					result.lit = {};
+					return result;
+				}
+				result.offsets = emitter_offsets(light, surfaces);
+				result.samples = this->sample_air(light, brightness, result.lit.area * 0.1);
+				result.samples.insert(result.samples.end(), surfaces.begin(), surfaces.end());
+				return result;
+			}
+
+			std::vector<sample_view> fitter::view_receivers(const GfxConfig_Light& config, const light_receivers& receivers, const vec3& origin,
+				const bool casts_shadow, const double near_plane) const
+			{
+				return this->view_samples(make_light(config), origin, casts_shadow, near_plane, receivers.samples);
 			}
 		}
 	}
