@@ -545,7 +545,16 @@ namespace zonetool::t7::converter::h1::gfxworld
 		return vertex;
 	}
 
-	void dump(const map_source& source)
+	std::vector<world_surface> make_surfaces(const map_source& source)
+	{
+		utils::memory::allocator allocator;
+		world_build build{.source = source, .world = nullptr, .allocator = allocator};
+		add_surfaces(build);
+		add_volume_decals(build);
+		return std::move(build.surfaces);
+	}
+
+	void dump(const map_source& source, std::vector<world_surface> surfaces)
 	{
 		if (!source.gfx_world)
 		{
@@ -555,8 +564,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		utils::memory::allocator allocator;
 		world_build build{.source = source, .world = allocator.allocate<target::GfxWorld>(), .allocator = allocator};
 		set_world_info(build);
-		add_surfaces(build);
-		add_volume_decals(build);
+		build.surfaces = std::move(surfaces);
 		add_static_models(build);
 		atmosphere::build_sky(build);
 		world_light::bake_lightmaps(build);

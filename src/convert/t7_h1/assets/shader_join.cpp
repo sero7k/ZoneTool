@@ -15,6 +15,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t input_signature = 'NGSI';
 		constexpr std::uint32_t max_samplers = 16;
 		constexpr auto dielectric_specular = 0.04f;
+		constexpr auto unknown_gloss = 0.15f; // below a decal
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
 		enum file : std::uint32_t
@@ -80,6 +81,11 @@ namespace zonetool::t7::converter::h1::shader_join
 		operand_t literal(const float value)
 		{
 			return literal(value, value, value, value);
+		}
+
+		operand_t unknown_specular()
+		{
+			return literal(dielectric_specular, 0.5f, 1.0f, 1.0f);
 		}
 
 		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
@@ -1111,11 +1117,11 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (!(this->options_.targets & 2))
 				{
 					this->inputs_code_.mov(this->targets_ + 1, 3, reg(this->resolved_, "xyxx"));
-					this->inputs_code_.mov(this->targets_ + 1, 12, literal(0.0f, 0.0f, 0.15f, 1.0f));
+					this->inputs_code_.mov(this->targets_ + 1, 12, literal(0.0f, 0.0f, unknown_gloss, 1.0f));
 				}
 				if (!(this->options_.targets & 4))
 				{
-					this->inputs_code_.mov(this->targets_ + 2, 15, literal(0.04f, 0.5f, 1.0f, 1.0f));
+					this->inputs_code_.mov(this->targets_ + 2, 15, unknown_specular());
 				}
 			}
 
@@ -1149,6 +1155,27 @@ namespace zonetool::t7::converter::h1::shader_join
 					index_of(this->face_declaration_.operands.at(0)) = slot;
 					this->declarations_.insert(this->declarations_.begin(), this->face_declaration_);
 					this->inputs_code_.mov(this->face_, 15, source(input, slot, "xxxx"));
+				}
+			}
+
+			void replace_unwritten(const std::uint32_t normal, const std::uint32_t specular) // the write mask of BO3 keeps them out
+			{
+				auto& c = this->decode_code_;
+				if (!(this->options_.written[1] & 4))
+				{
+					c.mov(normal, 4, literal(unknown_gloss));
+				}
+				if (!(this->options_.written[2] & 3))
+				{
+					c.mov(specular, 3, unknown_specular());
+					if (this->reads_position_)
+					{
+						c.mov(this->other_targets_ + 2, 3, unknown_specular());
+					}
+				}
+				if (!(this->options_.written[2] & 4))
+				{
+					c.mov(specular, 4, unknown_specular());
 				}
 			}
 
@@ -1367,6 +1394,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 						unpremultiply(this->other_targets_ + 2);
 					}
+					this->replace_unwritten(normal, specular);
 				}
 
 				if (this->options_.transmission)

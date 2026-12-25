@@ -4,6 +4,7 @@
 #include "assets/atmosphere.hpp"
 #include "assets/clipmap.hpp"
 #include "assets/comworld.hpp"
+#include "assets/decal_order.hpp"
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
 #include "assets/glass.hpp"
@@ -68,6 +69,7 @@ namespace zonetool::convert::t7_h1
 
 		target::map_source map;
 		std::vector<const source::Material*> volume_decals;
+		std::vector<target::gfxworld::world_surface> world_surfaces;
 		std::vector<used_material> used_materials;
 		std::unordered_set<std::string> names;
 
@@ -129,7 +131,6 @@ namespace zonetool::convert::t7_h1
 			if (material && !name.empty() && names.insert(name).second)
 			{
 				used_materials.emplace_back(material, name, model);
-				target::material::add_decal_layer(material);
 			}
 		}
 
@@ -138,6 +139,15 @@ namespace zonetool::convert::t7_h1
 			for (const auto* material : stage::xmodel::materials(model))
 			{
 				add_material(material, stage::material::get_converted_name(const_cast<source::Material*>(material)), true);
+			}
+		}
+
+		void make_world_surfaces()
+		{
+			if (map.gfx_world && world_surfaces.empty())
+			{
+				world_surfaces = target::gfxworld::make_surfaces(map);
+				target::decal_order::build(map, world_surfaces);
 			}
 		}
 
@@ -152,6 +162,12 @@ namespace zonetool::convert::t7_h1
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
 					add_material(material, material ? material->name : "", false);
+				}
+
+				make_world_surfaces();
+				for (const auto& surface : world_surfaces)
+				{
+					add_material(surface.source_material, surface.material, false);
 				}
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
@@ -200,6 +216,7 @@ namespace zonetool::convert::t7_h1
 				add_material(material, world ? material->name : stage::material::get_converted_name(const_cast<source::Material*>(material)), !world);
 			}
 
+			target::decal_order::build(map, world_surfaces);
 			for (const auto& used : used_materials)
 			{
 				target::material::dump(used.material, used.name, used.model);
@@ -248,7 +265,11 @@ namespace zonetool::convert::t7_h1
 			return
 			{
 				{"materials", dump_materials},
-				{"world", [] { target::gfxworld::dump(map); }},
+				{"world", []
+				{
+					make_world_surfaces();
+					target::gfxworld::dump(map, std::move(world_surfaces));
+				}},
 				{"lights", [] { target::comworld::dump(map); }},
 				{"atmosphere", [] { target::atmosphere::dump(map); }},
 				{"collision", [] { target::clipmap::dump(map); }},
@@ -266,11 +287,13 @@ namespace zonetool::convert::t7_h1
 		{
 			map = {};
 			volume_decals.clear();
+			world_surfaces.clear();
 			used_materials.clear();
 			names.clear();
 			target::aipaths::clear();
 			target::atmosphere::clear();
 			target::comworld::clear();
+			target::decal_order::clear();
 			target::effects::clear();
 			target::mapents::clear();
 			target::material::clear();

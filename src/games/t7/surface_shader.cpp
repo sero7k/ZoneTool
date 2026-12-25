@@ -101,6 +101,18 @@ namespace zonetool::t7::surface_shader
 			return state && state->blend[0].rgbOp && state->blend[0].rgbSrc == D3D11_BLEND_ZERO && state->blend[0].rgbDst == D3D11_BLEND_SRC_COLOR;
 		}
 
+		std::array<std::uint8_t, 3> get_written(const MaterialTechnique* technique)
+		{
+			std::array<std::uint8_t, 3> result{15, 15, 15};
+			const auto* state = technique->stateMap;
+			for (auto i = 0u; state && i < result.size(); i++)
+			{
+				result[i] = static_cast<std::uint8_t>(state->blend[state->primitive.mrtBlending ? i : 0].writeMask);
+			}
+
+			return result;
+		}
+
 		std::uint32_t get_targets(const MaterialPixelShader* shader)
 		{
 			const std::string_view program(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
@@ -147,7 +159,7 @@ namespace zonetool::t7::surface_shader
 		}
 
 		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & TECHSET_FLAG_DECAL) != 0,
-			multiplies_color(techset->techniques[own->technique])};
+			multiplies_color(techset->techniques[own->technique]), get_written(techset->techniques[own->technique])};
 	}
 
 	void clear()
@@ -170,7 +182,7 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		return surface{own->shader, own->shader, own->technique, 4, true, false};
+		return surface{own->shader, own->shader, own->technique, 4, true, false, {15, 15, 15}};
 	}
 
 	std::optional<forward_surface> find_forward(const Material* material)

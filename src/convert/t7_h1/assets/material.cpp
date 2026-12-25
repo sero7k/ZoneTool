@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "material.hpp"
+#include "decal_order.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
 #include "shader_join/uv_motion.hpp"
@@ -63,6 +64,7 @@ namespace zonetool::t7::converter::h1::material
 			bool forward;
 			bool layered;
 			bool multiply;
+			std::array<std::uint8_t, 3> written;
 		};
 
 		struct texture_input
@@ -75,7 +77,6 @@ namespace zonetool::t7::converter::h1::material
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
-		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
 		std::uint32_t converted_materials;
 		std::unordered_map<std::string, bool> dumped_materials;
 
@@ -616,6 +617,7 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.multiply = draw.multiply;
+			result.written = draw.written;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
@@ -662,6 +664,7 @@ namespace zonetool::t7::converter::h1::material
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			key += draw.multiply ? "m" : "";
+			key += draw.decal ? std::format("{}{}{}", draw.written[0], draw.written[1], draw.written[2]) : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
@@ -836,20 +839,6 @@ namespace zonetool::t7::converter::h1::material
 			material->stateFlags &= ~target::STATE_FLAG_CULL_MASK;
 		}
 
-		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
-		{
-			constexpr std::array<std::uint8_t, 10> keys
-			{
-				target::MTL_SORTKEY_DECAL_BOTTOM_1, target::MTL_SORTKEY_DECAL_BOTTOM_2, target::MTL_SORTKEY_DECAL_BOTTOM_3, target::MTL_SORTKEY_DECAL_STATIC,
-				target::MTL_SORTKEY_DECAL_MID_1, target::MTL_SORTKEY_DECAL_MID_2, target::MTL_SORTKEY_DECAL_MID_3,
-				target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
-			};
-
-			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
-			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
-		}
-
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
 		{
 			const auto textures = get_textures(asset, shader, draw.forward);
@@ -883,7 +872,7 @@ namespace zonetool::t7::converter::h1::material
 			material->techniqueSet = techset->techset;
 			if (draw.decal || draw.layered)
 			{
-				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+				material->info.sortKey = decal_order::get_sort_key(asset, name);
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
@@ -976,7 +965,7 @@ namespace zonetool::t7::converter::h1::material
 				auto shader = get_shader(surface->shader);
 				auto constants = get_constants(asset, *surface);
 				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiply}, model);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiply, surface->written}, model);
 				return true;
 			}
 
@@ -990,7 +979,7 @@ namespace zonetool::t7::converter::h1::material
 
 				std::string constants(get_own_constants(asset, lit->technique));
 				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false}, model);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false, {15, 15, 15}}, model);
 				return true;
 			}
 
@@ -998,19 +987,16 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
-	void add_decal_layer(const Material* asset)
+	bool is_decal(const Material* asset)
 	{
 		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_no_color(asset))
 		{
-			return;
+			return false;
 		}
 
 		const auto surface = find_surface(asset);
 		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
-		if ((surface && surface->decal) || (forward && forward->decal))
-		{
-			decal_layers[asset->info.layerSortDecal]++;
-		}
+		return (surface && surface->decal) || (forward && forward->decal);
 	}
 
 	bool dump(const Material* asset, const std::string& name, const bool model)
@@ -1050,10 +1036,6 @@ namespace zonetool::t7::converter::h1::material
 			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
 		}
 
-		for (const auto& [layer, count] : decal_layers)
-		{
-			ZONETOOL_INFO("BO3 decal layer %u x%u: sort key %u", layer, count, get_decal_sort_key(layer));
-		}
 		for (const auto& [techset, count] : other_shaders)
 		{
 			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
@@ -1070,7 +1052,6 @@ namespace zonetool::t7::converter::h1::material
 		images.clear();
 		failures.clear();
 		other_shaders.clear();
-		decal_layers.clear();
 		converted_materials = 0;
 	}
 

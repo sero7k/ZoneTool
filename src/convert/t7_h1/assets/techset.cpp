@@ -219,6 +219,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.multiply = this->source_.multiply;
+				this->options_.written = this->source_.written;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;
