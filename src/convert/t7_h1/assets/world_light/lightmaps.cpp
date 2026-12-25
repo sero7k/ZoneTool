@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 #include "lightmaps.hpp"
+#include "surface_lights.hpp"
+#include "../comworld.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/parallel.hpp>
@@ -59,11 +61,31 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return length(slope) > 1e-8f ? normalize(u * slope.x + v * slope.y + normal * slope.z) : normal;
 		}
 
-		baked_light fit_light(const surface_point& point, const light_scene& scene)
+		void add_lights(const std::vector<std::uint16_t>& lights, const surface_point& point, const std::array<vector3, fit_count>& normals,
+			const light_scene& scene, const target::ComWorld* world, std::array<vector3, fit_count>& result)
+		{
+			for (const auto index : lights)
+			{
+				const auto& light = world->primaryLights[index];
+				if (surface_lights::get_level(light, point.position, point.normal) <= 0.0f || surface_lights::is_shadowed(light, scene, point.position, point.normal))
+				{
+					continue;
+				}
+
+				const auto color = to_vector(light.color) * comworld::get_image_brightness(index);
+				for (auto i = 0u; i < fit_count; i++)
+				{
+					result[i] = result[i] + color * surface_lights::get_level(light, point.position, normals[i]);
+				}
+			}
+		}
+
+		baked_light fit_light(const surface_point& point, const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world)
 		{
 			const auto normals = get_fit_normals(point.normal);
 			std::array<vector3, fit_count> light{};
 			scene.diffuse(point.position, normals, light);
+			add_lights(lights, point, normals, scene, world, light);
 
 			baked_light result{};
 			const auto direction = find_direction(point.normal, normals, light);
@@ -129,7 +151,8 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return image;
 		}
 
-		std::optional<std::string> dump_secondary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene, const unsigned int page)
+		std::optional<std::string> dump_secondary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene, const target::ComWorld* world,
+			const unsigned int page)
 		{
 			auto image = make_image(DXGI_FORMAT_R32G32B32A32_FLOAT, atlas.width, atlas.get_height() * 2);
 			if (!image)
@@ -159,7 +182,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 				const auto samples = atlas.rasterize(chart, 1);
 				for (const auto& sample : samples)
 				{
-					const auto light = fit_light(get_point(atlas, surfaces, sample), scene);
+					const auto light = fit_light(get_point(atlas, surfaces, sample), surfaces[atlas.get_triangle(sample.triangle).surface].baked_lights, scene, world);
 					write(sample.x, sample.y, light.ambient, light.direction.x);
 					write(sample.x, sample.y + atlas.get_height(), light.directional, light.direction.y);
 				}
@@ -214,7 +237,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 		for (auto page = 0u; page < atlas.get_page_count(); page++)
 		{
 			const auto primary = dump_primary(atlas, scene, page);
-			const auto secondary = dump_secondary(atlas, build.surfaces, scene, page);
+			const auto secondary = dump_secondary(atlas, build.surfaces, scene, comworld::get(build.source), page);
 			if (!primary || !secondary)
 			{
 				ZONETOOL_WARNING("GfxWorld \"%s\" has no lightmap", build.source.map.data());
