@@ -233,7 +233,7 @@ namespace zonetool::t7::converter::h1::thermal
 
 		bool has_technique(const kind type, const std::int32_t index) // a sort key is all lit or not at all (1.15 0x693D1E)
 		{
-			const auto is_lit = index == target::TECHNIQUE_LIT || index == target::TECHNIQUE_LIT_DFOG;
+			const auto is_lit = index >= target::TECHNIQUE_LIT && index <= target::TECHNIQUE_LIT_SUN_DYNAMIC_BRANCHING_DFOG;
 			return (is_lit && type == kind::screen) || (index >= target::TECHNIQUE_UNLIT && index <= target::TECHNIQUE_EMISSIVE_SHADOW_DFOG);
 		}
 
@@ -338,7 +338,7 @@ namespace zonetool::t7::converter::h1::thermal
 			material->info.textureAtlasColumnCount = 1;
 			material->info.textureAtlasRowCount = 1;
 			material->stateFlags = target::STATE_FLAG_CULL_BACK | target::STATE_FLAG_USES_DEPTH_BUFFER | target::STATE_FLAG_USES_STENCIL_BUFFER;
-			material->cameraRegion = target::CAMERA_REGION_EMISSIVE;
+			material->cameraRegion = type == kind::screen ? target::CAMERA_REGION_LIT_TRANS : target::CAMERA_REGION_EMISSIVE; // the glass of a scope, then the bodies in it
 			material->materialType = stock->materialType;
 			material->techniqueSet = convert_techset(techset_name, type);
 			std::ranges::fill(material->constantBufferIndex, static_cast<unsigned char>(0xFF));
