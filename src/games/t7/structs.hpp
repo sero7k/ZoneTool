@@ -6624,6 +6624,19 @@ namespace zonetool::t7
 		float points[8][2];
 	};
 
+	struct SndPan
+	{
+		char name[0x40];
+		std::uint32_t id;
+		float front;
+		float back;
+		float surround;
+		float center;
+		float lfe;
+		float left;
+		float right;
+	}; static_assert(sizeof(SndPan) == 0x60);
+
 	struct SndDriverGlobals
 	{
 		const char* name;
@@ -6633,9 +6646,9 @@ namespace zonetool::t7
 		std::uint32_t curveCount;
 		char unknown1C[4];
 		SndCurve* curves;
-		std::uint32_t unknown30Count;
+		std::uint32_t panCount;
 		char unknown2C[4];
-		std::uint8_t* unknown30;
+		SndPan* pans;
 		std::uint32_t unknown40Count;
 		char unknown3C[4];
 		std::uint8_t* unknown40;

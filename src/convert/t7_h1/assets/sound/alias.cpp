@@ -55,6 +55,14 @@ namespace zonetool::t7::converter::h1::sound::alias
 			{"movement", "loud"},
 			{"foley", "normal"},
 			{"perspective", "player"},
+			{"mode", "mp"},
+			{"plr_gender", "male"},
+			{"plr_stance", "stand"},
+			{"healthstate", "human"},
+			{"battle", "silent"},
+			{"mature", "explicit"},
+			{"laststand", ""},
+			{"igc", ""},
 		};
 
 		std::unordered_map<std::string, std::uint32_t> audio_files;
@@ -215,6 +223,77 @@ namespace zonetool::t7::converter::h1::sound::alias
 			return use_curve<target::lpf_curve>("lpfcurve", name, points, allocator);
 		}
 
+		const SndPan* find_pan(const SndAlias& source)
+		{
+			const auto* globals = driver_globals();
+			return globals && source.pan < globals->panCount ? &globals->pans[source.pan] : nullptr;
+		}
+
+		bool is_subwoofer_only(const SndAlias& source)
+		{
+			const auto* pan = find_pan(source);
+			return pan && pan->lfe > 0.0f && !pan->front && !pan->surround && !pan->center;
+		}
+
+		const SndAlias* find_active(const std::string& alias)
+		{
+			const auto found = stage::find(alias);
+			const auto variants = found ? std::span(found->list->head, found->list->count) : std::span<const SndAlias>{};
+			const auto source = std::ranges::find_if(variants, is_active);
+			return source == variants.end() ? nullptr : &*source;
+		}
+
+		std::string find_secondary(const SndAlias& source, const bool is_weapon)
+		{
+			auto name = source.secondaryName ? utils::string::to_lower(source.secondaryName) : "";
+			for (const auto* layer = find_active(name); is_weapon && layer && layer->flags & SND_ALIAS_3D && is_subwoofer_only(*layer); layer = find_active(name))
+			{
+				name = layer->secondaryName ? utils::string::to_lower(layer->secondaryName) : ""; // H1 pans no 3D sound to the subwoofer alone
+			}
+
+			return name;
+		}
+
+		std::array<float, 6> get_speaker_levels(const SndPan& pan, const bool is_surround)
+		{
+			if (is_surround)
+			{
+				return {pan.front * pan.left, pan.front * pan.right, pan.center, pan.lfe, pan.surround * pan.left, pan.surround * pan.right};
+			}
+
+			const auto level = std::max({pan.front, pan.center, pan.surround});
+			return {level * pan.left, level * pan.right, 0.0f, 0.0f, 0.0f, 0.0f};
+		}
+
+		target::SpeakerMap* make_speaker_map(const SndPan& pan, utils::memory::allocator& allocator)
+		{
+			auto* map = allocator.allocate<target::SpeakerMap>();
+			map->isDefault = true;
+			map->name = "";
+			for (auto inputs = 1; inputs <= 2; inputs++)
+			{
+				for (auto layout = 0; layout < 2; layout++)
+				{
+					auto& channels = map->channelMaps[inputs - 1][layout];
+					channels.speakerCount = layout ? 6 : 2;
+					const auto speaker_levels = get_speaker_levels(pan, layout != 0);
+					for (auto speaker = 0; speaker < channels.speakerCount; speaker++)
+					{
+						auto& levels = channels.speakers[speaker];
+						levels.speaker = static_cast<char>(speaker);
+						levels.numLevels = static_cast<char>(inputs);
+						const auto is_shared = speaker == 2 || speaker == 3;
+						for (auto input = 0; input < inputs; input++)
+						{
+							levels.levels[input] = speaker_levels[speaker] * (inputs == 1 ? 1.0f : is_shared ? 0.5f : speaker % 2 == input ? 1.0f : 0.0f);
+						}
+					}
+				}
+			}
+
+			return map;
+		}
+
 		target::SpeakerMap* make_speaker_map(const float mono_level, utils::memory::allocator& allocator)
 		{
 			auto* map = allocator.allocate<target::SpeakerMap>();
@@ -339,7 +418,8 @@ namespace zonetool::t7::converter::h1::sound::alias
 			result.focusPercentage = 1.0f;
 			result.smartpanAttenuation3d = 1.0f;
 			result.threshold = 0.5011872f; // stock value
-			result.speakerMap = make_speaker_map(sound.mix ? 1.0f : 0.5f, allocator);
+			const auto* pan = sound.mix ? find_pan(source) : nullptr;
+			result.speakerMap = pan ? make_speaker_map(*pan, allocator) : make_speaker_map(sound.mix ? 1.0f : 0.5f, allocator);
 			if (sound.mix)
 			{
 				convert_mix(source, *sound.mix, result);
@@ -355,21 +435,17 @@ namespace zonetool::t7::converter::h1::sound::alias
 
 	float find_loudest(const std::string& alias)
 	{
-		constexpr std::string_view low_frequencies = "grp_wpn_lfe";
 		auto loudest = 0.0f;
 		std::set<std::string> layers;
 		for (auto name = alias; !name.empty() && layers.insert(name).second;)
 		{
-			const auto found = stage::find(name);
-			const auto variants = found ? std::span(found->list->head, found->list->count) : std::span<const SndAlias>{};
-			const auto source = std::ranges::find_if(variants, is_active);
-			if (source == variants.end())
+			const auto* source = find_active(name);
+			if (!source)
 			{
 				break;
 			}
 
-			const auto* group = find_group(*source);
-			loudest = group && group->name == low_frequencies ? loudest : std::max(loudest, find_level(*source));
+			loudest = is_subwoofer_only(*source) ? loudest : std::max(loudest, find_level(*source));
 			name = source->secondaryName ? utils::string::to_lower(source->secondaryName) : "";
 		}
 
@@ -410,9 +486,8 @@ namespace zonetool::t7::converter::h1::sound::alias
 			convert(source, sound, result, allocator);
 			result.soundFile = file;
 			result.sequence = static_cast<int>(aliases.size());
-			if (source.secondaryName && *source.secondaryName)
+			if (const auto secondary = find_secondary(source, sound.mix.has_value()); !secondary.empty())
 			{
-				const auto secondary = utils::string::to_lower(source.secondaryName);
 				result.secondaryAliasName = use_secondary(secondary) ? allocator.duplicate_string(secondary) : nullptr;
 			}
 		}
