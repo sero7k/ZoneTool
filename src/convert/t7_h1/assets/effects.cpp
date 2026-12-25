@@ -225,8 +225,25 @@ namespace zonetool::t7::converter::h1::effects
 
 				for (std::size_t i = 0; i < members.size(); i++)
 				{
-					members[i]->variant.light_step = static_cast<int>(std::lround(steps[i]));
+					members[i]->variant.light_step = static_cast<int>(steps[i]); // less than twice or half stays together
 				}
+
+				std::vector<placement> kept;
+				std::ranges::copy_if(all, std::back_inserter(kept), [&](const placement& place) { return !static_cast<int>(steps[&place - all.data()]); });
+				if (kept.size() == all.size())
+				{
+					continue;
+				}
+
+				auto change = 1.0f;
+				for (const auto* sprite : kept.empty() ? std::vector<const FxElemDef*>{} : sprites)
+				{
+					const auto factor = lighting->match(sprite, kept).scale / lighting->match(sprite, all).scale;
+					change = std::abs(std::log2(factor)) > std::abs(std::log2(change)) ? factor : change;
+				}
+
+				ZONETOOL_INFO("effect \"%s\": %zu of %zu places get their own light scale, the scale of the others changes by %.3f at most", key.name.data(),
+					all.size() - kept.size(), all.size(), change);
 			}
 		}
 
