@@ -1079,6 +1079,7 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
+			ZONETOOL_WARNING("Material \"%s\" (%s) has no surface or lit shader, it is not converted", asset->name, techset.data());
 			other_shaders[techset.substr(0, techset.find('#'))]++;
 		}
 		catch (const std::exception& e)
