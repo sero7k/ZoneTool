@@ -238,7 +238,7 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 
 		void report_unused_notes(const XAnimParts* anim)
 		{
-			static const std::unordered_set<std::string> used{"end", "level notify", "play exploder", "play fx", "self notify", "sound",
+			static const std::unordered_set<std::string> used{"end", "level notify", "play exploder", "play fx", "play unmanaged fx", "self notify", "sound",
 				"start looping sound", "stop exploder", "stop fx", "stop looping sound"};
 			std::map<std::string, unsigned int> unused;
 			for (const auto& note : std::span(anim->notify, anim->notifyCount))

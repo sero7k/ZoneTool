@@ -538,8 +538,13 @@ push_in_undertow( volume, direction, speed )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
+				const auto line_without_end = alias && ent.is("script_label", "line_emitter") && !ent.get("targetOrigin");
 				const auto is_bump = ent.is("targetname", "audio_bump_trigger"); // watch_bump, sound::use reports a missing sound
-				if (alias && !is_bump && !ent.is("script_label", "sound_rattle") && !ent.is("targetname", "audio_step_trigger"))
+				if (line_without_end)
+				{
+					ZONETOOL_INFO("sound \"%s\" at %s is a line without an end, BO3 has no place for it either", alias->data(), ent.get("origin") ? ent.get("origin")->data() : "");
+				}
+				else if (alias && !is_bump && !ent.is("script_label", "sound_rattle") && !ent.is("targetname", "audio_step_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
@@ -615,6 +620,11 @@ push_in_undertow( volume, direction, speed )
 		if (!features.compass.empty())
 		{
 			script += std::format("    maps\\mp\\_compass::setupminimap( \"{}\" );\n", features.compass);
+		}
+
+		if (!features.compass_range.empty())
+		{
+			script += std::format("    setdvar( \"compassmaxrange\", \"{}\" );\n", features.compass_range);
 		}
 
 		script += "    game[\"attackers\"] = \"allies\";\n    game[\"defenders\"] = \"axis\";\n";
