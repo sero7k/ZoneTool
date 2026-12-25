@@ -926,6 +926,47 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		std::string get_emissive_techset(const std::string_view kind, const Material* asset)
+		{
+			auto name = find_donor_techset(kind, "lit_emissive", asset);
+			const auto is_cut = (get_techset_flags(asset) & TECHSET_FLAG_ALPHA_TEST) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto cutout = is_cut && !name.empty() ? find_donor_techset(kind, "lit_alphatest", asset) : "";
+			if (cutout.empty())
+			{
+				return name;
+			}
+
+			name = add_patched_techset(name, "_alphatest", [](const auto program, const target::MaterialDrawMethod& method)
+			{
+				const auto registers = get_layer_registers(method);
+				return registers.empty() ? std::nullopt : shader_patch::cut_out(program, registers[0]);
+			});
+			if (!name.contains("_alphatest"))
+			{
+				return name;
+			}
+
+			const auto draws_pixels = [](const target::MaterialTechnique* technique)
+			{
+				return technique && std::ranges::any_of(technique->drawMethods, [](const auto& method) { return method.pixelShader != nullptr; });
+			};
+			static utils::memory::allocator allocator;
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *stock_techsets.at(name);
+			for (auto i = 0u; i < std::size(techset->techniques); i++) // depth and shadow
+			{
+				auto* technique = stock_techsets.at(cutout)->techniques[i];
+				if (techset->techniques[i] && !draws_pixels(techset->techniques[i]) && draws_pixels(technique))
+				{
+					techset->techniques[i] = technique;
+				}
+			}
+
+			stock_techsets[name] = techset;
+			map_techsets[name] = techset;
+			return name;
+		}
+
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
@@ -952,7 +993,7 @@ namespace zonetool::t9::converter::t7::material
 					load_donor_zones({"mp_waterpark"});
 				}
 
-				return find_donor_techset(kind, "lit_emissive", asset);
+				return get_emissive_techset(kind, asset);
 			case world_list::water:
 				return get_water_techset(kind);
 			case world_list::trans:

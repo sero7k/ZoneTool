@@ -10,9 +10,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 		enum shader_opcode : std::uint32_t
 		{
+			opcode_discard = 0x0D,
 			opcode_div = 0x0E,
 			opcode_exp = 0x19,
 			opcode_log = 0x2F,
+			opcode_lt = 0x31,
 			opcode_mad = 0x32,
 			opcode_max = 0x34,
 			opcode_custom_data = 0x35,
@@ -406,6 +408,40 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return result;
 		}
 
+		std::optional<token_list> cut_code(const std::span<const std::uint32_t> tokens, const std::uint32_t color_register) // stock lit_alphatest: color.w < 0.5
+		{
+			auto instructions = split(tokens);
+			std::optional<std::uint32_t> free_temp;
+			token_list result{tokens[0], 0};
+			auto is_cut = false;
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					free_temp = instruction[1]++;
+				}
+
+				const auto sample = is_cut ? std::nullopt : read_sample(instruction);
+				if (sample && free_temp && sample->texture[1] == color_register)
+				{
+					auto alpha = instruction;
+					const auto operands = *read_sample(alpha);
+					operands.target[0] = 0x00100012; // x
+					operands.target[1] = *free_temp;
+					operands.texture[0] |= 0xFF0; // wwww
+					result.insert(result.end(), alpha.begin(), alpha.end());
+					result.insert(result.end(), {make_opcode(opcode_lt, 7), 0x00100012, *free_temp, 0x0010000A, *free_temp, 0x00004001, std::bit_cast<std::uint32_t>(0.5f)});
+					result.insert(result.end(), {make_opcode(opcode_discard, 3) | 0x40000, 0x0010000A, *free_temp});
+					is_cut = true;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return is_cut ? std::optional(std::move(result)) : std::nullopt;
+		}
+
 		bool is_opacity(const token_list& instruction, const std::uint32_t color_register) // color.w x vertex alpha
 		{
 			const auto reads = [&](const std::size_t color, const std::size_t input)
@@ -637,6 +673,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> fade_decal(const std::span<const std::uint8_t> program, const std::uint32_t color_register)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return fade_code(tokens, color_register); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> cut_out(const std::span<const std::uint8_t> program, const std::uint32_t color_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return cut_code(tokens, color_register); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> glaze(const std::span<const std::uint8_t> program)
