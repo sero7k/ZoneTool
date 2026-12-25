@@ -438,7 +438,6 @@ namespace zonetool::t7::converter::h1::weapon
 			COPY(boltAction);
 			COPY(aimDownSight);
 			COPY(rechamberWhileAds);
-			COPY(clipOnly);
 			COPY(noAdsWhenMagEmpty);
 			COPY(suppressAmmoReserveDisplay);
 			COPY(noPartialReload);
@@ -461,6 +460,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 			const auto clips = def->ammoCountClipRelative ? asset->clipSize : 1;
 			result->clipSize = asset->clipSize;
+			result->clipOnly = def->clipOnly && !(asset->szXAnims && asset->szXAnims[WEAP_ANIM_RELOAD]); // lmg_infinite prints its rounds in BO3
 			result->startAmmo = def->startAmmo * clips;
 			result->maxAmmo = def->maxAmmo * clips;
 			result->ammoDropStockMin = def->dropAmmoMin * clips;
