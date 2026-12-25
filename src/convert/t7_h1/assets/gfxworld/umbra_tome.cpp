@@ -234,7 +234,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			for (const auto closed_only : {true, false})
 			{
 				auto scene = input;
-				scene.name = input.name + (closed_only ? "_models_closed" : "_models_open");
+				scene.name = input.name + (closed_only ? "_models_safe" : "_models_ceiling");
 				reasons.clear();
 				for (const auto& placed : build.models)
 				{
@@ -247,7 +247,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 						if (lods.empty()) return "no mesh";
 						if (std::max({half[0], half[1], half[2]}) < 32.0f) return "small";
 						if (std::min({half[0], half[1], half[2]}) < 4.0f) return "thin";
-						if (lods.size() > 1) return "several LODs";
+						if (closed_only && lods.size() > 1) return "several LODs";
 						if (!std::ranges::all_of(lods.front().second, [](const Material* material) { return material && world_material::receives_decals(material) && !material::is_alpha_tested(material); })) return "not opaque";
 						return nullptr;
 					};
