@@ -76,6 +76,11 @@ namespace zonetool::t7::converter::h1::scripts
 				return std::ranges::any_of(entities, [&](const mapents::entity& ent) { return ent.is("targetname", targetname); });
 			};
 
+			const auto has_waterfall = std::ranges::any_of(entities, [](const mapents::entity& ent)
+			{
+				return ent.is("targetname", mapents::waterfall_name) && ent.is("classname", "trigger_multiple");
+			});
+
 			return
 			{
 				.compass = minimap::dump(source),
@@ -90,6 +95,7 @@ namespace zonetool::t7::converter::h1::scripts
 				.destructibles = has_entity(mapents::destructibles::target_name),
 				.water = has_entity(mapents::water_name),
 				.undertow = has_entity(mapents::undertow_name),
+				.waterfall = has_waterfall ? std::optional(sound::use("amb_waterfall_hit")) : std::nullopt,
 			};
 		}
 	}
