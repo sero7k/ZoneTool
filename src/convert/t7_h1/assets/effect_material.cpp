@@ -206,7 +206,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			const auto falloff = elem->falloffBeginAngle != elem->falloffEndAngle;
-			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection ? "_fl" : "");
+			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection && !frame_blend ? "_fl" : "");
 		}
 
 		effect_techset::texture make_texture(const Material* asset, const std::uint32_t name_hash, const MaterialTextureDef* def)
@@ -327,7 +327,7 @@ namespace zonetool::t7::converter::h1::material
 		if (name.contains("specular"))
 		{
 			const auto* normal = find_texture(source, "normalMap");
-			look.reflection = normal && !is_cloud && !values.frame_blend && !get_probe().empty();
+			look.reflection = normal && !is_cloud && !get_probe().empty();
 			if (look.reflection)
 			{
 				constexpr auto reflectance = 0.014f;
@@ -339,8 +339,8 @@ namespace zonetool::t7::converter::h1::material
 			}
 			else
 			{
-				ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted%s", source->name,
-					values.frame_blend ? ", H1 has no reflection with frame blend" : "");
+				ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted, %s", source->name,
+					!normal ? "it has no normal map" : is_cloud ? "it is a cloud" : "the map has no probe cube");
 			}
 		}
 
