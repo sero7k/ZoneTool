@@ -4,13 +4,11 @@
 #include "../flags.hpp"
 
 #include <algorithm>
-#include <bit>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
-#include <map>
 #include <nmmintrin.h>
 #include <numeric>
 
@@ -90,154 +88,10 @@ namespace utils::umbra
 		};
 		static_assert(sizeof(tile_header) == 64);
 
-		struct cell_node
-		{
-			std::uint32_t portalIdx;
-			std::uint32_t portalCount;
-			std::uint32_t objIdx;
-			std::uint32_t objCount;
-			std::uint32_t clusterIndex;
-			std::uint32_t clusterCount;
-			std::uint16_t bounds[6];
-		};
-
-		struct object_bounds
-		{
-			float mins[3];
-			float maxs[3];
-		};
-
-		constexpr std::uint32_t CELL_NODE_SIZE = sizeof(cell_node);
-		static_assert(CELL_NODE_SIZE == 36);
+		constexpr std::uint32_t CELL_NODE_SIZE = 36;
 		constexpr std::uint32_t TOME_MAGIC = 0xD6000000;
 		constexpr std::uint32_t TOME_VERSION_MIN = 0x12;
 		constexpr std::uint32_t TOME_VERSION_MAX = 0x14;
-
-		void write_crc32(std::vector<unsigned char>& data)
-		{
-			auto crc = 0xFFFFFFFFu;
-			for (std::size_t offset = offsetof(tome_header, m_size); offset < data.size(); offset += 4)
-			{
-				std::uint32_t value;
-				std::memcpy(&value, data.data() + offset, 4);
-				crc = _mm_crc32_u32(crc, value);
-			}
-			crc = ~crc;
-			std::memcpy(data.data() + offsetof(tome_header, m_crc32), &crc, 4);
-		}
-
-		template <typename T>
-		std::vector<T> read_array(const std::vector<unsigned char>& data, const std::size_t offset, const std::size_t count)
-		{
-			std::vector<T> result;
-			if (offset + count * sizeof(T) <= data.size())
-			{
-				result.resize(count);
-				std::memcpy(result.data(), data.data() + offset, count * sizeof(T));
-			}
-			return result;
-		}
-
-		template <typename T>
-		std::uint32_t append_array(std::vector<unsigned char>& data, const std::vector<T>& values)
-		{
-			const auto offset = data.size();
-			data.resize((offset + values.size() * sizeof(T) + 15) & ~static_cast<std::size_t>(15));
-			std::memcpy(data.data() + offset, values.data(), values.size() * sizeof(T));
-			return static_cast<std::uint32_t>(offset);
-		}
-
-		using object_range = std::pair<std::uint32_t, std::uint32_t>; // first object, count
-
-		class object_list_builder
-		{
-		public:
-			object_list_builder(const std::vector<unsigned char>& data, const tome_header& header)
-				: index_bits_(header.m_listWidths & 31)
-				, count_bits_((header.m_listWidths >> 5) & 31)
-				, added_object_(static_cast<std::uint32_t>(header.m_numObjects))
-			{
-				const auto bits = static_cast<std::size_t>(header.m_objectListSize) * (this->index_bits_ + this->count_bits_);
-				this->source_ = read_array<std::uint32_t>(data, header.m_objectLists, (bits + 31) / 32);
-			}
-
-			bool add(cell_node& cell)
-			{
-				const auto [entry, is_new] = this->starts_.try_emplace({cell.objIdx, cell.objCount}, static_cast<std::uint32_t>(this->ranges_.size()));
-				if (is_new && !this->copy_ranges(cell))
-				{
-					return false;
-				}
-
-				cell.objIdx = entry->second;
-				cell.objCount++;
-				return true;
-			}
-
-			std::uint32_t write(std::vector<unsigned char>& data, tome_header& header) const
-			{
-				const auto index_bits = std::max(this->index_bits_, static_cast<std::uint32_t>(std::bit_width(this->added_object_)));
-				const auto width = index_bits + this->count_bits_;
-				std::vector<std::uint32_t> words((this->ranges_.size() * width + 31) / 32);
-				for (std::size_t i = 0; i < this->ranges_.size(); i++)
-				{
-					const auto value = this->ranges_[i].first | (static_cast<std::uint64_t>(this->ranges_[i].second) << index_bits);
-					for (std::uint32_t bit = 0; bit < width; bit++)
-					{
-						const auto position = i * width + bit;
-						words[position / 32] |= static_cast<std::uint32_t>((value >> bit) & 1) << (position % 32);
-					}
-				}
-
-				header.m_listWidths = (header.m_listWidths & ~31u) | index_bits;
-				header.m_objectListSize = static_cast<std::int32_t>(this->ranges_.size());
-				return append_array(data, words);
-			}
-
-		private:
-			std::uint32_t index_bits_;
-			std::uint32_t count_bits_;
-			std::uint32_t added_object_;
-			std::vector<std::uint32_t> source_;
-			std::vector<object_range> ranges_;
-			std::map<object_range, std::uint32_t> starts_;
-
-			std::uint32_t read_bits(const std::size_t position, const std::uint32_t count) const
-			{
-				std::uint32_t value = 0;
-				for (std::uint32_t bit = 0; bit < count; bit++)
-				{
-					value |= ((this->source_[(position + bit) / 32] >> ((position + bit) % 32)) & 1) << bit;
-				}
-				return value;
-			}
-
-			bool copy_ranges(const cell_node& cell)
-			{
-				const auto width = this->index_bits_ + this->count_bits_;
-				auto position = static_cast<std::size_t>(cell.objIdx) * width;
-				for (auto left = cell.objCount; left; position += width)
-				{
-					if (position + width > this->source_.size() * 32)
-					{
-						return false;
-					}
-
-					const auto first = this->read_bits(position, this->index_bits_);
-					const auto count = std::min(this->read_bits(position + this->index_bits_, this->count_bits_), left);
-					if (!count || first + count > this->added_object_)
-					{
-						return false;
-					}
-
-					this->ranges_.emplace_back(first, count);
-					left -= count;
-				}
-
-				this->ranges_.emplace_back(this->added_object_, 1u);
-				return true;
-			}
-		};
 
 		std::string env_string(const char* name)
 		{
@@ -815,90 +669,15 @@ namespace utils::umbra
 		std::memcpy(patched.data() + header.m_userIDStarts, starts.data(), starts.size() * 4);
 		std::memcpy(patched.data() + header.m_userIDs, ids.data(), ids.size() * 4);
 
-		write_crc32(patched);
-
-		std::string reason;
-		if (!is_tome_accepted_by_iw7(patched.data(), patched.size(), reason))
+		auto crc = 0xFFFFFFFFu;
+		for (std::size_t offset = offsetof(tome_header, m_size); offset < patched.size(); offset += 4)
 		{
-			return false;
+			std::uint32_t value;
+			std::memcpy(&value, patched.data() + offset, 4);
+			crc = _mm_crc32_u32(crc, value);
 		}
-		data = std::move(patched);
-		return true;
-	}
-
-	bool replace_user_ids(std::vector<unsigned char>& data, const std::unordered_map<std::uint32_t, std::vector<std::uint32_t>>& user_ids,
-		const std::vector<std::uint32_t>& always_visible)
-	{
-		const auto source_ids = read_user_ids(data.data(), data.size());
-		tome_header header{};
-		if (source_ids.empty())
-		{
-			return false;
-		}
-
-		std::memcpy(&header, data.data(), sizeof(header));
-		const auto object_count = static_cast<std::size_t>(header.m_numObjects);
-		auto bounds = read_array<object_bounds>(data, header.m_objBounds, object_count);
-		auto source_starts = header.m_userIDStarts ? read_array<std::uint32_t>(data, header.m_userIDStarts, object_count + 1) : std::vector<std::uint32_t>(object_count + 1);
-		if (!header.m_userIDStarts)
-		{
-			std::iota(source_starts.begin(), source_starts.end(), 0u);
-		}
-
-		const auto tiles = read_array<std::uint32_t>(data, header.m_tiles, header.m_tileTree_nodeCount_mapWidth >> 5);
-		if (bounds.empty() || source_starts.empty() || tiles.empty() || (header.m_size & 15) || header.m_size > data.size())
-		{
-			return false;
-		}
-
-		std::vector<std::uint32_t> starts{0};
-		std::vector<std::uint32_t> ids;
-		for (std::size_t object = 0; object < object_count; object++)
-		{
-			for (auto i = source_starts[object]; i < source_starts[object + 1]; i++)
-			{
-				if (const auto entry = user_ids.find(source_ids[i]); entry != user_ids.end())
-				{
-					ids.insert(ids.end(), entry->second.begin(), entry->second.end());
-				}
-			}
-			starts.push_back(static_cast<std::uint32_t>(ids.size()));
-		}
-		ids.insert(ids.end(), always_visible.begin(), always_visible.end());
-		starts.push_back(static_cast<std::uint32_t>(ids.size()));
-
-		constexpr auto world_half_size = 262144.0f;
-		bounds.push_back({{-world_half_size, -world_half_size, -world_half_size}, {world_half_size, world_half_size, world_half_size}});
-
-		auto patched = data;
-		patched.resize(header.m_size);
-		object_list_builder lists(patched, header);
-		for (const auto tile_offset : tiles)
-		{
-			const auto tile = tile_offset ? read_array<tile_header>(patched, tile_offset, 1) : std::vector<tile_header>{};
-			if (tile.empty() || !tile.front().m_cells)
-			{
-				continue;
-			}
-
-			const auto cells_offset = tile_offset + tile.front().m_cells;
-			auto cells = read_array<cell_node>(patched, cells_offset, static_cast<std::uint32_t>(tile.front().m_numCellsAndClusters) & 0xFFFF);
-			if (!std::ranges::all_of(cells, [&](cell_node& cell) { return lists.add(cell); }))
-			{
-				return false;
-			}
-			std::memcpy(patched.data() + cells_offset, cells.data(), cells.size() * sizeof(cell_node));
-		}
-
-		header.m_objectLists = lists.write(patched, header);
-		header.m_objBounds = append_array(patched, bounds);
-		header.m_objDistances = 0;
-		header.m_userIDStarts = append_array(patched, starts);
-		header.m_userIDs = append_array(patched, ids);
-		header.m_numObjects++;
-		header.m_size = static_cast<std::uint32_t>(patched.size());
-		std::memcpy(patched.data(), &header, sizeof(header));
-		write_crc32(patched);
+		crc = ~crc;
+		std::memcpy(patched.data() + offsetof(tome_header, m_crc32), &crc, 4);
 
 		std::string reason;
 		if (!is_tome_accepted_by_iw7(patched.data(), patched.size(), reason))

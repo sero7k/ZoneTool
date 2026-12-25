@@ -88,7 +88,7 @@ namespace zonetool::t7
 			box make_box(const GfxVolumeDecal& decal, const Material* material, const std::shared_ptr<const material_texture::decoded>& reveal)
 			{
 				box b{};
-				b.out.source = &decal;
+				b.source = &decal;
 				b.out.material = material;
 				for (auto k = 0; k < 3; k++)
 				{
@@ -207,7 +207,7 @@ namespace zonetool::t7
 				auto feather = 1.0;
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					const auto edge = b.out.source->edgeFeather[axis];
+					const auto edge = b.source->edgeFeather[axis];
 					if (edge < 1.0f)
 					{
 						const auto t = std::clamp((std::fabs(p[axis]) - edge) / (1.0 - edge), 0.0, 1.0);
@@ -218,7 +218,7 @@ namespace zonetool::t7
 				{
 					return feather;
 				}
-				const auto& cell = b.out.source->revealTextureUV;
+				const auto& cell = b.source->revealTextureUV;
 				const auto at = [&](const double place, const float base, const float scale, const std::uint32_t texels)
 				{
 					const auto inset = 0.5 / texels;
@@ -232,7 +232,7 @@ namespace zonetool::t7
 
 			void project(box& b, const std::vector<float>& triangles)
 			{
-				const auto& decal = *b.out.source;
+				const auto& decal = *b.source;
 				std::map<std::array<int, 3>, unsigned short> known;
 				for (std::size_t t = 0; t + 9 <= triangles.size(); t += 9)
 				{

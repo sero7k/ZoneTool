@@ -74,7 +74,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 					continue;
 				}
 
-				if (add_model_surfaces(build, i))
+				if (add_model_surfaces(build, inst))
 				{
 					joined++;
 					continue;
