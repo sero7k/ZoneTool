@@ -7,6 +7,7 @@
 #include "scripts/loadscreen.hpp"
 #include "scripts/map_script.hpp"
 #include "scripts/minimap.hpp"
+#include "scripts/submodels.hpp"
 #include "sound.hpp"
 
 #include <iw7_h1/include.hpp>
@@ -55,6 +56,7 @@ namespace zonetool::t7::converter::h1::scripts
 			{
 				.compass = minimap::dump(source),
 				.scenes = scenes::read(source),
+				.submodels = submodels::make(source),
 				.emitters = map_script::make_emitters(source),
 				.bumps = find_bumps(entities),
 				.out_of_bounds = has_entity(mapents::out_of_bounds_name),
