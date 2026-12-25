@@ -15,7 +15,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
 		std::optional<std::uint32_t> scene_depth;
-		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
 		std::optional<std::pair<std::uint32_t, float>> script_value; // buffer slot, scriptVector0.x
 		std::optional<std::uint32_t> weapon_buffer; // its weapon values follow the constants

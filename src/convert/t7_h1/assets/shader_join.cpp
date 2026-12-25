@@ -89,6 +89,23 @@ namespace zonetool::t7::converter::h1::shader_join
 			return literal(value, value, value, value);
 		}
 
+		operand_t select(const std::array<float, 4>& row, const operand_t& constant)
+		{
+			const auto count = constant.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE ? 1u : 4u;
+			std::array<float, 4> values{};
+			for (auto i = 0u; i < values.size(); i++)
+			{
+				values[i] = row[constant.components.names[i % count]];
+				for (const auto& extension : constant.extensions)
+				{
+					values[i] = extension.modifier & D3D10_SB_OPERAND_MODIFIER_ABS ? std::abs(values[i]) : values[i];
+					values[i] = extension.modifier & D3D10_SB_OPERAND_MODIFIER_NEG ? -values[i] : values[i];
+				}
+			}
+
+			return literal(values[0], values[1], values[2], values[3]);
+		}
+
 		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
 		{
 			auto instruction = detail::create_instruction(opcode);
@@ -709,7 +726,7 @@ namespace zonetool::t7::converter::h1::shader_join
 						{
 							throw std::runtime_error(std::format("the surface shader reads scene constant cb{}[{}]", slot, operand.indices[1].value.uint32));
 						}
-						operand = literal(fixed->second);
+						operand = select(fixed->second, operand);
 						break;
 					}
 					slot = material_buffer;
