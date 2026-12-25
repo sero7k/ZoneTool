@@ -5,6 +5,7 @@
 #include "weapon/impact.hpp"
 #include "weapon/parts.hpp"
 #include "weapon/reticle.hpp"
+#include "weapon/thermal.hpp"
 #include "weapon/trail.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
@@ -715,6 +716,7 @@ namespace zonetool::t7::converter::h1::weapon
 		view_anim::finish();
 		camo::finish();
 		reticle::finish();
+		thermal::finish();
 		impact::dump();
 		weapons.clear();
 	}

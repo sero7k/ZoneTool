@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "attachment.hpp"
+#include "thermal.hpp"
 #include "trail.hpp"
 #include "../sound.hpp"
 
@@ -326,6 +327,15 @@ namespace zonetool::t7::converter::h1::attachment
 			}
 		}
 
+		void convert_thermal(const gun_attachment& gun, field_list& fields)
+		{
+			const auto shows_heat = [](const CosmeticVariantModel& entry) { return thermal::has_screen(entry.model) || thermal::has_screen(entry.modelAds); };
+			if (std::ranges::any_of(gun.unique->cosmetics[0].viewModels, shows_heat))
+			{
+				fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(thermalScope), 1.0f);
+			}
+		}
+
 #undef OFFSET
 #undef TIME_OFFSET
 
@@ -399,6 +409,7 @@ namespace zonetool::t7::converter::h1::attachment
 			convert_sounds(weapon->weapDef, gun, fields);
 			convert_effects(gun, fields, allocator);
 			convert_anims(gun, base, anims, fields);
+			convert_thermal(gun, fields);
 			fields.write(result);
 			return result;
 		}
