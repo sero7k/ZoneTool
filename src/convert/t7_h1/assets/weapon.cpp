@@ -33,6 +33,12 @@ namespace zonetool::t7::converter::h1::weapon
 			return parts;
 		}
 
+		const char* convert_fire_rumble(const char* name)
+		{
+			const std::string_view rumble = name;
+			return rumble == "lmg_fire" ? "heavygun_fire" : rumble == "assault_fire_semi" ? "assault_fire" : name;
+		}
+
 		target::weapFireType_t convert_fire_type(const WeaponDef* def)
 		{
 			switch (def->fireType)
@@ -578,7 +584,7 @@ namespace zonetool::t7::converter::h1::weapon
 			result->meleeImpactRumble = "defaultweapon_melee";
 			if (def->fireRumble && def->fireRumble->name)
 			{
-				result->fireRumble = def->fireRumble->name == "lmg_fire"sv ? "heavygun_fire" : def->fireRumble->name;
+				result->fireRumble = convert_fire_rumble(def->fireRumble->name);
 			}
 
 			set_stock_values(values, result);

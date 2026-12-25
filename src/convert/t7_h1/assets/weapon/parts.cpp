@@ -198,6 +198,7 @@ namespace zonetool::t7::converter::h1::weapon
 		case WEAPCLASS_SPREAD: return spread;
 		case WEAPCLASS_PISTOL: return pistol;
 		case WEAPCLASS_PISTOL_SPREAD: return pistol_spread;
+		case WEAPCLASS_GRENADE:
 		case WEAPCLASS_ROCKETLAUNCHER: return launcher;
 		case WEAPCLASS_RIFLE: return def->playerAnimType == PLAYERANIMTYPE_SNIPER ? sniper : rifle;
 		default: throw std::runtime_error(std::format("weapon class {} is not supported", static_cast<int>(def->weaponClass)));
