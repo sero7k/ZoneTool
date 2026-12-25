@@ -382,6 +382,21 @@ namespace zonetool::t7::converter::h1::material
 			return result;
 		}
 
+		bool has_one_color(const DirectX::ScratchImage& levels)
+		{
+			DirectX::ScratchImage color;
+			const auto& first = levels.GetImages()[0];
+			const auto done = DirectX::IsCompressed(first.format) ? DirectX::Decompress(first, DXGI_FORMAT_R32G32B32A32_FLOAT, color)
+				: DirectX::Convert(first, DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, color);
+			if (FAILED(done))
+			{
+				return false;
+			}
+
+			const std::span pixels(reinterpret_cast<const DirectX::XMFLOAT4*>(color.GetPixels()), color.GetPixelsSize() / sizeof(DirectX::XMFLOAT4));
+			return std::ranges::all_of(pixels, [&](const DirectX::XMFLOAT4& pixel) { return !std::memcmp(&pixel, &pixels.front(), sizeof(pixel)); });
+		}
+
 		std::optional<std::string> convert_image(const GfxImage* image, const std::optional<atlas_size>& reversed = {})
 		{
 			namespace source_image = zonetool::t7::converter::iw7::gfximage;
@@ -412,6 +427,11 @@ namespace zonetool::t7::converter::h1::material
 			auto name = get_image_name(image);
 			if (reversed)
 			{
+				if (has_one_color(levels))
+				{
+					return {};
+				}
+
 				levels = reverse_frames(levels, *reversed);
 				if (!levels.GetImageCount())
 				{
