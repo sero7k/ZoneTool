@@ -555,9 +555,8 @@ step_to( goal )
 					use_model("p7_dest_ntx_mannequin_male_01_black", walkers));
 				add_anims(walkers);
 				walkers.start += R"(    level.destructible_callbacks["headless"] = ::lose_head;
-    level.destructible_callbacks["left_arm_upper"] = ::lose_arm;
-    level.destructible_callbacks["right_arm_upper"] = ::lose_arm;
 )";
+				ZONETOOL_WARNING("[map] the event of 56 lost mannequin arms is left out, it crashes the game");
 			}
 			catch (const std::exception& e)
 			{
