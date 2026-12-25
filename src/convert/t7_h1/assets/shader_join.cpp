@@ -497,6 +497,13 @@ namespace zonetool::t7::converter::h1::shader_join
 				case D3D10_SB_OPCODE_DCL_SAMPLER:
 				{
 					const auto slot = declared_slot(instruction);
+					if (this->used_samplers_.size() == max_samplers && !this->result_.samplers.empty())
+					{
+						this->result_.samplers[slot] = this->result_.samplers.rbegin()->second;
+						this->result_.shares_sampler = true;
+						break;
+					}
+
 					index_of(instruction.operands[0]) = this->result_.samplers[slot] = this->take_slot(this->used_samplers_, max_samplers);
 					this->declarations_.push_back(instruction);
 					break;
@@ -1033,6 +1040,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				else if (flat && !this->options_.zero_buffers.empty())
 				{
 					put_default({}); // index into a zero buffer
+				}
+				else if (is_name(element.name, "OFFPOSITION") || (is_name(element.name, "TEXCOORD") && element.index == 10)) // straight on, like the default normal
+				{
+					put_default({0.0f, 0.0f, -1.0f, 0.0f});
 				}
 				else if (!is_name(element.name, "SV_Position"))
 				{
