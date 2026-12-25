@@ -789,6 +789,30 @@ namespace zonetool::t7::converter::h1::material
 			}
 		}
 
+		target::IMG_TS get_semantic(const MaterialTextureDef* def)
+		{
+			switch (def && def->image ? def->image->semantic : IMG_SEMANTIC_UNKNOWN)
+			{
+			case IMG_SEMANTIC_DIFFUSE_MAP:
+			case IMG_SEMANTIC_EFFECT_MAP:
+			case IMG_SEMANTIC_OCCLUSION_MAP:
+			case IMG_SEMANTIC_REVEAL_MAP:
+			case IMG_SEMANTIC_MULTIPLE_MASK:
+			case IMG_SEMANTIC_THICKNESS_MAP:
+			case IMG_SEMANTIC_CAMO_MAP:
+			case IMG_SEMANTIC_EMBLEM:
+				return target::TS_COLOR_MAP;
+			case IMG_SEMANTIC_NORMAL_MAP:
+				return target::TS_NORMAL_MAP;
+			case IMG_SEMANTIC_SPECULAR_MASK:
+			case IMG_SEMANTIC_SPECULAR_MAP:
+			case IMG_SEMANTIC_GLOSS_MAP:
+				return target::TS_SPECULAR_MAP;
+			default:
+				return target::TS_FUNCTION; // H1 never streams TS_2D (0x1403653F2)
+			}
+		}
+
 		void write_textures(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& inputs,
 			const techset::converted& techset, target::Material* material, utils::memory::allocator& allocator)
 		{
@@ -799,7 +823,7 @@ namespace zonetool::t7::converter::h1::material
 				texture.nameHash = input.def ? input.def->nameHash : hash_name(input.name);
 				texture.nameStart = input.name.front();
 				texture.nameEnd = input.name.back();
-				texture.semantic = target::TS_2D;
+				texture.semantic = get_semantic(input.def);
 				texture.samplerState = find_sampler_state(asset, shader, techset, texture.nameHash);
 				texture.u.image = allocator.allocate<target::GfxImage>();
 				const auto image = get_image(input.def);
