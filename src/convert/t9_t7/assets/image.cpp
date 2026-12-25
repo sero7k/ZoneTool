@@ -1998,6 +1998,12 @@ namespace zonetool::t9::converter::t7::image
 			return value <= 0.0031308f ? value * 12.92f : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
 		}
 
+		float get_lut_signal(const float signal) // create_lut2dv decodes BT.709, the screen encodes sRGB
+		{
+			const auto light = signal <= 0.04045f ? signal / 12.92f : std::pow((signal + 0.055f) / 1.055f, 2.4f);
+			return light < 0.018f ? light * 4.5f : 1.099f * std::pow(light, 0.45f) - 0.099f;
+		}
+
 		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
 		{
 			const auto curves = settings.trim ? make_trim_curves(settings.trim->rows) : std::array<std::vector<rgb>, 2>{};
@@ -2255,7 +2261,8 @@ namespace zonetool::t9::converter::t7::image
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					texel |= static_cast<std::uint32_t>(std::clamp(std::lerp(std::lerp(eased[c], neutral[c], neutral_weight), burnt[c], weight), 0.0f, 1.0f) * 1023.0f + 0.5f) << (c * 10);
+					const auto signal = std::clamp(std::lerp(std::lerp(eased[c], neutral[c], neutral_weight), burnt[c], weight), 0.0f, 1.0f);
+					texel |= static_cast<std::uint32_t>(get_lut_signal(signal) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
 		}
