@@ -199,6 +199,8 @@ Without a command, `zonetool.exe` opens an interactive console that waits for in
 - Flag for `dumpzone --target t7` of T9: `-display_name <name>` writes the localized map name (`<MAP>`, `<MAP>_CAPS` and the `MPUI_` forms). Without it, the map id is the name.
 - `-weapons <name>+<name>` for `dumpzone --target t7` of T9 adds the named weapons with their models, anims, sounds, attachments and camos to the map zone. BO3 has 40 free places for new attachments in a match, so guns with equal numbers share them.
 - `-voices` for `dumpzone --target t7` of T9 gives the nine BO3 specialists the voice lines of nine Cold War operators. It loads `en_core_common`.
+- `-attachments <name>+<name>` for T9 weapons to `t7` converts only the attachments of the named BO3 slots, for example `reflex+suppressed`. `-no_camos` leaves the camos out.
+- `-inspect` for T9 weapons to `t7` adds a weapon `<name>_inspect` for each gun. BO3 has no inspect state, so its raise animation is the T9 inspect animation.
 - Flags for `dumpzone --target iw8` of IW7: `-max_image_size <n>` limits the longest side of a converted image to `n` pixels. `-no_gpu` compresses BC6H and BC7 images on the CPU. Without it, the converter uses a D3D11 GPU and falls back to the CPU. The GPU path is about 12 times faster.
 - Flags for `buildzone`: `-more_memory` doubles the zone memory limit. `-keep_mp_traverse_nodes` keeps invalid mp traverse nodes in aipaths (H2). `-uncompressed` writes a stored IW8 zone (`\x01IWC` body), which `mw120rproxy` needs. `-copy_to <folder>` copies the built `.ff` and `.pak` to that folder, for example a mod package folder.
 - The `require` row in a build CSV loads another zone into the asset database. There is no `loadzone` command.

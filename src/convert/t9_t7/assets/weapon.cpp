@@ -16,6 +16,8 @@
 
 #include <utils/string.hpp>
 
+#include <utils/flags.hpp>
+
 namespace zonetool::t9::converter::t7::weapon
 {
 	namespace
@@ -30,6 +32,9 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto attached_model_count = 5u;
 		constexpr auto source_hide_tag_count = 64u;
 		constexpr auto target_hide_tag_count = 32u;
+
+		constexpr auto inspect_anim = 315u;
+		constexpr std::uint32_t raise_anims[] = {50, 51, 57};
 
 		constexpr anim_slot anim_slots[] =
 		{
@@ -472,7 +477,7 @@ namespace zonetool::t9::converter::t7::weapon
 		return anims;
 	}
 
-	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
 	{
 		auto** names = allocator.allocate_array<const char*>(target_anim_count);
 		std::fill_n(names, target_anim_count, "");
@@ -485,7 +490,49 @@ namespace zonetool::t9::converter::t7::weapon
 			}
 		}
 
+		if (inspect)
+		{
+			const auto* anim = anims[inspect_anim];
+			const auto* name = anim && weapon_anim::dump(anim, rigs) ? allocator.duplicate_string(xhash_name(anim->name)) : "";
+			for (const auto slot : raise_anims)
+			{
+				names[slot] = name;
+			}
+		}
+
 		return names;
+	}
+
+	namespace
+	{
+		void dump_inspect(const target::WeaponVariantDef& gun, const std::vector<const XAnim*>& anims, const std::vector<attachment::used_attachment>& attachments,
+			const weapon_anim::view_rigs& rigs, target::WeaponAttachmentUnique* neutral, utils::memory::allocator& allocator)
+		{
+			const auto* anim = anims[inspect_anim];
+			if (!utils::flags::has_flag("inspect") || !anim || !anim->framerate)
+			{
+				return;
+			}
+
+			const auto name = std::string(gun.baseName) + "_inspect";
+			const auto time = static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate);
+			auto def = *gun.weapDef;
+			def.raiseTime = time;
+			def.firstRaiseTime = time;
+			def.quickRaiseTime = time;
+
+			auto converted = gun;
+			converted.name = allocator.duplicate_string(name + "_mp");
+			converted.baseName = allocator.duplicate_string(name);
+			converted.weapDef = &def;
+			converted.anims = convert_anims(anims, rigs, true, allocator);
+			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
+			converted.attachmentUniques[0] = neutral;
+			attachment::convert(attachments, rigs, true, converted, allocator);
+			write_asset(target::ASSET_TYPE_WEAPON, &converted, converted.name);
+			add_run_time_asset(target::BGCACHE_WEAPON, converted.name);
+			ZONETOOL_INFO("weapon \"%s\": inspect %d ms", converted.name, time);
+		}
 	}
 
 	std::string dump(const Weapon* asset)
@@ -568,9 +615,10 @@ namespace zonetool::t9::converter::t7::weapon
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
-		converted->anims = convert_anims(anims, *rigs, allocator);
+		converted->anims = convert_anims(anims, *rigs, false, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);
-		attachment::convert(attachments, *rigs, *converted, allocator);
+		auto* neutral_unique = converted->attachmentUniques[0];
+		attachment::convert(attachments, *rigs, false, *converted, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{
 			def->holdFireTime = 0;
@@ -590,6 +638,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 		write_asset(target::ASSET_TYPE_WEAPON, converted, target_name);
 		add_run_time_asset(target::BGCACHE_WEAPON, target_name);
+		dump_inspect(*converted, anims, attachments, *rigs, neutral_unique, allocator);
 		ZONETOOL_INFO("weapon \"%s\": class %d, fire type %d, damage %d to %d, clip %d, fire time %d ms, missing numbers from %zu stock weapons", target_name.data(),
 			def->weaponClass, def->fireType, def->damage, def->minDamage, converted->clipSize, def->fireTime, stock.size());
 		return tunables->healTime ? script::dump_healing(name, tunables->healTime) : std::string{};

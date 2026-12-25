@@ -6,6 +6,8 @@
 #include "xanim.hpp"
 
 #include <t9/zone/loader.hpp>
+#include <utils/flags.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::t9::converter::t7::attachment
 {
@@ -292,9 +294,9 @@ namespace zonetool::t9::converter::t7::attachment
 			return converted;
 		}
 
-		void set_anims(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+		void set_anims(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
 		{
-			converted.anims = weapon::convert_anims(weapon::find_anims(source.anims0), rigs, allocator);
+			converted.anims = weapon::convert_anims(weapon::find_anims(source.anims0), rigs, inspect, allocator);
 			for (auto i = 0u; i < std::size(converted.animOverrides) * 8; i++)
 			{
 				if (i < weapon::target_anim_count && *converted.anims[i])
@@ -305,7 +307,7 @@ namespace zonetool::t9::converter::t7::attachment
 		}
 
 		target::WeaponAttachmentUnique* convert_unique(const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
-			const std::string& weapon_name, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+			const std::string& weapon_name, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachmentUnique>();
 			*converted = neutral;
@@ -327,7 +329,7 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->laserTypeWorld = convert_laser(source.lasers[2], allocator);
 			std::ranges::copy(source.viewFlashOffsets[0], converted->viewFlashOffset);
 			std::ranges::copy(source.worldFlashOffsets[0], converted->worldFlashOffset);
-			set_anims(source, *converted, rigs, allocator);
+			set_anims(source, *converted, rigs, inspect, allocator);
 			write_asset(target::ASSET_TYPE_ATTACHMENT_UNIQUE, converted, name);
 			return converted;
 		}
@@ -336,8 +338,14 @@ namespace zonetool::t9::converter::t7::attachment
 	std::vector<used_attachment> find_used(const Weapon& source)
 	{
 		std::vector<used_attachment> used;
+		const auto wanted = utils::string::split(utils::flags::get_flag("attachments").value_or(""), '+');
 		for (const auto& slot : attachment_slots)
 		{
+			if (utils::flags::has_flag("attachments") && std::ranges::find(wanted, slot.name) == wanted.end())
+			{
+				continue;
+			}
+
 			const auto* unique = source.attachmentUniques ? source.attachmentUniques[slot.source] : nullptr;
 			const auto* tunables = source.attachments ? source.attachments[slot.source] : nullptr;
 			unique = unique ? static_cast<const AttachmentUnique*>(db_find_asset(ASSET_TYPE_ATTACHMENTUNIQUE, xhash_name(unique->name))) : nullptr;
@@ -370,7 +378,7 @@ namespace zonetool::t9::converter::t7::attachment
 		return models;
 	}
 
-	void convert(const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+	void convert(const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, const bool inspect, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 	{
 		const auto* neutral_unique = converted.attachmentUniques[0];
 		const auto* neutral = material::find_stock_asset<target::WeaponAttachment>(target::ASSET_TYPE_ATTACHMENT, xhash(neutral_attachment));
@@ -386,7 +394,7 @@ namespace zonetool::t9::converter::t7::attachment
 			if (attachment)
 			{
 				converted.attachments[slot->target] = attachment;
-				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, allocator);
+				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, inspect, allocator);
 			}
 		}
 

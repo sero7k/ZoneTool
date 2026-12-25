@@ -3,6 +3,7 @@
 #include "material.hpp"
 
 #include <t9/zone/loader.hpp>
+#include <utils/flags.hpp>
 
 namespace zonetool::t9::converter::t7::weapon_camo
 {
@@ -52,8 +53,8 @@ namespace zonetool::t9::converter::t7::weapon_camo
 
 	target::WeaponCamo* convert(const WeaponCamo* source, utils::memory::allocator& allocator)
 	{
-		const auto name = source ? xhash_name(source->name) : std::string{};
-		const auto* loaded = source ? static_cast<const WeaponCamo*>(db_find_asset(ASSET_TYPE_WEAPONCAMO, name)) : nullptr;
+		const auto name = source && !utils::flags::has_flag("no_camos") ? xhash_name(source->name) : std::string{};
+		const auto* loaded = !name.empty() ? static_cast<const WeaponCamo*>(db_find_asset(ASSET_TYPE_WEAPONCAMO, name)) : nullptr;
 		if (!loaded || !loaded->entryCount || !loaded->entries[0].count)
 		{
 			return nullptr;
