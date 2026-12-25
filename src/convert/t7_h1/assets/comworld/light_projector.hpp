@@ -6,9 +6,16 @@
 
 namespace zonetool::t7::converter::h1::comworld::light_projector
 {
+	struct shaped_light
+	{
+		target::ComPrimaryLight* light;
+		const light_shape::shape_image* image;
+	};
+
 	const iw7::light_cookies::slice* get_cookie(const GfxWorld* world, const ComPrimaryLight& source);
 	bool can_project(const GfxWorld* world, const ComPrimaryLight& source);
 	float get_level(const GfxWorld* world, const ComPrimaryLight& source, const std::array<double, 3>& position);
 	void project(const GfxWorld* world, const ComPrimaryLight& source, light_shape::converted_light& converted);
+	void project_shapes(std::span<const shaped_light> lights);
 	void clear();
 }

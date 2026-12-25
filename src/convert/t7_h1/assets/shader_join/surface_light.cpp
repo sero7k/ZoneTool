@@ -2,6 +2,7 @@
 #include "surface_light.hpp"
 
 #include <bit>
+#include <numbers>
 #include <set>
 
 namespace zonetool::t7::converter::h1::shader_join
@@ -18,6 +19,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t dimension_mask = 0x1F;
 		constexpr auto wrap = 0.62f;
 		constexpr auto probe_light_level = 7.0f;
+		constexpr auto probe_box_level = 2.0f;
+		constexpr auto probe_box_steps = 3u;
 
 		bool is_temp(const operand_t& operand)
 		{
@@ -322,22 +325,90 @@ namespace zonetool::t7::converter::h1::shader_join
 				return detail::create_literal_operand(0.2126f, 0.7152f, 0.0722f, 0.0f);
 			}
 
+			void read_cube(const instruction_t& sample, const std::uint32_t to, const std::uint32_t direction, const float level)
+			{
+				auto read = sample;
+				read.operands[0] = dest(to, 15);
+				read.operands[1] = source(direction, "xyzx");
+				read.operands[2] = detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, "xyzw", {slot_of(sample.operands[2])});
+				read.operands[4] = literal(level);
+				this->out_.push_back(std::move(read));
+			}
+
+			operand_t read_offset(const instruction_t& sample) // of the pixel from the probe
+			{
+				const auto ray = this->registers_.ray, offset = this->registers_.offset, work = this->registers_.work;
+				for (auto axis = 0u; axis < 3; axis++)
+				{
+					this->op(D3D10_SB_OPCODE_MOV, {dest(ray, 7), detail::create_literal_operand(axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f, 0.0f)});
+					this->read_cube(sample, work, ray, probe_light_level);
+					this->op(D3D10_SB_OPCODE_MOV, {dest(offset, 1u << axis), source(work, "wwww")});
+				}
+
+				const auto view = detail::create_operand(D3D10_SB_OPERAND_TYPE_INPUT, "xyzx", {this->registers_.view});
+				this->op(D3D10_SB_OPCODE_ADD, {dest(offset, 7), this->registers_.eye, negated(source(offset, "xyzx"))});
+				this->op(D3D10_SB_OPCODE_ADD, {dest(offset, 7), source(offset, "xyzx"), view});
+				return source(offset, "xyzx");
+			}
+
+			void write_box_reach(const instruction_t& sample, const operand_t& point) // of a point from the probe, 1 at the box (546f6b1eda)
+			{
+				const auto ray = this->registers_.ray, work = this->registers_.work;
+				this->op(D3D10_SB_OPCODE_MOV, {dest(ray, 7), point});
+				this->read_cube(sample, work, ray, probe_box_level);
+				this->op(D3D10_SB_OPCODE_DP3, {dest(work, 1), source(ray, "xyzx"), source(ray, "xyzx")});
+				this->op(D3D10_SB_OPCODE_SQRT, {dest(work, 1), source(work, "xxxx")});
+				this->op(D3D10_SB_OPCODE_MUL, {dest(work, 1), source(work, "xxxx"), source(work, "wwww")});
+			}
+
+			void bend_reflection(const instruction_t& sample) // the reach grows along the ray at most as fast as far away
+			{
+				const auto ray = this->registers_.ray, offset = this->registers_.offset, work = this->registers_.work;
+				const auto from_probe = this->read_offset(sample);
+				const auto& reflected = sample.operands[1];
+				this->write_box_reach(sample, reflected);
+				this->op(D3D10_SB_OPCODE_MAX, {dest(offset, 8), source(work, "xxxx"), literal(1e-6f)});
+				this->write_box_reach(sample, negated(from_probe));
+				this->op(D3D10_SB_OPCODE_ADD, {dest(work, 1), source(work, "xxxx"), literal(1.0f)});
+				this->op(D3D10_SB_OPCODE_DIV, {dest(ray, 8), source(work, "xxxx"), source(offset, "wwww")});
+				for (auto step = 0u; step < probe_box_steps; step++)
+				{
+					this->op(D3D10_SB_OPCODE_MAD, {dest(ray, 7), source(ray, "wwww"), reflected, from_probe});
+					this->write_box_reach(sample, source(ray, "xyzx"));
+					this->op(D3D10_SB_OPCODE_ADD, {dest(work, 1), literal(1.0f), negated(source(work, "xxxx"))});
+					this->op(D3D10_SB_OPCODE_DIV, {dest(work, 1), source(work, "xxxx"), source(offset, "wwww")});
+					this->op(D3D10_SB_OPCODE_ADD, {dest(ray, 8), source(ray, "wwww"), source(work, "xxxx")});
+					this->op(D3D10_SB_OPCODE_MAX, {dest(ray, 8), source(ray, "wwww"), literal(1.0f)});
+				}
+
+				this->op(D3D10_SB_OPCODE_MAD, {dest(ray, 7), source(ray, "wwww"), reflected, from_probe});
+				this->op(D3D10_SB_OPCODE_DP3, {dest(work, 1), source(ray, "xyzx"), source(ray, "xyzx")});
+				this->op(D3D10_SB_OPCODE_RSQ, {dest(work, 1), source(work, "xxxx")});
+				this->op(D3D10_SB_OPCODE_MUL, {dest(ray, 15), source(ray, "xyzw"), source(work, "xxxx")});
+				this->write_box_level(sample.operands[4]);
+			}
+
+			void write_box_level(const operand_t& level) // a near wall is sharper, the cubes are made for a pixel at the probe
+			{
+				const auto ray = this->registers_.ray;
+				this->op(D3D10_SB_OPCODE_ADD, {dest(ray, 8), source(ray, "wwww"), source(ray, "wwww")});
+				this->op(D3D10_SB_OPCODE_SQRT, {dest(ray, 8), source(ray, "wwww")});
+				this->op(D3D10_SB_OPCODE_MAD, {dest(ray, 8), source(ray, "wwww"), literal(1.2f), literal(-1.2f * std::numbers::sqrt2_v<float>)});
+				this->op(D3D10_SB_OPCODE_ADD, {dest(ray, 8), source(ray, "wwww"), level});
+				this->op(D3D10_SB_OPCODE_MAX, {dest(ray, 8), source(ray, "wwww"), literal(0.0f)});
+				this->op(D3D10_SB_OPCODE_MIN, {dest(ray, 8), source(ray, "wwww"), literal(6.0f)});
+			}
+
 			void read_probe_light(const instruction_t& sample) // squared axes, like the light volumes of BO3
 			{
-				const auto probe = this->registers_.probe, work = this->registers_.work;
-				const auto& direction = sample.operands[1];
+				const auto probe = this->registers_.probe, work = this->registers_.work, ray = this->registers_.ray;
 				this->op(D3D10_SB_OPCODE_MOV, {dest(probe, 7), literal(0.0f)});
 				for (auto axis = 0u; axis < 3; axis++)
 				{
-					const auto component = source(slot_of(direction), std::string(4, "xyzw"[direction.components.names[axis]]));
+					const auto component = source(ray, std::string(4, "xyz"[axis]));
 					this->op(D3D10_SB_OPCODE_MOV, {dest(work, 7), literal(0.0f)});
 					this->op(D3D10_SB_OPCODE_ADD, {dest(work, 1u << axis), component, literal(1e-7f)});
-					auto read = sample;
-					read.operands[0] = dest(work, 7);
-					read.operands[1] = source(work, "xyzx");
-					read.operands[2] = detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, "xyzw", {slot_of(sample.operands[2])});
-					read.operands[4] = literal(probe_light_level);
-					this->out_.push_back(std::move(read));
+					this->read_cube(sample, work, work, probe_light_level);
 					this->op(D3D10_SB_OPCODE_MUL, {dest(work, 8), component, component});
 					this->op(D3D10_SB_OPCODE_MAD, {dest(probe, 7), source(work, "xyzx"), source(work, "wwww"), source(probe, "xyzx")});
 				}
@@ -464,8 +535,12 @@ namespace zonetool::t7::converter::h1::shader_join
 
 					if (this->samples(instruction, D3D10_SB_RESOURCE_DIMENSION_TEXTURECUBE))
 					{
+						this->bend_reflection(instruction);
 						this->read_probe_light(instruction);
-						this->out_.push_back(instruction);
+						auto sample = instruction;
+						sample.operands[1] = source(this->registers_.ray, "xyzx");
+						sample.operands[4] = source(this->registers_.ray, "wwww");
+						this->out_.push_back(std::move(sample));
 						this->remember(instruction);
 						this->cube_color_ = value{{slot_of(instruction.operands[0]), 0}, this->at_};
 						return;

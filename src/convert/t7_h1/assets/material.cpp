@@ -70,6 +70,12 @@ namespace zonetool::t7::converter::h1::material
 			int digit;
 		};
 
+		struct scene_weather
+		{
+			std::array<std::array<float, 4>, 5> rows; // CoreWeatherConsts
+			std::array<MaterialTextureDef, 6> textures;
+		};
+
 		struct texture_input
 		{
 			std::string name;
@@ -83,6 +89,7 @@ namespace zonetool::t7::converter::h1::material
 		auto scene_glow = false;
 		std::map<std::string, std::uint32_t> other_shaders;
 		auto has_map_probes = false;
+		std::optional<scene_weather> weather;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
 		std::uint32_t bending_decals;
@@ -598,7 +605,7 @@ namespace zonetool::t7::converter::h1::material
 			float value;
 		};
 
-		std::map<std::pair<std::uint32_t, std::uint32_t>, float> get_fixed_constants(const source_shader& shader)
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> get_fixed_constants(const source_shader& shader)
 		{
 			constexpr auto unlit_constants = std::to_array<fixed_constant>(
 			{
@@ -621,7 +628,7 @@ namespace zonetool::t7::converter::h1::material
 				{"PerSceneConsts", "clothSecondaryTint", 1.0f},
 			});
 
-			std::map<std::pair<std::uint32_t, std::uint32_t>, float> result;
+			std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> result;
 			for (const auto& constant : shader.unlit ? std::span<const fixed_constant>(unlit_constants) : std::span<const fixed_constant>(constants))
 			{
 				const auto* binding = shader.program->find_binding(constant.buffer, binding_buffer);
@@ -631,7 +638,12 @@ namespace zonetool::t7::converter::h1::material
 					const auto& variable = desc->variables[i];
 					for (auto offset = variable.offset; variable.name == constant.name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
 					{
-						result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}] = constant.value;
+						auto& row = result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}];
+						row.fill(constant.value);
+						if (const auto index = (offset - variable.offset) / sizeof(vec4_t); weather && variable.name == "weather" && index < weather->rows.size())
+						{
+							row = weather->rows[index];
+						}
 					}
 				}
 			}
@@ -787,6 +799,12 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.code_constants.emplace_back(0, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_HDR_STAGE_PARMS));
 			}
+			if (result.map_probes && std::ranges::none_of(result.code_constants, [](const techset::code_constant& constant) { return constant.index == target::CONST_SRC_CODE_EYEOFFSET; }))
+			{
+				constexpr auto no_slot = std::numeric_limits<std::uint32_t>::max();
+				result.code_constants.emplace_back(no_slot, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_EYEOFFSET));
+			}
+
 			for (const auto* buffer : {"modelInstanceBuffer", script_constants}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
@@ -832,12 +850,20 @@ namespace zonetool::t7::converter::h1::material
 			key += result.writes_occlusion ? "" : "k";
 			key += result.writes_gloss ? "" : "g";
 			key += result.writes_specular ? "" : "r";
-			key += result.map_probes ? "m" : "";
+			key += result.map_probes ? "p" : "";
 			key += result.bends_normal ? "N" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			key += result.specular_boost ? "p" : "";
 			key += result.scene_glow ? "e" : "";
 			key += result.over_gun ? "u" : "";
+			for (const auto& [address, row] : result.fixed_constants)
+			{
+				const auto is_default = std::ranges::all_of(row, [&](const float value) { return value == row[0]; });
+				if (!is_default && reads_constant(*shader.program, address.first, address.second))
+				{
+					key += std::format("c{}:{},{},{},{}", address.second, row[0], row[1], row[2], row[3]);
+				}
+			}
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -1304,11 +1330,59 @@ namespace zonetool::t7::converter::h1::material
 		darkening_decals = 0;
 		bending_decals = 0;
 		has_map_probes = false;
+		weather.reset();
 	}
 
 	void use_map_probes()
 	{
 		has_map_probes = true;
+	}
+
+	void use_weather(const GfxWorld* world)
+	{
+		const std::span volumes(world->weatherGrimeVolumes, world->weatherGrimeVolumeCount);
+		const auto count = std::ranges::count_if(volumes, &GfxWeatherGrimeVolume::enabled);
+		if (!count)
+		{
+			return;
+		}
+
+		if (count > 1)
+		{
+			ZONETOOL_WARNING("GfxWorld \"%s\" has %zu places with their own weather, H1 materials get the first one", world->name, static_cast<std::size_t>(count));
+		}
+
+		const auto& volume = *std::ranges::find_if(volumes, &GfxWeatherGrimeVolume::enabled);
+		const auto get_direction = [](const float pitch, const float yaw)
+		{
+			const auto up = DirectX::XMConvertToRadians(pitch);
+			const auto around = DirectX::XMConvertToRadians(yaw);
+			return std::array{std::cos(around) * std::cos(up), std::sin(around) * std::cos(up), std::sin(up)};
+		};
+		const auto first = get_direction(volume.weatherPitch, volume.weatherYaw);
+		const auto second = get_direction(volume.weatherPitch2, volume.weatherYaw2);
+		const auto wind = DirectX::XMConvertToRadians(volume.windDirection);
+		weather.emplace();
+		weather->rows = // 0x141CF0060
+		{{
+			{volume.rain, volume.windSpeed, std::sin(wind), std::cos(wind)},
+			{volume.weatherTiling, first[0], first[1], first[2]},
+			{second[0], second[1], second[2], 0.0f},
+			{volume.weatherTint[0], volume.weatherTint[1], volume.weatherTint[2], 0.0f},
+			{volume.weatherTint2[0], volume.weatherTint2[1], volume.weatherTint2[2], 0.0f},
+		}};
+
+		const auto add_texture = [&](const std::size_t index, const std::string_view name, GfxImage* image, const char* default_image) // 0x141CB7100
+		{
+			weather->textures[index].nameHash = hash_name(name);
+			weather->textures[index].image = image ? image : iw7::find_asset<GfxImage>(ASSET_TYPE_IMAGE, default_image);
+		};
+		add_texture(0, "gWeatherGlossMap", volume.weatherGlossMap, "$white");
+		add_texture(1, "gWeatherColorMap", volume.weatherColorMap, "$gray");
+		add_texture(2, "gWeatherNormalMap", volume.weatherNormalMap, "$identitynormalmap");
+		add_texture(3, "gWeatherGlossMap2", volume.weatherGlossMap2, "$white");
+		add_texture(4, "gWeatherColorMap2", volume.weatherColorMap2, "$gray");
+		add_texture(5, "gWeatherNormalMap2", volume.weatherNormalMap2, "$identitynormalmap");
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
@@ -1323,6 +1397,12 @@ namespace zonetool::t7::converter::h1::material
 		if (const auto* texture = find(hash_name(name)))
 		{
 			return texture;
+		}
+
+		if (weather && name.starts_with("gWeather"))
+		{
+			const auto texture = std::ranges::find(weather->textures, hash_name(name), &MaterialTextureDef::nameHash);
+			return texture != weather->textures.end() && texture->image ? &*texture : nullptr;
 		}
 
 		return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;

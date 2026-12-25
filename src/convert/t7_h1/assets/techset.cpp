@@ -330,6 +330,11 @@ namespace zonetool::t7::converter::h1::techset
 						this->options_.scene_glow = free_row + i;
 						continue;
 					}
+					if (constant.index == target::CONST_SRC_CODE_EYEOFFSET)
+					{
+						this->options_.eye_row = free_row + i;
+					}
+
 					this->options_.code_constants[{constant.slot, constant.row}] = free_row + i;
 				}
 

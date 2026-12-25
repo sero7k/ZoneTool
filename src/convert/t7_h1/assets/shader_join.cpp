@@ -89,6 +89,23 @@ namespace zonetool::t7::converter::h1::shader_join
 			return literal(value, value, value, value);
 		}
 
+		operand_t select(const std::array<float, 4>& row, const operand_t& constant)
+		{
+			const auto count = constant.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE ? 1u : 4u;
+			std::array<float, 4> values{};
+			for (auto i = 0u; i < values.size(); i++)
+			{
+				values[i] = row[constant.components.names[i % count]];
+				for (const auto& extension : constant.extensions)
+				{
+					values[i] = extension.modifier & D3D10_SB_OPERAND_MODIFIER_ABS ? std::abs(values[i]) : values[i];
+					values[i] = extension.modifier & D3D10_SB_OPERAND_MODIFIER_NEG ? -values[i] : values[i];
+				}
+			}
+
+			return literal(values[0], values[1], values[2], values[3]);
+		}
+
 		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
 		{
 			auto instruction = detail::create_instruction(opcode);
@@ -432,7 +449,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
-				this->cover_ = this->resolved_ + 7;
+				this->cover_ = this->resolved_ + 9;
 				this->gun_ = this->cover_ + 1;
 				this->end_ = this->options_.over_gun ? this->gun_ + 2 : this->cover_;
 
@@ -709,7 +726,7 @@ namespace zonetool::t7::converter::h1::shader_join
 						{
 							throw std::runtime_error(std::format("the surface shader reads scene constant cb{}[{}]", slot, operand.indices[1].value.uint32));
 						}
-						operand = literal(fixed->second);
+						operand = select(fixed->second, operand);
 						break;
 					}
 					slot = material_buffer;
@@ -1519,9 +1536,16 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 
 				const light_registers registers{this->resolved_ + 1, this->resolved_ + 2, this->resolved_ + 3, this->resolved_ + 4,
-					this->resolved_ + 5, this->resolved_ + 6, this->options_.map_probes, !this->options_.transmission};
+					this->resolved_ + 5, this->resolved_ + 6, this->resolved_ + 7, this->resolved_ + 8, *this->light_input("TEXCOORD", 5, 7),
+					detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzx", {code_buffer, this->options_.eye_row}),
+					this->options_.map_probes, !this->options_.transmission};
 				if (auto light = use_bo3_light(this->light_.get_instructions(), registers))
 				{
+					if (this->options_.map_probes)
+					{
+						this->result_.code_constants.insert(this->options_.eye_row);
+					}
+
 					this->light_.get_instructions() = std::move(*light);
 					this->surface_light_ = registers;
 					this->result_.has_bo3_light = true;

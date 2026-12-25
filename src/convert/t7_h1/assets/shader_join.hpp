@@ -15,7 +15,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::set<std::uint32_t> srgb_textures;
 		std::optional<std::uint32_t> resolved_normal;
 		std::optional<std::uint32_t> scene_depth;
-		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
 		std::optional<std::pair<std::uint32_t, float>> script_value; // buffer slot, scriptVector0.x
 		std::optional<std::uint32_t> weapon_buffer; // its weapon values follow the constants
@@ -31,6 +31,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool single_light = false; // the pass adds one light
 		bool writes_occlusion = true;
 		bool map_probes = false; // the cubes of this map
+		std::uint32_t eye_row = 0; // of the code constant buffer, only for map_probes
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		bool emission = false; // target 3, added to the light
 		bool only_emission = false;
