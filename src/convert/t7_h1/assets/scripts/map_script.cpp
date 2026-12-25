@@ -251,51 +251,6 @@ play_bump( trigger, alias )
 }
 )";
 
-		constexpr auto step_functions = R"(
-watch_steps( own, other )
-{
-    level endon( "game_ended" );
-
-    for (;;)
-    {
-        self waittill( "trigger", player );
-
-        if ( isplayer( player ) && !isdefined( player.step_trigger ) )
-            player thread play_steps( self, own, other );
-    }
-}
-
-play_steps( trigger, own, other )
-{
-    self endon( "disconnect" );
-    self.step_trigger = trigger;
-    last = self.origin;
-
-    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( trigger ) )
-    {
-        wait( 0.05 );
-
-        if ( distance2dsquared( self.origin, last ) < 3600 )
-            continue;
-
-        last = self.origin;
-
-        if ( !self isonground() )
-            continue;
-
-        foreach ( player in level.players )
-        {
-            if ( player == self )
-                self playsoundtoplayer( own, player );
-            else if ( other != "" && !isbot( player ) )
-                self playsoundtoplayer( other, player );
-        }
-    }
-
-    self.step_trigger = undefined;
-}
-)";
-
 		constexpr auto out_of_bounds_functions = R"(
 watch_out_of_bounds()
 {
@@ -501,7 +456,7 @@ push_in_undertow( volume, direction, speed )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
-				if (alias && !ent.is("targetname", "audio_step_trigger") && !ent.is("targetname", "audio_bump_trigger"))
+				if (alias && !ent.is("targetname", "audio_bump_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
@@ -638,19 +593,6 @@ push_in_undertow( volume, direction, speed )
 
 			script += "    }\n";
 			functions += bump_functions;
-		}
-
-		if (!features.steps.empty())
-		{
-			script += "\n    foreach ( ent in getentarray( \"audio_step_trigger\", \"targetname\" ) )\n    {\n";
-			for (const auto& step : features.steps)
-			{
-				script += std::format("        if ( isdefined( ent.script_label ) && ent.script_label == \"{}\" )\n            ent thread watch_steps( \"{}\", \"{}\" );\n",
-					step.label, step.own, step.other);
-			}
-
-			script += "    }\n";
-			functions += step_functions;
 		}
 
 		if (features.out_of_bounds)
