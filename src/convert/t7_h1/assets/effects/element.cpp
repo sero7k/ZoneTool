@@ -217,7 +217,8 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			if (!rotate_spawn_angles(elem->rotationAxis, result))
+			const auto has_any_direction = std::ranges::all_of(elem->spawnAngles, [](const FxFloatRange& angle) { return std::abs(angle.amplitude) > 6.28f; });
+			if (!rotate_spawn_angles(elem->rotationAxis, result) && !has_any_direction)
 			{
 				ZONETOOL_WARNING("effect \"%s\": element %d (type %u) turns around its rotation axis, H1 turns it around its own axes, random pitch %g yaw %g roll %g, "
 					"speed %g %g %g", context.effect->name, context.index, elem->elemType, elem->spawnAngles[0].amplitude, elem->spawnAngles[1].amplitude,
