@@ -11,6 +11,12 @@ Each arrow is one `--target` port. You can "chain" port stuff, so a IW7 map can 
 
 ![x64-zt conversion graph](.github/assets/conversion.svg)
 
+### Compatibility
+
+What each route converts. The dot shows how far the route is, as in the graph.
+
+![x64-zt compatibility by route and asset](.github/assets/compatibility.svg)
+
 The [x64-zt documentation](https://docs.auroramod.dev/x64-zt#game-conversion-support) has more information about asset conversion.
 
 ## Quick start

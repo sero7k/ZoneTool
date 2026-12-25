@@ -157,7 +157,7 @@ namespace zonetool::t7::converter::h1::comworld
 
 			const auto selected = select_lights(source.com_world);
 			converted.lights.resize(first_local_light + selected.size());
-			converted.lights[1] = convert_sun(find_sun(source.gfx_world));
+			converted.lights[1] = comworld::convert_sun(source.gfx_world);
 			std::vector<float> brightness(selected.size(), 1.0f);
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
@@ -202,6 +202,11 @@ namespace zonetool::t7::converter::h1::comworld
 			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image", selected.size(),
 				source.com_world->primaryLightCount, map::lighting_state(), projectors);
 		}
+	}
+
+	target::ComPrimaryLight convert_sun(const GfxWorld* world)
+	{
+		return convert_sun(find_sun(world));
 	}
 
 	const target::ComWorld* get(const map_source& source)

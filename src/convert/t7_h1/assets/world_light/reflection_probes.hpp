@@ -18,9 +18,12 @@ namespace zonetool::t7::converter::h1::world_light
 		probe_lookup(const map_source& source, const light_scene& scene);
 
 		const std::vector<probe_source>& probes() const;
+		std::vector<std::pair<unsigned int, unsigned int>> sources_of(unsigned char probe) const; // sun volume, T7 probe
 		unsigned char find(const vector3& position) const;
 
 	private:
+		void sort_by_rank();
+
 		const GfxWorld* world_;
 		const light_scene& scene_;
 		std::vector<probe_source> probes_;

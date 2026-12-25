@@ -1124,17 +1124,17 @@ namespace zonetool::xfile
 			return result;
 		}
 
-		std::string read_t9_patch_delta(const std::string_view data, const t9_file_header& target)
+		std::string read_t9_patch_delta(const std::string_view data, const t9_platform_data& platform, const t9_size_data& size)
 		{
-			switch (target.platform.compression)
+			switch (platform.compression)
 			{
 			case t9_compression::bdelta_uncompressed:
 				return std::string(data);
 			case t9_compression::bdelta_zlib:
-				return inflate_zlib(data, MAX_WBITS, target.size.size);
+				return inflate_zlib(data, MAX_WBITS, size.size);
 			}
 
-			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(target.platform.compression)));
+			throw std::runtime_error(std::format("unsupported patch compression {}", static_cast<int>(platform.compression)));
 		}
 
 		void apply_t9_patch(const std::filesystem::path& path, const format& format, t9_file_header& header, std::string& zone)
@@ -1157,7 +1157,7 @@ namespace zonetool::xfile
 				throw std::runtime_error("patch file is for another version of the zone");
 			}
 
-			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target), zone);
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
 			if (zone.size() != target.size.size)
 			{
 				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
@@ -1198,7 +1198,42 @@ namespace zonetool::xfile
 			return file;
 		}
 
-		fastfile read_t7(const std::string_view data, const format& format)
+		void apply_t7_patch(const std::filesystem::path& path, t7_file_header& header, std::string& zone)
+		{
+			std::string data;
+			if (!game_files::read(std::filesystem::path(path).replace_extension(".fd"), data))
+			{
+				return;
+			}
+
+			byte_reader reader(data);
+			const auto target = reader.read<t7_file_header>();
+			const auto base = reader.read<t7_file_header>();
+			const auto header_size = reader.read<std::uint64_t>();
+			const auto patch_version = reader.read<float>();
+			const auto flags = reader.read<std::uint32_t>();
+			reader.read<std::array<std::uint64_t, 3>>(); // largest target, source and delta window
+			if (std::memcmp(target.magic, header.magic, sizeof(header.magic)) || target.version != header.version || target.platform.encrypted
+				|| header_size != data.size() - reader.remaining() || patch_version != 1.0f || flags)
+			{
+				throw std::runtime_error(std::format("{}.fd is not a supported patch", path.stem().string()));
+			}
+
+			if (std::memcmp(&base, &header, sizeof(header))) // 0x1413F000B
+			{
+				throw std::runtime_error(std::format("{}.fd was made for another version of the zone", path.stem().string()));
+			}
+
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target.platform, target.size), zone);
+			if (zone.size() != target.size.size)
+			{
+				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
+			}
+
+			header = target;
+		}
+
+		fastfile read_t7(const std::filesystem::path& path, const std::string_view data, const format& format)
 		{
 			if (format.block_count != t7_block_count)
 			{
@@ -1206,7 +1241,7 @@ namespace zonetool::xfile
 			}
 
 			byte_reader reader(data);
-			const auto header = reader.read<t7_file_header>();
+			auto header = reader.read<t7_file_header>();
 			const auto magic = std::string(header.magic, sizeof(header.magic));
 			if (magic != format.unsigned_magic)
 			{
@@ -1228,6 +1263,8 @@ namespace zonetool::xfile
 			{
 				throw std::runtime_error(std::format("zone size 0x{:X} does not match data size 0x{:X}", header.size.size, zone.size()));
 			}
+
+			apply_t7_patch(path, header, zone);
 
 			fastfile file{};
 			file.magic = magic;
@@ -1282,7 +1319,7 @@ namespace zonetool::xfile
 
 		if (format.container == container::t7)
 		{
-			return read_t7(data, format);
+			return read_t7(path, data, format);
 		}
 
 		struct
