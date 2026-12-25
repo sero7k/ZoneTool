@@ -27,6 +27,7 @@
 #include "physics.hpp"
 #include "proceduralbones.hpp"
 #include "scriptable.hpp"
+#include "shared_assets.hpp"
 #include "sound.hpp"
 #include "sound_misc.hpp"
 #include "st_terrain.hpp"

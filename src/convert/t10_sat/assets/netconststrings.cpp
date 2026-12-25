@@ -59,6 +59,79 @@ namespace zonetool::t10::converter::sat::netconststrings
 			}
 		}
 
+		bool names_unconverted_assets(const NetConstStringType type)
+		{
+			return type == NETCONSTSTRINGTYPE_CHA || type == NETCONSTSTRINGTYPE_AITYPE;
+		}
+
+		std::string model_table_name(const std::string& name)
+		{
+			return name.starts_with("hash_") ? "#x4" + name.substr(5) : name; // hash literal (sub_29ECE90)
+		}
+
+		std::unordered_set<std::uint64_t> networked_composites()
+		{
+			std::unordered_set<std::uint64_t> names;
+			db_enum_assets(ASSET_TYPE_NET_CONST_STRINGS, [&](void* header)
+			{
+				const auto* table = static_cast<const NetConstStrings*>(header);
+				if (table->stringType != NETCONSTSTRINGTYPE_XCOMPOSITEMODEL || table->listType)
+				{
+					return;
+				}
+
+				for (auto i = 0u; i < table->entryCount; i++)
+				{
+					names.emplace(xhash_from_name(table->stringList[i]).value);
+				}
+			});
+
+			return names;
+		}
+
+		void add_composite_models(const NetConstStrings& source, target::NetConstStrings& result, utils::memory::allocator& allocator)
+		{
+			std::vector<const char*> names(source.stringList, source.stringList + source.entryCount);
+			std::unordered_set<std::uint64_t> hashes;
+			for (const auto* name : names)
+			{
+				hashes.emplace(xhash_from_name(name).value);
+			}
+
+			const auto composites = networked_composites();
+			db_enum_assets(ASSET_TYPE_XCOMPOSITEMODEL, [&](void* header)
+			{
+				const auto* composite = static_cast<const XCompositeModelDef*>(header);
+				if (!composites.contains(composite->name.value & 0x7FFFFFFFFFFFFFFF))
+				{
+					return;
+				}
+
+				for (auto i = 0u; composite->submodels && i < composite->numSubmodels; i++)
+				{
+					if (!composite->submodels[i].model)
+					{
+						continue;
+					}
+
+					const auto name = get_asset_name(ASSET_TYPE_XMODEL, composite->submodels[i].model);
+					if (hashes.emplace(xhash_from_name(name).value).second)
+					{
+						names.emplace_back(allocator.duplicate_string(model_table_name(name)));
+					}
+				}
+			});
+
+			std::ranges::sort(names, {}, [](const char* name)
+			{
+				return std::string_view(name);
+			});
+
+			result.entryCount = static_cast<unsigned int>(names.size());
+			result.stringList = allocator.allocate_array<const char*>(names.size());
+			std::ranges::copy(names, result.stringList);
+		}
+
 		void dump_sat_only_tables()
 		{
 			static const std::pair<std::uint64_t, target::NetConstStringType> tables[]
@@ -108,6 +181,19 @@ namespace zonetool::t10::converter::sat::netconststrings
 		target::NetConstStrings result{};
 		copy_field(result, *asset);
 		result.stringType = *type;
+
+		if (asset->entryCount && names_unconverted_assets(asset->stringType))
+		{
+			ZONETOOL_WARNING("%s names %u characters or AI types that are not converted, the table is empty", get_asset_name(ASSET_TYPE_NET_CONST_STRINGS, asset).data(), asset->entryCount);
+			result.entryCount = 0;
+			result.unknown18 = 0;
+			result.stringList = nullptr;
+		}
+
+		if (asset->stringType == NETCONSTSTRINGTYPE_XMODEL && asset->sourceType == NETCONSTSTRINGSOURCE_MAP && !asset->listType)
+		{
+			add_composite_models(*asset, result, allocator);
+		}
 
 		if (!asset->listType && (*type == target::NETCONSTSTRINGTYPE_SEV || *type == target::NETCONSTSTRINGTYPE_CNV))
 		{

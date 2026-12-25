@@ -137,10 +137,26 @@ namespace zonetool::h1::converter::s2::gfxworld
 			return std::format("{}_000", asset->baseName);
 		}
 
+		bool has_iw7_world_materials(const GfxWorld* asset)
+		{
+			for (auto i = 0u; asset->dpvs.surfaces && i < asset->surfaceCount; i++)
+			{
+				const auto* material = asset->dpvs.surfaces[i].material;
+				const auto* techset = material && material->techniqueSet ? material->techniqueSet->name : nullptr;
+				if (techset && std::string_view(techset).ends_with("_iw7"))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
 		zonetool::s2::GfxMapTrZone* convert_transient_zone(const GfxWorld* asset, const char* name, utils::memory::allocator& allocator)
 		{
 			const auto zone = allocator.allocate<zonetool::s2::GfxMapTrZone>();
 			const auto count = asset->draw.vertexCount;
+			const auto preserve_iw7 = has_iw7_world_materials(asset);
 			zone->name = name;
 			zone->vertexCount = count;
 
@@ -156,12 +172,12 @@ namespace zonetool::h1::converter::s2::gfxworld
 			{
 				const auto& vertex = asset->draw.vd.vertices[i];
 				std::memcpy(data.positions[i], vertex.xyz, sizeof(vertex.xyz));
-				data.texelDensities[i] = std::abs(vertex.binormalSign);
+				data.texelDensities[i] = preserve_iw7 ? vertex.binormalSign : std::abs(vertex.binormalSign);
 				data.colors[i] = vertex.color.packed;
 				std::memcpy(data.texCoords[i], vertex.texCoord, sizeof(vertex.texCoord));
 				std::memcpy(data.lmapCoords[i], vertex.lmapCoord, sizeof(vertex.lmapCoord));
 				data.normals[i] = vertex.normal.packed;
-				data.tangents[i] = pack_tangent(vertex.tangent.packed, vertex.binormalSign);
+				data.tangents[i] = preserve_iw7 ? vertex.tangent.packed : pack_tangent(vertex.tangent.packed, vertex.binormalSign);
 			}
 
 			zone->vertexLayerDataSize = asset->draw.vertexLayerDataSize;
@@ -178,7 +194,9 @@ namespace zonetool::h1::converter::s2::gfxworld
 			world.nodeCount = asset->nodeCount;
 			world.surfaceCount = asset->surfaceCount;
 			world.portalGroupCount = asset->portalGroupCount;
-			world.lastSunPrimaryLightIndex = 1;
+			world.lastSunPrimaryLightIndex = asset->primaryLightCount > 1
+				? std::clamp(asset->lastSunPrimaryLightIndex, 1u, asset->primaryLightCount - 1)
+				: 1u;
 			world.primaryLightCount = asset->primaryLightCount;
 			world.movingScriptablePrimaryLightCount = 0;
 			world.unk_0x40 = asset->primaryLightCount;
@@ -968,6 +986,91 @@ namespace zonetool::h1::converter::s2::gfxworld
 			world.buildInfo = std::bit_cast<zonetool::s2::GfxBuildInfo>(asset->buildInfo);
 		}
 
+		bool is_in_shadow_world(const zonetool::s2::Bounds& bounds)
+		{
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				if (!(std::abs(bounds.midPoint[axis]) + bounds.halfSize[axis] <= 131072.0f))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		void tighten_shadow_bounds(const GfxWorld* asset, zonetool::s2::GfxWorld& world)
+		{
+			std::array<float, 3> mins{
+				std::numeric_limits<float>::max(),
+				std::numeric_limits<float>::max(),
+				std::numeric_limits<float>::max(),
+			};
+			std::array<float, 3> maxs{
+				-std::numeric_limits<float>::max(),
+				-std::numeric_limits<float>::max(),
+				-std::numeric_limits<float>::max(),
+			};
+			auto has_caster = false;
+
+			const auto add = [&](const zonetool::s2::Bounds& bounds)
+			{
+				if (!is_in_shadow_world(bounds))
+				{
+					return;
+				}
+
+				has_caster = true;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::min(mins[axis], bounds.midPoint[axis] - bounds.halfSize[axis]);
+					maxs[axis] = std::max(maxs[axis], bounds.midPoint[axis] + bounds.halfSize[axis]);
+				}
+			};
+
+			for (auto i = 0u; i < world.dpvs.staticSurfaceCount; i++)
+			{
+				const auto material = asset->dpvs.surfaces[i].material;
+				if ((world.dpvs.surfaces[i].flags & zonetool::s2::GFX_SURFACE_FLAG_CASTS_SHADOW)
+					&& material && (material->info.gameFlags & MTL_GAMEFLAG_CASTS_SHADOW_MASK))
+				{
+					add(world.dpvs.surfacesBounds[i].bounds);
+				}
+			}
+
+			for (auto i = 0u; i < world.dpvs.smodelCount; i++)
+			{
+				if (world.dpvs.smodelDrawInsts[i].sunShadowFlags
+					&& !(world.dpvs.smodelDrawInsts[i].flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW))
+				{
+					add(world.dpvs.smodelInsts[i].bounds);
+				}
+			}
+
+			if (!has_caster)
+			{
+				return;
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto src_min = world.shadowBounds.midPoint[axis] - world.shadowBounds.halfSize[axis];
+				const auto src_max = world.shadowBounds.midPoint[axis] + world.shadowBounds.halfSize[axis];
+				mins[axis] = std::max(mins[axis], src_min);
+				maxs[axis] = std::min(maxs[axis], src_max);
+				if (mins[axis] > maxs[axis])
+				{
+					return;
+				}
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				world.shadowBounds.midPoint[axis] = 0.5f * (mins[axis] + maxs[axis]);
+				world.shadowBounds.halfSize[axis] = 0.5f * (maxs[axis] - mins[axis]);
+			}
+		}
+
 		zonetool::s2::GfxWorld* convert(GfxWorld* asset, const char* transient_zone, utils::memory::allocator& allocator)
 		{
 			const auto world = allocator.allocate<zonetool::s2::GfxWorld>();
@@ -979,6 +1082,7 @@ namespace zonetool::h1::converter::s2::gfxworld
 			convert_primary_lights(asset, *world, lists, allocator);
 			convert_models(asset, *world, allocator);
 			convert_dpvs(asset, *world, lists, allocator);
+			tighten_shadow_bounds(asset, *world);
 			convert_dynamic_data(asset, *world, allocator);
 			convert_light_grid_probes(asset, *world, allocator);
 

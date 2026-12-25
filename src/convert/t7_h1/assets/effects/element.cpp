@@ -69,7 +69,6 @@ namespace zonetool::t7::converter::h1::effects
 				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
-				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
 				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
 				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
 				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},
@@ -511,10 +510,12 @@ namespace zonetool::t7::converter::h1::effects
 			trail->inds = context.allocator.allocate_array<unsigned short>(source->indCount);
 			std::copy_n(source->inds, source->indCount, trail->inds);
 			result.extended.trailDef = trail;
-			if (source->fadeInDist != 0.0f || source->fadeOutDist != 0.0f)
+			if (source->fadeInDist > 0.0f || source->fadeOutDist > 0.0f)
 			{
-				ZONETOOL_WARNING("effect \"%s\": trail %d fades over %g and %g units, the fades are not converted", context.effect->name, context.index,
-					source->fadeInDist, source->fadeOutDist);
+				constexpr auto no_fade = 1.0e4f;
+				const auto get_factor = [&](const float distance) { return distance > 0.0f ? static_cast<float>(source->repeatDist) / distance : no_fade; };
+				trail->headFadingFactor = get_factor(source->fadeOutDist); // the newest point (0x1414B0210, zfeather_l0s_flf_gtfo_tfa_fog)
+				trail->tailFadingFactor = get_factor(source->fadeInDist);
 			}
 		}
 

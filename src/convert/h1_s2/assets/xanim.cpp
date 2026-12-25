@@ -12,6 +12,7 @@ namespace zonetool::h1::converter::s2::xanim
 	{
 
 		std::unordered_set<std::string> dumped_anims;
+		std::unordered_set<std::string> retargeted_anims;
 		std::unordered_map<std::string, bool> built_dives;
 		std::unordered_map<std::string, bool> built_melees;
 
@@ -237,38 +238,55 @@ namespace zonetool::h1::converter::s2::xanim
 			auto* converted = convert(idle, conversion_allocator);
 			return xanim_retarget::retarget(converted, retarget_memory) && build(converted);
 		}
+		void dump_anim(XAnimParts* asset, const bool retarget)
+		{
+			const auto inserted = dumped_anims.insert(asset->name).second;
+			if (!inserted && (!retarget || retargeted_anims.contains(asset->name)))
+			{
+				return;
+			}
+
+			utils::memory::allocator allocator;
+			std::optional<zone_memory> retarget_memory;
+			const auto new_asset = convert(asset, allocator);
+			if (retarget)
+			{
+				xanim_retarget::retarget(new_asset, retarget_memory);
+				retargeted_anims.insert(asset->name);
+			}
+			zonetool::s2::xanim_parts::dump(new_asset);
+			if (inserted)
+			{
+				add_csv_row(zonetool::s2::type_to_string(zonetool::s2::ASSET_TYPE_XANIM), asset->name);
+			}
+		}
+
+		bool dump_used_anim(const std::string& name, const bool retarget)
+		{
+			if (dumped_anims.contains(name) && (!retarget || retargeted_anims.contains(name)))
+			{
+				return true;
+			}
+
+			const auto asset = db_find_x_asset_header_safe(ASSET_TYPE_XANIMPARTS, name).parts;
+			if (!asset)
+			{
+				return false;
+			}
+
+			dump_anim(asset, retarget);
+			return true;
+		}
 	}
 
 	void dump(XAnimParts* asset)
 	{
-		if (!dumped_anims.insert(asset->name).second)
-		{
-			return;
-		}
-
-		utils::memory::allocator allocator;
-		std::optional<zone_memory> retarget_memory;
-		const auto new_asset = convert(asset, allocator);
-		xanim_retarget::retarget(new_asset, retarget_memory);
-		zonetool::s2::xanim_parts::dump(new_asset);
-		add_csv_row(zonetool::s2::type_to_string(zonetool::s2::ASSET_TYPE_XANIM), asset->name);
+		dump_anim(asset, false);
 	}
 
 	bool dump_used(const std::string& name)
 	{
-		if (dumped_anims.contains(name))
-		{
-			return true;
-		}
-
-		const auto asset = db_find_x_asset_header_safe(ASSET_TYPE_XANIMPARTS, name).parts;
-		if (!asset)
-		{
-			return false;
-		}
-
-		dump(asset);
-		return true;
+		return dump_used_anim(name, false);
 	}
 
 	zonetool::s2::XAnimParts* reference(const XAnimParts* asset, utils::memory::allocator& allocator)
@@ -278,7 +296,7 @@ namespace zonetool::h1::converter::s2::xanim
 			return nullptr;
 		}
 
-		if (!dump_used(asset->name))
+		if (!dump_used_anim(asset->name, true))
 		{
 			ZONETOOL_WARNING("xanim \"%s\" not found in the loaded h1 zones", asset->name);
 			return nullptr;
@@ -351,6 +369,7 @@ namespace zonetool::h1::converter::s2::xanim
 	void clear()
 	{
 		dumped_anims.clear();
+		retargeted_anims.clear();
 		built_dives.clear();
 		built_melees.clear();
 		xanim_retarget::clear();

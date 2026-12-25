@@ -126,6 +126,8 @@ namespace zonetool::t10
 		}
 
 		thread_local std::unordered_map<std::uint64_t, const void*>* keyed_pointers;
+		std::unordered_map<std::string, std::set<std::pair<XAssetType, std::string>>> missing_references;
+		std::string current_zone;
 		thread_local std::unordered_map<std::uint64_t, std::uint32_t> script_string_keys;
 		std::unordered_map<std::uint32_t, std::uint32_t> built_script_string_keys;
 
@@ -393,18 +395,13 @@ namespace zonetool::t10
 		std::vector<std::string> built_script_strings;
 		std::unordered_set<std::string> built_plain_script_strings;
 
-		bool is_encrypted_script_string(const char* string)
-		{
-			return (static_cast<std::uint8_t>(string[0]) & 0xC0) == 0x80; // sub_6DA9FC0
-		}
-
 		std::uint16_t next_zone_index()
 		{
 			static std::atomic_uint16_t index{};
 			return ++index;
 		}
 
-		void read_script_strings(zone_reader& reader, ScriptStringList& list, std::vector<std::string>& encrypted)
+		void read_script_strings(zone_reader& reader, ScriptStringList& list)
 		{
 			std::vector<std::uint32_t> ids(list.count);
 
@@ -420,14 +417,14 @@ namespace zonetool::t10
 						continue;
 					}
 
-					if (is_encrypted_script_string(strings[i]))
+					const auto string = decrypt_script_string(strings[i]);
+					if (string.empty())
 					{
-						encrypted.emplace_back(strings[i]);
-						continue;
+						continue; // keeps its hash name
 					}
 
-					ids[i] = SL_GetString(strings[i]);
-					script_string_keys.emplace(script_string_key(strings[i]), ids[i]);
+					ids[i] = SL_GetString(string.data());
+					script_string_keys.emplace(script_string_key(string), ids[i]);
 				}
 			}
 			reader.pop_stream();
@@ -533,7 +530,7 @@ namespace zonetool::t10
 			reader.read_raw(&list, sizeof(list));
 
 			reader.push_stream(XFILE_BLOCK_VIRTUAL);
-			read_script_strings(reader, list.stringList, zone.encrypted_script_strings);
+			read_script_strings(reader, list.stringList);
 			reader.read_array(list.unknown18, 3, list.unknown18Count);
 			reader.pop_stream();
 
@@ -713,7 +710,7 @@ namespace zonetool::t10
 		auto entry = script_string_keys.find(key);
 		if (entry == script_string_keys.end())
 		{
-			entry = script_string_keys.emplace(key, SL_GetString(std::format("hash_{:016x}", key).data())).first; // TODO: decrypt zone script strings (sub_6DA9FC0)
+			entry = script_string_keys.emplace(key, SL_GetString(std::format("hash_{:016x}", key).data())).first;
 		}
 
 		field = static_cast<scr_string_t>(entry->second);
@@ -923,6 +920,8 @@ namespace zonetool::t10
 			return;
 		}
 
+		missing_references[current_zone].emplace(type, name);
+
 		const auto& loader = asset_loaders()[type];
 		if (!loader.read)
 		{
@@ -1013,7 +1012,12 @@ namespace zonetool::t10
 		return stub;
 	}
 
-	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop)
+	const std::set<std::pair<XAssetType, std::string>>& get_missing_references(const std::string& zone_name)
+	{
+		return missing_references[zone_name];
+	}
+
+	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop, std::string* failure)
 	{
 		auto zone = std::make_unique<loaded_zone>();
 		zone->name = path.stem().string();
@@ -1027,6 +1031,8 @@ namespace zonetool::t10
 		std::unordered_map<std::uint64_t, const void*> zone_keyed_pointers;
 		keyed_pointers = &zone_keyed_pointers;
 		script_string_keys.clear();
+		current_zone = zone->name;
+		missing_references[current_zone].clear();
 		const auto _ = gsl::finally([] { keyed_pointers = nullptr; });
 
 		asset_list_reader assets(*zone);
@@ -1034,7 +1040,19 @@ namespace zonetool::t10
 		{
 			assets.read_inline_asset(type, field, insert_slot);
 		});
-		read_asset_list(reader, *zone, stop);
+		try
+		{
+			read_asset_list(reader, *zone, stop);
+		}
+		catch (const std::exception& e)
+		{
+			if (!failure)
+			{
+				throw;
+			}
+
+			*failure = e.what();
+		}
 		reader.set_inline_asset_loader({});
 
 		return zone;

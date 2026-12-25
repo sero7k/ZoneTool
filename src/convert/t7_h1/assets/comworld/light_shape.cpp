@@ -84,7 +84,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				const auto& source = receivers.samples[i];
 				const auto& view = views[i];
 				samples[i] = {source.area, source.target, view.distance * view.distance, view.distance * view.cone_cos, view.cone_cos,
-					view.visible ? std::clamp(view.facing, 0.0, 1.0) : 0.0};
+					view.visible ? std::clamp(source.two_sided ? std::abs(view.facing) : view.facing, 0.0, 1.0) : 0.0};
 			}
 
 			return samples;
@@ -354,7 +354,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		light.radius = static_cast<float>(best.radius);
 		light.fadeOffset[0] = static_cast<float>(best.fade_begin); // sub_140093510
 		light.fadeOffset[1] = static_cast<float>(best.fade_end);
-		light.bulbRadius = std::max(source.bulbRadius, 3.0f);
+		light.bulbRadius = source.specScale > 0.0f ? std::max(source.bulbRadius, 3.0f) : 65536.0f; // spreads the highlight until it is gone
 		light.cosHalfFovOuter = static_cast<float>(best.cos_outer);
 		light.cosHalfFovInner = static_cast<float>(best.cos_inner);
 		light.cosHalfFovExpanded = light.cosHalfFovOuter;

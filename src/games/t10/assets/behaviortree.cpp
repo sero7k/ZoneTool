@@ -41,15 +41,15 @@ namespace zonetool::t10
 	namespace
 	{
 		template <typename Walk>
-		void walk_values(Walk& walk, BehaviorSequencerValue*& values, const int count)
+		void walk_values(Walk& walk, BehaviorSequencerValue*& field, const unsigned int count)
 		{
-			if (const auto entries = walk.array(values, count, 3))
+			if (const auto values = walk.array(field, count, 7))
 			{
-				for (auto i = 0; i < count; i++)
+				for (auto i = 0u; i < count; i++)
 				{
-					if (entries[i].type == 1)
+					if (values[i].type == 1)
 					{
-						walk.script_string(entries[i].value);
+						walk.script_string(values[i].value);
 					}
 				}
 			}
@@ -61,87 +61,145 @@ namespace zonetool::t10
 			walk.script_string(list.name);
 			walk_values(walk, list.values, list.valueCount);
 		}
+
+		template <typename Walk>
+		void walk_param(Walk& walk, BehaviorSequencerParam& param)
+		{
+			walk.script_string(param.name);
+			walk_values(walk, param.values, param.valueCount);
+		}
+
+		template <typename Walk>
+		void walk_param_list(Walk& walk, BehaviorSequencerParamList& list)
+		{
+			for (auto& param : list.params)
+			{
+				walk_param(walk, param);
+			}
+		}
+
+		template <typename Walk>
+		void walk_step(Walk& walk, BehaviorSequencerStep& step)
+		{
+			walk.array(step.unknown0, step.numUnknown0, 3);
+			walk.array(step.unknown8, step.numUnknown8, 3);
+
+			if (step.dataType == 1)
+			{
+				for (auto& list : step.data.params.lists)
+				{
+					walk_value_list(walk, list);
+				}
+			}
+			else if (step.dataType == 2)
+			{
+				for (auto& branch : step.data.branches)
+				{
+					walk_values(walk, branch.values, branch.valueCount);
+					walk.script_string(branch.unknown10);
+				}
+			}
+			else if (step.dataType == 3)
+			{
+				walk_param_list(walk, step.data.paramList);
+			}
+			else if (step.dataType == 5)
+			{
+				walk.script_string(step.data.strings[1]);
+			}
+
+			walk.script_string(step.unknown4C0);
+			walk.script_string(step.unknown4C4);
+			walk.script_string(step.unknown528);
+			walk.script_string(step.unknown52C);
+
+			for (auto& list : step.unknown1A0)
+			{
+				walk_param_list(walk, list);
+			}
+		}
 	}
 
 	template <typename Walk>
-	void behavior_sequencer::walk(Walk walk, BehaviorSequencer& asset)
+	void behavior_sequencer::walk(Walk walk, BehaviorSequencer& asset) // sub_28601F0
 	{
 		walk.script_string(asset.unknown8);
 
-		if (const auto entries = walk.array(asset.unknown10, asset.numUnknown10, 3))
+		if (const auto entries = walk.array(asset.unknown10, asset.numUnknown10, 7))
 		{
-			for (auto i = 0; i < asset.numUnknown10; i++)
+			for (auto i = 0u; i < asset.numUnknown10; i++)
 			{
 				walk.script_string(entries[i].unknown0);
-				if (entries[i].hasUnknown8 == 1)
+				if (entries[i].type == 1)
 				{
-					walk.script_string(entries[i].unknown8);
+					walk.script_string(entries[i].unknown10);
 				}
 			}
 		}
 
-		walk.script_strings(asset.unknown20, asset.numUnknown20);
+		if (const auto entries = walk.array(asset.unknown18, asset.numUnknown18, 3))
+		{
+			for (auto i = 0u; i < asset.numUnknown18; i++)
+			{
+				walk.script_string(entries[i].unknown0);
+			}
+		}
 
 		if (const auto steps = walk.array(asset.steps, asset.stepCount, 7))
 		{
-			for (auto i = 0; i < asset.stepCount; i++)
+			for (auto i = 0u; i < asset.stepCount; i++)
 			{
-				auto& step = steps[i];
-				walk.array(step.unknown8, step.numUnknown8, 3);
-				walk.array(step.unknown18, step.numUnknown18, 3);
-
-				if (step.dataType == 1)
-				{
-					for (auto& list : step.data.params.lists)
-					{
-						walk_value_list(walk, list);
-					}
-				}
-				else if (step.dataType == 2)
-				{
-					walk_values(walk, step.data.branch.unknown8, step.data.branch.numUnknown8);
-					walk.script_string(step.data.branch.unknown18);
-					walk_values(walk, step.data.branch.unknown28, step.data.branch.numUnknown28);
-					walk.script_string(step.data.branch.unknown38);
-				}
-
-				walk.script_string(step.unknownB8);
-				walk.script_string(step.unknownBC);
-				walk.script_string(step.unknownC0);
-				walk.script_string(step.unknownC4);
+				walk_step(walk, steps[i]);
 			}
 		}
 
-		walk.array(asset.unknown40, asset.numUnknown40, 3);
+		walk.array(asset.unknown28, asset.numUnknown28, 3);
 
-		if (const auto entries = walk.array(asset.unknown50, asset.numUnknown50, 3))
+		if (const auto entries = walk.array(asset.unknown30, asset.numUnknown30, 7))
 		{
-			for (auto i = 0; i < asset.numUnknown50; i++)
+			for (auto i = 0u; i < asset.numUnknown30; i++)
 			{
 				if (entries[i].type == 2)
 				{
 					walk.script_string(entries[i].unknown0);
-					if (entries[i].hasUnknown8 == 1)
+					if (entries[i].valueType == 1)
 					{
-						walk.script_string(entries[i].unknown8);
+						walk.script_string(entries[i].value);
 					}
 				}
 			}
 		}
 
-		if (const auto entries = walk.array(asset.unknown60, asset.numUnknown60, 7))
+		if (const auto entries = walk.array(asset.unknown38, asset.numUnknown38, 7))
 		{
-			for (auto i = 0; i < asset.numUnknown60; i++)
+			for (auto i = 0u; i < asset.numUnknown38; i++)
 			{
-				const auto type = entries[i].type;
-				if (type < 3 || type == 4)
+				auto& data = entries[i].data;
+				switch (entries[i].type)
 				{
-					walk.script_string(entries[i].list.name);
+				case 0:
+				case 1:
+					walk_param(walk, data.param);
+					break;
+				case 2:
+				case 4:
+					walk.script_string(data.string);
+					break;
+				case 9:
+					walk_value_list(walk, data.list);
+					break;
+				case 10:
+					walk_values(walk, data.list.values, data.list.valueCount);
+					break;
 				}
-				else if (type == 9)
-				{
-					walk_value_list(walk, entries[i].list);
-				}
+			}
+		}
+
+		if (const auto entries = walk.array(asset.unknown40, asset.numUnknown40, 3))
+		{
+			for (auto i = 0u; i < asset.numUnknown40; i++)
+			{
+				walk.script_string(entries[i].unknown0);
 			}
 		}
 

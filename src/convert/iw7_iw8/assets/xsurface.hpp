@@ -10,5 +10,7 @@ namespace zonetool::iw7::converter::iw8::xsurface
 	std::optional<zonetool::iw8::Bounds> get_skinned_bounds(const XModel* model);
 	zonetool::iw8::Bounds get_bounds(const XModel* model, const XSurface& surface);
 
+	std::array<std::uint32_t, 4> get_vertex_data(const XSurface& surface, int vertex);
+
 	void dump(const XModel* model, XModelSurfs* asset);
 }

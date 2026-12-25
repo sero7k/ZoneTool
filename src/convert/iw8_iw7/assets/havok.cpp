@@ -183,14 +183,6 @@ namespace zonetool::iw8::converter::iw7::havok
 			return leaf_nodes;
 		}
 
-		std::uint64_t convert_user_data(const std::uint64_t user_data)
-		{
-			const auto surface_flags = static_cast<std::uint32_t>(user_data);
-			const auto surface_type = convert_surface_type(static_cast<SurfaceType>((surface_flags >> 19) & 0x3F));
-			const auto converted_flags = (surface_flags & ~(0x3Fu << 19)) | (static_cast<std::uint32_t>(surface_type) << 19);
-			return (user_data & 0xFFFFFFFF00000000) | converted_flags; // TODO: the high dword is copied, its IW8 bits are not proven
-		}
-
 		std::vector<target::HavokPhysicsShapeTagData> convert_shape_tags(const tag_value& tags, std::uint32_t& world_contents)
 		{
 			std::vector<target::HavokPhysicsShapeTagData> converted(tags.size());
@@ -580,6 +572,40 @@ namespace zonetool::iw8::converter::iw7::havok
 
 			return writer.finish("HavokPhysicsShapeList");
 		}
+	}
+
+	const ::havok::tagfile::file* find_type_compendium()
+	{
+		static const auto compendium = []
+		{
+			std::unique_ptr<::havok::tagfile::file> result;
+			db_enum_assets(ASSET_TYPE_PHYSICSLIBRARY, [&](void* header)
+			{
+				const auto* library = static_cast<const PhysicsLibrary*>(header);
+				if (!result && library->isGlobalTypeCompendium && library->havokData)
+				{
+					result = std::make_unique<::havok::tagfile::file>(std::string_view(library->havokData, library->havokDataSize));
+				}
+			});
+
+			return result;
+		}();
+
+		return compendium.get();
+	}
+
+	std::uint64_t convert_user_data(const std::uint64_t user_data)
+	{
+		const auto surface_flags = static_cast<std::uint32_t>(user_data);
+		const auto surface_type = convert_surface_type(static_cast<SurfaceType>((surface_flags >> 19) & 0x3F));
+		const auto converted_flags = (surface_flags & ~(0x3Fu << 19)) | (static_cast<std::uint32_t>(surface_type) << 19);
+		return (user_data & 0xFFFFFFFF00000000) | converted_flags; // TODO: the high dword is copied, its IW8 bits are not proven
+	}
+
+	std::size_t write_mesh_shape(target::havok::binary::packfile_writer& writer, const tag_value& shape)
+	{
+		const auto tree = shape["data"].deref()["meshTree"];
+		return write_compressed_mesh(writer, shape, convert_primitives(tree, shape["externShapes"], read_aabb(tree["domain"])));
 	}
 
 	std::uint32_t convert_contents(const std::uint32_t contents)

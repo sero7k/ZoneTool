@@ -4,8 +4,6 @@
 #include "instancing.hpp"
 #include "shader.hpp"
 
-#include <formats/dxbc.hpp>
-
 namespace zonetool::s2::converter::h1::techset
 {
 	namespace
@@ -186,9 +184,102 @@ namespace zonetool::s2::converter::h1::techset
 			return dxbc::is_input_declaration(instruction) && !instruction.operands.empty() && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_INPUT
 				&& instruction.operands[0].indices[0].value.uint32 == input;
 		}
+
+		std::set<std::uint32_t> find_buffer_resources(const dxbc::instruction_list& instructions)
+		{
+			std::set<std::uint32_t> result;
+			for (const auto& instruction : instructions)
+			{
+				const auto type = instruction.opcode.type;
+				const auto is_buffer = type == D3D11_SB_OPCODE_DCL_RESOURCE_STRUCTURED || type == D3D11_SB_OPCODE_DCL_RESOURCE_RAW
+					|| (type == D3D10_SB_OPCODE_DCL_RESOURCE && (instruction.opcode.controls & 0x1F) == D3D10_SB_RESOURCE_DIMENSION_BUFFER);
+				if (is_buffer && !instruction.operands.empty())
+				{
+					result.insert(instruction.operands[0].indices[0].value.uint32);
+				}
+			}
+
+			return result;
+		}
+
+		std::map<std::uint32_t, std::uint8_t> find_written_temps(const dxbc::instruction_list& instructions, const std::size_t begin, const std::size_t end)
+		{
+			std::map<std::uint32_t, std::uint8_t> result;
+			const dxbc::liveness liveness(instructions);
+			for (auto i = begin; i < end; i++)
+			{
+				for (const auto& write : liveness.get(i).writes)
+				{
+					result[write.temp] |= write.mask;
+				}
+			}
+
+			return result;
+		}
+
+		void check_loop_results(const dxbc::instruction_list& instructions, const std::size_t begin, const std::size_t end)
+		{
+			const auto before = find_written_temps(instructions, 0, begin);
+			const auto written = find_written_temps(instructions, begin, end);
+			const auto resets = dxbc::assemble([&](auto& a)
+			{
+				for (const auto temp : written | std::views::keys)
+				{
+					a.mov(asm_::r(temp).select("xyzw"), asm_::l(0.0f));
+				}
+			});
+
+			auto without_loop = instructions;
+			dxbc::replace_range(without_loop, begin, end, resets);
+			const dxbc::liveness liveness(without_loop);
+			auto index = begin;
+			for (const auto& [temp, mask] : written)
+			{
+				const auto known = before.contains(temp) ? before.at(temp) : std::uint8_t{};
+				if (liveness.get(index++).live_mask & mask & ~known)
+				{
+					throw std::runtime_error(utils::string::va("light loop result r%u has no value outside the loop", temp));
+				}
+			}
+		}
+
+		std::size_t remove_light_loops(dxbc::instruction_list& instructions)
+		{
+			const auto buffers = find_buffer_resources(instructions);
+			auto removed = std::size_t{};
+			for (auto begin = std::size_t{}; begin < instructions.size(); begin++)
+			{
+				if (instructions[begin].opcode.type != D3D10_SB_OPCODE_LOOP)
+				{
+					continue;
+				}
+
+				const auto end = dxbc::find_block_end(instructions, begin);
+				const auto reads_buffer = std::any_of(instructions.begin() + begin, instructions.begin() + end, [&](const dxbc::instruction_t& instruction)
+				{
+					return !dxbc::is_declaration(instruction) && std::ranges::any_of(buffers, [&](const std::uint32_t slot)
+					{
+						return dxbc::reads_resource(instruction, slot);
+					});
+				});
+
+				if (!reads_buffer)
+				{
+					begin = end;
+					continue;
+				}
+
+				check_loop_results(instructions, begin, end + 1);
+				instructions.erase(instructions.begin() + begin, instructions.begin() + end + 1);
+				begin--;
+				removed++;
+			}
+
+			return removed;
+		}
 	}
 
-	void decode_srgb_samples(instruction_list& instructions, const std::set<std::uint32_t>& textures)
+	void decode_srgb_samples(dxbc::instruction_list& instructions, const std::set<std::uint32_t>& textures)
 	{
 		auto temps = std::ranges::find_if(instructions, [](const alys::shader::detail::instruction_t& instruction)
 		{
@@ -213,7 +304,7 @@ namespace zonetool::s2::converter::h1::techset
 			return instruction;
 		};
 
-		instruction_list result;
+		dxbc::instruction_list result;
 		for (auto& instruction : instructions)
 		{
 			result.emplace_back(instruction);
@@ -277,7 +368,7 @@ namespace zonetool::s2::converter::h1::techset
 		instructions = std::move(result);
 	}
 
-	void set_sun_mode(instruction_list& instructions, const sun_direction& sun)
+	void set_sun_mode(dxbc::instruction_list& instructions, const sun_direction& sun)
 	{
 		auto temps = std::ranges::find_if(instructions, [](const alys::shader::detail::instruction_t& instruction)
 		{
@@ -361,7 +452,7 @@ namespace zonetool::s2::converter::h1::techset
 		return result;
 	}
 
-	void patch_atmos_fog(instruction_list& instructions, const atmos_fog_rows& fog)
+	void patch_atmos_fog(dxbc::instruction_list& instructions, const atmos_fog_rows& fog)
 	{
 		constexpr auto log2_e = 1.44269502f;
 		const auto& rows = fog.rows;
@@ -481,7 +572,7 @@ namespace zonetool::s2::converter::h1::techset
 		instructions.insert(first, code.begin(), code.end());
 	}
 
-	std::map<std::uint32_t, std::uint32_t> plan_sampler_moves(const instruction_list& instructions, const std::set<std::uint32_t>& moved, const std::set<std::uint32_t>& reserved)
+	std::map<std::uint32_t, std::uint32_t> plan_sampler_moves(const dxbc::instruction_list& instructions, const std::set<std::uint32_t>& moved, const std::set<std::uint32_t>& reserved)
 	{
 		std::set<std::uint32_t> taken = reserved;
 		std::set<std::uint32_t> declared;
@@ -665,11 +756,11 @@ namespace zonetool::s2::converter::h1::techset
 			result.light_loops = remove_light_loops(converted);
 			if (result.light_loops)
 			{
-				remove_dead_code(converted);
+				dxbc::remove_dead_code(converted);
 			}
 		}
 
-		result.usage = collect_usage(converted);
+		result.usage = dxbc::collect_usage(converted);
 		instructions = std::move(converted);
 		result.data = shader.serialize();
 		return result;

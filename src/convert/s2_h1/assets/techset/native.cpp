@@ -22,7 +22,7 @@ namespace zonetool::s2::converter::h1::techset
 		struct shader_info
 		{
 			std::set<std::uint32_t> constant_buffers;
-			std::optional<resource_usage> usage;
+			std::optional<dxbc::resource_usage> usage;
 			std::size_t light_loops;
 			bool light_array;
 			std::optional<light_array_shadow_slots> light_array_shadows;
@@ -194,7 +194,7 @@ namespace zonetool::s2::converter::h1::techset
 			return index < per_obj ? 0 : index < per_obj + pass.perObjArgCount ? 1 : 2;
 		}
 
-		bool is_read(const MaterialShaderArgument& arg, const std::uint32_t buffer, const resource_usage& usage)
+		bool is_read(const MaterialShaderArgument& arg, const std::uint32_t buffer, const dxbc::resource_usage& usage)
 		{
 			switch (arg.type)
 			{

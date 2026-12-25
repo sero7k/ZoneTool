@@ -5,6 +5,8 @@
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
+#include "xmodel/surface_states.hpp"
+#include "mapents/destructibles.hpp"
 
 #include <h1/assets/xmodel.hpp>
 #include <iw7_h1/assets/xsurface.hpp>
@@ -26,10 +28,16 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::vector<const Material*> materials;
 			std::vector<float> mip_radii;
 			float distance;
+			bool is_split;
 		};
 
 		std::unordered_map<std::string, std::string> names;
 		std::uint32_t converted_models;
+
+		std::string digit_suffix(const int digit)
+		{
+			return digit ? std::format("_digit_{}", digit) : "";
+		}
 
 		template <typename T>
 		T* make_stub(const std::string& name, utils::memory::allocator& allocator)
@@ -77,23 +85,26 @@ namespace zonetool::t7::converter::h1::xmodel
 				throw std::runtime_error(std::format("{} of {} LODs have a mesh", meshes.size(), count));
 			}
 
-			const auto mip_radii = stage::xmodel::himip_inv_sq_radii(asset);
+			auto mip_radii = stage::xmodel::himip_inv_sq_radii(asset);
 			std::vector<model_lod> lods;
 			std::size_t surface_count = 0;
+			const auto states = mapents::destructibles::get_bone_states(asset, bones);
 			for (auto i = 0u; i < count; i++)
 			{
-				const auto& [mesh, materials] = meshes[i];
-				surface_count += materials.size();
+				auto [mesh, materials] = meshes[i];
+				auto* surfs = stage::xmodel_mesh::convert(mesh, allocator, {}, bones);
+				if (!is_loaded(surfs))
+				{
+					throw std::runtime_error(std::format("the mesh of LOD {} is not loaded", i));
+				}
+
+				surface_states::separate_rigid(surfs);
+				const auto is_split = !states.empty() && surface_states::split(surfs, materials, mip_radii[i], states, allocator);
+				surface_count += surfs->numsurfs;
 				if (surface_count > std::numeric_limits<unsigned char>::max())
 				{
 					ZONETOOL_WARNING("XModel \"%s\" keeps %u of %u LODs, H1 allows 255 surfaces", asset->name, i, count);
 					break;
-				}
-
-				const auto* surfs = stage::xmodel_mesh::convert(mesh, allocator, {}, bones);
-				if (!is_loaded(surfs))
-				{
-					throw std::runtime_error(std::format("the mesh of LOD {} is not loaded", i));
 				}
 
 				if (mesh_scale != 1.0f)
@@ -101,7 +112,7 @@ namespace zonetool::t7::converter::h1::xmodel
 					scale_mesh(surfs, mesh_scale);
 				}
 
-				lods.emplace_back(mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i));
+				lods.emplace_back(mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i), is_split);
 			}
 
 			if (lods.empty())
@@ -124,7 +135,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			return static_cast<int>(lod == lods.end() ? lods.size() - 1 : std::distance(lods.begin(), lod));
 		}
 
-		void convert_surfaces(const std::vector<model_lod>& lods, const std::string& suffix, target::XModel* new_asset, utils::memory::allocator& allocator)
+		void convert_surfaces(const std::vector<model_lod>& lods, const std::string& suffix, const int digit, target::XModel* new_asset, utils::memory::allocator& allocator)
 		{
 			std::vector<target::Material*> materials;
 			std::vector<unsigned short> mip_radii;
@@ -151,10 +162,15 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				for (auto j = 0u; j < lod.materials.size(); j++)
 				{
-					const auto material_name = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					auto material_name = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					if (digit && material::count_digits(lod.materials[j]))
+					{
+						material_name += digit_suffix(digit);
+					}
+
 					if (!material_name.empty() && has_module("materials"))
 					{
-						material::use(lod.materials[j], material_name, true);
+						material::use(lod.materials[j], material_name, true, digit);
 					}
 
 					materials.emplace_back(make_stub<target::Material>(material_name.empty() ? "$default" : material_name, allocator));
@@ -170,7 +186,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::ranges::copy(mip_radii, new_asset->invHighMipRadius);
 		}
 
-		void convert(const XModel* asset, const std::string& name, const float mesh_scale)
+		void convert(const XModel* asset, const std::string& name, const float mesh_scale, const int digit)
 		{
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
@@ -180,9 +196,16 @@ namespace zonetool::t7::converter::h1::xmodel
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
 			skeleton::convert(asset, bones, new_asset, allocator);
-			convert_surfaces(lods, bones.empty() && mesh_scale == 1.0f ? "" : "_" + name, new_asset, allocator);
+			const auto is_own_mesh = !bones.empty() || mesh_scale != 1.0f || std::ranges::any_of(lods, &model_lod::is_split);
+			convert_surfaces(lods, is_own_mesh ? "_" + name : "", digit, new_asset, allocator);
 
-			const auto is_skinned = std::ranges::any_of(lods, stage::xmodel_mesh::skinned, &model_lod::mesh);
+			const auto is_skinned = std::ranges::any_of(lods, [](const model_lod& lod)
+			{
+				return std::ranges::any_of(std::span(lod.surfs->surfs, lod.surfs->numsurfs), [](const zonetool::iw7::XSurface& surface)
+				{
+					return (surface.flags & zonetool::iw7::SURF_FLAG_SKINNED) != 0;
+				});
+			});
 			new_asset->lodRampType = is_skinned ? target::XMODEL_LOD_RAMP_SKINNED : target::XMODEL_LOD_RAMP_RIGID;
 			new_asset->collLod = static_cast<char>(find_collision_lod(asset, lods));
 			new_asset->radius = asset->radius;
@@ -226,14 +249,14 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
-	std::string use(const XModel* asset, const float mesh_scale)
+	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		if (!asset || !asset->name)
 		{
 			return {};
 		}
 
-		const auto name = stage::xmodel::iw7_name(asset->name);
+		const auto name = stage::xmodel::iw7_name(asset->name) + digit_suffix(digit);
 		const auto [entry, inserted] = names.try_emplace(name, name);
 		if (!inserted || !has_module("models"))
 		{
@@ -248,7 +271,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				throw std::runtime_error("its zone is not loaded");
 			}
 
-			convert(model, name, mesh_scale);
+			convert(model, name, mesh_scale, digit);
 		}
 		catch (const std::exception& e)
 		{
@@ -257,6 +280,25 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 
 		return entry->second;
+	}
+
+	std::vector<std::string> use_digits(const XModel* asset)
+	{
+		const auto* model = asset ? find_model(asset) : nullptr;
+		if (!model)
+		{
+			return {};
+		}
+
+		const auto lods = stage::xmodel::lod_meshes(model);
+		const auto shows_digit = !lods.empty() && std::ranges::any_of(lods.front().second, [](const Material* material) { return material::count_digits(material) == 1; });
+		std::vector<std::string> result;
+		for (auto digit = 0; shows_digit && digit < 10; digit++)
+		{
+			result.push_back(use(model, 1.0f, digit));
+		}
+
+		return result;
 	}
 
 	void finish(const map_source& source)

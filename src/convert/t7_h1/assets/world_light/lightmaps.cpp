@@ -4,7 +4,6 @@
 #include "../comworld.hpp"
 
 #include <iw7_h1/assets/gfximage.hpp>
-#include <t7_iw7/assets/world_material_bake.hpp>
 #include <t7_iw7/parallel.hpp>
 
 namespace zonetool::t7::converter::h1::world_light::lightmaps
@@ -62,31 +61,15 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return length(slope) > 1e-8f ? normalize(u * slope.x + v * slope.y + normal * slope.z) : normal;
 		}
 
-		void add_lights(const std::vector<std::uint16_t>& lights, const surface_point& point, const std::array<vector3, fit_count>& normals,
-			const light_scene& scene, const target::ComWorld* world, std::array<vector3, fit_count>& result)
-		{
-			for (const auto index : lights)
-			{
-				const auto& light = world->primaryLights[index];
-				if (surface_lights::get_level(light, point.position, point.normal) <= 0.0f || surface_lights::is_shadowed(light, scene, point.position, point.normal))
-				{
-					continue;
-				}
-
-				const auto color = to_vector(light.color) * comworld::get_image_brightness(index);
-				for (auto i = 0u; i < fit_count; i++)
-				{
-					result[i] = result[i] + color * surface_lights::get_level(light, point.position, normals[i]);
-				}
-			}
-		}
-
 		baked_light fit_light(const surface_point& point, const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world)
 		{
 			const auto normals = get_fit_normals(point.normal);
 			std::array<vector3, fit_count> light{};
 			scene.diffuse(point.position, normals, light);
-			add_lights(lights, point, normals, scene, world, light);
+			for (const auto index : lights)
+			{
+				surface_lights::add_light(world, index, scene, point.position, point.normal, normals, light);
+			}
 
 			baked_light result{};
 			const auto direction = find_direction(point.normal, normals, light);
@@ -195,24 +178,8 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return gfximage::dump_chain(std::format("*lightmap{}_secondary", page), *image, DXGI_FORMAT_R16G16B16A16_FLOAT, target::TS_FUNCTION, target::IMG_CATEGORY_LIGHTMAP);
 		}
 
-		std::vector<bool> find_transmitting_surfaces(const std::vector<gfxworld::world_surface>& surfaces)
-		{
-			std::unordered_map<const Material*, bool> materials;
-			std::vector<bool> result;
-			for (const auto& surface : surfaces)
-			{
-				const auto [entry, is_new] = materials.try_emplace(surface.source_material, false);
-				if (is_new && surface.source_material)
-				{
-					entry->second = iw7::world_material::bake::writes_backlit(surface.source_material);
-				}
-				result.push_back(entry->second);
-			}
-
-			return result;
-		}
-
-		std::optional<std::string> dump_primary(const lightmap_atlas& atlas, const std::vector<bool>& transmitting, const light_scene& scene, const unsigned int page)
+		std::optional<std::string> dump_primary(const lightmap_atlas& atlas, const std::vector<gfxworld::world_surface>& surfaces, const light_scene& scene,
+			const target::ComWorld* world, const unsigned int page)
 		{
 			const auto width = atlas.width * sun_resolution;
 			auto image = make_image(DXGI_FORMAT_R8_UNORM, width, atlas.get_height() * sun_resolution);
@@ -234,8 +201,16 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 					const auto& triangle = atlas.get_triangle(sample.triangle);
 					const auto position = triangle.corners[0] * sample.weights[0] + triangle.corners[1] * sample.weights[1]
 						+ triangle.corners[2] * sample.weights[2];
+					const auto& surface = surfaces[triangle.surface];
+					if (!surface.sees_sun)
+					{
+						const auto visible = surface_lights::get_visibility(surface.lights, scene, world, position, triangle.normal, surface.transmits_light);
+						image->GetPixels()[static_cast<std::size_t>(sample.y) * width + sample.x] = static_cast<std::uint8_t>(visible * 255.0f + 0.5f);
+						continue;
+					}
+
 					const auto faces_sun = dot(triangle.normal, scene.sun_direction()) > 0.0f;
-					const auto is_lit = scene.has_sun() && (faces_sun || transmitting[triangle.surface])
+					const auto is_lit = scene.has_sun() && (faces_sun || surface.transmits_light)
 						&& scene.sees_sun(position, faces_sun ? triangle.normal : triangle.normal * -1.0f);
 					image->GetPixels()[static_cast<std::size_t>(sample.y) * width + sample.x] = is_lit ? 255 : 0;
 				}
@@ -253,11 +228,10 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return;
 		}
 
-		const auto transmitting = find_transmitting_surfaces(build.surfaces);
 		std::vector<gfxworld::lightmap> lightmaps;
 		for (auto page = 0u; page < atlas.get_page_count(); page++)
 		{
-			const auto primary = dump_primary(atlas, transmitting, scene, page);
+			const auto primary = dump_primary(atlas, build.surfaces, scene, comworld::get(build.source), page);
 			const auto secondary = dump_secondary(atlas, build.surfaces, scene, comworld::get(build.source), page);
 			if (!primary || !secondary)
 			{

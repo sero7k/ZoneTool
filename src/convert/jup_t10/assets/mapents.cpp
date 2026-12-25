@@ -1748,8 +1748,7 @@ namespace zonetool::jup::converter::t10::mapents
 				}
 			}
 
-			const auto loaded_u32 = static_cast<std::uint32_t>(std::min<std::uint64_t>(loaded_bytes, 0xFFFFFFFFull));
-			std::memcpy(dst.unknown50, &loaded_u32, 4);
+			dst.loadedAssetSize = static_cast<unsigned int>(std::min<std::uint64_t>(loaded_bytes, 0xFFFFFFFFull));
 			const auto bank_flags = is_transient ? 0ull : 0x10000ull;
 			std::memcpy(dst.unknown58, &bank_flags, 8);
 		}

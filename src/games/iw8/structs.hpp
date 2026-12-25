@@ -4067,14 +4067,32 @@ namespace zonetool::iw8
 		CONST_SRC_CODE_CAMERA_POSITION = 0x0,
 		CONST_SRC_CODE_CAMERA_OFFSET = 0x1,
 		CONST_SRC_CODE_GAME_TIME = 0x2,
+		CONST_SRC_CODE_VIEWMODEL_SHADOW_CASCADE = 0x3,
 		CONST_SRC_CODE_RENDER_TARGET_SIZE = 0x4,
+		CONST_SRC_CODE_PREVIOUS_VIEW_PROJECTION_MATRIX_R0 = 0x7,
+		CONST_SRC_CODE_PREVIOUS_CAMERA_OFFSET = 0xC,
+		CONST_SRC_CODE_CLIP_SPACE_LOOKUP_SCALE = 0xD,
+		CONST_SRC_CODE_OBJECT_ID = 0xF,
+		CONST_SRC_CODE_SCENE_VIEW_PROJECTION_MATRIX = 0x13,
+		CONST_SRC_CODE_HDR_OUTPUT_TRANSFORM = 0x36,
 		CONST_SRC_CODE_RESOLUTION_SCALE = 0x67,
+		CONST_SRC_CODE_VIEW_MATRIX = 0xA0,
 		CONST_SRC_CODE_VIEW_PROJECTION_MATRIX = 0xA4,
+		CONST_SRC_CODE_WORLD_MATRIX = 0xAA,
+	};
+
+	enum HdrOutputTransform : std::uint32_t
+	{
+		HDR_OUTPUT_TRANSFORM_NONE = 0x0,
+		HDR_OUTPUT_TRANSFORM_LINEAR = 0x4,
 	};
 
 	enum ShaderCodeBuffers : std::uint16_t
 	{
+		BUFFER_SRC_CODE_LIGHT_GRID_VOLUME_PLANES = 0x1B,
+		BUFFER_SRC_CODE_LIGHT_GRID_VOLUME_TRANSFORMS = 0x1C,
 		BUFFER_SRC_CODE_LIGHTMAP_PACKING = 0x28,
+		BUFFER_SRC_CODE_GLASS_VERTICES = 0x2F,
 		BUFFER_SRC_CODE_SCREEN_TILES = 0x2C,
 		BUFFER_SRC_CODE_WORLD_SURFACE_DATA = 0x2D,
 	};
@@ -4106,6 +4124,20 @@ namespace zonetool::iw8
 		unsigned __int64 depthStencilRasterizerBits;
 		unsigned __int64 blendBits;
 	}; assert_sizeof(GfxStateBits, 0x10);
+
+	enum MaterialInputElement : std::uint8_t
+	{
+		MTL_INPUT_POSITION = 0,
+		MTL_INPUT_PACKED_POSITION = 1,
+		MTL_INPUT_COLOR = 2,
+		MTL_INPUT_TEXCOORD = 3,
+		MTL_INPUT_NORMAL = 4,
+		MTL_INPUT_TANGENT = 5,
+		MTL_INPUT_TANGENT_FRAME = 6,
+		MTL_INPUT_EMITTER_INDEX = 7,
+		MTL_INPUT_LIGHTING_TEXCOORD = 8,
+		MTL_INPUT_SELF_VISIBILITY = 11,
+	};
 
 	struct MaterialInputLayout
 	{
@@ -4165,6 +4197,12 @@ namespace zonetool::iw8
 		MTL_CONSTANT_LAYOUT_BMODEL_TESS_LIT_LMAP = 0x2F,
 	};
 
+	enum MaterialTechniqueFlags : std::uint16_t
+	{
+		TECHNIQUE_FLAG_PREVIOUS_SCENE = 0x1,
+		TECHNIQUE_FLAG_RESOLVED_SCENE = 0x2,
+	};
+
 	struct MaterialTechnique
 	{
 		const char* name;
@@ -4201,6 +4239,13 @@ namespace zonetool::iw8
 	struct TechniqueMask
 	{
 		unsigned __int64 mask[4];
+	};
+
+	enum MaterialTechniqueSetFlags : std::uint64_t
+	{
+		TECHNIQUE_SET_ANIMATED_VERTS = 0x4,
+		TECHNIQUE_SET_EFFECT_LIGHTMAP_SH = 0x800, // sub_1802800
+		TECHNIQUE_SET_SHARED_STATIC_DEPTH = 0x1000, // sub_18D7B00
 	};
 
 	struct MaterialTechniqueSet
@@ -5101,6 +5146,12 @@ namespace zonetool::iw8
 		unsigned int pad[1];
 	}; assert_sizeof(ParticleEmitterDef, 0xA0);
 
+	enum ParticleEmitterDefFlags : std::uint32_t
+	{
+		PARTICLE_EMITTER_DEF_FLAG_NVG_ON = 0x1000,
+		PARTICLE_EMITTER_DEF_FLAG_THERMAL_ON = 0x4000,
+	};
+
 	enum ParticleElementType : std::uint32_t
 	{
 		PARTICLE_ELEMENT_TYPE_BILLBOARD_SPRITE = 0x0,
@@ -5145,6 +5196,7 @@ namespace zonetool::iw8
 
 	enum PARTICLE_MODULE_FLAG : std::uint32_t
 	{
+		PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES = 0x10,
 		PARTICLE_MODULE_FLAG_USE_OCCLUSION_QUERY_WORLD_SIZE = 0x4000,
 	};
 
@@ -6253,6 +6305,12 @@ namespace zonetool::iw8
 		Scriptable_ShaderParamType_Placeholder3 = 0xC,
 		Scriptable_ShaderParamType_Placeholder4 = 0xD,
 		Scriptable_ShaderParamType_Count = 0xE,
+	};
+
+	enum ScriptableFlag : std::uint32_t
+	{
+		SCRIPTABLE_FLAG_ANIMATION = 0x20,
+		SCRIPTABLE_FLAG_CLIENT_ANIMATION = 0x10000,
 	};
 
 	enum Scriptable_TeamFilter : std::int32_t

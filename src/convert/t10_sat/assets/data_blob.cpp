@@ -67,6 +67,16 @@ namespace zonetool::t10::converter::sat::data_blob
 		streamed_data::dump_blob(source);
 	}
 
+	bool convert_texture(const DataBlob& source, target::DataBlob& result, utils::memory::allocator& allocator)
+	{
+		copy_field(result, source);
+		result.pages = convert_array<target::DataBlobPage>(source.pages, source.layout >> 9, allocator, [](const DataBlobPage& from, target::DataBlobPage& to)
+		{
+			to = convert_page(from, from.offset);
+		});
+		return streamed_data::dump_blob(source);
+	}
+
 	target::DataBlob* merge(const std::span<DataBlob* const> blobs, const std::function<void(std::size_t page, std::string& data)>& convert_data, utils::memory::allocator& allocator)
 	{
 		const auto& first = *blobs.front();

@@ -287,7 +287,7 @@ namespace zonetool::t10::converter::sat::gfxworldtransientzone
 					converted.unknownFC = record.unknownF0;
 					converted.unknown100 = probe.unknownF4;
 					converted.unknown104 = probe.unknownF8;
-					converted.unknown108 = 1;
+					converted.unknown108 = 1.0f;
 				});
 				to.buckets = convert_array<target::GfxReflectionProbeBucket>(from.buckets, from.bucketCount, allocator,
 					[&](const GfxReflectionProbeBucket& bucket, target::GfxReflectionProbeBucket& converted)

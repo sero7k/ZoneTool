@@ -259,12 +259,13 @@ namespace zonetool::t7::converter::h1::glass
 			add_piece(build, *pane, entry->second);
 		}
 
+		const auto converted = convertible_panes(source);
 		for (const auto& pane : get_panes(source))
 		{
-			if (pane.vertCount && !is_convertible(pane))
+			if (pane.vertCount && !std::ranges::contains(converted, &pane))
 			{
-				ZONETOOL_WARNING("glass: the pane at %g %g %g is left out, material \"%s\", %u verts", pane.center[0], pane.center[1], pane.center[2],
-					pane.def && pane.def->material ? pane.def->material->name : "", pane.vertCount);
+				ZONETOOL_WARNING("glass: the pane at %g %g %g is left out, material \"%s\", %u verts, %zu glass defs", pane.center[0], pane.center[1],
+					pane.center[2], pane.def && pane.def->material ? pane.def->material->name : "", pane.vertCount, build.defs.size());
 			}
 		}
 

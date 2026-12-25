@@ -101,6 +101,12 @@ namespace zonetool::h1::converter::s2::scriptfile
 				return {};
 			}
 
+			if (source.find("\nmap_main()") != std::string::npos)
+			{
+				static const std::regex ambient_play(R"(\bambientplay\s*\()");
+				return std::regex_replace(replace_removed_builtins(source), ambient_play, "_func_11A(");
+			}
+
 			const auto script = make_map_setup_script(map, source, {.ambient_play = "_func_11A", .keep_dvars = false}); // ambientplay (0x140514B40)
 			return add_generated_functions(script, source);
 		}

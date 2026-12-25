@@ -286,6 +286,11 @@ namespace zonetool::h1::converter::s2::techset
 			return;
 		}
 
+		if (techset->name && std::string_view(techset->name).ends_with("_iw7"))
+		{
+			return;
+		}
+
 		const auto group = slot - type;
 		auto source = find_group_technique(techset, group, TECHNIQUE_LIGHT_OMNI);
 		if (source < 0)

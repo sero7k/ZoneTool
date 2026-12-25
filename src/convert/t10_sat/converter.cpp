@@ -173,11 +173,13 @@ namespace zonetool::convert::t10_sat
 			dump_empty<target::vtm_data, target::VtmData>(source::ASSET_TYPE_VTMDATA, target::ASSET_TYPE_VTMDATA, zone_name);
 			dump_empty<target::vhm_data, target::VHMData>(source::ASSET_TYPE_VHMDATA, target::ASSET_TYPE_VHMDATA, zone_name);
 			dump_empty<target::world_event_data, target::WorldEventData>(source::ASSET_TYPE_WORLD_EVENT_DATA, target::ASSET_TYPE_WORLD_EVENT_DATA, zone_name);
+			converters::navmesh::dump_missing(zone_name);
 		}
 
 		void finish(const std::string& zone_name)
 		{
 			dump_required_assets(zone_name);
+			converters::shared_assets::dump_missing(zone_name, dump_asset);
 			for (const auto& [type, count] : skipped_types)
 			{
 				ZONETOOL_WARNING("%zu %s assets are not converted to SAT", count, zonetool::t10::type_to_string(static_cast<zonetool::t10::XAssetType>(type)));

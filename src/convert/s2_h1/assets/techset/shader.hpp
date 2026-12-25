@@ -1,6 +1,6 @@
 #pragma once
 
-#include "program_analysis.hpp"
+#include <formats/dxbc_analysis.hpp>
 #include "light_array.hpp"
 #include "sun_shadow.hpp"
 
@@ -19,7 +19,7 @@ namespace zonetool::s2::converter::h1::techset
 	{
 		std::string data;
 		std::set<std::uint32_t> constant_buffers;
-		resource_usage usage;
+		dxbc::resource_usage usage;
 		std::size_t light_loops;
 		bool light_array;
 		std::optional<light_array_shadow_slots> light_array_shadows;

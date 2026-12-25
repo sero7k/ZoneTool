@@ -18,6 +18,7 @@
 #include "assets/navmesh.hpp"
 #include "assets/netconststrings.hpp"
 #include "assets/pathdata.hpp"
+#include "assets/physics_fx.hpp"
 #include "assets/rawfile.hpp"
 #include "assets/scriptable.hpp"
 #include "assets/sound.hpp"

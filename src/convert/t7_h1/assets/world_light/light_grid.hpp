@@ -29,6 +29,7 @@ namespace zonetool::t7::converter::h1::world_light
 	{
 		light_grid::palette_sh color;
 		std::vector<std::uint16_t> lights;
+		bool has_baked_lights;
 	};
 
 	namespace voxel_lighting

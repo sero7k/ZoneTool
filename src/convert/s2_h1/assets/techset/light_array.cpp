@@ -31,14 +31,6 @@ constexpr float light_type_sun = 1.0f;
 		constexpr std::uint32_t spot_flags = 0x2FF;
 		constexpr std::uint32_t omni_flags = 0x3FF;
 
-		bool reads_resource(const instruction_t& instruction, const std::uint32_t slot)
-		{
-			return !dxbc::is_declaration(instruction) && std::ranges::any_of(instruction.operands, [&](const operand_t& operand)
-			{
-				return dxbc::is_resource(operand, slot);
-			});
-		}
-
 		bool reads_any_resource(const instruction_t& instruction)
 		{
 			return !dxbc::is_declaration(instruction) && std::ranges::any_of(instruction.operands, [](const operand_t& operand)
@@ -230,25 +222,6 @@ constexpr float light_type_sun = 1.0f;
 			}
 		}
 
-		std::uint32_t free_slot(const instruction_list& instructions, const std::uint32_t type, std::set<std::uint32_t> taken)
-		{
-			for (const auto& instruction : instructions)
-			{
-				if (dxbc::is_declaration(instruction) && !instruction.operands.empty() && instruction.operands[0].type == type)
-				{
-					taken.insert(instruction.operands[0].indices[0].value.uint32);
-				}
-			}
-
-			auto slot = 0u;
-			while (taken.contains(slot))
-			{
-				slot++;
-			}
-
-			return slot;
-		}
-
 		std::optional<std::uint32_t> find_position_input(alys::shader::shader_object& shader)
 		{
 			try
@@ -264,7 +237,7 @@ constexpr float light_type_sun = 1.0f;
 			}
 		}
 
-		std::vector<std::pair<std::size_t, std::size_t>> outer_loops(const instruction_list& instructions)
+		std::vector<std::pair<std::size_t, std::size_t>> outer_loops(const dxbc::instruction_list& instructions)
 		{
 			std::vector<std::pair<std::size_t, std::size_t>> result;
 			std::vector<std::size_t> open;
@@ -297,7 +270,7 @@ constexpr float light_type_sun = 1.0f;
 			}
 		}
 
-		void declare_light_rows(instruction_list& instructions, const std::uint32_t rows)
+		void declare_light_rows(dxbc::instruction_list& instructions, const std::uint32_t rows)
 		{
 			auto declaration = std::ranges::find_if(instructions, [](const instruction_t& instruction)
 			{
@@ -374,13 +347,13 @@ constexpr float light_type_sun = 1.0f;
 		return source == LIGHT_SOURCE_ARRAY ? array_consts : single_consts;
 	}
 
-	light_array_result feed_light_array(alys::shader::shader_object& shader, instruction_list& instructions, const light_array_request& request)
+	light_array_result feed_light_array(alys::shader::shader_object& shader, dxbc::instruction_list& instructions, const light_array_request& request)
 	{
 		const auto reads = [&](const std::uint32_t slot)
 		{
 			return std::ranges::any_of(instructions, [&](const instruction_t& instruction)
 			{
-				return reads_resource(instruction, slot);
+				return dxbc::reads_resource(instruction, slot);
 			});
 		};
 
@@ -399,12 +372,11 @@ constexpr float light_type_sun = 1.0f;
 			std::set<std::uint32_t> textures;
 			for (auto light = request.sun_first ? 1u : 0u; light < (single ? 1u : 4u); light++)
 			{
-				const auto slot = free_slot(instructions, D3D10_SB_OPERAND_TYPE_RESOURCE, textures);
-				textures.insert(slot);
-				slots.textures[light] = slot;
+				slots.textures[light] = dxbc::find_free_slot(instructions, D3D10_SB_OPERAND_TYPE_RESOURCE, textures);
 			}
 
-			slots.compare_sampler = free_slot(instructions, D3D10_SB_OPERAND_TYPE_SAMPLER, request.reserved_samplers);
+			auto samplers = request.reserved_samplers;
+			slots.compare_sampler = dxbc::find_free_slot(instructions, D3D10_SB_OPERAND_TYPE_SAMPLER, samplers);
 			if (slots.compare_sampler < 16)
 			{
 				shadows = slots;
@@ -438,7 +410,7 @@ constexpr float light_type_sun = 1.0f;
 		{
 			const auto lights = std::any_of(instructions.begin() + begin, instructions.begin() + end, [](const instruction_t& instruction)
 			{
-				return reads_resource(instruction, light_records_slot);
+				return dxbc::reads_resource(instruction, light_records_slot);
 			});
 
 			for (auto i = begin; lights && i <= end; i++)
@@ -448,7 +420,7 @@ constexpr float light_type_sun = 1.0f;
 		}
 
 		const auto base = request.object_row;
-		instruction_list result;
+		dxbc::instruction_list result;
 		auto prologue = false;
 		for (auto i = 0u; i < instructions.size(); i++)
 		{
@@ -496,7 +468,7 @@ constexpr float light_type_sun = 1.0f;
 			}
 
 			const auto& dest = instruction.operands.empty() ? operand_t{} : instruction.operands[0];
-			if (reads_resource(instruction, light_records_slot))
+			if (dxbc::reads_resource(instruction, light_records_slot))
 			{
 				if (instruction.opcode.type != D3D11_SB_OPCODE_LD_STRUCTURED)
 				{
@@ -519,11 +491,11 @@ constexpr float light_type_sun = 1.0f;
 					}
 				}
 			}
-			else if (reads_resource(instruction, tile_bits_slot))
+			else if (dxbc::reads_resource(instruction, tile_bits_slot))
 			{
 				a.mov(dest, asm_::r(t.mask).select("xxxx").swz());
 			}
-			else if (reads_resource(instruction, z_bins_slot))
+			else if (dxbc::reads_resource(instruction, z_bins_slot))
 			{
 				a.mov(dest, dxbc::uint_literals(3, 3, 3, 3));
 			}

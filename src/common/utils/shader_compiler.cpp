@@ -10,22 +10,19 @@ namespace utils::shader_compiler
 {
 	namespace
 	{
-		pD3DCompile get_compile_function()
+		template <typename Function>
+		Function get_function(const char* name)
 		{
-			static const auto function = []
+			static const auto library = LoadLibraryW(L"d3dcompiler_47.dll");
+			if (!library)
 			{
-				const auto library = LoadLibraryW(L"d3dcompiler_47.dll");
-				if (!library)
-				{
-					throw std::runtime_error("cannot load d3dcompiler_47.dll");
-				}
+				throw std::runtime_error("cannot load d3dcompiler_47.dll");
+			}
 
-				return reinterpret_cast<pD3DCompile>(GetProcAddress(library, "D3DCompile"));
-			}();
-
+			const auto function = reinterpret_cast<Function>(GetProcAddress(library, name));
 			if (!function)
 			{
-				throw std::runtime_error("d3dcompiler_47.dll has no D3DCompile");
+				throw std::runtime_error(std::format("d3dcompiler_47.dll has no {}", name));
 			}
 
 			return function;
@@ -41,7 +38,7 @@ namespace utils::shader_compiler
 	{
 		ID3DBlob* code{};
 		ID3DBlob* errors{};
-		const auto result = get_compile_function()(source.data(), source.size(), name, nullptr, nullptr, entry, profile,
+		const auto result = get_function<pD3DCompile>("D3DCompile")(source.data(), source.size(), name, nullptr, nullptr, entry, profile,
 			D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
 
 		const auto error_text = blob_string(errors);
@@ -58,5 +55,17 @@ namespace utils::shader_compiler
 		auto bytecode = blob_string(code);
 		code->Release();
 		return bytecode;
+	}
+
+	bool is_valid(const std::string_view bytecode)
+	{
+		ID3DBlob* text{};
+		const auto result = get_function<pD3DDisassemble>("D3DDisassemble")(bytecode.data(), bytecode.size(), 0, nullptr, &text);
+		if (text)
+		{
+			text->Release();
+		}
+
+		return SUCCEEDED(result);
 	}
 }

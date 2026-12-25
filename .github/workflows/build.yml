@@ -48,10 +48,20 @@ jobs:
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $clExe = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter cl.exe -Recurse |
-            Where-Object { $_.FullName -like "*\Hostx64\x64\cl.exe" } |
-            Select-Object -First 1 -ExpandProperty FullName
-          if (-not $clExe) { throw "Could not locate Hostx64/x64 cl.exe" }
+          $defaultVerFile = Join-Path $vsPath "VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt"
+          if (Test-Path $defaultVerFile) {
+            $vcVersion = (Get-Content -Path $defaultVerFile -Raw).Trim()
+            $clExe = Join-Path $vsPath "VC\Tools\MSVC\$vcVersion\bin\Hostx64\x64\cl.exe"
+          }
+          if (-not $clExe -or -not (Test-Path $clExe)) {
+            $clExe = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Directory |
+              Sort-Object { [version]$_.Name } -Descending |
+              ForEach-Object { Join-Path $_.FullName "bin\Hostx64\x64\cl.exe" } |
+              Where-Object { Test-Path $_ } |
+              Select-Object -First 1
+          }
+          if (-not $clExe -or -not (Test-Path $clExe)) { throw "Could not locate Hostx64/x64 cl.exe" }
+          Write-Host "Using MSVC compiler: $clExe"
           $ccacheExe = (Get-Command ccache).Source
           $wrapperDir = Join-Path $env:RUNNER_TEMP "ccache-msvc"
           New-Item -ItemType Directory -Force -Path $wrapperDir | Out-Null

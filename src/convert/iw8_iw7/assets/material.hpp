@@ -2,43 +2,12 @@
 
 namespace zonetool::iw8::converter::iw7::material
 {
-	struct surface_constants
-	{
-		std::array<float, 4> uv_transform{1.0f, 1.0f, 0.0f, 0.0f};
-		std::array<float, 4> uv_rotation{1.0f, 0.0f, 0.0f, 0.0f};
-		std::array<float, 4> color_tint{1.0f, 1.0f, 1.0f, 0.0f};
-		std::array<float, 4> surface_ranges{1.0f, 0.0f, 1.0f, 1.0f};
-		std::array<float, 4> decal_params{};
-	};
-
-	struct base_uv
-	{
-		std::array<float, 4> transform{1.0f, 1.0f, 0.0f, 0.0f};
-		std::array<float, 2> rotation{1.0f, 0.0f};
-
-		bool operator==(const base_uv&) const = default;
-	};
-
 	struct vertex_layers
 	{
 		unsigned int count{1};
 		unsigned int normal_mask{};
 
 		auto operator<=>(const vertex_layers&) const = default;
-	};
-
-	struct source_texture
-	{
-		std::string image;
-		unsigned int index;
-	};
-
-	struct state_definition
-	{
-		std::array<unsigned int, 6> load_bits;
-		std::array<std::uint64_t, 14> depth_stencil_bits;
-		std::array<std::uint32_t, 4> blend_bits;
-		unsigned char rasterizer_state;
 	};
 
 	struct material_flags
@@ -50,25 +19,21 @@ namespace zonetool::iw8::converter::iw7::material
 		unsigned char render_flags;
 	};
 
-	struct stock_techset
+	struct constant_buffer_data
 	{
-		const char* name;
-		bool in_common_zone;
-		material_flags flags;
-		unsigned char camera_region;
-		unsigned char sampler_state;
-		std::vector<state_definition> states;
-		std::vector<std::pair<unsigned char, unsigned char>> technique_states;
-		std::vector<unsigned char> constant_buffer_techniques;
+		std::vector<unsigned char> vertex;
+		std::vector<unsigned char> pixel;
+		std::vector<unsigned short> vertex_offsets;
+		std::vector<unsigned short> pixel_offsets;
 	};
 
-	bool is_supported(const Material* asset);
 	bool uses_lightmap(const Material* asset);
-	base_uv get_base_uv(const Material* asset);
 	vertex_layers get_vertex_layers(const Material* asset);
-	bool is_layered_decal(const Material* asset);
-	float get_sky_intensity();
-	void dump_sun_materials();
-	std::string dump_fallback_nodraw();
-	bool dump(Material* asset);
+	std::string get_vertex_lit_name(const std::string& name);
+	bool dump(Material* asset, bool vertex_lit = false);
+	bool dump_decal_volume(const Material* asset);
+	std::string dump_effect(Material* asset, const Particle_MaterialData& emitter);
+	bool is_lit_effect(const Material* asset, const Particle_MaterialData& emitter);
+	bool is_directional_effect(const Material* asset, const Particle_MaterialData& emitter);
+	bool is_unlit_effect(const Material* asset, const Particle_MaterialData& emitter);
 }
