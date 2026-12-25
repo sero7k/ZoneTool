@@ -1059,6 +1059,12 @@ namespace zonetool::t7::converter::h1::material
 		return (surface && surface->decal) || (forward && forward->decal);
 	}
 
+	bool is_alpha_tested(const Material* asset)
+	{
+		const auto surface = find_surface(asset);
+		return surface && get_shader(surface->shader).alpha_test;
+	}
+
 	bool dump(const Material* asset, const std::string& name, const bool model)
 	{
 		const auto [entry, is_new] = dumped_materials.emplace(name, false);

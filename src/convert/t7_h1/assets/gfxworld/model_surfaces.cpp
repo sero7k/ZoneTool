@@ -18,10 +18,24 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 		using lod_mesh = std::pair<XModelMesh*, std::vector<const Material*>>;
 
+		bool is_foliage(const std::vector<lod_mesh>& lods) // grid lit like stock trees
+		{
+			const auto& [mesh, materials] = lods.front();
+			auto triangles = 0u;
+			auto alpha_tested = 0u;
+			for (auto i = 0u; i < materials.size(); i++)
+			{
+				triangles += mesh->surfs[i].triCount;
+				alpha_tested += materials[i] && material::is_alpha_tested(materials[i]) ? mesh->surfs[i].triCount : 0u;
+			}
+
+			return lods.size() > 1 && alpha_tested * 2 > triangles;
+		}
+
 		bool needs_surfaces(const GfxStaticModelDrawInst& inst, const std::vector<lod_mesh>& lods)
 		{
 			const auto is_large = inst.model->radius * inst.placement.scale > max_grid_lit_radius;
-			return is_large || std::ranges::any_of(lods, [](const lod_mesh& lod) { return lod.first->numSurfs > max_lod_surfaces; });
+			return (is_large && !is_foliage(lods)) || std::ranges::any_of(lods, [](const lod_mesh& lod) { return lod.first->numSurfs > max_lod_surfaces; });
 		}
 
 		std::vector<target::GfxWorldVertex> convert_vertices(const std::vector<zonetool::iw7::GfxWorldVertex>& source)
