@@ -58,6 +58,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 
 	constexpr auto shape_image_size = 128u;
 
+	double get_level(const shape_image& image, double x, double y); // -1 to 1, up is 1
 	double get_level(const shape_image& image, const std::array<double, 3>& position);
 	double get_level(const target::ComPrimaryLight& light, const std::array<double, 3>& position, const std::array<double, 3>& normal); // times its color
 	converted_light convert(const GfxConfig_Light& source, const iw7::light_fit::fitter& fitter, const iw7::light_cookies::slice* cookie, bool is_projected);

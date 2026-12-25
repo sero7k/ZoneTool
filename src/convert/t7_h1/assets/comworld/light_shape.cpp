@@ -646,11 +646,11 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		const auto edge = dot(offset, image.forward) * image.tangent;
 		const auto x = dot(offset, image.right) / edge;
 		const auto y = dot(offset, image.up) / edge;
-		if (!(edge > 0.0) || std::max(std::abs(x), std::abs(y)) >= 1.0)
-		{
-			return 0.0;
-		}
+		return edge > 0.0 && std::max(std::abs(x), std::abs(y)) < 1.0 ? get_level(image, x, y) : 0.0;
+	}
 
+	double get_level(const shape_image& image, const double x, const double y)
+	{
 		constexpr auto last = shape_image_size - 1;
 		const auto column = (x + 1.0) * 0.5 * last;
 		const auto row = (1.0 - y) * 0.5 * last;

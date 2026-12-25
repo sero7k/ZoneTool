@@ -5,6 +5,8 @@
 #include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/assets/light_cookies.hpp>
 
+#include <list>
+
 namespace zonetool::t7::converter::h1::comworld::light_projector
 {
 	namespace
@@ -15,8 +17,9 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		std::unordered_map<int, std::optional<light_cookies::slice>> cookies;
 		std::unordered_map<int, std::string> light_defs;
 		std::string shape_def;
+		std::list<std::string> cone_defs;
 
-		void dump_image(const std::string& name, const light_cookies::slice& picture, const std::size_t levels)
+		void dump_image(const std::string& name, const light_cookies::slice& picture, const std::size_t levels, const DXGI_FORMAT format)
 		{
 			DirectX::ScratchImage image;
 			if (FAILED(image.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, picture.width, picture.height, 1, 1)) || image.GetPixelsSize() != picture.rgba.size() * sizeof(float))
@@ -37,12 +40,12 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 				image = std::move(mips);
 			}
 
-			stage::gfximage::dump_chain(name, image, DXGI_FORMAT_BC6H_UF16, target::TS_2D, target::IMG_CATEGORY_AUTO_GENERATED); // streams need a material (0x1402CB5E0)
+			stage::gfximage::dump_chain(name, image, format, target::TS_2D, target::IMG_CATEGORY_AUTO_GENERATED); // streams need a material (0x1402CB5E0)
 		}
 
-		void dump_light_def(const std::string& name, const light_cookies::slice& picture, const std::size_t levels)
+		void dump_light_def(const std::string& name, const light_cookies::slice& picture, const std::size_t levels, const DXGI_FORMAT format = DXGI_FORMAT_BC6H_UF16)
 		{
-			dump_image(name, picture, levels);
+			dump_image(name, picture, levels, format);
 
 			target::GfxImage white{};
 			white.name = "$white";
@@ -68,6 +71,23 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			}
 
 			return entry->second;
+		}
+
+		const std::string& get_cone_def(const light_cookies::slice& cookie, const light_shape::shape_image& cone)
+		{
+			auto picture = cookie;
+			for (auto row = 0u; row < picture.height; row++)
+			{
+				for (auto column = 0u; column < picture.width; column++)
+				{
+					const auto x = (column + 0.5) / picture.width * 2.0 - 1.0, y = 1.0 - (row + 0.5) / picture.height * 2.0;
+					picture.rgba[(static_cast<std::size_t>(row) * picture.width + column) * 4 + 3] = static_cast<float>(light_shape::get_level(cone, x, y)); // the shaders read it apart (read_light_cones)
+				}
+			}
+
+			const auto& name = cone_defs.emplace_back(std::format("light_cone_{}_{}", filesystem::get_fastfile(), cone_defs.size()));
+			dump_light_def(name, picture, 0, DXGI_FORMAT_BC7_UNORM);
+			return name;
 		}
 	}
 
@@ -132,7 +152,8 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 	{
 		const auto& config = source.config;
 		auto& light = converted.light;
-		light.defName = get_light_def(source.cookieIndex, *get_cookie(world, source)).data();
+		const auto& cookie = *get_cookie(world, source);
+		light.defName = (converted.image ? get_cone_def(cookie, *converted.image) : get_light_def(source.cookieIndex, cookie)).data();
 
 		const auto tangent = std::sqrt(1.0f - light.cosHalfFovOuter * light.cosHalfFovOuter) / light.cosHalfFovOuter;
 		light.cucRotationOffsetRad = config.cookieAngle; // 0x141C4BB20 and sub_1405C4B60 have the same formula
@@ -178,8 +199,36 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		dump_light_def(shape_def, picture, 1);
 	}
 
+	void keep_strongest_cones(const std::vector<const ComPrimaryLight*>& sources, std::vector<light_shape::converted_light>& lights, std::vector<light_shape::converted_light>& cones)
+	{
+		constexpr auto max_defs = 26u; // of 32 (0x10B3C80), 2 are in the common zones
+		std::set<int> used;
+		std::vector<std::size_t> order;
+		auto has_shapes = 0u;
+		for (std::size_t i = 0; i < lights.size(); i++)
+		{
+			has_shapes |= !sources[i] && lights[i].image ? 1u : 0u;
+			if (sources[i])
+			{
+				used.insert(sources[i]->cookieIndex);
+			}
+			if (sources[i] && cones[i].image && cones[i].error < lights[i].error)
+			{
+				order.push_back(i);
+			}
+		}
+
+		std::ranges::sort(order, std::greater{}, [&](const std::size_t i) { return lights[i].error - cones[i].error; });
+		order.resize(std::min<std::size_t>(order.size(), max_defs - std::min<std::size_t>(max_defs, used.size() + has_shapes)));
+		for (const auto i : order)
+		{
+			lights[i] = std::move(cones[i]);
+		}
+	}
+
 	void clear()
 	{
+		cone_defs.clear();
 		shape_def.clear();
 		cookies.clear();
 		light_defs.clear();
