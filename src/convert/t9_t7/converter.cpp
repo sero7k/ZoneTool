@@ -309,6 +309,33 @@ vkRM "0.000000"
 		return result;
 	}
 
+	void warn_full_pools(const std::string& zone_name, const std::vector<bool>& used) // a full pool hangs the loading screen
+	{
+		constexpr std::array<std::pair<zonetool::t7::XAssetType, std::size_t>, 6> free_entries // pools at 0x1493887D8, less what the stock zones of a match hold
+		{{
+			{zonetool::t7::ASSET_TYPE_XMODEL, 3500},
+			{zonetool::t7::ASSET_TYPE_XMODELMESH, 22800},
+			{zonetool::t7::ASSET_TYPE_MATERIAL, 5800},
+			{zonetool::t7::ASSET_TYPE_TECHNIQUE_SET, 400},
+			{zonetool::t7::ASSET_TYPE_IMAGE, 11500},
+			{zonetool::t7::ASSET_TYPE_FX, 900},
+		}};
+
+		for (const auto& [type, count] : free_entries)
+		{
+			auto written_count = 0u;
+			for (auto i = 0u; i < written_assets.size(); i++)
+			{
+				written_count += used[i] && written_assets[i].type == type;
+			}
+
+			if (written_count > count)
+			{
+				ZONETOOL_WARNING("zone \"%s\": %u assets of type %s, BO3 has room for about %zu", zone_name.data(), written_count, zonetool::t7::type_to_string(type), count);
+			}
+		}
+	}
+
 	void write_csv(const std::string& zone_name)
 	{
 		if (written_assets.empty())
@@ -374,6 +401,7 @@ vkRM "0.000000"
 			ZONETOOL_INFO("zone \"%s\": %zu models, effects and destructibles for the running game", zone_name.data(), run_time_assets.size());
 		}
 
+		warn_full_pools(zone_name, used);
 		std::ranges::stable_sort(rows, {}, &std::pair<int, std::string>::first);
 		auto text = std::string("template,mp_nuketown_x\n");
 		for (const auto& row : rows)
