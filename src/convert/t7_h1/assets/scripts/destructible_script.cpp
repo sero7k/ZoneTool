@@ -55,6 +55,14 @@ add_stage( bones, end_health, effect, effect_tag, sound, loop_sound, event )
     self.stages[self.stages.size] = stage;
 }
 
+add_last_stage( bones, loop_sound )
+{
+    stage = spawnstruct();
+    stage.bones = strtok( bones, " " );
+    stage.loop_sound = loop_sound;
+    self.stages[self.stages.size] = stage;
+}
+
 start()
 {
     def = level.destructible_defs[self.model];
@@ -141,7 +149,7 @@ damage_piece( index, amount, attacker, direction, point )
     {
         stage = piece.stages[self.piece_stage[index]];
 
-        if ( self.piece_health[index] > stage.end_health )
+        if ( !isdefined( stage.end_health ) || self.piece_health[index] > stage.end_health )
             return;
 
         self.piece_stage[index]++;
@@ -227,11 +235,11 @@ explode( attacker )
     self stoploopsound();
     wait( 0.05 );
     self remove_parts();
-    self showallparts();
-    self detachall();
 
     if ( self.destructible_def.dead.size > 0 )
     {
+        self showallparts();
+        self detachall();
         self setmodel( self.destructible_def.dead[0].model );
 
         for ( i = 1; i < self.destructible_def.dead.size; i++ )
@@ -310,15 +318,29 @@ remove_parts()
 			return stage.physPreset && !stage.spawnModels[0];
 		}
 
+		std::span<const DestructibleStage> get_stages(const DestructiblePiece& piece)
+		{
+			const auto end = std::ranges::find_if(piece.stages, [](const DestructibleStage& stage) { return !stage.bones[0]; });
+			return {std::begin(piece.stages), end};
+		}
+
+		bool stays(const DestructiblePiece& piece, const DestructibleStage& stage) // the base piece keeps its last bones (0x14237B470)
+		{
+			const auto* next = &stage + 1;
+			return &stage == &get_stages(piece).back() && (next == std::end(piece.stages) || next->breakHealth >= stage.breakHealth);
+		}
+
 		std::string make_piece(const destructible& object, const DestructiblePiece& piece, std::set<std::string>& effects)
 		{
 			constexpr auto no_parent = 255;
 			auto script = std::format("    piece = def add_piece( {}, {}, {:g}, {:g} );\n", piece.parent == no_parent ? -1 : piece.parent, piece.health,
 				piece.bulletDamageScale, piece.explosiveDamageScale);
-			for (const auto& stage : piece.stages)
+			const auto is_base = &piece == object.def->pieces;
+			for (const auto& stage : get_stages(piece))
 			{
-				if (stage.breakHealth < 0.0f || falls_off_without_model(stage))
+				if ((is_base && stays(piece, stage)) || stage.breakHealth < 0.0f || falls_off_without_model(stage))
 				{
+					script += std::format("    piece add_last_stage( \"{}\", \"{}\" );\n", get_bones(object, stage), get_sound(stage.loopSound));
 					break;
 				}
 
