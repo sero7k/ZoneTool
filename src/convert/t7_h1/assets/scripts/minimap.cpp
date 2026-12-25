@@ -34,6 +34,24 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 
 			return nullptr;
 		}
+
+		const GfxImage* find_other_picture(const map_source& source) // custom maps can use an older map name
+		{
+			constexpr std::string_view prefix = "compass_map_";
+			std::set<std::string> maps;
+			for (const auto* material : source.materials)
+			{
+				const std::string_view name = material->name;
+				if (name.starts_with(prefix) && !name.ends_with("_scrambled"))
+				{
+					auto map = name.substr(prefix.size());
+					map = map.substr(0, map.ends_with("_full") ? map.size() - 5 : map.size());
+					maps.emplace(map);
+				}
+			}
+
+			return maps.size() == 1 ? find_picture(*maps.begin()) : nullptr;
+		}
 	}
 
 	std::optional<int> quarter_turns(const std::string& north_yaw)
@@ -45,7 +63,8 @@ namespace zonetool::t7::converter::h1::scripts::minimap
 
 	std::string dump(const map_source& source)
 	{
-		const auto* image = find_picture(source.map);
+		const auto* image = find_picture(source.zone);
+		image = image ? image : find_other_picture(source);
 		const auto pixels = picture::read(image);
 		if (!pixels)
 		{

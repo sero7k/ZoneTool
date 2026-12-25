@@ -511,6 +511,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		add_surfaces(build);
 		add_volume_decals(build);
 		add_static_models(build);
+		split_large_surfaces(build);
 		atmosphere::build_sky(build);
 		world_light::bake_lightmaps(build);
 		world_light::build_reflection_probes(build);
