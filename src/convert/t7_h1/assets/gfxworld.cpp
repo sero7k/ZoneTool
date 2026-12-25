@@ -61,6 +61,22 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return material;
 		}
 
+		void order_static_models(std::vector<placed_model>& models) // H1 draws and lights them in this order, over its limits the last ones stay dark (0x14062C720)
+		{
+			std::unordered_map<const XModel*, float> sizes;
+			for (const auto& model : models)
+			{
+				auto& size = sizes[model.model];
+				size = std::max(size, model.model->radius * model.scale);
+			}
+
+			std::ranges::stable_sort(models, [&](const placed_model& a, const placed_model& b)
+			{
+				const auto size_a = sizes.at(a.model), size_b = sizes.at(b.model);
+				return size_a != size_b ? size_a > size_b : std::string_view(a.model->name) < std::string_view(b.model->name);
+			});
+		}
+
 		void add_static_models(world_build& build)
 		{
 			const auto& dpvs = build.source.gfx_world->dpvs;
@@ -107,6 +123,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				build.models.emplace_back(model);
 			}
 
+			order_static_models(build.models);
 			ZONETOOL_INFO("GfxWorld static models: %u large ones are world surfaces", joined);
 			if (hidden || posed)
 			{
