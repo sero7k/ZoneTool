@@ -304,8 +304,7 @@ namespace zonetool::t7::converter::h1::world_light
 			const auto* com_world = comworld::get(build.source);
 			iw7::parallel_for(static_cast<std::uint32_t>(places.size()), [&](const std::uint32_t index, std::uint32_t)
 			{
-				const auto position = get_voxel_position(places[index]);
-				lights[index] = {sample_light(scene, position), find_lights(com_world, scene, position)};
+				lights[index] = sample_voxel(com_world, scene, get_voxel_position(places[index]));
 			});
 
 			auto last_color = 0u;
