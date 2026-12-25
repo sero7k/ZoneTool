@@ -2,6 +2,7 @@
 #include "camo.hpp"
 #include "parts.hpp"
 #include "reticle.hpp"
+#include "thermal.hpp"
 #include "../effects.hpp"
 #include "../material.hpp"
 #include "../sound.hpp"
@@ -97,11 +98,6 @@ namespace zonetool::t7::converter::h1::weapon
 			return name != names.end() ? *name : "";
 		}
 
-		bool is_thermal_screen(const Material* asset)
-		{
-			return asset->techniqueSet && asset->techniqueSet->name && std::string_view(asset->techniqueSet->name).find("/thermal_scope#") != std::string_view::npos;
-		}
-
 		void use_materials(const XModel* asset)
 		{
 			asset = asset->name[0] == ',' ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, asset->name + 1) : asset;
@@ -117,10 +113,9 @@ namespace zonetool::t7::converter::h1::weapon
 				{
 					reticle::use(material, name);
 				}
-				else if (is_thermal_screen(material))
+				else if (thermal::is_screen(material))
 				{
-					ZONETOOL_WARNING("Material \"%s\" shows the thermal scene, H1 has no such screen: the scope is clear", material->name);
-					material::use_invisible(name);
+					thermal::use_screen(material, name);
 				}
 				else
 				{
