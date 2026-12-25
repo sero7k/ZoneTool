@@ -480,7 +480,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			return {result.begin(), result.end()};
 		}
 
-		void write_constants(const look& look, const values& values, const converted& techset, target::Material* material, utils::memory::allocator& allocator)
+		void write_constants(const values& values, const converted& techset, target::Material* material, utils::memory::allocator& allocator)
 		{
 			const auto names = collect_names(techset.techset, target::MTL_ARG_MATERIAL_CONST);
 			material->constantCount = static_cast<unsigned char>(names.size());
@@ -488,7 +488,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			for (auto i = 0u; i < names.size(); i++)
 			{
 				const auto value = values.constants.find(names[i]);
-				if (value == values.constants.end() && !look.trail_fade)
+				if (value == values.constants.end())
 				{
 					throw std::runtime_error(std::format("no value for the constant {:x}", names[i]));
 				}
@@ -506,7 +506,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 				}
 
 				constant.nameHash = names[i];
-				std::ranges::copy(value != values.constants.end() ? value->second : std::array{0.0f, 1.0f, 0.0f, 0.0f}, constant.literal); // no angle falloff
+				std::ranges::copy(value->second, constant.literal);
 			}
 
 			std::vector<buffer_layout> layouts;
@@ -597,7 +597,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 		material->techniqueSet = techset->techset;
 		const auto states = convert_states(look, values, *techset, material);
 		write_textures(values, *techset, material, allocator);
-		write_constants(look, values, *techset, material, allocator);
+		write_constants(values, *techset, material, allocator);
 
 		target::material::dump(material);
 		stage::material::dump_statebits_map(techset->techset->name, values.material, states);

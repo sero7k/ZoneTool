@@ -359,7 +359,7 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		look.stock = get_sprite_techset(elem, values.frame_blend, look.reflection);
-		look.trail_fade = fades_along_trail(elem) && !values.frame_blend && !look.reflection && elem->falloffBeginAngle == elem->falloffEndAngle;
+		look.trail_fade = fades_along_trail(elem) && !values.frame_blend && !look.reflection;
 		if (look.trail_fade)
 		{
 			look.stock = "effect_zf_gtfalloff_trailfade_blend_ndw";
@@ -367,7 +367,7 @@ namespace zonetool::t7::converter::h1::material
 		else if (fades_along_trail(elem))
 		{
 			ZONETOOL_WARNING("Effect material \"%s\": its trail fades at its ends and %s, H1 has no such techset", source->name,
-				values.frame_blend ? "blends frames" : look.reflection ? "reflects" : "fades by angle");
+				values.frame_blend ? "blends frames" : "reflects");
 		}
 
 		look.levels = constants->levels != std::array{0.0f, 1.0f, 0.0f, 1.0f};
@@ -376,7 +376,7 @@ namespace zonetool::t7::converter::h1::material
 		result.additive = look.additive;
 		values.constants[effect_techset::effect_look] = {constants->desaturation, share, 1.0f / (share + 1.0f), get_dissolve(elem)};
 		values.constants[effect_techset::effect_levels] = get_levels(constants->levels);
-		if (elem->falloffBeginAngle != elem->falloffEndAngle)
+		if (look.trail_fade || elem->falloffBeginAngle != elem->falloffEndAngle)
 		{
 			values.constants[effect_techset::falloff_parms] = get_falloff(elem);
 			values.constants[effect_techset::falloff_begin_color] = {1.0f, 1.0f, 1.0f, 1.0f};
