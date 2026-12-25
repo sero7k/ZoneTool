@@ -17,6 +17,13 @@ namespace zonetool::t7::converter::h1::clipmap
 		shared::box bounds;
 	};
 
+	struct tree_leaf
+	{
+		std::uint64_t code; // of its place
+		std::size_t slot;
+		std::span<const std::uint32_t> items;
+	};
+
 	class triangle_tree
 	{
 	public:
@@ -28,7 +35,6 @@ namespace zonetool::t7::converter::h1::clipmap
 		void write(target::ClipInfo& info, utils::memory::allocator& allocator) const;
 
 	private:
-		void add_verts(const std::vector<shared::collision_triangle>& triangles);
 		int add_partition(const std::vector<shared::collision_triangle>& triangles, std::span<const std::uint32_t> items);
 		void build_node(std::size_t slot, const std::vector<shared::collision_triangle>& triangles, const std::vector<shared::box>& bounds,
 			std::span<std::uint32_t> items, std::uint16_t material);
@@ -36,6 +42,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		const std::vector<shared::collision_material>& materials_;
 		shared::collision_output output_;
+		std::vector<tree_leaf> leaves_;
 	};
 
 	void write_static_models(const std::vector<placed_collision_model>& models, target::ClipInfo& info, utils::memory::allocator& allocator);
