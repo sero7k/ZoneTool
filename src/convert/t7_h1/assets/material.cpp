@@ -79,6 +79,8 @@ namespace zonetool::t7::converter::h1::material
 		layer_counts decal_layers;
 		std::vector<layer_counts> decal_groups; // materials that can lie on each other
 		std::map<std::uint8_t, std::uint8_t> decal_sort_keys;
+		std::optional<std::uint8_t> surface_layer; // of the material in work
+		std::unordered_set<std::string> surface_layers;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
 		std::unordered_map<std::string, bool> dumped_materials;
@@ -982,7 +984,7 @@ namespace zonetool::t7::converter::h1::material
 			material->techniqueSet = techset->techset;
 			if (draw.decal || draw.layered)
 			{
-				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+				material->info.sortKey = get_decal_sort_key(surface_layer.value_or(asset->info.layerSortDecal));
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
@@ -1098,10 +1100,12 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
-	void add_decal_layers(const std::span<const Material* const> materials)
+	void add_decal_layers(const std::span<const decal_use> decals)
 	{
 		layer_counts group;
-		for (const auto* asset : std::set(materials.begin(), materials.end()))
+		std::set<std::pair<const Material*, std::uint8_t>> uses;
+		std::ranges::transform(decals, std::inserter(uses, uses.end()), [](const decal_use& use) { return std::pair(use.material, use.layer); });
+		for (const auto& [asset, layer] : uses)
 		{
 			if (!asset || asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
 			{
@@ -1112,8 +1116,8 @@ namespace zonetool::t7::converter::h1::material
 			const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
 			if ((surface && surface->decal) || (forward && forward->decal))
 			{
-				group[asset->info.layerSortDecal]++;
-				decal_layers[asset->info.layerSortDecal]++;
+				group[layer]++;
+				decal_layers[layer]++;
 			}
 		}
 
@@ -1121,6 +1125,22 @@ namespace zonetool::t7::converter::h1::material
 		{
 			decal_groups.push_back(std::move(group));
 		}
+	}
+
+	std::string use_layer(const Material* asset, const std::uint8_t layer)
+	{
+		const auto* techset = asset->techniqueSet;
+		if (!techset || !(techset->renderFlags & TECHSET_FLAG_DECAL) || layer == asset->info.layerSortDecal)
+		{
+			return asset->name;
+		}
+
+		const auto name = std::format("{}_layer{}", asset->name, layer);
+		surface_layers.insert(name);
+		surface_layer = layer;
+		const auto _ = gsl::finally([] { surface_layer.reset(); });
+		dump(asset, name, false);
+		return name;
 	}
 
 	bool dump(const Material* asset, const std::string& name, const bool model)
@@ -1162,6 +1182,11 @@ namespace zonetool::t7::converter::h1::material
 	void finish()
 	{
 		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		if (!surface_layers.empty())
+		{
+			ZONETOOL_INFO("%zu materials for world decals with their own layer", surface_layers.size());
+		}
+
 		for (const auto& [reason, count] : failures)
 		{
 			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
@@ -1190,6 +1215,7 @@ namespace zonetool::t7::converter::h1::material
 		decal_layers.clear();
 		decal_groups.clear();
 		decal_sort_keys.clear();
+		surface_layers.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
 	}

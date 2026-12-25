@@ -135,12 +135,26 @@ namespace zonetool::convert::t7_h1
 			}
 		}
 
+		void add_decal_group(const std::vector<const source::Material*>& materials)
+		{
+			std::vector<target::material::decal_use> decals;
+			for (const auto* material : materials)
+			{
+				if (material)
+				{
+					decals.emplace_back(material, material->info.layerSortDecal);
+				}
+			}
+
+			target::material::add_decal_layers(decals);
+		}
+
 		void add_model_materials(const source::XModel* model)
 		{
 			const auto materials = stage::xmodel::materials(model);
 			if (model && decal_models.insert(model).second)
 			{
-				target::material::add_decal_layers(materials);
+				add_decal_group(materials);
 			}
 
 			for (const auto* material : materials)
@@ -156,15 +170,20 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::exposure_zones::build(world);
 				stage::world_material::measure_rel_hdr_exposure(world);
-				auto world_materials = volume_decals;
+				std::vector<target::material::decal_use> world_decals;
+				for (const auto& decal : std::span(world->volumeDecals, world->volumeDecalCount))
+				{
+					world_decals.emplace_back(decal.material, static_cast<std::uint8_t>(decal.decalSort));
+				}
+
 				for (auto i = 0; i < world->surfaceCount; i++)
 				{
 					const auto* material = world->dpvs.surfaces[i].material;
-					world_materials.push_back(material);
+					world_decals.emplace_back(material, world->dpvs.surfaces[i].decalSort);
 					add_material(material, material ? material->name : "", false);
 				}
 
-				target::material::add_decal_layers(world_materials);
+				target::material::add_decal_layers(world_decals);
 
 				for (auto i = 0u; i < world->dpvs.smodelCount; i++)
 				{
@@ -205,7 +224,7 @@ namespace zonetool::convert::t7_h1
 				add_model_materials(model);
 			}
 
-			target::material::add_decal_layers(map.materials);
+			add_decal_group(map.materials);
 			for (const auto* material : map.materials)
 			{
 				const std::string_view name = material->name;
