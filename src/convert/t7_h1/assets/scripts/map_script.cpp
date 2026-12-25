@@ -343,7 +343,7 @@ stay_in_water( water )
         else
         {
             breath = 1;
-            self dodamage( 20, self.origin );
+            radiusdamage( self.origin + anglestoforward( self.angles ) * 5, 1, 20, 20, undefined, "MOD_TRIGGER_HURT" );
         }
 
         wait( 0.1 );
