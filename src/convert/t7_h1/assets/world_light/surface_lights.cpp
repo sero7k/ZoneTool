@@ -6,6 +6,7 @@
 #include "../gfxworld/light_reach.hpp"
 #include "../gfxworld/surfaces.hpp"
 
+#include <t7_iw7/assets/world_material_bake.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
 #include <t7_iw7/parallel.hpp>
@@ -19,6 +20,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 
 		using corners = std::array<vector3, 3>;
 		using light_amounts = std::map<std::uint16_t, float>;
+		using backlit_materials = std::unordered_map<const Material*, bool>;
 
 		struct lit_triangle
 		{
@@ -66,6 +68,55 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
+		backlit_materials find_backlit_materials(const gfxworld::world_build& build)
+		{
+			backlit_materials result;
+			for (const auto& surface : build.surfaces)
+			{
+				if (surface.source_material && !surface.is_sky)
+				{
+					result.emplace(surface.source_material, false);
+				}
+			}
+
+			std::unordered_set<const XModel*> models;
+			for (const auto& model : build.models)
+			{
+				if (!models.insert(model.model).second)
+				{
+					continue;
+				}
+
+				const auto meshes = iw7::xmodel::lod_meshes(model.model);
+				if (meshes.empty())
+				{
+					continue;
+				}
+
+				for (const auto* material : meshes.front().second)
+				{
+					if (material)
+					{
+						result.emplace(material, false);
+					}
+				}
+			}
+
+			std::vector<backlit_materials::value_type*> entries;
+			std::ranges::transform(result, std::back_inserter(entries), [](auto& entry) { return &entry; });
+			iw7::parallel_for(static_cast<std::uint32_t>(entries.size()), [&](const std::uint32_t i, std::uint32_t)
+			{
+				entries[i]->second = iw7::world_material::bake::writes_backlit(entries[i]->first);
+			});
+			return result;
+		}
+
+		bool is_backlit(const backlit_materials& backlit, const Material* material)
+		{
+			const auto entry = backlit.find(material);
+			return entry != backlit.end() && entry->second;
+		}
+
 		float measure(const target::ComPrimaryLight& light, const light_scene& scene, const corners& triangle, const vector3& normal)
 		{
 			if (!gfxworld::reaches(light, get_bounds(triangle)))
@@ -89,7 +140,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				+ measure(light, scene, {ca, bc, triangle[2]}, normal) + measure(light, scene, {ab, bc, ca}, normal);
 		}
 
-		std::vector<lit_triangle> measure_triangles(const target::ComWorld* world, const light_scene& scene, const gfxworld::world_surface& surface)
+		std::vector<lit_triangle> measure_triangles(const target::ComWorld* world, const light_scene& scene, const gfxworld::world_surface& surface, const bool backlit)
 		{
 			const auto reaching = find_reaching(world, gfxworld::get_bounds(surface));
 			std::vector<lit_triangle> result;
@@ -108,7 +159,9 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				for (const auto light : reaching)
 				{
 					const auto brightness = get_luminance(to_vector(world->primaryLights[light].color)) * comworld::get_image_brightness(light);
-					if (const auto amount = measure(world->primaryLights[light], scene, triangle, normalize(normal)) * brightness; amount > 0.0f)
+					auto level = measure(world->primaryLights[light], scene, triangle, normalize(normal));
+					level += backlit ? measure(world->primaryLights[light], scene, triangle, normalize(normal) * -1.0f) : 0.0f;
+					if (const auto amount = level * brightness; amount > 0.0f)
 					{
 						lit.lights.emplace(light, amount);
 					}
@@ -243,7 +296,22 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
-		void light_model(const target::ComWorld* world, const light_scene& scene, gfxworld::placed_model& model)
+		std::vector<bool> find_backlit_vertices(const std::pair<XModelMesh*, std::vector<const Material*>>& mesh, const backlit_materials& backlit)
+		{
+			std::vector<bool> result; // in the order of model_space_vertices
+			for (auto i = 0; i < mesh.first->numSurfs; i++)
+			{
+				const auto& surface = mesh.first->surfs[i];
+				if (surface.shared && surface.shared->dataSize)
+				{
+					result.insert(result.end(), surface.vertCount, is_backlit(backlit, mesh.second[i]));
+				}
+			}
+
+			return result;
+		}
+
+		void light_model(const target::ComWorld* world, const light_scene& scene, const backlit_materials& backlit, gfxworld::placed_model& model)
 		{
 			constexpr auto sample_count = 128u;
 			const auto reaching = find_reaching(world, model.bounds);
@@ -260,19 +328,29 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 
 			std::vector<std::array<float, 6>> vertices;
 			iw7::xmodel_mesh::model_space_vertices(meshes.front().first, vertices);
+			const auto backlit_vertices = find_backlit_vertices(meshes.front(), backlit);
 			light_amounts amounts;
 			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1)
 			{
 				const auto position = to_vector(model.origin) + rotate(vertices[i].data()) * model.scale;
 				const auto normal = normalize(rotate(vertices[i].data() + 3));
-				for (const auto index : reaching)
+				const auto add_lights = [&](const vector3& side)
 				{
-					const auto& light = world->primaryLights[index];
-					const auto level = get_level(light, position, normal);
-					if (level > 0.0f && !is_shadowed(light, scene, position, normal))
+					for (const auto index : reaching)
 					{
-						amounts[index] += level * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
+						const auto& light = world->primaryLights[index];
+						const auto level = get_level(light, position, side);
+						if (level > 0.0f && !is_shadowed(light, scene, position, side))
+						{
+							amounts[index] += level * get_luminance(to_vector(light.color)) * comworld::get_image_brightness(index);
+						}
 					}
+				};
+
+				add_lights(normal);
+				if (i < backlit_vertices.size() && backlit_vertices[i])
+				{
+					add_lights(normal * -1.0f);
 				}
 			}
 
@@ -301,16 +379,17 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return;
 		}
 
+		const auto backlit = find_backlit_materials(build);
 		std::vector<std::vector<gfxworld::world_surface>> parts(build.surfaces.size());
 		iw7::parallel_for(static_cast<std::uint32_t>(parts.size()), [&](const std::uint32_t i, std::uint32_t)
 		{
 			const auto& surface = build.surfaces[i];
-			const auto triangles = surface.is_sky ? std::vector<lit_triangle>{} : measure_triangles(world, scene, surface);
+			const auto triangles = surface.is_sky ? std::vector<lit_triangle>{} : measure_triangles(world, scene, surface, is_backlit(backlit, surface.source_material));
 			parts[i] = triangles.empty() ? std::vector{surface} : split_surface(surface, triangles);
 		});
 		iw7::parallel_for(static_cast<std::uint32_t>(build.models.size()), [&](const std::uint32_t i, std::uint32_t)
 		{
-			light_model(world, scene, build.models[i]);
+			light_model(world, scene, backlit, build.models[i]);
 		});
 
 		const auto surface_count = build.surfaces.size();
@@ -321,7 +400,8 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		}
 
 		const auto baked_count = std::ranges::count_if(build.surfaces, [](const gfxworld::world_surface& surface) { return !surface.baked_lights.empty(); });
-		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu with more lights in the lightmap", surface_count, build.surfaces.size(),
-			static_cast<std::size_t>(baked_count));
+		const auto backlit_count = std::ranges::count_if(backlit, [](const auto& entry) { return entry.second; });
+		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu with more lights in the lightmap, %zu materials let light through", surface_count,
+			build.surfaces.size(), static_cast<std::size_t>(baked_count), static_cast<std::size_t>(backlit_count));
 	}
 }
