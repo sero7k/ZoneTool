@@ -16,15 +16,74 @@ namespace zonetool::t7
 			constexpr auto lowest_key = -7.5f; // tonemapMinExposureAdjust
 
 			map_exposure built;
-			exposure_limits limits;
+			constexpr auto level_stride = 100;
+			std::vector<exposure_limits> limit_sets; // the first one is of the sun
 
-			exposure_limits read_limits(const GfxGlobalLightSettings& settings)
+			exposure_limits make_limits(const float compensation, const float low, const float high)
 			{
 				exposure_limits out;
-				out.compensation = std::exp2(settings.evcmp);
-				out.low = 0.18f * std::exp2(settings.evmin - 3.0f);
-				out.high = std::max(0.18f * std::exp2(settings.evmax - 3.0f), out.low);
+				out.compensation = std::exp2(compensation);
+				out.low = 0.18f * std::exp2(low - 3.0f);
+				out.high = std::max(0.18f * std::exp2(high - 3.0f), out.low);
 				return out;
+			}
+
+			void override_ev(const std::uint16_t packed, float& ev)
+			{
+				if (packed != 0xFFFF)
+				{
+					ev = static_cast<float>(packed) / 1024.0f - 32.0f;
+				}
+			}
+
+			bool is_inside(const GfxWorld* world, const GfxExposureVolume& volume, const float point[3])
+			{
+				return std::ranges::all_of(std::span(world->exposureVolumePlanes + volume.planeStart, static_cast<std::size_t>(volume.planeCount)), [&](const auto& plane)
+				{
+					return plane[0] * point[0] + plane[1] * point[1] + plane[2] * point[2] + plane[3] <= 0.0f;
+				});
+			}
+
+			exposure_limits read_limits(const GfxWorld* world, const float point[3]) // sub_141CF0B70
+			{
+				const auto state = map::lighting_state();
+				std::vector<const GfxExposureVolume*> volumes;
+				for (auto i = 0u; world->exposureVolumes && i < world->exposureVolumeCount; i++)
+				{
+					const auto& volume = world->exposureVolumes[i];
+					if (volume.bankMask & (1u << state) && is_inside(world, volume, point))
+					{
+						volumes.push_back(&volume);
+					}
+				}
+				std::ranges::stable_sort(volumes, {}, &GfxExposureVolume::priority);
+
+				const auto& settings = world->sunVolumes[map::main_sun_volume(world)].sun.settings[state];
+				auto compensation = settings.evcmp, low = settings.evmin, high = settings.evmax;
+				for (const auto* volume : volumes)
+				{
+					override_ev(volume->evcmp[state], compensation);
+					override_ev(volume->evmin[state], low);
+					override_ev(volume->evmax[state], high);
+				}
+				return make_limits(compensation, low, high);
+			}
+
+			std::uint32_t find_limits(const GfxWorld* world, const float point[3])
+			{
+				const auto limits = read_limits(world, point);
+				const auto found = std::ranges::find(limit_sets, limits);
+				if (found == limit_sets.end())
+				{
+					limit_sets.push_back(limits);
+					return static_cast<std::uint32_t>(limit_sets.size() - 1);
+				}
+				return static_cast<std::uint32_t>(found - limit_sets.begin());
+			}
+
+			const exposure_limits& get_limits(const int level)
+			{
+				return limit_sets[(level + level_stride / 2) / level_stride];
 			}
 
 			float blend_weight(const GfxExposureProbeBlend& blend, const float point[3])
@@ -129,14 +188,15 @@ namespace zonetool::t7
 				return total < 1.0f ? blended + (1.0f - total) * grid.baseValue : blended / total;
 			}
 
-			int to_level(const float value)
+			int to_level(const float value, const std::uint32_t limits = 0)
 			{
-				return static_cast<int>(std::lround(std::log2(std::max(value, 1e-3f)) * 2.0f));
+				return static_cast<int>(std::lround(std::log2(std::max(value, 1e-3f)) * 2.0f)) + static_cast<int>(limits) * level_stride;
 			}
 
 			float to_value(const int level)
 			{
-				return std::exp2(static_cast<float>(level) / 2.0f);
+				const auto limits = (level + level_stride / 2) / level_stride;
+				return std::exp2(static_cast<float>(level - limits * level_stride) / 2.0f);
 			}
 
 			bool detailed(const GfxExposureProbe& probe)
@@ -193,7 +253,7 @@ namespace zonetool::t7
 				return best;
 			}
 
-			lattice sample(const GfxExposureGrid& grid)
+			lattice sample(const GfxWorld* world, const GfxExposureGrid& grid)
 			{
 				float mins[3], maxs[3];
 				std::fill_n(mins, 3, std::numeric_limits<float>::max());
@@ -229,6 +289,7 @@ namespace zonetool::t7
 					out.size[c] = std::max(1, static_cast<int>(std::ceil((maxs[c] - mins[c]) / cell_size[c])));
 				}
 				out.values.resize(static_cast<std::size_t>(out.size[0]) * out.size[1] * out.size[2], std::numeric_limits<float>::quiet_NaN());
+				out.limits.resize(out.values.size());
 				for (auto z = 0; z < out.size[2]; z++)
 				{
 					for (auto y = 0; y < out.size[1]; y++)
@@ -237,9 +298,12 @@ namespace zonetool::t7
 						{
 							const float point[3] = { out.origin[0] + (x + 0.5f) * cell_size[0], out.origin[1] + (y + 0.5f) * cell_size[1],
 								out.origin[2] + (z + 0.5f) * cell_size[2] };
-							if (const auto value = exposure_at(grid, point))
+							const auto limits = find_limits(world, point);
+							const auto value = exposure_at(grid, point);
+							out.limits[out.index(x, y, z)] = limits;
+							if (value || limits)
 							{
-								out.at(x, y, z) = to_ev(limits.apply(*value));
+								out.at(x, y, z) = to_ev(limit_sets[limits].apply(value.value_or(grid.baseValue)));
 							}
 						}
 					}
@@ -249,7 +313,7 @@ namespace zonetool::t7
 
 			std::vector<zone> merge(lattice cells, const float base, const float tolerance)
 			{
-				const auto add = [&](span range, const int (&from)[3], const int (&to)[3]) -> std::optional<span>
+				const auto add = [&](span range, const std::uint32_t limits, const int (&from)[3], const int (&to)[3]) -> std::optional<span>
 				{
 					for (auto z = from[2]; z < to[2]; z++)
 					{
@@ -257,6 +321,10 @@ namespace zonetool::t7
 						{
 							for (auto x = from[0]; x < to[0]; x++)
 							{
+								if (cells.limits_at(x, y, z) != limits)
+								{
+									return {};
+								}
 								const auto value = cells.at(x, y, z);
 								if (std::isnan(value))
 								{
@@ -281,7 +349,8 @@ namespace zonetool::t7
 					{
 						for (auto x = 0; x < cells.size[0]; x++)
 						{
-							if (std::fabs(cells.at(x, y, z) - base) > tolerance * 0.5f)
+							const auto value = cells.at(x, y, z);
+							if (std::fabs(value - base) > tolerance * 0.5f || (cells.limits_at(x, y, z) && !std::isnan(value)))
 							{
 								seeds.push_back({ x, y, z });
 							}
@@ -303,6 +372,7 @@ namespace zonetool::t7
 					}
 					int from[3] = { seed[0], seed[1], seed[2] };
 					int to[3] = { seed[0] + 1, seed[1] + 1, seed[2] + 1 };
+					const auto limits = cells.limits_at(seed[0], seed[1], seed[2]);
 					span range{ value, value };
 					for (auto grown = true; grown;)
 					{
@@ -319,7 +389,7 @@ namespace zonetool::t7
 							int slab_to[3] = { to[0], to[1], to[2] };
 							slab_from[c] = up ? to[c] : from[c] - 1;
 							slab_to[c] = slab_from[c] + 1;
-							if (const auto wider = add(range, slab_from, slab_to))
+							if (const auto wider = add(range, limits, slab_from, slab_to))
 							{
 								range = *wider;
 								(up ? to[c] : from[c]) += up ? 1 : -1;
@@ -328,7 +398,7 @@ namespace zonetool::t7
 						}
 					}
 					zone out{};
-					out.level = to_level(std::exp2((range.low + range.high) * 0.5f));
+					out.level = to_level(std::exp2((range.low + range.high) * 0.5f), limits);
 					for (auto c = 0; c < 3; c++)
 					{
 						out.mins[c] = cells.origin[c] + from[c] * cell_size[c];
@@ -350,6 +420,7 @@ namespace zonetool::t7
 		const map_exposure& build(const GfxWorld* world)
 		{
 			built = {};
+			limit_sets.clear();
 			if (!world->sunVolumes || !world->sunVolumeCount)
 			{
 				return built;
@@ -359,10 +430,12 @@ namespace zonetool::t7
 			{
 				return built;
 			}
-			limits = read_limits(world->sunVolumes[map::main_sun_volume(world)].sun.settings[map::lighting_state()]);
+			const auto& settings = world->sunVolumes[map::main_sun_volume(world)].sun.settings[map::lighting_state()];
+			limit_sets.push_back(make_limits(settings.evcmp, settings.evmin, settings.evmax));
+			const auto limits = limit_sets.front();
 			const auto base = limits.apply(grid.baseValue);
 			built.base_level = to_level(base);
-			const auto cells = sample(grid);
+			const auto cells = sample(world, grid);
 			auto tolerance = 0.5f;
 			built.zones = merge(cells, to_ev(base), tolerance);
 			while (built.zones.size() > 329) // sub_140877970
@@ -378,11 +451,12 @@ namespace zonetool::t7
 			std::string text;
 			for (const auto& [level, boxes] : levels)
 			{
-				text += std::format(" {:.0f}:{}", to_value(level), boxes);
+				text += std::format(" {:.0f}{}:{}", to_value(level), level < level_stride / 2 ? "" : " in a volume", boxes);
 			}
 			ZONETOOL_INFO("exposure: BO3 grid of %u probes, base %.1f x %g clamped to %g..%g is %.1f, %zu zones of %zu levels within %.3f EV (value:zones%s)",
 				grid.nProbe, grid.baseValue, limits.compensation, limits.low, limits.high, base, built.zones.size(), levels.size(), tolerance * 0.5f,
 				text.data());
+			ZONETOOL_INFO("exposure: %u BO3 exposure volumes give %zu sets of limits", world->exposureVolumeCount, limit_sets.size() - 1);
 			return built;
 		}
 
@@ -394,6 +468,7 @@ namespace zonetool::t7
 		void clear()
 		{
 			built = {};
+			limit_sets.clear();
 		}
 
 		float ev_at(const GfxWorld* world, const float point[3])
@@ -403,7 +478,7 @@ namespace zonetool::t7
 				return 3.0f;
 			}
 			const auto& grid = world->sunVolumes[map::main_sun_volume(world)].exposureGrid[map::lighting_state()];
-			return to_ev(limits.apply(exposure_at(grid, point).value_or(grid.baseValue)) / 0.18f) + 3.0f;
+			return to_ev(read_limits(world, point).apply(exposure_at(grid, point).value_or(grid.baseValue)) / 0.18f) + 3.0f;
 		}
 
 		std::string vision_name(const std::string& map, const int level)
@@ -417,6 +492,7 @@ namespace zonetool::t7
 			{
 				return 2.84f + std::log2(1000.0f * map::bo3_light_scale) + ev;
 			};
+			const auto& limits = get_limits(level);
 			const auto compensation = to_ev(limits.compensation);
 			const auto value = to_ev(std::clamp(to_value(level), limits.low, limits.high));
 			const auto high = std::min(value + 1.0f, to_ev(limits.high));
