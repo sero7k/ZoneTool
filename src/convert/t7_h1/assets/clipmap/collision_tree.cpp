@@ -185,7 +185,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 	bool triangle_tree::has_addressable_verts() const
 	{
-		return this->output_.verts.size() <= max_segment * segment_size + max_indices;
+		return this->output_.verts.size() <= max_verts;
 	}
 
 	std::size_t triangle_tree::vert_count() const
