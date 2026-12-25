@@ -402,12 +402,12 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::vector<model_lod> lods;
 			model_bounds bounds;
 			const auto is_merged = !base || !added.parts.empty() || !added.overlays.empty() || !added.hidden_bones.empty();
-			auto is_own_mesh = is_merged || mesh_scale != 1.0f;
+			auto is_own_mesh = is_merged || mesh_scale != 1.0f || !root.empty();
 			if (base)
 			{
 				const auto scene = scene_bones.find(base->name);
 				const auto bones = scene == scene_bones.end() ? skeleton::map_bones(base) : scene->second;
-				lods = get_lods(base, mesh_scale, bones, get_bone_states(base, bones), allocator);
+				lods = get_lods(base, mesh_scale, root.empty() ? bones : shift_bones(base, 1), get_bone_states(base, bones), allocator);
 				skeleton::convert(base, bones, new_asset, allocator);
 				bounds.add(base, {});
 				new_asset->radius = base->radius;
@@ -633,6 +633,11 @@ namespace zonetool::t7::converter::h1::xmodel
 	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name) + digit_suffix(digit), asset, "", {}, mesh_scale, digit) : "";
+	}
+
+	std::string use_with_root(const XModel* asset, const float mesh_scale)
+	{
+		return dump(stage::xmodel::iw7_name(asset->name), asset, "tag_origin", {}, mesh_scale);
 	}
 
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added)

@@ -28,6 +28,7 @@ namespace zonetool::t7::converter::h1::xmodel
 
 	void merge_scene_bones(const MapEnts* map_ents); // H1 has 262128 bytes for the skeletons of a frame (1.15 0x343200)
 	std::string use(const XModel* asset, float mesh_scale = 1.0f, int digit = 0); // dumps it once, returns the H1 name
+	std::string use_with_root(const XModel* asset, float mesh_scale); // bone 0 is a new root, the mesh counts from bone 1
 	std::vector<std::string> use_digits(const XModel* asset); // one model for each value, empty when it shows no number
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added);
 	std::string use_attached(const std::string& name, const std::string& root, const additions& added); // on a root bone without surfaces
