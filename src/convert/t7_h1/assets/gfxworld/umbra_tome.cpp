@@ -78,11 +78,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return input.add_box_model(mins, maxs);
 		}
 
-		float get_size(const umbra::scene_view_volume& volume)
-		{
-			return std::hypot(volume.maxs[0] - volume.mins[0], volume.maxs[1] - volume.mins[1], volume.maxs[2] - volume.mins[2]);
-		}
-
 		umbra::tome_model make_target(umbra::tome_model model, const float distance) // a strip flat on a wall also counts in front of it
 		{
 			const auto index_count = model.indices.size();
@@ -128,9 +123,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		umbra::tome_input input;
 		input.name = world->baseName;
 		input.params.smallest_hole = get_smallest_hole(build.source.map_ents).value_or(input.params.smallest_hole);
-		const auto view_volume = get_view_volume(build.source);
-		input.view_volumes.emplace_back(view_volume);
-		input.params.minimum_accurate_distance = get_size(view_volume); // the game asks for 256 units only
+		input.view_volumes.emplace_back(get_view_volume(build.source));
 
 		const auto world_box = add_box_model(input, {{0.0f, 0.0f, 0.0f}, {world_half_size, world_half_size, world_half_size}});
 		auto occluders = 0u;
