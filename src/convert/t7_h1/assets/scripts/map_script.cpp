@@ -427,7 +427,7 @@ stay_in_water( water )
         else
         {
             breath = 1;
-            self dodamage( 20, self.origin, undefined, undefined, "MOD_TRIGGER_HURT" );
+            self dodamage( 20, self.origin, undefined, undefined, "MOD_TRIGGER_HURT", "none", "none" );
         }
 
         wait( 0.1 );

@@ -373,7 +373,7 @@ hit_player( player )
     wait( level.mannequin_hit_time );
 
     if ( isdefined( player ) && maps\mp\_utility::isreallyalive( player ) && self is_near( player, 80 ) )
-        player dodamage( 45, self.origin + ( 0, 0, 50 ) );
+        player dodamage( 45, self.origin + ( 0, 0, 50 ), undefined, undefined, "MOD_UNKNOWN", "none", "none" );
 
     wait( attack.seconds - level.mannequin_hit_time );
 }
