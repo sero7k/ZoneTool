@@ -664,29 +664,63 @@ namespace zonetool::iw7
 		char __pad0[4]; // unused
 	}; assert_sizeof(PhysicsAsset, 0x50);
 
-	struct unk_1453E1188
+	enum PhysicsFXEffectType : std::int32_t
 	{
-		char __pad0[68];
-	}; assert_sizeof(unk_1453E1188, 68);
+		PHYSICS_FX_EFFECT_SOLVE_SPHERE_CONTACTS = 5,
+		PHYSICS_FX_EFFECT_SOLVE_CONVEX_CONTACTS = 6,
+		PHYSICS_FX_EFFECT_INTEGRATE = 8,
+		PHYSICS_FX_EFFECT_COLLISION_FLAGS = 9,
+	};
 
-	struct unk_1453E1068
+	struct PhysicsFXEffectSolveContacts
 	{
-		int numUnk;
-		unk_1453E1188* unk;
-	}; assert_sizeof(unk_1453E1068, 16);
+		float friction;
+		float restitution;
+	};
+
+	struct PhysicsFXEffectIntegrate
+	{
+		float linearDamping;
+		float maxLinearVelocity;
+		float angularDamping;
+		float maxAngularVelocity;
+	};
+
+	struct PhysicsFXEffectCollisionFlags
+	{
+		bool unknown0;
+		bool unknown1;
+		bool particleCollisions;
+	};
+
+	union PhysicsFXEffectData
+	{
+		PhysicsFXEffectSolveContacts solveContacts;
+		PhysicsFXEffectIntegrate integrate;
+		PhysicsFXEffectCollisionFlags collisionFlags;
+		char __pad0[64];
+	};
+
+	struct PhysicsFXEffect
+	{
+		PhysicsFXEffectType type;
+		PhysicsFXEffectData u;
+	}; assert_sizeof(PhysicsFXEffect, 68);
 
 	struct PhysicsFXPipeline
 	{
 		const char* name;
-		char __pad0[8];
-		unk_1453E1068 unk;
+		float unknown8;
+		int maxParticles;
+		int numEffects;
+		PhysicsFXEffect* effects;
 	}; assert_sizeof(PhysicsFXPipeline, 0x20);
 
 	struct PhysicsFXShape
 	{
 		const char* name;
-		unsigned int size;
-		vec3_t* vecs;
+		unsigned int numPoints;
+		vec3_t* points;
 	}; assert_sizeof(PhysicsFXShape, 0x18);
 
 	union XAnimIndices
@@ -2331,6 +2365,14 @@ namespace zonetool::iw7
 		float literal[4];
 	}; assert_sizeof(MaterialConstantDef, 32);
 
+	enum MaterialGeometryType : std::uint8_t
+	{
+		MTL_TYPE_EFFECT_FLARE = 0,
+		MTL_TYPE_EFFECT_MESH = 71,
+		MTL_TYPE_EFFECT_TRAIL = 72,
+		MTL_TYPE_EFFECT_QUAD = 73,
+	};
+
 	enum MaterialGameFlags : std::uint8_t
 	{
 		MTL_GAMEFLAG_DECAL = 0x1,
@@ -2391,6 +2433,8 @@ namespace zonetool::iw7
 		GFXS1_STENCIL_FRONT_ENABLE = 0x40,
 		GFXS1_STENCIL_BACK_ENABLE = 0x80,
 		GFXS1_STENCIL_MASK = 0xC0,
+		GFXS1_STENCIL_DECAL = 0xE00E0000, // stock lit decals
+		GFXS1_STENCIL_OPAQUE = 0xE49E4900, // stock lit opaque
 	};
 
 	enum GfxRasterizerStateBits : std::uint8_t
@@ -2588,7 +2632,13 @@ namespace zonetool::iw7
 		STREAM_SRC_TEXCOORD_0 = 0x2,
 		STREAM_SRC_NORMAL = 0x3,
 		STREAM_SRC_TANGENT = 0x4,
+		STREAM_SRC_LIGHTMAP_COORDS = 0x5,
 		STREAM_SRC_TEXCOORD_1 = 0x6,
+		STREAM_SRC_TEXCOORD_2 = 0x7,
+		STREAM_SRC_NORMAL_TRANSFORM_0 = 0xE,
+		STREAM_SRC_NORMAL_TRANSFORM_1 = 0xF,
+		STREAM_SRC_NORMAL_TRANSFORM_2 = 0x10,
+		STREAM_SRC_NORMAL_TRANSFORM_3 = 0x11,
 		STREAM_SRC_SELF_VISIBILITY = 0x18,
 		STREAM_SRC_PROBE_INDICES = 0x19,
 		STREAM_SRC_PROBE_WEIGHTS = 0x1A,
@@ -2600,8 +2650,15 @@ namespace zonetool::iw7
 		STREAM_DST_NORMAL = 0x1,
 		STREAM_DST_COLOR_0 = 0x2,
 		STREAM_DST_TEXCOORD_0 = 0x8,
+		STREAM_DST_TEXCOORD_1 = 0x9,
 		STREAM_DST_TEXCOORD_2 = 0xA,
 		STREAM_DST_TEXCOORD_3 = 0xB,
+		STREAM_DST_TEXCOORD_4 = 0xC,
+		STREAM_DST_TEXCOORD_5 = 0xD,
+		STREAM_DST_TEXCOORD_6 = 0xE,
+		STREAM_DST_TEXCOORD_7 = 0xF,
+		STREAM_DST_TEXCOORD_8 = 0x10,
+		STREAM_DST_TEXCOORD_9 = 0x11,
 	};
 
 	struct MaterialStreamRouting
@@ -2672,13 +2729,22 @@ namespace zonetool::iw7
 		PASS_RESOURCE_PER_OBJECT_BUFFER = 0x2,
 		PASS_RESOURCE_STABLE_BUFFER = 0x4,
 		PASS_RESOURCE_MATERIAL_BUFFER = 0x8,
+		PASS_RESOURCE_LIGHTS = 0x20,
+		PASS_RESOURCE_MODEL_PROBES = 0x100,
 		PASS_RESOURCE_INSTANCED = 0x1000,
+		PASS_RESOURCE_INSTANCED_LIGHTING = 0x4000,
+		PASS_RESOURCE_REFLECTION_PROBES = 0xE00000,
+		PASS_RESOURCE_EFFECT_QUADS = 0x8000000,
+		PASS_RESOURCE_LIGHT_TILES = 0x10000000,
+		PASS_RESOURCE_LIGHT_CLUSTERS = 0x20000000,
+		PASS_RESOURCE_LIGHT_Z_BINS = 0x40000000,
 	};
 
 	enum MaterialPassVertexFormat : std::uint8_t
 	{
 		PASS_VERTEX_FORMAT_WORLD = 0,
 		PASS_VERTEX_FORMAT_MODEL = 2,
+		PASS_VERTEX_FORMAT_EFFECT_QUAD = 3,
 		PASS_VERTEX_FORMAT_MODEL_LIT = 5,
 	};
 
@@ -4080,6 +4146,7 @@ namespace zonetool::iw7
 
 	enum hknpShapeDispatchType : std::uint8_t
 	{
+		HKNP_SHAPE_DISPATCH_CONVEX = 0x1,
 		HKNP_SHAPE_DISPATCH_COMPOSITE = 0x2,
 	};
 
@@ -4219,6 +4286,29 @@ namespace zonetool::iw7
 		char padding[36];
 	}; assert_sizeof(hknpShapeInstance, 0x80);
 
+	struct hkcdDynamicTreeNode
+	{
+		float min[3];
+		unsigned short parent;
+		unsigned short unknown14;
+		float max[3];
+		unsigned short children[2]; // a leaf has 0 and the instance index
+	}; assert_sizeof(hkcdDynamicTreeNode, 32);
+
+	struct hknpDynamicCompoundShapeData
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[4];
+		hkArray<hkcdDynamicTreeNode> nodes;
+		int firstFreeNode;
+		char __pad1[4];
+		int numLeaves;
+		char __pad2[4];
+		int root;
+		char __pad3[4];
+	}; assert_sizeof(hknpDynamicCompoundShapeData, 56);
+
 	struct hknpDynamicCompoundShape
 	{
 		void* vtable;
@@ -4350,6 +4440,36 @@ namespace zonetool::iw7
 		hknpConvexPolytopeShapeConnectivity* connectivity;
 	}; assert_sizeof(hknpConvexPolytopeShape, 0x58);
 
+	enum ConvexPrimitiveFlags
+	{
+		CONVEX_PRIMITIVE_SMALL_VERTICES = 0x10,
+		CONVEX_PRIMITIVE_RADIUS = 0x40,
+	};
+
+	struct hknpCapsuleShape
+	{
+		hknpConvexPolytopeShape polytope;
+		char __pad0[8];
+		hkVector4 a;
+		hkVector4 b;
+	}; assert_sizeof(hknpCapsuleShape, 0x80);
+
+	struct hknpSphereShape
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[4];
+		hknpShapeFlags flags;
+		unsigned char numShapeKeyBits;
+		hknpShapeDispatchType dispatchType;
+		float convexRadius;
+		unsigned long long userData;
+		hkRefCountedProperties* properties;
+		char __pad1[8];
+		hkRelArray<hkVector4> vertices;
+		char __pad2[12];
+	}; assert_sizeof(hknpSphereShape, 0x40);
+
 	struct hknpMotionCinfo
 	{
 		unsigned short motionPropertiesId;
@@ -4364,6 +4484,12 @@ namespace zonetool::iw7
 		hkVector4 angularVelocity;
 	}; assert_sizeof(hknpMotionCinfo, 0x60);
 
+	enum hknpMotionType : std::uint8_t
+	{
+		HKNP_MOTION_TYPE_DYNAMIC = 0x0,
+		HKNP_MOTION_TYPE_KEYFRAMED = 0x1,
+	};
+
 	struct hknpBodyCinfo
 	{
 		void* shape;
@@ -4371,9 +4497,11 @@ namespace zonetool::iw7
 		unsigned int collisionFilterInfo;
 		unsigned short materialId;
 		unsigned char qualityId;
-		char __pad0[13];
-		const char* name;
+		char __pad0[5];
 		unsigned long long userData;
+		const char* name;
+		hknpMotionType motionType;
+		char __pad2[7];
 		hkVector4 position;
 		hkVector4 orientation;
 		hkVector4 linearVelocity;
@@ -4388,6 +4516,203 @@ namespace zonetool::iw7
 		char __pad1[8];
 	}; assert_sizeof(hknpBodyCinfo, 0xA0);
 
+	enum hknpBodyIdValue : std::uint32_t
+	{
+		HKNP_BODY_ID_WORLD = 0x7FFFFFFF,
+	};
+
+	struct hknpConstraintCinfo
+	{
+		void* constraintData;
+		unsigned int bodyA;
+		unsigned int bodyB;
+		unsigned int flags;
+		const char* name;
+	}; assert_sizeof(hknpConstraintCinfo, 32);
+
+	struct hkpSetLocalTransformsConstraintAtom
+	{
+		unsigned short type;
+		char __pad0[14];
+		hkVector4 transformA[4];
+		hkVector4 transformB[4];
+	}; assert_sizeof(hkpSetLocalTransformsConstraintAtom, 0x90);
+
+	struct hkpSetupStabilizationAtom
+	{
+		unsigned short type;
+		bool enabled;
+		float maxLinImpulse;
+		float maxAngImpulse;
+		float maxAngle;
+	}; assert_sizeof(hkpSetupStabilizationAtom, 16);
+
+	struct hkpAngMotorConstraintAtom
+	{
+		unsigned short type;
+		bool isEnabled;
+		unsigned char motorAxis;
+		short initializedOffset;
+		short previousTargetAngleOffset;
+		void* motor;
+		float targetAngle;
+		short correspondingAngLimitSolverResultOffset;
+		char __pad0[8];
+	}; assert_sizeof(hkpAngMotorConstraintAtom, 32);
+
+	struct hkpAngFrictionConstraintAtom
+	{
+		unsigned short type;
+		unsigned char isEnabled;
+		unsigned char firstFrictionAxis;
+		unsigned char numFrictionAxes;
+		float maxFrictionTorque;
+		char __pad0[4];
+	}; assert_sizeof(hkpAngFrictionConstraintAtom, 16);
+
+	struct hkpAngLimitConstraintAtom
+	{
+		unsigned short type;
+		unsigned char isEnabled;
+		unsigned char limitAxis;
+		unsigned char cosineAxis;
+		float minAngle;
+		float maxAngle;
+		float angularLimitsTauFactor;
+		float angularLimitsDampFactor;
+		char __pad0[8];
+	}; assert_sizeof(hkpAngLimitConstraintAtom, 32);
+
+	struct hkp2dAngConstraintAtom
+	{
+		unsigned short type;
+		unsigned char freeRotationAxis;
+		char __pad0[13];
+	}; assert_sizeof(hkp2dAngConstraintAtom, 16);
+
+	struct hkpBallSocketConstraintAtom
+	{
+		unsigned short type;
+		unsigned char solvingMethod;
+		unsigned char bodiesToNotify;
+		unsigned char velocityStabilizationFactor;
+		bool enableLinearImpulseLimit;
+		float breachImpulse;
+		float inertiaStabilizationFactor;
+	}; assert_sizeof(hkpBallSocketConstraintAtom, 16);
+
+	struct hkpHingeConstraintData
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[12];
+		unsigned long long userData;
+		hkpSetLocalTransformsConstraintAtom transforms;
+		hkpSetupStabilizationAtom setupStabilization;
+		hkp2dAngConstraintAtom ang2d;
+		hkpBallSocketConstraintAtom ballSocket;
+	}; assert_sizeof(hkpHingeConstraintData, 224);
+
+	struct hkpLimitedHingeConstraintData
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[12];
+		unsigned long long userData;
+		hkpSetLocalTransformsConstraintAtom transforms;
+		hkpSetupStabilizationAtom setupStabilization;
+		hkpAngMotorConstraintAtom angMotor;
+		hkpAngFrictionConstraintAtom angFriction;
+		hkpAngLimitConstraintAtom angLimit;
+		hkp2dAngConstraintAtom ang2d;
+		hkpBallSocketConstraintAtom ballSocket;
+	}; assert_sizeof(hkpLimitedHingeConstraintData, 304);
+
+	struct hkpSetLocalTranslationsConstraintAtom
+	{
+		unsigned short type;
+		char __pad0[14];
+		hkVector4 translationA;
+		hkVector4 translationB;
+	}; assert_sizeof(hkpSetLocalTranslationsConstraintAtom, 48);
+
+	struct hkpStiffSpringConstraintAtom
+	{
+		unsigned short type;
+		char __pad0[14];
+		float length;
+		float maxLength;
+		float springConstant;
+		float springDamping;
+	}; assert_sizeof(hkpStiffSpringConstraintAtom, 32);
+
+	struct hkpStiffSpringConstraintData
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[12];
+		unsigned long long userData;
+		hkpSetLocalTranslationsConstraintAtom pivots;
+		hkpSetupStabilizationAtom setupStabilization;
+		hkpStiffSpringConstraintAtom spring;
+	}; assert_sizeof(hkpStiffSpringConstraintData, 128);
+
+	struct hkpRagdollMotorConstraintAtom
+	{
+		unsigned short type;
+		bool isEnabled;
+		short initializedOffset;
+		short previousTargetAnglesOffset;
+		char __pad0[8];
+		hkVector4 target_bRca[3];
+		void* motors[3];
+		char __pad1[8];
+	}; assert_sizeof(hkpRagdollMotorConstraintAtom, 96);
+
+	struct hkpTwistLimitConstraintAtom
+	{
+		unsigned short type;
+		unsigned char isEnabled;
+		unsigned char twistAxis;
+		unsigned char refAxis;
+		float minAngle;
+		float maxAngle;
+		float angularLimitsTauFactor;
+		float angularLimitsDampFactor;
+		char __pad0[8];
+	}; assert_sizeof(hkpTwistLimitConstraintAtom, 32);
+
+	struct hkpConeLimitConstraintAtom
+	{
+		unsigned short type;
+		unsigned char isEnabled;
+		unsigned char twistAxisInA;
+		unsigned char refAxisInB;
+		unsigned char angleMeasurementMode;
+		unsigned short memOffsetToAngleOffset;
+		float minAngle;
+		float maxAngle;
+		float angularLimitsTauFactor;
+		float angularLimitsDampFactor;
+		char __pad0[8];
+	}; assert_sizeof(hkpConeLimitConstraintAtom, 32);
+
+	struct hkpRagdollConstraintData
+	{
+		void* vtable;
+		unsigned int memSizeAndRefCount;
+		char __pad0[12];
+		unsigned long long userData;
+		hkpSetLocalTransformsConstraintAtom transforms;
+		hkpSetupStabilizationAtom setupStabilization;
+		hkpRagdollMotorConstraintAtom ragdollMotors;
+		hkpAngFrictionConstraintAtom angFriction;
+		hkpTwistLimitConstraintAtom twistLimit;
+		hkpConeLimitConstraintAtom coneLimit;
+		hkpConeLimitConstraintAtom planesLimit;
+		hkpBallSocketConstraintAtom ballSocket;
+	}; assert_sizeof(hkpRagdollConstraintData, 416);
+
 	struct hknpPhysicsSystemData
 	{
 		void* vtable;
@@ -4397,10 +4722,23 @@ namespace zonetool::iw7
 		hkArray<void> motionProperties;
 		hkArray<hknpMotionCinfo> motionCinfos;
 		hkArray<hknpBodyCinfo> bodyCinfos;
-		hkArray<void> constraintCinfos;
+		hkArray<hknpConstraintCinfo> constraintCinfos;
 		hkArray<void*> referencedObjects;
 		const char* name;
 	}; assert_sizeof(hknpPhysicsSystemData, 0x78);
+
+	struct HavokPhysicsXModelCollisionTagData
+	{
+		unsigned int surfaceFlags;
+		unsigned int collisionFilterInfo;
+	}; assert_sizeof(HavokPhysicsXModelCollisionTagData, 8);
+
+	struct HavokPhysicsXModelLOD
+	{
+		hkArray<void*> shapes;
+		hkArray<const char*> bodyNames;
+		hkArray<HavokPhysicsXModelCollisionTagData> shapeTagData;
+	}; assert_sizeof(HavokPhysicsXModelLOD, 48);
 
 	struct HavokPhysicsAsset
 	{
@@ -9638,7 +9976,8 @@ namespace zonetool::iw7
 
 	struct ParticleModuleInitCloud : ParticleModule
 	{
-		unsigned int m_pad[2];
+		unsigned int m_sparkBuffer;
+		unsigned int m_pointCountShift; // 1024 >> shift
 		ParticleCurveDef curves[2];
 	}; assert_sizeof(ParticleModuleInitCloud, 48);
 
@@ -11634,9 +11973,6 @@ namespace zonetool::iw7
 	{
 		ScriptableEventBaseDef* base;
 		XModel* model;
-		char hudOutlineColor;
-		bool hudOutlineActive;
-		bool hudOutlineFill;
 		bool neverMoves;
 		bool dynamicSimulation;
 		bool activatePhysics;
@@ -11760,16 +12096,14 @@ namespace zonetool::iw7
 		FxCombinedDef effectDef;
 		float loopRate;
 		bool oneshotLooping;
-		unsigned short eventStreamBufferOffsetClient;
+		unsigned int eventStreamBufferOffsetClient;
 		bool allowMissingTag;
 		bool useRootOnMissingTag;
-		bool allowNearestVehicleVelocity;
 		bool isViewmodel;
 		bool killOnExit;
 		bool useDynamicScriptedBeamLength;
 		int beamBoneAxis;
 		float beamLength;
-		char __pad0[8];
 	}; assert_sizeof(ScriptableEventPFXDef, 104);
 
 	struct ScriptableEventSoundDef
@@ -11959,20 +12293,19 @@ namespace zonetool::iw7
 
 	enum Scriptable_TeamFilter
 	{
-		Scriptable_Team_Filter_All = 0x0,
-		Scriptable_Team_Filter_Bad = 0x1,
-		Scriptable_Team_Filter_Axis = 0x2,
-		Scriptable_Team_Filter_Allies = 0x3,
-		Scriptable_Team_Filter_Three = 0x4,
-		Scriptable_Team_Filter_Neutral = 0x5,
-		Scriptable_Team_Filter_Dead = 0x6,
-		Scriptable_Team_Filter_My_Team = 0x7,
-		Scriptable_Team_Filter_Enemy_Team = 0x8,
-		Scriptable_Team_Filter_All_But_My_Team = 0x9,
-		Scriptable_Team_Filter_All_But_Enemy_Team = 0xA,
-		Scriptable_Team_Filter_Enemy_Team_And_Me = 0xB,
-		Scriptable_Team_Filter_Just_Me = 0xC,
-		Scriptable_Team_Filter_Count = 0xD,
+		Scriptable_Team_Filter_Bad = 0x0,
+		Scriptable_Team_Filter_Axis = 0x1,
+		Scriptable_Team_Filter_Allies = 0x2,
+		Scriptable_Team_Filter_Three = 0x3,
+		Scriptable_Team_Filter_Neutral = 0x4,
+		Scriptable_Team_Filter_Dead = 0x5,
+		Scriptable_Team_Filter_My_Team = 0x6,
+		Scriptable_Team_Filter_Enemy_Team = 0x7,
+		Scriptable_Team_Filter_All_But_My_Team = 0x8,
+		Scriptable_Team_Filter_All_But_Enemy_Team = 0x9,
+		Scriptable_Team_Filter_Enemy_Team_And_Me = 0xA,
+		Scriptable_Team_Filter_Just_Me = 0xB,
+		Scriptable_Team_Filter_Count = 0xC,
 	};
 
 	struct ScriptableEventTeamSelectorDef

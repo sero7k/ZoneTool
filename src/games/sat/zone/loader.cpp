@@ -862,6 +862,10 @@ namespace zonetool::sat
 				built_script_strings.emplace_back(value);
 			}
 		}
+		else if (key == script_string_key("") && built_plain_script_strings.emplace().second)
+		{
+			built_script_strings.emplace_back();
+		}
 
 		const auto low = static_cast<std::uint32_t>(key);
 		const auto high = static_cast<std::uint32_t>(key >> 32);

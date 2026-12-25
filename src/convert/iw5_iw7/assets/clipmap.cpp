@@ -158,12 +158,9 @@ namespace zonetool::iw5::converter::iw7
 				model_event->type = zonetool::iw7::Scriptable_EventType_Model;
 				model_event->data.model.base = &model_event->base;
 				model_event->data.model.model = model;
-				model_event->data.model.dynamicSimulation = false;
-				model_event->data.model.activatePhysics = false;
-				model_event->data.model.hudOutlineColor = 0;
-				model_event->data.model.hudOutlineActive = true;
-				model_event->data.model.hudOutlineFill = false;
 				model_event->data.model.neverMoves = false;
+				model_event->data.model.dynamicSimulation = true;
+				model_event->data.model.activatePhysics = false;
 
 				const auto dead_state = &part->states[1];
 				dead_state->base.name = allocator.duplicate_string("dead");
@@ -183,10 +180,7 @@ namespace zonetool::iw5::converter::iw7
 				hide_event->type = zonetool::iw7::Scriptable_EventType_Model;
 				hide_event->data.model.base = &hide_event->base;
 				hide_event->data.model.model = nullptr;
-				hide_event->data.model.hudOutlineColor = 1;
-				hide_event->data.model.hudOutlineActive = false;
-				hide_event->data.model.hudOutlineFill = false;
-				hide_event->data.model.neverMoves = false;
+				hide_event->data.model.neverMoves = true;
 				hide_event->data.model.dynamicSimulation = false;
 				hide_event->data.model.activatePhysics = false;
 

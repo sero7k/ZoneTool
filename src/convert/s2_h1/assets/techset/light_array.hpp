@@ -1,6 +1,6 @@
 #pragma once
 
-#include "program_analysis.hpp"
+#include <formats/dxbc_analysis.hpp>
 #include "slots.hpp"
 
 namespace zonetool::s2::converter::h1::techset
@@ -37,5 +37,5 @@ namespace zonetool::s2::converter::h1::techset
 
 	const std::vector<light_array_const>& light_array_object_consts(light_source_t source);
 
-	light_array_result feed_light_array(alys::shader::shader_object& shader, instruction_list& instructions, const light_array_request& request);
+	light_array_result feed_light_array(alys::shader::shader_object& shader, dxbc::instruction_list& instructions, const light_array_request& request);
 }

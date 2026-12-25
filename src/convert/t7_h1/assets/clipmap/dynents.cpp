@@ -4,6 +4,7 @@
 #include "../effects.hpp"
 #include "../xmodel.hpp"
 #include "../xmodel/collision.hpp"
+#include "../xmodel/surface_states.hpp"
 
 #include <t7_iw7/assets/xmodel.hpp>
 
@@ -80,7 +81,7 @@ namespace zonetool::t7::converter::h1::clipmap
 			return false;
 		}
 
-		return std::ranges::none_of(stage::xmodel::lod_meshes(model), [](const auto& lod) { return stage::xmodel_mesh::skinned(lod.first); });
+		return std::ranges::none_of(stage::xmodel::lod_meshes(model), [](const auto& lod) { return stage::xmodel_mesh::skinned(lod.first) && xmodel::surface_states::is_skinned(lod.first); });
 	}
 
 	std::vector<const DynEntityDef*> native_dynents(const map_source& source)

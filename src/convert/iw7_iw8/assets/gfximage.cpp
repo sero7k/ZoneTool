@@ -188,11 +188,6 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			}
 		}
 
-		std::uint8_t from_squared_gamma(const int value)
-		{
-			return linear_to_srgb(value / 255.0f * value / 255.0f);
-		}
-
 		std::optional<DirectX::ScratchImage> read_source(const GfxImage* asset)
 		{
 			const auto loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, asset->name));
@@ -313,6 +308,193 @@ namespace zonetool::iw7::converter::iw8::gfximage
 				}
 			}
 
+			return result;
+		}
+
+		target::GfxPixelFormat get_native_format(const DXGI_FORMAT format, const bool srgb)
+		{
+			switch (DirectX::MakeLinear(format))
+			{
+			case DXGI_FORMAT_R32G32B32A32_UINT:
+				return target::GFX_PF_R32G32B32A32_UINT;
+			case DXGI_FORMAT_R8_UNORM:
+				return target::GFX_PF_R8;
+			case DXGI_FORMAT_R8G8_UNORM:
+				return target::GFX_PF_R8G8;
+			case DXGI_FORMAT_R8G8B8A8_UNORM:
+				return srgb ? target::GFX_PF_R8G8B8A8_SRGB : target::GFX_PF_R8G8B8A8;
+			case DXGI_FORMAT_R16_UNORM:
+				return target::GFX_PF_R16;
+			case DXGI_FORMAT_R16G16_UNORM:
+				return target::GFX_PF_R16G16;
+			case DXGI_FORMAT_R16G16B16A16_UNORM:
+				return target::GFX_PF_R16G16B16A16;
+			case DXGI_FORMAT_R16_FLOAT:
+				return target::GFX_PF_R16F;
+			case DXGI_FORMAT_R16G16_FLOAT:
+				return target::GFX_PF_R16G16F;
+			case DXGI_FORMAT_R16G16B16A16_FLOAT:
+				return target::GFX_PF_R16G16B16A16F;
+			case DXGI_FORMAT_R11G11B10_FLOAT:
+				return target::GFX_PF_R11G11B10F;
+			case DXGI_FORMAT_R9G9B9E5_SHAREDEXP:
+				return target::GFX_PF_R9G9B9E5_SHAREDEXP;
+			case DXGI_FORMAT_R10G10B10A2_UNORM:
+				return target::GFX_PF_R10G10B10A2;
+			case DXGI_FORMAT_BC1_UNORM:
+				return srgb ? target::GFX_PF_BC1_SRGB : target::GFX_PF_BC1;
+			case DXGI_FORMAT_BC2_UNORM:
+				return srgb ? target::GFX_PF_BC2_SRGB : target::GFX_PF_BC2;
+			case DXGI_FORMAT_BC3_UNORM:
+				return srgb ? target::GFX_PF_BC3_SRGB : target::GFX_PF_BC3;
+			case DXGI_FORMAT_BC4_UNORM:
+				return target::GFX_PF_BC4;
+			case DXGI_FORMAT_BC5_UNORM:
+				return target::GFX_PF_BC5;
+			case DXGI_FORMAT_BC5_SNORM:
+				return target::GFX_PF_BC5S;
+			case DXGI_FORMAT_BC6H_UF16:
+				return target::GFX_PF_BC6H;
+			case DXGI_FORMAT_BC6H_SF16:
+				return target::GFX_PF_BC6HS;
+			case DXGI_FORMAT_BC7_UNORM:
+				return srgb ? target::GFX_PF_BC7_SRGB : target::GFX_PF_BC7;
+			default:
+				return target::GFX_PF_INVALID;
+			}
+		}
+
+		std::optional<DirectX::ScratchImage> encode(DirectX::ScratchImage source, const DXGI_FORMAT format)
+		{
+			if (source.GetMetadata().format == format)
+			{
+				return source;
+			}
+
+			DirectX::ScratchImage result;
+			const auto status = DirectX::IsCompressed(format)
+				? DirectX::Compress(source.GetImages(), source.GetImageCount(), source.GetMetadata(), format, DirectX::TEX_COMPRESS_PARALLEL | DirectX::TEX_COMPRESS_BC7_QUICK,
+					DirectX::TEX_THRESHOLD_DEFAULT, result)
+				: DirectX::Convert(source.GetImages(), source.GetImageCount(), source.GetMetadata(), format, DirectX::TEX_FILTER_DEFAULT,
+					DirectX::TEX_THRESHOLD_DEFAULT, result);
+			if (FAILED(status))
+			{
+				return {};
+			}
+
+			return result;
+		}
+
+		DirectX::ScratchImage add_missing_mips(DirectX::ScratchImage source) // the first level stays exact
+		{
+			const auto metadata = source.GetMetadata();
+			if (metadata.mipLevels != 1 || metadata.arraySize != 1 || metadata.depth != 1 || metadata.width <= 4 || metadata.height <= 4)
+			{
+				return source;
+			}
+
+			DirectX::ScratchImage top, mips;
+			if (FAILED(top.InitializeFromImage(*source.GetImage(0, 0, 0))))
+			{
+				return source;
+			}
+
+			const auto decoded = decode(std::move(top), DXGI_FORMAT_R32G32B32A32_FLOAT);
+			if (!decoded || FAILED(DirectX::GenerateMipMaps(*decoded->GetImage(0, 0, 0), DirectX::TEX_FILTER_BOX | DirectX::TEX_FILTER_FORCE_NON_WIC, 0, mips)))
+			{
+				return source;
+			}
+
+			auto result = encode(std::move(mips), metadata.format);
+			if (!result)
+			{
+				return source;
+			}
+
+			const auto* exact = source.GetImage(0, 0, 0);
+			std::memcpy(result->GetImage(0, 0, 0)->pixels, exact->pixels, exact->slicePitch);
+			return std::move(*result);
+		}
+
+		std::optional<DirectX::ScratchImage> resize_array_slice(const DirectX::ScratchImage& source, const DXGI_FORMAT format,
+			const std::size_t width, const std::size_t height)
+		{
+			DirectX::ScratchImage top, resized;
+			if (FAILED(top.InitializeFromImage(*source.GetImage(0, 0, 0))))
+			{
+				return {};
+			}
+
+			auto decoded = decode(std::move(top), DXGI_FORMAT_R32G32B32A32_FLOAT);
+			if (!decoded || FAILED(DirectX::Resize(*decoded->GetImage(0, 0, 0), width, height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized)))
+			{
+				return {};
+			}
+
+			return encode(std::move(resized), format);
+		}
+
+		std::uint32_t get_map_type_flags(const std::uint8_t map_type)
+		{
+			switch (map_type)
+			{
+			case MAPTYPE_CUBE:
+				return target::IMG_DISK_FLAG_MAPTYPE_CUBE;
+			case MAPTYPE_CUBE_ARRAY:
+				return target::IMG_DISK_FLAG_MAPTYPE_CUBE_ARRAY;
+			case MAPTYPE_3D:
+				return target::IMG_DISK_FLAG_MAPTYPE_3D;
+			default:
+				return target::IMG_DISK_FLAG_MAPTYPE_2D;
+			}
+		}
+
+		target::GfxImage* make_native_image(const std::string& name, const std::vector<DirectX::ScratchImage>& slices, const std::uint32_t flags,
+			const target::TextureSemantic semantic)
+		{
+			static utils::memory::allocator allocator;
+
+			const auto& metadata = slices.front().GetMetadata();
+			const auto format = get_native_format(metadata.format, (flags & target::IMG_DISK_FLAG_GAMMA_SRGB) != 0);
+			if (format == target::GFX_PF_INVALID)
+			{
+				ZONETOOL_WARNING("Image \"%s\" has no IW8 format for DXGI format %u", name.data(), static_cast<std::uint32_t>(metadata.format));
+				return nullptr;
+			}
+
+			std::string pixels;
+			for (auto level = 0u; level < metadata.mipLevels; level++)
+			{
+				for (const auto& slice : slices)
+				{
+					for (auto item = 0u; item < metadata.arraySize; item++)
+					{
+						for (auto depth = 0u; depth < std::max<std::size_t>(metadata.depth >> level, 1); depth++)
+						{
+							const auto* image = slice.GetImage(level, item, depth);
+							pixels.append(reinterpret_cast<const char*>(image->pixels), image->slicePitch);
+							pixels.resize((pixels.size() + 15) & ~15ull);
+						}
+					}
+				}
+			}
+
+			const auto cube = metadata.IsCubemap();
+			const auto result = allocator.allocate<target::GfxImage>();
+			result->name = allocator.duplicate_string(name);
+			result->format = format;
+			result->flags = static_cast<target::GfxImageFlags>(flags);
+			result->totalSize = static_cast<unsigned int>(pixels.size());
+			result->width = static_cast<unsigned short>(metadata.width);
+			result->height = static_cast<unsigned short>(metadata.height);
+			result->depth = static_cast<unsigned short>(metadata.depth);
+			result->numElements = static_cast<unsigned short>(cube ? metadata.arraySize / 6 : slices.size());
+			result->atlasInfo.atlasSize = {.rowCount = 1, .colCount = 1};
+			result->semantic = semantic;
+			result->category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+			result->levelCount = static_cast<unsigned char>(metadata.mipLevels);
+			result->pixels.residentData = allocator.allocate_array<char>(pixels.size());
+			std::memcpy(result->pixels.residentData, pixels.data(), pixels.size());
 			return result;
 		}
 
@@ -537,51 +719,6 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			return result;
 		}
 
-		std::array<float, 3> rotate_to_sky(const std::array<float, 3>& direction, const std::array<std::array<float, 3>, 3>& axis)
-		{
-			std::array<float, 3> result{};
-			for (auto i = 0u; i < result.size(); i++)
-			{
-				result[i] = direction[0] * axis[i][0] + direction[1] * axis[i][1] + direction[2] * axis[i][2];
-			}
-
-			return result;
-		}
-
-		std::optional<DirectX::ScratchImage> make_octahedron(const DirectX::ScratchImage& cube, const std::array<float, 3>& rotation_angles,
-			const std::array<float, 3>& color_scale)
-		{
-			const auto size = std::min<std::size_t>(2048, cube.GetMetadata().width * 2);
-
-			std::array<std::array<float, 3>, 3> axis{};
-			float right[3]{};
-			AngleVectors(rotation_angles.data(), axis[0].data(), right, axis[2].data());
-			axis[1] = {-right[0], -right[1], -right[2]};
-
-			DirectX::ScratchImage result;
-			if (FAILED(result.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, size, size, 1, 1)))
-			{
-				return {};
-			}
-
-			const auto& image = *result.GetImage(0, 0, 0);
-			for (auto row = 0u; row < size; row++)
-			{
-				auto* texel = reinterpret_cast<float*>(image.pixels + row * image.rowPitch);
-				for (auto column = 0u; column < size; column++, texel += 4)
-				{
-					const auto direction = get_octahedron_direction((column + 0.5f) / size, (row + 0.5f) / size);
-					const auto color = sample_cube(cube, 0, 0, rotate_to_sky(direction, axis));
-					texel[0] = std::max(color[0] * color_scale[0], 0.0f);
-					texel[1] = std::max(color[1] * color_scale[1], 0.0f);
-					texel[2] = std::max(color[2] * color_scale[2], 0.0f);
-					texel[3] = 1.0f;
-				}
-			}
-
-			return result;
-		}
-
 		std::array<float, 2> wrap_octahedron_border(float u, float v)
 		{
 			if (u < 0.0f || u > 1.0f)
@@ -637,9 +774,24 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			return sh;
 		}
 
-		float write_probe_octahedron(const DirectX::ScratchImage& cubes, const std::size_t cube_index, const DirectX::ScratchImage& result)
+		std::array<float, 4> get_luminance_sh(const GfxReflectionProbeSampleData* samples, const DirectX::ScratchImage& cubes, const std::size_t cube_index)
 		{
-			const auto luminance_sh = project_luminance_sh(cubes, cube_index); // TODO: own probe irradiance from stock mp_rust probe data only
+			if (samples)
+			{
+				const auto values = std::bit_cast<std::array<unsigned short, 16>>(samples[cube_index]);
+				if (half_float::half_to_float(values[0]) > 0.0f)
+				{
+					return {half_float::half_to_float(values[0]), half_float::half_to_float(values[1]),
+						half_float::half_to_float(values[2]), half_float::half_to_float(values[3])};
+				}
+			}
+
+			return project_luminance_sh(cubes, cube_index);
+		}
+
+		float write_probe_octahedron(const DirectX::ScratchImage& cubes, const std::size_t cube_index, const std::array<float, 4>& luminance_sh,
+			const DirectX::ScratchImage& result)
+		{
 			const auto cube_levels = cubes.GetMetadata().mipLevels;
 			const auto min_irradiance = std::max(0.282095f * luminance_sh[0] / 3.0f, 0.001f); // r_reflectionProbeNormalizeMax 3.0
 			auto luminance_sum = 0.0f;
@@ -720,34 +872,12 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			return asset->name[0] == '$' ? "iw7_"s + (asset->name + 1) : asset->name;
 		}
 
-		std::string get_tinted_name(const GfxImage* asset, const std::array<float, 3>& tint)
-		{
-			const auto name = get_output_name(asset);
-			if (tint == std::array{1.0f, 1.0f, 1.0f})
-			{
-				return name;
-			}
-
-			return std::format("{}_tint_{:x}_{:x}_{:x}", name, std::lround(tint[0] * 255.0f), std::lround(tint[1] * 255.0f), std::lround(tint[2] * 255.0f));
-		}
-
 		channel_tables make_identity_tables()
 		{
 			channel_tables tables{};
 			for (auto i = 0; i < 256; i++)
 			{
 				tables[0][i] = tables[1][i] = tables[2][i] = tables[3][i] = static_cast<std::uint8_t>(i);
-			}
-
-			return tables;
-		}
-
-		channel_tables make_inverted_tables()
-		{
-			channel_tables tables{};
-			for (auto i = 0; i < 256; i++)
-			{
-				tables[0][i] = tables[1][i] = tables[2][i] = tables[3][i] = static_cast<std::uint8_t>(255 - i);
 			}
 
 			return tables;
@@ -784,7 +914,7 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			return tables;
 		}
 
-		std::uint64_t get_fingerprint(const std::string_view kind, const std::initializer_list<const GfxImage*> sources)
+		std::uint64_t get_fingerprint(const std::string_view kind, const std::vector<const GfxImage*>& sources)
 		{
 			fingerprint result;
 			result.add_value(cache_revision::iw7_iw8_image).add(kind);
@@ -914,231 +1044,6 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		}
 	}
 
-	target::GfxImage* dump_color_specular(const GfxImage* asset, const std::array<float, 3>& tint)
-	{
-		const auto name = get_tinted_name(asset, tint);
-		return dump_once(name, get_fingerprint("color_specular_v2", {asset}), {.albedoMapScaleBias = 0xFF}, [&]
-		{
-			return convert(asset, name, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB | target::IMG_DISK_FLAG_AUTOMETALNESS,
-				target::TS_METALNESS_MAP, make_tinted_tables(asset, tint));
-		});
-	}
-
-	target::GfxImage* dump_color_specular(const GfxImage* color, const GfxImage* specular_gloss, const std::array<float, 3>& tint,
-		const bool premultiply_alpha)
-	{
-		const auto name = std::format("{}_{}_cs{}", get_tinted_name(color, tint), get_output_name(specular_gloss), premultiply_alpha ? "_premultiplied" : "");
-		const auto fingerprint = get_fingerprint(premultiply_alpha ? "color_specular_premultiplied" : "color_specular_2", {color, specular_gloss});
-		return dump_once(name, fingerprint, {.albedoMapScaleBias = 0xFF}, [&]() -> target::GfxImage*
-		{
-			const std::array sources{color, specular_gloss};
-			std::array<std::optional<DirectX::ScratchImage>, 2> pixels;
-			std::size_t width, height;
-			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0] || !pixels[1])
-			{
-				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
-				return nullptr;
-			}
-
-			DirectX::ScratchImage composed;
-			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-			{
-				return nullptr;
-			}
-
-			const auto color_linear = make_linear_table(color);
-			const auto specular_linear = make_linear_table(specular_gloss);
-			const auto get_luminance = [](const std::array<float, 3>& value)
-			{
-				return value[0] * 0.2126f + value[1] * 0.7152f + value[2] * 0.0722f;
-			};
-
-			const auto& image = *composed.GetImage(0, 0, 0);
-			for (auto row = 0u; row < height; row++)
-			{
-				for (auto column = 0u; column < width; column++)
-				{
-					const auto* color_texel = read_texel(pixels[0], row, column);
-					const auto* specular_texel = read_texel(pixels[1], row, column);
-
-					const auto coverage = premultiply_alpha ? color_texel[3] / 255.0f : 1.0f;
-					std::array<float, 3> diffuse{}, specular{}, albedo{};
-					for (auto channel = 0u; channel < 3; channel++)
-					{
-						diffuse[channel] = color_linear[color_texel[channel]] * tint[channel] * coverage;
-						specular[channel] = specular_linear[specular_texel[channel]];
-						albedo[channel] = std::max(diffuse[channel] + specular[channel] - 0.1f, 0.0f);
-					}
-
-					const auto specular_luminance = get_luminance(specular);
-					const auto albedo_luminance = get_luminance(albedo);
-					const auto metalness = specular_luminance > 0.1f && albedo_luminance > 0.0f
-						? std::min((specular_luminance - 0.1f) / albedo_luminance, 1.0f) : 0.0f;
-
-					auto* texel = image.pixels + row * image.rowPitch + column * 4;
-					for (auto channel = 0u; channel < 3; channel++)
-					{
-						texel[channel] = linear_to_srgb(metalness > 0.0f ? albedo[channel] : diffuse[channel]);
-					}
-
-					texel[3] = to_byte(metalness > 0.0f ? 0.1f + 0.9f * metalness : specular_luminance);
-				}
-			}
-
-			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB | target::IMG_DISK_FLAG_AUTOMETALNESS,
-				target::TS_METALNESS_MAP);
-		});
-	}
-
-	target::GfxImage* dump_color(const GfxImage* asset, const std::array<float, 3>& tint)
-	{
-		const auto name = get_tinted_name(asset, tint);
-		return dump_once(name, get_fingerprint("color_v2", {asset}), {.albedoMapScaleBias = 9}, [&]
-		{
-			return convert(asset, name, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP, make_tinted_tables(asset, tint));
-		});
-	}
-
-	target::GfxImage* dump_detail_color(const GfxImage* color, const GfxImage* detail, const bool mask_alpha,
-		const std::function<target::GfxImage*(const GfxImage*)>& dump)
-	{
-		auto pixels = read_pixels(color, DXGI_FORMAT_R8G8B8A8_UNORM);
-		const auto detail_pixels = read_pixels(detail, DXGI_FORMAT_R32G32B32A32_FLOAT);
-		if (!pixels || !detail_pixels || pixels->GetMetadata().dimension != DirectX::TEX_DIMENSION_TEXTURE2D || pixels->GetMetadata().arraySize != 1)
-		{
-			return dump(color);
-		}
-
-		const auto& detail_image = *detail_pixels->GetImage(0, 0, 0);
-		const auto texel_count = static_cast<float>(detail_image.width * detail_image.height);
-		std::array<float, 3> offset{-0.5f, -0.5f, -0.5f};
-		for (auto row = 0u; row < detail_image.height; row++)
-		{
-			const auto* texels = reinterpret_cast<const float*>(detail_image.pixels + row * detail_image.rowPitch);
-			for (auto column = 0u; column < detail_image.width; column++)
-			{
-				for (auto channel = 0u; channel < offset.size(); channel++)
-				{
-					offset[channel] += texels[column * 4 + channel] / texel_count;
-				}
-			}
-		}
-
-		const auto& image = *pixels->GetImage(0, 0, 0);
-		for (auto row = 0u; row < image.height; row++)
-		{
-			auto* texel = image.pixels + row * image.rowPitch;
-			for (auto column = 0u; column < image.width; column++, texel += 4)
-			{
-				const auto mask = mask_alpha ? texel[3] / 255.0f : 1.0f;
-				for (auto channel = 0u; channel < offset.size(); channel++)
-				{
-					texel[channel] = to_byte(texel[channel] / 255.0f + offset[channel] * mask);
-				}
-			}
-		}
-
-		const auto name = std::format("{}_{}", get_output_name(color), get_output_name(detail));
-		GfxImage baked{};
-		baked.name = name.data();
-		baked.imageFormat = DirectX::IsSRGB(static_cast<DXGI_FORMAT>(color->imageFormat)) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
-		baked.mapType = MAPTYPE_2D;
-		baked.semantic = TS_COLOR_MAP;
-		baked.width = static_cast<unsigned short>(image.width);
-		baked.height = static_cast<unsigned short>(image.height);
-		baked.depth = 1;
-		baked.numElements = 1;
-		baked.levelCount = 1;
-		baked.dataLen1 = static_cast<unsigned int>(image.slicePitch);
-		baked.dataLen2 = baked.dataLen1;
-		baked.pixelData = image.pixels;
-		return dump(&baked);
-	}
-
-	target::GfxImage* dump_color_premultiplied(const GfxImage* asset)
-	{
-		const auto name = get_output_name(asset) + "_premultiplied";
-		return dump_once(name, get_fingerprint("color_premultiplied", {asset}), {}, [&]() -> target::GfxImage*
-		{
-			const std::array sources{asset};
-			std::array<std::optional<DirectX::ScratchImage>, 1> pixels;
-			std::size_t width, height;
-			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0])
-			{
-				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
-				return nullptr;
-			}
-
-			DirectX::ScratchImage composed;
-			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-			{
-				return nullptr;
-			}
-
-			const auto linear = make_linear_table(asset);
-			const auto& image = *composed.GetImage(0, 0, 0);
-			for (auto row = 0u; row < height; row++)
-			{
-				for (auto column = 0u; column < width; column++)
-				{
-					const auto* source = read_texel(pixels[0], row, column);
-					auto* texel = image.pixels + row * image.rowPitch + column * 4;
-					for (auto channel = 0u; channel < 3; channel++)
-					{
-						texel[channel] = linear_to_srgb(linear[source[channel]] * source[3] / 255.0f);
-					}
-
-					texel[3] = source[3];
-				}
-			}
-
-			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
-		});
-	}
-
-	target::GfxImage* dump_masked_emissive(const GfxImage* color, const GfxImage* mask)
-	{
-		const auto name = std::format("{}_{}_emissive", get_output_name(color), get_output_name(mask));
-		return dump_once(name, get_fingerprint("masked_emissive", {color, mask}), {}, [&]() -> target::GfxImage*
-		{
-			const std::array sources{color, mask};
-			std::array<std::optional<DirectX::ScratchImage>, 2> pixels;
-			std::size_t width, height;
-			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0] || !pixels[1])
-			{
-				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
-				return nullptr;
-			}
-
-			DirectX::ScratchImage composed;
-			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-			{
-				return nullptr;
-			}
-
-			const auto linear_color = make_linear_table(color);
-			const auto linear_mask = make_linear_table(mask);
-			const auto& image = *composed.GetImage(0, 0, 0);
-			for (auto row = 0u; row < height; row++)
-			{
-				for (auto column = 0u; column < width; column++)
-				{
-					const auto* color_texel = read_texel(pixels[0], row, column);
-					const auto* mask_texel = read_texel(pixels[1], row, column);
-					auto* texel = image.pixels + row * image.rowPitch + column * 4;
-					for (auto channel = 0u; channel < 3; channel++)
-					{
-						texel[channel] = linear_to_srgb(linear_color[color_texel[channel]] * linear_mask[mask_texel[channel]]);
-					}
-
-					texel[3] = 255;
-				}
-			}
-
-			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
-		});
-	}
-
 	target::GfxImage* dump_decal_color(const GfxImage* asset)
 	{
 		const auto name = get_output_name(asset) + "&defaultspec";
@@ -1151,106 +1056,6 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_alpha(const GfxImage* asset)
-	{
-		const auto name = get_output_name(asset);
-		return dump_once(name, get_fingerprint("alpha_reveal_2", {asset}), {}, [&]() -> target::GfxImage*
-		{
-			const std::array sources{asset};
-			std::array<std::optional<DirectX::ScratchImage>, 1> pixels;
-			std::size_t width, height;
-			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0])
-			{
-				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
-				return nullptr;
-			}
-
-			DirectX::ScratchImage composed;
-			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-			{
-				return nullptr;
-			}
-
-			const auto& image = *composed.GetImage(0, 0, 0);
-			for (auto row = 0u; row < height; row++)
-			{
-				for (auto column = 0u; column < width; column++)
-				{
-					const auto* source = read_texel(pixels[0], row, column);
-					const auto alpha = source[1] ? source[0] : std::uint8_t(0); // revealParams.x >= 0 gives a reveal threshold of 0
-					std::memset(image.pixels + row * image.rowPitch + column * 4, alpha, 4);
-				}
-			}
-
-			return compress_composed(name, image, target::GFX_PF_BC7, 0, target::TS_2D);
-		});
-	}
-
-	target::GfxImage* dump_layer_mask(const GfxImage* asset)
-	{
-		const auto name = get_output_name(asset) + "_mask";
-		return dump_once(name, get_fingerprint("layer_mask", {asset}), {}, [&]
-		{
-			return convert(asset, name, target::GFX_PF_BC7, 0, target::TS_2D, make_identity_tables());
-		});
-	}
-
-	target::GfxImage* dump_layer_mask(const GfxImage* coverage, const GfxImage* reveal)
-	{
-		const auto name = std::format("{}_{}_mask", get_output_name(coverage), get_output_name(reveal));
-		return dump_once(name, get_fingerprint("layer_mask_2", {coverage, reveal}), {}, [&]() -> target::GfxImage*
-		{
-			const std::array sources{coverage, reveal};
-			std::array<std::optional<DirectX::ScratchImage>, 2> pixels;
-			std::size_t width, height;
-			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0] || !pixels[1])
-			{
-				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
-				return nullptr;
-			}
-
-			DirectX::ScratchImage composed;
-			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
-			{
-				return nullptr;
-			}
-
-			const auto& image = *composed.GetImage(0, 0, 0);
-			for (auto row = 0u; row < height; row++)
-			{
-				for (auto column = 0u; column < width; column++)
-				{
-					auto* texel = image.pixels + row * image.rowPitch + column * 4;
-					texel[0] = read_texel(pixels[0], row, column)[3];
-					texel[1] = read_texel(pixels[1], row, column)[0];
-					texel[2] = 0xFF;
-					texel[3] = 0xFF;
-				}
-			}
-
-			return compress_composed(name, image, target::GFX_PF_BC7, 0, target::TS_2D);
-		});
-	}
-
-	target::GfxImage* dump_2d(const GfxImage* asset)
-	{
-		const auto name = get_output_name(asset);
-		return dump_once(name, get_fingerprint("2d", {asset}), {}, [&]
-		{
-			return convert(asset, name, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_CLAMP_U
-				| target::IMG_DISK_FLAG_CLAMP_V | target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_2D, make_identity_tables());
-		});
-	}
-
-	target::GfxImage* dump_distortion(const GfxImage* asset)
-	{
-		const auto name = get_output_name(asset) + "_dist";
-		return dump_once(name, get_fingerprint("distortion", {asset}), {}, [&]
-		{
-			return convert(asset, name, target::GFX_PF_BC7, 0, target::TS_2D, make_identity_tables());
-		});
-	}
-
 	target::GfxImage* dump_opacity(const GfxImage* asset)
 	{
 		const auto name = get_output_name(asset) + "_opacity";
@@ -1260,52 +1065,107 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_transmission(const GfxImage* coverage, const bool coverage_in_alpha)
+	std::array<std::array<float, 3>, 3> get_sky_axis(const std::array<float, 3>& rotation_angles)
 	{
-		const auto name = get_output_name(coverage) + (coverage_in_alpha ? "_alpha_transmission" : "_transmission");
-		const auto channel = static_cast<std::uint8_t>(coverage_in_alpha ? 3 : 0);
-		return dump_once(name, get_fingerprint(coverage_in_alpha ? "alpha_transmission" : "transmission", {coverage}), {}, [&]
+		std::array<std::array<float, 3>, 3> axis{};
+		float right[3]{};
+		AngleVectors(rotation_angles.data(), axis[0].data(), right, axis[2].data());
+		axis[1] = {-right[0], -right[1], -right[2]};
+		return axis;
+	}
+
+	target::GfxImage* dump_native_sky(const GfxImage* asset) // R_MakeSRGBFormat (0x140E2A410)
+	{
+		return dump_native(asset, is_srgb_sky_format(asset->imageFormat));
+	}
+
+	target::GfxImage* dump_native(const GfxImage* asset, const bool force_srgb)
+	{
+		const auto name = get_output_name(asset) + (force_srgb ? "_native_srgb" : "_native");
+		return dump_once(name, get_fingerprint(force_srgb ? "native_srgb" : "native_v2", {asset}), {}, [&]() -> target::GfxImage*
 		{
-			return convert(coverage, name, target::GFX_PF_BC7, 0, target::TS_2D, make_inverted_tables(), {channel, channel, channel, channel});
+			const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, asset->name));
+			const auto* image = loaded ? loaded : asset;
+			std::vector<DirectX::ScratchImage> slices;
+			if (auto source = load_source(image))
+			{
+				slices.emplace_back(add_missing_mips(std::move(*source)));
+			}
+			else
+			{
+				ZONETOOL_WARNING("Cannot read image \"%s\"", asset->name);
+				return nullptr;
+			}
+
+			const auto srgb = force_srgb || DirectX::IsSRGB(static_cast<DXGI_FORMAT>(image->imageFormat)) ? target::IMG_DISK_FLAG_GAMMA_SRGB : target::IMG_FLAG_NONE;
+			return make_native_image(name, slices, srgb | get_map_type_flags(static_cast<std::uint8_t>(image->mapType)), srgb ? target::TS_COLOR_MAP : target::TS_FUNCTION);
 		});
 	}
 
-	target::GfxImage* dump_sky(const GfxImage* asset, const std::array<float, 3>& rotation_angles, const std::array<float, 3>& color_scale)
+	target::GfxImage* dump_native_array(const std::string& name, const std::vector<const GfxImage*>& slices)
 	{
-		const auto name = get_output_name(asset);
-		return dump_once(name, std::nullopt, {}, [&]() -> target::GfxImage*
+		return dump_once(name, get_fingerprint("native_array", slices), {}, [&]() -> target::GfxImage*
 		{
-			const auto cube = read_pixels(asset, DXGI_FORMAT_R32G32B32A32_FLOAT);
-			if (!cube)
+			std::vector<DirectX::ScratchImage> sources;
+			for (const auto* slice : slices)
 			{
-				return nullptr;
-			}
-
-			if (!cube->GetMetadata().IsCubemap())
-			{
-				ZONETOOL_WARNING("Sky image \"%s\" is not a cube map", asset->name);
-				return nullptr;
-			}
-
-			if (is_srgb_sky_format(asset->imageFormat))
-			{
-				for (auto face = 0u; face < 6; face++)
+				auto source = read_source(slice);
+				if (!source || source->GetMetadata().arraySize != 1)
 				{
-					decode_srgb_color(*cube->GetImage(0, face, 0));
+					ZONETOOL_WARNING("Cannot read image \"%s\"", slice->name);
+					return nullptr;
 				}
+
+				sources.emplace_back(std::move(*source));
 			}
 
-			const auto octahedron = make_octahedron(*cube, rotation_angles, color_scale);
-			const auto compressed = octahedron ? image_compress::compress(*octahedron, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT) : std::nullopt;
-			if (!compressed)
+			std::size_t width = 0;
+			std::size_t height = 0;
+			for (const auto& source : sources)
 			{
-				ZONETOOL_WARNING("Cannot compress image \"%s\"", asset->name);
+				width = std::max(width, source.GetMetadata().width);
+				height = std::max(height, source.GetMetadata().height);
+			}
+
+			const auto format = sources.front().GetMetadata().format;
+			for (auto& source : sources)
+			{
+				const auto& metadata = source.GetMetadata();
+				if (metadata.width == width && metadata.height == height && metadata.format == format && metadata.mipLevels == 1)
+				{
+					continue;
+				}
+
+				auto resized = resize_array_slice(source, format, width, height);
+				if (!resized)
+				{
+					ZONETOOL_WARNING("Cannot resize a slice of image \"%s\"", name.data());
+					return nullptr;
+				}
+
+				source = std::move(*resized);
+			}
+
+			return make_native_image(name, sources, target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_NOMIPMAPS | target::IMG_DISK_FLAG_MAPTYPE_ARRAY,
+				target::TS_FUNCTION);
+		});
+	}
+
+	target::GfxImage* dump_data(const std::string& name, std::vector<std::array<std::uint32_t, 4>> texels, const std::size_t width)
+	{
+		return dump_once(name, {}, {}, [&]() -> target::GfxImage*
+		{
+			const auto height = std::max<std::size_t>((texels.size() + width - 1) / width, 1);
+			texels.resize(width * height);
+			std::vector<DirectX::ScratchImage> slices(1);
+			if (height > D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION || FAILED(slices[0].Initialize2D(DXGI_FORMAT_R32G32B32A32_UINT, width, height, 1, 1)))
+			{
+				ZONETOOL_ERROR("Image \"%s\" has too many texels (%zu)", name.data(), texels.size());
 				return nullptr;
 			}
 
-			return make_image(name, *compressed, target::GFX_PF_BC6H,
-				target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_NOMIPMAPS | target::IMG_DISK_FLAG_CLAMP_U | target::IMG_DISK_FLAG_CLAMP_V | target::IMG_DISK_FLAG_OCTAHEDRON,
-				target::TS_FUNCTION);
+			std::memcpy(slices[0].GetPixels(), texels.data(), texels.size() * sizeof(texels[0]));
+			return make_native_image(name, slices, target::IMG_DISK_FLAG_NOPICMIP | target::IMG_DISK_FLAG_NOMIPMAPS | get_map_type_flags(MAPTYPE_2D), target::TS_FUNCTION);
 		});
 	}
 
@@ -1387,7 +1247,7 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		});
 	}
 
-	target::GfxImage* dump_reflection_probes(const GfxImage* asset, const std::size_t probe_count)
+	target::GfxImage* dump_reflection_probes(const GfxImage* asset, const GfxReflectionProbeSampleData* samples, const std::size_t probe_count)
 	{
 		return dump_once("*reflection_probe_array_octahedron", std::nullopt, {}, [&]() -> target::GfxImage*
 		{
@@ -1413,7 +1273,7 @@ namespace zonetool::iw7::converter::iw8::gfximage
 			auto luminance = 0.0f;
 			for (auto i = 0u; i < probe_count; i++)
 			{
-				luminance += write_probe_octahedron(*cubes, i, octahedrons);
+				luminance += write_probe_octahedron(*cubes, i, get_luminance_sh(samples, *cubes, i), octahedrons);
 			}
 
 			ZONETOOL_INFO("Image \"%s\": %zu reflection probes, mean luminance %.2f", asset->name, probe_count, luminance / probe_count);

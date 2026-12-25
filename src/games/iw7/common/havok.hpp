@@ -70,6 +70,18 @@ namespace zonetool::iw7
 					return offset;
 				}
 
+				template <typename T>
+				void add_relative_array(const std::size_t array_field, const std::vector<T>& elements)
+				{
+					const auto offset = this->append(elements.data(), elements.size() * sizeof(T));
+					const hkRelArray<T> array
+					{
+						static_cast<unsigned short>(elements.size()),
+						static_cast<unsigned short>(offset - array_field),
+					};
+					std::memcpy(this->data_.data() + array_field, &array, sizeof(array));
+				}
+
 				void add_string(std::size_t pointer_field, const std::string& text);
 				void add_pointer(std::size_t pointer_field, std::size_t target);
 				void add_object_pointer(std::size_t pointer_field, std::size_t object);

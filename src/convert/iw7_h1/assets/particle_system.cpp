@@ -675,9 +675,12 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 
 			const auto rate = std::max(emitter->particleSpawnRate.max, 0.001f);
-			elem->spawn.looping.intervalMsec = std::max(static_cast<int>(std::round(1000.0f / rate)), 1);
+			const auto mean_life = (emitter->particleLife.min + emitter->particleLife.max) * 0.5f;
+			const auto alive_interval = mean_life / static_cast<float>(std::max(emitter->particleCountMax, 1u)); // alive limit (sub_140D04530)
+			const auto interval = std::max(1.0f / rate, alive_interval);
+			elem->spawn.looping.intervalMsec = std::max(static_cast<int>(std::round(1000.0f * interval)), 1);
 			elem->spawn.looping.count = emitter->emitterLife.max > 0.0f
-				? std::max(static_cast<int>(std::round(emitter->emitterLife.max * rate)), 1)
+				? std::max(static_cast<int>(std::round(emitter->emitterLife.max / interval)), 1)
 				: 0x7FFFFFFF;
 		}
 

@@ -15,7 +15,6 @@ namespace zonetool::t10
 		xfile::fastfile file;
 		std::unique_ptr<zone_reader> reader;
 		std::vector<loaded_asset> assets;
-		std::vector<std::string> encrypted_script_strings;
 	};
 
 	struct asset_loader
@@ -36,6 +35,7 @@ namespace zonetool::t10
 	XFileBlock stream_block(XFileBlock block);
 
 	void* find_keyed_pointer(std::uint64_t key);
+	std::string decrypt_script_string(const char* string);
 	void read_script_string_key(zone_reader& reader, scr_string_t& field);
 	std::uint64_t script_string_key(std::string_view name);
 	void add_encrypted_script_strings(const std::vector<std::string>& strings);
@@ -110,5 +110,6 @@ namespace zonetool::t10
 
 	using load_stop = std::function<bool(const loaded_asset&)>;
 
-	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop = {});
+	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop = {}, std::string* failure = nullptr);
+	const std::set<std::pair<XAssetType, std::string>>& get_missing_references(const std::string& zone_name);
 }

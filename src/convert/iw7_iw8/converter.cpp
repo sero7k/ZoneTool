@@ -98,6 +98,12 @@ namespace zonetool::convert::iw7_iw8
 			case source::ASSET_TYPE_VFX:
 				target::vfx::dump(header_as<source::ParticleSystemDef>(header));
 				break;
+			case source::ASSET_TYPE_PHYSICS_FX_PIPELINE:
+				target::physics_fx::dump(header_as<source::PhysicsFXPipeline>(header));
+				break;
+			case source::ASSET_TYPE_PHYSICS_FX_SHAPE:
+				target::physics_fx::dump(header_as<source::PhysicsFXShape>(header));
+				break;
 			case source::ASSET_TYPE_XANIMPARTS:
 				target::xanim::dump(header_as<source::XAnimParts>(header));
 				break;
@@ -168,7 +174,6 @@ namespace zonetool::convert::iw7_iw8
 			zone_materials.clear();
 
 			zonetool::iw7::converter::iw8::netconststrings::dump_missing_level_strings();
-			zonetool::iw7::converter::iw8::material::dump_donor_techsets();
 			zonetool::iw7::converter::iw8::sound::dump_weapon_bank(zone_name);
 			zonetool::iw7::converter::iw8::write_csv(zone_name);
 		}

@@ -4,6 +4,7 @@
 #include "vfx.hpp"
 #include "lightdef.hpp"
 #include "material.hpp"
+#include "physics_fx.hpp"
 #include "xmodel.hpp"
 
 #include <iw8/assets/vfx.hpp>
@@ -141,6 +142,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 					}
 					break;
 				case PARTICLE_MODULE_INIT_MODEL:
+				case PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH:
 					if (asset.model)
 					{
 						converted.model = allocator.allocate<target::XModel>();
@@ -157,6 +159,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 					}
 					break;
 				case PARTICLE_MODULE_INIT_LIGHT_OMNI:
+				case PARTICLE_MODULE_INIT_LIGHT_SPOT:
 					if (asset.lightDef)
 					{
 						converted.lightDef = allocator.allocate<target::GfxLightDef>();
@@ -164,7 +167,26 @@ namespace zonetool::iw7::converter::iw8::vfx
 						lightdef::dump(asset.lightDef);
 					}
 					break;
+				case PARTICLE_MODULE_PHYSICS_LIGHT:
+					if (const auto pipeline = asset.physicsFXData.physicsFXPipeline)
+					{
+						converted.physicsFXData.physicsFXPipeline = allocator.allocate<target::PhysicsFXPipeline>();
+						converted.physicsFXData.physicsFXPipeline->name = pipeline->name;
+						physics_fx::dump(pipeline);
+					}
+					if (const auto shape = asset.physicsFXData.physicsFXShape)
+					{
+						converted.physicsFXData.physicsFXShape = allocator.allocate<target::PhysicsFXShape>();
+						converted.physicsFXData.physicsFXShape->name = shape->name;
+						physics_fx::dump(shape);
+					}
+					break;
+				case PARTICLE_MODULE_INIT_SOUND:
+					converted.sound = asset.sound;
+					break;
 				case PARTICLE_MODULE_INIT_RUNNER:
+				case PARTICLE_MODULE_TEST_AGE:
+				case PARTICLE_MODULE_TEST_BIRTH:
 				case PARTICLE_MODULE_TEST_DEATH:
 				case PARTICLE_MODULE_TEST_IMPACT:
 					converted.particleSystem = convert_child_system(asset.particleSystem, allocator);
@@ -220,6 +242,24 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return std::cbrt(pi * (outer * outer - inner * inner) * height);
 		}
 
+		float ellipsoid_volume_cube_root(const ParticleModuleInitSpawnShapeEllipsoid& ellipsoid)
+		{
+			const auto pi = std::numbers::pi_v<float>;
+			const auto& inner = ellipsoid.m_radiusMin.v;
+			const auto& outer = ellipsoid.m_radiusMax.v;
+
+			if (ellipsoid.m_spawnFlags & PARTICLE_SPAWN_ONLY_ON_SURFACE)
+			{
+				const auto p = 1.6075f; // Thomsen surface approximation
+				const auto x = std::pow(outer[0], p);
+				const auto y = std::pow(outer[1], p);
+				const auto z = std::pow(outer[2], p);
+				return std::cbrt(4.0f * pi * std::pow((x * y + x * z + y * z) / 3.0f, 1.0f / p));
+			}
+
+			return std::cbrt(4.0f / 3.0f * pi * std::abs(outer[0] * outer[1] * outer[2] - inner[0] * inner[1] * inner[2]));
+		}
+
 		template <typename T, typename S>
 		void convert_spawn_shape(const S& shape, T& result, const target::ParticleModuleType type)
 		{
@@ -249,7 +289,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return !(module.moduleData.moduleBase.m_flags & PARTICLE_MODULE_FLAG_DISABLED);
 		}
 
-		std::optional<target::ParticleModuleType> convert_module_data(const ParticleModuleDef& module, const bool lit, const bool emissive,
+		std::optional<target::ParticleModuleType> convert_module_data(const ParticleModuleDef& module,
 			target::ParticleModuleTypeDef& result, utils::memory::allocator& allocator)
 		{
 			const auto& data = module.moduleData;
@@ -285,6 +325,72 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.initAttributes.m_velocityMax = convert_float4(attributes.m_velocityMax);
 				return target::PARTICLE_MODULE_INIT_ATTRIBUTES;
 			}
+			case PARTICLE_MODULE_INIT_BEAM:
+			{
+				const auto& beam = data.initBeam;
+				auto& converted = result.initBeam;
+				converted.m_beamFlags = static_cast<target::ParticleModuleInitBeamFlags>(beam.m_beamFlags);
+				converted.m_splitDistance = beam.m_splitDistance;
+				converted.m_startPos = convert_float4(beam.m_startPos);
+				converted.m_endPos = convert_float4(beam.m_endPos);
+				converted.m_offset = convert_float4(beam.m_offset);
+				converted.m_curvePoint1 = convert_float4(beam.m_curvePoint1);
+				converted.m_curvePoint2 = convert_float4(beam.m_curvePoint2);
+				converted.m_scrollRateUV = beam.m_scrollRateUV;
+				converted.m_scrollRateSpiralGraph = beam.m_scrollRateSpiralGraph;
+				converted.m_spiralRepeatDistance = beam.m_spiralRepeatDistance;
+				convert_linked_assets(beam.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_BEAM;
+			}
+			case PARTICLE_MODULE_INIT_GEO_TRAIL:
+			{
+				const auto& trail = data.initGeoTrail;
+				auto& converted = result.initGeoTrail;
+				converted.m_numPointsMax = trail.m_numPointsMax;
+				converted.m_splitDistance = trail.m_splitDistance;
+				converted.m_splitAngle = trail.m_splitAngle;
+				converted.m_centerOffset = trail.m_centerOffset;
+				converted.m_numSheets = trail.m_numSheets;
+				converted.m_fadeInDistance = trail.m_fadeInDistance;
+				converted.m_fadeOutDistance = trail.m_fadeOutDistance;
+				converted.m_tileDistance = trail.m_tileDistance;
+				converted.m_tileOffset = convert_range(trail.m_tileOffset);
+				converted.m_scrollTime = trail.m_scrollTime;
+				converted.m_useLocalVelocity = trail.m_useLocalVelocity;
+				converted.m_useVerticalTexture = trail.m_useVerticalTexture;
+				converted.m_cameraFacing = trail.m_cameraFacing;
+				converted.m_fixLeadingEdge = trail.m_fixLeadingEdge;
+				converted.m_clampUVs = trail.m_clampUVs;
+				return target::PARTICLE_MODULE_INIT_GEO_TRAIL;
+			}
+			case PARTICLE_MODULE_INIT_LIGHT_SPOT:
+			{
+				const auto& spot = data.initLightSpot;
+				auto& converted = result.initLightSpot;
+				converted.m_fovOuter = spot.m_fovOuter;
+				converted.m_fovInner = spot.m_fovInner;
+				converted.m_bulbRadius = spot.m_bulbRadius;
+				converted.m_bulbLength = spot.m_bulbLength;
+				converted.m_distanceFalloff = 1.0f;
+				converted.m_fovCollimation = 1.5708f; // stock value
+				converted.m_brightness = spot.m_brightness;
+				converted.m_intensityUV = spot.m_intensityUV;
+				converted.m_intensityIR = spot.m_intensityIR;
+				converted.m_shadowSoftness = spot.m_shadowSoftness;
+				converted.m_shadowBias = spot.m_shadowBias;
+				converted.m_shadowArea = spot.m_shadowArea;
+				converted.m_shadowNearPlane = spot.m_shadowNearPlane;
+				converted.m_toneMappingScaleFactor = spot.m_toneMappingScaleFactor;
+				converted.m_disableVolumetric = spot.m_disableVolumetric;
+				converted.m_disableShadowMap = spot.m_disableShadowMap;
+				converted.m_disableDynamicShadows = spot.m_disableDynamicShadows;
+				converted.m_scriptScale = true;
+				convert_linked_assets(spot.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_LIGHT_SPOT;
+			}
+			case PARTICLE_MODULE_INIT_SOUND:
+				convert_linked_assets(data.initSound.m_linkedAssetList, module.moduleType, result.initSound.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_INIT_SOUND;
 			case PARTICLE_MODULE_INIT_CAMERA_OFFSET:
 				return target::PARTICLE_MODULE_INIT_CAMERA_OFFSET;
 			case PARTICLE_MODULE_INIT_FLARE:
@@ -341,29 +447,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 				for (auto i = 0; data.initMaterial.m_linkedAssetList.assetList && i < data.initMaterial.m_linkedAssetList.numAssets; i++)
 				{
 					const auto mat = data.initMaterial.m_linkedAssetList.assetList[i].material;
-					material::dump_sprite(mat, lit);
-					if (const auto falloff = material::get_falloff_parms(mat))
-					{
-						result.initMaterial.m_materialData.featureEnabledFlags |= 0x01;
-						result.initMaterial.m_materialData.falloffParms[2] = falloff->angle[0];
-						result.initMaterial.m_materialData.falloffParms[3] = falloff->angle[1];
-						std::memcpy(result.initMaterial.m_materialData.opaqueColor, falloff->opaque_color.data(),
-							sizeof(result.initMaterial.m_materialData.opaqueColor));
-						std::memcpy(result.initMaterial.m_materialData.transparentColor, falloff->transparent_color.data(),
-							sizeof(result.initMaterial.m_materialData.transparentColor));
-					}
-					if (const auto feather = material::get_zfeather_parms(mat))
-					{
-						result.initMaterial.m_materialData.featureEnabledFlags |= 0x10;
-						std::memcpy(result.initMaterial.m_materialData.featherParms0, feather->data(),
-							sizeof(result.initMaterial.m_materialData.featherParms0));
-					}
-					if (const auto eye_offset = material::get_eye_offset_parms(mat))
-					{
-						result.initMaterial.m_materialData.featureEnabledFlags |= 0x04;
-						std::memcpy(result.initMaterial.m_materialData.eyeOffsetParms, eye_offset->data(),
-							sizeof(result.initMaterial.m_materialData.eyeOffsetParms));
-					}
+					material::dump_effect(mat);
 				}
 				return target::PARTICLE_MODULE_INIT_MATERIAL;
 			}
@@ -466,6 +550,36 @@ namespace zonetool::iw7::converter::iw8::vfx
 				fill_constant_curves(converted.m_curves, allocator);
 				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_CYLINDER;
 			}
+			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID:
+			{
+				const auto& ellipsoid = data.initSpawnShapeEllipsoid;
+				auto& converted = result.initSpawnShapeEllipsoid;
+				convert_spawn_shape(ellipsoid, converted, target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID);
+				converted.m_volumeCubeRoot = ellipsoid_volume_cube_root(ellipsoid);
+				converted.m_offset = std::bit_cast<target::float4>(ellipsoid.m_pad);
+				converted.m_radiusMin = convert_float4(ellipsoid.m_radiusMin);
+				converted.m_radiusMax = convert_float4(ellipsoid.m_radiusMax);
+				fill_constant_curves(converted.m_curves, allocator);
+				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_ELLIPSOID;
+			}
+			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH:
+			{
+				const auto& mesh = data.initSpawnShapeMesh;
+				auto& converted = result.initSpawnShapeMesh;
+				convert_spawn_shape(mesh, converted, target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH);
+				converted.m_volumeCubeRoot = mesh.m_volumeCubeRoot;
+				converted.m_offset = converted.m_calculationOffset;
+				convert_linked_assets(mesh.m_linkedAssetList, module.moduleType, converted.m_linkedAssetList, allocator);
+				converted.m_numMeshAssets = mesh.m_meshAssetData ? mesh.m_numMeshAssets : 0;
+				converted.m_meshAssetData = allocator.allocate_array<target::ParticleSpawnMeshAssetDef>(converted.m_numMeshAssets);
+				for (auto i = 0u; i < converted.m_numMeshAssets; i++)
+				{
+					converted.m_meshAssetData[i].m_numVertsTotal = mesh.m_meshAssetData[i].m_numVertsTotal;
+					converted.m_meshAssetData[i].m_numTrisTotal = mesh.m_meshAssetData[i].m_numTrisTotal;
+				}
+				fill_constant_curves(converted.m_curves, allocator);
+				return target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_MESH;
+			}
 			case PARTICLE_MODULE_INIT_SPAWN_SHAPE_SPHERE:
 			{
 				const auto& sphere = data.initSpawnShapeSphere;
@@ -544,6 +658,11 @@ namespace zonetool::iw7::converter::iw8::vfx
 				converted.m_ignoreContentItem = ray_cast.m_ignoreContentItem;
 				return target::PARTICLE_MODULE_PHYSICS_RAY_CAST;
 			}
+			case PARTICLE_MODULE_PHYSICS_LIGHT:
+				result.physicsLight.m_ignoreEmitterOrientation = data.physicsLight.m_ignoreEmitterOrientation;
+				result.physicsLight.m_useSurfaceType = data.physicsLight.m_useSurfaceType;
+				convert_linked_assets(data.physicsLight.m_linkedAssetList, module.moduleType, result.physicsLight.m_linkedAssetList, allocator);
+				return target::PARTICLE_MODULE_PHYSICS_LIGHT;
 			case PARTICLE_MODULE_POSITION_GRAPH:
 				convert_curves(data.positionGraph.m_curves, result.positionGraph.m_curves, allocator);
 				return target::PARTICLE_MODULE_POSITION_GRAPH;
@@ -570,6 +689,13 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.velocityGraph.m_velocityBegin = convert_float4(data.velocityGraph.m_velocityBegin);
 				result.velocityGraph.m_velocityEnd = convert_float4(data.velocityGraph.m_velocityEnd);
 				return target::PARTICLE_MODULE_VELOCITY_GRAPH;
+			case PARTICLE_MODULE_TEST_AGE:
+				convert_test(data.testAge, module.moduleType, result.testAge, allocator);
+				result.testAge.m_age = data.testAge.m_age;
+				return target::PARTICLE_MODULE_TEST_AGE;
+			case PARTICLE_MODULE_TEST_BIRTH:
+				convert_test(data.testBirth, module.moduleType, result.testBirth, allocator);
+				return target::PARTICLE_MODULE_TEST_BIRTH;
 			case PARTICLE_MODULE_TEST_DEATH:
 				convert_test(data.testDeath, module.moduleType, result.testDeath, allocator);
 				return target::PARTICLE_MODULE_TEST_DEATH;
@@ -577,11 +703,6 @@ namespace zonetool::iw7::converter::iw8::vfx
 				convert_test(data.testImpact, module.moduleType, result.testImpact, allocator);
 				return target::PARTICLE_MODULE_TEST_IMPACT;
 			case PARTICLE_MODULE_EMISSIVE_GRAPH:
-				if (!emissive)
-				{
-					return {};
-				}
-
 				result.emissiveGraph.firstCurve = true;
 				fill_constant_curves(result.emissiveGraph.m_curves, allocator);
 				for (auto i = 0; i < 2; i++)
@@ -599,17 +720,22 @@ namespace zonetool::iw7::converter::iw8::vfx
 			}
 		}
 
-		void convert_group(const ParticleModuleGroupDef& group, const bool lit, const bool emissive, target::ParticleModuleGroupDef& result,
+		void convert_group(const ParticleModuleGroupDef& group, target::ParticleModuleGroupDef& result,
 			dropped_modules& dropped, utils::memory::allocator& allocator)
 		{
 			result.disabled = group.disabled;
-			result.moduleDefs = allocator.allocate_array<target::ParticleModuleDef>(group.moduleDefs ? group.numModules : 0);
+			result.moduleDefs = allocator.allocate_array<target::ParticleModuleDef>(group.moduleDefs ? group.numModules + 1 : 1); // spark module
 
 			for (auto i = 0; group.moduleDefs && i < group.numModules; i++)
 			{
 				const auto& module = group.moduleDefs[i];
+				if (module.moduleType == PARTICLE_MODULE_INIT_CLOUD) // see convert_spark_cloud
+				{
+					continue;
+				}
+
 				auto& converted = result.moduleDefs[result.numModules];
-				const auto type = convert_module_data(module, lit, emissive, converted.moduleData, allocator);
+				const auto type = convert_module_data(module, converted.moduleData, allocator);
 				if (!type)
 				{
 					dropped.insert(module.moduleType);
@@ -646,13 +772,13 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return type >= target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_FIRST && type <= target::PARTICLE_MODULE_INIT_SPAWN_SHAPE_LAST;
 		}
 
-		bool is_cloud_state(const ParticleStateDef& state)
-		{
-			return state.elementType == PARTICLE_ELEMENT_TYPE_CLOUD || state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD;
-		}
-
 		unsigned int convert_element_type(const unsigned int type)
 		{
+			if (type == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD)
+			{
+				return target::PARTICLE_ELEMENT_TYPE_TAIL;
+			}
+
 			return type < PARTICLE_ELEMENT_TYPE_CLOUD ? type : type - 2;
 		}
 
@@ -691,21 +817,6 @@ namespace zonetool::iw7::converter::iw8::vfx
 					}
 				}
 			}
-		}
-
-		target::ParticleCurveDef clone_curve(const target::ParticleCurveDef& curve, utils::memory::allocator& allocator)
-		{
-			target::ParticleCurveDef result{};
-			result.numControlPoints = curve.controlPoints ? curve.numControlPoints : 0;
-			result.scale = curve.scale;
-			result.controlPoints = allocator.allocate_array<target::ParticleCurveControlPointDef>(result.numControlPoints);
-
-			for (auto i = 0; i < result.numControlPoints; i++)
-			{
-				result.controlPoints[i] = curve.controlPoints[i];
-			}
-
-			return result;
 		}
 
 		void square_curve(target::ParticleCurveDef& curve)
@@ -763,191 +874,205 @@ namespace zonetool::iw7::converter::iw8::vfx
 			return false;
 		}
 
-		bool state_uses_additive_sprite(const ParticleStateDef& state)
+		void square_intensity(target::ParticleStateDef& state)
 		{
-			return state.elementType == PARTICLE_ELEMENT_TYPE_FLARE || uses_material(state, material::is_additive_sprite);
+			if (auto* intensity = find_module(state, target::PARTICLE_MODULE_INTENSITY_GRAPH))
+			{
+				square_curve(intensity->moduleData.intensityGraph.m_curves[0]);
+				square_curve(intensity->moduleData.intensityGraph.m_curves[1]);
+			}
 		}
 
-		bool is_sprite_element(const unsigned int type)
+		const ParticleModuleInitCloud* find_cloud(const ParticleStateDef& state)
 		{
-			return type == PARTICLE_ELEMENT_TYPE_BILLBOARD_SPRITE || type == PARTICLE_ELEMENT_TYPE_ORIENTED_SPRITE
-				|| type == PARTICLE_ELEMENT_TYPE_TAIL;
+			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
+			{
+				const auto& group = state.moduleGroupDefs[i];
+				for (auto j = 0; group.moduleDefs && j < group.numModules; j++)
+				{
+					if (group.moduleDefs[j].moduleType == PARTICLE_MODULE_INIT_CLOUD)
+					{
+						return &group.moduleDefs[j].moduleData.initCloud;
+					}
+				}
+			}
+
+			return nullptr;
 		}
 
-		float evaluate_curve(const target::ParticleCurveDef& curve, const float time)
+		unsigned int source_point_count(const ParticleModuleInitCloud& cloud)
+		{
+			return 1024u >> (cloud.m_pointCountShift & 3);
+		}
+
+		unsigned int spark_point_count(const ParticleModuleInitCloud& cloud)
+		{
+			return std::min(source_point_count(cloud), 256u); // 0x4000 effect quads per frame
+		}
+
+		float evaluate_curve(const ParticleCurveDef& curve, const float time)
 		{
 			if (!curve.controlPoints || curve.numControlPoints <= 0)
 			{
-				return curve.scale;
+				return 0.0f;
 			}
 
 			for (auto i = 1; i < curve.numControlPoints; i++)
 			{
 				const auto& start = curve.controlPoints[i - 1];
 				const auto& end = curve.controlPoints[i];
-				if (time <= end.time)
+				if (time <= end.time && end.time > start.time)
 				{
-					const auto length = end.time - start.time;
-					const auto fraction = length > 0.0f ? std::clamp((time - start.time) / length, 0.0f, 1.0f) : 1.0f;
-					return curve.scale * std::lerp(start.value, end.value, fraction);
+					return curve.scale * std::lerp(start.value, end.value, std::clamp((time - start.time) / (end.time - start.time), 0.0f, 1.0f));
 				}
 			}
 
 			return curve.scale * curve.controlPoints[curve.numControlPoints - 1].value;
 		}
 
-		void remove_alpha(target::ParticleCurveDef& emissive, const target::ParticleCurveDef& alpha)
+		struct cloud_expansion
 		{
-			for (auto i = 0; emissive.controlPoints && i < emissive.numControlPoints; i++)
+			std::vector<float> times;
+			std::vector<float> speeds; // one for each interval
+		};
+
+		cloud_expansion get_cloud_expansion(const ParticleModuleInitCloud& cloud, const float life)
+		{
+			const auto randomized = (cloud.m_flags & PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES) != 0;
+			std::set<float> times{0.0f, 1.0f};
+			for (auto i = 0; i < (randomized ? 2 : 1); i++)
 			{
-				auto& point = emissive.controlPoints[i];
-				point.value /= std::max(evaluate_curve(alpha, point.time), 1.0f / 255.0f);
+				const auto& curve = cloud.curves[i];
+				for (auto j = 0; curve.controlPoints && j < curve.numControlPoints; j++)
+				{
+					times.insert(std::clamp(curve.controlPoints[j].time, 0.0f, 1.0f));
+				}
 			}
+
+			const auto radius = [&](const float time)
+			{
+				const auto value = evaluate_curve(cloud.curves[0], time);
+				return randomized ? std::midpoint(value, evaluate_curve(cloud.curves[1], time)) : value;
+			};
+
+			cloud_expansion result{{times.begin(), times.end()}, {}};
+			for (auto i = 1u; i < result.times.size(); i++)
+			{
+				const auto start = result.times[i - 1];
+				const auto end = result.times[i];
+				result.speeds.emplace_back((radius(end) - radius(start)) / ((end - start) * life));
+			}
+
+			return result;
 		}
 
-		void set_emissive_colors(target::ParticleStateDef& state, target::ParticleModuleEmissiveGraph& eg, utils::memory::allocator& allocator)
+		target::ParticleCurveDef make_velocity_curve(const cloud_expansion& expansion, const float velocity, const float direction,
+			utils::memory::allocator& allocator)
 		{
-			if (const auto* color = find_module(state, target::PARTICLE_MODULE_COLOR_GRAPH))
+			target::ParticleCurveDef result{};
+			result.numControlPoints = static_cast<int>(expansion.speeds.size() * 2);
+			result.controlPoints = allocator.allocate_array<target::ParticleCurveControlPointDef>(result.numControlPoints);
+
+			for (const auto speed : expansion.speeds)
 			{
-				for (auto c = 0; c < 3; c++)
-				{
-					eg.m_curves[c] = clone_curve(color->moduleData.colorGraph.m_curves[c], allocator);
-					eg.m_curves[5 + c] = clone_curve(color->moduleData.colorGraph.m_curves[4 + c], allocator);
-				}
+				result.scale = std::max(result.scale, std::abs(velocity + direction * speed));
 			}
-			else if (const auto* lerp = find_module(state, target::PARTICLE_MODULE_COLOR_LERP))
+
+			for (auto i = 0; i < result.numControlPoints; i++)
 			{
-				for (auto c = 0; c < 3; c++)
-				{
-					eg.m_curves[c] = linear_curve(lerp->moduleData.colorLerp.m_colorBegin.v[c], lerp->moduleData.colorLerp.m_colorEnd.v[c], 1.0f, allocator);
-					eg.m_curves[5 + c] = linear_curve(lerp->moduleData.colorLerp.m_colorBegin.v[c], lerp->moduleData.colorLerp.m_colorEnd.v[c], 1.0f, allocator);
-				}
+				const auto interval = i / 2;
+				const auto start = expansion.times[interval];
+				const auto end = expansion.times[interval + 1];
+				auto& point = result.controlPoints[i];
+				point.time = i % 2 ? end : (i ? start + (end - start) * 0.001f : start);
+				point.value = result.scale > 0.0f ? (velocity + direction * expansion.speeds[interval]) / result.scale : 0.0f;
+				point.invTimeDelta = i ? 1.0f / (point.time - result.controlPoints[i - 1].time) : 0.0f;
 			}
-			else if (const auto* attrs = find_module(state, target::PARTICLE_MODULE_INIT_ATTRIBUTES))
-			{
-				for (auto c = 0; c < 3; c++)
-				{
-					eg.m_curves[c] = linear_curve(attrs->moduleData.initAttributes.m_colorMin.v[c], attrs->moduleData.initAttributes.m_colorMin.v[c], 1.0f, allocator);
-					eg.m_curves[5 + c] = linear_curve(attrs->moduleData.initAttributes.m_colorMax.v[c], attrs->moduleData.initAttributes.m_colorMax.v[c], 1.0f, allocator);
-				}
-			}
-			else
-			{
-				for (auto c = 0; c < 3; c++)
-				{
-					eg.m_curves[c] = linear_curve(1.0f, 1.0f, 1.0f, allocator);
-					eg.m_curves[5 + c] = linear_curve(1.0f, 1.0f, 1.0f, allocator);
-				}
-			}
+
+			return result;
 		}
 
-		void apply_emissive_mask(target::ParticleStateDef& state, utils::memory::allocator& allocator)
+		target::ParticleModuleDef& add_module(target::ParticleModuleGroupDef& group, const target::ParticleModuleType type)
 		{
-			auto* emissive = find_module(state, target::PARTICLE_MODULE_EMISSIVE_GRAPH);
-			if (!emissive)
-			{
-				return;
-			}
-
-			auto& eg = emissive->moduleData.emissiveGraph;
-			set_emissive_colors(state, eg, allocator);
-			if (const auto* color = find_module(state, target::PARTICLE_MODULE_COLOR_GRAPH))
-			{
-				remove_alpha(eg.m_curves[3], color->moduleData.colorGraph.m_curves[3]);
-				remove_alpha(eg.m_curves[8], color->moduleData.colorGraph.m_curves[7]);
-			}
+			auto& module = group.moduleDefs[group.numModules++];
+			module.moduleType = type;
+			module.moduleData.moduleBase.m_type[0] = static_cast<unsigned char>(type);
+			return module;
 		}
 
-		void synthesize_emissive_graph(target::ParticleStateDef& state, utils::memory::allocator& allocator)
+		void convert_spark_cloud(const ParticleModuleInitCloud& cloud, const float life, target::ParticleStateDef& result,
+			utils::memory::allocator& allocator)
 		{
-			target::ParticleModuleDef emissive_mod{};
-			emissive_mod.moduleType = target::PARTICLE_MODULE_EMISSIVE_GRAPH;
-			emissive_mod.moduleData.moduleBase.m_type[0] = static_cast<unsigned char>(target::PARTICLE_MODULE_EMISSIVE_GRAPH);
-			auto& eg = emissive_mod.moduleData.emissiveGraph;
-			eg.firstCurve = true;
-			set_emissive_colors(state, eg, allocator);
-
-			if (const auto* intensity = find_module(state, target::PARTICLE_MODULE_INTENSITY_GRAPH))
+			auto* attributes_module = find_module(result, target::PARTICLE_MODULE_INIT_ATTRIBUTES);
+			if (!attributes_module)
 			{
-				eg.m_curves[3] = clone_curve(intensity->moduleData.intensityGraph.m_curves[0], allocator);
-				eg.m_curves[8] = clone_curve(intensity->moduleData.intensityGraph.m_curves[1], allocator);
-				square_curve(eg.m_curves[3]);
-				square_curve(eg.m_curves[8]);
-			}
-			else
-			{
-				eg.m_curves[3] = linear_curve(1.0f, 1.0f, 1.0f, allocator);
-				eg.m_curves[8] = linear_curve(1.0f, 1.0f, 1.0f, allocator);
+				throw std::runtime_error("spark cloud has no attributes");
 			}
 
-			eg.m_curves[4] = linear_curve(1.0f, 1.0f, 0.0f, allocator);
-			eg.m_curves[9] = linear_curve(1.0f, 1.0f, 0.0f, allocator);
+			auto& attributes = attributes_module->moduleData.initAttributes;
+			const auto alpha_scale = static_cast<float>(source_point_count(cloud)) / static_cast<float>(spark_point_count(cloud));
+			attributes.m_colorMin.v[3] = std::min(attributes.m_colorMin.v[3] * alpha_scale, 1.0f);
+			attributes.m_colorMax.v[3] = std::min(attributes.m_colorMax.v[3] * alpha_scale, 1.0f);
 
-			auto& update_group = state.moduleGroupDefs[1];
-			auto replaced = false;
-			for (auto i = 0; i < update_group.numModules; i++)
+			const auto halve_size = [](target::float4& size) // IW7 clouds store the full size
 			{
-				if (update_group.moduleDefs[i].moduleType == target::PARTICLE_MODULE_INTENSITY_GRAPH)
+				size.v[0] *= 0.5f;
+				size.v[1] *= 0.5f;
+			};
+
+			halve_size(attributes.m_sizeMin);
+			halve_size(attributes.m_sizeMax);
+			if (auto* lerp = find_module(result, target::PARTICLE_MODULE_SIZE_LERP))
+			{
+				halve_size(lerp->moduleData.sizeLerp.m_sizeBegin);
+				halve_size(lerp->moduleData.sizeLerp.m_sizeEnd);
+			}
+
+			if (auto* graph = find_module(result, target::PARTICLE_MODULE_SIZE_GRAPH))
+			{
+				for (const auto index : {0, 1, 3, 4})
 				{
-					update_group.moduleDefs[i] = emissive_mod;
-					replaced = true;
-					break;
+					graph->moduleData.sizeGraph.m_curves[index].scale *= 0.5f;
 				}
+
+				halve_size(graph->moduleData.sizeGraph.m_sizeBegin);
+				halve_size(graph->moduleData.sizeGraph.m_sizeEnd);
 			}
 
-			if (!replaced)
+			auto& tail = add_module(result.moduleGroupDefs[0], target::PARTICLE_MODULE_INIT_TAIL).moduleData.initTail;
+			tail.m_tailLeading = true;
+			tail.m_scaleWithVelocity = true;
+
+			const auto expansion = get_cloud_expansion(cloud, life);
+			auto& graph = add_module(result.moduleGroupDefs[1], target::PARTICLE_MODULE_VELOCITY_GRAPH).moduleData.velocityGraph;
+			graph.m_flags = target::PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES;
+			for (auto axis = 0; axis < 3; axis++)
 			{
-				const auto count = update_group.numModules;
-				auto* modules = allocator.allocate_array<target::ParticleModuleDef>(count + 1);
-				if (count > 0 && update_group.moduleDefs)
-				{
-					std::memcpy(modules, update_group.moduleDefs, count * sizeof(target::ParticleModuleDef));
-				}
-				modules[count] = emissive_mod;
-				update_group.moduleDefs = modules;
-				update_group.numModules = count + 1;
+				graph.m_curves[axis] = make_velocity_curve(expansion, attributes.m_velocityMin.v[axis], -1.0f, allocator);
+				graph.m_curves[axis + 3] = make_velocity_curve(expansion, attributes.m_velocityMax.v[axis], 1.0f, allocator);
 			}
-
-			state.flags |= target::PARTICLE_STATE_DEF_FLAG_HAS_EMISSIVE;
-			state.flags &= ~static_cast<unsigned long long>(target::PARTICLE_STATE_DEF_FLAG_HAS_INTENSITY);
 		}
 
 		void convert_state(const ParticleStateDef& state, target::ParticleStateDef& result, dropped_modules& dropped,
 			utils::memory::allocator& allocator)
 		{
 			result.elementType = convert_element_type(state.elementType);
-			result.flags = convert_state_flags(state.flags);
+			result.flags = convert_state_flags(state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD
+				? state.flags | PARTICLE_STATE_DEF_FLAG_IS_SPRITE | PARTICLE_STATE_DEF_FLAG_HAS_VELOCITY_CURVE_LOCAL : state.flags);
 			result.moduleGroupDefs = allocator.allocate_array<target::ParticleModuleGroupDef>(3);
 
-			const auto emissive = uses_material(state, material::is_emissive_sprite);
 			for (auto i = 0; state.moduleGroupDefs && i < 3; i++)
 			{
-				convert_group(state.moduleGroupDefs[i], state.flags & PARTICLE_STATE_DEF_FLAG_GPU_LIGHTING, emissive, result.moduleGroupDefs[i], dropped, allocator);
+				convert_group(state.moduleGroupDefs[i], result.moduleGroupDefs[i], dropped, allocator);
 			}
 
-			if (state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_OMNI)
+			if (state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_OMNI || state.elementType == PARTICLE_ELEMENT_TYPE_LIGHT_SPOT)
 			{
 				scale_light_intensity(result, 1.0f / 56.0f); // stock iw7 / iw8 omni intensity
 			}
-			else if (state_uses_additive_sprite(state))
+			else if (uses_material(state, material::is_native_effect))
 			{
-				if (!has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_EMISSIVE_GRAPH; }))
-				{
-					synthesize_emissive_graph(result, allocator);
-				}
-			}
-			else if (is_sprite_element(state.elementType))
-			{
-				if (uses_material(state, material::is_masked_emissive_sprite))
-				{
-					apply_emissive_mask(result, allocator);
-				}
-
-				if (auto* intensity = find_module(result, target::PARTICLE_MODULE_INTENSITY_GRAPH))
-				{
-					square_curve(intensity->moduleData.intensityGraph.m_curves[0]);
-					square_curve(intensity->moduleData.intensityGraph.m_curves[1]);
-				}
+				square_intensity(result);
 			}
 
 			if (has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_SIZE_GRAPH; }))
@@ -960,7 +1085,7 @@ namespace zonetool::iw7::converter::iw8::vfx
 				result.flags &= ~static_cast<unsigned long long>(target::PARTICLE_STATE_DEF_FLAG_HAS_SPAWN_SHAPE);
 			}
 
-			if (!has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_INIT_SOUND; })) // TODO: convert the IW7 sound module
+			if (!has_module(result, [](const auto type) { return type == target::PARTICLE_MODULE_INIT_SOUND; }))
 			{
 				result.flags &= ~static_cast<unsigned long long>(target::PARTICLE_STATE_DEF_FLAG_PLAY_SOUNDS);
 			}
@@ -970,6 +1095,12 @@ namespace zonetool::iw7::converter::iw8::vfx
 		{
 			for (auto i = 0; i < emitter.numStates; i++)
 			{
+				const auto type = emitter.stateDefs[i].elementType;
+				if (type == target::PARTICLE_ELEMENT_TYPE_BEAM || type == target::PARTICLE_ELEMENT_TYPE_GEO_TRAIL)
+				{
+					return true;
+				}
+
 				if (emitter.stateDefs[i].flags & (target::PARTICLE_STATE_DEF_FLAG_HAS_EMISSIVE | target::PARTICLE_STATE_DEF_FLAG_HAS_INTENSITY
 					| target::PARTICLE_STATE_DEF_FLAG_HAS_LIGHTING_FRACTION))
 				{
@@ -1047,6 +1178,10 @@ namespace zonetool::iw7::converter::iw8::vfx
 			for (auto i = 0; i < result.numStates; i++)
 			{
 				convert_state(emitter.stateDefs[i], result.stateDefs[i], dropped, allocator);
+				if (const auto* cloud = find_cloud(emitter.stateDefs[i]))
+				{
+					convert_spark_cloud(*cloud, std::midpoint(emitter.particleLife.min, emitter.particleLife.max), result.stateDefs[i], allocator);
+				}
 			}
 
 			result.particleSpawnRate = convert_range(emitter.particleSpawnRate);
@@ -1054,6 +1189,16 @@ namespace zonetool::iw7::converter::iw8::vfx
 			result.particleDelay = convert_range(emitter.particleDelay);
 			result.particleCountMax = emitter.particleCountMax;
 			result.particleBurstCount = {emitter.particleBurstCount.min, emitter.particleBurstCount.max};
+			if (const auto* cloud = result.numStates ? find_cloud(emitter.stateDefs[0]) : nullptr)
+			{
+				const auto count = static_cast<int>(spark_point_count(*cloud));
+				result.particleSpawnRate.min *= static_cast<float>(count);
+				result.particleSpawnRate.max *= static_cast<float>(count);
+				result.particleCountMax *= count;
+				result.particleBurstCount.min *= count;
+				result.particleBurstCount.max *= count;
+			}
+
 			result.emitterLife = convert_range(emitter.emitterLife);
 			result.emitterDelay = convert_range(emitter.emitterDelay);
 			result.randomSeed = emitter.randomSeed;
@@ -1074,31 +1219,10 @@ namespace zonetool::iw7::converter::iw8::vfx
 			result.particleSpawnShapeRange = convert_range(emitter.particleSpawnShapeRange);
 		}
 
-		bool has_cloud_state(const ParticleEmitterDef& emitter)
+		template <typename Predicate>
+		bool any_state(const ParticleEmitterDef& emitter, Predicate&& predicate)
 		{
-			for (auto i = 0; emitter.stateDefs && i < emitter.numStates; i++)
-			{
-				if (is_cloud_state(emitter.stateDefs[i]))
-				{
-					return true;
-				}
-			}
-
-			return false;
-		}
-
-		bool has_unconverted_element(const ParticleEmitterDef& emitter) // TODO: convert the beam, geo trail and spot light modules
-		{
-			for (auto i = 0; emitter.stateDefs && i < emitter.numStates; i++)
-			{
-				const auto type = emitter.stateDefs[i].elementType;
-				if (type == PARTICLE_ELEMENT_TYPE_BEAM || type == PARTICLE_ELEMENT_TYPE_GEO_TRAIL || type == PARTICLE_ELEMENT_TYPE_LIGHT_SPOT)
-				{
-					return true;
-				}
-			}
-
-			return false;
+			return emitter.stateDefs && std::any_of(emitter.stateDefs, emitter.stateDefs + emitter.numStates, predicate);
 		}
 
 		target::ParticleSystemDef* convert(const ParticleSystemDef* asset, utils::memory::allocator& allocator)
@@ -1119,21 +1243,23 @@ namespace zonetool::iw7::converter::iw8::vfx
 
 			const auto num_emitters = asset->emitterDefs ? asset->numEmitters : 0;
 			std::vector<int> emitter_index(num_emitters, -1);
+
 			dropped_modules dropped;
 
 			result->emitterDefs = allocator.allocate_array<target::ParticleEmitterDef>(num_emitters);
 			for (auto i = 0; i < num_emitters; i++)
 			{
-				if (has_cloud_state(asset->emitterDefs[i]))
+				const auto& emitter = asset->emitterDefs[i];
+				if (any_state(emitter, [](const auto& state) { return state.elementType == PARTICLE_ELEMENT_TYPE_CLOUD; }))
 				{
 					ZONETOOL_WARNING("VFX \"%s\": emitter %d is a cloud emitter, IW8 has no cloud element, dropped", asset->name, i);
 					continue;
 				}
 
-				if (has_unconverted_element(asset->emitterDefs[i]))
+				if (any_state(emitter, [](const auto& state) { return state.elementType == PARTICLE_ELEMENT_TYPE_SPARK_CLOUD; }))
 				{
-					ZONETOOL_WARNING("VFX \"%s\": emitter %d has an element without an IW8 conversion, dropped", asset->name, i);
-					continue;
+					ZONETOOL_WARNING("VFX \"%s\": spark cloud emitter %d converted to %u sparks for each cloud", asset->name, i,
+						find_cloud(emitter.stateDefs[0]) ? spark_point_count(*find_cloud(emitter.stateDefs[0])) : 0);
 				}
 
 				emitter_index[i] = result->numEmitters;

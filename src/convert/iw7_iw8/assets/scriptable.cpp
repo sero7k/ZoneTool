@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "scriptable.hpp"
 #include "sound.hpp"
+#include "vfx.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
 
@@ -23,7 +24,13 @@ namespace zonetool::iw7::converter::iw8::scriptable
 			case Scriptable_EventType_Model:
 			case Scriptable_EventType_Wait:
 			case Scriptable_EventType_Sound:
+			case Scriptable_EventType_ApplyForce:
 				return true;
+			case Scriptable_EventType_PFX:
+				return !event.data.particleFX.effectDef.u.data || event.data.particleFX.effectDef.type == FX_COMBINED_VFX;
+			case Scriptable_EventType_TeamSelector:
+				return is_supported(event.data.teamSelector.eventsPass, event.data.teamSelector.eventPassCount)
+					&& is_supported(event.data.teamSelector.eventsFail, event.data.teamSelector.eventFailCount);
 			case Scriptable_EventType_StateChange:
 				return event.data.stateChange.partReference.type == type_1453E1C00; // TODO: other part reference types
 			case Scriptable_EventType_Animation:
@@ -54,7 +61,7 @@ namespace zonetool::iw7::converter::iw8::scriptable
 				for (auto j = 0u; j < part.numStates; j++)
 				{
 					const auto& state = part.states[j];
-					if (state.type != Scriptable_StateType_Simple && state.type != Scriptable_StateType_Scripted)
+					if (state.type != Scriptable_StateType_Simple && state.type != Scriptable_StateType_Scripted && state.type != Scriptable_StateType_Health)
 					{
 						return false;
 					}
@@ -113,21 +120,78 @@ namespace zonetool::iw7::converter::iw8::scriptable
 			return make_named<target::XAnimParts>(animation->name, allocator);
 		}
 
+		int convert_flags(const int flags)
+		{
+			return (flags & target::SCRIPTABLE_FLAG_ANIMATION) ? flags | target::SCRIPTABLE_FLAG_CLIENT_ANIMATION : flags;
+		}
+
+		target::Scriptable_TeamFilter convert_team_filter(const Scriptable_TeamFilter filter)
+		{
+			switch (filter)
+			{
+			case Scriptable_Team_Filter_Bad:
+				return target::Scriptable_Team_Filter_Bad;
+			case Scriptable_Team_Filter_Axis:
+				return target::Scriptable_Team_Filter_Axis;
+			case Scriptable_Team_Filter_Allies:
+				return target::Scriptable_Team_Filter_Allies;
+			case Scriptable_Team_Filter_Three:
+				return target::Scriptable_Team_Filter_Three;
+			case Scriptable_Team_Filter_Neutral:
+				return target::Scriptable_Team_Filter_Neutral;
+			case Scriptable_Team_Filter_Dead:
+				return target::Scriptable_Team_Filter_Dead;
+			case Scriptable_Team_Filter_My_Team:
+				return target::Scriptable_Team_Filter_My_Team;
+			case Scriptable_Team_Filter_Enemy_Team:
+				return target::Scriptable_Team_Filter_Enemy_Team;
+			case Scriptable_Team_Filter_All_But_My_Team:
+				return target::Scriptable_Team_Filter_All_But_My_Team;
+			case Scriptable_Team_Filter_All_But_Enemy_Team:
+				return target::Scriptable_Team_Filter_All_But_Enemy_Team;
+			case Scriptable_Team_Filter_Enemy_Team_And_Me:
+				return target::Scriptable_Team_Filter_Enemy_Team_And_Me;
+			case Scriptable_Team_Filter_Just_Me:
+				return target::Scriptable_Team_Filter_Just_Me;
+			default:
+				return target::Scriptable_Team_Filter_All;
+			}
+		}
+
+		target::ParticleSystemDef* convert_effect(const FxCombinedDef& effect, utils::memory::allocator& allocator)
+		{
+			if (!effect.u.vfx)
+			{
+				return nullptr;
+			}
+
+			vfx::dump(effect.u.vfx);
+			return make_named<target::ParticleSystemDef>(effect.u.vfx->name, allocator);
+		}
+
+		target::scr_string_t* convert_strings(const scr_string_t* strings, const unsigned int count, utils::memory::allocator& allocator)
+		{
+			if (!strings || !count)
+			{
+				return nullptr;
+			}
+
+			const auto result = allocator.allocate_array<target::scr_string_t>(count);
+			std::transform(strings, strings + count, result, [](const scr_string_t string) { return static_cast<target::scr_string_t>(string); });
+			return result;
+		}
+
 		target::ScriptableEventDef* convert_events(const ScriptableEventDef* events, unsigned int count, unsigned int part_flat_id,
 			utils::memory::allocator& allocator);
 
 		void convert_model_event(const ScriptableEventModelDef& event, target::ScriptableEventDef& result, utils::memory::allocator& allocator)
 		{
 			result.type = target::Scriptable_EventType_Model;
-			result.base.flags = 0x2; // TODO: stock model event value
 
 			auto& model = result.data.model;
 			model.base = &result.base;
 			model.dataType = target::SCRIPTABLE_MODEL_DATA_MODEL;
 			model.data.model = convert_model(event.model, allocator);
-			model.hudOutlineColor = event.hudOutlineColor;
-			model.hudOutlineActive = event.hudOutlineActive;
-			model.hudOutlineFill = event.hudOutlineFill;
 			model.neverMoves = event.neverMoves;
 			model.dynamicSimulation = event.dynamicSimulation;
 			model.activatePhysics = event.activatePhysics;
@@ -136,7 +200,6 @@ namespace zonetool::iw7::converter::iw8::scriptable
 		void convert_wait_event(const ScriptableEventWaitDef& event, target::ScriptableEventDef& result)
 		{
 			result.type = target::Scriptable_EventType_Wait;
-			result.base.flags = 0x200;
 
 			auto& wait = result.data.wait;
 			wait.base = &result.base;
@@ -165,7 +228,6 @@ namespace zonetool::iw7::converter::iw8::scriptable
 		void convert_state_change_event(const ScriptableEventStateChangeDef& event, target::ScriptableEventDef& result, const unsigned int part_flat_id)
 		{
 			result.type = target::Scriptable_EventType_StateChange;
-			result.base.flags = 0;
 
 			auto& state_change = result.data.stateChange;
 			state_change.base = &result.base;
@@ -177,7 +239,6 @@ namespace zonetool::iw7::converter::iw8::scriptable
 			utils::memory::allocator& allocator)
 		{
 			result.type = target::Scriptable_EventType_Animation;
-			result.base.flags = 0x10262; // TODO: stock animation event value
 
 			auto& animation = result.data.animation;
 			animation.base = &result.base;
@@ -198,6 +259,59 @@ namespace zonetool::iw7::converter::iw8::scriptable
 			animation.eventStreamBufferOffsetServer = event.eventStreamBufferOffsetServer;
 		}
 
+		void convert_effect_event(const ScriptableEventPFXDef& event, target::ScriptableEventDef& result, utils::memory::allocator& allocator)
+		{
+			result.type = target::Scriptable_EventType_PFX;
+
+			auto& effect = result.data.particleFX;
+			effect.base = &result.base;
+			effect.stateful = event.stateful;
+			effect.scrTagNames = convert_strings(event.scrTagNames, event.scrTagCount, allocator);
+			effect.scrTagCount = event.scrTagCount;
+			effect.scrEndTagNames = convert_strings(event.scrEndTagNames, event.scrEndTagCount, allocator);
+			effect.scrEndTagCount = event.scrEndTagCount;
+			effect.useTagAngles = event.useTagAngles;
+			effect.effectAlias = event.effectAlias;
+			effect.effectDef.particleSystemDef = convert_effect(event.effectDef, allocator);
+			effect.loopRate = event.loopRate;
+			effect.oneshotLooping = event.oneshotLooping;
+			effect.eventStreamBufferOffsetClient = static_cast<unsigned short>(event.eventStreamBufferOffsetClient);
+			effect.allowMissingTag = event.allowMissingTag;
+			effect.useRootOnMissingTag = event.useRootOnMissingTag;
+			effect.isViewmodel = event.isViewmodel;
+			effect.killOnExit = event.killOnExit;
+			effect.useDynamicScriptedBeamLength = event.useDynamicScriptedBeamLength;
+			effect.beamBoneAxis = event.beamBoneAxis;
+			effect.beamLength = event.beamLength;
+		}
+
+		void convert_team_selector_event(const ScriptableEventTeamSelectorDef& event, target::ScriptableEventDef& result, const unsigned int part_flat_id,
+			utils::memory::allocator& allocator)
+		{
+			result.type = target::Scriptable_EventType_TeamSelector;
+
+			auto& selector = result.data.teamSelector;
+			selector.base = &result.base;
+			selector.teamFilter = convert_team_filter(event.teamFilter);
+			selector.testLocalPlayer = event.testLocalPlayer;
+			selector.eventPassCount = event.eventPassCount;
+			selector.eventsPass = convert_events(event.eventsPass, event.eventPassCount, part_flat_id, allocator);
+			selector.eventFailCount = event.eventFailCount;
+			selector.eventsFail = convert_events(event.eventsFail, event.eventFailCount, part_flat_id, allocator);
+			selector.eventStreamBufferOffsetClient = event.eventStreamBufferOffsetClient;
+			selector.eventStreamBufferOffsetServer = event.eventStreamBufferOffsetServer;
+		}
+
+		void convert_apply_force_event(const ScriptableEventApplyForceDef& event, target::ScriptableEventDef& result)
+		{
+			result.type = target::Scriptable_EventType_ApplyForce;
+
+			auto& force = result.data.applyForce;
+			force.base = &result.base;
+			std::ranges::copy(event.forcePos, force.forcePos);
+			std::ranges::copy(event.forceVector, force.forceVector);
+		}
+
 		target::ScriptableEventDef* convert_events(const ScriptableEventDef* events, const unsigned int count, const unsigned int part_flat_id,
 			utils::memory::allocator& allocator)
 		{
@@ -211,6 +325,7 @@ namespace zonetool::iw7::converter::iw8::scriptable
 			{
 				const auto& event = events[i];
 				result[i].base.name = event.base.name;
+				result[i].base.flags = convert_flags(event.base.flags);
 
 				switch (event.type)
 				{
@@ -225,6 +340,15 @@ namespace zonetool::iw7::converter::iw8::scriptable
 					break;
 				case Scriptable_EventType_StateChange:
 					convert_state_change_event(event.data.stateChange, result[i], part_flat_id);
+					break;
+				case Scriptable_EventType_PFX:
+					convert_effect_event(event.data.particleFX, result[i], allocator);
+					break;
+				case Scriptable_EventType_TeamSelector:
+					convert_team_selector_event(event.data.teamSelector, result[i], part_flat_id, allocator);
+					break;
+				case Scriptable_EventType_ApplyForce:
+					convert_apply_force_event(event.data.applyForce, result[i]);
 					break;
 				default:
 					convert_animation_event(event.data.animation, result[i], part_flat_id, allocator);
@@ -249,7 +373,7 @@ namespace zonetool::iw7::converter::iw8::scriptable
 				const auto& state = states[i];
 				auto& converted = result[i];
 				converted.base.name = state.base.name;
-				converted.base.flags = 0x10262; // TODO: stock state value
+				converted.base.flags = convert_flags(state.base.flags);
 				converted.base.numEvents = state.base.numEvents;
 				converted.base.events = convert_events(state.base.events, state.base.numEvents, part_flat_id, allocator);
 
@@ -259,6 +383,25 @@ namespace zonetool::iw7::converter::iw8::scriptable
 					converted.data.scripted.base = &converted.base;
 					converted.data.scripted.script_id = state.data.scripted.script_id;
 					converted.data.scripted.scrScript_id = static_cast<target::scr_string_t>(state.data.scripted.scrScript_id);
+				}
+				else if (state.type == Scriptable_StateType_Health)
+				{
+					const auto& source = state.data.health;
+					auto& health = converted.data.health;
+					converted.type = target::Scriptable_StateType_Health;
+					health.base = &converted.base;
+					health.health = source.health;
+					health.validDamageCause = static_cast<target::Scriptable_DamageCause>(source.validDamageCause);
+					health.validAttackers = target::Scriptable_Attackers_All;
+					health.validAttackerTeams = target::Scriptable_Team_Filter_All;
+					health.minimumDamage = source.minimumDamage;
+					health.damagePropagationToParent = source.damagePropagationToParent;
+					health.damagePropagationToChild = source.damagePropagationToChild;
+					health.damagePropagationFromParent = source.damagePropagationFromParent;
+					health.damagePropagationFromChild = source.damagePropagationFromChild;
+					health.script_id = source.script_id;
+					health.scrScript_id = static_cast<target::scr_string_t>(source.scrScript_id);
+					health.localizeSplashDamage = source.localizeSplashDamage;
 				}
 				else
 				{
@@ -302,7 +445,7 @@ namespace zonetool::iw7::converter::iw8::scriptable
 				auto& converted = result[i];
 				converted.name = part.name;
 				converted.scrName = static_cast<target::scr_string_t>(part.scrName);
-				converted.flags = 0x10262; // TODO: stock part value
+				converted.flags = convert_flags(part.flags);
 				converted.flatId = part.flatId;
 				converted.serverInstanceFlatId = part.serverInstanceFlatId;
 				converted.serverControlledFlatId = part.serverControlledFlatId;
@@ -325,7 +468,7 @@ namespace zonetool::iw7::converter::iw8::scriptable
 		{
 			const auto result = allocator.allocate<target::ScriptableDef>();
 			result->name = asset->name;
-			result->flags = 0x410263; // TODO: stock def value
+			result->flags = convert_flags(asset->flags) | 0x400000; // TODO: stock def bit
 			result->numParts = asset->numParts;
 			result->parts = convert_parts(asset->parts, asset->numParts, allocator);
 			result->maxNumDynEntsRequired = asset->maxNumDynEntsRequired;

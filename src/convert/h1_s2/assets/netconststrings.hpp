@@ -11,5 +11,6 @@ namespace zonetool::h1::converter::s2::netconststrings
 
 	void dump(NetConstStrings* asset);
 	void add_level_strings();
+	void add_level_sound(const std::string& name);
 	void finish();
 }

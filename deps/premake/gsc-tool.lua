@@ -14,7 +14,10 @@ local engine_sources = {
 	s1 = "s1_pc",
 	s2 = "s2",
 	s4 = "s4",
+	t7 = "t7",
 }
+
+local treyarch_engines = {t7 = true}
 
 function gsc_tool.import()
 	links {"xsk-gsc-utils"}
@@ -22,11 +25,24 @@ function gsc_tool.import()
 		links {"xsk-gsc-common"}
 		local names = table.keys(gsc_tool.engines)
 		table.sort(names)
+		if gsc_tool.uses_treyarch_engine() then
+			links {"xsk-arc-common"}
+		end
 		for _, name in ipairs(names) do
 			links {"xsk-gsc-" .. name}
 		end
 	end
 	gsc_tool.includes()
+end
+
+function gsc_tool.uses_treyarch_engine()
+	for name in pairs(gsc_tool.engines) do
+		if treyarch_engines[name] then
+			return true
+		end
+	end
+
+	return false
 end
 
 function gsc_tool.use_engine(game)
@@ -48,6 +64,7 @@ end
 
 local function engine_project(name)
 	local engine = engine_sources[name]
+	local folder = treyarch_engines[name] and "arc" or "gsc"
 
 	project("xsk-gsc-" .. name)
 		kind "StaticLib"
@@ -59,9 +76,9 @@ local function engine_project(name)
 		filter {}
 
 		files {
-			path.join(gsc_tool.source, "include/xsk/gsc/engine/" .. engine .. ".hpp"),
-			path.join(gsc_tool.source, "src/gsc/engine/" .. engine .. ".cpp"),
-			path.join(gsc_tool.source, "src/gsc/engine/" .. engine .. "_*.cpp"),
+			path.join(gsc_tool.source, "include/xsk/" .. folder .. "/engine/" .. engine .. ".hpp"),
+			path.join(gsc_tool.source, "src/" .. folder .. "/engine/" .. engine .. ".cpp"),
+			path.join(gsc_tool.source, "src/" .. folder .. "/engine/" .. engine .. "_*.cpp"),
 		}
 
 		gsc_tool.includes()
@@ -102,6 +119,25 @@ function gsc_tool.project()
 		}
 
 		gsc_tool.includes()
+
+	if gsc_tool.uses_treyarch_engine() then
+		project "xsk-arc-common"
+			kind "StaticLib"
+			language "C++"
+			warnings "Off"
+
+			filter "action:vs*"
+				buildoptions "/Zc:__cplusplus"
+			filter {}
+
+			files {
+				path.join(gsc_tool.source, "src/arc/*.cpp"),
+				path.join(gsc_tool.source, "src/arc/common/*.cpp"),
+				path.join(gsc_tool.source, "include/xsk/arc/common/*.hpp"),
+			}
+
+			gsc_tool.includes()
+	end
 
 	local names = table.keys(gsc_tool.engines)
 	table.sort(names)

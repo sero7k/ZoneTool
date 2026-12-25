@@ -150,16 +150,6 @@ namespace zonetool::t7
 					return light.spot ? dot(sub(p, light.origin), light.axis) : length(sub(p, light.origin));
 				}
 
-				double cookie_level(const bo3_light& light, const double x, const double y) // 0x141C4BB20
-				{
-					const auto& config = *light.config;
-					const auto along_u = config.cookieScale[0] * x, along_v = config.cookieScale[1] * y;
-					const auto cos_angle = std::cos(config.cookieAngle), sin_angle = std::sin(config.cookieAngle);
-					const auto u = 0.5 * (along_u * cos_angle + along_v * sin_angle) + 0.5 + config.cookieOffset[0];
-					const auto v = 0.5 * (along_u * sin_angle - along_v * cos_angle) + 0.5 + config.cookieOffset[1];
-					return light_cookies::luminance_at(*light.cookie, u, v);
-				}
-
 				double bo3_level(const bo3_light& light, const vec3& p, const vec3& normal, const bool two_sided) // 0x141C4FB90 uploads the constants
 				{
 					const auto& config = *light.config;
@@ -188,7 +178,7 @@ namespace zonetool::t7
 						shape = cone_shape(light, std::abs(x), std::abs(y));
 						if (light.cookie && shape > 0.0)
 						{
-							shape *= cookie_level(light, x, y);
+							shape *= light_fit::cookie_level(config, *light.cookie, x, y);
 						}
 					}
 
@@ -572,6 +562,15 @@ namespace zonetool::t7
 					}
 					return out;
 				}
+			}
+
+			double cookie_level(const GfxConfig_Light& config, const light_cookies::slice& cookie, const double x, const double y) // 0x141C4BB20
+			{
+				const auto along_u = config.cookieScale[0] * x, along_v = config.cookieScale[1] * y;
+				const auto cos_angle = std::cos(config.cookieAngle), sin_angle = std::sin(config.cookieAngle);
+				const auto u = 0.5 * (along_u * cos_angle + along_v * sin_angle) + 0.5 + config.cookieOffset[0];
+				const auto v = 0.5 * (along_u * sin_angle - along_v * cos_angle) + 0.5 + config.cookieOffset[1];
+				return light_cookies::luminance_at(cookie, u, v);
 			}
 
 			double level_in_air(const GfxConfig_Light& config, const vec3& p)
