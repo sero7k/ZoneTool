@@ -67,21 +67,15 @@ namespace zonetool::t7::converter::h1::gfxworld
 			for (auto i = 0u; i < dpvs.smodelCount; i++)
 			{
 				const auto& inst = dpvs.smodelDrawInsts[i];
-				if (!inst.model || !inst.model->name || inst.hidden)
+				if (!inst.model || !inst.model->name || inst.hidden || inst.model->name[0] == '*')
 				{
-					hidden++;
+					(inst.hidden ? hidden : brush_models)++;
 					continue;
 				}
 
 				if (add_model_surfaces(build, inst))
 				{
 					joined++;
-					continue;
-				}
-
-				if (is_brush_model(inst.model))
-				{
-					brush_models++;
 					continue;
 				}
 
@@ -105,7 +99,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				build.models.emplace_back(model);
 			}
 
-			ZONETOOL_INFO("GfxWorld static models: %u large ones and brush models are world surfaces", joined);
+			ZONETOOL_INFO("GfxWorld static models: %u large ones are world surfaces", joined);
 			if (hidden || brush_models || posed)
 			{
 				ZONETOOL_WARNING("GfxWorld static models: %u hidden and %u brush models left out, %u posed ones drawn in their bind pose", hidden, brush_models, posed);
