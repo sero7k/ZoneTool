@@ -268,8 +268,7 @@ namespace zonetool::t7::converter::h1::sound::alias
 		target::SpeakerMap* make_speaker_map(const SndPan& pan, utils::memory::allocator& allocator)
 		{
 			auto* map = allocator.allocate<target::SpeakerMap>();
-			map->isDefault = true;
-			map->name = "";
+			map->name = allocator.duplicate_string(std::format("t7_{}", pan.name)); // isDefault is false in stock guns
 			for (auto inputs = 1; inputs <= 2; inputs++)
 			{
 				for (auto layout = 0; layout < 2; layout++)
