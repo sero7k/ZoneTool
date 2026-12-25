@@ -72,7 +72,13 @@ namespace zonetool::t7::converter::h1::gfxworld
 			std::ranges::stable_sort(models, [&](const placed_model& a, const placed_model& b)
 			{
 				const auto size_a = sizes.at(a.model), size_b = sizes.at(b.model);
-				return size_a != size_b ? size_a > size_b : std::string_view(a.model->name) < std::string_view(b.model->name);
+				if (size_a != size_b)
+				{
+					return size_a > size_b;
+				}
+
+				const std::string_view name_a = a.model->name, name_b = b.model->name;
+				return std::tie(name_a, a.light_env, a.reflection_probe) < std::tie(name_b, b.light_env, b.reflection_probe); // one batch (0x64DED0)
 			});
 		}
 
@@ -271,7 +277,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 					return a.brush_model < b.brush_model;
 				}
 
-				return !a.brush_model && std::tie(a.material, a.reflection_probe) < std::tie(b.material, b.reflection_probe);
+				return !a.brush_model && std::tie(a.material, a.lightmap, a.reflection_probe, a.light_env)
+					< std::tie(b.material, b.lightmap, b.reflection_probe, b.light_env); // joins draws (0x14059DAA0)
 			});
 
 			const auto static_count = std::ranges::count(build.surfaces, 0u, &world_surface::brush_model);
@@ -370,6 +377,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 			auto* world = build.world;
 			auto& dpvs = world->dpvs;
 			split_large_surfaces(build);
+			for (auto& surface : build.surfaces)
+			{
+				surface.light_env = surface.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, surface.lights);
+			}
+
 			sort_surfaces(build);
 			world->surfaceCount = static_cast<unsigned int>(build.surfaces.size());
 			dpvs.surfaces = build.allocator.allocate_array<target::GfxSurface>(world->surfaceCount);
@@ -384,7 +396,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.material = get_material(build, source.material, materials);
 				surface.laf.fields.lightmapIndex = source.lightmap;
 				surface.laf.fields.reflectionProbeIndex = source.reflection_probe;
-				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, source.lights);
+				surface.laf.fields.primaryLightEnvIndex = source.light_env;
 				if (source.casts_sun_shadow)
 				{
 					const auto sunlit_flag = source.is_sunlit ? target::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0 : 0;
@@ -407,6 +419,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 		void write_static_models(world_build& build)
 		{
+			for (auto& model : build.models)
+			{
+				model.light_env = find_light_env(build.source, model.lights);
+			}
+
+			order_static_models(build.models); // lights and probes are known now
 			auto& dpvs = build.world->dpvs;
 			dpvs.smodelCount = static_cast<unsigned int>(build.models.size());
 			dpvs.smodelInsts = build.allocator.allocate_array<target::GfxStaticModelInst>(dpvs.smodelCount);
@@ -435,7 +453,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto shadow_flag = source.casts_shadow ? 0 : target::STATIC_MODEL_FLAG_NO_CAST_SHADOW;
 				inst.flags = static_cast<unsigned short>(target::STATIC_MODEL_FLAG_SCALE_6 | source.lighting_flags | shadow_flag); // lod scale 1
 				inst.staticModelId = static_cast<unsigned short>(i);
-				inst.primaryLightEnvIndex = find_light_env(build.source, source.lights);
+				inst.primaryLightEnvIndex = source.light_env;
 				inst.reflectionProbeIndex = source.reflection_probe;
 				inst.sunShadowFlags = source.casts_shadow && source.is_sunlit ? 1 : 0; // 0x1405A7490
 			}
