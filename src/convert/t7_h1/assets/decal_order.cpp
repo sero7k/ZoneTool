@@ -2,7 +2,6 @@
 #include "decal_order.hpp"
 
 #include "material.hpp"
-#include "gfxworld/model_surfaces.hpp"
 
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
@@ -29,8 +28,9 @@ namespace zonetool::t7::converter::h1::decal_order
 		};
 
 		std::unordered_map<const Material*, bool> decals;
-		std::vector<decal_layer> layers; // in draw order
-		std::map<decal_layer, std::uint32_t> indices;
+		std::vector<decal_layer> layers; // of each world surface and of each model material, in draw order
+		std::map<decal_layer, std::uint32_t> indices; // of the models
+		std::map<std::size_t, std::uint32_t> surface_indices;
 		std::vector<bool> overlaps; // first layer * count + second layer
 		std::map<std::uint8_t, int, std::greater<>> ranks; // BO3 draws the highest layer first (0x141CA0442)
 		std::vector<int> layer_keys;
@@ -179,35 +179,46 @@ namespace zonetool::t7::converter::h1::decal_order
 
 		void find_layers(const std::vector<gfxworld::world_surface>& surfaces, const std::vector<const XModel*>& models)
 		{
-			std::set<decal_layer> found;
-			for (const auto& surface : surfaces)
+			using use = std::pair<decal_layer, std::optional<std::size_t>>; // layer, world surface
+			std::vector<use> uses;
+			for (std::size_t i = 0; i < surfaces.size(); i++)
 			{
-				if (is_decal(surface.source_material))
+				if (is_decal(surfaces[i].source_material))
 				{
-					found.emplace(surface.source_material, surface.decal_layer);
+					uses.emplace_back(decal_layer{surfaces[i].source_material, surfaces[i].decal_layer}, i);
 				}
 			}
 
+			std::set<decal_layer> model_layers;
 			for (const auto* model : models)
 			{
 				for (const auto* material : stage::xmodel::materials(model))
 				{
-					if (is_decal(material))
+					if (is_decal(material) && model_layers.insert(get_model_layer(material)).second)
 					{
-						found.insert(get_model_layer(material));
+						uses.emplace_back(get_model_layer(material), std::nullopt);
 					}
 				}
 			}
 
-			layers.assign(found.begin(), found.end());
-			std::ranges::sort(layers, [](const decal_layer& a, const decal_layer& b)
+			std::ranges::stable_sort(uses, [](const use& a, const use& b)
 			{
-				return a.second != b.second ? a.second > b.second : std::strcmp(a.first->name, b.first->name) < 0;
+				const auto& [first, second] = std::tie(a.first, b.first);
+				return first.second != second.second ? first.second > second.second : std::strcmp(first.first->name, second.first->name) < 0;
 			});
-			for (auto i = 0u; i < layers.size(); i++)
+			for (const auto& [layer, surface] : uses)
 			{
-				indices.emplace(layers[i], i);
-				ranks.emplace(layers[i].second, 0);
+				const auto index = static_cast<std::uint32_t>(layers.size());
+				layers.emplace_back(layer);
+				ranks.emplace(layer.second, 0);
+				if (surface)
+				{
+					surface_indices.emplace(*surface, index);
+				}
+				else
+				{
+					indices.emplace(layer, index);
+				}
 			}
 
 			auto rank = 0;
@@ -263,12 +274,9 @@ namespace zonetool::t7::converter::h1::decal_order
 		std::size_t name_materials(std::vector<gfxworld::world_surface>& surfaces)
 		{
 			std::map<std::string, std::map<int, std::size_t>> used;
-			for (const auto& surface : surfaces)
+			for (const auto& [i, index] : surface_indices)
 			{
-				if (is_decal(surface.source_material))
-				{
-					used[surface.material][layer_keys[indices.at({surface.source_material, surface.decal_layer})]]++;
-				}
+				used[surfaces[i].material][layer_keys[index]]++;
 			}
 
 			for (const auto& [name, counts] : used)
@@ -277,18 +285,14 @@ namespace zonetool::t7::converter::h1::decal_order
 			}
 
 			const auto count = named_keys.size();
-			for (auto& surface : surfaces)
+			for (const auto& [i, index] : surface_indices)
 			{
-				if (!is_decal(surface.source_material))
+				auto& material = surfaces[i].material;
+				const auto key = layer_keys[index];
+				if (key != named_keys.at(material))
 				{
-					continue;
-				}
-
-				const auto key = layer_keys[indices.at({surface.source_material, surface.decal_layer})];
-				if (key != named_keys.at(surface.material))
-				{
-					surface.material = std::format("{}_decal{}", surface.material, key);
-					named_keys[surface.material] = key;
+					material = std::format("{}_decal{}", material, key);
+					named_keys[material] = key;
 				}
 			}
 
@@ -305,21 +309,9 @@ namespace zonetool::t7::converter::h1::decal_order
 
 		constexpr auto world_cell_size = 8.0f;
 		std::vector<cell> cells;
-		for (const auto& surface : surfaces)
+		for (const auto& [i, index] : surface_indices)
 		{
-			if (is_decal(surface.source_material))
-			{
-				add_cells(get_triangles(surface), world_cell_size, indices.at({surface.source_material, surface.decal_layer}), cells);
-			}
-		}
-
-		for (auto i = 0u; source.gfx_world && i < source.gfx_world->dpvs.smodelCount; i++)
-		{
-			const auto& inst = source.gfx_world->dpvs.smodelDrawInsts[i];
-			if (inst.model && !inst.hidden && !inst.numPosedBones && gfxworld::draws_as_surfaces(inst))
-			{
-				add_model_cells(inst.model, inst.placement.origin, inst.placement.axis, inst.placement.scale, world_cell_size, cells);
-			}
+			add_cells(get_triangles(surfaces[i]), world_cell_size, index, cells);
 		}
 		find_overlaps(cells);
 
@@ -334,11 +326,12 @@ namespace zonetool::t7::converter::h1::decal_order
 
 		const auto lost = assign_keys();
 		const auto added = name_materials(surfaces);
-		ZONETOOL_INFO("Decals: %zu layers of %zu materials, %zi overlaps, %zu materials more for surfaces with another layer", layers.size(),
-			static_cast<std::size_t>(std::ranges::count(decals | std::views::values, true)), std::ranges::count(overlaps, true), added);
+		ZONETOOL_INFO("Decals: %zu world surfaces and %zu model layers of %zu materials, %zi overlaps, %zu materials more for surfaces with another key",
+			surface_indices.size(), indices.size(), static_cast<std::size_t>(std::ranges::count(decals | std::views::values, true)),
+			std::ranges::count(overlaps, true), added);
 		if (lost)
 		{
-			ZONETOOL_WARNING("Decals: %zu layers do not fit in the decal sort keys", lost);
+			ZONETOOL_WARNING("Decals: %zu of %zu surfaces and model layers do not fit in the decal sort keys", lost, layers.size());
 		}
 	}
 
@@ -358,6 +351,7 @@ namespace zonetool::t7::converter::h1::decal_order
 		decals.clear();
 		layers.clear();
 		indices.clear();
+		surface_indices.clear();
 		overlaps.clear();
 		ranks.clear();
 		layer_keys.clear();
