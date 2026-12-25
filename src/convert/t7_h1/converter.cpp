@@ -291,7 +291,8 @@ namespace zonetool::convert::t7_h1
 		{
 			const auto _ = gsl::finally(clear);
 			map.zone = zone_name;
-			map.map = zone_name;
+			const auto* map_name = source::converter::iw7::option("h1_map_name");
+			map.map = map_name ? map_name : zone_name;
 
 			std::string failed;
 			for (const auto& [name, dump_module] : get_modules())
