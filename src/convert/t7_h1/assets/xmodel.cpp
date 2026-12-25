@@ -5,6 +5,7 @@
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
+#include "xmodel/surface_split.hpp"
 #include "xmodel/surface_states.hpp"
 #include "mapents/destructibles.hpp"
 
@@ -28,7 +29,6 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::vector<const Material*> materials;
 			std::vector<float> mip_radii;
 			float distance;
-			bool is_split;
 		};
 
 		std::unordered_map<std::string, std::string> names;
@@ -71,7 +71,49 @@ namespace zonetool::t7::converter::h1::xmodel
 			}
 		}
 
-		std::vector<model_lod> get_lods(const XModel* asset, const float mesh_scale, const skeleton::bone_map& bones, utils::memory::allocator& allocator)
+		void split_damage_states(model_lod& lod, const std::vector<int>& bone_states, utils::memory::allocator& allocator) // H1 leaves out a surface with a hidden bone (0x658D10)
+		{
+			const auto parts = surface_split::split(lod.surfs, bone_states, allocator);
+			if (parts.sources.size() > std::numeric_limits<unsigned char>::max())
+			{
+				ZONETOOL_WARNING("XModelSurfs \"%s\" keeps surfaces that join damage states, the split needs %zu and H1 allows 255", lod.surfs->name, parts.sources.size());
+				return;
+			}
+
+			const auto materials = std::exchange(lod.materials, {});
+			const auto mip_radii = std::exchange(lod.mip_radii, {});
+			lod.surfs = parts.surfs;
+			for (const auto source : parts.sources)
+			{
+				lod.materials.emplace_back(materials[source]);
+				lod.mip_radii.emplace_back(mip_radii[source]);
+			}
+		}
+
+		std::vector<int> get_bone_states(const XModel* asset, const skeleton::bone_map& bones)
+		{
+			const auto stages = mapents::destructibles::get_bone_stages(asset);
+			if (stages.empty())
+			{
+				return {};
+			}
+
+			std::map<std::set<int>, int> states;
+			std::vector<int> bone_states;
+			const auto count = bones.empty() ? static_cast<std::size_t>(asset->numBones) + asset->numCosmeticBones : bones.to_bo3.size();
+			for (auto i = 0u; i < count; i++)
+			{
+				const auto* bone_name = SL_ConvertToString(asset->boneNames[bones.empty() ? i : bones.to_bo3[i]]);
+				const auto entry = stages.find(bone_name ? bone_name : "");
+				const auto state = states.try_emplace(entry == stages.end() ? std::set<int>{} : entry->second, static_cast<int>(states.size())).first;
+				bone_states.emplace_back(state->second);
+			}
+
+			return bone_states;
+		}
+
+		std::vector<model_lod> get_lods(const XModel* asset, const float mesh_scale, const skeleton::bone_map& bones, const std::vector<int>& bone_states,
+			utils::memory::allocator& allocator)
 		{
 			const auto meshes = stage::xmodel::lod_meshes(asset);
 			if (meshes.empty())
@@ -85,13 +127,19 @@ namespace zonetool::t7::converter::h1::xmodel
 				throw std::runtime_error(std::format("{} of {} LODs have a mesh", meshes.size(), count));
 			}
 
-			auto mip_radii = stage::xmodel::himip_inv_sq_radii(asset);
+			const auto mip_radii = stage::xmodel::himip_inv_sq_radii(asset);
 			std::vector<model_lod> lods;
 			std::size_t surface_count = 0;
-			const auto states = mapents::destructibles::get_bone_states(asset, bones);
 			for (auto i = 0u; i < count; i++)
 			{
-				auto [mesh, materials] = meshes[i];
+				const auto& [mesh, materials] = meshes[i];
+				if (surface_count + materials.size() > std::numeric_limits<unsigned char>::max())
+				{
+					surface_count += materials.size();
+					ZONETOOL_WARNING("XModel \"%s\" keeps %u of %u LODs, H1 allows 255 surfaces", asset->name, i, count);
+					break;
+				}
+
 				auto* surfs = stage::xmodel_mesh::convert(mesh, allocator, {}, bones);
 				if (!is_loaded(surfs))
 				{
@@ -99,20 +147,25 @@ namespace zonetool::t7::converter::h1::xmodel
 				}
 
 				surface_states::separate_rigid(surfs);
-				const auto is_split = !states.empty() && surface_states::split(surfs, materials, mip_radii[i], states, allocator);
-				surface_count += surfs->numsurfs;
-				if (surface_count > std::numeric_limits<unsigned char>::max())
-				{
-					ZONETOOL_WARNING("XModel \"%s\" keeps %u of %u LODs, H1 allows 255 surfaces", asset->name, i, count);
-					break;
-				}
-
 				if (mesh_scale != 1.0f)
 				{
 					scale_mesh(surfs, mesh_scale);
 				}
 
-				lods.emplace_back(mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i), is_split);
+				model_lod lod{mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i)};
+				if (!bone_states.empty())
+				{
+					split_damage_states(lod, bone_states, allocator);
+				}
+
+				surface_count += lod.materials.size();
+				if (surface_count > std::numeric_limits<unsigned char>::max())
+				{
+					ZONETOOL_WARNING("XModel \"%s\" keeps %u of %u LODs, its damage states need more than the 255 surfaces of H1", asset->name, i, count);
+					break;
+				}
+
+				lods.emplace_back(std::move(lod));
 			}
 
 			if (lods.empty())
@@ -190,13 +243,16 @@ namespace zonetool::t7::converter::h1::xmodel
 		{
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
-			const auto lods = get_lods(asset, mesh_scale, bones, allocator);
+			const auto lods = get_lods(asset, mesh_scale, bones, get_bone_states(asset, bones), allocator);
 
 			auto* new_asset = allocator.allocate<target::XModel>();
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
 			skeleton::convert(asset, bones, new_asset, allocator);
-			const auto is_own_mesh = !bones.empty() || mesh_scale != 1.0f || std::ranges::any_of(lods, &model_lod::is_split);
+			const auto is_own_mesh = !bones.empty() || mesh_scale != 1.0f || std::ranges::any_of(lods, [](const model_lod& lod)
+			{
+				return lod.surfs->numsurfs != lod.mesh->numSurfs;
+			});
 			convert_surfaces(lods, is_own_mesh ? "_" + name : "", digit, new_asset, allocator);
 
 			const auto is_skinned = std::ranges::any_of(lods, [](const model_lod& lod)
