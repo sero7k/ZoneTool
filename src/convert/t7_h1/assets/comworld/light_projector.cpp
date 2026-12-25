@@ -16,9 +16,33 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 		std::unordered_map<int, std::string> light_defs;
 		std::string shape_def;
 
-		void dump_light_def(const std::string& name, const light_cookies::slice& picture)
+		void dump_image(const std::string& name, const light_cookies::slice& picture, const std::size_t levels)
 		{
-			stage::gfximage::dump_rgba(name, picture.width, picture.height, picture.rgba, DXGI_FORMAT_BC6H_UF16, target::TS_2D, false);
+			DirectX::ScratchImage image;
+			if (FAILED(image.Initialize2D(DXGI_FORMAT_R32G32B32A32_FLOAT, picture.width, picture.height, 1, 1)) || image.GetPixelsSize() != picture.rgba.size() * sizeof(float))
+			{
+				ZONETOOL_WARNING("Cannot make light image \"%s\"", name.data());
+				return;
+			}
+
+			std::memcpy(image.GetPixels(), picture.rgba.data(), image.GetPixelsSize());
+			if (levels != 1)
+			{
+				DirectX::ScratchImage mips;
+				if (FAILED(DirectX::GenerateMipMaps(*image.GetImage(0, 0, 0), DirectX::TEX_FILTER_FORCE_NON_WIC, levels, mips)))
+				{
+					ZONETOOL_WARNING("Cannot make the mip levels of light image \"%s\"", name.data());
+					return;
+				}
+				image = std::move(mips);
+			}
+
+			stage::gfximage::dump_chain(name, image, DXGI_FORMAT_BC6H_UF16, target::TS_2D, target::IMG_CATEGORY_AUTO_GENERATED); // streams need a material (0x1402CB5E0)
+		}
+
+		void dump_light_def(const std::string& name, const light_cookies::slice& picture, const std::size_t levels)
+		{
+			dump_image(name, picture, levels);
 
 			target::GfxImage white{};
 			white.name = "$white";
@@ -40,7 +64,7 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			if (inserted)
 			{
 				entry->second = std::format("light_cuc_{}_{}", filesystem::get_fastfile(), index);
-				dump_light_def(entry->second, cookie);
+				dump_light_def(entry->second, cookie, 0);
 			}
 
 			return entry->second;
@@ -134,7 +158,7 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			}
 		}
 
-		dump_light_def(shape_def, picture);
+		dump_light_def(shape_def, picture, 1);
 	}
 
 	void clear()
