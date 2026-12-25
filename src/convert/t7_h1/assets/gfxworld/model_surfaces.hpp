@@ -16,5 +16,5 @@ namespace zonetool::t7::converter::h1::gfxworld
 	};
 
 	std::unordered_set<const XModel*> find_repeated_foliage(const GfxWorld* world, const play_area& area); // too many triangles for copies in the world
-	bool add_model_surfaces(world_build& build, unsigned int instance, const play_area& area); // a large model needs a lightmap, not one light grid sample
+	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst, const play_area& area); // a large model needs a lightmap, not one light grid sample
 }
