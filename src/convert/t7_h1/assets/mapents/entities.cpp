@@ -92,6 +92,8 @@ namespace zonetool::t7::converter::h1::mapents
 				const auto anim = xanim::use(spawn.anim, true);
 				if (model.empty() || anim.empty())
 				{
+					ZONETOOL_WARNING("mapents: scene model \"%s\" with \"%s\" is left out, its %s did not convert", spawn.model ? spawn.model->name : "",
+						spawn.anim ? spawn.anim->name : "", model.empty() ? "model" : "animation");
 					continue;
 				}
 
@@ -167,7 +169,7 @@ namespace zonetool::t7::converter::h1::mapents
 			return true;
 		}
 
-		bool convert_class(entity& ent, const std::map<unsigned int, unsigned int>& volumes)
+		bool convert_class(entity& ent, const std::map<unsigned int, unsigned int>& volumes, std::map<std::string, unsigned int>& unknown)
 		{
 			const auto* found = ent.get("classname");
 			const auto name = found ? *found : "";
@@ -215,7 +217,13 @@ namespace zonetool::t7::converter::h1::mapents
 
 			const auto is_dropped = dropped_classes.contains(name) || name.starts_with("mp_") || name.starts_with("node_") || name.starts_with("volume_")
 				|| name.starts_with("actor_") || name == "scriptbundle_scene";
-			if (is_dropped || !ent.get("targetname"))
+			if (is_dropped)
+			{
+				return false;
+			}
+
+			unknown[name]++;
+			if (!ent.get("targetname"))
 			{
 				return false;
 			}
@@ -321,6 +329,7 @@ namespace zonetool::t7::converter::h1::mapents
 
 		std::vector<entity> result;
 		std::vector<entity> added;
+		std::map<std::string, unsigned int> unknown;
 		for (auto& ent : entities)
 		{
 			if (ent.is("classname", "scriptbundle_scene"))
@@ -328,7 +337,7 @@ namespace zonetool::t7::converter::h1::mapents
 				std::ranges::move(make_scene_models(ent), std::back_inserter(added));
 				std::ranges::move(make_waiting_scene_models(ent), std::back_inserter(added));
 			}
-			else if (convert_class(ent, volumes) && convert_model(ent, added))
+			else if (convert_class(ent, volumes, unknown) && convert_model(ent, added))
 			{
 				result.push_back(std::move(ent));
 			}
@@ -337,6 +346,11 @@ namespace zonetool::t7::converter::h1::mapents
 		if (const auto water = clipmap::water_trigger(source))
 		{
 			added.push_back({{{"classname", "trigger_multiple"}, {"targetname", water_name}, {"model", std::format("?{}", *water)}, {"origin", "0 0 0"}}});
+		}
+
+		for (const auto& [name, count] : unknown)
+		{
+			ZONETOOL_WARNING("mapents: %u entities of class \"%s\", no part of the converter knows it", count, name.data());
 		}
 
 		append_dynents(source.clip_map, added);

@@ -42,13 +42,15 @@ add_piece( parent, health, bullet_scale, explosive_scale )
     return piece;
 }
 
-add_stage( bones, end_health, effect, effect_tag, sound, loop_sound, event )
+add_stage( bones, end_health, effect, effect_tag, effect_sound, effect_time, sound, loop_sound, event )
 {
     stage = spawnstruct();
     stage.bones = strtok( bones, " " );
     stage.end_health = end_health;
     stage.effect = effect;
     stage.effect_tag = effect_tag;
+    stage.effect_sound = effect_sound;
+    stage.effect_time = effect_time;
     stage.sound = sound;
     stage.loop_sound = loop_sound;
     stage.event = event;
@@ -154,6 +156,9 @@ end_stage( index, stage, next, attacker, direction, point )
     if ( stage.effect != "" )
         playfxontag( level._effect[stage.effect], self, stage.effect_tag );
 
+    if ( stage.effect_sound != "" )
+        self thread play_effect_sound( stage.effect_sound, stage.effect_time );
+
     if ( stage.sound != "" )
         playsoundatpos( self.origin, stage.sound );
 
@@ -185,6 +190,18 @@ end_stage( index, stage, next, attacker, direction, point )
         self thread burn( attacker );
     else if ( stage.event == "destructible_car_explosion" )
         self thread explode( attacker );
+}
+
+play_effect_sound( sound, time )
+{
+    self endon( "exploded" );
+    self playloopsound( sound );
+
+    if ( time > 0 )
+    {
+        wait( time );
+        self stoploopsound();
+    }
 }
 
 launch_piece( model, bone, direction, point )
@@ -293,8 +310,9 @@ remove_parts()
 			}
 
 			const auto bones = get_bones(object, stage);
-			auto script = std::format("    piece add_stage( \"{}\", {:g}, \"{}\", \"{}\", \"{}\", \"{}\", \"{}\" );\n", bones,
-				stage.breakHealth * static_cast<float>(piece.health), effect, tag, get_sound(stage.breakSound), get_sound(stage.loopSound),
+			const auto effect_loop = effects::use_loop(effect.empty() ? nullptr : stage.breakEffect);
+			auto script = std::format("    piece add_stage( \"{}\", {:g}, \"{}\", \"{}\", \"{}\", {:g}, \"{}\", \"{}\", \"{}\" );\n", bones,
+				stage.breakHealth * static_cast<float>(piece.health), effect, tag, effect_loop.sound, effect_loop.seconds, get_sound(stage.breakSound), get_sound(stage.loopSound),
 				stage.breakNotify ? stage.breakNotify : "");
 			const auto model = bones.empty() || !stage.spawnModels[0] ? "" : xmodel::use(stage.spawnModels[0]);
 			if (!model.empty())
