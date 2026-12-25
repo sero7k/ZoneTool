@@ -4,6 +4,8 @@
 #include "surfaces.hpp"
 #include "../material.hpp"
 
+#include <t7_iw7/assets/navmesh.hpp>
+#include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
 
@@ -101,6 +103,35 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return true;
 		}
 
+		const lod_mesh& find_nearest_lod(const GfxStaticModelDrawInst& inst, const std::vector<lod_mesh>& lods, const play_area& area) // the best one that BO3 draws
+		{
+			if (lods.size() != stage::xmodel::lod_count(inst.model))
+			{
+				return lods.front();
+			}
+
+			const auto distance = area.distance(inst.placement.origin) / inst.placement.scale;
+			auto lod = 0u;
+			while (lod + 1 < lods.size() && distance > stage::xmodel::lod_dist(inst.model, lod))
+			{
+				lod++;
+			}
+
+			return lods[lod];
+		}
+
+		std::size_t count_triangles(const lod_mesh& lod, const bool cutout_only)
+		{
+			std::size_t count = 0;
+			const auto& [mesh, materials] = lod;
+			for (auto i = 0u; i < materials.size(); i++)
+			{
+				count += materials[i] && (!cutout_only || stage::world_material::get_model(materials[i]).alpha_test) ? mesh->surfs[i].triCount : 0u;
+			}
+
+			return count;
+		}
+
 		std::string get_world_material_name(const Material* material)
 		{
 			const std::string_view name = material->name;
@@ -108,7 +139,60 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 	}
 
-	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst)
+	play_area::play_area(const NavMeshData* navmesh)
+	{
+		constexpr auto spacing = 128.0f;
+		std::set<std::array<int, 3>> cells;
+		for (const auto& vertex : navmesh ? stage::navmesh::get_walk_mesh(navmesh).vertices : std::vector<std::array<float, 3>>{})
+		{
+			if (cells.insert({static_cast<int>(vertex[0] / spacing), static_cast<int>(vertex[1] / spacing), static_cast<int>(vertex[2] / spacing)}).second)
+			{
+				this->points_.emplace_back(vertex);
+			}
+		}
+	}
+
+	float play_area::distance(const float (&origin)[3]) const
+	{
+		constexpr auto reach = 512.0f; // around a walkable point
+		auto nearest = this->points_.empty() ? 0.0f : std::numeric_limits<float>::max();
+		for (const auto& point : this->points_)
+		{
+			nearest = std::min(nearest, std::hypot(point[0] - origin[0], point[1] - origin[1], point[2] - origin[2]));
+		}
+
+		return std::max(nearest - reach, 0.0f);
+	}
+
+	std::unordered_set<const XModel*> find_repeated_foliage(const GfxWorld* world, const play_area& area)
+	{
+		constexpr std::size_t max_copied_triangles = 200'000;
+		std::unordered_map<const XModel*, std::size_t> copied;
+		for (const auto& inst : std::span(world->dpvs.smodelDrawInsts, world->dpvs.smodelCount))
+		{
+			const auto lods = inst.model && inst.model->name && inst.model->name[0] != '*' && !inst.hidden && !inst.numPosedBones ? stage::xmodel::lod_meshes(inst.model) : std::vector<lod_mesh>{};
+			if (!lods.empty() && needs_surfaces(inst, lods))
+			{
+				copied[inst.model] += count_triangles(find_nearest_lod(inst, lods, area), false);
+			}
+		}
+
+		std::unordered_set<const XModel*> result;
+		for (const auto& [model, triangles] : copied)
+		{
+			const auto lods = stage::xmodel::lod_meshes(model);
+			const auto fits = std::ranges::all_of(lods, [](const lod_mesh& lod) { return lod.first->numSurfs <= max_lod_surfaces; });
+			if (triangles > max_copied_triangles && fits && count_triangles(lods.front(), true) * 2 > count_triangles(lods.front(), false))
+			{
+				ZONETOOL_INFO("GfxWorld static models: \"%s\" stays a model, its copies have %zu triangles", model->name, triangles);
+				result.insert(model);
+			}
+		}
+
+		return result;
+	}
+
+	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst, const play_area& area)
 	{
 		if (inst.targetname || inst.sanim)
 		{
@@ -121,14 +205,14 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return false;
 		}
 
-		const auto pose = inst.numPosedBones ? get_pose(inst, lods.front().first) : std::vector<skin_matrix>{};
+		const auto& [mesh, materials] = find_nearest_lod(inst, lods, area);
+		const auto pose = inst.numPosedBones ? get_pose(inst, mesh) : std::vector<skin_matrix>{};
 		if (inst.numPosedBones && pose.empty())
 		{
 			return false;
 		}
 
 		std::vector<world_surface> surfaces;
-		const auto& [mesh, materials] = lods.front();
 		for (auto i = 0u; i < materials.size(); i++)
 		{
 			if (!materials[i])

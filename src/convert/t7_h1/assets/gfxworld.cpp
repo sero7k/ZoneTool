@@ -63,6 +63,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 		void add_static_models(world_build& build)
 		{
 			const auto& dpvs = build.source.gfx_world->dpvs;
+			const play_area area(build.source.navmesh);
+			const auto foliage = find_repeated_foliage(build.source.gfx_world, area);
 			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u, failed = 0u;
 			for (auto i = 0u; i < dpvs.smodelCount; i++)
 			{
@@ -73,7 +75,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 					continue;
 				}
 
-				if (add_model_surfaces(build, inst))
+				if ((inst.numPosedBones || !foliage.contains(inst.model)) && add_model_surfaces(build, inst, area))
 				{
 					joined++;
 					continue;
