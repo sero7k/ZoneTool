@@ -441,7 +441,12 @@ namespace zonetool::t7::converter::h1::clipmap
 				auto& world = this->models_[0].shape.triangles;
 				if (!this->has_addressable_verts())
 				{
-					this->remove_unreachable_clip();
+					this->remove_far_triangles(8192.0f, target::CONTENTS_SOLID | target::CONTENTS_GLASS);
+				}
+
+				for (auto distance = 32768.0f; distance >= 8192.0f && !this->has_addressable_verts(); distance -= 8192.0f)
+				{
+					this->remove_far_triangles(distance, 0);
 				}
 
 				const auto world_count = world.size();
@@ -492,7 +497,7 @@ namespace zonetool::t7::converter::h1::clipmap
 				return bounds;
 			}
 
-			void remove_unreachable_clip() // of vista trees and rocks
+			void remove_far_triangles(const float distance, const int kept_contents) // of vista trees, rocks and terrain
 			{
 				auto reachable = this->get_spawn_bounds();
 				if (reachable.empty())
@@ -500,15 +505,16 @@ namespace zonetool::t7::converter::h1::clipmap
 					return;
 				}
 
-				reachable.expand(8192.0f);
+				reachable.expand(distance);
 				const auto removed = std::erase_if(this->models_[0].shape.triangles, [&](const shared::collision_triangle& triangle)
 				{
 					const auto bounds = shared::triangle_bounds(triangle);
-					const auto stops_shots = (this->materials_.materials()[triangle.material].contents & (target::CONTENTS_SOLID | target::CONTENTS_GLASS)) != 0;
-					return !stops_shots && (bounds.min[0] > reachable.max[0] || bounds.max[0] < reachable.min[0]
+					const auto is_kept = (this->materials_.materials()[triangle.material].contents & kept_contents) != 0;
+					return !is_kept && (bounds.min[0] > reachable.max[0] || bounds.max[0] < reachable.min[0]
 						|| bounds.min[1] > reachable.max[1] || bounds.max[1] < reachable.min[1]);
 				});
-				ZONETOOL_INFO("clipmap: %zu player clip triangles are more than 8192 units away from every spawn point and left out", removed);
+				ZONETOOL_INFO("clipmap: %zu %s triangles are more than %g units away from every spawn point and left out", removed,
+					kept_contents ? "player clip" : "collision", distance);
 			}
 
 			void write_materials(target::ClipInfo& info) const
