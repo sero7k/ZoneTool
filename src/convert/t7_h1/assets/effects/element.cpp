@@ -471,14 +471,20 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				const auto& source = elem->visuals.markArray[i].materials;
 				auto& materials = result.visuals.markArray[i].materials;
-				const auto convert = [&](const Material* mark, const bool model)
+				const auto convert = [&](const Material* mark, const bool model) -> target::Material*
 				{
-					const auto name = !mark ? "" : model ? iw7::material::get_converted_name(const_cast<Material*>(mark)) : mark->name;
-					return mark ? name_reference<target::Material>(material::use(mark, name, model), context.allocator) : nullptr;
+					if (!mark)
+					{
+						return nullptr;
+					}
+
+					const std::string_view source_name = mark->name;
+					const auto name = std::string(model ? "mc/" : "wc/").append(source_name.substr(source_name.find_last_of('/') + 1));
+					return name_reference<target::Material>(material::use(mark, name, model), context.allocator);
 				};
 
 				materials[0] = convert(source[0], true);
-				materials[1] = convert(source[1], false);
+				materials[1] = convert(source[0], false); // source[1] is a volume decal
 				materials[2] = materials[1];
 			}
 
