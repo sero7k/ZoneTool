@@ -386,7 +386,14 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			model.lights = sort_lights(amounts);
 			const auto local_amount = std::accumulate(amounts.begin(), amounts.end(), 0.0f, [](const float sum, const auto& amount) { return sum + amount.second; });
 			model.sees_sun = sun_amount >= local_amount; // one visibility for all lights without a shadow map
-			model.lights.resize(std::min(model.lights.size(), model.sees_sun ? max_lights_in_sun : max_lights_in_sun + 1));
+			const auto count = std::min(model.lights.size(), model.sees_sun ? max_lights_in_sun : max_lights_in_sun + 1);
+			model.baked_lights.assign(model.lights.begin() + count, model.lights.end());
+			model.lights.resize(count);
+			if (!model.sees_sun && sun_amount > 0.0f)
+			{
+				model.baked_lights.push_back(1);
+			}
+
 			auto visible = 0.0f;
 			auto all = 0.0f;
 			for (const auto index : model.lights)
@@ -423,6 +430,32 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		}
 
 		return (front + back) * get_luminance(to_vector(light.color)) * comworld::get_image_level(index, to_double(position));
+	}
+
+	void add_light(const target::ComWorld* world, const std::uint16_t index, const light_scene& scene, const vector3& position, const vector3& normal,
+		const std::span<const vector3> normals, const std::span<vector3> result)
+	{
+		const auto& light = world->primaryLights[index];
+		if (light.type == target::GFX_LIGHT_TYPE_DIR)
+		{
+			for (std::size_t i = 0; i < normals.size() && scene.sees_sun(position, normal); i++)
+			{
+				result[i] = result[i] + to_vector(light.color) * std::max(dot(normals[i], scene.sun_direction()), 0.0f);
+			}
+
+			return;
+		}
+
+		if (get_level(light, position, normal) <= 0.0f || is_shadowed(light, scene, position, normal))
+		{
+			return;
+		}
+
+		const auto color = to_vector(light.color) * comworld::get_image_level(index, to_double(position));
+		for (std::size_t i = 0; i < normals.size(); i++)
+		{
+			result[i] = result[i] + color * get_level(light, position, normals[i]);
+		}
 	}
 
 	float get_visibility(const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world, const vector3& position,
@@ -469,9 +502,15 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			std::ranges::move(surfaces, std::back_inserter(build.surfaces));
 		}
 
+		const auto cut_models = std::ranges::count_if(build.models, [](const gfxworld::placed_model& model) { return !model.baked_lights.empty(); });
 		const auto baked_count = std::ranges::count_if(build.surfaces, [](const gfxworld::world_surface& surface) { return !surface.baked_lights.empty(); });
 		const auto dark_count = std::ranges::count(build.surfaces, false, &gfxworld::world_surface::sees_sun);
-		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu never see the sun, %zu with lights in the lightmap", surface_count,
-			build.surfaces.size(), static_cast<std::size_t>(dark_count), static_cast<std::size_t>(baked_count));
+		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu never see the sun", surface_count, build.surfaces.size(),
+			static_cast<std::size_t>(dark_count));
+		if (baked_count || cut_models)
+		{
+			ZONETOOL_WARNING("GfxWorld lights: %zu surfaces and %zu static models have more lights than H1 draws, the weakest are baked without highlights",
+				static_cast<std::size_t>(baked_count), static_cast<std::size_t>(cut_models));
+		}
 	}
 }

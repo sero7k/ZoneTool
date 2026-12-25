@@ -61,31 +61,15 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 			return length(slope) > 1e-8f ? normalize(u * slope.x + v * slope.y + normal * slope.z) : normal;
 		}
 
-		void add_lights(const std::vector<std::uint16_t>& lights, const surface_point& point, const std::array<vector3, fit_count>& normals,
-			const light_scene& scene, const target::ComWorld* world, std::array<vector3, fit_count>& result)
-		{
-			for (const auto index : lights)
-			{
-				const auto& light = world->primaryLights[index];
-				if (surface_lights::get_level(light, point.position, point.normal) <= 0.0f || surface_lights::is_shadowed(light, scene, point.position, point.normal))
-				{
-					continue;
-				}
-
-				const auto color = to_vector(light.color) * comworld::get_image_level(index, {point.position.x, point.position.y, point.position.z});
-				for (auto i = 0u; i < fit_count; i++)
-				{
-					result[i] = result[i] + color * surface_lights::get_level(light, point.position, normals[i]);
-				}
-			}
-		}
-
 		baked_light fit_light(const surface_point& point, const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world)
 		{
 			const auto normals = get_fit_normals(point.normal);
 			std::array<vector3, fit_count> light{};
 			scene.diffuse(point.position, normals, light);
-			add_lights(lights, point, normals, scene, world, light);
+			for (const auto index : lights)
+			{
+				surface_lights::add_light(world, index, scene, point.position, point.normal, normals, light);
+			}
 
 			baked_light result{};
 			const auto direction = find_direction(point.normal, normals, light);

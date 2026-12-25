@@ -36,6 +36,27 @@ namespace zonetool::t7::converter::h1::comworld
 			return def.starts_with("cookie_flicker") ? light_group::flicker : def.starts_with("gobo_") ? light_group::projector : light_group::steady;
 		}
 
+		void report_dropped(const ComWorld* source)
+		{
+			const auto state = 1u << map::lighting_state();
+			auto off = 0u;
+			auto exploders = 0u;
+			auto others = 0u;
+			for (const auto& light : std::span(source->primaryLights, source->primaryLightCount))
+			{
+				if (get_group(light.config) == light_group::none)
+				{
+					(!(light.config.lightStateMask & state) ? off : light.config.exploderDisabled ? exploders : others)++;
+				}
+			}
+
+			if (off || exploders || others)
+			{
+				ZONETOOL_WARNING("comworld: %u lights left out: %u are off in lighting state %u, %u wait for a script exploder, %u have no color or no known type",
+					off + exploders + others, off, map::lighting_state(), exploders, others);
+			}
+		}
+
 		std::vector<unsigned int> select_lights(const ComWorld* source)
 		{
 			std::vector<unsigned int> selected;
@@ -156,6 +177,7 @@ namespace zonetool::t7::converter::h1::comworld
 			converted.name = bsp_name(source);
 			converted.light_remap.resize(source.com_world->primaryLightCount);
 
+			report_dropped(source.com_world);
 			const auto selected = select_lights(source.com_world);
 			converted.lights.resize(first_local_light + selected.size());
 			converted.lights[1] = comworld::convert_sun(source.gfx_world);

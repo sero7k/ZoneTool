@@ -39,6 +39,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		target::GfxStaticModelLighting lighting;
 		bool sees_sun{true};
 		std::vector<std::uint16_t> lights;
+		std::vector<std::uint16_t> baked_lights; // more than H1 draws on one model, 1 is the sun
 		float light_visibility{1.0f}; // share of their light that arrives
 	};
 
