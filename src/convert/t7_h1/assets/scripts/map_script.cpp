@@ -450,6 +450,37 @@ set_water_speed( slow )
 }
 )";
 
+		constexpr auto waterfall_functions = R"(
+watch_waterfall( sound )
+{
+    level endon( "game_ended" );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.in_waterfall ) && maps\mp\_utility::isreallyalive( player ) )
+            player thread stand_in_waterfall( self, sound );
+    }
+}
+
+stand_in_waterfall( waterfall, sound )
+{
+    self endon( "disconnect" );
+    self.in_waterfall = 1;
+    self setwatersheeting( 1 );
+
+    if ( sound != "" )
+        self playlocalsound( sound );
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( waterfall ) )
+        wait( 0.05 );
+
+    self.in_waterfall = undefined;
+    self setwatersheeting( 1, 2 );
+}
+)";
+
 		constexpr auto undertow_functions = R"(
 watch_undertow()
 {
@@ -723,6 +754,12 @@ push_in_undertow( volume, direction, speed )
 		{
 			script += make_threads(mapents::undertow_name, "watch_undertow()");
 			functions += undertow_functions;
+		}
+
+		if (features.waterfall)
+		{
+			script += make_threads(mapents::waterfall_name, std::format("watch_waterfall( \"{}\" )", *features.waterfall));
+			functions += waterfall_functions;
 		}
 
 		return script + "}\n" + functions;

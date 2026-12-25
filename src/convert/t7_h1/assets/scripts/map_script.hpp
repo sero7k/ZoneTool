@@ -33,6 +33,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 		bool rattles;
 		bool water;
 		bool undertow;
+		std::optional<std::string> waterfall; // sound
 	};
 
 	std::string make_emitters(const map_source& source); // body of the sound script
