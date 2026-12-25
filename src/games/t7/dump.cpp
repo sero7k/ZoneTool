@@ -382,10 +382,11 @@ namespace zonetool::t7
 
 		filesystem::set_dump_folder("assets");
 		const auto list_headers = get_list_headers(*zone);
+		const auto names = utils::string::split(name, '+');
 		auto found = false;
 		for (const auto& asset : zone->assets)
 		{
-			if (asset.type != type || (name != "*" && name != get_asset_name(asset.type, asset.header)))
+			if (asset.type != type || (name != "*" && !std::ranges::contains(names, get_asset_name(asset.type, asset.header))))
 			{
 				continue;
 			}
@@ -409,7 +410,7 @@ namespace zonetool::t7
 
 		if (converter && converter->finish)
 		{
-			converter->finish(name == "*" ? zone->name : name);
+			converter->finish(name == "*" || names.size() > 1 ? zone->name : name);
 		}
 
 		ZONETOOL_INFO("%s \"%s\" dumped to %s", type_name.data(), name.data(), filesystem::get_dump_path().data());
