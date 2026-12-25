@@ -213,7 +213,7 @@ namespace zonetool::t7::converter::h1::thermal
 			if (type == kind::screen)
 			{
 				auto scene = make_arg(target::MTL_ARG_CODE_TEXTURE, scene_slot);
-				scene.u.codeSampler = target::TEXTURE_SRC_CODE_RESOLVED_POST_SUN;
+				scene.u.codeSampler = target::TEXTURE_SRC_CODE_RESOLVED_SCENE;
 				stable.push_back(scene);
 			}
 			for (const auto texture : {target::MTL_ARG_MATERIAL_TEXTURE, target::MTL_ARG_MATERIAL_SAMPLER})
@@ -250,7 +250,7 @@ namespace zonetool::t7::converter::h1::thermal
 			auto* technique = memory.allocate<target::MaterialTechnique>();
 			*technique = *light;
 			technique->hdr.name = memory.duplicate_string(name);
-			technique->hdr.flags = type == kind::screen ? target::MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN : 0;
+			technique->hdr.flags = type == kind::screen ? target::MTL_TECHFLAG_NEEDS_RESOLVED_SCENE : 0;
 			auto& pass = technique->passArray[0];
 			const auto pixel = zones.find_shader(target::ASSET_TYPE_PIXELSHADER, pass.pixelShader->name);
 			if (pixel.empty())
