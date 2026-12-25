@@ -153,7 +153,10 @@ namespace zonetool::t7::converter::h1::weapon
 				model = model && model->name[0] == ',' ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, model->name + 1) : model;
 				for (const auto* material : model ? stage::xmodel::materials(model) : std::vector<const Material*>{})
 				{
-					names.emplace(material->name + (material->name[0] == ',' ? 1 : 0));
+					if (material)
+					{
+						names.emplace(material->name + (material->name[0] == ',' ? 1 : 0));
+					}
 				}
 			}
 
