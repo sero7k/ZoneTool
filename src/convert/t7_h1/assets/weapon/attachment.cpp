@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "attachment.hpp"
+#include "trail.hpp"
 #include "../sound.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
@@ -23,6 +24,7 @@ namespace zonetool::t7::converter::h1::attachment
 			const WeaponAttachment* asset;
 			const WeaponAttachmentUnique* unique;
 			const WeaponAttachmentUnique* none;
+			const TracerDef* tracer;
 		};
 
 		template <typename T>
@@ -279,7 +281,7 @@ namespace zonetool::t7::converter::h1::attachment
 					return;
 				}
 
-				if (const auto* converted = weapon::convert_effect(asset, allocator))
+				if (const auto* converted = weapon::trail::convert_flash(asset, gun.tracer, allocator))
 				{
 					fields.set(target::WAFIELD_TYPE_FX, offset, converted->name);
 				}
@@ -459,7 +461,7 @@ namespace zonetool::t7::converter::h1::attachment
 
 			try
 			{
-				auto* attachment = convert(weapon, {asset, unique, find_unique(weapon, 0)}, base, anims, allocator);
+				auto* attachment = convert(weapon, {asset, unique, find_unique(weapon, 0), weapon->weapDef->tracerType}, base, anims, allocator);
 				target::weapon_attachment::dump(attachment);
 				add_csv_row("attachment", attachment->szInternalName);
 				converted.emplace_back(allocator.allocate<target::WeaponAttachment>())->szInternalName = attachment->szInternalName;

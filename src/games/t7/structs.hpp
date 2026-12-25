@@ -6146,13 +6146,13 @@ namespace zonetool::t7
 		float speed;
 		float beamLength;
 		float beamWidth;
-		float tailRadius;
-		float unknown2C;
 		float screwRadius;
 		float screwDist;
-		float fadeTime;
-		float fadeScale;
+		float fadeTime; // 0x142470AC4
+		float fadeScale; // of the width at the end
 		float texRepeatRate;
+		int unknown3C;
+		float unknown40;
 		float colors[5][4];
 		char unknown94[0x4];
 	};
