@@ -898,7 +898,7 @@ namespace zonetool::t7::converter::h1::material
 			return surface ? surface : surface_shader::find_scatter_decal(asset);
 		}
 
-		void write_invisible(const std::string& name)
+		void write_invisible(const std::string& name, const bool model)
 		{
 			target::MaterialTechniqueSet techset{};
 			techset.name = "t7_invisible";
@@ -907,7 +907,7 @@ namespace zonetool::t7::converter::h1::material
 			target::Material material{};
 			material.info.name = name.data();
 			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
-			material.cameraRegion = target::CAMERA_REGION_NONE;
+			material.cameraRegion = model ? target::CAMERA_REGION_NOT_LISTED : target::CAMERA_REGION_NONE;
 			material.techniqueSet = &techset;
 			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
 			std::ranges::fill(material.constantBufferIndex, static_cast<unsigned char>(0xFF));
@@ -926,7 +926,7 @@ namespace zonetool::t7::converter::h1::material
 			const auto* stock = stock_techset ? zones.find_material(stock_name) : nullptr;
 			if (!stock)
 			{
-				write_invisible(name);
+				write_invisible(name, model);
 				return;
 			}
 
@@ -957,14 +957,14 @@ namespace zonetool::t7::converter::h1::material
 			if (shows_menu(asset))
 			{
 				ZONETOOL_WARNING("Material \"%s\" shows a BO3 menu, H1 has no such surface", asset->name);
-				write_invisible(name);
+				write_invisible(name, model);
 				return true;
 			}
 
 			if (surface_shader::writes_only_normal(asset))
 			{
 				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
-				write_invisible(name);
+				write_invisible(name, model);
 				return true;
 			}
 
