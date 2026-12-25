@@ -41,14 +41,19 @@ namespace zonetool::t7::converter::h1::weapon
 				return target::WEAPON_FIRETYPE_FULLAUTO;
 			case WEAPON_FIRETYPE_SINGLESHOT:
 				return target::WEAPON_FIRETYPE_SINGLESHOT;
-			case WEAPON_FIRETYPE_BURSTFIRE:
 			case WEAPON_FIRETYPE_AUTOBURSTFIRE:
+				ZONETOOL_WARNING("Bursts as long as the trigger is held need the client: H1 fires one burst");
+				[[fallthrough]];
+			case WEAPON_FIRETYPE_BURSTFIRE:
 				switch (def->burstCount)
 				{
 				case 2: return target::WEAPON_FIRETYPE_BURSTFIRE2;
 				case 3: return target::WEAPON_FIRETYPE_BURSTFIRE3;
 				case 4: return target::WEAPON_FIRETYPE_BURSTFIRE4;
 				case 5: return target::WEAPON_FIRETYPE_BURSTFIRE5;
+				case 6:
+					ZONETOOL_WARNING("Bursts of 6 shots need the client: H1 fires 5");
+					return target::WEAPON_FIRETYPE_BURSTFIRE5;
 				default: throw std::runtime_error(std::format("H1 has no burst of {} shots", def->burstCount));
 				}
 			default:
