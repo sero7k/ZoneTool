@@ -93,6 +93,17 @@ namespace zonetool::t7
 				double distance = 0.0;
 			};
 
+			struct light_receivers
+			{
+				std::vector<sample> samples;
+				std::vector<emitter_offset> offsets;
+				lit_region lit{};
+				vec3 origin{};
+				double ortho = 0.0;
+				double outer_tangent = 1.0;
+				double inner_tangent = 1.0;
+			};
+
 			double level_in_air(const GfxConfig_Light& config, const vec3& p);
 			double level_behind(const GfxConfig_Light& config, const vec3& p, const vec3& normal, const world_lightmap::sun_blockers& blockers);
 
@@ -102,12 +113,15 @@ namespace zonetool::t7
 				fitter(const GfxWorld* world, const std::vector<const GfxConfig_Light*>& lights);
 
 				iw7_light fit(const GfxConfig_Light& light, const light_cookies::slice* cookie, double brightness, bool casts_shadow) const;
+				light_receivers find_receivers(const GfxConfig_Light& light, const light_cookies::slice* cookie, double brightness) const;
+				std::vector<sample_view> view_receivers(const GfxConfig_Light& light, const light_receivers& receivers, const vec3& origin,
+					bool casts_shadow, double near_plane) const;
 
 			private:
 				std::vector<sample> sample_surfaces(const bo3_light& light, double brightness) const;
 				std::vector<sample> sample_air(const bo3_light& light, double brightness, double total_area) const;
 				void apply_shadows(const bo3_light& light, std::vector<sample>& samples) const;
-				std::vector<sample_view> view_samples(const bo3_light& light, const vec3& origin, bool casts_shadow,
+				std::vector<sample_view> view_samples(const bo3_light& light, const vec3& origin, bool casts_shadow, double near_plane,
 					const std::vector<sample>& samples) const;
 
 				std::vector<receiver> receivers_;

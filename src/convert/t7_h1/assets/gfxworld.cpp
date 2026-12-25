@@ -5,7 +5,6 @@
 #include "comworld.hpp"
 #include "world_light.hpp"
 #include "xmodel.hpp"
-#include "gfxworld/light_reach.hpp"
 #include "gfxworld/model_surfaces.hpp"
 #include "gfxworld/runtime_data.hpp"
 #include "gfxworld/surfaces.hpp"
@@ -289,6 +288,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 				ranges.size() - 1);
 		}
 
+		std::uint16_t find_light_env(const map_source& source, std::vector<std::uint16_t> lights)
+		{
+			lights.push_back(1); // sun
+			return comworld::get_light_env(source, std::move(lights));
+		}
+
 		void write_surfaces(world_build& build)
 		{
 			auto* world = build.world;
@@ -307,7 +312,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.material = get_material(build, source.material, materials);
 				surface.laf.fields.lightmapIndex = source.lightmap;
 				surface.laf.fields.reflectionProbeIndex = source.reflection_probe;
-				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, dpvs.surfacesBounds[i].bounds);
+				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, source.lights);
 				if (source.casts_sun_shadow)
 				{
 					surface.laf.fields.flags = target::GFX_SURFACE_CASTS_SUN_SHADOW | target::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0;
@@ -357,7 +362,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto shadow_flag = source.casts_shadow ? 0 : target::STATIC_MODEL_FLAG_NO_CAST_SHADOW;
 				inst.flags = static_cast<unsigned short>(target::STATIC_MODEL_FLAG_SCALE_6 | source.lighting_flags | shadow_flag); // lod scale 1
 				inst.staticModelId = static_cast<unsigned short>(i);
-				inst.primaryLightEnvIndex = find_light_env(build.source, source.bounds);
+				inst.primaryLightEnvIndex = find_light_env(build.source, source.lights);
 				inst.reflectionProbeIndex = source.reflection_probe;
 				inst.sunShadowFlags = source.casts_shadow ? 1 : 0;
 			}
