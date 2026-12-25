@@ -146,7 +146,7 @@ namespace zonetool::t7::converter::h1::comworld
 			light.dir[2] = std::sin(pitch);
 			for (auto i = 0; i < 3; i++)
 			{
-				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale;
 			}
 
 			return light;

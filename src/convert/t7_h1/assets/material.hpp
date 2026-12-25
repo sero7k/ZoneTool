@@ -30,6 +30,7 @@ namespace zonetool::t7::converter::h1::material
 	std::string use(const Material* asset, const std::string& name, bool model);
 	void add_decal_layer(const Material* asset);
 	bool dump(const Material* asset, const std::string& name, bool model);
+	void use_map_probes(); // the shaders know that the cubes are made by this converter
 	void finish();
 	void clear();
 }

@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "shader_join.hpp"
 #include "shader_join/dead_code.hpp"
+#include "shader_join/surface_light.hpp"
 
 namespace zonetool::t7::converter::h1::shader_join
 {
@@ -14,6 +15,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t input_signature = 'NGSI';
 		constexpr std::uint32_t max_samplers = 16;
 		constexpr auto dielectric_specular = 0.04f;
+		constexpr auto visibility_scale = 2.038686f; // sqrt(1.03906 / 0.25), H1's and BO3's factors
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
 		constexpr std::uint32_t saturate_control = 1u << (13 - 11); // of the opcode controls
@@ -248,6 +250,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->remove_unused();
 				this->split_pixel_parity();
 				this->write_inputs();
+				this->use_surface_light();
 				this->decode();
 				this->assemble();
 				this->result_.bytecode = this->light_.serialize();
@@ -263,6 +266,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			std::set<std::uint32_t> used_textures_;
 			std::set<std::uint32_t> used_samplers_;
+			std::set<std::uint32_t> light_samplers_;
 			std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> light_inputs_;
 			std::map<std::uint32_t, std::uint32_t> input_masks_;
 
@@ -291,6 +295,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t end_ = 0;
 			std::uint32_t front_share_ = 0;
 			std::uint32_t back_share_ = 0;
+			std::optional<light_registers> surface_light_;
 
 			std::vector<instruction_t> declarations_;
 			code inputs_code_;
@@ -301,6 +306,26 @@ namespace zonetool::t7::converter::h1::shader_join
 			bool is_material_slot(const std::uint32_t slot) const
 			{
 				return slot == this->slots_.color || slot == this->slots_.normal || slot == this->slots_.specular || slot == this->slots_.occlusion;
+			}
+
+			void read_light_samplers(const instruction_t& instruction) // without those of the replaced textures
+			{
+				if (is_declaration(instruction.opcode.type))
+				{
+					return;
+				}
+
+				const auto is_replaced = std::ranges::any_of(instruction.operands, [this](const operand_t& operand)
+				{
+					return operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE && this->is_material_slot(operand.indices[0].value.uint32);
+				});
+				for (const auto& operand : instruction.operands)
+				{
+					if (!is_replaced && operand.type == D3D10_SB_OPERAND_TYPE_SAMPLER)
+					{
+						this->light_samplers_.insert(operand.indices[0].value.uint32);
+					}
+				}
 			}
 
 			void read_light()
@@ -323,9 +348,6 @@ namespace zonetool::t7::converter::h1::shader_join
 							this->used_textures_.insert(declared_slot(instruction));
 						}
 						break;
-					case D3D10_SB_OPCODE_DCL_SAMPLER:
-						this->used_samplers_.insert(declared_slot(instruction));
-						break;
 					case D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER:
 						if (declared_slot(instruction) == material_buffer)
 						{
@@ -336,10 +358,12 @@ namespace zonetool::t7::converter::h1::shader_join
 						}
 						break;
 					default:
+						this->read_light_samplers(instruction);
 						break;
 					}
 				}
 
+				this->used_samplers_.insert(this->light_samplers_.begin(), this->light_samplers_.end());
 				for (const auto& element : this->light_.get_signature(input_signature))
 				{
 					this->light_inputs_[{element.name, element.semantic_index}] = element.register_;
@@ -398,7 +422,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
-				this->end_ = this->resolved_ + 1;
+				this->end_ = this->resolved_ + 7;
 
 				auto depth = 0;
 				auto open_blocks = 0;
@@ -497,6 +521,13 @@ namespace zonetool::t7::converter::h1::shader_join
 				case D3D10_SB_OPCODE_DCL_SAMPLER:
 				{
 					const auto slot = declared_slot(instruction);
+					if (this->used_samplers_.size() == max_samplers && !this->result_.samplers.empty())
+					{
+						this->result_.samplers[slot] = this->result_.samplers.rbegin()->second;
+						this->result_.shares_sampler = true;
+						break;
+					}
+
 					index_of(instruction.operands[0]) = this->result_.samplers[slot] = this->take_slot(this->used_samplers_, max_samplers);
 					this->declarations_.push_back(instruction);
 					break;
@@ -1071,6 +1102,10 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					put_default({}); // index into a zero buffer
 				}
+				else if (is_name(element.name, "OFFPOSITION") || (is_name(element.name, "TEXCOORD") && element.index == 10)) // straight on, like the default normal
+				{
+					put_default({0.0f, 0.0f, -1.0f, 0.0f});
+				}
 				else if (!is_name(element.name, "SV_Position"))
 				{
 					throw std::runtime_error(std::format("no H1 value for the surface input {}{}", element.name, element.index));
@@ -1265,6 +1300,90 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mov(target, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
 			}
 
+			void use_surface_light()
+			{
+				if (!this->slots_.normal || !this->slots_.specular || !this->light_inputs_.contains({"TEXCOORD", 5}))
+				{
+					return;
+				}
+
+				const light_registers registers{this->resolved_ + 1, this->resolved_ + 2, this->resolved_ + 3, this->resolved_ + 4,
+					this->resolved_ + 5, this->resolved_ + 6, this->options_.map_probes, !this->options_.transmission};
+				if (auto light = use_bo3_light(this->light_.get_instructions(), registers))
+				{
+					this->light_.get_instructions() = std::move(*light);
+					this->surface_light_ = registers;
+					this->result_.has_bo3_light = true;
+				}
+			}
+
+			void write_reflection_limit(const std::uint32_t specular, const std::uint32_t facing) // 546f6b1eda, the cubes have it for N.V 0.5
+			{
+				auto& c = this->decode_code_;
+				const auto limit = this->surface_light_->limit;
+				c.mad(limit, 1, reg(specular, "wwww"), literal(-16.0f / 17.0f), literal(1.0f));
+				c.mad(limit, 2, reg(limit, "xxxx"), literal(-10.0f), literal(6.85741f));
+				c.mad(limit, 4, reg(limit, "xxxx"), literal(-50.397625f), literal(-5.0f));
+				c.mad(limit, 4, reg(limit, "zzzz"), reg(limit, "xxxx"), literal(7.085f));
+				c.op(D3D10_SB_OPCODE_EXP, {dest(limit, 6), reg(limit, "xyzw")});
+				c.mul(limit, 6, reg(limit, "xyzw"), literal(0.0f, 9.13681f, 9.70809f, 0.0f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(limit, 2), reg(limit, "yyyy"), reg(limit, "zzzz")});
+				c.mul(limit, 1, reg(limit, "yyyy"), reg(facing, "yyyy"));
+				c.mul(limit, 2, reg(limit, "yyyy"), literal(0.5f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(limit, 3), reg(limit, "xyxx"), literal(1.26816f)});
+			}
+
+			void write_surface_light(const std::uint32_t specular, const std::uint32_t world_normal)
+			{
+				if (!this->surface_light_)
+				{
+					return;
+				}
+
+				auto& c = this->decode_code_;
+				const auto brdf = this->surface_light_->brdf, surface = this->surface_light_->surface, scratch = this->surface_light_->scratch;
+				const auto view = *this->light_input("TEXCOORD", 5, 7); // from the eye
+				c.op(D3D10_SB_OPCODE_DP3, {dest(scratch, 1), source(input, view, "xyzx"), source(input, view, "xyzx")});
+				c.op(D3D10_SB_OPCODE_RSQ, {dest(scratch, 1), reg(scratch, "xxxx")});
+				c.op(D3D10_SB_OPCODE_DP3, {dest(scratch, 2), reg(world_normal, "xyzx"), source(input, view, "xyzx", D3D10_SB_OPERAND_MODIFIER_NEG)});
+				c.mul(scratch, 2, reg(scratch, "yyyy"), reg(scratch, "xxxx"), true);
+				c.mad(surface, 2, reg(scratch, "yyyy"), literal(-0.5f), literal(1.0f));
+
+				c.mul(brdf, 1, reg(specular, "wwww"), literal(16.0f));
+				c.op(D3D10_SB_OPCODE_EXP, {dest(brdf, 1), reg(brdf, "xxxx")});
+				c.add(brdf, 1, reg(brdf, "xxxx"), literal(2.0f));
+				c.op(D3D10_SB_OPCODE_DIV, {dest(brdf, 1), literal(2.0f), reg(brdf, "xxxx")});
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(brdf, 1), reg(brdf, "xxxx")});
+
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(scratch, 4), reg(brdf, "xxxx")});
+				c.mad(scratch, 4, reg(scratch, "zzzz"), literal(0.5f), literal(0.5f));
+				c.mul(scratch, 4, reg(scratch, "zzzz"), reg(scratch, "zzzz"));
+				c.mul(brdf, 4, reg(scratch, "zzzz"), literal(0.5f * visibility_scale));
+				c.add(brdf, 2, negated(brdf, "zzzz"), literal(visibility_scale));
+
+				c.add(brdf, 8, reg(surface, "xxxx"), reg(scratch, "yyyy"));
+				c.op(D3D10_SB_OPCODE_LOG, {dest(brdf, 8), reg(brdf, "wwww")});
+				c.mul(brdf, 8, reg(brdf, "wwww"), reg(brdf, "xxxx"));
+				c.op(D3D10_SB_OPCODE_EXP, {dest(brdf, 8), reg(brdf, "wwww")});
+				c.add(brdf, 8, reg(brdf, "wwww"), reg(surface, "xxxx"));
+				c.op(D3D10_SB_OPCODE_ADD, {dest(brdf, 8), reg(brdf, "wwww"), literal(-1.0f)}, true);
+				c.mov(this->occlusion_, 15, literal(1.0f));
+				if (this->options_.map_probes)
+				{
+					this->write_reflection_limit(specular, scratch);
+				}
+
+				c.mul(scratch, 7, reg(specular, "xyzx"), reg(specular, "xyzx")); // H1 takes the specular part from the diffuse light
+				if (this->options_.decal || this->options_.blend)
+				{
+					c.mul(scratch, 7, reg(scratch, "xyzx"), reg(this->color_, "wwww"));
+				}
+				c.add(scratch, 7, negated(scratch, "xyzx"), literal(1.0f));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(scratch, 7), reg(scratch, "xyzx"), literal(1.0f / 1024.0f)});
+				c.op(D3D10_SB_OPCODE_RSQ, {dest(scratch, 7), reg(scratch, "xyzx")});
+				c.mul(this->color_, 7, reg(this->color_, "xyzx"), reg(scratch, "xyzx"));
+			}
+
 			void decode_forward()
 			{
 				auto& c = this->decode_code_;
@@ -1276,11 +1395,16 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(specular, 15), reg(specular, "xyzw")});
 				c.mov(this->occlusion_, 15, reg(specular, "wwww"));
+				if (this->surface_light_)
+				{
+					c.mul(this->surface_light_->surface, 1, reg(specular, "wwww"), reg(specular, "wwww"));
+				}
 				c.mul(specular, 8, reg(normal, "wwww"), literal(17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
 
 				if (this->slots_.normal)
 				{
 					c.mov(world_normal, 7, reg(normal, "xyzx"));
+					this->write_surface_light(specular, world_normal);
 					this->project_normal(normal, world_normal);
 				}
 			}
@@ -1347,9 +1471,19 @@ namespace zonetool::t7::converter::h1::shader_join
 					c.mov(specular, 7, literal(dielectric_specular));
 				}
 
+				if (this->options_.transmission || !this->options_.writes_occlusion)
+				{
+					c.mov(specular, 4, literal(1.0f));
+				}
+
 				c.op(D3D10_SB_OPCODE_MAX, {dest(this->color_, 7), reg(albedo, "xyzx"), literal(0.0f)});
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(this->color_, 7), reg(this->color_, "xyzx")});
 				c.mov(this->color_, 8, reg(albedo, "wwww"));
+
+				if (this->surface_light_)
+				{
+					c.op(D3D10_SB_OPCODE_MAX, {dest(this->surface_light_->surface, 1), reg(specular, "zzzz"), literal(0.0f)});
+				}
 
 				if (this->slots_.occlusion)
 				{
@@ -1363,6 +1497,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					if (this->slots_.specular)
 					{
 						this->decode_specular(specular, normal);
+						this->write_surface_light(specular, this->work_ + 1);
 					}
 
 					this->project_normal(normal, this->work_ + 1);
@@ -1592,6 +1727,12 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 					case D3D10_SB_OPCODE_DCL_RESOURCE:
 						if (this->is_material_slot(declared_slot(instruction)))
+						{
+							continue;
+						}
+						break;
+					case D3D10_SB_OPCODE_DCL_SAMPLER:
+						if (!this->light_samplers_.contains(declared_slot(instruction)))
 						{
 							continue;
 						}

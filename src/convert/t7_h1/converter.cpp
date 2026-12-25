@@ -303,6 +303,7 @@ namespace zonetool::convert::t7_h1
 			if (map.gfx_world)
 			{
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
+				target::material::use_map_probes();
 			}
 
 			std::string failed;

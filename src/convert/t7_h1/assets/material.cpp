@@ -76,6 +76,7 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
+		auto has_map_probes = false;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
 		std::unordered_map<std::string, bool> dumped_materials;
@@ -610,6 +611,12 @@ namespace zonetool::t7::converter::h1::material
 			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
 		}
 
+		bool writes_occlusion(const GfxStateMap& state)
+		{
+			constexpr auto specular_target = 2;
+			const auto& blend = state.blend[state.primitive.mrtBlending ? specular_target : 0];
+			return (blend.writeMask & D3D11_COLOR_WRITE_ENABLE_BLUE) != 0;
+		}
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
@@ -617,6 +624,8 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.multiplies = draw.multiplies;
+			result.writes_occlusion = writes_occlusion(*asset->techniqueSet->techniques[draw.technique]->stateMap);
+			result.map_probes = has_map_probes;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
@@ -664,7 +673,9 @@ namespace zonetool::t7::converter::h1::material
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
-			key += result.multiplies ? "m" : "";
+			key += result.multiplies ? "x" : "";
+			key += result.writes_occlusion ? "" : "k";
+			key += result.map_probes ? "m" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -1100,6 +1111,12 @@ namespace zonetool::t7::converter::h1::material
 		decal_layers.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
+		has_map_probes = false;
+	}
+
+	void use_map_probes()
+	{
+		has_map_probes = true;
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
