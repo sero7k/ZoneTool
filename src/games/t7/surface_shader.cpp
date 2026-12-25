@@ -108,6 +108,18 @@ namespace zonetool::t7::surface_shader
 			return result;
 		}
 
+		bool multiplies_color(const MaterialTechnique* technique)
+		{
+			if (!technique->stateMap)
+			{
+				return false;
+			}
+
+			const auto& blend = technique->stateMap->blend[0];
+			return blend.rgbOp && ((blend.rgbSrc == D3D11_BLEND_ZERO && blend.rgbDst == D3D11_BLEND_SRC_COLOR)
+				|| (blend.rgbSrc == D3D11_BLEND_DEST_COLOR && blend.rgbDst == D3D11_BLEND_ZERO));
+		}
+
 		std::uint32_t get_targets(const MaterialPixelShader* shader)
 		{
 			const std::string_view program(reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
@@ -153,7 +165,8 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		return surface{drawn->shader, own->shader, own->technique, targets, (techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
+		const auto decal = (techset->renderFlags & TECHSET_FLAG_DECAL) != 0;
+		return surface{drawn->shader, own->shader, own->technique, targets, decal, decal && multiplies_color(techset->techniques[own->technique])};
 	}
 
 	void clear()
@@ -176,7 +189,7 @@ namespace zonetool::t7::surface_shader
 			return {};
 		}
 
-		return surface{own->shader, own->shader, own->technique, 4, true};
+		return surface{own->shader, own->shader, own->technique, 4, true, false};
 	}
 
 	std::optional<forward_surface> find_forward(const Material* material)

@@ -204,7 +204,7 @@ namespace zonetool::t7
 			std::string add_seek_table(const std::string& flac, const std::string& name)
 			{
 				const auto* data = reinterpret_cast<const std::uint8_t*>(flac.data());
-				const auto block_size = read_big_endian(data + 8, 2);
+				const auto block_size = read_big_endian(data + 10, 2);
 				const auto sample_count = read_big_endian(data + 21, 5) & 0xFFFFFFFFF;
 
 				std::size_t start = 4;

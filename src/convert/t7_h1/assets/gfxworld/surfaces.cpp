@@ -247,4 +247,63 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 		return result;
 	}
+
+	world_surface copy_triangles(const world_surface& surface, const std::vector<unsigned int>& triangles)
+	{
+		auto result = surface;
+		result.vertices.clear();
+		result.indices.clear();
+		std::unordered_map<unsigned short, unsigned short> new_index;
+		for (const auto triangle : triangles)
+		{
+			for (auto corner = 0u; corner < 3; corner++)
+			{
+				const auto index = surface.indices[triangle * 3 + corner];
+				const auto [entry, is_new] = new_index.try_emplace(index, static_cast<unsigned short>(result.vertices.size()));
+				if (is_new)
+				{
+					result.vertices.push_back(surface.vertices[index]);
+				}
+
+				result.indices.push_back(entry->second);
+			}
+		}
+
+		return result;
+	}
+
+	void split_large_surfaces(world_build& build)
+	{
+		constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
+		auto added = 0u;
+		for (std::size_t i = 0; i < build.surfaces.size(); i++)
+		{
+			while (build.surfaces[i].indices.size() / 3 > limit)
+			{
+				const auto surface = std::move(build.surfaces[i]);
+				const auto bounds = get_bounds(surface);
+				const auto axis = std::ranges::max_element(bounds.halfSize) - std::begin(bounds.halfSize);
+				const auto get_center = [&](const unsigned int triangle)
+				{
+					const auto* corners = &surface.indices[triangle * 3];
+					return surface.vertices[corners[0]].xyz[axis] + surface.vertices[corners[1]].xyz[axis] + surface.vertices[corners[2]].xyz[axis];
+				};
+
+				std::vector<unsigned int> triangles(surface.indices.size() / 3);
+				std::iota(triangles.begin(), triangles.end(), 0u);
+				std::ranges::stable_sort(triangles, {}, get_center);
+				const auto middle = triangles.begin() + static_cast<std::ptrdiff_t>(triangles.size() / 2);
+				std::sort(triangles.begin(), middle);
+				std::sort(middle, triangles.end());
+				build.surfaces[i] = copy_triangles(surface, {triangles.begin(), middle});
+				build.surfaces.push_back(copy_triangles(surface, {middle, triangles.end()}));
+				added++;
+			}
+		}
+
+		if (added)
+		{
+			ZONETOOL_INFO("GfxWorld: %u surfaces added by the triangle limit of H1", added);
+		}
+	}
 }

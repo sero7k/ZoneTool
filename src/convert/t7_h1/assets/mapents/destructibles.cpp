@@ -99,14 +99,6 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			return result;
 		}
 
-		const DestructibleDef* find_def(const iw7::map_entities::entity& ent)
-		{
-			constexpr std::string_view prefix = "destructibledef/";
-			const auto* script = ent.get("script");
-			return script && script->starts_with(prefix)
-				? iw7::find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->data() + prefix.size()) : nullptr;
-		}
-
 		matrix get_axis(const float* angles)
 		{
 			float axis[3][3]{};
@@ -167,6 +159,22 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			const auto& mat = model->baseMat[bone];
 			return {{mat.trans[0], mat.trans[1], mat.trans[2]}, get_quat_axis(mat.quat)};
 		}
+	}
+
+	const DestructibleDef* find_def(const iw7::map_entities::entity& ent)
+	{
+		if (const auto* name = ent.get("destructibledef"))
+		{
+			if (const auto* def = iw7::find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, name->data()))
+			{
+				return def;
+			}
+		}
+
+		constexpr std::string_view prefix = "destructibledef/";
+		const auto* script = ent.get("script");
+		return script && script->starts_with(prefix)
+			? iw7::find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->data() + prefix.size()) : nullptr;
 	}
 
 	const destructible* find(const iw7::map_entities::entity& ent)
