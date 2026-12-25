@@ -387,7 +387,8 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, source.lights);
 				if (source.casts_sun_shadow)
 				{
-					surface.laf.fields.flags = target::GFX_SURFACE_CASTS_SUN_SHADOW | target::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0;
+					const auto sunlit_flag = source.is_sunlit ? target::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0 : 0;
+					surface.laf.fields.flags = static_cast<unsigned char>(target::GFX_SURFACE_CASTS_SUN_SHADOW | sunlit_flag);
 				}
 			}
 
@@ -436,7 +437,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				inst.staticModelId = static_cast<unsigned short>(i);
 				inst.primaryLightEnvIndex = find_light_env(build.source, source.lights);
 				inst.reflectionProbeIndex = source.reflection_probe;
-				inst.sunShadowFlags = source.casts_shadow ? 1 : 0;
+				inst.sunShadowFlags = source.casts_shadow && source.is_sunlit ? 1 : 0; // 0x1405A7490
 			}
 
 			ZONETOOL_INFO("GfxWorld static models: %u of %zu models", dpvs.smodelCount, models.size());
@@ -587,6 +588,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		world_light::bake_lightmaps(build);
 		world_light::build_reflection_probes(build);
 		world_light::build_light_grid(build);
+		world_light::find_sun_casters(build);
 		set_neutral_light(build);
 
 		write_surfaces(build);

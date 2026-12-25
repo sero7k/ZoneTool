@@ -4,6 +4,7 @@
 #include "world_light/light_grid.hpp"
 #include "world_light/lightmaps.hpp"
 #include "world_light/reflection_probes.hpp"
+#include "world_light/sun_casters.hpp"
 #include "world_light/surface_lights.hpp"
 
 namespace zonetool::t7::converter::h1::world_light
@@ -52,6 +53,11 @@ namespace zonetool::t7::converter::h1::world_light
 	void build_light_grid(gfxworld::world_build& build)
 	{
 		voxel_lighting::build(build, get_scene(build));
+	}
+
+	void find_sun_casters(gfxworld::world_build& build)
+	{
+		sun_casters::find(build, get_scene(build));
 	}
 
 	unsigned char find_reflection_probe(const gfxworld::world_build& build, const float* origin)

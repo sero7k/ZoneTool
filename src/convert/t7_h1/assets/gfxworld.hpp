@@ -16,6 +16,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		std::vector<target::GfxWorldVertex> vertices;
 		std::vector<unsigned short> indices;
 		bool casts_sun_shadow{};
+		bool is_sunlit{true};
 		bool is_sky{};
 		unsigned char lightmap{no_lightmap};
 		unsigned char reflection_probe{};
@@ -33,6 +34,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		target::Bounds bounds;
 		vec3_t lighting_origin;
 		bool casts_shadow;
+		bool is_sunlit{true};
 		unsigned char reflection_probe;
 		unsigned short lighting_flags; // one of STATIC_MODEL_FLAG_*_LIGHTING
 		target::GfxStaticModelLighting lighting;
