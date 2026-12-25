@@ -272,6 +272,31 @@ namespace zonetool::t7::converter::h1::xmodel
 			}
 		}
 
+		void add_tag_group(std::vector<model_lod>& lods, target::XModel* asset, const std::string& name, const std::set<std::string>& tags, utils::memory::allocator& allocator)
+		{
+			std::vector<int> bones;
+			for (const auto& tag : tags)
+			{
+				if (const auto bone = skeleton::find_bone(asset, tag); bone >= 0)
+				{
+					bones.emplace_back(bone);
+				}
+			}
+
+			auto* root = allocator.allocate<target::XModel>();
+			root->name = asset->name;
+			skeleton::make_root(root, name, allocator);
+			const auto group = static_cast<int>(asset->numBones);
+			skeleton::attach(asset, root, 0, {}, skeleton::shown::always, allocator);
+			for (auto& lod : lods)
+			{
+				for (auto& surface : std::span(lod.surfs->surfs, lod.surfs->numsurfs))
+				{
+					surfaces::add_part_bit(surface, bones, group);
+				}
+			}
+		}
+
 		void limit_surfaces(const std::string& name, std::vector<model_lod>& lods)
 		{
 			std::size_t count = 0;
@@ -399,6 +424,11 @@ namespace zonetool::t7::converter::h1::xmodel
 			if (!added.hidden_bones.empty())
 			{
 				split_surfaces(lods, new_asset, added.hidden_bones, allocator);
+			}
+
+			for (const auto& [group, tags] : added.tag_groups)
+			{
+				add_tag_group(lods, new_asset, group, tags, allocator);
 			}
 
 			if (!added.overlays.empty())

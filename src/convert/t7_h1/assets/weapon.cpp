@@ -479,10 +479,11 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto view_parts = find_parts(asset->attachViewModel, asset->attachViewModelTag, asset->attachViewModelOffset, asset->attachViewModelRotation);
 			const auto world_parts = find_parts(asset->attachWorldModel, asset->attachWorldModelTag, asset->attachWorldModelOffset, asset->attachWorldModelRotation);
 			const auto hidden_bones = attachment::find_hidden_bones(asset);
+			const auto tag_groups = attachment::find_tag_groups(asset);
 			result->gunModel = allocator.allocate_array<target::XModel*>(2);
-			result->gunModel[0] = convert_model(name + "_view", def->gunModel, {.parts = view_parts, .hidden_bones = hidden_bones}, def->camo, allocator);
+			result->gunModel[0] = convert_model(name + "_view", def->gunModel, {.parts = view_parts, .hidden_bones = hidden_bones, .tag_groups = tag_groups}, def->camo, allocator);
 			result->worldModel = allocator.allocate_array<target::XModel*>(2);
-			result->worldModel[0] = convert_model(name + "_world", def->worldModel, {.parts = world_parts, .hidden_bones = hidden_bones}, def->camo, allocator);
+			result->worldModel[0] = convert_model(name + "_world", def->worldModel, {.parts = world_parts, .hidden_bones = hidden_bones, .tag_groups = tag_groups}, def->camo, allocator);
 			if (!result->gunModel[0] || !result->worldModel[0])
 			{
 				throw std::runtime_error("its models are not converted");

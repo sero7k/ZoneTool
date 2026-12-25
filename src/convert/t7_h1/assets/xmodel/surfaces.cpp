@@ -219,6 +219,15 @@ namespace zonetool::t7::converter::h1::xmodel::surfaces
 		}
 	}
 
+	void add_part_bit(source::XSurface& surface, const std::vector<int>& bones, const int added)
+	{
+		const auto get_bit = [](const int bone) { return static_cast<int>(0x80000000u >> (bone % 32)); };
+		if (std::ranges::any_of(bones, [&](const int bone) { return surface.partBits[bone / 32] & get_bit(bone); }))
+		{
+			surface.partBits[added / 32] |= get_bit(added);
+		}
+	}
+
 	std::vector<surface_piece> split(const source::XModelSurfs* surfs, const std::set<int>& bones, utils::memory::allocator& allocator)
 	{
 		std::vector<surface_piece> pieces;

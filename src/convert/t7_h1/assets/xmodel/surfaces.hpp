@@ -13,5 +13,6 @@ namespace zonetool::t7::converter::h1::xmodel::surfaces
 	};
 
 	void move(zonetool::iw7::XModelSurfs* surfs, const bone_rig::transform& place);
+	void add_part_bit(zonetool::iw7::XSurface& surface, const std::vector<int>& bones, int added); // when it has one of the bones
 	std::vector<surface_piece> split(const zonetool::iw7::XModelSurfs* surfs, const std::set<int>& bones, utils::memory::allocator& allocator); // the triangles of each bone
 }

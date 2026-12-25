@@ -15,6 +15,7 @@ namespace zonetool::t7::converter::h1::attachment
 		constexpr auto max_attachments = 64;
 		constexpr auto max_uniques = 128;
 		constexpr auto max_tags = 32;
+		constexpr auto max_changed_tags = 4;
 		constexpr auto clip_slot = 4;
 		constexpr auto attachment_optic = 1;
 		constexpr auto attachment_underbarrel = 2;
@@ -90,9 +91,25 @@ namespace zonetool::t7::converter::h1::attachment
 			return names;
 		}
 
+		std::set<std::string> find_changed_tags(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)
+		{
+			auto tags = get_tags(unique->hideTags ? unique->hideTags : weapon->hideTags);
+			tags.merge(find_replaced_bones(weapon, unique));
+			return tags;
+		}
+
+		std::string get_group_name(const std::string& attachment)
+		{
+			return "tag_" + attachment;
+		}
+
+		bool needs_tag_group(const std::set<std::string>& tags, const std::set<std::string>& other)
+		{
+			return std::ranges::count_if(tags, [&](const std::string& tag) { return !other.contains(tag); }) > max_changed_tags;
+		}
+
 		target::scr_string_t* make_tags(const std::string& name, const std::set<std::string>& tags, const std::set<std::string>& other, utils::memory::allocator& allocator)
 		{
-			constexpr auto max_changed_tags = 4u;
 			auto* result = allocator.allocate_array<target::scr_string_t>(max_changed_tags);
 			auto count = 0u;
 			for (const auto& tag : tags)
@@ -365,8 +382,7 @@ namespace zonetool::t7::converter::h1::attachment
 				: gun.asset->attachmentType == attachment_underbarrel ? target::ATTACHMENT_UNDERBARREL : target::ATTACHMENT_OTHER;
 
 			const auto hidden = get_tags(weapon->hideTags);
-			auto changed = gun.unique->hideTags ? get_tags(gun.unique->hideTags) : hidden;
-			changed.merge(find_replaced_bones(weapon, gun.unique));
+			const auto changed = find_changed_tags(weapon, gun.unique);
 
 			const auto& cosmetic = gun.unique->cosmetics[0];
 			const auto keeps_clip = has_same_clip(weapon, gun.unique);
@@ -375,7 +391,7 @@ namespace zonetool::t7::converter::h1::attachment
 			result->worldModels = allocator.allocate_array<target::XModel*>(2);
 			result->worldModels[0] = convert_models(name + "_world", cosmetic.worldModels, keeps_clip, changed, gun.unique->camo, allocator);
 
-			result->hideTags = make_tags(name, changed, hidden, allocator);
+			result->hideTags = make_tags(name, needs_tag_group(changed, hidden) ? std::set{get_group_name(name)} : changed, hidden, allocator);
 			result->showTags = make_tags(name, hidden, changed, allocator);
 
 			field_list fields(base, allocator);
@@ -437,6 +453,25 @@ namespace zonetool::t7::converter::h1::attachment
 		}
 
 		return bones;
+	}
+
+	std::map<std::string, std::set<std::string>> find_tag_groups(const WeaponVariantDef* weapon)
+	{
+		const auto hidden = get_tags(weapon->hideTags);
+		std::map<std::string, std::set<std::string>> groups;
+		for (auto i = 1; weapon->attachments && i < max_attachments; i++)
+		{
+			const auto* asset = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments[i]);
+			const auto* unique = asset ? find_unique(weapon, asset->attachmentIndex) : nullptr;
+			const auto changed = unique ? find_changed_tags(weapon, unique) : std::set<std::string>{};
+			if (needs_tag_group(changed, hidden))
+			{
+				auto& tags = groups[get_group_name(get_name(weapon, asset))];
+				std::ranges::set_difference(changed, hidden, std::inserter(tags, tags.end()));
+			}
+		}
+
+		return groups;
 	}
 
 	std::vector<target::WeaponAttachment*> convert(const WeaponVariantDef* weapon, const target::WeaponDef* base, weapon::anim_set& anims,
