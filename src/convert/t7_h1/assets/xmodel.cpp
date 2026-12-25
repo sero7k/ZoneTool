@@ -578,6 +578,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			new_asset->boneInfo->bounds = new_asset->bounds;
 			new_asset->boneInfo->radiusSquared = new_asset->radius * new_asset->radius;
 			collision::make_box(preset, new_asset, allocator);
+			physics_models.insert(name);
 			target::xmodel::dump(new_asset);
 			add_csv_row("xmodel", name);
 			converted_models++;
