@@ -16,6 +16,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr auto dielectric_specular = 0.04f;
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
+		constexpr std::uint32_t saturate = 1u << (13 - 11); // of the opcode controls
+
 		enum file : std::uint32_t
 		{
 			temp = D3D10_SB_OPERAND_TYPE_TEMP,
@@ -81,12 +83,12 @@ namespace zonetool::t7::converter::h1::shader_join
 			return literal(value, value, value, value);
 		}
 
-		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
+		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool is_saturated = false)
 		{
 			auto instruction = detail::create_instruction(opcode);
-			if (saturate)
+			if (is_saturated)
 			{
-				instruction.opcode.controls |= 1u << (13 - 11);
+				instruction.opcode.controls |= saturate;
 			}
 
 			instruction.operands = std::move(operands);
@@ -287,6 +289,8 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t other_targets_ = 0;
 			std::uint32_t other_position_ = 0;
 			std::uint32_t end_ = 0;
+			std::uint32_t front_share_ = 0;
+			std::uint32_t back_share_ = 0;
 
 			std::vector<instruction_t> declarations_;
 			code inputs_code_;
@@ -1284,10 +1288,16 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 
-				if (this->options_.transmission) // BO3 lights it from behind, H1 has the light of the front only
+				if (this->options_.transmission)
 				{
 					this->decode_colored_specular(specular);
+					this->front_share_ = this->end_++;
+					this->back_share_ = this->end_++;
+					c.mov(this->front_share_, 7, reg(albedo, "xyzx"));
 					c.add(albedo, 7, reg(albedo, "xyzx"), reg(specular, "xyzx"));
+					c.op(D3D10_SB_OPCODE_MAX, {dest(this->back_share_, 7), reg(albedo, "xyzx"), literal(1.0f / 1024.0f)});
+					c.op(D3D10_SB_OPCODE_DIV, {dest(this->front_share_, 7), reg(this->front_share_, "xyzx"), reg(this->back_share_, "xyzx")});
+					c.op(D3D10_SB_OPCODE_DIV, {dest(this->back_share_, 7), reg(specular, "xyzx"), reg(this->back_share_, "xyzx")});
 					if (!(this->options_.targets & 1))
 					{
 						c.mov(albedo, 8, reg(specular, "wwww"));
@@ -1314,6 +1324,79 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 
 					this->project_normal(normal, this->work_ + 1);
+				}
+			}
+
+			static bool reads_scalar(const operand_t& operand, const operand_t& scalar)
+			{
+				const auto& components = operand.components;
+				const auto count = components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE ? 1u : 4u;
+				const auto component = static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(scalar.components.mask)));
+				return operand.type == temp && operand.indices[0].value.uint32 == scalar.indices[0].value.uint32
+					&& std::all_of(components.names, components.names + count, [&](const auto name) { return name == component; });
+			}
+
+			static std::size_t find_diffuse_light(const std::vector<instruction_t>& light, const std::size_t dot)
+			{
+				const auto& scalar = light[dot].operands[0];
+				auto found = light.size();
+				auto is_specular = false;
+				for (auto i = dot + 1; i < light.size(); i++)
+				{
+					const auto& operands = light[i].operands;
+					if (light[i].opcode.type == D3D10_SB_OPCODE_MUL && reads_scalar(operands[1], scalar))
+					{
+						const auto is_color = std::popcount(static_cast<std::uint32_t>(operands[0].components.mask)) == 3;
+						if (is_color && operands[2].type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER)
+						{
+							return i;
+						}
+						is_specular |= reads_scalar(operands[2], scalar);
+						found = is_color && found == light.size() ? i : found;
+					}
+
+					const auto overwrites = !operands.empty() && operands[0].type == temp && operands[0].indices[0].value.uint32 == scalar.indices[0].value.uint32
+						&& (operands[0].components.mask & scalar.components.mask);
+					if (overwrites)
+					{
+						break;
+					}
+				}
+
+				return is_specular ? light.size() : found;
+			}
+
+			void split_transmitted_light(std::vector<instruction_t>& light) // BO3 lights the scatter color from behind
+			{
+				for (std::size_t i = 0; i < light.size(); i++)
+				{
+					if (light[i].opcode.type != D3D10_SB_OPCODE_DP3 || !(light[i].opcode.controls & saturate))
+					{
+						continue;
+					}
+
+					const auto diffuse = find_diffuse_light(light, i);
+					if (diffuse == light.size())
+					{
+						continue;
+					}
+
+					const auto share = this->end_++;
+					const auto to_color = light[diffuse].operands[0], color = light[diffuse].operands[2];
+					auto shared = reg(share, "xyzx");
+					shared.components = color.components;
+
+					code split, facing;
+					split.mul(share, 7, reg(this->front_share_, "xyzx"), light[diffuse].operands[1]);
+					split.mad(share, 7, reg(this->back_share_, "xyzx"), reg(share, "wwww"), reg(share, "xyzx"));
+					split.op(D3D10_SB_OPCODE_MUL, {to_color, shared, color});
+					facing.op(D3D10_SB_OPCODE_DP3, {dest(share, 8), light[i].operands[1], light[i].operands[2]});
+					facing.op(D3D10_SB_OPCODE_MOV, {dest(share, 8), negated(share, "wwww")}, true);
+
+					light.erase(light.begin() + diffuse);
+					light.insert(light.begin() + diffuse, split.list.begin(), split.list.end());
+					light.insert(light.begin() + i, facing.list.begin(), facing.list.end());
+					i += facing.list.size();
 				}
 			}
 
@@ -1437,6 +1520,11 @@ namespace zonetool::t7::converter::h1::shader_join
 			void assemble()
 			{
 				auto& light = this->light_.get_instructions();
+				if (this->options_.transmission)
+				{
+					this->split_transmitted_light(light);
+				}
+
 				for (auto& element : this->light_.get_signature(input_signature))
 				{
 					if (const auto needed = this->input_masks_.find(element.register_); needed != this->input_masks_.end())
