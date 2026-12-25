@@ -3981,8 +3981,9 @@ namespace zonetool::t8
 	struct LightingPixelData
 	{
 		XHash name;
+		std::uint64_t unknown10;
 		std::uint64_t streamKey;
-		char unknown18[0x21];
+		char unknown20[0x19];
 		bool streaming;
 		char unknown3A[0x2];
 		std::uint32_t size;
