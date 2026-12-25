@@ -588,11 +588,22 @@ namespace zonetool::t7::converter::h1::world_light
 	{
 		const auto volume = this->scene_.find_volume(position);
 		const auto& array = get_probe_array(this->world_, volume);
-		return std::ranges::any_of(this->index_of_, [&](const auto& entry)
+		auto is_reached = false;
+		for (auto itr = this->index_of_.lower_bound({volume, 0}); itr != this->index_of_.end() && itr->first.first == volume; ++itr)
 		{
-			const auto& [source, index] = entry;
-			return index == probe && source.first == volume && (!source.second || get_probe_weight(array, array.configs[source.second], position) > 0.0f);
-		});
+			const auto& [source, index] = *itr;
+			const auto weight = source.second ? get_probe_weight(array, array.configs[source.second], position) : 1.0f;
+			if (index == probe)
+			{
+				is_reached |= weight > 0.0f;
+			}
+			else if (source.second && weight >= 1.0f && (!probe || index < probe)) // sorted by rank, 0 is the global one
+			{
+				return false;
+			}
+		}
+
+		return is_reached;
 	}
 
 	void reflection_probes::build(gfxworld::world_build& build, const light_scene& scene, const probe_lookup& lookup)

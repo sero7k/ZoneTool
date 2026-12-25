@@ -320,28 +320,178 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			shape light;
 			shape_image image;
 			double error;
+			bool has_edges; // of a better image
 		};
 
 		struct image_ray
 		{
-			double depth; // of the first surface
+			vec3 direction; // 1 deep
+			std::array<double, 6> terms;
+			double depth;
 			double distance_sq;
 			double level; // BO3's light there
 		};
 
+		void set_depth(image_ray& ray, const GfxConfig_Light& source, const shape_image& image, const double depth)
+		{
+			ray.depth = depth;
+			ray.distance_sq = depth * depth * dot(ray.direction, ray.direction);
+			ray.level = light_fit::level_in_air(source, add(image.origin, ray.direction, depth));
+		}
+
+		std::array<double, 6> solve(std::array<std::array<double, 7>, 6> rows)
+		{
+			for (auto i = 0u; i < 6; i++)
+			{
+				const auto pivot = std::ranges::max_element(rows.begin() + i, rows.end(), {}, [&](const auto& row) { return std::abs(row[i]); });
+				std::swap(rows[i], *pivot);
+				for (auto k = 0u; k < 6; k++)
+				{
+					const auto factor = k != i && rows[i][i] != 0.0 ? rows[k][i] / rows[i][i] : 0.0;
+					for (auto column = i; column < 7 && factor != 0.0; column++)
+					{
+						rows[k][column] -= factor * rows[i][column];
+					}
+				}
+			}
+
+			std::array<double, 6> result{};
+			for (auto i = 0u; i < 6; i++)
+			{
+				result[i] = rows[i][i] != 0.0 ? rows[i][6] / rows[i][i] : 0.0;
+			}
+
+			return result;
+		}
+
+		std::vector<image_ray> smooth_depths(std::vector<image_ray> rays, const GfxConfig_Light& source, const shape_image& image, const double furthest) // a prop has no outline in the image, a wall is linear in 1 / depth
+		{
+			constexpr auto near_plane = 1.0; // 0x140607FA0
+			constexpr auto passes = 12u;
+			std::vector<std::pair<const image_ray*, double>> lit;
+			for (const auto& ray : rays)
+			{
+				if (ray.level > 0.0)
+				{
+					lit.emplace_back(&ray, 1.0);
+				}
+			}
+
+			std::array<double, 6> factors{};
+			for (auto pass = 0u; pass < passes; pass++) // least absolute error
+			{
+				std::array<std::array<double, 7>, 6> rows{};
+				for (const auto& [ray, weight] : lit)
+				{
+					for (auto i = 0u; i < 6; i++)
+					{
+						for (auto k = 0u; k < 6; k++)
+						{
+							rows[i][k] += weight * ray->terms[i] * ray->terms[k];
+						}
+
+						rows[i][6] += weight * ray->terms[i] / ray->depth;
+					}
+				}
+
+				factors = solve(rows);
+				for (auto& [ray, weight] : lit)
+				{
+					const auto difference = std::inner_product(factors.begin(), factors.end(), ray->terms.begin(), 0.0) * ray->depth - 1.0;
+					weight = 1.0 / std::max(std::abs(difference), 0.01);
+				}
+			}
+
+			for (auto& ray : rays)
+			{
+				const auto value = std::inner_product(factors.begin(), factors.end(), ray.terms.begin(), 0.0);
+				const auto depth = 1.0 / std::clamp(value, near_plane / furthest, near_plane);
+				set_depth(ray, source, image, std::min(depth, furthest / length(ray.direction)));
+			}
+
+			return rays;
+		}
+
+		void lower_to_convex(std::vector<double>& values, const std::vector<unsigned int>& line)
+		{
+			std::vector<unsigned int> hull;
+			for (auto i = 0u; i < line.size(); i++)
+			{
+				const auto is_above = [&](const unsigned int a, const unsigned int b)
+				{
+					return (values[line[b]] - values[line[a]]) * (i - a) >= (values[line[i]] - values[line[a]]) * (b - a);
+				};
+				while (hull.size() > 1 && is_above(hull[hull.size() - 2], hull.back()))
+				{
+					hull.pop_back();
+				}
+
+				hull.push_back(i);
+			}
+
+			for (auto k = 0u; k + 1 < hull.size(); k++)
+			{
+				const auto begin = values[line[hull[k]]], end = values[line[hull[k + 1]]];
+				for (auto i = hull[k] + 1; i < hull[k + 1]; i++)
+				{
+					values[line[i]] = std::lerp(begin, end, static_cast<double>(i - hull[k]) / (hull[k + 1] - hull[k]));
+				}
+			}
+		}
+
+		std::vector<image_ray> find_room(std::vector<image_ray> rays, const GfxConfig_Light& source, const shape_image& image) // the convex room behind the props, a wall is linear in 1 / depth
+		{
+			constexpr auto size = static_cast<int>(shape_image_size);
+			constexpr auto passes = 4;
+			constexpr std::array<std::array<int, 2>, 8> steps{{{1, 0}, {0, 1}, {1, 1}, {1, -1}, {2, 1}, {1, 2}, {2, -1}, {1, -2}}};
+			const auto is_inside = [](const int x, const int y) { return x >= 0 && y >= 0 && x < size && y < size; };
+			std::vector<double> values(rays.size());
+			std::ranges::transform(rays, values.begin(), [](const image_ray& ray) { return 1.0 / ray.depth; });
+			for (auto pass = 0; pass < passes; pass++)
+			{
+				for (const auto& [across, down] : steps)
+				{
+					for (auto start = 0; start < size * size; start++)
+					{
+						auto x = start % size, y = start / size;
+						if (is_inside(x - across, y - down))
+						{
+							continue;
+						}
+
+						std::vector<unsigned int> line;
+						for (; is_inside(x, y); x += across, y += down)
+						{
+							line.push_back(y * size + x);
+						}
+
+						lower_to_convex(values, line);
+					}
+				}
+			}
+
+			for (auto i = 0u; i < rays.size(); i++)
+			{
+				set_depth(rays[i], source, image, 1.0 / values[i]);
+			}
+
+			return rays;
+		}
+
 		std::vector<image_ray> cast_rays(const GfxConfig_Light& source, const light_fit::fitter& fitter, const shape_image& image, const double offset, const double lit_depth)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
+			constexpr auto last = shape_image_size - 1;
 			const auto reach = std::max(source.cut_off - offset, near_plane + 1.0);
 			std::vector<image_ray> rays(shape_image_size * shape_image_size);
 			for (auto i = 0u; i < rays.size(); i++)
 			{
-				const auto across = ((i % shape_image_size + 0.5) / shape_image_size * 2.0 - 1.0) * image.tangent;
-				const auto upwards = (1.0 - (i / shape_image_size + 0.5) / shape_image_size * 2.0) * image.tangent;
-				const auto direction = add(add(image.forward, image.right, across), image.up, upwards);
-				const auto share = fitter.open_share(add(image.origin, direction, near_plane), add(image.origin, direction, reach));
-				const auto depth = share < 1.0 ? near_plane + share * (reach - near_plane) : std::max(lit_depth - offset, near_plane);
-				rays[i] = {depth, depth * depth * dot(direction, direction), light_fit::level_in_air(source, add(image.origin, direction, depth))};
+				const auto x = 2.0 * (i % shape_image_size) / last - 1.0; // the outer texels are the edge, no light reads its neighbour's
+				const auto y = 1.0 - 2.0 * (i / shape_image_size) / last;
+				rays[i].direction = add(add(image.forward, image.right, x * image.tangent), image.up, y * image.tangent);
+				rays[i].terms = {1.0, x, y, x * x, x * y, y * y};
+				const auto share = fitter.open_share(add(image.origin, rays[i].direction, near_plane), add(image.origin, rays[i].direction, reach));
+				set_depth(rays[i], source, image, share < 1.0 ? near_plane + share * (reach - near_plane) : std::max(lit_depth - offset, near_plane));
 			}
 
 			return rays;
@@ -361,6 +511,60 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			std::ranges::for_each(image.levels, [&](float& level) { level /= brightest; });
 		}
 
+		bool has_edges(const GfxConfig_Light& source, const std::vector<image_ray>& rays, const shape& light, const shape_image& image, const double nearest,
+			const double ambient) // between two texels on one surface
+		{
+			constexpr auto largest_step = 0.45; // stops
+			const auto get_error = [&](const std::uint32_t texel, const double depth) // against BO3
+			{
+				const auto& direction = rays[texel].direction;
+				const auto size_sq = dot(direction, direction);
+				const sample s{.distance_sq = depth * depth * size_sq, .depth = depth, .cone_cos = 1.0 / std::sqrt(size_sq)};
+				const auto wanted = depth == rays[texel].depth ? rays[texel].level : light_fit::level_in_air(source, add(image.origin, direction, depth));
+				return std::log2((ambient + light.power * image.levels[texel] * get_level(light, s, true)) / (ambient + wanted));
+			};
+			const auto is_step = [&](const std::uint32_t a, const std::uint32_t b)
+			{
+				return std::ranges::any_of(std::array{rays[a].depth, rays[b].depth}, [&](const double depth)
+				{
+					return depth > nearest && std::abs(get_error(a, depth) - get_error(b, depth)) >= largest_step; // the lamp itself is nearer
+				});
+			};
+
+			for (auto i = 0u; i < rays.size(); i++)
+			{
+				if (((i + 1) % shape_image_size && is_step(i, i + 1)) || (i + shape_image_size < rays.size() && is_step(i, i + shape_image_size)))
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+
+		std::vector<double> find_cones(const std::vector<sample>& samples, const double threshold, const double widest_cone) // to 5 % and to 0.5 % of the light
+		{
+			std::vector<double> cones;
+			for (const auto share : {1.0, 0.1})
+			{
+				auto cone = max_cos;
+				for (const auto& s : samples)
+				{
+					if (s.target > threshold * share && s.cone_cos > widest_cone)
+					{
+						cone = std::min(cone, s.cone_cos);
+					}
+				}
+
+				if (cone < max_cos && (cones.empty() || cone < cones.back() - 0.01))
+				{
+					cones.push_back(cone);
+				}
+			}
+
+			return cones;
+		}
+
 		image_fit fit_image(const GfxConfig_Light& source, const projection& cone, const light_fit::fitter& fitter, const light_fit::light_receivers& receivers,
 			const double widest_cone)
 		{
@@ -370,48 +574,62 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			for (const auto& offset : receivers.offsets)
 			{
 				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1]};
-				const auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
-				auto lit_cone = max_cos;
+				auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
 				auto furthest = 0.0;
-				for (const auto& s : samples)
+				for (std::size_t i = 0; i < samples.size(); i++)
 				{
+					auto& s = samples[i];
+					s.weight = receivers.samples[i].in_air ? 0.0 : s.weight;
 					if (s.target > receivers.lit.threshold && s.cone_cos > widest_cone)
 					{
-						lit_cone = std::min(lit_cone, s.cone_cos);
 						furthest = std::max(furthest, std::sqrt(s.distance_sq));
 					}
 				}
 
-				if (furthest <= 0.0)
+				for (const auto lit_cone : furthest > 0.0 ? find_cones(samples, receivers.lit.threshold, widest_cone) : std::vector<double>{})
 				{
-					continue;
-				}
-
-				auto candidate = get_source_shape(source, receivers, offset.distance, receivers.lit.depth);
-				candidate.direction = offset.direction;
-				candidate.cos_outer = lit_cone;
-				candidate.cos_inner = lit_cone + 0.002;
-				image.tangent = get_tangent(lit_cone);
-				const auto rays = cast_rays(source, fitter, image, offset.distance, receivers.lit.depth);
-				const std::array<std::pair<double, double>, 2> fades{{{candidate.fade_begin, candidate.fade_end}, {0.0, 0.0}}};
-				for (const auto& [begin, end] : fades)
-				{
-					for (const auto radius : {1.1, 1.5, 2.0})
+					auto candidate = get_source_shape(source, receivers, offset.distance, receivers.lit.depth);
+					candidate.direction = offset.direction;
+					const auto nearest = std::min(candidate.fade_end, (receivers.lit.depth - offset.distance) * 0.25);
+					image.tangent = get_tangent(lit_cone);
+					const auto surfaces = cast_rays(source, fitter, image, offset.distance, receivers.lit.depth);
+					const auto room = find_room(surfaces, source, image);
+					const auto smooth = smooth_depths(surfaces, source, image, furthest);
+					const std::array<std::pair<double, double>, 2> fades{{{candidate.fade_begin, candidate.fade_end}, {0.0, 0.0}}};
+					for (const auto* rays : {&surfaces, &room, &smooth})
 					{
-						candidate.fade_begin = begin;
-						candidate.fade_end = end;
-						candidate.radius = furthest * radius;
-						draw_image(rays, candidate, image);
-						std::vector<double> levels(samples.size());
-						for (std::size_t i = 0; i < samples.size(); i++)
+						for (const auto& [begin, end] : fades)
 						{
-							levels[i] = samples[i].facing > 0.0 ? get_level(candidate, samples[i], true) * samples[i].facing * light_shape::get_level(image, receivers.samples[i].position) : 0.0;
-						}
+							for (const auto radius : {1.3, 2.0, 3.0})
+							{
+								candidate.fade_begin = begin;
+								candidate.fade_end = end;
+								candidate.radius = furthest * radius;
+								draw_image(*rays, candidate, image);
+								for (const auto soft_rim : {0.9, 0.75, 0.5})
+								{
+									set_cone(candidate, image.tangent, image.tangent * soft_rim);
+									std::vector<double> levels(samples.size());
+									for (std::size_t i = 0; i < samples.size(); i++)
+									{
+										levels[i] = samples[i].facing > 0.0 ? get_level(candidate, samples[i], true) * samples[i].facing * light_shape::get_level(image, receivers.samples[i].position) : 0.0;
+									}
 
-						const auto error = fit_power(candidate, samples, levels, ambient);
-						if (error * (offset.distance > 0.0 ? 1.02 : 1.0) < best.error)
-						{
-							best = {candidate, image, error};
+									const auto error = fit_power(candidate, samples, levels, ambient);
+									if (error * (offset.distance > 0.0 ? 1.02 : 1.0) >= best.error)
+									{
+										continue;
+									}
+
+									if (has_edges(source, surfaces, candidate, image, nearest, ambient))
+									{
+										best.has_edges = true;
+										continue;
+									}
+
+									best = {candidate, image, error, best.has_edges};
+								}
+							}
 						}
 					}
 				}
@@ -433,8 +651,8 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		}
 
 		constexpr auto last = shape_image_size - 1;
-		const auto column = std::clamp((x + 1.0) * 0.5 * shape_image_size - 0.5, 0.0, static_cast<double>(last));
-		const auto row = std::clamp((1.0 - y) * 0.5 * shape_image_size - 0.5, 0.0, static_cast<double>(last));
+		const auto column = (x + 1.0) * 0.5 * last;
+		const auto row = (1.0 - y) * 0.5 * last;
 		const auto left = static_cast<std::uint32_t>(column), top = static_cast<std::uint32_t>(row);
 		const auto get = [&](const std::uint32_t at_row, const std::uint32_t at_column)
 		{
@@ -494,6 +712,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				best = image.light;
 				result.image = std::move(image.image);
 			}
+			result.has_edges = image.has_edges && !result.image;
 		}
 
 		const auto depth = receivers.samples.empty() ? static_cast<double>(source.cut_off) : receivers.lit.depth;

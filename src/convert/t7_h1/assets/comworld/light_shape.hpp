@@ -51,6 +51,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		target::ComPrimaryLight light;
 		projection cone;
 		std::optional<shape_image> image;
+		bool has_edges{}; // the image of its shape would, it keeps the round cone
 	};
 
 	constexpr auto shape_image_size = 128u;

@@ -153,7 +153,7 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			light.defName = shape_def.data();
 			for (auto axis = 0; axis < 2; axis++)
 			{
-				light.cucScaleVector[axis] = 1.0f / columns;
+				light.cucScaleVector[axis] = (size - 1.0f) / picture.width;
 				light.cucTransVector[axis] = (place[axis] + 0.5f) / columns - 0.5f;
 			}
 		}

@@ -239,8 +239,9 @@ namespace zonetool::t7::converter::h1::comworld
 				add_env({static_cast<std::uint16_t>(i)});
 			}
 
-			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image, %zu the shape of their cone", selected.size(),
-				source.com_world->primaryLightCount, map::lighting_state(), projectors, shaped.size());
+			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image, %zu the shape of their cone, %zu shapes left out for their edges", selected.size(),
+				source.com_world->primaryLightCount, map::lighting_state(), projectors, shaped.size(),
+				static_cast<std::size_t>(std::ranges::count(lights, true, &light_shape::converted_light::has_edges)));
 		}
 	}
 
