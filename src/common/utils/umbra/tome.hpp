@@ -89,6 +89,21 @@ namespace utils::umbra
 	bool generate_tome(const tome_input& input, tome_result& result, const log_callback& log);
 	bool inspect_tome(const unsigned char* data, std::size_t size, tome_stats& stats);
 
+	class tome_query
+	{
+	public:
+		tome_query(const void* tome, std::size_t size);
+		~tome_query();
+
+		tome_query(const tome_query&) = delete;
+		tome_query& operator=(const tome_query&) = delete;
+
+		std::vector<std::uint32_t> find_visible(const std::array<float, 3>& eye, float yaw) const;
+
+	private:
+		std::string base_;
+	};
+
 	// The optimizer drops targets that land in no cell, so callers diff this against their input.
 	std::vector<std::uint32_t> read_user_ids(const unsigned char* data, std::size_t size);
 

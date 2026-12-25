@@ -2,6 +2,7 @@
 #include "h1.hpp"
 #include "zone.hpp"
 #include "loader.hpp"
+#include "report.hpp"
 #include <formats/imagefile.hpp>
 
 #include <utils/flags.hpp>
@@ -529,8 +530,10 @@ namespace zonetool::h1
 		}
 
 		// write assets
+		zone_report report(*this);
 		for (auto& asset : m_assets)
 		{
+			const auto asset_start = buf->size();
 #ifdef DEBUG
 			ZONETOOL_INFO("writing asset \"%s\" of type %s...", asset->name().data(), type_to_string(XAssetType(asset->type())));
 #endif
@@ -544,6 +547,7 @@ namespace zonetool::h1
 
 			// pop stream
 			buf->pop_stream();
+			report.add_asset(*asset, buf->size() - asset_start);
 		}
 
 		// pop stream
@@ -558,6 +562,8 @@ namespace zonetool::h1
 		{
 			zone->streams[i] = buf->stream_offset(static_cast<std::uint8_t>(i));
 		}
+
+		report.print(this->name_, zone->size, zone->streams);
 
 		m_assets.clear();
 		m_assets.shrink_to_fit();

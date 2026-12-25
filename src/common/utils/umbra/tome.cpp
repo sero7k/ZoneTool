@@ -11,6 +11,7 @@
 #include <fstream>
 #include <nmmintrin.h>
 #include <numeric>
+#include <sstream>
 
 namespace utils::umbra
 {
@@ -377,6 +378,56 @@ namespace utils::umbra
 
 		const auto candidate = module_directory() + "\\umbra-tomegen.exe";
 		return file_exists(candidate) ? candidate : std::string();
+	}
+
+	tome_query::tome_query(const void* tome, const std::size_t size)
+	{
+		char temp[MAX_PATH]{};
+		GetTempPathA(sizeof(temp), temp);
+		this->base_ = std::string(temp) + "zonetool-umbra-query-" + std::to_string(GetCurrentProcessId());
+
+		scene_header header{}; // a query needs no geometry
+		std::memcpy(header.magic, SCENE_MAGIC, sizeof(header.magic));
+		header.version = SCENE_VERSION;
+		header.header_size = sizeof(header);
+		header.params = tome_input::default_params();
+		write_bytes(this->base_ + ".umbrascene", reinterpret_cast<const unsigned char*>(&header), sizeof(header));
+		write_bytes(this->base_ + ".tome", static_cast<const unsigned char*>(tome), size);
+	}
+
+	tome_query::~tome_query()
+	{
+		for (const auto* extension : {".umbrascene", ".tome", ".txt"})
+		{
+			DeleteFileA((this->base_ + extension).c_str());
+		}
+	}
+
+	std::vector<std::uint32_t> tome_query::find_visible(const std::array<float, 3>& eye, const float yaw) const
+	{
+		const auto generator = find_generator();
+		std::string error;
+		std::ostringstream command;
+		command << '"' << generator << "\" query \"" << this->base_ << ".umbrascene\" \"" << this->base_ << ".tome\" " << eye[0] << ' ' << eye[1] << ' ' << eye[2] << ' '
+			<< yaw << " 0 --fov 100 --jobs 1";
+		const auto output_path = this->base_ + ".txt";
+		std::vector<std::uint32_t> ids;
+		if (generator.empty() || run_generator(command.str(), output_path, error, [](const std::string&) {}) != 0)
+		{
+			return ids;
+		}
+
+		std::ifstream file(output_path);
+		for (std::string line; std::getline(file, line);)
+		{
+			const auto position = line.find("id 0x");
+			if (position != std::string::npos && line.find(" visible") != std::string::npos)
+			{
+				ids.push_back(static_cast<std::uint32_t>(std::strtoul(line.c_str() + position + 3, nullptr, 16)));
+			}
+		}
+
+		return ids;
 	}
 
 	bool generate_tome(const tome_input& input, tome_result& result, const log_callback& log)
