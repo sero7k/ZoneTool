@@ -644,7 +644,8 @@ namespace zonetool::t7::converter::h1::effects
 			}
 
 			auto sound = make_element(context, target::FX_ELEM_TYPE_SOUND, looping);
-			store_visuals(converted, sound, context.allocator);
+			sound.visualCount = 1;
+			sound.visuals.instance = converted.front();
 			result.push_back(sound);
 		}
 	}
