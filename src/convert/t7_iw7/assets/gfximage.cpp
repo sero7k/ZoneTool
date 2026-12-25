@@ -359,6 +359,12 @@ namespace zonetool::t7
 						return false;
 					}
 
+					if (asset->streaming)
+					{
+						ZONETOOL_WARNING("image \"%s\": no stream of it could be read", asset->name);
+						return false;
+					}
+
 					const auto width = asset->width1 ? asset->width1 : asset->width;
 					const auto height = asset->height1 ? asset->height1 : asset->height;
 					const auto depth = std::max<std::uint32_t>(1, asset->depth);
