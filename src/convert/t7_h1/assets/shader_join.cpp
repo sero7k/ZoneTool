@@ -16,7 +16,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr auto dielectric_specular = 0.04f;
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
-		constexpr std::uint32_t saturate = 1u << (13 - 11); // of the opcode controls
+		constexpr std::uint32_t saturate_control = 1u << (13 - 11); // of the opcode controls
 
 		enum file : std::uint32_t
 		{
@@ -83,12 +83,12 @@ namespace zonetool::t7::converter::h1::shader_join
 			return literal(value, value, value, value);
 		}
 
-		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool is_saturated = false)
+		instruction_t make(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
 		{
 			auto instruction = detail::create_instruction(opcode);
-			if (is_saturated)
+			if (saturate)
 			{
-				instruction.opcode.controls |= saturate;
+				instruction.opcode.controls |= saturate_control;
 			}
 
 			instruction.operands = std::move(operands);
@@ -1370,7 +1370,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				for (std::size_t i = 0; i < light.size(); i++)
 				{
-					if (light[i].opcode.type != D3D10_SB_OPCODE_DP3 || !(light[i].opcode.controls & saturate))
+					if (light[i].opcode.type != D3D10_SB_OPCODE_DP3 || !(light[i].opcode.controls & saturate_control))
 					{
 						continue;
 					}
