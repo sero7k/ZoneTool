@@ -171,6 +171,10 @@ namespace zonetool::t7::converter::h1::thermal
 			result.push_back(make(D3D10_SB_OPCODE_MOV, {temp(2), literal(0.5f)}));
 			result.push_back(make(D3D10_SB_OPCODE_SAMPLE, {temp(7), temp("xyxx"), detail::create_operand(D3D10_SB_OPERAND_TYPE_RESOURCE, "xyzw", {gradient_slot}),
 				sampler(gradient_slot)}));
+			if (type == kind::screen)
+			{
+				result.push_back(make(D3D10_SB_OPCODE_MOV, {temp(7), literal(4.0f, 0.0f, 4.0f, 0.0f)}));
+			}
 			result.push_back(make(D3D10_SB_OPCODE_MUL, {output(7), temp("xyzx"), scene_light}));
 			result.push_back(make(D3D10_SB_OPCODE_MOV, {output(8), literal(1.0f)}));
 			result.push_back(detail::create_instruction(D3D10_SB_OPCODE_RET));
