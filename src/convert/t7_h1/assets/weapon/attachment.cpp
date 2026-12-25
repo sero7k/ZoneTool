@@ -358,7 +358,7 @@ namespace zonetool::t7::converter::h1::attachment
 			const auto name = get_name(weapon, gun.asset);
 			auto* result = allocator.allocate<target::WeaponAttachment>();
 			result->szInternalName = allocator.duplicate_string(name);
-			result->szDisplayName = weapon::use_string(gun.asset->displayName);
+			result->szDisplayName = gun.asset->displayName ? gun.asset->displayName : "";
 			result->type = gun.asset->attachmentType == attachment_optic ? target::ATTACHMENT_SCOPE
 				: gun.asset->attachmentType == attachment_underbarrel ? target::ATTACHMENT_UNDERBARREL : target::ATTACHMENT_OTHER;
 
@@ -404,6 +404,21 @@ namespace zonetool::t7::converter::h1::attachment
 		attachment.resize(std::min(attachment.size(), attachment.find('_')));
 		std::erase(gun, '_');
 		return attachment + gun;
+	}
+
+	std::set<std::string> find_display_names(const WeaponVariantDef* weapon)
+	{
+		std::set<std::string> names;
+		for (auto i = 1; weapon->attachments && i < max_attachments; i++)
+		{
+			const auto* asset = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments[i]);
+			if (asset && asset->displayName)
+			{
+				names.emplace(asset->displayName);
+			}
+		}
+
+		return names;
 	}
 
 	std::set<std::string> find_hidden_bones(const WeaponVariantDef* weapon)

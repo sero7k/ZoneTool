@@ -91,8 +91,6 @@ namespace zonetool::t7::converter::h1::weapon
 			{target::WEAP_ANIM_ADDITIVE_MANTLE_OVER_16, "h1_vm_mp_mantle_21_over"},
 		};
 
-		std::map<std::string, std::string> strings;
-
 		std::string find_first(const std::initializer_list<const char*> names)
 		{
 			const auto name = std::ranges::find_if(names, [](const char* entry) { return entry && *entry; });
@@ -237,22 +235,6 @@ namespace zonetool::t7::converter::h1::weapon
 		use_materials(added.parts);
 		added.overlays = camo::use(camo);
 		return make_model(xmodel::use_attached(name, root, added), allocator);
-	}
-
-	const char* use_string(const char* name)
-	{
-		const auto* entry = name && *name ? stage::find_asset<LocalizeEntry>(ASSET_TYPE_LOCALIZE_ENTRY, name) : nullptr;
-		if (entry && entry->value)
-		{
-			strings.emplace(name, entry->value);
-		}
-
-		return name ? name : "";
-	}
-
-	std::map<std::string, std::string> take_strings()
-	{
-		return std::exchange(strings, {});
 	}
 
 	target::snd_alias_list_t* make_sound(const std::string& name, utils::memory::allocator& allocator)
