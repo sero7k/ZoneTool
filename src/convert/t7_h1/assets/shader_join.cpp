@@ -762,7 +762,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					if (target == specular || this->reads_position_)
 					{
-						c.mov(target, 15, literal(dielectric_specular, 0.5f, 1.0f, 0.0f)); // no chroma
+						const auto has_occlusion = target == specular && this->options_.targets & 4;
+						c.mov(target, has_occlusion ? 11 : 15, literal(dielectric_specular, 0.5f, 1.0f, 0.0f)); // no chroma
 					}
 				}
 			}
@@ -1714,6 +1715,7 @@ namespace zonetool::t7::converter::h1::shader_join
 								is_flat = true;
 								out.push_back(make(D3D10_SB_OPCODE_MOV, {dest(final_color + 1, 15), reg(final_color, "xyzw")}));
 								out.push_back(make(D3D10_SB_OPCODE_MOV, {dest(this->targets_ + 1, 15), literal(0.0f, 0.0f, 0.0f, 1.0f)}));
+								out.push_back(make(D3D10_SB_OPCODE_MOV, {dest(this->occlusion_, 15), literal(1.0f)}));
 								at = light_begin - 1;
 								continue;
 							}
