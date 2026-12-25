@@ -43,4 +43,5 @@ namespace zonetool::t7::converter::h1::effect_shader
 	std::string make_flare(const std::string& stock, const sprite_options& options);
 	std::string make_distortion(const std::string& stock, const distortion_options& options);
 	std::string make_distortion_vertex(const std::string& stock);
+	std::string make_cloud_vertex(const std::string& stock, float share); // hides the other particles
 }

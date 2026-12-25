@@ -601,22 +601,11 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			const auto& range = context.elem->u.cloudDensityRange;
-			const auto count = std::min(range.base + range.amplitude / 2, 1024);
-			const std::pair<int, std::uint32_t> shapes[]
+			constexpr std::array shapes
 			{
-				{1024, target::FX_ELEM_CLOUD_SHAPE_CUBE}, // 1024 >> shape (0x14063A516)
-				{512, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE},
-				{256, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM},
-				{128, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL},
+				target::FX_ELEM_CLOUD_SHAPE_CUBE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL,
 			};
-
-			const auto& [particles, shape] = *std::ranges::min_element(shapes, {}, [&](const auto& other) { return std::abs(other.first - count); });
-			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shape);
-			if (particles != count)
-			{
-				ZONETOOL_WARNING("effect \"%s\": element %d is a cloud of %d particles, H1 draws %d", context.effect->name, context.index, count, particles);
-			}
+			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shapes[material::get_cloud_size(context.elem).shape]);
 		}
 
 		void set_children(const element_context& context, target::FxElemDef& result)
