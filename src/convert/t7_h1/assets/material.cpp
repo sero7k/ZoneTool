@@ -62,6 +62,7 @@ namespace zonetool::t7::converter::h1::material
 			bool blend;
 			bool forward;
 			bool layered;
+			bool multiply;
 		};
 
 		struct texture_input
@@ -614,6 +615,7 @@ namespace zonetool::t7::converter::h1::material
 			result.program = shader.bytecode;
 			result.targets = draw.targets;
 			result.decal = draw.decal;
+			result.multiply = draw.multiply;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
@@ -659,6 +661,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
+			key += draw.multiply ? "m" : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
@@ -973,7 +976,7 @@ namespace zonetool::t7::converter::h1::material
 				auto shader = get_shader(surface->shader);
 				auto constants = get_constants(asset, *surface);
 				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal}, model);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiply}, model);
 				return true;
 			}
 
@@ -987,7 +990,7 @@ namespace zonetool::t7::converter::h1::material
 
 				std::string constants(get_own_constants(asset, lit->technique));
 				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal}, model);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false}, model);
 				return true;
 			}
 
