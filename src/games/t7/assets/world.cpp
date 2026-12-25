@@ -386,7 +386,7 @@ namespace zonetool::t7
 	void sanim::read(auto& reader, SAnim* asset)
 	{
 		reader.read_string(asset->name);
-		if (const auto data = reader.read_single(asset->unknown8, 7))
+		if (const auto data = reader.read_single(asset->frames, 7))
 		{
 			read_stream_buffer(reader, data->stream);
 		}

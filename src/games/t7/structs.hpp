@@ -5012,7 +5012,19 @@ namespace zonetool::t7
 	struct SAnimUnknown8
 	{
 		StreamWrappedBuffer stream;
-		char unknown40[0x48];
+		char unknown40[0x18];
+		std::uint32_t pivotRowSize;
+		std::uint32_t rotationRowSize;
+		std::uint32_t translationRowSize;
+		std::uint32_t pivotOffset; // float4 of each bone
+		std::uint32_t rotationOffset; // half4 of each bone and frame, turns around the pivot
+		std::uint32_t translationOffset; // half4 of each bone and frame
+		std::uint32_t boneCount;
+		std::uint32_t frameCount;
+		std::uint32_t dataSize;
+		std::uint32_t rotationFormat; // DXGI
+		std::uint32_t translationFormat;
+		std::uint32_t unknown84;
 	};
 
 	struct SAnimUnknown18
@@ -5030,11 +5042,13 @@ namespace zonetool::t7
 	struct SAnim
 	{
 		const char* name;
-		SAnimUnknown8* unknown8;
+		SAnimUnknown8* frames;
 		SAnimUnknown10* unknown10;
 		SAnimUnknown18* unknown18;
 		SAnimUnknown20* unknown20;
-		char unknown28[0x2C];
+		vec3_t mins;
+		vec3_t maxs;
+		char unknown40[0x14];
 		std::uint32_t unknown28Count;
 		char unknown58[8];
 		scr_string_t unknown60;

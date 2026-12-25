@@ -3,6 +3,7 @@
 
 #include "atmosphere.hpp"
 #include "comworld.hpp"
+#include "siege_props.hpp"
 #include "world_light.hpp"
 #include "xmodel.hpp"
 #include "gfxworld/model_surfaces.hpp"
@@ -70,6 +71,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 				if (!inst.model || !inst.model->name || inst.hidden || inst.model->name[0] == '*')
 				{
 					(inst.hidden ? hidden : brush_models)++;
+					continue;
+				}
+
+				if (siege_props::is_animated(build.source, inst))
+				{
 					continue;
 				}
 

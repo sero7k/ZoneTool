@@ -9,6 +9,7 @@
 #include "assets/mapents.hpp"
 #include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
+#include "assets/siege_props.hpp"
 #include "assets/sound.hpp"
 #include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
@@ -273,6 +274,7 @@ namespace zonetool::convert::t7_h1
 			target::effects::clear();
 			target::mapents::clear();
 			target::material::clear();
+			target::siege_props::clear();
 			target::sound::clear();
 			target::world_light::clear();
 			target::xanim::clear();

@@ -5,6 +5,7 @@
 #include "../aipaths.hpp"
 #include "../clipmap.hpp"
 #include "../clipmap/dynents.hpp"
+#include "../siege_props.hpp"
 #include "../xanim.hpp"
 #include "../xmodel.hpp"
 #include "../scripts/minimap.hpp"
@@ -238,6 +239,22 @@ namespace zonetool::t7::converter::h1::mapents
 			}
 		}
 
+		void append_siege_props(const map_source& source, std::vector<entity>& output)
+		{
+			for (const auto& [inst, prop] : siege_props::find(source))
+			{
+				float angles[3]{};
+				AxisToAngles(inst->placement.axis, angles);
+				auto& ent = output.emplace_back();
+				ent.set("classname", "script_model");
+				ent.set("model", xmodel::use(&prop->model, prop->scale));
+				ent.set("targetname", scene_name);
+				ent.set("script_noteworthy", prop->anim);
+				ent.set("origin", write_vector(inst->placement.origin));
+				ent.set("angles", write_vector(angles));
+			}
+		}
+
 		void convert_keys(entity& ent, std::map<std::string, unsigned int>& dropped)
 		{
 			const auto rotation_time = std::ranges::find(ent.keys, "script_float", &iw7::map_entities::key_value::key);
@@ -297,6 +314,7 @@ namespace zonetool::t7::converter::h1::mapents
 		}
 
 		append_dynents(source.clip_map, added);
+		append_siege_props(source, added);
 		std::ranges::move(added, std::back_inserter(result));
 		game_modes::convert(result, triggers);
 
