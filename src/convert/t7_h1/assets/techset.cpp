@@ -381,6 +381,10 @@ namespace zonetool::t7::converter::h1::techset
 						}
 
 						entry->second = this->join(light, slots);
+						if (!entry->second->has_bo3_light && slots.normal && slots.specular)
+						{
+							ZONETOOL_WARNING("Techset \"%s\": \"%s\" keeps the light of H1", this->out_.name.data(), light_name.data());
+						}
 						this->dump_shader(this->get_shader_name(light_name, *entry->second, free_row), entry->second->bytecode);
 					}
 					catch (const std::exception& e)
