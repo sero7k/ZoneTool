@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "xmodel.hpp"
 #include "material.hpp"
+#include "siege_props.hpp"
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
@@ -51,7 +52,18 @@ namespace zonetool::t7::converter::h1::xmodel
 			});
 		}
 
-		std::vector<model_lod> get_lods(const XModel* asset, const skeleton::bone_map& bones, utils::memory::allocator& allocator)
+		void scale_mesh(const zonetool::iw7::XModelSurfs* surfs, const float scale)
+		{
+			for (const auto& surface : std::span(surfs->surfs, surfs->numsurfs))
+			{
+				for (auto& vertex : std::span(surface.verts0.packedVerts0, surface.vertCount))
+				{
+					std::ranges::transform(vertex.xyz, vertex.xyz, [&](const float value) { return value * scale; });
+				}
+			}
+		}
+
+		std::vector<model_lod> get_lods(const XModel* asset, const float mesh_scale, const skeleton::bone_map& bones, utils::memory::allocator& allocator)
 		{
 			const auto meshes = stage::xmodel::lod_meshes(asset);
 			if (meshes.empty())
@@ -82,6 +94,11 @@ namespace zonetool::t7::converter::h1::xmodel
 				if (!is_loaded(surfs))
 				{
 					throw std::runtime_error(std::format("the mesh of LOD {} is not loaded", i));
+				}
+
+				if (mesh_scale != 1.0f)
+				{
+					scale_mesh(surfs, mesh_scale);
 				}
 
 				lods.emplace_back(mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i));
@@ -153,17 +170,17 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::ranges::copy(mip_radii, new_asset->invHighMipRadius);
 		}
 
-		void convert(const XModel* asset, const std::string& name)
+		void convert(const XModel* asset, const std::string& name, const float mesh_scale)
 		{
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
-			const auto lods = get_lods(asset, bones, allocator);
+			const auto lods = get_lods(asset, mesh_scale, bones, allocator);
 
 			auto* new_asset = allocator.allocate<target::XModel>();
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
 			skeleton::convert(asset, bones, new_asset, allocator);
-			convert_surfaces(lods, bones.empty() ? "" : "_" + name, new_asset, allocator);
+			convert_surfaces(lods, bones.empty() && mesh_scale == 1.0f ? "" : "_" + name, new_asset, allocator);
 
 			const auto is_skinned = std::ranges::any_of(lods, stage::xmodel_mesh::skinned, &model_lod::mesh);
 			new_asset->lodRampType = is_skinned ? target::XMODEL_LOD_RAMP_SKINNED : target::XMODEL_LOD_RAMP_RIGID;
@@ -209,7 +226,7 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
-	std::string use(const XModel* asset)
+	std::string use(const XModel* asset, const float mesh_scale)
 	{
 		if (!asset || !asset->name)
 		{
@@ -231,7 +248,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				throw std::runtime_error("its zone is not loaded");
 			}
 
-			convert(model, name);
+			convert(model, name, mesh_scale);
 		}
 		catch (const std::exception& e)
 		{
@@ -247,9 +264,12 @@ namespace zonetool::t7::converter::h1::xmodel
 		use_scene_anims(source.map_ents);
 		if (const auto* world = source.gfx_world)
 		{
-			for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+			for (const auto& inst : std::span(world->dpvs.smodelDrawInsts, world->dpvs.smodelCount))
 			{
-				use(world->dpvs.smodelDrawInsts[i].model);
+				if (!siege_props::is_animated(source, inst))
+				{
+					use(inst.model);
+				}
 			}
 		}
 

@@ -3,6 +3,7 @@
 
 #include "atmosphere.hpp"
 #include "comworld.hpp"
+#include "siege_props.hpp"
 #include "world_light.hpp"
 #include "xmodel.hpp"
 #include "gfxworld/model_surfaces.hpp"
@@ -65,13 +66,18 @@ namespace zonetool::t7::converter::h1::gfxworld
 			const auto& dpvs = build.source.gfx_world->dpvs;
 			const play_area area(build.source.navmesh);
 			const auto foliage = find_repeated_foliage(build.source.gfx_world, area);
-			auto hidden = 0u, brush_models = 0u, posed = 0u, joined = 0u, failed = 0u;
+			auto hidden = 0u, posed = 0u, joined = 0u, failed = 0u;
 			for (auto i = 0u; i < dpvs.smodelCount; i++)
 			{
 				const auto& inst = dpvs.smodelDrawInsts[i];
-				if (!inst.model || !inst.model->name || inst.hidden || inst.model->name[0] == '*')
+				if (!inst.model || !inst.model->name || inst.hidden)
 				{
-					(inst.hidden ? hidden : brush_models)++;
+					hidden++;
+					continue;
+				}
+
+				if (siege_props::is_animated(build.source, inst))
+				{
 					continue;
 				}
 
@@ -102,9 +108,9 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 
 			ZONETOOL_INFO("GfxWorld static models: %u large ones are world surfaces", joined);
-			if (hidden || brush_models || posed)
+			if (hidden || posed)
 			{
-				ZONETOOL_WARNING("GfxWorld static models: %u hidden and %u brush models left out, %u posed ones drawn in their bind pose", hidden, brush_models, posed);
+				ZONETOOL_WARNING("GfxWorld static models: %u hidden ones left out, %u posed ones drawn in their bind pose", hidden, posed);
 			}
 
 			if (failed)
