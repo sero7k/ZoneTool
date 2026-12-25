@@ -194,6 +194,40 @@ namespace zonetool::t7::converter::h1::clipmap
 			return solid ? materials.get(triangle.contents, triangle.source_flags) : materials.get_shot(triangle.contents, triangle.source_flags);
 		}
 
+		std::vector<model_collision::triangle> get_shot_triangles(std::vector<model_collision::triangle> triangles, material_table& materials)
+		{
+			std::erase_if(triangles, [&](const model_collision::triangle& triangle)
+			{
+				return !materials.materials()[get_material(materials, triangle, false)].contents;
+			});
+
+			return triangles;
+		}
+
+		std::string get_mesh_key(const std::vector<model_collision::triangle>& triangles)
+		{
+			std::string key;
+			for (const auto& triangle : triangles)
+			{
+				key.append(reinterpret_cast<const char*>(triangle.verts), sizeof(triangle.verts));
+				key.append(reinterpret_cast<const char*>(&triangle.contents), sizeof(triangle.contents));
+				key.append(reinterpret_cast<const char*>(&triangle.source_flags), sizeof(triangle.source_flags));
+			}
+
+			return key;
+		}
+
+		std::size_t count_verts(const std::vector<model_collision::triangle>& triangles)
+		{
+			std::set<vec3> verts;
+			for (const auto& triangle : triangles)
+			{
+				verts.insert(std::begin(triangle.verts), std::end(triangle.verts));
+			}
+
+			return verts.size();
+		}
+
 		std::vector<model_collision::triangle> pose_triangles(const model_instance& instance, std::vector<model_collision::triangle> triangles)
 		{
 			for (auto& triangle : triangles)
@@ -272,7 +306,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		}
 	}
 
-	static_collision make_static_models(const map_source& source, material_table& materials, const std::size_t max_world_verts)
+	static_collision make_static_models(const map_source& source, material_table& materials, const world_check& fits)
 	{
 		std::vector<model_instance> instances;
 		add_static_models(source.clip_map, instances);
@@ -284,7 +318,8 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		static_collision output;
 		std::map<XModel*, std::vector<model_collision::triangle>> triangles;
-		std::map<XModel*, model_group> groups;
+		std::map<std::string, model_group> groups;
+		std::unordered_map<const XModel*, model_group*> model_groups;
 		for (const auto& instance : instances)
 		{
 			const auto [entry, added] = triangles.try_emplace(instance.model);
@@ -297,47 +332,67 @@ namespace zonetool::t7::converter::h1::clipmap
 			{
 				add_world_triangles(output.world, instance, pose_triangles(instance, entry->second), materials);
 			}
-			else if (!entry->second.empty())
+			else
 			{
-				groups[instance.model].instances.push_back(&instance);
+				const auto [group, is_new] = model_groups.try_emplace(instance.model);
+				if (is_new)
+				{
+					auto shot = get_shot_triangles(entry->second, materials);
+					group->second = &groups[get_mesh_key(shot)];
+					group->second->triangles = std::move(shot);
+				}
+
+				group->second->instances.push_back(&instance);
 			}
 		}
 
 		std::vector<model_group*> order;
-		auto world_verts = output.world.size() * 3;
-		for (auto& [model, group] : groups)
+		for (auto& group : groups | std::views::values)
 		{
-			group.triangles = std::move(triangles[model]);
-			std::set<vec3> verts;
-			for (const auto& triangle : group.triangles)
+			if (!group.triangles.empty())
 			{
-				verts.insert(std::begin(triangle.verts), std::end(triangle.verts));
+				group.vert_count = count_verts(group.triangles);
+				order.push_back(&group);
 			}
-
-			group.vert_count = verts.size();
-			world_verts += group.world_verts();
-			order.push_back(&group);
 		}
 
 		std::ranges::stable_sort(order, std::greater{}, &model_group::world_verts);
-		auto placed_count = 0u;
-		for (const auto* group : order)
+		const auto get_world = [&](const std::size_t placed_count)
 		{
-			if (world_verts > max_world_verts)
+			auto world = output.world;
+			for (const auto* group : order | std::views::drop(placed_count))
 			{
-				world_verts -= group->world_verts();
-				add_placed_models(output, std::format("{}_collision_{}", source.map, placed_count++), *group, materials);
-				continue;
+				for (const auto* instance : group->instances)
+				{
+					add_world_triangles(world, *instance, group->triangles, materials);
+				}
 			}
 
-			for (const auto* instance : group->instances)
+			return world;
+		};
+
+		std::size_t placed_count = 0;
+		for (auto end = order.size(); placed_count < end;)
+		{
+			const auto middle = placed_count + (end - placed_count) / 2;
+			if (fits(get_world(middle)))
 			{
-				add_world_triangles(output.world, *instance, group->triangles, materials);
+				end = middle;
+			}
+			else
+			{
+				placed_count = middle + 1;
 			}
 		}
 
-		ZONETOOL_INFO("clipmap: %zu static models, %zu dynents and %zu vehicles: %zu world triangles, %zu placed collision models of %u models",
-			static_count, dynent_count, vehicle_count, output.world.size(), output.models.size(), placed_count);
+		output.world = get_world(placed_count);
+		for (std::size_t i = 0; i < placed_count; i++)
+		{
+			add_placed_models(output, std::format("{}_collision_{}", source.map, i), *order[i], materials);
+		}
+
+		ZONETOOL_INFO("clipmap: %zu static models, %zu dynents and %zu vehicles: %zu world triangles, %zu placed collision models of %zu meshes, "
+			"%zu models have %zu meshes", static_count, dynent_count, vehicle_count, output.world.size(), output.models.size(), placed_count, model_groups.size(), order.size());
 		return output;
 	}
 

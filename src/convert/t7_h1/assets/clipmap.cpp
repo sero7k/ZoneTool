@@ -265,15 +265,19 @@ namespace zonetool::t7::converter::h1::clipmap
 			}
 		}
 
-		std::size_t count_verts(const std::vector<shared::collision_triangle>& triangles)
+		bool has_few_verts(const std::vector<shared::collision_triangle>& triangles) // cheap test before the tree
 		{
 			std::set<vec3> verts;
 			for (const auto& triangle : triangles)
 			{
 				verts.insert(triangle.verts.begin(), triangle.verts.end());
+				if (verts.size() > max_verts)
+				{
+					return false;
+				}
 			}
 
-			return verts.size();
+			return true;
 		}
 
 		class clipmap_builder
@@ -461,20 +465,16 @@ namespace zonetool::t7::converter::h1::clipmap
 				}
 
 				const auto world_count = world.size();
-				const auto used = count_verts(world);
-				for (std::size_t max_verts = 310000;; max_verts -= 20000) // of 326656, some partitions repeat their verts
+				auto models = make_static_models(this->source_, this->materials_, [&](const std::vector<shared::collision_triangle>& triangles)
 				{
-					const auto budget = used < max_verts ? max_verts - used : 0;
-					auto models = make_static_models(this->source_, this->materials_, budget);
 					world.resize(world_count);
-					world.insert(world.end(), models.world.begin(), models.world.end());
-					if (!budget || this->has_addressable_verts())
-					{
-						this->placed_models_ = std::move(models.models);
-						this->placed_triangles_ = std::move(models.instanced);
-						return;
-					}
-				}
+					world.insert(world.end(), triangles.begin(), triangles.end());
+					return has_few_verts(world) && this->has_addressable_verts();
+				});
+				world.resize(world_count);
+				world.insert(world.end(), models.world.begin(), models.world.end());
+				this->placed_models_ = std::move(models.models);
+				this->placed_triangles_ = std::move(models.instanced);
 			}
 
 			bool has_addressable_verts() const

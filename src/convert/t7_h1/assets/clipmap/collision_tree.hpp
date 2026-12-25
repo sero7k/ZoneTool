@@ -9,6 +9,8 @@ namespace zonetool::t7::converter::h1::clipmap
 {
 	namespace shared = zonetool::iw7::converter::h1::clipmap;
 
+	constexpr std::size_t max_verts = 326656; // 255 segments of 1024 and a 16 bit index
+
 	struct placed_collision_model
 	{
 		std::string name;
