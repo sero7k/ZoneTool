@@ -13,6 +13,7 @@
 #include "assets/scripts.hpp"
 #include "assets/siege_props.hpp"
 #include "assets/sound.hpp"
+#include "assets/weapon.hpp"
 #include "assets/world_light.hpp"
 #include "assets/xanim.hpp"
 #include "assets/xmodel.hpp"
@@ -109,6 +110,9 @@ namespace zonetool::convert::t7_h1
 				break;
 			case source::ASSET_TYPE_FX:
 				map.effects.push_back(static_cast<const source::FxEffectDef*>(header));
+				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::add(static_cast<const source::WeaponVariantDef*>(header));
 				break;
 			case source::ASSET_TYPE_MATERIAL:
 				map.materials.push_back(static_cast<const source::Material*>(header));
@@ -248,6 +252,17 @@ namespace zonetool::convert::t7_h1
 
 		std::vector<dump_step> get_modules()
 		{
+			if (!map.gfx_world && !target::weapon::is_empty())
+			{
+				return
+				{
+					{"weapons", [] { target::weapon::dump(map.zone); }},
+					{"effects", target::effects::finish},
+					{"sound", [] { target::sound::dump(map); }},
+					{"materials", target::material::finish},
+				};
+			}
+
 			if (!map.gfx_world)
 			{
 				return
@@ -321,6 +336,10 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::material::use_map_probes();
+			}
+			else
+			{
+				target::material::use_scene_glow();
 			}
 
 			std::string failed;

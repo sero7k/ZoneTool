@@ -6,7 +6,7 @@ namespace zonetool::t7::converter::h1::xmodel::surface_split
 {
 	struct split_surfaces
 	{
-		const zonetool::iw7::XModelSurfs* surfs;
+		zonetool::iw7::XModelSurfs* surfs;
 		std::vector<int> sources; // surface before the split
 	};
 

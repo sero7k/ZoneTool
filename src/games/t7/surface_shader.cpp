@@ -199,6 +199,15 @@ namespace zonetool::t7::surface_shader
 		return surface{own->shader, own->shader, own->technique, targets, true, false};
 	}
 
+	bool writes_only_stencil(const Material* material)
+	{
+		const auto* techset = material ? material->techniqueSet : nullptr;
+		return techset && std::ranges::any_of(techset->techniques, [](const MaterialTechnique* technique)
+		{
+			return is_lit(technique) && !technique->stateMap->blend[0].writeMask && !technique->stateMap->depth.write;
+		});
+	}
+
 	std::optional<surface> find_scatter_decal(const Material* material)
 	{
 		const auto own = material ? find_gbuffer(material->techniqueSet) : std::nullopt;

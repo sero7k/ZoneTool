@@ -51,6 +51,7 @@ namespace zonetool::t7::converter::h1::material
 			bool emission;
 			bool only_emission;
 			bool alpha_holds_glow;
+			bool specular_boost;
 			bool unlit; // no light and no debug overrides
 			bool reads_depth; // water, blended over the scene
 			std::optional<std::pair<std::uint32_t, std::uint32_t>> time; // buffer slot, row that the added code reads
@@ -79,12 +80,30 @@ namespace zonetool::t7::converter::h1::material
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
 		std::map<std::tuple<const GfxImage*, std::uint32_t, std::uint32_t>, std::optional<std::string>> reversed_images;
 		std::map<std::string, std::uint32_t> failures;
+		auto scene_glow = false;
 		std::map<std::string, std::uint32_t> other_shaders;
 		auto has_map_probes = false;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
 		std::uint32_t bending_decals;
 		std::unordered_map<std::string, bool> dumped_materials;
+		std::optional<weapon_values> shader_values;
+		auto over_gun = false;
+
+		enum texture_hash : std::uint32_t
+		{
+			t7_color_map = 0xA0AB1041,
+			t7_normal_map = 0x59D30D0F,
+			t7_camo_base_normal = 0xC0F0BF5F,
+			t7_camo_base_gloss = 0x1B768248,
+			t7_camo_mask = 0x77151208,
+			h1_normal_map = 0x59D30D0F,
+			h1_specular_map = 0x34ECCCB3,
+			h1_occlusion_map = 0x6001F931,
+			h1_camo_mask = 0xBAE31156,
+			h1_camo_color = 0x27568B1F,
+			h1_camo_normal = 0x5A7D8971,
+		};
 
 		std::uint32_t hash_name(const std::string_view name)
 		{
@@ -95,6 +114,37 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return hash;
+		}
+
+		std::uint32_t get_texture_hash(const texture_input& texture)
+		{
+			const auto hash = texture.def ? texture.def->nameHash : hash_name(texture.name);
+			if (!over_gun)
+			{
+				return hash;
+			}
+
+			const auto flags = static_cast<std::uint32_t>(shader_values->at(15));
+			switch (hash)
+			{
+			case t7_color_map:
+				return h1_camo_color;
+			case t7_normal_map:
+				return h1_camo_normal;
+			case t7_camo_mask:
+				return h1_camo_mask;
+			case t7_camo_base_normal:
+				return flags & WEAPON_CAMO_BASE_NORMAL ? h1_normal_map : hash;
+			case t7_camo_base_gloss:
+				return flags & WEAPON_CAMO_BASE_GLOSS ? h1_specular_map : hash;
+			default:
+				return hash;
+			}
+		}
+
+		bool is_gun_texture(const std::uint32_t hash)
+		{
+			return over_gun && (hash == h1_normal_map || hash == h1_specular_map || hash == h1_camo_mask);
 		}
 
 		const source_shader& get_shader(const MaterialPixelShader* shader)
@@ -219,6 +269,7 @@ namespace zonetool::t7::converter::h1::material
 				entry->second.emission = cut.emission;
 				entry->second.only_emission = cut.only_emission;
 				entry->second.alpha_holds_glow = cut.final_alpha;
+				entry->second.specular_boost = cut.specular_boost;
 				entry->second.alpha_test = shader_join::discards(entry->second.bytecode);
 			}
 
@@ -687,6 +738,11 @@ namespace zonetool::t7::converter::h1::material
 			return !state || (state->blend[state->primitive.mrtBlending ? render_target : 0].writeMask & components);
 		}
 
+		bool writes_exposed_glow(const source_shader& shader)
+		{
+			return shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
+		}
+
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
@@ -704,6 +760,7 @@ namespace zonetool::t7::converter::h1::material
 			result.forward = draw.forward;
 			result.emission = shader.emission;
 			result.only_emission = shader.only_emission;
+			result.specular_boost = shader.specular_boost;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
@@ -724,6 +781,12 @@ namespace zonetool::t7::converter::h1::material
 				result.water_depth = binding->bind_point;
 			}
 			result.code_constants = get_code_constants(shader);
+			result.exposed_glow = writes_exposed_glow(shader);
+			result.scene_glow = scene_glow && shader.emission;
+			if (result.scene_glow)
+			{
+				result.code_constants.emplace_back(0, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_HDR_STAGE_PARMS));
+			}
 			for (const auto* buffer : {"modelInstanceBuffer", script_constants}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
@@ -737,12 +800,24 @@ namespace zonetool::t7::converter::h1::material
 				result.script_value.emplace(binding->bind_point, static_cast<float>(draw.digit));
 			}
 
+			if (const auto* binding = shader_values ? shader.program->find_binding(script_constants, binding_structured) : nullptr)
+			{
+				result.zero_buffers.erase(binding->bind_point);
+				result.weapon_buffer = binding->bind_point;
+			}
+
+			result.over_gun = over_gun;
+			std::optional<std::uint32_t> gun_mask;
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)
 			{
-				const auto hash = texture.def ? texture.def->nameHash : hash_name(texture.name);
+				const auto hash = get_texture_hash(texture);
 				result.textures.emplace_back(slot, hash);
-				if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
+				if (is_gun_texture(hash))
+				{
+					(hash == h1_normal_map ? result.gun_normal : hash == h1_specular_map ? result.gun_gloss : gun_mask) = slot;
+				}
+				else if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
 				{
 					result.srgb_textures.insert(slot);
 				}
@@ -750,6 +825,7 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			key += draw.decal ? "d" : draw.blend ? "b" : "o";
+			key += result.weapon_buffer ? "w" : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
 			key += result.multiplies ? "x" : "";
@@ -759,6 +835,9 @@ namespace zonetool::t7::converter::h1::material
 			key += result.map_probes ? "m" : "";
 			key += result.bends_normal ? "N" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
+			key += result.specular_boost ? "p" : "";
+			key += result.scene_glow ? "e" : "";
+			key += result.over_gun ? "u" : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -835,13 +914,14 @@ namespace zonetool::t7::converter::h1::material
 						const auto end = techset.stock->textureTable + techset.stock->textureCount;
 						const auto stock = std::find_if(techset.stock->textureTable, end, [&](const target::MaterialTextureDef& def) { return def.nameHash == arg.u.nameHash; });
 						target::MaterialTextureDef texture{};
+						texture.samplerState = get_sampler_state(0);
 						if (stock != end)
 						{
 							texture = *stock;
 						}
 						texture.nameHash = arg.u.nameHash;
 						texture.u.image = allocator.allocate<target::GfxImage>();
-						const auto image = get_default_image(stock == end ? nullptr : stock);
+						const auto image = over_gun && arg.u.nameHash == h1_occlusion_map ? "$white" : get_default_image(stock == end ? nullptr : stock);
 						texture.u.image->name = allocator.duplicate_string(image);
 						stage::add_csv_row("image", image, true);
 						textures.emplace(arg.u.nameHash, texture);
@@ -857,7 +937,12 @@ namespace zonetool::t7::converter::h1::material
 			for (const auto& input : inputs | std::views::values)
 			{
 				target::MaterialTextureDef texture{};
-				texture.nameHash = input.def ? input.def->nameHash : hash_name(input.name);
+				texture.nameHash = get_texture_hash(input);
+				if (is_gun_texture(texture.nameHash))
+				{
+					continue;
+				}
+
 				texture.nameStart = input.name.front();
 				texture.nameEnd = input.name.back();
 				texture.semantic = target::TS_2D;
@@ -984,13 +1069,19 @@ namespace zonetool::t7::converter::h1::material
 				throw std::runtime_error("the material has no constant buffer");
 			}
 
+			if (shader_values)
+			{
+				const auto rows = techset->constant_rows - (techset->extra_row ? 1 : 0);
+				constants.resize(rows * sizeof(vec4_t));
+				std::memcpy(constants.data() + constants.size() - sizeof(weapon_values), shader_values->data(), sizeof(weapon_values));
+			}
+
 			if (techset->extra_row)
 			{
 				const auto offset = get_falloff(shader);
 				const auto falloff = offset ? read_falloff(constants, *offset) : std::array<float, 2>{};
-				const auto relative_glow = map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
-				const auto writes_exposed = shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
-				const vec4_t row{writes_exposed ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
+				const auto relative_glow = scene_glow ? 1.0f : map::bo3_light_scale * bake::get_rel_hdr_exposure(asset);
+				const vec4_t row{writes_exposed_glow(shader) ? relative_glow * exposed_glow : map::bo3_light_scale, relative_glow, falloff[0], falloff[1]};
 				constants.resize(techset->constant_rows * sizeof(row));
 				std::memcpy(constants.data() + constants.size() - sizeof(row), &row, sizeof(row));
 			}
@@ -1001,7 +1092,7 @@ namespace zonetool::t7::converter::h1::material
 			material->info.name = allocator.duplicate_string(name);
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
 			material->techniqueSet = techset->techset;
-			if (draw.decal || draw.layered)
+			if (!over_gun && (draw.decal || draw.layered))
 			{
 				material->info.sortKey = decal_order::get_sort_key(asset, name);
 			}
@@ -1096,6 +1187,12 @@ namespace zonetool::t7::converter::h1::material
 				return true;
 			}
 
+			if (surface_shader::writes_only_stencil(asset))
+			{
+				write_invisible(name, model);
+				return true;
+			}
+
 			if (const auto surface = find_surface(asset))
 			{
 				auto shader = get_shader(surface->shader);
@@ -1121,6 +1218,11 @@ namespace zonetool::t7::converter::h1::material
 
 			return false;
 		}
+	}
+
+	void use_scene_glow()
+	{
+		scene_glow = true;
 	}
 
 	bool is_decal(const Material* asset)
@@ -1196,6 +1298,7 @@ namespace zonetool::t7::converter::h1::material
 		images.clear();
 		reversed_images.clear();
 		failures.clear();
+		scene_glow = false;
 		other_shaders.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
@@ -1295,5 +1398,30 @@ namespace zonetool::t7::converter::h1::material
 	{
 		dump(asset, name, model, digit);
 		return name;
+	}
+
+	void set_dumped(const std::string& name)
+	{
+		dumped_materials.emplace(name, true);
+	}
+
+	void use_invisible(const std::string& name)
+	{
+		write_invisible(name, true);
+		set_dumped(name);
+	}
+
+	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values)
+	{
+		shader_values = values;
+		const auto _ = gsl::finally([] { shader_values.reset(); });
+		return dump(asset, name, true);
+	}
+
+	bool use_over_gun(const Material* asset, const std::string& name, const weapon_values& values)
+	{
+		over_gun = true;
+		const auto _ = gsl::finally([] { over_gun = false; });
+		return use_weapon(asset, name, values);
 	}
 }

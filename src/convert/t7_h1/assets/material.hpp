@@ -1,5 +1,7 @@
 #pragma once
 
+#include "shader_join.hpp"
+
 namespace zonetool::t7::converter::h1::material
 {
 	enum class effect_shading
@@ -41,6 +43,13 @@ namespace zonetool::t7::converter::h1::material
 	bool is_decal(const Material* asset); // that H1 draws
 	bool dump(const Material* asset, const std::string& name, bool model, int digit = 0);
 	void use_map_probes(); // the shaders know that the cubes are made by this converter
+
+	using weapon_values = std::array<float, shader_join::weapon_value_rows * 4>;
+	void set_dumped(const std::string& name); // another converter writes it
+	void use_invisible(const std::string& name);
+	bool use_weapon(const Material* asset, const std::string& name, const weapon_values& values);
+	bool use_over_gun(const Material* asset, const std::string& name, const weapon_values& values); // the client fills the gun's own textures in
+	void use_scene_glow(); // no map gives the exposure of the scene
 	void finish();
 	void clear();
 }
