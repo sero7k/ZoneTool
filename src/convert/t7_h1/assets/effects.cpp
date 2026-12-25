@@ -197,7 +197,7 @@ namespace zonetool::t7::converter::h1::effects
 			for (const auto& elem : elements(asset))
 			{
 				const auto looping = &elem - asset->elemDefs < asset->elemDefCountLooping;
-				count += 1 + (iw7::probe::name(elem.spawnSound.sound) ? 1 : 0);
+				count += 1 + (iw7::probe::name(elem.spawnSound.sound) ? 1 : 0) + (iw7::probe::name(elem.followSound.sound) ? 1 : 0);
 				bursts += looping && elem.spawn.looping.spawnCount.base > 1 ? 1 : 0;
 			}
 

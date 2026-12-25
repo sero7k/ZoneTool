@@ -52,6 +52,7 @@ namespace zonetool::t7
 		std::optional<std::string> read_flac(const SndBank* bank, const SndAlias& alias); // with a seek table
 
 		std::optional<played_sound> use(const std::string& alias, bool loop);
+		std::optional<played_sound> use_once(const std::string& alias); // also when BO3 repeats it
 		std::vector<std::string> used();
 		const script_sound* find_script_sound(const std::string& notify);
 
