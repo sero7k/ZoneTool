@@ -3,6 +3,7 @@
 #include "material.hpp"
 #include "siege_props.hpp"
 #include "xanim.hpp"
+#include "clipmap/surface_flags.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
 #include "xmodel/surfaces.hpp"
@@ -11,10 +12,13 @@
 #include "xmodel/surface_states.hpp"
 
 #include <h1/assets/xmodel.hpp>
+#include <iw7_h1/assets/collision_models.hpp>
+#include <iw7_h1/assets/xmodel.hpp>
 #include <iw7_h1/assets/xsurface.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
+#include <t7_iw7/assets/xmodel_collision.hpp>
 
 namespace zonetool::t7::converter::h1::xmodel
 {
@@ -22,6 +26,7 @@ namespace zonetool::t7::converter::h1::xmodel
 	{
 		namespace stage = zonetool::t7::converter::iw7;
 		namespace xsurface = zonetool::iw7::converter::h1::xsurface;
+		using zonetool::iw7::converter::h1::clipmap::collision_level;
 
 		struct model_lod
 		{
@@ -36,6 +41,8 @@ namespace zonetool::t7::converter::h1::xmodel
 		std::unordered_map<std::string, std::string> names;
 		std::unordered_set<std::string> physics_models;
 		std::unordered_map<std::string, skeleton::bone_map> scene_bones;
+		std::unordered_set<std::string> static_props;
+		std::unordered_set<std::string> traced_models;
 		std::uint32_t converted_models;
 
 		std::string digit_suffix(const int digit)
@@ -242,6 +249,87 @@ namespace zonetool::t7::converter::h1::xmodel
 			new_asset->invHighMipRadius = allocator.allocate_array<unsigned short>(mip_radii.size());
 			std::ranges::copy(materials, new_asset->materialHandles);
 			std::ranges::copy(mip_radii, new_asset->invHighMipRadius);
+		}
+
+		std::optional<collision_level> dump_collision_level(const std::string& name, const XModel* asset, const std::vector<model_lod>& lods, utils::memory::allocator& allocator)
+		{
+			constexpr std::size_t max_triangles = 0x4000;
+			clipmap::material_table materials;
+			std::vector<zonetool::iw7::converter::h1::clipmap::collision_triangle> triangles;
+			for (const auto& source : stage::xmodel_collision::triangles(const_cast<XModel*>(asset)))
+			{
+				if (source.bone)
+				{
+					return {};
+				}
+
+				const auto material = materials.get_shot(source.contents, source.source_flags);
+				if (materials.materials()[material].contents)
+				{
+					triangles.push_back({{source.verts[0], source.verts[1], source.verts[2]}, material});
+				}
+			}
+
+			const auto drawn = lods.size() + (lods.size() == 1 ? 1 : 0);
+			auto surfaces = materials.materials().size() + (lods.size() == 1 ? lods.front().materials.size() : 0);
+			for (const auto& lod : lods)
+			{
+				surfaces += lod.materials.size();
+			}
+
+			if (triangles.empty() || triangles.size() > max_triangles || drawn >= std::size(target::XModel{}.lodInfo) || surfaces > std::numeric_limits<unsigned char>::max())
+			{
+				return {};
+			}
+
+			return zonetool::iw7::converter::h1::clipmap::dump_collision_level(name + "_coll", triangles, materials.materials(), allocator);
+		}
+
+		void insert_collision_level(const collision_level& level, target::XModel* asset, utils::memory::allocator& allocator) // before the last level, which has the cull distance (0x5DC430)
+		{
+			std::vector levels(asset->lodInfo, asset->lodInfo + asset->numLods);
+			std::vector<std::vector<target::Material*>> materials;
+			std::vector<std::vector<unsigned short>> mip_radii;
+			for (const auto& info : levels)
+			{
+				materials.emplace_back(asset->materialHandles + info.surfIndex, asset->materialHandles + info.surfIndex + info.numsurfs);
+				mip_radii.emplace_back(asset->invHighMipRadius + info.surfIndex, asset->invHighMipRadius + info.surfIndex + info.numsurfs);
+			}
+
+			if (levels.size() == 1)
+			{
+				levels.insert(levels.begin(), levels.front());
+				levels.front().dist = 0.0f;
+				materials.push_back(materials.front());
+				mip_radii.push_back(mip_radii.front());
+			}
+
+			target::XModelLodInfo info{};
+			info.numsurfs = level.surfs->numsurfs;
+			info.modelSurfs = make_stub<target::XModelSurfs>(level.surfs->name, allocator);
+			info.partBits[0] = level.surfs->partBits[0];
+			const auto place = levels.size() - 1;
+			levels.insert(levels.begin() + place, info);
+			materials.insert(materials.begin() + place, std::vector(info.numsurfs, make_stub<target::Material>("$default", allocator)));
+			mip_radii.insert(mip_radii.begin() + place, std::vector(info.numsurfs, zonetool::iw7::converter::h1::xmodel::pack_inv_radius(asset->radius)));
+
+			std::vector<target::Material*> all_materials;
+			std::vector<unsigned short> all_mip_radii;
+			for (std::size_t i = 0; i < levels.size(); i++)
+			{
+				levels[i].surfIndex = static_cast<unsigned short>(all_materials.size());
+				asset->lodInfo[i] = levels[i];
+				all_materials.insert(all_materials.end(), materials[i].begin(), materials[i].end());
+				all_mip_radii.insert(all_mip_radii.end(), mip_radii[i].begin(), mip_radii[i].end());
+			}
+
+			asset->numLods = static_cast<char>(levels.size());
+			asset->collLod = static_cast<char>(place);
+			asset->numsurfs = static_cast<unsigned char>(all_materials.size());
+			asset->materialHandles = zonetool::iw7::converter::h1::clipmap::copy_vector(all_materials, allocator);
+			asset->invHighMipRadius = zonetool::iw7::converter::h1::clipmap::copy_vector(all_mip_radii, allocator);
+			asset->numCollSurfs = static_cast<unsigned short>(level.coll_surfs.size());
+			asset->collSurfs = zonetool::iw7::converter::h1::clipmap::copy_vector(level.coll_surfs, allocator);
 		}
 
 		skeleton::bone_map shift_bones(const XModel* asset, const int first)
@@ -495,6 +583,13 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				collision::convert_surfaces(base, surfs, materials, new_asset, allocator);
 				collision::convert_physics(base, new_asset, allocator);
+				const auto is_static = !is_merged && mesh_scale == 1.0f && static_props.contains(base->name);
+				if (const auto level = is_static ? dump_collision_level(name, base, lods, allocator) : std::nullopt)
+				{
+					insert_collision_level(*level, new_asset, allocator);
+					traced_models.insert(name);
+				}
+
 				if (new_asset->physCollmap)
 				{
 					physics_models.insert(name);
@@ -645,6 +740,23 @@ namespace zonetool::t7::converter::h1::xmodel
 		return dump(name, nullptr, root, added);
 	}
 
+	void use_static_props(const clipMap_t* clip_map)
+	{
+		for (const auto& prop : std::span(clip_map ? clip_map->staticModelList : nullptr, clip_map ? clip_map->numStaticModels : 0))
+		{
+			if (prop.xmodel && prop.xmodel->name)
+			{
+				static_props.emplace(prop.xmodel->name + (prop.xmodel->name[0] == ',' ? 1 : 0));
+			}
+		}
+	}
+
+	std::string find_traced(const XModel* asset)
+	{
+		const auto name = stage::xmodel::iw7_name(asset->name);
+		return traced_models.contains(name) ? name : "";
+	}
+
 	bool has_physics(const std::string& name)
 	{
 		return physics_models.contains(name);
@@ -724,6 +836,8 @@ namespace zonetool::t7::converter::h1::xmodel
 		names.clear();
 		physics_models.clear();
 		scene_bones.clear();
+		static_props.clear();
+		traced_models.clear();
 		converted_models = 0;
 		collision::clear();
 	}

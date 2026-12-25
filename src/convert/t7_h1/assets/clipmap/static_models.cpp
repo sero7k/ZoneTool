@@ -3,6 +3,7 @@
 #include "clip_source.hpp"
 #include "dynents.hpp"
 #include "../mapents/destructibles.hpp"
+#include "../xmodel.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/xmodel_collision.hpp>
@@ -271,14 +272,28 @@ namespace zonetool::t7::converter::h1::clipmap
 			const model_instance local{.model = group.instances.front()->model};
 			std::vector<shared::collision_triangle> triangles;
 			add_world_triangles(triangles, local, group.triangles, materials);
-			const auto models = shared::dump_collision_models(prefix, triangles, materials.materials());
-			for (const auto& model : models)
+			shared::collision_model own{};
+			for (const auto& triangle : triangles)
 			{
-				add_csv_row("xmodel", model.name);
+				own.bounds.include(shared::triangle_bounds(triangle));
 			}
 
+			own.bounds.expand(0.5f); // flat meshes
+
+			std::vector<shared::collision_model> separate;
 			for (const auto* instance : group.instances)
 			{
+				own.name = xmodel::find_traced(instance->model);
+				if (own.name.empty() && separate.empty())
+				{
+					separate = shared::dump_collision_models(prefix, triangles, materials.materials());
+					for (const auto& model : separate)
+					{
+						add_csv_row("xmodel", model.name);
+					}
+				}
+
+				const auto models = own.name.empty() ? separate : std::vector{own};
 				add_world_triangles(output.instanced, *instance, group.triangles, materials);
 				const auto inverse = invert(instance->place.axis);
 				for (const auto& model : models)
@@ -393,6 +408,8 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		ZONETOOL_INFO("clipmap: %zu static models, %zu dynents and %zu vehicles: %zu world triangles, %zu placed collision models of %zu meshes, "
 			"%zu models have %zu meshes", static_count, dynent_count, vehicle_count, output.world.size(), output.models.size(), placed_count, model_groups.size(), order.size());
+		const auto traced = std::ranges::count_if(output.models, [&](const placed_collision_model& model) { return !model.name.starts_with(source.map + "_collision_"); });
+		ZONETOOL_INFO("clipmap: %zu of them are drawn models with their own collision level", static_cast<std::size_t>(traced));
 		return output;
 	}
 

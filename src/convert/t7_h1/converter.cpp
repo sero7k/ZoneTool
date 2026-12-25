@@ -338,6 +338,7 @@ namespace zonetool::convert::t7_h1
 				target::material::use_map_probes();
 				target::material::use_weather(map.gfx_world);
 				target::xmodel::merge_scene_bones(map.map_ents);
+				target::xmodel::use_static_props(map.clip_map);
 			}
 			else
 			{

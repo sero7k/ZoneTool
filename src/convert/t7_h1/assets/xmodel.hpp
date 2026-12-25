@@ -31,6 +31,8 @@ namespace zonetool::t7::converter::h1::xmodel
 	std::vector<std::string> use_digits(const XModel* asset); // one model for each value, empty when it shows no number
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added);
 	std::string use_attached(const std::string& name, const std::string& root, const additions& added); // on a root bone without surfaces
+	void use_static_props(const clipMap_t* clip_map); // these models get their collision mesh as a level that is never drawn
+	std::string find_traced(const XModel* asset); // the H1 name when it is converted with that level, else empty
 	bool has_physics(const std::string& name); // a phys_collmap of that name
 	std::string use_bones(const XModel* asset, const std::set<std::string>& bones, const std::string& origin_bone, const PhysPreset* preset); // a part that falls off, empty without a mesh
 	void finish(const map_source& source);
