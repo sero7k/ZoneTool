@@ -279,7 +279,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				const std::string name = SL_ConvertToString(bone);
 				if (taken_bones.contains(name))
 				{
-					bone = static_cast<target::scr_string_t>(SL_GetString((name + "_attach").data()));
+					bone = static_cast<target::scr_string_t>(SL_GetString((name + skeleton::taken_suffix).data()));
 				}
 			}
 		}
@@ -344,9 +344,14 @@ namespace zonetool::t7::converter::h1::xmodel
 				auto* skeleton = allocator.allocate<target::XModel>();
 				skeleton->name = model->name;
 				skeleton::convert(model, {}, skeleton, allocator);
+				if (part.state != skeleton::shown::always)
+				{
+					skeleton->boneNames[0] = static_cast<target::scr_string_t>(SL_GetString(part.state == skeleton::shown::hip ? skeleton::hip_bone : skeleton::ads_bone));
+				}
+
 				rename_bones(skeleton, added.taken_bones);
 				const auto part_lods = get_lods(model, shift_bones(model, new_asset->numBones), allocator);
-				const auto place = skeleton::attach(new_asset, skeleton, parent, part.place, allocator);
+				const auto place = skeleton::attach(new_asset, skeleton, parent, part.place, part.state, allocator);
 				for (const auto& lod : part_lods)
 				{
 					surfaces::move(lod.surfs, place);

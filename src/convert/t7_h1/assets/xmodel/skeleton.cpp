@@ -299,7 +299,7 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		return -1;
 	}
 
-	bone_rig::transform attach(target::XModel* new_asset, const target::XModel* part, const int parent, const placement& place, utils::memory::allocator& allocator)
+	bone_rig::transform attach(target::XModel* new_asset, const target::XModel* part, const int parent, const placement& place, const shown state, utils::memory::allocator& allocator)
 	{
 		const auto count = new_asset->numBones;
 		const auto total = count + part->numBones;
@@ -310,7 +310,8 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 
 		const auto rotation = get_rotation(place.angles);
 		const target::XModelAngle angles{QuatInt16::ToInt16(rotation.v[0]), QuatInt16::ToInt16(rotation.v[1]), QuatInt16::ToInt16(rotation.v[2]), QuatInt16::ToInt16(rotation.v[3])};
-		const target::XModelTagPos position{place.position[0], place.position[1], place.position[2]};
+		const auto offset = state == shown::ads ? hidden_distance : 0.0f; // the ADS anims move it back
+		const target::XModelTagPos position{place.position[0] - offset, place.position[1], place.position[2]};
 		const auto distance = static_cast<unsigned char>(count - parent);
 
 		const auto children = static_cast<std::size_t>(count - new_asset->numRootBones);

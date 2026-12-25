@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "view_anim.hpp"
 #include "../sound.hpp"
+#include "../xmodel/skeleton.hpp"
 
 #include <h1/assets/xanim.hpp>
 #include <iw7_h1/assets/rig/xanim_retarget.hpp>
@@ -17,6 +18,8 @@ namespace zonetool::t7::converter::h1::view_anim
 
 		constexpr auto arms_model = "c_t7_mp_warrior_viewarms1_skin1"; // every view arm model of BO3 has this skeleton
 		constexpr auto ads_bone = "tag_ads";
+		constexpr auto ads_swap_fraction = 0.9f; // 0x14044D1B2
+		constexpr auto min_ads_frames = 200u; // the swap takes one
 		constexpr auto gun_bone = "tag_weapon";
 		constexpr auto gun_parent = "tag_weapon_right";
 
@@ -165,14 +168,14 @@ namespace zonetool::t7::converter::h1::view_anim
 			}
 		}
 
-		void dump(const XAnimParts* asset, const std::string& name, const std::vector<tracks::bone_track>& bones, utils::memory::allocator& allocator)
+		void dump(const XAnimParts* asset, const std::string& name, const std::vector<tracks::bone_track>& bones, const std::uint32_t last_frame, utils::memory::allocator& allocator)
 		{
 			auto* new_asset = allocator.allocate<target::XAnimParts>();
 			new_asset->name = name.data();
-			new_asset->numframes = asset->numframes;
+			new_asset->numframes = static_cast<unsigned short>(last_frame);
 			new_asset->flags = asset->bLoop ? target::ANIM_LOOP : 0;
 			new_asset->assetType = asset->assetType;
-			new_asset->framerate = asset->framerate;
+			new_asset->framerate = asset->numframes ? asset->framerate * static_cast<float>(last_frame) / static_cast<float>(asset->numframes) : asset->framerate;
 			new_asset->frequency = asset->frequency;
 			convert_notes(asset, new_asset, anim_sounds[name], allocator);
 			tracks::encode(new_asset, bones, allocator);
@@ -197,20 +200,46 @@ namespace zonetool::t7::converter::h1::view_anim
 			bones.push_back({bone_rig::body_tag, {{0, hip.rotation}}, {{0, hip.position}}});
 		}
 
-		std::vector<tracks::bone_track> convert_ads(const view_track& anim, const hip_pose& hip)
+		void add_scope_swap(std::vector<tracks::bone_track>& bones, const bool is_up, const std::uint32_t last_frame)
+		{
+			namespace skeleton = xmodel::skeleton;
+			const auto swap = static_cast<std::uint32_t>(std::lround((is_up ? ads_swap_fraction : 1.0f - ads_swap_fraction) * static_cast<float>(last_frame)));
+			for (const auto* name : {skeleton::hip_bone, skeleton::ads_bone})
+			{
+				const cast::vec3_t moved{{name == skeleton::hip_bone ? -skeleton::hidden_distance : skeleton::hidden_distance, 0.0f, 0.0f}};
+				const std::vector<std::pair<std::uint32_t, cast::vec3_t>> keys{{0, is_up ? cast::vec3_t{} : moved}, {swap - 1, is_up ? cast::vec3_t{} : moved},
+					{swap, is_up ? moved : cast::vec3_t{}}, {last_frame, is_up ? moved : cast::vec3_t{}}};
+				for (const auto* suffix : {"", skeleton::taken_suffix})
+				{
+					bones.push_back({std::string(name) + suffix, {}, keys});
+				}
+			}
+		}
+
+		std::vector<tracks::bone_track> convert_ads(view_track& anim, const hip_pose& hip)
 		{
 			const auto keys = tracks::to_keys(anim.bones);
 			const auto from_hip = bone_rig::invert(hip);
 			tracks::bone_track track{.name = ads_bone};
+			const auto steps = anim.last_frame ? (min_ads_frames + anim.last_frame - 1) / anim.last_frame : 1;
 			for (auto frame = 0u; frame <= anim.last_frame; frame++)
 			{
 				const auto torso = bone_rig::sample_local(keys, bone_rig::body_tag, no_pose, frame);
 				const auto place = bone_rig::compose(torso, from_hip);
-				track.rotation.emplace_back(frame, place.rotation);
-				track.translation.emplace_back(frame, place.position);
+				track.rotation.emplace_back(frame * steps, place.rotation);
+				track.translation.emplace_back(frame * steps, place.position);
 			}
 
-			return {track};
+			const auto distance = [&](const std::uint32_t frame)
+			{
+				return bone_rig::length(bone_rig::sub(bone_rig::sample_local(keys, bone_rig::body_tag, no_pose, frame).position, hip.position));
+			};
+
+			const auto is_up = distance(0) <= distance(anim.last_frame);
+			anim.last_frame *= steps;
+			std::vector bones{track};
+			add_scope_swap(bones, is_up, anim.last_frame);
+			return bones;
 		}
 
 		using bone_tracks = std::vector<tracks::bone_track>;
@@ -235,7 +264,8 @@ namespace zonetool::t7::converter::h1::view_anim
 			{
 				utils::memory::allocator allocator;
 				auto anim = decode(asset, allocator);
-				dump(asset, name, convert_bones(anim), allocator);
+				const auto bones = convert_bones(anim);
+				dump(asset, name, bones, anim.last_frame, allocator);
 			}
 			catch (const std::exception& e)
 			{
@@ -277,7 +307,7 @@ namespace zonetool::t7::converter::h1::view_anim
 
 	std::string use_ads(const XAnimParts* asset, const hip_pose& hip)
 	{
-		return use(asset, hip, [&](const view_track& anim) { return convert_ads(anim, hip); });
+		return use(asset, hip, [&](view_track& anim) { return convert_ads(anim, hip); });
 	}
 
 	std::string use_additive(const XAnimParts* asset)

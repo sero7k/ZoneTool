@@ -16,28 +16,15 @@ namespace zonetool::t7::converter::h1::weapon
 		namespace stage = zonetool::t7::converter::iw7;
 
 		std::vector<const WeaponVariantDef*> weapons;
-		std::map<std::string, std::string> strings;
-
-		const char* add_string(const char* name)
-		{
-			const auto* entry = name && *name ? stage::find_asset<LocalizeEntry>(ASSET_TYPE_LOCALIZE_ENTRY, name) : nullptr;
-			if (entry && entry->value)
-			{
-				strings.emplace(name, entry->value);
-			}
-
-			return name ? name : "";
-		}
 
 		std::vector<xmodel::part> find_parts(XModel** models, const char** tags, const float (&offsets)[5][3], const float (&rotations)[5][3])
 		{
-			constexpr auto scope = 0, ads_scope = 1; // BO3 swaps them when it aims
 			std::vector<xmodel::part> parts;
-			for (auto i = 0; models && i < 5; i++)
+			for (auto i = 0; models && i < attachment::model_slots; i++)
 			{
-				if (models[i] && !(i == scope && models[ads_scope]))
+				if (models[i])
 				{
-					parts.push_back({models[i], tags && tags[i] ? tags[i] : "", {std::to_array(offsets[i]), std::to_array(rotations[i])}});
+					parts.push_back({models[i], tags && tags[i] ? tags[i] : "", {std::to_array(offsets[i]), std::to_array(rotations[i])}, attachment::find_state(models, i)});
 				}
 			}
 
@@ -474,7 +461,7 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto& values = get_class_values(def);
 			auto* result = allocator.allocate<target::WeaponDef>();
 			result->szInternalName = allocator.duplicate_string(name);
-			result->szDisplayName = add_string(asset->displayName);
+			result->szDisplayName = use_string(asset->displayName);
 			for (auto* text : {&result->szAltWeaponName, &result->lobWorldModelName, &result->szAdsrBaseSetting, &result->szAmmoName, &result->szSharedAmmoCapName,
 				&result->szUseHintString, &result->dropHintString, &result->szScript, &result->projectileName, &result->fireMedRumble, &result->fireHighRumble,
 				&result->turretBarrelSpinRumble, &result->accuracyGraphName[0], &result->accuracyGraphName[1]})
@@ -570,6 +557,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 		void dump_strings(const std::string& zone)
 		{
+			const auto strings = take_strings();
 			if (strings.empty())
 			{
 				return;
@@ -607,6 +595,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 	void dump(const std::string& zone)
 	{
+		const auto strings_name = weapons.empty() ? zone : get_name(weapons.front()); // one file for each dumpasset
 		auto converted = 0u;
 		for (const auto* asset : weapons)
 		{
@@ -622,11 +611,10 @@ namespace zonetool::t7::converter::h1::weapon
 		}
 
 		ZONETOOL_INFO("Weapons: %u of %zu converted", converted, weapons.size());
-		dump_strings(zone);
+		dump_strings(strings_name);
 		view_anim::finish();
 		camo::finish();
 		reticle::finish();
 		weapons.clear();
-		strings.clear();
 	}
 }

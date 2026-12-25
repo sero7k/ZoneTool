@@ -19,9 +19,9 @@ namespace zonetool::t7::converter::h1::weapon
 
 		constexpr class_values rifle{target::WEAPCLASS_RIFLE, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 450, 0.365f};
 		constexpr class_values sniper{target::WEAPCLASS_SNIPER, target::PLAYERANIMTYPE_SNIPER, "lrg", "melee_swing_large", "weapon_heavy", "", 600, 0.47f};
-		constexpr class_values mg{target::WEAPCLASS_MG, target::PLAYERANIMTYPE_AUTORIFLE, "lrg", "melee_swing_large", "weapon_heavy", "", 450, 0.38f};
-		constexpr class_values smg{target::WEAPCLASS_SMG, target::PLAYERANIMTYPE_SMG, "sml", "melee_swing_small", "weapon_heavy", "", 300, 0.35f};
-		constexpr class_values spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 500, 0.47f};
+		constexpr class_values mg{target::WEAPCLASS_MG, target::PLAYERANIMTYPE_AUTORIFLE, "lrg", "melee_swing_large", "weapon_heavy", "", 450, 0.42f};
+		constexpr class_values smg{target::WEAPCLASS_SMG, target::PLAYERANIMTYPE_SMG, "sml", "melee_swing_small", "weapon_heavy", "", 300, 0.395f};
+		constexpr class_values spread{target::WEAPCLASS_SPREAD, target::PLAYERANIMTYPE_AUTORIFLE, "med", "melee_swing_large", "weapon_heavy", "", 500, 0.435f};
 		constexpr class_values pistol{target::WEAPCLASS_PISTOL, target::PLAYERANIMTYPE_PISTOL, "handgun", "melee_swing_small", "weapon_light", "_pistol", 150, 0.335f};
 
 		struct anim_slot
@@ -90,6 +90,8 @@ namespace zonetool::t7::converter::h1::weapon
 			{target::WEAP_ANIM_ADDITIVE_MANTLE_OVER_24, "h1_vm_mp_mantle_27_over"},
 			{target::WEAP_ANIM_ADDITIVE_MANTLE_OVER_16, "h1_vm_mp_mantle_21_over"},
 		};
+
+		std::map<std::string, std::string> strings;
 
 		std::string find_first(const std::initializer_list<const char*> names)
 		{
@@ -235,6 +237,22 @@ namespace zonetool::t7::converter::h1::weapon
 		use_materials(added.parts);
 		added.overlays = camo::use(camo);
 		return make_model(xmodel::use_attached(name, root, added), allocator);
+	}
+
+	const char* use_string(const char* name)
+	{
+		const auto* entry = name && *name ? stage::find_asset<LocalizeEntry>(ASSET_TYPE_LOCALIZE_ENTRY, name) : nullptr;
+		if (entry && entry->value)
+		{
+			strings.emplace(name, entry->value);
+		}
+
+		return name ? name : "";
+	}
+
+	std::map<std::string, std::string> take_strings()
+	{
+		return std::exchange(strings, {});
 	}
 
 	target::snd_alias_list_t* make_sound(const std::string& name, utils::memory::allocator& allocator)

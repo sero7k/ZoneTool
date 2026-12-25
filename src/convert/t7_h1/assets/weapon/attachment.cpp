@@ -14,7 +14,6 @@ namespace zonetool::t7::converter::h1::attachment
 		constexpr auto max_attachments = 64;
 		constexpr auto max_uniques = 128;
 		constexpr auto max_tags = 32;
-		constexpr auto model_slots = 5;
 		constexpr auto clip_slot = 4;
 		constexpr auto attachment_optic = 1;
 		constexpr auto attachment_underbarrel = 2;
@@ -79,7 +78,9 @@ namespace zonetool::t7::converter::h1::attachment
 					const auto* model = is_replaced ? find_loaded(ASSET_TYPE_XMODEL, models[slot]) : nullptr;
 					for (auto i = 0; model && i < model->numBones; i++)
 					{
-						names.emplace(SL_ConvertToString(static_cast<std::uint32_t>(model->boneNames[i])));
+						const auto state = i == 0 ? find_state(models, slot) : xmodel::skeleton::shown::always;
+						names.emplace(state == xmodel::skeleton::shown::hip ? xmodel::skeleton::hip_bone : state == xmodel::skeleton::shown::ads ? xmodel::skeleton::ads_bone
+							: SL_ConvertToString(static_cast<std::uint32_t>(model->boneNames[i])));
 					}
 				}
 			}
@@ -325,7 +326,7 @@ namespace zonetool::t7::converter::h1::attachment
 			xmodel::additions added{.taken_bones = hidden};
 			for (const auto& source : sources.subspan(keeps_clip ? 1 : 0))
 			{
-				const auto* model = source.modelAds ? source.modelAds : source.model;
+				const auto* model = source.model ? source.model : source.modelAds;
 				if (!model)
 				{
 					continue;
@@ -339,7 +340,13 @@ namespace zonetool::t7::converter::h1::attachment
 					continue;
 				}
 
-				added.parts.push_back({model, tag == root ? "" : tag, {std::to_array(source.offset), std::to_array(source.angles)}});
+				const auto is_swapped = source.model && source.modelAds;
+				const xmodel::part part{model, tag == root ? "" : tag, {std::to_array(source.offset), std::to_array(source.angles)}};
+				added.parts.emplace_back(part).state = is_swapped ? xmodel::skeleton::shown::hip : xmodel::skeleton::shown::always;
+				if (is_swapped)
+				{
+					added.parts.push_back({source.modelAds, part.bone, part.place, xmodel::skeleton::shown::ads});
+				}
 			}
 
 			return added.parts.empty() ? nullptr : weapon::convert_attached_model(name, root, added, camo, allocator);
@@ -351,7 +358,7 @@ namespace zonetool::t7::converter::h1::attachment
 			const auto name = get_name(weapon, gun.asset);
 			auto* result = allocator.allocate<target::WeaponAttachment>();
 			result->szInternalName = allocator.duplicate_string(name);
-			result->szDisplayName = gun.asset->displayName ? gun.asset->displayName : "";
+			result->szDisplayName = weapon::use_string(gun.asset->displayName);
 			result->type = gun.asset->attachmentType == attachment_optic ? target::ATTACHMENT_SCOPE
 				: gun.asset->attachmentType == attachment_underbarrel ? target::ATTACHMENT_UNDERBARREL : target::ATTACHMENT_OTHER;
 
@@ -377,6 +384,17 @@ namespace zonetool::t7::converter::h1::attachment
 			fields.write(result);
 			return result;
 		}
+	}
+
+	xmodel::skeleton::shown find_state(XModel* const* models, const int slot)
+	{
+		constexpr auto scope = 0, ads_scope = 1;
+		if (slot > ads_scope || !models[scope] || !models[ads_scope])
+		{
+			return xmodel::skeleton::shown::always;
+		}
+
+		return slot == scope ? xmodel::skeleton::shown::hip : xmodel::skeleton::shown::ads;
 	}
 
 	std::string get_name(const WeaponVariantDef* weapon, const WeaponAttachment* asset)

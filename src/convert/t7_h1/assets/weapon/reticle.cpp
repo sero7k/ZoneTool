@@ -96,9 +96,9 @@ namespace zonetool::t7::converter::h1::reticle
 			auto peak = 0.0f;
 			std::vector<float> texels;
 			texels.reserve(static_cast<std::size_t>(image->width) * image->height * 4);
-			for (auto y = 0u; y < image->height; y++)
+			for (auto x = 0u; x < image->width; x++) // H1 swaps the axes (reflexsight.hlsl)
 			{
-				for (auto x = 0u; x < image->width; x++)
+				for (auto y = 0u; y < image->height; y++)
 				{
 					float texel[4]{};
 					image->fetch(0, x, y, texel);
@@ -114,7 +114,7 @@ namespace zonetool::t7::converter::h1::reticle
 				texels[i] = i % 4 == 3 ? 1.0f : texels[i] / peak;
 			}
 
-			return gfximage::dump_rgba(name, image->width, image->height, texels, DXGI_FORMAT_BC6H_UF16, target::TS_COLOR_MAP, false);
+			return gfximage::dump_rgba(name, image->height, image->width, texels, DXGI_FORMAT_BC6H_UF16, target::TS_COLOR_MAP, false);
 		}
 
 		std::optional<std::string> dump_white(const std::string& name)

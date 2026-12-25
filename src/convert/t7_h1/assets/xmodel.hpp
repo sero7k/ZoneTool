@@ -10,6 +10,7 @@ namespace zonetool::t7::converter::h1::xmodel
 		const XModel* model;
 		std::string bone; // "" is the root
 		skeleton::placement place;
+		skeleton::shown state = skeleton::shown::always;
 	};
 
 	struct overlay // a second surface on the surfaces of a material
