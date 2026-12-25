@@ -42,6 +42,11 @@ namespace zonetool::t7::converter::h1::world_light::sun_casters
 				});
 			}
 
+			const vector3& sun_direction() const
+			{
+				return this->scene_.sun_direction();
+			}
+
 		private:
 			static bool is_drawn(const GfxStaticModelDrawInst& inst) // H1 has no shadow of a model material that is not drawn
 			{
@@ -73,11 +78,14 @@ namespace zonetool::t7::converter::h1::world_light::sun_casters
 			const auto steps = std::max(1u, static_cast<unsigned int>(std::ceil(longest_edge / sample_spacing)));
 			const auto step_b = (b - a) * (1.0f / steps);
 			const auto step_c = (c - a) * (1.0f / steps);
+			const auto normal = normalize(cross(b - a, c - a));
+			const auto outward = dot(normal, shade.sun_direction()) < 0.0f ? normal * -1.0f : normal;
 			for (auto i = 0u; i <= steps; i++)
 			{
 				for (auto k = 0u; i + k <= steps; k++)
 				{
-					if (!shade.covers(a + step_b * static_cast<float>(i) + step_c * static_cast<float>(k)))
+					const auto position = a + step_b * static_cast<float>(i) + step_c * static_cast<float>(k);
+					if (!shade.covers(position) || !shade.covers(position + outward))
 					{
 						return true;
 					}
@@ -104,7 +112,7 @@ namespace zonetool::t7::converter::h1::world_light::sun_casters
 		bool is_sunlit(const shade& shade, const gfxworld::placed_model& model)
 		{
 			const auto meshes = iw7::xmodel::lod_meshes(model.model);
-			if (meshes.empty())
+			if (meshes.empty() || model.lighting.ambientLightingInfo.primaryLightWeight > 0.0f)
 			{
 				return true;
 			}
