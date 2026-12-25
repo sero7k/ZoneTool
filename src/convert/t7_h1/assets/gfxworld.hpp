@@ -16,8 +16,10 @@ namespace zonetool::t7::converter::h1::gfxworld
 		std::vector<unsigned short> indices;
 		bool casts_sun_shadow{};
 		bool is_sky{};
+		bool transmits_light{};
 		unsigned char lightmap{no_lightmap};
 		unsigned char reflection_probe{};
+		bool sees_sun{true};
 		std::vector<std::uint16_t> lights; // H1 indices, without the sun
 		std::vector<std::uint16_t> baked_lights; // more than H1 draws on one surface
 	};
@@ -35,6 +37,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		unsigned char reflection_probe;
 		unsigned short lighting_flags; // one of STATIC_MODEL_FLAG_*_LIGHTING
 		target::GfxStaticModelLighting lighting;
+		bool sees_sun{true};
 		std::vector<std::uint16_t> lights;
 	};
 

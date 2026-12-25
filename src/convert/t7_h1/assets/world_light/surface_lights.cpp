@@ -6,6 +6,7 @@
 #include "../gfxworld/light_reach.hpp"
 #include "../gfxworld/surfaces.hpp"
 
+#include <t7_iw7/assets/world_material_bake.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
 #include <t7_iw7/parallel.hpp>
@@ -20,11 +21,19 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		using corners = std::array<vector3, 3>;
 		using light_amounts = std::map<std::uint16_t, float>;
 
+		struct light_amount
+		{
+			float total;
+			float in_sun;
+		};
+
 		struct lit_triangle
 		{
 			unsigned int first_index;
 			vector3 center;
 			light_amounts lights;
+			light_amounts baked;
+			bool sees_sun;
 		};
 
 		struct light_set
@@ -32,6 +41,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			std::vector<unsigned int> triangles;
 			std::set<std::uint16_t> lights;
 			std::set<std::uint16_t> baked;
+			bool sees_sun;
 		};
 
 		std::array<double, 3> to_double(const vector3& value)
@@ -66,27 +76,61 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
-		float measure(const target::ComPrimaryLight& light, const light_scene& scene, const corners& triangle, const vector3& normal)
+		float get_longest_side(const corners& triangle)
 		{
-			if (!gfxworld::reaches(light, get_bounds(triangle)))
-			{
-				return 0.0f;
-			}
+			return std::max({length(triangle[1] - triangle[0]), length(triangle[2] - triangle[1]), length(triangle[0] - triangle[2])});
+		}
 
-			const auto center = (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f);
-			const auto longest = std::max({length(triangle[1] - triangle[0]), length(triangle[2] - triangle[1]), length(triangle[0] - triangle[2])});
-			if (longest <= std::max(8.0f, length(center - to_vector(light.origin)) * 0.25f))
-			{
-				const auto level = get_level(light, center, normal);
-				const auto area = length(cross(triangle[1] - triangle[0], triangle[2] - triangle[0])) * 0.5f;
-				return level > 0.0f && !is_shadowed(light, scene, center, normal) ? level * area : 0.0f;
-			}
-
+		std::array<corners, 4> subdivide(const corners& triangle)
+		{
 			const auto ab = (triangle[0] + triangle[1]) * 0.5f;
 			const auto bc = (triangle[1] + triangle[2]) * 0.5f;
 			const auto ca = (triangle[2] + triangle[0]) * 0.5f;
-			return measure(light, scene, {triangle[0], ab, ca}, normal) + measure(light, scene, {ab, triangle[1], bc}, normal)
-				+ measure(light, scene, {ca, bc, triangle[2]}, normal) + measure(light, scene, {ab, bc, ca}, normal);
+			return {corners{triangle[0], ab, ca}, corners{ab, triangle[1], bc}, corners{ca, bc, triangle[2]}, corners{ab, bc, ca}};
+		}
+
+		bool sees_sun(const light_scene& scene, const corners& triangle, const vector3& normal)
+		{
+			const auto center = (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f);
+			if (dot(normal, scene.sun_direction()) <= 0.0f || scene.sees_sun(center, normal))
+			{
+				return dot(normal, scene.sun_direction()) > 0.0f;
+			}
+
+			return get_longest_side(triangle) > 16.0f
+				&& std::ranges::any_of(subdivide(triangle), [&](const corners& part) { return sees_sun(scene, part, normal); });
+		}
+
+		light_amount measure(const target::ComPrimaryLight& light, const light_scene& scene, const corners& triangle, const vector3& normal)
+		{
+			if (!gfxworld::reaches(light, get_bounds(triangle)))
+			{
+				return {};
+			}
+
+			const auto center = (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f);
+			if (get_longest_side(triangle) <= std::max(8.0f, length(center - to_vector(light.origin)) * 0.25f))
+			{
+				const auto level = get_level(light, center, normal);
+				if (level <= 0.0f || is_shadowed(light, scene, center, normal))
+				{
+					return {};
+				}
+
+				const auto amount = level * length(cross(triangle[1] - triangle[0], triangle[2] - triangle[0])) * 0.5f;
+				const auto in_sun = dot(normal, scene.sun_direction()) > 0.0f && scene.sees_sun(center, normal);
+				return {amount, in_sun ? amount : 0.0f};
+			}
+
+			light_amount result{};
+			for (const auto& part : subdivide(triangle))
+			{
+				const auto amount = measure(light, scene, part, normal);
+				result.total += amount.total;
+				result.in_sun += amount.in_sun;
+			}
+
+			return result;
 		}
 
 		std::vector<lit_triangle> measure_triangles(const target::ComWorld* world, const light_scene& scene, const gfxworld::world_surface& surface)
@@ -104,13 +148,19 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 					normal = normal + unpack_direction(vertex.normal.packed);
 				}
 
-				auto& lit = result.emplace_back(lit_triangle{first, (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f)});
+				normal = normalize(normal);
+				auto& lit = result.emplace_back();
+				lit.first_index = first;
+				lit.center = (triangle[0] + triangle[1] + triangle[2]) * (1.0f / 3.0f);
+				lit.sees_sun = scene.has_sun() && (sees_sun(scene, triangle, normal) || (surface.transmits_light && sees_sun(scene, triangle, normal * -1.0f)));
 				for (const auto light : reaching)
 				{
 					const auto brightness = get_luminance(to_vector(world->primaryLights[light].color)) * comworld::get_image_brightness(light);
-					if (const auto amount = measure(world->primaryLights[light], scene, triangle, normalize(normal)) * brightness; amount > 0.0f)
+					const auto amount = measure(world->primaryLights[light], scene, triangle, normal);
+					if (amount.total > 0.0f)
 					{
-						lit.lights.emplace(light, amount);
+						const auto is_drawn = !lit.sees_sun || amount.in_sun >= amount.total * 0.9f; // lights without a shadow map use the sun visibility
+						(is_drawn ? lit.lights : lit.baked).emplace(light, amount.total * brightness);
 					}
 				}
 			}
@@ -128,7 +178,10 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 
 		void split(const std::vector<lit_triangle>& triangles, const std::span<unsigned int> part, std::vector<light_set>& sets)
 		{
+			const auto is_sunlit = triangles[part.front()].sees_sun;
+			const auto max_lights = is_sunlit ? max_lights_in_sun : max_lights_in_sun + 1;
 			light_amounts total;
+			std::set<std::uint16_t> baked;
 			auto mins = triangles[part.front()].center;
 			auto maxs = mins;
 			for (const auto triangle : part)
@@ -138,6 +191,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 					total[light] += amount;
 				}
 
+				std::ranges::copy(triangles[triangle].baked | std::views::keys, std::inserter(baked, baked.end()));
 				for (auto axis = 0u; axis < 3; axis++)
 				{
 					get_axis(mins, axis) = std::min(get_axis(mins, axis), get_axis(triangles[triangle].center, axis));
@@ -151,15 +205,19 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			for (std::size_t i = 0; i < order.size(); i++)
 			{
 				all += total.at(order[i]);
-				rest += i < max_local_lights ? 0.0f : total.at(order[i]);
+				rest += i < max_lights ? 0.0f : total.at(order[i]);
 			}
 
-			if (rest <= all * baked_share || part.size() == 1)
+			const auto is_clean = std::ranges::none_of(order, [&](const std::uint16_t light) { return baked.contains(light); });
+			if ((is_clean && rest <= all * baked_share) || part.size() == 1)
 			{
 				auto& set = sets.emplace_back();
 				set.triangles.assign(part.begin(), part.end());
-				set.lights.insert(order.begin(), order.begin() + std::min(order.size(), max_local_lights));
-				set.baked.insert(order.begin() + std::min(order.size(), max_local_lights), order.end());
+				const auto count = std::min(order.size(), max_lights);
+				set.lights.insert(order.begin(), order.begin() + count);
+				set.baked = std::move(baked);
+				set.baked.insert(order.begin() + count, order.end());
+				set.sees_sun = is_sunlit;
 				return;
 			}
 
@@ -191,7 +249,8 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 				};
 				const auto found = std::ranges::find_if(result, [&](const light_set& other)
 				{
-					return other.lights.size() + count_new(other) <= max_local_lights && !is_baked_in(other);
+					const auto max_lights = other.sees_sun ? max_lights_in_sun : max_lights_in_sun + 1;
+					return other.sees_sun == set.sees_sun && other.lights.size() + count_new(other) <= max_lights && !is_baked_in(other);
 				});
 				if (found == result.end())
 				{
@@ -212,13 +271,22 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			std::vector<unsigned int> order(triangles.size());
 			std::iota(order.begin(), order.end(), 0u);
 			std::vector<light_set> sets;
-			split(triangles, order, sets);
+			const auto dark = std::ranges::stable_partition(order, [&](const unsigned int triangle) { return triangles[triangle].sees_sun; });
+			for (const auto part : {std::span(order.begin(), dark.begin()), std::span(dark.begin(), dark.end())})
+			{
+				if (!part.empty())
+				{
+					split(triangles, part, sets);
+				}
+			}
+
 			std::vector<gfxworld::world_surface> result;
 			for (auto& set : merge(std::move(sets)))
 			{
 				auto part = surface;
 				part.vertices.clear();
 				part.indices.clear();
+				part.sees_sun = set.sees_sun;
 				part.lights.assign(set.lights.begin(), set.lights.end());
 				part.baked_lights.assign(set.baked.begin(), set.baked.end());
 				std::unordered_map<unsigned short, unsigned short> remap;
@@ -243,6 +311,21 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return result;
 		}
 
+		void find_transmitting(std::vector<gfxworld::world_surface>& surfaces)
+		{
+			std::unordered_map<const Material*, bool> materials;
+			for (auto& surface : surfaces)
+			{
+				const auto [entry, is_new] = materials.try_emplace(surface.source_material, false);
+				if (is_new && surface.source_material)
+				{
+					entry->second = iw7::world_material::bake::writes_backlit(surface.source_material);
+				}
+
+				surface.transmits_light = entry->second;
+			}
+		}
+
 		void light_model(const target::ComWorld* world, const light_scene& scene, gfxworld::placed_model& model)
 		{
 			constexpr auto sample_count = 128u;
@@ -261,10 +344,16 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			std::vector<std::array<float, 6>> vertices;
 			iw7::xmodel_mesh::model_space_vertices(meshes.front().first, vertices);
 			light_amounts amounts;
+			auto sun_amount = 0.0f;
 			for (auto i = std::size_t{}; i < vertices.size(); i += vertices.size() / sample_count + 1)
 			{
 				const auto position = to_vector(model.origin) + rotate(vertices[i].data()) * model.scale;
 				const auto normal = normalize(rotate(vertices[i].data() + 3));
+				if (const auto level = dot(normal, scene.sun_direction()); level > 0.0f && scene.sees_sun(position, normal))
+				{
+					sun_amount += level * get_luminance(to_vector(world->primaryLights[1].color));
+				}
+
 				for (const auto index : reaching)
 				{
 					const auto& light = world->primaryLights[index];
@@ -277,7 +366,9 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			}
 
 			model.lights = sort_lights(amounts);
-			model.lights.resize(std::min(model.lights.size(), max_local_lights));
+			const auto local_amount = std::accumulate(amounts.begin(), amounts.end(), 0.0f, [](const float sum, const auto& amount) { return sum + amount.second; });
+			model.sees_sun = sun_amount >= local_amount; // one visibility for all lights without a shadow map
+			model.lights.resize(std::min(model.lights.size(), model.sees_sun ? max_lights_in_sun : max_lights_in_sun + 1));
 		}
 	}
 
@@ -293,6 +384,22 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		return light.canUseShadowMap && scene.is_blocked(start, origin + normalize(start - origin)); // near plane of the shadow map
 	}
 
+	float get_visibility(const std::vector<std::uint16_t>& lights, const light_scene& scene, const target::ComWorld* world, const vector3& position,
+		const vector3& normal)
+	{
+		auto visible = 0.0f;
+		auto all = 0.0f;
+		for (const auto index : lights)
+		{
+			const auto& light = world->primaryLights[index];
+			const auto level = get_level(light, position, normal) * get_luminance(to_vector(light.color));
+			all += level;
+			visible += level > 0.0f && !is_shadowed(light, scene, position, normal) ? level : 0.0f;
+		}
+
+		return all > 0.0f ? visible / all : 1.0f;
+	}
+
 	void assign(gfxworld::world_build& build, const light_scene& scene)
 	{
 		const auto* world = comworld::get(build.source);
@@ -301,6 +408,7 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 			return;
 		}
 
+		find_transmitting(build.surfaces);
 		std::vector<std::vector<gfxworld::world_surface>> parts(build.surfaces.size());
 		iw7::parallel_for(static_cast<std::uint32_t>(parts.size()), [&](const std::uint32_t i, std::uint32_t)
 		{
@@ -321,7 +429,8 @@ namespace zonetool::t7::converter::h1::world_light::surface_lights
 		}
 
 		const auto baked_count = std::ranges::count_if(build.surfaces, [](const gfxworld::world_surface& surface) { return !surface.baked_lights.empty(); });
-		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu with more lights in the lightmap", surface_count, build.surfaces.size(),
-			static_cast<std::size_t>(baked_count));
+		const auto dark_count = std::ranges::count(build.surfaces, false, &gfxworld::world_surface::sees_sun);
+		ZONETOOL_INFO("GfxWorld lights: %zu surfaces, %zu after the split, %zu never see the sun, %zu with lights in the lightmap", surface_count,
+			build.surfaces.size(), static_cast<std::size_t>(dark_count), static_cast<std::size_t>(baked_count));
 	}
 }

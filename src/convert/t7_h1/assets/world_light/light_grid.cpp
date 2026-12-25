@@ -334,7 +334,7 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			color = to_palette(sum);
-			model.lighting.ambientLightingInfo.primaryLightWeight = facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
+			model.lighting.ambientLightingInfo.primaryLightWeight = !model.sees_sun ? 1.0f : facing_sun ? static_cast<float>(lit) / static_cast<float>(facing_sun) : 0.0f;
 		}
 
 		void light_models(gfxworld::world_build& build, const light_scene& scene, light_palette& palette)
