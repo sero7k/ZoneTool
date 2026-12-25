@@ -66,13 +66,13 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return result;
 		}
 
-		std::uint32_t add_box_model(umbra::tome_input& input, const target::Bounds& bounds)
+		std::uint32_t add_box_model(umbra::tome_input& input, const target::Bounds& bounds, const float margin = 0.0f)
 		{
 			float mins[3], maxs[3];
 			for (auto axis = 0; axis < 3; axis++)
 			{
-				mins[axis] = bounds.midPoint[axis] - bounds.halfSize[axis];
-				maxs[axis] = bounds.midPoint[axis] + bounds.halfSize[axis];
+				mins[axis] = bounds.midPoint[axis] - bounds.halfSize[axis] - margin;
+				maxs[axis] = bounds.midPoint[axis] + bounds.halfSize[axis] + margin;
 			}
 
 			return input.add_box_model(mins, maxs);
@@ -125,6 +125,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		input.params.smallest_hole = get_smallest_hole(build.source.map_ents).value_or(input.params.smallest_hole);
 		input.view_volumes.emplace_back(get_view_volume(build.source));
 
+		const auto target_margin = input.params.smallest_hole + 1.0f;
 		const auto world_box = add_box_model(input, {{0.0f, 0.0f, 0.0f}, {world_half_size, world_half_size, world_half_size}});
 		auto occluders = 0u;
 		for (auto sorted = 0u; sorted < dpvs.staticSurfaceCount; sorted++)
@@ -138,7 +139,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 
 			auto model = make_model(surface);
-			input.models.emplace_back(make_target(model, input.params.smallest_hole + 1.0f));
+			input.models.emplace_back(make_target(model, target_margin));
 			input.objects.push_back({static_cast<std::uint32_t>(input.models.size() - 1), user_id, umbra::SCENE_OBJECT_TARGET});
 			if (surface.source_material && world_material::receives_decals(surface.source_material))
 			{
@@ -150,7 +151,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 		for (auto i = 0u; i < dpvs.smodelCount; i++)
 		{
-			input.objects.push_back({add_box_model(input, dpvs.smodelInsts[i].bounds), umbra::USER_ID_SMODEL | (i + 1), box_target});
+			input.objects.push_back({add_box_model(input, dpvs.smodelInsts[i].bounds, target_margin), umbra::USER_ID_SMODEL | (i + 1), box_target});
 		}
 
 		const auto always_visible = static_cast<std::uint32_t>(umbra::USER_ID_SMODEL); // lodData[0] (0x14009BF08)
