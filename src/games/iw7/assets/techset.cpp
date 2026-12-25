@@ -970,6 +970,84 @@ namespace zonetool::iw7
 
 	namespace shader
 	{
+		std::vector<source_arg> collect_args(const MaterialPass& pass, const std::uint8_t stage)
+		{
+			std::vector<source_arg> result;
+			const auto counts = std::to_array<std::uint32_t>({pass.perPrimArgCount, pass.perObjArgCount, pass.stableArgCount});
+			const auto* arg = pass.args;
+			for (auto group = 0u; group < counts.size(); group++)
+			{
+				for (auto i = 0u; i < counts[group]; i++, arg++)
+				{
+					if (arg->shader & stage)
+					{
+						result.emplace_back(static_cast<arg_group>(group), *arg);
+					}
+				}
+			}
+
+			return result;
+		}
+
+		vertex_layer_format get_vertex_layer_format(const std::uint8_t format)
+		{
+			static const auto formats = []
+			{
+				const std::array<std::vector<std::uint32_t>, 9> extra_words
+				{{
+					{}, {0, 1, 2}, {0, 1, 2, 3}, {0, 1, 2, 3, 4}, {1, 2, 3, 4, 5, 7}, {1, 2, 3, 4, 5, 7, 8}, {1, 2, 3, 4, 5, 7, 8, 9},
+					{1, 2, 3, 4, 5, 7, 8, 9, 10}, {1, 2, 3, 4, 5, 7, 8, 9, 10},
+				}};
+
+				std::vector<vertex_layer_format> result(1);
+				for (auto coords = 1u; coords < extra_words.size(); coords++)
+				{
+					for (auto transforms = 0u; transforms <= std::min(coords, 4u); transforms++)
+					{
+						for (const auto words : extra_words[coords])
+						{
+							result.push_back({coords * 8 + (transforms + words) * 4, coords, transforms, coords >= 4});
+						}
+					}
+				}
+
+				return result;
+			}();
+
+			if (format >= formats.size())
+			{
+				throw std::runtime_error(utils::string::va("world vertex format %u is not known", format));
+			}
+
+			return formats[format];
+		}
+
+		std::uint8_t find_vertex_layer_format(const std::uint32_t coords, const std::uint32_t normal_transforms)
+		{
+			auto format = std::uint8_t{};
+			while (true)
+			{
+				const auto entry = get_vertex_layer_format(format);
+				if (entry.coords == coords && entry.normal_transforms == normal_transforms && entry.stride == coords * 8 + normal_transforms * 4)
+				{
+					return format;
+				}
+
+				format++;
+			}
+		}
+
+		std::uint32_t hash_name(const char* name)
+		{
+			auto hash = 0u;
+			for (; *name; name++)
+			{
+				hash = (static_cast<unsigned char>(*name) | 0x20u) ^ (hash * 33u);
+			}
+
+			return hash;
+		}
+
 		const char* parse_debug_name(const char* name, zone_memory* mem)
 		{
 			const auto path = utils::string::va("techsets\\dbg\\%s", name);

@@ -98,8 +98,9 @@ namespace zonetool::t10
 	}
 
 	template <typename Walk>
-	void sound_event::walk(Walk, SoundEvent&)
+	void sound_event::walk(Walk walk, SoundEvent& asset) // sub_28A7B60
 	{
+		walk.asset(ASSET_TYPE_SOUNDEVENT, asset.unknown8);
 	}
 
 	template <typename Walk>

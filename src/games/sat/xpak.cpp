@@ -183,6 +183,18 @@ namespace zonetool::sat::xpak
 		return output;
 	}
 
+	std::string find_package(const std::uint64_t key)
+	{
+		const auto location = get_index().find(key);
+		if (location == get_index().end())
+		{
+			return {};
+		}
+
+		const auto name = std::filesystem::path(location->second.xsub).stem().string();
+		return name.substr(0, name.rfind('-'));
+	}
+
 	void add_build_entry(const std::uint64_t key)
 	{
 		const auto name = zonetool::xpak::get_entry_name(key);

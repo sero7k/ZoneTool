@@ -441,6 +441,10 @@ namespace zonetool::s2
 					read_value(node[i], field[i]);
 				}
 			}
+			else if constexpr (std::is_floating_point_v<T>)
+			{
+				field = node.is_null() ? std::numeric_limits<T>::quiet_NaN() : node.get<T>();
+			}
 			else
 			{
 				node.get_to(field);

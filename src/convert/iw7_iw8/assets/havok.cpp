@@ -1826,80 +1826,6 @@ namespace zonetool::iw7::converter::iw8::havok
 			return points;
 		}
 
-		mesh_shape convert_compound_shape(const iw7::havok::binary::packfile_reader& reader, const iw7::hknpDynamicCompoundShape* shape,
-			const std::size_t world_tag_count, const std::size_t ramp_tag_count)
-		{
-			mesh_shape mesh{};
-			mesh.simd_compact = true;
-			mesh.user_data = shape->userData;
-
-			auto domain = empty_bounds();
-			std::vector<bounds> hull_bounds;
-			for (auto i = 0; i < shape->instances.size; i++)
-			{
-				const auto& instance = shape->instances.data[i];
-				if (!instance.shape || reader.class_name(instance.shape) != "hknpConvexPolytopeShape")
-				{
-					throw std::runtime_error("havok: a map_ents shape instance is not a convex polytope");
-				}
-
-				auto hull = make_convex_hull(read_instance_points(instance));
-				auto box = empty_bounds();
-				for (const auto& vertex : hull.vertices)
-				{
-					include(box, vertex);
-					include(domain, vertex);
-				}
-
-				hull_bounds.push_back(box);
-				mesh.hulls.push_back(std::move(hull));
-				const auto is_entity_tag = instance.shapeTag >= world_tag_count && instance.shapeTag != 0xFFFF;
-				mesh.hull_tags.push_back(static_cast<std::uint16_t>(instance.shapeTag + (is_entity_tag ? ramp_tag_count : 0)));
-			}
-
-			if (mesh.hulls.empty())
-			{
-				throw std::runtime_error("havok: a map_ents shape has no convex piece");
-			}
-
-			mesh.domain.min = {domain.min[0], domain.min[1], domain.min[2], 0.0f};
-			mesh.domain.max = {domain.max[0], domain.max[1], domain.max[2], 0.0f};
-
-			std::vector<simd_item> simd_items;
-			const auto max_float = std::numeric_limits<float>::max();
-			const auto infinity = std::numeric_limits<float>::infinity();
-			for (auto begin = 0u; begin < mesh.hulls.size(); begin += 64)
-			{
-				const auto end = std::min<std::size_t>(begin + 64, mesh.hulls.size());
-				output_section section{};
-				section.codec = {max_float, max_float, max_float, -infinity, -infinity, -infinity};
-				section.flags = 1;
-
-				std::vector<bounds> section_bounds;
-				std::vector<std::uint16_t> section_tags;
-				for (auto hull = begin; hull < end; hull++)
-				{
-					const auto primitive = static_cast<std::uint32_t>(hull - begin);
-					const auto local = static_cast<std::uint8_t>(primitive * 4);
-					section.table.push_back(146);
-					section.table.push_back(0);
-					section.table.push_back(static_cast<std::uint16_t>(hull));
-					section.table.push_back(static_cast<std::uint16_t>(hull >> 16));
-					section.primitives.push_back({local, local, 4, local});
-					section_bounds.push_back(hull_bounds[hull]);
-					section_tags.push_back(mesh.hull_tags[hull]);
-					simd_items.push_back({hull_bounds[hull], static_cast<std::uint32_t>(mesh.outputs.size() << 8 | primitive << 1)});
-				}
-
-				section.runs = make_runs(section_tags);
-				build_section_tree(section, section_bounds);
-				mesh.outputs.push_back(std::move(section));
-			}
-
-			mesh.simd_nodes = make_simd_tree(std::move(simd_items));
-			return mesh;
-		}
-
 		std::vector<source_section> read_source_sections(const iw7::hknpCompressedMeshShapeTree& tree)
 		{
 			std::vector<source_section> sources(tree.sections.size);
@@ -1985,6 +1911,359 @@ namespace zonetool::iw7::converter::iw8::havok
 			return hulls;
 		}
 
+		bounds read_primitive_bounds(const iw7::hknpCompressedMeshShapeTree& tree, const std::vector<convex_result>& hulls,
+			const source_section& source, const std::uint32_t p)
+		{
+			auto box = empty_bounds();
+			if (source.convex_of_primitive[p] >= 0)
+			{
+				for (const auto& vertex : hulls[source.convex_of_primitive[p]].vertices)
+				{
+					include(box, vertex);
+				}
+
+				return box;
+			}
+
+			for (const auto index : source.primitives[p])
+			{
+				if (index < source.packed_count)
+				{
+					const auto word = tree.packedVertices.data[source.first_packed + index];
+					include(box, {
+						source.codec[0] + static_cast<float>(word & 0x7FF) * source.codec[3],
+						source.codec[1] + static_cast<float>(word >> 11 & 0x7FF) * source.codec[4],
+						source.codec[2] + static_cast<float>(word >> 22) * source.codec[5],
+					});
+					continue;
+				}
+
+				const auto value = tree.sharedVerticesIndex.data[source.first_shared + index - source.packed_count];
+				include(box, read_shared_vertex(tree, static_cast<std::uint32_t>(source.page) << 16 | value));
+			}
+
+			return box;
+		}
+
+		std::vector<output_section> convert_sections(const iw7::hknpCompressedMeshShapeTree& tree, const std::vector<source_section>& sources,
+			const std::vector<convex_result>& hulls)
+		{
+			std::vector<output_section> outputs;
+			for (const auto& source : sources)
+			{
+				std::vector<std::uint16_t> regular_values;
+				std::vector<std::int32_t> slot_regular(source.shared_count, -1);
+				std::vector<std::int32_t> value_regular(0x10000, -1);
+				for (auto s = 0u; s < source.shared_count; s++)
+				{
+					if (s < source.convex_slots.size() && source.convex_slots[s])
+					{
+						continue;
+					}
+
+					const auto value = tree.sharedVerticesIndex.data[source.first_shared + s];
+					if (value_regular[value] < 0)
+					{
+						value_regular[value] = static_cast<std::int32_t>(regular_values.size());
+						regular_values.push_back(value);
+					}
+					slot_regular[s] = value_regular[value];
+				}
+
+				auto primitives = source.primitives;
+				for (auto p = 0u; p < primitives.size(); p++)
+				{
+					if (source.convex_of_primitive[p] >= 0)
+					{
+						continue;
+					}
+
+					for (auto i = 0; i < 4; i++)
+					{
+						if (primitives[p][i] < source.packed_count)
+						{
+							continue;
+						}
+
+						const auto old_slot = static_cast<std::uint32_t>(primitives[p][i] - source.packed_count);
+						if (old_slot >= source.shared_count || slot_regular[old_slot] < 0)
+						{
+							throw std::runtime_error("havok: a primitive names a shared vertex that its section does not have");
+						}
+
+						const auto local = static_cast<std::uint32_t>(source.packed_count) + slot_regular[old_slot];
+						if (local > 0xFF)
+						{
+							throw std::runtime_error("havok: a section has more than 256 vertex entries");
+						}
+
+						primitives[p][i] = static_cast<std::uint8_t>(local);
+					}
+				}
+
+				std::vector<std::uint32_t> convex_local;
+				for (auto p = 0u; p < source.primitives.size(); p++)
+				{
+					if (source.convex_of_primitive[p] >= 0)
+					{
+						convex_local.push_back(p);
+					}
+				}
+
+				const auto fits = source.packed_count + regular_values.size() + 4 * convex_local.size() <= 256;
+				if (fits)
+				{
+					output_section output{};
+					output.codec = source.codec;
+					output.domain = source.domain;
+					output.leaf_index = source.leaf_index;
+					output.page = source.page;
+					output.layer_data = source.layer_data;
+					output.flags = source.flags;
+					output.first_packed = source.first_packed;
+					output.packed_count = source.packed_count;
+					output.nodes = source.nodes;
+					output.primitives = primitives;
+					output.runs = source.runs;
+					output.table = regular_values;
+
+					auto record = regular_values.size();
+					for (const auto p : convex_local)
+					{
+						const auto local = static_cast<std::uint32_t>(source.packed_count) + record;
+						if (local > 0xFF)
+						{
+							throw std::runtime_error("havok: a section has more than 256 vertex entries");
+						}
+
+						record += 4;
+						const auto hull = source.convex_of_primitive[p];
+						output.table.push_back(146);
+						output.table.push_back(0);
+						output.table.push_back(static_cast<std::uint16_t>(hull));
+						output.table.push_back(static_cast<std::uint16_t>(hull >> 16));
+						output.primitives[p] = {static_cast<std::uint8_t>(local), static_cast<std::uint8_t>(local), 4,
+							static_cast<std::uint8_t>(local)};
+					}
+
+					outputs.push_back(std::move(output));
+					continue;
+				}
+
+				output_section regular{};
+				regular.codec = source.codec;
+				regular.leaf_index = source.leaf_index;
+				regular.page = source.page;
+				regular.layer_data = source.layer_data;
+				regular.flags = source.flags;
+				regular.first_packed = source.first_packed;
+				regular.packed_count = source.packed_count;
+				regular.table = regular_values;
+
+				std::vector<bounds> regular_bounds;
+				std::vector<std::uint16_t> regular_tags;
+				for (auto p = 0u; p < primitives.size(); p++)
+				{
+					if (source.convex_of_primitive[p] >= 0)
+					{
+						continue;
+					}
+
+					regular.primitives.push_back(primitives[p]);
+					regular_bounds.push_back(read_primitive_bounds(tree, hulls, source, p));
+					regular_tags.push_back(source.tags[p]);
+				}
+
+				if (!regular.primitives.empty())
+				{
+					regular.runs = make_runs(regular_tags);
+					build_section_tree(regular, regular_bounds);
+					outputs.push_back(std::move(regular));
+				}
+
+				for (auto begin = 0u; begin < convex_local.size(); begin += 64)
+				{
+					const auto end = std::min<std::size_t>(begin + 64, convex_local.size());
+					output_section convex{};
+					convex.codec = source.codec;
+					convex.leaf_index = source.leaf_index;
+					convex.page = source.page;
+					convex.layer_data = source.layer_data;
+					convex.flags = source.flags;
+					convex.first_packed = 0;
+					convex.packed_count = 0;
+
+					std::vector<bounds> convex_bounds;
+					std::vector<std::uint16_t> convex_tags;
+					for (auto k = begin; k < end; k++)
+					{
+						const auto p = convex_local[k];
+						const auto local = static_cast<std::uint32_t>((k - begin) * 4);
+						const auto hull = source.convex_of_primitive[p];
+						convex.table.push_back(146);
+						convex.table.push_back(0);
+						convex.table.push_back(static_cast<std::uint16_t>(hull));
+						convex.table.push_back(static_cast<std::uint16_t>(hull >> 16));
+						convex.primitives.push_back({static_cast<std::uint8_t>(local), static_cast<std::uint8_t>(local), 4,
+							static_cast<std::uint8_t>(local)});
+						convex_bounds.push_back(read_primitive_bounds(tree, hulls, source, p));
+						convex_tags.push_back(source.tags[p]);
+					}
+
+					convex.runs = make_runs(convex_tags);
+					build_section_tree(convex, convex_bounds);
+					outputs.push_back(std::move(convex));
+				}
+			}
+
+			return outputs;
+		}
+
+		void read_compound_shape(const iw7::havok::binary::packfile_reader& reader, const iw7::hknpDynamicCompoundShape* shape, mesh_shape& mesh)
+		{
+			mesh.user_data = shape->userData;
+			for (auto i = 0; i < shape->instances.size; i++)
+			{
+				const auto& instance = shape->instances.data[i];
+				if (!instance.shape || reader.class_name(instance.shape) != "hknpConvexPolytopeShape")
+				{
+					throw std::runtime_error("havok: a map_ents shape instance is not a convex polytope");
+				}
+
+				mesh.hulls.push_back(make_convex_hull(read_instance_points(instance)));
+				mesh.hull_tags.push_back(instance.shapeTag);
+			}
+		}
+
+		void build_hull_sections(mesh_shape& mesh, std::vector<simd_item>& simd_items)
+		{
+			auto domain = empty_bounds();
+			std::vector<bounds> hull_bounds;
+			for (auto i = 0u; i < mesh.hulls.size(); i++)
+			{
+				auto box = empty_bounds();
+				for (const auto& vertex : mesh.hulls[i].vertices)
+				{
+					include(box, vertex);
+					include(domain, vertex);
+				}
+
+				hull_bounds.push_back(box);
+			}
+
+			if (mesh.hulls.empty())
+			{
+				throw std::runtime_error("havok: a map_ents shape has no convex piece");
+			}
+
+			mesh.domain.min = {domain.min[0], domain.min[1], domain.min[2], 0.0f};
+			mesh.domain.max = {domain.max[0], domain.max[1], domain.max[2], 0.0f};
+
+			const auto max_float = std::numeric_limits<float>::max();
+			const auto infinity = std::numeric_limits<float>::infinity();
+			for (auto begin = 0u; begin < mesh.hulls.size(); begin += 64)
+			{
+				const auto end = std::min<std::size_t>(begin + 64, mesh.hulls.size());
+				output_section section{};
+				section.codec = {max_float, max_float, max_float, -infinity, -infinity, -infinity};
+				section.flags = 1;
+
+				std::vector<bounds> section_bounds;
+				std::vector<std::uint16_t> section_tags;
+				for (auto hull = begin; hull < end; hull++)
+				{
+					const auto primitive = static_cast<std::uint32_t>(hull - begin);
+					const auto local = static_cast<std::uint8_t>(primitive * 4);
+					section.table.push_back(146);
+					section.table.push_back(0);
+					section.table.push_back(static_cast<std::uint16_t>(hull));
+					section.table.push_back(static_cast<std::uint16_t>(hull >> 16));
+					section.primitives.push_back({local, local, 4, local});
+					section_bounds.push_back(hull_bounds[hull]);
+					section_tags.push_back(mesh.hull_tags[hull]);
+					simd_items.push_back({hull_bounds[hull], static_cast<std::uint32_t>(mesh.outputs.size() << 8 | primitive << 1)});
+				}
+
+				section.runs = make_runs(section_tags);
+				build_section_tree(section, section_bounds);
+				mesh.outputs.push_back(std::move(section));
+			}
+		}
+
+		void read_compressed_mesh_shape(const iw7::hknpCompressedMeshShape* shape, mesh_shape& mesh, std::vector<simd_item>& simd_items)
+		{
+			const auto& tree = shape->data->meshTree;
+			mesh.user_data = shape->userData;
+			mesh.domain = tree.domain;
+			mesh.packed_vertices.assign(tree.packedVertices.data, tree.packedVertices.data + tree.packedVertices.size);
+			mesh.shared_vertices.assign(tree.sharedVertices.data, tree.sharedVertices.data + tree.sharedVertices.size);
+
+			auto sources = read_source_sections(tree);
+			mesh.hulls = read_convex_hulls(tree, sources, mesh.hull_tags);
+			mesh.outputs = convert_sections(tree, sources, mesh.hulls);
+			if (mesh.outputs.size() != sources.size())
+			{
+				throw std::runtime_error("havok: a map_ents mesh section has too many vertices");
+			}
+
+			for (auto s = 0u; s < sources.size(); s++)
+			{
+				for (auto p = 0u; p < sources[s].primitives.size(); p++)
+				{
+					const auto& indices = sources[s].primitives[p];
+					const auto box = read_primitive_bounds(tree, mesh.hulls, sources[s], p);
+					simd_items.push_back({box, s << 8 | p << 1});
+					if (sources[s].convex_of_primitive[p] < 0 && indices[2] != indices[3])
+					{
+						simd_items.push_back({box, s << 8 | p << 1 | 1}); // second triangle of a quad
+					}
+				}
+			}
+		}
+
+		mesh_shape convert_entity_shape(const iw7::havok::binary::packfile_reader& reader, const void* shape,
+			const std::size_t world_tag_count, const std::size_t ramp_tag_count)
+		{
+			mesh_shape mesh{};
+			mesh.simd_compact = true;
+
+			std::vector<simd_item> simd_items;
+			const auto name = reader.class_name(shape);
+			if (name == "hknpDynamicCompoundShape")
+			{
+				read_compound_shape(reader, static_cast<const iw7::hknpDynamicCompoundShape*>(shape), mesh);
+				build_hull_sections(mesh, simd_items);
+			}
+			else if (name == "hknpCompressedMeshShape")
+			{
+				read_compressed_mesh_shape(static_cast<const iw7::hknpCompressedMeshShape*>(shape), mesh, simd_items);
+			}
+			else
+			{
+				throw std::runtime_error(std::format("havok: a map_ents shape has the class {}", name));
+			}
+
+			const auto move_tag = [&](std::uint16_t& tag)
+			{
+				if (tag >= world_tag_count && tag != 0xFFFF)
+				{
+					tag = static_cast<std::uint16_t>(tag + ramp_tag_count);
+				}
+			};
+
+			std::ranges::for_each(mesh.hull_tags, move_tag);
+			for (auto& output : mesh.outputs)
+			{
+				for (auto& run : output.runs)
+				{
+					move_tag(run.value);
+				}
+			}
+
+			mesh.simd_nodes = make_simd_tree(std::move(simd_items));
+			return mesh;
+		}
+
 		std::vector<std::uint16_t> find_ramp_source_tags(const std::vector<std::pair<convex_result, std::uint16_t>>& ramps)
 		{
 			std::vector<std::uint16_t> source_tags;
@@ -2037,11 +2316,6 @@ namespace zonetool::iw7::converter::iw8::havok
 			domain.max[axis] = (&tree.domain.max.x)[axis];
 		}
 
-		const auto shared_vertex = [&](const std::uint32_t index)
-		{
-			return read_shared_vertex(tree, index);
-		};
-
 		auto sources = read_source_sections(tree);
 		std::vector<std::uint16_t> hull_tags;
 		auto hulls = read_convex_hulls(tree, sources, hull_tags);
@@ -2059,209 +2333,7 @@ namespace zonetool::iw7::converter::iw8::havok
 
 		ZONETOOL_INFO("havok: %zu stair ramps", ramp_hulls.size());
 
-		const auto primitive_bounds = [&](const source_section& source, const std::uint32_t p) -> bounds
-		{
-			auto box = empty_bounds();
-			if (source.convex_of_primitive[p] >= 0)
-			{
-				for (const auto& vertex : hulls[source.convex_of_primitive[p]].vertices)
-				{
-					include(box, vertex);
-				}
-
-				return box;
-			}
-
-			for (const auto index : source.primitives[p])
-			{
-				if (index < source.packed_count)
-				{
-					const auto word = tree.packedVertices.data[source.first_packed + index];
-					include(box, {
-						source.codec[0] + static_cast<float>(word & 0x7FF) * source.codec[3],
-						source.codec[1] + static_cast<float>(word >> 11 & 0x7FF) * source.codec[4],
-						source.codec[2] + static_cast<float>(word >> 22) * source.codec[5],
-					});
-					continue;
-				}
-
-				const auto value = tree.sharedVerticesIndex.data[source.first_shared + index - source.packed_count];
-				include(box, shared_vertex(static_cast<std::uint32_t>(source.page) << 16 | value));
-			}
-
-			return box;
-		};
-
-		std::vector<output_section> outputs;
-		std::size_t convex_total = 0;
-		for (auto& source : sources)
-		{
-			std::vector<std::uint16_t> regular_values;
-			std::vector<std::int32_t> slot_regular(source.shared_count, -1);
-			std::vector<std::int32_t> value_regular(0x10000, -1);
-			for (auto s = 0u; s < source.shared_count; s++)
-			{
-				if (s < source.convex_slots.size() && source.convex_slots[s])
-				{
-					continue;
-				}
-
-				const auto value = tree.sharedVerticesIndex.data[source.first_shared + s];
-				if (value_regular[value] < 0)
-				{
-					value_regular[value] = static_cast<std::int32_t>(regular_values.size());
-					regular_values.push_back(value);
-				}
-				slot_regular[s] = value_regular[value];
-			}
-
-			auto primitives = source.primitives;
-			for (auto p = 0u; p < primitives.size(); p++)
-			{
-				if (source.convex_of_primitive[p] >= 0)
-				{
-					continue;
-				}
-
-				for (auto i = 0; i < 4; i++)
-				{
-					if (primitives[p][i] < source.packed_count)
-					{
-						continue;
-					}
-
-					const auto old_slot = static_cast<std::uint32_t>(primitives[p][i] - source.packed_count);
-					if (old_slot >= source.shared_count || slot_regular[old_slot] < 0)
-					{
-						throw std::runtime_error("havok: a primitive names a shared vertex that its section does not have");
-					}
-
-					const auto local = static_cast<std::uint32_t>(source.packed_count) + slot_regular[old_slot];
-					if (local > 0xFF)
-					{
-						throw std::runtime_error("havok: a section has more than 256 vertex entries");
-					}
-
-					primitives[p][i] = static_cast<std::uint8_t>(local);
-				}
-			}
-
-			std::vector<std::uint32_t> convex_local;
-			for (auto p = 0u; p < source.primitives.size(); p++)
-			{
-				if (source.convex_of_primitive[p] >= 0)
-				{
-					convex_local.push_back(p);
-				}
-			}
-
-			convex_total += convex_local.size();
-
-			const auto fits = source.packed_count + regular_values.size() + 4 * convex_local.size() <= 256;
-			if (fits)
-			{
-				output_section output{};
-				output.codec = source.codec;
-				output.domain = source.domain;
-				output.leaf_index = source.leaf_index;
-				output.page = source.page;
-				output.layer_data = source.layer_data;
-				output.flags = source.flags;
-				output.first_packed = source.first_packed;
-				output.packed_count = source.packed_count;
-				output.nodes = source.nodes;
-				output.primitives = primitives;
-				output.runs = source.runs;
-				output.table = regular_values;
-
-				auto record = regular_values.size();
-				for (const auto p : convex_local)
-				{
-					const auto local = static_cast<std::uint32_t>(source.packed_count) + record;
-					if (local > 0xFF)
-					{
-						throw std::runtime_error("havok: a section has more than 256 vertex entries");
-					}
-
-					record += 4;
-					const auto hull = source.convex_of_primitive[p];
-					output.table.push_back(146);
-					output.table.push_back(0);
-					output.table.push_back(static_cast<std::uint16_t>(hull));
-					output.table.push_back(static_cast<std::uint16_t>(hull >> 16));
-					output.primitives[p] = {static_cast<std::uint8_t>(local), static_cast<std::uint8_t>(local), 4,
-						static_cast<std::uint8_t>(local)};
-				}
-
-				outputs.push_back(std::move(output));
-				continue;
-			}
-
-			output_section regular{};
-			regular.codec = source.codec;
-			regular.leaf_index = source.leaf_index;
-			regular.page = source.page;
-			regular.layer_data = source.layer_data;
-			regular.flags = source.flags;
-			regular.first_packed = source.first_packed;
-			regular.packed_count = source.packed_count;
-			regular.table = regular_values;
-
-			std::vector<bounds> regular_bounds;
-			std::vector<std::uint16_t> regular_tags;
-			for (auto p = 0u; p < primitives.size(); p++)
-			{
-				if (source.convex_of_primitive[p] >= 0)
-				{
-					continue;
-				}
-
-				regular.primitives.push_back(primitives[p]);
-				regular_bounds.push_back(primitive_bounds(source, p));
-				regular_tags.push_back(source.tags[p]);
-			}
-
-			if (!regular.primitives.empty())
-			{
-				regular.runs = make_runs(regular_tags);
-				build_section_tree(regular, regular_bounds);
-				outputs.push_back(std::move(regular));
-			}
-
-			for (auto begin = 0u; begin < convex_local.size(); begin += 64)
-			{
-				const auto end = std::min<std::size_t>(begin + 64, convex_local.size());
-				output_section convex{};
-				convex.codec = source.codec;
-				convex.leaf_index = source.leaf_index;
-				convex.page = source.page;
-				convex.layer_data = source.layer_data;
-				convex.flags = source.flags;
-				convex.first_packed = 0;
-				convex.packed_count = 0;
-
-				std::vector<bounds> convex_bounds;
-				std::vector<std::uint16_t> convex_tags;
-				for (auto k = begin; k < end; k++)
-				{
-					const auto p = convex_local[k];
-					const auto local = static_cast<std::uint32_t>((k - begin) * 4);
-					const auto hull = source.convex_of_primitive[p];
-					convex.table.push_back(146);
-					convex.table.push_back(0);
-					convex.table.push_back(static_cast<std::uint16_t>(hull));
-					convex.table.push_back(static_cast<std::uint16_t>(hull >> 16));
-					convex.primitives.push_back({static_cast<std::uint8_t>(local), static_cast<std::uint8_t>(local), 4,
-						static_cast<std::uint8_t>(local)});
-					convex_bounds.push_back(primitive_bounds(source, p));
-					convex_tags.push_back(source.tags[p]);
-				}
-
-				convex.runs = make_runs(convex_tags);
-				build_section_tree(convex, convex_bounds);
-				outputs.push_back(std::move(convex));
-			}
-		}
+		auto outputs = convert_sections(tree, sources, hulls);
 
 		const auto& ramp_template = sources.front();
 		for (auto begin = 0u; begin < ramp_hulls.size(); begin += 64)
@@ -2310,8 +2382,8 @@ namespace zonetool::iw7::converter::iw8::havok
 					if (indices[0] == 0 && indices[1] == 0 && indices[2] == 1 && indices[3] == 1) degenerate++;
 				}
 			}
-			ZONETOOL_INFO("havok: %zu hulls, %zu outputs, %zu convex, %zu externs, %zu degenerates", hulls.size(), outputs.size(),
-				convex_total, externs, degenerate);
+			ZONETOOL_INFO("havok: %zu hulls, %zu outputs, %zu externs, %zu degenerates", hulls.size(), outputs.size(),
+				externs, degenerate);
 		}
 
 		const auto keys = count_mesh_keys(outputs);
@@ -2448,32 +2520,38 @@ namespace zonetool::iw7::converter::iw8::havok
 		std::vector<mesh_keys> keys;
 		std::vector<std::int32_t> shape_indices;
 		std::vector<std::int32_t> vert_counts;
+		std::vector<std::int32_t> tri_counts;
 		std::vector<std::int32_t> convex_counts;
 		std::vector<std::uint32_t> contents;
 		std::vector<std::array<float, 4>> min_maxes;
 		for (auto i = 0u; i < shape_count; i++)
 		{
 			const auto* shape = list->shapes.data[i];
-			if (!shape || reader.class_name(shape) != "hknpDynamicCompoundShape")
+			if (!shape)
 			{
-				throw std::runtime_error(std::format("havok: map_ents shape {} is not a dynamic compound shape", i));
+				throw std::runtime_error(std::format("havok: map_ents shape {} is not set", i));
 			}
 
-			auto& mesh = meshes.emplace_back(convert_compound_shape(reader, static_cast<const iw7::hknpDynamicCompoundShape*>(shape),
-				world_tag_count, ramp_tags.size()));
+			auto& mesh = meshes.emplace_back(convert_entity_shape(reader, shape, world_tag_count, ramp_tags.size()));
 			auto& mesh_keys = keys.emplace_back(count_mesh_keys(mesh.outputs));
 			mesh_keys.bits_per_key = std::max(std::bit_width(mesh_keys.max_key), 1);
 			shape_indices.push_back(static_cast<std::int32_t>(i));
 			convex_counts.push_back(static_cast<std::int32_t>(mesh.hulls.size()));
 
-			auto& vert_count = vert_counts.emplace_back(0);
-			auto& shape_contents = contents.emplace_back(0u);
-			for (auto hull = 0u; hull < mesh.hulls.size(); hull++)
+			tri_counts.push_back(static_cast<std::int32_t>(mesh_keys.triangle_count));
+
+			auto& vert_count = vert_counts.emplace_back(static_cast<std::int32_t>(mesh.packed_vertices.size() + mesh.shared_vertices.size()));
+			for (const auto& hull : mesh.hulls)
 			{
-				vert_count += static_cast<std::int32_t>(mesh.hulls[hull].vertices.size());
-				if (mesh.hull_tags[hull] < tags.size())
+				vert_count += static_cast<std::int32_t>(hull.vertices.size());
+			}
+
+			auto& shape_contents = contents.emplace_back(0u);
+			for (const auto& output : mesh.outputs)
+			{
+				for (const auto& run : output.runs)
 				{
-					shape_contents |= tags[mesh.hull_tags[hull]].collisionFilterInfo;
+					shape_contents |= run.value < tags.size() ? tags[run.value].collisionFilterInfo : 0;
 				}
 			}
 
@@ -2482,7 +2560,6 @@ namespace zonetool::iw7::converter::iw8::havok
 		}
 
 		const std::vector<std::uint64_t> null_pointers(shape_count, 0);
-		const std::vector<std::int32_t> tri_counts(shape_count, 0);
 		const auto names_item = writer.add_array(t_string, null_pointers.data(), shape_count);
 		for (auto i = 0u; i < shape_count; i++)
 		{

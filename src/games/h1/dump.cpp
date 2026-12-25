@@ -606,6 +606,11 @@ namespace zonetool::h1
 					continue;
 				}
 
+				if (name == map)
+				{
+					filesystem::set_fastfile_folder(path->parent_path());
+				}
+
 				ZONETOOL_INFO("Loading zone \"%s\"...", name.data());
 				zones.emplace_back(load_zone(*path), skip_common && dump != map_zone_dump::all ? map_zone_dump::none : dump);
 			}

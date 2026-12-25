@@ -10,111 +10,13 @@ namespace zonetool::iw7::converter::h1::techset::native
 	{
 		namespace target = zonetool::h1;
 
-		bool reads_row(const instruction_t& instruction, const std::uint32_t buffer, const std::uint32_t row)
-		{
-			return std::ranges::any_of(instruction.operands, [&](const operand_t& operand)
-			{
-				return operand.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && operand.indices[0].value.uint32 == buffer
-					&& operand.indices[1].value.uint32 == row;
-			});
-		}
-
-		bool reads_input(const instruction_t& instruction, const std::uint32_t input)
-		{
-			return std::ranges::any_of(instruction.operands, [&](const operand_t& operand)
-			{
-				return operand.type == D3D10_SB_OPERAND_TYPE_INPUT && operand.indices[0].value.uint32 == input;
-			});
-		}
-
-		std::uint32_t find_source_input(alys::shader::shader_object& shader, const char* name, const std::uint32_t index)
-		{
-			return dxbc::find_signature_element(shader, alys::shader::chunk_isgn, [&](const dxbc::signature_element& element)
-			{
-				return element.name == name && element.semantic_index == index;
-			}, name).register_;
-		}
-
-		void collect_temps(const operand_t& operand, std::set<std::uint32_t>& temps)
-		{
-			for (const auto& index : operand.indices)
-			{
-				if (index.extra_operand)
-				{
-					collect_temps(*index.extra_operand, temps);
-				}
-			}
-
-			if (operand.type == D3D10_SB_OPERAND_TYPE_TEMP)
-			{
-				temps.insert(operand.indices[0].value.uint32);
-			}
-		}
-
-		void add_reads(const operand_t& operand, std::set<std::uint32_t>& reads)
-		{
-			for (const auto& index : operand.indices)
-			{
-				if (index.extra_operand)
-				{
-					add_reads(*index.extra_operand, reads);
-				}
-			}
-
-			if (operand.type != D3D10_SB_OPERAND_TYPE_TEMP || operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE)
-			{
-				return;
-			}
-
-			const auto count = operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MODE ? 4 : 1;
-			for (auto i = 0; i < count; i++)
-			{
-				reads.insert(operand.indices[0].value.uint32 * 4 + operand.components.names[i]);
-			}
-		}
-
-		void check_inputs(const instruction_list& code)
-		{
-			std::set<std::uint32_t> written;
-			for (const auto& instruction : code)
-			{
-				std::set<std::uint32_t> reads;
-				for (const auto& operand : instruction.operands)
-				{
-					add_reads(operand, reads);
-				}
-
-				for (const auto component : reads)
-				{
-					if (!written.contains(component))
-					{
-						throw std::runtime_error(utils::string::va("h1 sun shadow block reads r%u.%c before writing it", component / 4, "xyzw"[component % 4]));
-					}
-				}
-
-				for (const auto& operand : instruction.operands)
-				{
-					if (operand.type == D3D10_SB_OPERAND_TYPE_TEMP && operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_MASK_MODE)
-					{
-						for (auto component = 0u; component < 4; component++)
-						{
-							if (operand.components.mask & (1u << component))
-							{
-								written.insert(operand.indices[0].value.uint32 * 4 + component);
-							}
-						}
-					}
-				}
-			}
-		}
-
 		sun_shadow_block load_block()
 		{
 			auto shader = alys::shader::shader_object::parse(read_h1_pixel_shader("lmo_sm_lmpb_l0d_l0sd_b0c0nl0sl0b1c1v1nl1sl1_nofog_vcl.hlsl"));
 			const auto& instructions = shader.get_instructions();
-			const auto position = find_source_input(shader, "TEXCOORD", 5);
+			const auto position = dxbc::find_input(shader, "TEXCOORD", 5);
 			sun_shadow_block result{};
-			result.screen_input = find_source_input(shader, "SV_POSITION", 0);
+			result.screen_input = dxbc::find_input(shader, "SV_POSITION", 0);
 
 			const auto find = [&](const std::size_t from, const auto& accept) -> std::size_t
 			{
@@ -131,12 +33,12 @@ namespace zonetool::iw7::converter::h1::techset::native
 
 			const auto lookup = find(0, [&](const instruction_t& instruction)
 			{
-				return instruction.opcode.type == D3D10_SB_OPCODE_DP4 && reads_row(instruction, 1, SUN_BLOCK_OBJECT_ROW);
+				return instruction.opcode.type == D3D10_SB_OPCODE_DP4 && dxbc::reads_constant(instruction, {1, SUN_BLOCK_OBJECT_ROW});
 			});
 
 			const auto noise = find(lookup, [&](const instruction_t& instruction)
 			{
-				return instruction.opcode.type == D3D10_SB_OPCODE_DP2 && reads_input(instruction, result.screen_input);
+				return instruction.opcode.type == D3D10_SB_OPCODE_DP2 && dxbc::reads_input(instruction, result.screen_input);
 			});
 
 			const auto rotation = find(noise, [](const instruction_t& instruction)
@@ -157,8 +59,8 @@ namespace zonetool::iw7::converter::h1::techset::native
 				depth -= instructions[i].opcode.type == D3D10_SB_OPCODE_ENDIF;
 			}
 
-			const auto valid = lookup >= 2 && instructions[lookup - 2].opcode.type == D3D10_SB_OPCODE_MOV && reads_input(instructions[lookup - 2], position)
-				&& reads_row(instructions[lookup + 1], 1, SUN_BLOCK_OBJECT_ROW + 1) && reads_row(instructions[lookup + 2], 1, SUN_BLOCK_OBJECT_ROW + 2)
+			const auto valid = lookup >= 2 && instructions[lookup - 2].opcode.type == D3D10_SB_OPCODE_MOV && dxbc::reads_input(instructions[lookup - 2], position)
+				&& dxbc::reads_constant(instructions[lookup + 1], {1, SUN_BLOCK_OBJECT_ROW + 1}) && dxbc::reads_constant(instructions[lookup + 2], {1, SUN_BLOCK_OBJECT_ROW + 2})
 				&& rotation - noise == 5 && instructions[end].opcode.type == D3D10_SB_OPCODE_ENDIF && depth == 0;
 			if (!valid)
 			{
@@ -174,11 +76,11 @@ namespace zonetool::iw7::converter::h1::techset::native
 			{
 				for (const auto& operand : instruction.operands)
 				{
-					collect_temps(operand, result.temps);
+					dxbc::collect_temps(operand, result.temps);
 				}
 			}
 
-			check_inputs(result.code);
+			dxbc::check_block_inputs(result.code, "h1 sun shadow block");
 			result.position_temp = result.code.front().operands[0].indices[0].value.uint32;
 			result.code.erase(result.code.begin());
 			return result;

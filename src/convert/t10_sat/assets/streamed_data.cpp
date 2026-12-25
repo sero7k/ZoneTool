@@ -26,17 +26,29 @@ namespace zonetool::t10::converter::sat::streamed_data
 			}
 		}
 
-		std::optional<std::string> read_target(const std::uint64_t key)
+		auto& get_target_files()
+		{
+			static auto files = target::definition().open_files(sat_folder());
+			return files;
+		}
+
+		template <typename Function>
+		auto with_target_files(const Function& function) -> decltype(function())
 		{
 			if (sat_folder().empty())
 			{
 				return {};
 			}
 
-			static auto target_files = target::definition().open_files(sat_folder());
+			auto& target_files = get_target_files();
 			auto source_files = game_files::exchange(std::move(target_files));
-			const auto _ = gsl::finally([&source_files] { target_files = game_files::exchange(std::move(source_files)); });
-			return target::xpak::read(key);
+			const auto _ = gsl::finally([&] { target_files = game_files::exchange(std::move(source_files)); });
+			return function();
+		}
+
+		std::optional<std::string> read_target(const std::uint64_t key)
+		{
+			return with_target_files([key] { return target::xpak::read(key); });
 		}
 	}
 
@@ -58,6 +70,11 @@ namespace zonetool::t10::converter::sat::streamed_data
 			ZONETOOL_WARNING("stream %016llX is not in the xpak files", key);
 		}
 		return data;
+	}
+
+	std::string find_target_package(const std::uint64_t key)
+	{
+		return with_target_files([key] { return target::xpak::find_package(key); });
 	}
 
 	std::uint64_t dump(const std::string_view data)

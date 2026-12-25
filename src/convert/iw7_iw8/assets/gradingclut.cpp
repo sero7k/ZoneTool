@@ -97,7 +97,7 @@ namespace zonetool::iw7::converter::iw8::gradingclut
 			const auto glow = sum <= 0.16 ? gain : sum >= 0.48 ? 0.0 : gain * (0.08 / (sum / 3.0) - 0.5);
 			for (auto& channel : aces)
 			{
-				channel = std::max(channel * (1.0 + glow), 0.0); // TODO: red modifier omitted, CB0[1].w assumed 0
+				channel = std::max(channel * (1.0 + glow), 0.0); // red modifier weight is 0 (0x192FE30)
 			}
 
 			auto curve = multiply(desaturate, clamp_min(multiply(to_ap1, aces), 0.0));
@@ -116,7 +116,7 @@ namespace zonetool::iw7::converter::iw8::gradingclut
 			value = clamp_min(value, 0.0); // TODO: CB0[4].w matrix assumed off
 			for (auto& channel : value)
 			{
-				channel /= 333.0; // TODO: CB0[3].x 333 unproven
+				channel /= 333.0; // SDR max luminance (0x192FFB6)
 			}
 
 			color shoulder{};

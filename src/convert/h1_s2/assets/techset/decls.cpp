@@ -16,23 +16,6 @@ namespace zonetool::h1::converter::s2::techset
 		std::map<std::tuple<const MaterialVertexDeclaration*, bool, bool>, zonetool::s2::MaterialVertexDeclaration*> converted_decls;
 		std::unordered_map<const zonetool::s2::MaterialVertexDeclaration*, std::string> decl_routing_names;
 
-		std::vector<std::string> parse_decl_tokens(const MaterialVertexDeclaration* decl)
-		{
-			const auto pieces = utils::string::split(decl->name, '.');
-			std::vector<std::string> tokens;
-			for (auto i = 0u; i + 1 < pieces.size(); i++)
-			{
-				tokens.emplace_back(i ? pieces[i].substr(1) : pieces[i]);
-			}
-
-			if (tokens.size() != decl->streamCount)
-			{
-				throw std::runtime_error(utils::string::va("vertexdecl \"%s\" does not name its %u streams", decl->name, decl->streamCount));
-			}
-
-			return tokens;
-		}
-
 		std::uint8_t convert_stream_source(const std::uint8_t source)
 		{
 			if (source <= STREAM_SRC_TANGENT)
@@ -46,6 +29,77 @@ namespace zonetool::h1::converter::s2::techset
 			}
 
 			return static_cast<std::uint8_t>(source + 3u);
+		}
+
+		std::string stream_token(const std::uint8_t s2_source, const std::uint8_t dest)
+		{
+			std::string src;
+			switch (s2_source)
+			{
+			case zonetool::s2::STREAM_SRC_POSITION: src = "p"; break;
+			case zonetool::s2::STREAM_SRC_COLOR: src = "c"; break;
+			case zonetool::s2::STREAM_SRC_TEXCOORD_0: src = "t0"; break;
+			case zonetool::s2::STREAM_SRC_NORMAL: src = "n"; break;
+			case zonetool::s2::STREAM_SRC_TANGENT: src = "t"; break;
+			case zonetool::s2::STREAM_SRC_WIND: src = "e"; break;
+			case zonetool::s2::STREAM_SRC_LIGHTMAP: src = "lm"; break;
+			case zonetool::s2::STREAM_SRC_TEXEL_DENSITY: src = "ed"; break;
+			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_VISIBILITY: src = "v0"; break;
+			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_AMBIENT: src = "v1"; break;
+			case zonetool::s2::STREAM_SRC_VERTEX_LIGHTING_HIGHLIGHT: src = "v2"; break;
+			case 16: src = "l"; break;
+			default: src = std::format("s{}", s2_source); break;
+			}
+
+			std::string dst;
+			switch (dest)
+			{
+			case zonetool::s2::STREAM_DST_POSITION: dst = "p"; break;
+			case zonetool::s2::STREAM_DST_NORMAL: dst = "n"; break;
+			case zonetool::s2::STREAM_DST_COLOR_0: dst = "c0"; break;
+			case zonetool::s2::STREAM_DST_COLOR_1: dst = "c1"; break;
+			default:
+				if (dest >= zonetool::s2::STREAM_DST_TEXCOORD_0 && dest <= zonetool::s2::STREAM_DST_TEXCOORD_15)
+				{
+					dst = std::format("t{:x}", dest - zonetool::s2::STREAM_DST_TEXCOORD_0);
+				}
+				else if (dest == zonetool::s2::STREAM_DST_TEXCOORD_16)
+				{
+					dst = "tg";
+				}
+				else
+				{
+					dst = std::format("d{}", dest);
+				}
+				break;
+			}
+
+			return src + dst;
+		}
+
+		std::vector<std::string> parse_decl_tokens(const MaterialVertexDeclaration* decl)
+		{
+			const auto pieces = utils::string::split(decl->name, '.');
+			std::vector<std::string> tokens;
+			for (auto i = 0u; i + 1 < pieces.size(); i++)
+			{
+				tokens.emplace_back(i ? pieces[i].substr(1) : pieces[i]);
+			}
+
+			if (tokens.size() == decl->streamCount)
+			{
+				return tokens;
+			}
+
+			tokens.clear();
+			tokens.reserve(decl->streamCount);
+			for (auto i = 0u; i < decl->streamCount; i++)
+			{
+				const auto& routing = decl->routing.data[i];
+				tokens.emplace_back(stream_token(convert_stream_source(routing.source), routing.dest));
+			}
+
+			return tokens;
 		}
 
 		std::size_t stream_slot_priority(const std::uint8_t source)

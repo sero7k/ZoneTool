@@ -17,6 +17,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 	{
 		std::uint64_t name;
 		techset_features features;
+		std::array<unsigned int, 8> layout;
 	};
 
 	using techset_counts = std::map<std::uint64_t, std::size_t>;
