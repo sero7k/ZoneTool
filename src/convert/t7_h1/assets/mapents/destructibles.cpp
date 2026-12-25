@@ -9,7 +9,10 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 {
 	namespace
 	{
+		using bone_stages = std::map<std::string, std::set<int>>;
+
 		std::map<const DestructibleDef*, destructible> objects;
+		std::optional<std::map<std::string, bone_stages>> model_stages;
 
 		std::string to_string(const ScrString_t text)
 		{
@@ -95,6 +98,55 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			{
 				const auto is_state = pieces.damaged.contains(bone) || pieces.last.contains(bone);
 				return is_state || (!model_bones.contains(bone) && !pieces.first.contains(bone));
+			});
+			return result;
+		}
+
+		std::map<std::string, bone_stages> get_model_stages()
+		{
+			std::map<std::string, bone_stages> result;
+			auto stage_index = 0;
+			db_enum_assets(ASSET_TYPE_DESTRUCTIBLEDEF, [&](void* header)
+			{
+				const auto* def = static_cast<const DestructibleDef*>(header);
+				const auto* model = get_loaded(def->model8);
+				if (!def->pieces || !model || !model->name)
+				{
+					return;
+				}
+
+				bone_stages stages;
+				for (const auto& piece : std::span(def->pieces, def->pieceCount))
+				{
+					for (const auto& stage : piece.stages)
+					{
+						stage_index++;
+						for (const auto bone : stage.bones)
+						{
+							if (bone)
+							{
+								stages[to_string(bone)].insert(stage_index);
+							}
+						}
+					}
+				}
+
+				std::vector models{model};
+				for (const auto* part : make(def, model).damaged)
+				{
+					models.push_back(get_loaded(part->model));
+				}
+
+				for (const auto* part : models)
+				{
+					for (const auto& bone : get_bones(part))
+					{
+						if (const auto entry = stages.find(bone); entry != stages.end())
+						{
+							result[part->name][bone].insert(entry->second.begin(), entry->second.end());
+						}
+					}
+				}
 			});
 			return result;
 		}
@@ -232,8 +284,20 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 		return result;
 	}
 
+	std::map<std::string, std::set<int>> get_bone_stages(const XModel* model)
+	{
+		if (!model_stages)
+		{
+			model_stages = get_model_stages();
+		}
+
+		const auto entry = model_stages->find(model->name);
+		return entry == model_stages->end() ? bone_stages{} : entry->second;
+	}
+
 	void clear()
 	{
 		objects.clear();
+		model_stages.reset();
 	}
 }

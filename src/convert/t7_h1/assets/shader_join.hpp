@@ -29,6 +29,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool falloff = false;
 		bool blend = false;
 		bool scene_position = false; // the surface compares its depth with the scene
+		std::optional<std::uint32_t> reflection_row; // envMapParms of a model
 		bool transmission = false; // specular target holds the light color that passes through
 		std::optional<std::pair<std::uint32_t, char>> glow_scale; // hdrScale: row, component
 		bool alpha_scales_glow = false;

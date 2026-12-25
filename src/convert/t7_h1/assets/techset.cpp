@@ -12,6 +12,7 @@ namespace zonetool::t7::converter::h1::techset
 		constexpr std::uint32_t normal_map = 0x59D30D0F;
 		constexpr std::uint32_t specular_map = 0x34ECCCB3;
 		constexpr std::uint32_t occlusion_map = 0x6001F931;
+		constexpr std::uint32_t environment_parameters = 0x3D9994DC;
 
 		std::unique_ptr<stock::stock_zones> zones;
 		std::unordered_map<std::string, std::unique_ptr<converted>> techsets;
@@ -69,6 +70,20 @@ namespace zonetool::t7::converter::h1::techset
 			}
 
 			return slots;
+		}
+
+		std::optional<std::uint32_t> get_reflection_row(const target::MaterialPass& pass)
+		{
+			for (auto i = 0u; i < get_arg_count(pass); i++)
+			{
+				const auto& arg = pass.args[i];
+				if (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_CONST) && arg.u.nameHash == environment_parameters)
+				{
+					return arg.dest;
+				}
+			}
+
+			return {};
 		}
 
 		bool is_replaced_texture(const std::uint32_t name_hash)
@@ -294,6 +309,7 @@ namespace zonetool::t7::converter::h1::techset
 				const std::string light_name = pass.pixelShader->name;
 				this->set_bound_slots(pass);
 				const auto free_row = get_first_free_row(pass);
+				this->options_.reflection_row = this->source_.model ? get_reflection_row(pass) : std::nullopt;
 				this->options_.code_constants.clear();
 				for (auto i = 0u; i < this->source_.code_constants.size(); i++)
 				{
