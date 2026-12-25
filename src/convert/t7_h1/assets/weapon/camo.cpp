@@ -27,7 +27,6 @@ namespace zonetool::t7::converter::h1::camo
 			std::optional<coat> pattern; // draws the camos of H1
 		};
 
-		std::unordered_map<const WeaponCamo*, std::vector<xmodel::overlay>> overlays;
 		std::unordered_map<std::string, std::string> materials;
 
 		const Material* find_material(const Material* asset)
@@ -67,7 +66,7 @@ namespace zonetool::t7::converter::h1::camo
 			return std::nullopt;
 		}
 
-		std::map<std::string, twin> find_twins(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets)
+		std::map<std::string, twin> find_twins(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets, const std::set<std::string>& used)
 		{
 			std::map<std::string, twin> twins;
 			for (const auto set : sets)
@@ -77,7 +76,7 @@ namespace zonetool::t7::converter::h1::camo
 				{
 					for (const auto& base : std::span(material_set.baseMaterials, material_set.baseMaterialCount))
 					{
-						if (!base.material)
+						if (!base.material || !used.contains(base.material->name + (base.material->name[0] == ',' ? 1 : 0)))
 						{
 							continue;
 						}
@@ -208,7 +207,7 @@ namespace zonetool::t7::converter::h1::camo
 		}
 	}
 
-	std::vector<xmodel::overlay> use(const WeaponCamo* asset)
+	std::vector<xmodel::overlay> use(const WeaponCamo* asset, const std::set<std::string>& materials)
 	{
 		asset = asset && asset->name && asset->name[0] == ',' ? stage::find_asset<WeaponCamo>(ASSET_TYPE_WEAPON_CAMO, asset->name + 1) : asset;
 		if (!asset || !asset->camoSets)
@@ -216,16 +215,10 @@ namespace zonetool::t7::converter::h1::camo
 			return {};
 		}
 
-		const auto [entry, is_new] = overlays.try_emplace(asset);
-		if (!is_new)
-		{
-			return entry->second;
-		}
-
-		auto twins = find_twins(asset, find_sets(asset));
+		auto twins = find_twins(asset, find_sets(asset), materials);
 		if (const auto set = find_pattern_set(asset))
 		{
-			for (const auto& [name, twin] : find_twins(asset, {*set}))
+			for (const auto& [name, twin] : find_twins(asset, {*set}, materials))
 			{
 				auto& target = twins[name];
 				target.below = twin.below;
@@ -233,17 +226,17 @@ namespace zonetool::t7::converter::h1::camo
 			}
 		}
 
+		std::vector<xmodel::overlay> overlays;
 		for (const auto& [name, twin] : twins)
 		{
-			entry->second.emplace_back(twin.below, use_twin(twin, name));
+			overlays.emplace_back(twin.below, use_twin(twin, name));
 		}
 
-		return entry->second;
+		return overlays;
 	}
 
 	void finish()
 	{
-		overlays.clear();
 		materials.clear();
 	}
 }

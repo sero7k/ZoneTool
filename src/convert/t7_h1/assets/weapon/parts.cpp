@@ -143,6 +143,23 @@ namespace zonetool::t7::converter::h1::weapon
 			return model;
 		}
 
+		std::set<std::string> find_materials(const XModel* base, const std::vector<xmodel::part>& parts)
+		{
+			std::vector models{base};
+			std::ranges::transform(parts, std::back_inserter(models), &xmodel::part::model);
+			std::set<std::string> names;
+			for (const auto* model : models)
+			{
+				model = model && model->name[0] == ',' ? stage::find_asset<XModel>(ASSET_TYPE_XMODEL, model->name + 1) : model;
+				for (const auto* material : model ? stage::xmodel::materials(model) : std::vector<const Material*>{})
+				{
+					names.emplace(material->name + (material->name[0] == ',' ? 1 : 0));
+				}
+			}
+
+			return names;
+		}
+
 		void use_materials(const std::vector<xmodel::part>& parts)
 		{
 			for (const auto& part : parts)
@@ -223,7 +240,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 	target::XModel* convert_model(const std::string& name, const XModel* asset, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
-		added.overlays = asset ? camo::use(camo) : std::vector<xmodel::overlay>{};
+		added.overlays = asset ? camo::use(camo, find_materials(asset, added.parts)) : std::vector<xmodel::overlay>{};
 		if (!asset)
 		{
 			return nullptr;
@@ -239,7 +256,7 @@ namespace zonetool::t7::converter::h1::weapon
 	target::XModel* convert_attached_model(const std::string& name, const std::string& root, xmodel::additions added, const WeaponCamo* camo, utils::memory::allocator& allocator)
 	{
 		use_materials(added.parts);
-		added.overlays = camo::use(camo);
+		added.overlays = camo::use(camo, find_materials(nullptr, added.parts));
 		return make_model(xmodel::use_attached(name, root, added), allocator);
 	}
 
