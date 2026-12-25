@@ -15,6 +15,7 @@ namespace zonetool::t9::converter::t7::attachment
 
 		constexpr auto attached_model_count = 5u;
 		constexpr auto unset_focal_length = 300.0f;
+		constexpr std::size_t free_attachment_count = 40; // pool of 128, 87 in use in a match
 		constexpr auto neutral_attachment = "gmod0"; // a stock attachment that changes nothing
 
 		constexpr attachment_slot attachment_slots[] = // BO3 has 43 names, the T9 types without a BO3 name take free ones of the same place
@@ -59,6 +60,8 @@ namespace zonetool::t9::converter::t7::attachment
 			{61, 40, "suppressed"},
 			{63, 31, "recon"}, // tactical
 		};
+
+		std::map<std::string, std::string> shared_attachments; // name of the same numbers
 
 		const char* convert_tag(const scr_string_t tag, utils::memory::allocator& allocator)
 		{
@@ -190,13 +193,48 @@ namespace zonetool::t9::converter::t7::attachment
 			{&Attachment::multishotBaseDamageRangeScales, {&target::WeaponAttachment::multishotBaseDamageRangeScale1, &target::WeaponAttachment::multishotBaseDamageRangeScale2, &target::WeaponAttachment::multishotBaseDamageRangeScale3, &target::WeaponAttachment::multishotBaseDamageRangeScale4, &target::WeaponAttachment::multishotBaseDamageRangeScale5, &target::WeaponAttachment::multishotBaseDamageRangeScale6}},
 		};
 
-		target::WeaponAttachment* convert_tunables(const Attachment& source, const attachment_slot& slot, const target::WeaponAttachment& neutral, const std::string& weapon_name,
-			utils::memory::allocator& allocator)
+		std::string get_numbers(const target::WeaponAttachment& attachment)
+		{
+			const auto* begin = reinterpret_cast<const char*>(&attachment.attachmentType);
+			return {begin, reinterpret_cast<const char*>(&attachment + 1)};
+		}
+
+		target::WeaponAttachment* share(target::WeaponAttachment& converted, const attachment_slot& slot, utils::memory::allocator& allocator) // the BO3 pool holds 128
+		{
+			const auto numbers = get_numbers(converted);
+			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_ATTACHMENT))
+			{
+				const auto* stock = static_cast<const target::WeaponAttachment*>(header);
+				if (stock->name && stock->name[0] != ',' && get_numbers(*stock) == numbers)
+				{
+					converted.name = stock->name;
+					return &converted;
+				}
+			}
+
+			if (const auto found = shared_attachments.find(numbers); found != shared_attachments.end())
+			{
+				converted.name = allocator.duplicate_string(found->second);
+				return &converted;
+			}
+
+			if (shared_attachments.size() >= free_attachment_count)
+			{
+				ZONETOOL_WARNING("attachment \"%s\": BO3 has no room for more than %zu new attachments", slot.name, free_attachment_count);
+				return nullptr;
+			}
+
+			const auto name = std::format("t9_{}_{:08x}", slot.name, static_cast<std::uint32_t>(xhash(numbers).value));
+			shared_attachments.emplace(numbers, name);
+			converted.name = allocator.duplicate_string(name);
+			write_asset(target::ASSET_TYPE_ATTACHMENT, &converted, name);
+			return &converted;
+		}
+
+		target::WeaponAttachment* convert_tunables(const Attachment& source, const attachment_slot& slot, const target::WeaponAttachment& neutral, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachment>();
 			*converted = neutral;
-			const auto name = std::format("{}_{}", weapon_name, slot.name);
-			converted->name = allocator.duplicate_string(name);
 			converted->attachmentType = static_cast<std::int32_t>(slot.target);
 			for (const auto& [source_field, target_field] : scale_fields)
 			{
@@ -227,8 +265,7 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->infrared = source.infrared;
 			converted->adsSwayOverride = source.adsSwayOverride;
 			converted->clipSize = source.clipSize;
-			write_asset(target::ASSET_TYPE_ATTACHMENT, converted, name);
-			return converted;
+			return share(*converted, slot, allocator);
 		}
 
 		target::LaserDef* convert_laser(const Laser* source, utils::memory::allocator& allocator)
@@ -345,10 +382,11 @@ namespace zonetool::t9::converter::t7::attachment
 
 		for (const auto& [unique, tunables, slot] : attachments)
 		{
-			converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, allocator);
-			if (slot->target)
+			auto* attachment = slot->target ? convert_tunables(*tunables, *slot, *neutral, allocator) : converted.attachments[0];
+			if (attachment)
 			{
-				converted.attachments[slot->target] = convert_tunables(*tunables, *slot, *neutral, converted.baseName, allocator);
+				converted.attachments[slot->target] = attachment;
+				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, allocator);
 			}
 		}
 
