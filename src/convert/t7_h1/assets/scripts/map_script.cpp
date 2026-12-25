@@ -411,6 +411,42 @@ set_water_speed( slow )
 }
 )";
 
+		constexpr auto undertow_functions = R"(
+watch_undertow()
+{
+    level endon( "game_ended" );
+    parts = strtok( self.script_parameters, " " );
+    force = ( float( parts[0] ), float( parts[1] ), float( parts[2] ) );
+
+    for (;;)
+    {
+        self waittill( "trigger", player );
+
+        if ( isplayer( player ) && !isdefined( player.undertow ) )
+            player thread push_in_undertow( self, vectornormalize( force ), length( force ) );
+    }
+}
+
+push_in_undertow( volume, direction, speed )
+{
+    self endon( "disconnect" );
+    self.undertow = volume;
+
+    while ( maps\mp\_utility::isreallyalive( self ) && self istouching( volume ) )
+    {
+        velocity = self getvelocity();
+        missing = speed - vectordot( velocity, direction );
+
+        if ( missing > 0 && ispointinvolume( self.origin, volume ) )
+            self setvelocity( velocity + direction * min( missing, 2 * 0.05 * max( speed, 100 ) ) );
+
+        wait( 0.05 );
+    }
+
+    self.undertow = undefined;
+}
+)";
+
 		std::string make_switch(const std::string& name, const std::string& cases)
 		{
 			return std::format("\n{}()\n{{\n{}}}\n", name, cases.empty() ? "" : "    switch ( self.script_noteworthy )\n    {\n" + cases + "    }\n");
@@ -606,6 +642,12 @@ set_water_speed( slow )
 		{
 			script += make_threads(mapents::water_name, "watch_water()");
 			functions += water_functions;
+		}
+
+		if (features.undertow)
+		{
+			script += make_threads(mapents::undertow_name, "watch_undertow()");
+			functions += undertow_functions;
 		}
 
 		return script + "}\n" + functions;

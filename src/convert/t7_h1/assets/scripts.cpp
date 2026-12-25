@@ -82,6 +82,7 @@ namespace zonetool::t7::converter::h1::scripts
 				.rotating_objects = has_entity("rotating_object"),
 				.destructibles = has_entity(mapents::destructibles::target_name),
 				.water = has_entity(mapents::water_name),
+				.undertow = has_entity(mapents::undertow_name),
 			};
 		}
 	}

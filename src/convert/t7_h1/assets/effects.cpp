@@ -228,7 +228,7 @@ namespace zonetool::t7::converter::h1::effects
 				}
 			}
 
-			if (iw7::probe::name(asset->loopedSound.sound) && !places.contains({asset->name, variant}) && !carried_loops.contains(asset->name))
+			if (iw7::probe::name(asset->loopedSound.sound) && sound::find(asset->loopedSound.sound) && !places.contains({asset->name, variant}) && !carried_loops.contains(asset->name))
 			{
 				ZONETOOL_WARNING("effect \"%s\": its looped sound plays only where the map places it", asset->name);
 			}

@@ -28,6 +28,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 		bool rotating_objects;
 		bool destructibles;
 		bool water;
+		bool undertow;
 	};
 
 	std::string make_emitters(const map_source& source); // body of the sound script
