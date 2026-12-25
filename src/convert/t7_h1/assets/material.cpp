@@ -91,6 +91,7 @@ namespace zonetool::t7::converter::h1::material
 			t7_camo_mask = 0x77151208,
 			h1_normal_map = 0x59D30D0F,
 			h1_specular_map = 0x34ECCCB3,
+			h1_occlusion_map = 0x6001F931,
 			h1_camo_mask = 0xBAE31156,
 			h1_camo_color = 0x27568B1F,
 			h1_camo_normal = 0x5A7D8971,
@@ -822,7 +823,7 @@ namespace zonetool::t7::converter::h1::material
 						}
 						texture.nameHash = arg.u.nameHash;
 						texture.u.image = allocator.allocate<target::GfxImage>();
-						const auto image = get_default_image(stock == end ? nullptr : stock);
+						const auto image = over_gun && arg.u.nameHash == h1_occlusion_map ? "$white" : get_default_image(stock == end ? nullptr : stock);
 						texture.u.image->name = allocator.duplicate_string(image);
 						stage::add_csv_row("image", image, true);
 						textures.emplace(arg.u.nameHash, texture);

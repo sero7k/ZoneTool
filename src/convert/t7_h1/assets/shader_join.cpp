@@ -538,7 +538,8 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				const auto emission = this->targets_ + 3;
 				auto& c = this->decode_code_;
-				c.op(D3D10_SB_OPCODE_MOVC, {dest(this->cover_, 1), reg(this->cover_, "wwww"), literal(0.0f), reg(this->color_, "wwww")}, true);
+				const auto alpha = this->options_.blend || this->options_.decal ? reg(this->color_, "wwww") : literal(1.0f);
+				c.op(D3D10_SB_OPCODE_MOVC, {dest(this->cover_, 1), reg(this->cover_, "wwww"), literal(0.0f), alpha}, true);
 				c.mov(this->cover_, 4, reg(this->cover_, "xxxx"));
 				if (this->adds_emission())
 				{
