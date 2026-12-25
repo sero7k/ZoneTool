@@ -1073,7 +1073,7 @@ namespace zonetool::t7::converter::h1::material
 		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
 		for (const auto& [reason, count] : failures)
 		{
-			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
+			ZONETOOL_WARNING("not converted x%u: %s", count, reason.data());
 		}
 
 		for (const auto& [layer, count] : decal_layers)
@@ -1082,7 +1082,7 @@ namespace zonetool::t7::converter::h1::material
 		}
 		for (const auto& [techset, count] : other_shaders)
 		{
-			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
+			ZONETOOL_WARNING("no surface shader x%u: %s", count, techset.data());
 		}
 
 	}
