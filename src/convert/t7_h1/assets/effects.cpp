@@ -7,6 +7,7 @@
 #include "sound.hpp"
 
 #include <t7_iw7/probe.hpp>
+#include <t7_iw7/assets/sound.hpp>
 #include <h1/assets/fxeffectdef.hpp>
 
 namespace zonetool::t7::converter::h1::effects
@@ -19,6 +20,7 @@ namespace zonetool::t7::converter::h1::effects
 		std::map<effect_key, std::string> names;
 		std::deque<std::pair<const FxEffectDef*, effect_variant>> waiting;
 		std::map<effect_key, std::vector<placement>> places; // children included
+		std::unordered_set<std::string> carried_loops;
 		std::unique_ptr<sprite_light> lighting;
 
 		std::string make_name(const std::string& effect, const effect_variant& variant) // start and hash of a long name
@@ -227,7 +229,7 @@ namespace zonetool::t7::converter::h1::effects
 				}
 			}
 
-			if (iw7::probe::name(asset->loopedSound.sound) && !places.contains({asset->name, variant}))
+			if (iw7::probe::name(asset->loopedSound.sound) && iw7::sound::find(asset->loopedSound.sound) && !places.contains({asset->name, variant}) && !carried_loops.contains(asset->name))
 			{
 				ZONETOOL_WARNING("effect \"%s\": its looped sound plays only where the map places it", asset->name);
 			}
@@ -347,6 +349,19 @@ namespace zonetool::t7::converter::h1::effects
 		return entry->second;
 	}
 
+	effect_loop use_loop(const FxEffectDef* asset)
+	{
+		constexpr auto endless = std::numeric_limits<int>::max();
+		if (!asset || !asset->msecLoopingLife || !iw7::probe::name(asset->loopedSound.sound))
+		{
+			return {};
+		}
+
+		carried_loops.insert(asset->name);
+		const auto played = sound::use(asset->loopedSound.sound, true);
+		return {played ? played->name : "", asset->msecLoopingLife == endless ? 0.0f : static_cast<float>(asset->msecLoopingLife) * 0.001f};
+	}
+
 	void dump(const map_source& source)
 	{
 		if (!source.map_ents)
@@ -386,6 +401,7 @@ namespace zonetool::t7::converter::h1::effects
 		names.clear();
 		waiting.clear();
 		places.clear();
+		carried_loops.clear();
 		lighting.reset();
 	}
 }

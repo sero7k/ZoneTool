@@ -880,6 +880,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSlot : uint
+	{
+		TECHNIQUE_GBUFFER = 3,
+		TECHNIQUE_LIT = 6,
+	};
+
 	enum MaterialTechniqueSetFlags : uint
 	{
 		TECHSET_FLAG_DEFERRED = 0x2,
@@ -1057,6 +1063,18 @@ namespace zonetool::t7
 		std::uint32_t format;
 		const char* name;
 		unsigned int hash;
+	};
+
+	enum MaterialTextureUsage
+	{
+		MATERIAL_TEXTURE_NORMAL = 0x2,
+		MATERIAL_TEXTURE_OCCLUSION = 0x4,
+		MATERIAL_TEXTURE_GLOSS = 0x8,
+		MATERIAL_TEXTURE_CAMO_MASK = 0x40,
+		MATERIAL_TEXTURE_CAMO_DETAIL = 0x800,
+		MATERIAL_TEXTURE_CAMO_BASE_NORMAL = 0x1000,
+		MATERIAL_TEXTURE_CAMO_BASE_OCCLUSION = 0x2000,
+		MATERIAL_TEXTURE_CAMO_BASE_GLOSS = 0x4000,
 	};
 
 	struct MaterialTextureDef
@@ -2560,6 +2578,11 @@ namespace zonetool::t7
 		char unknown34[0x24];
 	};
 
+	enum DestructibleStageFlags : std::uint32_t
+	{
+		DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT = 0x4, // 0x142375DB8
+	};
+
 	struct DestructibleStage
 	{
 		scr_string_t bones[5];
@@ -2875,9 +2898,10 @@ namespace zonetool::t7
 	struct CosmeticVariantModel
 	{
 		XModel* model;
-		XModel* model8;
-		const char* string10;
-		char unknown18[0x18];
+		XModel* modelAds;
+		const char* tag;
+		float offset[3];
+		float angles[3];
 	};
 
 	struct CosmeticVariant
@@ -3423,6 +3447,90 @@ namespace zonetool::t7
 	struct LaserDef;
 	struct FlameTable;
 	struct BeamDef;
+	enum weapType_t : std::int32_t
+	{
+		WEAPTYPE_BULLET = 0,
+		WEAPTYPE_GRENADE = 1,
+		WEAPTYPE_PROJECTILE = 2,
+	};
+
+	enum weapClass_t : std::int32_t
+	{
+		WEAPCLASS_RIFLE = 0,
+		WEAPCLASS_MG = 1,
+		WEAPCLASS_SMG = 2,
+		WEAPCLASS_SPREAD = 3,
+		WEAPCLASS_PISTOL = 4,
+		WEAPCLASS_GRENADE = 5,
+		WEAPCLASS_ROCKETLAUNCHER = 6,
+	};
+
+	enum playerAnimType_t : std::int32_t
+	{
+		PLAYERANIMTYPE_SNIPER = 15,
+	};
+
+	enum ImpactType : std::int32_t
+	{
+		IMPACT_TYPE_NONE = 0,
+		IMPACT_TYPE_BULLET_SMALL = 1,
+		IMPACT_TYPE_BULLET_LARGE = 2,
+		IMPACT_TYPE_BULLET_AP = 3,
+		IMPACT_TYPE_BULLET_EXPLODE = 4,
+		IMPACT_TYPE_SHOTGUN = 5,
+		IMPACT_TYPE_SHOTGUN_EXPLODE = 6,
+	};
+
+	enum weapFireType_t : std::int32_t
+	{
+		WEAPON_FIRETYPE_FULLAUTO = 0,
+		WEAPON_FIRETYPE_SINGLESHOT = 1,
+		WEAPON_FIRETYPE_BURSTFIRE = 2,
+		WEAPON_FIRETYPE_AUTOBURSTFIRE = 3,
+	};
+
+	enum weapAnimFiles_t : std::int32_t
+	{
+		WEAP_ANIM_IDLE = 1,
+		WEAP_ANIM_EMPTY_IDLE = 2,
+		WEAP_ANIM_FIRE = 4,
+		WEAP_ANIM_HOLD_FIRE = 7,
+		WEAP_ANIM_LASTSHOT = 10,
+		WEAP_ANIM_RECHAMBER = 11,
+		WEAP_ANIM_MELEE_SWIPE = 12,
+		WEAP_ANIM_MELEE_MISS = 13,
+		WEAP_ANIM_MELEE_FATAL = 21,
+		WEAP_ANIM_RELOAD = 40,
+		WEAP_ANIM_RELOAD_EMPTY = 41,
+		WEAP_ANIM_RELOAD_START = 42,
+		WEAP_ANIM_RELOAD_END = 43,
+		WEAP_ANIM_RAISE = 50,
+		WEAP_ANIM_FIRST_RAISE = 51,
+		WEAP_ANIM_DROP = 52,
+		WEAP_ANIM_ALT_RAISE = 53,
+		WEAP_ANIM_ALT_DROP = 54,
+		WEAP_ANIM_QUICK_RAISE = 57,
+		WEAP_ANIM_QUICK_DROP = 58,
+		WEAP_ANIM_EMPTY_RAISE = 59,
+		WEAP_ANIM_EMPTY_DROP = 60,
+		WEAP_ANIM_SPRINT_IN = 72,
+		WEAP_ANIM_SPRINT_LOOP = 73,
+		WEAP_ANIM_SPRINT_OUT = 74,
+		WEAP_ANIM_MANTLE_WALL_IN = 96,
+		WEAP_ANIM_MANTLE_WALL_IN_LOW = 98,
+		WEAP_ANIM_MANTLE_OVER = 100,
+		WEAP_ANIM_DETONATE = 103,
+		WEAP_ANIM_ADS_FIRE = 104,
+		WEAP_ANIM_ADS_LASTSHOT = 106,
+		WEAP_ANIM_ADS_RECHAMBER = 108,
+		WEAP_ANIM_ADS_UP = 173,
+		WEAP_ANIM_ADS_DOWN = 174,
+		WEAP_ANIM_JUMP = 177,
+		WEAP_ANIM_JUMP_LAND = 179,
+		WEAP_ANIM_WALK = 183,
+		NUM_WEAP_ANIMS = 197,
+	};
+
 	struct WeaponCamo;
 
 	struct TagFxEntry
@@ -3444,18 +3552,88 @@ namespace zonetool::t7
 	struct WeaponAttachment
 	{
 		const char* name;
-		const char* string8;
-		char unknown10[0x1C8];
-		const char* string1D8;
+		const char* displayName;
+		int attachmentIndex;
+		int attachmentType;
+		char unknown18[0x1C];
+		bool silenced;
+		bool dualMag;
+		bool laserSight;
+		bool infrared;
+		char unknown38[0x4];
+		float damageRangeScale;
+		float damageScale[6];
+		float damageRangeScales[6];
+		char unknown70[0x30];
+		float aimAssistRangeScale;
+		float aimAssistRangeAdsScale;
+		char unknownA8[0x8];
+		float adsTurnRateScalar;
+		char unknownB4[0x10];
+		float adsFocalLength1;
+		float adsFStop1;
+		float adsFocalLength2;
+		float adsFStop2;
+		float adsFocalLength3;
+		float adsFStop3;
+		float adsZoomFov1;
+		float adsZoomFov2;
+		float adsZoomFov3;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		float adsTransInTimeScale;
+		float adsTransOutTimeScale;
+		float adsRecoilReductionRate;
+		float adsRecoilReductionLimit;
+		float adsViewKickCenterSpeedScale;
+		float adsIdleAmountScale;
+		char unknown108[0x18];
+		int swayOverride;
+		float swayMaxAngle;
+		float swayLerpSpeed;
+		float swayPitchScale;
+		float swayYawScale;
+		float swayHorizScale;
+		float swayVertScale;
+		int adsSwayOverride;
+		float adsSwayMaxAngle;
+		float adsSwayLerpSpeed;
+		float adsSwayTransitionSpeed;
+		float adsSwayPitchScale;
+		float adsSwayYawScale;
+		float adsSwayHorizScale;
+		float adsSwayVertScale;
+		float adsMoveSpeedScale;
+		float adsFiringSpeedScale;
+		char unknown164[0x8];
+		float hipSpreadMinScale;
+		float hipSpreadMaxScale;
+		char unknown174[0x14];
+		float fireTimeScale;
+		float burstDelayTimeScale;
+		float reloadTimeScale;
+		float reloadEmptyTimeScale;
+		float reloadAddTimeScale;
+		float reloadEmptyAddTimeScale;
+		float reloadQuickTimeScale;
+		float reloadQuickEmptyTimeScale;
+		float reloadQuickAddTimeScale;
+		float reloadQuickEmptyAddTimeScale;
+		int perks[3];
+		char unknown1BC[0x4];
+		float clipSizeScale;
+		char unknown1C4[0x14];
+		const char* reticleWidget;
 		char unknown1E0[0x40];
 	};
 
 	struct AttachmentUniqueCosmetic
 	{
-		char unknown0[0x8];
-		AttachmentCosmeticVariant* cosmeticVariant8;
-		CosmeticVariantModel models[2];
-		CosmeticVariantModel models70[2];
+		int attachmentIndex;
+		char unknown4[0x4];
+		AttachmentCosmeticVariant* cosmeticVariant;
+		CosmeticVariantModel viewModels[2];
+		CosmeticVariantModel worldModels[2];
 		const char* stringD0;
 		const char* stringD8;
 		const char* stringE0;
@@ -3474,28 +3652,34 @@ namespace zonetool::t7
 		char unknown48[0x8];
 		const char* string50;
 		char unknown58[0x8];
-		scr_string_t* scr60;
+		scr_string_t* hideTags;
 		AttachmentUniqueCosmetic cosmetics[2];
-		XModel** models248;
-		XModel** models250;
-		const char** strings258;
-		const char** strings260;
-		char unknown268[0xF0];
-		WeaponCamo* camo358;
-		char unknown360[0x20];
+		XModel** attachViewModel;
+		XModel** attachWorldModel;
+		const char** attachViewModelTag;
+		const char** attachWorldModelTag;
+		float attachViewModelOffset[5][3];
+		float attachWorldModelOffset[5][3];
+		float attachViewModelRotation[5][3];
+		float attachWorldModelRotation[5][3];
+		WeaponCamo* camo;
+		bool disableBaseWeaponAttachment;
+		bool disableBaseWeaponClip;
+		bool overrideBaseWeaponAttachmentOffsets;
+		char unknown363[0x1D];
 		GfxImage* image380;
 		GfxImage* image388;
 		char unknown390[0x28];
-		const char** strings3B8;
+		const char** szXAnims;
 		char unknown3C0[0x20];
-		char* unknown3E0;
+		char* locationDamageMultipliers;
 		char unknown3E8[0x38];
-		const char* string420;
-		const char* string428;
-		const char* string430;
-		const char* string438;
-		const char* string440;
-		const char* string448;
+		const char* fireSound;
+		const char* fireSoundPlayer;
+		const char* fireBurstSound;
+		const char* fireBurstSoundPlayer;
+		const char* loopFireSound;
+		const char* loopFireSoundPlayer;
 		const char* string450;
 		const char* string458;
 		const char* string460;
@@ -3506,9 +3690,9 @@ namespace zonetool::t7
 		const char* string488;
 		const char* string490;
 		const char* string498;
-		const char* string4A0;
-		const char* string4A8;
-		const char* string4B0;
+		const char* killcamStartFireSound;
+		const char* killcamStartFireSoundPlayer;
+		const char* crackSound;
 		const char* string4B8;
 		const char* string4C0;
 		const char* string4C8;
@@ -3523,328 +3707,841 @@ namespace zonetool::t7
 		const char* string510;
 		const char* string518;
 		char unknown520[0x8];
-		FxEffectDef* fx528;
-		FxEffectDef* fx530;
+		FxEffectDef* viewFlashEffect;
+		FxEffectDef* worldFlashEffect;
 		char unknown538[0x18];
-		TracerDef* tracer550;
-		TracerDef* tracer558;
-		LaserDef* laser560;
-		LaserDef* laser568;
+		TracerDef* tracerType;
+		TracerDef* enemyTracerType;
+		LaserDef* laserType;
+		LaserDef* laserTypeWorld;
 		char unknown570[0x2D0];
 	};
 
 	struct WeaponDef
 	{
-		const char* name;
-		XModel* model8;
-		XModel* model10;
-		XModel* model18;
-		XModel* model20;
-		XModel* model28;
-		scr_string_t scr30;
-		scr_string_t scr34;
-		scr_string_t scr38;
-		scr_string_t scr3C;
-		scr_string_t scr40;
-		scr_string_t scr44;
+		const char* szOverlayName;
+		XModel* gunModel;
+		XModel* viewDamagedModel1;
+		XModel* viewDamagedModel2;
+		XModel* viewDamagedModel3;
+		XModel* frontendModel;
+		scr_string_t viewmodelTag;
+		scr_string_t persistentViewModelTag1;
+		scr_string_t persistentWorldModelTag1;
+		scr_string_t stowedModelTag;
+		scr_string_t worldModelTagRight;
+		scr_string_t worldModelTagLeft;
 		char unknown48[0x8];
-		XModel* model50;
-		const char* string58;
-		AttachmentCosmeticVariant** cosmeticVariants60;
-		char unknown68[0x228];
-		XCam* xcam290;
-		XCam* xcam298;
-		XCam* xcam2A0;
+		XModel* handModel;
+		const char* modeName;
+		AttachmentCosmeticVariant** attachmentCosmeticVariants;
+		playerAnimType_t playerAnimType;
+		weapType_t weaponType;
+		weapClass_t weaponClass;
+		int penetrateType;
+		ImpactType impactType;
+		int inventoryType;
+		weapFireType_t fireType;
+		int clipType;
+		int barrelType;
+		char unknown8C[0x204];
+		XCam* cacWeaponXCam;
+		XCam* cacAttachmentsXCam;
+		XCam* weaponIconXCam;
 		char unknown2A8[0x8];
-		const char* string2B0;
-		char unknown2B8[0x28];
-		FxEffectDef* fx2E0;
-		FxEffectDef* fx2E8;
-		FxEffectDef* fx2F0;
-		char unknown2F8[0x8];
-		FxEffectDef* fx300;
-		TagFxSet* tagFx308;
-		FxEffectDef* fx310;
-		TagFxSet* tagFx318;
-		TagFxSet* tagFx320;
-		char unknown328[0x28];
-		SharedWeaponSounds* sounds350;
-		const char* string358;
-		const char* string360;
-		const char* string368;
-		const char* string370;
-		const char* string378;
-		const char* string380;
-		const char* string388;
-		const char* string390;
-		const char* string398;
-		const char* string3A0;
-		const char* string3A8;
-		const char* string3B0;
-		const char* string3B8;
-		const char* string3C0;
-		const char* string3C8;
-		const char* string3D0;
-		const char* string3D8;
-		const char* string3E0;
-		const char* string3E8;
-		const char* string3F0;
-		const char* string3F8;
-		const char* string400;
-		const char* string408;
-		const char* string410;
-		const char* string418;
-		const char* string420;
-		const char* string428;
-		const char* string430;
-		const char* string438;
-		const char* string440;
-		const char* string448;
-		const char* string450;
-		const char* string458;
-		const char* string460;
+		const char* parentWeaponName;
+		int jamFireTime;
+		int overheatWeapon;
+		float overheatRate;
+		float cooldownRate;
+		float overheatEndVal;
+		bool coolWhileFiring;
+		bool fuelTankWeapon;
+		char unknown2CE[0x2];
+		float tankLifeTime;
+		int offhandClass;
+		int offhandSlot;
+		int stance;
+		FxEffectDef* viewFlashEffect;
+		FxEffectDef* worldFlashEffect;
+		FxEffectDef* barrelCooldownEffect;
+		int barrelCooldownMinCount;
+		char unknown2FC[0x4];
+		FxEffectDef* viewPersistentEffect1;
+		TagFxSet* viewPersistentEffectSet;
+		FxEffectDef* worldPersistentEffect1;
+		TagFxSet* worldPersistentEffectSet;
+		TagFxSet* enemyDeathFxSet;
+		float viewFlashOffset[3];
+		float worldFlashOffset[3];
+		char unknown340[0x10];
+		SharedWeaponSounds* sharedWeaponSounds;
+		const char* projectileSound;
+		const char* projectileFireSound;
+		const char* pullbackSound;
+		const char* pullbackSoundPlayer;
+		const char* fireSound;
+		const char* fireSoundPlayer;
+		const char* fireBurstSound;
+		const char* fireBurstSoundPlayer;
+		const char* suppressedRapidFireBurstSound;
+		const char* suppressedRapidFireBurstSoundPlayer;
+		const char* loopFireSound;
+		const char* loopFireSoundPlayer;
+		const char* loopFireSoundLeft;
+		const char* loopFireSoundPlayerLeft;
+		const char* loopFireEndSound;
+		const char* loopFireEndSoundPlayer;
+		const char* suppressedRapidLoopFireSound;
+		const char* suppressedRapidLoopFireSoundPlayer;
+		const char* startFireSound;
+		const char* stopFireSound;
+		const char* killcamStartFireSound;
+		const char* startFireSoundPlayer;
+		const char* stopFireSoundPlayer;
+		const char* killcamStartFireSoundPlayer;
+		const char* lastShotSound;
+		const char* lastShotSoundPlayer;
+		const char* emptyFireSound;
+		const char* emptyFireSoundPlayer;
+		const char* crackSound;
+		const char* whizbySound;
+		const char* holdFireSound;
+		const char* holdFireSoundPlayer;
+		const char* chargeShotMaxSound;
+		const char* chargeShotMaxSoundPlayer;
 		char unknown468[0x68];
-		TagFxSet* tagFx4D0[4];
-		TagFxSet* tagFx4F0[4];
-		GfxImage* image510;
-		GfxImage* image518;
-		GfxImage* image520;
-		const char* string528;
-		const char* string530;
-		const char* string538;
-		const char* string540;
-		const char* string548;
-		const char* string550;
-		const char* string558;
-		const char* string560;
-		const char* string568;
-		const char* string570;
-		const char* string578;
-		const char* string580;
-		const char* string588;
-		const char* string590;
-		const char* string598;
-		const char* string5A0;
-		const char* string5A8;
-		const char* string5B0;
-		const char* string5B8;
-		const char* string5C0;
-		const char* string5C8;
-		const char* string5D0;
-		const char* string5D8;
-		const char* string5E0;
-		const char* string5E8;
-		const char* string5F0;
-		const char* string5F8;
-		const char* string600;
-		const char* string608;
-		const char* string610;
-		const char* string618;
-		const char* string620;
-		const char* string628;
-		const char* string630;
-		const char* string638;
-		const char* string640;
-		const char* string648;
-		const char* string650;
-		const char* string658;
-		const char* string660;
+		TagFxSet* tagFXFirstPersonOn;
+		TagFxSet* tagFXFirstPersonOnAlt;
+		TagFxSet* tagFXFirstPersonLoop;
+		TagFxSet* tagFXFirstPersonOff;
+		TagFxSet* tagFXThirdPersonOn;
+		TagFxSet* tagFXThirdPersonOnAlt;
+		TagFxSet* tagFXThirdPersonLoop;
+		TagFxSet* tagFXThirdPersonOff;
+		GfxImage* gadgetIconAvailable;
+		GfxImage* gadgetIconUnavailable;
+		GfxImage* gadgetEnemyTypeIcon;
+		const char* fireDelayStartSound;
+		const char* fireDelayStartSoundPlayer;
+		const char* rechamberSound;
+		const char* rechamberSoundPlayer;
+		const char* reloadSound;
+		const char* reloadSoundPlayer;
+		const char* reloadEmptySound;
+		const char* reloadEmptySoundPlayer;
+		const char* reloadStartSound;
+		const char* reloadStartSoundPlayer;
+		const char* reloadEndSound;
+		const char* reloadEndSoundPlayer;
+		const char* rotateLoopSound;
+		const char* rotateLoopSoundPlayer;
+		const char* rotateStopSound;
+		const char* rotateStopSoundPlayer;
+		const char* deploySound;
+		const char* deploySoundPlayer;
+		const char* finishDeploySound;
+		const char* finishDeploySoundPlayer;
+		const char* breakdownSound;
+		const char* breakdownSoundPlayer;
+		const char* finishBreakdownSound;
+		const char* finishBreakdownSoundPlayer;
+		const char* detonateSound;
+		const char* detonateSoundPlayer;
+		const char* overheatSound;
+		const char* overheatSoundPlayer;
+		const char* adsZoomSound;
+		const char* adsZoomOutSound;
+		const char* shellCasing;
+		const char* shellCasingPlayer;
+		const char* lockOnStartSound;
+		const char* lockOnFinishSound;
+		const char* lockOnLostSound;
+		const char* lockOnNeededFireSound;
+		const char* weaponSwitchCancelSound;
+		const char* standMountedWeapdef;
+		const char* crouchMountedWeapdef;
+		const char* proneMountedWeapdef;
 		char unknown668[0x10];
-		FxEffectDef* fx678;
-		FxEffectDef* fx680;
-		FxEffectDef* fx688;
-		FxEffectDef* fx690;
-		FxEffectDef* fx698;
-		FxEffectDef* fx6A0;
-		char unknown6A8[0x30];
-		GfxImage* image6D8;
-		GfxImage* image6E0;
-		char unknown6E8[0x190];
-		XModel* model878;
-		XModel* model880;
-		XModel* model888;
-		XModel* model890;
-		XModel* model898;
-		XModel* model8A0;
-		XModel* model8A8;
-		XModel* model8B0;
-		XModel* model8B8;
+		FxEffectDef* viewShellEjectEffect;
+		FxEffectDef* worldShellEjectEffect;
+		FxEffectDef* viewLastShotEjectEffect;
+		FxEffectDef* worldLastShotEjectEffect;
+		FxEffectDef* viewFireDelayStartEffect;
+		FxEffectDef* worldFireDelayStartEffect;
+		float viewShellEjectOffset[3];
+		float worldShellEjectOffset[3];
+		float viewShellEjectRotation[3];
+		float worldShellEjectRotation[3];
+		GfxImage* reticleCenter;
+		GfxImage* reticleSide;
+		int reticleCenterSize;
+		int reticleSideSize;
+		int reticleMinOfs;
+		int activeReticleType;
+		float standMove[3];
+		float standRot[3];
+		float duckedOfs[3];
+		float duckedMove[3];
+		float duckedSprintOfs[3];
+		float duckedSprintRot[3];
+		char unknown740[0x4];
+		float sprintOfs[3];
+		float sprintRot[3];
+		char unknown75C[0x4];
+		float lowReadyOfs[3];
+		float lowReadyRot[3];
+		float rideOfs[3];
+		float rideRot[3];
+		float dtpOfs[3];
+		float dtpRot[3];
+		char unknown7A8[0x4];
+		float mantleOfs[3];
+		float mantleRot[3];
+		float slideOfs[3];
+		float slideRot[3];
+		char unknown7DC[0x18];
+		float duckedRot[3];
+		float proneOfs[3];
+		float proneMove[3];
+		float proneRot[3];
+		float strafeMove[3];
+		float strafeRot[3];
+		float posMoveRate;
+		float posProneMoveRate;
+		float standMoveMinSpeed;
+		float duckedMoveMinSpeed;
+		float proneMoveMinSpeed;
+		float posRotRate;
+		float posProneRotRate;
+		float standRotMinSpeed;
+		float duckedRotMinSpeed;
+		float proneRotMinSpeed;
+		char unknown864[0x14];
+		XModel* worldModel;
+		XModel* worldDamagedModel1;
+		XModel* worldDamagedModel2;
+		XModel* worldDamagedModel3;
+		XModel* stowedModel;
+		XModel* worldClipModel;
+		XModel* rocketModel;
+		XModel* mountedModel;
+		XModel* worldGlowingModel;
 		char unknown8C0[0x8];
-		GfxImage* image8C8;
-		const char* string8D0;
-		GfxImage* image8D8;
-		char unknown8E0[0x8];
-		GfxImage* image8E8;
-		char unknown8F0[0x18];
-		const char* string908;
-		char unknown910[0xA4];
-		scr_string_t scr9B4;
-		char unknown9B8[0x30];
-		const char* string9E8;
-		const char* string9F0;
-		const char* string9F8;
-		const char* stringA00;
-		const char* stringA08;
-		const char* stringA10;
-		char unknownA18[0x260];
-		const char* stringC78;
-		GfxImage* imageC80;
-		GfxImage* imageC88;
+		GfxImage* fireTypeIcon;
+		const char* fireTypeString;
+		GfxImage* hudIcon;
+		int hudIconRatio;
+		char unknown8E4[0x4];
+		GfxImage* ammoCounterIcon;
+		int ammoCounterIconRatio;
+		int ammoCounterClip;
+		int startAmmo;
+		int maxAmmo;
+		int shotCount;
+		char unknown904[0x4];
+		const char* sharedAmmoCapName;
+		char unknown910[0x4];
+		int sharedAmmoCap;
+		bool unlimitedAmmo;
+		bool ammoCountClipRelative;
+		char unknown91A[0xE];
+		int damage[6];
+		float maxDamageRange[6];
+		char unknown958[0x30];
+		int minPlayerDamage;
+		int damageDuration;
+		int damageInterval;
+		int playerDamage;
+		char unknown998[0x8];
+		int meleeDamage;
+		char unknown9A4[0x10];
+		scr_string_t explosionTag;
+		int fireDelay;
+		int meleeDelay;
+		char unknown9C0[0xC];
+		int meleeChargeDelay;
+		char unknown9D0[0x4];
+		int detonateDelay;
+		char unknown9D8[0x4];
+		int spinUpTime;
+		int spinDownTime;
+		float spinRate;
+		const char* spinLoopSound;
+		const char* spinLoopSoundPlayer;
+		const char* startSpinSound;
+		const char* startSpinSoundPlayer;
+		const char* stopSpinSound;
+		const char* stopSpinSoundPlayer;
+		bool applySpinPitch;
+		char unknownA19[0x3];
+		int fireTime;
+		int lastFireTime;
+		int rechamberTime;
+		int rechamberBoltTime;
+		char unknownA2C[0x4];
+		int holdFireTime;
+		char unknownA34[0x18];
+		int detonateTime;
+		int meleeTime;
+		char unknownA54[0x4];
+		int burstFireDelay;
+		char unknownA5C[0x14];
+		int meleeChargeTime;
+		char unknownA74[0x54];
+		int reloadShowRocketTime;
+		char unknownACC[0x4];
+		int reloadAddTime;
+		int reloadEmptyAddTime;
+		int reloadQuickAddTime;
+		int reloadQuickEmptyAddTime;
+		char unknownAE0[0x10];
+		int reloadStartTime;
+		int reloadStartAddTime;
+		int reloadEndTime;
+		int dropTime;
+		int raiseTime;
+		int altDropTime;
+		char unknownB08[0x4];
+		int quickDropTime;
+		int quickRaiseTime;
+		int firstRaiseTime;
+		int emptyRaiseTime;
+		int emptyDropTime;
+		char unknownB20[0xC];
+		int sprintInTime;
+		int sprintLoopTime;
+		int sprintOutTime;
+		char unknownB38[0x14];
+		int lowReadyInTime;
+		int lowReadyLoopTime;
+		int lowReadyOutTime;
+		int contFireInTime;
+		int contFireLoopTime;
+		int contFireOutTime;
+		char unknownB64[0xC];
+		int crawlInTime;
+		int crawlForwardTime;
+		int crawlBackTime;
+		int crawlRightTime;
+		int crawlLeftTime;
+		int crawlOutFireTime;
+		int crawlOutTime;
+		int slideInTime;
+		char unknownB90[0x90];
+		int deployTime;
+		int breakdownTime;
+		int fuseTime;
+		int aiFuseTime;
+		float lockOnRadius;
+		char unknownC34[0x4];
+		float lockOnSpeed;
+		bool requireLockonToFire;
+		bool noAdsWhenMagEmpty;
+		bool avoidDropCleanup;
+		char unknownC3F[0x39];
+		const char* reticleWidget;
+		GfxImage* reticleSeekingLockOn;
+		GfxImage* reticleLockOn;
 		char unknownC90[0x28];
-		const char* stringCB8;
-		const char* stringCC0;
+		const char* luigiLockOnWidget;
+		const char* lockonSeekerSearchSound;
 		char unknownCC8[0x8];
-		const char* stringCD0;
+		const char* lockonSeekerLockedSound;
 		char unknownCD8[0x8];
-		const char* stringCE0;
+		const char* lockonTargetLockedSound;
 		char unknownCE8[0x8];
-		const char* stringCF0;
+		const char* lockonTargetFiredOnSound;
 		char unknownCF8[0x20];
-		GfxImage* imageD18;
-		scr_string_t scrD20;
-		char unknownD24[0x1C];
-		const char* stringD40;
-		char unknownD48[0x1C0];
-		GfxImage* imageF08;
-		char unknownF10[0x8];
-		GfxImage* imageF18;
-		GfxImage* imageF20;
-		char unknownF28[0x8];
-		Objective* objectiveF30;
-		Objective* objectiveF38;
-		char unknownF40[0x10];
-		const char* stringF50;
-		const char* stringF58;
-		char unknownF60[0xB0];
-		XModel* model1010;
-		XModel* model1018;
-		char unknown1020[0x8];
-		FxEffectDef* fx1028;
-		FxEffectDef* fx1030;
-		char unknown1038[0x8];
-		FxEffectDef* fx1040;
-		char unknown1048[0x8];
-		FxEffectDef* fx1050;
-		char unknown1058[0x8];
-		FxEffectDef* fx1060;
-		char unknown1068[0x8];
-		FxEffectDef* fx1070;
-		char unknown1078[0x8];
-		FxEffectDef* fx1080;
-		const char* string1088;
-		const char* string1090;
-		const char* string1098;
-		const char* string10A0;
-		const char* string10A8;
-		const char* string10B0;
-		const char* string10B8;
-		const char* string10C0;
-		char unknown10C8[0x80];
-		const char* string1148;
-		char unknown1150[0x48];
-		char* unknown1198;
-		char* unknown11A0;
+		GfxImage* reticleGrapple;
+		scr_string_t grappleStartTag;
+		char unknownD24[0xC];
+		int stackFire;
+		float stackFireSpread;
+		float stackFireAccuracyDecay;
+		char unknownD3C[0x4];
+		const char* stackSound;
+		char unknownD48[0x10];
+		float autoAimRange;
+		float aimAssistRange;
+		char unknownD60[0xC];
+		bool mountableWeapon;
+		char unknownD6D[0xF];
+		float aimPadding;
+		float enemyCrosshairRange;
+		bool crosshairColorChange;
+		char unknownD85[0x3];
+		float moveSpeedScale;
+		float adsMoveSpeedScale;
+		char unknownD90[0x18];
+		float sprintDurationScale;
+		char unknownDAC[0x4];
+		int adsOverlayReticle;
+		int adsOverlayInterface;
+		float adsOverlayWidth;
+		float adsOverlayHeight;
+		float adsBobFactor;
+		float adsViewBobMult;
+		bool holdBreathToSteady;
+		char unknownDC9[0x3];
+		float hipSpreadStandMin;
+		float hipSpreadDuckedMin;
+		float hipSpreadProneMin;
+		float hipSpreadSlideMin;
+		float hipSpreadMax;
+		float hipSpreadDuckedMax;
+		float hipSpreadProneMax;
+		float hipSpreadSlideMax;
+		float hipSpreadDecayRate;
+		float hipSpreadFireAdd;
+		float hipSpreadTurnAdd;
+		float hipSpreadMoveAdd;
+		float hipSpreadSprintAdd;
+		float hipSpreadDuckedDecay;
+		float hipSpreadProneDecay;
+		float hipSpreadSlideDecay;
+		float hipReticleSidePos;
+		float adsIdleAmount;
+		float hipIdleAmount;
+		float adsIdleSpeed;
+		float hipIdleSpeed;
+		char unknownE20[0x4];
+		float idleCrouchFactor;
+		float idleProneFactor;
+		float gunMaxPitch;
+		float gunMaxYaw;
+		float swayMaxAngle;
+		float swayLerpSpeed;
+		float swayPitchScale;
+		float swayYawScale;
+		float swayHorizScale;
+		float swayVertScale;
+		float swayShellShockScale;
+		float adsSwayMaxAngle;
+		float adsSwayLerpSpeed;
+		char unknownE58[0x4];
+		float adsSwayPitchScale;
+		float adsSwayYawScale;
+		bool sharedAmmo;
+		bool rifleBullet;
+		bool armorPiercing;
+		bool airburstWeapon;
+		bool boltAction;
+		bool useAltTagFlash;
+		bool useAntiLagRewind;
+		bool isCarriedKillstreakWeapon;
+		bool aimDownSight;
+		char unknownE6D[0x1];
+		bool rechamberWhileAds;
+		bool reloadWhileAds;
+		float adsViewErrorMin;
+		float adsViewErrorMax;
+		bool cookOffHold;
+		char unknownE79[0x7];
+		bool clipOnly;
+		bool canUseInVehicle;
+		char unknownE82[0x3];
+		bool noDropsOrRaises;
+		char unknownE86[0x2];
+		bool cancelAutoHolsterWhenEmpty;
+		bool suppressAmmoReserveDisplay;
+		bool laserSight;
+		bool hideThirdPerson;
+		bool dualWield;
+		bool explodeOnGround;
+		bool throwBack;
+		char unknownE8F[0x2];
+		bool retrievable;
+		bool dieOnRespawn;
+		bool noThirdPersonDropsOrRaises;
+		bool continuousFire;
+		bool noPing;
+		bool forceBounce;
+		char unknownE97[0x1];
+		bool useDroppedModelAsStowed;
+		bool noQuickDropWhenEmpty;
+		bool keepCrosshairWhenADS;
+		bool altWeaponAdsOnly;
+		bool altWeaponDisableSwitching;
+		char unknownE9D[0x5B];
+		int burstCount;
+		char unknownEFC[0xC];
+		GfxImage* killIcon;
+		int killIconRatio;
+		bool flipKillIcon;
+		char unknownF15[0x3];
+		GfxImage* impactKillIcon;
+		GfxImage* indicatorIcon;
+		int indicatorIconRatio;
+		char unknownF2C[0x4];
+		Objective* weaponHeadObjective;
+		Objective* crateObjective;
+		char unknownF40[0x4];
+		bool noPartialReload;
+		bool segmentedReload;
+		bool noADSAutoReload;
+		char unknownF47[0x1];
+		int reloadAmmoAdd;
+		int reloadStartAdd;
+		const char* grenadeWeapon;
+		const char* DualWieldWeapon;
+		char unknownF60[0x8];
+		int dropAmmoMin;
+		int dropAmmoMax;
+		int dropClipAmmoMin;
+		int dropClipAmmoMax;
+		int shotsBeforeRechamber;
+		bool blocksProne;
+		bool showIndicator;
+		char unknownF7E[0x2];
+		int isRollingGrenade;
+		char unknownF84[0xC];
+		int isValuable;
+		int isTacticalInsertion;
+		bool isReviveWeapon;
+		bool bUseRigidBodyOnVehicle;
+		char unknownF9A[0x12];
+		int explosionRadiusMin;
+		char unknownFB0[0x4];
+		int explosionInnerDamage;
+		int explosionRadius;
+		char unknownFBC[0x4];
+		int explosionOuterDamage;
+		char unknownFC4[0x20];
+		float indicatorRadius;
+		float damageConeAngle;
+		int projectileSpeed;
+		int projectileSpeedUp;
+		int projectileSpeedRelativeUp;
+		int projectileSpeedForward;
+		char unknownFFC[0x4];
+		int projectileActivateDist;
+		char unknown1004[0x4];
+		float timeToAccelerate;
+		float projectileCurvature;
+		XModel* projectileModel;
+		XModel* projectileModelEnemy;
+		int projExplosionType;
+		char unknown1024[0x4];
+		FxEffectDef* projExplosionEffect;
+		FxEffectDef* projExplosionEffectPlayer;
+		bool projExplosionEffectForceNormalUp;
+		char unknown1039[0x7];
+		FxEffectDef* projExplosionEffect2;
+		bool projExplosionEffect2ForceNormalUp;
+		char unknown1049[0x7];
+		FxEffectDef* projExplosionEffect3;
+		bool projExplosionEffect3ForceNormalUp;
+		char unknown1059[0x7];
+		FxEffectDef* projExplosionEffect4;
+		bool projExplosionEffect4ForceNormalUp;
+		char unknown1069[0x7];
+		FxEffectDef* projExplosionEffect5;
+		bool projExplosionEffect5ForceNormalUp;
+		char unknown1079[0x7];
+		FxEffectDef* projDudEffect;
+		const char* projExplosionSound;
+		const char* projExplosionSoundPlayer;
+		const char* projSmokeStartSound;
+		const char* projSmokeLoopSound;
+		const char* projSmokeEndSound;
+		const char* projDudSound;
+		const char* mortarShellSound;
+		const char* tankShellSound;
+		char unknown10C8[0x1];
+		bool projImpactExplode;
+		char unknown10CA[0x3];
+		bool bulletImpactExplode;
+		char unknown10CE[0x2];
+		int stickiness;
+		char unknown10D4[0x4];
+		int rotateType;
+		bool plantable;
+		bool hasDetonator;
+		bool timedDetonation;
+		char unknown10DF[0x31];
+		bool noCrumpleMissile;
+		char unknown1111[0x17];
+		bool rotate;
+		bool keepRolling;
+		bool holdButtonToThrow;
+		bool offhandHoldIsCancelable;
+		bool freezeMovementWhenFiring;
+		char unknown112D[0x3];
+		float lowAmmoWarningThreshold;
+		bool bDisallowAtMatchStart;
+		char unknown1135[0x13];
+		const char* splitWeapon;
+		char unknown1150[0x4];
+		int meleeChargeRange;
+		char unknown1158[0x11];
+		bool useAsMelee;
+		char unknown116A[0x2A];
+		bool isCameraSensor;
+		bool isLaserSensor;
+		bool isHoldUseGrenade;
+		char unknown1197[0x1];
+		char* parallelBounce;
+		char* perpendicularBounce;
 		char unknown11A8[0x10];
-		FxEffectDef* fx11B8;
-		char unknown11C0[0x18];
-		FxEffectDef* fx11D8;
-		const char* string11E0;
+		FxEffectDef* projTrailEffect;
+		int guidedMissileType;
+		char unknown11C4[0x4];
+		float maxSteeringAccel;
+		char unknown11CC[0x4];
+		int projIgnitionDelay;
+		char unknown11D4[0x4];
+		FxEffectDef* projIgnitionEffect;
+		const char* projIgnitionSound;
 		char unknown11E8[0x8];
-		const char* string11F0;
-		char unknown11F8[0xD8];
-		const char* string12D0;
-		const char* string12D8;
-		char* unknown12E0;
-		char* unknown12E8;
-		char* unknown12F0;
-		char* unknown12F8;
-		std::uint32_t unknown1300Count;
-		std::uint32_t unknown1304Count;
-		char unknown1308[0x40];
-		const char* string1348;
-		const char* string1350;
-		char unknown1358[0x28];
-		const char* string1380;
-		char unknown1388[0x28];
-		char* unknown13B0;
-		RumbleInfo* rumble13B8;
-		RumbleInfo* rumble13C0;
-		RumbleInfo* rumble13C8;
-		RumbleInfo* rumble13D0;
-		RumbleInfo* rumble13D8;
-		RumbleInfo* rumble13E0;
-		RumbleInfo* rumble13E8;
-		TracerDef* tracer13F0;
-		TracerDef* tracer13F8;
-		TracerDef* tracer1400;
-		LaserDef* laser1408;
-		LaserDef* laser1410;
-		char unknown1418[0x20];
-		FlameTable* flameTable1438;
-		FlameTable* flameTable1440;
-		BeamDef* beam1448;
-		BeamDef* beam1450;
-		BeamDef* beam1458;
-		BeamDef* beam1460;
-		FxEffectDef* fx1468;
-		FxEffectDef* fx1470;
-		FxEffectDef* fx1478[3];
-		char unknown1490[0x40];
-		FxEffectDef* fx14D0;
-		FxEffectDef* fx14D8;
-		FxEffectDef* fx14E0;
-		FxEffectDef* fx14E8;
-		FxEffectDef* fx14F0;
-		FxEffectDef* fx14F8;
-		FxEffectDef* fx1500;
-		const char* string1508;
-		WeaponCamo* camo1510;
-		FxEffectDef* fx1518;
-		FxImpactTable* impactFx1520;
-		FxImpactTable* impactFx1528;
-		FxImpactTable* impactFx1530;
-		FxImpactTable* impactFx1538;
-		SoundsImpactTable* impactSound1540;
-		SoundsImpactTable* impactSound1548;
-		SoundsImpactTable* impactSound1550;
-		SoundsImpactTable* impactSound1558;
+		const char* projtileRepulsedSound;
+		char unknown11F8[0x4];
+		float adsAimPitch;
+		float adsCrosshairInFrac;
+		float adsCrosshairOutFrac;
+		int adsGunKickReducedKickBullets;
+		float adsGunKickReducedKickPercent;
+		float adsGunKickPitchMin;
+		float adsGunKickPitchMax;
+		float adsGunKickYawMin;
+		float adsGunKickYawMax;
+		float adsGunKickAccel;
+		float adsGunKickSpeedMax;
+		float adsGunKickSpeedDecay;
+		float adsGunKickStaticDecay;
+		float adsViewKickPitchMin;
+		float adsViewKickPitchMax;
+		float adsViewKickMinMagnitude;
+		float adsViewKickYawMin;
+		float adsViewKickYawMax;
+		float adsRecoilReductionRate;
+		float adsRecoilReductionLimit;
+		float adsRecoilReturnRate;
+		char unknown1250[0x8];
+		float adsSpread;
+		char unknown125C[0xC];
+		int hipGunKickReducedKickBullets;
+		float hipGunKickReducedKickPercent;
+		float hipGunKickPitchMin;
+		float hipGunKickPitchMax;
+		float hipGunKickYawMin;
+		float hipGunKickYawMax;
+		float hipGunKickAccel;
+		float hipGunKickSpeedMax;
+		float hipGunKickSpeedDecay;
+		float hipGunKickStaticDecay;
+		float hipViewKickPitchMin;
+		float hipViewKickPitchMax;
+		float hipViewKickMinMagnitude;
+		float hipViewKickYawMin;
+		float hipViewKickYawMax;
+		char unknown12A4[0x8];
+		float adsViewKickCenterDuckedScale;
+		float adsViewKickCenterProneScale;
+		float antiQuickScopeTime;
+		float antiQuickScopeScale;
+		float antiQuickScopeSpreadMultiplier;
+		float antiQuickScopeSpreadMax;
+		float antiQuickScopeSwayFactor;
+		float fightDist;
+		float maxDist;
+		const char* aiVsAiAccuracyGraph;
+		const char* aiVsPlayerAccuracyGraph;
+		char* accuracyGraphKnots0;
+		char* accuracyGraphKnots1;
+		char* originalAccuracyGraphKnots0;
+		char* originalAccuracyGraphKnots1;
+		std::uint32_t accuracyGraphKnotCount0;
+		std::uint32_t accuracyGraphKnotCount1;
+		char unknown1308[0xC];
+		float leftArc;
+		float rightArc;
+		float topArc;
+		float bottomArc;
+		float accuracy;
+		float aiSpread;
+		float playerSpread;
+		char unknown1330[0x18];
+		const char* useHintString;
+		const char* dropHintString;
+		char unknown1358[0x8];
+		float horizViewJitter;
+		float vertViewJitter;
+		float cameraShakeScale;
+		float cameraShakeDuration;
+		float cameraShakeRadius;
+		float explosionCameraShakeScale;
+		float explosionCameraShakeDuration;
+		float explosionCameraShakeRadius;
+		const char* script;
+		float destabilizationRateTime;
+		float destabilizationCurvatureMax;
+		int destabilizeDistance;
+		char unknown1394[0x1C];
+		char* locationDamageMultipliers;
+		RumbleInfo* fireRumble;
+		RumbleInfo* fireDelayRumble;
+		RumbleInfo* meleeImpactRumble;
+		RumbleInfo* reloadRumble;
+		RumbleInfo* explosionRumble;
+		RumbleInfo* holdFireRumble;
+		RumbleInfo* chargeShotMaxLoopRumble;
+		TracerDef* tracerType;
+		TracerDef* enemyTracerType;
+		TracerDef* underwaterTracerType;
+		LaserDef* laserType;
+		LaserDef* laserTypeWorld;
+		float adsDofStart;
+		float adsDofEnd;
+		char unknown1420[0x8];
+		float scanSpeed;
+		float scanAccel;
+		int scanPauseTime;
+		char unknown1434[0x4];
+		FlameTable* flameTableFirstPerson;
+		FlameTable* flameTableThirdPerson;
+		BeamDef* flameBeamFirstPerson;
+		BeamDef* flameBeamThirdPerson;
+		BeamDef* flameBeamFirstPersonUnderWater;
+		BeamDef* flameBeamThirdPersonUnderWater;
+		FxEffectDef* tagFx_preparationEffect;
+		FxEffectDef* tagFlash_preparationEffect;
+		FxEffectDef* underwaterExplosionSurfaceFX0;
+		FxEffectDef* underwaterExplosionSurfaceFX1;
+		FxEffectDef* underwaterExplosionSurfaceFX2;
+		char unknown1490[0x14];
+		bool doGibbing;
+		char unknown14A5[0x3];
+		int damageType;
+		float maxGibDistance;
+		char unknown14B0[0x8];
+		int altScopeADSTransInTime;
+		int altScopeADSTransOutTime;
+		char unknown14C0[0x4];
+		int introFireTime;
+		int introFireLength;
+		char unknown14CC[0x4];
+		FxEffectDef* meleeSwipeEffect;
+		FxEffectDef* meleePowerEffect;
+		FxEffectDef* meleePowerEffectLeft;
+		FxEffectDef* meleeJukeViewEffect;
+		FxEffectDef* meleeJukeWorldEffect;
+		FxEffectDef* meleeImpactEffect;
+		FxEffectDef* meleeImpactNoBloodEffect;
+		const char* throwBackType;
+		WeaponCamo* camo;
+		FxEffectDef* movementDirectionFinalImpactEffect;
+		FxImpactTable* normalImpactsFxTable;
+		FxImpactTable* exitImpactsFxTable;
+		FxImpactTable* bounceImpactsFXTable;
+		FxImpactTable* dudImpactsFXTable;
+		SoundsImpactTable* normalImpactsSoundsTable;
+		SoundsImpactTable* exitImpactsSoundsTable;
+		SoundsImpactTable* bounceImpactsSoundsTable;
+		SoundsImpactTable* dudImpactsSoundsTable;
 		char unknown1560[0x8];
-		const char* string1568;
+		const char* hackerTriggerOriginTag;
 		char unknown1570[0x8];
-		ScriptBundle* bundle1578;
-		ScriptBundle* bundle1580;
-		const char* string1588;
-		char unknown1590[0x58];
-		ScriptBundle* bundle15E8;
+		ScriptBundle* aiTurretAnims;
+		ScriptBundle* playerTurretAnims;
+		const char* spawnInfluencer;
+		char unknown1590[0x24];
+		float customFloat0;
+		float customFloat1;
+		float customFloat2;
+		char unknown15C0[0xC];
+		bool customBool0;
+		char unknown15CD[0x3];
+		bool customBool1;
+		char unknown15D1[0x3];
+		bool customBool2;
+		char unknown15D5[0x13];
+		ScriptBundle* killcambundle;
 	};
 
 	struct WeaponVariantDef
 	{
 		const char* name;
-		const char* string8;
+		const char* baseName;
 		char unknown10[0x8];
 		WeaponDef* weapDef;
-		const char* string20;
-		const char* string28;
-		const char* string30;
-		WeaponAttachment** attachments38;
-		WeaponAttachmentUnique** attachmentUniques40;
-		const char** strings48;
-		scr_string_t* scr50;
-		XModel** models58;
-		XModel** models60;
-		const char** strings68;
-		const char** strings70;
-		char unknown78[0x158];
-		const char* string1D0;
-		const char* string1D8;
+		const char* displayName;
+		const char* altWeapon;
+		const char* attachmentUnique;
+		WeaponAttachment** attachments;
+		WeaponAttachmentUnique** attachmentUniques;
+		const char** szXAnims;
+		scr_string_t* hideTags;
+		XModel** attachViewModel;
+		XModel** attachWorldModel;
+		const char** attachViewModelTag;
+		const char** attachWorldModelTag;
+		float attachViewModelOffset[5][3];
+		float attachWorldModelOffset[5][3];
+		float attachViewModelRotation[5][3];
+		float attachWorldModelRotation[5][3];
+		float stowedModelOffsets[3];
+		float stowedModelRotation[3];
+		char unknown180[0x10];
+		bool ignoreAttachments;
+		char unknown191[0x3];
+		int clipSize;
+		int reloadTime;
+		int reloadEmptyTime;
+		int reloadQuickTime;
+		int reloadQuickEmptyTime;
+		char unknown1A8[0x10];
+		int adsTransInTime;
+		int adsTransOutTime;
+		int altRaiseTime;
+		char unknown1C4[0xC];
+		const char* ammoDisplayName;
+		const char* ammoName;
 		char unknown1E0[0x8];
-		const char* string1E8;
-		char unknown1F0[0x98];
-		GfxImage* image288;
-		GfxImage* image290;
-		GfxImage* image298;
-		char unknown2A0[0x60];
+		const char* clipName;
+		char unknown1F0[0x4];
+		float aimAssistRangeAds;
+		float adsSwayHorizScale;
+		float adsSwayVertScale;
+		char unknown200[0x8];
+		float adsViewKickCenterSpeed;
+		float hipViewKickCenterSpeed;
+		char unknown210[0x1C];
+		float adsFocalLength1;
+		float adsFStop1;
+		float adsFocalLength2;
+		float adsFStop2;
+		float adsFocalLength3;
+		float adsFStop3;
+		float adsZoomFov1;
+		float adsZoomFov2;
+		float adsZoomFov3;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		float adsOverlayAlphaScale;
+		char unknown25C[0x10];
+		bool silenced;
+		bool dualMag;
+		bool infrared;
+		bool tvguided;
+		char unknown270[0x10];
+		bool antiQuickScope;
+		char unknown281[0x7];
+		GfxImage* adsOverlayShader;
+		GfxImage* adsOverlayShaderLowRes;
+		GfxImage* dpadIcon;
+		int dpadIconRatio;
+		bool noAmmoOnDpadIcon;
+		char unknown2A5[0x3];
+		float ikLeftHandIdlePos[3];
+		float ikLeftHandOffset[3];
+		float ikLeftHandRotation[3];
+		bool usingLeftHandProneIK;
+		char unknown2CD[0x3];
+		float ikLeftHandProneOffset[3];
+		float ikLeftHandProneRotation[3];
+		float ikLeftHandUiViewerOffset[3];
+		float ikLeftHandUiViewerRotation[3];
 	};
 
 
@@ -5477,9 +6174,29 @@ namespace zonetool::t7
 	struct TracerDef
 	{
 		const char* name;
-		char unknown8[8];
+		int type; // 1: a beam that fades
+		char unknownC[0x4];
 		Material* material;
-		char unknown18[0x80];
+		int drawInterval;
+		float speed;
+		float beamLength;
+		float beamWidth;
+		float tailRadius;
+		float unknown2C;
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		float colors[5][4];
+		char unknown94[0x4];
+	};
+
+	enum WeaponCamoFlags
+	{
+		WEAPON_CAMO_BASE_NORMAL = 0x2,
+		WEAPON_CAMO_BASE_OCCLUSION = 0x4,
+		WEAPON_CAMO_BASE_GLOSS = 0x8,
 	};
 
 	struct WeaponCamoBaseMaterial
@@ -5490,11 +6207,19 @@ namespace zonetool::t7
 
 	struct WeaponCamoMaterial
 	{
-		char unknown0[8];
+		int flags;
+		char unknown4[0x4];
 		Material* material;
-		char unknown10[0x20];
+		float offset[2];
+		float scale[2];
+		float rotation;
+		float normalBlend;
+		float glossBlend;
+		float unknown2C;
 		GfxImage* image;
-		char unknown38[0x10];
+		float detailStrength;
+		float detailScale[2];
+		float unknown44;
 	};
 
 	struct WeaponCamoMaterialSet

@@ -16,6 +16,7 @@ namespace zonetool::t7
 		struct projected
 		{
 			const Material* material = nullptr;
+			std::uint8_t sort{};
 			float origin[3]{};
 			float normal[3]{};
 			float tangent[3]{};

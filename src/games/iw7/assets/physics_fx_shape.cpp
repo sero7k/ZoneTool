@@ -18,7 +18,7 @@ namespace zonetool::iw7
 		auto* asset = read.read_single<PhysicsFXShape>();
 		asset->name = read.read_string();
 
-		asset->vecs = read.read_array<vec3_t>();
+		asset->points = read.read_array<vec3_t>();
 
 		read.close();
 		return asset;
@@ -64,7 +64,7 @@ namespace zonetool::iw7
 	{
 		reader.push_stream(XFILE_BLOCK_VIRTUAL);
 		reader.read_string(asset->name);
-		reader.read_array(asset->vecs, 3, asset->size);
+		reader.read_array(asset->points, 3, asset->numPoints);
 		reader.pop_stream();
 	}
 
@@ -77,11 +77,11 @@ namespace zonetool::iw7
 
 		dest->name = buf->write_str(this->name());
 
-		if (data->vecs)
+		if (data->points)
 		{
 			buf->align(3);
-			buf->write(data->vecs, data->size);
-			buf->clear_pointer(&dest->vecs);
+			buf->write(data->points, data->numPoints);
+			buf->clear_pointer(&dest->points);
 		}
 
 		buf->pop_stream();
@@ -100,7 +100,7 @@ namespace zonetool::iw7
 		write.dump_single(asset);
 		write.dump_string(asset->name);
 
-		write.dump_array(asset->vecs, asset->size);
+		write.dump_array(asset->points, asset->numPoints);
 
 		write.close();
 	}

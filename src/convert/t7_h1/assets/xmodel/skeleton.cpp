@@ -3,6 +3,9 @@
 
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_collision.hpp>
+#include <formats/cast/bone_rig.hpp>
+
+#include <numbers>
 
 namespace zonetool::t7::converter::h1::xmodel::skeleton
 {
@@ -87,6 +90,33 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 
 				extent.radius_squared = std::max(extent.radius_squared, distance);
 			});
+		}
+
+		template <typename T>
+		void append(T*& values, const std::size_t count, const T* added, const std::size_t added_count, utils::memory::allocator& allocator)
+		{
+			auto* result = allocator.allocate_array<T>(count + added_count);
+			std::copy_n(values, count, result);
+			std::copy_n(added, added_count, result + count);
+			values = result;
+		}
+
+		bone_rig::transform get_transform(const target::DObjAnimMat& mat)
+		{
+			return {{mat.quat[0], mat.quat[1], mat.quat[2], mat.quat[3]}, {mat.trans[0], mat.trans[1], mat.trans[2]}};
+		}
+
+		cast::quat_t get_rotation(const std::array<float, 3>& angles) // AnglesToAxis
+		{
+			const auto about = [](const float degrees, const int axis)
+			{
+				const auto half = degrees * std::numbers::pi_v<float> / 360.0f;
+				cast::quat_t rotation{{0.0f, 0.0f, 0.0f, std::cos(half)}};
+				rotation.v[axis] = std::sin(half);
+				return rotation;
+			};
+
+			return bone_rig::multiply(about(angles[1], 2), bone_rig::multiply(about(angles[0], 1), about(angles[2], 0)));
 		}
 
 		void convert_bone_info(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
@@ -191,6 +221,19 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		return bones;
 	}
 
+	void make_root(const XModel* asset, target::XModel* new_asset, utils::memory::allocator& allocator)
+	{
+		new_asset->numBones = 1;
+		new_asset->numRootBones = 1;
+		new_asset->boneNames = allocator.allocate<target::scr_string_t>();
+		*new_asset->boneNames = static_cast<target::scr_string_t>(asset->boneNames[0]);
+		new_asset->partClassification = allocator.allocate<unsigned char>();
+		new_asset->baseMat = allocator.allocate<target::DObjAnimMat>();
+		new_asset->baseMat->quat[3] = 1.0f;
+		new_asset->baseMat->transWeight = 2.0f;
+		new_asset->boneInfo = allocator.allocate<target::XBoneInfo>();
+	}
+
 	void convert(const XModel* asset, const bone_map& bones, target::XModel* new_asset, utils::memory::allocator& allocator)
 	{
 		const auto count = std::min(get_bone_count(asset), max_bones);
@@ -241,5 +284,70 @@ namespace zonetool::t7::converter::h1::xmodel::skeleton
 		}
 
 		convert_bone_info(asset, bones, new_asset, allocator);
+	}
+
+	void make_root(target::XModel* new_asset, const std::string& bone, utils::memory::allocator& allocator)
+	{
+		new_asset->numBones = 1;
+		new_asset->numRootBones = 1;
+		new_asset->boneNames = allocator.allocate<target::scr_string_t>();
+		new_asset->boneNames[0] = static_cast<target::scr_string_t>(SL_GetString(bone.data()));
+		new_asset->partClassification = allocator.allocate<unsigned char>();
+		new_asset->baseMat = allocator.allocate<target::DObjAnimMat>();
+		new_asset->baseMat[0].quat[3] = 1.0f;
+		new_asset->baseMat[0].transWeight = 2.0f;
+		new_asset->boneInfo = allocator.allocate<target::XBoneInfo>();
+	}
+
+	int find_bone(const target::XModel* asset, const std::string& name)
+	{
+		for (auto i = 0; i < asset->numBones; i++)
+		{
+			if (name == SL_ConvertToString(asset->boneNames[i]))
+			{
+				return i;
+			}
+		}
+
+		return -1;
+	}
+
+	bone_rig::transform attach(target::XModel* new_asset, const target::XModel* part, const int parent, const placement& place, utils::memory::allocator& allocator)
+	{
+		const auto count = new_asset->numBones;
+		const auto total = count + part->numBones;
+		if (part->numRootBones != 1 || total > max_bones)
+		{
+			throw std::runtime_error(std::format("\"{}\" has {} root bones and makes {} bones, H1 allows {}", part->name, part->numRootBones, total, max_bones));
+		}
+
+		const auto rotation = get_rotation(place.angles);
+		const target::XModelAngle angles{QuatInt16::ToInt16(rotation.v[0]), QuatInt16::ToInt16(rotation.v[1]), QuatInt16::ToInt16(rotation.v[2]), QuatInt16::ToInt16(rotation.v[3])};
+		const target::XModelTagPos position{place.position[0], place.position[1], place.position[2]};
+		const auto distance = static_cast<unsigned char>(count - parent);
+
+		const auto children = static_cast<std::size_t>(count - new_asset->numRootBones);
+		const auto part_children = static_cast<std::size_t>(part->numBones - 1);
+		append(new_asset->parentList, children, &distance, 1, allocator);
+		append(new_asset->parentList, children + 1, part->parentList, part_children, allocator);
+		append(new_asset->tagAngles, children, &angles, 1, allocator);
+		append(new_asset->tagAngles, children + 1, part->tagAngles, part_children, allocator);
+		append(new_asset->tagPositions, children, &position, 1, allocator);
+		append(new_asset->tagPositions, children + 1, part->tagPositions, part_children, allocator);
+		append(new_asset->boneNames, count, part->boneNames, part->numBones, allocator);
+		append(new_asset->partClassification, count, part->partClassification, part->numBones, allocator);
+		const auto placed = bone_rig::compose(get_transform(new_asset->baseMat[parent]), {rotation, {place.position[0], place.position[1], place.position[2]}});
+		append(new_asset->baseMat, count, part->baseMat, part->numBones, allocator);
+		for (auto i = static_cast<int>(count); i < total; i++)
+		{
+			auto& mat = new_asset->baseMat[i];
+			const auto base = bone_rig::compose(placed, get_transform(mat));
+			std::ranges::copy(base.rotation.v, mat.quat);
+			std::ranges::copy(base.position.v, mat.trans);
+		}
+
+		append(new_asset->boneInfo, count, part->boneInfo, part->numBones, allocator);
+		new_asset->numBones = static_cast<unsigned char>(total);
+		return placed;
 	}
 }

@@ -226,34 +226,9 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			return cluster;
 		}
 
-		bool has_vertex_colors(const XSurface& surface)
-		{
-			if (surface.flags & (SURF_FLAG_VERTCOL_NONE | SURF_FLAG_REACTIVE_MOTION))
-			{
-				return false;
-			}
-
-			for (auto i = 0; i < surface.vertCount; i++)
-			{
-				if (surface.verts0.packedVerts0[i].color.packed != 0xFFFFFFFF)
-				{
-					return true;
-				}
-			}
-
-			return false;
-		}
-
 		std::uint32_t get_vertex_color(const XSurface& surface, const int index)
 		{
-			const auto& color = surface.verts0.packedVerts0[index].color;
-			if (surface.flags & SURF_FLAG_REACTIVE_MOTION)
-			{
-				// H1 stores reactive-motion weight in color.b (array[2]); IW8/IW9 foliage_wave reads vertex alpha.
-				return 0x00FFFFFFu | (static_cast<std::uint32_t>(color.array[2]) * 0x80u / 0xFFu) << 24;
-			}
-
-			return (surface.flags & SURF_FLAG_VERTCOL_NONE) ? 0xFFFFFFFFu : color.packed;
+			return (surface.flags & SURF_FLAG_VERTCOL_NONE) ? 0xFFFFFFFFu : surface.verts0.packedVerts0[index].color.packed;
 		}
 
 		template <typename T>
@@ -326,15 +301,12 @@ namespace zonetool::iw7::converter::iw8::xsurface
 			}
 			result->sharedVertDataOffset = append(data, verts.data(), verts.size());
 
-			if (result->flags & target::SURF_FLAG_VERTCOL)
+			std::vector<std::uint32_t> colors(surface.vertCount);
+			for (auto i = 0; i < surface.vertCount; i++)
 			{
-				std::vector<std::uint32_t> colors(surface.vertCount);
-				for (auto i = 0; i < surface.vertCount; i++)
-				{
-					colors[i] = get_vertex_color(surface, i);
-				}
-				result->sharedColorDataOffset = append(data, colors.data(), colors.size());
+				colors[i] = get_vertex_color(surface, i);
 			}
+			result->sharedColorDataOffset = append(data, colors.data(), colors.size());
 
 			std::vector<target::XSurfaceTriCluster> clusters((surface.triCount + 63) / 64);
 			for (auto i = 0u; i < clusters.size(); i++)
@@ -440,15 +412,10 @@ namespace zonetool::iw7::converter::iw8::xsurface
 
 		std::uint16_t convert_flags(const XSurface& surface)
 		{
-			std::uint16_t result = target::SURF_FLAG_SELF_VISIBILITY;
+			std::uint16_t result = target::SURF_FLAG_SELF_VISIBILITY | target::SURF_FLAG_VERTCOL; // native shaders read the colors of every surface
 			if (surface.blendVertSize)
 			{
 				result |= target::SURF_FLAG_SKINNED;
-			}
-
-			if (has_vertex_colors(surface))
-			{
-				result |= target::SURF_FLAG_VERTCOL;
 			}
 
 			return result;
@@ -575,13 +542,8 @@ namespace zonetool::iw7::converter::iw8::xsurface
 
 	std::array<std::uint32_t, 4> get_vertex_data(const XSurface& surface, const int vertex) // color, self visibility, probe indices, probe weights
 	{
-		std::array<std::uint32_t, 4> result{0xFFFFFFFF, 0, 0, 0xFF};
+		std::array<std::uint32_t, 4> result{get_vertex_color(surface, vertex), 0, 0, 0xFF};
 		const auto& data = surface.verts0.packedVerts0[vertex];
-		if (!(surface.flags & SURF_FLAG_VERTCOL_NONE))
-		{
-			result[0] = data.color.packed;
-		}
-
 		result[1] = (surface.flags & SURF_FLAG_SELF_VISIBILITY) ? data.selfVisibility.packed
 			: pack_default_self_visibility(unpack_unit_vec(data.normal.packed));
 		if (surface.shProbeSimplexVertData.data && (surface.flags & SURF_FLAG_SECONDUV))

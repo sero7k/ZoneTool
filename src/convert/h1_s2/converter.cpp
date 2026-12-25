@@ -175,6 +175,9 @@ namespace zonetool::convert::h1_s2
 			case source::ASSET_TYPE_IMAGE:
 				target::gfximage::dump(header_as<source::GfxImage>(header));
 				break;
+			case source::ASSET_TYPE_CLUT:
+				target::gfximage::dump_clut(header_as<source::Clut>(header));
+				break;
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
 				break;

@@ -96,8 +96,8 @@ namespace zonetool::t7::converter::h1::glass
 			def.texVecs[0][0] = scale;
 			def.texVecs[1][1] = -scale;
 			def.color.packed = 0xFFFFFFFF;
-			def.material = make_stub<target::Material>(source.material->name, allocator);
-			def.materialShattered = make_stub<target::Material>(cracked->name, allocator);
+			def.material = make_stub<target::Material>(get_material_name(source.material), allocator);
+			def.materialShattered = make_stub<target::Material>(get_material_name(cracked), allocator);
 			add_csv_row("physpreset", "glass_chunk", true);
 			def.physPreset = make_stub<target::PhysPreset>("glass_chunk", allocator); // TODO: stock H1 preset
 			def.shatterEffect = convert_effect({source.fx60, source.fx58}, "vfx/code/func_glass_shatter_64x64", allocator);
@@ -219,6 +219,11 @@ namespace zonetool::t7::converter::h1::glass
 		}
 	}
 
+	std::string get_material_name(const Material* material) // pieces have model vertices (R_GlassMeshVertIter_Begin)
+	{
+		return std::string(material->name) + "_glass";
+	}
+
 	std::vector<piece_bounds> pieces(const map_source& source)
 	{
 		std::vector<piece_bounds> result;
@@ -259,12 +264,13 @@ namespace zonetool::t7::converter::h1::glass
 			add_piece(build, *pane, entry->second);
 		}
 
+		const auto converted = convertible_panes(source);
 		for (const auto& pane : get_panes(source))
 		{
-			if (pane.vertCount && !is_convertible(pane))
+			if (pane.vertCount && !std::ranges::contains(converted, &pane))
 			{
-				ZONETOOL_WARNING("glass: the pane at %g %g %g is left out, material \"%s\", %u verts", pane.center[0], pane.center[1], pane.center[2],
-					pane.def && pane.def->material ? pane.def->material->name : "", pane.vertCount);
+				ZONETOOL_WARNING("glass: the pane at %g %g %g is left out, material \"%s\", %u verts, %zu glass defs", pane.center[0], pane.center[1],
+					pane.center[2], pane.def && pane.def->material ? pane.def->material->name : "", pane.vertCount, build.defs.size());
 			}
 		}
 

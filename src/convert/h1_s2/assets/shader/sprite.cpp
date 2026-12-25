@@ -55,13 +55,18 @@ namespace zonetool::h1::converter::s2::shader
 			a.mad(asm_::r(dest).z(), asm_::r(dest).z(), asm_::l(0.5f), asm_::l(0.5f));
 		}
 
-		void emit_atlas_step(alys::shader::assembler& a, const std::uint32_t position, const std::uint32_t u_step, const std::uint32_t v_step,
-			const std::uint32_t index, const std::uint32_t first, const std::uint32_t second)
+		void emit_atlas_frame(alys::shader::assembler& a, const std::uint32_t index)
 		{
 			a.iadd(asm_::r(index).y(), asm_::r(index).x(), uint_literal(16u));
 			a.ld_raw(asm_::r(index).y(), asm_::r(index).y(), asm_::t(sprite_buffer_slot).select("xxxx"));
 			a.ushr(asm_::r(index).y(), asm_::r(index).y(), uint_literal(16));
 			a.f16tof32(asm_::r(index).y(), asm_::r(index).y());
+		}
+
+		void emit_atlas_step(alys::shader::assembler& a, const std::uint32_t position, const std::uint32_t u_step, const std::uint32_t v_step,
+			const std::uint32_t index, const std::uint32_t first, const std::uint32_t second)
+		{
+			emit_atlas_frame(a, index);
 			a.frc(asm_::r(position).w(), asm_::r(index).y());
 			a.round_ni(asm_::r(index).y(), asm_::r(index).y());
 			a.ftou(asm_::r(index).y(), asm_::r(index).y());
@@ -110,7 +115,7 @@ namespace zonetool::h1::converter::s2::shader
 		return result;
 	}
 
-	void emit_sprite_fetch(alys::shader::assembler& a, const std::uint32_t temp, const bool atlas_blend)
+	void emit_sprite_fetch(alys::shader::assembler& a, const std::uint32_t temp, const sprite_atlas atlas)
 	{
 		const auto position = temp;
 		const auto color = temp + 1;
@@ -139,6 +144,12 @@ namespace zonetool::h1::converter::s2::shader
 		a.mad(asm_::r(second).xyz(), asm_::r(texcoord).select("xyzx"), asm_::r(first).select("yyyy"), asm_::r(second).select("xyzx"));
 		a.mul(asm_::r(color).xyz(), asm_::r(color).select("xyzx"), asm_::r(first).select("yyyy"));
 		a.mad(asm_::r(color).xyz(), asm_::r(texcoord).select("xyzx"), asm_::r(first).select("xxxx"), asm_::r(color).select("xyzx").neg());
+
+		if (atlas == sprite_atlas::absolute_frame)
+		{
+			a.mad(asm_::r(atlas_step).xyz(), asm_::r(second).select("xyzx"), asm_::l(0.5f), asm_::l(0.5f));
+			a.mov(asm_::r(atlas_step).w(), asm_::l(1.0f));
+		}
 
 		a.iadd(asm_::r(index).z(), asm_::r(index).x(), uint_literal(48u));
 		a.ld_raw(asm_::r(first).select("xyzw"), asm_::r(index).z(), buffer.select("xyzw"));
@@ -172,9 +183,14 @@ namespace zonetool::h1::converter::s2::shader
 		a.f16tof32(asm_::r(first).xy(), asm_::r(first).select("xyxx"));
 		a.mad(asm_::r(texcoord).x(), asm_::r(index).z(), asm_::r(second).y(), asm_::r(second).x());
 		a.mad(asm_::r(texcoord).y(), asm_::r(index).w(), asm_::r(first).y(), asm_::r(first).x());
-		if (atlas_blend)
+		if (atlas == sprite_atlas::blend_step)
 		{
 			emit_atlas_step(a, position, normal, atlas_step, index, first, second);
+		}
+		else if (atlas == sprite_atlas::absolute_frame)
+		{
+			emit_atlas_frame(a, index);
+			a.mov(asm_::r(position).w(), asm_::r(index).y());
 		}
 	}
 }

@@ -156,7 +156,7 @@ namespace zonetool::t7::converter::h1::sound::rooms
 
 		if (!zone.room)
 		{
-			ZONETOOL_WARNING("ambient room \"%s\" is in no loaded BO3 sound bank", name.data());
+			ZONETOOL_INFO("ambient room \"%s\" is in no bank of the map, BO3 uses the default room too", name.data()); // 0x142270090
 			return {};
 		}
 

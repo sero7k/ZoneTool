@@ -140,7 +140,7 @@ namespace zonetool::iw7::converter::iw8::xmodel
 			std::memcpy(result->havokData, converted->havok_data.data(), converted->havok_data.size());
 			result->useCategory = converted->dynamic ? target::PhysicsAssetUseCategory_Dynent : target::PhysicsAssetUseCategory_Custom;
 			result->numRigidBodies = static_cast<int>(body_count);
-			result->numConstraints = 0;
+			result->numConstraints = static_cast<int>(converted->constraint_count);
 			result->simulationCategories = allocator.allocate_array<target::PhysicsAssetSimulationCategory>(body_count);
 			result->bodyContents = allocator.allocate_array<unsigned int>(body_count);
 			for (auto i = 0u; i < body_count; i++)
@@ -503,6 +503,34 @@ namespace zonetool::iw7::converter::iw8::xmodel
 
 		const auto converted = havok::convert_physics_asset({physics->havokData, physics->havokDataSize}, physics->name);
 		return converted && converted->dynamic ? converted->body_contents.size() : 0;
+	}
+
+	std::size_t rigid_part_count(const XModel* asset)
+	{
+		std::size_t count = 1;
+		for (auto i = 0; i < asset->numLods; i++)
+		{
+			const auto* surfs = asset->lodInfo[i].modelSurfs;
+			if (!surfs || !surfs->surfs)
+			{
+				continue;
+			}
+
+			for (const auto& surface : std::span(surfs->surfs, surfs->numsurfs))
+			{
+				if (!surface.rigidVertLists)
+				{
+					continue;
+				}
+
+				for (const auto& list : std::span(surface.rigidVertLists, surface.rigidVertListCount))
+				{
+					count = std::max<std::size_t>(count, list.boneOffsetIndex + 1);
+				}
+			}
+		}
+
+		return count;
 	}
 
 	target::PhysicsAsset* dump_physics_asset(const PhysicsAsset* asset, utils::memory::allocator& allocator)

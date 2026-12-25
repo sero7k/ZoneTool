@@ -256,6 +256,12 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
+			if (!layer.image)
+			{
+				ZONETOOL_WARNING("effect \"%s\": lens flare layer %u of element %d has no image, it is left out", context.effect->name, index, context.index);
+				return false;
+			}
+
 			if (layer.count != 1)
 			{
 				ZONETOOL_WARNING("effect \"%s\": lens flare layer %u of element %d is repeated, it is not converted", context.effect->name,
@@ -281,7 +287,7 @@ namespace zonetool::t7::converter::h1::effects
 		for (auto i = 0u; i < source->elementCount; i++)
 		{
 			const auto& layer = source->elements[i];
-			const auto name = is_supported(context, layer, i) && layer.image ? material::use_flare(layer.image) : "";
+			const auto name = is_supported(context, layer, i) ? material::use_flare(layer.image) : "";
 			if (name.empty())
 			{
 				continue;

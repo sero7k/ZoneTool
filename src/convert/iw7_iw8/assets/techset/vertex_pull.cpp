@@ -456,9 +456,29 @@ namespace zonetool::iw7::converter::iw8::techset::native
 			emit_world_origin(a, temps);
 		}
 
+		void emit_dynamic_color(alys::shader::assembler& a, const pull_temps& temps, const std::uint32_t vertex_id, const model_draws draws)
+		{
+			const auto scratch = asm_::r(temps.scratch);
+			const auto id = asm_::v(vertex_id).select("x");
+
+			a.ushr(scratch.select("x"), id, dxbc::uint_literal(16));
+			a.imad(scratch.select("x"), scratch.select("x"), dxbc::uint_literal(4), dxbc::uint_literal(draws + MODEL_DRAWS_COLOR_PAGES));
+			a.ld_raw(scratch.select("x"), scratch.select("x"), asm_::t(IW8_TEXTURE_SMODEL_DRAWS).select("x"));
+			a.ubfe(scratch.select("y"), dxbc::uint_literal(8), dxbc::uint_literal(8), id);
+			a.iadd(scratch.select("x"), scratch.select("x"), scratch.select("y"));
+			a.ishl(scratch.select("x"), scratch.select("x"), dxbc::uint_literal(2));
+			a.ld_raw(scratch.select("x"), scratch.select("x"), asm_::t(IW8_TEXTURE_SMODEL_COLOR_OFFSETS).select("x"));
+			a.ishl(scratch.select("x"), scratch.select("x"), dxbc::uint_literal(10));
+			a.and_(scratch.select("y"), id, dxbc::uint_literal(0xFF));
+			a.ishl(scratch.select("y"), scratch.select("y"), dxbc::uint_literal(2));
+			a.iadd(scratch.select("x"), scratch.select("x"), scratch.select("y"));
+			a.ld_raw(asm_::r(temps.color).select("x"), scratch.select("x"), asm_::t(IW8_TEXTURE_SMODEL_COLORS).select("x"));
+			emit_unorm_bytes(a, temps.color);
+		}
+
 		void emit_dynamic_data(alys::shader::assembler& a, const pull_temps& temps)
 		{
-			a.mov(asm_::r(temps.color).select("xyzw"), to_literal(1.0f)); // TODO: IW8 has no vertex color for dynamic models
+			a.mov(asm_::r(temps.color).select("xyzw"), to_literal(1.0f));
 			a.mov(asm_::r(temps.probe_indices).select("xyzw"), to_literal(0u));
 			a.mov(asm_::r(temps.probe_weights).select("xyzw"), asm_::l(1.0f, 0.0f, 0.0f, 0.0f));
 			a.mov(asm_::r(temps.probe_params).select("xyzw"), dxbc::uint_literals(0, 0, 4, std::bit_cast<std::uint32_t>(1.0f)));
@@ -1321,6 +1341,8 @@ namespace zonetool::iw7::converter::iw8::techset::native
 					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SMODEL_DRAWS));
 					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SMODEL_VERTICES));
 					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SMODEL_CLUSTERS));
+					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SMODEL_COLORS));
+					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SMODEL_COLOR_OFFSETS));
 					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_SKINNED_VERTICES));
 					a.dcl_resource_raw(asm_::t(IW8_TEXTURE_PREVIOUS_POSITIONS));
 					declare_light_grid(a);
@@ -1405,10 +1427,12 @@ namespace zonetool::iw7::converter::iw8::techset::native
 		flatten_displacement(stage);
 		auto& instructions = stage.instructions();
 		auto& inputs = stage.program.get_signatures()[alys::shader::chunk_isgn];
+		auto colored = false;
 		for (const auto& element : inputs)
 		{
 			if (element.rw_mask)
 			{
+				colored |= type == geometry::dynamic_model && element.name == "COLOR" && !element.semantic_index;
 				replace_input(instructions, element.register_, find_input_temp(element, type, decl, temps));
 			}
 		}
@@ -1442,6 +1466,10 @@ namespace zonetool::iw7::converter::iw8::techset::native
 				emit_dynamic_vertex(a, temps, 0, draws);
 				emit_dynamic_matrix(a, temps, motion);
 				emit_dynamic_data(a, temps);
+				if (colored)
+				{
+					emit_dynamic_color(a, temps, 0, draws);
+				}
 			}
 			else if (type == geometry::glass_piece)
 			{

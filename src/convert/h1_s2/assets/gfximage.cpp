@@ -554,6 +554,39 @@ namespace zonetool::h1::converter::s2::gfximage
 		}
 	}
 
+	void dump_clut(Clut* asset)
+	{
+		if (!asset || !asset->name || !asset->pixels)
+		{
+			return;
+		}
+
+		constexpr auto side = 32u;
+		const auto texels = static_cast<std::size_t>(asset->width) * asset->height * asset->depth;
+		if (texels != side * side * side)
+		{
+			ZONETOOL_WARNING("Clut \"%s\" has %zu texels (expected %u), skipping", asset->name, texels, side * side * side);
+			return;
+		}
+
+		utils::memory::allocator allocator;
+		zonetool::s2::Clut clut{};
+		clut.width = side;
+		clut.height = side;
+		clut.depth = side;
+		clut.data = reinterpret_cast<char*>(asset->pixels);
+		clut.unk_0x18 = 1;
+		clut.imageWidth = side;
+		clut.imageHeight = side;
+		clut.imageDepth = side;
+		clut.image = make_stub<zonetool::s2::GfxImage>("hdrclut_clut_identity", allocator);
+		clut.name = asset->name;
+
+		zonetool::s2::clut::dump(&clut);
+		add_csv_row("image", "hdrclut_clut_identity", true);
+		add_csv_row("clut", asset->name);
+	}
+
 	std::optional<std::string> dump_used(const std::string& name)
 	{
 		if (dumped_images.contains(clean_name(name)))

@@ -7,11 +7,24 @@
 
 namespace zonetool::iw7::converter::h1::xanim_retarget
 {
+	using namespace zonetool::bone_rig;
+
+	struct arm_rigs
+	{
+		skeleton iw7;
+		skeleton h1;
+		std::unordered_map<std::string, std::string> h1_to_iw7;
+		std::vector<bool> h1_arm_bones;
+		std::vector<bool> iw7_body_bones;
+		int iw7_body;
+		int iw7_gun;
+		int h1_body;
+		int h1_weapon;
+	};
+
 	namespace
 	{
 		namespace cs = zonetool::cast;
-
-		using namespace zonetool::bone_rig;
 
 		constexpr std::array sides{"le", "ri"};
 		constexpr std::array fingers{"index", "mid", "ring", "pinky", "thumb"};
@@ -19,20 +32,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 		constexpr auto h1_first_finger_joint = 0;
 		constexpr auto iw7_first_finger_joint = 1;
 
-		struct arm_rigs
-		{
-			skeleton iw7;
-			skeleton h1;
-			std::unordered_map<std::string, std::string> h1_to_iw7;
-			std::vector<bool> h1_arm_bones;
-			std::vector<bool> iw7_body_bones;
-			int iw7_body;
-			int iw7_gun;
-			int h1_body;
-			int h1_weapon;
-		};
-
-		std::optional<arm_rigs> loaded_rigs;
+		std::shared_ptr<const arm_rigs> loaded_rigs;
 		bool rigs_attempted = false;
 
 		std::string finger_bone(const char* finger, const char* side, const int joint)
@@ -45,7 +45,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 			return name.find("twist") != std::string::npos;
 		}
 
-		std::unordered_map<std::string, std::string> build_bone_map(const skeleton& iw7, const skeleton& h1)
+		std::unordered_map<std::string, std::string> build_bone_map(const skeleton& iw7, const skeleton& h1, const source_bones& bones)
 		{
 			std::unordered_map<std::string, std::string> map;
 			for (const auto* side : sides)
@@ -55,8 +55,8 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 					map.emplace(side_bone(joint, side), side_bone(joint, side));
 				}
 
-				map.emplace(side_bone("pinkypalm", side), finger_bone("metapinky", side, iw7_first_finger_joint));
-				map.emplace(side_bone("ringpalm", side), finger_bone("metaring", side, iw7_first_finger_joint));
+				map.emplace(side_bone("pinkypalm", side), bones.palm("pinky", side));
+				map.emplace(side_bone("ringpalm", side), bones.palm("ring", side));
 				for (const auto* finger : fingers)
 				{
 					for (auto joint = 0; joint < 3; joint++)
@@ -176,9 +176,9 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 			return arm_bones;
 		}
 
-		std::vector<bool> find_iw7_body_bones(const skeleton& iw7)
+		std::vector<bool> find_iw7_body_bones(const skeleton& iw7, const char* arms_root)
 		{
-			const auto root = iw7.find("j_mainroot");
+			const auto root = iw7.find(arms_root);
 			std::vector<bool> body_bones;
 			for (auto i = 0u; i < iw7.names.size(); i++)
 			{
@@ -206,39 +206,21 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 			return rig;
 		}
 
-		std::optional<arm_rigs> load_rigs()
+		std::string iw7_palm_bone(const char* finger, const char* side)
+		{
+			return finger_bone(std::format("meta{}", finger).data(), side, iw7_first_finger_joint);
+		}
+
+		std::shared_ptr<const arm_rigs> load_rigs()
 		{
 			const auto* iw7_model = db_find_x_asset_header_safe(ASSET_TYPE_XMODEL, "viewmodel_base_viewhands_iw7").model;
-			auto iw7 = load_skeleton<XModel, DObjAnimMat>(iw7_model);
-			auto h1 = load_h1_rig();
-			if (!iw7 || !h1 || !iw7->has("j_mainroot") || !iw7->has(body_tag) || !h1->has(body_tag) || !h1->has("tag_weapon") || !iw7->has("tag_weapon") || !iw7->has("j_gun"))
+			auto rigs = make_rigs(load_skeleton<XModel, DObjAnimMat>(iw7_model), {"j_mainroot", "j_gun", iw7_palm_bone});
+			if (!rigs)
 			{
-				ZONETOOL_WARNING("the iw7 \"viewmodel_base_viewhands_iw7\" or h1 \"viewmodel_base_viewhands\" arm rig is not loaded, viewmodel anims keep the iw7 arm bones");
-				return {};
+				ZONETOOL_WARNING("the iw7 \"viewmodel_base_viewhands_iw7\" or h1 \"viewmodel_base_viewhands\" arm rig is not loaded or has another bind pose, viewmodel anims keep the iw7 arm bones");
 			}
 
-			arm_rigs result{.iw7 = std::move(*iw7), .h1 = std::move(*h1)};
-			result.iw7_body = result.iw7.find(body_tag);
-			result.iw7_gun = result.iw7.find("j_gun");
-			result.h1_body = result.h1.find(body_tag);
-			result.h1_weapon = result.h1.find("tag_weapon");
-			result.h1_to_iw7 = build_bone_map(result.iw7, result.h1);
-
-			std::unordered_map<std::string, std::string> h1_to_h1;
-			for (const auto& h1_name : result.h1_to_iw7 | std::views::keys)
-			{
-				h1_to_h1.emplace(h1_name, h1_name);
-			}
-
-			if (!compute_anatomy(result.iw7, result.h1_to_iw7) || !compute_anatomy(result.h1, h1_to_h1))
-			{
-				ZONETOOL_WARNING("the iw7 and h1 arm rigs do not have the expected arm and finger bind poses, viewmodel anims keep the iw7 arm bones");
-				return {};
-			}
-
-			result.h1_arm_bones = find_h1_arm_bones(result.h1);
-			result.iw7_body_bones = find_iw7_body_bones(result.iw7);
-			return result;
+			return rigs;
 		}
 
 		const arm_rigs* get_rigs()
@@ -249,7 +231,7 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 				loaded_rigs = load_rigs();
 			}
 
-			return loaded_rigs ? &*loaded_rigs : nullptr;
+			return loaded_rigs.get();
 		}
 
 		class arm_solver
@@ -531,53 +513,84 @@ namespace zonetool::iw7::converter::h1::xanim_retarget
 
 			return false;
 		}
+	}
 
-		std::vector<xanim_tracks::bone_track> retarget_tracks(const std::vector<xanim_tracks::bone_track>& tracks,
-			const std::unordered_map<std::string, bone_keys>& keys, const arm_rigs& rigs, const std::uint32_t last_frame)
+	std::shared_ptr<const arm_rigs> make_rigs(std::optional<skeleton> source, const source_bones& bones)
+	{
+		auto h1 = load_h1_rig();
+		if (!source || !h1 || !source->has(bones.arms_root) || !source->has(body_tag) || !h1->has(body_tag) || !h1->has("tag_weapon") || !source->has("tag_weapon") || !source->has(bones.gun))
 		{
-			const auto& h1 = rigs.h1;
-			const auto written = [&](const int bone)
-			{
-				return rigs.h1_arm_bones[bone] || bone == rigs.h1_body || bone == rigs.h1_weapon;
-			};
-
-			const auto replaced = [&](const std::string& name)
-			{
-				const auto h1_bone = h1.find(name);
-				const auto iw7_bone = rigs.iw7.find(name);
-				return (h1_bone >= 0 && written(h1_bone)) || (iw7_bone >= 0 && rigs.iw7_body_bones[iw7_bone]) || iw7_bone == rigs.iw7_gun;
-			};
-
-			std::vector<xanim_tracks::bone_track> result;
-			std::ranges::copy_if(tracks, std::back_inserter(result), [&](const xanim_tracks::bone_track& track)
-			{
-				return !replaced(track.name);
-			});
-
-			arm_solver solver(rigs, keys);
-			std::vector<std::vector<transform>> poses;
-			for (auto frame = 0u; frame <= last_frame; frame++)
-			{
-				poses.emplace_back(solver.solve(frame));
-			}
-
-			for (auto bone = 0; bone < static_cast<int>(h1.names.size()); bone++)
-			{
-				if (!written(bone))
-				{
-					continue;
-				}
-
-				auto& track = result.emplace_back(xanim_tracks::bone_track{.name = h1.names[bone]});
-				for (auto frame = 0u; frame < poses.size(); frame++)
-				{
-					track.rotation.emplace_back(frame, poses[frame][bone].rotation);
-					track.translation.emplace_back(frame, poses[frame][bone].position);
-				}
-			}
-
-			return result;
+			return nullptr;
 		}
+
+		auto result = std::make_shared<arm_rigs>(arm_rigs{.iw7 = std::move(*source), .h1 = std::move(*h1)});
+		result->iw7_body = result->iw7.find(body_tag);
+		result->iw7_gun = result->iw7.find(bones.gun);
+		result->h1_body = result->h1.find(body_tag);
+		result->h1_weapon = result->h1.find("tag_weapon");
+		result->h1_to_iw7 = build_bone_map(result->iw7, result->h1, bones);
+
+		std::unordered_map<std::string, std::string> h1_to_h1;
+		for (const auto& h1_name : result->h1_to_iw7 | std::views::keys)
+		{
+			h1_to_h1.emplace(h1_name, h1_name);
+		}
+
+		if (!compute_anatomy(result->iw7, result->h1_to_iw7) || !compute_anatomy(result->h1, h1_to_h1))
+		{
+			return nullptr;
+		}
+
+		result->h1_arm_bones = find_h1_arm_bones(result->h1);
+		result->iw7_body_bones = find_iw7_body_bones(result->iw7, bones.arms_root);
+		return result;
+	}
+
+	std::vector<xanim_tracks::bone_track> retarget_tracks(const std::vector<xanim_tracks::bone_track>& tracks,
+		const std::unordered_map<std::string, bone_keys>& keys, const arm_rigs& rigs, const std::uint32_t last_frame)
+	{
+		const auto& h1 = rigs.h1;
+		const auto written = [&](const int bone)
+		{
+			return rigs.h1_arm_bones[bone] || bone == rigs.h1_body || bone == rigs.h1_weapon;
+		};
+
+		const auto replaced = [&](const std::string& name)
+		{
+			const auto h1_bone = h1.find(name);
+			const auto iw7_bone = rigs.iw7.find(name);
+			return (h1_bone >= 0 && written(h1_bone)) || (iw7_bone >= 0 && rigs.iw7_body_bones[iw7_bone]) || iw7_bone == rigs.iw7_gun;
+		};
+
+		std::vector<xanim_tracks::bone_track> result;
+		std::ranges::copy_if(tracks, std::back_inserter(result), [&](const xanim_tracks::bone_track& track)
+		{
+			return !replaced(track.name);
+		});
+
+		arm_solver solver(rigs, keys);
+		std::vector<std::vector<transform>> poses;
+		for (auto frame = 0u; frame <= last_frame; frame++)
+		{
+			poses.emplace_back(solver.solve(frame));
+		}
+
+		for (auto bone = 0; bone < static_cast<int>(h1.names.size()); bone++)
+		{
+			if (!written(bone))
+			{
+				continue;
+			}
+
+			auto& track = result.emplace_back(xanim_tracks::bone_track{.name = h1.names[bone]});
+			for (auto frame = 0u; frame < poses.size(); frame++)
+			{
+				track.rotation.emplace_back(frame, poses[frame][bone].rotation);
+				track.translation.emplace_back(frame, poses[frame][bone].position);
+			}
+		}
+
+		return result;
 	}
 
 	bool bake(const layered_anim& source, zonetool::h1::XAnimParts* parts, utils::memory::allocator& allocator)

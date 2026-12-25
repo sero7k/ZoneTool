@@ -1025,6 +1025,7 @@ namespace zonetool::iw7::converter::iw8::mapents
 				const auto& source = *clutter[i];
 				auto& def = list->dynEntDefList[0][i];
 				const auto body_count = xmodel::dynamic_body_count(source.baseModel);
+				const auto part_count = xmodel::rigid_part_count(source.baseModel);
 
 				auto* model = allocator.allocate<target::XModel>();
 				model->name = source.baseModel->name;
@@ -1033,9 +1034,9 @@ namespace zonetool::iw7::converter::iw8::mapents
 				def.type = target::DYNENT_TYPE_CLUTTER;
 				def.clientId[0] = 0xFFFF;
 				def.clientId[1] = 0xFFFF;
-				def.physicsAssetRigidBodiesCount = static_cast<char>(std::max<std::size_t>(body_count, 1));
+				def.physicsAssetRigidBodiesCount = static_cast<char>(std::max(body_count, part_count));
 				def.spawnActive = source.spawnActive;
-				def.noPhysics = source.noPhysics || !body_count;
+				def.noPhysics = source.noPhysics;
 				def.distantShadows = source.distantShadows;
 				def.noSpotShadows = source.noSpotShadows;
 				def.collisionFlags = 2;
@@ -1043,6 +1044,10 @@ namespace zonetool::iw7::converter::iw8::mapents
 				if (!body_count)
 				{
 					ZONETOOL_WARNING("dynent \"%s\": physics asset is not converted, the dynent is static", model->name);
+				}
+				else if (part_count > body_count)
+				{
+					ZONETOOL_WARNING("dynent \"%s\": %zu model parts for %zu physics bodies", model->name, part_count, body_count);
 				}
 
 				converted->dynEntMaxPosePartCount = std::max(converted->dynEntMaxPosePartCount, def.physicsAssetRigidBodiesCount);

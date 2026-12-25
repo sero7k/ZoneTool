@@ -126,6 +126,11 @@ namespace zonetool::iw7::converter::iw8::techset::native
 				return true;
 			});
 
+			std::erase_if(stage.instructions(), [&](const instruction_t& instruction)
+			{
+				return dxbc::is_declaration(instruction) && !instruction.operands.empty() && dxbc::is_resource(instruction.operands[0], *slot);
+			});
+
 			std::erase_if(stage.source_args, [&](const source_arg& entry)
 			{
 				return entry.arg.type == MTL_ARG_CODE_TEXTURE && entry.arg.u.codeSampler == static_cast<std::uint32_t>(source);
@@ -509,7 +514,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 				{
 					auto sample = instruction;
 					sample.operands[0] = value.select("x").mask();
-					sample.operands[2] = asm_::t(IW8_TEXTURE_AMBIENT_OCCLUSION).select("xyzw");
+					sample.operands[2] = asm_::t(IW8_TEXTURE_AMBIENT_OCCLUSION).select("xyzw").swz();
 					a(sample);
 					a.mul_sat(value.select("x"), value.select("x"), occlusion.select("y"));
 					a.add(value.select("x"), value.select("x"), asm_::l(-1.0f));
@@ -531,7 +536,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 				{
 					auto sample = instruction;
 					sample.operands[0] = value.select("x").mask();
-					sample.operands[2] = asm_::t(IW8_TEXTURE_VOLUMETRIC_EXTINCTION).select("xyzw");
+					sample.operands[2] = asm_::t(IW8_TEXTURE_VOLUMETRIC_EXTINCTION).select("xyzw").swz();
 					emit_volumetric_coords(a, sample, temps);
 					a(sample);
 					a.mov(instruction.operands[0], value.select("xxxx"));
@@ -550,7 +555,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 				auto sample = instruction;
 				sample.operands[0] = value.select("x").mask();
-				sample.operands[2] = asm_::t(IW8_TEXTURE_SUN_SHADOW_MASK).select("xyzw");
+				sample.operands[2] = asm_::t(IW8_TEXTURE_SUN_SHADOW_MASK).select("xyzw").swz();
 				a(sample);
 				a.mul(scratch.select("xy"), position.select("xyxx"), constant_operand({IW8_BUFFER_STABLE, STABLE_ROW_RESOLUTION_SCALE}).select("xxxx"));
 				a.ftou(scratch.select("xy"), scratch.select("xyxx"));
@@ -576,7 +581,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 			}
 		}
 
-		void convert_scene_images(shader_stage& stage, const pixel_temps& temps)
+		void convert_scene_images(shader_stage& stage, const pixel_temps& temps, const bool previous_frame)
 		{
 			const auto value = asm_::r(temps.value);
 			const auto coord = asm_::r(temps.coord);
@@ -623,9 +628,13 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 				auto sample = instruction;
 				sample.operands[0] = value.select("xyzw").mask();
-				sample.operands[2] = asm_::t(scene ? LOCAL_SLOT_SCENE_COLOR : LOCAL_SLOT_EFFECT_LIGHTMAP).select("xyzw");
+				sample.operands[2] = asm_::t(scene ? LOCAL_SLOT_SCENE_COLOR : LOCAL_SLOT_EFFECT_LIGHTMAP).select("xyzw").swz();
 				a(sample);
-				if (scene)
+				if (scene && previous_frame)
+				{
+					a.mul(value.select("xyz"), value.select("xyzx"), exposure.select("wwww"));
+				}
+				else if (scene)
 				{
 					a.div(value.select("xyz"), value.select("xyzx"), exposure.select("xxxx"));
 				}
@@ -853,11 +862,6 @@ namespace zonetool::iw7::converter::iw8::techset::native
 		replace_texture_with_constant(stage, TEXTURE_SRC_CODE_SUN_TRANSMITTANCE, 1.0f);
 		replace_texture_with_constant(stage, TEXTURE_SRC_CODE_SUN_EXTINCTION, 0.0f);
 		replace_texture_with_constant(stage, TEXTURE_SRC_CODE_SUN_HEIGHTFIELD, 0.0f);
-		if (!options.fogged)
-		{
-			replace_texture_with_constant(stage, TEXTURE_SRC_CODE_RESOLVED_SCENE, 0.0f);
-		}
-
 		replace_texture_with_constant(stage, TEXTURE_SRC_CODE_DUST_COLOR, 0.0f);
 		replace_texture_with_constant(stage, TEXTURE_SRC_CODE_DUST_NORMAL, 0.5f);
 		if (!options.fogged)
@@ -887,7 +891,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 		bind_textures(stage, sampler_states, {});
 		const auto first = add_temps(stage.instructions(), 5);
-		convert_scene_images(stage, {first, first + 1, first + 2, first + 3, first + 4});
+		convert_scene_images(stage, {first, first + 1, first + 2, first + 3, first + 4}, false);
 		declare_resources(stage);
 	}
 
@@ -900,7 +904,7 @@ namespace zonetool::iw7::converter::iw8::techset::native
 		convert_lights(stage, temps);
 		convert_spot_shadows(stage, temps);
 		convert_screen_images(stage, temps);
-		convert_scene_images(stage, temps);
+		convert_scene_images(stage, temps, !options.fogged);
 		if (options.lightmapped)
 		{
 			convert_lightmaps(stage, temps);
@@ -908,6 +912,96 @@ namespace zonetool::iw7::converter::iw8::techset::native
 
 		convert_reflection_probes(stage, temps);
 		declare_resources(stage);
+	}
+
+	std::optional<std::uint32_t> add_atmosphere(shader_stage& stage)
+	{
+		if (!find_code_constant(stage, CONST_SRC_CODE_FOG) && !find_code_constant(stage, CONST_SRC_CODE_FOG_SUN_CONSTS))
+		{
+			return {};
+		}
+
+		const auto first = add_temps(stage.instructions(), 4);
+		const auto result = asm_::r(first); // color, transmittance
+		const auto state = asm_::r(first + 1); // enabled, distance, optical depth, sun cosine
+		const auto view = asm_::r(first + 2);
+		const auto phase = asm_::r(first + 3);
+		const auto scene = [](const std::uint32_t row)
+		{
+			return constant_operand({IW8_BUFFER_SCENE, row});
+		};
+
+		require_position(stage);
+		const auto position = asm_::v(dxbc::find_signature_element(stage.program, alys::shader::chunk_isgn, [](const dxbc::signature_element& entry)
+		{
+			return entry.name == "SV_POSITION";
+		}, "SV_POSITION").register_);
+
+		stage.declare([](auto& a)
+		{
+			a.dcl_resource(asm_::t(IW8_TEXTURE_FOG_FALLOFF), asm_::texture1d, dxbc::float4_type);
+		});
+
+		stage.add_prologue([&](auto& a)
+		{
+			a.ge(state.select("x"), scene(SCENE_ROW_FOG_SUN_FADE).select("z"), asm_::l(-0.5f));
+
+			a.mul(view.select("xy"), position.select("xyxx"), constant_operand({IW8_BUFFER_STABLE, STABLE_ROW_RESOLUTION_SCALE}).select("xxxx"));
+			a.mul(view.select("xy"), view.select("xyxx"), constant_operand({IW8_BUFFER_STABLE, STABLE_ROW_RENDER_TARGET_SIZE}).select("zwzz"));
+			a.mad(view.select("xy"), view.select("xyxx"), asm_::l(-2.0f, -2.0f, 0.0f, 0.0f), asm_::l(1.0f, 1.0f, 0.0f, 0.0f));
+			a.mul(phase.select("xyz"), view.select("yyyy"), scene(SCENE_ROW_FRUSTUM + 1).select("xyzx"));
+			a.mad(phase.select("xyz"), view.select("xxxx"), scene(SCENE_ROW_FRUSTUM).select("xyzx"), phase.select("xyzx"));
+			a.add(phase.select("xyz"), phase.select("xyzx"), scene(SCENE_ROW_FRUSTUM + 2).select("xyzx"));
+			a.mul(view.select("xyz"), phase.select("xyzx"), position.select("wwww"));
+
+			a.dp3(view.select("w"), view.select("xyzx"), view.select("xyzx"));
+			a.sqrt(view.select("w"), view.select("w"));
+			a.dp3(state.select("w"), view.select("xyzx"), scene(SCENE_ROW_FOG_SUN_DIRECTION).select("xyzx"));
+			a.div(state.select("w"), state.select("w"), view.select("w"));
+
+			a.add(state.select("y"), view.select("w"), scene(SCENE_ROW_FOG_SUN_DIRECTION).select("w"));
+			a.mul_sat(state.select("y"), state.select("y"), scene(SCENE_ROW_FOG_SUN_FADE).select("w"));
+			a.add(state.select("z"), state.select("y").neg(), asm_::l(2.0f));
+			a.mul(state.select("z"), state.select("y"), state.select("z"));
+			a.mad(state.select("z"), state.select("z"), asm_::l(254.0f / 256.0f), asm_::l(1.0f / 256.0f));
+			a.set_resource_dimension(asm_::texture1d);
+			a.set_resource_return_type(asm_::t_float, asm_::t_float, asm_::t_float, asm_::t_float);
+			a.sample_l_indexable(state.select("z"), state.select("zzzz"), asm_::t(IW8_TEXTURE_FOG_FALLOFF).select("yzxw"), asm_::s(IW8_SAMPLER_BILINEAR_CLAMP), asm_::l(0.0f));
+			a.add(state.select("y"), state.select("y"), state.select("z").neg());
+			a.max(state.select("y"), state.select("y"), asm_::l(0.0f));
+
+			a.mul(view.select("x"), view.select("z"), scene(SCENE_ROW_FOG_DENSITY).select("w"));
+			a.lt(view.select("y"), asm_::l(0.000001f), view.select("x").abs());
+			a.mul(view.select("z"), view.select("x"), asm_::l(-1.442695f));
+			a.exp(view.select("z"), view.select("z"));
+			a.add(view.select("z"), view.select("z").neg(), asm_::l(1.0f));
+			a.div(view.select("z"), view.select("z"), view.select("x"));
+			a.movc(view.select("z"), view.select("y"), view.select("z"), asm_::l(1.0f));
+			a.mad(view.select("z"), view.select("z"), scene(SCENE_ROW_FOG_COLOR).select("w"), scene(SCENE_ROW_FOG_HEIGHT).select("w"));
+			a.mul(state.select("z"), state.select("y"), view.select("z"));
+
+			a.mul(view.select("xyz"), state.select("zzzz"), scene(SCENE_ROW_FOG_DENSITY).select("xyzx").neg());
+			a.exp(view.select("xyz"), view.select("xyzx"));
+
+			a.mad(phase.select("x"), state.select("w"), state.select("w"), asm_::l(1.0f));
+			a.mul(phase.select("x"), phase.select("x"), asm_::l(0.059683f));
+			a.mad(phase.select("y"), scene(SCENE_ROW_FOG_SUN_COLOR).select("w").neg(), state.select("w"), asm_::l(1.0f));
+			a.mul(phase.select("y"), phase.select("y"), phase.select("y"));
+			a.mad(phase.select("z"), scene(SCENE_ROW_FOG_SUN_COLOR).select("w").neg(), scene(SCENE_ROW_FOG_SUN_COLOR).select("w"), asm_::l(1.0f));
+			a.mul(phase.select("z"), phase.select("z"), asm_::l(0.079577f));
+			a.div(phase.select("y"), phase.select("z"), phase.select("y"));
+			a.mul(result.select("xyz"), phase.select("yyyy"), scene(SCENE_ROW_FOG_SUN_COLOR).select("xyzx"));
+			a.mad(result.select("xyz"), scene(SCENE_ROW_FOG_COLOR).select("xyzx"), phase.select("xxxx"), result.select("xyzx"));
+
+			a.dp3(result.select("w"), view.select("xyzx"), asm_::l(1.0f / 3.0f, 1.0f / 3.0f, 1.0f / 3.0f, 0.0f)); // IW7 has one transmittance
+			a.add(view.select("xyz"), view.select("xyzx").neg(), asm_::l(1.0f, 1.0f, 1.0f, 0.0f));
+			a.mul(result.select("xyz"), result.select("xyzx"), view.select("xyzx"));
+			a.add(view.select("w"), result.select("w").neg(), asm_::l(1.0f));
+			a.max(view.select("w"), view.select("w"), asm_::l(0.00001f));
+			a.div(result.select("xyz"), result.select("xyzx"), view.select("wwww"));
+		});
+
+		return first;
 	}
 
 	void append_multiply_pass(shader_stage& stage, const shader_stage& multiply)

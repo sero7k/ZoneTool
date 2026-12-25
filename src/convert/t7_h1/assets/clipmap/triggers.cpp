@@ -121,7 +121,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		const auto classes = brush_model_classes(source);
 		for (auto model = 1u; model < classes.size(); model++)
 		{
-			if (classes[model] == "info_volume")
+			if (classes[model] == "info_volume" || classes[model] == "undertow_volume")
 			{
 				result.emplace(model, static_cast<unsigned int>(triggers->count + result.size()));
 			}

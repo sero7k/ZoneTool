@@ -64,9 +64,9 @@ namespace zonetool::t7
 				return { buffer->data, buffer->data + buffer->dataSize };
 			}
 			auto data = xpak::read(buffer->xpakEntry.key, buffer->dataSize, true);
-			if (!data.empty() && data.size() < buffer->dataSize)
+			if (!data.empty() && data.size() < buffer->dataSize) // custom maps, the decoders throw when an image is not complete
 			{
-				ZONETOOL_WARNING("%s: xpak entry has %zu of %u bytes", what, data.size(), buffer->dataSize);
+				ZONETOOL_INFO("%s: xpak entry has %zu of %u bytes", what, data.size(), buffer->dataSize);
 			}
 			if (data.empty())
 			{

@@ -143,6 +143,7 @@ games = {
 			dependencies.use(shader_tool, directxtex)
 			gsc_tool.import_engine("iw7")
 			gsc_tool.import_engine("h1")
+			gsc_tool.import_engine("t7")
 		end,
 		t7_iw7 = function()
 			dependencies.includes(shader_tool, directxtex)

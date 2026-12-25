@@ -32,12 +32,19 @@ namespace zonetool::iw7::converter::iw8::techset
 			return rows * 16;
 		}
 
-		bool reads_resolved_scene(const std::vector<target::MaterialShaderArgument>& args)
+		std::uint16_t get_technique_flags(const technique_definition& definition)
 		{
-			return std::ranges::any_of(args, [](const target::MaterialShaderArgument& arg)
+			const auto reads_scene = std::ranges::any_of(definition.args, [](const target::MaterialShaderArgument& arg)
 			{
 				return arg.type == target::MTL_ARG_CODE_TEXTURE && arg.index == iw7_iw8_shader::CODE_TEXTURE_RESOLVED_SCENE;
 			});
+
+			if (!reads_scene)
+			{
+				return 0;
+			}
+
+			return definition.state_bits.blendBits ? target::TECHNIQUE_FLAG_RESOLVED_SCENE : target::TECHNIQUE_FLAG_PREVIOUS_SCENE;
 		}
 
 		std::uint64_t get_pipeline_state_hash(const std::string& technique_name, const std::size_t format_index)
@@ -65,7 +72,7 @@ namespace zonetool::iw7::converter::iw8::techset
 		auto* technique = allocator.allocate<target::MaterialTechnique>();
 		technique->name = allocator.duplicate_string(name);
 		technique->type = definition.type;
-		technique->flags = reads_resolved_scene(definition.args) ? target::TECHNIQUE_FLAG_RESOLVED_SCENE : 0;
+		technique->flags = get_technique_flags(definition);
 		technique->pipelineStateInputLayoutCount = 1;
 
 		std::memset(technique->vertexDeclInputLayout, 0xFF, sizeof(technique->vertexDeclInputLayout));

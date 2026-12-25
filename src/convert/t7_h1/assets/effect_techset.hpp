@@ -24,6 +24,9 @@ namespace zonetool::t7::converter::h1::effect_techset
 		bool dissolve;
 		bool additive;
 		bool reflection;
+		std::uint32_t particles; // of a cloud, 0: all that H1 draws
+		std::uint32_t drawn_particles;
+		bool trail_fade;
 	};
 
 	struct texture
@@ -41,6 +44,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 		std::uint8_t atlas_columns;
 		std::uint8_t atlas_rows;
 		bool frame_blend;
+		bool reversed; // the images hold the frames backwards
 		bool no_depth_test;
 		bool two_sided;
 	};

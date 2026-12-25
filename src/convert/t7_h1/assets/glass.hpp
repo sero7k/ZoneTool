@@ -18,6 +18,7 @@ namespace zonetool::t7::converter::h1::glass
 		std::vector<std::array<float, 3>> points;
 	};
 
+	std::string get_material_name(const Material* material);
 	std::vector<piece_bounds> pieces(const map_source& source);
 	void dump(const map_source& source); // fx_map and glass_map
 }
