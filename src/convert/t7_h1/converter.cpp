@@ -309,8 +309,8 @@ namespace zonetool::convert::t7_h1
 
 		void dump_menu_images()
 		{
-			const auto* names = source::converter::iw7::option("menu_images");
-			for (const auto& name : names ? utils::string::split(names, '+') : std::vector<std::string>{})
+			const auto* image_names = source::converter::iw7::option("menu_images");
+			for (const auto& name : image_names ? utils::string::split(image_names, '+') : std::vector<std::string>{})
 			{
 				const auto* image = stage::find_asset<source::GfxImage>(source::ASSET_TYPE_IMAGE, name.data());
 				const auto written = image ? target::material::use_image(image) : "";
