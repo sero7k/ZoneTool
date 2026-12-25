@@ -61,29 +61,16 @@ namespace zonetool::t7::surface_shader
 			return result;
 		}
 
-		bool is_gbuffer(const MaterialTechnique* technique)
-		{
-			return technique && technique->name && std::string_view(technique->name).ends_with("gbuffer");
-		}
-
-		bool is_lit(const MaterialTechnique* technique)
-		{
-			const std::string_view name = technique && technique->name && technique->stateMap ? technique->name : "";
-			return name.substr(name.find('.') + 1) == "lit";
-		}
-
 		std::optional<gbuffer_shader> find_gbuffer(const MaterialTechniqueSet* techset)
 		{
-			for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
+			const auto* technique = techset ? techset->techniques[TECHNIQUE_GBUFFER] : nullptr;
+			const auto* shader = technique ? technique->drawMethods[0].pixelShader : nullptr;
+			if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
 			{
-				const auto* shader = is_gbuffer(techset->techniques[i]) ? techset->techniques[i]->drawMethods[0].pixelShader : nullptr;
-				if (shader && shader->prog.loadDef.program && shader->prog.loadDef.programSize)
-				{
-					return gbuffer_shader{shader, i};
-				}
+				return {};
 			}
 
-			return {};
+			return gbuffer_shader{shader, TECHNIQUE_GBUFFER};
 		}
 
 		std::string_view get_template(const MaterialTechniqueSet* techset)
@@ -201,25 +188,15 @@ namespace zonetool::t7::surface_shader
 	std::optional<forward_surface> find_forward(const Material* material)
 	{
 		const auto* techset = material ? material->techniqueSet : nullptr;
-		for (auto i = 0u; techset && i < std::size(techset->techniques); i++)
+		const auto* technique = techset ? techset->techniques[TECHNIQUE_LIT] : nullptr;
+		const auto* shader = technique && technique->stateMap ? technique->drawMethods[1].pixelShader : nullptr;
+		if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
 		{
-			const auto* technique = techset->techniques[i];
-			if (!is_lit(technique))
-			{
-				continue;
-			}
-
-			const auto* shader = technique->drawMethods[1].pixelShader;
-			if (!shader || !shader->prog.loadDef.program || !shader->prog.loadDef.programSize)
-			{
-				return {};
-			}
-
-			const auto& blend = technique->stateMap->blend[0];
-			return forward_surface{shader, i, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
-				(techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
+			return {};
 		}
 
-		return {};
+		const auto& blend = technique->stateMap->blend[0];
+		return forward_surface{shader, TECHNIQUE_LIT, blend.rgbOp && blend.rgbDst != D3D11_BLEND_ZERO, blend.rgbOp && blend.rgbDst == D3D11_BLEND_ONE,
+			(techset->renderFlags & TECHSET_FLAG_DECAL) != 0};
 	}
 }

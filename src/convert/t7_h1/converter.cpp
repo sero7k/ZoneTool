@@ -7,6 +7,7 @@
 #include "assets/decal_order.hpp"
 #include "assets/effects.hpp"
 #include "assets/gfxworld.hpp"
+#include "assets/glass.hpp"
 #include "assets/mapents.hpp"
 #include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
@@ -182,7 +183,7 @@ namespace zonetool::convert::t7_h1
 
 			for (const auto* material : stage::glass::materials(map.glasses))
 			{
-				add_material(material, material->name, false);
+				add_material(material, target::glass::get_material_name(material), true);
 			}
 
 			for (const auto* model : stage::map::placed_entity_models(map.map_ents))
