@@ -177,47 +177,15 @@ namespace zonetool::iw7::converter::h1::clipmap
 				}
 			}
 
-			std::ranges::sort(triangles, {}, &collision_triangle::material);
-
-			std::vector<target::XSurface> surfaces;
-			std::vector<target::XModelCollSurf_s> coll_surfaces;
-			box model_bounds;
-			auto contents = 0;
-			for (auto begin = triangles.begin(); begin != triangles.end();)
-			{
-				const auto& material = materials[begin->material];
-				const auto end = std::ranges::upper_bound(begin, triangles.end(), begin->material, {}, &collision_triangle::material);
-				const triangle_span group(begin, end);
-				auto surface_bounds = triangles_bounds(group);
-				surface_bounds.expand(0.5f); // flat surfaces
-				model_bounds.include(surface_bounds);
-				surfaces.push_back(make_surface(group, surface_bounds, allocator));
-
-				auto& coll_surface = coll_surfaces.emplace_back();
-				set_bounds(coll_surface.bounds, surface_bounds);
-				coll_surface.contents = material.contents;
-				coll_surface.surfFlags = material.surface_flags;
-				contents |= material.contents;
-				begin = end;
-			}
-
-			if (surfaces.size() > 0xFF)
-			{
-				throw std::runtime_error(std::format("clipmap: {} has {} surfaces", name, surfaces.size()));
-			}
-
-			auto* surfs = allocator.allocate<target::XModelSurfs>();
-			surfs->name = allocator.duplicate_string(name + "_lod0");
-			surfs->surfs = surfaces.data();
-			surfs->numsurfs = static_cast<unsigned short>(surfaces.size());
-			surfs->partBits[0] = surfaces[0].partBits[0];
-			target::xsurface::dump(surfs);
+			const auto level = dump_collision_level(name + "_lod0", triangles, materials, allocator);
+			const auto surface_count = level.coll_surfs.size();
+			const auto* surfs = level.surfs;
 
 			auto* model = allocator.allocate<target::XModel>();
 			model->name = allocator.duplicate_string(name);
 			model->numBones = 1;
 			model->numRootBones = 1;
-			model->numsurfs = static_cast<unsigned char>(surfaces.size());
+			model->numsurfs = static_cast<unsigned char>(surface_count);
 			model->lodRampType = target::XMODEL_LOD_RAMP_RIGID;
 			model->scale = 1.0f;
 			model->boneNames = allocator.allocate<target::scr_string_t>();
@@ -226,8 +194,8 @@ namespace zonetool::iw7::converter::h1::clipmap
 			model->baseMat = allocator.allocate<target::DObjAnimMat>();
 			model->baseMat->quat[3] = 1.0f;
 			model->baseMat->transWeight = 2.0f;
-			model->materialHandles = allocator.allocate_array<target::Material*>(surfaces.size());
-			std::fill_n(model->materialHandles, surfaces.size(), make_stub<target::Material>("$default", allocator));
+			model->materialHandles = allocator.allocate_array<target::Material*>(surface_count);
+			std::fill_n(model->materialHandles, surface_count, make_stub<target::Material>("$default", allocator));
 
 			model->numLods = 1;
 			model->lodInfo[0].dist = 1000000.0f;
@@ -235,13 +203,13 @@ namespace zonetool::iw7::converter::h1::clipmap
 			model->lodInfo[0].modelSurfs = make_stub<target::XModelSurfs>(surfs->name, allocator);
 			model->lodInfo[0].partBits[0] = surfs->partBits[0];
 
-			model->numCollSurfs = static_cast<unsigned short>(coll_surfaces.size());
-			model->collSurfs = coll_surfaces.data();
-			model->contents = contents;
-			set_bounds(model->bounds, model_bounds);
-			model->radius = length(model_bounds.max - model_bounds.min) * 0.5f;
-			model->invHighMipRadius = allocator.allocate_array<unsigned short>(surfaces.size());
-			std::fill_n(model->invHighMipRadius, surfaces.size(), xmodel::pack_inv_radius(model->radius));
+			model->numCollSurfs = static_cast<unsigned short>(surface_count);
+			model->collSurfs = copy_vector(level.coll_surfs, allocator);
+			model->contents = level.contents;
+			set_bounds(model->bounds, level.bounds);
+			model->radius = length(level.bounds.max - level.bounds.min) * 0.5f;
+			model->invHighMipRadius = allocator.allocate_array<unsigned short>(surface_count);
+			std::fill_n(model->invHighMipRadius, surface_count, xmodel::pack_inv_radius(model->radius));
 			model->boneInfo = allocator.allocate<target::XBoneInfo>();
 			model->boneInfo->bounds = model->bounds;
 			model->boneInfo->radiusSquared = model->radius * model->radius;
@@ -251,6 +219,47 @@ namespace zonetool::iw7::converter::h1::clipmap
 			world_bounds.expand(0.5f);
 			return {name, origin, world_bounds};
 		}
+	}
+
+	collision_level dump_collision_level(const std::string& name, const std::span<collision_triangle> triangles, const std::vector<collision_material>& materials,
+		utils::memory::allocator& allocator)
+	{
+		std::ranges::sort(triangles, {}, &collision_triangle::material);
+
+		std::vector<target::XSurface> surfaces;
+		std::vector<target::XModelCollSurf_s> coll_surfaces;
+		box model_bounds;
+		auto contents = 0;
+		for (auto begin = triangles.begin(); begin != triangles.end();)
+		{
+			const auto& material = materials[begin->material];
+			const auto end = std::ranges::upper_bound(begin, triangles.end(), begin->material, {}, &collision_triangle::material);
+			const triangle_span group(begin, end);
+			auto surface_bounds = triangles_bounds(group);
+			surface_bounds.expand(0.5f); // flat surfaces
+			model_bounds.include(surface_bounds);
+			surfaces.push_back(make_surface(group, surface_bounds, allocator));
+
+			auto& coll_surface = coll_surfaces.emplace_back();
+			set_bounds(coll_surface.bounds, surface_bounds);
+			coll_surface.contents = material.contents;
+			coll_surface.surfFlags = material.surface_flags;
+			contents |= material.contents;
+			begin = end;
+		}
+
+		if (surfaces.size() > 0xFF)
+		{
+			throw std::runtime_error(std::format("clipmap: {} has {} surfaces", name, surfaces.size()));
+		}
+
+		auto* surfs = allocator.allocate<target::XModelSurfs>();
+		surfs->name = allocator.duplicate_string(name);
+		surfs->surfs = copy_vector(surfaces, allocator);
+		surfs->numsurfs = static_cast<unsigned short>(surfaces.size());
+		surfs->partBits[0] = surfaces[0].partBits[0];
+		target::xsurface::dump(surfs);
+		return {surfs, coll_surfaces, model_bounds, contents};
 	}
 
 	std::vector<collision_model> dump_collision_models(const std::string& prefix, std::vector<collision_triangle> triangles,
