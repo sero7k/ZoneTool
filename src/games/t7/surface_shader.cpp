@@ -149,10 +149,10 @@ namespace zonetool::t7::surface_shader
 		volume_decals.clear();
 	}
 
-	bool writes_only_normal(const Material* material)
+	bool writes_no_color(const Material* material)
 	{
 		const auto own = material ? find_gbuffer(material->techniqueSet) : std::nullopt;
-		return own && get_targets(own->shader) == 2;
+		return own && (get_targets(own->shader) & 3) == 2;
 	}
 
 	std::optional<surface> find_scatter_decal(const Material* material)
