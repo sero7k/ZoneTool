@@ -61,6 +61,8 @@ namespace zonetool::t7::converter::h1::mapents
 			"wave_water",
 		};
 
+		const std::unordered_set<std::string> compiler_classes{"shadow_influencer", "sun_shadow_bias", "sun_shadow_quality_hi", "vcolor_box"}; // not in the BO3 exe
+
 		const std::unordered_set<std::string> editor_keys{"_color", "guid"};
 
 		xsk::gsc::h1::context& tokens()
@@ -237,7 +239,7 @@ namespace zonetool::t7::converter::h1::mapents
 				return false;
 			}
 
-			unknown[name] += !ent.is("targetname", "ball_start"); // game_modes
+			unknown[name] += !ent.is("targetname", "ball_start") && !compiler_classes.contains(name); // game_modes
 			if (!ent.get("targetname"))
 			{
 				return false;
@@ -245,6 +247,18 @@ namespace zonetool::t7::converter::h1::mapents
 
 			ent.set("classname", "script_struct");
 			return true;
+		}
+
+		std::string constraint_types(const clipMap_t* clip_map, const DynEntityDef& def)
+		{
+			std::string types;
+			for (const auto index : def.physConstraints)
+			{
+				const auto known = index >= 0 && index < clip_map->num_constraints;
+				types += known ? std::format("{} ", static_cast<int>(clip_map->constraints[index].type)) : "";
+			}
+
+			return types.empty() ? "none" : types;
 		}
 
 		void append_dynents(const clipMap_t* clip_map, std::vector<entity>& output)
@@ -291,6 +305,8 @@ namespace zonetool::t7::converter::h1::mapents
 					ent.set("model", model);
 					ent.set("origin", write_vector(def.pose.origin));
 					ent.set("angles", write_vector(angles));
+					ZONETOOL_INFO("mapents: dynent \"%s\" at %s has no physics: constraint types %s", def.xModel->name, write_vector(def.pose.origin).data(),
+						constraint_types(clip_map, def).data());
 					placed++;
 					breakable += def.destroyFx || def.destroyedxModel ? 1 : 0;
 				}
