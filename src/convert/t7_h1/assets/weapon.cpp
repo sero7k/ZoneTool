@@ -177,6 +177,9 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto last_shot = convert_shot_sounds({def->lastShotSound ? def->lastShotSound : "", def->lastShotSoundPlayer ? def->lastShotSoundPlayer : ""}, gun_shot, values);
 			result->fireLastSound = make_sound(last_shot.world, allocator);
 			result->fireLastSoundPlayer = make_sound(last_shot.player, allocator);
+			const auto decay = convert_shot_sounds({def->loopFireEndSound ? def->loopFireEndSound : "", def->loopFireEndSoundPlayer ? def->loopFireEndSoundPlayer : ""}, gun_shot, values);
+			result->fireStopSound = make_sound(decay.world, allocator); // the client plays it, H1 only for beams (1.4 0x1400B0BA0)
+			result->fireStopSoundPlayer = make_sound(decay.player, allocator);
 #define CONVERT_SOUND(__name__) result->__name__ = convert_sound(def->__name__, allocator);
 			CONVERT_SOUND(emptyFireSound);
 			CONVERT_SOUND(emptyFireSoundPlayer);
