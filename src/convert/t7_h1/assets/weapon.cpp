@@ -127,6 +127,12 @@ namespace zonetool::t7::converter::h1::weapon
 			COPY(fuseTime);
 			COPY(aiFuseTime);
 #undef COPY
+			if (timers.fireDelay >= timers.fireTime)
+			{
+				ZONETOOL_WARNING("Weapon \"%s\" charges %d ms before the shot, H1 fires at once", asset->name, timers.fireDelay);
+				timers.fireDelay = 0;
+			}
+
 			timers.reloadTime = asset->reloadTime;
 			timers.reloadEmptyTime = asset->reloadEmptyTime;
 			timers.altRaiseTime = asset->altRaiseTime;
