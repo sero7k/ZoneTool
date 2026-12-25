@@ -26,7 +26,7 @@ namespace zonetool::t7::converter::h1::thermal
 		constexpr auto body_material = "mo/t7_thermal_body"; // drawn by the client over the players
 		constexpr auto color_map = 0xA0AB1041u;
 		constexpr auto stencil_bit = 0x80u;
-		constexpr auto body_heat = 0.35f; // mean of BO3's character heat maps
+		constexpr auto body_heat = 0.29f; // mean of BO3's cloth heat maps
 
 		enum : std::uint32_t
 		{
