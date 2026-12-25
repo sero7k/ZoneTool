@@ -9,6 +9,7 @@
 
 #include <t7_iw7/probe.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7/surface_shader.hpp>
 
 namespace zonetool::t7::converter::h1::effects
 {
@@ -470,14 +471,14 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				const auto& source = elem->visuals.markArray[i].materials;
 				auto& materials = result.visuals.markArray[i].materials;
-				const auto convert = [&](const Material* mark, const bool model)
+				const auto* world_mark = source[0] && source[1] && !surface_shader::find(source[1]) ? source[0] : source[1]; // no mesh shader of its own
+				const auto convert = [&](const Material* mark, const std::string& name, const bool model)
 				{
-					const auto name = !mark ? "" : model ? iw7::material::get_converted_name(const_cast<Material*>(mark)) : mark->name;
 					return mark ? name_reference<target::Material>(material::use(mark, name, model), context.allocator) : nullptr;
 				};
 
-				materials[0] = convert(source[0], true);
-				materials[1] = convert(source[1], false);
+				materials[0] = convert(source[0], source[0] ? iw7::material::get_converted_name(source[0]) : "", true);
+				materials[1] = convert(world_mark, source[1] ? source[1]->name : "", false);
 				materials[2] = materials[1];
 			}
 
