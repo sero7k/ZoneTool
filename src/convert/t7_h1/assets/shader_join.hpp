@@ -49,6 +49,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
 		std::uint32_t constants_row = 0;
 		bool has_bo3_light = false;
+		bool shares_sampler = false; // H1 has 16
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 

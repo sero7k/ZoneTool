@@ -136,9 +136,10 @@ namespace zonetool::t7::converter::h1::techset
 				}
 			}
 
+			std::set<std::uint32_t> set_samplers;
 			for (const auto& [from, to] : shader.samplers)
 			{
-				if (const auto texture = sampler_textures.find(from); texture != sampler_textures.end())
+				if (const auto texture = sampler_textures.find(from); texture != sampler_textures.end() && set_samplers.insert(to).second)
 				{
 					stable.push_back(make_arg(target::MTL_ARG_MATERIAL_SAMPLER, to, texture->second));
 				}
@@ -175,6 +176,12 @@ namespace zonetool::t7::converter::h1::techset
 			}
 
 			return result;
+		}
+
+		bool is_debug_technique(const std::int32_t index) // shows normals, in no draw list
+		{
+			constexpr auto variant_size = target::TECHNIQUE_INSTANCED_ZPREPASS - target::TECHNIQUE_ZPREPASS;
+			return index % variant_size == target::TECHNIQUE_DEBUG_BUMPMAP;
 		}
 
 		class builder
@@ -223,7 +230,7 @@ namespace zonetool::t7::converter::h1::techset
 				result->name = memory.duplicate_string(this->out_.name);
 				for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 				{
-					if (light->techniques[i])
+					if (light->techniques[i] && !is_debug_technique(i))
 					{
 						result->techniques[i] = this->convert_technique(light->techniques[i], i);
 					}
@@ -374,6 +381,11 @@ namespace zonetool::t7::converter::h1::techset
 						}
 
 						entry->second = this->join(light, slots);
+						if (entry->second->shares_sampler)
+						{
+							ZONETOOL_WARNING("Techset \"%s\": two textures of \"%s\" share a sampler, H1 has 16", this->out_.name.data(), light_name.data());
+						}
+
 						if (!entry->second->has_bo3_light && slots.normal && slots.specular)
 						{
 							ZONETOOL_WARNING("Techset \"%s\": \"%s\" keeps the light of H1", this->out_.name.data(), light_name.data());
