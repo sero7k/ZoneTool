@@ -288,10 +288,16 @@ namespace zonetool::t7
 				const bone_map& bones)
 			{
 				std::vector<std::uint16_t> levels[4];
-				for (auto j = 0u; j < surf->vertCount; j++)
+				const auto level_of = [](const GfxStreamWeight& w)
 				{
-					const auto& w = weights[j];
-					const auto level = (w.WeightVal2 ? 1u : 0u) + (w.WeightVal3 ? 1u : 0u) + (w.WeightVal4 ? 1u : 0u);
+					return (w.WeightVal2 ? 1u : 0u) + (w.WeightVal3 ? 1u : 0u) + (w.WeightVal4 ? 1u : 0u);
+				};
+				const auto source = std::span(weights, surf->vertCount);
+				const auto is_sorted = std::ranges::is_sorted(source, {}, level_of);
+				const auto highest = is_sorted || source.empty() ? 0u : level_of(*std::ranges::max_element(source, {}, level_of));
+				for (const auto& w : source)
+				{
+					const auto level = is_sorted ? level_of(w) : highest; // the levels follow the vertex order
 					const auto v = remapped(bones_of(w), bones);
 					auto& out = levels[level];
 					out.push_back(v.bone[0]);

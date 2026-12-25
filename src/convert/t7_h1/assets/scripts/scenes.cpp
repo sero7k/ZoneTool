@@ -2,6 +2,7 @@
 #include "scenes.hpp"
 #include "../effects/createfx.hpp"
 #include "../mapents.hpp"
+#include "../siege_props.hpp"
 #include "../sound.hpp"
 #include "../xanim.hpp"
 
@@ -277,6 +278,7 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 			}
 		}
 
+		std::ranges::move(siege_props::anims(source), std::back_inserter(result.anims));
 		return result;
 	}
 }

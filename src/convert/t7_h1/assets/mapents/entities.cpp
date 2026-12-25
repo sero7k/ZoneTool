@@ -5,6 +5,7 @@
 #include "../aipaths.hpp"
 #include "../clipmap.hpp"
 #include "../clipmap/dynents.hpp"
+#include "../siege_props.hpp"
 #include "../xanim.hpp"
 #include "../xmodel.hpp"
 #include "../scripts/minimap.hpp"
@@ -109,6 +110,31 @@ namespace zonetool::t7::converter::h1::mapents
 				if (spawn.delay_max > spawn.delay_min)
 				{
 					result.set("script_delay_max", std::format("{:g}", spawn.delay_max));
+				}
+			}
+
+			return models;
+		}
+
+		std::vector<entity> make_waiting_scene_models(const entity& scene) // the scripts of BO3 start them later
+		{
+			std::vector<entity> models;
+			const auto* bundle = scene.get("scriptbundlename");
+			if (!bundle || !scene.is("auto-run", "init"))
+			{
+				return models;
+			}
+
+			for (const auto& spawn : iw7::map::resolve_scriptbundle_scene(*bundle))
+			{
+				if (const auto model = xmodel::use(spawn.model); !model.empty())
+				{
+					ZONETOOL_WARNING("mapents: scene \"%s\" waits for a script of BO3, its model stays still", bundle->data());
+					auto& result = models.emplace_back();
+					result.set("classname", "script_model");
+					result.set("model", model);
+					result.set("origin", scene.get("origin") ? *scene.get("origin") : "0 0 0");
+					result.set("angles", scene.get("angles") ? *scene.get("angles") : "0 0 0");
 				}
 			}
 
@@ -238,6 +264,22 @@ namespace zonetool::t7::converter::h1::mapents
 			}
 		}
 
+		void append_siege_props(const map_source& source, std::vector<entity>& output)
+		{
+			for (const auto& [inst, prop] : siege_props::find(source))
+			{
+				float angles[3]{};
+				AxisToAngles(inst->placement.axis, angles);
+				auto& ent = output.emplace_back();
+				ent.set("classname", "script_model");
+				ent.set("model", xmodel::use(&prop->model, prop->scale));
+				ent.set("targetname", scene_name);
+				ent.set("script_noteworthy", prop->anim);
+				ent.set("origin", write_vector(inst->placement.origin));
+				ent.set("angles", write_vector(angles));
+			}
+		}
+
 		void convert_keys(entity& ent, std::map<std::string, unsigned int>& dropped)
 		{
 			const auto rotation_time = std::ranges::find(ent.keys, "script_float", &iw7::map_entities::key_value::key);
@@ -284,6 +326,7 @@ namespace zonetool::t7::converter::h1::mapents
 			if (ent.is("classname", "scriptbundle_scene"))
 			{
 				std::ranges::move(make_scene_models(ent), std::back_inserter(added));
+				std::ranges::move(make_waiting_scene_models(ent), std::back_inserter(added));
 			}
 			else if (convert_class(ent, volumes) && convert_model(ent, added))
 			{
@@ -297,6 +340,7 @@ namespace zonetool::t7::converter::h1::mapents
 		}
 
 		append_dynents(source.clip_map, added);
+		append_siege_props(source, added);
 		std::ranges::move(added, std::back_inserter(result));
 		game_modes::convert(result, triggers);
 
