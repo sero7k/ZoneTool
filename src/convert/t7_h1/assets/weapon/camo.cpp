@@ -5,6 +5,7 @@
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/material.hpp>
 
+#include <utils/cryptography.hpp>
 #include <utils/string.hpp>
 
 namespace zonetool::t7::converter::h1::camo
@@ -13,17 +14,20 @@ namespace zonetool::t7::converter::h1::camo
 	{
 		namespace stage = zonetool::t7::converter::iw7;
 
-		constexpr auto max_layers = 2u;
-
-		struct layer
+		struct coat
 		{
+			const WeaponCamoMaterial* material;
 			const WeaponCamoBaseMaterial* base;
-			std::uint32_t index;
-			std::string material;
+		};
+
+		struct twin
+		{
+			const Material* below;
+			std::map<std::uint32_t, coat> coats; // by camo set
 		};
 
 		std::unordered_map<const WeaponCamo*, std::vector<xmodel::overlay>> overlays;
-		std::unordered_set<std::string> materials;
+		std::unordered_map<std::string, std::string> materials;
 
 		const Material* find_material(const Material* asset)
 		{
@@ -46,74 +50,140 @@ namespace zonetool::t7::converter::h1::camo
 			return sets;
 		}
 
-		std::vector<layer> find_layers(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets)
+		std::map<std::string, twin> find_twins(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets)
 		{
-			std::vector<layer> layers;
+			std::map<std::string, twin> twins;
 			for (const auto set : sets)
 			{
 				const auto& camo_set = asset->camoSets[set];
-				const auto& first = camo_set.materialSets[0];
-				for (const auto& base : std::span(first.baseMaterials, first.baseMaterialCount))
+				for (const auto& material_set : std::span(camo_set.materialSets, camo_set.materialSetCount))
 				{
-					for (auto i = 0u; base.material && i < std::min(camo_set.materialSetCount, max_layers); i++)
+					for (const auto& base : std::span(material_set.baseMaterials, material_set.baseMaterialCount))
 					{
-						const auto name = stage::material::get_converted_name(base.material) + (i ? std::format("_{}_camo", i + 1) : "_camo");
-						if (!std::ranges::contains(layers, name, &layer::material))
+						if (!base.material)
 						{
-							layers.emplace_back(&base, i, name);
+							continue;
+						}
+
+						auto& entry = twins[stage::material::get_converted_name(base.material)];
+						entry.below = base.material;
+						if (!entry.coats.try_emplace(set, &material_set.materials[0], &base).second) // the game draws material 0 only (0x14115E310)
+						{
+							ZONETOOL_WARNING("Camo \"%s\" set %u covers \"%s\" twice", asset->name, set, base.material->name);
 						}
 					}
 				}
 			}
 
-			std::ranges::stable_sort(layers, {}, &layer::index);
-			return layers;
+			return twins;
 		}
 
-		material::weapon_values get_values(const WeaponCamoMaterial& source, const std::uint32_t mask_channel)
+		material::weapon_values get_values(const WeaponCamoMaterial& source) // 0x141156730
 		{
 			const auto angle = source.rotation * 2.0f * std::numbers::pi_v<float>;
 			const auto cosine = std::cos(angle), sine = std::sin(angle);
-			material::weapon_values values
+			const std::array rows{cosine * source.scale[0], -sine * source.scale[1], sine * source.scale[0], cosine * source.scale[1]};
+			const auto u = source.offset[0] + 0.5f, v = source.offset[1] + 0.5f;
+			return
 			{
-				source.normalBlend, source.glossBlend, 0.0f, 0.0f,
-				0.0f, 0.0f, 0.0f, 0.0f,
-				cosine * source.scale[0], -sine * source.scale[0], source.offset[0], static_cast<float>(source.flags),
-				sine * source.scale[1], cosine * source.scale[1], source.offset[1], 0.0f,
+				source.detailStrength, source.detailScale[0], source.detailScale[1], 0.0f,
+				source.flags & WEAPON_CAMO_BASE_NORMAL ? source.normalBlend : 0.0f, source.flags & WEAPON_CAMO_BASE_GLOSS ? source.glossBlend : 0.0f, 0.0f, 0.0f,
+				1.0f, 0.0f, 0.0f, 0.0f,
+				rows[0], rows[1], rows[0] * u + rows[1] * v - 0.5f, static_cast<float>(source.flags),
+				rows[2], rows[3], rows[2] * u + rows[3] * v - 0.5f, 0.0f,
 			};
-			values[4 + mask_channel] = 1.0f;
-			return values;
 		}
 
-		bool use_material(const WeaponCamoMaterial& source, const layer& below, const std::string& name)
+		GfxImage* find_image(const Material* base, const std::uint16_t usage)
 		{
-			const auto* camo = find_material(source.material);
-			const auto* base = find_material(below.base->material);
-			if (!camo || !base)
+			const auto textures = std::span(base->textureTable, base->textureCount);
+			const auto texture = std::ranges::find_if(textures, [&](const MaterialTextureDef& def) { return def.usage & usage; });
+			return texture == textures.end() ? nullptr : texture->image;
+		}
+
+		std::vector<MaterialTextureDef> get_textures(const Material* camo, const Material* base, const coat& source)
+		{
+			struct replacement
 			{
-				return false;
-			}
+				bool enabled;
+				std::uint16_t usage;
+				GfxImage* image;
+			};
+
+			const auto flags = source.material->flags;
+			const replacement replacements[]
+			{
+				{(flags & WEAPON_CAMO_BASE_NORMAL) != 0, MATERIAL_TEXTURE_CAMO_BASE_NORMAL, find_image(base, MATERIAL_TEXTURE_NORMAL)},
+				{(flags & WEAPON_CAMO_BASE_OCCLUSION) != 0, MATERIAL_TEXTURE_CAMO_BASE_OCCLUSION, find_image(base, MATERIAL_TEXTURE_OCCLUSION)},
+				{(flags & WEAPON_CAMO_BASE_GLOSS) != 0, MATERIAL_TEXTURE_CAMO_BASE_GLOSS, find_image(base, MATERIAL_TEXTURE_GLOSS)},
+				{true, MATERIAL_TEXTURE_CAMO_MASK, source.base->image ? source.base->image : find_image(base, MATERIAL_TEXTURE_CAMO_MASK)},
+				{source.material->image != nullptr, MATERIAL_TEXTURE_CAMO_DETAIL, source.material->image},
+			};
 
 			std::vector<MaterialTextureDef> textures(camo->textureTable, camo->textureTable + camo->textureCount);
-			const std::pair<const char*, const char*> base_textures[]{{"normalBodyMap", "normalMap"}, {"glossBodyMap", "glossMap"}, {"camoMaskMap", "camoMaskMap"}};
-			for (const auto& [slot, texture] : base_textures)
+			for (const auto& [enabled, usage, image] : replacements)
 			{
-				const auto* placeholder = material::find_texture(camo, slot);
-				const auto* replacement = material::find_texture(base, texture);
-				if (placeholder && replacement)
+				for (auto& texture : textures)
 				{
-					textures[placeholder - camo->textureTable].image = replacement->image;
-				}
-
-				if (placeholder && below.base->image && slot == "camoMaskMap"sv)
-				{
-					textures[placeholder - camo->textureTable].image = below.base->image;
+					if (enabled && image && (texture.usage & usage) == usage)
+					{
+						texture.image = image;
+					}
 				}
 			}
 
+			return textures;
+		}
+
+		void use_material(const coat& source, const std::string& name)
+		{
+			const auto* camo = find_material(source.material->material);
+			const auto* base = find_material(source.base->material);
+			if (!camo || !base)
+			{
+				return;
+			}
+
+			auto textures = get_textures(camo, base, source);
 			auto composed = *camo;
 			composed.textureTable = textures.data();
-			return material::use_weapon(&composed, name, get_values(source, below.index));
+			material::use_weapon(&composed, name, get_values(*source.material));
+		}
+
+		std::string get_signature(const twin& source)
+		{
+			std::string signature;
+			for (const auto& [set, coat] : source.coats)
+			{
+				const auto& material = *coat.material;
+				signature += std::format("{}:{}:{}:{}:", set, material.material ? material.material->name : "", material.image ? material.image->name : "", coat.base->image ? coat.base->image->name : "");
+				for (const auto value : get_values(material))
+				{
+					signature += std::format("{:.4f} ", value);
+				}
+			}
+
+			return signature;
+		}
+
+		std::string use_twin(const twin& source, const std::string& name)
+		{
+			const auto signature = get_signature(source);
+			const auto [entry, is_new] = materials.try_emplace(name + signature);
+			if (!is_new)
+			{
+				return entry->second;
+			}
+
+			const auto stem = std::format("{}_{:08x}", name.substr(name.find('/') + 1), utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(signature.data()), signature.size()));
+			entry->second = std::format("m/{}_camo", stem);
+			material::use_invisible(entry->second);
+			for (const auto& [set, coat] : source.coats)
+			{
+				use_material(coat, std::format("m/{}_t7{:02}", stem, set)); // column 10 of the camo row (1.15 0x462B95)
+			}
+
+			return entry->second;
 		}
 	}
 
@@ -131,25 +201,9 @@ namespace zonetool::t7::converter::h1::camo
 			return entry->second;
 		}
 
-		const auto sets = find_sets(asset);
-		for (const auto& below : find_layers(asset, sets))
+		for (const auto& [name, twin] : find_twins(asset, find_sets(asset)))
 		{
-			entry->second.emplace_back(below.base->material, below.material);
-			if (!materials.insert(below.material).second)
-			{
-				continue;
-			}
-
-			material::use_invisible(below.material);
-			for (const auto set : sets)
-			{
-				const auto name = below.material.substr(0, below.material.size() - "_camo"sv.size()) + std::format("_t7{:02}", set); // column 10 of the H1 camo row
-				const auto& camo_set = asset->camoSets[set];
-				if (below.index >= camo_set.materialSetCount || !use_material(camo_set.materialSets[below.index].materials[0], below, name))
-				{
-					material::use_invisible(name);
-				}
-			}
+			entry->second.emplace_back(twin.below, use_twin(twin, name));
 		}
 
 		return entry->second;

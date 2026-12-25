@@ -368,7 +368,7 @@ namespace zonetool::t7::converter::h1::xmodel
 					auto* copy = allocator.allocate<target::XModel>();
 					copy->name = new_asset->name;
 					skeleton::make_root(copy, second_name, allocator);
-					skeleton::attach(new_asset, copy, parent, {}, allocator);
+					skeleton::attach(new_asset, copy, parent, {}, skeleton::shown::always, allocator);
 				}
 			}
 

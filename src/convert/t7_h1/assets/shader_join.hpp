@@ -52,8 +52,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 
-	constexpr std::uint32_t weapon_values_offset = 0xC0;
-	constexpr std::uint32_t weapon_value_rows = 4;
+	constexpr std::uint32_t weapon_values_offset = 0xB0;
+	constexpr std::uint32_t weapon_value_rows = 5;
 	constexpr std::uint32_t code_buffer = 2;
 	constexpr std::uint32_t material_buffer = 3;
 

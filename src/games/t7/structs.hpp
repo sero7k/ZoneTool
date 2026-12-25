@@ -1061,6 +1061,18 @@ namespace zonetool::t7
 		unsigned int hash;
 	};
 
+	enum MaterialTextureUsage
+	{
+		MATERIAL_TEXTURE_NORMAL = 0x2,
+		MATERIAL_TEXTURE_OCCLUSION = 0x4,
+		MATERIAL_TEXTURE_GLOSS = 0x8,
+		MATERIAL_TEXTURE_CAMO_MASK = 0x40,
+		MATERIAL_TEXTURE_CAMO_DETAIL = 0x800,
+		MATERIAL_TEXTURE_CAMO_BASE_NORMAL = 0x1000,
+		MATERIAL_TEXTURE_CAMO_BASE_OCCLUSION = 0x2000,
+		MATERIAL_TEXTURE_CAMO_BASE_GLOSS = 0x4000,
+	};
+
 	struct MaterialTextureDef
 	{
 		GfxImage* image;
@@ -6157,6 +6169,13 @@ namespace zonetool::t7
 		char unknown94[0x4];
 	};
 
+	enum WeaponCamoFlags
+	{
+		WEAPON_CAMO_BASE_NORMAL = 0x2,
+		WEAPON_CAMO_BASE_OCCLUSION = 0x4,
+		WEAPON_CAMO_BASE_GLOSS = 0x8,
+	};
+
 	struct WeaponCamoBaseMaterial
 	{
 		Material* material;
@@ -6175,7 +6194,9 @@ namespace zonetool::t7
 		float glossBlend;
 		float unknown2C;
 		GfxImage* image;
-		char unknown38[0x10];
+		float detailStrength;
+		float detailScale[2];
+		float unknown44;
 	};
 
 	struct WeaponCamoMaterialSet
