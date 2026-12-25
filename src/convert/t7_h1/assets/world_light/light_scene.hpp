@@ -19,6 +19,8 @@ namespace zonetool::t7::converter::h1::world_light
 	class light_scene
 	{
 	public:
+		static constexpr auto world_owner = 0x80000000u;
+
 		explicit light_scene(const map_source& source);
 
 		void diffuse(const vector3& position, std::span<const vector3> normals, std::span<vector3> light) const; // H1 units
@@ -30,6 +32,7 @@ namespace zonetool::t7::converter::h1::world_light
 		const vector3& sun_direction() const;
 		bool sees_sun(const vector3& position, const vector3& normal) const;
 		bool is_blocked(const vector3& from, const vector3& to) const;
+		bool is_shaded(const vector3& position, const std::function<bool(std::uint32_t)>& owner_counts) const; // owner: static model or world_owner | surface
 
 	private:
 		iw7::probe_lighting::evaluator lighting_;

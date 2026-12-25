@@ -1160,6 +1160,18 @@ namespace zonetool::t7
 			});
 		}
 
+		bool sun_blockers::blocked_by(const double from[3], const double to[3], const std::function<bool(std::uint32_t)>& owner_counts) const
+		{
+			const auto& d = *impl_;
+			return d.opaque->blocked(from, to, 1e-7, 1.0, [&](const std::uint32_t triangle, double, double)
+			{
+				return owner_counts(d.opaque_owner[triangle]);
+			}) || d.alpha->blocked(from, to, 1e-7, 1.0, [&](const std::uint32_t triangle, const double u, const double v)
+			{
+				return owner_counts(d.alpha_owner[triangle]) && d.alpha_blocks(triangle, u, v);
+			});
+		}
+
 		std::pair<int, std::uint32_t> sun_blockers::blocker(const double from[3], const double to[3], const std::uint32_t* ignore_model) const
 		{
 			const auto& d = *impl_;

@@ -13,6 +13,7 @@ namespace zonetool::t7
 			~sun_blockers();
 
 			bool blocked(const double from[3], const double to[3], const std::uint32_t* ignore_model = nullptr) const;
+			bool blocked_by(const double from[3], const double to[3], const std::function<bool(std::uint32_t)>& owner_counts) const;
 
 			std::pair<int, std::uint32_t> blocker(const double from[3], const double to[3], const std::uint32_t* ignore_model = nullptr) const;
 
