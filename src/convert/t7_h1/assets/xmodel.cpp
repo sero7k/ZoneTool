@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "xmodel.hpp"
 #include "material.hpp"
+#include "siege_props.hpp"
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
@@ -263,9 +264,12 @@ namespace zonetool::t7::converter::h1::xmodel
 		use_scene_anims(source.map_ents);
 		if (const auto* world = source.gfx_world)
 		{
-			for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+			for (const auto& inst : std::span(world->dpvs.smodelDrawInsts, world->dpvs.smodelCount))
 			{
-				use(world->dpvs.smodelDrawInsts[i].model);
+				if (!siege_props::is_animated(source, inst))
+				{
+					use(inst.model);
+				}
 			}
 		}
 
