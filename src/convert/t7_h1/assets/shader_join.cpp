@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "shader_join.hpp"
+#include "shader_join/back_light.hpp"
 #include "shader_join/dead_code.hpp"
 
 namespace zonetool::t7::converter::h1::shader_join
@@ -245,6 +246,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->result_.constants_rows += (this->options_.exposure ? 1 : 0) + (this->options_.emission || this->options_.falloff ? 1 : 0);
 				this->remove_unused();
 				this->split_pixel_parity();
+				this->take_share_registers();
 				this->write_inputs();
 				this->decode();
 				this->assemble();
@@ -287,6 +289,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t other_temps_ = 0;
 			std::uint32_t other_targets_ = 0;
 			std::uint32_t other_position_ = 0;
+			std::uint32_t shares_ = 0; // of the light in front and behind
 			std::uint32_t end_ = 0;
 
 			std::vector<instruction_t> declarations_;
@@ -926,6 +929,20 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->inputs_code_.mov(this->other_position_, 15, literal(1.5f, 0.5f, 0.0f, 1.0f));
 			}
 
+			bool is_lit_from_behind() const
+			{
+				return this->options_.transmission && (this->options_.targets & 1) && this->slots_.color;
+			}
+
+			void take_share_registers()
+			{
+				if (this->is_lit_from_behind())
+				{
+					this->shares_ = this->end_;
+					this->end_ += 2;
+				}
+			}
+
 			std::optional<std::uint32_t> light_input(const std::string& name, const std::uint32_t index, const std::uint32_t mask)
 			{
 				const auto found = this->light_inputs_.find({name, index});
@@ -1352,10 +1369,16 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 				}
 
-				if (this->options_.transmission) // BO3 lights it from behind, H1 has the light of the front only
+				if (this->options_.transmission)
 				{
 					this->decode_colored_specular(specular);
 					c.add(albedo, 7, reg(albedo, "xyzx"), reg(specular, "xyzx"));
+					if (this->is_lit_from_behind())
+					{
+						c.op(D3D10_SB_OPCODE_MAX, {dest(this->work_, 7), reg(albedo, "xyzx"), literal(1.0f / 1024.0f)});
+						c.op(D3D10_SB_OPCODE_DIV, {dest(this->shares_ + 1, 7), reg(specular, "xyzx"), reg(this->work_, "xyzx")});
+						c.add(this->shares_, 7, negated(this->shares_ + 1, "xyzx"), literal(1.0f));
+					}
 					if (!(this->options_.targets & 1))
 					{
 						c.mov(albedo, 8, reg(specular, "wwww"));
@@ -1436,6 +1459,50 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
+			void light_from_behind() // as deferred_lighting_cs_main: a light behind counts like one in front, times the color that passes through
+			{
+				if (!this->is_lit_from_behind())
+				{
+					return;
+				}
+
+				constexpr std::uint32_t light_buffer = 1;
+				const auto front = this->work_, amount = this->work_ + 1;
+				auto& light = this->light_.get_instructions();
+				std::map<std::size_t, std::uint32_t> facings;
+				std::map<std::size_t, std::vector<instruction_t>> added;
+				for (const auto& term : back_light::find_terms(light, light_buffer))
+				{
+					const auto [entry, inserted] = facings.try_emplace(term.dot, this->end_);
+					const auto facing = entry->second;
+					if (inserted)
+					{
+						this->end_++;
+						auto dot = light[term.dot];
+						dot.opcode.controls &= ~(1u << (13 - 11)); // not saturated
+						dot.operands[0] = dest(facing, 1);
+						added[term.dot].push_back(dot);
+					}
+
+					code c;
+					c.op(D3D10_SB_OPCODE_MOV, {dest(front, 1), reg(facing, "xxxx")}, true);
+					c.op(D3D10_SB_OPCODE_MOV, {dest(front, 2), negated(facing, "xxxx")}, true);
+					c.mul(amount, 7, reg(this->shares_, "xyzx"), reg(front, "xxxx"));
+					c.mad(amount, 7, reg(this->shares_ + 1, "xyzx"), reg(front, "yyyy"), reg(amount, "xyzx"));
+					added[term.product] = std::move(c.list);
+
+					auto& operands = light[term.product].operands;
+					const auto components = operands[term.color].components;
+					operands[term.factor] = reg(amount, "xyzx");
+					operands[term.factor].components = components;
+				}
+
+				for (auto entry = added.rbegin(); entry != added.rend(); ++entry)
+				{
+					light.insert(light.begin() + static_cast<std::ptrdiff_t>(entry->first), entry->second.begin(), entry->second.end());
+				}
+			}
+
 			void replace_vertex_color(instruction_t& instruction) const
 			{
 				const auto color = this->light_inputs_.find({"COLOR", 0});
@@ -1505,6 +1572,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			void assemble()
 			{
+				this->light_from_behind();
 				auto& light = this->light_.get_instructions();
 				for (auto& element : this->light_.get_signature(input_signature))
 				{
