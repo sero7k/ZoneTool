@@ -2354,6 +2354,7 @@ namespace zonetool::h1
 		CAMERA_REGION_PRE_SSS = 0xB,
 		CAMERA_REGION_COUNT = 0xC,
 		CAMERA_REGION_NONE = 0xC,
+		CAMERA_REGION_NOT_LISTED = 0xD, // 0x64E244
 	};
 
 	enum MaterialType : std::uint8_t
