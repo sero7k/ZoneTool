@@ -125,7 +125,7 @@ namespace zonetool::t7::converter::h1::mapents
 			return models;
 		}
 
-		std::vector<entity> make_waiting_scene_models(const entity& scene) // the scripts of BO3 start them later
+		std::vector<entity> make_waiting_scene_models(const entity& scene, const map_source& source) // the scripts of BO3 start them later
 		{
 			std::vector<entity> models;
 			const auto* bundle = scene.get("scriptbundlename");
@@ -138,7 +138,15 @@ namespace zonetool::t7::converter::h1::mapents
 			{
 				if (const auto model = xmodel::use(spawn.model); !model.empty())
 				{
-					ZONETOOL_WARNING("mapents: scene \"%s\" waits for a script of BO3, its model stays still", bundle->data());
+					if (scene.get("targetname") || scripts::map_events::starts_scenes(source))
+					{
+						ZONETOOL_WARNING("mapents: scene \"%s\" waits for a script of BO3, its model stays still", bundle->data());
+					}
+					else
+					{
+						ZONETOOL_INFO("mapents: scene \"%s\" stands still, no script of BO3 starts it", bundle->data());
+					}
+
 					auto& result = models.emplace_back();
 					result.set("classname", "script_model");
 					result.set("model", model);
@@ -418,7 +426,7 @@ namespace zonetool::t7::converter::h1::mapents
 			if (ent.is("classname", "scriptbundle_scene"))
 			{
 				std::ranges::move(make_scene_models(ent), std::back_inserter(added));
-				std::ranges::move(make_waiting_scene_models(ent), std::back_inserter(added));
+				std::ranges::move(make_waiting_scene_models(ent, source), std::back_inserter(added));
 			}
 			else if (convert_class(ent, volumes, unknown) && convert_model(ent, added))
 			{

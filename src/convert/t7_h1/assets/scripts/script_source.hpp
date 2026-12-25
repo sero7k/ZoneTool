@@ -43,6 +43,7 @@ namespace zonetool::t7::converter::h1::scripts::script_source
 		const function* find(const function& caller, const call& call) const;
 		std::vector<const function*> entry_points() const;
 		bool reads(const std::string& variable) const;
+		bool calls(const std::string& space) const;
 
 	private:
 		void add(const ScriptParseTree* asset);
