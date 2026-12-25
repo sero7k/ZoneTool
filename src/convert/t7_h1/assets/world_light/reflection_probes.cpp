@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "reflection_probes.hpp"
+#include "probe_volumes.hpp"
 
 #include <formats/light_grid.hpp>
 #include <iw7_h1/assets/gfximage.hpp>
@@ -101,6 +102,29 @@ namespace zonetool::t7::converter::h1::world_light
 			return sum / (static_cast<float>(light.size()) * iw7::map::bo3_light_scale);
 		}
 
+		std::vector<vector3> get_face_light(const light_scene& scene, const vector3& position, const unsigned int face, const unsigned int size,
+			const float mean_light)
+		{
+			std::vector<vector3> normals;
+			for (auto i = 0u; i < size * size; i++)
+			{
+				float direction[3];
+				iw7::probe_lighting::face_direction(face, (static_cast<float>(i % size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f,
+					(static_cast<float>(i / size) + 0.5f) / static_cast<float>(size) * 2.0f - 1.0f, direction);
+				normals.push_back(normalize(to_vector(direction)));
+			}
+
+			std::vector<vector3> light(normals.size());
+			scene.diffuse(position, normals, light);
+			for (auto& value : light)
+			{
+				value = value * (1.0f / iw7::map::bo3_light_scale);
+				value = {std::max(value.x, 0.1f * mean_light), std::max(value.y, 0.1f * mean_light), std::max(value.z, 0.1f * mean_light)};
+			}
+
+			return light;
+		}
+
 		vector3 filter_texel(const iw7::probe_lighting::probe_cube& cube, const float (*rotation)[3], const float level, const unsigned int face,
 			const unsigned int x, const unsigned int y, const unsigned int size)
 		{
@@ -126,8 +150,10 @@ namespace zonetool::t7::converter::h1::world_light
 		}
 
 		std::optional<DirectX::ScratchImage> convert_probe(const probe_source& source, const std::vector<std::uint8_t>& data, const GfxImage* cubes,
-			const float mean_light)
+			const light_scene& scene)
 		{
+			const auto position = to_vector(source.probe->config.origin);
+			const auto mean_light = std::max(get_mean_light(scene, position), 1e-4f);
 			DirectX::ScratchImage image;
 			if (FAILED(image.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, cube_size, cube_size, 1, cube_levels)))
 			{
@@ -147,6 +173,7 @@ namespace zonetool::t7::converter::h1::world_light
 				const auto size = cube_size >> level;
 				for (auto face = 0u; face < 6; face++)
 				{
+					const auto light = get_face_light(scene, position, face, size, mean_light);
 					auto* pixel = reinterpret_cast<float*>(image.GetImage(level, face, 0)->pixels);
 					for (auto i = 0u; i < size * size; i++, pixel += 4)
 					{
@@ -156,10 +183,9 @@ namespace zonetool::t7::converter::h1::world_light
 							color = color * (limit / (limit + get_luminance(color)));
 						}
 
-						color = color * (1.0f / mean_light); // H1 multiplies the cube with the baked light
-						pixel[0] = std::clamp(color.x, 0.0f, 65024.0f);
-						pixel[1] = std::clamp(color.y, 0.0f, 65024.0f);
-						pixel[2] = std::clamp(color.z, 0.0f, 65024.0f);
+						pixel[0] = std::clamp(color.x / light[i].x, 0.0f, 65024.0f); // H1 multiplies the cube with the baked light of this direction
+						pixel[1] = std::clamp(color.y / light[i].y, 0.0f, 65024.0f);
+						pixel[2] = std::clamp(color.z / light[i].z, 0.0f, 65024.0f);
 						pixel[3] = 1.0f;
 					}
 				}
@@ -254,6 +280,75 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			return result;
+		}
+
+		template <typename T>
+		T* copy_array(const std::vector<T>& values, utils::memory::allocator& allocator)
+		{
+			auto* result = allocator.allocate_array<T>(values.size());
+			std::ranges::copy(values, result);
+			return result;
+		}
+
+		convex_volume get_sun_volume(const GfxWorld* world, const unsigned int index)
+		{
+			convex_volume result;
+			const auto& volume = world->sunVolumes[index];
+			for (auto i = 0; i < volume.planeCount; i++)
+			{
+				const auto& plane = world->sunVolumePlanes[volume.planeStart + i];
+				result.push_back({to_vector(plane), -plane[3]});
+			}
+
+			return result;
+		}
+
+		void write_probe_volumes(gfxworld::world_build& build, const probe_lookup& lookup) // models take the first probe that holds them (0x1405BA3C0)
+		{
+			const auto* source = build.source.gfx_world;
+			auto& draw = build.world->draw;
+			std::vector<target::cplane_s> planes;
+			std::map<std::array<float, 4>, unsigned short> plane_index;
+			const auto add_plane = [&](const probe_plane& plane)
+			{
+				const auto [entry, is_new] = plane_index.try_emplace({plane.normal.x, plane.normal.y, plane.normal.z, plane.distance},
+					static_cast<unsigned short>(planes.size()));
+				if (is_new)
+				{
+					planes.push_back({{plane.normal.x, plane.normal.y, plane.normal.z}, plane.distance, 3});
+				}
+
+				return entry->second;
+			};
+
+			for (auto i = 1u; i < draw.reflectionProbeCount; i++)
+			{
+				std::vector<target::GfxReflectionProbeVolume> volumes;
+				for (const auto& [volume, index] : lookup.sources_of(static_cast<unsigned char>(i)))
+				{
+					const auto& array = get_probe_array(source, volume);
+					const auto sun_volume = source->sunVolumeCount > 1 ? get_sun_volume(source, volume) : convex_volume{};
+					for (auto part : index ? get_probe_volumes(array, array.configs[index]) : std::vector<convex_volume>(1))
+					{
+						part.insert(part.end(), sun_volume.begin(), sun_volume.end());
+						std::vector<unsigned short> indices;
+						std::ranges::transform(part, std::back_inserter(indices), add_plane);
+						volumes.push_back({copy_array(indices, build.allocator), static_cast<unsigned int>(indices.size())});
+					}
+				}
+
+				draw.reflectionProbeOrigins[i].probeVolumes = copy_array(volumes, build.allocator);
+				draw.reflectionProbeOrigins[i].probeVolumeCount = static_cast<unsigned int>(volumes.size());
+			}
+
+			if (planes.size() > 0x10000)
+			{
+				throw std::runtime_error("too many planes of reflection probe volumes");
+			}
+
+			build.world->planeCount = static_cast<int>(planes.size());
+			build.world->dpvsPlanes.planes = copy_array(planes, build.allocator);
+			ZONETOOL_INFO("reflection probes: %zu planes of probe volumes", planes.size());
 		}
 
 		void select_surface_probes(gfxworld::world_build& build, const probe_lookup& lookup) // BO3 picks a probe per pixel, H1 per surface
@@ -354,7 +449,7 @@ namespace zonetool::t7::converter::h1::world_light
 			const auto& array = get_probe_array(this->world_, volume);
 			for (auto i = 1u; i <= array.localReflectionProbeCount; i++)
 			{
-				if (!array.configs[i].exploderDisabled[0] && !add(volume, i))
+				if (!array.configs[i].exploderDisabled[0] && !get_probe_volumes(array, array.configs[i]).empty() && !add(volume, i))
 				{
 					left_out++;
 				}
@@ -365,11 +460,52 @@ namespace zonetool::t7::converter::h1::world_light
 		{
 			ZONETOOL_WARNING("GfxWorld \"%s\": H1 holds 255 reflection probes, %u are left out", source.map.data(), left_out);
 		}
+
+		this->sort_by_rank();
+	}
+
+	void probe_lookup::sort_by_rank()
+	{
+		std::vector<unsigned char> order(this->probes_.size());
+		std::iota(order.begin(), order.end(), static_cast<unsigned char>(0));
+		std::ranges::stable_sort(order.begin() + 1, order.end(), {}, [&](const unsigned char i)
+		{
+			const auto& source = this->probes_[i];
+			return std::tuple(source.index == 0, !source.probe->config.isOverride, get_volume(source.probe->config));
+		});
+
+		std::vector<probe_source> sorted;
+		std::vector<unsigned char> new_index(order.size());
+		for (const auto i : order)
+		{
+			new_index[i] = static_cast<unsigned char>(sorted.size());
+			sorted.push_back(this->probes_[i]);
+		}
+
+		this->probes_ = std::move(sorted);
+		for (auto& [source, index] : this->index_of_)
+		{
+			index = new_index[index];
+		}
 	}
 
 	const std::vector<probe_source>& probe_lookup::probes() const
 	{
 		return this->probes_;
+	}
+
+	std::vector<std::pair<unsigned int, unsigned int>> probe_lookup::sources_of(const unsigned char probe) const
+	{
+		std::vector<std::pair<unsigned int, unsigned int>> result;
+		for (const auto& [source, index] : this->index_of_)
+		{
+			if (index == probe)
+			{
+				result.push_back(source);
+			}
+		}
+
+		return result;
 	}
 
 	unsigned char probe_lookup::find(const vector3& position) const
@@ -421,8 +557,7 @@ namespace zonetool::t7::converter::h1::world_light
 					return;
 				}
 
-				const auto mean_light = std::max(get_mean_light(scene, to_vector(probes[index].probe->config.origin)), 1e-4f);
-				if (const auto image = convert_probe(probes[index], data, array.probeImages, mean_light))
+				if (const auto image = convert_probe(probes[index], data, array.probeImages, scene))
 				{
 					std::lock_guard lock(dump_mutex);
 					gfximage::dump_chain(draw.reflectionProbes[index]->name, *image, DXGI_FORMAT_R11G11B10_FLOAT, target::TS_FUNCTION,
@@ -431,6 +566,7 @@ namespace zonetool::t7::converter::h1::world_light
 			});
 		}
 
+		write_probe_volumes(build, lookup);
 		select_surface_probes(build, lookup);
 		ZONETOOL_INFO("reflection probes: %zu cubes", probes.size());
 	}

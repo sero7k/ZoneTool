@@ -932,8 +932,37 @@ namespace zonetool::t7::converter::h1::material
 			stage::add_csv_row("material", name);
 		}
 
+		void write_not_drawn(const Material* asset, const std::string& name, const bool model)
+		{
+			const std::string stock_name = "wc_shadowcaster";
+			auto& zones = techset::get_zones();
+			const auto casts_shadow = !model && (asset->info.gameFlags & MATERIAL_GAMEFLAG_CASTS_SHADOW);
+			const auto* stock_techset = casts_shadow ? zones.find_techset(stock_name) : nullptr;
+			const auto* stock = stock_techset ? zones.find_material(stock_name) : nullptr;
+			if (!stock)
+			{
+				write_invisible(name);
+				return;
+			}
+
+			auto material = *stock;
+			material.info.name = name.data();
+			zones.dump_shaders(stock_techset);
+			auto techset = *stock_techset;
+			target::techset::dump(&techset);
+			zones.dump_material(&material, stock_name);
+			stage::add_csv_row("techset", stock_name);
+			stage::add_csv_row("material", name);
+		}
+
 		bool convert(const Material* asset, const std::string& name, const bool model)
 		{
+			if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
+			{
+				write_not_drawn(asset, name, model);
+				return true;
+			}
+
 			if (surface_shader::writes_only_normal(asset))
 			{
 				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
@@ -976,7 +1005,7 @@ namespace zonetool::t7::converter::h1::material
 
 	void add_decal_layer(const Material* asset)
 	{
-		if (surface_shader::writes_only_normal(asset))
+		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
 		{
 			return;
 		}

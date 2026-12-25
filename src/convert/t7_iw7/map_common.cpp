@@ -75,25 +75,6 @@ namespace zonetool::t7
 			return state;
 		}
 
-		const GfxConfig_FogBank* fog_bank(const GfxWorld* world)
-		{
-			if (!world || !world->worldFogVolumes || !world->worldFogVolumeCount)
-			{
-				return nullptr;
-			}
-			const auto state = lighting_state();
-			const GfxWorldFogVolume* picked = &world->worldFogVolumes[0];
-			for (auto i = 0u; i < world->worldFogVolumeCount; i++)
-			{
-				if (world->worldFogVolumes[i].lightingStateMask & (1u << state))
-				{
-					picked = &world->worldFogVolumes[i];
-					break;
-				}
-			}
-			return &picked->bank[state];
-		}
-
 		unsigned int main_sun_volume(const GfxWorld* world)
 		{
 			auto best = 0u;
@@ -117,6 +98,53 @@ namespace zonetool::t7
 				}
 			}
 			return best;
+		}
+
+		namespace
+		{
+			unsigned int count_probes_inside(const GfxWorld* world, const GfxWorldFogVolume& volume)
+			{
+				if (!world->sunVolumes || !world->sunVolumeCount)
+				{
+					return 0;
+				}
+				const std::span planes(world->worldFogVolumePlanes + volume.planeStart, static_cast<std::size_t>(volume.planeCount));
+				const auto& probes = world->sunVolumes[main_sun_volume(world)].reflectionProbes[lighting_state()];
+				auto count = 0u;
+				for (auto i = 1u; probes.configs && i <= probes.localReflectionProbeCount; i++)
+				{
+					const auto& origin = probes.configs[i].config.origin;
+					count += std::ranges::all_of(planes, [&](const auto& plane)
+					{
+						return plane[0] * origin[0] + plane[1] * origin[1] + plane[2] * origin[2] + plane[3] <= 0.0f;
+					});
+				}
+				return count;
+			}
+		}
+
+		const GfxConfig_FogBank* fog_bank(const GfxWorld* world) // of the volume with the most probes, others are water or the far sky
+		{
+			if (!world || !world->worldFogVolumes || !world->worldFogVolumeCount)
+			{
+				return nullptr;
+			}
+			const auto state = lighting_state();
+			const auto* picked = &world->worldFogVolumes[0];
+			auto best = -1ll;
+			for (const auto& volume : std::span(world->worldFogVolumes, world->worldFogVolumeCount))
+			{
+				if (!(volume.lightingStateMask & (1u << state)))
+				{
+					continue;
+				}
+				if (const auto count = static_cast<long long>(count_probes_inside(world, volume)); count > best)
+				{
+					picked = &volume;
+					best = count;
+				}
+			}
+			return &picked->bank[state];
 		}
 
 		namespace
