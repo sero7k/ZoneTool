@@ -29,7 +29,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return hole > 0.0f ? std::optional(hole) : std::nullopt;
 		}
 
-		umbra::scene_view_volume get_view_volume(const GfxWorld* world)
+		umbra::scene_view_volume get_cell_bounds(const GfxWorld* world)
 		{
 			umbra::scene_view_volume result{};
 			for (auto axis = 0; axis < 3; axis++)
@@ -41,6 +41,23 @@ namespace zonetool::t7::converter::h1::gfxworld
 					result.mins[axis] = std::min(result.mins[axis], cell.mins[axis]);
 					result.maxs[axis] = std::max(result.maxs[axis], cell.maxs[axis]);
 				}
+			}
+
+			return result;
+		}
+
+		umbra::scene_view_volume get_view_volume(const map_source& source) // the tiles get larger with the distance to it
+		{
+			auto result = get_cell_bounds(source.gfx_world);
+			if (!source.map_ents || !source.map_ents->entityString)
+			{
+				return result;
+			}
+
+			if (const auto area = map_entities::find_minimap_area(map_entities::parse(source.map_ents->entityString)))
+			{
+				std::ranges::copy(area->mins, result.mins);
+				std::ranges::copy(area->maxs, result.maxs);
 			}
 
 			return result;
@@ -84,7 +101,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		umbra::tome_input input;
 		input.name = world->baseName;
 		input.params.smallest_hole = get_smallest_hole(build.source.map_ents).value_or(input.params.smallest_hole);
-		input.view_volumes.emplace_back(get_view_volume(build.source.gfx_world));
+		input.view_volumes.emplace_back(get_view_volume(build.source));
 
 		const auto world_box = add_box_model(input, {{0.0f, 0.0f, 0.0f}, {world_half_size, world_half_size, world_half_size}});
 		auto occluders = 0u;

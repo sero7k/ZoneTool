@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "reflection_probes.hpp"
 #include "probe_volumes.hpp"
+#include "../gfxworld/surfaces.hpp"
 
 #include <formats/light_grid.hpp>
 #include <iw7_h1/assets/gfximage.hpp>
@@ -258,30 +259,6 @@ namespace zonetool::t7::converter::h1::world_light
 			return groups;
 		}
 
-		gfxworld::world_surface copy_triangles(const gfxworld::world_surface& surface, const std::vector<unsigned int>& triangles)
-		{
-			auto result = surface;
-			result.vertices.clear();
-			result.indices.clear();
-			std::unordered_map<unsigned short, unsigned short> new_index;
-			for (const auto triangle : triangles)
-			{
-				for (auto corner = 0u; corner < 3; corner++)
-				{
-					const auto index = surface.indices[triangle * 3 + corner];
-					const auto [entry, is_new] = new_index.try_emplace(index, static_cast<unsigned short>(result.vertices.size()));
-					if (is_new)
-					{
-						result.vertices.push_back(surface.vertices[index]);
-					}
-
-					result.indices.push_back(entry->second);
-				}
-			}
-
-			return result;
-		}
-
 		template <typename T>
 		T* copy_array(const std::vector<T>& values, utils::memory::allocator& allocator)
 		{
@@ -374,7 +351,7 @@ namespace zonetool::t7::converter::h1::world_light
 				auto is_first = true;
 				for (const auto& [probe, triangles] : groups[i])
 				{
-					auto part = groups[i].size() == 1 ? source : copy_triangles(source, triangles);
+					auto part = groups[i].size() == 1 ? source : gfxworld::copy_triangles(source, triangles);
 					part.reflection_probe = probe;
 					if (is_first)
 					{

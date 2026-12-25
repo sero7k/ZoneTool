@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 #include "xmodel.hpp"
+#include "material.hpp"
+#include "siege_props.hpp"
 #include "xanim.hpp"
 #include "xmodel/collision.hpp"
 #include "xmodel/skeleton.hpp"
@@ -53,7 +55,18 @@ namespace zonetool::t7::converter::h1::xmodel
 			});
 		}
 
-		std::vector<model_lod> get_lods(const XModel* asset, const skeleton::bone_map& bones, utils::memory::allocator& allocator)
+		void scale_mesh(const zonetool::iw7::XModelSurfs* surfs, const float scale)
+		{
+			for (const auto& surface : std::span(surfs->surfs, surfs->numsurfs))
+			{
+				for (auto& vertex : std::span(surface.verts0.packedVerts0, surface.vertCount))
+				{
+					std::ranges::transform(vertex.xyz, vertex.xyz, [&](const float value) { return value * scale; });
+				}
+			}
+		}
+
+		std::vector<model_lod> get_lods(const XModel* asset, const float mesh_scale, const skeleton::bone_map& bones, utils::memory::allocator& allocator)
 		{
 			const auto meshes = stage::xmodel::lod_meshes(asset);
 			if (meshes.empty())
@@ -84,6 +97,11 @@ namespace zonetool::t7::converter::h1::xmodel
 				if (!is_loaded(surfs))
 				{
 					throw std::runtime_error(std::format("the mesh of LOD {} is not loaded", i));
+				}
+
+				if (mesh_scale != 1.0f)
+				{
+					scale_mesh(surfs, mesh_scale);
 				}
 
 				lods.emplace_back(mesh, surfs, materials, mip_radii[i], stage::xmodel::lod_dist(asset, i));
@@ -136,9 +154,15 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				for (auto j = 0u; j < lod.materials.size(); j++)
 				{
-					const auto material = j < lod.materials.size() - lod.overlays.size() ? stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]))
-						: lod.overlays[j - (lod.materials.size() - lod.overlays.size())];
-					materials.emplace_back(make_stub<target::Material>(material.empty() ? "$default" : material, allocator));
+					const auto is_overlay = j >= lod.materials.size() - lod.overlays.size();
+					const auto material_name = is_overlay ? lod.overlays[j - (lod.materials.size() - lod.overlays.size())]
+						: stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					if (!is_overlay && !material_name.empty() && has_module("materials"))
+					{
+						material::use(lod.materials[j], material_name, true);
+					}
+
+					materials.emplace_back(make_stub<target::Material>(material_name.empty() ? "$default" : material_name, allocator));
 					mip_radii.emplace_back(stage::xmodel::inv_high_mip_radius(lod.mip_radii[j]));
 				}
 			}
@@ -308,12 +332,12 @@ namespace zonetool::t7::converter::h1::xmodel
 
 			std::vector<model_lod> lods;
 			model_bounds bounds;
-			auto is_remapped = !base || !added.parts.empty() || !added.overlays.empty() || !added.hidden_bones.empty();
+			auto is_remapped = !base || !added.parts.empty() || !added.overlays.empty() || !added.hidden_bones.empty() || added.mesh_scale != 1.0f;
 			if (base)
 			{
 				const auto bones = skeleton::map_bones(base);
 				is_remapped = is_remapped || !bones.empty();
-				lods = get_lods(base, bones, allocator);
+				lods = get_lods(base, added.mesh_scale, bones, allocator);
 				skeleton::convert(base, bones, new_asset, allocator);
 				bounds.add(base, {});
 				new_asset->radius = base->radius;
@@ -346,7 +370,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				}
 
 				rename_bones(skeleton, added.taken_bones);
-				const auto part_lods = get_lods(model, shift_bones(model, new_asset->numBones), allocator);
+				const auto part_lods = get_lods(model, 1.0f, shift_bones(model, new_asset->numBones), allocator);
 				const auto place = skeleton::attach(new_asset, skeleton, parent, part.place, part.state, allocator);
 				for (const auto& lod : part_lods)
 				{
@@ -464,9 +488,9 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
-	std::string use(const XModel* asset)
+	std::string use(const XModel* asset, const float mesh_scale)
 	{
-		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {}) : "";
+		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name), asset, "", {.mesh_scale = mesh_scale}) : "";
 	}
 
 	std::string use_merged(const std::string& name, const XModel* base, const additions& added)
@@ -489,9 +513,12 @@ namespace zonetool::t7::converter::h1::xmodel
 		use_scene_anims(source.map_ents);
 		if (const auto* world = source.gfx_world)
 		{
-			for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+			for (const auto& inst : std::span(world->dpvs.smodelDrawInsts, world->dpvs.smodelCount))
 			{
-				use(world->dpvs.smodelDrawInsts[i].model);
+				if (!siege_props::is_animated(source, inst))
+				{
+					use(inst.model);
+				}
 			}
 		}
 

@@ -193,11 +193,16 @@ namespace zonetool::t7::converter::h1::material
 			share = std::exp2(std::round(std::log2(share) * 8.0f) / 8.0f); // one material for places with nearly the same light
 		}
 
+		bool has_atlas(const FxElemDef* elem) // H1 sets no atlas constant for one frame (0x1402D32D4)
+		{
+			return (elem->atlas.behavior & FX_ATLAS_ENABLED) && elem->atlas.colIndexBits + elem->atlas.rowIndexBits > 0;
+		}
+
 		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend, const bool reflection)
 		{
 			if (elem->elemType == FX_ELEM_TYPE_CLOUD)
 			{
-				return elem->atlas.behavior & FX_ATLAS_ENABLED ? "particle_cloud_atlas_replace_ga" : "particle_cloud_replace_ga";
+				return has_atlas(elem) ? "particle_cloud_atlas_replace_ga" : "particle_cloud_replace_ga";
 			}
 
 			const auto falloff = elem->falloffBeginAngle != elem->falloffEndAngle;
@@ -286,10 +291,9 @@ namespace zonetool::t7::converter::h1::material
 		look.srgb_color = is_srgb_image(color);
 		values.textures.push_back(make_texture(source, effect_techset::color_map, color));
 		values.two_sided = state && state->primitive.cullMode == 0;
-		const auto has_atlas = (elem->atlas.behavior & FX_ATLAS_ENABLED) != 0;
-		values.atlas_columns = static_cast<std::uint8_t>(has_atlas ? 1u << elem->atlas.colIndexBits : 1u);
-		values.atlas_rows = static_cast<std::uint8_t>(has_atlas ? 1u << elem->atlas.rowIndexBits : 1u);
-		values.frame_blend = has_atlas && (elem->atlas.behavior & FX_ATLAS_BLEND_FRAMES);
+		values.atlas_columns = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.colIndexBits : 1u);
+		values.atlas_rows = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.rowIndexBits : 1u);
+		values.frame_blend = has_atlas(elem) && (elem->atlas.behavior & FX_ATLAS_BLEND_FRAMES);
 		values.constants[effect_techset::feather_parms] = get_feather(elem);
 		if (is_distortion)
 		{

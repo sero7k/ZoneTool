@@ -50,7 +50,7 @@ namespace zonetool::t7::converter::h1::sound::rooms
 		{
 			return find_room([&](const SndBank& bank, const SndAmbientRoom& room)
 			{
-				return room.isDefault && bank.zone && source.map == bank.zone;
+				return room.isDefault && bank.zone && source.zone == bank.zone;
 			});
 		}
 

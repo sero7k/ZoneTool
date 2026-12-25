@@ -36,6 +36,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 		std::set<std::string> hidden; // at the start
 	};
 
+	const DestructibleDef* find_def(const iw7::map_entities::entity& ent);
 	const destructible* find(const iw7::map_entities::entity& ent);
 	std::vector<iw7::map_entities::entity> make_parts(const destructible& object, const iw7::map_entities::entity& ent);
 	std::vector<const destructible*> used(); // by the entities so far

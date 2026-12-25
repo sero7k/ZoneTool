@@ -2,6 +2,7 @@
 #include "static_models.hpp"
 #include "clip_source.hpp"
 #include "dynents.hpp"
+#include "../mapents/destructibles.hpp"
 
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/assets/xmodel_collision.hpp>
@@ -141,7 +142,6 @@ namespace zonetool::t7::converter::h1::clipmap
 
 		XModel* find_vehicle_model(const iw7::map_entities::entity& entity)
 		{
-			constexpr std::string_view script_prefix = "destructibledef/";
 			if (!entity.is("classname", "script_model") || !entity.is("targetname", "destructible"))
 			{
 				return nullptr;
@@ -153,10 +153,9 @@ namespace zonetool::t7::converter::h1::clipmap
 				model = iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, name->data());
 			}
 
-			if (const auto* script = entity.get("script"); !model && script && script->starts_with(script_prefix))
+			if (const auto* def = !model ? mapents::destructibles::find_def(entity) : nullptr)
 			{
-				const auto* def = iw7::find_asset<DestructibleDef>(ASSET_TYPE_DESTRUCTIBLEDEF, script->data() + script_prefix.size());
-				model = def ? get_loaded(def->model8) : nullptr;
+				model = get_loaded(def->model8);
 			}
 
 			return model && std::string_view(model->name).starts_with("veh_") ? model : nullptr;

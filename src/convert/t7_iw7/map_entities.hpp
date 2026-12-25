@@ -61,7 +61,14 @@ namespace zonetool::t7
 			std::array<float, 3> offset{};
 		};
 
+		struct ground_area
+		{
+			std::array<float, 2> mins{};
+			std::array<float, 2> maxs{};
+		};
+
 		std::vector<entity> parse(const std::string& text);
+		std::optional<ground_area> find_minimap_area(const std::vector<entity>& ents);
 		std::string write(const std::vector<entity>& ents);
 
 		void set_path_nodes(std::vector<entity> nodes);

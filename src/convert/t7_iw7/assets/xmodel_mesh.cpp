@@ -288,10 +288,16 @@ namespace zonetool::t7
 				const bone_map& bones)
 			{
 				std::vector<std::uint16_t> levels[4];
-				for (auto j = 0u; j < surf->vertCount; j++)
+				const auto level_of = [](const GfxStreamWeight& w)
 				{
-					const auto& w = weights[j];
-					const auto level = (w.WeightVal2 ? 1u : 0u) + (w.WeightVal3 ? 1u : 0u) + (w.WeightVal4 ? 1u : 0u);
+					return (w.WeightVal2 ? 1u : 0u) + (w.WeightVal3 ? 1u : 0u) + (w.WeightVal4 ? 1u : 0u);
+				};
+				const auto source = std::span(weights, surf->vertCount);
+				const auto is_sorted = std::ranges::is_sorted(source, {}, level_of);
+				const auto highest = is_sorted || source.empty() ? 0u : level_of(*std::ranges::max_element(source, {}, level_of));
+				for (const auto& w : source)
+				{
+					const auto level = is_sorted ? level_of(w) : highest; // the levels follow the vertex order
 					const auto v = remapped(bones_of(w), bones);
 					auto& out = levels[level];
 					out.push_back(v.bone[0]);
@@ -684,10 +690,10 @@ namespace zonetool::t7
 				return true;
 			}
 
-			std::vector<float> placed_triangles(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
+			std::vector<placed_corner> placed_corners(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
 				const float scale)
 			{
-				std::vector<float> out;
+				std::vector<placed_corner> out;
 				const auto count = static_cast<unsigned int>(asset->surfs[surface].triCount);
 				for (auto first = 0u; first < count; first += 4096)
 				{
@@ -697,9 +703,25 @@ namespace zonetool::t7
 					{
 						for (const auto index : indices)
 						{
-							out.insert(out.end(), verts[index].xyz, verts[index].xyz + 3);
+							auto& corner = out.emplace_back();
+							for (auto k = 0; k < 3; k++)
+							{
+								corner.position[k] = verts[index].xyz[k];
+								corner.normal[k] = static_cast<float>((verts[index].normal.packed >> (k * 10)) & 0x3FF) / 1023.0f * 2.0f - 1.0f;
+							}
 						}
 					}
+				}
+				return out;
+			}
+
+			std::vector<float> placed_triangles(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
+				const float scale)
+			{
+				std::vector<float> out;
+				for (const auto& corner : placed_corners(asset, surface, origin, axis, scale))
+				{
+					out.insert(out.end(), corner.position.begin(), corner.position.end());
 				}
 				return out;
 			}

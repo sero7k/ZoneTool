@@ -48,6 +48,13 @@ namespace zonetool::t7
 				return depth;
 			}
 
+			float haze_phase(const fog& bank, const float cos_to_sun)
+			{
+				const auto k = bank.haze_anisotropy;
+				const auto spread = 1.0f - k * cos_to_sun;
+				return (1.0f - k * k) / (4.0f * std::numbers::pi_v<float> * spread * spread);
+			}
+
 			float transmittance(const fog& bank, const float depth, const int channel)
 			{
 				return std::clamp(1.0f - bank.extinction * (1.0f - std::exp(-depth * bank.absorption[channel])), 0.0f, 1.0f);
@@ -64,11 +71,23 @@ namespace zonetool::t7
 
 			fog out{};
 			const auto intensity = std::exp2(bank->atmosphereinscatterstrength);
+			const auto haze_density = bank->atmospherehazedensity * bank->atmospheresunstrength;
 			for (auto c = 0; c < 3; c++)
 			{
-				out.absorption[c] = bank->_atmospherefogcolor[c] * bank->atmospherefogdensity;
-				out.radiance[c] = out.absorption[c] * intensity;
+				const auto air = bank->_atmospherefogcolor[c] * bank->atmospherefogdensity * (1.0f - haze_density); // sub_141C4EE10
+				const auto haze = bank->_atmospherehazecolor[c] * bank->atmospherefogdensity * haze_density;
+				out.absorption[c] = std::max(air + haze, 1e-4f);
+				out.radiance[c] = air * intensity;
+				out.haze_radiance[c] = haze * intensity;
 			}
+			const auto mean = (out.absorption[0] + out.absorption[1] + out.absorption[2]) / 3.0f;
+			for (auto& absorption : out.absorption)
+			{
+				absorption = std::lerp(mean, absorption, bank->atmospherepbramount);
+			}
+			out.haze_anisotropy = 0.999f * (1.0f - bank->atmospherehazespread);
+			out.haze_start = bank->atmospherehazebasedist;
+			out.haze_fade_distance = std::max(bank->atmospherehazefadedist, 1e-3f);
 			out.extinction = std::clamp(bank->atmosphereextinctionstrength, 0.0f, 1.0f);
 			out.start = std::max(bank->basedist, 0.0f);
 			out.half_distance = bank->halfdist;
@@ -97,15 +116,21 @@ namespace zonetool::t7
 			return 1.0f + bank.sun_strength * (0.059683f * (1.0f + c * c) - 1.0f);
 		}
 
+		float haze_share(const fog& bank, const float distance)
+		{
+			return std::clamp((distance - bank.haze_start) / bank.haze_fade_distance, 0.0f, 1.0f);
+		}
+
 		void apply_to_sky(const fog& bank, const float direction[3], float (&rgb)[3])
 		{
 			const auto depth = optical_depth(bank, bank.sky_distance, bank.sky_distance * direction[2], bank.sky_half_height);
-			const auto scatter = phase(bank, direction[0] * bank.sun_direction[0] + direction[1] * bank.sun_direction[1]
-				+ direction[2] * bank.sun_direction[2]);
+			const auto cos_to_sun = direction[0] * bank.sun_direction[0] + direction[1] * bank.sun_direction[1] + direction[2] * bank.sun_direction[2];
+			const auto scatter = phase(bank, cos_to_sun);
+			const auto haze_scatter = haze_phase(bank, cos_to_sun) * haze_share(bank, bank.sky_distance);
 			for (auto c = 0; c < 3; c++)
 			{
 				const auto t = transmittance(bank, depth, c);
-				rgb[c] = rgb[c] * t + bank.radiance[c] * scatter * (1.0f - t);
+				rgb[c] = rgb[c] * t + (bank.radiance[c] * scatter + bank.haze_radiance[c] * haze_scatter) * (1.0f - t);
 			}
 		}
 
