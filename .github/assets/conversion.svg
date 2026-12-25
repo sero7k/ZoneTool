@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1510" height="614" viewBox="0 0 1510 614" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1510" height="1220" viewBox="0 0 1510 1220" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 	<defs>
 		<marker id="end-green" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3fb950"/></marker>
 		<marker id="end-yellow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#d29922"/></marker>
@@ -12,10 +12,13 @@
 			.yellow { stroke: #d29922; }
 			.red { stroke: #f85149; stroke-dasharray: 6 5; }
 			.label { fill: #8b949e; font-size: 12px; }
+			.code2 { fill: #e6edf3; font-size: 15px; font-weight: 600; }
+			.row { fill: #e6edf3; font-size: 13px; font-weight: 600; }
+			.cell { font-size: 12px; font-weight: 600; text-anchor: middle; }
 		</style>
 	</defs>
 
-	<rect width="1510" height="614" rx="12" fill="#0d1117"/>
+	<rect width="1510" height="1220" rx="12" fill="#0d1117"/>
 
 	<!-- x86 games and their shared ports to IW6, H1 and IW7 -->
 	<rect x="125" y="24" width="520" height="104" rx="10" fill="none" stroke="#30363d" stroke-dasharray="4 4"/>
@@ -75,4 +78,211 @@
 	<text x="250" y="584" class="label">partial</text>
 	<path class="edge red" d="M325 580H365"/>
 	<text x="375" y="584" class="label">experimental</text>
+
+	<!-- what each port converts -->
+	<path d="M60 640H1450" stroke="#30363d"/>
+	<text x="60" y="676" class="code2">What each port converts</text>
+	<text x="226" y="716" class="label" text-anchor="middle">Maps</text>
+	<text x="303" y="716" class="label" text-anchor="middle">Models</text>
+	<text x="380" y="716" class="label" text-anchor="middle">Anims</text>
+	<text x="457" y="716" class="label" text-anchor="middle">Sounds</text>
+	<text x="534" y="716" class="label" text-anchor="middle">VFX</text>
+	<text x="611" y="716" class="label" text-anchor="middle">Weapons</text>
+	<text x="688" y="716" class="label" text-anchor="middle">Attachments</text>
+	<text x="60" y="743" class="row">IW5 → H1</text>
+	<rect x="190" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="379.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="421" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="610.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="652" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="687.5" y="743" class="cell" fill="#d29922">~</text>
+	<text x="60" y="773" class="row">IW5 → IW6</text>
+	<rect x="190" y="756" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="773" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="756" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="773" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="756" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="379.5" y="773" class="cell" fill="#d29922">~</text>
+	<rect x="421" y="756" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="773" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="756" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="773" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="756" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="773" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="756" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="773" class="cell" fill="#6e7681">–</text>
+	<text x="60" y="803" class="row">IW5 → IW7</text>
+	<rect x="190" y="786" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="803" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="786" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="803" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="786" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="379.5" y="803" class="cell" fill="#d29922">~</text>
+	<rect x="421" y="786" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="803" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="786" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="803" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="786" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="803" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="786" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="803" class="cell" fill="#6e7681">–</text>
+	<text x="60" y="833" class="row">IW6 → H1</text>
+	<rect x="190" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="225.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="267" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="302.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="344" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="379.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="421" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="456.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="498" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="533.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="575" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="610.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<rect x="652" y="816" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="687.5" y="833" class="cell" fill="#3fb950">✓</text>
+	<text x="60" y="863" class="row">S1 → H1</text>
+	<rect x="190" y="846" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="225.5" y="863" class="cell" fill="#3fb950">✓</text>
+	<rect x="267" y="846" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="302.5" y="863" class="cell" fill="#3fb950">✓</text>
+	<rect x="344" y="846" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="379.5" y="863" class="cell" fill="#3fb950">✓</text>
+	<rect x="421" y="846" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="456.5" y="863" class="cell" fill="#3fb950">✓</text>
+	<rect x="498" y="846" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="533.5" y="863" class="cell" fill="#3fb950">✓</text>
+	<rect x="575" y="846" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="863" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="846" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="863" class="cell" fill="#6e7681">–</text>
+	<text x="60" y="893" class="row">H1 → H2</text>
+	<rect x="190" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="225.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="267" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="302.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="344" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="379.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="421" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="456.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="498" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="533.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="575" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="610.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<rect x="652" y="876" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="687.5" y="893" class="cell" fill="#3fb950">✓</text>
+	<text x="60" y="923" class="row">H2 → H1</text>
+	<rect x="190" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="225.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="267" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="302.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="344" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="379.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="421" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="456.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="498" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="533.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="575" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="610.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<rect x="652" y="906" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="687.5" y="923" class="cell" fill="#3fb950">✓</text>
+	<text x="60" y="953" class="row">H1 → S2</text>
+	<rect x="190" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="225.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="267" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="302.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="344" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="379.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="421" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="456.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="498" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="533.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="575" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="610.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<rect x="652" y="936" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="687.5" y="953" class="cell" fill="#3fb950">✓</text>
+	<text x="60" y="983" class="row">S2 → H1</text>
+	<rect x="190" y="966" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="983" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="966" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="983" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="966" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="379.5" y="983" class="cell" fill="#d29922">~</text>
+	<rect x="421" y="966" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="983" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="966" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="983" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="966" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="983" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="966" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="983" class="cell" fill="#6e7681">–</text>
+	<text x="60" y="1013" class="row">H1 → IW7</text>
+	<rect x="190" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="379.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="421" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="996" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="1013" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="996" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="1013" class="cell" fill="#6e7681">–</text>
+	<text x="60" y="1043" class="row">IW7 → H1</text>
+	<rect x="190" y="1026" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="225.5" y="1043" class="cell" fill="#d29922">~</text>
+	<rect x="267" y="1026" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="302.5" y="1043" class="cell" fill="#d29922">~</text>
+	<rect x="344" y="1026" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="379.5" y="1043" class="cell" fill="#6e7681">–</text>
+	<rect x="421" y="1026" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="456.5" y="1043" class="cell" fill="#d29922">~</text>
+	<rect x="498" y="1026" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="533.5" y="1043" class="cell" fill="#d29922">~</text>
+	<rect x="575" y="1026" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="610.5" y="1043" class="cell" fill="#6e7681">–</text>
+	<rect x="652" y="1026" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="687.5" y="1043" class="cell" fill="#6e7681">–</text>
+	<text x="946" y="716" class="label" text-anchor="middle">Maps</text>
+	<text x="1023" y="716" class="label" text-anchor="middle">Models</text>
+	<text x="1100" y="716" class="label" text-anchor="middle">Anims</text>
+	<text x="1177" y="716" class="label" text-anchor="middle">Sounds</text>
+	<text x="1254" y="716" class="label" text-anchor="middle">VFX</text>
+	<text x="1331" y="716" class="label" text-anchor="middle">Weapons</text>
+	<text x="1408" y="716" class="label" text-anchor="middle">Attachments</text>
+	<text x="780" y="743" class="row">IW7 → IW8</text>
+	<rect x="910" y="726" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="945.5" y="743" class="cell" fill="#3fb950">✓</text>
+	<rect x="987" y="726" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1022.5" y="743" class="cell" fill="#3fb950">✓</text>
+	<rect x="1064" y="726" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1099.5" y="743" class="cell" fill="#3fb950">✓</text>
+	<rect x="1141" y="726" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1176.5" y="743" class="cell" fill="#3fb950">✓</text>
+	<rect x="1218" y="726" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1253.5" y="743" class="cell" fill="#3fb950">✓</text>
+	<rect x="1295" y="726" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1330.5" y="743" class="cell" fill="#d29922">~</text>
+	<rect x="1372" y="726" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="743" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="773" class="row">IW8 → IW7</text>
+	<rect x="910" y="756" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="945.5" y="773" class="cell" fill="#f85149">?</text>
+	<rect x="987" y="756" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1022.5" y="773" class="cell" fill="#f85149">?</text>
+	<rect x="1064" y="756" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1099.5" y="773" class="cell" fill="#f85149">?</text>
+	<rect x="1141" y="756" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1176.5" y="773" class="cell" fill="#f85149">?</text>
+	<rect x="1218" y="756" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1253.5" y="773" class="cell" fill="#6e7681">–</text>
+	<rect x="1295" y="756" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1330.5" y="773" class="cell" fill="#f85149">?</text>
+	<rect x="1372" y="756" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="773" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="803" class="row">IW8 → 1.20.4</text>
+	<rect x="910" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="945.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="987" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1022.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="1064" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1099.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="1141" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1176.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="1218" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1253.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="1295" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1330.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<rect x="1372" y="786" width="71" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="1407.5" y="803" class="cell" fill="#3fb950">✓</text>
+	<text x="780" y="833" class="row">IW8 → IW9</text>
+	<rect x="910" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="945.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="987" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1022.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="1064" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1099.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="1141" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1176.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="1218" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1253.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="1295" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1330.5" y="833" class="cell" fill="#d29922">~</text>
+	<rect x="1372" y="816" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1407.5" y="833" class="cell" fill="#d29922">~</text>
+	<text x="780" y="863" class="row">IW9 → JUP</text>
+	<rect x="910" y="846" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="945.5" y="863" class="cell" fill="#f85149">?</text>
+	<rect x="987" y="846" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1022.5" y="863" class="cell" fill="#f85149">?</text>
+	<rect x="1064" y="846" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1099.5" y="863" class="cell" fill="#f85149">?</text>
+	<rect x="1141" y="846" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1176.5" y="863" class="cell" fill="#f85149">?</text>
+	<rect x="1218" y="846" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1253.5" y="863" class="cell" fill="#f85149">?</text>
+	<rect x="1295" y="846" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1330.5" y="863" class="cell" fill="#6e7681">–</text>
+	<rect x="1372" y="846" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="863" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="893" class="row">S4 → IW8</text>
+	<rect x="910" y="876" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="945.5" y="893" class="cell" fill="#d29922">~</text>
+	<rect x="987" y="876" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1022.5" y="893" class="cell" fill="#d29922">~</text>
+	<rect x="1064" y="876" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1099.5" y="893" class="cell" fill="#d29922">~</text>
+	<rect x="1141" y="876" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1176.5" y="893" class="cell" fill="#6e7681">–</text>
+	<rect x="1218" y="876" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1253.5" y="893" class="cell" fill="#d29922">~</text>
+	<rect x="1295" y="876" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1330.5" y="893" class="cell" fill="#6e7681">–</text>
+	<rect x="1372" y="876" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="893" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="923" class="row">T9 → IW8</text>
+	<rect x="910" y="906" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="945.5" y="923" class="cell" fill="#f85149">?</text>
+	<rect x="987" y="906" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1022.5" y="923" class="cell" fill="#f85149">?</text>
+	<rect x="1064" y="906" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1099.5" y="923" class="cell" fill="#6e7681">–</text>
+	<rect x="1141" y="906" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1176.5" y="923" class="cell" fill="#6e7681">–</text>
+	<rect x="1218" y="906" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1253.5" y="923" class="cell" fill="#6e7681">–</text>
+	<rect x="1295" y="906" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1330.5" y="923" class="cell" fill="#6e7681">–</text>
+	<rect x="1372" y="906" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="923" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="953" class="row">T7 → IW7</text>
+	<rect x="910" y="936" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="945.5" y="953" class="cell" fill="#f85149">?</text>
+	<rect x="987" y="936" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1022.5" y="953" class="cell" fill="#f85149">?</text>
+	<rect x="1064" y="936" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1099.5" y="953" class="cell" fill="#f85149">?</text>
+	<rect x="1141" y="936" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1176.5" y="953" class="cell" fill="#6e7681">–</text>
+	<rect x="1218" y="936" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1253.5" y="953" class="cell" fill="#f85149">?</text>
+	<rect x="1295" y="936" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1330.5" y="953" class="cell" fill="#6e7681">–</text>
+	<rect x="1372" y="936" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="953" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="983" class="row">T8 → T7</text>
+	<rect x="910" y="966" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="945.5" y="983" class="cell" fill="#f85149">?</text>
+	<rect x="987" y="966" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1022.5" y="983" class="cell" fill="#f85149">?</text>
+	<rect x="1064" y="966" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1099.5" y="983" class="cell" fill="#6e7681">–</text>
+	<rect x="1141" y="966" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1176.5" y="983" class="cell" fill="#f85149">?</text>
+	<rect x="1218" y="966" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1253.5" y="983" class="cell" fill="#f85149">?</text>
+	<rect x="1295" y="966" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1330.5" y="983" class="cell" fill="#6e7681">–</text>
+	<rect x="1372" y="966" width="71" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1407.5" y="983" class="cell" fill="#6e7681">–</text>
+	<text x="780" y="1013" class="row">T9 → T7</text>
+	<rect x="910" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="945.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="987" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1022.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="1064" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1099.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="1141" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1176.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="1218" y="996" width="71" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="1253.5" y="1013" class="cell" fill="#d29922">~</text>
+	<rect x="1295" y="996" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1330.5" y="1013" class="cell" fill="#f85149">?</text>
+	<rect x="1372" y="996" width="71" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1407.5" y="1013" class="cell" fill="#f85149">?</text>
+	<text x="60" y="1100" class="code2">Cold War → Black Ops III in detail</text>
+	<rect x="60.0" y="1114" width="108.5" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="114.25" y="1131" class="cell" fill="#d29922">Maps</text>
+	<rect x="176.5" y="1114" width="108.5" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="230.75" y="1131" class="cell" fill="#d29922">Models</text>
+	<rect x="293.0" y="1114" width="108.5" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="347.25" y="1131" class="cell" fill="#d29922">VFX</text>
+	<rect x="409.5" y="1114" width="108.5" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="463.75" y="1131" class="cell" fill="#d29922">Sounds</text>
+	<rect x="526.0" y="1114" width="108.5" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="580.25" y="1131" class="cell" fill="#d29922">Map scripts</text>
+	<rect x="642.5" y="1114" width="108.5" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="696.75" y="1131" class="cell" fill="#f85149">Weapons</text>
+	<rect x="759.0" y="1114" width="108.5" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="813.25" y="1131" class="cell" fill="#f85149">Attachments</text>
+	<rect x="875.5" y="1114" width="108.5" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="929.75" y="1131" class="cell" fill="#f85149">Camos</text>
+	<rect x="992.0" y="1114" width="108.5" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1046.25" y="1131" class="cell" fill="#f85149">Equipment</text>
+	<rect x="1108.5" y="1114" width="108.5" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="1162.75" y="1131" class="cell" fill="#f85149">Voice lines</text>
+	<rect x="1225.0" y="1114" width="108.5" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1279.25" y="1131" class="cell" fill="#6e7681">Movement</text>
+	<rect x="1341.5" y="1114" width="108.5" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="1395.75" y="1131" class="cell" fill="#6e7681">Scorestreaks</text>
+	<rect x="60" y="1172" width="26" height="24" rx="5" fill="#1f6f34" stroke="#3fb950"/><text x="73" y="1189" class="cell" fill="#3fb950">✓</text>
+	<text x="96" y="1189" class="label">supported</text>
+	<rect x="185" y="1172" width="26" height="24" rx="5" fill="#5c4310" stroke="#d29922"/><text x="198" y="1189" class="cell" fill="#d29922">~</text>
+	<text x="221" y="1189" class="label">partial</text>
+	<rect x="295" y="1172" width="26" height="24" rx="5" fill="#5e1f1c" stroke="#f85149"/><text x="308" y="1189" class="cell" fill="#f85149">?</text>
+	<text x="331" y="1189" class="label">experimental</text>
+	<rect x="435" y="1172" width="26" height="24" rx="5" fill="#12171e" stroke="#262c34"/><text x="448" y="1189" class="cell" fill="#6e7681">–</text>
+	<text x="471" y="1189" class="label">not converted</text>
 </svg>
