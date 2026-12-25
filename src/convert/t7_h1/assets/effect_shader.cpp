@@ -598,10 +598,11 @@ namespace zonetool::t7::converter::h1::effect_shader
 		if (options.trail_fade)
 		{
 			constexpr auto mask_zw = 12u;
-			const auto lit_fade = code.find_input("TEXCOORD", 5, mask_xy);
+			const auto lit_fade = code.find_input("TEXCOORD", 5, mask_xyz);
 			code.mov(dest(other, mask_xy), lit_fade ? vertex(*lit_fade, "xyxx") : vertex(code.need_input("TEXCOORD", 3, mask_zw), "zwzz"), true);
 			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "xxxx"));
 			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "yyyy"));
+			code.mul(dest(work, mask_x), reg(work, "xxxx"), lit_fade ? vertex(*lit_fade, "zzzz") : vertex(code.need_input("TEXCOORD", 2, mask_x), "xxxx")); // fade by angle
 		}
 
 		if (reflection)
