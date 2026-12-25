@@ -6,6 +6,7 @@
 #include <t7_iw7/assets/material.hpp>
 
 #include <utils/cryptography.hpp>
+#include <utils/flags.hpp>
 #include <utils/string.hpp>
 
 namespace zonetool::t7::converter::h1::camo
@@ -135,7 +136,7 @@ namespace zonetool::t7::converter::h1::camo
 			return textures;
 		}
 
-		void use_material(const coat& source, const std::string& name)
+		void use_material(const coat& source, const std::string& name, const bool over_gun = false)
 		{
 			const auto* camo = find_material(source.material->material);
 			const auto* base = find_material(source.base->material);
@@ -147,7 +148,20 @@ namespace zonetool::t7::converter::h1::camo
 			auto textures = get_textures(camo, base, source);
 			auto composed = *camo;
 			composed.textureTable = textures.data();
-			material::use_weapon(&composed, name, get_values(*source.material));
+			(over_gun ? material::use_over_gun : material::use_weapon)(&composed, name, get_values(*source.material));
+		}
+
+		void use_templates(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets)
+		{
+			for (const auto set : sets)
+			{
+				const auto& material_set = asset->camoSets[set].materialSets[0];
+				const auto bases = std::span(material_set.baseMaterials, material_set.baseMaterialCount);
+				if (const auto base = std::ranges::find_if(bases, [](const WeaponCamoBaseMaterial& entry) { return entry.material != nullptr; }); base != bases.end())
+				{
+					use_material({&material_set.materials[0], &*base}, std::format("m/lg_t7camo_{:03}", set + 1), true);
+				}
+			}
 		}
 
 		std::string get_signature(const twin& source)
@@ -198,6 +212,12 @@ namespace zonetool::t7::converter::h1::camo
 		const auto [entry, is_new] = overlays.try_emplace(asset);
 		if (!is_new)
 		{
+			return entry->second;
+		}
+
+		if (utils::flags::has_flag("camo_templates"))
+		{
+			use_templates(asset, find_sets(asset));
 			return entry->second;
 		}
 

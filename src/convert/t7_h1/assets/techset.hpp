@@ -53,6 +53,9 @@ namespace zonetool::t7::converter::h1::techset
 		bool exposed_glow;
 		bool alpha_test;
 		bool model;
+		bool over_gun; // a camo in the shader of a gun, for guns of other games
+		std::optional<std::uint32_t> gun_normal;
+		std::optional<std::uint32_t> gun_gloss;
 	};
 
 	struct converted

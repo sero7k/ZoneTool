@@ -38,6 +38,9 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> scene_glow; // row of the code constant buffer that scales the least glow
 		bool exposed_glow = false; // the scene scales the whole glow
 		bool additive = false;
+		bool over_gun = false; // the surface covers the material of the light shader
+		std::optional<std::uint32_t> gun_normal; // textures of the surface that hold the gun's own maps
+		std::optional<std::uint32_t> gun_gloss;
 		std::optional<std::pair<std::uint32_t, std::uint32_t>> exposure; // relHDRExposure: buffer slot, row
 		std::uint32_t constants_row = 0;
 	};

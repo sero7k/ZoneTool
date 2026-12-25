@@ -19,6 +19,11 @@ namespace zonetool::t7::converter::h1::techset
 
 		const char* get_light_techset(const surface& source)
 		{
+			if (source.over_gun)
+			{
+				return "mc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
+			}
+
 			if (source.model)
 			{
 				return source.decal || source.blend ? "mc_l_sm_lmpb_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_lmpb_t0c0n0sd0_nfwpf"
@@ -101,7 +106,7 @@ namespace zonetool::t7::converter::h1::techset
 			{
 				const auto& arg = first_stable[i];
 				const auto replaced = (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_TEXTURE) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
-					&& is_replaced_texture(arg.u.nameHash);
+					&& !source.over_gun && is_replaced_texture(arg.u.nameHash);
 				if (!replaced)
 				{
 					stable.push_back(arg);
@@ -217,6 +222,9 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.adds_glow = this->source_.adds_glow;
 				this->options_.specular_boost = this->source_.specular_boost;
 				this->options_.exposed_glow = this->source_.exposed_glow;
+				this->options_.over_gun = this->source_.over_gun;
+				this->options_.gun_normal = this->source_.gun_normal;
+				this->options_.gun_gloss = this->source_.gun_gloss;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
