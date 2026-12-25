@@ -39,6 +39,7 @@ namespace zonetool::t7::converter::h1::material
 		};
 
 		constexpr auto resolved_normal = "resolvedNormal";
+		constexpr auto script_constants = "shaderConstantSetBuffer"; // mapshaderconstant of a BO3 script
 		constexpr auto exposed_glow = 0.25f; // a shader without relHDRExposure, as in t7_iw7
 
 		struct source_shader
@@ -63,6 +64,7 @@ namespace zonetool::t7::converter::h1::material
 			bool forward;
 			bool layered;
 			bool multiplies;
+			int digit;
 		};
 
 		struct texture_input
@@ -641,12 +643,17 @@ namespace zonetool::t7::converter::h1::material
 				result.water_depth = binding->bind_point;
 			}
 			result.code_constants = get_code_constants(shader);
-			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
+			for (const auto* buffer : {"modelInstanceBuffer", script_constants}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
 				{
 					result.zero_buffers.insert(binding->bind_point);
 				}
+			}
+
+			if (const auto* binding = draw.digit ? shader.program->find_binding(script_constants, binding_structured) : nullptr)
+			{
+				result.script_value.emplace(binding->bind_point, static_cast<float>(draw.digit));
 			}
 
 			auto key = shader.bytecode;
@@ -665,6 +672,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
 			key += result.multiplies ? "m" : "";
+			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -975,7 +983,7 @@ namespace zonetool::t7::converter::h1::material
 			return techset.substr(techset.find('/') + 1).starts_with("ui_3d");
 		}
 
-		bool convert(const Material* asset, const std::string& name, const bool model)
+		bool convert(const Material* asset, const std::string& name, const bool model, const int digit)
 		{
 			if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
 			{
@@ -1002,7 +1010,7 @@ namespace zonetool::t7::converter::h1::material
 				auto shader = get_shader(surface->shader);
 				auto constants = get_constants(asset, *surface);
 				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies}, model);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies, digit}, model);
 				return true;
 			}
 
@@ -1016,7 +1024,7 @@ namespace zonetool::t7::converter::h1::material
 
 				std::string constants(get_own_constants(asset, lit->technique));
 				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false}, model);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false, digit}, model);
 				return true;
 			}
 
@@ -1039,7 +1047,7 @@ namespace zonetool::t7::converter::h1::material
 		}
 	}
 
-	bool dump(const Material* asset, const std::string& name, const bool model)
+	bool dump(const Material* asset, const std::string& name, const bool model, const int digit)
 	{
 		const auto [entry, is_new] = dumped_materials.emplace(name, false);
 		if (!is_new)
@@ -1050,7 +1058,7 @@ namespace zonetool::t7::converter::h1::material
 		const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
 		try
 		{
-			if (convert(asset, name, model))
+			if (convert(asset, name, model, digit))
 			{
 				entry->second = true;
 				return true;
@@ -1141,9 +1149,36 @@ namespace zonetool::t7::converter::h1::material
 		return get_sampler_state(0);
 	}
 
-	std::string use(const Material* asset, const std::string& name, const bool model)
+	std::uint32_t count_digits(const Material* asset)
 	{
-		dump(asset, name, model);
+		const auto surface = find_surface(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if (!surface && !forward)
+		{
+			return 0;
+		}
+
+		const auto& program = get_shader(surface ? surface->shader : forward->shader).program;
+		const auto* globals = program ? program->find_cbuffer("$Globals") : nullptr;
+		if (!globals || !program->find_binding(script_constants, binding_structured))
+		{
+			return 0;
+		}
+
+		const auto count = std::ranges::find(globals->variables, "numDigits", &shader_eval::cbuffer_variable::name);
+		const auto constants = surface ? get_constants(asset, *surface) : std::string(get_own_constants(asset, forward->technique));
+		std::uint32_t digits = 0;
+		if (count != globals->variables.end() && count->offset + sizeof(digits) <= constants.size())
+		{
+			std::memcpy(&digits, constants.data() + count->offset, sizeof(digits));
+		}
+
+		return digits;
+	}
+
+	std::string use(const Material* asset, const std::string& name, const bool model, const int digit)
+	{
+		dump(asset, name, model, digit);
 		return name;
 	}
 }

@@ -623,12 +623,25 @@ namespace zonetool::t7::converter::h1::shader_join
 				instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], value});
 			}
 
+			bool reads_script_value(const instruction_t& instruction, const std::uint32_t slot) const
+			{
+				const auto& offset = instruction.operands.at(2);
+				return this->options_.script_value && this->options_.script_value->first == slot && offset.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+					&& offset.immediate_values[0].uint32 == 0 && instruction.operands.at(3).components.names[0] == 0;
+			}
+
 			void replace_zero_buffer(instruction_t& instruction) const
 			{
-				if (instruction.opcode.type == D3D11_SB_OPCODE_LD_STRUCTURED
-					&& this->options_.zero_buffers.contains(instruction.operands.at(3).indices[0].value.uint32))
+				if (instruction.opcode.type != D3D11_SB_OPCODE_LD_STRUCTURED)
 				{
-					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], literal(0.0f)});
+					return;
+				}
+
+				const auto slot = instruction.operands.at(3).indices[0].value.uint32;
+				if (this->options_.zero_buffers.contains(slot))
+				{
+					const auto value = this->reads_script_value(instruction, slot) ? this->options_.script_value->second : 0.0f;
+					instruction = make(D3D10_SB_OPCODE_MOV, {instruction.operands[0], literal(value)});
 				}
 			}
 

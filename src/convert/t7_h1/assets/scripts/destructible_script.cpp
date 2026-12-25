@@ -203,10 +203,67 @@ end_stage( index, stage, next, attacker, direction, point )
         }
     }
 
-    if ( stage.event == "destructible_car_fire" )
+    if ( stage.event != "" )
+        self thread run_event( stage.event, attacker );
+}
+
+run_event( event, attacker )
+{
+    words = strtok( event, "_" );
+
+    if ( event == "destructible_car_fire" )
         self thread burn( attacker );
-    else if ( stage.event == "destructible_car_explosion" )
+    else if ( event == "destructible_car_explosion" )
         self thread explode( attacker );
+    else if ( event == "explode" )
+        self thread blast( attacker, 256, 300, 75 );
+    else if ( words[0] == "explode" )
+        self thread blast( attacker, blast_radius( words[1] ), 300, 100 );
+    else if ( issubstr( event, "destructible_explosive" ) )
+        self thread blast( attacker, blast_radius( words[words.size - 1] ), 256, 75 );
+    else if ( issubstr( event, "simple_timed_explosion" ) )
+    {
+        if ( words.size > 4 )
+            wait( randomintrange( int( words[3] ), int( words[4] ) ) );
+        else
+            wait( randomintrange( 5, 10 ) );
+
+        self thread blast( attacker, 256, 300, 75 );
+    }
+
+    if ( isdefined( level.destructible_callbacks[event] ) )
+        level thread [[ level.destructible_callbacks[event] ]]( attacker );
+}
+
+blast_radius( size )
+{
+    if ( size == "sm" || size == "small" )
+        return 150;
+
+    if ( size == "lg" || size == "large" )
+        return 450;
+
+    if ( int( size ) > 0 )
+        return int( size );
+
+    return 300;
+}
+
+blast( attacker, radius, inner, outer )
+{
+    if ( isdefined( self.exploded ) )
+        return;
+
+    self.exploded = 1;
+    origin = self.origin + ( 0, 0, 5 );
+
+    if ( isdefined( attacker ) )
+        radiusdamage( origin, radius, inner, outer, attacker, "MOD_EXPLOSIVE" );
+    else
+        radiusdamage( origin, radius, inner, outer );
+
+    physicsexplosionsphere( origin, radius, radius / 2, 1 );
+    self damage_piece( 0, 10000, attacker );
 }
 
 launch_piece( model, bone, direction, point )
@@ -429,7 +486,7 @@ remove_parts()
 			definitions += "}\n";
 		}
 
-		std::string script = "main()\n{\n    level.destructible_defs = [];\n";
+		std::string script = "main()\n{\n    level.destructible_defs = [];\n    level.destructible_callbacks = [];\n";
 		for (const auto& model : models())
 		{
 			script += std::format("    precachemodel( \"{}\" );\n", model);

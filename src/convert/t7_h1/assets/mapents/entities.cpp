@@ -8,6 +8,7 @@
 #include "../siege_props.hpp"
 #include "../xanim.hpp"
 #include "../xmodel.hpp"
+#include "../scripts/map_events.hpp"
 #include "../scripts/minimap.hpp"
 
 #include <t7_iw7/map_common.hpp>
@@ -264,6 +265,25 @@ namespace zonetool::t7::converter::h1::mapents
 			}
 		}
 
+		void append_script_models(const map_source& source, std::vector<entity>& output)
+		{
+			for (const auto& placed : scripts::map_events::get(source).models)
+			{
+				const auto model = xmodel::use(iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, placed.name.data()));
+				if (model.empty())
+				{
+					ZONETOOL_WARNING("mapents: model \"%s\" of the BO3 map script is left out, it is not loaded", placed.name.data());
+					continue;
+				}
+
+				auto& ent = output.emplace_back();
+				ent.set("classname", "script_model");
+				ent.set("model", model);
+				ent.set("origin", write_vector(placed.origin.data()));
+				ent.set("angles", write_vector(placed.angles.data()));
+			}
+		}
+
 		void append_siege_props(const map_source& source, std::vector<entity>& output)
 		{
 			for (const auto& [inst, prop] : siege_props::find(source))
@@ -340,6 +360,7 @@ namespace zonetool::t7::converter::h1::mapents
 		}
 
 		append_dynents(source.clip_map, added);
+		append_script_models(source, added);
 		append_siege_props(source, added);
 		std::ranges::move(added, std::back_inserter(result));
 		game_modes::convert(result, triggers);

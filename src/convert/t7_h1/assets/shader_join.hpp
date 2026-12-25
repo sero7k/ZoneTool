@@ -17,6 +17,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> scene_depth;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::pair<std::uint32_t, float>> script_value; // buffer slot, scriptVector0.x
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;

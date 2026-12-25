@@ -27,9 +27,10 @@ namespace zonetool::t7::converter::h1::material
 	std::string use_image(const MaterialTextureDef* def);
 	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler);
 	bool is_srgb_image(const MaterialTextureDef* def);
-	std::string use(const Material* asset, const std::string& name, bool model);
+	std::uint32_t count_digits(const Material* asset); // of the number that a BO3 script shows with it
+	std::string use(const Material* asset, const std::string& name, bool model, int digit = 0);
 	void add_decal_layer(const Material* asset);
-	bool dump(const Material* asset, const std::string& name, bool model);
+	bool dump(const Material* asset, const std::string& name, bool model, int digit = 0);
 	void finish();
 	void clear();
 }

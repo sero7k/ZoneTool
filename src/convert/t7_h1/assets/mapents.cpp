@@ -5,6 +5,7 @@
 #include "mapents/destructibles.hpp"
 #include "mapents/entities.hpp"
 #include "scripts/destructible_script.hpp"
+#include "scripts/map_module.hpp"
 
 #include <h1/assets/mapents.hpp>
 #include <h1/assets/netconststrings.hpp>
@@ -55,7 +56,7 @@ namespace zonetool::t7::converter::h1::mapents
 			return result;
 		}
 
-		void dump_net_const_strings(const std::vector<entity>& entities)
+		void dump_net_const_strings(const map_source& source, const std::vector<entity>& entities)
 		{
 			std::set<std::string> models(std::begin(gametype_models), std::end(gametype_models));
 			for (const auto& ent : entities)
@@ -68,6 +69,11 @@ namespace zonetool::t7::converter::h1::mapents
 			}
 
 			for (const auto& model : scripts::destructible_script::models())
+			{
+				models.insert(model);
+			}
+
+			for (const auto& model : scripts::map_module::get(source).models)
 			{
 				models.insert(model);
 			}
@@ -157,7 +163,7 @@ namespace zonetool::t7::converter::h1::mapents
 		target::map_ents::dump(&asset);
 		add_csv_row("map_ents", name);
 
-		dump_net_const_strings(converted);
+		dump_net_const_strings(source, converted);
 		ZONETOOL_INFO("mapents \"%s\": %zu entities, %u triggers, %zu spawns", name.data(), converted.size(), asset.trigger.count, spawns.size());
 	}
 }
