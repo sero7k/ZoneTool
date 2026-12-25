@@ -38,6 +38,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
 		bool decal;
+		bool writes_occlusion = true;
 		bool blend;
 		bool forward;
 		bool emission;

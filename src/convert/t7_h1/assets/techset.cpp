@@ -205,6 +205,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.weapon_buffer = this->source_.weapon_buffer;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
+				this->options_.writes_occlusion = this->source_.writes_occlusion;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;

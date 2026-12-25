@@ -615,12 +615,20 @@ namespace zonetool::t7::converter::h1::material
 			return shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
 		}
 
+		bool writes_occlusion(const GfxStateMap& state)
+		{
+			constexpr auto specular_target = 2;
+			const auto& blend = state.blend[state.primitive.mrtBlending ? specular_target : 0];
+			return (blend.writeMask & D3D11_COLOR_WRITE_ENABLE_BLUE) != 0;
+		}
+
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
 			result.program = shader.bytecode;
 			result.targets = draw.targets;
 			result.decal = draw.decal;
+			result.writes_occlusion = writes_occlusion(*asset->techniqueSet->techniques[draw.technique]->stateMap);
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
