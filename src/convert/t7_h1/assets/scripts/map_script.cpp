@@ -352,6 +352,43 @@ forget_out_of_bounds()
 }
 )";
 
+		constexpr auto spawn_functions = R"(
+free_blocked_spawns()
+{
+    level.moved_spawns = [];
+    wait( 0.05 );
+
+    foreach ( points in level.spawnpointarray )
+    {
+        foreach ( point in points )
+        {
+            if ( !canspawn( point.origin + ( 0, 0, 1 ) ) )
+                point move_to_free_place();
+        }
+    }
+}
+
+move_to_free_place()
+{
+    for ( away = 4; away <= 48; away += 4 )
+    {
+        for ( i = 0; i < 16; i++ )
+        {
+            place = self.origin + anglestoforward( ( 0, i * 22.5, 0 ) ) * away;
+            ground = playerphysicstrace( place + ( 0, 0, 18 ), place - ( 0, 0, 18 ) );
+
+            if ( ground[2] < place[2] - 17 || !canspawn( ground + ( 0, 0, 1 ) ) || !bullettracepassed( self.origin + ( 0, 0, 40 ), ground + ( 0, 0, 40 ), 0, undefined ) )
+                continue;
+
+            level.moved_spawns[level.moved_spawns.size] = self;
+            self.origin = ground;
+            self.sighttracepoint = ground + ( 0, 0, 50 );
+            return;
+        }
+    }
+}
+)";
+
 		constexpr auto water_functions = R"(
 watch_water()
 {
@@ -390,7 +427,7 @@ stay_in_water( water )
         else
         {
             breath = 1;
-            radiusdamage( self.origin + anglestoforward( self.angles ) * 5, 1, 20, 20, undefined, "MOD_TRIGGER_HURT" );
+            self dodamage( 20, self.origin, undefined, undefined, "MOD_TRIGGER_HURT" );
         }
 
         wait( 0.1 );
@@ -501,7 +538,7 @@ push_in_undertow( volume, direction, speed )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
-				const auto is_bump = alias && ent.is("targetname", "audio_bump_trigger") && !sound::use(*alias).empty(); // watch_bump plays it
+				const auto is_bump = ent.is("targetname", "audio_bump_trigger"); // watch_bump, sound::use reports a missing sound
 				if (alias && !is_bump && !ent.is("script_label", "sound_rattle") && !ent.is("targetname", "audio_step_trigger"))
 				{
 					const auto* label = ent.get("script_label");
@@ -591,7 +628,8 @@ push_in_undertow( volume, direction, speed )
 			script += std::format("    maps\\mp\\{}_sound::main();\n", map);
 		}
 
-		std::string functions;
+		script += "    level thread free_blocked_spawns();\n"; // the hull of H1 is a box
+		std::string functions = spawn_functions;
 		if (!features.submodels.empty() || !scenes.anims.empty())
 		{
 			script += "    level.submodels = [];\n" + features.submodels;
