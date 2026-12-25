@@ -257,7 +257,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD, get_peak(elem)}));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD ? material::effect_shape::cloud : material::effect_shape::sprite, get_peak(elem)}));
 			return material;
 		}
 

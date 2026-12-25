@@ -2418,20 +2418,24 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		load_donors();
+		const auto is_cloud = sprite.shape == effect_shape::cloud;
+		const auto is_line = sprite.shape == effect_shape::line || sprite.shape == effect_shape::tracer;
+		const std::string kind = is_line ? "el/" : is_cloud && !settings.is_distortion ? "ec/" : "ei/";
 		if (settings.is_distortion)
 		{
-			return convert(asset, "ei/" + xhash_name(asset->name), "ei/effect_distortion#2843f95a", &sprite);
+			return convert(asset, kind + xhash_name(asset->name), is_line ? "el/effect_distortion#3236dcd6" : "ei/effect_distortion#2843f95a", &sprite);
 		}
 
 		const auto glows = !glow.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
-		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
+		auto name = kind + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
 		if (glows)
 		{
 			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(sprite.hdr_scale));
 		}
 
-		const std::string lit = sprite.is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
-		const std::string emissive = sprite.is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
+		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
+		const std::string emissive = sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
+			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
 

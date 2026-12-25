@@ -285,7 +285,7 @@ namespace zonetool::t9::converter::t7::attachment
 			std::ranges::copy(loaded->dot, converted->dot);
 			converted->effect = weapon::convert_effect(loaded->effect, allocator);
 			converted->material = allocator.allocate<target::Material>();
-			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, false}));
+			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, material::effect_shape::line}));
 			if (mark_written(target::ASSET_TYPE_LASER, name))
 			{
 				write_asset(target::ASSET_TYPE_LASER, converted, name);

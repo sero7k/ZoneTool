@@ -53,11 +53,19 @@ namespace zonetool::t9::converter::t7::material
 		float peak = 1.0f;
 	};
 
+	enum class effect_shape
+	{
+		sprite,
+		cloud,
+		line,
+		tracer
+	};
+
 	struct effect_sprite
 	{
 		std::array<float, 3> color;
 		float hdr_scale;
-		bool is_cloud;
+		effect_shape shape;
 		float peak = 1.0f;
 	};
 

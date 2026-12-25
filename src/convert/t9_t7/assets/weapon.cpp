@@ -278,7 +278,7 @@ namespace zonetool::t9::converter::t7::weapon
 			converted->curveRadius = 6.0f; // all stock tracers
 			std::memcpy(converted->colors, loaded->colors, sizeof(converted->colors));
 			converted->material = allocator.allocate<target::Material>();
-			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, false}));
+			converted->material->info.name = allocator.duplicate_string(material::dump_effect(loaded->material, {{1.0f, 1.0f, 1.0f}, 1.0f, material::effect_shape::tracer}));
 			if (mark_written(target::ASSET_TYPE_TRACER, name))
 			{
 				write_asset(target::ASSET_TYPE_TRACER, converted, name);
