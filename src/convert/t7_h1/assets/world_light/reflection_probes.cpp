@@ -7,6 +7,8 @@
 #include <iw7_h1/assets/gfximage.hpp>
 #include <t7_iw7/map_common.hpp>
 #include <t7_iw7/parallel.hpp>
+#include <t7_iw7/assets/xmodel.hpp>
+#include <t7_iw7/assets/xmodel_mesh.hpp>
 
 namespace zonetool::t7::converter::h1::world_light
 {
@@ -225,13 +227,6 @@ namespace zonetool::t7::converter::h1::world_light
 			return image;
 		}
 
-		using probe_areas = std::map<unsigned char, float>;
-
-		unsigned char get_largest(const probe_areas& areas)
-		{
-			return std::ranges::max_element(areas, {}, [](const auto& entry) { return entry.second; })->first;
-		}
-
 		std::vector<unsigned int> find_parts(const gfxworld::world_surface& surface) // of each triangle: a vertex of its connected part
 		{
 			std::vector<unsigned int> parent(surface.vertices.size());
@@ -268,25 +263,77 @@ namespace zonetool::t7::converter::h1::world_light
 			return parts;
 		}
 
+		struct lit_triangle
+		{
+			unsigned int index;
+			vector3 center;
+			float area;
+			unsigned char probe;
+		};
+
+		unsigned char get_largest(const std::vector<lit_triangle>& triangles)
+		{
+			std::map<unsigned char, float> areas;
+			for (const auto& triangle : triangles)
+			{
+				areas[triangle.probe] += triangle.area;
+			}
+
+			return std::ranges::max_element(areas, {}, [](const auto& entry) { return entry.second; })->first;
+		}
+
+		lit_triangle make_triangle(const unsigned int index, const vector3& a, const vector3& b, const vector3& c, const probe_lookup& lookup)
+		{
+			const auto center = (a + b + c) * (1.0f / 3.0f);
+			return {index, center, length(cross(b - a, c - a)), lookup.find(center)};
+		}
+
 		std::map<unsigned char, std::vector<unsigned int>> group_triangles(const gfxworld::world_surface& surface, const probe_lookup& lookup)
 		{
 			const auto parts = find_parts(surface);
-			std::map<unsigned int, probe_areas> areas;
+			std::map<unsigned int, std::vector<lit_triangle>> triangles;
 			for (auto i = 0u; i < parts.size(); i++)
 			{
-				const auto a = to_vector(surface.vertices[surface.indices[i * 3]].xyz);
-				const auto b = to_vector(surface.vertices[surface.indices[i * 3 + 1]].xyz);
-				const auto c = to_vector(surface.vertices[surface.indices[i * 3 + 2]].xyz);
-				areas[parts[i]][lookup.find((a + b + c) * (1.0f / 3.0f))] += length(cross(b - a, c - a));
+				triangles[parts[i]].push_back(make_triangle(i, to_vector(surface.vertices[surface.indices[i * 3]].xyz), to_vector(surface.vertices[surface.indices[i * 3 + 1]].xyz),
+					to_vector(surface.vertices[surface.indices[i * 3 + 2]].xyz), lookup));
 			}
 
 			std::map<unsigned char, std::vector<unsigned int>> groups;
-			for (auto i = 0u; i < parts.size(); i++)
+			for (auto& part : triangles | std::views::values)
 			{
-				groups[get_largest(areas[parts[i]])].push_back(i);
+				while (!part.empty())
+				{
+					const auto probe = get_largest(part);
+					std::erase_if(part, [&](const lit_triangle& triangle)
+					{
+						const auto is_reached = triangle.probe == probe || lookup.reaches(probe, triangle.center);
+						if (is_reached)
+						{
+							groups[probe].push_back(triangle.index);
+						}
+
+						return is_reached;
+					});
+				}
 			}
 
 			return groups;
+		}
+
+		unsigned char find_model_probe(const gfxworld::placed_model& model, const probe_lookup& lookup)
+		{
+			std::vector<lit_triangle> triangles;
+			const auto meshes = iw7::xmodel::lod_meshes(model.model);
+			for (auto i = 0u; !meshes.empty() && i < meshes.front().second.size(); i++)
+			{
+				const auto corners = iw7::xmodel_mesh::placed_triangles(meshes.front().first, i, model.origin, model.axis, model.scale);
+				for (auto first = std::size_t{}; first + 8 < corners.size(); first += 9)
+				{
+					triangles.push_back(make_triangle(0, to_vector(&corners[first]), to_vector(&corners[first + 3]), to_vector(&corners[first + 6]), lookup));
+				}
+			}
+
+			return triangles.empty() ? lookup.find(to_vector(model.lighting_origin)) : get_largest(triangles);
 		}
 
 		template <typename T>
@@ -397,10 +444,10 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			ZONETOOL_INFO("reflection probes: %zu surfaces, %zu after the split", surface_count, build.surfaces.size());
-			for (auto& model : build.models)
+			iw7::parallel_for(static_cast<std::uint32_t>(build.models.size()), [&](const std::uint32_t i, std::uint32_t)
 			{
-				model.reflection_probe = lookup.find(to_vector(model.lighting_origin));
-			}
+				build.models[i].reflection_probe = find_model_probe(build.models[i], lookup);
+			});
 		}
 	}
 
@@ -535,6 +582,17 @@ namespace zonetool::t7::converter::h1::world_light
 		}
 
 		return result;
+	}
+
+	bool probe_lookup::reaches(const unsigned char probe, const vector3& position) const
+	{
+		const auto volume = this->scene_.find_volume(position);
+		const auto& array = get_probe_array(this->world_, volume);
+		return std::ranges::any_of(this->index_of_, [&](const auto& entry)
+		{
+			const auto& [source, index] = entry;
+			return index == probe && source.first == volume && (!source.second || get_probe_weight(array, array.configs[source.second], position) > 0.0f);
+		});
 	}
 
 	void reflection_probes::build(gfxworld::world_build& build, const light_scene& scene, const probe_lookup& lookup)
