@@ -114,7 +114,7 @@ namespace zonetool::t7::converter::h1::world_light::lightmaps
 				result.position = result.position + to_vector(vertex.xyz) * sample.weights[corner];
 				result.normal = result.normal + unpack_direction(vertex.normal.packed) * sample.weights[corner];
 				result.tangent = result.tangent + unpack_direction(vertex.tangent.packed) * sample.weights[corner];
-				sign = vertex.binormalSign;
+				sign = std::copysign(1.0f, vertex.binormalSign);
 			}
 
 			result.normal = length(result.normal) > 0.1f ? normalize(result.normal) : triangle.normal;

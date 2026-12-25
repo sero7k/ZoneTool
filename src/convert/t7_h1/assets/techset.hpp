@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shader_join.hpp"
+#include "shader_join/vertex_wind.hpp"
 
 #include <iw7_h1/include.hpp>
 #include <iw7_h1/assets/techset.hpp>
@@ -37,6 +38,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::optional<std::pair<std::uint32_t, float>> script_value;
 		std::optional<std::uint32_t> weapon_buffer;
 		std::vector<code_constant> code_constants;
+		std::optional<shader_join::vertex_wind> wind;
 		std::uint32_t targets;
 		bool decal;
 		bool multiplies;

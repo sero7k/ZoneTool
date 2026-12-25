@@ -12,6 +12,7 @@
 #include "assets/pool_limits.hpp"
 #include "assets/scripts.hpp"
 #include "assets/siege_props.hpp"
+#include "assets/wind.hpp"
 #include "assets/sound.hpp"
 #include "assets/weapon.hpp"
 #include "assets/world_light.hpp"
@@ -336,7 +337,8 @@ namespace zonetool::convert::t7_h1
 			{
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::material::use_map_probes();
-				target::material::use_weather(map.gfx_world);
+				target::material::use_weather(target::wind::find_main_volume(map));
+				target::wind::read_weather(map);
 			}
 			else
 			{

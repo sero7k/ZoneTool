@@ -3,6 +3,7 @@
 
 #include "surfaces.hpp"
 #include "../material.hpp"
+#include "../wind.hpp"
 
 #include <t7_iw7/assets/navmesh.hpp>
 #include <t7_iw7/assets/world_material.hpp>
@@ -132,6 +133,38 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return count;
 		}
 
+		void add_wind(const GfxStaticModelDrawInst& inst, const Material* material, world_surface& surface) // the vertex keeps what BO3 reads from the model
+		{
+			const auto wind = wind::find(material, false);
+			if (!wind)
+			{
+				return;
+			}
+
+			const auto& placement = inst.placement;
+			for (auto& vertex : surface.vertices)
+			{
+				if (wind->motion == shader_join::wind_motion::flag)
+				{
+					vertex.binormalSign *= placement.scale;
+					continue;
+				}
+
+				float position[3]{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					for (auto i = 0; i < 3; i++)
+					{
+						position[axis] += (vertex.xyz[i] - placement.origin[i]) * placement.axis[axis][i] / placement.scale;
+					}
+				}
+
+				const auto packed = shader_join::pack_model_space(position, placement.origin, vertex.color.array, vertex.binormalSign);
+				std::ranges::copy(packed.color, vertex.color.array);
+				vertex.binormalSign = packed.binormal_sign;
+			}
+		}
+
 		std::string get_world_material_name(const Material* material)
 		{
 			const std::string_view name = material->name;
@@ -233,6 +266,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				return false;
 			}
 
+			add_wind(inst, materials[i], surface);
 			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
 			surface.decal_layer = materials[i]->info.layerSortDecal;

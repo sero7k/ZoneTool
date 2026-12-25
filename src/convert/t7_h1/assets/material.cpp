@@ -2,6 +2,7 @@
 #include "material.hpp"
 #include "decal_order.hpp"
 #include "techset.hpp"
+#include "wind.hpp"
 #include "shader_join/unlit_surface.hpp"
 #include "shader_join/uv_motion.hpp"
 #include "shader_join/water_flow.hpp"
@@ -775,6 +776,7 @@ namespace zonetool::t7::converter::h1::material
 			result.specular_boost = shader.specular_boost;
 			result.alpha_test = shader.alpha_test;
 			result.model = model;
+			result.wind = wind::find(asset, model);
 			if (const auto* binding = shader.program->find_binding(resolved_normal, binding_texture))
 			{
 				result.resolved_normal = binding->bind_point;
@@ -864,6 +866,7 @@ namespace zonetool::t7::converter::h1::material
 					key += std::format("c{}:{},{},{},{}", address.second, row[0], row[1], row[2], row[3]);
 				}
 			}
+			key += result.wind ? shader_join::get_key(*result.wind) : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -1303,6 +1306,7 @@ namespace zonetool::t7::converter::h1::material
 	void finish()
 	{
 		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below, %u that bend its normal", converted_materials, techset::count(), darkening_decals, bending_decals);
+		wind::finish();
 		for (const auto& [reason, count] : failures)
 		{
 			ZONETOOL_WARNING("not converted x%u: %s", count, reason.data());
@@ -1320,6 +1324,7 @@ namespace zonetool::t7::converter::h1::material
 		dumped_materials.clear();
 		clear_effects();
 		techset::clear();
+		wind::clear();
 		shaders.clear();
 		images.clear();
 		reversed_images.clear();
@@ -1338,38 +1343,30 @@ namespace zonetool::t7::converter::h1::material
 		has_map_probes = true;
 	}
 
-	void use_weather(const GfxWorld* world)
+	void use_weather(const GfxWeatherGrimeVolume* volume)
 	{
-		const std::span volumes(world->weatherGrimeVolumes, world->weatherGrimeVolumeCount);
-		const auto count = std::ranges::count_if(volumes, &GfxWeatherGrimeVolume::enabled);
-		if (!count)
+		if (!volume)
 		{
 			return;
 		}
 
-		if (count > 1)
-		{
-			ZONETOOL_WARNING("GfxWorld \"%s\" has %zu places with their own weather, H1 materials get the first one", world->name, static_cast<std::size_t>(count));
-		}
-
-		const auto& volume = *std::ranges::find_if(volumes, &GfxWeatherGrimeVolume::enabled);
 		const auto get_direction = [](const float pitch, const float yaw)
 		{
 			const auto up = DirectX::XMConvertToRadians(pitch);
 			const auto around = DirectX::XMConvertToRadians(yaw);
 			return std::array{std::cos(around) * std::cos(up), std::sin(around) * std::cos(up), std::sin(up)};
 		};
-		const auto first = get_direction(volume.weatherPitch, volume.weatherYaw);
-		const auto second = get_direction(volume.weatherPitch2, volume.weatherYaw2);
-		const auto wind = DirectX::XMConvertToRadians(volume.windDirection);
+		const auto first = get_direction(volume->weatherPitch, volume->weatherYaw);
+		const auto second = get_direction(volume->weatherPitch2, volume->weatherYaw2);
+		const auto wind = DirectX::XMConvertToRadians(volume->windDirection);
 		weather.emplace();
 		weather->rows = // 0x141CF0060
 		{{
-			{volume.rain, volume.windSpeed, std::sin(wind), std::cos(wind)},
-			{volume.weatherTiling, first[0], first[1], first[2]},
+			{volume->rain, volume->windSpeed, std::sin(wind), std::cos(wind)},
+			{volume->weatherTiling, first[0], first[1], first[2]},
 			{second[0], second[1], second[2], 0.0f},
-			{volume.weatherTint[0], volume.weatherTint[1], volume.weatherTint[2], 0.0f},
-			{volume.weatherTint2[0], volume.weatherTint2[1], volume.weatherTint2[2], 0.0f},
+			{volume->weatherTint[0], volume->weatherTint[1], volume->weatherTint[2], 0.0f},
+			{volume->weatherTint2[0], volume->weatherTint2[1], volume->weatherTint2[2], 0.0f},
 		}};
 
 		const auto add_texture = [&](const std::size_t index, const std::string_view name, GfxImage* image, const char* default_image) // 0x141CB7100
@@ -1377,12 +1374,12 @@ namespace zonetool::t7::converter::h1::material
 			weather->textures[index].nameHash = hash_name(name);
 			weather->textures[index].image = image ? image : iw7::find_asset<GfxImage>(ASSET_TYPE_IMAGE, default_image);
 		};
-		add_texture(0, "gWeatherGlossMap", volume.weatherGlossMap, "$white");
-		add_texture(1, "gWeatherColorMap", volume.weatherColorMap, "$gray");
-		add_texture(2, "gWeatherNormalMap", volume.weatherNormalMap, "$identitynormalmap");
-		add_texture(3, "gWeatherGlossMap2", volume.weatherGlossMap2, "$white");
-		add_texture(4, "gWeatherColorMap2", volume.weatherColorMap2, "$gray");
-		add_texture(5, "gWeatherNormalMap2", volume.weatherNormalMap2, "$identitynormalmap");
+		add_texture(0, "gWeatherGlossMap", volume->weatherGlossMap, "$white");
+		add_texture(1, "gWeatherColorMap", volume->weatherColorMap, "$gray");
+		add_texture(2, "gWeatherNormalMap", volume->weatherNormalMap, "$identitynormalmap");
+		add_texture(3, "gWeatherGlossMap2", volume->weatherGlossMap2, "$white");
+		add_texture(4, "gWeatherColorMap2", volume->weatherColorMap2, "$gray");
+		add_texture(5, "gWeatherNormalMap2", volume->weatherNormalMap2, "$identitynormalmap");
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)

@@ -15,6 +15,7 @@ namespace zonetool::t7::converter::h1::techset
 
 		std::unique_ptr<stock::stock_zones> zones;
 		std::unordered_map<std::string, std::unique_ptr<converted>> techsets;
+		std::unordered_set<std::string> moved_shaders;
 		utils::memory::allocator memory;
 
 		const char* get_light_techset(const surface& source)
@@ -184,10 +185,35 @@ namespace zonetool::t7::converter::h1::techset
 			return result;
 		}
 
+		constexpr auto technique_variant_size = target::TECHNIQUE_INSTANCED_ZPREPASS - target::TECHNIQUE_ZPREPASS;
+
+		bool is_shadow_technique(const std::int32_t index)
+		{
+			const auto type = index % technique_variant_size;
+			return type == target::TECHNIQUE_BUILD_SHADOWMAP_DEPTH || type == target::TECHNIQUE_BUILD_SHADOWMAP_COLOR;
+		}
+
+		void add_vertex_constant(target::MaterialPass& pass, const std::uint32_t row, const std::uint16_t index)
+		{
+			target::MaterialShaderArgument added{};
+			added.type = target::MTL_ARG_CODE_CONST;
+			added.shader = target::MTL_SHADER_STAGE_VERTEX;
+			added.dest = static_cast<std::uint16_t>(row);
+			added.u.codeConst.index = index;
+			added.u.codeConst.rowCount = 1;
+
+			std::vector<target::MaterialShaderArgument> args(pass.args, pass.args + get_arg_count(pass));
+			const auto first_stable = args.begin() + pass.perPrimArgCount + pass.perObjArgCount;
+			args.insert(std::ranges::find_if(first_stable, args.end(), [](const target::MaterialShaderArgument& arg) { return arg.type != target::MTL_ARG_CODE_CONST; }), added);
+			pass.args = memory.allocate_array<target::MaterialShaderArgument>(args.size());
+			std::ranges::copy(args, pass.args);
+			pass.stableArgCount++;
+			pass.stableArgSize = static_cast<std::uint16_t>((row + 1) * sizeof(vec4_t));
+		}
+
 		bool is_debug_technique(const std::int32_t index) // shows normals, in no draw list
 		{
-			constexpr auto variant_size = target::TECHNIQUE_INSTANCED_ZPREPASS - target::TECHNIQUE_ZPREPASS;
-			return index % variant_size == target::TECHNIQUE_DEBUG_BUMPMAP;
+			return index % technique_variant_size == target::TECHNIQUE_DEBUG_BUMPMAP;
 		}
 
 		class builder
@@ -277,7 +303,7 @@ namespace zonetool::t7::converter::h1::techset
 				auto [entry, inserted] = this->techniques_.try_emplace(light->hdr.name);
 				if (inserted)
 				{
-					entry->second = this->join_technique(light);
+					entry->second = this->join_technique(light, index);
 				}
 
 				if (entry->second.joined)
@@ -288,19 +314,26 @@ namespace zonetool::t7::converter::h1::techset
 				return entry->second.technique;
 			}
 
-			joined_technique join_technique(const target::MaterialTechnique* light)
+			joined_technique join_technique(const target::MaterialTechnique* light, const std::int32_t index)
 			{
 				const auto size = sizeof(target::MaterialTechniqueHeader) + sizeof(target::MaterialPass) * light->hdr.passCount;
 				auto* technique = reinterpret_cast<target::MaterialTechnique*>(memory.allocate_array<std::uint8_t>(size));
 				std::memcpy(technique, light, size);
 
 				auto joined = false;
+				auto moved = false;
 				for (auto i = 0; i < technique->hdr.passCount; i++)
 				{
 					joined |= this->join_pass(technique->passArray[i]);
+					moved |= this->source_.wind && this->move_pass(technique->passArray[i], index);
 				}
 
-				if (joined)
+				if (moved)
+				{
+					technique->hdr.flags &= ~target::MTL_TECHFLAG_UNK4; // only stock passes that read the position alone
+				}
+
+				if (joined || moved)
 				{
 					technique->hdr.name = memory.duplicate_string(std::format("{}_{:08x}", light->hdr.name, this->source_.hash));
 				}
@@ -355,6 +388,85 @@ namespace zonetool::t7::converter::h1::techset
 				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;
 				write_args(pass, this->source_, *shader, this->out_.sampler_textures);
 				return true;
+			}
+
+			const target::MaterialPass* find_wind_inputs(const std::int32_t index) const // of the stock pass that also reads the color, or the normal too
+			{
+				const auto* techset = zones->find_techset(this->source_.model ? "mc_l_sm_lmpb_t0c0n0sd0_nfwpf" : "wc_l_sm_lmpb_t0c0n0sd0om0_nfwpf");
+				const auto variant = index - index % technique_variant_size;
+				for (const auto candidate : {index, variant + target::TECHNIQUE_ZPREPASS_HIDIR})
+				{
+					const auto* technique = techset ? techset->techniques[candidate] : nullptr;
+					const auto* shader = technique ? technique->passArray[0].vertexShader : nullptr;
+					if (shader && shader_join::has_wind_inputs(zones->find_shader(target::ASSET_TYPE_VERTEXSHADER, shader->name), *this->source_.wind))
+					{
+						return &technique->passArray[0];
+					}
+				}
+
+				return nullptr;
+			}
+
+			bool move_pass(target::MaterialPass& pass, const std::int32_t index)
+			{
+				const auto& wind = *this->source_.wind;
+				if (!pass.vertexShader || (wind.motion == shader_join::wind_motion::foliage && is_shadow_technique(index))) // BO3's shadow of foliage stands still
+				{
+					return false;
+				}
+
+				const std::string stock_name = pass.vertexShader->name;
+				try
+				{
+					const auto program = zones->find_shader(target::ASSET_TYPE_VERTEXSHADER, stock_name);
+					if (program.empty())
+					{
+						throw std::runtime_error("the shader is in no techsets zone");
+					}
+
+					auto inputs = program;
+					if (!shader_join::has_wind_inputs(program, wind))
+					{
+						const auto* donor = this->find_wind_inputs(index);
+						if (!donor)
+						{
+							throw std::runtime_error("no vertex declaration has the inputs of the wind");
+						}
+
+						inputs = zones->find_shader(target::ASSET_TYPE_VERTEXSHADER, donor->vertexShader->name);
+						pass.vertexDecl = donor->vertexDecl;
+					}
+
+					const auto row = get_first_free_row(pass);
+					const auto key = std::format("{}|{}|{}", shader_join::get_key(wind), row, pass.vertexDecl ? pass.vertexDecl->name : "");
+					const auto hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
+					const auto extension = std::min(stock_name.size(), stock_name.find('.'));
+					const auto name = std::format("{}_{:08x}{}", stock_name.substr(0, extension), hash, stock_name.substr(extension));
+					if (!moved_shaders.contains(name))
+					{
+						auto bytecode = shader_join::add_vertex_wind(program, inputs, wind, row);
+						target::MaterialVertexShader shader{};
+						shader.name = name.data();
+						shader.prog.loadDef.program = reinterpret_cast<unsigned char*>(bytecode.data());
+						shader.prog.loadDef.programSize = static_cast<std::uint32_t>(bytecode.size());
+						target::vertex_shader::dump(&shader);
+						moved_shaders.insert(name);
+					}
+
+					pass.vertexShader = memory.allocate<target::MaterialVertexShader>();
+					pass.vertexShader->name = memory.duplicate_string(name);
+					add_vertex_constant(pass, row, target::CONST_SRC_CODE_GAMETIME);
+					return true;
+				}
+				catch (const std::exception& e)
+				{
+					if (this->reasons_.insert(e.what()).second)
+					{
+						ZONETOOL_WARNING("Techset \"%s\": \"%s\" does not move in the wind: %s", this->out_.name.data(), stock_name.data(), e.what());
+					}
+				}
+
+				return false;
 			}
 
 			void set_bound_slots(const target::MaterialPass& pass)
@@ -489,6 +601,7 @@ namespace zonetool::t7::converter::h1::techset
 	void clear()
 	{
 		techsets.clear();
+		moved_shaders.clear();
 		zones.reset();
 		memory.clear();
 	}
