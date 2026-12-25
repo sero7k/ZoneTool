@@ -680,12 +680,11 @@ namespace zonetool::t7::converter::h1::material
 			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
 		}
 
-		bool writes_occlusion(const GfxStateMap& state)
+		bool writes(const GfxStateMap* state, const std::uint32_t render_target, const std::uint32_t components)
 		{
-			constexpr auto specular_target = 2;
-			const auto& blend = state.blend[state.primitive.mrtBlending ? specular_target : 0];
-			return (blend.writeMask & D3D11_COLOR_WRITE_ENABLE_BLUE) != 0;
+			return !state || (state->blend[state->primitive.mrtBlending ? render_target : 0].writeMask & components);
 		}
+
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
 		{
 			techset::surface result{};
@@ -693,7 +692,10 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.multiplies = draw.multiplies;
-			result.writes_occlusion = writes_occlusion(*asset->techniqueSet->techniques[draw.technique]->stateMap);
+			const auto* state = asset->techniqueSet->techniques[draw.technique]->stateMap;
+			result.writes_gloss = !draw.decal || writes(state, 1, D3D11_COLOR_WRITE_ENABLE_BLUE);
+			result.writes_specular = !draw.decal || writes(state, 2, D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN);
+			result.writes_occlusion = writes(state, 2, D3D11_COLOR_WRITE_ENABLE_BLUE);
 			result.map_probes = has_map_probes;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
@@ -749,6 +751,8 @@ namespace zonetool::t7::converter::h1::material
 			key += result.adds_glow ? "a" : "";
 			key += result.multiplies ? "x" : "";
 			key += result.writes_occlusion ? "" : "k";
+			key += result.writes_gloss ? "" : "g";
+			key += result.writes_specular ? "" : "r";
 			key += result.map_probes ? "m" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());

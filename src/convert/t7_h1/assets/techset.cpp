@@ -213,6 +213,8 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.multiplies = this->source_.multiplies;
+				this->options_.writes_gloss = this->source_.writes_gloss;
+				this->options_.writes_specular = this->source_.writes_specular;
 				this->options_.writes_occlusion = this->source_.writes_occlusion;
 				this->options_.map_probes = this->source_.map_probes;
 				this->options_.forward = this->source_.forward;

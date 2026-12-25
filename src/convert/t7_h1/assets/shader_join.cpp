@@ -15,6 +15,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		constexpr std::uint32_t input_signature = 'NGSI';
 		constexpr std::uint32_t max_samplers = 16;
 		constexpr auto dielectric_specular = 0.04f;
+		constexpr auto unknown_gloss = 0.15f; // below a decal
 		constexpr auto visibility_scale = 2.038686f; // sqrt(1.03906 / 0.25), H1's and BO3's factors
 		constexpr auto transmission_model = 2.0f / 3.0f; // alpha of the specular target
 
@@ -1181,11 +1182,11 @@ namespace zonetool::t7::converter::h1::shader_join
 				if (!(this->options_.targets & 2))
 				{
 					this->inputs_code_.mov(this->targets_ + 1, 3, reg(this->resolved_, "xyxx"));
-					this->inputs_code_.mov(this->targets_ + 1, 12, literal(0.0f, 0.0f, 0.15f, 1.0f));
+					this->inputs_code_.mov(this->targets_ + 1, 12, literal(0.0f, 0.0f, unknown_gloss, 1.0f));
 				}
 				if (!(this->options_.targets & 4))
 				{
-					this->inputs_code_.mov(this->targets_ + 2, 15, literal(0.04f, 0.5f, 1.0f, 1.0f));
+					this->inputs_code_.mov(this->targets_ + 2, 15, literal(dielectric_specular, 0.5f, 1.0f, 1.0f));
 				}
 			}
 
@@ -1422,6 +1423,24 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 			}
 
+			void replace_unwritten(const std::uint32_t normal, const std::uint32_t specular) // the write mask of BO3 keeps them out
+			{
+				auto& c = this->decode_code_;
+				if (!this->options_.writes_gloss)
+				{
+					c.mov(normal, 4, literal(unknown_gloss));
+				}
+
+				if (!this->options_.writes_specular)
+				{
+					c.mov(specular, 3, literal(dielectric_specular, 0.5f, 0.0f, 0.0f));
+					if (this->reads_position_)
+					{
+						c.mov(this->other_targets_ + 2, 3, literal(dielectric_specular, 0.5f, 0.0f, 0.0f));
+					}
+				}
+			}
+
 			void decode()
 			{
 				if (this->options_.forward)
@@ -1466,6 +1485,8 @@ namespace zonetool::t7::converter::h1::shader_join
 						unpremultiply(this->other_targets_ + 2);
 					}
 				}
+
+				this->replace_unwritten(normal, specular);
 
 				if (this->options_.transmission)
 				{

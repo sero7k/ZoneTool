@@ -39,6 +39,8 @@ namespace zonetool::t7::converter::h1::techset
 		std::uint32_t targets;
 		bool decal;
 		bool multiplies;
+		bool writes_gloss = true;
+		bool writes_specular = true;
 		bool writes_occlusion = true;
 		bool map_probes = false;
 		bool blend;
