@@ -160,6 +160,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
+				surface.decal_layer = source.decalSort;
 				surface.casts_sun_shadow = (source.flags & SURFACE_CASTS_SHADOW) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
 				if (const auto water = waters.find(model); water != waters.end())
@@ -190,7 +191,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 
 		volume_decals::prepare(world);
-		std::map<std::tuple<std::string, int, int, int>, world_surface> surfaces; // near decals of one material share a surface
+		std::map<std::tuple<std::string, std::uint8_t, int, int, int>, world_surface> surfaces; // near decals of one material and layer share a surface
 		const auto finish = [&](world_surface& surface)
 		{
 			if (!surface.indices.empty())
@@ -203,7 +204,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		{
 			const auto* material = materials.at(get_base_name(decal.material->name));
 			const auto get_cell = [&](const int axis) { return static_cast<int>(std::floor(decal.origin[axis] / decal_cell_size)); };
-			auto& surface = surfaces[{material->name, get_cell(0), get_cell(1), get_cell(2)}];
+			auto& surface = surfaces[{material->name, decal.layer, get_cell(0), get_cell(1), get_cell(2)}];
 			constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
 			if (surface.vertices.size() + decal.verts.size() > limit || surface.indices.size() + decal.indices.size() > limit * 3)
 			{
@@ -212,6 +213,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 			surface.material = material->name;
 			surface.source_material = material;
+			surface.decal_layer = decal.layer;
 			add_decal(surface, decal);
 		}
 

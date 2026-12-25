@@ -12,6 +12,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		const Material* source_material{};
 		std::optional<unsigned int> source_surface; // no value: volume decal, static model or sky
 		unsigned int brush_model{}; // 0: static world
+		std::uint8_t decal_layer{};
 		std::vector<target::GfxWorldVertex> vertices;
 		std::vector<unsigned short> indices;
 		bool casts_sun_shadow{};
@@ -63,5 +64,6 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 	std::uint32_t pack_unit_vector(const float* direction, std::uint32_t alpha);
 	target::GfxWorldVertex make_vertex(const float* position, const float* uv, const float* normal, const float* tangent, float binormal_sign);
-	void dump(const map_source& source);
+	std::vector<world_surface> make_surfaces(const map_source& source); // without the static models
+	void dump(const map_source& source, std::vector<world_surface> surfaces);
 }

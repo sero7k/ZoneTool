@@ -18,6 +18,7 @@ namespace zonetool::t7
 			float normal[3]{};
 			float tangent[3]{};
 			float binormal_sign = 1.0f;
+			std::uint8_t layer = 0;
 			std::vector<vertex> verts;
 			std::vector<unsigned short> indices;
 		};
