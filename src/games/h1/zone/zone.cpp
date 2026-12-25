@@ -241,6 +241,7 @@ namespace zonetool::h1
 	void zone_interface::build(zone_buffer* buf)
 	{
 		buf->init_streams(7);
+		buf->set_temp_stream(XFILE_BLOCK_TEMP);
 
 		[[maybe_unused]] const auto start_time = GetTickCount64();
 
