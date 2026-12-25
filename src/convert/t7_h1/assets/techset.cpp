@@ -392,7 +392,7 @@ namespace zonetool::t7::converter::h1::techset
 							ZONETOOL_WARNING("Techset \"%s\": two textures of \"%s\" share a sampler, H1 has 16", this->out_.name.data(), light_name.data());
 						}
 
-						if (!entry->second->has_bo3_light && slots.normal && slots.specular)
+						if (!entry->second->has_bo3_light && !this->options_.bends_normal && slots.normal && slots.specular)
 						{
 							ZONETOOL_WARNING("Techset \"%s\": \"%s\" keeps the light of H1", this->out_.name.data(), light_name.data());
 						}

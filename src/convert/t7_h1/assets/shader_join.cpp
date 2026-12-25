@@ -1330,7 +1330,11 @@ namespace zonetool::t7::converter::h1::shader_join
 			{
 				auto& c = this->decode_code_;
 				const auto chroma = this->work_ + 2;
-				if (!this->options_.transmission)
+				if (this->options_.transmission)
+				{
+					c.mov(target, 4, literal(dielectric_specular)); // it held the occlusion
+				}
+				else
 				{
 					this->decode_colored_specular(target);
 				}
@@ -1361,7 +1365,7 @@ namespace zonetool::t7::converter::h1::shader_join
 
 			void use_surface_light()
 			{
-				if (!this->slots_.normal || !this->slots_.specular || !this->light_inputs_.contains({"TEXCOORD", 5}))
+				if (this->bends_normal() || !this->slots_.normal || !this->slots_.specular || !this->light_inputs_.contains({"TEXCOORD", 5}))
 				{
 					return;
 				}
