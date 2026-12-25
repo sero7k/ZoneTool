@@ -382,9 +382,21 @@ namespace zonetool::t9::converter::t7::mapents
 						break;
 					}
 
-					std::pair crowded{std::array{FLT_MAX, FLT_MAX}, points.front().first};
-					for (const auto& [index, origin] : points)
+					const auto is_mode_spawn = [&spawns](const auto& point)
 					{
+						return !find_value(spawns[point.first], "script_gameobjectname").empty();
+					};
+
+					const auto has_mode_spawns = std::ranges::any_of(points, is_mode_spawn);
+					std::pair crowded{std::array{FLT_MAX, FLT_MAX}, points.front().first};
+					for (const auto& point : points)
+					{
+						if (has_mode_spawns && !is_mode_spawn(point))
+						{
+							continue;
+						}
+
+						const auto& [index, origin] = point;
 						std::array nearest{FLT_MAX, FLT_MAX};
 						for (const auto& [other, other_origin] : points)
 						{
