@@ -151,7 +151,9 @@ namespace zonetool::t7::converter::h1::clipmap
 				return;
 			}
 
-			ZONETOOL_WARNING("clipmap: brush %d has no closed hull", index);
+			const auto& brush = asset->info.brushes[index];
+			ZONETOOL_WARNING("clipmap: brush %d has no closed hull, contents 0x%08X, from %g %g %g to %g %g %g", index, static_cast<unsigned int>(brush.contents),
+				brush.mins[0], brush.mins[1], brush.mins[2], brush.maxs[0], brush.maxs[1], brush.maxs[2]);
 		}
 
 		void add_partition(source_shape& shape, const clipMap_t* asset, const int index, const int material)
