@@ -43,6 +43,24 @@ namespace zonetool::t7
 				return list != alias_lists.end() ? &list->second : nullptr;
 			}
 
+			const std::vector<const SndBank*>& loaded_banks()
+			{
+				static const auto banks = []
+				{
+					std::vector<const SndBank*> result;
+					db_enum_assets(ASSET_TYPE_SOUND, [&](void* header)
+					{
+						const auto* bank = static_cast<const SndBank*>(header);
+						if (bank->name && bank->language)
+						{
+							result.push_back(bank);
+						}
+					});
+					return result;
+				}();
+				return banks;
+			}
+
 			const std::vector<asset_bank>& open_banks(const std::string& name, const std::string& language)
 			{
 				const auto [banks, inserted] = asset_banks.try_emplace(name);
@@ -100,18 +118,26 @@ namespace zonetool::t7
 			std::optional<audio_location> find_audio_location(const SndBank* bank, const SndAlias& alias)
 			{
 				const std::string language = bank->language;
-				std::vector<std::string> names{ bank->name };
+				std::vector<std::pair<std::string, std::string>> names{ { bank->name, language } };
+				const auto add_name = [&](const std::string& name, const std::string& bank_language)
+				{
+					if (std::ranges::find(names, std::pair{ name, bank_language }) == names.end())
+					{
+						names.emplace_back(name, bank_language);
+					}
+				};
+				for (const auto* other : loaded_banks()) // the game searches every loaded bank (0x14258A6F0)
+				{
+					add_name(other->name, other->language);
+				}
 				for (auto i = 0u; i < names.size(); i++)
 				{
-					for (const auto& file : open_banks(names[i], language))
+					const auto [bank_name, bank_language] = names[i];
+					for (const auto& file : open_banks(bank_name, bank_language))
 					{
 						for (const auto& dependency : file.dependencies)
 						{
-							const auto name = dependency + "." + language;
-							if (std::ranges::find(names, name) == names.end())
-							{
-								names.push_back(name);
-							}
+							add_name(dependency + "." + bank_language, bank_language);
 						}
 						const auto entry = file.entries.find(alias.assetId);
 						if (entry == file.entries.end())
