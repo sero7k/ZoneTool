@@ -231,9 +231,10 @@ namespace zonetool::t7::converter::h1::thermal
 			return static_cast<std::uint32_t>(light_row);
 		}
 
-		bool is_drawn(const std::int32_t index)
+		bool has_technique(const kind type, const std::int32_t index) // a sort key is all lit or not at all (1.15 0x693D1E)
 		{
-			return index >= target::TECHNIQUE_UNLIT && index <= target::TECHNIQUE_EMISSIVE_SHADOW_DFOG;
+			const auto is_lit = index == target::TECHNIQUE_LIT || index == target::TECHNIQUE_LIT_DFOG;
+			return (is_lit && type == kind::screen) || (index >= target::TECHNIQUE_UNLIT && index <= target::TECHNIQUE_EMISSIVE_SHADOW_DFOG);
 		}
 
 		target::MaterialTechniqueSet* convert_techset(const std::string& name, const kind type)
@@ -272,7 +273,7 @@ namespace zonetool::t7::converter::h1::thermal
 			result->name = memory.duplicate_string(name);
 			for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 			{
-				result->techniques[i] = is_drawn(i) ? technique : nullptr;
+				result->techniques[i] = has_technique(type, i) ? technique : nullptr;
 			}
 
 			zones.dump_shaders(stock);
@@ -343,7 +344,7 @@ namespace zonetool::t7::converter::h1::thermal
 			std::ranges::fill(material->constantBufferIndex, static_cast<unsigned char>(0xFF));
 			for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 			{
-				material->stateBitsEntry[i] = is_drawn(i) ? 0 : 0xFF;
+				material->stateBitsEntry[i] = has_technique(type, i) ? 0 : 0xFF;
 			}
 
 			material->textureCount = 1;
