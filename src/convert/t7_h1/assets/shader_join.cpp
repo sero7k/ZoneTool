@@ -283,6 +283,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t color_ = 0;
 			std::uint32_t occlusion_ = 0;
 			std::uint32_t resolved_ = 0;
+			std::uint32_t reflection_ = 0;
 			std::uint32_t other_temps_ = 0;
 			std::uint32_t other_targets_ = 0;
 			std::uint32_t other_position_ = 0;
@@ -394,7 +395,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->color_ = this->work_ + 3;
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
-				this->end_ = this->resolved_ + 1;
+				this->reflection_ = this->resolved_ + 1;
+				this->end_ = this->reflection_ + 1;
 
 				auto depth = 0;
 				auto open_blocks = 0;
@@ -1224,6 +1226,64 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mov(target, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
 			}
 
+			bool fits_reflection() const
+			{
+				return this->options_.reflection_row && this->slots_.specular;
+			}
+
+			void fit_reflection(const std::uint32_t specular) // GGX environment BRDF / F at N.V 1 and 0, Karis fit
+			{
+				if (!this->fits_reflection())
+				{
+					return;
+				}
+
+				auto& c = this->decode_code_;
+				const auto fit = this->reflection_, work = this->work_;
+				c.mul(work, 1, reg(specular, "wwww"), literal(16.0f));
+				c.op(D3D10_SB_OPCODE_EXP, {dest(work, 1), reg(work, "xxxx")});
+				c.add(work, 1, reg(work, "xxxx"), literal(2.0f));
+				c.op(D3D10_SB_OPCODE_DIV, {dest(work, 1), literal(2.0f), reg(work, "xxxx")});
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(work, 1), reg(work, "xxxx")});
+				c.op(D3D10_SB_OPCODE_SQRT, {dest(work, 1), reg(work, "xxxx")}); // roughness
+				c.add(work, 2, literal(1.0f), negated(work, "xxxx"));
+				c.mul(work, 4, reg(work, "yyyy"), reg(work, "yyyy"));
+				c.mul(work, 2, reg(work, "zzzz"), reg(work, "yyyy"));
+				c.mul(work, 2, reg(work, "yyyy"), literal(1.04f));
+
+				c.mad(fit, 3, reg(work, "xxxx"), literal(-0.5417f, -0.5434f, 0.0f, 0.0f), literal(0.9941f, 0.9958f, 0.0f, 0.0f));
+				c.add(fit, 2, reg(fit, "yyyy"), negated(work, "yyyy"));
+				c.mad(fit, 12, reg(work, "xxxx"), literal(0.0f, 0.0f, -0.00826f, -0.0066f), literal(0.0f, 0.0f, 0.00586f, 0.0042f));
+				c.add(fit, 8, reg(fit, "wwww"), reg(work, "yyyy"));
+				c.op(D3D10_SB_OPCODE_MAX, {dest(fit, 12), reg(fit, "zzzw"), literal(0.0f)});
+
+				c.mul(work, 7, reg(specular, "xyzx"), reg(specular, "xyzx"));
+				c.op(D3D10_SB_OPCODE_DP3, {dest(work, 1), reg(work, "xyzx"), literal(0.2126f, 0.7152f, 0.0722f, 0.0f)});
+				c.op(D3D10_SB_OPCODE_MAX, {dest(work, 1), reg(work, "xxxx"), literal(0.0001f)});
+				c.op(D3D10_SB_OPCODE_DIV, {dest(fit, 12), reg(fit, "zzzw"), reg(work, "xxxx")});
+				c.add(fit, 3, reg(fit, "xyxx"), reg(fit, "zwzz"));
+				c.mov(fit, 12, literal(0.0f, 0.0f, 4.0f, 1.0f));
+			}
+
+			void replace_reflection(instruction_t& instruction) const
+			{
+				if (!this->fits_reflection() || is_declaration(instruction.opcode.type))
+				{
+					return;
+				}
+
+				for (auto& operand : instruction.operands)
+				{
+					if (operand.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && index_of(operand) == material_buffer
+						&& operand.indices[1].value.uint32 == *this->options_.reflection_row)
+					{
+						operand.type = temp;
+						operand.dimension = D3D10_SB_OPERAND_INDEX_1D;
+						index_of(operand) = this->reflection_;
+					}
+				}
+			}
+
 			void decode_forward()
 			{
 				auto& c = this->decode_code_;
@@ -1237,6 +1297,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mov(this->occlusion_, 15, reg(specular, "wwww"));
 				c.mul(specular, 8, reg(normal, "wwww"), literal(17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
 
+				this->fit_reflection(specular);
 				if (this->slots_.normal)
 				{
 					c.mov(world_normal, 7, reg(normal, "xyzx"));
@@ -1311,6 +1372,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					if (this->slots_.specular)
 					{
 						this->decode_specular(specular, normal);
+						this->fit_reflection(specular);
 					}
 
 					this->project_normal(normal, this->work_ + 1);
@@ -1542,6 +1604,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 					this->replace_samples(instruction);
 					this->replace_vertex_color(instruction);
+					this->replace_reflection(instruction);
 					if (this->options_.additive)
 					{
 						this->remove_background(instruction);
