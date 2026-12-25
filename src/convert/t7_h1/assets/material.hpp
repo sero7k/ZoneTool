@@ -29,6 +29,7 @@ namespace zonetool::t7::converter::h1::material
 	bool is_srgb_image(const MaterialTextureDef* def);
 	std::string use(const Material* asset, const std::string& name, bool model);
 	bool is_decal(const Material* asset); // that H1 draws
+	bool is_alpha_tested(const Material* asset);
 	bool dump(const Material* asset, const std::string& name, bool model);
 	void finish();
 	void clear();
