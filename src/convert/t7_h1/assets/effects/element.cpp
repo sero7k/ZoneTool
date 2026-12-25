@@ -69,7 +69,6 @@ namespace zonetool::t7::converter::h1::effects
 				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
-				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
 				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
 				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
 				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},
@@ -89,6 +88,25 @@ namespace zonetool::t7::converter::h1::effects
 			return range.base + range.amplitude * 0.5f;
 		}
 
+		void limit_trail_points(const FxElemDef* elem, target::FxElemDef& result) // H1 draws 256 points of a trail (0x1402D42CD), split points count too
+		{
+			constexpr auto most_points = 200;
+			auto& spawn = result.spawn.looping;
+			const auto life = elem->lifeSpanMsec.base + elem->lifeSpanMsec.amplitude;
+			const auto interval = (life + most_points - 1) / most_points;
+			if (elem->elemType != FX_ELEM_TYPE_TRAIL || spawn.count <= most_points || spawn.intervalMsec >= interval)
+			{
+				return;
+			}
+
+			if (spawn.count != std::numeric_limits<int>::max())
+			{
+				spawn.count = static_cast<int>(static_cast<std::int64_t>(spawn.count) * spawn.intervalMsec / interval);
+			}
+
+			spawn.intervalMsec = interval;
+		}
+
 		void set_looping_spawn(const FxElemDef* elem, const float each_time, target::FxElemDef& result)
 		{
 			const auto& spawn = elem->spawn.looping;
@@ -96,6 +114,7 @@ namespace zonetool::t7::converter::h1::effects
 			result.spawn.looping.intervalMsec = std::max(static_cast<int>(std::lround(static_cast<float>(spawn.intervalMsec) / rate)), 1);
 			result.spawn.looping.count = spawn.count == std::numeric_limits<int>::max() ? spawn.count
 				: std::max(static_cast<int>(std::lround(static_cast<float>(spawn.count) * rate)), 1);
+			limit_trail_points(elem, result);
 		}
 
 		std::vector<target::FxElemDef> spawn_together(const element_context& context, const target::FxElemDef& converted) // H1 spawns one at a time
@@ -517,10 +536,12 @@ namespace zonetool::t7::converter::h1::effects
 			trail->inds = context.allocator.allocate_array<unsigned short>(source->indCount);
 			std::copy_n(source->inds, source->indCount, trail->inds);
 			result.extended.trailDef = trail;
-			if (source->fadeInDist != 0.0f || source->fadeOutDist != 0.0f)
+			if (source->fadeInDist > 0.0f || source->fadeOutDist > 0.0f)
 			{
-				ZONETOOL_WARNING("effect \"%s\": trail %d fades over %g and %g units, the fades are not converted", context.effect->name, context.index,
-					source->fadeInDist, source->fadeOutDist);
+				constexpr auto no_fade = 1.0e4f;
+				const auto get_factor = [&](const float distance) { return distance > 0.0f ? static_cast<float>(source->repeatDist) / distance : no_fade; };
+				trail->headFadingFactor = get_factor(source->fadeOutDist); // the newest point (0x1414B0210, zfeather_l0s_flf_gtfo_tfa_fog)
+				trail->tailFadingFactor = get_factor(source->fadeInDist);
 			}
 		}
 

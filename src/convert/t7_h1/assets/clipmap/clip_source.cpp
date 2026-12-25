@@ -158,6 +158,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		{
 			if (index < 0 || index >= asset->partitionCount || static_cast<unsigned int>(material) >= asset->info.numMaterials)
 			{
+				ZONETOOL_WARNING("clipmap: partition %d with material %d is out of range", index, material);
 				return;
 			}
 

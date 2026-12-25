@@ -8,6 +8,15 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 		unsigned int vertex_count;
 	};
 
+	struct decal_surface
+	{
+		std::string material;
+		unsigned int source_surface;
+		unsigned int first_vertex;
+		unsigned int vertex_count;
+		unsigned int base_index;
+	};
+
 	struct world_geometry
 	{
 		std::vector<zonetool::iw7::GfxWorldVertex> vertices;
@@ -16,6 +25,7 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 		std::vector<unsigned int> zone_index_base;
 		std::vector<unsigned char> layer_data;
 		std::vector<unsigned int> surface_layer_offsets;
+		std::vector<decal_surface> decals; // before the transparent surfaces
 	};
 
 	struct static_model_range
@@ -40,5 +50,6 @@ namespace zonetool::iw8::converter::iw7::gfxworld
 		float sun_visibility;
 	};
 
+	zonetool::iw7::GfxPackedPlacement convert_placement(const GfxSModelInstanceData& instance);
 	void dump(GfxWorld* asset);
 }

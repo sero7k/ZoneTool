@@ -3542,7 +3542,7 @@ namespace zonetool::sat
 		unsigned int unknownFC;
 		unsigned int unknown100;
 		float unknown104;
-		unsigned int unknown108;
+		float unknown108;
 		char unknown10C[0x500];
 	}; assert_sizeof(GfxTransientReflectionProbe, 0x60C);
 
@@ -20917,9 +20917,9 @@ namespace zonetool::sat
 		unsigned int numUmbraGates;
 		const char** umbraGateNames;
 		unsigned int umbraGateInitialStates[12];
-		unsigned int unknown1E0Count;
+		unsigned int glassPieceWordCount;
 		char unknown1DC[4];
-		unsigned int* unknown1E0;
+		unsigned int* glassPieceBits;
 		unsigned int unknown1E8;
 		float unknown1EC;
 	}; assert_sizeof(ComWorldData, 0x1F0);
@@ -21029,7 +21029,11 @@ namespace zonetool::sat
 		WeatherStateEntry* entries;
 		char unknown28[5];
 		unsigned char numUnknown158;
-		char unknown2E[0x1A];
+		char unknown2E[0xA];
+		float cycleDuration;
+		float unknown3C;
+		float unknown40;
+		char unknown44[4];
 		KeyedCurve curve;
 		char unknown58[8];
 		WeatherStateGrid grid;
@@ -21041,7 +21045,7 @@ namespace zonetool::sat
 		unsigned char* unknown160;
 		char unknown168[0xC];
 		float unknown174[3];
-	}; assert_sizeof(WeatherStateDef, 0x180); assert_offsetof(WeatherStateDef, numUnknown158, 0x2D); assert_offsetof(WeatherStateDef, curve, 0x48); assert_offsetof(WeatherStateDef, grid, 0x60); assert_offsetof(WeatherStateDef, unknown158, 0x158);
+	}; assert_sizeof(WeatherStateDef, 0x180); assert_offsetof(WeatherStateDef, numUnknown158, 0x2D); assert_offsetof(WeatherStateDef, cycleDuration, 0x38); assert_offsetof(WeatherStateDef, curve, 0x48); assert_offsetof(WeatherStateDef, grid, 0x60); assert_offsetof(WeatherStateDef, unknown158, 0x158);
 
 	struct WeatherDistantSfxPackage;
 	struct WeatherImpactSfxTable;

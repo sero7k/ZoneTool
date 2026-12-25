@@ -23,39 +23,39 @@ namespace zonetool::t7::converter::h1::effects
 		{
 			return red * 0.2126 + green * 0.7152 + blue * 0.0722;
 		}
+	}
 
-		std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place)
+	std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place)
+	{
+		float axis[3][3];
+		iw7::map::angles_to_axis(place.angles.data(), axis);
+		const auto relative = (elem->flags & FX_ELEM_SPAWN_RELATIVE_TO_EFFECT) != 0;
+		std::vector<sprite_sample> samples;
+		for (auto i = 0; i <= elem->visStateIntervalCount; i++)
 		{
-			float axis[3][3];
-			iw7::map::angles_to_axis(place.angles.data(), axis);
-			const auto relative = (elem->flags & FX_ELEM_SPAWN_RELATIVE_TO_EFFECT) != 0;
-			std::vector<sprite_sample> samples;
-			for (auto i = 0; i <= elem->visStateIntervalCount; i++)
+			const auto time = static_cast<float>(i) / static_cast<float>(std::max<int>(elem->visStateIntervalCount, 1));
+			const auto life = static_cast<float>(elem->lifeSpanMsec.base) + static_cast<float>(elem->lifeSpanMsec.amplitude) * 0.5f;
+			const auto& velocity = elem->velSamples[static_cast<int>(time * static_cast<float>(elem->velIntervalCount))];
+			const auto& state = elem->visSamples[i];
+			sprite_sample sample{place.origin, state.base.size[0] + state.amplitude.size[0] * 0.5f, 0.0};
+			for (auto a = 0; a < 3; a++)
 			{
-				const auto time = static_cast<float>(i) / static_cast<float>(std::max<int>(elem->visStateIntervalCount, 1));
-				const auto life = static_cast<float>(elem->lifeSpanMsec.base) + static_cast<float>(elem->lifeSpanMsec.amplitude) * 0.5f;
-				const auto& velocity = elem->velSamples[static_cast<int>(time * static_cast<float>(elem->velIntervalCount))];
-				const auto& state = elem->visSamples[i];
-				sprite_sample sample{place.origin, state.base.size[0] + state.amplitude.size[0] * 0.5f, 0.0};
-				for (auto a = 0; a < 3; a++)
+				const auto spawn = elem->spawnOrigin[a].base + elem->spawnOrigin[a].amplitude * 0.5f;
+				const auto local = (velocity.local.totalDelta.base[a] + velocity.local.totalDelta.amplitude[a] * 0.5f) * life;
+				const auto world = (velocity.world.totalDelta.base[a] + velocity.world.totalDelta.amplitude[a] * 0.5f) * life;
+				sample.origin[a] += world + (relative ? 0.0f : spawn);
+				for (auto c = 0; c < 3; c++)
 				{
-					const auto spawn = elem->spawnOrigin[a].base + elem->spawnOrigin[a].amplitude * 0.5f;
-					const auto local = (velocity.local.totalDelta.base[a] + velocity.local.totalDelta.amplitude[a] * 0.5f) * life;
-					const auto world = (velocity.world.totalDelta.base[a] + velocity.world.totalDelta.amplitude[a] * 0.5f) * life;
-					sample.origin[a] += world + (relative ? 0.0f : spawn);
-					for (auto c = 0; c < 3; c++)
-					{
-						sample.origin[c] += axis[a][c] * (local + (relative ? spawn : 0.0f));
-					}
+					sample.origin[c] += axis[a][c] * (local + (relative ? spawn : 0.0f));
 				}
-
-				const auto alpha = static_cast<double>(state.base.color[3] + state.amplitude.color[3]) / 510.0;
-				sample.weight = alpha * sample.size * sample.size;
-				samples.push_back(sample);
 			}
 
-			return samples;
+			const auto alpha = static_cast<double>(state.base.color[3] + state.amplitude.color[3]) / 510.0;
+			sample.weight = alpha * sample.size * sample.size;
+			samples.push_back(sample);
 		}
+
+		return samples;
 	}
 
 	struct sprite_light::impl
@@ -66,6 +66,7 @@ namespace zonetool::t7::converter::h1::effects
 			const target::ComPrimaryLight* light;
 			double source_brightness;
 			double target_brightness;
+			std::uint16_t index;
 		};
 
 		explicit impl(const map_source& source)
@@ -79,7 +80,7 @@ namespace zonetool::t7::converter::h1::effects
 			}
 
 			const auto& color = this->sun.color;
-			this->sun_level = luminance(color[0], color[1], color[2]) / iw7::map::sun_diffuse_brdf_balance;
+			this->sun_level = luminance(color[0], color[1], color[2]);
 			this->add_local_lights(source);
 		}
 
@@ -96,9 +97,8 @@ namespace zonetool::t7::converter::h1::effects
 
 				const auto& config = source.com_world->primaryLights[i].config;
 				const auto& light = world->primaryLights[*index];
-				const auto image = static_cast<double>(comworld::get_image_brightness(*index));
-				this->lights.push_back({&config, &light, luminance(config._color[0], config._color[1], config._color[2]) * config.exploderFade * iw7::map::bo3_light_scale * image,
-					luminance(light.color[0], light.color[1], light.color[2]) * image});
+				this->lights.push_back({&config, &light, luminance(config._color[0], config._color[1], config._color[2]) * config.exploderFade * iw7::map::bo3_light_scale,
+					luminance(light.color[0], light.color[1], light.color[2]), *index});
 			}
 		}
 
@@ -128,8 +128,9 @@ namespace zonetool::t7::converter::h1::effects
 
 				if (!this->blockers.blocked(position.data(), end.data()))
 				{
-					result.source += iw7::light_fit::level_in_air(*local.source, position) * local.source_brightness;
-					result.target += comworld::light_shape::get_level(*local.light, position, to_light) * local.target_brightness;
+					const auto image = static_cast<double>(comworld::get_image_level(local.index, position));
+					result.source += iw7::light_fit::level_in_air(*local.source, position) * local.source_brightness * image;
+					result.target += comworld::light_shape::get_level(*local.light, position, to_light) * local.target_brightness * image;
 				}
 			}
 

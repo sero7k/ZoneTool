@@ -88,6 +88,24 @@ namespace zonetool::t7::converter::h1::effect_techset
 			throw std::runtime_error(std::format("the stock effect technique has no texture {:x}", value));
 		}
 
+		target::MaterialPass get_reflecting_pass(const look& look, const std::int32_t index)
+		{
+			auto name = look.stock;
+			name.erase(name.find("_tab"), 4);
+			const auto* stock = techset::get_zones().find_techset(name + "_fl");
+			if (!stock || !stock->techniques[index])
+			{
+				throw std::runtime_error(std::format("H1 techset \"{}_fl\" has no technique {}", name, index));
+			}
+
+			return stock->techniques[index]->passArray[0];
+		}
+
+		bool adds_reflection(const look& look)
+		{
+			return look.reflection && look.stock.contains("_tab");
+		}
+
 		std::uint32_t find_free_texture(const target::MaterialPass& pass)
 		{
 			std::uint32_t slot = 0;
@@ -173,7 +191,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			const std::pair<bool, char> flags[]
 			{
 				{look.srgb_color, 's'}, {look.mask, 'e'}, {look.mask && look.srgb_mask, 'm'}, {look.levels, 'l'}, {look.dissolve, 'd'}, {look.additive, 'a'},
-				{look.reflection, 'r'},
+				{look.reflection, 'r'}, {look.trail_fade, 't'},
 			};
 
 			std::string result = look.type == kind::flare ? "_t7f" : "_t7";
@@ -188,7 +206,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			return look.particles ? std::format("{}{}of{}", result, look.particles, look.drawn_particles) : result;
 		}
 
-		void convert_sprite_pass(const look& look, const std::string& suffix, target::MaterialPass& pass)
+		void convert_sprite_pass(const look& look, const std::string& suffix, target::MaterialPass& pass, const std::int32_t index)
 		{
 			effect_shader::sprite_options options{};
 			options.color_slot = need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, color_map);
@@ -199,17 +217,32 @@ namespace zonetool::t7::converter::h1::effect_techset
 			options.levels = look.levels;
 			options.dissolve = look.dissolve;
 			options.additive = look.additive;
+			options.trail_fade = look.trail_fade;
 
-			if (look.reflection)
+			std::vector<target::MaterialShaderArgument> added;
+			auto free_texture = find_free_texture(pass);
+			if (adds_reflection(look))
+			{
+				const auto example = get_reflecting_pass(look, index);
+				options.reflection = effect_shader::reflection_options{free_texture, free_texture + 1, effect_shader::row_count,
+					effect_shader::reflection_example{read_shader(target::ASSET_TYPE_PIXELSHADER, example.pixelShader->name),
+						need_slot(example, target::MTL_ARG_MATERIAL_TEXTURE, reflection_probe)}};
+				free_texture += 2;
+				added.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, options.reflection->normal_slot, normal_map));
+				added.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, options.reflection->cube_slot, reflection_probe));
+				added.push_back(make_arg(target::MTL_ARG_MATERIAL_CONST, options.reflection->row, reflection_parms));
+				const auto vertex = effect_shader::make_reflecting_vertex(read_shader(target::ASSET_TYPE_VERTEXSHADER, pass.vertexShader->name));
+				pass.vertexShader = dump_shader<target::MaterialVertexShader>(make_name(pass.vertexShader->name, "_t7r"), vertex, target::vertex_shader::dump);
+			}
+			else if (look.reflection)
 			{
 				options.reflection = effect_shader::reflection_options{need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, normal_map),
 					need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, reflection_probe), need_material_row(pass, reflection_parms)};
 			}
 
-			std::vector<target::MaterialShaderArgument> added;
 			if (look.mask)
 			{
-				options.mask_slot = find_free_texture(pass);
+				options.mask_slot = free_texture;
 				added.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, *options.mask_slot, emissive_map));
 			}
 
@@ -233,7 +266,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			add_args(pass, added);
 		}
 
-		void convert_distortion_pass(const look& look, const std::string& suffix, target::MaterialPass& pass)
+		void convert_distortion_pass(const look& look, const std::string& suffix, target::MaterialPass& pass, std::int32_t)
 		{
 			effect_shader::distortion_options options{};
 			options.offset_slot = need_slot(pass, target::MTL_ARG_MATERIAL_TEXTURE, color_map);
@@ -254,7 +287,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			add_args(pass, {size, make_arg(target::MTL_ARG_MATERIAL_CONST, effect_shader::row_look, effect_look)});
 		}
 
-		target::MaterialTechnique* convert_technique(const look& look, const std::string& suffix, const target::MaterialTechnique* stock)
+		target::MaterialTechnique* convert_technique(const look& look, const std::string& suffix, const target::MaterialTechnique* stock, const std::int32_t index)
 		{
 			const auto size = sizeof(target::MaterialTechniqueHeader) + sizeof(target::MaterialPass) * stock->hdr.passCount;
 			auto* technique = reinterpret_cast<target::MaterialTechnique*>(memory.allocate_array<std::uint8_t>(size));
@@ -262,7 +295,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 			technique->hdr.name = memory.duplicate_string(stock->hdr.name + suffix);
 			for (auto i = 0; i < technique->hdr.passCount; i++)
 			{
-				(look.type == kind::distortion ? convert_distortion_pass : convert_sprite_pass)(look, suffix, technique->passArray[i]);
+				(look.type == kind::distortion ? convert_distortion_pass : convert_sprite_pass)(look, suffix, technique->passArray[i], index);
 			}
 
 			return technique;
@@ -293,7 +326,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 				else if (is_drawn(i) && !keeps_stock)
 				{
 					auto& entry = techniques[technique];
-					entry = entry ? entry : convert_technique(look, get_suffix(look), technique);
+					entry = entry ? entry : convert_technique(look, get_suffix(look), technique, i);
 					result->techniques[i] = entry;
 				}
 			}
@@ -475,7 +508,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 				}
 				else
 				{
-					std::ranges::copy(std::string_view(names[i] == effect_look ? "effectLook" : "effectLevels").substr(0, sizeof(constant.name) - 1), constant.name);
+					std::ranges::copy(std::string_view(names[i] == effect_look ? "effectLook" : names[i] == effect_levels ? "effectLevels" : "reflParms").substr(0, sizeof(constant.name) - 1), constant.name);
 				}
 
 				constant.nameHash = names[i];
@@ -526,9 +559,9 @@ namespace zonetool::t7::converter::h1::effect_techset
 
 				auto& result = material->textureTable[i];
 				result.nameHash = names[i];
-				result.nameStart = names[i] == color_map ? 'c' : 'e';
-				result.nameEnd = 'p';
-				result.semantic = target::TS_2D;
+				result.nameStart = names[i] == color_map ? 'c' : names[i] == normal_map ? 'n' : names[i] == reflection_probe ? 'r' : 'e';
+				result.nameEnd = names[i] == reflection_probe ? 'e' : 'p';
+				result.semantic = names[i] == reflection_probe ? target::TS_FUNCTION : target::TS_2D;
 				const auto stock_end = techset.stock->textureTable + techset.stock->textureCount;
 				const auto stock = std::find_if(techset.stock->textureTable, stock_end, [&](const auto& entry) { return entry.nameHash == names[i]; });
 				if (stock != stock_end && (names[i] == normal_map || names[i] == reflection_probe))

@@ -17,6 +17,7 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::optional<std::uint32_t> scene_depth;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants; // buffer slot, row
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::pair<std::uint32_t, float>> script_value; // buffer slot, scriptVector0.x
 		std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> code_constants; // buffer slot, row to row of the code constant buffer
 		std::set<std::uint32_t> bound_textures;
 		std::set<std::uint32_t> bound_samplers;
@@ -25,6 +26,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		bool multiplies = false; // the decal darkens the color below it
 		bool bends_normal = false; // the decal scales the light below it
 		bool single_light = false; // the pass adds one light
+		bool writes_occlusion = true;
+		bool map_probes = false; // the cubes of this map
 		bool forward = false; // albedo and alpha, normal and gloss, specular and occlusion
 		bool emission = false; // target 3, added to the light
 		bool only_emission = false;
@@ -49,6 +52,8 @@ namespace zonetool::t7::converter::h1::shader_join
 		std::map<std::uint32_t, std::uint32_t> samplers;
 		std::map<std::uint32_t, std::uint32_t> sampler_of_texture;
 		std::uint32_t constants_row = 0;
+		bool has_bo3_light = false;
+		bool shares_sampler = false; // H1 has 16
 		std::uint32_t constants_rows = 0; // constants, exposure, then emission scale, its least relative scale, falloff scale and offset
 	};
 

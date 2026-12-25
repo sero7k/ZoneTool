@@ -410,6 +410,7 @@ set_water_speed( slow )
 	{
 		std::string body;
 		std::map<std::pair<std::string, bool>, std::optional<sound::played_sound>> known;
+		std::map<std::string, unsigned int> unknown;
 		for (const auto& ent : mapents::read_source(source))
 		{
 			const auto* alias = ent.get("script_sound");
@@ -417,6 +418,13 @@ set_water_speed( slow )
 			const auto random = ent.is("script_label", "random");
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
+				if (alias)
+				{
+					const auto* label = ent.get("script_label");
+					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
+					unknown[trigger ? *trigger : label ? *label : ""]++;
+				}
+
 				continue;
 			}
 
@@ -453,6 +461,11 @@ set_water_speed( slow )
 				body += std::format("    thread random_sound( \"{}\", {}, {:.2f}, {:.2f}, {:.0f} );\n", played->name, gsc_vector(origin), wait_min, wait_max,
 					played->range);
 			}
+		}
+
+		for (const auto& [label, count] : unknown)
+		{
+			ZONETOOL_WARNING("sound: %u entities \"%s\" are left out, no script of the converter plays them", count, label.data());
 		}
 
 		return body;
@@ -504,6 +517,11 @@ set_water_speed( slow )
 		if (features.destructibles)
 		{
 			script += std::format("    maps\\mp\\{}_destructibles::main();\n", map);
+		}
+
+		if (features.events)
+		{
+			script += std::format("    maps\\mp\\{}_events::main();\n", map);
 		}
 
 		if (features.rotating_objects)

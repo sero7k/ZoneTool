@@ -10,8 +10,7 @@ namespace zonetool::sat
 		{
 			if (const auto shader = walk.shared_array(field, 1, 7))
 			{
-				auto& load_def = shader->loadDef;
-				walk.shared_array(load_def.program, (load_def.flags & SHADER_LOAD_DEF_RESIDENT) ? load_def.programSize : 0, 127);
+				walk_resident_load_def(walk, shader->loadDef);
 			}
 		}
 

@@ -143,6 +143,15 @@ namespace zonetool::iw7
 					{"HavokPhysicsShapeList", 0xC909A395},
 					{"hknpCompressedMeshShape", 0x1318CC9F},
 					{"hknpCompressedMeshShapeData", 0x54FD8D57},
+					{"HavokPhysicsAsset", 0x0DFB2195},
+					{"HavokPhysicsXModelLOD", 0x93FC3CBD},
+					{"hknpPhysicsSystemData", 0xB26317A4},
+					{"hkRefCountedProperties", 0x7C574867},
+					{"hknpShapeMassProperties", 0xE9191728},
+					{"hknpConvexPolytopeShape", 0x6097F158},
+					{"hknpConvexPolytopeShapeConnectivity", 0xB51806FD},
+					{"hknpDynamicCompoundShape", 0x408A0623},
+					{"hknpDynamicCompoundShapeData", 0xF33DC3CC},
 				};
 
 				void pad(std::string& buffer, const char fill)

@@ -4,7 +4,10 @@
 #include "mapents/destructibles.hpp"
 #include "mapents/entities.hpp"
 #include "scripts/destructible_script.hpp"
+#include "scripts/event_script.hpp"
 #include "scripts/loadscreen.hpp"
+#include "scripts/map_events.hpp"
+#include "scripts/map_module.hpp"
 #include "scripts/map_script.hpp"
 #include "scripts/minimap.hpp"
 #include "sound.hpp"
@@ -57,7 +60,7 @@ namespace zonetool::t7::converter::h1::scripts
 				.scenes = scenes::read(source),
 				.emitters = map_script::make_emitters(source),
 				.bumps = find_bumps(entities),
-				.out_of_bounds = has_entity(mapents::out_of_bounds_name),
+				.out_of_bounds = has_entity(mapents::out_of_bounds_name) || !map_events::get(source).out_of_bounds.empty(),
 				.rotating_objects = has_entity("rotating_object"),
 				.destructibles = has_entity(mapents::destructibles::target_name),
 				.water = has_entity(mapents::water_name),
@@ -67,7 +70,7 @@ namespace zonetool::t7::converter::h1::scripts
 
 	void dump(const map_source& source)
 	{
-		const auto features = read_features(source);
+		auto features = read_features(source);
 		if (!features.emitters.empty())
 		{
 			dump_script(std::format("maps/mp/{}_sound.gsc", source.map), map_script::make_sound_script(features.emitters));
@@ -78,6 +81,13 @@ namespace zonetool::t7::converter::h1::scripts
 			dump_script(std::format("maps/mp/{}_destructibles.gsc", source.map), destructible_script::make());
 		}
 
+		if (const auto events = event_script::make(source); !events.empty())
+		{
+			features.events = true;
+			dump_script(std::format("maps/mp/{}_events.gsc", source.map), events);
+		}
+
+		map_events::report(source);
 		dump_script(std::format("maps/mp/{}.gsc", source.map), map_script::make(source.map, features, sound::used()));
 		add_csv_row("rawfile", source.map);
 		ZONETOOL_INFO("scripts: %zu scene animations, %zu scene effects, %zu bump sounds%s%s", features.scenes.anims.size(), features.scenes.effects.size(),
@@ -87,5 +97,11 @@ namespace zonetool::t7::converter::h1::scripts
 	void finish(const map_source& source)
 	{
 		loadscreen::dump(source);
+	}
+
+	void clear()
+	{
+		map_events::clear();
+		map_module::clear();
 	}
 }

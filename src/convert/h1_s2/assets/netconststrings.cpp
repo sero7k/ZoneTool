@@ -22,6 +22,7 @@ namespace zonetool::h1::converter::s2::netconststrings
 		};
 
 		std::map<std::string, net_const_strings> converted;
+		std::vector<std::string> dumped_level_sounds;
 		bool dumping_map{};
 
 		zonetool::s2::NetConstStringType convert_type(const NetConstStringType type)
@@ -139,8 +140,29 @@ namespace zonetool::h1::converter::s2::netconststrings
 		dumping_map = true;
 	}
 
+	void add_level_sound(const std::string& name)
+	{
+		if (!name.empty() && std::ranges::find(dumped_level_sounds, name) == dumped_level_sounds.end())
+		{
+			dumped_level_sounds.emplace_back(name);
+		}
+	}
+
 	void finish()
 	{
+		if (dumping_map && !dumped_level_sounds.empty())
+		{
+			auto& level = converted["ncs_snd_level"];
+			level.type = zonetool::s2::NETCONSTSTRINGTYPE_SOUNDALIAS;
+			level.source = zonetool::s2::NETCONSTSTRINGSOURCE_MAP;
+			for (auto& string : dumped_level_sounds)
+			{
+				if (std::ranges::find(level.strings, string) == level.strings.end())
+				{
+					level.strings.emplace_back(std::move(string));
+				}
+			}
+		}
 		for (auto it = converted.begin(); dumping_map && it != converted.end();)
 		{
 			const auto tag = s2_tags[it->second.type];
@@ -179,6 +201,7 @@ namespace zonetool::h1::converter::s2::netconststrings
 		}
 
 		converted.clear();
+		dumped_level_sounds.clear();
 		dumping_map = false;
 	}
 }

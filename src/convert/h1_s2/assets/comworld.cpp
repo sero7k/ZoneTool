@@ -104,6 +104,26 @@ namespace zonetool::h1::converter::s2::comworld
 		return max_color > 0.0f ? max_color : 1.0f;
 	}
 
+	unsigned char find_first_equal_sun(const unsigned char sun_index)
+	{
+		if (!pending_world || sun_index >= pending_world->primaryLightCount)
+		{
+			return sun_index;
+		}
+
+		const auto& sun = pending_world->primaryLights[sun_index];
+		for (unsigned char i = 1; i < sun_index; i++)
+		{
+			const auto& light = pending_world->primaryLights[i];
+			if (light.type == sun.type && std::ranges::equal(light.color, sun.color) && std::ranges::equal(light.dir, sun.dir))
+			{
+				return i;
+			}
+		}
+
+		return sun_index;
+	}
+
 	std::vector<std::uint16_t> env_light_indices(const ComWorld& com_world, const ComPrimaryLightEnv& env)
 	{
 		std::vector<std::uint16_t> lights;

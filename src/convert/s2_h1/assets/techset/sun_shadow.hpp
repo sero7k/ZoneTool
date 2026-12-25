@@ -1,6 +1,6 @@
 #pragma once
 
-#include "program_analysis.hpp"
+#include <formats/dxbc_analysis.hpp>
 
 namespace zonetool::s2::converter::h1::techset
 {
@@ -25,5 +25,5 @@ namespace zonetool::s2::converter::h1::techset
 
 	const std::vector<std::pair<std::uint32_t, std::int32_t>>& sun_shadow_stable_consts();
 
-	sun_shadow_slots patch_sun_shadow(alys::shader::shader_object& shader, instruction_list& instructions, const sun_shadow_request& request);
+	sun_shadow_slots patch_sun_shadow(alys::shader::shader_object& shader, dxbc::instruction_list& instructions, const sun_shadow_request& request);
 }

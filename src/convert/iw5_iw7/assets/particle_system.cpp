@@ -297,7 +297,7 @@ namespace zonetool::iw5::converter::iw7
 				auto& data = add_module(build, target::PARTICLE_MODULE_INIT_CLOUD, &target::ParticleModuleTypeDef::initCloud);
 				if (elem->elemType == source::FX_ELEM_TYPE_SPARKCLOUD)
 				{
-					data.m_pad[0] = 1; // spark buffer (sub_140D23BB0)
+					data.m_sparkBuffer = 1; // sub_140D23BB0
 				}
 
 				const auto count = point_count(elem->visStateIntervalCount);

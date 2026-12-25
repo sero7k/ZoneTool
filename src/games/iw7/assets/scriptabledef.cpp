@@ -946,7 +946,7 @@ namespace zonetool::iw7
 				{
 					buf->align(7);
 					dest_->u.__0.base = buf->write(data_->u.__0.base);
-					if (data_->u.__0.base)
+					if (data_->u.__0.base->name)
 					{
 						dest_->u.__0.base->name = buf->write_str(data_->u.__0.base->name);
 					}

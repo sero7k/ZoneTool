@@ -448,7 +448,7 @@ namespace zonetool::iw8::converter::iw7::rawfile
 		{
 			if (iw7_name == "r_hdrSkyIntensity")
 			{
-				return std::format("\"{}\"", material::get_sky_intensity());
+				return "\"1\""; // the sky material holds it
 			}
 
 			if (iw7_name == "tonemapMode")

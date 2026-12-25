@@ -21,16 +21,27 @@ namespace zonetool::iw7::converter::h1::techset::native
 		}
 	}
 
+	std::string_view get_type_name(const MaterialTechniqueSet* asset)
+	{
+		std::string_view name(asset->name);
+		if (name.starts_with("iw8_"))
+		{
+			name.remove_prefix(name.starts_with("iw8_t") ? 5 : 4);
+		}
+
+		return name;
+	}
+
 	effect_type get_effect_type(const MaterialTechniqueSet* asset)
 	{
-		const std::string_view name(asset->name);
+		const auto name = get_type_name(asset);
 		if (name.starts_with("particle_cloud"))
 		{
 			return effect_type::cloud;
 		}
 
 		const auto prefix = name.substr(0, name.find('_'));
-		return prefix == "eq" || prefix == "el" || prefix == "ev" ? effect_type::sprite : effect_type::none;
+		return prefix == "eq" || prefix == "el" || prefix == "ev" || prefix == "elc" || prefix == "elcq" ? effect_type::sprite : effect_type::none;
 	}
 
 	std::int32_t find_effect_slot(const MaterialTechniqueSet* asset, const std::int32_t h1_slot)

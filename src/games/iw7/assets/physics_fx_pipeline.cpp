@@ -18,7 +18,7 @@ namespace zonetool::iw7
 		auto* asset = read.read_single<PhysicsFXPipeline>();
 		asset->name = read.read_string();
 
-		asset->unk.unk = read.read_array<unk_1453E1188>();
+		asset->effects = read.read_array<PhysicsFXEffect>();
 
 		read.close();
 		return asset;
@@ -64,7 +64,7 @@ namespace zonetool::iw7
 	{
 		reader.push_stream(XFILE_BLOCK_VIRTUAL);
 		reader.read_string(asset->name);
-		reader.read_array(asset->unk.unk, 3, asset->unk.numUnk);
+		reader.read_array(asset->effects, 3, asset->numEffects);
 		reader.pop_stream();
 	}
 
@@ -77,11 +77,11 @@ namespace zonetool::iw7
 
 		dest->name = buf->write_str(this->name());
 
-		if (data->unk.unk)
+		if (data->effects)
 		{
 			buf->align(3);
-			buf->write(data->unk.unk, data->unk.numUnk);
-			buf->clear_pointer(&dest->unk.unk);
+			buf->write(data->effects, data->numEffects);
+			buf->clear_pointer(&dest->effects);
 		}
 
 		buf->pop_stream();
@@ -100,7 +100,7 @@ namespace zonetool::iw7
 		write.dump_single(asset);
 		write.dump_string(asset->name);
 
-		write.dump_array(asset->unk.unk, asset->unk.numUnk);
+		write.dump_array(asset->effects, asset->numEffects);
 
 		write.close();
 	}

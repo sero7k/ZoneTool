@@ -5,6 +5,7 @@
 #include "clipmap/clip_source.hpp"
 #include "clipmap/collision_tree.hpp"
 #include "clipmap/dynents.hpp"
+#include "clipmap/script_clips.hpp"
 #include "clipmap/static_models.hpp"
 #include "clipmap/surface_flags.hpp"
 
@@ -403,6 +404,7 @@ namespace zonetool::t7::converter::h1::clipmap
 			void read_world()
 			{
 				auto shape = read_world_shape(this->source_.clip_map);
+				add_script_clips(this->source_, shape);
 				const auto pieces = glass::pieces(this->source_);
 				remove_pane_shapes(shape, pieces);
 				std::ranges::copy_if(shape.solids, std::back_inserter(this->world_solids_), [](const source_solid& solid)
@@ -543,5 +545,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		{
 			aipaths::dump(source.navmesh, source.map, *asset, builder.sight_blockers());
 		}
+
+		report_dropped_parms();
 	}
 }

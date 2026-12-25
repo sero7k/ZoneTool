@@ -236,6 +236,11 @@ namespace zonetool::h1::converter::s2::techset
 			if (patch.sprite)
 			{
 				suffix += patch.sprite_gamma_color ? "_sprite_gc" : "_sprite";
+				suffix += patch.sprite_atlas_frame ? "_af" : "";
+			}
+			if (patch.visibility != shader::self_visibility::none)
+			{
+				suffix += patch.visibility == shader::self_visibility::wind_stream ? "_svw" : "_sv";
 			}
 			if (patch.lit_instance_rows)
 			{
@@ -243,7 +248,7 @@ namespace zonetool::h1::converter::s2::techset
 			}
 			if (patch.wind)
 			{
-				suffix += utils::string::va("_fw%u_%u_%u", patch.wind->time_row, patch.wind->wind_row, patch.wind->params_row);
+				suffix += utils::string::va("_fw%u", patch.wind->time_row);
 			}
 			if (patch.fog.legacy_fog && patch.fog.legacy_start)
 			{
@@ -470,19 +475,9 @@ namespace zonetool::h1::converter::s2::techset
 
 		void add_foliage_wind_args(const shader::foliage_wind& wind, std::vector<zonetool::s2::MaterialShaderArgument>& stable)
 		{
-			constexpr std::array<float, 4> foliage_wind{1.0f, 1.0f, -0.7071f, 0.7071f};
-			constexpr std::array<float, 4> foliage_wind_a{0.3f, 3.0f, 4.0f, 10.0f};
-
 			auto time = make_arg(zonetool::s2::MTL_ARG_CODE_CONST, MTL_SHADER_STAGE_VERTEX, static_cast<unsigned short>(wind.time_row));
 			time.u.codeConst = {static_cast<unsigned short>(zonetool::s2::CONST_SRC_CODE_GAMETIME), 0, 1};
 			stable.emplace_back(time);
-
-			for (const auto& [row, value] : {std::pair{wind.wind_row, &foliage_wind}, std::pair{wind.params_row, &foliage_wind_a}})
-			{
-				auto arg = make_arg(zonetool::s2::MTL_ARG_LITERAL_CONST, MTL_SHADER_STAGE_VERTEX, static_cast<unsigned short>(row));
-				arg.u.literalConst = allocate_literal(value->data());
-				stable.emplace_back(arg);
-			}
 		}
 
 		std::vector<stable_literal_row> move_literal_consts_to_stable(pass_args& args, std::uint32_t& next_stable_row)
@@ -510,8 +505,13 @@ namespace zonetool::h1::converter::s2::techset
 		}
 
 		zonetool::s2::MaterialPassModelVertexType pass_model_vertex_type(const std::int32_t slot, const bool lightmap, const bool lighting,
-			const zonetool::s2::MaterialVertexDeclaration* decl)
+			const shader::self_visibility visibility, const zonetool::s2::MaterialVertexDeclaration* decl)
 		{
+			if (visibility == shader::self_visibility::own_stream)
+			{
+				return zonetool::s2::MODEL_VERTEX_TYPE_SELF_VISIBILITY;
+			}
+
 			if (lightmap)
 			{
 				return zonetool::s2::MODEL_VERTEX_TYPE_LIGHTMAP;
@@ -670,9 +670,7 @@ namespace zonetool::h1::converter::s2::techset
 		std::optional<shader::foliage_wind> wind;
 		if (pass.customBufferFlags & CUSTOM_BUFFER_REACTIVE_MOTION)
 		{
-			const auto row = static_cast<std::uint32_t>(next_stable_row);
-			wind = shader::foliage_wind{row, row + 1, row + 2};
-			next_stable_row += 3;
+			wind = shader::foliage_wind{next_stable_row++};
 		}
 
 		auto vertex_fog = find_atmos_fog_rows(pass, MTL_SHADER_STAGE_VERTEX);
@@ -686,8 +684,14 @@ namespace zonetool::h1::converter::s2::techset
 		vertex_patch.sprite = sprite;
 		if (sprite && pass.pixelShader)
 		{
-			vertex_patch.sprite_gamma_color = std::string_view(pass.pixelShader->name).contains("_iw6")
+			const auto pixel_name = std::string_view(pass.pixelShader->name);
+			vertex_patch.sprite_gamma_color = (pixel_name.contains("_iw6") || pixel_name.contains("_iw7"))
 				&& shader::squares_color(pass.pixelShader->prog.loadDef.program, pass.pixelShader->prog.loadDef.programSize);
+		}
+		vertex_patch.sprite_atlas_frame = sprite && pass.vertexShader && std::string_view(pass.vertexShader->name).ends_with("_iw7");
+		if (!sprite && pass.vertexShader && shader::reads_packed_self_visibility(pass.vertexShader->prog.loadDef.program, pass.vertexShader->prog.loadDef.programSize))
+		{
+			vertex_patch.visibility = reads_lightmap_unwrap(pass.vertexDecl) ? shader::self_visibility::wind_stream : shader::self_visibility::own_stream;
 		}
 		vertex_patch.lit_instance_rows = lit_instances;
 		vertex_patch.fog = vertex_fog;
@@ -696,7 +700,7 @@ namespace zonetool::h1::converter::s2::techset
 			vertex_patch.material_rows = light_pass_rows->vertex;
 		}
 		result.vertexShader = convert_shader<zonetool::s2::MaterialVertexShader>(pass.vertexShader, vertex_patch);
-		result.vertexDecl = convert_decl(pass.vertexDecl, wind.has_value(), lightmap_vertex_shaders.contains(result.vertexShader));
+		result.vertexDecl = convert_decl(pass.vertexDecl, wind.has_value(), lightmap_vertex_shaders.contains(result.vertexShader), vertex_patch.visibility);
 		result.hullShader = convert_shader<zonetool::s2::MaterialHullShader>(pass.hullShader);
 		result.domainShader = convert_shader<zonetool::s2::MaterialDomainShader>(pass.domainShader);
 
@@ -790,7 +794,7 @@ namespace zonetool::h1::converter::s2::techset
 		result.stableArgSize = arg_size(pass.stableArgSize, next_stable_row);
 		result.customBufferFlags = pass_custom_buffer_flags(pass, lighting, grid, lit_instances, primary_lights.has_value());
 		result.customSamplerFlags = pass.customSamplerFlags;
-		result.modelVertexType = pass_model_vertex_type(slot, lightmap_params.has_value(), lighting.has_value(), result.vertexDecl);
+		result.modelVertexType = pass_model_vertex_type(slot, lightmap_params.has_value(), lighting.has_value(), vertex_patch.visibility, result.vertexDecl);
 		if (sprite)
 		{
 			add_sprite_pass(result, per_prim, slot);

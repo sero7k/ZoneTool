@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "surfaces.hpp"
+#include "../material.hpp"
 
 #include <t7_iw7/assets/material_texture.hpp>
 #include <t7_iw7/assets/volume_decals.hpp>
@@ -138,6 +139,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		const auto* world = build.source.gfx_world;
 		const auto waters = find_water_models(build.source);
 		auto water_surfaces = 0u;
+		auto lost_surfaces = 0u;
 		for (auto model = 0; model < world->modelCount; model++)
 		{
 			const auto& brush = world->models[model];
@@ -152,11 +154,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto& source = world->dpvs.surfaces[index];
 				if (!source.material || !source.tris.triCount)
 				{
+					lost_surfaces += source.tris.triCount ? 1u : 0u;
 					continue;
 				}
 
 				world_surface surface{};
-				surface.material = source.material->name;
+				surface.material = material::use_layer(source.material, source.decalSort);
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
@@ -169,6 +172,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 				}
 				build.surfaces.emplace_back(std::move(surface));
 			}
+		}
+
+		if (lost_surfaces)
+		{
+			ZONETOOL_WARNING("GfxWorld \"%s\": %u surfaces have no material and are left out", world->name, lost_surfaces);
 		}
 
 		if (!waters.empty())
@@ -202,15 +210,16 @@ namespace zonetool::t7::converter::h1::gfxworld
 		for (const auto& decal : volume_decals::build(world))
 		{
 			const auto* material = materials.at(get_base_name(decal.material->name));
+			const auto name = material::use_layer(material, decal.sort);
 			const auto get_cell = [&](const int axis) { return static_cast<int>(std::floor(decal.origin[axis] / decal_cell_size)); };
-			auto& surface = surfaces[{material->name, get_cell(0), get_cell(1), get_cell(2)}];
+			auto& surface = surfaces[{name, get_cell(0), get_cell(1), get_cell(2)}];
 			constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
 			if (surface.vertices.size() + decal.verts.size() > limit || surface.indices.size() + decal.indices.size() > limit * 3)
 			{
 				finish(surface);
 			}
 
-			surface.material = material->name;
+			surface.material = name;
 			surface.source_material = material;
 			add_decal(surface, decal);
 		}

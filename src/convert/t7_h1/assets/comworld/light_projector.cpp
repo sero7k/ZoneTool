@@ -63,6 +63,24 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			&& source.config.shadowQuality != SHADOW_QUALITY_INVALID && get_cookie(world, source);
 	}
 
+	float get_level(const GfxWorld* world, const ComPrimaryLight& source, const std::array<double, 3>& position)
+	{
+		const auto& config = source.config;
+		const auto& m = config.nonSunShadowTransform;
+		std::array<double, 4> projected{};
+		for (auto i = 0; i < 4; i++)
+		{
+			projected[i] = position[0] * m[0][i] + position[1] * m[1][i] + position[2] * m[2][i] + m[3][i];
+		}
+
+		if (projected[3] < 1.0)
+		{
+			return 0.0f;
+		}
+
+		return static_cast<float>(iw7::light_fit::cookie_level(config, *get_cookie(world, source), projected[0] / projected[3], projected[1] / projected[3]));
+	}
+
 	void project(const GfxWorld* world, const ComPrimaryLight& source, light_shape::converted_light& converted)
 	{
 		const auto& config = source.config;

@@ -54,6 +54,8 @@ namespace zonetool::t7::converter::h1::clipmap
 		constexpr std::uint32_t shared_surface_flags = target::SURF_FLAG_NODAMAGE | target::SURF_FLAG_SLICK | target::SURF_FLAG_SKY
 			| target::SURF_FLAG_NOIMPACT | target::SURF_FLAG_NOMARKS | target::SURF_FLAG_NODRAW | target::SURF_FLAG_NOPENETRATE
 			| target::SURF_FLAG_NOSTEPS | target::SURF_FLAG_NONSOLID | target::SURF_FLAG_NOCASTSHADOW | target::SURF_FLAG_PORTAL;
+
+		dropped_parms dropped;
 	}
 
 	std::uint32_t convert_surface_flags(const std::uint32_t t7_flags)
@@ -63,6 +65,10 @@ namespace zonetool::t7::converter::h1::clipmap
 		if (type < surface_types.size())
 		{
 			flags |= static_cast<std::uint32_t>(surface_types[type]) << 20;
+		}
+		else
+		{
+			dropped.surface_types[type]++;
 		}
 
 		switch ((t7_flags >> 27) & 7)
@@ -86,7 +92,28 @@ namespace zonetool::t7::converter::h1::clipmap
 	std::uint32_t convert_contents(const std::uint32_t t7_contents)
 	{
 		iw7::surface_parms::stats stats{};
-		return iw7::surface_parms::contents(t7_contents, stats); // the bits are the same in H1
+		const auto contents = iw7::surface_parms::contents(t7_contents, stats); // the bits are the same in H1
+		if (stats.unknown_contents_bits || (t7_contents && !contents))
+		{
+			dropped.contents[t7_contents]++;
+		}
+
+		return contents;
+	}
+
+	void report_dropped_parms()
+	{
+		for (const auto& [contents, count] : dropped.contents)
+		{
+			ZONETOOL_WARNING("clipmap: BO3 contents 0x%08X become 0x%08X, read %zu times", contents, convert_contents(contents), count);
+		}
+
+		for (const auto& [type, count] : dropped.surface_types)
+		{
+			ZONETOOL_WARNING("clipmap: BO3 surface type %u becomes the default type, read %zu times", type, count);
+		}
+
+		dropped = {};
 	}
 
 	std::uint16_t material_table::get(const collision_material& material)
