@@ -126,14 +126,13 @@ namespace zonetool::t7::converter::h1::siege_props
 				add_indices();
 				std::vector<vec3> positions;
 				vec3 mins{FLT_MAX, FLT_MAX, FLT_MAX}, maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
-				const auto pivot = get_pivot(frames, bone);
 				for (auto key = 0u; key <= last_key; key++)
 				{
 					const auto translation = get_key_at(frames, frames.translationOffset, bone, get_time(key));
 					auto& position = positions.emplace_back();
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						position[axis] = (pivot[axis] + translation[axis]) * prop.scale;
+						position[axis] = translation[axis] * prop.scale; // H1 adds the rest position
 						mins[axis] = std::min(mins[axis], position[axis]);
 						maxs[axis] = std::max(maxs[axis], position[axis]);
 					}
