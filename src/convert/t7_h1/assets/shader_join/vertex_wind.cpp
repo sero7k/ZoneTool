@@ -380,10 +380,17 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::unordered_map<std::uint32_t, std::uint32_t> slots;
 			for (const auto& element : own)
 			{
-				const auto found = std::ranges::find_if(declared, [&](const signature_element& other)
+				auto found = std::ranges::find_if(declared, [&](const signature_element& other)
 				{
 					return other.name == element.name && other.semantic_index == element.semantic_index;
 				});
+				if (found == declared.end() && element.name.starts_with("SV_")) // not in the vertex data
+				{
+					const auto last = std::ranges::max(declared, {}, &signature_element::register_).register_;
+					declared.push_back(element);
+					found = std::prev(declared.end());
+					found->register_ = last + 1;
+				}
 				if (found == declared.end())
 				{
 					throw std::runtime_error(std::format("the vertex declaration has no {}{}", element.name, element.semantic_index));
