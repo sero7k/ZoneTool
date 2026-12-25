@@ -23,39 +23,39 @@ namespace zonetool::t7::converter::h1::effects
 		{
 			return red * 0.2126 + green * 0.7152 + blue * 0.0722;
 		}
+	}
 
-		std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place)
+	std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place)
+	{
+		float axis[3][3];
+		iw7::map::angles_to_axis(place.angles.data(), axis);
+		const auto relative = (elem->flags & FX_ELEM_SPAWN_RELATIVE_TO_EFFECT) != 0;
+		std::vector<sprite_sample> samples;
+		for (auto i = 0; i <= elem->visStateIntervalCount; i++)
 		{
-			float axis[3][3];
-			iw7::map::angles_to_axis(place.angles.data(), axis);
-			const auto relative = (elem->flags & FX_ELEM_SPAWN_RELATIVE_TO_EFFECT) != 0;
-			std::vector<sprite_sample> samples;
-			for (auto i = 0; i <= elem->visStateIntervalCount; i++)
+			const auto time = static_cast<float>(i) / static_cast<float>(std::max<int>(elem->visStateIntervalCount, 1));
+			const auto life = static_cast<float>(elem->lifeSpanMsec.base) + static_cast<float>(elem->lifeSpanMsec.amplitude) * 0.5f;
+			const auto& velocity = elem->velSamples[static_cast<int>(time * static_cast<float>(elem->velIntervalCount))];
+			const auto& state = elem->visSamples[i];
+			sprite_sample sample{place.origin, state.base.size[0] + state.amplitude.size[0] * 0.5f, 0.0};
+			for (auto a = 0; a < 3; a++)
 			{
-				const auto time = static_cast<float>(i) / static_cast<float>(std::max<int>(elem->visStateIntervalCount, 1));
-				const auto life = static_cast<float>(elem->lifeSpanMsec.base) + static_cast<float>(elem->lifeSpanMsec.amplitude) * 0.5f;
-				const auto& velocity = elem->velSamples[static_cast<int>(time * static_cast<float>(elem->velIntervalCount))];
-				const auto& state = elem->visSamples[i];
-				sprite_sample sample{place.origin, state.base.size[0] + state.amplitude.size[0] * 0.5f, 0.0};
-				for (auto a = 0; a < 3; a++)
+				const auto spawn = elem->spawnOrigin[a].base + elem->spawnOrigin[a].amplitude * 0.5f;
+				const auto local = (velocity.local.totalDelta.base[a] + velocity.local.totalDelta.amplitude[a] * 0.5f) * life;
+				const auto world = (velocity.world.totalDelta.base[a] + velocity.world.totalDelta.amplitude[a] * 0.5f) * life;
+				sample.origin[a] += world + (relative ? 0.0f : spawn);
+				for (auto c = 0; c < 3; c++)
 				{
-					const auto spawn = elem->spawnOrigin[a].base + elem->spawnOrigin[a].amplitude * 0.5f;
-					const auto local = (velocity.local.totalDelta.base[a] + velocity.local.totalDelta.amplitude[a] * 0.5f) * life;
-					const auto world = (velocity.world.totalDelta.base[a] + velocity.world.totalDelta.amplitude[a] * 0.5f) * life;
-					sample.origin[a] += world + (relative ? 0.0f : spawn);
-					for (auto c = 0; c < 3; c++)
-					{
-						sample.origin[c] += axis[a][c] * (local + (relative ? spawn : 0.0f));
-					}
+					sample.origin[c] += axis[a][c] * (local + (relative ? spawn : 0.0f));
 				}
-
-				const auto alpha = static_cast<double>(state.base.color[3] + state.amplitude.color[3]) / 510.0;
-				sample.weight = alpha * sample.size * sample.size;
-				samples.push_back(sample);
 			}
 
-			return samples;
+			const auto alpha = static_cast<double>(state.base.color[3] + state.amplitude.color[3]) / 510.0;
+			sample.weight = alpha * sample.size * sample.size;
+			samples.push_back(sample);
 		}
+
+		return samples;
 	}
 
 	struct sprite_light::impl

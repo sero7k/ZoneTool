@@ -6,6 +6,7 @@
 #include "light_grid.hpp"
 #include "surface_lights.hpp"
 #include "../comworld.hpp"
+#include "../effects/sprite_light.hpp"
 
 #include <t7_iw7/assets/world_material.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
@@ -178,6 +179,11 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 		}
 
+		vector3 get_voxel_position(const std::array<int, 3>& voxel)
+		{
+			return {static_cast<float>(voxel[0] - 4096) * 32.0f, static_cast<float>(voxel[1] - 4096) * 32.0f, static_cast<float>(voxel[2] - 2048) * 64.0f};
+		}
+
 		std::vector<vector3> find_lit_blocks(const gfxworld::world_build& build, const light_scene& scene)
 		{
 			auto boxes = scene.get_detailed_boxes();
@@ -220,6 +226,87 @@ namespace zonetool::t7::converter::h1::world_light
 			}
 
 			return result;
+		}
+
+		std::set<std::array<int, 3>> find_effect_voxels(const map_source& source)
+		{
+			auto places = effects::read_placements(source);
+			std::ranges::move(effects::read_scene_placements(source), std::back_inserter(places));
+			std::set<std::array<int, 3>> voxels;
+			const auto add = [&](const vector3& position)
+			{
+				for (auto corner = 0; corner < 8; corner++) // the 8 that a lookup reads (0x14062EC30)
+				{
+					voxels.insert({static_cast<int>(std::floor(position.x / 32.0f)) + 4096 + (corner & 1),
+						static_cast<int>(std::floor(position.y / 32.0f)) + 4096 + (corner >> 1 & 1),
+						static_cast<int>(std::floor(position.z / 64.0f)) + 2048 + (corner >> 2)});
+				}
+			};
+
+			for (const auto& place : places)
+			{
+				add({place.origin[0], place.origin[1], place.origin[2]});
+				const auto* effect = iw7::find_asset<FxEffectDef>(ASSET_TYPE_FX, place.effect.data());
+				const auto count = effect && effect->elemDefs ? effect->elemDefCountLooping + effect->elemDefCountOneShot + effect->elemDefCountEmission : 0;
+				for (auto i = 0; i < count; i++)
+				{
+					const auto& elem = effect->elemDefs[i];
+					if (!elem.visSamples || !elem.velSamples)
+					{
+						continue;
+					}
+
+					const auto path = effects::sample_sprite(&elem, place);
+					for (auto k = std::size_t{}; k < path.size(); k++)
+					{
+						const auto end = to_vector(path[k].origin.data());
+						const auto start = k ? to_vector(path[k - 1].origin.data()) : end;
+						const auto steps = std::clamp(static_cast<int>(std::ceil(length(end - start) / 32.0f)), 1, 256);
+						for (auto step = 1; step <= steps; step++)
+						{
+							add(start + (end - start) * (static_cast<float>(step) / static_cast<float>(steps)));
+						}
+					}
+				}
+			}
+
+			return voxels;
+		}
+
+		void add_effect_voxels(const gfxworld::world_build& build, const light_scene& scene, light_palette& palette, std::vector<light_grid::grid_sample>& samples)
+		{
+			auto voxels = find_effect_voxels(build.source);
+			std::erase_if(voxels, [](const std::array<int, 3>& voxel)
+			{
+				return std::ranges::min(voxel) < 0 || voxel[0] > 8191 || voxel[1] > 8191 || voxel[2] > 4095;
+			});
+
+			for (const auto& sample : samples)
+			{
+				voxels.erase({sample.grid_pos[0], sample.grid_pos[1], sample.grid_pos[2]});
+			}
+
+			const std::vector<std::array<int, 3>> places(voxels.begin(), voxels.end());
+			std::vector<voxel_light> lights(places.size());
+			const auto* com_world = comworld::get(build.source);
+			iw7::parallel_for(static_cast<std::uint32_t>(places.size()), [&](const std::uint32_t index, std::uint32_t)
+			{
+				const auto position = get_voxel_position(places[index]);
+				lights[index] = {sample_light(scene, position), find_lights(com_world, scene, position)};
+			});
+
+			auto last_color = 0u;
+			for (auto i = std::size_t{}; i < places.size(); i++)
+			{
+				const std::array neighbors{last_color};
+				last_color = palette.add(lights[i].color, neighbors);
+				auto& sample = samples.emplace_back();
+				std::ranges::transform(places[i], sample.grid_pos, [](const int value) { return static_cast<unsigned short>(value); });
+				sample.value.color_index = last_color;
+				sample.value.light_index = comworld::get_light_env(build.source, lights[i].lights);
+			}
+
+			ZONETOOL_INFO("light grid: %zu voxels for effects outside the play area", places.size());
 		}
 
 		std::vector<light_grid::grid_sample> sample_voxels(const gfxworld::world_build& build, const light_scene& scene, light_palette& palette)
@@ -414,8 +501,7 @@ namespace zonetool::t7::converter::h1::world_light
 			box bounds;
 			for (const auto& sample : samples)
 			{
-				bounds.add(vector3{(static_cast<float>(sample.grid_pos[0]) - 4096.0f) * 32.0f, (static_cast<float>(sample.grid_pos[1]) - 4096.0f) * 32.0f,
-					(static_cast<float>(sample.grid_pos[2]) - 2048.0f) * 64.0f});
+				bounds.add(get_voxel_position({sample.grid_pos[0], sample.grid_pos[1], sample.grid_pos[2]}));
 			}
 
 			const auto center = bounds.is_empty() ? to_vector(build.source.gfx_world->mins) : bounds.center();
@@ -447,7 +533,8 @@ namespace zonetool::t7::converter::h1::world_light
 		std::vector<int> addresses;
 		std::vector<unsigned char> stream;
 		addresses.push_back(light_grid::encode_palette_entry(palette_config, fallback, stream));
-		for (const auto& entry : this->entries_)
+		addresses.push_back(light_grid::encode_palette_entry(palette_config, fallback, stream)); // sky_color
+		for (const auto& entry : this->entries_ | std::views::drop(sky_color))
 		{
 			addresses.push_back(light_grid::encode_palette_entry(palette_config, entry, stream));
 		}
@@ -472,8 +559,9 @@ namespace zonetool::t7::converter::h1::world_light
 	{
 		light_palette palette;
 		light_models(build, scene, palette);
-		const auto samples = sample_voxels(build, scene, palette);
+		auto samples = sample_voxels(build, scene, palette);
 		const auto fallback = get_fallback(samples, build, scene);
+		add_effect_voxels(build, scene, palette, samples);
 
 		auto& grid = build.world->lightGrid;
 		grid.stageCount = 1;

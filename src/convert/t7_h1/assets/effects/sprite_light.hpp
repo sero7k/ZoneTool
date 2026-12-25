@@ -25,6 +25,8 @@ namespace zonetool::t7::converter::h1::effects
 		float level; // BO3 light in H1 units
 	};
 
+	std::vector<sprite_sample> sample_sprite(const FxElemDef* elem, const placement& place); // over its life
+
 	class sprite_light
 	{
 	public:
