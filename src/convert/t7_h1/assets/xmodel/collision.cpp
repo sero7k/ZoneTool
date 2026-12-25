@@ -68,7 +68,21 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 			return result;
 		}
 
-		target::dmPolytopeData* make_brush(const BrushWrapper& brush, utils::memory::allocator& allocator)
+		std::vector<polytope::plane_t> join_similar(const std::vector<polytope::plane_t>& planes, const double cosine)
+		{
+			std::vector<polytope::plane_t> result;
+			for (const auto& plane : planes)
+			{
+				if (std::ranges::none_of(result, [&](const polytope::plane_t& other) { return dot(plane.normal, other.normal) > cosine; }))
+				{
+					result.emplace_back(plane);
+				}
+			}
+
+			return result;
+		}
+
+		target::dmPolytopeData* make_brush(const char* name, const BrushWrapper& brush, utils::memory::allocator& allocator)
 		{
 			std::vector<polytope::plane_t> planes;
 			for (const auto& side : std::span(brush.sides, brush.sides ? brush.numsides : 0))
@@ -79,7 +93,20 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 				}
 			}
 
-			return polytope::make_polytope(polytope::to_vec3(brush.mins), polytope::to_vec3(brush.maxs), planes, true, allocator);
+			const auto mins = polytope::to_vec3(brush.mins);
+			const auto maxs = polytope::to_vec3(brush.maxs);
+			auto* shape = polytope::make_polytope(mins, maxs, planes, true, allocator);
+			for (auto degrees = 5; !shape && degrees <= 45; degrees += 5) // H1 counts its corners and edges in bytes
+			{
+				const auto joined = join_similar(planes, std::cos(degrees * std::numbers::pi / 180.0));
+				shape = polytope::make_polytope(mins, maxs, joined, true, allocator);
+				if (shape)
+				{
+					ZONETOOL_WARNING("XModel \"%s\": a physics shape of %zu sides keeps %zu, H1 allows 256 edges", name, planes.size(), joined.size());
+				}
+			}
+
+			return shape;
 		}
 
 		target::dmPolytopeData* make_cylinder(const PhysGeomInfo& geom, utils::memory::allocator& allocator)
@@ -126,7 +153,7 @@ namespace zonetool::t7::converter::h1::xmodel::collision
 					target::dmPolytopeData* shape = nullptr;
 					if (geom.type == PHYS_GEOM_BRUSH && geom.brush)
 					{
-						shape = make_brush(*geom.brush, allocator);
+						shape = make_brush(asset->name, *geom.brush, allocator);
 					}
 					else if (geom.type == PHYS_GEOM_CYLINDER && !geom.brush)
 					{
