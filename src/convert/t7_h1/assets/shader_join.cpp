@@ -1273,7 +1273,14 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(this->color_, 7), reg(albedo, "xyzx")});
 				c.mov(this->color_, 8, reg(albedo, "wwww"));
 
-				c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
+				if (this->options_.specular_boost)
+				{
+					c.op(D3D10_SB_OPCODE_MAX, {dest(specular, 15), reg(specular, "xyzw"), literal(0.0f)});
+				}
+				else
+				{
+					c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 15), reg(specular, "xyzw")}, true);
+				}
 				c.op(D3D10_SB_OPCODE_SQRT, {dest(specular, 15), reg(specular, "xyzw")});
 				c.mov(this->occlusion_, 15, reg(specular, "wwww"));
 				c.mul(specular, 8, reg(normal, "wwww"), literal(17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
@@ -1423,6 +1430,21 @@ namespace zonetool::t7::converter::h1::shader_join
 					{
 						operand = literal(1.0f);
 					}
+				}
+			}
+
+			void keep_diffuse_positive(instruction_t& instruction) const // 1 - specular
+			{
+				if (instruction.opcode.type != D3D10_SB_OPCODE_MAD || instruction.operands[3].type != D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+					|| instruction.operands[1].extensions.empty() || (instruction.operands[0].components.mask & 7) != 7)
+				{
+					return;
+				}
+
+				const auto& value = instruction.operands[3];
+				if (std::ranges::all_of(std::array{0, 1, 2}, [&](const int i) { return value.immediate_values[i].float32 == 1.0f; }))
+				{
+					instruction = make(D3D10_SB_OPCODE_MAD, instruction.operands, true);
 				}
 			}
 
@@ -1583,6 +1605,10 @@ namespace zonetool::t7::converter::h1::shader_join
 					}
 					this->replace_samples(instruction);
 					this->replace_vertex_color(instruction);
+					if (this->options_.specular_boost)
+					{
+						this->keep_diffuse_positive(instruction);
+					}
 					if (this->options_.additive)
 					{
 						this->remove_background(instruction);

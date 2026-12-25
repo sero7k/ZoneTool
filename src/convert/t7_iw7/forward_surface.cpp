@@ -801,7 +801,7 @@ namespace zonetool::t7
 				return last;
 			}
 
-			struct camo_alpha // mask * (surface + glow), or mask * surface * input
+			struct camo_alpha // mask * (surface + glow), mask * surface * input, or mask * surface
 			{
 				scalar mask;
 				std::size_t surface;
@@ -901,6 +901,11 @@ namespace zonetool::t7
 					result.input = detail::create_operand(D3D10_SB_OPERAND_TYPE_INPUT, std::string(4, "xyzw"[component_of(sum.operands[2], written[0])]),
 						{ sum.operands[2].indices[0].value.uint32 });
 				}
+				else if (sum.opcode.type == D3D10_SB_OPCODE_MAD && sum.operands[1].type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER) // the debug override is its last writer
+				{
+					result.surface = sums.back();
+					return result;
+				}
 				else
 				{
 					return {};
@@ -913,6 +918,67 @@ namespace zonetool::t7
 				}
 				result.surface = writers.back();
 				return result;
+			}
+
+			struct specular_boost // brightness = lerp(1, sparkle, mask * facing), scales the reflected light at the end
+			{
+				std::size_t first;
+				std::size_t last;
+				std::size_t view; // mul view, 1 / length, input
+			};
+
+			bool reads_constant(const detail::instruction_t& ins, const std::uint32_t slot, const std::uint32_t row)
+			{
+				return std::ranges::any_of(ins.operands, [&](const detail::operand_t& value)
+				{
+					return value.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && value.dimension == 2 && value.indices[0].value.uint32 == slot
+						&& value.indices[1].value.uint32 == row;
+				});
+			}
+
+			std::optional<specular_boost> find_specular_boost(const shader_eval::program& parsed, const std::vector<detail::instruction_t>& instructions)
+			{
+				const auto* globals = parsed.find_cbuffer("$Globals");
+				const auto* binding = parsed.find_binding("$Globals", 0);
+				if (!globals || !binding)
+				{
+					return {};
+				}
+				const auto boost = std::ranges::find(globals->variables, "specularBoost", &shader_eval::cbuffer_variable::name);
+				const auto scale = std::ranges::find(globals->variables, "twinkleScale", &shader_eval::cbuffer_variable::name);
+				if (boost == globals->variables.end() || scale == globals->variables.end())
+				{
+					return {};
+				}
+
+				const auto reads = [&](const shader_eval::cbuffer_variable& variable)
+				{
+					return std::ranges::find_if(instructions, [&](const detail::instruction_t& ins)
+					{
+						return !is_declaration(ins.opcode.type) && reads_constant(ins, binding->bind_point, variable.offset / 16);
+					});
+				};
+				const auto first = reads(*scale);
+				const auto last = std::find_if(first, instructions.end(), [](const detail::instruction_t& ins)
+				{
+					return ins.opcode.type == D3D10_SB_OPCODE_MAD && components_of(ins.operands[0]).size() == 1 && ins.operands[1].type == D3D10_SB_OPERAND_TYPE_TEMP
+						&& ins.operands[2].type == D3D10_SB_OPERAND_TYPE_TEMP && ins.operands[3].type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32
+						&& ins.operands.at(0).indices[0].value.uint32 == ins.operands[2].indices[0].value.uint32;
+				});
+				const auto facing = std::find_if(first, last, [](const detail::instruction_t& ins) { return ins.opcode.type == D3D10_SB_OPCODE_DP3; });
+				if (last == instructions.end() || facing == last)
+				{
+					return {};
+				}
+
+				const auto begin = static_cast<std::size_t>(first - instructions.begin());
+				const auto writers = find_writers(instructions, begin, scalar_of(facing->operands[2], 0));
+				if (writers.empty() || instructions[writers.back()].opcode.type != D3D10_SB_OPCODE_MUL
+					|| instructions[writers.back()].operands[2].type != D3D10_SB_OPERAND_TYPE_INPUT)
+				{
+					return {};
+				}
+				return specular_boost{ begin, static_cast<std::size_t>(last - instructions.begin()), writers.back() };
 			}
 
 			struct block
@@ -1194,7 +1260,7 @@ namespace zonetool::t7
 					result.final_alpha = true;
 				}
 				constexpr auto alpha = static_cast<std::uint32_t>(role::alpha);
-				const auto camo = emission && !result.final_alpha ? find_camo_alpha(*parsed, instructions) : std::nullopt;
+				const auto camo = !result.final_alpha ? find_camo_alpha(*parsed, instructions) : std::nullopt;
 				if (camo)
 				{
 					sources[alpha] = { source::kind::label, camo->surface, instructions[camo->surface].operands[0] };
@@ -1205,6 +1271,7 @@ namespace zonetool::t7
 					sources[alpha] = { source::kind::branched, *at, instructions[*at].operands[0] };
 					result.final_alpha = true;
 				}
+				const auto boost = find_specular_boost(*parsed, instructions);
 				const auto decals = emission ? find_decal_loops(*parsed, instructions) : std::vector<block>();
 				result.emission = emission.has_value();
 				const auto target_count = emission ? 4u : 3u;
@@ -1392,11 +1459,41 @@ namespace zonetool::t7
 						put_into(D3D10_SB_OPCODE_DIV, glow, 1, { value_of(glow, "xxxx"), value_of(glow, "yyyy") }, true);
 						put_into(D3D10_SB_OPCODE_ADD, first_temp + alpha, written, { surface, value_of(glow, "xxxx") });
 					}
-					else
+					else if (camo->input)
 					{
 						put_into(D3D10_SB_OPCODE_MUL, first_temp + alpha, written, { surface, *camo->input });
 					}
 					put_into(D3D10_SB_OPCODE_MUL, first_temp + alpha, written, { surface, value_of(camo->mask.first, std::string(4, "xyzw"[camo->mask.second])) });
+				}
+
+				if (boost && sources[specular].how != source::kind::literal)
+				{
+					const auto& view = instructions[boost->view];
+					const auto length = scalar_of(view.operands[1], 0);
+					if (!length)
+					{
+						throw std::runtime_error("the view direction of the specular boost has no length");
+					}
+					const auto single = detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, 1u << length->second, { length->first });
+					const auto& towards = view.operands[2];
+					auto squared = detail::create_instruction(D3D10_SB_OPCODE_DP3);
+					squared.operands = std::vector<detail::operand_t>{ single, towards, towards };
+					out.push_back(squared);
+					auto inverse = detail::create_instruction(D3D10_SB_OPCODE_RSQ);
+					inverse.operands = std::vector<detail::operand_t>{ single, view.operands[1] };
+					out.push_back(inverse);
+					out.push_back(view);
+					out.insert(out.end(), instructions.begin() + boost->first, instructions.begin() + boost->last + 1);
+
+					const auto& brightness = instructions[boost->last].operands[0];
+					auto to = sources[specular].dest;
+					to.type = D3D10_SB_OPERAND_TYPE_TEMP;
+					to.indices[0].value.uint32 = first_temp + specular;
+					auto scale = detail::create_instruction(D3D10_SB_OPCODE_MUL);
+					scale.operands = std::vector<detail::operand_t>{ to, detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, std::string("xyzw"), { first_temp + specular }),
+						detail::create_operand(D3D10_SB_OPERAND_TYPE_TEMP, std::string(4, "xyzw"[components_of(brightness)[0]]), { brightness.indices[0].value.uint32 }) };
+					out.push_back(scale);
+					result.specular_boost = true;
 				}
 
 				const auto put = [&](const role r, const std::uint32_t target, const std::uint32_t mask)
