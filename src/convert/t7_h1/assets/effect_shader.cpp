@@ -14,6 +14,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 
 		constexpr std::uint32_t code_buffer = 2;
 		constexpr std::uint32_t material_buffer = 3;
+		constexpr std::uint32_t position_semantic = 9; // TEXCOORD, free in all stock effect shaders
 		constexpr std::uint32_t mask_x = 1;
 		constexpr std::uint32_t mask_y = 2;
 		constexpr std::uint32_t mask_xy = 3;
@@ -143,6 +144,22 @@ namespace zonetool::t7::converter::h1::effect_shader
 				return this->list_.at(index);
 			}
 
+			std::uint32_t find_placed_position() const // the last row of the world matrix
+			{
+				for (auto i = 0u; i < this->list_.size(); i++)
+				{
+					const auto& instruction = this->list_[i];
+					const auto is_last_row = instruction.opcode.type == D3D10_SB_OPCODE_DP4 && instruction.operands.back().type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER
+						&& instruction.operands.back().indices[0].value.uint32 == 0 && instruction.operands.back().indices[1].value.uint32 == 3;
+					if (is_last_row && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_TEMP && instruction.operands[0].components.mask == mask_w)
+					{
+						return i;
+					}
+				}
+
+				throw std::runtime_error("the stock effect vertex shader has no world position");
+			}
+
 			void cut(const std::uint32_t index)
 			{
 				this->list_.erase(this->list_.begin() + index, this->list_.end());
@@ -176,6 +193,29 @@ namespace zonetool::t7::converter::h1::effect_shader
 				}
 
 				return {};
+			}
+
+			std::uint32_t add_element(const std::uint32_t chunk, const std::uint32_t index) // TEXCOORD, three components
+			{
+				auto& signature = this->shader_.get_signatures()[chunk];
+				const auto like = std::ranges::find_if(signature, [](const auto& element) { return element.name == "TEXCOORD" && element.mask == mask_xyz; });
+				if (like == signature.end())
+				{
+					throw std::runtime_error("the stock effect shader has no element like the position");
+				}
+
+				auto added = *like;
+				added.semantic_index = index;
+				added.register_ = std::ranges::max(signature, {}, [](const auto& element) { return element.register_; }).register_ + 1;
+				signature.push_back(added);
+				return added.register_;
+			}
+
+			std::uint32_t add_input(const std::uint32_t index)
+			{
+				const auto slot = this->add_element(alys::shader::chunk_isgn, index);
+				this->read_input(slot, mask_xyz);
+				return slot;
 			}
 
 			std::uint32_t need_input(const std::string_view name, const std::uint32_t index, const std::uint32_t mask)
@@ -218,6 +258,25 @@ namespace zonetool::t7::converter::h1::effect_shader
 				}
 
 				throw std::runtime_error(std::format("the stock effect shader does not declare t{}", from));
+			}
+
+			void declare(instruction_t declaration, const std::uint32_t slot)
+			{
+				slot_of(declaration.operands[0]) = slot;
+				this->insert(this->find_opcode(D3D10_SB_OPCODE_DCL_TEMPS), {declaration});
+			}
+
+			instruction_t get_declaration(const std::uint32_t slot)
+			{
+				for (const auto& instruction : this->list_)
+				{
+					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE && instruction.operands[0].indices[0].value.uint32 == slot)
+					{
+						return instruction;
+					}
+				}
+
+				throw std::runtime_error(std::format("the stock effect shader does not declare t{}", slot));
 			}
 
 			void op(const std::uint32_t opcode, std::vector<operand_t> operands, const bool saturate = false)
@@ -288,6 +347,18 @@ namespace zonetool::t7::converter::h1::effect_shader
 
 			void read_input(const std::uint32_t slot, const std::uint32_t mask)
 			{
+				std::uint32_t declared = 0; // elements that share a register have one declaration each
+				for (auto& instruction : this->list_)
+				{
+					const auto is_input = instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS && slot_of(instruction.operands[0]) == slot;
+					declared |= is_input ? instruction.operands[0].components.mask : 0u;
+				}
+
+				if ((declared & mask) == mask)
+				{
+					return;
+				}
+
 				for (auto& instruction : this->list_)
 				{
 					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS && slot_of(instruction.operands[0]) == slot)
@@ -375,6 +446,17 @@ namespace zonetool::t7::converter::h1::effect_shader
 			return result;
 		}
 
+		reflection_samples add_reflection(writer& code, const reflection_options& options, const std::uint32_t color_slot)
+		{
+			writer example(options.example->bytecode);
+			const auto color = code.at(code.find_sample(color_slot));
+			reflection_samples result{color, example.at(example.find_sample(options.example->cube_slot, D3D10_SB_OPCODE_SAMPLE_L))};
+			result.cube.operands.at(3) = color.operands.at(3);
+			code.copy_texture(color_slot, options.normal_slot);
+			code.declare(example.get_declaration(options.example->cube_slot), options.cube_slot);
+			return result;
+		}
+
 		// PS f3b3722f8a, a Schlick fresnel for gEnvBRDFGlass
 		void reflect(writer& code, const reflection_options& options, const reflection_samples& samples, const std::uint32_t uv, const std::uint32_t position)
 		{
@@ -456,16 +538,22 @@ namespace zonetool::t7::converter::h1::effect_shader
 			position_or_frame = code.find_input("TEXCOORD", 3, mask_xyz);
 		}
 
-		const auto next_frame = options.reflection ? std::nullopt : position_or_frame;
+		const auto adds_reflection = options.reflection && options.reflection->example;
+		const auto next_frame = (options.reflection && !adds_reflection) || options.trail_fade ? std::nullopt : position_or_frame;
 
-		code.use_rows(material_buffer, row_count);
+		code.use_rows(material_buffer, adds_reflection ? std::max<std::uint32_t>(row_count, options.reflection->row + 1) : row_count);
 		if (options.mask_slot)
 		{
 			code.copy_texture(options.color_slot, *options.mask_slot);
 		}
 
 		std::optional<reflection_samples> reflection;
-		if (options.reflection)
+		if (adds_reflection)
+		{
+			reflection = add_reflection(code, *options.reflection, options.color_slot);
+			position_or_frame = code.add_input(position_semantic);
+		}
+		else if (options.reflection)
 		{
 			reflection = take_reflection(code, *options.reflection);
 		}
@@ -473,7 +561,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 		const auto first = code.find_sample(options.color_slot);
 		const auto stock_sample = code.at(first);
 		auto depth = first;
-		if (reflection)
+		if (reflection && !adds_reflection)
 		{
 			while (depth > code.find_code() && code.at(depth).opcode.type != D3D10_SB_OPCODE_MIN)
 			{
@@ -505,6 +593,15 @@ namespace zonetool::t7::converter::h1::effect_shader
 				throw std::runtime_error("the stock effect shader has no depth feather before its color");
 			}
 			code.mov(dest(work, mask_x), reg(result.indices[0].value.uint32, std::string(4, "xyzw"[std::countr_zero(result.components.mask)])));
+		}
+
+		if (options.trail_fade)
+		{
+			constexpr auto mask_zw = 12u;
+			const auto lit_fade = code.find_input("TEXCOORD", 5, mask_xy);
+			code.mov(dest(other, mask_xy), lit_fade ? vertex(*lit_fade, "xyxx") : vertex(code.need_input("TEXCOORD", 3, mask_zw), "zwzz"), true);
+			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "xxxx"));
+			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "yyyy"));
 		}
 
 		if (reflection)
@@ -686,6 +783,17 @@ namespace zonetool::t7::converter::h1::effect_shader
 		writer code(stock);
 		auto& sign = code.at(code.find_opcode(D3D10_SB_OPCODE_ITOF)); // the engine stores the atlas frame there (0x1402DA8C0)
 		sign = make(D3D10_SB_OPCODE_MOV, {sign.operands.at(0), literal(1.0f)});
+		return code.serialize();
+	}
+
+	std::string make_reflecting_vertex(const std::string& stock)
+	{
+		writer code(stock);
+		const auto slot = code.add_element(alys::shader::chunk_osgn, position_semantic);
+		const auto placed = code.find_placed_position();
+		const auto position = code.at(placed).operands.at(0).indices[0].value.uint32;
+		code.insert(placed + 1, {make(D3D10_SB_OPCODE_MOV, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, mask_xyz, {slot}), reg(position, "xyzx")})});
+		code.insert(code.find_opcode(D3D10_SB_OPCODE_DCL_TEMPS), {make(D3D10_SB_OPCODE_DCL_OUTPUT, {detail::create_operand(D3D10_SB_OPERAND_TYPE_OUTPUT, mask_xyz, {slot})})});
 		return code.serialize();
 	}
 }

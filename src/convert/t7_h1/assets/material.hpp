@@ -25,6 +25,7 @@ namespace zonetool::t7::converter::h1::material
 	void clear_effects();
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name);
 	std::string use_image(const MaterialTextureDef* def);
+	std::string use_reversed_image(const MaterialTextureDef* def, std::uint32_t columns, std::uint32_t rows);
 	std::uint8_t find_sampler_state(const Material* asset, const std::string& sampler);
 	bool is_srgb_image(const MaterialTextureDef* def);
 	std::string use(const Material* asset, const std::string& name, bool model);
