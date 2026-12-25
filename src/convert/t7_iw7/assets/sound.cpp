@@ -256,6 +256,7 @@ namespace zonetool::t7
 
 				auto out = flac.substr(0, 42);
 				out[4] = points.empty() ? static_cast<char>(0x80) : 0;
+				std::ranges::copy(flac.substr(10, 2), out.begin() + 8); // the minimum can count the last frame
 				if (!points.empty())
 				{
 					out.push_back(static_cast<char>(0x83));
