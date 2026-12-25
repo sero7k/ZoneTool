@@ -10,6 +10,7 @@
 #include "scripts/map_module.hpp"
 #include "scripts/map_script.hpp"
 #include "scripts/minimap.hpp"
+#include "scripts/rattle_script.hpp"
 #include "scripts/submodels.hpp"
 #include "sound.hpp"
 
@@ -109,6 +110,12 @@ namespace zonetool::t7::converter::h1::scripts
 		{
 			features.events = true;
 			dump_script(std::format("maps/mp/{}_events.gsc", source.map), events);
+		}
+
+		if (const auto rattles = rattle_script::make(source); !rattles.empty())
+		{
+			features.rattles = true;
+			dump_script(std::format("maps/mp/{}_rattles.gsc", source.map), rattles);
 		}
 
 		map_events::report(source);

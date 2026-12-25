@@ -502,7 +502,7 @@ push_in_undertow( volume, direction, speed )
 			if (!alias || !ent.get("origin") || !ent.is("classname", "script_struct") || !(line || random || ent.is("script_label", "looper")))
 			{
 				const auto is_bump = alias && ent.is("targetname", "audio_bump_trigger") && !sound::use(*alias).empty(); // watch_bump plays it
-				if (alias && !is_bump && !ent.is("targetname", "audio_step_trigger"))
+				if (alias && !is_bump && !ent.is("script_label", "sound_rattle") && !ent.is("targetname", "audio_step_trigger"))
 				{
 					const auto* label = ent.get("script_label");
 					const auto* trigger = ent.is("classname", "script_struct") ? nullptr : ent.get("targetname");
@@ -620,6 +620,11 @@ push_in_undertow( volume, direction, speed )
 		if (features.events)
 		{
 			script += std::format("    maps\\mp\\{}_events::main();\n", map);
+		}
+
+		if (features.rattles)
+		{
+			script += std::format("    maps\\mp\\{}_rattles::main();\n", map);
 		}
 
 		if (features.rotating_objects)
