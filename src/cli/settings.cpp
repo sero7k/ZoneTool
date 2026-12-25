@@ -220,6 +220,7 @@ namespace zonetool::cli
 		take_option(args, "-convert_only");
 		take_option(args, "-direct");
 		take_option(args, "-camos");
+		take_option(args, "-menu_images");
 		take_option(args, "-map_script");
 		take_option(args, "-iw7_map_name");
 		take_option(args, "-h1_map_name");

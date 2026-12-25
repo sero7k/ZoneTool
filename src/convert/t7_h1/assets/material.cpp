@@ -1183,6 +1183,11 @@ namespace zonetool::t7::converter::h1::material
 		return get_image(def);
 	}
 
+	std::string use_image(const GfxImage* image)
+	{
+		return convert_image(image).value_or("");
+	}
+
 	bool is_srgb_image(const MaterialTextureDef* def)
 	{
 		return def && def->image && is_srgb(static_cast<DXGI_FORMAT>(def->image->format));
