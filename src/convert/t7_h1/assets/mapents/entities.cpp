@@ -61,7 +61,10 @@ namespace zonetool::t7::converter::h1::mapents
 			"wave_water",
 		};
 
-		const std::unordered_set<std::string> compiler_classes{"shadow_influencer", "sun_shadow_bias", "sun_shadow_quality_hi", "vcolor_box"}; // not in the BO3 exe
+		bool is_compiler_class(const std::string& name) // not in the BO3 exe
+		{
+			return name.starts_with("sun_shadow_") || name == "shadow_influencer" || name == "vcolor_box";
+		}
 
 		const std::unordered_set<std::string> editor_keys{"_color", "guid"};
 
@@ -239,7 +242,7 @@ namespace zonetool::t7::converter::h1::mapents
 				return false;
 			}
 
-			unknown[name] += !ent.is("targetname", "ball_start") && !compiler_classes.contains(name); // game_modes
+			unknown[name] += !ent.is("targetname", "ball_start") && !is_compiler_class(name); // game_modes
 			if (!ent.get("targetname"))
 			{
 				return false;
