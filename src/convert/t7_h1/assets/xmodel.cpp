@@ -35,6 +35,7 @@ namespace zonetool::t7::converter::h1::xmodel
 
 		std::unordered_map<std::string, std::string> names;
 		std::unordered_set<std::string> physics_models;
+		std::unordered_map<std::string, skeleton::bone_map> scene_bones;
 		std::uint32_t converted_models;
 
 		std::string digit_suffix(const int digit)
@@ -404,7 +405,8 @@ namespace zonetool::t7::converter::h1::xmodel
 			auto is_own_mesh = is_merged || mesh_scale != 1.0f;
 			if (base)
 			{
-				const auto bones = skeleton::map_bones(base);
+				const auto scene = scene_bones.find(base->name);
+				const auto bones = scene == scene_bones.end() ? skeleton::map_bones(base) : scene->second;
 				lods = get_lods(base, mesh_scale, bones, get_bone_states(base, bones), allocator);
 				skeleton::convert(base, bones, new_asset, allocator);
 				bounds.add(base, {});
@@ -603,6 +605,31 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
+	void merge_scene_bones(const MapEnts* map_ents)
+	{
+		std::unordered_map<const XModel*, std::vector<XAnimParts*>> anims;
+		for (const auto& entity : stage::map_entities::parse(map_ents ? map_ents->entityString : ""))
+		{
+			for (const auto& spawn : stage::map::auto_run_scene(entity))
+			{
+				const auto* model = spawn.model ? find_model(spawn.model) : nullptr;
+				if (model && spawn.anim && model->numBones + model->numCosmeticBones > 64 && !model->numSubmodels)
+				{
+					auto& used = anims[model];
+					if (std::ranges::find(used, spawn.anim) == used.end())
+					{
+						used.emplace_back(spawn.anim);
+					}
+				}
+			}
+		}
+
+		for (const auto& [model, used] : anims)
+		{
+			scene_bones.emplace(model->name, skeleton::merge_still_bones(model, used));
+		}
+	}
+
 	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		return asset && asset->name ? dump(stage::xmodel::iw7_name(asset->name) + digit_suffix(digit), asset, "", {}, mesh_scale, digit) : "";
@@ -696,6 +723,7 @@ namespace zonetool::t7::converter::h1::xmodel
 	{
 		names.clear();
 		physics_models.clear();
+		scene_bones.clear();
 		converted_models = 0;
 		collision::clear();
 	}
