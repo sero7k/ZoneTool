@@ -8,11 +8,18 @@ namespace zonetool::t7::converter::iw7
 	const std::filesystem::path& iw7_folder();
 	void set_iw7_folder(const std::filesystem::path& folder);
 	const char* option(const std::string& name);
+	std::string normalize_name(std::string name); // DB_FindXAssetHeader (0x141420ED0)
 
 	template <typename T>
 	T* find_asset(const XAssetType type, const char* name)
 	{
-		return name ? static_cast<T*>(db_find_asset(type, name)) : nullptr;
+		if (!name)
+		{
+			return nullptr;
+		}
+
+		auto* header = db_find_asset(type, name);
+		return static_cast<T*>(header ? header : db_find_asset(type, normalize_name(name)));
 	}
 }
 
