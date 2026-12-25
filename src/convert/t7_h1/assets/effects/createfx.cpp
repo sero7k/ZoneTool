@@ -180,10 +180,12 @@ namespace zonetool::t7::converter::h1::effects
 		const auto ids = effect_ids(effects);
 		const auto exploders = exploder_ids(placements);
 		std::string entries;
+		std::map<std::string, int> lost;
 		auto count = 0, stopped = 0, silent = 0;
 		for (const auto& place : placements)
 		{
 			const auto id = ids.find({place.effect, place.variant});
+			lost[place.effect] += id == ids.end();
 			if (id == ids.end() || !place.game_modes.empty())
 			{
 				continue;
@@ -205,6 +207,14 @@ namespace zonetool::t7::converter::h1::effects
 					entries += make_exploder_entry(id->second, place, entry, exploders.at(entry.name));
 					count++;
 				}
+			}
+		}
+
+		for (const auto& [effect, places] : lost)
+		{
+			if (places)
+			{
+				ZONETOOL_WARNING("createfx: effect \"%s\" is left out at %d places", effect.data(), places);
 			}
 		}
 

@@ -787,6 +787,22 @@ namespace zonetool::t7::converter::h1::effect_shader
 		return code.serialize();
 	}
 
+	std::string make_cloud_vertex(const std::string& stock, const float share)
+	{
+		writer code(stock);
+		const auto size = code.find_opcode(D3D10_SB_OPCODE_MUL);
+		const auto corner = code.at(size).operands.at(0).indices[0].value.uint32;
+		const auto random = code.temp(0);
+		code.insert(size + 1,
+		{
+			make(D3D10_SB_OPCODE_DP3, {dest(random, 1), vertex(0, "xyzx"), literal(1934.97f, 8349.28f, 7385.61f, 0.0f)}), // as the stock atlas shader
+			make(D3D10_SB_OPCODE_FRC, {dest(random, 1), reg(random, "xxxx")}),
+			make(D3D10_SB_OPCODE_LT, {dest(random, 1), reg(random, "xxxx"), literal(share)}),
+			make(D3D10_SB_OPCODE_MOVC, {dest(corner, 15), reg(random, "xxxx"), reg(corner, "xyzw"), literal(0.0f)}),
+		});
+		return code.serialize();
+	}
+
 	std::string make_reflecting_vertex(const std::string& stock)
 	{
 		writer code(stock);
