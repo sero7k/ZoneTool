@@ -365,12 +365,12 @@ hit_player( player )
     attack = common_scripts\utility::random( level.mannequin_actions["attack"] );
     self rotateto( ( 0, vectortoyaw( player.origin - self.origin ), 0 ), 0.1 );
     self play_looped( attack.anim_name );
-    wait( attack.seconds * 0.4 );
+    wait( level.mannequin_hit_time );
 
     if ( isdefined( player ) && maps\mp\_utility::isreallyalive( player ) && self is_near( player, 80 ) )
-        player dodamage( 50, self.origin + ( 0, 0, 50 ) );
+        player dodamage( 45, self.origin + ( 0, 0, 50 ) );
 
-    wait( attack.seconds * 0.6 );
+    wait( attack.seconds - level.mannequin_hit_time );
 }
 
 find_way( player )
@@ -436,6 +436,22 @@ step_to( goal )
 			return std::hypot(end.origin[0] - start.origin[0], end.origin[1] - start.origin[1]) / get_length(anim);
 		}
 
+		float get_hit_time(const XAnimParts* anim)
+		{
+			for (const auto& note : std::span(anim->notify, anim->notifyCount))
+			{
+				for (const auto id : {note.type, note.param1, note.param2})
+				{
+					if (const auto* text = SL_ConvertToString(id); text && std::string_view(text) == "zombie_melee")
+					{
+						return note.time * get_length(anim);
+					}
+				}
+			}
+
+			throw std::runtime_error(std::format("\"{}\" has no hit note", anim->name));
+		}
+
 		void add_digits(const map_source& source, output& result)
 		{
 			auto complete = true;
@@ -491,6 +507,10 @@ step_to( goal )
 
 					result.anims.push_back(name);
 					result.start += std::format("    {}( \"{}\", \"{}\", {:.3f} );\n", call, kind, name, list == &gaits ? get_speed(anim) : get_length(anim));
+					if (kind == "attack")
+					{
+						result.start += std::format("    level.mannequin_hit_time = {:.3f};\n", get_hit_time(anim));
+					}
 				}
 			}
 		}

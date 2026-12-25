@@ -269,12 +269,12 @@ blast( attacker, radius, inner, outer )
         return;
 
     self.exploded = 1;
-    origin = self.origin + ( 0, 0, 5 );
+    origin = self.origin + ( 0, 0, 30 );
 
     if ( isdefined( attacker ) )
-        radiusdamage( origin, radius, inner, outer, attacker, "MOD_EXPLOSIVE" );
+        self radiusdamage( origin, radius, inner, outer, attacker, "MOD_EXPLOSIVE" );
     else
-        radiusdamage( origin, radius, inner, outer );
+        self radiusdamage( origin, radius, inner, outer );
 
     physicsexplosionsphere( origin, radius, radius / 2, 1 );
     self damage_piece( 0, 10000, attacker, undefined, undefined, -1, 1 );
@@ -354,12 +354,12 @@ explode( attacker )
         self show_last_stages();
 
     earthquake( 0.5, 0.5, self.origin, 800 );
-    origin = self.origin + ( 0, 0, 30 );
+    origin = self.origin + ( 0, 0, 80 );
 
     if ( isdefined( attacker ) )
-        radiusdamage( origin, 256, 300, 75, attacker, "MOD_EXPLOSIVE" );
+        self radiusdamage( origin, 256, 300, 75, attacker, "MOD_EXPLOSIVE" );
     else
-        radiusdamage( origin, 256, 300, 75 );
+        self radiusdamage( origin, 256, 300, 75 );
 }
 
 show_last_stages()
