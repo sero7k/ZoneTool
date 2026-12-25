@@ -197,7 +197,7 @@ Without a command, `zonetool.exe` opens an interactive console that waits for in
 - Flags for `dumpzone`: `-dds` writes DDS images. `-dump_streamed_image` reads `imagefile*.pak` and writes streamed images. `-castdump` writes a `.cast` file next to each xmodel and xanim; IW6, S1, H1, H2, IW7 and T9 share `src/core/assets/cast_dump.hpp`. See `docs/S2_SUPPORT.md`.
 - Flag for `dumpzone --target iw7` of IW8: `-lambert` converts materials to the stock lambert techsets. Without it, the converter uses the stock PBR techsets.
 - Flag for `dumpzone --target t7` of T9: `-display_name <name>` writes the localized map name (`<MAP>`, `<MAP>_CAPS` and the `MPUI_` forms). Without it, the map id is the name.
-- `-weapons <name>+<name>` for `dumpzone --target t7` of T9 adds the named weapons with their models, anims, sounds, attachments and camos to the map zone. BO3 has 40 free places for new attachments in a match, so guns with equal numbers share them.
+- `-weapons <name>+<name>` for `dumpzone --target t7` of T9 adds the named weapons with their models, anims, sounds, attachments and camos to the map zone. BO3 has 36 free places for new attachments in a match, so guns with equal numbers share them.
 - `-voices` for `dumpzone --target t7` of T9 gives the nine BO3 specialists the voice lines of nine Cold War operators. It loads `en_core_common`.
 - `-attachments <name>+<name>` for T9 weapons to `t7` converts only the attachments of the named BO3 slots, for example `reflex+suppressed`. `-no_camos` leaves the camos out.
 - `-inspect` for T9 weapons to `t7` adds a weapon `<name>_inspect` for each gun. BO3 has no inspect state, so its raise animation is the T9 inspect animation.
