@@ -28,6 +28,7 @@
 #include <t7_iw7/assets/material.hpp>
 #include <t7_iw7/assets/sound.hpp>
 #include <t7_iw7/assets/world_material.hpp>
+#include <t7_iw7/assets/world_material_bake.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 
 #include <utils/string.hpp>
@@ -310,6 +311,7 @@ namespace zonetool::convert::t7_h1
 			if (!map.gfx_world)
 			{
 				target::material::use_scene_glow();
+				stage::world_material::bake::set_rel_hdr_exposure({}, 429.5f); // sprites: daylight of mp_nuketown_x
 			}
 
 			std::string failed;
