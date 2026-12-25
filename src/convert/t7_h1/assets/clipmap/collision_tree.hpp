@@ -19,7 +19,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 	struct tree_leaf
 	{
-		std::uint64_t code; // of its place
+		shared::vec3 center;
 		std::size_t slot;
 		std::span<const std::uint32_t> items;
 	};

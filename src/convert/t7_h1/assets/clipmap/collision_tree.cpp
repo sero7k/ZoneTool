@@ -13,21 +13,6 @@ namespace zonetool::t7::converter::h1::clipmap
 		constexpr std::uint32_t max_segment = 0xFF;
 		constexpr std::size_t max_indices = 0x10000;
 
-		std::uint64_t get_morton_code(const vec3& point)
-		{
-			std::uint64_t code{};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				const auto cell = static_cast<std::uint32_t>(std::clamp((point[axis] + 131072.0f) / 4.0f, 0.0f, 65535.0f));
-				for (auto bit = 0; bit < 16; bit++)
-				{
-					code |= static_cast<std::uint64_t>(cell >> bit & 1) << (bit * 3 + axis);
-				}
-			}
-
-			return code;
-		}
-
 		template <typename T>
 		std::span<T> split_items(std::vector<box>::const_iterator bounds, const std::span<T> items)
 		{
@@ -138,7 +123,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		if (items.size() <= 16)
 		{
 			trees[slot].childCount = 0;
-			this->leaves_.push_back({get_morton_code(node_bounds.center()), slot, items});
+			this->leaves_.push_back({node_bounds.center(), slot, items});
 			return;
 		}
 
@@ -173,7 +158,10 @@ namespace zonetool::t7::converter::h1::clipmap
 			this->build_node(slot++, triangles, bounds, items, material);
 		}
 
-		std::ranges::sort(this->leaves_, {}, &tree_leaf::code); // the materials share verts
+		std::ranges::sort(this->leaves_, {}, [axis = roots.bounds.longest_axis()](const tree_leaf& leaf) // the materials share verts
+		{
+			return leaf.center[axis];
+		});
 		for (const auto& leaf : this->leaves_)
 		{
 			trees[leaf.slot].u.partitionIndex = this->add_partition(triangles, leaf.items);
