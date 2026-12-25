@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "surfaces.hpp"
+#include "../material.hpp"
 
 #include <t7_iw7/assets/material_texture.hpp>
 #include <t7_iw7/assets/volume_decals.hpp>
@@ -126,6 +127,48 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.indices.emplace_back(static_cast<unsigned short>(first + index));
 			}
 		}
+
+		float get_uv_density(const world_surface& surface) // BO3 himipRadiusInvSq (sub_141D11A00)
+		{
+			auto world_area = 0.0;
+			auto uv_area = 0.0;
+			for (std::size_t i = 0; i + 2 < surface.indices.size(); i += 3)
+			{
+				const auto& a = surface.vertices[surface.indices[i]];
+				const auto& b = surface.vertices[surface.indices[i + 1]];
+				const auto& c = surface.vertices[surface.indices[i + 2]];
+				double u[3];
+				double v[3];
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					u[axis] = b.xyz[axis] - a.xyz[axis];
+					v[axis] = c.xyz[axis] - a.xyz[axis];
+				}
+
+				world_area += std::hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]);
+				uv_area += std::abs(static_cast<double>(b.texCoord[0] - a.texCoord[0]) * (c.texCoord[1] - a.texCoord[1])
+					- static_cast<double>(b.texCoord[1] - a.texCoord[1]) * (c.texCoord[0] - a.texCoord[0]));
+			}
+
+			return world_area > 0.0 ? static_cast<float>(std::sqrt(uv_area / world_area)) : 0.0f;
+		}
+
+		unsigned int get_streamed_size(const Material* material) // smallest streamed texture
+		{
+			constexpr auto min_streamed_size = 512u;
+			auto result = std::numeric_limits<unsigned int>::max();
+			for (auto i = 0; material && i < material->textureCount; i++)
+			{
+				const auto* image = material->textureTable[i].image;
+				const auto size = image ? static_cast<unsigned int>(std::max(image->width, image->height)) : 0u;
+				if (size >= min_streamed_size)
+				{
+					result = std::min(result, size);
+				}
+			}
+
+			return result == std::numeric_limits<unsigned int>::max() ? min_streamed_size : result;
+		}
 	}
 
 	bool casts_shadow(const Material* material)
@@ -138,6 +181,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		const auto* world = build.source.gfx_world;
 		const auto waters = find_water_models(build.source);
 		auto water_surfaces = 0u;
+		auto lost_surfaces = 0u;
 		for (auto model = 0; model < world->modelCount; model++)
 		{
 			const auto& brush = world->models[model];
@@ -152,6 +196,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto& source = world->dpvs.surfaces[index];
 				if (!source.material || !source.tris.triCount)
 				{
+					lost_surfaces += source.tris.triCount ? 1u : 0u;
 					continue;
 				}
 
@@ -160,6 +205,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				surface.source_material = source.material;
 				surface.source_surface = index;
 				surface.brush_model = static_cast<unsigned int>(model);
+				surface.decal_layer = source.decalSort;
 				surface.casts_sun_shadow = (source.flags & SURFACE_CASTS_SHADOW) && casts_shadow(source.material);
 				convert_geometry(world, source.tris, surface);
 				if (const auto water = waters.find(model); water != waters.end())
@@ -169,6 +215,11 @@ namespace zonetool::t7::converter::h1::gfxworld
 				}
 				build.surfaces.emplace_back(std::move(surface));
 			}
+		}
+
+		if (lost_surfaces)
+		{
+			ZONETOOL_WARNING("GfxWorld \"%s\": %u surfaces have no material and are left out", world->name, lost_surfaces);
 		}
 
 		if (!waters.empty())
@@ -190,7 +241,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 
 		volume_decals::prepare(world);
-		std::map<std::tuple<std::string, int, int, int>, world_surface> surfaces; // near decals of one material share a surface
+		std::map<std::tuple<std::string, std::uint8_t, int, int, int>, world_surface> surfaces; // near decals of one material and layer share a surface
 		const auto finish = [&](world_surface& surface)
 		{
 			if (!surface.indices.empty())
@@ -203,7 +254,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		{
 			const auto* material = materials.at(get_base_name(decal.material->name));
 			const auto get_cell = [&](const int axis) { return static_cast<int>(std::floor(decal.origin[axis] / decal_cell_size)); };
-			auto& surface = surfaces[{material->name, get_cell(0), get_cell(1), get_cell(2)}];
+			auto& surface = surfaces[{material->name, decal.sort, get_cell(0), get_cell(1), get_cell(2)}];
 			constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
 			if (surface.vertices.size() + decal.verts.size() > limit || surface.indices.size() + decal.indices.size() > limit * 3)
 			{
@@ -212,6 +263,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 			surface.material = material->name;
 			surface.source_material = material;
+			surface.decal_layer = decal.sort;
 			add_decal(surface, decal);
 		}
 
@@ -231,6 +283,24 @@ namespace zonetool::t7::converter::h1::gfxworld
 			result.halfSize[axis] = (max - min) * 0.5f;
 		}
 
+		return result;
+	}
+
+	target::GfxSurfaceBounds get_surface_bounds(const world_surface& surface)
+	{
+		target::GfxSurfaceBounds result{};
+		result.bounds = get_bounds(surface);
+		auto radius = 0.0f;
+		for (const auto& vertex : surface.vertices)
+		{
+			radius = std::max(radius, std::hypot(vertex.xyz[0] - result.bounds.midPoint[0], vertex.xyz[1] - result.bounds.midPoint[1],
+				vertex.xyz[2] - result.bounds.midPoint[2]));
+		}
+
+		result.mipRadius = static_cast<unsigned short>(std::min(std::ceil(radius), 65535.0f));
+		constexpr auto high_mip_texels = 1024.0f / 1.625f; // every stock map
+		const auto inv_high_mip_radius = get_uv_density(surface) * static_cast<float>(get_streamed_size(surface.source_material)) / high_mip_texels;
+		result.invHighMipRadius[0] = static_cast<unsigned char>(std::min(std::round(inv_high_mip_radius * 16384.0f), 255.0f)); // one per layer (0x1402C95F0)
 		return result;
 	}
 

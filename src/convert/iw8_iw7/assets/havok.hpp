@@ -1,4 +1,6 @@
 #pragma once
+#include <formats/havok_tagfile.hpp>
+#include <iw7/common/havok.hpp>
 
 namespace zonetool::iw8::converter::iw7::havok
 {
@@ -12,6 +14,9 @@ namespace zonetool::iw8::converter::iw7::havok
 		int num_convex_shapes;
 	};
 
+	const ::havok::tagfile::file* find_type_compendium();
+	std::uint64_t convert_user_data(std::uint64_t user_data);
+	std::size_t write_mesh_shape(zonetool::iw7::havok::binary::packfile_writer& writer, const ::havok::tagfile::value& shape);
 	std::uint32_t convert_contents(std::uint32_t contents);
 	zonetool::iw7::SurfaceType convert_surface_type(SurfaceType type);
 	std::string convert_world_shape(std::string_view tagfile);

@@ -882,6 +882,12 @@ namespace zonetool::t7
 		GfxStateMap* stateMap;
 	};
 
+	enum MaterialTechniqueSlot : uint
+	{
+		TECHNIQUE_GBUFFER = 3,
+		TECHNIQUE_LIT = 6,
+	};
+
 	enum MaterialTechniqueSetFlags : uint
 	{
 		TECHSET_FLAG_DEFERRED = 0x2,
@@ -2572,6 +2578,11 @@ namespace zonetool::t7
 		std::uint8_t* unknown28;
 		std::uint32_t unknown28Size;
 		char unknown34[0x24];
+	};
+
+	enum DestructibleStageFlags : std::uint32_t
+	{
+		DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT = 0x4, // 0x142375DB8
 	};
 
 	struct DestructibleStage
@@ -5351,10 +5362,12 @@ namespace zonetool::t7
 		float windSpeed;
 		float weatherPitch;
 		float weatherYaw;
+		float weatherPitch2;
+		float weatherYaw2;
 		float weatherTiling;
 		vec3_t weatherTint;
 		vec3_t weatherTint2;
-		char __pad0[8];
+		char __pad0[4];
 		GfxImage* weatherGlossMap;
 		GfxImage* weatherColorMap;
 		GfxImage* weatherNormalMap;

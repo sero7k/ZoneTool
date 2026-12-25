@@ -201,10 +201,103 @@ namespace zonetool::iw7::converter::iw8::havok
 			return types;
 		}
 
+		std::vector<::havok::tagfile::type_info> make_fx_shape_schema()
+		{
+			std::vector<::havok::tagfile::type_info> types;
+			types.reserve(86);
+			types.emplace_back();
+			types.push_back({"hkTuple", {{"tT0", 2u}, {"tT1", 3u}, {"tT2", 4u}, {"tT3", 4u}, {"tT4", 4u}, {"tT5", 4u}, {"tT6", 4u}, {"tT7", 4u}}, 0u, 0x7u, 0u, 0u, 32u, 8u, 0x29u, 0u, 2u, 0x033a3034u, true, {{"0", 32u, 0u, 2u}, {"1", 32u, 16u, 3u}}});
+			types.push_back({"hkArray", {{"tT", 5u}, {"tAllocator", 6u}}, 0u, 0x8u, 5u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xf8129717u, true, {{"m_data", 34u, 0u, 7u}, {"m_size", 34u, 8u, 8u}, {"m_capacityAndFlags", 34u, 12u, 8u}}});
+			types.push_back({"hkArray", {{"tT", 9u}, {"tAllocator", 6u}}, 0u, 0x8u, 9u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x01575b94u, true, {{"m_data", 34u, 0u, 10u}, {"m_size", 34u, 8u, 8u}, {"m_capacityAndFlags", 34u, 12u, 8u}}});
+			types.push_back({"void", {}, 0u, 0x0u, 0u, 0u, 0u, 0u, 0x19u, 1u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 11u}}, 0u, 0x6u, 11u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0xf0164baeu, true, {}});
+			types.push_back({"hkContainerHeapAllocator", {}, 0u, 0x7u, 0u, 0u, 1u, 1u, 0x39u, 16u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 5u}}, 0u, 0x6u, 5u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"int", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"float", {}, 0u, 0x174605u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0xbbff8fbcu, true, {}});
+			types.push_back({"T*", {{"tT", 9u}}, 0u, 0x6u, 9u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hknpConvexShape", {}, 12u, 0x7u, 0u, 2u, 64u, 8u, 0x2du, 0u, 2u, 0x00000000u, false, {{"maxAllowedPenetration", 34u, 56u, 13u}, {"vertices", 34u, 58u, 14u}}});
+			types.push_back({"hknpShape", {}, 15u, 0x7u, 0u, 4u, 56u, 8u, 0x2du, 0u, 7u, 0x00000000u, false, {{"flags", 34u, 24u, 16u}, {"type", 34u, 26u, 17u}, {"numShapeKeyBits", 34u, 27u, 18u}, {"dispatchType", 32u, 28u, 19u}, {"convexRadius", 32u, 32u, 20u}, {"userData", 32u, 40u, 21u}, {"properties", 34u, 48u, 22u}}});
+			types.push_back({"hkHalf16", {}, 0u, 0x74605u, 0u, 0u, 2u, 2u, 0x29u, 0u, 1u, 0x00000000u, false, {{"value", 36u, 0u, 23u}}});
+			types.push_back({"hkRelArray", {{"tT", 24u}}, 0u, 0x8u, 24u, 0u, 4u, 2u, 0x2bu, 0u, 2u, 0x2b264726u, true, {{"size", 34u, 0u, 25u}, {"offset", 34u, 2u, 25u}}});
+			types.push_back({"hkReferencedObject", {}, 26u, 0x7u, 0u, 3u, 24u, 8u, 0x2du, 0u, 3u, 0x00000000u, false, {{"propertyBag", 36u, 8u, 27u}, {"memSizeAndFlags", 37u, 16u, 25u}, {"refCount", 37u, 18u, 25u}}});
+			types.push_back({"hkFlags", {{"tBITS", 28u}, {"tSTORAGE", 25u}}, 0u, 0x4004u, 0u, 0u, 2u, 2u, 0x29u, 0u, 1u, 0x00000000u, false, {{"storage", 34u, 0u, 25u}}});
+			types.push_back({"hkEnum", {{"tENUM", 29u}, {"tSTORAGE", 18u}}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x00000000u, false, {{"storage", 36u, 0u, 18u}}});
+			types.push_back({"hkUint8", {}, 30u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xddd4337bu, true, {}});
+			types.push_back({"hkEnum", {{"tENUM", 31u}, {"tSTORAGE", 18u}}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x00000000u, false, {{"storage", 36u, 0u, 18u}}});
+			types.push_back({"hkReal", {}, 9u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkUint64", {}, 32u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkRefPtr", {{"tTYPE", 33u}}, 0u, 0x6u, 33u, 0u, 8u, 8u, 0x2bu, 0u, 1u, 0x2f88000fu, true, {{"ptr", 36u, 0u, 34u}}});
+			types.push_back({"hkInt16", {}, 35u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkVector4f", {}, 0u, 0x428u, 9u, 0u, 16u, 16u, 0xbu, 0u, 0u, 0xb54aa116u, true, {}});
+			types.push_back({"hkUint16", {}, 36u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkBaseObject", {}, 0u, 0x7u, 0u, 0u, 8u, 8u, 0x39u, 144u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkPropertyBag", {}, 0u, 0x8u, 37u, 0u, 8u, 8u, 0x2bu, 0u, 1u, 0x00000000u, false, {{"bag", 35u, 0u, 38u}}});
+			types.push_back({"hknpShape::FlagsEnum", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hknpShapeType::Enum", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"unsigned char", {}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hknpCollisionDispatchType::Enum", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"unsigned long long", {}, 0u, 0x10004u, 0u, 0u, 8u, 8u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkRefCountedProperties", {}, 15u, 0x7u, 0u, 2u, 40u, 8u, 0x2du, 0u, 1u, 0x9d3e5900u, true, {{"entries", 34u, 24u, 39u}}});
+			types.push_back({"T*", {{"tT", 33u}}, 0u, 0x6u, 33u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"short", {}, 0u, 0x4204u, 0u, 0u, 2u, 2u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"unsigned short", {}, 0u, 0x4004u, 0u, 0u, 2u, 2u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkDefaultPropertyBag", {}, 0u, 0x7u, 0u, 1u, 72u, 8u, 0x2du, 0u, 3u, 0x00000000u, false, {{"propertyMap", 34u, 0u, 42u}, {"transientPropertyMap", 35u, 32u, 42u}, {"locked", 33u, 64u, 43u}}});
+			types.push_back({"T*", {{"tT", 37u}}, 0u, 0x6u, 37u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkArray", {{"tT", 40u}, {"tAllocator", 6u}}, 0u, 0x8u, 40u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xda43f5ffu, true, {{"m_data", 34u, 0u, 41u}, {"m_size", 34u, 8u, 8u}, {"m_capacityAndFlags", 34u, 12u, 8u}}});
+			types.push_back({"hkRefCountedProperties::Entry", {}, 0u, 0x7u, 0u, 0u, 16u, 8u, 0x29u, 0u, 3u, 0xf31715cau, true, {{"object", 32u, 0u, 44u}, {"key", 32u, 8u, 25u}, {"flags", 32u, 10u, 25u}}});
+			types.push_back({"T*", {{"tT", 40u}}, 0u, 0x6u, 40u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkHashMap", {{"tKEY", 46u}, {"tVALUE", 47u}}, 45u, 0x7u, 0u, 0u, 32u, 8u, 0x39u, 16u, 0u, 0x00000000u, false, {}});
+			types.push_back({"bool", {}, 0u, 0x2002u, 0u, 0u, 1u, 1u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkRefPtr", {{"tTYPE", 15u}}, 0u, 0x6u, 15u, 0u, 8u, 8u, 0x2bu, 0u, 1u, 0x5a986a75u, true, {{"ptr", 36u, 0u, 48u}}});
+			types.push_back({"hkHashBase", {{"tITEM", 49u}}, 0u, 0x7u, 0u, 0u, 32u, 8u, 0x29u, 0u, 2u, 0x00000000u, false, {{"items", 34u, 0u, 50u}, {"index", 35u, 16u, 51u}}});
+			types.push_back({"hkPropertyId", {}, 0u, 0x7u, 0u, 0u, 8u, 8u, 0x29u, 0u, 196609u, 0x00000000u, false, {{"desc", 37u, 0u, 52u}}});
+			types.push_back({"hkReflect::Any", {}, 0u, 0x8u, 0u, 0u, 32u, 16u, 0x2bu, 0u, 3u, 0x00000000u, false, {{"type", 36u, 0u, 53u}, {"status", 36u, 8u, 30u}, {"buf", 36u, 16u, 54u}}});
+			types.push_back({"T*", {{"tT", 15u}}, 0u, 0x6u, 15u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkHashMapDetail::MapTuple", {{"tKEY", 46u}, {"tVALUE", 47u}}, 55u, 0x7u, 0u, 0u, 48u, 16u, 0x39u, 16u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkArray", {{"tT", 49u}, {"tAllocator", 6u}}, 0u, 0x8u, 49u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x00000000u, false, {{"m_data", 34u, 0u, 56u}, {"m_size", 34u, 8u, 8u}, {"m_capacityAndFlags", 34u, 12u, 8u}}});
+			types.push_back({"hkHashMapDetail::Index", {}, 0u, 0x7u, 0u, 0u, 16u, 8u, 0x29u, 0u, 2u, 0x00000000u, false, {{"entries", 32u, 0u, 57u}, {"hashMod", 32u, 8u, 8u}}});
+			types.push_back({"hkPtrAndInt", {{"tPTYPE", 58u}, {"tITYPE", 59u}, {"vMASK", 1u}}, 0u, 0x7u, 0u, 0u, 8u, 8u, 0x39u, 1u, 1u, 0x00000000u, false, {{"ptrAndInt", 36u, 0u, 60u}}});
+			types.push_back({"hkReflect::QualifiedType", {{"tTYPE", 61u}}, 0u, 0x6u, 61u, 0u, 8u, 8u, 0x2bu, 0u, 1u, 0x00000000u, false, {{"type", 36u, 0u, 62u}}});
+			types.push_back({"T[N]", {{"tT", 63u}, {"vN", 4u}}, 0u, 0x428u, 63u, 0u, 16u, 4u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkTuple", {{"tT0", 46u}, {"tT1", 47u}, {"tT2", 4u}, {"tT3", 4u}, {"tT4", 4u}, {"tT5", 4u}, {"tT6", 4u}, {"tT7", 4u}}, 0u, 0x7u, 0u, 0u, 48u, 16u, 0x29u, 0u, 2u, 0x00000000u, false, {{"0", 32u, 0u, 46u}, {"1", 32u, 16u, 47u}}});
+			types.push_back({"T*", {{"tT", 49u}}, 0u, 0x6u, 49u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 4u}}, 0u, 0x6u, 4u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkPropertyDesc", {}, 0u, 0x7u, 0u, 0u, 24u, 8u, 0x29u, 0u, 3u, 0x00000000u, false, {{"type", 32u, 0u, 62u}, {"name", 32u, 8u, 64u}, {"flags", 32u, 16u, 65u}}});
+			types.push_back({"unsigned int", {}, 0u, 0x8004u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 58u}}, 0u, 0x6u, 58u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkReflect::Type", {}, 0u, 0x1u, 0u, 0u, 0u, 0u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 61u}}, 0u, 0x6u, 61u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkUintReal", {}, 59u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"const char*", {}, 0u, 0x83u, 0u, 0u, 8u, 8u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkFlags", {{"tBITS", 66u}, {"tSTORAGE", 67u}}, 0u, 0x8004u, 0u, 0u, 4u, 4u, 0x29u, 0u, 1u, 0x00000000u, false, {{"storage", 34u, 0u, 67u}}});
+			types.push_back({"hkPropertyFlags::Enum", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkUint32", {}, 59u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hknpConvexPolytopeShape", {}, 11u, 0x7u, 0u, 4u, 88u, 8u, 0x2du, 0u, 4u, 0xf1bd170du, true, {{"planes", 34u, 64u, 69u}, {"faces", 34u, 68u, 70u}, {"indices", 34u, 72u, 71u}, {"connectivity", 34u, 80u, 72u}}});
+			types.push_back({"hkRelArray", {{"tT", 73u}}, 0u, 0x8u, 73u, 0u, 4u, 2u, 0x2bu, 0u, 2u, 0x0f6842f4u, true, {{"size", 34u, 0u, 25u}, {"offset", 34u, 2u, 25u}}});
+			types.push_back({"hkRelArray", {{"tT", 74u}}, 0u, 0x8u, 74u, 0u, 4u, 2u, 0x2bu, 0u, 2u, 0x025fb763u, true, {{"size", 34u, 0u, 25u}, {"offset", 34u, 2u, 25u}}});
+			types.push_back({"hkRelArray", {{"tT", 18u}}, 0u, 0x8u, 18u, 0u, 4u, 2u, 0x2bu, 0u, 2u, 0x452b9f92u, true, {{"size", 34u, 0u, 25u}, {"offset", 34u, 2u, 25u}}});
+			types.push_back({"hkRefPtr", {{"tTYPE", 75u}}, 0u, 0x6u, 75u, 0u, 8u, 8u, 0x2bu, 0u, 1u, 0x21a464bdu, true, {{"ptr", 36u, 0u, 76u}}});
+			types.push_back({"hkVector4", {}, 24u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xc2b7e409u, true, {}});
+			types.push_back({"hknpConvexPolytopeShape::Face", {}, 0u, 0x7u, 0u, 0u, 4u, 2u, 0x29u, 0u, 3u, 0xeaad8c84u, true, {{"firstIndex", 32u, 0u, 25u}, {"numIndices", 32u, 2u, 18u}, {"minHalfAngle", 32u, 3u, 18u}}});
+			types.push_back({"hknpConvexPolytopeShape::Connectivity", {}, 15u, 0x7u, 0u, 0u, 56u, 8u, 0x29u, 0u, 2u, 0xa12ddce7u, true, {{"vertexEdges", 32u, 24u, 77u}, {"faceLinks", 32u, 40u, 77u}}});
+			types.push_back({"T*", {{"tT", 75u}}, 0u, 0x6u, 75u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkArray", {{"tT", 78u}, {"tAllocator", 6u}}, 0u, 0x8u, 78u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x9b6a2731u, true, {{"m_data", 34u, 0u, 79u}, {"m_size", 34u, 8u, 8u}, {"m_capacityAndFlags", 34u, 12u, 8u}}});
+			types.push_back({"hknpConvexPolytopeShape::Connectivity::Edge", {}, 0u, 0x7u, 0u, 0u, 4u, 2u, 0x29u, 0u, 3u, 0xa816b6f7u, true, {{"faceIndex", 32u, 0u, 25u}, {"edgeIndex", 32u, 2u, 18u}, {"padding", 33u, 3u, 80u}}});
+			types.push_back({"T*", {{"tT", 78u}}, 0u, 0x6u, 78u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T[N]", {{"tT", 18u}, {"vN", 1u}}, 0u, 0x128u, 18u, 0u, 1u, 1u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hknpShapeMassProperties", {}, 15u, 0x7u, 0u, 0u, 56u, 8u, 0x29u, 0u, 1u, 0xb770ab38u, true, {{"compressedMassProperties", 32u, 24u, 82u}}});
+			types.push_back({"hkCompressedMassProperties", {}, 0u, 0x7u, 0u, 1u, 32u, 12296u, 0x2du, 0u, 5u, 0x00000000u, false, {{"centerOfMass", 32u, 0u, 83u}, {"inertia", 32u, 8u, 83u}, {"majorAxisSpace", 32u, 16u, 84u}, {"mass", 32u, 24u, 20u}, {"volume", 32u, 28u, 20u}}});
+			types.push_back({"hkPackedVector3", {}, 0u, 0x7u, 0u, 0u, 8u, 8u, 0x29u, 0u, 1u, 0x00000000u, false, {{"values", 32u, 0u, 85u}}});
+			types.push_back({"T[N]", {{"tT", 35u}, {"vN", 4u}}, 0u, 0x428u, 35u, 0u, 8u, 2u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T[N]", {{"tT", 23u}, {"vN", 4u}}, 0u, 0x428u, 23u, 0u, 8u, 2u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			return types;
+		}
+
 		std::vector<::havok::tagfile::type_info> make_physics_asset_schema()
 		{
 			std::vector<::havok::tagfile::type_info> types;
-			types.reserve(152);
+			types.reserve(286);
 			types.emplace_back();
 			types.push_back({"HavokPhysicsAsset", {}, 0u, 0x7u, 0u, 0u, 224u, 8u, 0x29u, 0u, 14u, 0x8ae1219bu, true, {{"useCategory", 32u, 0u, 2u}, {"physicsSystemData", 32u, 8u, 3u}, {"bodyQualityNameCRCLookup", 32u, 16u, 120u}, {"materialNameCRCLookup", 32u, 32u, 120u}, {"motionPropertiesNameCRCLookup", 32u, 48u, 120u}, {"bodySFXAssetNames", 32u, 64u, 122u}, {"bodyVFXAssetNames", 32u, 80u, 122u}, {"bodyServerUsage", 32u, 96u, 120u}, {"constraintServerUsage", 32u, 112u, 120u}, {"bodyDrivers", 32u, 128u, 120u}, {"simulationCategories", 32u, 144u, 120u}, {"mutable", 32u, 160u, 124u}, {"mutableShapeNames", 32u, 176u, 122u}, {"mutableShapeLookup", 32u, 192u, 126u}}});
 			types.push_back({"int", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0xf2226812u, true, {}});
@@ -357,6 +450,140 @@ namespace zonetool::iw7::converter::iw8::havok
 			types.push_back({"T[N]", {{"tT", 48u}, {"vN", 4u}}, 0u, 0x428u, 48u, 0u, 8u, 2u, 0xbu, 0u, 0u, 0x26d52268u, true, {}});
 			types.push_back({"T[N]", {{"tT", 49u}, {"vN", 4u}}, 0u, 0x428u, 49u, 0u, 8u, 2u, 0xbu, 0u, 0u, 0x5288884cu, true, {}});
 			types.push_back({"char", {}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x9u, 0u, 0u, 0xf96fee69u, true, {}});
+			types.push_back({"hkpLimitedHingeConstraintData", {}, 111u, 0x7u, 0u, 0u, 320u, 16u, 0x29u, 0u, 1u, 0x8bdcc318u, true, {{"atoms", 32u, 32u, 153u}}});
+			types.push_back({"hkpLimitedHingeConstraintData::Atoms", {}, 0u, 0x7u, 0u, 1u, 288u, 16u, 0x2du, 0u, 7u, 0x28315cf3u, true, {{"transforms", 32u, 0u, 154u}, {"setupStabilization", 32u, 144u, 162u}, {"angMotor", 32u, 160u, 164u}, {"angFriction", 32u, 192u, 169u}, {"angLimit", 32u, 208u, 170u}, {"2dAng", 32u, 240u, 171u}, {"ballSocket", 32u, 256u, 172u}}});
+			types.push_back({"hkpSetLocalTransformsConstraintAtom", {}, 155u, 0x7u, 0u, 0u, 144u, 16u, 0x29u, 0u, 2u, 0xb5b8c794u, true, {{"transformA", 32u, 16u, 158u}, {"transformB", 32u, 80u, 158u}}});
+			types.push_back({"hkpConstraintAtom", {}, 0u, 0x7u, 0u, 0u, 16u, 61456u, 0x29u, 0u, 1u, 0x4f5b7861u, true, {{"type", 32u, 0u, 156u}}});
+			types.push_back({"hkEnum", {{"tENUM", 157u}, {"tSTORAGE", 37u}}, 0u, 0x4004u, 0u, 0u, 2u, 2u, 0x29u, 0u, 1u, 0x142166e3u, true, {{"storage", 36u, 0u, 37u}}});
+			types.push_back({"hkpConstraintAtom::AtomType", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0xb44815dcu, true, {}});
+			types.push_back({"hkTransform", {}, 159u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x37aedc65u, true, {}});
+			types.push_back({"hkTransformf", {}, 0u, 0x1028u, 53u, 0u, 64u, 16u, 0x2bu, 0u, 2u, 0xf02ff2adu, true, {{"rotation", 34u, 0u, 160u}, {"translation", 34u, 48u, 87u}}});
+			types.push_back({"hkRotationf", {}, 161u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x6d5c784eu, true, {}});
+			types.push_back({"hkRotationImpl", {{"tFT", 53u}}, 0u, 0xc28u, 53u, 0u, 48u, 16u, 0xbu, 0u, 0u, 0x65d9b05du, true, {}});
+			types.push_back({"hkpSetupStabilizationAtom", {}, 155u, 0x7u, 0u, 3u, 16u, 16u, 0x2du, 0u, 4u, 0x46e868d6u, true, {{"enabled", 32u, 2u, 163u}, {"maxLinImpulse", 32u, 4u, 52u}, {"maxAngImpulse", 32u, 8u, 52u}, {"maxAngle", 32u, 12u, 52u}}});
+			types.push_back({"hkBool", {}, 0u, 0x2002u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x817cf306u, true, {{"bool", 36u, 0u, 151u}}});
+			types.push_back({"hkpAngMotorConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 32u, 16u, 0x2du, 0u, 7u, 0xc88a9c85u, true, {{"isEnabled", 32u, 2u, 163u}, {"motorAxis", 32u, 3u, 45u}, {"initializedOffset", 33u, 4u, 48u}, {"previousTargetAngleOffset", 33u, 6u, 48u}, {"motor", 32u, 8u, 165u}, {"targetAngle", 32u, 16u, 52u}, {"correspondingAngLimitSolverResultOffset", 33u, 20u, 48u}}});
+			types.push_back({"T*", {{"tT", 166u}}, 0u, 0x6u, 166u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0x2bf43f83u, true, {}});
+			types.push_back({"hkpConstraintMotor", {}, 5u, 0x7u, 0u, 0u, 32u, 8u, 0x39u, 3u, 1u, 0x00000000u, false, {{"type", 32u, 24u, 167u}}});
+			types.push_back({"hkEnum", {{"tENUM", 168u}, {"tSTORAGE", 105u}}, 0u, 0x2204u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x16f57ff4u, true, {{"storage", 36u, 0u, 105u}}});
+			types.push_back({"hkpConstraintMotor::MotorType", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0xab26194du, true, {}});
+			types.push_back({"hkpAngFrictionConstraintAtom", {}, 155u, 0x7u, 0u, 0u, 16u, 16u, 0x29u, 0u, 4u, 0xd10c7fb0u, true, {{"isEnabled", 32u, 2u, 45u}, {"firstFrictionAxis", 32u, 3u, 45u}, {"numFrictionAxes", 32u, 4u, 45u}, {"maxFrictionTorque", 32u, 8u, 52u}}});
+			types.push_back({"hkpAngLimitConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 32u, 16u, 0x2du, 0u, 7u, 0xdb180cdfu, true, {{"isEnabled", 32u, 2u, 45u}, {"limitAxis", 32u, 3u, 45u}, {"cosineAxis", 32u, 4u, 45u}, {"minAngle", 32u, 8u, 52u}, {"maxAngle", 32u, 12u, 52u}, {"angularLimitsTauFactor", 32u, 16u, 52u}, {"angularLimitsDampFactor", 32u, 20u, 52u}}});
+			types.push_back({"hkp2dAngConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 16u, 16u, 0x2du, 0u, 3u, 0xb6c33557u, true, {{"freeRotationAxis", 32u, 2u, 45u}, {"tauFactor", 32u, 4u, 52u}, {"dampingFactor", 32u, 8u, 52u}}});
+			types.push_back({"hkpBallSocketConstraintAtom", {}, 155u, 0x7u, 0u, 6u, 32u, 16u, 0x2du, 0u, 8u, 0x9eabb5cbu, true, {{"solvingMethod", 32u, 2u, 173u}, {"bodiesToNotify", 32u, 3u, 45u}, {"velocityStabilizationFactor", 34u, 4u, 46u}, {"enableLinearImpulseLimit", 32u, 5u, 163u}, {"breachImpulse", 32u, 8u, 52u}, {"tauFactor", 32u, 12u, 52u}, {"dampingFactor", 32u, 16u, 52u}, {"inertiaStabilizationFactor", 34u, 20u, 52u}}});
+			types.push_back({"hkEnum", {{"tENUM", 174u}, {"tSTORAGE", 45u}}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x28d6ec20u, true, {{"storage", 36u, 0u, 45u}}});
+			types.push_back({"hkpConstraintAtom::SolvingMethod", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0xe63e0d4eu, true, {}});
+			types.push_back({"hkpHingeConstraintData", {}, 111u, 0x7u, 0u, 0u, 240u, 16u, 0x29u, 0u, 1u, 0x58799ff4u, true, {{"atoms", 32u, 32u, 176u}}});
+			types.push_back({"hkpHingeConstraintData::Atoms", {}, 0u, 0x7u, 0u, 1u, 208u, 16u, 0x2du, 0u, 4u, 0x03faac21u, true, {{"transforms", 32u, 0u, 154u}, {"setupStabilization", 32u, 144u, 162u}, {"2dAng", 32u, 160u, 171u}, {"ballSocket", 32u, 176u, 172u}}});
+			types.push_back({"hknpCompoundShape", {}, 178u, 0x7u, 0u, 6u, 288u, 16u, 0x2du, 0u, 8u, 0x11c7519au, true, {{"instances", 34u, 72u, 179u}, {"instanceVelocities", 34u, 96u, 188u}, {"aabb", 34u, 112u, 191u}, {"boundingRadius", 34u, 144u, 52u}, {"isMutable", 32u, 148u, 163u}, {"estimatedNumShapeKeys", 34u, 152u, 2u}, {"mutationSignals", 35u, 160u, 192u}, {"boundingVolumeData", 34u, 176u, 195u}}});
+			types.push_back({"hknpCompositeShape", {}, 70u, 0x7u, 0u, 2u, 72u, 8u, 0x2du, 0u, 2u, 0x594f227eu, true, {{"shapeTagCodecInfo", 32u, 56u, 21u}, {"materialTable", 32u, 64u, 81u}}});
+			types.push_back({"hkFreeListArray", {{"tVALUE_TYPE", 180u}, {"vGROWTH", 8u}}, 0u, 0x7u, 0u, 2u, 24u, 8u, 0x2du, 0u, 3u, 0xcde32f93u, true, {{"elements", 34u, 0u, 184u}, {"firstFree", 34u, 16u, 187u}, {"numAllocated", 34u, 20u, 21u}}});
+			types.push_back({"hknpShapeInstance", {}, 0u, 0x7u, 0u, 3u, 112u, 16u, 0x2du, 0u, 9u, 0x0b7c6921u, true, {{"transform", 34u, 0u, 158u}, {"scale", 34u, 64u, 86u}, {"shape", 34u, 80u, 69u}, {"shapeTag", 34u, 88u, 37u}, {"destructionTag", 34u, 90u, 37u}, {"isEmpty", 34u, 92u, 45u}, {"nextEmptyElement", 34u, 96u, 21u}, {"instanceId", 35u, 100u, 181u}, {"parentShape", 35u, 104u, 183u}}});
+			types.push_back({"hknpShapeInstanceId", {}, 182u, 0x0u, 0u, 1u, 0u, 0u, 0x4u, 0u, 0u, 0x9134915au, true, {}});
+			types.push_back({"hkHandle", {{"tTYPE", 37u}, {"vINVALID_VALUE", 65535u}}, 0u, 0x7u, 0u, 0u, 2u, 2u, 0x29u, 0u, 1u, 0xd8ad917cu, true, {{"value", 34u, 0u, 37u}}});
+			types.push_back({"T*", {{"tT", 177u}}, 0u, 0x6u, 177u, 0u, 8u, 8u, 0x1bu, 0u, 0u, 0xde923d44u, true, {}});
+			types.push_back({"hkArray", {{"tT", 185u}, {"tAllocator", 31u}}, 0u, 0x8u, 185u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xe6a1b3afu, true, {{"m_data", 34u, 0u, 186u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkFreeListArrayElement", {{"tVALUE_TYPE", 180u}}, 180u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xbfef0f8cu, true, {}});
+			types.push_back({"T*", {{"tT", 185u}}, 0u, 0x6u, 185u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x5d315833u, true, {}});
+			types.push_back({"hkInt32", {}, 2u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x25d0cec9u, true, {}});
+			types.push_back({"hkArray", {{"tT", 189u}, {"tAllocator", 31u}}, 0u, 0x8u, 189u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x3828716du, true, {{"m_data", 34u, 0u, 190u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hknpCompoundShape::VelocityInfo", {}, 0u, 0x7u, 0u, 0u, 32u, 16u, 0x29u, 0u, 2u, 0xafe6ee18u, true, {{"linearVelocity", 32u, 0u, 86u}, {"angularVelocity", 32u, 16u, 86u}}});
+			types.push_back({"T*", {{"tT", 189u}}, 0u, 0x6u, 189u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x6f0f151fu, true, {}});
+			types.push_back({"hkAabb", {}, 0u, 0x7u, 0u, 0u, 32u, 16u, 0x29u, 0u, 2u, 0xbc376df9u, true, {{"min", 32u, 0u, 86u}, {"max", 32u, 16u, 86u}}});
+			types.push_back({"hknpShapeSignals", {}, 0u, 0x7u, 0u, 0u, 16u, 8u, 0x29u, 0u, 2u, 0x0bad2855u, true, {{"shapeMutated", 33u, 0u, 193u}, {"shapeDestroyed", 33u, 8u, 193u}}});
+			types.push_back({"T*", {{"tT", 194u}}, 0u, 0x6u, 194u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xceee0622u, true, {}});
+			types.push_back({"hkReflect::Detail::Opaque", {}, 0u, 0x1u, 0u, 0u, 0u, 0u, 0x9u, 0u, 0u, 0x0dd79a39u, true, {}});
+			types.push_back({"hknpCompoundShapeData", {}, 5u, 0x7u, 0u, 2u, 112u, 8u, 0x2du, 0u, 3u, 0xd8ad0a33u, true, {{"aabbTree", 32u, 24u, 196u}, {"simdTree", 32u, 64u, 206u}, {"type", 32u, 104u, 215u}}});
+			types.push_back({"hknpCompoundShapeCdDynamicTree", {}, 197u, 0x7u, 0u, 0u, 40u, 8u, 0x29u, 0u, 0u, 0x989a56d1u, true, {}});
+			types.push_back({"hkcdDynamicTree::DefaultTree32", {}, 198u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xd7547a72u, true, {}});
+			types.push_back({"hkcdDynamicTree::Tree", {{"tSTORAGE", 199u}}, 199u, 0x7u, 0u, 0u, 40u, 8u, 0x29u, 0u, 3u, 0x314f66a0u, true, {{"numLeaves", 32u, 24u, 21u}, {"path", 32u, 28u, 21u}, {"root", 32u, 32u, 38u}}});
+			types.push_back({"hkcdDynamicTree::DynamicStorage16", {}, 200u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xd9121a4bu, true, {}});
+			types.push_back({"hkcdDynamicTree::DefaultDynamicStorage", {{"tCODEC", 203u}}, 201u, 0x7u, 0u, 0u, 24u, 8u, 0x39u, 16u, 0u, 0xba23f1c9u, true, {}});
+			types.push_back({"hkcdDynamicTree::DynamicStorage", {{"vGROWTH", 0u}, {"tMETRIC", 202u}, {"tCODEC", 203u}}, 202u, 0x7u, 0u, 0u, 24u, 8u, 0x29u, 0u, 2u, 0x19a134c1u, true, {{"nodes", 32u, 0u, 204u}, {"firstFree", 32u, 16u, 38u}}});
+			types.push_back({"hkcdDynamicTree::AnisotropicMetric", {}, 0u, 0x7u, 0u, 0u, 1u, 1u, 0x39u, 16u, 0u, 0x2f1e3b38u, true, {}});
+			types.push_back({"hkcdDynamicTree::Codec32", {}, 0u, 0x7u, 0u, 0u, 32u, 16u, 0x29u, 0u, 1u, 0x9c4c255eu, true, {{"aabb", 34u, 0u, 191u}}});
+			types.push_back({"hkArray", {{"tT", 203u}, {"tAllocator", 31u}}, 0u, 0x8u, 203u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x35498ef7u, true, {{"m_data", 34u, 0u, 205u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"T*", {{"tT", 203u}}, 0u, 0x6u, 203u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xadbfe8ceu, true, {}});
+			types.push_back({"hknpCompoundShapeSimdTree", {}, 207u, 0x7u, 0u, 0u, 40u, 8u, 0x29u, 0u, 1u, 0x76be198fu, true, {{"points", 32u, 24u, 213u}}});
+			types.push_back({"hkcdSimdTree", {}, 0u, 0x7u, 0u, 3u, 24u, 8u, 0x2du, 0u, 2u, 0xeab32dd0u, true, {{"nodes", 32u, 0u, 208u}, {"isCompact", 32u, 16u, 35u}}});
+			types.push_back({"hkArray", {{"tT", 209u}, {"tAllocator", 31u}}, 0u, 0x8u, 209u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x28099114u, true, {{"m_data", 34u, 0u, 212u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkcdSimdTree::Node", {}, 210u, 0x7u, 0u, 2u, 128u, 16u, 0x2du, 0u, 3u, 0x8c79e5ceu, true, {{"data", 32u, 96u, 211u}, {"isLeaf", 32u, 112u, 35u}, {"isActive", 33u, 113u, 35u}}});
+			types.push_back({"hkcdFourAabb", {}, 0u, 0x7u, 0u, 0u, 96u, 16u, 0x29u, 0u, 6u, 0x331f00a6u, true, {{"lx", 32u, 0u, 86u}, {"hx", 32u, 16u, 86u}, {"ly", 32u, 32u, 86u}, {"hy", 32u, 48u, 86u}, {"lz", 32u, 64u, 86u}, {"hz", 32u, 80u, 86u}}});
+			types.push_back({"T[N]", {{"tT", 21u}, {"vN", 4u}}, 0u, 0x428u, 21u, 0u, 16u, 4u, 0xbu, 0u, 0u, 0xaefa27f7u, true, {}});
+			types.push_back({"T*", {{"tT", 209u}}, 0u, 0x6u, 209u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xb9587e8fu, true, {}});
+			types.push_back({"hkArray", {{"tT", 86u}, {"tAllocator", 31u}}, 0u, 0x8u, 86u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x535604cfu, true, {{"m_data", 34u, 0u, 214u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"T*", {{"tT", 86u}}, 0u, 0x6u, 86u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x4763f514u, true, {}});
+			types.push_back({"hkEnum", {{"tENUM", 216u}, {"tSTORAGE", 45u}}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0xf88794d4u, true, {{"storage", 36u, 0u, 45u}}});
+			types.push_back({"hknpCompoundShapeBoundingVolumeType::Enum", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x827767e3u, true, {}});
+			types.push_back({"hknpCapsuleShape", {}, 133u, 0x7u, 0u, 1u, 64u, 8u, 0x2du, 0u, 0u, 0xa77d27f2u, true, {}});
+			types.push_back({"hknpSphereShape", {}, 133u, 0x7u, 0u, 0u, 64u, 8u, 0x29u, 0u, 0u, 0x4ef9d063u, true, {}});
+			types.push_back({"hknpCompressedMeshShape", {}, 178u, 0x7u, 0u, 7u, 128u, 8u, 0x2du, 0u, 5u, 0x87986deeu, true, {{"data", 34u, 72u, 81u}, {"triangleIsInterior", 34u, 80u, 223u}, {"numTriangles", 35u, 104u, 2u}, {"numConvexShapes", 35u, 108u, 2u}, {"externShapes", 34u, 112u, 224u}}});
+			types.push_back({"hknpCompressedMeshShapeData", {}, 5u, 0x7u, 0u, 2u, 272u, 16u, 0x2du, 0u, 4u, 0x3578a812u, true, {{"meshTree", 32u, 32u, 225u}, {"simdTree", 32u, 192u, 207u}, {"connectivity", 32u, 216u, 226u}, {"hasSimdTree", 32u, 264u, 35u}}});
+			types.push_back({"hkpStiffSpringConstraintData", {}, 111u, 0x7u, 0u, 0u, 128u, 16u, 0x29u, 0u, 1u, 0xdde9c81fu, true, {{"atoms", 32u, 32u, 227u}}});
+			types.push_back({"hkpRagdollConstraintData", {}, 111u, 0x7u, 0u, 0u, 432u, 16u, 0x29u, 0u, 1u, 0xc8f549ebu, true, {{"atoms", 32u, 32u, 228u}}});
+			types.push_back({"hkBitField", {}, 229u, 0x7u, 0u, 2u, 24u, 8u, 0x2du, 0u, 0u, 0x25fc9fd3u, true, {}});
+			types.push_back({"hkArray", {{"tT", 180u}, {"tAllocator", 31u}}, 0u, 0x8u, 180u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x49e94f1fu, true, {{"m_data", 34u, 0u, 230u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hknpCompressedMeshShapeTree", {}, 231u, 0x7u, 0u, 0u, 160u, 16u, 0x29u, 0u, 0u, 0xe28dc3d3u, true, {}});
+			types.push_back({"hkcdStaticMeshTree::Connectivity", {}, 0u, 0x7u, 0u, 0u, 48u, 8u, 0x29u, 0u, 3u, 0x2942e90au, true, {{"headers", 32u, 0u, 232u}, {"localLinks", 32u, 16u, 233u}, {"globalLinks", 32u, 32u, 234u}}});
+			types.push_back({"hkpStiffSpringConstraintData::Atoms", {}, 0u, 0x7u, 0u, 1u, 96u, 16u, 0x2du, 0u, 3u, 0x63713ccfu, true, {{"pivots", 32u, 0u, 235u}, {"setupStabilization", 32u, 48u, 162u}, {"spring", 32u, 64u, 236u}}});
+			types.push_back({"hkpRagdollConstraintData::Atoms", {}, 0u, 0x7u, 0u, 1u, 400u, 16u, 0x2du, 0u, 8u, 0x1bad2d96u, true, {{"transforms", 32u, 0u, 154u}, {"setupStabilization", 32u, 144u, 162u}, {"ragdollMotors", 32u, 160u, 237u}, {"angFriction", 32u, 256u, 169u}, {"twistLimit", 32u, 272u, 238u}, {"coneLimit", 32u, 304u, 239u}, {"planesLimit", 32u, 336u, 239u}, {"ballSocket", 32u, 368u, 172u}}});
+			types.push_back({"hkBitFieldBase", {{"tStorage", 240u}}, 0u, 0x7u, 0u, 0u, 24u, 8u, 0x29u, 0u, 1u, 0xa2e82f38u, true, {{"storage", 34u, 0u, 240u}}});
+			types.push_back({"T*", {{"tT", 180u}}, 0u, 0x6u, 180u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x6443a7aeu, true, {}});
+			types.push_back({"hkcdDefaultStaticMeshTree", {}, 241u, 0x7u, 0u, 0u, 160u, 16u, 0x29u, 0u, 3u, 0xd8467f12u, true, {{"packedVertices", 32u, 112u, 242u}, {"sharedVertices", 32u, 128u, 243u}, {"primitiveDataRuns", 32u, 144u, 244u}}});
+			types.push_back({"hkArray", {{"tT", 245u}, {"tAllocator", 31u}}, 0u, 0x8u, 245u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xf15cae21u, true, {{"m_data", 34u, 0u, 246u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 45u}, {"tAllocator", 31u}}, 0u, 0x8u, 45u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x8af0a3f9u, true, {{"m_data", 34u, 0u, 247u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 248u}, {"tAllocator", 31u}}, 0u, 0x8u, 248u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xb18f1a6du, true, {{"m_data", 34u, 0u, 249u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkpSetLocalTranslationsConstraintAtom", {}, 155u, 0x7u, 0u, 0u, 48u, 16u, 0x29u, 0u, 2u, 0xaa2bb729u, true, {{"translationA", 32u, 16u, 86u}, {"translationB", 32u, 32u, 86u}}});
+			types.push_back({"hkpStiffSpringConstraintAtom", {}, 155u, 0x7u, 0u, 2u, 32u, 16u, 0x2du, 0u, 4u, 0xd9eb10f6u, true, {{"length", 32u, 16u, 52u}, {"maxLength", 32u, 20u, 52u}, {"springConstant", 32u, 24u, 52u}, {"springDamping", 32u, 28u, 52u}}});
+			types.push_back({"hkpRagdollMotorConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 96u, 16u, 0x2du, 0u, 5u, 0x969a08cfu, true, {{"isEnabled", 32u, 2u, 163u}, {"initializedOffset", 33u, 4u, 48u}, {"previousTargetAnglesOffset", 33u, 6u, 48u}, {"target_bRca", 32u, 16u, 250u}, {"motors", 32u, 64u, 251u}}});
+			types.push_back({"hkpTwistLimitConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 32u, 16u, 0x2du, 0u, 7u, 0x54511345u, true, {{"isEnabled", 32u, 2u, 45u}, {"twistAxis", 32u, 3u, 45u}, {"refAxis", 32u, 4u, 45u}, {"minAngle", 32u, 8u, 52u}, {"maxAngle", 32u, 12u, 52u}, {"angularLimitsTauFactor", 32u, 16u, 52u}, {"angularLimitsDampFactor", 32u, 20u, 52u}}});
+			types.push_back({"hkpConeLimitConstraintAtom", {}, 155u, 0x7u, 0u, 1u, 32u, 16u, 0x2du, 0u, 9u, 0x02fe414bu, true, {{"isEnabled", 32u, 2u, 45u}, {"twistAxisInA", 32u, 3u, 45u}, {"refAxisInB", 32u, 4u, 45u}, {"angleMeasurementMode", 32u, 5u, 252u}, {"memOffsetToAngleOffset", 32u, 6u, 37u}, {"minAngle", 32u, 8u, 52u}, {"maxAngle", 32u, 12u, 52u}, {"angularLimitsTauFactor", 32u, 16u, 52u}, {"angularLimitsDampFactor", 32u, 20u, 52u}}});
+			types.push_back({"hkBitFieldStorage", {{"tStorage", 253u}}, 0u, 0x7u, 0u, 0u, 24u, 8u, 0x29u, 0u, 2u, 0x93d60763u, true, {{"words", 32u, 0u, 253u}, {"numBits", 32u, 16u, 2u}}});
+			types.push_back({"hkcdStaticMeshTree::Base", {}, 254u, 0x7u, 0u, 0u, 112u, 16u, 0x29u, 0u, 7u, 0x5023e6cau, true, {{"numPrimitiveKeys", 32u, 48u, 2u}, {"bitsPerKey", 32u, 52u, 2u}, {"maxKeyValue", 32u, 56u, 21u}, {"primitiveStoresIsFlatConvex", 32u, 60u, 45u}, {"sections", 32u, 64u, 255u}, {"primitives", 32u, 80u, 256u}, {"sharedVerticesIndex", 32u, 96u, 257u}}});
+			types.push_back({"hkArray", {{"tT", 22u}, {"tAllocator", 31u}}, 0u, 0x8u, 22u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x7e15a107u, true, {{"m_data", 34u, 0u, 258u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 59u}, {"tAllocator", 31u}}, 0u, 0x8u, 59u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xd04b35ecu, true, {{"m_data", 34u, 0u, 259u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 260u}, {"tAllocator", 31u}}, 0u, 0x8u, 260u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x402b9beeu, true, {{"m_data", 34u, 0u, 261u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkcdStaticMeshTree::Connectivity::SectionHeader", {}, 0u, 0x7u, 0u, 0u, 8u, 4u, 0x29u, 0u, 2u, 0xbebc8e9au, true, {{"baseLocal", 32u, 0u, 21u}, {"baseGlobal", 32u, 4u, 21u}}});
+			types.push_back({"T*", {{"tT", 245u}}, 0u, 0x6u, 245u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x5004814fu, true, {}});
+			types.push_back({"T*", {{"tT", 45u}}, 0u, 0x6u, 45u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x4eed0ef2u, true, {}});
+			types.push_back({"hkHandle", {{"tTYPE", 21u}, {"vINVALID_VALUE", 4294967295u}}, 0u, 0x7u, 0u, 0u, 4u, 4u, 0x29u, 0u, 1u, 0x69056d94u, true, {{"value", 34u, 0u, 21u}}});
+			types.push_back({"T*", {{"tT", 248u}}, 0u, 0x6u, 248u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x5b032b62u, true, {}});
+			types.push_back({"hkMatrix3", {}, 262u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0x3160789du, true, {}});
+			types.push_back({"T[N]", {{"tT", 165u}, {"vN", 3u}}, 0u, 0x328u, 165u, 0u, 24u, 8u, 0xbu, 0u, 0u, 0x634b5f91u, true, {}});
+			types.push_back({"hkEnum", {{"tENUM", 263u}, {"tSTORAGE", 45u}}, 0u, 0x2004u, 0u, 0u, 1u, 1u, 0x29u, 0u, 1u, 0x45286104u, true, {{"storage", 36u, 0u, 45u}}});
+			types.push_back({"hkArray", {{"tT", 21u}, {"tAllocator", 31u}}, 0u, 0x8u, 21u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x4223c021u, true, {{"m_data", 34u, 0u, 264u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkcdStaticTree::Aabb5BytesTree", {}, 265u, 0x0u, 0u, 0u, 0u, 0u, 0x4u, 0u, 0u, 0xe9567405u, true, {}});
+			types.push_back({"hkArray", {{"tT", 266u}, {"tAllocator", 31u}}, 0u, 0x8u, 266u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x10a1aa51u, true, {{"m_data", 34u, 0u, 267u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 268u}, {"tAllocator", 31u}}, 0u, 0x8u, 268u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xe7f5de94u, true, {{"m_data", 34u, 0u, 269u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkArray", {{"tT", 37u}, {"tAllocator", 31u}}, 0u, 0x8u, 37u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0xcc83466eu, true, {{"m_data", 34u, 0u, 270u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"T*", {{"tT", 22u}}, 0u, 0x6u, 22u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x8b7a44f0u, true, {}});
+			types.push_back({"T*", {{"tT", 59u}}, 0u, 0x6u, 59u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xd51136a6u, true, {}});
+			types.push_back({"hkcdDefaultStaticMeshTree::PrimitiveDataRun", {}, 0u, 0x7u, 0u, 0u, 4u, 2u, 0x29u, 0u, 3u, 0xc01f50e6u, true, {{"value", 32u, 0u, 37u}, {"index", 32u, 2u, 45u}, {"count", 32u, 3u, 45u}}});
+			types.push_back({"T*", {{"tT", 260u}}, 0u, 0x6u, 260u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x8039056au, true, {}});
+			types.push_back({"hkMatrix3f", {}, 271u, 0x0u, 0u, 0u, 0u, 0u, 0x0u, 0u, 0u, 0xed7714f7u, true, {}});
+			types.push_back({"hkpConeLimitConstraintAtom::MeasurementMode", {}, 0u, 0x8204u, 0u, 0u, 4u, 4u, 0x9u, 0u, 0u, 0x9353b7d9u, true, {}});
+			types.push_back({"T*", {{"tT", 21u}}, 0u, 0x6u, 21u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x0dbef7c3u, true, {}});
+			types.push_back({"hkcdStaticTree::AabbTree", {{"tNODE", 274u}}, 272u, 0x7u, 0u, 0u, 48u, 16u, 0x29u, 0u, 2u, 0xac2e751du, true, {{"nodes", 32u, 0u, 273u}, {"domain", 32u, 16u, 191u}}});
+			types.push_back({"hkcdStaticMeshTree::Section", {}, 275u, 0x7u, 0u, 0u, 96u, 16u, 0x29u, 0u, 12u, 0x0fc0f973u, true, {{"codecParms", 32u, 48u, 276u}, {"firstPackedVertexIndex", 32u, 72u, 21u}, {"firstSharedVertexIndex", 32u, 76u, 21u}, {"firstPrimitiveIndex", 32u, 80u, 21u}, {"firstDataRunIndex", 32u, 84u, 21u}, {"numPackedVertices", 32u, 88u, 45u}, {"numPrimitives", 32u, 89u, 45u}, {"numDataRuns", 32u, 90u, 45u}, {"page", 32u, 91u, 45u}, {"leafIndex", 32u, 92u, 37u}, {"layerData", 32u, 94u, 45u}, {"flags", 32u, 95u, 45u}}});
+			types.push_back({"T*", {{"tT", 266u}}, 0u, 0x6u, 266u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x285a4c55u, true, {}});
+			types.push_back({"hkcdStaticMeshTree::Primitive", {}, 0u, 0x7u, 0u, 0u, 4u, 1u, 0x29u, 0u, 1u, 0x384dd2c0u, true, {{"indices", 32u, 0u, 277u}}});
+			types.push_back({"T*", {{"tT", 268u}}, 0u, 0x6u, 268u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xcc0a40d7u, true, {}});
+			types.push_back({"T*", {{"tT", 37u}}, 0u, 0x6u, 37u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x54a776f2u, true, {}});
+			types.push_back({"hkMatrix3Impl", {{"tFT", 53u}}, 0u, 0xc28u, 53u, 0u, 48u, 16u, 0xbu, 0u, 0u, 0x78481ec3u, true, {}});
+			types.push_back({"hkcdStaticTree::AabbTreeBase", {}, 0u, 0x7u, 0u, 0u, 1u, 1u, 0x39u, 16u, 0u, 0x02f4c33au, true, {}});
+			types.push_back({"hkArray", {{"tT", 274u}, {"tAllocator", 31u}}, 0u, 0x8u, 274u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x6a61ef37u, true, {{"m_data", 34u, 0u, 278u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkcdCompressedAabbCodecs::Aabb5BytesCodec", {}, 279u, 0x7u, 0u, 0u, 5u, 1u, 0x29u, 0u, 2u, 0x624ba1e8u, true, {{"hiData", 32u, 3u, 45u}, {"loData", 32u, 4u, 45u}}});
+			types.push_back({"hkcdStaticTree::Aabb4BytesTree", {}, 280u, 0x0u, 0u, 0u, 0u, 0u, 0x4u, 0u, 0u, 0xe1423111u, true, {}});
+			types.push_back({"T[N]", {{"tT", 52u}, {"vN", 6u}}, 0u, 0x628u, 52u, 0u, 24u, 4u, 0xbu, 0u, 0u, 0x67e20362u, true, {}});
+			types.push_back({"T[N]", {{"tT", 45u}, {"vN", 4u}}, 0u, 0x428u, 45u, 0u, 4u, 1u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"T*", {{"tT", 274u}}, 0u, 0x6u, 274u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0x15152960u, true, {}});
+			types.push_back({"hkcdCompressedAabbCodecs::CompressedAabbCodec", {}, 281u, 0x7u, 0u, 0u, 3u, 1u, 0x29u, 0u, 1u, 0xbb0a0726u, true, {{"xyz", 32u, 0u, 282u}}});
+			types.push_back({"hkcdStaticTree::AabbTree", {{"tNODE", 284u}}, 272u, 0x7u, 0u, 0u, 48u, 16u, 0x29u, 0u, 2u, 0xf668e22eu, true, {{"nodes", 32u, 0u, 283u}, {"domain", 32u, 16u, 191u}}});
+			types.push_back({"hkcdCompressedAabbCodecs::AabbCodecBase", {}, 0u, 0x7u, 0u, 0u, 1u, 1u, 0x39u, 16u, 0u, 0x945fd667u, true, {}});
+			types.push_back({"T[N]", {{"tT", 45u}, {"vN", 3u}}, 0u, 0x328u, 45u, 0u, 3u, 1u, 0xbu, 0u, 0u, 0x00000000u, false, {}});
+			types.push_back({"hkArray", {{"tT", 284u}, {"tAllocator", 31u}}, 0u, 0x8u, 284u, 0u, 16u, 8u, 0x2bu, 0u, 3u, 0x6b1c9ff2u, true, {{"m_data", 34u, 0u, 285u}, {"m_size", 34u, 8u, 2u}, {"m_capacityAndFlags", 34u, 12u, 2u}}});
+			types.push_back({"hkcdCompressedAabbCodecs::Aabb4BytesCodec", {}, 279u, 0x7u, 0u, 0u, 4u, 1u, 0x29u, 0u, 1u, 0xaf5dc778u, true, {{"data", 32u, 3u, 45u}}});
+			types.push_back({"T*", {{"tT", 284u}}, 0u, 0x6u, 284u, 0u, 8u, 8u, 0x1bu, 64u, 0u, 0xc2f7a938u, true, {}});
 			return types;
 		}
 	}
@@ -364,6 +591,12 @@ namespace zonetool::iw7::converter::iw8::havok
 	const std::vector<::havok::tagfile::type_info>& schema()
 	{
 		static const auto types = make_schema();
+		return types;
+	}
+
+	const std::vector<::havok::tagfile::type_info>& fx_shape_schema()
+	{
+		static const auto types = make_fx_shape_schema();
 		return types;
 	}
 
@@ -386,7 +619,17 @@ namespace zonetool::iw7::converter::iw8::havok
 			107u, 118u, 119u, 120u, 95u, 64u, 81u, 96u, 97u, 82u, 98u, 40u, 25u, 41u, 63u, 83u,
 			20u, 84u, 65u, 85u, 66u, 86u, 67u, 42u, 9u, 14u, 10u, 16u, 11u, 18u, 12u, 19u,
 			28u, 44u, 29u, 45u, 1448u, 210u, 211u, 1303u, 1304u, 1305u, 1302u, 1265u, 610u, 611u, 612u, 614u,
-			613u, 609u, 1574u, 1055u, 1056u, 741u, 789u, 163u
+			613u, 609u, 1574u, 1055u, 1056u, 741u, 789u, 163u,
+			1651u, 1652u, 153u, 157u, 161u, 164u, 158u, 162u, 165u, 166u, 154u, 159u, 1628u, 699u, 700u, 701u,
+			702u, 776u, 1627u, 1617u, 1626u, 1159u, 1160u, 1646u, 1647u, 266u, 267u, 268u, 262u, 263u, 265u, 264u,
+			272u, 261u, 260u, 273u, 269u, 274u, 275u, 243u, 270u, 181u, 182u, 271u, 276u, 279u, 282u, 284u,
+			287u, 290u, 292u, 291u, 293u, 294u, 277u, 280u, 283u, 285u, 288u, 289u, 286u, 145u, 148u, 278u,
+			281u,
+			1456u, 1580u, 602u, 1466u, 1676u, 1669u, 603u, 604u, 1467u, 1388u, 1677u, 1670u, 605u, 606u, 534u, 1019u,
+			1013u, 982u, 1631u, 1624u, 1621u, 1622u, 1638u, 607u, 535u, 536u, 537u, 538u, 598u, 597u, 522u, 306u,
+			305u, 1230u, 711u, 1155u, 608u, 539u, 540u, 541u, 542u, 543u, 544u, 545u, 546u, 1231u, 1156u, 520u,
+			547u, 548u, 549u, 550u, 551u, 519u, 1232u, 552u, 553u, 528u, 554u, 555u, 556u, 527u, 525u, 557u,
+			526u, 160u, 558u, 524u, 523u
 		};
 		return types;
 	}

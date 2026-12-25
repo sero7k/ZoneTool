@@ -101,6 +101,19 @@ namespace zonetool::iw7::converter::iw8::rawfile
 			{"cloudShadowHighThreshold", "OLOQMTPPLT"},
 			{"fogAtmosphericScattering", "MKKLQTSKSO"},
 			{"volumetricOmniBrightness", "RRKMLNPKP"},
+			{"fogHalfPlaneDistance", "SNNNRLTML"},
+			{"fogMaxDistance", "NRTMTRQTRQ"},
+			{"fogSkyDistance", "NLQKSSPMKP"},
+			{"fogExtinctionDesaturation", "MKQSQRPPQR"},
+			{"fogInscatteringEv", "LNOQTMMLSP"},
+			{"fogRayleighAlbedo", "LNMRMNLNTT"},
+			{"fogMieAlbedo", "LRKPNSNORL"},
+			{"fogMieAnisotropy", "MPRLMQNQO"},
+			{"fogMieBlendStrength", "NPMPRRLNPO"},
+			{"fogHeightFogBaseHeight", "NOSTLRKPQ"},
+			{"fogHeightFogHalfPlaneDistance", "POKSTQPPQ"},
+			{"fogHeightFogMaximumOffset", "LOLKSRNSMR"},
+			{"fogHeightFogAdditionalFog", "NKOQRKQRMT"},
 		};
 
 		std::unordered_map<std::string, std::string> read_vision_values(const std::string& text)
@@ -210,6 +223,65 @@ namespace zonetool::iw7::converter::iw8::rawfile
 			return std::clamp(read_vision_float(values, "volumetricAbsorption"), std::min(brightness, 1.0f), 1.0f);
 		}
 
+		std::optional<std::string> convert_atmosphere_value(const std::string_view name, const std::unordered_map<std::string, std::string>& values)
+		{
+			const auto density = read_vision_float(values, "fogDensity");
+			const auto color = values.find("fogColor");
+			if (density <= 0.0f || color == values.end())
+			{
+				return {};
+			}
+
+			const auto get_opacity_distance = [&](const float opacity)
+			{
+				return -std::log2(1.0f - std::clamp(opacity, 0.0f, 0.999f)) * density;
+			};
+
+			const auto opacity = read_vision_float(values, "fogMaxOpacity", 1.0f);
+			if (name == "fogHalfPlaneDistance")
+			{
+				return std::format("\"{}\"", density);
+			}
+
+			if (name == "fogMaxDistance")
+			{
+				return std::format("\"{}\"", get_opacity_distance(opacity));
+			}
+
+			if (name == "fogSkyDistance")
+			{
+				return std::format("\"{}\"", read_vision_float(values, "fogStartDist") + get_opacity_distance(opacity * read_vision_float(values, "fogSkyIntensity")));
+			}
+
+			if (name == "fogInscatteringEv")
+			{
+				const auto power = read_vision_float(values, "fogColorIntensity", 1.0f) * 4.0f * std::numbers::pi_v<float> / 0.001f;
+				return std::format("\"{}\"", std::clamp(2.84f + std::log2(std::max(power, 0.0001f)), -10.0f, 30.0f));
+			}
+
+			if (name == "fogMieAlbedo")
+			{
+				return color->second;
+			}
+
+			if (name == "fogMieBlendStrength" || name == "fogExtinctionDesaturation")
+			{
+				return "\"1\"";
+			}
+
+			if (name == "fogHeightFogHalfPlaneDistance")
+			{
+				return "\"1000000\"";
+			}
+
+			if (name == "fogMieAnisotropy" || name == "fogHeightFogBaseHeight" || name == "fogHeightFogMaximumOffset" || name == "fogHeightFogAdditionalFog")
+			{
+				return "\"0\"";
+			}
+
+			return {};
+		}
+
 		std::optional<std::string> convert_vision_value(const std::string_view name, const std::unordered_map<std::string, std::string>& values)
 		{
 			if (values.contains(std::string(name)))
@@ -260,7 +332,7 @@ namespace zonetool::iw7::converter::iw8::rawfile
 			}
 
 			const auto value = values.find(std::string(name));
-			return value != values.end() ? std::optional(value->second) : std::nullopt;
+			return value != values.end() ? std::optional(value->second) : convert_atmosphere_value(name, values);
 		}
 
 		std::string convert_vision(const std::string& text)

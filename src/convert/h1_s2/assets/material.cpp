@@ -98,7 +98,9 @@ namespace zonetool::h1::converter::s2::material
 		bool is_effect_material(const Material* asset)
 		{
 			const auto techset = get_techset_name(asset);
-			return techset.starts_with("effect") || techset.starts_with("particle_cloud");
+			return techset.starts_with("effect") || techset.starts_with("particle_cloud")
+				|| techset.starts_with("eq_effect") || techset.starts_with("el_effect")
+				|| techset.contains("_fx_iw7");
 		}
 
 		std::uint32_t convert_load_bits0(const std::uint32_t load_bits0, const bool effect)

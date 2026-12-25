@@ -304,8 +304,15 @@ namespace zonetool::t7::converter::h1::siege_props
 			{
 				const auto found = instances.find(entry.smid);
 				const auto* anim = entry.worldSanimIndex < world->numSiegeAnims ? world->siegeAnims[entry.worldSanimIndex] : nullptr;
-				if (found == instances.end() || !is_loaded(anim))
+				if (found == instances.end())
 				{
+					ZONETOOL_WARNING("siege props: \"%s\" moves no static model, the model %u is hidden or posed", anim && anim->name ? anim->name : "", entry.smid);
+					continue;
+				}
+
+				if (!is_loaded(anim))
+				{
+					ZONETOOL_WARNING("static model \"%s\" does not move, its animation \"%s\" is not loaded", found->second->model->name, anim && anim->name ? anim->name : "");
 					still++;
 					continue;
 				}
@@ -316,6 +323,7 @@ namespace zonetool::t7::converter::h1::siege_props
 				const std::pair anim_key(anim, thousandths);
 				if (!model || (!anim_names.contains(anim_key) && anim_names.size() >= max_anims))
 				{
+					ZONETOOL_WARNING("static model \"%s\" does not move, %s", inst.model->name, model ? "the map has too many animations for H1" : "its zone is not loaded");
 					still++;
 					continue;
 				}
@@ -334,6 +342,7 @@ namespace zonetool::t7::converter::h1::siege_props
 
 				if (!prop->second)
 				{
+					ZONETOOL_WARNING("static model \"%s\" does not move, its moving copy did not convert", model->name);
 					still++;
 					continue;
 				}
@@ -354,7 +363,14 @@ namespace zonetool::t7::converter::h1::siege_props
 	{
 		if (!std::exchange(is_read, true) && source.gfx_world && has_module("models") && has_module("entities") && has_module("scripts"))
 		{
-			read(source.gfx_world);
+			if (stage::option("moving_props"))
+			{
+				read(source.gfx_world);
+			}
+			else if (source.gfx_world->numSiegeAnimsAutoPlay)
+			{
+				ZONETOOL_WARNING("%u static models do not move, H1 does not draw their moving copies yet", source.gfx_world->numSiegeAnimsAutoPlay); // TODO
+			}
 		}
 
 		return placed;

@@ -104,6 +104,7 @@ namespace zonetool::t7
 				double inner_tangent = 1.0;
 			};
 
+			double cookie_level(const GfxConfig_Light& config, const light_cookies::slice& cookie, double x, double y);
 			double level_in_air(const GfxConfig_Light& config, const vec3& p);
 			double level_behind(const GfxConfig_Light& config, const vec3& p, const vec3& normal, const world_lightmap::sun_blockers& blockers);
 
@@ -116,6 +117,7 @@ namespace zonetool::t7
 				light_receivers find_receivers(const GfxConfig_Light& light, const light_cookies::slice* cookie, double brightness) const;
 				std::vector<sample_view> view_receivers(const GfxConfig_Light& light, const light_receivers& receivers, const vec3& origin,
 					bool casts_shadow, double near_plane) const;
+				double open_share(const vec3& from, const vec3& to) const; // of the way up to the first surface
 
 			private:
 				std::vector<sample> sample_surfaces(const bo3_light& light, double brightness) const;

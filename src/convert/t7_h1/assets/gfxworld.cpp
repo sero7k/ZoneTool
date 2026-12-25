@@ -61,6 +61,22 @@ namespace zonetool::t7::converter::h1::gfxworld
 			return material;
 		}
 
+		void order_static_models(std::vector<placed_model>& models) // H1 draws and lights them in this order, over its limits the last ones stay dark (0x14062C720)
+		{
+			std::unordered_map<const XModel*, float> sizes;
+			for (const auto& model : models)
+			{
+				auto& size = sizes[model.model];
+				size = std::max(size, model.model->radius * model.scale);
+			}
+
+			std::ranges::stable_sort(models, [&](const placed_model& a, const placed_model& b)
+			{
+				const auto size_a = sizes.at(a.model), size_b = sizes.at(b.model);
+				return size_a != size_b ? size_a > size_b : std::string_view(a.model->name) < std::string_view(b.model->name);
+			});
+		}
+
 		void add_static_models(world_build& build)
 		{
 			const auto& dpvs = build.source.gfx_world->dpvs;
@@ -107,6 +123,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				build.models.emplace_back(model);
 			}
 
+			order_static_models(build.models);
 			ZONETOOL_INFO("GfxWorld static models: %u large ones are world surfaces", joined);
 			if (hidden || posed)
 			{
@@ -296,9 +313,13 @@ namespace zonetool::t7::converter::h1::gfxworld
 				ranges.size() - 1);
 		}
 
-		std::uint16_t find_light_env(const map_source& source, std::vector<std::uint16_t> lights)
+		std::uint16_t find_light_env(const map_source& source, std::vector<std::uint16_t> lights, const bool sees_sun)
 		{
-			lights.push_back(1); // sun
+			if (sees_sun)
+			{
+				lights.push_back(1);
+			}
+
 			return comworld::get_light_env(source, std::move(lights));
 		}
 
@@ -314,13 +335,13 @@ namespace zonetool::t7::converter::h1::gfxworld
 			for (auto i = 0u; i < world->surfaceCount; i++)
 			{
 				const auto& source = build.surfaces[i];
-				dpvs.surfacesBounds[i].bounds = get_bounds(source);
+				dpvs.surfacesBounds[i] = get_surface_bounds(source);
 
 				auto& surface = dpvs.surfaces[i];
 				surface.material = get_material(build, source.material, materials);
 				surface.laf.fields.lightmapIndex = source.lightmap;
 				surface.laf.fields.reflectionProbeIndex = source.reflection_probe;
-				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, source.lights);
+				surface.laf.fields.primaryLightEnvIndex = source.is_sky ? static_cast<std::uint16_t>(0) : find_light_env(build.source, source.lights, source.sees_sun);
 				if (source.casts_sun_shadow)
 				{
 					surface.laf.fields.flags = target::GFX_SURFACE_CASTS_SUN_SHADOW | target::GFX_SURFACE_SUN_SHADOW_OPT_PARTITION_0;
@@ -370,7 +391,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 				const auto shadow_flag = source.casts_shadow ? 0 : target::STATIC_MODEL_FLAG_NO_CAST_SHADOW;
 				inst.flags = static_cast<unsigned short>(target::STATIC_MODEL_FLAG_SCALE_6 | source.lighting_flags | shadow_flag); // lod scale 1
 				inst.staticModelId = static_cast<unsigned short>(i);
-				inst.primaryLightEnvIndex = find_light_env(build.source, source.lights);
+				inst.primaryLightEnvIndex = find_light_env(build.source, source.lights, source.sees_sun);
 				inst.reflectionProbeIndex = source.reflection_probe;
 				inst.sunShadowFlags = source.casts_shadow ? 1 : 0;
 			}
@@ -498,7 +519,16 @@ namespace zonetool::t7::converter::h1::gfxworld
 		return vertex;
 	}
 
-	void dump(const map_source& source)
+	std::vector<world_surface> make_surfaces(const map_source& source)
+	{
+		utils::memory::allocator allocator;
+		world_build build{.source = source, .world = nullptr, .allocator = allocator};
+		add_surfaces(build);
+		add_volume_decals(build);
+		return std::move(build.surfaces);
+	}
+
+	void dump(const map_source& source, std::vector<world_surface> surfaces)
 	{
 		if (!source.gfx_world)
 		{
@@ -508,8 +538,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		utils::memory::allocator allocator;
 		world_build build{.source = source, .world = allocator.allocate<target::GfxWorld>(), .allocator = allocator};
 		set_world_info(build);
-		add_surfaces(build);
-		add_volume_decals(build);
+		build.surfaces = std::move(surfaces);
 		add_static_models(build);
 		split_large_surfaces(build);
 		atmosphere::build_sky(build);

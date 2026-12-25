@@ -11,6 +11,7 @@ namespace zonetool::t7
 	namespace
 	{
 		bool resolve_references = false;
+		std::map<std::pair<std::int32_t, std::string>, std::vector<void*>> open_references;
 
 		const zone_layout layout
 		{
@@ -109,6 +110,21 @@ namespace zonetool::t7
 			return value;
 		}
 
+		void fill_open_references(const std::int32_t type, const std::string& name, const void* header)
+		{
+			const auto entry = open_references.find({type, name});
+			if (entry == open_references.end())
+			{
+				return;
+			}
+
+			for (auto* reference : entry->second)
+			{
+				std::memcpy(reference, header, asset_loaders()[type].size);
+			}
+			open_references.erase(entry);
+		}
+
 		class asset_list_reader
 		{
 		public:
@@ -161,6 +177,7 @@ namespace zonetool::t7
 				if (const auto asset_name = loader.name(header); !asset_name.empty() && !asset_name.starts_with(','))
 				{
 					db_add_asset(type, asset_name, header);
+					fill_open_references(type, asset_name, header);
 				}
 
 				this->zone_.assets.emplace_back(asset_type, header);
@@ -171,6 +188,10 @@ namespace zonetool::t7
 					if (const auto loaded = db_find_asset(type, asset_name.substr(1)))
 					{
 						target = loaded;
+					}
+					else
+					{
+						open_references[{type, asset_name.substr(1)}].emplace_back(header);
 					}
 				}
 
@@ -296,6 +317,7 @@ namespace zonetool::t7
 	void set_resolve_references(const bool enabled)
 	{
 		resolve_references = enabled;
+		open_references.clear();
 	}
 
 	const zone_layout& get_zone_layout()
@@ -326,6 +348,12 @@ namespace zonetool::t7
 
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const bool stop_at_error)
 	{
+		auto outer_references = std::exchange(open_references, {});
+		const auto _ = gsl::finally([&outer_references]
+		{
+			open_references = std::move(outer_references);
+		});
+
 		auto zone = open_zone(path);
 		read_assets(*zone, stop_at_error);
 		return zone;

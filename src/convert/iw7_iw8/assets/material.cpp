@@ -5,12 +5,7 @@
 #include "gfximage.hpp"
 #include "rawfile.hpp"
 
-#include <iw8/zone/loader.hpp>
-
-#include <io/game_files.hpp>
-#include <utils/cryptography.hpp>
 #include <utils/string.hpp>
-#include <xfile/oodle.hpp>
 
 #include <bit>
 
@@ -19,34 +14,6 @@ namespace zonetool::iw7::converter::iw8::material
 	namespace
 	{
 		namespace target = zonetool::iw8;
-
-		const char* const techset_name = "mo/lit_3_lit_rpl_ta1_800800_184a000010001010_0_3_1_0_0_13810015b_0_0_1_0_0_0_0_7818015f_0_1_2_0_0_0_0_b818015f_0_1_2_0_0"; // TODO: stock akilo47_fore techset, convert natively
-		const char* const effect_techset_name = "unlit_6_effect_bad_ta0_8a03_4_0_1_0_0_0_100000023_0_0_2_0_0"; // TODO: stock gfx_tracer_new_erad_blue techset, convert natively
-		const char* const blend_effect_techset_name = "unlit_6_effect_bad_ta0_8a03_4_0_1_0_0_0_10000020b_0_0_2_0_0"; // TODO: stock objpoint_default techset, convert natively
-		const char* const blend_model_effect_techset_name = "mo/unlit_6_effect_bad_ta0_8803_4_0_1_0_0_0_10000020b_0_0_2_0_0"; // TODO: stock vfx_debug_test01 techset, convert natively
-		const char* const sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_4_0_1_0_0_0_100000023_0_0_2_0_0"; // TODO: stock vfx_ui_marker_1 techset, convert natively
-		const char* const two_sided_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_4_0_1_0_0_0_100000023_0_0_2_0_0";
-		const char* const atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_1004_0_1_0_0_0_100000023_0_0_2_0_0"; // TODO: stock techsets_common atlas techset, convert natively
-		const char* const two_sided_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_100000023_0_0_2_0_0";
-		const char* const evc_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_4_0_1_0_0_0_100020023_0_0_2_0_0"; // TODO: stock vfx_postfx_glow_round_1_ec techset, convert natively
-		const char* const two_sided_evc_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_4_0_1_0_0_0_100020023_0_0_2_0_0";
-		const char* const evc_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_100020023_0_0_2_0_0"; // TODO: stock vfx_energy_emp_bolt_01_sheet techset, convert natively
-		const char* const blend_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_4_0_1_0_0_0_10000020b_0_0_2_0_0"; // TODO: stock techsets_common_mp techset, convert natively
-		const char* const two_sided_blend_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8803_4_0_1_0_0_0_10000020b_0_0_2_0_0";
-		const char* const lit_blend_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_804_0_1_0_0_0_10004020b_0_0_2_0_0"; // TODO: stock vfx_vol_smoke_card techset, convert natively
-		const char* const blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_1004_0_1_0_0_0_10000020b_0_0_2_0_0"; // TODO: stock vfx_particulate_dust_sheet_1 techset, convert natively
-		const char* const two_sided_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_10000020b_0_0_2_0_0";
-		const char* const lit_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_1004_0_1_0_0_0_10004020b_0_0_2_0_0"; // TODO: stock vfx_vol_weather_cloud_misty_sheet_1 techset, convert natively
-		const char* const two_sided_lit_blend_atlas_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_1004_0_1_0_0_0_10004020b_0_0_2_0_0";
-		const char* const emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_802_3004_0_1_0_0_0_10002022b_0_0_2_0_0"; // TODO: stock vfx_particulate_ash_loop_emis_3 techset, convert natively
-		const char* const two_sided_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_ta0_8802_3004_0_1_0_0_0_10002022b_0_0_2_0_0";
-		const char* const lit_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_tca_802_3004_0_1_0_0_0_10006022b_0_0_3_0_0"; // TODO: stock vfx_pyro_fireball_c techset, convert natively
-		const char* const two_sided_lit_emissive_sprite_techset_name = "elcq/unlit_6_effect_bad_tca_8802_3004_0_1_0_0_0_10006022b_0_0_3_0_0";
-		const char* const sun_techset_name = "unlit_6_effect_bad_ta0_4203_1000004_0_1_0_0_0_100000023_0_0_2_0_0"; // TODO: stock sun techset, convert natively
-		const char* const distortion_sprite_techset_name = "elcq/dist_10_distortion_rpl_ta0_0_2_0_0_0"; // TODO: stock vfx_dist_warp_1 techset, convert natively
-		const char* const distortion_atlas_sprite_techset_name = "elcq/dist_10_distortion_rpl_ta0_0_12_0_0_0"; // TODO: stock vfx_dist_blast_wave_loop_1 techset, convert natively
-		const char* const hud_techset_name = "cust_2_2d_rpl_ta0_0_0_0_0_0"; // TODO: stock compass_map_mp_rust techset, convert natively
-		const char* const scope_stencil_techset_name = "mo/cust_16_scope_ui_stencil_rpl_ta1_0_2000_0_0_0"; // TODO: stock reticle_ui_stencil techset, convert natively
 
 		GfxImage* find_texture(const Material* asset, const TextureSemantic semantic, const char name_start = 0)
 		{
@@ -125,53 +92,11 @@ namespace zonetool::iw7::converter::iw8::material
 			return nullptr;
 		}
 
-		unsigned int get_layer_count(const Material* asset)
-		{
-			if (!asset || !asset->techniqueSet || !asset->techniqueSet->name)
-			{
-				return 1u;
-			}
-
-			const std::string_view techset(asset->techniqueSet->name);
-			if (techset.find("_b1") == std::string_view::npos && techset.find("_m1") == std::string_view::npos)
-			{
-				return 1u;
-			}
-
-			auto count = 1u;
-			while (count < 8 && find_layer_texture(asset, "colorMap", count))
-			{
-				count++;
-			}
-
-			return count;
-		}
-
-		std::array<std::uint32_t, 4> get_scale_bias_literal(const target::GfxImage* color, const target::GfxImage* normal)
-		{
-			return {color ? color->semanticSpecific.albedoMapScaleBias : 0x9, normal ? normal->semanticSpecific.normalMapScaleBias : 0x00FF00FF, 0x4F800000, 0};
-		}
-
 		target::GfxImage* make_image_reference(const char* name, utils::memory::allocator& allocator)
 		{
 			const auto image = allocator.allocate<target::GfxImage>();
 			image->name = name;
 			return image;
-		}
-
-		target::GfxImage* image_or_reference(target::GfxImage* image, const char* fallback, utils::memory::allocator& allocator)
-		{
-			return image ? image : make_image_reference(fallback, allocator);
-		}
-
-		target::MaterialConstantDef convert_color_tint(const Material* asset)
-		{
-			target::MaterialConstantDef result{};
-			result.index = target::MATERIAL_CONSTANT_EFFECT_COLOR_TINT;
-			const auto tint = find_constant(asset, "colorTint");
-			const std::array<float, 4> white{1.0f, 1.0f, 1.0f, 1.0f};
-			std::memcpy(result.literal, tint ? tint->literal : white.data(), sizeof(result.literal));
-			return result;
 		}
 
 		target::MaterialConstantDef* allocate_constants(const std::vector<target::MaterialConstantDef>& constants, unsigned char& count,
@@ -199,463 +124,12 @@ namespace zonetool::iw7::converter::iw8::material
 			return std::ranges::find(parts, token) != parts.end();
 		}
 
-		bool is_atlas(const Material* asset)
-		{
-			return asset->info.textureAtlasRowCount * asset->info.textureAtlasColumnCount > 1;
-		}
-
-		bool is_blend_sprite(const Material* asset)
-		{
-			return !has_techset_token(asset, "add");
-		}
-
-		bool is_distortion_sprite(const Material* asset)
-		{
-			return has_techset_token(asset, "distortion");
-		}
-
-		bool has_masked_emissive(const Material* asset)
-		{
-			return has_techset_token(asset, "emm");
-		}
-
-		bool has_emissive_map(const Material* asset)
-		{
-			return is_blend_sprite(asset) && !is_distortion_sprite(asset) && has_techset_token(asset, "evc")
-				&& (has_techset_token(asset, "em") || has_masked_emissive(asset))
-				&& find_texture(asset, TS_COLOR_MAP, 'c') && find_texture(asset, TS_COLOR_MAP, 'e');
-		}
-
-		bool is_lit_blend_sprite(const Material* asset, const bool lit)
-		{
-			return lit && is_blend_sprite(asset) && !is_distortion_sprite(asset) && !has_emissive_map(asset);
-		}
-
-		bool is_two_sided(const Material* asset)
-		{
-			return (asset->stateFlags & STATE_FLAG_CULL_MASK) != STATE_FLAG_CULL_BACK;
-		}
-
-		const char* get_effect_techset_name(const Material* asset)
-		{
-			return is_blend_sprite(asset) ? blend_effect_techset_name : effect_techset_name;
-		}
-
-		const char* get_sprite_techset_name(const Material* asset, const bool lit)
-		{
-			if (is_distortion_sprite(asset))
-			{
-				return is_atlas(asset) ? distortion_atlas_sprite_techset_name : distortion_sprite_techset_name;
-			}
-
-			const auto two_sided = is_two_sided(asset);
-			if (has_emissive_map(asset))
-			{
-				if (lit)
-				{
-					return two_sided ? two_sided_lit_emissive_sprite_techset_name : lit_emissive_sprite_techset_name;
-				}
-				return two_sided ? two_sided_emissive_sprite_techset_name : emissive_sprite_techset_name;
-			}
-
-			if (is_lit_blend_sprite(asset, lit))
-			{
-				if (is_atlas(asset))
-				{
-					return two_sided ? two_sided_lit_blend_atlas_sprite_techset_name : lit_blend_atlas_sprite_techset_name;
-				}
-				return lit_blend_sprite_techset_name;
-			}
-
-			if (is_blend_sprite(asset))
-			{
-				if (is_atlas(asset))
-				{
-					return two_sided ? two_sided_blend_atlas_sprite_techset_name : blend_atlas_sprite_techset_name;
-				}
-				return two_sided ? two_sided_blend_sprite_techset_name : blend_sprite_techset_name;
-			}
-
-			if (has_techset_token(asset, "evc"))
-			{
-				if (is_atlas(asset))
-				{
-					return evc_atlas_sprite_techset_name;
-				}
-				return two_sided ? two_sided_evc_sprite_techset_name : evc_sprite_techset_name;
-			}
-
-			if (is_atlas(asset))
-			{
-				return two_sided ? two_sided_atlas_sprite_techset_name : atlas_sprite_techset_name;
-			}
-
-			return two_sided ? two_sided_sprite_techset_name : sprite_techset_name;
-		}
-
-		const char* get_cloned_two_sided_sprite_base(const Material* asset, const bool lit)
-		{
-			if (is_distortion_sprite(asset) || !is_two_sided(asset))
-			{
-				return nullptr;
-			}
-
-			if (has_emissive_map(asset))
-			{
-				return lit ? lit_emissive_sprite_techset_name : emissive_sprite_techset_name;
-			}
-
-			if (is_lit_blend_sprite(asset, lit))
-			{
-				return is_atlas(asset) ? lit_blend_atlas_sprite_techset_name : nullptr;
-			}
-
-			if (is_blend_sprite(asset))
-			{
-				return is_atlas(asset) ? blend_atlas_sprite_techset_name : nullptr;
-			}
-
-			if (has_techset_token(asset, "evc"))
-			{
-				return nullptr;
-			}
-
-			return is_atlas(asset) ? atlas_sprite_techset_name : sprite_techset_name;
-		}
-
-		const char* get_sprite_techset_zone(const Material* asset, const bool lit)
-		{
-			const auto two_sided = is_two_sided(asset);
-			if (has_emissive_map(asset))
-			{
-				return "techsets_common";
-			}
-
-			if (is_lit_blend_sprite(asset, lit) && is_atlas(asset))
-			{
-				return "techsets_common_base_mp";
-			}
-
-			if (!is_blend_sprite(asset) && !is_distortion_sprite(asset) && has_techset_token(asset, "evc"))
-			{
-				return (is_atlas(asset) || two_sided) ? "techsets_common_base_mp" : "techsets_common";
-			}
-
-			if (is_blend_sprite(asset) && !is_distortion_sprite(asset) && !is_atlas(asset) && two_sided)
-			{
-				return "techsets_common";
-			}
-
-			return is_atlas(asset) ? "techsets_common" : "techsets_common_mp";
-		}
-
-		std::vector<target::MaterialConstantDef> convert_atlas_constants(const Material* asset)
-		{
-			if (!is_atlas(asset) && !has_emissive_map(asset))
-			{
-				return {};
-			}
-
-			const auto rows = asset->info.textureAtlasRowCount;
-			const auto columns = asset->info.textureAtlasColumnCount;
-
-			std::vector<target::MaterialConstantDef> constants;
-			auto& size = constants.emplace_back();
-			size.index = target::MATERIAL_CONSTANT_ATLAS_SIZE;
-			size.literal[0] = static_cast<float>(columns);
-			size.literal[1] = static_cast<float>(rows);
-			size.literal[2] = 1.0f / columns;
-			size.literal[3] = 1.0f / rows;
-
-			const std::array<std::int32_t, 4> indexing{rows * columns, columns - 1, std::bit_width(columns) - 1, 0};
-			auto& indexing_constant = constants.emplace_back();
-			indexing_constant.index = target::MATERIAL_CONSTANT_ATLAS_INDEXING;
-			std::memcpy(indexing_constant.literal, indexing.data(), sizeof(indexing_constant.literal));
-			return constants;
-		}
-
-		std::vector<target::MaterialConstantDef> convert_distortion_sprite_constants(const Material* asset)
-		{
-			auto constants = convert_atlas_constants(asset);
-			auto& scale = constants.emplace_back();
-			scale.index = target::MATERIAL_CONSTANT_DISTORTION_SCALE;
-			if (const auto source = find_constant(asset, "distortionSc"))
-			{
-				std::memcpy(scale.literal, source->literal, sizeof(scale.literal));
-			}
-
-			return constants;
-		}
-
-		std::vector<target::MaterialConstantDef> convert_sprite_constants(const Material* asset, const bool lit)
-		{
-			if (is_distortion_sprite(asset))
-			{
-				return convert_distortion_sprite_constants(asset);
-			}
-
-			std::vector<target::MaterialConstantDef> constants;
-			if (is_blend_sprite(asset))
-			{
-				auto& parms = constants.emplace_back();
-				parms.index = target::MATERIAL_CONSTANT_SPRITE_BLEND_PARMS;
-				const std::array<std::uint32_t, 4> stock_parms{0xFFFFFFFF, 0x00FF17E7, 0x0000BC00, 0}; // TODO: stock vfx_particulate_dust_sheet_1 value
-				const std::array<std::uint32_t, 4> stock_lit_parms{0xFFFFFFFF, 0x00FF17E7, 0x4C2B5CD7, 0}; // TODO: stock vfx_vol_smoke_card value
-				const std::array<std::uint32_t, 4> stock_lit_emissive_parms{0xFFFFFFFF, 0x00FF17E7, 0x498E5D35, 0}; // TODO: stock vfx_pyro_fireball_c value
-				const auto& source_parms = !lit ? stock_parms : has_emissive_map(asset) ? stock_lit_emissive_parms : stock_lit_parms;
-				std::memcpy(parms.literal, source_parms.data(), sizeof(parms.literal));
-
-				auto& tint = constants.emplace_back(convert_color_tint(asset));
-				tint.index = target::MATERIAL_CONSTANT_SPRITE_BLEND_TINT;
-
-				if (has_emissive_map(asset))
-				{
-					const auto* emissive = find_constant(asset, "emissivePara");
-					const auto scale = emissive ? emissive->literal[0] : 1.0f;
-					auto& emissive_tint = constants.emplace_back();
-					emissive_tint.index = target::MATERIAL_CONSTANT_LAYER_EMISSIVE;
-					emissive_tint.literal[0] = scale;
-					emissive_tint.literal[1] = scale;
-					emissive_tint.literal[2] = scale;
-					emissive_tint.literal[3] = 1.0f;
-				}
-			}
-			else
-			{
-				constants.push_back(convert_color_tint(asset));
-			}
-
-			const auto atlas = convert_atlas_constants(asset);
-			constants.insert(constants.end(), atlas.begin(), atlas.end());
-			return constants;
-		}
-
 		enum class effect_kind { regular, sprite, sun };
-
-		target::Material* convert_effect(const Material* asset, const effect_kind kind, const bool lit, utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = asset->name;
-			result->contents = 1;
-			const auto sprite = kind == effect_kind::sprite;
-			result->surfaceFlags = sprite ? 0 : 0x10000;
-			result->materialType = sprite ? target::MTL_TYPE_EFFECT_QUAD : target::MTL_TYPE_DEFAULT;
-			result->cameraRegion = target::CAMERA_REGION_EMISSIVE;
-			result->sortKey = asset->info.sortKey;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = asset->info.textureAtlasRowCount;
-			result->textureAtlasColumnCount = asset->info.textureAtlasColumnCount;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = kind == effect_kind::sun ? sun_techset_name
-				: sprite ? get_sprite_techset_name(asset, lit) : get_effect_techset_name(asset);
-
-			const auto blend = kind != effect_kind::sun && is_blend_sprite(asset);
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'); sprite && is_distortion_sprite(asset))
-			{
-				result->textureCount = 1;
-				result->textureTable = allocator.allocate<target::MaterialTextureDef>();
-				result->textureTable->index = 157;
-				result->textureTable->image = image_or_reference(gfximage::dump_distortion(image), "$black", allocator);
-			}
-			else if (image && blend)
-			{
-				result->textureCount = 2;
-				result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(2);
-				result->textureTable[0].index = 0;
-				result->textureTable[0].image = image_or_reference(gfximage::dump_color_premultiplied(image), "$black", allocator);
-				result->textureTable[1].index = 0x44;
-				result->textureTable[1].image = image_or_reference(gfximage::dump_transmission(image, true), "$white", allocator);
-
-				if (sprite && has_emissive_map(asset))
-				{
-					const auto* emissive = find_texture(asset, TS_COLOR_MAP, 'e');
-					const auto textures = allocator.allocate_array<target::MaterialTextureDef>(3);
-					textures[0] = result->textureTable[0];
-					textures[1].index = 18;
-					textures[1].image = image_or_reference(has_masked_emissive(asset) ? gfximage::dump_masked_emissive(image, emissive)
-						: gfximage::dump_color(emissive), "$black", allocator);
-					textures[2] = result->textureTable[1];
-					result->textureCount = 3;
-					result->textureTable = textures;
-				}
-			}
-			else
-			{
-				result->textureCount = 1;
-				result->textureTable = allocator.allocate<target::MaterialTextureDef>();
-				result->textureTable->index = 18;
-				const auto dumped = image ? (sprite ? gfximage::dump_color_premultiplied(image) : gfximage::dump_color(image)) : nullptr;
-				result->textureTable->image = image ? image_or_reference(dumped, "$black", allocator) : make_image_reference("$white", allocator);
-			}
-
-			result->constantTable = allocate_constants(sprite || blend ? convert_sprite_constants(asset, lit) : std::vector{convert_color_tint(asset)}, result->constantCount, allocator);
-			return result;
-		}
-
-		bool is_model_effect(const Material* asset)
-		{
-			return has_techset_token(asset, "unlit") && has_techset_token(asset, "add");
-		}
-
-		const char* get_model_effect_techset_name(const Material* asset) // TODO: stock techsets_common_base_mp techsets, convert natively
-		{
-			return is_two_sided(asset) ? "mo/unlit_6_effect_bad_ta0_8902_64_0_1_0_0_0_100000023_0_0_2_0_0"
-				: "mo/unlit_6_effect_bad_ta0_4102_64_0_1_0_0_0_100000023_0_0_2_0_0";
-		}
-
-		target::Material* convert_model_effect(const Material* asset, utils::memory::allocator& allocator)
-		{
-			const auto result = convert_effect(asset, effect_kind::regular, false, allocator);
-			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			result->techniqueSet->name = get_model_effect_techset_name(asset);
-
-			target::MaterialConstantDef parms{};
-			parms.index = target::MATERIAL_CONSTANT_MODEL_EFFECT_PARMS;
-			const auto stock_parms = is_two_sided(asset) ? std::array{0.1f, 10.0f, 10.0f, 0.025f} : std::array{2.0f, 0.5f, 0.5f, 0.3333f}; // TODO: stock vfx_drone_blast_radius_mat and vfx_test_burning_plate_1 values
-			std::memcpy(parms.literal, stock_parms.data(), sizeof(parms.literal));
-			result->constantTable = allocate_constants({convert_color_tint(asset), parms}, result->constantCount, allocator);
-			return result;
-		}
-
-		bool is_view_model_blend(const Material* asset)
-		{
-			return asset->cameraRegion == CAMERA_REGION_LIT_TRANS && has_techset_token(asset, "vm") && has_techset_token(asset, "blendadd");
-		}
-
-		target::Material* convert_view_model_blend(const Material* asset, utils::memory::allocator& allocator)
-		{
-			const auto result = convert_effect(asset, effect_kind::regular, false, allocator);
-			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			result->techniqueSet->name = blend_model_effect_techset_name;
-			return result;
-		}
-
-		target::Material* convert_2d(const Material* asset, utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = asset->name;
-			result->contents = 1;
-			result->surfaceFlags = 0x10000;
-			result->materialType = target::MTL_TYPE_DEFAULT;
-			result->cameraRegion = target::CAMERA_REGION_LIT_TRANS;
-			result->sortKey = 30;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = hud_techset_name;
-
-			auto* source = find_texture(asset, TS_COLOR_MAP, 'c');
-			if (!source)
-			{
-				source = find_texture(asset, TS_2D, 'c');
-			}
-			const auto image = source ? gfximage::dump_2d(source) : nullptr;
-			result->textureCount = 1;
-			result->textureTable = allocator.allocate<target::MaterialTextureDef>();
-			result->textureTable->index = 158;
-			result->textureTable->image = image ? image : make_image_reference("$white", allocator);
-
-			auto tint = convert_color_tint(asset);
-			tint.index = target::MATERIAL_CONSTANT_2D_COLOR_TINT;
-			result->constantTable = allocate_constants({tint}, result->constantCount, allocator);
-
-			result->constantBufferIndex = allocator.allocate_array<unsigned char>(target::TECHNIQUE_COUNT);
-			std::memset(result->constantBufferIndex, 0xFF, target::TECHNIQUE_COUNT);
-			result->constantBufferIndex[target::TECHNIQUE_EMISSIVE] = 0;
-
-			result->constantBufferCount = 1;
-			result->constantBufferTable = allocator.allocate<target::MaterialConstantBufferDef>();
-			result->constantBufferTable->psDataSize = sizeof(tint.literal);
-			result->constantBufferTable->psData = allocator.allocate_array<char>(sizeof(tint.literal));
-			std::memcpy(result->constantBufferTable->psData, tint.literal, sizeof(tint.literal));
-			return result;
-		}
 
 		std::array<float, 3> get_color_tint(const Material* asset, const unsigned int layer = 0)
 		{
 			const auto tint = find_layer_constant(asset, "colorTint", layer);
 			return tint ? std::array{tint->literal[0], tint->literal[1], tint->literal[2]} : std::array{1.0f, 1.0f, 1.0f};
-		}
-
-		GfxImage* find_unused_detail_image(const Material* asset)
-		{
-			if (!asset->techniqueSet || !asset->techniqueSet->name || std::string_view(asset->techniqueSet->name).contains("d0")
-				|| has_techset_token(asset, "atest"))
-			{
-				return nullptr;
-			}
-
-			return find_layer_image(asset, "detailMap", 0, TS_DETAIL_MAP);
-		}
-
-		target::GfxImage* find_color_image(const Material* asset, const bool bake_tint, const unsigned int layer = 0, const bool premultiply_alpha = false)
-		{
-			const auto tint = bake_tint ? get_color_tint(asset, layer) : std::array{1.0f, 1.0f, 1.0f};
-			const auto detail = layer ? nullptr : find_unused_detail_image(asset);
-			const auto dump_unpacked_color = [&](const GfxImage* image, const GfxImage* specular_gloss)
-			{
-				const auto dump_baked = [&](const GfxImage* baked)
-				{
-					if (!specular_gloss || (specular_gloss->name && !std::strcmp(specular_gloss->name, "$gray")))
-					{
-						return gfximage::dump_color(baked, tint);
-					}
-
-					return gfximage::dump_color_specular(baked, specular_gloss, tint, premultiply_alpha);
-				};
-
-				return detail ? gfximage::dump_detail_color(image, detail, asset->techniqueSet->name[0] != 'w', dump_baked) : dump_baked(image);
-			};
-
-			if (const auto texture = find_layer_texture(asset, "colorMap", layer))
-			{
-				return texture->semantic == TS_COLOR_SPECULAR_MAP ? gfximage::dump_color_specular(texture->image, tint)
-					: dump_unpacked_color(texture->image, find_layer_image(asset, "specularMap", layer, TS_SPECULAR_MAP));
-			}
-
-			if (layer)
-			{
-				return nullptr;
-			}
-
-			if (const auto image = find_texture(asset, TS_COLOR_SPECULAR_MAP))
-			{
-				return gfximage::dump_color_specular(image, tint);
-			}
-
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'))
-			{
-				return dump_unpacked_color(image, find_texture(asset, TS_SPECULAR_MAP));
-			}
-
-			return nullptr;
-		}
-
-		GfxImage* find_alpha_texture(const Material* asset)
-		{
-			if (const auto image = find_texture(asset, TS_ALPHA_REVEAL_THICKNESS_MAP))
-			{
-				return image;
-			}
-
-			return find_texture(asset, TS_COLOR_MAP, 'c');
-		}
-
-		target::GfxImage* find_alpha_image(const Material* asset, utils::memory::allocator& allocator)
-		{
-			if (const auto image = find_texture(asset, TS_ALPHA_REVEAL_THICKNESS_MAP))
-			{
-				return image->name[0] == '$' ? make_image_reference(image->name, allocator) : gfximage::dump_alpha(image);
-			}
-
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'))
-			{
-				return gfximage::dump_color(image);
-			}
-
-			return nullptr;
 		}
 
 		target::GfxImage* find_normal_image(const Material* asset, const unsigned int layer = 0)
@@ -681,148 +155,6 @@ namespace zonetool::iw7::converter::iw8::material
 				find_layer_image(asset, "specOcclusionMap", layer, TS_SPECULAR_OCCLUSION_MAP));
 		}
 
-		target::MaterialConstantDef convert_constant(const target::MaterialConstantIndex index, const MaterialConstantDef* source)
-		{
-			target::MaterialConstantDef result{};
-			result.index = index;
-			std::memcpy(result.literal, source->literal, sizeof(result.literal));
-			return result;
-		}
-
-		target::MaterialConstantDef convert_constant(const target::MaterialConstantIndex index, const MaterialConstantDef* source,
-			const std::array<float, 4>& fallback)
-		{
-			target::MaterialConstantDef result{};
-			result.index = index;
-			std::memcpy(result.literal, source ? source->literal : fallback.data(), sizeof(result.literal));
-			return result;
-		}
-
-		bool has_vertex_color(const Material* asset)
-		{
-			if (!asset->techniqueSet || !asset->techniqueSet->name)
-			{
-				return false;
-			}
-
-			const std::string_view name = asset->techniqueSet->name;
-			const auto prefix = name.substr(0, name.find('_'));
-			return prefix.size() >= 2 && prefix[1] == 'c';
-		}
-
-		std::array<float, 4> get_mean_vertex_color(const Material* asset)
-		{
-			std::array<double, 4> sum{};
-			std::array<float, 4> min{1.0f, 1.0f, 1.0f, 1.0f};
-			std::array<float, 4> max{};
-			std::size_t count = 0;
-			db_enum_assets(ASSET_TYPE_XMODEL, [&](void* header)
-			{
-				const auto* model = static_cast<const XModel*>(header);
-				for (auto lod = 0; model->materialHandles && lod < model->numLods; lod++)
-				{
-					const auto& info = model->lodInfo[lod];
-					auto* surfs = info.modelSurfs;
-					if (surfs && !surfs->surfs && surfs->name)
-					{
-						surfs = static_cast<XModelSurfs*>(db_find_asset(ASSET_TYPE_XMODEL_SURFS, surfs->name));
-					}
-
-					for (auto i = 0; surfs && surfs->surfs && i < surfs->numsurfs; i++)
-					{
-						const auto& surface = surfs->surfs[i];
-						const auto* material = model->materialHandles[info.surfIndex + i];
-						if (!material || !material->name || std::strcmp(material->name, asset->name) || !surface.verts0.packedVerts0
-							|| (surface.flags & SURF_FLAG_REACTIVE_MOTION))
-						{
-							continue;
-						}
-
-						for (auto vertex = 0; vertex < surface.vertCount; vertex++)
-						{
-							for (auto channel = 0u; channel < 4; channel++)
-							{
-								const auto value = surface.verts0.packedVerts0[vertex].color.array[channel] / 255.0f;
-								sum[channel] += value;
-								min[channel] = std::min(min[channel], value);
-								max[channel] = std::max(max[channel], value);
-							}
-						}
-
-						count += surface.vertCount;
-					}
-				}
-			});
-
-			if (!count)
-			{
-				return {1.0f, 1.0f, 1.0f, 1.0f};
-			}
-
-			std::array<float, 4> mean{};
-			for (auto channel = 0u; channel < 4; channel++)
-			{
-				mean[channel] = static_cast<float>(sum[channel] / count);
-				if (max[channel] - min[channel] > 0.1f)
-				{
-					ZONETOOL_WARNING("Material \"%s\" has a vertex color that is not uniform (channel %u: %.2f to %.2f)", asset->name, channel, min[channel], max[channel]);
-				}
-			}
-
-			return mean;
-		}
-
-		std::array<float, 4> get_effect_vertex_color(const Material* asset, const techset::generated_variant& variant)
-		{
-			if (variant.techset != techset::GENERATED_TECHSET_STATIC_MODEL)
-			{
-				return {1.0f, 1.0f, 1.0f, 1.0f};
-			}
-
-			const auto color = get_mean_vertex_color(asset);
-			ZONETOOL_WARNING("Material \"%s\" uses the mean vertex color (%.2f %.2f %.2f %.2f) on static models", asset->name, color[0], color[1], color[2], color[3]);
-			return color;
-		}
-
-		std::vector<target::MaterialConstantDef> convert_effect_constants(const Material* asset, const techset::generated_variant& variant,
-			const std::array<float, 4>& vertex_color)
-		{
-			const auto falloff = has_techset_token(asset, "falloff");
-			const auto find_falloff_constant = [&](const std::string_view name)
-			{
-				return falloff ? find_layer_constant(asset, name, 0) : nullptr;
-			};
-
-			if (has_techset_token(asset, "zfeather"))
-			{
-				ZONETOOL_WARNING("Material \"%s\" loses its depth feather", asset->name);
-			}
-
-			std::vector<target::MaterialConstantDef> constants =
-			{
-				convert_constant(target::MATERIAL_CONSTANT_FALLOFF_PARMS, find_falloff_constant("falloffParms"), {0.0f, 0.0f, 0.0f, 1.0f}),
-				convert_constant(target::MATERIAL_CONSTANT_FALLOFF_BEGIN_COLOR, find_falloff_constant("falloffBeginColor"), {1.0f, 1.0f, 1.0f, 1.0f}),
-				convert_constant(target::MATERIAL_CONSTANT_FALLOFF_END_COLOR, find_falloff_constant("falloffEndColor"), {1.0f, 1.0f, 1.0f, 1.0f}),
-				convert_constant(target::MATERIAL_CONSTANT_EYE_OFFSET_PARMS,
-					has_techset_token(asset, "eyeoffset") ? find_layer_constant(asset, "eyeOffsetParms", 0) : nullptr, {0.0f, 0.0f, 0.0f, 0.0f}),
-			};
-
-			for (auto& constant : std::span(constants).subspan(1, 2))
-			{
-				for (auto channel = 0u; channel < 3; channel++)
-				{
-					constant.literal[channel] *= vertex_color[channel];
-				}
-			}
-
-			if (variant.near_fade)
-			{
-				constants.push_back(convert_constant(target::MATERIAL_CONSTANT_FEATHER_PARMS, find_layer_constant(asset, "featherParms", 0)));
-			}
-
-			return constants;
-		}
-
 		target::CameraRegion get_blend_camera_region(const Material* asset)
 		{
 			switch (asset->cameraRegion)
@@ -837,156 +169,15 @@ namespace zonetool::iw7::converter::iw8::material
 			}
 		}
 
-		bool is_h1_ocean(const Material* asset)
+		std::string get_lit_name(const char* name, const techset::native::geometry type)
 		{
-			if (!asset->techniqueSet || !asset->techniqueSet->name)
-			{
-				return false;
-			}
-
-			const std::string_view name = asset->techniqueSet->name;
-			return name == "wc_h1_ocean" || name == "wc_h1_ocean_foam";
-		}
-
-		techset::generated_variant get_variant(const Material* asset, const techset::generated_techset techset)
-		{
-			techset::generated_variant variant{.techset = techset};
-			const auto effect = has_techset_token(asset, "effect") && !has_techset_token(asset, "lit");
-			variant.lit = !has_techset_token(asset, "unlit") && !effect;
-			variant.exposure_compensated = !variant.lit && !has_techset_token(asset, "multiply") && has_techset_token(asset, "evc");
-			variant.uv_anim = has_techset_token(asset, "ua") && find_constant(asset, "uvAnimParms");
-			variant.two_sided = (asset->stateFlags & STATE_FLAG_CULL_MASK) != STATE_FLAG_CULL_BACK;
-			variant.casts_shadow = !has_techset_token(asset, "nocast");
-
-			const auto alpha_test = has_techset_token(asset, "atest") && find_alpha_texture(asset);
-			if (has_techset_token(asset, "onlycast") || has_techset_token(asset, "tools") || asset->cameraRegion == CAMERA_REGION_NONE_2)
-			{
-				variant.visible = false;
-				variant.alpha_test = alpha_test;
-				return variant;
-			}
-
-			if (techset::uses_world_vertices(techset) && is_h1_ocean(asset))
-			{
-				variant.h1_ocean = true;
-				variant.h1_ocean_foam = has_techset_token(asset, "foam");
-				variant.casts_shadow = false;
-				return variant;
-			}
-
-			const auto blend_techset = has_techset_token(asset, "blend") || has_techset_token(asset, "add") || has_techset_token(asset, "multiply");
-			if (blend_techset || (!alpha_test && (asset->cameraRegion == CAMERA_REGION_LIT_DECAL || asset->cameraRegion == CAMERA_REGION_LIT_TRANS
-				|| asset->cameraRegion == CAMERA_REGION_EMISSIVE)))
-			{
-				variant.blend = has_techset_token(asset, "add") ? techset::GENERATED_BLEND_ADD
-					: has_techset_token(asset, "multiply") ? techset::GENERATED_BLEND_MULTIPLY
-					: techset::GENERATED_BLEND_ALPHA;
-				variant.casts_shadow = false;
-				variant.water = variant.lit && variant.uv_anim && variant.blend == techset::GENERATED_BLEND_ALPHA
-					&& find_layer_constant(asset, "oceanScrollNormal0", 0) && find_layer_constant(asset, "oceanScrollNormal1", 0);
-				variant.effect = effect && variant.blend == techset::GENERATED_BLEND_ADD && !variant.uv_anim && !variant.exposure_compensated;
-				variant.near_fade = variant.effect && has_techset_token(asset, "zfeather") && find_layer_constant(asset, "featherParms", 0);
-				variant.vertex_color = techset::uses_world_vertices(techset) && !variant.effect && !variant.water && has_vertex_color(asset)
-					&& (variant.blend == techset::GENERATED_BLEND_ADD || variant.blend == techset::GENERATED_BLEND_ALPHA
-						|| variant.blend == techset::GENERATED_BLEND_MULTIPLY);
-				return variant;
-			}
-
-			variant.alpha_test = alpha_test;
-			return variant;
-		}
-
-		std::string get_lit_name(const char* name, const techset::generated_techset techset)
-		{
-			const auto prefix = techset == techset::GENERATED_TECHSET_STATIC_MODEL ? "tmo" : techset == techset::GENERATED_TECHSET_BRUSH_MODEL ? "tb" : "tw";
+			const auto prefix = type == techset::native::geometry::static_model ? "tmo" : type == techset::native::geometry::brush ? "tb" : "tw";
 			if (name[0] == '*')
 			{
 				return std::format("{}/maps/mp/generated/{}", prefix, name + 1); // '*' is not a valid file name
 			}
 
 			return std::format("{}/{}", prefix, name);
-		}
-
-		target::Material* convert_lit(const Material* asset, const std::string& name, const techset::generated_variant& variant,
-			utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 1;
-			result->surfaceFlags = 0xB80000;
-			result->materialType = techset::get_material_type(variant.techset);
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 2;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			if (variant.blend != techset::GENERATED_BLEND_OPAQUE)
-			{
-				result->cameraRegion = get_blend_camera_region(asset);
-				result->sortKey = asset->info.sortKey;
-			}
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = allocator.duplicate_string(techset::get_techset_name(variant));
-
-			const auto color = find_color_image(asset, variant.lit && !variant.water);
-			const auto uses_alpha = !variant.water && (variant.alpha_test || variant.blend != techset::GENERATED_BLEND_OPAQUE);
-			result->textureCount = uses_alpha || variant.water ? 2 : 1;
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(result->textureCount);
-			result->textureTable[0].index = 0;
-			result->textureTable[0].image = color ? color : make_image_reference("$black", allocator);
-
-			if (uses_alpha)
-			{
-				const auto alpha = find_alpha_image(asset, allocator);
-				result->textureTable[1].index = 27;
-				result->textureTable[1].image = alpha ? alpha : make_image_reference("$white", allocator);
-			}
-
-			if (variant.water)
-			{
-				const auto normal = find_normal_image(asset);
-				result->textureTable[1].index = 9;
-				result->textureTable[1].image = normal ? normal : make_image_reference("$identitynormalmap", allocator);
-			}
-
-			std::vector<target::MaterialConstantDef> constants;
-			if ((!variant.lit || variant.water) && variant.visible)
-			{
-				constants.push_back(convert_color_tint(asset));
-			}
-
-			if (variant.uv_anim)
-			{
-				constants.push_back(convert_constant(target::MATERIAL_CONSTANT_UV_ANIM, find_constant(asset, "uvAnimParms")));
-			}
-
-			if (variant.water)
-			{
-				constants.push_back(convert_constant(target::MATERIAL_CONSTANT_OCEAN_SCROLL_NORMAL_0, find_layer_constant(asset, "oceanScrollNormal0", 0)));
-				constants.push_back(convert_constant(target::MATERIAL_CONSTANT_OCEAN_SCROLL_NORMAL_1, find_layer_constant(asset, "oceanScrollNormal1", 0)));
-			}
-
-			if (variant.effect)
-			{
-				const auto vertex_color = get_effect_vertex_color(asset, variant);
-				for (auto& constant : constants)
-				{
-					if (constant.index == target::MATERIAL_CONSTANT_EFFECT_COLOR_TINT)
-					{
-						std::ranges::for_each(std::span(constant.literal).first(3), [&](float& value) { value *= vertex_color[3]; });
-					}
-				}
-
-				std::ranges::copy(convert_effect_constants(asset, variant, vertex_color), std::back_inserter(constants));
-			}
-
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-
-			result->constantBufferIndex = allocator.allocate_array<unsigned char>(target::TECHNIQUE_COUNT);
-			std::memset(result->constantBufferIndex, 0xFF, target::TECHNIQUE_COUNT);
-			return result;
 		}
 
 		GfxImage* find_hashed_image(const Material* asset, const std::uint32_t hash)
@@ -1015,864 +206,6 @@ namespace zonetool::iw7::converter::iw8::material
 			return nullptr;
 		}
 
-		target::Material* convert_h1_ocean(const Material* asset, const std::string& name, const techset::generated_variant& variant,
-			utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 1;
-			result->surfaceFlags = 0xB80000;
-			result->materialType = techset::get_material_type(variant.techset);
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 2;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = allocator.duplicate_string(techset::get_techset_name(variant));
-
-			const auto raw =[&](const std::uint32_t hash, const char* fallback)
-			{
-				const auto image = find_hashed_image(asset, hash);
-				return image_or_reference(image ? gfximage::dump_distortion(image) : nullptr, fallback, allocator);
-			};
-
-			const auto sky = find_hashed_image(asset, 2100898151u);
-			std::vector<target::MaterialTextureDef> textures
-			{
-				{0, raw(2695565377u, "$black")},
-				{9, raw(2289643064u, "$identitynormalmap")},
-			};
-
-			if (variant.h1_ocean_foam)
-			{
-				textures.push_back({18, raw(3231078207u, "$black")});
-			}
-
-			textures.push_back({27, raw(2360956214u, "$identitynormalmap")});
-			textures.push_back({68, image_or_reference(sky ? gfximage::dump_sky(sky, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}) : nullptr, "$black", allocator)});
-
-			result->textureCount = static_cast<unsigned char>(textures.size());
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
-			std::ranges::copy(textures, result->textureTable);
-
-			std::vector<target::MaterialConstantDef> constants(techset::h1_ocean_constant_hashes.size());
-			for (auto i = 0u; i < constants.size(); i++)
-			{
-				constants[i].index = static_cast<unsigned char>(techset::h1_ocean_constant_base + i);
-				if (const auto source = find_hashed_constant(asset, techset::h1_ocean_constant_hashes[i]))
-				{
-					std::memcpy(constants[i].literal, source->literal, sizeof(constants[i].literal));
-				}
-			}
-
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-
-			result->constantBufferIndex = allocator.allocate_array<unsigned char>(target::TECHNIQUE_COUNT);
-			std::memset(result->constantBufferIndex, 0xFF, target::TECHNIQUE_COUNT);
-			return result;
-		}
-
-		target::Material* convert_sky(const std::string& name, const GfxImage* sky_image, const std::array<float, 3>& rotation_angles,
-			utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 0x800;
-			result->surfaceFlags = 0x34;
-			result->materialType = techset::get_material_type(techset::GENERATED_TECHSET_SKY);
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 3;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = allocator.duplicate_string(techset::get_techset_name({.techset = techset::GENERATED_TECHSET_SKY}));
-
-			const auto image = sky_image ? gfximage::dump_sky(sky_image, rotation_angles, rawfile::get_sky_color_scale()) : nullptr;
-			result->textureCount = 1;
-			result->textureTable = allocator.allocate<target::MaterialTextureDef>();
-			result->textureTable->index = 0;
-			result->textureTable->image = image ? image : make_image_reference("$black", allocator);
-
-			result->constantBufferIndex = allocator.allocate_array<unsigned char>(target::TECHNIQUE_COUNT);
-			std::memset(result->constantBufferIndex, 0xFF, target::TECHNIQUE_COUNT);
-			return result;
-		}
-
-		const char* get_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_rust techsets, convert natively
-		{
-			if (!variant.visible || !variant.lit || variant.uv_anim)
-			{
-				return nullptr;
-			}
-
-			const auto world = variant.techset == techset::GENERATED_TECHSET_WORLD;
-			if (variant.blend == techset::GENERATED_BLEND_ALPHA)
-			{
-				if (get_blend_camera_region(asset) == target::CAMERA_REGION_LIT_TRANS)
-				{
-					if (!world)
-					{
-						return "tmo/lit_3_lit_bad_ta1_1002_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0";
-					}
-
-					return has_vertex_color(asset) ? "twc/lit_3_lit_bad_ta1_1042_1002000000001011_0_1_1_0_0_13814035b_0_0_1_0_0"
-						: "tw/lit_3_lit_bad_ta1_1006_1002000000080010_0_1_1_0_0_13810035b_0_0_1_0_0";
-				}
-
-				if (world && has_vertex_color(asset))
-				{
-					return "twc/lit_3_lit_bad_tca_810002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
-				}
-
-				return world ? "tw/lit_3_lit_bad_tca_815002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0"
-					: "tmo/lit_3_lit_bad_tca_284002_1002000000000010_0_1_1_0_0_13810015b_0_0_3_0_0";
-			}
-
-			if (variant.blend != techset::GENERATED_BLEND_OPAQUE)
-			{
-				return nullptr;
-			}
-
-			if (world)
-			{
-				return variant.alpha_test || variant.two_sided ? "tw/lit_3_lit_alt_ta1_808800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0"
-					: "tw/lit_3_lit_rpl_ta1_800800_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0";
-			}
-
-			if (variant.alpha_test)
-			{
-				return variant.two_sided ? "tmo/lit_3_lit_alt_ta1_808800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0"
-					: "tmo/lit_3_lit_alt_ta1_800800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0";
-			}
-
-			return variant.two_sided ? "tmo/lit_3_lit_rpl_ta1_808800_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0"
-				: "tmo/lit_3_lit_rpl_ta1_800800_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0";
-		}
-
-		bool is_foliage_surface(const Material* asset)
-		{
-			constexpr auto mask = SURFACE_TYPE_BIT_FOLIAGE_DRY | SURFACE_TYPE_BIT_GRASS_SHORT
-				| SURFACE_TYPE_BIT_FOLIAGE_WET | SURFACE_TYPE_BIT_GRASS_TALL;
-			return (asset->info.surfaceTypeBits & mask) != 0;
-		}
-
-		std::pair<const char*, donor_kind> get_flag_donor_techset(const Material* asset, const techset::generated_variant& variant)
-		{
-			if (variant.techset != techset::GENERATED_TECHSET_STATIC_MODEL || !variant.visible || !variant.lit || variant.uv_anim
-				|| variant.blend != techset::GENERATED_BLEND_OPAQUE)
-			{
-				return {nullptr, donor_kind::flag_wave};
-			}
-
-			const auto flag = has_techset_token(asset, "flagext") && find_constant(asset, "flagParms");
-			if (variant.alpha_test && (flag || has_techset_token(asset, "reactivemotion")) && is_foliage_surface(asset))
-			{
-				return {"tmco/lit_3_lit_alt_ta1_808810_1012000201000011_0_1_1_0_0_138f0035b_0_0_1_0_0", donor_kind::foliage_wave};
-			}
-
-			if (flag)
-			{
-				return {"tmco/lit_3_lit_alt_ta1_808810_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0", donor_kind::flag_wave};
-			}
-
-			return {nullptr, donor_kind::flag_wave};
-		}
-
-		const char* get_foliage_donor_techset(const Material* asset, const techset::generated_variant& variant)
-		{
-			if (variant.techset == techset::GENERATED_TECHSET_WORLD || !variant.visible || !variant.lit || variant.uv_anim
-				|| variant.blend != techset::GENERATED_BLEND_OPAQUE || !variant.alpha_test || !is_foliage_surface(asset))
-			{
-				return nullptr;
-			}
-
-			return "tmo/lit_3_lit_alt_ta1_808800_1002000201000011_0_1_1_0_0_138f0035b_0_0_1_0_0";
-		}
-
-		std::pair<const char*, donor_kind> get_model_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_aniyah_tac techset, convert natively
-		{
-			if (!variant.visible || !variant.lit || variant.uv_anim)
-			{
-				return {nullptr, donor_kind::lit};
-			}
-
-			if (variant.blend == techset::GENERATED_BLEND_ALPHA)
-			{
-				if (variant.two_sided && has_techset_token(asset, "mo"))
-				{
-					return {"mo/lit_3_lit_bad_ta1_8802_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0", donor_kind::lit};
-				}
-
-				return {"mo/lit_3_lit_bad_ta1_802_1002000000000010_0_1_1_0_0_13810015b_0_0_1_0_0", donor_kind::lit};
-			}
-
-			if (variant.blend == techset::GENERATED_BLEND_OPAQUE && !variant.alpha_test && !variant.two_sided
-				&& has_techset_token(asset, "mo") && find_texture(asset, TS_COLOR_MAP, 'e'))
-			{
-				return {"mo/lit_3_lit_rpl_ta1_800800_1002000000000010_0_1_1_0_0_13810017b_0_0_1_0_0", donor_kind::emissive};
-			}
-
-			if (variant.blend != techset::GENERATED_BLEND_OPAQUE || !variant.alpha_test)
-			{
-				return {nullptr, donor_kind::lit};
-			}
-
-			if (is_foliage_surface(asset))
-			{
-				return {"mo/lit_3_lit_alt_ta1_808800_1002000201000011_0_1_1_0_0_138f0035b_0_0_1_0_0", donor_kind::foliage};
-			}
-
-			return {variant.two_sided ? "mo/lit_3_lit_alt_ta1_808800_1002000000000010_0_1_1_0_0_13830015b_0_0_1_0_0"
-				: "mo/lit_3_lit_alt_ta1_800800_1002000000000010_0_1_1_0_0_138f0015b_0_0_1_0_0", donor_kind::lit};
-		}
-
-		const char* get_distortion_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_rust techset, convert natively
-		{
-			if (variant.techset != techset::GENERATED_TECHSET_WORLD || !has_techset_token(asset, "distortion") || !find_texture(asset, TS_COLOR_MAP, 'c'))
-			{
-				return nullptr;
-			}
-
-			return "twc/dist_10_distortion_rpl_ta0_0_3_0_0_0";
-		}
-
-		const char* get_glass_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock IW8 glass techset, convert natively
-		{
-			if (!variant.visible || !variant.lit || variant.uv_anim || variant.blend != techset::GENERATED_BLEND_ALPHA
-				|| asset->cameraRegion != CAMERA_REGION_LIT_TRANS || (!has_techset_token(asset, "blendadd") && !has_techset_token(asset, "blendaddrgb")))
-			{
-				return nullptr;
-			}
-
-			return variant.techset == techset::GENERATED_TECHSET_WORLD ? "tw/lit_3_lit_bad_ta1_c02_1002000000000011_0_1_1_0_0_13810035b_0_0_1_0_0"
-				: "tmo/lit_3_lit_bad_ta1_c02_1002000000000011_0_1_1_0_0_13810035b_0_0_1_0_0";
-		}
-
-		const char* get_frosted_glass_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_donetsk techset, convert natively
-		{
-			if (variant.techset != techset::GENERATED_TECHSET_WORLD || !has_techset_token(asset, "sraf0") || !get_glass_donor_techset(asset, variant))
-			{
-				return nullptr;
-			}
-
-			return "twc/lit_3_lit_bad_ta1_1002_1002000000000015_0_1_1_0_0_13810075b_0_0_1_0_0";
-		}
-
-		const char* get_emissive_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_aniyah_tac techsets, convert natively
-		{
-			if (variant.techset == techset::GENERATED_TECHSET_WORLD || !variant.visible || !variant.lit || variant.uv_anim
-				|| variant.blend != techset::GENERATED_BLEND_OPAQUE || variant.alpha_test || !find_texture(asset, TS_COLOR_MAP, 'e'))
-			{
-				return nullptr;
-			}
-
-			return variant.two_sided ? "tmo/lit_3_lit_rpl_ta1_808800_1002000000000010_0_1_1_0_0_13810017b_0_0_1_0_0"
-				: "tmo/lit_3_lit_rpl_ta1_800800_1002000000000010_0_1_1_0_0_13810017b_0_0_1_0_0";
-		}
-
-		const char* get_layered_donor_techset(const Material* asset, const techset::generated_variant& variant) // TODO: stock mp_rust techsets, convert natively
-		{
-			if (variant.techset != techset::GENERATED_TECHSET_WORLD || !variant.visible || !variant.lit || variant.uv_anim
-				|| variant.blend != techset::GENERATED_BLEND_OPAQUE || variant.alpha_test || !asset->techniqueSet || !asset->techniqueSet->name)
-			{
-				return nullptr;
-			}
-
-			switch (get_layer_count(asset))
-			{
-			case 2:
-				return "twc4/lit_3_lit_rpl_ta1_800800_1002000000000010_0_2_2_0_0_13810015b_0_0_1_0_0_1_0_13810015b_0_0_3_0_0";
-			case 3:
-				return "twc4/lit_3_lit_rpl_ta1_800800_1002000000000010_0_3_3_0_0_13810015b_0_0_1_0_0_1_0_13810015b_0_0_3_0_0_2_0_13810015b_0_0_3_0_0";
-			case 4:
-				return "twc4/lit_3_lit_rpl_ta1_800800_1002000000000010_0_4_4_0_0_13810015b_0_0_1_0_0_1_0_13810015b_0_0_3_0_0_2_0_13810015b_0_0_3_0_0"
-					"_3_0_13810015b_0_0_3_0_0";
-			case 5:
-				return "twc4/lit_3_lit_rpl_ta1_800800_1002000000000010_0_5_5_0_0_13810015b_0_0_1_0_0_1_0_13810015b_0_0_3_0_0_2_0_13810015b_0_0_3_0_0"
-					"_3_0_13810015b_0_0_3_0_0_4_0_13810015b_0_0_3_0_0";
-			default:
-				return nullptr;
-			}
-		}
-
-		std::pair<const char*, donor_kind> get_donor(const Material* asset, const techset::generated_variant& variant)
-		{
-			if (const auto donor = get_layered_donor_techset(asset, variant))
-			{
-				return {donor, donor_kind::layered};
-			}
-
-			if (const auto [donor, kind] = get_flag_donor_techset(asset, variant); donor)
-			{
-				return {donor, kind};
-			}
-
-			if (const auto donor = get_frosted_glass_donor_techset(asset, variant))
-			{
-				return {donor, donor_kind::frosted_glass};
-			}
-
-			if (const auto donor = get_glass_donor_techset(asset, variant))
-			{
-				return {donor, donor_kind::glass};
-			}
-
-			if (const auto donor = get_emissive_donor_techset(asset, variant))
-			{
-				return {donor, donor_kind::emissive};
-			}
-
-			if (const auto donor = get_foliage_donor_techset(asset, variant))
-			{
-				return {donor, donor_kind::foliage};
-			}
-
-			const auto donor = get_donor_techset(asset, variant);
-			const auto trans = donor && variant.techset == techset::GENERATED_TECHSET_WORLD && variant.blend == techset::GENERATED_BLEND_ALPHA
-				&& get_blend_camera_region(asset) == target::CAMERA_REGION_LIT_TRANS;
-			return {donor, trans ? donor_kind::trans : donor_kind::lit};
-		}
-
-		std::array<std::uint32_t, 4> get_emissive_tint(const Material* asset)
-		{
-			auto* source = find_layer_constant(asset, "emissiveParams", 0);
-			if (!source)
-			{
-				source = find_constant(asset, "emissivePara");
-			}
-			const auto scale = std::bit_cast<std::uint32_t>(source ? source->literal[0] : 1.0f);
-			return {scale, scale, scale, 0x3F800000};
-		}
-
-		std::array<std::uint32_t, 4> get_transmission_tint(const Material* asset)
-		{
-			std::array<std::uint32_t, 4> result{0x3F800000, 0x3F800000, 0x3F800000, 0x3F800000};
-			if (const auto source = find_constant(asset, "absorptionSc"))
-			{
-				std::memcpy(result.data(), source->literal, sizeof(result));
-			}
-
-			return result;
-		}
-
-		std::unordered_set<std::string> donor_techsets;
-		std::unordered_map<std::string, std::string> two_sided_sprite_clones;
-		std::unordered_map<std::string, target::XAssetType> referenced_shaders;
-
-		target::MaterialTextureDef* convert_textures(target::GfxImage* color, target::GfxImage* normal, unsigned char& count,
-			utils::memory::allocator& allocator)
-		{
-			const auto black = make_image_reference("$black", allocator);
-			color = color ? color : black;
-			normal = normal ? normal : make_image_reference("$identitynormalmap", allocator);
-
-			const std::array<std::pair<unsigned char, target::GfxImage*>, 15> slots
-			{{
-				{0, color}, {1, color}, {2, color},
-				{9, normal}, {10, normal}, {11, normal},
-				{28, black}, {29, black}, {54, black}, {55, black}, {59, black}, {60, black}, {61, black}, {123, black}, {124, black},
-			}};
-
-			count = static_cast<unsigned char>(slots.size());
-			const auto textures = allocator.allocate_array<target::MaterialTextureDef>(slots.size());
-			for (auto i = 0u; i < slots.size(); i++)
-			{
-				textures[i].index = slots[i].first;
-				textures[i].image = slots[i].second;
-			}
-
-			return textures;
-		}
-
-		target::MaterialConstantDef* convert_constants(const target::GfxImage* color, const target::GfxImage* normal, unsigned char& count,
-			utils::memory::allocator& allocator)
-		{
-			const std::array<std::pair<unsigned char, std::array<std::uint32_t, 4>>, 11> constants
-			{{
-				{0, {0x00000007, 0x80003C00, 0x3C003C00, 0}},
-				{1, {0x0000022F, 0x80003C00, 0x3C003C00, 0}},
-				{2, {0x0000022F, 0x80003C00, 0x3C003C00, 0}},
-				{9, {0xFFFFFFFF, 0x00FF2FBB, 0x0000BC00, 0}},
-				{10, {0xFFFFFFFF, 0x00FF2FBB, 0x0000BC00, 0}},
-				{11, {0xFFFFFFFF, 0x00FF2FBB, 0x0000BC00, 0}},
-				{54, get_scale_bias_literal(color, normal)},
-				{72, {0x40400000, 0x00000001, 0x3FD9364E, 0x3FD9364E}},
-				{98, {0x00000000, 0x3F800000, 0x00000000, 0}},
-				{103, {0x3E020C4A, 0x3D656042, 0x3C3E0DED, 0x3D8B0959}},
-				{104, {0x3E4CCCCD, 0x3E4CCCCD, 0x3E4CCCCD, 0}},
-			}};
-
-			count = static_cast<unsigned char>(constants.size());
-			const auto result = allocator.allocate_array<target::MaterialConstantDef>(constants.size());
-			for (auto i = 0u; i < constants.size(); i++)
-			{
-				result[i].index = constants[i].first;
-				std::memcpy(result[i].literal, constants[i].second.data(), sizeof(result[i].literal));
-			}
-
-			return result;
-		}
-
-		target::Material* convert(const Material* asset, utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = asset->name;
-			result->contents = 1;
-			result->surfaceFlags = 0xB00000;
-			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 2;
-			result->flags = 0x19;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = techset_name;
-
-			const auto color = find_color_image(asset, true);
-			const auto normal = find_normal_image(asset);
-			result->textureTable = convert_textures(color, normal, result->textureCount, allocator);
-			result->constantTable = convert_constants(color, normal, result->constantCount, allocator);
-			return result;
-		}
-
-		std::vector<std::string> get_layer_tokens(const Material* asset, const unsigned int layer)
-		{
-			const auto digit = static_cast<char>('0' + layer);
-			for (const auto& part : utils::string::split(asset->techniqueSet->name, '_'))
-			{
-				if (part.size() > 2 && std::string_view(layer ? "bmt" : "ri").find(part[0]) != std::string_view::npos && part[1] == digit)
-				{
-					return utils::string::split(part, digit);
-				}
-			}
-
-			return {};
-		}
-
-		bool has_layer_token(const Material* asset, const unsigned int layer, const std::initializer_list<std::string_view> names)
-		{
-			const auto tokens = get_layer_tokens(asset, layer);
-			return std::ranges::any_of(names, [&](const std::string_view name) { return std::ranges::find(tokens, name) != tokens.end(); });
-		}
-
-		bool has_layer_normal_transform(const Material* asset, const unsigned int layer)
-		{
-			return has_layer_token(asset, 0, {"n", "nl"}) && has_layer_token(asset, layer, {"nl", "nal", "nbl"});
-		}
-
-		GfxImage* find_layer_coverage_image(const Material* asset, const unsigned int layer)
-		{
-			const auto color = find_layer_image(asset, "colorMap", layer, TS_COLOR_MAP);
-			return color && color->name[0] != '$' ? color : nullptr;
-		}
-
-		target::GfxImage* find_layer_mask(const Material* asset, const unsigned int layer, utils::memory::allocator& allocator)
-		{
-			if (const auto mask = find_layer_image(asset, "specOcclusionMap", layer, TS_ALPHA_REVEAL_THICKNESS_MAP))
-			{
-				return image_or_reference(gfximage::dump_layer_mask(mask), "$white", allocator);
-			}
-
-			if (const auto coverage = find_layer_coverage_image(asset, layer))
-			{
-				const auto reveal = find_layer_image(asset, "revealMap", layer, TS_COLOR_MAP);
-				return image_or_reference(reveal ? gfximage::dump_layer_mask(coverage, reveal) : gfximage::dump_opacity(coverage), "$white", allocator);
-			}
-
-			return make_image_reference("$white", allocator);
-		}
-
-		unsigned int get_layer_flags(const Material* asset, const unsigned int layer)
-		{
-			if (!layer)
-			{
-				return target::MATERIAL_LAYER_BLEND_NORMAL | target::MATERIAL_LAYER_BLEND_OCCLUSION | target::MATERIAL_LAYER_BLEND_GLOSS;
-			}
-
-			const auto tokens = get_layer_tokens(asset, layer);
-			const auto has_token = [&](const std::initializer_list<std::string_view> names)
-			{
-				return std::ranges::any_of(names, [&](const std::string_view name) { return std::ranges::find(tokens, name) != tokens.end(); });
-			};
-
-			auto flags = 0u;
-			if (has_layer_normal_transform(asset, layer))
-			{
-				flags |= target::MATERIAL_LAYER_BLEND_NORMAL; // TODO: nal is additive in IW7
-			}
-
-			if (has_token({"o", "ol"}))
-			{
-				flags |= target::MATERIAL_LAYER_BLEND_OCCLUSION;
-			}
-
-			if (has_token({"s", "sl"}))
-			{
-				flags |= target::MATERIAL_LAYER_BLEND_GLOSS;
-			}
-
-			if (!tokens.empty() && tokens.front() == "m")
-			{
-				flags |= target::MATERIAL_LAYER_COLOR_MULTIPLY;
-			}
-
-			const auto packed_mask = find_layer_image(asset, "specOcclusionMap", layer, TS_ALPHA_REVEAL_THICKNESS_MAP);
-			if ((packed_mask && has_token({"pa", "p"})) || (!packed_mask && find_layer_coverage_image(asset, layer)))
-			{
-				flags |= target::MATERIAL_LAYER_BLEND_MASK; // TODO: IW7 t layers use alpha test at 0.5
-			}
-
-			const auto has_reveal = packed_mask ? has_token({"v"}) : has_token({"vl"}) && find_layer_image(asset, "revealMap", layer, TS_COLOR_MAP);
-			if (has_reveal && find_layer_constant(asset, "revealParams", layer))
-			{
-				flags |= target::MATERIAL_LAYER_BLEND_HEIGHT;
-			}
-
-			return flags;
-		}
-
-		std::uint32_t get_layer_tint(const Material* asset, const unsigned int layer)
-		{
-			const auto reveal = layer ? find_layer_constant(asset, "revealParams", layer) : nullptr;
-			const auto sharpness = reveal ? std::clamp(std::lround(reveal->literal[0] * 255.0f), 0l, 255l) : 255l;
-			return (static_cast<std::uint32_t>(sharpness) << 24) | 0xFFFFFF;
-		}
-
-		target::GfxImage* find_opacity_image(const Material* asset, const bool has_reveal, utils::memory::allocator& allocator)
-		{
-			if (const auto image = find_texture(asset, TS_ALPHA_REVEAL_THICKNESS_MAP))
-			{
-				if (image->name[0] == '$')
-				{
-					return make_image_reference(image->name, allocator);
-				}
-
-				return has_reveal ? gfximage::dump_layer_mask(image) : gfximage::dump_alpha(image);
-			}
-
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'))
-			{
-				return gfximage::dump_opacity(image);
-			}
-
-			return nullptr;
-		}
-
-		target::GfxImage* find_transmission_image(const Material* asset, utils::memory::allocator& allocator)
-		{
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'a'))
-			{
-				return gfximage::dump_transmission(image, false);
-			}
-
-			if (const auto image = find_texture(asset, TS_ALPHA_REVEAL_THICKNESS_MAP))
-			{
-				return gfximage::dump_transmission(image, false);
-			}
-
-			if (const auto image = find_texture(asset, TS_COLOR_MAP, 'c'))
-			{
-				return gfximage::dump_transmission(image, true);
-			}
-
-			return make_image_reference("$white", allocator);
-		}
-
-		target::Material* convert_donor(const Material* asset, const std::string& name, const techset::generated_variant& variant, const char* donor,
-			const donor_kind kind, utils::memory::allocator& allocator)
-		{
-			const auto foliage_wave = kind == donor_kind::foliage_wave;
-			const auto flag_wave = kind == donor_kind::flag_wave || foliage_wave;
-			const auto frosted = kind == donor_kind::frosted_glass;
-			const auto glass = kind == donor_kind::glass || frosted;
-			const auto emissive = kind == donor_kind::emissive;
-			const auto trans = kind == donor_kind::trans;
-			const auto foliage = kind == donor_kind::foliage || foliage_wave;
-			const auto world = variant.techset == techset::GENERATED_TECHSET_WORLD;
-			const auto blend = variant.blend != techset::GENERATED_BLEND_OPAQUE;
-			const auto opacity = !glass && (flag_wave || blend || variant.alpha_test || (world && variant.two_sided));
-
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 1;
-			result->surfaceFlags = glass ? 0x480000 : 0xB80000;
-			result->materialType = flag_wave ? target::MTL_TYPE_STATIC_MODEL_VERTCOL_SELFVIS : techset::get_material_type(variant.techset);
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 2;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			if (frosted || std::string_view(donor).starts_with("twc/"))
-			{
-				result->materialType = target::MTL_TYPE_WORLD_VERTCOL;
-			}
-
-			if (glass)
-			{
-				result->cameraRegion = target::CAMERA_REGION_LIT_TRANS;
-				result->sortKey = frosted || !world ? 24 : 25;
-			}
-			else if (blend)
-			{
-				result->cameraRegion = get_blend_camera_region(asset);
-				result->sortKey = asset->info.sortKey;
-			}
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = donor;
-
-			const auto color = find_color_image(asset, true, 0, glass); // TODO: IW7 glass emissive 'e' has no input in the glass donors
-			const auto normal = find_normal_image(asset);
-			std::vector<target::MaterialTextureDef> textures
-			{
-				{0, color ? color : make_image_reference("$black", allocator)},
-				{9, normal ? normal : make_image_reference("$identitynormalmap", allocator)},
-			};
-
-			if (emissive)
-			{
-				textures.push_back({18, image_or_reference(gfximage::dump_color(find_texture(asset, TS_COLOR_MAP, 'e')), "$black", allocator)});
-			}
-
-			const auto* reveal_params = find_constant(asset, "revealParams");
-			const bool has_reveal = opacity && find_texture(asset, TS_ALPHA_REVEAL_THICKNESS_MAP) != nullptr && reveal_params != nullptr;
-
-			if (opacity || glass)
-			{
-				const auto image = opacity && (blend || variant.alpha_test) ? find_opacity_image(asset, has_reveal, allocator) : nullptr;
-				textures.push_back({27, image ? image : make_image_reference("$white", allocator)});
-			}
-
-			if (trans && std::string_view(donor).starts_with("twc/"))
-			{
-				textures.push_back({54, make_image_reference("$black", allocator)});
-				textures.push_back({55, make_image_reference("$black", allocator)});
-			}
-
-			textures.push_back({59, make_image_reference("$black", allocator)});
-			if (glass)
-			{
-				const auto transmission = find_transmission_image(asset, allocator);
-				textures.push_back({68, transmission ? transmission : make_image_reference("$white", allocator)});
-			}
-			else if (trans)
-			{
-				textures.push_back({68, make_image_reference("$black", allocator)});
-			}
-			else if (foliage)
-			{
-				textures.push_back({68, color ? color : make_image_reference("$white", allocator)});
-			}
-
-			if (frosted)
-			{
-				textures.push_back({77, make_image_reference("$white", allocator)});
-			}
-
-			result->textureCount = static_cast<unsigned char>(textures.size());
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
-			std::ranges::copy(textures, result->textureTable);
-
-			const auto sharpness = has_reveal
-				? static_cast<std::uint32_t>(std::clamp(std::lround(reveal_params->literal[0] * 255.0f), 0l, 255l))
-				: 255u;
-			const auto tint_x = (sharpness << 24) | 0xFFFFFFu;
-			const auto layer_flags = (opacity ? 0xFu : 0x7u) | (has_reveal ? target::MATERIAL_LAYER_BLEND_HEIGHT : 0u);
-
-			std::vector<std::pair<unsigned char, std::array<std::uint32_t, 4>>> literals
-			{
-				{0, {layer_flags, 0x80003C00, 0x3C003C00, 0}},
-				{9, {tint_x, 0x00FF2FAD, 0x0000BC00, 0}},
-				{54, get_scale_bias_literal(color, normal)},
-				{72, {0x3F800000, 0x1, 0x3FD9364E, 0x3FD9364E}},
-			};
-
-			if (glass)
-			{
-				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_TRANSMISSION_TINT, get_transmission_tint(asset)});
-			}
-			else if (trans)
-			{
-				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_TRANSMISSION_TINT, {0, 0, 0, 0x3F800000}});
-				if (std::string_view(donor).starts_with("twc/"))
-				{
-					literals.push_back({98, {0, 0x3F800000, 0, 0}});
-				}
-			}
-			else if (foliage)
-			{
-				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_TRANSMISSION_TINT, {0x3F000000, 0x3F000000, 0x3F000000, 0x3F800000}});
-			}
-
-			if (frosted)
-			{
-				literals.insert(literals.begin() + 3, {target::MATERIAL_CONSTANT_FROST, {0x3FA66666, 0x3F800000, 0, 0}}); // TODO: stock glass_frosted_01 values
-			}
-			else if (emissive)
-			{
-				literals.insert(literals.begin() + 2, {target::MATERIAL_CONSTANT_EFFECT_COLOR_TINT, get_emissive_tint(asset)});
-			}
-			else if (blend && !trans)
-			{
-				literals.push_back({87, {0x49742400, 0x36039605, 0x4BFA459C, 0xB4000000}});
-				literals.push_back({89, {0, 0, 0, 0}});
-			}
-
-			std::vector<target::MaterialConstantDef> constants(literals.size());
-			for (auto i = 0u; i < literals.size(); i++)
-			{
-				constants[i].index = literals[i].first;
-				std::memcpy(constants[i].literal, literals[i].second.data(), sizeof(constants[i].literal));
-			}
-
-			if (flag_wave)
-			{
-				const std::array<std::pair<target::MaterialConstantIndex, std::string_view>, 4> waves
-				{{
-					{target::MATERIAL_CONSTANT_FLAG_PARMS, "flagParms"},
-					{target::MATERIAL_CONSTANT_FLAG_WAVE_0, "flagWave0Par"},
-					{target::MATERIAL_CONSTANT_FLAG_WAVE_1, "flagWave1Par"},
-					{target::MATERIAL_CONSTANT_FLAG_WAVE_2, "flagWave2Par"},
-				}};
-
-				const std::array<std::array<std::uint32_t, 4>, 4> flag_defaults
-				{{
-					{0x3DCCCCCD, 0, 0, 0},
-					{0x4067E016, 0x3E81B6E4, 0x40B4F4AB, 0x40F00000},
-					{0x41040141, 0xBFBA354D, 0x4116CBE4, 0x40400000},
-					{0x419C9F27, 0x40A7DDDB, 0x40F1463B, 0x3FD9999A},
-				}};
-
-				/*
-					IW8 808810 (138f0035b, VS dd62fc290e4f269f9ec391e751a188bb) and IW9 hash_6a57d8b67b9d334c
-					foliage_wave vertex shaders apply flagWave[0..2].w directly as world-space displacement (inches)
-					scaled by vertex alpha (color.a), whereas H1 flagext materials store unscaled wave amplitudes
-					(e.g. pine tree flagWave0Par.w = 11.0) attenuated by flagParms.x (0.35).
-					In addition, IW8 138f0035b reads const[105].x (cb3[11].x, L394-399) as a vertex-Z camera-tilt
-					shear factor: pos += r5.z * const[105].x * perp(cb2[5].xyz, up). Setting const[105].x = 0.5
-					shears tall trees by 150+ inches whenever the camera moves (making them look like 2D moving
-					cards); it MUST be 0.0 for trees/foliage. const[100].x (cb3[9].x, L414-418) is spherical normal
-					blend (0.1f). Reactive foliage grasses use gentle foliage_defaults + xsurface color.b -> alpha.
-				*/
-				const std::array<std::array<float, 4>, 4> foliage_defaults
-				{{
-					{0.35f, 0.0f, 0.0f, 0.0f},
-					{1.5f, 0.2f, 2.5f, 1.0f},
-					{2.1f, -0.3f, 3.1f, 0.5f},
-					{3.7f, 0.5f, 1.9f, 0.25f},
-				}};
-
-				const auto* parms_src = find_constant(asset, "flagParms");
-				const float amp_scale = (foliage_wave && parms_src && parms_src->literal[0] > 0.0f && parms_src->literal[0] < 1.0f)
-					? parms_src->literal[0]
-					: 1.0f;
-
-				for (auto i = 0u; i < waves.size(); i++)
-				{
-					const auto& [index, source_name] = waves[i];
-					auto& wave = constants.emplace_back();
-					wave.index = index;
-					if (const auto source = find_constant(asset, source_name))
-					{
-						std::memcpy(wave.literal, source->literal, sizeof(wave.literal));
-						if (foliage_wave && i > 0)
-						{
-							wave.literal[3] = std::min(wave.literal[3] * amp_scale, 1.5f);
-						}
-					}
-					else if (foliage_wave)
-					{
-						std::memcpy(wave.literal, foliage_defaults[i].data(), sizeof(wave.literal));
-					}
-					else
-					{
-						std::memcpy(wave.literal, flag_defaults[i].data(), sizeof(wave.literal));
-					}
-				}
-
-				if (foliage_wave)
-				{
-					constants.push_back({100, {0.1f, 0.0f, 0.0f, 0.0f}});
-					constants.push_back({105, {0.0f, 0.0f, 0.0f, 0.0f}});
-				}
-			}
-
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-			return result;
-		}
-
-		const char* get_glass_piece_donor_techset(const bool shattered) // TODO: stock mp_aniyah_tac techsets, convert natively
-		{
-			return shattered ? "g/lit_3_lit_bar_ta1_1006_1002000000080403_0_1_1_0_0_113810035b_0_0_1_0_0"
-				: "g/lit_3_lit_bad_ta1_c02_1002000000000011_0_1_1_0_0_13810035b_0_0_1_0_0";
-		}
-
-		target::Material* convert_glass_piece(const Material* asset, const std::string& name, const bool shattered, utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = shattered ? 0x2010 : 0x10; // TODO: stock g/com_glass_clear_shattered, g/glass_dirty_old_01 values
-			result->surfaceFlags = shattered ? 0x4C4000 : 0x480000;
-			result->materialType = target::MTL_TYPE_GLASS;
-			result->cameraRegion = target::CAMERA_REGION_LIT_TRANS;
-			result->sortKey = shattered ? 26 : 25;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = get_glass_piece_donor_techset(shattered);
-
-			const auto color = find_color_image(asset, true);
-			const auto normal = find_normal_image(asset);
-			const auto transmission = find_transmission_image(asset, allocator);
-			std::vector<target::MaterialTextureDef> textures
-			{
-				{0, color ? color : make_image_reference("$black", allocator)},
-				{9, normal ? normal : make_image_reference("$identitynormalmap", allocator)},
-				{27, make_image_reference("$white", allocator)},
-				{59, make_image_reference("$black", allocator)},
-				{68, transmission ? transmission : make_image_reference("$white", allocator)},
-			};
-
-			if (shattered)
-			{
-				textures.push_back({133, make_image_reference("$white", allocator)});
-			}
-
-			result->textureCount = static_cast<unsigned char>(textures.size());
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
-			std::ranges::copy(textures, result->textureTable);
-
-			std::vector<std::pair<unsigned char, std::array<std::uint32_t, 4>>> literals
-			{
-				{0, {0x7, 0x80003C00, 0x3C003C00, 0}},
-				{9, {0xFFFFFFFF, 0x00FF2FAD, 0x0000BC00, 0}},
-				{target::MATERIAL_CONSTANT_TRANSMISSION_TINT, get_transmission_tint(asset)},
-				{54, get_scale_bias_literal(color, normal)},
-				{72, {0x3F800000, 0x1, 0x3FD9364E, 0x3FD9364E}},
-			};
-
-			if (shattered)
-			{
-				literals.push_back({77, {0x3F000000, 0, 0, 0}}); // TODO: stock g/com_glass_clear_shattered value
-			}
-
-			std::vector<target::MaterialConstantDef> constants(literals.size());
-			for (auto i = 0u; i < literals.size(); i++)
-			{
-				constants[i].index = literals[i].first;
-				std::memcpy(constants[i].literal, literals[i].second.data(), sizeof(constants[i].literal));
-			}
-
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-			return result;
-		}
 
 		void add_image_reference_rows(const target::Material* material)
 		{
@@ -1895,188 +228,37 @@ namespace zonetool::iw7::converter::iw8::material
 			return has_techset_token(asset, "trans");
 		}
 
-		const char* get_sight_glass_techset_name(const Material* asset) // TODO: stock attachment_vm_holo_west_lens techsets, convert natively
-		{
-			return is_ads_sight_glass(asset) ? "mo/lit_3_lit_bar_ta1_842_1042000010080030_2_1_1_0_0_13814475b_0_0_1_0_0"
-				: "mo/lit_3_lit_bar_ta1_842_1042000010080030_1_1_1_0_0_13814475b_0_0_1_0_0";
-		}
-
-		target::Material* convert_sight_glass(const Material* asset, utils::memory::allocator& allocator)
-		{
-			const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
-			const auto result = convert_donor(asset, asset->name, variant, get_sight_glass_techset_name(asset), donor_kind::glass, allocator);
-			result->surfaceFlags = 0x1380000;
-			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			result->sortKey = is_ads_sight_glass(asset) ? 34 : 30;
-			result->flags = 0;
-
-			std::vector<target::MaterialTextureDef> textures(result->textureTable, result->textureTable + result->textureCount);
-			const auto after_thermal = std::ranges::find_if(textures, [](const target::MaterialTextureDef& texture) { return texture.index > 45; });
-			textures.insert(after_thermal, {45, make_image_reference("$black", allocator)});
-
-			result->textureCount = static_cast<unsigned char>(textures.size());
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
-			std::ranges::copy(textures, result->textureTable);
-			return result;
-		}
-
 		bool is_scope_stencil(const Material* asset)
 		{
 			return has_techset_token(asset, "scope") && has_techset_token(asset, "ui") && has_techset_token(asset, "stencil");
 		}
 
-		target::Material* convert_scope_stencil(const Material* asset, utils::memory::allocator& allocator)
+		Material* find_variant(const std::string_view name)
 		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(asset->name);
-			result->contents = 1;
-			result->surfaceFlags = 0x1380000;
-			result->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE_SSS;
-			result->sortKey = asset->info.sortKey;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = scope_stencil_techset_name;
-			return result;
-		}
-
-		target::Material* convert_layered(const Material* asset, const std::string& name, const char* donor, utils::memory::allocator& allocator)
-		{
-			const auto layer_count = get_layer_count(asset);
-
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 1;
-			result->surfaceFlags = 0xB80000;
-			result->materialType = target::MTL_TYPE_WORLD_LAYERED_VERTCOL;
-			result->cameraRegion = target::CAMERA_REGION_LIT_OPAQUE;
-			result->sortKey = 2;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = donor;
-
-			std::vector<target::GfxImage*> colors, normals;
-			for (auto layer = 0u; layer < layer_count; layer++)
+			const auto base = name.substr(name.find('/') + 1);
+			for (const auto* prefix : {"mo", "mopw", "mco", "mcopw", "m2o", "m2co", "mso"})
 			{
-				colors.push_back(find_color_image(asset, true, layer));
-				normals.push_back(find_normal_image(asset, layer));
-			}
-
-			std::vector<target::MaterialTextureDef> textures;
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				textures.push_back({static_cast<unsigned char>(layer), colors[layer] ? colors[layer] : make_image_reference("$black", allocator)});
-			}
-
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				textures.push_back({static_cast<unsigned char>(9 + layer), normals[layer] ? normals[layer] : make_image_reference("$identitynormalmap", allocator)});
-			}
-
-			for (auto layer = 1u; layer < layer_count; layer++)
-			{
-				textures.push_back({static_cast<unsigned char>(27 + layer), find_layer_mask(asset, layer, allocator)});
-			}
-
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				textures.push_back({static_cast<unsigned char>(59 + layer), make_image_reference("$black", allocator)});
-			}
-
-			result->textureCount = static_cast<unsigned char>(textures.size());
-			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
-			std::ranges::copy(textures, result->textureTable);
-
-			std::vector<target::MaterialConstantDef> constants;
-			const auto add_constant = [&](const unsigned int index, const std::array<std::uint32_t, 4>& literal)
-			{
-				auto& constant = constants.emplace_back();
-				constant.index = static_cast<unsigned char>(index);
-				std::memcpy(constant.literal, literal.data(), sizeof(constant.literal));
-			};
-
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				add_constant(layer, {get_layer_flags(asset, layer), 0x80003C00, 0x3C003C00, 0});
-			}
-
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				add_constant(9 + layer, {get_layer_tint(asset, layer), 0x00FF2FAD, 0x0000BC00, 0});
-			}
-
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				add_constant(54 + layer, get_scale_bias_literal(colors[layer], normals[layer]));
-			}
-
-			add_constant(72, {std::bit_cast<std::uint32_t>(static_cast<float>(layer_count)), 0x1, 0x3FD9364E, 0x3FD9364E});
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-
-			result->layerCount = static_cast<unsigned char>(layer_count);
-			result->subMaterials = allocator.allocate_array<const char*>(layer_count);
-			for (auto layer = 0u; layer < layer_count; layer++)
-			{
-				const auto source = asset->subMaterials && layer < asset->layerCount ? asset->subMaterials[layer] : nullptr;
-				result->subMaterials[layer] = source ? allocator.duplicate_string(get_lit_name(source, techset::GENERATED_TECHSET_WORLD)) : result->name;
-			}
-
-			return result;
-		}
-
-		target::Material* convert_distortion(const Material* asset, const std::string& name, const char* donor, utils::memory::allocator& allocator)
-		{
-			const auto result = allocator.allocate<target::Material>();
-			result->name = allocator.duplicate_string(name);
-			result->contents = 0x20;
-			result->surfaceFlags = 0xACA030;
-			result->materialType = target::MTL_TYPE_WORLD_VERTCOL;
-			result->cameraRegion = target::CAMERA_REGION_LIT_TRANS;
-			result->sortKey = 24;
-			result->flags = 0x10;
-			result->textureAtlasRowCount = 1;
-			result->textureAtlasColumnCount = 1;
-
-			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
-			result->techniqueSet->name = donor;
-
-			result->textureCount = 1;
-			result->textureTable = allocator.allocate<target::MaterialTextureDef>();
-			result->textureTable->index = 157;
-			result->textureTable->image = image_or_reference(gfximage::dump_distortion(find_texture(asset, TS_COLOR_MAP, 'c')), "$black", allocator);
-
-			const std::array<std::pair<target::MaterialConstantIndex, std::string_view>, 2> sources
-			{{
-				{target::MATERIAL_CONSTANT_UV_ANIM, "uvAnimParms"},
-				{target::MATERIAL_CONSTANT_DISTORTION_SCALE, "distortionSc"},
-			}};
-
-			std::vector<target::MaterialConstantDef> constants;
-			for (const auto& [index, source_name] : sources)
-			{
-				auto& constant = constants.emplace_back();
-				constant.index = index;
-				if (const auto source = find_constant(asset, source_name))
+				if (const auto variant = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, std::format("{}/{}", prefix, base).data())); variant && variant->techniqueSet)
 				{
-					std::memcpy(constant.literal, source->literal, sizeof(constant.literal));
+					return variant;
 				}
 			}
 
-			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
-			return result;
+			return nullptr;
 		}
 
 		Material* find_loaded(Material* asset)
 		{
-			if (!asset->textureTable)
+			if (!asset->techniqueSet)
 			{
-				if (const auto loaded = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, asset->name)))
+				if (const auto loaded = static_cast<Material*>(db_find_asset(ASSET_TYPE_MATERIAL, asset->name)); loaded && loaded->techniqueSet)
 				{
 					return loaded;
+				}
+
+				if (const auto variant = find_variant(asset->name))
+				{
+					return variant;
 				}
 			}
 
@@ -2146,68 +328,6 @@ namespace zonetool::iw7::converter::iw8::material
 
 		void dump_shader(const zonetool::iw8::loaded_asset& asset);
 
-		void dump_zone_donor_techsets(const char* zone_name)
-		{
-			const auto path = game_files::find_zone(zone_name);
-			if (!path)
-			{
-				ZONETOOL_WARNING("IW8 zone \"%s\" is missing, its donor techsets are not dumped", zone_name);
-				return;
-			}
-
-			const auto database = db_create();
-			db_scope scope(*database);
-			const auto zone = target::load_zone(*path);
-
-			std::unordered_set<std::string> shaders;
-			for (const auto& asset : zone->assets)
-			{
-				auto* techset = static_cast<target::MaterialTechniqueSet*>(asset.header);
-				if (asset.referenced || asset.type != target::ASSET_TYPE_TECHNIQUE_SET || !donor_techsets.erase(techset->name))
-				{
-					continue;
-				}
-
-				target::technique_set::dump(techset);
-				for (auto i = 0u; techset->maskedTechniques && i < target::get_technique_count(techset); i++)
-				{
-					const auto* technique = techset->maskedTechniques[i];
-					if (!technique)
-					{
-						continue;
-					}
-
-					for (const auto* shader : {technique->vertexShader ? technique->vertexShader->name : nullptr,
-						technique->hullShader ? technique->hullShader->name : nullptr,
-						technique->domainShader ? technique->domainShader->name : nullptr,
-						technique->pixelShader ? technique->pixelShader->name : nullptr})
-					{
-						if (shader)
-						{
-							shaders.emplace(shader);
-						}
-					}
-				}
-			}
-
-			for (const auto& asset : zone->assets)
-			{
-				const auto* shader = *static_cast<const char* const*>(asset.header);
-				if (!shaders.contains(shader))
-				{
-					continue;
-				}
-
-				if (asset.referenced)
-				{
-					referenced_shaders.emplace(shader, asset.type);
-					continue;
-				}
-
-				dump_shader(asset);
-			}
-		}
-
 		void dump_shader(const zonetool::iw8::loaded_asset& asset)
 		{
 			switch (asset.type)
@@ -2229,214 +349,250 @@ namespace zonetool::iw7::converter::iw8::material
 			}
 		}
 
-		void dump_zone_two_sided_sprite_techsets(const char* zone_name)
+		techset::native::geometry get_effect_geometry(const Material* asset)
 		{
-			const auto path = game_files::find_zone(zone_name);
-			if (!path)
+			const std::string_view name = asset->techniqueSet ? asset->techniqueSet->name : "";
+			return name.starts_with("eq_") || name.starts_with(",eq_") ? techset::native::geometry::effect_quad : techset::native::geometry::effect_mesh;
+		}
+
+		using native_constants = std::unordered_map<std::uint32_t, std::array<float, 4>>; // by name hash
+
+		native_constants make_atlas_constants(const Material* asset)
+		{
+			const auto columns = std::max<std::uint32_t>(asset->info.textureAtlasColumnCount, 1);
+			const auto rows = std::max<std::uint32_t>(asset->info.textureAtlasRowCount, 1);
+			const std::array<std::uint32_t, 4> indexing{rows * columns, columns - 1, std::bit_width(columns) - 1u, 0};
+			return
+			{
+				{shader::hash_name(techset::native::atlas_size_name), {static_cast<float>(columns), static_cast<float>(rows), 1.0f / columns, 1.0f / rows}},
+				{shader::hash_name(techset::native::atlas_indexing_name), std::bit_cast<std::array<float, 4>>(indexing)},
+			};
+		}
+
+		native_constants make_sky_constants(const std::array<float, 3>& rotation_angles)
+		{
+			native_constants result;
+			const auto axis = gfximage::get_sky_axis(rotation_angles);
+			for (auto i = 0u; i < axis.size(); i++)
+			{
+				result[shader::hash_name(techset::native::sky_rotation_names[i])] = {axis[i][0], axis[i][1], axis[i][2], 0.0f};
+			}
+
+			const auto scale = rawfile::get_sky_color_scale();
+			result[shader::hash_name(techset::native::sky_color_scale_name)] = {scale[0], scale[1], scale[2], 1.0f};
+			return result;
+		}
+
+		target::GfxImage* find_native_image(const Material* asset, const std::uint32_t hash, const bool sky, utils::memory::allocator& allocator)
+		{
+			if (const auto* name = techset::native::find_map_image(hash))
+			{
+				return make_image_reference(name, allocator);
+			}
+
+			if (hash == shader::hash_name(techset::native::thin_film_name))
+			{
+				const auto* lut = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, "default_thin_film_lut"));
+				const auto* image = lut ? gfximage::dump_native(lut) : nullptr;
+				if (!image)
+				{
+					ZONETOOL_WARNING("Material \"%s\" has no thin film image", asset->name);
+				}
+
+				return image ? const_cast<target::GfxImage*>(image) : make_image_reference("$white", allocator);
+			}
+
+			const auto* source = find_hashed_image(asset, hash);
+			if (!source)
+			{
+				ZONETOOL_WARNING("Material \"%s\" has no texture %u", asset->name, hash);
+				return make_image_reference("$white", allocator);
+			}
+
+			const auto* image = sky ? gfximage::dump_native_sky(source) : gfximage::dump_native(source);
+			return image ? const_cast<target::GfxImage*>(image) : make_image_reference("$white", allocator);
+		}
+
+		bool is_shadow_only(const Material* asset)
+		{
+			return asset->cameraRegion == CAMERA_REGION_NONE_2 || has_techset_token(asset, "onlycast") || has_techset_token(asset, "tools");
+		}
+
+		target::CameraRegion get_camera_region(const Material* asset, const techset::native::native_techset& techset)
+		{
+			if (techset.effect)
+			{
+				return target::CAMERA_REGION_EMISSIVE;
+			}
+
+			if (techset.scope_stencil)
+			{
+				return target::CAMERA_REGION_LIT_OPAQUE_SSS;
+			}
+
+			if (techset.interface_2d || (techset.reads_scene && !techset.sky)) // sub_1970290
+			{
+				return target::CAMERA_REGION_LIT_TRANS;
+			}
+
+			return techset.blended && !techset.sky ? get_blend_camera_region(asset) : target::CAMERA_REGION_LIT_OPAQUE;
+		}
+
+		unsigned char get_sort_key(const Material* asset, const techset::native::native_techset& techset)
+		{
+			if (techset.effect)
+			{
+				return asset->info.sortKey;
+			}
+
+			if (techset.sky)
+			{
+				return 3;
+			}
+
+			if (techset.interface_2d)
+			{
+				return 30;
+			}
+
+			if (techset.scope_stencil)
+			{
+				return asset->info.sortKey;
+			}
+
+			if (techset.reads_scene)
+			{
+				return 24;
+			}
+
+			return techset.blended ? asset->info.sortKey : 2;
+		}
+
+		target::Material* convert_native(const Material* asset, const std::string& name, const techset::native::native_techset& techset,
+			const native_constants& generated, utils::memory::allocator& allocator)
+		{
+			auto* result = allocator.allocate<target::Material>();
+			result->name = allocator.duplicate_string(name);
+			result->contents = 1;
+			result->surfaceFlags = 0xB80000;
+			result->materialType = techset.type;
+			result->cameraRegion = get_camera_region(asset, techset);
+			result->sortKey = get_sort_key(asset, techset);
+			result->flags = 0x10;
+			if (techset.effect)
+			{
+				result->surfaceFlags = techset.type == target::MTL_TYPE_EFFECT_QUAD ? 0 : 0x10000;
+			}
+			else if (techset.sky)
+			{
+				result->contents = 0x800;
+				result->surfaceFlags = 0x34;
+			}
+			else if (techset.interface_2d)
+			{
+				result->surfaceFlags = 0x10000;
+				result->flags = 0;
+			}
+			else if (techset.scope_stencil)
+			{
+				result->surfaceFlags = 0x1380000;
+				result->flags = 0;
+			}
+
+			result->textureAtlasRowCount = std::max<unsigned char>(asset->info.textureAtlasRowCount, 1);
+			result->textureAtlasColumnCount = std::max<unsigned char>(asset->info.textureAtlasColumnCount, 1);
+			result->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
+			result->techniqueSet->name = allocator.duplicate_string(techset.name);
+
+			result->textureCount = static_cast<unsigned char>(techset.textures.size());
+			result->textureTable = allocator.allocate_array<target::MaterialTextureDef>(techset.textures.size());
+			for (auto i = 0u; i < techset.textures.size(); i++)
+			{
+				result->textureTable[i].index = static_cast<unsigned char>(i);
+				result->textureTable[i].image = find_native_image(asset, techset.textures[i], techset.sky, allocator);
+			}
+
+			std::vector<target::MaterialConstantDef> constants;
+			for (auto i = 0u; i < techset.constants.size(); i++)
+			{
+				const auto value = generated.find(techset.constants[i]);
+				const auto* source = value == generated.end() ? find_hashed_constant(asset, techset.constants[i]) : nullptr;
+				if (!source && value == generated.end())
+				{
+					ZONETOOL_WARNING("Material \"%s\" has no constant %u", asset->name, techset.constants[i]);
+				}
+
+				auto& constant = constants.emplace_back();
+				constant.index = static_cast<unsigned char>(i);
+				if (source)
+				{
+					std::copy_n(source->literal, 4, constant.literal);
+				}
+				else if (value != generated.end())
+				{
+					std::ranges::copy(value->second, constant.literal);
+				}
+			}
+
+			result->constantTable = allocate_constants(constants, result->constantCount, allocator);
+			result->constantBufferIndex = allocator.allocate_array<unsigned char>(target::TECHNIQUE_COUNT);
+			std::memset(result->constantBufferIndex, 0xFF, target::TECHNIQUE_COUNT);
+			return result;
+		}
+
+		std::string dump_native(const Material* asset, const std::string& name, const techset::native::geometry type,
+			const native_constants& generated, const std::function<void(target::Material&)>& adjust = {})
+		{
+			const auto* native = techset::native::convert(asset, type);
+			if (!native)
+			{
+				ZONETOOL_ERROR("Material \"%s\" has no native techset", name.data());
+				return {};
+			}
+
+			utils::memory::allocator allocator;
+			auto* converted = convert_native(asset, name, *native, generated, allocator);
+			if (adjust)
+			{
+				adjust(*converted);
+			}
+
+			zonetool::iw8::material::dump(converted);
+			add_image_reference_rows(converted);
+			add_csv_row("material", name);
+			return name;
+		}
+
+		void dump_simple(Material* asset, const techset::native::geometry type)
+		{
+			if (!asset || !mark_dumped(ASSET_TYPE_MATERIAL, asset->name))
 			{
 				return;
 			}
 
-			const auto database = db_create();
-			db_scope scope(*database);
-			const auto zone = target::load_zone(*path);
-
-			std::unordered_set<std::string> shaders;
-			for (const auto& asset : zone->assets)
+			const std::string name = asset->name;
+			asset = find_loaded(asset);
+			dump_native(asset, name, type, {}, [&](target::Material& converted)
 			{
-				if (asset.referenced || asset.type != target::ASSET_TYPE_TECHNIQUE_SET)
+				if (type == techset::native::geometry::dynamic_model && is_sight_glass(asset))
 				{
-					continue;
+					converted.surfaceFlags = 0x1380000;
+					converted.sortKey = is_ads_sight_glass(asset) ? 34 : 30;
+					converted.flags = 0;
 				}
-
-				const auto* base = static_cast<target::MaterialTechniqueSet*>(asset.header);
-				std::vector<std::string> targets;
-				for (const auto& [cloned_name, base_name] : two_sided_sprite_clones)
-				{
-					if (base_name == base->name)
-					{
-						targets.push_back(cloned_name);
-					}
-				}
-
-				for (const auto& cloned_name : targets)
-				{
-					two_sided_sprite_clones.erase(cloned_name);
-					utils::memory::allocator allocator;
-					auto* cloned = allocator.allocate<target::MaterialTechniqueSet>();
-					*cloned = *base;
-					cloned->name = allocator.duplicate_string(cloned_name);
-					cloned->flags |= 1ull;
-
-					const auto count = target::get_technique_count(base);
-					if (base->maskedTechniques && count > 0)
-					{
-						cloned->maskedTechniques = allocator.allocate_array<target::MaterialTechnique*>(count);
-						for (auto i = 0u; i < count; i++)
-						{
-							const auto* src = base->maskedTechniques[i];
-							if (!src)
-							{
-								continue;
-							}
-
-							auto* dst = allocator.allocate<target::MaterialTechnique>();
-							*dst = *src;
-							const auto tech_name = std::string(src->name) + "_2s";
-							dst->name = allocator.duplicate_string(tech_name);
-							dst->stateBits.depthStencilRasterizerBits &= ~1ull;
-
-							if (src->pipelineStates && src->renderTargetFormatCount > 0)
-							{
-								dst->pipelineStates = allocator.allocate_array<target::Packed128>(src->renderTargetFormatCount);
-								for (auto j = 0u; j < src->renderTargetFormatCount; j++)
-								{
-									const auto hash = utils::cryptography::sha1::compute(tech_name + "_" + std::to_string(j));
-									std::memcpy(&dst->pipelineStates[j].p0, hash.data(), sizeof(dst->pipelineStates[j].p0));
-									dst->pipelineStates[j].p1 = 0;
-								}
-							}
-
-							for (const auto* shader : {src->vertexShader ? src->vertexShader->name : nullptr,
-								src->hullShader ? src->hullShader->name : nullptr,
-								src->domainShader ? src->domainShader->name : nullptr,
-								src->pixelShader ? src->pixelShader->name : nullptr})
-							{
-								if (shader)
-								{
-									shaders.emplace(shader);
-								}
-							}
-
-							cloned->maskedTechniques[i] = dst;
-						}
-					}
-
-					target::technique_set::dump(cloned);
-				}
-			}
-
-			for (const auto& asset : zone->assets)
-			{
-				const auto* shader = *static_cast<const char* const*>(asset.header);
-				if (!shaders.contains(shader))
-				{
-					continue;
-				}
-
-				if (asset.referenced)
-				{
-					referenced_shaders.emplace(shader, asset.type);
-					continue;
-				}
-
-				dump_shader(asset);
-			}
+			});
 		}
 
-		void dump_zone_referenced_shaders(const char* zone_name)
-		{
-			const auto path = game_files::find_zone(zone_name);
-			if (!path)
-			{
-				return;
-			}
-
-			const auto database = db_create();
-			db_scope scope(*database);
-			const auto zone = target::load_zone(*path);
-			for (const auto& asset : zone->assets)
-			{
-				if (asset.referenced || (asset.type != target::ASSET_TYPE_VERTEXSHADER && asset.type != target::ASSET_TYPE_HULLSHADER
-					&& asset.type != target::ASSET_TYPE_DOMAINSHADER && asset.type != target::ASSET_TYPE_PIXELSHADER))
-				{
-					continue;
-				}
-
-				const auto* shader = *static_cast<const char* const*>(asset.header);
-				if (referenced_shaders.erase(shader))
-				{
-					dump_shader(asset);
-				}
-			}
-		}
 	}
 
 	void dump(Material* asset)
 	{
-		if (!asset || asset->name[0] == '*' || has_techset_token(asset, "sky") || !mark_dumped(ASSET_TYPE_MATERIAL, asset->name)) // dump_lit and dump_sky write the generated variants
+		if (!asset || asset->name[0] == '*' || has_techset_token(asset, "sky")) // dump_lit and dump_sky write the generated variants
 		{
 			return;
 		}
 
-		asset = find_loaded(asset);
-
-		utils::memory::allocator allocator;
-		if (is_model_effect(asset))
-		{
-			zonetool::iw8::material::dump(convert_model_effect(asset, allocator));
-			add_csv_row("require", "techsets_common_base_mp");
-			add_csv_row("techset", ","s + get_model_effect_techset_name(asset));
-			add_csv_row("material", asset->name);
-			return;
-		}
-
-		if (is_view_model_blend(asset))
-		{
-			zonetool::iw8::material::dump(convert_view_model_blend(asset, allocator));
-			add_csv_row("require", "techsets_common_core_mp");
-			add_csv_row("techset", ","s + blend_model_effect_techset_name);
-			add_csv_row("material", asset->name);
-			return;
-		}
-
-		if (is_sight_glass(asset))
-		{
-			const auto converted = convert_sight_glass(asset, allocator);
-			zonetool::iw8::material::dump(converted);
-			add_csv_row("require", "techsets_global_stream_mp");
-			add_csv_row("techset", ","s + get_sight_glass_techset_name(asset));
-			add_image_reference_rows(converted);
-			add_csv_row("material", asset->name);
-			return;
-		}
-
-		if (is_scope_stencil(asset))
-		{
-			zonetool::iw8::material::dump(convert_scope_stencil(asset, allocator));
-			add_csv_row("require", "techsets_global_stream_mp");
-			add_csv_row("techset", ","s + scope_stencil_techset_name);
-			add_csv_row("material", asset->name);
-			return;
-		}
-
-		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
-		if (const auto [donor, kind] = get_model_donor_techset(asset, variant); donor)
-		{
-			if (kind == donor_kind::emissive)
-			{
-				add_csv_row("require", "techsets_common_base_mp");
-				add_csv_row("techset", ","s + donor);
-			}
-			else
-			{
-				donor_techsets.emplace(donor);
-			}
-			add_csv_row("require", "code_post_gfx");
-			const auto converted = convert_donor(asset, asset->name, variant, donor, kind, allocator);
-			converted->materialType = target::MTL_TYPE_MODEL_SELFVIS;
-			zonetool::iw8::material::dump(converted);
-			add_image_reference_rows(converted);
-			add_csv_row("material", asset->name);
-			return;
-		}
-
-		const auto converted = convert(asset, allocator);
-		zonetool::iw8::material::dump(converted);
-		add_csv_row("require", "techsets_global_stream_mp");
-		add_csv_row("techset", ","s + techset_name);
-		add_image_reference_rows(converted);
-		add_csv_row("material", asset->name);
+		dump_simple(asset, techset::native::geometry::dynamic_model);
 	}
 
 	void dump_effect(Material* asset)
@@ -2447,55 +603,12 @@ namespace zonetool::iw7::converter::iw8::material
 		}
 
 		asset = find_loaded(asset);
-
-		utils::memory::allocator allocator;
-		zonetool::iw8::material::dump(convert_effect(asset, effect_kind::regular, false, allocator));
-		add_csv_row("require", is_blend_sprite(asset) ? "techsets_common_base_mp" : "techsets_common_core_mp");
-		add_csv_row("techset", ","s + get_effect_techset_name(asset));
-		add_csv_row("material", asset->name);
+		dump_native(asset, asset->name, get_effect_geometry(asset), make_atlas_constants(asset));
 	}
 
 	void dump_sun(Material* asset)
 	{
-		if (!asset || !mark_dumped(ASSET_TYPE_MATERIAL, asset->name))
-		{
-			return;
-		}
-
-		asset = find_loaded(asset);
-
-		utils::memory::allocator allocator;
-		const auto converted = convert_effect(asset, effect_kind::sun, false, allocator);
-		zonetool::iw8::material::dump(converted);
-		donor_techsets.emplace(sun_techset_name);
-		add_csv_row("material", asset->name);
-	}
-
-	void dump_sprite(Material* asset, const bool lit)
-	{
-		if (!asset || !mark_dumped(ASSET_TYPE_MATERIAL, asset->name))
-		{
-			return;
-		}
-
-		asset = find_loaded(asset);
-
-		utils::memory::allocator allocator;
-		zonetool::iw8::material::dump(convert_effect(asset, effect_kind::sprite, lit, allocator));
-		if (is_lit_blend_sprite(asset, lit) && !is_atlas(asset))
-		{
-			donor_techsets.emplace(lit_blend_sprite_techset_name);
-		}
-		else if (const auto base = get_cloned_two_sided_sprite_base(asset, lit))
-		{
-			two_sided_sprite_clones.emplace(get_sprite_techset_name(asset, lit), base);
-		}
-		else
-		{
-			add_csv_row("require", get_sprite_techset_zone(asset, lit));
-			add_csv_row("techset", ","s + get_sprite_techset_name(asset, lit));
-		}
-		add_csv_row("material", asset->name);
+		dump_simple(asset, techset::native::geometry::sun_sprite);
 	}
 
 	std::string dump_decal(Material* asset)
@@ -2520,132 +633,63 @@ namespace zonetool::iw7::converter::iw8::material
 
 	void dump_2d(Material* asset)
 	{
-		if (!asset || !mark_dumped(ASSET_TYPE_MATERIAL, asset->name))
-		{
-			return;
-		}
-
-		asset = find_loaded(asset);
-
-		utils::memory::allocator allocator;
-		const auto converted = convert_2d(asset, allocator);
-		zonetool::iw8::material::dump(converted);
-		if (const auto image = converted->textureTable->image->name; image[0] == '$')
-		{
-			add_csv_row("image", ","s + image);
-		}
-		add_csv_row("techset", ","s + hud_techset_name);
-		add_csv_row("material", asset->name);
+		dump_simple(asset, techset::native::geometry::interface_2d);
 	}
 
-	std::string dump_lit(Material* asset, const techset::generated_techset techset)
+	std::string dump_lit(Material* asset, const techset::native::geometry type)
 	{
 		if (!asset || !asset->name)
 		{
 			return {};
 		}
 
-		const auto name = get_lit_name(asset->name, techset);
-		if (!mark_dumped(ASSET_TYPE_MATERIAL, name))
+		static std::unordered_map<std::string, std::string> names;
+		const auto [entry, inserted] = names.try_emplace(get_lit_name(asset->name, type));
+		if (inserted)
 		{
-			return name;
+			entry->second = dump_native(find_loaded(asset), entry->first, type, {});
 		}
 
-		asset = find_loaded(asset);
-		const auto variant = get_variant(asset, techset);
-
-		utils::memory::allocator allocator;
-		target::Material* converted;
-		if (variant.h1_ocean)
-		{
-			techset::dump_techset(variant);
-			converted = convert_h1_ocean(asset, name, variant, allocator);
-		}
-		else if (techset == techset::GENERATED_TECHSET_BRUSH_MODEL)
-		{
-			techset::dump_techset(variant);
-			converted = convert_lit(asset, name, variant, allocator);
-		}
-		else if (const auto distortion_donor = get_distortion_donor_techset(asset, variant))
-		{
-			donor_techsets.emplace(distortion_donor);
-			converted = convert_distortion(asset, name, distortion_donor, allocator);
-		}
-		else if (const auto [donor, kind] = get_donor(asset, variant); donor)
-		{
-			donor_techsets.emplace(donor);
-			converted = kind == donor_kind::layered ? convert_layered(asset, name, donor, allocator)
-				: convert_donor(asset, name, variant, donor, kind, allocator);
-		}
-		else
-		{
-			techset::dump_techset(variant);
-			converted = convert_lit(asset, name, variant, allocator);
-		}
-
-		zonetool::iw8::material::dump(converted);
-		for (auto i = 0; i < converted->textureCount; i++)
-		{
-			if (const auto image = converted->textureTable[i].image->name; image[0] == '$')
-			{
-				add_csv_row("image", ","s + image);
-			}
-		}
-		add_csv_row("material", name);
-		return name;
+		return entry->second;
 	}
 
 	std::string dump_glass_piece(Material* asset, const bool shattered)
 	{
 		const std::string_view source_name = asset->name;
 		const auto name = "g/"s + std::string(source_name.starts_with("m/") ? source_name.substr(2) : source_name);
-		if (!mark_dumped(ASSET_TYPE_MATERIAL, name))
+		if (mark_dumped(ASSET_TYPE_MATERIAL, name))
 		{
-			return name;
-		}
-
-		asset = find_loaded(asset);
-		const auto donor = get_glass_piece_donor_techset(shattered);
-		donor_techsets.emplace(donor);
-
-		utils::memory::allocator allocator;
-		const auto converted = convert_glass_piece(asset, name, shattered, allocator);
-		zonetool::iw8::material::dump(converted);
-		for (auto i = 0; i < converted->textureCount; i++)
-		{
-			if (const auto image = converted->textureTable[i].image->name; image[0] == '$')
+			dump_native(find_loaded(asset), name, techset::native::geometry::glass_piece, {}, [&](target::Material& converted)
 			{
-				add_csv_row("image", ","s + image);
-			}
+				converted.contents = shattered ? 0x2010 : 0x10; // TODO: stock g/com_glass_clear_shattered, g/glass_dirty_old_01 values
+				converted.surfaceFlags = shattered ? 0x4C4000 : 0x480000;
+			});
 		}
-		add_csv_row("material", name);
+
 		return name;
 	}
 
-	std::string dump_sky(Material* asset, const GfxImage* sky_image, const std::array<float, 3>& rotation_angles)
+	std::string dump_sky(Material* asset, const std::array<float, 3>& rotation_angles)
 	{
 		if (!asset || !asset->name)
 		{
 			return {};
 		}
 
-		const auto name = get_lit_name(asset->name, techset::GENERATED_TECHSET_SKY);
-		if (!mark_dumped(ASSET_TYPE_MATERIAL, name))
+		const auto name = get_lit_name(asset->name, techset::native::geometry::world);
+		if (mark_dumped(ASSET_TYPE_MATERIAL, name))
 		{
-			return name;
+			dump_native(find_loaded(asset), name, techset::native::geometry::world, make_sky_constants(rotation_angles));
 		}
 
-		techset::dump_techset({.techset = techset::GENERATED_TECHSET_SKY});
-
-		utils::memory::allocator allocator;
-		const auto converted = convert_sky(name, sky_image, rotation_angles, allocator);
-		zonetool::iw8::material::dump(converted);
-		if (converted->textureTable->image->name == "$black"sv)
-		{
-			add_csv_row("image", ",$black");
-		}
-		add_csv_row("material", name);
 		return name;
+	}
+
+	unsigned char get_world_sort_key(Material* asset)
+	{
+		const auto* native = asset && asset->name
+			? techset::native::convert(find_loaded(asset), techset::native::geometry::world) : nullptr;
+		return native ? get_sort_key(find_loaded(asset), *native) : 0;
 	}
 
 	zonetool::iw8::GfxSModelSurfCullType get_smodel_cull_type(Material* asset)
@@ -2660,87 +704,45 @@ namespace zonetool::iw7::converter::iw8::material
 		const auto cull_type = (asset->stateFlags & STATE_FLAG_DECAL)
 			? (back_face ? zonetool::iw8::SMODEL_SURF_CULL_DECAL : zonetool::iw8::SMODEL_SURF_CULL_DECAL_DOUBLE_SIDED)
 			: (back_face ? zonetool::iw8::SMODEL_SURF_CULL_OPAQUE : zonetool::iw8::SMODEL_SURF_CULL_DOUBLE_SIDED);
-
-		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
-		if (get_flag_donor_techset(asset, variant).first)
-		{
-			return static_cast<zonetool::iw8::GfxSModelSurfCullType>(cull_type & ~zonetool::iw8::SMODEL_SURF_CULL_ENABLED);
-		}
-
-		return cull_type;
+		return is_animated(asset) ? static_cast<zonetool::iw8::GfxSModelSurfCullType>(cull_type & ~zonetool::iw8::SMODEL_SURF_CULL_ENABLED) : cull_type;
 	}
 
 	zonetool::iw8::CameraRegion get_smodel_camera_region(Material* asset)
 	{
-		if (!asset)
-		{
-			return zonetool::iw8::CAMERA_REGION_LIT_OPAQUE;
-		}
-
-		asset = find_loaded(asset);
-		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL);
-		return variant.blend == techset::GENERATED_BLEND_OPAQUE ? zonetool::iw8::CAMERA_REGION_LIT_OPAQUE : get_blend_camera_region(asset);
+		asset = asset ? find_loaded(asset) : nullptr;
+		const auto* native = asset ? techset::native::convert(asset, techset::native::geometry::static_model) : nullptr;
+		return native ? get_camera_region(asset, *native) : zonetool::iw8::CAMERA_REGION_LIT_OPAQUE;
 	}
 
-	bool has_wind(Material* asset)
+	bool is_animated(Material* asset)
 	{
-		if (!asset)
-		{
-			return false;
-		}
-
-		asset = find_loaded(asset);
-		return get_flag_donor_techset(asset, get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL)).first != nullptr;
+		asset = asset ? find_loaded(asset) : nullptr;
+		return asset && has_techset_token(asset, "flagext") && find_constant(asset, "flagParms");
 	}
 
 	bool is_visible(Material* asset)
 	{
-		if (!asset)
-		{
-			return false;
-		}
-
-		asset = find_loaded(asset);
-		return is_scope_stencil(asset) || get_variant(asset, techset::GENERATED_TECHSET_STATIC_MODEL).visible;
+		asset = asset ? find_loaded(asset) : nullptr;
+		return asset && (is_scope_stencil(asset) || !is_shadow_only(asset));
 	}
 
-	bool is_additive_sprite(Material* asset)
-	{
-		if (!asset)
-		{
-			return false;
-		}
-
-		asset = find_loaded(asset);
-		return asset && !is_blend_sprite(asset) && !is_distortion_sprite(asset);
-	}
-
-	bool is_emissive_sprite(Material* asset)
+	bool is_native_effect(Material* asset)
 	{
 		asset = asset ? find_loaded(asset) : nullptr;
-		return asset && has_emissive_map(asset);
-	}
-
-	bool is_masked_emissive_sprite(Material* asset)
-	{
-		return is_emissive_sprite(asset) && has_masked_emissive(find_loaded(asset));
+		return asset && techset::native::convert(asset, get_effect_geometry(asset));
 	}
 
 	zonetool::iw8::GfxSModelSurfEmitType get_smodel_emit_type(Material* asset)
 	{
 		auto emit_type = zonetool::iw8::SMODEL_SURF_EMIT_NONE | zonetool::iw8::SMODEL_SURF_EMIT_MAIN_VIEW | zonetool::iw8::SMODEL_SURF_EMIT_SHADOW;
-		if (!asset)
-		{
-			return static_cast<zonetool::iw8::GfxSModelSurfEmitType>(emit_type);
-		}
-
-		const auto variant = get_variant(find_loaded(asset), techset::GENERATED_TECHSET_STATIC_MODEL);
-		if (!variant.visible)
+		asset = asset ? find_loaded(asset) : nullptr;
+		const auto* native = asset ? techset::native::convert(asset, techset::native::geometry::static_model) : nullptr;
+		if (native && !native->visible)
 		{
 			emit_type &= ~zonetool::iw8::SMODEL_SURF_EMIT_MAIN_VIEW;
 		}
 
-		if (!variant.casts_shadow)
+		if (native && !native->casts_shadow)
 		{
 			emit_type &= ~zonetool::iw8::SMODEL_SURF_EMIT_SHADOW;
 		}
@@ -2748,144 +750,11 @@ namespace zonetool::iw7::converter::iw8::material
 		return static_cast<zonetool::iw8::GfxSModelSurfEmitType>(emit_type);
 	}
 
-	unsigned int get_world_layer_count(Material* asset)
+	shader::vertex_layer_format get_world_layer_format(Material* asset)
 	{
-		if (!asset)
-		{
-			return 1;
-		}
-
-		asset = find_loaded(asset);
-		const auto variant = get_variant(asset, techset::GENERATED_TECHSET_WORLD);
-		return !get_distortion_donor_techset(asset, variant) && get_layered_donor_techset(asset, variant) ? get_layer_count(asset) : 1;
+		asset = asset ? find_loaded(asset) : nullptr;
+		const auto* techset = asset ? techset::native::find_loaded_techset(asset) : nullptr;
+		return shader::get_vertex_layer_format(techset ? techset->worldVertFormat : 0);
 	}
 
-	bool has_world_layer_normal_transform(Material* asset, const unsigned int layer)
-	{
-		return has_layer_normal_transform(find_loaded(asset), layer);
-	}
-
-	std::optional<std::array<float, 4>> get_zfeather_parms(Material* asset)
-	{
-		asset = find_loaded(asset);
-		if (!asset || !has_techset_token(asset, "zfeather"))
-		{
-			return {};
-		}
-
-		auto depth = 40.0f;
-		if (const auto* feather = find_layer_constant(asset, "featherParms", 0))
-		{
-			const auto& v = feather->literal;
-			if (v[0] > 0.0f && v[1] > 0.0f && std::abs(v[0] * v[1] - 1.0f) < 0.05f)
-			{
-				depth = std::max(v[1], 1.0f);
-			}
-			else if (v[0] > 1.0f)
-			{
-				depth = v[0];
-			}
-			else if (v[0] > 0.0f)
-			{
-				depth = std::max(1.0f / v[0], 1.0f);
-			}
-		}
-
-		return std::array<float, 4>{1.0f / depth, depth, depth, 1.0f};
-	}
-
-	std::optional<std::array<float, 4>> get_eye_offset_parms(Material* asset)
-	{
-		asset = find_loaded(asset);
-		if (!asset || !has_techset_token(asset, "eyeoffset"))
-		{
-			return {};
-		}
-
-		const auto* offset = find_layer_constant(asset, "eyeOffsetParms", 0);
-		if (!offset || offset->literal[0] == 0.0f)
-		{
-			return {};
-		}
-
-		return std::array<float, 4>{offset->literal[0], 0.0f, 0.0f, 0.0f};
-	}
-
-	std::optional<falloff_parms> get_falloff_parms(Material* asset)
-	{
-		asset = find_loaded(asset);
-		if (!asset || !has_techset_token(asset, "falloff"))
-		{
-			return {};
-		}
-
-		const auto* parms = find_layer_constant(asset, "falloffParms", 0);
-		if (!parms)
-		{
-			return {};
-		}
-
-		falloff_parms result{
-			.angle = {parms->literal[2], parms->literal[3]},
-			.opaque_color = {1.0f, 1.0f, 1.0f, 1.0f},
-			.transparent_color = {0.5f, 0.5f, 0.5f, 0.5f},
-		};
-		if (const auto* begin = find_layer_constant(asset, "falloffBeginColor", 0))
-		{
-			std::memcpy(result.opaque_color.data(), begin->literal, sizeof(result.opaque_color));
-		}
-		if (const auto* end = find_layer_constant(asset, "falloffEndColor", 0))
-		{
-			std::memcpy(result.transparent_color.data(), end->literal, sizeof(result.transparent_color));
-		}
-
-		return result;
-	}
-
-	void dump_donor_techsets()
-	{
-		if (donor_techsets.empty() && two_sided_sprite_clones.empty())
-		{
-			return;
-		}
-
-		xfile::oodle::load(iw8_folder());
-		auto previous_files = game_files::exchange(game_files::open_casc(iw8_folder()));
-		const auto _ = gsl::finally([&previous_files] { game_files::set(std::move(previous_files)); });
-
-		for (const auto* zone : {"techsets_mp_rust", "techsets_mp_aniyah_tac", "techsets_mp_donetsk", "techsets_mp_hideout"})
-		{
-			if (!donor_techsets.empty())
-			{
-				dump_zone_donor_techsets(zone);
-			}
-		}
-
-		for (const auto* zone : {"techsets_common_mp", "techsets_common", "techsets_common_base_mp"})
-		{
-			if (!two_sided_sprite_clones.empty())
-			{
-				dump_zone_two_sided_sprite_techsets(zone);
-			}
-		}
-
-		for (const auto* zone : {"techsets_mp_rust", "techsets_mp_aniyah_tac", "techsets_mp_donetsk", "techsets_mp_hideout", "techsets_common_core_mp",
-			"techsets_global_mp", "techsets_global_core_mp", "techsets_common_mp", "techsets_common_base_mp", "techsets_global_stream_mp", "techsets_common", "code_post_gfx"})
-		{
-			if (!referenced_shaders.empty())
-			{
-				dump_zone_referenced_shaders(zone);
-			}
-		}
-
-		for (const auto& [name, type] : referenced_shaders)
-		{
-			add_csv_row(target::type_to_string(type), ","s + name);
-		}
-
-		for (const auto& name : donor_techsets)
-		{
-			ZONETOOL_WARNING("IW8 donor techset \"%s\" is missing", name.data());
-		}
-	}
 }

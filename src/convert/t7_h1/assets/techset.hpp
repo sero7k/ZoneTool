@@ -32,13 +32,19 @@ namespace zonetool::t7::converter::h1::techset
 		std::optional<std::uint32_t> resolved_normal;
 		std::optional<std::uint32_t> scene_depth;
 		std::optional<std::uint32_t> water_depth; // image slot of the H1 scene depth
-		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants;
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> fixed_constants;
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::pair<std::uint32_t, float>> script_value;
 		std::optional<std::uint32_t> weapon_buffer;
 		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
 		bool decal;
 		bool multiplies;
+		bool writes_gloss = true;
+		bool writes_specular = true;
+		bool bends_normal;
+		bool writes_occlusion = true;
+		bool map_probes = false;
 		bool blend;
 		bool forward;
 		bool emission;
@@ -54,6 +60,9 @@ namespace zonetool::t7::converter::h1::techset
 		bool exposed_glow;
 		bool alpha_test;
 		bool model;
+		bool over_gun; // a camo in the shader of a gun, for guns of other games
+		std::optional<std::uint32_t> gun_normal;
+		std::optional<std::uint32_t> gun_gloss;
 	};
 
 	struct converted

@@ -1,0 +1,366 @@
+#include <std_include.hpp>
+#include "decal_order.hpp"
+
+#include "material.hpp"
+#include "gfxworld/model_surfaces.hpp"
+
+#include <t7_iw7/assets/xmodel.hpp>
+#include <t7_iw7/assets/xmodel_mesh.hpp>
+
+namespace zonetool::t7::converter::h1::decal_order
+{
+	namespace
+	{
+		namespace stage = zonetool::t7::converter::iw7;
+
+		constexpr std::array<std::uint8_t, 10> keys
+		{
+			target::MTL_SORTKEY_DECAL_BOTTOM_1, target::MTL_SORTKEY_DECAL_BOTTOM_2, target::MTL_SORTKEY_DECAL_BOTTOM_3, target::MTL_SORTKEY_DECAL_STATIC,
+			target::MTL_SORTKEY_DECAL_MID_1, target::MTL_SORTKEY_DECAL_MID_2, target::MTL_SORTKEY_DECAL_MID_3,
+			target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
+		};
+
+		using decal_layer = std::pair<const Material*, std::uint8_t>;
+		using cell = std::pair<std::uint64_t, std::uint32_t>; // place, index of the layer
+
+		struct vector3
+		{
+			float x, y, z;
+		};
+
+		std::unordered_map<const Material*, bool> decals;
+		std::vector<decal_layer> layers; // in draw order
+		std::map<decal_layer, std::uint32_t> indices;
+		std::vector<bool> overlaps; // first layer * count + second layer
+		std::map<std::uint8_t, int, std::greater<>> ranks; // BO3 draws the highest layer first (0x141CA0442)
+		std::vector<int> layer_keys;
+		std::unordered_map<std::string, int> named_keys;
+
+		bool is_decal(const Material* material)
+		{
+			const auto [entry, inserted] = decals.try_emplace(material, false);
+			if (inserted)
+			{
+				entry->second = material && material::is_decal(material);
+			}
+
+			return entry->second;
+		}
+
+		decal_layer get_model_layer(const Material* material)
+		{
+			return {material, material->info.layerSortDecal};
+		}
+
+		vector3 subtract(const vector3& a, const vector3& b)
+		{
+			return {a.x - b.x, a.y - b.y, a.z - b.z};
+		}
+
+		vector3 cross(const vector3& a, const vector3& b)
+		{
+			return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+		}
+
+		std::uint64_t get_place(const std::array<float, 3>& point, const std::uint64_t axis, const bool positive, const float size, const bool shifted)
+		{
+			std::uint64_t place = axis << 2 | (positive ? 2 : 0) | (shifted ? 1 : 0);
+			for (auto i = 0u; i < point.size(); i++)
+			{
+				const auto value = i == axis ? point[i] / (size * 0.25f) + (shifted ? 0.5f : 0.0f) : point[i] / size;
+				place = place << 20 | (static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(value))) & 0xFFFFF);
+			}
+
+			return place;
+		}
+
+		void add_cells(const std::span<const float> triangles, const float size, const std::uint32_t layer, std::vector<cell>& cells)
+		{
+			constexpr auto golden_ratio = 0.618034f;
+			const auto first = cells.size();
+			for (std::size_t i = 0; i + 9 <= triangles.size(); i += 9)
+			{
+				std::array<vector3, 3> points;
+				std::memcpy(points.data(), &triangles[i], sizeof(points));
+				const auto normal = cross(subtract(points[1], points[0]), subtract(points[2], points[0]));
+				const std::array<float, 3> direction{normal.x, normal.y, normal.z};
+				const auto axis = std::ranges::max_element(direction, {}, [](const float value) { return std::fabs(value); }) - direction.begin();
+				const auto area = std::hypot(normal.x, normal.y, normal.z) * 0.5f;
+				const auto count = static_cast<int>(std::min(area * 2.0f / (size * size), 4096.0f)) + 1;
+				for (auto sample = 0; sample < count; sample++)
+				{
+					const auto along = std::sqrt((static_cast<float>(sample) + 0.5f) / static_cast<float>(count));
+					const auto across = std::fmod(static_cast<float>(sample) * golden_ratio + 0.5f, 1.0f);
+					const std::array weights{1.0f - along, along * (1.0f - across), along * across};
+					std::array<float, 3> point{};
+					for (auto corner = 0; corner < 3; corner++)
+					{
+						for (auto k = 0; k < 3; k++)
+						{
+							point[k] += triangles[i + corner * 3 + k] * weights[corner];
+						}
+					}
+
+					for (const auto shifted : {false, true})
+					{
+						cells.emplace_back(get_place(point, axis, direction[axis] > 0.0f, size, shifted), layer);
+					}
+				}
+			}
+
+			std::sort(cells.begin() + first, cells.end());
+			cells.erase(std::unique(cells.begin() + first, cells.end()), cells.end());
+		}
+
+		void find_overlaps(std::vector<cell>& cells)
+		{
+			std::ranges::sort(cells);
+			for (auto begin = cells.begin(); begin != cells.end();)
+			{
+				const auto end = std::find_if(begin, cells.end(), [&](const cell& other) { return other.first != begin->first; });
+				for (auto lower = begin; lower != end; ++lower)
+				{
+					for (auto upper = std::next(lower); upper != end; ++upper)
+					{
+						if (layers[lower->second].second != layers[upper->second].second)
+						{
+							overlaps[lower->second * layers.size() + upper->second] = true;
+						}
+					}
+				}
+
+				begin = end;
+			}
+		}
+
+		std::vector<float> get_triangles(const gfxworld::world_surface& surface)
+		{
+			std::vector<float> triangles;
+			triangles.reserve(surface.indices.size() * 3);
+			for (const auto index : surface.indices)
+			{
+				const auto& xyz = surface.vertices[index].xyz;
+				triangles.insert(triangles.end(), std::begin(xyz), std::end(xyz));
+			}
+
+			return triangles;
+		}
+
+		void add_model_cells(const XModel* model, const float* origin, const float (*axis)[3], const float scale, const float size, std::vector<cell>& cells)
+		{
+			const auto lods = stage::xmodel::lod_meshes(model);
+			if (lods.empty())
+			{
+				return;
+			}
+
+			const auto& [mesh, materials] = lods.front();
+			for (auto i = 0u; i < materials.size(); i++)
+			{
+				if (is_decal(materials[i]))
+				{
+					add_cells(stage::xmodel_mesh::placed_triangles(mesh, i, origin, axis, scale), size, indices.at(get_model_layer(materials[i])), cells);
+				}
+			}
+		}
+
+		std::vector<const XModel*> find_models(const map_source& source)
+		{
+			auto models = source.models;
+			for (auto i = 0u; source.gfx_world && i < source.gfx_world->dpvs.smodelCount; i++)
+			{
+				models.push_back(source.gfx_world->dpvs.smodelDrawInsts[i].model);
+			}
+
+			std::unordered_set<const XModel*> known;
+			std::erase_if(models, [&](const XModel* model) { return !model || !model->name || !known.insert(model).second; });
+			return models;
+		}
+
+		void find_layers(const std::vector<gfxworld::world_surface>& surfaces, const std::vector<const XModel*>& models)
+		{
+			std::set<decal_layer> found;
+			for (const auto& surface : surfaces)
+			{
+				if (is_decal(surface.source_material))
+				{
+					found.emplace(surface.source_material, surface.decal_layer);
+				}
+			}
+
+			for (const auto* model : models)
+			{
+				for (const auto* material : stage::xmodel::materials(model))
+				{
+					if (is_decal(material))
+					{
+						found.insert(get_model_layer(material));
+					}
+				}
+			}
+
+			layers.assign(found.begin(), found.end());
+			std::ranges::sort(layers, [](const decal_layer& a, const decal_layer& b)
+			{
+				return a.second != b.second ? a.second > b.second : std::strcmp(a.first->name, b.first->name) < 0;
+			});
+			for (auto i = 0u; i < layers.size(); i++)
+			{
+				indices.emplace(layers[i], i);
+				ranks.emplace(layers[i].second, 0);
+			}
+
+			auto rank = 0;
+			for (auto& entry : ranks | std::views::values)
+			{
+				entry = rank++;
+			}
+		}
+
+		int get_first_key(const std::uint8_t layer)
+		{
+			const auto count = static_cast<int>(keys.size());
+			const auto used = static_cast<int>(ranks.size());
+			const auto entry = ranks.lower_bound(layer); // an effect mark can have a lower layer than the map
+			const auto rank = entry == ranks.end() ? used : entry->second;
+			return std::min(used <= count ? rank : rank * count / used, count - 1);
+		}
+
+		std::size_t assign_keys()
+		{
+			const auto count = layers.size();
+			for (std::size_t upper = 0; upper < count; upper++)
+			{
+				auto key = get_first_key(layers[upper].second);
+				for (std::size_t lower = 0; lower < upper; lower++)
+				{
+					if (overlaps[lower * count + upper])
+					{
+						key = std::max(key, layer_keys[lower] + 1);
+					}
+				}
+
+				layer_keys.push_back(key);
+			}
+
+			for (auto lower = count; lower-- > 0;)
+			{
+				layer_keys[lower] = std::min(layer_keys[lower], static_cast<int>(keys.size()) - 1);
+				for (auto upper = lower + 1; upper < count; upper++)
+				{
+					if (overlaps[lower * count + upper])
+					{
+						layer_keys[lower] = std::min(layer_keys[lower], layer_keys[upper] - 1);
+					}
+				}
+			}
+
+			const auto lost = std::ranges::count_if(layer_keys, [](const int key) { return key < 0; });
+			std::ranges::transform(layer_keys, layer_keys.begin(), [](const int key) { return std::max(key, 0); });
+			return lost;
+		}
+
+		std::size_t name_materials(std::vector<gfxworld::world_surface>& surfaces)
+		{
+			std::map<std::string, std::map<int, std::size_t>> used;
+			for (const auto& surface : surfaces)
+			{
+				if (is_decal(surface.source_material))
+				{
+					used[surface.material][layer_keys[indices.at({surface.source_material, surface.decal_layer})]]++;
+				}
+			}
+
+			for (const auto& [name, counts] : used)
+			{
+				named_keys[name] = std::ranges::max_element(counts, {}, [](const auto& entry) { return entry.second; })->first;
+			}
+
+			const auto count = named_keys.size();
+			for (auto& surface : surfaces)
+			{
+				if (!is_decal(surface.source_material))
+				{
+					continue;
+				}
+
+				const auto key = layer_keys[indices.at({surface.source_material, surface.decal_layer})];
+				if (key != named_keys.at(surface.material))
+				{
+					surface.material = std::format("{}_decal{}", surface.material, key);
+					named_keys[surface.material] = key;
+				}
+			}
+
+			return named_keys.size() - count;
+		}
+	}
+
+	void build(const map_source& source, std::vector<gfxworld::world_surface>& surfaces)
+	{
+		clear();
+		const auto models = find_models(source);
+		find_layers(surfaces, models);
+		overlaps.assign(layers.size() * layers.size(), false);
+
+		constexpr auto world_cell_size = 8.0f;
+		std::vector<cell> cells;
+		for (const auto& surface : surfaces)
+		{
+			if (is_decal(surface.source_material))
+			{
+				add_cells(get_triangles(surface), world_cell_size, indices.at({surface.source_material, surface.decal_layer}), cells);
+			}
+		}
+
+		for (auto i = 0u; source.gfx_world && i < source.gfx_world->dpvs.smodelCount; i++)
+		{
+			const auto& inst = source.gfx_world->dpvs.smodelDrawInsts[i];
+			if (inst.model && !inst.hidden && !inst.numPosedBones && gfxworld::draws_as_surfaces(inst))
+			{
+				add_model_cells(inst.model, inst.placement.origin, inst.placement.axis, inst.placement.scale, world_cell_size, cells);
+			}
+		}
+		find_overlaps(cells);
+
+		for (const auto* model : models)
+		{
+			constexpr float origin[3]{};
+			constexpr float axis[3][3]{{1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}};
+			cells.clear();
+			add_model_cells(model, origin, axis, 1.0f, 1.0f, cells);
+			find_overlaps(cells);
+		}
+
+		const auto lost = assign_keys();
+		const auto added = name_materials(surfaces);
+		ZONETOOL_INFO("Decals: %zu layers of %zu materials, %zi overlaps, %zu materials more for surfaces with another layer", layers.size(),
+			static_cast<std::size_t>(std::ranges::count(decals | std::views::values, true)), std::ranges::count(overlaps, true), added);
+		if (lost)
+		{
+			ZONETOOL_WARNING("Decals: %zu layers do not fit in the decal sort keys", lost);
+		}
+	}
+
+	std::uint8_t get_sort_key(const Material* asset, const std::string& name)
+	{
+		if (const auto named = named_keys.find(name); named != named_keys.end())
+		{
+			return keys[named->second];
+		}
+
+		const auto index = indices.find(get_model_layer(asset));
+		return keys[index == indices.end() ? get_first_key(asset->info.layerSortDecal) : layer_keys[index->second]];
+	}
+
+	void clear()
+	{
+		decals.clear();
+		layers.clear();
+		indices.clear();
+		overlaps.clear();
+		ranks.clear();
+		layer_keys.clear();
+		named_keys.clear();
+	}
+}

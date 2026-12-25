@@ -4,7 +4,9 @@
 #include "mapents.hpp"
 #include "havok.hpp"
 #include "material.hpp"
+#include "physicsasset.hpp"
 #include "rawfile.hpp"
+#include "scriptable.hpp"
 #include "sound.hpp"
 
 #include <iw7/assets/mapents.hpp>
@@ -38,6 +40,62 @@ namespace zonetool::iw8::converter::iw7::mapents
 				return result;
 			}();
 			return *context;
+		}
+
+		std::string make_effect_spawns(const MapEnts* asset)
+		{
+			std::map<std::string, std::string> effects;
+			std::string body;
+			const auto spawn_effect = [&](const auto& entry, const std::string& kind, const std::string& properties)
+			{
+				const auto* effect = entry.effect.particleSystemDef;
+				if (!effect)
+				{
+					return false;
+				}
+
+				const auto id = std::filesystem::path(effect->name).stem().string();
+				const auto path = std::string(effect->name) + ".vfx";
+				if (path.size() > 63) // client name buffer
+				{
+					ZONETOOL_WARNING("mapents \"%s\": effect name \"%s\" is too long for IW7", asset->name, effect->name);
+					return false;
+				}
+
+				effects.emplace(id, path);
+				body += std::format(R"(
+    ent = scripts\engine\utility::{}( "{}" );
+    ent.v["origin"] = ( {}, {}, {} );
+    ent.v["angles"] = ( {}, {}, {} );{})", kind, id, entry.origin[0], entry.origin[1], entry.origin[2],
+					entry.angles[0], entry.angles[1], entry.angles[2], properties);
+				return true;
+			};
+
+			const auto& effects_def = asset->clientSideEffects;
+			auto oneshots = 0u;
+			auto exploders = 0u;
+			for (auto i = 0u; effects_def.oneshotEffects && i < effects_def.oneshotEffectCount; i++)
+			{
+				const auto& entry = effects_def.oneshotEffects[i];
+				oneshots += spawn_effect(entry, "createoneshoteffect", std::format("\n    ent.v[\"delay\"] = {};", static_cast<float>(entry.delayMsec) / 1000.0f));
+			}
+
+			for (auto i = 0u; effects_def.exploders && i < effects_def.exploderCount; i++)
+			{
+				const auto& entry = effects_def.exploders[i];
+				exploders += spawn_effect(entry, "createexploder", std::format("\n    ent.v[\"delay\"] = {};\n    ent.v[\"exploder\"] = \"{}\";",
+					static_cast<float>(entry.delayMsec) / 1000.0f, SL_ConvertToString(entry.name)));
+			}
+
+			std::string loads;
+			for (const auto& [id, path] : effects)
+			{
+				loads += std::format("\n    level._effect[\"{}\"] = loadfx( \"{}\" );", id, path);
+			}
+
+			ZONETOOL_INFO("mapents \"%s\": wired %u of %u effects and %u of %u exploders into map GSC", asset->name,
+				oneshots, effects_def.oneshotEffectCount, exploders, effects_def.exploderCount);
+			return loads + body;
 		}
 
 		std::string make_map_script(const std::string& map, const MapEnts* asset)
@@ -144,7 +202,7 @@ zt_refresh_player_sunshadow()
 			}
 
 			return std::format(R"(main()
-{{{}
+{{{}{}
     scripts\mp\load::main();{}{}
     scripts\mp\compass::setupminimap( "compass_map_{}" );
     game["attackers"] = "allies";
@@ -152,7 +210,7 @@ zt_refresh_player_sunshadow()
     game["allies_outfit"] = "urban";
     game["axis_outfit"] = "woodland";
 }}
-{}{})", precache, sound_call, shadow_call, map, sound_func, shadow_func);
+{}{})", precache, make_effect_spawns(asset), sound_call, shadow_call, map, sound_func, shadow_func);
 		}
 
 		void dump_map_script(const std::string& map, const MapEnts* asset)
@@ -344,7 +402,7 @@ zt_refresh_player_sunshadow()
 			add_csv_row("physicsasset", asset->name);
 		}
 
-		target::PhysicsAsset* convert_dummy_physics(const PhysicsAsset* asset, utils::memory::allocator& allocator)
+		target::PhysicsAsset* convert_physics(const PhysicsAsset* asset, utils::memory::allocator& allocator)
 		{
 			if (!asset)
 			{
@@ -353,8 +411,7 @@ zt_refresh_player_sunshadow()
 
 			if (!std::string_view(asset->name).contains("dummy"))
 			{
-				ZONETOOL_WARNING("Physics asset \"%s\" is not a dummy, it is not converted", asset->name);
-				return nullptr;
+				return physicsasset::convert(asset, allocator);
 			}
 
 			if (mark_dumped(ASSET_TYPE_PHYSICSASSET, asset->name))
@@ -378,41 +435,194 @@ zt_refresh_player_sunshadow()
 
 				cmodel.bounds = std::bit_cast<target::Bounds>(model.bounds);
 				cmodel.radius = model.radius;
-				cmodel.physicsAsset = convert_dummy_physics(model.physicsAsset, allocator);
+				cmodel.physicsAsset = convert_physics(model.physicsAsset, allocator);
 				cmodel.physicsShapeOverrideIdx = model.physicsShapeOverrideIdx;
 				cmodel.navObstacleIdx = model.navObstacleIdx;
 				cmodel.edgeFirstIndex = model.edgeFirstIndex;
 			}
 		}
 
-		void reserve_scriptable_dynents(target::MapEnts* converted, utils::memory::allocator& allocator)
+		target::DynEntityDef make_spawned_dynent(const unsigned int instance, const unsigned int index, const unsigned int part_count)
 		{
-			converted->dynEntCount[0] = 64; // TODO: dynents are not converted, reserve as v1 h1_iw7 does
-			converted->dynEntCountTotal = converted->dynEntCount[0];
-			converted->dynEntDefList[0] = allocator.allocate_array<target::DynEntityDef>(converted->dynEntCount[0]);
-			converted->dynEntPoseList[0][0] = allocator.allocate_array<target::DynEntityPose>(converted->dynEntCount[0]);
-			converted->dynEntPoseList[1][0] = allocator.allocate_array<target::DynEntityPose>(converted->dynEntCount[0]);
-			converted->dynEntGlobalIdList[0] = allocator.allocate_array<target::DynEntityGlobalId>(converted->dynEntCountTotal);
-			converted->dynEntGlobalIdList[1] = allocator.allocate_array<target::DynEntityGlobalId>(converted->dynEntCountTotal);
-			for (auto i = 0u; i < converted->dynEntCount[0]; i++)
+			target::DynEntityDef dynent{};
+			dynent.type = target::DYNENT_TYPE_SCRIPTABLEINST;
+			dynent.pose.quat[3] = 1.0f;
+			dynent.spawnActive = true;
+			dynent.instanceIndex = static_cast<short>(instance);
+			dynent.unk4 = static_cast<short>(index);
+			dynent.unk5 = static_cast<short>(part_count);
+			dynent.unk6 = 0x666; // stock value
+			dynent.spawnEnabled = true;
+			return dynent;
+		}
+
+		void write_dynents(const std::vector<target::DynEntityDef>& dynents, target::MapEnts* converted, utils::memory::allocator& allocator)
+		{
+			const auto count = static_cast<unsigned short>(dynents.size());
+			converted->dynEntCount[0] = count;
+			converted->dynEntCountTotal = count;
+			converted->dynEntDefList[0] = allocator.allocate_array<target::DynEntityDef>(count);
+			std::ranges::copy(dynents, converted->dynEntDefList[0]);
+			for (auto basis = 0; basis < 2; basis++)
 			{
-				auto& dynent = converted->dynEntDefList[0][i];
-				dynent.type = target::DYNENT_TYPE_SCRIPTABLEINST;
-				dynent.instanceIndex = 500;
-				dynent.spawnEnabled = true;
+				converted->dynEntPoseList[basis][0] = allocator.allocate_array<target::DynEntityPose>(count);
+				converted->dynEntClientList[basis][0] = allocator.allocate_array<target::DynEntityClient>(count);
+				converted->dynEntGlobalIdList[basis] = allocator.allocate_array<target::DynEntityGlobalId>(count);
+				for (auto i = 0u; i < count; i++)
+				{
+					converted->dynEntPoseList[basis][0][i].pose = dynents[i].pose;
+					converted->dynEntGlobalIdList[basis][i] = {static_cast<char>(basis), i};
+				}
 			}
 
+			std::fill_n(&converted->dynEntPhysicsSetupHead[0][0], 4, static_cast<unsigned short>(0xFFFF));
+			std::fill_n(&converted->dynEntPhysicsSetupTail[0][0], 4, static_cast<unsigned short>(0xFFFF));
+		}
+
+		void angles_to_quat(const float* angles, float* quat)
+		{
+			const auto half_radians = [&](const int axis)
+			{
+				return angles[axis] * std::numbers::pi_v<float> / 360.0f;
+			};
+
+			const auto sp = std::sin(half_radians(0));
+			const auto cp = std::cos(half_radians(0));
+			const auto sy = std::sin(half_radians(1));
+			const auto cy = std::cos(half_radians(1));
+			const auto sr = std::sin(half_radians(2));
+			const auto cr = std::cos(half_radians(2));
+
+			quat[0] = sr * cp * cy - cr * sp * sy;
+			quat[1] = cr * sp * cy + sr * cp * sy;
+			quat[2] = cr * cp * sy - sr * sp * cy;
+			quat[3] = cr * cp * cy + sr * sp * sy;
+		}
+
+		void write_instance_context(const ScriptableInstance& source, target::ScriptableDef* def, const unsigned int part_index,
+			const unsigned int stream_size, target::ScriptableInstanceContext& context, utils::memory::allocator& allocator)
+		{
+			context.def = def;
+			std::ranges::copy(source.initialOrigin, context.initialOrigin);
+			std::ranges::copy(source.initialAngles, context.initialAngles);
+			std::ranges::copy(source.initialOrigin, context.origin);
+			std::ranges::copy(source.initialAngles, context.angles);
+			context.partStateIndex = part_index;
+			context.eventStreamBufferSize = stream_size;
+			context.eventStreamBuffer = allocator.allocate_array<char>(stream_size);
+		}
+
+		void convert_scriptables(const MapEnts* asset, target::MapEnts* converted, utils::memory::allocator& allocator)
+		{
+			std::unordered_map<const ScriptableDef*, target::ScriptableDef*> defs;
+			std::vector<std::pair<const ScriptableInstance*, target::ScriptableDef*>> instances;
+			for (auto i = 0u; i < asset->scriptableMapEnts.mapInstanceCount; i++)
+			{
+				const auto& instance = asset->scriptableMapEnts.mapInstances[i];
+				const auto [def, inserted] = defs.try_emplace(instance.initialDef, nullptr);
+				if (inserted)
+				{
+					def->second = scriptable::dump(instance.initialDef, allocator);
+				}
+
+				if (def->second)
+				{
+					instances.emplace_back(&instance, def->second);
+				}
+			}
+
+			std::ranges::stable_partition(instances, [](const auto& instance) { return instance.second->serverInstancedPartCount != 0; });
+
 			auto& scriptables = converted->scriptableMapEnts;
-			scriptables.totalInstanceCount = 500; // TODO: scriptables are not converted, reserve as v1 h1_iw7 does
-			scriptables.runtimeInstanceCount = scriptables.totalInstanceCount;
-			scriptables.reservedInstanceCount = scriptables.totalInstanceCount;
+			scriptables.runtimeInstanceCount = 500; // stock count
+			scriptables.totalInstanceCount = scriptables.runtimeInstanceCount + static_cast<unsigned int>(instances.size());
 			scriptables.instances = allocator.allocate_array<target::ScriptableInstance>(scriptables.totalInstanceCount);
+
+			std::vector<target::DynEntityDef> dynents;
+			auto server_parts = 0u;
+			auto client_parts = 0u;
+			auto server_instances = 0u;
+			for (auto i = 0u; i < instances.size(); i++)
+			{
+				const auto& [source, def] = instances[i];
+				const auto index = scriptables.runtimeInstanceCount + i;
+				auto& instance = scriptables.instances[index];
+				write_instance_context(*source, def, server_parts, def->eventStreamSizeRequiredServer, instance.contextHeader.context, allocator);
+				std::fill_n(instance.contextHeader.unk02, 2, -1);
+				for (auto& header : instance.contextHeaderLocalClient)
+				{
+					write_instance_context(*source, def, client_parts, def->eventStreamSize, header.context, allocator);
+					std::fill_n(header.unk02, 3, -1);
+				}
+
+				instance.targetname = static_cast<target::scr_string_t>(source->targetname);
+				instance.debugName = "";
+				server_parts += def->serverInstancedPartCount;
+				client_parts += def->partCount;
+				scriptables.ffMemCost += def->ffMemCost;
+
+				if (def->serverInstancedPartCount)
+				{
+					server_instances++;
+				}
+				else
+				{
+					auto& dynent = dynents.emplace_back();
+					dynent.type = target::DYNENT_TYPE_HINGE; // scriptable base in stock zones
+					angles_to_quat(source->initialAngles, dynent.pose.quat);
+					std::ranges::copy(source->initialOrigin, dynent.pose.origin);
+					dynent.instanceIndex = static_cast<short>(index);
+					dynent.unk5 = static_cast<short>(def->maxNumDynEntPartsBase);
+				}
+
+				for (auto j = 0u; j < def->maxNumDynEntsRequired; j++)
+				{
+					dynents.emplace_back(make_spawned_dynent(index, j, def->maxNumDynEntPartsForSpawning));
+				}
+			}
+
+			scriptables.reservedInstanceCount = scriptables.runtimeInstanceCount + server_instances;
+			scriptables.runtimeData.partRuntimeCount = static_cast<int>(server_parts);
+			scriptables.runtimeData.partRuntime = allocator.allocate_array<target::ScriptablePartRuntime>(server_parts);
+			scriptables.runtimeData.partRuntimeLocalClientCount = static_cast<int>(client_parts);
+			for (auto& runtime : scriptables.runtimeData.partRuntimeLocalClient)
+			{
+				runtime = allocator.allocate_array<target::ScriptablePartRuntime>(client_parts);
+			}
+
+			for (auto i = 0u; i < 64u; i++)
+			{
+				dynents.emplace_back(make_spawned_dynent(scriptables.totalInstanceCount, i, 4)); // stock part count
+			}
+
 			for (auto& reserved : scriptables.reservedDynents)
 			{
-				reserved.numReservedDynents = converted->dynEntCount[0];
-				reserved.reservedDynents = allocator.allocate_array<target::ScriptableReservedDynent>(reserved.numReservedDynents);
+				reserved.numReservedDynents = 64u;
+				reserved.reservedDynents = allocator.allocate_array<target::ScriptableReservedDynent>(64u);
 			}
+
+			write_dynents(dynents, converted, allocator);
+			ZONETOOL_INFO("mapents \"%s\": converted %zu of %u scriptable instances and %zu dynents", asset->name, instances.size(),
+				asset->scriptableMapEnts.mapInstanceCount, dynents.size() - 64u);
 		}
+	}
+
+	unsigned int get_dynent_count()
+	{
+		auto count = 64u;
+		db_enum_assets(ASSET_TYPE_MAP_ENTS, [&](void* header)
+		{
+			const auto& scriptables = static_cast<const MapEnts*>(header)->scriptableMapEnts;
+			for (auto i = 0u; i < scriptables.mapInstanceCount; i++)
+			{
+				if (const auto def = scriptable::find_supported(scriptables.mapInstances[i].initialDef))
+				{
+					count += (def->serverInstancedPartCount ? 0 : 1) + def->maxNumDynEntsRequired;
+				}
+			}
+		});
+
+		return count;
 	}
 
 	const char* get_alias_name(const SndAliasLookup& lookup, const SndAliasList* list)
@@ -431,7 +641,7 @@ zt_refresh_player_sunshadow()
 		converted.models = convert_array<target::TriggerModel>(source.models, source.count, allocator);
 		for (auto i = 0u; i < source.count; i++)
 		{
-			converted.models[i].physicsAsset = convert_dummy_physics(source.models[i].physicsAsset, allocator);
+			converted.models[i].physicsAsset = convert_physics(source.models[i].physicsAsset, allocator);
 		}
 
 		converted.hullCount = source.hullCount;
@@ -464,7 +674,7 @@ zt_refresh_player_sunshadow()
 		converted->spawnList.spawns = convert_array<target::SpawnPointEntityRecord>(asset->spawnList.spawns, asset->spawnList.spawnsCount, allocator);
 
 		convert_submodels(asset, converted, allocator);
-		reserve_scriptable_dynents(converted, allocator);
+		convert_scriptables(asset, converted, allocator);
 
 		std::string ents_shapes;
 		if (asset->havokEntsShapeData && asset->havokEntsShapeDataSize)

@@ -15,7 +15,8 @@ namespace zonetool::t7::converter::h1::world_light
 		void write(const light_grid::palette_sh& fallback, target::GfxLightGrid& grid, utils::memory::allocator& allocator) const;
 
 	private:
-		std::vector<light_grid::palette_sh> entries_;
+		static constexpr auto sky_color = 1; // the game reads the sky from this entry (0x140630290)
+		std::vector<light_grid::palette_sh> entries_ = std::vector<light_grid::palette_sh>(sky_color);
 	};
 
 	struct model_vertex
@@ -28,6 +29,7 @@ namespace zonetool::t7::converter::h1::world_light
 	{
 		light_grid::palette_sh color;
 		std::vector<std::uint16_t> lights;
+		bool has_baked_lights;
 	};
 
 	namespace voxel_lighting

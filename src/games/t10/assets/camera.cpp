@@ -6,15 +6,9 @@ namespace zonetool::t10
 	template <typename Walk>
 	void camera_def::walk(Walk walk, CameraDef& asset)
 	{
-		auto& list = asset.unknown128;
-		if (const auto entries = walk.array(list.entries, list.entryCount, 7))
-		{
-			for (auto i = 0u; i < list.entryCount; i++)
-			{
-				walk.array(entries[i].values, entries[i].valueCount, 3);
-				walk.array(entries[i].data, entries[i].dataSize, 0);
-			}
-		}
+		walk_keyed_curve(walk, asset.unknown40); // sub_2863F20
+		walk_keyed_curve(walk, asset.unknown58);
+		walk_keyed_curve(walk, asset.unknown8);
 	}
 
 	template class walked_asset<camera_def, CameraDef, ASSET_TYPE_CAMERA>;

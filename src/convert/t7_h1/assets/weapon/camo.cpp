@@ -6,6 +6,7 @@
 #include <t7_iw7/assets/material.hpp>
 
 #include <utils/cryptography.hpp>
+#include <utils/flags.hpp>
 #include <utils/string.hpp>
 
 namespace zonetool::t7::converter::h1::camo
@@ -151,7 +152,7 @@ namespace zonetool::t7::converter::h1::camo
 			return textures;
 		}
 
-		bool use_material(const coat& source, const std::string& name, const bool is_pattern)
+		bool use_material(const coat& source, const std::string& name, decltype(material::use_weapon)* convert = material::use_weapon)
 		{
 			const auto* camo = find_material(source.material->material);
 			const auto* base = find_material(source.base->material);
@@ -163,8 +164,20 @@ namespace zonetool::t7::converter::h1::camo
 			auto textures = get_textures(camo, base, source);
 			auto composed = *camo;
 			composed.textureTable = textures.data();
-			const auto values = get_values(*source.material);
-			return is_pattern ? material::use_camo_pattern(&composed, name, values) : material::use_weapon(&composed, name, values);
+			return convert(&composed, name, get_values(*source.material));
+		}
+
+		void use_templates(const WeaponCamo* asset, const std::vector<std::uint32_t>& sets)
+		{
+			for (const auto set : sets)
+			{
+				const auto& material_set = asset->camoSets[set].materialSets[0];
+				const auto bases = std::span(material_set.baseMaterials, material_set.baseMaterialCount);
+				if (const auto base = std::ranges::find_if(bases, [](const WeaponCamoBaseMaterial& entry) { return entry.material != nullptr; }); base != bases.end())
+				{
+					use_material({&material_set.materials[0], &*base}, std::format("m/lg_t7camo_{:03}", set + 1), material::use_over_gun);
+				}
+			}
 		}
 
 		std::string get_signature(const twin& source)
@@ -194,13 +207,13 @@ namespace zonetool::t7::converter::h1::camo
 
 			const auto stem = std::format("{}_{:08x}", name.substr(name.find('/') + 1), utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(signature.data()), signature.size()));
 			entry->second = std::format("m/{}_camo", stem);
-			if (!source.pattern || !use_material(*source.pattern, entry->second, true))
+			if (!source.pattern || !use_material(*source.pattern, entry->second, material::use_camo_pattern))
 			{
 				material::use_invisible(entry->second);
 			}
 			for (const auto& [set, coat] : source.coats)
 			{
-				use_material(coat, std::format("m/{}_t7{:02}", stem, set), false); // column 10 of the camo row (1.15 0x462B95)
+				use_material(coat, std::format("m/{}_t7{:02}", stem, set)); // column 10 of the camo row (1.15 0x462B95)
 			}
 
 			return entry->second;
@@ -212,6 +225,12 @@ namespace zonetool::t7::converter::h1::camo
 		asset = asset && asset->name && asset->name[0] == ',' ? stage::find_asset<WeaponCamo>(ASSET_TYPE_WEAPON_CAMO, asset->name + 1) : asset;
 		if (!asset || !asset->camoSets)
 		{
+			return {};
+		}
+
+		if (utils::flags::has_flag("camo_templates"))
+		{
+			use_templates(asset, find_sets(asset));
 			return {};
 		}
 

@@ -8,6 +8,7 @@
 #include "../siege_props.hpp"
 #include "../xanim.hpp"
 #include "../xmodel.hpp"
+#include "../scripts/map_events.hpp"
 #include "../scripts/minimap.hpp"
 
 #include <t7_iw7/map_common.hpp>
@@ -57,6 +58,7 @@ namespace zonetool::t7::converter::h1::mapents
 			"pbg_box",
 			"reflection_probe",
 			"umbra_volume",
+			"wave_water",
 		};
 
 		const std::unordered_set<std::string> editor_keys{"_color", "guid"};
@@ -80,7 +82,7 @@ namespace zonetool::t7::converter::h1::mapents
 		bool is_client_sound_trigger(const entity& ent)
 		{
 			const auto* name = ent.get("targetname");
-			return name && (*name == "ambient_package" || *name == "audio_step_trigger" || *name == "audio_material_trigger");
+			return name && (*name == "ambient_package" || *name == "audio_material_trigger");
 		}
 
 		std::vector<entity> make_scene_models(const entity& scene)
@@ -92,6 +94,8 @@ namespace zonetool::t7::converter::h1::mapents
 				const auto anim = xanim::use(spawn.anim, true);
 				if (model.empty() || anim.empty())
 				{
+					ZONETOOL_WARNING("mapents: scene model \"%s\" with \"%s\" is left out, its %s did not convert", spawn.model ? spawn.model->name : "",
+						spawn.anim ? spawn.anim->name : "", model.empty() ? "model" : "animation");
 					continue;
 				}
 
@@ -120,7 +124,7 @@ namespace zonetool::t7::converter::h1::mapents
 		{
 			std::vector<entity> models;
 			const auto* bundle = scene.get("scriptbundlename");
-			if (!bundle || !scene.is("auto-run", "init"))
+			if (!bundle || !scene.is("auto-run", "init") || !iw7::map::auto_run_scene(scene).empty())
 			{
 				return models;
 			}
@@ -167,7 +171,7 @@ namespace zonetool::t7::converter::h1::mapents
 			return true;
 		}
 
-		bool convert_class(entity& ent, const std::map<unsigned int, unsigned int>& volumes)
+		bool convert_class(entity& ent, const std::map<unsigned int, unsigned int>& volumes, std::map<std::string, unsigned int>& unknown)
 		{
 			const auto* found = ent.get("classname");
 			const auto name = found ? *found : "";
@@ -178,7 +182,7 @@ namespace zonetool::t7::converter::h1::mapents
 				return true;
 			}
 
-			if (name == "info_volume")
+			if (name == "info_volume" || name == "undertow_volume")
 			{
 				const auto* model = ent.get("model");
 				const auto volume = model && model->starts_with('*') ? volumes.find(std::strtoul(model->data() + 1, nullptr, 10)) : volumes.end();
@@ -189,6 +193,19 @@ namespace zonetool::t7::converter::h1::mapents
 
 				ent.set("classname", "trigger_multiple");
 				ent.set("model", std::format("?{}", volume->second));
+				if (name == "undertow_volume")
+				{
+					const auto* force = ent.get("force");
+					if (!force)
+					{
+						ZONETOOL_WARNING("mapents: an undertow_volume without a force is left out");
+						return false;
+					}
+
+					ent.set("script_parameters", std::string(*force));
+					ent.set("targetname", undertow_name);
+				}
+
 				return true;
 			}
 
@@ -215,7 +232,13 @@ namespace zonetool::t7::converter::h1::mapents
 
 			const auto is_dropped = dropped_classes.contains(name) || name.starts_with("mp_") || name.starts_with("node_") || name.starts_with("volume_")
 				|| name.starts_with("actor_") || name == "scriptbundle_scene";
-			if (is_dropped || !ent.get("targetname"))
+			if (is_dropped)
+			{
+				return false;
+			}
+
+			unknown[name] += !ent.is("targetname", "ball_start"); // game_modes
+			if (!ent.get("targetname"))
 			{
 				return false;
 			}
@@ -228,13 +251,28 @@ namespace zonetool::t7::converter::h1::mapents
 		{
 			auto placed = 0u;
 			auto breakable = 0u;
+			auto missing = 0u;
+			auto rattling = 0u;
+			auto free_slots = 0u; // BO3 fills them while it runs (0x14146FB30)
 			for (auto list = 0; clip_map && list < 2; list++)
 			{
 				for (const auto& def : std::span(clip_map->dynEntDefList[list], clip_map->dynEntCount[list]))
 				{
-					const auto model = def.xModel && !clipmap::is_native_dynent(def) ? xmodel::use(def.xModel) : "";
+					if (clipmap::is_native_dynent(def))
+					{
+						continue;
+					}
+
+					if (!def.xModel && !def.brushModel)
+					{
+						(def.rattleFx || def.rattleSound ? rattling : free_slots)++;
+						continue;
+					}
+
+					const auto model = xmodel::use(def.xModel);
 					if (model.empty())
 					{
+						missing++;
 						continue;
 					}
 
@@ -258,9 +296,43 @@ namespace zonetool::t7::converter::h1::mapents
 				}
 			}
 
+			if (missing)
+			{
+				ZONETOOL_WARNING("mapents: %u dynents are missing, they are brushes or their model did not convert", missing);
+			}
+
+			if (rattling)
+			{
+				ZONETOOL_WARNING("mapents: %u effects of things that rattle near explosions are left out", rattling);
+			}
+
+			if (free_slots)
+			{
+				ZONETOOL_INFO("mapents: %u dynents are free slots of BO3", free_slots);
+			}
+
 			if (placed)
 			{
 				ZONETOOL_WARNING("mapents: %u dynents become script_model without physics, %u of them break in BO3", placed, breakable);
+			}
+		}
+
+		void append_script_models(const map_source& source, std::vector<entity>& output)
+		{
+			for (const auto& placed : scripts::map_events::get(source).models)
+			{
+				const auto model = xmodel::use(iw7::find_asset<XModel>(ASSET_TYPE_XMODEL, placed.name.data()));
+				if (model.empty())
+				{
+					ZONETOOL_WARNING("mapents: model \"%s\" of the BO3 map script is left out, it is not loaded", placed.name.data());
+					continue;
+				}
+
+				auto& ent = output.emplace_back();
+				ent.set("classname", "script_model");
+				ent.set("model", model);
+				ent.set("origin", write_vector(placed.origin.data()));
+				ent.set("angles", write_vector(placed.angles.data()));
 			}
 		}
 
@@ -321,6 +393,7 @@ namespace zonetool::t7::converter::h1::mapents
 
 		std::vector<entity> result;
 		std::vector<entity> added;
+		std::map<std::string, unsigned int> unknown;
 		for (auto& ent : entities)
 		{
 			if (ent.is("classname", "scriptbundle_scene"))
@@ -328,7 +401,7 @@ namespace zonetool::t7::converter::h1::mapents
 				std::ranges::move(make_scene_models(ent), std::back_inserter(added));
 				std::ranges::move(make_waiting_scene_models(ent), std::back_inserter(added));
 			}
-			else if (convert_class(ent, volumes) && convert_model(ent, added))
+			else if (convert_class(ent, volumes, unknown) && convert_model(ent, added))
 			{
 				result.push_back(std::move(ent));
 			}
@@ -339,7 +412,18 @@ namespace zonetool::t7::converter::h1::mapents
 			added.push_back({{{"classname", "trigger_multiple"}, {"targetname", water_name}, {"model", std::format("?{}", *water)}, {"origin", "0 0 0"}}});
 		}
 
+		for (const auto& [name, count] : unknown)
+		{
+			if (!count)
+			{
+				continue;
+			}
+
+			ZONETOOL_WARNING("mapents: %u entities of class \"%s\", no part of the converter knows it", count, name.data());
+		}
+
 		append_dynents(source.clip_map, added);
+		append_script_models(source, added);
 		append_siege_props(source, added);
 		std::ranges::move(added, std::back_inserter(result));
 		game_modes::convert(result, triggers);

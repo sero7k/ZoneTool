@@ -99,6 +99,7 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 				const auto name = effects::use(effect.name.data());
 				if (name.empty())
 				{
+					ZONETOOL_WARNING("xanim \"%s\": effect \"%s\" is left out, it is not loaded", spawn.anim->name, effect.name.data());
 					continue;
 				}
 
@@ -132,6 +133,8 @@ namespace zonetool::t7::converter::h1::scripts::scenes
 				const auto id = ids.find(note.key.first);
 				if (id == ids.end() || note.starts.empty())
 				{
+					ZONETOOL_WARNING("xanim \"%s\": exploder \"%s\" is left out, %s", spawn.anim->name, note.key.first.data(),
+						note.starts.empty() ? "it never starts" : "the map has no effect for it");
 					continue;
 				}
 

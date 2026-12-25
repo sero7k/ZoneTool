@@ -19,6 +19,11 @@ namespace zonetool::t7::converter::h1::techset
 
 		const char* get_light_techset(const surface& source)
 		{
+			if (source.over_gun)
+			{
+				return "mc_l_sm_lmpb_r0c0n0sd0om0_nfwpf";
+			}
+
 			if (source.model)
 			{
 				return source.decal || source.blend ? "mc_l_sm_lmpb_ndw_b0c0n0sd0_cltrans" : source.alpha_test ? "mc_l_sm_lmpb_t0c0n0sd0_nfwpf"
@@ -101,7 +106,7 @@ namespace zonetool::t7::converter::h1::techset
 			{
 				const auto& arg = first_stable[i];
 				const auto replaced = (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_TEXTURE) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
-					&& is_replaced_texture(arg.u.nameHash);
+					&& !source.over_gun && is_replaced_texture(arg.u.nameHash);
 				if (!replaced)
 				{
 					stable.push_back(arg);
@@ -137,9 +142,10 @@ namespace zonetool::t7::converter::h1::techset
 				}
 			}
 
+			std::set<std::uint32_t> set_samplers;
 			for (const auto& [from, to] : shader.samplers)
 			{
-				if (const auto texture = sampler_textures.find(from); texture != sampler_textures.end())
+				if (const auto texture = sampler_textures.find(from); texture != sampler_textures.end() && set_samplers.insert(to).second)
 				{
 					stable.push_back(make_arg(target::MTL_ARG_MATERIAL_SAMPLER, to, texture->second));
 				}
@@ -178,6 +184,12 @@ namespace zonetool::t7::converter::h1::techset
 			return result;
 		}
 
+		bool is_debug_technique(const std::int32_t index) // shows normals, in no draw list
+		{
+			constexpr auto variant_size = target::TECHNIQUE_INSTANCED_ZPREPASS - target::TECHNIQUE_ZPREPASS;
+			return index % variant_size == target::TECHNIQUE_DEBUG_BUMPMAP;
+		}
+
 		class builder
 		{
 		public:
@@ -202,10 +214,16 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.scene_position = this->source_.water_depth.has_value();
 				this->options_.fixed_constants = this->source_.fixed_constants;
 				this->options_.zero_buffers = this->source_.zero_buffers;
+				this->options_.script_value = this->source_.script_value;
 				this->options_.weapon_buffer = this->source_.weapon_buffer;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.multiplies = this->source_.multiplies;
+				this->options_.writes_gloss = this->source_.writes_gloss;
+				this->options_.writes_specular = this->source_.writes_specular;
+				this->options_.bends_normal = this->source_.bends_normal;
+				this->options_.writes_occlusion = this->source_.writes_occlusion;
+				this->options_.map_probes = this->source_.map_probes;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;
@@ -218,6 +236,9 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.adds_glow = this->source_.adds_glow;
 				this->options_.specular_boost = this->source_.specular_boost;
 				this->options_.exposed_glow = this->source_.exposed_glow;
+				this->options_.over_gun = this->source_.over_gun;
+				this->options_.gun_normal = this->source_.gun_normal;
+				this->options_.gun_gloss = this->source_.gun_gloss;
 				this->out_.extra_row = this->source_.emission || this->source_.falloff;
 				this->options_.constants_row = stock_constant_rows;
 
@@ -226,7 +247,7 @@ namespace zonetool::t7::converter::h1::techset
 				result->name = memory.duplicate_string(this->out_.name);
 				for (auto i = 0; i < target::TECHNIQUE_COUNT; i++)
 				{
-					if (light->techniques[i])
+					if (light->techniques[i] && !is_debug_technique(i))
 					{
 						result->techniques[i] = this->convert_technique(light->techniques[i], i);
 					}
@@ -296,6 +317,7 @@ namespace zonetool::t7::converter::h1::techset
 				}
 
 				const std::string light_name = pass.pixelShader->name;
+				this->options_.single_light = light_name.starts_with("l_");
 				this->set_bound_slots(pass);
 				const auto free_row = get_first_free_row(pass);
 				this->options_.code_constants.clear();
@@ -308,6 +330,11 @@ namespace zonetool::t7::converter::h1::techset
 						this->options_.scene_glow = free_row + i;
 						continue;
 					}
+					if (constant.index == target::CONST_SRC_CODE_EYEOFFSET)
+					{
+						this->options_.eye_row = free_row + i;
+					}
+
 					this->options_.code_constants[{constant.slot, constant.row}] = free_row + i;
 				}
 
@@ -341,7 +368,8 @@ namespace zonetool::t7::converter::h1::techset
 					{
 						this->options_.bound_textures.insert(arg.dest);
 					}
-					else if (is_pixel_arg(arg, target::MTL_ARG_CODE_SAMPLER) || is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER))
+					else if (is_pixel_arg(arg, target::MTL_ARG_CODE_SAMPLER)
+						|| (is_pixel_arg(arg, target::MTL_ARG_MATERIAL_SAMPLER) && !is_replaced_texture(arg.u.nameHash)))
 					{
 						this->options_.bound_samplers.insert(arg.dest);
 					}
@@ -383,6 +411,15 @@ namespace zonetool::t7::converter::h1::techset
 						}
 
 						entry->second = this->join(light, slots);
+						if (entry->second->shares_sampler)
+						{
+							ZONETOOL_WARNING("Techset \"%s\": two textures of \"%s\" share a sampler, H1 has 16", this->out_.name.data(), light_name.data());
+						}
+
+						if (!entry->second->has_bo3_light && !this->options_.bends_normal && !this->options_.over_gun && slots.normal && slots.specular)
+						{
+							ZONETOOL_WARNING("Techset \"%s\": \"%s\" keeps the light of H1", this->out_.name.data(), light_name.data());
+						}
 						this->dump_shader(this->get_shader_name(light_name, *entry->second, free_row), entry->second->bytecode);
 					}
 					catch (const std::exception& e)

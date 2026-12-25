@@ -5,6 +5,7 @@
 #include "clipmap/clip_source.hpp"
 #include "clipmap/collision_tree.hpp"
 #include "clipmap/dynents.hpp"
+#include "clipmap/script_clips.hpp"
 #include "clipmap/static_models.hpp"
 #include "clipmap/surface_flags.hpp"
 
@@ -403,6 +404,7 @@ namespace zonetool::t7::converter::h1::clipmap
 			void read_world()
 			{
 				auto shape = read_world_shape(this->source_.clip_map);
+				add_script_clips(this->source_, shape);
 				const auto pieces = glass::pieces(this->source_);
 				remove_pane_shapes(shape, pieces);
 				std::ranges::copy_if(shape.solids, std::back_inserter(this->world_solids_), [](const source_solid& solid)
@@ -453,6 +455,11 @@ namespace zonetool::t7::converter::h1::clipmap
 			void read_static_models()
 			{
 				auto& world = this->models_[0].shape.triangles;
+				if (!this->has_addressable_verts())
+				{
+					this->remove_unreachable_clip();
+				}
+
 				const auto world_count = world.size();
 				const auto used = count_verts(world);
 				for (std::size_t max_verts = 310000;; max_verts -= 20000) // of 326656, some partitions repeat their verts
@@ -479,6 +486,43 @@ namespace zonetool::t7::converter::h1::clipmap
 				}
 
 				return tree.has_addressable_verts();
+			}
+
+			shared::box get_spawn_bounds() const
+			{
+				shared::box bounds;
+				for (const auto& entity : this->entities_)
+				{
+					const auto* name = entity.get("classname");
+					const auto* origin = entity.get("origin");
+					if (name && origin && name->starts_with("mp_") && name->contains("spawn"))
+					{
+						vec3 point{};
+						std::istringstream(*origin) >> point[0] >> point[1] >> point[2];
+						bounds.include(point);
+					}
+				}
+
+				return bounds;
+			}
+
+			void remove_unreachable_clip() // of vista trees and rocks
+			{
+				auto reachable = this->get_spawn_bounds();
+				if (reachable.empty())
+				{
+					return;
+				}
+
+				reachable.expand(8192.0f);
+				const auto removed = std::erase_if(this->models_[0].shape.triangles, [&](const shared::collision_triangle& triangle)
+				{
+					const auto bounds = shared::triangle_bounds(triangle);
+					const auto stops_shots = (this->materials_.materials()[triangle.material].contents & (target::CONTENTS_SOLID | target::CONTENTS_GLASS)) != 0;
+					return !stops_shots && (bounds.min[0] > reachable.max[0] || bounds.max[0] < reachable.min[0]
+						|| bounds.min[1] > reachable.max[1] || bounds.max[1] < reachable.min[1]);
+				});
+				ZONETOOL_WARNING("clipmap: %zu player clip triangles are more than 8192 units away from every spawn point and left out", removed);
 			}
 
 			void write_materials(target::ClipInfo& info) const
@@ -543,5 +587,7 @@ namespace zonetool::t7::converter::h1::clipmap
 		{
 			aipaths::dump(source.navmesh, source.map, *asset, builder.sight_blockers());
 		}
+
+		report_dropped_parms();
 	}
 }

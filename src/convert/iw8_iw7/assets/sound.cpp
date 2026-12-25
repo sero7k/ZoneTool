@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "sound.hpp"
 #include "mapents.hpp"
+#include "scriptable.hpp"
 
 #include <iw7/assets/sound_bank.hpp>
 #include <iw7/assets/sound_globals.hpp>
@@ -809,9 +810,8 @@ namespace zonetool::iw8::converter::iw7::sound
 		std::size_t alias_count = 0;
 		std::size_t file_count = 0;
 
-		for (auto i = 0u; i < asset->bank.aliasCount; i++)
+		const auto add_list = [&](SndBank* bank, SndAliasList& src_list)
 		{
-			auto& src_list = asset->bank.alias[i];
 			target::SndAliasList dst_list{};
 			dst_list.aliasName = src_list.aliasName;
 			dst_list.id = src_list.id;
@@ -828,7 +828,7 @@ namespace zonetool::iw8::converter::iw7::sound
 					auto [exported, inserted] = exported_files.try_emplace(alias.assetFileName, false);
 					if (inserted)
 					{
-						exported->second = export_audio(state, {&asset->bank, &src_list}, alias);
+						exported->second = export_audio(state, {bank, &src_list}, alias);
 						file_count += exported->second;
 					}
 
@@ -862,6 +862,24 @@ namespace zonetool::iw8::converter::iw7::sound
 					}
 				}
 				lists.emplace_back(dst_list);
+			}
+		};
+
+		for (auto i = 0u; i < asset->bank.aliasCount; i++)
+		{
+			add_list(&asset->bank, asset->bank.alias[i]);
+		}
+
+		for (const auto& name : scriptable::find_sound_aliases())
+		{
+			const auto source = state.aliases.find(name);
+			if (source == state.aliases.end())
+			{
+				ZONETOOL_WARNING("Sound alias \"%s\" of a scriptable is not loaded", name.data());
+			}
+			else if (!is_alias_dumped(name))
+			{
+				add_list(source->second.bank, *source->second.list);
 			}
 		}
 

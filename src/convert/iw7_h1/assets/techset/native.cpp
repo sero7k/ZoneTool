@@ -539,7 +539,7 @@ namespace zonetool::iw7::converter::h1::techset::native
 				.sprite = get_effect_type(asset) == effect_type::sprite,
 				.shader_fog = camera_region == CAMERA_REGION_LIT_TRANS || camera_region == CAMERA_REGION_EMISSIVE || !has_fog(asset), // others: sub_140084230
 				.shadow_only = camera_region == CAMERA_REGION_NONE_2 && find_source_slot(asset, target::TECHNIQUE_LIT) >= 0,
-				.dual_source = std::string_view(asset->name).contains("_blendaddrgb_"),
+				.dual_source = std::string_view(asset->name).contains("_blendaddrgb_") || std::string_view(asset->name).contains("_bar_"),
 				.refracts = target_usage != usage::static_model && refracts_scene(asset),
 				.test = find_prepass_test(asset),
 			};
@@ -631,7 +631,7 @@ namespace zonetool::iw7::converter::h1::techset::native
 		void add_velocity_techniques(const MaterialTechniqueSet* asset, target::MaterialTechniqueSet* result, const convert_options& options)
 		{
 			const auto moves = options.target_usage == usage::dynamic_model || options.target_usage == usage::world;
-			if (!moves || *asset->name != 'm')
+			if (!moves || !get_type_name(asset).starts_with('m'))
 			{
 				return;
 			}

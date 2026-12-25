@@ -198,6 +198,12 @@ namespace zonetool::t7::converter::h1::material
 			return (elem->atlas.behavior & FX_ATLAS_ENABLED) && elem->atlas.colIndexBits + elem->atlas.rowIndexBits > 0;
 		}
 
+		bool fades_along_trail(const FxElemDef* elem)
+		{
+			const auto* trail = elem->elemType == FX_ELEM_TYPE_TRAIL ? elem->extended.trailDef : nullptr;
+			return trail && (trail->fadeInDist > 0.0f || trail->fadeOutDist > 0.0f);
+		}
+
 		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend, const bool reflection)
 		{
 			if (elem->elemType == FX_ELEM_TYPE_CLOUD)
@@ -206,17 +212,24 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			const auto falloff = elem->falloffBeginAngle != elem->falloffEndAngle;
-			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection ? "_fl" : "");
+			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection && !frame_blend ? "_fl" : "");
 		}
 
-		effect_techset::texture make_texture(const Material* asset, const std::uint32_t name_hash, const MaterialTextureDef* def)
+		bool is_reversed(const FxElemDef* elem)
 		{
-			return {name_hash, def ? use_image(def) : "$white", find_sampler_state(asset, "colorSampler")};
+			return has_atlas(elem) && (elem->atlas.behavior & FX_ATLAS_REVERSE);
+		}
+
+		effect_techset::texture make_texture(const Material* asset, const FxElemDef* elem, const std::uint32_t name_hash, const MaterialTextureDef* def)
+		{
+			const auto image = !def ? "$white" : is_reversed(elem) ? use_reversed_image(def, 1u << elem->atlas.colIndexBits, 1u << elem->atlas.rowIndexBits) : use_image(def);
+			return {name_hash, image, find_sampler_state(asset, "colorSampler")};
 		}
 
 		std::string make_name(const std::string& base, const effect_techset::look& look, const effect_techset::values& values)
 		{
-			auto key = std::format("{}|{}{}{}{}{}{}|{}x{}{}|{}", look.stock, look.srgb_color, look.srgb_mask, look.mask, look.levels, look.dissolve, look.additive,
+			auto key = values.reversed ? std::string("reversed|") : std::string();
+			key += std::format("{}|{}{}{}{}{}{}|{}x{}{}|{}", look.stock, look.srgb_color, look.srgb_mask, look.mask, look.levels, look.dissolve, look.additive,
 				values.atlas_columns, values.atlas_rows, values.frame_blend, values.two_sided);
 			for (const auto& [hash, value] : values.constants)
 			{
@@ -244,6 +257,18 @@ namespace zonetool::t7::converter::h1::material
 
 			return entry->second ? values.material : "";
 		}
+	}
+
+	cloud_size get_cloud_size(const FxElemDef* elem)
+	{
+		const auto& range = elem->u.cloudDensityRange;
+		cloud_size result{static_cast<std::uint32_t>(std::clamp(range.base + range.amplitude / 2, 1, 1024)), 0};
+		while (result.shape < 3 && (1024u >> (result.shape + 1)) >= result.particles)
+		{
+			result.shape++;
+		}
+
+		return result;
 	}
 
 	void set_effect_world(const std::string& map, const GfxWorld* world)
@@ -289,7 +314,8 @@ namespace zonetool::t7::converter::h1::material
 		effect_techset::look look{};
 		effect_techset::values values{};
 		look.srgb_color = is_srgb_image(color);
-		values.textures.push_back(make_texture(source, effect_techset::color_map, color));
+		values.reversed = is_reversed(elem);
+		values.textures.push_back(make_texture(source, elem, effect_techset::color_map, color));
 		values.two_sided = state && state->primitive.cullMode == 0;
 		values.atlas_columns = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.colIndexBits : 1u);
 		values.atlas_rows = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.rowIndexBits : 1u);
@@ -320,18 +346,18 @@ namespace zonetool::t7::converter::h1::material
 			result.shading = is_cloud ? effect_shading::cloud : effect_shading::emissive;
 			if (look.mask)
 			{
-				values.textures.push_back(make_texture(source, effect_techset::emissive_map, mask));
+				values.textures.push_back(make_texture(source, elem, effect_techset::emissive_map, mask));
 			}
 		}
 
 		if (name.contains("specular"))
 		{
 			const auto* normal = find_texture(source, "normalMap");
-			look.reflection = normal && !is_cloud && !values.frame_blend && !get_probe().empty();
+			look.reflection = normal && !is_cloud && !get_probe().empty();
 			if (look.reflection)
 			{
 				constexpr auto reflectance = 0.014f;
-				values.textures.push_back(make_texture(source, effect_techset::normal_map, normal));
+				values.textures.push_back(make_texture(source, elem, effect_techset::normal_map, normal));
 				values.textures.push_back({effect_techset::reflection_probe, get_probe(), zonetool::h1::SAMPLER_FILTER_LINEAR | zonetool::h1::SAMPLER_MIPMAP_LINEAR
 					| zonetool::h1::SAMPLER_CLAMP_U | zonetool::h1::SAMPLER_CLAMP_V});
 				values.constants[effect_techset::reflection_parms] = {std::exp2(-17.0f * constants->gloss), reflectance * mean_color(elem),
@@ -339,19 +365,36 @@ namespace zonetool::t7::converter::h1::material
 			}
 			else
 			{
-				ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted%s", source->name,
-					values.frame_blend ? ", H1 has no reflection with frame blend" : "");
+				ZONETOOL_WARNING("Effect material \"%s\": the reflection of BO3 is not converted, %s", source->name,
+					!normal ? "it has no normal map" : is_cloud ? "it is a cloud" : "the map has no probe cube");
 			}
 		}
 
 		look.stock = get_sprite_techset(elem, values.frame_blend, look.reflection);
+		if (is_cloud)
+		{
+			const auto size = get_cloud_size(elem);
+			look.drawn_particles = 1024u >> size.shape;
+			look.particles = size.particles < look.drawn_particles ? size.particles : 0;
+		}
+		look.trail_fade = fades_along_trail(elem) && !values.frame_blend && !look.reflection;
+		if (look.trail_fade)
+		{
+			look.stock = "effect_zf_gtfalloff_trailfade_blend_ndw";
+		}
+		else if (fades_along_trail(elem))
+		{
+			ZONETOOL_WARNING("Effect material \"%s\": its trail fades at its ends and %s, H1 has no such techset", source->name,
+				values.frame_blend ? "blends frames" : "reflects");
+		}
+
 		look.levels = constants->levels != std::array{0.0f, 1.0f, 0.0f, 1.0f};
 		look.dissolve = !is_cloud && elem->alphaDissolve != 1.0f;
 		look.additive = state && state->blend[0].rgbOp && state->blend[0].rgbDst == D3D11_BLEND_ONE;
 		result.additive = look.additive;
 		values.constants[effect_techset::effect_look] = {constants->desaturation, share, 1.0f / (share + 1.0f), get_dissolve(elem)};
 		values.constants[effect_techset::effect_levels] = get_levels(constants->levels);
-		if (elem->falloffBeginAngle != elem->falloffEndAngle)
+		if (look.trail_fade || elem->falloffBeginAngle != elem->falloffEndAngle)
 		{
 			values.constants[effect_techset::falloff_parms] = get_falloff(elem);
 			values.constants[effect_techset::falloff_begin_color] = {1.0f, 1.0f, 1.0f, 1.0f};

@@ -14,20 +14,27 @@ namespace zonetool::h1::converter::s2::xsurface
 		std::unordered_set<std::string> pending_names;
 		std::unordered_map<const XSurface*, std::uint32_t> base_vert_indices;
 		std::unordered_map<const XSurface*, std::array<float, 3>> position_offsets;
-
-		bool has_vertex_color(const XSurface* surface)
-		{
-			return (surface->flags & (SURF_FLAG_VERTCOL_NONE | SURF_FLAG_REACTIVE_MOTION)) == 0;
-		}
+		std::unordered_set<const XSurface*> iw7_surfaces;
+		std::unordered_map<const XSurface*, const XModel*> reactive_models;
 
 		bool has_lightmap_uv(const XSurface* surface)
 		{
 			return (surface->flags & SURF_FLAG_LIGHTMAP_COORDS) && surface->lmapUnwrap && (surface->flags & SURF_FLAG_SKINNED) == 0;
 		}
 
-		bool has_wind_stream(const XSurface* surface)
+		bool has_reactive_motion(const XSurface* surface)
 		{
 			return (surface->flags & SURF_FLAG_REACTIVE_MOTION) != 0;
+		}
+
+		bool has_vertex_color(const XSurface* surface)
+		{
+			return has_reactive_motion(surface) ? iw7_surfaces.contains(surface) : (surface->flags & SURF_FLAG_VERTCOL_NONE) == 0;
+		}
+
+		bool has_wind_stream(const XSurface* surface)
+		{
+			return has_reactive_motion(surface) || (iw7_surfaces.contains(surface) && has_lightmap_uv(surface));
 		}
 
 		bool is_skinned(const XSurface* surface)
@@ -49,19 +56,34 @@ namespace zonetool::h1::converter::s2::xsurface
 			}
 		}
 
-		std::uint32_t pack_wind(const GfxPackedVertex& vertex, const float max_weight)
+		float wind_weight(const GfxPackedVertex& vertex, const bool iw7)
 		{
-			const auto weight = max_weight > 0.0f ? std::clamp(std::abs(vertex.binormalSign) / max_weight, 0.0f, 1.0f) : 0.0f;
-			auto hash = 2166136261u;
-			for (const auto coord : {vertex.xyz[0], vertex.xyz[1]})
+			return iw7 ? static_cast<float>(vertex.color.array[2]) / 255.0f : std::abs(vertex.binormalSign);
+		}
+
+		std::uint32_t pack_wind(const XModel* model, const std::uint32_t part, const float weight)
+		{
+			if (part >= model->numReactiveMotionParts)
 			{
-				hash = (hash ^ static_cast<std::uint32_t>(static_cast<std::int32_t>(std::floor(coord / 8.0f)))) * 16777619u;
+				return 0;
 			}
 
-			const auto flutter = static_cast<std::uint32_t>(std::lround(weight * 255.0f));
-			const auto phase = 55u + hash % 201u;
-			const auto bounce = static_cast<std::uint32_t>(std::lround(weight * 204.0f));
-			return flutter | (phase << 8) | (bounce << 16) | (255u << 24);
+			const auto quantize = [](const float value)
+			{
+				return static_cast<std::uint32_t>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+			};
+
+			const auto quantize_scale = [&](const float value)
+			{
+				return quantize(std::sqrt(std::max(value, 0.0f) / 8.0f));
+			};
+
+			const auto* tweaks = model->reactiveMotionTweaks->scale;
+			const auto& center = model->reactiveMotionParts[part].center;
+			const auto& half_size = model->bounds.halfSize;
+			const auto phase = center[0] / std::max(half_size[0], 1.0f) + center[1] / std::max(half_size[1], 1.0f);
+			return quantize_scale(weight * tweaks[1]) | (quantize_scale(tweaks[0]) << 8) | (quantize_scale(tweaks[2]) << 16)
+				| (quantize(phase / 4.0f + 0.5f) << 24);
 		}
 
 		std::uint32_t pack_sky_visibility(const std::uint32_t packed_normal)
@@ -134,9 +156,9 @@ namespace zonetool::h1::converter::s2::xsurface
 			const auto tex_coords_offset = take(vert_count * sizeof(std::uint32_t));
 			const auto normals_offset = take(vert_count * sizeof(std::uint32_t));
 			const auto tangents_offset = take(vert_count * sizeof(std::uint32_t));
+			const auto wind_offset = has_wind_stream(surface) ? take(vert_count * sizeof(std::uint32_t)) : 0;
 			const auto skin_offset = is_skinned(surface) ? take(vert_count * sizeof(zonetool::s2::XSurfaceSkinVertex)) : 0;
 			const auto lightmap_offset = has_lightmap_uv(surface) ? take(vert_count * sizeof(std::uint32_t)) : 0;
-			const auto wind_offset = has_wind_stream(surface) ? take(vert_count * sizeof(std::uint32_t)) : 0;
 
 			const auto data = allocator.allocate_array<char>(size);
 			std::memcpy(data + faces_offset, surface->triIndices, surface->triCount * sizeof(Face));
@@ -148,16 +170,19 @@ namespace zonetool::h1::converter::s2::xsurface
 			const auto normals = reinterpret_cast<std::uint32_t*>(data + normals_offset);
 			const auto tangents = reinterpret_cast<std::uint32_t*>(data + tangents_offset);
 			const auto use_color = has_vertex_color(surface);
+			const auto preserve_iw7 = iw7_surfaces.contains(surface);
 			const auto* offset = find_position_offset(surface);
 			for (auto i = 0u; i < vert_count; i++)
 			{
 				std::memcpy(&positions[i * 3], verts[i].xyz, sizeof(verts[i].xyz));
 				add_position_offset(&positions[i * 3], offset);
-				sky_visibility[i] = pack_sky_visibility(verts[i].normal.packed);
+				sky_visibility[i] = preserve_iw7
+					? std::bit_cast<std::uint32_t>(verts[i].binormalSign)
+					: pack_sky_visibility(verts[i].normal.packed);
 				colors[i] = use_color ? verts[i].color.packed : 0xFFFFFFFF;
 				tex_coords[i] = verts[i].texCoord.packed;
 				normals[i] = verts[i].normal.packed;
-				tangents[i] = pack_tangent(verts[i].tangent.packed, verts[i].binormalSign);
+				tangents[i] = preserve_iw7 ? verts[i].tangent.packed : pack_tangent(verts[i].tangent.packed, verts[i].binormalSign);
 			}
 
 			if (has_lightmap_uv(surface))
@@ -165,18 +190,17 @@ namespace zonetool::h1::converter::s2::xsurface
 				std::memcpy(data + lightmap_offset, surface->lmapUnwrap, vert_count * sizeof(std::uint32_t));
 			}
 
-			if (has_wind_stream(surface))
+			if (has_wind_stream(surface) && !has_reactive_motion(surface))
 			{
-				auto max_weight = 0.0f;
-				for (auto i = 0u; i < vert_count; i++)
-				{
-					max_weight = std::max(max_weight, std::abs(verts[i].binormalSign));
-				}
-
+				std::memcpy(data + wind_offset, sky_visibility, vert_count * sizeof(std::uint32_t)); // lightmap vertex types have no self visibility stream
+			}
+			else if (has_reactive_motion(surface))
+			{
+				const auto model = reactive_models.find(surface);
 				const auto wind = reinterpret_cast<std::uint32_t*>(data + wind_offset);
-				for (auto i = 0u; i < vert_count; i++)
+				for (auto i = 0u; i < vert_count && model != reactive_models.end(); i++)
 				{
-					wind[i] = pack_wind(verts[i], max_weight);
+					wind[i] = pack_wind(model->second, verts[i].color.array[1], wind_weight(verts[i], preserve_iw7));
 				}
 			}
 
@@ -383,6 +407,26 @@ namespace zonetool::h1::converter::s2::xsurface
 		}
 	}
 
+	void set_preserve_iw7_vertices(const XModelSurfs* asset)
+	{
+		for (auto i = 0; asset && asset->surfs && i < asset->numsurfs; i++)
+		{
+			iw7_surfaces.insert(&asset->surfs[i]);
+		}
+	}
+
+	void set_reactive_motion(const XModel* model)
+	{
+		for (auto i = 0; model->reactiveMotionTweaks && i < model->numLods; i++)
+		{
+			const auto* surfs = model->lodInfo[i].modelSurfs;
+			for (auto j = 0; surfs && surfs->surfs && j < surfs->numsurfs; j++)
+			{
+				reactive_models[&surfs->surfs[j]] = model;
+			}
+		}
+	}
+
 	void finish()
 	{
 		for (auto* asset : pending_surfs)
@@ -394,6 +438,8 @@ namespace zonetool::h1::converter::s2::xsurface
 		pending_names.clear();
 		base_vert_indices.clear();
 		position_offsets.clear();
+		iw7_surfaces.clear();
+		reactive_models.clear();
 	}
 
 	float surface_area(const XModelSurfs* asset)

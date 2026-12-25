@@ -9,6 +9,7 @@
 
 #include <t7_iw7/probe.hpp>
 #include <t7_iw7/assets/material.hpp>
+#include <t7/surface_shader.hpp>
 
 namespace zonetool::t7::converter::h1::effects
 {
@@ -68,7 +69,6 @@ namespace zonetool::t7::converter::h1::effects
 				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
-				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
 				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
 				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
 				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},
@@ -88,6 +88,25 @@ namespace zonetool::t7::converter::h1::effects
 			return range.base + range.amplitude * 0.5f;
 		}
 
+		void limit_trail_points(const FxElemDef* elem, target::FxElemDef& result) // H1 draws 256 points of a trail (0x1402D42CD), split points count too
+		{
+			constexpr auto most_points = 200;
+			auto& spawn = result.spawn.looping;
+			const auto life = elem->lifeSpanMsec.base + elem->lifeSpanMsec.amplitude;
+			const auto interval = (life + most_points - 1) / most_points;
+			if (elem->elemType != FX_ELEM_TYPE_TRAIL || spawn.count <= most_points || spawn.intervalMsec >= interval)
+			{
+				return;
+			}
+
+			if (spawn.count != std::numeric_limits<int>::max())
+			{
+				spawn.count = static_cast<int>(static_cast<std::int64_t>(spawn.count) * spawn.intervalMsec / interval);
+			}
+
+			spawn.intervalMsec = interval;
+		}
+
 		void set_looping_spawn(const FxElemDef* elem, const float each_time, target::FxElemDef& result)
 		{
 			const auto& spawn = elem->spawn.looping;
@@ -95,6 +114,7 @@ namespace zonetool::t7::converter::h1::effects
 			result.spawn.looping.intervalMsec = std::max(static_cast<int>(std::lround(static_cast<float>(spawn.intervalMsec) / rate)), 1);
 			result.spawn.looping.count = spawn.count == std::numeric_limits<int>::max() ? spawn.count
 				: std::max(static_cast<int>(std::lround(static_cast<float>(spawn.count) * rate)), 1);
+			limit_trail_points(elem, result);
 		}
 
 		std::vector<target::FxElemDef> spawn_together(const element_context& context, const target::FxElemDef& converted) // H1 spawns one at a time
@@ -333,8 +353,14 @@ namespace zonetool::t7::converter::h1::effects
 			}
 		}
 
-		void store_visuals(const std::vector<target::FxElemVisuals>& converted, target::FxElemDef& result, utils::memory::allocator& allocator)
+		void store_visuals(const element_context& context, const std::vector<target::FxElemVisuals>& converted, target::FxElemDef& result)
 		{
+			if (converted.size() < context.elem->visualCount)
+			{
+				ZONETOOL_WARNING("effect \"%s\": %zu of %u visuals of element %d are left out", context.effect->name, context.elem->visualCount - converted.size(),
+					context.elem->visualCount, context.index);
+			}
+
 			result.visualCount = static_cast<unsigned char>(converted.size());
 			if (converted.size() == 1)
 			{
@@ -342,7 +368,7 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			result.visuals.array = allocator.allocate_array<target::FxElemVisuals>(converted.size());
+			result.visuals.array = context.allocator.allocate_array<target::FxElemVisuals>(converted.size());
 			std::ranges::copy(converted, result.visuals.array);
 		}
 
@@ -377,7 +403,7 @@ namespace zonetool::t7::converter::h1::effects
 				result.elemType = target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			set_atlas(context.elem, result);
 			set_light(context, *look, result);
 			return true;
@@ -400,7 +426,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -422,7 +448,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -453,7 +479,7 @@ namespace zonetool::t7::converter::h1::effects
 				return false;
 			}
 
-			store_visuals(converted, result, context.allocator);
+			store_visuals(context, converted, result);
 			return true;
 		}
 
@@ -471,20 +497,15 @@ namespace zonetool::t7::converter::h1::effects
 			{
 				const auto& source = elem->visuals.markArray[i].materials;
 				auto& materials = result.visuals.markArray[i].materials;
-				const auto convert = [&](const Material* mark, const bool model) -> target::Material*
+				const auto* world_mark = source[0] && (!source[1] || !surface_shader::find(source[1])) ? source[0] : source[1]; // no mesh shader of its own
+				const auto convert = [&](const Material* mark, const std::string& name, const bool model)
 				{
-					if (!mark)
-					{
-						return nullptr;
-					}
-
-					const std::string_view source_name = mark->name;
-					const auto name = std::string(model ? "mc/" : "wc/").append(source_name.substr(source_name.find_last_of('/') + 1));
-					return name_reference<target::Material>(material::use(mark, name, model), context.allocator);
+					return mark ? name_reference<target::Material>(material::use(mark, name, model), context.allocator) : nullptr;
 				};
 
-				materials[0] = convert(source[0], true);
-				materials[1] = convert(source[0], false); // source[1] is a volume decal
+				const auto model_name = source[0] ? iw7::material::get_converted_name(source[0]) : "";
+				materials[0] = convert(source[0], model_name, true);
+				materials[1] = convert(world_mark, source[1] ? source[1]->name : "wc/" + model_name.substr(model_name.find_last_of('/') + 1), false);
 				materials[2] = materials[1];
 			}
 
@@ -516,10 +537,12 @@ namespace zonetool::t7::converter::h1::effects
 			trail->inds = context.allocator.allocate_array<unsigned short>(source->indCount);
 			std::copy_n(source->inds, source->indCount, trail->inds);
 			result.extended.trailDef = trail;
-			if (source->fadeInDist != 0.0f || source->fadeOutDist != 0.0f)
+			if (source->fadeInDist > 0.0f || source->fadeOutDist > 0.0f)
 			{
-				ZONETOOL_WARNING("effect \"%s\": trail %d fades over %g and %g units, the fades are not converted", context.effect->name, context.index,
-					source->fadeInDist, source->fadeOutDist);
+				constexpr auto no_fade = 1.0e4f;
+				const auto get_factor = [&](const float distance) { return distance > 0.0f ? static_cast<float>(source->repeatDist) / distance : no_fade; };
+				trail->headFadingFactor = get_factor(source->fadeOutDist); // the newest point (0x1414B0210, zfeather_l0s_flf_gtfo_tfa_fog)
+				trail->tailFadingFactor = get_factor(source->fadeInDist);
 			}
 		}
 
@@ -607,22 +630,11 @@ namespace zonetool::t7::converter::h1::effects
 				return;
 			}
 
-			const auto& range = context.elem->u.cloudDensityRange;
-			const auto count = std::min(range.base + range.amplitude / 2, 1024);
-			const std::pair<int, std::uint32_t> shapes[]
+			constexpr std::array shapes
 			{
-				{1024, target::FX_ELEM_CLOUD_SHAPE_CUBE}, // 1024 >> shape (0x14063A516)
-				{512, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE},
-				{256, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM},
-				{128, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL},
+				target::FX_ELEM_CLOUD_SHAPE_CUBE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_LARGE, target::FX_ELEM_CLOUD_SHAPE_SPHERE_MEDIUM, target::FX_ELEM_CLOUD_SHAPE_SPHERE_SMALL,
 			};
-
-			const auto& [particles, shape] = *std::ranges::min_element(shapes, {}, [&](const auto& other) { return std::abs(other.first - count); });
-			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shape);
-			if (particles != count)
-			{
-				ZONETOOL_WARNING("effect \"%s\": element %d is a cloud of %d particles, H1 draws %d", context.effect->name, context.index, count, particles);
-			}
+			result.flags = static_cast<target::FxElemDefFlags>(result.flags | shapes[material::get_cloud_size(context.elem).shape]);
 		}
 
 		void set_children(const element_context& context, target::FxElemDef& result)
@@ -654,7 +666,8 @@ namespace zonetool::t7::converter::h1::effects
 			}
 
 			auto sound = make_element(context, target::FX_ELEM_TYPE_SOUND, looping);
-			store_visuals(converted, sound, context.allocator);
+			sound.visualCount = 1;
+			sound.visuals.instance = converted.front();
 			result.push_back(sound);
 		}
 	}
@@ -716,6 +729,12 @@ namespace zonetool::t7::converter::h1::effects
 
 		if (!convert_visuals(context, converted))
 		{
+			if (elem->visualCount)
+			{
+				ZONETOOL_WARNING("effect \"%s\": element %d of type %u is not drawn, its %u visuals do not convert", context.effect->name, context.index,
+					static_cast<std::uint32_t>(elem->elemType), elem->visualCount);
+			}
+
 			if (!has_children(elem))
 			{
 				return result;

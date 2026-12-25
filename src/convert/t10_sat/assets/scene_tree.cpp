@@ -135,8 +135,9 @@ namespace zonetool::t10::converter::sat::scene_tree
 			for (auto i = 0u; i < parts.size(); i++)
 			{
 				node.links[i] = static_cast<unsigned int>((nodes.size() - index) * sizeof(target::SceneTreeNode) / sizeof(unsigned int));
-				set_slot(node, i, merge_bounds(parts[i]));
-				build_node(nodes, parts[i], first_item + static_cast<unsigned int>(parts[i].data() - items.data()));
+				const auto part = parts[parts.size() - 1 - i]; // last child has the first item (0x569FCB)
+				set_slot(node, i, merge_bounds(part));
+				build_node(nodes, part, first_item + static_cast<unsigned int>(part.data() - items.data()));
 			}
 			nodes[index] = node;
 		}

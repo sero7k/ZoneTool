@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "material.hpp"
+#include "decal_order.hpp"
 #include "techset.hpp"
 #include "shader_join/unlit_surface.hpp"
 #include "shader_join/uv_motion.hpp"
@@ -39,6 +40,7 @@ namespace zonetool::t7::converter::h1::material
 		};
 
 		constexpr auto resolved_normal = "resolvedNormal";
+		constexpr auto script_constants = "shaderConstantSetBuffer"; // mapshaderconstant of a BO3 script
 		constexpr auto exposed_glow = 0.25f; // a shader without relHDRExposure, as in t7_iw7
 
 		struct source_shader
@@ -64,6 +66,14 @@ namespace zonetool::t7::converter::h1::material
 			bool forward;
 			bool layered;
 			bool multiplies;
+			bool bends_normal;
+			int digit;
+		};
+
+		struct scene_weather
+		{
+			std::array<std::array<float, 4>, 5> rows; // CoreWeatherConsts
+			std::array<MaterialTextureDef, 6> textures;
 		};
 
 		struct texture_input
@@ -74,15 +84,34 @@ namespace zonetool::t7::converter::h1::material
 
 		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
+		std::map<std::tuple<const GfxImage*, std::uint32_t, std::uint32_t>, std::optional<std::string>> reversed_images;
 		std::map<std::string, std::uint32_t> failures;
 		auto scene_glow = false;
 		std::map<std::string, std::uint32_t> other_shaders;
-		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
+		auto has_map_probes = false;
+		std::optional<scene_weather> weather;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
+		std::uint32_t bending_decals;
 		std::unordered_map<std::string, bool> dumped_materials;
 		std::optional<weapon_values> shader_values;
 		auto takes_camo_pattern = false;
+		auto over_gun = false;
+
+		enum texture_hash : std::uint32_t
+		{
+			t7_color_map = 0xA0AB1041,
+			t7_normal_map = 0x59D30D0F,
+			t7_camo_base_normal = 0xC0F0BF5F,
+			t7_camo_base_gloss = 0x1B768248,
+			t7_camo_mask = 0x77151208,
+			h1_normal_map = 0x59D30D0F,
+			h1_specular_map = 0x34ECCCB3,
+			h1_occlusion_map = 0x6001F931,
+			h1_camo_mask = 0xBAE31156,
+			h1_camo_color = 0x27568B1F,
+			h1_camo_normal = 0x5A7D8971,
+		};
 
 		std::uint32_t hash_name(const std::string_view name)
 		{
@@ -93,6 +122,47 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			return hash;
+		}
+
+		bool is_camo_pattern(const texture_input& texture)
+		{
+			return takes_camo_pattern && texture.def && texture.def->nameHash == hash_name("colorMap");
+		}
+
+		std::uint32_t get_texture_hash(const texture_input& texture)
+		{
+			if (is_camo_pattern(texture))
+			{
+				return hash_name("decalColorMap1"); // the camo row of H1 replaces it
+			}
+
+			const auto hash = texture.def ? texture.def->nameHash : hash_name(texture.name);
+			if (!over_gun)
+			{
+				return hash;
+			}
+
+			const auto flags = static_cast<std::uint32_t>(shader_values->at(15));
+			switch (hash)
+			{
+			case t7_color_map:
+				return h1_camo_color;
+			case t7_normal_map:
+				return h1_camo_normal;
+			case t7_camo_mask:
+				return h1_camo_mask;
+			case t7_camo_base_normal:
+				return flags & WEAPON_CAMO_BASE_NORMAL ? h1_normal_map : hash;
+			case t7_camo_base_gloss:
+				return flags & WEAPON_CAMO_BASE_GLOSS ? h1_specular_map : hash;
+			default:
+				return hash;
+			}
+		}
+
+		bool is_gun_texture(const std::uint32_t hash)
+		{
+			return over_gun && (hash == h1_normal_map || hash == h1_specular_map || hash == h1_camo_mask);
 		}
 
 		const source_shader& get_shader(const MaterialPixelShader* shader)
@@ -269,7 +339,61 @@ namespace zonetool::t7::converter::h1::material
 			return "t7_" + name;
 		}
 
-		std::optional<std::string> convert_image(const GfxImage* image)
+		struct atlas_size
+		{
+			std::uint32_t columns;
+			std::uint32_t rows;
+		};
+
+		std::size_t count_whole_levels(const DirectX::ScratchImage& levels, const atlas_size& atlas) // levels with whole blocks in each frame
+		{
+			const auto block = DirectX::IsCompressed(levels.GetMetadata().format) ? 4u : 1u;
+			std::size_t count = 0;
+			while (count < levels.GetImageCount())
+			{
+				const auto& image = levels.GetImages()[count];
+				if (image.width % (atlas.columns * block) || image.height % (atlas.rows * block))
+				{
+					break;
+				}
+				count++;
+			}
+
+			return count;
+		}
+
+		DirectX::ScratchImage reverse_frames(const DirectX::ScratchImage& levels, const atlas_size& atlas) // BO3 plays frame count - 1 - i (0x1414B4D30)
+		{
+			const auto& format = levels.GetMetadata();
+			const auto count = count_whole_levels(levels, atlas);
+			DirectX::ScratchImage result;
+			if (!count || FAILED(result.Initialize2D(format.format, format.width, format.height, 1, count, DirectX::CP_FLAGS_NONE)))
+			{
+				return {};
+			}
+
+			for (auto level = 0u; level < count; level++)
+			{
+				const auto& from = levels.GetImages()[level];
+				const auto& to = result.GetImages()[level];
+				const auto lines = DirectX::ComputeScanlines(format.format, from.height);
+				const auto frame_lines = lines / atlas.rows;
+				const auto frame_bytes = from.rowPitch / atlas.columns;
+				for (auto line = 0u; line < lines; line++)
+				{
+					const auto row = atlas.rows - 1 - line / frame_lines;
+					const auto* source = from.pixels + (row * frame_lines + line % frame_lines) * from.rowPitch;
+					for (auto column = 0u; column < atlas.columns; column++)
+					{
+						std::memcpy(to.pixels + line * to.rowPitch + column * frame_bytes, source + (atlas.columns - 1 - column) * frame_bytes, frame_bytes);
+					}
+				}
+			}
+
+			return result;
+		}
+
+		std::optional<std::string> convert_image(const GfxImage* image, const std::optional<atlas_size>& reversed = {})
 		{
 			namespace source_image = zonetool::t7::converter::iw7::gfximage;
 
@@ -296,7 +420,19 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			std::memcpy(levels.GetPixels(), pixels.data.data(), pixels.data.size());
-			const auto name = get_image_name(image);
+			auto name = get_image_name(image);
+			if (reversed)
+			{
+				levels = reverse_frames(levels, *reversed);
+				if (!levels.GetImageCount())
+				{
+					ZONETOOL_WARNING("Image \"%s\" (%ux%u) has no whole frames of a %ux%u atlas, its effect plays forwards", image->name, pixels.width, pixels.height,
+						reversed->columns, reversed->rows);
+					return {};
+				}
+				name += std::format("_rev{}x{}", reversed->columns, reversed->rows);
+			}
+
 			return stage::gfximage::write(name, levels, target::TS_2D) ? std::optional(name) : std::nullopt;
 		}
 
@@ -480,7 +616,7 @@ namespace zonetool::t7::converter::h1::material
 			float value;
 		};
 
-		std::map<std::pair<std::uint32_t, std::uint32_t>, float> get_fixed_constants(const source_shader& shader)
+		std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> get_fixed_constants(const source_shader& shader)
 		{
 			constexpr auto unlit_constants = std::to_array<fixed_constant>(
 			{
@@ -503,7 +639,7 @@ namespace zonetool::t7::converter::h1::material
 				{"PerSceneConsts", "clothSecondaryTint", 1.0f},
 			});
 
-			std::map<std::pair<std::uint32_t, std::uint32_t>, float> result;
+			std::map<std::pair<std::uint32_t, std::uint32_t>, std::array<float, 4>> result;
 			for (const auto& constant : shader.unlit ? std::span<const fixed_constant>(unlit_constants) : std::span<const fixed_constant>(constants))
 			{
 				const auto* binding = shader.program->find_binding(constant.buffer, binding_buffer);
@@ -513,7 +649,12 @@ namespace zonetool::t7::converter::h1::material
 					const auto& variable = desc->variables[i];
 					for (auto offset = variable.offset; variable.name == constant.name && offset < variable.offset + variable.size; offset += sizeof(vec4_t))
 					{
-						result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}] = constant.value;
+						auto& row = result[{binding->bind_point, offset / static_cast<std::uint32_t>(sizeof(vec4_t))}];
+						row.fill(constant.value);
+						if (const auto index = (offset - variable.offset) / sizeof(vec4_t); weather && variable.name == "weather" && index < weather->rows.size())
+						{
+							row = weather->rows[index];
+						}
 					}
 				}
 			}
@@ -615,24 +756,14 @@ namespace zonetool::t7::converter::h1::material
 			result.adds_glow = blend.rgbDst == D3D11_BLEND_ONE;
 		}
 
+		bool writes(const GfxStateMap* state, const std::uint32_t render_target, const std::uint32_t components)
+		{
+			return !state || (state->blend[state->primitive.mrtBlending ? render_target : 0].writeMask & components);
+		}
+
 		bool writes_exposed_glow(const source_shader& shader)
 		{
 			return shader.unlit && !shader.program->find_binding("PerSceneConsts", binding_buffer);
-		}
-
-		bool is_camo_pattern(const texture_input& texture)
-		{
-			return takes_camo_pattern && texture.def && texture.def->nameHash == hash_name("colorMap");
-		}
-
-		std::uint32_t get_texture_hash(const texture_input& texture)
-		{
-			if (is_camo_pattern(texture))
-			{
-				return hash_name("decalColorMap1"); // the camo row of H1 replaces it
-			}
-
-			return texture.def ? texture.def->nameHash : hash_name(texture.name);
 		}
 
 		techset::surface make_surface(const Material* asset, const source_shader& shader, const std::map<std::uint32_t, texture_input>& textures, const draw& draw, const bool model)
@@ -642,6 +773,12 @@ namespace zonetool::t7::converter::h1::material
 			result.targets = draw.targets;
 			result.decal = draw.decal;
 			result.multiplies = draw.multiplies;
+			const auto* state = asset->techniqueSet->techniques[draw.technique]->stateMap;
+			result.writes_gloss = !draw.decal || writes(state, 1, D3D11_COLOR_WRITE_ENABLE_BLUE);
+			result.writes_specular = !draw.decal || writes(state, 2, D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN);
+			result.writes_occlusion = writes(state, 2, D3D11_COLOR_WRITE_ENABLE_BLUE);
+			result.bends_normal = draw.bends_normal;
+			result.map_probes = has_map_probes;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
 			result.emission = shader.emission;
@@ -673,7 +810,13 @@ namespace zonetool::t7::converter::h1::material
 			{
 				result.code_constants.emplace_back(0, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_HDR_STAGE_PARMS));
 			}
-			for (const auto* buffer : {"modelInstanceBuffer", "shaderConstantSetBuffer"}) // no colour customization
+			if (result.map_probes && std::ranges::none_of(result.code_constants, [](const techset::code_constant& constant) { return constant.index == target::CONST_SRC_CODE_EYEOFFSET; }))
+			{
+				constexpr auto no_slot = std::numeric_limits<std::uint32_t>::max();
+				result.code_constants.emplace_back(no_slot, 0, static_cast<std::uint16_t>(target::CONST_SRC_CODE_EYEOFFSET));
+			}
+
+			for (const auto* buffer : {"modelInstanceBuffer", script_constants}) // no colour customization
 			{
 				if (const auto* binding = shader.program->find_binding(buffer, binding_structured))
 				{
@@ -681,18 +824,29 @@ namespace zonetool::t7::converter::h1::material
 				}
 			}
 
-			if (const auto* binding = shader_values ? shader.program->find_binding("shaderConstantSetBuffer", binding_structured) : nullptr)
+			if (const auto* binding = draw.digit ? shader.program->find_binding(script_constants, binding_structured) : nullptr)
+			{
+				result.script_value.emplace(binding->bind_point, static_cast<float>(draw.digit));
+			}
+
+			if (const auto* binding = shader_values ? shader.program->find_binding(script_constants, binding_structured) : nullptr)
 			{
 				result.zero_buffers.erase(binding->bind_point);
 				result.weapon_buffer = binding->bind_point;
 			}
 
+			result.over_gun = over_gun;
+			std::optional<std::uint32_t> gun_mask;
 			auto key = shader.bytecode;
 			for (const auto& [slot, texture] : textures)
 			{
 				const auto hash = get_texture_hash(texture);
 				result.textures.emplace_back(slot, hash);
-				if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
+				if (is_gun_texture(hash))
+				{
+					(hash == h1_normal_map ? result.gun_normal : hash == h1_specular_map ? result.gun_gloss : gun_mask) = slot;
+				}
+				else if (texture.def && texture.def->image && is_srgb(static_cast<DXGI_FORMAT>(texture.def->image->format)))
 				{
 					result.srgb_textures.insert(slot);
 				}
@@ -703,9 +857,24 @@ namespace zonetool::t7::converter::h1::material
 			key += result.weapon_buffer ? "w" : "";
 			key += result.alpha_scales_glow ? "s" : "";
 			key += result.adds_glow ? "a" : "";
+			key += result.multiplies ? "x" : "";
+			key += result.writes_occlusion ? "" : "k";
+			key += result.writes_gloss ? "" : "g";
+			key += result.writes_specular ? "" : "r";
+			key += result.map_probes ? "p" : "";
+			key += result.bends_normal ? "N" : "";
+			key += draw.digit ? std::format("n{}", draw.digit) : "";
 			key += result.specular_boost ? "p" : "";
-			key += result.scene_glow ? "g" : "";
-			key += result.multiplies ? "m" : "";
+			key += result.scene_glow ? "e" : "";
+			key += result.over_gun ? "u" : "";
+			for (const auto& [address, row] : result.fixed_constants)
+			{
+				const auto is_default = std::ranges::all_of(row, [&](const float value) { return value == row[0]; });
+				if (!is_default && reads_constant(*shader.program, address.first, address.second))
+				{
+					key += std::format("c{}:{},{},{},{}", address.second, row[0], row[1], row[2], row[3]);
+				}
+			}
 			result.hash = utils::cryptography::crc32::compute(reinterpret_cast<const std::uint8_t*>(key.data()), key.size());
 			return result;
 		}
@@ -782,13 +951,14 @@ namespace zonetool::t7::converter::h1::material
 						const auto end = techset.stock->textureTable + techset.stock->textureCount;
 						const auto stock = std::find_if(techset.stock->textureTable, end, [&](const target::MaterialTextureDef& def) { return def.nameHash == arg.u.nameHash; });
 						target::MaterialTextureDef texture{};
+						texture.samplerState = get_sampler_state(0);
 						if (stock != end)
 						{
 							texture = *stock;
 						}
 						texture.nameHash = arg.u.nameHash;
 						texture.u.image = allocator.allocate<target::GfxImage>();
-						const auto image = get_default_image(stock == end ? nullptr : stock);
+						const auto image = over_gun && arg.u.nameHash == h1_occlusion_map ? "$white" : get_default_image(stock == end ? nullptr : stock);
 						texture.u.image->name = allocator.duplicate_string(image);
 						stage::add_csv_row("image", image, true);
 						textures.emplace(arg.u.nameHash, texture);
@@ -805,6 +975,11 @@ namespace zonetool::t7::converter::h1::material
 			{
 				target::MaterialTextureDef texture{};
 				texture.nameHash = get_texture_hash(input);
+				if (is_gun_texture(texture.nameHash))
+				{
+					continue;
+				}
+
 				texture.nameStart = input.name.front();
 				texture.nameEnd = input.name.back();
 				texture.semantic = target::TS_2D;
@@ -859,21 +1034,21 @@ namespace zonetool::t7::converter::h1::material
 			material->constantBufferCount = static_cast<unsigned char>(count);
 		}
 
-		std::uint32_t get_polygon_offset(const Material* asset, const GfxStateMap* state, const draw& draw)
+		std::uint32_t get_polygon_offset(const Material* asset, const GfxStateMap* state)
 		{
 			if (std::string_view(asset->name).starts_with("vd/"))
 			{
 				return target::GFXS1_POLYGON_OFFSET_2; // its triangles lie on the surface below
 			}
 
-			const auto offset = draw.decal && state ? static_cast<std::uint32_t>(state->primitive.polygonOffset) : 0u;
+			const auto offset = state ? static_cast<std::uint32_t>(state->primitive.polygonOffset) : 0u;
 			return std::min(offset << target::GFXS1_POLYGON_OFFSET_SHIFT, static_cast<std::uint32_t>(target::GFXS1_POLYGON_OFFSET_2));
 		}
 
 		void write_primitive_state(const Material* asset, const draw& draw, target::Material* material, utils::memory::allocator& allocator)
 		{
 			const auto* state = asset->techniqueSet->techniques[draw.technique]->stateMap;
-			const auto offset = get_polygon_offset(asset, state, draw);
+			const auto offset = get_polygon_offset(asset, state);
 			const auto two_sided = state && state->primitive.cullMode == 0;
 			if (!offset && !two_sided)
 			{
@@ -889,7 +1064,7 @@ namespace zonetool::t7::converter::h1::material
 					auto& bits = states[i].loadBits[target::GFXS_RAWBITS_CULL_INDEX];
 					bits = (bits & ~target::GFXS0_CULL_MASK) | target::GFXS0_CULL_NONE;
 				}
-				if (offset)
+				if (offset && (states[i].loadBits[1] & target::GFXS1_POLYGON_OFFSET_MASK) != target::GFXS1_POLYGON_OFFSET_SHADOWMAP)
 				{
 					states[i].loadBits[1] = (states[i].loadBits[1] & ~target::GFXS1_POLYGON_OFFSET_MASK) | offset;
 					states[i].rasterizerState = static_cast<unsigned char>((states[i].rasterizerState & ~target::RASTERIZER_STATE_POLYGON_OFFSET_MASK) | (offset >> 2));
@@ -903,18 +1078,19 @@ namespace zonetool::t7::converter::h1::material
 			}
 		}
 
-		std::uint8_t get_decal_sort_key(const std::uint8_t layer)
+		void write_scaling_blend(const target::Material& material, const techset::converted& techset, const std::string& name)
 		{
-			constexpr std::array<std::uint8_t, 10> keys
+			constexpr std::uint32_t scale = (target::GFXS_BLEND_ZERO << target::GFXS3_SRCBLEND_RGB_SHIFT) | (target::GFXS_BLEND_SRCCOLOR << target::GFXS3_DSTBLEND_RGB_SHIFT)
+				| (target::GFXS_BLENDOP_ADD << target::GFXS3_BLENDOP_RGB_SHIFT);
+			std::vector<stage::material::load_bits> states;
+			for (const auto& entry : std::span(material.stateBitsTable, material.stateBitsCount))
 			{
-				target::MTL_SORTKEY_DECAL_BOTTOM_1, target::MTL_SORTKEY_DECAL_BOTTOM_2, target::MTL_SORTKEY_DECAL_BOTTOM_3, target::MTL_SORTKEY_DECAL_STATIC,
-				target::MTL_SORTKEY_DECAL_MID_1, target::MTL_SORTKEY_DECAL_MID_2, target::MTL_SORTKEY_DECAL_MID_3,
-				target::MTL_SORTKEY_DECAL_TOP_1, target::MTL_SORTKEY_DECAL_TOP_2, target::MTL_SORTKEY_DECAL_TOP_3,
-			};
+				auto& state = states.emplace_back(std::to_array(entry.loadBits));
+				auto& blend = state[target::GFXS_RAWBITS_BLEND_INDEX];
+				blend = (blend & ~target::GFXS3_BLEND_RGB_MASK) | scale;
+			}
 
-			const auto rank = static_cast<std::size_t>(std::distance(decal_layers.begin(), decal_layers.lower_bound(layer)));
-			const auto index = decal_layers.size() <= keys.size() ? rank : rank * keys.size() / decal_layers.size();
-			return keys[std::min(index, keys.size() - 1)]; // an effect mark can have a lower layer than the map
+			stage::material::dump_statebits_map(techset.name, name, states);
 		}
 
 		void convert(const Material* asset, const std::string& name, const source_shader& shader, std::string constants, const draw& draw, const bool model)
@@ -954,28 +1130,39 @@ namespace zonetool::t7::converter::h1::material
 			material->info.name = allocator.duplicate_string(name);
 			material->info.surfaceTypeBits = static_cast<target::SurfaceTypeBits>(0);
 			material->techniqueSet = techset->techset;
-			if (draw.decal || draw.layered)
+			if (!over_gun && (draw.decal || draw.layered))
 			{
-				material->info.sortKey = get_decal_sort_key(asset->info.layerSortDecal);
+				material->info.sortKey = decal_order::get_sort_key(asset, name);
 			}
 			write_textures(asset, shader, textures, *techset, material, allocator);
 			write_constants(constants, *techset, material, allocator);
 			write_primitive_state(asset, draw, material, allocator);
 
 			techset::dump_material(material, *techset);
+			if (draw.bends_normal)
+			{
+				write_scaling_blend(*material, *techset, name);
+			}
 			stage::add_csv_row("techset", techset->name);
 			stage::add_csv_row("material", name);
 			converted_materials++;
 			darkening_decals += draw.multiplies ? 1 : 0;
+			bending_decals += draw.bends_normal ? 1 : 0;
 		}
 
 		std::optional<surface_shader::surface> find_surface(const Material* asset)
 		{
 			const auto surface = surface_shader::find(asset);
-			return surface ? surface : surface_shader::find_scatter_decal(asset);
+			if (surface)
+			{
+				return surface;
+			}
+
+			const auto normal_decal = surface_shader::find_normal_decal(asset);
+			return normal_decal ? normal_decal : surface_shader::find_scatter_decal(asset);
 		}
 
-		void write_invisible(const std::string& name)
+		void write_invisible(const std::string& name, const bool model)
 		{
 			target::MaterialTechniqueSet techset{};
 			techset.name = "t7_invisible";
@@ -984,7 +1171,7 @@ namespace zonetool::t7::converter::h1::material
 			target::Material material{};
 			material.info.name = name.data();
 			material.info.sortKey = target::MTL_SORTKEY_UNKNOWN38; // a key holds materials with a lit technique or without (1.15 0x693E70)
-			material.cameraRegion = target::CAMERA_REGION_NONE;
+			material.cameraRegion = model ? target::CAMERA_REGION_NOT_LISTED : target::CAMERA_REGION_NONE;
 			material.techniqueSet = &techset;
 			std::ranges::fill(material.stateBitsEntry, static_cast<unsigned char>(0xFF));
 			std::ranges::fill(material.constantBufferIndex, static_cast<unsigned char>(0xFF));
@@ -1003,7 +1190,7 @@ namespace zonetool::t7::converter::h1::material
 			const auto* stock = stock_techset ? zones.find_material(stock_name) : nullptr;
 			if (!stock)
 			{
-				write_invisible(name);
+				write_invisible(name, model);
 				return;
 			}
 
@@ -1023,7 +1210,7 @@ namespace zonetool::t7::converter::h1::material
 			return techset.substr(techset.find('/') + 1).starts_with("ui_3d");
 		}
 
-		bool convert(const Material* asset, const std::string& name, const bool model)
+		bool convert(const Material* asset, const std::string& name, const bool model, const int digit)
 		{
 			if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
 			{
@@ -1034,20 +1221,13 @@ namespace zonetool::t7::converter::h1::material
 			if (shows_menu(asset))
 			{
 				ZONETOOL_WARNING("Material \"%s\" shows a BO3 menu, H1 has no such surface", asset->name);
-				write_invisible(name);
-				return true;
-			}
-
-			if (surface_shader::writes_only_normal(asset))
-			{
-				ZONETOOL_WARNING("Material \"%s\" only bends the normal below it, H1 has no such decal", asset->name);
-				write_invisible(name);
+				write_invisible(name, model);
 				return true;
 			}
 
 			if (surface_shader::writes_only_stencil(asset))
 			{
-				write_invisible(name);
+				write_invisible(name, model);
 				return true;
 			}
 
@@ -1056,7 +1236,7 @@ namespace zonetool::t7::converter::h1::material
 				auto shader = get_shader(surface->shader);
 				auto constants = get_constants(asset, *surface);
 				add_uv_motion(asset, surface->technique, asset->techniqueSet->techniques[surface->technique]->drawMethods[0].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies}, model);
+				convert(asset, name, shader, std::move(constants), {surface->technique, surface->targets, surface->decal, false, false, surface->decal, surface->multiplies, (surface->targets & 3) == 2, digit}, model);
 				return true;
 			}
 
@@ -1070,7 +1250,7 @@ namespace zonetool::t7::converter::h1::material
 
 				std::string constants(get_own_constants(asset, lit->technique));
 				add_uv_motion(asset, lit->technique, asset->techniqueSet->techniques[lit->technique]->drawMethods[1].vertexShader, shader, constants);
-				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false}, model);
+				convert(asset, name, shader, std::move(constants), {lit->technique, 7, false, lit->blend || shader.reads_depth, true, lit->decal, false, false, digit}, model);
 				return true;
 			}
 
@@ -1083,22 +1263,19 @@ namespace zonetool::t7::converter::h1::material
 		scene_glow = true;
 	}
 
-	void add_decal_layer(const Material* asset)
+	bool is_decal(const Material* asset)
 	{
-		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN || surface_shader::writes_only_normal(asset))
+		if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
 		{
-			return;
+			return false;
 		}
 
 		const auto surface = find_surface(asset);
 		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
-		if ((surface && surface->decal) || (forward && forward->decal))
-		{
-			decal_layers[asset->info.layerSortDecal]++;
-		}
+		return (surface && surface->decal) || (forward && forward->decal);
 	}
 
-	bool dump(const Material* asset, const std::string& name, const bool model)
+	bool dump(const Material* asset, const std::string& name, const bool model, const int digit)
 	{
 		const auto [entry, is_new] = dumped_materials.emplace(name, false);
 		if (!is_new)
@@ -1109,13 +1286,21 @@ namespace zonetool::t7::converter::h1::material
 		const std::string techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "no techset";
 		try
 		{
-			if (convert(asset, name, model))
+			if (convert(asset, name, model, digit))
 			{
 				entry->second = true;
 				return true;
 			}
 
+			ZONETOOL_WARNING("Material \"%s\" (%s) has no surface or lit shader, it is not converted", asset->name, techset.data());
 			other_shaders[techset.substr(0, techset.find('#'))]++;
+			if (asset->techniqueSet && asset->techniqueSet->renderFlags & TECHSET_FLAG_DECAL)
+			{
+				ZONETOOL_WARNING("Material \"%s\" is a decal without color, H1 has no such decal", asset->name);
+				write_invisible(name, model);
+				entry->second = true;
+				return true;
+			}
 		}
 		catch (const std::exception& e)
 		{
@@ -1129,19 +1314,15 @@ namespace zonetool::t7::converter::h1::material
 
 	void finish()
 	{
-		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below", converted_materials, techset::count(), darkening_decals);
+		ZONETOOL_INFO("Materials: %u with their BO3 shader, %u techsets, %u decals that darken the color below, %u that bend its normal", converted_materials, techset::count(), darkening_decals, bending_decals);
 		for (const auto& [reason, count] : failures)
 		{
-			ZONETOOL_INFO("not converted x%u: %s", count, reason.data());
+			ZONETOOL_WARNING("not converted x%u: %s", count, reason.data());
 		}
 
-		for (const auto& [layer, count] : decal_layers)
-		{
-			ZONETOOL_INFO("BO3 decal layer %u x%u: sort key %u", layer, count, get_decal_sort_key(layer));
-		}
 		for (const auto& [techset, count] : other_shaders)
 		{
-			ZONETOOL_INFO("no surface shader x%u: %s", count, techset.data());
+			ZONETOOL_WARNING("no surface shader x%u: %s", count, techset.data());
 		}
 
 	}
@@ -1153,12 +1334,67 @@ namespace zonetool::t7::converter::h1::material
 		techset::clear();
 		shaders.clear();
 		images.clear();
+		reversed_images.clear();
 		failures.clear();
 		scene_glow = false;
 		other_shaders.clear();
-		decal_layers.clear();
 		converted_materials = 0;
 		darkening_decals = 0;
+		bending_decals = 0;
+		has_map_probes = false;
+		weather.reset();
+	}
+
+	void use_map_probes()
+	{
+		has_map_probes = true;
+	}
+
+	void use_weather(const GfxWorld* world)
+	{
+		const std::span volumes(world->weatherGrimeVolumes, world->weatherGrimeVolumeCount);
+		const auto count = std::ranges::count_if(volumes, &GfxWeatherGrimeVolume::enabled);
+		if (!count)
+		{
+			return;
+		}
+
+		if (count > 1)
+		{
+			ZONETOOL_WARNING("GfxWorld \"%s\" has %zu places with their own weather, H1 materials get the first one", world->name, static_cast<std::size_t>(count));
+		}
+
+		const auto& volume = *std::ranges::find_if(volumes, &GfxWeatherGrimeVolume::enabled);
+		const auto get_direction = [](const float pitch, const float yaw)
+		{
+			const auto up = DirectX::XMConvertToRadians(pitch);
+			const auto around = DirectX::XMConvertToRadians(yaw);
+			return std::array{std::cos(around) * std::cos(up), std::sin(around) * std::cos(up), std::sin(up)};
+		};
+		const auto first = get_direction(volume.weatherPitch, volume.weatherYaw);
+		const auto second = get_direction(volume.weatherPitch2, volume.weatherYaw2);
+		const auto wind = DirectX::XMConvertToRadians(volume.windDirection);
+		weather.emplace();
+		weather->rows = // 0x141CF0060
+		{{
+			{volume.rain, volume.windSpeed, std::sin(wind), std::cos(wind)},
+			{volume.weatherTiling, first[0], first[1], first[2]},
+			{second[0], second[1], second[2], 0.0f},
+			{volume.weatherTint[0], volume.weatherTint[1], volume.weatherTint[2], 0.0f},
+			{volume.weatherTint2[0], volume.weatherTint2[1], volume.weatherTint2[2], 0.0f},
+		}};
+
+		const auto add_texture = [&](const std::size_t index, const std::string_view name, GfxImage* image, const char* default_image) // 0x141CB7100
+		{
+			weather->textures[index].nameHash = hash_name(name);
+			weather->textures[index].image = image ? image : iw7::find_asset<GfxImage>(ASSET_TYPE_IMAGE, default_image);
+		};
+		add_texture(0, "gWeatherGlossMap", volume.weatherGlossMap, "$white");
+		add_texture(1, "gWeatherColorMap", volume.weatherColorMap, "$gray");
+		add_texture(2, "gWeatherNormalMap", volume.weatherNormalMap, "$identitynormalmap");
+		add_texture(3, "gWeatherGlossMap2", volume.weatherGlossMap2, "$white");
+		add_texture(4, "gWeatherColorMap2", volume.weatherColorMap2, "$gray");
+		add_texture(5, "gWeatherNormalMap2", volume.weatherNormalMap2, "$identitynormalmap");
 	}
 
 	const MaterialTextureDef* find_texture(const Material* asset, const std::string& name)
@@ -1175,6 +1411,12 @@ namespace zonetool::t7::converter::h1::material
 			return texture;
 		}
 
+		if (weather && name.starts_with("gWeather"))
+		{
+			const auto texture = std::ranges::find(weather->textures, hash_name(name), &MaterialTextureDef::nameHash);
+			return texture != weather->textures.end() && texture->image ? &*texture : nullptr;
+		}
+
 		return name.ends_with("Sampler") ? find(hash_name(name.substr(0, name.size() - 7))) : nullptr;
 	}
 
@@ -1186,6 +1428,22 @@ namespace zonetool::t7::converter::h1::material
 	std::string use_image(const GfxImage* image)
 	{
 		return convert_image(image).value_or("");
+	}
+
+	std::string use_reversed_image(const MaterialTextureDef* def, const std::uint32_t columns, const std::uint32_t rows)
+	{
+		if (!def || !def->image || !def->image->name || def->image->name[0] == ',')
+		{
+			return get_image(def);
+		}
+
+		const auto [entry, inserted] = reversed_images.try_emplace({def->image, columns, rows});
+		if (inserted)
+		{
+			entry->second = convert_image(def->image, atlas_size{columns, rows});
+		}
+
+		return entry->second ? *entry->second : get_image(def);
 	}
 
 	bool is_srgb_image(const MaterialTextureDef* def)
@@ -1206,15 +1464,48 @@ namespace zonetool::t7::converter::h1::material
 		return get_sampler_state(0);
 	}
 
-	std::string use(const Material* asset, const std::string& name, const bool model)
+	std::uint32_t count_digits(const Material* asset)
 	{
-		dump(asset, name, model);
+		const auto surface = find_surface(asset);
+		const auto forward = surface ? std::nullopt : surface_shader::find_forward(asset);
+		if (!surface && !forward)
+		{
+			return 0;
+		}
+
+		const auto& program = get_shader(surface ? surface->shader : forward->shader).program;
+		const auto* globals = program ? program->find_cbuffer("$Globals") : nullptr;
+		if (!globals || !program->find_binding(script_constants, binding_structured))
+		{
+			return 0;
+		}
+
+		const auto count = std::ranges::find(globals->variables, "numDigits", &shader_eval::cbuffer_variable::name);
+		const auto constants = surface ? get_constants(asset, *surface) : std::string(get_own_constants(asset, forward->technique));
+		std::uint32_t digits = 0;
+		if (count != globals->variables.end() && count->offset + sizeof(digits) <= constants.size())
+		{
+			std::memcpy(&digits, constants.data() + count->offset, sizeof(digits));
+		}
+
+		return digits;
+	}
+
+	std::string use(const Material* asset, const std::string& name, const bool model, const int digit)
+	{
+		dump(asset, name, model, digit);
 		return name;
+	}
+
+	void set_dumped(const std::string& name)
+	{
+		dumped_materials.emplace(name, true);
 	}
 
 	void use_invisible(const std::string& name)
 	{
-		write_invisible(name);
+		write_invisible(name, true);
+		set_dumped(name);
 	}
 
 	bool use_camo_pattern(const Material* asset, const std::string& name, const weapon_values& values)
@@ -1229,5 +1520,12 @@ namespace zonetool::t7::converter::h1::material
 		shader_values = values;
 		const auto _ = gsl::finally([] { shader_values.reset(); });
 		return dump(asset, name, true);
+	}
+
+	bool use_over_gun(const Material* asset, const std::string& name, const weapon_values& values)
+	{
+		over_gun = true;
+		const auto _ = gsl::finally([] { over_gun = false; });
+		return use_weapon(asset, name, values);
 	}
 }

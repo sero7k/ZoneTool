@@ -1,6 +1,8 @@
 #include <std_include.hpp>
 #include "techset_catalog.hpp"
 #include "material.hpp"
+#include "misc.hpp"
+#include "streamed_data.hpp"
 
 #include <io/filesystem.hpp>
 #include <io/game_files.hpp>
@@ -95,6 +97,11 @@ namespace zonetool::t10::converter::sat::techset_catalog
 			return std::format("{:016x}", techset);
 		}
 
+		std::string get_name_key(const std::uint64_t material, const unsigned int layer_count)
+		{
+			return std::format("n.{:016x}.{}", material, layer_count);
+		}
+
 		std::string get_features(const target::Material& material)
 		{
 			const auto global = find_constant(material, 0x08).value_or(material_constant{});
@@ -133,6 +140,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 				const auto techset = bare_hash(material->techniqueSet->name.value);
 				materials.emplace(bare_hash(material->name.value), techset);
 				result.features[techset][get_features(*material)]++;
+				result.techsets[get_name_key(bare_hash(material->name.value), material->layerCount)][techset]++;
 				for (const auto& key : get_keys(get_signature(*material)))
 				{
 					result.techsets[key][techset]++;
@@ -185,7 +193,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 
 		std::string get_cache_signature()
 		{
-			std::string result = "version 2\n";
+			std::string result = "version 3\n";
 			for (const auto& map : donor_maps)
 			{
 				result += map.name + get_file_signature(get_target_path(map.name));
@@ -303,13 +311,19 @@ namespace zonetool::t10::converter::sat::techset_catalog
 			return result;
 		}
 
+		bool has_ground_tint(const std::string& layout_key)
+		{
+			return std::stoul(layout_key.substr(18, 8), nullptr, 16) & 0x03C00000; // constants 0x46 to 0x49
+		}
+
 		const techset_counts* find_nearest(const std::string& key)
 		{
 			const techset_counts* result{};
 			auto best = std::numeric_limits<int>::max();
 			for (const auto& [candidate, techsets] : get_catalog().techsets)
 			{
-				if (candidate.size() != key.size() || !candidate.starts_with("5.") || candidate.back() != key.back())
+				if (candidate.size() != key.size() || !candidate.starts_with("5.") || candidate.back() != key.back()
+					|| (has_ground_tint(key) && !has_ground_tint(candidate)))
 				{
 					continue;
 				}
@@ -330,6 +344,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 			const auto signature = get_signature(converted);
 			const auto keys = get_keys(signature);
 			auto candidates = get_source_keys(source_techset, signature);
+			candidates.insert(candidates.begin(), get_name_key(bare_hash(source.name.value), converted.layerCount));
 			candidates.insert(candidates.end(), keys.begin(), keys.end());
 			candidates.emplace_back(get_source_key(source_techset));
 			for (const auto& key : candidates)
@@ -344,6 +359,36 @@ namespace zonetool::t10::converter::sat::techset_catalog
 			return find_nearest(keys.back());
 		}
 
+		std::array<unsigned int, 8> get_techset_layout(const std::uint64_t techset)
+		{
+			static const auto layouts = []
+			{
+				std::unordered_map<std::uint64_t, std::array<unsigned int, 8>> result;
+				for (const auto& [key, techsets] : get_catalog().techsets)
+				{
+					if (!key.starts_with("5."))
+					{
+						continue;
+					}
+
+					std::array<unsigned int, 8> layout{};
+					for (std::size_t i = 0; i < layout.size(); i++)
+					{
+						layout[i] = std::stoul(key.substr(2 + i * 8, 8), nullptr, 16);
+					}
+
+					for (const auto& [name, count] : techsets)
+					{
+						result.emplace(name, layout);
+					}
+				}
+
+				return result;
+			}();
+
+			return layouts.at(techset);
+		}
+
 		techset_features get_techset_features(const std::uint64_t techset)
 		{
 			const auto& features = get_catalog().features.at(techset);
@@ -352,6 +397,35 @@ namespace zonetool::t10::converter::sat::techset_catalog
 				static_cast<unsigned char>(std::stoul(fields.at(0))),
 				{static_cast<unsigned int>(std::stoul(fields.at(1))), static_cast<unsigned int>(std::stoul(fields.at(2)))},
 			};
+		}
+
+		bool dump_unmounted_shaders(const target::MaterialTechniqueSet& techset)
+		{
+			auto result = false;
+			for (std::size_t i = 0; i < target::get_technique_count(&techset); i++)
+			{
+				if (!techset.maskedTechniques[i])
+				{
+					continue;
+				}
+
+				for (const auto* shader : techset.maskedTechniques[i]->shaders)
+				{
+					if (!shader || shader->loadDef.flags & target::SHADER_LOAD_DEF_RESIDENT)
+					{
+						continue;
+					}
+
+					const auto key = target::load_def_stream_key(shader->loadDef);
+					const auto package = streamed_data::find_target_package(key);
+					if (std::ranges::find(misc::map_packages, package) == misc::map_packages.end())
+					{
+						result |= streamed_data::dump_entry(key);
+					}
+				}
+			}
+
+			return result;
 		}
 	}
 
@@ -365,7 +439,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 
 		const auto name = std::ranges::max_element(*techsets, {}, [](const auto& entry) { return entry.second; })->first;
 		used_techsets.emplace(name);
-		return techset{name, get_techset_features(name)};
+		return techset{name, get_techset_features(name), get_techset_layout(name)};
 	}
 
 	void dump_techsets(const std::string& zone_name)
@@ -380,6 +454,7 @@ namespace zonetool::t10::converter::sat::techset_catalog
 		}
 
 		std::string csv;
+		std::string region_csv;
 		for (const auto& [donor_zone, techsets] : zones)
 		{
 			const auto db = db_create();
@@ -396,7 +471,8 @@ namespace zonetool::t10::converter::sat::techset_catalog
 				if (techsets.contains(bare_hash(techset->name.value)))
 				{
 					target::technique_set::dump(techset);
-					csv += std::format("techset,{}\n", target::get_asset_name(target::ASSET_TYPE_TECHNIQUE_SET, techset));
+					auto& rows = dump_unmounted_shaders(*techset) ? region_csv : csv;
+					rows += std::format("techset,{}\n", target::get_asset_name(target::ASSET_TYPE_TECHNIQUE_SET, techset));
 				}
 			}
 		}
@@ -406,5 +482,13 @@ namespace zonetool::t10::converter::sat::techset_catalog
 		file.open("wb");
 		file.write(csv);
 		file.close();
+
+		if (!region_csv.empty())
+		{
+			filesystem::file region_file("region_techsets_" + zone_name + ".csv");
+			region_file.open("wb");
+			region_file.write(region_csv);
+			region_file.close();
+		}
 	}
 }

@@ -36,6 +36,27 @@ namespace zonetool::t7::converter::h1::comworld
 			return def.starts_with("cookie_flicker") ? light_group::flicker : def.starts_with("gobo_") ? light_group::projector : light_group::steady;
 		}
 
+		void report_dropped(const ComWorld* source)
+		{
+			const auto state = 1u << map::lighting_state();
+			auto off = 0u;
+			auto exploders = 0u;
+			auto others = 0u;
+			for (const auto& light : std::span(source->primaryLights, source->primaryLightCount))
+			{
+				if (get_group(light.config) == light_group::none)
+				{
+					(!(light.config.lightStateMask & state) ? off : light.config.exploderDisabled ? exploders : others)++;
+				}
+			}
+
+			if (off || exploders || others)
+			{
+				ZONETOOL_WARNING("comworld: %u lights left out: %u are off in lighting state %u, %u wait for a script exploder, %u have no color or no known type",
+					off + exploders + others, off, map::lighting_state(), exploders, others);
+			}
+		}
+
 		std::vector<unsigned int> select_lights(const ComWorld* source)
 		{
 			std::vector<unsigned int> selected;
@@ -125,7 +146,7 @@ namespace zonetool::t7::converter::h1::comworld
 			light.dir[2] = std::sin(pitch);
 			for (auto i = 0; i < 3; i++)
 			{
-				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale * map::sun_diffuse_brdf_balance;
+				light.color[i] = sun.color[i] * sun.intensity * map::bo3_light_scale;
 			}
 
 			return light;
@@ -156,12 +177,15 @@ namespace zonetool::t7::converter::h1::comworld
 			converted.name = bsp_name(source);
 			converted.light_remap.resize(source.com_world->primaryLightCount);
 
+			report_dropped(source.com_world);
 			const auto selected = select_lights(source.com_world);
 			converted.lights.resize(first_local_light + selected.size());
 			converted.lights[1] = comworld::convert_sun(source.gfx_world);
 			std::vector<const GfxConfig_Light*> configs;
 			std::vector<const iw7::light_cookies::slice*> cookies;
-			converted.image_brightness.assign(converted.lights.size(), 1.0f);
+			converted.projectors.assign(converted.lights.size(), nullptr);
+			converted.shapes.resize(converted.lights.size());
+			converted.gfx_world = source.gfx_world;
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
 				const auto& light = source.com_world->primaryLights[selected[i]];
@@ -172,7 +196,7 @@ namespace zonetool::t7::converter::h1::comworld
 				cookies.push_back(is_projected ? nullptr : cookie);
 				if (is_projected)
 				{
-					converted.image_brightness[first_local_light + i] = static_cast<float>(iw7::light_cookies::mean_luminance(*cookie));
+					converted.projectors[first_local_light + i] = &light;
 				}
 			}
 
@@ -180,10 +204,11 @@ namespace zonetool::t7::converter::h1::comworld
 			std::vector<light_shape::converted_light> lights(selected.size());
 			iw7::parallel_for(static_cast<std::uint32_t>(selected.size()), [&](const std::uint32_t i, std::uint32_t)
 			{
-				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i]);
+				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i], converted.projectors[first_local_light + i] != nullptr);
 			});
 
 			auto projectors = 0u;
+			std::vector<light_projector::shaped_light> shaped;
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
 				const auto& light = source.com_world->primaryLights[selected[i]];
@@ -194,7 +219,14 @@ namespace zonetool::t7::converter::h1::comworld
 				}
 
 				converted.lights[first_local_light + i] = lights[i].light;
+				if (lights[i].image)
+				{
+					converted.shapes[first_local_light + i] = std::move(lights[i].image);
+					shaped.emplace_back(&converted.lights[first_local_light + i], &*converted.shapes[first_local_light + i]);
+				}
 			}
+
+			light_projector::project_shapes(shaped);
 
 			converted.world.name = converted.name.data();
 			converted.world.isInUse = 1;
@@ -207,8 +239,8 @@ namespace zonetool::t7::converter::h1::comworld
 				add_env({static_cast<std::uint16_t>(i)});
 			}
 
-			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image", selected.size(),
-				source.com_world->primaryLightCount, map::lighting_state(), projectors);
+			ZONETOOL_INFO("comworld: %zu of %u lights are on in lighting state %u, %u project an image, %zu the shape of their cone", selected.size(),
+				source.com_world->primaryLightCount, map::lighting_state(), projectors, shaped.size());
 		}
 	}
 
@@ -255,9 +287,15 @@ namespace zonetool::t7::converter::h1::comworld
 		return converted.light_remap[source_light];
 	}
 
-	float get_image_brightness(const std::uint16_t light)
+	float get_image_level(const std::uint16_t light, const std::array<double, 3>& position)
 	{
-		return converted.image_brightness[light];
+		if (const auto& shape = converted.shapes[light])
+		{
+			return static_cast<float>(light_shape::get_level(*shape, position));
+		}
+
+		const auto* source = converted.projectors[light];
+		return source ? light_projector::get_level(converted.gfx_world, *source, position) : 1.0f;
 	}
 
 	void dump(const map_source& source)

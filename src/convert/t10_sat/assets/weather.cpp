@@ -66,6 +66,9 @@ namespace zonetool::t10::converter::sat::weather
 		std::memcpy(result.unknown28, asset->unknown28, sizeof(asset->unknown28));
 		result.numUnknown158 = asset->numUnknown110;
 		std::memcpy(result.unknown2E, asset->unknown2D, sizeof(asset->unknown2D));
+		result.cycleDuration = asset->cycleDuration;
+		result.unknown3C = asset->unknown38;
+		result.unknown40 = asset->unknown3C;
 		copy_field(result.curve, asset->curve);
 		copy_field(result.unknown58, asset->unknown50);
 		convert_grid(asset->grid, result.grid, allocator);

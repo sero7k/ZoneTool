@@ -194,6 +194,7 @@ namespace zonetool::t7::converter::h1::reticle
 		try
 		{
 			convert(find_material(asset), name);
+			material::set_dumped(name);
 		}
 		catch (const std::exception& e)
 		{

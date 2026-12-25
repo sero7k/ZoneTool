@@ -192,7 +192,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		return result;
 	}
 
-	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst, const play_area& area)
+	bool draws_as_surfaces(const GfxStaticModelDrawInst& inst)
 	{
 		if (inst.targetname || inst.sanim)
 		{
@@ -200,10 +200,17 @@ namespace zonetool::t7::converter::h1::gfxworld
 		}
 
 		const auto lods = stage::xmodel::lod_meshes(inst.model);
-		if (lods.empty() || (!inst.numPosedBones && !needs_surfaces(inst, lods)))
+		return !lods.empty() && (inst.numPosedBones || needs_surfaces(inst, lods));
+	}
+
+	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst, const play_area& area)
+	{
+		if (!draws_as_surfaces(inst))
 		{
 			return false;
 		}
+
+		const auto lods = stage::xmodel::lod_meshes(inst.model);
 
 		const auto& [mesh, materials] = find_nearest_lod(inst, lods, area);
 		const auto pose = inst.numPosedBones ? get_pose(inst, mesh) : std::vector<skin_matrix>{};
@@ -228,6 +235,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 
 			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
+			surface.decal_layer = materials[i]->info.layerSortDecal;
 			surface.casts_sun_shadow = !(inst.flags & STATIC_MODEL_CASTS_NO_SHADOW) && casts_shadow(materials[i]);
 			if (!surface.indices.empty())
 			{

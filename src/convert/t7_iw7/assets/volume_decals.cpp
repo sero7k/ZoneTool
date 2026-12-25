@@ -176,6 +176,7 @@ namespace zonetool::t7
 				box b{};
 				b.source = &decal;
 				b.out.material = material;
+				b.out.sort = static_cast<std::uint8_t>(decal.decalSort);
 				for (auto k = 0; k < 3; k++)
 				{
 					b.out.origin[k] = decal.localToWld[3][k];
