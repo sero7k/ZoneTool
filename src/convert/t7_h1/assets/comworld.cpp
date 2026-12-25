@@ -183,6 +183,7 @@ namespace zonetool::t7::converter::h1::comworld
 			converted.lights[1] = comworld::convert_sun(source.gfx_world);
 			std::vector<const GfxConfig_Light*> configs;
 			std::vector<const iw7::light_cookies::slice*> cookies;
+			std::vector<const iw7::light_cookies::slice*> still;
 			converted.projectors.assign(converted.lights.size(), nullptr);
 			converted.shapes.resize(converted.lights.size());
 			converted.gfx_world = source.gfx_world;
@@ -194,6 +195,7 @@ namespace zonetool::t7::converter::h1::comworld
 				const auto is_projected = light_projector::can_project(source.gfx_world, light);
 				configs.push_back(&light.config);
 				cookies.push_back(is_projected ? nullptr : cookie);
+				still.push_back(is_projected && light_projector::is_still(source.gfx_world, light) ? cookie : nullptr);
 				if (is_projected)
 				{
 					converted.projectors[first_local_light + i] = &light;
@@ -204,7 +206,17 @@ namespace zonetool::t7::converter::h1::comworld
 			std::vector<light_shape::converted_light> lights(selected.size());
 			iw7::parallel_for(static_cast<std::uint32_t>(selected.size()), [&](const std::uint32_t i, std::uint32_t)
 			{
-				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i], converted.projectors[first_local_light + i] != nullptr);
+				auto& projector = converted.projectors[first_local_light + i];
+				lights[i] = light_shape::convert(*configs[i], fitter, cookies[i], projector != nullptr);
+				if (projector && still[i])
+				{
+					auto whole = light_shape::convert(*configs[i], fitter, still[i], false);
+					if (whole.image && whole.error < lights[i].error) // cone and cookie in one image
+					{
+						lights[i] = std::move(whole);
+						projector = nullptr;
+					}
+				}
 			});
 
 			auto projectors = 0u;
@@ -212,7 +224,7 @@ namespace zonetool::t7::converter::h1::comworld
 			for (std::size_t i = 0; i < selected.size(); i++)
 			{
 				const auto& light = source.com_world->primaryLights[selected[i]];
-				if (light_projector::can_project(source.gfx_world, light))
+				if (converted.projectors[first_local_light + i])
 				{
 					light_projector::project(source.gfx_world, light, lights[i]);
 					projectors++;

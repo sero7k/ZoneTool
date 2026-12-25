@@ -10,6 +10,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 	{
 		namespace map = zonetool::t7::converter::iw7::map;
 		namespace light_fit = zonetool::t7::converter::iw7::light_fit;
+		namespace light_cookies = zonetool::t7::converter::iw7::light_cookies;
 
 		using light_fit::vec3;
 
@@ -336,7 +337,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		{
 			ray.depth = depth;
 			ray.distance_sq = depth * depth * dot(ray.direction, ray.direction);
-			ray.level = light_fit::level_in_air(source, add(image.origin, ray.direction, depth));
+			ray.level = light_fit::level_in_air(source, add(image.origin, ray.direction, depth), image.cookie);
 		}
 
 		std::array<double, 6> solve(std::array<std::array<double, 7>, 6> rows)
@@ -520,7 +521,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				const auto& direction = rays[texel].direction;
 				const auto size_sq = dot(direction, direction);
 				const sample s{.distance_sq = depth * depth * size_sq, .depth = depth, .cone_cos = 1.0 / std::sqrt(size_sq)};
-				const auto wanted = depth == rays[texel].depth ? rays[texel].level : light_fit::level_in_air(source, add(image.origin, direction, depth));
+				const auto wanted = depth == rays[texel].depth ? rays[texel].level : light_fit::level_in_air(source, add(image.origin, direction, depth), image.cookie);
 				return std::log2((ambient + light.power * image.levels[texel] * get_level(light, s, true)) / (ambient + wanted));
 			};
 			const auto is_step = [&](const std::uint32_t a, const std::uint32_t b)
@@ -566,14 +567,14 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		}
 
 		image_fit fit_image(const GfxConfig_Light& source, const projection& cone, const light_fit::fitter& fitter, const light_fit::light_receivers& receivers,
-			const double widest_cone)
+			const light_cookies::slice* cookie, const double widest_cone)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			const auto ambient = std::min(receivers.lit.level, 1.0);
 			image_fit best{.error = std::numeric_limits<double>::max()};
 			for (const auto& offset : receivers.offsets)
 			{
-				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1]};
+				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1], .cookie = cookie};
 				auto samples = make_samples(receivers, fitter.view_receivers(source, receivers, image.origin, true, near_plane));
 				auto furthest = 0.0;
 				for (std::size_t i = 0; i < samples.size(); i++)
@@ -703,12 +704,18 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		light.canUseShadowMap = is_spot && source.shadowQuality != SHADOW_QUALITY_NONE && source.shadowQuality != SHADOW_QUALITY_INVALID;
 		const auto receivers = fitter.find_receivers(source, cookie, brightness);
 		auto best = fit(source, fitter, receivers, light.canUseShadowMap, brightness);
+		if (light.canUseShadowMap && !receivers.samples.empty())
+		{
+			result.error = get_error_on_surfaces(source, fitter, receivers, best, nullptr);
+		}
+
 		if (light.canUseShadowMap && !is_projected && !receivers.samples.empty())
 		{
-			auto image = fit_image(source, result.cone, fitter, receivers, best.cos_outer);
-			if (!image.image.levels.empty()
-				&& get_error_on_surfaces(source, fitter, receivers, image.light, &image.image) < get_error_on_surfaces(source, fitter, receivers, best, nullptr))
+			auto image = fit_image(source, result.cone, fitter, receivers, cookie, best.cos_outer);
+			const auto error = image.image.levels.empty() ? result.error : get_error_on_surfaces(source, fitter, receivers, image.light, &image.image);
+			if (error < result.error)
 			{
+				result.error = error;
 				best = image.light;
 				result.image = std::move(image.image);
 			}

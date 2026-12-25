@@ -93,6 +93,23 @@ namespace zonetool::t7::converter::h1::comworld::light_projector
 			&& source.config.shadowQuality != SHADOW_QUALITY_INVALID && get_cookie(world, source);
 	}
 
+	bool is_still(const GfxWorld* world, const ComPrimaryLight& source)
+	{
+		constexpr auto largest_tint = 0.05f;
+		const auto& config = source.config;
+		const auto& texels = get_cookie(world, source)->rgba;
+		for (std::size_t i = 0; i + 3 < texels.size(); i += 4)
+		{
+			const auto [low, high] = std::minmax({texels[i], texels[i + 1], texels[i + 2]});
+			if (high - low > largest_tint)
+			{
+				return false;
+			}
+		}
+
+		return config.cookieRotation == 0.0f && config.cookieScroll[0] == 0.0f && config.cookieScroll[1] == 0.0f;
+	}
+
 	float get_level(const GfxWorld* world, const ComPrimaryLight& source, const std::array<double, 3>& position)
 	{
 		const auto& config = source.config;

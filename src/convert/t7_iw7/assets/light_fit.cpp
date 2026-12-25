@@ -573,9 +573,10 @@ namespace zonetool::t7
 				return light_cookies::luminance_at(cookie, u, v);
 			}
 
-			double level_in_air(const GfxConfig_Light& config, const vec3& p)
+			double level_in_air(const GfxConfig_Light& config, const vec3& p, const light_cookies::slice* cookie)
 			{
-				const auto light = make_light(config);
+				auto light = make_light(config);
+				light.cookie = cookie;
 				const auto to_light = sub(light.spot ? light.apex : nearest_on_tube(light, p), p);
 				return bo3_level(light, p, normalized(to_light), false);
 			}

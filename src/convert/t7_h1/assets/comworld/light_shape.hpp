@@ -44,6 +44,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		std::array<double, 3> right;
 		std::array<double, 3> up;
 		double tangent; // at the edge
+		const iw7::light_cookies::slice* cookie{}; // the levels hold it
 	};
 
 	struct converted_light
@@ -51,6 +52,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 		target::ComPrimaryLight light;
 		projection cone;
 		std::optional<shape_image> image;
+		double error{}; // on the surfaces
 		bool has_edges{}; // the image of its shape would, it keeps the round cone
 	};
 
