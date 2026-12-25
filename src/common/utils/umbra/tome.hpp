@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace utils::umbra
@@ -93,6 +94,10 @@ namespace utils::umbra
 	std::vector<std::uint32_t> read_user_ids(const unsigned char* data, std::size_t size);
 
 	bool add_user_ids(std::vector<unsigned char>& data, const std::vector<std::uint32_t>& user_ids, std::uint32_t host_user_id);
+
+	// Objects without an entry lose their IDs. always_visible goes to a new object in every cell, distance limits are removed.
+	bool replace_user_ids(std::vector<unsigned char>& data, const std::unordered_map<std::uint32_t, std::vector<std::uint32_t>>& user_ids,
+		const std::vector<std::uint32_t>& always_visible);
 
 	std::uint32_t max_user_ids_per_object(const unsigned char* data, std::size_t size);
 	bool is_tome_accepted_by_iw7(const unsigned char* data, std::size_t size, std::string& reason);

@@ -14,6 +14,7 @@ namespace zonetool::t7
 		struct projected
 		{
 			const Material* material = nullptr;
+			const GfxVolumeDecal* source = nullptr;
 			float origin[3]{};
 			float normal[3]{};
 			float tangent[3]{};
@@ -33,7 +34,6 @@ namespace zonetool::t7
 		struct box
 		{
 			projected out;
-			const GfxVolumeDecal* source = nullptr;
 			float mins[3]{};
 			float maxs[3]{};
 			std::array<std::vector<double>, 3> cuts;

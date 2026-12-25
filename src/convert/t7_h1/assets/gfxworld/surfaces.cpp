@@ -256,6 +256,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			surface.material = material->name;
 			surface.source_material = material;
 			surface.decal_layer = decal.layer;
+			surface.source_decals.emplace_back(static_cast<unsigned int>(decal.source - world->volumeDecals));
 			add_decal(surface, decal);
 		}
 

@@ -133,8 +133,9 @@ namespace zonetool::t7::converter::h1::gfxworld
 		return !lods.empty() && (inst.numPosedBones || needs_surfaces(inst, lods));
 	}
 
-	bool add_model_surfaces(world_build& build, const GfxStaticModelDrawInst& inst)
+	bool add_model_surfaces(world_build& build, const unsigned int instance)
 	{
+		const auto& inst = build.source.gfx_world->dpvs.smodelDrawInsts[instance];
 		if (!draws_as_surfaces(inst))
 		{
 			return false;
@@ -165,6 +166,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 			surface.material = material::use(materials[i], get_world_material_name(materials[i]), false);
 			surface.source_material = materials[i];
 			surface.decal_layer = materials[i]->info.layerSortDecal;
+			surface.source_model = instance;
 			surface.casts_sun_shadow = !(inst.flags & STATIC_MODEL_CASTS_NO_SHADOW) && casts_shadow(materials[i]);
 			if (!surface.indices.empty())
 			{
