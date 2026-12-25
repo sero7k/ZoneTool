@@ -34,6 +34,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::optional<std::uint32_t> water_depth; // image slot of the H1 scene depth
 		std::map<std::pair<std::uint32_t, std::uint32_t>, float> fixed_constants;
 		std::set<std::uint32_t> zero_buffers;
+		std::optional<std::pair<std::uint32_t, float>> script_value;
 		std::vector<code_constant> code_constants;
 		std::uint32_t targets;
 		bool decal;

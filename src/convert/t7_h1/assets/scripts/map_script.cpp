@@ -519,6 +519,11 @@ set_water_speed( slow )
 			script += std::format("    maps\\mp\\{}_destructibles::main();\n", map);
 		}
 
+		if (features.events)
+		{
+			script += std::format("    maps\\mp\\{}_events::main();\n", map);
+		}
+
 		if (features.rotating_objects)
 		{
 			script += make_threads("rotating_object", "rotate_object()");

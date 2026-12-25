@@ -31,6 +31,11 @@ namespace zonetool::t7::converter::h1::xmodel
 		std::unordered_map<std::string, std::string> names;
 		std::uint32_t converted_models;
 
+		std::string digit_suffix(const int digit)
+		{
+			return digit ? std::format("_digit_{}", digit) : "";
+		}
+
 		template <typename T>
 		T* make_stub(const std::string& name, utils::memory::allocator& allocator)
 		{
@@ -124,7 +129,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			return static_cast<int>(lod == lods.end() ? lods.size() - 1 : std::distance(lods.begin(), lod));
 		}
 
-		void convert_surfaces(const std::vector<model_lod>& lods, const std::string& suffix, target::XModel* new_asset, utils::memory::allocator& allocator)
+		void convert_surfaces(const std::vector<model_lod>& lods, const std::string& suffix, const int digit, target::XModel* new_asset, utils::memory::allocator& allocator)
 		{
 			std::vector<target::Material*> materials;
 			std::vector<unsigned short> mip_radii;
@@ -151,10 +156,15 @@ namespace zonetool::t7::converter::h1::xmodel
 
 				for (auto j = 0u; j < lod.materials.size(); j++)
 				{
-					const auto material_name = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					auto material_name = stage::material::get_converted_name(const_cast<Material*>(lod.materials[j]));
+					if (digit && material::count_digits(lod.materials[j]))
+					{
+						material_name += digit_suffix(digit);
+					}
+
 					if (!material_name.empty() && has_module("materials"))
 					{
-						material::use(lod.materials[j], material_name, true);
+						material::use(lod.materials[j], material_name, true, digit);
 					}
 
 					materials.emplace_back(make_stub<target::Material>(material_name.empty() ? "$default" : material_name, allocator));
@@ -170,7 +180,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			std::ranges::copy(mip_radii, new_asset->invHighMipRadius);
 		}
 
-		void convert(const XModel* asset, const std::string& name, const float mesh_scale)
+		void convert(const XModel* asset, const std::string& name, const float mesh_scale, const int digit)
 		{
 			utils::memory::allocator allocator;
 			const auto bones = skeleton::map_bones(asset);
@@ -180,7 +190,7 @@ namespace zonetool::t7::converter::h1::xmodel
 			new_asset->name = name.data();
 			new_asset->scale = 1.0f;
 			skeleton::convert(asset, bones, new_asset, allocator);
-			convert_surfaces(lods, bones.empty() && mesh_scale == 1.0f ? "" : "_" + name, new_asset, allocator);
+			convert_surfaces(lods, bones.empty() && mesh_scale == 1.0f ? "" : "_" + name, digit, new_asset, allocator);
 
 			const auto is_skinned = std::ranges::any_of(lods, stage::xmodel_mesh::skinned, &model_lod::mesh);
 			new_asset->lodRampType = is_skinned ? target::XMODEL_LOD_RAMP_SKINNED : target::XMODEL_LOD_RAMP_RIGID;
@@ -226,14 +236,14 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 	}
 
-	std::string use(const XModel* asset, const float mesh_scale)
+	std::string use(const XModel* asset, const float mesh_scale, const int digit)
 	{
 		if (!asset || !asset->name)
 		{
 			return {};
 		}
 
-		const auto name = stage::xmodel::iw7_name(asset->name);
+		const auto name = stage::xmodel::iw7_name(asset->name) + digit_suffix(digit);
 		const auto [entry, inserted] = names.try_emplace(name, name);
 		if (!inserted || !has_module("models"))
 		{
@@ -248,7 +258,7 @@ namespace zonetool::t7::converter::h1::xmodel
 				throw std::runtime_error("its zone is not loaded");
 			}
 
-			convert(model, name, mesh_scale);
+			convert(model, name, mesh_scale, digit);
 		}
 		catch (const std::exception& e)
 		{
@@ -257,6 +267,25 @@ namespace zonetool::t7::converter::h1::xmodel
 		}
 
 		return entry->second;
+	}
+
+	std::vector<std::string> use_digits(const XModel* asset)
+	{
+		const auto* model = asset ? find_model(asset) : nullptr;
+		if (!model)
+		{
+			return {};
+		}
+
+		const auto lods = stage::xmodel::lod_meshes(model);
+		const auto shows_digit = !lods.empty() && std::ranges::any_of(lods.front().second, [](const Material* material) { return material::count_digits(material) == 1; });
+		std::vector<std::string> result;
+		for (auto digit = 0; shows_digit && digit < 10; digit++)
+		{
+			result.push_back(use(model, 1.0f, digit));
+		}
+
+		return result;
 	}
 
 	void finish(const map_source& source)

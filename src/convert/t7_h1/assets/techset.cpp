@@ -209,6 +209,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.scene_position = this->source_.water_depth.has_value();
 				this->options_.fixed_constants = this->source_.fixed_constants;
 				this->options_.zero_buffers = this->source_.zero_buffers;
+				this->options_.script_value = this->source_.script_value;
 				this->options_.targets = this->source_.targets;
 				this->options_.decal = this->source_.decal;
 				this->options_.multiplies = this->source_.multiplies;

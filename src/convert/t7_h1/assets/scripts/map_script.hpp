@@ -19,6 +19,7 @@ namespace zonetool::t7::converter::h1::scripts::map_script
 		bool out_of_bounds;
 		bool rotating_objects;
 		bool destructibles;
+		bool events; // of the BO3 map script
 		bool water;
 	};
 

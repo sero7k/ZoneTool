@@ -280,6 +280,7 @@ namespace zonetool::convert::t7_h1
 			target::mapents::clear();
 			target::material::clear();
 			target::siege_props::clear();
+			target::scripts::clear();
 			target::sound::clear();
 			target::world_light::clear();
 			target::xanim::clear();

@@ -30,23 +30,26 @@ make_part( model, tag )
     return part;
 }
 
-add_piece( parent, health, bullet_scale, explosive_scale )
+add_piece( parent, parent_share, health, bullet_scale, explosive_scale, melee_scale )
 {
     piece = spawnstruct();
     piece.parent = parent;
+    piece.parent_share = parent_share;
     piece.health = health;
     piece.bullet_scale = bullet_scale;
     piece.explosive_scale = explosive_scale;
+    piece.melee_scale = melee_scale;
     piece.stages = [];
     self.pieces[self.pieces.size] = piece;
     return piece;
 }
 
-add_stage( bones, end_health, effect, effect_tag, effect_sound, effect_time, sound, loop_sound, event )
+add_stage( bones, end_health, flags, effect, effect_tag, effect_sound, effect_time, sound, loop_sound, event )
 {
     stage = spawnstruct();
     stage.bones = strtok( bones, " " );
     stage.end_health = end_health;
+    stage.flags = flags;
     stage.effect = effect;
     stage.effect_tag = effect_tag;
     stage.effect_sound = effect_sound;
@@ -90,7 +93,7 @@ watch_damage()
 
     for (;;)
     {
-        self waittill( "damage", amount, attacker, direction, point, type, model, tag );
+        self waittill( "damage", amount, attacker, direction, point, type, model, tag, part );
 
         if ( !isdefined( amount ) || amount <= 0 )
             continue;
@@ -98,20 +101,23 @@ watch_damage()
         if ( isdefined( type ) && ( issubstr( type, "SPLASH" ) || issubstr( type, "EXPLOSIVE" ) ) )
         {
             for ( i = 0; i < self.destructible_def.pieces.size; i++ )
-                self damage_piece( i, amount * self.destructible_def.pieces[i].explosive_scale, attacker, direction, point );
+            {
+                if ( self.destructible_def.pieces[i].parent_share != 1 )
+                    self damage_piece( i, amount * self.destructible_def.pieces[i].explosive_scale, attacker, direction, point, -1, 1 );
+            }
 
             continue;
         }
 
         hit = 0;
 
-        if ( isdefined( tag ) && tag != "" )
-            hit = self find_piece( tolower( tag ) );
+        if ( isdefined( part ) && part != "" )
+            hit = self find_piece( tolower( part ) );
 
-        if ( hit != 0 )
-            self damage_piece( hit, amount * self.destructible_def.pieces[hit].bullet_scale, attacker, direction, point );
-
-        self damage_piece( 0, amount * self.destructible_def.pieces[0].bullet_scale, attacker, direction, point );
+        if ( isdefined( type ) && issubstr( type, "MELEE" ) )
+            self damage_piece( hit, amount * self.destructible_def.pieces[hit].melee_scale, attacker, direction, point, -1, 0 );
+        else
+            self damage_piece( hit, amount * self.destructible_def.pieces[hit].bullet_scale, attacker, direction, point, -1, 0 );
     }
 }
 
@@ -134,9 +140,14 @@ find_piece( tag )
     return 0;
 }
 
-damage_piece( index, amount, attacker, direction, point )
+damage_piece( index, amount, attacker, direction, point, from, explosive )
 {
     piece = self.destructible_def.pieces[index];
+    first = piece.stages[self.piece_stage[index]];
+
+    if ( isdefined( first ) && first.flags & 1 && !explosive )
+        return;
+
     self.piece_health[index] -= amount;
 
     while ( isdefined( piece.stages[self.piece_stage[index]] ) )
@@ -144,11 +155,22 @@ damage_piece( index, amount, attacker, direction, point )
         stage = piece.stages[self.piece_stage[index]];
 
         if ( self.piece_health[index] > stage.end_health )
-            return;
+            break;
 
         self.piece_stage[index]++;
         self end_stage( index, stage, piece.stages[self.piece_stage[index]], attacker, direction, point );
     }
+
+    for ( i = 1; i < self.destructible_def.pieces.size; i++ )
+    {
+        child = self.destructible_def.pieces[i];
+
+        if ( child.parent == index && i != from && child.parent_share > 0 )
+            self damage_piece( i, amount * child.parent_share, attacker, direction, point, index, explosive );
+    }
+
+    if ( isdefined( first ) && first.flags & 2 && piece.parent >= 0 && piece.parent != from && !explosive )
+        self damage_piece( piece.parent, amount, attacker, direction, point, index, explosive );
 }
 
 end_stage( index, stage, next, attacker, direction, point )
@@ -182,14 +204,71 @@ end_stage( index, stage, next, attacker, direction, point )
         for ( i = 1; i < self.destructible_def.pieces.size; i++ )
         {
             if ( self.destructible_def.pieces[i].parent == index )
-                self damage_piece( i, self.destructible_def.pieces[i].health, attacker, direction, point );
+                self damage_piece( i, self.destructible_def.pieces[i].health, attacker, direction, point, index, 1 );
         }
     }
 
-    if ( stage.event == "destructible_car_fire" )
+    if ( stage.event != "" )
+        self thread run_event( stage.event, attacker );
+}
+
+run_event( event, attacker )
+{
+    words = strtok( event, "_" );
+
+    if ( event == "destructible_car_fire" )
         self thread burn( attacker );
-    else if ( stage.event == "destructible_car_explosion" )
+    else if ( event == "destructible_car_explosion" )
         self thread explode( attacker );
+    else if ( event == "explode" )
+        self thread blast( attacker, 256, 300, 75 );
+    else if ( words[0] == "explode" )
+        self thread blast( attacker, blast_radius( words[1] ), 300, 100 );
+    else if ( issubstr( event, "destructible_explosive" ) )
+        self thread blast( attacker, blast_radius( words[words.size - 1] ), 256, 75 );
+    else if ( issubstr( event, "simple_timed_explosion" ) )
+    {
+        if ( words.size > 4 )
+            wait( randomintrange( int( words[3] ), int( words[4] ) ) );
+        else
+            wait( randomintrange( 5, 10 ) );
+
+        self thread blast( attacker, 256, 300, 75 );
+    }
+
+    if ( isdefined( level.destructible_callbacks[event] ) )
+        level thread [[ level.destructible_callbacks[event] ]]( attacker );
+}
+
+blast_radius( size )
+{
+    if ( size == "sm" || size == "small" )
+        return 150;
+
+    if ( size == "lg" || size == "large" )
+        return 450;
+
+    if ( int( size ) > 0 )
+        return int( size );
+
+    return 300;
+}
+
+blast( attacker, radius, inner, outer )
+{
+    if ( isdefined( self.exploded ) )
+        return;
+
+    self.exploded = 1;
+    origin = self.origin + ( 0, 0, 5 );
+
+    if ( isdefined( attacker ) )
+        radiusdamage( origin, radius, inner, outer, attacker, "MOD_EXPLOSIVE" );
+    else
+        radiusdamage( origin, radius, inner, outer );
+
+    physicsexplosionsphere( origin, radius, radius / 2, 1 );
+    self damage_piece( 0, 10000, attacker, undefined, undefined, -1, 1 );
 }
 
 play_effect_sound( sound, time )
@@ -230,7 +309,7 @@ burn( attacker )
 {
     self endon( "exploded" );
     wait( randomfloatrange( 7, 10 ) );
-    self damage_piece( 0, self.destructible_def.pieces[0].health, attacker );
+    self damage_piece( 0, self.destructible_def.pieces[0].health, attacker, undefined, undefined, -1, 1 );
 }
 
 explode( attacker )
@@ -311,8 +390,8 @@ remove_parts()
 
 			const auto bones = get_bones(object, stage);
 			const auto effect_loop = effects::use_loop(effect.empty() ? nullptr : stage.breakEffect);
-			auto script = std::format("    piece add_stage( \"{}\", {:g}, \"{}\", \"{}\", \"{}\", {:g}, \"{}\", \"{}\", \"{}\" );\n", bones,
-				stage.breakHealth * static_cast<float>(piece.health), effect, tag, effect_loop.sound, effect_loop.seconds, get_sound(stage.breakSound), get_sound(stage.loopSound),
+			auto script = std::format("    piece add_stage( \"{}\", {:g}, {}, \"{}\", \"{}\", \"{}\", {:g}, \"{}\", \"{}\", \"{}\" );\n", bones,
+				stage.breakHealth * static_cast<float>(piece.health), stage.flags, effect, tag, effect_loop.sound, effect_loop.seconds, get_sound(stage.breakSound), get_sound(stage.loopSound),
 				stage.breakNotify ? stage.breakNotify : "");
 			const auto model = bones.empty() || !stage.spawnModels[0] ? "" : xmodel::use(stage.spawnModels[0]);
 			if (!model.empty())
@@ -331,8 +410,8 @@ remove_parts()
 		std::string make_piece(const destructible& object, const DestructiblePiece& piece, std::set<std::string>& effects)
 		{
 			constexpr auto no_parent = 255;
-			auto script = std::format("    piece = def add_piece( {}, {}, {:g}, {:g} );\n", piece.parent == no_parent ? -1 : piece.parent, piece.health,
-				piece.bulletDamageScale, piece.explosiveDamageScale);
+			auto script = std::format("    piece = def add_piece( {}, {:g}, {}, {:g}, {:g}, {:g} );\n", piece.parent == no_parent ? -1 : piece.parent,
+				piece.parentDamagePercent, piece.health, piece.bulletDamageScale, piece.explosiveDamageScale, piece.meleeDamageScale);
 			for (const auto& stage : piece.stages)
 			{
 				if (stage.breakHealth < 0.0f || falls_off_without_model(stage))
@@ -425,7 +504,7 @@ remove_parts()
 			definitions += "}\n";
 		}
 
-		std::string script = "main()\n{\n    level.destructible_defs = [];\n";
+		std::string script = "main()\n{\n    level.destructible_defs = [];\n    level.destructible_callbacks = [];\n";
 		for (const auto& model : models())
 		{
 			script += std::format("    precachemodel( \"{}\" );\n", model);
