@@ -579,7 +579,8 @@ namespace zonetool::t9::converter::t7::material
 
 				auto* technique = allocator.allocate<target::MaterialTechnique>();
 				*technique = *techset->techniques[k];
-				technique->name = allocator.duplicate_string(std::format("{}.{}", name, k));
+				const std::string donor_technique = technique->name;
+				technique->name = allocator.duplicate_string(name + donor_technique.substr(donor_technique.find('.')));
 				techset->techniques[k] = technique;
 				for (auto& method : technique->drawMethods)
 				{
