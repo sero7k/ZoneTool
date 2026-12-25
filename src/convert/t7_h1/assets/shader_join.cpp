@@ -1208,8 +1208,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.op(D3D10_SB_OPCODE_GE, {dest(chroma, 1), reg(gloss, "zzzz"), literal(0.5f)});
 				c.op(D3D10_SB_OPCODE_MOVC, {dest(chroma, 1), reg(chroma, "xxxx"), literal(-0.5f), literal(-0.001466f)});
 				c.add(chroma, 1, reg(chroma, "xxxx"), reg(gloss, "zzzz"));
-				c.mul(target, 8, reg(chroma, "xxxx"), literal(2.009823f), true);
-				c.mul(target, 8, reg(target, "wwww"), literal(17.0f / 16.0f)); // 2^(17 g) to 2^(16 g)
+				c.mul(target, 8, reg(chroma, "xxxx"), literal(2.009823f * 17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
 			}
 
 			void project_normal(const std::uint32_t target, const std::uint32_t world_normal)
@@ -1307,8 +1306,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					c.mul(this->surface_light_->surface, 1, reg(specular, "wwww"), reg(specular, "wwww"));
 				}
-				c.op(D3D10_SB_OPCODE_MOV, {dest(specular, 8), reg(normal, "wwww")}, true);
-				c.mul(specular, 8, reg(specular, "wwww"), literal(17.0f / 16.0f)); // 2^(17 g) to 2^(16 g)
+				c.mul(specular, 8, reg(normal, "wwww"), literal(17.0f / 16.0f), true); // 2^(17 g) to 2^(16 g)
 
 				if (this->slots_.normal)
 				{
@@ -1367,6 +1365,11 @@ namespace zonetool::t7::converter::h1::shader_join
 						c.mov(albedo, 8, reg(specular, "wwww"));
 					}
 					c.mov(specular, 7, literal(dielectric_specular));
+				}
+
+				if (this->options_.transmission || !this->options_.writes_occlusion)
+				{
+					c.mov(specular, 4, literal(1.0f));
 				}
 
 				c.op(D3D10_SB_OPCODE_MAX, {dest(this->color_, 7), reg(albedo, "xyzx"), literal(0.0f)});
