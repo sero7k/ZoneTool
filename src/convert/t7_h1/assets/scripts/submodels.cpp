@@ -31,6 +31,12 @@ show_submodels()
 
     foreach ( part in level.submodels[self.model] )
     {
+        if ( part.tag == "" )
+        {
+            self attach( part.model );
+            continue;
+        }
+
         ent = spawn( "script_model", self.origin );
         ent setmodel( part.model );
         ent.script_gameobjectname = self.script_gameobjectname;
@@ -88,9 +94,9 @@ show_submodels()
 			const auto owner = xmodel::use(model);
 			for (const auto& part : std::span(model->submodels, model->numSubmodels)) // 0x14233DE00
 			{
-				const auto* bone = part.boneName ? SL_ConvertToString(part.boneName) : nullptr;
+				const auto* bone = part.boneName ? SL_ConvertToString(part.boneName) : ""; // "" joins the bones by name
 				const auto name = xmodel::use(part.model);
-				if (owner.empty() || name.empty() || !bone || iw7::map::bone_index(model, bone) < 0)
+				if (owner.empty() || name.empty() || (*bone && iw7::map::bone_index(model, bone) < 0))
 				{
 					ZONETOOL_WARNING("XModel \"%s\": its part \"%s\" is left out", model->name, name.data());
 					continue;
