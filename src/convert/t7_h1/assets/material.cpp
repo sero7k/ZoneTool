@@ -967,11 +967,24 @@ namespace zonetool::t7::converter::h1::material
 			stage::add_csv_row("material", name);
 		}
 
+		bool shows_menu(const Material* asset)
+		{
+			const std::string_view techset = asset->techniqueSet && asset->techniqueSet->name ? asset->techniqueSet->name : "";
+			return techset.substr(techset.find('/') + 1).starts_with("ui_3d");
+		}
+
 		bool convert(const Material* asset, const std::string& name, const bool model)
 		{
 			if (asset->cameraRegion == CAMERA_REGION_NOT_DRAWN)
 			{
 				write_not_drawn(asset, name, model);
+				return true;
+			}
+
+			if (shows_menu(asset))
+			{
+				ZONETOOL_WARNING("Material \"%s\" shows a BO3 menu, H1 has no such surface", asset->name);
+				write_invisible(name);
 				return true;
 			}
 
