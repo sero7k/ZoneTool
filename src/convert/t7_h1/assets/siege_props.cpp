@@ -3,6 +3,7 @@
 #include "xmodel.hpp"
 
 #include <h1/assets/xanim.hpp>
+#include <t7_iw7/map_entities.hpp>
 #include <t7_iw7/assets/xmodel.hpp>
 #include <t7_iw7/assets/xmodel_mesh.hpp>
 
@@ -17,6 +18,7 @@ namespace zonetool::t7::converter::h1::siege_props
 
 		constexpr auto frames_per_second = 30.0f;
 		constexpr std::size_t max_anims = 208; // H1 has 255 for the map and the game (1.15 0x90D50)
+		constexpr std::size_t max_props = 360; // H1 sends 1024 entities (1.15 0x55C9D0), a full lobby on Evac needs 540
 
 		std::vector<std::unique_ptr<sway>> props;
 		std::vector<placed_sway> placed;
@@ -293,8 +295,37 @@ namespace zonetool::t7::converter::h1::siege_props
 			return prop;
 		}
 
-		void read(const GfxWorld* world)
+		float spawn_distance(const std::vector<vec3>& spawns, const float* origin)
 		{
+			auto nearest = FLT_MAX;
+			for (const auto& spawn : spawns)
+			{
+				nearest = std::min(nearest, std::hypot(spawn[0] - origin[0], spawn[1] - origin[1], spawn[2] - origin[2]));
+			}
+
+			return nearest;
+		}
+
+		std::vector<vec3> find_spawns(const map_source& source)
+		{
+			std::vector<vec3> spawns;
+			for (const auto& ent : stage::map_entities::parse(source.map_ents ? source.map_ents->entityString : ""))
+			{
+				const auto* name = ent.get("classname");
+				vec3 origin{};
+				if (name && name->starts_with("mp_") && name->contains("spawn") && ent.get("origin")
+					&& std::sscanf(ent.get("origin")->data(), "%f %f %f", &origin[0], &origin[1], &origin[2]) == 3)
+				{
+					spawns.emplace_back(origin);
+				}
+			}
+
+			return spawns;
+		}
+
+		void read(const map_source& source)
+		{
+			const auto* world = source.gfx_world;
 			std::unordered_map<unsigned int, const GfxStaticModelDrawInst*> instances;
 			for (const auto& inst : std::span(world->dpvs.smodelDrawInsts, world->dpvs.smodelCount))
 			{
@@ -304,8 +335,22 @@ namespace zonetool::t7::converter::h1::siege_props
 				}
 			}
 
+			const std::span all_entries(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0);
+			std::vector entries(all_entries.begin(), all_entries.end());
+			if (entries.size() > max_props)
+			{
+				const auto spawns = find_spawns(source);
+				std::ranges::stable_sort(entries, {}, [&](const auto& entry)
+				{
+					const auto inst = instances.find(entry.smid);
+					return inst == instances.end() ? FLT_MAX : spawn_distance(spawns, inst->second->placement.origin);
+				});
+				ZONETOOL_WARNING("siege props: %zu props stand still, H1 cannot send more than %zu, the farthest from the spawn points are left out", entries.size() - max_props, max_props);
+				entries.resize(max_props);
+			}
+
 			std::set<const SAnim*> waiting;
-			for (const auto& entry : std::span(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0))
+			for (const auto& entry : entries)
 			{
 				if (instances.contains(entry.smid) && entry.worldSanimIndex < world->numSiegeAnims && is_loaded(world->siegeAnims[entry.worldSanimIndex]))
 				{
@@ -317,7 +362,7 @@ namespace zonetool::t7::converter::h1::siege_props
 			std::map<key, const sway*> made;
 			std::map<const SAnim*, std::map<long, std::string>> anim_names; // by scale
 			std::size_t anim_count = 0;
-			for (const auto& entry : std::span(world->siegeAnimsAutoPlay, world->siegeAnimsAutoPlay ? world->numSiegeAnimsAutoPlay : 0))
+			for (const auto& entry : entries)
 			{
 				const auto found = instances.find(entry.smid);
 				const auto* anim = entry.worldSanimIndex < world->numSiegeAnims ? world->siegeAnims[entry.worldSanimIndex] : nullptr;
@@ -382,7 +427,7 @@ namespace zonetool::t7::converter::h1::siege_props
 	{
 		if (!std::exchange(is_read, true) && source.gfx_world && has_module("models") && has_module("entities") && has_module("scripts"))
 		{
-			read(source.gfx_world);
+			read(source);
 		}
 
 		return placed;
