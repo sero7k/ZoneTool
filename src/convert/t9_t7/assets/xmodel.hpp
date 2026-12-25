@@ -35,7 +35,8 @@ namespace zonetool::t9::converter::t7::xmodel
 		DirectX::XMFLOAT3 origin;
 	};
 
-	using model_pose = std::map<std::string, bone_turn>; // the bones that do not rest
+	using bone_turns = std::map<scr_string_t, std::array<float, 3>>;
+	using model_pose = std::map<scr_string_t, bone_turn>; // the bones that do not rest
 
 	struct model_part
 	{
@@ -70,7 +71,8 @@ namespace zonetool::t9::converter::t7::xmodel
 	const DObjAnimMat* find_tag(const XModel* model, scr_string_t tag);
 	attached_model attach(const XModel* model, scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles);
 	std::vector<attached_model> find_attachments(const XModel* model);
-	model_pose make_pose(const XModel* model, const std::map<std::string, std::array<float, 3>>& turns);
+	bone_turns find_turned_bones(std::span<const XModel* const> models, const std::map<std::string, std::array<float, 3>>& turns);
+	model_pose make_pose(const XModel* model, const bone_turns& turns);
 	bool follows_pose(const XModel* model, const model_pose& pose);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback, const model_pose& pose = {});
 	bool has_sea(const XModel* asset);

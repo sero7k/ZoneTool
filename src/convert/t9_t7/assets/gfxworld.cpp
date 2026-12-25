@@ -1170,10 +1170,16 @@ namespace zonetool::t9::converter::t7::gfxworld
 			};
 
 			std::vector<group_part> parts;
+			std::vector<const XModel*> models;
 			const zonetool::t9::static_model_instance* root = members.front();
 			for (const auto* member : members)
 			{
 				const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(member->model)));
+				if (model)
+				{
+					models.push_back(model);
+				}
+
 				const auto attachments = model ? xmodel::find_attachments(model) : std::vector<xmodel::attached_model>{};
 				if (attachments.size() > parts.size())
 				{
@@ -1183,7 +1189,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
-			const auto turns = mapents::find_bone_turns(entities, root->placement.origin);
+			const auto turns = xmodel::find_turned_bones(models, mapents::find_bone_turns(entities, root->placement.origin));
 			const auto* root_model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(root->model)));
 			const auto pose = turns.empty() || !root_model ? xmodel::model_pose{} : xmodel::make_pose(root_model, turns);
 			const auto get_distance = [](const zonetool::t9::static_model_instance& member, const StaticModelPlacement& placement, const std::array<float, 6>& bounds)
@@ -1227,7 +1233,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				if (found)
 				{
 					found->is_placed = true;
-					const auto turn = pose.find(found->attachment.tag ? zonetool::SL_ConvertToString(static_cast<std::uint32_t>(found->attachment.tag)) : "");
+					const auto turn = pose.find(found->attachment.tag);
 					if (turn != pose.end())
 					{
 						const auto rotation = DirectX::XMLoadFloat4(&turn->second.rotation);
