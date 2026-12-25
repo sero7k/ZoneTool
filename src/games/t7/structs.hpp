@@ -3822,7 +3822,10 @@ namespace zonetool::t7
 		const char* holdFireSoundPlayer;
 		const char* chargeShotMaxSound;
 		const char* chargeShotMaxSoundPlayer;
-		char unknown468[0x68];
+		float crackSoundRange;
+		float crackSoundAngle;
+		float whizbyRange;
+		char unknown474[0x5C];
 		TagFxSet* tagFXFirstPersonOn;
 		TagFxSet* tagFXFirstPersonOnAlt;
 		TagFxSet* tagFXFirstPersonLoop;

@@ -181,6 +181,12 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto decay = convert_shot_sounds({def->loopFireEndSound ? def->loopFireEndSound : "", def->loopFireEndSoundPlayer ? def->loopFireEndSoundPlayer : ""}, gun_shot, values);
 			result->fireStopSound = make_sound(decay.world, allocator); // the client plays it, H1 only for beams (1.4 0x1400B0BA0)
 			result->fireStopSoundPlayer = make_sound(decay.player, allocator);
+			if (def->crackSoundRange > 0.0f)
+			{
+				result->missileConeSoundAlias = convert_sound(def->crackSound, allocator); // the client plays it in the cone of the shot
+				result->missileConeSoundHeight = def->crackSoundRange;
+				result->missileConeSoundRadiusAtBase = def->crackSoundRange * std::tan(def->crackSoundAngle * std::numbers::pi_v<float> / 180.0f);
+			}
 #define CONVERT_SOUND(__name__) result->__name__ = convert_sound(def->__name__, allocator);
 			CONVERT_SOUND(emptyFireSound);
 			CONVERT_SOUND(emptyFireSoundPlayer);
@@ -216,6 +222,7 @@ namespace zonetool::t7::converter::h1::weapon
 			result->viewLastShotEjectEffect = shell::convert(def->viewLastShotEjectEffect, def->shellCasingPlayer, allocator);
 			result->worldLastShotEjectEffect = shell::convert(def->worldLastShotEjectEffect, def->shellCasing, allocator);
 			result->tracerType = convert_tracer(def->tracerType, allocator);
+			convert_tracer(def->enemyTracerType, allocator); // the client finds it by its name
 		}
 
 		target::weapProjExposion_t convert_explosion_type(const int type)
