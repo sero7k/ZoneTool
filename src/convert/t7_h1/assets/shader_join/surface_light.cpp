@@ -2,6 +2,7 @@
 #include "surface_light.hpp"
 
 #include <bit>
+#include <set>
 
 namespace zonetool::t7::converter::h1::shader_join
 {
@@ -450,7 +451,7 @@ namespace zonetool::t7::converter::h1::shader_join
 				{
 					if (const auto cube = this->find_cube_factor(instruction))
 					{
-						if (!this->ambient_count_)
+						if (!this->ambient_count_ && !this->read_early_ambient())
 						{
 							return;
 						}
@@ -485,6 +486,147 @@ namespace zonetool::t7::converter::h1::shader_join
 				}
 
 				this->remember(instruction);
+			}
+
+			bool read_early_ambient() // for lpo_sm_nofog_lmpb_l0n_r0c0n0s0om0, its reflection comes first
+			{
+				for (auto i = this->at_ + 1; i < this->light_.size(); i++)
+				{
+					if (this->samples(this->light_[i], D3D10_SB_RESOURCE_DIMENSION_TEXTURE3D))
+					{
+						return this->copy_ambient(i);
+					}
+				}
+
+				return false;
+			}
+
+			bool copy_ambient(const std::size_t sample)
+			{
+				std::set<std::size_t> steps;
+				if (!this->find_steps(sample, steps))
+				{
+					return false;
+				}
+
+				const auto to = slot_of(this->light_[sample].operands[0]);
+				std::uint32_t written = 0;
+				std::vector<instruction_t> copies;
+				for (const auto step : steps)
+				{
+					auto copy = this->light_[step];
+					const auto reads = get_read_components(copy);
+					for (auto i = 1u; i < copy.operands.size(); i++)
+					{
+						auto& operand = copy.operands[i];
+						if (!is_temp(operand))
+						{
+							continue;
+						}
+
+						const auto used = slot_of(operand) == to ? get_used_mask(operand, reads) & written : 0u;
+						if (used && used != get_used_mask(operand, reads))
+						{
+							return false;
+						}
+
+						if (used)
+						{
+							operand.indices[0].value.uint32 = this->registers_.work;
+						}
+						else if (this->value_of(operand) == this->cube_direction_)
+						{
+							return false;
+						}
+					}
+
+					if (slot_of(copy.operands[0]) != to)
+					{
+						return false;
+					}
+
+					written |= copy.operands[0].components.mask;
+					copy.operands[0].indices[0].value.uint32 = this->registers_.work;
+					copies.push_back(std::move(copy));
+				}
+
+				this->out_.insert(this->out_.end(), copies.begin(), copies.end());
+				this->write_ambient_luminance(copies.back());
+				return true;
+			}
+
+			bool find_steps(const std::size_t last, std::set<std::size_t>& steps) const
+			{
+				if (!steps.insert(last).second)
+				{
+					return true;
+				}
+
+				const auto reads = get_read_components(this->light_[last]);
+				if (!reads)
+				{
+					return false;
+				}
+
+				for (auto i = 1u; i < this->light_[last].operands.size(); i++)
+				{
+					const auto& operand = this->light_[last].operands[i];
+					const auto used = is_temp(operand) ? get_used_mask(operand, reads) : 0u;
+					for (auto name = 0u; name < 4; name++)
+					{
+						for (auto step = last; (used & (1u << name)) && step-- > this->at_;)
+						{
+							const auto& target = this->light_[step].operands;
+							if (!target.empty() && is_temp(target[0]) && slot_of(target[0]) == slot_of(operand) && (target[0].components.mask & (1u << name)))
+							{
+								if (step == this->at_ || !this->find_steps(step, steps))
+								{
+									return false;
+								}
+
+								break;
+							}
+						}
+					}
+				}
+
+				return true;
+			}
+
+			static std::uint32_t get_read_components(const instruction_t& instruction) // 0 when not known
+			{
+				switch (instruction.opcode.type)
+				{
+				case D3D10_SB_OPCODE_ADD:
+				case D3D10_SB_OPCODE_DIV:
+				case D3D10_SB_OPCODE_MAD:
+				case D3D10_SB_OPCODE_MAX:
+				case D3D10_SB_OPCODE_MOV:
+				case D3D10_SB_OPCODE_MUL:
+					return instruction.operands[0].components.mask;
+				case D3D10_SB_OPCODE_DP3:
+				case D3D10_SB_OPCODE_SAMPLE:
+				case D3D10_SB_OPCODE_SAMPLE_L:
+					return 7;
+				default:
+					return 0;
+				}
+			}
+
+			static std::uint32_t get_used_mask(const operand_t& operand, const std::uint32_t reads)
+			{
+				if (operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE)
+				{
+					return 1u << component_of(operand);
+				}
+
+				auto mask = 0u;
+				for (auto i = 0u; i < 4; i++)
+				{
+					mask |= (reads & (1u << i)) ? 1u << operand.components.names[i] : 0u;
+				}
+
+				return mask;
 			}
 
 			bool is_ambient_volume(const instruction_t& instruction) const
