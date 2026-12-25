@@ -83,6 +83,15 @@ namespace zonetool::t7::converter::h1::world_light
 		return this->blockers_.blocked(start, end);
 	}
 
+	bool light_scene::is_shaded(const vector3& position, const std::function<bool(std::uint32_t)>& owner_counts) const
+	{
+		const auto from = position + this->sun_direction_;
+		const auto to = from + this->sun_direction_ * 131072.0f;
+		const double start[3]{from.x, from.y, from.z};
+		const double end[3]{to.x, to.y, to.z};
+		return this->blockers_.blocked_by(start, end, owner_counts);
+	}
+
 	float get_luminance(const vector3& color)
 	{
 		return dot(color, {0.2126f, 0.7152f, 0.0722f});
