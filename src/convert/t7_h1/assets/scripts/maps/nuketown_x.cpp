@@ -318,6 +318,7 @@ play_looped( anim_name )
 walk_to_players( frozen_when_seen )
 {
     self endon( "stopped" );
+    self.is_frozen = 0;
     self play_looped( self.gait.anim_name );
     wait( randomfloatrange( 0.05, 0.15 ) );
 
@@ -335,7 +336,11 @@ walk_to_players( frozen_when_seen )
         if ( frozen_when_seen )
         {
             frozen = self is_seen();
-            self scriptmodelpauseanim( frozen );
+
+            if ( frozen != self.is_frozen )
+                self scriptmodelpauseanim( frozen );
+
+            self.is_frozen = frozen;
 
             if ( frozen )
             {
@@ -575,8 +580,9 @@ step_to( goal )
 					use_model("p7_dest_ntx_mannequin_male_01_black", walkers));
 				add_anims(walkers);
 				walkers.start += R"(    level.destructible_callbacks["headless"] = ::lose_head;
+    level.destructible_callbacks["left_arm_upper"] = ::lose_arm;
+    level.destructible_callbacks["right_arm_upper"] = ::lose_arm;
 )";
-				ZONETOOL_WARNING("[map] the event of 56 lost mannequin arms is left out, it crashes the game");
 			}
 			catch (const std::exception& e)
 			{
