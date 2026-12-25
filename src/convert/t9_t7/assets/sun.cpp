@@ -2416,16 +2416,17 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto g = medium[7];
-			bank.halfdist = total / mean_extinction; // powers of 2 in both games
+			const auto trace_distance = medium[2] > 0.0f ? medium[2] : 65000.0f;
+			const auto haze_limit = 1.0f - std::exp2(-mean_extinction * trace_distance); // T9 stops at the trace distance
+			bank.halfdist = total / mean_extinction * haze_limit; // powers of 2 in both games
 			bank.baseheight = std::min(medium[0], 0.0f);
 			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
-			bank.worldfogskysize = medium[2] > 0.0f ? medium[2] : 65000.0f;
 			bank.atmospherefogdensity = 1.0f;
 			bank.atmospherehazedensity = haze;
 			bank.atmospherehazespread = 1.0f - (1.55f * g - 0.55f * g * g * g);
 			bank.atmospherehazefadedist = 1.0f;
 			bank.atmosphereinscatterstrength = std::log2(inscatter);
-			bank.atmosphereextinctionstrength = 1.0f;
+			bank.atmosphereextinctionstrength = haze_limit;
 			bank.atmospheresunstrength = 1.0f;
 		}
 
@@ -2582,6 +2583,52 @@ namespace zonetool::t9::converter::t7::sun
 		return result;
 	}
 
+	namespace
+	{
+		std::optional<rgb> get_measured_white(const LightingVolume& volume) // TODO: T9 measures it at the eye (sub_7FF6E0986EC0), this is the mean of the light grids
+		{
+			rgb sum{};
+			auto count = 0u;
+			for (auto g = 0u; g < 4 && !count; g++)
+			{
+				const auto& group = volume.groups[g];
+				const auto& triples = volume.imageTripleLists[g];
+				for (auto i = 1u; group.probes && triples.triples && i < triples.tripleCount && i <= group.localProbeCount; i++)
+				{
+					const auto grid = load_light_grid(triples.triples[i], 1);
+					DirectX::ScratchImage cells;
+					if (!grid || FAILED(DirectX::Decompress(grid->pixels.GetImages(), grid->pixels.GetImageCount(), grid->pixels.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, cells)))
+					{
+						continue;
+					}
+
+					const auto* values = reinterpret_cast<const float*>(cells.GetPixels());
+					const auto value_count = cells.GetPixelsSize() / sizeof(float);
+					for (auto c = 0u; c < 3; c++)
+					{
+						auto light = 0.0f;
+						for (auto v = static_cast<std::size_t>(c); v < value_count; v += 4)
+						{
+							light += values[v];
+						}
+
+						sum[c] += std::sqrt(light * 4.0f / static_cast<float>(value_count) * group.probes[i].exposure);
+					}
+
+					count++;
+				}
+			}
+
+			if (!count)
+			{
+				return {};
+			}
+
+			std::ranges::transform(sum, sum.begin(), [count](const float value) { return value / static_cast<float>(count); });
+			return sum;
+		}
+	}
+
 	std::array<float, 3> get_white_balance(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
@@ -2591,17 +2638,18 @@ namespace zonetool::t9::converter::t7::sun
 		}
 
 		const auto& state = lighting->volumes[0].states[0];
-		const auto measured = std::clamp(state.exposureAutoWhite, 0.0f, 1.0f); // TODO: T9 measures the white at the eye, here it is neutral
+		const auto share = std::clamp(state.exposureAutoWhite, 0.0f, 1.0f);
+		const auto measured = (share > 0.0f ? get_measured_white(lighting->volumes[0]) : std::nullopt).value_or(rgb{1.0f, 1.0f, 1.0f});
 		std::array<float, 3> white{};
 		for (auto c = 0; c < 3; c++)
 		{
-			white[c] = std::max(state.exposureWhite[c] + (1.0f - state.exposureWhite[c]) * measured, 0.05f);
+			white[c] = std::max(std::lerp(state.exposureWhite[c], measured[c], share), 0.05f);
 		}
 
 		const auto brightest = std::ranges::max(white);
 		std::ranges::transform(white, white.begin(), [brightest](const float value) { return brightest / value; });
-		ZONETOOL_INFO("exposure white %g %g %g, measured share %g, balance %g %g %g", state.exposureWhite[0], state.exposureWhite[1], state.exposureWhite[2], state.exposureAutoWhite,
-			white[0], white[1], white[2]);
+		ZONETOOL_INFO("exposure white %g %g %g, measured %g %g %g, share %g, balance %g %g %g", state.exposureWhite[0], state.exposureWhite[1], state.exposureWhite[2], measured[0], measured[1],
+			measured[2], share, white[0], white[1], white[2]);
 		return white;
 	}
 
