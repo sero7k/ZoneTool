@@ -73,6 +73,7 @@ namespace zonetool::t7::converter::h1::material
 
 		std::map<std::pair<const MaterialPixelShader*, shader_join::unlit_blend>, source_shader> shaders;
 		std::unordered_map<const GfxImage*, std::optional<std::string>> images;
+		std::map<std::tuple<const GfxImage*, std::uint32_t, std::uint32_t>, std::optional<std::string>> reversed_images;
 		std::map<std::string, std::uint32_t> failures;
 		std::map<std::string, std::uint32_t> other_shaders;
 		std::map<std::uint8_t, std::uint32_t, std::greater<>> decal_layers; // BO3 draws the highest layer first
@@ -264,7 +265,61 @@ namespace zonetool::t7::converter::h1::material
 			return "t7_" + name;
 		}
 
-		std::optional<std::string> convert_image(const GfxImage* image)
+		struct atlas_size
+		{
+			std::uint32_t columns;
+			std::uint32_t rows;
+		};
+
+		std::size_t count_whole_levels(const DirectX::ScratchImage& levels, const atlas_size& atlas) // levels with whole blocks in each frame
+		{
+			const auto block = DirectX::IsCompressed(levels.GetMetadata().format) ? 4u : 1u;
+			std::size_t count = 0;
+			while (count < levels.GetImageCount())
+			{
+				const auto& image = levels.GetImages()[count];
+				if (image.width % (atlas.columns * block) || image.height % (atlas.rows * block))
+				{
+					break;
+				}
+				count++;
+			}
+
+			return count;
+		}
+
+		DirectX::ScratchImage reverse_frames(const DirectX::ScratchImage& levels, const atlas_size& atlas) // BO3 plays frame count - 1 - i (0x1414B4D30)
+		{
+			const auto& format = levels.GetMetadata();
+			const auto count = count_whole_levels(levels, atlas);
+			DirectX::ScratchImage result;
+			if (!count || FAILED(result.Initialize2D(format.format, format.width, format.height, 1, count, DirectX::CP_FLAGS_NONE)))
+			{
+				return {};
+			}
+
+			for (auto level = 0u; level < count; level++)
+			{
+				const auto& from = levels.GetImages()[level];
+				const auto& to = result.GetImages()[level];
+				const auto lines = DirectX::ComputeScanlines(format.format, from.height);
+				const auto frame_lines = lines / atlas.rows;
+				const auto frame_bytes = from.rowPitch / atlas.columns;
+				for (auto line = 0u; line < lines; line++)
+				{
+					const auto row = atlas.rows - 1 - line / frame_lines;
+					const auto* source = from.pixels + (row * frame_lines + line % frame_lines) * from.rowPitch;
+					for (auto column = 0u; column < atlas.columns; column++)
+					{
+						std::memcpy(to.pixels + line * to.rowPitch + column * frame_bytes, source + (atlas.columns - 1 - column) * frame_bytes, frame_bytes);
+					}
+				}
+			}
+
+			return result;
+		}
+
+		std::optional<std::string> convert_image(const GfxImage* image, const std::optional<atlas_size>& reversed = {})
 		{
 			namespace source_image = zonetool::t7::converter::iw7::gfximage;
 
@@ -291,7 +346,19 @@ namespace zonetool::t7::converter::h1::material
 			}
 
 			std::memcpy(levels.GetPixels(), pixels.data.data(), pixels.data.size());
-			const auto name = get_image_name(image);
+			auto name = get_image_name(image);
+			if (reversed)
+			{
+				levels = reverse_frames(levels, *reversed);
+				if (!levels.GetImageCount())
+				{
+					ZONETOOL_WARNING("Image \"%s\" (%ux%u) has no whole frames of a %ux%u atlas, its effect plays forwards", image->name, pixels.width, pixels.height,
+						reversed->columns, reversed->rows);
+					return {};
+				}
+				name += std::format("_rev{}x{}", reversed->columns, reversed->rows);
+			}
+
 			return stage::gfximage::write(name, levels, target::TS_2D) ? std::optional(name) : std::nullopt;
 		}
 
@@ -1094,6 +1161,7 @@ namespace zonetool::t7::converter::h1::material
 		techset::clear();
 		shaders.clear();
 		images.clear();
+		reversed_images.clear();
 		failures.clear();
 		other_shaders.clear();
 		decal_layers.clear();
@@ -1121,6 +1189,22 @@ namespace zonetool::t7::converter::h1::material
 	std::string use_image(const MaterialTextureDef* def)
 	{
 		return get_image(def);
+	}
+
+	std::string use_reversed_image(const MaterialTextureDef* def, const std::uint32_t columns, const std::uint32_t rows)
+	{
+		if (!def || !def->image || !def->image->name || def->image->name[0] == ',')
+		{
+			return get_image(def);
+		}
+
+		const auto [entry, inserted] = reversed_images.try_emplace({def->image, columns, rows});
+		if (inserted)
+		{
+			entry->second = convert_image(def->image, atlas_size{columns, rows});
+		}
+
+		return entry->second ? *entry->second : get_image(def);
 	}
 
 	bool is_srgb_image(const MaterialTextureDef* def)

@@ -68,7 +68,6 @@ namespace zonetool::t7::converter::h1::effects
 				{"a following sound", probe::name(elem->followSound.sound) && !is_always_there(elem)},
 				{"an attractor", (elem->flags & FX_ELEM_USE_ATTRACTOR) != 0},
 				{"wind", elem->windInfluence != 0.0f},
-				{"a reversed atlas", (elem->atlas.behavior & (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)) == (FX_ATLAS_ENABLED | FX_ATLAS_REVERSE)},
 				{"an attached effect by density", probe::name(elem->effectAttached.name) && (elem->extraFlags & FX_ELEM_ATTACHED_BY_DENSITY)},
 				{"an attached and an emitted effect", probe::name(elem->effectAttached.name) && probe::name(elem->effectEmitted.name)},
 				{"a spawn rate that follows the wind", elem->maxWindStrength != 0},

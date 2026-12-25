@@ -209,14 +209,21 @@ namespace zonetool::t7::converter::h1::material
 			return std::format("effect_zf{}_blend{}_ndw{}", falloff ? "_falloff" : "", frame_blend ? "_tab" : "", reflection && !frame_blend ? "_fl" : "");
 		}
 
-		effect_techset::texture make_texture(const Material* asset, const std::uint32_t name_hash, const MaterialTextureDef* def)
+		bool is_reversed(const FxElemDef* elem)
 		{
-			return {name_hash, def ? use_image(def) : "$white", find_sampler_state(asset, "colorSampler")};
+			return has_atlas(elem) && (elem->atlas.behavior & FX_ATLAS_REVERSE);
+		}
+
+		effect_techset::texture make_texture(const Material* asset, const FxElemDef* elem, const std::uint32_t name_hash, const MaterialTextureDef* def)
+		{
+			const auto image = !def ? "$white" : is_reversed(elem) ? use_reversed_image(def, 1u << elem->atlas.colIndexBits, 1u << elem->atlas.rowIndexBits) : use_image(def);
+			return {name_hash, image, find_sampler_state(asset, "colorSampler")};
 		}
 
 		std::string make_name(const std::string& base, const effect_techset::look& look, const effect_techset::values& values)
 		{
-			auto key = std::format("{}|{}{}{}{}{}{}|{}x{}{}|{}", look.stock, look.srgb_color, look.srgb_mask, look.mask, look.levels, look.dissolve, look.additive,
+			auto key = values.reversed ? std::string("reversed|") : std::string();
+			key += std::format("{}|{}{}{}{}{}{}|{}x{}{}|{}", look.stock, look.srgb_color, look.srgb_mask, look.mask, look.levels, look.dissolve, look.additive,
 				values.atlas_columns, values.atlas_rows, values.frame_blend, values.two_sided);
 			for (const auto& [hash, value] : values.constants)
 			{
@@ -289,7 +296,8 @@ namespace zonetool::t7::converter::h1::material
 		effect_techset::look look{};
 		effect_techset::values values{};
 		look.srgb_color = is_srgb_image(color);
-		values.textures.push_back(make_texture(source, effect_techset::color_map, color));
+		values.reversed = is_reversed(elem);
+		values.textures.push_back(make_texture(source, elem, effect_techset::color_map, color));
 		values.two_sided = state && state->primitive.cullMode == 0;
 		values.atlas_columns = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.colIndexBits : 1u);
 		values.atlas_rows = static_cast<std::uint8_t>(has_atlas(elem) ? 1u << elem->atlas.rowIndexBits : 1u);
@@ -320,7 +328,7 @@ namespace zonetool::t7::converter::h1::material
 			result.shading = is_cloud ? effect_shading::cloud : effect_shading::emissive;
 			if (look.mask)
 			{
-				values.textures.push_back(make_texture(source, effect_techset::emissive_map, mask));
+				values.textures.push_back(make_texture(source, elem, effect_techset::emissive_map, mask));
 			}
 		}
 
@@ -331,7 +339,7 @@ namespace zonetool::t7::converter::h1::material
 			if (look.reflection)
 			{
 				constexpr auto reflectance = 0.014f;
-				values.textures.push_back(make_texture(source, effect_techset::normal_map, normal));
+				values.textures.push_back(make_texture(source, elem, effect_techset::normal_map, normal));
 				values.textures.push_back({effect_techset::reflection_probe, get_probe(), zonetool::h1::SAMPLER_FILTER_LINEAR | zonetool::h1::SAMPLER_MIPMAP_LINEAR
 					| zonetool::h1::SAMPLER_CLAMP_U | zonetool::h1::SAMPLER_CLAMP_V});
 				values.constants[effect_techset::reflection_parms] = {std::exp2(-17.0f * constants->gloss), reflectance * mean_color(elem),
