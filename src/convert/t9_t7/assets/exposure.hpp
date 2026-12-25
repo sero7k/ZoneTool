@@ -9,7 +9,7 @@ namespace zonetool::t9::converter::t7::exposure
 	struct light_cube
 	{
 		std::array<float, 3> origin;
-		std::vector<float> light; // log of the metered light, D3D face order
+		std::vector<float> light; // as the T9 meter weights it, D3D face order
 		std::vector<const LightingProbeBlend*> blends;
 	};
 

@@ -254,8 +254,8 @@ namespace zonetool::t9
 			reader.read_array(data.values1, 1, data.values1Count);
 			reader.read_array(data.values2, 3, data.values2Count);
 			reader.read_array(data.values3, 3, data.values3Count);
-			reader.read_array(data.values4, 3, data.values4Count);
-			reader.read_array(data.values5, 3, data.values5Count);
+			reader.read_array(data.boxVolumes, 3, data.values4Count);
+			reader.read_array(data.outerVolumes, 3, data.values5Count);
 
 			for (auto i = 0u; i < 4; i++)
 			{
@@ -383,7 +383,7 @@ namespace zonetool::t9
 		read_list(reader, asset->toneTrims, 3);
 		read_list(reader, asset->colorRecords, 3);
 		read_list(reader, asset->effectTints, 3);
-		read_list(reader, asset->values14, 3);
+		read_list(reader, asset->exposureRecords, 3);
 		read_list(reader, asset->values15, 3);
 		read_list(reader, asset->values16, 3);
 		read_list(reader, asset->values17, 3);
