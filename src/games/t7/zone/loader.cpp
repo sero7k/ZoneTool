@@ -348,6 +348,12 @@ namespace zonetool::t7
 
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const bool stop_at_error)
 	{
+		auto outer_references = std::exchange(open_references, {});
+		const auto _ = gsl::finally([&outer_references]
+		{
+			open_references = std::move(outer_references);
+		});
+
 		auto zone = open_zone(path);
 		read_assets(*zone, stop_at_error);
 		return zone;
