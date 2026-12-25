@@ -2,6 +2,7 @@
 #include "fog.hpp"
 
 #include <t7_iw7/map_common.hpp>
+#include <t7_iw7/map_entities.hpp>
 #include <t7_iw7/assets/world_fog.hpp>
 
 namespace zonetool::t7::converter::h1::atmosphere::fog
@@ -9,6 +10,7 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 	namespace
 	{
 		namespace map = zonetool::t7::converter::iw7::map;
+		namespace map_entities = zonetool::t7::converter::iw7::map_entities;
 		namespace world_fog = zonetool::t7::converter::iw7::world_fog;
 
 		constexpr auto ln2 = std::numbers::ln2_v<float>;
@@ -16,12 +18,44 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 		constexpr auto no_sky_fog_distance = 1.0f; // 0 gives NaN
 		constexpr auto far_away = 1000000.0f;
 
-		fog_model from_atmosphere(const world_fog::fog& source)
+		std::array<float, 2> get_play_area_size(const map_source& source)
+		{
+			const auto* ents = source.map_ents;
+			const auto area = ents && ents->entityString ? map_entities::find_minimap_area(map_entities::parse(ents->entityString)) : std::nullopt;
+			const auto* world = source.gfx_world;
+			return area ? std::array{area->maxs[0] - area->mins[0], area->maxs[1] - area->mins[1]}
+				: std::array{world->maxs[0] - world->mins[0], world->maxs[1] - world->mins[1]};
+		}
+
+		// H1 has no start and fade for haze. The light of thin fog grows with the distance:
+		// least squares fit of it over the distances between two places of the play area.
+		float get_haze_share(const world_fog::fog& source, const std::array<float, 2>& area)
+		{
+			constexpr auto steps = 32;
+			auto share = 0.0f;
+			auto total = 0.0f;
+			for (auto i = 0; i < steps * steps; i++)
+			{
+				const auto x = (static_cast<float>(i % steps) + 0.5f) / steps;
+				const auto y = (static_cast<float>(i / steps) + 0.5f) / steps;
+				const auto distance = std::hypot(x * area[0], y * area[1]);
+				const auto weight = (1.0f - x) * (1.0f - y) * distance * distance;
+				share += world_fog::haze_share(source, distance) * weight;
+				total += weight;
+			}
+
+			return share / total;
+		}
+
+		fog_model from_atmosphere(const world_fog::fog& source, const std::array<float, 2>& area)
 		{
 			fog_model result{};
+			const auto haze_share = get_haze_share(source, area);
+			result.haze_anisotropy = source.haze_anisotropy;
 			for (auto i = 0; i < 3; i++)
 			{
 				result.radiance[i] = source.radiance[i] * map::bo3_light_scale;
+				result.haze_radiance[i] = source.haze_radiance[i] * haze_share * map::bo3_light_scale;
 				result.absorption[i] = source.absorption[i];
 				result.sun_direction[i] = source.sun_direction[i];
 			}
@@ -59,7 +93,7 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 		{
 			if (const auto atmosphere = world_fog::read(source.gfx_world))
 			{
-				return from_atmosphere(*atmosphere);
+				return from_atmosphere(*atmosphere, get_play_area_size(source));
 			}
 
 			const auto* bank = map::fog_bank(source.gfx_world);
@@ -74,6 +108,13 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 		float to_exposure_value(const float radiance) // 0x140093450
 		{
 			return 2.84f + std::log2(std::max(radiance, 1e-6f) * 1000.0f);
+		}
+
+		vec3 to_color(vec3 value)
+		{
+			const auto peak = std::max(std::ranges::max(value), 1e-6f);
+			std::ranges::transform(value, value.begin(), [&](const float channel) { return to_srgb(channel / peak); });
+			return value;
 		}
 
 		std::string make_vector(const vec3& value)
@@ -94,27 +135,35 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 				.sky_distance = no_sky_fog_distance,
 			});
 
-			const auto peak = std::max(std::ranges::max(fog.radiance), 1e-6f);
-			vec3 density{}; // H1 has one radiance for all channels, so thin fog keeps BO3's light
-			for (auto i = 0; i < 3; i++)
-			{
-				density[i] = fog.absorption[i] * fog.radiance[i] / peak;
-			}
-
-			const auto peak_density = std::max(std::ranges::max(density), 1e-6f);
-			vec3 color{};
+			// The light of H1 is intensity / density * (air * phase + haze * haze phase) * opacity, BO3 does not divide.
+			// Thin fog keeps BO3's light when both parts carry its absorption. Haze without anisotropy stands for fog without a sun phase.
+			const auto flat = 4.0f * pi * (1.0f - fog.sun_strength);
+			vec3 air{};
+			vec3 haze{};
 			vec3 classic_color{};
 			for (auto i = 0; i < 3; i++)
 			{
-				color[i] = to_srgb(density[i] / peak_density);
-				classic_color[i] = to_srgb(fog.radiance[i] / peak);
+				air[i] = fog.radiance[i] * fog.sun_strength;
+				haze[i] = fog.radiance[i] * flat + fog.haze_radiance[i];
+				classic_color[i] = fog.radiance[i];
 			}
 
-			const auto flat = 4.0f * pi * (1.0f - fog.sun_strength);
-			const auto haze_strength = flat / (fog.sun_strength + flat); // haze phase is 1 / 4pi with spread 0.5
-			const auto phase_scale = haze_strength > 0.5f ? haze_strength / flat : (1.0f - haze_strength) / fog.sun_strength;
+			const auto flat_light = std::ranges::max(fog.radiance) * flat;
+			const auto anisotropy = fog.haze_anisotropy * std::ranges::max(fog.haze_radiance) / std::max(std::ranges::max(fog.haze_radiance) + flat_light, 1e-6f);
+			const auto light = std::max({air[0] + haze[0], air[1] + haze[1], air[2] + haze[2], 1e-6f});
+			for (auto i = 0; i < 3; i++)
+			{
+				air[i] *= fog.absorption[i] / light;
+				haze[i] *= fog.absorption[i] / light;
+			}
+
+			const auto peak_density = std::max(std::ranges::max(air) + std::ranges::max(haze), 1e-6f);
+			const auto haze_strength = std::ranges::max(haze) / peak_density;
 			const auto half_distance = fog.half_distance / peak_density;
-			const auto radiance = to_exposure_value(peak);
+			const auto radiance = to_exposure_value(std::ranges::max(fog.radiance));
+			const auto air_color = to_color(air);
+			const auto haze_color = to_color(haze);
+			classic_color = to_color(classic_color);
 			const auto has_height = fog.half_height > 0.0f;
 
 			const std::pair<std::string_view, std::string> fields[]
@@ -140,12 +189,12 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 				{"skyFogMinAngle", "0"},
 				{"skyFogMaxAngle", "90"},
 				{"atmosFogEnabled", "1"}, // blended surfaces are black without it (0x140629CE0)
-				{"atmosFogSunFogColor", make_vector(color)},
-				{"atmosFogHazeColor", make_vector(color)},
+				{"atmosFogSunFogColor", make_vector(air_color)},
+				{"atmosFogHazeColor", make_vector(haze_color)},
 				{"atmosFogHazeStrength", std::format("{:.6f}", haze_strength)},
-				{"atmosFogHazeSpread", "0.5"},
+				{"atmosFogHazeSpread", std::format("{:.4f}", (1.0f - anisotropy) * 0.5f)},
 				{"atmosFogExtinctionStrength", std::format("{:.6f}", fog.extinction)},
-				{"atmosFogInScatterStrength", std::format("{:.6f}", to_exposure_value(peak / phase_scale))},
+				{"atmosFogInScatterStrength", std::format("{:.6f}", to_exposure_value(light))},
 				{"atmosFogHalfPlaneDistance", std::format("{:.3f}", half_distance)},
 				{"atmosFogStartDistance", std::format("{:.3f}", fog.start)},
 				{"atmosFogDistanceScale", std::format("{:.6f}", fog.distance_scale)},

@@ -9,6 +9,8 @@ namespace zonetool::t7::converter::h1::atmosphere::fog
 	struct fog_model // transmission = 1 - extinction * (1 - 2^-(absorption * depth))
 	{
 		vec3 radiance; // of thick fog
+		vec3 haze_radiance;
+		float haze_anisotropy;
 		vec3 absorption;
 		float extinction;
 		float distance_scale; // depth = (distance * distance_scale - start) / half_distance
