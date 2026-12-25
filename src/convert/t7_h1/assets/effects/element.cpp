@@ -88,6 +88,25 @@ namespace zonetool::t7::converter::h1::effects
 			return range.base + range.amplitude * 0.5f;
 		}
 
+		void limit_trail_points(const FxElemDef* elem, target::FxElemDef& result) // H1 draws 256 points of a trail (0x1402D42CD), split points count too
+		{
+			constexpr auto most_points = 200;
+			auto& spawn = result.spawn.looping;
+			const auto life = elem->lifeSpanMsec.base + elem->lifeSpanMsec.amplitude;
+			const auto interval = (life + most_points - 1) / most_points;
+			if (elem->elemType != FX_ELEM_TYPE_TRAIL || spawn.count <= most_points || spawn.intervalMsec >= interval)
+			{
+				return;
+			}
+
+			if (spawn.count != std::numeric_limits<int>::max())
+			{
+				spawn.count = static_cast<int>(static_cast<std::int64_t>(spawn.count) * spawn.intervalMsec / interval);
+			}
+
+			spawn.intervalMsec = interval;
+		}
+
 		void set_looping_spawn(const FxElemDef* elem, const float each_time, target::FxElemDef& result)
 		{
 			const auto& spawn = elem->spawn.looping;
@@ -95,6 +114,7 @@ namespace zonetool::t7::converter::h1::effects
 			result.spawn.looping.intervalMsec = std::max(static_cast<int>(std::lround(static_cast<float>(spawn.intervalMsec) / rate)), 1);
 			result.spawn.looping.count = spawn.count == std::numeric_limits<int>::max() ? spawn.count
 				: std::max(static_cast<int>(std::lround(static_cast<float>(spawn.count) * rate)), 1);
+			limit_trail_points(elem, result);
 		}
 
 		std::vector<target::FxElemDef> spawn_together(const element_context& context, const target::FxElemDef& converted) // H1 spawns one at a time
