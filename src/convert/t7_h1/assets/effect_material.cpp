@@ -198,6 +198,12 @@ namespace zonetool::t7::converter::h1::material
 			return (elem->atlas.behavior & FX_ATLAS_ENABLED) && elem->atlas.colIndexBits + elem->atlas.rowIndexBits > 0;
 		}
 
+		bool fades_along_trail(const FxElemDef* elem)
+		{
+			const auto* trail = elem->elemType == FX_ELEM_TYPE_TRAIL ? elem->extended.trailDef : nullptr;
+			return trail && (trail->fadeInDist > 0.0f || trail->fadeOutDist > 0.0f);
+		}
+
 		std::string get_sprite_techset(const FxElemDef* elem, const bool frame_blend, const bool reflection)
 		{
 			if (elem->elemType == FX_ELEM_TYPE_CLOUD)
@@ -353,6 +359,17 @@ namespace zonetool::t7::converter::h1::material
 		}
 
 		look.stock = get_sprite_techset(elem, values.frame_blend, look.reflection);
+		look.trail_fade = fades_along_trail(elem) && !values.frame_blend && !look.reflection && elem->falloffBeginAngle == elem->falloffEndAngle;
+		if (look.trail_fade)
+		{
+			look.stock = "effect_zf_gtfalloff_trailfade_blend_ndw";
+		}
+		else if (fades_along_trail(elem))
+		{
+			ZONETOOL_WARNING("Effect material \"%s\": its trail fades at its ends and %s, H1 has no such techset", source->name,
+				values.frame_blend ? "blends frames" : look.reflection ? "reflects" : "fades by angle");
+		}
+
 		look.levels = constants->levels != std::array{0.0f, 1.0f, 0.0f, 1.0f};
 		look.dissolve = !is_cloud && elem->alphaDissolve != 1.0f;
 		look.additive = state && state->blend[0].rgbOp && state->blend[0].rgbDst == D3D11_BLEND_ONE;

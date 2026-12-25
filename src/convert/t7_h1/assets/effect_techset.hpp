@@ -24,6 +24,7 @@ namespace zonetool::t7::converter::h1::effect_techset
 		bool dissolve;
 		bool additive;
 		bool reflection;
+		bool trail_fade;
 	};
 
 	struct texture

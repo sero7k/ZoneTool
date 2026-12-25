@@ -347,6 +347,18 @@ namespace zonetool::t7::converter::h1::effect_shader
 
 			void read_input(const std::uint32_t slot, const std::uint32_t mask)
 			{
+				std::uint32_t declared = 0; // elements that share a register have one declaration each
+				for (auto& instruction : this->list_)
+				{
+					const auto is_input = instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS && slot_of(instruction.operands[0]) == slot;
+					declared |= is_input ? instruction.operands[0].components.mask : 0u;
+				}
+
+				if ((declared & mask) == mask)
+				{
+					return;
+				}
+
 				for (auto& instruction : this->list_)
 				{
 					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS && slot_of(instruction.operands[0]) == slot)
@@ -527,7 +539,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 		}
 
 		const auto adds_reflection = options.reflection && options.reflection->example;
-		const auto next_frame = options.reflection && !adds_reflection ? std::nullopt : position_or_frame;
+		const auto next_frame = (options.reflection && !adds_reflection) || options.trail_fade ? std::nullopt : position_or_frame;
 
 		code.use_rows(material_buffer, adds_reflection ? std::max<std::uint32_t>(row_count, options.reflection->row + 1) : row_count);
 		if (options.mask_slot)
@@ -581,6 +593,15 @@ namespace zonetool::t7::converter::h1::effect_shader
 				throw std::runtime_error("the stock effect shader has no depth feather before its color");
 			}
 			code.mov(dest(work, mask_x), reg(result.indices[0].value.uint32, std::string(4, "xyzw"[std::countr_zero(result.components.mask)])));
+		}
+
+		if (options.trail_fade)
+		{
+			constexpr auto mask_zw = 12u;
+			const auto lit_fade = code.find_input("TEXCOORD", 5, mask_xy);
+			code.mov(dest(other, mask_xy), lit_fade ? vertex(*lit_fade, "xyxx") : vertex(code.need_input("TEXCOORD", 3, mask_zw), "zwzz"), true);
+			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "xxxx"));
+			code.mul(dest(work, mask_x), reg(work, "xxxx"), reg(other, "yyyy"));
 		}
 
 		if (reflection)

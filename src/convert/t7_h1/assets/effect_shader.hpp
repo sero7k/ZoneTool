@@ -34,6 +34,7 @@ namespace zonetool::t7::converter::h1::effect_shader
 		bool levels;
 		bool dissolve;
 		bool additive;
+		bool trail_fade; // the vertex shader gives the fades of both ends
 		std::optional<reflection_options> reflection;
 	};
 
