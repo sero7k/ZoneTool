@@ -105,6 +105,12 @@ namespace zonetool::t7
 				return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 			}
 
+			std::array<float, 3> unpack_normal(const std::uint32_t packed)
+			{
+				const auto component = [&](const unsigned int shift) { return (static_cast<float>((packed >> shift) & 0x3FF) - 512.0f) / 511.0f; };
+				return { component(0), component(10), component(20) };
+			}
+
 			bool overlaps(const float* mins_a, const float* maxs_a, const float* mins_b, const float* maxs_b)
 			{
 				for (auto k = 0; k < 3; k++)
@@ -237,6 +243,9 @@ namespace zonetool::t7
 						for (auto k = 0; k < 3; k++)
 						{
 							p.world[k] = a.world[k] + (b.world[k] - a.world[k]) * f;
+						}
+						for (auto k = 0; k < 4; k++)
+						{
 							p.local[k] = a.local[k] + (b.local[k] - a.local[k]) * f;
 						}
 					}
@@ -282,7 +291,7 @@ namespace zonetool::t7
 				return parts;
 			}
 
-			double coverage(const box& b, const std::array<double, 3>& p)
+			double coverage(const box& b, const std::array<double, 4>& p)
 			{
 				auto feather = 1.0;
 				for (auto axis = 0; axis < 3; axis++)
@@ -310,25 +319,28 @@ namespace zonetool::t7
 				return feather * texel[0];
 			}
 
-			void project(box& b, const std::vector<float>& triangles)
+			void project(box& b, const std::vector<xmodel_mesh::placed_corner>& corners_of_triangles)
 			{
 				const auto& decal = *b.source;
 				std::map<std::array<int, 3>, unsigned short> known;
-				for (std::size_t t = 0; t + 9 <= triangles.size(); t += 9)
+				for (std::size_t t = 0; t + 3 <= corners_of_triangles.size(); t += 3)
 				{
 					polygon whole(3);
 					for (auto v = 0; v < 3; v++)
 					{
+						const auto& corner = corners_of_triangles[t + v];
+						const double normal[3] = { corner.normal[0], corner.normal[1], corner.normal[2] };
 						double d[3];
 						for (auto k = 0; k < 3; k++)
 						{
-							whole[v].world[k] = triangles[t + v * 3 + k];
+							whole[v].world[k] = corner.position[k];
 							d[k] = whole[v].world[k] - decal.localToWld[3][k];
 						}
 						for (auto axis = 0; axis < 3; axis++)
 						{
 							whole[v].local[axis] = dot(decal.localToWld[axis], d) / decal.halfExtents[axis];
 						}
+						whole[v].local[3] = dot(decal.localToWld[0], normal);
 					}
 
 					double e[2][3];
@@ -340,11 +352,12 @@ namespace zonetool::t7
 					const double front[3] = { e[0][2] * e[1][1] - e[0][1] * e[1][2], e[0][0] * e[1][2] - e[0][2] * e[1][0],
 						e[0][1] * e[1][0] - e[0][0] * e[1][1] };
 					const auto area = std::sqrt(front[0] * front[0] + front[1] * front[1] + front[2] * front[2]);
-					if (area <= 0.0 || dot(decal.localToWld[0], front) < 0.5 * area)
+					if (area <= 0.0)
 					{
 						continue;
 					}
 
+					whole = clip(whole, 3, 0.5, -1.0); // BO3 tests the normal of the pixel
 					for (auto axis = 0; axis < 3 && !whole.empty(); axis++)
 					{
 						whole = clip(whole, axis, 1.0, 1.0);
@@ -521,7 +534,7 @@ namespace zonetool::t7
 			{
 				return std::ranges::any_of(boxes, [&](const box& b) { return overlaps(b.mins, b.maxs, mins, maxs); });
 			};
-			const auto receive = [&](const std::vector<float>& triangles, const float* mins, const float* maxs)
+			const auto receive = [&](const std::vector<xmodel_mesh::placed_corner>& triangles, const float* mins, const float* maxs)
 			{
 				for (auto& b : boxes)
 				{
@@ -541,10 +554,12 @@ namespace zonetool::t7
 				}
 				const auto* positions = reinterpret_cast<const float*>(asset->draw.vd0.data + surface.tris.vertexDataOffset0);
 				const auto* indices = asset->draw.indices + surface.tris.baseIndex;
-				std::vector<float> triangles;
-				for (auto i = 0u; i < surface.tris.triCount * 3u; i++)
+				const auto* normals = reinterpret_cast<const std::uint32_t*>(asset->draw.vd1.data + surface.tris.vertexDataOffset1);
+				std::vector<xmodel_mesh::placed_corner> triangles(surface.tris.triCount * 3u);
+				for (auto i = 0u; i < triangles.size(); i++)
 				{
-					triangles.insert(triangles.end(), positions + indices[i] * 3, positions + indices[i] * 3 + 3);
+					std::copy_n(positions + indices[i] * 3, 3, triangles[i].position.begin());
+					triangles[i].normal = unpack_normal(normals[indices[i] * 5 + 3]);
 				}
 				receive(triangles, surface.tris.mins, surface.tris.maxs);
 			}
@@ -566,7 +581,7 @@ namespace zonetool::t7
 				{
 					if (materials[s] && world_material::receives_decals(materials[s]))
 					{
-						receive(xmodel_mesh::placed_triangles(mesh, s, inst.placement.origin, inst.placement.axis, inst.placement.scale),
+						receive(xmodel_mesh::placed_corners(mesh, s, inst.placement.origin, inst.placement.axis, inst.placement.scale),
 							inst.mins, inst.maxs);
 					}
 				}

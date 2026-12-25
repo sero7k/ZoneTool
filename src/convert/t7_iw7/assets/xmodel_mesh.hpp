@@ -71,6 +71,13 @@ namespace zonetool::t7
 				const float* origin, const float (*axis)[3], float scale, std::vector<zonetool::iw7::GfxWorldVertex>& verts,
 				std::vector<unsigned short>& indices, std::size_t max_vertices);
 
+			struct placed_corner
+			{
+				std::array<float, 3> position;
+				std::array<float, 3> normal;
+			};
+
+			std::vector<placed_corner> placed_corners(XModelMesh* asset, unsigned int surface, const float* origin, const float (*axis)[3], float scale);
 			std::vector<float> placed_triangles(XModelMesh* asset, unsigned int surface, const float* origin, const float (*axis)[3], float scale);
 
 			bool append_posed(XModelMesh* asset, unsigned int surface, const surface_transform& transform,

@@ -27,7 +27,7 @@ namespace zonetool::t7
 		struct point
 		{
 			std::array<double, 3> world;
-			std::array<double, 3> local;
+			std::array<double, 4> local; // the last one is the cosine to the normal of the decal
 		};
 		using polygon = std::vector<point>;
 
