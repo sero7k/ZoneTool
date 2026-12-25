@@ -280,6 +280,29 @@ namespace zonetool::t7
 			return asset != context.named_assets.end() ? asset->second : header;
 		}
 
+		void mark_stock_references(build_context& context)
+		{
+			auto count = 0u;
+			for (const auto& file : context.asset_files)
+			{
+				for (const auto& nested : file.zone->assets)
+				{
+					const auto type = static_cast<XAssetType>(nested.type);
+					const auto name = get_asset_name(type, nested.header);
+					if (!context.references.contains(nested.header) || name.empty() || name.starts_with(',')
+						|| context.named_assets.contains(std::make_pair(nested.type, name)) || !is_name_stub(type, nested.header))
+					{
+						continue;
+					}
+
+					set_asset_name(type, nested.header, context.allocator.duplicate_string("," + name));
+					count++;
+				}
+			}
+
+			ZONETOOL_INFO("%u references to assets of other zones", count);
+		}
+
 		void collect_inserted(build_context& context)
 		{
 			for (const auto& zone : context.source_zones)
@@ -417,6 +440,7 @@ namespace zonetool::t7
 
 		build_context context;
 		parse_csv(context, name);
+		mark_stock_references(context);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
 		collect_inserted(context);
