@@ -18,10 +18,10 @@ namespace zonetool::t7::world_cut
 			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 		}
 
-		class visibility
+		class view_volume
 		{
 		public:
-			explicit visibility(const view& camera) : camera_(camera)
+			explicit view_volume(const view& camera) : camera_(camera)
 			{
 				const auto yaw = to_radians(camera.yaw);
 				const auto pitch = to_radians(camera.pitch);
@@ -84,6 +84,25 @@ namespace zonetool::t7::world_cut
 
 			view camera_;
 			std::array<plane, 4> planes_{};
+		};
+
+		class visibility
+		{
+		public:
+			explicit visibility(const std::vector<view>& cameras) : volumes_(cameras.begin(), cameras.end())
+			{
+			}
+
+			bool sees(const float* mins, const float* maxs, const bool check_size) const
+			{
+				return std::ranges::any_of(this->volumes_, [&](const view_volume& volume)
+				{
+					return volume.sees(mins, maxs, check_size);
+				});
+			}
+
+		private:
+			std::vector<view_volume> volumes_;
 		};
 
 		bool has_plain_vertex_layout(const GfxWorld* world)
@@ -313,9 +332,9 @@ namespace zonetool::t7::world_cut
 		return camera;
 	}
 
-	void cut(GfxWorld* world, const view& camera, utils::memory::allocator& allocator)
+	void cut(GfxWorld* world, const std::vector<view>& cameras, utils::memory::allocator& allocator)
 	{
-		const visibility eye(camera);
+		const visibility eye(cameras);
 		const auto surfaces = cut_surfaces(world, eye, allocator);
 		const auto models = cut_models(world, eye);
 		cut_decals(world, eye);
