@@ -73,13 +73,12 @@ namespace zonetool::t9::converter::t7::siege // skinned static models with a bak
 		}
 	}
 
-	const GfxWorldAnimation* find_animation(const GfxWorld* world, const StaticModelPlacement& placement)
+	const GfxWorldAnimation* find_animation(const GfxWorld* world, const static_model_instance& instance)
 	{
 		for (auto i = 0ull; i < world->animations.count; i++)
 		{
 			const auto* animation = world->animations.values[i];
-			if (animation && is_playable(animation->anim) && std::ranges::equal(animation->origin, placement.origin)
-				&& std::abs(animation->scale - placement.scale) < 0.001f)
+			if (animation && is_playable(animation->anim) && animation->modelIndex == instance.index)
 			{
 				return animation;
 			}
@@ -90,7 +89,7 @@ namespace zonetool::t9::converter::t7::siege // skinned static models with a bak
 
 	std::string dump_model(const XModel* model, const SAnim* animation)
 	{
-		const auto name = xhash_name(model->name) + "_siege";
+		const auto name = std::format("{}_{}_siege", xhash_name(model->name), animation->name); // one animation per instanced batch (sub_141C81040)
 		return xmodel::dump_siege(model, name, animation->partCount) ? name : std::string{};
 	}
 

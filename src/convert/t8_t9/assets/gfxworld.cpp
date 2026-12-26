@@ -75,16 +75,17 @@ namespace zonetool::t8::converter::t9::gfxworld
 		{
 			target::XHash model;
 			target::StaticModelPlacement placement;
+			std::uint32_t map_index;
 		};
 
 		std::vector<placed_model> find_static_models(const GfxWorld* source, converted_assets& assets)
 		{
 			std::vector<placed_model> models;
-			const auto add = [&](const XModel* model, const target::StaticModelPlacement& placement)
+			const auto add = [&](const GfxStaticModelDrawInst& instance, const target::StaticModelPlacement& placement)
 			{
-				if (const auto* converted = xmodel::convert(model, assets); converted && converted->numLods)
+				if (const auto* converted = xmodel::convert(instance.model, assets); converted && converted->numLods)
 				{
-					models.push_back({converted->name, placement});
+					models.push_back({converted->name, placement, instance.mapIndex});
 				}
 			};
 
@@ -93,7 +94,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 				target::StaticModelPlacement placement{};
 				static_assert(sizeof(placement) == sizeof(source->dpvs.smodelInsts[i]));
 				std::memcpy(&placement, &source->dpvs.smodelInsts[i], sizeof(placement));
-				add(source->dpvs.smodelDrawInsts[i].model, placement);
+				add(source->dpvs.smodelDrawInsts[i], placement);
 			}
 
 			ZONETOOL_INFO("gfxworld: %u static models", source->dpvs.smodelCount);
@@ -127,12 +128,12 @@ namespace zonetool::t8::converter::t9::gfxworld
 			return converted;
 		}
 
-		void convert_animations(const GfxWorld* source, target::GfxWorld* converted, converted_assets& assets)
+		void convert_animations(const GfxWorld* source, const std::vector<placed_model>& placed_models, target::GfxWorld* converted, converted_assets& assets)
 		{
 			std::unordered_map<std::uint32_t, std::uint32_t> models;
-			for (auto i = 0u; i < source->dpvs.smodelCount; i++)
+			for (auto i = 0u; i < placed_models.size(); i++)
 			{
-				models.emplace(source->dpvs.smodelDrawInsts[i].mapIndex, i);
+				models.emplace(placed_models[i].map_index, i);
 			}
 
 			std::vector<target::GfxWorldAnimation*> animations;
@@ -145,8 +146,7 @@ namespace zonetool::t8::converter::t9::gfxworld
 					continue;
 				}
 
-				target::StaticModelPlacement placement{};
-				std::memcpy(&placement, &source->dpvs.smodelInsts[model->second], sizeof(placement));
+				const auto& placement = placed_models[model->second].placement;
 				auto* animation = animations.emplace_back(assets.allocator.allocate<target::GfxWorldAnimation>());
 				std::ranges::copy(placement.quat, animation->quat);
 				std::ranges::copy(placement.origin, animation->origin);
@@ -204,14 +204,15 @@ namespace zonetool::t8::converter::t9::gfxworld
 
 		convert_surfaces(source, world, assets);
 		convert_decals(source, world, assets);
-		convert_animations(source, world, assets);
+		const auto static_models = find_static_models(source, assets);
+		convert_animations(source, static_models, world, assets);
 
 		auto* districts = allocator.allocate<target::Districts>();
 		districts->name = world->name;
 		districts->world = world;
 		districts->districtCount = 1;
 		districts->districts = allocator.allocate<target::District>();
-		districts->districts[0].streamKeys[target::DISTRICT_STREAM_KEY_STATIC_MODELS] = make_model_stream(find_static_models(source, assets), allocator);
+		districts->districts[0].streamKeys[target::DISTRICT_STREAM_KEY_STATIC_MODELS] = make_model_stream(static_models, allocator);
 		return districts;
 	}
 }
