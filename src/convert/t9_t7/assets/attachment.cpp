@@ -17,8 +17,13 @@ namespace zonetool::t9::converter::t7::attachment
 
 		constexpr auto attached_model_count = 5u;
 		constexpr auto unset_focal_length = 300.0f;
-		constexpr std::size_t free_attachment_count = 36; // pool of 128, 87 in use in a match
 		constexpr auto neutral_attachment = "gmod0"; // a stock attachment that changes nothing
+
+		std::size_t get_free_attachment_count() // pool of 128, 87 in use in a match
+		{
+			static const auto count = std::stoul(utils::flags::get_flag("max_attachments").value_or("36"));
+			return count;
+		}
 
 		constexpr attachment_slot attachment_slots[] = // BO3 has 43 names, the T9 types without a BO3 name take free ones of the same place
 		{
@@ -291,9 +296,9 @@ namespace zonetool::t9::converter::t7::attachment
 				return &converted;
 			}
 
-			if (shared_attachments.size() >= free_attachment_count)
+			if (shared_attachments.size() >= get_free_attachment_count())
 			{
-				ZONETOOL_WARNING("attachment \"%s\": BO3 has no room for more than %zu new attachments", slot.name, free_attachment_count);
+				ZONETOOL_WARNING("attachment \"%s\": BO3 has no room for more than %zu new attachments", slot.name, get_free_attachment_count());
 				return nullptr;
 			}
 

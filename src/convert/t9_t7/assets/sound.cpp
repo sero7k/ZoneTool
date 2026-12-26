@@ -238,10 +238,34 @@ namespace zonetool::t9::converter::t7::sound
 			return left.contexts && right.contexts && !std::memcmp(left.contexts, right.contexts, 4 * sizeof(SndAliasContext));
 		}
 
-		std::string get_file_name(const std::string& list, const int index, const std::size_t part, const bool looping)
+		std::string get_file_name(const SndAsset* asset, const bool looping)
 		{
-			static constexpr std::array suffixes{"", "_loop", "_stop"};
-			return std::format("t9\\{}_{}{}.{}100.pc.snd", list, index, suffixes[part], looping ? "LL" : "LN");
+			return std::format("t9\\{}.{}100.pc.snd", xhash_name(asset->name), looping ? "LL" : "LN");
+		}
+
+		std::vector<bool> find_streamed(const std::vector<bank_entry>& entries, const std::vector<converted_list>& lists) // no stock alias with a loop or a stop part is streamed
+		{
+			std::vector<bool> streamed(entries.size());
+			for (auto i = 0ull; i < entries.size(); i++)
+			{
+				streamed[i] = !entries[i].entry.looping && entries[i].entry.frameCount > 5 * 48000;
+			}
+
+			for (const auto& list : lists)
+			{
+				for (const auto& alias : list.aliases)
+				{
+					for (const auto index : alias.entries)
+					{
+						if (index && (alias.entries[SND_ALIAS_ASSET_LOOP] || alias.entries[SND_ALIAS_ASSET_STOP]))
+						{
+							streamed[*index] = false;
+						}
+					}
+				}
+			}
+
+			return streamed;
 		}
 
 		std::size_t align_up(const std::size_t value)
@@ -249,15 +273,15 @@ namespace zonetool::t9::converter::t7::sound
 			return (value + 0x7FF) & ~std::size_t{0x7FF};
 		}
 
-		std::string build_bank_file(const std::vector<bank_entry>& entries, const std::string& map_name)
+		std::string build_bank_file(const std::vector<const bank_entry*>& entries, const std::string& map_name)
 		{
 			std::string file(0x800, '\0');
 			std::vector<target::SndAssetBankEntry> records;
-			for (const auto& entry : entries)
+			for (const auto* entry : entries)
 			{
-				auto& record = records.emplace_back(entry.entry);
+				auto& record = records.emplace_back(entry->entry);
 				record.offset = file.size();
-				file += entry.data;
+				file += entry->data;
 			}
 
 			const auto write_section = [&](const std::string& section)
@@ -271,11 +295,11 @@ namespace zonetool::t9::converter::t7::sound
 			std::string entry_section(reinterpret_cast<const char*>(records.data()), records.size() * sizeof(target::SndAssetBankEntry));
 			std::string checksums;
 			std::string names;
-			for (const auto& entry : entries)
+			for (const auto* entry : entries)
 			{
-				checksums += md5(entry.data);
+				checksums += md5(entry->data);
 				std::string name_record(0x80, '\0');
-				std::memcpy(name_record.data(), entry.name.data(), std::min<std::size_t>(entry.name.size(), 0x7F));
+				std::memcpy(name_record.data(), entry->name.data(), std::min<std::size_t>(entry->name.size(), 0x7F));
 				names += name_record;
 			}
 
@@ -485,6 +509,7 @@ namespace zonetool::t9::converter::t7::sound
 
 		std::vector<bank_entry> entries;
 		std::vector<converted_list> lists;
+		std::unordered_map<std::string, std::size_t> known_files;
 		const auto source_lists = index_aliases(banks);
 		std::unordered_set<std::uint64_t> done;
 		for (auto i = 0ull; i < wanted.size(); i++) // secondary aliases are added on the way
@@ -530,9 +555,17 @@ namespace zonetool::t9::converter::t7::sound
 				{
 					const auto* asset = resolve(version.assets[part]);
 					const auto looping = list.looping || part == SND_ALIAS_ASSET_LOOP;
-					if (auto entry = asset ? convert_asset(asset, get_file_name(list.name, k, part, looping), looping) : std::nullopt)
+					const auto file_name = asset ? get_file_name(asset, looping) : std::string{};
+					if (const auto known = known_files.find(file_name); known != known_files.end())
+					{
+						converted.entries[part] = known->second;
+						continue;
+					}
+
+					if (auto entry = asset ? convert_asset(asset, file_name, looping) : std::nullopt)
 					{
 						converted.entries[part] = entries.size();
+						known_files.emplace(file_name, entries.size());
 						entries.emplace_back(std::move(*entry));
 					}
 				}
@@ -567,8 +600,15 @@ namespace zonetool::t9::converter::t7::sound
 		}
 
 		const auto bank_name = map_name + ".all";
-		write_file(std::format("zone_source/snd/all/{}.sabl", bank_name), build_bank_file(entries, map_name));
-		write_file(std::format("zone_source/snd/all/{}.sabs", bank_name), build_bank_file({}, map_name));
+		const auto is_streamed = find_streamed(entries, lists);
+		std::array<std::vector<const bank_entry*>, 2> files;
+		for (auto i = 0ull; i < entries.size(); i++)
+		{
+			files[is_streamed[i]].push_back(&entries[i]);
+		}
+
+		write_file(std::format("zone_source/snd/all/{}.sabl", bank_name), build_bank_file(files[0], map_name));
+		write_file(std::format("zone_source/snd/all/{}.sabs", bank_name), build_bank_file(files[1], map_name));
 
 		utils::memory::allocator allocator;
 		auto* converted = allocator.allocate<target::SndBank>();
@@ -633,6 +673,8 @@ namespace zonetool::t9::converter::t7::sound
 				set_file(SND_ALIAS_ASSET_STOP, alias.stopAssetId, alias.stopAssetFileName);
 				std::ranges::copy(version.contexts, alias.contexts);
 				sound_mix::set_parameters(alias, version.info, lists[i].looping);
+				const auto storage = is_streamed[*version.entries[SND_ALIAS_ASSET_START]] ? target::SND_ALIAS_STORAGE_STREAMED : target::SND_ALIAS_STORAGE_LOADED;
+				alias.flags = (alias.flags & ~target::SND_ALIAS_STORAGE_MASK) | storage;
 				if (stock.alias) // the same alias in BO3 has the level of the BO3 mix
 				{
 					alias.volumeMin = stock.alias->volumeMin;

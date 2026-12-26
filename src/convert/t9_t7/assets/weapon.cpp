@@ -14,6 +14,7 @@
 #include "xanim.hpp"
 #include "xmodel.hpp"
 
+#include <formats/csv.hpp>
 #include <t9/zone/loader.hpp>
 
 #include <utils/string.hpp>
@@ -486,15 +487,31 @@ namespace zonetool::t9::converter::t7::weapon
 			return bones;
 		}
 
+		std::string find_known_name(const std::string& name) // weapon_names.csv of the work folder
+		{
+			csv::parser parser("weapon_names.csv", ',');
+			const auto rows = parser.valid() ? parser.get_rows() : nullptr;
+			for (auto i = 0; rows && i < parser.get_num_rows(); i++)
+			{
+				if (rows[i] && rows[i]->num_fields >= 2 && rows[i]->fields[0] == name)
+				{
+					return rows[i]->fields[1];
+				}
+			}
+
+			return {};
+		}
+
 		const char* convert_display_name(const Weapon& source, const std::string& name, utils::memory::allocator& allocator)
 		{
 			const auto key = "WEAPON_" + utils::string::to_upper(name);
 			const auto* text = static_cast<const LocalizeEntry*>(db_find_asset(ASSET_TYPE_LOCALIZEENTRY, xhash_name(source.displayName)));
 			const std::string_view value = text && text->value ? text->value : "";
 			const auto is_plain = !value.empty() && std::ranges::all_of(value, [](const unsigned char c) { return c >= ' ' && c < 0x7F; });
+			const auto known = find_known_name(name); // the T9 text is encrypted
 			target::LocalizeEntry entry{};
 			entry.name = allocator.duplicate_string(key);
-			entry.value = allocator.duplicate_string(is_plain ? std::string(value) : name);
+			entry.value = allocator.duplicate_string(is_plain ? std::string(value) : known.empty() ? name : known);
 			write_asset(target::ASSET_TYPE_LOCALIZE_ENTRY, &entry, key);
 			return entry.name;
 		}
