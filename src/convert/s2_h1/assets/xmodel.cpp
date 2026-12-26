@@ -190,6 +190,40 @@ namespace zonetool::s2::converter::h1::xmodel
 			return std::min(base->numLods - (skip_last ? 1 : 0), 6);
 		}
 
+		xsurface::aiming_scope find_aiming_scope(const XModel* source, const XModelLodInfo& lod)
+		{
+			xsurface::aiming_scope scope;
+			const auto* base = source->base;
+			for (auto bone = 0; bone < base->numBones && base->boneNames && source->materialHandles; bone++)
+			{
+				if (SL_ConvertToString(base->boneNames[bone]) != "tag_scope_ads_on"s)
+				{
+					continue;
+				}
+
+				for (auto i = 0; i < lod.numsurfs; i++)
+				{
+					const auto* material = source->materialHandles[lod.surfIndex + i];
+					const auto& surface = lod.modelSurfs->surfs[i];
+					if (!material || !(static_cast<std::uint32_t>(surface.partBits[bone / 32]) & (0x80000000u >> (bone % 32))))
+					{
+						continue;
+					}
+
+					if (material->cameraRegion == CAMERA_REGION_LIT_OPAQUE)
+					{
+						scope.tubes.insert(i);
+					}
+					else
+					{
+						scope.lens = i;
+					}
+				}
+			}
+
+			return scope;
+		}
+
 		void dump_lod_surfs(const XModel* asset)
 		{
 			const auto source = resolve_variant(asset);
@@ -216,7 +250,7 @@ namespace zonetool::s2::converter::h1::xmodel
 					}
 				}
 
-				xsurface::dump(lod.modelSurfs, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index);
+				xsurface::dump(lod.modelSurfs, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index, find_aiming_scope(source, lod));
 				for (auto j = 0; j < lod.modelSurfs->numsurfs; j++)
 				{
 					vertex_lighting_index += lod.modelSurfs->surfs[j].vertCount;

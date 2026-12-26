@@ -470,10 +470,81 @@ namespace zonetool::s2::converter::h1::xsurface
 			std::memcpy(new_surface->partBits, surface->partBits, sizeof(new_surface->partBits));
 			return true;
 		}
+
+		float distance_to_origin(const std::array<float, 2>& a, const std::array<float, 2>& b)
+		{
+			const float edge[2]{b[0] - a[0], b[1] - a[1]};
+			const auto length = edge[0] * edge[0] + edge[1] * edge[1];
+			const auto t = length > 0.0f ? std::clamp(-(a[0] * edge[0] + a[1] * edge[1]) / length, 0.0f, 1.0f) : 0.0f;
+			return std::hypot(a[0] + edge[0] * t, a[1] + edge[1] * t);
+		}
+
+		bool contains_origin(const std::array<std::array<float, 2>, 3>& points)
+		{
+			auto positive = 0;
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto& a = points[i];
+				const auto& b = points[(i + 1) % 3];
+				positive += a[0] * b[1] - a[1] * b[0] > 0.0f ? 1 : 0;
+			}
+
+			return positive == 0 || positive == 3;
+		}
+
+		// S2 draws the scene in the lens, H1 looks through the model
+		void open_tubes(zonetool::h1::XModelSurfs* asset, const aiming_scope& scope)
+		{
+			constexpr auto eye_distance = 4.0f;
+
+			const auto& lens = asset->surfs[scope.lens];
+			std::array mins{FLT_MAX, FLT_MAX, FLT_MAX};
+			std::array maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			for (auto i = 0; i < lens.vertCount; i++)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::min(mins[axis], lens.verts0.packedVerts0[i].xyz[axis]);
+					maxs[axis] = std::max(maxs[axis], lens.verts0.packedVerts0[i].xyz[axis]);
+				}
+			}
+
+			const auto radius = (maxs[1] - mins[1] + maxs[2] - mins[2]) * 0.25f;
+			for (const auto index : scope.tubes)
+			{
+				auto& tube = asset->surfs[index];
+				auto* faces = reinterpret_cast<std::array<std::uint16_t, 3>*>(tube.triIndices);
+				auto removed = 0;
+				for (auto i = 0; i < tube.triCount; i++)
+				{
+					auto in_front = false;
+					std::array<std::array<float, 2>, 3> seen{};
+					for (auto corner = 0; corner < 3; corner++)
+					{
+						const auto* position = tube.verts0.packedVerts0[faces[i][corner]].xyz;
+						const auto depth = std::max(position[0] - maxs[0], 0.0f);
+						const auto scale = eye_distance / (eye_distance + depth);
+						in_front |= depth > 0.0f;
+						seen[corner] = {(position[1] - (mins[1] + maxs[1]) * 0.5f) * scale, (position[2] - (mins[2] + maxs[2]) * 0.5f) * scale};
+					}
+
+					const auto distance = std::min({distance_to_origin(seen[0], seen[1]), distance_to_origin(seen[1], seen[2]), distance_to_origin(seen[2], seen[0])});
+					if (in_front && (distance < radius || contains_origin(seen)))
+					{
+						faces[i] = {faces[i][0], faces[i][0], faces[i][0]};
+						removed++;
+					}
+				}
+
+				std::memcpy(tube.triIndices2, tube.triIndices, tube.triCount * sizeof(zonetool::h1::Face));
+				ZONETOOL_INFO("XModelSurfs \"%s\": %d of %d faces of the aiming scope removed behind the lens", asset->name, removed, tube.triCount);
+			}
+		}
 	}
 
 	zonetool::h1::XModelSurfs* convert(const XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs,
-		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, utils::memory::allocator& allocator)
+		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, const aiming_scope& scope,
+		utils::memory::allocator& allocator)
 	{
 		const auto new_asset = allocator.allocate<zonetool::h1::XModelSurfs>();
 		new_asset->name = asset->name;
@@ -493,14 +564,19 @@ namespace zonetool::s2::converter::h1::xsurface
 			vertex_lighting_index += asset->surfs[i].vertCount;
 		}
 
+		if (scope.lens >= 0 && !scope.tubes.empty())
+		{
+			open_tubes(new_asset, scope);
+		}
+
 		return new_asset;
 	}
 
 	void dump(XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs, const std::unordered_set<int>& reactive_surfs,
-		const reactive_parts& parts, const unsigned int vertex_lighting_index)
+		const reactive_parts& parts, const unsigned int vertex_lighting_index, const aiming_scope& scope)
 	{
 		utils::memory::allocator allocator;
-		if (const auto converted = convert(asset, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index, allocator))
+		if (const auto converted = convert(asset, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index, scope, allocator))
 		{
 			zonetool::h1::xsurface::dump(converted);
 			dumped_surfs.insert(asset->name);
