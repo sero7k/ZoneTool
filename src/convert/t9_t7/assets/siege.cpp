@@ -89,7 +89,7 @@ namespace zonetool::t9::converter::t7::siege // skinned static models with a bak
 
 	std::string dump_model(const XModel* model, const SAnim* animation)
 	{
-		const auto name = std::format("{}_{}_siege", xhash_name(model->name), animation->name); // one animation per instanced batch (sub_141C81040)
+		const auto name = xhash_name(model->name) + "_siege";
 		return xmodel::dump_siege(model, name, animation->partCount) ? name : std::string{};
 	}
 
