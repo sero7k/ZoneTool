@@ -599,7 +599,8 @@ namespace zonetool::t7
 
 	std::string write_converted_asset_file(const XAsset& asset)
 	{
-		return write_asset_file(asset, {}, 0x40000000, nullptr, [](const void*)
+		const std::size_t capacity = asset.type == ASSET_TYPE_GFXWORLD ? 0x100000000 : 0x40000000;
+		return write_asset_file(asset, {}, capacity, nullptr, [](const void*)
 		{
 			return true;
 		});
