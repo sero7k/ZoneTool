@@ -278,6 +278,11 @@ namespace zonetool::t7::converter::h1::shader_join
 					read_light_cones(this->light_.get_instructions(), this->cone_);
 				}
 
+				if (this->options_.lights && !fade_lights(this->light_.get_instructions(), *this->options_.lights, this->fade_))
+				{
+					throw std::runtime_error("a pass with several lights has none");
+				}
+
 				this->decode();
 				if (this->options_.over_gun)
 				{
@@ -321,6 +326,7 @@ namespace zonetool::t7::converter::h1::shader_join
 			std::uint32_t occlusion_ = 0;
 			std::uint32_t resolved_ = 0;
 			std::uint32_t cone_ = 0; // of a light image
+			std::uint32_t fade_ = 0; // of a light
 			std::uint32_t cover_ = 0; // alpha of the surface, what is left of the gun, what is hidden, discarded
 			std::uint32_t gun_ = 0;
 			std::uint32_t other_temps_ = 0;
@@ -457,7 +463,8 @@ namespace zonetool::t7::converter::h1::shader_join
 				this->occlusion_ = this->color_ + 1;
 				this->resolved_ = this->occlusion_ + 1;
 				this->cone_ = this->resolved_ + 9;
-				this->cover_ = this->cone_ + 1;
+				this->fade_ = this->cone_ + 1;
+				this->cover_ = this->fade_ + 1;
 				this->gun_ = this->cover_ + 1;
 				this->end_ = this->options_.over_gun ? this->gun_ + 2 : this->cover_;
 
