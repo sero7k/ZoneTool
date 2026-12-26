@@ -5703,7 +5703,7 @@ namespace zonetool::t9
 
 	assert_sizeof(AttachmentUniqueView, 0x110);
 
-	enum WeaponEffect // sub_7FF6DD320F70 plays all three of a view at each shot
+	enum WeaponEffect // sub_7FF6DD320F70
 	{
 		WEAPON_EFFECT_VIEW_GAS = 0,
 		WEAPON_EFFECT_VIEW_SMOKE = 1,
