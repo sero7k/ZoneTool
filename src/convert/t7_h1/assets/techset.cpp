@@ -97,6 +97,54 @@ namespace zonetool::t7::converter::h1::techset
 			return (pass.stableArgSize + sizeof(vec4_t) - 1) / sizeof(vec4_t);
 		}
 
+		std::optional<std::uint32_t> find_arg(const target::MaterialPass& pass, const target::MaterialConstSource index)
+		{
+			for (auto i = 0u; i < get_arg_count(pass); i++)
+			{
+				if (is_pixel_arg(pass.args[i], target::MTL_ARG_CODE_CONST) && pass.args[i].u.codeConst.index == index)
+				{
+					return i;
+				}
+			}
+
+			return {};
+		}
+
+		std::optional<shader_join::light_rows> find_light_rows(const target::MaterialPass& pass)
+		{
+			const auto position = find_arg(pass, target::CONST_SRC_CODE_LIGHT_POSITION_DB_ARRAY_0);
+			const auto size = find_arg(pass, target::CONST_SRC_CODE_LIGHT_PHYSICALSIZE_DB_ARRAY_0);
+			const auto direction = find_arg(pass, target::CONST_SRC_CODE_LIGHT_SPOTDIR_DB_ARRAY_0);
+			const auto types = find_arg(pass, target::CONST_SRC_CODE_LIGHT_DYN_TYPES);
+			if (!position || !size || !direction || !types)
+			{
+				return {};
+			}
+
+			return shader_join::light_rows{pass.args[*position].dest, pass.args[*size].dest + shader_join::lights_per_pass, // free rows of the light buffer
+				pass.args[*direction].dest, pass.args[*types].dest};
+		}
+
+		void write_fade_args(target::MaterialPass& pass, const shader_join::light_rows& rows)
+		{
+			const auto first = *find_arg(pass, target::CONST_SRC_CODE_LIGHT_PHYSICALSIZE_DB_ARRAY_3) + 1;
+			const auto count = get_arg_count(pass);
+			auto* args = memory.allocate_array<target::MaterialShaderArgument>(count + shader_join::lights_per_pass);
+			std::copy_n(pass.args, first, args);
+			std::copy(pass.args + first, pass.args + count, args + first + shader_join::lights_per_pass);
+			for (auto i = 0u; i < shader_join::lights_per_pass; i++)
+			{
+				auto& arg = args[first + i];
+				arg = make_arg(target::MTL_ARG_CODE_CONST, rows.fade + i, 0);
+				arg.u.codeConst.index = static_cast<std::uint16_t>(target::CONST_SRC_CODE_LIGHT_FADEOFFSET_DB_ARRAY_0 + i);
+				arg.u.codeConst.rowCount = 1;
+			}
+
+			pass.args = args;
+			auto& group = first <= pass.perPrimArgCount ? pass.perPrimArgCount : first <= pass.perPrimArgCount + pass.perObjArgCount ? pass.perObjArgCount : pass.stableArgCount;
+			group = static_cast<std::uint8_t>(group + shader_join::lights_per_pass);
+		}
+
 		void write_args(target::MaterialPass& pass, const surface& source, const shader_join::result& shader,
 			const std::map<std::uint32_t, std::uint32_t>& sampler_textures)
 		{
@@ -319,6 +367,7 @@ namespace zonetool::t7::converter::h1::techset
 				const std::string light_name = pass.pixelShader->name;
 				this->options_.single_light = light_name.starts_with("l_");
 				this->set_bound_slots(pass);
+				this->options_.lights = this->options_.map_probes ? find_light_rows(pass) : std::nullopt;
 				const auto free_row = get_first_free_row(pass);
 				this->options_.code_constants.clear();
 				this->options_.scene_glow.reset();
@@ -354,6 +403,11 @@ namespace zonetool::t7::converter::h1::techset
 				pass.pixelShader->name = memory.duplicate_string(this->get_shader_name(light_name, *shader, free_row));
 				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;
 				write_args(pass, this->source_, *shader, this->out_.sampler_textures);
+				if (this->options_.lights)
+				{
+					write_fade_args(pass, *this->options_.lights);
+				}
+
 				return true;
 			}
 
