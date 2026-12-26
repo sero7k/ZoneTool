@@ -471,6 +471,11 @@ namespace zonetool::t9::converter::t7::attachment
 	void convert(const Weapon& weapon, const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, const bool inspect, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 	{
 		const auto* neutral_unique = converted.attachmentUniques[0];
+		if (!neutral_unique) // stock launchers and knives
+		{
+			return;
+		}
+
 		const auto* neutral = material::find_stock_asset<target::WeaponAttachment>(target::ASSET_TYPE_ATTACHMENT, xhash(neutral_attachment));
 		if (!neutral || !neutral_unique->altWeapon || !neutral_unique->DualWieldWeapon)
 		{

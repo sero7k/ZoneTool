@@ -3988,6 +3988,14 @@ namespace zonetool::t7
 		char unknown5B4[0x28C];
 	};
 
+	enum weapType_t : std::int32_t
+	{
+		WEAPTYPE_BULLET = 0,
+		WEAPTYPE_GRENADE = 1,
+		WEAPTYPE_PROJECTILE = 2,
+		WEAPTYPE_MELEE = 7,
+	};
+
 	struct WeaponDef
 	{
 		const char* name;

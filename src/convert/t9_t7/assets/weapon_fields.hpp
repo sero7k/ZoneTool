@@ -177,6 +177,40 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 		&zonetool::t7::WeaponDef::timedDetonation, &zonetool::t7::WeaponDef::offhandHoldIsCancelable,
 	};
 
+	inline constexpr std::int32_t zonetool::t7::WeaponDef::* projectile_ints[] =
+	{
+		&zonetool::t7::WeaponDef::reticleMinOfs, &zonetool::t7::WeaponDef::detonateDelay, &zonetool::t7::WeaponDef::detonateTime, &zonetool::t7::WeaponDef::meleeAltTime,
+		&zonetool::t7::WeaponDef::reloadShowRocketTime, &zonetool::t7::WeaponDef::projectileKickback, &zonetool::t7::WeaponDef::auxiliaryTraceCount,
+		&zonetool::t7::WeaponDef::lockOnSpeed, &zonetool::t7::WeaponDef::explosionCameraShakeDuration, &zonetool::t7::WeaponDef::explosionCameraShakeRadius,
+		&zonetool::t7::WeaponDef::destabilizeDistance,
+	};
+
+	inline constexpr float zonetool::t7::WeaponDef::* projectile_floats[] =
+	{
+		&zonetool::t7::WeaponDef::whizbyRange, &zonetool::t7::WeaponDef::damageToOwnerScalar, &zonetool::t7::WeaponDef::maxSteeringAccel,
+		&zonetool::t7::WeaponDef::explosionCameraShakeScale, &zonetool::t7::WeaponDef::destabilizationRateTime, &zonetool::t7::WeaponDef::destabilizationCurvatureMax,
+		&zonetool::t7::WeaponDef::auxiliaryTraceRadius, &zonetool::t7::WeaponDef::waterSwellMaxDepth, &zonetool::t7::WeaponDef::weaponHeadObjectiveHeight,
+		&zonetool::t7::WeaponDef::vehicleProjectileDamageScalar, &zonetool::t7::WeaponDef::vehicleProjectileSplashDamageScalar,
+	};
+
+	inline constexpr bool zonetool::t7::WeaponDef::* projectile_bools[] =
+	{
+		&zonetool::t7::WeaponDef::canUseUnderWater, &zonetool::t7::WeaponDef::destroyableByTrophySystem, &zonetool::t7::WeaponDef::skipBattlechatterReload,
+		&zonetool::t7::WeaponDef::noPing,
+	};
+
+	inline constexpr std::int32_t zonetool::t7::WeaponDef::* melee_ints[] =
+	{
+		&zonetool::t7::WeaponDef::meleeChargeDelay, &zonetool::t7::WeaponDef::meleeChargeDelayAbove,
+	};
+
+	inline constexpr bool zonetool::t7::WeaponDef::* melee_bools[] =
+	{
+		&zonetool::t7::WeaponDef::unlimitedAmmo, &zonetool::t7::WeaponDef::canUseUnderWater, &zonetool::t7::WeaponDef::suppressAmmoReserveDisplay,
+		&zonetool::t7::WeaponDef::noQuickDropWhenEmpty, &zonetool::t7::WeaponDef::skipBattlechatterKill, &zonetool::t7::WeaponDef::disableWeaponRest,
+		&zonetool::t7::WeaponDef::meleeServerResponse, &zonetool::t7::WeaponDef::disallowMeleeChargeInAir,
+	};
+
 	inline constexpr const char* zonetool::t7::WeaponDef::* def_strings[] = // the engine reads them without a null check
 	{
 		&zonetool::t7::WeaponDef::modeName, &zonetool::t7::WeaponDef::parentWeaponName, &zonetool::t7::WeaponDef::projectileSound,
