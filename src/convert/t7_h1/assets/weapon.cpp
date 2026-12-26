@@ -546,6 +546,38 @@ namespace zonetool::t7::converter::h1::weapon
 			result->fU_3604[2] = 0.59f;
 		}
 
+		anim_set find_anims(const WeaponVariantDef* asset)
+		{
+			const auto* ads_up = asset->szXAnims && asset->szXAnims[WEAP_ANIM_ADS_UP] ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->szXAnims[WEAP_ANIM_ADS_UP]) : nullptr;
+			return {.hip = view_anim::find_hip(ads_up)};
+		}
+
+		void convert_dual_wield(const WeaponVariantDef* asset, const class_values& values, target::WeaponDef* result, anim_set& anims, utils::memory::allocator& allocator)
+		{
+			const auto* dual = find_dual_wield(asset);
+			convert_timers(dual ? dual : asset, result->akimboStateTimers);
+			result->noDualWield = !dual;
+			if (!dual)
+			{
+				result->szXAnimsRightHanded = allocator.allocate_array<target::XAnimParts*>(target::NUM_WEAP_ANIMS);
+				result->szXAnimsLeftHanded = allocator.allocate_array<target::XAnimParts*>(target::NUM_WEAP_ANIMS);
+				return;
+			}
+
+			auto dual_anims = find_anims(dual);
+			result->szXAnimsRightHanded = convert_anims(dual->szXAnims, values, dual_anims, allocator);
+			result->szXAnimsLeftHanded = result->szXAnimsRightHanded; // both hands as h1_beretta
+			result->fireAnimLengthAkimbo = get_anim_length(dual->szXAnims[WEAP_ANIM_FIRE]);
+			result->akimboStateTimers.reloadTimeDualWield = dual->reloadTime;
+			for (const auto& sound : dual_anims.sounds)
+			{
+				if (std::ranges::find(anims.sounds, sound) == anims.sounds.end())
+				{
+					anims.sounds.emplace_back(sound);
+				}
+			}
+		}
+
 		target::WeaponDef* convert(const WeaponVariantDef* asset, const std::string& name, anim_set& anims, utils::memory::allocator& allocator)
 		{
 			const auto* def = asset->weapDef;
@@ -584,12 +616,10 @@ namespace zonetool::t7::converter::h1::weapon
 			}
 
 			result->szXAnims = convert_anims(asset->szXAnims, values, anims, allocator);
-			result->szXAnimsRightHanded = allocator.allocate_array<target::XAnimParts*>(target::NUM_WEAP_ANIMS);
-			result->szXAnimsLeftHanded = allocator.allocate_array<target::XAnimParts*>(target::NUM_WEAP_ANIMS);
 			result->fireAnimLength = asset->szXAnims ? get_anim_length(asset->szXAnims[WEAP_ANIM_FIRE]) : 0;
 			result->fireAnimLengthAkimbo = result->fireAnimLength;
 			convert_timers(asset, result->stateTimers);
-			convert_timers(asset, result->akimboStateTimers);
+			convert_dual_wield(asset, values, result, anims, allocator);
 
 			result->hideTags = allocator.allocate_array<target::scr_string_t>(32);
 			for (auto i = 0; asset->hideTags && i < 32; i++)
@@ -641,8 +671,7 @@ namespace zonetool::t7::converter::h1::weapon
 			ui_sight::set_widget(asset->weapDef->reticleWidget);
 			utils::memory::allocator allocator;
 			const auto name = get_name(asset);
-			const auto* ads_up = asset->szXAnims && asset->szXAnims[WEAP_ANIM_ADS_UP] ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->szXAnims[WEAP_ANIM_ADS_UP]) : nullptr;
-			anim_set anims{.hip = view_anim::find_hip(ads_up)};
+			auto anims = find_anims(asset);
 			auto* converted = convert(asset, name, anims, allocator);
 			const auto attachments = attachment::convert(asset, converted, anims, allocator);
 			converted->numAttachments = static_cast<unsigned char>(attachments.size());
@@ -692,6 +721,20 @@ namespace zonetool::t7::converter::h1::weapon
 		gun.resize(gun.size() - (gun.ends_with("_mp") ? 3 : 0));
 		std::erase(gun, '_');
 		return std::format("h2_t7{}_mp", gun); // H1 takes attachments for its known prefixes only
+	}
+
+	const WeaponVariantDef* find_dual_wield(const WeaponVariantDef* asset)
+	{
+		constexpr std::string_view mode = "_mp";
+		std::string name = asset->name;
+		if (!name.ends_with(mode))
+		{
+			return nullptr;
+		}
+
+		name.insert(name.size() - mode.size(), "_dw");
+		const auto* dual = stage::find_asset<WeaponVariantDef>(ASSET_TYPE_WEAPON, name.data());
+		return dual && dual->weapDef && dual->szXAnims ? dual : nullptr;
 	}
 
 	void add(const WeaponVariantDef* asset)

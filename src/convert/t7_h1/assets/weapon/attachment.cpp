@@ -428,7 +428,7 @@ namespace zonetool::t7::converter::h1::attachment
 
 	std::string get_name(const WeaponVariantDef* weapon, const WeaponAttachment* asset)
 	{
-		std::string attachment = asset->name;
+		std::string attachment = std::string_view(asset->name) == "dw" ? "akimbo" : asset->name; // akimbo mode (0x140203845)
 		std::string gun = weapon->baseName;
 		attachment.resize(std::min(attachment.size(), attachment.find('_')));
 		std::erase(gun, '_');
@@ -485,6 +485,26 @@ namespace zonetool::t7::converter::h1::attachment
 		return groups;
 	}
 
+	target::WeaponAttachment* make_dual_wield(const WeaponVariantDef* weapon, const WeaponAttachment* asset, const target::WeaponDef* base, utils::memory::allocator& allocator)
+	{
+		auto* result = allocator.allocate<target::WeaponAttachment>();
+		result->szInternalName = allocator.duplicate_string(get_name(weapon, asset));
+		result->szDisplayName = asset->displayName ? asset->displayName : "";
+		result->type = target::ATTACHMENT_OTHER;
+		result->viewModels = allocator.allocate_array<target::XModel*>(2);
+		result->worldModels = allocator.allocate_array<target::XModel*>(2);
+		result->hideTags = allocator.allocate_array<target::scr_string_t>(4);
+		result->showTags = allocator.allocate_array<target::scr_string_t>(4);
+
+		field_list fields(base, allocator);
+		fields.set(target::WAFIELD_TYPE_INT, OFFSET(ammoCounterClip), static_cast<float>(target::AMMO_COUNTER_CLIP_SHOTGUN)); // as HMW
+		fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(dualWieldViewModelOffset), 0.0f);
+		fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(aimDownSight), 0.0f);
+		fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(noDualWield), 0.0f);
+		fields.write(result);
+		return result;
+	}
+
 	std::vector<target::WeaponAttachment*> convert(const WeaponVariantDef* weapon, const target::WeaponDef* base, weapon::anim_set& anims,
 		utils::memory::allocator& allocator)
 	{
@@ -492,6 +512,15 @@ namespace zonetool::t7::converter::h1::attachment
 		for (auto i = 1; weapon->attachments && i < max_attachments; i++)
 		{
 			const auto* asset = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments[i]);
+			if (asset && std::string_view(asset->name) == "dw" && weapon::find_dual_wield(weapon))
+			{
+				auto* attachment = make_dual_wield(weapon, asset, base, allocator);
+				target::weapon_attachment::dump(attachment);
+				add_csv_row("attachment", attachment->szInternalName);
+				converted.emplace_back(allocator.allocate<target::WeaponAttachment>())->szInternalName = attachment->szInternalName;
+				continue;
+			}
+
 			const auto* unique = asset ? find_unique(weapon, asset->attachmentIndex) : nullptr;
 			if (!asset || !unique)
 			{
