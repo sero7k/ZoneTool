@@ -495,6 +495,18 @@ namespace zonetool::t9::converter::t7::weapon
 			find_shell_casing(source, stock_def, def);
 		}
 
+		void fill_fire_type(const stock_weapons& stock, target::WeaponDef& def)
+		{
+			const auto same = std::ranges::find_if(stock, [&](const target::WeaponVariantDef* weapon)
+			{
+				return weapon->weapDef->fireType == def.fireType && weapon->weapDef->boltAction == def.boltAction;
+			});
+
+			const auto& stock_def = *(same != stock.end() ? *same : stock[0])->weapDef;
+			def.fireTypeIcon = stock_def.fireTypeIcon;
+			def.fireTypeString = stock_def.fireTypeString;
+		}
+
 		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 		{
 			auto& def = *converted.weapDef;
@@ -504,8 +516,6 @@ namespace zonetool::t9::converter::t7::weapon
 			def.worldModelTagRight = stock_def.worldModelTagRight;
 			def.worldModelTagLeft = stock_def.worldModelTagLeft;
 			def.reticleSide = stock_def.reticleSide;
-			def.fireTypeIcon = stock_def.fireTypeIcon;
-			def.fireTypeString = stock_def.fireTypeString;
 			def.underwaterTracerType = stock_def.underwaterTracerType;
 			def.aiVsAiAccuracyGraph = stock_def.aiVsAiAccuracyGraph;
 			def.aiVsPlayerAccuracyGraph = stock_def.aiVsPlayerAccuracyGraph;
@@ -864,6 +874,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_recoil(*tunables, *converted);
 		convert_sounds(*asset, *stock[0]->weapDef, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
+		fill_fire_type(stock, *def);
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
 		if (tunables->weaponType == target::WEAPTYPE_PROJECTILE && !type_stock.empty())
