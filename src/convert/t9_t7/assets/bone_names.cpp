@@ -51,6 +51,8 @@ namespace zonetool::t9::converter::t7::bone_names
 		{
 			std::size_t length;
 			std::string plain;
+			std::string previous; // next names in plain text on both sides
+			std::string next;
 		};
 
 		std::unordered_map<scr_string_t, std::string> resolved_names;
@@ -66,12 +68,30 @@ namespace zonetool::t9::converter::t7::bone_names
 			const std::string_view text = data ? data : "";
 			if (text.empty() || static_cast<std::uint8_t>(text[0]) < 0x80)
 			{
-				return {text.size(), std::string(text)};
+				return {.length = text.size(), .plain = std::string(text)};
 			}
 
 			const auto stored = text.size() > string_header_size ? text.substr(string_header_size) : std::string_view{};
 			const auto length = text.size() < string_header_size ? 0 : static_cast<std::size_t>(static_cast<std::uint8_t>(text[2])) - 1;
-			return {length, is_identifier(stored) && stored.size() == length ? std::string(stored) : std::string{}};
+			return {.length = length, .plain = is_identifier(stored) && stored.size() == length ? std::string(stored) : std::string{}};
+		}
+
+		std::string find_plain_neighbour(scr_string_t id, const int step)
+		{
+			for (id += step; id && get_script_string(id); id += step)
+			{
+				if (auto slot = read_slot(id); !slot.plain.empty())
+				{
+					return slot.plain;
+				}
+			}
+
+			return {};
+		}
+
+		bool fits_order(const slot_text& slot, const std::string_view name)
+		{
+			return slot.previous.empty() || slot.next.empty() || slot.previous >= slot.next || (slot.previous < name && name < slot.next);
 		}
 
 		std::uint32_t get_score(const slot_text& slot, const std::string_view name, const bool is_target)
@@ -86,7 +106,7 @@ namespace zonetool::t9::converter::t7::bone_names
 				return slot.plain == name ? 50 : 0;
 			}
 
-			return is_target ? 3 : 1;
+			return !fits_order(slot, name) ? 0 : is_target ? 3 : 1;
 		}
 	}
 
@@ -109,7 +129,9 @@ namespace zonetool::t9::converter::t7::bone_names
 		std::vector<slot_text> slots;
 		for (const auto id : ids)
 		{
-			slots.push_back(read_slot(id));
+			auto& slot = slots.emplace_back(read_slot(id));
+			slot.previous = find_plain_neighbour(id, -1);
+			slot.next = find_plain_neighbour(id, 1);
 		}
 
 		const auto width = names.size() + 1;
