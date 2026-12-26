@@ -746,7 +746,9 @@ namespace zonetool::s2::converter::h1::techset
 				errors.insert("no technique has an h1 slot");
 			}
 
-			if (std::string_view(asset->name).starts_with('m') && !result->techniques[zonetool::h1::TECHNIQUE_LIT] && errors.empty())
+			const std::string_view name = asset->name;
+			const auto emissive_effect = name.contains("_effect_") && result->techniques[zonetool::h1::TECHNIQUE_EMISSIVE];
+			if (name.starts_with('m') && !emissive_effect && !result->techniques[zonetool::h1::TECHNIQUE_LIT] && errors.empty())
 			{
 				errors.insert("model techset has no lit technique"); // Material_Compare (0x693B90)
 			}
