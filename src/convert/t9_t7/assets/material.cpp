@@ -1581,9 +1581,10 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
-				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first == glow_card_techset)
+				if (const auto* reticle = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first == glow_card_techset ? find_emissive_texture(asset) : nullptr;
+					reticle && image::dump(reticle->image, get_semantic(TEXTURE_SLOT_EMISSIVE_MAP)))
 				{
-					texture.image = make_reference<target::GfxImage>(",$camo_base_normal", allocator); // stock scope reticles
+					texture.image = make_reference<target::GfxImage>(xhash_name(reticle->image->name), allocator); // one picture in both slots, as stock scopes
 					continue;
 				}
 
@@ -2052,6 +2053,12 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		return asset->textureCount == 1 && get_world_list(asset) == world_list::trans && find_constant_value<std::array<float, 4>>(asset, {}, "distortionScale");
+	}
+
+	bool is_sticker_place(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return asset->techniqueSet && (asset->techniqueSet->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x57343CF3D53A6C06ull;
 	}
 
 	std::uint8_t get_decal_sort(const Material* source)
