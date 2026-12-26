@@ -18,5 +18,5 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 		reduction reduced;
 	};
 
-	std::optional<view_kick> convert(const WeaponTunables& source, float center_speed, float scale, bool can_reduce);
+	std::optional<view_kick> convert(const WeaponTunables& source, float center_speed, float scale, bool is_aimed);
 }

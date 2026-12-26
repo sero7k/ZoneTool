@@ -33,9 +33,9 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return source.entries[first + (shot - count) % (last - first)];
 		}
 
-		std::uint32_t get_shot_count(const WeaponTunables& source)
+		std::uint32_t get_shot_count(const WeaponTunables& source) // of one trigger pull, after a pause T9 starts the list again (sub_7FF6E0646310)
 		{
-			return static_cast<std::uint32_t>(source.entryCount) + 1;
+			return source.fireType == 0 ? static_cast<std::uint32_t>(source.entryCount) + 1 : static_cast<std::uint32_t>(std::max(source.burstCount, 1));
 		}
 
 		std::vector<float> get_source_climb(const WeaponTunables& source, const float scale) // highest view after each shot, sub_7FF6E394D740
@@ -128,7 +128,7 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 		}
 	}
 
-	std::optional<view_kick> convert(const WeaponTunables& source, const float center_speed, const float scale, const bool can_reduce) // TODO: the order of the kicks, BO3 has only a range
+	std::optional<view_kick> convert(const WeaponTunables& source, const float center_speed, const float scale, const bool is_aimed) // TODO: the order of the kicks, BO3 has only a range
 	{
 		if (!source.hasKickList || !source.entries || !source.entryCount || center_speed <= 0.0f || get_interval(source) < step)
 		{
@@ -141,7 +141,7 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return view_kick{};
 		}
 
-		const auto last_step = can_reduce ? 20 : 0;
+		const auto last_step = is_aimed && source.fireType == 0 ? 20 : 0;
 		auto best_kick = 0.0f;
 		auto best_difference = std::numeric_limits<float>::max();
 		reduction best{};
@@ -165,7 +165,7 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 
 		std::vector<float> pitch;
 		std::vector<float> yaw;
-		for (auto i = 0u; i < source.entryCount; i++) // BO3 turns speed into angle by its square
+		for (auto i = 0u; i < std::min(static_cast<std::uint32_t>(source.entryCount), get_shot_count(source)); i++) // BO3 turns speed into angle by its square
 		{
 			const auto kick = get_kick(source, source.entries[i], scale);
 			const auto kept = get_kept_kick(best, i);

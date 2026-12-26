@@ -5184,12 +5184,16 @@ namespace zonetool::t9
 		float lowAmmoWarningThreshold;
 		char __pad17[0x38];
 		float moveSpeedScale;
-		char __pad18[0x2F0];
+		char __pad18[0x224];
+		std::int32_t burstCount;
+		char __pad60[0xC8];
 		std::int32_t healTime;
 		char __pad33[0xC];
 		std::int32_t adsTransInTime;
 		std::int32_t adsTransOutTime;
-		char __pad19[0x30];
+		char __pad19[0xC];
+		std::int32_t burstFireDelay;
+		char __pad61[0x20];
 		std::int32_t dropTime;
 		char __pad20[0xC];
 		std::int32_t emptyDropTime;

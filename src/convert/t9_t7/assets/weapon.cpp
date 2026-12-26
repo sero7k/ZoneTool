@@ -171,6 +171,8 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.silenced = source.silenced;
 
 			def.fireTime = source.fireTime;
+			def.burstCount = source.burstCount;
+			def.burstFireDelay = source.burstFireDelay;
 			def.rechamberTime = source.rechamberTime;
 			def.rechamberBoltTime = source.rechamberBoltTime;
 			def.raiseTime = source.raiseTime;
@@ -254,7 +256,7 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipViewKickMinMagnitude = source.hipViewKickMinMagnitude;
 			converted.adsViewKickCenterSpeed = source.adsViewKickCenterSpeed;
 			converted.hipViewKickCenterSpeed = source.hipViewKickCenterSpeed;
-			if (const auto kick = weapon_recoil::convert(source, source.adsViewKickCenterSpeed, 1.0f, source.fireType == 0)) // full auto
+			if (const auto kick = weapon_recoil::convert(source, source.adsViewKickCenterSpeed, 1.0f, true))
 			{
 				def.adsViewKickPitchMin = kick->pitch_min;
 				def.adsViewKickPitchMax = kick->pitch_max;
