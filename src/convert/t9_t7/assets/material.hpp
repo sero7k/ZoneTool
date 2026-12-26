@@ -64,7 +64,7 @@ namespace zonetool::t9::converter::t7::material
 	struct effect_sprite
 	{
 		std::array<float, 3> color;
-		float hdr_scale;
+		std::optional<float> hdr_scale; // empty: the value of the material
 		effect_shape shape;
 		float peak = 1.0f;
 		bool whole_pictures = false;
