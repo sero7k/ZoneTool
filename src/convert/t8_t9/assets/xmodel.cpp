@@ -63,7 +63,8 @@ namespace zonetool::t8::converter::t9::xmodel
 			skeleton->parentList = allocator.allocate_array<std::uint16_t>(bone_count);
 			for (auto i = 0u; asset->parentList && i + asset->rootBoneCount < bone_count; i++)
 			{
-				skeleton->parentList[i] = asset->parentList[i];
+				const auto bone = i + asset->rootBoneCount;
+				skeleton->parentList[i] = static_cast<std::uint16_t>(bone < asset->boneCount ? asset->parentList[i] : bone - asset->parentList[i]);
 			}
 
 			return skeleton;

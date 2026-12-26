@@ -276,8 +276,13 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
 		{
-			const auto roots = skeleton->numRootBones;
-			return bone >= roots && bone < count_bones(skeleton) ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
+			if (bone < skeleton->numRootBones || bone >= count_bones(skeleton))
+			{
+				return std::nullopt;
+			}
+
+			const std::uint32_t parent = skeleton->parentList[bone - skeleton->numRootBones];
+			return bone < skeleton->numBones ? bone - parent : parent; // extra bones name their parent, the others the distance to it
 		}
 
 		struct bone_name
@@ -844,14 +849,15 @@ namespace zonetool::t9::converter::t7::xmodel
 
 				const auto child = i - skeleton->numRootBones;
 				const auto& bone = skeleton->baseMat[i];
-				const auto& parent = skeleton->baseMat[i - skeleton->parentList[child]];
+				const auto parent_bone = *get_parent(skeleton, i);
+				const auto& parent = skeleton->baseMat[parent_bone];
 				const auto inverse = DirectX::XMQuaternionConjugate(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat)));
 				DirectX::XMFLOAT4 rotation{};
 				DirectX::XMStoreFloat4(&rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(bone.quat)), inverse));
 				DirectX::XMFLOAT3 offset{bone.trans[0] - parent.trans[0], bone.trans[1] - parent.trans[1], bone.trans[2] - parent.trans[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), inverse));
 
-				converted.parentList[child] = static_cast<std::uint8_t>(skeleton->parentList[child]);
+				converted.parentList[child] = static_cast<std::uint8_t>(i - parent_bone);
 				set_tag_position(converted, child, offset);
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.tagAngles[child] = {pack(rotation.x), pack(rotation.y), pack(rotation.z), pack(rotation.w)};
