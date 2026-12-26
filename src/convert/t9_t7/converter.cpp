@@ -495,8 +495,25 @@ namespace zonetool::convert::t9_t7
 			}
 		}
 
+		void dump_wanted_effects() // -effects <name>+<name>, played by scripts only
+		{
+			for (const auto& name : utils::string::split(utils::flags::get_flag("effects").value_or(""), '+'))
+			{
+				const auto* effect = static_cast<const zonetool::t9::FxEffectDef*>(zonetool::db_find_asset(zonetool::t9::ASSET_TYPE_FX, name));
+				if (effect)
+				{
+					zonetool::t9::converter::t7::fx::dump_weapon(effect);
+				}
+				else if (!name.empty())
+				{
+					ZONETOOL_WARNING("fx \"%s\" is in no loaded zone", name.data());
+				}
+			}
+		}
+
 		std::vector<std::string> dump_weapons()
 		{
+			dump_wanted_effects();
 			std::vector<std::string> scripts;
 			for (const auto* weapon : zone_weapons)
 			{
