@@ -181,6 +181,14 @@ namespace zonetool::t9::converter::t7::material
 			return find_texture(asset, TEXTURE_SLOT_RETICLE_COLOR_MAP) && find_texture(asset, TEXTURE_SLOT_RETICLE_DETAIL_MAP);
 		}
 
+		constexpr std::string_view reticle_techset = "mc/reticle_dynamic#e6142445";
+		constexpr std::string_view glow_card_techset = "mc/lit_emissive_transparent#e6142445";
+
+		bool is_glow_card(const Material* asset) // the reticle of a scope
+		{
+			return has_emissive_map(asset) && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP) && !find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+		}
+
 		const MaterialTechniqueSet* resolve_techset(const Material* asset)
 		{
 			if (!asset->techniqueSet)
@@ -766,7 +774,12 @@ namespace zonetool::t9::converter::t7::material
 			load_donors();
 			if (kind == "mc/" && is_reticle(asset))
 			{
-				return "mc/reticle_dynamic#e6142445";
+				return std::string(reticle_techset);
+			}
+
+			if (kind == "mc/" && list == world_list::trans && is_glow_card(asset))
+			{
+				return std::string(glow_card_techset);
 			}
 
 			switch (list)
@@ -1452,6 +1465,11 @@ namespace zonetool::t9::converter::t7::material
 			return false;
 		}
 
+		bool is_dusty_laser(const Material* asset, const effect_sprite& sprite)
+		{
+			return sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
+		}
+
 		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {})
 		{
 			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
@@ -1563,6 +1581,12 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first == glow_card_techset)
+				{
+					texture.image = make_reference<target::GfxImage>(",$camo_base_normal", allocator); // stock scope reticles
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
 				{
 					if (const auto amount = find_constant_value<float>(asset, {}, "tintAmount")) // glass without a colour map
@@ -1602,7 +1626,7 @@ namespace zonetool::t9::converter::t7::material
 						std::ranges::transform(tint->value, *scatter, tint->value.begin(), [](const float value, const float light) { return value * (1.0f + light); });
 					}
 
-					const auto* alpha = find_opacity_texture(asset);
+					const auto* alpha = effect && is_dusty_laser(asset, *effect) ? color : find_opacity_texture(asset); // T9 adds the beam, its picture has no alpha
 					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
 					{
@@ -2021,6 +2045,12 @@ namespace zonetool::t9::converter::t7::material
 		default:
 			return has_emissive_map(asset) ? world_list::forward : world_list::opaque;
 		}
+	}
+
+	bool is_lens_distortion(const Material* source) // TODO: BO3 has no techset that bends the picture behind a lens
+	{
+		const auto* asset = resolve(source);
+		return asset->textureCount == 1 && get_world_list(asset) == world_list::trans && find_constant_value<std::array<float, 4>>(asset, {}, "distortionScale");
 	}
 
 	std::uint8_t get_decal_sort(const Material* source)
@@ -2473,8 +2503,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
-		const auto is_dusty_laser = sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
-		const std::string emissive = is_dusty_laser ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
+		const std::string emissive = is_dusty_laser(asset, sprite) ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
 			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
