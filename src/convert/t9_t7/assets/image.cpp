@@ -384,11 +384,24 @@ namespace zonetool::t9::converter::t7::image
 			return metadata.mipLevels - 1;
 		}
 
+		std::size_t count_levels(const DirectX::TexMetadata& metadata) // stock BC7 counts no level below 4x4, the data has them
+		{
+			const auto is_bc7 = metadata.format == DXGI_FORMAT_BC7_UNORM || metadata.format == DXGI_FORMAT_BC7_UNORM_SRGB;
+			auto levels = metadata.mipLevels;
+			while (is_bc7 && levels > 1 && std::max(metadata.width, metadata.height) >> (levels - 1) < 4)
+			{
+				levels--;
+			}
+
+			return levels;
+		}
+
 		void add_streamed_parts(const std::string& name, const DirectX::ScratchImage& image, zonetool::t7::GfxImage* converted,
 			utils::memory::allocator& allocator)
 		{
 			const auto& metadata = image.GetMetadata();
 			const auto part_count = std::size(converted->streamedParts);
+			const auto level_count = count_levels(metadata);
 			for (auto part = 0u; part < part_count; part++)
 			{
 				const auto first_level = part_count - 1 - part;
@@ -396,7 +409,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto pixels = copy_levels(image, first_level);
 
 				auto& info = converted->streamedParts[part];
-				info.levelCountAndSize.levelCount = static_cast<std::uint32_t>(metadata.mipLevels - first_level);
+				info.levelCountAndSize.levelCount = static_cast<std::uint32_t>(level_count - first_level);
 				info.levelCountAndSize.pixelSize = static_cast<std::uint32_t>(pixels.size());
 				info.width = static_cast<std::uint16_t>(top->width);
 				info.height = static_cast<std::uint16_t>(top->height);
@@ -462,7 +475,7 @@ namespace zonetool::t9::converter::t7::image
 		converted->width = converted->width1 = static_cast<std::uint16_t>(metadata.width);
 		converted->height = converted->height1 = static_cast<std::uint16_t>(metadata.height);
 		converted->depth = 1;
-		converted->levelCount = converted->levelCount1 = static_cast<std::uint8_t>(metadata.mipLevels);
+		converted->levelCount = converted->levelCount1 = static_cast<std::uint8_t>(count_levels(metadata));
 		converted->alignment = 16;
 		converted->format = static_cast<std::uint32_t>(metadata.format);
 
