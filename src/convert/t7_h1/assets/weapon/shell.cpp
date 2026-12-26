@@ -49,7 +49,8 @@ namespace zonetool::t7::converter::h1::weapon::shell
 	{
 		auto* converted = convert_effect(effect, allocator);
 		const auto* source = effect && effect->name[0] == ',' ? iw7::find_asset<FxEffectDef>(ASSET_TYPE_FX, effect->name + 1) : effect;
-		if (!converted || !source || !sound || !*sound || sound::use_foley(sound).empty())
+		const auto casing = std::string(sound ? sound : "") + "_default"; // BO3 adds the surface
+		if (!converted || !source || casing.starts_with('_') || sound::use_foley(casing).empty())
 		{
 			return converted;
 		}
@@ -58,7 +59,7 @@ namespace zonetool::t7::converter::h1::weapon::shell
 		std::vector<FxElemDef> elems(source->elemDefs, source->elemDefs + count);
 		if (std::ranges::none_of(elems, hits_ground))
 		{
-			ZONETOOL_WARNING("Effect \"%s\" has no shell that hits the ground for the sound \"%s\"", source->name, sound);
+			ZONETOOL_WARNING("Effect \"%s\" has no shell that hits the ground for the sound \"%s\"", source->name, casing.data());
 			return converted;
 		}
 
@@ -68,11 +69,11 @@ namespace zonetool::t7::converter::h1::weapon::shell
 		{
 			if (hits_ground(elem))
 			{
-				elem.effectOnImpact.name = impacts.emplace_back(add_impact(sound, find_effect(elem.effectOnImpact.name))).data();
+				elem.effectOnImpact.name = impacts.emplace_back(add_impact(casing.data(), find_effect(elem.effectOnImpact.name))).data();
 			}
 		}
 
-		const auto name = std::format("{}_{}", source->name, sound);
+		const auto name = std::format("{}_{}", source->name, casing);
 		auto copy = *source;
 		copy.name = name.data();
 		copy.elemDefs = elems.data();
