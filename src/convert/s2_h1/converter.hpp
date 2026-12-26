@@ -23,6 +23,7 @@
 #include "assets/xanim.hpp"
 #include "assets/scriptable.hpp"
 #include "assets/aipaths.hpp"
+#include "assets/beam.hpp"
 #include "assets/weapon.hpp"
 
 namespace zonetool::s2::converter::h1

@@ -144,6 +144,13 @@ namespace zonetool::s2::converter::h1::techset
 				{CONST_SRC_CODE_FRUSTUM_GRID_CLUSTER_SIZE, {0.0f, 0.0f, 0.0f, 0.0f}},
 				{CONST_SRC_CODE_FRUSTUM_GRID_LIGHT_PARAMS, {0.0f, 0.0f, 0.0f, 0.0f}},
 				{CONST_SRC_CODE_ATMOS_FOG_PARMS_7, {0.0f, 1.0f, std::numeric_limits<float>::max(), std::numeric_limits<float>::max()}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_0, {0.0f, 0.0f, 0.0f, 0.0f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_1, {1.0f, 0.0f, 0.0f, 0.0f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_2, {1.0f, 0.0f, 0.0f, 0.0f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_3, {1.0f, 0.0f, 0.0f, 0.0f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_4, {0.0f, 0.0f, 1.0f, 0.0f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_5, {0.0666667f, 0.0666667f, 0.2f, 0.2f}},
+				{CONST_SRC_CODE_FLAMETHROWER_PARAMS_6, {0.0f, 0.0f, 1.0f, 0.0f}},
 				{CONST_SRC_CODE_VDH_HEIGHT_RANGE, {300.0f, 600.0f, 0.0f, 0.0f}}, // TODO: map value (2.5 0x1407F3586)
 			};
 

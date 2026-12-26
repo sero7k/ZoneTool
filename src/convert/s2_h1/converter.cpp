@@ -140,6 +140,9 @@ namespace zonetool::convert::s2_h1
 			case source::ASSET_TYPE_COMWORLD:
 				target::comworld::dump(header_as<source::ComWorld>(header));
 				break;
+			case source::ASSET_TYPE_BEAM:
+				target::beam::dump(header_as<source::BeamDef>(header));
+				break;
 			case source::ASSET_TYPE_FX:
 				target::fxeffectdef::dump(header_as<source::FxEffectDef>(header));
 				break;
