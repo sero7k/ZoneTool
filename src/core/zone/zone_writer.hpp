@@ -30,6 +30,7 @@ namespace zonetool
 
 		void set_inline_asset_writer(inline_asset_writer writer);
 		void set_inserted_check(inserted_check check);
+		void set_shared_asset_check(inserted_check check);
 		void set_asset_resolver(asset_resolver resolver);
 		void set_data_identity(data_identity identity);
 		void set_external_pointer(external_pointer handler);
@@ -174,6 +175,7 @@ namespace zonetool
 
 		inline_asset_writer inline_asset_writer_;
 		inserted_check inserted_check_;
+		inserted_check shared_asset_check_;
 		asset_resolver asset_resolver_;
 		data_identity data_identity_;
 		external_pointer external_pointer_;
@@ -187,6 +189,7 @@ namespace zonetool
 		bool writes_file_bytes() const;
 		bool is_reserved_block() const;
 		bool is_inserted(const void* data) const;
+		bool needs_slot(const void* header, const void* field) const;
 		std::uint64_t following_marker() const;
 		std::uint64_t encode(const location& location) const;
 		static std::optional<location> find_range(const std::map<std::uint64_t, written_range>& ranges, std::uint64_t key);

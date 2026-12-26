@@ -25,10 +25,12 @@ namespace zonetool::t7
 			std::vector<const char*> depends;
 			std::vector<XAsset> assets;
 			std::string level_name;
-			std::string cut_view;
+			std::vector<world_cut::view> cut_views;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
 			std::unordered_set<const void*> inserted;
+			std::unordered_set<const void*> listed;
+			std::unordered_set<const void*> written;
 			std::map<std::string, std::uint64_t> source_zone_ids;
 			std::map<std::uint64_t, address_range> identities;
 			std::map<std::uint64_t, address_range> addresses;
@@ -227,7 +229,7 @@ namespace zonetool::t7
 				}
 				else if (command == "cut_world")
 				{
-					context.cut_view = argument;
+					context.cut_views.emplace_back(world_cut::parse_view(argument));
 				}
 				else if (command == "depend")
 				{
@@ -309,6 +311,23 @@ namespace zonetool::t7
 			return context.inserted.contains(data);
 		}
 
+		void collect_listed(build_context& context)
+		{
+			for (const auto& asset : context.assets)
+			{
+				context.listed.insert(asset.header);
+			}
+		}
+
+		void check_written_once(build_context& context, const std::int32_t type, const void* header)
+		{
+			if (context.listed.contains(header) && !context.written.insert(header).second)
+			{
+				const auto asset_type = static_cast<XAssetType>(type);
+				throw std::runtime_error(std::format("{} \"{}\" is written twice", type_to_string(asset_type), get_asset_name(asset_type, header)));
+			}
+		}
+
 		void write_zone(zone_script_writer& writer, build_context& context)
 		{
 			std::vector<std::uint32_t> ids;
@@ -336,9 +355,9 @@ namespace zonetool::t7
 			const auto* base_name = context.allocator.duplicate_string(std::filesystem::path(context.level_name).stem().string());
 			for (const auto& asset : context.assets)
 			{
-				if (!context.cut_view.empty() && asset.type == ASSET_TYPE_GFXWORLD)
+				if (!context.cut_views.empty() && asset.type == ASSET_TYPE_GFXWORLD)
 				{
-					world_cut::cut(static_cast<GfxWorld*>(asset.header), world_cut::parse_view(context.cut_view), context.allocator);
+					world_cut::cut(static_cast<GfxWorld*>(asset.header), context.cut_views, context.allocator);
 				}
 
 				if (!context.level_name.empty())
@@ -450,15 +469,21 @@ namespace zonetool::t7
 		link_external_pointers(context);
 		change_world(context);
 		collect_inserted(context);
+		collect_listed(context);
 
 		const auto& format = definition().format;
 		auto file = read_template(context, name);
 		file.payload.clear();
 
 		zone_script_writer writer(get_zone_layout(), format.block_count, max_zone_size);
-		writer.set_inline_asset_writer([&writer](const std::int32_t type, const void* header)
+		writer.set_inline_asset_writer([&writer, &context](const std::int32_t type, const void* header)
 		{
+			check_written_once(context, type, header);
 			write_inline_asset(writer, type, header);
+		});
+		writer.set_shared_asset_check([&context](const void* header)
+		{
+			return context.listed.contains(header);
 		});
 		writer.set_inserted_check([&context](const void* data)
 		{

@@ -22,6 +22,11 @@ namespace zonetool
 		this->inserted_check_ = std::move(check);
 	}
 
+	void zone_writer::set_shared_asset_check(inserted_check check)
+	{
+		this->shared_asset_check_ = std::move(check);
+	}
+
 	void zone_writer::set_asset_resolver(asset_resolver resolver)
 	{
 		this->asset_resolver_ = std::move(resolver);
@@ -190,6 +195,22 @@ namespace zonetool
 	bool zone_writer::is_inserted(const void* data) const
 	{
 		return this->inserted_check_ && this->inserted_check_(data);
+	}
+
+	bool zone_writer::needs_slot(const void* header, const void* field) const
+	{
+		if (this->is_inserted(header))
+		{
+			return true;
+		}
+
+		if (!this->shared_asset_check_ || !this->shared_asset_check_(header))
+		{
+			return false;
+		}
+
+		const auto location = this->find_output_location(field);
+		return !location || location->block == this->layout_.temp_block;
 	}
 
 	std::uint64_t zone_writer::following_marker() const
@@ -414,7 +435,7 @@ namespace zonetool
 		if (header && !this->write_alias(header, field))
 		{
 			this->align(this->layout_.asset_alignment);
-			const auto inserted = this->is_inserted(header);
+			const auto inserted = this->needs_slot(header, field);
 			if (inserted)
 			{
 				this->add_slot(header, this->insert_slot());
