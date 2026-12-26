@@ -142,7 +142,7 @@ namespace zonetool::s2::converter::h1::techset
 
 			if (temps == instructions.end())
 			{
-				throw std::runtime_error(utils::string::va("stream shader \"%s\" has no temps", source->name));
+				return {reinterpret_cast<const char*>(source->prog.loadDef.program), source->prog.loadDef.programSize};
 			}
 
 			const auto temp = temps->operands[0].custom.u.value;
