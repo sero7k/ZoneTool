@@ -851,7 +851,7 @@ namespace zonetool::t7
 		reader.read_array(asset->curves, 3, asset->curveCount);
 		reader.read_array(asset->pans, 3, asset->panCount);
 		reader.read_array(asset->duckGroups, 3, asset->duckGroupCount);
-		reader.read_stream(asset->unknown50, 3, 0x498, asset->unknown50Count);
+		reader.read_array(asset->contexts, 3, asset->contextCount);
 		reader.read_stream(asset->unknown60, 3, 0x14C, asset->unknown60Count);
 		reader.read_stream(asset->unknown70, 3, 0x84, asset->unknown70Count);
 	}

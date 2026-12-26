@@ -418,6 +418,19 @@ namespace zonetool::t9
 		SND_BUS_VOICE = 14,
 	};
 
+	enum SndAliasAsset
+	{
+		SND_ALIAS_ASSET_START = 0,
+		SND_ALIAS_ASSET_LOOP = 1,
+		SND_ALIAS_ASSET_STOP = 2,
+	};
+
+	struct SndAliasContext // rows of SndDriverGlobals::contexts, counted from 1
+	{
+		std::uint8_t type;
+		std::uint8_t value;
+	};
+
 	struct SndAlias
 	{
 		XHash name;
@@ -427,7 +440,7 @@ namespace zonetool::t9
 		SndAsset* assets[3];
 		char __pad1[0x18];
 		SndAliasInfo* info;
-		std::uint8_t* extra;
+		SndAliasContext* contexts; // four
 	};
 
 	struct SndAliasList
@@ -549,6 +562,17 @@ namespace zonetool::t9
 		char __pad0[0x28];
 	};
 
+	struct SndContext
+	{
+		XHash name;
+		char __pad0[0x8];
+		XHash values[16];
+		std::uint32_t valueCount;
+		char __pad1[0x4];
+	};
+
+	assert_sizeof(SndContext, 0x98);
+
 	struct SndDriverGlobals
 	{
 		XHash name;
@@ -560,8 +584,8 @@ namespace zonetool::t9
 		SndPan* pans;
 		std::uint32_t duckGroupCount;
 		XHash* duckGroups;
-		std::uint32_t records3Count;
-		std::uint8_t (*records3)[0x98];
+		std::uint32_t contextCount;
+		SndContext* contexts;
 		std::uint32_t records4Count;
 		std::uint8_t (*records4)[0xD8];
 		std::uint32_t records5Count;

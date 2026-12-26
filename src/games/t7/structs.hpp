@@ -283,6 +283,12 @@ namespace zonetool::t7
 
 	using scr_string_t = std::uint32_t;
 
+	struct SndAliasContext
+	{
+		std::uint32_t type;
+		std::uint32_t value;
+	};
+
 	struct SndAlias
 	{
 		const char* name;
@@ -298,13 +304,17 @@ namespace zonetool::t7
 		std::uint32_t assetId;
 		char unknown3C[4];
 		const char* assetFileName;
-		char unknown48[8];
-		const char* unknown50;
-		char unknown58[8];
-		const char* unknown60;
+		std::uint32_t loopAssetId;
+		char unknown4C[4];
+		const char* loopAssetFileName;
+		std::uint32_t stopAssetId;
+		char unknown5C[4];
+		const char* stopAssetFileName;
 		std::uint32_t flags;
 		std::uint32_t curveFlags;
-		char unknown70[0x2C];
+		std::uint32_t duck;
+		SndAliasContext contexts[4];
+		char unknown94[8];
 		float reverbSend;
 		float centerSend;
 		float volumeMin;
@@ -7530,6 +7540,19 @@ namespace zonetool::t7
 	assert_sizeof(SndPan, 0x60);
 	assert_sizeof(SndDuckGroup, 0x44);
 
+	struct SndContext
+	{
+		char name[0x40];
+		std::uint32_t id;
+		char unknown44[4];
+		char values[16][0x40];
+		std::uint32_t valueIds[16];
+		std::uint32_t valueCount;
+		char unknown48C[0xC];
+	};
+
+	assert_sizeof(SndContext, 0x498);
+
 	struct SndDriverGlobals
 	{
 		const char* name;
@@ -7545,9 +7568,9 @@ namespace zonetool::t7
 		std::uint32_t duckGroupCount;
 		char unknown3C[4];
 		SndDuckGroup* duckGroups;
-		std::uint32_t unknown50Count;
+		std::uint32_t contextCount;
 		char unknown4C[4];
-		std::uint8_t* unknown50;
+		SndContext* contexts;
 		std::uint32_t unknown60Count;
 		char unknown5C[4];
 		std::uint8_t* unknown60;

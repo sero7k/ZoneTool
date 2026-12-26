@@ -27,13 +27,19 @@ namespace zonetool::t9::converter::t7::sound
 			std::string data;
 		};
 
+		struct converted_alias
+		{
+			const SndAliasInfo* info;
+			std::string secondary;
+			sound_mix::alias_contexts contexts;
+			std::array<std::optional<std::size_t>, 3> entries;
+		};
+
 		struct converted_list
 		{
 			std::string name;
 			bool looping;
-			std::vector<const SndAliasInfo*> infos;
-			std::vector<std::string> secondaries;
-			std::vector<std::size_t> entries;
+			std::vector<converted_alias> aliases;
 		};
 
 		struct wanted_alias
@@ -225,6 +231,17 @@ namespace zonetool::t9::converter::t7::sound
 			result.entry.format = target::SND_ASSET_FORMAT_FLAC;
 			result.data = std::move(*flac);
 			return result;
+		}
+
+		bool has_same_contexts(const SndAlias& left, const SndAlias& right)
+		{
+			return left.contexts && right.contexts && !std::memcmp(left.contexts, right.contexts, 4 * sizeof(SndAliasContext));
+		}
+
+		std::string get_file_name(const std::string& list, const int index, const std::size_t part, const bool looping)
+		{
+			static constexpr std::array suffixes{"", "_loop", "_stop"};
+			return std::format("t9\\{}_{}{}.{}100.pc.snd", list, index, suffixes[part], looping ? "LL" : "LN");
 		}
 
 		std::size_t align_up(const std::size_t value)
@@ -488,33 +505,56 @@ namespace zonetool::t9::converter::t7::sound
 			const auto& source = *found->second;
 			converted_list list{alias.name, alias.looping};
 			auto empty = true;
+			const auto any_known = std::any_of(source.aliases, source.aliases + (source.aliases ? source.count : 0), [](const SndAlias& version)
+			{
+				return version.assets[SND_ALIAS_ASSET_START] && sound_mix::convert_contexts(version.contexts);
+			});
 			for (auto k = 0; source.aliases && k < source.count; k++)
 			{
-				const auto* asset = resolve(source.aliases[k].assets[0]);
-				if (!asset)
+				const auto& version = source.aliases[k];
+				if (!version.assets[SND_ALIAS_ASSET_START])
 				{
 					continue;
 				}
 
 				empty = false;
-				if (auto entry = convert_asset(asset, std::format("t9\\{}_{}.{}100.pc.snd", list.name, k, list.looping ? "LL" : "LN"), list.looping))
+				const auto contexts = sound_mix::convert_contexts(version.contexts);
+				if (!contexts && (any_known || !has_same_contexts(version, source.aliases[0])))
 				{
-					list.infos.push_back(source.aliases[k].info);
-					list.secondaries.push_back(xhash_name(source.aliases[k].secondary));
-					list.entries.push_back(entries.size());
-					entries.emplace_back(std::move(*entry));
-					if (source.aliases[k].secondary.value)
+					ZONETOOL_INFO("sound \"%s\": alias \"%s\" version %d has a context that BO3 does not have", map_name.data(), alias.name.data(), k);
+					continue;
+				}
+
+				converted_alias converted{version.info, xhash_name(version.secondary), contexts.value_or(sound_mix::alias_contexts{})};
+				for (auto part = 0ull; part < converted.entries.size(); part++)
+				{
+					const auto* asset = resolve(version.assets[part]);
+					const auto looping = list.looping || part == SND_ALIAS_ASSET_LOOP;
+					if (auto entry = asset ? convert_asset(asset, get_file_name(list.name, k, part, looping), looping) : std::nullopt)
 					{
-						wanted.emplace_back(source.aliases[k].secondary, list.secondaries.back(), alias.looping);
+						converted.entries[part] = entries.size();
+						entries.emplace_back(std::move(*entry));
 					}
 				}
+
+				if (!converted.entries[SND_ALIAS_ASSET_START])
+				{
+					continue;
+				}
+
+				if (version.secondary.value)
+				{
+					wanted.emplace_back(version.secondary, converted.secondary, alias.looping);
+				}
+
+				list.aliases.emplace_back(std::move(converted));
 			}
 
 			if (empty)
 			{
 				ZONETOOL_INFO("sound \"%s\": alias \"%s\" has no sound in T9", map_name.data(), alias.name.data());
 			}
-			else if (!list.entries.empty())
+			else if (!list.aliases.empty())
 			{
 				lists.emplace_back(std::move(list));
 			}
@@ -566,28 +606,33 @@ namespace zonetool::t9::converter::t7::sound
 			list = *source.list;
 			list.name = allocator.duplicate_string(lists[i].name);
 			list.id = sound_mix::hash_name(lists[i].name);
-			list.count = static_cast<std::int32_t>(lists[i].entries.size());
-			list.head = allocator.allocate_array<target::SndAlias>(lists[i].entries.size());
+			list.count = static_cast<std::int32_t>(lists[i].aliases.size());
+			list.head = allocator.allocate_array<target::SndAlias>(lists[i].aliases.size());
 			hashes.push_back(list.id);
-			for (auto k = 0u; k < lists[i].entries.size(); k++)
+			for (auto k = 0u; k < lists[i].aliases.size(); k++)
 			{
-				const auto& entry = entries[lists[i].entries[k]];
+				const auto& version = lists[i].aliases[k];
+				const auto set_file = [&](const std::size_t part, std::uint32_t& id, const char*& name)
+				{
+					const auto index = version.entries[part];
+					id = index ? entries[*index].entry.id : 0;
+					name = index ? allocator.duplicate_string(entries[*index].name) : nullptr;
+				};
+
 				auto& alias = list.head[k];
 				alias = *source.alias;
 				alias.name = list.name;
 				alias.id = list.id;
 				alias.unknown10 = nullptr;
-				alias.secondary = names.contains(lists[i].secondaries[k]) ? allocator.duplicate_string(lists[i].secondaries[k]) : nullptr;
+				alias.secondary = names.contains(version.secondary) ? allocator.duplicate_string(version.secondary) : nullptr;
 				alias.secondaryId = alias.secondary ? sound_mix::hash_name(alias.secondary) : 0;
 				alias.unknown28 = nullptr;
 				alias.animName = 0;
-				alias.assetId = entry.entry.id;
-				alias.assetFileName = allocator.duplicate_string(entry.name);
-				std::memset(alias.unknown48, 0, sizeof(alias.unknown48));
-				alias.unknown50 = nullptr;
-				std::memset(alias.unknown58, 0, sizeof(alias.unknown58));
-				alias.unknown60 = nullptr;
-				sound_mix::set_parameters(alias, lists[i].infos[k], lists[i].looping);
+				set_file(SND_ALIAS_ASSET_START, alias.assetId, alias.assetFileName);
+				set_file(SND_ALIAS_ASSET_LOOP, alias.loopAssetId, alias.loopAssetFileName);
+				set_file(SND_ALIAS_ASSET_STOP, alias.stopAssetId, alias.stopAssetFileName);
+				std::ranges::copy(version.contexts, alias.contexts);
+				sound_mix::set_parameters(alias, version.info, lists[i].looping);
 				if (stock.alias) // the same alias in BO3 has the level of the BO3 mix
 				{
 					alias.volumeMin = stock.alias->volumeMin;
