@@ -21,7 +21,7 @@ namespace zonetool::t7::converter::h1::siege_props
 		constexpr std::size_t max_anims = 208; // H1 has 255 for the map and the game (1.15 0x90D50)
 		constexpr std::size_t max_props = 360; // H1 sends 1024 entities (1.15 0x55C9D0), a full lobby on Evac needs 540
 		constexpr std::size_t skeleton_size = 262128; // of all objects in a frame (1.15 0x343200)
-		constexpr std::size_t match_size = 138000; // 18 players on Hunted beside its scene models
+		constexpr std::size_t match_size = 128000; // 18 players on Evac beside its scene models
 		constexpr std::size_t bone_size = 32;
 
 		std::vector<std::unique_ptr<sway>> props;
@@ -379,7 +379,7 @@ namespace zonetool::t7::converter::h1::siege_props
 				std::ranges::stable_sort(entries, {}, [&](const auto& entry)
 				{
 					const auto inst = instances.find(entry.smid);
-					return inst == instances.end() ? FLT_MAX : spawn_distance(spawns, inst->second->placement.origin);
+					return inst == instances.end() ? FLT_MAX : (spawn_distance(spawns, inst->second->placement.origin) + 200.0f) * static_cast<float>(count_bones(entry));
 				});
 
 				std::vector<std::remove_const_t<std::remove_pointer_t<decltype(world->siegeAnimsAutoPlay)>>> kept;
@@ -393,7 +393,7 @@ namespace zonetool::t7::converter::h1::siege_props
 					}
 				}
 
-				ZONETOOL_WARNING("siege props: %zu of %zu props stand still, H1 has room for %zu props with %zu bones, those near the spawn points move",
+				ZONETOOL_WARNING("siege props: %zu of %zu props stand still, H1 has room for %zu props with %zu bones, small ones near the spawn points move",
 					entries.size() - kept.size(), entries.size(), max_props, max_bones);
 				entries = std::move(kept);
 			}
