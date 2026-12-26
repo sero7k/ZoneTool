@@ -371,6 +371,18 @@ namespace zonetool
 
 	static_assert(sizeof(t7_file_header) == 0x248);
 
+	struct t7_patch_header
+	{
+		std::uint64_t size;
+		float version;
+		std::uint32_t flags;
+		std::uint64_t max_dest_window_size;
+		std::uint64_t max_source_window_size;
+		std::uint64_t max_diff_window_size;
+	};
+
+	static_assert(sizeof(t7_patch_header) == 0x28);
+
 	struct t9_file_header
 	{
 		std::uint32_t version;

@@ -954,7 +954,7 @@ namespace zonetool::xfile
 			return result;
 		}
 
-		std::string read_t9_patch_delta(const std::string_view data, const t9_file_header& target)
+		std::string read_t9_patch_delta(const std::string_view data, const auto& target)
 		{
 			switch (target.platform.compression)
 			{
@@ -1028,7 +1028,37 @@ namespace zonetool::xfile
 			return file;
 		}
 
-		fastfile read_t7(const std::string_view data, const format& format)
+		void apply_t7_patch(const std::filesystem::path& path, t7_file_header& header, std::string& zone)
+		{
+			const auto patch_path = std::filesystem::path(path).replace_extension(".fd");
+
+			std::string data;
+			if (!game_files::read(patch_path, data))
+			{
+				return;
+			}
+
+			byte_reader reader(data);
+			const auto target = reader.read<t7_file_header>();
+			const auto base = reader.read<t7_file_header>();
+			const auto patch = reader.read<t7_patch_header>();
+			if (std::memcmp(&base, &header, sizeof(header)) || patch.size != sizeof(target) + sizeof(base) + sizeof(patch))
+			{
+				throw std::runtime_error("patch file is for another version of the zone");
+			}
+
+			zone = vcdiff::apply(read_t9_patch_delta(reader.rest(), target), zone);
+			if (zone.size() != target.size.size)
+			{
+				throw std::runtime_error(std::format("patched zone size 0x{:X} is not 0x{:X}", zone.size(), target.size.size));
+			}
+
+			const auto platform = header.platform;
+			header = target;
+			header.platform = platform;
+		}
+
+		fastfile read_t7(const std::filesystem::path& path, const std::string_view data, const format& format)
 		{
 			if (format.block_count != t7_block_count)
 			{
@@ -1036,7 +1066,7 @@ namespace zonetool::xfile
 			}
 
 			byte_reader reader(data);
-			const auto header = reader.read<t7_file_header>();
+			auto header = reader.read<t7_file_header>();
 			const auto magic = std::string(header.magic, sizeof(header.magic));
 			if (magic != format.unsigned_magic)
 			{
@@ -1058,6 +1088,8 @@ namespace zonetool::xfile
 			{
 				throw std::runtime_error(std::format("zone size 0x{:X} does not match data size 0x{:X}", header.size.size, zone.size()));
 			}
+
+			apply_t7_patch(path, header, zone);
 
 			fastfile file{};
 			file.magic = magic;
@@ -1112,7 +1144,7 @@ namespace zonetool::xfile
 
 		if (format.container == container::t7)
 		{
-			return read_t7(data, format);
+			return read_t7(path, data, format);
 		}
 
 		struct
