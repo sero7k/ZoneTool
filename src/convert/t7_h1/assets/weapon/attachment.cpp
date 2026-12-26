@@ -3,6 +3,7 @@
 #include "thermal.hpp"
 #include "trail.hpp"
 #include "../sound.hpp"
+#include "../weapon.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
 #include <t7_iw7/map_common.hpp>
@@ -336,6 +337,14 @@ namespace zonetool::t7::converter::h1::attachment
 			}
 		}
 
+		void set_dual_wield(field_list& fields)
+		{
+			fields.set(target::WAFIELD_TYPE_INT, OFFSET(ammoCounterClip), static_cast<float>(target::AMMO_COUNTER_CLIP_SHOTGUN)); // as HMW
+			fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(dualWieldViewModelOffset), 0.0f);
+			fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(aimDownSight), 0.0f);
+			fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(noDualWield), 0.0f);
+		}
+
 #undef OFFSET
 #undef TIME_OFFSET
 
@@ -497,10 +506,7 @@ namespace zonetool::t7::converter::h1::attachment
 		result->showTags = allocator.allocate_array<target::scr_string_t>(4);
 
 		field_list fields(base, allocator);
-		fields.set(target::WAFIELD_TYPE_INT, OFFSET(ammoCounterClip), static_cast<float>(target::AMMO_COUNTER_CLIP_SHOTGUN)); // as HMW
-		fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(dualWieldViewModelOffset), 0.0f);
-		fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(aimDownSight), 0.0f);
-		fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(noDualWield), 0.0f);
+		set_dual_wield(fields);
 		fields.write(result);
 		return result;
 	}
