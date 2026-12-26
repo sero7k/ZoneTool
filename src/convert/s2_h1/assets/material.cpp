@@ -726,6 +726,15 @@ namespace zonetool::s2::converter::h1::material
 				}
 			}
 
+			if (image && !native && texture.nameHash == texture_name_hash("colorMap") && get_techset_name(asset).find("reflexsight") != std::string::npos)
+			{
+				if (const auto applied = gfximage::dump_alpha_applied(texture.u.image)) // H1 adds the color, S2 the alpha
+				{
+					stats.source_images++;
+					return *applied;
+				}
+			}
+
 			if (const auto metal = native ? std::nullopt : metal_images_of(asset))
 			{
 				if (texture.nameHash == texture_name_hash("colorMap") || texture.nameHash == texture_name_hash("specularMap"))

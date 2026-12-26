@@ -664,13 +664,27 @@ std::unordered_set<std::string> dumped_images;
 			}
 		}
 
-		bool dump_metal_image(GfxImage* asset, const std::string& image_name, const mip_levels& colors, const mip_levels& speculars, const bool specular)
+		void apply_alpha(const DirectX::Image& image)
+		{
+			for (auto y = 0u; y < image.height; y++)
+			{
+				for (auto x = 0u; x < image.width; x++)
+				{
+					auto* pixel = image.pixels + y * image.rowPitch + x * 4;
+					for (auto channel = 0; channel < 3; channel++)
+					{
+						pixel[channel] = static_cast<std::uint8_t>(pixel[channel] * pixel[3] / 255);
+					}
+				}
+			}
+		}
+
+		template <typename Callback>
+		bool dump_changed_image(GfxImage* asset, const std::string& image_name, const DXGI_FORMAT format, const Callback& change)
 		{
 			auto image = convert(asset);
 			image.name = image_name.data();
-			const auto& own = specular ? speculars : colors;
-			const auto opaque = !specular && own.begin()->second.IsAlphaAllOpaque();
-			image.imageFormat = opaque ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_BC3_UNORM;
+			image.imageFormat = format;
 
 			auto total = 0u;
 			std::string resident;
@@ -680,18 +694,10 @@ std::unordered_set<std::string> dumped_images;
 				std::string output;
 				const auto converted = for_each_level(pixels, convert_format(asset->imageFormat), width, height, [&](DirectX::ScratchImage& level)
 				{
-					const auto& size = level.GetMetadata();
-					auto partner = level_of_size(specular ? colors : speculars, size.width, size.height);
-					if (!partner)
-					{
-						return false;
-					}
-
-					const auto& own_level = *level.GetImage(0, 0, 0);
-					split_metal(specular ? *partner->GetImage(0, 0, 0) : own_level, specular ? own_level : *partner->GetImage(0, 0, 0));
-
+					const auto& pixels_of_level = *level.GetImage(0, 0, 0);
 					DirectX::ScratchImage compressed;
-					if (FAILED(DirectX::Compress(own_level, image.imageFormat, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
+					if (!change(pixels_of_level)
+						|| FAILED(DirectX::Compress(pixels_of_level, format, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
 					{
 						return false;
 					}
@@ -728,6 +734,38 @@ std::unordered_set<std::string> dumped_images;
 			add_csv_row("image", image_name);
 			return true;
 		}
+
+		bool dump_metal_image(GfxImage* asset, const std::string& image_name, const mip_levels& colors, const mip_levels& speculars, const bool specular)
+		{
+			const auto opaque = !specular && colors.begin()->second.IsAlphaAllOpaque();
+			return dump_changed_image(asset, image_name, opaque ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_BC3_UNORM, [&](const DirectX::Image& level)
+			{
+				const auto partner = level_of_size(specular ? colors : speculars, level.width, level.height);
+				if (partner)
+				{
+					split_metal(specular ? *partner->GetImage(0, 0, 0) : level, specular ? level : *partner->GetImage(0, 0, 0));
+				}
+
+				return partner.has_value();
+			});
+		}
+	}
+
+	std::optional<std::string> dump_alpha_applied(GfxImage* asset)
+	{
+		if (!asset || !DirectX::IsCompressed(convert_format(asset->imageFormat)))
+		{
+			return {};
+		}
+
+		const auto name = asset->name + "_a"s;
+		const auto change = [](const DirectX::Image& level)
+		{
+			apply_alpha(level);
+			return true;
+		};
+
+		return is_dumped(name) || dump_changed_image(asset, name, DXGI_FORMAT_BC3_UNORM, change) ? std::make_optional(name) : std::nullopt;
 	}
 
 	std::optional<metal_images> dump_metal_images(GfxImage* color, GfxImage* specular)

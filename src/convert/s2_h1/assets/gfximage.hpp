@@ -23,5 +23,6 @@ namespace zonetool::s2::converter::h1::gfximage
 	bool dump_used(const std::string& name);
 	std::optional<std::string> dump_native_used(const std::string& name);
 	std::optional<metal_images> dump_metal_images(zonetool::s2::GfxImage* color, zonetool::s2::GfxImage* specular);
+	std::optional<std::string> dump_alpha_applied(zonetool::s2::GfxImage* asset);
 	bool is_srgb_image(const std::string& name);
 }
