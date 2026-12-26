@@ -18,6 +18,11 @@ namespace zonetool::t9
 	{
 	public:
 		static void read(auto& reader, SndAsset* asset);
+
+		static bool is_placeholder(const SndAsset* asset)
+		{
+			return !asset->format && !asset->frameCount;
+		}
 	};
 
 	class sound_duck

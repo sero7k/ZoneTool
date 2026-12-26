@@ -62,6 +62,17 @@ namespace zonetool::t9::converter::t7::sound
 			return digest;
 		}
 
+		const SndAsset* resolve(const SndAsset* asset) // a bank can name a file of another zone
+		{
+			if (!asset || !sound_asset::is_placeholder(asset))
+			{
+				return asset;
+			}
+
+			const auto* loaded = static_cast<const SndAsset*>(db_find_asset(ASSET_TYPE_SOUND_ASSET, xhash_name(asset->name)));
+			return loaded ? loaded : asset;
+		}
+
 		std::optional<std::string> read_payload(const SndAsset* asset)
 		{
 			try
@@ -479,7 +490,7 @@ namespace zonetool::t9::converter::t7::sound
 			auto empty = true;
 			for (auto k = 0; source.aliases && k < source.count; k++)
 			{
-				const auto* asset = source.aliases[k].assets[0];
+				const auto* asset = resolve(source.aliases[k].assets[0]);
 				if (!asset)
 				{
 					continue;
