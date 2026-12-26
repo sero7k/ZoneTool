@@ -282,7 +282,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 
 			const std::uint32_t parent = skeleton->parentList[bone - skeleton->numRootBones];
-			return bone < skeleton->numBones ? bone - parent : parent; // extra bones name their parent, the others the distance to it
+			return bone < skeleton->numBones ? bone - parent : parent;
 		}
 
 		struct bone_name
@@ -1034,7 +1034,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
 		}
 
-		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numCosmeticBones; i++)
 		{
 			if (skeleton->boneNames[i] == tag)
 			{
@@ -1412,7 +1412,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	std::uint32_t count_bones(const XSkeleton* skeleton)
 	{
-		return skeleton ? skeleton->numBones + skeleton->numExtraBones : 0;
+		return skeleton ? skeleton->numBones + skeleton->numCosmeticBones : 0;
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name)

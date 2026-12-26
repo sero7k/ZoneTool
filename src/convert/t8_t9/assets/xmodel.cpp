@@ -56,7 +56,7 @@ namespace zonetool::t8::converter::t9::xmodel
 			const auto bone_count = static_cast<std::uint32_t>(asset->boneCount) + asset->cosmeticBoneCount;
 			skeleton->name = convert_name(asset->name);
 			skeleton->numBones = asset->boneCount;
-			skeleton->numExtraBones = asset->cosmeticBoneCount;
+			skeleton->numCosmeticBones = asset->cosmeticBoneCount;
 			skeleton->numRootBones = asset->rootBoneCount;
 			skeleton->boneNames = reinterpret_cast<target::scr_string_t*>(asset->boneNames);
 			skeleton->baseMat = reinterpret_cast<target::DObjAnimMat*>(asset->baseMat);
