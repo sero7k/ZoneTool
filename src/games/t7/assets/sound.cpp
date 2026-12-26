@@ -13,8 +13,8 @@ namespace zonetool::t7
 			reader.read_string(alias->unknown28);
 			reader.read_script_string(alias->animName);
 			reader.read_string(alias->assetFileName);
-			reader.read_string(alias->unknown50);
-			reader.read_string(alias->unknown60);
+			reader.read_string(alias->loopAssetFileName);
+			reader.read_string(alias->stopAssetFileName);
 		}
 
 		void read_alias_list(auto& reader, SndAliasList* list)

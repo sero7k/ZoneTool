@@ -84,12 +84,14 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,
-		std::uint32_t siege_parts = 0, const model_pose& pose = {});
+		std::uint32_t siege_parts = 0, const model_pose& pose = {}, bool is_weapon = false);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	void check_skeletons(const std::vector<const XModel*>& models);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
+	std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, std::uint32_t bone);
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options);
 	bool dump_siege(const XModel* asset, const std::string& output_name, std::uint32_t part_count);
 	bool dump_animated(const XModel* asset, const std::string& output_name);
 	bool dump_posed(const XModel* asset, const std::string& output_name, const model_pose& pose);
+	bool dump_weapon(const XModel* asset, const std::string& output_name);
 }

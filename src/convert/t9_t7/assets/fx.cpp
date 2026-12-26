@@ -10,14 +10,19 @@
 #include "material.hpp"
 #include "xmodel.hpp"
 
+#include <numeric>
+
 namespace zonetool::t9::converter::t7::fx
 {
 	namespace
 	{
+		std::map<std::string, std::uint32_t> missing_sprites;
+
 		namespace target = zonetool::t7;
 
 		std::unordered_map<const FxEffectDef*, std::string> converted;
 		const GfxWorldEffectTints* tints = nullptr;
+		bool in_weapon_effect = false;
 
 		template <typename T>
 		const T* resolve(const XAssetType type, const T* asset)
@@ -215,6 +220,11 @@ namespace zonetool::t9::converter::t7::fx
 			return brightest;
 		}
 
+		bool is_weapon_glow(const FxElemDef& elem) // brighter than white in every scene, follows the exposure as the stock flashes
+		{
+			return in_weapon_effect && is_absolute_glow(elem) && get_brightest_emissive(elem) > 0.0f;
+		}
+
 		float get_peak(const FxElemDef& elem)
 		{
 			if (!find_sprite_material(elem))
@@ -229,6 +239,11 @@ namespace zonetool::t9::converter::t7::fx
 				peak = material ? std::max(peak, material::get_effect_settings(material).peak) : peak;
 			}
 
+			if (is_weapon_glow(elem))
+			{
+				return peak;
+			}
+
 			const auto scale = std::exp2(elem.hdrScale) * get_brightest_emissive(elem);
 			return is_absolute_glow(elem) && scale > 0.0f ? std::clamp(get_look().effect_glow / scale, 1.0f, peak) : peak;
 		}
@@ -241,6 +256,11 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
+			if (is_weapon_glow(elem))
+			{
+				return get_look().effect_muzzle * std::min(scale * get_brightest_emissive(elem) / get_look().effect_glow, 1.0f);
+			}
+
 			if (!is_absolute_glow(elem))
 			{
 				return std::min(scale / image::get_exposure_ratio(), get_look().effect_flash);
@@ -257,8 +277,14 @@ namespace zonetool::t9::converter::t7::fx
 				return nullptr;
 			}
 
+			if (zonetool::t9::material::is_placeholder(source))
+			{
+				missing_sprites[xhash_name(source->name)]++;
+				return nullptr;
+			}
+
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD, get_peak(elem)}));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD ? material::effect_shape::cloud : material::effect_shape::sprite, get_peak(elem), in_weapon_effect}));
 			return material;
 		}
 
@@ -518,10 +544,18 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.visStateIntervalCount = source.recordCount;
 			elem.visSamples = convert_visual_states(source, allocator);
-			const auto is_absolute = is_absolute_glow(source);
+			const auto is_weapon = is_weapon_glow(source);
+			const auto is_absolute = is_absolute_glow(source) && !is_weapon;
 			for (auto key = 0u; is_absolute && key <= source.recordCount; key++)
 			{
 				square_emissive(elem.visSamples[key]);
+			}
+
+			for (auto key = 0u; is_weapon && key <= source.recordCount; key++)
+			{
+				const auto scale = 1.0f / std::sqrt(get_brightest_emissive(source));
+				elem.visSamples[key].base.emissive *= scale;
+				elem.visSamples[key].amplitude.emissive *= scale;
 			}
 
 			for (auto key = 0u; settings.has_ramp && key <= source.recordCount; key++)
@@ -609,37 +643,35 @@ namespace zonetool::t9::converter::t7::fx
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
 		}
 
-		bool dump_effect(const FxEffectDef* asset, const std::string& name, const std::uint32_t flare = 0)
+		bool dump_effect(const std::vector<const FxEffectDef*>& assets, const std::string& name, const std::uint32_t flare = 0)
 		{
 			utils::memory::allocator allocator;
 			std::vector<target::FxElemDef> elems;
 			std::array<short, 3> counts{};
 			auto skipped = 0;
 			std::map<int, int> skipped_types;
-			auto index = 0u;
 			for (auto group = 0; group < 3; group++)
 			{
-				for (auto i = 0; i < asset->elemDefCounts[group]; i++, index++)
+				for (const auto* asset : assets)
 				{
-					if (!asset->elemDefs)
+					const auto first = std::accumulate(asset->elemDefCounts, asset->elemDefCounts + group, 0);
+					for (auto i = first; asset->elemDefs && i < first + asset->elemDefCounts[group]; i++)
 					{
-						continue;
-					}
-
-					if (auto elem = convert_elem(asset->elemDefs[index], allocator))
-					{
-						if (flare && elem->elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+						if (auto elem = convert_elem(asset->elemDefs[i], allocator))
 						{
-							set_flare_source(*elem, flare);
-						}
+							if (flare && elem->elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+							{
+								set_flare_source(*elem, flare);
+							}
 
-						elems.emplace_back(*elem);
-						counts[group]++;
-					}
-					else
-					{
-						skipped++;
-						skipped_types[asset->elemDefs[index].elemType]++;
+							elems.emplace_back(*elem);
+							counts[group]++;
+						}
+						else
+						{
+							skipped++;
+							skipped_types[asset->elemDefs[i].elemType]++;
+						}
 					}
 				}
 			}
@@ -697,6 +729,16 @@ namespace zonetool::t9::converter::t7::fx
 		}
 	}
 
+	void log_missing_sprites()
+	{
+		for (const auto& [name, count] : missing_sprites)
+		{
+			ZONETOOL_WARNING("Effect material \"%s\" has no techset in the loaded zones, %u sprites are left out", name.data(), count);
+		}
+
+		missing_sprites.clear();
+	}
+
 	void set_world(const GfxWorld* world)
 	{
 		tints = nullptr;
@@ -738,13 +780,52 @@ namespace zonetool::t9::converter::t7::fx
 
 		const auto name = xhash_name(asset->name);
 		converted.emplace(asset, std::string{});
-		if (!dump_effect(asset, name))
+		if (!dump_effect({asset}, name))
 		{
 			return {};
 		}
 
 		converted[asset] = name;
 		return name;
+	}
+
+	std::string dump_weapon(const FxEffectDef* asset)
+	{
+		in_weapon_effect = true;
+		auto name = dump(asset);
+		in_weapon_effect = false;
+		return name;
+	}
+
+	std::string dump_combined(const std::vector<const FxEffectDef*>& sources)
+	{
+		std::vector<const FxEffectDef*> assets;
+		std::string names;
+		for (const auto* source : sources)
+		{
+			if (const auto* asset = resolve(ASSET_TYPE_FX, source))
+			{
+				assets.emplace_back(asset);
+				names += xhash_name(asset->name);
+			}
+		}
+
+		if (assets.size() < 2)
+		{
+			return assets.empty() ? std::string{} : dump_weapon(assets[0]);
+		}
+
+		static std::map<std::string, std::string> combined;
+		const auto [found, is_new] = combined.emplace(names, std::string{});
+		if (is_new)
+		{
+			const auto name = std::format("combined_{:016x}", xhash(names).value);
+			in_weapon_effect = true;
+			found->second = dump_effect(assets, name) ? name : std::string{};
+			in_weapon_effect = false;
+		}
+
+		return found->second;
 	}
 
 	std::string dump_rattle(const DynModel* source, const std::uint32_t index) // TODO: T9 picks one of the effects at each explosion, BO3 has one for each point
@@ -810,7 +891,7 @@ namespace zonetool::t9::converter::t7::fx
 			if (effect && has_lens_flare(effect))
 			{
 				name += std::format("_flare{}", ++flares);
-				name = dump_effect(effect, name, flares) ? name : std::string{};
+				name = dump_effect({effect}, name, flares) ? name : std::string{};
 			}
 			else
 			{

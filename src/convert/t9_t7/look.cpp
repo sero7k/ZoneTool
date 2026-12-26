@@ -33,6 +33,7 @@ namespace zonetool::t9::converter::t7
 				{"leaf_shadow_offset", &settings.leaf_shadow_offset},
 				{"effect_glow", &settings.effect_glow},
 				{"effect_flash", &settings.effect_flash},
+				{"effect_muzzle", &settings.effect_muzzle},
 				{"lens_flare", &settings.lens_flare},
 				{"native_sea", &settings.native_sea},
 				{"picture_meter", &settings.picture_meter},

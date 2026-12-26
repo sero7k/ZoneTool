@@ -2,6 +2,7 @@
 #include "converter.hpp"
 
 #include <t7/zone/loader.hpp>
+#include <t9/zone/loader.hpp>
 
 #include <game.hpp>
 #include <io/output_cache.hpp>
@@ -455,6 +456,9 @@ namespace zonetool::convert::t9_t7
 		std::vector<const zonetool::t9::SndBank*> zone_sound_banks;
 		std::vector<zonetool::t9::GfxImage*> zone_images;
 		std::vector<zonetool::t9::XModel*> zone_models;
+		std::vector<const zonetool::t9::Weapon*> zone_weapons;
+		std::vector<const zonetool::t9::XAnim*> zone_animations;
+		std::vector<const zonetool::t9::XCam*> zone_cameras;
 
 		void dump_listed_assets()
 		{
@@ -467,6 +471,16 @@ namespace zonetool::convert::t9_t7
 			{
 				zonetool::t9::converter::t7::xmodel::dump(model);
 			}
+
+			for (const auto* animation : zone_animations)
+			{
+				zonetool::t9::converter::t7::xanim::dump_body(animation);
+			}
+
+			for (const auto* camera : zone_cameras)
+			{
+				zonetool::t9::converter::t7::xcam::dump(camera);
+			}
 		}
 
 		void dump_asset(const std::int32_t type, void* header)
@@ -478,6 +492,15 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
 				zone_models.push_back(static_cast<zonetool::t9::XModel*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_WEAPON:
+				zone_weapons.push_back(static_cast<const zonetool::t9::Weapon*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_XANIM:
+				zone_animations.push_back(static_cast<const zonetool::t9::XAnim*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_XCAM:
+				zone_cameras.push_back(static_cast<const zonetool::t9::XCam*>(header));
 				break;
 			case zonetool::t9::ASSET_TYPE_DISTRICTS:
 				zone_districts = static_cast<zonetool::t9::Districts*>(header);
@@ -519,8 +542,57 @@ namespace zonetool::convert::t9_t7
 			zonetool::t9::converter::t7::material::set_bo3_folder(target_game_path);
 		}
 
+		void find_wanted_weapons() // -weapons <name>+<name>
+		{
+			for (const auto& name : utils::string::split(utils::flags::get_flag("weapons").value_or(""), '+'))
+			{
+				const auto* weapon = static_cast<const zonetool::t9::Weapon*>(zonetool::db_find_asset(zonetool::t9::ASSET_TYPE_WEAPON, name));
+				if (weapon)
+				{
+					zone_weapons.push_back(weapon);
+				}
+				else if (!name.empty())
+				{
+					ZONETOOL_WARNING("weapon \"%s\" is in no loaded zone", name.data());
+				}
+			}
+		}
+
+		std::vector<std::string> dump_weapons()
+		{
+			std::vector<std::string> scripts;
+			for (const auto* weapon : zone_weapons)
+			{
+				if (auto script = zonetool::t9::converter::t7::weapon::dump(weapon); !script.empty())
+				{
+					scripts.emplace_back(std::move(script));
+				}
+			}
+
+			zone_weapons.clear();
+			return scripts;
+		}
+
 		void finish(const std::string& zone_name)
 		{
+			if (zone_districts) // a map takes only the named weapons
+			{
+				zone_weapons.clear();
+			}
+
+			find_wanted_weapons();
+			if (!zone_weapons.empty() && !zone_districts)
+			{
+				dump_weapons();
+				zonetool::t9::converter::t7::voice::dump();
+				zonetool::t9::converter::t7::sound::dump({}, nullptr, nullptr, nullptr, zone_name);
+				zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+				zonetool::t9::converter::t7::fx::log_missing_sprites();
+				zonetool::t9::converter::t7::write_csv(zone_name);
+				zonetool::t9::converter::t7::image::clear();
+				return;
+			}
+
 			if (!zone_districts) // a map converts what it uses
 			{
 				dump_listed_assets();
@@ -536,6 +608,8 @@ namespace zonetool::convert::t9_t7
 			zonetool::t9::converter::t7::xmodel::limit_lods(models);
 			zone_images.clear();
 			zone_models.clear();
+			zone_animations.clear();
+			zone_cameras.clear();
 			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
 			const auto& native = zonetool::t9::converter::t7::get_native_collision();
 			const auto panes = native.build ? native.panes : zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
@@ -595,7 +669,8 @@ namespace zonetool::convert::t9_t7
 					reference ? reference->end_camera : zonetool::t9::converter::t7::reference_map::dump_end_camera("mp_sector"),
 					!zonetool::t9::converter::t7::mapents::find_destructible_vehicles(zone_entities).empty(),
 					zonetool::t9::converter::t7::train::make_scripts(zone_entities, zone_effects, zone_name),
-					zonetool::t9::converter::t7::scene_props::find_event_script(), zonetool::t9::converter::t7::mapents::find_zip_lines(zone_entities), zone_name);
+					zonetool::t9::converter::t7::scene_props::find_event_script(), zonetool::t9::converter::t7::mapents::find_zip_lines(zone_entities),
+					dump_weapons(), zonetool::t9::converter::t7::voice::dump(), zone_name);
 				jumps = zonetool::t9::converter::t7::navmesh::dump(zone_navmesh, reference ? reference->climbs : std::vector<zonetool::t9::converter::t7::navmesh::climb>{}, zone_name);
 				zonetool::t9::converter::t7::navmesh::dump_path_nodes(jumps, reference ? reference->path_nodes : std::vector<zonetool::t9::converter::t7::navmesh::path_node>{}, zone_name);
 			}
@@ -623,6 +698,7 @@ namespace zonetool::convert::t9_t7
 			zone_triggers = nullptr;
 			zone_terrain = nullptr;
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+			zonetool::t9::converter::t7::fx::log_missing_sprites();
 			zonetool::t9::converter::t7::dump_display_name(zone_name);
 			zonetool::t9::converter::t7::dump_vision(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);
@@ -635,8 +711,14 @@ namespace zonetool::convert::t9_t7
 
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
-			return {"core_bootstrap", "core_common", "mp_common", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap", "techset_core_common",
-				"1080_core_common", "techset_" + zone_name};
+			std::vector<std::string> zones{"core_bootstrap", "core_common", "mp_common", "ww_core_bootstrap", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap",
+				"techset_core_common", "1080_core_common", "techset_" + zone_name};
+			if (utils::flags::has_flag("voices"))
+			{
+				zones.emplace_back("en_core_common");
+			}
+
+			return zones;
 		}
 	}
 

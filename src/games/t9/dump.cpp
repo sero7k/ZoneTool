@@ -460,6 +460,7 @@ namespace zonetool::t9
 		set_script_strings(&zone->list);
 
 		filesystem::set_dump_folder("assets");
+		write_script_strings(*zone);
 		const auto list_headers = get_list_headers(*zone);
 		auto found = false;
 		for (const auto& asset : zone->assets)

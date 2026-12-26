@@ -172,9 +172,9 @@ namespace zonetool::t9::converter::t7::scene_props
 				}
 
 				const auto name = get_output_name(model);
-				if (xmodel::dump_animated(model, name) && xanim::dump(first, first->isLooped) && xanim::dump(second, false))
+				if (xmodel::dump_animated(model, name) && xanim::dump(first, first->looping) && xanim::dump(second, false))
 				{
-					models.emplace_back(name, xhash_name(second->name), xhash_name(first->name), first->isLooped);
+					models.emplace_back(name, xhash_name(second->name), xhash_name(first->name), first->looping);
 				}
 			});
 

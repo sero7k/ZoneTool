@@ -418,6 +418,19 @@ namespace zonetool::t9
 		SND_BUS_VOICE = 14,
 	};
 
+	enum SndAliasAsset
+	{
+		SND_ALIAS_ASSET_START = 0,
+		SND_ALIAS_ASSET_LOOP = 1,
+		SND_ALIAS_ASSET_STOP = 2,
+	};
+
+	struct SndAliasContext // rows of SndDriverGlobals::contexts, counted from 1
+	{
+		std::uint8_t type;
+		std::uint8_t value;
+	};
+
 	struct SndAlias
 	{
 		XHash name;
@@ -427,7 +440,7 @@ namespace zonetool::t9
 		SndAsset* assets[3];
 		char __pad1[0x18];
 		SndAliasInfo* info;
-		std::uint8_t* extra;
+		SndAliasContext* contexts; // four
 	};
 
 	struct SndAliasList
@@ -549,6 +562,17 @@ namespace zonetool::t9
 		char __pad0[0x28];
 	};
 
+	struct SndContext
+	{
+		XHash name;
+		char __pad0[0x8];
+		XHash values[16];
+		std::uint32_t valueCount;
+		char __pad1[0x4];
+	};
+
+	assert_sizeof(SndContext, 0x98);
+
 	struct SndDriverGlobals
 	{
 		XHash name;
@@ -560,8 +584,8 @@ namespace zonetool::t9
 		SndPan* pans;
 		std::uint32_t duckGroupCount;
 		XHash* duckGroups;
-		std::uint32_t records3Count;
-		std::uint8_t (*records3)[0x98];
+		std::uint32_t contextCount;
+		SndContext* contexts;
 		std::uint32_t records4Count;
 		std::uint8_t (*records4)[0xD8];
 		std::uint32_t records5Count;
@@ -961,6 +985,8 @@ namespace zonetool::t9
 		TEXTURE_SLOT_EMISSIVE_MAP1 = 0xC089AC16,
 		TEXTURE_SLOT_ALBEDO_RAMP = 0x23BA644F,
 		TEXTURE_SLOT_EMISSIVE_RAMP = 0xC0838455,
+		TEXTURE_SLOT_RETICLE_COLOR_MAP = 0xB607C0FE,
+		TEXTURE_SLOT_RETICLE_DETAIL_MAP = 0x55A04772,
 	};
 
 	struct MaterialTextureDef
@@ -2172,11 +2198,16 @@ namespace zonetool::t9
 
 	struct XAnimNotify
 	{
-		XHash effect; // or the sound
-		char __pad0[0x4];
+		union
+		{
+			XHash effect;
+			XHash sound;
+		};
+
+		std::uint32_t text; // name of a rumble or of a notify
 		std::uint32_t boneName;
 		char __pad1[0x4];
-		scr_string_t kind;
+		std::uint32_t type;
 		float time;
 		char __pad2[0x4];
 	};
@@ -2251,12 +2282,14 @@ namespace zonetool::t9
 		std::uint16_t numframes;
 		std::uint16_t nameCount;
 		char __pad5[0x6];
-		bool isLooped;
-		char __pad6[0x6];
+		bool looping;
+		char __pad7[0x2];
+		std::uint8_t assetType;
+		char __pad8[0x3];
 		std::uint8_t records3Count;
 		std::uint8_t shutdownNotifyCount;
 		std::uint8_t startupNotifyCount;
-		char __pad7[0x8];
+		char __pad9[0x8];
 	};
 
 	struct DestructibleStageRecord
@@ -3958,6 +3991,19 @@ namespace zonetool::t9
 		std::uint8_t (*values)[0x1C];
 	};
 
+	struct XCamKey
+	{
+		std::int32_t frame;
+		float origin[3];
+		float rotation[4];
+		float fov; // vertical
+		float focalLength;
+		float focusDistance;
+		float fStop;
+	};
+
+	assert_sizeof(XCamKey, 0x30);
+
 	struct XCamTrack
 	{
 		char __pad0[0x8];
@@ -3965,8 +4011,9 @@ namespace zonetool::t9
 		char __pad1[0x4];
 		std::int32_t keyCount;
 		char __pad2[0x4];
-		std::uint8_t (*keys)[48];
-		char __pad3[0x8];
+		XCamKey* keys;
+		float farZ;
+		float nearZ;
 	};
 
 	struct XCamTarget
@@ -3979,12 +4026,15 @@ namespace zonetool::t9
 	struct XCam
 	{
 		XHash name;
-		char __pad0[0x14];
-		std::int32_t trackCount;
-		std::int32_t values1Count;
+		char __pad0[0x8];
+		std::uint8_t flags[8];
 		char __pad1[0x4];
+		std::int32_t trackCount;
+		std::int32_t frameCount;
+		std::int32_t framerate;
 		std::int32_t nameCount;
-		char __pad2[0x1C];
+		float rotation[4]; // place that the keys belong to
+		float origin[3];
 		XCamNotes* notes;
 		XCamTrack* tracks;
 		std::uint8_t (*values1)[16];
@@ -5028,9 +5078,31 @@ namespace zonetool::t9
 	struct WeaponStyleSettings
 	{
 		XHash name;
-		char __pad0[0xA8];
+		char __pad0[0x38];
+		std::int32_t damage[6];
+		float damageRange[6];
+		std::int32_t playerDamage;
+		char __pad1[0x4];
+		std::int32_t multishotBaseDamage[6];
+		float multishotBaseDamageRange[6];
+		char __pad6[0x8];
 		WeaponStyleData* data;
-		char __pad1[0x118];
+		std::int32_t meleeDamage;
+		std::int32_t meleeFromBehindDamage;
+		std::int32_t meleePowerDamage;
+		std::int32_t meleePowerDamageLeft;
+		std::int32_t clipSize;
+		char __pad3[0x4];
+		std::int32_t startAmmo;
+		std::int32_t maxAmmo;
+		char __pad4[0x8];
+		std::int32_t shotCount;
+		char __pad7[0x48];
+		float aimAssistRange;
+		float aimAssistRangeAds;
+		char __pad8[0x58];
+		bool ammoCountClipRelative;
+		char __pad5[0x43];
 	};
 
 	assert_sizeof(WeaponStyleSettings, 0x1D0);
@@ -5042,9 +5114,11 @@ namespace zonetool::t9
 
 	assert_sizeof(WeaponTunablesData, 0xA0);
 
-	struct WeaponTunablesEntry
+	struct WeaponTunablesEntry // view kick of one shot
 	{
-		char __pad0[0x10];
+		float pitch;
+		float yaw;
+		char __pad0[0x8];
 	};
 
 	assert_sizeof(WeaponTunablesEntry, 0x10);
@@ -5067,12 +5141,170 @@ namespace zonetool::t9
 		char __pad0[0x8];
 		char* string0;
 		char* string1;
-		char __pad1[0x470];
+		XHash displayName;
+		XHash name;
+		XHash ammoType;
+		char __pad1[0x450];
+		std::int32_t offhandSlot; // lethal 1, tactical 2, health 5
+		char __pad32[0x4];
 		std::uint64_t entryCount;
 		WeaponTunablesEntry* entries;
-		char __pad2[0x118];
+		char __pad2[0x50];
+		std::int32_t firstRepeatedKick; // from 1
+		std::int32_t lastRepeatedKick;
+		char __pad40[0x4];
+		float hipKickScale;
+		char __pad41[0x4];
+		float kickScale;
+		float kickYawScale;
+		float kickPitchScale;
+		float kickTimeScale; // of the fire time
+		char __pad42[0x10];
+		float kickReturnSpeed;
+		float kickReturnAccel;
+		float kickReturnJerk;
+		char __pad43[0x28];
+		std::int32_t weapClass;
+		char __pad3[0x4];
+		std::int32_t fireType;
+		std::int32_t inventoryType;
+		char __pad4[0x50];
 		WeaponValueTables valueTables;
-		char __pad3[0xD58];
+		char __pad5[0x108];
+		float hipGunMaxPitch;
+		float hipGunMaxYaw;
+		float hipGunKickAccel;
+		float hipGunKickSpeedMax;
+		float hipGunKickSpeedDecay;
+		float hipGunKickStaticDecay;
+		char __pad37[0x8];
+		float adsGunMaxPitch;
+		float adsGunMaxYaw;
+		float adsGunKickAccel;
+		float adsGunKickSpeedMax;
+		float adsGunKickSpeedDecay;
+		float adsGunKickStaticDecay;
+		char __pad38[0x70];
+		float adsMoveSpeedScale;
+		char __pad6[0x124];
+		float adsGunKickPitchMax;
+		float adsGunKickPitchMin;
+		float adsGunKickYawMax;
+		float adsGunKickYawMin;
+		char __pad7[0x2C];
+		float adsViewKickCenterSpeed;
+		float adsViewKickMinMagnitude;
+		float adsViewKickPitchMax;
+		float adsViewKickPitchMin;
+		float adsViewKickYawMax;
+		float adsViewKickYawMin;
+		char __pad8[0x10];
+		float adsZoom1FocalLength;
+		float adsZoom1FStop;
+		float adsZoom2FocalLength;
+		float adsZoom2FStop;
+		float adsZoom3FocalLength;
+		float adsZoom3FStop;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		char __pad9[0x24];
+		float hipGunKickPitchMax;
+		float hipGunKickPitchMin;
+		float hipGunKickYawMax;
+		float hipGunKickYawMin;
+		float hipSpreadDecayRate;
+		float hipSpreadDuckedDecay;
+		float hipSpreadDuckedMin;
+		float hipSpreadFireAdd;
+		char __pad10[0x4];
+		float hipSpreadMoveAdd;
+		char __pad11[0x4];
+		float hipSpreadProneDecay;
+		float hipSpreadProneMin;
+		char __pad12[0x4];
+		float hipSpreadSlideDecay;
+		float hipSpreadSlideMin;
+		float hipSpreadSprintAdd;
+		float hipSpreadStandMin;
+		float hipSpreadTurnAdd;
+		float hipViewKickCenterSpeed;
+		float hipViewKickMinMagnitude;
+		float hipViewKickPitchMax;
+		float hipViewKickPitchMin;
+		float hipViewKickYawMax;
+		float hipViewKickYawMin;
+		float firingSpeedScale;
+		char __pad13[0xC4];
+		float hipSpreadDuckedMax;
+		char __pad14[0xC];
+		float hipSpreadProneMax;
+		char __pad15[0x4];
+		float hipSpreadSlideMax;
+		float hipSpreadMax;
+		char __pad16[0x20];
+		float lowAmmoWarningThreshold;
+		char __pad17[0x38];
+		float moveSpeedScale;
+		char __pad18[0x224];
+		std::int32_t burstCount;
+		char __pad60[0xC8];
+		std::int32_t healTime;
+		char __pad33[0xC];
+		std::int32_t adsTransInTime;
+		std::int32_t adsTransOutTime;
+		char __pad19[0xC];
+		std::int32_t burstFireDelay;
+		char __pad61[0x20];
+		std::int32_t dropTime;
+		char __pad20[0xC];
+		std::int32_t emptyDropTime;
+		std::int32_t emptyRaiseTime;
+		char __pad21[0x8];
+		std::int32_t fireTime;
+		char __pad22[0xC];
+		std::int32_t firstRaiseTime;
+		char __pad23[0x48];
+		std::int32_t meleeTime;
+		char __pad34[0x14];
+		std::int32_t raiseTime;
+		char __pad24[0xC];
+		std::int32_t rechamberBoltTime;
+		std::int32_t rechamberTime;
+		char __pad25[0x4];
+		std::int32_t reloadAddTime;
+		char __pad26[0x4];
+		std::int32_t reloadEmptyAddTime;
+		std::int32_t reloadEmptyTime;
+		char __pad27[0x4];
+		std::int32_t reloadEndTime;
+		std::int32_t reloadQuickAddTime;
+		std::int32_t reloadQuickEmptyAddTime;
+		std::int32_t reloadQuickEmptyTime;
+		std::int32_t reloadQuickTime;
+		char __pad28[0x24];
+		std::int32_t reloadStartAddTime;
+		std::int32_t reloadStartTime;
+		std::int32_t reloadTime;
+		char __pad29[0x180];
+		std::int32_t slideInTime;
+		std::int32_t slideLoopTime;
+		std::int32_t slideOutTime;
+		char __pad35[0x14];
+		std::int32_t superSprintInTime;
+		std::int32_t superSprintLoopTime;
+		std::int32_t superSprintOutTime;
+		std::int32_t sprintInTime;
+		std::int32_t sprintLoopTime;
+		std::int32_t sprintOutTime;
+		char __pad36[0xE4];
+		bool boltAction;
+		char __pad30[0x70];
+		bool silenced;
+		char __pad31[0x67];
+		bool hasThirdFlash; // effects0 slots 2 and 5 (0x7FF6E1A75340)
+		char __pad39[0x51];
+		bool hasKickList; // the min and max view kick are not read then (0x7FF6E394D740)
+		char __pad44[0x24];
 	};
 
 	assert_sizeof(WeaponTunables, 0x1418);
@@ -5194,11 +5426,25 @@ namespace zonetool::t9
 	struct Tracer
 	{
 		XHash name;
-		char __pad0[0x8];
+		std::uint64_t type;
 		Material* material;
-		char __pad1[0xC0];
+		std::int32_t drawInterval;
+		char __pad0[0x4];
+		float speed;
+		char __pad1[0x4];
+		float beamLength;
+		float beamWidth;
+		char __pad2[0x3C];
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		char __pad3[0x4];
+		float colors[5][4];
+		char __pad4[0x4];
 		Beam* beam;
-		char __pad2[0x10];
+		char __pad5[0x10];
 		ValueArray values;
 	};
 
@@ -5208,9 +5454,9 @@ namespace zonetool::t9
 	{
 		XHash name;
 		Material* material;
-		char __pad0[0x28];
+		float beam[10];
 		FxEffectDef* effect;
-		char __pad1[0x30];
+		float dot[12];
 	};
 
 	assert_sizeof(Laser, 0x70);
@@ -5299,9 +5545,16 @@ namespace zonetool::t9
 	struct WeaponCamoLayer
 	{
 		Material* material;
-		char __pad0[0x20];
+		float translation[2];
+		float scale[2];
+		float rotation;
+		float normalMapBlend;
+		float glossMapBlend;
+		char __pad0[0x4];
 		GfxImage* image;
-		char __pad1[0x10];
+		char __pad1[0xC];
+		std::uint16_t flags;
+		std::uint16_t __pad2;
 	};
 
 	assert_sizeof(WeaponCamoLayer, 0x40);
@@ -5423,9 +5676,70 @@ namespace zonetool::t9
 	struct Attachment
 	{
 		XHash name;
-		char __pad0[0x40];
+		char __pad18[0x10];
+		std::int32_t attachmentType;
+		char __pad48[0x2C];
 		GfxImage* image;
-		char __pad1[0x4B0];
+		char __pad85[0x35];
+		bool silenced;
+		char __pad8C[0x6];
+		bool dualMag;
+		bool laserSight;
+		bool infrared;
+		char __pad94[0x5];
+		float damageRangeScale;
+		char __padA4[0xC];
+		float damageScales[6];
+		float damageRangeScales[6];
+		float multishotBaseDamageScales[6];
+		float multishotBaseDamageRangeScales[6];
+		char __pad230[0x12C];
+		float adsFlinchScalar;
+		float adsFiringFlinchScalar;
+		float adsTurnRateScalar;
+		char __pad26C[0x30];
+		float adsZoom1_focalLength;
+		float adsZoom1_fStop;
+		float adsZoom2_focalLength;
+		float adsZoom2_fStop;
+		float adsZoom3_focalLength;
+		float adsZoom3_fStop;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		float adsTransInTimeScale;
+		float adsTransOutTimeScale;
+		char __pad2A4[0x10];
+		float adsIdleAmountScale;
+		char __pad2C4[0x1C];
+		float adsScopeBlurAmount;
+		float adsScopeBlurStart;
+		char __pad314[0x48];
+		float adsMoveSpeedScale;
+		float adsFiringSpeedScale;
+		char __pad38C[0x8];
+		float kickScale; // 0 is not set
+		float kickYawScale;
+		float kickPitchScale;
+		char __pad3A0[0x5C];
+		float hipSpreadMinScale;
+		float hipSpreadMaxScale;
+		char __pad3EC[0x58];
+		float fireTimeScale;
+		char __pad3F8[0x8];
+		float burstDelayTimeScale;
+		char __pad404[0x8];
+		float reloadTimeScale;
+		float reloadEmptyTimeScale;
+		float reloadAddTimeScale;
+		float reloadEmptyAddTimeScale;
+		float reloadQuickTimeScale;
+		float reloadQuickEmptyTimeScale;
+		float reloadQuickAddTimeScale;
+		float reloadQuickEmptyAddTimeScale;
+		char __pad444[0x20];
+		float clipSizeScale;
+		std::int32_t clipSize;
+		char __pad500[0xB4];
 		RumbleInfo* rumble;
 		StatusEffect* statusEffects[4];
 		std::int32_t entryCount0;
@@ -5437,11 +5751,22 @@ namespace zonetool::t9
 		std::int32_t entryCount2;
 		char __pad4[0x4];
 		AttachmentEntry* entries2;
-		char __pad5[0x60];
+		char __pad580[0x28];
+		float adsSwayMaxAngle;
+		float adsSwayLerpSpeed;
+		float adsSwayPitchScale;
+		float adsSwayYawScale;
+		float adsSwayHorizScale;
+		float adsSwayVertScale;
+		char __pad59C[0x4];
+		float adsSwayTransitionLerpSpeed;
+		char __pad5B8[0x18];
 		ValueArray values0;
 		char __pad6[0x30];
 		ValueArray values1;
-		char __pad7[0x218];
+		char __pad65D[0x55];
+		bool adsSwayOverride;
+		char __pad820[0x1C2];
 	};
 
 	assert_sizeof(Attachment, 0x820);
@@ -5462,36 +5787,70 @@ namespace zonetool::t9
 
 	struct AttachmentUniqueView
 	{
-		char __pad0[0x10];
-		AttachmentModelSet modelSets0[2];
-		char __pad1[0x38];
-		AttachmentModelSet modelSets1[2];
-		char __pad2[0x50];
+		char __pad0[0x8];
+		std::int32_t modelAssociation;
+		char __pad4[0x4];
+		AttachmentModelSet viewModels[2];
+		scr_string_t viewModelTags[2];
+		float viewModelOrigins[2][3];
+		float viewModelAngles[2][3];
+		AttachmentModelSet worldModels[2];
+		scr_string_t worldModelTags[2];
+		float worldModelOrigins[2][3];
+		float worldModelAngles[2][3];
+		char __pad2[0x18];
 		GfxImage* image;
 		char __pad3[0x10];
 	};
 
 	assert_sizeof(AttachmentUniqueView, 0x110);
 
+	enum WeaponEffect // sub_7FF6DD320F70
+	{
+		WEAPON_EFFECT_VIEW_GAS = 0,
+		WEAPON_EFFECT_VIEW_SMOKE = 1,
+		WEAPON_EFFECT_VIEW_UNKNOWN2 = 2,
+		WEAPON_EFFECT_WORLD_GAS = 3,
+		WEAPON_EFFECT_WORLD_SMOKE = 4,
+		WEAPON_EFFECT_WORLD_UNKNOWN5 = 5,
+	};
+
+	enum AttachmentUniqueEffect
+	{
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_GAS = 0,
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_SMOKE = 1,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_GAS = 2,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_SMOKE = 3,
+	};
+
 	struct AttachmentUnique
 	{
 		XHash name;
 		char __pad0[0x18];
 		GfxImage* images0[4];
-		char __pad1[0x30];
-		scr_string_t* strings0;
+		std::int32_t attachmentType;
+		char __pad1[0x2C];
+		scr_string_t* hideTags;
 		scr_string_t* strings1;
 		AttachmentUniqueView views[2];
 		char __pad2[0x8];
-		AttachmentModelPair modelPairs0[3];
-		char __pad3[0x58];
-		AttachmentModelPair modelPairs1[3];
-		char __pad4[0x58];
+		AttachmentModelPair attachViewModels[3];
+		scr_string_t attachViewModelTags[3];
+		float attachViewModelOrigins[3][3];
+		float attachViewModelAngles[3][3];
+		char __pad3[0x4];
+		AttachmentModelPair attachWorldModels[3];
+		scr_string_t attachWorldModelTags[3];
+		float attachWorldModelOrigins[3][3];
+		float attachWorldModelAngles[3][3];
+		char __pad4[0x4];
 		XModel* models[2];
 		FxEffectDef* effect;
 		WeaponCamo* camo;
 		WeaponCamoBinding* camoBinding;
-		char __pad5[0xA8];
+		bool disableBaseWeaponAttachment;
+		bool disableBaseWeaponClip;
+		char __pad5[0xA6];
 		GfxImage* images1[2];
 		char __pad6[0x70];
 		XAnim** anims0;
@@ -5500,19 +5859,48 @@ namespace zonetool::t9
 		Gesture** gestures;
 		char __pad8[0x70];
 		SharedWeaponSounds* sounds[2];
-		char __pad9[0x170];
+		XHash fireSound;
+		XHash fireSoundPlayer;
+		char __pad14[0x8];
+		XHash fireBurstSound;
+		XHash fireBurstSoundPlayer;
+		char __pad18[0x8];
+		XHash loopFireSound;
+		XHash loopFireSoundPlayer;
+		char __pad19[0x20];
+		XHash loopFireEndSound;
+		XHash loopFireEndSoundPlayer;
+		char __pad20[0x38];
+		XHash lastShotSound;
+		XHash lastShotSoundPlayer;
+		XHash killcamStartFireSound;
+		XHash killcamStartFireSoundPlayer;
+		XHash crackSound;
+		char __pad15[0xA0];
 		FxEffectDef* effects0[9];
 		FxEffectDef* effect0;
 		TagFx* tagFx0;
 		TagFx* tagFx1;
-		char __pad10[0x40];
+		char __pad10[0x10];
+		float viewFlashOffsets[2][3];
+		float worldFlashOffsets[2][3];
 		FxImpactTable* impactTables[4];
 		FxEffectDef* effects1[4];
 		char __pad11[0x38];
 		Tracer** tracers0;
 		Tracer** tracers1;
 		Laser* lasers[3];
-		char __pad12[0x150];
+		char __pad12[0xC];
+		float adsDofStart;
+		float adsDofEnd;
+		char __pad16[0x8];
+		bool overrideLeftHandIK;
+		bool overrideLeftHandProneIK;
+		float ikLeftHandOffset[3];
+		float ikLeftHandRotation[3];
+		float ikLeftHandProneOffset[3];
+		float ikLeftHandProneRotation[3];
+		char __pad17[0x100];
 		WeaponValueTables valueTables;
 		char __pad13[0x310];
 	};
@@ -5563,10 +5951,34 @@ namespace zonetool::t9
 	struct Weapon
 	{
 		XHash name;
-		char __pad0[0x4C8];
+		char __pad13[0x8];
+		XHash displayName;
+		char __pad0[0x60];
+		XHash fireSound;
+		XHash fireSoundPlayer;
+		char __pad10[0x18];
+		XHash fireBurstSound;
+		XHash fireBurstSoundPlayer;
+		char __pad14[0x18];
+		XHash loopFireSound;
+		XHash loopFireSoundPlayer;
+		char __pad15[0x30];
+		XHash loopFireEndSound;
+		XHash loopFireEndSoundPlayer;
+		char __pad16[0x18];
+		XHash killcamStartFireSound;
+		char __pad17[0x10];
+		XHash killcamStartFireSoundPlayer;
+		char __pad18[0x18];
+		XHash emptyFireSound;
+		XHash emptyFireSoundPlayer;
+		char __pad11[0x1E8];
+		XHash shellCasing;
+		XHash shellCasingPlayer;
+		char __pad12[0x160];
 		XAnim** anims0;
 		XAnim** anims1;
-		scr_string_t* strings0;
+		scr_string_t* hideTags;
 		scr_string_t* strings1;
 		scr_string_t* strings2;
 		XCam* cams[3];
@@ -5598,9 +6010,15 @@ namespace zonetool::t9
 		XModel* models0[2];
 		XModel* model0;
 		XModel* models1[3];
-		char __pad3[0x58];
+		scr_string_t modelTags1[3];
+		float modelOrigins1[3][3];
+		float modelAngles1[3][3];
+		char __pad3[0x4];
 		XModel* models2[3];
-		char __pad4[0x58];
+		scr_string_t modelTags2[3];
+		float modelOrigins2[3][3];
+		float modelAngles2[3][3];
+		char __pad4[0x4];
 		FxEffectDef* effects0[14];
 		FxEffectDef* effect0;
 		TagFx* tagFx1[3];

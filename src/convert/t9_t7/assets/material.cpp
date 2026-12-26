@@ -129,6 +129,33 @@ namespace zonetool::t9::converter::t7::material
 		const char* get_techset_hash(const std::string_view kind);
 		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
 
+		constexpr std::string_view weapon_camo_techset = "mc/lit_weapon_camo#e6142445";
+
+		void find_plain_camo() // a stock camo that takes the normal map of the gun
+		{
+			const auto is_plain = [](const target::Material* material)
+			{
+				return std::any_of(material->textureTable, material->textureTable + material->textureCount, [](const target::MaterialTextureDef& texture)
+				{
+					return texture.image && texture.image->name && std::string_view(texture.image->name).ends_with("$camo_base_normal");
+				});
+			};
+
+			auto& donor = donors[std::string(weapon_camo_techset)];
+			for (auto zone = donor_zones.begin(); zone != donor_zones.end() && (!donor || !is_plain(donor)); ++zone)
+			{
+				for (const auto& asset : (*zone)->assets)
+				{
+					const auto* material = static_cast<const target::Material*>(asset.header);
+					if (asset.type == target::ASSET_TYPE_MATERIAL && material->techniqueSet && strip_reference(material->techniqueSet->name) == weapon_camo_techset && is_plain(material))
+					{
+						donor = material;
+						break;
+					}
+				}
+			}
+		}
+
 		std::string get_water_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto has_decal = find_texture(asset, TEXTURE_SLOT_DECAL_MAP) != nullptr;
@@ -161,6 +188,19 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		bool has_swapped_color_and_normal(const Material* asset);
+
+		bool is_reticle(const Material* asset)
+		{
+			return find_texture(asset, TEXTURE_SLOT_RETICLE_COLOR_MAP) && find_texture(asset, TEXTURE_SLOT_RETICLE_DETAIL_MAP);
+		}
+
+		constexpr std::string_view reticle_techset = "mc/reticle_dynamic#e6142445";
+		constexpr std::string_view glow_card_techset = "mc/lit_emissive_transparent#e6142445";
+
+		bool is_glow_card(const Material* asset) // the reticle of a scope
+		{
+			return has_emissive_map(asset) && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP) && !find_texture(asset, TEXTURE_SLOT_NORMAL_MAP);
+		}
 
 		const MaterialTechniqueSet* resolve_techset(const Material* asset)
 		{
@@ -975,6 +1015,16 @@ namespace zonetool::t9::converter::t7::material
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
+			if (kind == "mc/" && is_reticle(asset))
+			{
+				return std::string(reticle_techset);
+			}
+
+			if (kind == "mc/" && list == world_list::trans && is_glow_card(asset))
+			{
+				return std::string(glow_card_techset);
+			}
+
 			switch (list)
 			{
 			case world_list::decal:
@@ -1192,6 +1242,20 @@ namespace zonetool::t9::converter::t7::material
 			return {height * (scale[0] + scale[1] * std::hypot((*flow)[0], (*flow)[1])), 0.0f};
 		}
 
+		std::vector<float> convert_reticle_color(const Material* asset, const std::optional<material_instance>& instance, const std::string& name) // T9 squares and saturates it (PS of techset 4b9a760f47836d0b)
+		{
+			const auto color = find_constant_value<std::array<float, 3>>(asset, instance, name);
+			if (!color)
+			{
+				return {};
+			}
+
+			const auto multiplier = find_constant_value<float>(asset, instance, name + "_Multiplier").value_or(1.0f);
+			std::vector<float> converted(color->begin(), color->end());
+			std::ranges::transform(converted, converted.begin(), [multiplier](const float value) { return std::min(value * multiplier * value * multiplier, 1.0f); });
+			return converted;
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
@@ -1227,6 +1291,21 @@ namespace zonetool::t9::converter::t7::material
 			{
 				const auto adjust = find_constant_value<std::array<float, 3>>(asset, instance, "normalAdjustAndPerceptualRoughness");
 				return adjust ? std::vector{(*adjust)[0], (*adjust)[1], image::roughness_to_gloss((*adjust)[2]) / 17.0f} : std::vector<float>{};
+			}
+
+			if (field.name == "Reticle_Color" || field.name == "Glow_Color")
+			{
+				return convert_reticle_color(asset, instance, field.name);
+			}
+
+			if (field.name == "Color_Map_Noise") // BO3 darkens with it, T9 brightens
+			{
+				return {0.0f};
+			}
+
+			if (const auto falloff = field.name == "Glow_Falloff" ? find_constant_value<float>(asset, instance, field.name) : std::nullopt)
+			{
+				return {*falloff * 2.0f};
 			}
 
 			if (field.name == "backsideGlossScale")
@@ -1688,6 +1767,11 @@ namespace zonetool::t9::converter::t7::material
 			return false;
 		}
 
+		bool is_dusty_laser(const Material* asset, const effect_sprite& sprite)
+		{
+			return sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
+		}
+
 		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {},
 			const std::optional<std::array<float, 2>>& turn = {})
 		{
@@ -1759,6 +1843,12 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
+				if (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP) // the maps of the base material
+				{
+					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
@@ -1792,6 +1882,13 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !color_image.empty())
 				{
 					texture.image = make_reference<target::GfxImage>(color_image, allocator);
+					continue;
+				}
+
+				if (const auto* reticle = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first == glow_card_techset ? find_emissive_texture(asset) : nullptr;
+					reticle && image::dump(reticle->image, get_semantic(TEXTURE_SLOT_EMISSIVE_MAP)))
+				{
+					texture.image = make_reference<target::GfxImage>(xhash_name(reticle->image->name), allocator); // one picture in both slots, as stock scopes
 					continue;
 				}
 
@@ -1835,7 +1932,8 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					const auto* alpha = find_opacity_texture(asset);
-					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
+					const auto is_added = effect && is_dusty_laser(asset, *effect); // the BO3 picture is premultiplied, alpha 0 adds it
+					const auto alpha_scale = is_added ? 0.0f : find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
 					{
 						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
@@ -2283,6 +2381,18 @@ namespace zonetool::t9::converter::t7::material
 		}
 	}
 
+	bool is_lens_distortion(const Material* source) // TODO: BO3 has no techset that bends the picture behind a lens
+	{
+		const auto* asset = resolve(source);
+		return asset->textureCount == 1 && get_world_list(asset) == world_list::trans && find_constant_value<std::array<float, 4>>(asset, {}, "distortionScale");
+	}
+
+	bool is_sticker_place(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		return asset->techniqueSet && (asset->techniqueSet->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x57343CF3D53A6C06ull;
+	}
+
 	std::uint8_t get_decal_sort(const Material* source)
 	{
 		const auto* asset = resolve(source);
@@ -2658,6 +2768,25 @@ namespace zonetool::t9::converter::t7::material
 		return convert(&asset, "wc/mtl_t9_cable", find_donor_techset("wc/", "lit", &asset), nullptr, image::dump_flat_color({0.02f, 0.02f, 0.02f}, 1.0f));
 	}
 
+	std::string dump_camo(const Material* source) // the base material gives all but the color, as in Cold War
+	{
+		static const Material asset{};
+		const auto* color = find_texture(resolve(source), TEXTURE_SLOT_COLOR_MAP);
+		if (!color)
+		{
+			return {};
+		}
+
+		if (!image::dump(color->image, get_semantic(TEXTURE_SLOT_COLOR_MAP)))
+		{
+			return {};
+		}
+
+		load_donors();
+		find_plain_camo();
+		return convert(&asset, "mc/" + xhash_name(source->name) + "_camo", std::string(weapon_camo_techset), nullptr, xhash_name(color->image->name));
+	}
+
 	std::string dump_volume_decal(const Material* source, const float degrees)
 	{
 		const auto* asset = resolve(source);
@@ -2699,34 +2828,46 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		const auto settings = get_effect_settings(asset);
+		for (auto i = 0; sprite.whole_pictures && i < asset->textureCount; i++)
+		{
+			if (asset->textureTable[i].image)
+			{
+				image::keep_whole(xhash_name(asset->textureTable[i].image->name));
+			}
+		}
+
 		std::string glow;
 		if (settings.has_ramp)
 		{
 			glow = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
 				find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP)->image, sprite.color, find_constant_value<float>(asset, {}, "gradientAlphaScale").value_or(1.0f),
-				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures).value_or("");
 		}
 		else if (settings.has_packed_glow)
 		{
 			glow = image::dump_packed_glow(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP)->image, sprite.peak,
-				get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+				get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures).value_or("");
 		}
 
 		load_donors();
+		const auto is_cloud = sprite.shape == effect_shape::cloud;
+		const auto is_line = sprite.shape == effect_shape::line || sprite.shape == effect_shape::tracer;
+		const std::string kind = is_line ? "el/" : is_cloud && !settings.is_distortion ? "ec/" : "ei/";
 		if (settings.is_distortion)
 		{
-			return convert(asset, "ei/" + xhash_name(asset->name), "ei/effect_distortion#2843f95a", &sprite);
+			return convert(asset, kind + xhash_name(asset->name), is_line ? "el/effect_distortion#3236dcd6" : "ei/effect_distortion#2843f95a", &sprite);
 		}
 
 		const auto glows = !glow.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
-		auto name = (sprite.is_cloud ? "ec/" : "ei/") + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
+		auto name = kind + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
 		if (glows)
 		{
 			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(sprite.hdr_scale));
 		}
 
-		const std::string lit = sprite.is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
-		const std::string emissive = sprite.is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
+		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
+		const std::string emissive = is_dusty_laser(asset, sprite) ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
+			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
 

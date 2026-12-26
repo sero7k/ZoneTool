@@ -22,6 +22,10 @@
 #include "assets/material.hpp"
 #include "assets/minimap.hpp"
 #include "assets/reference_map.hpp"
+#include "assets/voice.hpp"
+#include "assets/weapon.hpp"
+#include "assets/xanim.hpp"
+#include "assets/xcam.hpp"
 #include "assets/xmodel.hpp"
 
 namespace zonetool::t9::converter::t7
