@@ -124,18 +124,21 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
-		std::string get_water_techset(const std::string_view kind)
+		const char* get_techset_hash(const std::string_view kind);
+		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
+
+		std::string get_water_techset(const std::string_view kind, const Material* asset)
 		{
-			const std::string name = "wc/lit_water_sim_flow_normal_only_sun_expensive#882572b8";
-			if (kind == "wc/" && !donors.contains(name))
+			const auto has_decal = find_texture(asset, TEXTURE_SLOT_DECAL_MAP) != nullptr;
+			const std::string name = kind == "mc/" ? "mc/lit_water_sim_flow_normal_only_sun#e6142445" : has_decal ? "wc/lit_water_sim_flow_normal_color#882572b8"
+				: "wc/lit_water_sim_flow_normal_only_sun_expensive#882572b8";
+			if (kind != "mcs/" && !donors.contains(name))
 			{
-				load_donor_zones({"mp_havoc"});
+				load_donor_zones({kind == "mc/" ? "mp_kung_fu" : has_decal ? "mp_redwood" : "mp_havoc"});
 			}
 
-			return kind == "wc/" && donors.contains(name) ? name : std::string(kind) + (kind == "wc/" ? "glass#882572b8" : "glass#e6142445");
+			return kind != "mcs/" && donors.contains(name) ? name : std::string(kind) + "glass" + get_techset_hash(kind);
 		}
-
-		const MaterialTextureDef* find_texture(const Material* asset, const std::uint32_t slot);
 
 		const MaterialTextureDef* find_emissive_texture(const Material* asset) // TODO: scrolling and flipbook screens stand still
 		{
@@ -995,7 +998,7 @@ namespace zonetool::t9::converter::t7::material
 
 				return get_emissive_techset(kind, asset);
 			case world_list::water:
-				return get_water_techset(kind);
+				return get_water_techset(kind, asset);
 			case world_list::trans:
 				return get_glass_techset(kind, asset);
 			default:
@@ -1880,8 +1883,15 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && find_texture(asset, TEXTURE_SLOT_DECAL_MAP) ? find_texture(asset, TEXTURE_SLOT_DECAL_MAP) // backscatter of the water
-					: texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
+				const auto* water_decal = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && get_world_list(asset) == world_list::water ? find_texture(asset, TEXTURE_SLOT_DECAL_MAP) : nullptr;
+				if (const auto tint = water_decal ? find_constant_value<std::array<float, 4>>(asset, read_material_instance(asset), "decalTint") : std::nullopt) // this BO3 slot is read by view angle
+				{
+					const auto average = std::pow(image::get_average_value(water_decal->image).value_or(1.0f), 2.2f);
+					texture.image = make_reference<target::GfxImage>(image::dump_flat_color({(*tint)[0] * average, (*tint)[1] * average, (*tint)[2] * average}, (*tint)[3]), allocator);
+					continue;
+				}
+
+				const auto* source_texture = texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? layered ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP) : find_color_texture(asset)
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)
