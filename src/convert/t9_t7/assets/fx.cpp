@@ -251,7 +251,7 @@ namespace zonetool::t9::converter::t7::fx
 		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			source = resolve(ASSET_TYPE_MATERIAL, source);
-			if (!source)
+			if (!source || zonetool::t9::material::is_placeholder(source)) // T9 has no picture for it either
 			{
 				return nullptr;
 			}
