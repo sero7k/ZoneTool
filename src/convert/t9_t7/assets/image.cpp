@@ -351,10 +351,11 @@ namespace zonetool::t9::converter::t7::image
 			return table;
 		}
 
-		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0)
+		std::string copy_levels(const DirectX::ScratchImage& image, const std::size_t first_level = 0, const std::size_t count = SIZE_MAX)
 		{
 			std::string pixels;
-			for (auto level = first_level; level < image.GetMetadata().mipLevels; level++)
+			const auto end = first_level + std::min(count, image.GetMetadata().mipLevels - first_level);
+			for (auto level = first_level; level < end; level++)
 			{
 				const auto* surface = image.GetImage(level, 0, 0);
 				pixels.append(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
@@ -407,6 +408,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto first_level = part_count - 1 - part;
 				const auto* top = image.GetImage(first_level, 0, 0);
 				const auto pixels = copy_levels(image, first_level);
+				const auto streamed_levels = part ? 1 : metadata.mipLevels - first_level; // a larger part holds its top level only
 
 				auto& info = converted->streamedParts[part];
 				info.levelCountAndSize.levelCount = static_cast<std::uint32_t>(level_count - first_level);
@@ -414,7 +416,7 @@ namespace zonetool::t9::converter::t7::image
 				info.width = static_cast<std::uint16_t>(top->width);
 				info.height = static_cast<std::uint16_t>(top->height);
 				info.xpakEntry.key = zonetool::t7::xpak::make_key(std::format("{}#{}", name, part));
-				write_stream(info.xpakEntry.key, pixels);
+				write_stream(info.xpakEntry.key, copy_levels(image, first_level, streamed_levels));
 			}
 
 			const auto fallback_level = get_fallback_level(image);
