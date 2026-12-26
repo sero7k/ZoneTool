@@ -44,6 +44,7 @@ namespace zonetool::t9::converter::t7::weapon
 		{
 			{169, 1}, // idle
 			{180, 4}, // fire
+			{186, 7}, {187, 6}, {191, 9}, // hold, quick toss, cancel
 			{197, 10}, // last shot
 			{198, 11}, // rechamber
 			{199, 12}, {203, 13}, {204, 14}, {205, 15}, // melee, miss, empty, power
@@ -96,6 +97,38 @@ namespace zonetool::t9::converter::t7::weapon
 		{
 			const auto has_type = source.weaponType == target::WEAPTYPE_PROJECTILE || source.weaponType == target::WEAPTYPE_MELEE;
 			return has_type ? find_stock_weapons(source, [&](const target::WeaponDef& def) { return def.weaponType == source.weaponType; }) : stock_weapons{};
+		}
+
+		constexpr std::pair<std::string_view, const char*> equipment_twins[] =
+		{
+			{"frag_grenade", "frag_grenade_mp"},
+			{"eq_sticky_grenade", "sticky_grenade_mp"},
+			{"eq_molotov", "incendiary_grenade_mp"},
+			{"molotov_fire", "incendiary_fire_mp"},
+			{"molotov_fire_small", "incendiary_fire_mp"},
+			{"molotov_fire_tall", "incendiary_fire_mp"},
+			{"molotov_fire_wall", "incendiary_fire_mp"},
+			{"molotov_steam", "incendiary_fire_mp"},
+			{"satchel_charge", "satchel_charge_mp"},
+			{"hatchet", "hatchet_mp"},
+			{"eq_slow_grenade", "concussion_grenade_mp"},
+			{"eq_flash_grenade", "flash_grenade_mp"},
+			{"willy_pete", "willy_pete_mp"},
+			{"nightingale", "willy_pete_mp"},
+			{"land_mine", "bouncingbetty_mp"},
+			{"tear_gas", "bouncingbetty_mp"},
+			{"listening_device", "trophy_system_mp"},
+			{"trophy_system", "trophy_system_mp"},
+			{"gadget_jammer", "trophy_system_mp"},
+			{"gadget_supplypod", "trophy_system_mp"},
+			{"missile_turret", "trophy_system_mp"},
+		};
+
+		const target::WeaponVariantDef* find_equipment_twin(const XHash& name) // the stock scripts know the behavior of the twin
+		{
+			const auto twin = std::ranges::find(equipment_twins, xhash_name(name), &std::pair<std::string_view, const char*>::first);
+			return twin != std::end(equipment_twins)
+				? material::find_stock_asset<target::WeaponVariantDef>(target::ASSET_TYPE_WEAPON, xhash(twin->second)) : nullptr;
 		}
 
 		stock_weapons find_class(const WeaponTunables& source)
@@ -281,6 +314,30 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipSpreadTurnAdd = source.hipSpreadTurnAdd;
 			def.hipSpreadMoveAdd = source.hipSpreadMoveAdd;
 			def.hipSpreadSprintAdd = source.hipSpreadSprintAdd;
+		}
+
+		std::int32_t limit_to_anim(const std::int32_t time, const XAnim* anim)
+		{
+			return anim && anim->framerate ? std::min(time, static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate)) : time;
+		}
+
+		void convert_equipment_numbers(const WeaponTunables& source, const target::WeaponDef& stock_def, const std::vector<const XAnim*>& anims, target::WeaponDef& def)
+		{
+			const auto get_anim = [&](const std::uint32_t slot) -> const XAnim*
+			{
+				const auto entry = std::ranges::find_if(anim_slots, [&](const auto& value) { return value.target == slot; });
+				return entry != std::end(anim_slots) ? anims[entry->source] : nullptr;
+			};
+
+			def.weaponClass = stock_def.weaponClass;
+			def.inventoryType = stock_def.inventoryType;
+			def.explodeOnGround = source.explodeOnGround;
+			def.fireDelay = source.fireDelay;
+			def.detonateDelay = source.detonateDelay;
+			def.detonateTime = source.detonateTime;
+			def.quickTossTime = source.quickTossTime;
+			def.fireTime = limit_to_anim(source.fireTime, get_anim(4)); // the arms are free after the throw
+			def.holdFireTime = limit_to_anim(source.holdFireTime, get_anim(7));
 		}
 
 		void convert_projectile(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def, utils::memory::allocator& allocator)
@@ -802,7 +859,8 @@ namespace zonetool::t9::converter::t7::weapon
 			return {};
 		}
 
-		const auto stock = find_class(*tunables);
+		const auto* twin = find_equipment_twin(asset->name);
+		const auto stock = twin ? stock_weapons{twin} : find_class(*tunables);
 		if (stock.empty())
 		{
 			ZONETOOL_WARNING("weapon \"%s\": BO3 has no weapon of class %d, slot %d", name.data(), tunables->weapClass, tunables->offhandSlot);
@@ -832,19 +890,19 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 
 		const auto* arms = anims[anim_slots[0].source] ? weapon_anim::find_source_arms(anims[anim_slots[0].source]) : nullptr;
-		if (!arms)
+		if (!arms && !twin)
 		{
 			ZONETOOL_WARNING("weapon \"%s\" has no idle animation or no view arms", name.data());
 			return {};
 		}
 
-		for (auto i = 0u; i < xmodel::count_bones(arms); i++)
+		for (auto i = 0u; arms && i < xmodel::count_bones(arms); i++)
 		{
 			bones.emplace(static_cast<scr_string_t>(arms->boneNames[i]));
 		}
 
 		bone_names::resolve(bones);
-		auto rigs = weapon_anim::find_rigs(arms);
+		auto rigs = arms ? weapon_anim::find_rigs(arms) : std::make_optional<weapon_anim::view_rigs>();
 		if (!rigs)
 		{
 			return {};
@@ -858,6 +916,12 @@ namespace zonetool::t9::converter::t7::weapon
 		const auto target_name = name + "_mp";
 		auto* converted = allocator.allocate<target::WeaponVariantDef>();
 		auto* def = allocator.allocate<target::WeaponDef>();
+		if (twin)
+		{
+			*converted = *twin;
+			*def = *twin->weapDef;
+		}
+
 		converted->name = allocator.duplicate_string(target_name);
 		converted->baseName = allocator.duplicate_string(name);
 		converted->sessionMode = stock[0]->sessionMode;
@@ -871,20 +935,35 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 
 		convert_numbers(*tunables, *style, *converted);
+		if (twin)
+		{
+			convert_equipment_numbers(*tunables, *twin->weapDef, anims, *def);
+		}
+
 		convert_recoil(*tunables, *converted);
 		convert_sounds(*asset, *stock[0]->weapDef, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
 		fill_fire_type(stock, *def);
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
-		if (tunables->weaponType == target::WEAPTYPE_PROJECTILE && !type_stock.empty())
+		if (twin)
+		{
+			convert_projectile(*asset, *twin->weapDef, *def, allocator);
+			def->projExplosionType = twin->weapDef->projExplosionType;
+			def->projectileModel = def->projectileModel ? def->projectileModel : def->worldModel;
+		}
+		else if (tunables->weaponType == target::WEAPTYPE_PROJECTILE && !type_stock.empty())
 		{
 			convert_projectile(*asset, *type_stock[0]->weapDef, *def, allocator);
 		}
 
 		convert_icons(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
-		converted->anims = convert_anims(anims, *rigs, false, allocator);
+		if (arms) // a tomahawk is thrown by a gesture, it keeps the view animations of the twin
+		{
+			converted->anims = convert_anims(anims, *rigs, false, allocator);
+		}
+
 		set_low_ready(anims, *rigs, *converted, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);
 		auto* neutral_unique = converted->attachmentUniques[0];
