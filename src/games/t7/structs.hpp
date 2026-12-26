@@ -1739,6 +1739,12 @@ namespace zonetool::t7
 		ScrString_t param2;
 	};
 
+	enum XAnimType : std::uint8_t
+	{
+		XANIM_TYPE_ABSOLUTE = 1,
+		XANIM_TYPE_ADDITIVE = 6, // jump, land, fall and walk of stock view models
+	};
+
 	struct XAnimParts
 	{
 		const char* name;

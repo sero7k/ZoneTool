@@ -9,6 +9,7 @@ namespace zonetool::t9::converter::t7::weapon
 	{
 		std::uint32_t source;
 		std::uint32_t target;
+		bool is_sway = false; // a loop on top of the pose in BO3
 	};
 
 	zonetool::t7::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator);

@@ -51,5 +51,5 @@ namespace zonetool::t9::converter::t7::weapon_anim
 
 	const XSkeleton* find_source_arms(const XAnim* idle);
 	std::optional<view_rigs> find_rigs(const XSkeleton* source); // the BO3 arms with the most bones
-	bool dump(const XAnim* asset, const view_rigs& rigs);
+	bool dump(const XAnim* asset, const view_rigs& rigs, bool is_sway = false);
 }

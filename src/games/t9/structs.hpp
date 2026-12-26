@@ -2253,8 +2253,9 @@ namespace zonetool::t9
 		std::uint16_t nameCount;
 		char __pad5[0x6];
 		bool looping;
+		char __pad7[0x2];
 		std::uint8_t assetType;
-		char __pad7[0x5];
+		char __pad8[0x3];
 		std::uint8_t records3Count;
 		std::uint8_t records5Count;
 		std::uint8_t records6Count;

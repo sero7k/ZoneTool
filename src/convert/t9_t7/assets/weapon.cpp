@@ -51,7 +51,7 @@ namespace zonetool::t9::converter::t7::weapon
 			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
 			{330, 109}, {331, 110}, {332, 111}, {333, 112}, // slide in, in from the air, loop, out
 			{385, 173}, {386, 174}, // aim up, down
-			{43, 177}, {45, 179}, {49, 181}, {55, 183}, // jump, land, fall, walk
+			{43, 177}, {45, 179}, {49, 181}, {55, 183, true}, // jump, land, fall, walk
 		};
 
 		stock_weapons find_class(const WeaponTunables& source)
@@ -523,7 +523,7 @@ namespace zonetool::t9::converter::t7::weapon
 		for (const auto& slot : anim_slots)
 		{
 			const auto* anim = anims[slot.source];
-			if (anim && weapon_anim::dump(anim, rigs))
+			if (anim && weapon_anim::dump(anim, rigs, slot.is_sway))
 			{
 				names[slot.target] = allocator.duplicate_string(xhash_name(anim->name));
 			}

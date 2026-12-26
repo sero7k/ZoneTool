@@ -643,7 +643,7 @@ namespace zonetool::t9::converter::t7::weapon_anim
 		return view_rigs{make_rig(source), make_rig(arms)};
 	}
 
-	bool dump(const XAnim* asset, const view_rigs& rigs)
+	bool dump(const XAnim* asset, const view_rigs& rigs, const bool is_sway)
 	{
 		const auto name = xhash_name(asset->name);
 		if (asset->streamKey || xanim::has_root_motion(asset) || !asset->numframes || !asset->framerate) // TODO: streamed animations
@@ -670,8 +670,8 @@ namespace zonetool::t9::converter::t7::weapon_anim
 		converted->numframes = static_cast<std::uint16_t>(std::min(static_cast<std::uint32_t>(asset->numframes), 0xFFu));
 		converted->framerate = asset->framerate * converted->numframes / asset->numframes;
 		converted->frequency = asset->framerate / asset->numframes;
-		converted->bLoop = asset->looping;
-		converted->assetType = asset->assetType;
+		converted->bLoop = asset->looping || is_sway;
+		converted->assetType = is_sway ? target::XANIM_TYPE_ADDITIVE : asset->assetType;
 		track_writer(std::move(tracks)).store(*converted, allocator);
 		convert_notifies(asset, *converted, allocator);
 		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
