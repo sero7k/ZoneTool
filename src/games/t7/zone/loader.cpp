@@ -554,7 +554,10 @@ namespace zonetool::t7
 				return true;
 			});
 
-			auto entry = asset;
+			XAsset entry;
+			std::memset(&entry, 0, sizeof(entry)); // padding goes into the file
+			entry.type = asset.type;
+			entry.header = asset.header;
 			XAssetList list{};
 			list.assetCount = 1;
 			list.assets = &entry;

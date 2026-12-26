@@ -360,6 +360,7 @@ vkRM "0.000000"
 			throw std::runtime_error(std::format("zone \"{}\" is not usable, not written:{}", zone_name, std::exchange(lost_parts, {})));
 		}
 
+		ZONETOOL_INFO("zone \"%s\": %zu materials share an equal one", zone_name.data(), material::count_merged());
 		std::unordered_map<std::string, std::vector<std::size_t>> by_name;
 		for (auto i = 0u; i < written_assets.size(); i++)
 		{

@@ -28,6 +28,8 @@ namespace zonetool::t9::converter::t7::material
 		std::unordered_map<const Material*, std::array<float, 3>> terrain_tints;
 		std::unordered_map<const Material*, image::ground_blend> ground_blends;
 		std::unordered_map<std::string, std::unique_ptr<material_variant>> variants;
+		std::unordered_map<std::string, std::string> written_materials; // content without the name
+		std::unordered_map<std::string, std::string> merged_materials;
 
 		void add_mismatch(const std::string& text) // counts a mismatch one time for each material
 		{
@@ -1688,7 +1690,8 @@ namespace zonetool::t9::converter::t7::material
 		{
 			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
 			{
-				return name;
+				const auto merged = merged_materials.find(name);
+				return merged != merged_materials.end() ? merged->second : name;
 			}
 
 			load_donors();
@@ -1901,9 +1904,24 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
+			const auto prefix = name.substr(0, name.find('/') + 1);
+			converted->info.name = allocator.duplicate_string(prefix);
+			const auto [written, is_new] = written_materials.try_emplace(utils::cryptography::sha256::compute(target::write_converted_asset_file({target::ASSET_TYPE_MATERIAL, converted})), name);
+			if (!is_new)
+			{
+				merged_materials.emplace(name, written->second);
+				return written->second;
+			}
+
+			converted->info.name = allocator.duplicate_string(name);
 			write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 			return name;
 		}
+	}
+
+	std::size_t count_merged()
+	{
+		return merged_materials.size();
 	}
 
 	void set_reflection(const std::uint8_t* bytecode, shader_reflection reflection)
