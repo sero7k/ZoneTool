@@ -1626,8 +1626,9 @@ namespace zonetool::t9::converter::t7::material
 						std::ranges::transform(tint->value, *scatter, tint->value.begin(), [](const float value, const float light) { return value * (1.0f + light); });
 					}
 
-					const auto* alpha = effect && is_dusty_laser(asset, *effect) ? color : find_opacity_texture(asset); // T9 adds the beam, its picture has no alpha
-					const auto alpha_scale = find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
+					const auto* alpha = find_opacity_texture(asset);
+					const auto is_added = effect && is_dusty_laser(asset, *effect); // the BO3 picture is premultiplied, alpha 0 adds it
+					const auto alpha_scale = is_added ? 0.0f : find_constant_value<float>(asset, read_material_instance(asset), "alphaScalar").value_or(1.0f);
 					if (const auto detail = color && !effect ? find_detail_color(asset) : std::nullopt)
 					{
 						if (const auto detailed = image::dump_detailed(color->image, tint ? tint->value : std::array{1.0f, 1.0f, 1.0f}, tint ? tint->mask : nullptr,
