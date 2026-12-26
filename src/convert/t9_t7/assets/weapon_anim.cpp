@@ -203,6 +203,11 @@ namespace zonetool::t9::converter::t7::weapon_anim
 			}
 		};
 
+		bool is_aim_tag(const std::string_view name) // only the one-bone aim, jump and walk anims of BO3 move them, a full anim halves the aim
+		{
+			return name == "tag_torso" || name == "tag_view" || name == "tag_ads" || name == "tag_cambone";
+		}
+
 		class track_reader
 		{
 		public:
@@ -233,6 +238,11 @@ namespace zonetool::t9::converter::t7::weapon_anim
 					{
 						result.push_back(this->sample_bone(name, bone, {}));
 					}
+				}
+
+				if (result.size() > 1)
+				{
+					std::erase_if(result, [](const target_track& track) { return is_aim_tag(track.name); });
 				}
 
 				return result;
