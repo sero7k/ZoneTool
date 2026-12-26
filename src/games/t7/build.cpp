@@ -338,7 +338,7 @@ namespace zonetool::t7
 			{
 				if (!context.cut_view.empty() && asset.type == ASSET_TYPE_GFXWORLD)
 				{
-					world_cut::cut(static_cast<GfxWorld*>(asset.header), world_cut::parse_view(context.cut_view));
+					world_cut::cut(static_cast<GfxWorld*>(asset.header), world_cut::parse_view(context.cut_view), context.allocator);
 				}
 
 				if (!context.level_name.empty())
