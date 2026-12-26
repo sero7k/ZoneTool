@@ -1518,7 +1518,7 @@ namespace zonetool::t9::converter::t7::sun
 
 			float apply(const float light, const std::array<float, 3>& point) const // metered light to the light that the map is exposed for
 			{
-				const auto metered = std::log2(2.0f * light) + 3.0f;
+				const auto metered = std::log2(get_look().picture_meter > 0.0f ? light : 2.0f * light) + 3.0f; // the T9 weights sum to 2
 				auto ev = 0.0f;
 				auto rest = 1.0f;
 				for (const auto kind : {2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
@@ -1794,7 +1794,9 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
-			grid.baseValue = map_light;
+			const auto bias_scale = std::exp2(-get_look().picture_meter); // BO3 raises the baked light by the bias too
+			const auto share = get_look().picture_meter > 0.0f ? 1.0f / 16.0f : 1.0f; // BO3 meters the picture where the probes do not cover (sub_141CED500)
+			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
 			auto lowest = FLT_MAX;
@@ -1824,7 +1826,7 @@ namespace zonetool::t9::converter::t7::sun
 					const auto light = law.apply(block.values[k], point);
 					lowest = std::min(lowest, light);
 					highest = std::max(highest, light);
-					probe.pData[k] = half_float::float_to_half(light / probe.value);
+					probe.pData[k] = half_float::float_to_half((light * bias_scale / probe.value - (1.0f - share)) / share);
 				}
 
 				probe.numBlends = 1;
@@ -1833,6 +1835,12 @@ namespace zonetool::t9::converter::t7::sun
 				std::ranges::copy(block.half, probe.blends->size);
 				std::fill_n(probe.blends->blendMins, 3, 3.0f); // stock blend margin
 				std::fill_n(probe.blends->blendMaxs, 3, 3.0f);
+				if (share < 1.0f)
+				{
+					const auto margin = 1048576.0f; // both sides of the axis fade at once, 1 - 2 x size / margin at every point
+					probe.blends->size[0] = (share - 1.0f) * 0.5f * margin;
+					probe.blends->blendMins[0] = probe.blends->blendMaxs[0] = margin;
+				}
 			}
 
 			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g", map_name.data(), grid.nProbe,
@@ -2479,7 +2487,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
-			settings.exposureBias = native_exposure_bias;
+			settings.exposureBias = native_exposure_bias + get_look().picture_meter;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
 			settings.exposureEvMin = lowest + meter_offset;

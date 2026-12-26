@@ -19,6 +19,7 @@ namespace zonetool::t9::converter::t7
 		float effect_flash = 2048.0f;
 		float lens_flare = 0.1f;
 		float native_sea = 1.0f; // 0: the water shader of BO3
+		float picture_meter = 1.14f; // EV over the meter of the picture: 1 fits 78 Cold War cameras of 4 maps, 0.14 is between the meters of the games. 0: baked meter
 		float probe_blur = 1.0f; // 0: the source reads the probe levels as BO3
 	};
 
