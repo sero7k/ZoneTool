@@ -532,6 +532,7 @@ namespace zonetool::convert::t9_t7
 				db_enum_assets(zonetool::t9::ASSET_TYPE_XMODEL, [&](void* header) { models.push_back(static_cast<const zonetool::t9::XModel*>(header)); });
 			}
 
+			zonetool::t9::converter::t7::xmodel::check_skeletons(models);
 			zonetool::t9::converter::t7::xmodel::limit_lods(models);
 			zone_images.clear();
 			zone_models.clear();

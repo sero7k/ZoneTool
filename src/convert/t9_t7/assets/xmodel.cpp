@@ -285,6 +285,18 @@ namespace zonetool::t9::converter::t7::xmodel
 			return bone < skeleton->numBones ? bone - parent : parent;
 		}
 
+		bool has_valid_parents(const XSkeleton* skeleton) // a walk to the root has an end
+		{
+			static std::unordered_map<const XSkeleton*, bool> known;
+			const auto [entry, added] = known.try_emplace(skeleton, true);
+			for (auto i = 0u; added && skeleton->parentList && i < count_bones(skeleton); i++)
+			{
+				entry->second &= get_parent(skeleton, i).value_or(0) < std::max(i, 1u);
+			}
+
+			return entry->second;
+		}
+
 		struct bone_name
 		{
 			scr_string_t id;
@@ -1407,7 +1419,17 @@ namespace zonetool::t9::converter::t7::xmodel
 			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
 		}
 
+		if (skeleton && !has_valid_parents(skeleton))
+		{
+			throw std::runtime_error(std::format("XModel \"{}\": skeleton \"{}\" has a bone that stands before its parent", xhash_name(asset->name), xhash_name(skeleton->name)));
+		}
+
 		return skeleton;
+	}
+
+	void check_skeletons(const std::vector<const XModel*>& models)
+	{
+		std::ranges::for_each(models, [](const XModel* model) { model ? find_skeleton(model) : nullptr; });
 	}
 
 	std::uint32_t count_bones(const XSkeleton* skeleton)
