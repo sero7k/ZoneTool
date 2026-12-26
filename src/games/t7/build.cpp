@@ -7,6 +7,7 @@
 #include <formats/csv.hpp>
 
 #include <charconv>
+#include <functional>
 
 namespace zonetool::t7
 {
@@ -23,6 +24,7 @@ namespace zonetool::t7
 			std::string template_zone;
 			std::vector<const char*> depends;
 			std::vector<XAsset> assets;
+			std::set<std::pair<std::string, std::string>> rows;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
 			std::unordered_set<const void*> inserted;
@@ -222,11 +224,64 @@ namespace zonetool::t7
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
 				}
-				else
+				else if (context.rows.emplace(command, argument).second)
 				{
 					add_parsed_asset(context, command, argument);
 				}
+				else
+				{
+					ZONETOOL_WARNING("%s \"%s\" is in the csv file more than once, the first row is used", command.data(), argument.data());
+				}
 			}
+		}
+
+		void order_assets(build_context& context) // an asset without a row before its user is written inside each user, the game hangs on the second one
+		{
+			if (!context.source_zones.empty())
+			{
+				return;
+			}
+
+			std::unordered_map<const void*, std::size_t> indices;
+			for (auto i = 0ull; i < context.asset_files.size(); i++)
+			{
+				indices.emplace(context.asset_files[i].zone->list.assets[0].header, i);
+			}
+
+			std::vector<XAsset> ordered;
+			std::vector<bool> visited(context.asset_files.size());
+			const std::function<void(std::size_t)> add = [&](const std::size_t index)
+			{
+				if (visited[index])
+				{
+					return;
+				}
+
+				visited[index] = true;
+				const auto& zone = context.asset_files[index].zone;
+				for (const auto& nested : zone->assets)
+				{
+					const auto used = context.named_assets.find(std::make_pair(nested.type, get_asset_name(static_cast<XAssetType>(nested.type), nested.header)));
+					const auto file = used != context.named_assets.end() ? indices.find(used->second) : indices.end();
+					if (file != indices.end())
+					{
+						add(file->second);
+					}
+				}
+
+				ordered.emplace_back(zone->list.assets[0]);
+			};
+
+			auto moved = 0u;
+			for (auto i = 0ull; i < context.asset_files.size(); i++)
+			{
+				const auto count = ordered.size();
+				add(i);
+				moved += ordered.size() > count + 1 ? static_cast<std::uint32_t>(ordered.size() - count - 1) : 0u;
+			}
+
+			ZONETOOL_INFO("%u assets moved before their users", moved);
+			context.assets = std::move(ordered);
 		}
 
 		void add_asset_file_strings(build_context& context)
@@ -440,6 +495,7 @@ namespace zonetool::t7
 
 		build_context context;
 		parse_csv(context, name);
+		order_assets(context);
 		mark_stock_references(context);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
