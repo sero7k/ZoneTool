@@ -394,6 +394,8 @@ namespace zonetool::convert::t9_t7
 		std::vector<zonetool::t9::GfxImage*> zone_images;
 		std::vector<zonetool::t9::XModel*> zone_models;
 		std::vector<const zonetool::t9::Weapon*> zone_weapons;
+		std::vector<const zonetool::t9::XAnim*> zone_animations;
+		std::vector<const zonetool::t9::XCam*> zone_cameras;
 
 		void dump_listed_assets()
 		{
@@ -405,6 +407,16 @@ namespace zonetool::convert::t9_t7
 			for (auto* model : zone_models)
 			{
 				zonetool::t9::converter::t7::xmodel::dump(model);
+			}
+
+			for (const auto* animation : zone_animations)
+			{
+				zonetool::t9::converter::t7::xanim::dump_body(animation);
+			}
+
+			for (const auto* camera : zone_cameras)
+			{
+				zonetool::t9::converter::t7::xcam::dump(camera);
 			}
 		}
 
@@ -420,6 +432,12 @@ namespace zonetool::convert::t9_t7
 				break;
 			case zonetool::t9::ASSET_TYPE_WEAPON:
 				zone_weapons.push_back(static_cast<const zonetool::t9::Weapon*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_XANIM:
+				zone_animations.push_back(static_cast<const zonetool::t9::XAnim*>(header));
+				break;
+			case zonetool::t9::ASSET_TYPE_XCAM:
+				zone_cameras.push_back(static_cast<const zonetool::t9::XCam*>(header));
 				break;
 			case zonetool::t9::ASSET_TYPE_DISTRICTS:
 				zone_districts = static_cast<zonetool::t9::Districts*>(header);
@@ -519,6 +537,8 @@ namespace zonetool::convert::t9_t7
 
 			zone_images.clear();
 			zone_models.clear();
+			zone_animations.clear();
+			zone_cameras.clear();
 			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
 			const auto panes = zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;

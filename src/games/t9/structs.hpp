@@ -3964,6 +3964,19 @@ namespace zonetool::t9
 		std::uint8_t (*values)[0x1C];
 	};
 
+	struct XCamKey
+	{
+		std::int32_t frame;
+		float origin[3];
+		float rotation[4];
+		float fov; // vertical
+		float focalLength;
+		float focusDistance;
+		float fStop;
+	};
+
+	assert_sizeof(XCamKey, 0x30);
+
 	struct XCamTrack
 	{
 		char __pad0[0x8];
@@ -3971,8 +3984,9 @@ namespace zonetool::t9
 		char __pad1[0x4];
 		std::int32_t keyCount;
 		char __pad2[0x4];
-		std::uint8_t (*keys)[48];
-		char __pad3[0x8];
+		XCamKey* keys;
+		float farZ;
+		float nearZ;
 	};
 
 	struct XCamTarget
@@ -3985,12 +3999,15 @@ namespace zonetool::t9
 	struct XCam
 	{
 		XHash name;
-		char __pad0[0x14];
-		std::int32_t trackCount;
-		std::int32_t values1Count;
+		char __pad0[0x8];
+		std::uint8_t flags[8];
 		char __pad1[0x4];
+		std::int32_t trackCount;
+		std::int32_t frameCount;
+		std::int32_t framerate;
 		std::int32_t nameCount;
-		char __pad2[0x1C];
+		float rotation[4]; // place that the keys belong to
+		float origin[3];
 		XCamNotes* notes;
 		XCamTrack* tracks;
 		std::uint8_t (*values1)[16];

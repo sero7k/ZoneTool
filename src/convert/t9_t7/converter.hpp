@@ -23,4 +23,6 @@
 #include "assets/reference_map.hpp"
 #include "assets/voice.hpp"
 #include "assets/weapon.hpp"
+#include "assets/xanim.hpp"
+#include "assets/xcam.hpp"
 #include "assets/xmodel.hpp"

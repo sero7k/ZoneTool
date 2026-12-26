@@ -2364,9 +2364,11 @@ namespace zonetool::t7
 		char unknown10[8];
 		std::uint32_t unknown50Count;
 		std::uint32_t unknown58Count;
-		char unknown20[4];
+		std::int32_t framerate;
 		std::uint32_t unknown60Count;
-		char unknown28[0x20];
+		float rotation[4];
+		float origin[3];
+		char unknown44[4];
 		XCamUnknown48* unknown48;
 		XCamUnknown50* unknown50;
 		std::uint8_t* unknown58;

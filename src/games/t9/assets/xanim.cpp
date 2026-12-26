@@ -148,7 +148,7 @@ namespace zonetool::t9
 			}
 		}
 
-		reader.read_array(asset->values1, 3, static_cast<std::size_t>(asset->values1Count));
+		reader.read_array(asset->values1, 3, static_cast<std::size_t>(asset->frameCount));
 		reader.read_array(asset->names, 3, static_cast<std::size_t>(asset->nameCount));
 		reader.read_array(asset->targets1, 7, asset->target1Count);
 		reader.read_array(asset->targets2, 7, asset->target2Count);

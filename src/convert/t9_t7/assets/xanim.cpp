@@ -58,7 +58,7 @@ namespace zonetool::t9::converter::t7::xanim
 
 		struct frame_table
 		{
-			std::vector<std::uint8_t> frames;
+			std::vector<std::uint32_t> frames;
 			std::vector<std::uint32_t> keys;
 			std::size_t source_count;
 		};
@@ -100,17 +100,22 @@ namespace zonetool::t9::converter::t7::xanim
 			write_half(out, quat[3]);
 		}
 
-		void write_quat(std::vector<std::int16_t>& out, const std::span<const std::uint16_t> data)
+		void write_quat(std::vector<std::int16_t>& out, const quaternion& value)
 		{
-			std::uint64_t value{};
-			std::memcpy(&value, data.data(), sizeof(value));
-			for (const auto component : unpack_quat(value))
+			for (const auto component : value)
 			{
 				write_half(out, component);
 			}
 		}
 
-		frame_table read_frames(source_streams& in, const std::uint32_t frame_count)
+		quaternion read_quat(const std::span<const std::uint16_t> data)
+		{
+			std::uint64_t value{};
+			std::memcpy(&value, data.data(), sizeof(value));
+			return unpack_quat(value);
+		}
+
+		frame_table read_frames(source_streams& in, const std::uint32_t frame_count, const std::uint32_t last_frame)
 		{
 			const auto count = in.shorts.take(1)[0] + 1u;
 			std::vector<std::uint32_t> source_frames;
@@ -129,36 +134,51 @@ namespace zonetool::t9::converter::t7::xanim
 			table.source_count = count;
 			for (auto i = 0u; i < count; i++)
 			{
-				const auto frame = frame_count <= max_byte_frame ? source_frames[i] : (source_frames[i] * max_byte_frame + frame_count / 2) / frame_count;
+				const auto frame = frame_count <= last_frame ? source_frames[i] : (source_frames[i] * last_frame + frame_count / 2) / frame_count;
 				if (!table.frames.empty() && table.frames.back() == frame)
 				{
 					table.keys.back() = frame ? i : 0;
 					continue;
 				}
 
-				table.frames.push_back(static_cast<std::uint8_t>(frame));
+				table.frames.push_back(frame);
 				table.keys.push_back(i);
 			}
 
 			return table;
 		}
 
-		void write_frames(target_streams& out, const frame_table& table)
+		void write_frames(target_streams& out, const frame_table& table, const std::uint32_t frame_count)
 		{
 			out.shorts.push_back(static_cast<std::int16_t>(table.frames.size() - 1));
-			out.bytes.insert(out.bytes.end(), table.frames.begin(), table.frames.end());
+			for (const auto frame : table.frames)
+			{
+				frame_count <= max_byte_frame ? out.bytes.push_back(static_cast<std::uint8_t>(frame)) : out.shorts.push_back(static_cast<std::int16_t>(frame));
+			}
 		}
 
-		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::uint32_t bone_count, const std::size_t stride)
+		quaternion multiply(const quaternion& a, const quaternion& b)
 		{
-			for (auto i = 0u; i < bone_count; i++)
+			return
 			{
-				const auto table = read_frames(in, frame_count);
+				a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+				a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+				a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+				a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+			};
+		}
+
+		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::span<const quaternion> bases, const std::size_t stride)
+		{
+			for (const auto& base : bases)
+			{
+				const auto table = read_frames(in, frame_count, frame_count);
 				const auto data = in.frame_shorts.take(table.source_count * stride);
-				write_frames(out, table);
+				write_frames(out, table, frame_count);
 				for (const auto key : table.keys)
 				{
-					stride == 2 ? write_quat2(out.frame_shorts, data.subspan(key * stride, stride)) : write_quat(out.frame_shorts, data.subspan(key * stride, stride));
+					const auto value = data.subspan(key * stride, stride);
+					stride == 2 ? write_quat2(out.frame_shorts, value) : write_quat(out.frame_shorts, multiply(base, read_quat(value)));
 				}
 			}
 		}
@@ -170,10 +190,10 @@ namespace zonetool::t9::converter::t7::xanim
 			for (auto i = 0u; i < bone_count; i++)
 			{
 				out.bytes.push_back(in.bytes.take(1)[0]);
-				const auto table = read_frames(in, frame_count);
+				const auto table = read_frames(in, frame_count, frame_count);
 				const auto bounds = in.ints.take(6);
 				const auto data = source_frames.take(table.source_count * 3);
-				write_frames(out, table);
+				write_frames(out, table, frame_count);
 				out.ints.insert(out.ints.end(), bounds.begin(), bounds.end());
 				for (const auto key : table.keys)
 				{
@@ -212,9 +232,7 @@ namespace zonetool::t9::converter::t7::xanim
 				return unpack_quat2(data[0] | data[1] << 16);
 			}
 
-			std::uint64_t value{};
-			std::memcpy(&value, data.data(), sizeof(value));
-			return unpack_quat(value);
+			return read_quat(data);
 		}
 
 		vector read_vector(const std::span<const std::uint32_t> data)
@@ -226,7 +244,7 @@ namespace zonetool::t9::converter::t7::xanim
 		{
 			for (auto& track : tracks)
 			{
-				const auto table = read_frames(in, frame_count);
+				const auto table = read_frames(in, frame_count, max_byte_frame);
 				const auto data = in.frame_shorts.take(table.source_count * stride);
 				for (auto i = 0u; i < table.keys.size(); i++)
 				{
@@ -241,7 +259,7 @@ namespace zonetool::t9::converter::t7::xanim
 			for (auto i = 0u; i < bone_count; i++)
 			{
 				auto& track = tracks.at(in.bytes.take(1)[0]);
-				const auto table = read_frames(in, frame_count);
+				const auto table = read_frames(in, frame_count, max_byte_frame);
 				const auto mins = read_vector(in.ints.take(3));
 				const auto step = read_vector(in.ints.take(3));
 				const auto data = frames.take(table.source_count * 3);
@@ -342,80 +360,149 @@ namespace zonetool::t9::converter::t7::xanim
 		return std::format("prop_bone_{}", static_cast<std::uint32_t>(name));
 	}
 
-	bool dump(const XAnim* asset)
+	namespace
 	{
-		const auto name = xhash_name(asset->name);
-		if (asset->streamKey || has_root_motion(asset) || !asset->numframes || !asset->framerate || asset->boneNameCount > 0xFF)
+		constexpr quaternion torso_rest{0.54f, 0.4565f, 0.4565f, 0.54f}; // torso_stabilizer of the BO3 bodies, T9 has none
+
+		struct target_rig
 		{
-			ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d, root motion %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr,
-				has_root_motion(asset));
-			return false;
+			std::vector<std::string> bones;
+			std::vector<quaternion> bases; // turned into the space of another parent
+			std::uint8_t asset_type;
+			bool has_torso;
+		};
+
+		target_rig get_rig(const XAnim* asset, const bool is_body)
+		{
+			target_rig rig{.asset_type = is_body ? asset->assetType : std::uint8_t{7}};
+			rig.bases.assign(asset->boneNameCount, {0.0f, 0.0f, 0.0f, 1.0f});
+			for (auto i = 0u; i < asset->boneNameCount; i++)
+			{
+				rig.bones.emplace_back(get_bone_name(static_cast<scr_string_t>(asset->boneNames[i])));
+			}
+
+			const auto spine = std::ranges::find(rig.bones, "j_spinelower");
+			rig.has_torso = is_body && spine != rig.bones.end();
+			if (rig.has_torso)
+			{
+				rig.bases[spine - rig.bones.begin()] = {-torso_rest[0], -torso_rest[1], -torso_rest[2], torso_rest[3]};
+				rig.bones.emplace_back("torso_stabilizer");
+			}
+
+			return rig;
 		}
 
-		auto in = open_streams(asset);
-		target_streams out;
-		const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
-		const auto& counts = asset->boneCounts;
-
-		convert_rotations(in, out, frame_count, counts[target::TwoDRotatedBoneCount], 2);
-		convert_rotations(in, out, frame_count, counts[target::NormalRotatedBoneCount], 4);
-		for (auto i = 0u; i < counts[target::TwoDStaticRotatedBoneCount]; i++)
+		bool convert(const XAnim* asset, const bool is_body)
 		{
-			write_quat2(out.shorts, in.shorts.take(2));
-		}
+			const auto name = xhash_name(asset->name);
+			if (asset->streamKey || has_root_motion(asset) || !asset->numframes || !asset->framerate || asset->boneNameCount >= 0xFF)
+			{
+				ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d, root motion %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr,
+					has_root_motion(asset));
+				return false;
+			}
 
-		for (auto i = 0u; i < counts[target::NormalStaticRotatedBoneCount]; i++)
-		{
-			write_quat(out.shorts, in.shorts.take(4));
-		}
+			auto in = open_streams(asset);
+			target_streams out;
+			const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
+			const auto& counts = asset->boneCounts;
+			const auto rig = get_rig(asset, is_body);
+			auto bases = std::span(rig.bases).subspan(counts[target::NoneRotatedBoneCount]);
+			const auto take_bases = [&](const std::uint32_t count)
+			{
+				const auto taken = bases.first(count);
+				bases = bases.subspan(count);
+				return taken;
+			};
 
-		convert_translations(in, out, frame_count, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes);
-		convert_translations(in, out, frame_count, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts);
-		for (auto i = 0u; i < counts[target::StaticTranslatedBoneCount]; i++)
-		{
-			out.bytes.push_back(in.bytes.take(1)[0]);
-			const auto value = in.ints.take(3);
-			out.ints.insert(out.ints.end(), value.begin(), value.end());
-		}
+			convert_rotations(in, out, frame_count, take_bases(counts[target::TwoDRotatedBoneCount]), 2);
+			convert_rotations(in, out, frame_count, take_bases(counts[target::NormalRotatedBoneCount]), 4);
+			take_bases(counts[target::TwoDStaticRotatedBoneCount]);
+			for (auto i = 0u; i < counts[target::TwoDStaticRotatedBoneCount]; i++)
+			{
+				write_quat2(out.shorts, in.shorts.take(2));
+			}
 
-		const auto unmoved = in.bytes.take(counts[target::NoneTranslatedBoneCount]);
-		out.bytes.insert(out.bytes.end(), unmoved.begin(), unmoved.end());
+			for (const auto& base : take_bases(counts[target::NormalStaticRotatedBoneCount]))
+			{
+				write_quat(out.shorts, multiply(base, read_quat(in.shorts.take(4))));
+			}
 
-		if (!mark_written(target::ASSET_TYPE_XANIMPARTS, name))
-		{
+			if (rig.has_torso)
+			{
+				write_quat(out.shorts, torso_rest);
+			}
+
+			convert_translations(in, out, frame_count, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes);
+			convert_translations(in, out, frame_count, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts);
+			for (auto i = 0u; i < counts[target::StaticTranslatedBoneCount]; i++)
+			{
+				out.bytes.push_back(in.bytes.take(1)[0]);
+				const auto value = in.ints.take(3);
+				out.ints.insert(out.ints.end(), value.begin(), value.end());
+			}
+
+			const auto unmoved = in.bytes.take(counts[target::NoneTranslatedBoneCount]);
+			out.bytes.insert(out.bytes.end(), unmoved.begin(), unmoved.end());
+			if (rig.has_torso)
+			{
+				out.bytes.push_back(static_cast<std::uint8_t>(asset->boneNameCount));
+			}
+
+			if (!mark_written(target::ASSET_TYPE_XANIMPARTS, name))
+			{
+				return true;
+			}
+
+			utils::memory::allocator allocator;
+			auto* converted = allocator.allocate<target::XAnimParts>();
+			converted->name = allocator.duplicate_string(name);
+			converted->numframes = asset->numframes;
+			converted->framerate = asset->framerate;
+			converted->frequency = asset->framerate / frame_count;
+			converted->bLoop = true;
+			converted->assetType = rig.asset_type;
+			converted->numBones = static_cast<std::uint16_t>(rig.bones.size());
+			std::copy_n(counts, target::TotalBoneCount, converted->boneCount);
+			converted->boneCount[target::NormalStaticRotatedBoneCount] += rig.has_torso;
+			converted->boneCount[target::NoneTranslatedBoneCount] += rig.has_torso;
+			converted->boneCount[target::TotalBoneCount] = converted->numBones;
+			converted->names = allocator.allocate_array<target::ScrString_t>(rig.bones.size());
+			for (auto i = 0u; i < rig.bones.size(); i++)
+			{
+				converted->names[i] = zonetool::SL_GetString(rig.bones[i].data());
+			}
+
+			converted->dataByteCount = static_cast<std::uint32_t>(out.bytes.size());
+			converted->dataByte = copy(out.bytes, allocator);
+			converted->dataShortCount = static_cast<std::uint32_t>(out.shorts.size());
+			converted->dataShort = copy(out.shorts, allocator);
+			converted->dataIntCount = static_cast<std::uint32_t>(out.ints.size());
+			converted->dataInt = copy(out.ints, allocator);
+			converted->randomDataShortCount = static_cast<std::uint32_t>(out.frame_shorts.size());
+			converted->randomDataShort = copy(out.frame_shorts, allocator);
+			converted->randomDataByteCount = static_cast<std::uint32_t>(out.frame_bytes.size());
+			converted->randomDataByte = copy(out.frame_bytes, allocator);
+
+			convert_effects(asset, converted, allocator);
+			write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
 			return true;
 		}
+	}
 
-		utils::memory::allocator allocator;
-		auto* converted = allocator.allocate<target::XAnimParts>();
-		converted->name = allocator.duplicate_string(name);
-		converted->numframes = static_cast<std::uint16_t>(std::min(frame_count, max_byte_frame));
-		converted->framerate = asset->framerate * converted->numframes / frame_count;
-		converted->frequency = asset->framerate / frame_count;
-		converted->bLoop = true;
-		converted->assetType = 7;
-		converted->numBones = asset->boneNameCount;
-		std::copy_n(counts, target::TotalBoneCount, converted->boneCount);
-		converted->boneCount[target::TotalBoneCount] = asset->boneNameCount;
-		converted->names = allocator.allocate_array<target::ScrString_t>(asset->boneNameCount);
-		for (auto i = 0u; i < asset->boneNameCount; i++)
+	bool dump(const XAnim* asset)
+	{
+		return convert(asset, false);
+	}
+
+	void dump_body(const XAnim* asset) // a full body animation, other ones as they are
+	{
+		const auto is_body = asset->assetType == 2;
+		if (is_body && asset->boneNames)
 		{
-			converted->names[i] = zonetool::SL_GetString(get_bone_name(static_cast<scr_string_t>(asset->boneNames[i])).data());
+			bone_names::resolve_body({asset->boneNames, asset->boneNames + asset->boneNameCount});
 		}
 
-		converted->dataByteCount = static_cast<std::uint32_t>(out.bytes.size());
-		converted->dataByte = copy(out.bytes, allocator);
-		converted->dataShortCount = static_cast<std::uint32_t>(out.shorts.size());
-		converted->dataShort = copy(out.shorts, allocator);
-		converted->dataIntCount = static_cast<std::uint32_t>(out.ints.size());
-		converted->dataInt = copy(out.ints, allocator);
-		converted->randomDataShortCount = static_cast<std::uint32_t>(out.frame_shorts.size());
-		converted->randomDataShort = copy(out.frame_shorts, allocator);
-		converted->randomDataByteCount = static_cast<std::uint32_t>(out.frame_bytes.size());
-		converted->randomDataByte = copy(out.frame_bytes, allocator);
-
-		convert_effects(asset, converted, allocator);
-		write_asset(target::ASSET_TYPE_XANIMPARTS, converted, name);
-		return true;
+		convert(asset, is_body);
 	}
 }

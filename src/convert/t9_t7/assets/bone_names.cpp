@@ -45,6 +45,23 @@ namespace zonetool::t9::converter::t7::bone_names
 			"tag_weapon_chest",
 		};
 
+		constexpr const char* body_bones[] =
+		{
+			"j_ankle_le", "j_ankle_ri", "j_ball_le", "j_ball_ri", "j_clavicle_le", "j_clavicle_ri", "j_elbow_bulge_le", "j_elbow_bulge_ri", "j_elbow_le",
+			"j_elbow_ri", "j_eyeball_le", "j_eyeball_ri", "j_head", "j_hip_le", "j_hip_ri", "j_hipbackpush_le", "j_hipbackpush_ri", "j_hipfrontraise_le",
+			"j_hipfrontraise_ri", "j_hiptwist_le", "j_hiptwist_ri", "j_index_le_1", "j_index_le_2", "j_index_le_3", "j_index_ri_1", "j_index_ri_2",
+			"j_index_ri_3", "j_indexbase_le", "j_indexbase_ri", "j_knee_bulge_le", "j_knee_bulge_ri", "j_knee_le", "j_knee_ri", "j_mainroot", "j_mid_le_1",
+			"j_mid_le_2", "j_mid_le_3", "j_mid_ri_1", "j_mid_ri_2", "j_mid_ri_3", "j_midbase_le", "j_midbase_ri", "j_neck", "j_neck2", "j_pinky_le_1",
+			"j_pinky_le_2", "j_pinky_le_3", "j_pinky_ri_1", "j_pinky_ri_2", "j_pinky_ri_3", "j_pinkybase_le", "j_pinkybase_ri", "j_ring_le_1", "j_ring_le_2",
+			"j_ring_le_3", "j_ring_ri_1", "j_ring_ri_2", "j_ring_ri_3", "j_ringbase_le", "j_ringbase_ri", "j_shoulder_le", "j_shoulder_ri",
+			"j_shoulderraise_le", "j_shoulderraise_ri", "j_shouldertwist_le", "j_shouldertwist_ri", "j_spine4", "j_spinelower", "j_spineupper",
+			"j_teeth_lower", "j_teeth_upper", "j_thumb_le_1", "j_thumb_le_2", "j_thumb_le_3", "j_thumb_ri_1", "j_thumb_ri_2", "j_thumb_ri_3",
+			"j_thumbbase_le", "j_thumbbase_ri", "j_tongue", "j_wrist_le", "j_wrist_ri", "j_wristtwist1_le", "j_wristtwist1_ri", "j_wristtwist2_le",
+			"j_wristtwist2_ri", "j_wristtwist3_le", "j_wristtwist3_ri", "j_wristtwist4_le", "j_wristtwist4_ri", "j_wristtwist5_le", "j_wristtwist5_ri",
+			"j_wristtwist6_le", "j_wristtwist6_ri", "j_wristtwist_le", "j_wristtwist_ri", "tag_accessory_left", "tag_accessory_right", "tag_aim",
+			"tag_camera", "tag_camera_cinematic", "tag_eye", "tag_inhand", "tag_sync", "tag_weapon_chest", "tag_weapon_left", "tag_weapon_right",
+		};
+
 		constexpr std::size_t string_header_size = 3; // method, unknown, length + 1
 
 		struct slot_text
@@ -108,11 +125,72 @@ namespace zonetool::t9::converter::t7::bone_names
 
 			return !fits_order(slot, name) ? 0 : is_target ? 3 : 1;
 		}
+
+		using known_names = std::vector<std::pair<std::string_view, bool>>; // name, BO3 knows it
+
+		void resolve(const std::set<scr_string_t>& used, known_names names) // the names are encrypted, their length and their alphabetical order are not
+		{
+			std::ranges::sort(names);
+
+			const std::vector<scr_string_t> ids(used.begin(), used.end());
+			std::vector<slot_text> slots;
+			for (const auto id : ids)
+			{
+				auto& slot = slots.emplace_back(read_slot(id));
+				slot.previous = find_plain_neighbour(id, -1);
+				slot.next = find_plain_neighbour(id, 1);
+			}
+
+			const auto width = names.size() + 1;
+			std::vector<std::uint32_t> best((ids.size() + 1) * width);
+			for (auto i = ids.size(); i-- > 0;)
+			{
+				for (auto j = names.size(); j-- > 0;)
+				{
+					auto value = std::max(best[(i + 1) * width + j], best[i * width + j + 1]);
+					if (const auto score = get_score(slots[i], names[j].first, names[j].second))
+					{
+						value = std::max(value, best[(i + 1) * width + j + 1] + score);
+					}
+
+					best[i * width + j] = value;
+				}
+			}
+
+			std::size_t i = 0;
+			std::size_t j = 0;
+			while (i < ids.size() && j < names.size())
+			{
+				const auto score = get_score(slots[i], names[j].first, names[j].second);
+				if (score && best[i * width + j] == best[(i + 1) * width + j + 1] + score)
+				{
+					resolved_names.insert_or_assign(ids[i++], std::string(names[j++].first));
+				}
+				else if (best[i * width + j] == best[(i + 1) * width + j])
+				{
+					i++;
+				}
+				else
+				{
+					j++;
+				}
+			}
+
+			for (auto k = 0u; k < ids.size(); k++)
+			{
+				if (!slots[k].plain.empty())
+				{
+					resolved_names.insert_or_assign(ids[k], slots[k].plain);
+				}
+			}
+
+			ZONETOOL_INFO("bone names: %zu of %zu", resolved_names.size(), ids.size());
+		}
 	}
 
-	void resolve(const std::set<scr_string_t>& used) // the names are encrypted, their length and their alphabetical order are not
+	void resolve(const std::set<scr_string_t>& used)
 	{
-		std::vector<std::pair<std::string_view, bool>> names;
+		known_names names;
 		for (const auto* name : target_bones)
 		{
 			names.emplace_back(name, true);
@@ -123,61 +201,18 @@ namespace zonetool::t9::converter::t7::bone_names
 			names.emplace_back(name, false);
 		}
 
-		std::ranges::sort(names);
+		resolve(used, std::move(names));
+	}
 
-		const std::vector<scr_string_t> ids(used.begin(), used.end());
-		std::vector<slot_text> slots;
-		for (const auto id : ids)
+	void resolve_body(const std::set<scr_string_t>& used)
+	{
+		known_names names;
+		for (const auto* name : body_bones)
 		{
-			auto& slot = slots.emplace_back(read_slot(id));
-			slot.previous = find_plain_neighbour(id, -1);
-			slot.next = find_plain_neighbour(id, 1);
+			names.emplace_back(name, true);
 		}
 
-		const auto width = names.size() + 1;
-		std::vector<std::uint32_t> best((ids.size() + 1) * width);
-		for (auto i = ids.size(); i-- > 0;)
-		{
-			for (auto j = names.size(); j-- > 0;)
-			{
-				auto value = std::max(best[(i + 1) * width + j], best[i * width + j + 1]);
-				if (const auto score = get_score(slots[i], names[j].first, names[j].second))
-				{
-					value = std::max(value, best[(i + 1) * width + j + 1] + score);
-				}
-
-				best[i * width + j] = value;
-			}
-		}
-
-		std::size_t i = 0;
-		std::size_t j = 0;
-		while (i < ids.size() && j < names.size())
-		{
-			const auto score = get_score(slots[i], names[j].first, names[j].second);
-			if (score && best[i * width + j] == best[(i + 1) * width + j + 1] + score)
-			{
-				resolved_names.insert_or_assign(ids[i++], std::string(names[j++].first));
-			}
-			else if (best[i * width + j] == best[(i + 1) * width + j])
-			{
-				i++;
-			}
-			else
-			{
-				j++;
-			}
-		}
-
-		for (auto k = 0u; k < ids.size(); k++)
-		{
-			if (!slots[k].plain.empty())
-			{
-				resolved_names.insert_or_assign(ids[k], slots[k].plain);
-			}
-		}
-
-		ZONETOOL_INFO("bone names: %zu of %zu", resolved_names.size(), ids.size());
+		resolve(used, std::move(names));
 	}
 
 	const std::string* find(const scr_string_t id)
