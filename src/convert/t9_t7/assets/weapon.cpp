@@ -2,6 +2,7 @@
 #include "attachment.hpp"
 #include "bone_names.hpp"
 #include "fx.hpp"
+#include "image.hpp"
 #include "material.hpp"
 #include "script.hpp"
 #include "sound.hpp"
@@ -302,6 +303,24 @@ namespace zonetool::t9::converter::t7::weapon
 			def.enemyTracerType = convert_tracer(source.tracers1, allocator);
 		}
 
+		void convert_icons(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
+		{
+			const auto convert = [&](const GfxImage* image) -> target::GfxImage*
+			{
+				if (!image || !image::dump(image, target::IMG_SEMANTIC_2D))
+				{
+					return nullptr;
+				}
+
+				auto* reference = allocator.allocate<target::GfxImage>();
+				reference->name = allocator.duplicate_string(xhash_name(image->name));
+				return reference;
+			};
+
+			def.hudIcon = convert(source.images0[0]);
+			def.ammoCounterIcon = convert(source.images0[1]); // equipment without it ends the game (0x14275aef4)
+		}
+
 		void convert_sounds(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			for (const auto field : weapon_fields::def_strings)
@@ -356,11 +375,14 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.attachWorldModelTags = allocator.allocate_array<const char*>(attached_model_count);
 			std::fill_n(converted.attachViewModelTags, attached_model_count, "");
 			std::fill_n(converted.attachWorldModelTags, attached_model_count, "");
+			const auto convert_tag = [&](const scr_string_t tag) { return tag ? allocator.duplicate_string(xanim::get_bone_name(tag)) : ""; };
 			for (auto i = 0u; i < std::size(source.models1); i++)
 			{
 				const auto slot = attached_model_count - std::size(source.models1) + i; // the clip is the last one in both games
 				converted.attachViewModels[slot] = convert_model(source.models1[i], allocator);
 				converted.attachWorldModels[slot] = convert_model(source.models2[i], allocator);
+				converted.attachViewModelTags[slot] = convert_tag(source.modelTags1[i]);
+				converted.attachWorldModelTags[slot] = convert_tag(source.modelTags2[i]);
 				std::ranges::copy(source.modelOrigins1[i], converted.attachViewModelOrigins[slot]);
 				std::ranges::copy(source.modelAngles1[i], converted.attachViewModelAngles[slot]);
 				std::ranges::copy(source.modelOrigins2[i], converted.attachWorldModelOrigins[slot]);
@@ -614,6 +636,7 @@ namespace zonetool::t9::converter::t7::weapon
 		fill_references(*stock[0], *converted, allocator);
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
+		convert_icons(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		converted->anims = convert_anims(anims, *rigs, false, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);

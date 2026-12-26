@@ -7,6 +7,7 @@
 
 #include "model_physics.hpp"
 #include "placed_models.hpp"
+#include "sound_mix.hpp"
 #include "xanim.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
@@ -201,6 +202,76 @@ namespace zonetool::t9::converter::t7::xmodel
 			return weights;
 		}
 
+		void add_used_bones(target::XPartBits& bits, const std::span<const XSurfaceWeights> weights, const std::span<const std::uint16_t> indices)
+		{
+			for (const auto index : indices)
+			{
+				for (auto i = 0u; index < weights.size() && i < std::size(weights[index].weights); i++)
+				{
+					if (weights[index].weights[i])
+					{
+						bits[weights[index].bones[i] / 32] |= static_cast<int>(0x80000000u >> (weights[index].bones[i] % 32));
+					}
+				}
+			}
+		}
+
+		std::vector<bool> find_hidden_bones(const XSkeleton* skeleton) // the parts that a weapon or an attachment hides
+		{
+			constexpr auto tag_count = 0x40u;
+			std::unordered_set<std::uint32_t> tags;
+			const auto add = [&](const scr_string_t* hidden)
+			{
+				if (hidden)
+				{
+					tags.insert(hidden, hidden + tag_count);
+				}
+			};
+
+			for (const auto* header : sound_mix::find_source_assets(ASSET_TYPE_ATTACHMENTUNIQUE))
+			{
+				add(static_cast<const AttachmentUnique*>(header)->hideTags);
+			}
+
+			for (const auto* header : sound_mix::find_source_assets(ASSET_TYPE_WEAPON))
+			{
+				add(static_cast<const Weapon*>(header)->hideTags);
+			}
+
+			std::vector<bool> hidden(count_bones(skeleton));
+			for (auto i = 0u; i < hidden.size(); i++)
+			{
+				hidden[i] = skeleton->boneNames[i] && tags.contains(skeleton->boneNames[i]);
+			}
+
+			return hidden;
+		}
+
+		std::vector<surface_part> split_at_bones(const std::uint32_t entry_index, const XModelMeshEntry& entry, std::string& data, const std::vector<XSurfaceWeights>& weights, const std::vector<bool>& hidden)
+		{
+			using triangle = std::array<std::uint16_t, 3>;
+			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
+			const auto find_part = [&](const triangle& tri)
+			{
+				const auto bone = tri[0] < weights.size() ? weights[tri[0]].bones[0] : 0u;
+				return bone < hidden.size() && hidden[bone] ? bone + 1u : 0u;
+			};
+
+			std::stable_sort(triangles, triangles + entry.triCount, [&](const triangle& a, const triangle& b) { return find_part(a) < find_part(b); });
+			std::vector<surface_part> parts;
+			for (auto i = 0u; i < entry.triCount; i++)
+			{
+				if (!i || find_part(triangles[i]) != find_part(triangles[i - 1]))
+				{
+					parts.push_back({entry_index, i, 0});
+				}
+
+				parts.back().tri_count++;
+			}
+
+			return parts;
+		}
+
 		void place_vertices(const XModelMesh& mesh, std::string& data, const model_part& part, const float scale)
 		{
 			auto vertex_count = 0u;
@@ -333,7 +404,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, utils::memory::allocator& allocator)
+			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const std::vector<bool>& hidden_bones, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -373,6 +444,14 @@ namespace zonetool::t9::converter::t7::xmodel
 				if (!mesh_entry_fits(mesh->surface, *data, entry))
 				{
 					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u is out of bounds", model_name.data(), slot, i);
+					continue;
+				}
+
+				if (!hidden_bones.empty())
+				{
+					const auto split = split_at_bones(i, entry, *data, read_weights(mesh->surface, *data, entry, bone_count), hidden_bones);
+					parts.insert(parts.end(), split.begin(), split.end());
+					result.materials.insert(result.materials.end(), split.size(), material);
 					continue;
 				}
 
@@ -504,7 +583,8 @@ namespace zonetool::t9::converter::t7::xmodel
 				else
 				{
 					surface.flags = static_cast<target::XSurfaceFlags>(target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_STREAMED | target::XSURFACE_FLAG_BLENDED);
-					add_bones(surface.partBits, bone_count);
+					surface.partBits[0] = 0;
+					add_used_bones(surface.partBits, std::span(weights).subspan(entry_base_vert), {source_indices, part.tri_count * 3ull});
 				}
 
 				indices.insert(indices.end(), source_indices, source_indices + part.tri_count * 3);
@@ -1143,9 +1223,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<converted_mesh> meshes;
 		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
 		std::optional<converted_mesh> impostor;
+		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, hidden_bones, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1168,7 +1249,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, {}, allocator))
 				{
 					append_mesh(meshes[i], *mesh);
 				}
