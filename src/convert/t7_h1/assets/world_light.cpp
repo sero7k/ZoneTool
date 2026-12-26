@@ -3,6 +3,7 @@
 
 #include "world_light/light_grid.hpp"
 #include "world_light/lightmaps.hpp"
+#include "world_light/outdoor_image.hpp"
 #include "world_light/reflection_probes.hpp"
 #include "world_light/surface_lights.hpp"
 
@@ -52,6 +53,11 @@ namespace zonetool::t7::converter::h1::world_light
 	void build_light_grid(gfxworld::world_build& build)
 	{
 		voxel_lighting::build(build, get_scene(build));
+	}
+
+	void build_outdoor_image(gfxworld::world_build& build)
+	{
+		outdoor_image::build(build, get_scene(build));
 	}
 
 	unsigned char find_reflection_probe(const gfxworld::world_build& build, const float* origin)

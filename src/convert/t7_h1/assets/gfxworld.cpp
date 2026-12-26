@@ -545,6 +545,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		world_light::bake_lightmaps(build);
 		world_light::build_reflection_probes(build);
 		world_light::build_light_grid(build);
+		world_light::build_outdoor_image(build);
 		set_neutral_light(build);
 
 		write_surfaces(build);

@@ -83,6 +83,14 @@ namespace zonetool::t7::converter::h1::world_light
 		return this->blockers_.blocked(start, end);
 	}
 
+	std::optional<float> light_scene::find_roof(const vector3& ground, const float sky) const
+	{
+		const double start[3]{ground.x, ground.y, ground.z};
+		const double end[3]{ground.x, ground.y, sky};
+		const auto share = this->blockers_.last_crossing(start, end);
+		return share < 0.0 ? std::nullopt : std::optional(static_cast<float>(start[2] + (end[2] - start[2]) * share));
+	}
+
 	float get_luminance(const vector3& color)
 	{
 		return dot(color, {0.2126f, 0.7152f, 0.0722f});
