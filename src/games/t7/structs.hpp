@@ -3855,6 +3855,27 @@ namespace zonetool::t7
 		GfxImage* imageE8;
 	};
 
+	enum AttachmentSoundOverride : std::uint32_t // sub_1426F1200
+	{
+		ATTACHMENT_SOUND_FIRE = 0x1,
+		ATTACHMENT_SOUND_FIRE_PLAYER = 0x2,
+		ATTACHMENT_SOUND_FIRE_BURST = 0x4,
+		ATTACHMENT_SOUND_FIRE_BURST_PLAYER = 0x8,
+		ATTACHMENT_SOUND_LOOP_FIRE = 0x10,
+		ATTACHMENT_SOUND_LOOP_FIRE_PLAYER = 0x20,
+		ATTACHMENT_SOUND_LOOP_FIRE_END = 0x100,
+		ATTACHMENT_SOUND_LOOP_FIRE_END_PLAYER = 0x200,
+		ATTACHMENT_SOUND_CRACK = 0x10000,
+		ATTACHMENT_SOUND_KILLCAM_START_FIRE = 0x100000,
+		ATTACHMENT_SOUND_KILLCAM_START_FIRE_PLAYER = 0x200000,
+	};
+
+	enum AttachmentEffectOverride : std::uint32_t // sub_1426F0FE0
+	{
+		ATTACHMENT_EFFECT_VIEW_FLASH = 0x1,
+		ATTACHMENT_EFFECT_WORLD_FLASH = 0x2,
+	};
+
 	struct WeaponAttachmentUnique
 	{
 		const char* name;
@@ -3890,7 +3911,9 @@ namespace zonetool::t7
 		std::uint8_t animOverrides[25]; // one bit for each anim
 		char unknown3D9[0x7];
 		char* unknown3E0;
-		char unknown3E8[0x38];
+		char unknown3E8[0x30];
+		std::uint32_t soundOverrides; // AttachmentSoundOverride
+		char unknown41C[0x4];
 		const char* fireSound;
 		const char* fireSoundPlayer;
 		const char* fireBurstSound;
@@ -3923,7 +3946,8 @@ namespace zonetool::t7
 		const char* rotateLoopSoundPlayer;
 		const char* string510;
 		const char* string518;
-		char unknown520[0x8];
+		std::uint32_t effectOverrides; // AttachmentEffectOverride
+		char unknown524[0x4];
 		FxEffectDef* viewFlashEffect;
 		FxEffectDef* worldFlashEffect;
 		float viewFlashOffset[3];
@@ -5321,7 +5345,10 @@ namespace zonetool::t7
 		float adsZoomInFrac;
 		float adsZoomOutFrac;
 		float adsOverlayAlphaScale;
-		char unknown25C[0x10];
+		float adsTransInRate;
+		float adsTransOutRate;
+		float unknown264;
+		float unknown268;
 		bool silenced;
 		bool dualMag;
 		bool infrared;

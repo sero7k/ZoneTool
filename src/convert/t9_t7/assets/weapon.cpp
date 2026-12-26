@@ -194,6 +194,9 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.reloadQuickEmptyTime = source.reloadQuickEmptyTime;
 			converted.adsTransInTime = source.adsTransInTime;
 			converted.adsTransOutTime = source.adsTransOutTime;
+			const auto get_rate = [](const std::int32_t time) { return time > 0 ? 1.0f / static_cast<float>(time) : 1.0f / 300.0f; }; // stock value without a time
+			converted.adsTransInRate = get_rate(source.adsTransInTime);
+			converted.adsTransOutRate = get_rate(source.adsTransOutTime);
 
 			converted.adsZoom1_focalLength = source.adsZoom1FocalLength;
 			converted.adsZoom1_fStop = source.adsZoom1FStop;
@@ -331,6 +334,18 @@ namespace zonetool::t9::converter::t7::weapon
 			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias)); };
 			def.fireSound = convert(source.fireSound);
 			def.fireSoundPlayer = convert(source.fireSoundPlayer);
+			def.fireBurstSound = convert(source.fireBurstSound);
+			def.fireBurstSoundPlayer = convert(source.fireBurstSoundPlayer);
+			def.loopFireSound = convert(source.loopFireSound);
+			def.loopFireSoundPlayer = convert(source.loopFireSoundPlayer);
+			def.loopFireEndSound = convert(source.loopFireEndSound);
+			def.loopFireEndSoundPlayer = convert(source.loopFireEndSoundPlayer);
+			if (source.loopFireSound.value || source.fireBurstSound.value)
+			{
+				def.killcamStartFireSound = convert(source.killcamStartFireSound);
+				def.killcamStartFireSoundPlayer = convert(source.killcamStartFireSoundPlayer);
+			}
+
 			def.emptyFireSound = convert(source.emptyFireSound);
 			def.emptyFireSoundPlayer = convert(source.emptyFireSoundPlayer);
 			def.shellCasing = convert(source.shellCasing);
@@ -360,6 +375,8 @@ namespace zonetool::t9::converter::t7::weapon
 			def.unknown1198 = stock_def.unknown1198;
 			def.unknown11A0 = stock_def.unknown11A0;
 			def.unknown13B0 = stock_def.unknown13B0;
+			converted.unknown264 = stock.unknown264;
+			converted.unknown268 = stock.unknown268;
 
 			converted.attachments = allocator.allocate_array<target::WeaponAttachment*>(attachment_count);
 			converted.attachments[0] = stock.attachments[0];

@@ -118,23 +118,61 @@ namespace zonetool::t9::converter::t7::attachment
 			}
 		}
 
+		struct sound_field
+		{
+			XHash AttachmentUnique::* source;
+			const char* target::WeaponAttachmentUnique::* target;
+			std::uint32_t override_bit;
+		};
+
+		constexpr sound_field sound_fields[] =
+		{
+			{&AttachmentUnique::fireSound, &target::WeaponAttachmentUnique::fireSound, target::ATTACHMENT_SOUND_FIRE},
+			{&AttachmentUnique::fireSoundPlayer, &target::WeaponAttachmentUnique::fireSoundPlayer, target::ATTACHMENT_SOUND_FIRE_PLAYER},
+			{&AttachmentUnique::fireBurstSound, &target::WeaponAttachmentUnique::fireBurstSound, target::ATTACHMENT_SOUND_FIRE_BURST},
+			{&AttachmentUnique::fireBurstSoundPlayer, &target::WeaponAttachmentUnique::fireBurstSoundPlayer, target::ATTACHMENT_SOUND_FIRE_BURST_PLAYER},
+			{&AttachmentUnique::loopFireSound, &target::WeaponAttachmentUnique::loopFireSound, target::ATTACHMENT_SOUND_LOOP_FIRE},
+			{&AttachmentUnique::loopFireSoundPlayer, &target::WeaponAttachmentUnique::loopFireSoundPlayer, target::ATTACHMENT_SOUND_LOOP_FIRE_PLAYER},
+			{&AttachmentUnique::loopFireEndSound, &target::WeaponAttachmentUnique::loopFireEndSound, target::ATTACHMENT_SOUND_LOOP_FIRE_END},
+			{&AttachmentUnique::loopFireEndSoundPlayer, &target::WeaponAttachmentUnique::loopFireEndSoundPlayer, target::ATTACHMENT_SOUND_LOOP_FIRE_END_PLAYER},
+			{&AttachmentUnique::killcamStartFireSound, &target::WeaponAttachmentUnique::killcamStartFireSound, target::ATTACHMENT_SOUND_KILLCAM_START_FIRE},
+			{&AttachmentUnique::killcamStartFireSoundPlayer, &target::WeaponAttachmentUnique::killcamStartFireSoundPlayer, target::ATTACHMENT_SOUND_KILLCAM_START_FIRE_PLAYER},
+			{&AttachmentUnique::crackSound, &target::WeaponAttachmentUnique::crackSound, target::ATTACHMENT_SOUND_CRACK},
+		};
+
+		struct attachment_overrides
+		{
+			std::uint32_t sounds;
+			std::uint32_t effects;
+		};
+
+		attachment_overrides find_overrides(const AttachmentUnique& source, const AttachmentUnique* base)
+		{
+			attachment_overrides overrides{};
+			for (const auto& field : sound_fields)
+			{
+				const auto value = (source.*field.source).value;
+				if (value && (!base || value != (base->*field.source).value))
+				{
+					overrides.sounds |= field.override_bit;
+				}
+			}
+
+			overrides.effects |= source.effects0[0] ? target::ATTACHMENT_EFFECT_VIEW_FLASH : 0;
+			overrides.effects |= source.effects0[2] ? target::ATTACHMENT_EFFECT_WORLD_FLASH : 0;
+			return overrides;
+		}
+
 		void convert_sounds(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, utils::memory::allocator& allocator)
 		{
-			const auto convert = [&](const char*& field, const XHash alias)
+			for (const auto& field : sound_fields)
 			{
-				if (alias.value)
+				converted.*field.target = "";
+				if (converted.soundOverrides & field.override_bit)
 				{
-					field = allocator.duplicate_string(sound::add_alias(alias));
+					converted.*field.target = allocator.duplicate_string(sound::add_alias(source.*field.source));
 				}
-			};
-
-			convert(converted.fireSound, source.fireSound);
-			convert(converted.fireSoundPlayer, source.fireSoundPlayer);
-			convert(converted.lastShotSound, source.lastShotSound);
-			convert(converted.lastShotSoundPlayer, source.lastShotSoundPlayer);
-			convert(converted.killcamStartFireSound, source.killcamStartFireSound);
-			convert(converted.killcamStartFireSoundPlayer, source.killcamStartFireSoundPlayer);
-			convert(converted.crackSound, source.crackSound);
+			}
 		}
 
 		void convert_left_hand(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted)
@@ -307,10 +345,12 @@ namespace zonetool::t9::converter::t7::attachment
 		}
 
 		target::WeaponAttachmentUnique* convert_unique(const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
-			const std::string& weapon_name, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
+			const attachment_overrides& overrides, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachmentUnique>();
 			*converted = neutral;
+			converted->soundOverrides = overrides.sounds;
+			converted->effectOverrides = overrides.effects;
 			const auto name = std::format("au_{}_{}", weapon_name, slot.name);
 			converted->name = allocator.duplicate_string(name);
 			converted->attachmentType = static_cast<std::int32_t>(slot.target);
@@ -388,13 +428,23 @@ namespace zonetool::t9::converter::t7::attachment
 			return;
 		}
 
+		const auto base = std::ranges::find_if(attachments, [](const used_attachment& used) { return !used.slot->target; });
+		const auto* base_unique = base != attachments.end() ? base->unique : nullptr;
+		attachment_overrides all{}; // the base attachment has the bits of all
+		for (const auto& used : attachments)
+		{
+			const auto overrides = find_overrides(*used.unique, base_unique);
+			all.sounds |= overrides.sounds;
+			all.effects |= overrides.effects;
+		}
+
 		for (const auto& [unique, tunables, slot] : attachments)
 		{
 			auto* attachment = slot->target ? convert_tunables(*tunables, *slot, *neutral, allocator) : converted.attachments[0];
 			if (attachment)
 			{
 				converted.attachments[slot->target] = attachment;
-				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, converted.baseName, rigs, inspect, allocator);
+				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, base_unique) : all, converted.baseName, rigs, inspect, allocator);
 			}
 		}
 
