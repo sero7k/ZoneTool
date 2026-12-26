@@ -129,23 +129,30 @@ namespace zonetool::t8::converter::t9::gfxworld
 
 		void convert_animations(const GfxWorld* source, target::GfxWorld* converted, converted_assets& assets)
 		{
+			std::unordered_map<std::uint32_t, std::uint32_t> models;
+			for (auto i = 0u; i < source->dpvs.smodelCount; i++)
+			{
+				models.emplace(source->dpvs.smodelDrawInsts[i].mapIndex, i);
+			}
+
 			std::vector<target::GfxWorldAnimation*> animations;
 			for (auto i = 0ull; i < source->animations.count; i++)
 			{
 				const auto& entry = source->animations.values[i];
-				if (!entry.anim || entry.modelIndex >= source->dpvs.smodelCount)
+				const auto model = models.find(entry.modelIndex);
+				if (!entry.anim || model == models.end())
 				{
 					continue;
 				}
 
 				target::StaticModelPlacement placement{};
-				std::memcpy(&placement, &source->dpvs.smodelInsts[entry.modelIndex], sizeof(placement));
+				std::memcpy(&placement, &source->dpvs.smodelInsts[model->second], sizeof(placement));
 				auto* animation = animations.emplace_back(assets.allocator.allocate<target::GfxWorldAnimation>());
 				std::ranges::copy(placement.quat, animation->quat);
 				std::ranges::copy(placement.origin, animation->origin);
 				animation->scale = placement.scale;
 				animation->anim = convert_animation(entry.anim, assets);
-				animation->modelIndex = entry.modelIndex;
+				animation->modelIndex = model->second;
 			}
 
 			converted->animations.count = animations.size();

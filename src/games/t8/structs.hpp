@@ -1803,8 +1803,12 @@ namespace zonetool::t8
 		ClipMapModel* clipModel;
 		char unknown18[0xC];
 		scr_string_t name;
-		char unknown28[0x10];
+		char unknown28[0x8];
+		std::uint32_t mapIndex; // order of GfxWorldAnimation.modelIndex
+		char unknown34[0x4];
 	};
+
+	assert_sizeof(GfxStaticModelDrawInst, 0x38);
 
 	struct GfxStaticModelInst
 	{
