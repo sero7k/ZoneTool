@@ -349,6 +349,7 @@ namespace zonetool::s2::converter::h1::weapon_models
 
 		auto data = composites[gun->name];
 		data["sight_opening"] = {opening->center[0], opening->center[1], opening->center[2], opening->radius};
+		data["sight"] = sight->name;
 		const auto name = gun->name + "_"s + scope->szInternalName;
 		write_file("xmodel\\"s + name + ".composite.json", data.dump(4));
 		add_csv_row("xmodel", name);

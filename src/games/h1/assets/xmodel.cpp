@@ -312,10 +312,38 @@ namespace zonetool::h1
 			opening = lens_opening{{values[0], values[1], values[2]}, values[3]};
 			added_bone entry{};
 			entry.angle = {0, 0, 0, std::numeric_limits<short>::max()};
+			auto pose = poses.front();
+
+			// same place as the sight's bone of that name, the game merges the two
+			auto* sight = this->parse(data["sight"].get<std::string>(), mem);
+			if (!sight)
+			{
+				ZONETOOL_FATAL("composite xmodel \"%s\": sight \"%s\" not found", name.data(), data["sight"].get<std::string>().data());
+			}
+
+			for (auto b = 1; b < sight->numBones; b++)
+			{
+				const auto child = b - sight->numRootBones;
+				if (std::string(this->get_script_string(&sight->boneNames[b])) != "tag_scope_ads_off" || b != sight->parentList[child])
+				{
+					continue;
+				}
+
+				const auto root = find_bone(this->get_script_string(&sight->boneNames[0]));
+				if (root >= 0)
+				{
+					const auto sight_poses = model_poses(sight);
+					entry.parent = root;
+					entry.angle = sight->tagAngles[child];
+					entry.pos = sight->tagPositions[child];
+					pose = combine(poses[root], sight_poses[b]);
+				}
+			}
+
 			added.emplace_back(entry);
 			opening_bone = static_cast<int>(bone_names.size());
 			bone_names.emplace_back("tag_scope_ads_off"); // hidden while aiming (0x1400D3B40)
-			poses.emplace_back(poses.front());
+			poses.emplace_back(pose);
 		}
 
 		const auto bone_count = bone_names.size();
