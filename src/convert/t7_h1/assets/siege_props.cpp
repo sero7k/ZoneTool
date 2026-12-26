@@ -18,7 +18,7 @@ namespace zonetool::t7::converter::h1::siege_props
 		using vec4 = std::array<float, 4>;
 
 		constexpr auto frames_per_second = 30.0f;
-		constexpr std::size_t max_anims = 208; // H1 has 255 for the map and the game (1.15 0x90D50)
+		constexpr std::size_t max_anims = 4; // H1 has 255 for the map and the game (1.15 0x90D50)
 		constexpr std::size_t max_props = 360; // H1 sends 1024 entities (1.15 0x55C9D0), a full lobby on Evac needs 540
 		constexpr std::size_t skeleton_size = 262128; // of all objects in a frame (1.15 0x343200)
 		constexpr std::size_t match_size = 138000; // 18 players on Hunted beside its scene models
