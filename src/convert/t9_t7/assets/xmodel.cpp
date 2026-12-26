@@ -683,7 +683,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			ZONETOOL_WARNING("XModelMesh \"%s\": the %zu smallest of %zu surfaces are dropped, %g %% of the area", mesh.mesh->name, count - max_surfaces, count, 100.0f * dropped_area / mesh.area);
 		}
 
-		void store_mesh(converted_mesh& source, utils::memory::allocator& allocator)
+		void store_mesh(converted_mesh& source, const std::size_t max_resident_size, utils::memory::allocator& allocator)
 		{
 			auto* converted = source.mesh;
 			drop_smallest_surfaces(source);
@@ -709,7 +709,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
 			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
 			shared->flags = weights.empty() ? target::XSURFACE_SHARED_RIGID : 0;
-			if (shared_data.size() >= 0x10000)
+			if (shared_data.size() > max_resident_size)
 			{
 				shared->flags |= target::XSURFACE_SHARED_STREAMED;
 				converted->xpakEntry.key = zonetool::t7::xpak::make_key(converted->name);
@@ -1263,9 +1263,10 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
+		const auto max_resident_size = is_weapon ? 0x1000 : 0xFFFF; // stock size, a static model can trace its drawn mesh
 		for (auto i = 0u; i < meshes.size(); i++)
 		{
-			store_mesh(meshes[i], allocator);
+			store_mesh(meshes[i], max_resident_size, allocator);
 			if (!i && impostor && impostor->triangle_count) // draw range of the impostor
 			{
 				meshes[i].mesh->avgRenderTriArea = std::max(meshes[i].mesh->avgRenderTriArea, impostor->area / static_cast<float>(impostor->triangle_count));
