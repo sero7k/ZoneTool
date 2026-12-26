@@ -1080,6 +1080,196 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
+		struct lit_box // a T9 probe and the light of its grid
+		{
+			const LightingReflectionProbe* probe;
+			std::array<unsigned int, 3> dims;
+			std::vector<std::uint32_t> cells; // as in the T9 picture
+
+			rgb get_cell(const unsigned int half, const unsigned int axis, const std::array<unsigned int, 3>& cell) const
+			{
+				const auto index = (static_cast<std::size_t>(half * this->dims[2] + cell[2]) * this->dims[1] + cell[1]) * this->dims[0] * 3 + axis * this->dims[0] + cell[0];
+				DirectX::XMFLOAT3 color;
+				DirectX::XMStoreFloat3(&color, DirectX::PackedVector::XMLoadFloat3PK(reinterpret_cast<const DirectX::PackedVector::XMFLOAT3PK*>(&this->cells[index])));
+				return {color.x, color.y, color.z};
+			}
+
+			rgb sample(const rgb& point, const rgb& direction) const
+			{
+				const auto& config = this->probe->config;
+				std::array<unsigned int, 3> first{};
+				rgb share{};
+				rgb local_direction{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto* row = config.rotation[axis];
+					const auto offset = row[0] * (point[0] - config.cullOrigin[0]) + row[1] * (point[1] - config.cullOrigin[1]) + row[2] * (point[2] - config.cullOrigin[2]);
+					const auto size = std::max(std::abs(config.sizeMin[axis] + config.sizeMax[axis]), 0.001f);
+					const auto position = std::clamp(offset / size + 0.5f, 0.0f, 1.0f) * static_cast<float>(this->dims[axis] - 1);
+					first[axis] = std::min(static_cast<unsigned int>(position), std::max(this->dims[axis], 2u) - 2);
+					share[axis] = position - static_cast<float>(first[axis]);
+					local_direction[axis] = row[0] * direction[0] + row[1] * direction[1] + row[2] * direction[2];
+				}
+
+				rgb light{};
+				for (auto axis = 0u; axis < 3; axis++)
+				{
+					const auto axis_weight = local_direction[axis] * local_direction[axis] * this->probe->exposure;
+					for (auto corner = 0u; corner < 8 && axis_weight > 0.0001f * this->probe->exposure; corner++)
+					{
+						auto weight = axis_weight;
+						auto cell = first;
+						for (auto i = 0; i < 3; i++)
+						{
+							const auto side = corner >> i & 1;
+							weight *= side ? share[i] : 1.0f - share[i];
+							cell[i] = std::min(first[i] + side, this->dims[i] - 1);
+						}
+
+						const auto color = weight > 0.0f ? this->get_cell(local_direction[axis] > 0.0f ? 0 : 1, axis, cell) : rgb{};
+						for (auto c = 0; c < 3; c++)
+						{
+							light[c] += weight * color[c];
+						}
+					}
+				}
+
+				return light;
+			}
+		};
+
+		float get_blend_weight(const LightingProbeBlend& blend, const rgb& point)
+		{
+			const rgb offset{point[0] - blend.origin[0], point[1] - blend.origin[1], point[2] - blend.origin[2]};
+			rgb local{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto* row = blend.rotation[axis];
+				local[axis] = row[0] * offset[0] + row[1] * offset[1] + row[2] * offset[2];
+			}
+
+			auto weight = 1.0f;
+			for (auto axis = 0; axis < 3 && !blend.faceCount; axis++)
+			{
+				weight *= std::clamp((blend.sizeMax[axis] + blend.blendMaxs[axis] - local[axis]) / std::max(blend.blendMaxs[axis], 0.01f), 0.0f, 1.0f);
+				weight *= std::clamp((local[axis] + blend.sizeMin[axis] + blend.blendMins[axis]) / std::max(blend.blendMins[axis], 0.01f), 0.0f, 1.0f);
+			}
+
+			for (auto i = 0u; i < std::min<std::size_t>(blend.faceCount, std::size(blend.faces)); i++)
+			{
+				const auto* face = blend.faces[i];
+				const auto inside = (blend.negative ? 0.0f : blend.blends[i]) - face[3] - face[0] * local[0] - face[1] * local[1] - face[2] * local[2];
+				weight *= std::clamp(inside / std::max(blend.blends[i], 0.1f), 0.0f, 1.0f);
+			}
+
+			return weight;
+		}
+
+		float get_probe_weight(const LightingVolumeGroup& group, const LightingReflectionProbe& probe, const rgb& point)
+		{
+			auto weight = 0.0f;
+			for (const auto negative : {false, true})
+			{
+				for (auto i = 0u; group.blends && i < probe.numBlends; i++)
+				{
+					const auto& blend = group.blends[probe.firstBlend + i];
+					if (blend.negative == negative)
+					{
+						const auto part = get_blend_weight(blend, point);
+						weight = negative ? weight * (1.0f - part) : std::max(weight, part);
+					}
+				}
+			}
+
+			return weight * probe.exploderFade[0];
+		}
+
+		std::vector<std::uint32_t> average_overlaps(const LightingVolumeGroup& group, const std::vector<std::optional<lit_box>>& boxes, const std::size_t index) // T9 takes the mean of probes that overlap, in BO3 the first one covers the others
+		{
+			const auto& box = *boxes[index];
+			const auto& config = box.probe->config;
+			std::vector<const lit_box*> others;
+			for (auto i = 1u; i < boxes.size(); i++)
+			{
+				if (i == index || !boxes[i])
+				{
+					continue;
+				}
+
+				const auto& other = boxes[i]->probe->config;
+				const auto x = other.cullOrigin[0] - config.cullOrigin[0], y = other.cullOrigin[1] - config.cullOrigin[1], z = other.cullOrigin[2] - config.cullOrigin[2];
+				if (std::sqrt(x * x + y * y + z * z) < other.cullRadius + config.cullRadius)
+				{
+					others.push_back(&*boxes[i]);
+				}
+			}
+
+			auto cells = box.cells;
+			const auto rows = std::views::iota(0u, box.dims[1] * box.dims[2]);
+			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const unsigned int row)
+			{
+				std::vector<std::pair<const lit_box*, float>> lit;
+				for (auto x = 0u; x < box.dims[0]; x++)
+				{
+					const std::array<unsigned int, 3> cell{x, row % box.dims[1], row / box.dims[1]};
+					rgb point{config.cullOrigin[0], config.cullOrigin[1], config.cullOrigin[2]};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						const auto offset = (static_cast<float>(cell[axis]) / static_cast<float>(std::max(box.dims[axis], 2u) - 1) - 0.5f) * std::abs(config.sizeMin[axis] + config.sizeMax[axis]);
+						for (auto i = 0; i < 3; i++)
+						{
+							point[i] += offset * config.rotation[axis][i];
+						}
+					}
+
+					lit.clear();
+					auto sum = 0.0f;
+					for (const auto* other : others)
+					{
+						if (const auto weight = get_probe_weight(group, *other->probe, point); weight > 0.0f)
+						{
+							lit.emplace_back(other, weight);
+							sum += weight;
+						}
+					}
+
+					if (lit.empty())
+					{
+						continue;
+					}
+
+					const auto own_weight = get_probe_weight(group, *box.probe, point);
+					sum += own_weight;
+					for (auto side = 0u; side < 6; side++)
+					{
+						const auto half = side / 3;
+						const auto axis = side % 3;
+						const auto sign = half ? -1.0f : 1.0f;
+						const rgb direction{sign * config.rotation[axis][0], sign * config.rotation[axis][1], sign * config.rotation[axis][2]};
+						const auto own = box.get_cell(half, axis, cell);
+						rgb light{};
+						for (const auto& [other, weight] : lit)
+						{
+							const auto color = other->sample(point, direction);
+							for (auto c = 0; c < 3; c++)
+							{
+								light[c] += color[c] * weight;
+							}
+						}
+
+						for (auto c = 0; c < 3; c++)
+						{
+							light[c] = (light[c] / std::max(box.probe->exposure, 0.001f) + own[c] * own_weight) / sum;
+						}
+
+						cells[(static_cast<std::size_t>(half * box.dims[2] + cell[2]) * box.dims[1] + cell[1]) * box.dims[0] * 3 + axis * box.dims[0] + x] = pack_r11g11b10(light);
+					}
+				}
+			});
+
+			return cells;
+		}
+
 		std::string compress_probe_volume(const std::vector<std::uint32_t>& texels, const unsigned int* dims)
 		{
 			DirectX::ScratchImage slices;
@@ -1152,17 +1342,13 @@ namespace zonetool::t9::converter::t7::sun
 				plane.resize(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2] * 2, pack_r11g11b10({1.0f, 1.0f, 1.0f}));
 			}
 
-			auto lowest = FLT_MAX;
-			auto highest = 0.0f;
+			std::vector<std::optional<lit_box>> boxes(grids.size());
 			for (auto i = 0u; i < grids.size(); i++)
 			{
-				auto& probe = probes.configs[i];
 				DirectX::ScratchImage light_cells;
 				if (!grids[i] || FAILED(DirectX::Decompress(grids[i]->pixels.GetImages(), grids[i]->pixels.GetImageCount(), grids[i]->pixels.GetMetadata(),
 					DXGI_FORMAT_R32G32B32A32_FLOAT, light_cells)))
 				{
-					std::fill_n(probe.volumeCoordMul, 3, 0.0f);
-					std::fill_n(probe.volumeCoordAdd, 3, 0.0f);
 					continue;
 				}
 
@@ -1172,22 +1358,53 @@ namespace zonetool::t9::converter::t7::sun
 					fill_buried_cells(light_cells, grid.dims[2]);
 				}
 
-				const auto light = group.images && i < group.imageCount ? get_probe_light(group.images[i]) : std::nullopt;
-				auto sum = 0.0f;
+				auto& box = boxes[i].emplace(lit_box{&group.probes[i], {grid.dims[0], grid.dims[1], grid.dims[2]}, {}});
+				box.cells.reserve(get_cell_count(grid) * 6);
 				for (auto z = 0u; z < grid.dims[2] * 2; z++)
 				{
 					const auto& slice = *light_cells.GetImage(0, 0, z);
-					const auto negative = z / grid.dims[2];
 					for (auto y = 0u; y < grid.dims[1]; y++)
 					{
 						const auto* row = reinterpret_cast<const float*>(slice.pixels + y * slice.rowPitch);
 						for (auto x = 0u; x < grid.dims[0] * 3; x++)
 						{
+							box.cells.push_back(pack_r11g11b10({row[x * 4], row[x * 4 + 1], row[x * 4 + 2]}));
+						}
+					}
+				}
+			}
+
+			auto lowest = FLT_MAX;
+			auto highest = 0.0f;
+			for (auto i = 0u; i < grids.size(); i++)
+			{
+				auto& probe = probes.configs[i];
+				if (!boxes[i])
+				{
+					std::fill_n(probe.volumeCoordMul, 3, 0.0f);
+					std::fill_n(probe.volumeCoordAdd, 3, 0.0f);
+					continue;
+				}
+
+				const auto& grid = *grids[i];
+				const auto cells = i ? average_overlaps(group, boxes, i) : boxes[i]->cells;
+				const auto light = group.images && i < group.imageCount ? get_probe_light(group.images[i]) : std::nullopt;
+				auto sum = 0.0f;
+				for (auto z = 0u; z < grid.dims[2] * 2; z++)
+				{
+					const auto negative = z / grid.dims[2];
+					for (auto y = 0u; y < grid.dims[1]; y++)
+					{
+						for (auto x = 0u; x < grid.dims[0] * 3; x++)
+						{
 							const auto axis = x / grid.dims[0];
+							DirectX::XMFLOAT4 color;
+							DirectX::XMStoreFloat4(&color, DirectX::PackedVector::XMLoadFloat3PK(reinterpret_cast<const DirectX::PackedVector::XMFLOAT3PK*>(&cells[(static_cast<std::size_t>(z) * grid.dims[1] + y) * grid.dims[0] * 3 + x])));
+							const float source[] = {color.x, color.y, color.z};
 							rgb ratio{};
 							for (auto c = 0; c < 3; c++) // BO3 multiplies the volume by the probe cube along the axis (cda0b752), T9 does not
 							{
-								ratio[c] = std::min(row[x * 4 + c] / std::max(light ? (*light)[axis * 2 + negative][c] : 1.0f, 0.001f), 64.0f);
+								ratio[c] = std::min(source[c] / std::max(light ? (*light)[axis * 2 + negative][c] : 1.0f, 0.001f), 64.0f);
 								sum += ratio[c];
 							}
 
