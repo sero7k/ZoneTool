@@ -324,6 +324,27 @@ namespace zonetool::t9::converter::t7::weapon
 			def.ammoCounterIcon = convert(source.images0[1]); // equipment without it ends the game (0x14275aef4)
 		}
 
+		void find_shell_casing(const Weapon& source, target::WeaponDef& def)
+		{
+			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_WEAPON))
+			{
+				const auto* stock = static_cast<const target::WeaponVariantDef*>(header)->weapDef;
+				if (stock && stock->shellCasing && source.shellCasing.value && xhash(stock->shellCasing).value == (source.shellCasing.value & 0x7FFFFFFFFFFFFFFFull))
+				{
+					def.shellCasing = stock->shellCasing;
+					def.shellCasingPlayer = stock->shellCasingPlayer;
+					return;
+				}
+			}
+
+			def.shellCasing = "";
+			def.shellCasingPlayer = "";
+			if (source.shellCasing.value)
+			{
+				ZONETOOL_WARNING("weapon \"%s\": no stock BO3 weapon uses the shell casing sound \"%s\"", xhash_name(source.name).data(), xhash_name(source.shellCasing).data());
+			}
+		}
+
 		void convert_sounds(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			for (const auto field : weapon_fields::def_strings)
@@ -348,8 +369,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 			def.emptyFireSound = convert(source.emptyFireSound);
 			def.emptyFireSoundPlayer = convert(source.emptyFireSoundPlayer);
-			def.shellCasing = convert(source.shellCasing);
-			def.shellCasingPlayer = convert(source.shellCasingPlayer);
+			find_shell_casing(source, def);
 		}
 
 		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
