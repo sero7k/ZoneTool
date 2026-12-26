@@ -1147,6 +1147,7 @@ namespace zonetool::t9
 	{
 		XSURFACE_FLAG_STREAMED = 0x1,
 		XSURFACE_FLAG_RIGID = 0x8,
+		XSURFACE_FLAG_SECOND_UV = 0x40,
 	};
 
 	struct XSurfaceBoneRef
@@ -1161,6 +1162,13 @@ namespace zonetool::t9
 		std::uint16_t texCoord[2];
 		std::uint32_t normal;
 		std::uint32_t tangent;
+	};
+
+	struct XSurfaceVertexTwoUv
+	{
+		XSurfaceVertex vertex;
+		std::uint16_t texCoord1[2];
+		std::uint32_t tangent1;
 	};
 
 	struct XSurfaceWeights
@@ -1244,6 +1252,7 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(XSurfaceVertex, 0x10);
+	assert_sizeof(XSurfaceVertexTwoUv, 0x18);
 	assert_sizeof(XSurfaceWeights, 0xC);
 	assert_sizeof(XSurface, 0x1D0);
 	assert_sizeof(XModelMeshInfo, 0x28);
