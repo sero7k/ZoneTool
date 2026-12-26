@@ -21,7 +21,7 @@ namespace zonetool::t7::converter::h1::view_anim
 		constexpr auto ads_swap_fraction = 0.9f; // 0x14044D1B2
 		constexpr auto min_ads_frames = 200u; // the swap takes one
 		constexpr auto gun_bone = "tag_weapon";
-		constexpr auto gun_parent = "tag_weapon_right";
+		constexpr std::string_view left_suffix = "_le";
 
 		const hip_pose no_pose{{{0.0f, 0.0f, 0.0f, 1.0f}}, {}};
 
@@ -31,7 +31,7 @@ namespace zonetool::t7::converter::h1::view_anim
 			std::uint32_t last_frame;
 		};
 
-		std::shared_ptr<const retarget::arm_rigs> arm_rigs;
+		std::unordered_map<hands, std::shared_ptr<const retarget::arm_rigs>> arm_rigs;
 		std::unordered_map<std::string, std::vector<std::pair<hip_pose, std::string>>> anims;
 		std::unordered_map<std::string, std::vector<std::string>> anim_sounds;
 
@@ -45,7 +45,7 @@ namespace zonetool::t7::converter::h1::view_anim
 			return asset && asset->name && asset->name[0] == ',' ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->name + 1) : asset;
 		}
 
-		std::optional<bone_rig::skeleton> load_arms()
+		std::optional<bone_rig::skeleton> load_arms(const char* gun_parent)
 		{
 			const auto* model = stage::find_asset<XModel>(ASSET_TYPE_XMODEL, arms_model);
 			if (!model || !model->boneNames || !model->baseMat)
@@ -87,18 +87,70 @@ namespace zonetool::t7::converter::h1::view_anim
 			return arms;
 		}
 
-		const retarget::arm_rigs& get_arm_rigs()
+		const retarget::arm_rigs& get_arm_rigs(const hands shown)
 		{
-			if (!arm_rigs)
+			auto& rigs = arm_rigs[shown];
+			if (!rigs)
 			{
-				arm_rigs = retarget::make_rigs(load_arms(), {bone_rig::body_tag, gun_bone, palm_bone, true});
-				if (!arm_rigs)
+				const auto* gun_parent = shown == hands::left ? "tag_weapon_left" : "tag_weapon_right";
+				rigs = retarget::make_rigs(load_arms(gun_parent), {bone_rig::body_tag, gun_bone, palm_bone, true});
+				if (!rigs)
 				{
 					throw std::runtime_error(std::format("the arms \"{}\" or H1's are not loaded", arms_model));
 				}
 			}
 
-			return *arm_rigs;
+			return *rigs;
+		}
+
+		bool is_left_gun_bone(const std::string& name)
+		{
+			return name.starts_with("tag_") && name.ends_with(left_suffix);
+		}
+
+		// H1 draws the gun of each hand with its own anims, BO3 moves both guns in one
+		void keep_gun(std::vector<tracks::bone_track>& bones, const hands shown)
+		{
+			if (shown != hands::left)
+			{
+				std::erase_if(bones, [](const tracks::bone_track& bone) { return is_left_gun_bone(bone.name); });
+				return;
+			}
+
+			std::unordered_set<std::string> gun_bones;
+			for (const auto& bone : bones)
+			{
+				if (is_left_gun_bone(bone.name))
+				{
+					gun_bones.insert(bone.name.substr(0, bone.name.size() - left_suffix.size()));
+				}
+			}
+
+			std::erase_if(bones, [&](const tracks::bone_track& bone) { return gun_bones.contains(bone.name); });
+			for (auto& bone : bones)
+			{
+				if (is_left_gun_bone(bone.name))
+				{
+					bone.name.resize(bone.name.size() - left_suffix.size());
+				}
+			}
+		}
+
+		void hide_other_arm(std::vector<tracks::bone_track>& bones, const hands shown)
+		{
+			if (shown == hands::both)
+			{
+				return;
+			}
+
+			const auto shoulder = bone_rig::side_bone("shoulder", shown == hands::left ? "ri" : "le");
+			for (auto& bone : bones)
+			{
+				if (bone.name == shoulder)
+				{
+					bone.translation = {{0, {{-xmodel::skeleton::hidden_distance, 0.0f, 0.0f}}}};
+				}
+			}
 		}
 
 		view_track decode(const XAnimParts* asset, utils::memory::allocator& allocator)
@@ -244,7 +296,7 @@ namespace zonetool::t7::converter::h1::view_anim
 
 		using bone_tracks = std::vector<tracks::bone_track>;
 
-		std::string use(const XAnimParts* asset, const hip_pose& hip, const std::function<bone_tracks(view_track&)>& convert_bones)
+		std::string use(const XAnimParts* asset, const hip_pose& hip, const std::string& suffix, const std::function<bone_tracks(view_track&)>& convert_bones)
 		{
 			asset = find_anim(asset);
 			if (!asset || !asset->name)
@@ -252,14 +304,15 @@ namespace zonetool::t7::converter::h1::view_anim
 				return {};
 			}
 
-			auto& poses = anims[asset->name];
+			const auto base = asset->name + suffix;
+			auto& poses = anims[base];
 			const auto known = std::ranges::find_if(poses, [&](const auto& pose) { return is_near(pose.first, hip); });
 			if (known != poses.end())
 			{
 				return known->second;
 			}
 
-			auto name = poses.empty() ? std::string(asset->name) : std::format("{}_hip{}", asset->name, poses.size());
+			auto name = poses.empty() ? base : std::format("{}_hip{}", base, poses.size());
 			try
 			{
 				utils::memory::allocator allocator;
@@ -296,23 +349,27 @@ namespace zonetool::t7::converter::h1::view_anim
 		return asset && asset->framerate > 0.0f ? static_cast<int>(std::lround(static_cast<float>(asset->numframes) / asset->framerate * 1000.0f)) : 0;
 	}
 
-	std::string use_arms(const XAnimParts* asset, const hip_pose& hip)
+	std::string use_arms(const XAnimParts* asset, const hip_pose& hip, const hands shown)
 	{
-		return use(asset, hip, [&](view_track& anim)
+		const auto* suffix = shown == hands::left ? "_l" : shown == hands::right ? "_r" : "";
+		return use(asset, hip, suffix, [&](view_track& anim)
 		{
+			keep_gun(anim.bones, shown);
 			set_hip(anim.bones, hip);
-			return retarget::retarget_tracks(anim.bones, tracks::to_keys(anim.bones), get_arm_rigs(), anim.last_frame);
+			auto bones = retarget::retarget_tracks(anim.bones, tracks::to_keys(anim.bones), get_arm_rigs(shown), anim.last_frame);
+			hide_other_arm(bones, shown);
+			return bones;
 		});
 	}
 
 	std::string use_ads(const XAnimParts* asset, const hip_pose& hip)
 	{
-		return use(asset, hip, [&](view_track& anim) { return convert_ads(anim, hip); });
+		return use(asset, hip, {}, [&](view_track& anim) { return convert_ads(anim, hip); });
 	}
 
 	std::string use_additive(const XAnimParts* asset)
 	{
-		return use(asset, no_pose, [](const view_track& anim) { return anim.bones; });
+		return use(asset, no_pose, {}, [](const view_track& anim) { return anim.bones; });
 	}
 
 	const std::vector<std::string>& sounds(const std::string& name)
@@ -322,7 +379,7 @@ namespace zonetool::t7::converter::h1::view_anim
 
 	void finish()
 	{
-		arm_rigs.reset();
+		arm_rigs.clear();
 		anims.clear();
 		anim_sounds.clear();
 	}

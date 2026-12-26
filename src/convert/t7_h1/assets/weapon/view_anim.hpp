@@ -8,10 +8,17 @@ namespace zonetool::t7::converter::h1::view_anim
 {
 	using hip_pose = bone_rig::transform; // tag_torso of the first ADS frame
 
+	enum class hands
+	{
+		both,
+		right,
+		left,
+	};
+
 	hip_pose find_hip(const XAnimParts* ads_up);
 	int length(const XAnimParts* asset); // ms
 
-	std::string use_arms(const XAnimParts* asset, const hip_pose& hip);
+	std::string use_arms(const XAnimParts* asset, const hip_pose& hip, hands shown);
 	std::string use_ads(const XAnimParts* asset, const hip_pose& hip);
 	std::string use_additive(const XAnimParts* asset);
 

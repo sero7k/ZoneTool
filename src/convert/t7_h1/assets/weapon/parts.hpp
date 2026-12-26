@@ -27,6 +27,7 @@ namespace zonetool::t7::converter::h1::weapon
 	struct anim_set
 	{
 		view_anim::hip_pose hip;
+		view_anim::hands shown = view_anim::hands::both;
 		std::vector<std::string> sounds;
 	};
 

@@ -552,6 +552,20 @@ namespace zonetool::t7::converter::h1::weapon
 			return {.hip = view_anim::find_hip(ads_up)};
 		}
 
+		const WeaponVariantDef* find_variant(const WeaponVariantDef* asset, const std::string_view part, const std::string_view new_part)
+		{
+			std::string name = asset->name;
+			const auto place = name.rfind(part);
+			if (place == std::string::npos)
+			{
+				return nullptr;
+			}
+
+			name.replace(place, part.size(), new_part);
+			const auto* variant = stage::find_asset<WeaponVariantDef>(ASSET_TYPE_WEAPON, name.data());
+			return variant && variant->weapDef && variant->szXAnims ? variant : nullptr;
+		}
+
 		void convert_dual_wield(const WeaponVariantDef* asset, const class_values& values, target::WeaponDef* result, anim_set& anims, utils::memory::allocator& allocator)
 		{
 			const auto* dual = find_dual_wield(asset);
@@ -564,9 +578,12 @@ namespace zonetool::t7::converter::h1::weapon
 				return;
 			}
 
+			const auto* left = find_variant(dual, "_dw", "_lh");
 			auto dual_anims = find_anims(dual);
+			dual_anims.shown = view_anim::hands::right;
 			result->szXAnimsRightHanded = convert_anims(dual->szXAnims, values, dual_anims, allocator);
-			result->szXAnimsLeftHanded = result->szXAnimsRightHanded; // both hands as h1_beretta
+			dual_anims.shown = view_anim::hands::left;
+			result->szXAnimsLeftHanded = convert_anims(left ? left->szXAnims : dual->szXAnims, values, dual_anims, allocator);
 			result->fireAnimLengthAkimbo = get_anim_length(dual->szXAnims[WEAP_ANIM_FIRE]);
 			result->akimboStateTimers.reloadTimeDualWield = dual->reloadTime;
 			for (const auto& sound : dual_anims.sounds)
@@ -726,15 +743,7 @@ namespace zonetool::t7::converter::h1::weapon
 	const WeaponVariantDef* find_dual_wield(const WeaponVariantDef* asset)
 	{
 		constexpr std::string_view mode = "_mp";
-		std::string name = asset->name;
-		if (!name.ends_with(mode))
-		{
-			return nullptr;
-		}
-
-		name.insert(name.size() - mode.size(), "_dw");
-		const auto* dual = stage::find_asset<WeaponVariantDef>(ASSET_TYPE_WEAPON, name.data());
-		return dual && dual->weapDef && dual->szXAnims ? dual : nullptr;
+		return std::string_view(asset->name).ends_with(mode) ? find_variant(asset, mode, "_dw_mp") : nullptr;
 	}
 
 	void add(const WeaponVariantDef* asset)

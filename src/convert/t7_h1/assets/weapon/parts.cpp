@@ -343,7 +343,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 		const auto is_ads = source_slot == WEAP_ANIM_ADS_UP || source_slot == WEAP_ANIM_ADS_DOWN;
 		const auto is_additive = source_slot == WEAP_ANIM_JUMP || source_slot == WEAP_ANIM_JUMP_LAND || source_slot == WEAP_ANIM_WALK;
-		const auto converted = is_ads ? view_anim::use_ads(anim, anims.hip) : is_additive ? view_anim::use_additive(anim) : view_anim::use_arms(anim, anims.hip);
+		const auto converted = is_ads ? view_anim::use_ads(anim, anims.hip) : is_additive ? view_anim::use_additive(anim) : view_anim::use_arms(anim, anims.hip, anims.shown);
 		for (const auto& sound : view_anim::sounds(converted))
 		{
 			if (!std::ranges::contains(anims.sounds, sound))
