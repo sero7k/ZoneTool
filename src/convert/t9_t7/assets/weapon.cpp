@@ -254,16 +254,19 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipViewKickMinMagnitude = source.hipViewKickMinMagnitude;
 			converted.adsViewKickCenterSpeed = source.adsViewKickCenterSpeed;
 			converted.hipViewKickCenterSpeed = source.hipViewKickCenterSpeed;
-			if (const auto kick = weapon_recoil::convert(source, source.adsViewKickCenterSpeed, 1.0f))
+			if (const auto kick = weapon_recoil::convert(source, source.adsViewKickCenterSpeed, 1.0f, source.fireType == 0)) // full auto
 			{
 				def.adsViewKickPitchMin = kick->pitch_min;
 				def.adsViewKickPitchMax = kick->pitch_max;
 				def.adsViewKickYawMin = kick->yaw_min;
 				def.adsViewKickYawMax = kick->yaw_max;
 				def.adsViewKickMinMagnitude = 0.0f;
+				def.adsRecoilReductionRate = kick->reduced.rate;
+				def.adsRecoilReductionLimit = kick->reduced.limit;
+				def.adsRecoilReturnRate = 10.0f; // a new burst starts at the full kick
 			}
 
-			if (const auto kick = weapon_recoil::convert(source, source.hipViewKickCenterSpeed, std::max(source.hipKickScale, 1.0f)))
+			if (const auto kick = weapon_recoil::convert(source, source.hipViewKickCenterSpeed, std::max(source.hipKickScale, 1.0f), false))
 			{
 				def.hipViewKickPitchMin = kick->pitch_min;
 				def.hipViewKickPitchMax = kick->pitch_max;

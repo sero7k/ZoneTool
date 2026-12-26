@@ -5,8 +5,6 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 {
 	namespace
 	{
-		constexpr auto compared_shots = 10u;
-
 		using angles = std::array<float, 2>; // pitch, yaw
 
 		const auto step = 0.005f;
@@ -35,17 +33,23 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return source.entries[first + (shot - count) % (last - first)];
 		}
 
-		float get_source_climb(const WeaponTunables& source, const float scale) // sub_7FF6E394D740
+		std::uint32_t get_shot_count(const WeaponTunables& source)
+		{
+			return static_cast<std::uint32_t>(source.entryCount) + 1;
+		}
+
+		std::vector<float> get_source_climb(const WeaponTunables& source, const float scale) // highest view after each shot, sub_7FF6E394D740
 		{
 			const auto shot_steps = static_cast<std::uint32_t>(std::lround(get_interval(source) / step));
 			const auto kick_time = std::max(source.fireTime * 0.001f * source.kickTimeScale, step);
+			std::vector<float> climb(get_shot_count(source));
 			angles view{};
 			angles kick{};
 			angles slowing{};
-			auto climb = 0.0f;
+			auto highest = 0.0f;
 			auto return_speed = 0.0f;
 			auto return_accel = 0.0f;
-			for (auto i = 0u; i < shot_steps * compared_shots; i++)
+			for (auto i = 0u; i < shot_steps * climb.size(); i++)
 			{
 				if (i % shot_steps == 0)
 				{
@@ -70,41 +74,47 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 					slowing = {};
 				}
 
-				climb = std::max(climb, view[0]);
+				highest = std::clamp(view[0], highest, highest_climb);
+				climb[i / shot_steps] = highest;
 			}
 
-			return std::min(climb, highest_climb);
+			return climb;
 		}
 
-		float get_target_climb(const float kick, const float center_speed, const float interval) // sub_1410D1C20
+		float get_kept_kick(const reduction& reduced, const std::uint32_t shot) // sub_1426D2B20
+		{
+			return 1.0f - std::min(reduced.rate * static_cast<float>(shot), reduced.limit);
+		}
+
+		float get_difference(const std::vector<float>& source, const float kick, const reduction& reduced, const float center_speed, const float interval) // view of BO3, sub_1410D1C20
 		{
 			const auto shot_steps = static_cast<std::uint32_t>(std::lround(interval / step));
 			auto view = 0.0f;
 			auto speed = 0.0f;
 			auto climb = 0.0f;
-			for (auto i = 0u; i < shot_steps * compared_shots; i++)
+			auto difference = 0.0f;
+			for (auto i = 0u; i < shot_steps * source.size(); i++)
 			{
-				speed = i % shot_steps == 0 ? kick : speed;
-				if (view == 0.0f && speed == 0.0f)
+				const auto shot = i / shot_steps;
+				speed = i % shot_steps == 0 ? kick * get_kept_kick(reduced, shot) : speed;
+				if (view != 0.0f || speed != 0.0f)
 				{
-					continue;
+					speed -= std::copysign(center_speed * step, view != 0.0f ? view : speed);
+					const auto next = view + speed * step * (view * speed < 0.0f ? 0.06f : 1.0f);
+					const auto is_over = next * view < 0.0f || next == 0.0f;
+					view = is_over ? 0.0f : std::min(next, highest_climb);
+					speed = is_over ? 0.0f : speed;
+					climb = std::max(climb, view);
 				}
 
-				speed -= std::copysign(center_speed * step, view != 0.0f ? view : speed);
-				const auto move = speed * step * (view * speed < 0.0f ? 0.06f : 1.0f);
-				const auto next = view + move;
-				if (next * view < 0.0f || next == 0.0f)
+				if (i % shot_steps == shot_steps - 1)
 				{
-					view = 0.0f;
-					speed = 0.0f;
-					continue;
+					const auto part = (climb - source[shot]) / std::max(source[shot], 1.0f);
+					difference += part * part / static_cast<float>(shot + 1); // the first shots count most
 				}
-
-				view = std::min(next, highest_climb);
-				climb = std::max(climb, view);
 			}
 
-			return climb;
+			return difference;
 		}
 
 		std::pair<float, float> get_range(const std::vector<float>& values) // even spread with the same mean and deviation
@@ -118,11 +128,39 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 		}
 	}
 
-	std::optional<kick_range> convert(const WeaponTunables& source, const float center_speed, const float scale) // TODO: the order of the kicks, BO3 has only a range
+	std::optional<view_kick> convert(const WeaponTunables& source, const float center_speed, const float scale, const bool can_reduce) // TODO: the order of the kicks, BO3 has only a range
 	{
 		if (!source.hasKickList || !source.entries || !source.entryCount || center_speed <= 0.0f || get_interval(source) < step)
 		{
 			return {};
+		}
+
+		const auto climb = get_source_climb(source, scale);
+		if (climb.back() < 0.01f)
+		{
+			return view_kick{};
+		}
+
+		const auto last_step = can_reduce ? 20 : 0;
+		auto best_kick = 0.0f;
+		auto best_difference = std::numeric_limits<float>::max();
+		reduction best{};
+		for (auto i = 0; i <= last_step; i++)
+		{
+			for (auto k = i ? 1 : 0; k <= (i ? 12 : 0); k++)
+			{
+				const reduction reduced{k ? 0.01f * std::pow(1.4f, static_cast<float>(k - 1)) : 0.0f, static_cast<float>(i) * 0.025f};
+				for (auto kick = 5.0f; kick < 250.0f; kick *= 1.02f)
+				{
+					const auto difference = get_difference(climb, kick, reduced, center_speed, get_interval(source));
+					if (difference < best_difference)
+					{
+						best_difference = difference;
+						best_kick = kick;
+						best = reduced;
+					}
+				}
+			}
 		}
 
 		std::vector<float> pitch;
@@ -130,8 +168,9 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 		for (auto i = 0u; i < source.entryCount; i++) // BO3 turns speed into angle by its square
 		{
 			const auto kick = get_kick(source, source.entries[i], scale);
-			pitch.push_back(std::copysign(std::sqrt(std::abs(kick[0])), kick[0]));
-			yaw.push_back(std::copysign(std::sqrt(std::abs(kick[1])), kick[1]));
+			const auto kept = get_kept_kick(best, i);
+			pitch.push_back(std::copysign(std::sqrt(std::abs(kick[0])), kick[0]) / kept);
+			yaw.push_back(std::copysign(std::sqrt(std::abs(kick[1])), kick[1]) / kept);
 		}
 
 		const auto mean = std::accumulate(pitch.begin(), pitch.end(), 0.0f) / static_cast<float>(pitch.size());
@@ -140,17 +179,9 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return {};
 		}
 
-		const auto climb = get_source_climb(source, scale);
-		auto low = 0.0f;
-		auto high = 100.0f;
-		for (auto i = 0; i < 40; i++)
-		{
-			const auto middle = (low + high) * 0.5f;
-			(get_target_climb(mean * middle, center_speed, get_interval(source)) < climb ? low : high) = middle;
-		}
-
+		const auto factor = best_kick / mean;
 		const auto [pitch_min, pitch_max] = get_range(pitch);
 		const auto [yaw_min, yaw_max] = get_range(yaw);
-		return kick_range{pitch_min * high, pitch_max * high, yaw_min * high, yaw_max * high};
+		return view_kick{pitch_min * factor, pitch_max * factor, yaw_min * factor, yaw_max * factor, best};
 	}
 }
