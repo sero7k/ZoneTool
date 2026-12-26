@@ -77,7 +77,7 @@ namespace zonetool::t9::converter::t7::weapon_fields // T9 has no value for thes
 		&zonetool::t7::WeaponDef::enemyCrosshairRange, &zonetool::t7::WeaponDef::jumpMoveSpeedScale,
 		&zonetool::t7::WeaponDef::adsFiringSpeedScale, &zonetool::t7::WeaponDef::sprintFiringSpeedScale, &zonetool::t7::WeaponDef::sprintDurationScale,
 		&zonetool::t7::WeaponDef::sprintRestoreDelay, &zonetool::t7::WeaponDef::idleCrouchFactor, &zonetool::t7::WeaponDef::idleProneFactor,
-		&zonetool::t7::WeaponDef::gunMaxPitch, &zonetool::t7::WeaponDef::gunMaxYaw, &zonetool::t7::WeaponDef::swayMaxAngle,
+		&zonetool::t7::WeaponDef::swayMaxAngle,
 		&zonetool::t7::WeaponDef::swayLerpSpeed, &zonetool::t7::WeaponDef::swayPitchScale, &zonetool::t7::WeaponDef::swayYawScale,
 		&zonetool::t7::WeaponDef::swayHorizScale, &zonetool::t7::WeaponDef::swayVertScale, &zonetool::t7::WeaponDef::swayShellShockScale,
 		&zonetool::t7::WeaponDef::adsSwayMaxAngle, &zonetool::t7::WeaponDef::adsSwayLerpSpeed, &zonetool::t7::WeaponDef::adsSwayTransitionLerpSpeed,

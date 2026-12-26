@@ -31,6 +31,7 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto attachment_count = 64u;
 		constexpr auto attachment_unique_count = 128u;
 		constexpr auto attached_model_count = 5u;
+		constexpr auto scope_focal_length = 40.0f; // stock: snipers 42 to 60, all others up to 26
 		constexpr auto source_hide_tag_count = 64u;
 		constexpr auto target_hide_tag_count = 32u;
 
@@ -64,6 +65,7 @@ namespace zonetool::t9::converter::t7::weapon
 				const auto* def = weapon->weapDef;
 				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == source.weapClass && def->inventoryType == source.inventoryType
 					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon) && def->offhandSlot == slot
+					&& (weapon->adsZoom1_focalLength > scope_focal_length) == (source.adsZoom1FocalLength > scope_focal_length)
 					&& weapon->attachmentUniques && weapon->attachmentUniques[0])
 				{
 					result.push_back(weapon);
@@ -236,6 +238,8 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipGunKickPitchMax = source.hipGunKickPitchMax;
 			def.hipGunKickYawMin = source.hipGunKickYawMin;
 			def.hipGunKickYawMax = source.hipGunKickYawMax;
+			def.gunMaxPitch = source.adsGunMaxPitch; // one limit in BO3; the T9 springs would swing on without rest
+			def.gunMaxYaw = source.adsGunMaxYaw;
 			def.adsViewKickPitchMin = source.adsViewKickPitchMin;
 			def.adsViewKickPitchMax = source.adsViewKickPitchMax;
 			def.adsViewKickYawMin = source.adsViewKickYawMin;
