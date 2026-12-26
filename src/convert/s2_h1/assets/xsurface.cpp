@@ -12,6 +12,7 @@ namespace zonetool::s2::converter::h1::xsurface
 		constexpr std::uint32_t h1_bone_offset_scale = 64;
 
 		std::unordered_set<std::string> dumped_surfs;
+		std::unordered_map<std::string, zonetool::h1::lens_opening> lens_openings;
 
 		std::optional<vertex_streams> map_vertex_streams(const XSurface* surface, const std::string& data, const std::size_t alignment,
 			const bool uv2_after_skin, std::size_t& offset)
@@ -470,10 +471,49 @@ namespace zonetool::s2::converter::h1::xsurface
 			std::memcpy(new_surface->partBits, surface->partBits, sizeof(new_surface->partBits));
 			return true;
 		}
+
+		// S2 draws the scene in the lens, H1 looks through the model
+		void open_tubes(zonetool::h1::XModelSurfs* asset, const aiming_scope& scope)
+		{
+			const auto& lens = asset->surfs[scope.lens];
+			std::array mins{FLT_MAX, FLT_MAX, FLT_MAX};
+			std::array maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
+			for (auto i = 0; i < lens.vertCount; i++)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::min(mins[axis], lens.verts0.packedVerts0[i].xyz[axis]);
+					maxs[axis] = std::max(maxs[axis], lens.verts0.packedVerts0[i].xyz[axis]);
+				}
+			}
+
+			const zonetool::h1::lens_opening opening{{maxs[0], (mins[1] + maxs[1]) * 0.5f, (mins[2] + maxs[2]) * 0.5f},
+				(maxs[1] - mins[1] + maxs[2] - mins[2]) * 0.25f};
+			lens_openings[asset->name] = opening;
+			for (const auto index : scope.tubes)
+			{
+				auto& tube = asset->surfs[index];
+				auto* faces = reinterpret_cast<std::array<std::uint16_t, 3>*>(tube.triIndices);
+				auto removed = 0;
+				for (auto i = 0; i < tube.triCount; i++)
+				{
+					const auto* verts = tube.verts0.packedVerts0;
+					if (opening.shows({verts[faces[i][0]].xyz, verts[faces[i][1]].xyz, verts[faces[i][2]].xyz}))
+					{
+						faces[i] = {faces[i][0], faces[i][0], faces[i][0]};
+						removed++;
+					}
+				}
+
+				std::memcpy(tube.triIndices2, tube.triIndices, tube.triCount * sizeof(zonetool::h1::Face));
+				ZONETOOL_INFO("XModelSurfs \"%s\": %d of %d faces of the aiming scope removed behind the lens", asset->name, removed, tube.triCount);
+			}
+		}
 	}
 
 	zonetool::h1::XModelSurfs* convert(const XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs,
-		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, utils::memory::allocator& allocator)
+		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, const aiming_scope& scope,
+		utils::memory::allocator& allocator)
 	{
 		const auto new_asset = allocator.allocate<zonetool::h1::XModelSurfs>();
 		new_asset->name = asset->name;
@@ -493,18 +533,29 @@ namespace zonetool::s2::converter::h1::xsurface
 			vertex_lighting_index += asset->surfs[i].vertCount;
 		}
 
+		if (scope.lens >= 0 && !scope.tubes.empty())
+		{
+			open_tubes(new_asset, scope);
+		}
+
 		return new_asset;
 	}
 
 	void dump(XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs, const std::unordered_set<int>& reactive_surfs,
-		const reactive_parts& parts, const unsigned int vertex_lighting_index)
+		const reactive_parts& parts, const unsigned int vertex_lighting_index, const aiming_scope& scope)
 	{
 		utils::memory::allocator allocator;
-		if (const auto converted = convert(asset, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index, allocator))
+		if (const auto converted = convert(asset, vertex_color_surfs, reactive_surfs, parts, vertex_lighting_index, scope, allocator))
 		{
 			zonetool::h1::xsurface::dump(converted);
 			dumped_surfs.insert(asset->name);
 		}
+	}
+
+	std::optional<zonetool::h1::lens_opening> find_lens_opening(const std::string& name)
+	{
+		const auto found = lens_openings.find(name);
+		return found == lens_openings.end() ? std::nullopt : std::make_optional(found->second);
 	}
 
 	bool is_dumped(const std::string& name)

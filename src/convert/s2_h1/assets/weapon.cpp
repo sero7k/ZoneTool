@@ -987,7 +987,7 @@ namespace zonetool::s2::converter::h1::weapon
 			}
 
 			const std::string_view name = attachment->szInternalName;
-			if (attachment->riotShield || attachment->tacticalKnife || name.starts_with("akimbo") || name.starts_with("bayonet")
+			if (attachment->riotShield || attachment->tacticalKnife || name.starts_with("akimbo")
 				|| name.starts_with("grenade_launcher") || name.starts_with("shield") || name.ends_with("_zm")
 				|| name == "zk_alt" || name == "m30_rifle")
 			{
@@ -1151,7 +1151,55 @@ namespace zonetool::s2::converter::h1::weapon
 			}
 		}
 
-		void dump_attachment(const WeaponAttachment* source, const std::string& name)
+		std::string gun_family(const WeaponCompleteDef* weapon)
+		{
+			const std::string name(weapon->szInternalName ? weapon->szInternalName : "");
+			return name.substr(0, std::min(name.find("_loot"), name.rfind("_mp")));
+		}
+
+		bool is_of_one_gun(const WeaponCompleteDef* weapon, const WeaponAttachment* attachment)
+		{
+			auto result = true;
+			db_enum_assets(ASSET_TYPE_WEAPON, [&](void* asset)
+			{
+				const auto* other = static_cast<const WeaponCompleteDef*>(asset);
+				for (auto i = 0; result && other->attachments && i < other->numAttachments; i++)
+				{
+					result = other->attachments[i] != attachment || gun_family(other) == gun_family(weapon);
+				}
+			});
+
+			return result;
+		}
+
+		const char* const extended_magazine_tags[]{"tag_clip_extmag", "tag_clip_extmag_bullet", "tag_clip_bullet_extmag"};
+
+		void hide_extended_magazine(zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
+		{
+			auto* tags = allocator.allocate_array<zonetool::h1::scr_string_t>(32);
+			if (weapon->hideTags)
+			{
+				std::memcpy(tags, weapon->hideTags, sizeof(zonetool::h1::scr_string_t) * 32);
+			}
+
+			auto next = 0;
+			for (const auto* tag : extended_magazine_tags)
+			{
+				while (next < 32 && tags[next])
+				{
+					next++;
+				}
+
+				if (next < 32)
+				{
+					tags[next] = static_cast<zonetool::h1::scr_string_t>(SL_GetString(tag));
+				}
+			}
+
+			weapon->hideTags = tags;
+		}
+
+		void dump_attachment(const WeaponCompleteDef* weapon, const WeaponAttachment* source, const std::string& name)
 		{
 			if (!dumped_attachments.insert(name).second)
 			{
@@ -1235,6 +1283,26 @@ namespace zonetool::s2::converter::h1::weapon
 				}
 			}
 
+			if (const auto gun = is_of_one_gun(weapon, source) ? weapon_models::open_behind_lens(weapon, source, allocator) : std::nullopt)
+			{
+				zonetool::h1::WAField model{};
+				model.type = zonetool::h1::WAFIELD_TYPE_MODEL;
+				model.code = zonetool::h1::FIELD_OP_NUMBER_SET;
+				model.parm.string = allocator.duplicate_string(*gun);
+				fields.emplace_back(*zonetool::h1::weapon_field_offset("gunModel"), model);
+			}
+
+			if (source->extendedMag && (!source->viewModels || !source->viewModels[0]))
+			{
+				attachment->hideTags = allocator.allocate_array<zonetool::h1::scr_string_t>(4);
+				attachment->showTags = allocator.allocate_array<zonetool::h1::scr_string_t>(4);
+				attachment->hideTags[0] = static_cast<zonetool::h1::scr_string_t>(SL_GetString("tag_clip_base"));
+				for (auto i = 0u; i < std::size(extended_magazine_tags); i++)
+				{
+					attachment->showTags[i] = static_cast<zonetool::h1::scr_string_t>(SL_GetString(extended_magazine_tags[i]));
+				}
+			}
+
 			attachment->numFields = static_cast<unsigned int>(fields.size());
 			attachment->fieldOffsets = allocator.allocate_array<unsigned short>(std::max<std::size_t>(fields.size(), 1));
 			attachment->fields = allocator.allocate_array<zonetool::h1::WAField>(std::max<std::size_t>(fields.size(), 1));
@@ -1257,7 +1325,7 @@ namespace zonetool::s2::converter::h1::weapon
 			}
 
 			const auto defaults = weapon_models::default_indices(source);
-			std::unordered_map<unsigned char, unsigned char> h1_index;
+			std::unordered_map<unsigned char, std::string> names;
 			std::vector<zonetool::h1::WeaponAttachment*> attachments;
 			for (auto i = 1; i <= source->numAttachments && attachments.size() < 255; i++)
 			{
@@ -1268,17 +1336,25 @@ namespace zonetool::s2::converter::h1::weapon
 				}
 
 				const auto name = h1_attachment_name(attachment->szInternalName);
-				dump_attachment(attachment, name);
+				dump_attachment(source, attachment, name);
 
 				auto* stub = allocator.allocate<zonetool::h1::WeaponAttachment>();
 				stub->szInternalName = allocator.duplicate_string(name);
 				attachments.emplace_back(stub);
-				h1_index[static_cast<unsigned char>(i)] = static_cast<unsigned char>(attachments.size());
+				names.emplace(static_cast<unsigned char>(i), name);
 			}
 
 			if (attachments.empty())
 			{
 				return;
+			}
+
+			const auto by_name = [](const auto* attachment) { return std::string_view(attachment->szInternalName); };
+			std::ranges::sort(attachments, {}, by_name); // the order in a class name
+			std::unordered_map<unsigned char, unsigned char> h1_index;
+			for (const auto& [index, name] : names)
+			{
+				h1_index[index] = static_cast<unsigned char>(std::ranges::find(attachments, name, by_name) - attachments.begin() + 1);
 			}
 
 			weapon->numAttachments = static_cast<unsigned char>(attachments.size());
@@ -1507,6 +1583,7 @@ namespace zonetool::s2::converter::h1::weapon
 		void copy_notetracks(const WeaponCompleteDef* asset, zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
 		{
 			weapon->hideTags = reinterpret_cast<zonetool::h1::scr_string_t*>(asset->hideTags);
+			hide_extended_magazine(weapon, allocator);
 			weapon->notetrackSoundMapKeys = reinterpret_cast<zonetool::h1::scr_string_t*>(asset->notetrackSoundMapKeys);
 			weapon->notetrackSoundMapValues = reinterpret_cast<zonetool::h1::scr_string_t*>(asset->notetrackSoundMapValues);
 			weapon->notetrackRumbleMapKeys = reinterpret_cast<zonetool::h1::scr_string_t*>(asset->notetrackRumbleMapKeys);

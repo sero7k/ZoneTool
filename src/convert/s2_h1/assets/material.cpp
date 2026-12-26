@@ -686,6 +686,18 @@ namespace zonetool::s2::converter::h1::material
 			return {};
 		}
 
+		std::optional<gfximage::metal_images> metal_images_of(const Material* asset)
+		{
+			const auto* color = find_texture(asset, texture_name_hash("colorMap"));
+			const auto* specular = find_texture(asset, texture_name_hash("specularMap"));
+			if (!color || !specular || !get_techset_name(asset).starts_with("mo_"))
+			{
+				return {};
+			}
+
+			return gfximage::dump_metal_images(color->u.image, specular->u.image);
+		}
+
 		std::string select_image(const Material* asset, const MaterialTextureDef& texture, const std::uint8_t semantic, const bool native, conversion_stats& stats)
 		{
 			const auto image = texture.u.image ? texture.u.image->name : nullptr;
@@ -711,6 +723,24 @@ namespace zonetool::s2::converter::h1::material
 				{
 					stats.source_images++;
 					return *native_image;
+				}
+			}
+
+			if (image && !native && texture.nameHash == texture_name_hash("colorMap") && get_techset_name(asset).find("reflexsight") != std::string::npos)
+			{
+				if (const auto applied = gfximage::dump_alpha_applied(texture.u.image)) // H1 adds the color, S2 the alpha
+				{
+					stats.source_images++;
+					return *applied;
+				}
+			}
+
+			if (const auto metal = native ? std::nullopt : metal_images_of(asset))
+			{
+				if (texture.nameHash == texture_name_hash("colorMap") || texture.nameHash == texture_name_hash("specularMap"))
+				{
+					stats.source_images++;
+					return texture.nameHash == texture_name_hash("colorMap") ? metal->color : metal->specular;
 				}
 			}
 

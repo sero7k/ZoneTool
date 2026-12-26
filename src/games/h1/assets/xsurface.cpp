@@ -4,6 +4,48 @@
 
 namespace zonetool::h1
 {
+	namespace
+	{
+		float distance_to_origin(const std::array<float, 2>& a, const std::array<float, 2>& b)
+		{
+			const float edge[2]{b[0] - a[0], b[1] - a[1]};
+			const auto length = edge[0] * edge[0] + edge[1] * edge[1];
+			const auto t = length > 0.0f ? std::clamp(-(a[0] * edge[0] + a[1] * edge[1]) / length, 0.0f, 1.0f) : 0.0f;
+			return std::hypot(a[0] + edge[0] * t, a[1] + edge[1] * t);
+		}
+
+		bool contains_origin(const std::array<std::array<float, 2>, 3>& points)
+		{
+			auto positive = 0;
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto& a = points[i];
+				const auto& b = points[(i + 1) % 3];
+				positive += a[0] * b[1] - a[1] * b[0] > 0.0f ? 1 : 0;
+			}
+
+			return positive == 0 || positive == 3;
+		}
+	}
+
+	bool lens_opening::shows(const std::array<const float*, 3>& corners) const
+	{
+		constexpr auto eye_distance = 4.0f;
+
+		auto in_front = false;
+		std::array<std::array<float, 2>, 3> seen{};
+		for (auto i = 0; i < 3; i++)
+		{
+			const auto depth = std::max(corners[i][0] - this->center[0], 0.0f);
+			const auto scale = eye_distance / (eye_distance + depth);
+			in_front |= depth > 0.0f;
+			seen[i] = {(corners[i][1] - this->center[1]) * scale, (corners[i][2] - this->center[2]) * scale};
+		}
+
+		const auto distance = std::min({distance_to_origin(seen[0], seen[1]), distance_to_origin(seen[1], seen[2]), distance_to_origin(seen[2], seen[0])});
+		return in_front && (distance < this->radius || contains_origin(seen));
+	}
+
 	void parse_subdiv(XSurface* surf, assetmanager::reader& reader)
 	{
 		if (surf->subdiv)

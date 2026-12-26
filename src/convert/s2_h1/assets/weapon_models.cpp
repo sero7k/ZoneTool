@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "weapon_models.hpp"
 #include "xmodel.hpp"
+#include "xsurface.hpp"
 
 #include <s2/assets/weapon.hpp>
 
@@ -10,25 +11,17 @@ namespace zonetool::s2::converter::h1::weapon_models
 {
 	namespace
 	{
-		constexpr auto sniper_overlay = "scope_overlay_h2_milldot";
+		std::unordered_map<std::string, ordered_json> composites;
 
-		std::vector<const WeaponAttachment*> default_attachments(const WeaponCompleteDef* asset)
+		// the scope of a sniper rifle stays an attachment, so that iron sights or another scope can take its place
+		bool is_built_in(const WeaponCompleteDef* asset, const unsigned char index)
 		{
-			std::vector<const WeaponAttachment*> result;
-			if (!asset->attachments)
+			if (!index || index > asset->numAttachments || !asset->attachments || !asset->attachments[index - 1])
 			{
-				return result;
+				return false;
 			}
 
-			for (const auto index : asset->defaultAttachments)
-			{
-				if (index > 0 && index <= asset->numAttachments && asset->attachments[index - 1])
-				{
-					result.emplace_back(asset->attachments[index - 1]);
-				}
-			}
-
-			return result;
+			return asset->weapClass != WEAPCLASS_SNIPER || asset->attachments[index - 1]->type != ATTACHMENT_SCOPE;
 		}
 
 		std::unordered_set<unsigned char> default_attachment_indices(const WeaponCompleteDef* asset)
@@ -36,9 +29,23 @@ namespace zonetool::s2::converter::h1::weapon_models
 			std::unordered_set<unsigned char> result;
 			for (const auto index : asset->defaultAttachments)
 			{
-				if (index > 0 && index <= asset->numAttachments)
+				if (is_built_in(asset, index))
 				{
 					result.insert(index);
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<const WeaponAttachment*> default_attachments(const WeaponCompleteDef* asset)
+		{
+			std::vector<const WeaponAttachment*> result;
+			for (const auto index : asset->defaultAttachments)
+			{
+				if (is_built_in(asset, index))
+				{
+					result.emplace_back(asset->attachments[index - 1]);
 				}
 			}
 
@@ -252,6 +259,7 @@ namespace zonetool::s2::converter::h1::weapon_models
 			data["parts"] = part_names;
 			write_file("xmodel\\"s + name + ".composite.json", data.dump(4));
 			add_csv_row("xmodel", name);
+			composites[name] = data;
 
 			auto* result = allocator.allocate<zonetool::h1::XModel>();
 			result->name = allocator.duplicate_string(name);
@@ -271,25 +279,6 @@ namespace zonetool::s2::converter::h1::weapon_models
 			}
 
 			return result;
-		}
-
-		void set_sniper_overlay(zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
-		{
-			auto* material = allocator.allocate<zonetool::h1::Material>();
-			material->name = sniper_overlay;
-			weapon->overlay.shader = material;
-			weapon->overlay.shaderLowRes = material;
-			weapon->overlay.reticle = zonetool::h1::WEAPOVERLAYRETICLE_CROSSHAIR;
-			weapon->overlay.width = 480.0f;
-			weapon->overlay.height = 480.0f;
-			weapon->overlay.widthSplitscreen = 700.0f;
-			weapon->overlay.heightSplitscreen = 700.0f;
-			weapon->adsHideWeapon = true;
-			weapon->adsHideHands = true;
-			weapon->usesSniperScope = true;
-			weapon->adsSceneBlur = false;
-			weapon->adsSceneBlurStrength = 0.0f;
-			weapon->reticleViewModels = nullptr;
 		}
 	}
 
@@ -340,11 +329,30 @@ namespace zonetool::s2::converter::h1::weapon_models
 		{
 			weapon->worldModel[0] = build_composite(asset->worldModel[0], attachment_models(attachments, false), allocator);
 		}
+	}
 
-		if (asset->usesSniperScope)
+	std::optional<std::string> open_behind_lens(const WeaponCompleteDef* source, const WeaponAttachment* scope, utils::memory::allocator& allocator)
+	{
+		auto* sight = scope->viewModels ? scope->viewModels[0] : nullptr;
+		if (!sight || !sight->base || !sight->base->lodInfo[0].modelSurfs || !source->gunModel || !source->gunModel[0])
 		{
-			set_sniper_overlay(weapon, allocator);
+			return {};
 		}
+
+		xmodel::reference(sight);
+		const auto opening = xsurface::find_lens_opening(sight->base->lodInfo[0].modelSurfs->name);
+		const auto* gun = build_composite(source->gunModel[0], attachment_models(default_attachments(source), true), allocator);
+		if (!opening || !gun || !gun->name || !composites.contains(gun->name))
+		{
+			return {};
+		}
+
+		auto data = composites[gun->name];
+		data["sight_opening"] = {opening->center[0], opening->center[1], opening->center[2], opening->radius};
+		const auto name = gun->name + "_"s + scope->szInternalName;
+		write_file("xmodel\\"s + name + ".composite.json", data.dump(4));
+		add_csv_row("xmodel", name);
+		return name;
 	}
 
 	zonetool::h1::XModel* convert_model(XModel* model, utils::memory::allocator& allocator)

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <h1/assets/xsurface.hpp>
+
 namespace zonetool::s2::converter::h1::xsurface
 {
 	struct vertex_streams
@@ -15,9 +17,18 @@ namespace zonetool::s2::converter::h1::xsurface
 
 	using reactive_parts = std::vector<std::array<float, 3>>;
 
+	struct aiming_scope
+	{
+		int lens = -1;
+		std::unordered_set<int> tubes;
+	};
+
 	zonetool::h1::XModelSurfs* convert(const zonetool::s2::XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs,
-		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, utils::memory::allocator& allocator);
+		const std::unordered_set<int>& reactive_surfs, const reactive_parts& parts, unsigned int vertex_lighting_index, const aiming_scope& scope,
+		utils::memory::allocator& allocator);
 	void dump(zonetool::s2::XModelSurfs* asset, const std::unordered_map<int, std::uint32_t>& vertex_color_surfs = {},
-		const std::unordered_set<int>& reactive_surfs = {}, const reactive_parts& parts = {}, unsigned int vertex_lighting_index = 0);
+		const std::unordered_set<int>& reactive_surfs = {}, const reactive_parts& parts = {}, unsigned int vertex_lighting_index = 0,
+		const aiming_scope& scope = {});
+	std::optional<zonetool::h1::lens_opening> find_lens_opening(const std::string& name);
 	bool is_dumped(const std::string& name);
 }
