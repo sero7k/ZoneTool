@@ -506,6 +506,7 @@ namespace zonetool::convert::t9_t7
 				zonetool::t9::converter::t7::voice::dump();
 				zonetool::t9::converter::t7::sound::dump({}, nullptr, nullptr, nullptr, zone_name);
 				zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+				zonetool::t9::converter::t7::fx::log_missing_sprites();
 				zonetool::t9::converter::t7::write_csv(zone_name);
 				zonetool::t9::converter::t7::image::clear();
 				return;
@@ -593,6 +594,7 @@ namespace zonetool::convert::t9_t7
 			zone_triggers = nullptr;
 			zone_terrain = nullptr;
 			zonetool::t9::converter::t7::dump_xpak_list(zone_name);
+			zonetool::t9::converter::t7::fx::log_missing_sprites();
 			zonetool::t9::converter::t7::dump_display_name(zone_name);
 			zonetool::t9::converter::t7::dump_vision(zone_name);
 			zonetool::t9::converter::t7::write_csv(zone_name);

@@ -13,6 +13,8 @@ namespace zonetool::t9::converter::t7::fx
 {
 	namespace
 	{
+		std::map<std::string, std::uint32_t> missing_sprites;
+
 		namespace target = zonetool::t7;
 
 		std::unordered_map<const FxEffectDef*, std::string> converted;
@@ -251,8 +253,14 @@ namespace zonetool::t9::converter::t7::fx
 		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			source = resolve(ASSET_TYPE_MATERIAL, source);
-			if (!source || zonetool::t9::material::is_placeholder(source)) // T9 has no picture for it either
+			if (!source)
 			{
+				return nullptr;
+			}
+
+			if (zonetool::t9::material::is_placeholder(source))
+			{
+				missing_sprites[xhash_name(source->name)]++;
 				return nullptr;
 			}
 
@@ -694,6 +702,16 @@ namespace zonetool::t9::converter::t7::fx
 			write_asset(target::ASSET_TYPE_FX, effect, name);
 			return true;
 		}
+	}
+
+	void log_missing_sprites()
+	{
+		for (const auto& [name, count] : missing_sprites)
+		{
+			ZONETOOL_WARNING("Effect material \"%s\" has no techset in the loaded zones, %u sprites are left out", name.data(), count);
+		}
+
+		missing_sprites.clear();
 	}
 
 	void set_world(const GfxWorld* world)
