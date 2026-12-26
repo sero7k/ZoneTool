@@ -324,7 +324,7 @@ namespace zonetool::t9::converter::t7::weapon
 			def.ammoCounterIcon = convert(source.images0[1]); // equipment without it ends the game (0x14275aef4)
 		}
 
-		void find_shell_casing(const Weapon& source, target::WeaponDef& def)
+		void find_shell_casing(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def)
 		{
 			for (const auto* header : material::find_stock_assets(target::ASSET_TYPE_WEAPON))
 			{
@@ -337,15 +337,11 @@ namespace zonetool::t9::converter::t7::weapon
 				}
 			}
 
-			def.shellCasing = "";
-			def.shellCasingPlayer = "";
-			if (source.shellCasing.value)
-			{
-				ZONETOOL_WARNING("weapon \"%s\": no stock BO3 weapon uses the shell casing sound \"%s\"", xhash_name(source.name).data(), xhash_name(source.shellCasing).data());
-			}
+			def.shellCasing = source.shellCasing.value && stock_def.shellCasing ? stock_def.shellCasing : "";
+			def.shellCasingPlayer = source.shellCasing.value && stock_def.shellCasingPlayer ? stock_def.shellCasingPlayer : "";
 		}
 
-		void convert_sounds(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
+		void convert_sounds(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			for (const auto field : weapon_fields::def_strings)
 			{
@@ -369,7 +365,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 			def.emptyFireSound = convert(source.emptyFireSound);
 			def.emptyFireSoundPlayer = convert(source.emptyFireSoundPlayer);
-			find_shell_casing(source, def);
+			find_shell_casing(source, stock_def, def);
 		}
 
 		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
@@ -669,7 +665,7 @@ namespace zonetool::t9::converter::t7::weapon
 		fill_from_class(stock, *converted);
 		convert_numbers(*tunables, *style, *converted);
 		convert_recoil(*tunables, *converted);
-		convert_sounds(*asset, *def, allocator);
+		convert_sounds(*asset, *stock[0]->weapDef, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
