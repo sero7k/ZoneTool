@@ -642,6 +642,13 @@ namespace zonetool::t9::converter::t7::sun
 			return result;
 		}
 
+		float get_air_phase(const LightingVolumeState& state, const float angle) // Schlick
+		{
+			const auto g = state.unknown724[7];
+			const auto k = 1.55f * g - 0.55f * g * g * g;
+			return (1.0f - k * k) / (4.0f * std::numbers::pi_v<float> * (1.0f - k * angle) * (1.0f - k * angle));
+		}
+
 		std::optional<DirectX::ScratchImage> add_sky_air(const DirectX::Image& surface, const LightingVolumeState& state, const float scale)
 		{
 			DirectX::ScratchImage light;
@@ -654,8 +661,6 @@ namespace zonetool::t9::converter::t7::sun
 			const DirectX::XMMATRIX bt2020_to_bt709(1.6605f, -0.1246f, -0.0182f, 0.0f, -0.5876f, 1.1329f, -0.1006f, 0.0f, -0.0728f, -0.0083f, 1.1187f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 			const auto& texels = *light.GetImage(0, 0, 0);
 			const auto sun_elevation = state.sunPitch * pi / 180.0f;
-			const auto g = state.unknown724[7];
-			const auto k = 1.55f * g - 0.55f * g * g * g; // Schlick's phase
 			const auto rows = std::views::iota(std::size_t{}, texels.height);
 			std::for_each(std::execution::par, rows.begin(), rows.end(), [&](const std::size_t y)
 			{
@@ -666,7 +671,7 @@ namespace zonetool::t9::converter::t7::sun
 				{
 					const auto azimuth = (0.5f - (static_cast<float>(x) + 0.5f) / static_cast<float>(texels.width)) * 2.0f * pi; // from the sun, the middle column
 					const auto angle = std::cos(elevation) * std::cos(sun_elevation) * std::cos(azimuth) + std::sin(elevation) * std::sin(sun_elevation);
-					const auto phase = (1.0f - k * k) / (4.0f * pi * (1.0f - k * angle) * (1.0f - k * angle));
+					const auto phase = get_air_phase(state, angle);
 					DirectX::XMFLOAT4 color;
 					DirectX::XMStoreFloat4(&color, DirectX::XMVectorMax(DirectX::XMVector3Transform(DirectX::PackedVector::XMLoadHalf4(row + x), bt2020_to_bt709), DirectX::XMVectorZero()));
 					const auto get_light = [&](const float value, const int c)
@@ -1425,6 +1430,8 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		};
 
+		constexpr std::array meter_weights{0.5788574f, 1.2443848f, 0.17675781f}; // of T9
+
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
@@ -1452,7 +1459,7 @@ namespace zonetool::t9::converter::t7::sun
 				for (auto i = 0u; i < size * size; i++)
 				{
 					const auto* texel = values + i * 4;
-					light.push_back((0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2]) * probe_exposure);
+					light.push_back((meter_weights[0] * texel[0] + meter_weights[1] * texel[1] + meter_weights[2] * texel[2]) * probe_exposure);
 				}
 			}
 
@@ -1483,16 +1490,37 @@ namespace zonetool::t9::converter::t7::sun
 			return cubes;
 		}
 
-		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const Districts* districts,
+		void set_drawn_sky(exposure::light_cube& map_cube, const LightingVolumeState& state) // the meter sees the sky of the picture, it is weaker than in the cube
+		{
+			const auto pitch = state.sunPitch * std::numbers::pi_v<float> / 180.0f;
+			const auto yaw = state.sunYaw * std::numbers::pi_v<float> / 180.0f;
+			exposure::change_sky(map_cube, [&](const std::array<float, 3>& direction, const float light)
+			{
+				const auto air = get_sky_air(state, std::asin(direction[2]));
+				const auto phase = get_air_phase(state, std::cos(pitch) * (direction[0] * std::cos(yaw) + direction[1] * std::sin(yaw)) + direction[2] * std::sin(pitch));
+				auto passed = 0.0f;
+				auto added = 0.0f;
+				for (auto c = 0; c < 3; c++)
+				{
+					passed += meter_weights[c] * air.passed[c] * 0.5f;
+					added += meter_weights[c] * (air.light[c] + phase * air.sun[c]);
+				}
+
+				return light * get_look().sky_picture * passed + added;
+			});
+		}
+
+		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingVolumeState& state, const exposure_law& law, const Districts* districts,
 			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
-			const auto cubes = read_light_cubes(group);
+			auto cubes = read_light_cubes(group);
 			if (!cubes)
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": the map probe has no cube, no exposure probes", map_name.data());
 				return;
 			}
 
+			set_drawn_sky(cubes->front(), state);
 			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX});
 
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
@@ -2850,7 +2878,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), asset, terrain, entities, map_name, allocator);
+			set_exposure_probes(main, *probe_group, *source_state, exposure_law(*source_state, source), asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{

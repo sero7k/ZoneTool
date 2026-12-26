@@ -397,6 +397,35 @@ namespace zonetool::t9::converter::t7::exposure
 			return cube.light[(static_cast<std::size_t>(face) * cube_size + row) * cube_size + column];
 		}
 
+		vec3 get_texel_direction(const unsigned int index) // the inverse of sample_cube
+		{
+			const auto u = (static_cast<float>(index % cube_size) + 0.5f) * 2.0f / cube_size - 1.0f;
+			const auto v = (static_cast<float>(index / cube_size % cube_size) + 0.5f) * 2.0f / cube_size - 1.0f;
+			const auto face = index / (cube_size * cube_size);
+			const auto side = face % 2 == 0 ? 1.0f : -1.0f;
+			vec3 direction{};
+			switch (face / 2)
+			{
+			case 0:
+				direction = {side, -v, -u * side};
+				break;
+			case 1:
+				direction = {u, side, v * side};
+				break;
+			default:
+				direction = {u * side, -v, side};
+				break;
+			}
+
+			const auto length = std::sqrt(1.0f + u * u + v * v);
+			for (auto& value : direction)
+			{
+				value /= length;
+			}
+
+			return direction;
+		}
+
 		vec3 get_view_direction(const int view, const int pixel) // 16:9
 		{
 			const auto axis = view % 3;
@@ -723,6 +752,18 @@ namespace zonetool::t9::converter::t7::exposure
 	{
 		const auto dims = get_cell_dims(mins, maxs);
 		return static_cast<std::uint64_t>(dims[0]) * dims[1] * dims[2];
+	}
+
+	void change_sky(light_cube& map_cube, const std::function<float(const std::array<float, 3>&, float)>& change)
+	{
+		for (auto i = 0u; i < map_cube.light.size(); i++)
+		{
+			const auto direction = get_texel_direction(i);
+			if (direction[2] > 0.0f)
+			{
+				map_cube.light[i] = change(direction, map_cube.light[i]);
+			}
+		}
 	}
 
 	float measure_horizon(const light_cube& cube)
