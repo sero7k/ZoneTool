@@ -40,6 +40,8 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto inspect_anim = 315u;
 		constexpr std::uint32_t raise_anims[] = {50, 51, 57};
 
+		constexpr std::uint32_t stock_move_anims[] = {72, 73, 74, 183}; // sprint, walk
+
 		constexpr anim_slot anim_slots[] =
 		{
 			{169, 1}, // idle
@@ -51,13 +53,11 @@ namespace zonetool::t9::converter::t7::weapon
 			{216, 20}, {217, 21}, {219, 23}, {220, 24}, {221, 25}, // melee charge, fatal, hit, miss, from above
 			{236, 40}, {238, 41}, {240, 42}, {242, 43}, {244, 44}, // reload, empty, start, end, quick
 			{252, 50}, {256, 51}, {258, 52}, {264, 57}, {265, 58}, // raise, first raise, drop, quick raise, quick drop
-			{275, 72}, {276, 73}, {277, 74}, // sprint
-			{272, 72}, // super sprint in
 			{287, 84}, {288, 85}, {289, 86}, {290, 87}, {291, 88}, {292, 89}, // crawl
 			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
 			{330, 109}, {331, 110}, {332, 111}, {333, 112}, // slide in, in from the air, loop, out
 			{385, 173}, {386, 174}, // aim up, down
-			{43, 177}, {45, 179}, {49, 181}, {55, 183, true}, // jump, land, fall, walk
+			{43, 177}, {45, 179}, {49, 181}, // jump, land, fall
 		};
 
 		template <typename F>
@@ -859,6 +859,11 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.baseName = allocator.duplicate_string(name);
 			converted.weapDef = &def;
 			converted.anims = convert_anims(anims, rigs, true, allocator);
+			for (const auto slot : stock_move_anims)
+			{
+				converted.anims[slot] = gun.anims[slot];
+			}
+
 			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
 			converted.attachmentUniques[0] = neutral;
 			attachment::convert(source, attachments, rigs, true, converted, allocator);
@@ -986,6 +991,22 @@ namespace zonetool::t9::converter::t7::weapon
 		if (arms) // a tomahawk is thrown by a gesture, it keeps the view animations of the twin
 		{
 			converted->anims = convert_anims(anims, *rigs, false, allocator);
+		}
+
+		if (!twin) // Cold War's walk and sprint clips break on BO3, its own gun of the class gives them
+		{
+			const auto standard = std::ranges::find_if(stock, [](const target::WeaponVariantDef* weapon)
+			{
+				return std::string_view(weapon->name).ends_with("_standard_mp");
+			});
+			const auto* donor = standard != stock.end() ? *standard : stock[0];
+			for (const auto slot : stock_move_anims)
+			{
+				converted->anims[slot] = donor->anims && donor->anims[slot] ? donor->anims[slot] : "";
+			}
+
+			def->sprintLoopTime = donor->weapDef->sprintLoopTime;
+			ZONETOOL_INFO("weapon \"%s\": walk and sprint of \"%s\", sprint loop \"%s\"", converted->name, donor->name, converted->anims[73]);
 		}
 
 		set_low_ready(anims, *rigs, *converted, allocator);
