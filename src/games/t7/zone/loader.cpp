@@ -63,6 +63,11 @@ namespace zonetool::t7
 				static_cast<S*>(destination)->name = static_cast<const S*>(source)->name;
 			};
 
+			loader.set_name = [](void* asset, const char* name)
+			{
+				static_cast<S*>(asset)->name = name;
+			};
+
 			return loader;
 		}
 
@@ -314,6 +319,24 @@ namespace zonetool::t7
 		return loader.name ? loader.name(header) : std::string();
 	}
 
+	bool is_name_stub(const XAssetType type, const void* header)
+	{
+		const auto& loader = asset_loaders()[type];
+		if (!loader.copy_name)
+		{
+			return false;
+		}
+
+		std::vector<std::uint8_t> stub(loader.size);
+		loader.copy_name(stub.data(), header);
+		return !std::memcmp(stub.data(), header, loader.size);
+	}
+
+	void set_asset_name(const XAssetType type, void* header, const char* name)
+	{
+		asset_loaders()[type].set_name(header, name);
+	}
+
 	std::unique_ptr<loaded_zone> open_zone(const std::filesystem::path& path)
 	{
 		return open_payload(path.stem().string(), xfile::read(path, definition().format), {});
@@ -531,7 +554,10 @@ namespace zonetool::t7
 				return true;
 			});
 
-			auto entry = asset;
+			XAsset entry;
+			std::memset(&entry, 0, sizeof(entry)); // padding goes into the file
+			entry.type = asset.type;
+			entry.header = asset.header;
 			XAssetList list{};
 			list.assetCount = 1;
 			list.assets = &entry;

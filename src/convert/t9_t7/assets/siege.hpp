@@ -9,7 +9,7 @@ namespace zonetool::t9::converter::t7::siege
 		const GfxWorldAnimation* animation;
 	};
 
-	const GfxWorldAnimation* find_animation(const GfxWorld* world, const StaticModelPlacement& placement);
+	const GfxWorldAnimation* find_animation(const GfxWorld* world, const static_model_instance& instance);
 	std::string dump_model(const XModel* model, const SAnim* animation);
 	void build(const std::vector<playing_model>& models, zonetool::t7::GfxWorld& world, utils::memory::allocator& allocator);
 }

@@ -752,8 +752,8 @@ namespace zonetool::t9
 		std::uint8_t* partClassification;
 		DObjAnimMat* baseMat;
 		XSkeletonExtraBoneInfo* extraBoneInfo;
+		std::uint16_t numCosmeticBones; // last ones, with absolute parents
 		std::uint16_t numBones;
-		std::uint16_t numExtraBones;
 		std::uint16_t numRootBones;
 		char __pad0[0xA];
 	};

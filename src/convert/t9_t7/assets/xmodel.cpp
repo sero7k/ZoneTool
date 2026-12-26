@@ -276,8 +276,25 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
 		{
-			const auto roots = skeleton->numRootBones;
-			return bone >= roots && bone < count_bones(skeleton) ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
+			if (bone < skeleton->numRootBones || bone >= count_bones(skeleton))
+			{
+				return std::nullopt;
+			}
+
+			const std::uint32_t parent = skeleton->parentList[bone - skeleton->numRootBones];
+			return bone < skeleton->numBones ? bone - parent : parent;
+		}
+
+		bool has_valid_parents(const XSkeleton* skeleton) // a walk to the root has an end
+		{
+			static std::unordered_map<const XSkeleton*, bool> known;
+			const auto [entry, added] = known.try_emplace(skeleton, true);
+			for (auto i = 0u; added && skeleton->parentList && i < count_bones(skeleton); i++)
+			{
+				entry->second &= get_parent(skeleton, i).value_or(0) < std::max(i, 1u);
+			}
+
+			return entry->second;
 		}
 
 		struct bone_name
@@ -817,6 +834,11 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	namespace
 	{
+		void set_tag_position(target::XModel& converted, const std::uint32_t child, const DirectX::XMFLOAT3& offset)
+		{
+			std::memcpy(reinterpret_cast<float*>(converted.tagPositions) + child * 3ull, &offset, sizeof(offset)); // packed, not one per XModelTagPos
+		}
+
 		void convert_skeleton(const XSkeleton* skeleton, target::XModel& converted, utils::memory::allocator& allocator)
 		{
 			const auto bone_count = count_bones(skeleton);
@@ -839,15 +861,16 @@ namespace zonetool::t9::converter::t7::xmodel
 
 				const auto child = i - skeleton->numRootBones;
 				const auto& bone = skeleton->baseMat[i];
-				const auto& parent = skeleton->baseMat[i - skeleton->parentList[child]];
+				const auto parent_bone = *get_parent(skeleton, i);
+				const auto& parent = skeleton->baseMat[parent_bone];
 				const auto inverse = DirectX::XMQuaternionConjugate(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat)));
 				DirectX::XMFLOAT4 rotation{};
 				DirectX::XMStoreFloat4(&rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(bone.quat)), inverse));
 				DirectX::XMFLOAT3 offset{bone.trans[0] - parent.trans[0], bone.trans[1] - parent.trans[1], bone.trans[2] - parent.trans[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), inverse));
 
-				converted.parentList[child] = static_cast<std::uint8_t>(skeleton->parentList[child]);
-				converted.tagPositions[child] = {offset.x, offset.y, offset.z};
+				converted.parentList[child] = static_cast<std::uint8_t>(i - parent_bone);
+				set_tag_position(converted, child, offset);
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.tagAngles[child] = {pack(rotation.x), pack(rotation.y), pack(rotation.z), pack(rotation.w)};
 			}
@@ -873,7 +896,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.boneNames[i + 1] = zonetool::SL_GetString(bones[i].name.data());
 				converted.parentList[i] = static_cast<std::uint8_t>(i + 1);
-				converted.tagPositions[i] = {rest.trans[0], rest.trans[1], rest.trans[2]};
+				set_tag_position(converted, i, {rest.trans[0], rest.trans[1], rest.trans[2]});
 				converted.tagAngles[i] = {pack(rest.quat[0]), pack(rest.quat[1]), pack(rest.quat[2]), pack(rest.quat[3])};
 			}
 		}
@@ -1023,7 +1046,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
 		}
 
-		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numCosmeticBones; i++)
 		{
 			if (skeleton->boneNames[i] == tag)
 			{
@@ -1416,12 +1439,22 @@ namespace zonetool::t9::converter::t7::xmodel
 			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
 		}
 
+		if (skeleton && !has_valid_parents(skeleton))
+		{
+			throw std::runtime_error(std::format("XModel \"{}\": skeleton \"{}\" has a bone that stands before its parent", xhash_name(asset->name), xhash_name(skeleton->name)));
+		}
+
 		return skeleton;
+	}
+
+	void check_skeletons(const std::vector<const XModel*>& models)
+	{
+		std::ranges::for_each(models, [](const XModel* model) { model ? find_skeleton(model) : nullptr; });
 	}
 
 	std::uint32_t count_bones(const XSkeleton* skeleton)
 	{
-		return skeleton ? skeleton->numBones + skeleton->numExtraBones : 0;
+		return skeleton ? skeleton->numBones + skeleton->numCosmeticBones : 0;
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name)

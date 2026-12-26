@@ -107,6 +107,17 @@ namespace zonetool::t9::converter::t7
 		return written.emplace(std::format("{},{}", static_cast<int>(type), name)).second;
 	}
 
+	namespace
+	{
+		std::string lost_parts;
+
+		bool is_map_part(const zonetool::t7::XAssetType type) // a zone without one of them still builds
+		{
+			return type == zonetool::t7::ASSET_TYPE_GFXWORLD || type == zonetool::t7::ASSET_TYPE_CLIPMAP || type == zonetool::t7::ASSET_TYPE_COMWORLD
+				|| type == zonetool::t7::ASSET_TYPE_GAMEWORLD || type == zonetool::t7::ASSET_TYPE_MAP_ENTS;
+		}
+	}
+
 	void write_asset(const zonetool::t7::XAssetType type, void* header, const std::string& name)
 	{
 		try
@@ -123,6 +134,7 @@ namespace zonetool::t9::converter::t7
 		catch (const std::exception& e)
 		{
 			ZONETOOL_ERROR("Failed to write %s \"%s\": %s", zonetool::t7::type_to_string(type), name.data(), e.what());
+			lost_parts += is_map_part(type) ? std::format(" {}", zonetool::t7::type_to_string(type)) : "";
 		}
 	}
 
@@ -343,6 +355,12 @@ vkRM "0.000000"
 			return;
 		}
 
+		if (!lost_parts.empty())
+		{
+			throw std::runtime_error(std::format("zone \"{}\" is not usable, not written:{}", zone_name, std::exchange(lost_parts, {})));
+		}
+
+		ZONETOOL_INFO("zone \"%s\": %zu materials share an equal one", zone_name.data(), material::count_merged());
 		std::unordered_map<std::string, std::vector<std::size_t>> by_name;
 		for (auto i = 0u; i < written_assets.size(); i++)
 		{
@@ -514,6 +532,7 @@ namespace zonetool::convert::t9_t7
 				db_enum_assets(zonetool::t9::ASSET_TYPE_XMODEL, [&](void* header) { models.push_back(static_cast<const zonetool::t9::XModel*>(header)); });
 			}
 
+			zonetool::t9::converter::t7::xmodel::check_skeletons(models);
 			zonetool::t9::converter::t7::xmodel::limit_lods(models);
 			zone_images.clear();
 			zone_models.clear();

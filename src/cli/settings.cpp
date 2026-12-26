@@ -213,6 +213,7 @@ namespace zonetool::cli
 		take_option(args, "-threads");
 		take_option(args, "-display_name");
 		take_option(args, "-look");
+		take_option(args, "-attachments");
 		take_option(args, "-reference_map");
 		result.config = config;
 

@@ -912,7 +912,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		bool is_grouped(const GfxWorld* world, const zonetool::t9::static_model_instance& instance)
 		{
-			return instance.group && !siege::find_animation(world, instance.placement);
+			return instance.group && !siege::find_animation(world, instance);
 		}
 
 		std::uint16_t get_flags(const zonetool::t9::static_model_instance& instance)
@@ -971,7 +971,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				converted.model = found->second;
-				if (const auto* animation = siege::find_animation(source, instance.placement))
+				if (const auto* animation = siege::find_animation(source, instance))
 				{
 					if (const auto name = siege::dump_model(model, animation->anim); !name.empty())
 					{

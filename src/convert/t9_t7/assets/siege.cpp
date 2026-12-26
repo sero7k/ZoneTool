@@ -73,13 +73,12 @@ namespace zonetool::t9::converter::t7::siege // skinned static models with a bak
 		}
 	}
 
-	const GfxWorldAnimation* find_animation(const GfxWorld* world, const StaticModelPlacement& placement)
+	const GfxWorldAnimation* find_animation(const GfxWorld* world, const static_model_instance& instance)
 	{
 		for (auto i = 0ull; i < world->animations.count; i++)
 		{
 			const auto* animation = world->animations.values[i];
-			if (animation && is_playable(animation->anim) && std::ranges::equal(animation->origin, placement.origin)
-				&& std::abs(animation->scale - placement.scale) < 0.001f)
+			if (animation && is_playable(animation->anim) && animation->modelIndex == instance.index)
 			{
 				return animation;
 			}

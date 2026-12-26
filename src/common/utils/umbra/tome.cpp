@@ -436,10 +436,7 @@ namespace utils::umbra
 
 		std::string command = "\"" + generator + "\" generate \"" + scene_path + "\" \"" + tome_path + "\" --log \""
 			+ log_path + "\"";
-		if (input.params.thread_count)
-		{
-			command += " --threads " + std::to_string(input.params.thread_count);
-		}
+		command += " --threads " + std::to_string(input.params.thread_count ? input.params.thread_count : flags::get_thread_count());
 		if (input.verify)
 		{
 			command += " --verify";

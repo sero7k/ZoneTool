@@ -111,6 +111,7 @@ namespace zonetool::t9::converter::t7::material
 	};
 
 	void set_reflection(const std::uint8_t* bytecode, shader_reflection reflection);
+	std::size_t count_merged();
 	void set_bo3_folder(const std::filesystem::path& folder);
 	const zonetool::t7::GfxWorld* find_stock_world();
 	void log_mismatches();
