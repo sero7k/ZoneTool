@@ -168,12 +168,147 @@ namespace zonetool::t9::converter::t7::xanim
 			};
 		}
 
-		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::span<const quaternion> bases, const std::size_t stride)
+		vector rotate(const quaternion& rotation, const vector& value)
 		{
-			for (const auto& base : bases)
+			const auto turned = multiply(multiply(rotation, {value[0], value[1], value[2], 0.0f}), {-rotation[0], -rotation[1], -rotation[2], rotation[3]});
+			return {turned[0], turned[1], turned[2]};
+		}
+
+		constexpr vector root_rest{-1.253f, 0.0f, 0.0f}; // j_mainroot of the BO3 bodies, the height does not turn
+
+		struct body_turn
+		{
+			std::size_t bone;
+			std::vector<quaternion> frames; // one for each frame, empty without a turn
+			std::vector<vector> translations;
+
+			bool turns(const std::size_t index) const
 			{
+				return !this->frames.empty() && index == this->bone;
+			}
+		};
+
+		template <std::size_t N>
+		std::vector<std::array<float, N>> sample_frames(const std::vector<std::uint32_t>& frames, const std::vector<std::array<float, N>>& values, const std::uint32_t frame_count)
+		{
+			std::vector<std::array<float, N>> samples;
+			auto next = 0u;
+			for (auto frame = 0u; frame <= frame_count; frame++)
+			{
+				while (next < frames.size() && frames[next] < frame)
+				{
+					next++;
+				}
+
+				if (!next || next == frames.size() || frames[next] == frame)
+				{
+					samples.push_back(values[std::min<std::size_t>(next, values.size() - 1)]);
+					continue;
+				}
+
+				const auto& from = values[next - 1];
+				const auto& to = values[next];
+				const auto fraction = static_cast<float>(frame - frames[next - 1]) / (frames[next] - frames[next - 1]);
+				const auto sign = N == 4 && std::inner_product(from.begin(), from.end(), to.begin(), 0.0f) < 0.0f ? -1.0f : 1.0f;
+				std::array<float, N> sample{};
+				for (auto i = 0u; i < N; i++)
+				{
+					sample[i] = from[i] + (sign * to[i] - from[i]) * fraction;
+				}
+
+				if constexpr (N == 4)
+				{
+					const auto length = std::sqrt(std::inner_product(sample.begin(), sample.end(), sample.begin(), 0.0f));
+					std::ranges::for_each(sample, [length](auto& component) { component /= length; });
+				}
+
+				samples.push_back(sample);
+			}
+
+			return samples;
+		}
+
+		frame_table get_every_frame(const std::uint32_t frame_count)
+		{
+			frame_table table{};
+			table.frames.resize(frame_count + 1);
+			std::iota(table.frames.begin(), table.frames.end(), 0u);
+			return table;
+		}
+
+		void write_turned_rotation(target_streams& out, const frame_table& table, const std::span<const std::uint16_t> data, const std::uint32_t frame_count, const body_turn& turn)
+		{
+			std::vector<quaternion> values;
+			for (const auto key : table.keys)
+			{
+				values.push_back(read_quat(data.subspan(key * 4, 4)));
+			}
+
+			write_frames(out, get_every_frame(frame_count), frame_count);
+			const auto samples = sample_frames(table.frames, values, frame_count);
+			for (auto i = 0u; i < samples.size(); i++)
+			{
+				write_quat(out.frame_shorts, multiply(turn.frames[i], samples[i]));
+			}
+		}
+
+		void write_turned_translation(target_streams& out, const std::uint32_t frame_count, const body_turn& turn)
+		{
+			std::vector<vector> values;
+			for (auto i = 0u; i <= frame_count; i++)
+			{
+				auto value = turn.translations[i];
+				std::ranges::transform(value, root_rest, value.begin(), std::plus{});
+				value = rotate(turn.frames[i], value);
+				std::ranges::transform(value, root_rest, value.begin(), std::minus{});
+				values.push_back(value);
+			}
+
+			auto mins = values.front();
+			auto maxs = values.front();
+			for (const auto& value : values)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					mins[axis] = std::min(mins[axis], value[axis]);
+					maxs[axis] = std::max(maxs[axis], value[axis]);
+				}
+			}
+
+			vector step{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				step[axis] = (maxs[axis] - mins[axis]) / 0xFFFF;
+			}
+
+			out.bytes.push_back(static_cast<std::uint8_t>(turn.bone));
+			write_frames(out, get_every_frame(frame_count), frame_count);
+			std::ranges::transform(mins, std::back_inserter(out.ints), [](const float value) { return std::bit_cast<std::int32_t>(value); });
+			std::ranges::transform(step, std::back_inserter(out.ints), [](const float value) { return std::bit_cast<std::int32_t>(value); });
+			for (const auto& value : values)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto offset = step[axis] > 0.0f ? std::lround((value[axis] - mins[axis]) / step[axis]) : 0;
+					out.frame_shorts.push_back(static_cast<std::int16_t>(static_cast<std::uint16_t>(std::clamp(offset, 0l, 0xFFFFl))));
+				}
+			}
+		}
+
+		void convert_rotations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::span<const quaternion> bases, const std::size_t stride,
+			const std::size_t first_bone, const body_turn& turn)
+		{
+			for (auto i = 0u; i < bases.size(); i++)
+			{
+				const auto& base = bases[i];
 				const auto table = read_frames(in, frame_count, frame_count);
 				const auto data = in.frame_shorts.take(table.source_count * stride);
+				if (turn.turns(first_bone + i))
+				{
+					write_turned_rotation(out, table, data, frame_count, turn);
+					continue;
+				}
+
 				write_frames(out, table, frame_count);
 				for (const auto key : table.keys)
 				{
@@ -185,14 +320,31 @@ namespace zonetool::t9::converter::t7::xanim
 
 		template <typename T>
 		void convert_translations(source_streams& in, target_streams& out, const std::uint32_t frame_count, const std::uint32_t bone_count,
-			data_stream<T>& source_frames, auto& target_frames)
+			data_stream<T>& source_frames, auto& target_frames, body_turn& turn)
 		{
 			for (auto i = 0u; i < bone_count; i++)
 			{
-				out.bytes.push_back(in.bytes.take(1)[0]);
+				const auto bone = in.bytes.take(1)[0];
 				const auto table = read_frames(in, frame_count, frame_count);
 				const auto bounds = in.ints.take(6);
 				const auto data = source_frames.take(table.source_count * 3);
+				if (turn.turns(bone))
+				{
+					std::vector<vector> values;
+					for (const auto key : table.keys)
+					{
+						auto& value = values.emplace_back();
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							value[axis] = std::bit_cast<float>(bounds[axis]) + std::bit_cast<float>(bounds[axis + 3]) * data[key * 3 + axis];
+						}
+					}
+
+					turn.translations = sample_frames(table.frames, values, frame_count);
+					continue;
+				}
+
+				out.bytes.push_back(bone);
 				write_frames(out, table, frame_count);
 				out.ints.insert(out.ints.end(), bounds.begin(), bounds.end());
 				for (const auto key : table.keys)
@@ -372,6 +524,44 @@ namespace zonetool::t9::converter::t7::xanim
 			bool has_torso;
 		};
 
+		body_turn get_turn(const XAnim* asset, const target_rig& rig)
+		{
+			body_turn turn{};
+			const auto* part = asset->deltaPart;
+			if (!part || !part->quat2 || !part->quat2->size || (part->trans && part->trans->size) || (part->quat && part->quat->size))
+			{
+				return turn;
+			}
+
+			const auto root = std::ranges::find(rig.bones, "j_mainroot");
+			const auto first = static_cast<std::size_t>(asset->boneCounts[target::NoneRotatedBoneCount] + asset->boneCounts[target::TwoDRotatedBoneCount]);
+			turn.bone = root - rig.bones.begin();
+			if (turn.bone < first || turn.bone >= first + asset->boneCounts[target::NormalRotatedBoneCount])
+			{
+				return turn;
+			}
+
+			const auto* indices = reinterpret_cast<const std::uint8_t*>(part->quat2 + 1);
+			const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
+			std::vector<std::uint32_t> frames;
+			std::vector<quaternion> values;
+			for (auto i = 0u; i <= part->quat2->size; i++)
+			{
+				const auto* data = part->quat2->u.frames[i];
+				frames.push_back(frame_count <= max_byte_frame ? indices[i] : reinterpret_cast<const std::uint16_t*>(indices)[i]);
+				values.push_back(unpack_quat2(static_cast<std::uint16_t>(data[0]) | static_cast<std::uint16_t>(data[1]) << 16));
+			}
+
+			const auto& start = values.front();
+			const quaternion back{-start[0], -start[1], -start[2], start[3]};
+			for (const auto& value : sample_frames(frames, values, frame_count))
+			{
+				turn.frames.push_back(multiply(back, value));
+			}
+
+			return turn;
+		}
+
 		target_rig get_rig(const XAnim* asset, const bool is_body)
 		{
 			target_rig rig{.asset_type = is_body ? asset->assetType : std::uint8_t{7}};
@@ -395,7 +585,7 @@ namespace zonetool::t9::converter::t7::xanim
 		bool convert(const XAnim* asset, const bool is_body)
 		{
 			const auto name = xhash_name(asset->name);
-			if (asset->streamKey || has_root_motion(asset) || !asset->numframes || !asset->framerate || asset->boneNameCount >= 0xFF)
+			if (asset->streamKey || !asset->numframes || !asset->framerate || asset->boneNameCount >= 0xFF || (has_root_motion(asset) && !is_body))
 			{
 				ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d, root motion %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr,
 					has_root_motion(asset));
@@ -407,6 +597,13 @@ namespace zonetool::t9::converter::t7::xanim
 			const auto frame_count = static_cast<std::uint32_t>(asset->numframes);
 			const auto& counts = asset->boneCounts;
 			const auto rig = get_rig(asset, is_body);
+			auto turn = get_turn(asset, rig);
+			if (has_root_motion(asset) && turn.frames.empty())
+			{
+				ZONETOOL_WARNING("XAnim \"%s\" is not converted: it moves its root", name.data());
+				return false;
+			}
+
 			auto bases = std::span(rig.bases).subspan(counts[target::NoneRotatedBoneCount]);
 			const auto take_bases = [&](const std::uint32_t count)
 			{
@@ -415,8 +612,10 @@ namespace zonetool::t9::converter::t7::xanim
 				return taken;
 			};
 
-			convert_rotations(in, out, frame_count, take_bases(counts[target::TwoDRotatedBoneCount]), 2);
-			convert_rotations(in, out, frame_count, take_bases(counts[target::NormalRotatedBoneCount]), 4);
+			convert_rotations(in, out, frame_count, take_bases(counts[target::TwoDRotatedBoneCount]), 2,
+				counts[target::NoneRotatedBoneCount], turn);
+			convert_rotations(in, out, frame_count, take_bases(counts[target::NormalRotatedBoneCount]), 4,
+				counts[target::NoneRotatedBoneCount] + counts[target::TwoDRotatedBoneCount], turn);
 			take_bases(counts[target::TwoDStaticRotatedBoneCount]);
 			for (auto i = 0u; i < counts[target::TwoDStaticRotatedBoneCount]; i++)
 			{
@@ -433,8 +632,20 @@ namespace zonetool::t9::converter::t7::xanim
 				write_quat(out.shorts, torso_rest);
 			}
 
-			convert_translations(in, out, frame_count, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes);
-			convert_translations(in, out, frame_count, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts);
+			convert_translations(in, out, frame_count, counts[target::NormalTranslatedBoneCount], in.frame_bytes, out.frame_bytes, turn);
+			const auto small_count = static_cast<std::uint16_t>(counts[target::NormalTranslatedBoneCount] - !turn.translations.empty());
+			convert_translations(in, out, frame_count, counts[target::PreciseTranslatedBoneCount], in.frame_shorts, out.frame_shorts, turn);
+			if (!turn.frames.empty() && turn.translations.empty())
+			{
+				ZONETOOL_WARNING("XAnim \"%s\" is not converted: it turns a body that does not move", name.data());
+				return false;
+			}
+
+			if (!turn.translations.empty())
+			{
+				write_turned_translation(out, frame_count, turn);
+			}
+
 			for (auto i = 0u; i < counts[target::StaticTranslatedBoneCount]; i++)
 			{
 				out.bytes.push_back(in.bytes.take(1)[0]);
@@ -464,6 +675,8 @@ namespace zonetool::t9::converter::t7::xanim
 			converted->assetType = rig.asset_type;
 			converted->numBones = static_cast<std::uint16_t>(rig.bones.size());
 			std::copy_n(counts, target::TotalBoneCount, converted->boneCount);
+			converted->boneCount[target::PreciseTranslatedBoneCount] += counts[target::NormalTranslatedBoneCount] - small_count;
+			converted->boneCount[target::NormalTranslatedBoneCount] = small_count;
 			converted->boneCount[target::NormalStaticRotatedBoneCount] += rig.has_torso;
 			converted->boneCount[target::NoneTranslatedBoneCount] += rig.has_torso;
 			converted->boneCount[target::TotalBoneCount] = converted->numBones;
