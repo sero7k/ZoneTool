@@ -4,6 +4,7 @@
 namespace zonetool::t9::converter::t7::weapon
 {
 	constexpr auto target_anim_count = 197u;
+	constexpr std::uint32_t attached_model_slots[] = {0, 1, 4}; // sight, sight in aim, clip (sub_1411D3EC0)
 
 	struct anim_slot
 	{

@@ -106,7 +106,7 @@ namespace zonetool::t9::converter::t7::attachment
 			std::fill_n(converted.attachWorldModelTags, attached_model_count, "");
 			for (auto i = 0u; i < std::size(source.attachViewModels); i++)
 			{
-				const auto slot = attached_model_count - std::size(source.attachViewModels) + i; // the clip is the last one in both games
+				const auto slot = weapon::attached_model_slots[i];
 				converted.attachViewModels[slot] = weapon::convert_model(source.attachViewModels[i].models[0], allocator);
 				converted.attachWorldModels[slot] = weapon::convert_model(source.attachWorldModels[i].models[0], allocator);
 				converted.attachViewModelTags[slot] = convert_tag(source.attachViewModelTags[i], allocator);

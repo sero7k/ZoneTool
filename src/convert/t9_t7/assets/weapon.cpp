@@ -395,7 +395,7 @@ namespace zonetool::t9::converter::t7::weapon
 			const auto convert_tag = [&](const scr_string_t tag) { return tag ? allocator.duplicate_string(xanim::get_bone_name(tag)) : ""; };
 			for (auto i = 0u; i < std::size(source.models1); i++)
 			{
-				const auto slot = attached_model_count - std::size(source.models1) + i; // the clip is the last one in both games
+				const auto slot = attached_model_slots[i];
 				converted.attachViewModels[slot] = convert_model(source.models1[i], allocator);
 				converted.attachWorldModels[slot] = convert_model(source.models2[i], allocator);
 				converted.attachViewModelTags[slot] = convert_tag(source.modelTags1[i]);
