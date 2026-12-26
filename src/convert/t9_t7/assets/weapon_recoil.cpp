@@ -141,7 +141,7 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return view_kick{};
 		}
 
-		const auto last_step = is_aimed && source.fireType == 0 ? 20 : 0;
+		const auto last_step = is_aimed && get_shot_count(source) > 1 ? 20 : 0;
 		auto best_kick = 0.0f;
 		auto best_difference = std::numeric_limits<float>::max();
 		reduction best{};
