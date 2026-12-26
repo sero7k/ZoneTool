@@ -10,6 +10,7 @@
 #include "weapon_anim.hpp"
 #include "weapon_camo.hpp"
 #include "weapon_fields.hpp"
+#include "weapon_recoil.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
 
@@ -253,6 +254,23 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipViewKickMinMagnitude = source.hipViewKickMinMagnitude;
 			converted.adsViewKickCenterSpeed = source.adsViewKickCenterSpeed;
 			converted.hipViewKickCenterSpeed = source.hipViewKickCenterSpeed;
+			if (const auto kick = weapon_recoil::convert(source, source.adsViewKickCenterSpeed, 1.0f))
+			{
+				def.adsViewKickPitchMin = kick->pitch_min;
+				def.adsViewKickPitchMax = kick->pitch_max;
+				def.adsViewKickYawMin = kick->yaw_min;
+				def.adsViewKickYawMax = kick->yaw_max;
+				def.adsViewKickMinMagnitude = 0.0f;
+			}
+
+			if (const auto kick = weapon_recoil::convert(source, source.hipViewKickCenterSpeed, std::max(source.hipKickScale, 1.0f)))
+			{
+				def.hipViewKickPitchMin = kick->pitch_min;
+				def.hipViewKickPitchMax = kick->pitch_max;
+				def.hipViewKickYawMin = kick->yaw_min;
+				def.hipViewKickYawMax = kick->yaw_max;
+				def.hipViewKickMinMagnitude = 0.0f;
+			}
 		}
 
 		target::TracerDef* convert_tracer(const Tracer* const* source, utils::memory::allocator& allocator)

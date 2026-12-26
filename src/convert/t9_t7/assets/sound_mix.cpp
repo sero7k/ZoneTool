@@ -107,16 +107,16 @@ namespace zonetool::t9::converter::t7::sound_mix
 			}
 		}
 
-		float get_group_scale(const std::string_view group, const bool automatic) // median BO3 / T9 volume of the samples that both games have
+		float get_group_scale(const std::string_view group) // median BO3 / T9 volume of the samples that both games have
 		{
-			if (group == "grp_weapon" || group == "grp_wpn_lfe") // median level of the mixed shot layers
+			if (group == "grp_weapon" || group == "grp_wpn_lfe") // mixed shot layers of automatic weapons, the others keep their distance to them
 			{
-				return automatic ? 0.05f : 0.2f;
+				return 0.05f;
 			}
 
 			if (group == "grp_weapon_3p")
 			{
-				return automatic ? 0.1f : 0.2f;
+				return 0.1f;
 			}
 
 			if (group == "grp_weapon_decay_3p")
@@ -326,7 +326,7 @@ namespace zonetool::t9::converter::t7::sound_mix
 		alias.duckGroup = find_row(globals->duckGroups, globals->duckGroupCount, duck, get_duck_group(duck));
 		alias.bus = convert_bus(info->bus);
 
-		const auto scale = get_group_scale(globals->groups[alias.volumeGroup].name, alias.loopAssetId != 0);
+		const auto scale = get_group_scale(globals->groups[alias.volumeGroup].name);
 		alias.flags = convert_flags(info->flags, looping);
 		alias.curveFlags = convert_curves(info->curveFlags, *source, *globals);
 		alias.reverbSend = info->reverbSend;

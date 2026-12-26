@@ -5071,7 +5071,21 @@ namespace zonetool::t9
 		char __pad32[0x4];
 		std::uint64_t entryCount;
 		WeaponTunablesEntry* entries;
-		char __pad2[0xB8];
+		char __pad2[0x50];
+		std::int32_t firstRepeatedKick; // from 1
+		std::int32_t lastRepeatedKick;
+		char __pad40[0x4];
+		float hipKickScale;
+		char __pad41[0x4];
+		float kickScale;
+		float kickYawScale;
+		float kickPitchScale;
+		float kickTimeScale; // of the fire time
+		char __pad42[0x10];
+		float kickReturnSpeed;
+		float kickReturnAccel;
+		float kickReturnJerk;
+		char __pad43[0x28];
 		std::int32_t weapClass;
 		char __pad3[0x4];
 		std::int32_t fireType;
@@ -5206,7 +5220,9 @@ namespace zonetool::t9
 		bool silenced;
 		char __pad31[0x67];
 		bool hasThirdFlash; // effects0 slots 2 and 5 (0x7FF6E1A75340)
-		char __pad39[0x76];
+		char __pad39[0x51];
+		bool hasKickList; // the min and max view kick are not read then (0x7FF6E394D740)
+		char __pad44[0x24];
 	};
 
 	assert_sizeof(WeaponTunables, 0x1418);
