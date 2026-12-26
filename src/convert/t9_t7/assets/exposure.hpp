@@ -23,7 +23,6 @@ namespace zonetool::t9::converter::t7::exposure
 
 	inline constexpr auto cube_size = 32u;
 
-	void change_sky(light_cube& map_cube, const std::function<float(const std::array<float, 3>&, float)>& change); // light by its direction over the horizon
 	float measure_horizon(const light_cube& cube);
 	std::uint64_t get_cell_count(const std::array<float, 3>& mins, const std::array<float, 3>& maxs);
 	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
