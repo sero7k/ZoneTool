@@ -533,6 +533,231 @@ std::unordered_set<std::string> dumped_images;
 
 			dump_header("images\\" + name + ".h1Image", &image);
 		}
+
+		using mip_levels = std::map<std::size_t, DirectX::ScratchImage, std::greater<>>;
+
+		template <typename Callback>
+		bool for_each_level(const std::string& pixels, const DXGI_FORMAT format, std::size_t width, std::size_t height, const Callback& callback)
+		{
+			auto offset = 0ull;
+			while (offset < pixels.size())
+			{
+				std::size_t row_pitch{};
+				std::size_t slice_pitch{};
+				if (FAILED(DirectX::ComputePitch(format, width, height, row_pitch, slice_pitch)) || offset + slice_pitch > pixels.size())
+				{
+					return false;
+				}
+
+				const DirectX::Image source{width, height, format, row_pitch, slice_pitch,
+					reinterpret_cast<std::uint8_t*>(const_cast<char*>(pixels.data() + offset))};
+
+				DirectX::ScratchImage rgba;
+				if (FAILED(DirectX::Decompress(source, DXGI_FORMAT_R8G8B8A8_UNORM, rgba)) || !callback(rgba))
+				{
+					return false;
+				}
+
+				offset += slice_pitch;
+				width = std::max(1ull, width / 2);
+				height = std::max(1ull, height / 2);
+			}
+
+			return true;
+		}
+
+		template <typename Callback>
+		bool for_each_stream(GfxImage* asset, const Callback& callback)
+		{
+			if (!is_streamed(asset))
+			{
+				return asset->pixelData && callback(0u, std::string(reinterpret_cast<const char*>(asset->pixelData), asset->dataLen1), asset->width, asset->height);
+			}
+
+			const auto keys = get_image_stream_keys(asset);
+			for (auto i = 0u; i < keys.size() && i < std::size(asset->streams); i++)
+			{
+				if (!asset->streams[i].width)
+				{
+					continue;
+				}
+
+				const auto pixels = read_image_stream(keys[i]);
+				if (!pixels || !callback(i, *pixels, asset->streams[i].width, asset->streams[i].height))
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
+		std::optional<mip_levels> read_mip_levels(GfxImage* asset)
+		{
+			mip_levels result;
+			const auto format = convert_format(asset->imageFormat);
+			const auto complete = for_each_stream(asset, [&](const std::uint32_t, const std::string& pixels, const std::size_t width, const std::size_t height)
+			{
+				return for_each_level(pixels, format, width, height, [&](DirectX::ScratchImage& level)
+				{
+					result.emplace(level.GetMetadata().width, std::move(level));
+					return true;
+				});
+			});
+
+			return complete && !result.empty() ? std::make_optional(std::move(result)) : std::nullopt;
+		}
+
+		std::optional<DirectX::ScratchImage> level_of_size(const mip_levels& levels, const std::size_t width, const std::size_t height)
+		{
+			const auto* source = levels.begin()->second.GetImage(0, 0, 0);
+			for (const auto& [level_width, level] : levels)
+			{
+				if (level_width >= width)
+				{
+					source = level.GetImage(0, 0, 0);
+				}
+			}
+
+			DirectX::ScratchImage result;
+			const auto hr = source->width == width && source->height == height
+				? result.InitializeFromImage(*source)
+				: DirectX::Resize(*source, width, height, DirectX::TEX_FILTER_LINEAR, result);
+			return SUCCEEDED(hr) ? std::make_optional(std::move(result)) : std::nullopt;
+		}
+
+		float srgb_to_linear(const float value)
+		{
+			return value <= 0.04045f ? value / 12.92f : std::pow((value + 0.055f) / 1.055f, 2.4f);
+		}
+
+		float linear_to_srgb(const float value)
+		{
+			return value <= 0.0031308f ? value * 12.92f : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
+		}
+
+		std::uint8_t to_byte(const float value)
+		{
+			return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255.0f + 0.5f);
+		}
+
+		// S2 lit model shaders take the color as reflection on metal, H1 has a specular color of its own
+		void split_metal(const DirectX::Image& color, const DirectX::Image& specular)
+		{
+			for (auto y = 0u; y < color.height; y++)
+			{
+				for (auto x = 0u; x < color.width; x++)
+				{
+					auto* color_pixel = color.pixels + y * color.rowPitch + x * 4;
+					auto* specular_pixel = specular.pixels + y * specular.rowPitch + x * 4;
+					const auto level = specular_pixel[0] / 255.0f * (specular_pixel[0] / 255.0f);
+					const auto occlusion = specular_pixel[1] / 255.0f;
+					const auto metal = std::clamp((level - 0.1f) * 1.111111f, 0.0f, 1.0f);
+					specular_pixel[3] = specular_pixel[2];
+					for (auto channel = 0; channel < 3; channel++)
+					{
+						const auto base = srgb_to_linear(color_pixel[channel] / 255.0f);
+						specular_pixel[channel] = to_byte(std::sqrt(metal * base + std::min(level, 0.1f)) * occlusion);
+						color_pixel[channel] = to_byte(linear_to_srgb(base * (1.0f - metal)));
+					}
+				}
+			}
+		}
+
+		bool dump_metal_image(GfxImage* asset, const std::string& image_name, const mip_levels& colors, const mip_levels& speculars, const bool specular)
+		{
+			auto image = convert(asset);
+			image.name = image_name.data();
+			const auto& own = specular ? speculars : colors;
+			const auto opaque = !specular && own.begin()->second.IsAlphaAllOpaque();
+			image.imageFormat = opaque ? DXGI_FORMAT_BC1_UNORM : DXGI_FORMAT_BC3_UNORM;
+
+			auto total = 0u;
+			std::string resident;
+			const auto name = clean_name(image_name);
+			const auto complete = for_each_stream(asset, [&](const std::uint32_t index, const std::string& pixels, const std::size_t width, const std::size_t height)
+			{
+				std::string output;
+				const auto converted = for_each_level(pixels, convert_format(asset->imageFormat), width, height, [&](DirectX::ScratchImage& level)
+				{
+					const auto& size = level.GetMetadata();
+					auto partner = level_of_size(specular ? colors : speculars, size.width, size.height);
+					if (!partner)
+					{
+						return false;
+					}
+
+					const auto& own_level = *level.GetImage(0, 0, 0);
+					split_metal(specular ? *partner->GetImage(0, 0, 0) : own_level, specular ? own_level : *partner->GetImage(0, 0, 0));
+
+					DirectX::ScratchImage compressed;
+					if (FAILED(DirectX::Compress(own_level, image.imageFormat, DirectX::TEX_COMPRESS_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, compressed)))
+					{
+						return false;
+					}
+
+					output.append(reinterpret_cast<const char*>(compressed.GetPixels()), compressed.GetPixelsSize());
+					return true;
+				});
+
+				total += static_cast<unsigned int>(output.size());
+				if (!image.streamed)
+				{
+					resident = std::move(output);
+					return converted;
+				}
+
+				image.streams[index].levelCountAndSize.pixelSize = static_cast<int>(total);
+				return converted && utils::io::write_file(std::format("{}streamed_images\\{}_stream{}.pixels", filesystem::get_dump_path(), name, index), output, false);
+			});
+
+			if (!complete)
+			{
+				return false;
+			}
+
+			image.dataLen2 = total;
+			if (!image.streamed)
+			{
+				image.dataLen1 = total;
+				image.pixelData = reinterpret_cast<unsigned char*>(resident.data());
+			}
+
+			dump_header((image.streamed ? "streamed_images\\" : "images\\") + name + ".h1Image", &image);
+			dumped_images.insert(image_name);
+			add_csv_row("image", image_name);
+			return true;
+		}
+	}
+
+	std::optional<metal_images> dump_metal_images(GfxImage* color, GfxImage* specular)
+	{
+		if (!color || !specular || !is_packed_specular(specular) || !DirectX::IsCompressed(convert_format(color->imageFormat)))
+		{
+			return {};
+		}
+
+		static std::unordered_map<std::string, std::optional<metal_images>> pairs;
+		const auto key = color->name + "|"s + specular->name;
+		if (const auto found = pairs.find(key); found != pairs.end())
+		{
+			return found->second;
+		}
+
+		auto& result = pairs[key];
+		const auto id = std::format("{:08x}", static_cast<std::uint32_t>(std::hash<std::string>{}(key)));
+		const metal_images names{"s2m_" + id + "_c", "s2m_" + id + "_s"};
+		const auto colors = read_mip_levels(color);
+		const auto speculars = read_mip_levels(specular);
+		if (!colors || !speculars || !dump_metal_image(color, names.color, *colors, *speculars, false)
+			|| !dump_metal_image(specular, names.specular, *colors, *speculars, true))
+		{
+			ZONETOOL_WARNING("Metal of \"%s\" and \"%s\" is not converted", color->name, specular->name);
+			return {};
+		}
+
+		result = names;
+		return result;
 	}
 
 	void dump(GfxImage* asset)
