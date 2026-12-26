@@ -2434,7 +2434,8 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
-		const std::string emissive = sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
+		const auto is_dusty_laser = sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
+		const std::string emissive = is_dusty_laser ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
 			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
