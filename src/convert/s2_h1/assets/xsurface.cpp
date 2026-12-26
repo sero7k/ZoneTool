@@ -12,6 +12,7 @@ namespace zonetool::s2::converter::h1::xsurface
 		constexpr std::uint32_t h1_bone_offset_scale = 64;
 
 		std::unordered_set<std::string> dumped_surfs;
+		std::unordered_map<std::string, zonetool::h1::lens_opening> lens_openings;
 
 		std::optional<vertex_streams> map_vertex_streams(const XSurface* surface, const std::string& data, const std::size_t alignment,
 			const bool uv2_after_skin, std::size_t& offset)
@@ -471,32 +472,9 @@ namespace zonetool::s2::converter::h1::xsurface
 			return true;
 		}
 
-		float distance_to_origin(const std::array<float, 2>& a, const std::array<float, 2>& b)
-		{
-			const float edge[2]{b[0] - a[0], b[1] - a[1]};
-			const auto length = edge[0] * edge[0] + edge[1] * edge[1];
-			const auto t = length > 0.0f ? std::clamp(-(a[0] * edge[0] + a[1] * edge[1]) / length, 0.0f, 1.0f) : 0.0f;
-			return std::hypot(a[0] + edge[0] * t, a[1] + edge[1] * t);
-		}
-
-		bool contains_origin(const std::array<std::array<float, 2>, 3>& points)
-		{
-			auto positive = 0;
-			for (auto i = 0; i < 3; i++)
-			{
-				const auto& a = points[i];
-				const auto& b = points[(i + 1) % 3];
-				positive += a[0] * b[1] - a[1] * b[0] > 0.0f ? 1 : 0;
-			}
-
-			return positive == 0 || positive == 3;
-		}
-
 		// S2 draws the scene in the lens, H1 looks through the model
 		void open_tubes(zonetool::h1::XModelSurfs* asset, const aiming_scope& scope)
 		{
-			constexpr auto eye_distance = 4.0f;
-
 			const auto& lens = asset->surfs[scope.lens];
 			std::array mins{FLT_MAX, FLT_MAX, FLT_MAX};
 			std::array maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
@@ -509,7 +487,9 @@ namespace zonetool::s2::converter::h1::xsurface
 				}
 			}
 
-			const auto radius = (maxs[1] - mins[1] + maxs[2] - mins[2]) * 0.25f;
+			const zonetool::h1::lens_opening opening{{maxs[0], (mins[1] + maxs[1]) * 0.5f, (mins[2] + maxs[2]) * 0.5f},
+				(maxs[1] - mins[1] + maxs[2] - mins[2]) * 0.25f};
+			lens_openings[asset->name] = opening;
 			for (const auto index : scope.tubes)
 			{
 				auto& tube = asset->surfs[index];
@@ -517,19 +497,8 @@ namespace zonetool::s2::converter::h1::xsurface
 				auto removed = 0;
 				for (auto i = 0; i < tube.triCount; i++)
 				{
-					auto in_front = false;
-					std::array<std::array<float, 2>, 3> seen{};
-					for (auto corner = 0; corner < 3; corner++)
-					{
-						const auto* position = tube.verts0.packedVerts0[faces[i][corner]].xyz;
-						const auto depth = std::max(position[0] - maxs[0], 0.0f);
-						const auto scale = eye_distance / (eye_distance + depth);
-						in_front |= depth > 0.0f;
-						seen[corner] = {(position[1] - (mins[1] + maxs[1]) * 0.5f) * scale, (position[2] - (mins[2] + maxs[2]) * 0.5f) * scale};
-					}
-
-					const auto distance = std::min({distance_to_origin(seen[0], seen[1]), distance_to_origin(seen[1], seen[2]), distance_to_origin(seen[2], seen[0])});
-					if (in_front && (distance < radius || contains_origin(seen)))
+					const auto* verts = tube.verts0.packedVerts0;
+					if (opening.shows({verts[faces[i][0]].xyz, verts[faces[i][1]].xyz, verts[faces[i][2]].xyz}))
 					{
 						faces[i] = {faces[i][0], faces[i][0], faces[i][0]};
 						removed++;
@@ -581,6 +550,12 @@ namespace zonetool::s2::converter::h1::xsurface
 			zonetool::h1::xsurface::dump(converted);
 			dumped_surfs.insert(asset->name);
 		}
+	}
+
+	std::optional<zonetool::h1::lens_opening> find_lens_opening(const std::string& name)
+	{
+		const auto found = lens_openings.find(name);
+		return found == lens_openings.end() ? std::nullopt : std::make_optional(found->second);
 	}
 
 	bool is_dumped(const std::string& name)

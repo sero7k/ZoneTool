@@ -3,6 +3,14 @@
 
 namespace zonetool::h1
 {
+	struct lens_opening
+	{
+		std::array<float, 3> center;
+		float radius;
+
+		bool shows(const std::array<const float*, 3>& corners) const;
+	};
+
 	class xsurface : public asset_interface
 	{
 	private:

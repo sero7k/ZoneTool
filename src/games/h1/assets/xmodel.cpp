@@ -304,6 +304,20 @@ namespace zonetool::h1
 			}
 		}
 
+		std::optional<lens_opening> opening;
+		auto opening_bone = -1;
+		if (data.contains("sight_opening"))
+		{
+			const auto values = data["sight_opening"].get<std::array<float, 4>>();
+			opening = lens_opening{{values[0], values[1], values[2]}, values[3]};
+			added_bone entry{};
+			entry.angle = {0, 0, 0, std::numeric_limits<short>::max()};
+			added.emplace_back(entry);
+			opening_bone = static_cast<int>(bone_names.size());
+			bone_names.emplace_back("tag_scope_ads_off"); // hidden while aiming (0x1400D3B40)
+			poses.emplace_back(poses.front());
+		}
+
 		const auto bone_count = bone_names.size();
 		if (bone_count > 128)
 		{
@@ -519,6 +533,40 @@ namespace zonetool::h1
 					materials.emplace_back(part->materialHandles[part->lodInfo[part_lod].surfIndex + s]);
 					inv_radius.emplace_back(part->invHighMipRadius ? part->invHighMipRadius[part->lodInfo[part_lod].surfIndex + s] : 0);
 				}
+			}
+
+			const auto whole_count = opening ? surfs.size() : 0u;
+			const auto first_material = materials.size() - surfs.size();
+			for (auto i = 0u; i < whole_count; i++)
+			{
+				auto seen = surfs[i];
+				auto kept = surfs[i];
+				seen.triIndices = mem->allocate<Face>(seen.triCount);
+				kept.triIndices = mem->allocate<Face>(kept.triCount);
+				auto seen_count = 0;
+				for (auto t = 0; t < kept.triCount; t++)
+				{
+					const auto* corners = reinterpret_cast<const std::uint16_t*>(&surfs[i].triIndices[t]);
+					const auto* verts = surfs[i].verts0.packedVerts0;
+					const auto shown = opening->shows({verts[corners[0]].xyz, verts[corners[1]].xyz, verts[corners[2]].xyz});
+					std::memcpy(shown ? &seen.triIndices[t] : &kept.triIndices[t], corners, sizeof(Face));
+					seen_count += shown ? 1 : 0;
+				}
+
+				if (!seen_count)
+				{
+					continue;
+				}
+
+				seen.triIndices2 = mem->allocate<Face>(seen.triCount);
+				kept.triIndices2 = mem->allocate<Face>(kept.triCount);
+				std::memcpy(seen.triIndices2, seen.triIndices, sizeof(Face) * seen.triCount);
+				std::memcpy(kept.triIndices2, kept.triIndices, sizeof(Face) * kept.triCount);
+				add_bone_to_part_bits(seen.partBits, opening_bone);
+				surfs[i] = kept;
+				surfs.emplace_back(seen);
+				materials.emplace_back(materials[first_material + i]);
+				inv_radius.emplace_back(inv_radius[first_material + i]);
 			}
 
 			auto* merged = mem->allocate<XModelSurfs>();

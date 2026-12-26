@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "weapon_models.hpp"
 #include "xmodel.hpp"
+#include "xsurface.hpp"
 
 #include <s2/assets/weapon.hpp>
 
@@ -10,6 +11,8 @@ namespace zonetool::s2::converter::h1::weapon_models
 {
 	namespace
 	{
+		std::unordered_map<std::string, ordered_json> composites;
+
 		// the scope of a sniper rifle stays an attachment, so that iron sights or another scope can take its place
 		bool is_built_in(const WeaponCompleteDef* asset, const unsigned char index)
 		{
@@ -256,6 +259,7 @@ namespace zonetool::s2::converter::h1::weapon_models
 			data["parts"] = part_names;
 			write_file("xmodel\\"s + name + ".composite.json", data.dump(4));
 			add_csv_row("xmodel", name);
+			composites[name] = data;
 
 			auto* result = allocator.allocate<zonetool::h1::XModel>();
 			result->name = allocator.duplicate_string(name);
@@ -325,6 +329,30 @@ namespace zonetool::s2::converter::h1::weapon_models
 		{
 			weapon->worldModel[0] = build_composite(asset->worldModel[0], attachment_models(attachments, false), allocator);
 		}
+	}
+
+	std::optional<std::string> open_behind_lens(const WeaponCompleteDef* source, const WeaponAttachment* scope, utils::memory::allocator& allocator)
+	{
+		auto* sight = scope->viewModels ? scope->viewModels[0] : nullptr;
+		if (!sight || !sight->base || !sight->base->lodInfo[0].modelSurfs || !source->gunModel || !source->gunModel[0])
+		{
+			return {};
+		}
+
+		xmodel::reference(sight);
+		const auto opening = xsurface::find_lens_opening(sight->base->lodInfo[0].modelSurfs->name);
+		const auto* gun = build_composite(source->gunModel[0], attachment_models(default_attachments(source), true), allocator);
+		if (!opening || !gun || !gun->name || !composites.contains(gun->name))
+		{
+			return {};
+		}
+
+		auto data = composites[gun->name];
+		data["sight_opening"] = {opening->center[0], opening->center[1], opening->center[2], opening->radius};
+		const auto name = gun->name + "_"s + scope->szInternalName;
+		write_file("xmodel\\"s + name + ".composite.json", data.dump(4));
+		add_csv_row("xmodel", name);
+		return name;
 	}
 
 	zonetool::h1::XModel* convert_model(XModel* model, utils::memory::allocator& allocator)
