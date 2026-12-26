@@ -10,25 +10,15 @@ namespace zonetool::s2::converter::h1::weapon_models
 {
 	namespace
 	{
-		constexpr auto sniper_overlay = "scope_overlay_h2_milldot";
-
-		std::vector<const WeaponAttachment*> default_attachments(const WeaponCompleteDef* asset)
+		// the scope of a sniper rifle stays an attachment, so that iron sights or another scope can take its place
+		bool is_built_in(const WeaponCompleteDef* asset, const unsigned char index)
 		{
-			std::vector<const WeaponAttachment*> result;
-			if (!asset->attachments)
+			if (!index || index > asset->numAttachments || !asset->attachments || !asset->attachments[index - 1])
 			{
-				return result;
+				return false;
 			}
 
-			for (const auto index : asset->defaultAttachments)
-			{
-				if (index > 0 && index <= asset->numAttachments && asset->attachments[index - 1])
-				{
-					result.emplace_back(asset->attachments[index - 1]);
-				}
-			}
-
-			return result;
+			return asset->weapClass != WEAPCLASS_SNIPER || asset->attachments[index - 1]->type != ATTACHMENT_SCOPE;
 		}
 
 		std::unordered_set<unsigned char> default_attachment_indices(const WeaponCompleteDef* asset)
@@ -36,9 +26,23 @@ namespace zonetool::s2::converter::h1::weapon_models
 			std::unordered_set<unsigned char> result;
 			for (const auto index : asset->defaultAttachments)
 			{
-				if (index > 0 && index <= asset->numAttachments)
+				if (is_built_in(asset, index))
 				{
 					result.insert(index);
+				}
+			}
+
+			return result;
+		}
+
+		std::vector<const WeaponAttachment*> default_attachments(const WeaponCompleteDef* asset)
+		{
+			std::vector<const WeaponAttachment*> result;
+			for (const auto index : asset->defaultAttachments)
+			{
+				if (is_built_in(asset, index))
+				{
+					result.emplace_back(asset->attachments[index - 1]);
 				}
 			}
 
@@ -272,25 +276,6 @@ namespace zonetool::s2::converter::h1::weapon_models
 
 			return result;
 		}
-
-		void set_sniper_overlay(zonetool::h1::WeaponDef* weapon, utils::memory::allocator& allocator)
-		{
-			auto* material = allocator.allocate<zonetool::h1::Material>();
-			material->name = sniper_overlay;
-			weapon->overlay.shader = material;
-			weapon->overlay.shaderLowRes = material;
-			weapon->overlay.reticle = zonetool::h1::WEAPOVERLAYRETICLE_CROSSHAIR;
-			weapon->overlay.width = 480.0f;
-			weapon->overlay.height = 480.0f;
-			weapon->overlay.widthSplitscreen = 700.0f;
-			weapon->overlay.heightSplitscreen = 700.0f;
-			weapon->adsHideWeapon = true;
-			weapon->adsHideHands = true;
-			weapon->usesSniperScope = true;
-			weapon->adsSceneBlur = false;
-			weapon->adsSceneBlurStrength = 0.0f;
-			weapon->reticleViewModels = nullptr;
-		}
 	}
 
 	WeaponCompleteDef* apply_default_attachments(const WeaponCompleteDef* asset, utils::memory::allocator& allocator)
@@ -339,11 +324,6 @@ namespace zonetool::s2::converter::h1::weapon_models
 		if (asset->worldModel && asset->worldModel[0])
 		{
 			weapon->worldModel[0] = build_composite(asset->worldModel[0], attachment_models(attachments, false), allocator);
-		}
-
-		if (asset->usesSniperScope)
-		{
-			set_sniper_overlay(weapon, allocator);
 		}
 	}
 

@@ -987,7 +987,7 @@ namespace zonetool::s2::converter::h1::weapon
 			}
 
 			const std::string_view name = attachment->szInternalName;
-			if (attachment->riotShield || attachment->tacticalKnife || name.starts_with("akimbo") || name.starts_with("bayonet")
+			if (attachment->riotShield || attachment->tacticalKnife || name.starts_with("akimbo")
 				|| name.starts_with("grenade_launcher") || name.starts_with("shield") || name.ends_with("_zm")
 				|| name == "zk_alt" || name == "m30_rifle")
 			{
@@ -1257,7 +1257,7 @@ namespace zonetool::s2::converter::h1::weapon
 			}
 
 			const auto defaults = weapon_models::default_indices(source);
-			std::unordered_map<unsigned char, unsigned char> h1_index;
+			std::unordered_map<unsigned char, std::string> names;
 			std::vector<zonetool::h1::WeaponAttachment*> attachments;
 			for (auto i = 1; i <= source->numAttachments && attachments.size() < 255; i++)
 			{
@@ -1273,12 +1273,20 @@ namespace zonetool::s2::converter::h1::weapon
 				auto* stub = allocator.allocate<zonetool::h1::WeaponAttachment>();
 				stub->szInternalName = allocator.duplicate_string(name);
 				attachments.emplace_back(stub);
-				h1_index[static_cast<unsigned char>(i)] = static_cast<unsigned char>(attachments.size());
+				names.emplace(static_cast<unsigned char>(i), name);
 			}
 
 			if (attachments.empty())
 			{
 				return;
+			}
+
+			const auto by_name = [](const auto* attachment) { return std::string_view(attachment->szInternalName); };
+			std::ranges::sort(attachments, {}, by_name); // the order in a class name
+			std::unordered_map<unsigned char, unsigned char> h1_index;
+			for (const auto& [index, name] : names)
+			{
+				h1_index[index] = static_cast<unsigned char>(std::ranges::find(attachments, name, by_name) - attachments.begin() + 1);
 			}
 
 			weapon->numAttachments = static_cast<unsigned char>(attachments.size());
