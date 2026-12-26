@@ -9,6 +9,8 @@
 #include "material.hpp"
 #include "xmodel.hpp"
 
+#include <numeric>
+
 namespace zonetool::t9::converter::t7::fx
 {
 	namespace
@@ -616,37 +618,35 @@ namespace zonetool::t9::converter::t7::fx
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
 		}
 
-		bool dump_effect(const FxEffectDef* asset, const std::string& name, const std::uint32_t flare = 0)
+		bool dump_effect(const std::vector<const FxEffectDef*>& assets, const std::string& name, const std::uint32_t flare = 0)
 		{
 			utils::memory::allocator allocator;
 			std::vector<target::FxElemDef> elems;
 			std::array<short, 3> counts{};
 			auto skipped = 0;
 			std::map<int, int> skipped_types;
-			auto index = 0u;
 			for (auto group = 0; group < 3; group++)
 			{
-				for (auto i = 0; i < asset->elemDefCounts[group]; i++, index++)
+				for (const auto* asset : assets)
 				{
-					if (!asset->elemDefs)
+					const auto first = std::accumulate(asset->elemDefCounts, asset->elemDefCounts + group, 0);
+					for (auto i = first; asset->elemDefs && i < first + asset->elemDefCounts[group]; i++)
 					{
-						continue;
-					}
-
-					if (auto elem = convert_elem(asset->elemDefs[index], allocator))
-					{
-						if (flare && elem->elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+						if (auto elem = convert_elem(asset->elemDefs[i], allocator))
 						{
-							set_flare_source(*elem, flare);
-						}
+							if (flare && elem->elemType == target::FX_ELEM_TYPE_LENS_FLARE)
+							{
+								set_flare_source(*elem, flare);
+							}
 
-						elems.emplace_back(*elem);
-						counts[group]++;
-					}
-					else
-					{
-						skipped++;
-						skipped_types[asset->elemDefs[index].elemType]++;
+							elems.emplace_back(*elem);
+							counts[group]++;
+						}
+						else
+						{
+							skipped++;
+							skipped_types[asset->elemDefs[i].elemType]++;
+						}
 					}
 				}
 			}
@@ -755,13 +755,42 @@ namespace zonetool::t9::converter::t7::fx
 
 		const auto name = xhash_name(asset->name);
 		converted.emplace(asset, std::string{});
-		if (!dump_effect(asset, name))
+		if (!dump_effect({asset}, name))
 		{
 			return {};
 		}
 
 		converted[asset] = name;
 		return name;
+	}
+
+	std::string dump_combined(const std::vector<const FxEffectDef*>& sources)
+	{
+		std::vector<const FxEffectDef*> assets;
+		std::string names;
+		for (const auto* source : sources)
+		{
+			if (const auto* asset = resolve(ASSET_TYPE_FX, source))
+			{
+				assets.emplace_back(asset);
+				names += xhash_name(asset->name);
+			}
+		}
+
+		if (assets.size() < 2)
+		{
+			return assets.empty() ? std::string{} : dump(assets[0]);
+		}
+
+		static std::map<std::string, std::string> combined;
+		const auto [found, is_new] = combined.emplace(names, std::string{});
+		if (is_new)
+		{
+			const auto name = std::format("combined_{:016x}", xhash(names).value);
+			found->second = dump_effect(assets, name) ? name : std::string{};
+		}
+
+		return found->second;
 	}
 
 	std::string dump_rattle(const DynModel* source, const std::uint32_t index) // TODO: T9 picks one of the effects at each explosion, BO3 has one for each point
@@ -805,7 +834,7 @@ namespace zonetool::t9::converter::t7::fx
 			if (effect && has_lens_flare(effect))
 			{
 				name += std::format("_flare{}", ++flares);
-				name = dump_effect(effect, name, flares) ? name : std::string{};
+				name = dump_effect({effect}, name, flares) ? name : std::string{};
 			}
 			else
 			{

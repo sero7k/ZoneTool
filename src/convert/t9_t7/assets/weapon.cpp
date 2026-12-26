@@ -300,8 +300,8 @@ namespace zonetool::t9::converter::t7::weapon
 			def.gunModel = convert_model(source.models0[0], allocator);
 			def.worldModel = convert_model(source.models3[0], allocator);
 			def.worldClipModel = convert_model(source.models3[3], allocator);
-			def.viewFlashEffect = convert_effect(source.effects0[0], allocator);
-			def.worldFlashEffect = convert_effect(source.effects0[3], allocator);
+			def.viewFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_VIEW_GAS], source.effects0[WEAPON_EFFECT_VIEW_UNKNOWN2], source.effects0[WEAPON_EFFECT_VIEW_SMOKE]}, allocator);
+			def.worldFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_WORLD_GAS], source.effects0[WEAPON_EFFECT_WORLD_UNKNOWN5], source.effects0[WEAPON_EFFECT_WORLD_SMOKE]}, allocator);
 			def.viewShellEjectEffect = convert_effect(source.effects2[0], allocator);
 			def.worldShellEjectEffect = convert_effect(source.effects2[1], allocator);
 			def.viewLastShotEjectEffect = convert_effect(source.effects2[2], allocator);
@@ -509,6 +509,19 @@ namespace zonetool::t9::converter::t7::weapon
 		return reference;
 	}
 
+	target::FxEffectDef* convert_flash(const std::vector<const FxEffectDef*>& sources, utils::memory::allocator& allocator)
+	{
+		const auto name = fx::dump_combined(sources);
+		if (name.empty())
+		{
+			return nullptr;
+		}
+
+		auto* reference = allocator.allocate<target::FxEffectDef>();
+		reference->name = allocator.duplicate_string(name);
+		return reference;
+	}
+
 	target::scr_string_t* convert_hide_tags(const scr_string_t* source, utils::memory::allocator& allocator)
 	{
 		auto* tags = allocator.allocate_array<target::scr_string_t>(target_hide_tag_count);
@@ -564,7 +577,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 	namespace
 	{
-		void dump_inspect(const target::WeaponVariantDef& gun, const std::vector<const XAnim*>& anims, const std::vector<attachment::used_attachment>& attachments,
+		void dump_inspect(const Weapon& source, const target::WeaponVariantDef& gun, const std::vector<const XAnim*>& anims, const std::vector<attachment::used_attachment>& attachments,
 			const weapon_anim::view_rigs& rigs, target::WeaponAttachmentUnique* neutral, utils::memory::allocator& allocator)
 		{
 			const auto* anim = anims[inspect_anim];
@@ -587,7 +600,7 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.anims = convert_anims(anims, rigs, true, allocator);
 			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
 			converted.attachmentUniques[0] = neutral;
-			attachment::convert(attachments, rigs, true, converted, allocator);
+			attachment::convert(source, attachments, rigs, true, converted, allocator);
 			write_asset(target::ASSET_TYPE_WEAPON, &converted, converted.name);
 			add_run_time_asset(target::BGCACHE_WEAPON, converted.name);
 			ZONETOOL_INFO("weapon \"%s\": inspect %d ms", converted.name, time);
@@ -678,7 +691,7 @@ namespace zonetool::t9::converter::t7::weapon
 		converted->anims = convert_anims(anims, *rigs, false, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);
 		auto* neutral_unique = converted->attachmentUniques[0];
-		attachment::convert(attachments, *rigs, false, *converted, allocator);
+		attachment::convert(*asset, attachments, *rigs, false, *converted, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{
 			def->holdFireTime = 0;
@@ -698,7 +711,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 		write_asset(target::ASSET_TYPE_WEAPON, converted, target_name);
 		add_run_time_asset(target::BGCACHE_WEAPON, target_name);
-		dump_inspect(*converted, anims, attachments, *rigs, neutral_unique, allocator);
+		dump_inspect(*asset, *converted, anims, attachments, *rigs, neutral_unique, allocator);
 		ZONETOOL_INFO("weapon \"%s\": class %d, fire type %d, damage %d to %d, clip %d, fire time %d ms, missing numbers from %zu stock weapons", target_name.data(),
 			def->weaponClass, def->fireType, def->damage, def->minDamage, converted->clipSize, def->fireTime, stock.size());
 		return tunables->healTime ? script::dump_healing(name, tunables->healTime) : std::string{};

@@ -146,7 +146,32 @@ namespace zonetool::t9::converter::t7::attachment
 			std::uint32_t effects;
 		};
 
-		attachment_overrides find_overrides(const AttachmentUnique& source, const AttachmentUnique* base)
+		bool is_suppressor(const attachment_slot& slot)
+		{
+			return slot.name == "suppressed"sv;
+		}
+
+		void convert_flash(const Weapon& weapon, const AttachmentUnique& source, const attachment_slot& slot, target::WeaponAttachmentUnique& converted, utils::memory::allocator& allocator)
+		{
+			const auto convert = [&](const std::uint32_t weapon_gas, const std::uint32_t gas) // the order of the three slots is the same in both views
+			{
+				const auto* smoke = source.effects0[gas + 1] ? source.effects0[gas + 1] : weapon.effects0[weapon_gas + 1];
+				const auto* first = source.effects0[gas] ? source.effects0[gas] : weapon.effects0[weapon_gas];
+				return weapon::convert_flash({is_suppressor(slot) ? nullptr : first, weapon.effects0[weapon_gas + 2], smoke}, allocator); // sub_7FF6DD0737A0
+			};
+
+			if (converted.effectOverrides & target::ATTACHMENT_EFFECT_VIEW_FLASH)
+			{
+				converted.viewFlashEffect = convert(WEAPON_EFFECT_VIEW_GAS, ATTACHMENT_UNIQUE_EFFECT_VIEW_GAS);
+			}
+
+			if (converted.effectOverrides & target::ATTACHMENT_EFFECT_WORLD_FLASH)
+			{
+				converted.worldFlashEffect = convert(WEAPON_EFFECT_WORLD_GAS, ATTACHMENT_UNIQUE_EFFECT_WORLD_GAS);
+			}
+		}
+
+		attachment_overrides find_overrides(const AttachmentUnique& source, const attachment_slot& slot, const AttachmentUnique* base)
 		{
 			attachment_overrides overrides{};
 			for (const auto& field : sound_fields)
@@ -158,8 +183,16 @@ namespace zonetool::t9::converter::t7::attachment
 				}
 			}
 
-			overrides.effects |= source.effects0[0] ? target::ATTACHMENT_EFFECT_VIEW_FLASH : 0;
-			overrides.effects |= source.effects0[2] ? target::ATTACHMENT_EFFECT_WORLD_FLASH : 0;
+			if (is_suppressor(slot) || source.effects0[ATTACHMENT_UNIQUE_EFFECT_VIEW_GAS] || source.effects0[ATTACHMENT_UNIQUE_EFFECT_VIEW_SMOKE])
+			{
+				overrides.effects |= target::ATTACHMENT_EFFECT_VIEW_FLASH;
+			}
+
+			if (is_suppressor(slot) || source.effects0[ATTACHMENT_UNIQUE_EFFECT_WORLD_GAS] || source.effects0[ATTACHMENT_UNIQUE_EFFECT_WORLD_SMOKE])
+			{
+				overrides.effects |= target::ATTACHMENT_EFFECT_WORLD_FLASH;
+			}
+
 			return overrides;
 		}
 
@@ -344,7 +377,7 @@ namespace zonetool::t9::converter::t7::attachment
 			}
 		}
 
-		target::WeaponAttachmentUnique* convert_unique(const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
+		target::WeaponAttachmentUnique* convert_unique(const Weapon& weapon, const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
 			const attachment_overrides& overrides, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachmentUnique>();
@@ -360,8 +393,13 @@ namespace zonetool::t9::converter::t7::attachment
 			convert_attached_models(source, *converted, allocator);
 			convert_sounds(source, *converted, allocator);
 			convert_left_hand(source, *converted);
-			converted->viewFlashEffect = weapon::convert_effect(source.effects0[0], allocator);
-			converted->worldFlashEffect = weapon::convert_effect(source.effects0[2], allocator);
+			converted->viewFlashEffect = nullptr;
+			converted->worldFlashEffect = nullptr;
+			if (slot.target)
+			{
+				convert_flash(weapon, source, slot, *converted, allocator);
+			}
+
 			converted->adsDofStart = source.adsDofStart;
 			converted->adsDofEnd = source.adsDofEnd;
 			converted->camo = weapon_camo::convert(source.camo, allocator);
@@ -418,7 +456,7 @@ namespace zonetool::t9::converter::t7::attachment
 		return models;
 	}
 
-	void convert(const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, const bool inspect, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+	void convert(const Weapon& weapon, const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, const bool inspect, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 	{
 		const auto* neutral_unique = converted.attachmentUniques[0];
 		const auto* neutral = material::find_stock_asset<target::WeaponAttachment>(target::ASSET_TYPE_ATTACHMENT, xhash(neutral_attachment));
@@ -433,7 +471,7 @@ namespace zonetool::t9::converter::t7::attachment
 		attachment_overrides all{}; // the base attachment has the bits of all
 		for (const auto& used : attachments)
 		{
-			const auto overrides = find_overrides(*used.unique, base_unique);
+			const auto overrides = find_overrides(*used.unique, *used.slot, base_unique);
 			all.sounds |= overrides.sounds;
 			all.effects |= overrides.effects;
 		}
@@ -444,7 +482,7 @@ namespace zonetool::t9::converter::t7::attachment
 			if (attachment)
 			{
 				converted.attachments[slot->target] = attachment;
-				converted.attachmentUniques[slot->target] = convert_unique(*unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, base_unique) : all, converted.baseName, rigs, inspect, allocator);
+				converted.attachmentUniques[slot->target] = convert_unique(weapon, *unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, *slot, base_unique) : all, converted.baseName, rigs, inspect, allocator);
 			}
 		}
 

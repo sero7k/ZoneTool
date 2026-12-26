@@ -15,6 +15,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 	zonetool::t7::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator);
 	zonetool::t7::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator);
+	zonetool::t7::FxEffectDef* convert_flash(const std::vector<const FxEffectDef*>& sources, utils::memory::allocator& allocator);
 	zonetool::t7::scr_string_t* convert_hide_tags(const scr_string_t* source, utils::memory::allocator& allocator);
 	std::vector<const XAnim*> find_anims(const XAnim* const* source);
 	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, bool inspect, utils::memory::allocator& allocator);

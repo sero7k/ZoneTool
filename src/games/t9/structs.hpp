@@ -5701,6 +5701,24 @@ namespace zonetool::t9
 
 	assert_sizeof(AttachmentUniqueView, 0x110);
 
+	enum WeaponEffect // sub_7FF6DD320F70 plays all three of a view at each shot
+	{
+		WEAPON_EFFECT_VIEW_GAS = 0,
+		WEAPON_EFFECT_VIEW_SMOKE = 1,
+		WEAPON_EFFECT_VIEW_UNKNOWN2 = 2,
+		WEAPON_EFFECT_WORLD_GAS = 3,
+		WEAPON_EFFECT_WORLD_SMOKE = 4,
+		WEAPON_EFFECT_WORLD_UNKNOWN5 = 5,
+	};
+
+	enum AttachmentUniqueEffect
+	{
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_GAS = 0,
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_SMOKE = 1,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_GAS = 2,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_SMOKE = 3,
+	};
+
 	struct AttachmentUnique
 	{
 		XHash name;

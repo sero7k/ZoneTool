@@ -20,6 +20,6 @@ namespace zonetool::t9::converter::t7::attachment
 
 	std::vector<used_attachment> find_used(const Weapon& source);
 	std::vector<const XModel*> find_view_models(const std::vector<used_attachment>& attachments);
-	void convert(const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, bool inspect, zonetool::t7::WeaponVariantDef& converted,
+	void convert(const Weapon& weapon, const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, bool inspect, zonetool::t7::WeaponVariantDef& converted,
 		utils::memory::allocator& allocator);
 }

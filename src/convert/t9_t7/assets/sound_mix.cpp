@@ -177,7 +177,7 @@ namespace zonetool::t9::converter::t7::sound_mix
 
 		std::optional<target::SndAliasContext> convert_context(const SndAliasContext& source)
 		{
-			static constexpr XHash under_over_context{0x0C1A08E51BE2EA76ull}; // the values of water, BO3 has no second one
+			static constexpr XHash water_global{0x0C1A08E51BE2EA76ull};
 			const auto* source_globals = find_source_globals();
 			const auto* globals = find_target_globals();
 			if (!source_globals || !globals || source.type > source_globals->contextCount)
@@ -189,7 +189,7 @@ namespace zonetool::t9::converter::t7::sound_mix
 			for (auto i = 0u; i < globals->contextCount; i++)
 			{
 				const auto& candidate = globals->contexts[i];
-				if (!is_same_name(xhash(candidate.name), context.name) && !(is_same_name(context.name, under_over_context) && candidate.name == "water"sv))
+				if (!is_same_name(xhash(candidate.name), context.name) && !(is_same_name(context.name, water_global) && candidate.name == "water"sv))
 				{
 					continue;
 				}
