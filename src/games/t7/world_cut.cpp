@@ -86,7 +86,90 @@ namespace zonetool::t7::world_cut
 			std::array<plane, 4> planes_{};
 		};
 
-		std::vector<bool> cut_surfaces(GfxWorld* world, const visibility& eye)
+		bool has_plain_vertex_layout(const GfxWorld* world)
+		{
+			return std::all_of(world->dpvs.surfaces, world->dpvs.surfaces + world->surfaceCount, [](const GfxSurface& surface)
+			{
+				return surface.tris.vertexDataOffset0 == surface.tris.firstVertex * 12 && surface.tris.vertexDataOffset1 == surface.tris.firstVertex * 20;
+			});
+		}
+
+		void cut_geometry(GfxWorld* world, const std::vector<bool>& seen, const std::vector<unsigned int>& stand_ins, utils::memory::allocator& allocator)
+		{
+			auto& draw = world->draw;
+			if (!has_plain_vertex_layout(world))
+			{
+				ZONETOOL_WARNING("cut: the vertices of this world have a different layout, all geometry stays");
+				return;
+			}
+
+			std::map<int, int> vertex_counts;
+			for (auto i = 0; i < world->surfaceCount; i++)
+			{
+				const auto& tris = world->dpvs.surfaces[i].tris;
+				if (seen[i] || stand_ins[i] == static_cast<unsigned int>(i))
+				{
+					auto& count = vertex_counts[tris.firstVertex];
+					count = std::max<int>(count, tris.vertexCount);
+				}
+			}
+
+			std::string positions;
+			std::string attributes;
+			std::map<int, int> new_bases;
+			for (const auto& [base, count] : vertex_counts)
+			{
+				new_bases[base] = static_cast<int>(positions.size() / 12);
+				positions.append(reinterpret_cast<const char*>(draw.vd0.data) + base * 12ll, count * 12ll);
+				attributes.append(reinterpret_cast<const char*>(draw.vd1.data) + base * 20ll, count * 20ll);
+			}
+
+			std::vector<r_index_t> indices;
+			for (auto i = 0; i < world->surfaceCount; i++)
+			{
+				auto& tris = world->dpvs.surfaces[i].tris;
+				if (!seen[i] && stand_ins[i] != static_cast<unsigned int>(i))
+				{
+					continue;
+				}
+
+				const auto* source = draw.indices + tris.baseIndex;
+				tris.baseIndex = static_cast<int>(indices.size());
+				indices.insert(indices.end(), source, source + tris.triCount * 3);
+				tris.firstVertex = new_bases.at(tris.firstVertex);
+				tris.vertexDataOffset0 = tris.firstVertex * 12;
+				tris.vertexDataOffset1 = tris.firstVertex * 20;
+			}
+
+			for (auto i = 0; i < world->surfaceCount; i++)
+			{
+				if (!seen[i] && stand_ins[i] != static_cast<unsigned int>(i))
+				{
+					auto& tris = world->dpvs.surfaces[i].tris;
+					const auto& source = world->dpvs.surfaces[stand_ins[i]].tris;
+					tris.firstVertex = source.firstVertex;
+					tris.vertexDataOffset0 = source.vertexDataOffset0;
+					tris.vertexDataOffset1 = source.vertexDataOffset1;
+					tris.vertexCount = source.vertexCount;
+					tris.triCount = source.triCount;
+					tris.baseIndex = source.baseIndex;
+				}
+			}
+
+			ZONETOOL_INFO("cut: vertices %u -> %zu, indices %d -> %zu", draw.vertexCount, positions.size() / 12, draw.indexCount, indices.size());
+			draw.vertexCount = static_cast<unsigned int>(positions.size() / 12);
+			draw.vertexDataSize0 = static_cast<unsigned int>(positions.size());
+			draw.vertexDataSize1 = static_cast<unsigned int>(attributes.size());
+			draw.indexCount = static_cast<int>(indices.size());
+			draw.vd0.data = allocator.allocate_array<byte>(positions.size());
+			draw.vd1.data = allocator.allocate_array<byte>(attributes.size());
+			draw.indices = allocator.allocate_array<r_index_t>(indices.size());
+			std::memcpy(draw.vd0.data, positions.data(), positions.size());
+			std::memcpy(draw.vd1.data, attributes.data(), attributes.size());
+			std::memcpy(draw.indices, indices.data(), indices.size() * sizeof(r_index_t));
+		}
+
+		std::vector<bool> cut_surfaces(GfxWorld* world, const visibility& eye, utils::memory::allocator& allocator)
 		{
 			auto& dpvs = world->dpvs;
 			std::vector<bool> seen(world->surfaceCount);
@@ -97,6 +180,7 @@ namespace zonetool::t7::world_cut
 
 			const std::array<unsigned int, 5> list_ends{dpvs.gbufferSurfsEnd, dpvs.gbufferDecalSurfsEnd, dpvs.litForwardSurfsEnd,
 				dpvs.litTransSurfsEnd, static_cast<unsigned int>(world->surfaceCount)};
+			std::vector<unsigned int> stand_ins(world->surfaceCount);
 			auto begin = 0u;
 			for (const auto end : list_ends)
 			{
@@ -109,6 +193,7 @@ namespace zonetool::t7::world_cut
 				stand_in = stand_in < end ? stand_in : begin;
 				for (auto i = begin; i < end; i++)
 				{
+					stand_ins[i] = stand_in;
 					if (!seen[i])
 					{
 						dpvs.surfaces[i].material = dpvs.surfaces[stand_in].material;
@@ -122,6 +207,7 @@ namespace zonetool::t7::world_cut
 				begin = std::max(begin, end);
 			}
 
+			cut_geometry(world, seen, stand_ins, allocator);
 			return seen;
 		}
 
@@ -227,10 +313,10 @@ namespace zonetool::t7::world_cut
 		return camera;
 	}
 
-	void cut(GfxWorld* world, const view& camera)
+	void cut(GfxWorld* world, const view& camera, utils::memory::allocator& allocator)
 	{
 		const visibility eye(camera);
-		const auto surfaces = cut_surfaces(world, eye);
+		const auto surfaces = cut_surfaces(world, eye, allocator);
 		const auto models = cut_models(world, eye);
 		cut_decals(world, eye);
 		cut_material_memory(world);
