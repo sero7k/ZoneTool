@@ -321,6 +321,14 @@ namespace zonetool::t7
 					for_each_patch(triangle{ ab, bc, ca }, area * 0.25, light, reach, visit);
 				}
 
+				std::uint64_t mix(std::uint64_t value) // splitmix64
+				{
+					value += 0x9E3779B97F4A7C15ull;
+					value = (value ^ (value >> 30)) * 0xBF58476D1CE4E5B9ull;
+					value = (value ^ (value >> 27)) * 0x94D049BB133111EBull;
+					return value ^ (value >> 31);
+				}
+
 				vec3 random_point_in(const bo3_light& light, std::mt19937& random)
 				{
 					const auto cut_off = static_cast<double>(light.config->cut_off);
@@ -591,31 +599,41 @@ namespace zonetool::t7
 				return level > 0.0 && casts_shadows(config) && shadowed(blockers, light, light.apex, near_plane_of(light), s) ? 0.0 : level;
 			}
 
-			void sample_pool::add(const sample& s, std::mt19937& random)
+			void sample_pool::add(const sample& s, const std::uint64_t key)
 			{
 				this->area += s.area;
-				this->seen++;
-				if (this->samples.size() < pool_size)
+				if (this->samples.size() == pool_size)
 				{
-					this->samples.push_back(s);
+					if (key >= this->samples.front().first)
+					{
+						return;
+					}
+
+					std::ranges::pop_heap(this->samples, {}, &std::pair<std::uint64_t, sample>::first);
+					this->samples.pop_back();
 				}
-				else if (const auto slot = random() % this->seen; slot < pool_size)
-				{
-					this->samples[slot] = s;
-				}
+
+				this->samples.emplace_back(key, s);
+				std::ranges::push_heap(this->samples, {}, &std::pair<std::uint64_t, sample>::first);
 			}
 
-			void sample_pool::restore_area()
+			std::vector<sample> sample_pool::take()
 			{
+				std::ranges::sort_heap(this->samples, {}, &std::pair<std::uint64_t, sample>::first);
 				auto kept = 0.0;
-				for (const auto& s : this->samples)
+				std::vector<sample> result;
+				for (const auto& [key, s] : this->samples)
 				{
 					kept += s.area;
+					result.push_back(s);
 				}
-				for (auto& s : this->samples)
+
+				for (auto& s : result)
 				{
 					s.area *= this->area / kept;
 				}
+
+				return result;
 			}
 
 			fitter::fitter(const GfxWorld* world, const std::vector<const GfxConfig_Light*>& lights)
@@ -727,10 +745,10 @@ namespace zonetool::t7
 			std::vector<sample> fitter::sample_surfaces(const bo3_light& light, const double brightness) const
 			{
 				const auto reach = reach_of(light);
-				std::mt19937 random(1);
 				sample_pool lit, dark;
-				for (const auto& surface : receivers_)
+				for (auto index = std::uint64_t{}; index < receivers_.size(); index++)
 				{
+					const auto& surface = receivers_[index];
 					if (!near_sphere(surface.mins, surface.maxs, light.origin, reach))
 					{
 						continue;
@@ -751,28 +769,27 @@ namespace zonetool::t7
 						sample s{};
 						s.normal = add({}, back, -1.0 / size);
 						s.two_sided = surface.two_sided;
+						auto patch = mix(mix(index) + i);
 						for_each_patch(corners, size * 0.5, light, reach, [&](const vec3& center, const double area)
 						{
+							patch = mix(patch);
 							const auto level = bo3_level(light, center, s.normal, s.two_sided);
 							s.position = center;
 							s.area = area;
 							s.target = level * brightness;
 							if (level > 0.01)
 							{
-								lit.add(s, random);
+								lit.add(s, patch);
 							}
 							else if (level > 0.0 || !light.spot || in_widest_cone(light, center))
 							{
-								dark.add(s, random);
+								dark.add(s, patch);
 							}
 						});
 					}
 				}
-				lit.restore_area();
-				dark.restore_area();
-
-				auto samples = std::move(lit.samples);
-				samples.insert(samples.end(), dark.samples.begin(), dark.samples.end());
+				auto samples = lit.take();
+				std::ranges::copy(dark.take(), std::back_inserter(samples));
 				this->apply_shadows(light, samples);
 				return samples;
 			}

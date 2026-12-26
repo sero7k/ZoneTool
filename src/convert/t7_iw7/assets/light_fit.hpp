@@ -71,12 +71,11 @@ namespace zonetool::t7
 
 			struct sample_pool
 			{
-				std::vector<sample> samples;
+				std::vector<std::pair<std::uint64_t, sample>> samples; // the smallest keys, largest first
 				double area = 0.0;
-				std::uint64_t seen = 0;
 
-				void add(const sample& s, std::mt19937& random);
-				void restore_area();
+				void add(const sample& s, std::uint64_t key);
+				std::vector<sample> take();
 			};
 
 			struct lit_region
