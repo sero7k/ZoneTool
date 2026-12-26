@@ -1287,7 +1287,7 @@ namespace zonetool::s2::converter::h1::weapon
 			{
 				zonetool::h1::WAField model{};
 				model.type = zonetool::h1::WAFIELD_TYPE_MODEL;
-				model.code = zonetool::h1::FIELD_OP_NUMBER_SET;
+				model.code = zonetool::h1::FIELD_OP_STRING_SET;
 				model.parm.string = allocator.duplicate_string(*gun);
 				fields.emplace_back(*zonetool::h1::weapon_field_offset("gunModel"), model);
 			}
