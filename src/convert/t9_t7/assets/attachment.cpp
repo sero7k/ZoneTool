@@ -304,6 +304,12 @@ namespace zonetool::t9::converter::t7::attachment
 			return &converted;
 		}
 
+		float get_center_speed_scale(const Attachment& source) // TODO: the sideways kick, BO3 has one scale for both axes
+		{
+			const auto kick = (source.kickScale > 0.0f ? source.kickScale : 1.0f) * (source.kickPitchScale > 0.0f ? source.kickPitchScale : 1.0f);
+			return 1.0f / kick;
+		}
+
 		target::WeaponAttachment* convert_tunables(const Attachment& source, const attachment_slot& slot, const target::WeaponAttachment& neutral, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachment>();
@@ -332,6 +338,7 @@ namespace zonetool::t9::converter::t7::attachment
 				converted->adsZoom3_fStop = source.adsZoom3_fStop;
 			}
 
+			converted->adsViewKickCenterSpeedScale = get_center_speed_scale(source);
 			converted->silenced = source.silenced;
 			converted->dualMag = source.dualMag;
 			converted->laserSight = source.laserSight;

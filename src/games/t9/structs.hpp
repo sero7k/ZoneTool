@@ -5634,7 +5634,11 @@ namespace zonetool::t9
 		char __pad314[0x48];
 		float adsMoveSpeedScale;
 		float adsFiringSpeedScale;
-		char __pad38C[0x70];
+		char __pad38C[0x8];
+		float kickScale; // 0 is not set
+		float kickYawScale;
+		float kickPitchScale;
+		char __pad3A0[0x5C];
 		float hipSpreadMinScale;
 		float hipSpreadMaxScale;
 		char __pad3EC[0x58];

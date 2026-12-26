@@ -63,7 +63,13 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 				const angles next{view[0] + (kick[0] - view[0] * back) * step, view[1] + (kick[1] - view[1] * back) * step};
 				const auto is_over = view[0] * next[0] + view[1] * next[1] < 0.0f;
 				view = is_over ? angles{} : next;
-				kick = is_over || (i % shot_steps + 1) * step >= kick_time ? angles{} : angles{kick[0] - slowing[0] * step, kick[1] - slowing[1] * step};
+				kick = {kick[0] - slowing[0] * step, kick[1] - slowing[1] * step};
+				if (is_over || (i % shot_steps + 1) * step >= kick_time)
+				{
+					kick = {};
+					slowing = {};
+				}
+
 				climb = std::max(climb, view[0]);
 			}
 
