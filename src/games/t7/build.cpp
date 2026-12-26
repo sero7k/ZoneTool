@@ -2,6 +2,7 @@
 #include "t7.hpp"
 #include "zone/loader.hpp"
 #include "xpak.hpp"
+#include "world_cut.hpp"
 
 #include <game.hpp>
 #include <formats/csv.hpp>
@@ -23,6 +24,8 @@ namespace zonetool::t7
 			std::string template_zone;
 			std::vector<const char*> depends;
 			std::vector<XAsset> assets;
+			std::string level_name;
+			std::string cut_view;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
 			std::unordered_set<const void*> inserted;
@@ -218,6 +221,14 @@ namespace zonetool::t7
 				{
 					context.template_zone = argument;
 				}
+				else if (command == "level_name")
+				{
+					context.level_name = argument;
+				}
+				else if (command == "cut_world")
+				{
+					context.cut_view = argument;
+				}
 				else if (command == "depend")
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
@@ -317,6 +328,24 @@ namespace zonetool::t7
 			list.assetCount = static_cast<std::int32_t>(context.assets.size());
 			list.assets = context.assets.empty() ? nullptr : context.assets.data();
 			write_asset_list(writer, list);
+		}
+
+		void change_world(build_context& context)
+		{
+			const auto* name = context.allocator.duplicate_string(context.level_name);
+			const auto* base_name = context.allocator.duplicate_string(std::filesystem::path(context.level_name).stem().string());
+			for (const auto& asset : context.assets)
+			{
+				if (!context.cut_view.empty() && asset.type == ASSET_TYPE_GFXWORLD)
+				{
+					world_cut::cut(static_cast<GfxWorld*>(asset.header), world_cut::parse_view(context.cut_view));
+				}
+
+				if (!context.level_name.empty())
+				{
+					world_cut::rename_level(asset, name, base_name);
+				}
+			}
 		}
 
 		std::string get_stream_path(const std::uint64_t key)
@@ -419,6 +448,7 @@ namespace zonetool::t7
 		parse_csv(context, name);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
+		change_world(context);
 		collect_inserted(context);
 
 		const auto& format = definition().format;
