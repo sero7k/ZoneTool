@@ -727,6 +727,11 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	namespace
 	{
+		void set_tag_position(target::XModel& converted, const std::uint32_t child, const DirectX::XMFLOAT3& offset)
+		{
+			std::memcpy(reinterpret_cast<float*>(converted.tagPositions) + child * 3ull, &offset, sizeof(offset)); // packed, not one per XModelTagPos
+		}
+
 		void convert_skeleton(const XSkeleton* skeleton, target::XModel& converted, utils::memory::allocator& allocator)
 		{
 			const auto bone_count = count_bones(skeleton);
@@ -758,7 +763,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), inverse));
 
 				converted.parentList[child] = static_cast<std::uint8_t>(i - parent_bone);
-				converted.tagPositions[child] = {offset.x, offset.y, offset.z};
+				set_tag_position(converted, child, offset);
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.tagAngles[child] = {pack(rotation.x), pack(rotation.y), pack(rotation.z), pack(rotation.w)};
 			}
@@ -784,7 +789,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.boneNames[i + 1] = zonetool::SL_GetString(bones[i].name.data());
 				converted.parentList[i] = static_cast<std::uint8_t>(i + 1);
-				converted.tagPositions[i] = {rest.trans[0], rest.trans[1], rest.trans[2]};
+				set_tag_position(converted, i, {rest.trans[0], rest.trans[1], rest.trans[2]});
 				converted.tagAngles[i] = {pack(rest.quat[0]), pack(rest.quat[1]), pack(rest.quat[2]), pack(rest.quat[3])};
 			}
 		}
