@@ -176,6 +176,11 @@ namespace zonetool::t9::converter::t7::material
 
 		bool has_swapped_color_and_normal(const Material* asset);
 
+		bool is_reticle(const Material* asset)
+		{
+			return find_texture(asset, TEXTURE_SLOT_RETICLE_COLOR_MAP) && find_texture(asset, TEXTURE_SLOT_RETICLE_DETAIL_MAP);
+		}
+
 		const MaterialTechniqueSet* resolve_techset(const Material* asset)
 		{
 			if (!asset->techniqueSet)
@@ -759,6 +764,11 @@ namespace zonetool::t9::converter::t7::material
 		std::string get_donor_techset(const std::string_view kind, const Material* asset, const world_list list) // TODO: stock BO3 techsets, convert natively
 		{
 			load_donors();
+			if (kind == "mc/" && is_reticle(asset))
+			{
+				return "mc/reticle_dynamic#e6142445";
+			}
+
 			switch (list)
 			{
 			case world_list::decal:
@@ -942,6 +952,20 @@ namespace zonetool::t9::converter::t7::material
 			return values;
 		}
 
+		std::vector<float> convert_reticle_color(const Material* asset, const std::optional<material_instance>& instance, const std::string& name) // T9 squares and saturates it (PS of techset 4b9a760f47836d0b)
+		{
+			const auto color = find_constant_value<std::array<float, 3>>(asset, instance, name);
+			if (!color)
+			{
+				return {};
+			}
+
+			const auto multiplier = find_constant_value<float>(asset, instance, name + "_Multiplier").value_or(1.0f);
+			std::vector<float> converted(color->begin(), color->end());
+			std::ranges::transform(converted, converted.begin(), [multiplier](const float value) { return std::min(value * multiplier * value * multiplier, 1.0f); });
+			return converted;
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
@@ -964,6 +988,21 @@ namespace zonetool::t9::converter::t7::material
 			{
 				const auto adjust = find_constant_value<std::array<float, 3>>(asset, instance, "normalAdjustAndPerceptualRoughness");
 				return adjust ? std::vector{(*adjust)[0], (*adjust)[1], image::roughness_to_gloss((*adjust)[2]) / 17.0f} : std::vector<float>{};
+			}
+
+			if (field.name == "Reticle_Color" || field.name == "Glow_Color")
+			{
+				return convert_reticle_color(asset, instance, field.name);
+			}
+
+			if (field.name == "Color_Map_Noise") // BO3 darkens with it, T9 brightens
+			{
+				return {0.0f};
+			}
+
+			if (const auto falloff = field.name == "Glow_Falloff" ? find_constant_value<float>(asset, instance, field.name) : std::nullopt)
+			{
+				return {*falloff * 2.0f};
 			}
 
 			if (field.name == "backsideGlossScale")
