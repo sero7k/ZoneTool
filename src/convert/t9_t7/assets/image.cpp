@@ -94,11 +94,12 @@ namespace zonetool::t9::converter::t7::image
 
 		std::unordered_map<std::string, bool> converted_images;
 		std::unordered_map<std::string, float> peaks;
+		std::unordered_set<std::string> whole_images;
 		std::unordered_map<std::string, std::optional<leaf_scatter>> leaf_scatters;
 
 		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
 		{
-			return fingerprint{}.add_value(cache_revision::t9_t7_image).add_value(get_max_image_size()).add(name).add_value(semantic).value();
+			return fingerprint{}.add_value(cache_revision::t9_t7_image).add_value(get_max_image_size()).add(name).add_value(semantic).add_value(whole_images.contains(name)).value();
 		}
 
 		const GfxImage* resolve(const GfxImage* asset)
@@ -172,6 +173,21 @@ namespace zonetool::t9::converter::t7::image
 
 			DirectX::ScratchImage texels;
 			return SUCCEEDED(decode_surface(*loaded->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)) ? std::optional(std::move(texels)) : std::nullopt;
+		}
+
+		std::optional<DirectX::ScratchImage> decode_light(const GfxImage* asset) // HDR pictures are BT.2020, T9 converts only the others (PS 1d64c07657aee4b6)
+		{
+			auto texels = decode_float(asset);
+			auto* values = texels ? reinterpret_cast<float*>(texels->GetPixels()) : nullptr;
+			for (auto i = 0ull; values && i < texels->GetPixelsSize() / sizeof(float); i += 4)
+			{
+				const std::array<float, 3> light{values[i], values[i + 1], values[i + 2]};
+				values[i] = std::max(1.6605f * light[0] - 0.5876f * light[1] - 0.0728f * light[2], 0.0f);
+				values[i + 1] = std::max(-0.1246f * light[0] + 1.1329f * light[1] - 0.0083f * light[2], 0.0f);
+				values[i + 2] = std::max(-0.0182f * light[0] - 0.1006f * light[1] + 1.1187f * light[2], 0.0f);
+			}
+
+			return texels;
 		}
 
 		void copy_opacity_levels(const DirectX::ScratchImage& mips, const GfxImage* opacity, const std::size_t channel, const float scale) // T9 keeps thin leaves in its small levels
@@ -465,7 +481,7 @@ namespace zonetool::t9::converter::t7::image
 			return convert(name, &texels, semantic, allocator);
 		}
 
-		const auto stream = should_stream(metadata);
+		const auto stream = should_stream(metadata) && !whole_images.contains(name);
 		const auto pixels = stream ? std::string() : copy_levels(*image);
 
 		auto* converted = allocator.allocate<zonetool::t7::GfxImage>();
@@ -975,11 +991,16 @@ namespace zonetool::t9::converter::t7::image
 		return DirectX::FormatDataType(format) == DirectX::FORMAT_TYPE_FLOAT;
 	}
 
+	void keep_whole(const std::string& name) // a flash is gone before its picture is streamed in, no stock effect picture is streamed
+	{
+		whole_images.insert(name);
+	}
+
 	float get_peak(const GfxImage* asset)
 	{
 		asset = resolve(asset);
 		const auto [entry, added] = peaks.try_emplace(xhash_name(asset->name), 1.0f);
-		if (const auto texels = added ? decode_float(asset) : std::nullopt)
+		if (const auto texels = added ? decode_light(asset) : std::nullopt)
 		{
 			const auto* values = reinterpret_cast<const float*>(texels->GetPixels());
 			for (auto i = 0ull; i < texels->GetPixelsSize() / sizeof(float); i++)
@@ -991,11 +1012,16 @@ namespace zonetool::t9::converter::t7::image
 		return entry->second;
 	}
 
-	std::optional<std::string> dump_packed_glow(const GfxImage* glow, const GfxImage* opacity, const float peak, const zonetool::t7::GfxImageSemantic semantic) // PS of techset 7ba89833f6fb0c97
+	std::optional<std::string> dump_packed_glow(const GfxImage* glow, const GfxImage* opacity, const float peak, const zonetool::t7::GfxImageSemantic semantic, const bool whole) // PS of techset 7ba89833f6fb0c97
 	{
 		glow = resolve(glow);
 		opacity = resolve(opacity);
 		const auto name = std::format("{}_e{:08x}", xhash_name(glow->name), hash_name(std::format("{}{}", xhash_name(opacity->name), peak)));
+		if (whole)
+		{
+			keep_whole(name);
+		}
+
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
 			return known->second ? std::optional(name) : std::nullopt;
@@ -1008,7 +1034,7 @@ namespace zonetool::t9::converter::t7::image
 			return name;
 		}
 
-		const auto glow_texels = decode_float(glow);
+		const auto glow_texels = decode_light(glow);
 		const auto* opacity_texels = decode_rgba8(opacity);
 		if (!glow_texels || !opacity_texels)
 		{
@@ -1047,13 +1073,18 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
-		const float peak, const zonetool::t7::GfxImageSemantic semantic) // TODO: light on a bright albedo ramp
+		const float peak, const zonetool::t7::GfxImageSemantic semantic, const bool whole) // TODO: light on a bright albedo ramp
 	{
 		map = resolve(map);
 		albedo = resolve(albedo);
 		emissive = resolve(emissive);
 		const auto key = std::format("{}{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale, peak);
 		const auto name = std::format("{}_r{:08x}", xhash_name(map->name), hash_name(key));
+		if (whole)
+		{
+			keep_whole(name);
+		}
+
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
 			return known->second ? std::optional(name) : std::nullopt;
@@ -1068,7 +1099,7 @@ namespace zonetool::t9::converter::t7::image
 
 		const auto* map_texels = decode_rgba8(map);
 		const auto* albedo_texels = decode_rgba8(albedo);
-		const auto emissive_texels = decode_float(emissive);
+		const auto emissive_texels = decode_light(emissive);
 		if (!map_texels || !albedo_texels || !emissive_texels)
 		{
 			return {};

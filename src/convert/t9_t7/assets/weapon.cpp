@@ -520,7 +520,7 @@ namespace zonetool::t9::converter::t7::weapon
 	target::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator)
 	{
 		const auto* loaded = source ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(source->name))) : nullptr;
-		const auto name = loaded ? fx::dump(loaded) : std::string{};
+		const auto name = loaded ? fx::dump_weapon(loaded) : std::string{};
 		if (name.empty())
 		{
 			return nullptr;

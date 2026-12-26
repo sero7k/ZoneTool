@@ -67,6 +67,7 @@ namespace zonetool::t9::converter::t7::material
 		float hdr_scale;
 		effect_shape shape;
 		float peak = 1.0f;
+		bool whole_pictures = false;
 	};
 
 	struct color_tint

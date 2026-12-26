@@ -2481,17 +2481,25 @@ namespace zonetool::t9::converter::t7::material
 	{
 		const auto* asset = resolve(source);
 		const auto settings = get_effect_settings(asset);
+		for (auto i = 0; sprite.whole_pictures && i < asset->textureCount; i++)
+		{
+			if (asset->textureTable[i].image)
+			{
+				image::keep_whole(xhash_name(asset->textureTable[i].image->name));
+			}
+		}
+
 		std::string glow;
 		if (settings.has_ramp)
 		{
 			glow = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
 				find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP)->image, sprite.color, find_constant_value<float>(asset, {}, "gradientAlphaScale").value_or(1.0f),
-				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures).value_or("");
 		}
 		else if (settings.has_packed_glow)
 		{
 			glow = image::dump_packed_glow(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP)->image, sprite.peak,
-				get_semantic(TEXTURE_SLOT_COLOR_MAP)).value_or("");
+				get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures).value_or("");
 		}
 
 		load_donors();

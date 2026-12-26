@@ -21,6 +21,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		std::unordered_map<const FxEffectDef*, std::string> converted;
 		const GfxWorldEffectTints* tints = nullptr;
+		bool in_weapon_effect = false;
 
 		template <typename T>
 		const T* resolve(const XAssetType type, const T* asset)
@@ -218,6 +219,11 @@ namespace zonetool::t9::converter::t7::fx
 			return brightest;
 		}
 
+		bool is_weapon_glow(const FxElemDef& elem) // brighter than white in every scene, follows the exposure as the stock flashes
+		{
+			return in_weapon_effect && is_absolute_glow(elem) && get_brightest_emissive(elem) > 0.0f;
+		}
+
 		float get_peak(const FxElemDef& elem)
 		{
 			if (!find_sprite_material(elem))
@@ -232,6 +238,11 @@ namespace zonetool::t9::converter::t7::fx
 				peak = material ? std::max(peak, material::get_effect_settings(material).peak) : peak;
 			}
 
+			if (is_weapon_glow(elem))
+			{
+				return peak;
+			}
+
 			const auto scale = std::exp2(elem.hdrScale) * get_brightest_emissive(elem);
 			return is_absolute_glow(elem) && scale > 0.0f ? std::clamp(get_look().effect_glow / scale, 1.0f, peak) : peak;
 		}
@@ -244,6 +255,11 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
+			if (is_weapon_glow(elem))
+			{
+				return get_look().effect_muzzle * std::min(scale * get_brightest_emissive(elem) / get_look().effect_glow, 1.0f);
+			}
+
 			if (!is_absolute_glow(elem))
 			{
 				return std::min(scale / image::exposure_ratio, get_look().effect_flash);
@@ -267,7 +283,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD ? material::effect_shape::cloud : material::effect_shape::sprite, get_peak(elem)}));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD ? material::effect_shape::cloud : material::effect_shape::sprite, get_peak(elem), in_weapon_effect}));
 			return material;
 		}
 
@@ -527,10 +543,18 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.visStateIntervalCount = source.recordCount;
 			elem.visSamples = convert_visual_states(source, allocator);
-			const auto is_absolute = is_absolute_glow(source);
+			const auto is_weapon = is_weapon_glow(source);
+			const auto is_absolute = is_absolute_glow(source) && !is_weapon;
 			for (auto key = 0u; is_absolute && key <= source.recordCount; key++)
 			{
 				square_emissive(elem.visSamples[key]);
+			}
+
+			for (auto key = 0u; is_weapon && key <= source.recordCount; key++)
+			{
+				const auto scale = 1.0f / std::sqrt(get_brightest_emissive(source));
+				elem.visSamples[key].base.emissive *= scale;
+				elem.visSamples[key].amplitude.emissive *= scale;
 			}
 
 			for (auto key = 0u; settings.has_ramp && key <= source.recordCount; key++)
@@ -764,6 +788,14 @@ namespace zonetool::t9::converter::t7::fx
 		return name;
 	}
 
+	std::string dump_weapon(const FxEffectDef* asset)
+	{
+		in_weapon_effect = true;
+		auto name = dump(asset);
+		in_weapon_effect = false;
+		return name;
+	}
+
 	std::string dump_combined(const std::vector<const FxEffectDef*>& sources)
 	{
 		std::vector<const FxEffectDef*> assets;
@@ -779,7 +811,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		if (assets.size() < 2)
 		{
-			return assets.empty() ? std::string{} : dump(assets[0]);
+			return assets.empty() ? std::string{} : dump_weapon(assets[0]);
 		}
 
 		static std::map<std::string, std::string> combined;
@@ -787,7 +819,9 @@ namespace zonetool::t9::converter::t7::fx
 		if (is_new)
 		{
 			const auto name = std::format("combined_{:016x}", xhash(names).value);
+			in_weapon_effect = true;
 			found->second = dump_effect(assets, name) ? name : std::string{};
+			in_weapon_effect = false;
 		}
 
 		return found->second;
