@@ -68,6 +68,12 @@ namespace zonetool::s2
 			std::string data(location->second.size, '\0');
 			if (!game_files::read(location->second.pak, location->second.offset, data.size(), data.data()))
 			{
+				static std::unordered_set<std::string> missing;
+				if (missing.insert(location->second.pak.string()).second)
+				{
+					ZONETOOL_WARNING("sound stream file \"%s\" is missing", location->second.pak.string().data());
+				}
+
 				return {};
 			}
 

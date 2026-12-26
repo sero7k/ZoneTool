@@ -102,6 +102,12 @@ namespace zonetool::s2
 		data.resize(entry->second.size);
 		if (!game_files::read(entry->second.pak, entry->second.offset, entry->second.size, data.data()))
 		{
+			static std::unordered_set<std::string> missing;
+			if (missing.insert(entry->second.pak.string()).second)
+			{
+				ZONETOOL_WARNING("surface stream file \"%s\" is missing", entry->second.pak.string().data());
+			}
+
 			return {};
 		}
 
