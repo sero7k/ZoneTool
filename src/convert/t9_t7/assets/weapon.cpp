@@ -340,6 +340,26 @@ namespace zonetool::t9::converter::t7::weapon
 			def.holdFireTime = limit_to_anim(source.holdFireTime, get_anim(7));
 		}
 
+		void make_gadget(const WeaponTunables& source, target::WeaponDef& def) // specialist key, the engine charges it
+		{
+			def.inventoryType = 6;
+			def.offhandClass = 6;
+			def.offhandSlot = 5;
+			def.gadget_type = 9; // grenade
+			def.activate_mode = 0; // hold
+			def.weapon_hold_mode = 2; // throw
+			def.power_use_type = 2;
+			def.power_consume_on_ammo_use = true;
+			def.power_init_empty = true;
+			def.power_recharge_delay = 0;
+			def.power_recharge_delay_max = 0;
+			def.power_recharge_rate = source.powerRechargeRate;
+			def.power_usable_threshold = 100;
+			def.power_usage_rate = 100.0f;
+			def.power_flicker_chance = 0.0f;
+			def.power_reset_on_team_change = true;
+		}
+
 		void convert_projectile(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			const auto& tunables = *source.tunables;
@@ -938,6 +958,10 @@ namespace zonetool::t9::converter::t7::weapon
 		if (twin)
 		{
 			convert_equipment_numbers(*tunables, *twin->weapDef, anims, *def);
+			if (tunables->offhandSlot == 6 && name != "trophy_system_t9")
+			{
+				make_gadget(*tunables, *def);
+			}
 		}
 
 		convert_recoil(*tunables, *converted);

@@ -5090,7 +5090,9 @@ namespace zonetool::t9
 		XHash displayName;
 		XHash name;
 		XHash ammoType;
-		char __pad1[0x450];
+		char __pad1[0x2FC];
+		float powerRechargeRate; // percent per second
+		char __pad64[0x150];
 		std::int32_t offhandSlot; // lethal 1, tactical 2, health 5
 		char __pad32[0x4];
 		std::uint64_t entryCount;
