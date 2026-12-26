@@ -80,6 +80,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool follows_pose(const XModel* model, const model_pose& pose);
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback, const model_pose& pose = {});
 	bool has_sea(const XModel* asset);
+	bool is_water(const XModel* asset);
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,

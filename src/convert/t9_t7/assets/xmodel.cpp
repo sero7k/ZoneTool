@@ -1322,6 +1322,26 @@ namespace zonetool::t9::converter::t7::xmodel
 		return false;
 	}
 
+	bool is_water(const XModel* asset)
+	{
+		const auto slots = asset ? find_lod_slots(asset) : std::vector<std::size_t>{};
+		const auto* mesh = slots.empty() ? nullptr : resolve_mesh(asset->meshes[slots.front()]);
+		auto found = false;
+		for (auto i = 0u; mesh && i < mesh->entryCount; i++)
+		{
+			const auto* material = find_material(asset, slots.front(), i);
+			const auto list = material ? material::get_world_list(material) : material::world_list::hidden;
+			if (list != material::world_list::water && list != material::world_list::hidden)
+			{
+				return false;
+			}
+
+			found |= list == material::world_list::water;
+		}
+
+		return found;
+	}
+
 	void scale_collision(target::XModel& model, const float scale, utils::memory::allocator& allocator)
 	{
 		for (auto i = 0; scale != 1.0f && i < model.numCollSurfs; i++)

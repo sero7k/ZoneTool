@@ -932,6 +932,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const auto* model = find_instance_model(source, instance);
+				if (xmodel::is_water(model))
+				{
+					continue;
+				}
+
 				const auto [found, added] = models.try_emplace(model, nullptr);
 				if (added && model && xmodel::dump(model))
 				{
@@ -991,7 +996,24 @@ namespace zonetool::t9::converter::t7::gfxworld
 				geometry.smodels.size(), models.size(), missing);
 		}
 
-		void add_spline_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, const std::string& map_name, utils::memory::allocator& allocator)
+		spline::vertex place_vertex(const target::GfxPackedPlacement& placement, const spline::vertex& source)
+		{
+			spline::vertex result{};
+			for (auto i = 0; i < 3; i++)
+			{
+				result.position[i] = placement.origin[i];
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					result.position[i] += source.position[axis] * placement.axis[axis][i] * placement.scale;
+					result.normal[i] += source.normal[axis] * placement.axis[axis][i];
+					result.tangent[i] += source.tangent[axis] * placement.axis[axis][i];
+				}
+			}
+
+			return result;
+		}
+
+		void add_world_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			struct surface_group
 			{
@@ -1004,10 +1026,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto detail_distance = 4096.0f;
 			std::map<std::tuple<const Material*, int, int>, std::vector<surface_group>> groups;
 			std::map<std::pair<const XModel*, bool>, std::vector<xmodel::model_surface>> models;
-			auto placed = 0u, skipped = 0u;
+			auto placed = 0u, water = 0u, skipped = 0u;
 			for (const auto& instance : map_rules::read_static_models(asset))
 			{
-				if (instance.deformation_index == 0xFFFFFFFF)
+				const auto is_spline = instance.deformation_index != 0xFFFFFFFF;
+				if (!is_spline && is_grouped(source, instance))
 				{
 					continue;
 				}
@@ -1015,20 +1038,27 @@ namespace zonetool::t9::converter::t7::gfxworld
 				const float center[2]{(instance.placement.mins[0] + instance.placement.maxs[0]) * 0.5f, (instance.placement.mins[1] + instance.placement.maxs[1]) * 0.5f};
 				const auto far_away = std::max(std::abs(center[0]), std::abs(center[1])) > detail_distance;
 				const auto* model = find_instance_model(source, instance);
+				if (!is_spline && !xmodel::is_water(model)) // only a world surface draws behind the resolved scene
+				{
+					continue;
+				}
+
 				const auto [found, added] = models.try_emplace({model, far_away});
 				if (added && model)
 				{
 					found->second = xmodel::read_surfaces(model, far_away);
 				}
 
-				const spline::deformer deformer(source, spline::find_model(source, instance.deformation_index));
-				if (!deformer || found->second.empty())
+				const spline::deformer deformer(source, is_spline ? spline::find_model(source, instance.deformation_index) : nullptr);
+				if ((is_spline && !deformer) || found->second.empty())
 				{
 					skipped++;
 					continue;
 				}
 
-				placed++;
+				target::GfxPackedPlacement placement{};
+				set_placement(placement, instance.placement);
+				(is_spline ? placed : water)++;
 				for (const auto& surface : found->second)
 				{
 					auto& parts = groups[{surface.material, static_cast<int>(std::floor(center[0] / cell_size)), static_cast<int>(std::floor(center[1] / cell_size))}];
@@ -1043,7 +1073,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 					for (auto v = 0u; v < surface.vertices.size(); v++)
 					{
 						const auto& vertex = surface.vertices[v];
-						const auto deformed = deformer.apply({surface.positions[v], xmodel::unpack_unit(vertex.normal), xmodel::unpack_unit(vertex.tangent)});
+						const spline::vertex rest{surface.positions[v], xmodel::unpack_unit(vertex.normal), xmodel::unpack_unit(vertex.tangent)};
+						const auto deformed = is_spline ? deformer.apply(rest) : place_vertex(placement, rest);
 						auto& converted = group.vertices.emplace_back();
 						converted.color = vertex.color | color_mask;
 						converted.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[0]);
@@ -1062,6 +1093,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			std::unordered_map<const Material*, target::Material*> materials;
 			std::array<std::vector<target::GfxSurface>, 4> surfaces;
+			std::vector<target::GfxSurface> water_surfaces;
 			for (const auto& [key, parts] : groups)
 			{
 				const auto* source_material = std::get<0>(key);
@@ -1094,7 +1126,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					geometry.extra_positions.insert(geometry.extra_positions.end(), group.positions.begin(), group.positions.end());
 					geometry.extra_vertices.insert(geometry.extra_vertices.end(), group.vertices.begin(), group.vertices.end());
 					geometry.extra_indices.insert(geometry.extra_indices.end(), group.indices.begin(), group.indices.end());
-					surfaces[get_list_order(list)].emplace_back(make_surface(base_vertex, group.vertices.size(), base_index, group.indices.size(), mins, maxs,
+					(list == material::world_list::water ? water_surfaces : surfaces[get_list_order(list)]).emplace_back(make_surface(base_vertex, group.vertices.size(), base_index, group.indices.size(), mins, maxs,
 						world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f, converted_material, list)).decalSort = material::get_decal_sort(source_material);
 				}
 			}
@@ -1104,8 +1136,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 				insert_surfaces(geometry, order, surfaces[order]);
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %u spline models in %zu surfaces, %zu materials, %u without a mesh or a spline", map_name.data(), placed,
-				surfaces[0].size() + surfaces[1].size() + surfaces[2].size() + surfaces[3].size(), materials.size(), skipped);
+			insert_surfaces(geometry, get_list_order(material::world_list::water), water_surfaces);
+			ZONETOOL_INFO("gfxworld \"%s\": %u spline models and %u water models in %zu surfaces, %zu materials, %u without a mesh or a spline", map_name.data(), placed, water,
+				surfaces[0].size() + surfaces[1].size() + surfaces[2].size() + surfaces[3].size() + water_surfaces.size(), materials.size(), skipped);
 		}
 
 		class model_placer
@@ -2033,7 +2066,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		auto geometry = build_surfaces(source, allocator);
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
 		build_static_models(asset, source, geometry, allocator);
-		add_spline_models(asset, source, geometry, map_name, allocator);
+		add_world_models(asset, source, geometry, map_name, allocator);
 		add_static_brushes(source, entities, geometry, allocator);
 		add_cables(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
