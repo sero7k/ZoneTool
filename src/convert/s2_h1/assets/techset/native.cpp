@@ -6,6 +6,7 @@
 #include "native.hpp"
 #include "shader.hpp"
 #include "slots.hpp"
+#include "stream.hpp"
 #include "../techset.hpp"
 
 #include <utils/cryptography.hpp>
@@ -501,9 +502,10 @@ namespace zonetool::s2::converter::h1::techset
 			return false;
 		}
 
-		zonetool::h1::MaterialPass convert_pass(const MaterialPass& source, const std::vector<std::uint32_t>& srgb_textures, const sun_mode_t mode, const light_source_t light_source,
+		zonetool::h1::MaterialPass convert_pass(const MaterialPass& original, const std::vector<std::uint32_t>& srgb_textures, const sun_mode_t mode, const light_source_t light_source,
 			const bool sun_first)
 		{
+			const auto source = unpack_stream(original, native_allocator);
 			const auto srgb = srgb_slots(source, srgb_textures);
 			const auto sun = find_sun_direction(source, mode);
 			if (source.modelVertexType == MODEL_VERTEX_TYPE_LIGHTMAP)
