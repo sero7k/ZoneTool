@@ -48,6 +48,7 @@ namespace zonetool::t9::converter::t7::weapon
 			{236, 40}, {238, 41}, {240, 42}, {242, 43}, {244, 44}, // reload, empty, start, end, quick
 			{252, 50}, {256, 51}, {258, 52}, {264, 57}, {265, 58}, // raise, first raise, drop, quick raise, quick drop
 			{275, 72}, {276, 73}, {277, 74}, // sprint
+			{272, 72}, {273, 73}, {274, 74}, // super sprint, every T9 run starts with it
 			{287, 84}, {288, 85}, {289, 86}, {290, 87}, {291, 88}, {292, 89}, // crawl
 			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
 			{330, 109}, {331, 110}, {332, 111}, {333, 112}, // slide in, in from the air, loop, out
@@ -177,9 +178,9 @@ namespace zonetool::t9::converter::t7::weapon
 			def.emptyRaiseTime = source.emptyRaiseTime;
 			def.emptyDropTime = source.emptyDropTime;
 			def.meleeTime = source.meleeTime;
-			def.sprintInTime = source.sprintInTime;
-			def.sprintLoopTime = source.sprintLoopTime;
-			def.sprintOutTime = source.sprintOutTime;
+			def.sprintInTime = source.superSprintInTime ? source.superSprintInTime : source.sprintInTime;
+			def.sprintLoopTime = source.superSprintLoopTime ? source.superSprintLoopTime : source.sprintLoopTime;
+			def.sprintOutTime = source.superSprintOutTime ? source.superSprintOutTime : source.sprintOutTime;
 			def.slideInTime = source.slideInTime;
 			def.slideLoopTime = source.slideLoopTime;
 			def.slideOutTime = source.slideOutTime;
