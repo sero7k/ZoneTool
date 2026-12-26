@@ -6,7 +6,9 @@
 #include "weapon/parts.hpp"
 #include "weapon/reticle.hpp"
 #include "weapon/shell.hpp"
+#include "weapon/sight_material.hpp"
 #include "weapon/thermal.hpp"
+#include "weapon/ui_sight.hpp"
 #include "weapon/trail.hpp"
 
 #include <h1/assets/weaponattachment.hpp>
@@ -636,6 +638,7 @@ namespace zonetool::t7::converter::h1::weapon
 				throw std::runtime_error(std::format("weapon type {} is not supported", static_cast<int>(asset->weapDef->weaponType)));
 			}
 
+			ui_sight::set_widget(asset->weapDef->reticleWidget);
 			utils::memory::allocator allocator;
 			const auto name = get_name(asset);
 			const auto* ads_up = asset->szXAnims && asset->szXAnims[WEAP_ANIM_ADS_UP] ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->szXAnims[WEAP_ANIM_ADS_UP]) : nullptr;
@@ -726,6 +729,8 @@ namespace zonetool::t7::converter::h1::weapon
 		camo::finish();
 		reticle::finish();
 		thermal::finish();
+		ui_sight::finish();
+		sight_material::finish();
 		impact::dump();
 		weapons.clear();
 	}

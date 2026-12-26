@@ -3,6 +3,7 @@
 #include "parts.hpp"
 #include "reticle.hpp"
 #include "thermal.hpp"
+#include "ui_sight.hpp"
 #include "../effects.hpp"
 #include "../material.hpp"
 #include "../sound.hpp"
@@ -118,6 +119,10 @@ namespace zonetool::t7::converter::h1::weapon
 				else if (thermal::is_screen(material))
 				{
 					thermal::use_screen(material, name);
+				}
+				else if (ui_sight::is_sight(material))
+				{
+					ui_sight::use(material, name);
 				}
 				else
 				{
