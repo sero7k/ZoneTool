@@ -333,6 +333,17 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			double level; // BO3's light there
 		};
 
+		struct image_candidate
+		{
+			shape light;
+			std::shared_ptr<const shape_image> image;
+			std::shared_ptr<const std::vector<image_ray>> rays;
+			double nearest;
+			double soft_rim;
+			double error;
+			double score;
+		};
+
 		struct source_light
 		{
 			const GfxConfig_Light& config;
@@ -581,13 +592,42 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 			return cones;
 		}
 
+		constexpr auto equal_error = 1.02;
+
+		image_fit pick_image(const source_light& source, std::vector<image_candidate>& candidates, const double ambient)
+		{
+			const auto is_smooth = [&](const image_candidate& candidate)
+			{
+				return !has_edges(source, *candidate.rays, candidate.light, *candidate.image, candidate.nearest, ambient);
+			};
+
+			std::ranges::stable_sort(candidates, {}, &image_candidate::score);
+			const auto lowest = std::ranges::find_if(candidates, is_smooth);
+			if (lowest == candidates.end())
+			{
+				return {.error = std::numeric_limits<double>::max(), .has_edges = !candidates.empty()};
+			}
+
+			const auto limit = lowest->score * equal_error;
+			const auto skipped = lowest != candidates.begin();
+			std::vector<const image_candidate*> equals;
+			for (auto candidate = lowest; candidate != candidates.end() && candidate->score <= limit; ++candidate)
+			{
+				equals.push_back(&*candidate);
+			}
+
+			std::ranges::stable_sort(equals, {}, &image_candidate::soft_rim);
+			const auto* best = *std::ranges::find_if(equals, [&](const auto* candidate) { return is_smooth(*candidate); });
+			return {best->light, *best->image, best->error, skipped};
+		}
+
 		image_fit fit_image(const source_light& source, const projection& cone, const light_fit::fitter& fitter, const light_fit::light_receivers& receivers,
 			const double round_cone)
 		{
 			constexpr auto near_plane = 1.0; // 0x140607FA0
 			constexpr auto widest_cone = 0.05;
 			const auto ambient = std::min(receivers.lit.level, 1.0);
-			image_fit best{.error = std::numeric_limits<double>::max()};
+			std::vector<image_candidate> candidates;
 			for (const auto& offset : receivers.offsets)
 			{
 				shape_image image{.origin = add(receivers.origin, offset.direction, offset.distance), .forward = cone.forward, .right = cone.axis[0], .up = cone.axis[1]};
@@ -609,7 +649,8 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 					candidate.direction = offset.direction;
 					const auto nearest = std::min(candidate.fade_end, (receivers.lit.depth - offset.distance) * 0.25);
 					image.tangent = get_tangent(lit_cone);
-					const auto surfaces = cast_rays(source, fitter, image, offset.distance, receivers.lit.depth);
+					const auto rays_to_surfaces = std::make_shared<const std::vector<image_ray>>(cast_rays(source, fitter, image, offset.distance, receivers.lit.depth));
+					const auto& surfaces = *rays_to_surfaces;
 					const auto room = find_room(surfaces, source, image);
 					const auto smooth = smooth_depths(surfaces, source, image, furthest);
 					const std::array<std::pair<double, double>, 2> fades{{{candidate.fade_begin, candidate.fade_end}, {0.0, 0.0}}};
@@ -623,6 +664,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 								candidate.fade_end = end;
 								candidate.radius = furthest * radius;
 								draw_image(*rays, candidate, image);
+								const auto drawn = std::make_shared<const shape_image>(image);
 								for (const auto soft_rim : {0.9, 0.75, 0.5, 0.3, 0.1})
 								{
 									set_cone(candidate, image.tangent, image.tangent * soft_rim);
@@ -633,18 +675,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 									}
 
 									const auto error = fit_power(candidate, samples, levels, ambient);
-									if (error * (offset.distance > 0.0 ? 1.02 : 1.0) >= best.error)
-									{
-										continue;
-									}
-
-									if (has_edges(source, surfaces, candidate, image, nearest, ambient))
-									{
-										best.has_edges = true;
-										continue;
-									}
-
-									best = {candidate, image, error, best.has_edges};
+									candidates.push_back({candidate, drawn, rays_to_surfaces, nearest, soft_rim, error, error * (offset.distance > 0.0 ? equal_error : 1.0)});
 								}
 							}
 						}
@@ -652,7 +683,7 @@ namespace zonetool::t7::converter::h1::comworld::light_shape
 				}
 			}
 
-			return best;
+			return pick_image(source, candidates, ambient);
 		}
 	}
 
