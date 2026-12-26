@@ -301,8 +301,8 @@ namespace zonetool::t9::converter::t7::weapon
 			def.gunModel = convert_model(source.models0[0], allocator);
 			def.worldModel = convert_model(source.models3[0], allocator);
 			def.worldClipModel = convert_model(source.models3[3], allocator);
-			def.viewFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_VIEW_GAS], source.effects0[WEAPON_EFFECT_VIEW_UNKNOWN2], source.effects0[WEAPON_EFFECT_VIEW_SMOKE]}, allocator);
-			def.worldFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_WORLD_GAS], source.effects0[WEAPON_EFFECT_WORLD_UNKNOWN5], source.effects0[WEAPON_EFFECT_WORLD_SMOKE]}, allocator);
+			def.viewFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_VIEW_GAS], find_third_flash(source, WEAPON_EFFECT_VIEW_UNKNOWN2), source.effects0[WEAPON_EFFECT_VIEW_SMOKE]}, allocator);
+			def.worldFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_WORLD_GAS], find_third_flash(source, WEAPON_EFFECT_WORLD_UNKNOWN5), source.effects0[WEAPON_EFFECT_WORLD_SMOKE]}, allocator);
 			def.viewShellEjectEffect = convert_effect(source.effects2[0], allocator);
 			def.worldShellEjectEffect = convert_effect(source.effects2[1], allocator);
 			def.viewLastShotEjectEffect = convert_effect(source.effects2[2], allocator);
@@ -508,6 +508,11 @@ namespace zonetool::t9::converter::t7::weapon
 		auto* reference = allocator.allocate<target::FxEffectDef>();
 		reference->name = allocator.duplicate_string(name);
 		return reference;
+	}
+
+	const FxEffectDef* find_third_flash(const Weapon& weapon, const std::uint32_t slot)
+	{
+		return weapon.tunables && weapon.tunables->hasThirdFlash ? weapon.effects0[slot] : nullptr;
 	}
 
 	target::FxEffectDef* convert_flash(const std::vector<const FxEffectDef*>& sources, utils::memory::allocator& allocator)

@@ -157,7 +157,7 @@ namespace zonetool::t9::converter::t7::attachment
 			{
 				const auto* smoke = source.effects0[gas + 1] ? source.effects0[gas + 1] : weapon.effects0[weapon_gas + 1];
 				const auto* first = source.effects0[gas] ? source.effects0[gas] : weapon.effects0[weapon_gas];
-				return weapon::convert_flash({is_suppressor(slot) ? nullptr : first, weapon.effects0[weapon_gas + 2], smoke}, allocator); // sub_7FF6DD0737A0
+				return weapon::convert_flash({is_suppressor(slot) ? nullptr : first, weapon::find_third_flash(weapon, weapon_gas + 2), smoke}, allocator); // sub_7FF6DD0737A0
 			};
 
 			if (converted.effectOverrides & target::ATTACHMENT_EFFECT_VIEW_FLASH)

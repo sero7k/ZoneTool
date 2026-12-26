@@ -5204,7 +5204,9 @@ namespace zonetool::t9
 		bool boltAction;
 		char __pad30[0x70];
 		bool silenced;
-		char __pad31[0xDE];
+		char __pad31[0x67];
+		bool hasThirdFlash; // effects0 slots 2 and 5 (0x7FF6E1A75340)
+		char __pad37[0x76];
 	};
 
 	assert_sizeof(WeaponTunables, 0x1418);
