@@ -31,9 +31,9 @@ namespace zonetool::t7::converter::h1::ui_widget
 			get_up_value = 38,
 			new_table = 52,
 			closure = 66,
-			call_i_r1 = 69,
 			get_field_r1 = 73,
 			set_field_r1 = 74,
+			call_i_r1 = 77,
 			get_field_slot = 81,
 		};
 
@@ -208,14 +208,25 @@ namespace zonetool::t7::converter::h1::ui_widget
 			return read_function(script);
 		}
 
-		const RawFile* find_script(const std::string& widget)
+		std::string get_folder(const RawFile* file)
 		{
-			const auto ending = "/" + utils::string::to_lower(widget) + ".lua";
+			const std::string_view name = file ? file->name : "";
+			return std::string(name.substr(0, name.rfind('/') + 1));
+		}
+
+		const RawFile* find_script(const std::string& widget, const RawFile* parent)
+		{
+			const auto file_name = utils::string::to_lower(widget) + ".lua";
+			if (const auto* file = parent ? source::find_asset<RawFile>(ASSET_TYPE_RAWFILE, (get_folder(parent) + file_name).data()) : nullptr; file && file->buffer)
+			{
+				return file;
+			}
+
 			const RawFile* result = nullptr;
 			db_enum_assets(ASSET_TYPE_RAWFILE, [&](void* header)
 			{
 				const auto* file = static_cast<const RawFile*>(header);
-				if (file->name && file->name[0] != ',' && file->buffer && utils::string::to_lower(file->name).ends_with(ending))
+				if (file->name && file->name[0] != ',' && file->buffer && utils::string::to_lower(file->name).ends_with("/" + file_name))
 				{
 					result = file;
 				}
@@ -224,13 +235,14 @@ namespace zonetool::t7::converter::h1::ui_widget
 			return result;
 		}
 
-		std::shared_ptr<element> build(const std::string& widget, std::uint32_t depth);
+		std::shared_ptr<element> build(const std::string& widget, const RawFile* parent, std::uint32_t depth);
 
 		class machine // runs the constructor of a widget, which has no loops
 		{
 		public:
-			machine(const function& code, const std::uint32_t depth)
+			machine(const function& code, const RawFile* file, const std::uint32_t depth)
 				: code_(code)
+				, file_(file)
 				, depth_(depth)
 			{
 			}
@@ -247,6 +259,7 @@ namespace zonetool::t7::converter::h1::ui_widget
 
 		private:
 			const function& code_;
+			const RawFile* file_;
 			std::uint32_t depth_;
 			std::shared_ptr<element> root_;
 			std::array<value, 1024> registers_{};
@@ -358,7 +371,7 @@ namespace zonetool::t7::converter::h1::ui_widget
 				}
 
 				const auto type = callee.text.substr(0, callee.text.size() - 4);
-				auto created = type.starts_with("CoD.") ? build(type.substr(4), this->depth_ + 1) : std::make_shared<element>();
+				auto created = type.starts_with("CoD.") ? build(type.substr(4), this->file_, this->depth_ + 1) : std::make_shared<element>();
 				if (!this->root_)
 				{
 					this->root_ = created;
@@ -413,10 +426,10 @@ namespace zonetool::t7::converter::h1::ui_widget
 			}
 		};
 
-		std::shared_ptr<element> build(const std::string& widget, const std::uint32_t depth)
+		std::shared_ptr<element> build(const std::string& widget, const RawFile* parent, const std::uint32_t depth)
 		{
 			constexpr auto max_depth = 8u;
-			const auto* file = depth < max_depth ? find_script(widget) : nullptr;
+			const auto* file = depth < max_depth ? find_script(widget, parent) : nullptr;
 			if (!file)
 			{
 				throw std::runtime_error(std::format("the script of widget \"{}\" is not loaded", widget));
@@ -428,7 +441,7 @@ namespace zonetool::t7::converter::h1::ui_widget
 				throw std::runtime_error(std::format("widget \"{}\" has no constructor", widget));
 			}
 
-			auto root = machine(script.children.front(), depth).run();
+			auto root = machine(script.children.front(), file, depth).run();
 			if (!root)
 			{
 				throw std::runtime_error(std::format("widget \"{}\" creates nothing", widget));
@@ -580,7 +593,7 @@ namespace zonetool::t7::converter::h1::ui_widget
 
 	std::optional<picture> draw(const std::string& name)
 	{
-		const auto root = build(name, 0);
+		const auto root = build(name, nullptr, 0);
 		const auto found = find_window(*root, {}).value_or(window{root.get(), {root->x.high - root->x.low, root->y.high - root->y.low}});
 		const auto [width, height] = found.size;
 		if (width <= 0.0f || height <= 0.0f)
