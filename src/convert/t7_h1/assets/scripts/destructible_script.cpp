@@ -419,7 +419,7 @@ remove_parts()
 		std::string get_bones(const destructible& object, const DestructibleStage& stage)
 		{
 			std::string result;
-			for (const auto id : stage.showBone)
+			for (const auto id : stage.bones)
 			{
 				if (const auto bone = to_string(id); object.bones.contains(bone))
 				{
@@ -492,7 +492,7 @@ remove_parts()
 		bool stays(const DestructiblePiece& piece, const DestructibleStage& stage) // the base piece keeps its last bones (0x14237B470)
 		{
 			const auto* next = &stage + 1;
-			return stage.showBone[0] && (next == std::end(piece.stages) || (!next->showBone[0] && next->breakHealth >= stage.breakHealth));
+			return stage.bones[0] && (next == std::end(piece.stages) || (!next->bones[0] && next->breakHealth >= stage.breakHealth));
 		}
 
 		std::string make_piece(const destructible& object, const DestructiblePiece& piece, std::set<std::string>& effects)

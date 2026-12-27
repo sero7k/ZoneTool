@@ -307,14 +307,14 @@ namespace zonetool::t7::converter::h1::weapon
 
 		void convert_damage(const WeaponDef* def, target::WeaponDef* result, utils::memory::allocator& allocator)
 		{
-			result->damage = def->damage[0];
-			result->playerDamage = def->damage[0];
-			result->minDamage = def->damage[5];
-			result->midDamage = def->damage[5]; // damage at minDamageRange (0x1401FCD30)
-			result->minPlayerDamage = def->damage[5];
-			result->midPlayerDamage = def->damage[5];
-			result->maxDamageRange = def->maxDamageRange[0];
-			result->minDamageRange = def->maxDamageRange[5];
+			result->damage = def->damage;
+			result->playerDamage = def->damage;
+			result->minDamage = def->minDamage;
+			result->midDamage = def->minDamage; // damage at minDamageRange (0x1401FCD30)
+			result->minPlayerDamage = def->minDamage;
+			result->midPlayerDamage = def->minDamage;
+			result->maxDamageRange = def->maxDamageRange;
+			result->minDamageRange = def->minDamageRange;
 			result->meleeDamage = def->meleeDamage;
 			result->damageType = def->damageType;
 
@@ -322,9 +322,9 @@ namespace zonetool::t7::converter::h1::weapon
 			constexpr auto torso_mid = 5; // H1 has no such location
 			result->locationDamageMultipliers = allocator.allocate_array<float>(22);
 			std::fill_n(result->locationDamageMultipliers, 22, 1.0f);
-			if (def->unknown13B0)
+			if (def->locationDamageMultipliers)
 			{
-				const auto* multipliers = reinterpret_cast<const float*>(def->unknown13B0);
+				const auto* multipliers = reinterpret_cast<const float*>(def->locationDamageMultipliers);
 				for (auto i = 0; i < source_locations; i++)
 				{
 					if (i != torso_mid)
@@ -632,7 +632,7 @@ namespace zonetool::t7::converter::h1::weapon
 				result->physCollmap->name = result->worldModel[0]->name;
 			}
 
-			result->anims = convert_anims(asset->anims, values, anims, allocator);
+			result->szXAnims = convert_anims(asset->anims, values, anims, allocator);
 			result->fireAnimLength = asset->anims ? get_anim_length(asset->anims[WEAP_ANIM_FIRE]) : 0;
 			result->fireAnimLengthAkimbo = result->fireAnimLength;
 			convert_timers(asset, result->stateTimers);
@@ -649,7 +649,7 @@ namespace zonetool::t7::converter::h1::weapon
 			result->weapType = target::WEAPTYPE_BULLET;
 			result->weapClass = values.weap_class;
 			result->penetrateType = static_cast<target::PenetrateType>(def->penetrateType);
-			result->impactType = convert_impact_type(def->impactType);
+			result->impactType = convert_impact_type(static_cast<ImpactType>(def->impactType));
 			result->inventoryType = target::WEAPINVENTORY_PRIMARY;
 			result->fireType = convert_fire_type(def);
 			result->szClipName = result->szInternalName;

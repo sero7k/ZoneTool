@@ -336,8 +336,8 @@ namespace zonetool::t7
 		std::uint16_t envelopMax;
 		std::uint16_t lpfDistMin;
 		std::uint16_t lpfDistMax;
-		std::int16_t fadeIn;
-		std::int16_t fadeOut;
+		std::uint16_t fadeIn;
+		std::uint16_t fadeOut;
 		std::int16_t dopplerScale;
 		std::uint8_t priorityThresholdMin;
 		std::uint8_t priorityThresholdMax;
@@ -492,18 +492,43 @@ namespace zonetool::t7
 	{
 		char name[0x40];
 		std::uint32_t id;
-		std::uint32_t defaultRoom;
+		union
+		{
+			std::uint32_t defaultRoom;
+			std::uint32_t isDefault;
+		};
 		std::uint32_t reverbId;
-		char reverb[0x40];
+		union
+		{
+			char reverb[0x40];
+			char reverbName[0x40];
+		};
 		char unknown8C[0x88];
 		float dryLevel;
 		float wetLevel;
-		std::uint32_t toneId;
-		char duck[0x40];
+		union
+		{
+			std::uint32_t toneId;
+			std::uint32_t loopId;
+		};
+		union
+		{
+			char duck[0x40];
+			char duckName[0x40];
+		};
 		std::uint32_t duckId;
-		SndRoomContext entityContexts[3];
-		SndRoomContext globalContext;
+		union
+		{
+			struct
+			{
+				SndRoomContext entityContexts[3];
+				SndRoomContext globalContext;
+			};
+			std::uint32_t contexts[4][2];
+		};
 	};
+
+	using SndAmbientRoom = SndRoom;
 
 	assert_sizeof(SndRoom, 0x184);
 
@@ -2390,10 +2415,22 @@ namespace zonetool::t7
 		float rotationTotal;
 		float size[2];
 		float scale;
-		float intensity;
+		union
+		{
+			float intensity;
+			float emissive;
+		};
 		float lightRadius;
-		float lightFov;
-		float childScale; // 0x1414FFE50
+		union
+		{
+			float lightFov;
+			float lightAngle;
+		};
+		union
+		{
+			float childScale;
+			float unknown24;
+		};
 	};
 
 
@@ -2785,7 +2822,8 @@ namespace zonetool::t7
 				std::uint8_t outlineCount;
 			};
 		};
-		char unknown42[6];
+		std::uint8_t unknown42;
+		char __pad0[5];
 		union
 		{
 			struct
@@ -5708,7 +5746,11 @@ namespace zonetool::t7
 		float robotechVarianceYaw;
 		float robotechVarianceFrequency;
 		char unknown13AC[0x4];
-		char* unknown13B0;
+		union
+		{
+			char* unknown13B0;
+			char* locationDamageMultipliers;
+		};
 		RumbleInfo* fireRumble;
 		RumbleInfo* fireDelayRumble;
 		RumbleInfo* meleeImpactRumble;
@@ -7126,13 +7168,29 @@ namespace zonetool::t7
 	{
 		StreamWrappedBuffer stream;
 		void* views[3];
-		std::uint32_t pivotPitch;
-		std::uint32_t rotationPitch;
-		std::uint32_t translationPitch;
+		union
+		{
+			std::uint32_t pivotPitch;
+			std::uint32_t pivotRowSize;
+		};
+		union
+		{
+			std::uint32_t rotationPitch;
+			std::uint32_t rotationRowSize;
+		};
+		union
+		{
+			std::uint32_t translationPitch;
+			std::uint32_t translationRowSize;
+		};
 		std::uint32_t pivotOffset;
 		std::uint32_t rotationOffset;
 		std::uint32_t translationOffset;
-		std::uint32_t partCount;
+		union
+		{
+			std::uint32_t partCount;
+			std::uint32_t boneCount;
+		};
 		std::uint32_t frameCount;
 		std::uint32_t dataSize;
 		std::uint32_t rotationFormat;
@@ -7154,26 +7212,58 @@ namespace zonetool::t7
 		scr_string_t unknown10[3];
 	};
 
+	using SAnimUnknown8 = GfxSiegeAnimUncompressed;
+	using SAnimUnknown18 = GfxSiegeAnimShot;
+	using SAnimUnknown20 = GfxSiegeAnimEvent;
+
 	struct SAnim
 	{
 		const char* name;
-		GfxSiegeAnimUncompressed* uncompressed;
-		GfxSiegeAnimCompressed* compressed;
-		GfxSiegeAnimShot* shots;
-		GfxSiegeAnimEvent* events;
+		union
+		{
+			GfxSiegeAnimUncompressed* uncompressed;
+			GfxSiegeAnimUncompressed* frames;
+		};
+		union
+		{
+			GfxSiegeAnimCompressed* compressed;
+			GfxSiegeAnimCompressed* unknown10;
+		};
+		union
+		{
+			GfxSiegeAnimShot* shots;
+			GfxSiegeAnimShot* unknown18;
+		};
+		union
+		{
+			GfxSiegeAnimEvent* events;
+			GfxSiegeAnimEvent* unknown20;
+		};
 		float mins[3];
 		float maxs[3];
 		float center[3];
 		float radiusSquared;
 		std::uint32_t unknown50;
 		std::uint32_t partCount;
-		std::uint32_t frameCount;
+		union
+		{
+			std::uint32_t frameCount;
+			std::uint32_t unknown28Count;
+		};
 		float rate;
 		scr_string_t unknown60;
 		std::uint16_t flags;
-		std::uint16_t shotCount;
+		union
+		{
+			std::uint16_t shotCount;
+			std::uint16_t unknown18Count;
+		};
 		char unknown68[4];
-		std::uint16_t eventCount;
+		union
+		{
+			std::uint16_t eventCount;
+			std::uint16_t unknown20Count;
+		};
 		char unknown6E[2];
 	};
 
@@ -7632,12 +7722,32 @@ namespace zonetool::t7
 		float translation[2];
 		float scale[2];
 		float rotation;
-		float normalMapBlend;
-		float glossMapBlend;
+		union
+		{
+			float normalMapBlend;
+			float normalBlend;
+		};
+		union
+		{
+			float glossMapBlend;
+			float glossBlend;
+		};
 		char unknown2C[4];
-		GfxImage* detailNormalMap;
-		float detailNormalHeight;
-		float detailNormalScale[2];
+		union
+		{
+			GfxImage* detailNormalMap;
+			GfxImage* image;
+		};
+		union
+		{
+			float detailNormalHeight;
+			float detailStrength;
+		};
+		union
+		{
+			float detailNormalScale[2];
+			float detailScale[2];
+		};
 		char unknown44[4];
 	};
 

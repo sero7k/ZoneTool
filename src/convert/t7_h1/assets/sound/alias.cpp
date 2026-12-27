@@ -96,8 +96,8 @@ namespace zonetool::t7::converter::h1::sound::alias
 		{
 			return std::ranges::all_of(source.contexts, [](const auto& context)
 			{
-				const auto state = std::ranges::find_if(context_states, [&](const context_state& entry) { return hash_name(entry.type) == context[0]; });
-				return state == std::end(context_states) || hash_name(state->value) == context[1];
+				const auto state = std::ranges::find_if(context_states, [&](const context_state& entry) { return hash_name(entry.type) == context.type; });
+				return state == std::end(context_states) || hash_name(state->value) == context.value;
 			});
 		}
 

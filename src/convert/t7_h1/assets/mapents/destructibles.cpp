@@ -45,7 +45,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 				{
 					const auto& stage = piece.stages[i];
 					auto& bones = !i ? result.first : stage.breakHealth < 0.0f ? result.last : result.damaged;
-					for (const auto bone : stage.showBone)
+					for (const auto bone : stage.bones)
 					{
 						if (bone)
 						{
@@ -122,7 +122,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 					for (const auto& stage : piece.stages)
 					{
 						stage_index++;
-						for (const auto bone : stage.showBone)
+						for (const auto bone : stage.bones)
 						{
 							if (bone)
 							{
