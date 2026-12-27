@@ -1,5 +1,8 @@
 #pragma once
 
+#pragma warning(push)
+#pragma warning(disable: 4201) // two names per field
+
 namespace zonetool::t7
 {
 	typedef uint32_t contents_t;
@@ -8503,3 +8506,4 @@ namespace zonetool::t7
 	static_assert(sizeof(XAsset) == 0x10);
 	static_assert(sizeof(XAssetList) == 0x30);
 }
+#pragma warning(pop)
