@@ -92,7 +92,7 @@ namespace zonetool::t9::converter::t7::light_effects
 			elem->inhIntervalCount = 1;
 			elem->attIntervalCount = 1;
 			elem->velSamples = allocator.allocate_array<target::FxElemVelStateSample>(2);
-			elem->inheritSamples = allocator.allocate_array<std::uint64_t>(2);
+			elem->inheritSamples = allocator.allocate_array<target::FxFloatRange>(2);
 			elem->attSamples = allocator.allocate_array<std::uint64_t>(2);
 			elem->visStateIntervalCount = animation.recordCount;
 			elem->visSamples = allocator.allocate_array<target::FxElemVisStateSample>(animation.recordCount + 1);

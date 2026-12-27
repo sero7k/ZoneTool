@@ -529,7 +529,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			elem.inhIntervalCount = source.sample2Count;
-			elem.inheritSamples = allocator.allocate_array<std::uint64_t>(source.sample2Count + 1);
+			elem.inheritSamples = allocator.allocate_array<target::FxFloatRange>(source.sample2Count + 1);
 			if (source.samples2)
 			{
 				std::memcpy(elem.inheritSamples, source.samples2, sizeof(std::uint64_t) * (source.sample2Count + 1));
