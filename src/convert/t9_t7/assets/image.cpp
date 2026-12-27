@@ -100,7 +100,7 @@ namespace zonetool::t9::converter::t7::image
 
 		std::uint64_t get_fingerprint(const std::string& name, const zonetool::t7::GfxImageSemantic semantic) // the name holds the source hash and the bake settings
 		{
-			return fingerprint{}.add_value(cache_revision::t9_t7_image).add_value(get_max_image_size()).add(name).add_value(semantic).add_value(whole_images.contains(name)).value();
+			return fingerprint{}.add_value(cache_revision::t9_t7_image).add_value(get_max_image_size()).add(name).add_value(semantic).add_value<std::uint8_t>(whole_images.contains(name) ? 2 : 0).value();
 		}
 
 		const GfxImage* resolve(const GfxImage* asset)
@@ -381,18 +381,30 @@ namespace zonetool::t9::converter::t7::image
 			return pixels;
 		}
 
-		bool should_stream(const DirectX::TexMetadata& metadata)
+		constexpr auto max_whole_size = 2048u; // largest side of a stock effect picture
+
+		bool should_stream(const std::string& name, const DirectX::TexMetadata& metadata)
 		{
+			if (whole_images.contains(name) && std::max(metadata.width, metadata.height) <= max_whole_size)
+			{
+				return false;
+			}
+
 			const auto is_block_aligned = metadata.width % 32 == 0 && metadata.height % 32 == 0; // the smallest part starts at mip 3, a BC texture needs whole blocks
 			return metadata.mipLevels > 4 && metadata.width * metadata.height >= 128 * 128 && is_block_aligned;
 		}
 
-		std::size_t get_fallback_level(const DirectX::ScratchImage& image)
+		std::size_t get_fallback_level(const DirectX::ScratchImage& image, const bool whole)
 		{
 			const auto& metadata = image.GetMetadata();
 			for (auto level = 0u; level < metadata.mipLevels; level++)
 			{
 				const auto* surface = image.GetImage(level, 0, 0);
+				if (whole && std::max(surface->width, surface->height) <= max_whole_size)
+				{
+					return level;
+				}
+
 				if (std::min(surface->width, surface->height) <= 4 || surface->width % 8 != 0 || surface->height % 8 != 0) // no whole blocks below
 				{
 					return level;
@@ -436,7 +448,7 @@ namespace zonetool::t9::converter::t7::image
 				write_stream(info.xpakEntry.key, copy_levels(image, first_level, streamed_levels));
 			}
 
-			const auto fallback_level = get_fallback_level(image);
+			const auto fallback_level = get_fallback_level(image, whole_images.contains(name));
 			const auto* fallback = image.GetImage(fallback_level, 0, 0);
 			converted->streamedPartCount = static_cast<std::uint8_t>(part_count);
 			converted->streaming = 1;
@@ -482,7 +494,7 @@ namespace zonetool::t9::converter::t7::image
 			return convert(name, &texels, semantic, allocator);
 		}
 
-		const auto stream = should_stream(metadata) && !whole_images.contains(name);
+		const auto stream = should_stream(name, metadata);
 		const auto pixels = stream ? std::string() : copy_levels(*image);
 
 		auto* converted = allocator.allocate<zonetool::t7::GfxImage>();

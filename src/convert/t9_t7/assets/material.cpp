@@ -1810,7 +1810,7 @@ namespace zonetool::t9::converter::t7::material
 			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(donor->first), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
-			convert_constants(asset, donor->second, donor->first, converted, effect ? std::optional(effect->hdr_scale) : std::nullopt, turn, allocator);
+			convert_constants(asset, donor->second, donor->first, converted, effect ? effect->hdr_scale : std::nullopt, turn, allocator);
 
 			const auto layered = donor->first.find("micro_tile") != std::string::npos;
 			const auto roughening = effect ? std::nullopt : get_normal_roughening(asset);
@@ -2860,9 +2860,9 @@ namespace zonetool::t9::converter::t7::material
 
 		const auto glows = !glow.empty() || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
 		auto name = kind + xhash_name(asset->name) + (glow.empty() ? std::string() : glow.substr(glow.rfind('_')));
-		if (glows)
+		if (glows && sprite.hdr_scale)
 		{
-			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(sprite.hdr_scale));
+			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(*sprite.hdr_scale));
 		}
 
 		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";

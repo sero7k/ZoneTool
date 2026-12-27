@@ -14,6 +14,7 @@
 #include "xanim.hpp"
 #include "xmodel.hpp"
 
+#include <formats/csv.hpp>
 #include <t9/zone/loader.hpp>
 
 #include <utils/string.hpp>
@@ -39,25 +40,28 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto inspect_anim = 315u;
 		constexpr std::uint32_t raise_anims[] = {50, 51, 57};
 
+		constexpr std::uint32_t stock_move_anims[] = {72, 73, 74, 183}; // sprint, walk
+
 		constexpr anim_slot anim_slots[] =
 		{
 			{169, 1}, // idle
 			{180, 4}, // fire
+			{186, 7}, {187, 6}, {191, 9}, // hold, quick toss, cancel
 			{197, 10}, // last shot
 			{198, 11}, // rechamber
-			{199, 12}, // melee
+			{199, 12}, {203, 13}, {204, 14}, {205, 15}, // melee, miss, empty, power
+			{216, 20}, {217, 21}, {219, 23}, {220, 24}, {221, 25}, // melee charge, fatal, hit, miss, from above
 			{236, 40}, {238, 41}, {240, 42}, {242, 43}, {244, 44}, // reload, empty, start, end, quick
 			{252, 50}, {256, 51}, {258, 52}, {264, 57}, {265, 58}, // raise, first raise, drop, quick raise, quick drop
-			{275, 72}, {276, 73}, {277, 74}, // sprint
-			{272, 72}, // super sprint in
 			{287, 84}, {288, 85}, {289, 86}, {290, 87}, {291, 88}, {292, 89}, // crawl
 			{300, 104}, {305, 106}, {310, 108}, // aimed fire, last shot, rechamber
 			{330, 109}, {331, 110}, {332, 111}, {333, 112}, // slide in, in from the air, loop, out
 			{385, 173}, {386, 174}, // aim up, down
-			{43, 177}, {45, 179}, {49, 181}, {55, 183, true}, // jump, land, fall, walk
+			{43, 177}, {45, 179}, {49, 181}, // jump, land, fall
 		};
 
-		stock_weapons find_class(const WeaponTunables& source)
+		template <typename F>
+		stock_weapons find_stock_weapons(const WeaponTunables& source, const F& is_match)
 		{
 			const auto slot = source.offhandSlot == 5 ? 2 : source.offhandSlot; // slot 5 is the specialist in BO3
 			stock_weapons result;
@@ -65,17 +69,72 @@ namespace zonetool::t9::converter::t7::weapon
 			{
 				const auto* weapon = static_cast<const target::WeaponVariantDef*>(header);
 				const auto* def = weapon->weapDef;
-				if (def && std::string_view(weapon->name).ends_with("_mp") && def->weaponClass == source.weapClass && def->inventoryType == source.inventoryType
+				if (def && std::string_view(weapon->name).ends_with("_mp") && is_match(*def) && def->inventoryType == source.inventoryType
+					&& (slot || def->weaponType == target::WEAPTYPE_MELEE || def->aimDownSight) // no rockets of killstreaks
 					&& (!def->DualWieldWeapon || !*def->DualWieldWeapon) && def->offhandSlot == slot
 					&& (weapon->adsZoom1_focalLength > scope_focal_length) == (source.adsZoom1FocalLength > scope_focal_length)
-					&& weapon->attachmentUniques && weapon->attachmentUniques[0])
+					&& weapon->attachments && weapon->attachmentUniques)
 				{
 					result.push_back(weapon);
 				}
 			}
 
+			const auto has_attachments = [](const target::WeaponVariantDef* weapon) { return weapon->attachmentUniques[0] != nullptr; };
+			if (std::ranges::any_of(result, has_attachments))
+			{
+				std::erase_if(result, std::not_fn(has_attachments));
+			}
+			else
+			{
+				std::erase_if(result, [](const target::WeaponVariantDef* weapon) { return weapon->weapDef->nonStowedWeapon; }); // bare hands
+			}
+
 			std::ranges::stable_partition(result, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->fireType == source.fireType; });
 			return result;
+		}
+
+		stock_weapons find_type(const WeaponTunables& source) // bullet weapons and equipment take all from their class
+		{
+			const auto has_type = source.weaponType == target::WEAPTYPE_PROJECTILE || source.weaponType == target::WEAPTYPE_MELEE;
+			return has_type ? find_stock_weapons(source, [&](const target::WeaponDef& def) { return def.weaponType == source.weaponType; }) : stock_weapons{};
+		}
+
+		constexpr std::pair<std::string_view, const char*> equipment_twins[] =
+		{
+			{"frag_grenade", "frag_grenade_mp"},
+			{"eq_sticky_grenade", "sticky_grenade_mp"},
+			{"eq_molotov", "incendiary_grenade_mp"},
+			{"molotov_fire", "incendiary_fire_mp"},
+			{"molotov_fire_small", "incendiary_fire_mp"},
+			{"molotov_fire_tall", "incendiary_fire_mp"},
+			{"molotov_fire_wall", "incendiary_fire_mp"},
+			{"molotov_steam", "incendiary_fire_mp"},
+			{"satchel_charge", "satchel_charge_mp"},
+			{"hatchet", "hatchet_mp"},
+			{"eq_slow_grenade", "concussion_grenade_mp"},
+			{"eq_flash_grenade", "flash_grenade_mp"},
+			{"willy_pete", "willy_pete_mp"},
+			{"nightingale", "willy_pete_mp"},
+			{"land_mine", "bouncingbetty_mp"},
+			{"tear_gas", "bouncingbetty_mp"},
+			{"listening_device", "trophy_system_mp"},
+			{"trophy_system", "trophy_system_mp"},
+			{"gadget_jammer", "trophy_system_mp"},
+			{"gadget_supplypod", "trophy_system_mp"},
+			{"missile_turret", "trophy_system_mp"},
+		};
+
+		const target::WeaponVariantDef* find_equipment_twin(const XHash& name) // the stock scripts know the behavior of the twin
+		{
+			const auto twin = std::ranges::find(equipment_twins, xhash_name(name), &std::pair<std::string_view, const char*>::first);
+			return twin != std::end(equipment_twins)
+				? material::find_stock_asset<target::WeaponVariantDef>(target::ASSET_TYPE_WEAPON, xhash(twin->second)) : nullptr;
+		}
+
+		stock_weapons find_class(const WeaponTunables& source)
+		{
+			auto result = find_stock_weapons(source, [&](const target::WeaponDef& def) { return def.weaponClass == source.weapClass; });
+			return result.empty() ? find_type(source) : result;
 		}
 
 		template <typename T>
@@ -86,38 +145,56 @@ namespace zonetool::t9::converter::t7::weapon
 			return *middle;
 		}
 
+		template <typename T, typename Fields, typename F>
+		void fill_medians(const stock_weapons& stock, T& output, const Fields& fields, const F& get_source)
+		{
+			for (const auto field : fields)
+			{
+				using value_type = std::remove_cvref_t<decltype(output.*field)>;
+				std::vector<std::conditional_t<std::is_same_v<value_type, bool>, std::uint8_t, value_type>> values;
+				for (const auto* weapon : stock)
+				{
+					values.push_back(get_source(weapon).*field);
+				}
+
+				output.*field = static_cast<value_type>(get_median(values));
+			}
+		}
+
 		void fill_from_class(const stock_weapons& stock, target::WeaponVariantDef& converted)
 		{
-			const auto fill = [&](auto& output, const auto& fields, const auto& get_source)
-			{
-				for (const auto field : fields)
-				{
-					using value_type = std::remove_cvref_t<decltype(output.*field)>;
-					std::vector<std::conditional_t<std::is_same_v<value_type, bool>, std::uint8_t, value_type>> values;
-					for (const auto* weapon : stock)
-					{
-						values.push_back(get_source(weapon).*field);
-					}
-
-					output.*field = static_cast<value_type>(get_median(values));
-				}
-			};
-
 			const auto get_def = [](const target::WeaponVariantDef* weapon) -> const target::WeaponDef& { return *weapon->weapDef; };
 			const auto get_variant = [](const target::WeaponVariantDef* weapon) -> const target::WeaponVariantDef& { return *weapon; };
-			fill(*converted.weapDef, weapon_fields::def_ints, get_def);
-			fill(*converted.weapDef, weapon_fields::def_floats, get_def);
-			fill(*converted.weapDef, weapon_fields::def_bools, get_def);
+			fill_medians(stock, *converted.weapDef, weapon_fields::def_ints, get_def);
+			fill_medians(stock, *converted.weapDef, weapon_fields::def_floats, get_def);
+			fill_medians(stock, *converted.weapDef, weapon_fields::def_bools, get_def);
 			if (stock[0]->weapDef->offhandSlot)
 			{
-				fill(*converted.weapDef, weapon_fields::equipment_ints, get_def);
-				fill(*converted.weapDef, weapon_fields::equipment_floats, get_def);
-				fill(*converted.weapDef, weapon_fields::equipment_bools, get_def);
+				fill_medians(stock, *converted.weapDef, weapon_fields::equipment_ints, get_def);
+				fill_medians(stock, *converted.weapDef, weapon_fields::equipment_floats, get_def);
+				fill_medians(stock, *converted.weapDef, weapon_fields::equipment_bools, get_def);
 			}
 
-			fill(converted, weapon_fields::variant_ints, get_variant);
-			fill(converted, weapon_fields::variant_floats, get_variant);
-			fill(converted, weapon_fields::variant_bools, get_variant);
+			fill_medians(stock, converted, weapon_fields::variant_ints, get_variant);
+			fill_medians(stock, converted, weapon_fields::variant_floats, get_variant);
+			fill_medians(stock, converted, weapon_fields::variant_bools, get_variant);
+		}
+
+		void fill_from_type(const stock_weapons& stock, target::WeaponDef& def)
+		{
+			const auto get_def = [](const target::WeaponVariantDef* weapon) -> const target::WeaponDef& { return *weapon->weapDef; };
+			def.weaponType = stock[0]->weapDef->weaponType;
+			if (def.weaponType == target::WEAPTYPE_PROJECTILE)
+			{
+				fill_medians(stock, def, weapon_fields::projectile_ints, get_def);
+				fill_medians(stock, def, weapon_fields::projectile_floats, get_def);
+				fill_medians(stock, def, weapon_fields::projectile_bools, get_def);
+			}
+			else if (def.weaponType == target::WEAPTYPE_MELEE)
+			{
+				fill_medians(stock, def, weapon_fields::melee_ints, get_def);
+				fill_medians(stock, def, weapon_fields::melee_bools, get_def);
+			}
 		}
 
 		void convert_numbers(const WeaponTunables& source, const WeaponStyleSettings& style, target::WeaponVariantDef& converted)
@@ -180,7 +257,15 @@ namespace zonetool::t9::converter::t7::weapon
 			def.firstRaiseTime = source.firstRaiseTime;
 			def.emptyRaiseTime = source.emptyRaiseTime;
 			def.emptyDropTime = source.emptyDropTime;
+			def.lastFireTime = source.lastFireTime;
 			def.meleeTime = source.meleeTime;
+			if (source.weaponType != target::WEAPTYPE_MELEE) // one swing for all, stock guns have equal times too
+			{
+				def.meleeChargeTime = source.meleeTime;
+				def.meleeChargeTimeAbove = source.meleeTime;
+			}
+
+			def.adsFire = source.adsFire;
 			def.sprintInTime = source.superSprintInTime ? source.superSprintInTime : source.sprintInTime;
 			def.sprintLoopTime = source.sprintLoopTime;
 			def.sprintOutTime = source.sprintOutTime;
@@ -229,6 +314,96 @@ namespace zonetool::t9::converter::t7::weapon
 			def.hipSpreadTurnAdd = source.hipSpreadTurnAdd;
 			def.hipSpreadMoveAdd = source.hipSpreadMoveAdd;
 			def.hipSpreadSprintAdd = source.hipSpreadSprintAdd;
+		}
+
+		std::int32_t limit_to_anim(const std::int32_t time, const XAnim* anim)
+		{
+			return anim && anim->framerate ? std::min(time, static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate)) : time;
+		}
+
+		void convert_equipment_numbers(const WeaponTunables& source, const target::WeaponDef& stock_def, const std::vector<const XAnim*>& anims, target::WeaponDef& def)
+		{
+			const auto get_anim = [&](const std::uint32_t slot) -> const XAnim*
+			{
+				const auto entry = std::ranges::find_if(anim_slots, [&](const auto& value) { return value.target == slot; });
+				return entry != std::end(anim_slots) ? anims[entry->source] : nullptr;
+			};
+
+			def.weaponClass = stock_def.weaponClass;
+			def.inventoryType = stock_def.inventoryType;
+			def.explodeOnGround = source.explodeOnGround;
+			def.fireDelay = source.fireDelay;
+			def.detonateDelay = source.detonateDelay;
+			def.detonateTime = source.detonateTime;
+			def.quickTossTime = source.quickTossTime;
+			def.fireTime = limit_to_anim(source.fireTime, get_anim(4)); // the arms are free after the throw
+			def.holdFireTime = limit_to_anim(source.holdFireTime, get_anim(7));
+		}
+
+		void make_gadget(const WeaponTunables& source, target::WeaponDef& def) // specialist key, the engine charges it
+		{
+			def.inventoryType = 6;
+			def.offhandClass = 6;
+			def.offhandSlot = 5;
+			def.gadget_type = 9; // grenade
+			def.activate_mode = 0; // hold
+			def.weapon_hold_mode = 2; // throw
+			def.power_use_type = 2;
+			def.power_consume_on_ammo_use = true;
+			def.power_init_empty = true;
+			def.power_recharge_delay = 0;
+			def.power_recharge_delay_max = 0;
+			def.power_recharge_rate = source.powerRechargeRate;
+			def.power_usable_threshold = 100;
+			def.power_usage_rate = 100.0f;
+			def.power_flicker_chance = 0.0f;
+			def.power_reset_on_team_change = true;
+		}
+
+		void convert_projectile(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def, utils::memory::allocator& allocator)
+		{
+			const auto& tunables = *source.tunables;
+			const auto& style = *source.styles[0].settings;
+			def.projExplosionType = tunables.projExplosionType;
+			def.projectileSpeed = tunables.projectileSpeed;
+			def.projectileSpeedForward = tunables.projectileSpeedForward;
+			def.projectileSpeedRelativeUp = tunables.projectileSpeedRelativeUp;
+			def.projectileSpeedUp = tunables.projectileSpeedUp;
+			def.projectileLifetime = tunables.projectileLifetime;
+			def.projImpactExplode = tunables.projImpactExplode;
+			def.projImpactExplodeNoSentients = tunables.projImpactExplodeNoSentients;
+			def.fuseTime = tunables.fuseTime;
+			def.aifuseTime = tunables.aifuseTime;
+			def.explosionRadiusMin = style.explosionRadiusMin;
+			def.explosionInnerHeight = style.explosionInnerHeight;
+			def.explosionInnerDamage = style.explosionInnerDamage;
+			def.explosionRadius = style.explosionRadius;
+			def.explosionOuterHeight = style.explosionOuterHeight;
+			def.explosionOuterDamage = style.explosionOuterDamage;
+			def.guidedMissileType = tunables.lockonType ? stock_def.guidedMissileType : 0;
+			def.lockonType = tunables.lockonType ? stock_def.lockonType : 0;
+
+			def.projectileModel = convert_model(source.models4[0], allocator);
+			def.rocketModel = convert_model(source.models3[4], allocator);
+			def.projExplosionEffect = convert_effect(source.effects3[0], allocator);
+			def.projTrailEffect = convert_effect(source.effects4[0], allocator);
+			for (auto i = 0u; i < std::size(def.underwaterExplosionSurfaceFX0); i++)
+			{
+				def.underwaterExplosionSurfaceFX0[i] = convert_effect(source.effects5[i + 2], allocator);
+			}
+
+			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias)); };
+			def.projectileSound = convert(source.projectileSound);
+			def.projectileFireSound = convert(source.projectileFireSound);
+			def.whizbySound = convert(source.whizbySound);
+			def.projExplosionSound = convert(source.projExplosionSound);
+			def.projExplosionSoundPlayer = convert(source.projExplosionSoundPlayer);
+			def.projDudSound = convert(source.projDudSound);
+			def.projtileRepulsedSound = convert(source.projRepulsedSound);
+			if (stock_def.reticleWidget && source.reticleWidget.value && xhash(stock_def.reticleWidget).value == (source.reticleWidget.value & 0x7FFFFFFFFFFFFFFFull))
+			{
+				def.reticleWidget = stock_def.reticleWidget;
+			}
 		}
 
 		void convert_recoil(const WeaponTunables& source, target::WeaponVariantDef& converted)
@@ -323,6 +498,7 @@ namespace zonetool::t9::converter::t7::weapon
 		{
 			def.gunModel = convert_model(source.models0[0], allocator);
 			def.worldModel = convert_model(source.models3[0], allocator);
+			def.stowedModel = convert_model(source.models3[2], allocator);
 			def.worldClipModel = convert_model(source.models3[3], allocator);
 			def.viewFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_VIEW_GAS], find_third_flash(source, WEAPON_EFFECT_VIEW_UNKNOWN2), source.effects0[WEAPON_EFFECT_VIEW_SMOKE]}, allocator);
 			def.worldFlashEffect = convert_flash({source.effects0[WEAPON_EFFECT_WORLD_GAS], find_third_flash(source, WEAPON_EFFECT_WORLD_UNKNOWN5), source.effects0[WEAPON_EFFECT_WORLD_SMOKE]}, allocator);
@@ -396,6 +572,18 @@ namespace zonetool::t9::converter::t7::weapon
 			find_shell_casing(source, stock_def, def);
 		}
 
+		void fill_fire_type(const stock_weapons& stock, target::WeaponDef& def)
+		{
+			const auto same = std::ranges::find_if(stock, [&](const target::WeaponVariantDef* weapon)
+			{
+				return weapon->weapDef->fireType == def.fireType && weapon->weapDef->boltAction == def.boltAction;
+			});
+
+			const auto& stock_def = *(same != stock.end() ? *same : stock[0])->weapDef;
+			def.fireTypeIcon = stock_def.fireTypeIcon;
+			def.fireTypeString = stock_def.fireTypeString;
+		}
+
 		void fill_references(const target::WeaponVariantDef& stock, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 		{
 			auto& def = *converted.weapDef;
@@ -405,8 +593,6 @@ namespace zonetool::t9::converter::t7::weapon
 			def.worldModelTagRight = stock_def.worldModelTagRight;
 			def.worldModelTagLeft = stock_def.worldModelTagLeft;
 			def.reticleSide = stock_def.reticleSide;
-			def.fireTypeIcon = stock_def.fireTypeIcon;
-			def.fireTypeString = stock_def.fireTypeString;
 			def.underwaterTracerType = stock_def.underwaterTracerType;
 			def.aiVsAiAccuracyGraph = stock_def.aiVsAiAccuracyGraph;
 			def.aiVsPlayerAccuracyGraph = stock_def.aiVsPlayerAccuracyGraph;
@@ -464,8 +650,13 @@ namespace zonetool::t9::converter::t7::weapon
 
 			find(def.normalImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[0]);
 			find(def.exitImpactsFxTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[1]);
+			find(def.bounceImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[2]);
+			find(def.dudImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[3]);
 			find(def.normalImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[0]);
 			find(def.exitImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[1]);
+			find(def.bounceImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[2]);
+			find(def.dudImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[3]);
+			find(def.explosionRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[6]);
 			find(def.fireRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[0]);
 			find(def.sharedWeaponSounds, target::ASSET_TYPE_SHAREDWEAPONSOUNDS, source.sounds[0]);
 		}
@@ -486,15 +677,36 @@ namespace zonetool::t9::converter::t7::weapon
 			return bones;
 		}
 
+		std::string find_known_name(const std::string& name) // weapon_names.csv of the work folder
+		{
+			csv::parser parser("weapon_names.csv", ',');
+			const auto rows = parser.valid() ? parser.get_rows() : nullptr;
+			for (auto i = 0; rows && i < parser.get_num_rows(); i++)
+			{
+				if (rows[i] && rows[i]->num_fields >= 2 && rows[i]->fields[0] == name)
+				{
+					return rows[i]->fields[1];
+				}
+			}
+
+			return {};
+		}
+
+		std::string get_free_name(const std::string& name) // BO3 keeps its own knife and grenades
+		{
+			return material::find_stock_asset<target::WeaponVariantDef>(target::ASSET_TYPE_WEAPON, xhash(name + "_mp")) ? name + "_t9" : name;
+		}
+
 		const char* convert_display_name(const Weapon& source, const std::string& name, utils::memory::allocator& allocator)
 		{
 			const auto key = "WEAPON_" + utils::string::to_upper(name);
 			const auto* text = static_cast<const LocalizeEntry*>(db_find_asset(ASSET_TYPE_LOCALIZEENTRY, xhash_name(source.displayName)));
 			const std::string_view value = text && text->value ? text->value : "";
 			const auto is_plain = !value.empty() && std::ranges::all_of(value, [](const unsigned char c) { return c >= ' ' && c < 0x7F; });
+			const auto known = find_known_name(name); // the T9 text is encrypted
 			target::LocalizeEntry entry{};
 			entry.name = allocator.duplicate_string(key);
-			entry.value = allocator.duplicate_string(is_plain ? std::string(value) : name);
+			entry.value = allocator.duplicate_string(is_plain ? std::string(value) : known.empty() ? name : known);
 			write_asset(target::ASSET_TYPE_LOCALIZE_ENTRY, &entry, key);
 			return entry.name;
 		}
@@ -606,17 +818,37 @@ namespace zonetool::t9::converter::t7::weapon
 
 	namespace
 	{
+		std::int32_t get_inspect_time(const std::vector<const XAnim*>& anims)
+		{
+			const auto* anim = anims[inspect_anim];
+			return utils::flags::has_flag("inspect") && anim && anim->framerate ? static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate) : 0;
+		}
+
+		void set_low_ready(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+		{
+			const auto time = get_inspect_time(anims);
+			if (!time || !weapon_anim::dump(anims[inspect_anim], rigs))
+			{
+				return;
+			}
+
+			converted.anims[78] = allocator.duplicate_string(xhash_name(anims[inspect_anim]->name));
+			converted.anims[79] = converted.anims[1];
+			converted.anims[80] = converted.anims[1];
+			converted.weapDef->lowReadyInTime = time;
+			converted.weapDef->lowReadyOutTime = 150;
+		}
+
 		void dump_inspect(const Weapon& source, const target::WeaponVariantDef& gun, const std::vector<const XAnim*>& anims, const std::vector<attachment::used_attachment>& attachments,
 			const weapon_anim::view_rigs& rigs, target::WeaponAttachmentUnique* neutral, utils::memory::allocator& allocator)
 		{
-			const auto* anim = anims[inspect_anim];
-			if (!utils::flags::has_flag("inspect") || !anim || !anim->framerate)
+			const auto time = get_inspect_time(anims);
+			if (!time)
 			{
 				return;
 			}
 
 			const auto name = std::string(gun.baseName) + "_inspect";
-			const auto time = static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate);
 			auto def = *gun.weapDef;
 			def.raiseTime = time;
 			def.firstRaiseTime = time;
@@ -627,6 +859,11 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.baseName = allocator.duplicate_string(name);
 			converted.weapDef = &def;
 			converted.anims = convert_anims(anims, rigs, true, allocator);
+			for (const auto slot : stock_move_anims)
+			{
+				converted.anims[slot] = gun.anims[slot];
+			}
+
 			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
 			converted.attachmentUniques[0] = neutral;
 			attachment::convert(source, attachments, rigs, true, converted, allocator);
@@ -638,7 +875,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 	std::string dump(const Weapon* asset)
 	{
-		const auto name = xhash_name(asset->name);
+		const auto name = get_free_name(xhash_name(asset->name));
 		const auto* tunables = asset->tunables;
 		const auto* style = asset->styles[0].settings;
 		if (!tunables || !style)
@@ -647,7 +884,8 @@ namespace zonetool::t9::converter::t7::weapon
 			return {};
 		}
 
-		const auto stock = find_class(*tunables);
+		const auto* twin = find_equipment_twin(asset->name);
+		const auto stock = twin ? stock_weapons{twin} : find_class(*tunables);
 		if (stock.empty())
 		{
 			ZONETOOL_WARNING("weapon \"%s\": BO3 has no weapon of class %d, slot %d", name.data(), tunables->weapClass, tunables->offhandSlot);
@@ -677,19 +915,19 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 
 		const auto* arms = anims[anim_slots[0].source] ? weapon_anim::find_source_arms(anims[anim_slots[0].source]) : nullptr;
-		if (!arms)
+		if (!arms && !twin)
 		{
 			ZONETOOL_WARNING("weapon \"%s\" has no idle animation or no view arms", name.data());
 			return {};
 		}
 
-		for (auto i = 0u; i < xmodel::count_bones(arms); i++)
+		for (auto i = 0u; arms && i < xmodel::count_bones(arms); i++)
 		{
 			bones.emplace(static_cast<scr_string_t>(arms->boneNames[i]));
 		}
 
 		bone_names::resolve(bones);
-		auto rigs = weapon_anim::find_rigs(arms);
+		auto rigs = arms ? weapon_anim::find_rigs(arms) : std::make_optional<weapon_anim::view_rigs>();
 		if (!rigs)
 		{
 			return {};
@@ -703,21 +941,75 @@ namespace zonetool::t9::converter::t7::weapon
 		const auto target_name = name + "_mp";
 		auto* converted = allocator.allocate<target::WeaponVariantDef>();
 		auto* def = allocator.allocate<target::WeaponDef>();
+		if (twin)
+		{
+			*converted = *twin;
+			*def = *twin->weapDef;
+		}
+
 		converted->name = allocator.duplicate_string(target_name);
 		converted->baseName = allocator.duplicate_string(name);
 		converted->sessionMode = stock[0]->sessionMode;
 		converted->weapDef = def;
 		def->name = "";
 		fill_from_class(stock, *converted);
+		const auto type_stock = find_type(*tunables);
+		if (!type_stock.empty())
+		{
+			fill_from_type(type_stock, *def);
+		}
+
 		convert_numbers(*tunables, *style, *converted);
+		if (twin)
+		{
+			convert_equipment_numbers(*tunables, *twin->weapDef, anims, *def);
+			if (tunables->offhandSlot == 6 && name != "trophy_system_t9")
+			{
+				make_gadget(*tunables, *def);
+			}
+		}
+
 		convert_recoil(*tunables, *converted);
 		convert_sounds(*asset, *stock[0]->weapDef, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
+		fill_fire_type(stock, *def);
 		find_shared_assets(*asset, *def);
 		convert_models_and_effects(*asset, *def, allocator);
+		if (twin)
+		{
+			convert_projectile(*asset, *twin->weapDef, *def, allocator);
+			def->projExplosionType = twin->weapDef->projExplosionType;
+			def->projectileModel = def->projectileModel ? def->projectileModel : def->worldModel;
+		}
+		else if (tunables->weaponType == target::WEAPTYPE_PROJECTILE && !type_stock.empty())
+		{
+			convert_projectile(*asset, *type_stock[0]->weapDef, *def, allocator);
+		}
+
 		convert_icons(*asset, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
-		converted->anims = convert_anims(anims, *rigs, false, allocator);
+		if (arms) // a tomahawk is thrown by a gesture, it keeps the view animations of the twin
+		{
+			converted->anims = convert_anims(anims, *rigs, false, allocator);
+		}
+
+		if (!twin) // Cold War's walk and sprint clips break on BO3, its own gun of the class gives them
+		{
+			const auto standard = std::ranges::find_if(stock, [](const target::WeaponVariantDef* weapon)
+			{
+				return std::string_view(weapon->name).ends_with("_standard_mp");
+			});
+			const auto* donor = standard != stock.end() ? *standard : stock[0];
+			for (const auto slot : stock_move_anims)
+			{
+				converted->anims[slot] = donor->anims && donor->anims[slot] ? donor->anims[slot] : "";
+			}
+
+			def->sprintLoopTime = donor->weapDef->sprintLoopTime;
+			ZONETOOL_INFO("weapon \"%s\": walk and sprint of \"%s\", sprint loop \"%s\"", converted->name, donor->name, converted->anims[73]);
+		}
+
+		set_low_ready(anims, *rigs, *converted, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);
 		auto* neutral_unique = converted->attachmentUniques[0];
 		attachment::convert(*asset, attachments, *rigs, false, *converted, allocator);

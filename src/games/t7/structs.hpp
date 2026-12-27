@@ -361,6 +361,8 @@ namespace zonetool::t7
 		SND_ALIAS_PAUSEABLE = 0x40,
 		SND_ALIAS_TIMESCALE = 0x200,
 		SND_ALIAS_STORAGE_LOADED = 0x1000,
+		SND_ALIAS_STORAGE_STREAMED = 0x2000,
+		SND_ALIAS_STORAGE_MASK = 0x3000,
 		SND_ALIAS_LIMIT_TYPE_SHIFT = 18,
 		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 20,
 		SND_ALIAS_RANDOMIZE_SHIFT = 22,
@@ -3988,6 +3990,14 @@ namespace zonetool::t7
 		float ikLeftHandProneOffset[3];
 		float ikLeftHandProneRotation[3];
 		char unknown5B4[0x28C];
+	};
+
+	enum weapType_t : std::int32_t
+	{
+		WEAPTYPE_BULLET = 0,
+		WEAPTYPE_GRENADE = 1,
+		WEAPTYPE_PROJECTILE = 2,
+		WEAPTYPE_MELEE = 7,
 	};
 
 	struct WeaponDef
