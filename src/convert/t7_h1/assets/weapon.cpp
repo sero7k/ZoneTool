@@ -322,9 +322,9 @@ namespace zonetool::t7::converter::h1::weapon
 			constexpr auto torso_mid = 5; // H1 has no such location
 			result->locationDamageMultipliers = allocator.allocate_array<float>(22);
 			std::fill_n(result->locationDamageMultipliers, 22, 1.0f);
-			if (def->locationDamageMultipliers)
+			if (def->unknown13B0)
 			{
-				const auto* multipliers = reinterpret_cast<const float*>(def->locationDamageMultipliers);
+				const auto* multipliers = reinterpret_cast<const float*>(def->unknown13B0);
 				for (auto i = 0; i < source_locations; i++)
 				{
 					if (i != torso_mid)
@@ -462,7 +462,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 			const auto clips = def->ammoCountClipRelative ? asset->clipSize : 1;
 			result->clipSize = asset->clipSize;
-			result->clipOnly = def->clipOnly && !(asset->szXAnims && asset->szXAnims[WEAP_ANIM_RELOAD]); // lmg_infinite prints its rounds in BO3
+			result->clipOnly = def->clipOnly && !(asset->anims && asset->anims[WEAP_ANIM_RELOAD]); // lmg_infinite prints its rounds in BO3
 			result->startAmmo = def->startAmmo * clips;
 			result->maxAmmo = def->maxAmmo * clips;
 			result->ammoDropStockMin = def->dropAmmoMin * clips;
@@ -478,7 +478,7 @@ namespace zonetool::t7::converter::h1::weapon
 			result->hipViewKickCenterSpeed = asset->hipViewKickCenterSpeed;
 			result->adsTransInTime = asset->adsTransInTime;
 			result->adsTransOutTime = asset->adsTransOutTime;
-			result->adsZoomFov = get_zoom_fov(asset->adsFocalLength1);
+			result->adsZoomFov = get_zoom_fov(asset->adsZoom1_focalLength);
 			result->adsZoomInFrac = asset->adsZoomInFrac;
 			result->adsZoomOutFrac = asset->adsZoomOutFrac;
 			result->silenced = asset->silenced;
@@ -548,7 +548,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 		anim_set find_anims(const WeaponVariantDef* asset)
 		{
-			const auto* ads_up = asset->szXAnims && asset->szXAnims[WEAP_ANIM_ADS_UP] ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->szXAnims[WEAP_ANIM_ADS_UP]) : nullptr;
+			const auto* ads_up = asset->anims && asset->anims[WEAP_ANIM_ADS_UP] ? stage::find_asset<XAnimParts>(ASSET_TYPE_XANIMPARTS, asset->anims[WEAP_ANIM_ADS_UP]) : nullptr;
 			return {.hip = view_anim::find_hip(ads_up)};
 		}
 
@@ -563,7 +563,7 @@ namespace zonetool::t7::converter::h1::weapon
 
 			name.replace(place, part.size(), new_part);
 			const auto* variant = stage::find_asset<WeaponVariantDef>(ASSET_TYPE_WEAPON, name.data());
-			return variant && variant->weapDef && variant->szXAnims ? variant : nullptr;
+			return variant && variant->weapDef && variant->anims ? variant : nullptr;
 		}
 
 		void convert_dual_wield(const WeaponVariantDef* asset, const class_values& values, target::WeaponDef* result, anim_set& anims, utils::memory::allocator& allocator)
@@ -581,10 +581,10 @@ namespace zonetool::t7::converter::h1::weapon
 			const auto* left = find_variant(dual, "_dw", "_lh");
 			auto dual_anims = find_anims(dual);
 			dual_anims.shown = view_anim::hands::right;
-			result->szXAnimsRightHanded = convert_anims(dual->szXAnims, values, dual_anims, allocator);
+			result->szXAnimsRightHanded = convert_anims(dual->anims, values, dual_anims, allocator);
 			dual_anims.shown = view_anim::hands::left;
-			result->szXAnimsLeftHanded = convert_anims(left ? left->szXAnims : dual->szXAnims, values, dual_anims, allocator);
-			result->fireAnimLengthAkimbo = get_anim_length(dual->szXAnims[WEAP_ANIM_FIRE]);
+			result->szXAnimsLeftHanded = convert_anims(left ? left->anims : dual->anims, values, dual_anims, allocator);
+			result->fireAnimLengthAkimbo = get_anim_length(dual->anims[WEAP_ANIM_FIRE]);
 			result->akimboStateTimers.reloadTimeDualWield = dual->reloadTime;
 			for (const auto& sound : dual_anims.sounds)
 			{
@@ -609,8 +609,8 @@ namespace zonetool::t7::converter::h1::weapon
 				*text = "";
 			}
 
-			const auto view_parts = find_parts(asset->attachViewModel, asset->attachViewModelTag, asset->attachViewModelOffset, asset->attachViewModelRotation);
-			const auto world_parts = find_parts(asset->attachWorldModel, asset->attachWorldModelTag, asset->attachWorldModelOffset, asset->attachWorldModelRotation);
+			const auto view_parts = find_parts(asset->attachViewModels, asset->attachViewModelTags, asset->attachViewModelOrigins, asset->attachViewModelAngles);
+			const auto world_parts = find_parts(asset->attachWorldModels, asset->attachWorldModelTags, asset->attachWorldModelOrigins, asset->attachWorldModelAngles);
 			const auto hidden_bones = attachment::find_hidden_bones(asset);
 			const auto tag_groups = attachment::find_tag_groups(asset);
 			result->gunModel = allocator.allocate_array<target::XModel*>(2);
@@ -632,8 +632,8 @@ namespace zonetool::t7::converter::h1::weapon
 				result->physCollmap->name = result->worldModel[0]->name;
 			}
 
-			result->szXAnims = convert_anims(asset->szXAnims, values, anims, allocator);
-			result->fireAnimLength = asset->szXAnims ? get_anim_length(asset->szXAnims[WEAP_ANIM_FIRE]) : 0;
+			result->anims = convert_anims(asset->anims, values, anims, allocator);
+			result->fireAnimLength = asset->anims ? get_anim_length(asset->anims[WEAP_ANIM_FIRE]) : 0;
 			result->fireAnimLengthAkimbo = result->fireAnimLength;
 			convert_timers(asset, result->stateTimers);
 			convert_dual_wield(asset, values, result, anims, allocator);

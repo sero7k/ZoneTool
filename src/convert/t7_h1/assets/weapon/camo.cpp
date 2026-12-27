@@ -100,7 +100,7 @@ namespace zonetool::t7::converter::h1::camo
 			const auto angle = source.rotation * 2.0f * std::numbers::pi_v<float>;
 			const auto cosine = std::cos(angle), sine = std::sin(angle);
 			const std::array rows{cosine * source.scale[0], -sine * source.scale[1], sine * source.scale[0], cosine * source.scale[1]};
-			const auto u = source.offset[0] + 0.5f, v = source.offset[1] + 0.5f;
+			const auto u = source.translation[0] + 0.5f, v = source.translation[1] + 0.5f;
 			return
 			{
 				source.detailStrength, source.detailScale[0], source.detailScale[1], 0.0f,

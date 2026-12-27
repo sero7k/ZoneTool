@@ -104,7 +104,7 @@ namespace zonetool::t7::converter::h1::sound::alias
 		const SndVolumeGroup* find_group(const SndAlias& source)
 		{
 			const auto* globals = driver_globals();
-			return globals && source.volumeGroup < globals->volumeGroupCount ? &globals->volumeGroups[source.volumeGroup] : nullptr;
+			return globals && source.volumeGroup < globals->groupCount ? &globals->groups[source.volumeGroup] : nullptr;
 		}
 
 		float volume_mod(const std::string& name)

@@ -25,7 +25,7 @@ namespace zonetool::t7::converter::h1::sound::rooms
 
 		std::span<const SndAmbientRoom> bank_rooms(const SndBank& bank)
 		{
-			return {bank.ambientRooms, bank.ambientRooms ? static_cast<std::size_t>(bank.ambientRoomCount) : 0};
+			return {bank.rooms, bank.rooms ? static_cast<std::size_t>(bank.roomCount) : 0};
 		}
 
 		sound_zone find_room(const std::function<bool(const SndBank&, const SndAmbientRoom&)>& matches)

@@ -437,11 +437,36 @@ namespace zonetool::t7
 	};
 #pragma pack(pop)
 
+	struct SndReverbEarly // sub_14226A910
+	{
+		float preDelay;
+		float lowPass;
+		float diffusion;
+		float feedback;
+		float delay;
+		float gain;
+	};
+
+	struct SndReverbLate // sub_14226B4F0
+	{
+		float lowPass;
+		float diffusion;
+		float gain;
+		float width;
+		float highPass;
+		float decay;
+		float modulation;
+		float delay;
+	};
+
 	struct SndReverb
 	{
-		char name[0x40];
+		char name[64];
 		std::uint32_t id;
-		float values[23];
+		float gain;
+		SndReverbEarly early;
+		SndReverbLate nearField;
+		SndReverbLate farField;
 	};
 
 	assert_sizeof(SndReverb, 0xA0);
@@ -1933,7 +1958,20 @@ namespace zonetool::t7
 		std::uint32_t flags;
 		LensflareScaleType scaleType;
 		LensflareGradient scaleGradient;
-		NewLensflareSpread size[2];
+		union
+		{
+			struct
+			{
+				NewLensflareSpread size[2];
+			};
+			struct
+			{
+				float scaleX;
+				char unknownE4[0xC];
+				float scaleY;
+				char unknownF4[0xC];
+			};
+		};
 		LensflareGradient colorGradient;
 		float intensity;
 		char unknown138[0xC];
@@ -2050,13 +2088,6 @@ namespace zonetool::t7
 		FX_ELEM_UNKNOWN_80 = 0x80,
 		FX_ELEM_HAS_GRAVITY = 0x4000000,
 		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock light element
-	};
-
-	enum FxElemExtraFlags : std::int32_t
-	{
-		FX_ELEM_EXTRA_CLIENT_BRIGHTNESS = 0x400,
-		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
-		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
 
 	enum FxElemType : std::uint8_t
@@ -2292,6 +2323,61 @@ namespace zonetool::t7
 	{
 		FxElemVelStateInFrame local;
 		FxElemVelStateInFrame world;
+	};
+
+	enum FxElemDefFlags : std::uint32_t
+	{
+		FX_ELEM_SPAWN_RELATIVE_TO_EFFECT = 0x2,
+		FX_ELEM_SPAWN_FRUSTUM_CULL = 0x4,
+		FX_ELEM_RUNNER_USES_RAND_ROT = 0x8,
+		FX_ELEM_SPAWN_OFFSET_SPHERE = 0x10,
+		FX_ELEM_SPAWN_OFFSET_CYLINDER = 0x20,
+		FX_ELEM_SPAWN_OFFSET_MASK = 0x30,
+		FX_ELEM_RUN_RELATIVE_TO_SPAWN = 0x40,
+		FX_ELEM_RUN_RELATIVE_TO_EFFECT = 0x80,
+		FX_ELEM_RUN_RELATIVE_TO_OFFSET = 0xC0,
+		FX_ELEM_RUN_RELATIVE_TO_CAMERA = 0x100,
+		FX_ELEM_RUN_MASK = 0x1C0,
+		FX_ELEM_USE_COLLISION = 0x200,
+		FX_ELEM_DIE_ON_TOUCH = 0x400,
+		FX_ELEM_DRAW_PAST_FOG = 0x800,
+		FX_ELEM_DRAW_WITH_VIEWMODEL = 0x1000,
+		FX_ELEM_BLOCK_SIGHT = 0x2000,
+		FX_ELEM_USE_ITEM_CLIP = 0x4000,
+		FX_ELEM_USE_OCCLUSION_QUERY = 0x8000,
+		FX_ELEM_INHERIT_EFFECT_MOVEMENT = 0x10000,
+		FX_ELEM_USE_ATTRACTOR = 0x40000,
+		FX_ELEM_USE_ROTATION_AXIS = 0x800000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_LOCAL = 0x1000000,
+		FX_ELEM_HAS_VELOCITY_GRAPH_WORLD = 0x2000000,
+		FX_ELEM_USE_MODEL_PHYSICS = 0x8000000,
+		FX_ELEM_NONUNIFORM_SCALE = 0x10000000,
+	};
+
+	enum FxElemAtlasBehavior : std::uint8_t
+	{
+		FX_ATLAS_START_RANDOM = 0x1,
+		FX_ATLAS_START_INDEXED = 0x2,
+		FX_ATLAS_START_RANGE = 0x3,
+		FX_ATLAS_START_MASK = 0x3,
+		FX_ATLAS_PLAY_OVER_LIFE = 0x4,
+		FX_ATLAS_LOOP_ONLY_N_TIMES = 0x8,
+		FX_ATLAS_BLEND_FRAMES = 0x10,
+		FX_ATLAS_REVERSE = 0x20,
+		FX_ATLAS_ENABLED = 0x80,
+	};
+
+	enum FxElemExtraFlags : std::int32_t
+	{
+		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
+		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
+		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
+		FX_ELEM_ABOVE_WATER = 0x80,
+		FX_ELEM_EXTRA_CLIENT_BRIGHTNESS = 0x400,
+		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
+		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
 
 	struct FxElemVisualState
@@ -2647,18 +2733,51 @@ namespace zonetool::t7
 	struct Glass
 	{
 		GlassDef* def;
-		std::uint32_t index;
-		std::uint32_t brushModel;
-		vec3_t origin;
-		vec3_t angles;
-		vec3_t mins;
-		vec3_t maxs;
-		std::uint8_t unknown40;
-		std::uint8_t outlineCount;
-		std::uint8_t unknown42;
-		char __pad0[5];
-		vec2_t* outline;
-		char unknown50[0x38];
+		union
+		{
+			struct
+			{
+				char unknown8[8];
+			};
+			struct
+			{
+				std::uint32_t index;
+				std::uint32_t brushModel;
+			};
+		};
+		float origin[3];
+		float angles[3];
+		float mins[3];
+		float maxs[3];
+		char unknown40;
+		union
+		{
+			struct
+			{
+				std::uint8_t vertCount;
+			};
+			struct
+			{
+				std::uint8_t outlineCount;
+			};
+		};
+		char unknown42[6];
+		union
+		{
+			struct
+			{
+				float (*verts)[2];
+				float axis[3][3];
+				float center[3];
+				float texCoordScale;
+				char unknown84[4];
+			};
+			struct
+			{
+				vec2_t* outline;
+				char unknown50[56];
+			};
+		};
 	};
 
 	struct Glasses
@@ -2675,15 +2794,50 @@ namespace zonetool::t7
 		std::uint32_t limits[9];
 	};
 
+	enum DestructibleStageFlags : std::uint32_t
+	{
+		DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT = 0x4, // 0x142375DB8
+	};
+
 	struct DestructibleStage // sub_142379930, sub_14237A290
 	{
-		scr_string_t showBone;
-		scr_string_t cosmeticBones[4];
+		union
+		{
+			struct
+			{
+				scr_string_t showBone;
+				scr_string_t cosmeticBones[4];
+			};
+			struct
+			{
+				scr_string_t bones[5];
+			};
+		};
 		float breakHealth;
 		float maxTime;
 		std::uint32_t flags;
-		FxEffectDef* effect;
-		scr_string_t effectTag;
+		union
+		{
+			struct
+			{
+				FxEffectDef* effect;
+			};
+			struct
+			{
+				FxEffectDef* fx20;
+			};
+		};
+		union
+		{
+			struct
+			{
+				scr_string_t effectTag;
+			};
+			struct
+			{
+				scr_string_t unknown28;
+			};
+		};
 		scr_string_t unknown2C;
 		FxEffectDef* breakEffect;
 		scr_string_t breakEffectTag;
@@ -4555,18 +4709,58 @@ namespace zonetool::t7
 		std::int32_t reticleSideSize;
 		std::int32_t reticleMinOfs;
 		std::int32_t activeReticleType;
-		float standMoveF;
-		float standMoveR;
-		float standMoveU;
-		float standRotP;
-		float standRotY;
-		float standRotR;
-		float duckedOfsF;
-		float duckedOfsR;
-		float duckedOfsU;
-		float duckedMoveF;
-		float duckedMoveR;
-		float duckedMoveU;
+		union
+		{
+			struct
+			{
+				float standMoveF;
+				float standMoveR;
+				float standMoveU;
+			};
+			struct
+			{
+				float standMove[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float standRotP;
+				float standRotY;
+				float standRotR;
+			};
+			struct
+			{
+				float standRot[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float duckedOfsF;
+				float duckedOfsR;
+				float duckedOfsU;
+			};
+			struct
+			{
+				float duckedOfs[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float duckedMoveF;
+				float duckedMoveR;
+				float duckedMoveU;
+			};
+			struct
+			{
+				float duckedMove[3];
+			};
+		};
 		float duckedSprintOfsF;
 		float duckedSprintOfsR;
 		float duckedSprintOfsU;
@@ -4618,24 +4812,84 @@ namespace zonetool::t7
 		float wallRunRotP;
 		float wallRunRotY;
 		float wallRunRotR;
-		float duckedRotP;
-		float duckedRotY;
-		float duckedRotR;
-		float proneOfsF;
-		float proneOfsR;
-		float proneOfsU;
-		float proneMoveF;
-		float proneMoveR;
-		float proneMoveU;
-		float proneRotP;
-		float proneRotY;
-		float proneRotR;
-		float strafeMoveF;
-		float strafeMoveR;
-		float strafeMoveU;
-		float strafeRotP;
-		float strafeRotY;
-		float strafeRotR;
+		union
+		{
+			struct
+			{
+				float duckedRotP;
+				float duckedRotY;
+				float duckedRotR;
+			};
+			struct
+			{
+				float duckedRot[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float proneOfsF;
+				float proneOfsR;
+				float proneOfsU;
+			};
+			struct
+			{
+				float proneOfs[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float proneMoveF;
+				float proneMoveR;
+				float proneMoveU;
+			};
+			struct
+			{
+				float proneMove[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float proneRotP;
+				float proneRotY;
+				float proneRotR;
+			};
+			struct
+			{
+				float proneRot[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float strafeMoveF;
+				float strafeMoveR;
+				float strafeMoveU;
+			};
+			struct
+			{
+				float strafeMove[3];
+			};
+		};
+		union
+		{
+			struct
+			{
+				float strafeRotP;
+				float strafeRotY;
+				float strafeRotR;
+			};
+			struct
+			{
+				float strafeRot[3];
+			};
+		};
 		float posMoveRate;
 		float posProneMoveRate;
 		float standMoveMinSpeed;
@@ -4873,7 +5127,17 @@ namespace zonetool::t7
 		std::int32_t deployTime;
 		std::int32_t breakdownTime;
 		std::int32_t fuseTime;
-		std::int32_t aifuseTime;
+		union
+		{
+			struct
+			{
+				std::int32_t aifuseTime;
+			};
+			struct
+			{
+				std::int32_t aiFuseTime;
+			};
+		};
 		std::int32_t lockOnRadius;
 		std::int32_t lockOnLossRadius;
 		std::int32_t lockOnSpeed;
@@ -6518,8 +6782,9 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
-	enum GfxStaticModelFlags : std::uint16_t
+	enum GfxStaticModelFlags : uint16_t
 	{
+		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
 		STATIC_MODEL_NO_SHADOW = 0x1, // sub_141C80B10, sub_141C96B70
 	};
 
@@ -6563,6 +6828,11 @@ namespace zonetool::t7
 	enum
 	{
 		MAX_DECAL_SORT = 63, // drawn first (sub_141CA0360)
+	};
+
+	enum GfxSurfaceFlags : byte
+	{
+		SURFACE_CASTS_SHADOW = 0x1,
 	};
 
 	struct GfxSurface
@@ -7321,9 +7591,12 @@ namespace zonetool::t7
 		GfxImage* image;
 	};
 
-	enum WeaponCamoFlags : std::uint32_t
+	enum WeaponCamoFlags
 	{
+		WEAPON_CAMO_BASE_NORMAL = 0x2,
 		WEAPON_CAMO_USE_NORMAL_MAP = 0x2,
+		WEAPON_CAMO_BASE_OCCLUSION = 0x4,
+		WEAPON_CAMO_BASE_GLOSS = 0x8,
 		WEAPON_CAMO_USE_GLOSS_MAP = 0x8,
 	};
 
@@ -7776,21 +8049,33 @@ namespace zonetool::t7
 
 	struct SndVolumeGroup
 	{
-		char name[0x40];
-		char unknown40[0x5C];
+		char name[64];
+		char parent[64];
+		std::uint32_t id;
+		std::uint32_t parentIndex;
+		char unknown88[4];
+		float levels[4];
 	};
 
 	struct SndCurve
 	{
-		char name[0x40];
-		char unknown40[0x44];
+		char name[64];
+		std::uint32_t id;
+		float points[8][2];
 	};
 
 	struct SndPan
 	{
 		char name[0x40];
-		char unknown40[0x20];
-	};
+		std::uint32_t id;
+		float front;
+		float back;
+		float surround;
+		float center;
+		float lfe;
+		float left;
+		float right;
+	}; static_assert(sizeof(SndPan) == 0x60);
 
 	struct SndDuckGroup
 	{
@@ -8018,7 +8303,7 @@ namespace zonetool::t7
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
 	static_assert(sizeof(GlassDef) == 0x68);
-	static_assert(offsetof(Glass, outlineCount) == 0x41);
+	static_assert(offsetof(Glass, vertCount) == 0x41);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
 	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);

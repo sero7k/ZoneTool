@@ -156,7 +156,7 @@ namespace zonetool::t7::converter::h1::clipmap
 
 			if (const auto* def = !model ? mapents::destructibles::find_def(entity) : nullptr)
 			{
-				model = get_loaded(def->model8);
+				model = get_loaded(def->model);
 			}
 
 			return model && std::string_view(model->name).starts_with("veh_") ? model : nullptr;

@@ -45,7 +45,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 				{
 					const auto& stage = piece.stages[i];
 					auto& bones = !i ? result.first : stage.breakHealth < 0.0f ? result.last : result.damaged;
-					for (const auto bone : stage.bones)
+					for (const auto bone : stage.showBone)
 					{
 						if (bone)
 						{
@@ -110,7 +110,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 			db_enum_assets(ASSET_TYPE_DESTRUCTIBLEDEF, [&](void* header)
 			{
 				const auto* def = static_cast<const DestructibleDef*>(header);
-				const auto* model = get_loaded(def->model8);
+				const auto* model = get_loaded(def->model);
 				if (!def->pieces || !model || !model->name)
 				{
 					return;
@@ -122,7 +122,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 					for (const auto& stage : piece.stages)
 					{
 						stage_index++;
-						for (const auto bone : stage.bones)
+						for (const auto bone : stage.showBone)
 						{
 							if (bone)
 							{
@@ -233,7 +233,7 @@ namespace zonetool::t7::converter::h1::mapents::destructibles
 	const destructible* find(const iw7::map_entities::entity& ent)
 	{
 		const auto* def = ent.is("classname", "script_model") ? find_def(ent) : nullptr;
-		const auto* model = def ? get_loaded(def->model8) : nullptr;
+		const auto* model = def ? get_loaded(def->model) : nullptr;
 		if (!model || !model->name)
 		{
 			return nullptr;

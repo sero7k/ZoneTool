@@ -41,7 +41,7 @@ namespace zonetool::t7::converter::h1::attachment
 			for (const auto* reference : std::span(weapon->attachmentUniques, weapon->attachmentUniques ? max_uniques : 0))
 			{
 				const auto* unique = find_loaded(ASSET_TYPE_ATTACHMENT_UNIQUE, reference);
-				if (unique && unique->cosmetics[0].attachmentIndex == index && !unique->cosmetics[1].attachmentIndex)
+				if (unique && unique->cosmetics[0].modelAssociation == index && !unique->cosmetics[1].modelAssociation)
 				{
 					return unique;
 				}
@@ -67,7 +67,7 @@ namespace zonetool::t7::converter::h1::attachment
 		bool has_same_clip(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)
 		{
 			const auto* model = unique->cosmetics[0].viewModels[0].model;
-			const auto* clip = weapon->attachViewModel ? weapon->attachViewModel[clip_slot] : nullptr;
+			const auto* clip = weapon->attachViewModels ? weapon->attachViewModels[clip_slot] : nullptr;
 			const auto find_name = [](const XModel* asset) { return std::string_view(asset->name + (asset->name[0] == ',' ? 1 : 0)); };
 			return model && clip && find_name(model) == find_name(clip);
 		}
@@ -75,7 +75,7 @@ namespace zonetool::t7::converter::h1::attachment
 		std::set<std::string> find_replaced_bones(const WeaponVariantDef* weapon, const WeaponAttachmentUnique* unique)
 		{
 			std::set<std::string> names;
-			for (auto* const* models : {weapon->attachViewModel, weapon->attachWorldModel})
+			for (auto* const* models : {weapon->attachViewModels, weapon->attachWorldModels})
 			{
 				for (auto slot = 0; models && slot < model_slots; slot++)
 				{
@@ -249,9 +249,9 @@ namespace zonetool::t7::converter::h1::attachment
 			};
 
 			constexpr auto unset_focal_length = 1000.0f;
-			if (asset->adsFocalLength1 < unset_focal_length)
+			if (asset->adsZoom1_focalLength < unset_focal_length)
 			{
-				fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(adsZoomFov), weapon::get_zoom_fov(asset->adsFocalLength1));
+				fields.set(target::WAFIELD_TYPE_FLOAT, OFFSET(adsZoomFov), weapon::get_zoom_fov(asset->adsZoom1_focalLength));
 			}
 
 			set_changed(OFFSET(adsZoomInFrac), asset->adsZoomInFrac, 0.0f);
@@ -312,9 +312,9 @@ namespace zonetool::t7::converter::h1::attachment
 
 		void convert_anims(const gun_attachment& gun, const target::WeaponDef* base, weapon::anim_set& anims, field_list& fields)
 		{
-			for (auto i = 0; gun.unique->szXAnims && i < NUM_WEAP_ANIMS; i++)
+			for (auto i = 0; gun.unique->anims && i < NUM_WEAP_ANIMS; i++)
 			{
-				const auto* name = gun.unique->szXAnims[i];
+				const auto* name = gun.unique->anims[i];
 				const auto slots = name && *name ? weapon::find_slots(i) : std::vector<target::weapAnimFiles_t>{};
 				const auto converted = slots.empty() ? "" : weapon::convert_anim(i, name, anims);
 				for (const auto slot : slots)
@@ -330,7 +330,7 @@ namespace zonetool::t7::converter::h1::attachment
 
 		void convert_thermal(const gun_attachment& gun, field_list& fields)
 		{
-			const auto shows_heat = [](const CosmeticVariantModel& entry) { return thermal::has_screen(entry.model) || thermal::has_screen(entry.modelAds); };
+			const auto shows_heat = [](const CosmeticVariantModel& entry) { return thermal::has_screen(entry.model) || thermal::has_screen(entry.adsModel); };
 			if (std::ranges::any_of(gun.unique->cosmetics[0].viewModels, shows_heat))
 			{
 				fields.set(target::WAFIELD_TYPE_BOOL, OFFSET(thermalScope), 1.0f);
@@ -364,7 +364,7 @@ namespace zonetool::t7::converter::h1::attachment
 			xmodel::additions added{.taken_bones = hidden};
 			for (const auto& source : sources.subspan(keeps_clip ? 1 : 0))
 			{
-				const auto* model = source.model ? source.model : source.modelAds;
+				const auto* model = source.model ? source.model : source.adsModel;
 				if (!model)
 				{
 					continue;
@@ -378,12 +378,12 @@ namespace zonetool::t7::converter::h1::attachment
 					continue;
 				}
 
-				const auto is_swapped = source.model && source.modelAds;
-				const xmodel::part part{model, tag == root ? "" : tag, {std::to_array(source.offset), std::to_array(source.angles)}};
+				const auto is_swapped = source.model && source.adsModel;
+				const xmodel::part part{model, tag == root ? "" : tag, {std::to_array(source.origin), std::to_array(source.angles)}};
 				added.parts.emplace_back(part).state = is_swapped ? xmodel::skeleton::shown::hip : xmodel::skeleton::shown::always;
 				if (is_swapped)
 				{
-					added.parts.push_back({source.modelAds, part.bone, part.place, xmodel::skeleton::shown::ads});
+					added.parts.push_back({source.adsModel, part.bone, part.place, xmodel::skeleton::shown::ads});
 				}
 			}
 
@@ -482,7 +482,7 @@ namespace zonetool::t7::converter::h1::attachment
 		for (auto i = 1; weapon->attachments && i < max_attachments; i++)
 		{
 			const auto* asset = find_loaded(ASSET_TYPE_ATTACHMENT, weapon->attachments[i]);
-			const auto* unique = asset ? find_unique(weapon, asset->attachmentIndex) : nullptr;
+			const auto* unique = asset ? find_unique(weapon, asset->attachmentType) : nullptr;
 			const auto changed = unique ? find_changed_tags(weapon, unique) : std::set<std::string>{};
 			if (needs_tag_group(changed, hidden))
 			{
@@ -527,7 +527,7 @@ namespace zonetool::t7::converter::h1::attachment
 				continue;
 			}
 
-			const auto* unique = asset ? find_unique(weapon, asset->attachmentIndex) : nullptr;
+			const auto* unique = asset ? find_unique(weapon, asset->attachmentType) : nullptr;
 			if (!asset || !unique)
 			{
 				continue;

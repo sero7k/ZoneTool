@@ -31,12 +31,12 @@ namespace zonetool::t7::converter::h1::siege_props
 
 		bool is_loaded(const SAnim* anim)
 		{
-			if (!anim || !anim->name || !anim->frames || !anim->frames->stream.data)
+			if (!anim || !anim->name || !anim->uncompressed || !anim->uncompressed->stream.data)
 			{
 				return false;
 			}
 
-			const auto& frames = *anim->frames;
+			const auto& frames = *anim->uncompressed;
 			const auto fits = [&](const std::uint32_t offset, const std::uint64_t size) { return offset + size <= frames.dataSize; };
 			const auto stream_size = static_cast<std::uint64_t>(frames.frameCount) * frames.boneCount * sizeof(std::uint16_t) * 4;
 			return frames.dataSize <= frames.stream.dataSize && frames.boneCount && frames.boneCount < 254 && frames.frameCount > 1
@@ -83,7 +83,7 @@ namespace zonetool::t7::converter::h1::siege_props
 
 		std::string dump_anim(const SAnim* anim, const sway& prop, const std::string& name)
 		{
-			const auto& frames = *anim->frames;
+			const auto& frames = *anim->uncompressed;
 			const auto bone_count = frames.boneCount;
 			constexpr auto max_count = static_cast<std::uint32_t>(std::numeric_limits<unsigned short>::max());
 			const auto key_limit = std::min(256u, (max_count / bone_count - 1) / 2);
@@ -223,7 +223,7 @@ namespace zonetool::t7::converter::h1::siege_props
 		std::unique_ptr<sway> make(const XModel* model, const SAnim* anim, const float scale)
 		{
 			auto prop = std::make_unique<sway>();
-			const auto& frames = *anim->frames;
+			const auto& frames = *anim->uncompressed;
 			prop->scale = scale;
 			prop->bone_names.emplace_back(static_cast<ScrString_t>(SL_GetString("tag_origin")));
 			auto& root = prop->base_mats.emplace_back();
@@ -369,7 +369,7 @@ namespace zonetool::t7::converter::h1::siege_props
 			const auto count_bones = [&](const auto& entry) -> std::size_t
 			{
 				const auto* anim = entry.worldSanimIndex < world->numSiegeAnims ? world->siegeAnims[entry.worldSanimIndex] : nullptr;
-				return is_loaded(anim) ? anim->frames->boneCount + 2 : 0; // the root and the head of the skeleton
+				return is_loaded(anim) ? anim->uncompressed->boneCount + 2 : 0; // the root and the head of the skeleton
 			};
 			const auto max_bones = get_max_bones(source);
 			const auto total_bones = std::transform_reduce(entries.begin(), entries.end(), std::size_t{}, std::plus{}, count_bones);

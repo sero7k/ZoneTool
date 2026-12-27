@@ -229,7 +229,7 @@ namespace zonetool::t7::converter::h1::effects
 
 				sample.base.color[3] = iw7::map::flare_fade(std::clamp(source.base.intensity, 0.0f, 1.0f));
 				sample.amplitude.color[3] = iw7::map::flare_fade(std::clamp(source.base.intensity + source.amplitude.intensity, 0.0f, 1.0f));
-				sample.base.size[0] = layer.scaleX * half_size;
+				sample.base.size[0] = layer.size * half_size;
 				sample.base.size[1] = layer.scaleY * half_size;
 			}
 		}
@@ -251,7 +251,7 @@ namespace zonetool::t7::converter::h1::effects
 
 		bool is_supported(const element_context& context, const NewLensflareElement& layer, const unsigned int index)
 		{
-			if (layer.colorIntensity <= 0.0f || layer.scaleX <= 0.0f || layer.scaleY <= 0.0f)
+			if (layer.colorIntensity <= 0.0f || layer.size <= 0.0f || layer.scaleY <= 0.0f)
 			{
 				return false;
 			}
