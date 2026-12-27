@@ -41,7 +41,7 @@ namespace zonetool::t7
 				for (auto& material : material_set.materials)
 				{
 					reader.read_asset(ASSET_TYPE_MATERIAL, material.material);
-					reader.read_asset(ASSET_TYPE_IMAGE, material.image);
+					reader.read_asset(ASSET_TYPE_IMAGE, material.detailNormalMap);
 				}
 			}
 		}
@@ -256,11 +256,11 @@ namespace zonetool::t7
 	void rumble::read(auto& reader, RumbleInfo* asset)
 	{
 		reader.read_string(asset->name);
-		if (const auto graph = reader.read_single(asset->unknown10, 7))
+		if (const auto graph = reader.read_single(asset->highRumbleGraph, 7))
 		{
 			reader.read_string(graph->name);
 		}
-		if (const auto graph = reader.read_single(asset->unknown18, 7))
+		if (const auto graph = reader.read_single(asset->lowRumbleGraph, 7))
 		{
 			reader.read_string(graph->name);
 		}
@@ -847,11 +847,11 @@ namespace zonetool::t7
 	void snd_driver_globals::read(auto& reader, SndDriverGlobals* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_array(asset->volumeGroups, 3, asset->volumeGroupCount);
+		reader.read_array(asset->groups, 3, asset->groupCount);
 		reader.read_array(asset->curves, 3, asset->curveCount);
 		reader.read_array(asset->pans, 3, asset->panCount);
-		reader.read_stream(asset->unknown40, 3, 0x44, asset->unknown40Count);
-		reader.read_stream(asset->unknown50, 3, 0x498, asset->unknown50Count);
+		reader.read_array(asset->duckGroups, 3, asset->duckGroupCount);
+		reader.read_array(asset->contexts, 3, asset->contextCount);
 		reader.read_stream(asset->unknown60, 3, 0x14C, asset->unknown60Count);
 		reader.read_stream(asset->unknown70, 3, 0x84, asset->unknown70Count);
 	}
@@ -959,15 +959,15 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->glassCount; i++)
 			{
 				read_glass_def(reader, glasses[i].def);
-				reader.read_array(glasses[i].verts, 3, glasses[i].vertCount);
+				reader.read_array(glasses[i].outline, 3, glasses[i].outlineCount);
 			}
 		}
 
 		reader.push_stream(XFILE_BLOCK_PHYSICAL);
-		reader.read_array(asset->unknown18, 31, asset->unknown18Size);
+		reader.read_array(asset->physicalMemory, 31, asset->physicalMemorySize);
 		reader.pop_stream();
 
-		reader.read_array(asset->unknown28, 31, asset->unknown28Size);
+		reader.read_array(asset->virtualMemory, 31, asset->virtualMemorySize);
 	}
 }
 

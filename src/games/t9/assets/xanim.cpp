@@ -81,9 +81,9 @@ namespace zonetool::t9
 		const auto byte_indices = asset->numframes < 0x100;
 
 		reader.read_array(asset->boneNames, 3, asset->boneNameCount);
-		reader.read_array(asset->records4, 7, asset->records4Count);
-		reader.read_array(asset->records6, 7, asset->records6Count);
-		reader.read_array(asset->records5, 7, asset->records5Count);
+		reader.read_array(asset->notifies, 7, asset->notifyCount);
+		reader.read_array(asset->startupNotifies, 7, asset->startupNotifyCount);
+		reader.read_array(asset->shutdownNotifies, 7, asset->shutdownNotifyCount);
 		reader.read_array(asset->records3, 3, asset->records3Count);
 		read_delta_part(reader, asset->deltaPart, byte_indices);
 
@@ -128,8 +128,8 @@ namespace zonetool::t9
 			reader.pop_stream();
 		}
 
-		reader.read_array(asset->values1, 3, asset->values1Count);
-		reader.read_array(asset->values2, 3, asset->values2Count);
+		reader.read_array(asset->shots, 3, asset->shotCount);
+		reader.read_array(asset->events, 3, asset->eventCount);
 	}
 
 	void xcam::read(auto& reader, XCam* asset)
@@ -148,7 +148,7 @@ namespace zonetool::t9
 			}
 		}
 
-		reader.read_array(asset->values1, 3, static_cast<std::size_t>(asset->values1Count));
+		reader.read_array(asset->values1, 3, static_cast<std::size_t>(asset->frameCount));
 		reader.read_array(asset->names, 3, static_cast<std::size_t>(asset->nameCount));
 		reader.read_array(asset->targets1, 7, asset->target1Count);
 		reader.read_array(asset->targets2, 7, asset->target2Count);

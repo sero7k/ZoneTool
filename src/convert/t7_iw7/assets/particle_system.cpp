@@ -1871,7 +1871,7 @@ namespace zonetool::t7
 							ZONETOOL_WARNING("effect \"%s\": lens flare layer %u lights BO3's lens grime (%g); IW7 has no lens grime",
 								flare_ctx.effect->name, i, layer.grimeIntensity);
 						}
-						if (layer.colorIntensity <= 0.0f || layer.scaleX <= 0.0f || layer.scaleY <= 0.0f)
+						if (layer.colorIntensity <= 0.0f || layer.size[0].base <= 0.0f || layer.size[1].base <= 0.0f)
 						{
 							continue;
 						}
@@ -1902,8 +1902,8 @@ namespace zonetool::t7
 							const auto alpha = [](const float v) { return static_cast<unsigned char>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); };
 							samples[s].base = { { 255, 255, 255, alpha(intensity) } };
 							samples[s].amplitude = { { 255, 255, 255, alpha(intensity + range) } };
-							samples[s].base.size[0] = layer.scaleX * world_half_size;
-							samples[s].base.size[1] = layer.scaleY * world_half_size;
+							samples[s].base.size[0] = layer.size[0].base * world_half_size;
+							samples[s].base.size[1] = layer.size[1].base * world_half_size;
 						}
 
 						auto sprite = *elem;

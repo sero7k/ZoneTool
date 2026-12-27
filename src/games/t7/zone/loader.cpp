@@ -64,6 +64,11 @@ namespace zonetool::t7
 				static_cast<S*>(destination)->name = static_cast<const S*>(source)->name;
 			};
 
+			loader.set_name = [](void* asset, const char* name)
+			{
+				static_cast<S*>(asset)->name = name;
+			};
+
 			return loader;
 		}
 
@@ -341,6 +346,24 @@ namespace zonetool::t7
 		return loader.name ? loader.name(header) : std::string();
 	}
 
+	bool is_name_stub(const XAssetType type, const void* header)
+	{
+		const auto& loader = asset_loaders()[type];
+		if (!loader.copy_name)
+		{
+			return false;
+		}
+
+		std::vector<std::uint8_t> stub(loader.size);
+		loader.copy_name(stub.data(), header);
+		return !std::memcmp(stub.data(), header, loader.size);
+	}
+
+	void set_asset_name(const XAssetType type, void* header, const char* name)
+	{
+		asset_loaders()[type].set_name(header, name);
+	}
+
 	std::unique_ptr<loaded_zone> open_zone(const std::filesystem::path& path)
 	{
 		return open_payload(path.stem().string(), xfile::read(path, definition().format), {});
@@ -521,82 +544,106 @@ namespace zonetool::t7
 		}
 	}
 
+	namespace
+	{
+		std::string write_asset_file(const XAsset& asset, const std::string& source_zone, const std::size_t capacity, const zone_reader* source,
+			const std::function<bool(const void*)>& is_reference)
+		{
+			utils::memory::allocator allocator;
+			std::unordered_map<const void*, const void*> stubs;
+
+			zone_script_writer writer(layout, definition().format.block_count, capacity);
+			writer.set_collect_script_strings(true);
+			writer.set_inline_asset_writer([&writer](const std::int32_t type, const void* header)
+			{
+				write_inline_asset(writer, type, header);
+			});
+			writer.set_inserted_check([source](const void* data)
+			{
+				return source && source->is_inserted(data);
+			});
+			writer.set_asset_resolver([&](const std::int32_t type, const void* header) -> const void*
+			{
+				const auto& loader = asset_loaders()[type];
+				if (header == asset.header || !is_reference(header) || !loader.copy_name || loader.name(header).empty())
+				{
+					return header;
+				}
+
+				auto& stub = stubs[header];
+				if (!stub)
+				{
+					const auto copy = allocator.allocate_array<std::uint8_t>(loader.size);
+					loader.copy_name(copy, header);
+					stub = copy;
+				}
+
+				return stub;
+			});
+
+			std::vector<asset_file_pointer> pointers;
+			writer.set_external_pointer([&](const void* target, const std::uint8_t block, const std::size_t offset)
+			{
+				const auto location = source ? source->find_offset(target) : std::nullopt;
+				if (!location || location->block_index == XFILE_BLOCK_TEMP || block == XFILE_BLOCK_TEMP)
+				{
+					return false;
+				}
+
+				pointers.emplace_back(block, offset, static_cast<std::uint8_t>(location->block_index), location->offset);
+				return true;
+			});
+
+			XAsset entry;
+			std::memset(&entry, 0, sizeof(entry)); // padding goes into the file
+			entry.type = asset.type;
+			entry.header = asset.header;
+			XAssetList list{};
+			list.assetCount = 1;
+			list.assets = &entry;
+			write_asset_list(writer, list);
+
+			std::string file(asset_file_magic);
+			append_value(file, asset_file_version);
+			append_value(file, static_cast<std::uint32_t>(source_zone.size()));
+			file.append(source_zone);
+
+			const auto& script_strings = writer.script_strings();
+			append_value(file, static_cast<std::uint32_t>(script_strings.size()));
+			for (const auto id : script_strings)
+			{
+				append_string(file, SL_ConvertToString(id));
+			}
+
+			const auto block_sizes = writer.block_sizes();
+			append_value(file, static_cast<std::uint32_t>(block_sizes.size()));
+			for (const auto size : block_sizes)
+			{
+				append_value(file, size);
+			}
+
+			append_chunks(file, source ? get_source_chunks(writer, *source) : std::vector<asset_file_chunk>{});
+			append_pointers(file, pointers);
+			file.append(writer.data());
+			return file;
+		}
+	}
+
 	std::string write_asset_file(const loaded_zone& zone, const XAsset& asset, const std::unordered_set<const void*>& list_headers)
 	{
-		utils::memory::allocator allocator;
-		std::unordered_map<const void*, const void*> stubs;
-
-		zone_script_writer writer(layout, zone.file.block_sizes.size(), zone.file.payload.size() + 0x4000000);
-		writer.set_collect_script_strings(true);
-		writer.set_inline_asset_writer([&writer](const std::int32_t type, const void* header)
+		return write_asset_file(asset, zone.name, zone.file.payload.size() + 0x4000000, zone.reader.get(), [&](const void* header)
 		{
-			write_inline_asset(writer, type, header);
+			return list_headers.contains(header);
 		});
-		writer.set_inserted_check([&zone](const void* data)
+	}
+
+	std::string write_converted_asset_file(const XAsset& asset)
+	{
+		const std::size_t capacity = asset.type == ASSET_TYPE_GFXWORLD ? 0x100000000 : 0x40000000;
+		return write_asset_file(asset, {}, capacity, nullptr, [](const void*)
 		{
-			return zone.reader->is_inserted(data);
-		});
-		writer.set_asset_resolver([&](const std::int32_t type, const void* header) -> const void*
-		{
-			const auto& loader = asset_loaders()[type];
-			if (header == asset.header || !list_headers.contains(header) || !loader.copy_name || loader.name(header).empty())
-			{
-				return header;
-			}
-
-			auto& stub = stubs[header];
-			if (!stub)
-			{
-				const auto copy = allocator.allocate_array<std::uint8_t>(loader.size);
-				loader.copy_name(copy, header);
-				stub = copy;
-			}
-
-			return stub;
-		});
-
-		std::vector<asset_file_pointer> pointers;
-		writer.set_external_pointer([&](const void* target, const std::uint8_t block, const std::size_t offset)
-		{
-			const auto location = zone.reader->find_offset(target);
-			if (!location || location->block_index == XFILE_BLOCK_TEMP || block == XFILE_BLOCK_TEMP)
-			{
-				return false;
-			}
-
-			pointers.emplace_back(block, offset, static_cast<std::uint8_t>(location->block_index), location->offset);
 			return true;
 		});
-
-		auto entry = asset;
-		XAssetList list{};
-		list.assetCount = 1;
-		list.assets = &entry;
-		write_asset_list(writer, list);
-
-		std::string file(asset_file_magic);
-		append_value(file, asset_file_version);
-		append_value(file, static_cast<std::uint32_t>(zone.name.size()));
-		file.append(zone.name);
-
-		const auto& script_strings = writer.script_strings();
-		append_value(file, static_cast<std::uint32_t>(script_strings.size()));
-		for (const auto id : script_strings)
-		{
-			append_string(file, SL_ConvertToString(id));
-		}
-
-		const auto block_sizes = writer.block_sizes();
-		append_value(file, static_cast<std::uint32_t>(block_sizes.size()));
-		for (const auto size : block_sizes)
-		{
-			append_value(file, size);
-		}
-
-		append_chunks(file, get_source_chunks(writer, *zone.reader));
-		append_pointers(file, pointers);
-		file.append(writer.data());
-		return file;
 	}
 
 	asset_file load_asset_file(const std::string& name, const std::string& data)

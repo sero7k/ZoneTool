@@ -1,11 +1,13 @@
 #include <std_include.hpp>
 #include "t7.hpp"
 #include "zone/loader.hpp"
+#include "xpak.hpp"
 
 #include <game.hpp>
 #include <formats/csv.hpp>
 
 #include <charconv>
+#include <functional>
 
 namespace zonetool::t7
 {
@@ -19,10 +21,13 @@ namespace zonetool::t7
 			std::vector<asset_file> asset_files;
 			std::vector<const char*> strings;
 			std::string strings_zone;
+			std::string template_zone;
 			std::vector<const char*> depends;
 			std::vector<XAsset> assets;
+			std::set<std::pair<std::string, std::string>> rows;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
+			std::unordered_set<const void*> inserted;
 			std::map<std::string, std::uint64_t> source_zone_ids;
 			std::map<std::uint64_t, address_range> identities;
 			std::map<std::uint64_t, address_range> addresses;
@@ -211,15 +216,72 @@ namespace zonetool::t7
 				{
 					add_script_strings(context, argument);
 				}
+				else if (command == "template")
+				{
+					context.template_zone = argument;
+				}
 				else if (command == "depend")
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
 				}
-				else
+				else if (context.rows.emplace(command, argument).second)
 				{
 					add_parsed_asset(context, command, argument);
 				}
+				else
+				{
+					ZONETOOL_WARNING("%s \"%s\" is in the csv file more than once, the first row is used", command.data(), argument.data());
+				}
 			}
+		}
+
+		void order_assets(build_context& context) // an asset without a row before its user is written inside each user, the game hangs on the second one
+		{
+			if (!context.source_zones.empty())
+			{
+				return;
+			}
+
+			std::unordered_map<const void*, std::size_t> indices;
+			for (auto i = 0ull; i < context.asset_files.size(); i++)
+			{
+				indices.emplace(context.asset_files[i].zone->list.assets[0].header, i);
+			}
+
+			std::vector<XAsset> ordered;
+			std::vector<bool> visited(context.asset_files.size());
+			const std::function<void(std::size_t)> add = [&](const std::size_t index)
+			{
+				if (visited[index])
+				{
+					return;
+				}
+
+				visited[index] = true;
+				const auto& zone = context.asset_files[index].zone;
+				for (const auto& nested : zone->assets)
+				{
+					const auto used = context.named_assets.find(std::make_pair(nested.type, get_asset_name(static_cast<XAssetType>(nested.type), nested.header)));
+					const auto file = used != context.named_assets.end() ? indices.find(used->second) : indices.end();
+					if (file != indices.end())
+					{
+						add(file->second);
+					}
+				}
+
+				ordered.emplace_back(zone->list.assets[0]);
+			};
+
+			auto moved = 0u;
+			for (auto i = 0ull; i < context.asset_files.size(); i++)
+			{
+				const auto count = ordered.size();
+				add(i);
+				moved += ordered.size() > count + 1 ? static_cast<std::uint32_t>(ordered.size() - count - 1) : 0u;
+			}
+
+			ZONETOOL_INFO("%u assets moved before their users", moved);
+			context.assets = std::move(ordered);
 		}
 
 		void add_asset_file_strings(build_context& context)
@@ -273,10 +335,45 @@ namespace zonetool::t7
 			return asset != context.named_assets.end() ? asset->second : header;
 		}
 
+		void mark_stock_references(build_context& context)
+		{
+			auto count = 0u;
+			for (const auto& file : context.asset_files)
+			{
+				for (const auto& nested : file.zone->assets)
+				{
+					const auto type = static_cast<XAssetType>(nested.type);
+					const auto name = get_asset_name(type, nested.header);
+					if (!context.references.contains(nested.header) || name.empty() || name.starts_with(',')
+						|| context.named_assets.contains(std::make_pair(nested.type, name)) || !is_name_stub(type, nested.header))
+					{
+						continue;
+					}
+
+					set_asset_name(type, nested.header, context.allocator.duplicate_string("," + name));
+					count++;
+				}
+			}
+
+			ZONETOOL_INFO("%u references to assets of other zones", count);
+		}
+
+		void collect_inserted(build_context& context)
+		{
+			for (const auto& zone : context.source_zones)
+			{
+				context.inserted.insert(zone->reader->inserted().begin(), zone->reader->inserted().end());
+			}
+
+			for (const auto& file : context.asset_files)
+			{
+				context.inserted.insert(file.zone->reader->inserted().begin(), file.zone->reader->inserted().end());
+			}
+		}
+
 		bool is_inserted(const build_context& context, const void* data)
 		{
-			return std::ranges::any_of(context.source_zones, [&](const auto& zone) { return zone->reader->is_inserted(data); })
-				|| std::ranges::any_of(context.asset_files, [&](const auto& file) { return file.zone->reader->is_inserted(data); });
+			return context.inserted.contains(data);
 		}
 
 		void write_zone(zone_script_writer& writer, build_context& context)
@@ -300,6 +397,74 @@ namespace zonetool::t7
 			write_asset_list(writer, list);
 		}
 
+		std::string get_stream_path(const std::uint64_t key)
+		{
+			return std::format("streams/{:016x}.bin", key);
+		}
+
+		std::vector<std::uint64_t> get_stream_keys(const XAsset& asset)
+		{
+			std::vector<std::uint64_t> keys;
+			if (asset.type == ASSET_TYPE_IMAGE)
+			{
+				const auto* image = static_cast<const GfxImage*>(asset.header);
+				for (auto i = 0; image->streaming && i < image->streamedPartCount; i++)
+				{
+					keys.emplace_back(image->streamedParts[i].xpakEntry.key);
+				}
+			}
+			else if (asset.type == ASSET_TYPE_XMODELMESH)
+			{
+				const auto* mesh = static_cast<const XModelMesh*>(asset.header);
+				if (mesh->shared && mesh->shared->flags & 1)
+				{
+					keys.emplace_back(mesh->xpakEntry.key);
+				}
+			}
+			else if (asset.type == ASSET_TYPE_GFXWORLD)
+			{
+				const auto add_key = [&keys](const StreamWrappedBuffer* buffer)
+				{
+					if (buffer && buffer->mode == SWM_STREAMED)
+					{
+						keys.emplace_back(buffer->xpakEntry.key);
+					}
+				};
+
+				const auto* world = static_cast<const GfxWorld*>(asset.header);
+				for (auto i = 0u; i < world->sunVolumeCount; i++)
+				{
+					const auto& volume = world->sunVolumes[i];
+					for (auto state = 0; state < 4; state++)
+					{
+						add_key(volume.reflectionProbes[state].pixelData);
+						add_key(volume.probeVolumes[state].pixelData);
+						add_key(volume.skyboxes[state].image ? &volume.skyboxes[state].image->pixelData : nullptr);
+						add_key(volume.multiResSST[state].shadowTree ? &volume.multiResSST[state].shadowTree->elements : nullptr);
+					}
+				}
+			}
+
+			return keys;
+		}
+
+		std::vector<std::uint64_t> get_stream_keys(const build_context& context)
+		{
+			std::set<std::uint64_t> keys;
+			for (const auto& asset : context.assets)
+			{
+				for (const auto key : get_stream_keys(asset))
+				{
+					if (filesystem::file(get_stream_path(key)).exists())
+					{
+						keys.insert(key);
+					}
+				}
+			}
+
+			return {keys.begin(), keys.end()};
+		}
+
 		xfile::fastfile read_template(const build_context& context, const std::string& name)
 		{
 			if (!context.source_zones.empty())
@@ -307,7 +472,7 @@ namespace zonetool::t7
 				return context.source_zones.front()->file;
 			}
 
-			auto path = game_files::find_zone(name);
+			auto path = game_files::find_zone(context.template_zone.empty() ? name : context.template_zone);
 			if (!path && !context.strings_zone.empty())
 			{
 				path = game_files::find_zone(context.strings_zone);
@@ -330,8 +495,11 @@ namespace zonetool::t7
 
 		build_context context;
 		parse_csv(context, name);
+		order_assets(context);
+		mark_stock_references(context);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
+		collect_inserted(context);
 
 		const auto& format = definition().format;
 		auto file = read_template(context, name);
@@ -361,5 +529,35 @@ namespace zonetool::t7
 		const auto path = filesystem::get_output_path() + name + ".ff";
 		xfile::write_t7(path, format, file, writer.data());
 		ZONETOOL_INFO("Fastfile \"%s\" written to %s", name.data(), path.data());
+
+		if (const auto workshop = std::filesystem::path("zone_source") / (name + ".workshop.json"); std::filesystem::exists(workshop))
+		{
+			std::filesystem::copy_file(workshop, filesystem::get_output_path() + "workshop.json", std::filesystem::copy_options::overwrite_existing);
+		}
+
+		for (const auto* picture : {"previewimage.png", "loadingimage.png"})
+		{
+			if (const auto file_path = std::filesystem::path("zone_source") / (name + "." + picture); std::filesystem::exists(file_path))
+			{
+				std::filesystem::copy_file(file_path, filesystem::get_output_path() + picture, std::filesystem::copy_options::overwrite_existing);
+			}
+		}
+
+		if (const auto sounds = std::filesystem::path("zone_source") / "snd"; std::filesystem::exists(sounds))
+		{
+			std::filesystem::copy(sounds, filesystem::get_output_path() + "snd", std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+		}
+
+		if (const auto keys = get_stream_keys(context); !keys.empty())
+		{
+			const auto xpak_path = filesystem::get_output_path() + name + ".xpak";
+			xpak::write(xpak_path, keys, [](const std::uint64_t key)
+			{
+				const auto bytes = read_source_file(get_stream_path(key));
+				return std::string(bytes.begin(), bytes.end());
+			});
+
+			ZONETOOL_INFO("%zu streams written to %s", keys.size(), xpak_path.data());
+		}
 	}
 }

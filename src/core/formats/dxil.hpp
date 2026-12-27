@@ -25,6 +25,8 @@ namespace dxil
 		part_dxbc = 0x43425844,
 		part_dxil = 0x4C495844,
 		part_stat = 0x54415453,
+		part_rdef = 0x46454452,
+		part_isg1 = 0x31475349,
 	};
 
 	struct container_header
@@ -43,6 +45,64 @@ namespace dxil
 		std::uint32_t size;
 	};
 
+	struct signature_header
+	{
+		std::uint32_t element_count;
+		std::uint32_t element_offset;
+	};
+
+	struct signature_element
+	{
+		std::uint32_t stream;
+		std::uint32_t name_offset;
+		std::uint32_t semantic_index;
+		std::uint32_t system_value;
+		std::uint32_t component_type;
+		std::uint32_t register_index;
+		std::uint8_t mask;
+		std::uint8_t read_mask;
+		std::uint16_t padding;
+		std::uint32_t min_precision;
+	};
+
+	struct rdef_header
+	{
+		std::uint32_t cbuffer_count;
+		std::uint32_t cbuffer_offset;
+		std::uint32_t binding_count;
+		std::uint32_t binding_offset;
+		std::uint8_t minor_version;
+		std::uint8_t major_version;
+		std::uint16_t program_type;
+		std::uint32_t flags;
+		std::uint32_t creator_offset;
+		std::uint32_t magic;
+		std::uint32_t header_size;
+		std::uint32_t cbuffer_stride;
+		std::uint32_t binding_stride;
+		std::uint32_t variable_stride;
+	};
+
+	struct rdef_cbuffer
+	{
+		std::uint32_t name_offset;
+		std::uint32_t variable_count;
+		std::uint32_t variable_offset;
+		std::uint32_t size;
+		std::uint32_t flags;
+		std::uint32_t type;
+	};
+
+	struct rdef_variable
+	{
+		std::uint32_t name_offset;
+		std::uint32_t offset;
+		std::uint32_t size;
+		std::uint32_t flags;
+		std::uint32_t type_offset;
+		std::uint32_t default_offset;
+	};
+
 	struct program_header
 	{
 		std::uint32_t program_version;
@@ -58,6 +118,7 @@ namespace dxil
 		block_blockinfo = 0,
 		block_module = 8,
 		block_constants = 11,
+		block_function = 12,
 		block_metadata = 15,
 		block_type = 17,
 	};
@@ -97,6 +158,7 @@ namespace dxil
 	enum type_code : std::uint32_t
 	{
 		type_code_num_entry = 1,
+		type_code_void = 2,
 		type_code_float = 3,
 		type_code_double = 4,
 		type_code_opaque = 6,
@@ -108,6 +170,7 @@ namespace dxil
 		type_code_struct_anon = 18,
 		type_code_struct_name = 19,
 		type_code_struct_named = 20,
+		type_code_function = 21,
 	};
 
 	enum constants_code : std::uint32_t
@@ -115,6 +178,38 @@ namespace dxil
 		constants_set_type = 1,
 		constants_null = 2,
 		constants_integer = 4,
+	};
+
+	enum function_code : std::uint32_t
+	{
+		function_declare_blocks = 1,
+		function_binary = 2,
+		function_return = 10,
+		function_branch = 11,
+		function_switch = 12,
+		function_unreachable = 15,
+		function_extract_value = 26,
+		function_debug_location_again = 33,
+		function_call = 34,
+		function_debug_location = 35,
+		function_store = 44,
+		function_store_atomic = 45,
+	};
+
+	enum binary_opcode : std::uint64_t
+	{
+		binary_multiply = 2,
+	};
+
+	enum call_flag : std::uint64_t
+	{
+		call_flag_explicit_type = 1 << 15,
+	};
+
+	enum dx_opcode : std::int64_t
+	{
+		dx_store_output = 5,
+		dx_sample = 60,
 	};
 
 	enum metadata_code : std::uint32_t
@@ -200,6 +295,8 @@ namespace dxil
 		type_array,
 		type_vector,
 		type_struct,
+		type_void,
+		type_function,
 	};
 
 	struct llvm_type
@@ -233,6 +330,13 @@ namespace dxil
 		std::vector<std::uint64_t> operands;
 	};
 
+	struct instruction
+	{
+		std::uint32_t code;
+		std::vector<std::uint64_t> operands; // absolute value ids
+		std::vector<std::uint64_t> values; // opcode, member indices
+	};
+
 	struct bitcode_module
 	{
 		std::vector<llvm_type> types;
@@ -240,6 +344,8 @@ namespace dxil
 		std::uint64_t global_value_count;
 		std::vector<metadata_entry> metadata;
 		std::unordered_map<std::string, std::vector<std::uint64_t>> named_metadata;
+		std::unordered_map<std::uint64_t, instruction> instructions; // by value id
+		std::vector<instruction> void_calls;
 	};
 
 	using struct_annotations = std::unordered_map<std::uint64_t, const metadata_entry*>;
@@ -284,7 +390,7 @@ namespace dxil
 	class bitcode_reader
 	{
 	public:
-		bitcode_reader(const std::uint8_t* data, std::size_t size);
+		bitcode_reader(const std::uint8_t* data, std::size_t size, bool with_code = false);
 
 		bitcode_module read();
 
@@ -298,6 +404,7 @@ namespace dxil
 		void add_type(const record& entry);
 		void add_constant(const record& entry);
 		void add_metadata(const record& entry);
+		void add_instruction(const record& entry);
 
 		bitstream_reader stream;
 		std::unordered_map<std::uint64_t, std::vector<abbrev>> block_abbrevs;
@@ -305,12 +412,17 @@ namespace dxil
 		std::string struct_name;
 		std::string metadata_name;
 		bool module_read = false;
+		bool with_code = false;
+		std::uint64_t instruction_count = 0;
 		bitcode_module module{};
 	};
 
-	std::optional<std::span<const std::uint8_t>> find_bitcode(const std::uint8_t* data, std::size_t size);
-	bitcode_module read_module(const std::uint8_t* data, std::size_t size);
+	std::optional<std::span<const std::uint8_t>> find_bitcode(const std::uint8_t* data, std::size_t size, bool with_code = false);
+	bitcode_module read_module(const std::uint8_t* data, std::size_t size, bool with_code = false);
 	std::vector<cbuffer> read_cbuffers(const std::uint8_t* data, std::size_t size);
 	std::vector<cbuffer> read_structured_buffers(const std::uint8_t* data, std::size_t size);
+	std::vector<std::string> read_srv_names(const std::uint8_t* data, std::size_t size);
+	std::uint8_t read_input_mask(const std::uint8_t* data, std::size_t size, std::string_view semantic, std::uint32_t semantic_index);
+	bool scales_opacity_by_texture_alpha(const std::uint8_t* data, std::size_t size);
 	const cbuffer* find_cbuffer(const std::vector<cbuffer>& cbuffers, std::string_view name);
 }

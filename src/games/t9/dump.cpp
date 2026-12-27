@@ -5,6 +5,8 @@
 #include <game.hpp>
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
+#include <utils/flags.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::t9
 {
@@ -353,6 +355,7 @@ namespace zonetool::t9
 		void clear_loaded_data()
 		{
 			db_clear();
+			set_script_strings(nullptr);
 		}
 
 		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)
@@ -413,6 +416,7 @@ namespace zonetool::t9
 		const auto required_zones = load_required_zones(converter, zone_path);
 		ZONETOOL_INFO("Loading zone \"%s\"...", zone_path.stem().string().data());
 		const auto zone = load_zone(zone_path);
+		set_script_strings(&zone->list);
 
 		ZONETOOL_INFO("Dumping %zu assets...", zone->assets.size());
 		for (const auto& asset : zone->assets)
@@ -455,13 +459,16 @@ namespace zonetool::t9
 		const dump_cache_scope cache(filesystem::get_dump_path());
 		const auto required_zones = load_required_zones(converter, zone_path);
 		const auto zone = load_zone(zone_path);
+		set_script_strings(&zone->list);
 
 		filesystem::set_dump_folder("assets");
+		write_script_strings(*zone);
 		const auto list_headers = get_list_headers(*zone);
-		auto found = false;
+		const auto wanted = utils::string::split(name, '+');
+		auto found = 0ull;
 		for (const auto& asset : zone->assets)
 		{
-			if (asset.type == type && (name == "*" || name == get_asset_name(asset.type, asset.header)))
+			if (asset.type == type && (name == "*" || std::ranges::find(wanted, get_asset_name(asset.type, asset.header)) != wanted.end()))
 			{
 				dump_loaded(asset, converter);
 				if (const auto asset_name = get_asset_name(asset.type, asset.header); !converter && !asset_name.empty())
@@ -469,18 +476,18 @@ namespace zonetool::t9
 					write_binary_asset(*zone, XAsset{asset.type, XAssetHeader{asset.header}}, list_headers, asset_name);
 				}
 
-				found = true;
+				found++;
 			}
 		}
 
-		if (!found)
+		if (!found || (name != "*" && found < wanted.size()))
 		{
 			throw std::runtime_error(std::format("{} \"{}\" is not in zone \"{}\"", type_name, name, zone->name));
 		}
 
 		if (converter && converter->finish)
 		{
-			converter->finish(name == "*" ? zone->name : name);
+			converter->finish(utils::flags::get_flag("zone_name").value_or(name == "*" ? zone->name : wanted.front()));
 		}
 
 		ZONETOOL_INFO("%s \"%s\" dumped to %s", type_name.data(), name.data(), filesystem::get_dump_path().data());

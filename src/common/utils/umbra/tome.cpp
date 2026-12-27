@@ -425,11 +425,11 @@ namespace utils::umbra
 		{
 			char temp[MAX_PATH]{};
 			GetTempPathA(sizeof(temp), temp);
-			work_directory = std::string(temp) + "zonetool-umbra";
+			work_directory = std::string(temp) + "zonetool-umbra-" + std::to_string(GetCurrentProcessId());
 		}
 		CreateDirectoryA(work_directory.c_str(), nullptr);
 
-		const auto base = work_directory + "\\" + (input.name.empty() ? "tome" : input.name);
+		const auto base = work_directory + "\\" + (input.name.empty() ? "tome" : input.name) + "_" + std::to_string(GetCurrentProcessId());
 		const auto scene_path = base + ".umbrascene";
 		const auto tome_path = base + ".tome";
 		const auto log_path = base + ".umbra.log";
@@ -443,10 +443,7 @@ namespace utils::umbra
 
 		std::string command = "\"" + generator + "\" generate \"" + scene_path + "\" \"" + tome_path + "\" --log \""
 			+ log_path + "\"";
-		if (input.params.thread_count)
-		{
-			command += " --threads " + std::to_string(input.params.thread_count);
-		}
+		command += " --threads " + std::to_string(input.params.thread_count ? input.params.thread_count : flags::get_thread_count());
 		if (input.verify)
 		{
 			command += " --verify";

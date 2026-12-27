@@ -217,6 +217,13 @@ namespace zonetool::cli
 		take_option(args, "-max_image_size");
 		take_option(args, "-stream_images");
 		take_option(args, "-threads");
+		take_option(args, "-display_name");
+		take_option(args, "-look");
+		take_option(args, "-attachments");
+		take_option(args, "-max_attachments");
+		take_option(args, "-effects");
+		take_option(args, "-zone_name");
+		take_option(args, "-reference_map");
 		take_option(args, "-convert_only");
 		take_option(args, "-direct");
 		take_option(args, "-camos");

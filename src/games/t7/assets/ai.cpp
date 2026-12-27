@@ -15,9 +15,10 @@ namespace zonetool::t7
 
 		void read_destructible_stage(auto& reader, DestructibleStage& stage)
 		{
-			reader.read_script_strings(stage.bones, 5);
-			reader.read_asset(ASSET_TYPE_FX, stage.fx20);
-			reader.read_script_string(stage.unknown28);
+			reader.read_script_string(stage.showBone);
+			reader.read_script_strings(stage.cosmeticBones, 4);
+			reader.read_asset(ASSET_TYPE_FX, stage.effect);
+			reader.read_script_string(stage.effectTag);
 			reader.read_script_string(stage.unknown2C);
 			reader.read_asset(ASSET_TYPE_FX, stage.breakEffect);
 			reader.read_script_string(stage.breakEffectTag);
@@ -57,7 +58,7 @@ namespace zonetool::t7
 		void read_cosmetic_model(auto& reader, CosmeticVariantModel& model)
 		{
 			reader.read_asset(ASSET_TYPE_XMODEL, model.model);
-			reader.read_asset(ASSET_TYPE_XMODEL, model.modelAds);
+			reader.read_asset(ASSET_TYPE_XMODEL, model.adsModel);
 			reader.read_string(model.tag);
 		}
 
@@ -68,7 +69,7 @@ namespace zonetool::t7
 
 		void read_attachment_unique_cosmetic(auto& reader, AttachmentUniqueCosmetic& cosmetic)
 		{
-			reader.read_asset(ASSET_TYPE_ATTACHMENT_COSMETIC_VARIANT, cosmetic.cosmeticVariant);
+			reader.read_asset(ASSET_TYPE_ATTACHMENT_COSMETIC_VARIANT, cosmetic.cosmeticVariant8);
 			for (auto& model : cosmetic.viewModels)
 			{
 				read_cosmetic_model(reader, model);
@@ -85,7 +86,7 @@ namespace zonetool::t7
 
 		void read_weapon_def(auto& reader, WeaponDef* asset)
 		{
-			reader.read_string(asset->szOverlayName);
+			reader.read_string(asset->name);
 			reader.read_asset(ASSET_TYPE_XMODEL, asset->gunModel);
 			reader.read_asset(ASSET_TYPE_XMODEL, asset->viewDamagedModel1);
 			reader.read_asset(ASSET_TYPE_XMODEL, asset->viewDamagedModel2);
@@ -99,7 +100,7 @@ namespace zonetool::t7
 			reader.read_script_string(asset->worldModelTagLeft);
 			reader.read_asset(ASSET_TYPE_XMODEL, asset->handModel);
 			reader.read_string(asset->modeName);
-			reader.read_asset_array(ASSET_TYPE_ATTACHMENT_COSMETIC_VARIANT, asset->attachmentCosmeticVariants, 44);
+			reader.read_asset_array(ASSET_TYPE_ATTACHMENT_COSMETIC_VARIANT, asset->cosmeticVariants60, 44);
 			reader.read_asset(ASSET_TYPE_XCAM, asset->cacWeaponXCam);
 			reader.read_asset(ASSET_TYPE_XCAM, asset->cacAttachmentsXCam);
 			reader.read_asset(ASSET_TYPE_XCAM, asset->weaponIconXCam);
@@ -147,14 +148,14 @@ namespace zonetool::t7
 			reader.read_string(asset->holdFireSoundPlayer);
 			reader.read_string(asset->chargeShotMaxSound);
 			reader.read_string(asset->chargeShotMaxSoundPlayer);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXFirstPersonOn);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXFirstPersonOnAlt);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXFirstPersonLoop);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXFirstPersonOff);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXThirdPersonOn);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXThirdPersonOnAlt);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXThirdPersonLoop);
-			reader.read_asset(ASSET_TYPE_TAGFX, asset->tagFXThirdPersonOff);
+			for (auto& entry : asset->tagFXFirstPersonOn)
+			{
+				reader.read_asset(ASSET_TYPE_TAGFX, entry);
+			}
+			for (auto& entry : asset->tagFXThirdPersonOn)
+			{
+				reader.read_asset(ASSET_TYPE_TAGFX, entry);
+			}
 			reader.read_asset(ASSET_TYPE_IMAGE, asset->gadgetIconUnavailable);
 			reader.read_asset(ASSET_TYPE_IMAGE, asset->gadgetIconAvailable);
 			reader.read_asset(ASSET_TYPE_IMAGE, asset->gadgetEnemyTypeIcon);
@@ -263,22 +264,22 @@ namespace zonetool::t7
 			reader.read_string(asset->mortarShellSound);
 			reader.read_string(asset->tankShellSound);
 			reader.read_string(asset->splitWeapon);
-			reader.read_stream(asset->parallelBounce, 3, 0xA0);
-			reader.read_stream(asset->perpendicularBounce, 3, 0xA0);
+			reader.read_stream(asset->unknown1198, 3, 0xA0);
+			reader.read_stream(asset->unknown11A0, 3, 0xA0);
 			reader.read_asset(ASSET_TYPE_FX, asset->projTrailEffect);
 			reader.read_asset(ASSET_TYPE_FX, asset->projIgnitionEffect);
 			reader.read_string(asset->projIgnitionSound);
 			reader.read_string(asset->projtileRepulsedSound);
 			reader.read_string(asset->aiVsAiAccuracyGraph);
-			reader.read_stream(asset->accuracyGraphKnots0, 3, 0x8, asset->accuracyGraphKnotCount0);
-			reader.read_stream(asset->originalAccuracyGraphKnots0, 3, 0x8, asset->accuracyGraphKnotCount0);
+			reader.read_stream(asset->unknown12E0, 3, 0x8, asset->unknown1300Count);
+			reader.read_stream(asset->unknown12F0, 3, 0x8, asset->unknown1300Count);
 			reader.read_string(asset->aiVsPlayerAccuracyGraph);
-			reader.read_stream(asset->accuracyGraphKnots1, 3, 0x8, asset->accuracyGraphKnotCount1);
-			reader.read_stream(asset->originalAccuracyGraphKnots1, 3, 0x8, asset->accuracyGraphKnotCount1);
+			reader.read_stream(asset->unknown12E8, 3, 0x8, asset->unknown1304Count);
+			reader.read_stream(asset->unknown12F8, 3, 0x8, asset->unknown1304Count);
 			reader.read_string(asset->useHintString);
 			reader.read_string(asset->dropHintString);
 			reader.read_string(asset->script);
-			reader.read_stream(asset->locationDamageMultipliers, 3, 0x54);
+			reader.read_stream(asset->unknown13B0, 3, 0x54);
 			reader.read_asset(ASSET_TYPE_RUMBLE, asset->fireRumble);
 			reader.read_asset(ASSET_TYPE_RUMBLE, asset->fireDelayRumble);
 			reader.read_asset(ASSET_TYPE_RUMBLE, asset->meleeImpactRumble);
@@ -299,9 +300,10 @@ namespace zonetool::t7
 			reader.read_asset(ASSET_TYPE_BEAM, asset->flameBeamThirdPersonUnderWater);
 			reader.read_asset(ASSET_TYPE_FX, asset->tagFx_preparationEffect);
 			reader.read_asset(ASSET_TYPE_FX, asset->tagFlash_preparationEffect);
-			reader.read_asset(ASSET_TYPE_FX, asset->underwaterExplosionSurfaceFX0);
-			reader.read_asset(ASSET_TYPE_FX, asset->underwaterExplosionSurfaceFX1);
-			reader.read_asset(ASSET_TYPE_FX, asset->underwaterExplosionSurfaceFX2);
+			for (auto& entry : asset->underwaterExplosionSurfaceFX0)
+			{
+				reader.read_asset(ASSET_TYPE_FX, entry);
+			}
 			reader.read_asset(ASSET_TYPE_FX, asset->meleeSwipeEffect);
 			reader.read_asset(ASSET_TYPE_FX, asset->meleePowerEffect);
 			reader.read_asset(ASSET_TYPE_FX, asset->meleePowerEffectLeft);
@@ -312,7 +314,7 @@ namespace zonetool::t7
 			reader.read_string(asset->throwBackType);
 			reader.read_asset(ASSET_TYPE_WEAPON_CAMO, asset->camo);
 			reader.read_asset(ASSET_TYPE_FX, asset->movementDirectionFinalImpactEffect);
-			reader.read_asset(ASSET_TYPE_IMPACT_FX, asset->normalImpactsFxTable);
+			reader.read_asset(ASSET_TYPE_IMPACT_FX, asset->normalImpactsFXTable);
 			reader.read_asset(ASSET_TYPE_IMPACT_FX, asset->exitImpactsFxTable);
 			reader.read_asset(ASSET_TYPE_IMPACT_FX, asset->bounceImpactsFXTable);
 			reader.read_asset(ASSET_TYPE_IMPACT_FX, asset->dudImpactsFXTable);
@@ -337,8 +339,8 @@ namespace zonetool::t7
 	void destructibledef::read(auto& reader, DestructibleDef* asset)
 	{
 		reader.read_string(asset->name);
-		reader.read_asset(ASSET_TYPE_XMODEL, asset->model8);
-		reader.read_asset(ASSET_TYPE_XMODEL, asset->model10);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->model);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->unknown10);
 
 		if (const auto pieces = reader.read_array(asset->pieces, 7, asset->pieceCount))
 		{
@@ -351,10 +353,10 @@ namespace zonetool::t7
 				}
 
 				reader.read_asset(ASSET_TYPE_PHYSCONSTRAINTS, piece.physConstraints);
-				reader.read_string(piece.string378);
-				reader.read_asset(ASSET_TYPE_FX, piece.fx380);
-				reader.read_string(piece.string388);
-				reader.read_script_string(piece.unknown390);
+				reader.read_string(piece.damageSound);
+				reader.read_asset(ASSET_TYPE_FX, piece.burnEffect);
+				reader.read_string(piece.burnSound);
+				reader.read_script_string(piece.label);
 			}
 		}
 	}
@@ -645,7 +647,7 @@ namespace zonetool::t7
 	{
 		reader.read_string(asset->name);
 		reader.read_string(asset->displayName);
-		reader.read_string(asset->reticleWidget);
+		reader.read_string(asset->luiReticle);
 	}
 
 	void attachment_unique::read(auto& reader, WeaponAttachmentUnique* asset)
@@ -655,23 +657,23 @@ namespace zonetool::t7
 		reader.read_string(asset->string10);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image18);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image20);
-		reader.read_string(asset->string40);
-		reader.read_string(asset->string50);
+		reader.read_string(asset->altWeapon);
+		reader.read_string(asset->DualWieldWeapon);
 		reader.read_script_string_array(asset->hideTags, 32);
 		for (auto& cosmetic : asset->cosmetics)
 		{
 			read_attachment_unique_cosmetic(reader, cosmetic);
 		}
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachViewModel, 5);
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachWorldModel, 5);
-		if (const auto strings = reader.read_array(asset->attachViewModelTag, 7, 5))
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachViewModels, 5);
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachWorldModels, 5);
+		if (const auto strings = reader.read_array(asset->attachViewModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{
 				reader.read_string(strings[i]);
 			}
 		}
-		if (const auto strings = reader.read_array(asset->attachWorldModelTag, 7, 5))
+		if (const auto strings = reader.read_array(asset->attachWorldModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{
@@ -681,36 +683,36 @@ namespace zonetool::t7
 		reader.read_asset(ASSET_TYPE_WEAPON_CAMO, asset->camo);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image380);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image388);
-		if (const auto strings = reader.read_array(asset->szXAnims, 7, 197))
+		if (const auto strings = reader.read_array(asset->anims, 7, 197))
 		{
 			for (auto i = 0; i < 197; i++)
 			{
 				reader.read_string(strings[i]);
 			}
 		}
-		reader.read_stream(asset->locationDamageMultipliers, 3, 0x54);
+		reader.read_stream(asset->unknown3E0, 3, 0x54);
 		reader.read_string(asset->fireSound);
 		reader.read_string(asset->fireSoundPlayer);
 		reader.read_string(asset->fireBurstSound);
 		reader.read_string(asset->fireBurstSoundPlayer);
 		reader.read_string(asset->loopFireSound);
 		reader.read_string(asset->loopFireSoundPlayer);
-		reader.read_string(asset->string450);
-		reader.read_string(asset->string458);
-		reader.read_string(asset->string460);
-		reader.read_string(asset->string468);
-		reader.read_string(asset->string470);
-		reader.read_string(asset->string478);
-		reader.read_string(asset->string480);
-		reader.read_string(asset->string488);
-		reader.read_string(asset->string490);
-		reader.read_string(asset->string498);
+		reader.read_string(asset->loopFireSoundLeft);
+		reader.read_string(asset->loopFireSoundPlayerLeft);
+		reader.read_string(asset->loopFireEndSound);
+		reader.read_string(asset->loopFireEndSoundPlayer);
+		reader.read_string(asset->startFireSound);
+		reader.read_string(asset->stopFireSound);
+		reader.read_string(asset->startFireSoundPlayer);
+		reader.read_string(asset->stopFireSoundPlayer);
+		reader.read_string(asset->lastShotSound);
+		reader.read_string(asset->lastShotSoundPlayer);
 		reader.read_string(asset->killcamStartFireSound);
 		reader.read_string(asset->killcamStartFireSoundPlayer);
 		reader.read_string(asset->crackSound);
-		reader.read_string(asset->string4B8);
-		reader.read_string(asset->string500);
-		reader.read_string(asset->string508);
+		reader.read_string(asset->whizbySound);
+		reader.read_string(asset->rotateLoopSound);
+		reader.read_string(asset->rotateLoopSoundPlayer);
 		reader.read_string(asset->string510);
 		reader.read_string(asset->string518);
 		reader.read_string(asset->string4C0);
@@ -742,7 +744,7 @@ namespace zonetool::t7
 		reader.read_string(asset->attachmentUnique);
 		reader.read_asset_array(ASSET_TYPE_ATTACHMENT, asset->attachments, 64);
 		reader.read_asset_array(ASSET_TYPE_ATTACHMENT_UNIQUE, asset->attachmentUniques, 128);
-		if (const auto strings = reader.read_array(asset->szXAnims, 7, 197))
+		if (const auto strings = reader.read_array(asset->anims, 7, 197))
 		{
 			for (auto i = 0; i < 197; i++)
 			{
@@ -750,16 +752,16 @@ namespace zonetool::t7
 			}
 		}
 		reader.read_script_string_array(asset->hideTags, 32);
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachViewModel, 5);
-		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachWorldModel, 5);
-		if (const auto strings = reader.read_array(asset->attachViewModelTag, 7, 5))
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachViewModels, 5);
+		reader.read_asset_array(ASSET_TYPE_XMODEL, asset->attachWorldModels, 5);
+		if (const auto strings = reader.read_array(asset->attachViewModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{
 				reader.read_string(strings[i]);
 			}
 		}
-		if (const auto strings = reader.read_array(asset->attachWorldModelTag, 7, 5))
+		if (const auto strings = reader.read_array(asset->attachWorldModelTags, 7, 5))
 		{
 			for (auto i = 0; i < 5; i++)
 			{

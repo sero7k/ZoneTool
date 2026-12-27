@@ -75,11 +75,11 @@ namespace zonetool::t9
 			reader.read_asset(ASSET_TYPE_IMAGE, tile.image2);
 			reader.read_asset(ASSET_TYPE_IMAGE, tile.image3);
 			reader.read_asset_array(ASSET_TYPE_IMAGE, tile.images, tile.imageCount);
-			reader.read_asset(ASSET_TYPE_IMAGE, tile.image4);
+			reader.read_asset(ASSET_TYPE_IMAGE, tile.layerIndices);
 			reader.read_asset(ASSET_TYPE_IMAGE, tile.image5);
 			reader.read_array(tile.values3, 1, tile.values3Count);
-			reader.read_asset(ASSET_TYPE_IMAGE, tile.image6);
-			reader.read_asset(ASSET_TYPE_IMAGE, tile.image7);
+			reader.read_asset(ASSET_TYPE_IMAGE, tile.groundColor);
+			reader.read_asset(ASSET_TYPE_IMAGE, tile.groundNormal);
 		}
 
 		void read_region(auto& reader, TerrainRegion& region)

@@ -318,12 +318,18 @@ namespace zonetool::t9
 	struct SndAsset
 	{
 		XHash name;
-		char __pad0[0x10];
+		std::uint32_t frameCount;
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t unknownE;
+		std::uint8_t format;
+		std::uint32_t unknown10;
+		std::uint32_t payloadSize;
 		std::uint32_t extraSize;
 		std::uint8_t* extra;
 		std::uint32_t dataSize;
 		std::uint8_t* data;
-		char __pad1[0x8];
+		std::uint64_t streamHash;
 		StreamKey* streamKey;
 		char __pad2[0x10];
 	};
@@ -346,17 +352,95 @@ namespace zonetool::t9
 		SndAliasModifier* modifier;
 		char __pad0[0x48];
 		std::uint32_t runtimeIndex;
-		char __pad1[0x7C];
+		std::uint32_t flags;
+		std::uint32_t curveFlags;
+		std::uint32_t loopFlags;
+		float reverbSend;
+		float centerSend;
+		char __pad1[0x4];
+		float volumeMin;
+		float volumeMax;
+		float envelopeShare;
+		char __pad2[0x18];
+		std::uint16_t fluxTime;
+		std::uint16_t startDelay;
+		std::uint16_t pitchMin;
+		std::uint16_t pitchMax;
+		std::uint16_t distMin;
+		std::uint16_t distMax;
+		std::uint16_t distReverbMax;
+		std::uint16_t envelopeMin;
+		std::uint16_t envelopeMax;
+		std::uint16_t lowPassMin;
+		std::uint16_t lowPassMax;
+		char __pad3[0x12];
+		std::int16_t fadeIn;
+		std::int16_t fadeOut;
+		std::int16_t dopplerScale;
+		char __pad4[0x2];
+		std::uint8_t priorityThresholdMin;
+		std::uint8_t priorityThresholdMax;
+		std::uint8_t probability;
+		std::uint8_t occlusion;
+		std::uint8_t entityAngleLevel;
+		std::uint8_t priorityMin;
+		std::uint8_t priorityMax;
+		std::uint8_t enemyPriorityBoost;
+		std::uint8_t pan;
+		std::uint8_t limitCount;
+		std::uint8_t entityLimitCount;
+		std::uint8_t duckGroup;
+		std::uint8_t bus;
+		std::uint8_t volumeGroup;
+		char __pad5[0x2];
+	};
+
+	assert_sizeof(SndAliasInfo, 0xD0);
+
+	enum SndAliasInfoFlags : std::uint32_t
+	{
+		SND_ALIAS_IN_WORLD = 0x2,
+		SND_ALIAS_DISTANCE_LOW_PASS = 0x8,
+		SND_ALIAS_DOPPLER = 0x20,
+		SND_ALIAS_PAUSEABLE = 0x40,
+		SND_ALIAS_TIMESCALE = 0x200,
+		SND_ALIAS_LIMIT_TYPE_SHIFT = 19,
+		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 21,
+		SND_ALIAS_RANDOMIZE_SHIFT = 23,
+	};
+
+	enum SndBus : std::uint8_t
+	{
+		SND_BUS_MUSIC = 9,
+		SND_BUS_UI = 11,
+		SND_BUS_HDRFX = 12,
+		SND_BUS_FX = 13,
+		SND_BUS_VOICE = 14,
+	};
+
+	enum SndAliasAsset
+	{
+		SND_ALIAS_ASSET_START = 0,
+		SND_ALIAS_ASSET_LOOP = 1,
+		SND_ALIAS_ASSET_STOP = 2,
+	};
+
+	struct SndAliasContext // rows of SndDriverGlobals::contexts, counted from 1
+	{
+		std::uint8_t type;
+		std::uint8_t value;
 	};
 
 	struct SndAlias
 	{
 		XHash name;
-		char __pad0[0x18];
+		char __pad0[0x8];
+		XHash secondary;
+		char __pad3[0x8];
 		SndAsset* assets[3];
 		char __pad1[0x18];
 		SndAliasInfo* info;
-		std::uint8_t* extra;
+		SndAliasContext* contexts; // four
 	};
 
 	struct SndAliasList
@@ -373,10 +457,24 @@ namespace zonetool::t9
 		std::uint16_t next;
 	};
 
-	struct SndBankEntry
+	struct SndRoom
 	{
-		char __pad0[0x88];
+		XHash name;
+		bool defaultRoom;
+		char __pad0[0x7];
+		XHash reverb;
+		XHash nearReverb;
+		XHash farReverb;
+		float dryLevel;
+		float wetLevel;
+		float occlusion;
+		float reverbAttenuation;
+		XHash tone;
+		XHash duck;
+		XHash contexts[8]; // three entity contexts and the global one, type and value
 	};
+
+	assert_sizeof(SndRoom, 0x88);
 
 	struct SndBankGroupValue
 	{
@@ -444,27 +542,50 @@ namespace zonetool::t9
 		std::int32_t recordCount;
 	};
 
-	struct SndDriverGlobalsList
+	struct SndVolumeGroup
 	{
-		char __pad0[0x8];
+		XHash name;
+		char __pad0[0x28];
+	};
+
+	struct SndCurve
+	{
+		XHash name;
 		std::uint64_t* values;
 		std::int32_t valueCount;
 		char __pad1[0x4];
 	};
 
+	struct SndPan
+	{
+		XHash name;
+		char __pad0[0x28];
+	};
+
+	struct SndContext
+	{
+		XHash name;
+		char __pad0[0x8];
+		XHash values[16];
+		std::uint32_t valueCount;
+		char __pad1[0x4];
+	};
+
+	assert_sizeof(SndContext, 0x98);
+
 	struct SndDriverGlobals
 	{
 		XHash name;
-		std::uint32_t records0Count;
-		std::uint8_t (*records0)[0x30];
-		std::uint32_t listCount;
-		SndDriverGlobalsList* lists;
-		std::uint32_t records1Count;
-		std::uint8_t (*records1)[0x30];
-		std::uint32_t records2Count;
-		std::uint64_t* records2;
-		std::uint32_t records3Count;
-		std::uint8_t (*records3)[0x98];
+		std::uint32_t groupCount;
+		SndVolumeGroup* groups;
+		std::uint32_t curveCount;
+		SndCurve* curves;
+		std::uint32_t panCount;
+		SndPan* pans;
+		std::uint32_t duckGroupCount;
+		XHash* duckGroups;
+		std::uint32_t contextCount;
+		SndContext* contexts;
 		std::uint32_t records4Count;
 		std::uint8_t (*records4)[0xD8];
 		std::uint32_t records5Count;
@@ -481,7 +602,9 @@ namespace zonetool::t9
 		SndAliasModifier** modifiers;
 	};
 
-	assert_sizeof(SndDriverGlobalsList, 0x18);
+	assert_sizeof(SndVolumeGroup, 0x30);
+	assert_sizeof(SndCurve, 0x18);
+	assert_sizeof(SndPan, 0x30);
 	assert_sizeof(SndDriverGlobals, 0xC8);
 
 	struct SndBank
@@ -493,8 +616,8 @@ namespace zonetool::t9
 		SndIndexEntry* aliasIndex;
 		std::uint32_t duckCount;
 		SndDuck** ducks;
-		std::uint32_t entryCount;
-		SndBankEntry* entries;
+		std::uint32_t roomCount;
+		SndRoom* rooms;
 		std::uint32_t groupCount;
 		SndBankGroup* groups;
 		SndAcoustics* acoustics;
@@ -653,8 +776,8 @@ namespace zonetool::t9
 		std::uint8_t* partClassification;
 		DObjAnimMat* baseMat;
 		XSkeletonExtraBoneInfo* extraBoneInfo;
+		std::uint16_t numCosmeticBones; // last ones, with absolute parents
 		std::uint16_t numBones;
-		std::uint16_t numExtraBones;
 		std::uint16_t numRootBones;
 		char __pad0[0xA];
 	};
@@ -729,9 +852,16 @@ namespace zonetool::t9
 		char __pad1[0x4];
 	};
 
+	enum MaterialRasterFlags : std::uint32_t
+	{
+		RASTER_FLAG_CULL_BACK = 0x2,
+	};
+
 	struct MaterialShaderSetLayout
 	{
-		char __pad0[0x38];
+		char __pad0[0x2C];
+		std::uint32_t rasterFlags;
+		char __pad1[0x8];
 	};
 
 	struct MaterialShaderSetInfo
@@ -796,7 +926,6 @@ namespace zonetool::t9
 	{
 		TECHSET_FLAG_ALPHA_TEST = 0x10,
 		TECHSET_FLAG_OPAQUE_DEPTH = 0x10000,
-		TECHSET_FLAG_TWO_SIDED = 0x800000,
 	};
 
 	struct MaterialTechniqueSet
@@ -810,6 +939,7 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(MaterialShaderProgram, 0x18);
+	assert_sizeof(MaterialShaderSetLayout, 0x38);
 	assert_sizeof(MaterialShaderSet, 0x50);
 	assert_sizeof(MaterialShaderArgument, 0xC);
 	assert_sizeof(MaterialPassTable, 0x20);
@@ -823,22 +953,40 @@ namespace zonetool::t9
 		TEXTURE_SLOT_COLOR_MAP = 0xA0AB1041,
 		TEXTURE_SLOT_NORMAL_MAP = 0x59D30D0F,
 		TEXTURE_SLOT_ROUGHNESS = 0xE9817F0D,
+		TEXTURE_SLOT_ROUGHNESS_DETAIL2 = 0x5031EE8E,
+		TEXTURE_SLOT_ROUGHNESS_DETAIL3 = 0x5031EE8F,
 		TEXTURE_SLOT_AO_MAP = 0x07176BF2,
 		TEXTURE_SLOT_SPEC_COLOR_MAP = 0xEC443804,
+		TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2 = 0x4ED66430,
+		TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL3 = 0x4ED66431,
 		TEXTURE_SLOT_EMISSIVE_MAP = 0x34614347,
 		TEXTURE_SLOT_REVEAL_MAP = 0x34D849D5,
+		TEXTURE_SLOT_FLOW_MAP = 0x06592A6E,
 		TEXTURE_SLOT_THICKNESS_MAP = 0x2335512A,
+		TEXTURE_SLOT_SPEC_COLOR_MAP_THICK = 0xE86F76D9,
 		TEXTURE_SLOT_MIX_MAP = 0x04429A80,
+		TEXTURE_SLOT_MIX_MAP1 = 0x8C95EAB1,
 		TEXTURE_SLOT_TINT_MASK = 0x199A03D3,
 		TEXTURE_SLOT_DETAIL_MAP = 0xEB529B4D,
+		TEXTURE_SLOT_DETAIL_MAP1 = 0x55A604DC,
+		TEXTURE_SLOT_DETAIL_MAP2 = 0x55A604DF,
+		TEXTURE_SLOT_DETAIL_MAP3 = 0x55A604DE,
 		TEXTURE_SLOT_COLOR_MAP_DETAIL2 = 0x80951342,
+		TEXTURE_SLOT_COLOR_MAP_DETAIL3 = 0x80951343,
 		TEXTURE_SLOT_TINT_MASK1 = 0x4CDA7E02,
 		TEXTURE_SLOT_DETAIL_COLOR_MAP = 0x3832C5B0,
+		TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP = 0x5830E035,
 		TEXTURE_SLOT_BASE_COLOR_MAP = 0x02BE9AF4,
+		TEXTURE_SLOT_UNDER_COLOR_MAP = 0x52BD8CA8,
+		TEXTURE_SLOT_DECAL_MAP = 0xD8BD9CD3,
 		TEXTURE_SLOT_ALPHA_MAP = 0x0A301628,
 		TEXTURE_SLOT_ALPHA_MASK_MAP = 0x338272BC,
 		TEXTURE_SLOT_EMISSIVE_MAP0 = 0xC089AC15,
 		TEXTURE_SLOT_EMISSIVE_MAP1 = 0xC089AC16,
+		TEXTURE_SLOT_ALBEDO_RAMP = 0x23BA644F,
+		TEXTURE_SLOT_EMISSIVE_RAMP = 0xC0838455,
+		TEXTURE_SLOT_RETICLE_COLOR_MAP = 0xB607C0FE,
+		TEXTURE_SLOT_RETICLE_DETAIL_MAP = 0x55A04772,
 	};
 
 	struct MaterialTextureDef
@@ -989,7 +1137,14 @@ namespace zonetool::t9
 	struct Material
 	{
 		XHash name;
-		char __pad0[0x18];
+		char __pad0[0x8];
+		std::uint32_t overrideKey;
+		char __pad14[0x5];
+		std::uint8_t decalSort; // drawn from high to low (sub_7FF6E42631F0)
+		std::uint8_t textureAtlasRowCount;
+		std::uint8_t textureAtlasColumnCount;
+		char __pad1C[0x3];
+		std::uint8_t drawOrder; // used instead of decalSort when it is not 0, drawn from low to high
 		std::uint32_t surfaceTypeBits;
 		std::uint32_t contents;
 		MaterialTechniqueSet* techniqueSet;
@@ -1018,6 +1173,7 @@ namespace zonetool::t9
 	{
 		XSURFACE_FLAG_STREAMED = 0x1,
 		XSURFACE_FLAG_RIGID = 0x8,
+		XSURFACE_FLAG_SECOND_UV = 0x40,
 	};
 
 	struct XSurfaceBoneRef
@@ -1034,6 +1190,13 @@ namespace zonetool::t9
 		std::uint32_t tangent;
 	};
 
+	struct XSurfaceVertexTwoUv
+	{
+		XSurfaceVertex vertex;
+		std::uint16_t texCoord1[2];
+		std::uint32_t tangent1;
+	};
+
 	struct XSurfaceWeights
 	{
 		std::uint8_t weights[4];
@@ -1044,7 +1207,7 @@ namespace zonetool::t9
 	{
 		std::uint32_t flags;
 		std::uint32_t vertCount;
-		char __pad0[0x4];
+		std::uint32_t skinVertCount;
 		std::uint32_t indexCount;
 		char __pad1[0x10];
 		std::uint8_t* meshData;
@@ -1092,7 +1255,8 @@ namespace zonetool::t9
 	{
 		char __pad0[0x2];
 		std::uint16_t vertCount;
-		std::uint32_t triCount;
+		std::uint16_t triCount;
+		std::uint16_t flags;
 		std::uint32_t vertexStart;
 		std::uint32_t indexStart;
 		XSurface* surface;
@@ -1114,6 +1278,7 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(XSurfaceVertex, 0x10);
+	assert_sizeof(XSurfaceVertexTwoUv, 0x18);
 	assert_sizeof(XSurfaceWeights, 0xC);
 	assert_sizeof(XSurface, 0x1D0);
 	assert_sizeof(XModelMeshInfo, 0x28);
@@ -1131,11 +1296,15 @@ namespace zonetool::t9
 		std::uint32_t* values;
 		std::uint8_t* data;
 		std::uint32_t dataSize;
-		char __pad0[0x2];
+		std::uint16_t bone;
 		std::uint16_t valueCount;
 		std::uint16_t triangleCount;
 		std::uint16_t indexCount;
-		char __pad1[0x24];
+		float mins[3];
+		float maxs[3];
+		std::uint32_t contents;
+		std::uint32_t surfaceFlags;
+		char __pad0[0x4];
 	};
 
 	struct XCollisionHullEdge
@@ -1218,6 +1387,17 @@ namespace zonetool::t9
 		char __pad1[0x3];
 	};
 
+	struct XCollisionStream // followed by the arrays of XCollisionData in zone order
+	{
+		std::uint32_t dataSize;
+		char __pad0[0x120];
+		float radius;
+		std::uint16_t byteCount;
+		std::uint16_t meshCount;
+		std::uint8_t shapeCount;
+		char __pad1[0x3];
+	};
+
 	struct XCollision
 	{
 		XHash name;
@@ -1236,6 +1416,7 @@ namespace zonetool::t9
 	assert_sizeof(XCollisionBvh, 0x20);
 	assert_sizeof(XCollisionShape, 0x18);
 	assert_sizeof(XCollisionData, 0x28);
+	assert_sizeof(XCollisionStream, 0x130);
 	assert_sizeof(XCollision, 0x60);
 
 	struct XModelLodMaterials
@@ -1253,7 +1434,9 @@ namespace zonetool::t9
 	{
 		XModel* model;
 		scr_string_t tag;
-		char __pad0[0x1C];
+		float origin[3];
+		float angles[3];
+		char __pad0[0x4];
 	};
 
 	struct XModel
@@ -1284,7 +1467,20 @@ namespace zonetool::t9
 	struct PhysPreset
 	{
 		XHash name;
-		char __pad0[0x50];
+		std::int32_t flags;
+		float mass;
+		float bounce;
+		float friction;
+		float damping_linear;
+		float damping_angular;
+		float bulletForceScale;
+		float explosiveForceScale;
+		std::int32_t canFloat;
+		float gravityScale;
+		float centerOfMassOffset[3];
+		float buoyancyBoxMin[3];
+		float buoyancyBoxMax[3];
+		char __pad0[0x4];
 		FxEffectDef* fx;
 		FxImpactTable* impactFxTable;
 		ImpactSoundsTable* impactSoundsTable;
@@ -1416,23 +1612,76 @@ namespace zonetool::t9
 	struct GfxBuffer
 	{
 		std::uint8_t* data;
-		std::uint32_t count;
 		std::uint32_t stride;
+		std::uint32_t count;
 		char __pad0[0x28];
+	};
+
+	struct KlfSpread // value of a quad: base + step * index + random
+	{
+		float base;
+		float step;
+		float random;
+		std::uint32_t seed;
+	};
+
+	struct KlfPlace
+	{
+		KlfSpread spread;
+		std::uint32_t flags;
 	};
 
 	struct KlfEntry
 	{
 		const char* name;
-		char __pad0[0x280];
+		std::uint32_t quadCount;
+		char __pad0[0x6C];
+		KlfPlace position[2];
+		char __pad1[0x68];
+		KlfPlace offset[2];
+		float turnBase;
+		float turnStep;
+		float turnRandom;
+		float pivot[2];
+		std::uint32_t turnSeed;
+		std::uint32_t flags[3];
+		char __pad2[0x6C];
+		KlfSpread size[2];
+		char __pad3[0x34];
+		float intensity;
+		char __pad4[0xC];
+		float color[3];
+		float distanceCurve[7];
+		char __pad5[0x3C];
 		GfxBuffer* buffer;
 		GfxImage* image;
-		char __pad1[0x30];
+		char __pad6[0x30];
+	};
+
+	struct KlfGradient
+	{
+		std::uint32_t mode;
+		float values[10];
 	};
 
 	struct KlfRecord
 	{
-		char __pad0[0x1A8];
+		std::uint32_t flags;
+		float scale; // share of the screen picture
+		float unknown8[5];
+		float pictureShare;
+		float pictureDesaturation;
+		float screenDesaturation;
+		float tilt;
+		float turnScale[2];
+		float turnOffset[2];
+		float pivot[2];
+		std::uint32_t pivotMode;
+		KlfGradient position[2];
+		KlfGradient offset[2];
+		KlfGradient size[2];
+		KlfGradient brightness;
+		KlfGradient turn;
 	};
 
 	struct Klf
@@ -1460,21 +1709,23 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
-	struct FxLightDef
-	{
-		char __pad0[0x2A8];
-		GfxImage* image;
-		char __pad1[0x8];
-	};
+	struct FxLightDef;
 
 	enum FxElemType : std::uint8_t
 	{
+		FX_ELEM_TYPE_SPRITE_BILLBOARD = 0,
+		FX_ELEM_TYPE_SPRITE_ORIENTED = 1,
+		FX_ELEM_TYPE_SPRITE_ROTATED = 2,
+		FX_ELEM_TYPE_TAIL = 3,
+		FX_ELEM_TYPE_LINE = 4,
 		FX_ELEM_TYPE_TRAIL = 5,
+		FX_ELEM_TYPE_CLOUD = 6,
 		FX_ELEM_TYPE_MODEL = 7,
 		FX_ELEM_TYPE_LIGHT = 8,
 		FX_ELEM_TYPE_UNKNOWN_9 = 9,
 		FX_ELEM_TYPE_SOUND = 10,
 		FX_ELEM_TYPE_KLF = 11,
+		FX_ELEM_TYPE_LIGHT_ANIMATION = 12,
 		FX_ELEM_TYPE_DECAL = 13,
 		FX_ELEM_TYPE_RUNNER = 14,
 		FX_ELEM_TYPE_UNKNOWN_15 = 15,
@@ -1549,12 +1800,72 @@ namespace zonetool::t9
 
 	struct SurfaceFxTable;
 
+	struct FxFloatRange
+	{
+		float base;
+		float amplitude;
+	};
+
+	struct FxIntRange
+	{
+		std::int32_t base;
+		std::int32_t amplitude;
+	};
+
+	struct FxSpawnDef
+	{
+		std::int32_t intervalMsec;
+		std::int32_t count;
+		FxIntRange spawnCount;
+	};
+
+	struct FxElemAtlas
+	{
+		std::uint8_t behavior;
+		std::uint8_t index;
+		std::uint8_t fps;
+		std::uint8_t loopCount;
+		std::uint8_t colIndexBits;
+		std::uint8_t rowIndexBits;
+		std::uint8_t entryCount[2];
+	};
+
+	struct FxCurveChannel
+	{
+		std::uint32_t startA;
+		std::uint32_t startB;
+		std::uint16_t keyCountA;
+		std::uint16_t keyCountB;
+	};
+
+	enum FxTintGroup : std::uint32_t
+	{
+		EFFECT_TINT_MIST = 20,
+	};
+
+	enum FxCurveChannelIndex
+	{
+		FX_CHANNEL_COLOR = 0,
+		FX_CHANNEL_ROTATION = 1,
+		FX_CHANNEL_SIZE0 = 2,
+		FX_CHANNEL_SIZE1 = 3,
+		FX_CHANNEL_SCALE = 4,
+		FX_CHANNEL_EMISSIVE = 5,
+		FX_CHANNEL_LIGHT_RADIUS = 7,
+		FX_CHANNEL_LIGHT_ANGLE = 8,
+		FX_CHANNEL_COUNT = 12,
+	};
+
 	struct FxElemDef
 	{
-		FxElemVisuals visuals;
-		char __pad0[0x38];
+		FxElemVisuals visuals; // FX_ELEM_TYPE_KLF: guid of the klf
+		char __pad0[0x8];
+		float flareDirection[3];
+		float flareRadius;
+		char __pad10[0x20];
 		FxElemVisuals secondaryVisuals;
-		char __pad1[0xC8];
+		char __pad1[0x38];
+		FxCurveChannel channels[FX_CHANNEL_COUNT];
 		FxElemExtendedDef extended;
 		FxElemVelSample* velSamples;
 		std::uint64_t* samples2;
@@ -1562,27 +1873,82 @@ namespace zonetool::t9
 		FxElemVisSample* visSamples;
 		std::uint32_t* values;
 		FxElemRecord* records;
-		char __pad2[0x18];
+		char __pad2[0x10];
+		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
 		FxEffectDef* effects[4];
 		SurfaceFxTable* surfaceFxTable;
-		char __pad3[0x164];
+		FxSpawnDef spawn;
+		std::int32_t flags;
+		std::int32_t extraFlags;
+		float spawnFrustumCullRadius;
+		FxIntRange spawnDelayMsec;
+		FxIntRange lifeSpanMsec;
+		FxFloatRange spawnRange;
+		FxFloatRange fadeInRange;
+		FxFloatRange fadeOutRange;
+		FxFloatRange spawnOrigin[3];
+		FxFloatRange spawnOffsetRadius;
+		FxFloatRange spawnOffsetHeight;
+		FxFloatRange spawnAngles[3];
+		FxFloatRange angularVelocity[3];
+		FxFloatRange initialRotation;
+		FxFloatRange gravity;
+		FxFloatRange reflectionFactor;
+		char __pad3[0x84];
+		float billboardPivot[2];
+		float alphaDissolve;
+		float zFeather;
+		char __pad4[0xC];
+		std::uint32_t falloffBeginAngle;
+		std::uint32_t falloffEndAngle;
+		std::uint32_t tintIndex; // GfxWorldEffectTints.colors
+		char __pad5[0x4];
 		std::uint32_t valueCount;
-		char __pad4[0x38];
+		char __pad6[0xC];
+		float windInfluence;
+		float hdrScale;
+		float levelsInputMin;
+		float levelsInputMax;
+		float levelsOutputMin;
+		float levelsOutputMax;
+		float desaturationAmount;
+		char __pad7[0xC];
+		std::uint16_t spawnIntervalAtMaxWind;
+		std::uint16_t lifespanAtMaxWind;
 		FxElemType elemType;
-		char __pad5[0x9];
+		FxElemAtlas atlas;
+		std::uint8_t unknown331;
 		std::uint8_t visualCount;
 		std::uint8_t velSampleCount;
 		std::uint8_t sample2Count;
 		std::uint8_t sample3Count;
 		std::uint8_t visSampleCount;
 		std::uint8_t recordCount;
-		char __pad6[0x8];
+		std::uint8_t displacement;
+		std::uint8_t lightingFrac;
+		std::uint8_t depthMultiplier;
+		char __pad8[0x3];
+		bool useOldHDRScale; // hdrScale is absolute light
+		char __pad9[0x1];
 	};
+
+	static_assert(sizeof(FxElemDef) == 0x340);
+	static_assert(offsetof(FxElemDef, useOldHDRScale) == 0x33E);
+	static_assert(offsetof(FxElemDef, zFeather) == 0x2CC);
+	static_assert(offsetof(FxElemDef, flareRadius) == 0x1C);
+	static_assert(offsetof(FxElemDef, tintIndex) == 0x2E4);
+	static_assert(offsetof(FxElemDef, hdrScale) == 0x300);
+	static_assert(offsetof(FxElemDef, channels) == 0x80);
+	static_assert(offsetof(FxElemDef, spawn) == 0x188);
+	static_assert(offsetof(FxElemDef, reflectionFactor) == 0x234);
+	static_assert(offsetof(FxElemDef, valueCount) == 0x2EC);
+	static_assert(offsetof(FxElemDef, atlas) == 0x329);
 
 	struct FxEffectDef
 	{
 		XHash name;
-		char __pad0[0x14];
+		char __pad0[0x10];
+		std::int32_t msecLife;
 		std::uint16_t elemDefCounts[3];
 		char __pad1[0x6];
 		FxElemDef* elemDefs;
@@ -1658,25 +2024,30 @@ namespace zonetool::t9
 
 	struct GlassDef
 	{
-		char __pad0[0x28];
+		XHash name;
+		char unknown8[0x20];
 		Material* materials[3];
-		char __pad1[0x18];
+		XHash sounds[3];
 		FxEffectDef* effects[2];
 	};
 
 	struct GlassEntry
 	{
 		GlassDef* def;
+		std::uint32_t index;
+		std::uint16_t clipMesh[2];
 		float origin[3];
 		float angles[3];
 		float mins[3];
 		float maxs[3];
 		float radius;
-		char __pad0[0x9];
-		std::uint8_t valueCount;
-		char __pad1[0x2];
-		std::uint32_t (*values)[2];
-		char __pad2[0x40];
+		std::uint8_t unknown44;
+		std::uint8_t outlineCount;
+		std::uint8_t unknown46;
+		char __pad0[0x1];
+		float (*outline)[2];
+		char unknown50[0x38];
+		char __pad1[0x8];
 	};
 
 	struct Glasses
@@ -1687,7 +2058,9 @@ namespace zonetool::t9
 		GlassEntry* entries;
 		std::uint8_t* data;
 		std::uint32_t dataSize;
-		char __pad1[0x2C];
+		char __pad1[0x4];
+		std::uint32_t limits[9];
+		char __pad2[0x4];
 	};
 
 	enum TriggerEntryType : std::uint16_t
@@ -1721,7 +2094,10 @@ namespace zonetool::t9
 		std::uint32_t entryCount;
 		char __pad0[0x4];
 		TriggerEntry* entries;
-		char __pad1[0x20];
+		std::int32_t clipModel;
+		std::uint32_t unknown14;
+		float origin[3];
+		char __pad1[0xC];
 	};
 
 	struct TriggerModel
@@ -1820,6 +2196,22 @@ namespace zonetool::t9
 		char __pad0[0x20];
 	};
 
+	struct XAnimNotify
+	{
+		union
+		{
+			XHash effect;
+			XHash sound;
+		};
+
+		std::uint32_t text; // name of a rumble or of a notify
+		std::uint32_t boneName;
+		char __pad1[0x4];
+		std::uint32_t type;
+		float time;
+		char __pad2[0x4];
+	};
+
 	struct XAnimRecord24
 	{
 		char __pad0[0x18];
@@ -1854,9 +2246,9 @@ namespace zonetool::t9
 		XAnimRecord32* records1;
 		std::uint64_t* values2;
 		XAnimRecord24* records3;
-		XAnimRecord32* records4;
-		XAnimRecord32* records5;
-		XAnimRecord32* records6;
+		XAnimNotify* notifies;
+		XAnimNotify* shutdownNotifies;
+		XAnimNotify* startupNotifies;
 		XAnimExtra* extra;
 		std::uint8_t* dataByte;
 		std::uint8_t* dataByte2;
@@ -1869,7 +2261,9 @@ namespace zonetool::t9
 		std::uint8_t* indices;
 		char __pad0[0x8];
 		StreamKey* streamKey;
-		char __pad1[0x10];
+		float framerate;
+		float frequency;
+		char __pad1[0x8];
 		std::uint32_t indexCount;
 		std::uint32_t records1Count;
 		std::uint32_t values2Count;
@@ -1881,44 +2275,58 @@ namespace zonetool::t9
 		std::uint32_t dataByte2Count;
 		std::uint32_t dataByte3Count;
 		std::uint32_t dataInt2Count;
-		char __pad3[0x12];
+		std::uint16_t boneCounts[9];
 		std::uint16_t boneNameCount;
-		std::uint16_t records4Count;
+		std::uint16_t notifyCount;
 		char __pad4[0x2];
 		std::uint16_t numframes;
 		std::uint16_t nameCount;
-		char __pad5[0xD];
+		char __pad5[0x6];
+		bool looping;
+		char __pad7[0x2];
+		std::uint8_t assetType;
+		char __pad8[0x3];
 		std::uint8_t records3Count;
-		std::uint8_t records5Count;
-		std::uint8_t records6Count;
-		char __pad6[0x8];
+		std::uint8_t shutdownNotifyCount;
+		std::uint8_t startupNotifyCount;
+		char __pad9[0x8];
 	};
 
 	struct DestructibleStageRecord
 	{
-		char __pad0[0x8];
-		scr_string_t names[4];
+		XHash name; // effect, sound alias or notify
+		scr_string_t kind;
+		scr_string_t unknownC;
+		scr_string_t tag;
+		scr_string_t unknown14;
 	};
 
 	struct DestructibleStage
 	{
-		char __pad0[0x8];
+		XHash notify;
 		PhysPreset* physPreset;
 		DestructibleStageRecord* records;
 		FxEffectDef* effect;
-		scr_string_t names[6];
-		char __pad1[0xC];
+		scr_string_t names[6]; // shown bone, cosmetic bones
+		float breakHealth;
+		float maxTime;
+		std::uint32_t flags;
 		std::uint32_t recordCount;
 	};
 
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		char __pad0[0x28];
+		std::uint8_t parentPiece;
+		char __pad0[0x3];
+		float parentDamage;
+		float damageScales[5]; // bullet, explosive, melee, impact, entity
+		char __pad1[0xC];
 		scr_string_t name;
-		char __pad1[0x4];
+		char __pad5[0x4];
 		PhysConstraints* physConstraints;
-		char __pad2[0x10];
+		std::int32_t health;
+		char __pad2[0xC];
 		FxEffectDef* effect;
 		char __pad3[0x8];
 		scr_string_t name2;
@@ -1935,9 +2343,16 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
+	enum ScriptBundleKey : std::uint64_t
+	{
+		SCRIPT_BUNDLE_KEY_MODEL = 0x1DE543933E6E703A,
+	};
+
 	struct ScriptBundleKeyValue
 	{
-		char __pad0[0x14];
+		std::uint64_t key;
+		XHash hashValue;
+		char __pad0[0x4];
 		scr_string_t stringValue;
 		char __pad1[0x8];
 	};
@@ -2019,7 +2434,7 @@ namespace zonetool::t9
 
 	enum ComPrimaryLightType : std::uint32_t
 	{
-		COM_PRIMARY_LIGHT_TYPE_LOCAL = 2,
+		COM_PRIMARY_LIGHT_TYPE_SPOT = 2,
 		COM_PRIMARY_LIGHT_TYPE_AREA = 4,
 	};
 
@@ -2027,32 +2442,62 @@ namespace zonetool::t9
 	{
 		float projection[16];
 		ComPrimaryLightType type;
-		char __pad0[0x24];
+		std::uint8_t isBoxed;
+		std::uint8_t coneEnabled;
+		char __pad0[0x22];
 		float origin[3];
 		float dir[3];
 		float widthAxis[3];
 		float heightAxis[3];
-		char __pad1[0x30];
+		float boxAxes[3][3];
+		float boxCenter[3];
 		float color[3];
 		char __pad2[0x8];
 		float cosHalfFovOuter;
 		float feather;
 		float reflectorEfficiency;
 		float radius;
-		char __pad3[0x4];
+		float fade;
 		float apexOffset[2];
 		float emitterSize[2];
-		char __pad4[0xD4];
-		float uvScroll[2];
-		char __pad4b[0x8];
+		float boxMax[3];
+		float boxMin[3];
+		float boxMaxRamp[3];
+		float boxMinRamp[3];
+		char __pad4[0xC];
+		float shadowNear;
+		std::uint32_t shadowMapSize;
+		std::uint32_t shadowMode; // 0 none
+		char __pad4a[0x1C];
+		float cookieTransform[2][4];
+		char cookieName[64];
+		float cookieAngle;
+		float cookieRotation;
+		float cookieScale[2];
+		float cookieScroll[2];
+		float cookieOffset[2];
 		std::uint8_t castsShadow;
 		std::uint8_t castsDynamicShadow;
 		char __pad4c[0x1A];
 		float lodFadeRange;
 		float lodFadeEnd;
-		char __pad5[0x98];
+		char __pad5[0x10];
+		float boundsMin[3];
+		float boundsMax[3];
+		char __pad5b[0x2C];
+		std::uint32_t lightState; // TODO: survey: 1 on 12 night lamps of mp_nuketown6, 0 in maps with one state
+		float colorScale;
+		char __pad5c[0x4];
+		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
+		char __pad5d[0x30];
 		GfxImage* image;
 		char __pad6[0x8];
+	};
+
+	struct FxLightDef
+	{
+		XHash name;
+		ComPrimaryLight light;
 	};
 
 	struct ComRecord20
@@ -2097,7 +2542,12 @@ namespace zonetool::t9
 	struct WindDef
 	{
 		XHash name;
-		char __pad0[0x78];
+		std::uint32_t unknown8;
+		float unknownC;
+		float direction; // radians
+		float unknown14;
+		float speed; // units a second
+		char __pad0[0x64];
 	};
 
 	struct ZBarrierBoard
@@ -2376,13 +2826,16 @@ namespace zonetool::t9
 
 	struct RumbleGraph
 	{
-		char __pad0[0x90];
+		XHash name;
+		float knots[16][2];
+		std::uint16_t knotCount;
 	};
 
 	struct RumbleInfo
 	{
 		XHash name;
-		char __pad0[0x8];
+		int duration;
+		float range;
 		RumbleGraph* highRumbleGraph;
 		RumbleGraph* lowRumbleGraph;
 		char __pad1[0x20];
@@ -2390,6 +2843,7 @@ namespace zonetool::t9
 		char __pad2[0x5C];
 	};
 
+	assert_sizeof(RumbleGraph, 0x90);
 	assert_sizeof(RumbleInfo, 0xA0);
 
 	struct BlackboardEntry
@@ -2517,15 +2971,76 @@ namespace zonetool::t9
 		char __pad1[0x8];
 	};
 
+	struct LightingProbeConfig
+	{
+		float origin[3];
+		float rotation[3][3];
+		float sizeMin[3];
+		float sizeMax[3];
+		float cullOrigin[3];
+		float cullRadius;
+		float resolution;
+		std::uint32_t gridDensity;
+		std::uint32_t gridDim[3];
+		float evcomp;
+		float brightnessAdjust;
+		float aoRange;
+		float aoStrength;
+		float aoStrengthDoubleSided;
+		float aoPower;
+		bool inpaintOccludedRays;
+		std::uint32_t planeCount;
+		float clipPlanes[6][4];
+		std::uint32_t guid;
+		bool isDynamic;
+		bool isVolumetric;
+		bool isOverride;
+		std::uint32_t debugIndex[3];
+		std::uint32_t debugPhase;
+		std::uint32_t debugLineIndex;
+		std::uint32_t unknown108;
+	};
+
+	struct LightingReflectionProbe
+	{
+		float exposure;
+		float avgCubeColor[3];
+		float volumeCoordMul[3][3];
+		float volumeCoordAdd[3][3];
+		std::uint16_t firstBlend;
+		std::uint16_t numBlends;
+		LightingProbeConfig config;
+		float exploderFade[2];
+		bool exploderDisabled[2];
+		std::int32_t umbraId;
+	};
+
+	struct LightingProbeBlend
+	{
+		float origin[3];
+		float rotation[3][3];
+		float sizeMin[3];
+		float sizeMax[3];
+		float blendMins[3];
+		float blendMaxs[3];
+		std::uint32_t faceCount;
+		float faces[24][4];
+		float blends[24];
+		float cullOrigin[3];
+		float cullRadius;
+		float evcomp;
+		bool negative;
+	};
+
 	struct LightingVolumeGroup
 	{
 		std::uint64_t imageCount;
 		GfxImage** images;
-		std::uint8_t (*records1)[0x178];
-		std::uint8_t (*records2)[0x25C];
+		LightingReflectionProbe* probes;
+		LightingProbeBlend* blends;
 		CpuOcclusionBuffer buffer;
-		std::uint32_t records1Count;
-		std::uint32_t records2Count;
+		std::uint32_t localProbeCount;
+		std::uint32_t blendCount;
 	};
 
 	struct LightingImageTriple
@@ -2597,15 +3112,67 @@ namespace zonetool::t9
 		std::uint32_t* values;
 	};
 
+	struct LightingAtmosphere
+	{
+		float unitsToMeters;
+		float groundRadius;
+		float topRadius;
+		float altitudeOffset;
+		char __pad0[0x10];
+		float rayleighHeight;
+		float mieHeight;
+		char __pad1[0x84];
+		float rayleighExtinction[9];
+		float mieExtinction;
+		char __pad2[0x28];
+		float wavelengthToXyz[9][3];
+		float xyzToRgb[3][3];
+	};
+
+	struct LightingSeaWater // CorePbrSeaWaterConstants (0x7FF6E453F7F0)
+	{
+		float scattering[3]; // per unit
+		float level;
+		float absorption[3];
+		float phase;
+		float ambientColor[3];
+		float skyShare; // of the ambient colour
+		float fogDistance;
+		float fogColor[3];
+		float depth;
+		float bounds[4]; // x0, x1, y0, y1
+		float sunColor[3];
+		bool enabled;
+		char __pad0[0x3];
+	};
+
+	assert_sizeof(LightingSeaWater, 0x64);
+
 	struct LightingVolumeState
 	{
-		char __pad0[0x3C];
+		float sunShadowDistance;
+		char __pad0[0x38];
 		float sunYaw;
 		float sunPitch;
 		char __pad1[0x8];
 		float sunColor[3];
 		float sunIntensity;
-		char __pad2[0x7C8];
+		char __pad2[0x4C];
+		float exposureWhite[3];
+		float exposureAutoWhite; // share of the measured white
+		float exposureEvMin;
+		float exposureEvMax;
+		float exposureCurveWeight;
+		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
+		char __pad3[0x228];
+		float sunCookieIntensity;
+		char __pad4[0x88];
+		LightingAtmosphere atmosphere;
+		char __pad5[0x20];
+		float unknown724[17];
+		LightingSeaWater seaWater;
+		float unknown7CC[10];
+		char __pad7[0x30];
 	};
 
 	struct LightingVolume
@@ -2796,7 +3363,13 @@ namespace zonetool::t9
 	{
 		Material* material;
 		std::uint8_t (*data)[0x16];
-		char __pad0[0x120];
+		float texCoordAxes[2][4];
+		char __pad0[0xE];
+		std::uint8_t unknown3E;
+		char __pad1[0x4D];
+		float perceptualRoughnessRange[2];
+		float colorTint[3];
+		char __pad2[0x90];
 	};
 
 	struct TerrainTile
@@ -2825,25 +3398,31 @@ namespace zonetool::t9
 		GfxImage* image3;
 		std::uint64_t imageCount;
 		GfxImage** images;
-		GfxImage* image4;
+		GfxImage* layerIndices; // R8_UINT
 		GfxImage* image5;
 		char __pad7[0x10];
 		std::uint64_t values3Count;
 		std::uint16_t* values3;
-		GfxImage* image6;
-		GfxImage* image7;
+		GfxImage* groundColor;
+		GfxImage* groundNormal;
 		char __pad8[0x8];
 	};
 
 	struct TerrainRegionPart
 	{
-		char __pad0[0x20];
+		float mins[3];
+		float maxs[3];
+		char __pad0[0x8];
 		std::uint16_t bitCount;
-		char __pad1[0x6];
+		std::uint16_t width;
+		std::uint16_t height;
+		char __pad1[0x2];
 		std::uint16_t* values;
 		std::uint8_t* bits;
 		std::uint8_t* data;
-		char __pad2[0x8];
+		char __pad2[0x4];
+		std::uint16_t paletteCount;
+		std::uint16_t bitsPerSample;
 		std::uint32_t dataSize;
 		char __pad3[0x4];
 	};
@@ -2851,12 +3430,21 @@ namespace zonetool::t9
 	struct TerrainRegion
 	{
 		std::uint32_t partCount;
-		char __pad0[0x14];
+		std::uint32_t partCountX;
+		std::uint32_t partCountY;
+		char __pad0[0xC];
 		TerrainRegionPart* parts;
-		char __pad1[0x78];
+		float mins[3];
+		float maxs[3];
+		char __pad1[0x2C];
+		float heightStepsPerUnit;
+		float origin[3];
+		float cellSize;
+		char __pad2[0x1C];
+		float heightScale;
 		std::uint8_t (**entries)[0x18];
 		std::uint32_t entryCount;
-		char __pad2[0xC];
+		char __pad3[0xC];
 	};
 
 	struct TerrainRegionList
@@ -3065,7 +3653,9 @@ namespace zonetool::t9
 	struct DynModelStateEffect
 	{
 		FxEffectDef* effect;
-		char __pad0[0x10];
+		char __pad0[0x8];
+		float weight;
+		char __pad1[0x4];
 	};
 
 	struct DynModel
@@ -3078,7 +3668,13 @@ namespace zonetool::t9
 		XModel* model2;
 		PhysPreset* physPreset;
 		XHash name;
-		char __pad0[0x38];
+		char __pad0[0x1C];
+		float maxDrawDistance;
+		std::int32_t health;
+		char __pad1[0x4];
+		std::uint32_t flags;
+		std::uint32_t contents;
+		char __pad2[0x8];
 	};
 
 	struct ClipMapPartitionEntry
@@ -3358,17 +3954,33 @@ namespace zonetool::t9
 		char __pad1[0xC];
 	};
 
+	struct SAnimShot
+	{
+		std::uint16_t startFrame;
+		std::uint16_t endFrame;
+		std::uint32_t unknown4;
+		scr_string_t name;
+	};
+
 	struct SAnim
 	{
 		const char* name;
-		char __pad0[0x8];
+		std::uint64_t nameHash;
 		SAnimData* data;
-		std::uint8_t (*values1)[12];
-		std::uint8_t (*values2)[0x1C];
-		char __pad1[0x3A];
-		std::uint16_t values1Count;
+		SAnimShot* shots;
+		std::uint8_t (*events)[0x1C];
+		float mins[3];
+		float maxs[3];
+		float center[3];
+		float radiusSquared;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		float rate;
+		scr_string_t unknown5C;
+		std::uint16_t flags;
+		std::uint16_t shotCount;
 		char __pad2[0x4];
-		std::uint16_t values2Count;
+		std::uint16_t eventCount;
 		char __pad3[0x6];
 	};
 
@@ -3379,6 +3991,19 @@ namespace zonetool::t9
 		std::uint8_t (*values)[0x1C];
 	};
 
+	struct XCamKey
+	{
+		std::int32_t frame;
+		float origin[3];
+		float rotation[4];
+		float fov; // vertical
+		float focalLength;
+		float focusDistance;
+		float fStop;
+	};
+
+	assert_sizeof(XCamKey, 0x30);
+
 	struct XCamTrack
 	{
 		char __pad0[0x8];
@@ -3386,8 +4011,9 @@ namespace zonetool::t9
 		char __pad1[0x4];
 		std::int32_t keyCount;
 		char __pad2[0x4];
-		std::uint8_t (*keys)[48];
-		char __pad3[0x8];
+		XCamKey* keys;
+		float farZ;
+		float nearZ;
 	};
 
 	struct XCamTarget
@@ -3400,12 +4026,15 @@ namespace zonetool::t9
 	struct XCam
 	{
 		XHash name;
-		char __pad0[0x14];
-		std::int32_t trackCount;
-		std::int32_t values1Count;
+		char __pad0[0x8];
+		std::uint8_t flags[8];
 		char __pad1[0x4];
+		std::int32_t trackCount;
+		std::int32_t frameCount;
+		std::int32_t framerate;
 		std::int32_t nameCount;
-		char __pad2[0x1C];
+		float rotation[4]; // place that the keys belong to
+		float origin[3];
 		XCamNotes* notes;
 		XCamTrack* tracks;
 		std::uint8_t (*values1)[16];
@@ -3501,7 +4130,18 @@ namespace zonetool::t9
 		std::uint32_t baseIndex;
 		char __pad2[0x1C];
 		Material* material;
-		char __pad3[0x10];
+		std::uint32_t materialOverride; // first record, -1 for none
+		char __pad3[0x4];
+		std::uint32_t decalSort; // 0 keeps the one of the material (sub_7FF6E3ABB530)
+		char __pad4[0x4];
+	};
+
+	struct GfxWorldMaterialOverride // a record without a material ends a list
+	{
+		std::uint32_t material; // Material.overrideKey
+		std::uint32_t constant; // same hash as MaterialTextureSlot
+		std::uint32_t unknown8;
+		float value[4];
 	};
 
 	struct GfxWorldValueTable
@@ -3549,24 +4189,76 @@ namespace zonetool::t9
 		char __pad0[0x8];
 	};
 
-	struct GfxWorldModelInstance
+	struct GfxWorldClutterInstance
+	{
+		std::uint16_t quat[4]; // half floats, the squared length is the scale
+		float origin[3];
+	};
+
+	struct GfxWorldClutterRange
+	{
+		std::uint32_t firstInstance;
+		std::uint32_t unknown4;
+		std::uint32_t unknown8;
+		std::uint32_t instanceCount;
+		std::int32_t gridIndex; // -1 = placed instances
+		std::int32_t unknown14;
+		float mins[3];
+		float maxs[3];
+	};
+
+	struct GfxWorldModelInstance // the clutter of the map: grass, plants, far trees
 	{
 		char __pad0[0x20];
 		XModel* model1;
 		XModel* model2;
 		char __pad1[0x8];
 		GfxList<GfxWorldMaterialLists> materialLists;
-		GfxList<std::uint8_t[48]> values;
+		GfxList<GfxWorldClutterRange> ranges;
 		GfxList<std::uint8_t> runtimeData1;
 		GfxList<std::uint8_t> runtimeData2;
 		char __pad2[0x10];
 	};
 
-	struct GfxWorldImageEntry
+	enum GfxClutterPresetFlags : std::uint32_t
+	{
+		GFX_CLUTTER_PRESET_TURN = 0x1,
+		GFX_CLUTTER_PRESET_ALIGN_UP = 0x2, // to the normal of the ground
+		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4,
+		GFX_CLUTTER_PRESET_ALIGN_TURNED = 0x8,
+	};
+
+	struct GfxWorldClutterPreset // half floats
+	{
+		std::uint32_t flags;
+		std::uint16_t scaleMin;
+		std::uint16_t scaleMax;
+		std::uint16_t heightMin;
+		std::uint16_t heightMax;
+		std::uint16_t anglesMin[3];
+		std::uint16_t anglesMax[3];
+		std::uint16_t anglesStep[3];
+		std::uint16_t unknown1E;
+	};
+
+	struct GfxWorldImageEntry // a grid of clutter patches on a height map
 	{
 		GfxImage* image;
-		char __pad0[0x88];
-		GfxList<std::uint32_t> values;
+		float heightRange;
+		float heightMin;
+		float matrix[4][4]; // the last row is the centre
+		float size[2];
+		std::uint32_t unknown58;
+		std::uint32_t firstMask;
+		std::uint32_t preset;
+		std::uint32_t patchCount[2];
+		float patchSize[2]; // of the whole size
+		float unknown74[2];
+		std::uint32_t unitsPerTexel;
+		float texelSize[2];
+		std::uint32_t firstPoint;
+		std::uint32_t unknown8C;
+		GfxList<std::uint32_t> patchInstanceCounts;
 	};
 
 	struct GfxWorldEffectEntry
@@ -3579,6 +4271,14 @@ namespace zonetool::t9
 		char __pad2[0x68];
 	};
 
+	enum GfxClutterBuffer
+	{
+		GFX_CLUTTER_BUFFER_INSTANCES = 0,
+		GFX_CLUTTER_BUFFER_PRESETS = 3,
+		GFX_CLUTTER_BUFFER_POINTS = 4,
+		GFX_CLUTTER_BUFFER_MASKS = 5, // 2048 bits for each patch, one for each point
+	};
+
 	struct GfxWorldModelData
 	{
 		char __pad0[0x18];
@@ -3587,6 +4287,61 @@ namespace zonetool::t9
 		GfxList<GfxWorldEffectEntry> effects;
 		GfxBuffer* buffers[6];
 		GfxList<std::uint16_t> indices;
+	};
+
+	enum GfxWorldBuffer
+	{
+		GFX_WORLD_BUFFER_SPLINE_MODELS = 0,
+		GFX_WORLD_BUFFER_SPLINE_DECALS = 1,
+		GFX_WORLD_BUFFER_SPLINE_NODES = 2,
+	};
+
+	enum GfxSplineModelAxis
+	{
+		GFX_SPLINE_MODEL_AXIS_X = 0,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_X = 1,
+		GFX_SPLINE_MODEL_AXIS_Y = 2,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_Y = 3,
+		GFX_SPLINE_MODEL_AXIS_Z = 4,
+		GFX_SPLINE_MODEL_AXIS_NEGATIVE_Z = 5,
+	};
+
+	struct GfxWorldSplineModel
+	{
+		float length;
+		float curveLength;
+		float start;
+		char __pad0[0x8];
+		float distance;
+		float scale;
+		float upOffset;
+		float leftOffset;
+		std::uint32_t firstNode;
+		std::uint32_t endNode;
+		std::uint32_t axis;
+		char __pad1[0x10];
+		float halfLength; // decals only
+		char __pad2[0xC];
+		float halfWidth;
+		char __pad3[0x10];
+	};
+
+	struct GfxWorldSplineDecalModel
+	{
+		GfxWorldSplineModel model;
+		char __pad0[0x24];
+	};
+
+	struct GfxWorldSplineNode
+	{
+		float distance;
+		float length;
+		float curve[4][3];
+		char __pad0[0x24];
+		float worldToNode[3][3];
+		float nodeToWorld[3][3];
+		float origin[3];
+		float roll[4];
 	};
 
 	struct GfxWorldDrawData
@@ -3602,12 +4357,12 @@ namespace zonetool::t9
 		std::uint32_t values2Count;
 		std::uint32_t* values1;
 		std::uint32_t* values2;
-		std::uint32_t values3Count;
+		std::uint32_t materialOverrideCount;
 		char __pad2[0x4];
 		GfxWorldSurface* surfaces;
 		GfxList<std::uint8_t[12]> values4;
 		GfxWorldModelGroup modelGroup;
-		std::uint8_t (*values3)[0x1C];
+		GfxWorldMaterialOverride* materialOverrides;
 		std::uint64_t* runtimeCells;
 		GfxArray<std::uint8_t> data1;
 		GfxArray<std::uint8_t> data2;
@@ -3630,36 +4385,56 @@ namespace zonetool::t9
 
 	struct GfxWorldAnimation
 	{
-		char __pad0[0x28];
+		float quat[4];
+		float origin[3];
+		float scale;
+		char __pad0[0x8];
 		SAnim* anim;
-		char __pad1[0x8];
+		std::uint32_t modelIndex;
+		float timeOffset;
 		scr_string_t name1;
 		scr_string_t name2;
 		char __pad2[0x8];
 	};
 
-	struct GfxWorldLight
+	struct GfxWorldVolumeDecal
 	{
-		char __pad0[0xB8];
+		float boundSphereRadius;
+		float himipInvSqRadius;
+		float unknown8;
+		float localToWorld[4][3];
+		float worldToLocal[4][3];
+		float halfExtents[3];
+		float edgeFeather[3];
+		float revealTextureUV[4];
+		float cornerU[4]; // (y-, z-), (y-, z+), (y+, z-), (y+, z+)
+		float cornerV[4];
+		char __pad0[0x4];
 		Material* material1;
 		Material* material2;
-		char __pad1[0x4];
+		std::uint32_t decalSort;
 		scr_string_t name;
-		char __pad2[0x8];
+		char __pad1[0x8];
 	};
 
 	struct GfxWorldDecal
 	{
-		char __pad0[0x48];
+		float halfExtents[3];
+		float origin[3];
+		float axes[2][2];
+		char __pad0[0x20];
 		Material* material;
 		char __pad1[0x8];
 	};
 
-	struct GfxWorldMaterialRef
+	struct GfxWorldSplineDecal
 	{
-		char __pad0[0x20];
+		std::uint32_t splineModel;
+		std::uint32_t unknown4;
+		float halfExtents[3];
+		float origin[3];
 		Material* material;
-		char __pad1[0x8];
+		char __pad0[0x8];
 	};
 
 	struct GfxWorldProbeList
@@ -3717,9 +4492,43 @@ namespace zonetool::t9
 		std::uint32_t* cells;
 	};
 
+	struct GfxWorldVolumeCategory
+	{
+		std::uint16_t defaultRecords[4];
+		char unknown08[0x40];
+		std::uint32_t mask;
+		std::uint16_t counts[4];
+		std::uint32_t start;
+	};
+
+	struct GfxWorldCategoryVolume // weight: planes x fall-offs, smoothstep (0x7FF6E453AEA0)
+	{
+		std::uint32_t flags; // light states 0..3, banks 4..11, categories
+		float weights[15];
+		std::uint16_t records[15];
+		char __pad0[0x2];
+		float planes[6][4];
+		float falloffs[6];
+	};
+
+	assert_sizeof(GfxWorldCategoryVolume, 0xD8);
+
+	struct GfxWorldExposureRecord
+	{
+		float white[3];
+		float autoWhite;
+		float evMin;
+		float evMax;
+		float curveWeight;
+		std::uint16_t compensation[256]; // halves, EV -32..32
+		char __pad0[0x220];
+	};
+
+	assert_sizeof(GfxWorldExposureRecord, 0x43C);
+
 	struct GfxWorldCellData
 	{
-		char __pad0[0x528];
+		GfxWorldVolumeCategory categories[15];
 		std::uint32_t values1Count;
 		std::uint32_t values2Count;
 		std::uint32_t values3Count;
@@ -3729,8 +4538,8 @@ namespace zonetool::t9
 		std::uint16_t* values1;
 		std::uint8_t (*values2)[0x8C];
 		std::uint8_t (*values3)[0x78];
-		std::uint8_t (*values4)[0xD8];
-		std::uint8_t (*values5)[0xD8];
+		GfxWorldCategoryVolume* boxVolumes; // kind 2, over kind 3
+		GfxWorldCategoryVolume* outerVolumes; // kind 3
 		std::uint32_t blockCounts[4];
 		std::uint8_t (*blocks[4])[128];
 	};
@@ -3747,6 +4556,48 @@ namespace zonetool::t9
 		char __pad3[0x8];
 	};
 
+	struct GfxWorldToneTrim // BloomCBufferOld
+	{
+		float rows[253][4];
+	};
+
+	struct GfxWorldColorRecord // ColorCBufferOld
+	{
+		float rows[43][4];
+	};
+
+	struct GfxWorldEffectTints // fxOverrideBuffer of the sprite shaders
+	{
+		float colors[32][4];
+	};
+
+	struct GfxBrushModel // index is TriggerGroup.clipModel, entry 0 is the map
+	{
+		float mins[3];
+		float maxs[3];
+		std::uint32_t surfaceCount;
+		std::uint32_t startSurfIndex;
+		char __pad0[0x30];
+	};
+
+	static_assert(sizeof(GfxBrushModel) == 0x50);
+
+	struct GfxWorldWaves // Elfouhaily spectrum (0x7FF6E4351FE0)
+	{
+		std::uint8_t enabled;
+		std::uint32_t seed;
+		float sizes[4]; // meters
+		float windDirection; // radians
+		float upwindDamping;
+		float windSpeed; // meters per second
+		float inverseAge;
+		float amplitude;
+		float choppiness[4];
+		float timeOffset;
+	};
+
+	static_assert(sizeof(GfxWorldWaves) == 0x40);
+
 	struct GfxWorld
 	{
 		XHash name;
@@ -3756,7 +4607,7 @@ namespace zonetool::t9
 		GfxList<std::uint8_t[12]> values1;
 		GfxList<std::uint8_t[16]> values2;
 		GfxWorldVertexData vertexData;
-		GfxArray<std::uint8_t[0x50]> values3;
+		GfxArray<GfxBrushModel> brushModels;
 		char __pad1[0x20];
 		std::uint64_t* runtimeValues;
 		GfxWorldDrawData draw;
@@ -3765,12 +4616,12 @@ namespace zonetool::t9
 		GfxImage* images1[6];
 		GfxList<GfxWorldAnimation*> animations;
 		GfxArray<std::uint8_t[0x54]> values4;
-		GfxArray<GfxWorldLight> lights;
-		std::uint64_t* runtimeLights;
-		GfxImage* image2;
+		GfxArray<GfxWorldVolumeDecal> volumeDecals;
+		std::uint64_t* runtimeVolumeDecals;
+		GfxImage* volumeDecalRevealTexture;
 		char __pad2[0x18];
 		GfxArray<GfxWorldDecal> decals;
-		GfxArray<GfxWorldMaterialRef> materialRefs;
+		GfxArray<GfxWorldSplineDecal> splineDecals;
 		std::uint8_t* data1;
 		std::uint32_t data1Size;
 		char __pad3[0x4];
@@ -3778,7 +4629,8 @@ namespace zonetool::t9
 		std::uint32_t data2Size;
 		char __pad4[0x54];
 		GfxWorldVolumeList volumes;
-		char __pad5[0xC8];
+		GfxWorldWaves waves;
+		char __pad5[0x88];
 		GfxWorldRuntimeGrid runtimeGrid;
 		GfxWorldCellData cellData;
 		char __pad6[0x1010];
@@ -3793,10 +4645,10 @@ namespace zonetool::t9
 		char __pad7[0x8];
 		GfxImage* image3;
 		GfxArray<std::uint8_t[0x344]> values10;
-		GfxArray<std::uint8_t[0xFD0]> values11;
-		GfxArray<std::uint8_t[0x2B0]> values12;
-		GfxArray<std::uint8_t[512]> values13;
-		GfxArray<std::uint8_t[0x43C]> values14;
+		GfxArray<GfxWorldToneTrim> toneTrims;
+		GfxArray<GfxWorldColorRecord> colorRecords;
+		GfxArray<GfxWorldEffectTints> effectTints;
+		GfxArray<GfxWorldExposureRecord> exposureRecords;
 		GfxArray<std::uint8_t[0x94]> values15;
 		GfxArray<std::uint8_t[0x60]> values16;
 		GfxArray<std::uint8_t[0x14]> values17;
@@ -3813,7 +4665,12 @@ namespace zonetool::t9
 	struct StaticLevelFx
 	{
 		FxEffectDef* effect;
-		char __pad0[0x30];
+		float origin[3];
+		float angles[3];
+		std::int32_t startOffsetMsec;
+		float scale;
+		std::uint32_t flags;
+		std::uint32_t unknown2C[3];
 		std::uint32_t targetCount;
 		char __pad1[0x4];
 		const char* name;
@@ -3861,14 +4718,25 @@ namespace zonetool::t9
 		char __pad1[0x20];
 	};
 
+	enum StaticModelInstanceFlags
+	{
+		STATIC_MODEL_INSTANCE_NO_SHADOW = 0x4, // all trees of Standoff and Raid, they cast none in the game
+	};
+
 	struct StaticModelInstance
 	{
-		char __pad0[0x10];
+		char __pad0[0x8];
+		std::uint32_t group; // parts of one vehicle or lamp, 0 for none
+		char __pad3[0x4];
 		XHash model;
 		std::uint32_t id;
-		char __pad1[0xC];
+		char __pad1[0x4];
+		std::uint32_t materialOverride; // first record, -1 for none
+		char __pad24[0x4];
 		std::uint32_t deformationIndex;
-		char __pad2[0x14];
+		char __pad2[0xC];
+		std::uint32_t flags;
+		char __pad4[0x4];
 	};
 
 	struct StaticModelPlacement
@@ -3895,7 +4763,18 @@ namespace zonetool::t9
 	};
 
 	assert_sizeof(GfxBuffer, 0x38);
+	assert_sizeof(GfxWorldSplineModel, 0x64);
+	assert_sizeof(GfxWorldSplineDecalModel, 0x88);
+	assert_sizeof(GfxWorldSplineNode, 0xC0);
+	assert_offsetof(KlfEntry, position, 0x78);
+	assert_offsetof(KlfEntry, offset, 0x108);
+	assert_offsetof(KlfEntry, pivot, 0x13C);
+	assert_offsetof(KlfEntry, size, 0x1C0);
+	assert_offsetof(KlfEntry, intensity, 0x214);
+	assert_offsetof(KlfEntry, color, 0x224);
+	assert_offsetof(KlfEntry, buffer, 0x288);
 	assert_sizeof(KlfEntry, 0x2C8);
+	assert_sizeof(KlfRecord, 0x1A8);
 	assert_sizeof(Klf, 0x58);
 	assert_sizeof(VectorField, 0x58);
 	assert_sizeof(FxLightDef, 0x2B8);
@@ -3934,6 +4813,13 @@ namespace zonetool::t9
 	assert_sizeof(CpuOcclusionBuffer, 0x30);
 	assert_sizeof(CpuOcclusionData, 0xB8);
 	assert_sizeof(ComPrimaryLight, 0x2B0);
+	assert_offsetof(ComPrimaryLight, coneEnabled, 0x45);
+	assert_offsetof(ComPrimaryLight, radius, 0xE8);
+	assert_offsetof(ComPrimaryLight, fade, 0xEC);
+	assert_offsetof(ComPrimaryLight, shadowNear, 0x13C);
+	assert_offsetof(ComPrimaryLight, shadowMode, 0x144);
+	assert_offsetof(ComPrimaryLight, boundsMin, 0x218);
+	assert_offsetof(ComPrimaryLight, colorScale, 0x260);
 	assert_sizeof(ComRecordGroup<ComRecord20>, 0x18);
 	assert_sizeof(ComWorld, 0x58);
 	assert_sizeof(WindDef, 0x80);
@@ -3942,6 +4828,11 @@ namespace zonetool::t9
 	assert_sizeof(LightingProbeSlot, 0x70);
 	assert_sizeof(LightingProbeSet, 0x1D0);
 	assert_sizeof(LightingVolumeProbeSlot, 0x80);
+	assert_sizeof(LightingProbeConfig, 0x10C);
+	assert_sizeof(LightingReflectionProbe, 0x178);
+	assert_sizeof(LightingProbeBlend, 0x25C);
+	assert_offsetof(LightingReflectionProbe, config, 0x5C);
+	assert_offsetof(LightingReflectionProbe, umbraId, 0x174);
 	assert_sizeof(LightingVolumeGroup, 0x58);
 	assert_sizeof(LightingImageTriple, 0x20);
 	assert_sizeof(LightingModelRef, 0x28);
@@ -4027,6 +4918,9 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldLodGroup, 0x48);
 	assert_sizeof(GfxWorldNamedValues, 0x18);
 	assert_sizeof(GfxWorldMaterialLists, 0x28);
+	assert_sizeof(GfxWorldClutterInstance, 0x14);
+	assert_sizeof(GfxWorldClutterPreset, 0x20);
+	assert_sizeof(GfxWorldClutterRange, 0x30);
 	assert_sizeof(GfxWorldModelInstance, 0x88);
 	assert_sizeof(GfxWorldImageEntry, 0xA0);
 	assert_sizeof(GfxWorldEffectEntry, 0xA0);
@@ -4034,15 +4928,18 @@ namespace zonetool::t9
 	assert_sizeof(GfxWorldDrawData, 0x310);
 	assert_sizeof(GfxWorldRuntimeBuffers, 0x58);
 	assert_sizeof(GfxWorldAnimation, 0x48);
-	assert_sizeof(GfxWorldLight, 0xD8);
+	assert_sizeof(GfxWorldVolumeDecal, 0xD8);
+	assert_sizeof(GfxWorldToneTrim, 0xFD0);
+	assert_sizeof(GfxWorldColorRecord, 0x2B0);
 	assert_sizeof(GfxWorldDecal, 0x58);
-	assert_sizeof(GfxWorldMaterialRef, 0x30);
+	assert_sizeof(GfxWorldSplineDecal, 0x30);
 	assert_sizeof(GfxWorldProbeList, 0x20);
 	assert_sizeof(GfxWorldProbeIndexList, 0x28);
 	assert_sizeof(GfxWorldVolume, 0xA0);
 	assert_sizeof(GfxWorldVolumeEntry, 0xD8);
 	assert_sizeof(GfxWorldVolumeList, 0x20);
 	assert_sizeof(GfxWorldRuntimeGrid, 0x18);
+	assert_sizeof(GfxWorldVolumeCategory, 0x58);
 	assert_sizeof(GfxWorldCellData, 0x598);
 	assert_sizeof(GfxWorldModelRef, 0x50);
 	assert_sizeof(GfxWorld, 0x1F28);
@@ -4181,9 +5078,38 @@ namespace zonetool::t9
 	struct WeaponStyleSettings
 	{
 		XHash name;
-		char __pad0[0xA8];
+		char __pad0[0x8];
+		std::int32_t explosionRadiusMin;
+		std::int32_t explosionInnerHeight;
+		std::int32_t explosionInnerDamage;
+		std::int32_t explosionRadius;
+		std::int32_t explosionOuterHeight;
+		std::int32_t explosionOuterDamage;
+		char __pad9[0x18];
+		std::int32_t damage[6];
+		float damageRange[6];
+		std::int32_t playerDamage;
+		char __pad1[0x4];
+		std::int32_t multishotBaseDamage[6];
+		float multishotBaseDamageRange[6];
+		char __pad6[0x8];
 		WeaponStyleData* data;
-		char __pad1[0x118];
+		std::int32_t meleeDamage;
+		std::int32_t meleeFromBehindDamage;
+		std::int32_t meleePowerDamage;
+		std::int32_t meleePowerDamageLeft;
+		std::int32_t clipSize;
+		char __pad3[0x4];
+		std::int32_t startAmmo;
+		std::int32_t maxAmmo;
+		char __pad4[0x8];
+		std::int32_t shotCount;
+		char __pad7[0x48];
+		float aimAssistRange;
+		float aimAssistRangeAds;
+		char __pad8[0x58];
+		bool ammoCountClipRelative;
+		char __pad5[0x43];
 	};
 
 	assert_sizeof(WeaponStyleSettings, 0x1D0);
@@ -4195,9 +5121,11 @@ namespace zonetool::t9
 
 	assert_sizeof(WeaponTunablesData, 0xA0);
 
-	struct WeaponTunablesEntry
+	struct WeaponTunablesEntry // view kick of one shot
 	{
-		char __pad0[0x10];
+		float pitch;
+		float yaw;
+		char __pad0[0x8];
 	};
 
 	assert_sizeof(WeaponTunablesEntry, 0x10);
@@ -4220,12 +5148,204 @@ namespace zonetool::t9
 		char __pad0[0x8];
 		char* string0;
 		char* string1;
-		char __pad1[0x470];
+		XHash displayName;
+		XHash name;
+		XHash ammoType;
+		char __pad1[0x2FC];
+		float powerRechargeRate; // percent per second
+		char __pad64[0x150];
+		std::int32_t offhandSlot; // lethal 1, tactical 2, health 5
+		char __pad32[0x4];
 		std::uint64_t entryCount;
 		WeaponTunablesEntry* entries;
-		char __pad2[0x118];
+		char __pad2[0x50];
+		std::int32_t firstRepeatedKick; // from 1
+		std::int32_t lastRepeatedKick;
+		char __pad40[0x4];
+		float hipKickScale;
+		char __pad41[0x4];
+		float kickScale;
+		float kickYawScale;
+		float kickPitchScale;
+		float kickTimeScale; // of the fire time
+		char __pad42[0x10];
+		float kickReturnSpeed;
+		float kickReturnAccel;
+		float kickReturnJerk;
+		char __pad43[0x28];
+		std::int32_t weapClass;
+		char __pad3[0x4];
+		std::int32_t fireType;
+		std::int32_t inventoryType;
+		char __pad4[0x4];
+		std::int32_t lockonType;
+		char __pad45[0x20];
+		std::int32_t projExplosionType;
+		char __pad46[0x10];
+		std::int32_t weaponType;
+		char __pad47[0x10];
 		WeaponValueTables valueTables;
-		char __pad3[0xD58];
+		char __pad5[0x108];
+		float hipGunMaxPitch;
+		float hipGunMaxYaw;
+		float hipGunKickAccel;
+		float hipGunKickSpeedMax;
+		float hipGunKickSpeedDecay;
+		float hipGunKickStaticDecay;
+		char __pad37[0x8];
+		float adsGunMaxPitch;
+		float adsGunMaxYaw;
+		float adsGunKickAccel;
+		float adsGunKickSpeedMax;
+		float adsGunKickSpeedDecay;
+		float adsGunKickStaticDecay;
+		char __pad38[0x70];
+		float adsMoveSpeedScale;
+		char __pad6[0x124];
+		float adsGunKickPitchMax;
+		float adsGunKickPitchMin;
+		float adsGunKickYawMax;
+		float adsGunKickYawMin;
+		char __pad7[0x2C];
+		float adsViewKickCenterSpeed;
+		float adsViewKickMinMagnitude;
+		float adsViewKickPitchMax;
+		float adsViewKickPitchMin;
+		float adsViewKickYawMax;
+		float adsViewKickYawMin;
+		char __pad8[0x10];
+		float adsZoom1FocalLength;
+		float adsZoom1FStop;
+		float adsZoom2FocalLength;
+		float adsZoom2FStop;
+		float adsZoom3FocalLength;
+		float adsZoom3FStop;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		char __pad9[0x24];
+		float hipGunKickPitchMax;
+		float hipGunKickPitchMin;
+		float hipGunKickYawMax;
+		float hipGunKickYawMin;
+		float hipSpreadDecayRate;
+		float hipSpreadDuckedDecay;
+		float hipSpreadDuckedMin;
+		float hipSpreadFireAdd;
+		char __pad10[0x4];
+		float hipSpreadMoveAdd;
+		char __pad11[0x4];
+		float hipSpreadProneDecay;
+		float hipSpreadProneMin;
+		char __pad12[0x4];
+		float hipSpreadSlideDecay;
+		float hipSpreadSlideMin;
+		float hipSpreadSprintAdd;
+		float hipSpreadStandMin;
+		float hipSpreadTurnAdd;
+		float hipViewKickCenterSpeed;
+		float hipViewKickMinMagnitude;
+		float hipViewKickPitchMax;
+		float hipViewKickPitchMin;
+		float hipViewKickYawMax;
+		float hipViewKickYawMin;
+		float firingSpeedScale;
+		char __pad13[0xC4];
+		float hipSpreadDuckedMax;
+		char __pad14[0xC];
+		float hipSpreadProneMax;
+		char __pad15[0x4];
+		float hipSpreadSlideMax;
+		float hipSpreadMax;
+		char __pad16[0x20];
+		float lowAmmoWarningThreshold;
+		char __pad17[0x38];
+		float moveSpeedScale;
+		char __pad18[0x4C];
+		float projectileLifetime;
+		char __pad48[0x19C];
+		std::int32_t aifuseTime;
+		char __pad49[0x34];
+		std::int32_t burstCount;
+		char __pad60[0x80];
+		std::int32_t fuseTime;
+		char __pad50[0x44];
+		std::int32_t healTime;
+		char __pad33[0xC];
+		std::int32_t adsTransInTime;
+		std::int32_t adsTransOutTime;
+		char __pad19[0xC];
+		std::int32_t burstFireDelay;
+		char __pad61[0x18];
+		std::int32_t detonateDelay;
+		std::int32_t detonateTime;
+		std::int32_t dropTime;
+		char __pad20[0xC];
+		std::int32_t emptyDropTime;
+		std::int32_t emptyRaiseTime;
+		std::int32_t fireDelay;
+		char __pad21[0x4];
+		std::int32_t fireTime;
+		char __pad22[0xC];
+		std::int32_t firstRaiseTime;
+		char __pad23[0xC];
+		std::int32_t holdFireTime;
+		char __pad62[0x18];
+		std::int32_t lastFireTime;
+		std::int32_t meleeTime;
+		std::int32_t meleeComboTimes[3];
+		char __pad34[0xC];
+		std::int32_t projectileSpeed;
+		std::int32_t projectileSpeedForward;
+		std::int32_t projectileSpeedRelativeUp;
+		std::int32_t projectileSpeedUp;
+		char __pad51[0x4];
+		std::int32_t quickTossTime;
+		std::int32_t raiseTime;
+		char __pad24[0xC];
+		std::int32_t rechamberBoltTime;
+		std::int32_t rechamberTime;
+		char __pad25[0x4];
+		std::int32_t reloadAddTime;
+		char __pad26[0x4];
+		std::int32_t reloadEmptyAddTime;
+		std::int32_t reloadEmptyTime;
+		char __pad27[0x4];
+		std::int32_t reloadEndTime;
+		std::int32_t reloadQuickAddTime;
+		std::int32_t reloadQuickEmptyAddTime;
+		std::int32_t reloadQuickEmptyTime;
+		std::int32_t reloadQuickTime;
+		char __pad28[0x24];
+		std::int32_t reloadStartAddTime;
+		std::int32_t reloadStartTime;
+		std::int32_t reloadTime;
+		char __pad29[0x180];
+		std::int32_t slideInTime;
+		std::int32_t slideLoopTime;
+		std::int32_t slideOutTime;
+		char __pad35[0x14];
+		std::int32_t superSprintInTime;
+		std::int32_t superSprintLoopTime;
+		std::int32_t superSprintOutTime;
+		std::int32_t sprintInTime;
+		std::int32_t sprintLoopTime;
+		std::int32_t sprintOutTime;
+		char __pad36[0xC1];
+		bool adsFire;
+		char __pad52[0x22];
+		bool boltAction;
+		char __pad30[0x26];
+		bool explodeOnGround;
+		char __pad63[0x39];
+		bool projImpactExplode;
+		bool projImpactExplodeNoSentients;
+		char __pad53[0xE];
+		bool silenced;
+		char __pad31[0x67];
+		bool hasThirdFlash; // effects0 slots 2 and 5 (0x7FF6E1A75340)
+		char __pad39[0x51];
+		bool hasKickList; // the min and max view kick are not read then (0x7FF6E394D740)
+		char __pad44[0x24];
 	};
 
 	assert_sizeof(WeaponTunables, 0x1418);
@@ -4347,11 +5467,25 @@ namespace zonetool::t9
 	struct Tracer
 	{
 		XHash name;
-		char __pad0[0x8];
+		std::uint64_t type;
 		Material* material;
-		char __pad1[0xC0];
+		std::int32_t drawInterval;
+		char __pad0[0x4];
+		float speed;
+		char __pad1[0x4];
+		float beamLength;
+		float beamWidth;
+		char __pad2[0x3C];
+		float screwRadius;
+		float screwDist;
+		float fadeTime;
+		float fadeScale;
+		float texRepeatRate;
+		char __pad3[0x4];
+		float colors[5][4];
+		char __pad4[0x4];
 		Beam* beam;
-		char __pad2[0x10];
+		char __pad5[0x10];
 		ValueArray values;
 	};
 
@@ -4361,9 +5495,9 @@ namespace zonetool::t9
 	{
 		XHash name;
 		Material* material;
-		char __pad0[0x28];
+		float beam[10];
 		FxEffectDef* effect;
-		char __pad1[0x30];
+		float dot[12];
 	};
 
 	assert_sizeof(Laser, 0x70);
@@ -4452,9 +5586,16 @@ namespace zonetool::t9
 	struct WeaponCamoLayer
 	{
 		Material* material;
-		char __pad0[0x20];
+		float translation[2];
+		float scale[2];
+		float rotation;
+		float normalMapBlend;
+		float glossMapBlend;
+		char __pad0[0x4];
 		GfxImage* image;
-		char __pad1[0x10];
+		char __pad1[0xC];
+		std::uint16_t flags;
+		std::uint16_t __pad2;
 	};
 
 	assert_sizeof(WeaponCamoLayer, 0x40);
@@ -4576,9 +5717,70 @@ namespace zonetool::t9
 	struct Attachment
 	{
 		XHash name;
-		char __pad0[0x40];
+		char __pad18[0x10];
+		std::int32_t attachmentType;
+		char __pad48[0x2C];
 		GfxImage* image;
-		char __pad1[0x4B0];
+		char __pad85[0x35];
+		bool silenced;
+		char __pad8C[0x6];
+		bool dualMag;
+		bool laserSight;
+		bool infrared;
+		char __pad94[0x5];
+		float damageRangeScale;
+		char __padA4[0xC];
+		float damageScales[6];
+		float damageRangeScales[6];
+		float multishotBaseDamageScales[6];
+		float multishotBaseDamageRangeScales[6];
+		char __pad230[0x12C];
+		float adsFlinchScalar;
+		float adsFiringFlinchScalar;
+		float adsTurnRateScalar;
+		char __pad26C[0x30];
+		float adsZoom1_focalLength;
+		float adsZoom1_fStop;
+		float adsZoom2_focalLength;
+		float adsZoom2_fStop;
+		float adsZoom3_focalLength;
+		float adsZoom3_fStop;
+		float adsZoomInFrac;
+		float adsZoomOutFrac;
+		float adsTransInTimeScale;
+		float adsTransOutTimeScale;
+		char __pad2A4[0x10];
+		float adsIdleAmountScale;
+		char __pad2C4[0x1C];
+		float adsScopeBlurAmount;
+		float adsScopeBlurStart;
+		char __pad314[0x48];
+		float adsMoveSpeedScale;
+		float adsFiringSpeedScale;
+		char __pad38C[0x8];
+		float kickScale; // 0 is not set
+		float kickYawScale;
+		float kickPitchScale;
+		char __pad3A0[0x5C];
+		float hipSpreadMinScale;
+		float hipSpreadMaxScale;
+		char __pad3EC[0x58];
+		float fireTimeScale;
+		char __pad3F8[0x8];
+		float burstDelayTimeScale;
+		char __pad404[0x8];
+		float reloadTimeScale;
+		float reloadEmptyTimeScale;
+		float reloadAddTimeScale;
+		float reloadEmptyAddTimeScale;
+		float reloadQuickTimeScale;
+		float reloadQuickEmptyTimeScale;
+		float reloadQuickAddTimeScale;
+		float reloadQuickEmptyAddTimeScale;
+		char __pad444[0x20];
+		float clipSizeScale;
+		std::int32_t clipSize;
+		char __pad500[0xB4];
 		RumbleInfo* rumble;
 		StatusEffect* statusEffects[4];
 		std::int32_t entryCount0;
@@ -4590,11 +5792,22 @@ namespace zonetool::t9
 		std::int32_t entryCount2;
 		char __pad4[0x4];
 		AttachmentEntry* entries2;
-		char __pad5[0x60];
+		char __pad580[0x28];
+		float adsSwayMaxAngle;
+		float adsSwayLerpSpeed;
+		float adsSwayPitchScale;
+		float adsSwayYawScale;
+		float adsSwayHorizScale;
+		float adsSwayVertScale;
+		char __pad59C[0x4];
+		float adsSwayTransitionLerpSpeed;
+		char __pad5B8[0x18];
 		ValueArray values0;
 		char __pad6[0x30];
 		ValueArray values1;
-		char __pad7[0x218];
+		char __pad65D[0x55];
+		bool adsSwayOverride;
+		char __pad820[0x1C2];
 	};
 
 	assert_sizeof(Attachment, 0x820);
@@ -4615,36 +5828,70 @@ namespace zonetool::t9
 
 	struct AttachmentUniqueView
 	{
-		char __pad0[0x10];
-		AttachmentModelSet modelSets0[2];
-		char __pad1[0x38];
-		AttachmentModelSet modelSets1[2];
-		char __pad2[0x50];
+		char __pad0[0x8];
+		std::int32_t modelAssociation;
+		char __pad4[0x4];
+		AttachmentModelSet viewModels[2];
+		scr_string_t viewModelTags[2];
+		float viewModelOrigins[2][3];
+		float viewModelAngles[2][3];
+		AttachmentModelSet worldModels[2];
+		scr_string_t worldModelTags[2];
+		float worldModelOrigins[2][3];
+		float worldModelAngles[2][3];
+		char __pad2[0x18];
 		GfxImage* image;
 		char __pad3[0x10];
 	};
 
 	assert_sizeof(AttachmentUniqueView, 0x110);
 
+	enum WeaponEffect // sub_7FF6DD320F70
+	{
+		WEAPON_EFFECT_VIEW_GAS = 0,
+		WEAPON_EFFECT_VIEW_SMOKE = 1,
+		WEAPON_EFFECT_VIEW_UNKNOWN2 = 2,
+		WEAPON_EFFECT_WORLD_GAS = 3,
+		WEAPON_EFFECT_WORLD_SMOKE = 4,
+		WEAPON_EFFECT_WORLD_UNKNOWN5 = 5,
+	};
+
+	enum AttachmentUniqueEffect
+	{
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_GAS = 0,
+		ATTACHMENT_UNIQUE_EFFECT_VIEW_SMOKE = 1,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_GAS = 2,
+		ATTACHMENT_UNIQUE_EFFECT_WORLD_SMOKE = 3,
+	};
+
 	struct AttachmentUnique
 	{
 		XHash name;
 		char __pad0[0x18];
 		GfxImage* images0[4];
-		char __pad1[0x30];
-		scr_string_t* strings0;
+		std::int32_t attachmentType;
+		char __pad1[0x2C];
+		scr_string_t* hideTags;
 		scr_string_t* strings1;
 		AttachmentUniqueView views[2];
 		char __pad2[0x8];
-		AttachmentModelPair modelPairs0[3];
-		char __pad3[0x58];
-		AttachmentModelPair modelPairs1[3];
-		char __pad4[0x58];
+		AttachmentModelPair attachViewModels[3];
+		scr_string_t attachViewModelTags[3];
+		float attachViewModelOrigins[3][3];
+		float attachViewModelAngles[3][3];
+		char __pad3[0x4];
+		AttachmentModelPair attachWorldModels[3];
+		scr_string_t attachWorldModelTags[3];
+		float attachWorldModelOrigins[3][3];
+		float attachWorldModelAngles[3][3];
+		char __pad4[0x4];
 		XModel* models[2];
 		FxEffectDef* effect;
 		WeaponCamo* camo;
 		WeaponCamoBinding* camoBinding;
-		char __pad5[0xA8];
+		bool disableBaseWeaponAttachment;
+		bool disableBaseWeaponClip;
+		char __pad5[0xA6];
 		GfxImage* images1[2];
 		char __pad6[0x70];
 		XAnim** anims0;
@@ -4653,19 +5900,48 @@ namespace zonetool::t9
 		Gesture** gestures;
 		char __pad8[0x70];
 		SharedWeaponSounds* sounds[2];
-		char __pad9[0x170];
+		XHash fireSound;
+		XHash fireSoundPlayer;
+		char __pad14[0x8];
+		XHash fireBurstSound;
+		XHash fireBurstSoundPlayer;
+		char __pad18[0x8];
+		XHash loopFireSound;
+		XHash loopFireSoundPlayer;
+		char __pad19[0x20];
+		XHash loopFireEndSound;
+		XHash loopFireEndSoundPlayer;
+		char __pad20[0x38];
+		XHash lastShotSound;
+		XHash lastShotSoundPlayer;
+		XHash killcamStartFireSound;
+		XHash killcamStartFireSoundPlayer;
+		XHash crackSound;
+		char __pad15[0xA0];
 		FxEffectDef* effects0[9];
 		FxEffectDef* effect0;
 		TagFx* tagFx0;
 		TagFx* tagFx1;
-		char __pad10[0x40];
+		char __pad10[0x10];
+		float viewFlashOffsets[2][3];
+		float worldFlashOffsets[2][3];
 		FxImpactTable* impactTables[4];
 		FxEffectDef* effects1[4];
 		char __pad11[0x38];
 		Tracer** tracers0;
 		Tracer** tracers1;
 		Laser* lasers[3];
-		char __pad12[0x150];
+		char __pad12[0xC];
+		float adsDofStart;
+		float adsDofEnd;
+		char __pad16[0x8];
+		bool overrideLeftHandIK;
+		bool overrideLeftHandProneIK;
+		float ikLeftHandOffset[3];
+		float ikLeftHandRotation[3];
+		float ikLeftHandProneOffset[3];
+		float ikLeftHandProneRotation[3];
+		char __pad17[0x100];
 		WeaponValueTables valueTables;
 		char __pad13[0x310];
 	};
@@ -4716,10 +5992,47 @@ namespace zonetool::t9
 	struct Weapon
 	{
 		XHash name;
-		char __pad0[0x4C8];
+		char __pad13[0x8];
+		XHash displayName;
+		char __pad0[0x38];
+		XHash projectileSound;
+		XHash projectileFireSound;
+		char __pad19[0x18];
+		XHash fireSound;
+		XHash fireSoundPlayer;
+		char __pad10[0x18];
+		XHash fireBurstSound;
+		XHash fireBurstSoundPlayer;
+		char __pad14[0x18];
+		XHash loopFireSound;
+		XHash loopFireSoundPlayer;
+		char __pad15[0x30];
+		XHash loopFireEndSound;
+		XHash loopFireEndSoundPlayer;
+		char __pad16[0x18];
+		XHash killcamStartFireSound;
+		char __pad17[0x10];
+		XHash killcamStartFireSoundPlayer;
+		char __pad18[0x18];
+		XHash emptyFireSound;
+		XHash emptyFireSoundPlayer;
+		char __pad11[0x18];
+		XHash whizbySound;
+		char __pad20[0x1C8];
+		XHash shellCasing;
+		XHash shellCasingPlayer;
+		char __pad12[0xB0];
+		XHash projExplosionSound;
+		XHash projExplosionSoundPlayer;
+		char __pad21[0x18];
+		XHash projDudSound;
+		char __pad22[0x8];
+		XHash projRepulsedSound;
+		char __pad23[0x68];
+		XHash reticleWidget;
 		XAnim** anims0;
 		XAnim** anims1;
-		scr_string_t* strings0;
+		scr_string_t* hideTags;
 		scr_string_t* strings1;
 		scr_string_t* strings2;
 		XCam* cams[3];
@@ -4751,9 +6064,15 @@ namespace zonetool::t9
 		XModel* models0[2];
 		XModel* model0;
 		XModel* models1[3];
-		char __pad3[0x58];
+		scr_string_t modelTags1[3];
+		float modelOrigins1[3][3];
+		float modelAngles1[3][3];
+		char __pad3[0x4];
 		XModel* models2[3];
-		char __pad4[0x58];
+		scr_string_t modelTags2[3];
+		float modelOrigins2[3][3];
+		float modelAngles2[3][3];
+		char __pad4[0x4];
 		FxEffectDef* effects0[14];
 		FxEffectDef* effect0;
 		TagFx* tagFx1[3];
@@ -5555,14 +6874,22 @@ namespace zonetool::t9
 
 	assert_sizeof(VehicleAssemblyImagePair, 0x48);
 
+	struct VehicleAssemblyTagModel // number plates
+	{
+		std::uint32_t tag;
+		std::uint32_t modelList;
+	};
+
 	struct VehicleAssemblyPart
 	{
-		char __pad0[0x18];
+		XHash preset;
+		XHash localeSlot;
+		XHash variant;
 		XModel* model;
 		DestructibleDef* destructibleDef;
-		std::uint64_t valueCount;
-		std::uint64_t* values;
-		char __pad1[0x8];
+		std::uint64_t tagModelCount;
+		VehicleAssemblyTagModel* tagModels;
+		char __pad0[0x8];
 	};
 
 	assert_sizeof(VehicleAssemblyPart, 0x40);
@@ -5579,7 +6906,8 @@ namespace zonetool::t9
 
 	struct VehicleAssemblyTag
 	{
-		char __pad0[0x18];
+		float origin[3];
+		float angles[3];
 		scr_string_t name;
 	};
 
@@ -5606,12 +6934,12 @@ namespace zonetool::t9
 		VehicleAssemblyPart* parts0;
 		std::uint64_t indexCount0;
 		std::uint16_t* indices0;
-		std::uint64_t partCount1;
-		VehicleAssemblyPart* parts1;
+		std::uint64_t destructiblePartCount;
+		VehicleAssemblyPart* destructibleParts;
 		std::uint64_t indexCount1;
 		std::uint16_t* indices1;
-		std::uint64_t partCount2;
-		VehicleAssemblyPart* parts2;
+		std::uint64_t wreckCount;
+		VehicleAssemblyPart* wrecks;
 		std::uint64_t materialSetCount;
 		VehicleAssemblyMaterialSet* materialSets;
 		std::uint64_t materialCount;

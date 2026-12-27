@@ -22,7 +22,7 @@ namespace zonetool::t9
 					}
 				}
 
-				reader.read_array(entries[i].values, 3, entries[i].valueCount);
+				reader.read_array(entries[i].outline, 3, entries[i].outlineCount);
 			}
 		}
 

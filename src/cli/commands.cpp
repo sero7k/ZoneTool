@@ -28,8 +28,11 @@ namespace zonetool::cli
 			option{"-dump_streamed_sound", "writes soundfile*.pak streams as loaded sounds (h1)"},
 			option{"-castdump", "writes .cast next to each xmodel/xanim"},
 			option{"-lambert", "uses stock lambert techsets (iw8 -> iw7)"},
-			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7 and IW7+ only)"},
+			option{"-max_image_size <n>", "limits images to pixels on the longest side (H1 -> IW7, T9 -> T7 and IW7+ only)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
+			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
+			option{"-look <name=value,...>", "changes the matched light values: sky_red, sky_green, sky_blue, sun_red, sun_green, sun_blue, shade, shade_limit, sun_haze, highlight_knee, highlight_range, mist, mist_light (t9 -> t7)"},
+			option{"-reference_map <zone>", "stock BO3 map with the same layout, fills game mode data that T9 lacks (t9 -> t7)"},
 			option{"-convert_only <type>", "converts only one asset group (e.g. fx for t7 -> iw7)"},
 			option{"-separate_static_models", "keeps each static model separate, for a zone that goes on to H1 (t7 -> iw7)"},
 			option{"-h1_shaders", "keeps the BO3 vertices of surfaces that t7 -> h1 draws (t7 -> iw7)"},
@@ -45,7 +48,7 @@ namespace zonetool::cli
 
 		const std::array build_options
 		{
-			option{"-use_usermaps", "writes zone to usermaps/<zone>/ instead of zone/"},
+			option{"-use_usermaps", "writes zone to usermaps/<zone>/ (t7: usermaps/<zone>/zone/) instead of zone/"},
 			option{"-copy_to <folder>", "copies .ff, .pak, .xpak and .xsub to folder"},
 			option{"-more_memory", "doubles zone memory limit"},
 			option{"-keep_mp_traverse_nodes", "keeps invalid mp traverse nodes in aipaths (h2)"},

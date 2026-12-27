@@ -31,7 +31,7 @@ namespace zonetool::t9
 					reader.read_asset(ASSET_TYPE_SOUND_ALIAS_MODIFIER, info->modifier);
 				}
 
-				reader.read_array(alias.extra, 0, 8);
+				reader.read_array(alias.contexts, 0, 4);
 			}
 		}
 
@@ -71,7 +71,7 @@ namespace zonetool::t9
 
 		reader.read_array(asset->aliasIndex, 1, asset->aliasCount);
 		reader.read_asset_array(ASSET_TYPE_SOUND_DUCK, asset->ducks, asset->duckCount);
-		reader.read_array(asset->entries, 7, asset->entryCount);
+		reader.read_array(asset->rooms, 7, asset->roomCount);
 		read_groups(reader, asset);
 		reader.read_asset(ASSET_TYPE_SOUND_ACOUSTICS, asset->acoustics);
 	}
@@ -127,18 +127,18 @@ namespace zonetool::t9
 
 	void snd_driver_globals::read(auto& reader, SndDriverGlobals* asset)
 	{
-		reader.read_array(asset->records0, 7, asset->records0Count);
-		if (const auto lists = reader.read_array(asset->lists, 7, asset->listCount))
+		reader.read_array(asset->groups, 7, asset->groupCount);
+		if (const auto curves = reader.read_array(asset->curves, 7, asset->curveCount))
 		{
-			for (auto i = 0u; i < asset->listCount; i++)
+			for (auto i = 0u; i < asset->curveCount; i++)
 			{
-				reader.read_array(lists[i].values, 3, lists[i].valueCount);
+				reader.read_array(curves[i].values, 3, curves[i].valueCount);
 			}
 		}
 
-		reader.read_array(asset->records1, 7, asset->records1Count);
-		reader.read_array(asset->records2, 7, asset->records2Count);
-		reader.read_array(asset->records3, 7, asset->records3Count);
+		reader.read_array(asset->pans, 7, asset->panCount);
+		reader.read_array(asset->duckGroups, 7, asset->duckGroupCount);
+		reader.read_array(asset->contexts, 7, asset->contextCount);
 		reader.read_array(asset->records4, 7, asset->records4Count);
 		reader.read_array(asset->records5, 7, asset->records5Count);
 		reader.read_array(asset->records6, 7, asset->records6Count);

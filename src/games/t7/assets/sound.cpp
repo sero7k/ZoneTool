@@ -11,9 +11,10 @@ namespace zonetool::t7
 			reader.read_string(alias->subtitle);
 			reader.read_string(alias->secondaryName);
 			reader.read_string(alias->unknown28);
+			reader.read_script_string(alias->animName);
 			reader.read_string(alias->assetFileName);
-			reader.read_string(alias->unknown50);
-			reader.read_string(alias->unknown60);
+			reader.read_string(alias->loopAssetFileName);
+			reader.read_string(alias->stopAssetFileName);
 		}
 
 		void read_alias_list(auto& reader, SndAliasList* list)
@@ -56,7 +57,7 @@ namespace zonetool::t7
 			}
 		}
 
-		reader.read_array(asset->ambientRooms, 3, asset->ambientRoomCount);
+		reader.read_array(asset->rooms, 3, asset->roomCount);
 		reader.read_array(asset->unknown70, 3, asset->unknown68Count);
 
 		if (const auto sets = reader.read_array(asset->unknown220A8, 7, asset->unknown220A0Count))

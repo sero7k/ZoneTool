@@ -26,6 +26,7 @@ namespace zonetool::t7
 		void (*write)(zone_script_writer& writer, void* asset);
 		std::string (*name)(const void* asset);
 		void (*copy_name)(void* destination, const void* source);
+		void (*set_name)(void* asset, const char* name);
 	};
 
 	struct asset_file_chunk
@@ -64,6 +65,8 @@ namespace zonetool::t7
 	const zone_layout& get_zone_layout();
 	const xfile::format& get_xfile_format();
 	std::string get_asset_name(XAssetType type, const void* header);
+	bool is_name_stub(XAssetType type, const void* header);
+	void set_asset_name(XAssetType type, void* header, const char* name);
 
 	std::unique_ptr<loaded_zone> open_zone(const std::filesystem::path& path);
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, bool stop_at_error = false);
@@ -74,5 +77,6 @@ namespace zonetool::t7
 
 	std::string get_asset_file_path(XAssetType type, const std::string& name);
 	std::string write_asset_file(const loaded_zone& zone, const XAsset& asset, const std::unordered_set<const void*>& list_headers);
+	std::string write_converted_asset_file(const XAsset& asset);
 	asset_file load_asset_file(const std::string& name, const std::string& data);
 }

@@ -32,4 +32,7 @@ namespace zonetool::t7::xpak
 	void add_folder(const std::filesystem::path& folder);
 	std::vector<std::filesystem::path> folders();
 	void clear();
+
+	std::uint64_t make_key(std::string_view data);
+	void write(const std::filesystem::path& path, const std::vector<std::uint64_t>& keys, const std::function<std::string(std::uint64_t)>& read_entry);
 }

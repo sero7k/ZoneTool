@@ -213,6 +213,8 @@ namespace zonetool::t9
 			}
 		};
 
+		std::span<const char* const> script_strings;
+
 		void read_strings(zone_reader& reader, XAssetList& list)
 		{
 			if (const auto strings = reader.read_array(list.strings, 7, list.stringCount))
@@ -227,6 +229,16 @@ namespace zonetool::t9
 			reader.read_array(list.unknown, 3, list.stringCount);
 			reader.pop_stream();
 		}
+	}
+
+	void set_script_strings(const XAssetList* list)
+	{
+		script_strings = list ? std::span<const char* const>(list->strings, list->strings ? list->stringCount : 0) : std::span<const char* const>{};
+	}
+
+	const char* get_script_string(const scr_string_t id)
+	{
+		return id < script_strings.size() ? script_strings[id] : nullptr;
 	}
 
 	const zone_layout& get_zone_layout()

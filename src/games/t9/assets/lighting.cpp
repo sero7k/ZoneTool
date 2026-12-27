@@ -68,8 +68,8 @@ namespace zonetool::t9
 
 			for (auto& group : volume.groups)
 			{
-				reader.read_array(group.records1, 15, group.records1Count + 1);
-				reader.read_array(group.records2, 15, group.records2Count);
+				reader.read_array(group.probes, 15, group.localProbeCount + 1);
+				reader.read_array(group.blends, 15, group.blendCount);
 				read_occlusion_buffer(reader, group.buffer);
 				reader.read_asset_array(ASSET_TYPE_IMAGE, group.images, group.imageCount);
 			}

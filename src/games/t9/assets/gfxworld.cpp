@@ -74,7 +74,7 @@ namespace zonetool::t9
 				}
 			}
 
-			read_list(reader, instance.values, 3);
+			read_list(reader, instance.ranges, 3);
 			read_runtime_list(reader, instance.runtimeData1, 63);
 			read_runtime_list(reader, instance.runtimeData2, 63);
 		}
@@ -94,7 +94,7 @@ namespace zonetool::t9
 				for (auto i = 0ull; i < data->images.count; i++)
 				{
 					reader.read_asset(ASSET_TYPE_IMAGE, images[i].image);
-					read_list(reader, images[i].values, 3);
+					read_list(reader, images[i].patchInstanceCounts, 3);
 				}
 			}
 
@@ -156,7 +156,7 @@ namespace zonetool::t9
 			reader.read_array(draw.runtimeCells, 7, draw.cellCount);
 			reader.pop_stream();
 
-			reader.read_array(draw.values3, 3, draw.values3Count);
+			reader.read_array(draw.materialOverrides, 3, draw.materialOverrideCount);
 			read_list(reader, draw.data1, 0);
 			read_list(reader, draw.data2, 0);
 
@@ -254,8 +254,8 @@ namespace zonetool::t9
 			reader.read_array(data.values1, 1, data.values1Count);
 			reader.read_array(data.values2, 3, data.values2Count);
 			reader.read_array(data.values3, 3, data.values3Count);
-			reader.read_array(data.values4, 3, data.values4Count);
-			reader.read_array(data.values5, 3, data.values5Count);
+			reader.read_array(data.boxVolumes, 3, data.values4Count);
+			reader.read_array(data.outerVolumes, 3, data.values5Count);
 
 			for (auto i = 0u; i < 4; i++)
 			{
@@ -287,7 +287,7 @@ namespace zonetool::t9
 		read_list(reader, asset->values1, 3);
 		read_list(reader, asset->values2, 3);
 		read_vertex_data(reader, asset->vertexData);
-		read_list(reader, asset->values3, 15);
+		read_list(reader, asset->brushModels, 15);
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);
 		reader.read_array(asset->runtimeValues, 3, asset->runtimeBuffers.count);
@@ -319,17 +319,17 @@ namespace zonetool::t9
 
 		read_list(reader, asset->values4, 3);
 
-		if (const auto lights = read_list(reader, asset->lights, 7))
+		if (const auto decals = read_list(reader, asset->volumeDecals, 7))
 		{
-			for (auto i = 0u; i < asset->lights.count; i++)
+			for (auto i = 0u; i < asset->volumeDecals.count; i++)
 			{
-				reader.read_asset(ASSET_TYPE_MATERIAL, lights[i].material1);
-				reader.read_asset(ASSET_TYPE_MATERIAL, lights[i].material2);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material1);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material2);
 			}
 		}
 
 		reader.push_stream(XFILE_BLOCK_RUNTIME_VIRTUAL);
-		reader.read_array(asset->runtimeLights, 7, asset->lights.count);
+		reader.read_array(asset->runtimeVolumeDecals, 7, asset->volumeDecals.count);
 		reader.pop_stream();
 
 		if (const auto decals = read_list(reader, asset->decals, 7))
@@ -340,11 +340,11 @@ namespace zonetool::t9
 			}
 		}
 
-		if (const auto refs = read_list(reader, asset->materialRefs, 7))
+		if (const auto decals = read_list(reader, asset->splineDecals, 7))
 		{
-			for (auto i = 0u; i < asset->materialRefs.count; i++)
+			for (auto i = 0u; i < asset->splineDecals.count; i++)
 			{
-				reader.read_asset(ASSET_TYPE_MATERIAL, refs[i].material);
+				reader.read_asset(ASSET_TYPE_MATERIAL, decals[i].material);
 			}
 		}
 
@@ -356,7 +356,7 @@ namespace zonetool::t9
 		reader.read_array(asset->data2, 0, asset->data2Size);
 		reader.pop_stream();
 
-		reader.read_asset(ASSET_TYPE_IMAGE, asset->image2);
+		reader.read_asset(ASSET_TYPE_IMAGE, asset->volumeDecalRevealTexture);
 		read_volumes(reader, asset->volumes);
 		read_runtime_grid(reader, asset->runtimeGrid);
 		read_cell_data(reader, asset->cellData);
@@ -380,10 +380,10 @@ namespace zonetool::t9
 		read_list(reader, asset->values9, 3);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image3);
 		read_list(reader, asset->values10, 3);
-		read_list(reader, asset->values11, 3);
-		read_list(reader, asset->values12, 3);
-		read_list(reader, asset->values13, 3);
-		read_list(reader, asset->values14, 3);
+		read_list(reader, asset->toneTrims, 3);
+		read_list(reader, asset->colorRecords, 3);
+		read_list(reader, asset->effectTints, 3);
+		read_list(reader, asset->exposureRecords, 3);
 		read_list(reader, asset->values15, 3);
 		read_list(reader, asset->values16, 3);
 		read_list(reader, asset->values17, 3);
@@ -493,7 +493,8 @@ namespace zonetool::t9
 			const auto placements = reinterpret_cast<const StaticModelPlacement*>(instances + count);
 			for (auto i = 0u; i < count; i++)
 			{
-				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex});
+				models.push_back({instances[i].model, placements[i], instances[i].deformationIndex, instances[i].materialOverride, static_cast<std::uint32_t>(models.size()),
+					instances[i].group, instances[i].flags});
 			}
 		}
 	}
@@ -580,15 +581,40 @@ namespace zonetool::t9
 		}
 	}
 
+	void static_level_fx_list::dump(StaticLevelFxList* asset)
+	{
+		std::string text = "name,effect,origin_x,origin_y,origin_z,pitch,yaw,roll,start_msec,scale,flags,unknown2c,unknown30,unknown34,targets\n";
+		for (auto i = 0u; asset->effects && i < asset->effectCount; i++)
+		{
+			const auto& effect = asset->effects[i];
+			text += std::format("{},{}", effect.name ? effect.name : "", effect.effect ? xhash_name(effect.effect->name) : "");
+			text += std::format(",{},{},{},{},{},{},{},{},{:x},{:x},{:x},{:x}", effect.origin[0], effect.origin[1], effect.origin[2], effect.angles[0], effect.angles[1],
+				effect.angles[2], effect.startOffsetMsec, effect.scale, effect.flags, effect.unknown2C[0], effect.unknown2C[1], effect.unknown2C[2]);
+
+			text += ",";
+			for (auto j = 0u; effect.targets && j < effect.targetCount; j++)
+			{
+				text += std::format("{}{}", j ? ";" : "", effect.targets[j].name ? effect.targets[j].name : "");
+			}
+
+			text += "\n";
+		}
+
+		filesystem::file file("maps/" + xhash_name(asset->name) + ".staticfx.csv");
+		file.open("wb");
+		file.write(text);
+		file.close();
+	}
+
 	void districts::dump(Districts* asset)
 	{
-		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index\n";
-		for (const auto& [model, placement, deformation_index] : read_static_models(asset))
+		std::string text = "model,origin_x,origin_y,origin_z,quat_x,quat_y,quat_z,quat_w,scale,mins_x,mins_y,mins_z,maxs_x,maxs_y,maxs_z,deformation_index,group,flags\n";
+		for (const auto& [model, placement, deformation_index, material_override, index, group, flags] : read_static_models(asset))
 		{
-			text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", xhash_name(model), placement.origin[0], placement.origin[1], placement.origin[2],
+			text += std::format("{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}\n", xhash_name(model), placement.origin[0], placement.origin[1], placement.origin[2],
 				placement.quat[0], placement.quat[1], placement.quat[2], placement.quat[3], placement.scale,
 				placement.mins[0], placement.mins[1], placement.mins[2], placement.maxs[0], placement.maxs[1], placement.maxs[2],
-				static_cast<std::int32_t>(deformation_index));
+				static_cast<std::int32_t>(deformation_index), group, flags);
 		}
 
 		filesystem::file file("maps/" + xhash_name(asset->name) + ".smodels.csv");

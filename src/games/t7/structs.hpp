@@ -65,6 +65,7 @@ namespace zonetool::t7
 	{
 		XPAK_BLOCK_RAW = 0x0,
 		XPAK_BLOCK_LZ4 = 0x3,
+		XPAK_BLOCK_SKIP = 0xCF,
 	};
 
 	struct Material;
@@ -258,9 +259,21 @@ namespace zonetool::t7
 		std::uint8_t* buffer;
 	};
 
+	enum BGCacheTypes : std::uint32_t
+	{
+		BGCACHE_XMODEL = 2,
+		BGCACHE_WEAPON = 7,
+		BGCACHE_RUMBLE = 9,
+		BGCACHE_XCAM = 11,
+		BGCACHE_DESTRUCTIBLEDEF = 12,
+		BGCACHE_SERVER_FX = 24,
+		BGCACHE_CLIENT_FX = 27,
+	};
+
 	struct BGCacheInfo
 	{
-		std::uint8_t data[0x84];
+		BGCacheTypes type;
+		char name[0x80];
 	};
 
 	struct BGCache
@@ -272,11 +285,10 @@ namespace zonetool::t7
 
 	using scr_string_t = std::uint32_t;
 
-	enum SndAliasFlags : std::uint32_t
+	struct SndAliasContext
 	{
-		SND_ALIAS_LOOPING = 1 << 0,
-		SND_ALIAS_3D = 1 << 1,
-		SND_ALIAS_DISTANCE_LPF = 1 << 4,
+		std::uint32_t type;
+		std::uint32_t value;
 	};
 
 	struct SndAlias
@@ -290,25 +302,28 @@ namespace zonetool::t7
 		char unknown24[4];
 		const char* unknown28;
 		char unknown30[4];
-		scr_string_t unknown34;
+		scr_string_t animName;
 		std::uint32_t assetId;
 		char unknown3C[4];
 		const char* assetFileName;
-		char unknown48[8];
-		const char* unknown50;
-		char unknown58[8];
-		const char* unknown60;
+		std::uint32_t loopAssetId;
+		char unknown4C[4];
+		const char* loopAssetFileName;
+		std::uint32_t stopAssetId;
+		char unknown5C[4];
+		const char* stopAssetFileName;
 		std::uint32_t flags;
-		std::uint32_t curveFlags; // 6 bits each: dry max at 2, wet max, dry min, wet min
-		std::uint32_t unknown70;
-		std::uint32_t contexts[4][2]; // type and value
+		std::uint32_t curveFlags;
+		std::uint32_t duck;
+		SndAliasContext contexts[4];
 		char unknown94[8];
 		float reverbSend;
 		float centerSend;
 		float volMin;
 		float volMax;
 		float envelopPercentage;
-		char unknownB0[4];
+		std::uint16_t fluxTime;
+		std::uint16_t startDelay;
 		std::uint16_t pitchMin;
 		std::uint16_t pitchMax;
 		std::uint16_t distMin;
@@ -318,9 +333,11 @@ namespace zonetool::t7
 		std::uint16_t envelopMax;
 		std::uint16_t lpfDistMin;
 		std::uint16_t lpfDistMax;
-		std::uint16_t fadeIn;
-		std::uint16_t fadeOut;
-		char unknownCA[4];
+		std::int16_t fadeIn;
+		std::int16_t fadeOut;
+		std::int16_t dopplerScale;
+		std::uint8_t priorityThresholdMin;
+		std::uint8_t priorityThresholdMax;
 		std::uint8_t probability;
 		std::uint8_t occlusion;
 		std::uint8_t priorityMin;
@@ -333,46 +350,101 @@ namespace zonetool::t7
 		std::uint8_t volumeGroup;
 	};
 
+	assert_sizeof(SndAlias, 0xD8);
+
+	enum SndAliasFlags : std::uint32_t
+	{
+		SND_ALIAS_LOOPING = 0x1,
+		SND_ALIAS_3D = 0x2,
+		SND_ALIAS_DISTANCE_LPF = 0x10,
+		SND_ALIAS_DOPPLER = 0x20,
+		SND_ALIAS_PAUSEABLE = 0x40,
+		SND_ALIAS_TIMESCALE = 0x200,
+		SND_ALIAS_STORAGE_LOADED = 0x1000,
+		SND_ALIAS_STORAGE_STREAMED = 0x2000,
+		SND_ALIAS_STORAGE_MASK = 0x3000,
+		SND_ALIAS_LIMIT_TYPE_SHIFT = 18,
+		SND_ALIAS_ENTITY_LIMIT_TYPE_SHIFT = 20,
+		SND_ALIAS_RANDOMIZE_SHIFT = 22,
+		SND_ALIAS_CONTINUOUS_PAN = 0x40000000, // curveFlags
+	};
+
+	enum SndBus : std::uint8_t
+	{
+		SND_BUS_FX = 0,
+		SND_BUS_VOICE = 1,
+		SND_BUS_HDRFX = 3,
+		SND_BUS_UI = 4,
+		SND_BUS_MUSIC = 5,
+	};
+
 	struct SndAliasList
 	{
 		const char* name;
-		char unknown8[8];
+		std::uint32_t id;
+		char unknownC[4];
 		SndAlias* head;
 		std::int32_t count;
-		char unknown1C[0xC];
+		char unknown1C[4];
+		float radius;
+		char unknown24[4];
 	};
 
-	struct SndReverbEarly // sub_14226A910
+	enum snd_asset_bank_constants : std::uint32_t
 	{
-		float preDelay;
-		float lowPass;
-		float diffusion;
-		float feedback;
-		float delay;
-		float gain;
+		SND_ASSET_BANK_MAGIC = 0x23585532,
+		SND_ASSET_BANK_VERSION = 0xF,
+		SND_ASSET_FORMAT_FLAC = 8,
 	};
 
-	struct SndReverbLate // sub_14226B4F0
+	struct SndAssetBankHeader
 	{
-		float lowPass;
-		float diffusion;
-		float gain;
-		float width;
-		float highPass;
-		float decay;
-		float modulation;
-		float delay;
+		std::uint32_t magic;
+		std::uint32_t version;
+		std::uint32_t entrySize;
+		std::uint32_t checksumSize;
+		std::uint32_t dependencySize;
+		std::uint32_t entryCount;
+		std::uint32_t dependencyCount;
+		std::uint32_t buildVersion;
+		std::uint64_t fileSize;
+		std::uint64_t entryOffset;
+		std::uint64_t checksumOffset;
+		std::uint8_t checksum[16];
+		char dependencies[8][0x40];
+		std::uint64_t unknownHashOffset;
+		std::uint64_t nameOffset;
+		char zoneName[0x40];
+		char platform[8];
+		char language[4];
 	};
+
+#pragma pack(push, 4)
+	struct SndAssetBankEntry
+	{
+		std::uint32_t id;
+		std::uint32_t size;
+		std::uint32_t frameCount;
+		std::uint32_t unknownC;
+		std::uint64_t offset;
+		std::uint8_t frameRateIndex;
+		std::uint8_t channelCount;
+		std::uint8_t looping;
+		std::uint8_t format;
+		std::uint8_t unknown1C[4];
+		std::uint16_t unknown20;
+		std::uint16_t unknown22;
+	};
+#pragma pack(pop)
 
 	struct SndReverb
 	{
-		char name[64];
+		char name[0x40];
 		std::uint32_t id;
-		float gain;
-		SndReverbEarly early;
-		SndReverbLate nearField;
-		SndReverbLate farField;
+		float values[23];
 	};
+
+	assert_sizeof(SndReverb, 0xA0);
 
 	struct SndBankUnknown50
 	{
@@ -382,21 +454,30 @@ namespace zonetool::t7
 		char unknown70[0x18];
 	};
 
-	struct SndAmbientRoom
+	struct SndRoomContext
 	{
-		char name[64];
+		std::uint32_t type;
+		std::uint32_t value;
+	};
+
+	struct SndRoom
+	{
+		char name[0x40];
 		std::uint32_t id;
-		std::uint32_t isDefault;
+		std::uint32_t defaultRoom;
 		std::uint32_t reverbId;
-		char reverbName[64];
+		char reverb[0x40];
 		char unknown8C[0x88];
 		float dryLevel;
 		float wetLevel;
-		std::uint32_t loopId;
-		char duckName[64];
+		std::uint32_t toneId;
+		char duck[0x40];
 		std::uint32_t duckId;
-		std::uint32_t contexts[4][2];
+		SndRoomContext entityContexts[3];
+		SndRoomContext globalContext;
 	};
+
+	assert_sizeof(SndRoom, 0x184);
 
 	struct SndBankUnknown70
 	{
@@ -436,52 +517,14 @@ namespace zonetool::t7
 		SndReverb* reverbs;
 		std::int32_t unknown48Count;
 		SndBankUnknown50* unknown50;
-		std::int32_t ambientRoomCount;
-		SndAmbientRoom* ambientRooms;
+		std::int32_t roomCount;
+		SndRoom* rooms;
 		std::int32_t unknown68Count;
 		SndBankUnknown70* unknown70;
 		char unknown78[0x22028];
 		std::int32_t unknown220A0Count;
 		SndBankUnknownSet* unknown220A8;
 	};
-
-#pragma pack(push, 4)
-	struct SndAssetBankHeader
-	{
-		std::uint32_t magic;
-		std::uint32_t version;
-		std::uint32_t entrySize;
-		std::uint32_t checksumSize;
-		std::uint32_t dependencySize;
-		std::uint32_t entryCount;
-		std::uint32_t dependencyCount;
-		std::uint32_t buildVersion;
-		std::uint64_t fileSize;
-		std::uint64_t entryOffset;
-		std::uint64_t checksumOffset;
-		std::uint8_t checksumChecksum[16];
-		char dependencies[8][64];
-	};
-
-	enum SndAssetFormat : std::uint8_t
-	{
-		SND_ASSET_FORMAT_FLAC = 8,
-	};
-
-	struct SndAssetBankEntry
-	{
-		std::uint32_t id;
-		std::uint32_t size;
-		std::uint32_t frameCount;
-		std::uint32_t unknownC;
-		std::uint64_t offset;
-		std::uint8_t frameRateIndex;
-		std::uint8_t channelCount;
-		std::uint8_t looping;
-		std::uint8_t format;
-		std::uint8_t unknown1C[8];
-	};
-#pragma pack(pop)
 
 	enum GfxCameraRegion : int8_t
 	{
@@ -805,6 +848,11 @@ namespace zonetool::t7
 		uint codeTexture;
 		GfxSamplerState samplerState;
 		uint nameHash;
+	};
+
+	enum MaterialShaderArgumentType : std::uint16_t
+	{
+		MTL_ARG_MATERIAL_PIXEL_TEXTURE = 0x201,
 	};
 
 	struct MaterialShaderArgument
@@ -1143,6 +1191,7 @@ namespace zonetool::t7
 
 	struct FxEffectDef;
 	struct FxImpactTable;
+	struct ImpactFx;
 	struct SoundsImpactTable;
 	struct XModel;
 
@@ -1401,9 +1450,10 @@ namespace zonetool::t7
 	enum XSurfaceFlags : uint16_t
 	{
 		XSURFACE_FLAG_SKINNED = 0x2,
+		XSURFACE_FLAG_SIEGE = 0x8,
 
 		XSURFACE_FLAG_STREAMED = 0x20,
-
+		XSURFACE_FLAG_BLENDED = 0x80,
 	};
 
 	struct GfxStreamVertex
@@ -1432,6 +1482,13 @@ namespace zonetool::t7
 		uint16_t Index1;
 		uint16_t Index2;
 		uint16_t Index3;
+	};
+
+	enum XSurfaceSharedFlags : uint32_t
+	{
+		XSURFACE_SHARED_STREAMED = 0x1,
+		XSURFACE_SHARED_RESIDENT = 0x2,
+		XSURFACE_SHARED_RIGID = 0x8,
 	};
 
 	struct XSurfaceShared
@@ -1720,6 +1777,12 @@ namespace zonetool::t7
 		ScrString_t param2;
 	};
 
+	enum XAnimType : std::uint8_t
+	{
+		XANIM_TYPE_ABSOLUTE = 1,
+		XANIM_TYPE_ADDITIVE = 6, // jump, land, fall and walk of stock view models
+	};
+
 	struct XAnimParts
 	{
 		const char* name;
@@ -1795,65 +1858,24 @@ namespace zonetool::t7
 		char unknown10[0x28];
 	};
 
+	struct NewLensflareSpread // value of a quad: base + step * index + random
+	{
+		float base;
+		float step;
+		float random;
+		std::uint32_t seed;
+	};
+
+	struct NewLensflarePlace
+	{
+		NewLensflareSpread spread;
+		std::uint32_t flags;
+	};
+
 	enum LensflareScaleType : std::uint32_t
 	{
 		LENSFLARE_SCREEN_SCALE = 0,
 		LENSFLARE_WORLD_SCALE = 1,
-	};
-
-	enum FxElemDefFlags : std::uint32_t
-	{
-		FX_ELEM_SPAWN_RELATIVE_TO_EFFECT = 0x2,
-		FX_ELEM_SPAWN_FRUSTUM_CULL = 0x4,
-		FX_ELEM_RUNNER_USES_RAND_ROT = 0x8,
-		FX_ELEM_SPAWN_OFFSET_SPHERE = 0x10,
-		FX_ELEM_SPAWN_OFFSET_CYLINDER = 0x20,
-		FX_ELEM_SPAWN_OFFSET_MASK = 0x30,
-		FX_ELEM_RUN_RELATIVE_TO_SPAWN = 0x40,
-		FX_ELEM_RUN_RELATIVE_TO_EFFECT = 0x80,
-		FX_ELEM_RUN_RELATIVE_TO_OFFSET = 0xC0,
-		FX_ELEM_RUN_RELATIVE_TO_CAMERA = 0x100,
-		FX_ELEM_RUN_MASK = 0x1C0,
-		FX_ELEM_USE_COLLISION = 0x200,
-		FX_ELEM_DIE_ON_TOUCH = 0x400,
-		FX_ELEM_DRAW_PAST_FOG = 0x800,
-		FX_ELEM_DRAW_WITH_VIEWMODEL = 0x1000,
-		FX_ELEM_BLOCK_SIGHT = 0x2000,
-		FX_ELEM_USE_ITEM_CLIP = 0x4000,
-		FX_ELEM_USE_OCCLUSION_QUERY = 0x8000,
-		FX_ELEM_INHERIT_EFFECT_MOVEMENT = 0x10000,
-		FX_ELEM_USE_ATTRACTOR = 0x40000,
-		FX_ELEM_USE_ROTATION_AXIS = 0x800000,
-		FX_ELEM_HAS_VELOCITY_GRAPH_LOCAL = 0x1000000,
-		FX_ELEM_HAS_VELOCITY_GRAPH_WORLD = 0x2000000,
-		FX_ELEM_HAS_GRAVITY = 0x4000000,
-		FX_ELEM_USE_MODEL_PHYSICS = 0x8000000,
-		FX_ELEM_NONUNIFORM_SCALE = 0x10000000,
-	};
-
-	enum FxElemAtlasBehavior : std::uint8_t
-	{
-		FX_ATLAS_START_RANDOM = 0x1,
-		FX_ATLAS_START_INDEXED = 0x2,
-		FX_ATLAS_START_RANGE = 0x3,
-		FX_ATLAS_START_MASK = 0x3,
-		FX_ATLAS_PLAY_OVER_LIFE = 0x4,
-		FX_ATLAS_LOOP_ONLY_N_TIMES = 0x8,
-		FX_ATLAS_BLEND_FRAMES = 0x10,
-		FX_ATLAS_REVERSE = 0x20,
-		FX_ATLAS_ENABLED = 0x80,
-	};
-
-	enum FxElemExtraFlags : std::int32_t
-	{
-		FX_ELEM_DRAW_FOR_FRIENDS = 0x8, // 0x1414B85D0
-		FX_ELEM_DRAW_FOR_ENEMIES = 0x10,
-		FX_ELEM_UNDERWATER = 0x40, // 0x141510F60
-		FX_ELEM_ABOVE_WATER = 0x80,
-		FX_ELEM_EMIT_BY_DENSITY = 0x800, // 0x141507790
-		FX_ELEM_ATTACHED_BY_DENSITY = 0x1000, // 0x14150FD70
-		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
-		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
 
 	enum LensflareType : std::uint32_t
@@ -1903,37 +1925,73 @@ namespace zonetool::t7
 	{
 		const char* name;
 		std::uint32_t count;
-		char unknownC[0x9C];
+		char unknownC[0x4];
+		NewLensflarePlace position[2];
+		char unknown38[0x34];
+		NewLensflarePlace offset[2];
+		NewLensflareSpread turn;
+		std::uint32_t flags;
 		LensflareScaleType scaleType;
 		LensflareGradient scaleGradient;
-		float scaleX;
-		char unknownE4[0xC];
-		float scaleY;
-		char unknownF4[0xC];
+		NewLensflareSpread size[2];
 		LensflareGradient colorGradient;
-		char unknown134[0x10];
+		float intensity;
+		char unknown138[0xC];
 		float color[3];
 		LensflareDistanceRamp distanceRamps[2];
 		float distanceScale;
 		float distanceBias;
 		float distancePower;
-		char unknown16C[0x3C];
+		char unknown16C[0x34];
+		float tilt;
+		char unknown1A4[0x4];
 		GfxDynamicBuffer buffer;
 		GfxImage* image;
 		float colorIntensity;
 		float grimeIntensity;
 	};
 
+	struct NewLensflareGradient
+	{
+		std::uint32_t mode;
+		float values[10];
+	};
+
+	struct NewLensflareLook
+	{
+		std::uint32_t flags;
+		float screenShare;
+		float pictureShare;
+		float tilt;
+		float turnScale[2];
+		float turnOffset[2];
+		NewLensflareGradient offset;
+		NewLensflareGradient size;
+		NewLensflareGradient brightness;
+		NewLensflareGradient turn;
+	};
+
+	struct NewLensflareQuad
+	{
+		float position[2];
+		float unknown8[2];
+		float offset[2];
+		float axes[2][2];
+		std::uint32_t element;
+		float size[2];
+		float color[3];
+	};
+
 	struct NewLensflareDef
 	{
 		const char* name;
 		NewLensflareElement* elements;
-		std::uint8_t* unknown10;
-		std::uint8_t* unknown18;
-		GfxDynamicBuffer buffer20;
-		GfxDynamicBuffer buffer58;
+		NewLensflareLook* looks;
+		NewLensflareQuad* quads;
+		GfxDynamicBuffer quadBuffer;
+		GfxDynamicBuffer lookBuffer;
 		std::uint16_t elementCount;
-		std::uint16_t unknown18Count;
+		std::uint16_t quadCount;
 		char unknown94[4];
 		GfxImage* image;
 		LensflareType type;
@@ -1986,6 +2044,21 @@ namespace zonetool::t7
 
 
 
+	enum FxElemFlags
+	{
+		FX_ELEM_UNKNOWN_2 = 0x2,
+		FX_ELEM_UNKNOWN_80 = 0x80,
+		FX_ELEM_HAS_GRAVITY = 0x4000000,
+		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock light element
+	};
+
+	enum FxElemExtraFlags : std::int32_t
+	{
+		FX_ELEM_EXTRA_CLIENT_BRIGHTNESS = 0x400,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
+	};
+
 	enum FxElemType : std::uint8_t
 	{
 		FX_ELEM_TYPE_SPRITE_BILLBOARD = 0,
@@ -2020,15 +2093,17 @@ namespace zonetool::t7
 	struct RumbleGraph
 	{
 		const char* name;
-		char unknown8[0x88];
+		float knots[16][2];
+		std::uint16_t knotCount;
 	};
 
 	struct RumbleInfo
 	{
 		const char* name;
-		char unknown8[8];
-		RumbleGraph* unknown10;
-		RumbleGraph* unknown18;
+		int duration;
+		float range;
+		RumbleGraph* highRumbleGraph;
+		RumbleGraph* lowRumbleGraph;
 		char unknown20[0x1C];
 		scr_string_t unknown3C;
 	};
@@ -2150,6 +2225,13 @@ namespace zonetool::t7
 		byte pad[4];
 	};
 
+	struct FxElemLensFlareVisual
+	{
+		std::uint8_t guid[16];
+		float direction[3];
+		float radius; // of the occlusion disc
+	};
+
 	union FxElemVisuals
 	{
 		const void* anonymous;
@@ -2159,6 +2241,7 @@ namespace zonetool::t7
 		FxElemSound soundName;
 		LightDescription* lightDescription;
 		GfxLightDef* lightDef;
+		FxElemLensFlareVisual lensFlare;
 		char editorEffectName[64];
 	};
 
@@ -2224,11 +2307,14 @@ namespace zonetool::t7
 		float childScale; // 0x1414FFE50
 	};
 
+
 	struct FxElemVisStateSample
 	{
 		FxElemVisualState base;
 		FxElemVisualState amplitude;
 	};
+
+	static_assert(sizeof(FxElemVisStateSample) == 0x50);
 
 	struct FxElemDef
 	{
@@ -2374,9 +2460,11 @@ namespace zonetool::t7
 		char unknown10[8];
 		std::uint32_t unknown50Count;
 		std::uint32_t unknown58Count;
-		char unknown20[4];
+		std::int32_t framerate;
 		std::uint32_t unknown60Count;
-		char unknown28[0x20];
+		float rotation[4];
+		float origin[3];
+		char unknown44[4];
 		XCamUnknown48* unknown48;
 		XCamUnknown50* unknown50;
 		std::uint8_t* unknown58;
@@ -2485,6 +2573,8 @@ namespace zonetool::t7
 
 	enum ScriptBundleValueType : std::uint32_t
 	{
+		SCRIPTBUNDLE_VALUE_STRING = 0,
+		SCRIPTBUNDLE_VALUE_INT = 1,
 		SCRIPTBUNDLE_VALUE_XANIM = 3,
 		SCRIPTBUNDLE_VALUE_XANIM_2 = 4,
 		SCRIPTBUNDLE_VALUE_XMODEL = 6,
@@ -2508,7 +2598,7 @@ namespace zonetool::t7
 		scr_string_t key;
 		scr_string_t value;
 		ScriptBundleValueType type;
-		char unknownC[4];
+		int number; // SCRIPTBUNDLE_VALUE_INT, 0 drops the key (sub_140160CC0)
 		ScriptBundleValue asset;
 	};
 
@@ -2519,11 +2609,17 @@ namespace zonetool::t7
 		ScriptBundleKVP* kvps;
 	};
 
+	enum ScriptBundleScope : std::uint32_t
+	{
+		SCRIPTBUNDLE_SCOPE_SERVER = 0,
+		SCRIPTBUNDLE_SCOPE_CLIENT = 1,
+	};
+
 	struct ScriptBundle
 	{
 		const char* name;
 		scr_string_t type;
-		char unknownC[4];
+		ScriptBundleScope scope;
 		std::uint32_t kvpCount;
 		char unknown14[4];
 		ScriptBundleKVP* kvps;
@@ -2551,19 +2647,18 @@ namespace zonetool::t7
 	struct Glass
 	{
 		GlassDef* def;
-		char unknown8[8];
-		float origin[3];
-		float angles[3];
-		float mins[3];
-		float maxs[3];
-		char unknown40;
-		std::uint8_t vertCount;
-		char unknown42[6];
-		float (*verts)[2];
-		float axis[3][3];
-		float center[3];
-		float texCoordScale;
-		char unknown84[4];
+		std::uint32_t index;
+		std::uint32_t brushModel;
+		vec3_t origin;
+		vec3_t angles;
+		vec3_t mins;
+		vec3_t maxs;
+		std::uint8_t unknown40;
+		std::uint8_t outlineCount;
+		std::uint8_t unknown42;
+		char __pad0[5];
+		vec2_t* outline;
+		char unknown50[0x38];
 	};
 
 	struct Glasses
@@ -2572,27 +2667,23 @@ namespace zonetool::t7
 		std::uint32_t glassCount;
 		char unknownC[4];
 		Glass* glasses;
-		std::uint8_t* unknown18;
-		std::uint32_t unknown18Size;
+		std::uint8_t* physicalMemory;
+		std::uint32_t physicalMemorySize;
 		char unknown24[4];
-		std::uint8_t* unknown28;
-		std::uint32_t unknown28Size;
-		char unknown34[0x24];
+		std::uint8_t* virtualMemory;
+		std::uint32_t virtualMemorySize;
+		std::uint32_t limits[9];
 	};
 
-	enum DestructibleStageFlags : std::uint32_t
+	struct DestructibleStage // sub_142379930, sub_14237A290
 	{
-		DESTRUCTIBLE_STAGE_WAITS_FOR_PARENT = 0x4, // 0x142375DB8
-	};
-
-	struct DestructibleStage
-	{
-		scr_string_t bones[5];
-		float breakHealth; // of the piece health
+		scr_string_t showBone;
+		scr_string_t cosmeticBones[4];
+		float breakHealth;
 		float maxTime;
 		std::uint32_t flags;
-		FxEffectDef* fx20;
-		scr_string_t unknown28;
+		FxEffectDef* effect;
+		scr_string_t effectTag;
 		scr_string_t unknown2C;
 		FxEffectDef* breakEffect;
 		scr_string_t breakEffectTag;
@@ -2607,29 +2698,31 @@ namespace zonetool::t7
 	struct DestructiblePiece
 	{
 		DestructibleStage stages[7];
-		std::uint8_t parent; // 255: none
+		std::uint8_t parentPiece;
 		char unknown349[3];
-		float parentDamagePercent;
+		float parentDamage;
 		float bulletDamageScale;
 		float explosiveDamageScale;
 		float meleeDamageScale;
 		float impactDamageScale;
-		char unknown360[8];
+		float entityDamageScale;
+		char unknown364[4];
 		PhysConstraints* physConstraints;
-		int health;
+		std::int32_t health;
 		char unknown374[4];
-		const char* string378;
-		FxEffectDef* fx380;
-		const char* string388;
-		scr_string_t unknown390;
-		char unknown394[0x34];
+		const char* damageSound;
+		FxEffectDef* burnEffect;
+		const char* burnSound;
+		scr_string_t label;
+		XPartBits stageBones; // hidden before the present stage is shown (sub_14237B5F0)
+		char unknown3C4[4];
 	};
 
 	struct DestructibleDef
 	{
 		const char* name;
-		XModel* model8;
-		XModel* model10;
+		XModel* model;
+		XModel* unknown10;
 		std::uint32_t pieceCount;
 		char unknown1C[4];
 		DestructiblePiece* pieces;
@@ -2900,9 +2993,9 @@ namespace zonetool::t7
 	struct CosmeticVariantModel
 	{
 		XModel* model;
-		XModel* modelAds;
+		XModel* adsModel;
 		const char* tag;
-		float offset[3];
+		float origin[3];
 		float angles[3];
 	};
 
@@ -2922,6 +3015,286 @@ namespace zonetool::t7
 		CosmeticVariant* variants;
 		std::uint32_t variantCount;
 		char unknown14[4];
+	};
+
+	struct hkVector4
+	{
+		float v[4];
+	};
+
+	struct hkAabb
+	{
+		hkVector4 min;
+		hkVector4 max;
+	};
+
+	template <typename T>
+	struct hkArray
+	{
+		T* data;
+		std::int32_t size;
+		std::uint32_t capacityAndFlags;
+	};
+
+	struct hkReferencedObject
+	{
+		void* vtable;
+		std::uint16_t memSizeAndFlags;
+		std::int16_t referenceCount;
+		char __pad0[4];
+	};
+
+	struct hkStringObject : hkReferencedObject
+	{
+		const char* string;
+	};
+
+	struct hkcdStaticTreeNode6
+	{
+		std::uint8_t xyz[3];
+		std::uint8_t hiData;
+		std::uint8_t loData[2];
+	};
+
+	struct hkcdStaticTreeStorage6
+	{
+		hkArray<hkcdStaticTreeNode6> nodes;
+		hkAabb domain;
+	};
+
+	struct hkcdStaticAabbTree : hkReferencedObject
+	{
+		char unknown10[8];
+		hkcdStaticTreeStorage6* tree;
+	};
+
+	enum hkaiNavMeshEdgeFlags : std::uint8_t
+	{
+		HKAI_EDGE_ORIGINAL = 0x4,
+		HKAI_EDGE_USER = 0x10,
+	};
+
+	struct hkaiNavMeshFace
+	{
+		std::int32_t startEdgeIndex;
+		std::int32_t startUserEdgeIndex;
+		std::int16_t numEdges;
+		std::int16_t numUserEdges;
+		std::int16_t clusterIndex;
+		std::uint16_t padding;
+	};
+
+	struct hkaiNavMeshEdge
+	{
+		std::int32_t a;
+		std::int32_t b;
+		std::uint32_t oppositeEdge;
+		std::uint32_t oppositeFace;
+		std::uint8_t flags;
+		std::uint8_t paddingByte;
+		std::uint16_t userEdgeCost;
+	};
+
+	struct hkaiNavMeshFaceData
+	{
+		std::uint32_t material;
+		std::uint32_t unknown4;
+	};
+
+	struct hkaiNavMesh : hkReferencedObject
+	{
+		hkArray<hkaiNavMeshFace> faces;
+		hkArray<hkaiNavMeshEdge> edges;
+		hkArray<hkVector4> vertices;
+		hkArray<void> streamingSets;
+		hkArray<hkaiNavMeshFaceData> faceData;
+		hkArray<std::uint32_t> edgeData;
+		std::int32_t faceDataStriding;
+		std::int32_t edgeDataStriding;
+		std::uint8_t flags;
+		char __pad1[7];
+		hkAabb aabb;
+		float erosionRadius;
+		char __pad2[4];
+		std::uint64_t userData;
+	};
+
+	struct hkaiStaticTreeNavMeshQueryMediator : hkReferencedObject
+	{
+		hkcdStaticAabbTree* tree;
+		hkaiNavMesh* navMesh;
+	};
+
+	struct hkaiUserEdgePair
+	{
+		float x[4]; // A0 A1 B0 B1
+		float y[4];
+		float z[4];
+		std::uint32_t instanceUid[2];
+		std::uint32_t face[2];
+		std::int32_t userData[2]; // path nodes
+		std::uint16_t cost[2]; // upper half of a float
+		std::uint8_t direction;
+		char __pad0[3];
+	};
+
+	static_assert(sizeof(hkaiUserEdgePair) == 0x50);
+
+	struct hkaiUserEdgePairArray : hkReferencedObject
+	{
+		hkArray<hkaiUserEdgePair> pairs;
+	};
+
+	struct hkaiNavMeshClearanceCacheSeeder : hkReferencedObject
+	{
+		hkArray<void> caches;
+	};
+
+	struct hkaiDirectedGraphNode
+	{
+		std::int32_t startEdgeIndex;
+		std::int32_t numEdges;
+	};
+
+	struct hkaiDirectedGraphEdge
+	{
+		std::uint16_t cost;
+		std::uint16_t flags;
+		std::uint32_t target;
+	};
+
+	struct hkaiDirectedGraphExplicitCost : hkReferencedObject
+	{
+		hkArray<hkVector4> positions;
+		hkArray<hkaiDirectedGraphNode> nodes;
+		hkArray<hkaiDirectedGraphEdge> edges;
+		hkArray<std::uint32_t> nodeData;
+		hkArray<std::uint32_t> edgeData;
+		std::int32_t nodeDataStriding;
+		std::int32_t edgeDataStriding;
+		hkArray<void> streamingSets;
+	};
+
+	struct hkaiNavMeshSimplificationSettings
+	{
+		char unknown0[0x80];
+		hkArray<hkVector4> userVertices;
+		bool saveInputSnapshot;
+		char __pad0[7];
+		const char* snapshotFilename;
+	};
+
+	struct hkaiNavMeshGenerationSettings : hkReferencedObject
+	{
+		float characterHeight;
+		char __pad1[0xC];
+		hkVector4 up;
+		char unknown30[0x60];
+		char regionPruningSettings[0x10];
+		hkArray<hkVector4> regionSeedPoints;
+		hkArray<void> regionConnections;
+		std::uint8_t wallClimbingSettings[2];
+		char __pad2[0xE];
+		hkAabb boundsAabb;
+		hkArray<void*> carvers;
+		hkArray<void*> painters;
+		void* painterOverlapCallback;
+		std::uint32_t defaultConstructionProperties;
+		char __pad3[4];
+		hkArray<void> materialMap;
+		bool fixupOverlappingTriangles;
+		char unknown131[0x1B];
+		std::uint8_t characterWidthUsage;
+		bool enableSimplification;
+		char __pad4[2];
+		hkaiNavMeshSimplificationSettings simplificationSettings;
+		std::int32_t carvedMaterial;
+		std::int32_t carvedCuttingMaterial;
+		char unknown1F8[0x10];
+		hkArray<void> overrideSettings;
+		char __pad5[8];
+	};
+
+	struct hkaiNavVolumeGenerationSettings : hkReferencedObject
+	{
+		hkAabb volumeAabb;
+		float maxHorizontalRange;
+		float maxVerticalRange;
+		char __pad1[8];
+		hkVector4 up;
+		float characterHeight;
+		float characterDepth;
+		float characterWidth;
+		float cellWidth;
+		std::uint8_t resolutionRoundingMode;
+		std::uint16_t maxChunkSize[3];
+		bool doGreedyMergeAfterCombine;
+		char __pad2[7];
+		void* chunkDomainCallback;
+		float border;
+		bool useBorderCells;
+		char __pad3[3];
+		float nodeWeight;
+		float edgeWeight;
+		bool estimateNewEdges;
+		char __pad4[3];
+		std::int32_t iterationsStabilizationThreshold;
+		float iterationsStabilizationFraction;
+		std::int32_t maxMergingIterations;
+		std::int32_t randomSeed;
+		float multiplier;
+		bool useSimpleFirstMergePass;
+		char __pad5[3];
+		float minRegionVolume;
+		float minDistanceToSeedPoints;
+		char __pad6[4];
+		hkArray<hkVector4> regionSeedPoints;
+		std::int32_t defaultConstructionInfo[3];
+		char __pad7[4];
+		hkArray<void> materialMap;
+		hkArray<void*> carvers;
+		hkArray<void*> painters;
+		bool saveInputSnapshot;
+		char __pad8[7];
+		const char* snapshotFilename;
+	};
+
+	struct hkaiNavVolumeCell
+	{
+		std::uint16_t min[3];
+		std::int16_t numEdges;
+		std::uint16_t max[3];
+		std::int32_t startEdgeIndex;
+		std::int32_t data;
+	};
+
+	struct hkaiNavVolumeEdge
+	{
+		std::uint16_t userEdgeInfoIndex;
+		std::uint8_t flags;
+		std::uint32_t oppositeCell;
+	};
+
+	struct hkaiNavVolume : hkReferencedObject
+	{
+		hkArray<hkaiNavVolumeCell> cells;
+		hkArray<hkaiNavVolumeEdge> edges;
+		hkArray<void> userEdgeInfos;
+		hkArray<std::int32_t> userEdgeData;
+		hkArray<void> streamingSets;
+		hkAabb aabb;
+		hkVector4 quantizationScale;
+		hkVector4 quantizationOffset;
+		std::int32_t res[3];
+		std::int32_t userEdgeDataStriding;
+		std::uint64_t userData;
+		char __pad1[8];
+	};
+
+	struct hkaiAabbTreeNavVolumeMediator : hkReferencedObject
+	{
+		hkaiNavVolume* navVolume;
+		hkcdStaticAabbTree* tree;
 	};
 
 	struct HavokBlob
@@ -2958,15 +3331,34 @@ namespace zonetool::t7
 
 
 
+	enum PathNodeType : std::uint32_t
+	{
+		NODE_PATHNODE = 1,
+		NODE_NEGOTIATION_BEGIN = 17,
+		NODE_NEGOTIATION_END = 18,
+	};
+
 	struct PathNodeConstant
 	{
-		char unknown0[0x10];
-		scr_string_t unknown10[5];
-		char unknown24[0x2C];
+		PathNodeType type;
+		std::uint32_t spawnflags;
+		char unknown8[8];
+		scr_string_t targetname;
+		scr_string_t unknown14[2];
+		scr_string_t target;
+		scr_string_t animscript;
+		char unknown24[0xC];
+		float origin[3];
+		float yaw;
+		float forward[2];
+		std::int32_t unknown48[2];
 		std::uint16_t linkCount;
 		char unknown52[6];
 		char* links;
-		char unknown60[0x18];
+		char unknown60[8];
+		std::int32_t partner;
+		float costModifier;
+		char unknown70[8];
 	};
 
 	struct PathNode
@@ -3454,6 +3846,7 @@ namespace zonetool::t7
 		WEAPTYPE_BULLET = 0,
 		WEAPTYPE_GRENADE = 1,
 		WEAPTYPE_PROJECTILE = 2,
+		WEAPTYPE_MELEE = 7,
 	};
 
 	enum weapClass_t : std::int32_t
@@ -3565,29 +3958,63 @@ namespace zonetool::t7
 	{
 		const char* name;
 		const char* displayName;
-		int attachmentIndex;
-		int attachmentType;
-		char unknown18[0x1C];
+		std::int32_t attachmentType;
+		char unknown14[0x4];
+		std::int32_t penetrateType;
+		std::int32_t fireType;
+		std::int32_t firstRaisePriority;
+		float hipIdleAmount;
+		bool altWeaponAdsOnly;
+		bool altWeaponDisableSwitching;
+		float altScopeADSTransInTime;
+		float altScopeADSTransOutTime;
 		bool silenced;
 		bool dualMag;
 		bool laserSight;
 		bool infrared;
-		char unknown38[0x4];
+		bool useAsMelee;
+		bool dualWield;
+		bool sharedAmmo;
 		float damageRangeScale;
-		float damageScale[6];
-		float damageRangeScales[6];
-		char unknown70[0x30];
+		float damageScale1;
+		float damageScale2;
+		float damageScale3;
+		float damageScale4;
+		float damageScale5;
+		float damageScale6;
+		float damageRangeScale1;
+		float damageRangeScale2;
+		float damageRangeScale3;
+		float damageRangeScale4;
+		float damageRangeScale5;
+		float damageRangeScale6;
+		float multishotBaseDamageScale1;
+		float multishotBaseDamageScale2;
+		float multishotBaseDamageScale3;
+		float multishotBaseDamageScale4;
+		float multishotBaseDamageScale5;
+		float multishotBaseDamageScale6;
+		float multishotBaseDamageRangeScale1;
+		float multishotBaseDamageRangeScale2;
+		float multishotBaseDamageRangeScale3;
+		float multishotBaseDamageRangeScale4;
+		float multishotBaseDamageRangeScale5;
+		float multishotBaseDamageRangeScale6;
 		float aimAssistRangeScale;
 		float aimAssistRangeAdsScale;
-		char unknownA8[0x8];
+		float adsFlinchScalar;
+		float adsFiringFlinchScalar;
 		float adsTurnRateScalar;
-		char unknownB4[0x10];
-		float adsFocalLength1;
-		float adsFStop1;
-		float adsFocalLength2;
-		float adsFStop2;
-		float adsFocalLength3;
-		float adsFStop3;
+		float adsWallRunBobScalar;
+		float adsAdditiveFallScalar;
+		float adsAdditiveJumpScalar;
+		float adsAdditiveJumpLandScalar;
+		float adsZoom1_focalLength;
+		float adsZoom1_fStop;
+		float adsZoom2_focalLength;
+		float adsZoom2_fStop;
+		float adsZoom3_focalLength;
+		float adsZoom3_fStop;
 		float adsZoomFov1;
 		float adsZoomFov2;
 		float adsZoomFov3;
@@ -3599,28 +4026,38 @@ namespace zonetool::t7
 		float adsRecoilReductionLimit;
 		float adsViewKickCenterSpeedScale;
 		float adsIdleAmountScale;
-		char unknown108[0x18];
-		int swayOverride;
+		std::int32_t idleSpeedFromFireTransitionTime;
+		float adsScopeBlurAmount;
+		float adsScopeBlurStart;
+		bool adsSwayViewInsteadOfGun;
+		float kickAlignedInputScalar;
+		float kickOpposedInputScalar;
+		bool swayOverride;
 		float swayMaxAngle;
 		float swayLerpSpeed;
 		float swayPitchScale;
 		float swayYawScale;
 		float swayHorizScale;
 		float swayVertScale;
-		int adsSwayOverride;
+		bool adsSwayOverride;
 		float adsSwayMaxAngle;
 		float adsSwayLerpSpeed;
-		float adsSwayTransitionSpeed;
+		float adsSwayTransitionLerpSpeed;
 		float adsSwayPitchScale;
 		float adsSwayYawScale;
 		float adsSwayHorizScale;
 		float adsSwayVertScale;
 		float adsMoveSpeedScale;
 		float adsFiringSpeedScale;
-		char unknown164[0x8];
+		std::int32_t adsMoveSpeedTransitionTimeIn;
+		std::int32_t adsMoveSpeedTransitionTimeOut;
 		float hipSpreadMinScale;
 		float hipSpreadMaxScale;
-		char unknown174[0x14];
+		float strafeRotR;
+		float standMoveF;
+		float standRotP;
+		float standRotY;
+		float standRotR;
 		float fireTimeScale;
 		float burstDelayTimeScale;
 		float reloadTimeScale;
@@ -3631,25 +4068,73 @@ namespace zonetool::t7
 		float reloadQuickEmptyTimeScale;
 		float reloadQuickAddTimeScale;
 		float reloadQuickEmptyAddTimeScale;
-		int perks[3];
-		char unknown1BC[0x4];
+		bool mmsWeapon;
+		bool mmsInScope;
+		float mmsFOV;
+		float mmsAspect;
+		float mmsMaxDist;
 		float clipSizeScale;
-		char unknown1C4[0x14];
-		const char* reticleWidget;
-		char unknown1E0[0x40];
+		std::int32_t clipSize;
+		float stackFire;
+		float stackFireSpread;
+		float stackFireAccuracyDecay;
+		const char* luiReticle;
+		std::int32_t perks2;
+		std::int32_t perks1;
+		std::int32_t perks0;
+		char unknown1EC[0x4];
+		float customFloat0;
+		float customFloat1;
+		float customFloat2;
+		float customFloat3;
+		float customFloat4;
+		float customFloat5;
+		bool customBool0;
+		char unknown209[0x3];
+		bool customBool1;
+		char unknown20D[0x3];
+		bool customBool2;
+		char unknown211[0x3];
+		bool customBool3;
+		char unknown215[0x3];
+		bool customBool4;
+		char unknown219[0x3];
+		bool customBool5;
+		char unknown21D[0x3];
 	};
 
 	struct AttachmentUniqueCosmetic
 	{
-		int attachmentIndex;
+		std::int32_t modelAssociation;
 		char unknown4[0x4];
-		AttachmentCosmeticVariant* cosmeticVariant;
+		AttachmentCosmeticVariant* cosmeticVariant8;
 		CosmeticVariantModel viewModels[2];
 		CosmeticVariantModel worldModels[2];
 		const char* stringD0;
 		const char* stringD8;
 		const char* stringE0;
 		GfxImage* imageE8;
+	};
+
+	enum AttachmentSoundOverride : std::uint32_t // sub_1426F1200
+	{
+		ATTACHMENT_SOUND_FIRE = 0x1,
+		ATTACHMENT_SOUND_FIRE_PLAYER = 0x2,
+		ATTACHMENT_SOUND_FIRE_BURST = 0x4,
+		ATTACHMENT_SOUND_FIRE_BURST_PLAYER = 0x8,
+		ATTACHMENT_SOUND_LOOP_FIRE = 0x10,
+		ATTACHMENT_SOUND_LOOP_FIRE_PLAYER = 0x20,
+		ATTACHMENT_SOUND_LOOP_FIRE_END = 0x100,
+		ATTACHMENT_SOUND_LOOP_FIRE_END_PLAYER = 0x200,
+		ATTACHMENT_SOUND_CRACK = 0x10000,
+		ATTACHMENT_SOUND_KILLCAM_START_FIRE = 0x100000,
+		ATTACHMENT_SOUND_KILLCAM_START_FIRE_PLAYER = 0x200000,
+	};
+
+	enum AttachmentEffectOverride : std::uint32_t // sub_1426F0FE0
+	{
+		ATTACHMENT_EFFECT_VIEW_FLASH = 0x1,
+		ATTACHMENT_EFFECT_WORLD_FLASH = 0x2,
 	};
 
 	struct WeaponAttachmentUnique
@@ -3659,21 +4144,22 @@ namespace zonetool::t7
 		const char* string10;
 		GfxImage* image18;
 		GfxImage* image20;
-		char unknown28[0x18];
-		const char* string40;
+		std::int32_t attachmentType;
+		char unknown2C[0x14];
+		const char* altWeapon;
 		char unknown48[0x8];
-		const char* string50;
+		const char* DualWieldWeapon;
 		char unknown58[0x8];
 		scr_string_t* hideTags;
 		AttachmentUniqueCosmetic cosmetics[2];
-		XModel** attachViewModel;
-		XModel** attachWorldModel;
-		const char** attachViewModelTag;
-		const char** attachWorldModelTag;
-		float attachViewModelOffset[5][3];
-		float attachWorldModelOffset[5][3];
-		float attachViewModelRotation[5][3];
-		float attachWorldModelRotation[5][3];
+		XModel** attachViewModels;
+		XModel** attachWorldModels;
+		const char** attachViewModelTags;
+		const char** attachWorldModelTags;
+		float attachViewModelOrigins[5][3];
+		float attachWorldModelOrigins[5][3];
+		float attachViewModelAngles[5][3];
+		float attachWorldModelAngles[5][3];
 		WeaponCamo* camo;
 		bool disableBaseWeaponAttachment;
 		bool disableBaseWeaponClip;
@@ -3682,30 +4168,33 @@ namespace zonetool::t7
 		GfxImage* image380;
 		GfxImage* image388;
 		char unknown390[0x28];
-		const char** szXAnims;
-		char unknown3C0[0x20];
-		char* locationDamageMultipliers;
-		char unknown3E8[0x38];
+		const char** anims;
+		std::uint8_t animOverrides[25]; // one bit for each anim
+		char unknown3D9[0x7];
+		char* unknown3E0;
+		char unknown3E8[0x30];
+		std::uint32_t soundOverrides; // AttachmentSoundOverride
+		char unknown41C[0x4];
 		const char* fireSound;
 		const char* fireSoundPlayer;
 		const char* fireBurstSound;
 		const char* fireBurstSoundPlayer;
 		const char* loopFireSound;
 		const char* loopFireSoundPlayer;
-		const char* string450;
-		const char* string458;
-		const char* string460;
-		const char* string468;
-		const char* string470;
-		const char* string478;
-		const char* string480;
-		const char* string488;
-		const char* string490;
-		const char* string498;
+		const char* loopFireSoundLeft;
+		const char* loopFireSoundPlayerLeft;
+		const char* loopFireEndSound;
+		const char* loopFireEndSoundPlayer;
+		const char* startFireSound;
+		const char* stopFireSound;
+		const char* startFireSoundPlayer;
+		const char* stopFireSoundPlayer;
+		const char* lastShotSound;
+		const char* lastShotSoundPlayer;
 		const char* killcamStartFireSound;
 		const char* killcamStartFireSoundPlayer;
 		const char* crackSound;
-		const char* string4B8;
+		const char* whizbySound;
 		const char* string4C0;
 		const char* string4C8;
 		const char* string4D0;
@@ -3714,24 +4203,36 @@ namespace zonetool::t7
 		const char* string4E8;
 		const char* string4F0;
 		const char* string4F8;
-		const char* string500;
-		const char* string508;
+		const char* rotateLoopSound;
+		const char* rotateLoopSoundPlayer;
 		const char* string510;
 		const char* string518;
-		char unknown520[0x8];
+		std::uint32_t effectOverrides; // AttachmentEffectOverride
+		char unknown524[0x4];
 		FxEffectDef* viewFlashEffect;
 		FxEffectDef* worldFlashEffect;
-		char unknown538[0x18];
+		float viewFlashOffset[3];
+		float worldFlashOffset[3];
 		TracerDef* tracerType;
 		TracerDef* enemyTracerType;
 		LaserDef* laserType;
 		LaserDef* laserTypeWorld;
-		char unknown570[0x2D0];
+		float adsDofStart;
+		float adsDofEnd;
+		char unknown578[0x8];
+		bool overrideLeftHandIK;
+		bool overrideLeftHandProneIK;
+		float ikLeftHandOffset[3];
+		float ikLeftHandRotation[3];
+		float ikLeftHandProneOffset[3];
+		float ikLeftHandProneRotation[3];
+		char unknown5B4[0x28C];
 	};
+
 
 	struct WeaponDef
 	{
-		const char* szOverlayName;
+		const char* name;
 		XModel* gunModel;
 		XModel* viewDamagedModel1;
 		XModel* viewDamagedModel2;
@@ -3746,47 +4247,205 @@ namespace zonetool::t7
 		char unknown48[0x8];
 		XModel* handModel;
 		const char* modeName;
-		AttachmentCosmeticVariant** attachmentCosmeticVariants;
-		playerAnimType_t playerAnimType;
-		weapType_t weaponType;
-		weapClass_t weaponClass;
-		int penetrateType;
-		ImpactType impactType;
-		int inventoryType;
-		weapFireType_t fireType;
-		int clipType;
-		int barrelType;
-		char unknown8C[0x204];
+		AttachmentCosmeticVariant** cosmeticVariants60;
+		std::int32_t playerAnimType;
+		std::int32_t weaponType;
+		std::int32_t weaponClass;
+		std::int32_t penetrateType;
+		std::int32_t impactType;
+		std::int32_t inventoryType;
+		std::int32_t fireType;
+		std::int32_t clipType;
+		std::int32_t barrelType;
+		std::int32_t activate_mode;
+		std::int32_t gadget_type;
+		std::int32_t weapon_hold_mode;
+		std::int32_t power_use_type;
+		std::int32_t activate_with_primed_delay;
+		float movementMultiplierStrafe;
+		float movementMultiplierWalk;
+		float movementMultiplierRun;
+		float movementMultiplierSprint;
+		float movementMultiplierProne;
+		float movementMultiplierCrouch;
+		float movementMultiplierSlide;
+		float movementMultiplierWallrun;
+		float movementMultiplierDoubleJump;
+		float movementMultiplierJump;
+		float movementMultiplierLeap;
+		float movementMultiplierSprintBob;
+		float movementMultiplierNonSprintBob;
+		float movementMultiplierSwim;
+		float shock_field_radius;
+		float shock_field_damage;
+		std::int32_t camo_bread_crumb_duration;
+		std::int32_t camo_invisibility_alert_time;
+		std::int32_t camo_invisibility_flicker_extension_time;
+		float camo_invisibility_flicker_radius_extension;
+		std::int32_t camo_invisibility_radius;
+		std::int32_t camo_invisibility_takedown_response_radius;
+		std::int32_t camo_invisibility_takedown_reveal_time;
+		std::int32_t camo_takedown_power_gain;
+		float escort_drone_bullet_dmg_power_loss;
+		float escort_drone_burst_count_max;
+		float escort_drone_burst_count_min;
+		std::int32_t escort_drone_burst_power_loss;
+		std::int32_t escort_drone_burst_wait_time;
+		float escort_drone_exp_dmg_power_loss;
+		std::int32_t escort_drone_hover_dist;
+		std::int32_t escort_drone_launch_dist;
+		float escort_drone_misc_dmg_power_loss;
+		std::int32_t escort_drone_target_acquire_time;
+		std::int32_t escort_drone_tether_max_dist;
+		std::int32_t escort_drone_tether_min_dist;
+		std::int32_t flicker_on_damage;
+		std::int32_t flicker_on_power_loss;
+		std::int32_t flicker_on_power_low;
+		std::int32_t flicker_on_whizby;
+		bool heroVersion_2_0;
+		char unknown141[0x3];
+		std::int32_t multiRocket_acquisition_time;
+		std::int32_t multiRocket_fire_interval;
+		std::int32_t multiRocket_fire_power_loss;
+		std::int32_t multirocket_target_number;
+		std::int32_t multiRocket_target_radius;
+		std::int32_t gadget_max_hitpoints;
+		float blurAmount;
+		float blurRadiusInner;
+		float blurRadiusOuter;
+		float blurOutScale;
+		std::int32_t blurInTime;
+		std::int32_t blurOutTime;
+		bool blur_screen;
+		bool changeLens;
+		char unknown176[0x2];
+		float lensScaleInitial;
+		float lensScaleFinal;
+		float lensMinFocalLength;
+		float lensMaxFocalLength;
+		std::int32_t lensTransTimeIn;
+		std::int32_t lensTransTimeOut;
+		bool power_shared;
+		char unknown191[0x3];
+		std::int32_t power_attack_loss;
+		bool power_consume_on_ammo_use;
+		char unknown199[0x3];
+		float power_damage_factor;
+		float power_flicker_chance;
+		std::int32_t power_flicker_frequency;
+		std::int32_t power_flicker_threshold;
+		float power_gain_score_factor;
+		bool power_gain_score_ignore_self;
+		bool power_gain_score_ignore_when_active;
+		bool power_init_empty;
+		char unknown1B3[0x1];
+		std::int32_t power_juke_loss;
+		std::int32_t power_jump_loss;
+		std::int32_t power_melee_loss;
+		std::int32_t power_move_loss;
+		std::int32_t power_move_loss_speed;
+		float power_on_damage_factor;
+		std::int32_t power_power_bonus;
+		std::int32_t power_recharge_delay;
+		std::int32_t power_recharge_delay_max;
+		float power_recharge_rate;
+		bool power_recharge_disable_on_emp;
+		char unknown1DD[0x3];
+		float power_replenish_factor;
+		bool power_reset_on_class_change;
+		bool power_reset_on_death_if_active;
+		bool power_reset_on_spawn;
+		bool power_reset_on_team_change;
+		bool power_reset_on_round_switch;
+		char unknown1E9[0x3];
+		std::int32_t power_round_end_active_penalty;
+		std::int32_t power_sprint_loss;
+		std::int32_t power_shut_off_on_death_penalty;
+		std::int32_t power_shut_off_penalty;
+		std::int32_t power_turn_off_penalty;
+		std::int32_t power_usable_threshold;
+		float power_usage_rate;
+		std::int32_t pulse_duration;
+		std::int32_t pulse_margin;
+		std::int32_t pulse_reveal_time;
+		std::int32_t pulse_reveal_camo_time;
+		std::int32_t pulse_reveal_time_viewModel;
+		std::int32_t pulse_share_radius;
+		std::int32_t pulse_enemy_share_type;
+		std::int32_t pulse_share_type;
+		std::int32_t pulse_type;
+		std::int32_t pulse_max_range;
+		float shield_blast_protection_120;
+		float shield_blast_protection_180;
+		float shield_blast_protection_30;
+		float shield_blast_protection_60;
+		float shield_reflect_actor_accuracy_multiplier;
+		float shield_reflect_aim_assist_lerp;
+		float shield_reflect_damage_multiplier;
+		std::int32_t shield_reflect_power_gain;
+		std::int32_t shield_reflect_power_loss;
+		float speed_max_power_usage_rate;
+		float speed_max_power_speed_threshold;
+		float speed_sprint_out_scale;
+		float speed_wallrun_out_scale;
+		bool turnoff_onEmpJammed;
+		bool turnoff_onHeldKillstreak;
+		bool turnoff_onAttack;
+		bool can_activate_whenEmpJammed;
+		std::int32_t turret_fire_power_loss;
+		bool wielded_stayOn_onEmpJammed;
+		bool wielded_stayOn_onHeldKillstreak;
+		bool wielded_stayOn_onOffhandThrow;
+		char unknown26F[0x1];
+		std::int32_t flashback_rewindTime;
+		std::int32_t flashback_screenFlashShotFadeTime;
+		std::int32_t flashback_screenFlashWhiteFadeTime;
+		float flashback_rewindDistance;
+		bool fastFire;
+		bool fastReload;
+		bool fastSwitch;
+		bool fastMelee;
+		bool fastToss;
+		bool fastEquipmentUse;
+		bool fastADS;
+		bool activatesCast;
+		bool targetedCast;
+		char unknown289[0x7];
 		XCam* cacWeaponXCam;
 		XCam* cacAttachmentsXCam;
 		XCam* weaponIconXCam;
 		char unknown2A8[0x8];
 		const char* parentWeaponName;
-		int jamFireTime;
-		int overheatWeapon;
+		std::int32_t jamFireTime;
+		std::int32_t overheatWeapon;
 		float overheatRate;
 		float cooldownRate;
 		float overheatEndVal;
-		bool coolWhileFiring;
-		bool fuelTankWeapon;
-		char unknown2CE[0x2];
-		float tankLifeTime;
-		int offhandClass;
-		int offhandSlot;
-		int stance;
+		std::int32_t coolWhileFiring;
+		std::int32_t tankLifeTime;
+		std::int32_t offhandClass;
+		std::int32_t offhandSlot;
+		std::int32_t stance;
 		FxEffectDef* viewFlashEffect;
 		FxEffectDef* worldFlashEffect;
 		FxEffectDef* barrelCooldownEffect;
-		int barrelCooldownMinCount;
+		std::int32_t barrelCooldownMinCount;
 		char unknown2FC[0x4];
 		FxEffectDef* viewPersistentEffect1;
 		TagFxSet* viewPersistentEffectSet;
 		FxEffectDef* worldPersistentEffect1;
 		TagFxSet* worldPersistentEffectSet;
 		TagFxSet* enemyDeathFxSet;
-		float viewFlashOffset[3];
-		float worldFlashOffset[3];
-		char unknown340[0x10];
+		float viewFlashOffsetF;
+		float viewFlashOffsetR;
+		float viewFlashOffsetU;
+		float worldFlashOffsetF;
+		float worldFlashOffsetR;
+		float worldFlashOffsetU;
+		float slamJumpHeight;
+		float slamJumpForwardSpeed;
+		std::int32_t slamViewAngle;
+		char unknown34C[0x4];
 		SharedWeaponSounds* sharedWeaponSounds;
 		const char* projectileSound;
 		const char* projectileFireSound;
@@ -3826,14 +4485,8 @@ namespace zonetool::t7
 		float crackSoundAngle;
 		float whizbyRange;
 		char unknown474[0x5C];
-		TagFxSet* tagFXFirstPersonOn;
-		TagFxSet* tagFXFirstPersonOnAlt;
-		TagFxSet* tagFXFirstPersonLoop;
-		TagFxSet* tagFXFirstPersonOff;
-		TagFxSet* tagFXThirdPersonOn;
-		TagFxSet* tagFXThirdPersonOnAlt;
-		TagFxSet* tagFXThirdPersonLoop;
-		TagFxSet* tagFXThirdPersonOff;
+		TagFxSet* tagFXFirstPersonOn[4];
+		TagFxSet* tagFXThirdPersonOn[4];
 		GfxImage* gadgetIconAvailable;
 		GfxImage* gadgetIconUnavailable;
 		GfxImage* gadgetEnemyTypeIcon;
@@ -3884,44 +4537,105 @@ namespace zonetool::t7
 		FxEffectDef* worldLastShotEjectEffect;
 		FxEffectDef* viewFireDelayStartEffect;
 		FxEffectDef* worldFireDelayStartEffect;
-		float viewShellEjectOffset[3];
-		float worldShellEjectOffset[3];
-		float viewShellEjectRotation[3];
-		float worldShellEjectRotation[3];
+		float viewShellEjectOffsetF;
+		float viewShellEjectOffsetR;
+		float viewShellEjectOffsetU;
+		float worldShellEjectOffsetF;
+		float worldShellEjectOffsetR;
+		float worldShellEjectOffsetU;
+		float viewShellEjectRotationP;
+		float viewShellEjectRotationY;
+		float viewShellEjectRotationR;
+		float worldShellEjectRotationP;
+		float worldShellEjectRotationY;
+		float worldShellEjectRotationR;
 		GfxImage* reticleCenter;
 		GfxImage* reticleSide;
-		int reticleCenterSize;
-		int reticleSideSize;
-		int reticleMinOfs;
-		int activeReticleType;
-		float standMove[3];
-		float standRot[3];
-		float duckedOfs[3];
-		float duckedMove[3];
-		float duckedSprintOfs[3];
-		float duckedSprintRot[3];
-		char unknown740[0x4];
-		float sprintOfs[3];
-		float sprintRot[3];
-		char unknown75C[0x4];
-		float lowReadyOfs[3];
-		float lowReadyRot[3];
-		float rideOfs[3];
-		float rideRot[3];
-		float dtpOfs[3];
-		float dtpRot[3];
-		char unknown7A8[0x4];
-		float mantleOfs[3];
-		float mantleRot[3];
-		float slideOfs[3];
-		float slideRot[3];
-		char unknown7DC[0x18];
-		float duckedRot[3];
-		float proneOfs[3];
-		float proneMove[3];
-		float proneRot[3];
-		float strafeMove[3];
-		float strafeRot[3];
+		std::int32_t reticleCenterSize;
+		std::int32_t reticleSideSize;
+		std::int32_t reticleMinOfs;
+		std::int32_t activeReticleType;
+		float standMoveF;
+		float standMoveR;
+		float standMoveU;
+		float standRotP;
+		float standRotY;
+		float standRotR;
+		float duckedOfsF;
+		float duckedOfsR;
+		float duckedOfsU;
+		float duckedMoveF;
+		float duckedMoveR;
+		float duckedMoveU;
+		float duckedSprintOfsF;
+		float duckedSprintOfsR;
+		float duckedSprintOfsU;
+		float duckedSprintRotP;
+		float duckedSprintRotY;
+		float duckedSprintRotR;
+		float duckedSprintScale;
+		float sprintOfsF;
+		float sprintOfsR;
+		float sprintOfsU;
+		float sprintRotP;
+		float sprintRotY;
+		float sprintRotR;
+		float sprintScale;
+		float lowReadyOfsF;
+		float lowReadyOfsR;
+		float lowReadyOfsU;
+		float lowReadyRotP;
+		float lowReadyRotY;
+		float lowReadyRotR;
+		float rideOfsF;
+		float rideOfsR;
+		float rideOfsU;
+		float rideRotP;
+		float rideRotY;
+		float rideRotR;
+		float dtpOfsF;
+		float dtpOfsR;
+		float dtpOfsU;
+		float dtpRotP;
+		float dtpRotY;
+		float dtpRotR;
+		float dtpScale;
+		float mantleOfsF;
+		float mantleOfsR;
+		float mantleOfsU;
+		float mantleRotP;
+		float mantleRotY;
+		float mantleRotR;
+		float slideOfsF;
+		float slideOfsR;
+		float slideOfsU;
+		float slideRotP;
+		float slideRotY;
+		float slideRotR;
+		float wallRunOfsF;
+		float wallRunOfsR;
+		float wallRunOfsU;
+		float wallRunRotP;
+		float wallRunRotY;
+		float wallRunRotR;
+		float duckedRotP;
+		float duckedRotY;
+		float duckedRotR;
+		float proneOfsF;
+		float proneOfsR;
+		float proneOfsU;
+		float proneMoveF;
+		float proneMoveR;
+		float proneMoveU;
+		float proneRotP;
+		float proneRotY;
+		float proneRotR;
+		float strafeMoveF;
+		float strafeMoveR;
+		float strafeMoveU;
+		float strafeRotP;
+		float strafeRotY;
+		float strafeRotR;
 		float posMoveRate;
 		float posProneMoveRate;
 		float standMoveMinSpeed;
@@ -3932,7 +4646,11 @@ namespace zonetool::t7
 		float standRotMinSpeed;
 		float duckedRotMinSpeed;
 		float proneRotMinSpeed;
-		char unknown864[0x14];
+		std::int32_t weaponStartHitPoints;
+		std::int32_t weaponDamage1HitPoints;
+		std::int32_t weaponDamage2HitPoints;
+		std::int32_t weaponDamage3HitPoints;
+		char unknown874[0x4];
 		XModel* worldModel;
 		XModel* worldDamagedModel1;
 		XModel* worldDamagedModel2;
@@ -3942,45 +4660,83 @@ namespace zonetool::t7
 		XModel* rocketModel;
 		XModel* mountedModel;
 		XModel* worldGlowingModel;
-		char unknown8C0[0x8];
+		bool bShownEnemyEquip;
+		bool bShownEnemyExplo;
+		bool bShownRetrievable;
+		bool bHideClipWhenNoAmmo;
+		char unknown8C4[0x4];
 		GfxImage* fireTypeIcon;
 		const char* fireTypeString;
 		GfxImage* hudIcon;
-		int hudIconRatio;
+		std::int32_t hudIconRatio;
 		char unknown8E4[0x4];
 		GfxImage* ammoCounterIcon;
-		int ammoCounterIconRatio;
-		int ammoCounterClip;
-		int startAmmo;
-		int maxAmmo;
-		int shotCount;
+		std::int32_t ammoCounterIconRatio;
+		std::int32_t ammoCounterClip;
+		std::int32_t startAmmo;
+		std::int32_t maxAmmo;
+		std::int32_t shotCount;
 		char unknown904[0x4];
 		const char* sharedAmmoCapName;
 		char unknown910[0x4];
-		int sharedAmmoCap;
+		std::int32_t sharedAmmoCap;
 		bool unlimitedAmmo;
 		bool ammoCountClipRelative;
-		char unknown91A[0xE];
-		int damage[6];
-		float maxDamageRange[6];
-		char unknown958[0x30];
-		int minPlayerDamage;
-		int damageDuration;
-		int damageInterval;
-		int playerDamage;
-		char unknown998[0x8];
-		int meleeDamage;
-		char unknown9A4[0x10];
+		char unknown91A[0x2];
+		std::int32_t ammoCountEquipment;
+		bool damageAlwaysKillsPlayer;
+		char unknown921[0x3];
+		float damageToOwnerScalar;
+		std::int32_t damage;
+		std::int32_t damage2;
+		std::int32_t damage3;
+		std::int32_t damage4;
+		std::int32_t damage5;
+		std::int32_t minDamage;
+		float maxDamageRange;
+		float damageRange2;
+		float damageRange3;
+		float damageRange4;
+		float damageRange5;
+		float minDamageRange;
+		std::int32_t multishotBaseDamage1;
+		std::int32_t multishotBaseDamage2;
+		std::int32_t multishotBaseDamage3;
+		std::int32_t multishotBaseDamage4;
+		std::int32_t multishotBaseDamage5;
+		std::int32_t multishotBaseDamage6;
+		float multishotBaseDamageRange1;
+		float multishotBaseDamageRange2;
+		float multishotBaseDamageRange3;
+		float multishotBaseDamageRange4;
+		float multishotBaseDamageRange5;
+		float multishotBaseDamageRange6;
+		std::int32_t minPlayerDamage;
+		float damageDuration;
+		float damageInterval;
+		std::int32_t playerDamage;
+		std::int32_t multishotBasePlayerDamage;
+		std::int32_t multishotBaseMinPlayerDamage;
+		std::int32_t meleeDamage;
+		std::int32_t meleeFromBehindDamage;
+		std::int32_t meleePowerDamage;
+		std::int32_t meleePowerDamageLeft;
+		bool doNotDamageOwner;
+		bool destroysEquipment;
+		char unknown9B2[0x2];
 		scr_string_t explosionTag;
-		int fireDelay;
-		int meleeDelay;
-		char unknown9C0[0xC];
-		int meleeChargeDelay;
-		char unknown9D0[0x4];
-		int detonateDelay;
-		char unknown9D8[0x4];
-		int spinUpTime;
-		int spinDownTime;
+		std::int32_t fireDelay;
+		std::int32_t meleeDelay;
+		std::int32_t meleePowerDelay;
+		std::int32_t meleePowerLoopDelay;
+		std::int32_t meleePowerDelayLeft;
+		std::int32_t meleeChargeDelay;
+		std::int32_t meleeChargeDelayAbove;
+		std::int32_t detonateDelay;
+		bool noMeleeHint;
+		char unknown9D9[0x3];
+		std::int32_t spinUpTime;
+		std::int32_t spinDownTime;
 		float spinRate;
 		const char* spinLoopSound;
 		const char* spinLoopSoundPlayer;
@@ -3990,109 +4746,228 @@ namespace zonetool::t7
 		const char* stopSpinSoundPlayer;
 		bool applySpinPitch;
 		char unknownA19[0x3];
-		int fireTime;
-		int lastFireTime;
-		int rechamberTime;
-		int rechamberBoltTime;
-		char unknownA2C[0x4];
-		int holdFireTime;
-		char unknownA34[0x18];
-		int detonateTime;
-		int meleeTime;
-		char unknownA54[0x4];
-		int burstFireDelay;
-		char unknownA5C[0x14];
-		int meleeChargeTime;
-		char unknownA74[0x54];
-		int reloadShowRocketTime;
+		std::int32_t fireTime;
+		std::int32_t lastFireTime;
+		std::int32_t rechamberTime;
+		std::int32_t rechamberBoltTime;
+		std::int32_t quickTossTime;
+		std::int32_t holdFireTime;
+		std::int32_t slamTime;
+		std::int32_t castInTime;
+		std::int32_t castLoopTime;
+		std::int32_t castOutTime;
+		std::int32_t castOutHitTime;
+		std::int32_t castTime;
+		std::int32_t detonateTime;
+		std::int32_t meleeTime;
+		std::int32_t meleeAltTime;
+		std::int32_t burstFireDelay;
+		std::int32_t meleePowerTime;
+		std::int32_t meleePowerInTime;
+		std::int32_t meleePowerLoopTime;
+		std::int32_t meleePowerOutTime;
+		std::int32_t meleePowerTimeLeft;
+		std::int32_t meleeChargeTime;
+		std::int32_t meleeChargeTimeAbove;
+		std::int32_t meleeChargeFatalTime;
+		std::int32_t meleeChargeFatalCloseTime;
+		std::int32_t meleeChargeMissTime;
+		std::int32_t meleeCharge2Time;
+		std::int32_t meleeCharge2FatalTime;
+		std::int32_t meleeCharge2FatalCloseTime;
+		std::int32_t meleeCharge2MissTime;
+		std::int32_t meleeCharge3Time;
+		std::int32_t meleeCharge3FatalTime;
+		std::int32_t meleeCharge3FatalCloseTime;
+		std::int32_t meleeCharge3MissTime;
+		char unknownAA4[0x10];
+		std::int32_t meleeQueueMeleeEarlyTime;
+		std::int32_t meleeLeftTime;
+		std::int32_t meleeLeftChargeTime;
+		std::int32_t meleeLeftChargeFatalTime;
+		char unknownAC4[0x4];
+		std::int32_t reloadShowRocketTime;
 		char unknownACC[0x4];
-		int reloadAddTime;
-		int reloadEmptyAddTime;
-		int reloadQuickAddTime;
-		int reloadQuickEmptyAddTime;
-		char unknownAE0[0x10];
-		int reloadStartTime;
-		int reloadStartAddTime;
-		int reloadEndTime;
-		int dropTime;
-		int raiseTime;
-		int altDropTime;
-		char unknownB08[0x4];
-		int quickDropTime;
-		int quickRaiseTime;
-		int firstRaiseTime;
-		int emptyRaiseTime;
-		int emptyDropTime;
-		char unknownB20[0xC];
-		int sprintInTime;
-		int sprintLoopTime;
-		int sprintOutTime;
-		char unknownB38[0x14];
-		int lowReadyInTime;
-		int lowReadyLoopTime;
-		int lowReadyOutTime;
-		int contFireInTime;
-		int contFireLoopTime;
-		int contFireOutTime;
+		std::int32_t reloadAddTime;
+		std::int32_t reloadEmptyAddTime;
+		std::int32_t reloadQuickAddTime;
+		std::int32_t reloadQuickEmptyAddTime;
+		std::int32_t reloadSpecialComboAddTime;
+		std::int32_t reloadSpecialComboEmptyAddTime;
+		std::int32_t reloadSpecialComboQuickAddTime;
+		std::int32_t reloadSpecialComboQuickEmptyAddTime;
+		std::int32_t reloadStartTime;
+		std::int32_t reloadStartAddTime;
+		std::int32_t reloadEndTime;
+		std::int32_t dropTime;
+		std::int32_t raiseTime;
+		std::int32_t altDropTime;
+		std::int32_t adsAltDropTime;
+		std::int32_t quickDropTime;
+		std::int32_t quickRaiseTime;
+		std::int32_t firstRaiseTime;
+		std::int32_t emptyRaiseTime;
+		std::int32_t emptyDropTime;
+		std::int32_t chargeSprintInTime;
+		std::int32_t chargeSprintLoopTime;
+		std::int32_t chargeSprintOutTime;
+		std::int32_t sprintInTime;
+		std::int32_t sprintLoopTime;
+		std::int32_t sprintOutTime;
+		std::int32_t sprintCombatTime;
+		std::int32_t sprintCombatCooldownTime;
+		std::int32_t wallRunInTime;
+		std::int32_t wallRunLoopTime;
+		std::int32_t wallRunOutTime;
+		std::int32_t lowReadyInTime;
+		std::int32_t lowReadyLoopTime;
+		std::int32_t lowReadyOutTime;
+		std::int32_t contFireInTime;
+		std::int32_t contFireLoopTime;
+		std::int32_t contFireOutTime;
 		char unknownB64[0xC];
-		int crawlInTime;
-		int crawlForwardTime;
-		int crawlBackTime;
-		int crawlRightTime;
-		int crawlLeftTime;
-		int crawlOutFireTime;
-		int crawlOutTime;
-		int slideInTime;
-		char unknownB90[0x90];
-		int deployTime;
-		int breakdownTime;
-		int fuseTime;
-		int aiFuseTime;
-		float lockOnRadius;
-		char unknownC34[0x4];
-		float lockOnSpeed;
+		std::int32_t crawlInTime;
+		std::int32_t crawlForwardTime;
+		std::int32_t crawlBackTime;
+		std::int32_t crawlRightTime;
+		std::int32_t crawlLeftTime;
+		std::int32_t crawlOutFireTime;
+		std::int32_t crawlOutTime;
+		std::int32_t slideInTime;
+		std::int32_t slideLoopTime;
+		std::int32_t slideOutTime;
+		std::int32_t leapInTime;
+		std::int32_t leapLoopTime;
+		std::int32_t leapCancelTime;
+		std::int32_t leapOutTime;
+		std::int32_t diveInTime;
+		std::int32_t diveLoopTime;
+		std::int32_t diveOutTime;
+		std::int32_t swimFromLandTime;
+		std::int32_t swimIdleLoopTime;
+		std::int32_t swimCombatInTime;
+		std::int32_t swimCombatCooldownTime;
+		std::int32_t swimCombatOutTime;
+		std::int32_t swimMovingInTime;
+		std::int32_t swimMovingForwardTime;
+		std::int32_t swimMovingBackwardTime;
+		std::int32_t swimMovingLeftTime;
+		std::int32_t swimMovingRightTime;
+		std::int32_t swimMovingOutTime;
+		std::int32_t swimSprintInTime;
+		std::int32_t swimSprintLoopTime;
+		std::int32_t swimSprintSurfaceLoopTime;
+		std::int32_t swimSprintOutTime;
+		std::int32_t swimToLandTime;
+		std::int32_t swimDropTime;
+		std::int32_t grappleNoTargetTime;
+		std::int32_t grappleStartTime;
+		std::int32_t grappleAnchorAscendTime;
+		std::int32_t grappleAscendEndTime;
+		std::int32_t grappleAnchorYankTime;
+		std::int32_t grappleYankEndTime;
+		std::int32_t doubleJumpInTime;
+		std::int32_t doubleJumpLoopTime;
+		std::int32_t doubleJumpCancelTime;
+		std::int32_t doubleJumpOutTime;
+		std::int32_t deployTime;
+		std::int32_t breakdownTime;
+		std::int32_t fuseTime;
+		std::int32_t aifuseTime;
+		std::int32_t lockOnRadius;
+		std::int32_t lockOnLossRadius;
+		std::int32_t lockOnSpeed;
 		bool requireLockonToFire;
 		bool noAdsWhenMagEmpty;
 		bool avoidDropCleanup;
-		char unknownC3F[0x39];
+		bool fuseStartsOnImpact;
+		std::int32_t burnDuration;
+		std::int32_t burnDamageInterval;
+		std::int32_t burnDamage;
+		std::int32_t lockOnRequiredMsgSuppressAfterFireTime;
+		std::int32_t lockOnMinRange;
+		std::int32_t lockOnMaxRange;
+		std::int32_t lockOnMaxRangeNoLineOfSight;
+		std::int32_t lockOnScreenRadius;
+		float lockOnTimeMultInCover;
+		std::int32_t lockOnLostSightPivotTimeout;
+		float targetTetherHorzAng;
+		float targetTetherVertAng;
+		float targetLostHorzAng;
+		float targetLostVertAng;
 		const char* reticleWidget;
 		GfxImage* reticleSeekingLockOn;
 		GfxImage* reticleLockOn;
 		char unknownC90[0x28];
 		const char* luigiLockOnWidget;
 		const char* lockonSeekerSearchSound;
-		char unknownCC8[0x8];
+		bool lockonSeekerSearchSoundLoops;
+		char unknownCC9[0x7];
 		const char* lockonSeekerLockedSound;
-		char unknownCD8[0x8];
+		bool lockonSeekerLockedSoundLoops;
+		char unknownCD9[0x7];
 		const char* lockonTargetLockedSound;
-		char unknownCE8[0x8];
+		bool lockonTargetLockedSoundLoops;
+		char unknownCE9[0x7];
 		const char* lockonTargetFiredOnSound;
-		char unknownCF8[0x20];
+		bool lockonTargetFiredOnSoundLoops;
+		bool grappleWeapon;
+		bool grappleWeaponHoldTrigger;
+		char unknownCFB[0x1];
+		float grappleReelOutSpeed;
+		float grappleReelInSpeed;
+		float grappleReelInAccelTime;
+		float grappleReelInDecelTime;
+		float grappleMagnetTetherHorzAng;
+		float grappleMagnetTetherVertAng;
+		char unknownD14[0x4];
 		GfxImage* reticleGrapple;
 		scr_string_t grappleStartTag;
-		char unknownD24[0xC];
-		int stackFire;
+		std::int32_t grappleWobbleTime;
+		float grappleWobbleMaxAng;
+		std::int32_t grappleWobbleAngTime;
+		std::int32_t stackFire;
 		float stackFireSpread;
 		float stackFireAccuracyDecay;
 		char unknownD3C[0x4];
 		const char* stackSound;
-		char unknownD48[0x10];
+		bool chargeShotFireWhenQueueReachesMax;
+		char unknownD49[0x3];
+		std::int32_t chargeShotMaxLevel;
+		std::int32_t chargeShotMaxTime;
+		std::int32_t chargeShotMinTime;
 		float autoAimRange;
 		float aimAssistRange;
-		char unknownD60[0xC];
+		float aimAssistRangeMin;
+		float aimAssistRangeMinAds;
+		std::int32_t aimAssistAdsDelay;
 		bool mountableWeapon;
-		char unknownD6D[0xF];
+		bool activatesSlam;
+		bool activatesSlamAsMelee;
+		bool activatesSlamAsPowerMelee;
+		bool activatesSlamAsPowerMeleeLeft;
+		bool disableSlamInAir;
+		bool allowWhileTraversing;
+		bool grenadeUseRigidBodyPhysics;
+		bool dontTakeClipOnlyWeaponIfEmpty;
+		char unknownD75[0x3];
+		std::int32_t additionalTracesOffset;
 		float aimPadding;
 		float enemyCrosshairRange;
 		bool crosshairColorChange;
 		char unknownD85[0x3];
 		float moveSpeedScale;
 		float adsMoveSpeedScale;
-		char unknownD90[0x18];
+		float jumpMoveSpeedScale;
+		float firingSpeedScale;
+		float adsFiringSpeedScale;
+		float sprintFiringSpeedScale;
+		std::int32_t adsMoveSpeedTransitionTimeIn;
+		std::int32_t adsMoveSpeedTransitionTimeOut;
 		float sprintDurationScale;
-		char unknownDAC[0x4];
-		int adsOverlayReticle;
-		int adsOverlayInterface;
+		float sprintRestoreDelay;
+		std::int32_t adsOverlayReticle;
+		std::int32_t adsOverlayInterface;
 		float adsOverlayWidth;
 		float adsOverlayHeight;
 		float adsBobFactor;
@@ -4114,13 +4989,13 @@ namespace zonetool::t7
 		float hipSpreadSprintAdd;
 		float hipSpreadDuckedDecay;
 		float hipSpreadProneDecay;
-		float hipSpreadSlideDecay;
+		float fHipSpreadSlideDecay;
 		float hipReticleSidePos;
 		float adsIdleAmount;
 		float hipIdleAmount;
 		float adsIdleSpeed;
 		float hipIdleSpeed;
-		char unknownE20[0x4];
+		std::int32_t idleSpeedFromFireTransitionTime;
 		float idleCrouchFactor;
 		float idleProneFactor;
 		float gunMaxPitch;
@@ -4134,7 +5009,7 @@ namespace zonetool::t7
 		float swayShellShockScale;
 		float adsSwayMaxAngle;
 		float adsSwayLerpSpeed;
-		char unknownE58[0x4];
+		float adsSwayTransitionLerpSpeed;
 		float adsSwayPitchScale;
 		float adsSwayYawScale;
 		bool sharedAmmo;
@@ -4146,18 +5021,22 @@ namespace zonetool::t7
 		bool useAntiLagRewind;
 		bool isCarriedKillstreakWeapon;
 		bool aimDownSight;
-		char unknownE6D[0x1];
+		bool dualRenderADS;
 		bool rechamberWhileAds;
 		bool reloadWhileAds;
 		float adsViewErrorMin;
 		float adsViewErrorMax;
 		bool cookOffHold;
-		char unknownE79[0x7];
+		char unknownE79[0x3];
+		std::int32_t cookOffHoldTime;
 		bool clipOnly;
 		bool canUseInVehicle;
-		char unknownE82[0x3];
+		bool canUseUnderWater;
+		bool dropGrenadeOnDeath;
+		bool waterMovement;
 		bool noDropsOrRaises;
-		char unknownE86[0x2];
+		bool allowknockback;
+		bool adsFire;
 		bool cancelAutoHolsterWhenEmpty;
 		bool suppressAmmoReserveDisplay;
 		bool laserSight;
@@ -4165,78 +5044,150 @@ namespace zonetool::t7
 		bool dualWield;
 		bool explodeOnGround;
 		bool throwBack;
-		char unknownE8F[0x2];
+		bool throwLeftHanded;
+		bool magicMissileTrail;
 		bool retrievable;
 		bool dieOnRespawn;
 		bool noThirdPersonDropsOrRaises;
 		bool continuousFire;
 		bool noPing;
 		bool forceBounce;
-		char unknownE97[0x1];
+		bool noBounce;
 		bool useDroppedModelAsStowed;
 		bool noQuickDropWhenEmpty;
 		bool keepCrosshairWhenADS;
 		bool altWeaponAdsOnly;
 		bool altWeaponDisableSwitching;
-		char unknownE9D[0x5B];
-		int burstCount;
-		char unknownEFC[0xC];
+		bool setUsedStat;
+		bool isemp;
+		bool isflash;
+		bool isstun;
+		bool doEmpDestroyFx;
+		bool doStun;
+		bool doDamageFeedback;
+		bool doHackedStats;
+		bool disableCamoOnFire;
+		bool anyPlayerCanRetrieve;
+		bool destroyableByTrophySystem;
+		bool drawOffhandModelInHand;
+		bool bShowModelInEachHand;
+		bool nonStowedWeapon;
+		bool isScavengable;
+		bool doesFireDamage;
+		bool ignoresFlakJacket;
+		bool notKillstreak;
+		bool isGameplayWeapon;
+		bool isSupplyDropWeapon;
+		bool skipBattlechatterKill;
+		bool skipBattlechatterReload;
+		bool forceDamageShellshockAndRumble;
+		bool isAIKillstreakDamage;
+		bool ignoreTeamKills;
+		bool isBallisticKnife;
+		bool isPerkBottle;
+		bool skipLowAmmoVox;
+		bool isFlourishWeapon;
+		bool isHybridWeapon;
+		bool disableDeploy;
+		bool noADSLockOnCheck;
+		bool spinMinigunOnADS;
+		bool firingCancelsSlide;
+		bool isSniperWeapon;
+		bool isHackToolWeapon;
+		bool ignoresLightArmor;
+		bool meleeIgnoresLightArmor;
+		bool ignoresPowerArmor;
+		bool visiblityControlledByNotetrack;
+		bool disableWeaponRest;
+		char unknownEC6[0x2];
+		float weaponRestPitch;
+		float weaponRestYaw;
+		float weaponRestRoll;
+		float weaponRestLookingUpPitch;
+		float weaponRestLookingUpYaw;
+		float weaponRestLookingUpRoll;
+		float weaponRestLookingDownPitch;
+		float weaponRestLookingDownYaw;
+		float weaponRestLookingDownRoll;
+		bool turretApplyRestPitch;
+		bool turretApplyRestYaw;
+		char unknownEEE[0x2];
+		std::int32_t soundRattleRangeMin;
+		std::int32_t soundRattleRangeMax;
+		std::int32_t burstCount;
+		float knockbackScaler;
+		float weaponSwitchCancelTransitionTime;
+		float teamKillPenaltyScale;
 		GfxImage* killIcon;
-		int killIconRatio;
+		std::int32_t killIconRatio;
 		bool flipKillIcon;
 		char unknownF15[0x3];
 		GfxImage* impactKillIcon;
 		GfxImage* indicatorIcon;
-		int indicatorIconRatio;
+		std::int32_t indicatorIconRatio;
 		char unknownF2C[0x4];
 		Objective* weaponHeadObjective;
 		Objective* crateObjective;
-		char unknownF40[0x4];
+		float weaponHeadObjectiveHeight;
 		bool noPartialReload;
 		bool segmentedReload;
 		bool noADSAutoReload;
 		char unknownF47[0x1];
-		int reloadAmmoAdd;
-		int reloadStartAdd;
+		std::int32_t reloadAmmoAdd;
+		std::int32_t reloadStartAdd;
 		const char* grenadeWeapon;
 		const char* DualWieldWeapon;
 		char unknownF60[0x8];
-		int dropAmmoMin;
-		int dropAmmoMax;
-		int dropClipAmmoMin;
-		int dropClipAmmoMax;
-		int shotsBeforeRechamber;
+		std::int32_t dropAmmoMin;
+		std::int32_t dropAmmoMax;
+		std::int32_t dropClipAmmoMin;
+		std::int32_t dropClipAmmoMax;
+		std::int32_t shotsBeforeRechamber;
 		bool blocksProne;
 		bool showIndicator;
 		char unknownF7E[0x2];
-		int isRollingGrenade;
-		char unknownF84[0xC];
-		int isValuable;
-		int isTacticalInsertion;
+		std::int32_t isRollingGrenade;
+		std::int32_t showBallisticPrediction;
+		std::int32_t showBallisticPredictionWhenAds;
+		std::int32_t hideBallisticPrediction;
+		std::int32_t isValuable;
+		std::int32_t isTacticalInsertion;
 		bool isReviveWeapon;
 		bool bUseRigidBodyOnVehicle;
-		char unknownF9A[0x12];
-		int explosionRadiusMin;
-		char unknownFB0[0x4];
-		int explosionInnerDamage;
-		int explosionRadius;
-		char unknownFBC[0x4];
-		int explosionOuterDamage;
-		char unknownFC4[0x20];
-		float indicatorRadius;
+		char unknownF9A[0x2];
+		std::int32_t totalCoverageDuration;
+		std::int32_t totalCoverageMaxRadius;
+		std::int32_t totalCoverageFadeInTime;
+		std::int32_t totalCoverageFadeOutTime;
+		std::int32_t explosionRadiusMin;
+		std::int32_t explosionInnerHeight;
+		std::int32_t explosionInnerDamage;
+		std::int32_t explosionRadius;
+		std::int32_t explosionOuterHeight;
+		std::int32_t explosionOuterDamage;
+		std::int32_t explosionNoCollisionInnerRadius;
+		std::int32_t explosionNoCollisionInnerHeight;
+		std::int32_t explosionNoCollisionInnerDamage;
+		std::int32_t explosionNoCollisionOuterRadius;
+		std::int32_t explosionNoCollisionOuterHeight;
+		std::int32_t explosionNoCollisionOuterDamage;
+		float explosionNormalOffset;
+		bool iCanDoQuickToss;
+		char unknownFE1[0x3];
+		std::int32_t indicatorRadius;
 		float damageConeAngle;
-		int projectileSpeed;
-		int projectileSpeedUp;
-		int projectileSpeedRelativeUp;
-		int projectileSpeedForward;
-		char unknownFFC[0x4];
-		int projectileActivateDist;
-		char unknown1004[0x4];
+		std::int32_t projectileSpeed;
+		std::int32_t projectileSpeedUp;
+		std::int32_t projectileSpeedRelativeUp;
+		std::int32_t projectileSpeedForward;
+		float projectileTakeParentVel;
+		std::int32_t projectileActivateDist;
+		float projectileLifetime;
 		float timeToAccelerate;
 		float projectileCurvature;
 		XModel* projectileModel;
 		XModel* projectileModelEnemy;
-		int projExplosionType;
+		std::int32_t projExplosionType;
 		char unknown1024[0x4];
 		FxEffectDef* projExplosionEffect;
 		FxEffectDef* projExplosionEffectPlayer;
@@ -4263,20 +5214,43 @@ namespace zonetool::t7
 		const char* projDudSound;
 		const char* mortarShellSound;
 		const char* tankShellSound;
-		char unknown10C8[0x1];
+		bool bImpactDamageOnlyActorsAndPlayers;
 		bool projImpactExplode;
-		char unknown10CA[0x3];
+		bool projImpactExplodeNoSentients;
+		bool sentientImpactExplode;
+		bool explodeWhenStationary;
 		bool bulletImpactExplode;
 		char unknown10CE[0x2];
-		int stickiness;
-		char unknown10D4[0x4];
-		int rotateType;
+		std::int32_t stickiness;
+		std::int32_t stickorientation;
+		std::int32_t rotateType;
 		bool plantable;
 		bool hasDetonator;
 		bool timedDetonation;
-		char unknown10DF[0x31];
+		bool allowsDetonateDuringReload;
+		std::int32_t proximityDetonation;
+		std::int32_t proximityAlarmInnerRadius;
+		std::int32_t proximityAlarmOuterRadius;
+		std::int32_t proximityAlarmActivationDelay;
+		std::int32_t projectileKickback;
+		std::int32_t chainEventRadius;
+		std::int32_t chainEventTime;
+		std::int32_t chainEventMax;
+		std::int32_t multiDetonation;
+		std::int32_t multiDetonationFragmentSpeed;
+		float curveballForce;
+		std::int32_t curveballMaxRadius;
 		bool noCrumpleMissile;
-		char unknown1111[0x17];
+		bool bNoCollidePlayer;
+		bool bBoxTrace;
+		bool bBoxTraceSymmetrical;
+		bool bBoxTraceAgainstPlayersAI;
+		char unknown1115[0x3];
+		std::int32_t boxTraceSize;
+		bool bAuxiliaryTrace;
+		char unknown111D[0x3];
+		float auxiliaryTraceRadius;
+		std::int32_t auxiliaryTraceCount;
 		bool rotate;
 		bool keepRolling;
 		bool holdButtonToThrow;
@@ -4285,36 +5259,74 @@ namespace zonetool::t7
 		char unknown112D[0x3];
 		float lowAmmoWarningThreshold;
 		bool bDisallowAtMatchStart;
-		char unknown1135[0x13];
+		bool projPassThroughActorsAndPlayers;
+		bool overheatDial;
+		bool projImpales;
+		float impaleImpactDecel;
+		float impaleImpactDecelTime;
+		std::int32_t splitProjectileCount;
+		float splitProjectileAngle;
 		const char* splitWeapon;
 		char unknown1150[0x4];
-		int meleeChargeRange;
-		char unknown1158[0x11];
+		float meleeChargeRange;
+		float meleeLungeRange;
+		float meleeChargeMinRange;
+		float chainMeleeRange;
+		float meleeAssassinationStateFOV;
+		bool isNotDroppable;
 		bool useAsMelee;
-		char unknown116A[0x2A];
+		bool useAsMeleeLunge;
+		bool useAsMeleePowerLoop;
+		bool meleeJuke;
+		bool MeleeCanAssassinate;
+		bool meleeWithLeftHand;
+		bool meleeServerResponse;
+		bool disallowMeleeChargeOnPowerMelee;
+		bool disallowMeleeChargeInAir;
+		char unknown1172[0x2];
+		std::int32_t powerLevel;
+		bool noholddelayallowed;
+		bool disallowUseAsOffhandMelee;
+		bool cycleMeleeChargeAnims;
+		char unknown117B[0x1];
+		std::int32_t meleeMaxChainKills;
+		std::int32_t meleeJukeTime;
+		std::int32_t meleeJukeAccelTime;
+		std::int32_t meleeJukeDecelTime;
+		float meleeJukeSpeed;
+		bool meleeJukeIgnoreActors;
+		bool meleeJukeGroundOnly;
+		bool meleeAmmoJukeOnly;
+		bool nopostjukemelee;
 		bool isCameraSensor;
 		bool isLaserSensor;
 		bool isHoldUseGrenade;
 		char unknown1197[0x1];
-		char* parallelBounce;
-		char* perpendicularBounce;
-		char unknown11A8[0x10];
+		char* unknown1198;
+		char* unknown11A0;
+		bool perpendicularBounceUpOnly;
+		char unknown11A9[0x3];
+		float bounceRandomness;
+		bool stopTrailWhenStationary;
+		char unknown11B1[0x7];
 		FxEffectDef* projTrailEffect;
-		int guidedMissileType;
-		char unknown11C4[0x4];
+		std::int32_t guidedMissileType;
+		std::int32_t lockonType;
 		float maxSteeringAccel;
-		char unknown11CC[0x4];
-		int projIgnitionDelay;
+		float maxTurnDegreesPerSecond;
+		std::int32_t projIgnitionDelay;
 		char unknown11D4[0x4];
 		FxEffectDef* projIgnitionEffect;
 		const char* projIgnitionSound;
-		char unknown11E8[0x8];
+		std::int32_t projectileRepulsedSpeed;
+		char unknown11EC[0x4];
 		const char* projtileRepulsedSound;
-		char unknown11F8[0x4];
+		bool adsProneMove;
+		char unknown11F9[0x3];
 		float adsAimPitch;
 		float adsCrosshairInFrac;
 		float adsCrosshairOutFrac;
-		int adsGunKickReducedKickBullets;
+		std::int32_t adsGunKickReducedKickBullets;
 		float adsGunKickReducedKickPercent;
 		float adsGunKickPitchMin;
 		float adsGunKickPitchMax;
@@ -4334,8 +5346,11 @@ namespace zonetool::t7
 		float adsRecoilReturnRate;
 		char unknown1250[0x8];
 		float adsSpread;
-		char unknown125C[0xC];
-		int hipGunKickReducedKickBullets;
+		float adsScopeBlurAmount;
+		float adsScopeBlurStart;
+		bool adsSwayViewInsteadOfGun;
+		char unknown1265[0x3];
+		std::int32_t hipGunKickReducedKickBullets;
 		float hipGunKickReducedKickPercent;
 		float hipGunKickPitchMin;
 		float hipGunKickPitchMax;
@@ -4362,13 +5377,14 @@ namespace zonetool::t7
 		float maxDist;
 		const char* aiVsAiAccuracyGraph;
 		const char* aiVsPlayerAccuracyGraph;
-		char* accuracyGraphKnots0;
-		char* accuracyGraphKnots1;
-		char* originalAccuracyGraphKnots0;
-		char* originalAccuracyGraphKnots1;
-		std::uint32_t accuracyGraphKnotCount0;
-		std::uint32_t accuracyGraphKnotCount1;
-		char unknown1308[0xC];
+		char* unknown12E0;
+		char* unknown12E8;
+		char* unknown12F0;
+		char* unknown12F8;
+		std::uint32_t unknown1300Count;
+		std::uint32_t unknown1304Count;
+		char unknown1308[0x8];
+		std::int32_t adsReloadTransTime;
 		float leftArc;
 		float rightArc;
 		float topArc;
@@ -4376,24 +5392,35 @@ namespace zonetool::t7
 		float accuracy;
 		float aiSpread;
 		float playerSpread;
-		char unknown1330[0x18];
+		float turretRotateRate;
+		float minVertTurnSpeed;
+		float minHorTurnSpeed;
+		float maxVertTurnSpeed;
+		float maxHorTurnSpeed;
+		char unknown1344[0x4];
 		const char* useHintString;
 		const char* dropHintString;
 		char unknown1358[0x8];
 		float horizViewJitter;
 		float vertViewJitter;
 		float cameraShakeScale;
-		float cameraShakeDuration;
-		float cameraShakeRadius;
+		std::int32_t cameraShakeDuration;
+		std::int32_t cameraShakeRadius;
 		float explosionCameraShakeScale;
-		float explosionCameraShakeDuration;
-		float explosionCameraShakeRadius;
+		std::int32_t explosionCameraShakeDuration;
+		std::int32_t explosionCameraShakeRadius;
 		const char* script;
 		float destabilizationRateTime;
 		float destabilizationCurvatureMax;
-		int destabilizeDistance;
-		char unknown1394[0x1C];
-		char* locationDamageMultipliers;
+		std::int32_t destabilizeDistance;
+		float robotechMaxPitch;
+		float robotechMaxYaw;
+		float robotechFrequency;
+		float robotechVariancePitch;
+		float robotechVarianceYaw;
+		float robotechVarianceFrequency;
+		char unknown13AC[0x4];
+		char* unknown13B0;
 		RumbleInfo* fireRumble;
 		RumbleInfo* fireDelayRumble;
 		RumbleInfo* meleeImpactRumble;
@@ -4411,7 +5438,7 @@ namespace zonetool::t7
 		char unknown1420[0x8];
 		float scanSpeed;
 		float scanAccel;
-		int scanPauseTime;
+		std::int32_t scanPauseTime;
 		char unknown1434[0x4];
 		FlameTable* flameTableFirstPerson;
 		FlameTable* flameTableThirdPerson;
@@ -4421,20 +5448,25 @@ namespace zonetool::t7
 		BeamDef* flameBeamThirdPersonUnderWater;
 		FxEffectDef* tagFx_preparationEffect;
 		FxEffectDef* tagFlash_preparationEffect;
-		FxEffectDef* underwaterExplosionSurfaceFX0;
-		FxEffectDef* underwaterExplosionSurfaceFX1;
-		FxEffectDef* underwaterExplosionSurfaceFX2;
-		char unknown1490[0x14];
+		FxEffectDef* underwaterExplosionSurfaceFX0[3];
+		std::int32_t underwaterExplosionSurfaceFXDepth0;
+		std::int32_t underwaterExplosionSurfaceFXDepth1;
+		float waterSwellRadius;
+		float waterSwellForceScale;
+		float waterSwellMaxDepth;
 		bool doGibbing;
-		char unknown14A5[0x3];
-		int damageType;
+		bool doGibbingOnMelee;
+		bool doAnnihilate;
+		bool doBlowback;
+		std::int32_t damageType;
 		float maxGibDistance;
-		char unknown14B0[0x8];
-		int altScopeADSTransInTime;
-		int altScopeADSTransOutTime;
-		char unknown14C0[0x4];
-		int introFireTime;
-		int introFireLength;
+		float gibChance;
+		float gibChanceMultiple;
+		float altScopeADSTransInTime;
+		float altScopeADSTransOutTime;
+		std::int32_t deathCamTime;
+		std::int32_t introFireTime;
+		std::int32_t introFireLength;
 		char unknown14CC[0x4];
 		FxEffectDef* meleeSwipeEffect;
 		FxEffectDef* meleePowerEffect;
@@ -4446,31 +5478,56 @@ namespace zonetool::t7
 		const char* throwBackType;
 		WeaponCamo* camo;
 		FxEffectDef* movementDirectionFinalImpactEffect;
-		FxImpactTable* normalImpactsFxTable;
-		FxImpactTable* exitImpactsFxTable;
-		FxImpactTable* bounceImpactsFXTable;
-		FxImpactTable* dudImpactsFXTable;
+		ImpactFx* normalImpactsFXTable;
+		ImpactFx* exitImpactsFxTable;
+		ImpactFx* bounceImpactsFXTable;
+		ImpactFx* dudImpactsFXTable;
 		SoundsImpactTable* normalImpactsSoundsTable;
 		SoundsImpactTable* exitImpactsSoundsTable;
 		SoundsImpactTable* bounceImpactsSoundsTable;
 		SoundsImpactTable* dudImpactsSoundsTable;
-		char unknown1560[0x8];
+		bool doNotReflectImpactFX;
+		char unknown1561[0x3];
+		std::int32_t maxInstancesAllowed;
 		const char* hackerTriggerOriginTag;
-		char unknown1570[0x8];
+		float vehicleProjectileDamageScalar;
+		float vehicleProjectileSplashDamageScalar;
 		ScriptBundle* aiTurretAnims;
 		ScriptBundle* playerTurretAnims;
 		const char* spawnInfluencer;
-		char unknown1590[0x24];
+		bool noHitMarker;
+		char unknown1591[0x3];
+		bool specialPain;
+		char unknown1595[0x3];
+		bool decoy;
+		char unknown1599[0x3];
+		bool altOffhand;
+		char unknown159D[0x3];
+		bool dniweapon;
+		char unknown15A1[0x3];
+		bool bDynamicLadderSight;
+		char unknown15A5[0x3];
+		float fDynamicLadderSightDefaultOffset;
+		float fDynamicLadderSightADSDistanceFromCamera;
+		float fDynamicLadderSightMinPitchClamp;
 		float customFloat0;
 		float customFloat1;
 		float customFloat2;
-		char unknown15C0[0xC];
+		float customFloat3;
+		float customFloat4;
+		float customFloat5;
 		bool customBool0;
 		char unknown15CD[0x3];
 		bool customBool1;
 		char unknown15D1[0x3];
 		bool customBool2;
-		char unknown15D5[0x13];
+		char unknown15D5[0x3];
+		bool customBool3;
+		char unknown15D9[0x3];
+		bool customBool4;
+		char unknown15DD[0x3];
+		bool customBool5;
+		char unknown15E1[0x7];
 		ScriptBundle* killcambundle;
 	};
 
@@ -4478,38 +5535,47 @@ namespace zonetool::t7
 	{
 		const char* name;
 		const char* baseName;
-		char unknown10[0x8];
+		std::int32_t sessionMode;
 		WeaponDef* weapDef;
 		const char* displayName;
 		const char* altWeapon;
 		const char* attachmentUnique;
 		WeaponAttachment** attachments;
 		WeaponAttachmentUnique** attachmentUniques;
-		const char** szXAnims;
+		const char** anims;
 		scr_string_t* hideTags;
-		XModel** attachViewModel;
-		XModel** attachWorldModel;
-		const char** attachViewModelTag;
-		const char** attachWorldModelTag;
-		float attachViewModelOffset[5][3];
-		float attachWorldModelOffset[5][3];
-		float attachViewModelRotation[5][3];
-		float attachWorldModelRotation[5][3];
-		float stowedModelOffsets[3];
-		float stowedModelRotation[3];
+		XModel** attachViewModels;
+		XModel** attachWorldModels;
+		const char** attachViewModelTags;
+		const char** attachWorldModelTags;
+		float attachViewModelOrigins[5][3];
+		float attachWorldModelOrigins[5][3];
+		float attachViewModelAngles[5][3];
+		float attachWorldModelAngles[5][3];
+		float stowedModelOffsetsF;
+		float stowedModelOffsetsR;
+		float stowedModelOffsetsU;
+		float stowedModelOffsetsPitch;
+		float stowedModelOffsetsYaw;
+		float stowedModelOffsetsRoll;
 		char unknown180[0x10];
 		bool ignoreAttachments;
 		char unknown191[0x3];
-		int clipSize;
-		int reloadTime;
-		int reloadEmptyTime;
-		int reloadQuickTime;
-		int reloadQuickEmptyTime;
-		char unknown1A8[0x10];
-		int adsTransInTime;
-		int adsTransOutTime;
-		int altRaiseTime;
-		char unknown1C4[0xC];
+		std::int32_t clipSize;
+		std::int32_t reloadTime;
+		std::int32_t reloadEmptyTime;
+		std::int32_t reloadQuickTime;
+		std::int32_t reloadQuickEmptyTime;
+		std::int32_t reloadSpecialComboTime;
+		std::int32_t reloadSpecialComboEmptyTime;
+		std::int32_t reloadSpecialComboQuickTime;
+		std::int32_t reloadSpecialComboQuickEmptyTime;
+		std::int32_t adsTransInTime;
+		std::int32_t adsTransOutTime;
+		std::int32_t altRaiseTime;
+		std::int32_t adsAltRaiseTime;
+		std::int32_t meleeAssassinationStateTimeTransInTime;
+		std::int32_t meleeAssassinationStateTimeTransOutTime;
 		const char* ammoDisplayName;
 		const char* ammoName;
 		char unknown1E0[0x8];
@@ -4518,23 +5584,33 @@ namespace zonetool::t7
 		float aimAssistRangeAds;
 		float adsSwayHorizScale;
 		float adsSwayVertScale;
-		char unknown200[0x8];
+		float kickAlignedInputScalar;
+		float kickOpposedInputScalar;
 		float adsViewKickCenterSpeed;
 		float hipViewKickCenterSpeed;
-		char unknown210[0x1C];
-		float adsFocalLength1;
-		float adsFStop1;
-		float adsFocalLength2;
-		float adsFStop2;
-		float adsFocalLength3;
-		float adsFStop3;
+		float adsFlinchScalar;
+		float adsFiringFlinchScalar;
+		float adsTurnRateScalar;
+		float adsWallRunBobScalar;
+		float adsAdditiveFallScalar;
+		float adsAdditiveJumpScalar;
+		float adsAdditiveJumpLandScalar;
+		float adsZoom1_focalLength;
+		float adsZoom1_fStop;
+		float adsZoom2_focalLength;
+		float adsZoom2_fStop;
+		float adsZoom3_focalLength;
+		float adsZoom3_fStop;
 		float adsZoomFov1;
 		float adsZoomFov2;
 		float adsZoomFov3;
 		float adsZoomInFrac;
 		float adsZoomOutFrac;
 		float adsOverlayAlphaScale;
-		char unknown25C[0x10];
+		float adsTransInRate;
+		float adsTransOutRate;
+		float unknown264;
+		float unknown268;
 		bool silenced;
 		bool dualMag;
 		bool infrared;
@@ -4545,18 +5621,32 @@ namespace zonetool::t7
 		GfxImage* adsOverlayShader;
 		GfxImage* adsOverlayShaderLowRes;
 		GfxImage* dpadIcon;
-		int dpadIconRatio;
+		std::int32_t dpadIconRatio;
 		bool noAmmoOnDpadIcon;
 		char unknown2A5[0x3];
-		float ikLeftHandIdlePos[3];
-		float ikLeftHandOffset[3];
-		float ikLeftHandRotation[3];
+		float ikLeftHandIdlePosF;
+		float ikLeftHandIdlePosR;
+		float ikLeftHandIdlePosU;
+		float ikLeftHandOffsetF;
+		float ikLeftHandOffsetR;
+		float ikLeftHandOffsetU;
+		float ikLeftHandRotationP;
+		float ikLeftHandRotationY;
+		float ikLeftHandRotationR;
 		bool usingLeftHandProneIK;
 		char unknown2CD[0x3];
-		float ikLeftHandProneOffset[3];
-		float ikLeftHandProneRotation[3];
-		float ikLeftHandUiViewerOffset[3];
-		float ikLeftHandUiViewerRotation[3];
+		float ikLeftHandProneOffsetF;
+		float ikLeftHandProneOffsetR;
+		float ikLeftHandProneOffsetU;
+		float ikLeftHandProneRotationP;
+		float ikLeftHandProneRotationY;
+		float ikLeftHandProneRotationR;
+		float ikLeftHandUiViewerOffsetF;
+		float ikLeftHandUiViewerOffsetR;
+		float ikLeftHandUiViewerOffsetU;
+		float ikLeftHandUiViewerRotationP;
+		float ikLeftHandUiViewerRotationY;
+		float ikLeftHandUiViewerRotationR;
 	};
 
 
@@ -4575,6 +5665,20 @@ namespace zonetool::t7
 		int nameHash;
 		int triggerCount;
 		ComLightTriggerData* triggerData;
+	};
+
+	enum surface_flags : std::uint32_t
+	{
+		SURF_LADDER = 0x8000000,
+	};
+
+	enum contents_flags : std::uint32_t
+	{
+		CONTENTS_SOLID = 0x1,
+		CONTENTS_GLASS = 0x10,
+		CONTENTS_MISSILE_CLIP = 0x80,
+		CONTENTS_BULLET_CLIP = 0x2000,
+		CONTENTS_PLAYER_MASK = 0x2818011,
 	};
 
 	enum LightType : __int32
@@ -4676,17 +5780,18 @@ namespace zonetool::t7
 		vec3_t mAxisFromFx[3];
 	};
 
-	struct LightDescription
-	{
-		const char* name;
-		GfxConfig_Light config;
-		char unknown238[8];
-	};
 
 	struct ComPrimaryLight
 	{
 		GfxConfig_Light config;
 		int cookieIndex;
+	};
+
+	struct LightDescription
+	{
+		const char* name;
+		ComPrimaryLight light;
+		char unknown23C[4];
 	};
 
 	struct ComProbeTriggerData
@@ -5043,6 +6148,7 @@ namespace zonetool::t7
 		float penumbra_inches;
 		char skyboxmodel[64];
 		bool shadow;
+		byte unknown61;
 		float evcmp;
 		float evmin;
 		float evmax;
@@ -5367,10 +6473,9 @@ namespace zonetool::t7
 		float weatherYaw;
 		float weatherPitch2;
 		float weatherYaw2;
-		float weatherTiling;
+		float weatherTiling; // sub_141CF0060
 		vec3_t weatherTint;
 		vec3_t weatherTint2;
-		char __pad0[4];
 		GfxImage* weatherGlossMap;
 		GfxImage* weatherColorMap;
 		GfxImage* weatherNormalMap;
@@ -5413,9 +6518,9 @@ namespace zonetool::t7
 		vec4_t extra;
 	};
 
-	enum GfxStaticModelFlags : uint16_t
+	enum GfxStaticModelFlags : std::uint16_t
 	{
-		STATIC_MODEL_CASTS_NO_SHADOW = 0x1,
+		STATIC_MODEL_NO_SHADOW = 0x1, // sub_141C80B10, sub_141C96B70
 	};
 
 	struct GfxStaticModelDrawInst
@@ -5455,9 +6560,9 @@ namespace zonetool::t7
 		int baseIndex;
 	};
 
-	enum GfxSurfaceFlags : byte
+	enum
 	{
-		SURFACE_CASTS_SHADOW = 0x1,
+		MAX_DECAL_SORT = 63, // drawn first (sub_141CA0360)
 	};
 
 	struct GfxSurface
@@ -5596,7 +6701,7 @@ namespace zonetool::t7
 		float fogTransitionTime;
 		uint32_t controlEx;
 		uint lightingStateMask;
-		char __pad0[4];
+		uint unknown2C;
 		GfxConfig_FogBank bank[4];
 	};
 
@@ -5709,45 +6814,47 @@ namespace zonetool::t7
 		uint16_t numOmniShadowSlices;
 	};
 
-	struct SAnimUnknown10
+	struct GfxSiegeAnimCompressed
 	{
-		char* unknown0;
-		std::uint16_t* unknown8;
-		std::uint16_t* unknown10;
-		char* unknown18;
-		char* unknown20;
-		char* unknown28;
-		std::uint32_t unknown0Count;
-		std::uint32_t unknown8Count;
-		std::uint32_t unknown10Count;
+		char* parts;
+		std::uint16_t* rotationTimes;
+		std::uint16_t* translationTimes;
+		char* rotationKeys;
+		char* translationKeys;
+		char* pivots;
+		std::uint32_t partCount;
+		std::uint32_t rotationKeyCount;
+		std::uint32_t translationKeyCount;
 		char unknown3C[4];
 	};
 
-	struct SAnimUnknown8
+	struct GfxSiegeAnimUncompressed // pivots, then a row of rotations and a row of translations for each frame
 	{
 		StreamWrappedBuffer stream;
-		char unknown40[0x18];
-		std::uint32_t pivotRowSize;
-		std::uint32_t rotationRowSize;
-		std::uint32_t translationRowSize;
-		std::uint32_t pivotOffset; // float4 of each bone
-		std::uint32_t rotationOffset; // half4 of each bone and frame, turns around the pivot
-		std::uint32_t translationOffset; // half4 of each bone and frame
-		std::uint32_t boneCount;
+		void* views[3];
+		std::uint32_t pivotPitch;
+		std::uint32_t rotationPitch;
+		std::uint32_t translationPitch;
+		std::uint32_t pivotOffset;
+		std::uint32_t rotationOffset;
+		std::uint32_t translationOffset;
+		std::uint32_t partCount;
 		std::uint32_t frameCount;
 		std::uint32_t dataSize;
-		std::uint32_t rotationFormat; // DXGI
+		std::uint32_t rotationFormat;
 		std::uint32_t translationFormat;
 		std::uint32_t unknown84;
 	};
 
-	struct SAnimUnknown18
+	struct GfxSiegeAnimShot
 	{
-		char unknown0[8];
+		std::uint16_t startFrame;
+		std::uint16_t endFrame;
+		std::uint32_t unknown4;
 		scr_string_t name;
 	};
 
-	struct SAnimUnknown20
+	struct GfxSiegeAnimEvent
 	{
 		char unknown0[0x10];
 		scr_string_t unknown10[3];
@@ -5756,20 +6863,23 @@ namespace zonetool::t7
 	struct SAnim
 	{
 		const char* name;
-		SAnimUnknown8* frames;
-		SAnimUnknown10* unknown10;
-		SAnimUnknown18* unknown18;
-		SAnimUnknown20* unknown20;
-		vec3_t mins;
-		vec3_t maxs;
-		char unknown40[0x14];
-		std::uint32_t unknown28Count;
-		char unknown58[8];
+		GfxSiegeAnimUncompressed* uncompressed;
+		GfxSiegeAnimCompressed* compressed;
+		GfxSiegeAnimShot* shots;
+		GfxSiegeAnimEvent* events;
+		float mins[3];
+		float maxs[3];
+		float center[3];
+		float radiusSquared;
+		std::uint32_t unknown50;
+		std::uint32_t partCount;
+		std::uint32_t frameCount;
+		float rate;
 		scr_string_t unknown60;
-		char unknown64[2];
-		std::uint16_t unknown18Count;
+		std::uint16_t flags;
+		std::uint16_t shotCount;
 		char unknown68[4];
-		std::uint16_t unknown20Count;
+		std::uint16_t eventCount;
 		char unknown6E[2];
 	};
 
@@ -5946,20 +7056,18 @@ namespace zonetool::t7
 		XAsset* assets;
 	};
 
+	static_assert(sizeof(SndAssetBankHeader) == 0x2A8);
+	static_assert(sizeof(SndAssetBankEntry) == 0x24);
 	static_assert(sizeof(KeyValuePair) == 0x10);
 	static_assert(sizeof(KeyValuePairs) == 0x18);
 	static_assert(sizeof(LocalizeEntry) == 0x10);
 	static_assert(sizeof(RawFile) == 0x18);
 	static_assert(sizeof(ScriptParseTree) == 0x18);
-	static_assert(sizeof(SndAssetBankHeader) == 0x248);
-	static_assert(sizeof(SndAssetBankEntry) == 0x24);
 	static_assert(sizeof(BGCacheInfo) == 0x84);
 	static_assert(sizeof(BGCache) == 0x18);
 	static_assert(sizeof(SndAlias) == 0xD8);
 	static_assert(sizeof(SndAliasList) == 0x28);
 	static_assert(sizeof(SndBankUnknown50) == 0x88);
-	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
-	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndBankUnknownGroup) == 0x180);
 	static_assert(sizeof(SndBankUnknownSet) == 0x50);
 	static_assert(offsetof(SndBank, unknown220A8) == 0x220A8);
@@ -6191,29 +7299,20 @@ namespace zonetool::t7
 	struct TracerDef
 	{
 		const char* name;
-		int type; // 1: a beam that fades
-		char unknownC[0x4];
+		std::int32_t type;
 		Material* material;
-		int drawInterval;
+		std::int32_t drawInterval;
 		float speed;
 		float beamLength;
 		float beamWidth;
 		float screwRadius;
 		float screwDist;
-		float fadeTime; // 0x142470AC4
-		float fadeScale; // of the width at the end
+		float fadeTime;
+		float fadeScale;
 		float texRepeatRate;
-		int unknown3C;
-		float unknown40;
+		std::int32_t curvePoints;
+		float curveRadius;
 		float colors[5][4];
-		char unknown94[0x4];
-	};
-
-	enum WeaponCamoFlags
-	{
-		WEAPON_CAMO_BASE_NORMAL = 0x2,
-		WEAPON_CAMO_BASE_OCCLUSION = 0x4,
-		WEAPON_CAMO_BASE_GLOSS = 0x8,
 	};
 
 	struct WeaponCamoBaseMaterial
@@ -6222,21 +7321,27 @@ namespace zonetool::t7
 		GfxImage* image;
 	};
 
+	enum WeaponCamoFlags : std::uint32_t
+	{
+		WEAPON_CAMO_USE_NORMAL_MAP = 0x2,
+		WEAPON_CAMO_USE_GLOSS_MAP = 0x8,
+	};
+
 	struct WeaponCamoMaterial
 	{
-		int flags;
-		char unknown4[0x4];
+		std::uint32_t flags;
+		char unknown4[4];
 		Material* material;
-		float offset[2];
+		float translation[2];
 		float scale[2];
 		float rotation;
-		float normalBlend;
-		float glossBlend;
-		float unknown2C;
-		GfxImage* image;
-		float detailStrength;
-		float detailScale[2];
-		float unknown44;
+		float normalMapBlend;
+		float glossMapBlend;
+		char unknown2C[4];
+		GfxImage* detailNormalMap;
+		float detailNormalHeight;
+		float detailNormalScale[2];
+		char unknown44[4];
 	};
 
 	struct WeaponCamoMaterialSet
@@ -6244,7 +7349,8 @@ namespace zonetool::t7
 		std::uint16_t baseMaterialCount;
 		char unknown2[6];
 		WeaponCamoBaseMaterial* baseMaterials;
-		char unknown10[8];
+		std::uint32_t materialCount;
+		char unknown14[4];
 		WeaponCamoMaterial materials[3];
 		char unknownF0[0x48];
 	};
@@ -6298,9 +7404,9 @@ namespace zonetool::t7
 	{
 		const char* name;
 		Material* material;
-		char unknown10[0x28];
+		float beam[10];
 		FxEffectDef* effect;
-		char unknown40[0x30];
+		float dot[12];
 	};
 
 	struct PlayerFx
@@ -6670,52 +7776,64 @@ namespace zonetool::t7
 
 	struct SndVolumeGroup
 	{
-		char name[64];
-		char parent[64];
-		std::uint32_t id;
-		std::uint32_t parentIndex;
-		char unknown88[4];
-		float levels[4];
+		char name[0x40];
+		char unknown40[0x5C];
 	};
 
 	struct SndCurve
 	{
-		char name[64];
-		std::uint32_t id;
-		float points[8][2];
+		char name[0x40];
+		char unknown40[0x44];
 	};
 
 	struct SndPan
 	{
 		char name[0x40];
+		char unknown40[0x20];
+	};
+
+	struct SndDuckGroup
+	{
+		char name[0x40];
 		std::uint32_t id;
-		float front;
-		float back;
-		float surround;
-		float center;
-		float lfe;
-		float left;
-		float right;
-	}; static_assert(sizeof(SndPan) == 0x60);
+	};
+
+	assert_sizeof(SndVolumeGroup, 0x9C);
+	assert_sizeof(SndCurve, 0x84);
+	assert_sizeof(SndPan, 0x60);
+	assert_sizeof(SndDuckGroup, 0x44);
+
+	struct SndContext
+	{
+		char name[0x40];
+		std::uint32_t id;
+		char unknown44[4];
+		char values[16][0x40];
+		std::uint32_t valueIds[16];
+		std::uint32_t valueCount;
+		char unknown48C[0xC];
+	};
+
+	assert_sizeof(SndContext, 0x498);
 
 	struct SndDriverGlobals
 	{
 		const char* name;
-		std::uint32_t volumeGroupCount;
+		std::uint32_t groupCount;
 		char unknownC[4];
-		SndVolumeGroup* volumeGroups;
+		SndVolumeGroup* groups;
 		std::uint32_t curveCount;
 		char unknown1C[4];
 		SndCurve* curves;
 		std::uint32_t panCount;
 		char unknown2C[4];
 		SndPan* pans;
-		std::uint32_t unknown40Count;
+		std::uint32_t duckGroupCount;
 		char unknown3C[4];
-		std::uint8_t* unknown40;
-		std::uint32_t unknown50Count;
+		SndDuckGroup* duckGroups;
+		std::uint32_t contextCount;
 		char unknown4C[4];
-		std::uint8_t* unknown50;
+		SndContext* contexts;
 		std::uint32_t unknown60Count;
 		char unknown5C[4];
 		std::uint8_t* unknown60;
@@ -6756,8 +7874,6 @@ namespace zonetool::t7
 	static_assert(sizeof(SndVolumeGroup) == 0x9C);
 	static_assert(sizeof(SndCurve) == 0x84);
 	static_assert(sizeof(SndReverb) == 0xA0);
-	static_assert(offsetof(SndAmbientRoom, loopId) == 0x11C);
-	static_assert(sizeof(SndAmbientRoom) == 0x184);
 	static_assert(sizeof(SndDriverGlobals) == 0x78);
 	static_assert(offsetof(ComputeShaderStage, args) == 0x28);
 	static_assert(sizeof(ComputeShaderStage) == 0x38);
@@ -6856,12 +7972,18 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxLightDef) == 0x28);
 	static_assert(sizeof(GfxDynamicBuffer) == 0x38);
 	static_assert(offsetof(NewLensflareElement, scaleType) == 0xA8);
-	static_assert(offsetof(NewLensflareElement, scaleX) == 0xE0);
+	static_assert(offsetof(NewLensflareElement, colorGradient) == 0x100);
 	static_assert(offsetof(NewLensflareElement, color) == 0x144);
 	static_assert(offsetof(NewLensflareElement, distancePower) == 0x168);
 	static_assert(offsetof(NewLensflareElement, buffer) == 0x1A8);
 	static_assert(sizeof(NewLensflareElement) == 0x1F0);
-	static_assert(offsetof(NewLensflareDef, buffer58) == 0x58);
+	static_assert(offsetof(NewLensflareElement, offset) == 0x6C);
+	static_assert(offsetof(NewLensflareElement, size) == 0xE0);
+	static_assert(offsetof(NewLensflareElement, intensity) == 0x134);
+	static_assert(offsetof(NewLensflareElement, color) == 0x144);
+	static_assert(sizeof(NewLensflareLook) == 0xD0);
+	static_assert(sizeof(NewLensflareQuad) == 0x40);
+	static_assert(offsetof(NewLensflareDef, lookBuffer) == 0x58);
 	static_assert(offsetof(NewLensflareDef, image) == 0x98);
 	static_assert(sizeof(NewLensflareDef) == 0xA8);
 	static_assert(sizeof(FxElemVisuals) == 0x40);
@@ -6896,14 +8018,13 @@ namespace zonetool::t7
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
 	static_assert(sizeof(GlassDef) == 0x68);
-	static_assert(offsetof(Glass, vertCount) == 0x41);
-	static_assert(offsetof(Glass, axis) == 0x50);
+	static_assert(offsetof(Glass, outlineCount) == 0x41);
 	static_assert(sizeof(Glass) == 0x88);
 	static_assert(sizeof(Glasses) == 0x58);
 	static_assert(offsetof(DestructibleStage, breakEffect) == 0x30);
 	static_assert(sizeof(DestructibleStage) == 0x78);
 	static_assert(offsetof(DestructiblePiece, physConstraints) == 0x368);
-	static_assert(offsetof(DestructiblePiece, unknown390) == 0x390);
+	static_assert(offsetof(DestructiblePiece, label) == 0x390);
 	static_assert(sizeof(DestructiblePiece) == 0x3C8);
 	static_assert(sizeof(DestructibleDef) == 0x30);
 	static_assert(sizeof(XModelAlias) == 0x198);
@@ -6937,6 +8058,17 @@ namespace zonetool::t7
 	static_assert(sizeof(CosmeticVariant) == 0xE0);
 	static_assert(sizeof(AttachmentCosmeticVariant) == 0x18);
 	static_assert(sizeof(NavMeshData) == 0x68);
+	static_assert(sizeof(hkcdStaticTreeStorage6) == 0x30);
+	static_assert(sizeof(hkaiNavMesh) == 0xB0);
+	static_assert(sizeof(hkaiDirectedGraphExplicitCost) == 0x78);
+	static_assert(offsetof(hkaiNavMeshGenerationSettings, simplificationSettings) == 0x150);
+	static_assert(offsetof(hkaiNavMeshGenerationSettings, overrideSettings) == 0x208);
+	static_assert(sizeof(hkaiNavMeshGenerationSettings) == 0x220);
+	static_assert(offsetof(hkaiNavVolumeGenerationSettings, chunkDomainCallback) == 0x70);
+	static_assert(offsetof(hkaiNavVolumeGenerationSettings, minRegionVolume) == 0xA4);
+	static_assert(sizeof(hkaiNavVolumeGenerationSettings) == 0x110);
+	static_assert(sizeof(hkaiNavVolumeCell) == 0x18);
+	static_assert(sizeof(hkaiNavVolume) == 0xC0);
 	static_assert(sizeof(NavVolume) == 0x48);
 	static_assert(sizeof(SharedWeaponSounds) == 0xF0);
 	static_assert(sizeof(ComPrimaryLight) == 0x234);
@@ -7009,8 +8141,8 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxInteractiveWaveWaterEntry30) == 0x30);
 	static_assert(sizeof(GfxInteractiveWaveWaterData) == 0x88);
 	static_assert(sizeof(GfxInteractiveWaveWater) == 0xC0);
-	static_assert(sizeof(SAnimUnknown10) == 0x40);
-	static_assert(sizeof(SAnimUnknown8) == 0x88);
+	static_assert(sizeof(GfxSiegeAnimCompressed) == 0x40);
+	static_assert(sizeof(GfxSiegeAnimUncompressed) == 0x88);
 	static_assert(sizeof(SAnim) == 0x70);
 	static_assert(offsetof(GfxWorld, streamInfo) == 0x20);
 	static_assert(offsetof(GfxWorld, coronas) == 0xE0);

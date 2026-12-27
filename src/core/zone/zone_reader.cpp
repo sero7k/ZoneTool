@@ -506,6 +506,11 @@ namespace zonetool
 		return this->inserted_.contains(data);
 	}
 
+	const std::unordered_set<const void*>& zone_reader::inserted() const
+	{
+		return this->inserted_;
+	}
+
 	std::optional<zone_offset> zone_reader::find_offset(const void* pointer) const
 	{
 		const auto address = static_cast<const std::uint8_t*>(pointer);
@@ -584,7 +589,13 @@ namespace zonetool
 			this->string_positions_.push_back(this->current_block().position);
 		}
 
-		return static_cast<char*>(this->read_bytes(size));
+		const auto text = static_cast<char*>(this->read_bytes(size));
+		if (this->layout_.decrypt_string)
+		{
+			this->layout_.decrypt_string(text, size - 1);
+		}
+
+		return text;
 	}
 
 	std::uint32_t zone_reader::map_script_string(const std::uint32_t index) const

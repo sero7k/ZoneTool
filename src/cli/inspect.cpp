@@ -86,7 +86,7 @@ namespace zonetool::cli
 				std::cout << std::format("block {}:        0x{:X}\n", block, file.block_sizes[block]);
 			}
 
-			if (summary.container == xfile::container::t9 || summary.container == xfile::container::t7)
+			if (summary.container == xfile::container::t9 || summary.container == xfile::container::t7 || summary.container == xfile::container::t8)
 			{
 				std::cout << std::format("data sha1:      {}\n", utils::cryptography::sha1::compute(file.payload, true));
 				return;

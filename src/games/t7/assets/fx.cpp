@@ -138,15 +138,15 @@ namespace zonetool::t7
 		}
 
 		reader.push_stream(XFILE_BLOCK_PHYSICAL);
-		reader.read_stream(asset->unknown10, 3, 0xD0, asset->elementCount);
+		reader.read_stream(asset->looks, 3, sizeof(NewLensflareLook), asset->elementCount);
 		reader.pop_stream();
 
 		reader.push_stream(XFILE_BLOCK_PHYSICAL);
-		reader.read_stream(asset->unknown18, 3, 0x40, asset->unknown18Count);
+		reader.read_stream(asset->quads, 3, sizeof(NewLensflareQuad), asset->quadCount);
 		reader.pop_stream();
 
-		read_dynamic_buffer(reader, &asset->buffer20);
-		read_dynamic_buffer(reader, &asset->buffer58);
+		read_dynamic_buffer(reader, &asset->quadBuffer);
+		read_dynamic_buffer(reader, &asset->lookBuffer);
 		reader.read_asset(ASSET_TYPE_IMAGE, asset->image);
 	}
 

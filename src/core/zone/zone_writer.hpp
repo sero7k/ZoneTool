@@ -70,6 +70,12 @@ namespace zonetool
 		}
 
 		template <typename T>
+		T* read_inline_array(T*& field, const std::size_t alignment, const std::size_t count = 1)
+		{
+			return static_cast<T*>(this->write_inline_array(field_address(field), alignment, sizeof(T) * count));
+		}
+
+		template <typename T>
 		T* read_aliased_array(T*& field, const std::size_t alignment, const std::size_t count = 1)
 		{
 			if (field && this->write_alias(field, field_address(field)))
@@ -199,6 +205,7 @@ namespace zonetool
 		void remember_slot(const void* data, void** field);
 
 		void* write_array(void** field, std::size_t alignment, std::size_t size);
+		void* write_inline_array(void** field, std::size_t alignment, std::size_t size);
 		void write_offset(void** field);
 		bool write_alias(const void* data, void** field);
 		void write_string(void** field);

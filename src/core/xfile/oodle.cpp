@@ -28,36 +28,52 @@ namespace zonetool::xfile::oodle
 		compress_function compress_ = nullptr;
 	}
 
+	namespace
+	{
+		std::filesystem::path get_exe_folder()
+		{
+			std::wstring path(MAX_PATH, L'\0');
+			path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+			return std::filesystem::path(path).parent_path();
+		}
+
+		bool load_library(const std::filesystem::path& folder)
+		{
+			for (const auto& entry : std::filesystem::directory_iterator(folder))
+			{
+				const auto name = entry.path().filename().string();
+				if (!name.starts_with("oo2core_") || !name.ends_with("_win64.dll"))
+				{
+					continue;
+				}
+
+				const auto library = LoadLibraryW(entry.path().wstring().data());
+				if (!library)
+				{
+					continue;
+				}
+
+				decompress_ = reinterpret_cast<decompress_function>(GetProcAddress(library, "OodleLZ_Decompress"));
+				compress_ = reinterpret_cast<compress_function>(GetProcAddress(library, "OodleLZ_Compress"));
+				if (decompress_ && compress_)
+				{
+					return true;
+				}
+			}
+
+			return false;
+		}
+	}
+
 	void load(const std::filesystem::path& game_folder)
 	{
-		if (decompress_)
+		if (decompress_ || load_library(game_folder) || load_library(get_exe_folder()))
 		{
 			return;
 		}
 
-		for (const auto& entry : std::filesystem::directory_iterator(game_folder))
-		{
-			const auto name = entry.path().filename().string();
-			if (!name.starts_with("oo2core_") || !name.ends_with("_win64.dll"))
-			{
-				continue;
-			}
-
-			const auto library = LoadLibraryW(entry.path().wstring().data());
-			if (!library)
-			{
-				continue;
-			}
-
-			decompress_ = reinterpret_cast<decompress_function>(GetProcAddress(library, "OodleLZ_Decompress"));
-			compress_ = reinterpret_cast<compress_function>(GetProcAddress(library, "OodleLZ_Compress"));
-			if (decompress_ && compress_)
-			{
-				return;
-			}
-		}
-
-		throw std::runtime_error(std::format("cannot find the Oodle library (oo2core_*_win64.dll) in {}", game_folder.string()));
+		throw std::runtime_error(std::format("cannot find the Oodle library (oo2core_*_win64.dll) in {} or next to zonetool.exe",
+			game_folder.string()));
 	}
 
 	void decompress(const std::string_view source, char* destination, const std::size_t size)

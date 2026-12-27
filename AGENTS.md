@@ -35,6 +35,7 @@ The `v2` branch is a standalone rewrite of x64-zt with the assistance of AI to h
 | `s1` | Advanced Warfare | `docs/S1_SUPPORT.md` |
 | `s2` | WWII | `docs/S2_SUPPORT.md`, `docs/IMPROVE_H1_S2.md` |
 | `s4` | Vanguard 1.14 | `docs/S4_SUPPORT.md`, `docs/S4_TO_IW8_LOCKIN.md` |
+| `t8` | Black Ops 4 (`inspect` works on the asset list; the asset readers are drafts from hint sources, none is verified) | none yet |
 | `sat` | Black Ops 7 (changelist 29269900) | `docs/SAT_LOCKIN.md` |
 | `t9` | Black Ops Cold War | `docs/T9_SUPPORT_AND_T9_IN_IW8.md` |
 
@@ -199,6 +200,11 @@ Without a command, `zonetool.exe` opens an interactive console that waits for in
 - Flag for `dumpzone` of H1: `-stream_images <file>` writes the loaded images that `<file>` names (one name on each line) as streamed images, with a full mip chain. Name only images that models use: the game streams by model and surface distance, and a 2D or effect image stays at its lowest level.
 - Flag for `dumpzone --target iw7` of IW8: `-lambert` converts materials to the stock lambert techsets. Without it, the converter uses the stock PBR techsets.
 - Flag for `dumpzone --target iw7` of T7: `-separate_static_models` keeps each static model and its collision separate. Use it when the IW7 zone is only a step to H1. IW7 cannot draw such a zone.
+- Flag for `dumpzone --target t7` of T9: `-display_name <name>` writes the localized map name (`<MAP>`, `<MAP>_CAPS` and the `MPUI_` forms). Without it, the map id is the name.
+- `-weapons <name>+<name>` for `dumpzone --target t7` of T9 adds the named weapons with their models, anims, sounds, attachments and camos to the map zone. BO3 has 36 free places for new attachments in a match, so guns with equal numbers share them.
+- `-voices` for `dumpzone --target t7` of T9 gives the nine BO3 specialists the voice lines of nine Cold War operators. It loads `en_core_common`.
+- `-attachments <name>+<name>` for T9 weapons to `t7` converts only the attachments of the named BO3 slots, for example `reflex+suppressed`. `-no_camos` leaves the camos out.
+- `-inspect` for T9 weapons to `t7` adds a weapon `<name>_inspect` for each gun. BO3 has no inspect state, so its raise animation is the T9 inspect animation.
 - Flag for `dumpzone --target h1` of IW7: `-h1_map_name <name>` names the converted map: its scripts, art files, sound table and CSV. Build the zone with that name. H1 loads `zone/<map>.ff` before `usermaps/<map>/<map>.ff`, so a map whose name exists in `zone/` needs a new name.
 - Flags for `dumpzone --target iw7` of T7: a map zone writes only the assets that the map uses. `-all_assets` writes all of them. `-iw7_map_name <name>` names the converted map. A `zm_<name>` map becomes `cp_<name>` and loads on top of `cp_zmb` through `<map>.base` in the usermap folder. `-map_script <file>` adds a GSC file with the events of one zombies map.
 - `dumpzone <map> --target h1` of T7 converts the whole map without an IW7 step: world, light, collision, entities, effects, sounds, scripts and the load screen zone. The converter joins the BO3 surface shader with the H1 light shader (`src/convert/t7_h1/assets/shader_join.cpp`). Give the MWR folder with `-target_path`. A zone without a world, and `dumpasset`, convert their own materials, models, anims and effects.
@@ -525,6 +531,7 @@ Clients and packages:
 | IW7 | iw7-mod does not load maps from `usermaps/`. Copy the zone to the `zone/` folder of the IW7 folder |
 | IW8 1.20 | The replay client (`mw120rproxy`) loads `mods/mw120r/maps/<id>/`: the five zones `<map>`, `techsets_<map>`, `eng_<map>`, `ww_<map>`, `srv_<map>` and `map.json`. Build the zones with `-uncompressed` |
 | S2 | S2x. Press PLAY first, then `map <name>`. Do not use `devmap` |
+| T7 | BOIII. `dumpzone <map> --target t7` writes `zone_source/<map>.csv` (the assets the map reaches, in writer order). Then `buildzone <map> -use_usermaps` from the dump folder writes `usermaps/<map>/zone/<map>.ff` and `.xpak`. Start a custom game and pick the map under CUSTOM MAPS |
 
 Map pieces. Check each one against a stock map of the target game:
 
@@ -886,7 +893,7 @@ Run these after a change to a reader, writer or the container code:
 | S2 | 268 of 268 | `common`, `mp_aachen_v2` |
 | S4 | 3746 of 3746 | `code_pre_gfx`, `mp_radar` |
 | SAT | 8383 of 8383 `mp_sat*` zones with the language zones. No full count: 136 of 407 types have no reader, and these zones do not hold them | `code_pre_gfx`, `mp_sat_sm_liminal`, `mp_sat_rm_nt2025`, `mp_sat_sm_abyss` and its `srv_`, `eng_` and `techsets_` zones |
-| T9 | No full count yet | none |
+| T9 | 372 of 372 (Battle.net install, read from CASC) | none |
 
 The total changes when the zone folder changes. A zone that passed before and fails now is a regression.
 

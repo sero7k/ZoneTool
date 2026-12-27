@@ -99,6 +99,23 @@ namespace zonetool::t9
 		}
 	}
 
+	namespace
+	{
+		void drop_second_uv(const XSurface* surface, std::string& data) // TODO: BO3 has one uv set
+		{
+			if (!(surface->flags & XSURFACE_FLAG_SECOND_UV) || surface->vertexOffset + static_cast<std::uint64_t>(surface->vertCount) * sizeof(XSurfaceVertexTwoUv) > data.size())
+			{
+				return;
+			}
+
+			auto* vertices = data.data() + surface->vertexOffset;
+			for (auto i = 0ull; i < surface->vertCount; i++)
+			{
+				std::memmove(vertices + i * sizeof(XSurfaceVertex), vertices + i * sizeof(XSurfaceVertexTwoUv), sizeof(XSurfaceVertex));
+			}
+		}
+	}
+
 	std::optional<std::string> read_mesh_data(const XModelMesh* mesh)
 	{
 		const auto surface = mesh ? mesh->surface : nullptr;
@@ -114,12 +131,20 @@ namespace zonetool::t9
 				return {};
 			}
 
-			return std::string(reinterpret_cast<const char*>(surface->meshData), surface->meshDataSize);
+			std::string data(reinterpret_cast<const char*>(surface->meshData), surface->meshDataSize);
+			drop_second_uv(surface, data);
+			return data;
 		}
 
 		try
 		{
-			return xpak::read(mesh->streamKey, surface->meshDataSize);
+			auto data = xpak::read(mesh->streamKey, surface->meshDataSize);
+			if (data)
+			{
+				drop_second_uv(surface, *data);
+			}
+
+			return data;
 		}
 		catch (const std::exception& error)
 		{

@@ -30,6 +30,7 @@ namespace zonetool
 		std::size_t pop_alignment = 15;
 		std::optional<std::uint64_t> asset_relative_tag;
 		zone_offset_format offset_format = zone_offset_format::infinity_ward;
+		void (*decrypt_string)(char* text, std::size_t length){};
 	};
 
 	struct zone_offset
@@ -104,6 +105,7 @@ namespace zonetool
 		bool is_offset(const void* pointer) const;
 		bool contains(const void* pointer) const;
 		bool is_inserted(const void* data) const;
+		const std::unordered_set<const void*>& inserted() const;
 		std::optional<zone_offset> find_offset(const void* pointer) const;
 		std::uint8_t* block_address(std::uint8_t block_index, std::size_t offset) const;
 		template <typename T>
@@ -147,6 +149,19 @@ namespace zonetool
 				this->inserted_.insert(field);
 			}
 
+			return this->is_reserved_block() ? nullptr : field;
+		}
+
+		template <typename T>
+		T* read_inline_array(T*& field, const std::size_t alignment, const std::size_t count = 1)
+		{
+			if (!field)
+			{
+				return nullptr;
+			}
+
+			this->align(alignment);
+			field = this->read<T>(count);
 			return this->is_reserved_block() ? nullptr : field;
 		}
 

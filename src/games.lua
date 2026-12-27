@@ -1,5 +1,5 @@
 games = {
-	known = {"h1", "h2", "iw3", "iw4", "iw5", "iw6", "iw7", "iw8", "s1", "s2", "s4", "t7", "t9", "iw9", "jup", "t10", "sat"},
+	known = {"h1", "h2", "iw3", "iw4", "iw5", "iw6", "iw7", "iw8", "s1", "s2", "s4", "t7", "t8", "t9", "iw9", "jup", "t10", "sat"},
 	enabled = {},
 	dependencies = {
 		h1 = function()
@@ -45,6 +45,9 @@ games = {
 		t7 = function()
 			dependencies.includes(zlib, lz4)
 		end,
+		t8 = function()
+			dependencies.use(directxtex, lz4)
+		end,
 		t9 = function()
 			dependencies.includes(directxtex)
 		end,
@@ -68,8 +71,10 @@ games = {
 		s1_h2 = {"h1"},
 		s1_s2 = {"h1"},
 		t7_h1 = {"iw7"},
+		t8_t7 = {"t9"},
 	},
 	converter_stages = {
+		t8_t7 = {"t8_t9", "t9_t7"},
 		iw3_h1 = {"iw3_iw4", "iw4_iw5", "iw5_h1"},
 		iw3_iw6 = {"iw3_iw4", "iw4_iw5", "iw5_iw6"},
 		iw3_iw7 = {"iw3_iw4", "iw4_iw5", "iw5_iw7"},
@@ -153,6 +158,15 @@ games = {
 		end,
 		t9_iw8 = function()
 			gsc_tool.use_engine("iw8")
+		end,
+		t9_t7 = function()
+			dependencies.use(opus, flac)
+			gsc_tool.import_arc()
+		end,
+		t8_t7 = function()
+			games.dependencies.t9()
+			dependencies.use(opus, flac)
+			gsc_tool.import_arc()
 		end,
 		iw8_iw9 = function()
 			gsc_tool.use_engine("iw8")
