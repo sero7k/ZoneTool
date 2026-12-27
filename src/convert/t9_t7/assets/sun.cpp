@@ -2487,7 +2487,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
-			settings.exposureBias = native_exposure_bias + get_look().picture_meter;
+			settings.evcmp = native_exposure_bias + get_look().picture_meter;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
 			settings.evmin = lowest + meter_offset;
