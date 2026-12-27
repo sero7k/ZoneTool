@@ -2717,14 +2717,35 @@ namespace zonetool::t7
 	struct GlassDef
 	{
 		const char* name;
-		char unknown8[4];
-		float halfThickness;
-		char unknown10[0x18];
-		Material* material;
-		Material* materialCracked;
-		Material* materialShard;
-		const char* crackSound;
-		const char* shatterSound;
+		union
+		{
+			char unknown8[0x20];
+			struct
+			{
+				char unknown8Head[4];
+				float halfThickness;
+				char unknown10[0x18];
+			};
+		};
+		union
+		{
+			struct
+			{
+				Material* material;
+				Material* materialCracked;
+				Material* materialShard;
+				const char* crackSound;
+				const char* shatterSound;
+			};
+			struct
+			{
+				Material* material28;
+				Material* material30;
+				Material* material38;
+				const char* string40;
+				const char* string48;
+			};
+		};
 		const char* string50;
 		FxEffectDef* fx58;
 		FxEffectDef* fx60;
