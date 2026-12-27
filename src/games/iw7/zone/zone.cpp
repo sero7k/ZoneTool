@@ -84,12 +84,10 @@ namespace zonetool::iw7
 
 			auto data_ptr = reinterpret_cast<const char*>(data);
 
-			const auto write = [&](void* data, const size_t len)
+			const auto write = [&](const void* src, const size_t len)
 			{
-				for (auto i = 0ull; i < len; i++)
-				{
-					out_buffer.push_back(reinterpret_cast<char*>(data)[i]);
-				}
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(src);
+				out_buffer.insert(out_buffer.end(), bytes, bytes + len);
 			};
 
 			XFileCompressorHeader compress_header{};
@@ -161,10 +159,9 @@ namespace zonetool::iw7
 
 				// calc hash
 				DB_AuthHash hash{};
-				hash_state state{};
-				sha256_init(&state);
-				sha256_process(&state, out_buffer.data() + out_buffer.size() - BLOCK_SIZE_CHUNK_SIGNED, BLOCK_SIZE_CHUNK_SIGNED);
-				sha256_done(&state, hash.bytes);
+				utils::cryptography::sha256::stream sha;
+				sha.update(out_buffer.data() + out_buffer.size() - BLOCK_SIZE_CHUNK_SIGNED, BLOCK_SIZE_CHUNK_SIGNED);
+				sha.finish(hash.bytes);
 				chunk_hashes.push_back(hash);
 			}
 
@@ -258,12 +255,10 @@ namespace zonetool::iw7
 
 			auto data_ptr = reinterpret_cast<const char*>(data);
 
-			const auto write = [&](void* data, const size_t len)
+			const auto write = [&](const void* src, const size_t len)
 			{
-				for (auto i = 0ull; i < len; i++)
-				{
-					out_buffer.push_back(reinterpret_cast<char*>(data)[i]);
-				}
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(src);
+				out_buffer.insert(out_buffer.end(), bytes, bytes + len);
 			};
 
 			XFileCompressorHeader compress_header{};
@@ -440,6 +435,7 @@ namespace zonetool::iw7
 		{
 			ZONETOOL_INFO("Compressing images...");
 
+			std::mutex read_mutex;
 			zonetool::parallel::for_each(images.size(), 1, [&](const std::size_t begin, const std::size_t end)
 			{
 				for (std::size_t i = begin; i < end; i++)
@@ -453,12 +449,48 @@ namespace zonetool::iw7
 							continue;
 						}
 
-						auto block = utils::io::read_file(path.value());
+						std::string block;
+						{
+							std::lock_guard lock(read_mutex);
+							std::ifstream stream(path.value(), std::ios::binary | std::ios::ate);
+							if (!stream.is_open())
+							{
+								continue;
+							}
+							const auto size = stream.tellg();
+							if (size > 0)
+							{
+								block.resize(static_cast<std::size_t>(size));
+								stream.seekg(0, std::ios::beg);
+								stream.read(block.data(), size);
+							}
+						}
 						const auto compressed = compression::iwc::compress_block(reinterpret_cast<std::uint8_t*>(block.data()), block.size(), XBLOCK_COMPRESSION_LZ4);
 						image->image_stream_blocks[o].emplace(reinterpret_cast<const char*>(compressed.data()), compressed.size());
 					}
 				}
 			});
+		}
+
+		void check_streamed_image_budget(const std::string& fastfile, const std::vector<gfx_image*>& images)
+		{
+			std::uint64_t size = 0;
+			for (const auto& image : images)
+			{
+				std::uint64_t image_size = 0;
+				for (const auto& stream : static_cast<GfxImage*>(image->pointer())->streams)
+				{
+					image_size = std::max<std::uint64_t>(image_size, stream.levelCountAndSize.pixelSize);
+				}
+				size += (image_size + 0xFFF) & ~0xFFFull;
+			}
+
+			const auto budget = 3739ull << 20; // 0x460000000 (0x1404B7100) less common MP zones
+			if (fastfile.starts_with("mp_") && size > budget)
+			{
+				ZONETOOL_ERROR("\"%s\" has %llu MB of streamed images. Above %llu MB the game stops with \"Memory Error: 1 384\"",
+					fastfile.data(), size >> 20, budget >> 20);
+			}
 		}
 
 		bool reuse_iw7_streams(const std::vector<gfx_image*>& images, const std::vector<zonetool::XStreamFile>& streams, zone_memory* mem)
@@ -522,92 +554,212 @@ namespace zonetool::iw7
 				return;
 			}
 
+			struct stream_job
 			{
-				const timing::scoped_bucket b(g_zone_acc, "pak:compress_images");
-				compress_images(images);
+				gfx_image* image;
+				int stream;
+				std::string path;
+				std::uint64_t key;
+				std::optional<zonetool::XStreamFile> prev_slice;
+			};
+
+			const auto prev_map = zonetool::imagefile::load_reusable_stream_map(fastfile, pak_path, index, ff_version);
+			std::uint64_t prev_pak_size = 0;
+			if (!prev_map.empty())
+			{
+				std::error_code ec;
+				prev_pak_size = std::filesystem::file_size(filesystem::long_path(pak_path), ec);
+				if (ec)
+				{
+					prev_pak_size = 0;
+				}
 			}
 
-			std::size_t total_pak_size = sizeof(XPakHeader);
+			constexpr std::uint32_t codec_tag_iw7_lz4 = 2;
+			std::vector<stream_job> jobs;
+			std::size_t reused_count = 0;
 			for (auto i = 0; i < 4; i++)
 			{
 				for (const auto& image : images)
 				{
-					if (!image->image_stream_files[i] && image->image_stream_blocks[i].has_value())
+					if (image->image_stream_files[i])
 					{
-						total_pak_size += image->image_stream_blocks[i]->size();
+						continue;
 					}
+
+					image->image_stream_files[i] = mem->allocate<XStreamFile>();
+					if (!image->image_stream_blocks_paths[i].has_value())
+					{
+						continue;
+					}
+
+					const auto& path = image->image_stream_blocks_paths[i].value();
+					const auto key = zonetool::imagefile::compute_stream_key(path, index, ff_version, codec_tag_iw7_lz4);
+					std::optional<zonetool::XStreamFile> prev_slice;
+					if (prev_pak_size > sizeof(XPakHeader))
+					{
+						if (const auto it = prev_map.find(key); it != prev_map.end()
+							&& it->second.offset >= sizeof(XPakHeader)
+							&& it->second.offsetEnd > it->second.offset
+							&& it->second.offsetEnd <= prev_pak_size)
+						{
+							prev_slice = it->second;
+							reused_count++;
+						}
+					}
+
+					jobs.push_back({image, i, path, key, prev_slice});
 				}
 			}
 
-			std::string image_file_buffer;
-			image_file_buffer.reserve(total_pak_size);
+			FILE* prev_fp = nullptr;
+			std::vector<char> prev_io_buf;
+			if (reused_count > 0)
+			{
+				if (_wfopen_s(&prev_fp, filesystem::long_path(pak_path).c_str(), L"rb") == 0 && prev_fp)
+				{
+					prev_io_buf.resize(4 * 1024 * 1024);
+					setvbuf(prev_fp, prev_io_buf.data(), _IOFBF, prev_io_buf.size());
+				}
+				else
+				{
+					for (auto& job : jobs)
+					{
+						job.prev_slice.reset();
+					}
+					reused_count = 0;
+				}
+			}
+			const auto close_prev = gsl::finally([&]
+			{
+				if (prev_fp)
+				{
+					fclose(prev_fp);
+					prev_fp = nullptr;
+				}
+			});
 
-			ZONETOOL_INFO("Writing imagefile...");
+			if (reused_count > 0)
+			{
+				ZONETOOL_INFO("Writing imagefile (%zu streams: %zu reused, %zu compressing)...",
+					jobs.size(), reused_count, jobs.size() - reused_count);
+			}
+			else
+			{
+				ZONETOOL_INFO("Compressing and writing imagefile (%zu streams)...", jobs.size());
+			}
 
 			XPakHeader header{};
 			std::memcpy(&header.magic, ff_magic.data(), ff_magic.size());
 			header.version = ff_version;
 
-			image_file_buffer.append(reinterpret_cast<char*>(&header), sizeof(XPakHeader));
+			const auto write_path = prev_fp ? (pak_path + ".tmp") : pak_path;
+			std::vector<zonetool::imagefile::reusable_stream_entry> saved_entries;
+			saved_entries.reserve(jobs.size());
 
-			std::vector<zonetool::XStreamFile> saved_streams;
 			{
-				const timing::scoped_bucket b(g_zone_acc, "pak:assemble_buffer");
-				for (auto i = 0; i < 4; i++)
+				zonetool::imagefile::pak_writer writer(write_path, &header, sizeof(XPakHeader));
+
+				constexpr std::size_t max_batch_bytes = 128ull * 1024 * 1024;
+				constexpr std::size_t max_batch_items = 256;
+
+				std::size_t cursor = 0;
+				while (cursor < jobs.size())
 				{
-					for (const auto& image : images)
+					if (jobs[cursor].prev_slice && prev_fp)
 					{
-						if (image->image_stream_files[i])
-						{
-							continue;
-						}
+						const timing::scoped_bucket b(g_zone_acc, "pak:reuse_slice");
+						const auto& job = jobs[cursor];
+						const auto& slice = *job.prev_slice;
+						const auto [offset, offset_end] = writer.append_from_file(prev_fp, slice.offset, slice.offsetEnd - slice.offset);
 
-						image->image_stream_files[i] = mem->allocate<XStreamFile>();
-
-						if (!image->image_stream_blocks[i].has_value())
-						{
-							continue;
-						}
-
-						const auto& data = image->image_stream_blocks[i].value();
-						const auto offset = image_file_buffer.size();
-						image_file_buffer.append(reinterpret_cast<const char*>(data.data()), data.size());
-						const auto offset_end = image_file_buffer.size();
-						image->image_stream_blocks[i].reset();
-
-						image->image_stream_files[i]->fileIndex = index;
-						image->image_stream_files[i]->offset = offset;
-						image->image_stream_files[i]->offsetEnd = offset_end;
+						job.image->image_stream_files[job.stream]->fileIndex = index;
+						job.image->image_stream_files[job.stream]->offset = offset;
+						job.image->image_stream_files[job.stream]->offsetEnd = offset_end;
 
 						zonetool::XStreamFile saved{};
 						saved.isLocalized = 0;
 						saved.fileIndex = index;
 						saved.offset = offset;
 						saved.offsetEnd = offset_end;
-						saved_streams.push_back(saved);
+						saved_entries.push_back({job.key, saved});
+						cursor++;
+						continue;
+					}
+
+					std::vector<std::size_t> batch_indices;
+					std::size_t batch_bytes = 0;
+					while (cursor < jobs.size() && !jobs[cursor].prev_slice && batch_indices.size() < max_batch_items
+						&& (batch_indices.empty() || batch_bytes < max_batch_bytes))
+					{
+						std::error_code ec;
+						const auto fsize = std::filesystem::file_size(filesystem::long_path(jobs[cursor].path), ec);
+						batch_bytes += ec ? 0 : fsize;
+						batch_indices.push_back(cursor);
+						cursor++;
+					}
+
+					std::vector<std::vector<std::uint8_t>> compressed_blocks(batch_indices.size());
+					{
+						const timing::scoped_bucket b(g_zone_acc, "pak:compress_images");
+						zonetool::parallel::for_each(batch_indices.size(), 1, [&](const std::size_t begin, const std::size_t end)
+						{
+							for (std::size_t i = begin; i < end; i++)
+							{
+								std::string block;
+								if (!utils::io::read_file(jobs[batch_indices[i]].path, &block))
+								{
+									continue;
+								}
+								compressed_blocks[i] = compression::iwc::compress_block(
+									reinterpret_cast<const std::uint8_t*>(block.data()), block.size(), XBLOCK_COMPRESSION_LZ4);
+							}
+						});
+					}
+
+					{
+						const timing::scoped_bucket b(g_zone_acc, "pak:write_and_hash");
+						for (std::size_t i = 0; i < batch_indices.size(); i++)
+						{
+							const auto& job = jobs[batch_indices[i]];
+							const auto& data = compressed_blocks[i];
+							if (data.empty())
+							{
+								continue;
+							}
+							const auto [offset, offset_end] = writer.append(data.data(), data.size());
+
+							job.image->image_stream_files[job.stream]->fileIndex = index;
+							job.image->image_stream_files[job.stream]->offset = offset;
+							job.image->image_stream_files[job.stream]->offsetEnd = offset_end;
+
+							zonetool::XStreamFile saved{};
+							saved.isLocalized = 0;
+							saved.fileIndex = index;
+							saved.offset = offset;
+							saved.offsetEnd = offset_end;
+							saved_entries.push_back({job.key, saved});
+						}
 					}
 				}
+
+				{
+					const timing::scoped_bucket b(g_zone_acc, "pak:finalize");
+					writer.finish(header);
+				}
 			}
 
+			if (prev_fp)
 			{
-				const auto hdr = reinterpret_cast<XPakHeader*>(image_file_buffer.data());
-				const auto hash_start = reinterpret_cast<std::uint8_t*>(image_file_buffer.data() + sizeof(XPakHeader));
-				const auto len = image_file_buffer.size() - sizeof(XPakHeader);
-
-				std::string hash;
+				fclose(prev_fp);
+				prev_fp = nullptr;
+				if (!zonetool::imagefile::replace_file_atomic(write_path, pak_path))
 				{
-					const timing::scoped_bucket b(g_zone_acc, "pak:sha256");
-					hash = utils::cryptography::sha256::compute(hash_start, len, false);
-				}
-				std::memcpy(hdr->hash.bytes, hash.data(), sizeof(hdr->hash));
-
-				{
-					const timing::scoped_bucket b(g_zone_acc, "pak:write_file");
-					utils::io::write_file(pak_path, image_file_buffer);
+					throw std::runtime_error(std::format("failed to replace imagefile \"{}\"", pak_path));
 				}
 			}
 
-			zonetool::imagefile::save_reusable_streams(fastfile, pak_path, inputs, saved_streams);
+			zonetool::imagefile::save_reusable_streams(fastfile, pak_path, inputs, index, ff_version, saved_entries);
 		}
 	}
 
@@ -737,7 +889,8 @@ namespace zonetool::iw7
 		{ \
 			auto asset = std::make_shared < ___ >(); \
 			{ \
-				const timing::scoped_bucket b(g_zone_acc, std::string("init:") + type_to_string(XAssetType(type))); \
+				const auto bucket_label = std::string("init:") + type_to_string(XAssetType(type)); \
+				const timing::scoped_bucket b(g_zone_acc, bucket_label); \
 				asset->init(name, this->m_zonemem.get()); \
 				if (!asset->pointer() && !asset->referenced()) \
 				{ \
@@ -860,6 +1013,7 @@ namespace zonetool::iw7
 
 			if (images.size() > 0)
 			{
+				imagefile::check_streamed_image_budget(filesystem::get_fastfile(), images);
 				imagefile::generate(filesystem::get_fastfile(),
 					CUSTOM_IMAGEFILE_INDEX, FF_VERSION, FF_MAGIC_UNSIGNED, images, this->m_zonemem.get());
 			}
@@ -1136,7 +1290,8 @@ namespace zonetool::iw7
 				buf->align(7);
 
 				{
-					const timing::scoped_bucket wb(g_zone_acc, std::string("write:") + type_to_string(XAssetType(asset->type())));
+					const auto bucket_label = std::string("write:") + type_to_string(XAssetType(asset->type()));
+					const timing::scoped_bucket wb(g_zone_acc, bucket_label);
 					asset->write(this, buf);
 				}
 
@@ -1317,6 +1472,11 @@ namespace zonetool::iw7
 
 		fastfile.write(buf_output, buf_output_size);
 		assert(fastfile.size() == header.fileLen);
+
+		if (fastfile.size() > 0x7FFFFFFF)
+		{
+			ZONETOOL_ERROR("%s.ff has %zu bytes, IW7 reads at most 2147483647 (0x140B7F6D0)", this->name_.data(), fastfile.size());
+		}
 
 		const auto path = filesystem::get_output_path() + this->name_ + ".ff";
 		{

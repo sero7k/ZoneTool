@@ -16,19 +16,24 @@ namespace utils::io
 
 	bool file_exists(const std::string& file)
 	{
-		return std::ifstream(file).good();
+		const auto attrs = GetFileAttributesA(file.data());
+		return attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY);
 	}
 
 	bool write_file(const std::string& file, const std::string& data, const bool append)
 	{
-		const auto pos = file.find_last_of("/\\");
-		if (pos != std::string::npos)
+		const auto mode = std::ios::binary | std::ofstream::out | (append ? std::ofstream::app : 0);
+		std::ofstream stream(file, mode);
+		if (!stream.is_open())
 		{
-			create_directory(file.substr(0, pos));
-		}
+			const auto pos = file.find_last_of("/\\");
+			if (pos != std::string::npos)
+			{
+				create_directory(file.substr(0, pos));
+			}
 
-		std::ofstream stream(
-			file, std::ios::binary | std::ofstream::out | (append ? std::ofstream::app : 0));
+			stream.open(file, mode);
+		}
 
 		if (stream.is_open())
 		{
@@ -52,22 +57,19 @@ namespace utils::io
 		if (!data) return false;
 		data->clear();
 
-		if (file_exists(file))
+		std::ifstream stream(file, std::ios::binary);
+		if (!stream.is_open()) return false;
+
+		stream.seekg(0, std::ios::end);
+		const std::streamsize size = stream.tellg();
+		stream.seekg(0, std::ios::beg);
+
+		if (size > -1)
 		{
-			std::ifstream stream(file, std::ios::binary);
-			if (!stream.is_open()) return false;
-
-			stream.seekg(0, std::ios::end);
-			const std::streamsize size = stream.tellg();
-			stream.seekg(0, std::ios::beg);
-
-			if (size > -1)
-			{
-				data->resize(size);
-				stream.read(const_cast<char*>(data->data()), size);
-				stream.close();
-				return true;
-			}
+			data->resize(size);
+			stream.read(const_cast<char*>(data->data()), size);
+			stream.close();
+			return true;
 		}
 
 		return false;
@@ -75,15 +77,11 @@ namespace utils::io
 
 	size_t file_size(const std::string& file)
 	{
-		if (file_exists(file))
+		WIN32_FILE_ATTRIBUTE_DATA data{};
+		if (GetFileAttributesExA(file.data(), GetFileExInfoStandard, &data)
+			&& !(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
 		{
-			std::ifstream stream(file, std::ios::binary);
-
-			if (stream.good())
-			{
-				stream.seekg(0, std::ios::end);
-				return static_cast<size_t>(stream.tellg());
-			}
+			return (static_cast<size_t>(data.nFileSizeHigh) << 32) | data.nFileSizeLow;
 		}
 
 		return 0;

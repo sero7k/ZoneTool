@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent / "re_reference"
 DUMPS = {
 	"h1": "h1/mp_1.15",
 	"h1_1.4": "h1/mp_1.4",
+	"h1_sp": "h1/sp_1.15",
 	"h2": "h2/ship",
 	"iw6": "iw6/ship",
 	"iw7": "iw7/ship",
@@ -25,6 +26,7 @@ DUMPS = {
 	"t7": "t7/ship",
 	"t9": "t9/ship",
 	"t10_s6": "t10/s6",
+	"sat": "sat/ship",
 }
 FUNC_LINE = re.compile(r"^(\d+):; FUNC ([0-9a-fA-F]+) ([0-9a-fA-F]+) (.*)$")
 IMAGE_BASE = 0x140000000

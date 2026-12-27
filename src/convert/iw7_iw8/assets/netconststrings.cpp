@@ -21,6 +21,7 @@ namespace zonetool::iw7::converter::iw8::netconststrings
 
 		std::unordered_set<int> dumped_types;
 		std::vector<std::string> level_models;
+		std::vector<std::string> level_vfxs;
 
 		std::optional<target::NetConstStringType> convert_type(const NetConstStringType type)
 		{
@@ -116,6 +117,19 @@ namespace zonetool::iw7::converter::iw8::netconststrings
 			return;
 		}
 
+		if (*type == target::NETCONSTSTRINGTYPE_VFX)
+		{
+			for (auto i = 0u; i < asset->entryCount; i++)
+			{
+				if (asset->stringList[i])
+				{
+					add_level_vfx(asset->stringList[i]);
+				}
+			}
+
+			return;
+		}
+
 		dump_table(*type, asset->entryCount, asset->stringList);
 	}
 
@@ -124,6 +138,14 @@ namespace zonetool::iw7::converter::iw8::netconststrings
 		if (std::ranges::find(level_models, name) == level_models.end())
 		{
 			level_models.emplace_back(name);
+		}
+	}
+
+	void add_level_vfx(const std::string& name)
+	{
+		if (std::ranges::find(level_vfxs, name) == level_vfxs.end())
+		{
+			level_vfxs.emplace_back(name);
 		}
 	}
 
@@ -137,6 +159,15 @@ namespace zonetool::iw7::converter::iw8::netconststrings
 
 		dump_table(target::NETCONSTSTRINGTYPE_XMODEL, static_cast<unsigned int>(models.size()), models.empty() ? nullptr : models.data());
 		level_models.clear();
+
+		std::vector<const char*> vfxs;
+		for (const auto& name : level_vfxs)
+		{
+			vfxs.emplace_back(name.data());
+		}
+
+		dump_table(target::NETCONSTSTRINGTYPE_VFX, static_cast<unsigned int>(vfxs.size()), vfxs.empty() ? nullptr : vfxs.data());
+		level_vfxs.clear();
 
 		for (auto type = 0; type < target::NETCONSTSTRINGTYPE_COUNT; type++)
 		{

@@ -33,12 +33,14 @@ function flac.project()
 		}
 
 		removefiles {
-			path.join(flac.source, "src/libFLAC/*_intrin_*.c"),
+			path.join(flac.source, "src/libFLAC/*_intrin_neon.c"),
 			path.join(flac.source, "src/libFLAC/ogg_*.c"),
 		}
 
 		defines {
-			"FLAC__NO_ASM",
+			"FLAC__HAS_X86INTRIN=1",
+			"FLAC__USE_AVX",
+			"FLAC__ALIGN_MALLOC_DATA",
 			"FLAC__HAS_OGG=0",
 			"HAVE_STDINT_H",
 			"HAVE_INTTYPES_H",

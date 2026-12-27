@@ -8,6 +8,15 @@ namespace zonetool::t10
 	{
 		const auto resident = (data.flags & 0x80000000) != 0;
 		walk.keyed(data.data, resident ? data.size : 0, 127); // sub_28ABCF0
+
+		if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+		{
+			if (!resident)
+			{
+				const auto key = data.size | (static_cast<std::uint64_t>(data.flags) << 32);
+				xpak::add_build_entry(key);
+			}
+		}
 	}
 
 	template <typename Walk>

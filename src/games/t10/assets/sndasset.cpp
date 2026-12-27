@@ -9,6 +9,13 @@ namespace zonetool::t10
 		if ((asset.flags & 0x18) >= 8)
 		{
 			walk.keyed(asset.streamed.data, asset.streamed.size, 0); // sub_28A65A0
+
+			if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+			{
+				std::uint64_t key{};
+				std::memcpy(&key, asset.streamed.unknown0, sizeof(key));
+				xpak::add_build_entry(key);
+			}
 		}
 		else
 		{

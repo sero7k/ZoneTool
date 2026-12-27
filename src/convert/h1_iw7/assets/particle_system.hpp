@@ -22,6 +22,7 @@ namespace zonetool::h1
 				std::uint64_t state_flags;
 				unsigned int emitter_flags;
 				unsigned short test_module_count;
+				bool ray_cast;
 				std::vector<zonetool::iw7::ParticleModuleDef> modules;
 			};
 

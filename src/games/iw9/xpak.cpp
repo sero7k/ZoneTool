@@ -35,8 +35,10 @@ namespace zonetool::iw9::xpak
 					continue;
 				}
 
+				std::vector<zonetool::xpak::xsub_record> xsubs(header.xsubCount);
 				std::vector<XPakIndexEntry> entries(header.index.count);
 				if (header.index.size != entries.size() * sizeof(XPakIndexEntry)
+					|| !files.read(pak, sizeof(header), xsubs.size() * sizeof(zonetool::xpak::xsub_record), xsubs.data())
 					|| !files.read(pak, header.index.offset, entries.size() * sizeof(XPakIndexEntry), entries.data()))
 				{
 					ZONETOOL_ERROR("Cannot read the index of \"%s\"", pak.data());
@@ -47,15 +49,15 @@ namespace zonetool::iw9::xpak
 				const auto offset_bits = 32 - header.xsubIndexBits;
 				for (const auto& entry : entries)
 				{
-					if (!entry.location)
+					const auto xsub = entry.location >> offset_bits;
+					if (!entry.location || xsub >= xsubs.size())
 					{
 						continue;
 					}
 
-					const auto xsub = entry.location >> offset_bits;
 					const auto offset = static_cast<std::uint64_t>(entry.location & ((1u << offset_bits) - 1)) << 7;
-					index.try_emplace(entry.key, entry_location{std::format("{}-{:05}.xsub", base, xsub), offset, entry.storedSize, entry.size,
-						entry.compressed != 0});
+					index.try_emplace(entry.key, entry_location{std::format("{}-{:05}.xsub", base, xsubs[xsub].number), offset,
+						entry.storedSize, entry.size, entry.compressed != 0});
 				}
 			}
 

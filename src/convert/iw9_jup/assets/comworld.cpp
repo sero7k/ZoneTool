@@ -2,12 +2,43 @@
 
 #include "../include.hpp"
 #include "comworld.hpp"
+#include "streamed_data.hpp"
+
+#include <formats/xpak.hpp>
 
 namespace zonetool::iw9::converter::jup::comworld
 {
 	namespace
 	{
 		namespace target = zonetool::jup;
+
+		void convert_light(const ComPrimaryLight& light, target::ComPrimaryLight& result)
+		{
+			static_assert(offsetof(target::ComPrimaryLight, unknown8) == offsetof(ComPrimaryLight, unknown8));
+			static_assert(offsetof(target::ComPrimaryLight, lightStateIndex) - offsetof(target::ComPrimaryLight, intensity)
+				== offsetof(ComPrimaryLight, rotationLimit) - offsetof(ComPrimaryLight, intensity));
+
+			std::memcpy(&result, &light, offsetof(ComPrimaryLight, intensity));
+			std::memcpy(&result.intensity, &light.intensity, offsetof(ComPrimaryLight, rotationLimit) - offsetof(ComPrimaryLight, intensity));
+			result.lightStateIndex = 0xFFFF;
+			result.filterStateIndex = light.filterStateIndex;
+			result.filterStateValue = light.filterStateValue;
+			result.rotationLimit = light.rotationLimit;
+			result.translationLimit = light.translationLimit;
+			result.def = reinterpret_cast<target::GfxLightDef*>(light.def);
+
+			if (light.type == 0) // no light
+			{
+				std::memset(result.unknown70, 0xFF, sizeof(target::ComEntry10));
+			}
+
+			if (light.type <= 1)
+			{
+				result.unknown7 = 0;
+				result.unknown70[0x10] = 1;
+				result.filterStateIndex = 0;
+			}
+		}
 
 		target::ComPrimaryLight* convert_lights(const ComPrimaryLight* lights, const unsigned int count, utils::memory::allocator& allocator)
 		{
@@ -16,25 +47,161 @@ namespace zonetool::iw9::converter::jup::comworld
 				return nullptr;
 			}
 
-			static_assert(offsetof(target::ComPrimaryLight, unknown8) == offsetof(ComPrimaryLight, unknown8));
-			static_assert(offsetof(target::ComPrimaryLight, lightStateIndex) - offsetof(target::ComPrimaryLight, intensity)
-				== offsetof(ComPrimaryLight, rotationLimit) - offsetof(ComPrimaryLight, intensity));
-
 			const auto result = allocator.allocate_array<target::ComPrimaryLight>(count);
 			for (auto i = 0u; i < count; i++)
 			{
-				const auto& src = lights[i];
-				auto& dst = result[i];
-				std::memcpy(&dst, &src, offsetof(ComPrimaryLight, intensity));
-				std::memcpy(&dst.intensity, &src.intensity, offsetof(ComPrimaryLight, rotationLimit) - offsetof(ComPrimaryLight, intensity));
-				dst.lightStateIndex = 0xFFFF;
-				dst.filterStateIndex = src.filterStateIndex;
-				dst.filterStateValue = src.filterStateValue;
-				dst.rotationLimit = src.rotationLimit;
-				dst.translationLimit = src.translationLimit;
-				dst.def = reinterpret_cast<target::GfxLightDef*>(src.def);
+				convert_light(lights[i], result[i]);
 			}
 			return result;
+		}
+
+		bool is_resident(const SndAssetData& data)
+		{
+			return (data.flags & 0x80000000) != 0;
+		}
+
+		std::optional<std::string> read_light_set(const SndAssetData& data, const std::string& world_name)
+		{
+			if (is_resident(data))
+			{
+				return std::string(reinterpret_cast<const char*>(data.data), data.size);
+			}
+
+			const auto key = data.size | (static_cast<std::uint64_t>(data.flags) << 32);
+			if (!key)
+			{
+				return {};
+			}
+
+			auto blob = streamed_data::read(key);
+			if (!blob)
+			{
+				ZONETOOL_WARNING("comworld \"%s\": the light set %016llX is not found", world_name.data(), key);
+			}
+			return blob;
+		}
+
+		std::vector<ComPrimaryLight> get_blob_lights(const std::string& blob, const std::size_t header_size, const std::size_t count)
+		{
+			if (blob.size() < header_size + count * sizeof(ComPrimaryLight))
+			{
+				return {};
+			}
+
+			std::vector<ComPrimaryLight> lights(count);
+			std::memcpy(lights.data(), blob.data() + header_size, count * sizeof(ComPrimaryLight));
+			return lights;
+		}
+
+		std::string convert_light_set(const std::string& blob, const std::size_t header_size, const std::vector<ComPrimaryLight>& lights)
+		{
+			std::string result = blob.substr(0, header_size);
+			for (const auto& light : lights)
+			{
+				target::ComPrimaryLight converted{};
+				convert_light(light, converted);
+				result.append(reinterpret_cast<const char*>(&converted), sizeof(converted));
+			}
+
+			const auto data_end = header_size + lights.size() * sizeof(ComPrimaryLight);
+			result.append(blob, data_end);
+			result.resize((result.size() + 15) & ~std::size_t{15});
+			return result;
+		}
+
+		void store_light_set(const SndAssetData& source, const std::string& blob, target::SndAssetData& result, utils::memory::allocator& allocator)
+		{
+			if (is_resident(source))
+			{
+				result.data = allocator.allocate_array<std::uint8_t>(blob.size());
+				std::memcpy(result.data, blob.data(), blob.size());
+				result.size = static_cast<unsigned int>(blob.size());
+				result.flags = source.flags;
+				return;
+			}
+
+			const auto key = zonetool::xpak::make_key(blob);
+			streamed_data::dump(key, blob);
+			result.size = static_cast<unsigned int>(key);
+			result.flags = static_cast<unsigned int>(key >> 32);
+		}
+
+		void convert_stream_light_sets(const ComWorld* asset, target::ComWorld* result, utils::memory::allocator& allocator)
+		{
+			const auto count = asset->unknown40.assetCount;
+			if (!asset->unknown40.assets || !count)
+			{
+				return;
+			}
+
+			result->unknown40.assets = allocator.allocate_array<target::SndAssetData>(count);
+			const auto name = xhash_name(asset->name);
+			for (auto i = 0u; i < count; i++)
+			{
+				const auto& source = asset->unknown40.assets[i];
+				const auto blob = read_light_set(source, name);
+				if (!blob || blob->size() < sizeof(target::StreamedPrimaryLightSet))
+				{
+					continue;
+				}
+
+				target::StreamedPrimaryLightSet set{};
+				std::memcpy(&set, blob->data(), sizeof(set));
+				const auto lights = get_blob_lights(*blob, sizeof(set), set.lightCount);
+				store_light_set(source, convert_light_set(*blob, sizeof(set), lights), result->unknown40.assets[i], allocator);
+			}
+		}
+
+		void convert_light_guids(const std::vector<ComPrimaryLight>& lights, target::ComWorldUnknown18& result, utils::memory::allocator& allocator)
+		{
+			const auto count = static_cast<unsigned int>(lights.size());
+			const auto guids = allocator.allocate_array<target::ComEntry10>(count);
+			const auto sorted_lights = allocator.allocate_array<unsigned short>(count);
+			for (auto i = 0u; i < count; i++)
+			{
+				target::ComPrimaryLight converted{};
+				convert_light(lights[i], converted);
+				std::memcpy(&guids[i], converted.unknown70, sizeof(guids[i]));
+				sorted_lights[i] = static_cast<unsigned short>(i);
+			}
+
+			std::stable_sort(sorted_lights, sorted_lights + count, [&](const unsigned short a, const unsigned short b)
+			{
+				const auto left = std::bit_cast<std::array<unsigned int, 4>>(guids[a]);
+				const auto right = std::bit_cast<std::array<unsigned int, 4>>(guids[b]);
+				return left < right;
+			});
+
+			result.count = count;
+			result.unknown8 = guids;
+			result.unknown10 = sorted_lights;
+		}
+
+		void convert_world_light_set(const ComWorld* asset, target::ComWorld* result, utils::memory::allocator& allocator)
+		{
+			const auto name = xhash_name(asset->name);
+			const auto blob = read_light_set(asset->unknown30, name);
+			std::vector<ComPrimaryLight> lights;
+			if (blob && blob->size() >= sizeof(target::PrimaryLightSet))
+			{
+				target::PrimaryLightSet set{};
+				std::memcpy(&set, blob->data(), sizeof(set));
+				lights = get_blob_lights(*blob, sizeof(set), set.lightCount);
+				store_light_set(asset->unknown30, convert_light_set(*blob, sizeof(set), lights), result->unknown30, allocator);
+			}
+
+			if (lights.empty() && asset->totalPrimaryLightCount == asset->primaryLightCount)
+			{
+				lights.assign(asset->primaryLights, asset->primaryLights + asset->primaryLightCount);
+			}
+
+			if (lights.size() != asset->totalPrimaryLightCount)
+			{
+				ZONETOOL_WARNING("comworld \"%s\": the light guid table is empty, %zu of %u lights are known", name.data(), lights.size(), asset->totalPrimaryLightCount);
+				return;
+			}
+
+			convert_light_guids(lights, result->unknown168, allocator);
 		}
 
 		unsigned short pack_oct_inward_normal(const float nx, const float ny, const float nz)
@@ -366,6 +533,12 @@ namespace zonetool::iw9::converter::jup::comworld
 			std::memcpy(result, asset, offsetof(ComWorld, numUmbraGates));
 			result->primaryLights = convert_lights(asset->primaryLights, asset->primaryLightCount, allocator);
 			result->unknownF0 = convert_lights(asset->unknownF0, asset->primaryLightCount, allocator);
+			for (auto i = 0u; result->unknownF0 && i < asset->primaryLightCount; i++)
+			{
+				result->unknownF0[i].unknown70[0x10] = 0;
+			}
+			convert_world_light_set(asset, result, allocator);
+			convert_stream_light_sets(asset, result, allocator);
 			rebuild_spot_volumes(asset, result, allocator);
 			fill_light_mesh_normals(result->lightMeshes, allocator);
 			result->numUmbraGates = asset->numUmbraGates;

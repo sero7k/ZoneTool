@@ -296,8 +296,8 @@ namespace zonetool::t7
 		const char* name;
 		std::uint32_t id;
 		char unknownC[4];
-		const char* unknown10;
-		const char* secondary;
+		const char* subtitle;
+		const char* secondaryName;
 		std::uint32_t secondaryId;
 		char unknown24[4];
 		const char* unknown28;
@@ -319,20 +319,20 @@ namespace zonetool::t7
 		char unknown94[8];
 		float reverbSend;
 		float centerSend;
-		float volumeMin;
-		float volumeMax;
-		float envelopeShare;
+		float volMin;
+		float volMax;
+		float envelopPercentage;
 		std::uint16_t fluxTime;
 		std::uint16_t startDelay;
 		std::uint16_t pitchMin;
 		std::uint16_t pitchMax;
 		std::uint16_t distMin;
-		std::uint16_t distMax;
-		std::uint16_t distReverbMax;
-		std::uint16_t envelopeMin;
-		std::uint16_t envelopeMax;
-		std::uint16_t lowPassMin;
-		std::uint16_t lowPassMax;
+		std::uint16_t distMaxDry;
+		std::uint16_t distMaxWet;
+		std::uint16_t envelopMin;
+		std::uint16_t envelopMax;
+		std::uint16_t lpfDistMin;
+		std::uint16_t lpfDistMax;
 		std::int16_t fadeIn;
 		std::int16_t fadeOut;
 		std::int16_t dopplerScale;
@@ -355,8 +355,8 @@ namespace zonetool::t7
 	enum SndAliasFlags : std::uint32_t
 	{
 		SND_ALIAS_LOOPING = 0x1,
-		SND_ALIAS_IN_WORLD = 0x2,
-		SND_ALIAS_DISTANCE_LOW_PASS = 0x10,
+		SND_ALIAS_3D = 0x2,
+		SND_ALIAS_DISTANCE_LPF = 0x10,
 		SND_ALIAS_DOPPLER = 0x20,
 		SND_ALIAS_PAUSEABLE = 0x40,
 		SND_ALIAS_TIMESCALE = 0x200,
@@ -406,7 +406,7 @@ namespace zonetool::t7
 		std::uint32_t dependencySize;
 		std::uint32_t entryCount;
 		std::uint32_t dependencyCount;
-		std::uint32_t unknown1C;
+		std::uint32_t buildVersion;
 		std::uint64_t fileSize;
 		std::uint64_t entryOffset;
 		std::uint64_t checksumOffset;
@@ -507,8 +507,8 @@ namespace zonetool::t7
 	struct SndBank
 	{
 		const char* name;
-		const char* unknown8;
-		const char* unknown10;
+		const char* zone;
+		const char* language;
 		const char* unknown18;
 		std::int32_t aliasCount;
 		SndAliasList* alias;
@@ -525,23 +525,6 @@ namespace zonetool::t7
 		std::int32_t unknown220A0Count;
 		SndBankUnknownSet* unknown220A8;
 	};
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 	enum GfxCameraRegion : int8_t
 	{
@@ -1848,29 +1831,83 @@ namespace zonetool::t7
 		std::uint32_t flags;
 	};
 
+	enum LensflareScaleType : std::uint32_t
+	{
+		LENSFLARE_SCREEN_SCALE = 0,
+		LENSFLARE_WORLD_SCALE = 1,
+	};
+
+	enum LensflareType : std::uint32_t
+	{
+		LENSFLARE_DIRECTIONAL = 1,
+		LENSFLARE_RADIAL = 2,
+	};
+
+	enum LensflareGradientMode : std::uint32_t
+	{
+		LENSFLARE_GRADIENT_NONE = 0,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN = 1,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN_X = 2,
+		LENSFLARE_GRADIENT_SPRITE_TO_SCREEN_Y = 3,
+		LENSFLARE_GRADIENT_SPRITE_TO_SOURCE = 4,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN = 5,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN_X = 6,
+		LENSFLARE_GRADIENT_SOURCE_TO_SCREEN_Y = 7,
+	};
+
+	enum LensflareGradientMixMode : std::uint32_t
+	{
+		LENSFLARE_GRADIENT_MULTIPLY = 0,
+		LENSFLARE_GRADIENT_ADD = 1,
+		LENSFLARE_GRADIENT_MIN = 2,
+		LENSFLARE_GRADIENT_MAX = 3,
+	};
+
+	struct LensflareDistanceRamp
+	{
+		float slope;
+		float offset;
+	};
+
+	struct LensflareGradient
+	{
+		LensflareGradientMode modes[2];
+		LensflareGradientMixMode mixMode;
+		float radialPosBegin[2];
+		float radialPosEnd[2];
+		float innerValue[2];
+		float outerValue[2];
+		float power[2];
+	};
+
 	struct NewLensflareElement
 	{
 		const char* name;
-		std::uint32_t quadCount;
+		std::uint32_t count;
 		char unknownC[0x4];
 		NewLensflarePlace position[2];
 		char unknown38[0x34];
 		NewLensflarePlace offset[2];
 		NewLensflareSpread turn;
-		std::uint32_t flags[3];
-		char unknownB0[0x30];
+		std::uint32_t flags;
+		LensflareScaleType scaleType;
+		LensflareGradient scaleGradient;
 		NewLensflareSpread size[2];
-		char unknown100[0x34];
+		LensflareGradient colorGradient;
 		float intensity;
 		char unknown138[0xC];
 		float color[3];
-		float distanceCurve[7];
+		LensflareDistanceRamp distanceRamps[2];
+		float distanceScale;
+		float distanceBias;
+		float distancePower;
 		char unknown16C[0x34];
 		float tilt;
 		char unknown1A4[0x4];
 		GfxDynamicBuffer buffer;
 		GfxImage* image;
-		char unknown1E8[8];
+		float colorIntensity;
+		float grimeIntensity;
 	};
 
 	struct NewLensflareGradient
@@ -1904,11 +1941,6 @@ namespace zonetool::t7
 		float color[3];
 	};
 
-	enum NewLensflareFlags : std::uint32_t
-	{
-		NEW_LENSFLARE_FACES_EYE = 0x2,
-	};
-
 	struct NewLensflareDef
 	{
 		const char* name;
@@ -1921,7 +1953,7 @@ namespace zonetool::t7
 		std::uint16_t quadCount;
 		char unknown94[4];
 		GfxImage* image;
-		std::uint32_t flags;
+		LensflareType type;
 		char unknownA4[4];
 	};
 
@@ -1977,10 +2009,11 @@ namespace zonetool::t7
 		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock light element
 	};
 
-	enum FxElemExtraFlags
+	enum FxElemExtraFlags : std::int32_t
 	{
 		FX_ELEM_EXTRA_CLIENT_BRIGHTNESS = 0x400,
-		FX_ELEM_EXTRA_FLARE_OCCLUSION = 0x2000,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY = 0x2000,
+		FX_ELEM_LENSFLARE_OCCLUDED_BY_PARTICLES = 0x4000,
 	};
 
 	enum FxElemType : std::uint8_t
@@ -2435,6 +2468,50 @@ namespace zonetool::t7
 		SurfaceSoundDef* surfaceSound;
 		EntitySoundImpacts* entitySound10;
 		EntitySoundImpacts* entitySound18;
+	};
+
+	struct ZBarrierBoard
+	{
+		XModel* boardModel;
+		XModel* alternateBoardModel;
+		XModel* upgradedBoardModel;
+		const char* tearAnim;
+		const char* boardAnim;
+		FxEffectDef* repairFx[2];
+		float repairFxOffset[2][3];
+		std::uint32_t repairSound;
+		std::uint32_t repairHoverSound;
+		std::int32_t pauseAndRepeatRepairSound;
+		float pauseBetweenRepSoundsMin;
+		float pauseBetweenRepSoundsMax;
+		scr_string_t zombieTearAnimState;
+		scr_string_t zombieTearAnimSubState;
+		std::int32_t numRepsToTear;
+	};
+
+	struct ZBarrierDef
+	{
+		const char* name;
+		std::uint32_t generalRepairSounds[2];
+		std::uint32_t upgradedGeneralRepairSounds[2];
+		std::int32_t useDelayBetweenGeneralRepSounds;
+		float delayBetweenGeneralRepSounds;
+		std::int32_t earthquakeOnRepair;
+		float earthquakeMinScale;
+		float earthquakeMaxScale;
+		float earthquakeMinDuration;
+		float earthquakeMaxDuration;
+		float earthquakeRadius;
+		char unknown38[4];
+		std::int32_t autoHideOpenPieces;
+		std::int32_t taunts;
+		std::int32_t reachThroughAttacks;
+		scr_string_t zombieTauntAnimState;
+		scr_string_t zombieReachThroughAnimState;
+		std::int32_t numAttackSlots;
+		float attackSpotHorzOffset;
+		XModel* collisionModel;
+		ZBarrierBoard boards[6];
 	};
 
 	enum ScriptBundleValueType : std::uint32_t
@@ -5918,16 +5995,10 @@ namespace zonetool::t7
 		char skyboxmodel[64];
 		bool shadow;
 		byte unknown61;
-		char __pad0[2];
-		float exposureBias;
-		float exposureEvMin;
-		float exposureEvMax;
-		int unknown70;
-		char __pad1[8];
-		float ev;
 		float evcmp;
 		float evmin;
 		float evmax;
+		int unknown70;
 		float sunCookieIntensity;
 		char sunCookieLightDefName[64];
 		float sunCookieScale;
@@ -5937,6 +6008,7 @@ namespace zonetool::t7
 		float2 sunCookieScroll;
 		uint sunCookieIndex;
 		float sunVolumetricCookieIntensity;
+		char unused[24];
 	};
 
 
@@ -5978,7 +6050,8 @@ namespace zonetool::t7
 		uint16_t* pData;
 		uint16_t numBlends;
 		GfxExposureProbeBlend* blends;
-		char unknown48[8];
+		bool priority;
+		char unknown49[7];
 	};
 
 	struct GfxExposureGrid
@@ -6109,6 +6182,14 @@ namespace zonetool::t7
 		GfxSkyBoxImage* image;
 	};
 
+	struct GfxSkyColorSet
+	{
+		vec4_t skyMatrix[3]; // w: sun pitch, sun yaw, cone scale
+		vec4_t sunMatrix[3]; // w: cone bias, view pitch, view yaw
+		vec4_t skyViewGain; // w: view cone scale
+		vec4_t sunViewGain; // w: view cone bias
+	};
+
 	struct GfxVBLOOMGPU
 	{
 		vec4_t vRGB1;
@@ -6130,6 +6211,16 @@ namespace zonetool::t7
 		vec4_t vMXG;
 		vec4_t vMXB;
 		char nLVI[32];
+	};
+
+	struct GfxBloomVolume
+	{
+		vec4_t planes[6];
+		float edgeScale[6];
+		float weight;
+		uint lightingStateMask;
+		vec4_t unknown80;
+		GfxVBLOOMGPU bloom;
 	};
 
 	struct GfxVCOLORGPU
@@ -6730,7 +6821,8 @@ namespace zonetool::t7
 		GfxVolumeDecal* volumeDecals;
 		GfxImagePtr volumeDecalRevealTexture;
 		GfxWorldWaterDisk water;
-		char unknown600[0x1010];
+		GfxSkyColorSet skyColorSets[32];
+		char unknown1600[0x10];
 		std::uint32_t unknown1618Count;
 		char unknown1614[0x4];
 		char* unknown1618;
@@ -6744,12 +6836,12 @@ namespace zonetool::t7
 		std::uint32_t unknown1B48Count;
 		char unknown1B44[0x4];
 		char* unknown1B48;
-		std::uint32_t unknown1B58Count;
+		std::uint32_t bloomVolumeCount;
 		char unknown1B54[0x4];
-		char* unknown1B58;
-		std::uint32_t unknown1B68Count;
+		GfxBloomVolume* bloomVolumes;
+		std::uint32_t fallbackBloomVolumeCount;
 		char unknown1B64[0x4];
-		char* unknown1B68;
+		GfxBloomVolume* fallbackBloomVolumes;
 		char unknown1B70[0x10];
 		std::uint32_t unknown1B88Count;
 		char unknown1B84[0x4];
@@ -7300,12 +7392,12 @@ namespace zonetool::t7
 
 	struct MapTableEntry
 	{
-		const char* unknown0;
+		const char* mapName;
 		char unknown8[8];
 		const char* unknown10[6];
 		const char* unknown40[3];
-		GfxImage* unknown58;
-		const char* unknown60;
+		GfxImage* previewImage;
+		const char* loadingImage;
 		GfxImage* unknown68;
 		GfxImage* unknown70;
 		char unknown78[8];
@@ -7721,6 +7813,10 @@ namespace zonetool::t7
 	static_assert(sizeof(LightDescription) == 0x240);
 	static_assert(sizeof(GfxLightDef) == 0x28);
 	static_assert(sizeof(GfxDynamicBuffer) == 0x38);
+	static_assert(offsetof(NewLensflareElement, scaleType) == 0xA8);
+	static_assert(offsetof(NewLensflareElement, colorGradient) == 0x100);
+	static_assert(offsetof(NewLensflareElement, color) == 0x144);
+	static_assert(offsetof(NewLensflareElement, distancePower) == 0x168);
 	static_assert(offsetof(NewLensflareElement, buffer) == 0x1A8);
 	static_assert(sizeof(NewLensflareElement) == 0x1F0);
 	static_assert(offsetof(NewLensflareElement, offset) == 0x6C);
@@ -7757,6 +7853,9 @@ namespace zonetool::t7
 	static_assert(sizeof(SurfaceSoundDef) == 0xA8);
 	static_assert(sizeof(FootstepTableDef) == 0x40);
 	static_assert(sizeof(EntitySoundImpacts) == 0x110);
+	static_assert(sizeof(ZBarrierBoard) == 0x70);
+	static_assert(sizeof(ZBarrierDef) == 0x300);
+	static_assert(offsetof(ZBarrierDef, collisionModel) == 0x58);
 	static_assert(sizeof(SoundsImpactTable) == 0x20);
 	static_assert(sizeof(ScriptBundleKVP) == 0x18);
 	static_assert(sizeof(ScriptBundle) == 0x30);
@@ -7847,6 +7946,7 @@ namespace zonetool::t7
 	static_assert(sizeof(GfxWorldFogVolume) == 0x270);
 	static_assert(sizeof(GfxWorldFogModifierVolume) == 0x30);
 	static_assert(sizeof(GfxLutVolume) == 0x3C);
+	static_assert(sizeof(GfxBloomVolume) == 0x1D0);
 	static_assert(sizeof(GfxGenericVolume) == 0xC);
 	static_assert(sizeof(GfxConfig_LightAttenuationVolume) == 0x90);
 	static_assert(sizeof(cplane_t) == 0x14);
@@ -7891,6 +7991,7 @@ namespace zonetool::t7
 	static_assert(offsetof(GfxWorld, siegeAnims) == 0x580);
 	static_assert(offsetof(GfxWorld, water) == 0x5E0);
 	static_assert(offsetof(GfxWorld, vbloom) == 0x1640);
+	static_assert(offsetof(GfxWorld, fallbackBloomVolumes) == 0x1B68);
 	static_assert(offsetof(GfxWorld, vcolor) == 0x1BB0);
 	static_assert(offsetof(GfxWorld, unknown2038) == 0x2038);
 	static_assert(sizeof(GfxWorld) == 0x2040);

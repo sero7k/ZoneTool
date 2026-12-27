@@ -801,6 +801,20 @@ namespace zonetool::iw7::converter::iw8::gfximage
 				result.add(image->name).add_value(image->imageFormat).add_value(image->flags).add_value(image->mapType).add_value(image->width)
 					.add_value(image->height).add_value(image->depth).add_value(image->numElements).add_value(image->levelCount)
 					.add_value(image->streamed).add_value(image->dataLen1).add_value(image->streams);
+					
+				if (image->pixelData)
+				{
+					result.add({reinterpret_cast<const char*>(image->pixelData), static_cast<std::size_t>(image->dataLen1)});
+				}
+
+				if (image->streamed)
+				{
+					for (const auto& file : get_image_stream_files(image))
+					{
+						result.add_value(file.offset).add_value(file.offsetEnd).add_file_stamp(get_imagefile_path(file.fileIndex));
+					}
+				}
+
 				if (const auto max_size = get_max_image_size(); max_size && std::max<std::size_t>(image->width, image->height) > max_size)
 				{
 					result.add_value(max_size);
@@ -1075,6 +1089,49 @@ namespace zonetool::iw7::converter::iw8::gfximage
 					}
 
 					texel[3] = source[3];
+				}
+			}
+
+			return compress_composed(name, image, target::GFX_PF_BC7_SRGB, target::IMG_DISK_FLAG_GAMMA_SRGB, target::TS_COLOR_MAP);
+		});
+	}
+
+	target::GfxImage* dump_masked_emissive(const GfxImage* color, const GfxImage* mask)
+	{
+		const auto name = std::format("{}_{}_emissive", get_output_name(color), get_output_name(mask));
+		return dump_once(name, get_fingerprint("masked_emissive", {color, mask}), {}, [&]() -> target::GfxImage*
+		{
+			const std::array sources{color, mask};
+			std::array<std::optional<DirectX::ScratchImage>, 2> pixels;
+			std::size_t width, height;
+			if (!read_composed_sources(sources, pixels, width, height) || !pixels[0] || !pixels[1])
+			{
+				ZONETOOL_WARNING("Cannot read the sources of image \"%s\"", name.data());
+				return nullptr;
+			}
+
+			DirectX::ScratchImage composed;
+			if (FAILED(composed.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+			{
+				return nullptr;
+			}
+
+			const auto linear_color = make_linear_table(color);
+			const auto linear_mask = make_linear_table(mask);
+			const auto& image = *composed.GetImage(0, 0, 0);
+			for (auto row = 0u; row < height; row++)
+			{
+				for (auto column = 0u; column < width; column++)
+				{
+					const auto* color_texel = read_texel(pixels[0], row, column);
+					const auto* mask_texel = read_texel(pixels[1], row, column);
+					auto* texel = image.pixels + row * image.rowPitch + column * 4;
+					for (auto channel = 0u; channel < 3; channel++)
+					{
+						texel[channel] = linear_to_srgb(linear_color[color_texel[channel]] * linear_mask[mask_texel[channel]]);
+					}
+
+					texel[3] = 255;
 				}
 			}
 
@@ -1595,6 +1652,58 @@ namespace zonetool::iw7::converter::iw8::gfximage
 		result.textures[0] = make_raw_image(*compressed_ambient, target::GFX_PF_BC4, allocator);
 		result.textures[1] = make_raw_image(*packed_irradiance, target::GFX_PF_R11G11B10F, allocator);
 		result.textures[2] = make_raw_image(direction_shadow, target::GFX_PF_R8G8B8A8, allocator);
+		return result;
+	}
+
+	std::optional<lightmap_texels> read_lightmap(const GfxLightMap* lightmap)
+	{
+		if (!lightmap->textures[1] || !lightmap->textures[2])
+		{
+			return {};
+		}
+
+		auto light = read_pixels(lightmap->textures[1], DXGI_FORMAT_R32G32B32A32_FLOAT);
+		const auto direction = read_pixels(lightmap->textures[2], DXGI_FORMAT_R8G8_UNORM);
+		if (!light || !direction)
+		{
+			return {};
+		}
+
+		if (DirectX::IsSRGB(static_cast<DXGI_FORMAT>(lightmap->textures[1]->imageFormat)))
+		{
+			decode_srgb_color(*light->GetImage(0, 0, 0));
+		}
+
+		const auto& light_image = *light->GetImage(0, 0, 0);
+		const auto& direction_image = *direction->GetImage(0, 0, 0);
+		if (light_image.height % 2 != 0)
+		{
+			ZONETOOL_WARNING("Lightmap \"%s\" has an odd light image height", lightmap->name);
+			return {};
+		}
+
+		lightmap_texels result{};
+		result.width = light_image.width;
+		result.height = light_image.height / 2;
+		result.top.resize(result.width * result.height);
+		result.bottom.resize(result.width * result.height);
+		result.direction.resize(result.width * result.height);
+		for (auto row = 0u; row < result.height; row++)
+		{
+			const auto* top = reinterpret_cast<const float*>(light_image.pixels + row * light_image.rowPitch);
+			const auto* bottom = reinterpret_cast<const float*>(light_image.pixels + (row + result.height) * light_image.rowPitch);
+			const auto direction_row = row * direction_image.height / result.height;
+			for (auto column = 0u; column < result.width; column++)
+			{
+				const auto index = row * result.width + column;
+				const auto direction_column = column * direction_image.width / result.width;
+				result.top[index] = {top[column * 4], top[column * 4 + 1], top[column * 4 + 2]};
+				result.bottom[index] = {bottom[column * 4], bottom[column * 4 + 1], bottom[column * 4 + 2]};
+				result.direction[index] = decode_lightmap_direction(direction_image.pixels + direction_row * direction_image.rowPitch
+					+ direction_column * 2);
+			}
+		}
+
 		return result;
 	}
 

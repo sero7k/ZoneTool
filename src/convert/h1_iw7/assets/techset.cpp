@@ -16,6 +16,7 @@
 #include <iw7/zone/loader.hpp>
 
 #include <utils/io.hpp>
+#include <formats/dxbc.hpp>
 #include <mutex>
 namespace zonetool::h1
 {
@@ -1196,6 +1197,18 @@ float4 main(ps_in input) : SV_TARGET
 				}
 
 				template <typename T>
+				T* make_ocean_shader(const char* name, const std::string& bytecode, utils::memory::allocator& allocator)
+				{
+					auto* shader = allocator.allocate<T>();
+					shader->name = allocator.duplicate_string(name);
+					shader->debugName = shader->name;
+					shader->prog.loadDef.program = allocator.allocate_array<unsigned char>(bytecode.size());
+					std::memcpy(shader->prog.loadDef.program, bytecode.data(), bytecode.size());
+					shader->prog.loadDef.programSize = static_cast<unsigned int>(bytecode.size());
+					return shader;
+				}
+
+				template <typename T>
 				T* compile_ocean_shader(const char* name, const std::initializer_list<std::string_view> sources, const char* profile, utils::memory::allocator& allocator)
 				{
 					std::string full_source(ocean_common_hlsl);
@@ -1204,13 +1217,7 @@ float4 main(ps_in input) : SV_TARGET
 						full_source.append(src);
 					}
 					const auto bytecode = utils::shader_compiler::compile(full_source, name, "main", profile);
-					auto* shader = allocator.allocate<T>();
-					shader->name = allocator.duplicate_string(name);
-					shader->debugName = shader->name;
-					shader->prog.loadDef.program = allocator.allocate_array<unsigned char>(bytecode.size());
-					std::memcpy(shader->prog.loadDef.program, bytecode.data(), bytecode.size());
-					shader->prog.loadDef.programSize = static_cast<unsigned int>(bytecode.size());
-					return shader;
+					return make_ocean_shader<T>(name, bytecode, allocator);
 				}
 
 				zonetool::iw7::MaterialVertexDeclaration* make_ocean_vertex_decl(utils::memory::allocator& allocator)
@@ -1352,6 +1359,754 @@ float4 main(ps_in input) : SV_TARGET
 						|| (t >= zonetool::iw7::TECHNIQUE_LIT && t < zonetool::iw7::TECHNIQUE_LIT + 14)
 						|| (t >= zonetool::iw7::TECHNIQUE_NO_DISPLACEMENT_LIT && t < zonetool::iw7::TECHNIQUE_NO_DISPLACEMENT_LIT + 14);
 				}
+
+				void write_ocean_material_data(const std::string& techset_name, const std::string& mat_name,
+					const std::vector<std::pair<std::uint32_t, std::array<float, 4>>>& constants,
+					const std::function<std::optional<std::uint32_t>(std::uint32_t)>& row_of, const zonetool::h1::Material* source)
+				{
+					const auto write_bin = [&](const std::string& path, const void* data, const std::size_t size)
+					{
+						filesystem::file f(path);
+						f.open("wb");
+						f.write(data, size);
+						f.close();
+					};
+
+					std::array<unsigned char, zonetool::iw7::TECHNIQUE_COUNT> state_entries;
+					state_entries.fill(0xFF);
+					std::array<unsigned char, zonetool::iw7::TECHNIQUE_COUNT> cbi;
+					cbi.fill(0xFF);
+					for (auto i = 0u; i < zonetool::iw7::TECHNIQUE_COUNT; i++)
+					{
+						if (is_ocean_depth_slot(i) && !source)
+						{
+							state_entries[i] = 0;
+							cbi[i] = 0;
+						}
+						else if (is_ocean_lit_slot(i))
+						{
+							state_entries[i] = source ? 0 : 1;
+							cbi[i] = 0;
+						}
+					}
+
+					write_bin(std::format("techsets\\state\\{}\\{}.statebits", techset_name, mat_name), state_entries.data(), state_entries.size());
+					write_bin(std::format("techsets\\constantbuffer\\{}\\{}.cbi", techset_name, mat_name), cbi.data(), cbi.size());
+
+					auto lit_cull_bits = 81u;
+					auto lit_blend_bits = 0x1F012012u;
+					auto state_flags = 57;
+					ordered_json state_map = ordered_json::array();
+					if (source)
+					{
+						const auto& lit = source->stateBitsTable[source->stateBitsEntry[zonetool::h1::TECHNIQUE_LIT_DIR]];
+						lit_cull_bits = lit.loadBits[zonetool::h1::GFXS_RAWBITS_CULL_INDEX];
+						lit_blend_bits = lit.loadBits[zonetool::h1::GFXS_RAWBITS_BLEND_INDEX];
+						state_flags = source->stateFlags;
+					}
+					else
+					{
+						state_map.push_back({
+							{"loadBits", {17u, 0xE49E490Du, 0u, 0u, 0u, 0u}},
+							{"depthStencilStateBits", {0x1111E49E490Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull,
+								0x404E02E024Dull, 0x1111E49E490Dull, 0x808E49E490Dull, 0x8080004004Dull, 0x8080004004Dull,
+								0x8080E49E490Dull, 0x1111E49E490Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull}},
+							{"blendStateBits", {0u, 0u, 0u, 0u}},
+							{"rasterizerState", 2},
+						});
+					}
+					state_map.push_back({
+						{"loadBits", {lit_cull_bits, 12u, lit_blend_bits, 0u, 0u, 0u}},
+						{"depthStencilStateBits", {0x11110000000Cull, 0x7676E02E024Cull, 0x5656E02E024Cull, 0x1010E02E024Cull,
+							0x404E02E024Cull, 0x11110000000Cull, 0x8080000000Cull, 0x8080004004Cull, 0x8080004004Cull,
+							0x80800000000Cull, 0x11110000000Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull}},
+						{"blendStateBits", {lit_blend_bits & ~zonetool::h1::GFXS3_DEPTHWRITE_OPAQUE, 0u, 0u, 0u}},
+						{"rasterizerState", 2},
+					});
+					{
+						filesystem::file f(std::format("techsets\\state\\{}\\{}.statebitsmap", techset_name, mat_name));
+						f.open("wb");
+						f.write(state_map.dump(4));
+						f.close();
+					}
+					{
+						filesystem::file f(std::format("techsets\\state\\{}\\{}.stateinfo", techset_name, mat_name));
+						f.open("wb");
+						f.write(ordered_json({{"stateFlags", state_flags}}).dump(4));
+						f.close();
+					}
+
+					std::uint32_t row_count = 0;
+					for (const auto& constant : constants)
+					{
+						if (const auto row = row_of(constant.first))
+						{
+							row_count = std::max(row_count, *row + 1);
+						}
+					}
+
+					std::vector<unsigned char> cb_data(row_count * 16, 0);
+					std::vector<unsigned short> cb_offsets(constants.size(), 0xFFFF);
+					for (auto i = 0u; i < constants.size(); i++)
+					{
+						if (const auto row = row_of(constants[i].first))
+						{
+							cb_offsets[i] = static_cast<unsigned short>(*row * 16);
+							std::memcpy(&cb_data[cb_offsets[i]], constants[i].second.data(), sizeof(float[4]));
+						}
+					}
+
+					zonetool::iw7::MaterialConstantBufferDef buf{};
+					buf.vsDataSize = static_cast<unsigned int>(cb_data.size());
+					buf.vsData = cb_data.data();
+					buf.psDataSize = static_cast<unsigned int>(cb_data.size());
+					buf.psData = cb_data.data();
+					buf.vsOffsetDataSize = static_cast<unsigned int>(cb_offsets.size());
+					buf.vsOffsetData = cb_offsets.data();
+					buf.psOffsetDataSize = static_cast<unsigned int>(cb_offsets.size());
+					buf.psOffsetData = cb_offsets.data();
+					zonetool::iw7::techset::dump_constant_buffer_def_array(techset_name, mat_name, 1, &buf);
+				}
+
+				void dump_ocean_techset(const char* name, zonetool::iw7::MaterialTechnique* depth_tech, zonetool::iw7::MaterialTechnique* color_tech,
+					utils::memory::allocator& allocator)
+				{
+					auto* ts = allocator.allocate<zonetool::iw7::MaterialTechniqueSet>();
+					ts->name = name;
+					std::vector<zonetool::iw7::MaterialTechnique*> masked;
+					for (auto i = 0u; i < zonetool::iw7::TECHNIQUE_COUNT; i++)
+					{
+						if (is_ocean_depth_slot(i) && depth_tech)
+						{
+							ts->techniqueMask[i >> 6] |= 1ull << (i & zonetool::iw7::TECHNIQUE_MASK);
+							masked.emplace_back(depth_tech);
+						}
+						else if (is_ocean_lit_slot(i))
+						{
+							ts->techniqueMask[i >> 6] |= 1ull << (i & zonetool::iw7::TECHNIQUE_MASK);
+							masked.emplace_back(color_tech);
+						}
+					}
+					for (auto i = 1u; i < std::size(ts->techniqueMaskStartIndex); i++)
+					{
+						ts->techniqueMaskStartIndex[i] = static_cast<short>(ts->techniqueMaskStartIndex[i - 1]
+							+ std::popcount(ts->techniqueMask[i - 1]));
+					}
+					ts->techniqueCount = static_cast<unsigned short>(masked.size());
+					ts->techniques = masked.data();
+					zonetool::iw7::techset::dump(ts);
+				}
+
+				zonetool::iw7::ShaderCodeConstants convert_native_ocean_constant(const unsigned short constant)
+				{
+					switch (constant)
+					{
+					case zonetool::h1::CONST_SRC_CODE_GAMETIME:
+						return zonetool::iw7::CONST_SRC_CODE_GAMETIME;
+					case zonetool::h1::CONST_SRC_CODE_EYEOFFSET:
+						return zonetool::iw7::CONST_SRC_CODE_EYEOFFSET;
+					case zonetool::h1::CONST_SRC_CODE_WORLD_MATRIX_EYE_OFFSET:
+						return zonetool::iw7::CONST_SRC_CODE_WORLD_MATRIX_EYE_OFFSET;
+					case zonetool::h1::CONST_SRC_CODE_HDR_STAGE_PARMS:
+						return zonetool::iw7::CONST_SCR_CODE_HDR_SKY_INTENSITY;
+					case zonetool::h1::CONST_SRC_CODE_LIGHT_POSITION:
+						return zonetool::iw7::CONST_SRC_CODE_SUN_LIGHT_DIR;
+					case zonetool::h1::CONST_SRC_CODE_LIGHT_DIFFUSE:
+					case zonetool::h1::CONST_SRC_CODE_LIGHT_SPECULAR:
+						return zonetool::iw7::CONST_SRC_CODE_SUN_LIGHT_COLOR_AND_UV;
+					default:
+						throw std::runtime_error(utils::string::va("H1 code constant %u has no IW7 constant", constant));
+					}
+				}
+
+				bool is_atmos_fog_constant(const unsigned short constant)
+				{
+					switch (constant)
+					{
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_0:
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_1:
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_2:
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_3:
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_4:
+					case zonetool::h1::CONST_SRC_CODE_ATMOS_FOG_PARMS_5:
+						return true;
+					default:
+						return false;
+					}
+				}
+
+				native_ocean_layout make_native_ocean_layout(const zonetool::h1::MaterialPass& pass)
+				{
+					native_ocean_layout layout{};
+					const auto add_stable = [&](const zonetool::iw7::ShaderCodeConstants constant, const std::uint8_t stage)
+					{
+						const auto row = std::ranges::find(layout.stable, constant, &std::pair<zonetool::iw7::ShaderCodeConstants, std::uint8_t>::first);
+						if (row != layout.stable.end())
+						{
+							row->second |= stage;
+							return static_cast<std::uint32_t>(row - layout.stable.begin());
+						}
+
+						layout.stable.emplace_back(constant, stage);
+						return static_cast<std::uint32_t>(layout.stable.size() - 1);
+					};
+
+					const auto object_start = pass.perPrimArgCount;
+					const auto stable_start = pass.perPrimArgCount + pass.perObjArgCount;
+					const auto arg_count = stable_start + pass.stableArgCount;
+					for (const auto stage : {zonetool::h1::MTL_SHADER_STAGE_VERTEX, zonetool::h1::MTL_SHADER_STAGE_PIXEL})
+					{
+						for (auto i = 0; i < arg_count; i++)
+						{
+							const auto& arg = pass.args[i];
+							if (arg.type != zonetool::h1::MTL_ARG_CODE_CONST || arg.shader != stage)
+							{
+								continue;
+							}
+
+							const auto buffer = i < object_start ? 0u : i < stable_start ? 1u : 2u;
+							const auto constant = arg.u.codeConst.index;
+							const auto keeps_row = (buffer == 0 && constant == zonetool::h1::CONST_SRC_CODE_TRANSPOSE_WORLD_MATRIX0)
+								|| (buffer == 1 && constant == zonetool::h1::CONST_SRC_CODE_TRANSPOSE_VIEW_PROJECTION_MATRIX);
+							if (!keeps_row && !is_atmos_fog_constant(constant) && arg.u.codeConst.rowCount != 1)
+							{
+								throw std::runtime_error(utils::string::va("H1 code constant %u has %u rows", constant, arg.u.codeConst.rowCount));
+							}
+
+							for (std::uint32_t row = 0; row < arg.u.codeConst.rowCount; row++)
+							{
+								const auto key = std::tuple{arg.shader, buffer, arg.dest + row};
+								if (keeps_row)
+								{
+									layout.rows[key] = {buffer, arg.dest + row};
+								}
+								else if (is_atmos_fog_constant(constant))
+								{
+									layout.fog_rows.insert(key);
+								}
+								else
+								{
+									layout.rows[key] = {2u, add_stable(convert_native_ocean_constant(constant), arg.shader)};
+								}
+							}
+						}
+
+						if (stage == zonetool::h1::MTL_SHADER_STAGE_VERTEX)
+						{
+							layout.vs_stable_size = static_cast<std::uint32_t>(layout.stable.size());
+						}
+					}
+
+					if (const auto sky = std::ranges::find(layout.stable, zonetool::iw7::CONST_SCR_CODE_HDR_SKY_INTENSITY,
+						&std::pair<zonetool::iw7::ShaderCodeConstants, std::uint8_t>::first); sky != layout.stable.end())
+					{
+						layout.sky_intensity = static_cast<std::uint32_t>(sky - layout.stable.begin());
+					}
+
+					layout.fog = add_stable(zonetool::iw7::CONST_SRC_CODE_FOG, zonetool::iw7::MTL_SHADER_STAGE_PS);
+					layout.fog_sun_consts = add_stable(zonetool::iw7::CONST_SRC_CODE_FOG_SUN_CONSTS, zonetool::iw7::MTL_SHADER_STAGE_PS);
+					layout.fog_sun_dir = add_stable(zonetool::iw7::CONST_SRC_CODE_FOG_SUN_DIR, zonetool::iw7::MTL_SHADER_STAGE_PS);
+					layout.fog_color = add_stable(zonetool::iw7::CONST_SRC_CODE_FOG_COLOR, zonetool::iw7::MTL_SHADER_STAGE_PS);
+					layout.fog_sun_color = add_stable(zonetool::iw7::CONST_SRC_CODE_FOG_SUN_COLOR, zonetool::iw7::MTL_SHADER_STAGE_PS);
+
+					std::set<std::uint32_t> textures{2, 3, 4};
+					std::set<std::uint32_t> samplers;
+					for (auto i = stable_start; i < arg_count; i++)
+					{
+						const auto& arg = pass.args[i];
+						if (arg.type == zonetool::h1::MTL_ARG_MATERIAL_TEXTURE || arg.type == zonetool::h1::MTL_ARG_CODE_TEXTURE)
+						{
+							textures.insert(arg.dest);
+						}
+						else if (arg.type == zonetool::h1::MTL_ARG_MATERIAL_SAMPLER || arg.type == zonetool::h1::MTL_ARG_CODE_SAMPLER)
+						{
+							samplers.insert(arg.dest);
+						}
+					}
+
+					auto free_texture = *textures.rbegin() + 1;
+					auto free_sampler = std::max(*textures.rbegin(), samplers.empty() ? 0u : *samplers.rbegin()) + 1;
+					for (auto i = stable_start; i < arg_count; i++)
+					{
+						const auto& arg = pass.args[i];
+						if (arg.dest < 2 || arg.dest > 4)
+						{
+							continue;
+						}
+
+						if ((arg.type == zonetool::h1::MTL_ARG_MATERIAL_TEXTURE || arg.type == zonetool::h1::MTL_ARG_CODE_TEXTURE) && !layout.texture_slots.contains(arg.dest))
+						{
+							layout.texture_slots[arg.dest] = free_texture++;
+						}
+						else if ((arg.type == zonetool::h1::MTL_ARG_MATERIAL_SAMPLER || arg.type == zonetool::h1::MTL_ARG_CODE_SAMPLER) && !layout.sampler_slots.contains(arg.dest))
+						{
+							layout.sampler_slots[arg.dest] = free_sampler++;
+						}
+					}
+
+					return layout;
+				}
+
+				std::uint32_t relocated_slot(const std::map<std::uint32_t, std::uint32_t>& slots, const std::uint32_t slot)
+				{
+					const auto relocated = slots.find(slot);
+					return relocated != slots.end() ? relocated->second : slot;
+				}
+
+				void remap_native_ocean_operand(alys::shader::detail::operand_t& operand, const native_ocean_layout& layout, const std::uint8_t stage)
+				{
+					if (operand.type == D3D10_SB_OPERAND_TYPE_SAMPLER)
+					{
+						operand.indices[0].value.uint32 = relocated_slot(layout.sampler_slots, operand.indices[0].value.uint32);
+						return;
+					}
+
+					if (operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE)
+					{
+						operand.indices[0].value.uint32 = relocated_slot(layout.texture_slots, operand.indices[0].value.uint32);
+						return;
+					}
+
+					if (operand.type != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER || operand.indices[0].value.uint32 == 3)
+					{
+						return;
+					}
+
+					if (operand.indices[1].representation != D3D10_SB_OPERAND_INDEX_IMMEDIATE32)
+					{
+						throw std::runtime_error("shader indexes its constants");
+					}
+
+					const auto row = layout.rows.find({stage, operand.indices[0].value.uint32, operand.indices[1].value.uint32});
+					if (row == layout.rows.end())
+					{
+						throw std::runtime_error(utils::string::va("shader reads cb%u[%u] that has no IW7 row", operand.indices[0].value.uint32, operand.indices[1].value.uint32));
+					}
+
+					operand.indices[0].value.uint32 = row->second.first;
+					operand.indices[1].value.uint32 = row->second.second;
+				}
+
+				bool reads_atmos_fog(const alys::shader::detail::operand_t& operand, const native_ocean_layout& layout, const std::uint8_t stage)
+				{
+					return operand.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER
+						&& layout.fog_rows.contains({stage, operand.indices[0].value.uint32, operand.indices[1].value.uint32});
+				}
+
+				bool is_flow_control(const alys::shader::detail::instruction_t& instruction)
+				{
+					switch (instruction.opcode.type)
+					{
+					case D3D10_SB_OPCODE_IF:
+					case D3D10_SB_OPCODE_LOOP:
+					case D3D10_SB_OPCODE_SWITCH:
+					case D3D10_SB_OPCODE_CALL:
+					case D3D10_SB_OPCODE_CALLC:
+					case D3D10_SB_OPCODE_RETC:
+					case D3D10_SB_OPCODE_DISCARD:
+						return true;
+					default:
+						return false;
+					}
+				}
+
+				std::string patch_native_ocean_vs(const zonetool::h1::MaterialVertexShader* shader, const native_ocean_layout& layout, std::set<std::uint32_t>& fog_outputs)
+				{
+					auto source = alys::shader::shader_object::parse({reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize});
+					alys::shader::shader_object result;
+					result.get_info() = source.get_info();
+					result.get_signatures() = source.get_signatures();
+					result.get_unknown_chunks() = source.get_unknown_chunks();
+
+					const auto stage = static_cast<std::uint8_t>(zonetool::h1::MTL_SHADER_STAGE_VERTEX);
+					std::set<std::uint32_t> fog_temps;
+					std::map<std::uint32_t, alys::shader::detail::operand_t> fog_writes;
+					auto a = result.get_assembler();
+					for (auto instruction : source.get_instructions())
+					{
+						if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER && instruction.operands[0].indices[0].value.uint32 == 2)
+						{
+							instruction.operands[0].indices[1].value.uint32 = layout.vs_stable_size;
+						}
+
+						if (dxbc::is_declaration(instruction))
+						{
+							a(instruction);
+							continue;
+						}
+
+						if (is_flow_control(instruction))
+						{
+							throw std::runtime_error("vertex shader has flow control");
+						}
+
+						if (instruction.opcode.type == D3D10_SB_OPCODE_RET)
+						{
+							for (const auto& [output, dest] : fog_writes)
+							{
+								a.mov(dest, asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+							}
+							a(instruction);
+							continue;
+						}
+
+						auto& operands = instruction.operands;
+						const auto first_source = std::ranges::find_if_not(operands, dxbc::is_destination) - operands.begin();
+						if (first_source != 1)
+						{
+							throw std::runtime_error("vertex shader instruction writes more than one register");
+						}
+
+						auto& dest = operands[0];
+						auto reads_fog = false;
+						for (auto i = first_source; i < static_cast<std::ptrdiff_t>(operands.size()); i++)
+						{
+							reads_fog |= reads_atmos_fog(operands[i], layout, stage);
+							const auto components = dxbc::read_components(operands[i], dest.components.mask, instruction.opcode.type);
+							for (auto component = 0u; operands[i].type == D3D10_SB_OPERAND_TYPE_TEMP && component < 4; component++)
+							{
+								reads_fog |= ((components >> component) & 1) && fog_temps.contains(dxbc::temp_component(operands[i].indices[0].value.uint32, component));
+							}
+						}
+
+						for (auto component = 0u; dest.type == D3D10_SB_OPERAND_TYPE_TEMP && component < 4; component++)
+						{
+							if ((dest.components.mask >> component) & 1)
+							{
+								const auto temp = dxbc::temp_component(dest.indices[0].value.uint32, component);
+								if (reads_fog)
+								{
+									fog_temps.insert(temp);
+								}
+								else
+								{
+									fog_temps.erase(temp);
+								}
+							}
+						}
+
+						if (!reads_fog)
+						{
+							for (auto& operand : operands)
+							{
+								remap_native_ocean_operand(operand, layout, stage);
+							}
+							a(instruction);
+							continue;
+						}
+
+						if (dest.type == D3D10_SB_OPERAND_TYPE_OUTPUT)
+						{
+							const auto output = dest.indices[0].value.uint32;
+							auto [write, added] = fog_writes.try_emplace(output, dest);
+							write->second.components.mask |= dest.components.mask;
+							fog_outputs.insert(output);
+						}
+					}
+
+					return result.serialize();
+				}
+
+				std::uint32_t find_input_register(alys::shader::shader_object& shader, const char* name, const std::uint32_t semantic_index)
+				{
+					return dxbc::find_signature_element(shader, alys::shader::chunk_isgn, [&](const dxbc::signature_element& element)
+					{
+						return element.name == name && element.semantic_index == semantic_index;
+					}, name).register_;
+				}
+
+				void emit_secondunorm_direction(alys::shader::assembler& a, const alys::shader::detail::instruction_t& primary_sample,
+					const alys::shader::detail::instruction_t& secondary_sample, const std::uint32_t direction, const std::uint32_t work)
+				{
+					auto sample = primary_sample;
+					sample.operands[0] = asm_::r(direction).xy().mask();
+					sample.operands[2] = secondary_sample.operands[2];
+					sample.operands[2].indices[0].value.uint32 = 4;
+					std::ranges::copy(std::array<std::uint8_t, 4>{0, 1, 2, 3}, sample.operands[2].components.names);
+					sample.operands[3] = secondary_sample.operands[3];
+					a(sample);
+
+					const auto d = asm_::r(direction);
+					const auto w = asm_::r(work);
+					a.mad(d.xy(), d.select("xyxx"), asm_::l(2.0f, 2.0f, 0.0f, 0.0f), asm_::l(-1.0f, -1.0f, 0.0f, 0.0f));
+					a.add(w.x(), d.y(), d.x());
+					a.mul(w.x(), w.x(), asm_::l(0.5f));
+					a.add(w.y(), d.y().neg(), d.x());
+					a.mul(w.y(), w.y(), asm_::l(0.5f));
+					a.add(w.z(), w.x().abs().neg(), asm_::l(1.0f));
+					a.add(w.z(), w.y().abs().neg(), w.z());
+					a.dp3(d.z(), w.select("xyzx"), w.select("xyzx"));
+					a.rsq(d.z(), d.z());
+					a.mul(d.xy(), d.select("zzzz"), w.select("xyxx"));
+				}
+
+				void emit_iw7_fog(alys::shader::assembler& a, const native_ocean_layout& layout, const alys::shader::detail::instruction_t& fog_mad,
+					const std::uint32_t eye_input, const std::uint32_t color_temp, const std::uint32_t work)
+				{
+					const auto eye = asm_::v(eye_input);
+					const auto c = asm_::r(color_temp);
+					const auto f = asm_::r(work);
+					const auto stable = [](const std::uint32_t row, const char* swizzle) { return asm_::cb(2, row).select(swizzle); };
+
+					a.dp3(c.w(), eye.select("xyzx"), eye.select("xyzx"));
+					a.sqrt(f.w(), c.w());
+					a.rsq(c.w(), c.w());
+					a.mul(c.xyz(), c.select("wwww"), eye.select("xyzx"));
+					a.dp3(c.x(), stable(layout.fog_sun_dir, "xyzx"), c.select("xyzx"));
+					a.add(c.x(), c.x(), stable(layout.fog_sun_consts, "yyyy").neg());
+					a.mul_sat(c.x(), c.x(), stable(layout.fog_sun_consts, "zzzz"));
+					a.add(c.yzw(), stable(layout.fog_color, "xxyz").neg(), stable(layout.fog_sun_color, "xxyz"));
+					a.mad(c.yzw(), c.select("xxxx"), c.select("yyzw"), stable(layout.fog_color, "xxyz"));
+					a.mad(f.xy(), f.select("wwww"), stable(layout.fog_sun_consts, "wxww"), stable(layout.fog, "wwww"));
+					a.mul(f.xy(), f.select("xyxx"), asm_::l(1.442695f, 1.442695f, 0.0f, 0.0f));
+					a.exp(f.xy(), f.select("xyxx"));
+					a.max(f.xy(), f.select("xyxx"), stable(layout.fog, "yyyy"));
+					a.add(f.z(), f.x().neg(), f.y());
+					a.mad_sat(f.z(), c.x(), f.z(), f.x());
+					a.add(f.w(), f.z().neg(), asm_::l(1.0f));
+					a.mul(c.yzw(), f.select("wwww"), c.select("yyzw"));
+					a.mad(fog_mad.operands[0], fog_mad.operands[1], f.select("zzzz"), c.select("yzwy"));
+				}
+
+				std::string patch_native_ocean_ps(const zonetool::h1::MaterialPixelShader* shader, const native_ocean_layout& layout, const std::set<std::uint32_t>& fog_inputs)
+				{
+					auto source = alys::shader::shader_object::parse({reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize});
+					alys::shader::shader_object result;
+					result.get_info() = source.get_info();
+					result.get_signatures() = source.get_signatures();
+					result.get_unknown_chunks() = source.get_unknown_chunks();
+
+					const auto& instructions = source.get_instructions();
+					dxbc::check_single_return(instructions, "ocean");
+					const auto primary_sample = std::ranges::find_if(instructions, [](const alys::shader::detail::instruction_t& instruction)
+					{
+						return dxbc::is_sample(instruction, 2);
+					});
+					const auto temps = std::ranges::find_if(instructions, [](const alys::shader::detail::instruction_t& instruction)
+					{
+						return instruction.opcode.type == D3D10_SB_OPCODE_DCL_TEMPS;
+					});
+					if (primary_sample == instructions.end() || primary_sample->operands[1].type != D3D10_SB_OPERAND_TYPE_INPUT || temps == instructions.end())
+					{
+						throw std::runtime_error("pixel shader does not sample the primary lightmap at its input");
+					}
+
+					const auto direction = temps->operands[0].custom.u.value;
+					const auto work = direction + 1;
+					const auto eye_input = find_input_register(source, "TEXCOORD", 2);
+					const auto stage = static_cast<std::uint8_t>(zonetool::h1::MTL_SHADER_STAGE_PIXEL);
+					auto secondary_samples = 0;
+					auto fog_mads = 0;
+					auto a = result.get_assembler();
+					for (auto instruction : instructions)
+					{
+						if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_TEMPS)
+						{
+							instruction.operands[0].custom.u.value += 2;
+						}
+
+						if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
+						{
+							const auto buffer = instruction.operands[0].indices[0].value.uint32;
+							if (buffer == 1)
+							{
+								continue;
+							}
+
+							if (buffer == 2)
+							{
+								instruction.operands[0].indices[1].value.uint32 = static_cast<std::uint32_t>(layout.stable.size());
+							}
+						}
+
+						if (dxbc::is_declaration(instruction))
+						{
+							for (auto& operand : instruction.operands)
+							{
+								if (operand.type != D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER)
+								{
+									remap_native_ocean_operand(operand, layout, stage);
+								}
+							}
+							a(instruction);
+							if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE && dxbc::is_resource(instruction.operands[0], 3))
+							{
+								instruction.operands[0].indices[0].value.uint32 = 4;
+								a(instruction);
+							}
+							continue;
+						}
+
+						auto& operands = instruction.operands;
+						const auto reads_fog = std::ranges::any_of(operands, [&](const alys::shader::detail::operand_t& operand)
+						{
+							return operand.type == D3D10_SB_OPERAND_TYPE_INPUT && fog_inputs.contains(operand.indices[0].value.uint32);
+						});
+						if (reads_fog)
+						{
+							if (instruction.opcode.type != D3D10_SB_OPCODE_MAD || operands[0].type != D3D10_SB_OPERAND_TYPE_TEMP
+								|| operands[2].type != D3D10_SB_OPERAND_TYPE_INPUT || operands[3].type != D3D10_SB_OPERAND_TYPE_INPUT)
+							{
+								throw std::runtime_error("pixel shader reads the H1 fog outside the final fog blend");
+							}
+
+							emit_iw7_fog(a, layout, instruction, eye_input, direction, work);
+							fog_mads++;
+							continue;
+						}
+
+						if (instruction.opcode.type == D3D10_SB_OPCODE_MIN && dxbc::writes_operand(instruction, D3D10_SB_OPERAND_TYPE_OUTPUT, 0)
+							&& operands[2].type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32)
+						{
+							for (auto component = 0; component < 3; component++)
+							{
+								operands[2].immediate_values[component].float32 = 32255.0f;
+							}
+						}
+
+						const auto is_secondary_sample = dxbc::is_sample(instruction, 3);
+						if (is_secondary_sample && secondary_samples == 0)
+						{
+							emit_secondunorm_direction(a, *primary_sample, instruction, direction, work);
+						}
+
+						for (auto i = 0u; i < operands.size(); i++)
+						{
+							remap_native_ocean_operand(operands[i], layout, stage);
+							const auto reads_sky = i > 0 && layout.sky_intensity && operands[i].type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER
+								&& operands[i].indices[0].value.uint32 == 2 && operands[i].indices[1].value.uint32 == *layout.sky_intensity;
+							if (!reads_sky)
+							{
+								continue;
+							}
+
+							if (operands[i].components.selection_mode != D3D10_SB_OPERAND_4_COMPONENT_SWIZZLE_MODE
+								|| std::ranges::any_of(operands[i].components.names, [](const std::uint8_t name) { return name != 0; }))
+							{
+								throw std::runtime_error("pixel shader reads more than the x scale of HDR_STAGE_PARMS");
+							}
+
+							for (std::uint8_t component = 0; component < 4; component++)
+							{
+								operands[i].components.names[component] = (operands[0].components.mask >> component) & 1 ? component : 0;
+							}
+						}
+
+						a(instruction);
+
+						if (is_secondary_sample)
+						{
+							if (operands[0].type != D3D10_SB_OPERAND_TYPE_TEMP || !(operands[0].components.mask & 0x8) || secondary_samples > 1)
+							{
+								throw std::runtime_error("pixel shader reads the secondary lightmap in an unknown way");
+							}
+
+							a.mov(asm_::r(operands[0].indices[0].value.uint32).w(), secondary_samples == 0 ? asm_::r(direction).x() : asm_::r(direction).y());
+							secondary_samples++;
+						}
+					}
+
+					if (secondary_samples != 2 || fog_mads != 1)
+					{
+						throw std::runtime_error("pixel shader has no H1 lightmap or fog to convert");
+					}
+
+					return result.serialize();
+				}
+
+				zonetool::iw7::MaterialTechnique* make_native_ocean_technique(const char* name, zonetool::iw7::MaterialVertexShader* vs,
+					zonetool::iw7::MaterialPixelShader* ps, const native_ocean_layout& layout, const zonetool::h1::MaterialPass& source,
+					utils::memory::allocator& allocator)
+				{
+					auto* tech = reinterpret_cast<zonetool::iw7::MaterialTechnique*>(allocator.allocate_array<char>(sizeof(zonetool::iw7::MaterialTechnique)));
+					tech->hdr.name = name;
+					tech->hdr.flags = 0;
+					tech->hdr.passCount = 1;
+
+					auto& pass = tech->passArray[0];
+					pass.vertexShader = vs;
+					pass.pixelShader = ps;
+					pass.vertexDecl = make_ocean_vertex_decl(allocator);
+
+					std::vector<zonetool::iw7::MaterialShaderArgument> args;
+					args.emplace_back(make_code_arg(zonetool::iw7::MTL_SHADER_STAGE_VS, 0, zonetool::iw7::CONST_SRC_CODE_TRANSPOSE_WORLD_MATRIX0, 4));
+					args.emplace_back(make_code_arg(zonetool::iw7::MTL_SHADER_STAGE_VS, 0, zonetool::iw7::CONST_SRC_CODE_TRANSPOSE_VIEW_PROJECTION_MATRIX, 4));
+					for (std::uint16_t row = 0; row < layout.stable.size(); row++)
+					{
+						if (layout.stable[row].second)
+						{
+							args.emplace_back(make_code_arg(layout.stable[row].second, row, layout.stable[row].first, 1));
+						}
+					}
+
+					const auto stable_start = source.perPrimArgCount + source.perObjArgCount;
+					for (auto i = stable_start; i < stable_start + source.stableArgCount; i++)
+					{
+						const auto& arg = source.args[i];
+						switch (arg.type)
+						{
+						case zonetool::h1::MTL_ARG_CODE_CONST:
+							break;
+						case zonetool::h1::MTL_ARG_CODE_SAMPLER:
+						{
+							if (arg.u.codeSampler != zonetool::h1::TEXTURE_SRC_CODE_LINEAR_CLAMP)
+							{
+								throw std::runtime_error(utils::string::va("H1 code sampler %u has no IW7 sampler", arg.u.codeSampler));
+							}
+
+							auto& converted = args.emplace_back(make_named_arg(zonetool::iw7::MTL_ARG_CODE_SAMPLER, zonetool::iw7::MTL_SHADER_STAGE_PS,
+								static_cast<std::uint16_t>(relocated_slot(layout.sampler_slots, arg.dest)), 0));
+							converted.u.codeSampler = zonetool::iw7::TEXTURE_SRC_CODE_LINEAR_CLAMP;
+							break;
+						}
+						case zonetool::h1::MTL_ARG_MATERIAL_CONST:
+							args.emplace_back(make_named_arg(zonetool::iw7::MTL_ARG_MATERIAL_CONST, zonetool::iw7::MTL_SHADER_STAGE_PS, arg.dest, arg.u.nameHash));
+							break;
+						case zonetool::h1::MTL_ARG_MATERIAL_TEXTURE:
+							if (arg.u.nameHash == 3447584578u) // ~envbrdflut_ggx_16-rg
+							{
+								auto& converted = args.emplace_back(make_named_arg(zonetool::iw7::MTL_ARG_CODE_TEXTURE, zonetool::iw7::MTL_SHADER_STAGE_PS,
+									static_cast<std::uint16_t>(relocated_slot(layout.texture_slots, arg.dest)), 0));
+								converted.u.codeSampler = zonetool::iw7::TEXTURE_SRC_CODE_GGX_ENV_BRDF;
+								break;
+							}
+
+							args.emplace_back(make_named_arg(zonetool::iw7::MTL_ARG_MATERIAL_TEXTURE, zonetool::iw7::MTL_SHADER_STAGE_PS,
+								static_cast<std::uint16_t>(relocated_slot(layout.texture_slots, arg.dest)), arg.u.nameHash));
+							break;
+						case zonetool::h1::MTL_ARG_MATERIAL_SAMPLER:
+							args.emplace_back(make_named_arg(zonetool::iw7::MTL_ARG_MATERIAL_SAMPLER, zonetool::iw7::MTL_SHADER_STAGE_PS,
+								static_cast<std::uint16_t>(relocated_slot(layout.sampler_slots, arg.dest)), arg.u.nameHash));
+							break;
+						default:
+							throw std::runtime_error(utils::string::va("H1 argument type %u has no IW7 argument", arg.type));
+						}
+					}
+
+					std::stable_sort(args.begin() + 2, args.end(), [](const zonetool::iw7::MaterialShaderArgument& a, const zonetool::iw7::MaterialShaderArgument& b)
+					{
+						const auto by_hash = a.type >= zonetool::iw7::MTL_ARG_MATERIAL_CONST;
+						return a.type != b.type ? a.type < b.type : by_hash ? a.u.nameHash < b.u.nameHash : a.dest < b.dest;
+					});
+
+					pass.pixelOutputMask = 1;
+					pass.perPrimArgCount = 1;
+					pass.perObjArgCount = 1;
+					pass.stableArgCount = static_cast<unsigned char>(args.size() - pass.perPrimArgCount - pass.perObjArgCount);
+					pass.perPrimArgSize = 64;
+					pass.perObjArgSize = 64;
+					pass.stableArgSize = static_cast<unsigned short>(layout.stable.size() * 16);
+					pass.customBufferFlags = 1;
+					pass.depthStencilStateMask = 1;
+					pass.resourceFlags = zonetool::iw7::PASS_RESOURCE_PER_PRIM_BUFFER | zonetool::iw7::PASS_RESOURCE_PER_OBJECT_BUFFER
+						| zonetool::iw7::PASS_RESOURCE_STABLE_BUFFER | zonetool::iw7::PASS_RESOURCE_MATERIAL_BUFFER;
+					pass.vertexFormat = zonetool::iw7::PASS_VERTEX_FORMAT_WORLD;
+					pass.customSamplerFlags = 1;
+					pass.codeSamplerMask = 7;
+					pass.args = allocator.allocate_array<zonetool::iw7::MaterialShaderArgument>(args.size());
+					std::memcpy(pass.args, args.data(), args.size() * sizeof(zonetool::iw7::MaterialShaderArgument));
+					return tech;
+				}
 			}
 
 			void dump_ocean_techsets()
@@ -1380,123 +2135,89 @@ float4 main(ps_in input) : SV_TARGET
 				auto* lit_tech = make_ocean_lit_technique(false, allocator, lit_vs, ps_nofoam);
 				auto* foam_tech = make_ocean_lit_technique(true, allocator, lit_vs, ps_foam);
 
-				const auto emit_ts = [&](const char* name, zonetool::iw7::MaterialTechnique* color_tech)
-				{
-					auto* ts = allocator.allocate<zonetool::iw7::MaterialTechniqueSet>();
-					ts->name = name;
-					std::vector<zonetool::iw7::MaterialTechnique*> masked;
-					for (auto i = 0u; i < zonetool::iw7::TECHNIQUE_COUNT; i++)
-					{
-						if (is_ocean_depth_slot(i))
-						{
-							ts->techniqueMask[i >> 6] |= 1ull << (i & zonetool::iw7::TECHNIQUE_MASK);
-							masked.emplace_back(depth_tech);
-						}
-						else if (is_ocean_lit_slot(i))
-						{
-							ts->techniqueMask[i >> 6] |= 1ull << (i & zonetool::iw7::TECHNIQUE_MASK);
-							masked.emplace_back(color_tech);
-						}
-					}
-					for (auto i = 1u; i < std::size(ts->techniqueMaskStartIndex); i++)
-					{
-						ts->techniqueMaskStartIndex[i] = static_cast<short>(ts->techniqueMaskStartIndex[i - 1]
-							+ std::popcount(ts->techniqueMask[i - 1]));
-					}
-					ts->techniqueCount = static_cast<unsigned short>(masked.size());
-					ts->techniques = masked.data();
-					zonetool::iw7::techset::dump(ts);
-				};
+				dump_ocean_techset("wc_h1_ocean", depth_tech, lit_tech, allocator);
+				dump_ocean_techset("wc_h1_ocean_foam", depth_tech, foam_tech, allocator);
+			}
 
-				emit_ts("wc_h1_ocean", lit_tech);
-				emit_ts("wc_h1_ocean_foam", foam_tech);
+			std::string native_ocean_techset_name(const std::string& h1_techset)
+			{
+				return "wc_h1_" + h1_techset.substr(3);
+			}
+
+			bool dump_native_ocean_techset(zonetool::h1::MaterialTechniqueSet* asset, const std::string& name)
+			{
+				static std::mutex native_mutex;
+				static std::unordered_map<std::string, bool> dumped;
+				std::lock_guard lock(native_mutex);
+				if (const auto done = dumped.find(name); done != dumped.end())
+				{
+					return done->second;
+				}
+
+				auto& result = dumped[name];
+				const auto* technique = asset ? asset->techniques[zonetool::h1::TECHNIQUE_LIT_DIR] : nullptr;
+				if (!technique || technique->hdr.passCount != 1 || (technique->passArray[0].customSamplerFlags & 6) != 6)
+				{
+					return result;
+				}
+
+				const auto& pass = technique->passArray[0];
+				try
+				{
+					utils::memory::allocator allocator;
+					const auto layout = make_native_ocean_layout(pass);
+					std::set<std::uint32_t> fog_outputs;
+					const auto vs_program = patch_native_ocean_vs(pass.vertexShader, layout, fog_outputs);
+					const auto ps_program = patch_native_ocean_ps(pass.pixelShader, layout, fog_outputs);
+
+					auto* vs = make_ocean_shader<zonetool::iw7::MaterialVertexShader>(
+						allocator.duplicate_string("h1_"s + pass.vertexShader->name), vs_program, allocator);
+					auto* ps = make_ocean_shader<zonetool::iw7::MaterialPixelShader>(
+						allocator.duplicate_string("h1_"s + pass.pixelShader->name), ps_program, allocator);
+					zonetool::iw7::vertex_shader::dump(vs);
+					zonetool::iw7::pixel_shader::dump(ps);
+
+					const auto technique_name = "h1_"s + technique->hdr.name;
+					auto* lit_tech = make_native_ocean_technique(allocator.duplicate_string(technique_name), vs, ps, layout, pass, allocator);
+					dump_ocean_techset(name.data(), nullptr, lit_tech, allocator);
+					result = true;
+				}
+				catch (const std::exception& e)
+				{
+					ZONETOOL_WARNING("techset \"%s\" has no native IW7 ocean port: %s", asset->name, e.what());
+				}
+
+				return result;
 			}
 
 			void dump_ocean_material_data(const std::string& techset_name, const std::string& mat_name,
 				const std::vector<std::pair<std::uint32_t, std::array<float, 4>>>& constants)
 			{
-				const auto write_bin = [&](const std::string& path, const void* data, const std::size_t size)
+				write_ocean_material_data(techset_name, mat_name, constants, [](const std::uint32_t hash) -> std::optional<std::uint32_t>
 				{
-					filesystem::file f(path);
-					f.open("wb");
-					f.write(data, size);
-					f.close();
-				};
+					const auto it = std::ranges::find(ocean_const_hashes, hash);
+					return it != ocean_const_hashes.end() ? std::optional(static_cast<std::uint32_t>(it - ocean_const_hashes.begin())) : std::nullopt;
+				}, nullptr);
+			}
 
-				std::array<unsigned char, zonetool::iw7::TECHNIQUE_COUNT> state_entries;
-				state_entries.fill(0xFF);
-				std::array<unsigned char, zonetool::iw7::TECHNIQUE_COUNT> cbi;
-				cbi.fill(0xFF);
-				for (auto i = 0u; i < zonetool::iw7::TECHNIQUE_COUNT; i++)
+			void dump_native_ocean_material_data(zonetool::h1::Material* material, const std::string& techset_name, const std::string& mat_name,
+				const std::vector<std::pair<std::uint32_t, std::array<float, 4>>>& constants)
+			{
+				const auto& pass = material->techniqueSet->techniques[zonetool::h1::TECHNIQUE_LIT_DIR]->passArray[0];
+				std::unordered_map<std::uint32_t, std::uint32_t> rows;
+				for (auto i = 0; i < pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount; i++)
 				{
-					if (is_ocean_depth_slot(i))
+					if (pass.args[i].type == zonetool::h1::MTL_ARG_MATERIAL_CONST)
 					{
-						state_entries[i] = 0;
-						cbi[i] = 0;
-					}
-					else if (is_ocean_lit_slot(i))
-					{
-						state_entries[i] = 1;
-						cbi[i] = 0;
+						rows[pass.args[i].u.nameHash] = pass.args[i].dest;
 					}
 				}
 
-				write_bin(std::format("techsets\\state\\{}\\{}.statebits", techset_name, mat_name), state_entries.data(), state_entries.size());
-				write_bin(std::format("techsets\\constantbuffer\\{}\\{}.cbi", techset_name, mat_name), cbi.data(), cbi.size());
-
-				ordered_json state_map = ordered_json::array();
-				state_map.push_back({
-					{"loadBits", {17u, 0xE49E490Du, 0u, 0u, 0u, 0u}},
-					{"depthStencilStateBits", {0x1111E49E490Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull,
-						0x404E02E024Dull, 0x1111E49E490Dull, 0x808E49E490Dull, 0x8080004004Dull, 0x8080004004Dull,
-						0x8080E49E490Dull, 0x1111E49E490Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull}},
-					{"blendStateBits", {0u, 0u, 0u, 0u}},
-					{"rasterizerState", 2},
-				});
-				state_map.push_back({
-					{"loadBits", {81u, 12u, 0x1F012012u, 0u, 0u, 0u}},
-					{"depthStencilStateBits", {0x11110000000Cull, 0x7676E02E024Cull, 0x5656E02E024Cull, 0x1010E02E024Cull,
-						0x404E02E024Cull, 0x11110000000Cull, 0x8080000000Cull, 0x8080004004Cull, 0x8080004004Cull,
-						0x80800000000Cull, 0x11110000000Dull, 0x7676E02E024Dull, 0x5656E02E024Dull, 0x1010E02E024Dull}},
-					{"blendStateBits", {0xF012012u, 0u, 0u, 0u}},
-					{"rasterizerState", 2},
-				});
+				write_ocean_material_data(techset_name, mat_name, constants, [&](const std::uint32_t hash) -> std::optional<std::uint32_t>
 				{
-					filesystem::file f(std::format("techsets\\state\\{}\\{}.statebitsmap", techset_name, mat_name));
-					f.open("wb");
-					f.write(state_map.dump(4));
-					f.close();
-				}
-				{
-					filesystem::file f(std::format("techsets\\state\\{}\\{}.stateinfo", techset_name, mat_name));
-					f.open("wb");
-					f.write(ordered_json({{"stateFlags", 57}}).dump(4));
-					f.close();
-				}
-
-				std::vector<unsigned char> cb_data(ocean_const_hashes.size() * 16, 0);
-				std::vector<unsigned short> cb_offsets(constants.size(), 0xFFFF);
-				for (auto i = 0u; i < constants.size(); i++)
-				{
-					const auto it = std::ranges::find(ocean_const_hashes, constants[i].first);
-					if (it != ocean_const_hashes.end())
-					{
-						const auto row = static_cast<unsigned short>(it - ocean_const_hashes.begin());
-						cb_offsets[i] = static_cast<unsigned short>(row * 16);
-						std::memcpy(&cb_data[cb_offsets[i]], constants[i].second.data(), sizeof(float[4]));
-					}
-				}
-
-				zonetool::iw7::MaterialConstantBufferDef buf{};
-				buf.vsDataSize = static_cast<unsigned int>(cb_data.size());
-				buf.vsData = cb_data.data();
-				buf.psDataSize = static_cast<unsigned int>(cb_data.size());
-				buf.psData = cb_data.data();
-				buf.vsOffsetDataSize = static_cast<unsigned int>(cb_offsets.size());
-				buf.vsOffsetData = cb_offsets.data();
-				buf.psOffsetDataSize = static_cast<unsigned int>(cb_offsets.size());
-				buf.psOffsetData = cb_offsets.data();
-				zonetool::iw7::techset::dump_constant_buffer_def_array(techset_name, mat_name, 1, &buf);
+					const auto row = rows.find(hash);
+					return row != rows.end() ? std::optional(row->second) : std::nullopt;
+				}, material);
 			}
 
 			namespace
@@ -1507,6 +2228,7 @@ float4 main(ps_in input) : SV_TARGET
 					std::string material;
 				};
 
+				std::mutex used_stock_techsets_mutex;
 				std::set<std::string> used_stock_techsets;
 
 				bool is_resident_techset_zone(const std::string& zone)
@@ -1677,12 +2399,15 @@ float4 main(ps_in input) : SV_TARGET
 
 			void use_stock_techset(const std::string& name)
 			{
+				std::lock_guard lock(used_stock_techsets_mutex);
 				used_stock_techsets.insert(name);
 			}
 
 			stock_techsets dump_stock_techsets(const std::filesystem::path& iw7_folder)
 			{
+				std::unique_lock lock(used_stock_techsets_mutex);
 				const auto used = std::exchange(used_stock_techsets, {});
+				lock.unlock();
 				stock_techsets result;
 				if (used.empty())
 				{

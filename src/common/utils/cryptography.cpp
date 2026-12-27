@@ -4,6 +4,9 @@
 #include <gsl/gsl>
 #include <zlib.h>
 
+#include <immintrin.h>
+#include <intrin.h>
+
 #undef max
 using namespace std::string_literals;
 
@@ -497,7 +500,13 @@ namespace utils::cryptography
 
 		hash_state state;
 		tiger_init(&state);
-		tiger_process(&state, data, ul(length));
+		size_t offset = 0;
+		while (offset < length)
+		{
+			const auto chunk = static_cast<unsigned long>(std::min<size_t>(length - offset, 0x40000000u));
+			tiger_process(&state, data + offset, chunk);
+			offset += chunk;
+		}
 		tiger_done(&state, buffer);
 
 		std::string hash(cs(buffer), sizeof(buffer));
@@ -582,12 +591,279 @@ namespace utils::cryptography
 
 		hash_state state;
 		sha1_init(&state);
-		sha1_process(&state, data, ul(length));
+		size_t offset = 0;
+		while (offset < length)
+		{
+			const auto chunk = static_cast<unsigned long>(std::min<size_t>(length - offset, 0x40000000u));
+			sha1_process(&state, data + offset, chunk);
+			offset += chunk;
+		}
 		sha1_done(&state, buffer);
 
 		std::string hash(cs(buffer), sizeof(buffer));
 		if (!hex) return hash;
 
+		return string::dump_hex(hash, "");
+	}
+
+	namespace
+	{
+		bool has_sha_ni() noexcept
+		{
+			static const bool supported = []() noexcept
+			{
+				int regs[4]{};
+				__cpuid(regs, 0);
+				if (regs[0] < 7)
+				{
+					return false;
+				}
+				__cpuid(regs, 1);
+				const bool ssse3 = (regs[2] & (1 << 9)) != 0;
+				const bool sse41 = (regs[2] & (1 << 19)) != 0;
+				__cpuidex(regs, 7, 0);
+				const bool sha = (regs[1] & (1 << 29)) != 0;
+				return ssse3 && sse41 && sha;
+			}();
+			return supported;
+		}
+
+		void sha256_shani_transform(uint32_t state[8], const uint8_t* data, size_t blocks) noexcept
+		{
+			alignas(16) static constexpr uint32_t k[64] = {
+				0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
+				0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+				0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u,
+				0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+				0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu,
+				0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+				0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u,
+				0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+				0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u,
+				0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+				0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u,
+				0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+				0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u,
+				0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+				0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u,
+				0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
+			};
+
+			__m128i tmp = _mm_loadu_si128(reinterpret_cast<const __m128i*>(state));
+			__m128i state1 = _mm_loadu_si128(reinterpret_cast<const __m128i*>(state + 4));
+			tmp = _mm_shuffle_epi32(tmp, 0xB1);
+			state1 = _mm_shuffle_epi32(state1, 0x1B);
+			__m128i state0 = _mm_alignr_epi8(tmp, state1, 8);
+			state1 = _mm_blend_epi16(state1, tmp, 0xF0);
+
+			const __m128i shuf_mask = _mm_set_epi64x(0x0c0d0e0f08090a0bll, 0x0405060700010203ll);
+
+			const auto round4 = [&](const __m128i msg_vec, const uint32_t* kc) noexcept
+			{
+				__m128i msg = _mm_add_epi32(msg_vec, _mm_load_si128(reinterpret_cast<const __m128i*>(kc)));
+				state1 = _mm_sha256rnds2_epu32(state1, state0, msg);
+				msg = _mm_shuffle_epi32(msg, 0x0E);
+				state0 = _mm_sha256rnds2_epu32(state0, state1, msg);
+			};
+
+			const auto next_msg = [](__m128i m0, __m128i m2, __m128i m3) noexcept
+			{
+				const __m128i t = _mm_alignr_epi8(m3, m2, 4);
+				m0 = _mm_add_epi32(m0, t);
+				return _mm_sha256msg2_epu32(m0, m3);
+			};
+
+			while (blocks > 0)
+			{
+				const __m128i abef_save = state0;
+				const __m128i cdgh_save = state1;
+
+				__m128i msg0 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + 0)), shuf_mask);
+				round4(msg0, k + 0);
+
+				__m128i msg1 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + 16)), shuf_mask);
+				round4(msg1, k + 4);
+				msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+				__m128i msg2 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + 32)), shuf_mask);
+				round4(msg2, k + 8);
+				msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+				__m128i msg3 = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(data + 48)), shuf_mask);
+				round4(msg3, k + 12);
+				msg0 = next_msg(msg0, msg2, msg3);
+				msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+				round4(msg0, k + 16);
+				msg1 = next_msg(msg1, msg3, msg0);
+				msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+				round4(msg1, k + 20);
+				msg2 = next_msg(msg2, msg0, msg1);
+				msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+				round4(msg2, k + 24);
+				msg3 = next_msg(msg3, msg1, msg2);
+				msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+				round4(msg3, k + 28);
+				msg0 = next_msg(msg0, msg2, msg3);
+				msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+				round4(msg0, k + 32);
+				msg1 = next_msg(msg1, msg3, msg0);
+				msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+				round4(msg1, k + 36);
+				msg2 = next_msg(msg2, msg0, msg1);
+				msg0 = _mm_sha256msg1_epu32(msg0, msg1);
+
+				round4(msg2, k + 40);
+				msg3 = next_msg(msg3, msg1, msg2);
+				msg1 = _mm_sha256msg1_epu32(msg1, msg2);
+
+				round4(msg3, k + 44);
+				msg0 = next_msg(msg0, msg2, msg3);
+				msg2 = _mm_sha256msg1_epu32(msg2, msg3);
+
+				round4(msg0, k + 48);
+				msg1 = next_msg(msg1, msg3, msg0);
+				msg3 = _mm_sha256msg1_epu32(msg3, msg0);
+
+				round4(msg1, k + 52);
+				msg2 = next_msg(msg2, msg0, msg1);
+
+				round4(msg2, k + 56);
+				msg3 = next_msg(msg3, msg1, msg2);
+
+				round4(msg3, k + 60);
+
+				state0 = _mm_add_epi32(state0, abef_save);
+				state1 = _mm_add_epi32(state1, cdgh_save);
+
+				data += 64;
+				blocks--;
+			}
+
+			tmp = _mm_shuffle_epi32(state0, 0x1B);
+			state1 = _mm_shuffle_epi32(state1, 0xB1);
+			state0 = _mm_blend_epi16(tmp, state1, 0xF0);
+			state1 = _mm_alignr_epi8(state1, tmp, 8);
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(state), state0);
+			_mm_storeu_si128(reinterpret_cast<__m128i*>(state + 4), state1);
+		}
+	}
+
+	sha256::stream::stream()
+		: use_shani_(has_sha_ni())
+	{
+		if (this->use_shani_)
+		{
+			this->state_[0] = 0x6a09e667u;
+			this->state_[1] = 0xbb67ae85u;
+			this->state_[2] = 0x3c6ef372u;
+			this->state_[3] = 0xa54ff53au;
+			this->state_[4] = 0x510e527fu;
+			this->state_[5] = 0x9b05688cu;
+			this->state_[6] = 0x1f83d9abu;
+			this->state_[7] = 0x5be0cd19u;
+		}
+		else
+		{
+			sha256_init(&this->ltc_state_);
+		}
+	}
+
+	void sha256::stream::update(const void* data, size_t length)
+	{
+		if (!data || length == 0)
+		{
+			return;
+		}
+
+		const auto* ptr = static_cast<const uint8_t*>(data);
+		if (!this->use_shani_)
+		{
+			while (length > 0)
+			{
+				const auto chunk = static_cast<unsigned long>(std::min<size_t>(length, 0x40000000u));
+				sha256_process(&this->ltc_state_, ptr, chunk);
+				ptr += chunk;
+				length -= chunk;
+			}
+			return;
+		}
+
+		this->total_bytes_ += length;
+
+		if (this->block_len_ > 0)
+		{
+			const auto take = std::min<size_t>(64 - this->block_len_, length);
+			std::memcpy(this->block_ + this->block_len_, ptr, take);
+			this->block_len_ += take;
+			ptr += take;
+			length -= take;
+
+			if (this->block_len_ == 64)
+			{
+				sha256_shani_transform(this->state_, this->block_, 1);
+				this->block_len_ = 0;
+			}
+		}
+
+		if (length >= 64)
+		{
+			const auto blocks = length / 64;
+			sha256_shani_transform(this->state_, ptr, blocks);
+			const auto consumed = blocks * 64;
+			ptr += consumed;
+			length -= consumed;
+		}
+
+		if (length > 0)
+		{
+			std::memcpy(this->block_, ptr, length);
+			this->block_len_ = length;
+		}
+	}
+
+	void sha256::stream::finish(uint8_t out[32])
+	{
+		if (!this->use_shani_)
+		{
+			sha256_done(&this->ltc_state_, out);
+			return;
+		}
+
+		this->block_[this->block_len_++] = 0x80;
+		if (this->block_len_ > 56)
+		{
+			std::memset(this->block_ + this->block_len_, 0, 64 - this->block_len_);
+			sha256_shani_transform(this->state_, this->block_, 1);
+			this->block_len_ = 0;
+		}
+
+		std::memset(this->block_ + this->block_len_, 0, 56 - this->block_len_);
+		const uint64_t total_bits = this->total_bytes_ * 8;
+		for (int i = 0; i < 8; i++)
+		{
+			this->block_[56 + i] = static_cast<uint8_t>(total_bits >> ((7 - i) * 8));
+		}
+		sha256_shani_transform(this->state_, this->block_, 1);
+
+		for (int i = 0; i < 8; i++)
+		{
+			const uint32_t v = _byteswap_ulong(this->state_[i]);
+			std::memcpy(out + i * 4, &v, 4);
+		}
+	}
+
+	std::string sha256::stream::finish(const bool hex)
+	{
+		uint8_t buffer[32]{};
+		this->finish(buffer);
+		std::string hash(cs(buffer), sizeof(buffer));
+		if (!hex) return hash;
 		return string::dump_hex(hash, "");
 	}
 
@@ -598,17 +874,9 @@ namespace utils::cryptography
 
 	std::string sha256::compute(const uint8_t* data, const size_t length, const bool hex)
 	{
-		uint8_t buffer[32] = {0};
-
-		hash_state state;
-		sha256_init(&state);
-		sha256_process(&state, data, ul(length));
-		sha256_done(&state, buffer);
-
-		std::string hash(cs(buffer), sizeof(buffer));
-		if (!hex) return hash;
-
-		return string::dump_hex(hash, "");
+		stream s;
+		s.update(data, length);
+		return s.finish(hex);
 	}
 
 	std::string sha512::compute(const std::string& data, const bool hex)
@@ -622,7 +890,13 @@ namespace utils::cryptography
 
 		hash_state state;
 		sha512_init(&state);
-		sha512_process(&state, data, ul(length));
+		size_t offset = 0;
+		while (offset < length)
+		{
+			const auto chunk = static_cast<unsigned long>(std::min<size_t>(length - offset, 0x40000000u));
+			sha512_process(&state, data + offset, chunk);
+			offset += chunk;
+		}
 		sha512_done(&state, buffer);
 
 		std::string hash(cs(buffer), sizeof(buffer));

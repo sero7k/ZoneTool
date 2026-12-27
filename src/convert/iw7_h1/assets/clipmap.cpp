@@ -1,8 +1,14 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "aipaths.hpp"
 #include "clipmap.hpp"
+#include "client_triggers.hpp"
+#include "collision_brushes.hpp"
+#include "collision_models.hpp"
+#include "collision_shapes.hpp"
 #include "fxworld.hpp"
+#include "scriptfile.hpp"
 #include "sound.hpp"
 #include "xanim.hpp"
 #include "xmodel.hpp"
@@ -10,8 +16,6 @@
 #include <h1/assets/clipmap.hpp>
 #include <h1/assets/mapents.hpp>
 #include <h1/assets/physworld.hpp>
-
-#include <iw7/common/havok.hpp>
 
 #include <xsk/gsc/engine/iw7.hpp>
 #include <xsk/gsc/engine/h1.hpp>
@@ -26,190 +30,25 @@ namespace zonetool::iw7::converter::h1::clipmap
 		MapEnts* pending_map_ents = nullptr;
 		std::set<std::string> animations;
 
-		vec3 operator-(const vec3& a, const vec3& b)
+		bool is_mantle_solid(const int contents) // IW7 mantle trace mask (0x1406E3760)
 		{
-			return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+			return (contents & (PHYSICS_CONTENTS_SOLID | PHYSICS_CONTENTS_GLASS | PHYSICS_CONTENTS_PLAYERCLIP | PHYSICS_CONTENTS_VEHICLE)) != 0;
 		}
 
-		vec3 cross(const vec3& a, const vec3& b)
+		bool is_shot_only(const int contents)
 		{
-			return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
-		}
-
-		float dot(const vec3& a, const vec3& b)
-		{
-			return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-		}
-
-		float length(const vec3& a)
-		{
-			return std::sqrt(dot(a, a));
-		}
-
-		struct box
-		{
-			vec3 min{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-			vec3 max{-std::numeric_limits<float>::max(), -std::numeric_limits<float>::max(), -std::numeric_limits<float>::max()};
-
-			void include(const vec3& point)
-			{
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					this->min[axis] = std::min(this->min[axis], point[axis]);
-					this->max[axis] = std::max(this->max[axis], point[axis]);
-				}
-			}
-
-			void include(const box& other)
-			{
-				this->include(other.min);
-				this->include(other.max);
-			}
-
-			bool empty() const
-			{
-				return this->min[0] > this->max[0];
-			}
-		};
-
-		std::vector<std::array<std::size_t, 3>> triangulate_hull(const std::vector<vec3>& points)
-		{
-			constexpr auto epsilon = 0.05f;
-			struct face_plane
-			{
-				vec3 normal;
-				float dist;
-			};
-
-			std::vector<face_plane> planes;
-			const auto count = points.size();
-			for (auto i = 0u; i < count; i++)
-			{
-				for (auto j = i + 1; j < count; j++)
-				{
-					for (auto k = j + 1; k < count; k++)
-					{
-						auto normal = cross(points[j] - points[i], points[k] - points[i]);
-						const auto normal_length = length(normal);
-						if (normal_length < 1e-4f)
-						{
-							continue;
-						}
-
-						for (auto& value : normal)
-						{
-							value /= normal_length;
-						}
-
-						auto dist = dot(normal, points[i]);
-						auto above = false;
-						auto below = false;
-						for (const auto& point : points)
-						{
-							const auto side = dot(normal, point) - dist;
-							above |= side > epsilon;
-							below |= side < -epsilon;
-							if (above && below)
-							{
-								break;
-							}
-						}
-
-						if (above && below)
-						{
-							continue;
-						}
-
-						if (above)
-						{
-							normal = {-normal[0], -normal[1], -normal[2]};
-							dist = -dist;
-						}
-
-						const auto known = std::ranges::any_of(planes, [&](const face_plane& plane)
-						{
-							return dot(plane.normal, normal) > 0.9999f && std::abs(plane.dist - dist) < epsilon;
-						});
-						if (!known)
-						{
-							planes.push_back({normal, dist});
-						}
-					}
-				}
-			}
-
-			std::vector<std::array<std::size_t, 3>> triangles;
-			for (const auto& plane : planes)
-			{
-				std::vector<std::size_t> face;
-				for (auto i = 0u; i < count; i++)
-				{
-					if (std::abs(dot(plane.normal, points[i]) - plane.dist) > epsilon)
-					{
-						continue;
-					}
-
-					const auto duplicate = std::ranges::any_of(face, [&](const std::size_t other)
-					{
-						return length(points[other] - points[i]) < epsilon;
-					});
-					if (!duplicate)
-					{
-						face.push_back(i);
-					}
-				}
-
-				if (face.size() < 3)
-				{
-					continue;
-				}
-
-				vec3 center{};
-				for (const auto index : face)
-				{
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						center[axis] += points[index][axis] / static_cast<float>(face.size());
-					}
-				}
-
-				auto tangent = points[face[0]] - center;
-				const auto tangent_length = length(tangent);
-				for (auto& value : tangent)
-				{
-					value /= tangent_length;
-				}
-
-				const auto bitangent = cross(plane.normal, tangent);
-				std::ranges::sort(face, [&](const std::size_t a, const std::size_t b)
-				{
-					const auto da = points[a] - center;
-					const auto db = points[b] - center;
-					return std::atan2(dot(da, bitangent), dot(da, tangent)) < std::atan2(dot(db, bitangent), dot(db, tangent));
-				});
-
-				for (auto i = 1u; i + 1 < face.size(); i++)
-				{
-					triangles.push_back({face[0], face[i], face[i + 1]});
-				}
-			}
-
-			return triangles;
+			return contents && !(contents & ~(PHYSICS_CONTENTS_FOLIAGE | PHYSICS_CONTENTS_MISSILECLIP | PHYSICS_CONTENTS_AINOSIGHT | PHYSICS_CONTENTS_CLIPSHOT));
 		}
 
 		class collision_builder
 		{
 		public:
 			std::vector<collision_material> materials;
+			unsigned int complex_hulls{};
+			unsigned int flat_hulls{};
 
-			std::uint16_t get_material(const HavokPhysicsShapeTagData* tag)
+			std::uint16_t get_material(const collision_material& material)
 			{
-				const collision_material material
-				{
-					.contents = tag ? static_cast<int>(tag->collisionFilterInfo) : static_cast<int>(target::CONTENTS_SOLID),
-					.surface_flags = tag ? static_cast<int>(convert_surface_flags(static_cast<std::uint32_t>(tag->userData))) : 0,
-				};
-
 				const auto [itr, inserted] = this->material_lookup.try_emplace(material, static_cast<std::uint16_t>(this->materials.size()));
 				if (inserted)
 				{
@@ -219,193 +58,80 @@ namespace zonetool::iw7::converter::h1::clipmap
 				return itr->second;
 			}
 
-			void add_hull(std::vector<collision_triangle>& triangles, const std::vector<vec3>& points, const std::uint16_t material)
+			std::uint16_t get_material(const HavokPhysicsShapeList* list, const std::uint16_t tag, const std::uint32_t shape_flags)
 			{
-				for (const auto& [a, b, c] : triangulate_hull(points))
+				if (tag >= static_cast<std::uint32_t>(list->shapeTagData.size))
 				{
-					triangles.push_back({{points[a], points[b], points[c]}, material});
+					return this->get_material(static_cast<int>(target::CONTENTS_SOLID), shape_flags);
+				}
+
+				const auto& data = list->shapeTagData.data[tag];
+				const auto surface_flags = static_cast<std::uint32_t>(data.userData);
+				return this->get_material(static_cast<int>(data.collisionFilterInfo), surface_flags ? surface_flags : shape_flags); // 0x14059B480
+			}
+
+			std::uint16_t get_material(const int contents, const std::uint32_t surface_flags)
+			{
+				return this->get_material(collision_material{contents, static_cast<int>(convert_surface_flags(surface_flags))});
+			}
+
+			collision_shape make_shape(shape_geometry geometry)
+			{
+				collision_shape shape{.triangles = std::move(geometry.triangles)};
+				for (const auto& hull : geometry.hulls)
+				{
+					this->add_hull(shape, hull);
+				}
+
+				return shape;
+			}
+
+			void add_mantle_flags(std::vector<collision_triangle>& triangles)
+			{
+				for (auto& triangle : triangles)
+				{
+					auto material = this->materials[triangle.material];
+					const auto normal = cross(triangle.verts[1] - triangle.verts[0], triangle.verts[2] - triangle.verts[0]);
+					if (is_mantle_solid(material.contents) && std::abs(normal[2]) < 0.7f * length(normal))
+					{
+						material.contents |= static_cast<int>(target::CONTENTS_MANTLE);
+						material.surface_flags |= static_cast<int>(target::SURF_FLAG_MANTLEON);
+						triangle.material = this->get_material(material);
+					}
 				}
 			}
 
 		private:
 			std::map<collision_material, std::uint16_t> material_lookup;
+
+			void add_hull(collision_shape& shape, const collision_hull& hull)
+			{
+				const auto contents = this->materials[hull.material].contents;
+				if (!is_mantle_solid(contents)) // the H1 mantle trace fails inside a brush (0x1401D7220)
+				{
+					if (auto brush = make_brush(hull.points))
+					{
+						brush->contents = contents;
+						brush->material = hull.material;
+						shape.brushes.push_back(std::move(*brush));
+						return;
+					}
+
+					this->complex_hulls++;
+				}
+
+				const auto triangles = triangulate_hull(hull.points);
+				if (triangles.empty())
+				{
+					this->flat_hulls++;
+				}
+
+				for (const auto& verts : triangles)
+				{
+					shape.triangles.push_back({verts, hull.material});
+				}
+			}
 		};
-
-		const HavokPhysicsShapeTagData* find_tag(const HavokPhysicsShapeList* list, const std::uint16_t tag)
-		{
-			return tag < static_cast<std::uint32_t>(list->shapeTagData.size) ? &list->shapeTagData.data[tag] : nullptr;
-		}
-
-		vec3 scale_point(const vec3& point, const float scale)
-		{
-			return {point[0] * scale, point[1] * scale, point[2] * scale};
-		}
-
-		vec3 read_shared_vertex(const hknpCompressedMeshShapeTree& tree, const std::uint32_t index)
-		{
-			const auto& min = tree.domain.min;
-			const auto& max = tree.domain.max;
-			const auto word = tree.sharedVertices.data[index];
-			return vec3{
-				min.x + static_cast<float>(word & 0x1FFFFF) * (max.x - min.x) / static_cast<float>((1u << 21) - 1),
-				min.y + static_cast<float>(word >> 21 & 0x1FFFFF) * (max.y - min.y) / static_cast<float>((1u << 21) - 1),
-				min.z + static_cast<float>(word >> 42) * (max.z - min.z) / static_cast<float>((1u << 22) - 1)};
-		}
-
-		vec3 read_section_vertex(const hknpCompressedMeshShapeTree& tree, const hkcdStaticMeshTreeBaseSection& section, const std::uint8_t index)
-		{
-			if (index < section.numPackedVertices)
-			{
-				const auto word = tree.packedVertices.data[section.firstPackedVertex + index];
-				return vec3{
-					section.codecParms[0] + static_cast<float>(word & 0x7FF) * section.codecParms[3],
-					section.codecParms[1] + static_cast<float>(word >> 11 & 0x7FF) * section.codecParms[4],
-					section.codecParms[2] + static_cast<float>(word >> 22) * section.codecParms[5]};
-			}
-
-			const auto slot = (section.sharedVertices >> 8) + index - section.numPackedVertices;
-			return read_shared_vertex(tree, static_cast<std::uint32_t>(section.page) << 16 | tree.sharedVerticesIndex.data[slot]);
-		}
-
-		std::optional<std::vector<vec3>> read_convex_points(const hknpCompressedMeshShapeTree& tree, const hkcdStaticMeshTreeBaseSection& section,
-			const std::uint8_t index)
-		{
-			const auto slot = (section.sharedVertices >> 8) + index - section.numPackedVertices;
-			const auto header = tree.sharedVerticesIndex.data[slot];
-			const auto count = static_cast<std::uint32_t>(header >> 8);
-			if (index < section.numPackedVertices || (header & 0xCF) != HKNP_CUSTOM_PRIMITIVE_CONVEX || (header & 0x30) != 0 || count < 4)
-			{
-				return {};
-			}
-
-			const auto first = static_cast<std::uint32_t>(section.page) << 16 | tree.sharedVerticesIndex.data[slot + 1];
-			std::vector<vec3> points;
-			for (auto i = 0u; i < count; i++)
-			{
-				points.push_back(read_shared_vertex(tree, first + i));
-			}
-
-			return points;
-		}
-
-		std::vector<collision_triangle> read_compressed_mesh(collision_builder& builder, const HavokPhysicsShapeList* list,
-			const hknpCompressedMeshShape* shape, const float scale)
-		{
-			std::vector<collision_triangle> triangles;
-			const auto& tree = shape->data->meshTree;
-			auto unsupported = 0u;
-			for (auto s = 0; s < tree.sections.size; s++)
-			{
-				const auto& section = tree.sections.data[s];
-				const auto first_primitive = section.primitives >> 8;
-				const auto primitive_count = section.primitives & 0xFF;
-				std::vector<std::uint16_t> tags(primitive_count, 0xFFFF);
-				for (auto r = 0u; r < (section.dataRuns & 0xFF); r++)
-				{
-					const auto& run = tree.primitiveDataRuns.data[(section.dataRuns >> 8) + r];
-					for (auto k = run.index; k < run.index + run.count && k < primitive_count; k++)
-					{
-						tags[k] = run.value;
-					}
-				}
-
-				for (auto p = 0u; p < primitive_count; p++)
-				{
-					const auto& indices = tree.primitives.data[first_primitive + p].indices;
-					const auto material = builder.get_material(find_tag(list, tags[p]));
-					if (indices[1] == indices[2] && indices[2] == indices[3])
-					{
-						if (auto points = read_convex_points(tree, section, indices[0]))
-						{
-							for (auto& point : *points)
-							{
-								point = scale_point(point, scale);
-							}
-
-							builder.add_hull(triangles, *points, material);
-						}
-						else
-						{
-							unsupported++;
-						}
-
-						continue;
-					}
-
-					const auto a = scale_point(read_section_vertex(tree, section, indices[0]), scale);
-					const auto b = scale_point(read_section_vertex(tree, section, indices[1]), scale);
-					const auto c = scale_point(read_section_vertex(tree, section, indices[2]), scale);
-					triangles.push_back({{a, b, c}, material});
-					if (indices[2] != indices[3])
-					{
-						triangles.push_back({{a, c, scale_point(read_section_vertex(tree, section, indices[3]), scale)}, material});
-					}
-				}
-			}
-
-			if (unsupported)
-			{
-				ZONETOOL_WARNING("clipmap: %u convex primitives have an unsupported vertex format", unsupported);
-			}
-
-			return triangles;
-		}
-
-		std::vector<collision_triangle> read_compound_shape(collision_builder& builder, const havok::binary::packfile_reader& reader,
-			const HavokPhysicsShapeList* list, const hknpDynamicCompoundShape* shape)
-		{
-			std::vector<collision_triangle> triangles;
-			for (auto i = 0; i < shape->instances.size; i++)
-			{
-				const auto& instance = shape->instances.data[i];
-				if (!instance.shape || reader.class_name(instance.shape) != "hknpConvexPolytopeShape")
-				{
-					continue;
-				}
-
-				const auto* polytope = static_cast<const hknpConvexPolytopeShape*>(instance.shape);
-				std::vector<vec3> points;
-				for (auto v = 0u; v < polytope->vertices.size; v++)
-				{
-					const auto& vertex = polytope->vertices.data()[v];
-					vec3 point{};
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						point[axis] = (&instance.rotation[0].x)[axis] * vertex.x * instance.scale.x
-							+ (&instance.rotation[1].x)[axis] * vertex.y * instance.scale.y
-							+ (&instance.rotation[2].x)[axis] * vertex.z * instance.scale.z
-							+ (&instance.translation.x)[axis];
-					}
-
-					points.push_back(scale_point(point, 32.0f));
-				}
-
-				builder.add_hull(triangles, points, builder.get_material(find_tag(list, instance.shapeTag)));
-			}
-
-			return triangles;
-		}
-
-		struct collision_output
-		{
-			std::vector<target::CollisionAabbTree> aabb_trees;
-			std::vector<target::CollisionPartition> partitions;
-			std::vector<vec3> verts;
-			std::vector<std::uint16_t> tri_indices;
-			std::vector<std::array<vec3, 3>> tri_verts;
-			std::map<vec3, std::uint32_t> vert_lookup;
-		};
-
-		box triangle_bounds(const collision_triangle& triangle)
-		{
-			box bounds;
-			for (const auto& vert : triangle.verts)
-			{
-				bounds.include(vert);
-			}
-
-			return bounds;
-		}
 
 		void set_node_bounds(target::CollisionAabbTree& node, const box& bounds)
 		{
@@ -431,12 +157,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 
 		int add_partition(collision_output& output, const std::vector<collision_triangle>& triangles, const std::span<const std::uint32_t> items)
 		{
-			const auto segment = static_cast<std::uint32_t>(output.verts.size() > 60000 ? (output.verts.size() - 60000) / 1024 : 0);
-			if (segment > 0xFF)
-			{
-				throw std::runtime_error("clipmap: collision vertices exceed the H1 vertex segment range");
-			}
-
+			const auto segment = static_cast<std::uint32_t>(output.verts.size() > 60000 ? std::min<std::size_t>((output.verts.size() - 60000) / 1024, 0xFF) : 0);
 			target::CollisionPartition partition{};
 			partition.triCount = static_cast<unsigned char>(items.size());
 			partition.firstVertSegment = static_cast<unsigned char>(segment);
@@ -502,19 +223,11 @@ namespace zonetool::iw7::converter::h1::clipmap
 			build_node(output, first_child + 1, triangles, bounds, items.subspan(half), material);
 		}
 
-		struct collision_roots
-		{
-			unsigned int first;
-			unsigned int count;
-			int contents;
-			box bounds;
-		};
-
 		collision_roots add_collision(collision_output& output, const collision_builder& builder, const std::vector<collision_triangle>& triangles)
 		{
 			std::map<std::uint16_t, std::vector<std::uint32_t>> by_material;
 			std::vector<box> bounds(triangles.size());
-			collision_roots roots{static_cast<unsigned int>(output.aabb_trees.size()), 0, 0, {}};
+			collision_roots roots{.first = static_cast<unsigned int>(output.aabb_trees.size())};
 			for (auto i = 0u; i < triangles.size(); i++)
 			{
 				bounds[i] = triangle_bounds(triangles[i]);
@@ -532,6 +245,35 @@ namespace zonetool::iw7::converter::h1::clipmap
 			}
 
 			return roots;
+		}
+
+		collision_set build_collision(const collision_builder& builder, const collision_shape& world, const std::vector<collision_shape>& models)
+		{
+			collision_set set;
+			set.world = add_collision(set.output, builder, world.triangles);
+			for (const auto& model : models)
+			{
+				set.models.push_back(add_collision(set.output, builder, model.triangles));
+			}
+
+			return set;
+		}
+
+		bool has_addressable_verts(const collision_output& output)
+		{
+			return output.verts.size() <= 0xFF * 1024 + 0x10000;
+		}
+
+		std::vector<collision_triangle> extract_shot_triangles(const collision_builder& builder, std::vector<collision_triangle>& triangles)
+		{
+			const auto shot = std::ranges::stable_partition(triangles, [&](const collision_triangle& triangle)
+			{
+				return !is_shot_only(builder.materials[triangle.material].contents);
+			});
+
+			std::vector<collision_triangle> result(shot.begin(), shot.end());
+			triangles.erase(shot.begin(), shot.end());
+			return result;
 		}
 
 		std::uint8_t* make_walkable_edges(const collision_output& output, utils::memory::allocator& allocator)
@@ -578,43 +320,34 @@ namespace zonetool::iw7::converter::h1::clipmap
 			return result;
 		}
 
-		box static_model_bounds(const cStaticModel_s& model)
+		placement get_placement(const cStaticModel_s& model)
 		{
-			const auto axis = invert(model.invScaledAxis);
-			const auto& bounds = model.xmodel->bounds;
+			return {.axis = invert(model.invScaledAxis), .origin{model.origin[0], model.origin[1], model.origin[2]}};
+		}
+
+		template <typename T>
+		const T* find_loaded(const XAssetType type, const T* asset)
+		{
+			const auto* loaded = static_cast<const T*>(db_find_asset(type, asset->name));
+			return loaded ? loaded : asset;
+		}
+
+		box get_world_bounds(const XModel* model, const placement& place)
+		{
 			box result;
 			for (auto corner = 0; corner < 8; corner++)
 			{
-				const vec3 local
+				vec3 point{};
+				for (auto axis = 0; axis < 3; axis++)
 				{
-					bounds.midPoint[0] + ((corner & 1) ? bounds.halfSize[0] : -bounds.halfSize[0]),
-					bounds.midPoint[1] + ((corner & 2) ? bounds.halfSize[1] : -bounds.halfSize[1]),
-					bounds.midPoint[2] + ((corner & 4) ? bounds.halfSize[2] : -bounds.halfSize[2]),
-				};
-
-				vec3 world{model.origin[0], model.origin[1], model.origin[2]};
-				for (auto row = 0; row < 3; row++)
-				{
-					for (auto column = 0; column < 3; column++)
-					{
-						world[column] += local[row] * axis[row][column];
-					}
+					const auto half_size = model->bounds.halfSize[axis];
+					point[axis] = model->bounds.midPoint[axis] + (corner >> axis & 1 ? half_size : -half_size);
 				}
 
-				result.include(world);
+				result.include(place.apply(point));
 			}
 
 			return result;
-		}
-
-		template <typename B>
-		void set_bounds(B& bounds, const box& source)
-		{
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				bounds.midPoint[axis] = (source.min[axis] + source.max[axis]) * 0.5f;
-				bounds.halfSize[axis] = (source.max[axis] - source.min[axis]) * 0.5f;
-			}
 		}
 
 		void build_smodel_node(std::vector<target::SModelAabbNode>& nodes, const std::size_t slot, const std::vector<box>& bounds,
@@ -659,12 +392,14 @@ namespace zonetool::iw7::converter::h1::clipmap
 			build_smodel_node(nodes, first_child + 1, bounds, items.subspan(half), model_count, order);
 		}
 
-		void convert_static_models(const clipMap_t* asset, target::ClipInfo& info, utils::memory::allocator& allocator)
+		void convert_static_models(const clipMap_t* asset, const std::vector<collision_model>& shot_models, target::ClipInfo& info,
+			utils::memory::allocator& allocator)
 		{
-			std::vector<std::uint16_t> items;
-			std::vector<box> bounds(asset->numStaticModels);
+			std::vector<target::cStaticModel_s> models;
+			std::vector<box> bounds;
+			std::unordered_map<const XModel*, target::XModel*> used_models;
 			auto missing_collision = 0u;
-			for (auto i = 0u; i < asset->numStaticModels && i < 0xFFFF; i++)
+			for (auto i = 0u; i < asset->numStaticModels; i++)
 			{
 				const auto& model = asset->staticModelList[i];
 				if (!model.xmodel)
@@ -672,13 +407,45 @@ namespace zonetool::iw7::converter::h1::clipmap
 					continue;
 				}
 
-				if (!model.xmodel->numCollSurfs)
+				const auto* source = find_loaded(ASSET_TYPE_XMODEL, model.xmodel);
+				if (!source->numCollSurfs)
 				{
 					missing_collision++;
 					continue;
 				}
 
-				bounds[i] = static_model_bounds(model);
+				auto& used_model = used_models[source];
+				if (!used_model)
+				{
+					used_model = allocator.allocate<target::XModel>();
+					used_model->name = allocator.duplicate_string(xmodel::dump_static(source).value_or(source->name));
+				}
+
+				auto& new_model = models.emplace_back();
+				new_model.xmodel = used_model;
+				std::memcpy(new_model.origin, model.origin, sizeof(new_model.origin));
+				std::memcpy(new_model.invScaledAxis, model.invScaledAxis, sizeof(new_model.invScaledAxis));
+				bounds.push_back(get_world_bounds(source, get_placement(model)));
+			}
+
+			for (const auto& model : shot_models)
+			{
+				auto& new_model = models.emplace_back();
+				new_model.xmodel = allocator.allocate<target::XModel>();
+				new_model.xmodel->name = allocator.duplicate_string(model.name);
+				std::ranges::copy(model.origin, new_model.origin);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					new_model.invScaledAxis[axis][axis] = 1.0f;
+				}
+
+				bounds.push_back(model.bounds);
+			}
+
+			std::vector<std::uint16_t> items;
+			for (auto i = 0u; i < models.size(); i++)
+			{
+				set_bounds(models[i].absBounds, bounds[i]);
 				items.push_back(static_cast<std::uint16_t>(i));
 			}
 
@@ -689,23 +456,21 @@ namespace zonetool::iw7::converter::h1::clipmap
 				build_smodel_node(nodes, 0, bounds, items, static_cast<unsigned short>(items.size()), order);
 			}
 
+			if (models.size() + nodes.size() > 0xFFFF)
+			{
+				throw std::runtime_error("clipmap: too many static models for the H1 static model tree");
+			}
+
 			info.sCollisionData.numStaticModels = static_cast<unsigned int>(order.size());
 			info.sCollisionData.staticModelList = allocator.allocate_array<target::cStaticModel_s>(order.size());
-			for (auto i = 0u; i < order.size(); i++)
+			std::ranges::transform(order, info.sCollisionData.staticModelList, [&](const std::uint16_t index)
 			{
-				const auto& model = asset->staticModelList[order[i]];
-				auto& new_model = info.sCollisionData.staticModelList[i];
-				new_model.xmodel = reinterpret_cast<target::XModel*>(model.xmodel);
-				std::memcpy(new_model.origin, model.origin, sizeof(new_model.origin));
-				std::memcpy(new_model.invScaledAxis, model.invScaledAxis, sizeof(new_model.invScaledAxis));
-				set_bounds(new_model.absBounds, bounds[order[i]]);
-				xmodel::dump_used(model.xmodel->name);
-			}
+				return models[index];
+			});
 
 			info.sCollisionTree.numStaticModels = static_cast<unsigned short>(order.size());
 			info.sCollisionTree.smodelNodeCount = static_cast<unsigned short>(nodes.size());
-			info.sCollisionTree.smodelNodes = allocator.allocate_array<target::SModelAabbNode>(nodes.size());
-			std::copy(nodes.begin(), nodes.end(), info.sCollisionTree.smodelNodes);
+			info.sCollisionTree.smodelNodes = copy_vector(nodes, allocator);
 			ZONETOOL_INFO("clipmap: %zu collision static models, %zu nodes, %u without collision surfaces", order.size(), nodes.size(),
 				missing_collision);
 		}
@@ -720,43 +485,35 @@ namespace zonetool::iw7::converter::h1::clipmap
 			return reader.root<HavokPhysicsShapeList>();
 		}
 
-		std::vector<collision_triangle> read_world_triangles(collision_builder& builder, const clipMap_t* asset)
+		shape_geometry read_world_shape(collision_builder& builder, const clipMap_t* asset)
 		{
-			std::vector<collision_triangle> triangles;
+			shape_geometry world;
 			if (!asset->havokWorldShapeData || !asset->havokWorldShapeDataSize)
 			{
 				ZONETOOL_WARNING("clipmap \"%s\" has no havok world shape", asset->name);
-				return triangles;
+				return world;
 			}
 
 			const havok::binary::packfile_reader reader({asset->havokWorldShapeData, asset->havokWorldShapeDataSize});
 			const auto* list = read_shape_list(reader);
 			for (auto i = 0; i < list->shapes.size; i++)
 			{
-				const auto* shape = list->shapes.data[i];
-				const auto class_name = shape ? reader.class_name(shape) : std::string{};
-				if (class_name != "hknpCompressedMeshShape")
+				const auto complete = read_shape(world, reader, list->shapes.data[i], [&](const std::uint16_t tag, const std::uint32_t surface_flags)
 				{
-					ZONETOOL_WARNING("clipmap: world shape %d is \"%s\", it is not converted", i, class_name.data());
-					continue;
-				}
-
-				const auto* mesh = static_cast<const hknpCompressedMeshShape*>(shape);
-				if (!mesh->data)
+					return builder.get_material(list, tag, surface_flags);
+				});
+				if (!complete)
 				{
-					continue;
+					ZONETOOL_WARNING("clipmap: world shape %d is not converted", i);
 				}
-
-				auto shape_triangles = read_compressed_mesh(builder, list, mesh, 32.0f);
-				triangles.insert(triangles.end(), shape_triangles.begin(), shape_triangles.end());
 			}
 
-			return triangles;
+			return to_game_units(std::move(world));
 		}
 
-		std::vector<std::vector<collision_triangle>> read_entity_triangles(collision_builder& builder, const MapEnts* ents)
+		std::vector<collision_shape> read_entity_shapes(collision_builder& builder, const MapEnts* ents)
 		{
-			std::vector<std::vector<collision_triangle>> models(ents ? ents->numSubModels : 0);
+			std::vector<collision_shape> models(ents ? ents->numSubModels : 0);
 			if (!ents || !ents->havokEntsShapeData || !ents->havokEntsShapeDataSize)
 			{
 				return models;
@@ -772,44 +529,123 @@ namespace zonetool::iw7::converter::h1::clipmap
 					continue;
 				}
 
-				const auto* shape = list->shapes.data[index];
-				if (shape && reader.class_name(shape) == "hknpCompressedMeshShape" && static_cast<const hknpCompressedMeshShape*>(shape)->data)
+				shape_geometry geometry;
+				const auto complete = read_shape(geometry, reader, list->shapes.data[index], [&](const std::uint16_t tag, const std::uint32_t surface_flags)
 				{
-					models[i] = read_compressed_mesh(builder, list, static_cast<const hknpCompressedMeshShape*>(shape), 32.0f);
-					continue;
+					return builder.get_material(list, tag, surface_flags);
+				});
+				if (!complete)
+				{
+					ZONETOOL_WARNING("clipmap: the shape of brush model %u is not converted", i);
 				}
 
-				if (!shape || reader.class_name(shape) != "hknpDynamicCompoundShape")
-				{
-					ZONETOOL_WARNING("clipmap: brush model %u shape is \"%s\", it is not converted", i, shape ? reader.class_name(shape).data() : "");
-					continue;
-				}
-
-				models[i] = read_compound_shape(builder, reader, list, static_cast<const hknpDynamicCompoundShape*>(shape));
+				models[i] = builder.make_shape(to_game_units(std::move(geometry)));
 			}
 
 			return models;
 		}
 
-		void set_leaf(target::cLeaf_t& leaf, const collision_roots& roots)
+		int get_movement_contents(const int contents)
+		{
+			const auto clip = static_cast<int>(target::CONTENTS_VEHICLECLIP | target::CONTENTS_ITEMCLIP | target::CONTENTS_PLAYERCLIP
+				| target::CONTENTS_MONSTERCLIP);
+			return contents & (PHYSICS_CONTENTS_SOLID | PHYSICS_CONTENTS_GLASS | PHYSICS_CONTENTS_VEHICLE) ? clip : contents & clip;
+		}
+
+		shape_geometry read_physics_asset(collision_builder& builder, const PhysicsAsset* asset, const bool stops_shots)
+		{
+			shape_geometry geometry;
+			if (!asset->havokData || !asset->havokDataSize)
+			{
+				ZONETOOL_WARNING("clipmap: physics asset \"%s\" is not loaded", asset->name);
+				return geometry;
+			}
+
+			const havok::binary::packfile_reader reader({asset->havokData, asset->havokDataSize});
+			if (reader.root_class_name() != "HavokPhysicsAsset")
+			{
+				throw std::runtime_error(std::format("clipmap: the havok root of \"{}\" is {}", asset->name, reader.root_class_name()));
+			}
+
+			const auto* system = reader.root<HavokPhysicsAsset>()->physicsSystemData;
+			if (!system)
+			{
+				return geometry;
+			}
+
+			for (const auto& body : std::span(system->bodyCinfos.data, system->bodyCinfos.size))
+			{
+				const auto body_contents = static_cast<int>(body.collisionFilterInfo);
+				const auto contents = stops_shots ? body_contents : get_movement_contents(body_contents);
+				if (!contents || !body.shape)
+				{
+					continue;
+				}
+
+				const auto complete = read_body(geometry, reader, body, [&](std::uint16_t, const std::uint32_t surface_flags)
+				{
+					return builder.get_material(contents, surface_flags);
+				});
+				if (!complete)
+				{
+					ZONETOOL_WARNING("clipmap: the shape of physics asset \"%s\" is not converted", asset->name);
+				}
+			}
+
+			return to_game_units(std::move(geometry));
+		}
+
+		void add_static_model_shapes(shape_geometry& world, collision_builder& builder, const clipMap_t* asset)
+		{
+			std::unordered_map<const XModel*, shape_geometry> shapes;
+			const auto& list = asset->staticModelCollisionModelList;
+			const auto hull_count = world.hulls.size();
+			const auto triangle_count = world.triangles.size();
+			for (const auto index : std::span(list.staticModelIndex, list.numModels))
+			{
+				const auto& model = asset->staticModelList[index];
+				if (!model.xmodel || model.unk1) // no physics body (0x140574CF0)
+				{
+					continue;
+				}
+
+				const auto* source = find_loaded(ASSET_TYPE_XMODEL, model.xmodel);
+				if (!source->physicsAsset)
+				{
+					continue;
+				}
+
+				const auto [itr, inserted] = shapes.try_emplace(source);
+				if (inserted) // shots hit the collision surfaces of the model
+				{
+					itr->second = read_physics_asset(builder, find_loaded(ASSET_TYPE_PHYSICSASSET, source->physicsAsset), !source->numCollSurfs);
+				}
+
+				append(world, itr->second, get_placement(model));
+			}
+
+			ZONETOOL_INFO("clipmap: %u static models, %zu physics assets add %zu hulls and %zu triangles", list.numModels, shapes.size(),
+				world.hulls.size() - hull_count, world.triangles.size() - triangle_count);
+		}
+
+		void set_leaf(target::cLeaf_t& leaf, const collision_roots& roots, const brush_tree& brushes)
 		{
 			leaf.firstCollAabbIndex = roots.first;
 			leaf.collAabbCount = roots.count;
-			leaf.brushContents = 0;
+			leaf.brushContents = brushes.contents;
 			leaf.terrainContents = roots.contents;
+			leaf.leafBrushNode = brushes.root;
+
+			auto bounds = brushes.bounds;
 			if (!roots.bounds.empty())
 			{
-				set_bounds(leaf.bounds, roots.bounds);
+				bounds.include(roots.bounds);
 			}
-			leaf.leafBrushNode = 0;
-		}
 
-		template <typename T>
-		T* copy_vector(const std::vector<T>& values, utils::memory::allocator& allocator)
-		{
-			auto* result = allocator.allocate_array<T>(values.size());
-			std::copy(values.begin(), values.end(), result);
-			return result;
+			if (!bounds.empty())
+			{
+				set_bounds(leaf.bounds, bounds);
+			}
 		}
 
 		bool inside_glass_piece(const collision_triangle& tri, const std::vector<fxworld::glass_piece_bounds>& pieces)
@@ -835,64 +671,93 @@ namespace zonetool::iw7::converter::h1::clipmap
 			return false;
 		}
 
-		target::clipMap_t* convert(clipMap_t* asset, MapEnts* ents, utils::memory::allocator& allocator)
+		void add_glass_brushes(collision_shape& world, collision_builder& builder, const std::vector<fxworld::glass_piece_bounds>& pieces)
+		{
+			std::erase_if(world.triangles, [&](const collision_triangle& tri)
+			{
+				return (builder.materials[tri.material].contents & target::CONTENTS_GLASS) != 0 && inside_glass_piece(tri, pieces);
+			});
+
+			const auto material = builder.get_material(collision_material
+			{
+				.contents = static_cast<int>(target::CONTENTS_GLASS),
+				.surface_flags = static_cast<int>(target::SURF_TYPE_GLASS << 20),
+			});
+
+			for (const auto& piece : pieces)
+			{
+				box bounds;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					bounds.min[axis] = piece.mid_point[axis] - piece.half_size[axis];
+					bounds.max[axis] = piece.mid_point[axis] + piece.half_size[axis];
+				}
+
+				auto& brush = world.brushes.emplace_back(make_brush(piece.points).value_or(make_box_brush(bounds)));
+				brush.contents = static_cast<int>(target::CONTENTS_GLASS);
+				brush.material = material;
+				brush.glass_piece = static_cast<std::uint16_t>(piece.piece_index + 1);
+			}
+
+			ZONETOOL_INFO("clipmap: generated %zu breakable glass brushes", pieces.size());
+		}
+
+		target::clipMap_t* convert(clipMap_t* asset, MapEnts* ents, std::vector<target::world_triangle>& physics_triangles,
+			utils::memory::allocator& allocator)
 		{
 			auto* new_asset = allocator.allocate<target::clipMap_t>();
-			new_asset->name = asset->name;
+			new_asset->name = allocator.duplicate_string(convert_map_name(asset->name));
 			new_asset->isInUse = 1;
 
 			collision_builder builder;
-			auto world_triangles = read_world_triangles(builder, asset);
+			auto geometry = read_world_shape(builder, asset);
+			add_static_model_shapes(geometry, builder, asset);
+			auto world = builder.make_shape(std::move(geometry));
 			const auto& glass_pieces = fxworld::glass_pieces();
 			if (!glass_pieces.empty())
 			{
-				std::erase_if(world_triangles, [&](const collision_triangle& tri)
-				{
-					return (builder.materials[tri.material].contents & target::CONTENTS_GLASS) != 0
-						&& inside_glass_piece(tri, glass_pieces);
-				});
+				add_glass_brushes(world, builder, glass_pieces);
 			}
 
-			std::uint16_t glass_material_index = 0;
-			if (!glass_pieces.empty())
+			auto models = read_entity_shapes(builder, ents);
+			builder.add_mantle_flags(world.triangles);
+			for (auto& model : models)
 			{
-				const collision_material glass_mat
-				{
-					.contents = static_cast<int>(target::CONTENTS_GLASS),
-					.surface_flags = static_cast<int>(target::SURF_TYPE_GLASS << 20),
-				};
-				glass_material_index = static_cast<std::uint16_t>(builder.materials.size());
-				builder.materials.push_back(glass_mat);
+				builder.add_mantle_flags(model.triangles);
 			}
 
-			const auto entity_triangles = read_entity_triangles(builder, ents);
-
-			collision_output output;
-			const auto world_roots = add_collision(output, builder, world_triangles);
-			std::vector<collision_roots> model_roots(entity_triangles.size());
-			auto matching_models = 0u;
-			auto shaped_models = 0u;
-			for (auto i = 1u; i < entity_triangles.size(); i++)
+			std::vector<collision_model> shot_models;
+			auto collision = build_collision(builder, world, models);
+			if (!has_addressable_verts(collision.output))
 			{
-				model_roots[i] = add_collision(output, builder, entity_triangles[i]);
-				if (entity_triangles[i].empty())
+				const auto vert_count = collision.output.verts.size();
+				const auto shot_triangles = extract_shot_triangles(builder, world.triangles);
+				shot_models = dump_collision_models(std::filesystem::path(asset->name).stem().string() + "_collision", shot_triangles, builder.materials);
+				for (const auto& triangle : shot_triangles)
 				{
-					continue;
+					physics_triangles.push_back({triangle.verts, triangle.material});
 				}
 
-				shaped_models++;
-				const auto& bounds = model_roots[i].bounds;
-				matching_models += std::abs((bounds.min[0] + bounds.max[0]) * 0.5f - ents->cmodels[i].bounds.midPoint[0]) < 2.0f
-					&& std::abs((bounds.min[2] + bounds.max[2]) * 0.5f - ents->cmodels[i].bounds.midPoint[2]) < 2.0f;
+				collision = build_collision(builder, world, models);
+				ZONETOOL_INFO("clipmap: moved %zu shot triangles to %zu models, %zu of %zu verts are left", shot_triangles.size(), shot_models.size(),
+					collision.output.verts.size(), vert_count);
 			}
 
-			ZONETOOL_INFO("clipmap: %u of %u brush model shapes match their cmodel bounds", matching_models, shaped_models);
+			if (!has_addressable_verts(collision.output))
+			{
+				throw std::runtime_error("clipmap: collision vertices exceed the H1 vertex segment range");
+			}
+
+			brush_writer brushes;
+			const auto world_brushes = brushes.add(world.brushes);
+			std::vector<brush_tree> model_brushes;
+			for (const auto& model : models)
+			{
+				model_brushes.push_back(brushes.add(model.brushes));
+			}
 
 			auto& info = new_asset->info;
-			info.planeCount = 1;
-			info.planes = allocator.allocate_array<target::cplane_s>(1);
-			info.planes[0].normal[2] = 1.0f;
-			info.planes[0].type = 2;
+			brushes.write(info, allocator);
 
 			info.numMaterials = static_cast<unsigned int>(builder.materials.size());
 			info.materials = allocator.allocate_array<target::ClipMaterial>(builder.materials.size());
@@ -903,67 +768,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 				info.materials[i].surfaceFlags = builder.materials[i].surface_flags;
 			}
 
-			if (glass_pieces.empty())
-			{
-				info.bCollisionTree.leafbrushNodesCount = 1;
-				info.bCollisionTree.leafbrushNodes = allocator.allocate_array<target::cLeafBrushNode_s>(1);
-			}
-			else
-			{
-				constexpr unsigned char box_adjacent_sides[24]
-				{
-					2, 4, 3, 5,
-					2, 5, 3, 4,
-					0, 5, 1, 4,
-					0, 4, 1, 5,
-					0, 2, 1, 3,
-					0, 3, 1, 2,
-				};
-
-				const auto brush_count = static_cast<unsigned int>(glass_pieces.size());
-				info.bCollisionData.numBrushes = brush_count;
-				info.bCollisionData.brushes = allocator.allocate_array<target::cbrush_t>(brush_count);
-				info.bCollisionData.brushBounds = allocator.allocate_array<target::Bounds>(brush_count);
-				info.bCollisionData.brushContents = allocator.allocate_array<int>(brush_count);
-				info.bCollisionData.numBrushEdges = brush_count * 24u;
-				info.bCollisionData.brushEdges = allocator.allocate_array<target::cbrushedge_t>(info.bCollisionData.numBrushEdges);
-
-				info.bCollisionTree.numLeafBrushes = brush_count;
-				info.bCollisionTree.leafbrushes = allocator.allocate_array<target::LeafBrush>(brush_count);
-				info.bCollisionTree.leafbrushNodesCount = 2;
-				info.bCollisionTree.leafbrushNodes = allocator.allocate_array<target::cLeafBrushNode_s>(2);
-				info.bCollisionTree.leafbrushNodes[1].axis = 0;
-				info.bCollisionTree.leafbrushNodes[1].leafBrushCount = static_cast<short>(brush_count);
-				info.bCollisionTree.leafbrushNodes[1].contents = static_cast<int>(target::CONTENTS_GLASS);
-				info.bCollisionTree.leafbrushNodes[1].data.leaf.brushes = info.bCollisionTree.leafbrushes;
-
-				for (auto i = 0u; i < brush_count; i++)
-				{
-					const auto& piece = glass_pieces[i];
-					auto* edges = info.bCollisionData.brushEdges + i * 24u;
-					std::memcpy(edges, box_adjacent_sides, sizeof(box_adjacent_sides));
-
-					auto& brush = info.bCollisionData.brushes[i];
-					brush.numsides = 0;
-					brush.glassPieceIndex = static_cast<unsigned short>(piece.piece_index + 1);
-					brush.sides = nullptr;
-					brush.baseAdjacentSide = edges;
-					for (auto side = 0; side < 6; side++)
-					{
-						brush.axialMaterialNum[side & 1][side >> 1] = static_cast<short>(glass_material_index);
-						brush.firstAdjacentSideOffsets[side & 1][side >> 1] = static_cast<unsigned char>(side * 4);
-						brush.edgeCount[side & 1][side >> 1] = 4;
-					}
-
-					std::memcpy(info.bCollisionData.brushBounds[i].midPoint, piece.mid_point, sizeof(piece.mid_point));
-					std::memcpy(info.bCollisionData.brushBounds[i].halfSize, piece.half_size, sizeof(piece.half_size));
-					info.bCollisionData.brushContents[i] = static_cast<int>(target::CONTENTS_GLASS);
-					info.bCollisionTree.leafbrushes[i] = static_cast<target::LeafBrush>(i);
-				}
-
-				ZONETOOL_INFO("clipmap: generated %u breakable glass brushes", brush_count);
-			}
-
+			const auto& output = collision.output;
 			info.pCollisionTree.aabbTreeCount = static_cast<int>(output.aabb_trees.size());
 			info.pCollisionTree.aabbTrees = copy_vector(output.aabb_trees, allocator);
 
@@ -975,7 +780,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			info.pCollisionData.partitionCount = static_cast<int>(output.partitions.size());
 			info.pCollisionData.partitions = copy_vector(output.partitions, allocator);
 
-			convert_static_models(asset, info, allocator);
+			convert_static_models(asset, shot_models, info, allocator);
 			new_asset->pInfo = &new_asset->info;
 
 			new_asset->numNodes = 1;
@@ -986,37 +791,33 @@ namespace zonetool::iw7::converter::h1::clipmap
 
 			new_asset->numLeafs = 2;
 			new_asset->leafs = allocator.allocate_array<target::cLeaf_t>(2);
-			set_leaf(new_asset->leafs[1], world_roots);
-			if (!glass_pieces.empty())
-			{
-				new_asset->leafs[1].leafBrushNode = 1;
-				new_asset->leafs[1].brushContents = static_cast<int>(target::CONTENTS_GLASS);
-			}
+			set_leaf(new_asset->leafs[1], collision.world, world_brushes);
 
+			auto matching_models = 0u;
+			auto shaped_models = 0u;
 			new_asset->numSubModels = std::max(1u, ents ? ents->numSubModels : 1u);
 			new_asset->cmodels = allocator.allocate_array<target::cmodel_t>(new_asset->numSubModels);
-			for (auto i = 0u; i < new_asset->numSubModels; i++)
+			for (auto i = 0u; i < models.size(); i++)
 			{
 				auto& cmodel = new_asset->cmodels[i];
-				const auto& roots = i == 0 ? world_roots : model_roots[i];
-				if (i)
+				const auto& bounds = ents->cmodels[i].bounds;
+				std::memcpy(&cmodel.bounds, &bounds, sizeof(cmodel.bounds));
+				cmodel.radius = ents->cmodels[i].radius;
+				if (!i || (models[i].triangles.empty() && models[i].brushes.empty()))
 				{
-					set_leaf(cmodel.leaf, roots);
+					continue;
 				}
-				if (ents && i < ents->numSubModels)
-				{
-					std::memcpy(&cmodel.bounds, &ents->cmodels[i].bounds, sizeof(cmodel.bounds));
-					cmodel.radius = ents->cmodels[i].radius;
-				}
-				else if (!roots.bounds.empty())
-				{
-					set_bounds(cmodel.bounds, roots.bounds);
-					cmodel.radius = length(roots.bounds.max - roots.bounds.min) * 0.5f;
-				}
+
+				set_leaf(cmodel.leaf, collision.models[i], model_brushes[i]);
+				shaped_models++;
+				matching_models += std::abs(cmodel.leaf.bounds.midPoint[0] - bounds.midPoint[0]) < 2.0f
+					&& std::abs(cmodel.leaf.bounds.midPoint[2] - bounds.midPoint[2]) < 2.0f;
 			}
 
+			ZONETOOL_INFO("clipmap: %u of %u brush model shapes match their cmodel bounds", matching_models, shaped_models);
+
 			new_asset->mapEnts = allocator.allocate<target::MapEnts>();
-			new_asset->mapEnts->name = ents ? ents->name : asset->name;
+			new_asset->mapEnts->name = new_asset->name;
 
 			new_asset->stageCount = asset->stageCount;
 			new_asset->stages = allocator.allocate_array<target::Stage>(asset->stageCount);
@@ -1026,17 +827,25 @@ namespace zonetool::iw7::converter::h1::clipmap
 				std::memcpy(new_asset->stages[i].origin, asset->stages[i].origin, sizeof(new_asset->stages[i].origin));
 				new_asset->stages[i].triggerIndex = asset->stages[i].triggerIndex;
 				new_asset->stages[i].sunPrimaryLightIndex = asset->stages[i].sunPrimaryLightIndex;
-				new_asset->stages[i].radiometricScale = asset->stages[i].luminanceScale;
+				new_asset->stages[i].radiometricScale = get_radiometric_scale(asset, i);
 			}
 
 			new_asset->checksum = asset->checksum;
 
-			box world_bounds = world_roots.bounds;
+			const auto& world_bounds = new_asset->leafs[1].bounds;
 			ZONETOOL_INFO("clipmap \"%s\": %zu world triangles, %zu brush models, %zu materials, %zu aabb nodes, %zu partitions, %zu verts",
-				asset->name, world_triangles.size(), entity_triangles.size(), builder.materials.size(), output.aabb_trees.size(),
+				asset->name, world.triangles.size(), models.size(), builder.materials.size(), output.aabb_trees.size(),
 				output.partitions.size(), output.verts.size());
-			ZONETOOL_INFO("clipmap: world collision bounds (%g %g %g) to (%g %g %g)", world_bounds.min[0], world_bounds.min[1],
-				world_bounds.min[2], world_bounds.max[0], world_bounds.max[1], world_bounds.max[2]);
+			ZONETOOL_INFO("clipmap: %u brushes with %u sides and %u edges, %u brush nodes, %d planes, %u hulls are too complex for a brush",
+				info.bCollisionData.numBrushes, info.bCollisionData.numBrushSides, info.bCollisionData.numBrushEdges,
+				info.bCollisionTree.leafbrushNodesCount, info.planeCount, builder.complex_hulls);
+			if (builder.flat_hulls)
+			{
+				ZONETOOL_WARNING("clipmap: %u flat hulls have no collision", builder.flat_hulls);
+			}
+
+			ZONETOOL_INFO("clipmap: world collision center (%g %g %g), half size (%g %g %g)", world_bounds.midPoint[0], world_bounds.midPoint[1],
+				world_bounds.midPoint[2], world_bounds.halfSize[0], world_bounds.halfSize[1], world_bounds.halfSize[2]);
 			return new_asset;
 		}
 
@@ -1244,7 +1053,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 		target::MapEnts* convert_map_ents(const MapEnts* asset, const std::vector<entity>& entities, utils::memory::allocator& allocator)
 		{
 			auto* new_asset = allocator.allocate<target::MapEnts>();
-			new_asset->name = asset->name;
+			new_asset->name = allocator.duplicate_string(convert_map_name(asset->name));
 
 			const auto entity_string = write_token_entities(entities);
 			new_asset->entityString = allocator.duplicate_string(entity_string);
@@ -1253,10 +1062,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			convert_triggers(asset->trigger, new_asset->trigger, allocator);
 			convert_spawns(asset->spawnList, new_asset->spawnList, allocator);
 
-			if (asset->clientTrigger.trigger.count)
-			{
-				ZONETOOL_WARNING("mapents \"%s\": %u client triggers are not converted", asset->name, asset->clientTrigger.trigger.count);
-			}
+			client_triggers::convert(asset, new_asset, allocator);
 			if (asset->splineList.splineCount)
 			{
 				ZONETOOL_WARNING("mapents \"%s\": %u splines are not converted", asset->name, asset->splineList.splineCount);
@@ -1337,7 +1143,7 @@ namespace zonetool::iw7::converter::h1::clipmap
 			return result;
 		}
 
-		std::string format_vec3(const vec3_t& value)
+		std::string format_vec3(const float* value)
 		{
 			return std::format("{} {} {}", value[0], value[1], value[2]);
 		}
@@ -1446,7 +1252,8 @@ namespace zonetool::iw7::converter::h1::clipmap
 
 		void dump_level_net_const_strings(const std::vector<entity>& entities)
 		{
-			std::set<std::string> models(std::begin(gametype_models), std::end(gametype_models));
+			auto models = scriptfile::script_models();
+			models.insert(std::begin(gametype_models), std::end(gametype_models));
 			for (const auto& ent : entities)
 			{
 				for (const auto& [key, value] : ent)
@@ -1484,6 +1291,12 @@ namespace zonetool::iw7::converter::h1::clipmap
 		}
 	}
 
+	float get_radiometric_scale(const clipMap_t* asset, const std::uint32_t stage)
+	{
+		const auto scale = asset && stage < asset->stageCount ? asset->stages[stage].luminanceScale : 0.0f;
+		return scale > 0.0f ? scale : 0.001f;
+	}
+
 	std::vector<std::string> scriptable_animations()
 	{
 		return {animations.begin(), animations.end()};
@@ -1495,25 +1308,34 @@ namespace zonetool::iw7::converter::h1::clipmap
 		auto* ents = pending_map_ents ? pending_map_ents : pending_clipmap ? pending_clipmap->mapEnts : nullptr;
 		utils::memory::allocator allocator;
 
+		std::vector<target::world_triangle> physics_triangles;
+		auto* converted = pending_clipmap ? convert(pending_clipmap, ents, physics_triangles, allocator) : nullptr;
+		const auto path_nodes = aipaths::finish(converted);
+
 		std::vector<entity> entities;
 		if (ents && ents->entityString)
 		{
 			entities = read_entities(ents);
 			const auto converted_instances = append_scriptable_models(ents, entities);
 			append_dynent_models(ents, converted_instances, entities);
-			target::map_ents::dump(convert_map_ents(ents, entities, allocator));
-			add_csv_row("map_ents", ents->name);
+			for (const auto& origin : path_nodes)
+			{
+				entities.push_back({{"classname", "node_pathnode"}, {"origin", format_vec3(origin.data())}, {"angles", "0 0 0"}});
+			}
+
+			auto* converted_ents = convert_map_ents(ents, entities, allocator);
+			target::map_ents::dump(converted_ents);
+			add_csv_row("map_ents", converted_ents->name);
 			dump_level_net_const_strings(entities);
 		}
 
-		if (pending_clipmap)
+		if (converted)
 		{
-			auto* converted = convert(pending_clipmap, ents, allocator);
 			target::clip_map::dump(converted);
 			add_csv_row("col_map_mp", converted->name);
 
 			const auto named_entities = write_named_entities(entities);
-			auto* physworld = target::phys_world::generate(converted, named_entities.data(), allocator);
+			auto* physworld = target::phys_world::generate(converted, named_entities.data(), allocator, physics_triangles);
 			target::phys_world::dump(physworld);
 			add_csv_row("phys_worldmap", physworld->name);
 		}

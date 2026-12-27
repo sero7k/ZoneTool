@@ -135,6 +135,65 @@ namespace zonetool::h1::converter::s2::mapents
 			return buffer;
 		}
 
+		std::string entity_value(const std::string& entity, const std::string& key)
+		{
+			const auto prefix = std::format("\"{}\" \"", key);
+			const auto start = entity.find(prefix);
+			if (start == std::string::npos)
+			{
+				return {};
+			}
+
+			const auto value = start + prefix.size();
+			return entity.substr(value, entity.find('"', value) - value);
+		}
+
+		std::vector<std::string> split_entities(const std::string& entities)
+		{
+			std::vector<std::string> result;
+			for (auto start = entities.find('{'); start != std::string::npos; start = entities.find('{', start + 1))
+			{
+				result.emplace_back(entities.substr(start, entities.find('}', start) - start + 1));
+			}
+
+			return result;
+		}
+
+		std::string remove_old_school_pickups(const std::string& map_name, const std::string& entities)
+		{
+			const auto is_pickup = [](const std::string& entity)
+			{
+				return entity_value(entity, "targetname") == "oldschool_pickup";
+			};
+
+			auto list = split_entities(entities);
+			std::unordered_set<std::string> targets;
+			for (const auto& entity : list | std::views::filter(is_pickup))
+			{
+				targets.emplace(entity_value(entity, "target"));
+			}
+
+			targets.erase("");
+			const auto removed = std::erase_if(list, [&](const std::string& entity)
+			{
+				return is_pickup(entity) || targets.contains(entity_value(entity, "targetname"));
+			});
+
+			if (!removed)
+			{
+				return entities;
+			}
+
+			std::string result;
+			for (const auto& entity : list)
+			{
+				result += entity + "\n";
+			}
+
+			ZONETOOL_INFO("map_ents \"%s\": removed %zu old school pickup ents", map_name.data(), removed);
+			return result;
+		}
+
 		std::string care_package_entities(const std::string& map_name)
 		{
 			const auto model = clipmap::care_package_model(map_name);
@@ -243,7 +302,8 @@ namespace zonetool::h1::converter::s2::mapents
 			const auto new_asset = allocator.allocate<zonetool::s2::MapEnts>();
 			new_asset->name = asset->name;
 
-			auto entity_string = replace_entity_keys({asset->entityString, static_cast<std::size_t>(asset->numEntityChars)});
+			auto entity_string = remove_old_school_pickups(asset->name,
+				replace_entity_keys({asset->entityString, static_cast<std::size_t>(asset->numEntityChars)}));
 			const auto added = care_package_entities(asset->name) + remote_missile_entities(asset, entity_string);
 			if (!added.empty())
 			{

@@ -57,6 +57,21 @@ function dependencies.use(...)
 	end
 end
 
+function dependencies.includes(...)
+	for _, dep in ipairs({...}) do
+		dependencies.used[dep] = true
+		dep.includes()
+	end
+end
+
+function dependencies.import_used()
+	for _, dep in ipairs(dependencies) do
+		if dependencies.used[dep] then
+			dep.import()
+		end
+	end
+end
+
 function dependencies.projects()
 	for _, dep in ipairs(dependencies) do
 		if dependencies.used[dep] then
@@ -82,6 +97,12 @@ newoption {
 	description = "Folder of the generated projects (default build)",
 	value = "PATH",
 	default = "build",
+}
+
+newoption {
+	trigger = "obj-dir",
+	description = "Folder for intermediate .obj files (default <build-dir>/obj; also ZONETOOL_OBJ_DIR)",
+	value = "PATH",
 }
 
 newoption {
@@ -238,7 +259,12 @@ include "src/games.lua"
 workspace "x64-zt"
 startproject "zonetool"
 location("./" .. build_directory)
-objdir "%{wks.location}/obj"
+obj_directory = _OPTIONS["obj-dir"] or os.getenv("ZONETOOL_OBJ_DIR")
+if obj_directory and obj_directory ~= "" then
+	objdir(obj_directory)
+else
+	objdir "%{wks.location}/obj"
+end
 targetdir "%{wks.location}/bin/%{cfg.platform}/%{cfg.buildcfg}"
 
 configurations {"Debug", "Release"}
@@ -251,6 +277,7 @@ platforms "x64"
 
 systemversion "latest"
 symbols "On"
+debugformat "c7"
 staticruntime "On"
 editandcontinue "Off"
 warnings "Extra"
@@ -273,7 +300,7 @@ filter {}
 filter "configurations:Release"
 	optimize "Speed"
 	vectorextensions "AVX2"
-	buildoptions {"/bigobj"}
+	buildoptions {"/bigobj", "/Zc:inline"}
 	linkoptions {"/IGNORE:4702"}
 	defines {"NDEBUG"}
 	fatalwarnings {"All"}

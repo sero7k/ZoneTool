@@ -576,12 +576,25 @@ namespace zonetool::iw7::converter::iw8::havok
 			return true;
 		}
 
+		std::vector<vec3> make_triangle_prism(const std::vector<vec3>& points)
+		{
+			const auto offset = normalize(cross(points[1] - points[0], points[2] - points[0])) * 1e-3f;
+			std::vector<vec3> result;
+			for (const auto& point : points)
+			{
+				result.push_back(point + offset);
+				result.push_back(point - offset);
+			}
+
+			return result;
+		}
+
 		convex_result make_convex_hull(const std::vector<vec3>& source_points)
 		{
 			const auto points = unique_points(source_points);
-			if (points.size() < 4)
+			if (points.size() < 3)
 			{
-				throw std::runtime_error("havok: a convex piece has fewer than four points");
+				throw std::runtime_error("havok: a convex piece has fewer than three points");
 			}
 
 			auto box = empty_bounds();
@@ -602,6 +615,11 @@ namespace zonetool::iw7::converter::iw8::havok
 			}
 			catch (const std::exception&)
 			{
+				if (points.size() == 3)
+				{
+					return make_convex_hull(make_triangle_prism(points));
+				}
+
 				const auto padding = std::max(1e-3f, std::max({box.max[0] - box.min[0], box.max[1] - box.min[1],
 					box.max[2] - box.min[2]}) * 1e-3f);
 				for (auto axis = 0; axis < 3; axis++)
@@ -994,9 +1012,8 @@ namespace zonetool::iw7::converter::iw8::havok
 				tag.userData = convert_user_data(source.userData);
 				if (get_glass_piece(source.userData))
 				{
-					tag.collisionFilterInfo = zonetool::iw8::PHYSICS_CONTENTS_SOLID | zonetool::iw8::PHYSICS_CONTENTS_GLASS
-						| zonetool::iw8::PHYSICS_CONTENTS_SOUNDCLIP | zonetool::iw8::PHYSICS_CONTENTS_SOUNDREFLECT; // TODO: stock mp_backlot2 has no GLASS bit, the piece check (0x1632690) needs it
-					tag.userData = (tag.userData & ~(0x3Full << 19)) | (static_cast<std::uint64_t>(zonetool::iw8::SURFACE_TYPE_GLASS_SOLID) << 19);
+					tag.collisionFilterInfo = zonetool::iw8::PHYSICS_CONTENTS_GLASS;
+					tag.userData |= zonetool::iw8::PHYSICS_USER_DATA_BRUSH_BASIS | zonetool::iw8::PHYSICS_USER_DATA_TRACE_PRIORITY;
 				}
 			}
 

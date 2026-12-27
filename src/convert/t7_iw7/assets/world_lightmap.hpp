@@ -28,6 +28,6 @@ namespace zonetool::t7
 
 		void bake(const GfxWorld* asset, zonetool::iw7::GfxWorld* world, zonetool::iw7::GfxWorldTransientZone* zone,
 			const sun_blockers& blockers, const std::unordered_map<unsigned int, std::vector<unsigned int>>& pieces,
-			utils::memory::allocator& allocator);
+			const std::vector<std::array<float, 3>>& transmitted, utils::memory::allocator& allocator);
 	}
 }

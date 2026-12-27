@@ -10,6 +10,8 @@
 #include <thread>
 #include <vector>
 
+#include <utils/flags.hpp>
+
 namespace zonetool::t7
 {
 	namespace converter::iw7
@@ -94,7 +96,7 @@ namespace zonetool::t7
 			private:
 				thread_pool()
 				{
-					const auto count = std::max(1u, std::thread::hardware_concurrency());
+					const auto count = std::max(1u, utils::flags::get_thread_count());
 					for (auto i = 0u; i < count; i++)
 					{
 						this->threads_.emplace_back([this]

@@ -3,24 +3,34 @@
 #include "shared.hpp"
 #include "log.hpp"
 
+#include <utils/flags.hpp>
+
 namespace zonetool
 {
-	const char* strip_template(const std::string& function_name)
+	const char* strip_template(const char* function_name) noexcept
 	{
-		thread_local char new_string[0x2000] = {0};
-		std::memset(new_string, 0, sizeof(new_string));
-
-		for (auto i = 0; i < function_name.size(); i++)
+		if (!function_name)
 		{
-			if (function_name[i] == '<')
-			{
-				break;
-			}
-
-			new_string[i] = function_name[i];
+			return "";
 		}
 
+		const char* lt = std::strchr(function_name, '<');
+		if (!lt)
+		{
+			return function_name;
+		}
+
+		thread_local char new_string[0x2000];
+		const auto len = std::min<std::size_t>(static_cast<std::size_t>(lt - function_name), sizeof(new_string) - 1);
+		std::memcpy(new_string, function_name, len);
+		new_string[len] = '\0';
 		return new_string;
+	}
+
+	bool is_quiet() noexcept
+	{
+		static const bool quiet = utils::flags::has_flag("quiet");
+		return quiet;
 	}
 
 	std::uint32_t snd_hash_name(const char* name)

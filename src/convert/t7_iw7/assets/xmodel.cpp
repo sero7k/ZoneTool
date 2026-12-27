@@ -4,10 +4,12 @@
 #include "xmodel_collision.hpp"
 #include "xmodel_mesh.hpp"
 #include "material.hpp"
+#include "static_model_clusters.hpp"
 #include "world_material.hpp"
 
 #include <iw7/assets/physics_asset.hpp>
 #include <iw7/assets/xmodel.hpp>
+#include <iw7/assets/xsurface.hpp>
 #include "../model_offset.hpp"
 
 #include <utils/string.hpp>
@@ -120,7 +122,7 @@ namespace zonetool::t7
 				xmodel_mesh::bone_map map_bones(XModel* asset)
 				{
 					const int total = asset->numBones + asset->numCosmeticBones;
-					if (total <= 255)
+					if (total <= 254) // DObj limit (0x140D5CDB4)
 					{
 						return {};
 					}
@@ -154,7 +156,7 @@ namespace zonetool::t7
 					auto unused = 0;
 					auto moved = 0.0;
 					std::string names;
-					while (left > 255)
+					while (left > 254)
 					{
 						auto pick = -1;
 						for (int i = asset->numBones; i < total; i++)
@@ -196,7 +198,7 @@ namespace zonetool::t7
 						}
 						map.to_iw7[i] = map.to_iw7[target];
 					}
-					ZONETOOL_INFO("model %s: %d bones with its cosmetic ones, more than IW7's 255: %d leaf cosmetic bones merged into their "
+					ZONETOOL_INFO("model %s: %d bones with its cosmetic ones, more than IW7's 254: %d leaf cosmetic bones merged into their "
 						"parents (%d that no vertex uses; the rest carried %.1f vertices' worth of weight): %s", asset->name, total,
 						total - left, unused, moved, names.data());
 					return map;
@@ -304,9 +306,9 @@ namespace zonetool::t7
 				const auto new_asset = allocator.allocate<zonetool::iw7::XModel>();
 
 				const int bone_count = bones.empty() ? asset->numBones + asset->numCosmeticBones : static_cast<int>(bones.to_bo3.size());
-				if (bone_count > 255)
+				if (bone_count > 254)
 				{
-					ZONETOOL_FATAL("model %s has %d bones with its cosmetic ones; IW7 counts its bones in a byte", asset->name, bone_count);
+					ZONETOOL_FATAL("model %s has %d bones with its cosmetic ones; an IW7 DObj holds 254", asset->name, bone_count);
 				}
 				const auto bo3_bone = [&](const int bone)
 				{
@@ -589,7 +591,65 @@ namespace zonetool::t7
 				return out;
 			}
 
-			void dump(XModel* asset)
+			std::string collision_name(const XModel* asset)
+			{
+				return "t7_coll_" + iw7_name(asset->name);
+			}
+
+			void dump_collision(XModel* asset)
+			{
+				utils::memory::allocator allocator;
+				auto* model = convert(asset, map_bones(asset), allocator);
+				model->name = allocator.duplicate_string(collision_name(asset));
+
+				zonetool::iw7::XModelSurfs surfs{};
+				zonetool::iw7::XSurface surf{};
+				zonetool::iw7::XRigidVertList rigid{};
+				zonetool::iw7::GfxPackedVertex verts[3]{};
+				zonetool::iw7::Face face{ 0, 1, 2 };
+				verts[1].xyz[0] = 0.1f;
+				verts[2].xyz[1] = 0.1f;
+				rigid.vertCount = 3;
+				rigid.triCount = 1;
+				surf.flags = zonetool::iw7::SURF_FLAG_SELF_VISIBILITY;
+				surf.vertCount = 3;
+				surf.triCount = 1;
+				surf.verts0.packedVerts0 = verts;
+				surf.triIndices = &face;
+				surf.rigidVertListCount = 1;
+				surf.rigidVertLists = &rigid;
+				surf.partBits[0] = static_cast<int>(0x80000000u);
+				surfs.name = "t7_coll_lod0";
+				surfs.numsurfs = 1;
+				surfs.surfs = &surf;
+				surfs.partBits[0] = surf.partBits[0];
+				zonetool::iw7::xsurface::dump(&surfs);
+
+				model->numLods = 1;
+				model->hasLods = 1;
+				model->collLod = 0xFF;
+				model->numsurfs = 1;
+				model->materialHandles = allocator.allocate_array<zonetool::iw7::Material*>(1);
+				model->materialHandles[0] = allocator.allocate<zonetool::iw7::Material>();
+				model->materialHandles[0]->name = static_model_clusters::proxy_material;
+				model->invHighMipRadius = allocator.allocate_array<unsigned short>(1);
+				std::memset(model->lodInfo, 0, sizeof(model->lodInfo));
+				for (auto& lod : model->lodInfo)
+				{
+					lod.dist = 1000000.0f;
+				}
+				model->lodInfo[0].numsurfs = 1;
+				model->lodInfo[0].modelSurfs = &surfs;
+				model->lodInfo[0].partBits[0] = surf.partBits[0];
+
+				zonetool::iw7::xmodel::dump(model);
+				if (model->physicsAsset)
+				{
+					zonetool::iw7::physics_asset::dump(model->physicsAsset);
+				}
+			}
+
+			void dump(XModel* asset, const bool static_only)
 			{
 				utils::memory::allocator allocator;
 				const auto bones = map_bones(asset);
@@ -621,10 +681,20 @@ namespace zonetool::t7
 						if (lod_materials.materials[s])
 						{
 							const auto& info = world_material::get_model(lod_materials.materials[s]);
-							transforms[s] = { { info.uv_origin[0], info.uv_origin[1] }, { info.uv_span[0], info.uv_span[1] }, info.vertex_alpha };
+							transforms[s] = { { info.uv_origin[0], info.uv_origin[1] }, { info.uv_span[0], info.uv_span[1] }, info.vertex_alpha,
+								info.vertex_alpha_map };
 						}
 					}
 					converted_asset->lodInfo[i].modelSurfs->name = allocator.duplicate_string(xmodel_mesh::dump(mesh, transforms, bones));
+
+					if (static_only && static_model_clusters::has_probe_simplex(mesh))
+					{
+						auto** handles = converted_asset->materialHandles + converted_asset->lodInfo[i].surfIndex;
+						for (auto s = 0u; s < mesh->numSurfs; s++)
+						{
+							handles[s]->name = allocator.duplicate_string(static_model_clusters::probe_weight_material(handles[s]->name));
+						}
+					}
 				}
 
 				const auto& offset = model_offset::get(asset->name ? asset->name : "");

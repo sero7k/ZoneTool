@@ -1,5 +1,6 @@
 #pragma once
 #include "../zone/loader.hpp"
+#include "../xpak.hpp"
 
 namespace zonetool::t10
 {
@@ -924,7 +925,7 @@ namespace zonetool::t10
 	{
 		if (!(blob.layout & DATA_BLOB_LAYOUT_NO_PAGES))
 		{
-			walk.array(blob.pages, (blob.layout >> 9) << 4, 3);
+			walk.array(blob.pages, blob.layout >> 9, 3);
 		}
 
 		const auto resident = (blob.flags & DATA_BLOB_RESIDENT) != 0;
@@ -959,10 +960,24 @@ namespace zonetool::t10
 		}
 	}
 
+	inline std::uint64_t load_def_stream_key(const GfxShaderLoadDef& load_def)
+	{
+		return load_def.programSize | (static_cast<std::uint64_t>(load_def.flags) << 32);
+	}
+
 	template <typename Walk>
 	void walk_resident_load_def(Walk& walk, GfxShaderLoadDef& load_def) // sub_28ABCF0
 	{
-		walk.keyed(load_def.program, (load_def.flags & SHADER_LOAD_DEF_RESIDENT) ? load_def.programSize : 0, 127);
+		const auto resident = (load_def.flags & SHADER_LOAD_DEF_RESIDENT) != 0;
+		walk.keyed(load_def.program, resident ? load_def.programSize : 0, 127);
+
+		if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+		{
+			if (!resident)
+			{
+				xpak::add_build_entry(load_def_stream_key(load_def));
+			}
+		}
 	}
 
 	template <typename Walk>

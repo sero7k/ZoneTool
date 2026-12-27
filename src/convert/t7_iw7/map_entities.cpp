@@ -35,9 +35,115 @@ namespace zonetool::t7
 				return classname == "script_vehicle" || classname == "info_vehicle_node" || classname.starts_with("actor_");
 			}
 
+			using name_table = std::unordered_map<std::string, std::string>;
+
+			const name_table iw7_mode_names =
+			{
+				{ "koth", "hardpoint" }, { "dem", "dd" }, { "bombzone_dem", "dd_bombzone" },
+			};
+
+			const name_table iw7_demolition_names =
+			{
+				{ "bombzone_dem", "dd_bombzone" }, { "bombzone_clip_a", "dd_bombzone_clip_a" }, { "bombzone_clip_b", "dd_bombzone_clip_b" },
+				{ "bombzone_clip_overtime", "dd_bombzone_clip_c" },
+			};
+
+			const name_table iw7_spawn_classes =
+			{
+				{ "mp_ctf_spawn_allies", "mp_ctf_spawn" }, { "mp_ctf_spawn_axis", "mp_ctf_spawn" },
+				{ "mp_dom_spawn_flag_a", "mp_dom_spawn" }, { "mp_dom_spawn_flag_b", "mp_dom_spawn" }, { "mp_dom_spawn_flag_c", "mp_dom_spawn" },
+				{ "mp_dem_spawn_attacker", "mp_dd_spawn_attacker" }, { "mp_dem_spawn_attacker_start", "mp_dd_spawn_attacker_start" },
+				{ "mp_dem_spawn_defender", "mp_dd_spawn_defender" }, { "mp_dem_spawn_defender_start", "mp_dd_spawn_defender_start" },
+			};
+
+			const name_table iw7_uplink_spawns =
+			{
+				{ "mp_ctf_spawn_allies", "mp_ball_spawn" }, { "mp_ctf_spawn_axis", "mp_ball_spawn" },
+				{ "mp_ctf_spawn_allies_start", "mp_ball_spawn_allies_start" }, { "mp_ctf_spawn_axis_start", "mp_ball_spawn_axis_start" },
+			};
+
 			std::vector<entity> path_nodes;
 			std::vector<entity> script_models;
 			std::vector<entity> light_entities;
+
+			bool rename(entity& e, const std::string& key, const name_table& names)
+			{
+				const auto* value = e.get(key);
+				const auto name = value ? names.find(*value) : names.end();
+				if (name == names.end())
+				{
+					return false;
+				}
+				e.set(key, name->second);
+				return true;
+			}
+
+			void rename_modes(entity& e)
+			{
+				const auto* modes = e.get("script_gameobjectname");
+				if (!modes)
+				{
+					return;
+				}
+				std::string renamed;
+				for (const auto& mode : utils::string::split(*modes, ' '))
+				{
+					const auto name = iw7_mode_names.find(mode);
+					renamed += (renamed.empty() ? "" : " ") + (name == iw7_mode_names.end() ? mode : name->second);
+				}
+				e.set("script_gameobjectname", renamed);
+			}
+
+			zonetool::iw7::ExtentBounds trigger_extent(const entity& trigger, const std::vector<zonetool::iw7::TriggerModel>& models,
+				const std::vector<zonetool::iw7::TriggerHull>& hulls)
+			{
+				const auto* model = trigger.get("model");
+				const auto index = model && model->starts_with("?") ? std::strtoul(model->data() + 1, nullptr, 10) : models.size();
+				if (index >= models.size())
+				{
+					return {};
+				}
+				zonetool::iw7::ExtentBounds extent{ { FLT_MAX, FLT_MAX, FLT_MAX }, { -FLT_MAX, -FLT_MAX, -FLT_MAX } };
+				for (auto h = 0u; h < models[index].hullCount; h++)
+				{
+					const auto& bounds = hulls[models[index].firstHull + h].bounds;
+					for (auto i = 0; i < 3; i++)
+					{
+						extent.mins[i] = std::min(extent.mins[i], bounds.midPoint[i] - bounds.halfSize[i]);
+						extent.maxs[i] = std::max(extent.maxs[i], bounds.midPoint[i] + bounds.halfSize[i]);
+					}
+				}
+				return extent;
+			}
+
+			std::array<float, 3> origin_of(const entity& e)
+			{
+				std::array<float, 3> origin{};
+				if (const auto* text = e.get("origin"))
+				{
+					std::sscanf(text->data(), "%f %f %f", &origin[0], &origin[1], &origin[2]);
+				}
+				return origin;
+			}
+
+			bool holds(const entity& trigger, const zonetool::iw7::ExtentBounds& extent, const entity& point)
+			{
+				const auto origin = origin_of(trigger);
+				const auto position = origin_of(point);
+				for (auto i = 0; i < 3; i++)
+				{
+					if (position[i] < origin[i] + extent.mins[i] || position[i] > origin[i] + extent.maxs[i])
+					{
+						return false;
+					}
+				}
+				return true;
+			}
+
+			std::string radius_of(const zonetool::iw7::ExtentBounds& extent)
+			{
+				return utils::string::va("%g", std::max(extent.maxs[0], extent.maxs[1]));
+			}
 		}
 
 		void set_path_nodes(std::vector<entity> nodes)
@@ -145,6 +251,7 @@ namespace zonetool::t7
 		{
 			std::map<std::string, unsigned int> dropped, structs;
 			auto nodes = 0u;
+			auto out_of_bounds = 0u;
 			std::vector<entity> kept;
 			kept.reserve(ents.size());
 			for (auto i = 0u; i < ents.size(); i++)
@@ -165,6 +272,14 @@ namespace zonetool::t7
 				if (render_or_tool(classname))
 				{
 					dropped[classname]++;
+					continue;
+				}
+				if (classname == "trigger_out_of_bounds")
+				{
+					out_of_bounds++;
+					e.set("classname", "trigger_multiple");
+					e.set("targetname", "OutOfBounds");
+					kept.push_back(std::move(e));
 					continue;
 				}
 				if (!bo3_meaning(classname) && iw7_spawned.contains(classname))
@@ -195,8 +310,129 @@ namespace zonetool::t7
 				struct_count += count;
 			}
 			ZONETOOL_INFO("map entities: %zu kept; %u BO3 path nodes replaced by the %zu of the converted aipaths; %u render / tool "
-				"entities left out:%s; %u BO3-only entities as script_structs (BO3 classname in script_type):%s", ents.size(), nodes,
-				path_nodes.size(), dropped_count, dropped_text.data(), struct_count, struct_text.data());
+				"entities left out:%s; %u trigger_out_of_bounds as OutOfBounds trigger_multiple; %u BO3-only entities as script_structs "
+				"(BO3 classname in script_type):%s", ents.size(), nodes, path_nodes.size(), dropped_count, dropped_text.data(), out_of_bounds,
+				struct_count, struct_text.data());
+		}
+
+		std::vector<joined_brush_model> join_bomb_clips(std::vector<entity>& ents)
+		{
+			const auto brush_model = [](const entity& e) { return std::strtoul(e.get("model")->data() + 1, nullptr, 10); };
+			std::vector<joined_brush_model> joined;
+			std::unordered_map<std::string, entity> clips;
+			std::erase_if(ents, [&](const entity& e)
+			{
+				const auto* targetname = e.get("targetname");
+				if (!targetname || !targetname->starts_with("bombzone_clip_") || !e.is("classname", "script_brushmodel") || !e.get("model"))
+				{
+					return false;
+				}
+				const auto [clip, first] = clips.emplace(*targetname, e);
+				if (first)
+				{
+					return false;
+				}
+				const auto from = origin_of(clip->second);
+				const auto to = origin_of(e);
+				joined.push_back({ brush_model(clip->second), brush_model(e), { to[0] - from[0], to[1] - from[1], to[2] - from[2] } });
+				return true;
+			});
+			return joined;
+		}
+
+		void convert_game_modes(std::vector<entity>& ents, const std::vector<zonetool::iw7::TriggerModel>& triggers,
+			const std::vector<zonetool::iw7::TriggerHull>& hulls)
+		{
+			std::unordered_map<std::string, std::size_t> by_targetname;
+			std::vector<std::size_t> zone_triggers;
+			std::vector<entity> uplink_spawns;
+			auto spawns = 0u, demolition_sites = 0u, flags = 0u, zones = 0u;
+			for (auto i = 0u; i < ents.size(); i++)
+			{
+				auto& e = ents[i];
+				rename_modes(e);
+				if (auto spawn = e; rename(spawn, "classname", iw7_uplink_spawns))
+				{
+					uplink_spawns.push_back(std::move(spawn));
+				}
+				spawns += rename(e, "classname", iw7_spawn_classes);
+				rename(e, "targetname", iw7_demolition_names);
+				if (e.is("targetname", "dd_bombzone"))
+				{
+					demolition_sites++;
+					if (e.is("script_label", "_overtime"))
+					{
+						e.set("script_label", "_c");
+					}
+				}
+				else if (e.is("targetname", "koth_zone_trigger"))
+				{
+					zone_triggers.push_back(i);
+				}
+				if (const auto* targetname = e.get("targetname"))
+				{
+					by_targetname.emplace(*targetname, i);
+				}
+			}
+
+			for (auto& e : ents)
+			{
+				const auto* team = e.get("script_team");
+				const auto target = e.get("target") ? by_targetname.find(*e.get("target")) : by_targetname.end();
+				if (e.is("targetname", "ctf_flag_pickup_trig") && team)
+				{
+					e.set("targetname", "ctf_trig_" + *team);
+				}
+				else if (e.is("targetname", "ctf_flag_zone_trig") && team)
+				{
+					const auto extent = trigger_extent(e, triggers, hulls);
+					e.set("targetname", "ctf_zone_" + *team);
+					e.set("classname", "trigger_radius");
+					e.set("radius", radius_of(extent));
+					e.set("height", utils::string::va("%g", extent.maxs[2]));
+					e.erase("model");
+					e.erase(physics_asset_key);
+					flags++;
+				}
+				else if (e.is("targetname", "flag_primary") && e.is("classname", "script_model") && target != by_targetname.end())
+				{
+					auto& trigger = ents[target->second];
+					trigger.set("targetname", "flag_primary");
+					trigger.set("target", target->first);
+					trigger.set("script_label", e.get("script_label") ? *e.get("script_label") : "");
+					if (!trigger.get("radius"))
+					{
+						trigger.set("radius", radius_of(trigger_extent(trigger, triggers, hulls)));
+					}
+					e.set("classname", "script_origin");
+					e.set("targetname", target->first);
+					e.erase("target");
+					e.erase("model");
+					flags++;
+				}
+				else if (e.is("targetname", "koth_zone_center") && e.is("classname", "script_origin") && e.get("script_index"))
+				{
+					const auto trigger = std::ranges::find_if(zone_triggers, [&](const std::size_t i)
+					{
+						return holds(ents[i], trigger_extent(ents[i], triggers, hulls), e);
+					});
+					if (trigger == zone_triggers.end())
+					{
+						ZONETOOL_WARNING("map entities: no trigger holds hardpoint zone %s", e.get("script_index")->data());
+						continue;
+					}
+					ents[*trigger].set("targetname", "hardpoint_zone");
+					ents[*trigger].set("script_label", *e.get("script_index"));
+					zones++;
+				}
+				else if (e.is("targetname", "ball_goal_allies") || e.is("targetname", "ball_goal_axis"))
+				{
+					e.set("classname", "script_struct");
+				}
+			}
+			ents.insert(ents.end(), uplink_spawns.begin(), uplink_spawns.end());
+			ZONETOOL_INFO("map entities: %u flags, %u hardpoint zones, %u demolition sites and %u spawn points have the names of the IW7 "
+				"game modes, %zu capture the flag spawn points copied for uplink", flags, zones, demolition_sites, spawns, uplink_spawns.size());
 		}
 	}
 }

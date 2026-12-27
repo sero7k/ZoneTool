@@ -50,4 +50,5 @@ namespace zonetool::iw8::converter::iw7::sound
 	void dump_map_bank(SndBankResident* asset);
 	void ensure_map_banks_dumped();
 	bool is_alias_dumped(std::string_view name);
+	bool is_alias_looping(std::string_view name);
 }

@@ -16,6 +16,12 @@ namespace zonetool::t10
 	}
 
 	template <typename Walk>
+	void pbg_curve::walk(Walk walk, PbgCurve& asset) // sub_2875550
+	{
+		walk.asset(ASSET_TYPE_IMAGE, asset.image);
+	}
+
+	template <typename Walk>
 	void pbg_postfx_bundle::walk(Walk walk, PbgPostFxBundle& asset)
 	{
 		walk.asset(ASSET_TYPE_IMAGE, asset.unknown1F80);
@@ -32,4 +38,5 @@ namespace zonetool::t10
 	template class walked_asset<gobo, Gobo, ASSET_TYPE_GOBO>;
 	template class walked_asset<ies_profile, GfxLightIesProfile, ASSET_TYPE_IESPROFILE>;
 	template class walked_asset<pbg_postfx_bundle, PbgPostFxBundle, ASSET_TYPE_PBGPOSTFXBUNDLE>;
+	template class walked_asset<pbg_curve, PbgCurve, ASSET_TYPE_PBGCURVE>;
 }

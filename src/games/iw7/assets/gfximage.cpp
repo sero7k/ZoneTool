@@ -248,11 +248,11 @@ namespace zonetool::iw7
 	{
 		const auto image_path = utils::string::va("streamed_images\\%s_stream%i.pixels",
 			clean_name(name).data(), stream);
-		const auto full_path = filesystem::get_file_path(image_path) + image_path;
+		const auto base = filesystem::get_file_path(image_path);
 
-		if (utils::io::file_exists(full_path))
+		if (!base.empty())
 		{
-			return {full_path};
+			return {base + image_path};
 		}
 
 		return {};
@@ -495,14 +495,6 @@ namespace zonetool::iw7
 		auto data_ptr = reinterpret_cast<const char*>(data);
 		auto end_ptr = data_ptr + size;
 
-		const auto write = [&](void* data, const size_t len)
-		{
-			for (auto i = 0ull; i < len; i++)
-			{
-				out_buffer.push_back(reinterpret_cast<char*>(data)[i]);
-			}
-		};
-
 		auto first_block = true;
 
 		XBlockCompressionDataHeader header{};
@@ -511,14 +503,12 @@ namespace zonetool::iw7
 		{
 			if (first_block)
 			{
-				header = *reinterpret_cast<XBlockCompressionDataHeader*>(
-					reinterpret_cast<size_t>(data_ptr));
-
+				header = *reinterpret_cast<const XBlockCompressionDataHeader*>(data_ptr);
 				data_ptr += sizeof(XBlockCompressionDataHeader);
+				out_buffer.reserve(header.uncompressedSize);
 			}
 
-			XBlockCompressionBlockHeader block_header{};
-			block_header = *reinterpret_cast<XBlockCompressionBlockHeader*>(reinterpret_cast<size_t>(data_ptr));
+			const auto block_header = *reinterpret_cast<const XBlockCompressionBlockHeader*>(data_ptr);
 			data_ptr += sizeof(XBlockCompressionBlockHeader);
 
 			if (header.blockSizeAndType.compressionType != 4)
@@ -526,10 +516,11 @@ namespace zonetool::iw7
 				throw std::runtime_error("invalid compression type");
 			}
 
-			std::string buffer;
-			buffer.resize(block_header.uncompressedSize);
+			const auto dst_offset = out_buffer.size();
+			out_buffer.resize(dst_offset + block_header.uncompressedSize);
 
-			const auto read_count = static_cast<unsigned int>(LZ4_decompress_safe(data_ptr, buffer.data(),
+			const auto read_count = static_cast<unsigned int>(LZ4_decompress_safe(data_ptr,
+				reinterpret_cast<char*>(out_buffer.data() + dst_offset),
 				block_header.compressedSize, static_cast<unsigned int>(block_header.uncompressedSize)));
 
 			if (read_count != block_header.uncompressedSize)
@@ -541,11 +532,17 @@ namespace zonetool::iw7
 
 			data_ptr += block_header.compressedSize;
 			data_ptr = align_value(data_ptr, 4);
-
-			write(buffer.data(), buffer.size());
 		}
 
 		return out_buffer;
+	}
+
+	std::string get_imagefile_path(const std::uint16_t index)
+	{
+		const auto filename = index == custom_imagefile_index
+			? std::format("{}.pak", filesystem::get_fastfile())
+			: std::format("imagefile{}.pak", index);
+		return filesystem::get_zone_path(filename) + filename;
 	}
 
 	std::optional<std::string> read_streamed_image_pixels(const GfxImage* image, const unsigned int stream)
@@ -556,11 +553,7 @@ namespace zonetool::iw7
 			return {};
 		}
 
-		const auto filename = stream_file.fileIndex == custom_imagefile_index
-			? std::format("{}.pak", filesystem::get_fastfile())
-			: std::format("imagefile{}.pak", stream_file.fileIndex);
-
-		std::ifstream imagefile(filesystem::get_zone_path(filename) + filename, std::ios::binary);
+		std::ifstream imagefile(get_imagefile_path(stream_file.fileIndex), std::ios::binary);
 		if (!imagefile.is_open())
 		{
 			return {};

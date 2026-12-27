@@ -18,6 +18,18 @@ namespace zonetool::s2::converter::h1::techset
 			"techsets_common_mp",
 		};
 
+		constexpr std::string_view global_asset_zones[]
+		{
+			"code_post_gfx_mp",
+			"common_mp",
+		};
+
+		constexpr zonetool::h1::XAssetType global_asset_types[]
+		{
+			zonetool::h1::ASSET_TYPE_FX,
+			zonetool::h1::ASSET_TYPE_REVERB_PRESET,
+		};
+
 		const std::unordered_map<std::string_view, std::string_view> s2_prefixes
 		{
 			{"w", ""},
@@ -364,6 +376,32 @@ namespace zonetool::s2::converter::h1::techset
 			}
 		}
 
+		std::vector<std::filesystem::path> list_global_asset_zones()
+		{
+			std::vector<std::filesystem::path> zones;
+			for (const auto& zone : global_asset_zones)
+			{
+				zones.emplace_back(h1_folder / "zone" / (std::string(zone) + ".ff"));
+			}
+
+			return zones;
+		}
+
+		void add_global_assets(catalog& result, const std::filesystem::path& path)
+		{
+			const auto db = db_create();
+			db_scope _(*db);
+
+			const auto zone = zonetool::h1::load_zone(path);
+			for (const auto& asset : zone->assets)
+			{
+				if (!asset.referenced && std::ranges::find(global_asset_types, asset.type) != std::end(global_asset_types))
+				{
+					result.global_assets.insert(get_shader_key(asset.type, zonetool::h1::get_asset_name(asset.type, asset.header)));
+				}
+			}
+		}
+
 		std::string zone_signature(const std::vector<std::filesystem::path>& zones)
 		{
 			auto result = std::format("version {}\n", cache_revision::s2_h1_techset_catalog);
@@ -405,6 +443,10 @@ namespace zonetool::s2::converter::h1::techset
 				{
 					result.shader_sources.try_emplace(fields[2], fields[1]);
 				}
+				else if (fields.size() == 2 && fields[0] == "a")
+				{
+					result.global_assets.insert(fields[1]);
+				}
 			}
 
 			return result;
@@ -428,6 +470,11 @@ namespace zonetool::s2::converter::h1::techset
 				data += std::format("s\t{}\t{}\n", zone.string(), key);
 			}
 
+			for (const auto& key : result.global_assets)
+			{
+				data += std::format("a\t{}\n", key);
+			}
+
 			utils::io::write_file(filesystem::get_cache_path("h1_techsets.txt"), data);
 		}
 
@@ -447,6 +494,14 @@ namespace zonetool::s2::converter::h1::techset
 				add_zone_to_catalog(result, zone);
 			}
 
+			for (const auto& zone : list_global_asset_zones())
+			{
+				if (std::filesystem::exists(zone))
+				{
+					add_global_assets(result, zone);
+				}
+			}
+
 			return result;
 		}
 
@@ -458,7 +513,9 @@ namespace zonetool::s2::converter::h1::techset
 			}
 
 			const auto zones = list_techset_zones();
-			const auto signature = zone_signature(zones);
+			auto signed_zones = zones;
+			std::ranges::copy(list_global_asset_zones(), std::back_inserter(signed_zones));
+			const auto signature = zone_signature(signed_zones);
 
 			auto result = read_catalog_cache(signature);
 			if (!result)
@@ -588,11 +645,27 @@ namespace zonetool::s2::converter::h1::techset
 		h1_folder = folder;
 	}
 
-	std::string select(const std::string& s2_techset)
+	std::optional<std::string> find_h1_original(const std::string& s2_techset)
+	{
+		if (!s2_techset.ends_with("_h1"))
+		{
+			return {};
+		}
+
+		auto original = s2_techset.substr(0, s2_techset.size() - 3);
+		return find_source(original) ? std::optional(std::move(original)) : std::nullopt;
+	}
+
+	std::string select(const std::string& s2_techset, const std::string& fallback_techset)
 	{
 		if (find_source(s2_techset))
 		{
 			return s2_techset;
+		}
+
+		if (auto original = find_h1_original(s2_techset))
+		{
+			return *original;
 		}
 
 		const auto source = parse_name(s2_techset, true);
@@ -616,7 +689,7 @@ namespace zonetool::s2::converter::h1::techset
 			}
 		}
 
-		return source.prefix.starts_with('m') ? "m_l_sm_lmpb_r0c0n0sd0_nfwpf" : "l_sm_lmpb_r0c0n0sd0_nfwpf";
+		return fallback_techset;
 	}
 
 	const h1_techset_source* find_source(const std::string& h1_techset)
@@ -629,6 +702,11 @@ namespace zonetool::s2::converter::h1::techset
 	bool is_global_image(const std::string& name)
 	{
 		return get_catalog().global_images.contains(name);
+	}
+
+	bool is_global_asset(const zonetool::h1::XAssetType type, const std::string& name)
+	{
+		return get_catalog().global_assets.contains(get_shader_key(type, name));
 	}
 
 	std::string load_h1_program(const zonetool::h1::XAssetType type, const std::string& name)

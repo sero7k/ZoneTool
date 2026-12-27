@@ -95,7 +95,7 @@ namespace zonetool::jup
 			walk_asset_array(walk, ASSET_TYPE_IMAGE, world.unknown60, world.unknown60Count);
 
 			walk.push_stream(XFILE_BLOCK_UNKNOWN_3);
-			walk.array(world.unknown68, world.cellCount * 0x94, 15);
+			walk.array(world.waterTiles, world.cellCount, 15);
 			walk.pop_stream();
 
 			walk.push_stream(XFILE_BLOCK_UNKNOWN_3);

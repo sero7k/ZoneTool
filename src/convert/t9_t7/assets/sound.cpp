@@ -354,7 +354,7 @@ namespace zonetool::t9::converter::t7::sound
 			header.dependencySize = 0x40;
 			header.entryCount = static_cast<std::uint32_t>(entries.size());
 			header.dependencyCount = 8;
-			header.unknown1C = 2;
+			header.buildVersion = 2;
 			header.fileSize = file.size();
 			std::memcpy(header.checksum, md5(checksums).data(), 16);
 			std::strncpy(header.dependencies[0], "mp_common", 0x3F);
@@ -662,9 +662,9 @@ namespace zonetool::t9::converter::t7::sound
 		utils::memory::allocator allocator;
 		auto* converted = allocator.allocate<target::SndBank>();
 		converted->name = allocator.duplicate_string(bank_name);
-		converted->unknown8 = allocator.duplicate_string(map_name);
-		converted->unknown10 = allocator.duplicate_string("all");
-		converted->unknown18 = converted->unknown10;
+		converted->zone = allocator.duplicate_string(map_name);
+		converted->language = allocator.duplicate_string("all");
+		converted->unknown18 = converted->language;
 		converted->aliasCount = static_cast<std::int32_t>(lists.size());
 		converted->alias = allocator.allocate_array<target::SndAliasList>(lists.size());
 
@@ -712,9 +712,9 @@ namespace zonetool::t9::converter::t7::sound
 				alias = *source.alias;
 				alias.name = list.name;
 				alias.id = list.id;
-				alias.unknown10 = nullptr;
-				alias.secondary = names.contains(version.secondary) ? allocator.duplicate_string(version.secondary) : nullptr;
-				alias.secondaryId = alias.secondary ? sound_mix::hash_name(alias.secondary) : 0;
+				alias.subtitle = nullptr;
+				alias.secondaryName = names.contains(version.secondary) ? allocator.duplicate_string(version.secondary) : nullptr;
+				alias.secondaryId = alias.secondaryName ? sound_mix::hash_name(alias.secondaryName) : 0;
 				alias.unknown28 = nullptr;
 				alias.animName = 0;
 				set_file(SND_ALIAS_ASSET_START, alias.assetId, alias.assetFileName);
@@ -726,11 +726,11 @@ namespace zonetool::t9::converter::t7::sound
 				alias.flags = (alias.flags & ~target::SND_ALIAS_STORAGE_MASK) | storage;
 				if (stock.alias) // the same alias in BO3 has the level of the BO3 mix
 				{
-					alias.volumeMin = stock.alias->volumeMin;
-					alias.volumeMax = stock.alias->volumeMax;
+					alias.volMin = stock.alias->volMin;
+					alias.volMax = stock.alias->volMax;
 				}
 
-				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(std::max(alias.distMax, alias.distReverbMax)));
+				list.radius = std::max(k ? list.radius : 0.0f, 2.0f * static_cast<float>(std::max(alias.distMaxDry, alias.distMaxWet)));
 			}
 		}
 

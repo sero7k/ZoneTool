@@ -4,12 +4,14 @@
 #include "../map_common.hpp"
 
 #include "comworld.hpp"
+#include "gfximage.hpp"
 #include "material.hpp"
 #include "probe_lighting.hpp"
 #include "world_material.hpp"
 #include "world_material_bake.hpp"
 #include "world_techset_donors.hpp"
 #include "world_lightmap.hpp"
+#include "water_layers.hpp"
 #include "xmodel.hpp"
 #include "xmodel_mesh.hpp"
 #include "../parallel.hpp"
@@ -35,9 +37,9 @@ namespace zonetool::t7
 			constexpr grouping groupings[] = {
 				{ 1024.0f, 2.0f, true, false }, { 1024.0f, 1.0f, true, false }, { 1024.0f, 0.5f, true, false },
 				{ 1024.0f, 0.0f, true, false }, { 2048.0f, 0.0f, true, false }, { 2048.0f, 0.0f, false, false },
-				{ 4096.0f, 0.0f, false, false }, { 65536.0f, 0.0f, false, false }, { 256.0f, 0.0f, false, true }, { 512.0f, 0.0f, false, true },
+				{ 4096.0f, 0.0f, false, false }, { 256.0f, 0.0f, false, true }, { 512.0f, 0.0f, false, true },
 				{ 1024.0f, 0.0f, false, true }, { 2048.0f, 0.0f, false, true },
-				{ 4096.0f, 0.0f, false, true }, { 65536.0f, 0.0f, false, true },
+				{ 4096.0f, 0.0f, false, true }, { 65536.0f, 0.0f, false, false }, { 65536.0f, 0.0f, false, true },
 			};
 			constexpr std::size_t record_budget = 12288; // IW7's 16384 record bytes less 4 KB: the estimate undercounts (waterpark)
 			constexpr std::size_t surface_budget = 8192 * 32 * 3 / 4; // a view's static model surface list is 8192 bytes (0x140DCFF30), warning 24 past it
@@ -55,7 +57,7 @@ namespace zonetool::t7
 			constexpr unsigned short t7_smodel_no_shadow = 0x1;
 
 			constexpr float proxy_cell = 2048.0f;
-			constexpr auto proxy_material = "mo/t7_shadow_proxy";
+			constexpr std::size_t max_proxies = 256; // XModel pool: 6816 (0x141466290)
 			constexpr auto proxy_techset = "mo_shadowcaster";
 			constexpr unsigned char iw7_region_shadow_only = 11;
 
@@ -77,7 +79,7 @@ namespace zonetool::t7
 				return name;
 			}
 
-			bool write_shadow_copy(const std::string& material, const std::string& copy)
+			bool copy_material(const std::string& material, const std::string& copy, const std::function<bool(ordered_json&)>& edit)
 			{
 				const auto root = filesystem::get_dump_path();
 				const auto read = [&](const std::string& path, std::string& out)
@@ -110,7 +112,11 @@ namespace zonetool::t7
 				}
 				auto j = ordered_json::parse(text);
 				const auto techset = j["techniqueSet->name"].get<std::string>();
-				j["cameraRegion"] = iw7_region_shadow_only;
+				if (!edit(j))
+				{
+					return false;
+				}
+				const auto copy_techset = j["techniqueSet->name"].get<std::string>();
 				write("materials\\" + to + ".json", j.dump(4));
 				for (const auto* file : { "state\\%s\\%s.stateinfo", "state\\%s\\%s.statebits", "state\\%s\\%s.statebitsmap",
 					"constantbuffer\\%s\\%s.cbi", "constantbuffer\\%s\\%s.cbt" })
@@ -118,11 +124,40 @@ namespace zonetool::t7
 					std::string data;
 					if (read("techsets\\" + std::string(utils::string::va(file, techset.data(), from.data())), data))
 					{
-						write("techsets\\" + std::string(utils::string::va(file, techset.data(), to.data())), data);
+						write("techsets\\" + std::string(utils::string::va(file, copy_techset.data(), to.data())), data);
 					}
 				}
 				return true;
 			}
+
+			bool write_shadow_copy(const std::string& material, const std::string& copy)
+			{
+				return copy_material(material, copy, [](ordered_json& j)
+				{
+					j["cameraRegion"] = iw7_region_shadow_only;
+					return true;
+				});
+			}
+
+			bool use_probe_weights(ordered_json& j)
+			{
+				const auto techset = j["techniqueSet->name"].get<std::string>();
+				const auto vertex_colour = techset.starts_with("mco_");
+				if (!vertex_colour && !techset.starts_with("mo_"))
+				{
+					return false;
+				}
+				const auto weighted = (vertex_colour ? "mcopw" : "mopw") + techset.substr(techset.find('_'));
+				if (!map::is_stock_techset(weighted))
+				{
+					return false;
+				}
+				j["techniqueSet->name"] = weighted;
+				j["materialType"] = vertex_colour ? 40 : 37; // mcopw, mopw
+				return true;
+			}
+
+			std::unordered_map<std::string, std::string> probe_weight_names;
 
 			struct model_info
 			{
@@ -222,6 +257,14 @@ namespace zonetool::t7
 						this->put(mats[s], info.vertices[lod][s], info.triangles[lod][s]);
 					}
 				}
+			};
+
+			struct view_cost
+			{
+				std::size_t records = 0;
+				std::size_t surfaces = 0;
+				std::size_t delayed = 0;
+				std::string name;
 			};
 
 			unsigned int proxy_lod(const model_info& info)
@@ -512,6 +555,7 @@ namespace zonetool::t7
 			const auto world_max_triangles = option("plan_world_tris") ? static_cast<std::size_t>(std::atoll(option("plan_world_tris")))
 				: world_member_triangles;
 			std::vector<char> world_ok(count, 0);
+			std::vector<unsigned int> waters;
 			{
 				std::unordered_map<const Material*, bool> drawable;
 				for (auto i = 0u; i < count; i++)
@@ -519,7 +563,18 @@ namespace zonetool::t7
 					const auto& src = asset->dpvs.smodelDrawInsts[i];
 					const auto rigid = !src.numPosedBones && !src.posedBones && !src.targetname && !src.hidden && !src.sanim
 						&& model_infos[src.model].eligible;
-					if (!rigid || src.model->radius * src.placement.scale > world_radius)
+					if (!rigid)
+					{
+						continue;
+					}
+					if (const auto& surfaces = model_infos[src.model].meshes[0].second;
+						!surfaces.empty() && std::ranges::all_of(surfaces, water_layers::layered))
+					{
+						waters.push_back(i);
+						eligible[i] = large_member[i] = 0;
+						continue;
+					}
+					if (src.model->radius * src.placement.scale > world_radius)
 					{
 						continue;
 					}
@@ -769,22 +824,30 @@ namespace zonetool::t7
 						continue;
 					}
 					{
+						const auto material_names = [&](const unsigned int i)
+						{
+							const auto& meshes = model_infos[asset->dpvs.smodelDrawInsts[i].model].meshes;
+							std::vector<std::string_view> names;
+							if (!meshes.empty())
+							{
+								names.reserve(meshes.front().second.size());
+								for (const auto* mat : meshes.front().second)
+								{
+									names.emplace_back(mat && mat->name ? mat->name : "");
+								}
+								std::ranges::sort(names);
+							}
+							return names;
+						};
+						std::unordered_map<unsigned int, std::vector<std::string_view>> member_mats;
+						member_mats.reserve(members.size());
+						for (const auto i : members)
+						{
+							member_mats.emplace(i, material_names(i));
+						}
 						std::ranges::stable_sort(members, [&](const unsigned int a, const unsigned int b)
 						{
-							const auto& ma = model_infos[asset->dpvs.smodelDrawInsts[a].model].meshes;
-							const auto& mb = model_infos[asset->dpvs.smodelDrawInsts[b].model].meshes;
-							std::vector<const Material*> sa, sb;
-							if (!ma.empty())
-							{
-								sa = ma.front().second;
-							}
-							if (!mb.empty())
-							{
-								sb = mb.front().second;
-							}
-							std::ranges::sort(sa);
-							std::ranges::sort(sb);
-							return sa < sb;
+							return member_mats.at(a) < member_mats.at(b);
 						});
 					}
 					std::vector<lod_budget> budget;
@@ -854,7 +917,16 @@ namespace zonetool::t7
 						}
 					}
 				}
-				std::ranges::sort(all);
+				std::ranges::sort(all, [](const auto& a, const auto& b)
+				{
+					if (a.first != b.first)
+					{
+						return a.first < b.first;
+					}
+					const std::string_view na = a.second && a.second->name ? a.second->name : "";
+					const std::string_view nb = b.second && b.second->name ? b.second->name : "";
+					return na < nb;
+				});
 				std::unordered_map<const Material*, world_material::surface_usage> used;
 				std::unordered_set<const XModel*> seen_models;
 				for (auto i = 0u; i < count; i++)
@@ -1025,11 +1097,6 @@ namespace zonetool::t7
 				}
 				constexpr auto headings = 8;
 				constexpr auto half_fov = 50.0f * 3.14159265f / 180.0f;
-				std::size_t worst = 0, worst_surfaces = 0, worst_delayed = 0;
-				std::string worst_view;
-				std::vector<std::unordered_map<const XModel*, unsigned int>> seen(headings);
-				std::vector<std::size_t> merged_seen(headings);
-				std::vector<std::vector<const std::vector<unsigned int>*>> merged_surfaces(headings);
 				const auto in_wedge = [&](const float* eye, const float* mins, const float* maxs, const int h)
 				{
 					const auto ox = (mins[0] + maxs[0]) * 0.5f - eye[0], oy = (mins[1] + maxs[1]) * 0.5f - eye[1];
@@ -1044,18 +1111,15 @@ namespace zonetool::t7
 					diff = std::min(diff, 2.0f * 3.14159265f - diff);
 					return diff <= half_fov + std::asin(radius / flat);
 				};
-				for (auto v = 0u; v < count; v += static_cast<unsigned int>(view_stride))
+				std::vector<view_cost> views((count + view_stride - 1) / view_stride);
+				parallel_for(static_cast<std::uint32_t>(views.size()), [&](const std::uint32_t view, std::uint32_t)
 				{
+					const auto v = static_cast<unsigned int>(view * view_stride);
+					auto& [worst, worst_surfaces, worst_delayed, worst_view] = views[view];
+					std::vector<std::unordered_map<const XModel*, unsigned int>> seen(headings);
+					std::vector<std::size_t> merged_seen(headings);
+					std::vector<std::vector<const std::vector<unsigned int>*>> merged_surfaces(headings);
 					const auto& eye = asset->dpvs.smodelDrawInsts[v].center;
-					for (auto& s : seen)
-					{
-						s.clear();
-					}
-					std::fill(merged_seen.begin(), merged_seen.end(), 0u);
-					for (auto& m : merged_surfaces)
-					{
-						m.clear();
-					}
 					for (auto b = 0u; b < boxes.size(); b++)
 					{
 						const auto& c = box_cull[b];
@@ -1077,7 +1141,7 @@ namespace zonetool::t7
 					for (const auto i : singles)
 					{
 						const auto& src = asset->dpvs.smodelDrawInsts[i];
-						const auto cull = lods_cull[src.model].second;
+						const auto cull = lods_cull.at(src.model).second;
 						const auto ex = src.center[0] - eye[0], ey = src.center[1] - eye[1], ez = src.center[2] - eye[2];
 						const auto dist2 = ex * ex + ey * ey + ez * ez;
 						if (cull > 0.0f && dist2 >= cull * cull)
@@ -1111,11 +1175,11 @@ namespace zonetool::t7
 						}
 						for (const auto& [model, n] : s)
 						{
-							const auto lods = lods_cull[model].first;
+							const auto lods = lods_cull.at(model).first;
 							const auto records = std::max(std::min(n, 2u * lods), (n + 127u) / 128u);
 							const auto base = n / records, extra = n % records;
 							bytes += extra * ((2u * (base + 1u) + 13u) & ~3u) + (records - extra) * ((2u * base + 13u) & ~3u);
-							drawn.emplace_back(&model_surfaces[model], records);
+							drawn.emplace_back(&model_surfaces.at(model), records);
 						}
 						std::ranges::stable_sort(drawn, [](const auto& a, const auto& b)
 						{
@@ -1169,12 +1233,23 @@ namespace zonetool::t7
 						worst_surfaces = std::max(worst_surfaces, entries * 2u + runs * 10u);
 						worst_delayed = std::max(worst_delayed, peak);
 					}
+				});
+				view_cost total;
+				for (auto& view : views)
+				{
+					total.records = std::max(total.records, view.records);
+					total.delayed = std::max(total.delayed, view.delayed);
+					if (view.surfaces > total.surfaces)
+					{
+						total.surfaces = view.surfaces;
+						total.name = std::move(view.name);
+					}
 				}
 				if (option("cluster_plan_only"))
 				{
-					ZONETOOL_INFO("static model clusters plan: %s", worst_view.data());
+					ZONETOOL_INFO("static model clusters plan: %s", total.name.data());
 				}
-				return std::make_tuple(worst, worst_surfaces, worst_delayed);
+				return std::make_tuple(total.records, total.surfaces, total.delayed);
 			};
 
 			std::vector<std::vector<unsigned int>> filled, world_filled;
@@ -1329,6 +1404,11 @@ namespace zonetool::t7
 				filled_skin.push_back(std::move(skin));
 			}
 
+			if (!waters.empty())
+			{
+				world_filled.push_back(std::move(waters));
+				world_shadow.push_back(false);
+			}
 			p.world_of.assign(count, -1);
 			p.world_clusters.resize(world_filled.size());
 			for (auto w = 0u; w < world_filled.size(); w++)
@@ -1501,7 +1581,9 @@ namespace zonetool::t7
 				}
 				std::ranges::stable_sort(entries, [](const entry& a, const entry& b)
 				{
-					return std::tie(a.key, a.model, a.index) < std::tie(b.key, b.model, b.index);
+					const std::string_view na = a.model && a.model->name ? a.model->name : "";
+					const std::string_view nb = b.model && b.model->name ? b.model->name : "";
+					return std::tie(a.key, na, a.index) < std::tie(b.key, nb, b.index);
 				});
 				std::vector<unsigned int> moved_to(p.iw7_count);
 				for (auto k = 0u; k < entries.size(); k++)
@@ -1948,6 +2030,88 @@ namespace zonetool::t7
 			return current_plan;
 		}
 
+		void plan_world_proxies(const zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,
+			const std::vector<std::uint8_t>& casters, const std::string& map_name)
+		{
+			auto& p = current_plan;
+			std::map<std::array<int, 4>, std::vector<unsigned int>> cells;
+			std::size_t surface_count = 0, triangle_count = 0;
+			auto cell_size = 1024.0f;
+			for (; cells.empty() || p.proxies.size() + cells.size() > max_proxies; cell_size *= 2.0f)
+			{
+				cells.clear();
+				surface_count = 0;
+				triangle_count = 0;
+				for (auto s = 0u; s < casters.size(); s++)
+				{
+					if (!casters[s])
+					{
+						continue;
+					}
+					const auto& bounds = world->dpvs.surfacesBounds[s].bounds;
+					const auto large = std::max({ bounds.halfSize[0], bounds.halfSize[1], bounds.halfSize[2] }) > cell_size;
+					std::array<int, 4> cell{ large ? 1 : 0 };
+					for (auto k = 0; k < 3 && !large; k++)
+					{
+						cell[k + 1] = static_cast<int>(std::floor(bounds.midPoint[k] / cell_size));
+					}
+					cells[cell].push_back(s);
+					surface_count++;
+					triangle_count += world->dpvs.surfaces[s].tris.triCount;
+				}
+				if (cells.size() < 2)
+				{
+					break;
+				}
+			}
+
+			for (const auto& [cell, surfaces] : cells)
+			{
+				shadow_proxy proxy{};
+				proxy.name = utils::string::va("t7_smp_%s_%zu", map_name.data(), p.proxies.size());
+				proxy.dist = 1000000.0f;
+				for (auto c = 0; c < 3; c++)
+				{
+					proxy.mins[c] = FLT_MAX;
+					proxy.maxs[c] = -FLT_MAX;
+				}
+				std::map<std::array<float, 3>, std::uint32_t> index_of;
+				for (const auto s : surfaces)
+				{
+					const auto& tris = world->dpvs.surfaces[s].tris;
+					for (auto k = 0u; k < tris.triCount * 3u; k++)
+					{
+						const auto* xyz = zone->vd.vertices[tris.firstVertex + world->draw.indices[tris.baseIndex + k]].xyz;
+						const auto [it, added] = index_of.try_emplace({ xyz[0], xyz[1], xyz[2] },
+							static_cast<std::uint32_t>(proxy.world_vertices.size()));
+						if (added)
+						{
+							proxy.world_vertices.push_back(it->first);
+							for (auto c = 0; c < 3; c++)
+							{
+								proxy.mins[c] = std::min(proxy.mins[c], xyz[c]);
+								proxy.maxs[c] = std::max(proxy.maxs[c], xyz[c]);
+							}
+						}
+						proxy.world_indices.push_back(it->second);
+					}
+				}
+				for (auto c = 0; c < 3; c++)
+				{
+					proxy.origin[c] = (proxy.mins[c] + proxy.maxs[c]) * 0.5f;
+				}
+				p.proxies.push_back(std::move(proxy));
+			}
+
+			p.iw7_count += static_cast<unsigned int>(cells.size());
+			if (p.iw7_count > 0xFFFF)
+			{
+				ZONETOOL_FATAL("shadow proxies: %u IW7 static models do not fit IW7's 16-bit static model indices", p.iw7_count);
+			}
+			ZONETOOL_INFO("shadow proxies: %zu opaque world surfaces (%zu triangles) cast through %zu more proxies: IW7's cached sun and "
+				"spot shadow maps hold static models only", surface_count, triangle_count, cells.size());
+		}
+
 		void umbra_geometry(const unsigned int iw7_index, std::vector<std::array<float, 6>>& member_bounds, std::vector<float>& vertices,
 			std::vector<std::uint32_t>& indices)
 		{
@@ -2338,7 +2502,11 @@ namespace zonetool::t7
 					}
 					for (const auto& [mesh, mats] : xmodel::lod_meshes(model))
 					{
-						mesh_layouts.emplace(mesh, &layout);
+						const auto [entry, inserted] = mesh_layouts.emplace(mesh, &layout);
+						if (!inserted && entry->second && entry->second->probes != layout.probes)
+						{
+							entry->second = nullptr;
+						}
 					}
 				}
 				auto singles = 0u, single_probe_count = 0u;
@@ -2377,7 +2545,7 @@ namespace zonetool::t7
 			}
 		}
 
-		bool write_probe_simplex(const XModelMesh* mesh, const float p[3], const float n[3], unsigned char out[8])
+		bool has_probe_simplex(const XModelMesh* mesh)
 		{
 			if (!planned_world)
 			{
@@ -2388,10 +2556,30 @@ namespace zonetool::t7
 				plan_light_probes();
 			}
 			const auto found = mesh_layouts.find(mesh);
-			if (found == mesh_layouts.end())
+			return found != mesh_layouts.end() && found->second;
+		}
+
+		std::string probe_weight_material(const std::string& material)
+		{
+			const auto [entry, inserted] = probe_weight_names.try_emplace(material, material);
+			if (inserted && material.starts_with("mo/"))
+			{
+				const auto copy = "mopw/" + material.substr(3);
+				if (copy_material(material, copy, use_probe_weights))
+				{
+					entry->second = copy;
+				}
+			}
+			return entry->second;
+		}
+
+		bool write_probe_simplex(const XModelMesh* mesh, const float p[3], const float n[3], unsigned char out[8])
+		{
+			if (!has_probe_simplex(mesh))
 			{
 				return false;
 			}
+			const auto found = mesh_layouts.find(mesh);
 			const auto weights = probe_weights(found->second->probes, found->second->normal_scale, p, n);
 			std::memcpy(out, &weights, sizeof(weights));
 			return true;
@@ -2481,6 +2669,18 @@ namespace zonetool::t7
 				const auto iw7_index = current_plan.iw7_index[group.members.front()];
 				const auto& probes = light_probes(iw7_index);
 				const auto normal_scale = iw7_index < cluster_probe_normal_scale.size() ? cluster_probe_normal_scale[iw7_index] : 0.0f;
+				const auto mean_visibility = std::accumulate(group.visibility.begin(), group.visibility.end(), 0.0f)
+					/ static_cast<float>(group.visibility.size());
+				const auto visibility_of = [&](const unsigned int member, const Material* material)
+				{
+					if (probes.empty())
+					{
+						return group.visibility[member];
+					}
+					const auto name = material::get_converted_name(const_cast<Material*>(material));
+					return probe_weight_material(name) != name ? 1.0f
+						: std::clamp(group.visibility[member] / mean_visibility, min_visibility, 1.0f);
+				};
 
 				std::vector<zonetool::iw7::Material*> handles;
 				std::vector<float> himip;
@@ -2528,13 +2728,13 @@ namespace zonetool::t7
 							{
 								const auto& mat_info = world_material::get_model(mats[s]);
 								transform = { { mat_info.uv_origin[0], mat_info.uv_origin[1] }, { mat_info.uv_span[0], mat_info.uv_span[1] },
-									mat_info.vertex_alpha };
+									mat_info.vertex_alpha, mat_info.vertex_alpha_map };
 							}
 							const auto appended = group.posed
 								? xmodel_mesh::append_posed(mesh, s, transform, group.skin, src.placement.origin, src.placement.axis,
 									src.placement.scale, group.origin, verts[at], faces[at])
 								: xmodel_mesh::append_placed(mesh, s, transform, src.placement.origin, src.placement.axis, src.placement.scale,
-									group.origin, verts[at], faces[at], group.visibility[m]);
+									group.origin, verts[at], faces[at], visibility_of(m, mats[s]));
 							if (!appended)
 							{
 								ZONETOOL_FATAL("static model cluster %s: surface %u of %s did not fit", group.name.data(), s, mesh->name);
@@ -2623,8 +2823,9 @@ namespace zonetool::t7
 								}
 							}
 						}
+						const auto name = material::get_converted_name(const_cast<Material*>(materials[s]));
 						auto* handle = allocator.allocate<zonetool::iw7::Material>();
-						handle->name = allocator.duplicate_string(material::get_converted_name(const_cast<Material*>(materials[s])));
+						handle->name = allocator.duplicate_string(probes.empty() ? name : probe_weight_material(name));
 						handles.push_back(handle);
 						himip.push_back(surface_himip[s]);
 					}
@@ -2673,7 +2874,9 @@ namespace zonetool::t7
 				model->unknownIndex2 = 0xFF;
 				zonetool::iw7::xmodel::dump(model);
 			}
-			ZONETOOL_INFO("static model clusters: %zu models written", current_plan.clusters.size());
+			const auto weighted = std::ranges::count_if(probe_weight_names, [](const auto& entry) { return entry.first != entry.second; });
+			ZONETOOL_INFO("static model clusters: %zu models written, %td of their %zu materials blend light probes per vertex",
+				current_plan.clusters.size(), weighted, probe_weight_names.size());
 
 			if (current_plan.proxies.empty())
 			{
@@ -2689,6 +2892,7 @@ namespace zonetool::t7
 				for (auto t = 0u; t < donor->texture_count; t++)
 				{
 					images.emplace_back(donor->textures[t].type_hash, donor->textures[t].stock_image);
+					gfximage::dump_used(donor->textures[t].stock_image);
 				}
 				world_material::bake::write_stock_material(proxy_material, proxy_techset, images);
 			}
@@ -2763,7 +2967,7 @@ namespace zonetool::t7
 							at = found != alpha_surface.end() ? found->second : alpha_surface.emplace(mats[s], add_surface(alpha_copies.at(mats[s]), false)).first->second;
 							const auto& mat_info = world_material::get_model(mats[s]);
 							transform = { { mat_info.uv_origin[0], mat_info.uv_origin[1] }, { mat_info.uv_span[0], mat_info.uv_span[1] },
-								mat_info.vertex_alpha };
+								mat_info.vertex_alpha, mat_info.vertex_alpha_map };
 						}
 						if (!xmodel_mesh::append_placed(mesh, s, transform, src.placement.origin, src.placement.axis, src.placement.scale,
 							proxy.origin, verts[at], faces[at]))
@@ -2778,6 +2982,34 @@ namespace zonetool::t7
 							}
 						}
 					}
+				}
+				std::unordered_map<std::uint32_t, std::uint16_t> world_vertex;
+				for (std::size_t t = 0; t < proxy.world_indices.size(); t += 3)
+				{
+					if (opaque_surface == ~std::size_t{ 0 } || verts[opaque_surface].size() + 3 > max_vertices
+						|| faces[opaque_surface].size() + 2 > max_vertices)
+					{
+						opaque_surface = add_surface(proxy_material, true);
+						world_vertex.clear();
+					}
+					std::uint16_t corner[3];
+					for (auto k = 0; k < 3; k++)
+					{
+						const auto source = proxy.world_indices[t + k];
+						const auto [it, added] = world_vertex.try_emplace(source, static_cast<std::uint16_t>(verts[opaque_surface].size()));
+						if (added)
+						{
+							zonetool::iw7::GfxPackedVertex vertex{};
+							for (auto c = 0; c < 3; c++)
+							{
+								vertex.xyz[c] = proxy.world_vertices[source][c] - proxy.origin[c];
+							}
+							verts[opaque_surface].push_back(vertex);
+						}
+						corner[k] = it->second;
+					}
+					faces[opaque_surface].push_back({ corner[0], corner[1], corner[2] });
+					faces[opaque_surface].push_back({ corner[0], corner[2], corner[1] }); // w_ shadow passes cull no side
 				}
 				if (materials.size() > max_surfaces)
 				{
@@ -2819,9 +3051,9 @@ namespace zonetool::t7
 				model->numBones = 1;
 				model->numRootBones = 1;
 				model->scale = 1.0f;
-				const auto* first = asset->dpvs.smodelDrawInsts[proxy.members.front()].model;
 				model->boneNames = allocator.allocate_array<zonetool::iw7::scr_string_t>(1);
-				model->boneNames[0] = static_cast<zonetool::iw7::scr_string_t>(first->boneNames[0]);
+				model->boneNames[0] = static_cast<zonetool::iw7::scr_string_t>(proxy.members.empty() ? SL_GetString("tag_origin")
+					: asset->dpvs.smodelDrawInsts[proxy.members.front()].model->boneNames[0]);
 				model->partClassification = allocator.allocate_array<unsigned char>(1);
 				model->baseMat = allocator.allocate_array<zonetool::iw7::DObjAnimMat>(1);
 				model->baseMat[0].quat[3] = 1.0f;
@@ -2931,6 +3163,7 @@ namespace zonetool::t7
 			models_left_single.clear();
 			model_infos.clear();
 			caster_kinds.clear();
+			probe_weight_names.clear();
 		}
 	}
 }

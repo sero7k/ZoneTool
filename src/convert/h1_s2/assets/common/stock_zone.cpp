@@ -4,6 +4,9 @@
 #include "stock_zone.hpp"
 
 #include <utils/compression.hpp>
+#include <utils/string.hpp>
+
+#include <xsk/gsc/engine/s2.hpp>
 
 namespace zonetool::h1::converter::s2::stock_zone
 {
@@ -56,6 +59,25 @@ namespace zonetool::h1::converter::s2::stock_zone
 		}();
 
 		return rawfiles;
+	}
+
+	const std::unordered_set<std::string>& common_scripts()
+	{
+		static const auto scripts = []
+		{
+			const xsk::gsc::s2::context context{xsk::gsc::instance::server};
+
+			std::unordered_set<std::string> result;
+			for (const auto* asset : common_zone().find_assets(zonetool::s2::ASSET_TYPE_SCRIPTFILE))
+			{
+				const std::string name = static_cast<const zonetool::s2::ScriptFile*>(asset)->name;
+				result.emplace(utils::string::is_numeric(name) ? context.token_name(std::atoi(name.data())) : name);
+			}
+
+			return result;
+		}();
+
+		return scripts;
 	}
 
 	const s2_zone& common_zone()

@@ -17,6 +17,7 @@ namespace zonetool::h1
 			zonetool::iw7::GfxImage* convert(GfxImage* asset, utils::memory::allocator& allocator);
 			void dump(GfxImage* asset);
 			void dump_scaled_bc6h_cube(GfxImage* asset, float scale);
+			bool dump_clut(Clut* asset, const std::string& name);
 			std::string dump_reveal(GfxImage* asset, float sharpness);
 			std::string dump_legacy_specular(GfxImage* asset, float env_map_min);
 			std::string dump_packed_reveal(GfxImage* color, GfxImage* reveal, float sharpness);

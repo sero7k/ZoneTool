@@ -276,9 +276,8 @@ namespace zonetool::t10
 	}
 
 	template <typename Walk>
-	void sound_global_occlusion::walk(Walk walk, SoundGlobalOcclusion& asset)
+	void sound_global_occlusion::walk(Walk, SoundGlobalOcclusion&) // sub_28A4960
 	{
-		walk.array(asset.entries, asset.numEntries, 7);
 	}
 
 	template <typename Walk>

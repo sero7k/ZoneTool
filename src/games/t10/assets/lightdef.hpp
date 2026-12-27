@@ -43,8 +43,19 @@ namespace zonetool::t10
 		static void walk(Walk walk, PbgPostFxBundle& asset);
 	};
 
+	class pbg_curve : public walked_asset<pbg_curve, PbgCurve, ASSET_TYPE_PBGCURVE>
+	{
+	public:
+		static constexpr auto folder = "pbgcurve";
+		static constexpr auto extension = ".pbgcurveb";
+
+		template <typename Walk>
+		static void walk(Walk walk, PbgCurve& asset);
+	};
+
 	extern template class walked_asset<light_def, GfxLightDef, ASSET_TYPE_LIGHT_DEF>;
 	extern template class walked_asset<gobo, Gobo, ASSET_TYPE_GOBO>;
 	extern template class walked_asset<ies_profile, GfxLightIesProfile, ASSET_TYPE_IESPROFILE>;
 	extern template class walked_asset<pbg_postfx_bundle, PbgPostFxBundle, ASSET_TYPE_PBGPOSTFXBUNDLE>;
+	extern template class walked_asset<pbg_curve, PbgCurve, ASSET_TYPE_PBGCURVE>;
 }

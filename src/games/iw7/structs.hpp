@@ -778,6 +778,12 @@ namespace zonetool::iw7
 		XAnimDeltaPartQuat* quat;
 	};
 
+	enum XAnimAssetType : std::uint8_t
+	{
+		XANIM_ASSET_TYPE_ABSOLUTE = 1,
+		XANIM_ASSET_TYPE_ADDITIVE = 6,
+	};
+
 	enum XAnimPartsFlags
 	{
 		ANIM_LOOP = 0x1,
@@ -976,21 +982,23 @@ namespace zonetool::iw7
 		GfxSubdivCache cache;
 	}; assert_sizeof(XSurfaceSubdivInfo, 0x38);
 
-	struct SHProbeSimplexData2
+	struct SHProbeSimplexData2 // SURF_FLAG_MAYHEM_SELFVIS
 	{
-		char __pad0[24];
-	};
+		float unknown0[2];
+		float unknown8[4];
+	}; assert_sizeof(SHProbeSimplexData2, 24);
 
-	struct SHProbeSimplexData1
+	struct SHProbeSimplexData1 // SURF_FLAG_SECONDUV
 	{
-		char __pad0[8];
-	};
+		unsigned char probeIndices[4];
+		unsigned char probeWeights[4];
+	}; assert_sizeof(SHProbeSimplexData1, 8);
 
-	struct SHProbeSimplexData0
+	struct SHProbeSimplexData0 // both flags
 	{
-		SHProbeSimplexData2 a; // coulbereversed?
-		SHProbeSimplexData1 b; // ^
-	};
+		SHProbeSimplexData1 probes;
+		SHProbeSimplexData2 mayhemSelfVis;
+	}; assert_sizeof(SHProbeSimplexData0, 32);
 
 	union SHProbeSimplexDataUnion
 	{
@@ -1420,7 +1428,11 @@ namespace zonetool::iw7
 	{
 		XMODEL_FLAG_NONE = 0x0,
 		XMODEL_FLAG_ANIMATED_VERTS = 0x1,
+		XMODEL_FLAG_NO_CAST_SHADOW = 0x2, // sub_140DCCE40
+		XMODEL_FLAG_SECOND_UV = 0x4,
 		XMODEL_FLAG_REACTIVE_MOTION = 0x8,
+		XMODEL_FLAG_LIGHTMAP_UV = 0x10,
+		XMODEL_FLAG_UNK_0x40 = 0x40,
 		XMODEL_FLAG_UNK_0x100 = 0x100,
 		XMODEL_FLAG_UNK_0x200 = 0x200,
 		XMODEL_FLAG_COMPOSITE = 0x400,
@@ -2295,6 +2307,13 @@ namespace zonetool::iw7
 		unsigned int hashIndex;
 	}; assert_sizeof(MaterialInfo, 48);
 
+	enum MaterialSamplerState : std::uint8_t // sub_140E423A0
+	{
+		SAMPLER_CLAMP_U = 0x20,
+		SAMPLER_CLAMP_V = 0x40,
+		SAMPLER_CLAMP_W = 0x80,
+	};
+
 	struct MaterialTextureDef
 	{
 		unsigned int nameHash;
@@ -2311,6 +2330,15 @@ namespace zonetool::iw7
 		char name[12];
 		float literal[4];
 	}; assert_sizeof(MaterialConstantDef, 32);
+
+	enum MaterialGameFlags : std::uint8_t
+	{
+		MTL_GAMEFLAG_DECAL = 0x1,
+		MTL_GAMEFLAG_WORLD = 0x2,
+		MTL_GAMEFLAG_LIT = 0x10,
+		MTL_GAMEFLAG_CASTS_SHADOW = 0x80,
+		MTL_GAMEFLAG_CASTS_SHADOW_MASK = 0xC0, // sub_140DCF0C0
+	};
 
 	enum MaterialStateFlags : std::uint8_t
 	{
@@ -2339,20 +2367,21 @@ namespace zonetool::iw7
 		GFXS0_CULL_MASK = 0x18,
 		GFXS0_POLYMODE_LINE = 0x20,
 		GFXS0_GAMMAWRITE = 0x40,
+		GFXS0_DEPTHCLIP_DISABLE = 0x80,
+		GFXS0_STENCIL_REF_SHIFT = 0x8,
+		GFXS0_STENCIL_REF_MASK = 0xFF00,
 	};
 
 	enum GfxStateBitRawBits1 : std::uint32_t
 	{
 		GFXS1_DEPTHWRITE = 0x1,
-		GFXS1_DEPTHTEST_SHIFT = 0x1,
+		GFXS1_DEPTHTEST_DISABLE = 0x2,
+		GFXS1_DEPTHTEST_SHIFT = 0x2,
 		GFXS1_DEPTHTEST_ALWAYS = 0x0,
-		GFXS1_DEPTHTEST_LESS = 0x2,
-		GFXS1_DEPTHTEST_EQUAL = 0x4,
-		GFXS1_DEPTHTEST_LESSEQUAL = 0x6,
-		GFXS1_DEPTHTEST_GREAT = 0x8,
-		GFXS1_DEPTHTEST_GREATEQUAL = 0xA,
-		GFXS1_DEPTHTEST_DISABLE = 0xC,
-		GFXS1_DEPTHTEST_MASK = 0xE,
+		GFXS1_DEPTHTEST_GREATEQUAL = 0x4,
+		GFXS1_DEPTHTEST_EQUAL = 0x8,
+		GFXS1_DEPTHTEST_LESSEQUAL = 0xC,
+		GFXS1_DEPTHTEST_MASK = 0xC,
 		GFXS1_POLYGON_OFFSET_SHIFT = 0x4,
 		GFXS1_POLYGON_OFFSET_0 = 0x0,
 		GFXS1_POLYGON_OFFSET_1 = 0x10,
@@ -2371,6 +2400,8 @@ namespace zonetool::iw7
 		RASTERIZER_STATE_CULL_BACK = 0x2,
 		RASTERIZER_STATE_CULL_FRONT = 0x3,
 		RASTERIZER_STATE_CULL_MASK = 0x3,
+		RASTERIZER_STATE_POLYGON_OFFSET_SHIFT = 0x2,
+		RASTERIZER_STATE_POLYGON_OFFSET_MASK = 0xC,
 	};
 
 	struct GfxStateBits
@@ -2409,6 +2440,7 @@ namespace zonetool::iw7
 	enum GfxCameraRegionType : std::uint8_t
 	{
 		CAMERA_REGION_LIT_OPAQUE = 0,
+		CAMERA_REGION_LIT_OPAQUE_SSS = 1,
 		CAMERA_REGION_LIT_DECAL = 2,
 		CAMERA_REGION_LIT_TRANS = 3,
 		CAMERA_REGION_EMISSIVE = 4,
@@ -2557,6 +2589,9 @@ namespace zonetool::iw7
 		STREAM_SRC_NORMAL = 0x3,
 		STREAM_SRC_TANGENT = 0x4,
 		STREAM_SRC_TEXCOORD_1 = 0x6,
+		STREAM_SRC_SELF_VISIBILITY = 0x18,
+		STREAM_SRC_PROBE_INDICES = 0x19,
+		STREAM_SRC_PROBE_WEIGHTS = 0x1A,
 	};
 
 	enum MaterialStreamDestination : std::uint8_t
@@ -5652,6 +5687,13 @@ namespace zonetool::iw7
 		vec3_t halfSize;
 	};
 
+	enum GfxReflectionProbeVolumeFlags : std::int32_t
+	{
+		REFLECTION_PROBE_VOLUME_NO_PARALLAX = 0x1,
+		REFLECTION_PROBE_VOLUME_VIEW_MASK = 0x4,
+		REFLECTION_PROBE_VOLUME_DISABLED = static_cast<std::int32_t>(0x80000000),
+	};
+
 	struct GfxReflectionProbeInstance
 	{
 		char* livePath;
@@ -5964,6 +6006,13 @@ namespace zonetool::iw7
 		char __pad0[24];
 	}; assert_sizeof(GfxVoxelTree, 112);
 
+	struct GfxFrustumLightVertex
+	{
+		vec3_t position;
+		unsigned int unused[4];
+		PackedUnitVec normal;
+	}; assert_sizeof(GfxFrustumLightVertex, 32);
+
 	struct GfxFrustumLights
 	{
 		unsigned int indexCount;
@@ -6193,20 +6242,20 @@ namespace zonetool::iw7
 	{
 		// scale modifiers: 
 		// 0 = 0.25f
-		// 1 = 0.285714f
-		// 2 = 0.333333f
-		// 3 = 0.4f
-		// 4 = 0.5f
-		// 5 = 0.571429f
-		// 6 = 0.666667f
-		// 7 = 0.8f
-		// 8 = 0.888889f
-		// 9 = 1.0f
-		// 10 = 1.14286f
-		// 11 = 1.33333f
-		// 12 = 1.6f
-		// 13 = 2.0f
-		// 14 = 2.66667f
+		// 1 = 0.375f
+		// 2 = 0.5f
+		// 3 = 0.625f
+		// 4 = 0.75f
+		// 5 = 0.875f
+		// 6 = 1.0f
+		// 7 = 1.125f
+		// 8 = 1.25f
+		// 9 = 1.5f
+		// 10 = 1.75f
+		// 11 = 2.0f
+		// 12 = 2.5f
+		// 13 = 3.0f
+		// 14 = 3.5f
 		// 15 = 4.0f
 		STATIC_MODEL_FLAG_SCALE_0 = 0,
 		STATIC_MODEL_FLAG_SCALE_1 = 1,
@@ -6270,7 +6319,10 @@ namespace zonetool::iw7
 	struct GfxSurfaceBounds
 	{
 		Bounds bounds;
-		unsigned int unk[3];
+		unsigned short mipRadius;
+		unsigned char invHighMipRadius[6];
+		char __pad0[3];
+		unsigned char flags;
 	}; assert_sizeof(GfxSurfaceBounds, 36);
 
 	struct GfxWorldDpvsStatic
@@ -7488,10 +7540,10 @@ namespace zonetool::iw7
 		WEAP_ANIM_ADDITIVE_WALK = 31,
 		WEAP_ANIM_ADDITIVE_WALK_GESTURE_1 = 32,
 		WEAP_ANIM_ADDITIVE_WALK_GESTURE_2 = 33,
-		WEAP_ANIM_ADDITIVE_SPRINT_ROOT = 34,
-		WEAP_ANIM_ADDITIVE_SPRINT_IN = 35,
-		WEAP_ANIM_ADDITIVE_SPRINT_LOOP = 36,
-		WEAP_ANIM_ADDITIVE_SUPER_SPRINT_LOOP = 37,
+		WEAP_ANIM_UNKNOWN_34 = 34,
+		WEAP_ANIM_ADDITIVE_SPRINT_ROOT = 35,
+		WEAP_ANIM_ADDITIVE_SPRINT_IN = 36, // sub_1407167B0
+		WEAP_ANIM_ADDITIVE_SPRINT_LOOP = 37,
 		WEAP_ANIM_ADDITIVE_SPRINT_OUT = 38,
 		WEAP_ANIM_ADDITIVE_SPRINT_OFFSET_ROOT = 39,
 		WEAP_ANIM_ADDITIVE_SPRINT_OFFSET = 40,
@@ -9125,6 +9177,7 @@ namespace zonetool::iw7
 	assert_offsetof(WeaponDef, szXAnims, 448);
 	assert_offsetof(WeaponDef, szModeName, 496);
 	assert_offsetof(WeaponDef, notetrackFXMapTagValues, 536);
+	assert_offsetof(WeaponDef, weapClass, 564);
 	assert_offsetof(WeaponDef, reticleOnePiece, 888);
 	assert_offsetof(WeaponDef, hudIcon, 1112);
 	assert_offsetof(WeaponDef, szAmmoName, 1176);
@@ -9260,6 +9313,12 @@ namespace zonetool::iw7
 		PARTICLE_MODULE_FLAG_ON_IMPACT_BOLT_TO_ENTITY = 0x10000,
 		PARTICLE_MODULE_FLAG_RAYCAST_COLLIDE_WITH_WZ_TRAIN = 0x20000,
 		PARTICLE_MODULE_FLAGS_ALL = 0xFFFFFFFF,
+	};
+
+	enum PARTICLE_FLARE_FLAG : std::uint32_t
+	{
+		PARTICLE_FLARE_FLAG_SCREEN_CURVES = 0x4,
+		PARTICLE_FLARE_FLAG_DIRECTION_CURVES = 0x8,
 	};
 
 	enum PARTICLE_STATE_DEF_FLAG : std::uint64_t

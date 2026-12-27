@@ -255,11 +255,10 @@ namespace zonetool::h1
 	{
 		const auto image_path = utils::string::va("streamed_images\\%s_stream%i.pixels",
 			clean_name(name).data(), stream);
-		const auto full_path = filesystem::get_file_path(image_path) + image_path;
-
-		if (utils::io::file_exists(full_path))
+		const auto base = filesystem::get_file_path(image_path);
+		if (!base.empty())
 		{
-			return {full_path};
+			return {base + image_path};
 		}
 
 		return {};
@@ -598,33 +597,40 @@ namespace zonetool::h1
 		const auto sides = image->mapType == MAPTYPE_CUBE ? 6 : 1;
 
 		std::vector<DirectX::Image> images{};
-		for (int idx = 0; idx < image->numElements; idx++)
+		const auto add_image = [&](const int level)
 		{
-			for (int s = 0; s < sides; s++)
+			DirectX::Image img{};
+			img.pixels = data;
+
+			img.width = std::max(1, image->width >> level);
+			img.height = std::max(1, image->height >> level);
+			img.format = DXGI_FORMAT(image->imageFormat);
+
+			DirectX::ComputePitch(img.format, img.width, img.height, img.rowPitch, img.slicePitch);
+
+			images.push_back(img);
+
+			data += img.slicePitch;
+			data_used += img.slicePitch;
+		};
+
+		if (image->mapType == MAPTYPE_3D)
+		{
+			for (int i = 0; i < image->levelCount; i++)
 			{
-				for (int d = 0; d < image->depth; d++)
+				for (int d = 0; d < std::max(1, image->depth >> i); d++)
 				{
-					for (int i = 0; i < image->levelCount; i++)
-					{
-						DirectX::Image img{};
-						img.pixels = data;
-
-						img.width = std::max(1, image->width >> i);
-						img.height = std::max(1, image->height >> i);
-						img.format = DXGI_FORMAT(image->imageFormat);
-
-						size_t rowPitch = 0;
-						size_t slicePitch = 0;
-						DirectX::ComputePitch(img.format, img.width, img.height, rowPitch, slicePitch);
-
-						img.rowPitch = rowPitch;
-						img.slicePitch = slicePitch;
-
-						images.push_back(img);
-
-						data += slicePitch;
-						data_used += slicePitch;
-					}
+					add_image(i);
+				}
+			}
+		}
+		else
+		{
+			for (int s = 0; s < image->numElements * sides; s++)
+			{
+				for (int i = 0; i < image->levelCount; i++)
+				{
+					add_image(i);
 				}
 			}
 		}

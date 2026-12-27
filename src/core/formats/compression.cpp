@@ -55,29 +55,30 @@ namespace compression
 				throw std::runtime_error("cannot compress more than `std::numeric_limits<unsigned int>::max()` bytes");
 			}
 
+			out_buffer.reserve(size + ((size / MAX_BLOCK_SIZE) + 2) * sizeof(compressed_block_header));
 			auto data_ptr = reinterpret_cast<const char*>(data);
 
-			const auto write = [&](void* data, const size_t len)
+			const auto write = [&](const void* src, const size_t len)
 			{
-				for (auto i = 0ull; i < len; i++)
-				{
-					out_buffer.push_back(reinterpret_cast<char*>(data)[i]);
-				}
+				const auto* bytes = reinterpret_cast<const std::uint8_t*>(src);
+				out_buffer.insert(out_buffer.end(), bytes, bytes + len);
 			};
 
+			std::vector<char> buffer(static_cast<size_t>(LZ4_compressBound(static_cast<int>(MAX_BLOCK_SIZE))) + 4);
 			auto first_block = true;
 
 			while (bytes_to_compress > 0)
 			{
 				const auto block_size = static_cast<unsigned int>(std::min(bytes_to_compress, MAX_BLOCK_SIZE));
-				const auto bound = LZ4_compressBound(block_size);
-
-				std::string buffer;
-				buffer.resize(bound);
+				const auto bound = LZ4_compressBound(static_cast<int>(block_size));
 
 				const auto compressed_size = LZ4_compress_HC(data_ptr,
-					buffer.data(), block_size, bound, LZ4_CLEVEL);
-				buffer.resize(align_value(compressed_size, 4));
+					buffer.data(), static_cast<int>(block_size), bound, LZ4_CLEVEL);
+				const auto aligned_size = align_value(static_cast<size_t>(compressed_size), 4);
+				if (aligned_size > static_cast<size_t>(compressed_size))
+				{
+					std::memset(buffer.data() + compressed_size, 0, aligned_size - static_cast<size_t>(compressed_size));
+				}
 
 				if (first_block)
 				{
@@ -99,7 +100,7 @@ namespace compression
 					write(&header, sizeof(header));
 				}
 
-				write(buffer.data(), buffer.size());
+				write(buffer.data(), aligned_size);
 
 				first_block = false;
 
@@ -133,14 +134,6 @@ namespace compression
 			auto data_ptr = reinterpret_cast<const char*>(data);
 			auto end_ptr = data_ptr + size;
 
-			const auto write = [&](void* data, const size_t len)
-			{
-				for (auto i = 0ull; i < len; i++)
-				{
-					out_buffer.push_back(reinterpret_cast<char*>(data)[i]);
-				}
-			};
-
 			auto first_block = true;
 
 			compressed_block_header header{};
@@ -149,15 +142,13 @@ namespace compression
 			{
 				if (first_block)
 				{
-					header = *reinterpret_cast<compressed_block_header*>(
-						reinterpret_cast<size_t>(data_ptr));
-
+					header = *reinterpret_cast<const compressed_block_header*>(data_ptr);
 					data_ptr += sizeof(compressed_block_header);
+					out_buffer.reserve(header.uncompressed_size);
 				}
 				else
 				{
-					const auto int_header = reinterpret_cast<intermediate_header*>(
-						reinterpret_cast<size_t>(data_ptr));
+					const auto int_header = reinterpret_cast<const intermediate_header*>(data_ptr);
 
 					header.compressed_size = int_header->compressed_size;
 					header.uncompressed_size = int_header->uncompressed_block_size;
@@ -171,10 +162,11 @@ namespace compression
 					throw std::runtime_error("invalid compression type");
 				}
 
-				std::string buffer;
-				buffer.resize(header.uncompressed_block_size);
+				const auto dst_offset = out_buffer.size();
+				out_buffer.resize(dst_offset + header.uncompressed_block_size);
 
-				const auto read_count = static_cast<unsigned int>(LZ4_decompress_safe(data_ptr, buffer.data(),
+				const auto read_count = static_cast<unsigned int>(LZ4_decompress_safe(data_ptr,
+					reinterpret_cast<char*>(out_buffer.data() + dst_offset),
 					header.compressed_size, header.uncompressed_block_size));
 
 				if (read_count != header.uncompressed_block_size)
@@ -186,8 +178,6 @@ namespace compression
 
 				data_ptr += header.compressed_size;
 				data_ptr = align_value(data_ptr, 4);
-
-				write(buffer.data(), buffer.size());
 			}
 
 			return out_buffer;

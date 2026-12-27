@@ -13,6 +13,7 @@ namespace zonetool::jup
 		static void walk(Walk walk, GscObj& asset);
 
 		static GscObj* parse_compiled(const std::string& name, zone_memory* mem);
+		static void dump(GscObj* asset);
 	};
 
 	extern template class walked_asset<gsc_obj, GscObj, ASSET_TYPE_GSCOBJ>;

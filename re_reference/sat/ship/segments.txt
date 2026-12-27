@@ -1,0 +1,10 @@
+; input cod_dump.exe imagebase 0
+1000 b44c800 .text type=2 perm=5
+b44d000 c7b1400 .rdata type=3 perm=4
+c7b2000 1518bf40 .data type=3 perm=6
+1518c000 15463c00 .pdata type=3 perm=4
+15464000 15464a00 buildinf type=3 perm=4
+15465000 1546d600 _RDATA type=3 perm=4
+1546e000 1561c000 .rsrc type=3 perm=4
+1561c000 1567da00 .reloc type=3 perm=4
+1567e000 24a8fc00 .text type=2 perm=5

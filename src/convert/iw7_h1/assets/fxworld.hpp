@@ -7,6 +7,7 @@ namespace zonetool::iw7::converter::h1::fxworld
 		unsigned short piece_index;
 		float mid_point[3];
 		float half_size[3];
+		std::vector<std::array<float, 3>> points;
 	};
 
 	void dump(FxWorld* asset);

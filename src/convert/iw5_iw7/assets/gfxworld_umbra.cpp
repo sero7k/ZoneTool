@@ -423,7 +423,6 @@ namespace zonetool::iw5::converter::iw7
 				ZONETOOL_INFO("umbra: %s", line.data());
 			};
 
-			// A dropped target could never be marked visible: retry once with the dropped ones as never culled boxes.
 			umbra::tome_result result;
 			for (auto attempt = 0;; attempt++)
 			{
@@ -436,23 +435,34 @@ namespace zonetool::iw5::converter::iw7
 				const auto ids = umbra::read_user_ids(result.data.data(), result.data.size());
 				const std::unordered_set<unsigned int> present(ids.begin(), ids.end());
 
-				auto dropped = 0u;
+				std::vector<std::uint32_t> dropped;
+				const umbra::tome_object* always_visible = nullptr;
 				for (auto& object : scene.input.objects)
 				{
 					if (!present.contains(object.user_id))
 					{
-						dropped++;
+						dropped.push_back(object.user_id);
 						object.model = scene.view_box_model;
 						object.flags = box_target;
 					}
+					else if (object.model == scene.view_box_model)
+					{
+						always_visible = &object;
+					}
 				}
 
-				if (!dropped)
+				if (dropped.empty())
 				{
 					break;
 				}
 
-				ZONETOOL_WARNING("umbra: optimizer dropped %u of %zu targets", dropped, scene.input.objects.size());
+				ZONETOOL_WARNING("umbra: optimizer dropped %zu of %zu targets", dropped.size(), scene.input.objects.size());
+				if (always_visible && umbra::add_user_ids(result.data, dropped, always_visible->user_id))
+				{
+					umbra::inspect_tome(result.data.data(), result.data.size(), result.stats);
+					ZONETOOL_INFO("umbra: added the dropped targets to an always visible object");
+					break;
+				}
 				if (attempt > 0)
 				{
 					fall_back("targets still missing after the retry");

@@ -12,6 +12,8 @@ namespace zonetool::iw8::converter::iw7::havok
 		int num_convex_shapes;
 	};
 
+	std::uint32_t convert_contents(std::uint32_t contents);
+	zonetool::iw7::SurfaceType convert_surface_type(SurfaceType type);
 	std::string convert_world_shape(std::string_view tagfile);
 	std::string convert_ents_shapes(std::string_view tagfile);
 }

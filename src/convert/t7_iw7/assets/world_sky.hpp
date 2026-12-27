@@ -14,6 +14,8 @@ namespace zonetool::t7
 
 		std::optional<sky> convert(const GfxWorld* asset);
 
+		bool fog_baked();
+
 		std::vector<std::uint8_t> surfaces(const zonetool::iw7::GfxWorld* world);
 	}
 }

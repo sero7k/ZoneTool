@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "gfxworld.hpp"
 #include "gfxworldtransientzone.hpp"
+#include "../xpak.hpp"
 
 namespace zonetool::jup
 {
@@ -26,6 +27,14 @@ namespace zonetool::jup
 		void walk_gpu_buffer(Walk& walk, GfxWorldGpuBuffer& buffer)
 		{
 			walk_bytes(walk, buffer.data, 1 * ((buffer.flags & 0x80000000) ? buffer.size : 0), 127);
+
+			if constexpr (std::is_same_v<std::remove_cvref_t<Walk>, depend_walk>)
+			{
+				if (!(buffer.flags & 0x80000000))
+				{
+					xpak::add_build_entry(buffer.size | (static_cast<std::uint64_t>(buffer.flags) << 32));
+				}
+			}
 		}
 
 		template <typename Walk>

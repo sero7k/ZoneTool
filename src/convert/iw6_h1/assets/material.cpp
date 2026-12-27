@@ -570,7 +570,8 @@ namespace zonetool::iw6
 				{
 					std::string material_name = converted_asset->name;
 					std::ranges::replace(material_name, '*', '_');
-					techset::dump_statebits_map(converted_asset->techniqueSet->name, material_name, asset->stateBitsTable, asset->stateBitsCount);
+					techset::dump_statebits_map(converted_asset->techniqueSet->name, material_name, asset->stateBitsTable,
+						asset->stateBitsCount, converted_asset->stateBitsEntry[zonetool::h1::TECHNIQUE_LIT]);
 				}
 			}
 		}

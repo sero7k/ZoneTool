@@ -132,7 +132,7 @@ namespace zonetool::iw9
 				for (auto i = 0; i < list.count; i++)
 				{
 					reader.read_string(strings[i]);
-					ids[i] = strings[i] ? SL_GetString(strings[i]) : 0;
+					ids[i] = strings[i] ? SL_GetString(decrypt_script_string(strings[i]).data()) : 0;
 				}
 			}
 			reader.pop_stream();
@@ -228,7 +228,7 @@ namespace zonetool::iw9
 			zone_reader& reader_;
 		};
 
-		void read_asset_list(zone_reader& reader, const loaded_zone& zone, const load_stop& stop)
+		void read_asset_list(zone_reader& reader, const loaded_zone& zone, const load_stop& stop, const load_until_last& wanted)
 		{
 			XAssetList list{};
 			reader.read_raw(&list, sizeof(list));
@@ -238,7 +238,16 @@ namespace zonetool::iw9
 			reader.push_stream(XFILE_BLOCK_VIRTUAL);
 			if (const auto assets = reader.read_array(list.assets, 7, list.assetCount))
 			{
-				for (auto i = list.assetReadPos; i < list.assetCount; i++)
+				auto end = list.assetCount;
+				if (wanted)
+				{
+					while (end > list.assetReadPos && !wanted(assets[end - 1].type))
+					{
+						end--;
+					}
+				}
+
+				for (auto i = list.assetReadPos; i < end; i++)
 				{
 					if (!is_unused_type(assets[i].type))
 					{
@@ -250,6 +259,12 @@ namespace zonetool::iw9
 						reader.pop_stream();
 						return;
 					}
+				}
+
+				if (end < list.assetCount)
+				{
+					reader.pop_stream();
+					return;
 				}
 			}
 			reader.pop_stream();
@@ -324,7 +339,7 @@ namespace zonetool::iw9
 		return stub;
 	}
 
-	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop)
+	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop, const load_until_last& wanted)
 	{
 		auto zone = std::make_unique<loaded_zone>();
 		zone->name = path.stem().string();
@@ -340,7 +355,7 @@ namespace zonetool::iw9
 		{
 			assets.read_inline_asset(type, field, insert_slot);
 		});
-		read_asset_list(reader, *zone, stop);
+		read_asset_list(reader, *zone, stop, wanted);
 		reader.set_inline_asset_loader({});
 
 		return zone;

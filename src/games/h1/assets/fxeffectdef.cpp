@@ -275,6 +275,19 @@ namespace zonetool::h1
 			PARSE_FIELD_ARR(fadeOffsetRt, 2);
 		}
 
+		void parse_flare_curve(float*& samples, int& interval_count, const ordered_json& data, zone_memory* mem)
+		{
+			if (!data.is_array() || data.empty())
+			{
+				return;
+			}
+
+			const auto values = data.get<std::vector<float>>();
+			samples = mem->allocate<float>(values.size());
+			std::ranges::copy(values, samples);
+			interval_count = static_cast<int>(values.size()) - 1;
+		}
+
 		void parse_flare(FxFlareDef* asset, ordered_json& data, zone_memory* mem)
 		{
 			PARSE_FIELD(position);
@@ -286,14 +299,10 @@ namespace zonetool::h1
 			PARSE_RANGE(radialScaleX);
 			PARSE_RANGE(radialScaleY);
 			PARSE_FIELD_ARR(dir, 3);
-			// intensityXIntervalCount
-			// intensityYIntervalCount
-			// srcCosIntensityIntervalCount
-			// srcCosScaleIntervalCount
-			PARSE_FIELD_ALLOC_ARR_MODVAL(intensityX, asset->intensityXIntervalCount); // alloc
-			PARSE_FIELD_ALLOC_ARR_MODVAL(intensityY, asset->intensityYIntervalCount); // alloc
-			PARSE_FIELD_ALLOC_ARR_MODVAL(srcCosIntensity, asset->srcCosIntensityIntervalCount); // alloc
-			PARSE_FIELD_ALLOC_ARR_MODVAL(srcCosScale, asset->srcCosScaleIntervalCount); // alloc
+			parse_flare_curve(asset->intensityX, asset->intensityXIntervalCount, data["intensityX"], mem);
+			parse_flare_curve(asset->intensityY, asset->intensityYIntervalCount, data["intensityY"], mem);
+			parse_flare_curve(asset->srcCosIntensity, asset->srcCosIntensityIntervalCount, data["srcCosIntensity"], mem);
+			parse_flare_curve(asset->srcCosScale, asset->srcCosScaleIntervalCount, data["srcCosScale"], mem);
 		}
 
 		void parse_elem(FxElemDef* asset, ordered_json& data, const elem_type_e type, zone_memory* mem)
@@ -728,6 +737,14 @@ namespace zonetool::h1
 			DUMP_FIELD_ARR(fadeOffsetRt, 2);
 		}
 
+		void dump_flare_curve(const float* samples, const int interval_count, ordered_json& data)
+		{
+			if (samples)
+			{
+				data = std::vector<float>(samples, samples + interval_count + 1);
+			}
+		}
+
 		void dump_flare(FxFlareDef* asset, ordered_json& data)
 		{
 			DUMP_FIELD(position);
@@ -739,14 +756,10 @@ namespace zonetool::h1
 			DUMP_RANGE(radialScaleX);
 			DUMP_RANGE(radialScaleY);
 			DUMP_FIELD_ARR(dir, 3);
-			// intensityXIntervalCount
-			// intensityYIntervalCount
-			// srcCosIntensityIntervalCount
-			// srcCosScaleIntervalCount
-			DUMP_FIELD_ARR(intensityX, asset->intensityXIntervalCount); // alloc
-			DUMP_FIELD_ARR(intensityY, asset->intensityYIntervalCount); // alloc
-			DUMP_FIELD_ARR(srcCosIntensity, asset->srcCosIntensityIntervalCount); // alloc
-			DUMP_FIELD_ARR(srcCosScale, asset->srcCosScaleIntervalCount); // alloc
+			dump_flare_curve(asset->intensityX, asset->intensityXIntervalCount, data["intensityX"]);
+			dump_flare_curve(asset->intensityY, asset->intensityYIntervalCount, data["intensityY"]);
+			dump_flare_curve(asset->srcCosIntensity, asset->srcCosIntensityIntervalCount, data["srcCosIntensity"]);
+			dump_flare_curve(asset->srcCosScale, asset->srcCosScaleIntervalCount, data["srcCosScale"]);
 		}
 
 		void dump_elem(FxElemDef* asset, ordered_json& data, const elem_type_e type)

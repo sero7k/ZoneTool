@@ -27,7 +27,7 @@ namespace zonetool::t7
 			constexpr float root_size = cell * cells_per_root;
 			constexpr int max_level = 4;
 			constexpr float fine_texel = 64.0f;
-			constexpr unsigned int max_leaves = 16u << 20;
+			constexpr unsigned int max_leaves = 1u << D3D11_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
 			constexpr float probe_offset = 1.0f / 32.0f;
 			constexpr float probe_jitter = 0.25f; // breaks the lattice's Delaunay degeneracies
 			constexpr unsigned int probe_budget = 120000;
@@ -205,7 +205,7 @@ namespace zonetool::t7
 			{
 				float samples[56][3];
 				lighting.diffuse(lighting.volume_at(p), p, lightgrid_sh::grid_basis_dirs, 56, samples);
-				lightgrid_probes::project_sh(samples, lightgrid_sh::grid_basis_dirs, 56, map::bo3_light_scale * 1.15f, out.data());
+				lightgrid_probes::project_sh(samples, lightgrid_sh::grid_basis_dirs, 56, map::bo3_light_scale, out.data());
 				for (auto ch = 0; ch < 3; ch++)
 				{
 					for (auto k = 1; k <= 3; k++)
@@ -271,6 +271,13 @@ namespace zonetool::t7
 			constexpr int face_a[4] = { 3, 0, 0, 0 };
 			constexpr int face_b[4] = { 1, 3, 1, 1 };
 			constexpr int face_c[4] = { 2, 2, 3, 2 };
+
+			std::optional<probe_box> built_probes;
+		}
+
+		const std::optional<probe_box>& probes_built()
+		{
+			return built_probes;
 		}
 
 		void build(const GfxWorld* asset, zonetool::iw7::GfxWorld* world, const zonetool::iw7::GfxWorldTransientZone* zone,
@@ -1087,6 +1094,8 @@ namespace zonetool::t7
 				fallback[c * 9] = static_cast<float>(l0[c] / std::max(1u, probes));
 			}
 			fallback[27] = 1.0f;
+			built_probes = probe_box{ { hull_lo[0], hull_lo[1], hull_lo[2] }, { hull_hi[0], hull_hi[1], hull_hi[2] },
+				{ fallback[0], fallback[9], fallback[18] } };
 			pd.zoneCount = 1;
 			pd.zones = allocator.allocate_array<zonetool::iw7::GfxGpuLightGridZone>(1);
 			auto& zone_data = pd.zones[0];

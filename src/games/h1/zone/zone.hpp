@@ -8,6 +8,7 @@ namespace zonetool::h1
 		std::uintptr_t m_assetbase;
 		std::string name_;
 		std::vector<std::shared_ptr<asset_interface>> m_assets;
+		std::array<std::unordered_map<std::string, std::size_t>, ASSET_TYPE_COUNT> m_asset_lookup;
 		std::shared_ptr<zone_memory> m_zonemem;
 
 	public:

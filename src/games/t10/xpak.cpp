@@ -31,13 +31,15 @@ namespace zonetool::t10::xpak
 			for (const auto& pak : files.list(".xpak"))
 			{
 				XPakFileHeader header{};
-				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || header.type != XPAK_FILE_LOCAL || !header.index.count)
+				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || header.type == XPAK_FILE_CDN || !header.index.count)
 				{
 					continue;
 				}
 
+				std::vector<zonetool::xpak::xsub_record> xsubs(header.xsubCount);
 				std::vector<XPakIndexEntry> entries(header.index.count);
 				if (header.index.size != entries.size() * sizeof(XPakIndexEntry)
+					|| !files.read(pak, sizeof(header), xsubs.size() * sizeof(zonetool::xpak::xsub_record), xsubs.data())
 					|| !files.read(pak, header.index.offset, entries.size() * sizeof(XPakIndexEntry), entries.data()))
 				{
 					ZONETOOL_ERROR("Cannot read the index of \"%s\"", pak.data());
@@ -46,17 +48,19 @@ namespace zonetool::t10::xpak
 
 				const auto base = pak.substr(0, pak.size() - std::strlen(".xpak"));
 				const auto offset_bits = 32 - header.xsubIndexBits;
+				const auto cached = header.type == XPAK_FILE_CACHE;
 				for (const auto& entry : entries)
 				{
-					if (!entry.location)
+					const std::uint64_t location = entry.location;
+					const auto xsub = location >> offset_bits;
+					if (!cached && (!location || xsub >= xsubs.size()))
 					{
 						continue;
 					}
 
-					const auto xsub = entry.location >> offset_bits;
-					const auto offset = static_cast<std::uint64_t>(entry.location & ((1u << offset_bits) - 1)) << 7;
-					index.try_emplace(entry.key, entry_location{std::format("{}-{:05}.xsub", base, xsub), offset, entry.storedSize, entry.size,
-						entry.compressed != 0});
+					const auto offset = (location & ((1ull << offset_bits) - 1)) << 7;
+					index.try_emplace(entry.key, entry_location{cached ? base + ".xpakdata" : std::format("{}-{:05}.xsub", base, xsubs[xsub].number),
+						offset, entry.storedSize, entry.size, entry.compressed != 0});
 				}
 			}
 

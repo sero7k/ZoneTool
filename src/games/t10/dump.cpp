@@ -619,12 +619,17 @@ namespace zonetool::t10
 
 		prepare_paths(zone_folder, zone_path);
 		const auto required_zones = load_required_zones(converter, zone_path);
-		const auto zone = load_zone(zone_path);
+		const auto is_wanted = [&](const loaded_asset& entry)
+		{
+			return entry.type == type && !entry.referenced && (name == "*" || name == get_asset_name(entry.type, entry.header));
+		};
+
+		const auto zone = name == "*" ? load_zone(zone_path) : load_zone(zone_path, is_wanted);
 
 		std::vector<const loaded_asset*> assets;
 		for (const auto& entry : zone->assets)
 		{
-			if (entry.type == type && !entry.referenced && (name == "*" || name == get_asset_name(entry.type, entry.header)))
+			if (is_wanted(entry))
 			{
 				assets.emplace_back(&entry);
 			}

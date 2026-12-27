@@ -40,8 +40,9 @@ namespace zonetool::s1
 				}
 			}
 
-			void dump_streamed_image(GfxImage* image)
+			std::array<std::optional<std::string>, 4> read_stream_pixels(GfxImage* image)
 			{
+				std::array<std::optional<std::string>, 4> pixels;
 				for (auto i = 0u; i < 4; i++)
 				{
 					const auto stream_file = &get_image_stream_files(image)[i];
@@ -61,7 +62,92 @@ namespace zonetool::s1
 
 					try
 					{
-						auto pixel_data = compression::lz4::decompress_lz4_block(buffer);
+						pixels[i] = compression::lz4::decompress_lz4_block(buffer);
+					}
+					catch (...)
+					{
+						ZONETOOL_ERROR("Failed to dump streamed image \"%s\"", image->name);
+					}
+				}
+
+				return pixels;
+			}
+
+			bool dump_resident_image(GfxImage* image, const std::array<std::optional<std::string>, 4>& pixels)
+			{
+				auto top = -1;
+				auto stream_count = 0;
+				for (auto i = 0; i < 4; i++)
+				{
+					if (pixels[i].has_value())
+					{
+						top = i;
+						stream_count++;
+					}
+				}
+
+				if (top < 0 || (image->mapType != MAPTYPE_2D && stream_count > 1))
+				{
+					return false;
+				}
+
+				std::string pixel_data;
+				for (auto i = top; i >= 0; i--)
+				{
+					if (pixels[i].has_value())
+					{
+						pixel_data += pixels[i].value();
+					}
+				}
+
+				const auto& top_stream = image->streams[top];
+				if (pixel_data.size() != static_cast<std::size_t>(top_stream.levelCountAndSize.pixelSize))
+				{
+					ZONETOOL_WARNING("Streamed image \"%s\" has %zu bytes, expected %d, keeping it streamed", image->name, pixel_data.size(), top_stream.levelCountAndSize.pixelSize);
+					return false;
+				}
+
+				auto resident = *image;
+				resident.streamed = 0;
+				resident.width = top_stream.width;
+				resident.height = top_stream.height;
+				resident.levelCount = static_cast<unsigned char>(top_stream.levelCountAndSize.levelCount);
+				resident.dataLen1 = static_cast<unsigned int>(pixel_data.size());
+				resident.dataLen2 = resident.dataLen1;
+				resident.pixelData = reinterpret_cast<unsigned char*>(pixel_data.data());
+				std::memset(resident.streams, 0, sizeof(resident.streams));
+
+				assetmanager::dumper write;
+				if (!write.open("images\\"s + clean_name(image->name) + ".h1Image"s))
+				{
+					return true;
+				}
+
+				write.dump_single(&resident);
+				write.dump_string(resident.name);
+				write.dump_array(resident.pixelData, resident.dataLen1);
+				write.close();
+				return true;
+			}
+
+			void dump_streamed_image(GfxImage* image)
+			{
+				auto pixels = read_stream_pixels(image);
+				if ((image->streamed & IMAGE_STREAMED_UNKNOWN2) && dump_resident_image(image, pixels))
+				{
+					return;
+				}
+
+				for (auto i = 0u; i < 4; i++)
+				{
+					if (!pixels[i].has_value())
+					{
+						continue;
+					}
+
+					try
+					{
+						auto& pixel_data = pixels[i].value();
 						const auto name = clean_name(image->name);
 
 						const auto dump_pixels = true;

@@ -31,5 +31,24 @@ namespace zonetool::jup
 		return asset;
 	}
 
+	void gsc_obj::dump(GscObj* asset)
+	{
+		auto name = asset_name_string(asset->name);
+		if (name.ends_with(".gsc"))
+		{
+			name.resize(name.size() - 4);
+		}
+
+		auto file = filesystem::file(name + ".gscc");
+		file.open("wb");
+		if (!file.get_fp())
+		{
+			return;
+		}
+
+		file.write(asset->buffer, asset->len);
+		file.close();
+	}
+
 	template class walked_asset<gsc_obj, GscObj, ASSET_TYPE_GSCOBJ>;
 }

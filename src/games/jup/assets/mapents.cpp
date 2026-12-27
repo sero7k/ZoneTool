@@ -620,8 +620,8 @@ namespace zonetool::jup
 			walk_asset_array(walk, ASSET_TYPE_VECTORFIELD, asset.vectorFields, asset.vectorFieldCount);
 			walk_asset_array(walk, ASSET_TYPE_WATERVIS, asset.waterVis, asset.waterVisCount);
 			walk.array(asset.unknown8A0, asset.unknown890, 3);
-			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown8D8, 3, 0x3B4, asset.unknown890);
-			walk.inline_array(asset.unknown8E0, 8 * asset.unknown890, 3);
+			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.waterDynamics, 3, sizeof(GfxWaterDynamics), asset.unknown890);
+			walk.inline_array(asset.waterMaxDisplacement, asset.unknown890, 3);
 			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown8E8, 3, 0x24, asset.unknown8B8);
 			walk.inline_array(asset.unknown8F0, 0x10 * asset.unknown8B8, 3);
 			walk.inline_array(asset.unknown8F8, asset.unknown8C0 + asset.unknown8BC, 1);
@@ -629,7 +629,7 @@ namespace zonetool::jup
 			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown908, 3, 0x18, asset.unknown8A8);
 			walk_block_stream(walk, XFILE_BLOCK_VIRTUAL, asset.unknown910, 3, 0x24, asset.unknown850);
 			walk_unknown_218(walk, asset.unknown918);
-			walk.inline_array(asset.unknownB30, 0x24 * asset.unknown8CC, 3);
+			walk.inline_array(asset.waterRawMeshes, asset.waterRawMeshCount, 3);
 			walk.inline_array(asset.unknownB38, 0x1C * asset.unknown890, 3);
 			walk.push_stream(XFILE_BLOCK_UNKNOWN_3);
 			walk.inline_array(asset.unknownB40, 0x10 * asset.unknown8D0, 3);

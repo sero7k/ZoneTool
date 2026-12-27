@@ -12,6 +12,30 @@ namespace zonetool::t7
 	{
 		namespace xanim
 		{
+			namespace
+			{
+				struct key_blend
+				{
+					int key;
+					float fraction;
+				};
+
+				key_blend key_at(const XAnimDynamicIndices& indices, const int last, const bool wide, const float frame)
+				{
+					const auto frame_of = [&](const int i)
+					{
+						return static_cast<float>(wide ? indices._2[i] : indices._1[i]);
+					};
+					auto key = 0;
+					while (key + 1 < last && frame_of(key + 1) <= frame)
+					{
+						key++;
+					}
+					const auto length = frame_of(key + 1) - frame_of(key);
+					return { key, length > 0.0f ? std::clamp((frame - frame_of(key)) / length, 0.0f, 1.0f) : 0.0f };
+				}
+			}
+
 			zonetool::iw7::XAnimParts* convert(XAnimParts* asset, utils::memory::allocator& allocator, const bool force_loop)
 			{
 				const auto new_asset = allocator.allocate<zonetool::iw7::XAnimParts>();
@@ -310,6 +334,65 @@ namespace zonetool::t7
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator, force_loop);
 				zonetool::iw7::xanim_parts::dump(converted_asset);
+			}
+
+			bool has_root_motion(const XAnimParts* asset)
+			{
+				const auto* delta = asset->deltaPart;
+				return delta && ((delta->trans && delta->trans->size) || (delta->quat2 && delta->quat2->size) || (delta->quat && delta->quat->size));
+			}
+
+			root_pose root_at(const XAnimParts* asset, const float frame)
+			{
+				root_pose out{ {}, { 0.0f, 0.0f, 0.0f, 1.0f } };
+				const auto* delta = asset->deltaPart;
+				if (!delta)
+				{
+					return out;
+				}
+				const auto wide = asset->numframes >= 256;
+				if (const auto* trans = delta->trans)
+				{
+					const auto& frames = trans->u.frames;
+					const auto at = trans->size ? key_at(frames.indices, trans->size, wide, frame) : key_blend{};
+					for (auto c = 0; c < 3; c++)
+					{
+						const auto value = [&](const int key)
+						{
+							const auto raw = trans->smallTrans ? frames.frames._1[key][c] : frames.frames._2[key][c];
+							return frames.mins[c] + frames.size[c] * static_cast<float>(raw);
+						};
+						out.origin[c] = trans->size ? std::lerp(value(at.key), value(at.key + 1), at.fraction) : trans->u.frame0[c];
+					}
+				}
+				const auto rotate = [&](const auto* quat, const int count)
+				{
+					const auto at = quat->size ? key_at(quat->u.frames.indices, quat->size, wide, frame) : key_blend{};
+					auto length = 0.0f;
+					for (auto c = 0; c < count; c++)
+					{
+						const auto value = [&](const int key)
+						{
+							return half_float::half_to_float(quat->u.frames.frames[key][c]);
+						};
+						auto& q = out.quat[4 - count + c];
+						q = quat->size ? std::lerp(value(at.key), value(at.key + 1), at.fraction) : half_float::half_to_float(quat->u.frame0[c]);
+						length += q * q;
+					}
+					for (auto& q : out.quat)
+					{
+						q /= std::max(std::sqrt(length), 1e-6f);
+					}
+				};
+				if (delta->quat2)
+				{
+					rotate(delta->quat2, 2);
+				}
+				else if (delta->quat)
+				{
+					rotate(delta->quat, 4);
+				}
+				return out;
 			}
 		}
 	}

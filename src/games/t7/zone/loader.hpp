@@ -63,12 +63,14 @@ namespace zonetool::t7
 	const asset_loader& get_asset_loader(XAssetType type);
 	void set_resolve_references(bool enabled);
 	const zone_layout& get_zone_layout();
+	const xfile::format& get_xfile_format();
 	std::string get_asset_name(XAssetType type, const void* header);
 	bool is_name_stub(XAssetType type, const void* header);
 	void set_asset_name(XAssetType type, void* header, const char* name);
 
 	std::unique_ptr<loaded_zone> open_zone(const std::filesystem::path& path);
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, bool stop_at_error = false);
+	std::unique_ptr<loaded_zone> load_zone(std::string name, xfile::fastfile file, bool stop_at_error = false);
 
 	void write_inline_asset(zone_script_writer& writer, std::int32_t type, const void* header);
 	void write_asset_list(zone_script_writer& writer, const XAssetList& list);

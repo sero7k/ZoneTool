@@ -40,8 +40,6 @@ function casclib.project()
 			"_CRT_SECURE_NO_DEPRECATE",
 		}
 
-		links { "zlib" }
-
 		warnings "Off"
 		fatalwarnings {}
 		kind "StaticLib"

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "gfxworld.hpp"
+#include "streamed_data.hpp"
 #include "xsurface.hpp"
 
 namespace zonetool::iw9::converter::jup::gfxworld
@@ -169,6 +170,51 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			return result;
 		}
 
+		void add_dpvs_list(target::GfxWorldDpvsPlanes& planes, const unsigned int index, const unsigned int first, const unsigned int end,
+			utils::memory::allocator& allocator)
+		{
+			if (first >= end)
+			{
+				return;
+			}
+
+			auto& list = planes.lists[index];
+			list.count = end - first;
+			list.data = allocator.allocate_array<unsigned short>(list.count);
+			std::iota(list.data, list.data + list.count, static_cast<unsigned short>(first));
+
+			const auto nodes = reinterpret_cast<target::GfxWorldAabbNode*>(planes.nodes);
+			nodes[0].listRanges[index].end = static_cast<unsigned short>(list.count);
+			nodes[2].listRanges[index].end = static_cast<unsigned short>(list.count);
+		}
+
+		void add_dpvs_lists(const GfxWorld* world, target::GfxWorldDpvsPlanes& planes, utils::memory::allocator& allocator)
+		{
+			if (!planes.nodeCount)
+			{
+				return;
+			}
+
+			constexpr auto node_size = static_cast<int>(sizeof(target::GfxWorldAabbNode));
+			const auto nodes = allocator.allocate_array<target::GfxWorldAabbNode>(planes.nodeCount + 2);
+			std::memcpy(&nodes[1], planes.nodes, sizeof(target::GfxWorldAabbNode));
+			std::memcpy(&nodes[3], planes.nodes + node_size, sizeof(target::GfxWorldAabbNode) * (planes.nodeCount - 1));
+			nodes[1].childrenOffset += nodes[1].childCount ? node_size : 0;
+
+			nodes[0] = nodes[1];
+			nodes[0].childrenOffset = node_size;
+			nodes[0].childCount = 2;
+			std::fill_n(nodes[0].bounds.halfSize, 3, 131072.0f);
+			nodes[2].bounds = nodes[0].bounds;
+
+			planes.nodes = reinterpret_cast<unsigned char*>(nodes);
+			planes.nodeCount += 2;
+
+			add_dpvs_list(planes, 0, world->unknown20, world->unknown1540.primaryLightCount, allocator);
+			add_dpvs_list(planes, 1, 0, world->reflectionProbes.unknown68, allocator);
+			add_dpvs_list(planes, 2, 0, world->unknown2580.unknown8, allocator);
+		}
+
 		void convert_dpvs_planes(const GfxWorldDpvsPlanes& planes, target::GfxWorldDpvsPlanes& result, utils::memory::allocator& allocator)
 		{
 			result.nodeCount = planes.unknown10Count;
@@ -200,7 +246,7 @@ namespace zonetool::iw9::converter::jup::gfxworld
 				converted.startSmodelIndex = node.startSmodelIndex;
 				converted.endSmodelIndex = node.endSmodelIndex;
 			}
-			result.nodes = reinterpret_cast<unsigned char*>(nodes); // TODO: listRanges and the 4 lists stay empty
+			result.nodes = reinterpret_cast<unsigned char*>(nodes);
 		}
 
 		void convert_surfaces(const GfxWorld* world, target::GfxWorldSurfaces& result, utils::memory::allocator& allocator)
@@ -297,7 +343,7 @@ namespace zonetool::iw9::converter::jup::gfxworld
 				const auto converted = allocator.allocate<target::GfxLightGridChunk>();
 				std::memcpy(converted, chunk, offsetof(GfxLightGridChunk, buffer));
 				converted->buffer = convert_compressed_buffer(chunk->buffer, owner);
-				converted->unknown78 = chunk->unknown88;
+				converted->probeData = chunk->unknown88;
 				std::memcpy(converted->unknown80, chunk->unknown90, sizeof(converted->unknown80));
 				result->chunks[i] = converted;
 			}
@@ -561,6 +607,20 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			result.unknown68 = data.unknown70;
 		}
 
+		void convert_unknown_5708(const GfxWorldUnknown5708& data, target::GfxWorldUnknown5708& result)
+		{
+			if (data.unknown548 || data.unknown558 || data.unknown568 || data.unknown578 || data.unknown588 || data.unknown5B8 || data.unknown5C8)
+			{
+				ZONETOOL_WARNING("gfxworld: the buffers of unknown5708 are not converted"); // TODO: GfxWorldUnknown5708
+			}
+
+			result.unknown0[1].bufferSize = 0x20000;
+			result.unknown0[3].bufferSize = 0x80000;
+			result.unknown0[4].bufferSize = 0x100000;
+			result.unknown0[5].bufferSize = 0x200000;
+			std::ranges::fill(result.unknown6E8, static_cast<unsigned short>(0xFFFF));
+		}
+
 		void convert_unknown_5e50(const GfxWorldUnknown5E50& data, target::GfxWorldUnknown5E50& result)
 		{
 			result.unknown0 = reinterpret_cast<target::GfxWorldUnknown5E50Entry*>(data.unknown0);
@@ -750,6 +810,82 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			copy_same(result.unknown80, source.unknown90);
 		}
 
+		void convert_static_shadow_casters(const GfxWorld* world, target::GfxWorldUnknown13A0& result, utils::memory::allocator& allocator)
+		{
+			const auto light_count = world->unknown1540.primaryLightCount;
+			if (!world->unknown2328 || !light_count)
+			{
+				return;
+			}
+
+			std::vector<unsigned short> collections;
+			std::vector<unsigned int> surfaces;
+			const auto ranges = allocator.allocate_array<target::GfxWorldShadowCasterRange>(light_count);
+			for (auto i = 0u; i < light_count; i++)
+			{
+				const auto& light = world->unknown2328[i];
+				auto& range = ranges[i];
+				range.smodelCollectionCount = light.unknown0;
+				range.surfaceCount = light.unknown2;
+				if (light.unknown0 || light.unknown2)
+				{
+					range.firstSmodelCollection = static_cast<unsigned int>(collections.size());
+					range.firstSurface = static_cast<unsigned int>(surfaces.size());
+				}
+
+				const auto light_collections = reinterpret_cast<const unsigned short*>(light.unknown8);
+				const auto light_surfaces = reinterpret_cast<const unsigned int*>(light.unknown10);
+				collections.insert(collections.end(), light_collections, light_collections + (light_collections ? light.unknown0 : 0));
+				surfaces.insert(surfaces.end(), light_surfaces, light_surfaces + (light_surfaces ? light.unknown2 : 0));
+			}
+
+			result.unknown0 = static_cast<unsigned int>(collections.size());
+			result.unknown4 = static_cast<unsigned int>(surfaces.size());
+			result.unknown8 = light_count;
+			result.unknown10 = reinterpret_cast<unsigned char*>(copy_same_array<unsigned short>(collections.data(), collections.size(), allocator));
+			result.unknown18 = reinterpret_cast<unsigned char*>(copy_same_array<unsigned int>(surfaces.data(), surfaces.size(), allocator));
+			result.unknown20 = reinterpret_cast<unsigned char*>(ranges);
+		}
+
+		void convert_lightset(const GfxWorldLightset& lightset, target::GfxWorldLightset& result)
+		{
+			copy_same(result, lightset);
+			copy_same(result.unknown170, lightset.unknownF8);
+			result.unknownF8 = {};
+			if (lightset.unknown170.unknown8 || lightset.unknown170.unknown18)
+			{
+				ZONETOOL_WARNING("gfxworld: the second dynamic light set is dropped");
+			}
+		}
+
+		void dump_gpu_buffer(const GfxWorldGpuBuffer& buffer, const std::string& owner)
+		{
+			const auto key = buffer.size | static_cast<std::uint64_t>(buffer.flags) << 32;
+			if (!(buffer.flags & 0x80000000) && key)
+			{
+				streamed_data::dump_entry(key, owner);
+			}
+		}
+
+		void dump_stream_trees(const GfxWorld* world)
+		{
+			const auto owner = "gfxworld \"" + xhash_name(world->name) + "\"";
+			const auto& trees = world->unknown23A0;
+			for (auto i = 0u; trees.unknown0 && i < trees.unknown18; i++)
+			{
+				dump_gpu_buffer(trees.unknown0[i].unknown0, owner);
+			}
+			dump_gpu_buffer(trees.unknown28.unknown0, owner);
+
+			for (const auto* grids : {&world->unknown2408, &world->unknown2468})
+			{
+				for (auto i = 0u; grids->unknown0 && i < grids->unknown44; i++)
+				{
+					dump_gpu_buffer(grids->unknown0[i], owner);
+				}
+			}
+		}
+
 		target::GfxWorld* convert(GfxWorld* asset, utils::memory::allocator& allocator)
 		{
 			static_assert(offsetof(target::GfxWorld, dpvsPlanes) == offsetof(GfxWorld, dpvsPlanes));
@@ -758,11 +894,12 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			std::memcpy(result, asset, offsetof(GfxWorld, dpvsPlanes));
 
 			convert_dpvs_planes(asset->dpvsPlanes, result->dpvsPlanes, allocator);
+			add_dpvs_lists(asset, result->dpvsPlanes, allocator);
 			convert_surfaces(asset, result->surfaces, allocator);
 			convert_static_models(asset, result->smodels, allocator);
 			copy_same(result->cells, asset->unknown1540);
 			copy_same(result->unknown438, asset->unknown15C8);
-			copy_same(result->lightset, asset->lightset);
+			convert_lightset(asset->lightset, result->lightset);
 			copy_same(result->unknown640, asset->unknown17D0);
 			result->outdoorLookupMatrixCount = asset->unknown1990;
 			result->outdoorLookupMatrices = asset->unknown1998;
@@ -773,6 +910,8 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			result->heightfieldCount = asset->unknown1A68;
 			result->heightfields = reinterpret_cast<target::GfxWorldUnknown1A70*>(asset->unknown1A70);
 
+			copy_same(result->unknown1398, asset->unknown2320);
+			convert_static_shadow_casters(asset, result->unknown13A0, allocator);
 			copy_same(result->umbra, asset->umbra);
 			copy_same(result->unknown1400, asset->unknown23A0);
 			copy_same(result->unknown1468, asset->unknown2408);
@@ -819,8 +958,14 @@ namespace zonetool::iw9::converter::jup::gfxworld
 			result->transientZoneCount = asset->transientZoneCount;
 			std::memcpy(result->transientZones, asset->transientZones, sizeof(result->transientZones));
 
+			std::memcpy(result->unknown4620.unknown0, asset->unknown55C0.unknown0, sizeof(result->unknown4620.unknown0));
+			if (asset->unknown55C0.unknown4)
+			{
+				ZONETOOL_WARNING("gfxworld: %u probe volumes are dropped", asset->unknown55C0.unknown4); // TODO: JUP entries are 0x18
+			}
 			copy_same(result->unknown4650, asset->unknown55D0);
 			convert_unknown_5690(asset->unknown5690, result->unknown4710);
+			convert_unknown_5708(asset->unknown5708, result->unknown4780);
 			convert_unknown_5e50(asset->unknown5E50, result->unknown4E80);
 			copy_same(result->unknown4FD0, asset->unknown5F50);
 			convert_dpvs_static(asset->dpvs, *result);
@@ -935,6 +1080,7 @@ namespace zonetool::iw9::converter::jup::gfxworld
 	{
 		utils::memory::allocator allocator;
 		const auto converted = convert(asset, allocator);
+		dump_stream_trees(asset);
 		target::gfx_world::dump(converted);
 		add_csv_row(target::type_to_string(target::ASSET_TYPE_GFXWORLD), target::get_asset_name(target::ASSET_TYPE_GFXWORLD, converted));
 	}

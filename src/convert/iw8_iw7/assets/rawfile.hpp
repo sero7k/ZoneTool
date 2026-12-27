@@ -9,5 +9,7 @@ namespace zonetool::iw8::converter::iw7::rawfile
 		std::string_view iw8_default;
 	};
 
+	RawFile* find_spawn_vision(const std::string& map);
+	void dump_shadow_refresh_vision(const std::string& map);
 	void dump(RawFile* asset);
 }

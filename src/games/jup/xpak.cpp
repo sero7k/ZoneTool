@@ -31,7 +31,8 @@ namespace zonetool::jup::xpak
 			for (const auto& pak : files.list(".xpak"))
 			{
 				XPakFileHeader header{};
-				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || header.type != XPAK_FILE_LOCAL || !header.index.count)
+				if (!files.read(pak, 0, sizeof(header), &header) || header.magic != 'IPAK' || (header.type != XPAK_FILE_LOCAL && header.type != XPAK_FILE_CACHE)
+					|| !header.index.count)
 				{
 					continue;
 				}
@@ -50,6 +51,13 @@ namespace zonetool::jup::xpak
 				{
 					if (!entry.location)
 					{
+						continue;
+					}
+
+					if (header.type == XPAK_FILE_CACHE)
+					{
+						index.try_emplace(entry.key, entry_location{base + ".xpakdata", static_cast<std::uint64_t>(entry.location) << 7, entry.storedSize, entry.size,
+							entry.compressed != 0});
 						continue;
 					}
 

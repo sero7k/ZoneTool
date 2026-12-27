@@ -2,6 +2,9 @@
 #include "converter.hpp"
 
 #include <game.hpp>
+#include <utils/flags.hpp>
+
+#include <combaseapi.h>
 
 namespace zonetool::iw7::converter::h1
 {
@@ -87,6 +90,18 @@ namespace zonetool::iw7::converter::h1
 		}
 	}
 
+	std::string get_map_name()
+	{
+		return utils::flags::get_flag("h1_map_name").value_or(filesystem::get_fastfile());
+	}
+
+	std::string convert_map_name(const std::string& name)
+	{
+		const auto& source_map = filesystem::get_fastfile();
+		const auto position = name.find(source_map);
+		return position == std::string::npos ? name : name.substr(0, position) + get_map_name() + name.substr(position + source_map.size());
+	}
+
 	std::uint32_t convert_surface_type(const std::uint32_t iw7_type)
 	{
 		return surface_types[iw7_type & 0x3F];
@@ -155,12 +170,29 @@ namespace zonetool::convert::iw7_h1
 			return static_cast<S*>(header);
 		}
 
+		void dump_single_techset(const source::MaterialTechniqueSet* asset)
+		{
+			if (!filesystem::get_dump_path().ends_with("assets\\"))
+			{
+				return; // material::finish converts the techsets of a zone
+			}
+
+			for (const auto target_usage : target::techset::native::get_usages(asset))
+			{
+				target::techset::native::convert(asset, target_usage, source::CAMERA_REGION_LIT_OPAQUE);
+				target::techset::native::convert(asset, target_usage, source::CAMERA_REGION_LIT_TRANS);
+			}
+		}
+
 		void dump_asset(const std::int32_t type, void* header)
 		{
 			switch (type)
 			{
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
+				break;
+			case source::ASSET_TYPE_TECHNIQUE_SET:
+				dump_single_techset(header_as<source::MaterialTechniqueSet>(header));
 				break;
 			case source::ASSET_TYPE_XMODEL:
 				target::xmodel::dump(header_as<source::XModel>(header));
@@ -195,8 +227,17 @@ namespace zonetool::convert::iw7_h1
 			case source::ASSET_TYPE_MAP_ENTS:
 				target::clipmap::dump_map_ents(header_as<source::MapEnts>(header));
 				break;
+			case source::ASSET_TYPE_PATHDATA:
+				target::aipaths::dump(header_as<source::PathData>(header));
+				break;
+			case source::ASSET_TYPE_NAVMESH:
+				target::aipaths::dump_navmesh(header_as<source::NavMeshData>(header));
+				break;
 			case source::ASSET_TYPE_GFXWORLD_TRANSIENT_ZONE:
 				target::gfxworld::add_transient_zone(header_as<source::GfxWorldTransientZone>(header));
+				break;
+			case source::ASSET_TYPE_WEAPON:
+				target::weapon::dump(header_as<source::WeaponCompleteDef>(header));
 				break;
 			default:
 				break;
@@ -205,6 +246,12 @@ namespace zonetool::convert::iw7_h1
 
 		void setup(const std::filesystem::path& target_game_path)
 		{
+			static CO_MTA_USAGE_COOKIE com_cookie{}; // DirectXTex WIC paths
+			if (FAILED(CoIncrementMTAUsage(&com_cookie)))
+			{
+				ZONETOOL_WARNING("Cannot start COM, some images are left out");
+			}
+
 			target::techset::set_h1_folder(target_game_path);
 		}
 
@@ -254,15 +301,16 @@ namespace zonetool::convert::iw7_h1
 			target::material::finish();
 			target::gfxworld::finish();
 			target::comworld::finish();
-			target::write_csv(zone_name);
+			const auto map_name = target::get_map_name();
+			target::write_csv(map_name);
 
 			if (zone_name.starts_with("mp_"))
 			{
 				if (const auto* load_image = find_load_image(zone_name))
 				{
-					const auto load_zone = zone_name + "_load";
+					const auto load_zone = map_name + "_load";
 					filesystem::set_fastfile(load_zone);
-					target::material::dump_load_zone(zone_name, load_image);
+					target::material::dump_load_zone(map_name, load_image);
 					target::write_csv(load_zone);
 					filesystem::set_fastfile(zone_name);
 					ZONETOOL_INFO("load zone: dumped \"%s\" from \"%s\"", load_zone.data(), load_image->name);
@@ -277,14 +325,19 @@ namespace zonetool::convert::iw7_h1
 				return {};
 			}
 
-			std::vector<std::string> zones{"code_post_gfx", "global_core_mp", "techsets_global_core_mp", "techsets_common", "common",
-				"common_core_mp", "techsets_common_core_mp", "common_mp"};
+			std::vector<std::string> zones{"code_post_gfx", "global_core_mp", "techsets_global_core_mp", "global_mp", "techsets_common", "common",
+				"common_core_mp", "techsets_common_core_mp", "common_mp", "techsets_common_mp"};
 			if (!zone_name.starts_with("techsets_"))
 			{
 				zones.emplace_back("techsets_" + zone_name);
 			}
 
-			if (zone_name.starts_with("mp_"))
+			const std::string view_prefix = "mp_weapon_view_";
+			if (zone_name.starts_with(view_prefix))
+			{
+				zones.emplace_back("mp_weapon_world_" + zone_name.substr(view_prefix.size()));
+			}
+			else if (zone_name.starts_with("mp_"))
 			{
 				zones.emplace_back(zone_name + "_load");
 				zones.emplace_back("ui");

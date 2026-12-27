@@ -2490,8 +2490,8 @@ namespace zonetool::t9::converter::t7::sun
 			settings.exposureBias = native_exposure_bias + get_look().picture_meter;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
-			settings.exposureEvMin = lowest + meter_offset;
-			settings.exposureEvMax = highest + meter_offset;
+			settings.evmin = lowest + meter_offset;
+			settings.evmax = highest + meter_offset;
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
@@ -2572,8 +2572,8 @@ namespace zonetool::t9::converter::t7::sun
 			set_exposure(settings, state, source);
 			for (auto i = 1u; i < std::size(sun.settings); i++)
 			{
-				sun.settings[i].exposureEvMin = -32.0f; // stock unused states
-				sun.settings[i].exposureEvMax = 31.0f;
+				sun.settings[i].evmin = -32.0f; // stock unused states
+				sun.settings[i].evmax = 31.0f;
 				sun.settings[i].unknown70 = 4;
 			}
 		}
@@ -3095,8 +3095,8 @@ namespace zonetool::t9::converter::t7::sun
 
 			const auto& settings = main.sun.settings[0];
 			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g bias %g", map_name.data(), settings.pitch,
-				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.exposureEvMin,
-				settings.exposureEvMax, settings.exposureBias);
+				settings.yaw, settings.color[0], settings.color[1], settings.color[2], settings.intensity, main.sun.shadowSplitDistance, settings.evmin,
+				settings.evmax, settings.evcmp);
 		}
 
 		if (ambient)

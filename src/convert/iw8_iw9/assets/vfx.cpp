@@ -1036,7 +1036,7 @@ namespace zonetool::iw8::converter::iw9::vfx
 				}
 			}
 
-			result.unknown8C[8] = get_emitter_draw_class(result);
+			result.drawClass = get_emitter_draw_class(result);
 		}
 	}
 

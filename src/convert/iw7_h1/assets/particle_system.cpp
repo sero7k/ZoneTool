@@ -4,6 +4,10 @@
 #include "particle_system.hpp"
 #include "material.hpp"
 #include "xmodel.hpp"
+#include "particle_system/distance_fade.hpp"
+#include "particle_system/emissive_color.hpp"
+#include "particle_system/flare.hpp"
+#include "particle_system/rotation.hpp"
 
 namespace zonetool::iw7::converter::h1::particle_system
 {
@@ -15,107 +19,27 @@ namespace zonetool::iw7::converter::h1::particle_system
 		std::map<std::string, int> skipped_elements;
 		std::map<int, int> skipped_modules;
 
-		struct emitter_source
+		target::FxElemType convert_tail_type(const emitter_source& source)
 		{
-			const ParticleEmitterDef* emitter;
-			const ParticleStateDef* state;
-			std::unordered_map<int, const ParticleModuleTypeDef*> modules;
-
-			template <typename T>
-			const T* find(const ParticleModuleType type, T ParticleModuleTypeDef::* data) const
-			{
-				const auto module = this->modules.find(type);
-				return module != this->modules.end() ? &(module->second->*data) : nullptr;
-			}
-		};
-
-		struct sample_range
-		{
-			float base;
-			float amplitude;
-		};
-
-		float curve_value(const ParticleCurveDef& curve, const float time)
-		{
-			if (!curve.controlPoints || curve.numControlPoints <= 0)
-			{
-				return 0.0f;
-			}
-
-			const auto points = curve.controlPoints;
-			if (time <= points[0].time || curve.numControlPoints == 1)
-			{
-				return points[0].value * curve.scale;
-			}
-
-			for (auto i = 1; i < curve.numControlPoints; i++)
-			{
-				if (time <= points[i].time)
-				{
-					const auto span = points[i].time - points[i - 1].time;
-					const auto lerp = span > 0.0f ? (time - points[i - 1].time) / span : 1.0f;
-					return (points[i - 1].value + (points[i].value - points[i - 1].value) * lerp) * curve.scale;
-				}
-			}
-
-			return points[curve.numControlPoints - 1].value * curve.scale;
+			const auto* tail = source.find(PARTICLE_MODULE_INIT_TAIL, &ParticleModuleTypeDef::initTail);
+			return !tail || tail->m_tailLeading ? target::FX_ELEM_TYPE_TAIL : target::FX_ELEM_TYPE_LINE; // sub_140D095B0
 		}
 
-		sample_range curve_range(const ParticleCurveDef& first, const ParticleCurveDef& second, const unsigned int flags, const float time)
+		std::optional<target::FxElemType> convert_elem_type(const emitter_source& source)
 		{
-			const auto base = curve_value(first, time);
-			const auto other = (flags & PARTICLE_MODULE_FLAG_RANDOMIZE_BETWEEN_CURVES) ? curve_value(second, time) : base;
-			return {base, other - base};
-		}
-
-		int curve_intervals(const ParticleCurveDef* curves, const int count)
-		{
-			auto intervals = 1;
-			for (auto i = 0; i < count; i++)
-			{
-				intervals = std::max(intervals, curves[i].numControlPoints - 1);
-			}
-
-			return intervals;
-		}
-
-		emitter_source read_emitter(const ParticleEmitterDef* emitter)
-		{
-			emitter_source source{emitter, emitter->stateDefs, {}};
-			if (!source.state || !source.state->moduleGroupDefs)
-			{
-				return source;
-			}
-
-			for (auto group = 0; group < PARTICLE_MODULE_GROUP_COUNT; group++)
-			{
-				const auto& module_group = source.state->moduleGroupDefs[group];
-				for (auto i = 0; i < module_group.numModules; i++)
-				{
-					const auto& module = module_group.moduleDefs[i];
-					if ((module.moduleData.moduleBase.m_flags & PARTICLE_MODULE_FLAG_DISABLED) == 0)
-					{
-						source.modules.try_emplace(module.moduleType, &module.moduleData);
-					}
-				}
-			}
-
-			return source;
-		}
-
-		std::optional<target::FxElemType> convert_elem_type(const unsigned int type)
-		{
-			switch (type)
+			switch (source.state->elementType)
 			{
 			case PARTICLE_ELEMENT_TYPE_BILLBOARD_SPRITE: return target::FX_ELEM_TYPE_SPRITE_BILLBOARD;
 			case PARTICLE_ELEMENT_TYPE_ORIENTED_SPRITE: return target::FX_ELEM_TYPE_SPRITE_ORIENTED;
-			case PARTICLE_ELEMENT_TYPE_TAIL: return target::FX_ELEM_TYPE_TAIL;
+			case PARTICLE_ELEMENT_TYPE_TAIL: return convert_tail_type(source);
 			case PARTICLE_ELEMENT_TYPE_CLOUD: return target::FX_ELEM_TYPE_CLOUD;
 			case PARTICLE_ELEMENT_TYPE_SPARK_CLOUD: return target::FX_ELEM_TYPE_SPARK_CLOUD;
 			case PARTICLE_ELEMENT_TYPE_MODEL: return target::FX_ELEM_TYPE_MODEL;
 			case PARTICLE_ELEMENT_TYPE_LIGHT_OMNI: return target::FX_ELEM_TYPE_OMNI_LIGHT;
+			case PARTICLE_ELEMENT_TYPE_LIGHT_SPOT: return target::FX_ELEM_TYPE_SPOT_LIGHT;
 			case PARTICLE_ELEMENT_TYPE_DECAL: return target::FX_ELEM_TYPE_DECAL;
 			case PARTICLE_ELEMENT_TYPE_RUNNER: return target::FX_ELEM_TYPE_RUNNER;
+			case PARTICLE_ELEMENT_TYPE_FLARE: return target::FX_ELEM_TYPE_FLARE;
 			default: return std::nullopt;
 			}
 		}
@@ -125,19 +49,32 @@ namespace zonetool::iw7::converter::h1::particle_system
 			switch (type)
 			{
 			case PARTICLE_ELEMENT_TYPE_BEAM: return "beam";
-			case PARTICLE_ELEMENT_TYPE_FLARE: return "flare";
 			case PARTICLE_ELEMENT_TYPE_GEO_TRAIL: return "geo trail";
-			case PARTICLE_ELEMENT_TYPE_LIGHT_SPOT: return "spot light";
 			case PARTICLE_ELEMENT_TYPE_VECTOR_FIELD: return "vector field";
 			case PARTICLE_ELEMENT_TYPE_VOLUMETRIC: return "volumetric";
 			default: return "unknown";
 			}
 		}
 
-		bool is_sprite(const target::FxElemType type)
+		bool is_quad(const target::FxElemType type)
 		{
 			return type == target::FX_ELEM_TYPE_SPRITE_BILLBOARD || type == target::FX_ELEM_TYPE_SPRITE_ORIENTED
-				|| type == target::FX_ELEM_TYPE_TAIL || type == target::FX_ELEM_TYPE_CLOUD || type == target::FX_ELEM_TYPE_SPARK_CLOUD;
+				|| type == target::FX_ELEM_TYPE_TAIL || type == target::FX_ELEM_TYPE_LINE || type == target::FX_ELEM_TYPE_FLARE;
+		}
+
+		bool has_frame_in_vertex(const target::FxElemType type)
+		{
+			return type != target::FX_ELEM_TYPE_FLARE; // first corner has no frame (0x1402D9380)
+		}
+
+		bool is_light(const target::FxElemType type)
+		{
+			return type == target::FX_ELEM_TYPE_OMNI_LIGHT || type == target::FX_ELEM_TYPE_SPOT_LIGHT;
+		}
+
+		bool is_sprite(const target::FxElemType type)
+		{
+			return is_quad(type) || type == target::FX_ELEM_TYPE_CLOUD || type == target::FX_ELEM_TYPE_SPARK_CLOUD;
 		}
 
 		template <typename T>
@@ -171,6 +108,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 				}
 				return nullptr;
 			case target::FX_ELEM_TYPE_OMNI_LIGHT:
+			case target::FX_ELEM_TYPE_SPOT_LIGHT:
 				return nullptr;
 			default:
 				if (const auto material = source.find(PARTICLE_MODULE_INIT_MATERIAL, &ParticleModuleTypeDef::initMaterial))
@@ -192,7 +130,73 @@ namespace zonetool::iw7::converter::h1::particle_system
 			return name_reference<target::FxEffectDef>(effect->name, allocator);
 		}
 
-		target::FxElemVisuals convert_visual(const ParticleLinkedAssetDef& asset, const target::FxElemType type, utils::memory::allocator& allocator)
+		bool has_native_visuals(const emitter_source& source, const target::FxElemType type)
+		{
+			const auto* list = visual_list(source, type);
+			return is_sprite(type) && list && list->assetList && list->numAssets > 0 && std::ranges::all_of(std::span(list->assetList, list->numAssets), [](const ParticleLinkedAssetDef& asset)
+			{
+				return asset.material && asset.material->name && material::has_native_effect(asset.material->name);
+			});
+		}
+
+		bool refracts_scene(const emitter_source& source, const target::FxElemType type)
+		{
+			const auto* list = visual_list(source, type);
+			return is_sprite(type) && std::ranges::any_of(std::span(list->assetList, list->numAssets), [](const ParticleLinkedAssetDef& asset)
+			{
+				return material::refracts_scene(asset.material->name);
+			});
+		}
+
+		const Material* find_first_material(const emitter_source& source, const target::FxElemType type)
+		{
+			const auto* list = visual_list(source, type);
+			if (!is_sprite(type) || !list || !list->numAssets || !list->assetList[0].material)
+			{
+				return nullptr;
+			}
+
+			const auto* material = list->assetList[0].material;
+			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name));
+			return loaded ? loaded : material;
+		}
+
+		material::material_variant make_variant(const std::string& effect, const emitter_source& source, target::FxElemDef* elem)
+		{
+			if (!is_quad(elem->elemType))
+			{
+				return {techset::native::usage::effect};
+			}
+
+			material::material_variant variant{techset::native::usage::effect, pack_emissive_scale(effect, source, elem)};
+			if (!variant.constants.empty())
+			{
+				variant.usage = techset::native::usage::effect_emissive;
+			}
+
+			const auto& info = find_first_material(source, elem->elemType)->info;
+			const auto frame_in_vertex = has_frame_in_vertex(elem->elemType) && source.find(PARTICLE_MODULE_INIT_ATLAS, &ParticleModuleTypeDef::initAtlas);
+			if (info.textureAtlasColumnCount * info.textureAtlasRowCount > 1 && !frame_in_vertex)
+			{
+				variant.constants.emplace_back("effectAtlas", std::array{1.0f, 1.0f, 0.0f, 0.0f}); // sub_140D0F950
+			}
+
+			return variant;
+		}
+
+		std::string use_material(const char* name, const std::optional<material::material_variant>& variant)
+		{
+			if (variant)
+			{
+				return material::use_effect(name, *variant);
+			}
+
+			material::dump_used(name);
+			return name;
+		}
+
+		target::FxElemVisuals convert_visual(const ParticleLinkedAssetDef& asset, const std::optional<material::material_variant>& variant,
+			const target::FxElemType type, utils::memory::allocator& allocator)
 		{
 			target::FxElemVisuals visual{};
 			switch (type)
@@ -210,8 +214,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 			default:
 				if (asset.material && asset.material->name)
 				{
-					material::dump_used(asset.material->name);
-					visual.material = name_reference<target::Material>(asset.material->name, allocator);
+					visual.material = name_reference<target::Material>(use_material(asset.material->name, variant).data(), allocator);
 				}
 				break;
 			}
@@ -219,11 +222,13 @@ namespace zonetool::iw7::converter::h1::particle_system
 			return visual;
 		}
 
-		bool set_visuals(const emitter_source& source, target::FxElemDef* elem, utils::memory::allocator& allocator)
+		bool set_visuals(const emitter_source& source, const std::optional<material::material_variant>& variant, target::FxElemDef* elem,
+			utils::memory::allocator& allocator)
 		{
 			const auto list = visual_list(source, elem->elemType);
-			if (elem->elemType == target::FX_ELEM_TYPE_OMNI_LIGHT)
+			if (is_light(elem->elemType))
 			{
+				elem->visualCount = 1; // 0 is never drawn (sub_1402D7670)
 				return true;
 			}
 
@@ -253,14 +258,14 @@ namespace zonetool::iw7::converter::h1::particle_system
 
 			if (count == 1)
 			{
-				elem->visuals.instance = convert_visual(list->assetList[0], elem->elemType, allocator);
+				elem->visuals.instance = convert_visual(list->assetList[0], variant, elem->elemType, allocator);
 				return elem->visuals.instance.anonymous != nullptr;
 			}
 
 			elem->visuals.array = allocator.allocate_array<target::FxElemVisuals>(count);
 			for (auto i = 0; i < count; i++)
 			{
-				elem->visuals.array[i] = convert_visual(list->assetList[i], elem->elemType, allocator);
+				elem->visuals.array[i] = convert_visual(list->assetList[i], variant, elem->elemType, allocator);
 				if (!elem->visuals.array[i].anonymous)
 				{
 					return false;
@@ -270,33 +275,34 @@ namespace zonetool::iw7::converter::h1::particle_system
 			return true;
 		}
 
-		void set_atlas(const emitter_source& source, target::FxElemDef* elem)
+		void set_atlas(const emitter_source& source, const bool native, target::FxElemDef* elem)
 		{
 			const auto atlas = source.find(PARTICLE_MODULE_INIT_ATLAS, &ParticleModuleTypeDef::initAtlas);
-			const auto list = visual_list(source, elem->elemType);
+			const auto* material = find_first_material(source, elem->elemType);
 			elem->atlas.entryCount = 1; // divisor (0x1402DA8C0)
-			if (!atlas || !is_sprite(elem->elemType) || !list || !list->numAssets || !list->assetList[0].material)
+			if (!material || (native && !atlas))
 			{
 				return;
 			}
 
-			const auto material = list->assetList[0].material;
 			const auto columns = std::max<int>(material->info.textureAtlasColumnCount, 1);
 			const auto rows = std::max<int>(material->info.textureAtlasRowCount, 1);
 			elem->atlas.entryCount = static_cast<short>(columns * rows);
 			elem->atlas.colIndexBits = static_cast<unsigned char>(std::bit_width(static_cast<unsigned int>(columns - 1)));
 			elem->atlas.rowIndexBits = static_cast<unsigned char>(std::bit_width(static_cast<unsigned int>(rows - 1)));
-			elem->atlas.fps = static_cast<unsigned char>(std::clamp(atlas->m_playRate, 0, 255));
-			elem->atlas.index = static_cast<unsigned char>(std::clamp(atlas->m_startFrame, 0, 255));
-			elem->atlas.behavior = atlas->m_randomIndex ? 1 : 0; // FX_ATLAS_START_RANDOM
-			if (atlas->m_playOverLife)
+			if (!atlas)
 			{
-				elem->atlas.behavior |= 4; // FX_ATLAS_PLAY_OVER_LIFE
+				return;
 			}
 
-			if (atlas->m_loopCount >= 0)
+			elem->atlas.fps = static_cast<unsigned char>(std::clamp(atlas->m_playRate, 0, 255));
+			elem->atlas.index = static_cast<unsigned char>(std::clamp(atlas->m_startFrame, 0, 255));
+			elem->atlas.behavior |= native && has_frame_in_vertex(elem->elemType) ? target::FX_ATLAS_FRAME_IN_VERTEX : 0;
+			elem->atlas.behavior |= atlas->m_randomIndex ? target::FX_ATLAS_START_RANDOM : 0;
+			elem->atlas.behavior |= atlas->m_playOverLife ? target::FX_ATLAS_PLAY_OVER_LIFE : 0;
+			if (atlas->m_loopCount >= 0 && (!atlas->m_playOverLife || atlas->m_loopCount <= 1))
 			{
-				elem->atlas.behavior |= 8; // FX_ATLAS_LOOP_ONLY_N_TIMES
+				elem->atlas.behavior |= target::FX_ATLAS_LOOP_ONLY_N_TIMES;
 				elem->atlas.loopCount = static_cast<unsigned char>(std::clamp(atlas->m_loopCount, 0, 255));
 			}
 		}
@@ -381,7 +387,13 @@ namespace zonetool::iw7::converter::h1::particle_system
 			const auto graph = source.find(PARTICLE_MODULE_VELOCITY_GRAPH, &ParticleModuleTypeDef::velocityGraph);
 			const auto attributes = source.find(PARTICLE_MODULE_INIT_ATTRIBUTES, &ParticleModuleTypeDef::initAttributes);
 			const auto world = graph && (graph->m_flags & PARTICLE_MODULE_FLAG_USE_WORLD_SPACE);
-			const auto intervals = graph ? std::min(curve_intervals(graph->m_curves, 6), 31) : 1;
+			std::vector<float> times;
+			if (graph)
+			{
+				add_curve_times(times, graph->m_curves);
+			}
+
+			const auto intervals = find_interval_count(times);
 
 			elem->velIntervalCount = static_cast<unsigned char>(intervals);
 			elem->velSamples = allocator.allocate_array<target::FxElemVelStateSample>(intervals + 1);
@@ -433,25 +445,29 @@ namespace zonetool::iw7::converter::h1::particle_system
 
 		int visual_intervals(const emitter_source& source)
 		{
-			auto intervals = 1;
+			std::vector<float> times;
 			if (const auto color = source.find(PARTICLE_MODULE_COLOR_GRAPH, &ParticleModuleTypeDef::colorGraph))
 			{
-				intervals = std::max(intervals, curve_intervals(color->m_curves, 8));
+				add_curve_times(times, color->m_curves);
+			}
+			if (const auto emissive = source.find(PARTICLE_MODULE_EMISSIVE_GRAPH, &ParticleModuleTypeDef::emissiveGraph))
+			{
+				add_curve_times(times, emissive->m_curves);
 			}
 			if (const auto size = source.find(PARTICLE_MODULE_SIZE_GRAPH, &ParticleModuleTypeDef::sizeGraph))
 			{
-				intervals = std::max(intervals, curve_intervals(size->m_curves, 6));
+				add_curve_times(times, size->m_curves);
 			}
 			if (const auto intensity = source.find(PARTICLE_MODULE_INTENSITY_GRAPH, &ParticleModuleTypeDef::intensityGraph))
 			{
-				intervals = std::max(intervals, curve_intervals(intensity->m_curves, 2));
+				add_curve_times(times, intensity->m_curves);
 			}
 			if (const auto rotation = source.find(PARTICLE_MODULE_ROTATION_GRAPH, &ParticleModuleTypeDef::rotationGraph))
 			{
-				intervals = std::max(intervals, curve_intervals(rotation->m_curves, 2));
+				add_curve_times(times, rotation->m_curves);
 			}
 
-			return std::min(intervals, 31);
+			return find_interval_count(times);
 		}
 
 		void set_color(const emitter_source& source, const float time, target::FxElemVisStateSample& sample)
@@ -510,6 +526,18 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 		}
 
+		void scale_color(const sample_range& scale, target::FxElemVisStateSample& sample)
+		{
+			for (auto channel = 0; channel < 3; channel++)
+			{
+				auto& base = sample.base.color[channel];
+				auto& amplitude = sample.amplitude.color[channel];
+				const auto highest = (base + amplitude) * (scale.base + scale.amplitude);
+				base *= scale.base;
+				amplitude = highest - base;
+			}
+		}
+
 		void set_size(const emitter_source& source, const target::FxElemType type, const float time, target::FxElemVisStateSample& sample)
 		{
 			sample_range axes[3]{};
@@ -546,6 +574,13 @@ namespace zonetool::iw7::converter::h1::particle_system
 				sample.amplitude.size[0] = axes[0].amplitude;
 				sample.base.scale = axes[1].base;
 				sample.amplitude.scale = axes[1].amplitude;
+				break;
+			case target::FX_ELEM_TYPE_SPOT_LIGHT:
+				sample.base.size[0] = axes[0].base;
+				sample.amplitude.size[0] = axes[0].amplitude;
+				sample.base.size[1] = 1.0f;
+				sample.base.scale = 1.0f;
+				scale_color(axes[1], sample);
 				break;
 			default:
 				sample.base.size[0] = axes[0].base;
@@ -588,8 +623,8 @@ namespace zonetool::iw7::converter::h1::particle_system
 				if (i)
 				{
 					const auto& previous = elem->visSamples[i - 1];
-					sample.base.rotationTotal = previous.base.rotationTotal + previous.base.rotationDelta;
-					sample.amplitude.rotationTotal = previous.amplitude.rotationTotal + previous.amplitude.rotationDelta;
+					sample.base.rotationTotal = previous.base.rotationTotal + (previous.base.rotationDelta + sample.base.rotationDelta) * 0.5f;
+					sample.amplitude.rotationTotal = previous.amplitude.rotationTotal + (previous.amplitude.rotationDelta + sample.amplitude.rotationDelta) * 0.5f;
 				}
 
 				if (elem->elemType != target::FX_ELEM_TYPE_MODEL && elem->elemType != target::FX_ELEM_TYPE_OMNI_LIGHT
@@ -646,6 +681,26 @@ namespace zonetool::iw7::converter::h1::particle_system
 				: 0x7FFFFFFF;
 		}
 
+		void set_spot_light(const emitter_source& source, target::FxElemDef* elem, utils::memory::allocator& allocator)
+		{
+			const auto light = allocator.allocate<target::FxSpotLightDef>();
+			light->radius = 1.0f;
+			light->maxLength = std::numeric_limits<float>::max();
+			light->fadeOffsetRt[1] = 1.0f;
+			if (const auto spot = source.find(PARTICLE_MODULE_INIT_LIGHT_SPOT, &ParticleModuleTypeDef::initLightSpot))
+			{
+				light->halfFovOuter = spot->m_fovOuter;
+				light->halfFovInner = spot->m_fovInner;
+				light->brightness = spot->m_brightness;
+				light->exponent = spot->m_exponent;
+				light->nearClip = spot->m_shadowNearPlane;
+				light->bulbRadius = spot->m_bulbRadius;
+				light->bulbLength = spot->m_bulbLength;
+			}
+
+			elem->extended.spotLightDef = light;
+		}
+
 		bool convert_elem(const ParticleSystemDef* asset, const emitter_source& source, const bool looping, target::FxElemDef* elem, utils::memory::allocator& allocator)
 		{
 			const auto emitter = source.emitter;
@@ -654,7 +709,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 				return false;
 			}
 
-			const auto type = convert_elem_type(source.state->elementType);
+			const auto type = convert_elem_type(source);
 			if (!type)
 			{
 				skipped_elements[element_type_name(source.state->elementType)]++;
@@ -662,7 +717,10 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 
 			elem->elemType = *type;
-			if (!set_visuals(source, elem, allocator))
+			set_visual_samples(source, elem, allocator);
+			const auto native = has_native_visuals(source, *type);
+			const auto variant = native ? std::optional(make_variant(asset->name, source, elem)) : std::nullopt;
+			if (!set_visuals(source, variant, elem, allocator))
 			{
 				ZONETOOL_WARNING("vfx \"%s\": emitter without visuals is not converted", asset->name);
 				return false;
@@ -672,12 +730,15 @@ namespace zonetool::iw7::converter::h1::particle_system
 			{
 				switch (module_type)
 				{
-				case PARTICLE_MODULE_INIT_ATLAS: case PARTICLE_MODULE_INIT_ATTRIBUTES: case PARTICLE_MODULE_INIT_DECAL:
+				case PARTICLE_MODULE_INIT_ATLAS: case PARTICLE_MODULE_INIT_ATTRIBUTES: case PARTICLE_MODULE_INIT_DECAL: case PARTICLE_MODULE_INIT_FLARE:
+				case PARTICLE_MODULE_INIT_OCCLUSION_QUERY:
 				case PARTICLE_MODULE_INIT_MATERIAL: case PARTICLE_MODULE_INIT_MODEL: case PARTICLE_MODULE_INIT_RELATIVE_VELOCITY:
-				case PARTICLE_MODULE_INIT_ROTATION: case PARTICLE_MODULE_INIT_RUNNER: case PARTICLE_MODULE_INIT_SPAWN:
+				case PARTICLE_MODULE_INIT_ROTATION: case PARTICLE_MODULE_INIT_ROTATION_3D: case PARTICLE_MODULE_INIT_RUNNER: case PARTICLE_MODULE_INIT_SPAWN:
 				case PARTICLE_MODULE_INIT_SPAWN_SHAPE_BOX: case PARTICLE_MODULE_INIT_SPAWN_SHAPE_CYLINDER: case PARTICLE_MODULE_INIT_SPAWN_SHAPE_SPHERE:
 				case PARTICLE_MODULE_INIT_ORIENTED_SPRITE: case PARTICLE_MODULE_INIT_TAIL: case PARTICLE_MODULE_INIT_CLOUD: case PARTICLE_MODULE_INIT_LIGHT_OMNI:
+				case PARTICLE_MODULE_INIT_LIGHT_SPOT:
 				case PARTICLE_MODULE_COLOR_GRAPH: case PARTICLE_MODULE_COLOR_LERP: case PARTICLE_MODULE_INTENSITY_GRAPH: case PARTICLE_MODULE_SIZE_GRAPH:
+				case PARTICLE_MODULE_EMISSIVE_GRAPH:
 				case PARTICLE_MODULE_SIZE_LERP: case PARTICLE_MODULE_ROTATION_GRAPH: case PARTICLE_MODULE_VELOCITY_GRAPH: case PARTICLE_MODULE_GRAVITY:
 				case PARTICLE_MODULE_PHYSICS_RAY_CAST: case PARTICLE_MODULE_TEST_BIRTH: case PARTICLE_MODULE_TEST_DEATH: case PARTICLE_MODULE_TEST_IMPACT:
 					break;
@@ -707,7 +768,7 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 			elem->shadowDensityScale = 1.0f;
 			elem->volumetricTrailFadeStart = -1.0f;
-			if ((source.state->flags & PARTICLE_STATE_DEF_FLAG_GPU_LIGHTING) && is_sprite(elem->elemType))
+			if ((source.state->flags & PARTICLE_STATE_DEF_FLAG_GPU_LIGHTING) && is_sprite(elem->elemType) && !native)
 			{
 				elem->elemLitType = target::FX_ELEM_LIT_TYPE_LIGHTGRID_SPAWN_SINGLE;
 				elem->flags = static_cast<target::FxElemDefFlags>(elem->flags | target::FX_ELEM_RECEIVE_DYNAMIC_LIGHT);
@@ -732,15 +793,33 @@ namespace zonetool::iw7::converter::h1::particle_system
 			}
 			if (elem->elemType == target::FX_ELEM_TYPE_OMNI_LIGHT)
 			{
-				elem->extended.omniLightDef = allocator.allocate<target::FxOmniLightDef>();
+				const auto light = allocator.allocate<target::FxOmniLightDef>();
+				light->bulbRadius = 1.0f;
+				light->fadeOffsetRt[1] = -1.0f;
+				elem->extended.omniLightDef = light;
+			}
+			else if (elem->elemType == target::FX_ELEM_TYPE_SPOT_LIGHT)
+			{
+				set_spot_light(source, elem, allocator);
+			}
+			else if (elem->elemType == target::FX_ELEM_TYPE_FLARE)
+			{
+				set_flare(source, elem, allocator);
 			}
 
-			set_atlas(source, elem);
+			set_atlas(source, native, elem);
 			set_spawn_shape(source, elem);
+			set_spawn_angles(source, elem);
 			set_run_relative(source, elem);
 			set_velocity_samples(source, elem, allocator);
-			set_visual_samples(source, elem, allocator);
 			set_child_effects(source, elem, allocator);
+			set_distance_fade(source, elem);
+			set_occlusion_query(asset, source, elem);
+			if (native && refracts_scene(source, elem->elemType))
+			{
+				elem->flags2 |= target::FX_ELEM2_USE_EMISSIVE_DRAW; // after the scene copy (sub_1402D3E90)
+			}
+
 			return true;
 		}
 
@@ -765,6 +844,14 @@ namespace zonetool::iw7::converter::h1::particle_system
 				if (elem.elemType == target::FX_ELEM_TYPE_OMNI_LIGHT && elem.extended.omniLightDef)
 				{
 					size += sizeof(target::FxOmniLightDef);
+				}
+				else if (elem.elemType == target::FX_ELEM_TYPE_SPOT_LIGHT)
+				{
+					size += sizeof(target::FxSpotLightDef);
+				}
+				else if (elem.elemType == target::FX_ELEM_TYPE_FLARE)
+				{
+					size += flare_size(elem.extended.flareDef);
 				}
 			}
 
@@ -802,8 +889,13 @@ namespace zonetool::iw7::converter::h1::particle_system
 				{
 					effect->flags |= target::FX_EFFECT_NEEDS_LIGHT_GRID_LIGHTING_AT_SPAWN;
 				}
+				if (effect->elemDefs[i].flags2 & target::FX_ELEM2_USE_EMISSIVE_DRAW)
+				{
+					effect->flags |= target::FX_EFFECT_NEEDS_EMISSIVE_DRAW;
+				}
 			}
 
+			set_occlusion_fade(asset, effect);
 			effect->totalSize = effect_size(effect, count);
 			return effect;
 		}

@@ -11,10 +11,7 @@ namespace zonetool
 	zone_buffer::zone_buffer()
 	{
 		this->init();
-
-		this->pos_ = 0;
-		this->length_ = max_zone_size;
-		this->buffer_.resize(this->length_);
+		this->reserve_buffer(max_zone_size);
 	}
 
 	zone_buffer::~zone_buffer()
@@ -25,17 +22,69 @@ namespace zonetool
 	zone_buffer::zone_buffer(const std::vector<std::uint8_t>& data)
 	{
 		this->init();
-		this->buffer_ = data;
-		this->pos_ = data.size();
-		this->length_ = data.size();
+		if (!data.empty())
+		{
+			this->reserve_buffer(data.size());
+			this->ensure_committed(data.size());
+			std::memcpy(this->buffer_, data.data(), data.size());
+			this->pos_ = data.size();
+		}
 	}
 
 	zone_buffer::zone_buffer(const std::size_t size)
 	{
 		this->init();
-		this->pos_ = 0;
+		this->reserve_buffer(size);
+	}
+
+	void zone_buffer::reserve_buffer(const std::size_t size)
+	{
+		this->release_buffer();
+		if (size == 0)
+		{
+			return;
+		}
+
+		this->buffer_ = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, size, MEM_RESERVE, PAGE_READWRITE));
+		if (!this->buffer_)
+		{
+			throw std::runtime_error(std::format("cannot reserve 0x{:X} bytes of zone buffer", size));
+		}
+
 		this->length_ = size;
-		this->buffer_.resize(this->length_);
+		this->pos_ = 0;
+		this->committed_ = 0;
+	}
+
+	void zone_buffer::ensure_committed(const std::size_t required)
+	{
+		if (required <= this->committed_)
+		{
+			return;
+		}
+
+		const auto target = std::min(this->length_,
+			(required + commit_chunk_size - 1) & ~(commit_chunk_size - 1));
+		const auto delta = target - this->committed_;
+		if (!VirtualAlloc(this->buffer_ + this->committed_, delta, MEM_COMMIT, PAGE_READWRITE))
+		{
+			throw std::runtime_error(std::format("cannot commit 0x{:X} bytes of zone buffer", target));
+		}
+
+		this->committed_ = target;
+	}
+
+	void zone_buffer::release_buffer()
+	{
+		if (this->buffer_)
+		{
+			VirtualFree(this->buffer_, 0, MEM_RELEASE);
+			this->buffer_ = nullptr;
+		}
+
+		this->committed_ = 0;
+		this->length_ = 0;
+		this->pos_ = 0;
 	}
 
 	void zone_buffer::init()
@@ -71,9 +120,9 @@ namespace zonetool
 		this->unread_stream_ = stream;
 	}
 
-	void zone_buffer::track_preload_walk()
+	void zone_buffer::track_preload_walk(const std::size_t position)
 	{
-		this->preload_walk_position_ = 0;
+		this->preload_walk_position_ = position;
 	}
 
 	std::size_t zone_buffer::preload_walk_position() const
@@ -121,14 +170,19 @@ namespace zonetool
 
 	void zone_buffer::write_data(const void* data, const std::size_t size, const std::size_t count)
 	{
-		if ((size * count) + this->pos_ > this->length_)
+		const auto total = size * count;
+		if (total + this->pos_ > this->length_)
 		{
-			ZONETOOL_ERROR("No more space left in zone buffer."); // this->realloc(((size * count) + m_pos) - m_len);
+			ZONETOOL_ERROR("No more space left in zone buffer.");
 			return;
 		}
 
-		std::memcpy(&this->buffer_[this->pos_], data, size * count);
-		this->pos_ += size * count;
+		if (total > 0)
+		{
+			this->ensure_committed(this->pos_ + total);
+			std::memcpy(this->buffer_ + this->pos_, data, total);
+			this->pos_ += total;
+		}
 	}
 
 	void zone_buffer::write_data(const void* data, const std::size_t size)
@@ -147,7 +201,7 @@ namespace zonetool
 		{
 			if (this->stream_count_ > 0)
 			{
-				this->zone_streams_[this->stream_] += size * count;
+				this->current_position() += size * count;
 			}
 
 			return;
@@ -157,7 +211,7 @@ namespace zonetool
 
 		if (this->stream_count_ > 0)
 		{
-			this->zone_streams_[this->stream_] += size * count;
+			this->current_position() += size * count;
 		}
 	}
 
@@ -168,7 +222,7 @@ namespace zonetool
 
 	char* zone_buffer::write_str(const char* str)
 	{
-		if (this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10)
+		if (this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10 || this->mode == game::sat)
 		{
 			return this->write_shared_str(str);
 		}
@@ -181,7 +235,7 @@ namespace zonetool
 
 	char* zone_buffer::write_str(const std::string& str)
 	{
-		if (this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10)
+		if (this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10 || this->mode == game::sat)
 		{
 			return this->write_shared_str(str);
 		}
@@ -199,7 +253,7 @@ namespace zonetool
 
 		if (this->stream_ != this->zone_stream_runtime && !(this->temp_stream_ && this->stream_ == *this->temp_stream_))
 		{
-			this->shared_strings_.emplace(str, this->get_zone_pointer<char>(this->stream_, this->zone_streams_[this->stream_]));
+			this->shared_strings_.emplace(str, this->get_zone_pointer<char>(this->stream_, this->current_position()));
 		}
 
 		this->write_stream(str.data(), str.size() + 1);
@@ -216,14 +270,9 @@ namespace zonetool
 		this->write_data(data, size);
 	}
 
-	std::vector<std::uint8_t>* zone_buffer::buffer_raw()
-	{
-		return &this->buffer_;
-	}
-
 	std::uint8_t* zone_buffer::buffer()
 	{
-		return this->buffer_.data();
+		return this->buffer_;
 	}
 
 	std::size_t zone_buffer::size()
@@ -258,22 +307,59 @@ namespace zonetool
 		this->temp_peak_ = 0;
 		this->temp_saved_positions_.clear();
 		this->preload_walk_position_.reset();
+		this->heap_streams_.clear();
+		this->heaps_.clear();
 
-		this->buffer_.clear();
-		this->buffer_.shrink_to_fit();
+		this->release_buffer();
 	}
 
 	void zone_buffer::align(const std::size_t alignment)
 	{
 		if (alignment && this->stream_count_ > 0)
 		{
-			this->zone_streams_[this->stream_] = (~alignment & (alignment + this->zone_streams_[this->stream_]));
+			this->current_position() = (~alignment & (alignment + this->current_position()));
+			if (this->is_heap_stream())
+			{
+				this->heaps_.back().alignment = std::max(this->heaps_.back().alignment, alignment);
+			}
 		}
 
 		if (alignment && this->in_preload_walk_stream())
 		{
 			*this->preload_walk_position_ = (~alignment & (alignment + *this->preload_walk_position_));
 		}
+	}
+
+	bool zone_buffer::is_heap_stream() const
+	{
+		return this->has_heap() && std::ranges::contains(this->heap_streams_, this->stream_);
+	}
+
+	std::size_t& zone_buffer::current_position()
+	{
+		return this->is_heap_stream() ? this->heaps_.back().position : this->zone_streams_[this->stream_];
+	}
+
+	void zone_buffer::set_heap_streams(std::vector<std::uint8_t> streams)
+	{
+		this->heap_streams_ = std::move(streams);
+	}
+
+	void zone_buffer::open_heap()
+	{
+		this->heaps_.emplace_back();
+	}
+
+	std::pair<std::uint32_t, std::uint32_t> zone_buffer::close_heap()
+	{
+		const auto heap = this->heaps_.back();
+		this->heaps_.pop_back();
+		return {static_cast<std::uint32_t>(heap.position), static_cast<std::uint32_t>(heap.alignment + 1)};
+	}
+
+	bool zone_buffer::has_heap() const
+	{
+		return !this->heaps_.empty();
 	}
 
 	void zone_buffer::inc_stream(const std::uint8_t stream, const std::size_t size)
@@ -306,7 +392,7 @@ namespace zonetool
 
 		if (this->temp_stream_ && this->stream_ == *this->temp_stream_)
 		{
-			auto& position = this->zone_streams_[this->stream_];
+			auto& position = this->current_position();
 			this->temp_peak_ = std::max(this->temp_peak_, position);
 			position = this->temp_saved_positions_.back();
 			this->temp_saved_positions_.pop_back();
@@ -327,7 +413,7 @@ namespace zonetool
 
 	std::uint32_t zone_buffer::current_stream_offset()
 	{
-		return static_cast<std::uint32_t>(this->zone_streams_[this->stream_]);
+		return static_cast<std::uint32_t>(this->current_position());
 	}
 
 	std::uint32_t zone_buffer::stream_offset(const std::uint8_t stream)
@@ -347,22 +433,35 @@ namespace zonetool
 
 	std::uint32_t zone_buffer::write_scriptstring(const char* str)
 	{
-		if ((this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10) && this->script_strings_.empty())
+		if ((this->mode == game::iw8 || this->mode == game::s4 || this->mode == game::iw9 || this->mode == game::jup || this->mode == game::t10 || this->mode == game::sat) && this->script_strings_.empty())
 		{
 			this->script_strings_.push_back(nullptr);
+			this->null_script_string_ = 0;
 		}
 
-		for (auto i = 0u; i < this->script_strings_.size(); i++)
+		if (!str)
 		{
-			if (this->script_strings_[i] == str || 
-				str && this->script_strings_[i] && !strcmp(this->script_strings_[i], str))
+			if (this->null_script_string_)
 			{
-				return i;
+				return *this->null_script_string_;
 			}
+
+			const auto idx = static_cast<std::uint32_t>(this->script_strings_.size());
+			this->script_strings_.push_back(nullptr);
+			this->null_script_string_ = idx;
+			return idx;
 		}
 
+		const std::string_view key(str);
+		if (const auto it = this->script_string_lookup_.find(key); it != this->script_string_lookup_.end())
+		{
+			return it->second;
+		}
+
+		const auto idx = static_cast<std::uint32_t>(this->script_strings_.size());
 		this->script_strings_.push_back(str);
-		return static_cast<std::uint32_t>(this->script_strings_.size() - 1);
+		this->script_string_lookup_.emplace(key, idx);
+		return idx;
 	}
 
 	const char* zone_buffer::get_scriptstring(const std::size_t idx)
@@ -559,27 +658,29 @@ namespace zonetool
 		auto file = filesystem::file(filename);
 		file.create_path();
 		file.open("wb", false, use_zone_path);
-		file.write(this->buffer_.data(), this->pos_, 1);
+		file.write(this->buffer_, this->pos_, 1);
 		file.close();
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_zlib(bool compress_blocks)
 	{
-		return compression::compress_zlib(this->buffer_.data(), this->pos_, compress_blocks);
+		return compression::compress_zlib(this->buffer_, this->pos_, compress_blocks);
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_zstd()
 	{
-		return compression::compress_zstd(this->buffer_.data(), this->pos_);
+		return compression::compress_zstd(this->buffer_, this->pos_);
 	}
 
 	std::vector<std::uint8_t> zone_buffer::compress_lz4()
 	{
-		return compression::compress_lz4(this->buffer_.data(), this->pos_);
+		return compression::compress_lz4(this->buffer_, this->pos_);
 	}
 
 	void zone_buffer::init_script_strings()
 	{
 		this->script_strings_.clear();
+		this->script_string_lookup_.clear();
+		this->null_script_string_.reset();
 	}
 }

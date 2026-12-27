@@ -2,8 +2,49 @@
 #include "../s2.hpp"
 #include "image_pak.hpp"
 
+#include <formats/imagefile.hpp>
+
 namespace zonetool::s2::image_pak
 {
+	namespace
+	{
+		std::uint64_t get_stream_inputs(const std::span<const std::filesystem::path> streams)
+		{
+			fingerprint result;
+			result.add_value(cache_revision::pak_streams).add(toc_magic);
+			for (const auto& stream : streams)
+			{
+				result.add_file_stamp(stream);
+			}
+
+			return result.value();
+		}
+
+		std::vector<XStreamFile> write_streams(const std::string& zone_name, const std::filesystem::path& pak_path,
+			const std::span<const std::filesystem::path> streams)
+		{
+			const auto path = pak_path.string();
+			const auto inputs = get_stream_inputs(streams);
+			if (auto written = imagefile::find_reusable_streams(zone_name, path, inputs); written && written->size() == streams.size())
+			{
+				ZONETOOL_INFO("Streamed images are unchanged, reusing \"%s\"", path.data());
+				return *std::move(written);
+			}
+
+			ZONETOOL_INFO("Writing %zu image streams to \"%s\"...", streams.size(), path.data());
+
+			std::vector<XStreamFile> written;
+			written.reserve(streams.size());
+			for (const auto& location : xfile::write_s2_pak(pak_path, toc_magic, streams))
+			{
+				written.emplace_back(XStreamFile{.offset = location.offset, .offsetEnd = location.offset + location.size});
+			}
+
+			imagefile::save_reusable_streams(zone_name, path, inputs, written);
+			return written;
+		}
+	}
+
 	std::optional<std::vector<toc_entry>> parse_toc(const std::string_view data)
 	{
 		if (data.size() < sizeof(toc_header))
@@ -50,10 +91,8 @@ namespace zonetool::s2::image_pak
 			return;
 		}
 
-		ZONETOOL_INFO("Writing %zu image streams to \"%s\"...", streams.size(), pak_path.string().data());
-		const auto locations = xfile::write_s2_pak(pak_path, toc_magic, streams);
-
-		auto location = locations.begin();
+		const auto written = write_streams(zone_name, pak_path, streams);
+		auto location = written.begin();
 		for (const auto& image : images)
 		{
 			for (auto i = 0u; i < toc_stream_count; i++)
@@ -65,7 +104,7 @@ namespace zonetool::s2::image_pak
 
 				XStreamFileLocation stream{};
 				stream.offset = location->offset;
-				stream.size = location->size;
+				stream.size = static_cast<std::uint32_t>(location->offsetEnd - location->offset);
 				stream.fileIndex = XStreamFileLocation::zone_pak_index;
 				keys.at(image.first_key + i) = std::bit_cast<XStreamFileKey>(stream);
 				++location;

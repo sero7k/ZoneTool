@@ -146,10 +146,27 @@ namespace zonetool::iw6
 			{
 				{"code_post_gfx" + suffix, map_zone_dump::referenced},
 				{"techsets_code_post_gfx" + suffix, map_zone_dump::referenced},
-				{"techsets_common" + suffix, map_zone_dump::referenced},
 				{"common" + suffix, map_zone_dump::referenced},
 				{"patch_common" + suffix, map_zone_dump::referenced},
 				{"techsets_common_core_mp", map_zone_dump::referenced},
+			};
+
+			if (suffix.empty())
+			{
+				zones.insert(zones.begin() + 2, map_zone{"techsets_common", map_zone_dump::referenced});
+			}
+			else
+			{
+				zones.insert(zones.end(),
+				{
+					{"common_core_mp", map_zone_dump::referenced},
+					{"patch_common_core_mp", map_zone_dump::referenced},
+					{"common_core_dlc_updated_mp", map_zone_dump::referenced},
+				});
+			}
+
+			zones.insert(zones.end(),
+			{
 				{"techsets_" + map, map_zone_dump::all},
 				{"eng_" + map, map_zone_dump::all},
 				{map + "_path", map_zone_dump::all},
@@ -157,7 +174,7 @@ namespace zonetool::iw6
 				{map, map_zone_dump::all},
 				{"eng_patch_" + map, map_zone_dump::all},
 				{"patch_" + map, map_zone_dump::all},
-			};
+			});
 
 			if (!converter || !converter->required_zones)
 			{
@@ -220,6 +237,16 @@ namespace zonetool::iw6
 				{
 					references.insert(model->lodInfo[i].modelSurfs);
 				}
+			}
+
+			if (model->physPreset)
+			{
+				references.insert(model->physPreset);
+			}
+
+			if (model->physCollmap)
+			{
+				references.insert(model->physCollmap);
 			}
 		}
 
@@ -330,6 +357,18 @@ namespace zonetool::iw6
 			}
 		}
 
+		void add_techset_shaders(const MaterialTechniqueSet* techset, std::unordered_set<const void*>& references)
+		{
+			for (const auto* technique : techset->techniques)
+			{
+				for (auto i = 0; technique && i < technique->hdr.passCount; i++)
+				{
+					const auto& pass = technique->passArray[i];
+					references.insert({pass.vertexShader, pass.vertexDecl, pass.hullShader, pass.domainShader, pass.pixelShader});
+				}
+			}
+		}
+
 		std::unordered_set<const void*> collect_map_references(const std::vector<std::pair<std::unique_ptr<loaded_zone>, map_zone_dump>>& zones)
 		{
 			std::unordered_set<const void*> references;
@@ -355,14 +394,7 @@ namespace zonetool::iw6
 						continue;
 					}
 
-					for (const auto* technique : static_cast<const MaterialTechniqueSet*>(asset.header)->techniques)
-					{
-						for (auto i = 0; technique && i < technique->hdr.passCount; i++)
-						{
-							const auto& pass = technique->passArray[i];
-							references.insert({pass.vertexShader, pass.vertexDecl, pass.hullShader, pass.domainShader, pass.pixelShader});
-						}
-					}
+					add_techset_shaders(static_cast<const MaterialTechniqueSet*>(asset.header), references);
 				}
 			}
 
@@ -396,6 +428,46 @@ namespace zonetool::iw6
 			{
 				ZONETOOL_ERROR("Failed to dump %s \"%s\": %s", type_to_string(asset.type),
 					get_asset_name(asset.type, asset.header), e.what());
+			}
+		}
+
+		void dump_zone_references(const loaded_zone& zone, const std::vector<std::unique_ptr<loaded_zone>>& loaded_zones, const converter* converter)
+		{
+			std::unordered_set<const void*> references;
+			for (const auto& asset : zone.assets)
+			{
+				if (asset.referenced)
+				{
+					references.insert(asset.header);
+				}
+			}
+
+			for (const auto& loaded : loaded_zones)
+			{
+				for (const auto& asset : loaded->assets)
+				{
+					if (!asset.referenced && asset.type == ASSET_TYPE_TECHNIQUE_SET && references.contains(asset.header))
+					{
+						add_techset_shaders(static_cast<const MaterialTechniqueSet*>(asset.header), references);
+					}
+				}
+			}
+
+			std::unordered_set<const void*> dumped;
+			for (const auto& loaded : loaded_zones)
+			{
+				for (const auto& asset : loaded->assets)
+				{
+					if (!asset.referenced && is_dumped_type(asset.type) && references.contains(asset.header) && dumped.insert(asset.header).second)
+					{
+						dump_zone_asset(asset, converter);
+					}
+				}
+			}
+
+			if (!dumped.empty())
+			{
+				ZONETOOL_INFO("Dumped %zu referenced assets of loaded zones", dumped.size());
 			}
 		}
 
@@ -530,13 +602,7 @@ namespace zonetool::iw6
 			dump_zone_asset(asset, converter);
 		}
 
-		reference_zone::dump(*zone, required_zones, [&](const loaded_asset& asset)
-		{
-			if (is_dumped_type(asset.type))
-			{
-				dump_zone_asset(asset, converter);
-			}
-		});
+		dump_zone_references(*zone, required_zones, converter);
 
 		write_asset_csv(zone->name, zone->assets, converter);
 		if (converter && converter->finish)

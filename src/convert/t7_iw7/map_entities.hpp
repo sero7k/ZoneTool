@@ -52,6 +52,15 @@ namespace zonetool::t7
 			}
 		};
 
+		inline constexpr auto physics_asset_key = "51961";
+
+		struct joined_brush_model
+		{
+			unsigned int model = 0;
+			unsigned int part = 0;
+			std::array<float, 3> offset{};
+		};
+
 		std::vector<entity> parse(const std::string& text);
 		std::string write(const std::vector<entity>& ents);
 
@@ -62,5 +71,9 @@ namespace zonetool::t7
 		void set_light_entities(std::vector<entity> lights);
 
 		void keep_spawnable(std::vector<entity>& ents);
+
+		std::vector<joined_brush_model> join_bomb_clips(std::vector<entity>& ents);
+		void convert_game_modes(std::vector<entity>& ents, const std::vector<zonetool::iw7::TriggerModel>& triggers,
+			const std::vector<zonetool::iw7::TriggerHull>& hulls);
 	}
 }

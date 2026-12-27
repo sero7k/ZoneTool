@@ -1,6 +1,8 @@
 #include <std_include.hpp>
 #include "filesystem.hpp"
 
+#include <cwctype>
+#include <shared_mutex>
 #include <utils/io.hpp>
 
 namespace zonetool
@@ -16,8 +18,106 @@ namespace zonetool
 			std::string fastfile_folder;
 			std::string output_folder;
 			std::string cache_game = "none";
+			std::string cache_root;
 			std::string language_name = "english";
 			std::string language_code = "en";
+
+			std::shared_mutex dir_cache_mutex;
+			std::unordered_map<std::wstring, std::unordered_set<std::wstring>> dir_cache;
+
+			std::wstring to_lower_wide(std::wstring str)
+			{
+				for (auto& ch : str)
+				{
+					ch = static_cast<wchar_t>(std::towlower(ch));
+				}
+				return str;
+			}
+
+			void clear_dir_cache()
+			{
+				std::unique_lock lock(dir_cache_mutex);
+				dir_cache.clear();
+			}
+
+			void invalidate_dir_cache_for(const std::filesystem::path& path)
+			{
+				std::unique_lock lock(dir_cache_mutex);
+				if (dir_cache.empty())
+				{
+					return;
+				}
+
+				const auto parent = to_lower_wide(long_path(path.parent_path()).wstring());
+				dir_cache.erase(parent);
+			}
+
+			bool dir_contains_file(const std::filesystem::path& dir, const std::wstring& filename_lower)
+			{
+				const auto long_dir = long_path(dir).wstring();
+				const auto key = to_lower_wide(long_dir);
+
+				{
+					std::shared_lock lock(dir_cache_mutex);
+					if (const auto it = dir_cache.find(key); it != dir_cache.end())
+					{
+						return it->second.contains(filename_lower);
+					}
+				}
+
+				std::unordered_set<std::wstring> entries;
+				WIN32_FIND_DATAW find_data{};
+				auto pattern = long_dir;
+				if (!pattern.empty() && pattern.back() != L'\\')
+				{
+					pattern += L'\\';
+				}
+				pattern += L'*';
+
+				const auto handle = FindFirstFileExW(pattern.c_str(), FindExInfoBasic, &find_data,
+					FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH);
+				if (handle != INVALID_HANDLE_VALUE)
+				{
+					do
+					{
+						if (find_data.cFileName[0] == L'.'
+							&& (find_data.cFileName[1] == L'\0'
+								|| (find_data.cFileName[1] == L'.' && find_data.cFileName[2] == L'\0')))
+						{
+							continue;
+						}
+
+						entries.emplace(to_lower_wide(find_data.cFileName));
+					} while (FindNextFileW(handle, &find_data));
+					FindClose(handle);
+				}
+
+				const auto found = entries.contains(filename_lower);
+				std::unique_lock lock(dir_cache_mutex);
+				dir_cache.emplace(key, std::move(entries));
+				return found;
+			}
+
+			bool cached_exists(const std::string& search_path, const std::string& name)
+			{
+				if (name.find("..") != std::string::npos)
+				{
+					return std::filesystem::exists(long_path(search_path + name));
+				}
+
+				const auto slash = name.find_last_of("\\/");
+				const auto dir = slash == std::string::npos
+					? std::filesystem::path(search_path)
+					: std::filesystem::path(search_path + name.substr(0, slash));
+				const auto file = slash == std::string::npos ? name : name.substr(slash + 1);
+				if (file.empty())
+				{
+					return std::filesystem::exists(long_path(search_path + name));
+				}
+
+				std::wstring file_w(file.begin(), file.end());
+				return dir_contains_file(dir, to_lower_wide(std::move(file_w)));
+			}
 
 			errno_t open_long_path(FILE*& fp, const std::filesystem::path& path, const std::string& mode)
 			{
@@ -150,7 +250,9 @@ namespace zonetool
 					auto path = get_dump_path();
 					auto dir = path + this->parent_path;
 					create_directory(dir);
-					return open_long_path(this->fp, path + this->filepath.string(), mode);
+					const auto full = path + this->filepath.string();
+					invalidate_dir_cache_for(full);
+					return open_long_path(this->fp, full, mode);
 				}
 			}
 			if (is_zone)
@@ -210,30 +312,16 @@ namespace zonetool
 			return _ftelli64(this->fp);
 		}
 
-		inline size_t get_string_size(FILE* fp)
-		{
-			auto i = _ftelli64(fp);
-			char c;
-			size_t size = 0;
-			while (fread(&c, sizeof(char), 1, fp) == 1)
-			{
-				if (c == '\0') // null terminator
-				{
-					break;
-				}
-				size++;
-			}
-			_fseeki64(fp, i, SEEK_SET);
-			return size;
-		}
-
 		size_t file::read_string(std::string* str)
 		{
 			if (this->fp)
 			{
-				auto size = get_string_size(this->fp);
-				str->resize(size);
-				fread(str->data(), sizeof(char), size + 1, this->fp);
+				str->clear();
+				int c = 0;
+				while ((c = fgetc(this->fp)) != EOF && c != '\0')
+				{
+					str->push_back(static_cast<char>(c));
+				}
 			}
 			return 0;
 		}
@@ -331,6 +419,7 @@ namespace zonetool
 				return;
 			}
 
+			clear_dir_cache();
 			auto& search_paths = get_search_paths();
 			if (insert_at_beginning)
 			{
@@ -344,6 +433,7 @@ namespace zonetool
 
 		void add_paths_from_directory(const std::string& dir, bool insert_at_beginning)
 		{
+			clear_dir_cache();
 			const auto extra_paths = load_extra_search_paths(dir);
 			auto& search_paths = get_search_paths();
 			search_paths.insert(insert_at_beginning ? search_paths.begin() : search_paths.end(), 
@@ -352,6 +442,7 @@ namespace zonetool
 
 		void set_fastfile(const std::string& ff)
 		{
+			clear_dir_cache();
 			auto& search_paths = get_search_paths();
 
 			search_paths.clear();
@@ -390,11 +481,43 @@ namespace zonetool
 			cache_game = game;
 		}
 
+		void set_cache_root(const std::filesystem::path& folder)
+		{
+			if (folder.empty())
+			{
+				cache_root.clear();
+				return;
+			}
+
+			cache_root = folder.lexically_normal().make_preferred().string();
+			if (!cache_root.empty() && cache_root.back() != '\\')
+			{
+				cache_root += '\\';
+			}
+		}
+
 		std::string get_cache_path(const std::string& name)
 		{
+			if (!cache_root.empty())
+			{
+				return cache_root + cache_game + "\\" + name;
+			}
+
+			char env_cache[MAX_PATH]{};
+			const auto env_size = GetEnvironmentVariableA("ZONETOOL_CACHE_PATH", env_cache, MAX_PATH);
+			if (env_size > 0 && env_size < MAX_PATH)
+			{
+				std::string root(env_cache, env_size);
+				if (!root.empty() && root.back() != '\\' && root.back() != '/')
+				{
+					root += '\\';
+				}
+				return root + cache_game + "\\" + name;
+			}
+
 			char local_app_data[MAX_PATH]{};
 			const auto size = GetEnvironmentVariableA("LOCALAPPDATA", local_app_data, MAX_PATH);
-			const auto root = size > 0 && size < MAX_PATH ? std::string(local_app_data) + "\\zonetool\\" :std::string("zonetool_cache\\");
+			const auto root = size > 0 && size < MAX_PATH ? std::string(local_app_data) + "\\zonetool\\" : std::string("zonetool_cache\\");
 			return root + cache_game + "\\" + name;
 		}
 
@@ -410,14 +533,14 @@ namespace zonetool
 
 		std::string get_zone_path(const std::string& name)
 		{
+			if (!name.empty() && !fastfile_folder.empty() && std::filesystem::exists(fastfile_folder + name))
+			{
+				return fastfile_folder;
+			}
+
 			if (std::filesystem::exists(zone_folder + name))
 			{
 				return zone_folder;
-			}
-
-			if (!fastfile_folder.empty() && std::filesystem::exists(fastfile_folder + name))
-			{
-				return fastfile_folder;
 			}
 
 			return "";
@@ -444,10 +567,10 @@ namespace zonetool
 			const auto& search_paths = get_search_paths();
 			for (const auto& search_path : search_paths)
 			{
-				const auto full_path = search_path + "\\"s + name;
-				if (std::filesystem::exists(long_path(full_path)))
+				const auto base = (!search_path.empty() && search_path.back() == '\\') ? search_path : search_path + "\\"s;
+				if (cached_exists(base, name))
 				{
-					return search_path + "\\"s;
+					return base;
 				}
 			}
 
@@ -495,7 +618,12 @@ namespace zonetool
 		{
 			if (!name.empty())
 			{
-				return std::filesystem::create_directories(long_path(name));
+				const auto created = std::filesystem::create_directories(long_path(name));
+				if (created)
+				{
+					clear_dir_cache();
+				}
+				return created;
 			}
 			return false;
 		}

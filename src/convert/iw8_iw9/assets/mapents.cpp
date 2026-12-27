@@ -884,7 +884,7 @@ namespace zonetool::iw8::converter::iw9::mapents
 			result.unknown898 = bodies;
 			result.unknown8A8 = allocator.allocate_array<unsigned int>(bodies);
 			std::memset(result.unknown8A8, 0xFF, sizeof(unsigned int) * bodies); // no water vis (0x2E4ACBB)
-			result.unknown8E0 = copied_array(stock.unknown8E0, 0x3A0 * bodies, allocator);
+			result.waterDynamics = copied_array(stock.waterDynamics, bodies, allocator);
 			result.unknown8E8 = copied_array(stock.unknown8E8, 8 * bodies, allocator);
 			result.unknownB40 = copied_array(stock.unknownB40, 0x1C * bodies, allocator);
 

@@ -27,11 +27,13 @@ namespace zonetool::t10
 					{
 						for (auto j = 0; j < bounds[i].m_NumHulls; j++)
 						{
-							walk.array(hulls[j].m_Boundaries, hulls[j].m_NumBoundaries, 3);
+							walk.keyed(hulls[j].m_Boundaries, hulls[j].m_NumBoundaries, 3);
 						}
 					}
 				}
 			}
+
+			walk.array(asset.unknown28, asset.numObstacleBounds, 3);
 
 			if (const auto glass = walk.array(asset.glassBounds, asset.numGlassBounds, 7))
 			{
@@ -75,19 +77,19 @@ namespace zonetool::t10
 				}
 			}
 
-			walk.array(asset.unknownB0, asset.unknownA8Count * 0x38, 3);
-			if (const auto unknown = walk.array(asset.unknownB8, 1, 7))
+			walk.array(asset.autogenLinks, asset.numAutogenLinks, 3);
+			if (const auto debug = walk.array(asset.debugData, 1, 7))
 			{
-				walk.array(unknown->unknown8, unknown->unknown0Count * 0x28, 3);
-				if (const auto entries = walk.array(unknown->unknown18, unknown->unknown10Count, 7))
+				walk.array(debug->unknown8, debug->unknown0Count, 3);
+				if (const auto meshes = walk.array(debug->meshes, debug->meshCount, 7))
 				{
-					for (auto i = 0; i < unknown->unknown10Count; i++)
+					for (auto i = 0; i < debug->meshCount; i++)
 					{
-						walk.array(entries[i].unknown8, entries[i].unknown0Count * 3, 1);
-						walk.array(entries[i].unknown18, entries[i].unknown10Count, 3);
+						walk.array(meshes[i].triangles, meshes[i].triangleCount, 1);
+						walk.array(meshes[i].vertices, meshes[i].vertexCount, 3);
 					}
 				}
-				walk.array(unknown->unknown28, unknown->unknown20Count * 0x28, 3);
+				walk.array(debug->unknown28, debug->unknown20Count, 3);
 			}
 		}
 	}

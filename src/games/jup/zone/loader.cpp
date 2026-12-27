@@ -147,7 +147,7 @@ namespace zonetool::jup
 				for (auto i = 0; i < list.count; i++)
 				{
 					reader.read_string(strings[i]);
-					ids[i] = strings[i] ? SL_GetString(strings[i]) : 0;
+					ids[i] = strings[i] ? SL_GetString(decrypt_script_string(strings[i]).data()) : 0;
 				}
 			}
 			reader.pop_stream();
@@ -247,7 +247,7 @@ namespace zonetool::jup
 			zone_reader& reader_;
 		};
 
-		void read_asset_list(zone_reader& reader, const loaded_zone& zone, const load_stop& stop)
+		void read_asset_list(zone_reader& reader, const loaded_zone& zone, const load_stop& stop, const load_until_last& wanted)
 		{
 			XAssetList list{};
 			reader.read_raw(&list, sizeof(list));
@@ -281,8 +281,17 @@ namespace zonetool::jup
 					return;
 				}
 
+				auto end = list.assetCount;
+				if (wanted)
+				{
+					while (end > list.assetReadPos && !wanted(assets[end - 1].type))
+					{
+						end--;
+					}
+				}
+
 				const auto peek_at = utils::flags::get_flag("peek_at");
-				for (auto i = list.assetReadPos; i < list.assetCount; i++)
+				for (auto i = list.assetReadPos; i < end; i++)
 				{
 					if (utils::flags::has_flag("trace_assets"))
 					{
@@ -306,6 +315,12 @@ namespace zonetool::jup
 						reader.pop_stream();
 						return;
 					}
+				}
+
+				if (end < list.assetCount)
+				{
+					reader.pop_stream();
+					return;
 				}
 			}
 			reader.pop_stream();
@@ -387,6 +402,11 @@ namespace zonetool::jup
 
 	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop)
 	{
+		return load_zone(path, stop, {});
+	}
+
+	std::unique_ptr<loaded_zone> load_zone(const std::filesystem::path& path, const load_stop& stop, const load_until_last& wanted)
+	{
 		auto zone = std::make_unique<loaded_zone>();
 		zone->name = path.stem().string();
 		zone->file = xfile::read(path, definition().format);
@@ -401,7 +421,7 @@ namespace zonetool::jup
 		{
 			assets.read_inline_asset(type, field, insert_slot);
 		});
-		read_asset_list(reader, *zone, stop);
+		read_asset_list(reader, *zone, stop, wanted);
 		reader.set_inline_asset_loader({});
 
 		return zone;

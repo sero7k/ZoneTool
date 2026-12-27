@@ -160,7 +160,7 @@ namespace zonetool::s1
 			return {};
 		}
 
-		std::vector<map_zone> map_zones(const std::string& map)
+		std::vector<map_zone> common_zones(const std::string& map)
 		{
 			const auto suffix = common_zone_suffix(map);
 			std::vector<map_zone> zones
@@ -189,6 +189,12 @@ namespace zonetool::s1
 				});
 			}
 
+			return zones;
+		}
+
+		std::vector<map_zone> map_zones(const std::string& map)
+		{
+			auto zones = common_zones(map);
 			zones.insert(zones.end(),
 			{
 				{"eng_" + map, map_zone_dump::all},
@@ -498,19 +504,20 @@ namespace zonetool::s1
 			}
 		}
 
-		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)
+		void prepare_paths(const std::filesystem::path& zone_folder, const std::string& fastfile)
 		{
-			std::vector<std::unique_ptr<loaded_zone>> zones;
-			if (!converter)
-			{
-				return zones;
-			}
+			filesystem::set_zone_folder(zone_folder);
+			filesystem::set_fastfile(fastfile);
+			filesystem::set_language("english", "eng");
+		}
 
-			const auto zone_name = zone_path.stem().string();
-			const auto names = converter->required_zones ? converter->required_zones(zone_name) : std::vector<std::string>{};
-			for (const auto& name : names)
+		using map_zone_list = std::vector<std::pair<std::unique_ptr<loaded_zone>, map_zone_dump>>;
+
+		void load_map_zones(map_zone_list& zones, const std::vector<map_zone>& names, const std::string& skip_name, const bool skip_common)
+		{
+			for (const auto& [name, dump] : names)
 			{
-				if (name == zone_name)
+				if (name == skip_name)
 				{
 					continue;
 				}
@@ -518,25 +525,47 @@ namespace zonetool::s1
 				const auto path = game_files::find_zone(name);
 				if (!path)
 				{
-					ZONETOOL_WARNING("Required zone \"%s\" not found", name.data());
+					ZONETOOL_INFO("Zone \"%s\" not found, skipping", name.data());
 					continue;
 				}
 
-				ZONETOOL_INFO("Loading required zone \"%s\"...", name.data());
-				zones.emplace_back(load_zone(*path));
+				ZONETOOL_INFO("Loading zone \"%s\"...", name.data());
+				zones.emplace_back(load_zone(*path), skip_common && dump != map_zone_dump::all ? map_zone_dump::none : dump);
 			}
-
-			reference_zone::load(zones, zone_name, [](const std::string& name) { return game_files::find_zone(name); },
-				[](const std::filesystem::path& path) { return load_zone(path); });
-
-			return zones;
 		}
 
-		void prepare_paths(const std::filesystem::path& zone_folder, const std::string& fastfile)
+		void dump_map_zones(const map_zone_list& zones, const std::string& name, const converter* converter)
 		{
-			filesystem::set_zone_folder(zone_folder);
-			filesystem::set_fastfile(fastfile);
-			filesystem::set_language("english", "eng");
+			const auto references = collect_map_references(zones);
+			map_asset_list map_assets;
+			for (const auto& [zone, dump] : zones)
+			{
+				for (const auto& asset : zone->assets)
+				{
+					if (is_map_zone_asset(asset, dump, references) || dump == map_zone_dump::all)
+					{
+						map_assets.add(asset);
+					}
+				}
+			}
+
+			for (const auto& [zone, dump] : zones)
+			{
+				ZONETOOL_INFO("Dumping zone \"%s\"...", zone->name.data());
+				for (const auto& asset : zone->assets)
+				{
+					if (is_map_zone_asset(asset, dump, references) && map_assets.is_last_copy(asset))
+					{
+						dump_zone_asset(asset, converter);
+					}
+				}
+			}
+
+			write_asset_csv(name, map_assets.assets, converter);
+			if (converter && converter->finish)
+			{
+				converter->finish(name);
+			}
 		}
 	}
 
@@ -583,7 +612,21 @@ namespace zonetool::s1
 		const auto _ = gsl::finally(db_clear);
 
 		prepare_paths(zone_folder, zone_path.stem().string());
-		const auto required_zones = load_required_zones(converter, zone_path);
+		const auto zone_name = zone_path.stem().string();
+		if (converter && !common_zone_suffix(zone_name).empty())
+		{
+			map_zone_list zones;
+			load_map_zones(zones, common_zones(zone_name), zone_name, false);
+			ZONETOOL_INFO("Loading zone \"%s\"...", zone_name.data());
+			zones.emplace_back(load_zone(zone_path), map_zone_dump::all);
+			dump_map_zones(zones, zone_name, converter);
+			ZONETOOL_INFO("Zone \"%s\" dumped to %s", zone_name.data(), filesystem::get_dump_path().data());
+			return;
+		}
+
+		std::vector<std::unique_ptr<loaded_zone>> reference_zones;
+		reference_zone::load(reference_zones, zone_path.stem().string(), [](const std::string& name) { return game_files::find_zone(name); },
+			[](const std::filesystem::path& path) { return load_zone(path); });
 		ZONETOOL_INFO("Loading zone \"%s\"...", zone_path.stem().string().data());
 		const auto zone = load_zone(zone_path);
 
@@ -598,7 +641,7 @@ namespace zonetool::s1
 			dump_zone_asset(asset, converter);
 		}
 
-		reference_zone::dump(*zone, required_zones, [&](const loaded_asset& asset)
+		reference_zone::dump(*zone, reference_zones, [&](const loaded_asset& asset)
 		{
 			if (is_dumped_type(asset.type))
 			{
@@ -620,50 +663,9 @@ namespace zonetool::s1
 
 		prepare_paths(zone_folder, map);
 
-		std::vector<std::pair<std::unique_ptr<loaded_zone>, map_zone_dump>> zones;
-		for (const auto& [name, dump] : map_zones(map))
-		{
-			const auto path = game_files::find_zone(name);
-			if (!path)
-			{
-				ZONETOOL_INFO("Zone \"%s\" not found, skipping", name.data());
-				continue;
-			}
-
-			ZONETOOL_INFO("Loading zone \"%s\"...", name.data());
-			zones.emplace_back(load_zone(*path), skip_common && dump != map_zone_dump::all ? map_zone_dump::none : dump);
-		}
-
-		const auto references = collect_map_references(zones);
-		map_asset_list map_assets;
-		for (const auto& [zone, dump] : zones)
-		{
-			for (const auto& asset : zone->assets)
-			{
-				if (is_map_zone_asset(asset, dump, references) || dump == map_zone_dump::all)
-				{
-					map_assets.add(asset);
-				}
-			}
-		}
-
-		for (const auto& [zone, dump] : zones)
-		{
-			ZONETOOL_INFO("Dumping zone \"%s\"...", zone->name.data());
-			for (const auto& asset : zone->assets)
-			{
-				if (is_map_zone_asset(asset, dump, references) && map_assets.is_last_copy(asset))
-				{
-					dump_zone_asset(asset, converter);
-				}
-			}
-		}
-
-		write_asset_csv(map, map_assets.assets, converter);
-		if (converter && converter->finish)
-		{
-			converter->finish(map);
-		}
+		map_zone_list zones;
+		load_map_zones(zones, map_zones(map), {}, skip_common);
+		dump_map_zones(zones, map, converter);
 		ZONETOOL_INFO("Map \"%s\" dumped to %s", map.data(), filesystem::get_dump_path().data());
 	}
 

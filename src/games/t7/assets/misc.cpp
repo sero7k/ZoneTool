@@ -624,7 +624,7 @@ namespace zonetool::t7
 			for (auto i = 0u; i < asset->entryCount; i++)
 			{
 				auto& entry = entries[i];
-				reader.read_string(entry.unknown0);
+				reader.read_string(entry.mapName);
 				reader.read_string(entry.unknown10[0]);
 				reader.read_string(entry.unknown10[1]);
 				reader.read_string(entry.unknown10[2]);
@@ -634,8 +634,8 @@ namespace zonetool::t7
 				reader.read_string(entry.unknown40[0]);
 				reader.read_string(entry.unknown40[1]);
 				reader.read_string(entry.unknown40[2]);
-				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown58);
-				reader.read_string(entry.unknown60);
+				reader.read_asset(ASSET_TYPE_IMAGE, entry.previewImage);
+				reader.read_string(entry.loadingImage);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown68);
 				reader.read_asset(ASSET_TYPE_IMAGE, entry.unknown70);
 				reader.read_string(entry.unknown80[0]);
@@ -914,6 +914,28 @@ namespace zonetool::t7
 		reader.read_asset(ASSET_TYPE_ENTITYSOUNDIMPACTS, asset->entitySound18);
 	}
 
+	void zbarrier::read(auto& reader, ZBarrierDef* asset)
+	{
+		reader.read_string(asset->name);
+		reader.read_script_string(asset->zombieTauntAnimState);
+		reader.read_script_string(asset->zombieReachThroughAnimState);
+		reader.read_asset(ASSET_TYPE_XMODEL, asset->collisionModel);
+		for (auto& board : asset->boards)
+		{
+			reader.read_asset(ASSET_TYPE_XMODEL, board.boardModel);
+			reader.read_asset(ASSET_TYPE_XMODEL, board.alternateBoardModel);
+			reader.read_asset(ASSET_TYPE_XMODEL, board.upgradedBoardModel);
+			reader.read_string(board.tearAnim);
+			reader.read_string(board.boardAnim);
+			for (auto& effect : board.repairFx)
+			{
+				reader.read_asset(ASSET_TYPE_FX, effect);
+			}
+			reader.read_script_string(board.zombieTearAnimState);
+			reader.read_script_string(board.zombieTearAnimSubState);
+		}
+	}
+
 	void scriptbundle::read(auto& reader, ScriptBundle* asset)
 	{
 		reader.read_string(asset->name);
@@ -1037,6 +1059,8 @@ namespace zonetool::t7
 	template void entitysoundimpacts::read(zone_script_writer&, EntitySoundImpacts*);
 	template void impact_sound::read(zone_reader&, SoundsImpactTable*);
 	template void impact_sound::read(zone_script_writer&, SoundsImpactTable*);
+	template void zbarrier::read(zone_reader&, ZBarrierDef*);
+	template void zbarrier::read(zone_script_writer&, ZBarrierDef*);
 	template void scriptbundle::read(zone_reader&, ScriptBundle*);
 	template void scriptbundle::read(zone_script_writer&, ScriptBundle*);
 	template void glasses::read(zone_reader&, Glasses*);

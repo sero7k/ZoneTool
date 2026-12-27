@@ -27,6 +27,8 @@ namespace zonetool::iw9::converter::jup::material
 			{"mp_m_alley", "mp_jup_m_alley"},
 			{"mp_luxury", "mp_jup_luxury"},
 			{"mp_m_exhibit", "mp_jup_m_exhibit"},
+			{"ingame_shared_mp", "ingame_shared_mp"},
+			{"global_shared_mp", "global_shared_mp"},
 		};
 
 		using constant_value = std::array<float, 4>;
@@ -41,10 +43,12 @@ namespace zonetool::iw9::converter::jup::material
 		using texture_slot = slot_value<std::uint64_t>;
 		using constant_slot = slot_value<constant_value>;
 
+		using slot_moves = std::map<unsigned char, std::map<unsigned char, int>>;
+
 		template <typename T>
 		struct slot_votes
 		{
-			std::map<unsigned char, std::map<unsigned char, int>> moves;
+			slot_moves moves;
 			std::set<unsigned char> source_slots;
 			std::map<unsigned char, std::map<T, int>> target_values;
 		};
@@ -293,7 +297,19 @@ namespace zonetool::iw9::converter::jup::material
 		}
 
 		template <typename T>
-		void make_slot_route(const slot_votes<T>& votes, std::map<unsigned char, unsigned char>& slots, std::map<unsigned char, T>& defaults)
+		void add_slot_moves(slot_moves& moves, const slot_votes<T>& votes)
+		{
+			for (const auto& [slot, targets] : votes.moves)
+			{
+				for (const auto& [target, count] : targets)
+				{
+					moves[slot][target] += count;
+				}
+			}
+		}
+
+		template <typename T>
+		void make_slot_route(const slot_votes<T>& votes, const slot_moves& shared_moves, std::map<unsigned char, unsigned char>& slots, std::map<unsigned char, T>& defaults)
 		{
 			std::set<unsigned char> mapped;
 			for (const auto slot : votes.source_slots)
@@ -305,6 +321,10 @@ namespace zonetool::iw9::converter::jup::material
 					{
 						candidates.emplace_back(count * 2 + (target == slot), target);
 					}
+				}
+				else if (const auto shared = shared_moves.find(slot); shared != shared_moves.end() && votes.target_values.contains(*majority(shared->second)))
+				{
+					candidates.emplace_back(1, *majority(shared->second));
 				}
 				else if (votes.target_values.contains(slot))
 				{
@@ -371,6 +391,14 @@ namespace zonetool::iw9::converter::jup::material
 				vote_slots(vote.constants, material.constants, found->second.constants);
 			}
 
+			slot_moves texture_moves;
+			slot_moves constant_moves;
+			for (const auto& [techset, vote] : votes)
+			{
+				add_slot_moves(texture_moves, vote.textures);
+				add_slot_moves(constant_moves, vote.constants);
+			}
+
 			for (const auto& [techset, vote] : votes)
 			{
 				if (routes.techsets.contains(techset))
@@ -381,8 +409,8 @@ namespace zonetool::iw9::converter::jup::material
 				techset_route route{};
 				route.techset = vote.target_material->techset;
 				route.unknown48 = vote.target_material->unknown48;
-				make_slot_route(vote.textures, route.texture_slots, route.default_textures);
-				make_slot_route(vote.constants, route.constant_slots, route.default_constants);
+				make_slot_route(vote.textures, texture_moves, route.texture_slots, route.default_textures);
+				make_slot_route(vote.constants, constant_moves, route.constant_slots, route.default_constants);
 				routes.techsets.emplace(techset, std::move(route));
 			}
 

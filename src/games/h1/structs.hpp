@@ -1504,6 +1504,7 @@ namespace zonetool::h1
 		STREAM_SRC_TEXCOORD_0 = 0x2,
 		STREAM_SRC_NORMAL = 0x3,
 		STREAM_SRC_TANGENT = 0x4,
+		STREAM_SRC_LMAP_UNWRAP = 0xD,
 		STREAM_SRC_COUNT = 0x17,
 	};
 
@@ -1511,6 +1512,10 @@ namespace zonetool::h1
 	{
 		STREAM_DST_POSITION = 0x0,
 		STREAM_DST_NORMAL = 0x1,
+		STREAM_DST_COLOR_0 = 0x2,
+		STREAM_DST_TEXCOORD_0 = 0x6,
+		STREAM_DST_TEXCOORD_1 = 0x7,
+		STREAM_DST_TEXCOORD_4 = 0xA,
 		STREAM_DST_COUNT = 0x21,
 	};
 
@@ -1697,6 +1702,7 @@ namespace zonetool::h1
 		CUSTOM_BUFFER_REGULAR_PATCH_FLAGS = 0x1000,
 		CUSTOM_BUFFER_UNKNOWN2000 = 0x2000,
 		CUSTOM_BUFFER_UNKNOWN4000 = 0x4000,
+		CUSTOM_BUFFER_PREVIOUS_POSITIONS = 0x10000,
 		CUSTOM_BUFFER_SLF = 0x20000,
 	};
 
@@ -1739,8 +1745,7 @@ namespace zonetool::h1
 		MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN = 0x1,
 		MTL_TECHFLAG_NEEDS_RESOLVED_SCENE = 0x2,
 		MTL_TECHFLAG_UNK4 = 0x4,
-		MTL_TECHFLAG_UNK8 = 0x8, // if ( (v6->technique->hdr.flags & 8) != 0 )
-								 //     v10 = v6->material->techniqueSet->worldVertFormat + 14;
+		MTL_TECHFLAG_WORLD_VERTEX_FORMAT = 0x8, // sub_14063B150
 	};
 
 	struct MaterialTechniqueHeader
@@ -2186,6 +2191,7 @@ namespace zonetool::h1
 		MTL_SORTKEY_UNKNOWN54 = 54,
 		MTL_SORTKEY_UNKNOWN55 = 55,
 		MTL_SORTKEY_UNKNOWN56 = 56, // additive
+		MTL_SORTKEY_UNKNOWN57 = 57,
 
 		MTL_SORTKEY_2D = 60,
 	};
@@ -3498,6 +3504,16 @@ namespace zonetool::h1
 		FX_ELEM_TYPE_VECTORFIELD = 17,
 	};
 
+	enum FxElemAtlasBehavior : std::uint8_t // sub_1402DA8C0
+	{
+		FX_ATLAS_START_RANDOM = 0x1,
+		FX_ATLAS_START_INDEXED = 0x2,
+		FX_ATLAS_PLAY_OVER_LIFE = 0x4,
+		FX_ATLAS_LOOP_ONLY_N_TIMES = 0x8,
+		FX_ATLAS_BLEND_FRAMES = 0x10,
+		FX_ATLAS_FRAME_IN_VERTEX = 0x20,
+	};
+
 	enum FxElemLitType : std::uint8_t
 	{
 		FX_ELEM_LIT_TYPE_NONE = 0x0,
@@ -3735,6 +3751,11 @@ namespace zonetool::h1
 		float fadeOffsetRt[2];
 	};
 	assert_sizeof(FxOmniLightDef, 0x10);
+
+	enum FxFlareFlags : std::uint32_t
+	{
+		FX_FLARE_SEPARATE_RADIAL_SCALE_Y = 0x1,
+	};
 
 	struct FxFlareDef
 	{
@@ -4052,6 +4073,12 @@ namespace zonetool::h1
 		unsigned short v1;
 		unsigned short v2;
 		unsigned short v3;
+	};
+
+	enum XSurfaceCollisionFlags : std::uint16_t
+	{
+		XSURFACE_COLLISION_NODE_LEAFS = 0x8000, // childCount
+		XSURFACE_COLLISION_LEAF_PAIR = 0x8000, // triangleBeginIndex
 	};
 
 	struct XSurfaceCollisionAabb
@@ -6727,6 +6754,7 @@ namespace zonetool::h1
 		CONTENTS_CLIPSHOT = 0x2000,
 		CONTENTS_PLAYERCLIP = 0x10000,
 		CONTENTS_MONSTERCLIP = 0x20000,
+		CONTENTS_MANTLE = 0x1000000,
 	};
 
 	struct ClipMaterial
@@ -7118,6 +7146,13 @@ namespace zonetool::h1
 		unsigned short explForceScale;
 		unsigned short bulletForceScale;
 	}; assert_sizeof(ScriptableEventPhysicsDef, 16);
+
+	enum ScriptableEventLightSettingsFlags : std::uint8_t
+	{
+		SCRIPTABLE_LIGHT_SETTINGS_USE_COLOR = 0x1,
+		SCRIPTABLE_LIGHT_SETTINGS_USE_STATE_TRANSITION_TIME = 0x2,
+		SCRIPTABLE_LIGHT_SETTINGS_TARGET_LIGHTS = 0x4,
+	};
 
 	struct ScriptableEventLightSettingsDef
 	{

@@ -182,6 +182,77 @@ namespace zonetool::json_reflect
 
 	namespace detail
 	{
+		constexpr std::size_t chunk_size = 32;
+
+		json& open_field(json& data, std::string_view key);
+		ordered_json& open_field(ordered_json& data, std::string_view key);
+
+		json& open_element(json& data, std::size_t index);
+		ordered_json& open_element(ordered_json& data, std::size_t index);
+
+		const json* find_field(const json& data, std::string_view key);
+		const ordered_json* find_field(const ordered_json& data, std::string_view key);
+
+		const json* find_element(const json& data, std::size_t index);
+		const ordered_json* find_element(const ordered_json& data, std::size_t index);
+
+		std::size_t array_size(const json& data);
+		std::size_t array_size(const ordered_json& data);
+
+		std::size_t element_size(const json& data);
+		std::size_t element_size(const ordered_json& data);
+
+		void write_bool(json& data, bool value);
+		void write_bool(ordered_json& data, bool value);
+
+		void write_i64(json& data, std::int64_t value);
+		void write_i64(ordered_json& data, std::int64_t value);
+
+		void write_u64(json& data, std::uint64_t value);
+		void write_u64(ordered_json& data, std::uint64_t value);
+
+		void write_f32(json& data, float value);
+		void write_f32(ordered_json& data, float value);
+
+		void write_f64(json& data, double value);
+		void write_f64(ordered_json& data, double value);
+
+		void write_string(json& data, const char* value, null_string mode);
+		void write_string(ordered_json& data, const char* value, null_string mode);
+
+		void write_std_string(json& data, const std::string& value);
+		void write_std_string(ordered_json& data, const std::string& value);
+
+		void write_char_array(json& data, const char* value, std::size_t size);
+		void write_char_array(ordered_json& data, const char* value, std::size_t size);
+
+		void read_bool(const json& data, bool& value);
+		void read_bool(const ordered_json& data, bool& value);
+
+		void read_i64(const json& data, std::int64_t& value);
+		void read_i64(const ordered_json& data, std::int64_t& value);
+
+		void read_u64(const json& data, std::uint64_t& value);
+		void read_u64(const ordered_json& data, std::uint64_t& value);
+
+		void read_f32(const json& data, float& value);
+		void read_f32(const ordered_json& data, float& value);
+
+		void read_f64(const json& data, double& value);
+		void read_f64(const ordered_json& data, double& value);
+
+		void read_string(const json& data, const char*& value, zone_memory* mem, null_string mode);
+		void read_string(const ordered_json& data, const char*& value, zone_memory* mem, null_string mode);
+
+		void read_string(const json& data, char*& value, zone_memory* mem, null_string mode);
+		void read_string(const ordered_json& data, char*& value, zone_memory* mem, null_string mode);
+
+		void read_char_array(const json& data, char* value, std::size_t size);
+		void read_char_array(const ordered_json& data, char* value, std::size_t size);
+
+		std::string read_std_string(const json& data);
+		std::string read_std_string(const ordered_json& data);
+
 		template <const auto& fields, std::size_t index>
 		constexpr auto field_member()
 		{
@@ -223,54 +294,112 @@ namespace zonetool::json_reflect
 			}
 		}
 
-		template <const auto& fields>
-		constexpr auto field_indices()
+		template <std::size_t offset, std::size_t count, typename T, typename Json>
+		__declspec(noinline) void write_members_chunk(Json& data, const T& value, const options& opts)
 		{
-			return std::make_index_sequence<glz::tuple_size_v<std::remove_cvref_t<decltype(fields)>>>{};
+			constexpr auto keys = glz::reflect<T>::keys;
+
+			[&]<std::size_t... i>(std::index_sequence<i...>)
+			{
+				(write(open_field(data, keys[offset + i]), glz::get_member(value, glz::get<offset + i>(glz::to_tie(value))), opts), ...);
+			}(std::make_index_sequence<count>{});
 		}
 
 		template <typename T>
 		void write_members(auto& data, const T& value, const options& opts)
 		{
 			constexpr auto keys = glz::reflect<T>::keys;
+			constexpr std::size_t total = keys.size();
 
-			[&]<std::size_t... index>(std::index_sequence<index...>)
+			if constexpr (total <= chunk_size)
 			{
-				(write(data[std::string(keys[index])], glz::get_member(value, glz::get<index>(glz::to_tie(value))), opts), ...);
-			}(std::make_index_sequence<keys.size()>{});
+				[&]<std::size_t... index>(std::index_sequence<index...>)
+				{
+					(write(open_field(data, keys[index]), glz::get_member(value, glz::get<index>(glz::to_tie(value))), opts), ...);
+				}(std::make_index_sequence<total>{});
+			}
+			else
+			{
+				constexpr std::size_t chunks = (total + chunk_size - 1) / chunk_size;
+				[&]<std::size_t... chunk>(std::index_sequence<chunk...>)
+				{
+					(write_members_chunk<chunk * chunk_size, std::min(chunk_size, total - chunk * chunk_size)>(data, value, opts), ...);
+				}(std::make_index_sequence<chunks>{});
+			}
+		}
+
+		template <std::size_t offset, std::size_t count, typename T, typename Json>
+		__declspec(noinline) void read_members_chunk(const Json& data, T& value, zone_memory* mem, const options& opts)
+		{
+			constexpr auto keys = glz::reflect<T>::keys;
+
+			const auto read_member = [&](const std::string_view key, auto& member)
+			{
+				if (const auto* entry = find_field(data, key))
+				{
+					read(*entry, member, mem, opts);
+				}
+			};
+
+			[&]<std::size_t... i>(std::index_sequence<i...>)
+			{
+				(read_member(keys[offset + i], glz::get_member(value, glz::get<offset + i>(glz::to_tie(value)))), ...);
+			}(std::make_index_sequence<count>{});
 		}
 
 		template <typename T>
 		void read_members(const auto& data, T& value, zone_memory* mem, const options& opts)
 		{
 			constexpr auto keys = glz::reflect<T>::keys;
+			constexpr std::size_t total = keys.size();
 
-			const auto read_member = [&](const std::string_view key, auto& member)
+			if constexpr (total <= chunk_size)
 			{
-				const auto entry = data.find(key);
-				if (entry != data.end() && !entry->is_null())
+				const auto read_member = [&](const std::string_view key, auto& member)
 				{
-					read(*entry, member, mem, opts);
-				}
-			};
+					if (const auto* entry = find_field(data, key))
+					{
+						read(*entry, member, mem, opts);
+					}
+				};
 
-			[&]<std::size_t... index>(std::index_sequence<index...>)
+				[&]<std::size_t... index>(std::index_sequence<index...>)
+				{
+					(read_member(keys[index], glz::get_member(value, glz::get<index>(glz::to_tie(value)))), ...);
+				}(std::make_index_sequence<total>{});
+			}
+			else
 			{
-				(read_member(keys[index], glz::get_member(value, glz::get<index>(glz::to_tie(value)))), ...);
-			}(std::make_index_sequence<keys.size()>{});
+				constexpr std::size_t chunks = (total + chunk_size - 1) / chunk_size;
+				[&]<std::size_t... chunk>(std::index_sequence<chunk...>)
+				{
+					(read_members_chunk<chunk * chunk_size, std::min(chunk_size, total - chunk * chunk_size)>(data, value, mem, opts), ...);
+				}(std::make_index_sequence<chunks>{});
+			}
 		}
 
 		template <typename value_type, typename json_type>
 		value_type read_converted(const auto& data, value_type (*from_json)(json_type))
 		{
+			using decayed_type = std::remove_cvref_t<json_type>;
 			if constexpr (string_pointer<json_type>)
 			{
-				const auto string = data.template get<std::string>();
+				const auto string = read_std_string(data);
 				return from_json(string.data());
+			}
+			else if constexpr (std::is_same_v<decayed_type, std::string>)
+			{
+				return from_json(read_std_string(data));
+			}
+			else if constexpr (std::is_arithmetic_v<decayed_type> || std::is_enum_v<decayed_type>)
+			{
+				decayed_type temp{};
+				read(data, temp, nullptr, {});
+				return from_json(temp);
 			}
 			else
 			{
-				return from_json(data.template get<std::remove_cvref_t<json_type>>());
+				return from_json(data.template get<decayed_type>());
 			}
 		}
 
@@ -279,34 +408,35 @@ namespace zonetool::json_reflect
 		{
 			values = nullptr;
 			count = 0;
-			if (!data.is_array() || data.empty())
+			const auto size = array_size(data);
+			if (size == 0)
 			{
 				return;
 			}
 
-			auto* elements = mem->allocate<std::remove_const_t<T>>(data.size());
-			for (auto i = 0u; i < data.size(); i++)
+			auto* elements = mem->allocate<std::remove_const_t<T>>(size);
+			for (std::size_t i = 0; i < size; i++)
 			{
-				if (!data[i].is_null())
+				if (const auto* entry = find_element(data, i))
 				{
-					read_element(data[i], elements[i]);
+					read_element(*entry, elements[i]);
 				}
 			}
 
 			values = elements;
-			count = static_cast<count_type>(data.size());
+			count = static_cast<count_type>(size);
 		}
 
 		template <typename T>
 		void read_fixed_elements(const auto& data, T*& values, const std::size_t count, zone_memory* mem, const auto& read_element)
 		{
 			auto* elements = mem->allocate<std::remove_const_t<T>>(count);
-			const auto read_count = data.is_array() ? std::min(data.size(), count) : 0;
-			for (auto i = 0u; i < read_count; i++)
+			const auto read_count = std::min(array_size(data), count);
+			for (std::size_t i = 0; i < read_count; i++)
 			{
-				if (!data[i].is_null())
+				if (const auto* entry = find_element(data, i))
 				{
-					read_element(data[i], elements[i]);
+					read_element(*entry, elements[i]);
 				}
 			}
 
@@ -359,7 +489,7 @@ namespace zonetool::json_reflect
 		{
 			constexpr auto& field = glz::get<index>(fields);
 			using field_type = std::remove_cvref_t<decltype(field)>;
-			auto& entry = data[std::string(field_key<fields, index>())];
+			auto& entry = open_field(data, field_key<fields, index>());
 
 			if constexpr (counted_entry<field_type>)
 			{
@@ -370,9 +500,9 @@ namespace zonetool::json_reflect
 				}
 
 				const auto count = element_count(field, value);
-				for (auto i = 0u; i < count; i++)
+				for (std::size_t i = 0; i < count; i++)
 				{
-					write_value<fields, index>(entry[i], values[i], opts);
+					write_value<fields, index>(open_element(entry, i), values[i], opts);
 				}
 			}
 			else if constexpr (group_entry<field_type>)
@@ -412,8 +542,8 @@ namespace zonetool::json_reflect
 		{
 			constexpr auto& field = glz::get<index>(fields);
 			using field_type = std::remove_cvref_t<decltype(field)>;
-			const auto entry = data.find(field_key<fields, index>());
-			if (entry == data.end() || entry->is_null())
+			const auto* entry = find_field(data, field_key<fields, index>());
+			if (!entry)
 			{
 				return;
 			}
@@ -465,6 +595,24 @@ namespace zonetool::json_reflect
 				read(*entry, value.*field_member<fields, index>(), mem, opts);
 			}
 		}
+
+		template <const auto& fields, std::size_t offset, std::size_t count, typename T, typename Json>
+		__declspec(noinline) void write_field_chunk(Json& data, const T& value, const options& opts)
+		{
+			[&]<std::size_t... i>(std::index_sequence<i...>)
+			{
+				(write_field<fields, offset + i>(data, value, opts), ...);
+			}(std::make_index_sequence<count>{});
+		}
+
+		template <const auto& fields, std::size_t offset, std::size_t count, typename T, typename Json>
+		__declspec(noinline) void read_field_chunk(const Json& data, T& value, zone_memory* mem, const options& opts)
+		{
+			[&]<std::size_t... i>(std::index_sequence<i...>)
+			{
+				(read_field<fields, offset + i>(data, value, mem, opts), ...);
+			}(std::make_index_sequence<count>{});
+		}
 	}
 
 	template <typename T>
@@ -472,57 +620,68 @@ namespace zonetool::json_reflect
 	{
 		if constexpr (string_pointer<T>)
 		{
-			if (value)
-			{
-				data = value;
-			}
-			else if (opts.strings == null_string::empty)
-			{
-				data = "";
-			}
-			else
-			{
-				data = nullptr;
-			}
+			detail::write_string(data, value, opts.strings);
 		}
 		else if constexpr (std::is_same_v<T, std::string>)
 		{
-			data = value;
+			detail::write_std_string(data, value);
 		}
 		else if constexpr (asset_reference<T>)
 		{
-			if (value)
-			{
-				data = value->name;
-			}
-			else if (opts.assets == null_string::empty)
-			{
-				data = "";
-			}
-			else
-			{
-				data = nullptr;
-			}
+			detail::write_string(data, value ? value->name : nullptr, opts.assets);
 		}
 		else if constexpr (std::is_array_v<T> && std::is_same_v<std::remove_extent_t<T>, char>)
 		{
-			data = std::string(value, strnlen(value, std::extent_v<T>));
+			detail::write_char_array(data, value, std::extent_v<T>);
 		}
 		else if constexpr (std::is_array_v<T>)
 		{
-			for (auto i = 0u; i < std::extent_v<T>; i++)
+			for (std::size_t i = 0; i < std::extent_v<T>; i++)
 			{
-				write(data[i], value[i], opts);
+				write(detail::open_element(data, i), value[i], opts);
 			}
 		}
 		else if constexpr (auto_reflected<T>)
 		{
 			detail::write_members(data, value, opts);
 		}
+		else if constexpr (std::is_same_v<T, bool>)
+		{
+			detail::write_bool(data, value);
+		}
+		else if constexpr (std::is_same_v<T, float>)
+		{
+			detail::write_f32(data, value);
+		}
+		else if constexpr (std::is_floating_point_v<T>)
+		{
+			detail::write_f64(data, static_cast<double>(value));
+		}
+		else if constexpr (std::is_enum_v<T>)
+		{
+			if constexpr (std::is_signed_v<std::underlying_type_t<T>>)
+			{
+				detail::write_i64(data, static_cast<std::int64_t>(value));
+			}
+			else
+			{
+				detail::write_u64(data, static_cast<std::uint64_t>(value));
+			}
+		}
+		else if constexpr (std::is_integral_v<T>)
+		{
+			if constexpr (std::is_signed_v<T>)
+			{
+				detail::write_i64(data, static_cast<std::int64_t>(value));
+			}
+			else
+			{
+				detail::write_u64(data, static_cast<std::uint64_t>(value));
+			}
+		}
 		else
 		{
 			static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T>, "type has no JSON mapping, use a field list or handle it by hand");
-			data = value;
 		}
 	}
 
@@ -531,19 +690,11 @@ namespace zonetool::json_reflect
 	{
 		if constexpr (string_pointer<T>)
 		{
-			const auto string = data.template get<std::string>();
-			if (string.empty() && opts.strings == null_string::empty)
-			{
-				value = nullptr;
-			}
-			else
-			{
-				value = mem->duplicate_string(string);
-			}
+			detail::read_string(data, value, mem, opts.strings);
 		}
 		else if constexpr (asset_reference<T>)
 		{
-			const auto name = data.template get<std::string>();
+			const auto name = detail::read_std_string(data);
 			if (name.empty())
 			{
 				value = nullptr;
@@ -557,19 +708,16 @@ namespace zonetool::json_reflect
 		}
 		else if constexpr (std::is_array_v<T> && std::is_same_v<std::remove_extent_t<T>, char>)
 		{
-			const auto string = data.template get<std::string>();
-			const auto length = std::min(string.size(), std::extent_v<T> - 1);
-			std::memcpy(value, string.data(), length);
-			value[length] = 0;
+			detail::read_char_array(data, value, std::extent_v<T>);
 		}
 		else if constexpr (std::is_array_v<T>)
 		{
-			const auto count = std::min(data.size(), std::extent_v<T>);
-			for (auto i = 0u; i < count; i++)
+			const auto count = std::min(detail::element_size(data), std::extent_v<T>);
+			for (std::size_t i = 0; i < count; i++)
 			{
-				if (!data[i].is_null())
+				if (const auto* entry = detail::find_element(data, i))
 				{
-					read(data[i], value[i], mem, opts);
+					read(*entry, value[i], mem, opts);
 				}
 			}
 		}
@@ -577,46 +725,115 @@ namespace zonetool::json_reflect
 		{
 			detail::read_members(data, value, mem, opts);
 		}
+		else if constexpr (std::is_same_v<T, bool>)
+		{
+			detail::read_bool(data, value);
+		}
+		else if constexpr (std::is_same_v<T, float>)
+		{
+			detail::read_f32(data, value);
+		}
+		else if constexpr (std::is_floating_point_v<T>)
+		{
+			double temp{};
+			detail::read_f64(data, temp);
+			value = static_cast<T>(temp);
+		}
+		else if constexpr (std::is_enum_v<T>)
+		{
+			if constexpr (std::is_signed_v<std::underlying_type_t<T>>)
+			{
+				std::int64_t temp{};
+				detail::read_i64(data, temp);
+				value = static_cast<T>(temp);
+			}
+			else
+			{
+				std::uint64_t temp{};
+				detail::read_u64(data, temp);
+				value = static_cast<T>(temp);
+			}
+		}
+		else if constexpr (std::is_integral_v<T>)
+		{
+			if constexpr (std::is_signed_v<T>)
+			{
+				std::int64_t temp{};
+				detail::read_i64(data, temp);
+				value = static_cast<T>(temp);
+			}
+			else
+			{
+				std::uint64_t temp{};
+				detail::read_u64(data, temp);
+				value = static_cast<T>(temp);
+			}
+		}
 		else
 		{
 			static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T>, "type has no JSON mapping, use a field list or handle it by hand");
-			data.get_to(value);
 		}
 	}
 
 	template <const auto& fields, typename T>
 	void write(auto& data, const T& value, const options& opts)
 	{
-		[&]<std::size_t... index>(std::index_sequence<index...>)
+		constexpr std::size_t total = glz::tuple_size_v<std::remove_cvref_t<decltype(fields)>>;
+		if constexpr (total <= detail::chunk_size)
 		{
-			(detail::write_field<fields, index>(data, value, opts), ...);
-		}(detail::field_indices<fields>());
+			[&]<std::size_t... index>(std::index_sequence<index...>)
+			{
+				(detail::write_field<fields, index>(data, value, opts), ...);
+			}(std::make_index_sequence<total>{});
+		}
+		else
+		{
+			constexpr std::size_t chunks = (total + detail::chunk_size - 1) / detail::chunk_size;
+			[&]<std::size_t... chunk>(std::index_sequence<chunk...>)
+			{
+				(detail::write_field_chunk<fields, chunk * detail::chunk_size,
+					std::min(detail::chunk_size, total - chunk * detail::chunk_size)>(data, value, opts), ...);
+			}(std::make_index_sequence<chunks>{});
+		}
 	}
 
 	template <const auto& fields, typename T>
 	void read(const auto& data, T& value, zone_memory* mem, const options& opts)
 	{
-		[&]<std::size_t... index>(std::index_sequence<index...>)
+		constexpr std::size_t total = glz::tuple_size_v<std::remove_cvref_t<decltype(fields)>>;
+		if constexpr (total <= detail::chunk_size)
 		{
-			(detail::read_field<fields, index>(data, value, mem, opts), ...);
-		}(detail::field_indices<fields>());
+			[&]<std::size_t... index>(std::index_sequence<index...>)
+			{
+				(detail::read_field<fields, index>(data, value, mem, opts), ...);
+			}(std::make_index_sequence<total>{});
+		}
+		else
+		{
+			constexpr std::size_t chunks = (total + detail::chunk_size - 1) / detail::chunk_size;
+			[&]<std::size_t... chunk>(std::index_sequence<chunk...>)
+			{
+				(detail::read_field_chunk<fields, chunk * detail::chunk_size,
+					std::min(detail::chunk_size, total - chunk * detail::chunk_size)>(data, value, mem, opts), ...);
+			}(std::make_index_sequence<chunks>{});
+		}
 	}
 
 	template <typename T>
 	void write_array(auto& data, const T* values, const std::size_t count, const options& opts)
 	{
-		for (auto i = 0u; i < count; i++)
+		for (std::size_t i = 0; i < count; i++)
 		{
-			write(data[i], values[i], opts);
+			write(detail::open_element(data, i), values[i], opts);
 		}
 	}
 
 	template <const auto& fields, typename T>
 	void write_array(auto& data, const T* values, const std::size_t count, const options& opts)
 	{
-		for (auto i = 0u; i < count; i++)
+		for (std::size_t i = 0; i < count; i++)
 		{
-			write<fields>(data[i], values[i], opts);
+			write<fields>(detail::open_element(data, i), values[i], opts);
 		}
 	}
 

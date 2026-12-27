@@ -6,21 +6,6 @@ namespace zonetool::t10
 	namespace
 	{
 		template <typename Walk>
-		void walk_search_node(Walk& walk, tacpoint_search_node_t& node)
-		{
-			if (const auto children = walk.array(node.m_ChildNodes, 4, 7))
-			{
-				for (auto i = 0; i < 4; i++)
-				{
-					if (const auto child = walk.array(children[i], 1, 7))
-					{
-						walk_search_node(walk, *child);
-					}
-				}
-			}
-		}
-
-		template <typename Walk>
 		void walk_vis_rows(Walk& walk, TacVisGraphRow*& field, const unsigned int count)
 		{
 			const auto rows = walk.array(field, count, 7);
@@ -31,11 +16,11 @@ namespace zonetool::t10
 
 			for (auto i = 0u; i < count; i++)
 			{
-				if (const auto entries = walk.array(rows[i].entries, rows[i].entryCount, 7))
+				if (const auto chunks = walk.array(rows[i].chunks, rows[i].chunkCount, 7))
 				{
-					for (auto j = 0; j < rows[i].entryCount; j++)
+					for (auto j = 0; j < rows[i].chunkCount; j++)
 					{
-						walk.array(entries[j].m_Vis, ((entries[j].m_End - entries[j].m_Start) >> 3) + 1, 0);
+						walk.array(chunks[j].m_Vis, ((chunks[j].m_End - chunks[j].m_Start) >> 3) + 1, 0);
 					}
 				}
 			}
@@ -45,37 +30,40 @@ namespace zonetool::t10
 		void walk_graph(Walk& walk, TacticalGraph& graph)
 		{
 			walk.array(graph.m_Points, graph.m_NumPoints, 3);
-			walk_vis_rows(walk, graph.m_VisGraph, graph.unknownCount);
-			if (const auto sets = walk.array(graph.visGraphSets, graph.visGraphSetCount, 7))
+			if (const auto vis = walk.keyed(graph.m_VisGraph, 1, 7))
 			{
-				for (auto i = 0u; i < graph.visGraphSetCount; i++)
+				walk_vis_rows(walk, vis->rows, vis->rowCount);
+				if (const auto sets = walk.array(vis->sets, vis->setCount, 7))
 				{
-					walk_vis_rows(walk, sets[i].rows, sets[i].rowCount);
+					for (auto i = 0u; i < vis->setCount; i++)
+					{
+						walk_vis_rows(walk, sets[i].rows, sets[i].rowCount);
+					}
 				}
 			}
 
-			walk.array(graph.unknown30, graph.unknownCount, 3);
-			walk.array(graph.unknown40, graph.unknown40Size, 0);
-			walk.array(graph.unknown48, (graph.unknownCount + 7) >> 3, 0);
-			walk.array(graph.unknown50, graph.unknownCount, 3);
-			walk.array(graph.unknown60, graph.unknown60Count, 3);
-			walk.array(graph.unknown68, graph.unknownCount, 3);
-			walk_search_node(walk, graph.m_SearchRoot);
-			if (const auto unknown = walk.array(graph.unknown98, 1, 7))
+			if (const auto vis = walk.keyed(graph.m_VisGraphCompressed, 1, 7))
 			{
-				walk.array(unknown->values, unknown->valueCount, 3);
+				walk.array(vis->unknown8, vis->rowCount, 3);
+				walk.array(vis->unknown18, vis->unknown18Size, 0);
+				walk.array(vis->unknown20, (vis->rowCount + 7) >> 3, 0);
+				walk.array(vis->unknown28, vis->rowCount, 3);
+				walk.array(vis->unknown38, vis->unknown38Count, 3);
+				walk.array(vis->unknown40, vis->rowCount, 3);
 			}
-			walk.script_string(graph.unknownA0);
-			walk.array(graph.unknownB8, graph.unknownB0Size, 0);
-			if (const auto lists = walk.array(graph.unknownC8, graph.unknownC0Count, 7))
+
+			walk.array(graph.m_SearchNodes, graph.m_NumSearchNodes, 3);
+			walk.script_string(graph.name);
+			walk.array(graph.unknown40, graph.unknown40Size, 0);
+			if (const auto lists = walk.array(graph.m_ExposureLists, graph.m_NumExposureLists, 7))
 			{
-				for (auto i = 0u; i < graph.unknownC0Count; i++)
+				for (auto i = 0u; i < graph.m_NumExposureLists; i++)
 				{
-					if (const auto entries = walk.array(lists[i].entries, lists[i].entryCount, 7))
+					if (const auto chunks = walk.array(lists[i].chunks, lists[i].chunkCount, 7))
 					{
-						for (auto j = 0u; j < lists[i].entryCount; j++)
+						for (auto j = 0u; j < lists[i].chunkCount; j++)
 						{
-							walk.array(entries[j].data, (entries[j].end - entries[j].start + 1) * 0x18, 0);
+							walk.array(chunks[j].data, chunks[j].end - chunks[j].start + 1, 0);
 						}
 					}
 				}
@@ -127,8 +115,7 @@ namespace zonetool::t10
 			}
 		}
 
-		walk.array(asset.unknown18, asset.unknown18Count, 1);
-		walk.script_strings(asset.unknown28, asset.unknown28Count);
+		walk.script_strings(asset.unknown18, asset.unknown18Count);
 	}
 
 	template class walked_asset<tactical_graph, TacticalGraphData, ASSET_TYPE_TACGRAPH>;

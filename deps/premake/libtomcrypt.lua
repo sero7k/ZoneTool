@@ -16,7 +16,6 @@ function libtomcrypt.includes()
 	}
 
 	defines {
-		"LTC_NO_FAST",
 		"LTC_NO_PROTOTYPES",
 		"LTC_NO_RSA_BLINDING",
 	}
@@ -27,7 +26,7 @@ function libtomcrypt.project()
 		language "C"
 
 		libtomcrypt.includes()
-		libtommath.import()
+		libtommath.includes()
 
 		files {
 			path.join(libtomcrypt.source, "src/**.c"),

@@ -19,6 +19,8 @@ namespace zonetool::iw8::converter::iw7::xmodel
 	};
 
 	bool is_supported(const XModel* asset);
+	float get_mean_vertex_alpha(const Material* material);
+	unsigned char get_material_skin_index(const XModel* asset, unsigned char index);
 	bool dump(XModel* asset);
 	bool dump_with_parts(XModel* asset, const std::vector<XModel*>& parts);
 }

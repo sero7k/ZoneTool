@@ -2,8 +2,7 @@
 
 #include "../include.hpp"
 #include "gfximage.hpp"
-
-#include <iw9/xpak.hpp>
+#include "streamed_data.hpp"
 
 #include <formats/xpak.hpp>
 
@@ -223,7 +222,7 @@ namespace zonetool::iw9::converter::jup::gfximage
 					return {};
 				}
 
-				auto part = stream.key ? zonetool::iw9::xpak::read(stream.key) : get_fallback_slice(image, format);
+				auto part = stream.key ? streamed_data::read(stream.key) : get_fallback_slice(image, format);
 				if (!part)
 				{
 					if (!i)
@@ -259,21 +258,7 @@ namespace zonetool::iw9::converter::jup::gfximage
 		std::optional<std::string> read_part(const GfxImage* image, const DXGI_FORMAT format, const std::uint32_t index)
 		{
 			const auto key = image->streams[index].key;
-			return key ? zonetool::iw9::xpak::read(key) : get_fallback_slice(image, format);
-		}
-
-		void dump_part(const std::uint64_t key, const std::string& data)
-		{
-			const auto path = filesystem::get_dump_path() + zonetool::xpak::get_entry_name(key);
-			if (std::filesystem::exists(path) && std::filesystem::file_size(path) == data.size())
-			{
-				return;
-			}
-
-			if (!utils::io::write_file(path, data))
-			{
-				ZONETOOL_WARNING("Cannot write \"%s\"", path.data());
-			}
+			return key ? streamed_data::read(key) : get_fallback_slice(image, format);
 		}
 
 		zonetool::jup::GfxImageStreamData* convert_streams(const GfxImage* image, const DXGI_FORMAT format, utils::memory::allocator& allocator)
@@ -306,7 +291,7 @@ namespace zonetool::iw9::converter::jup::gfximage
 
 			for (auto i = 0u; i < parts.size(); i++)
 			{
-				dump_part(streams[i].key, parts[i]);
+				streamed_data::dump(streams[i].key, parts[i]);
 			}
 
 			return streams;

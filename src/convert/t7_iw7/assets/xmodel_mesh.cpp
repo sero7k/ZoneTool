@@ -5,11 +5,13 @@
 #include "xmodel.hpp"
 
 #include <iw7/assets/xsurface.hpp>
+#include <io/output_cache.hpp>
 
 #include <t7/xpak.hpp>
 #include "../model_offset.hpp"
 
 #include <DirectXPackedVector.h>
+#include <immintrin.h>
 
 namespace zonetool::t7
 {
@@ -75,6 +77,24 @@ namespace zonetool::t7
 					}
 				}
 
+				inline float half_to_float(const std::uint16_t h) noexcept
+				{
+#ifdef __AVX2__
+					return _mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(static_cast<int>(h))));
+#else
+					return DirectX::PackedVector::XMConvertHalfToFloat(h);
+#endif
+				}
+
+				inline std::uint16_t float_to_half(const float f) noexcept
+				{
+#ifdef __AVX2__
+					return static_cast<std::uint16_t>(_mm_cvtsi128_si32(_mm_cvtps_ph(_mm_set_ss(f), _MM_FROUND_TO_NEAREST_INT)));
+#else
+					return DirectX::PackedVector::XMConvertFloatToHalf(f);
+#endif
+				}
+
 				std::uint32_t texcoord(const GfxStreamVertex& vertex, const surface_transform& transform)
 				{
 					std::uint32_t packed;
@@ -83,13 +103,12 @@ namespace zonetool::t7
 					{
 						return packed;
 					}
-					const auto u = (DirectX::PackedVector::XMConvertHalfToFloat(vertex.UVUPosition) - transform.origin[0]) / transform.span[0];
-					const auto v = (DirectX::PackedVector::XMConvertHalfToFloat(vertex.UVVPosition) - transform.origin[1]) / transform.span[1];
-					return DirectX::PackedVector::XMConvertFloatToHalf(u)
-						| (static_cast<std::uint32_t>(DirectX::PackedVector::XMConvertFloatToHalf(v)) << 16);
+					const auto u = (half_to_float(vertex.UVUPosition) - transform.origin[0]) / transform.span[0];
+					const auto v = (half_to_float(vertex.UVVPosition) - transform.origin[1]) / transform.span[1];
+					return float_to_half(u) | (static_cast<std::uint32_t>(float_to_half(v)) << 16);
 				}
 
-				const byte* mesh_data(XModelMesh* asset, std::vector<std::uint8_t>& streamed)
+				const byte* mesh_data(XModelMesh* asset, xpak::shared_data& streamed)
 				{
 					if (!asset->shared || !asset->shared->dataSize)
 					{
@@ -99,13 +118,13 @@ namespace zonetool::t7
 					{
 						return asset->shared->data;
 					}
-					streamed = xpak::read(asset->xpakEntry.key, asset->shared->dataSize);
-					if (streamed.empty())
+					streamed = xpak::read_shared(asset->xpakEntry.key, asset->shared->dataSize);
+					if (streamed->empty())
 					{
 						return nullptr;
 					}
-					assert(static_cast<uint32_t>(streamed.size()) == asset->shared->dataSize);
-					return streamed.data();
+					assert(static_cast<uint32_t>(streamed->size()) == asset->shared->dataSize);
+					return streamed->data();
 				}
 
 				struct written_copy
@@ -193,11 +212,25 @@ namespace zonetool::t7
 					return out;
 				}
 
-				void set_part_bit(int (&bits)[8], const std::uint16_t bone, const char* mesh)
+				struct part_bit_overflow
+				{
+					std::uint32_t count = 0;
+					std::uint16_t min_bone = 0xFFFF;
+					std::uint16_t max_bone = 0;
+
+					void record(const std::uint16_t bone)
+					{
+						this->count++;
+						this->min_bone = std::min(this->min_bone, bone);
+						this->max_bone = std::max(this->max_bone, bone);
+					}
+				};
+
+				void set_part_bit(int (&bits)[8], const std::uint16_t bone, part_bit_overflow& overflow)
 				{
 					if (bone >= 256)
 					{
-						ZONETOOL_WARNING("mesh \"%s\": bone %u is past IW7's part bits (256 bones)", mesh, bone);
+						overflow.record(bone);
 						return;
 					}
 					bits[bone >> 5] |= static_cast<int>(0x80000000u >> (bone & 31));
@@ -206,6 +239,7 @@ namespace zonetool::t7
 				void surface_part_bits(const XSurface* surf, const byte* data, const bone_map& bones, int (&bits)[8], const char* mesh) // part bits are the bones the vertices use; BO3's can lack used bones
 				{
 					std::memset(bits, 0, sizeof(bits));
+					part_bit_overflow overflow{};
 					auto any = false;
 					if ((surf->flags & XSURFACE_FLAG_SKINNED) != 0 && surf->shared && surf->shared->dataSize && data)
 					{
@@ -216,26 +250,36 @@ namespace zonetool::t7
 							const auto v = remapped(bones_of(weights[j]), bones);
 							for (auto k = 0u; k < v.count; k++)
 							{
-								set_part_bit(bits, v.bone[k], mesh);
+								set_part_bit(bits, v.bone[k], overflow);
 								any = true;
 							}
 						}
 					}
 					for (auto j = 0; j < surf->vertListCount; j++)
 					{
-						set_part_bit(bits, bones(static_cast<std::uint16_t>(surf->vertList[j].boneOffset)), mesh);
+						set_part_bit(bits, bones(static_cast<std::uint16_t>(surf->vertList[j].boneOffset)), overflow);
 						any = true;
 					}
 					if (any)
 					{
+						if (overflow.count)
+						{
+							ZONETOOL_WARNING("mesh \"%s\": %u bone ref(s) past IW7's part bits (256 bones, range %u..%u)",
+								mesh, overflow.count, overflow.min_bone, overflow.max_bone);
+						}
 						return;
 					}
 					for (auto b = 0u; b < std::size(surf->partBits) * 32; b++)
 					{
 						if (static_cast<std::uint32_t>(surf->partBits[b >> 5]) & (0x80000000u >> (b & 31)))
 						{
-							set_part_bit(bits, bones(static_cast<std::uint16_t>(b)), mesh);
+							set_part_bit(bits, bones(static_cast<std::uint16_t>(b)), overflow);
 						}
+					}
+					if (overflow.count)
+					{
+						ZONETOOL_WARNING("mesh \"%s\": %u bone ref(s) past IW7's part bits (256 bones, range %u..%u)",
+							mesh, overflow.count, overflow.min_bone, overflow.max_bone);
 					}
 				}
 			}
@@ -303,16 +347,16 @@ namespace zonetool::t7
 					}
 					else
 					{
-						auto xpak_data = xpak::read(asset->xpakEntry.key, asset->shared->dataSize);
-						if (xpak_data.empty())
+						const auto xpak_data = xpak::read_shared(asset->xpakEntry.key, asset->shared->dataSize);
+						if (xpak_data->empty())
 						{
 							ZONETOOL_ERROR("error getting xmodelmesh data from xpak for \"%s\"\n", asset->name);
 							return nullptr;
 						}
 
-						assert(static_cast<uint32_t>(xpak_data.size()) == asset->shared->dataSize);
+						assert(static_cast<uint32_t>(xpak_data->size()) == asset->shared->dataSize);
 						data = allocator.allocate_array<byte>(asset->shared->dataSize);
-						memcpy(data, xpak_data.data(), asset->shared->dataSize);
+						memcpy(data, xpak_data->data(), asset->shared->dataSize);
 					}
 				}
 				
@@ -342,6 +386,7 @@ namespace zonetool::t7
 
 						new_surf->verts0.packedVerts0 = allocator.allocate_array<zonetool::iw7::GfxPackedVertex>(new_surf->vertCount);
 
+						const auto transform = transforms.empty() ? surface_transform{} : transforms[i];
 						for (auto j = 0; j < new_surf->vertCount; j++)
 						{
 							new_surf->verts0.packedVerts0[j].xyz[0] = positions[j][0];
@@ -353,11 +398,10 @@ namespace zonetool::t7
 								model_offset::apply_point(offset, new_surf->verts0.packedVerts0[j].xyz);
 							}
 
-							const auto& transform = transforms.empty() ? surface_transform{} : transforms[i];
 							new_surf->verts0.packedVerts0[j].color.array[0] = transform.white_rgb ? 255 : verts[j].Color[0];
 							new_surf->verts0.packedVerts0[j].color.array[1] = transform.white_rgb ? 255 : verts[j].Color[1];
 							new_surf->verts0.packedVerts0[j].color.array[2] = transform.white_rgb ? 255 : verts[j].Color[2];
-							new_surf->verts0.packedVerts0[j].color.array[3] = verts[j].Color[3];
+							new_surf->verts0.packedVerts0[j].color.array[3] = transform.alpha(verts[j].Color[3]);
 
 							new_surf->verts0.packedVerts0[j].texCoord.packed = texcoord(verts[j], transform);
 
@@ -431,7 +475,7 @@ namespace zonetool::t7
 			std::array<int, 8> part_bits(XModelMesh* asset, const bone_map& bones)
 			{
 				std::array<int, 8> out{};
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				for (auto i = 0; i < asset->numSurfs; i++)
 				{
@@ -447,7 +491,7 @@ namespace zonetool::t7
 
 			void for_each_vertex(XModelMesh* asset, const std::function<void(const float* xyz, const vertex_bones& bones)>& fn)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -490,7 +534,7 @@ namespace zonetool::t7
 
 			bool rigid_with_data(XModelMesh* asset)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				if (!asset || !mesh_data(asset, streamed))
 				{
 					return false;
@@ -506,9 +550,17 @@ namespace zonetool::t7
 				return true;
 			}
 
+			bool skinned(const XModelMesh* asset)
+			{
+				return std::any_of(asset->surfs, asset->surfs + asset->numSurfs, [](const XSurface& surf)
+				{
+					return (surf.flags & XSURFACE_FLAG_SKINNED) != 0;
+				});
+			}
+
 			void model_space_vertices(XModelMesh* asset, std::vector<std::array<float, 6>>& out)
 			{
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = asset ? mesh_data(asset, streamed) : nullptr;
 				if (!data)
 				{
@@ -553,7 +605,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -606,8 +658,8 @@ namespace zonetool::t7
 						v.xyz[c] = origin[c] + scale * (p[0] * axis[0][c] + p[1] * axis[1][c] + p[2] * axis[2][c]);
 					}
 					std::memcpy(v.color.array, stream[j].Color, 4);
-					v.texCoord[0] = DirectX::PackedVector::XMConvertHalfToFloat(stream[j].UVUPosition);
-					v.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(stream[j].UVVPosition);
+					v.texCoord[0] = half_to_float(stream[j].UVUPosition);
+					v.texCoord[1] = half_to_float(stream[j].UVVPosition);
 
 					float n[3], t[3], wn[3], wt[3];
 					t7_unpack_unit(static_cast<std::uint32_t>(stream[j].VertexNormal), n);
@@ -632,6 +684,26 @@ namespace zonetool::t7
 				return true;
 			}
 
+			std::vector<float> placed_triangles(XModelMesh* asset, const unsigned int surface, const float* origin, const float (*axis)[3],
+				const float scale)
+			{
+				std::vector<float> out;
+				const auto count = static_cast<unsigned int>(asset->surfs[surface].triCount);
+				for (auto first = 0u; first < count; first += 4096)
+				{
+					std::vector<zonetool::iw7::GfxWorldVertex> verts;
+					std::vector<unsigned short> indices;
+					if (append_placed_world(asset, surface, first, std::min(4096u, count - first), origin, axis, scale, verts, indices, 0xFFFF))
+					{
+						for (const auto index : indices)
+						{
+							out.insert(out.end(), verts[index].xyz, verts[index].xyz + 3);
+						}
+					}
+				}
+				return out;
+			}
+
 			bool append_placed(XModelMesh* asset, const unsigned int surface, const surface_transform& transform, const float* origin,
 				const float (*axis)[3], const float scale, const float* center, std::vector<zonetool::iw7::GfxPackedVertex>& verts,
 				std::vector<zonetool::iw7::Face>& faces, const float visibility)
@@ -646,7 +718,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -683,7 +755,7 @@ namespace zonetool::t7
 					v.color.array[0] = transform.white_rgb ? 255 : stream[j].Color[0];
 					v.color.array[1] = transform.white_rgb ? 255 : stream[j].Color[1];
 					v.color.array[2] = transform.white_rgb ? 255 : stream[j].Color[2];
-					v.color.array[3] = stream[j].Color[3];
+					v.color.array[3] = transform.alpha(stream[j].Color[3]);
 					v.texCoord.packed = texcoord(stream[j], transform);
 
 					float n[3], t[3], wn[3], wt[3];
@@ -722,7 +794,7 @@ namespace zonetool::t7
 				{
 					return false;
 				}
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -807,7 +879,7 @@ namespace zonetool::t7
 					v.color.array[0] = transform.white_rgb ? 255 : stream[j].Color[0];
 					v.color.array[1] = transform.white_rgb ? 255 : stream[j].Color[1];
 					v.color.array[2] = transform.white_rgb ? 255 : stream[j].Color[2];
-					v.color.array[3] = stream[j].Color[3];
+					v.color.array[3] = transform.alpha(stream[j].Color[3]);
 					v.texCoord.packed = texcoord(stream[j], transform);
 
 					float n[3], t[3], sn[3], st[3], wn[3], wt[3];
@@ -844,7 +916,7 @@ namespace zonetool::t7
 			std::vector<world_material::surface_usage> surface_usage(XModelMesh* asset)
 			{
 				std::vector<world_material::surface_usage> out(asset->numSurfs);
-				std::vector<std::uint8_t> streamed;
+				xpak::shared_data streamed;
 				const auto* data = mesh_data(asset, streamed);
 				if (!data)
 				{
@@ -861,8 +933,7 @@ namespace zonetool::t7
 						+ surf->baseVertOffset * sizeof(GfxStreamVertex));
 					for (auto j = 0; j < surf->vertCount; j++)
 					{
-						out[i].uv.add(DirectX::PackedVector::XMConvertHalfToFloat(verts[j].UVUPosition),
-							DirectX::PackedVector::XMConvertHalfToFloat(verts[j].UVVPosition));
+						out[i].uv.add(half_to_float(verts[j].UVUPosition), half_to_float(verts[j].UVVPosition));
 						out[i].colour.add(verts[j].Color);
 					}
 				}
@@ -882,6 +953,54 @@ namespace zonetool::t7
 
 				const auto base = xmodel::iw7_name(asset->name);
 				const std::string name = copies.empty() ? base : utils::string::va("%s_uv%zu", base.data(), copies.size());
+
+				const bool cacheable = !static_model_clusters::has_probe_simplex(asset);
+				const auto out_path = std::filesystem::path(filesystem::get_dump_path()) / "xsurface" / (name + ".xsb");
+				std::uint64_t fp = 0;
+				if (cacheable)
+				{
+					fingerprint f;
+					f.add_value(cache_revision::t7_iw7_xsurface)
+						.add(name)
+						.add_value(asset->numSurfs)
+						.add_value(asset->xpakEntry.key);
+					if (asset->shared)
+					{
+						f.add_value(asset->shared->flags).add_value(asset->shared->dataSize);
+						if ((asset->shared->flags & 0x1) == 0 && asset->shared->data && asset->shared->dataSize)
+						{
+							f.add(std::string_view(reinterpret_cast<const char*>(asset->shared->data), asset->shared->dataSize));
+						}
+					}
+					const auto& offset = model_offset::get(asset->name ? asset->name : "");
+					f.add_value(offset.valid);
+					if (offset.valid)
+					{
+						f.add_value(offset.rot).add_value(offset.trans);
+					}
+					f.add_value(transforms.size());
+					for (const auto& tr : transforms)
+					{
+						f.add_value(tr.origin).add_value(tr.span).add_value(tr.white_rgb)
+							.add_value(tr.vertex_alpha_map.has_value());
+						if (tr.vertex_alpha_map)
+						{
+							f.add_value(*tr.vertex_alpha_map);
+						}
+					}
+					f.add_value(bones.to_iw7.size());
+					for (const auto b : bones.to_iw7)
+					{
+						f.add_value(b);
+					}
+					fp = f.value();
+					if (is_dump_current(out_path, fp))
+					{
+						copies.push_back({ transforms, bones, name });
+						return name;
+					}
+				}
+
 				utils::memory::allocator allocator;
 				const auto converted_asset = convert(asset, allocator, transforms, bones);
 				if (!converted_asset)
@@ -890,8 +1009,26 @@ namespace zonetool::t7
 				}
 				converted_asset->name = allocator.duplicate_string(name);
 				zonetool::iw7::xsurface::dump(converted_asset);
+				if (cacheable)
+				{
+					update_dump_cache(out_path, fp);
+				}
 				copies.push_back({ transforms, bones, name });
 				return name;
+			}
+
+			void add_stream_keys(const XModelMesh* asset, std::vector<std::uint64_t>& keys)
+			{
+				if (asset->shared && asset->shared->dataSize && (asset->shared->flags & 0x1) != 0)
+				{
+					keys.push_back(asset->xpakEntry.key);
+				}
+			}
+
+			void clear()
+			{
+				pending.clear();
+				written.clear();
 			}
 
 			void dump_remaining()
@@ -904,8 +1041,6 @@ namespace zonetool::t7
 						dump(&mesh, {});
 					}
 				}
-				pending.clear();
-				written.clear();
 			}
 		}
 	}

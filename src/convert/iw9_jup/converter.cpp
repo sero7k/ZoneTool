@@ -79,6 +79,9 @@ namespace zonetool::convert::iw9_jup
 			case source::ASSET_TYPE_IMAGE:
 				target::gfximage::dump(header_as<source::GfxImage>(header));
 				break;
+			case source::ASSET_TYPE_IMPACTTYPETOIMPACTFXTABLE:
+				target::impactfx::dump(header_as<source::ImpactTypeToImpactFxTable>(header));
+				break;
 			case source::ASSET_TYPE_MATERIAL:
 				target::material::dump(header_as<source::Material>(header));
 				break;
@@ -107,6 +110,9 @@ namespace zonetool::convert::iw9_jup
 				target::comworld::dump(header_as<source::ComWorld>(header));
 				target::collisiontile::dump_map_tile(header_as<source::ComWorld>(header)->name);
 				target::netconststrings::dump_jup_level_tables();
+				break;
+			case source::ASSET_TYPE_DECAL_VOLUME_MATERIAL:
+				target::decalvolumematerial::dump(header_as<source::GfxDecalVolumeMaterial>(header));
 				break;
 			case source::ASSET_TYPE_CLIPMAP:
 				target::clipmap::dump(header_as<source::clipMap_t>(header));
@@ -156,6 +162,43 @@ namespace zonetool::convert::iw9_jup
 			case source::ASSET_TYPE_XMODEL:
 				target::xmodel::dump(header_as<source::XModel>(header));
 				break;
+			case source::ASSET_TYPE_RAWFILE:
+				if (const auto rawfile = header_as<source::RawFile>(header); target::pathdata::is_ttlos(rawfile))
+				{
+					target::pathdata::dump_ttlos(rawfile);
+				}
+				else
+				{
+					target::same_layout::dump<zonetool::jup::rawfile, zonetool::jup::RawFile>(rawfile, zonetool::jup::ASSET_TYPE_RAWFILE);
+				}
+				break;
+			case source::ASSET_TYPE_PATHDATA:
+				target::pathdata::dump(header_as<source::PathData>(header));
+				break;
+			case source::ASSET_TYPE_AIMARKUP:
+				target::pathdata::dump(header_as<source::AIMarkup>(header));
+				break;
+			case source::ASSET_TYPE_NAVMESH:
+				target::navmesh::dump(header_as<source::NavMeshData>(header));
+				break;
+			case source::ASSET_TYPE_TACGRAPH:
+				target::tacticalgraph::dump(header_as<source::TacticalGraphData>(header));
+				break;
+			case source::ASSET_TYPE_XANIM_DYNAMICBONES:
+				target::dynamicbones::dump(header_as<source::XAnimDynamicBones>(header));
+				break;
+			case source::ASSET_TYPE_HWCONFIG:
+				target::hwconfig::dump(header_as<source::HwConfig>(header));
+				break;
+			case source::ASSET_TYPE_ST_TERRAIN:
+				target::stterrain::dump(header_as<source::StTerrain>(header));
+				break;
+			case source::ASSET_TYPE_VHMDATA:
+				target::stterrain::dump(header_as<source::VHMData>(header));
+				break;
+			case source::ASSET_TYPE_WATERVIS:
+				target::fxworld::dump(header_as<source::WaterVis>(header));
+				break;
 			default:
 				skipped_types[type]++;
 				break;
@@ -186,7 +229,12 @@ namespace zonetool::convert::iw9_jup
 				return {};
 			}
 
-			return {"techsets_" + zone_name, "ww_" + zone_name, "eng_" + zone_name};
+			if (zone_name.starts_with("srv_") || zone_name.starts_with("ww_") || zone_name.starts_with("eng_"))
+			{
+				return {"global_shared_mp", "ingame_shared_mp"};
+			}
+
+			return {"ingame", "global_shared_mp", "ingame_shared_mp", "techsets_" + zone_name, "ww_" + zone_name, "eng_" + zone_name};
 		}
 	}
 
