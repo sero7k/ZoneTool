@@ -109,11 +109,6 @@ games = {
 			gsc_tool.use_engine("iw8")
 			gsc_tool.use_engine("iw7")
 		end,
-		iw8_h1 = function()
-			dependencies.includes(shader_tool)
-			gsc_tool.use_engine("iw8")
-			gsc_tool.use_engine("h1")
-		end,
 		iw3_h1 = function()
 			gsc_tool.use_engine("iw5")
 		end,
