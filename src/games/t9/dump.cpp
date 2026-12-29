@@ -465,6 +465,7 @@ namespace zonetool::t9
 		write_script_strings(*zone);
 		const auto list_headers = get_list_headers(*zone);
 		const auto wanted = utils::string::split(name, '+');
+		std::set<std::string> missing(wanted.begin(), wanted.end());
 		auto found = 0ull;
 		for (const auto& asset : zone->assets)
 		{
@@ -476,13 +477,20 @@ namespace zonetool::t9
 					write_binary_asset(*zone, XAsset{asset.type, XAssetHeader{asset.header}}, list_headers, asset_name);
 				}
 
+				missing.erase(get_asset_name(asset.type, asset.header));
 				found++;
 			}
 		}
 
-		if (!found || (name != "*" && found < wanted.size()))
+		if (!found || (name != "*" && !missing.empty()))
 		{
-			throw std::runtime_error(std::format("{} \"{}\" is not in zone \"{}\"", type_name, name, zone->name));
+			std::string names;
+			for (const auto& entry : missing)
+			{
+				names += (names.empty() ? "" : "+") + entry;
+			}
+
+			throw std::runtime_error(std::format("{} \"{}\" is not in zone \"{}\"", type_name, names, zone->name));
 		}
 
 		if (converter && converter->finish)
