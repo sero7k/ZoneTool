@@ -1,0 +1,194 @@
+#include <std_include.hpp>
+#include "t7.hpp"
+#include "zone/loader.hpp"
+#include "describe.hpp"
+
+#include <io/filesystem.hpp>
+
+namespace zonetool::t7
+{
+	namespace
+	{
+		template <typename T>
+		json asset_name(const T* asset)
+		{
+			return asset && asset->name ? json(asset->name) : json(nullptr);
+		}
+
+		json text(const char* value)
+		{
+			return value ? json(value) : json(nullptr);
+		}
+
+		json script_string(const scr_string_t id)
+		{
+			const auto value = SL_ConvertToString(static_cast<std::uint32_t>(id));
+			return value ? json(value) : json(nullptr);
+		}
+
+		json describe_model(const XModel* model)
+		{
+			const auto count = model->numBones + model->numCosmeticBones;
+			json bones = json::array();
+			for (auto i = 0; i < count; i++)
+			{
+				json bone;
+				bone["name"] = script_string(model->boneNames[i]);
+				const auto child = i - model->numRootBones;
+				if (child >= 0)
+				{
+					const auto& angle = model->tagAngles[child];
+					const auto* position = reinterpret_cast<const float*>(model->tagPositions) + child * 3;
+					bone["parent"] = i - model->parentList[child];
+					bone["angle"] = {angle.x, angle.y, angle.z, angle.w};
+					bone["position"] = {position[0], position[1], position[2]};
+				}
+				if (model->baseMat)
+				{
+					const auto& base = model->baseMat[i];
+					bone["base"] = {base.quat[0], base.quat[1], base.quat[2], base.quat[3], base.trans[0], base.trans[1], base.trans[2], base.transWeight};
+				}
+				bones.emplace_back(std::move(bone));
+			}
+
+			json result;
+			result["roots"] = model->numRootBones;
+			result["cosmetic"] = model->numCosmeticBones;
+			result["lods"] = model->numLods;
+			result["flags"] = model->flags;
+			result["radius"] = model->radius;
+			result["mins"] = {model->mins[0], model->mins[1], model->mins[2]};
+			result["maxs"] = {model->maxs[0], model->maxs[1], model->maxs[2]};
+			result["bones"] = std::move(bones);
+			for (auto i = 0; i < model->numSubmodels; i++)
+			{
+				result["submodels"].push_back({asset_name(model->submodels[i].model), script_string(model->submodels[i].boneName)});
+			}
+			return result;
+		}
+
+		json describe_options(const CustomizationOption* options, const std::uint32_t count)
+		{
+			json result = json::array();
+			for (auto i = 0u; options && i < count; i++)
+			{
+				const auto& option = options[i];
+				json entry;
+				entry["name"] = text(option.name);
+				entry["text"] = text(option.unknown8);
+				entry["image"] = asset_name(option.image);
+				for (const auto* model : option.models)
+				{
+					entry["models"].push_back(asset_name(model));
+				}
+				entry["colorSets"] = option.colorSetCount;
+				entry["bundle"] = asset_name(option.scriptBundle);
+				entry["kvps"] = option.kvpCount;
+				result.emplace_back(std::move(entry));
+			}
+			return result;
+		}
+
+		json describe_table(const CustomizationTable* table)
+		{
+			json result;
+			for (auto i = 0u; i < table->characterCount; i++)
+			{
+				const auto& character = table->characters[i];
+				json entry;
+				for (const auto* value : character.unknown0)
+				{
+					entry["text0"].push_back(text(value));
+				}
+				for (const auto* value : character.unknown40)
+				{
+					entry["text40"].push_back(text(value));
+				}
+				entry["bundle"] = asset_name(character.scriptBundle);
+				entry["female"] = character.unknownC8[0] != 0;
+				entry["bodies"] = describe_options(character.unknownB0, character.unknownA8Count);
+				entry["helmets"] = describe_options(character.unknownC0, character.unknownB8Count);
+				entry["anim"] = asset_name(character.anim);
+				entry["model"] = asset_name(character.unknownE8);
+				entry["model138"] = asset_name(character.unknown138);
+				entry["model140"] = asset_name(character.unknown140);
+				result["characters"].emplace_back(std::move(entry));
+			}
+			for (auto i = 0u; i < table->headCount; i++)
+			{
+				result["heads"].push_back({text(table->heads[i].name), asset_name(table->heads[i].model)});
+			}
+			return result;
+		}
+
+		json describe_weapon(const WeaponVariantDef* weapon)
+		{
+			json result;
+			result["base"] = text(weapon->baseName);
+			result["mode"] = weapon->sessionMode;
+			result["display"] = text(weapon->displayName);
+			result["alt"] = text(weapon->altWeapon);
+			result["clip"] = weapon->clipSize;
+			result["reload"] = weapon->reloadTime;
+			result["adsIn"] = weapon->adsTransInTime;
+			const auto* def = weapon->weapDef;
+			if (!def)
+			{
+				return result;
+			}
+			result["def"] = text(def->name);
+			result["view"] = asset_name(def->gunModel);
+			result["world"] = asset_name(def->worldModel);
+			result["frontend"] = asset_name(def->frontendModel);
+			result["hands"] = asset_name(def->handModel);
+			result["modeName"] = text(def->modeName);
+			result["type"] = def->weaponType;
+			result["class"] = def->weaponClass;
+			result["animType"] = def->playerAnimType;
+			result["inventory"] = def->inventoryType;
+			result["fireType"] = def->fireType;
+			result["damage"] = {def->damage, def->damage2, def->damage3, def->damage4, def->damage5, def->minDamage};
+			result["ranges"] = {def->maxDamageRange, def->damageRange2, def->damageRange3, def->damageRange4, def->damageRange5, def->minDamageRange};
+			result["playerDamage"] = {def->playerDamage, def->minPlayerDamage};
+			result["melee"] = def->meleeDamage;
+			result["shots"] = def->shotCount;
+			result["ammo"] = {def->startAmmo, def->maxAmmo};
+			result["fireTime"] = def->fireTime;
+			result["hudIcon"] = asset_name(def->hudIcon);
+			result["fireSound"] = text(def->fireSoundPlayer);
+			result["cacCamera"] = asset_name(def->cacWeaponXCam);
+			return result;
+		}
+	}
+
+	void describe_zone(const loaded_zone& zone)
+	{
+		json result;
+		for (const auto& asset : zone.assets)
+		{
+			const auto name = get_asset_name(asset.type, asset.header);
+			if (name.empty() || name.starts_with(',') || is_name_stub(asset.type, asset.header))
+			{
+				continue;
+			}
+
+			if (asset.type == ASSET_TYPE_XMODEL)
+			{
+				result["models"][name] = describe_model(static_cast<const XModel*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_CUSTOMIZATION_TABLE)
+			{
+				result["tables"][name] = describe_table(static_cast<const CustomizationTable*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_WEAPON)
+			{
+				result["weapons"][name] = describe_weapon(static_cast<const WeaponVariantDef*>(asset.header));
+			}
+		}
+
+		filesystem::file file("describe.json");
+		file.open("wb");
+		file.write(result.dump(-1, ' ', false, json::error_handler_t::replace));
+		file.close();
+	}
+}

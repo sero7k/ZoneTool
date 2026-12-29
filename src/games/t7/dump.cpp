@@ -2,10 +2,12 @@
 #include "t7.hpp"
 #include "xpak.hpp"
 #include "zone/loader.hpp"
+#include "describe.hpp"
 
 #include <game.hpp>
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
+#include <utils/flags.hpp>
 
 #include <future>
 
@@ -335,6 +337,12 @@ namespace zonetool::t7
 		const dump_cache_scope cache(filesystem::get_dump_path());
 		const auto loaded = load_zones_pipelined(converter, zone_path);
 		const auto& zone = loaded.target;
+
+		if (utils::flags::has_flag("describe"))
+		{
+			describe_zone(*zone);
+			return;
+		}
 
 		if (converter)
 		{

@@ -31,6 +31,8 @@ namespace zonetool::t7
 			std::map<std::string, std::uint64_t> source_zone_ids;
 			std::map<std::uint64_t, address_range> identities;
 			std::map<std::uint64_t, address_range> addresses;
+			std::vector<std::filesystem::path> follow_folders;
+			std::set<std::pair<std::int32_t, std::string>> stock_assets;
 			utils::memory::allocator allocator;
 		};
 
@@ -68,6 +70,54 @@ namespace zonetool::t7
 			auto bytes = file.read_bytes(file.size());
 			file.close();
 			return bytes;
+		}
+
+		std::optional<std::filesystem::path> find_follow_file(const build_context& context, const XAssetType type, const std::string& name)
+		{
+			for (const auto& folder : context.follow_folders)
+			{
+				if (const auto path = folder / get_asset_file_path(type, name); std::filesystem::is_regular_file(path))
+				{
+					return path;
+				}
+			}
+
+			return {};
+		}
+
+		std::string read_asset_file(const build_context& context, const XAssetType type, const std::string& name)
+		{
+			const auto path = get_asset_file_path(type, name);
+			if (const auto follow = !filesystem::file(path).exists() ? find_follow_file(context, type, name) : std::nullopt)
+			{
+				std::ifstream stream(*follow, std::ios::binary);
+				return {std::istreambuf_iterator<char>(stream), {}};
+			}
+
+			const auto bytes = read_source_file(path);
+			return {bytes.begin(), bytes.end()};
+		}
+
+		void add_stock_assets(build_context& context, const std::string& path)
+		{
+			std::ifstream stream(path);
+			if (!stream)
+			{
+				throw std::runtime_error(std::format("asset list \"{}\" not found", path));
+			}
+
+			for (std::string line; std::getline(stream, line);)
+			{
+				if (line.ends_with('\r'))
+				{
+					line.pop_back();
+				}
+
+				if (const auto comma = line.find(','); comma != std::string::npos && line.find(',', comma + 1) != comma + 1)
+				{
+					context.stock_assets.emplace(type_to_int(line.substr(0, comma)), line.substr(comma + 1));
+				}
+			}
 		}
 
 		void add_source_zone(build_context& context, const std::string& name)
@@ -146,8 +196,7 @@ namespace zonetool::t7
 				throw std::runtime_error(std::format("unknown asset type \"{}\"", type_name));
 			}
 
-			const auto bytes = read_source_file(get_asset_file_path(static_cast<XAssetType>(type), name));
-			auto& file = context.asset_files.emplace_back(load_asset_file(name, std::string(bytes.begin(), bytes.end())));
+			auto& file = context.asset_files.emplace_back(load_asset_file(name, read_asset_file(context, static_cast<XAssetType>(type), name)));
 
 			const auto zone_id = context.source_zone_ids.emplace(file.source_zone, context.source_zone_ids.size()).first->second;
 			for (const auto& chunk : file.chunks)
@@ -220,6 +269,14 @@ namespace zonetool::t7
 				{
 					context.template_zone = argument;
 				}
+				else if (command == "follow")
+				{
+					context.follow_folders.emplace_back(argument);
+				}
+				else if (command == "stock")
+				{
+					add_stock_assets(context, argument);
+				}
 				else if (command == "depend")
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
@@ -233,6 +290,51 @@ namespace zonetool::t7
 					ZONETOOL_WARNING("%s \"%s\" is in the csv file more than once, the first row is used", command.data(), argument.data());
 				}
 			}
+		}
+
+		void add_followed_asset(build_context& context, const std::int32_t type, std::string name)
+		{
+			if (name.empty() || name.starts_with(',') || context.stock_assets.contains({type, name})
+				|| !find_follow_file(context, static_cast<XAssetType>(type), name)
+				|| !context.rows.emplace(type_to_string(static_cast<XAssetType>(type)), name).second)
+			{
+				return;
+			}
+
+			add_parsed_asset(context, type_to_string(static_cast<XAssetType>(type)), name);
+		}
+
+		void follow_references(build_context& context)
+		{
+			if (context.follow_folders.empty())
+			{
+				return;
+			}
+
+			const auto count = context.asset_files.size();
+			for (auto i = 0ull; i < context.asset_files.size(); i++)
+			{
+				const auto nested = context.asset_files[i].zone->assets;
+				const auto root = context.asset_files[i].zone->list.assets[0];
+				for (const auto& asset : nested)
+				{
+					if (asset.header != root.header)
+					{
+						add_followed_asset(context, asset.type, get_asset_name(asset.type, asset.header));
+					}
+				}
+
+				if (root.type == ASSET_TYPE_WEAPON)
+				{
+					const auto* weapon = static_cast<const WeaponVariantDef*>(root.header);
+					for (auto j = 0; weapon->anims && j < 197; j++)
+					{
+						add_followed_asset(context, ASSET_TYPE_XANIMPARTS, weapon->anims[j] ? weapon->anims[j] : "");
+					}
+				}
+			}
+
+			ZONETOOL_INFO("%zu assets followed", context.asset_files.size() - count);
 		}
 
 		void order_assets(build_context& context) // an asset without a row before its user is written inside each user, the game hangs on the second one
@@ -495,6 +597,7 @@ namespace zonetool::t7
 
 		build_context context;
 		parse_csv(context, name);
+		follow_references(context);
 		order_assets(context);
 		mark_stock_references(context);
 		add_asset_file_strings(context);
