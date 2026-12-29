@@ -355,7 +355,7 @@ namespace zonetool::t9
 		void clear_loaded_data()
 		{
 			db_clear();
-			set_script_strings(nullptr);
+			clear_script_strings();
 		}
 
 		std::vector<std::unique_ptr<loaded_zone>> load_required_zones(const converter* converter, const std::filesystem::path& zone_path)

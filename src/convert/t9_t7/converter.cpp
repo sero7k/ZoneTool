@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "assets/bone_names.hpp"
 
 #include <t7/zone/loader.hpp>
 #include <t9/zone/loader.hpp>
@@ -562,12 +563,14 @@ namespace zonetool::convert::t9_t7
 			std::vector<std::string> scripts;
 			for (const auto* weapon : zone_weapons)
 			{
+				const zonetool::t9::script_string_scope strings(weapon);
 				if (auto script = zonetool::t9::converter::t7::weapon::dump(weapon); !script.empty())
 				{
 					scripts.emplace_back(std::move(script));
 				}
 			}
 
+			zonetool::t9::converter::t7::bone_names::clear();
 			zone_weapons.clear();
 			return scripts;
 		}
