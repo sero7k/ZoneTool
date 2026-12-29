@@ -2,6 +2,7 @@
 #include "t7.hpp"
 #include "zone/loader.hpp"
 #include "xpak.hpp"
+#include "sound_files.hpp"
 
 #include <game.hpp>
 #include <formats/csv.hpp>
@@ -37,6 +38,9 @@ namespace zonetool::t7
 			std::set<std::pair<std::int32_t, std::string>> stock_assets;
 			std::map<std::string, std::string> weapon_names;
 			std::string bank_name;
+			std::string bank_source;
+			std::vector<std::string> bank_users;
+			std::optional<std::set<std::string>> strings_used;
 			std::vector<XAsset> stream_files;
 			std::map<std::pair<std::int32_t, std::string>, void*> stock_stubs;
 			utils::memory::allocator allocator;
@@ -202,7 +206,12 @@ namespace zonetool::t7
 				throw std::runtime_error(std::format("unknown asset type \"{}\"", type_name));
 			}
 
-			auto& file = context.asset_files.emplace_back(load_asset_file(name, read_asset_file(context, static_cast<XAssetType>(type), name)));
+			const auto data = read_asset_file(context, static_cast<XAssetType>(type), name);
+			auto& file = context.asset_files.emplace_back(load_asset_file(name, data));
+			if (context.strings_used)
+			{
+				context.strings_used->merge(sound_files::find_strings(file, data));
+			}
 
 			const auto zone_id = context.source_zone_ids.emplace(file.source_zone, context.source_zone_ids.size()).first->second;
 			for (const auto& chunk : file.chunks)
@@ -309,6 +318,14 @@ namespace zonetool::t7
 				{
 					context.bank_name = argument;
 				}
+				else if (command == "bank_source")
+				{
+					context.bank_source = argument;
+				}
+				else if (command == "bank_user")
+				{
+					context.bank_users.emplace_back(argument);
+				}
 				else if (command == "xpak")
 				{
 					add_stream_file(context, name, argument);
@@ -396,6 +413,36 @@ namespace zonetool::t7
 			return {};
 		}
 
+		std::set<std::string> find_bank_user_strings(const build_context& context)
+		{
+			std::set<std::string> strings;
+			for (const auto& user : context.bank_users)
+			{
+				build_context users;
+				users.follow_folders = context.follow_folders;
+				users.stock_assets = context.stock_assets;
+				users.strings_used.emplace();
+				add_parsed_asset(users, "weapon", user);
+				follow_references(users);
+				strings.merge(*users.strings_used);
+			}
+
+			return strings;
+		}
+
+		void limit_bank(build_context& context, SndBank& bank)
+		{
+			if (!context.bank_users.empty())
+			{
+				sound_files::keep_aliases(bank, find_bank_user_strings(context), context.allocator);
+			}
+
+			if (!context.bank_source.empty())
+			{
+				sound_files::write_bank_files(bank, context.bank_source, filesystem::get_output_path() + "snd/all/");
+			}
+		}
+
 		void rename_assets(build_context& context)
 		{
 			const auto rename = [&context](const char*& field)
@@ -431,6 +478,7 @@ namespace zonetool::t7
 					auto* bank = static_cast<SndBank*>(asset.header);
 					bank->name = context.allocator.duplicate_string(context.bank_name + ".all");
 					bank->unknown8 = context.allocator.duplicate_string(context.bank_name);
+					limit_bank(context, *bank);
 				}
 			}
 		}
