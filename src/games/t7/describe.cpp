@@ -142,6 +142,7 @@ namespace zonetool::t7
 			result["frontend"] = asset_name(def->frontendModel);
 			result["hands"] = asset_name(def->handModel);
 			result["modeName"] = text(def->modeName);
+			result["dual"] = text(def->DualWieldWeapon);
 			result["type"] = def->weaponType;
 			result["class"] = def->weaponClass;
 			result["animType"] = def->playerAnimType;
