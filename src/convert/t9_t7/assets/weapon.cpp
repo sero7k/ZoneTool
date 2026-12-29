@@ -494,8 +494,14 @@ namespace zonetool::t9::converter::t7::weapon
 		{
 			const auto convert = [&](const GfxImage* image) -> target::GfxImage*
 			{
-				if (!image || !image::dump(image, target::IMG_SEMANTIC_2D))
+				if (!image)
 				{
+					return nullptr;
+				}
+
+				if (!image::dump(image, target::IMG_SEMANTIC_2D))
+				{
+					ZONETOOL_WARNING("weapon \"%s\": the picture \"%s\" is in no loaded zone", xhash_name(source.name).data(), xhash_name(image->name).data());
 					return nullptr;
 				}
 
