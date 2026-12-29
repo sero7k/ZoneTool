@@ -26,6 +26,7 @@ namespace zonetool::t7
 			std::vector<XAsset> assets;
 			std::string level_name;
 			std::vector<world_cut::view> cut_views;
+			std::optional<std::size_t> first_optional;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
 			std::unordered_set<const void*> inserted;
@@ -231,6 +232,10 @@ namespace zonetool::t7
 				{
 					context.cut_views.emplace_back(world_cut::parse_view(argument));
 				}
+				else if (command == "keep_used")
+				{
+					context.first_optional = context.assets.size();
+				}
 				else if (command == "depend")
 				{
 					context.depends.emplace_back(context.allocator.duplicate_string(argument));
@@ -367,6 +372,54 @@ namespace zonetool::t7
 			}
 		}
 
+		void drop_unused_assets(build_context& context)
+		{
+			if (!context.first_optional)
+			{
+				return;
+			}
+
+			std::vector<XAsset> all;
+			std::swap(all, context.assets);
+			const auto is_optional = [&](const std::size_t i)
+			{
+				return i >= *context.first_optional && all[i].type != ASSET_TYPE_GFXWORLD && all[i].type != ASSET_TYPE_COMWORLD;
+			};
+
+			for (std::size_t i = 0; i < all.size(); i++)
+			{
+				if (!is_optional(i))
+				{
+					context.assets.emplace_back(all[i]);
+				}
+			}
+
+			std::unordered_set<const void*> used;
+			zone_script_writer writer(get_zone_layout(), definition().format.block_count, max_zone_size);
+			writer.set_inline_asset_writer([&writer](const std::int32_t type, const void* header)
+			{
+				write_inline_asset(writer, type, header);
+			});
+			writer.set_asset_resolver([&context, &used](const std::int32_t type, const void* header)
+			{
+				const auto* asset = resolve_reference(context, type, header);
+				used.insert(asset);
+				return asset;
+			});
+			write_zone(writer, context);
+
+			context.assets.clear();
+			for (std::size_t i = 0; i < all.size(); i++)
+			{
+				if (!is_optional(i) || used.contains(all[i].header))
+				{
+					context.assets.emplace_back(all[i]);
+				}
+			}
+
+			ZONETOOL_INFO("%zu of %zu optional assets are used", context.assets.size() - *context.first_optional, all.size() - *context.first_optional);
+		}
+
 		std::string get_stream_path(const std::uint64_t key)
 		{
 			return std::format("streams/{:016x}.bin", key);
@@ -469,6 +522,7 @@ namespace zonetool::t7
 		link_external_pointers(context);
 		change_world(context);
 		collect_inserted(context);
+		drop_unused_assets(context);
 		collect_listed(context);
 
 		const auto& format = definition().format;
