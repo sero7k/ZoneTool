@@ -34,6 +34,7 @@ namespace zonetool::t7
 			std::map<std::uint64_t, address_range> addresses;
 			std::vector<std::filesystem::path> follow_folders;
 			std::set<std::pair<std::int32_t, std::string>> stock_assets;
+			std::map<std::pair<std::int32_t, std::string>, void*> stock_stubs;
 			utils::memory::allocator allocator;
 		};
 
@@ -545,15 +546,32 @@ namespace zonetool::t7
 			}
 		}
 
-		const void* resolve_reference(const build_context& context, const std::int32_t type, const void* header)
+		const void* resolve_reference(build_context& context, const std::int32_t type, const void* header)
 		{
 			if (!context.references.contains(header))
 			{
 				return header;
 			}
 
-			const auto asset = context.named_assets.find(std::make_pair(type, get_asset_name(static_cast<XAssetType>(type), header)));
-			return asset != context.named_assets.end() ? asset->second : header;
+			const auto key = std::make_pair(type, get_asset_name(static_cast<XAssetType>(type), header));
+			if (const auto asset = context.named_assets.find(key); asset != context.named_assets.end())
+			{
+				return asset->second;
+			}
+
+			if (!context.stock_assets.contains(key))
+			{
+				return header;
+			}
+
+			auto& stub = context.stock_stubs[key];
+			if (!stub)
+			{
+				stub = context.allocator.allocate_array<std::uint8_t>(get_asset_loader(static_cast<XAssetType>(type)).size);
+				set_asset_name(static_cast<XAssetType>(type), stub, context.allocator.duplicate_string("," + key.second));
+			}
+
+			return stub;
 		}
 
 		void mark_stock_references(build_context& context)
