@@ -82,6 +82,13 @@ namespace zonetool::t9
 					return Asset::is_placeholder(static_cast<const S*>(asset));
 				};
 			}
+			else if constexpr (requires(S* s) { { s->name } -> std::convertible_to<XHash>; })
+			{
+				loader.is_placeholder = [](const void* asset)
+				{
+					return static_cast<const S*>(asset)->name.value >> 63 != 0;
+				};
+			}
 
 			if constexpr (requires(S* s) { { s->name } -> std::convertible_to<XHash>; })
 			{
