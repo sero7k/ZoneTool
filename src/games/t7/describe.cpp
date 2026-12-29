@@ -131,6 +131,13 @@ namespace zonetool::t7
 			result["clip"] = weapon->clipSize;
 			result["reload"] = weapon->reloadTime;
 			result["adsIn"] = weapon->adsTransInTime;
+			for (auto i = 0; weapon->attachments && i < 64; i++)
+			{
+				if (weapon->attachments[i])
+				{
+					result["attachments"].push_back(asset_name(weapon->attachments[i]));
+				}
+			}
 			const auto* def = weapon->weapDef;
 			if (!def)
 			{
@@ -142,6 +149,7 @@ namespace zonetool::t7
 			result["frontend"] = asset_name(def->frontendModel);
 			result["hands"] = asset_name(def->handModel);
 			result["modeName"] = text(def->modeName);
+			result["camo"] = asset_name(def->camo);
 			result["dual"] = text(def->DualWieldWeapon);
 			result["type"] = def->weaponType;
 			result["class"] = def->weaponClass;
