@@ -105,7 +105,7 @@ namespace zonetool::t7
 					entry["text40"].push_back(text(value));
 				}
 				entry["bundle"] = asset_name(character.scriptBundle);
-				entry["female"] = character.unknownC8[0] != 0;
+				entry["female"] = character.female != 0;
 				entry["bodies"] = describe_options(character.unknownB0, character.unknownA8Count);
 				entry["helmets"] = describe_options(character.unknownC0, character.unknownB8Count);
 				entry["anim"] = asset_name(character.anim);

@@ -19,6 +19,7 @@ namespace zonetool::t7
 		{
 			std::vector<std::unique_ptr<loaded_zone>> source_zones;
 			std::vector<asset_file> asset_files;
+			std::vector<asset_file> donor_files;
 			std::vector<const char*> strings;
 			std::string strings_zone;
 			std::string template_zone;
@@ -228,6 +229,120 @@ namespace zonetool::t7
 			}
 		}
 
+		const CustomizationOption& find_option(const CustomizationTable* table, const std::string& name)
+		{
+			for (auto i = 0u; i < table->characterCount; i++)
+			{
+				const auto& character = table->characters[i];
+				for (auto j = 0u; j < character.unknownA8Count; j++)
+				{
+					if (character.unknownB0[j].name && character.unknownB0[j].name == name)
+					{
+						return character.unknownB0[j];
+					}
+				}
+			}
+
+			throw std::runtime_error(std::format("customization_table \"{}\" has no body \"{}\"", table->name, name));
+		}
+
+		void clear_option(CustomizationOption& option, std::unordered_set<const void*>& dropped)
+		{
+			for (auto& model : option.models)
+			{
+				dropped.insert(std::exchange(model, nullptr));
+			}
+
+			for (auto i = 0u; i < option.colorSetCount; i++)
+			{
+				const auto& set = option.colorSets[i];
+				dropped.insert(set.colors, set.colors + set.colorCount);
+			}
+
+			option.colorSetCount = 0;
+			option.colorSets = nullptr;
+			dropped.insert(std::exchange(option.scriptBundle, nullptr));
+			dropped.insert(std::exchange(option.playerFx, nullptr));
+		}
+
+		void add_character_table(build_context& context, const std::string& path)
+		{
+			const auto bytes = read_source_file(path);
+			const auto settings = json::parse(bytes.begin(), bytes.end());
+
+			std::map<std::string, const CustomizationTable*> sources;
+			for (const auto& [key, source_path] : settings.at("sources").items())
+			{
+				const auto source = read_source_file(source_path.get<std::string>());
+				auto& file = context.donor_files.emplace_back(load_asset_file(key, {source.begin(), source.end()}));
+				const auto& asset = file.zone->list.assets[0];
+				if (asset.type != ASSET_TYPE_CUSTOMIZATION_TABLE)
+				{
+					throw std::runtime_error(std::format("source \"{}\" is not a customization_table", key));
+				}
+
+				sources.emplace(key, static_cast<const CustomizationTable*>(asset.header));
+			}
+
+			add_parsed_asset(context, "customization_table", settings.at("table").get<std::string>());
+			auto& nested = context.asset_files.back().zone->assets;
+			auto* table = static_cast<CustomizationTable*>(const_cast<void*>(static_cast<const void*>(context.assets.back().header)));
+
+			std::unordered_set<const void*> dropped;
+			std::unordered_set<const void*> used;
+			for (const auto& entry : settings.at("characters"))
+			{
+				const auto index = entry.at("index").get<std::uint32_t>();
+				if (index >= table->characterCount)
+				{
+					throw std::runtime_error(std::format("customization_table \"{}\" has no character {}", table->name, index));
+				}
+
+				auto& character = table->characters[index];
+				const auto& bodies = entry.at("bodies");
+				if (bodies.empty() || bodies.size() > character.unknownA8Count)
+				{
+					throw std::runtime_error(std::format("character {} has {} body slots, {} bodies given", index, character.unknownA8Count, bodies.size()));
+				}
+
+				character.female = entry.at("female").get<bool>();
+				for (auto i = 0u; i < character.unknownA8Count; i++)
+				{
+					const auto& body = bodies[i % bodies.size()];
+					const auto& source = find_option(sources.at(body.at("source").get<std::string>()), body.at("name").get<std::string>());
+					auto& option = character.unknownB0[i];
+					clear_option(option, dropped);
+					for (auto j = 0u; j < body.at("models").get<std::uint32_t>(); j++)
+					{
+						option.models[j] = source.models[j];
+						used.insert(source.models[j]);
+					}
+				}
+
+				for (auto i = 0u; i < character.unknownB8Count; i++)
+				{
+					clear_option(character.unknownC0[i], dropped);
+				}
+			}
+
+			std::erase_if(nested, [&dropped](const auto& asset)
+			{
+				return dropped.contains(asset.header);
+			});
+
+			for (const auto& file : context.donor_files)
+			{
+				for (const auto& asset : file.zone->assets)
+				{
+					if (used.contains(asset.header))
+					{
+						context.references.insert(asset.header);
+						nested.emplace_back(asset);
+					}
+				}
+			}
+		}
+
 		void parse_csv(build_context& context, const std::string& name)
 		{
 			csv::parser parser("zone_source\\" + name + ".csv", ',');
@@ -276,6 +391,10 @@ namespace zonetool::t7
 				else if (command == "stock")
 				{
 					add_stock_assets(context, argument);
+				}
+				else if (command == "characters")
+				{
+					add_character_table(context, argument);
 				}
 				else if (command == "depend")
 				{

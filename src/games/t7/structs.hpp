@@ -7229,7 +7229,8 @@ namespace zonetool::t7
 		std::uint32_t unknownB8Count;
 		char unknownBC[4];
 		CustomizationOption* unknownC0;
-		char unknownC8[8];
+		std::uint32_t female;
+		char unknownCC[4];
 		const char* unknownD0;
 		XCam* xcam;
 		XAnimParts* anim;
