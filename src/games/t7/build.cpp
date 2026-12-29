@@ -35,6 +35,7 @@ namespace zonetool::t7
 			std::vector<std::filesystem::path> follow_folders;
 			std::set<std::pair<std::int32_t, std::string>> stock_assets;
 			std::map<std::pair<std::int32_t, std::string>, void*> stock_stubs;
+			std::map<std::pair<std::int32_t, std::string>, std::string> replacements;
 			utils::memory::allocator allocator;
 		};
 
@@ -119,6 +120,25 @@ namespace zonetool::t7
 				{
 					context.stock_assets.emplace(type_to_int(line.substr(0, comma)), line.substr(comma + 1));
 				}
+			}
+		}
+
+		void add_replacements(build_context& context, const std::string& path)
+		{
+			std::ifstream stream(path);
+			if (!stream)
+			{
+				throw std::runtime_error(std::format("replacement list \"{}\" not found", path));
+			}
+
+			for (std::string type, from, to; std::getline(stream, type, ',') && std::getline(stream, from, ',') && std::getline(stream, to);)
+			{
+				if (to.ends_with('\r'))
+				{
+					to.pop_back();
+				}
+
+				context.replacements.emplace(std::make_pair(type_to_int(type), from), to);
 			}
 		}
 
@@ -223,9 +243,17 @@ namespace zonetool::t7
 
 			for (const auto& nested : file.zone->assets)
 			{
-				if (nested.header != asset.header)
+				if (nested.header == asset.header)
 				{
-					context.references.insert(nested.header);
+					continue;
+				}
+
+				context.references.insert(nested.header);
+				const auto nested_type = static_cast<XAssetType>(nested.type);
+				const auto replacement = context.replacements.find(std::make_pair(nested.type, get_asset_name(nested_type, nested.header)));
+				if (replacement != context.replacements.end())
+				{
+					set_asset_name(nested_type, nested.header, context.allocator.duplicate_string(replacement->second));
 				}
 			}
 		}
@@ -388,6 +416,10 @@ namespace zonetool::t7
 				else if (command == "follow")
 				{
 					context.follow_folders.emplace_back(argument);
+				}
+				else if (command == "replace")
+				{
+					add_replacements(context, argument);
 				}
 				else if (command == "stock")
 				{
