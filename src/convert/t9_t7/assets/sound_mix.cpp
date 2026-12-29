@@ -79,6 +79,11 @@ namespace zonetool::t9::converter::t7::sound_mix
 				{0x44C5EB2E780212D8ull, "snp_alerts_gameplay"},
 				{0x25F7CE173A3FA326ull, "snp_alerts_gameplay"},
 				{0x78BCA7B12C727697ull, "snp_music"},
+				{0x660C8B3474568B42ull, "snp_wpn_1p_shot"},
+				{0x59C51CB48BBF8676ull, "snp_wpn_1p_act"},
+				{0x59CF2FB48BC7FB44ull, "snp_wpn_1p_act"},
+				{0x5244D7AD8560F313ull, "snp_wpn_3p"},
+				{0x523DEBAD855AF661ull, "snp_wpn_3p"},
 			};
 
 			const auto found = names.find(name.value & 0x7FFFFFFFFFFFFFFFull);
@@ -104,6 +109,21 @@ namespace zonetool::t9::converter::t7::sound_mix
 
 		float get_group_scale(const std::string_view group) // median BO3 / T9 volume of the samples that both games have
 		{
+			if (group == "grp_weapon" || group == "grp_wpn_lfe") // mixed shot layers of automatic weapons, the others keep their distance to them
+			{
+				return 0.05f;
+			}
+
+			if (group == "grp_weapon_3p")
+			{
+				return 0.1f;
+			}
+
+			if (group == "grp_weapon_decay_3p")
+			{
+				return 0.5f;
+			}
+
 			if (group == "grp_foley" || group == "grp_impacts")
 			{
 				return 0.45f;
@@ -155,7 +175,43 @@ namespace zonetool::t9::converter::t7::sound_mix
 			return outdoor ? "global_urban_outdoor" : "global_smallroom";
 		}
 
-		std::uint32_t convert_context(const XHash name)
+		std::optional<target::SndAliasContext> convert_context(const SndAliasContext& source)
+		{
+			static constexpr XHash water_global{0x0C1A08E51BE2EA76ull};
+			const auto* source_globals = find_source_globals();
+			const auto* globals = find_target_globals();
+			if (!source_globals || !globals || source.type > source_globals->contextCount)
+			{
+				return {};
+			}
+
+			const auto& context = source_globals->contexts[source.type - 1];
+			for (auto i = 0u; i < globals->contextCount; i++)
+			{
+				const auto& candidate = globals->contexts[i];
+				if (!is_same_name(xhash(candidate.name), context.name) && !(is_same_name(context.name, water_global) && candidate.name == "water"sv))
+				{
+					continue;
+				}
+
+				if (!source.value) // none of the values
+				{
+					return target::SndAliasContext{candidate.id, 0};
+				}
+
+				for (auto k = 0u; source.value <= context.valueCount && k < candidate.valueCount; k++)
+				{
+					if (is_same_name(xhash(candidate.values[k]), context.values[source.value - 1]))
+					{
+						return target::SndAliasContext{candidate.id, candidate.valueIds[k]};
+					}
+				}
+			}
+
+			return {};
+		}
+
+		std::uint32_t convert_room_context(const XHash name)
 		{
 			for (const std::string_view candidate : {"ringoff_plr", "outdoor", "indoor", "water", "over", "under"})
 			{
@@ -226,6 +282,30 @@ namespace zonetool::t9::converter::t7::sound_mix
 		});
 
 		return assets;
+	}
+
+	std::optional<alias_contexts> convert_contexts(const SndAliasContext* source)
+	{
+		alias_contexts contexts{};
+		auto count = 0u;
+		for (auto i = 0u; source && i < contexts.size(); i++)
+		{
+			if (!source[i].type)
+			{
+				continue;
+			}
+
+			if (const auto context = convert_context(source[i]))
+			{
+				contexts[count++] = *context;
+			}
+			else if (source[i].value)
+			{
+				return {};
+			}
+		}
+
+		return contexts;
 	}
 
 	void set_parameters(target::SndAlias& alias, const SndAliasInfo* info, const bool looping)
@@ -322,8 +402,8 @@ namespace zonetool::t9::converter::t7::sound_mix
 				for (auto k = 0u; k < 4; k++)
 				{
 					auto& context = k < 3 ? room.entityContexts[k] : room.globalContext;
-					context.type = convert_context(source.contexts[2 * k]);
-					context.value = convert_context(source.contexts[2 * k + 1]);
+					context.type = convert_room_context(source.contexts[2 * k]);
+					context.value = convert_room_context(source.contexts[2 * k + 1]);
 				}
 
 				if (!room.globalContext.type)

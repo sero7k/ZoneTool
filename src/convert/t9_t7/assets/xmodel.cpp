@@ -8,6 +8,7 @@
 
 #include "model_physics.hpp"
 #include "placed_models.hpp"
+#include "sound_mix.hpp"
 #include "xanim.hpp"
 
 namespace zonetool::t9::converter::t7::xmodel
@@ -142,7 +143,9 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			const auto& materials = asset->lodMaterials[slot];
 			const auto* material = index < materials.count && materials.materials ? resolve_material(materials.materials[index]) : nullptr;
-			return material && material::get_world_list(material) != material::world_list::hidden ? material : nullptr;
+			const auto is_drawn = material && material::get_world_list(material) != material::world_list::hidden && !material::is_lens_distortion(material)
+				&& !material::is_sticker_place(material); // empty without a sticker
+			return is_drawn ? material : nullptr;
 		}
 
 		bool is_reachable_slot(const XModel* asset, const std::size_t slot)
@@ -237,6 +240,76 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 
 			return weights;
+		}
+
+		void add_used_bones(target::XPartBits& bits, const std::span<const XSurfaceWeights> weights, const std::span<const std::uint16_t> indices)
+		{
+			for (const auto index : indices)
+			{
+				for (auto i = 0u; index < weights.size() && i < std::size(weights[index].weights); i++)
+				{
+					if (weights[index].weights[i])
+					{
+						bits[weights[index].bones[i] / 32] |= static_cast<int>(0x80000000u >> (weights[index].bones[i] % 32));
+					}
+				}
+			}
+		}
+
+		std::vector<bool> find_hidden_bones(const XSkeleton* skeleton) // the parts that a weapon or an attachment hides
+		{
+			constexpr auto tag_count = 0x40u;
+			std::unordered_set<std::uint32_t> tags;
+			const auto add = [&](const scr_string_t* hidden)
+			{
+				if (hidden)
+				{
+					tags.insert(hidden, hidden + tag_count);
+				}
+			};
+
+			for (const auto* header : sound_mix::find_source_assets(ASSET_TYPE_ATTACHMENTUNIQUE))
+			{
+				add(static_cast<const AttachmentUnique*>(header)->hideTags);
+			}
+
+			for (const auto* header : sound_mix::find_source_assets(ASSET_TYPE_WEAPON))
+			{
+				add(static_cast<const Weapon*>(header)->hideTags);
+			}
+
+			std::vector<bool> hidden(count_bones(skeleton));
+			for (auto i = 0u; i < hidden.size(); i++)
+			{
+				hidden[i] = skeleton->boneNames[i] && tags.contains(skeleton->boneNames[i]);
+			}
+
+			return hidden;
+		}
+
+		std::vector<surface_part> split_at_bones(const std::uint32_t entry_index, const XModelMeshEntry& entry, std::string& data, const std::vector<XSurfaceWeights>& weights, const std::vector<bool>& hidden)
+		{
+			using triangle = std::array<std::uint16_t, 3>;
+			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
+			const auto find_part = [&](const triangle& tri)
+			{
+				const auto bone = tri[0] < weights.size() ? weights[tri[0]].bones[0] : 0u;
+				return bone < hidden.size() && hidden[bone] ? bone + 1u : 0u;
+			};
+
+			std::stable_sort(triangles, triangles + entry.triCount, [&](const triangle& a, const triangle& b) { return find_part(a) < find_part(b); });
+			std::vector<surface_part> parts;
+			for (auto i = 0u; i < entry.triCount; i++)
+			{
+				if (!i || find_part(triangles[i]) != find_part(triangles[i - 1]))
+				{
+					parts.push_back({entry_index, i, 0});
+				}
+
+				parts.back().tri_count++;
+			}
+
+			return parts;
 		}
 
 		void place_vertices(const XModelMesh& mesh, std::string& data, const model_part& part, const float scale)
@@ -501,7 +574,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
-			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const model_pose& pose,
+			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const model_pose& pose, const std::vector<bool>& hidden_bones,
 			utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
@@ -543,6 +616,14 @@ namespace zonetool::t9::converter::t7::xmodel
 				if (!mesh_entry_fits(mesh->surface, *data, entry))
 				{
 					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u is out of bounds", model_name.data(), slot, i);
+					continue;
+				}
+
+				if (!hidden_bones.empty())
+				{
+					const auto split = split_at_bones(i, entry, *data, read_weights(mesh->surface, *data, entry, bone_count), hidden_bones);
+					parts.insert(parts.end(), split.begin(), split.end());
+					result.materials.insert(result.materials.end(), split.size(), material);
 					continue;
 				}
 
@@ -674,7 +755,8 @@ namespace zonetool::t9::converter::t7::xmodel
 				else
 				{
 					surface.flags = static_cast<target::XSurfaceFlags>(target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_STREAMED | target::XSURFACE_FLAG_BLENDED);
-					add_bones(surface.partBits, bone_count);
+					surface.partBits[0] = 0;
+					add_used_bones(surface.partBits, std::span(weights).subspan(entry_base_vert), {source_indices, part.tri_count * 3ull});
 				}
 
 				indices.insert(indices.end(), source_indices, source_indices + part.tri_count * 3);
@@ -771,7 +853,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			ZONETOOL_WARNING("XModelMesh \"%s\": the %zu smallest of %zu surfaces are dropped, %g %% of the area", mesh.mesh->name, count - max_surfaces, count, 100.0f * dropped_area / mesh.area);
 		}
 
-		void store_mesh(converted_mesh& source, utils::memory::allocator& allocator)
+		void store_mesh(converted_mesh& source, const std::size_t max_resident_size, utils::memory::allocator& allocator)
 		{
 			auto* converted = source.mesh;
 			drop_smallest_surfaces(source);
@@ -797,7 +879,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			shared->dataSize = static_cast<std::uint32_t>(shared_data.size());
 			shared->data = allocator.allocate_array<std::uint8_t>(shared_data.size());
 			shared->flags = weights.empty() ? target::XSURFACE_SHARED_RIGID : 0;
-			if (shared_data.size() >= 0x10000)
+			if (shared_data.size() > max_resident_size)
 			{
 				shared->flags |= target::XSURFACE_SHARED_STREAMED;
 				converted->xpakEntry.key = zonetool::t7::xpak::make_key(converted->name);
@@ -817,6 +899,11 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	namespace
 	{
+		void set_tag_position(target::XModel& converted, const std::uint32_t child, const DirectX::XMFLOAT3& offset)
+		{
+			std::memcpy(reinterpret_cast<float*>(converted.tagPositions) + child * 3ull, &offset, sizeof(offset)); // packed, not one per XModelTagPos
+		}
+
 		void convert_skeleton(const XSkeleton* skeleton, target::XModel& converted, utils::memory::allocator& allocator)
 		{
 			const auto bone_count = count_bones(skeleton);
@@ -839,15 +926,16 @@ namespace zonetool::t9::converter::t7::xmodel
 
 				const auto child = i - skeleton->numRootBones;
 				const auto& bone = skeleton->baseMat[i];
-				const auto& parent = skeleton->baseMat[i - skeleton->parentList[child]];
+				const auto parent_bone = *get_parent(skeleton, i);
+				const auto& parent = skeleton->baseMat[parent_bone];
 				const auto inverse = DirectX::XMQuaternionConjugate(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat)));
 				DirectX::XMFLOAT4 rotation{};
 				DirectX::XMStoreFloat4(&rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(bone.quat)), inverse));
 				DirectX::XMFLOAT3 offset{bone.trans[0] - parent.trans[0], bone.trans[1] - parent.trans[1], bone.trans[2] - parent.trans[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), inverse));
 
-				converted.parentList[child] = static_cast<std::uint8_t>(skeleton->parentList[child]);
-				converted.tagPositions[child] = {offset.x, offset.y, offset.z};
+				converted.parentList[child] = static_cast<std::uint8_t>(i - parent_bone);
+				set_tag_position(converted, child, offset);
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.tagAngles[child] = {pack(rotation.x), pack(rotation.y), pack(rotation.z), pack(rotation.w)};
 			}
@@ -873,7 +961,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				const auto pack = [](const float value) { return static_cast<short>(DirectX::PackedVector::XMConvertFloatToHalf(value)); };
 				converted.boneNames[i + 1] = zonetool::SL_GetString(bones[i].name.data());
 				converted.parentList[i] = static_cast<std::uint8_t>(i + 1);
-				converted.tagPositions[i] = {rest.trans[0], rest.trans[1], rest.trans[2]};
+				set_tag_position(converted, i, {rest.trans[0], rest.trans[1], rest.trans[2]});
 				converted.tagAngles[i] = {pack(rest.quat[0]), pack(rest.quat[1]), pack(rest.quat[2]), pack(rest.quat[3])};
 			}
 		}
@@ -1023,7 +1111,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			skeleton = static_cast<const XSkeleton*>(db_find_asset(ASSET_TYPE_XSKELETON, xhash_name(skeleton->name)));
 		}
 
-		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < skeleton->numBones + skeleton->numExtraBones; i++)
+		for (auto i = 0; skeleton && skeleton->boneNames && skeleton->baseMat && i < static_cast<int>(count_bones(skeleton)); i++)
 		{
 			if (skeleton->boneNames[i] == tag)
 			{
@@ -1401,7 +1489,18 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	std::uint32_t count_bones(const XSkeleton* skeleton)
 	{
-		return skeleton ? skeleton->numBones + skeleton->numExtraBones : 0;
+		return skeleton ? skeleton->numBones + skeleton->numCosmeticBones : 0;
+	}
+
+	std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
+	{
+		if (bone < skeleton->numRootBones)
+		{
+			return {};
+		}
+
+		const std::uint32_t parent = skeleton->parentList[bone - skeleton->numRootBones];
+		return bone < skeleton->numBones ? bone - parent : parent;
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name)
@@ -1424,13 +1523,18 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
 	}
 
+	bool dump_weapon(const XModel* asset, const std::string& output_name)
+	{
+		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true);
+	}
+
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options)
 	{
 		return dump(asset, output_name, {}, nullptr, &options);
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts, const model_pose& pose)
+		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1460,9 +1564,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<converted_mesh> meshes;
 		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
 		std::optional<converted_mesh> impostor;
+		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1485,16 +1590,17 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, {}, allocator))
 				{
 					append_mesh(meshes[i], *mesh);
 				}
 			}
 		}
 
+		const auto max_resident_size = is_weapon ? 0x1000 : 0xFFFF; // stock size, a static model can trace its drawn mesh
 		for (auto i = 0u; i < meshes.size(); i++)
 		{
-			store_mesh(meshes[i], allocator);
+			store_mesh(meshes[i], max_resident_size, allocator);
 			if (!i && impostor && impostor->triangle_count) // draw range of the impostor
 			{
 				meshes[i].mesh->avgRenderTriArea = std::max(meshes[i].mesh->avgRenderTriArea, impostor->area / static_cast<float>(impostor->triangle_count));
@@ -1519,6 +1625,10 @@ namespace zonetool::t9::converter::t7::xmodel
 		if (skeleton)
 		{
 			convert_skeleton(skeleton, *converted, allocator);
+			if (is_weapon)
+			{
+				converted->boneNames[0] = zonetool::SL_GetString(xanim::get_bone_name(skeleton->boneNames[0]).data());
+			}
 		}
 		else if (physics)
 		{
@@ -1569,7 +1679,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
 		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
-		converted->flags = skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock animated props, stock siege models, stock sky models
+		converted->flags = is_weapon ? 0x4600000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock animated props, stock siege models, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],

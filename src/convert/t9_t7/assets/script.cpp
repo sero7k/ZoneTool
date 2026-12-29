@@ -471,8 +471,108 @@ function get_flag_cap_indicator( flag, team )
 		}
 	}
 
+	std::string dump_healing(const std::string& weapon_name, const std::int32_t heal_time)
+	{
+		const auto source = std::format(R"(#using scripts\codescripts\struct;
+#using scripts\shared\callbacks_shared;
+#using scripts\shared\system_shared;
+
+#namespace {0};
+
+function autoexec __init__sytem__()
+{{
+	system::register( "{0}", &__init__, undefined, undefined );
+}}
+
+function __init__()
+{{
+	level.{0}_weapon = GetWeapon( "{0}" );
+	callback::on_spawned( &watch_use );
+}}
+
+function watch_use()
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self notify( "{0}_watch" );
+	self endon( "{0}_watch" );
+	while ( true )
+	{{
+		self waittill( "grenade_fire", item, weapon );
+		if ( weapon != level.{0}_weapon )
+		{{
+			continue;
+		}}
+
+		if ( isdefined( item ) )
+		{{
+			item Delete();
+		}}
+
+		self thread heal( {1} );
+	}}
+}}
+
+function stop_on_damage()
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self endon( "{0}_end" );
+	self waittill( "damage" );
+	self notify( "{0}_end" );
+}}
+
+function heal( seconds )
+{{
+	self endon( "disconnect" );
+	self endon( "death" );
+	self notify( "{0}_end" );
+	self endon( "{0}_end" );
+	self thread stop_on_damage();
+	rate = self.maxhealth / seconds;
+	health = self.health;
+	while ( self.health < self.maxhealth )
+	{{
+		wait 0.05;
+		health = Max( health, self.health ) + rate * 0.05;
+		self.health = Int( Min( health, self.maxhealth ) );
+	}}
+
+	self notify( "{0}_end" );
+}}
+)", weapon_name, static_cast<float>(heal_time) / 1000.0f);
+
+		const auto script = "scripts\\mp\\" + weapon_name;
+		try
+		{
+			write_script(std::format("scripts/mp/{}.gsc", weapon_name), source, xsk::arc::instance::server);
+			return script;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_ERROR("weapon script \"%s\": %s", weapon_name.data(), e.what());
+			return {};
+		}
+	}
+
+	std::string write_shared(const std::string& name, const std::string& source)
+	{
+		try
+		{
+			write_script(std::format("scripts/mp/{}.gsc", name), source, xsk::arc::instance::server);
+			write_script(std::format("scripts/mp/{}.csc", name), source, xsk::arc::instance::client);
+			return "scripts\\mp\\" + name;
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_ERROR("script \"%s\": %s", name.data(), e.what());
+			return {};
+		}
+	}
+
 	void dump(const std::vector<clipmap::ladder>& ladders, const std::map<std::string, int>& flag_rings, const std::string& end_camera,
-		const bool has_vehicles, const train::scripts& train, const scene_props::event_script& event, const std::vector<mapents::zip_line>& zip_lines, const std::string& map_name)
+		const bool has_vehicles, const train::scripts& train, const scene_props::event_script& event, const std::vector<mapents::zip_line>& zip_lines,
+		const std::vector<std::string>& scripts, const std::string& shared_script, const std::string& map_name)
 	{
 		const auto groups = map_rules::find_used_groups();
 		const auto disabled_zones = map_rules::find_disabled_zones(map_name);
@@ -490,6 +590,14 @@ function get_flag_cap_indicator( flag, team )
 				area.origin[2], area.radius, area.height);
 		}
 
+		std::string includes = areas.empty() ? "" : "#using scripts\\shared\\_oob;\n";
+		for (const auto& script : scripts)
+		{
+			includes += std::format("#using {};\n", script);
+		}
+
+		const auto shared_include = shared_script.empty() ? std::string{} : std::format("#using {};\n", shared_script);
+		includes += shared_include;
 		auto server = std::format(R"({6}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
@@ -502,12 +610,14 @@ function main()
 {{
 {4}	load::main();
 	compass::setupMiniMap( "compass_map_{0}" );
-	SetDvar( "compassmaxrange", "2100" );{1}{2}{3}{5}
+	SetDvar( "compassmaxrange", "2100" );
+	SetDvar( "doublejump_enabled", 0 );
+	SetDvar( "wallrun_enabled", 0 );{1}{2}{3}{5}
 }}
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
 			groups.empty() ? "" : "\n\thide_prop_groups();", (train.server.empty() ? "" : train_field) + std::string(event.bundles.empty() ? "" : event_field) + zones,
 			areas + (zip_lines.empty() ? "" : "\n\trun_zip_lines();") + (train.server.empty() ? "" : "\n\tlevel thread run_train();") + (event.bundles.empty() ? "" : "\n\tlevel thread run_scene_event();"),
-			std::string(areas.empty() ? "" : "#using scripts\\shared\\_oob;\n") + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes));
+			includes + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes);
 		server += train.server;
 		if (!event.bundles.empty())
 		{
@@ -536,7 +646,7 @@ function main()
 			server += vehicle_script;
 		}
 
-		auto client = std::format(R"({4}#using scripts\codescripts\struct;
+		auto client = shared_include + std::format(R"({4}#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
 #using scripts\mp\_util;

@@ -5,6 +5,8 @@
 #include <game.hpp>
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
+#include <utils/flags.hpp>
+#include <utils/string.hpp>
 
 namespace zonetool::t9
 {
@@ -460,11 +462,13 @@ namespace zonetool::t9
 		set_script_strings(&zone->list);
 
 		filesystem::set_dump_folder("assets");
+		write_script_strings(*zone);
 		const auto list_headers = get_list_headers(*zone);
-		auto found = false;
+		const auto wanted = utils::string::split(name, '+');
+		auto found = 0ull;
 		for (const auto& asset : zone->assets)
 		{
-			if (asset.type == type && (name == "*" || name == get_asset_name(asset.type, asset.header)))
+			if (asset.type == type && (name == "*" || std::ranges::find(wanted, get_asset_name(asset.type, asset.header)) != wanted.end()))
 			{
 				dump_loaded(asset, converter);
 				if (const auto asset_name = get_asset_name(asset.type, asset.header); !converter && !asset_name.empty())
@@ -472,18 +476,18 @@ namespace zonetool::t9
 					write_binary_asset(*zone, XAsset{asset.type, XAssetHeader{asset.header}}, list_headers, asset_name);
 				}
 
-				found = true;
+				found++;
 			}
 		}
 
-		if (!found)
+		if (!found || (name != "*" && found < wanted.size()))
 		{
 			throw std::runtime_error(std::format("{} \"{}\" is not in zone \"{}\"", type_name, name, zone->name));
 		}
 
 		if (converter && converter->finish)
 		{
-			converter->finish(name == "*" ? zone->name : name);
+			converter->finish(utils::flags::get_flag("zone_name").value_or(name == "*" ? zone->name : wanted.front()));
 		}
 
 		ZONETOOL_INFO("%s \"%s\" dumped to %s", type_name.data(), name.data(), filesystem::get_dump_path().data());

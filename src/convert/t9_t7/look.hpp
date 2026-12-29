@@ -17,6 +17,7 @@ namespace zonetool::t9::converter::t7
 		float leaf_shadow_offset = 2.0f; // units
 		float effect_glow = 1200.0f;
 		float effect_flash = 2048.0f;
+		float effect_muzzle = 6.5f;
 		float lens_flare = 0.1f;
 		float native_sea = 1.0f; // 0: the water shader of BO3
 		float probe_blur = 1.0f; // 0: the source reads the probe levels as BO3
