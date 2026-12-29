@@ -15,6 +15,8 @@ namespace zonetool::t7
 
 	namespace
 	{
+		constexpr std::uint64_t xpak_read_key = 0x1C4D6;
+
 		struct build_context
 		{
 			std::vector<std::unique_ptr<loaded_zone>> source_zones;
@@ -33,6 +35,9 @@ namespace zonetool::t7
 			std::map<std::uint64_t, address_range> addresses;
 			std::vector<std::filesystem::path> follow_folders;
 			std::set<std::pair<std::int32_t, std::string>> stock_assets;
+			std::map<std::string, std::string> weapon_names;
+			std::string bank_name;
+			std::vector<XAsset> stream_files;
 			utils::memory::allocator allocator;
 		};
 
@@ -228,6 +233,19 @@ namespace zonetool::t7
 			}
 		}
 
+		void add_stream_file(build_context& context, const std::string& name, const std::string& xpak)
+		{
+			auto* pair = context.allocator.allocate<KeyValuePair>();
+			pair->unknown0 = xpak_read_key;
+			pair->value = context.allocator.duplicate_string(xpak);
+
+			auto* pairs = context.allocator.allocate<KeyValuePairs>();
+			pairs->name = context.allocator.duplicate_string(name);
+			pairs->numVariables = 1;
+			pairs->keyValuePairs = pair;
+			context.stream_files.emplace_back(XAsset{ASSET_TYPE_KEYVALUEPAIRS, pairs});
+		}
+
 		void parse_csv(build_context& context, const std::string& name)
 		{
 			csv::parser parser("zone_source\\" + name + ".csv", ',');
@@ -276,6 +294,23 @@ namespace zonetool::t7
 				else if (command == "stock")
 				{
 					add_stock_assets(context, argument);
+				}
+				else if (command == "rename")
+				{
+					if (row->num_fields < 4 || argument != "weapon" || !row->fields[2] || !row->fields[3])
+					{
+						throw std::runtime_error("a rename row is \"rename,weapon,<name>,<new name>\"");
+					}
+
+					context.weapon_names.emplace(row->fields[2], row->fields[3]);
+				}
+				else if (command == "bank")
+				{
+					context.bank_name = argument;
+				}
+				else if (command == "xpak")
+				{
+					add_stream_file(context, name, argument);
 				}
 				else if (command == "depend")
 				{
@@ -335,6 +370,68 @@ namespace zonetool::t7
 			}
 
 			ZONETOOL_INFO("%zu assets followed", context.asset_files.size() - count);
+		}
+
+		std::string get_base_name(const std::string& name)
+		{
+			return name.ends_with("_mp") || name.ends_with("_zm") ? name.substr(0, name.size() - 3) : name;
+		}
+
+		std::string get_new_weapon_name(const build_context& context, const char* name)
+		{
+			if (!name || !*name)
+			{
+				return {};
+			}
+
+			for (const auto* suffix : {"", "_zm", "_mp"}) // alternate weapons are named with and without the mode
+			{
+				if (const auto found = context.weapon_names.find(std::string(name) + suffix); found != context.weapon_names.end())
+				{
+					return *suffix ? get_base_name(found->second) : found->second;
+				}
+			}
+
+			return {};
+		}
+
+		void rename_assets(build_context& context)
+		{
+			const auto rename = [&context](const char*& field)
+			{
+				if (const auto name = get_new_weapon_name(context, field); !name.empty())
+				{
+					field = context.allocator.duplicate_string(name);
+				}
+			};
+
+			for (const auto& file : context.asset_files)
+			{
+				const auto& asset = file.zone->list.assets[0];
+				if (asset.type == ASSET_TYPE_WEAPON)
+				{
+					auto* weapon = static_cast<WeaponVariantDef*>(asset.header);
+					rename(weapon->altWeapon);
+					if (weapon->weapDef)
+					{
+						rename(weapon->weapDef->DualWieldWeapon);
+					}
+
+					if (const auto found = context.weapon_names.find(weapon->name); found != context.weapon_names.end())
+					{
+						weapon->name = context.allocator.duplicate_string(found->second);
+						weapon->baseName = context.allocator.duplicate_string(get_base_name(found->second));
+						weapon->sessionMode = found->second.ends_with("_mp") ? 1 : found->second.ends_with("_zm") ? 0 : weapon->sessionMode;
+						context.named_assets.insert_or_assign(std::make_pair(asset.type, found->second), asset.header);
+					}
+				}
+				else if (asset.type == ASSET_TYPE_SOUND && !context.bank_name.empty())
+				{
+					auto* bank = static_cast<SndBank*>(asset.header);
+					bank->name = context.allocator.duplicate_string(context.bank_name + ".all");
+					bank->unknown8 = context.allocator.duplicate_string(context.bank_name);
+				}
+			}
 		}
 
 		void order_assets(build_context& context) // an asset without a row before its user is written inside each user, the game hangs on the second one
@@ -598,7 +695,9 @@ namespace zonetool::t7
 		build_context context;
 		parse_csv(context, name);
 		follow_references(context);
+		rename_assets(context);
 		order_assets(context);
+		context.assets.insert(context.assets.begin(), context.stream_files.begin(), context.stream_files.end());
 		mark_stock_references(context);
 		add_asset_file_strings(context);
 		link_external_pointers(context);
