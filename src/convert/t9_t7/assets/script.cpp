@@ -617,7 +617,7 @@ function main()
 )", map_name, ladders.empty() ? "" : "\n\tlevel thread climb_ladders();", has_vehicles ? "\n\tlevel thread watch_vehicles();" : "",
 			groups.empty() ? "" : "\n\thide_prop_groups();", (train.server.empty() ? "" : train_field) + std::string(event.bundles.empty() ? "" : event_field) + zones,
 			areas + (zip_lines.empty() ? "" : "\n\trun_zip_lines();") + (train.server.empty() ? "" : "\n\tlevel thread run_train();") + (event.bundles.empty() ? "" : "\n\tlevel thread run_scene_event();"),
-			includes + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes);
+			includes + (train.server.empty() ? event.bundles.empty() ? "" : "#using scripts\\shared\\clientfield_shared;\n" : train_includes));
 		server += train.server;
 		if (!event.bundles.empty())
 		{

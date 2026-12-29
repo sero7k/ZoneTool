@@ -493,7 +493,6 @@ namespace zonetool::t9::converter::t7::xanim
 
 			return converted;
 		}
-	}
 
 		source_streams open_streams(const XAnim* asset)
 		{
