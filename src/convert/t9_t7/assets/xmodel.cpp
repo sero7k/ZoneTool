@@ -347,12 +347,6 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
-		std::optional<std::uint32_t> get_parent(const XSkeleton* skeleton, const std::uint32_t bone)
-		{
-			const auto roots = skeleton->numRootBones;
-			return bone >= roots && bone < count_bones(skeleton) ? std::optional<std::uint32_t>(bone - skeleton->parentList[bone - roots]) : std::nullopt;
-		}
-
 		struct bone_name
 		{
 			scr_string_t id;
