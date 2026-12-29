@@ -679,6 +679,11 @@ namespace zonetool::t9::converter::t7::weapon
 
 		std::string find_known_name(const std::string& name) // weapon_names.csv of the work folder
 		{
+			if (!std::filesystem::exists("weapon_names.csv"))
+			{
+				return {};
+			}
+
 			csv::parser parser("weapon_names.csv", ',');
 			const auto rows = parser.valid() ? parser.get_rows() : nullptr;
 			for (auto i = 0; rows && i < parser.get_num_rows(); i++)
