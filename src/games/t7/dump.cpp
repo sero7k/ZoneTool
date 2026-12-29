@@ -1,10 +1,12 @@
 #include <std_include.hpp>
 #include "t7.hpp"
 #include "zone/loader.hpp"
+#include "describe.hpp"
 
 #include <game.hpp>
 #include <io/game_files.hpp>
 #include <io/output_cache.hpp>
+#include <utils/flags.hpp>
 
 namespace zonetool::t7
 {
@@ -281,6 +283,12 @@ namespace zonetool::t7
 		const auto required_zones = load_required_zones(converter, zone_path);
 		ZONETOOL_INFO("Loading zone \"%s\"...", zone_path.stem().string().data());
 		const auto zone = load_zone(zone_path);
+
+		if (utils::flags::has_flag("describe"))
+		{
+			describe_zone(*zone);
+			return;
+		}
 
 		if (converter)
 		{
