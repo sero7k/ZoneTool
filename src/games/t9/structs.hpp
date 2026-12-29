@@ -2289,7 +2289,7 @@ namespace zonetool::t9
 		std::uint8_t records3Count;
 		std::uint8_t shutdownNotifyCount;
 		std::uint8_t startupNotifyCount;
-		char __pad7[0x8];
+		char __pad9[0x8];
 	};
 
 	struct DestructibleStageRecord
