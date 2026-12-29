@@ -216,6 +216,7 @@ namespace zonetool::cli
 		take_option(args, "-attachments");
 		take_option(args, "-max_attachments");
 		take_option(args, "-effects");
+		take_option(args, "-weapons");
 		take_option(args, "-zone_name");
 		take_option(args, "-reference_map");
 		result.config = config;
