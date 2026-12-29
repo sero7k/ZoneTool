@@ -215,6 +215,11 @@ namespace zonetool::t9::converter::t7::bone_names
 		resolve(used, std::move(names));
 	}
 
+	void clear()
+	{
+		resolved_names.clear();
+	}
+
 	const std::string* find(const scr_string_t id)
 	{
 		const auto found = resolved_names.find(id);

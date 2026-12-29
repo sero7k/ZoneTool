@@ -18,7 +18,21 @@ namespace zonetool::t9
 	};
 
 	void set_script_strings(const XAssetList* list);
+	void clear_script_strings();
 	const char* get_script_string(scr_string_t id);
+
+	class script_string_scope // ids of the zone that holds the asset
+	{
+	public:
+		explicit script_string_scope(const void* asset);
+		~script_string_scope();
+
+		script_string_scope(const script_string_scope&) = delete;
+		script_string_scope& operator=(const script_string_scope&) = delete;
+
+	private:
+		std::span<const char* const> previous_;
+	};
 
 	struct asset_loader
 	{

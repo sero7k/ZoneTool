@@ -128,6 +128,8 @@ namespace zonetool::t9
 			return ++index;
 		}
 
+		std::unordered_map<const void*, const XAssetList*> asset_lists;
+
 		constexpr std::string_view asset_file_magic = "T9ZA";
 		constexpr std::uint32_t asset_file_version = 1;
 
@@ -196,6 +198,7 @@ namespace zonetool::t9
 				}
 
 				this->zone_.assets.emplace_back(asset_type, header);
+				asset_lists[header] = &this->zone_.list;
 
 				*field = header;
 				if (insert_slot)
@@ -241,6 +244,26 @@ namespace zonetool::t9
 	void set_script_strings(const XAssetList* list)
 	{
 		script_strings = list ? std::span<const char* const>(list->strings, list->strings ? list->stringCount : 0) : std::span<const char* const>{};
+	}
+
+	void clear_script_strings()
+	{
+		script_strings = {};
+		asset_lists.clear();
+	}
+
+	script_string_scope::script_string_scope(const void* asset)
+		: previous_(script_strings)
+	{
+		if (const auto list = asset_lists.find(asset); list != asset_lists.end())
+		{
+			set_script_strings(list->second);
+		}
+	}
+
+	script_string_scope::~script_string_scope()
+	{
+		script_strings = this->previous_;
 	}
 
 	const char* get_script_string(const scr_string_t id)
