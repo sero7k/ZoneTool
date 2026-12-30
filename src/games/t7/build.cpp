@@ -30,6 +30,7 @@ namespace zonetool::t7
 			std::vector<XAsset> assets;
 			std::set<std::pair<std::string, std::string>> rows;
 			std::string level_name;
+			std::string mesh_folder;
 			std::vector<world_cut::view> cut_views;
 			std::map<std::pair<std::int32_t, std::string>, const void*> named_assets;
 			std::unordered_set<const void*> references;
@@ -343,6 +344,10 @@ namespace zonetool::t7
 				else if (command == "level_name")
 				{
 					context.level_name = argument;
+				}
+				else if (command == "world_mesh")
+				{
+					context.mesh_folder = argument;
 				}
 				else if (command == "cut_world")
 				{
@@ -708,6 +713,11 @@ namespace zonetool::t7
 			const auto* base_name = context.allocator.duplicate_string(std::filesystem::path(context.level_name).stem().string());
 			for (const auto& asset : context.assets)
 			{
+				if (!context.mesh_folder.empty() && asset.type == ASSET_TYPE_GFXWORLD)
+				{
+					world_cut::write_mesh(static_cast<const GfxWorld*>(asset.header), context.mesh_folder);
+				}
+
 				if (!context.cut_views.empty() && asset.type == ASSET_TYPE_GFXWORLD)
 				{
 					world_cut::cut(static_cast<GfxWorld*>(asset.header), context.cut_views, context.allocator);

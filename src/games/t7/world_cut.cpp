@@ -352,6 +352,48 @@ namespace zonetool::t7::world_cut
 			world->dpvsDyn.dynEntClientCount[1], world->sunVolumeCount, world->umbraNumTomes);
 	}
 
+	void write_mesh(const GfxWorld* world, const std::filesystem::path& folder)
+	{
+		std::filesystem::create_directories(folder);
+		std::ofstream triangles(folder / "tris.bin", std::ios::binary);
+		std::ofstream surfaces(folder / "surfaces.csv");
+		std::ofstream models(folder / "models.csv");
+
+		const auto* positions = reinterpret_cast<const char*>(world->draw.vd0.data);
+		for (auto i = 0; i < world->surfaceCount; i++)
+		{
+			const auto& surface = world->dpvs.surfaces[i];
+			surfaces << i << ',' << surface.tris.triCount << ',' << (surface.material ? surface.material->name : "") << '\n';
+			for (auto index = 0; index < surface.tris.triCount * 3; index++)
+			{
+				if (index % 3 == 0)
+				{
+					triangles.write(reinterpret_cast<const char*>(&i), sizeof(i));
+				}
+
+				const auto vertex = world->draw.indices[surface.tris.baseIndex + index];
+				triangles.write(positions + surface.tris.vertexDataOffset0 + vertex * 12ll, 12);
+			}
+		}
+
+		for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+		{
+			const auto& inst = world->dpvs.smodelDrawInsts[i];
+			models << (inst.model ? inst.model->name : "");
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				models << ',' << inst.mins[axis];
+			}
+
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				models << ',' << inst.maxs[axis];
+			}
+
+			models << '\n';
+		}
+	}
+
 	void rename_level(const XAsset& asset, const char* name, const char* base_name)
 	{
 		if (asset.type == ASSET_TYPE_GFXWORLD)

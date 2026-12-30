@@ -15,5 +15,6 @@ namespace zonetool::t7::world_cut
 
 	view parse_view(const std::string& text);
 	void cut(GfxWorld* world, const std::vector<view>& cameras, utils::memory::allocator& allocator);
+	void write_mesh(const GfxWorld* world, const std::filesystem::path& folder);
 	void rename_level(const XAsset& asset, const char* name, const char* base_name);
 }
