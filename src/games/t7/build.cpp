@@ -37,6 +37,7 @@ namespace zonetool::t7
 			std::vector<std::filesystem::path> follow_folders;
 			std::set<std::pair<std::int32_t, std::string>> stock_assets;
 			std::map<std::string, std::string> weapon_names;
+			std::map<std::string, std::string> display_names;
 			std::string bank_name;
 			std::string bank_source;
 			std::vector<std::string> bank_users;
@@ -314,6 +315,10 @@ namespace zonetool::t7
 
 					context.weapon_names.emplace(row->fields[2], row->fields[3]);
 				}
+				else if (command == "display")
+				{
+					context.display_names.emplace(argument, row->num_fields > 2 && row->fields[2] ? row->fields[2] : "");
+				}
 				else if (command == "bank")
 				{
 					context.bank_name = argument;
@@ -459,6 +464,11 @@ namespace zonetool::t7
 				if (asset.type == ASSET_TYPE_WEAPON)
 				{
 					auto* weapon = static_cast<WeaponVariantDef*>(asset.header);
+					if (const auto display = context.display_names.find(weapon->name); display != context.display_names.end())
+					{
+						weapon->displayName = context.allocator.duplicate_string(display->second);
+					}
+
 					rename(weapon->altWeapon);
 					if (weapon->weapDef)
 					{
