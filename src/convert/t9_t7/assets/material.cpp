@@ -979,6 +979,19 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
+		constexpr std::string_view layered_glass_techset = "mc/lit_transparent_micro_tile_mix#e6142445";
+
+		bool is_layered_glass(const std::string_view kind, const Material* asset) // clean and dirty glass (PS of techset 49f9091035c3d0e1)
+		{
+			if (kind != "mc/" || has_swapped_color_and_normal(asset) || get_layer_count(asset) != 2 || has_base_color(asset))
+			{
+				return false;
+			}
+
+			load_donor_zones({"mp_sector"});
+			return donors.contains(std::string(layered_glass_techset));
+		}
+
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto instance = read_material_instance(asset);
@@ -1123,7 +1136,7 @@ namespace zonetool::t9::converter::t7::material
 			case world_list::water:
 				return get_water_techset(kind, asset);
 			case world_list::trans:
-				return get_glass_techset(kind, asset);
+				return is_layered_glass(kind, asset) ? std::string(layered_glass_techset) : get_glass_techset(kind, asset);
 			default:
 				return get_opaque_donor_techset(kind, asset);
 			}
@@ -1537,7 +1550,7 @@ namespace zonetool::t9::converter::t7::material
 			const std::optional<float> hdr_scale, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
 			const auto instance = read_material_instance(asset);
-			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
+			const auto layered = (techset_name.contains("micro_tile") && techset_name != layered_glass_techset) || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
 			write_constants(techset_name, converted, [&](const dxil::cbuffer_field& field, const shader_stage stage)
 			{
 				if (turn && field.name == "uvScroll")
@@ -1580,6 +1593,21 @@ namespace zonetool::t9::converter::t7::material
 
 			return mix ? image::dump_mix(mix->image, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls").value_or(no_levels),
 				mix1 ? mix1->image : nullptr, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls1").value_or(no_levels)) : std::nullopt;
+		}
+
+		std::string convert_glass_layer(const Material* asset, const bool second_layer) // BO3 has one alpha for tint and opacity
+		{
+			const auto instance = read_material_instance(asset);
+			const auto* color = find_texture(asset, second_layer ? TEXTURE_SLOT_COLOR_MAP_DETAIL2 : TEXTURE_SLOT_COLOR_MAP);
+			const auto* alpha = find_texture(asset, second_layer ? TEXTURE_SLOT_ALPHA_MAP_DETAIL2 : TEXTURE_SLOT_ALPHA_MAP);
+			const auto tint = find_constant_value<std::array<float, 3>>(asset, instance, second_layer ? "colorTint1" : "colorTint").value_or(std::array{1.0f, 1.0f, 1.0f});
+			const auto opacity = find_constant_value<float>(asset, instance, second_layer ? "alphaScalar2" : "alphaScalar").value_or(1.0f);
+			if (is_white_image(color->image) && (!alpha || is_white_image(alpha->image)))
+			{
+				return image::dump_flat_color(tint, std::clamp(opacity, 0.0f, 1.0f));
+			}
+
+			return image::dump_tinted(color->image, tint, nullptr, alpha ? alpha->image : nullptr, zonetool::t7::IMG_SEMANTIC_DIFFUSE_MAP, opacity, true).value_or(",$white_diffuse");
 		}
 
 		std::string convert_tint_mask(const Material* asset, const bool second_layer) // without a mask T9 takes the alpha of the colour
@@ -1953,6 +1981,12 @@ namespace zonetool::t9::converter::t7::material
 				if (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP) // the maps of the base material
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (donor->first == layered_glass_techset && (texture.nameHash == TEXTURE_SLOT_COLOR_MAP || texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2))
+				{
+					texture.image = make_reference<target::GfxImage>(convert_glass_layer(asset, texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2), allocator);
 					continue;
 				}
 
