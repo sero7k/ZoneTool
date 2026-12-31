@@ -15,6 +15,8 @@ namespace zonetool::t9::converter::t7::weapon_anim
 	{
 		namespace target = zonetool::t7;
 
+		std::set<std::string> unusable_anims;
+
 		constexpr auto tolerance = 0.0005f; // step of a half between 0.5 and 1
 
 		DirectX::XMVECTOR load(const DirectX::XMFLOAT4& value)
@@ -139,6 +141,11 @@ namespace zonetool::t9::converter::t7::weapon_anim
 			return name.starts_with("j_indexbase_") || name.starts_with("j_ringbase_") || name.starts_with("j_pinkybase_");
 		}
 
+		bool is_aim_tag(const std::string_view name) // only the one-bone aim, jump and walk anims of BO3 move them, a full anim halves the aim
+		{
+			return name == "tag_torso" || name == "tag_view" || name == "tag_ads" || name == "tag_cambone";
+		}
+
 		class retargeter
 		{
 		public:
@@ -170,6 +177,11 @@ namespace zonetool::t9::converter::t7::weapon_anim
 						}
 
 						local[i] = get_local(parent, wanted);
+						if (is_aim_tag(bone.name) && bone.parent && this->sources_[*bone.parent]) // its track is left out, its bones take the motion
+						{
+							local[i] = get_local(this->source_rest_[*this->sources_[*bone.parent]], this->source_rest_[*this->sources_[i]]);
+						}
+
 						if (is_finger(bone.name))
 						{
 							local[i].position = bone.rest.position; // the BO3 hand keeps its bone lengths
@@ -202,11 +214,6 @@ namespace zonetool::t9::converter::t7::weapon_anim
 				return result;
 			}
 		};
-
-		bool is_aim_tag(const std::string_view name) // only the one-bone aim, jump and walk anims of BO3 move them, a full anim halves the aim
-		{
-			return name == "tag_torso" || name == "tag_view" || name == "tag_ads" || name == "tag_cambone";
-		}
 
 		class track_reader
 		{
@@ -664,13 +671,14 @@ namespace zonetool::t9::converter::t7::weapon_anim
 
 		if (!mark_written(target::ASSET_TYPE_XANIMPARTS, name))
 		{
-			return true;
+			return !unusable_anims.contains(name);
 		}
 
 		auto tracks = track_reader(asset, rigs).read();
 		if (tracks.empty() || tracks.size() > 0xFF)
 		{
 			ZONETOOL_WARNING("weapon XAnim \"%s\" has %zu usable bones", name.data(), tracks.size());
+			unusable_anims.emplace(name);
 			return false;
 		}
 
