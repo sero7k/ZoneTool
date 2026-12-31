@@ -1616,13 +1616,16 @@ namespace zonetool::t9::converter::t7::mapents
 		{
 			const auto& group = entities->groups[i];
 			const auto entity = read_entity(group);
-			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || find_value(entity, "script_gameobjectname").empty() == of_modes)
+			const auto modes = find_value(entity, "script_gameobjectname");
+			const auto is_of_one_mode = !modes.empty() && !modes.contains("tdm");
+			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || is_of_one_mode != of_modes)
 			{
 				continue;
 			}
 
 			brushes.emplace_back(static_cast<std::uint32_t>(group.clipModel), find_value(entity, "origin").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "origin")),
-				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")));
+				find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")), std::string(find_value(entity, "targetname")),
+				modes.contains("dom") || modes.contains("koth"));
 		}
 
 		return brushes;
