@@ -110,7 +110,7 @@ namespace zonetool::t9::converter::t7::fx
 				flags |= target::FX_ELEM_HAS_GRAVITY; // T9 has no bit for it
 			}
 
-			const auto is_sprite = has_material(source.elemType) && source.elemType != FX_ELEM_TYPE_TRAIL && source.elemType != FX_ELEM_TYPE_CLOUD;
+			const auto is_sprite = source.visualCount && has_material(source.elemType) && source.elemType != FX_ELEM_TYPE_TRAIL && source.elemType != FX_ELEM_TYPE_CLOUD;
 			return flags | (is_sprite || source.elemType == FX_ELEM_TYPE_DECAL ? 0u : target::FX_ELEM_UNKNOWN_20000000);
 		}
 
@@ -565,6 +565,11 @@ namespace zonetool::t9::converter::t7::fx
 				return source.visualCount != 0;
 			}
 
+			if (!source.visualCount && has_material(source.elemType)) // carries its sounds and other effects
+			{
+				return true;
+			}
+
 			if (source.visualCount <= 1)
 			{
 				return convert_visual(source.visuals.instance, source.elemType, source, elem.visuals.instance, allocator);
@@ -795,6 +800,12 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			const auto& looping = elem.spawn.looping;
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
+		}
+
+		bool is_light_animation(const FxEffectDef* effect)
+		{
+			const auto count = effect->elemDefs ? effect->elemDefCounts[0] + effect->elemDefCounts[1] + effect->elemDefCounts[2] : 0;
+			return count && std::all_of(effect->elemDefs, effect->elemDefs + count, [](const FxElemDef& elem) { return elem.elemType == FX_ELEM_TYPE_LIGHT_ANIMATION; });
 		}
 
 		std::uint32_t get_effect_flags(const std::vector<target::FxElemDef>& elems)
@@ -1084,6 +1095,11 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			const auto* effect = resolve(ASSET_TYPE_FX, source.effect);
+			if (effect && is_light_animation(effect))
+			{
+				continue;
+			}
+
 			auto name = effect ? xhash_name(effect->name) : std::string{};
 			if (effect && has_lens_flare(effect))
 			{
