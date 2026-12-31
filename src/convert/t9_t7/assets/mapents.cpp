@@ -277,17 +277,9 @@ namespace zonetool::t9::converter::t7::mapents
 			return {};
 		}
 
-		placed_spawn place_spawn(const std::string& origin_text, const clipmap::ground_query& ground)
+		std::optional<std::array<float, 3>> find_free_place_beside(const std::array<float, 3>& origin, const clipmap::ground_query& ground, const float reach)
 		{
 			constexpr auto step_height = 18.0f;
-			constexpr auto crate_height = 48.0f;
-			const auto write = [](const std::array<float, 3>& place) { return std::format("{} {} {}", place[0], place[1], place[2]); };
-			const auto origin = parse_origin(origin_text);
-			if (const auto place = find_free_height(origin, ground, step_height))
-			{
-				return {write(*place), (*place)[2] != origin[2], false};
-			}
-
 			for (auto distance = 2.0f; distance <= 32.0f; distance += 2.0f)
 			{
 				for (auto step = 0; step < 16; step++)
@@ -297,16 +289,35 @@ namespace zonetool::t9::converter::t7::mapents
 					const auto y = origin[1] + std::sin(angle) * distance;
 					const auto has_floor = ground.find_surface_above(x, y, origin[2] - step_height, step_height * 2.0f).has_value();
 					const auto place = has_floor && !ground.is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f})
-						? find_free_height({x, y, origin[2]}, ground, step_height) : std::nullopt;
+						? find_free_height({x, y, origin[2]}, ground, reach) : std::nullopt;
 					if (place)
 					{
-						return {write(*place), false, true};
+						return place;
 					}
 				}
 			}
 
-			const auto on_crate = find_free_height(origin, ground, crate_height);
-			return on_crate ? placed_spawn{write(*on_crate), true, false} : placed_spawn{};
+			return {};
+		}
+
+		placed_spawn place_spawn(const std::string& origin_text, const clipmap::ground_query& ground)
+		{
+			const auto write = [](const std::array<float, 3>& place) { return std::format("{} {} {}", place[0], place[1], place[2]); };
+			const auto origin = parse_origin(origin_text);
+			for (const auto reach : {10.0f, 18.0f, 48.0f}) // slope, step, crate
+			{
+				if (const auto place = find_free_height(origin, ground, reach))
+				{
+					return {write(*place), (*place)[2] != origin[2], false};
+				}
+
+				if (const auto place = reach < 48.0f ? find_free_place_beside(origin, ground, reach) : std::nullopt)
+				{
+					return {write(*place), false, true};
+				}
+			}
+
+			return {};
 		}
 
 		class spawn_placer
