@@ -845,9 +845,10 @@ namespace zonetool::t9::converter::t7::clipmap
 			return brushes;
 		}
 
-		std::vector<mesh_brush> read_mesh_shape(const ClipMapMesh& mesh, const ClipMapTable* table)
+		std::vector<mesh_brush> read_mesh_shape(const ClipMapMesh& mesh, const ClipMapTable* table, const std::size_t used_brushes)
 		{
 			constexpr auto max_shell_brushes = 512u;
+			constexpr auto max_submodel_brushes = 0xFFFFu - max_world_brushes; // 16 bit brush index
 			std::vector<collision_triangle> triangles;
 			std::vector<clip_material> materials;
 			add_mesh_triangles(mesh, table, triangles, materials);
@@ -858,7 +859,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			}
 
 			auto shell = read_mesh_shell(triangles, materials);
-			if (shell.size() <= max_shell_brushes)
+			if (shell.size() <= max_shell_brushes && used_brushes + shell.size() + max_shell_brushes <= max_submodel_brushes)
 			{
 				return shell;
 			}
@@ -1292,7 +1293,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		{
 			auto source_brushes = read_mesh_brushes(mesh, table, skipped, empty);
 			const auto is_glass = std::ranges::any_of(source_brushes, [](const mesh_brush& brush) { return (brush.contents & target::CONTENTS_GLASS) != 0; });
-			auto shape = is_glass ? std::vector<mesh_brush>{} : read_mesh_shape(mesh, table);
+			auto shape = is_glass ? std::vector<mesh_brush>{} : read_mesh_shape(mesh, table, output.brushes.size() + source_brushes.size());
 			hulls += shape.size() == 1;
 			shells += shape.size() > 1;
 			std::ranges::move(shape, std::back_inserter(source_brushes));
