@@ -642,28 +642,34 @@ namespace zonetool::t9::converter::t7::weapon
 			}
 		}
 
-		void find_shared_assets(const Weapon& source, target::WeaponDef& def) // the same names in both games
+		void find_shared_assets(const Weapon& source, const stock_weapons& stock, target::WeaponDef& def) // the same names in both games
 		{
-			const auto find = [&](auto*& field, const target::XAssetType type, const auto* asset)
+			const auto find = [&](const auto member, const target::XAssetType type, const auto* asset)
 			{
+				auto*& field = def.*member;
 				field = asset ? material::find_stock_asset<std::remove_reference_t<decltype(*field)>>(type, asset->name) : nullptr;
-				if (asset && !field)
+				if (!asset || field)
 				{
-					ZONETOOL_WARNING("weapon \"%s\": BO3 has no %s \"%s\"", xhash_name(source.name).data(), target::type_to_string(type), xhash_name(asset->name).data());
+					return;
 				}
+
+				const auto donor = std::ranges::find_if(stock, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->*member != nullptr; });
+				field = donor != stock.end() ? (*donor)->weapDef->*member : nullptr;
+				ZONETOOL_WARNING("weapon \"%s\": BO3 has no %s \"%s\", used instead: \"%s\"", xhash_name(source.name).data(), target::type_to_string(type),
+					xhash_name(asset->name).data(), field ? field->name : "nothing");
 			};
 
-			find(def.normalImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[0]);
-			find(def.exitImpactsFxTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[1]);
-			find(def.bounceImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[2]);
-			find(def.dudImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[3]);
-			find(def.normalImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[0]);
-			find(def.exitImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[1]);
-			find(def.bounceImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[2]);
-			find(def.dudImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[3]);
-			find(def.explosionRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[6]);
-			find(def.fireRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[0]);
-			find(def.sharedWeaponSounds, target::ASSET_TYPE_SHAREDWEAPONSOUNDS, source.sounds[0]);
+			find(&target::WeaponDef::normalImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[0]);
+			find(&target::WeaponDef::exitImpactsFxTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[1]);
+			find(&target::WeaponDef::bounceImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[2]);
+			find(&target::WeaponDef::dudImpactsFXTable, target::ASSET_TYPE_IMPACT_FX, source.impactTables[3]);
+			find(&target::WeaponDef::normalImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[0]);
+			find(&target::WeaponDef::exitImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[1]);
+			find(&target::WeaponDef::bounceImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[2]);
+			find(&target::WeaponDef::dudImpactsSoundsTable, target::ASSET_TYPE_IMPACT_SOUND, source.impactSoundsTables[3]);
+			find(&target::WeaponDef::explosionRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[6]);
+			find(&target::WeaponDef::fireRumble, target::ASSET_TYPE_RUMBLE, source.rumbles[0]);
+			find(&target::WeaponDef::sharedWeaponSounds, target::ASSET_TYPE_SHAREDWEAPONSOUNDS, source.sounds[0]);
 		}
 
 		std::set<scr_string_t> find_bones(const std::vector<const XModel*>& models)
@@ -940,7 +946,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_sounds(*asset, *stock[0]->weapDef, *def, allocator);
 		fill_references(*stock[0], *converted, allocator);
 		fill_fire_type(stock, *def);
-		find_shared_assets(*asset, *def);
+		find_shared_assets(*asset, stock, *def);
 		convert_models_and_effects(*asset, *def, allocator);
 		if (twin)
 		{
