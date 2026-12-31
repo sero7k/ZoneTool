@@ -293,6 +293,17 @@ namespace zonetool::t9::converter::t7::scene_props
 				: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
 		}
 
+		bool is_drawn(const XModel* model) // T9 has materials in no draw list
+		{
+			auto drawn = false;
+			xmodel::for_each_triangle(model, [&](const float*, const float*, const float*, const xmodel::triangle_uvs&, const Material* material)
+			{
+				drawn |= material::get_world_list(material) != material::world_list::hidden;
+			});
+
+			return drawn;
+		}
+
 		void log_still_props(const std::vector<mapents::placed_scene>& scenes)
 		{
 			std::map<std::string, unsigned int> still;
@@ -308,7 +319,7 @@ namespace zonetool::t9::converter::t7::scene_props
 				{
 					const auto* model = find_model(object);
 					const auto reason = model && !dump_object(object, scene.waits) ? find_still_reason(object, scene.waits) : std::string();
-					if (!reason.empty())
+					if (!reason.empty() && is_drawn(model))
 					{
 						still[std::format("\"{}\" stands still, {}", xhash_name(model->name), reason)]++;
 					}
