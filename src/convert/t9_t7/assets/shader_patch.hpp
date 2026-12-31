@@ -8,6 +8,9 @@ namespace zonetool::t9::converter::t7::shader_patch
 	// reads the gloss of a layer from a texture at the uv of its colour, stock shaders take the high end of the range
 	std::optional<std::vector<std::uint8_t>> read_gloss(std::span<const std::uint8_t> program, std::uint32_t color_register, std::uint32_t gloss_register, std::uint32_t range_offset);
 
+	// gives the pixel shader of a model (mc/) the inputs of a world shader (wc/), whose vertex colour multiplies the layers
+	std::optional<std::vector<std::uint8_t>> make_world(std::span<const std::uint8_t> program, std::span<const std::uint8_t> world_program, std::span<const std::uint32_t> color_registers);
+
 	// turns the picture of a volume decal by the cosine and sine in uvScroll
 	std::optional<std::vector<std::uint8_t>> turn_decal(std::span<const std::uint8_t> program);
 

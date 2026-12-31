@@ -761,6 +761,81 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		void add_world_triple_techset() // BO3 has the three layers with gloss and specular maps for models only
+		{
+			const auto gbuffer = 3u;
+			const std::string name = "wc/lit_micro_tile_triple_mix_advanced#882572b8";
+			const std::string world_name = "wc/lit_micro_tile_triple_mix#882572b8";
+			const std::string model_name = "mc/lit_micro_tile_triple_mix_advanced#e6142445";
+			const auto world = stock_techsets.find(world_name);
+			const auto model = stock_techsets.find(model_name);
+			if (donors.contains(name) || world == stock_techsets.end() || model == stock_techsets.end() || !donors.contains(world_name) || !donors.contains(model_name)
+				|| !world->second->techniques[gbuffer] || !model->second->techniques[gbuffer])
+			{
+				return;
+			}
+
+			static utils::memory::allocator allocator;
+			auto* technique = allocator.allocate<target::MaterialTechnique>();
+			*technique = *world->second->techniques[gbuffer];
+			technique->name = allocator.duplicate_string(name + ".gbuffer");
+			for (auto i = 0u; i < std::size(technique->drawMethods); i++)
+			{
+				auto& method = technique->drawMethods[i];
+				const auto& source = model->second->techniques[gbuffer]->drawMethods[i];
+				if (!method.pixelShader)
+				{
+					continue;
+				}
+
+				std::vector<std::uint32_t> registers;
+				for (const auto& argument : std::span(source.args, source.stableArgCount))
+				{
+					if (argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE
+						&& (argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP || argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2 || argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL3))
+					{
+						registers.push_back(argument.location);
+					}
+				}
+
+				const auto get_program = [](const target::MaterialPixelShader* shader)
+				{
+					return shader ? std::span(reinterpret_cast<const std::uint8_t*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize) : std::span<const std::uint8_t>{};
+				};
+				const auto program = source.pixelShader ? shader_patch::make_world(get_program(source.pixelShader), get_program(method.pixelShader), registers) : std::nullopt;
+				if (!program)
+				{
+					ZONETOOL_WARNING("techset \"%s\": the pixel shader of draw method %u cannot be made", name.data(), i);
+					return;
+				}
+
+				method.pixelShader = allocator.allocate<target::MaterialPixelShader>();
+				method.pixelShader->name = allocator.duplicate_string(std::format("{}_{}_ps", name, i));
+				auto& definition = method.pixelShader->prog.loadDef;
+				definition.program = allocator.allocate_array<target::byte>(program->size());
+				std::memcpy(definition.program, program->data(), program->size());
+				definition.programSize = static_cast<target::uint>(program->size());
+				method.stableArgCount = source.stableArgCount;
+				method.args = source.args;
+			}
+
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *world->second;
+			techset->name = allocator.duplicate_string(name);
+			techset->techniques[gbuffer] = technique;
+			auto* material = allocator.allocate<target::Material>();
+			*material = *donors.at(world_name);
+			const auto* model_material = donors.at(model_name);
+			material->textureCount = model_material->textureCount;
+			material->textureTable = model_material->textureTable;
+			material->samplerCount = model_material->samplerCount;
+			material->samplerTable = model_material->samplerTable;
+			std::ranges::copy(model_material->constantBufferInfo.constantBuffers[gbuffer].psStatic, material->constantBufferInfo.constantBuffers[gbuffer].psStatic);
+			donors.emplace(name, material);
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+		}
+
 		std::string add_base_color_techset(const std::string& donor_name)
 		{
 			return add_texture_techset(donor_name, "_base", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
@@ -902,6 +977,11 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (layers == 3)
 				{
+					if (kind == "wc/")
+					{
+						add_world_triple_techset();
+					}
+
 					bases.emplace_back("lit_micro_tile_triple_mix");
 				}
 
