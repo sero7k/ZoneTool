@@ -1508,6 +1508,8 @@ namespace zonetool::t9::converter::t7::clipmap
 			const auto first_vertex = static_cast<std::uint32_t>(range.firstVertex);
 			if (range.vertexCount < 4 || first_vertex + range.vertexCount > mesh.brushVertexCount)
 			{
+				const auto place = first_vertex < mesh.brushVertexCount ? to_vec3(mesh.brushVertices[first_vertex]) : vec3{};
+				ZONETOOL_WARNING("clipmap: brush %u has %u corners, contents %08X, the first at (%g %g %g)", i, static_cast<std::uint32_t>(range.vertexCount), contents, place[0], place[1], place[2]);
 				skipped++;
 				continue;
 			}
@@ -1522,6 +1524,8 @@ namespace zonetool::t9::converter::t7::clipmap
 			brush.planes = find_brush_planes(brush);
 			if (brush.planes.size() < 4)
 			{
+				ZONETOOL_WARNING("clipmap: brush %u with %zu corners has no closed hull, contents %08X, (%g %g %g) to (%g %g %g)", i, brush.points.size(), contents,
+					brush.bounds.min[0], brush.bounds.min[1], brush.bounds.min[2], brush.bounds.max[0], brush.bounds.max[1], brush.bounds.max[2]);
 				skipped++;
 				continue;
 			}

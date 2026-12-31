@@ -10,6 +10,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 		enum shader_opcode : std::uint32_t
 		{
+			opcode_add = 0x00,
 			opcode_discard = 0x0D,
 			opcode_div = 0x0E,
 			opcode_exp = 0x19,
@@ -158,6 +159,68 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 			result[1] = static_cast<std::uint32_t>(result.size());
 			return declared && multiplied >= color_registers.size() ? std::optional(std::move(result)) : std::nullopt;
+		}
+
+		std::optional<token_list> gloss_code(const std::span<const std::uint32_t> tokens, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
+		{
+			constexpr auto range_x = 0x0020800Au;
+			constexpr auto range_y = 0x0020801Au;
+			const auto row = range_offset / 16;
+			auto instructions = split(tokens);
+			token_list result{tokens[0], 0};
+			auto temp = 0u;
+			auto declared = false;
+			auto sampled = false;
+			auto scaled = false;
+			for (auto& instruction : instructions)
+			{
+				const auto opcode = get_opcode(instruction);
+				if (opcode == opcode_dcl_temps)
+				{
+					temp = instruction[1]++;
+				}
+
+				if (opcode == opcode_dcl_resource && !declared)
+				{
+					auto declaration = instruction;
+					declaration[2] = gloss_register;
+					result.insert(result.end(), declaration.begin(), declaration.end());
+					declared = true;
+				}
+
+				if (opcode == opcode_dcl_resource && instruction[2] == gloss_register)
+				{
+					return {};
+				}
+
+				const auto is_scale = opcode == opcode_mul && instruction.size() == 8 && instruction[3] == range_y && instruction[4] == 0 && instruction[5] == row
+					&& get_type(instruction[6]) == operand_immediate;
+				if (is_scale && sampled && !scaled)
+				{
+					result.insert(result.end(), {make_opcode(opcode_add, 10), 0x00100022, temp, range_x | 0x80000000, 0x00000041, 0, row, range_y, 0, row});
+					result.insert(result.end(), {make_opcode(opcode_mad, 10), 0x00100012, temp, 0x0010000A, temp, 0x0010001A, temp, range_x, 0, row});
+					result.insert(result.end(), {(instruction[0] & 0x00FFFFFF) | 7 << 24, instruction[1], instruction[2], 0x0010000A, temp, instruction[6], instruction[7]});
+					scaled = true;
+					continue;
+				}
+
+				const auto sample = read_sample(instruction);
+				if (sample && sample->texture[1] == color_register && !sampled)
+				{
+					auto gloss = instruction;
+					const auto operands = *read_sample(gloss);
+					operands.target[0] = 0x00100012;
+					operands.target[1] = temp;
+					operands.texture[1] = gloss_register;
+					result.insert(result.end(), gloss.begin(), gloss.end());
+					sampled = true;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return declared && scaled ? std::optional(std::move(result)) : std::nullopt;
 		}
 
 		struct mad_operands // plain operands only
@@ -663,6 +726,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> read_gloss(const std::span<const std::uint8_t> program, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return gloss_code(tokens, color_register, gloss_register, range_offset); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)

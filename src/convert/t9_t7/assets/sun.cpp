@@ -3,6 +3,7 @@
 #include "../include.hpp"
 #include "../color_space.hpp"
 #include "../look.hpp"
+#include "category_volume.hpp"
 #include "comworld.hpp"
 #include "exposure.hpp"
 #include "image.hpp"
@@ -1683,15 +1684,7 @@ namespace zonetool::t9::converter::t7::sun
 
 			static float get_weight(const exposure_volume& volume, const std::array<float, 3>& point)
 			{
-				auto inside = 1.0f;
-				for (auto i = 0; i < 6; i++)
-				{
-					const auto* plane = volume.source->planes[i];
-					const auto distance = plane[0] * point[0] + plane[1] * point[1] + plane[2] * point[2] + plane[3];
-					inside *= std::clamp(distance * volume.source->falloffs[i], 0.0f, 1.0f);
-				}
-
-				return std::min(inside * inside * (3.0f - 2.0f * inside) * volume.weight, 1.0f);
+				return category_volume::get_weight(*volume.source, 11u, point);
 			}
 		};
 

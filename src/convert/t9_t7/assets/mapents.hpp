@@ -66,6 +66,8 @@ namespace zonetool::t9::converter::t7::mapents
 		std::uint32_t model;
 		std::array<float, 3> origin;
 		std::array<float, 3> angles;
+		std::string targetname;
+		bool is_zone_edge; // line around a flag or a hardpoint
 	};
 
 	struct placed_scene

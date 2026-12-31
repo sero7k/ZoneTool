@@ -137,7 +137,6 @@ namespace zonetool::t9::converter::t7::placed_models
 	std::vector<placed_model> find_scene_props(const EntityList* entities) // the animated ones are in the client script
 	{
 		std::vector<placed_model> models;
-		auto still = 0u;
 		const auto scenes = mapents::find_scenes(entities);
 		for (const auto& scene : scenes)
 		{
@@ -158,17 +157,12 @@ namespace zonetool::t9::converter::t7::placed_models
 					if (model && (!scene.plays || !scene_props::dump_object(list.objects[k], scene.waits)))
 					{
 						models.emplace_back(model, placement);
-						still += scene.plays && scene_props::has_animation(list.objects[k]);
 					}
 				}
 			}
 		}
 
 		ZONETOOL_INFO("placed models: %zu models of %zu scenes", models.size(), scenes.size());
-		if (still)
-		{
-			ZONETOOL_WARNING("placed models: %u scene props stand still, their animation is streamed, moves the root or needs more than 64 bones", still);
-		}
 		return models;
 	}
 

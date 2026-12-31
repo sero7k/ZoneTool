@@ -83,6 +83,7 @@ namespace zonetool::t9::converter::t7::image
 	std::optional<leaf_scatter> convert_leaf_scatter(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, bool alpha_mask,
 		const GfxImage* thickness);
 	std::optional<std::string> dump_gloss(const GfxImage* roughness, const std::array<float, 2>& range);
+	std::optional<std::string> dump_alpha(const GfxImage* color);
 	std::optional<std::string> dump_double_mix(const GfxImage* mix);
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1);
 	bool dump(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic = zonetool::t7::IMG_SEMANTIC_UNKNOWN);

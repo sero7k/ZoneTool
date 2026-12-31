@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "../look.hpp"
+#include "category_volume.hpp"
 #include "comworld.hpp"
 #include "fx.hpp"
 #include "lens_flare.hpp"
@@ -21,8 +22,20 @@ namespace zonetool::t9::converter::t7::fx
 
 		namespace target = zonetool::t7;
 
-		std::unordered_map<const FxEffectDef*, std::string> converted;
+		struct tint_volume
+		{
+			unsigned int kind;
+			const GfxWorldCategoryVolume* source;
+			const GfxWorldEffectTints* tints;
+		};
+
+		constexpr auto tint_category = 6u;
+
+		std::map<std::pair<const FxEffectDef*, const GfxWorldEffectTints*>, std::string> converted;
 		const GfxWorldEffectTints* tints = nullptr;
+		const GfxWorldEffectTints* outdoor_tints = nullptr;
+		const GfxWorldEffectTints* first_tints = nullptr;
+		std::vector<tint_volume> tint_volumes;
 		bool in_weapon_effect = false;
 
 		template <typename T>
@@ -808,6 +821,87 @@ namespace zonetool::t9::converter::t7::fx
 			return count && std::all_of(effect->elemDefs, effect->elemDefs + count, [](const FxElemDef& elem) { return elem.elemType == FX_ELEM_TYPE_LIGHT_ANIMATION; });
 		}
 
+		void read_tint_volumes(const GfxWorld& world)
+		{
+			const auto& cells = world.cellData;
+			const auto& category = cells.categories[tint_category];
+			const auto count = std::accumulate(std::begin(category.counts), std::end(category.counts), 0u);
+			for (auto i = category.start; cells.values1 && i < category.start + count && i < cells.values1Count; i++)
+			{
+				const auto kind = cells.values1[i] & 3u;
+				const auto index = static_cast<unsigned int>(cells.values1[i] >> 2);
+				const auto* list = kind == 2 ? cells.boxVolumes : kind == 3 ? cells.outerVolumes : nullptr;
+				if (!list || index >= (kind == 2 ? cells.values4Count : cells.values5Count))
+				{
+					ZONETOOL_WARNING("effect tint volume %u of kind %u is not converted", index, kind);
+					continue;
+				}
+
+				const auto& volume = list[index];
+				const auto record = volume.records[tint_category];
+				if (volume.flags & 1u && volume.flags & 0x10u && record < world.effectTints.count)
+				{
+					tint_volumes.push_back({kind, &volume, &world.effectTints.values[record]});
+				}
+			}
+		}
+
+		const GfxWorldEffectTints* find_tints(const float (&origin)[3]) // T9 blends them for the camera, here the room of the effect decides
+		{
+			const std::array point{origin[0], origin[1], origin[2]};
+			std::map<const GfxWorldEffectTints*, float> shares;
+			auto rest = 1.0f;
+			for (const auto kind : {2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
+			{
+				std::map<const GfxWorldEffectTints*, float> weights;
+				auto sum = 0.0f;
+				for (const auto& volume : tint_volumes)
+				{
+					const auto weight = volume.kind == kind ? category_volume::get_weight(*volume.source, tint_category, point) : 0.0f;
+					weights[volume.tints] += weight;
+					sum += weight;
+				}
+
+				for (const auto& [record, weight] : weights)
+				{
+					shares[record] += rest * weight / std::max(sum, 1.0f);
+				}
+
+				rest *= 1.0f - std::min(sum, 1.0f);
+			}
+
+			shares[outdoor_tints] += rest;
+			return std::ranges::max_element(shares, {}, [](const auto& entry) { return entry.second; })->first;
+		}
+
+		bool has_other_tints(const FxEffectDef* source, std::unordered_set<const FxEffectDef*>& visited) // than outdoors
+		{
+			const auto* effect = resolve(ASSET_TYPE_FX, source);
+			if (!effect || !effect->elemDefs || !visited.emplace(effect).second)
+			{
+				return false;
+			}
+
+			const auto count = effect->elemDefCounts[0] + effect->elemDefCounts[1] + effect->elemDefCounts[2];
+			return std::any_of(effect->elemDefs, effect->elemDefs + count, [&visited](const FxElemDef& elem)
+			{
+				if (has_material(elem.elemType) && elem.visualCount && elem.tintIndex < std::size(tints->colors) && !std::ranges::equal(tints->colors[elem.tintIndex], outdoor_tints->colors[elem.tintIndex]))
+				{
+					return true;
+				}
+
+				for (auto i = 0u; elem.elemType == FX_ELEM_TYPE_RUNNER && i < elem.visualCount; i++)
+				{
+					if (has_other_tints(elem.visualCount <= 1 ? elem.visuals.instance.effectDef : elem.visuals.array ? elem.visuals.array[i].visual.effectDef : nullptr, visited))
+					{
+						return true;
+					}
+				}
+
+				return std::ranges::any_of(elem.effects, [&visited](const FxEffectDef* child) { return has_other_tints(child, visited); });
+			});
+		}
+
 		std::uint32_t get_effect_flags(const std::vector<target::FxElemDef>& elems)
 		{
 			std::uint32_t flags{};
@@ -950,19 +1044,43 @@ namespace zonetool::t9::converter::t7::fx
 	void set_world(const GfxWorld* world)
 	{
 		tints = nullptr;
+		outdoor_tints = nullptr;
+		tint_volumes.clear();
 		if (!world)
 		{
 			return;
 		}
 
-		const auto record = world->cellData.categories[6].defaultRecords[0]; // TODO: the records of the volumes
+		const auto record = world->cellData.categories[tint_category].defaultRecords[0];
 		if (!world->effectTints.values || record >= world->effectTints.count)
 		{
 			ZONETOOL_WARNING("gfxworld \"%s\": effect tint record %u of %u", world->baseName, record, world->effectTints.count);
 			return;
 		}
 
-		tints = &world->effectTints.values[record];
+		first_tints = world->effectTints.values;
+		outdoor_tints = &world->effectTints.values[record];
+		tints = outdoor_tints;
+		read_tint_volumes(*world);
+		std::map<std::ptrdiff_t, unsigned int> uses;
+		for (const auto& volume : tint_volumes)
+		{
+			uses[volume.tints - first_tints]++;
+		}
+
+		ZONETOOL_INFO("effect tints: %u records, outdoor record %u, %zu volumes", world->effectTints.count, record, tint_volumes.size());
+		for (const auto& [index, count] : uses)
+		{
+			std::string text;
+			for (auto i = 0u; i < std::size(outdoor_tints->colors); i++)
+			{
+				const auto& tint = first_tints[index].colors[i];
+				text += std::ranges::equal(tint, outdoor_tints->colors[i]) ? "" : std::format(" {}: {:.3g} {:.3g} {:.3g} {:.3g},", i, tint[0], tint[1], tint[2], tint[3]);
+			}
+
+			ZONETOOL_INFO("effect tint record %d of %u volumes:%s", static_cast<int>(index), count, text.data());
+		}
+
 		for (auto i = 0u; i < std::size(tints->colors); i++)
 		{
 			const auto& tint = tints->colors[i];
@@ -981,19 +1099,27 @@ namespace zonetool::t9::converter::t7::fx
 			return {};
 		}
 
-		if (const auto found = converted.find(asset); found != converted.end())
+		const auto _ = gsl::finally([previous = tints] { tints = previous; });
+		std::unordered_set<const FxEffectDef*> visited;
+		if (tints != outdoor_tints && !has_other_tints(asset, visited))
+		{
+			tints = outdoor_tints;
+		}
+
+		const std::pair key{asset, tints};
+		if (const auto found = converted.find(key); found != converted.end())
 		{
 			return found->second;
 		}
 
-		const auto name = xhash_name(asset->name);
-		converted.emplace(asset, std::string{});
+		const auto name = xhash_name(asset->name) + (tints != outdoor_tints ? std::format("_t{}", tints - first_tints) : std::string{});
+		converted.emplace(key, std::string{});
 		if (!dump_effect({asset}, name))
 		{
 			return {};
 		}
 
-		converted[asset] = name;
+		converted[key] = name;
 		return name;
 	}
 
@@ -1100,6 +1226,8 @@ namespace zonetool::t9::converter::t7::fx
 				continue;
 			}
 
+			tints = outdoor_tints ? find_tints(source.origin) : nullptr;
+			const auto _ = gsl::finally([] { tints = outdoor_tints; });
 			auto name = effect ? xhash_name(effect->name) : std::string{};
 			if (effect && has_lens_flare(effect))
 			{

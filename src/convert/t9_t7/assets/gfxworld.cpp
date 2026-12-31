@@ -1495,16 +1495,21 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
-			auto of_modes = 0u;
+			auto zone_edges = 0u;
+			std::map<std::string, unsigned int> not_drawn;
 			for (const auto& brush : mapents::find_static_brushes(entities, true))
 			{
-				of_modes += brush.model < source->brushModels.count && source->brushModels.values[brush.model].surfaceCount;
+				if (brush.model < source->brushModels.count && source->brushModels.values[brush.model].surfaceCount)
+				{
+					brush.is_zone_edge ? zone_edges++ : not_drawn[brush.targetname]++;
+				}
 			}
 
 			ZONETOOL_INFO("gfxworld: %u surfaces of brush entities placed as world surfaces, %u T9 brush models", added, source->brushModels.count);
-			if (of_modes)
+			ZONETOOL_INFO("gfxworld: %u T9 zone edge brushes of Domination and Hardpoint, the zone markers of the converter stand in", zone_edges);
+			for (const auto& [targetname, count] : not_drawn)
 			{
-				ZONETOOL_WARNING("gfxworld: %u brush entities of single game modes keep their collision and are not drawn, a world surface cannot be hidden by the mode", of_modes);
+				ZONETOOL_WARNING("gfxworld: %u brush entities \"%s\" of single game modes are not drawn, a world surface cannot be hidden by the mode", count, targetname.data());
 			}
 		}
 
