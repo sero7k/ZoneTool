@@ -13,6 +13,7 @@
 #include "xmodel.hpp"
 
 #include <formats/images/image_compress.hpp>
+#include <io/filesystem.hpp>
 #include <io/output_cache.hpp>
 #include <shared.hpp>
 
@@ -2180,10 +2181,34 @@ namespace zonetool::t9::converter::t7::sun
 			const auto x1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
 			const auto y0 = std::max(0, static_cast<int>(std::floor(std::min({py[0], py[1], py[2]}))));
 			const auto y1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({py[0], py[1], py[2]}))));
+			const auto get_row = [&](const int y) // a long triangle covers little of its box
+			{
+				const auto cy = y + 0.5;
+				const double steps[2] = {(py[1] - py[2]) / area, (py[2] - py[0]) / area};
+				const double starts[2] = {(px[1] * (py[2] - cy) - px[2] * (py[1] - cy)) / area, (px[2] * (py[0] - cy) - px[0] * (py[2] - cy)) / area};
+				const std::array<std::array<double, 2>, 3> weights{{{steps[0], starts[0]}, {steps[1], starts[1]}, {-steps[0] - steps[1], 1.0 - starts[0] - starts[1]}}};
+				auto low = static_cast<double>(x0), high = static_cast<double>(x1);
+				for (const auto& [step, start] : weights)
+				{
+					const auto limit = (-0.001 - start) / step;
+					if (step > 1e-9)
+					{
+						low = std::max(low, limit - 2.0);
+					}
+					else if (step < -1e-9)
+					{
+						high = std::min(high, limit + 2.0);
+					}
+				}
+
+				return std::pair{static_cast<int>(std::min(low, x1 + 1.0)), static_cast<int>(std::max(high, x0 - 1.0))};
+			};
+
 			auto covers_sample = false;
 			for (auto y = y0; y <= y1; y++)
 			{
-				for (auto x = x0; x <= x1; x++)
+				const auto [first, last] = get_row(y);
+				for (auto x = first; x <= last; x++)
 				{
 					const auto cx = x + 0.5f, cy = y + 0.5f;
 					const auto w0 = ((px[1] - cx) * (py[2] - cy) - (px[2] - cx) * (py[1] - cy)) / area;
@@ -2237,6 +2262,26 @@ namespace zonetool::t9::converter::t7::sun
 				points[k * 3 + 1] += normal[1] * scale / cell;
 				points[k * 3 + 2] += normal[2] * scale;
 			}
+		}
+
+		std::vector<std::uint32_t> load_or_build_words(const std::string& path, const std::uint64_t inputs, const std::function<std::vector<std::uint32_t>()>& build)
+		{
+			if (is_dump_current(path, inputs))
+			{
+				std::vector<std::uint32_t> words(std::filesystem::file_size(path) / sizeof(std::uint32_t));
+				std::ifstream file(path, std::ios::binary);
+				if (file.read(reinterpret_cast<char*>(words.data()), static_cast<std::streamsize>(words.size() * sizeof(std::uint32_t))))
+				{
+					return words;
+				}
+			}
+
+			const auto words = build();
+			std::ofstream file(path, std::ios::binary);
+			file.write(reinterpret_cast<const char*>(words.data()), static_cast<std::streamsize>(words.size() * sizeof(std::uint32_t)));
+			file.close();
+			update_dump_cache(path, inputs);
+			return words;
 		}
 
 		bool build_shadow_tree(target::GfxMultiResSST& sst, const Districts* districts, const TerrainRegionList* terrain, const target::GfxGlobalLightSettings& sun,
@@ -2399,38 +2444,6 @@ namespace zonetool::t9::converter::t7::sun
 				return encode_shadow_block(tile, 0, 0, tile.width());
 			};
 
-			std::vector<std::vector<std::uint32_t>> tiles(tile_triangles.size());
-			std::vector<std::array<std::vector<std::uint32_t>, 16>> fine_blocks(tile_triangles.size()); // quarters of a tile and axis
-			std::vector<std::uint32_t> tile_indices(tiles.size());
-			std::iota(tile_indices.begin(), tile_indices.end(), 0u);
-			std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), [&](const std::uint32_t index)
-			{
-				if (tile_triangles[index].empty())
-				{
-					tiles[index] = {make_constant_word(span)};
-					return;
-				}
-
-				const auto tile_x = static_cast<float>(index % tiles_x * 128);
-				const auto tile_y = static_cast<float>(index / tiles_x * 128);
-				const auto distance = std::max({detail[0] - tile_x - 128.0f, tile_x - detail[2], detail[1] - tile_y - 128.0f, tile_y - detail[3], 0.0f}) * cell;
-				shadow_tile tile;
-				tile.step = distance <= 0.0f ? 1 : distance < 8192.0f ? 2 : 4;
-				tile.smallest_block = distance <= 0.0f ? 4 : distance < 8192.0f ? 8 : 32;
-				tile.samples_per_cell = 1.0f / static_cast<float>(tile.step);
-				tiles[index] = encode_tile(tile, tile_triangles[index], tile_x, tile_y);
-				if (distance > 0.0f || tiles[index].size() == 1)
-				{
-					return;
-				}
-
-				tile.samples_per_cell = 4.0f; // 0.55 units, the near cascade has texels of about 0.7
-				for (auto i = 0u; i < 16; i++)
-				{
-					fine_blocks[index][i] = encode_tile(tile, tile_triangles[index], tile_x + static_cast<float>(i % 4 * 32), tile_y + static_cast<float>(i / 4 * 32));
-				}
-			});
-
 			const unsigned int scales[3] = {8, 2, 1}; // root cells per tile and axis of each tree level
 			std::uint32_t root_offsets[3]{};
 			std::uint32_t root_words = 0;
@@ -2440,71 +2453,132 @@ namespace zonetool::t9::converter::t7::sun
 				root_words += tiles_x * scales[level] * tiles_y * scales[level];
 			}
 
-			std::vector<std::uint32_t> words(root_words);
-			std::vector<std::uint32_t> tile_addresses(tiles.size());
-			for (auto i = 0u; i < tiles.size(); i++)
+			std::size_t fine_count = 0;
+			std::size_t fine_total = 0;
+			const auto build_words = [&]
 			{
-				tile_addresses[i] = static_cast<std::uint32_t>(words.size());
-				if (tiles[i].size() > 1)
+				std::vector<std::vector<std::uint32_t>> tiles(tile_triangles.size());
+				std::vector<std::array<std::vector<std::uint32_t>, 16>> fine_blocks(tile_triangles.size()); // quarters of a tile and axis
+				std::vector<std::uint32_t> tile_indices(tiles.size());
+				std::iota(tile_indices.begin(), tile_indices.end(), 0u);
+				std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), [&](const std::uint32_t index)
 				{
-					words.insert(words.end(), tiles[i].begin(), tiles[i].end());
-				}
-			}
-
-			const auto get_share = [](const unsigned int position, const float low, const float high) // 0 in the middle of the play area, 1 at its edge
-			{
-				return std::abs(static_cast<float>(position * 32 + 16) - (low + high) * 0.5f) / std::max((high - low) * 0.5f, 1.0f);
-			};
-
-			std::vector<std::pair<float, std::uint32_t>> fine_order; // distance, block
-			for (auto i = 0u; i < fine_blocks.size() * 16; i++)
-			{
-				if (!fine_blocks[i / 16][i % 16].empty())
-				{
-					const auto x = i / 16 % tiles_x * 4 + i % 4;
-					const auto y = i / 16 / tiles_x * 4 + i % 16 / 4;
-					fine_order.emplace_back(std::max(get_share(x, detail[0], detail[2]), get_share(y, detail[1], detail[3])), i);
-				}
-			}
-
-			std::ranges::sort(fine_order);
-			std::unordered_map<std::uint32_t, std::uint32_t> fine_words; // block, constant word or address
-			for (const auto& [distance, block] : fine_order)
-			{
-				const auto& data = fine_blocks[block / 16][block % 16];
-				if (words.size() + data.size() > shadow_tree_fine_limit)
-				{
-					break;
-				}
-
-				fine_words[block] = data.size() == 1 ? data[0] : static_cast<std::uint32_t>(words.size());
-				if (data.size() > 1)
-				{
-					words.insert(words.end(), data.begin(), data.end());
-				}
-			}
-
-			for (auto level = 0; level < 3; level++)
-			{
-				const auto root_width = tiles_x * scales[level];
-				for (auto y = 0u; y < tiles_y * scales[level]; y++)
-				{
-					for (auto x = 0u; x < root_width; x++)
+					if (tile_triangles[index].empty())
 					{
-						const auto tile = (y / scales[level]) * tiles_x + x / scales[level];
-						const auto address = root_offsets[level] + y * root_width + x;
-						const auto block = tile * 16 + y % 8 / 2 * 4 + x % 8 / 2;
-						if (const auto fine = fine_words.find(block); level == 0 && fine != fine_words.end())
-						{
-							words[address] = fine_blocks[tile][block % 16].size() == 1 ? fine->second : (4u << 25) | (fine->second - address); // root scale 4: cells across a quarter
-							continue;
-						}
+						tiles[index] = {make_constant_word(span)};
+						return;
+					}
 
-						words[address] = tiles[tile].size() == 1 ? tiles[tile][0] : (1u << 25) | (tile_addresses[tile] - address); // root scale 1: cells across the whole tile
+					const auto tile_x = static_cast<float>(index % tiles_x * 128);
+					const auto tile_y = static_cast<float>(index / tiles_x * 128);
+					const auto distance = std::max({detail[0] - tile_x - 128.0f, tile_x - detail[2], detail[1] - tile_y - 128.0f, tile_y - detail[3], 0.0f}) * cell;
+					shadow_tile tile;
+					tile.step = distance <= 0.0f ? 1 : distance < 8192.0f ? 2 : 4;
+					tile.smallest_block = distance <= 0.0f ? 4 : distance < 8192.0f ? 8 : 32;
+					tile.samples_per_cell = 1.0f / static_cast<float>(tile.step);
+					tiles[index] = encode_tile(tile, tile_triangles[index], tile_x, tile_y);
+					if (distance > 0.0f || tiles[index].size() == 1)
+					{
+						return;
+					}
+
+					tile.samples_per_cell = 4.0f; // 0.55 units, the near cascade has texels of about 0.7
+					for (auto i = 0u; i < 16; i++)
+					{
+						fine_blocks[index][i] = encode_tile(tile, tile_triangles[index], tile_x + static_cast<float>(i % 4 * 32), tile_y + static_cast<float>(i / 4 * 32));
+					}
+				});
+
+				std::vector<std::uint32_t> words(root_words);
+				std::vector<std::uint32_t> tile_addresses(tiles.size());
+				for (auto i = 0u; i < tiles.size(); i++)
+				{
+					tile_addresses[i] = static_cast<std::uint32_t>(words.size());
+					if (tiles[i].size() > 1)
+					{
+						words.insert(words.end(), tiles[i].begin(), tiles[i].end());
 					}
 				}
+
+				const auto get_share = [](const unsigned int position, const float low, const float high) // 0 in the middle of the play area, 1 at its edge
+				{
+					return std::abs(static_cast<float>(position * 32 + 16) - (low + high) * 0.5f) / std::max((high - low) * 0.5f, 1.0f);
+				};
+
+				std::vector<std::pair<float, std::uint32_t>> fine_order; // distance, block
+				for (auto i = 0u; i < fine_blocks.size() * 16; i++)
+				{
+					if (!fine_blocks[i / 16][i % 16].empty())
+					{
+						const auto x = i / 16 % tiles_x * 4 + i % 4;
+						const auto y = i / 16 / tiles_x * 4 + i % 16 / 4;
+						fine_order.emplace_back(std::max(get_share(x, detail[0], detail[2]), get_share(y, detail[1], detail[3])), i);
+					}
+				}
+
+				std::ranges::sort(fine_order);
+				std::unordered_map<std::uint32_t, std::uint32_t> fine_words; // block, constant word or address
+				for (const auto& [distance, block] : fine_order)
+				{
+					const auto& data = fine_blocks[block / 16][block % 16];
+					if (words.size() + data.size() > shadow_tree_fine_limit)
+					{
+						break;
+					}
+
+					fine_words[block] = data.size() == 1 ? data[0] : static_cast<std::uint32_t>(words.size());
+					if (data.size() > 1)
+					{
+						words.insert(words.end(), data.begin(), data.end());
+					}
+				}
+
+				for (auto level = 0; level < 3; level++)
+				{
+					const auto root_width = tiles_x * scales[level];
+					for (auto y = 0u; y < tiles_y * scales[level]; y++)
+					{
+						for (auto x = 0u; x < root_width; x++)
+						{
+							const auto tile = (y / scales[level]) * tiles_x + x / scales[level];
+							const auto address = root_offsets[level] + y * root_width + x;
+							const auto block = tile * 16 + y % 8 / 2 * 4 + x % 8 / 2;
+							if (const auto fine = fine_words.find(block); level == 0 && fine != fine_words.end())
+							{
+								words[address] = fine_blocks[tile][block % 16].size() == 1 ? fine->second : (4u << 25) | (fine->second - address); // root scale 4: cells across a quarter
+								continue;
+							}
+
+							words[address] = tiles[tile].size() == 1 ? tiles[tile][0] : (1u << 25) | (tile_addresses[tile] - address); // root scale 1: cells across the whole tile
+						}
+					}
+				}
+
+				fine_count = fine_words.size();
+				fine_total = fine_order.size();
+				return words;
+			};
+
+			fingerprint inputs;
+			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance}).add_value(detail).add_value(shadow_tree_fine_limit);
+			for (const auto& triangle : triangles)
+			{
+				inputs.add_value(triangle.points).add_value(triangle.cutout);
 			}
 
+			std::unordered_map<const image::opacity_mask*, std::size_t> mask_hashes;
+			for (const auto& cutout : cutouts)
+			{
+				const auto [found, added] = mask_hashes.try_emplace(cutout.mask);
+				if (added)
+				{
+					found->second = std::hash<std::vector<bool>>{}(cutout.mask->texels);
+				}
+
+				inputs.add_value(cutout.uvs).add_value(found->second);
+			}
+
+			const auto words = load_or_build_words(filesystem::get_dump_path() + "sun_shadow_tree.bin", inputs.value(), build_words);
 			if (words.size() >= (1u << 25))
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": the sun shadow tree has %zu words, more than a root can reach", map_name.data(), words.size());
@@ -2549,7 +2623,7 @@ namespace zonetool::t9::converter::t7::sun
 			sst.shadowTree = tree;
 
 			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, %zu with an opacity map, depth span %g, %zu words, %zu of %zu fine blocks", map_name.data(), tiles_x, tiles_y, cell,
-				triangles.size(), cutouts.size(), span, words.size(), fine_words.size(), fine_order.size());
+				triangles.size(), cutouts.size(), span, words.size(), fine_count, fine_total);
 			return true;
 		}
 
