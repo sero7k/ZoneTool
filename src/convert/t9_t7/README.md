@@ -119,11 +119,10 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 
 | Value | Option |
 |---|---|
-| Sky color, 0.88 0.88 0.82 | `sky_red`, `sky_green`, `sky_blue` |
-| Sky picture, 0.4 of its T9 scale | `sky_picture` |
-| Sun color, 1.246 0.985 0.742 | `sun_red`, `sun_green`, `sun_blue` |
-| Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
-| Haze round the sun, 0.35 | `sun_haze` |
+| Sky picture, 0.35 of its T9 scale | `sky_picture` |
+| Sun color, 1 1 1: the light of the map, turned from BT.2020 to BT.709 | `sun_red`, `sun_green`, `sun_blue` |
+| Sun and lamps, 1.3. The mean ratio of the two diffuse shaders over all views at roughness 0.75. It is 1.1 at 0.5 and 1.5 at 1 | `direct_light` |
+| Haze round the sun, 1 of the light that the sun gives to the air. The converter measures the lit share of the air | `sun_haze` |
 | Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
@@ -141,6 +140,7 @@ These rules are relative to the data of the map. Check their result on a new map
 |---|---|
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
+| Exposure bias: the mean of the exposure curve. BO3 has one bias for each map | `get_exposure_bias` in `assets/sun.cpp` |
 | Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |
 | Shadow softness of area lamps, from the emitter and the range, 8 texels at most | `get_shadow_softness` in `assets/comworld.cpp` |

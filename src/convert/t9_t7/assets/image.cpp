@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "converter.hpp"
+#include "../color_space.hpp"
 #include "../look.hpp"
 
 #include <formats/images/image_compress.hpp>
@@ -182,10 +183,8 @@ namespace zonetool::t9::converter::t7::image
 			auto* values = texels ? reinterpret_cast<float*>(texels->GetPixels()) : nullptr;
 			for (auto i = 0ull; values && i < texels->GetPixelsSize() / sizeof(float); i += 4)
 			{
-				const std::array<float, 3> light{values[i], values[i + 1], values[i + 2]};
-				values[i] = std::max(1.6605f * light[0] - 0.5876f * light[1] - 0.0728f * light[2], 0.0f);
-				values[i + 1] = std::max(-0.1246f * light[0] + 1.1329f * light[1] - 0.0083f * light[2], 0.0f);
-				values[i + 2] = std::max(-0.0182f * light[0] - 0.1006f * light[1] + 1.1187f * light[2], 0.0f);
+				const auto light = bt2020_to_bt709({values[i], values[i + 1], values[i + 2]});
+				std::ranges::copy(light, values + i);
 			}
 
 			return texels;
@@ -2081,8 +2080,11 @@ namespace zonetool::t9::converter::t7::image
 				const auto graded = picture ? sample_grade(*picture, settings.grade_table, coordinate) : coordinate;
 				for (auto c = 0; c < 3; c++)
 				{
-					entry[c] = get_screen_signal(entry[c] + decode_pq(graded[c]) * 100.0f * grade_weight);
+					entry[c] += decode_pq(graded[c]) * 100.0f * grade_weight;
 				}
+
+				entry = scene_to_target(entry);
+				std::ranges::transform(entry, entry.begin(), get_screen_signal);
 			}
 
 			return table;
@@ -2307,7 +2309,8 @@ namespace zonetool::t9::converter::t7::image
 			for (auto x = 0u; x < image->width; x++)
 			{
 				const auto& white = settings.white_balance;
-				const rgb light{inputs[x % lut_size] * white[0], inputs[y] * white[1], inputs[x / lut_size] * white[2]};
+				auto light = target_to_scene({inputs[x % lut_size], inputs[y], inputs[x / lut_size]});
+				std::ranges::transform(light, white, light.begin(), std::multiplies{});
 				const auto brightest = std::max({light[0], light[1], light[2]});
 				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
 				const auto eased = show_light(table, light, scale);

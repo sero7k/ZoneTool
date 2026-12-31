@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../color_space.hpp"
 #include "../look.hpp"
 #include "comworld.hpp"
 #include "exposure.hpp"
@@ -87,7 +88,7 @@ namespace zonetool::t9::converter::t7::sun
 				result[c] = std::max(sum[c] / static_cast<float>(count) * sh_y0 / std::numbers::pi_v<float>, 0.0f) * comworld::light_unit_scale;
 			}
 
-			return result;
+			return scene_to_target(result);
 		}
 
 		unsigned int get_block_count(unsigned int size, const unsigned int levels)
@@ -293,13 +294,32 @@ namespace zonetool::t9::converter::t7::sun
 			return level == last_level ? static_cast<float>(last_level) : std::clamp(6.0f * (32.0f * roughness - 1.0f) / 31.0f, 0.0f, static_cast<float>(last_level));
 		}
 
-		std::optional<DirectX::ScratchImage> match_probe_blur(const DirectX::ScratchImage& cube, const std::uint32_t first_level)
+		void convert_primaries(const DirectX::ScratchImage& texels)
+		{
+			auto* values = reinterpret_cast<float*>(texels.GetPixels());
+			for (auto i = 0ull; i < texels.GetPixelsSize() / sizeof(float); i += 4)
+			{
+				std::ranges::copy(scene_to_target({values[i], values[i + 1], values[i + 2]}), values + i);
+			}
+		}
+
+		std::optional<DirectX::ScratchImage> decode_probe_cube(const DirectX::ScratchImage& cube)
 		{
 			DirectX::ScratchImage texels;
+			if (FAILED(DirectX::Decompress(cube.GetImages(), cube.GetImageCount(), cube.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+			{
+				return {};
+			}
+
+			convert_primaries(texels);
+			return texels;
+		}
+
+		std::optional<DirectX::ScratchImage> match_probe_blur(const DirectX::ScratchImage& texels, const std::uint32_t first_level)
+		{
 			DirectX::ScratchImage result;
 			const auto size = reflection_probe_size / 2;
-			if (FAILED(DirectX::Decompress(cube.GetImages(), cube.GetImageCount(), cube.GetMetadata(), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)) ||
-				FAILED(result.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, size, size, 1, reflection_probe_levels - 1)))
+			if (FAILED(result.InitializeCube(DXGI_FORMAT_R32G32B32A32_FLOAT, size, size, 1, reflection_probe_levels - 1)))
 			{
 				return {};
 			}
@@ -387,6 +407,7 @@ namespace zonetool::t9::converter::t7::sun
 					return {};
 				}
 
+				convert_primaries(mips);
 				auto encoded = image_compress::compress(mips, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
 				if (!encoded)
 				{
@@ -397,7 +418,17 @@ namespace zonetool::t9::converter::t7::sun
 				first_level = 0;
 			}
 
-			const auto blurred = copy_blocks && get_look().probe_blur > 0.0f ? match_probe_blur(*cube, first_level) : std::nullopt;
+			const auto texels = copy_blocks ? decode_probe_cube(*cube) : std::nullopt;
+			if (texels && get_look().wide_scene > 0.0f)
+			{
+				cube = image_compress::compress(*texels, DXGI_FORMAT_BC6H_UF16, DirectX::TEX_COMPRESS_DEFAULT);
+				if (!cube)
+				{
+					return {};
+				}
+			}
+
+			const auto blurred = texels && get_look().probe_blur > 0.0f ? match_probe_blur(*texels, first_level) : std::nullopt;
 			std::vector<std::string> levels(reflection_probe_levels);
 			for (auto level = 0u; level < reflection_probe_levels; level++)
 			{
@@ -527,7 +558,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto& source = group.probes[i];
 				auto& config = probes.configs[i];
 				config.exposure = source.exposure;
-				std::copy_n(source.avgCubeColor, 3, config.avgCubeColor);
+				std::ranges::copy(scene_to_target({source.avgCubeColor[0], source.avgCubeColor[1], source.avgCubeColor[2]}), config.avgCubeColor);
 				std::copy_n(source.volumeCoordMul[0], 3, config.volumeCoordMul);
 				std::copy_n(source.volumeCoordAdd[0], 3, config.volumeCoordAdd);
 				config.firstBlend = source.firstBlend;
@@ -651,7 +682,6 @@ namespace zonetool::t9::converter::t7::sun
 			}
 
 			const auto pi = std::numbers::pi_v<float>;
-			const DirectX::XMMATRIX bt2020_to_bt709(1.6605f, -0.1246f, -0.0182f, 0.0f, -0.5876f, 1.1329f, -0.1006f, 0.0f, -0.0728f, -0.0083f, 1.1187f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f);
 			const auto& texels = *light.GetImage(0, 0, 0);
 			const auto sun_elevation = state.sunPitch * pi / 180.0f;
 			const auto g = state.unknown724[7];
@@ -668,12 +698,19 @@ namespace zonetool::t9::converter::t7::sun
 					const auto angle = std::cos(elevation) * std::cos(sun_elevation) * std::cos(azimuth) + std::sin(elevation) * std::sin(sun_elevation);
 					const auto phase = (1.0f - k * k) / (4.0f * pi * (1.0f - k * angle) * (1.0f - k * angle));
 					DirectX::XMFLOAT4 color;
-					DirectX::XMStoreFloat4(&color, DirectX::XMVectorMax(DirectX::XMVector3Transform(DirectX::PackedVector::XMLoadHalf4(row + x), bt2020_to_bt709), DirectX::XMVectorZero()));
-					const auto get_light = [&](const float value, const int c)
+					DirectX::XMStoreFloat4(&color, DirectX::PackedVector::XMLoadHalf4(row + x));
+					rgb picture{color.x, color.y, color.z};
+					rgb air_light{};
+					for (auto c = 0; c < 3; c++)
 					{
-						return std::min(value * get_look().sky_picture * air.passed[c] + (air.light[c] + phase * air.sun[c]) / scale, 65000.0f);
-					};
-					DirectX::PackedVector::XMStoreHalf4(row + x, DirectX::XMVectorSet(get_light(color.x, 0), get_light(color.y, 1), get_light(color.z, 2), 1.0f));
+						picture[c] *= get_look().sky_picture * air.passed[c];
+						air_light[c] = (air.light[c] + phase * air.sun[c]) / scale;
+					}
+
+					picture = bt2020_to_bt709(picture);
+					air_light = scene_to_target(air_light);
+					DirectX::PackedVector::XMStoreHalf4(row + x, DirectX::XMVectorSet(std::min(picture[0] + air_light[0], 65000.0f), std::min(picture[1] + air_light[1], 65000.0f),
+						std::min(picture[2] + air_light[2], 65000.0f), 1.0f));
 				}
 			});
 
@@ -686,7 +723,7 @@ namespace zonetool::t9::converter::t7::sun
 		std::string make_sky(const DirectX::Image& surface, const GfxImage* source, const LightingVolumeState& state, const float scale)
 		{
 			const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / (xhash_name(source->name) + ".bc6h");
-			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(state.unknown724).add_value(state.unknown7CC).add_value(get_sun_light(state)).add_value(state.sunPitch).add_value(scale).add_value(get_look().sky_picture).value();
+			const auto key = fingerprint{}.add_value(cache_revision::t9_t7_sky).add(xhash_name(source->name)).add_value(surface.width).add_value(state.unknown724).add_value(state.unknown7CC).add_value(get_sun_light(state)).add_value(state.sunPitch).add_value(scale).add_value(get_look().sky_picture).add_value(get_look().wide_scene).value();
 			if (is_dump_current(path, key))
 			{
 				std::ifstream file(path, std::ios::binary);
@@ -1363,7 +1400,7 @@ namespace zonetool::t9::converter::t7::sun
 						const auto* row = reinterpret_cast<const float*>(slice.pixels + y * slice.rowPitch);
 						for (auto x = 0u; x < grid.dims[0] * 3; x++)
 						{
-							box.cells.push_back(pack_r11g11b10({row[x * 4], row[x * 4 + 1], row[x * 4 + 2]}));
+							box.cells.push_back(pack_r11g11b10(scene_to_target({row[x * 4], row[x * 4 + 1], row[x * 4 + 2]})));
 						}
 					}
 				}
@@ -1557,10 +1594,25 @@ namespace zonetool::t9::converter::t7::sun
 				add(this->outside);
 				for (const auto& volume : this->volumes)
 				{
+					const auto before = highest;
 					add(volume.limits);
+					highest = volume.limits.maximum < 31.0f ? highest : before; // 31: no limit, for rooms
 				}
 
 				return {lowest, highest};
+			}
+
+			float get_mean_compensation() const // BO3 has one bias, no curve
+			{
+				auto sum = 0.0f;
+				const auto steps = 64;
+				for (auto step = 0; step <= steps; step++)
+				{
+					const auto ev = std::lerp(this->outside.minimum, this->outside.maximum, step / static_cast<float>(steps));
+					sum += this->outside.get_ev(ev) - ev;
+				}
+
+				return sum / static_cast<float>(steps + 1);
 			}
 
 		private:
@@ -1642,6 +1694,11 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		};
 
+		float get_exposure_bias(const exposure_law& law)
+		{
+			return get_look().picture_meter > 0.0f ? get_look().picture_meter + law.get_mean_compensation() : 0.0f;
+		}
+
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
 		{
 			const auto cube = image ? make_probe_cube(image) : std::nullopt;
@@ -1668,7 +1725,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto* values = reinterpret_cast<const float*>(texels.GetPixels());
 				for (auto i = 0u; i < size * size; i++)
 				{
-					const auto* texel = values + i * 4;
+					const auto texel = target_to_scene({values[i * 4], values[i * 4 + 1], values[i * 4 + 2]});
 					light.push_back((0.5788574f * texel[0] + 1.2443848f * texel[1] + 0.17675781f * texel[2]) * probe_exposure);
 				}
 			}
@@ -1700,14 +1757,24 @@ namespace zonetool::t9::converter::t7::sun
 			return cubes;
 		}
 
-		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const Districts* districts,
+		exposure::sun_air get_sun_air(const LightingVolumeState& state)
+		{
+			const auto* medium = state.unknown724; // as in set_fog
+			const auto pitch = state.sunPitch * std::numbers::pi_v<float> / 180.0f;
+			const auto yaw = state.sunYaw * std::numbers::pi_v<float> / 180.0f;
+			const auto extinction = (medium[4] + medium[5] + medium[6] + medium[8] + medium[9] + medium[10]) / 3.0f;
+			return {{-std::cos(pitch) * std::cos(yaw), -std::cos(pitch) * std::sin(yaw), std::sin(pitch)}, extinction, medium[2] > 0.0f ? medium[2] : 65000.0f,
+				1.55f * medium[7] - 0.55f * medium[7] * medium[7] * medium[7]};
+		}
+
+		float set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const LightingVolumeState& state, const Districts* districts,
 			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto cubes = read_light_cubes(group);
 			if (!cubes)
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": the map probe has no cube, no exposure probes", map_name.data());
-				return;
+				return 1.0f;
 			}
 
 			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX});
@@ -1792,9 +1859,9 @@ namespace zonetool::t9::converter::t7::sun
 			});
 
 			const auto triangle_count = triangles.size();
-			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
+			const auto [blocks, lit_air] = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities), get_sun_air(state));
 			auto& grid = volume.exposureGrid[0];
-			const auto bias_scale = std::exp2(-get_look().picture_meter); // BO3 raises the baked light by the bias too
+			const auto bias_scale = std::exp2(-get_exposure_bias(law)); // BO3 raises the baked light by the bias too
 			const auto share = get_look().picture_meter > 0.0f ? 1.0f / 16.0f : 1.0f; // BO3 meters the picture where the probes do not cover (sub_141CED500)
 			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
@@ -1843,8 +1910,9 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g", map_name.data(), grid.nProbe,
-				triangle_count, cubes->size(), grid.baseValue, lowest, highest);
+			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g, the sun reaches %g of the air", map_name.data(), grid.nProbe,
+				triangle_count, cubes->size(), grid.baseValue, lowest, highest, lit_air);
+			return lit_air;
 		}
 
 		struct shadow_tile
@@ -2487,9 +2555,10 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
-			settings.evcmp = native_exposure_bias + get_look().picture_meter;
+			const exposure_law law(state, source);
+			settings.evcmp = native_exposure_bias + get_exposure_bias(law);
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
-			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
+			const auto [lowest, highest] = law.get_range();
 			settings.evmin = lowest + meter_offset;
 			settings.evmax = highest + meter_offset;
 		}
@@ -2556,7 +2625,7 @@ namespace zonetool::t9::converter::t7::sun
 			auto& settings = sun.settings[0];
 			settings.pitch = state.sunPitch;
 			settings.yaw = state.sunYaw;
-			auto light = get_sun_light(state);
+			auto light = scene_to_target(get_sun_light(state));
 			std::ranges::transform(light, get_look().sun_light, light.begin(), [](const float value, const float match) { return value * match * get_look().direct_light; });
 			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
@@ -2696,7 +2765,7 @@ namespace zonetool::t9::converter::t7::sun
 			return best;
 		}
 
-		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
+		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state, const float lit_air)
 		{
 			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient, T9 0xc785f00): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
 			const auto air = get_ground_fog(state);
@@ -2705,13 +2774,12 @@ namespace zonetool::t9::converter::t7::sun
 			bank.fogintensity = 1.0f;
 			bank.probebakeworldfogdensityscaler = 1.0f;
 			bank.sunfogintensity = 1.0f;
-			bank.worldfogskysize = 65000.0f;
+			bank.worldfogskysize = 1.0f; // add_sky_air has the air of the sky
 
 			const auto sun_light = get_sun_light(state);
 			float extinction[3]{};
 			float mie[3]{};
 			float rayleigh[3]{};
-			auto inscatter = 0.0f;
 			auto start = 0.0f;
 			for (auto c = 0; c < 3; c++)
 			{
@@ -2719,12 +2787,15 @@ namespace zonetool::t9::converter::t7::sun
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
 				const auto layer = join_fog(extinction[c], air);
 				const auto ambient = layer.medium_share * albedo * (1.0f - medium[15]) * medium[12 + c] + layer.ground_share * ground[7 + c];
-				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * get_look().sun_haze;
+				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * lit_air * get_look().sun_haze; // T9 tests the shadow along the ray (PS 0323)
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
 				extinction[c] = layer.density;
 				start += layer.start / 3.0f;
-				inscatter += mie[c] / 3.0f;
 			}
+
+			std::ranges::copy(scene_to_target({mie[0], mie[1], mie[2]}), mie);
+			std::ranges::copy(scene_to_target({rayleigh[0], rayleigh[1], rayleigh[2]}), rayleigh);
+			const auto inscatter = (mie[0] + mie[1] + mie[2]) / 3.0f;
 
 			const auto mean_extinction = (extinction[0] + extinction[1] + extinction[2]) / 3.0f;
 			if (mean_extinction <= 0.0f || inscatter <= 0.0f)
@@ -2765,7 +2836,7 @@ namespace zonetool::t9::converter::t7::sun
 			bank.atmospheresunstrength = 1.0f;
 		}
 
-		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const std::string& map_name, utils::memory::allocator& allocator)
+		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const float lit_air, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			world.worldFogVolumeCount = 1;
 			world.worldFogVolumes = allocator.allocate<target::GfxWorldFogVolume>();
@@ -2780,7 +2851,7 @@ namespace zonetool::t9::converter::t7::sun
 			volume.unknown2C = 7; // stock, tested by sub_141CAA160
 			for (auto i = 0; i < 3; i++)
 			{
-				set_fog(volume.bank[i], state);
+				set_fog(volume.bank[i], state, lit_air);
 			}
 
 			set_fog_off(volume.bank[3]);
@@ -2908,7 +2979,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		const auto sun_light = get_sun_light(volume->states[0]);
+		const auto sun_light = scene_to_target(get_sun_light(volume->states[0]));
 		sea::sea_light result{};
 		rgb sky_light{};
 		for (auto c = 0; c < 3; c++)
@@ -2919,7 +2990,7 @@ namespace zonetool::t9::converter::t7::sun
 			result.sky[c] = sky.light[c] / sky.weight * scale / white;
 		}
 
-		result.water = get_water_light(volume->states[0], sky_light);
+		result.water = scene_to_target(get_water_light(volume->states[0], target_to_scene(sky_light)));
 		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
 		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
 
@@ -3073,9 +3144,10 @@ namespace zonetool::t9::converter::t7::sun
 			main.sun.settings[0].shadow = true;
 		}
 
+		auto lit_air = 1.0f;
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), asset, terrain, entities, map_name, allocator);
+			lit_air = set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), *source_state, asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{
@@ -3091,7 +3163,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (source_state)
 		{
-			build_fog_volume(world, *source_state, map_name, allocator);
+			build_fog_volume(world, *source_state, get_look().wide_scene > 0.0f ? lit_air : 1.0f, map_name, allocator);
 
 			const auto& settings = main.sun.settings[0];
 			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g bias %g", map_name.data(), settings.pitch,

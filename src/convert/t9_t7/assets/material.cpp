@@ -2829,6 +2829,7 @@ namespace zonetool::t9::converter::t7::material
 		const auto* ramp = find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP);
 		settings.has_ramp = color && ramp && find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP);
 		settings.has_packed_glow = color && !settings.has_ramp && find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP) && image::is_hdr(color->image);
+		settings.has_glow = settings.has_ramp || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
 		if (settings.has_ramp || settings.has_packed_glow)
 		{
 			settings.peak = image::get_peak((settings.has_ramp ? ramp : color)->image);

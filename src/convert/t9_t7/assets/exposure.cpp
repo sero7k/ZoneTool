@@ -596,8 +596,52 @@ namespace zonetool::t9::converter::t7::exposure
 			}
 		};
 
-		std::vector<view_block> trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
-			const std::optional<mapents::minimap_frame>& camera_area)
+		float measure_lit_air(const triangle_tree& tree, const std::vector<light_cube>& cubes, const std::optional<mapents::minimap_frame>& camera_area, const sun_air& air)
+		{
+			constexpr auto turns = 16;
+			constexpr auto steps = 16;
+			std::vector<std::array<float, 2>> sums(cubes.size());
+			std::vector<std::size_t> order(cubes.size());
+			std::iota(order.begin(), order.end(), std::size_t{0});
+			std::for_each(std::execution::par, order.begin(), order.end(), [&](const std::size_t index)
+			{
+				const auto& eye = cubes[index].origin;
+				if (!index || (camera_area && (eye[0] < camera_area->mins[0] || eye[0] > camera_area->maxs[0] || eye[1] < camera_area->mins[1] || eye[1] > camera_area->maxs[1])))
+				{
+					return;
+				}
+
+				for (auto view = 0; view < turns * 3; view++)
+				{
+					const auto azimuth = 2.0f * std::numbers::pi_v<float> * (static_cast<float>(view % turns) + 0.5f) / turns;
+					const auto elevation = static_cast<float>(view / turns) * 0.15f - 0.1f;
+					const vec3 direction{std::cos(elevation) * std::cos(azimuth), std::cos(elevation) * std::sin(azimuth), std::sin(elevation)};
+					const auto length = std::min(tree.trace(eye, direction).distance, air.distance) / steps;
+					const auto angle = 1.0f - air.phase * (direction[0] * air.to_sun[0] + direction[1] * air.to_sun[1] + direction[2] * air.to_sun[2]);
+					for (auto step = 0; step < steps; step++)
+					{
+						const auto distance = length * (static_cast<float>(step) + 0.5f);
+						const vec3 point{eye[0] + direction[0] * distance, eye[1] + direction[1] * distance, eye[2] + direction[2] * distance};
+						const auto light = length * std::exp2(-distance * air.extinction) / (angle * angle);
+						sums[index][0] += tree.trace(point, air.to_sun).distance == FLT_MAX ? light : 0.0f;
+						sums[index][1] += light;
+					}
+				}
+			});
+
+			auto lit = 0.0f;
+			auto all = 0.0f;
+			for (const auto& sum : sums)
+			{
+				lit += sum[0];
+				all += sum[1];
+			}
+
+			return all > 0.0f ? lit / all : 1.0f;
+		}
+
+		view_light_data trace_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+			const std::optional<mapents::minimap_frame>& camera_area, const sun_air& air)
 		{
 			const triangle_tree tree(std::move(triangles));
 			const cube_finder finder(cubes, mins, maxs);
@@ -661,14 +705,14 @@ namespace zonetool::t9::converter::t7::exposure
 			grid.store(blocks, lights);
 
 			std::erase_if(blocks, [](const view_block& block) { return block.values.empty(); });
-			return blocks;
+			return {std::move(blocks), measure_lit_air(tree, cubes, camera_area, air)};
 		}
 
 		std::uint64_t get_key(const std::vector<triangle>& triangles, const std::vector<light_cube>& cubes, const vec3& mins, const vec3& maxs,
-			const std::optional<mapents::minimap_frame>& camera_area)
+			const std::optional<mapents::minimap_frame>& camera_area, const sun_air& air)
 		{
 			fingerprint key;
-			key.add_value(4u).add_value(mins).add_value(maxs); // revision
+			key.add_value(5u).add_value(air).add_value(mins).add_value(maxs); // revision
 			if (camera_area)
 			{
 				key.add_value(camera_area->mins).add_value(camera_area->maxs);
@@ -688,11 +732,12 @@ namespace zonetool::t9::converter::t7::exposure
 			return key.value();
 		}
 
-		void save_blocks(const std::filesystem::path& path, const std::vector<view_block>& blocks)
+		void save_views(const std::filesystem::path& path, const view_light_data& views)
 		{
 			std::filesystem::create_directories(path.parent_path());
 			std::ofstream file(path, std::ios::binary);
-			for (const auto& block : blocks)
+			file.write(reinterpret_cast<const char*>(&views.lit_air), sizeof(views.lit_air));
+			for (const auto& block : views.blocks)
 			{
 				file.write(reinterpret_cast<const char*>(&block.center), sizeof(block.center));
 				file.write(reinterpret_cast<const char*>(&block.half), sizeof(block.half));
@@ -701,10 +746,11 @@ namespace zonetool::t9::converter::t7::exposure
 			}
 		}
 
-		std::vector<view_block> load_blocks(const std::filesystem::path& path)
+		view_light_data load_views(const std::filesystem::path& path)
 		{
-			std::vector<view_block> blocks;
+			view_light_data views{};
 			std::ifstream file(path, std::ios::binary);
+			file.read(reinterpret_cast<char*>(&views.lit_air), sizeof(views.lit_air));
 			view_block block{};
 			while (file.read(reinterpret_cast<char*>(&block.center), sizeof(block.center)))
 			{
@@ -712,10 +758,10 @@ namespace zonetool::t9::converter::t7::exposure
 				file.read(reinterpret_cast<char*>(&block.dims), sizeof(block.dims));
 				block.values.resize(static_cast<std::size_t>(block.dims[0]) * block.dims[1] * block.dims[2] * 6);
 				file.read(reinterpret_cast<char*>(block.values.data()), static_cast<std::streamsize>(block.values.size() * sizeof(float)));
-				blocks.push_back(block);
+				views.blocks.push_back(block);
 			}
 
-			return blocks;
+			return views;
 		}
 	}
 
@@ -742,19 +788,19 @@ namespace zonetool::t9::converter::t7::exposure
 		return std::exp(sum / 4.0f);
 	}
 
-	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
-		const std::optional<mapents::minimap_frame>& camera_area)
+	view_light_data measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+		const std::optional<mapents::minimap_frame>& camera_area, const sun_air& air)
 	{
 		const auto path = std::filesystem::path(filesystem::get_dump_path()) / "cache" / "exposure_views.bin";
-		const auto key = get_key(triangles, cubes, mins, maxs, camera_area);
+		const auto key = get_key(triangles, cubes, mins, maxs, camera_area, air);
 		if (is_dump_current(path, key))
 		{
-			return load_blocks(path);
+			return load_views(path);
 		}
 
-		auto blocks = trace_views(std::move(triangles), cubes, mins, maxs, camera_area);
-		save_blocks(path, blocks);
+		auto views = trace_views(std::move(triangles), cubes, mins, maxs, camera_area, air);
+		save_views(path, views);
 		update_dump_cache(path, key);
-		return blocks;
+		return views;
 	}
 }

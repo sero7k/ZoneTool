@@ -16,9 +16,6 @@ namespace zonetool::t9::converter::t7
 			auto settings = default_look;
 			const std::pair<std::string_view, float*> fields[] =
 			{
-				{"sky_red", &settings.sky_light[0]},
-				{"sky_green", &settings.sky_light[1]},
-				{"sky_blue", &settings.sky_light[2]},
 				{"sky_picture", &settings.sky_picture},
 				{"sun_red", &settings.sun_light[0]},
 				{"sun_green", &settings.sun_light[1]},
@@ -37,6 +34,7 @@ namespace zonetool::t9::converter::t7
 				{"lens_flare", &settings.lens_flare},
 				{"native_sea", &settings.native_sea},
 				{"picture_meter", &settings.picture_meter},
+				{"wide_scene", &settings.wide_scene},
 				{"probe_blur", &settings.probe_blur},
 			};
 
