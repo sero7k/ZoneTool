@@ -183,7 +183,7 @@ namespace zonetool::t9::converter::t7::navmesh
 			std::vector<target::hkaiNavMeshFaceData> face_data;
 			for (auto i = 0u; i < faces.size(); i++)
 			{
-				faces[i].startUserEdgeIndex = -1; // TODO: traversals need BO3 negotiation nodes
+				faces[i].startUserEdgeIndex = -1; // the jumps are negotiation nodes
 				faces[i].numUserEdges = 0;
 				face_data.push_back({materials.at(i * material_stride) & 0xFFFF, 0});
 			}

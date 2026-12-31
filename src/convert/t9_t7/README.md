@@ -91,6 +91,14 @@ A T9 zone holds only the top level of the smallest stream part of a picture. The
 - The objects that a Cold War map script moves or removes in a game mode, for example the table of Drive-In, are in `assets/map_rules.cpp`.
 - The sea of Hijacked draws with its own shader. The waves are loops of the Cold War cascades.
 
+## Game modes
+
+- Entities of modes that BO3 does not have (`script_gameobjectname` with 12v12, 10v10, control, onslaught and so on) are left out.
+- Demolition uses the bomb sites of Search and Destroy when the map has none of its own.
+- Capture the Flag uses the Domination flags A and C when the map has no flags.
+- A mode without start points takes those of Team Deathmatch or Search and Destroy.
+- The log has one line for each mode: `mode "dom" is complete`, or the reason why the mode cannot start.
+
 ## Not converted
 
 - Weapons, equipment, player movement, HUD and menus.

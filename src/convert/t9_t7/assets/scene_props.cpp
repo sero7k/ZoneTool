@@ -253,6 +253,13 @@ namespace zonetool::t9::converter::t7::scene_props
 		return found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
 	}
 
+	bool has_animation(const ScriptBundleObject& object)
+	{
+		std::vector<const XAnim*> animations;
+		find_animations(object, animations);
+		return !animations.empty();
+	}
+
 	bool dump_object(const ScriptBundleObject& object, const bool waits)
 	{
 		const auto* model = find_model(object);

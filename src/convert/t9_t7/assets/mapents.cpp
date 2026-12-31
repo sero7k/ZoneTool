@@ -61,6 +61,25 @@ namespace zonetool::t9::converter::t7::mapents
 			return world;
 		}
 
+		bool is_for_other_modes(const entity& entity) // no BO3 mode keeps it (entity_is_allowed in gameobjects_shared.gsc)
+		{
+			static const std::set<std::string, std::less<>> known_modes{"[all_modes]", "ball", "blocker", "bombzone", "bombzone_dem", "clean", "conf", "ctf", "dem", "dm", "dom", "escort", "gun",
+				"hq", "infect", "koth", "oic", "prop", "res", "sas", "sd", "shrp", "sr", "tdm"};
+			std::istringstream modes{std::string(find_value(entity, "script_gameobjectname"))};
+			auto has_modes = false;
+			for (std::string mode; modes >> mode;)
+			{
+				if (known_modes.contains(mode))
+				{
+					return false;
+				}
+
+				has_modes = true;
+			}
+
+			return has_modes;
+		}
+
 		entity read_entity(const TriggerGroup& group)
 		{
 			entity result;
@@ -78,7 +97,7 @@ namespace zonetool::t9::converter::t7::mapents
 				}
 			}
 
-			return map_rules::is_removed(find_value(result, "targetname")) ? entity{} : result;
+			return map_rules::is_removed(find_value(result, "targetname")) || is_for_other_modes(result) ? entity{} : result;
 		}
 
 		std::vector<entity> read_entities(const EntityList* asset)
@@ -90,6 +109,16 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			return entities;
+		}
+
+		const entity* find_entity(const std::vector<entity>& entities, const std::string_view targetname, const std::string_view key = {}, const std::string_view value = {})
+		{
+			const auto found = std::ranges::find_if(entities, [&](const entity& candidate)
+			{
+				return find_value(candidate, "targetname") == targetname && (key.empty() || find_value(candidate, key) == value);
+			});
+
+			return found != entities.end() ? &*found : nullptr;
 		}
 
 		void order_minimap_corners(std::vector<entity>& entities, const std::string& map_name)
@@ -137,6 +166,12 @@ namespace zonetool::t9::converter::t7::mapents
 			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 2) == 0;
 		}
 
+		bool is_shape_trigger(const entity& entity) // its keys hold the size, it has no hull
+		{
+			const auto classname = find_value(entity, "classname");
+			return (classname == "trigger_radius" && !find_value(entity, "radius").empty()) || (classname == "trigger_box" && !find_value(entity, "length").empty());
+		}
+
 		bool is_kept_entity(const entity& entity)
 		{
 			const auto classname = find_value(entity, "classname");
@@ -146,7 +181,7 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			return classname == "worldspawn" || classname == "mp_global_intermission" || classname == "script_origin"
-				|| classname == "script_struct";
+				|| classname == "script_struct" || is_shape_trigger(entity);
 		}
 
 		std::optional<std::string> find_game_mode_model(const entity& entity) // TODO: stock BO3 models by role when the T9 model is not loaded (mp_nuketown_x, mp_biodome, mp_sector, mp_spire)
@@ -157,6 +192,11 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			const auto source_model = std::string(find_value(entity, "model"));
+			if (source_model.starts_with("p7_"))
+			{
+				return source_model;
+			}
+
 			if (const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, source_model)); model && xmodel::dump(model))
 			{
 				return source_model;
@@ -365,6 +405,11 @@ namespace zonetool::t9::converter::t7::mapents
 			return rules;
 		}
 
+		const char* get_mode_name(const std::string_view spawn_key) // the mode in script_gameobjectname of a respawn point
+		{
+			return spawn_key == "ffa" ? "dm" : spawn_key.starts_with("domination") ? "dom" : spawn_key == "demolition" ? "dem" : spawn_key == "ctf" ? "ctf" : spawn_key == "sd" ? "sd" : "tdm";
+		}
+
 		bool matches_rule(const entity& source, const spawn_rule& rule)
 		{
 			const auto is_start = find_value(source, "useAsStartSpawn") == "1";
@@ -374,7 +419,8 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			const auto modes = utils::string::split(std::string(find_value(source, "script_gameobjectname")), ' ');
-			return !is_start || !*rule.mode || std::ranges::find(modes, rule.mode) != modes.end();
+			const auto* mode = is_start ? rule.mode : find_value(source, "script_gameobjectname").empty() ? "" : get_mode_name(rule.key);
+			return !*mode || std::ranges::find(modes, mode) != modes.end();
 		}
 
 		struct spawn_list
@@ -461,6 +507,85 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 		}
 
+		void split_flag_spawns(std::vector<entity>& spawns, const std::vector<entity>& entities, spawn_placer& placer) // T9 maps without a side in group_index
+		{
+			const auto* allies_flag = find_entity(entities, "ctf_flag_allies");
+			const auto* axis_flag = find_entity(entities, "ctf_flag_axis");
+			const auto has_side = [&spawns](const std::string_view classname) { return std::ranges::any_of(spawns, [&](const entity& spawn) { return find_value(spawn, "classname") == classname; }); };
+			if (!allies_flag || !axis_flag || (has_side("mp_ctf_spawn_allies") && has_side("mp_ctf_spawn_axis")))
+			{
+				return;
+			}
+
+			std::erase_if(spawns, [](const entity& spawn) { return find_value(spawn, "classname") == "mp_ctf_spawn_allies" || find_value(spawn, "classname") == "mp_ctf_spawn_axis"; });
+			for (const auto& source : entities)
+			{
+				if (find_value(source, "classname") != "mp_spawn_point" || !matches_rule(source, {"ctf", nullptr, nullptr, {}}))
+				{
+					continue;
+				}
+
+				const auto origin = parse_origin(find_value(source, "origin"));
+				const auto is_allies = get_distance(origin, parse_origin(find_value(*allies_flag, "origin"))) < get_distance(origin, parse_origin(find_value(*axis_flag, "origin")));
+				if (auto spawn = placer.make_spawn(source, is_allies ? "mp_ctf_spawn_allies" : "mp_ctf_spawn_axis"))
+				{
+					spawns.emplace_back(std::move(*spawn));
+				}
+			}
+		}
+
+		void add_missing_spawns(std::vector<entity>& spawns, const std::string& map_name)
+		{
+			struct missing_spawn
+			{
+				const char* classname;
+				std::vector<const char*> sources;
+			};
+
+			static const std::vector<missing_spawn> classes = // a mode without a start point ends at once (place_spawn_points in _spawnlogic.gsc)
+			{
+				{"mp_dm_spawn", {"mp_tdm_spawn"}},
+				{"mp_dm_spawn_start", {"mp_tdm_spawn_allies_start", "mp_tdm_spawn_axis_start"}},
+				{"mp_dom_spawn", {"mp_tdm_spawn"}},
+				{"mp_dom_spawn_allies_start", {"mp_tdm_spawn_allies_start"}},
+				{"mp_dom_spawn_axis_start", {"mp_tdm_spawn_axis_start"}},
+				{"mp_ctf_spawn_allies_start", {"mp_tdm_spawn_allies_start"}},
+				{"mp_ctf_spawn_axis_start", {"mp_tdm_spawn_axis_start"}},
+				{"mp_dem_spawn_attacker_start", {"mp_sd_spawn_attacker"}},
+				{"mp_dem_spawn_defender_start", {"mp_sd_spawn_defender"}},
+				{"mp_dem_spawn_attackerot_start", {"mp_sd_spawn_attacker"}},
+				{"mp_dem_spawn_defenderot_start", {"mp_sd_spawn_defender"}},
+			};
+
+			for (const auto& missing : classes)
+			{
+				const auto count = spawns.size();
+				if (std::ranges::any_of(spawns, [&](const entity& spawn) { return find_value(spawn, "classname") == missing.classname; }))
+				{
+					continue;
+				}
+
+				for (auto i = 0ull; i < count; i++)
+				{
+					if (std::ranges::contains(missing.sources, find_value(spawns[i], "classname")))
+					{
+						auto spawn = spawns[i];
+						set_value(spawn, "classname", missing.classname);
+						spawns.emplace_back(std::move(spawn));
+					}
+				}
+
+				if (spawns.size() == count)
+				{
+					ZONETOOL_WARNING("mapents \"%s\": no spawn point for \"%s\", the T9 map does not have this mode", map_name.data(), missing.classname);
+				}
+				else
+				{
+					ZONETOOL_INFO("mapents \"%s\": %zu \"%s\" points from \"%s\", T9 has none", map_name.data(), spawns.size() - count, missing.classname, missing.sources.front());
+				}
+			}
+		}
+
 		std::vector<entity> make_spawns(const std::vector<entity>& entities, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::vector<entity> spawns;
@@ -487,12 +612,10 @@ namespace zonetool::t9::converter::t7::mapents
 				{
 					add_spawns([&rule](const entity& source) { return find_value(source, "classname") == rule.classnames.front(); });
 				}
-
-				if (spawns.size() == count)
-				{
-					ZONETOOL_WARNING("mapents \"%s\": no T9 spawn point for \"%s\"", map_name.data(), rule.classnames.front());
-				}
 			}
+
+			split_flag_spawns(spawns, entities, placer);
+			add_missing_spawns(spawns, map_name);
 
 			for (const auto& entity : entities)
 			{
@@ -501,7 +624,7 @@ namespace zonetool::t9::converter::t7::mapents
 					return key.first.starts_with("koth_zone_") && key.second == "1";
 				});
 
-				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && find_value(entity, "tdm") != "1" && find_value(entity, "useAsStartSpawn") != "1")
+				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && !matches_rule(entity, {"tdm", nullptr, nullptr, {}}) && find_value(entity, "useAsStartSpawn") != "1")
 				{
 					if (auto spawn = placer.make_spawn(entity, "mp_tdm_spawn"))
 					{
@@ -561,6 +684,29 @@ namespace zonetool::t9::converter::t7::mapents
 			return keys;
 		}
 
+		void add_shape_triggers(std::vector<entity>& entities, const TriggerList* asset)
+		{
+			for (auto i = 0ull; asset && asset->groups && i < asset->groupCount; i++)
+			{
+				const auto source = read_entity(asset->groups[i]);
+				if (!is_shape_trigger(source))
+				{
+					continue;
+				}
+
+				auto keys = make_trigger_keys(source);
+				for (const auto* key : {"angles", "radius", "length", "width", "height"})
+				{
+					if (const auto value = find_value(source, key); !value.empty())
+					{
+						set_value(keys, key, std::string(value));
+					}
+				}
+
+				entities.emplace_back(std::move(keys));
+			}
+		}
+
 		std::vector<trigger> convert_triggers(const TriggerList* asset, const std::vector<entity>& entities, const std::string& map_name)
 		{
 			std::vector<trigger> triggers;
@@ -569,6 +715,11 @@ namespace zonetool::t9::converter::t7::mapents
 			{
 				const auto source = read_entity(asset->groups[i]);
 				const auto classname = find_value(source, "classname");
+				if (source.empty() || is_shape_trigger(source))
+				{
+					continue;
+				}
+
 				if (classname != "trigger_out_of_bounds" && classname != "trigger_hurt" && classname != "trigger_multiple" && classname != "trigger_use_touch")
 				{
 					skipped[std::string(classname)]++;
@@ -733,6 +884,30 @@ namespace zonetool::t9::converter::t7::mapents
 			return markers;
 		}
 
+		const trigger* find_zone_trigger(const std::vector<trigger>& triggers, const std::array<float, 3>& center)
+		{
+			const auto found = std::ranges::find_if(triggers, [&](const trigger& candidate)
+			{
+				if (find_value(candidate.keys, "targetname") != "koth_zone_trigger")
+				{
+					return false;
+				}
+
+				const auto origin = parse_origin(find_value(candidate.keys, "origin"));
+				for (auto i = 0ull; i < candidate.hulls.size(); i++)
+				{
+					if (is_inside_hull(candidate, i, center[0] - origin[0], center[1] - origin[1]))
+					{
+						return true;
+					}
+				}
+
+				return false;
+			});
+
+			return found != triggers.end() ? &*found : nullptr;
+		}
+
 		std::vector<entity> make_hardpoint_entities(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const clipmap::ground_query* ground,
 			const std::string& map_name)
 		{
@@ -745,29 +920,9 @@ namespace zonetool::t9::converter::t7::mapents
 					continue;
 				}
 
-				const auto center = parse_origin(find_value(zone, "origin"));
-				const auto found = std::ranges::find_if(triggers, [&](const trigger& candidate)
+				const auto* found = find_zone_trigger(triggers, parse_origin(find_value(zone, "origin")));
+				if (!found)
 				{
-					if (find_value(candidate.keys, "targetname") != "koth_zone_trigger")
-					{
-						return false;
-					}
-
-					const auto origin = parse_origin(find_value(candidate.keys, "origin"));
-					for (auto i = 0ull; i < candidate.hulls.size(); i++)
-					{
-						if (is_inside_hull(candidate, i, center[0] - origin[0], center[1] - origin[1]))
-						{
-							return true;
-						}
-					}
-
-					return false;
-				});
-
-				if (found == triggers.end())
-				{
-					ZONETOOL_WARNING("mapents \"%s\": no trigger for hardpoint zone \"%s\"", map_name.data(), targetname.data());
 					continue;
 				}
 
@@ -779,14 +934,119 @@ namespace zonetool::t9::converter::t7::mapents
 			return converted;
 		}
 
-		const entity* find_entity(const std::vector<entity>& entities, const std::string_view targetname, const std::string_view key = {}, const std::string_view value = {})
+		void make_flag_entities(std::vector<entity>& entities, const std::string& map_name) // T9 maps without capture the flag: the outer domination flags are the bases
 		{
-			const auto found = std::ranges::find_if(entities, [&](const entity& candidate)
+			const auto* first = find_entity(entities, "flag_primary", "script_label", "_a");
+			const auto* last = find_entity(entities, "flag_primary", "script_label", "_c");
+			const auto start = std::ranges::find_if(entities, [](const entity& source) { return matches_rule(source, {"tdm", "tdm", "1", {}}); });
+			if (find_entity(entities, "ctf_flag_allies") || !first || !last || start == entities.end())
 			{
-				return find_value(candidate, "targetname") == targetname && (key.empty() || find_value(candidate, key) == value);
-			});
+				return;
+			}
 
-			return found != entities.end() ? &*found : nullptr;
+			const auto origins = std::array{std::string(find_value(*first, "origin")), std::string(find_value(*last, "origin"))};
+			const auto allies = parse_origin(find_value(*start, "origin"));
+			const auto allies_side = get_distance(allies, parse_origin(origins[0])) < get_distance(allies, parse_origin(origins[1])) ? 0 : 1;
+			for (const std::string team : {"allies", "axis"})
+			{
+				const auto& origin = origins[team == "allies" ? allies_side : 1 - allies_side];
+				const auto add = [&](const std::string& classname, const std::string& targetname, const entity& keys)
+				{
+					auto& added = entities.emplace_back(entity{{"classname", classname}, {"targetname", targetname}, {"origin", origin}, {"angles", "0 0 0"},
+						{"script_gameobjectname", "ctf"}, {"script_team", team}});
+					added.insert(added.end(), keys.begin(), keys.end());
+				};
+
+				add("script_model", "ctf_flag_" + team, {{"model", "p7_mp_flag_neutral"}});
+				add("script_model", "ctf_flag_" + team + "_base", {{"model", "p7_mp_flag_base"}});
+				add("trigger_radius", "ctf_flag_pickup_trig", {{"target", "ctf_flag_" + team}, {"radius", "32"}, {"height", "104"}}); // size of the T9 triggers
+				add("trigger_radius", "ctf_flag_zone_trig", {{"radius", "32"}, {"height", "104"}});
+			}
+
+			ZONETOOL_INFO("mapents \"%s\": capture the flag at the domination flags A and C, T9 has none", map_name.data());
+		}
+
+		void remove_double_flags(std::vector<entity>& entities, const std::vector<trigger>& triggers, const std::string& map_name) // Domination makes an objective of each one (dom.gsc)
+		{
+			for (const auto* targetname : {"flag_primary", "flag_descriptor"})
+			{
+				std::map<std::string, std::vector<entity*>> flags;
+				for (auto& candidate : entities)
+				{
+					if (find_value(candidate, "targetname") == targetname)
+					{
+						flags[std::string(find_value(candidate, "target"))].push_back(&candidate);
+					}
+				}
+
+				for (const auto& [target_name, doubles] : flags)
+				{
+					const auto owner = std::ranges::find_if(triggers, [&](const trigger& candidate) { return find_value(candidate.keys, "targetname") == target_name; });
+					if (target_name.empty() || doubles.size() < 2 || owner == triggers.end())
+					{
+						continue;
+					}
+
+					const auto center = parse_origin(find_value(owner->keys, "origin"));
+					const auto* kept = *std::ranges::min_element(doubles, {}, [&](const entity* flag) { return get_distance(parse_origin(find_value(*flag, "origin")), center); });
+					for (auto* flag : doubles)
+					{
+						if (flag != kept)
+						{
+							ZONETOOL_INFO("mapents \"%s\": second \"%s\" of \"%s\" at (%s) is left out", map_name.data(), targetname, target_name.data(),
+								std::string(find_value(*flag, "origin")).data());
+							flag->clear();
+						}
+					}
+				}
+			}
+		}
+
+		void remove_open_zones(std::vector<entity>& entities, const std::vector<trigger>& triggers, const std::string& map_name) // one zone without a trigger ends Hardpoint (setupzones in koth.gsc)
+		{
+			for (auto& zone : entities)
+			{
+				if (find_value(zone, "targetname") == "koth_zone_center" && !find_zone_trigger(triggers, parse_origin(find_value(zone, "origin"))))
+				{
+					ZONETOOL_INFO("mapents \"%s\": hardpoint zone \"%s\" has no trigger in T9 and is left out", map_name.data(), std::string(find_value(zone, "target")).data());
+					zone.clear();
+				}
+			}
+		}
+
+		void check_modes(const std::vector<entity>& entities, const std::vector<trigger>& triggers, const std::string& map_name) // what the BO3 mode scripts ask for
+		{
+			const auto count = [&](const std::string_view targetname, const std::string_view mode)
+			{
+				const auto matches = [&](const entity& keys)
+				{
+					const auto modes = utils::string::split(std::string(find_value(keys, "script_gameobjectname")), ' ');
+					return find_value(keys, "targetname") == targetname && find_value(keys, "classname") != "script_struct" && (modes.empty() || modes.front().empty() || std::ranges::contains(modes, mode));
+				};
+
+				return std::ranges::count_if(entities, matches) + std::ranges::count_if(triggers, [&](const trigger& candidate) { return matches(candidate.keys); });
+			};
+
+			const auto log_mode = [&map_name](const char* mode, const bool is_ready, const char* reason)
+			{
+				if (is_ready)
+				{
+					ZONETOOL_INFO("mapents \"%s\": mode \"%s\" is complete", map_name.data(), mode);
+				}
+				else
+				{
+					ZONETOOL_WARNING("mapents \"%s\": mode \"%s\" cannot start, %s", map_name.data(), mode, reason);
+				}
+			};
+
+			const auto flags = count("flag_primary", "dom");
+			log_mode("dom", flags == 3 && count("flag_descriptor", "dom") >= flags && count("flag_trigger_a", "dom") == 1 && count("flag_trigger_b", "dom") == 1 && count("flag_trigger_c", "dom") == 1,
+				"it needs 3 flags with a trigger and a descriptor each");
+			log_mode("ctf", count("ctf_flag_pickup_trig", "ctf") == 2 && count("ctf_flag_zone_trig", "ctf") == 2, "it needs 2 flags and 2 bases");
+			log_mode("koth", count("koth_zone_center", "koth") > 1, "the T9 map has no hardpoint zones");
+			log_mode("sd", count("bombzone", "sd") == 2 && count("sd_bomb", "sd") == 1 && count("sd_bomb_pickup_trig", "sd") == 1, "the T9 map has no bomb sites");
+			log_mode("dem", count("bombzone_dem", "dem") > 1 || count("bombzone", "sd") == 2, "the T9 map has no bomb sites");
+			log_mode("minimap", count("minimap_corner", "tdm") == 2, "setupMiniMap needs 2 corners");
 		}
 
 		std::vector<entity> make_uplink_entities(const std::vector<entity>& entities) // TODO: T9 has no uplink, stock places it at the B flag and the CTF flags (mp_biodome, mp_apartments, mp_spire)
@@ -953,7 +1213,7 @@ namespace zonetool::t9::converter::t7::mapents
 					set_value(converted, "model", *model);
 					text += make_entity_text(converted);
 					game_mode_models++;
-					if (model->starts_with("p7_"))
+					if (model->starts_with("p7_") && *model != find_value(entity, "model"))
 					{
 						ZONETOOL_WARNING("mapents \"%s\": \"%s\" uses the stock BO3 model \"%s\", its T9 model \"%s\" is not loaded", map_name.data(),
 							std::string(find_value(entity, "targetname")).data(), model->data(), std::string(find_value(entity, "model")).data());
@@ -1015,7 +1275,8 @@ namespace zonetool::t9::converter::t7::mapents
 			{
 				const auto is_known = std::ranges::any_of(converted, [&](const entity& candidate)
 				{
-					return find_entity(extra, find_value(candidate, "targetname")) != nullptr;
+					const auto targetname = find_value(candidate, "targetname");
+					return find_entity(extra, targetname) || find_entity(entities, targetname);
 				});
 
 				if (!is_known)
@@ -1352,14 +1613,14 @@ namespace zonetool::t9::converter::t7::mapents
 		return props;
 	}
 
-	std::vector<placed_brush> find_static_brushes(const EntityList* entities) // game mode brushes are left out
+	std::vector<placed_brush> find_static_brushes(const EntityList* entities, const bool of_modes)
 	{
 		std::vector<placed_brush> brushes;
 		for (auto i = 0ull; entities && entities->groups && i < entities->groupCount; i++)
 		{
 			const auto& group = entities->groups[i];
 			const auto entity = read_entity(group);
-			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || !find_value(entity, "script_gameobjectname").empty())
+			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || find_value(entity, "script_gameobjectname").empty() == of_modes)
 			{
 				continue;
 			}
@@ -1547,6 +1808,12 @@ namespace zonetool::t9::converter::t7::mapents
 		{
 			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
 		}
+
+		add_shape_triggers(source_entities, triggers);
+		remove_open_zones(source_entities, converted_triggers, map_name);
+		remove_double_flags(source_entities, converted_triggers, map_name);
+		make_flag_entities(source_entities, map_name);
+		check_modes(source_entities, converted_triggers, map_name);
 
 		auto placed_entities = destructibles::make_entities(entities);
 		if (!sun_flare.empty())
