@@ -1027,7 +1027,7 @@ namespace zonetool::t9::converter::t7::mapents
 				return std::ranges::count_if(entities, matches) + std::ranges::count_if(triggers, [&](const trigger& candidate) { return matches(candidate.keys); });
 			};
 
-			const auto log = [&map_name](const char* mode, const bool is_ready, const char* reason)
+			const auto log_mode = [&map_name](const char* mode, const bool is_ready, const char* reason)
 			{
 				if (is_ready)
 				{
@@ -1040,13 +1040,13 @@ namespace zonetool::t9::converter::t7::mapents
 			};
 
 			const auto flags = count("flag_primary", "dom");
-			log("dom", flags == 3 && count("flag_descriptor", "dom") >= flags && count("flag_trigger_a", "dom") == 1 && count("flag_trigger_b", "dom") == 1 && count("flag_trigger_c", "dom") == 1,
+			log_mode("dom", flags == 3 && count("flag_descriptor", "dom") >= flags && count("flag_trigger_a", "dom") == 1 && count("flag_trigger_b", "dom") == 1 && count("flag_trigger_c", "dom") == 1,
 				"it needs 3 flags with a trigger and a descriptor each");
-			log("ctf", count("ctf_flag_pickup_trig", "ctf") == 2 && count("ctf_flag_zone_trig", "ctf") == 2, "it needs 2 flags and 2 bases");
-			log("koth", count("koth_zone_center", "koth") > 1, "the T9 map has no hardpoint zones");
-			log("sd", count("bombzone", "sd") == 2 && count("sd_bomb", "sd") == 1 && count("sd_bomb_pickup_trig", "sd") == 1, "the T9 map has no bomb sites");
-			log("dem", count("bombzone_dem", "dem") > 1 || count("bombzone", "sd") == 2, "the T9 map has no bomb sites");
-			log("minimap", count("minimap_corner", "tdm") == 2, "setupMiniMap needs 2 corners");
+			log_mode("ctf", count("ctf_flag_pickup_trig", "ctf") == 2 && count("ctf_flag_zone_trig", "ctf") == 2, "it needs 2 flags and 2 bases");
+			log_mode("koth", count("koth_zone_center", "koth") > 1, "the T9 map has no hardpoint zones");
+			log_mode("sd", count("bombzone", "sd") == 2 && count("sd_bomb", "sd") == 1 && count("sd_bomb_pickup_trig", "sd") == 1, "the T9 map has no bomb sites");
+			log_mode("dem", count("bombzone_dem", "dem") > 1 || count("bombzone", "sd") == 2, "the T9 map has no bomb sites");
+			log_mode("minimap", count("minimap_corner", "tdm") == 2, "setupMiniMap needs 2 corners");
 		}
 
 		std::vector<entity> make_uplink_entities(const std::vector<entity>& entities) // TODO: T9 has no uplink, stock places it at the B flag and the CTF flags (mp_biodome, mp_apartments, mp_spire)
