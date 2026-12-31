@@ -134,14 +134,8 @@ namespace zonetool::t9::converter::t7::scene_props
 			return bone_count < 2 || bone_count > max_bones ? nullptr : skeleton;
 		}
 
-		const XAnim* find_animation(const ScriptBundleObject& object, const XModel* model, const bool waits) // TODO: characters stay in their rest pose
+		const XAnim* find_longest_animation(const ScriptBundleObject& object, const bool waits)
 		{
-			const auto* skeleton = find_moving_skeleton(model);
-			if (!skeleton)
-			{
-				return nullptr;
-			}
-
 			std::vector<const XAnim*> animations;
 			if (const auto* first = waits ? find_shot_animations(object).first : nullptr)
 			{
@@ -153,7 +147,14 @@ namespace zonetool::t9::converter::t7::scene_props
 			}
 
 			const auto longest = std::ranges::max_element(animations, {}, &XAnim::numframes);
-			return longest != animations.end() && !(*longest)->streamKey && !xanim::has_root_motion(*longest) && has_bones(skeleton, *longest) ? *longest : nullptr;
+			return longest != animations.end() ? *longest : nullptr;
+		}
+
+		const XAnim* find_animation(const ScriptBundleObject& object, const XModel* model, const bool waits) // TODO: characters stay in their rest pose
+		{
+			const auto* skeleton = find_moving_skeleton(model);
+			const auto* longest = skeleton ? find_longest_animation(object, waits) : nullptr;
+			return longest && !longest->streamKey && !xanim::has_root_motion(longest) && has_bones(skeleton, longest) ? longest : nullptr;
 		}
 
 		std::vector<animated_model> dump_event_models(const ScriptBundle* bundle)
@@ -253,11 +254,20 @@ namespace zonetool::t9::converter::t7::scene_props
 		return found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
 	}
 
-	bool has_animation(const ScriptBundleObject& object)
+	std::string find_still_reason(const ScriptBundleObject& object, const bool waits)
 	{
-		std::vector<const XAnim*> animations;
-		find_animations(object, animations);
-		return !animations.empty();
+		const auto* animation = find_longest_animation(object, waits);
+		if (!animation)
+		{
+			return {};
+		}
+
+		const auto* model = find_model(object);
+		const auto* skeleton = model ? xmodel::find_skeleton(model) : nullptr;
+		const auto bone_count = xmodel::count_bones(skeleton);
+		const auto text = std::format("animation \"{}\", {} frames, {} tracks: ", xhash_name(animation->name), animation->numframes, animation->boneNameCount);
+		return text + (animation->streamKey ? "it is streamed" : xanim::has_root_motion(animation) ? "it moves the root" : bone_count < 2 || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
+			: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
 	}
 
 	bool dump_object(const ScriptBundleObject& object, const bool waits)

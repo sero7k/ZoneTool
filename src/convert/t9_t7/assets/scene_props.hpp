@@ -11,7 +11,7 @@ namespace zonetool::t9::converter::t7::scene_props
 		std::vector<float> rumble_seconds;
 	};
 
-	bool has_animation(const ScriptBundleObject& object);
+	std::string find_still_reason(const ScriptBundleObject& object, bool waits); // empty without an animation
 	bool dump_object(const ScriptBundleObject& object, bool waits);
 	std::set<std::string> dump(const EntityList* entities);
 	std::vector<std::string> find_sounds();
