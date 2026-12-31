@@ -757,10 +757,9 @@ namespace zonetool::t9::converter::t7::xanim
 		bool convert(const XAnim* asset, const bool loops, const bool is_body, const std::uint32_t last_frame)
 		{
 			const auto name = xhash_name(asset->name);
-			if (asset->streamKey || !asset->numframes || !asset->framerate || asset->boneNameCount + is_body > 0xFF || (loops && !is_body && has_root_motion(asset)))
+			if (asset->streamKey || !asset->numframes || !asset->framerate || asset->boneNameCount + is_body > 0xFF)
 			{
-				ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d, root motion %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr,
-					has_root_motion(asset));
+				ZONETOOL_WARNING("XAnim \"%s\" is not converted: %u bones, streamed %d", name.data(), asset->boneNameCount, asset->streamKey != nullptr);
 				return false;
 			}
 
@@ -894,6 +893,12 @@ namespace zonetool::t9::converter::t7::xanim
 		if (is_body && asset->boneNames)
 		{
 			bone_names::resolve_body({asset->boneNames, asset->boneNames + asset->boneNameCount});
+		}
+
+		if (!is_body && has_root_motion(asset))
+		{
+			ZONETOOL_WARNING("XAnim \"%s\" is not converted: it moves its root", xhash_name(asset->name).data());
+			return;
 		}
 
 		convert(asset, true, is_body, asset->numframes);

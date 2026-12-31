@@ -131,7 +131,7 @@ namespace zonetool::t9::converter::t7::scene_props
 		{
 			const auto* skeleton = model ? xmodel::find_skeleton(model) : nullptr;
 			const auto bone_count = xmodel::count_bones(skeleton);
-			return bone_count < 2 || bone_count > max_bones ? nullptr : skeleton;
+			return !bone_count || bone_count > max_bones ? nullptr : skeleton;
 		}
 
 		const XAnim* find_longest_animation(const ScriptBundleObject& object, const bool waits)
@@ -154,7 +154,7 @@ namespace zonetool::t9::converter::t7::scene_props
 		{
 			const auto* skeleton = find_moving_skeleton(model);
 			const auto* longest = skeleton ? find_longest_animation(object, waits) : nullptr;
-			return longest && !longest->streamKey && !xanim::has_root_motion(longest) && has_bones(skeleton, longest) ? longest : nullptr;
+			return longest && !longest->streamKey && has_bones(skeleton, longest) ? longest : nullptr;
 		}
 
 		std::vector<animated_model> dump_event_models(const ScriptBundle* bundle)
@@ -289,7 +289,7 @@ namespace zonetool::t9::converter::t7::scene_props
 			const auto* skeleton = model ? xmodel::find_skeleton(model) : nullptr;
 			const auto bone_count = xmodel::count_bones(skeleton);
 			const auto text = std::format("animation \"{}\", {} frames, {} tracks: ", xhash_name(animation->name), animation->numframes, animation->boneNameCount);
-			return text + (animation->streamKey ? "it is streamed" : xanim::has_root_motion(animation) ? "it moves the root" : bone_count < 2 || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
+			return text + (animation->streamKey ? "it is streamed" : !bone_count || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
 				: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
 		}
 
