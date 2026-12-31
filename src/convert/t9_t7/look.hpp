@@ -7,7 +7,7 @@ namespace zonetool::t9::converter::t7
 		float sky_picture = 0.35f; // of its T9 scale
 		std::array<float, 3> sun_light{1.0f, 1.0f, 1.0f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
-		float sun_haze = 0.35f;
+		float sun_haze = 1.0f;
 		float highlight_knee = 0.75f;
 		float highlight_range = 0.25f;
 		float mist = 0.3f;

@@ -1757,14 +1757,24 @@ namespace zonetool::t9::converter::t7::sun
 			return cubes;
 		}
 
-		void set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const Districts* districts,
+		exposure::sun_air get_sun_air(const LightingVolumeState& state)
+		{
+			const auto* medium = state.unknown724; // as in set_fog
+			const auto pitch = state.sunPitch * std::numbers::pi_v<float> / 180.0f;
+			const auto yaw = state.sunYaw * std::numbers::pi_v<float> / 180.0f;
+			const auto extinction = (medium[4] + medium[5] + medium[6] + medium[8] + medium[9] + medium[10]) / 3.0f;
+			return {{-std::cos(pitch) * std::cos(yaw), -std::cos(pitch) * std::sin(yaw), std::sin(pitch)}, extinction, medium[2] > 0.0f ? medium[2] : 65000.0f,
+				1.55f * medium[7] - 0.55f * medium[7] * medium[7] * medium[7]};
+		}
+
+		float set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const LightingVolumeState& state, const Districts* districts,
 			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto cubes = read_light_cubes(group);
 			if (!cubes)
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": the map probe has no cube, no exposure probes", map_name.data());
-				return;
+				return 1.0f;
 			}
 
 			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX});
@@ -1849,7 +1859,7 @@ namespace zonetool::t9::converter::t7::sun
 			});
 
 			const auto triangle_count = triangles.size();
-			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
+			const auto [blocks, lit_air] = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities), get_sun_air(state));
 			auto& grid = volume.exposureGrid[0];
 			const auto bias_scale = std::exp2(-get_exposure_bias(law)); // BO3 raises the baked light by the bias too
 			const auto share = get_look().picture_meter > 0.0f ? 1.0f / 16.0f : 1.0f; // BO3 meters the picture where the probes do not cover (sub_141CED500)
@@ -1900,8 +1910,9 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g", map_name.data(), grid.nProbe,
-				triangle_count, cubes->size(), grid.baseValue, lowest, highest);
+			ZONETOOL_INFO("gfxworld \"%s\": %u exposure probes from %zu triangles and %zu T9 cubes, map light %g, local light %g..%g, the sun reaches %g of the air", map_name.data(), grid.nProbe,
+				triangle_count, cubes->size(), grid.baseValue, lowest, highest, lit_air);
+			return lit_air;
 		}
 
 		struct shadow_tile
@@ -2754,7 +2765,7 @@ namespace zonetool::t9::converter::t7::sun
 			return best;
 		}
 
-		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state)
+		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state, const float lit_air)
 		{
 			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient, T9 0xc785f00): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
 			const auto air = get_ground_fog(state);
@@ -2776,7 +2787,7 @@ namespace zonetool::t9::converter::t7::sun
 				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
 				const auto layer = join_fog(extinction[c], air);
 				const auto ambient = layer.medium_share * albedo * (1.0f - medium[15]) * medium[12 + c] + layer.ground_share * ground[7 + c];
-				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * get_look().sun_haze;
+				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * lit_air * get_look().sun_haze; // T9 tests the shadow along the ray (PS 0323)
 				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
 				extinction[c] = layer.density;
 				start += layer.start / 3.0f;
@@ -2825,7 +2836,7 @@ namespace zonetool::t9::converter::t7::sun
 			bank.atmospheresunstrength = 1.0f;
 		}
 
-		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const std::string& map_name, utils::memory::allocator& allocator)
+		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const float lit_air, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			world.worldFogVolumeCount = 1;
 			world.worldFogVolumes = allocator.allocate<target::GfxWorldFogVolume>();
@@ -2840,7 +2851,7 @@ namespace zonetool::t9::converter::t7::sun
 			volume.unknown2C = 7; // stock, tested by sub_141CAA160
 			for (auto i = 0; i < 3; i++)
 			{
-				set_fog(volume.bank[i], state);
+				set_fog(volume.bank[i], state, lit_air);
 			}
 
 			set_fog_off(volume.bank[3]);
@@ -3133,9 +3144,10 @@ namespace zonetool::t9::converter::t7::sun
 			main.sun.settings[0].shadow = true;
 		}
 
+		auto lit_air = 1.0f;
 		if (t9_probes && source_state)
 		{
-			set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), asset, terrain, entities, map_name, allocator);
+			lit_air = set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), *source_state, asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{
@@ -3151,7 +3163,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		if (source_state)
 		{
-			build_fog_volume(world, *source_state, map_name, allocator);
+			build_fog_volume(world, *source_state, get_look().wide_scene > 0.0f ? lit_air : 1.0f, map_name, allocator);
 
 			const auto& settings = main.sun.settings[0];
 			ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, split %g, exposure EV %g..%g bias %g", map_name.data(), settings.pitch,

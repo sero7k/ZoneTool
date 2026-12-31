@@ -21,10 +21,24 @@ namespace zonetool::t9::converter::t7::exposure
 		std::vector<float> values;
 	};
 
+	struct sun_air
+	{
+		std::array<float, 3> to_sun;
+		float extinction; // power of 2 per unit
+		float distance;
+		float phase; // Schlick
+	};
+
+	struct view_light_data
+	{
+		std::vector<view_block> blocks;
+		float lit_air; // share of the haze that the sun reaches
+	};
+
 	inline constexpr auto cube_size = 32u;
 
 	float measure_horizon(const light_cube& cube);
 	std::uint64_t get_cell_count(const std::array<float, 3>& mins, const std::array<float, 3>& maxs);
-	std::vector<view_block> measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
-		const std::optional<mapents::minimap_frame>& camera_area);
+	view_light_data measure_views(std::vector<triangle>&& triangles, const std::vector<light_cube>& cubes, const std::array<float, 3>& mins, const std::array<float, 3>& maxs,
+		const std::optional<mapents::minimap_frame>& camera_area, const sun_air& air);
 }
