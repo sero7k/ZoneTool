@@ -1047,6 +1047,7 @@ namespace zonetool::t9::converter::t7::clipmap
 			const auto first_bent = triangles.size();
 			std::unordered_map<const XModel*, model_meshes> known;
 			std::vector<target::cStaticModel_t> placed;
+			auto dropped = 0u;
 			for (const auto& [model, placement, bend, destructible, group] : models)
 			{
 				if (destructible)
@@ -1062,7 +1063,11 @@ namespace zonetool::t9::converter::t7::clipmap
 
 				if (!bend)
 				{
-					if (found->second.reference && placed.size() < max_static_models)
+					if (found->second.reference && placed.size() >= max_static_models)
+					{
+						dropped++;
+					}
+					else if (found->second.reference)
 					{
 						placed.emplace_back(make_static_model(found->second, placement)).targetname = group ? zonetool::SL_GetString(group->name.data()) : 0;
 					}
@@ -1082,6 +1087,11 @@ namespace zonetool::t9::converter::t7::clipmap
 						}
 					}
 				}
+			}
+
+			if (dropped)
+			{
+				ZONETOOL_WARNING("clipmap \"%s\": %u placed models do not stop bullets, BO3 has room for %u", map_name.data(), dropped, max_static_models);
 			}
 
 			clip_map.numStaticModels = static_cast<target::uint>(placed.size());
