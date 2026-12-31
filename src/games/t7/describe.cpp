@@ -131,6 +131,9 @@ namespace zonetool::t7
 			result["clip"] = weapon->clipSize;
 			result["reload"] = weapon->reloadTime;
 			result["adsIn"] = weapon->adsTransInTime;
+			result["adsOut"] = weapon->adsTransOutTime;
+			result["reloads"] = {weapon->reloadTime, weapon->reloadEmptyTime, weapon->reloadQuickTime, weapon->reloadQuickEmptyTime};
+			result["zoom"] = {weapon->adsZoom1_focalLength, weapon->adsZoom2_focalLength, weapon->adsZoom3_focalLength};
 			for (auto i = 0; weapon->attachments && i < 64; i++)
 			{
 				if (weapon->attachments[i])
@@ -163,6 +166,14 @@ namespace zonetool::t7
 			result["shots"] = def->shotCount;
 			result["ammo"] = {def->startAmmo, def->maxAmmo};
 			result["fireTime"] = def->fireTime;
+			result["burst"] = {def->burstCount, def->burstFireDelay};
+			result["rechamber"] = {def->rechamberTime, def->rechamberBoltTime};
+			result["reloadAdds"] = {def->reloadAddTime, def->reloadEmptyAddTime, def->reloadQuickAddTime, def->reloadQuickEmptyAddTime};
+			result["reloadSteps"] = {def->reloadStartTime, def->reloadStartAddTime, def->reloadEndTime};
+			result["raise"] = {def->raiseTime, def->firstRaiseTime, def->dropTime};
+			result["meleeTime"] = def->meleeTime;
+			result["sprint"] = {def->sprintInTime, def->sprintLoopTime, def->sprintOutTime};
+			result["adsKick"] = {def->adsViewKickPitchMin, def->adsViewKickPitchMax, def->adsViewKickYawMin, def->adsViewKickYawMax};
 			result["hudIcon"] = asset_name(def->hudIcon);
 			result["fireSound"] = text(def->fireSoundPlayer);
 			result["cacCamera"] = asset_name(def->cacWeaponXCam);
