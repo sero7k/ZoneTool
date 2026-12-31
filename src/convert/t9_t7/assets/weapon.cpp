@@ -653,8 +653,7 @@ namespace zonetool::t9::converter::t7::weapon
 					return;
 				}
 
-				const auto donor = std::ranges::find_if(stock, [&](const target::WeaponVariantDef* weapon) { return weapon->weapDef->*member != nullptr; });
-				field = donor != stock.end() ? (*donor)->weapDef->*member : nullptr;
+				field = stock[0]->weapDef->*member;
 				ZONETOOL_WARNING("weapon \"%s\": BO3 has no %s \"%s\", used instead: \"%s\"", xhash_name(source.name).data(), target::type_to_string(type),
 					xhash_name(asset->name).data(), field ? field->name : "nothing");
 			};
