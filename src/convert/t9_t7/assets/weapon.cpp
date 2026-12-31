@@ -535,7 +535,7 @@ namespace zonetool::t9::converter::t7::weapon
 			def.enemyTracerType = convert_tracer(source.tracers1, allocator);
 		}
 
-		void convert_icons(const Weapon& source, target::WeaponDef& def, utils::memory::allocator& allocator)
+		void convert_icons(const Weapon& source, const target::WeaponVariantDef* twin, target::WeaponDef& def, utils::memory::allocator& allocator)
 		{
 			const auto convert = [&](const GfxImage* image) -> target::GfxImage*
 			{
@@ -556,7 +556,12 @@ namespace zonetool::t9::converter::t7::weapon
 			};
 
 			def.hudIcon = convert(source.images0[0]);
-			def.ammoCounterIcon = convert(source.images0[1]); // equipment without it ends the game (0x14275aef4)
+			def.ammoCounterIcon = convert(source.images0[1]);
+			if (twin) // equipment without a picture ends the game (0x14275aef4)
+			{
+				def.hudIcon = def.hudIcon ? def.hudIcon : twin->weapDef->hudIcon;
+				def.ammoCounterIcon = def.ammoCounterIcon ? def.ammoCounterIcon : twin->weapDef->ammoCounterIcon;
+			}
 		}
 
 		void find_shell_casing(const Weapon& source, const target::WeaponDef& stock_def, target::WeaponDef& def)
@@ -984,7 +989,7 @@ namespace zonetool::t9::converter::t7::weapon
 			convert_projectile(*asset, *type_stock[0]->weapDef, *def, allocator);
 		}
 
-		convert_icons(*asset, *def, allocator);
+		convert_icons(*asset, twin, *def, allocator);
 		convert_attached_models(*asset, *converted, allocator);
 		if (arms) // a tomahawk is thrown by a gesture, it keeps the view animations of the twin
 		{
