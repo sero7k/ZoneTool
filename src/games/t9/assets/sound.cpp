@@ -76,6 +76,25 @@ namespace zonetool::t9
 		reader.read_asset(ASSET_TYPE_SOUND_ACOUSTICS, asset->acoustics);
 	}
 
+	void sound_bank::dump(SndBank* asset)
+	{
+		filesystem::file file(std::format("soundbank/{}.aliases.txt", xhash_name(asset->name)));
+		file.open("wb");
+		if (!file.get_fp())
+		{
+			return;
+		}
+
+		std::string text;
+		for (auto i = 0u; asset->aliases && i < asset->aliasCount; i++)
+		{
+			text += std::format("{},{}\n", xhash_name(asset->aliases[i].name), asset->aliases[i].count);
+		}
+
+		file.write(text.data(), text.size());
+		file.close();
+	}
+
 	void sound_asset::read(auto& reader, SndAsset* asset)
 	{
 		reader.read_array(asset->extra, 0, asset->extraSize);
