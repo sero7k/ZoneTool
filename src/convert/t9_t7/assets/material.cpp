@@ -1588,6 +1588,11 @@ namespace zonetool::t9::converter::t7::material
 				return image->name; // stock maps reference it (mp_nuketown_x)
 			}
 
+			if (common_images.contains(image->name))
+			{
+				return "," + std::string(image->name);
+			}
+
 			if (image->streamedPartCount || !image->pixels || !image->totalSize)
 			{
 				ZONETOOL_WARNING("image \"%s\" of a donor material is streamed and not copied", image->name);
