@@ -798,6 +798,75 @@ namespace zonetool::t9::converter::t7::clipmap
 			return brush;
 		}
 
+		bool is_on_hull(const collision_triangle& triangle, const mesh_brush& hull)
+		{
+			const auto normal = triangle_normal(triangle);
+			const auto normal_length = length(normal);
+			return normal_length < 0.001f || std::ranges::any_of(hull.planes, [&](const hull_plane& plane)
+			{
+				return dot(plane.normal, to_dvec3(normal)) < -0.98 * normal_length // collision triangles face into the solid
+					&& std::ranges::all_of(triangle.verts, [&](const vec3& vert) { return std::abs(dot(plane.normal, to_dvec3(vert)) - plane.distance) < 0.5; });
+			});
+		}
+
+		std::vector<mesh_brush> read_mesh_shell(const std::vector<collision_triangle>& triangles, const std::vector<clip_material>& materials)
+		{
+			constexpr auto thickness = 2.0f;
+			std::vector<mesh_brush> brushes;
+			for (const auto& patch : make_mesh_patches(triangles))
+			{
+				vec3 normal{};
+				std::set<vec3> points;
+				for (const auto item : patch)
+				{
+					const auto part = triangle_normal(triangles[item]);
+					normal = {normal[0] + part[0], normal[1] + part[1], normal[2] + part[2]};
+					points.insert(triangles[item].verts.begin(), triangles[item].verts.end());
+				}
+
+				const auto normal_length = length(normal);
+				const auto& material = materials[triangles[patch.front()].material];
+				mesh_brush brush{material.contents, {points.begin(), points.end()}};
+				for (const auto& point : points)
+				{
+					brush.points.push_back({point[0] + normal[0] / normal_length * thickness, point[1] + normal[1] / normal_length * thickness,
+						point[2] + normal[2] / normal_length * thickness});
+				}
+
+				std::ranges::for_each(brush.points, [&brush](const vec3& point) { brush.bounds.include(point); });
+				brush.sides.push_back({{}, material.surface_flags});
+				brush.planes = find_brush_planes(brush);
+				if (brush.planes.size() >= 4)
+				{
+					brushes.push_back(std::move(brush));
+				}
+			}
+
+			return brushes;
+		}
+
+		std::vector<mesh_brush> read_mesh_shape(const ClipMapMesh& mesh, const ClipMapTable* table)
+		{
+			constexpr auto max_shell_brushes = 512u;
+			std::vector<collision_triangle> triangles;
+			std::vector<clip_material> materials;
+			add_mesh_triangles(mesh, table, triangles, materials);
+			auto hull = read_mesh_hull(mesh, table);
+			if (hull && std::ranges::all_of(triangles, [&hull](const collision_triangle& triangle) { return is_on_hull(triangle, *hull); }))
+			{
+				return {std::move(*hull)};
+			}
+
+			auto shell = read_mesh_shell(triangles, materials);
+			if (shell.size() <= max_shell_brushes)
+			{
+				return shell;
+			}
+
+			ZONETOOL_WARNING("clipmap: a brush model of %zu triangles needs %zu brushes, BO3 gets %s", triangles.size(), shell.size(), hull ? "its convex hull" : "no collision for it");
+			return hull ? std::vector{std::move(*hull)} : std::vector<mesh_brush>{};
+		}
+
 		bool blocks_player(const mesh_brush& brush)
 		{
 			return (brush.contents & target::CONTENTS_PLAYER_MASK) != 0;
@@ -1219,17 +1288,14 @@ namespace zonetool::t9::converter::t7::clipmap
 		}
 
 		void add_submodel(submodel_collision& output, const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty,
-			unsigned int& hulls)
+			unsigned int& hulls, unsigned int& shells)
 		{
 			auto source_brushes = read_mesh_brushes(mesh, table, skipped, empty);
-			if (source_brushes.empty())
-			{
-				if (auto hull = read_mesh_hull(mesh, table))
-				{
-					source_brushes.emplace_back(std::move(*hull)); // TODO: T9 triangle mesh as its convex hull
-					hulls++;
-				}
-			}
+			const auto is_glass = std::ranges::any_of(source_brushes, [](const mesh_brush& brush) { return (brush.contents & target::CONTENTS_GLASS) != 0; });
+			auto shape = is_glass ? std::vector<mesh_brush>{} : read_mesh_shape(mesh, table);
+			hulls += shape.size() == 1;
+			shells += shape.size() > 1;
+			std::ranges::move(shape, std::back_inserter(source_brushes));
 
 			add_submodel(output, source_brushes);
 		}
@@ -1823,14 +1889,16 @@ namespace zonetool::t9::converter::t7::clipmap
 		auto skipped_brushes = 0u;
 		auto empty_brushes = 0u;
 		auto hull_brushes = 0u;
+		auto shell_models = 0u;
 		for (const auto* submodel : submodels)
 		{
-			add_submodel(submodel_output, *submodel, asset->table, skipped_brushes, empty_brushes, hull_brushes);
+			add_submodel(submodel_output, *submodel, asset->table, skipped_brushes, empty_brushes, hull_brushes, shell_models);
 		}
 
 		if (!submodels.empty())
 		{
-			ZONETOOL_INFO("clipmap \"%s\": %zu brush models, %u skipped, %u empty, %u mesh hulls", map_name.data(), submodels.size(), skipped_brushes, empty_brushes, hull_brushes);
+			ZONETOOL_INFO("clipmap \"%s\": %zu brush models, %u skipped, %u empty, %u mesh hulls, %u mesh shells", map_name.data(), submodels.size(), skipped_brushes, empty_brushes, hull_brushes,
+				shell_models);
 		}
 
 		ZONETOOL_INFO("clipmap \"%s\": %zu mesh triangles in %zu patches", map_name.data(), mesh_triangles, mesh_patches);
