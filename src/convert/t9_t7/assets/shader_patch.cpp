@@ -24,6 +24,8 @@ namespace zonetool::t9::converter::t7::shader_patch
 			opcode_ret = 0x3E,
 			opcode_sample = 0x45,
 			opcode_dcl_resource = 0x58,
+			opcode_dcl_input = 0x5F,
+			opcode_dcl_input_ps_siv = 0x64,
 			opcode_dcl_temps = 0x68,
 		};
 
@@ -44,6 +46,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 		};
 
 		constexpr auto identity_swizzle = 0x00100E46u;
+		constexpr auto input_signature_name = 0x4E475349u; // ISGN
 
 		std::uint32_t get_opcode(const token_list& instruction)
 		{
@@ -221,6 +224,176 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 			result[1] = static_cast<std::uint32_t>(result.size());
 			return declared && scaled ? std::optional(std::move(result)) : std::nullopt;
+		}
+
+		struct shader_input
+		{
+			std::string name;
+			std::uint32_t index;
+			std::uint32_t location;
+			std::uint32_t mask;
+		};
+
+		struct input_component
+		{
+			std::uint32_t location;
+			std::uint32_t component;
+
+			auto operator<=>(const input_component&) const = default;
+		};
+
+		using input_map = std::map<input_component, input_component>;
+
+		bool move_input(std::uint32_t& operand, std::uint32_t& location, const input_map& inputs)
+		{
+			const auto mode = operand >> 2 & 3;
+			const auto count = mode == 1 ? 4u : mode == 2 ? 1u : 0u; // swizzle, one component
+			std::optional<std::uint32_t> target;
+			std::array<std::optional<std::uint32_t>, 4> components;
+			for (auto i = 0u; i < count; i++)
+			{
+				const auto found = inputs.find({location, operand >> (4 + i * 2) & 3});
+				if (found == inputs.end())
+				{
+					continue;
+				}
+
+				if (target && *target != found->second.location)
+				{
+					return false;
+				}
+
+				target = found->second.location;
+				components[i] = found->second.component;
+			}
+
+			const auto first = std::ranges::find_if(components, [](const auto& component) { return component.has_value(); });
+			if (!target || first == components.end())
+			{
+				return false;
+			}
+
+			for (auto i = 0u; i < count; i++)
+			{
+				operand = (operand & ~(3u << (4 + i * 2))) | components[i].value_or(**first) << (4 + i * 2);
+			}
+
+			location = *target;
+			return true;
+		}
+
+		std::optional<std::size_t> move_operand(token_list& instruction, std::size_t position, const input_map& inputs) // returns the position behind it
+		{
+			auto& operand = instruction[position++];
+			const auto type = get_type(operand);
+			const auto dimensions = operand >> 20 & 3;
+			for (auto token = operand; token >> 31 && position < instruction.size(); position++)
+			{
+				token = instruction[position];
+			}
+
+			if (type == operand_immediate)
+			{
+				return position + ((operand & 3) == 2 ? 4 : 1);
+			}
+
+			for (auto i = 0u; i < dimensions; i++)
+			{
+				const auto representation = operand >> (22 + i * 3) & 7;
+				if (representation == 0 || representation == 3)
+				{
+					if (position >= instruction.size() || (type == operand_input && !move_input(operand, instruction[position], inputs)))
+					{
+						return {};
+					}
+
+					position++;
+				}
+
+				if (representation == 2 || representation == 3)
+				{
+					const auto next = position < instruction.size() ? move_operand(instruction, position, inputs) : std::nullopt;
+					if (!next)
+					{
+						return {};
+					}
+
+					position = *next;
+				}
+
+				if (representation == 1 || representation > 3)
+				{
+					return {};
+				}
+			}
+
+			return position;
+		}
+
+		std::optional<token_list> world_code(const std::span<const std::uint32_t> tokens, const std::span<const std::uint32_t> world_tokens, const input_map& inputs, const std::uint32_t vertex_color,
+			const std::span<const std::uint32_t> color_registers)
+		{
+			const auto is_input = [](const token_list& instruction) { return get_opcode(instruction) >= opcode_dcl_input && get_opcode(instruction) <= opcode_dcl_input_ps_siv; };
+			token_list declarations;
+			for (const auto& instruction : split(world_tokens))
+			{
+				if (is_input(instruction))
+				{
+					declarations.insert(declarations.end(), instruction.begin(), instruction.end());
+				}
+			}
+
+			token_list result{tokens[0], 0};
+			auto multiplied = 0u;
+			auto in_code = false;
+			for (auto& instruction : split(tokens))
+			{
+				if (is_input(instruction))
+				{
+					result.insert(result.end(), declarations.begin(), declarations.end());
+					declarations.clear();
+					continue;
+				}
+
+				if (in_code && get_opcode(instruction) != opcode_custom_data)
+				{
+					auto position = std::size_t{1};
+					for (auto token = instruction[0]; token >> 31 && position < instruction.size(); position++)
+					{
+						token = instruction[position];
+					}
+
+					while (position < instruction.size())
+					{
+						const auto next = move_operand(instruction, position, inputs);
+						if (!next)
+						{
+							return {};
+						}
+
+						position = *next;
+					}
+				}
+
+				in_code |= get_opcode(instruction) == opcode_dcl_temps; // the last declaration
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				const auto sample = read_sample(instruction);
+				if (!sample || !std::ranges::contains(color_registers, sample->texture[1]))
+				{
+					continue;
+				}
+
+				if ((sample->target[0] & 0x70) != 0x70)
+				{
+					return {};
+				}
+
+				result.insert(result.end(), {make_opcode(opcode_mul, 7), 0x00100072, sample->target[1], identity_swizzle, sample->target[1], 0x00101246, vertex_color});
+				multiplied++;
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return declarations.empty() && multiplied == color_registers.size() ? std::optional(std::move(result)) : std::nullopt;
 		}
 
 		struct mad_operands // plain operands only
@@ -670,7 +843,40 @@ namespace zonetool::t9::converter::t7::shader_patch
 			std::memcpy(data.data() + offset, &value, sizeof(value));
 		}
 
-		std::optional<std::vector<std::uint8_t>> patch_program(const std::span<const std::uint8_t> program, const std::function<std::optional<token_list>(const token_list&)>& patch)
+		std::vector<std::uint8_t> read_part(const std::span<const std::uint8_t> program, const std::initializer_list<std::uint32_t> names)
+		{
+			for (auto i = 0u; i < read_word(program, 28); i++)
+			{
+				const auto offset = read_word(program, 32 + i * sizeof(std::uint32_t));
+				const auto size = read_word(program, offset + 4);
+				if (std::ranges::contains(names, read_word(program, offset)) && offset + 8ull + size <= program.size())
+				{
+					return {program.begin() + offset + 8, program.begin() + offset + 8 + size};
+				}
+			}
+
+			return {};
+		}
+
+		std::vector<shader_input> read_inputs(const std::span<const std::uint8_t> signature)
+		{
+			std::vector<shader_input> inputs;
+			const auto record_size = 24u;
+			for (auto i = 0u; signature.size() >= 8 && i < read_word(signature, 0) && 8 + (i + 1) * record_size <= signature.size(); i++)
+			{
+				const auto record = 8 + i * record_size;
+				const auto name = read_word(signature, record);
+				if (name < signature.size())
+				{
+					inputs.push_back({reinterpret_cast<const char*>(signature.data() + name), read_word(signature, record + 4), read_word(signature, record + 16), read_word(signature, record + 20) & 0xF});
+				}
+			}
+
+			return inputs;
+		}
+
+		std::optional<std::vector<std::uint8_t>> patch_program(const std::span<const std::uint8_t> program, const std::function<std::optional<token_list>(const token_list&)>& patch,
+			const std::vector<std::uint8_t>& input_signature = {})
 		{
 			const auto header_size = std::size_t{32};
 			const auto part_count = read_word(program, 28);
@@ -694,6 +900,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 				write_word(result, header_size + i * sizeof(std::uint32_t), static_cast<std::uint32_t>(result.size()));
 				auto body = std::vector(program.begin() + offset + 8, program.begin() + offset + 8 + size);
+				if (fourcc == input_signature_name && !input_signature.empty())
+				{
+					body = input_signature;
+				}
+
 				if (fourcc == 0x58454853 || fourcc == 0x52444853) // SHEX, SHDR
 				{
 					token_list tokens(size / sizeof(std::uint32_t));
@@ -731,6 +942,36 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> read_gloss(const std::span<const std::uint8_t> program, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return gloss_code(tokens, color_register, gloss_register, range_offset); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> make_world(const std::span<const std::uint8_t> program, const std::span<const std::uint8_t> world_program, const std::span<const std::uint32_t> color_registers)
+	{
+		const auto signature = read_part(world_program, {input_signature_name});
+		const auto world_inputs = read_inputs(signature);
+		input_map inputs;
+		for (const auto& input : read_inputs(read_part(program, {input_signature_name})))
+		{
+			const auto found = std::ranges::find_if(world_inputs, [&](const shader_input& candidate) { return candidate.name == input.name && candidate.index == input.index; });
+			for (auto i = 0u; found != world_inputs.end() && i < 4; i++)
+			{
+				const auto target = i + std::countr_zero(found->mask);
+				if (const auto source = i + std::countr_zero(input.mask); source < 4 && target < 4 && input.mask >> source & 1)
+				{
+					inputs[{input.location, source}] = {found->location, target};
+				}
+			}
+		}
+
+		const auto color = std::ranges::find_if(world_inputs, [](const shader_input& input) { return input.name == "COLOR" && input.index == 0; });
+		const auto code = read_part(world_program, {0x58454853, 0x52444853});
+		token_list world_tokens(code.size() / sizeof(std::uint32_t));
+		std::memcpy(world_tokens.data(), code.data(), world_tokens.size() * sizeof(std::uint32_t));
+		if (color == world_inputs.end() || world_tokens.size() < 2)
+		{
+			return {};
+		}
+
+		return patch_program(program, [&](const token_list& tokens) { return world_code(tokens, world_tokens, inputs, color->location, color_registers); }, signature);
 	}
 
 	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)

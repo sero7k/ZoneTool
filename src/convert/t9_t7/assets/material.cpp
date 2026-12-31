@@ -763,6 +763,81 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		void add_world_triple_techset() // BO3 has the three layers with gloss and specular maps for models only
+		{
+			const auto gbuffer = 3u;
+			const std::string name = "wc/lit_micro_tile_triple_mix_advanced#882572b8";
+			const std::string world_name = "wc/lit_micro_tile_triple_mix#882572b8";
+			const std::string model_name = "mc/lit_micro_tile_triple_mix_advanced#e6142445";
+			const auto world = stock_techsets.find(world_name);
+			const auto model = stock_techsets.find(model_name);
+			if (donors.contains(name) || world == stock_techsets.end() || model == stock_techsets.end() || !donors.contains(world_name) || !donors.contains(model_name)
+				|| !world->second->techniques[gbuffer] || !model->second->techniques[gbuffer])
+			{
+				return;
+			}
+
+			static utils::memory::allocator allocator;
+			auto* technique = allocator.allocate<target::MaterialTechnique>();
+			*technique = *world->second->techniques[gbuffer];
+			technique->name = allocator.duplicate_string(name + ".gbuffer");
+			for (auto i = 0u; i < std::size(technique->drawMethods); i++)
+			{
+				auto& method = technique->drawMethods[i];
+				const auto& source = model->second->techniques[gbuffer]->drawMethods[i];
+				if (!method.pixelShader)
+				{
+					continue;
+				}
+
+				std::vector<std::uint32_t> registers;
+				for (const auto& argument : std::span(source.args, source.stableArgCount))
+				{
+					if (argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE
+						&& (argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP || argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2 || argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL3))
+					{
+						registers.push_back(argument.location);
+					}
+				}
+
+				const auto get_program = [](const target::MaterialPixelShader* shader)
+				{
+					return shader ? std::span(reinterpret_cast<const std::uint8_t*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize) : std::span<const std::uint8_t>{};
+				};
+				const auto program = source.pixelShader ? shader_patch::make_world(get_program(source.pixelShader), get_program(method.pixelShader), registers) : std::nullopt;
+				if (!program)
+				{
+					ZONETOOL_WARNING("techset \"%s\": the pixel shader of draw method %u cannot be made", name.data(), i);
+					return;
+				}
+
+				method.pixelShader = allocator.allocate<target::MaterialPixelShader>();
+				method.pixelShader->name = allocator.duplicate_string(std::format("{}_{}_ps", name, i));
+				auto& definition = method.pixelShader->prog.loadDef;
+				definition.program = allocator.allocate_array<target::byte>(program->size());
+				std::memcpy(definition.program, program->data(), program->size());
+				definition.programSize = static_cast<target::uint>(program->size());
+				method.stableArgCount = source.stableArgCount;
+				method.args = source.args;
+			}
+
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *world->second;
+			techset->name = allocator.duplicate_string(name);
+			techset->techniques[gbuffer] = technique;
+			auto* material = allocator.allocate<target::Material>();
+			*material = *donors.at(world_name);
+			const auto* model_material = donors.at(model_name);
+			material->textureCount = model_material->textureCount;
+			material->textureTable = model_material->textureTable;
+			material->samplerCount = model_material->samplerCount;
+			material->samplerTable = model_material->samplerTable;
+			std::ranges::copy(model_material->constantBufferInfo.constantBuffers[gbuffer].psStatic, material->constantBufferInfo.constantBuffers[gbuffer].psStatic);
+			donors.emplace(name, material);
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+		}
+
 		std::string add_base_color_techset(const std::string& donor_name)
 		{
 			return add_texture_techset(donor_name, "_base", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
@@ -904,6 +979,11 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (layers == 3)
 				{
+					if (kind == "wc/")
+					{
+						add_world_triple_techset();
+					}
+
 					bases.emplace_back("lit_micro_tile_triple_mix");
 				}
 
@@ -979,6 +1059,19 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return {};
+		}
+
+		constexpr std::string_view layered_glass_techset = "mc/lit_transparent_micro_tile_mix#e6142445";
+
+		bool is_layered_glass(const std::string_view kind, const Material* asset) // clean and dirty glass (PS of techset 49f9091035c3d0e1)
+		{
+			if (kind != "mc/" || has_swapped_color_and_normal(asset) || get_layer_count(asset) != 2 || has_base_color(asset))
+			{
+				return false;
+			}
+
+			load_donor_zones({"mp_sector"});
+			return donors.contains(std::string(layered_glass_techset));
 		}
 
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
@@ -1130,7 +1223,7 @@ namespace zonetool::t9::converter::t7::material
 			case world_list::water:
 				return get_water_techset(kind, asset);
 			case world_list::trans:
-				return get_glass_techset(kind, asset);
+				return is_layered_glass(kind, asset) ? std::string(layered_glass_techset) : get_glass_techset(kind, asset);
 			default:
 				return get_opaque_donor_techset(kind, asset);
 			}
@@ -1544,7 +1637,7 @@ namespace zonetool::t9::converter::t7::material
 			const std::optional<float> hdr_scale, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
 			const auto instance = read_material_instance(asset);
-			const auto layered = techset_name.contains("micro_tile") || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
+			const auto layered = (techset_name.contains("micro_tile") && techset_name != layered_glass_techset) || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
 			write_constants(techset_name, converted, [&](const dxil::cbuffer_field& field, const shader_stage stage)
 			{
 				if (turn && field.name == "uvScroll")
@@ -1587,6 +1680,21 @@ namespace zonetool::t9::converter::t7::material
 
 			return mix ? image::dump_mix(mix->image, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls").value_or(no_levels),
 				mix1 ? mix1->image : nullptr, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls1").value_or(no_levels)) : std::nullopt;
+		}
+
+		std::string convert_glass_layer(const Material* asset, const bool second_layer) // BO3 has one alpha for tint and opacity
+		{
+			const auto instance = read_material_instance(asset);
+			const auto* color = find_texture(asset, second_layer ? TEXTURE_SLOT_COLOR_MAP_DETAIL2 : TEXTURE_SLOT_COLOR_MAP);
+			const auto* alpha = find_texture(asset, second_layer ? TEXTURE_SLOT_ALPHA_MAP_DETAIL2 : TEXTURE_SLOT_ALPHA_MAP);
+			const auto tint = find_constant_value<std::array<float, 3>>(asset, instance, second_layer ? "colorTint1" : "colorTint").value_or(std::array{1.0f, 1.0f, 1.0f});
+			const auto opacity = find_constant_value<float>(asset, instance, second_layer ? "alphaScalar2" : "alphaScalar").value_or(1.0f);
+			if (is_white_image(color->image) && (!alpha || is_white_image(alpha->image)))
+			{
+				return image::dump_flat_color(tint, std::clamp(opacity, 0.0f, 1.0f));
+			}
+
+			return image::dump_tinted(color->image, tint, nullptr, alpha ? alpha->image : nullptr, zonetool::t7::IMG_SEMANTIC_DIFFUSE_MAP, opacity, true).value_or(",$white_diffuse");
 		}
 
 		std::string convert_tint_mask(const Material* asset, const bool second_layer) // without a mask T9 takes the alpha of the colour
@@ -1965,6 +2073,12 @@ namespace zonetool::t9::converter::t7::material
 				if (donor->first == aimed_lens_techset || donor->first == thermal_techset || (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP)) // the maps of the base material
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (donor->first == layered_glass_techset && (texture.nameHash == TEXTURE_SLOT_COLOR_MAP || texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2))
+				{
+					texture.image = make_reference<target::GfxImage>(convert_glass_layer(asset, texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2), allocator);
 					continue;
 				}
 
