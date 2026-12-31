@@ -397,6 +397,8 @@ namespace zonetool::t9::converter::t7::weapon
 			def.projectileLifetime = tunables.projectileLifetime;
 			def.projImpactExplode = tunables.projImpactExplode;
 			def.projImpactExplodeNoSentients = tunables.projImpactExplodeNoSentients;
+			def.stickiness = tunables.stickiness;
+			def.isRollingGrenade = tunables.isRollingGrenade;
 			def.fuseTime = tunables.fuseTime;
 			def.aifuseTime = tunables.aifuseTime;
 			def.explosionRadiusMin = style.explosionRadiusMin;

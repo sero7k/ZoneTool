@@ -5235,7 +5235,9 @@ namespace zonetool::t9
 		std::int32_t lockonType;
 		char __pad45[0x20];
 		std::int32_t projExplosionType;
-		char __pad46[0x10];
+		char __pad46[0x8];
+		std::int32_t stickiness;
+		char __pad65[0x4];
 		std::int32_t weaponType;
 		char __pad47[0x10];
 		WeaponValueTables valueTables;
@@ -5395,7 +5397,9 @@ namespace zonetool::t9
 		bool projImpactExplodeNoSentients;
 		char __pad53[0xE];
 		bool silenced;
-		char __pad31[0x67];
+		char __pad31[0x5C];
+		bool isRollingGrenade;
+		char __pad66[0xA];
 		bool hasThirdFlash; // effects0 slots 2 and 5 (0x7FF6E1A75340)
 		char __pad39[0x51];
 		bool hasKickList; // the min and max view kick are not read then (0x7FF6E394D740)
