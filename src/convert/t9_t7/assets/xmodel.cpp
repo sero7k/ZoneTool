@@ -586,23 +586,32 @@ namespace zonetool::t9::converter::t7::xmodel
 			float radius;
 		};
 
-		std::optional<aimed_lens> find_aimed_lens(const XModel* asset, const std::size_t slot, const XModelMesh& mesh, const std::string& data)
+		float get_middle_depth(const std::span<const position> positions)
+		{
+			const auto [rear, front] = std::ranges::minmax(positions | std::views::transform([](const position& value) { return value[0]; }));
+			return (rear + front) * 0.5f;
+		}
+
+		std::optional<aimed_lens> find_aimed_lens(const XModel* asset, const std::size_t slot, const XModelMesh& mesh, const std::string& data, const sight_view view)
 		{
 			const auto& materials = asset->lodMaterials[slot];
 			for (auto i = 0u; i < std::min<std::uint32_t>(mesh.entryCount, materials.count); i++)
 			{
 				const auto& entry = mesh.entries[i];
 				const auto* material = resolve_material(materials.materials[i]);
-				if (!material || !entry.vertCount || !material::is_lens_distortion(material) || !mesh_entry_fits(mesh.surface, data, entry))
+				const auto is_lens = material && (view == sight_view::thermal ? material::is_thermal_screen(material) : material::is_lens_distortion(material));
+				if (!is_lens || !entry.vertCount || !mesh_entry_fits(mesh.surface, data, entry))
 				{
 					continue;
 				}
 
 				const auto positions = std::span(reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart, entry.vertCount);
+				const auto middle = get_middle_depth(positions);
+				auto rear = positions | std::views::filter([&](const position& value) { return view != sight_view::thermal || value[0] <= middle; });
 				aimed_lens lens{};
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					const auto [lowest, highest] = std::ranges::minmax(positions | std::views::transform([&](const position& value) { return value[axis]; }));
+					const auto [lowest, highest] = std::ranges::minmax(rear | std::views::transform([&](const position& value) { return value[axis]; }));
 					lens.center[axis] = (lowest + highest) * 0.5f;
 					lens.radius = std::max(lens.radius, (highest - lowest) * 0.5f);
 				}
@@ -635,8 +644,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			using triangle = std::array<std::uint16_t, 3>;
 			const auto positions = std::span(reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart, entry.vertCount);
 			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
-			const auto [rear, front] = std::ranges::minmax(positions | std::views::transform([](const position& value) { return value[0]; }));
-			const auto middle = (rear + front) * 0.5f;
+			const auto middle = get_middle_depth(positions);
 			const auto* end = std::stable_partition(triangles, triangles + entry.triCount, [&](const triangle& tri)
 			{
 				return std::ranges::all_of(tri, [&](const std::uint16_t index) { return positions[index][0] <= middle; });
@@ -668,7 +676,7 @@ namespace zonetool::t9::converter::t7::xmodel
 				has_plain_glass |= material && material::get_glass_kind(material) == material::glass_kind::plain;
 			}
 
-			const auto lens = view == sight_view::aimed ? find_aimed_lens(asset, slot, *mesh, *data) : std::nullopt;
+			const auto lens = view != sight_view::hip ? find_aimed_lens(asset, slot, *mesh, *data, view) : std::nullopt;
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
