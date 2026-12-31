@@ -81,10 +81,17 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool for_each_triangle(const XModel* asset, const triangle_callback& callback, const model_pose& pose = {});
 	bool has_sea(const XModel* asset);
 	bool is_water(const XModel* asset);
+	enum class sight_view
+	{
+		hip,
+		aimed,
+		thermal,
+	};
+
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,
-		std::uint32_t siege_parts = 0, const model_pose& pose = {}, bool is_weapon = false, bool is_aimed = false);
+		std::uint32_t siege_parts = 0, const model_pose& pose = {}, bool is_weapon = false, sight_view view = sight_view::hip);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	void check_skeletons(const std::vector<const XModel*>& models);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
@@ -93,5 +100,5 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool dump_siege(const XModel* asset, const std::string& output_name, std::uint32_t part_count);
 	bool dump_animated(const XModel* asset, const std::string& output_name);
 	bool dump_posed(const XModel* asset, const std::string& output_name, const model_pose& pose);
-	bool dump_weapon(const XModel* asset, const std::string& output_name, bool is_aimed);
+	bool dump_weapon(const XModel* asset, const std::string& output_name, sight_view view);
 }

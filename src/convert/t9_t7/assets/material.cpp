@@ -196,6 +196,8 @@ namespace zonetool::t9::converter::t7::material
 
 		constexpr std::string_view reticle_techset = "mc/reticle_dynamic#e6142445";
 		constexpr std::string_view glow_card_techset = "mc/lit_emissive_transparent#e6142445";
+		constexpr std::string_view aimed_lens_techset = "mc/set_stencil_128#e6142445"; // all stock scopes, no scope blur inside
+		constexpr std::string_view thermal_techset = "mc/thermal_scope#e6142445";
 
 		bool is_glow_card(const Material* asset) // the reticle of a scope
 		{
@@ -1018,6 +1020,11 @@ namespace zonetool::t9::converter::t7::material
 			if (kind == "mc/" && is_reticle(asset))
 			{
 				return std::string(reticle_techset);
+			}
+
+			if (kind == "mc/" && is_lens_distortion(asset))
+			{
+				return std::string(aimed_lens_techset);
 			}
 
 			if (kind == "mc/" && list == world_list::trans && is_glow_card(asset))
@@ -1863,7 +1870,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP) // the maps of the base material
+				if (donor->first == aimed_lens_techset || donor->first == thermal_techset || (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP)) // the maps of the base material
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
 					continue;
@@ -2407,6 +2414,11 @@ namespace zonetool::t9::converter::t7::material
 		return asset->textureCount == 1 && get_world_list(asset) == world_list::trans && find_constant_value<std::array<float, 4>>(asset, {}, "distortionScale");
 	}
 
+	bool is_thermal_screen(const Material* source) // the eyepiece glows
+	{
+		return get_world_list(source) == world_list::forward;
+	}
+
 	bool is_sticker_place(const Material* source)
 	{
 		const auto* asset = resolve(source);
@@ -2713,6 +2725,13 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		return convert(asset, "mc/" + xhash_name(asset->name), get_donor_techset("mc/", asset, get_world_list(asset)));
+	}
+
+	std::string dump_thermal_screen(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		load_donors();
+		return convert(asset, "mc/" + xhash_name(asset->name) + "_thermal", std::string(thermal_techset));
 	}
 
 	std::string dump_siege(const Material* source)

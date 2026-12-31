@@ -135,7 +135,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			return loaded ? loaded : material;
 		}
 
-		const Material* find_material(const XModel* asset, const std::size_t slot, const std::uint32_t index)
+		const Material* find_material(const XModel* asset, const std::size_t slot, const std::uint32_t index, const sight_view view = sight_view::hip)
 		{
 			if (slot >= asset->numLods || !asset->lodMaterials)
 			{
@@ -144,7 +144,7 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			const auto& materials = asset->lodMaterials[slot];
 			const auto* material = index < materials.count && materials.materials ? resolve_material(materials.materials[index]) : nullptr;
-			const auto is_drawn = material && material::get_world_list(material) != material::world_list::hidden && !material::is_lens_distortion(material)
+			const auto is_drawn = material && material::get_world_list(material) != material::world_list::hidden && (view != sight_view::hip || !material::is_lens_distortion(material))
 				&& !material::is_sticker_place(material); // empty without a sticker
 			return is_drawn ? material : nullptr;
 		}
@@ -616,7 +616,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::uint16_t cut_behind_lens(const XModelMesh& mesh, const XModelMeshEntry& entry, std::string& data, const aimed_lens& lens) // the T9 lens draws the scene without the gun
 		{
 			using triangle = std::array<std::uint16_t, 3>;
-			constexpr auto eye_distance = 20.0f; // in lens radii
+			constexpr auto eye_distance = 8.0f; // in lens radii, the Pelington has 10
 			const auto* positions = reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart;
 			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
 			const auto is_seen = [&](const std::uint16_t index)
@@ -630,9 +630,23 @@ namespace zonetool::t9::converter::t7::xmodel
 			return static_cast<std::uint16_t>(end - triangles);
 		}
 
+		std::uint16_t keep_rear_glass(const XModelMesh& mesh, const XModelMeshEntry& entry, std::string& data)
+		{
+			using triangle = std::array<std::uint16_t, 3>;
+			const auto positions = std::span(reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart, entry.vertCount);
+			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
+			const auto [rear, front] = std::ranges::minmax(positions | std::views::transform([](const position& value) { return value[0]; }));
+			const auto middle = (rear + front) * 0.5f;
+			const auto* end = std::stable_partition(triangles, triangles + entry.triCount, [&](const triangle& tri)
+			{
+				return std::ranges::all_of(tri, [&](const std::uint16_t index) { return positions[index][0] <= middle; });
+			});
+			return static_cast<std::uint16_t>(end - triangles);
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
 			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const model_pose& pose,
-			const std::vector<bool>& hidden_bones, const bool is_aimed, utils::memory::allocator& allocator)
+			const std::vector<bool>& hidden_bones, const sight_view view, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -654,13 +668,13 @@ namespace zonetool::t9::converter::t7::xmodel
 				has_plain_glass |= material && material::get_glass_kind(material) == material::glass_kind::plain;
 			}
 
-			const auto lens = is_aimed ? find_aimed_lens(asset, slot, *mesh, *data) : std::nullopt;
+			const auto lens = view == sight_view::aimed ? find_aimed_lens(asset, slot, *mesh, *data) : std::nullopt;
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
 			{
 				auto entry = mesh->entries[i];
-				const auto* material = find_material(asset, slot, i);
+				const auto* material = find_material(asset, slot, i, view);
 				if (!material || !entry.triCount || !entry.vertCount)
 				{
 					continue;
@@ -686,6 +700,11 @@ namespace zonetool::t9::converter::t7::xmodel
 					{
 						continue;
 					}
+				}
+
+				if (view == sight_view::thermal && material::is_thermal_screen(material))
+				{
+					entry.triCount = keep_rear_glass(*mesh, entry, *data);
 				}
 
 				if (!hidden_bones.empty())
@@ -1622,9 +1641,9 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
 	}
 
-	bool dump_weapon(const XModel* asset, const std::string& output_name, const bool is_aimed)
+	bool dump_weapon(const XModel* asset, const std::string& output_name, const sight_view view)
 	{
-		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true, is_aimed);
+		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true, view);
 	}
 
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options)
@@ -1633,7 +1652,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const bool is_aimed)
+		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const sight_view view)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1666,7 +1685,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, is_aimed, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, view, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1689,7 +1708,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, {}, false, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, {}, sight_view::hip, allocator))
 				{
 					append_mesh(meshes[i], *mesh);
 				}
@@ -1776,7 +1795,9 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; i < mesh.materials.size(); i++)
 			{
 				auto* reference = allocator.allocate<target::Material>();
-				reference->info.name = allocator.duplicate_string(!material_name.empty() ? material_name : siege_parts ? material::dump_siege(mesh.materials[i]) : material::dump(mesh.materials[i]));
+				const auto is_screen = view == sight_view::thermal && material::is_thermal_screen(mesh.materials[i]);
+				reference->info.name = allocator.duplicate_string(!material_name.empty() ? material_name : siege_parts ? material::dump_siege(mesh.materials[i])
+					: is_screen ? material::dump_thermal_screen(mesh.materials[i]) : material::dump(mesh.materials[i]));
 				materials.materials[i] = reference;
 				materials.himipInvSqRadii[i] = i < mesh.uv_densities.size() ? mesh.uv_densities[i] : 0.0f;
 			}

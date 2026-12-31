@@ -4,6 +4,7 @@
 #include "sound.hpp"
 #include "weapon_camo.hpp"
 #include "xanim.hpp"
+#include "xmodel.hpp"
 
 #include <t9/zone/loader.hpp>
 #include <utils/flags.hpp>
@@ -75,13 +76,18 @@ namespace zonetool::t9::converter::t7::attachment
 			return tag ? allocator.duplicate_string(xanim::get_bone_name(tag)) : "";
 		}
 
-		void convert_models(const AttachmentUniqueView& source, target::AttachmentUniqueCosmetic& converted, utils::memory::allocator& allocator)
+		void convert_models(const AttachmentUniqueView& source, const bool infrared, target::AttachmentUniqueCosmetic& converted, utils::memory::allocator& allocator)
 		{
 			for (auto i = 0u; i < std::size(source.viewModels); i++)
 			{
 				auto& view = converted.viewModels[i];
 				view.model = weapon::convert_model(source.viewModels[i].models[0], allocator);
-				view.adsModel = weapon::convert_model(source.viewModels[i].models[2], allocator, true);
+				view.adsModel = weapon::convert_model(source.viewModels[i].models[2], allocator, xmodel::sight_view::aimed);
+				if (infrared && !view.adsModel) // T9 draws the heat picture without a model
+				{
+					view.adsModel = weapon::convert_model(source.viewModels[i].models[0], allocator, xmodel::sight_view::thermal);
+				}
+
 				view.tag = convert_tag(source.viewModelTags[i], allocator);
 				std::ranges::copy(source.viewModelOrigins[i], view.origin);
 				std::ranges::copy(source.viewModelAngles[i], view.angles);
@@ -112,7 +118,7 @@ namespace zonetool::t9::converter::t7::attachment
 			for (auto i = 0u; i < std::size(source.attachViewModels); i++)
 			{
 				const auto slot = weapon::attached_model_slots[i];
-				converted.attachViewModels[slot] = weapon::convert_model(source.attachViewModels[i].models[0], allocator, i == 1);
+				converted.attachViewModels[slot] = weapon::convert_model(source.attachViewModels[i].models[0], allocator, i == 1 ? xmodel::sight_view::aimed : xmodel::sight_view::hip);
 				converted.attachWorldModels[slot] = weapon::convert_model(source.attachWorldModels[i].models[0], allocator);
 				converted.attachViewModelTags[slot] = convert_tag(source.attachViewModelTags[i], allocator);
 				converted.attachWorldModelTags[slot] = convert_tag(source.attachWorldModelTags[i], allocator);
@@ -390,7 +396,7 @@ namespace zonetool::t9::converter::t7::attachment
 		}
 
 		target::WeaponAttachmentUnique* convert_unique(const Weapon& weapon, const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
-			const attachment_overrides& overrides, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
+			const attachment_overrides& overrides, const bool infrared, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachmentUnique>();
 			*converted = neutral;
@@ -401,7 +407,7 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->attachmentType = static_cast<std::int32_t>(slot.target);
 			converted->hideTags = weapon::convert_hide_tags(source.hideTags, allocator);
 			converted->cosmetics[0].modelAssociation = source.views[0].modelAssociation ? static_cast<std::int32_t>(slot.target) : 0;
-			convert_models(source.views[0], converted->cosmetics[0], allocator);
+			convert_models(source.views[0], infrared, converted->cosmetics[0], allocator);
 			convert_attached_models(source, *converted, allocator);
 			convert_sounds(source, *converted, allocator);
 			convert_left_hand(source, *converted);
@@ -499,7 +505,7 @@ namespace zonetool::t9::converter::t7::attachment
 			if (attachment)
 			{
 				converted.attachments[slot->target] = attachment;
-				converted.attachmentUniques[slot->target] = convert_unique(weapon, *unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, *slot, base_unique) : all, converted.baseName, rigs, allocator);
+				converted.attachmentUniques[slot->target] = convert_unique(weapon, *unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, *slot, base_unique) : all, tunables->infrared, converted.baseName, rigs, allocator);
 			}
 		}
 

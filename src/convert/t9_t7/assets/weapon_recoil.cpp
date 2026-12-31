@@ -86,14 +86,14 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 			return 1.0f - std::min(reduced.rate * static_cast<float>(shot), reduced.limit);
 		}
 
-		float get_difference(const std::vector<float>& source, const float kick, const reduction& reduced, const float center_speed, const float interval) // view of BO3, sub_1410D1C20
+		std::vector<float> get_target_climb(const std::size_t shot_count, const float kick, const reduction& reduced, const float center_speed, const float interval) // sub_1410D1C20
 		{
+			std::vector<float> climbs(shot_count);
 			const auto shot_steps = static_cast<std::uint32_t>(std::lround(interval / step));
 			auto view = 0.0f;
 			auto speed = 0.0f;
 			auto climb = 0.0f;
-			auto difference = 0.0f;
-			for (auto i = 0u; i < shot_steps * source.size(); i++)
+			for (auto i = 0u; i < shot_steps * climbs.size(); i++)
 			{
 				const auto shot = i / shot_steps;
 				speed = i % shot_steps == 0 ? kick * get_kept_kick(reduced, shot) : speed;
@@ -107,11 +107,19 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 					climb = std::max(climb, view);
 				}
 
-				if (i % shot_steps == shot_steps - 1)
-				{
-					const auto part = (climb - source[shot]) / std::max(source[shot], 1.0f);
-					difference += part * part / static_cast<float>(shot + 1); // the first shots count most
-				}
+				climbs[shot] = climb;
+			}
+
+			return climbs;
+		}
+
+		float get_difference(const std::vector<float>& source, const std::vector<float>& target)
+		{
+			auto difference = 0.0f;
+			for (auto i = 0u; i < source.size(); i++)
+			{
+				const auto part = (target[i] - source[i]) / std::max(source[i], 1.0f);
+				difference += part * part / static_cast<float>(i + 1); // the first shots count most
 			}
 
 			return difference;
@@ -152,7 +160,7 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 				const reduction reduced{k ? 0.01f * std::pow(1.4f, static_cast<float>(k - 1)) : 0.0f, static_cast<float>(i) * 0.025f};
 				for (auto kick = 5.0f; kick < 250.0f; kick *= 1.02f)
 				{
-					const auto difference = get_difference(climb, kick, reduced, center_speed, get_interval(source));
+					const auto difference = get_difference(climb, get_target_climb(climb.size(), kick, reduced, center_speed, get_interval(source)));
 					if (difference < best_difference)
 					{
 						best_difference = difference;
@@ -162,6 +170,11 @@ namespace zonetool::t9::converter::t7::weapon_recoil
 				}
 			}
 		}
+
+		const auto target_climb = get_target_climb(climb.size(), best_kick, best, center_speed, get_interval(source));
+		const auto middle = climb.size() / 2;
+		ZONETOOL_INFO("view climb %s after shot 1, %zu, %zu: %.2f %.2f %.2f degrees in T9, %.2f %.2f %.2f in BO3", is_aimed ? "aimed" : "from the hip", middle + 1, climb.size(),
+			climb.front(), climb[middle], climb.back(), target_climb.front(), target_climb[middle], target_climb.back());
 
 		std::vector<float> pitch;
 		std::vector<float> yaw;

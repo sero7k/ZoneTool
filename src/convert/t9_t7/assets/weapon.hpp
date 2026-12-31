@@ -1,5 +1,6 @@
 #pragma once
 #include "weapon_anim.hpp"
+#include "xmodel.hpp"
 
 namespace zonetool::t9::converter::t7::weapon
 {
@@ -13,7 +14,7 @@ namespace zonetool::t9::converter::t7::weapon
 		bool is_sway = false; // a loop on top of the pose in BO3
 	};
 
-	zonetool::t7::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator, bool is_aimed = false);
+	zonetool::t7::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator, xmodel::sight_view view = xmodel::sight_view::hip);
 	zonetool::t7::FxEffectDef* convert_effect(const FxEffectDef* source, utils::memory::allocator& allocator);
 	const FxEffectDef* find_third_flash(const Weapon& weapon, std::uint32_t slot);
 	zonetool::t7::FxEffectDef* convert_flash(const std::vector<const FxEffectDef*>& sources, utils::memory::allocator& allocator);
