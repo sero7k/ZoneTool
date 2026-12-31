@@ -115,7 +115,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities);
 	std::map<std::string, std::array<float, 3>> find_bone_turns(const EntityList* entities, const float* origin);
 	std::vector<destructible_prop> find_destructible_props(const EntityList* entities);
-	std::vector<placed_brush> find_static_brushes(const EntityList* entities);
+	std::vector<placed_brush> find_static_brushes(const EntityList* entities, bool of_modes = false);
 	std::vector<placed_scene> find_scenes(const EntityList* entities);
 	std::vector<entity> find_vehicle_nodes(const EntityList* entities);
 	entity find_named_entity(const EntityList* entities, std::string_view target_name);

@@ -28,6 +28,7 @@ namespace zonetool::t9::converter::t7::dynents
 			std::uint32_t props;
 			std::uint32_t breakable;
 			std::uint32_t rattles;
+			std::uint32_t silent;
 			std::uint32_t failed;
 		};
 
@@ -143,7 +144,7 @@ namespace zonetool::t9::converter::t7::dynents
 			const auto* source = loaded ? loaded : entry.dynModel;
 			if (!source->model1)
 			{
-				(convert_rattle(definition, source, index, allocator) ? result.rattles : result.failed)++;
+				(convert_rattle(definition, source, index, allocator) ? result.rattles : result.silent)++;
 			}
 			else if (convert_prop(definition, *source, entry.scale > 0.0f ? entry.scale : 1.0f, allocator))
 			{
@@ -152,11 +153,13 @@ namespace zonetool::t9::converter::t7::dynents
 			else
 			{
 				result.failed++;
+				ZONETOOL_WARNING("dynents: prop \"%s\" at (%g %g %g) has no model that can be converted", xhash_name(source->name).data(), entry.origin[0], entry.origin[1], entry.origin[2]);
 			}
 
 			index++;
 		}
 
-		ZONETOOL_INFO("dynents: %u physics props, %u props without physics, %u rattle points, %u not converted, %u slots", result.props, result.breakable, result.rattles, result.failed, total);
+		ZONETOOL_INFO("dynents: %u physics props, %u props without physics, %u rattle points, %u rattle points without an effect, %u not converted, %u slots", result.props,
+			result.breakable, result.rattles, result.silent, result.failed, total);
 	}
 }

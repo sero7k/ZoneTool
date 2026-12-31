@@ -625,6 +625,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		{
 			std::map<std::pair<const Material*, float>, target::Material*> materials;
 			auto turned = 0u;
+			auto unusable = 0u;
 			for (auto i = 0u; source->volumeDecals.values && i < source->volumeDecals.count; i++)
 			{
 				const auto& decal = source->volumeDecals.values[i];
@@ -645,6 +646,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				if (!material)
 				{
+					unusable++;
 					continue;
 				}
 
@@ -671,6 +673,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			ZONETOOL_INFO("gfxworld \"%s\": %zu volume decals with %zu materials, %u of them have a turned picture", map_name.data(), geometry.volume_decals.size(),
 				materials.size(), turned);
+			if (unusable)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": %u volume decals have a material that BO3 cannot draw", map_name.data(), unusable);
+			}
 		}
 
 		void add_ground_decals(const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator) // drawn as volume decals
@@ -1430,7 +1436,17 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
+			auto of_modes = 0u;
+			for (const auto& brush : mapents::find_static_brushes(entities, true))
+			{
+				of_modes += brush.model < source->brushModels.count && source->brushModels.values[brush.model].surfaceCount;
+			}
+
 			ZONETOOL_INFO("gfxworld: %u surfaces of brush entities placed as world surfaces, %u T9 brush models", added, source->brushModels.count);
+			if (of_modes)
+			{
+				ZONETOOL_WARNING("gfxworld: %u brush entities of single game modes keep their collision and are not drawn, a world surface cannot be hidden by the mode", of_modes);
+			}
 		}
 
 		void add_cables(const GfxWorld* source, const EntityList* entities, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 ropes, drawn as world surfaces

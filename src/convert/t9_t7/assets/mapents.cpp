@@ -1578,14 +1578,14 @@ namespace zonetool::t9::converter::t7::mapents
 		return props;
 	}
 
-	std::vector<placed_brush> find_static_brushes(const EntityList* entities) // game mode brushes are left out
+	std::vector<placed_brush> find_static_brushes(const EntityList* entities, const bool of_modes)
 	{
 		std::vector<placed_brush> brushes;
 		for (auto i = 0ull; entities && entities->groups && i < entities->groupCount; i++)
 		{
 			const auto& group = entities->groups[i];
 			const auto entity = read_entity(group);
-			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || !find_value(entity, "script_gameobjectname").empty())
+			if (find_value(entity, "classname") != "script_brushmodel" || group.clipModel <= 0 || find_value(entity, "script_gameobjectname").empty() == of_modes)
 			{
 				continue;
 			}
