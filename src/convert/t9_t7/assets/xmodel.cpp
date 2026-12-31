@@ -1710,7 +1710,21 @@ namespace zonetool::t9::converter::t7::xmodel
 
 		if (meshes.empty())
 		{
-			ZONETOOL_WARNING("XModel \"%s\" has no drawn mesh", name.data());
+			std::set<std::string> reasons;
+			for (auto i = 0u; asset->lodMaterials && asset->lodMaterials[0].materials && i < asset->lodMaterials[0].count; i++)
+			{
+				const auto* material = asset->lodMaterials[0].materials[i];
+				reasons.emplace(!material ? "no material" : material::get_world_list(material) == material::world_list::hidden ? "hidden material" : material::is_lens_distortion(material)
+					? "bends the picture behind it" : "material " + xhash_name(material->name));
+			}
+
+			std::string text;
+			for (const auto& reason : reasons)
+			{
+				text += ", " + reason;
+			}
+
+			ZONETOOL_WARNING("XModel \"%s\" has no drawn mesh: %u lods%s", name.data(), asset->numLods, text.data());
 			return false;
 		}
 
