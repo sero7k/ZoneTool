@@ -188,21 +188,46 @@ namespace zonetool::t9::converter::t7::fx
 			sample.amplitude.emissive = end * end - sample.base.emissive;
 		}
 
-		void convert_color_space(target::FxElemVisualState& state) // BT.709 to BT.2020, vertex shader of all T9 sprite techsets
+		std::array<float, 3> convert_color_space(const std::array<float, 3>& color) // BT.709 to BT.2020, vertex shader of all T9 sprite techsets
 		{
-			const std::array<float, 3> color{static_cast<float>(state.color[0]), static_cast<float>(state.color[1]), static_cast<float>(state.color[2])};
 			const std::array<std::array<float, 3>, 3> rows{{{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0114f}, {0.0164f, 0.0880f, 0.8956f}}};
+			std::array<float, 3> converted{};
 			for (auto i = 0u; i < 3u; i++)
 			{
-				state.color[i] = static_cast<std::uint8_t>(std::lround(rows[i][0] * color[0] + rows[i][1] * color[1] + rows[i][2] * color[2]));
+				converted[i] = rows[i][0] * color[0] + rows[i][1] * color[1] + rows[i][2] * color[2];
 			}
+
+			return converted;
 		}
 
-		void apply_tint(const FxElemDef& elem, const bool is_absolute, target::FxElemVisualState& state)
+		void convert_color_space(target::FxElemVisualState& state)
+		{
+			const auto color = convert_color_space(std::array{static_cast<float>(state.color[0]), static_cast<float>(state.color[1]), static_cast<float>(state.color[2])});
+			std::ranges::transform(color, state.color, [](const float value) { return static_cast<std::uint8_t>(std::lround(value)); });
+		}
+
+		std::array<float, 3> get_glow_tint(const FxElemDef& elem) // VS of techset 0161530fa8d89f2a
+		{
+			if (!tints || elem.tintIndex >= std::size(tints->colors))
+			{
+				return {1.0f, 1.0f, 1.0f};
+			}
+
+			const auto& tint = tints->colors[elem.tintIndex];
+			return convert_color_space(std::array{std::max(tint[0], 0.0f), std::max(tint[1], 0.0f), std::max(tint[2], 0.0f)});
+		}
+
+		void apply_tint(const FxElemDef& elem, const bool is_absolute, const bool has_glow, target::FxElemVisualState& state)
 		{
 			const auto& tint = tints->colors[elem.tintIndex];
-			const auto brightness = std::max({tint[0], tint[1], tint[2], 0.0f});
-			state.emissive *= is_absolute ? std::min(brightness, 1.0f) : std::sqrt(std::min(brightness, 1.0f)); // BO3 squares it. TODO: brighter and colored emissive tints
+			const auto glow = get_glow_tint(elem);
+			const auto brightness = std::ranges::max(glow);
+			for (auto i = 0u; has_glow && brightness > 0.0f && i < glow.size(); i++)
+			{
+				state.color[i] = static_cast<std::uint8_t>(std::lround(state.color[i] * glow[i] / brightness));
+			}
+
+			state.emissive *= is_absolute ? std::min(brightness, 1.0f) : std::sqrt(std::min(brightness, 1.0f)); // BO3 squares it, get_hdr_scale has the part above 1
 			const auto is_mist = elem.tintIndex == EFFECT_TINT_MIST;
 			const auto density = is_mist ? get_look().mist : 1.0f;
 			for (auto i = 0u; is_mist && i < 3u; i++)
@@ -297,7 +322,7 @@ namespace zonetool::t9::converter::t7::fx
 				return peak;
 			}
 
-			const auto scale = std::exp2(elem.hdrScale) * get_brightest_emissive(elem);
+			const auto scale = std::exp2(elem.hdrScale) * std::max(std::ranges::max(get_glow_tint(elem)), 1.0f) * get_brightest_emissive(elem);
 			return is_absolute_glow(elem) && scale > 0.0f ? std::clamp(get_look().effect_glow / scale, 1.0f, peak) : peak;
 		}
 
@@ -308,7 +333,7 @@ namespace zonetool::t9::converter::t7::fx
 				return elem.hdrScale; // 0 on every stock decal and model of both games
 			}
 
-			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
+			const auto scale = std::exp2(elem.hdrScale) * std::max(std::ranges::max(get_glow_tint(elem)), 1.0f) * get_peak(elem);
 			if (is_weapon_glow(elem))
 			{
 				return get_look().effect_muzzle * std::min(scale * get_brightest_emissive(elem) / get_look().effect_glow, 1.0f);
@@ -685,8 +710,8 @@ namespace zonetool::t9::converter::t7::fx
 
 			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)
 			{
-				apply_tint(source, is_absolute, elem.visSamples[key].base);
-				apply_tint(source, is_absolute, elem.visSamples[key].amplitude);
+				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].base);
+				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].amplitude);
 			}
 
 			if (!convert_visuals(source, elem, allocator))

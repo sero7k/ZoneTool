@@ -56,6 +56,7 @@ namespace zonetool::t9::converter::t7::material
 	{
 		bool has_ramp = false;
 		bool has_packed_glow = false;
+		bool has_glow = false; // the T9 tint colours only this part
 		bool is_distortion = false;
 		float peak = 1.0f;
 	};
