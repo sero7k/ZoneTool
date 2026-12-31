@@ -624,7 +624,7 @@ namespace zonetool::t9::converter::t7::mapents
 					return key.first.starts_with("koth_zone_") && key.second == "1";
 				});
 
-				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && find_value(entity, "tdm") != "1" && find_value(entity, "useAsStartSpawn") != "1")
+				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && !matches_rule(entity, {"tdm", nullptr, nullptr, {}}) && find_value(entity, "useAsStartSpawn") != "1")
 				{
 					if (auto spawn = placer.make_spawn(entity, "mp_tdm_spawn"))
 					{

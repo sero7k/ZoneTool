@@ -1881,7 +1881,7 @@ namespace zonetool::t9::converter::t7::clipmap
 		add_model_brushes(models, world_brushes, map_name);
 		if (asset->meshCount > 1 + submodels.size())
 		{
-			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes after the first are not used by an entity and are not converted", map_name.data(),
+			ZONETOOL_WARNING("clipmap \"%s\": %zu T9 clip meshes belong to no entity of a BO3 mode and are not converted", map_name.data(),
 				asset->meshCount - 1 - submodels.size());
 		}
 
