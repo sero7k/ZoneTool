@@ -2115,7 +2115,7 @@ namespace zonetool::t7
 		FX_ELEM_UNKNOWN_2 = 0x2,
 		FX_ELEM_UNKNOWN_80 = 0x80,
 		FX_ELEM_HAS_GRAVITY = 0x4000000,
-		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock light element
+		FX_ELEM_UNKNOWN_20000000 = 0x20000000, // on every stock element that is no sprite, line, tail or decal
 	};
 
 	enum FxElemType : std::uint8_t
@@ -2526,6 +2526,16 @@ namespace zonetool::t7
 		unsigned short libDefIndex;
 		unsigned short libVisualIndex;
 		byte pad_25e[2];
+	};
+
+	enum FxEffectDefFlags : std::uint32_t // same in all 1497 stock effects
+	{
+		FX_EFFECT_HAS_LIGHTING_FRAC = 0x1,
+		FX_EFFECT_HAS_ELEM_EXTRA_20 = 0x10,
+		FX_EFFECT_HAS_LIGHT = 0x20,
+		FX_EFFECT_HAS_SOUND = 0x40,
+		FX_EFFECT_HAS_RUNNER = 0x80,
+		FX_EFFECT_HAS_TRAIL = 0x100,
 	};
 
 	struct FxEffectDef

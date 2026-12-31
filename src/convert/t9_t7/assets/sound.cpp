@@ -490,7 +490,7 @@ namespace zonetool::t9::converter::t7::sound
 		}
 	}
 
-	std::string add_alias(const XHash hash)
+	std::string add_alias(const XHash hash, const bool looping)
 	{
 		if (!hash.value)
 		{
@@ -514,7 +514,7 @@ namespace zonetool::t9::converter::t7::sound
 			return {};
 		}
 
-		return added_aliases.emplace_back(hash, xhash_name(hash), false).name;
+		return added_aliases.emplace_back(hash, xhash_name(hash), looping).name;
 	}
 
 	bool add_alias(const std::string& name)
