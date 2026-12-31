@@ -263,47 +263,31 @@ namespace zonetool::t9::converter::t7::mapents
 			bool moved;
 		};
 
-		std::string place_on_ground(const std::string_view origin_text, const clipmap::ground_query& ground, const float reach)
+		std::optional<std::array<float, 3>> find_free_height(const std::array<float, 3>& origin, const clipmap::ground_query& ground, const float reach) // BO3 tests the player box at the spawn origin
 		{
-			auto origin = parse_origin(origin_text);
-			std::optional<float> surface;
-			for (const auto dx : {-16.0f, 0.0f, 16.0f})
+			for (auto raise = 0.0f; raise <= reach; raise++)
 			{
-				for (const auto dy : {-16.0f, 0.0f, 16.0f})
+				const auto bottom = origin[2] + raise;
+				if (ground.is_box_free({{origin[0] - 15.0f, origin[1] - 15.0f, bottom + 0.125f}, {origin[0] + 15.0f, origin[1] + 15.0f, bottom + 72.0f}}))
 				{
-					if (const auto height = ground.find_surface_above(origin[0] + dx, origin[1] + dy, origin[2], reach))
-					{
-						surface = std::max(surface.value_or(-FLT_MAX), *height);
-					}
+					return std::array{origin[0], origin[1], bottom};
 				}
 			}
 
-			if (!surface)
-			{
-				return std::string(origin_text);
-			}
-
-			origin[2] = std::ceil(*surface) + 1.0f; // BO3 tests the player box at the spawn origin
-			return std::format("{} {} {}", origin[0], origin[1], origin[2]);
+			return {};
 		}
 
 		placed_spawn place_spawn(const std::string& origin_text, const clipmap::ground_query& ground)
 		{
 			constexpr auto step_height = 18.0f;
 			constexpr auto crate_height = 48.0f;
-			const auto is_free = [&ground](const std::string_view text)
+			const auto write = [](const std::array<float, 3>& place) { return std::format("{} {} {}", place[0], place[1], place[2]); };
+			const auto origin = parse_origin(origin_text);
+			if (const auto place = find_free_height(origin, ground, step_height))
 			{
-				const auto origin = parse_origin(text);
-				return ground.is_box_free({{origin[0] - 15.0f, origin[1] - 15.0f, origin[2] + 18.0f}, {origin[0] + 15.0f, origin[1] + 15.0f, origin[2] + 72.0f}});
-			};
-
-			const auto placed = place_on_ground(origin_text, ground, step_height);
-			if (is_free(placed))
-			{
-				return {placed, placed != origin_text, false};
+				return {write(*place), (*place)[2] != origin[2], false};
 			}
 
-			const auto origin = parse_origin(origin_text);
 			for (auto distance = 2.0f; distance <= 32.0f; distance += 2.0f)
 			{
 				for (auto step = 0; step < 16; step++)
@@ -311,17 +295,18 @@ namespace zonetool::t9::converter::t7::mapents
 					const auto angle = static_cast<float>(step) * std::numbers::pi_v<float> / 8.0f;
 					const auto x = origin[0] + std::cos(angle) * distance;
 					const auto y = origin[1] + std::sin(angle) * distance;
-					const auto candidate = place_on_ground(std::format("{} {} {}", x, y, origin[2]), ground, step_height);
-					const auto is_level = std::abs(parse_origin(candidate)[2] - parse_origin(placed)[2]) <= 8.0f && ground.find_surface_above(x, y, origin[2] - step_height, step_height * 2.0f);
-					if (is_level && !ground.is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
+					const auto has_floor = ground.find_surface_above(x, y, origin[2] - step_height, step_height * 2.0f).has_value();
+					const auto place = has_floor && !ground.is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f})
+						? find_free_height({x, y, origin[2]}, ground, step_height) : std::nullopt;
+					if (place)
 					{
-						return {candidate, false, true};
+						return {write(*place), false, true};
 					}
 				}
 			}
 
-			const auto on_crate = place_on_ground(origin_text, ground, crate_height);
-			return is_free(on_crate) ? placed_spawn{on_crate, true, false} : placed_spawn{};
+			const auto on_crate = find_free_height(origin, ground, crate_height);
+			return on_crate ? placed_spawn{write(*on_crate), true, false} : placed_spawn{};
 		}
 
 		class spawn_placer
