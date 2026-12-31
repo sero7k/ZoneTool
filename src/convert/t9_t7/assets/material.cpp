@@ -517,7 +517,7 @@ namespace zonetool::t9::converter::t7::material
 				return 1;
 			}
 
-			return find_texture(asset, TEXTURE_SLOT_MIX_MAP1) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL3) ? 3 : 2;
+			return find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL3) && find_texture(asset, TEXTURE_SLOT_DETAIL_MAP3) ? 3 : 2;
 		}
 
 		const char* get_techset_hash(const std::string_view kind)
@@ -1500,7 +1500,13 @@ namespace zonetool::t9::converter::t7::material
 			const auto instance = read_material_instance(asset);
 			const image::mix_levels no_levels{0.0f, 1.0f, 0.0f, 1.0f};
 			const auto* mix = find_texture(asset, TEXTURE_SLOT_MIX_MAP);
-			const auto* mix1 = get_layer_count(asset) == 3 ? find_texture(asset, TEXTURE_SLOT_MIX_MAP1) : nullptr;
+			const auto has_third = get_layer_count(asset) == 3;
+			const auto* mix1 = has_third ? find_texture(asset, TEXTURE_SLOT_MIX_MAP1) : nullptr;
+			if (mix && has_third && !mix1) // red and green weigh the second and the third layer (PS of techset 67e804c51932356f)
+			{
+				return image::dump_double_mix(mix->image);
+			}
+
 			return mix ? image::dump_mix(mix->image, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls").value_or(no_levels),
 				mix1 ? mix1->image : nullptr, find_constant_value<image::mix_levels>(asset, instance, "mixLevelsControls1").value_or(no_levels)) : std::nullopt;
 		}

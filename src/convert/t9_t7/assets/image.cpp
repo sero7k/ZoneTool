@@ -1455,7 +1455,7 @@ namespace zonetool::t9::converter::t7::image
 	namespace
 	{
 		std::optional<std::string> dump_remapped(const std::string& name, const GfxImage* red, const value_table& red_table, const GfxImage* green, const value_table& green_table,
-			const zonetool::t7::GfxImageSemantic semantic)
+			const zonetool::t7::GfxImageSemantic semantic, const std::size_t green_source = 0)
 		{
 			if (const auto known = converted_images.find(name); known != converted_images.end())
 			{
@@ -1487,7 +1487,7 @@ namespace zonetool::t9::converter::t7::image
 
 			auto* values = remapped.GetPixels();
 			std::memset(values, 0, remapped.GetPixelsSize());
-			const auto write_channel = [&](const DirectX::Image& source, const value_table& table, const std::size_t channel)
+			const auto write_channel = [&](const DirectX::Image& source, const value_table& table, const std::size_t channel, const std::size_t source_channel)
 			{
 				DirectX::ScratchImage resized;
 				const auto* pixels = source.pixels;
@@ -1503,14 +1503,14 @@ namespace zonetool::t9::converter::t7::image
 
 				for (auto i = 0u; i < width * height; i++)
 				{
-					values[i * 4 + channel] = table[pixels[i * 4]];
+					values[i * 4 + channel] = table[pixels[i * 4 + source_channel]];
 					values[i * 4 + 3] = 255;
 				}
 
 				return true;
 			};
 
-			if (!write_channel(red_surface, red_table, 0) || (green && !write_channel(*green_texels->GetImage(0, 0, 0), green_table, 1)))
+			if (!write_channel(red_surface, red_table, 0, 0) || (green && !write_channel(*green_texels->GetImage(0, 0, 0), green_table, 1, green_source)))
 			{
 				return {};
 			}
@@ -1554,6 +1554,13 @@ namespace zonetool::t9::converter::t7::image
 
 		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}{}", range[0], range[1], range[0] > range[1] ? "r" : "")));
 		return dump_remapped(name, roughness, table, nullptr, {}, zonetool::t7::IMG_SEMANTIC_GLOSS_MAP);
+	}
+
+	std::optional<std::string> dump_double_mix(const GfxImage* mix)
+	{
+		mix = resolve(mix);
+		const auto same = make_table([](const float value) { return value; });
+		return dump_remapped(xhash_name(mix->name) + "_mrg", mix, same, mix, same, zonetool::t7::IMG_SEMANTIC_MULTIPLE_MASK, 1);
 	}
 
 	std::optional<std::string> dump_mix(const GfxImage* mix, const mix_levels& levels, const GfxImage* mix1, const mix_levels& levels1)
