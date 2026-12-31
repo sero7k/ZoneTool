@@ -242,6 +242,7 @@ namespace zonetool::t7
 			result["rechamber"] = {def->rechamberTime, def->rechamberBoltTime};
 			result["reloadAdds"] = {def->reloadAddTime, def->reloadEmptyAddTime, def->reloadQuickAddTime, def->reloadQuickEmptyAddTime};
 			result["reloadSteps"] = {def->reloadStartTime, def->reloadStartAddTime, def->reloadEndTime};
+			result["segments"] = {def->segmentedReload, def->reloadAmmoAdd, def->reloadStartAdd, def->noPartialReload};
 			result["raise"] = {def->raiseTime, def->firstRaiseTime, def->dropTime};
 			result["meleeTime"] = def->meleeTime;
 			result["sprint"] = {def->sprintInTime, def->sprintLoopTime, def->sprintOutTime};

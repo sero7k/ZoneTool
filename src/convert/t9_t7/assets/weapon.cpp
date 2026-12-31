@@ -196,6 +196,31 @@ namespace zonetool::t9::converter::t7::weapon
 			}
 		}
 
+		void set_reload_steps(const WeaponTunables& source, target::WeaponVariantDef& converted) // round by round
+		{
+			auto& def = *converted.weapDef;
+			def.segmentedReload = source.reloadStartTime > 0 && source.reloadEndTime > 0;
+			def.reloadAmmoAdd = def.segmentedReload ? 1 : 0;
+			def.reloadStartAdd = def.segmentedReload && source.reloadStartAddTime > 0 ? 1 : 0;
+			if (!def.segmentedReload)
+			{
+				return;
+			}
+
+			const auto set_step = [&](std::int32_t& time, std::int32_t& add_time)
+			{
+				if (add_time >= time) // unset in T9
+				{
+					time = source.reloadTime;
+					add_time = source.reloadAddTime;
+				}
+			};
+
+			set_step(converted.reloadEmptyTime, def.reloadEmptyAddTime);
+			set_step(converted.reloadQuickTime, def.reloadQuickAddTime);
+			set_step(converted.reloadQuickEmptyTime, def.reloadQuickEmptyAddTime);
+		}
+
 		void convert_numbers(const WeaponTunables& source, const WeaponStyleSettings& style, target::WeaponVariantDef& converted)
 		{
 			auto& def = *converted.weapDef;
@@ -282,6 +307,7 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.reloadEmptyTime = source.reloadEmptyTime;
 			converted.reloadQuickTime = source.reloadQuickTime;
 			converted.reloadQuickEmptyTime = source.reloadQuickEmptyTime;
+			set_reload_steps(source, converted);
 			converted.adsTransInTime = source.adsTransInTime;
 			converted.adsTransOutTime = source.adsTransOutTime;
 			const auto get_rate = [](const std::int32_t time) { return time > 0 ? 1.0f / static_cast<float>(time) : 1.0f / 300.0f; }; // stock value without a time
