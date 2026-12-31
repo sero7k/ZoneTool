@@ -1594,10 +1594,25 @@ namespace zonetool::t9::converter::t7::sun
 				add(this->outside);
 				for (const auto& volume : this->volumes)
 				{
+					const auto before = highest;
 					add(volume.limits);
+					highest = volume.limits.maximum < 31.0f ? highest : before; // 31: no limit, for rooms
 				}
 
 				return {lowest, highest};
+			}
+
+			float get_mean_compensation() const // BO3 has one bias, no curve
+			{
+				auto sum = 0.0f;
+				const auto steps = 64;
+				for (auto step = 0; step <= steps; step++)
+				{
+					const auto ev = std::lerp(this->outside.minimum, this->outside.maximum, step / static_cast<float>(steps));
+					sum += this->outside.get_ev(ev) - ev;
+				}
+
+				return sum / static_cast<float>(steps + 1);
 			}
 
 		private:
@@ -1678,6 +1693,11 @@ namespace zonetool::t9::converter::t7::sun
 				return std::min(inside * inside * (3.0f - 2.0f * inside) * volume.weight, 1.0f);
 			}
 		};
+
+		float get_exposure_bias(const exposure_law& law)
+		{
+			return get_look().picture_meter > 0.0f ? get_look().picture_meter + law.get_mean_compensation() : 0.0f;
+		}
 
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
 		{
@@ -1831,7 +1851,7 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto blocks = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities));
 			auto& grid = volume.exposureGrid[0];
-			const auto bias_scale = std::exp2(-get_look().picture_meter); // BO3 raises the baked light by the bias too
+			const auto bias_scale = std::exp2(-get_exposure_bias(law)); // BO3 raises the baked light by the bias too
 			const auto share = get_look().picture_meter > 0.0f ? 1.0f / 16.0f : 1.0f; // BO3 meters the picture where the probes do not cover (sub_141CED500)
 			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
@@ -2524,9 +2544,10 @@ namespace zonetool::t9::converter::t7::sun
 
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
-			settings.evcmp = native_exposure_bias + get_look().picture_meter;
+			const exposure_law law(state, source);
+			settings.evcmp = native_exposure_bias + get_exposure_bias(law);
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
-			const auto [lowest, highest] = exposure_law(state, source).get_range(); // the probes hold the limits and the curve
+			const auto [lowest, highest] = law.get_range();
 			settings.evmin = lowest + meter_offset;
 			settings.evmax = highest + meter_offset;
 		}
