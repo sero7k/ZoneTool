@@ -143,6 +143,35 @@ namespace zonetool::t7
 			}
 		}
 
+		json describe_anim(const XAnimParts* anim)
+		{
+			json result;
+			result["ms"] = static_cast<int>(1000.0f * anim->numframes / anim->framerate);
+			for (auto i = 0; anim->notify && i < anim->notifyCount; i++)
+			{
+				const auto& notify = anim->notify[i];
+				result["notes"].push_back({script_string(static_cast<scr_string_t>(notify.type)), notify.time, script_string(static_cast<scr_string_t>(notify.param1))});
+			}
+
+			return result;
+		}
+
+		json describe_bank(const SndBank* bank)
+		{
+			json result;
+			for (auto i = 0; i < bank->aliasCount; i++)
+			{
+				const auto& list = bank->alias[i];
+				for (auto k = 0; k < list.count; k++)
+				{
+					const auto& alias = list.head[k];
+					result[list.name].push_back({alias.assetId, alias.loopAssetId, alias.stopAssetId, alias.volMin, alias.volMax, text(alias.secondaryName)});
+				}
+			}
+
+			return result;
+		}
+
 		json describe_attachment(const WeaponAttachmentUnique* attachment)
 		{
 			json result;
@@ -219,6 +248,15 @@ namespace zonetool::t7
 			result["adsKick"] = {def->adsViewKickPitchMin, def->adsViewKickPitchMax, def->adsViewKickYawMin, def->adsViewKickYawMax};
 			result["hudIcon"] = asset_name(def->hudIcon);
 			result["fireSound"] = text(def->fireSoundPlayer);
+			result["sounds"] = {text(def->fireSound), text(def->fireSoundPlayer), text(def->fireBurstSound), text(def->fireBurstSoundPlayer), text(def->loopFireSound), text(def->loopFireSoundPlayer),
+				text(def->loopFireEndSound), text(def->loopFireEndSoundPlayer), text(def->emptyFireSoundPlayer), text(def->projExplosionSound), text(def->projectileSound)};
+			for (auto i = 0; weapon->anims && i < 197; i++)
+			{
+				if (weapon->anims[i] && *weapon->anims[i])
+				{
+					result["anims"][std::to_string(i)] = weapon->anims[i];
+				}
+			}
 			result["cacCamera"] = asset_name(def->cacWeaponXCam);
 			return result;
 		}
@@ -291,6 +329,14 @@ namespace zonetool::t7
 			else if (asset.type == ASSET_TYPE_ATTACHMENT_UNIQUE)
 			{
 				result["attachments"][name] = describe_attachment(static_cast<const WeaponAttachmentUnique*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_XANIMPARTS)
+			{
+				result["anims"][name] = describe_anim(static_cast<const XAnimParts*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_SOUND)
+			{
+				result["banks"][name] = describe_bank(static_cast<const SndBank*>(asset.header));
 			}
 			else if (asset.type == ASSET_TYPE_GFXWORLD)
 			{

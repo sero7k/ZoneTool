@@ -208,7 +208,7 @@ namespace zonetool::t9::converter::t7::attachment
 				converted.*field.target = "";
 				if (converted.soundOverrides & field.override_bit)
 				{
-					converted.*field.target = allocator.duplicate_string(sound::add_alias(source.*field.source));
+					converted.*field.target = allocator.duplicate_string(sound::add_alias(source.*field.source, false, xhash_name(source.name)));
 				}
 			}
 		}
