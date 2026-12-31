@@ -659,6 +659,7 @@ namespace zonetool::convert::t9_t7
 			std::vector<zonetool::t9::converter::t7::navmesh::jump> jumps;
 			if (zone_districts)
 			{
+				zonetool::t9::converter::t7::prop_list::dump(zone_districts, zone_entities);
 				zonetool::t9::converter::t7::sea::set_world(zone_districts);
 				zonetool::t9::converter::t7::fx::set_world(zonetool::t9::converter::t7::gfxworld::find_world(zone_districts));
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_effects, zone_name);

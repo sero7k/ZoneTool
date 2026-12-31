@@ -1249,6 +1249,18 @@ namespace zonetool::t9::converter::t7::mapents
 		return frame;
 	}
 
+	std::vector<entity> find_models(const EntityList* entities)
+	{
+		auto models = read_entities(entities);
+		std::erase_if(models, [](const entity& candidate)
+		{
+			const auto model = find_value(candidate, "model");
+			return model.empty() || model.starts_with('*') || model.starts_with('?');
+		});
+
+		return models;
+	}
+
 	std::vector<placed_vehicle> find_destructible_vehicles(const EntityList* entities) // the T9 game drops these entities, the static ones are in the static model list
 	{
 		std::vector<placed_vehicle> vehicles;

@@ -21,6 +21,7 @@
 #include "assets/mapents.hpp"
 #include "assets/material.hpp"
 #include "assets/minimap.hpp"
+#include "assets/prop_list.hpp"
 #include "assets/reference_map.hpp"
 #include "assets/voice.hpp"
 #include "assets/weapon.hpp"
