@@ -631,7 +631,7 @@ namespace zonetool::t9::converter::t7::weapon
 			for (auto i = 0u; i < std::size(source.models1); i++)
 			{
 				const auto slot = attached_model_slots[i];
-				converted.attachViewModels[slot] = convert_model(source.models1[i], allocator);
+				converted.attachViewModels[slot] = convert_model(source.models1[i], allocator, i == 1);
 				converted.attachWorldModels[slot] = convert_model(source.models2[i], allocator);
 				converted.attachViewModelTags[slot] = convert_tag(source.modelTags1[i]);
 				converted.attachWorldModelTags[slot] = convert_tag(source.modelTags2[i]);
@@ -728,7 +728,7 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 	}
 
-	target::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator)
+	target::XModel* convert_model(const XModel* source, utils::memory::allocator& allocator, const bool is_aimed)
 	{
 		if (!source)
 		{
@@ -736,7 +736,7 @@ namespace zonetool::t9::converter::t7::weapon
 		}
 
 		const auto name = xhash_name(source->name);
-		if (!xmodel::dump_weapon(source, name))
+		if (!xmodel::dump_weapon(source, name, is_aimed))
 		{
 			ZONETOOL_WARNING("weapon model \"%s\" is not converted", name.data());
 			return nullptr;

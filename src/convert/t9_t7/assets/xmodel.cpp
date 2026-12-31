@@ -580,9 +580,59 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
+		struct aimed_lens
+		{
+			std::array<float, 3> center;
+			float radius;
+		};
+
+		std::optional<aimed_lens> find_aimed_lens(const XModel* asset, const std::size_t slot, const XModelMesh& mesh, const std::string& data)
+		{
+			const auto& materials = asset->lodMaterials[slot];
+			for (auto i = 0u; i < std::min<std::uint32_t>(mesh.entryCount, materials.count); i++)
+			{
+				const auto& entry = mesh.entries[i];
+				const auto* material = resolve_material(materials.materials[i]);
+				if (!material || !entry.vertCount || !material::is_lens_distortion(material) || !mesh_entry_fits(mesh.surface, data, entry))
+				{
+					continue;
+				}
+
+				const auto positions = std::span(reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart, entry.vertCount);
+				aimed_lens lens{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto [lowest, highest] = std::ranges::minmax(positions | std::views::transform([&](const position& value) { return value[axis]; }));
+					lens.center[axis] = (lowest + highest) * 0.5f;
+					lens.radius = std::max(lens.radius, (highest - lowest) * 0.5f);
+				}
+
+				return lens;
+			}
+
+			return {};
+		}
+
+		std::uint16_t cut_behind_lens(const XModelMesh& mesh, const XModelMeshEntry& entry, std::string& data, const aimed_lens& lens) // the T9 lens draws the scene without the gun
+		{
+			using triangle = std::array<std::uint16_t, 3>;
+			constexpr auto eye_distance = 20.0f; // in lens radii
+			const auto* positions = reinterpret_cast<const position*>(data.data() + mesh.surface->positionOffset) + entry.vertexStart;
+			auto* triangles = reinterpret_cast<triangle*>(reinterpret_cast<std::uint16_t*>(data.data()) + entry.indexStart);
+			const auto is_seen = [&](const std::uint16_t index)
+			{
+				const auto& vertex = positions[index];
+				const auto depth = vertex[0] - lens.center[0];
+				return depth > 0.0f && std::hypot(vertex[1] - lens.center[1], vertex[2] - lens.center[2]) < lens.radius + depth / eye_distance;
+			};
+
+			const auto* end = std::stable_partition(triangles, triangles + entry.triCount, [&](const triangle& tri) { return std::ranges::none_of(tri, is_seen); });
+			return static_cast<std::uint16_t>(end - triangles);
+		}
+
 		std::optional<converted_mesh> convert_mesh(const XModel* asset, const std::string& model_name, const std::size_t slot, const std::size_t lod, mesh_bounds& bounds,
 			const std::uint32_t bone_count, const physical_options* physics, const model_part* source, const std::uint32_t siege_parts, const model_pose& pose,
-			const std::vector<bool>& hidden_bones, utils::memory::allocator& allocator)
+			const std::vector<bool>& hidden_bones, const bool is_aimed, utils::memory::allocator& allocator)
 		{
 			const auto* mesh = resolve_mesh(asset->meshes[slot]);
 			auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
@@ -604,11 +654,12 @@ namespace zonetool::t9::converter::t7::xmodel
 				has_plain_glass |= material && material::get_glass_kind(material) == material::glass_kind::plain;
 			}
 
+			const auto lens = is_aimed ? find_aimed_lens(asset, slot, *mesh, *data) : std::nullopt;
 			std::vector<surface_part> parts;
 			converted_mesh result{};
 			for (auto i = 0u; i < mesh->entryCount; i++)
 			{
-				const auto& entry = mesh->entries[i];
+				auto entry = mesh->entries[i];
 				const auto* material = find_material(asset, slot, i);
 				if (!material || !entry.triCount || !entry.vertCount)
 				{
@@ -624,6 +675,17 @@ namespace zonetool::t9::converter::t7::xmodel
 				{
 					ZONETOOL_WARNING("XModel \"%s\" slot %zu: mesh entry %u is out of bounds", model_name.data(), slot, i);
 					continue;
+				}
+
+				if (lens && material::get_world_list(material) == material::world_list::opaque)
+				{
+					const auto count = cut_behind_lens(*mesh, entry, *data, *lens);
+					ZONETOOL_INFO("XModel \"%s\": %u of %u triangles are behind the lens", model_name.data(), entry.triCount - count, entry.triCount);
+					entry.triCount = count;
+					if (!count)
+					{
+						continue;
+					}
 				}
 
 				if (!hidden_bones.empty())
@@ -1560,9 +1622,9 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
 	}
 
-	bool dump_weapon(const XModel* asset, const std::string& output_name)
+	bool dump_weapon(const XModel* asset, const std::string& output_name, const bool is_aimed)
 	{
-		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true);
+		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true, is_aimed);
 	}
 
 	bool dump_physical(const XModel* asset, const std::string& output_name, const physical_options& options)
@@ -1571,7 +1633,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon)
+		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const bool is_aimed)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1604,7 +1666,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, is_aimed, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1627,7 +1689,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (auto i = 0u; !slots.empty() && i < meshes.size(); i++)
 			{
 				const auto detail = std::min(meshes.size() - 1 - i, slots.size() - 1);
-				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, {}, allocator))
+				if (auto mesh = convert_mesh(part.model, name, slots[detail], i, bounds, bone_count, physics, &part, 0, pose, {}, false, allocator))
 				{
 					append_mesh(meshes[i], *mesh);
 				}

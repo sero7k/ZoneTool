@@ -81,7 +81,7 @@ namespace zonetool::t9::converter::t7::attachment
 			{
 				auto& view = converted.viewModels[i];
 				view.model = weapon::convert_model(source.viewModels[i].models[0], allocator);
-				view.adsModel = weapon::convert_model(source.viewModels[i].models[2], allocator);
+				view.adsModel = weapon::convert_model(source.viewModels[i].models[2], allocator, true);
 				view.tag = convert_tag(source.viewModelTags[i], allocator);
 				std::ranges::copy(source.viewModelOrigins[i], view.origin);
 				std::ranges::copy(source.viewModelAngles[i], view.angles);
@@ -112,7 +112,7 @@ namespace zonetool::t9::converter::t7::attachment
 			for (auto i = 0u; i < std::size(source.attachViewModels); i++)
 			{
 				const auto slot = weapon::attached_model_slots[i];
-				converted.attachViewModels[slot] = weapon::convert_model(source.attachViewModels[i].models[0], allocator);
+				converted.attachViewModels[slot] = weapon::convert_model(source.attachViewModels[i].models[0], allocator, i == 1);
 				converted.attachWorldModels[slot] = weapon::convert_model(source.attachWorldModels[i].models[0], allocator);
 				converted.attachViewModelTags[slot] = convert_tag(source.attachViewModelTags[i], allocator);
 				converted.attachWorldModelTags[slot] = convert_tag(source.attachWorldModelTags[i], allocator);
