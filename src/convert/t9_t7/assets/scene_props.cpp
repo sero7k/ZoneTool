@@ -11,7 +11,7 @@ namespace zonetool::t9::converter::t7::scene_props
 	{
 		namespace target = zonetool::t7;
 
-		constexpr auto max_bones = 64u;
+		constexpr auto max_bones = 194u; // largest stock model of mp_common
 
 		struct animated_model
 		{
