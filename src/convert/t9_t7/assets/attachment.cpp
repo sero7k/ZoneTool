@@ -377,9 +377,9 @@ namespace zonetool::t9::converter::t7::attachment
 			return converted;
 		}
 
-		void set_anims(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
+		void set_anims(const AttachmentUnique& source, target::WeaponAttachmentUnique& converted, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 		{
-			converted.anims = weapon::convert_anims(weapon::find_anims(source.anims0), rigs, inspect, allocator);
+			converted.anims = weapon::convert_anims(weapon::find_anims(source.anims0), rigs, allocator);
 			for (auto i = 0u; i < std::size(converted.animOverrides) * 8; i++)
 			{
 				if (i < weapon::target_anim_count && *converted.anims[i])
@@ -390,7 +390,7 @@ namespace zonetool::t9::converter::t7::attachment
 		}
 
 		target::WeaponAttachmentUnique* convert_unique(const Weapon& weapon, const AttachmentUnique& source, const attachment_slot& slot, const target::WeaponAttachmentUnique& neutral,
-			const attachment_overrides& overrides, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
+			const attachment_overrides& overrides, const std::string& weapon_name, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 		{
 			auto* converted = allocator.allocate<target::WeaponAttachmentUnique>();
 			*converted = neutral;
@@ -419,7 +419,7 @@ namespace zonetool::t9::converter::t7::attachment
 			converted->laserTypeWorld = convert_laser(source.lasers[2], allocator);
 			std::ranges::copy(source.viewFlashOffsets[0], converted->viewFlashOffset);
 			std::ranges::copy(source.worldFlashOffsets[0], converted->worldFlashOffset);
-			set_anims(source, *converted, rigs, inspect, allocator);
+			set_anims(source, *converted, rigs, allocator);
 			write_asset(target::ASSET_TYPE_ATTACHMENT_UNIQUE, converted, name);
 			return converted;
 		}
@@ -468,7 +468,7 @@ namespace zonetool::t9::converter::t7::attachment
 		return models;
 	}
 
-	void convert(const Weapon& weapon, const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, const bool inspect, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
+	void convert(const Weapon& weapon, const std::vector<used_attachment>& attachments, const weapon_anim::view_rigs& rigs, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
 	{
 		const auto* neutral_unique = converted.attachmentUniques[0];
 		if (!neutral_unique) // stock launchers and knives
@@ -499,7 +499,7 @@ namespace zonetool::t9::converter::t7::attachment
 			if (attachment)
 			{
 				converted.attachments[slot->target] = attachment;
-				converted.attachmentUniques[slot->target] = convert_unique(weapon, *unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, *slot, base_unique) : all, converted.baseName, rigs, inspect, allocator);
+				converted.attachmentUniques[slot->target] = convert_unique(weapon, *unique, *slot, *neutral_unique, slot->target ? find_overrides(*unique, *slot, base_unique) : all, converted.baseName, rigs, allocator);
 			}
 		}
 

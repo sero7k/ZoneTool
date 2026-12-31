@@ -556,7 +556,7 @@ namespace zonetool::t9::converter::t7::weapon_anim
 			{
 				const auto& notify = asset->notifies[i];
 				const auto* rumble = material::find_stock_asset<target::RumbleInfo>(target::ASSET_TYPE_RUMBLE, notify.sound);
-				const auto name = notify.sound.value && !rumble ? sound::add_alias(notify.sound) : std::string{};
+				const auto name = notify.sound.value && !rumble ? sound::add_alias(notify.sound, false, xhash_name(asset->name)) : std::string{};
 				if (rumble || !name.empty())
 				{
 					notifies.push_back({zonetool::SL_GetString(rumble ? "rumble" : "sound"), notify.time, zonetool::SL_GetString(rumble ? rumble->name : name.data()), empty});

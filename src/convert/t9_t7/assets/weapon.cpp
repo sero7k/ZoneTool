@@ -38,7 +38,6 @@ namespace zonetool::t9::converter::t7::weapon
 		constexpr auto target_hide_tag_count = 32u;
 
 		constexpr auto inspect_anim = 315u;
-		constexpr std::uint32_t raise_anims[] = {50, 51, 57};
 
 		constexpr std::uint32_t stock_move_anims[] = {72, 73, 74, 183}; // sprint, walk
 
@@ -392,7 +391,7 @@ namespace zonetool::t9::converter::t7::weapon
 				def.underwaterExplosionSurfaceFX0[i] = convert_effect(source.effects5[i + 2], allocator);
 			}
 
-			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias)); };
+			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias, false, xhash_name(source.name))); };
 			def.projectileSound = convert(source.projectileSound);
 			def.projectileFireSound = convert(source.projectileFireSound);
 			def.whizbySound = convert(source.whizbySound);
@@ -558,7 +557,7 @@ namespace zonetool::t9::converter::t7::weapon
 				def.*field = "";
 			}
 
-			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias)); };
+			const auto convert = [&](const XHash alias) { return allocator.duplicate_string(sound::add_alias(alias, false, xhash_name(source.name))); };
 			def.fireSound = convert(source.fireSound);
 			def.fireSoundPlayer = convert(source.fireSoundPlayer);
 			def.fireBurstSound = convert(source.fireBurstSound);
@@ -801,7 +800,7 @@ namespace zonetool::t9::converter::t7::weapon
 		return anims;
 	}
 
-	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, const bool inspect, utils::memory::allocator& allocator)
+	const char** convert_anims(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, utils::memory::allocator& allocator)
 	{
 		auto** names = allocator.allocate_array<const char*>(target_anim_count);
 		std::fill_n(names, target_anim_count, "");
@@ -814,16 +813,6 @@ namespace zonetool::t9::converter::t7::weapon
 			}
 		}
 
-		if (inspect)
-		{
-			const auto* anim = anims[inspect_anim];
-			const auto* name = anim && weapon_anim::dump(anim, rigs) ? allocator.duplicate_string(xhash_name(anim->name)) : "";
-			for (const auto slot : raise_anims)
-			{
-				names[slot] = name;
-			}
-		}
-
 		return names;
 	}
 
@@ -832,7 +821,7 @@ namespace zonetool::t9::converter::t7::weapon
 		std::int32_t get_inspect_time(const std::vector<const XAnim*>& anims)
 		{
 			const auto* anim = anims[inspect_anim];
-			return utils::flags::has_flag("inspect") && anim && anim->framerate ? static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate) : 0;
+			return anim && anim->framerate ? static_cast<std::int32_t>(1000.0f * anim->numframes / anim->framerate) : 0;
 		}
 
 		void set_low_ready(const std::vector<const XAnim*>& anims, const weapon_anim::view_rigs& rigs, target::WeaponVariantDef& converted, utils::memory::allocator& allocator)
@@ -848,39 +837,6 @@ namespace zonetool::t9::converter::t7::weapon
 			converted.anims[80] = converted.anims[1];
 			converted.weapDef->lowReadyInTime = time;
 			converted.weapDef->lowReadyOutTime = 150;
-		}
-
-		void dump_inspect(const Weapon& source, const target::WeaponVariantDef& gun, const std::vector<const XAnim*>& anims, const std::vector<attachment::used_attachment>& attachments,
-			const weapon_anim::view_rigs& rigs, target::WeaponAttachmentUnique* neutral, utils::memory::allocator& allocator)
-		{
-			const auto time = get_inspect_time(anims);
-			if (!time)
-			{
-				return;
-			}
-
-			const auto name = std::string(gun.baseName) + "_inspect";
-			auto def = *gun.weapDef;
-			def.raiseTime = time;
-			def.firstRaiseTime = time;
-			def.quickRaiseTime = time;
-
-			auto converted = gun;
-			converted.name = allocator.duplicate_string(name + "_mp");
-			converted.baseName = allocator.duplicate_string(name);
-			converted.weapDef = &def;
-			converted.anims = convert_anims(anims, rigs, true, allocator);
-			for (const auto slot : stock_move_anims)
-			{
-				converted.anims[slot] = gun.anims[slot];
-			}
-
-			converted.attachmentUniques = allocator.allocate_array<target::WeaponAttachmentUnique*>(attachment_unique_count);
-			converted.attachmentUniques[0] = neutral;
-			attachment::convert(source, attachments, rigs, true, converted, allocator);
-			write_asset(target::ASSET_TYPE_WEAPON, &converted, converted.name);
-			add_run_time_asset(target::BGCACHE_WEAPON, converted.name);
-			ZONETOOL_INFO("weapon \"%s\": inspect %d ms", converted.name, time);
 		}
 	}
 
@@ -1001,7 +957,7 @@ namespace zonetool::t9::converter::t7::weapon
 		convert_attached_models(*asset, *converted, allocator);
 		if (arms) // a tomahawk is thrown by a gesture, it keeps the view animations of the twin
 		{
-			converted->anims = convert_anims(anims, *rigs, false, allocator);
+			converted->anims = convert_anims(anims, *rigs, allocator);
 		}
 
 		if (!twin) // Cold War's walk and sprint clips break on BO3, its own gun of the class gives them
@@ -1022,8 +978,7 @@ namespace zonetool::t9::converter::t7::weapon
 
 		set_low_ready(anims, *rigs, *converted, allocator);
 		def->camo = weapon_camo::convert(asset->camo, allocator);
-		auto* neutral_unique = converted->attachmentUniques[0];
-		attachment::convert(*asset, attachments, *rigs, false, *converted, allocator);
+		attachment::convert(*asset, attachments, *rigs, *converted, allocator);
 		if (tunables->healTime) // used at once, not thrown
 		{
 			def->holdFireTime = 0;
@@ -1043,7 +998,6 @@ namespace zonetool::t9::converter::t7::weapon
 
 		write_asset(target::ASSET_TYPE_WEAPON, converted, target_name);
 		add_run_time_asset(target::BGCACHE_WEAPON, target_name);
-		dump_inspect(*asset, *converted, anims, attachments, *rigs, neutral_unique, allocator);
 		ZONETOOL_INFO("weapon \"%s\": class %d, fire type %d, damage %d to %d, clip %d, fire time %d ms, missing numbers from %zu stock weapons", target_name.data(),
 			def->weaponClass, def->fireType, def->damage, def->minDamage, converted->clipSize, def->fireTime, stock.size());
 		return tunables->healTime ? script::dump_healing(name, tunables->healTime) : std::string{};

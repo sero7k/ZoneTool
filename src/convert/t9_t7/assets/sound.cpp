@@ -490,7 +490,7 @@ namespace zonetool::t9::converter::t7::sound
 		}
 	}
 
-	std::string add_alias(const XHash hash, const bool looping)
+	std::string add_alias(const XHash hash, const bool looping, const std::string& user)
 	{
 		if (!hash.value)
 		{
@@ -510,7 +510,7 @@ namespace zonetool::t9::converter::t7::sound
 				return name;
 			}
 
-			ZONETOOL_WARNING("sound alias \"%s\" is in no loaded T9 or BO3 sound bank", xhash_name(hash).data());
+			ZONETOOL_WARNING("sound alias \"%s\" is in no loaded T9 or BO3 sound bank%s%s", xhash_name(hash).data(), user.empty() ? "" : ", used by ", user.data());
 			return {};
 		}
 
