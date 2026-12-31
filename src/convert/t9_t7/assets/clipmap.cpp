@@ -1524,9 +1524,18 @@ namespace zonetool::t9::converter::t7::clipmap
 			brush.planes = find_brush_planes(brush);
 			if (brush.planes.size() < 4)
 			{
-				ZONETOOL_WARNING("clipmap: brush %u with %zu corners has no closed hull, contents %08X, (%g %g %g) to (%g %g %g)", i, brush.points.size(), contents,
+				const auto text = std::format("clipmap: brush {} with {} corners has no volume, contents {:08X}, ({} {} {}) to ({} {} {})", i, brush.points.size(), contents,
 					brush.bounds.min[0], brush.bounds.min[1], brush.bounds.min[2], brush.bounds.max[0], brush.bounds.max[1], brush.bounds.max[2]);
-				skipped++;
+				if (contents & target::CONTENTS_PLAYER_MASK)
+				{
+					ZONETOOL_WARNING("%s", text.data());
+					skipped++;
+				}
+				else
+				{
+					ZONETOOL_INFO("%s, holds no player", text.data());
+				}
+
 				continue;
 			}
 

@@ -644,14 +644,15 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	std::optional<std::string> dump_tinted(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const zonetool::t7::GfxImageSemantic semantic,
-		const float alpha_scale, const bool alpha_mask, const ground_blend* ground)
+		const float alpha_scale, const bool alpha_mask, const ground_blend* ground, const std::array<float, 2>& alpha_tiling)
 	{
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) + "levels" : std::string(), alpha_scale) + (alpha_mask ? "m" : "")
 			+ (ground ? std::format("g{}{}{}{:08x}", ground->color[0], ground->color[1], ground->color[2],
-				hash_name({reinterpret_cast<const char*>(ground->amounts.data()), ground->amounts.size() * sizeof(float)})) : std::string());
+				hash_name({reinterpret_cast<const char*>(ground->amounts.data()), ground->amounts.size() * sizeof(float)})) : std::string())
+			+ (alpha_tiling != std::array{1.0f, 1.0f} ? std::format("x{}{}", alpha_tiling[0], alpha_tiling[1]) : std::string());
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -674,9 +675,10 @@ namespace zonetool::t9::converter::t7::image
 		DirectX::ScratchImage resized_color;
 		if (const auto* alpha_texels = alpha ? decode_rgba8(alpha) : nullptr)
 		{
-			const auto& size = alpha_texels->GetMetadata();
-			if (size.width > color_texels->GetMetadata().width && size.height > color_texels->GetMetadata().height
-				&& FAILED(DirectX::Resize(*color_texels->GetImage(0, 0, 0), size.width, size.height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_color)))
+			const auto width = std::min<std::size_t>(static_cast<std::size_t>(static_cast<float>(alpha_texels->GetMetadata().width) * std::max(alpha_tiling[0], 1.0f)), 2048);
+			const auto height = std::min<std::size_t>(static_cast<std::size_t>(static_cast<float>(alpha_texels->GetMetadata().height) * std::max(alpha_tiling[1], 1.0f)), 2048);
+			if (width > color_texels->GetMetadata().width && height > color_texels->GetMetadata().height
+				&& FAILED(DirectX::Resize(*color_texels->GetImage(0, 0, 0), width, height, DirectX::TEX_FILTER_LINEAR | DirectX::TEX_FILTER_FORCE_NON_WIC, resized_color)))
 			{
 				return {};
 			}
@@ -703,7 +705,28 @@ namespace zonetool::t9::converter::t7::image
 				? resized.GetPixels() : nullptr;
 		};
 		const auto* mask_values = mask ? get_values(mask, resized_mask) : nullptr;
-		const auto* alpha_values = alpha ? get_values(alpha, resized_alpha) : nullptr;
+		const auto* tiled_texels = alpha && alpha_tiling != std::array{1.0f, 1.0f} ? decode_rgba8(alpha) : nullptr;
+		if (tiled_texels)
+		{
+			const auto& surface = *tiled_texels->GetImage(0, 0, 0);
+			if (FAILED(resized_alpha.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, color_surface.width, color_surface.height, 1, 1)))
+			{
+				return {};
+			}
+
+			auto* tiled = resized_alpha.GetPixels();
+			for_each_row(color_surface.height, [&](const std::size_t y)
+			{
+				for (auto x = 0u; x < color_surface.width; x++)
+				{
+					const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(color_surface.width) * alpha_tiling[0];
+					const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(color_surface.height) * alpha_tiling[1];
+					std::fill_n(tiled + (y * color_surface.width + x) * 4, 4, encode_unorm(sample_wrap(surface, u, v)[0]));
+				}
+			});
+		}
+
+		const auto* alpha_values = tiled_texels ? resized_alpha.GetPixels() : alpha ? get_values(alpha, resized_alpha) : nullptr;
 		if ((mask && !mask_values) || (alpha && !alpha_values))
 		{
 			return {};
@@ -749,7 +772,7 @@ namespace zonetool::t9::converter::t7::image
 			return {};
 		}
 
-		if (alpha)
+		if (alpha && !tiled_texels)
 		{
 			copy_opacity_levels(*mips, alpha, 0, alpha_scale);
 		}
