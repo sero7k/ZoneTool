@@ -166,6 +166,12 @@ namespace zonetool::t9::converter::t7::mapents
 			return (std::atoi(std::string(find_value(entity, "spawnflags")).data()) & 2) == 0;
 		}
 
+		bool is_shape_trigger(const entity& entity) // its keys hold the size, it has no hull
+		{
+			const auto classname = find_value(entity, "classname");
+			return (classname == "trigger_radius" && !find_value(entity, "radius").empty()) || (classname == "trigger_box" && !find_value(entity, "length").empty());
+		}
+
 		bool is_kept_entity(const entity& entity)
 		{
 			const auto classname = find_value(entity, "classname");
@@ -175,7 +181,7 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			return classname == "worldspawn" || classname == "mp_global_intermission" || classname == "script_origin"
-				|| classname == "script_struct" || classname == "trigger_radius";
+				|| classname == "script_struct" || is_shape_trigger(entity);
 		}
 
 		std::optional<std::string> find_game_mode_model(const entity& entity) // TODO: stock BO3 models by role when the T9 model is not loaded (mp_nuketown_x, mp_biodome, mp_sector, mp_spire)
@@ -678,6 +684,29 @@ namespace zonetool::t9::converter::t7::mapents
 			return keys;
 		}
 
+		void add_shape_triggers(std::vector<entity>& entities, const TriggerList* asset)
+		{
+			for (auto i = 0ull; asset && asset->groups && i < asset->groupCount; i++)
+			{
+				const auto source = read_entity(asset->groups[i]);
+				if (!is_shape_trigger(source))
+				{
+					continue;
+				}
+
+				auto keys = make_trigger_keys(source);
+				for (const auto* key : {"angles", "radius", "length", "width", "height"})
+				{
+					if (const auto value = find_value(source, key); !value.empty())
+					{
+						set_value(keys, key, std::string(value));
+					}
+				}
+
+				entities.emplace_back(std::move(keys));
+			}
+		}
+
 		std::vector<trigger> convert_triggers(const TriggerList* asset, const std::vector<entity>& entities, const std::string& map_name)
 		{
 			std::vector<trigger> triggers;
@@ -686,6 +715,11 @@ namespace zonetool::t9::converter::t7::mapents
 			{
 				const auto source = read_entity(asset->groups[i]);
 				const auto classname = find_value(source, "classname");
+				if (source.empty() || is_shape_trigger(source))
+				{
+					continue;
+				}
+
 				if (classname != "trigger_out_of_bounds" && classname != "trigger_hurt" && classname != "trigger_multiple" && classname != "trigger_use_touch")
 				{
 					skipped[std::string(classname)]++;
@@ -1241,7 +1275,8 @@ namespace zonetool::t9::converter::t7::mapents
 			{
 				const auto is_known = std::ranges::any_of(converted, [&](const entity& candidate)
 				{
-					return find_entity(extra, find_value(candidate, "targetname")) != nullptr;
+					const auto targetname = find_value(candidate, "targetname");
+					return find_entity(extra, targetname) || find_entity(entities, targetname);
 				});
 
 				if (!is_known)
@@ -1774,6 +1809,7 @@ namespace zonetool::t9::converter::t7::mapents
 			converted_triggers.insert(converted_triggers.end(), reference->triggers.begin(), reference->triggers.end());
 		}
 
+		add_shape_triggers(source_entities, triggers);
 		remove_open_zones(source_entities, converted_triggers, map_name);
 		remove_double_flags(source_entities, converted_triggers, map_name);
 		make_flag_entities(source_entities, map_name);
