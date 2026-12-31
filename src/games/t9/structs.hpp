@@ -1764,12 +1764,18 @@ namespace zonetool::t9
 
 	struct FxTrailVertex
 	{
-		char __pad0[0x14];
+		float pos[2];
+		float normal[2];
+		float texCoord;
 	};
 
 	struct FxTrailDef
 	{
-		char __pad0[0x14];
+		std::int32_t scrollTimeMsec;
+		std::int32_t repeatDist;
+		std::int32_t splitDist;
+		float fadeInDist;
+		float fadeOutDist;
 		std::int32_t vertCount;
 		FxTrailVertex* verts;
 		std::int32_t indCount;
@@ -1857,6 +1863,20 @@ namespace zonetool::t9
 		FX_CHANNEL_COUNT = 12,
 	};
 
+	enum FxElemDefFlags : std::uint32_t
+	{
+		FX_ELEM_SECOND_DISTORTION_SORT = 0x4000000, // 0x7FF6E15E3A78, gravity in BO3
+	};
+
+	enum FxElemExtraFlags : std::uint32_t
+	{
+		FX_ELEM_EXTRA_SHARED_MASK = 0x3FF, // the BO3 bits
+		FX_ELEM_EXTRA_UNKNOWN_400 = 0x400, // new in T9
+		FX_ELEM_EXTRA_SHIFTED_MASK = 0x3FF800, // the BO3 bits, one place higher
+		FX_ELEM_EXTRA_MIRROR_U = 0x18000000, // 0x7FF6E15EC4D3, always or at random
+		FX_ELEM_EXTRA_MIRROR_V = 0x60000000, // 0x7FF6E15EC4F4
+	};
+
 	struct FxElemDef
 	{
 		FxElemVisuals visuals; // FX_ELEM_TYPE_KLF: guid of the klf
@@ -1874,14 +1894,20 @@ namespace zonetool::t9
 		FxElemVisSample* visSamples;
 		std::uint32_t* values;
 		FxElemRecord* records;
-		char __pad2[0x10];
-		std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
-		FxEffectDef* effects[4];
+		XHash spawnSound;
+		XHash followSound;
+		union
+		{
+			std::uint64_t animation; // FX_ELEM_TYPE_LIGHT_ANIMATION
+			FxIntRange cloudDensityRange; // FX_ELEM_TYPE_CLOUD
+		};
+
+		FxEffectDef* effects[4]; // on impact, on death, emitted, attached
 		SurfaceFxTable* surfaceFxTable;
 		FxSpawnDef spawn;
 		std::int32_t flags;
 		std::int32_t extraFlags;
-		float spawnFrustumCullRadius;
+		std::uint32_t unknown1A0;
 		FxIntRange spawnDelayMsec;
 		FxIntRange lifeSpanMsec;
 		FxFloatRange spawnRange;
@@ -1895,17 +1921,27 @@ namespace zonetool::t9
 		FxFloatRange initialRotation;
 		FxFloatRange gravity;
 		FxFloatRange reflectionFactor;
-		char __pad3[0x84];
+		FxFloatRange emitDist;
+		FxFloatRange emitDistVariance;
+		FxFloatRange emitDensity;
+		FxFloatRange attachedDensity;
+		char __pad3[0x8];
+		float collMins[3];
+		float collMaxs[3];
+		char __pad4[0x44];
 		float billboardPivot[2];
 		float alphaDissolve;
 		float zFeather;
-		char __pad4[0xC];
+		char __pad5[0x8];
+		std::uint32_t rotationAxis;
 		std::uint32_t falloffBeginAngle;
 		std::uint32_t falloffEndAngle;
 		std::uint32_t tintIndex; // GfxWorldEffectTints.colors
-		char __pad5[0x4];
+		char __pad6[0x4];
 		std::uint32_t valueCount;
-		char __pad6[0xC];
+		float spawnFrustumCullRadius;
+		float emitSizeForDensity;
+		float attachedSizeForDensity;
 		float windInfluence;
 		float hdrScale;
 		float levelsInputMin;
@@ -1913,7 +1949,9 @@ namespace zonetool::t9
 		float levelsOutputMin;
 		float levelsOutputMax;
 		float desaturationAmount;
-		char __pad7[0xC];
+		char __pad7[0x8];
+		std::uint16_t alphaFadeTimeMsec;
+		char __pad8[0x2];
 		std::uint16_t spawnIntervalAtMaxWind;
 		std::uint16_t lifespanAtMaxWind;
 		FxElemType elemType;
@@ -1928,9 +1966,9 @@ namespace zonetool::t9
 		std::uint8_t displacement;
 		std::uint8_t lightingFrac;
 		std::uint8_t depthMultiplier;
-		char __pad8[0x3];
+		char __pad9[0x3];
 		bool useOldHDRScale; // hdrScale is absolute light
-		char __pad9[0x1];
+		char __pad11[0x1];
 	};
 
 	static_assert(sizeof(FxElemDef) == 0x340);
@@ -1944,17 +1982,31 @@ namespace zonetool::t9
 	static_assert(offsetof(FxElemDef, reflectionFactor) == 0x234);
 	static_assert(offsetof(FxElemDef, valueCount) == 0x2EC);
 	static_assert(offsetof(FxElemDef, atlas) == 0x329);
+	static_assert(offsetof(FxElemDef, spawnSound) == 0x148);
+	static_assert(offsetof(FxElemDef, effects) == 0x160);
+	static_assert(offsetof(FxElemDef, emitDist) == 0x23C);
+	static_assert(offsetof(FxElemDef, collMins) == 0x264);
+	static_assert(offsetof(FxElemDef, rotationAxis) == 0x2D8);
+	static_assert(offsetof(FxElemDef, spawnFrustumCullRadius) == 0x2F0);
+	static_assert(offsetof(FxElemDef, alphaFadeTimeMsec) == 0x320);
 
 	struct FxEffectDef
 	{
 		XHash name;
-		char __pad0[0x10];
-		std::int32_t msecLife;
+		char __pad0[0xC];
+		std::int32_t msecLoopingLife;
+		std::int32_t msecNonLoopingLife;
 		std::uint16_t elemDefCounts[3];
 		char __pad1[0x6];
 		FxElemDef* elemDefs;
-		char __pad2[0x60];
+		float boundingBoxDim[3];
+		float boundingBoxCentre[3];
+		char __pad2[0x48];
 	};
+
+	static_assert(sizeof(FxEffectDef) == 0x90);
+	static_assert(offsetof(FxEffectDef, elemDefs) == 0x28);
+	static_assert(offsetof(FxEffectDef, boundingBoxDim) == 0x30);
 
 	struct SurfaceFxTable
 	{

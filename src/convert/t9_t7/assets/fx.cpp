@@ -8,6 +8,7 @@
 #include "light_effects.hpp"
 #include "map_rules.hpp"
 #include "material.hpp"
+#include "sound.hpp"
 #include "xmodel.hpp"
 
 #include <numeric>
@@ -50,6 +51,8 @@ namespace zonetool::t9::converter::t7::fx
 				return target::FX_ELEM_TYPE_TAIL;
 			case FX_ELEM_TYPE_LINE:
 				return target::FX_ELEM_TYPE_LINE;
+			case FX_ELEM_TYPE_TRAIL:
+				return target::FX_ELEM_TYPE_TRAIL;
 			case FX_ELEM_TYPE_CLOUD:
 				return target::FX_ELEM_TYPE_CLOUD;
 			case FX_ELEM_TYPE_MODEL:
@@ -63,8 +66,58 @@ namespace zonetool::t9::converter::t7::fx
 			case FX_ELEM_TYPE_KLF:
 				return target::FX_ELEM_TYPE_LENS_FLARE;
 			default:
-				return {}; // TODO: trails, sounds, vector fields
+				return {};
 			}
+		}
+
+		std::string describe_missing(const std::uint32_t type)
+		{
+			switch (type)
+			{
+			case FX_ELEM_TYPE_LIGHT_ANIMATION:
+				return "light animation, goes to its light";
+			case FX_ELEM_TYPE_VECTOR_FIELD:
+				return "vector field, BO3 has no such force";
+			case FX_ELEM_TYPE_UNKNOWN_15:
+				return "beam, BO3 has no such beam";
+			default:
+				return std::format("type {}", type);
+			}
+		}
+
+		bool has_material(const FxElemType type)
+		{
+			switch (type)
+			{
+			case FX_ELEM_TYPE_SPRITE_BILLBOARD:
+			case FX_ELEM_TYPE_SPRITE_ORIENTED:
+			case FX_ELEM_TYPE_SPRITE_ROTATED:
+			case FX_ELEM_TYPE_TAIL:
+			case FX_ELEM_TYPE_LINE:
+			case FX_ELEM_TYPE_TRAIL:
+			case FX_ELEM_TYPE_CLOUD:
+				return true;
+			default:
+				return false;
+			}
+		}
+
+		std::uint32_t convert_flags(const FxElemDef& source)
+		{
+			auto flags = static_cast<std::uint32_t>(source.flags) & ~FX_ELEM_SECOND_DISTORTION_SORT;
+			if (source.gravity.base != 0.0f || source.gravity.amplitude != 0.0f)
+			{
+				flags |= target::FX_ELEM_HAS_GRAVITY; // T9 has no bit for it
+			}
+
+			const auto is_sprite = has_material(source.elemType) && source.elemType != FX_ELEM_TYPE_TRAIL && source.elemType != FX_ELEM_TYPE_CLOUD;
+			return flags | (is_sprite || source.elemType == FX_ELEM_TYPE_DECAL ? 0u : target::FX_ELEM_UNKNOWN_20000000);
+		}
+
+		std::int32_t convert_extra_flags(const std::int32_t source)
+		{
+			const auto flags = static_cast<std::uint32_t>(source);
+			return static_cast<std::int32_t>((flags & FX_ELEM_EXTRA_SHARED_MASK) | (flags & FX_ELEM_EXTRA_SHIFTED_MASK) >> 1);
 		}
 
 		std::array<std::uint32_t, 3> channel_value(const FxElemDef& elem, const FxCurveChannelIndex channel, const bool curve_b, const std::uint32_t key)
@@ -193,7 +246,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		const Material* find_sprite_material(const FxElemDef& elem)
 		{
-			if (elem.elemType == FX_ELEM_TYPE_MODEL || elem.elemType == FX_ELEM_TYPE_RUNNER || elem.elemType == FX_ELEM_TYPE_DECAL || elem.elemType == FX_ELEM_TYPE_KLF || elem.elemType == FX_ELEM_TYPE_LIGHT)
+			if (!has_material(elem.elemType))
 			{
 				return nullptr;
 			}
@@ -252,7 +305,7 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			if (!find_sprite_material(elem))
 			{
-				return elem.hdrScale; // TODO: decals
+				return elem.hdrScale; // 0 on every stock decal and model of both games
 			}
 
 			const auto scale = std::exp2(elem.hdrScale) * get_peak(elem);
@@ -267,6 +320,19 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			return std::min(scale, get_look().effect_glow / std::max(get_brightest_emissive(elem), 0.000001f)) * comworld::light_unit_scale;
+		}
+
+		material::effect_shape get_shape(const FxElemType type)
+		{
+			switch (type)
+			{
+			case FX_ELEM_TYPE_CLOUD:
+				return material::effect_shape::cloud;
+			case FX_ELEM_TYPE_TRAIL:
+				return material::effect_shape::line;
+			default:
+				return material::effect_shape::sprite;
+			}
 		}
 
 		target::Material* make_material(const Material* source, const FxElemType type, const FxElemDef& elem, utils::memory::allocator& allocator)
@@ -284,7 +350,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), type == FX_ELEM_TYPE_CLOUD ? material::effect_shape::cloud : material::effect_shape::sprite, get_peak(elem), in_weapon_effect}));
+			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect}));
 			return material;
 		}
 
@@ -351,7 +417,6 @@ namespace zonetool::t9::converter::t7::fx
 			std::ranges::copy(source.flareDirection, flare.direction);
 			flare.radius = source.flareRadius;
 			elem.visualCount = 1;
-			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
 			elem.extraFlags = target::FX_ELEM_LENSFLARE_OCCLUDED_BY_GEOMETRY;
 			elem.extended.lensflareDef = make_reference<target::NewLensflareDef>(name, allocator);
 			return true;
@@ -380,7 +445,6 @@ namespace zonetool::t9::converter::t7::fx
 				return false;
 			}
 
-			elem.flags |= target::FX_ELEM_UNKNOWN_20000000;
 			elem.extraFlags &= ~target::FX_ELEM_EXTRA_CLIENT_BRIGHTNESS; // (0x1414AB871)
 			elem.visualCount = 1;
 			elem.visuals.instance.lightDescription = light_effects::dump_description(light->light, std::format("light_{}", xhash_name(light->name)), allocator);
@@ -395,8 +459,46 @@ namespace zonetool::t9::converter::t7::fx
 			return true;
 		}
 
+		target::FxTrailDef* convert_trail(const FxTrailDef* source, utils::memory::allocator& allocator)
+		{
+			if (!source || !source->verts || !source->inds)
+			{
+				return nullptr;
+			}
+
+			auto* trail = allocator.allocate<target::FxTrailDef>();
+			trail->scrollTimeMsec = source->scrollTimeMsec;
+			trail->repeatDist = source->repeatDist;
+			trail->splitDist = source->splitDist;
+			trail->fadeInDist = source->fadeInDist;
+			trail->fadeOutDist = source->fadeOutDist;
+			trail->vertCount = static_cast<std::uint32_t>(source->vertCount);
+			trail->indCount = static_cast<std::uint32_t>(source->indCount);
+			trail->verts = allocator.allocate_array<target::FxTrailVertex>(trail->vertCount);
+			trail->inds = allocator.allocate_array<std::uint16_t>(trail->indCount);
+			static_assert(sizeof(target::FxTrailVertex) == sizeof(FxTrailVertex));
+			std::memcpy(trail->verts, source->verts, sizeof(FxTrailVertex) * trail->vertCount);
+			std::copy_n(source->inds, trail->indCount, trail->inds);
+			return trail;
+		}
+
+		target::FxElemSound convert_sound(const XHash source, const bool looping, utils::memory::allocator& allocator)
+		{
+			const auto name = sound::add_alias(source, looping);
+			return {.sound = name.empty() ? nullptr : allocator.duplicate_string(name)};
+		}
+
 		bool convert_visuals(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
 		{
+			if (source.elemType == FX_ELEM_TYPE_TRAIL)
+			{
+				elem.extended.trailDef = convert_trail(source.extended.trailDef, allocator);
+				if (!elem.extended.trailDef)
+				{
+					return false;
+				}
+			}
+
 			if (source.elemType == FX_ELEM_TYPE_LIGHT)
 			{
 				return convert_light(source, elem, allocator);
@@ -490,13 +592,8 @@ namespace zonetool::t9::converter::t7::fx
 			target::FxElemDef elem{};
 			elem.elemType = *type;
 			elem.visualCount = source.visualCount;
-			elem.flags = source.flags; // TODO: flag bits shared with BO3 (0x1C0, 0x1000000, 0x2000000, 0x10000000) are a hint, others unverified
-			if (source.gravity.base != 0.0f || source.gravity.amplitude != 0.0f)
-			{
-				elem.flags |= target::FX_ELEM_HAS_GRAVITY; // T9 has no bit for it
-			}
-
-			elem.extraFlags = source.extraFlags;
+			elem.flags = static_cast<std::int32_t>(convert_flags(source));
+			elem.extraFlags = convert_extra_flags(source.extraFlags);
 			std::memcpy(&elem.spawn, &source.spawn, sizeof(elem.spawn));
 			std::memcpy(&elem.spawnRange, &source.spawnRange, sizeof(elem.spawnRange));
 			std::memcpy(&elem.fadeInRange, &source.fadeInRange, sizeof(elem.fadeInRange));
@@ -510,6 +607,9 @@ namespace zonetool::t9::converter::t7::fx
 			std::memcpy(elem.spawnAngles, source.spawnAngles, sizeof(elem.spawnAngles));
 			std::memcpy(elem.angularVelocity, source.angularVelocity, sizeof(elem.angularVelocity));
 			std::memcpy(&elem.initialRotation, &source.initialRotation, sizeof(elem.initialRotation));
+			elem.rotationAxis = source.rotationAxis;
+			std::ranges::copy(source.collMins, elem.collMins);
+			std::ranges::copy(source.collMaxs, elem.collMaxs);
 			std::memcpy(&elem.gravity, &source.gravity, sizeof(elem.gravity));
 			std::memcpy(&elem.reflectionFactor, &source.reflectionFactor, sizeof(elem.reflectionFactor));
 
@@ -585,7 +685,10 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.effectOnImpact = convert_effect_reference(source.effects[0], allocator);
 			elem.effectOnDeath = convert_effect_reference(source.effects[1], allocator);
-			// TODO: emitted and attached effects (effects[2], effects[3]) need the T9 emit distance and density fields
+			elem.effectEmitted = convert_effect_reference(source.effects[2], allocator);
+			elem.effectAttached = convert_effect_reference(source.effects[3], allocator);
+			elem.spawnSound = convert_sound(source.spawnSound, false, allocator);
+			elem.followSound = convert_sound(source.followSound, true, allocator);
 
 			std::ranges::copy(source.billboardPivot, elem.billboardPivot);
 			elem.alphaDissolve = settings.has_packed_glow ? 1.0f : source.alphaDissolve; // T9 dissolves the opacity alone
@@ -605,16 +708,24 @@ namespace zonetool::t9::converter::t7::fx
 			elem.levelsOutputMin = source.levelsOutputMin;
 			elem.levelsOutputMax = source.levelsOutputMax;
 			elem.desaturationAmount = source.desaturationAmount;
-			elem.emitDensity = {1.0f, 0.0f};
-			elem.emitSizeForDensity = 1.0f;
-			elem.attachedDensity = {1.0f, 0.0f};
-			elem.attachedSizeForDensity = 1.0f;
+			elem.alphaFadeTimeMsec = source.alphaFadeTimeMsec;
+			std::memcpy(&elem.emitDist, &source.emitDist, sizeof(elem.emitDist));
+			std::memcpy(&elem.emitDistVariance, &source.emitDistVariance, sizeof(elem.emitDistVariance));
+			std::memcpy(&elem.emitDensity, &source.emitDensity, sizeof(elem.emitDensity));
+			elem.emitSizeForDensity = source.emitSizeForDensity;
+			std::memcpy(&elem.attachedDensity, &source.attachedDensity, sizeof(elem.attachedDensity));
+			elem.attachedSizeForDensity = source.attachedSizeForDensity;
+			if (source.elemType == FX_ELEM_TYPE_CLOUD)
+			{
+				elem.u.cloudDensityRange = {source.cloudDensityRange.base, source.cloudDensityRange.amplitude};
+			}
+
 			elem.libDefIndex = 0xFFFF;
 			elem.libVisualIndex = 0xFFFF;
 			return elem;
 		}
 
-		float get_extent(const target::FxElemDef& elem) // TODO: the stock bounds also hold the velocity travel
+		float get_extent(const target::FxElemDef& elem)
 		{
 			auto extent = elem.spawnOffsetRadius.base + std::abs(elem.spawnOffsetRadius.amplitude);
 			for (const auto& origin : elem.spawnOrigin)
@@ -641,6 +752,57 @@ namespace zonetool::t9::converter::t7::fx
 		{
 			const auto& looping = elem.spawn.looping;
 			return looping.count == INT_MAX ? INT_MAX : looping.intervalMsec * std::max(looping.count - 1, 0);
+		}
+
+		std::uint32_t get_effect_flags(const std::vector<target::FxElemDef>& elems)
+		{
+			std::uint32_t flags{};
+			for (const auto& elem : elems)
+			{
+				flags |= elem.lightingFrac ? target::FX_EFFECT_HAS_LIGHTING_FRAC : 0;
+				flags |= elem.extraFlags & 0x20 ? target::FX_EFFECT_HAS_ELEM_EXTRA_20 : 0;
+				flags |= elem.elemType == target::FX_ELEM_TYPE_OMNI_LIGHT ? target::FX_EFFECT_HAS_LIGHT : 0;
+				flags |= elem.elemType == target::FX_ELEM_TYPE_SOUND ? target::FX_EFFECT_HAS_SOUND : 0;
+				flags |= elem.elemType == target::FX_ELEM_TYPE_RUNNER ? target::FX_EFFECT_HAS_RUNNER : 0;
+				flags |= elem.elemType == target::FX_ELEM_TYPE_TRAIL ? target::FX_EFFECT_HAS_TRAIL : 0;
+			}
+
+			return flags;
+		}
+
+		void set_bounds(target::FxEffectDef& effect, const std::vector<const FxEffectDef*>& sources, const std::vector<target::FxElemDef>& elems)
+		{
+			std::array<float, 3> mins;
+			std::array<float, 3> maxs;
+			mins.fill(FLT_MAX);
+			maxs.fill(-FLT_MAX);
+			for (const auto* source : sources)
+			{
+				for (auto i = 0u; i < mins.size(); i++)
+				{
+					mins[i] = std::min(mins[i], source->boundingBoxCentre[i] - source->boundingBoxDim[i]);
+					maxs[i] = std::max(maxs[i], source->boundingBoxCentre[i] + source->boundingBoxDim[i]);
+				}
+			}
+
+			if (mins[0] < maxs[0])
+			{
+				for (auto i = 0u; i < mins.size(); i++)
+				{
+					effect.boundingBoxDim[i] = (maxs[i] - mins[i]) * 0.5f;
+					effect.boundingBoxCentre[i] = (maxs[i] + mins[i]) * 0.5f;
+				}
+
+				return;
+			}
+
+			auto extent = 32.0f; // T8 effects have no bounds here
+			for (const auto& elem : elems)
+			{
+				extent = std::max(extent, get_extent(elem));
+			}
+
+			std::ranges::fill(effect.boundingBoxDim, extent);
 		}
 
 		bool dump_effect(const std::vector<const FxEffectDef*>& assets, const std::string& name, const std::uint32_t flare = 0)
@@ -679,7 +841,7 @@ namespace zonetool::t9::converter::t7::fx
 			std::string skipped_text;
 			for (const auto& [type, count] : skipped_types)
 			{
-				skipped_text += std::format(" {}x type {}", count, type);
+				skipped_text += std::format(" {}x {}", count, describe_missing(static_cast<std::uint32_t>(type)));
 			}
 
 			if (elems.empty())
@@ -693,7 +855,8 @@ namespace zonetool::t9::converter::t7::fx
 			effect->elemDefCountLooping = counts[0];
 			effect->elemDefCountOneShot = counts[1];
 			effect->elemDefCountEmission = counts[2];
-			effect->occlusionQueryScaleRange = {1.0f, 0.0f}; // TODO: stock defaults; flags, bounds and total size are not converted yet
+			effect->occlusionQueryScaleRange = {1.0f, 0.0f};
+			effect->flags = static_cast<int>(get_effect_flags(elems));
 			effect->libDefIndex = 0xFFFF;
 			effect->elemDefs = allocator.allocate_array<target::FxElemDef>(elems.size());
 			std::ranges::copy(elems, effect->elemDefs);
@@ -708,16 +871,7 @@ namespace zonetool::t9::converter::t7::fx
 				effect->msecNonLoopingLife = std::max(effect->msecNonLoopingLife, get_life(elems[i]));
 			}
 
-			auto extent = 32.0f;
-			for (const auto& elem : elems)
-			{
-				extent = std::max(extent, get_extent(elem));
-			}
-
-			for (auto& dim : effect->boundingBoxDim)
-			{
-				dim = extent;
-			}
+			set_bounds(*effect, assets, elems);
 
 			if (skipped)
 			{
