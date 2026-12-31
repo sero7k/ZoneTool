@@ -254,22 +254,6 @@ namespace zonetool::t9::converter::t7::scene_props
 		return found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
 	}
 
-	std::string find_still_reason(const ScriptBundleObject& object, const bool waits)
-	{
-		const auto* animation = find_longest_animation(object, waits);
-		if (!animation)
-		{
-			return {};
-		}
-
-		const auto* model = find_model(object);
-		const auto* skeleton = model ? xmodel::find_skeleton(model) : nullptr;
-		const auto bone_count = xmodel::count_bones(skeleton);
-		const auto text = std::format("animation \"{}\", {} frames, {} tracks: ", xhash_name(animation->name), animation->numframes, animation->boneNameCount);
-		return text + (animation->streamKey ? "it is streamed" : xanim::has_root_motion(animation) ? "it moves the root" : bone_count < 2 || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
-			: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
-	}
-
 	bool dump_object(const ScriptBundleObject& object, const bool waits)
 	{
 		const auto* model = find_model(object);
@@ -291,11 +275,59 @@ namespace zonetool::t9::converter::t7::scene_props
 		}
 	}
 
+	namespace
+	{
+		std::string find_still_reason(const ScriptBundleObject& object, const bool waits) // empty without an animation
+		{
+			const auto* animation = find_longest_animation(object, waits);
+			if (!animation)
+			{
+				return {};
+			}
+
+			const auto* model = find_model(object);
+			const auto* skeleton = model ? xmodel::find_skeleton(model) : nullptr;
+			const auto bone_count = xmodel::count_bones(skeleton);
+			const auto text = std::format("animation \"{}\", {} frames, {} tracks: ", xhash_name(animation->name), animation->numframes, animation->boneNameCount);
+			return text + (animation->streamKey ? "it is streamed" : xanim::has_root_motion(animation) ? "it moves the root" : bone_count < 2 || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
+				: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
+		}
+
+		void log_still_props(const std::vector<mapents::placed_scene>& scenes)
+		{
+			std::map<std::string, unsigned int> still;
+			for (const auto& scene : scenes)
+			{
+				const auto* bundle = scene.plays ? static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle)) : nullptr;
+				if (!bundle)
+				{
+					continue;
+				}
+
+				for_each_object(bundle->object, [&](const ScriptBundleObject& object)
+				{
+					const auto* model = find_model(object);
+					const auto reason = model && !dump_object(object, scene.waits) ? find_still_reason(object, scene.waits) : std::string();
+					if (!reason.empty())
+					{
+						still[std::format("\"{}\" stands still, {}", xhash_name(model->name), reason)]++;
+					}
+				});
+			}
+
+			for (const auto& [text, count] : still)
+			{
+				ZONETOOL_WARNING("scene props: %u x %s", count, text.data());
+			}
+		}
+	}
+
 	std::set<std::string> dump(const EntityList* entities)
 	{
 		std::set<std::string> bundles;
 		auto count = 0u;
-		for (const auto& scene : mapents::find_scenes(entities))
+		const auto scenes = mapents::find_scenes(entities);
+		for (const auto& scene : scenes)
 		{
 			const auto* bundle = scene.plays ? static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle)) : nullptr;
 			if (bundle && !bundles.contains(scene.bundle))
@@ -319,6 +351,7 @@ namespace zonetool::t9::converter::t7::scene_props
 			}
 		}
 
+		log_still_props(scenes);
 		ZONETOOL_INFO("scene props: %u animated scenes, %zu script bundles", count, bundles.size());
 		return bundles;
 	}
