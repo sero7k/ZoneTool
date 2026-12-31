@@ -62,7 +62,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				auto zone = target::load_zone(path);
-				const auto is_map_zone = zone_name.starts_with("mp_") && zone_name != "mp_common";
+				const auto is_map_zone = zone_name.starts_with("mp_") && zone_name != "mp_common" && zone_name != "mp_patch";
 				const auto is_donor_zone = zone_name.ends_with("_common") || zone_name == "mp_nuketown_x";
 				for (const auto& asset : zone->assets)
 				{
@@ -122,7 +122,7 @@ namespace zonetool::t9::converter::t7::material
 		{
 			if (donor_zones.empty())
 			{
-				load_donor_zones({"core_common", "mp_common", "mp_nuketown_x", "core_pre_gfx", "core_gfx", "core_patch", "core_ui", "mp_aerospace", "mp_biodome"});
+				load_donor_zones({"core_common", "mp_common", "mp_patch", "mp_nuketown_x", "core_pre_gfx", "core_gfx", "core_patch", "core_ui", "mp_aerospace", "mp_biodome"});
 			}
 		}
 
