@@ -119,7 +119,6 @@ namespace zonetool::convert::t8_t7
 			});
 			middle::converter::t7::set_source_game("Black Ops 4");
 			middle::converter::t7::look_settings look; // T8 draws with the light law of BO3, no matches with Cold War
-			look.sky_light = {1.0f, 1.0f, 1.0f};
 			look.sky_picture = 1.0f;
 			look.sun_light = {1.0f, 1.0f, 1.0f};
 			look.direct_light = 1.0f;

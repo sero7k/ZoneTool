@@ -4,8 +4,7 @@ namespace zonetool::t9::converter::t7
 {
 	struct look_settings // matched with Cold War pictures of Standoff, "-look name=value,..." changes them for a map
 	{
-		std::array<float, 3> sky_light{0.88f, 0.88f, 0.82f};
-		float sky_picture = 0.4f; // of its T9 scale
+		float sky_picture = 0.35f; // of its T9 scale
 		std::array<float, 3> sun_light{1.0f, 1.0f, 1.0f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
 		float sun_haze = 0.35f;

@@ -1962,7 +1962,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			world.skyDynIntensity.factor0 = 1.0f;
 			world.skyDynIntensity.factor1 = 1.0f;
 
-			auto& fog = world.worldSpawnConfig.defaultFog; // TODO: T9 fog, stock maps use the default bank with the fog off
+			auto& fog = world.worldSpawnConfig.defaultFog; // stock, the fog volume covers the map
 			fog._fogcolor[0] = fog._fogcolor[1] = fog._fogcolor[2] = 0.5f;
 			fog.fogintensity = 1.0f;
 			fog.halfdist = 1024.0f;
@@ -1973,6 +1973,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 			fog.sunfogintensity = 1.0f;
 			fog.sunfogouter = 45.0f;
 			fog.worldfogskysize = 65000.0f;
+			auto& colors = world.skyColorSets[0];
+			for (auto i = 0; i < 3; i++)
+			{
+				colors.skyMatrix[i][i] = colors.sunMatrix[i][i] = 1.0f;
+				colors.skyViewGain[i] = colors.sunViewGain[i] = 1.0f;
+			}
+
 			world.worldSpawnConfig.expEvAuto = 0x180040; // stock
 			world.worldSpawnConfig.numSpotShadowSlices = 2;
 
@@ -2031,17 +2038,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			{
 				ZONETOOL_WARNING("gfxworld \"%s\": no stock BO3 map to read the camera lens table from", world.baseName);
 				return;
-			}
-
-			auto& colors = world.skyColorSets[0];
-			colors = stock->skyColorSets[0]; // TODO: from the T9 sky
-			for (auto row = 0; row < 3; row++)
-			{
-				for (auto column = 0; column < 3; column++)
-				{
-					colors.skyMatrix[row][column] *= get_look().sky_light[row];
-					colors.sunMatrix[row][column] *= get_look().sky_light[row];
-				}
 			}
 
 			world.lensPackCount = stock->lensPackCount; // engine lens table, the same in every stock map

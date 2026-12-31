@@ -2742,7 +2742,7 @@ namespace zonetool::t9::converter::t7::sun
 			bank.fogintensity = 1.0f;
 			bank.probebakeworldfogdensityscaler = 1.0f;
 			bank.sunfogintensity = 1.0f;
-			bank.worldfogskysize = 65000.0f;
+			bank.worldfogskysize = 1.0f; // add_sky_air has the air of the sky
 
 			const auto sun_light = get_sun_light(state);
 			float extinction[3]{};

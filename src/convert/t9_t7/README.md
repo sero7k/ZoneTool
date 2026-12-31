@@ -119,8 +119,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 
 | Value | Option |
 |---|---|
-| Sky color, 0.88 0.88 0.82 | `sky_red`, `sky_green`, `sky_blue` |
-| Sky picture, 0.4 of its T9 scale | `sky_picture` |
+| Sky picture, 0.35 of its T9 scale | `sky_picture` |
 | Sun color, 1 1 1: the light of the map, turned from BT.2020 to BT.709 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. BO3 lights rough surfaces less than Cold War, the value is for roughness 0.75 | `direct_light` |
 | Haze round the sun, 0.35 | `sun_haze` |
