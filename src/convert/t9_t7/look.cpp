@@ -37,6 +37,7 @@ namespace zonetool::t9::converter::t7
 				{"lens_flare", &settings.lens_flare},
 				{"native_sea", &settings.native_sea},
 				{"picture_meter", &settings.picture_meter},
+				{"wide_scene", &settings.wide_scene},
 				{"probe_blur", &settings.probe_blur},
 			};
 

@@ -190,6 +190,11 @@ namespace zonetool::t9::converter::t7::fx
 
 		std::array<float, 3> convert_color_space(const std::array<float, 3>& color) // BT.709 to BT.2020, vertex shader of all T9 sprite techsets
 		{
+			if (get_look().wide_scene > 0.0f)
+			{
+				return color;
+			}
+
 			const std::array<std::array<float, 3>, 3> rows{{{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0114f}, {0.0164f, 0.0880f, 0.8956f}}};
 			std::array<float, 3> converted{};
 			for (auto i = 0u; i < 3u; i++)

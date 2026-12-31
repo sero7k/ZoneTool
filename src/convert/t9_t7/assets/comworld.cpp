@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "../color_space.hpp"
 #include "../look.hpp"
 #include "comworld.hpp"
 #include "image.hpp"
@@ -94,10 +95,11 @@ namespace zonetool::t9::converter::t7::comworld
 			auto& light = converted.config;
 			set_omni_projection(light, reach);
 			light.type = target::LIGHT_TYPE_OMNI;
+			const auto color = scene_to_target({source.color[0], source.color[1], source.color[2]});
 			for (auto i = 0; i < 3; i++)
 			{
 				light.origin[i] = source.origin[i];
-				light._color[i] = std::max(source.color[i] * intensity, 0.0f);
+				light._color[i] = std::max(color[i] * intensity, 0.0f);
 			}
 
 			light.dAttenuation = near_radius;
