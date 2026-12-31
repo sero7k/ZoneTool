@@ -1400,6 +1400,19 @@ namespace zonetool::t9::converter::t7::material
 
 		using constant_reader = std::function<std::vector<float>(const dxil::cbuffer_field& field, shader_stage stage)>;
 
+		std::string describe_floats(const std::span<const target::byte> data)
+		{
+			std::string text;
+			for (auto i = 0ull; i + sizeof(float) <= std::min<std::size_t>(data.size(), sizeof(float[4])); i += sizeof(float))
+			{
+				float value;
+				std::memcpy(&value, data.data() + i, sizeof(value));
+				text += std::format(" {}", value);
+			}
+
+			return text;
+		}
+
 		void write_constants(const std::string& techset_name, target::Material* converted, const constant_reader& read, utils::memory::allocator& allocator)
 		{
 			const auto found = stock_techsets.find(techset_name);
@@ -1425,9 +1438,10 @@ namespace zonetool::t9::converter::t7::material
 					for (const auto& field : globals->fields)
 					{
 						const auto values = read(field, stage);
-						if (values.empty())
+						const std::span kept(source.initData + std::min<std::size_t>(field.offset, source.initDataSize), field.offset + field.size <= source.initDataSize ? field.size : 0u);
+						if (values.empty() && std::ranges::any_of(kept, [](const target::byte value) { return value != 0; }))
 						{
-							add_mismatch(std::format("{}: constant {} keeps the stock value", techset_name, field.name));
+							add_mismatch(std::format("{}: constant {} keeps the stock value{}", techset_name, field.name, describe_floats(kept)));
 						}
 
 						if (!values.empty() && field.offset + field.size <= source.initDataSize)
