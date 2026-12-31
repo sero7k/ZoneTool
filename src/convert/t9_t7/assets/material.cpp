@@ -1801,7 +1801,7 @@ namespace zonetool::t9::converter::t7::material
 			*converted = *donor->second;
 			converted->info.name = allocator.duplicate_string(name);
 			converted->info.layerSortDecal = get_decal_sort(asset);
-			if (effect)
+			if (effect || techset.contains("/lit_weapon_impact"))
 			{
 				converted->info.textureAtlasRowCount = std::max<std::uint8_t>(asset->textureAtlasRowCount, 1);
 				converted->info.textureAtlasColumnCount = std::max<std::uint8_t>(asset->textureAtlasColumnCount, 1);
@@ -2869,6 +2869,14 @@ namespace zonetool::t9::converter::t7::material
 		const std::string emissive = is_dusty_laser(asset, sprite) ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
 			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
 		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
+	}
+
+	std::string dump_effect_decal(const Material* source, const bool deferred) // stock: vd/ in the first slot, vdd/ in the second
+	{
+		const auto* asset = resolve(source);
+		const std::string kind = deferred ? "vdd/" : "vd/";
+		return convert(asset, kind + xhash_name(asset->name) + "_impact", std::format("{}lit_weapon_impact{}{}", kind,
+			find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) ? "_advanced" : "", deferred ? "#ec9dbdd0" : "#36ede2cf"));
 	}
 
 	const Material* find_terrain_material(const TerrainGfx* terrain)

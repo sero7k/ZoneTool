@@ -176,5 +176,6 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_volume_decal(const Material* source, float degrees = 0.0f);
 	effect_settings get_effect_settings(const Material* source);
 	std::string dump_effect(const Material* source, const effect_sprite& sprite);
+	std::string dump_effect_decal(const Material* source, bool deferred);
 	const Material* find_terrain_material(const TerrainGfx* terrain);
 }

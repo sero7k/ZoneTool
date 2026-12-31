@@ -350,7 +350,20 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(type == FX_ELEM_TYPE_DECAL ? material::dump(source) : material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect}));
+			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect}));
+			return material;
+		}
+
+		target::Material* make_decal_material(const Material* source, const bool deferred, utils::memory::allocator& allocator)
+		{
+			const auto* asset = resolve(ASSET_TYPE_MATERIAL, source);
+			if (!asset || zonetool::t9::material::is_placeholder(asset))
+			{
+				return nullptr;
+			}
+
+			auto* material = allocator.allocate<target::Material>();
+			material->info.name = allocator.duplicate_string(material::dump_effect_decal(asset, deferred));
 			return material;
 		}
 
@@ -514,8 +527,8 @@ namespace zonetool::t9::converter::t7::fx
 				auto* marks = allocator.allocate_array<target::FxElemMarkVisuals>(source.visualCount);
 				for (auto i = 0u; source.visuals.decalArray && i < source.visualCount; i++)
 				{
-					marks[i].materials[0] = make_material(source.visuals.decalArray[i].materials[0], FX_ELEM_TYPE_DECAL, source, allocator);
-					marks[i].materials[1] = make_material(source.visuals.decalArray[i].materials[1], FX_ELEM_TYPE_DECAL, source, allocator);
+					marks[i].materials[0] = make_decal_material(source.visuals.decalArray[i].materials[0], false, allocator);
+					marks[i].materials[1] = make_decal_material(source.visuals.decalArray[i].materials[1], true, allocator);
 				}
 
 				elem.visuals.markArray = marks;
