@@ -1554,7 +1554,7 @@ namespace zonetool::t9::converter::t7::mapents
 	std::optional<minimap_frame> find_minimap_frame(const EntityList* entities)
 	{
 		std::vector<std::array<float, 3>> corners;
-		auto north_yaw = 90.0f;
+		auto north_yaw = 0.0f; // without the key (sub_141B25BD6)
 		for (const auto& entity : read_entities(entities))
 		{
 			if (find_value(entity, "targetname") == "minimap_corner" && !find_value(entity, "origin").empty())
