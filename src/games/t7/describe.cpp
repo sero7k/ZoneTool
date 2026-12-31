@@ -172,11 +172,27 @@ namespace zonetool::t7
 			return result;
 		}
 
+		json describe_zoom(const auto* zoom, const auto* blur)
+		{
+			return {zoom->adsZoom1_focalLength, zoom->adsZoom1_fStop, blur->adsScopeBlurAmount, blur->adsScopeBlurStart};
+		}
+
+		json describe_tracer(const TracerDef* tracer)
+		{
+			if (!tracer)
+			{
+				return {};
+			}
+
+			return {text(tracer->name), tracer->type, tracer->drawInterval, tracer->speed, tracer->beamLength, tracer->beamWidth, tracer->fadeTime, tracer->fadeScale, tracer->material ? text(tracer->material->info.name) : ""};
+		}
+
 		json describe_attachment(const WeaponAttachmentUnique* attachment)
 		{
 			json result;
 			result["type"] = attachment->attachmentType;
 			result["disables"] = {attachment->disableBaseWeaponAttachment, attachment->disableBaseWeaponClip};
+			result["depth"] = {attachment->adsDofStart, attachment->adsDofEnd};
 			describe_attached(result, attachment);
 			for (const auto& cosmetic : attachment->cosmetics)
 			{
@@ -189,6 +205,16 @@ namespace zonetool::t7
 				}
 			}
 
+			return result;
+		}
+
+		json describe_attachment_numbers(const WeaponAttachment* attachment)
+		{
+			json result;
+			result["type"] = attachment->attachmentType;
+			result["infrared"] = attachment->infrared;
+			result["aim"] = describe_zoom(attachment, attachment);
+			result["reticle"] = text(attachment->luiReticle);
 			return result;
 		}
 
@@ -205,6 +231,7 @@ namespace zonetool::t7
 			result["adsOut"] = weapon->adsTransOutTime;
 			result["reloads"] = {weapon->reloadTime, weapon->reloadEmptyTime, weapon->reloadQuickTime, weapon->reloadQuickEmptyTime};
 			result["zoom"] = {weapon->adsZoom1_focalLength, weapon->adsZoom2_focalLength, weapon->adsZoom3_focalLength};
+			result["infrared"] = weapon->infrared;
 			for (auto i = 0; weapon->attachments && i < 64; i++)
 			{
 				if (weapon->attachments[i])
@@ -259,6 +286,14 @@ namespace zonetool::t7
 				}
 			}
 			result["cacCamera"] = asset_name(def->cacWeaponXCam);
+			result["aim"] = describe_zoom(weapon, def);
+			result["depth"] = {def->adsDofStart, def->adsDofEnd};
+			result["overlay"] = {def->adsOverlayReticle, def->adsOverlayInterface, def->dualRenderADS, def->adsSwayViewInsteadOfGun, text(def->reticleWidget), asset_name(weapon->adsOverlayShader)};
+			result["tracers"] = {describe_tracer(def->tracerType), describe_tracer(def->enemyTracerType)};
+			result["hipKick"] = {def->hipViewKickPitchMin, def->hipViewKickPitchMax, def->hipViewKickYawMin, def->hipViewKickYawMax};
+			result["gunKick"] = {def->adsGunKickPitchMin, def->adsGunKickPitchMax, def->adsGunKickYawMin, def->adsGunKickYawMax};
+			result["offhand"] = {def->offhandSlot, def->offhandClass, def->gadget_type, def->activate_mode, def->weapon_hold_mode, def->drawOffhandModelInHand, def->bShowModelInEachHand};
+			result["projectile"] = {asset_name(def->projectileModel), def->projectileSpeed, def->fuseTime, def->projExplosionType};
 			return result;
 		}
 
@@ -326,6 +361,10 @@ namespace zonetool::t7
 			else if (asset.type == ASSET_TYPE_WEAPON)
 			{
 				result["weapons"][name] = describe_weapon(static_cast<const WeaponVariantDef*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_ATTACHMENT)
+			{
+				result["numbers"][name] = describe_attachment_numbers(static_cast<const WeaponAttachment*>(asset.header));
 			}
 			else if (asset.type == ASSET_TYPE_ATTACHMENT_UNIQUE)
 			{
