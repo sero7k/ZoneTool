@@ -984,6 +984,7 @@ namespace zonetool::t9::converter::t7::comworld
 		}
 
 		auto lights = convert_lights(lighting, effects, map_name);
+		light_effects::add_cookies(effects);
 		const auto world_name = std::format("maps/mp/{}.d3dbsp", map_name);
 
 		target::ComWorld world{};

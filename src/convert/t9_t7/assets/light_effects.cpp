@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "comworld.hpp"
+#include "image.hpp"
 #include "light_effects.hpp"
 
 namespace zonetool::t9::converter::t7::light_effects
@@ -150,6 +151,25 @@ namespace zonetool::t9::converter::t7::light_effects
 		sample.base.emissive = brightest * base;
 		sample.base.unknown24 = 1.0f;
 		sample.amplitude.emissive = brightest * amplitude;
+	}
+
+	void add_cookies(const StaticLevelFxList* effects)
+	{
+		for (auto i = 0u; effects && effects->effects && i < effects->effectCount; i++)
+		{
+			const auto* effect = effects->effects[i].effect ? static_cast<const FxEffectDef*>(db_find_asset(ASSET_TYPE_FX, xhash_name(effects->effects[i].effect->name))) : nullptr;
+			const auto count = effect && effect->elemDefs ? effect->elemDefCounts[0] + effect->elemDefCounts[1] + effect->elemDefCounts[2] : 0;
+			for (auto e = 0; e < count; e++)
+			{
+				const auto& elem = effect->elemDefs[e];
+				const auto is_light = elem.elemType == FX_ELEM_TYPE_LIGHT;
+				const auto* light = is_light && elem.visualCount <= 1 ? elem.visuals.instance.lightDef : nullptr;
+				if (light && light->light.type != COM_PRIMARY_LIGHT_TYPE_AREA && light->light.cookieName[0])
+				{
+					image::add_cookie(light->light.cookieName);
+				}
+			}
+		}
 	}
 
 	bool is_flickering(const ComPrimaryLight& light, const StaticLevelFxList* effects)
