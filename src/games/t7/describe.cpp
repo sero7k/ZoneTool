@@ -121,6 +121,48 @@ namespace zonetool::t7
 			return result;
 		}
 
+		template <typename T>
+		void describe_attached(json& result, const T* source) // the slots: sight, aimed sight, 2, 3, clip
+		{
+			for (auto i = 0; i < 5; i++)
+			{
+				if (source->attachViewModels && source->attachViewModels[i])
+				{
+					const auto* origin = source->attachViewModelOrigins[i];
+					const auto* tags = source->attachViewModelTags;
+					result["attached"].push_back({i, asset_name(source->attachViewModels[i]), text(tags ? tags[i] : nullptr), {origin[0], origin[1], origin[2]}});
+				}
+			}
+
+			for (auto i = 0; source->hideTags && i < 32; i++)
+			{
+				if (const auto* tag = SL_ConvertToString(static_cast<std::uint32_t>(source->hideTags[i])); tag && *tag)
+				{
+					result["hidden"].push_back(tag);
+				}
+			}
+		}
+
+		json describe_attachment(const WeaponAttachmentUnique* attachment)
+		{
+			json result;
+			result["type"] = attachment->attachmentType;
+			result["disables"] = {attachment->disableBaseWeaponAttachment, attachment->disableBaseWeaponClip};
+			describe_attached(result, attachment);
+			for (const auto& cosmetic : attachment->cosmetics)
+			{
+				for (const auto& model : cosmetic.viewModels)
+				{
+					if (model.model || model.adsModel)
+					{
+						result["models"].push_back({asset_name(model.model), asset_name(model.adsModel), text(model.tag), {model.origin[0], model.origin[1], model.origin[2]}, cosmetic.modelAssociation});
+					}
+				}
+			}
+
+			return result;
+		}
+
 		json describe_weapon(const WeaponVariantDef* weapon)
 		{
 			json result;
@@ -141,6 +183,7 @@ namespace zonetool::t7
 					result["attachments"].push_back(asset_name(weapon->attachments[i]));
 				}
 			}
+			describe_attached(result, weapon);
 			const auto* def = weapon->weapDef;
 			if (!def)
 			{
@@ -244,6 +287,10 @@ namespace zonetool::t7
 			else if (asset.type == ASSET_TYPE_WEAPON)
 			{
 				result["weapons"][name] = describe_weapon(static_cast<const WeaponVariantDef*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_ATTACHMENT_UNIQUE)
+			{
+				result["attachments"][name] = describe_attachment(static_cast<const WeaponAttachmentUnique*>(asset.header));
 			}
 			else if (asset.type == ASSET_TYPE_GFXWORLD)
 			{
