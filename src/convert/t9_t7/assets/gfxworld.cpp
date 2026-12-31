@@ -62,6 +62,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			float maxs[3]{-FLT_MAX, -FLT_MAX, -FLT_MAX};
 			float map_mins[3]{}; // without the terrain
 			float map_maxs[3]{};
+			std::unordered_set<std::uint32_t> baked_models; // T9 instances drawn as world surfaces
 		};
 
 		template <typename T>
@@ -926,13 +927,70 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return static_cast<std::uint16_t>(instance.flags & STATIC_MODEL_INSTANCE_NO_SHADOW ? 4 | target::STATIC_MODEL_NO_SHADOW : 4); // stock majority (mp_nuketown_x 2421 of 4201)
 		}
 
+		std::unordered_set<std::uint32_t> find_baked_models(const Districts* asset, const GfxWorld* source, const clutter::play_area& area) // BO3 has 16 bit model indices, far models become world surfaces
+		{
+			constexpr auto max_models = 0xFFFFull - 4096; // room for attachments and plants
+			constexpr auto near_distance = 1024.0f;
+			constexpr auto max_vertices = 3000000ull; // WMD draws with 5.6 million of terrain
+			const auto instances = map_rules::read_static_models(asset);
+			const auto count = static_cast<std::size_t>(std::ranges::count(instances, 0xFFFFFFFFu, &zonetool::t9::static_model_instance::deformation_index));
+			std::unordered_set<std::uint32_t> baked;
+			if (count <= max_models)
+			{
+				return baked;
+			}
+
+			std::unordered_map<const XModel*, std::size_t> costs;
+			std::vector<std::pair<std::size_t, std::uint32_t>> candidates; // vertices, instance
+			for (const auto& instance : instances)
+			{
+				const auto* model = instance.deformation_index == 0xFFFFFFFF && !instance.group && !map_rules::find_model_group(instance) ? find_instance_model(source, instance) : nullptr;
+				if (!model || xmodel::is_water(model) || xmodel::has_sea(model) || siege::find_animation(source, instance))
+				{
+					continue;
+				}
+
+				const auto [cost, added] = costs.try_emplace(model, 0);
+				if (added)
+				{
+					for (const auto& surface : xmodel::read_surfaces(model, true))
+					{
+						cost->second = material::is_impostor(surface.material) ? max_vertices : cost->second + surface.vertices.size();
+					}
+				}
+
+				const float center[3]{(instance.placement.mins[0] + instance.placement.maxs[0]) * 0.5f, (instance.placement.mins[1] + instance.placement.maxs[1]) * 0.5f,
+					(instance.placement.mins[2] + instance.placement.maxs[2]) * 0.5f};
+				if (cost->second && cost->second < max_vertices && clutter::get_distance(area, center) > near_distance)
+				{
+					candidates.emplace_back(cost->second, instance.index);
+				}
+			}
+
+			std::ranges::sort(candidates);
+			auto vertices = 0ull;
+			for (const auto& [cost, index] : candidates)
+			{
+				vertices += cost;
+				if (baked.size() >= count - max_models || vertices > max_vertices)
+				{
+					break;
+				}
+
+				baked.emplace(index);
+			}
+
+			ZONETOOL_INFO("gfxworld: %zu of %zu static models are far from the players and drawn as world surfaces, BO3 has room for 65535 models", baked.size(), count);
+			return baked;
+		}
+
 		void build_static_models(const Districts* asset, const GfxWorld* source, world_geometry& geometry, utils::memory::allocator& allocator)
 		{
 			std::unordered_map<const XModel*, target::XModel*> models;
 			auto missing = 0u;
 			for (const auto& instance : map_rules::read_static_models(asset))
 			{
-				if (instance.deformation_index != 0xFFFFFFFF || is_grouped(source, instance))
+				if (instance.deformation_index != 0xFFFFFFFF || is_grouped(source, instance) || geometry.baked_models.contains(instance.index))
 				{
 					continue;
 				}
@@ -1032,7 +1090,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto detail_distance = 4096.0f;
 			std::map<std::tuple<const Material*, int, int>, std::vector<surface_group>> groups;
 			std::map<std::pair<const XModel*, bool>, std::vector<xmodel::model_surface>> models;
-			auto placed = 0u, water = 0u, skipped = 0u;
+			auto placed = 0u, water = 0u, baked = 0u, skipped = 0u;
 			for (const auto& instance : map_rules::read_static_models(asset))
 			{
 				const auto is_spline = instance.deformation_index != 0xFFFFFFFF;
@@ -1042,9 +1100,10 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 
 				const float center[2]{(instance.placement.mins[0] + instance.placement.maxs[0]) * 0.5f, (instance.placement.mins[1] + instance.placement.maxs[1]) * 0.5f};
-				const auto far_away = std::max(std::abs(center[0]), std::abs(center[1])) > detail_distance;
+				const auto is_baked = geometry.baked_models.contains(instance.index);
+				const auto far_away = is_baked || std::max(std::abs(center[0]), std::abs(center[1])) > detail_distance;
 				const auto* model = find_instance_model(source, instance);
-				if (!is_spline && !xmodel::is_water(model)) // only a world surface draws behind the resolved scene
+				if (!is_spline && !is_baked && !xmodel::is_water(model)) // only a world surface draws behind the resolved scene
 				{
 					continue;
 				}
@@ -1064,7 +1123,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				target::GfxPackedPlacement placement{};
 				set_placement(placement, instance.placement);
-				(is_spline ? placed : water)++;
+				(is_spline ? placed : is_baked ? baked : water)++;
 				for (const auto& surface : found->second)
 				{
 					auto& parts = groups[{surface.material, static_cast<int>(std::floor(center[0] / cell_size)), static_cast<int>(std::floor(center[1] / cell_size))}];
@@ -1143,7 +1202,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			insert_surfaces(geometry, get_list_order(material::world_list::water), water_surfaces);
-			ZONETOOL_INFO("gfxworld \"%s\": %u spline models and %u water models in %zu surfaces, %zu materials, %u without a mesh or a spline", map_name.data(), placed, water,
+			ZONETOOL_INFO("gfxworld \"%s\": %u spline models, %u water models and %u far models in %zu surfaces, %zu materials, %u without a mesh or a spline", map_name.data(), placed, water, baked,
 				surfaces[0].size() + surfaces[1].size() + surfaces[2].size() + surfaces[3].size() + water_surfaces.size(), materials.size(), skipped);
 		}
 
@@ -1591,7 +1650,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					return 0.0f;
 				}
 
-				return model.scaledRadius / std::max(distance, 1.0f);
+				return model.scaledRadius / std::max(distance, 60.0f); // eye height
 			});
 
 			std::vector<std::uint32_t> order(sizes.size());
@@ -2079,6 +2138,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 		auto geometry = build_surfaces(source, allocator);
 		add_terrain(source, terrain, terrain_gfx, geometry, map_name, allocator);
+		const auto area = find_play_area(entities, navmesh);
+		geometry.baked_models = find_baked_models(asset, source, area.value_or(clutter::play_area{}));
 		build_static_models(asset, source, geometry, allocator);
 		add_world_models(asset, source, geometry, map_name, allocator);
 		add_static_brushes(source, entities, geometry, allocator);
@@ -2112,7 +2173,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
-		const auto area = find_play_area(entities, navmesh);
 		add_clutter(source, terrain, terrain_gfx, area, map_name, geometry, placer);
 		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
