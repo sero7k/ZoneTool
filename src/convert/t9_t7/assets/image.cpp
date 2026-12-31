@@ -1455,7 +1455,7 @@ namespace zonetool::t9::converter::t7::image
 	namespace
 	{
 		std::optional<std::string> dump_remapped(const std::string& name, const GfxImage* red, const value_table& red_table, const GfxImage* green, const value_table& green_table,
-			const zonetool::t7::GfxImageSemantic semantic, const std::size_t green_source = 0)
+			const zonetool::t7::GfxImageSemantic semantic, const std::size_t green_source = 0, const std::size_t red_source = 0)
 		{
 			if (const auto known = converted_images.find(name); known != converted_images.end())
 			{
@@ -1554,6 +1554,13 @@ namespace zonetool::t9::converter::t7::image
 
 		const auto name = std::format("{}_g{:08x}", xhash_name(roughness->name), hash_name(std::format("{}{}{}", range[0], range[1], range[0] > range[1] ? "r" : "")));
 		return dump_remapped(name, roughness, table, nullptr, {}, zonetool::t7::IMG_SEMANTIC_GLOSS_MAP);
+	}
+
+	std::optional<std::string> dump_alpha(const GfxImage* color)
+	{
+		color = resolve(color);
+		const auto same = make_table([](const float value) { return value; });
+		return dump_remapped(xhash_name(color->name) + "_alpha", color, same, nullptr, {}, zonetool::t7::IMG_SEMANTIC_REVEAL_MAP, 0, 3);
 	}
 
 	std::optional<std::string> dump_double_mix(const GfxImage* mix)
