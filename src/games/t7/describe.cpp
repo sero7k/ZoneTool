@@ -294,6 +294,8 @@ namespace zonetool::t7
 			result["gunKick"] = {def->adsGunKickPitchMin, def->adsGunKickPitchMax, def->adsGunKickYawMin, def->adsGunKickYawMax};
 			result["offhand"] = {def->offhandSlot, def->offhandClass, def->gadget_type, def->activate_mode, def->weapon_hold_mode, def->drawOffhandModelInHand, def->bShowModelInEachHand};
 			result["projectile"] = {asset_name(def->projectileModel), def->projectileSpeed, def->fuseTime, def->projExplosionType};
+			result["launch"] = {def->projectileSpeed, def->projectileSpeedForward, def->projectileSpeedUp, def->projectileSpeedRelativeUp, def->projectileLifetime, def->timeToAccelerate,
+				def->projectileCurvature, def->projectileActivateDist, def->stickiness, def->rotateType, def->plantable, def->isRollingGrenade, def->weaponType};
 			return result;
 		}
 
