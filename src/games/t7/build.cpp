@@ -487,7 +487,7 @@ namespace zonetool::t7
 				{
 					auto* bank = static_cast<SndBank*>(asset.header);
 					bank->name = context.allocator.duplicate_string(context.bank_name + ".all");
-					bank->unknown8 = context.allocator.duplicate_string(context.bank_name);
+					bank->zone = context.allocator.duplicate_string(context.bank_name);
 					limit_bank(context, *bank);
 				}
 			}

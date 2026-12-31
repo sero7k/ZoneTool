@@ -212,6 +212,12 @@ namespace zonetool::t8::converter::t9::fx
 			copy_range(converted.gravity, elem.gravity);
 			copy_range(converted.reflectionFactor, elem.reflectionFactor);
 			converted.spawnFrustumCullRadius = elem.spawnFrustumCullRadius;
+			copy_range(converted.emitDensity, elem.emitDensity);
+			copy_range(converted.attachedDensity, elem.attachedDensity);
+			converted.emitSizeForDensity = 1.0f;
+			converted.attachedSizeForDensity = 1.0f;
+			std::ranges::copy(elem.collMins, converted.collMins);
+			std::ranges::copy(elem.collMaxs, converted.collMaxs);
 			std::ranges::copy(elem.billboardPivot, converted.billboardPivot);
 			converted.alphaDissolve = elem.alphaDissolve;
 			converted.zFeather = elem.zFeather;
@@ -262,7 +268,7 @@ namespace zonetool::t8::converter::t9::fx
 		}
 
 		converted->name = convert_name(source->name);
-		converted->msecLife = source->msecLife;
+		converted->msecNonLoopingLife = source->msecLife;
 		std::ranges::copy(source->elemDefCounts, converted->elemDefCounts);
 		const auto count = source->elemDefs ? source->elemDefCounts[0] + source->elemDefCounts[1] + source->elemDefCounts[2] : 0;
 		converted->elemDefs = count ? assets.allocator.allocate_array<target::FxElemDef>(count) : nullptr;

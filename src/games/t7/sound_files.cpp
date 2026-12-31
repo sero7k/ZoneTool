@@ -240,7 +240,7 @@ namespace zonetool::t7::sound_files
 			for (auto k = 0; k < list->second->count; k++)
 			{
 				const auto& alias = list->second->head[k];
-				for (const auto* name : {alias.unknown10, alias.secondary, alias.unknown28})
+				for (const auto* name : {alias.subtitle, alias.secondaryName, alias.unknown28})
 				{
 					wanted.emplace_back(to_lower(name));
 				}
@@ -290,7 +290,7 @@ namespace zonetool::t7::sound_files
 		ids.erase(0);
 		for (const auto* extension : {"sabl", "sabs"})
 		{
-			write_bank_file(ids, bank.unknown8, std::format("{}.{}", source, extension), std::format("{}{}.{}", target, bank.name, extension));
+			write_bank_file(ids, bank.zone, std::format("{}.{}", source, extension), std::format("{}{}.{}", target, bank.name, extension));
 		}
 	}
 }

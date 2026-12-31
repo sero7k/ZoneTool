@@ -179,11 +179,52 @@ namespace zonetool::t7
 			result["cacCamera"] = asset_name(def->cacWeaponXCam);
 			return result;
 		}
+
+		std::string make_row(const char* kind, const XModel* model, const float* origin)
+		{
+			return std::format("{},{},{:.2f},{:.2f},{:.2f}\n", kind, model && model->name ? model->name : "", origin[0], origin[1], origin[2]);
+		}
+
+		std::string describe_static_models(const GfxWorld* world)
+		{
+			std::string text;
+			for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+			{
+				const auto& model = world->dpvs.smodelDrawInsts[i];
+				text += make_row("static", model.model, model.placement.origin);
+			}
+
+			return text;
+		}
+
+		std::string describe_dynents(const clipMap_t* clip_map)
+		{
+			std::string text;
+			for (auto list = 0; list < 2; list++)
+			{
+				for (auto i = 0u; clip_map->dynEntDefList[list] && i < clip_map->dynEntCount[list]; i++)
+				{
+					const auto& definition = clip_map->dynEntDefList[list][i];
+					text += make_row("dynent", definition.xModel, definition.pose.origin);
+				}
+			}
+
+			return text;
+		}
+
+		void write_text(const std::string& name, const std::string& text)
+		{
+			filesystem::file file(name);
+			file.open("wb");
+			file.write(text);
+			file.close();
+		}
 	}
 
 	void describe_zone(const loaded_zone& zone)
 	{
 		json result;
+		std::string placed;
 		for (const auto& asset : zone.assets)
 		{
 			const auto name = get_asset_name(asset.type, asset.header);
@@ -204,11 +245,27 @@ namespace zonetool::t7
 			{
 				result["weapons"][name] = describe_weapon(static_cast<const WeaponVariantDef*>(asset.header));
 			}
+			else if (asset.type == ASSET_TYPE_GFXWORLD)
+			{
+				placed += describe_static_models(static_cast<const GfxWorld*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_CLIPMAP)
+			{
+				placed += describe_dynents(static_cast<const clipMap_t*>(asset.header));
+			}
+			else if (asset.type == ASSET_TYPE_MAP_ENTS)
+			{
+				write_text("entities.txt", static_cast<const MapEnts*>(asset.header)->entityString);
+			}
 		}
 
 		filesystem::file file("describe.json");
 		file.open("wb");
 		file.write(result.dump(-1, ' ', false, json::error_handler_t::replace));
 		file.close();
+		if (!placed.empty())
+		{
+			write_text("placed.csv", placed);
+		}
 	}
 }

@@ -96,14 +96,18 @@ namespace zonetool::t9::converter::t7::clipmap
 	class ground_query
 	{
 	public:
-		explicit ground_query(std::vector<collision_triangle> triangles);
+		ground_query(std::vector<collision_triangle> triangles, std::vector<mesh_brush> brushes);
 		std::optional<float> find_surface_above(float x, float y, float z, float reach) const;
 		bool is_blocked(const vec3& start, const vec3& end) const;
 		bool is_box_free(const box& bounds) const;
 
 	private:
 		std::vector<collision_triangle> triangles_;
+		std::vector<mesh_brush> brushes_;
 		std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> cells_;
+		std::unordered_map<std::uint64_t, std::vector<std::uint32_t>> brush_cells_;
+
+		bool is_in_brush(const box& bounds) const;
 	};
 
 	std::vector<mesh_brush> read_mesh_brushes(const ClipMapMesh& mesh, const ClipMapTable* table, unsigned int& skipped, unsigned int& empty);
