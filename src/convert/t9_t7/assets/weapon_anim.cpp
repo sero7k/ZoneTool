@@ -177,11 +177,6 @@ namespace zonetool::t9::converter::t7::weapon_anim
 						}
 
 						local[i] = get_local(parent, wanted);
-						if (is_aim_tag(bone.name) && bone.parent && this->sources_[*bone.parent]) // its track is left out, its bones take the motion
-						{
-							local[i] = get_local(this->source_rest_[*this->sources_[*bone.parent]], this->source_rest_[*this->sources_[i]]);
-						}
-
 						if (is_finger(bone.name))
 						{
 							local[i].position = bone.rest.position; // the BO3 hand keeps its bone lengths
