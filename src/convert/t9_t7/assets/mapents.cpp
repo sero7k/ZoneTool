@@ -216,7 +216,14 @@ namespace zonetool::t9::converter::t7::mapents
 			return text + "}\n";
 		}
 
-		std::string place_on_ground(const std::string_view origin_text, const clipmap::ground_query* ground, unsigned int& raised)
+		struct placed_spawn
+		{
+			std::string origin; // empty: no free place
+			bool raised;
+			bool moved;
+		};
+
+		std::string place_on_ground(const std::string_view origin_text, const clipmap::ground_query& ground, const float reach)
 		{
 			auto origin = parse_origin(origin_text);
 			std::optional<float> surface;
@@ -224,7 +231,7 @@ namespace zonetool::t9::converter::t7::mapents
 			{
 				for (const auto dy : {-16.0f, 0.0f, 16.0f})
 				{
-					if (const auto height = ground ? ground->find_surface_above(origin[0] + dx, origin[1] + dy, origin[2], 48.0f) : std::nullopt)
+					if (const auto height = ground.find_surface_above(origin[0] + dx, origin[1] + dy, origin[2], reach))
 					{
 						surface = std::max(surface.value_or(-FLT_MAX), *height);
 					}
@@ -236,61 +243,90 @@ namespace zonetool::t9::converter::t7::mapents
 				return std::string(origin_text);
 			}
 
-			raised++;
 			origin[2] = std::ceil(*surface) + 1.0f; // BO3 tests the player box at the spawn origin
 			return std::format("{} {} {}", origin[0], origin[1], origin[2]);
 		}
 
-		std::string place_spawn(const std::string_view origin_text, const clipmap::ground_query* ground, unsigned int& raised, unsigned int& moved)
+		placed_spawn place_spawn(const std::string& origin_text, const clipmap::ground_query& ground)
 		{
-			const auto placed = place_on_ground(origin_text, ground, raised);
-			if (!ground)
-			{
-				return placed;
-			}
-
-			const auto is_free = [ground](const std::string_view text)
+			constexpr auto step_height = 18.0f;
+			constexpr auto crate_height = 48.0f;
+			const auto is_free = [&ground](const std::string_view text)
 			{
 				const auto origin = parse_origin(text);
-				return ground->is_box_free({{origin[0] - 15.0f, origin[1] - 15.0f, origin[2] + 18.0f}, {origin[0] + 15.0f, origin[1] + 15.0f, origin[2] + 72.0f}});
+				return ground.is_box_free({{origin[0] - 15.0f, origin[1] - 15.0f, origin[2] + 18.0f}, {origin[0] + 15.0f, origin[1] + 15.0f, origin[2] + 72.0f}});
 			};
 
+			const auto placed = place_on_ground(origin_text, ground, step_height);
 			if (is_free(placed))
 			{
-				return placed;
+				return {placed, placed != origin_text, false};
 			}
 
 			const auto origin = parse_origin(origin_text);
-			for (auto distance = 2.0f; distance <= 14.0f; distance += 2.0f)
+			for (auto distance = 2.0f; distance <= 32.0f; distance += 2.0f)
 			{
 				for (auto step = 0; step < 16; step++)
 				{
 					const auto angle = static_cast<float>(step) * std::numbers::pi_v<float> / 8.0f;
 					const auto x = origin[0] + std::cos(angle) * distance;
 					const auto y = origin[1] + std::sin(angle) * distance;
-					auto unused = 0u;
-					const auto candidate = place_on_ground(std::format("{} {} {}", x, y, origin[2]), ground, unused);
-					const auto is_level = std::abs(parse_origin(candidate)[2] - parse_origin(placed)[2]) <= 8.0f;
-					if (is_level && !ground->is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
+					const auto candidate = place_on_ground(std::format("{} {} {}", x, y, origin[2]), ground, step_height);
+					const auto is_level = std::abs(parse_origin(candidate)[2] - parse_origin(placed)[2]) <= 8.0f && ground.find_surface_above(x, y, origin[2] - step_height, step_height * 2.0f);
+					if (is_level && !ground.is_blocked({origin[0], origin[1], origin[2] + 40.0f}, {x, y, origin[2] + 40.0f}) && is_free(candidate))
 					{
-						moved++;
-						return candidate;
+						return {candidate, false, true};
 					}
 				}
 			}
 
-			ZONETOOL_WARNING("mapents: spawn point at (%s) has no free place", placed.data());
-			return placed;
+			const auto on_crate = place_on_ground(origin_text, ground, crate_height);
+			return is_free(on_crate) ? placed_spawn{on_crate, true, false} : placed_spawn{};
 		}
 
-		entity make_spawn(const entity& source, const std::string_view classname, const clipmap::ground_query* ground, unsigned int& raised, unsigned int& moved)
+		class spawn_placer
 		{
-			return {
-				{"classname", std::string(classname)},
-				{"origin", place_spawn(find_value(source, "origin"), ground, raised, moved)},
-				{"angles", std::string(find_value(source, "angles"))},
-			};
-		}
+		public:
+			explicit spawn_placer(const clipmap::ground_query* ground) : ground_(ground)
+			{
+			}
+
+			std::optional<entity> make_spawn(const entity& source, const std::string_view classname)
+			{
+				const auto origin = std::string(find_value(source, "origin"));
+				const auto found = this->places_.find(origin);
+				const auto& place = found != this->places_.end() ? found->second
+					: this->places_.emplace(origin, this->ground_ ? place_spawn(origin, *this->ground_) : placed_spawn{origin, false, false}).first->second;
+				if (place.origin.empty())
+				{
+					return {};
+				}
+
+				return entity{{"classname", std::string(classname)}, {"origin", place.origin}, {"angles", std::string(find_value(source, "angles"))}};
+			}
+
+			void log(const std::string& map_name) const
+			{
+				ZONETOOL_INFO("mapents \"%s\": %zu T9 spawn places, %zu raised out of the collision, %zu moved out of a wall", map_name.data(), this->places_.size(),
+					this->count(&placed_spawn::raised), this->count(&placed_spawn::moved));
+				for (const auto& [origin, place] : this->places_)
+				{
+					if (place.origin.empty())
+					{
+						ZONETOOL_WARNING("mapents \"%s\": spawn point at (%s) is left out, it is in solid", map_name.data(), origin.data());
+					}
+				}
+			}
+
+		private:
+			const clipmap::ground_query* ground_;
+			std::map<std::string, placed_spawn> places_;
+
+			std::size_t count(bool placed_spawn::* member) const
+			{
+				return static_cast<std::size_t>(std::ranges::count_if(this->places_, [member](const auto& entry) { return entry.second.*member; }));
+			}
+		};
 
 		struct spawn_rule
 		{
@@ -428,8 +464,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::vector<entity> make_spawns(const std::vector<entity>& entities, const clipmap::ground_query* ground, const std::string& map_name)
 		{
 			std::vector<entity> spawns;
-			auto raised = 0u;
-			auto moved = 0u;
+			spawn_placer placer(ground);
 			for (const auto& rule : get_spawn_rules())
 			{
 				const auto count = spawns.size();
@@ -439,9 +474,9 @@ namespace zonetool::t9::converter::t7::mapents
 					{
 						for (const auto* classname : rule.classnames)
 						{
-							if (is_match(entity))
+							if (auto spawn = is_match(entity) ? placer.make_spawn(entity, classname) : std::nullopt)
 							{
-								spawns.emplace_back(make_spawn(entity, classname, ground, raised, moved));
+								spawns.emplace_back(std::move(*spawn));
 							}
 						}
 					}
@@ -468,21 +503,15 @@ namespace zonetool::t9::converter::t7::mapents
 
 				if (is_zone_spawn && find_value(entity, "classname") == "mp_spawn_point" && find_value(entity, "tdm") != "1" && find_value(entity, "useAsStartSpawn") != "1")
 				{
-					auto& spawn = spawns.emplace_back(make_spawn(entity, "mp_tdm_spawn", ground, raised, moved));
-					spawn.emplace_back("script_gameobjectname", "koth");
+					if (auto spawn = placer.make_spawn(entity, "mp_tdm_spawn"))
+					{
+						spawn->emplace_back("script_gameobjectname", "koth");
+						spawns.emplace_back(std::move(*spawn));
+					}
 				}
 			}
 
-			if (raised)
-			{
-				ZONETOOL_INFO("mapents \"%s\": %u spawn points raised out of the collision", map_name.data(), raised);
-			}
-
-			if (moved)
-			{
-				ZONETOOL_INFO("mapents \"%s\": %u spawn points moved out of a wall", map_name.data(), moved);
-			}
-
+			placer.log(map_name);
 			remove_crowded_spawns(spawns, map_name);
 			return spawns;
 		}

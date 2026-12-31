@@ -1468,19 +1468,59 @@ namespace zonetool::t9::converter::t7::clipmap
 		return triangles;
 	}
 
-	ground_query::ground_query(std::vector<collision_triangle> triangles) : triangles_(std::move(triangles))
+	ground_query::ground_query(std::vector<collision_triangle> triangles, std::vector<mesh_brush> brushes) : triangles_(std::move(triangles)), brushes_(std::move(brushes))
 	{
-		for (auto i = 0u; i < this->triangles_.size(); i++)
+		const auto add_cells = [](auto& cells, const box& bounds, const std::uint32_t index)
 		{
-			const auto bounds = triangle_bounds(this->triangles_[i]);
 			for (auto x = static_cast<int>(std::floor(bounds.min[0] / 256.0f)); x <= static_cast<int>(std::floor(bounds.max[0] / 256.0f)); x++)
 			{
 				for (auto y = static_cast<int>(std::floor(bounds.min[1] / 256.0f)); y <= static_cast<int>(std::floor(bounds.max[1] / 256.0f)); y++)
 				{
-					this->cells_[ground_cell_key(x, y)].push_back(i);
+					cells[ground_cell_key(x, y)].push_back(index);
+				}
+			}
+		};
+
+		for (auto i = 0u; i < this->triangles_.size(); i++)
+		{
+			add_cells(this->cells_, triangle_bounds(this->triangles_[i]), i);
+		}
+
+		for (auto i = 0u; i < this->brushes_.size(); i++)
+		{
+			add_cells(this->brush_cells_, this->brushes_[i].bounds, i);
+		}
+	}
+
+	bool ground_query::is_in_brush(const box& bounds) const
+	{
+		const auto touches = [&](const std::uint32_t index)
+		{
+			return std::ranges::all_of(this->brushes_[index].planes, [&](const hull_plane& plane)
+			{
+				auto nearest = 0.0;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					nearest += plane.normal[axis] * (plane.normal[axis] > 0.0 ? bounds.min[axis] : bounds.max[axis]);
+				}
+
+				return nearest < plane.distance;
+			});
+		};
+
+		for (auto x = static_cast<int>(std::floor(bounds.min[0] / 256.0f)); x <= static_cast<int>(std::floor(bounds.max[0] / 256.0f)); x++)
+		{
+			for (auto y = static_cast<int>(std::floor(bounds.min[1] / 256.0f)); y <= static_cast<int>(std::floor(bounds.max[1] / 256.0f)); y++)
+			{
+				const auto cell = this->brush_cells_.find(ground_cell_key(x, y));
+				if (cell != this->brush_cells_.end() && std::ranges::any_of(cell->second, touches))
+				{
+					return true;
 				}
 			}
 		}
+
+		return false;
 	}
 
 	std::optional<float> ground_query::find_surface_above(const float x, const float y, const float z, const float reach) const
@@ -1573,6 +1613,11 @@ namespace zonetool::t9::converter::t7::clipmap
 
 	bool ground_query::is_box_free(const box& bounds) const
 	{
+		if (this->is_in_brush(bounds))
+		{
+			return false;
+		}
+
 		vec3 center;
 		vec3 half;
 		for (auto i = 0; i < 3; i++)
@@ -1714,7 +1759,9 @@ namespace zonetool::t9::converter::t7::clipmap
 				return !(materials[triangle.material].contents & target::CONTENTS_PLAYER_MASK);
 			});
 
-			return ground_query(std::move(triangles));
+			std::vector<mesh_brush> solid_brushes;
+			std::ranges::copy_if(world_brushes, std::back_inserter(solid_brushes), blocks_player);
+			return ground_query(std::move(triangles), std::move(solid_brushes));
 		}
 	}
 
