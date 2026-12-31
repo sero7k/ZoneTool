@@ -196,13 +196,13 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			const std::array<std::array<float, 3>, 3> rows{{{0.6274f, 0.3293f, 0.0433f}, {0.0691f, 0.9195f, 0.0114f}, {0.0164f, 0.0880f, 0.8956f}}};
-			std::array<float, 3> converted{};
+			std::array<float, 3> result{};
 			for (auto i = 0u; i < 3u; i++)
 			{
-				converted[i] = rows[i][0] * color[0] + rows[i][1] * color[1] + rows[i][2] * color[2];
+				result[i] = rows[i][0] * color[0] + rows[i][1] * color[1] + rows[i][2] * color[2];
 			}
 
-			return converted;
+			return result;
 		}
 
 		void convert_color_space(target::FxElemVisualState& state)
