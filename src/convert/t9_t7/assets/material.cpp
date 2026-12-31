@@ -2032,13 +2032,8 @@ namespace zonetool::t9::converter::t7::material
 				if (const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP); texture.nameHash == TEXTURE_SLOT_COLOR_MAP && reveal && color)
 				{
 					const auto scale = find_constant_value<std::array<float, 2>>(asset, {}, "revealScale").value_or(std::array{1.0f, 1.0f});
-					if (scale != std::array{1.0f, 1.0f})
-					{
-						ZONETOOL_WARNING("material \"%s\": glass reveal map scale %g %g is not converted", xhash_name(asset->name).data(), scale[0], scale[1]);
-					}
-
 					const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
-					if (const auto combined = image::dump_tinted(color->image, tint.value, tint.mask, reveal->image, get_semantic(texture.nameHash))) // PS of techset 55f0967d646bed06
+					if (const auto combined = image::dump_tinted(color->image, tint.value, tint.mask, reveal->image, get_semantic(texture.nameHash), 1.0f, false, nullptr, scale)) // PS of techset 55f0967d646bed06
 					{
 						texture.image = make_reference<target::GfxImage>(*combined, allocator);
 						continue;
