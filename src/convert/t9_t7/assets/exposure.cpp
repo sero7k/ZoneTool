@@ -6,6 +6,7 @@
 #include <io/output_cache.hpp>
 
 #include <execution>
+#include <immintrin.h>
 #include <numeric>
 
 namespace zonetool::t9::converter::t7::exposure
@@ -244,16 +245,16 @@ namespace zonetool::t9::converter::t7::exposure
 
 			static float get_entry(const box& bounds, const vec3& origin, const vec3& inverse, const float nearest)
 			{
-				auto enter = 0.0f;
-				auto leave = nearest;
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					const auto a = (bounds.mins[axis] - origin[axis]) * inverse[axis];
-					const auto b = (bounds.maxs[axis] - origin[axis]) * inverse[axis];
-					enter = std::max(enter, std::min(a, b));
-					leave = std::min(leave, std::max(a, b));
-				}
-
+				const auto start = _mm_setr_ps(origin[0], origin[1], origin[2], 0.0f);
+				const auto scale = _mm_setr_ps(inverse[0], inverse[1], inverse[2], 0.0f);
+				const auto a = _mm_mul_ps(_mm_sub_ps(_mm_setr_ps(bounds.mins[0], bounds.mins[1], bounds.mins[2], 0.0f), start), scale);
+				const auto b = _mm_mul_ps(_mm_sub_ps(_mm_setr_ps(bounds.maxs[0], bounds.maxs[1], bounds.maxs[2], 0.0f), start), scale);
+				const auto enters = _mm_min_ps(a, b); // the fourth lane is 0
+				const auto leaves = _mm_blend_ps(_mm_max_ps(a, b), _mm_set1_ps(nearest), 8);
+				const auto enter_pair = _mm_max_ps(enters, _mm_movehl_ps(enters, enters));
+				const auto leave_pair = _mm_min_ps(leaves, _mm_movehl_ps(leaves, leaves));
+				const auto enter = _mm_cvtss_f32(_mm_max_ss(enter_pair, _mm_shuffle_ps(enter_pair, enter_pair, 1)));
+				const auto leave = _mm_cvtss_f32(_mm_min_ss(leave_pair, _mm_shuffle_ps(leave_pair, leave_pair, 1)));
 				return enter <= leave ? enter : FLT_MAX;
 			}
 
