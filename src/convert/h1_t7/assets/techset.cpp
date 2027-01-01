@@ -390,6 +390,26 @@ namespace zonetool::h1::converter::t7::techset
 			stored.result = std::move(result);
 		}
 
+		bool is_two_sided(const Material* material)
+		{
+			const auto entry = material->stateBitsEntry[get_technique(material)];
+			return entry != 0xFF && (material->stateBitsTable[entry].loadBits[GFXS_RAWBITS_CULL_INDEX] & GFXS0_CULL_MASK) == GFXS0_CULL_NONE;
+		}
+
+		void show_both_sides(target::MaterialTechniqueSet& techset, utils::memory::allocator& allocator)
+		{
+			for (auto* technique : techset.techniques)
+			{
+				if (technique && technique->stateMap)
+				{
+					auto* state = allocator.allocate<target::GfxStateMap>();
+					*state = *technique->stateMap;
+					state->primitive.cullMode = 0;
+					technique->stateMap = state;
+				}
+			}
+		}
+
 		bool has_alpha_test(const Material* material)
 		{
 			const auto entry = material->stateBitsEntry[get_technique(material)];
@@ -476,7 +496,8 @@ namespace zonetool::h1::converter::t7::techset
 
 		const auto tested = !is_decal && !is_transparent && has_alpha_test(material);
 		const auto hash = kind == mesh_kind::world ? "#882572b8" : kind == mesh_kind::skinned ? "#3713e906" : "#e6142445";
-		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : is_transparent ? blend == shader::surface_blend::alpha ? "_glassa" : blend == shader::surface_blend::additive ? "_glassp" : "_glass" : get_blend_suffix(blend), hash);
+		const auto two_sided = is_two_sided(material);
+		const auto name = std::format("{}h1_{}{}{}{}", get_prefix(kind), source, tested ? "_atest" : is_transparent ? blend == shader::surface_blend::alpha ? "_glassa" : blend == shader::surface_blend::additive ? "_glassp" : "_glass" : get_blend_suffix(blend), two_sided ? "_2s" : "", hash);
 		const auto [entry, is_new] = techsets.try_emplace(name);
 		if (is_new)
 		{
@@ -496,6 +517,10 @@ namespace zonetool::h1::converter::t7::techset
 				}
 
 				convert(entry->second, material, *shell, blend, layers, name);
+				if (two_sided)
+				{
+					show_both_sides(entry->second.techset, entry->second.allocator);
+				}
 			}
 			catch (const std::exception& e)
 			{
