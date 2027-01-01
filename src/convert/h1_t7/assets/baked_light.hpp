@@ -11,5 +11,5 @@ namespace zonetool::h1::converter::t7::baked_light
 		float area;
 	};
 
-	std::vector<light_sample> read(const GfxWorld* world, const geometry::box& bounds); // of the lightmaps, TODO: static models
+	std::vector<light_sample> read(const GfxWorld* world, const geometry::box& bounds); // of the lightmaps and the vertices of static models
 }

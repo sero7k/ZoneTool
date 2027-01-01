@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "baked_light.hpp"
 #include "image.hpp"
+#include "xmodel.hpp"
 
 namespace zonetool::h1::converter::t7::baked_light
 {
@@ -67,10 +68,11 @@ namespace zonetool::h1::converter::t7::baked_light
 			return {around.x + directed.x * facing, around.y + directed.y * facing, around.z + directed.z * facing};
 		}
 
-		void add_triangle(const std::array<const GfxWorldVertex*, 3>& vertices, const lightmap& source, const geometry::box& bounds, std::vector<light_sample>& samples)
+		template <typename Light>
+		void add_triangle(const std::array<vec3, 3>& corners, const Light& light, const geometry::box& bounds, std::vector<light_sample>& samples)
 		{
 			constexpr auto step = 16.0f;
-			const auto a = geometry::to_vec3(vertices[0]->xyz), b = geometry::to_vec3(vertices[1]->xyz), c = geometry::to_vec3(vertices[2]->xyz);
+			const auto& [a, b, c] = corners;
 			geometry::box box;
 			box.include(a);
 			box.include(b);
@@ -107,10 +109,85 @@ namespace zonetool::h1::converter::t7::baked_light
 
 					if (is_inside)
 					{
-						const auto get_coordinate = [&](const int axis) { return vertices[0]->lmapCoord[axis] * to_a + vertices[1]->lmapCoord[axis] * to_b + vertices[2]->lmapCoord[axis] * to_c; };
-						sample.light = get_light(source, get_coordinate(0), get_coordinate(1));
+						sample.light = light(to_a, to_b, to_c);
 						samples.push_back(sample);
 					}
+				}
+			}
+		}
+
+		vec3 get_light(const GfxStaticModelVertexLighting& source) // lpo_sm_vl_*
+		{
+			std::array<float, 4> around{}, directed{};
+			for (auto i = 0; i < 4; i++)
+			{
+				around[i] = half_float::half_to_float(source.ambientColorFloat16[i]);
+				directed[i] = half_float::half_to_float(source.highlightColorFloat16[i]);
+			}
+
+			const auto facing = std::sqrt(std::max(1.0f - around[3] * around[3] - directed[3] * directed[3], 0.0f));
+			return {around[0] + directed[0] * facing, around[1] + directed[1] * facing, around[2] + directed[2] * facing};
+		}
+
+		void add_static_model(const GfxStaticModelDrawInst& instance, const GfxStaticModelLighting& lighting, const std::vector<std::optional<lightmap>>& lightmaps, const geometry::box& bounds,
+			std::vector<light_sample>& samples)
+		{
+			const auto has_lightmap = (instance.flags & STATIC_MODEL_FLAG_LIGHTMAP_LIGHTING) != 0;
+			const auto has_vertex_light = !has_lightmap && instance.flags & STATIC_MODEL_FLAG_VERTEXLIT_LIGHTING && lighting.vertexLightingInfo.lightingValues;
+			const auto* model = has_lightmap || has_vertex_light ? xmodel::find_loaded(instance.model) : nullptr;
+			const auto* surfaces = model ? xmodel::find_surfaces(model->lodInfo[0]) : nullptr;
+			const auto& place = lighting.modelLightmapInfo;
+			if (!surfaces || (has_lightmap && (place.lightmapIndex >= lightmaps.size() || !lightmaps[place.lightmapIndex])))
+			{
+				return;
+			}
+
+			for (const auto& surface : std::span(surfaces, model->lodInfo[0].numsurfs))
+			{
+				if ((has_lightmap && !surface.lmapUnwrap) || (has_vertex_light && surface.vertexLightingIndex + surface.vertCount > static_cast<std::uint32_t>(lighting.vertexLightingInfo.numLightingValues)))
+				{
+					continue;
+				}
+
+				const auto vertices = xmodel::read_vertices(surface);
+				std::vector<vec3> positions(vertices.size());
+				std::ranges::transform(vertices, positions.begin(), [&](const xmodel::vertex& vertex)
+				{
+					vec3 result{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						const auto& axes = instance.placement.axis;
+						result[axis] = instance.placement.origin[axis] + instance.placement.scale * (axes[0][axis] * vertex.position[0] + axes[1][axis] * vertex.position[1] + axes[2][axis] * vertex.position[2]);
+					}
+
+					return result;
+				});
+
+				for (const auto& face : std::span(surface.triIndices, surface.triCount))
+				{
+					const std::array<std::uint16_t, 3> corners{face.v1, face.v2, face.v3};
+					add_triangle({positions[face.v1], positions[face.v2], positions[face.v3]}, [&](const float to_a, const float to_b, const float to_c)
+					{
+						const std::array<float, 3> shares{to_a, to_b, to_c};
+						vec3 light{};
+						std::array<float, 2> coordinate{place.offset[0], place.offset[1]};
+						for (auto corner = 0; corner < 3; corner++)
+						{
+							if (has_lightmap)
+							{
+								const auto& unwrap = surface.lmapUnwrap[corners[corner]];
+								coordinate[0] += half_float::half_to_float(unwrap[0]) * shares[corner] * place.scale[0];
+								coordinate[1] += half_float::half_to_float(unwrap[1]) * shares[corner] * place.scale[1];
+							}
+							else
+							{
+								const auto value = get_light(lighting.vertexLightingInfo.lightingValues[surface.vertexLightingIndex + corners[corner]]);
+								light = geometry::subtract(light, geometry::scale(value, -shares[corner]));
+							}
+						}
+
+						return has_lightmap ? get_light(*lightmaps[place.lightmapIndex], coordinate[0], coordinate[1]) : light;
+					}, bounds, samples);
 				}
 			}
 		}
@@ -138,9 +215,23 @@ namespace zonetool::h1::converter::t7::baked_light
 			const auto* vertices = world->draw.vd.vertices + surface.tris.firstVertex;
 			for (auto k = 0; k < surface.tris.triCount * 3; k += 3)
 			{
-				add_triangle({&vertices[indices[k]], &vertices[indices[k + 1]], &vertices[indices[k + 2]]}, *lightmaps[index], bounds, samples);
+				const auto& a = vertices[indices[k]];
+				const auto& b = vertices[indices[k + 1]];
+				const auto& c = vertices[indices[k + 2]];
+				add_triangle({geometry::to_vec3(a.xyz), geometry::to_vec3(b.xyz), geometry::to_vec3(c.xyz)}, [&](const float to_a, const float to_b, const float to_c)
+				{
+					return get_light(*lightmaps[index], a.lmapCoord[0] * to_a + b.lmapCoord[0] * to_b + c.lmapCoord[0] * to_c, a.lmapCoord[1] * to_a + b.lmapCoord[1] * to_b + c.lmapCoord[1] * to_c);
+				}, bounds, samples);
 			}
 		}
+
+		const auto of_world = samples.size();
+		for (auto i = 0u; i < world->dpvs.smodelCount; i++)
+		{
+			add_static_model(world->dpvs.smodelDrawInsts[i], world->dpvs.smodelLightingInsts[i], lightmaps, bounds, samples);
+		}
+
+		ZONETOOL_INFO("baked light: %zu samples of the world, %zu of static models", of_world, samples.size() - of_world);
 
 		return samples;
 	}

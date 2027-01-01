@@ -82,6 +82,16 @@ namespace zonetool::h1::converter::t7::shader
 			}
 		}
 
+		bool has_plain_normal(const surface_program& surface, const instruction_list& source) // no probe read tells the normal
+		{
+			return surface.normal_textures.size() == 1 && std::ranges::none_of(source, [&](const instruction_t& instruction)
+			{
+				const auto* texture = find_resource(instruction);
+				const auto light = texture ? surface.light_textures.find(get_index(*texture)) : surface.light_textures.end();
+				return light != surface.light_textures.end() && light->second == light_texture::probe && instruction.opcode.type == D3D10_SB_OPCODE_SAMPLE_L;
+			});
+		}
+
 		instruction_list run_surface(const surface_program& surface, const instruction_list& source, const light_setup& setup, const pass_registers& registers)
 		{
 			auto code = source;
@@ -121,15 +131,26 @@ namespace zonetool::h1::converter::t7::shader
 				return true;
 			});
 
+			const auto keeps_normal = !setup.is_flat && has_plain_normal(surface, source);
 			for (auto i = std::size_t{0}; i < code.size(); i++) // the pictures hold 0..1
 			{
 				const auto* texture = find_resource(code[i]);
 				if (texture && code[i].opcode.type != D3D10_SB_OPCODE_RESINFO && surface.normal_textures.contains(get_index(*texture)))
 				{
 					const auto destination = code[i].operands[0];
+					const std::array<std::uint8_t, 4> names{texture->components.names[0], texture->components.names[1], texture->components.names[2], texture->components.names[3]};
 					const auto signed_value = dxbc::assemble([&](assembler& a)
 					{
 						a.mad(destination, asm_::r(get_index(destination)).xyzw(), asm_::l(2.0f, 2.0f, 2.0f, 2.0f), asm_::l(-1.0f, -1.0f, -1.0f, -1.0f));
+						for (auto component = 0u; keeps_normal && component < 4; component++)
+						{
+							if (destination.components.mask & 1u << component && names[component] < 2)
+							{
+								operand_t place = asm_::r(registers.reflection - registers.temps).xyzw().mask();
+								place.components.mask = static_cast<std::uint8_t>(1u << names[component]);
+								a.mov(place, asm_::r(get_index(destination)).select(std::array{"xxxx", "yyyy", "zzzz", "wwww"}[component]));
+							}
+						}
 					});
 					code.insert(code.begin() + static_cast<std::ptrdiff_t>(++i), signed_value.begin(), signed_value.end());
 				}
@@ -354,6 +375,22 @@ namespace zonetool::h1::converter::t7::shader
 			a.dp3(work.x(), work.xyzx(), asm_::v(inputs.bitangent).xyzx());
 			a.lt(work.x(), work.x(), asm_::l(0.0f));
 			a.movc(tangent.w(), work.x(), asm_::l(-1.0f), asm_::l(1.0f));
+		}
+
+		void write_mapped_normal(assembler& a, const surface_inputs& inputs, const std::uint32_t map, const std::uint32_t to, const std::uint32_t scratch) // as MWR: y along the tangent, x along the bitangent
+		{
+			const auto normal = asm_::r(inputs.normal), tangent = asm_::r(inputs.tangent), value = asm_::r(map), work = asm_::r(scratch), result = asm_::r(to);
+			a.mul(work.xyz(), normal.select("zxyz"), tangent.select("yzxy"));
+			a.mad(work.xyz(), normal.select("yzxy"), tangent.select("zxyz"), work.xyzx().neg());
+			a.mul(work.xyz(), work.xyzx(), tangent.select("wwww"));
+			a.mul(result.xyz(), work.xyzx(), value.select("xxxx"));
+			a.mad(result.xyz(), tangent.xyzx(), value.select("yyyy"), result.xyzx());
+			a.dp2(work.w(), value.select("xyxx"), value.select("xyxx"));
+			a.add(work.w(), work.select("wwww").neg(), asm_::l(1.0f));
+			a.max(work.w(), work.select("wwww"), asm_::l(0.0f));
+			a.sqrt(work.w(), work.select("wwww"));
+			a.mad(result.xyz(), asm_::r(inputs.seen_normal).xyzx(), work.select("wwww"), result.xyzx());
+			a.mov(value.w(), asm_::l(6.0f)); // dull
 		}
 
 		void write_axis(assembler& a, const std::uint32_t vertex_normal, const std::uint32_t scratch)
@@ -1038,6 +1075,7 @@ namespace zonetool::h1::converter::t7::shader
 		const auto values = run_passes(surface, source, pixel, vertex, vertex_program, face);
 		auto code = values.code;
 		const auto& inputs = values.inputs;
+		const auto is_plain_normal = has_plain_normal(surface, source.get_instructions());
 		const auto scratch = values.scratch, albedo = values.albedo, emission = values.emission, specular = values.specular, reflection = values.reflection;
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
@@ -1071,7 +1109,15 @@ namespace zonetool::h1::converter::t7::shader
 
 			a.mov(asm_::o(0).xyzw(), asm_::r(albedo).xyzw());
 
-			a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.seen_normal).xyzx());
+			if (is_plain_normal)
+			{
+				write_mapped_normal(a, inputs, reflection, scratch + 3, scratch);
+			}
+			else
+			{
+				a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.seen_normal).xyzx());
+			}
+
 			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
 			a.rsq(normal.w(), normal.w());
 			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
@@ -1171,6 +1217,7 @@ namespace zonetool::h1::converter::t7::shader
 		gbuffer_program result{};
 		move_surface_slots(surface, body, stock, result);
 		const auto face = add_surface_inputs(source, pixel, vertex_program, true);
+		const auto is_plain_normal = has_plain_normal(surface, source.get_instructions());
 		const auto values = run_passes(surface, source, pixel, vertex, vertex_program, face);
 		replace_material(stock, slots, values, face, surface.glow_scale);
 		auto code = values.code;
@@ -1203,7 +1250,15 @@ namespace zonetool::h1::converter::t7::shader
 				a.div(specular.xyz(), specular.xyzx(), work.select("xxxx"));
 			}
 
-			a.add(normal.xyz(), reflection.xyzx(), asm_::r(values.inputs.seen_normal).xyzx());
+			if (is_plain_normal)
+			{
+				write_mapped_normal(a, values.inputs, values.reflection, values.scratch + 3, values.scratch);
+			}
+			else
+			{
+				a.add(normal.xyz(), reflection.xyzx(), asm_::r(values.inputs.seen_normal).xyzx());
+			}
+
 			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
 			a.rsq(normal.w(), normal.w());
 			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
