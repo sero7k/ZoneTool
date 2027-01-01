@@ -165,6 +165,27 @@ namespace zonetool::t9::converter::t7::image
 			return &*decoded;
 		}
 
+		std::optional<DirectX::ScratchImage> decode_levels(const GfxImage* asset)
+		{
+			auto loaded = load_limited_image(asset);
+			if (!loaded)
+			{
+				return {};
+			}
+
+			const auto metadata = loaded->GetMetadata();
+			if (metadata.format == DXGI_FORMAT_R8G8B8A8_UNORM || metadata.format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
+			{
+				return loaded; // DirectX::Convert refuses it
+			}
+
+			DirectX::ScratchImage texels;
+			const auto result = DirectX::IsCompressed(metadata.format)
+				? DirectX::Decompress(loaded->GetImages(), loaded->GetImageCount(), metadata, DirectX::IsSRGB(metadata.format) ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM, texels)
+				: DirectX::Convert(loaded->GetImages(), loaded->GetImageCount(), metadata, DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+			return SUCCEEDED(result) ? std::optional(std::move(texels)) : std::nullopt;
+		}
+
 		std::optional<DirectX::ScratchImage> decode_float(const GfxImage* asset)
 		{
 			const auto loaded = load_limited_image(asset);
@@ -1141,7 +1162,7 @@ namespace zonetool::t9::converter::t7::image
 	{
 		thickness = resolve(thickness);
 		opacity = resolve(opacity);
-		const auto name = std::format("{}_c{:08x}", xhash_name(thickness->name), hash_name(std::format("{}{}", xhash_name(opacity->name), channel)));
+		const auto name = std::format("{}_c{:08x}", xhash_name(thickness->name), hash_name(std::format("{}{}levels", xhash_name(opacity->name), channel)));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
 			return known->second ? std::optional(name) : std::nullopt;
@@ -1154,39 +1175,62 @@ namespace zonetool::t9::converter::t7::image
 			return name;
 		}
 
-		const auto* thickness_texels = decode_rgba8(thickness);
-		const auto* opacity_texels = decode_rgba8(opacity);
-		if (!thickness_texels || !opacity_texels)
-		{
-			return {};
-		}
-
-		const auto& source = *thickness_texels->GetImage(0, 0, 0);
-		const auto& mask = *opacity_texels->GetImage(0, 0, 0);
-		const auto width = std::max(source.width, mask.width);
-		const auto height = std::max(source.height, mask.height);
+		const auto thickness_levels = decode_levels(thickness);
+		const auto opacity_levels = decode_levels(opacity);
 		DirectX::ScratchImage baked;
-		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+		if (!thickness_levels || !opacity_levels)
 		{
 			return {};
 		}
 
-		auto* values = baked.GetPixels();
-		for_each_row(height, [&](const std::size_t y)
+		const auto width = std::max(thickness_levels->GetMetadata().width, opacity_levels->GetMetadata().width);
+		const auto height = std::max(thickness_levels->GetMetadata().height, opacity_levels->GetMetadata().height);
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 0)))
 		{
-			for (auto x = std::size_t{}; x < width; x++)
-			{
-				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
-				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
-				const auto depth = sample_wrap(source, u, v)[0];
-				const auto value = encode_unorm(depth * sample_wrap(mask, u, v)[channel] < 0.5f ? 0.0f : depth);
-				auto* texel = values + (y * width + x) * 4;
-				texel[0] = texel[1] = texel[2] = value;
-				texel[3] = 0xFF;
-			}
-		});
+			return {};
+		}
 
-		return write_baked(name, baked, semantic, converted);
+		const auto find_level = [](const DirectX::ScratchImage& levels, const std::size_t size) -> const DirectX::Image&
+		{
+			auto level = std::size_t{};
+			while (level + 1 < levels.GetMetadata().mipLevels && levels.GetImage(level, 0, 0)->width > size)
+			{
+				level++;
+			}
+
+			return *levels.GetImage(level, 0, 0);
+		};
+		for (auto level = std::size_t{}; level < baked.GetMetadata().mipLevels; level++) // T9 cuts each level of its pictures
+		{
+			const auto& target = *baked.GetImage(level, 0, 0);
+			const auto& source = find_level(*thickness_levels, target.width);
+			const auto& mask = find_level(*opacity_levels, target.width);
+			for_each_row(target.height, [&](const std::size_t y)
+			{
+				for (auto x = std::size_t{}; x < target.width; x++)
+				{
+					const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(target.width);
+					const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(target.height);
+					const auto depth = sample_wrap(source, u, v)[0];
+					auto* texel = target.pixels + y * target.rowPitch + x * 4;
+					std::fill_n(texel, 3, encode_unorm(depth * sample_wrap(mask, u, v)[channel] < 0.5f ? 0.0f : depth));
+					texel[3] = 0xFF;
+				}
+			});
+		}
+
+		const auto compressed = image_compress::compress(baked, DXGI_FORMAT_BC4_UNORM, DirectX::TEX_COMPRESS_DEFAULT); // keeps the exact 0 and the values near the cut
+		utils::memory::allocator allocator;
+		auto* image = compressed ? convert(name, &*compressed, semantic, allocator) : nullptr;
+		if (!image)
+		{
+			return {};
+		}
+
+		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
+		cache_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic));
+		converted = true;
+		return name;
 	}
 
 	std::optional<std::string> dump_flare(const GfxImage* asset, const float desaturation, const std::array<float, 2>& pivot, const bool is_mask)

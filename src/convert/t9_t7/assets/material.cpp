@@ -1193,6 +1193,20 @@ namespace zonetool::t9::converter::t7::material
 				&& !(get_techset_flags(asset) & TECHSET_FLAG_TWO_SIDED) && !has_swapped_color_and_normal(asset);
 		}
 
+		bool is_cut_in_picture(const Material* asset) // the others cut their shadow only (PS of techsets 506c33d4c073d7a7, 3a6f51143bec889a, 1d0b87f90a92be19)
+		{
+			return is_backlit_cutout(asset) && (find_texture(asset, TEXTURE_SLOT_TINT_MASK) || find_texture(asset, TEXTURE_SLOT_ALPHA_MAP));
+		}
+
+		std::string add_color_cut_techset(const std::string& donor_name)
+		{
+			return add_patched_techset(donor_name, "_cut", [](const auto program, const target::MaterialDrawMethod& method)
+			{
+				const auto registers = get_layer_registers(method);
+				return registers.empty() ? std::nullopt : shader_patch::cut_out(program, registers[0]);
+			});
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1311,6 +1325,11 @@ namespace zonetool::t9::converter::t7::material
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
 					name = add_missing_maps(name, asset);
+					if (name.contains("/lit_") && name.contains("backlit") && is_cut_in_picture(asset))
+					{
+						name = add_color_cut_techset(name);
+					}
+
 					if (name.contains("grime_mix") && has_under_color(asset))
 					{
 						return add_under_color_techset(name, asset);
@@ -2561,6 +2580,25 @@ namespace zonetool::t9::converter::t7::material
 			return sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
 		}
 
+		bool is_neutral(const Material* asset, const MaterialTextureDef& texture)
+		{
+			switch (static_cast<std::uint32_t>(texture.slot))
+			{
+			case TEXTURE_SLOT_BASE_COLOR_MAP:
+			case TEXTURE_SLOT_BASE_ALPHA_MAP:
+			case TEXTURE_SLOT_ALPHA_MAP:
+			case TEXTURE_SLOT_ALPHA_MAP_DETAIL2:
+			case TEXTURE_SLOT_ALPHA_MAP_DETAIL3:
+				return texture.image && is_white_image(texture.image);
+			case TEXTURE_SLOT_THIN_FILM_MAP:
+				return !read_thin_film(asset);
+			case TEXTURE_SLOT_SATURATION_MAP: // puddles of the weather layers, build_wind logs maps with one (PS of techset 5ea8afe41f7ad859)
+				return true;
+			default:
+				return false;
+			}
+		}
+
 		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {},
 			const std::optional<std::array<float, 2>>& turn = {})
 		{
@@ -2704,6 +2742,19 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (donor->first.contains("micro_tile_mix_alphatest") && (texture.nameHash == TEXTURE_SLOT_COLOR_MAP || texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2)) // T9 cuts by the alpha maps, at the uv of their layer (PS of techset 79d8b75de29b0431)
+				{
+					const auto* color = find_texture(asset, texture.nameHash);
+					const auto* alpha = find_texture(asset, texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? TEXTURE_SLOT_ALPHA_MAP : TEXTURE_SLOT_ALPHA_MAP_DETAIL2);
+					const auto scale = find_constant_value<float>(asset, read_material_instance(asset), texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? "alphaScalar" : "alphaScalar2").value_or(1.0f);
+					if (const auto cut = color && alpha ? image::dump_tinted(color->image, {1.0f, 1.0f, 1.0f}, nullptr, alpha->image, get_semantic(texture.nameHash), scale) : std::nullopt)
+					{
+						baked_slots.insert(alpha->slot);
+						texture.image = make_reference<target::GfxImage>(*cut, allocator);
+						continue;
+					}
+				}
+
 				if (const auto mask = effect ? std::nullopt : convert_mask(asset, texture.nameHash))
 				{
 					texture.image = make_reference<target::GfxImage>(*mask, allocator);
@@ -2812,7 +2863,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && donor->first.contains("lit_") && is_backlit_cutout(asset) && find_texture(asset, TEXTURE_SLOT_TINT_MASK))
+				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && donor->first.contains("lit_") && is_cut_in_picture(asset))
 				{
 					const auto* alpha = find_opacity_texture(asset);
 					const auto* color = alpha ? alpha : find_color_texture(asset);
@@ -2899,7 +2950,7 @@ namespace zonetool::t9::converter::t7::material
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
 				const auto is_flat_detail = (is_detail_normal(slot) || slot == TEXTURE_SLOT_DETAIL_NORMAL_MASK) && !has_detail_normals(asset);
-				if (is_grime || is_tile_map || is_flat_detail || is_body_placeholder(asset->textureTable[i]) || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				if (is_grime || is_tile_map || is_flat_detail || is_body_placeholder(asset->textureTable[i]) || is_neutral(asset, asset->textureTable[i]) || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
