@@ -152,9 +152,10 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 				{
 					const auto angle = static_cast<float>(i) * 2.0f * std::numbers::pi_v<float> / directions;
 					const vector place{origin[0] + std::cos(angle) * distance, origin[1] + std::sin(angle) * distance, origin[2]};
-					if (player_space::find_standing_floor(map, {place[0], place[1], place[2] + 1.0f}, 256.0f) && !clipmap::is_blocked(map, origin, place))
+					const auto floor = player_space::find_standing_floor(map, {place[0], place[1], place[2] + 1.0f}, 256.0f);
+					if (floor && !clipmap::is_blocked(map, origin, place))
 					{
-						return place;
+						return vector{place[0], place[1], *floor + 1.0f};
 					}
 				}
 			}
@@ -162,8 +163,9 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 			return {};
 		}
 
-		void move_out_of_walls(std::vector<entity>& spawns, const map_source& map)
+		void place_on_floor(std::vector<entity>& spawns, const map_source& map) // points of MWR hang up to 82 units high, its scripts drop them
 		{
+			auto highest = 0.0f;
 			for (auto& spawn : spawns)
 			{
 				const auto origin = spawn.get_vector("origin");
@@ -171,13 +173,20 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 				if (!place)
 				{
 					ZONETOOL_WARNING("mapents \"%s\": \"%s\" at (%s) is in solid", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data());
+					continue;
 				}
-				else if (*place != origin)
+
+				const auto moved = std::hypot(place->at(0) - origin[0], place->at(1) - origin[1]);
+				if (moved > 0.0f)
 				{
-					ZONETOOL_INFO("mapents \"%s\": \"%s\" at (%s) is moved %g units out of a wall", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data(), get_distance(*place, origin));
-					spawn.set("origin", make_text(*place));
+					ZONETOOL_INFO("mapents \"%s\": \"%s\" at (%s) is moved %g units out of a wall", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data(), moved);
 				}
+
+				highest = std::max(highest, origin[2] - place->at(2));
+				spawn.set("origin", make_text(*place));
 			}
+
+			ZONETOOL_INFO("mapents \"%s\": spawn points are set on the floor, %.0f units down at most", map.name.data(), highest);
 		}
 	}
 
@@ -206,7 +215,7 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 		log_unused(points, map.name);
 		if (map.clip_map)
 		{
-			move_out_of_walls(spawns, map);
+			place_on_floor(spawns, map);
 		}
 
 		ZONETOOL_INFO("mapents \"%s\": %zu spawn points from %zu of MWR", map.name.data(), spawns.size(), points.size());
