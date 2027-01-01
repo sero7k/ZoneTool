@@ -1214,6 +1214,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			bool place(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
+			bool place_joined(const std::string& name, const clutter::patch& patch);
 			void place_attachments(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
 			void place_group(const GfxWorld* source, const EntityList* entities, std::span<const zonetool::t9::static_model_instance* const> members);
 
@@ -1225,6 +1226,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::map<std::pair<const XModel*, std::uint32_t>, std::pair<target::XModel*, std::array<float, 6>>> models; // by model and posed group
 
 			bool place_one(const XModel* model, const StaticModelPlacement& placement, const xmodel::model_pose& pose = {}, std::uint32_t group = 0);
+			void add(target::XModel* model, const StaticModelPlacement& placement, std::span<const StaticModelPlacement> boxes, const std::array<float, 6>& bounds);
 		};
 
 		std::array<float, 6> get_model_bounds(const XModel* model, const xmodel::model_pose& pose)
@@ -1397,25 +1399,68 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return false;
 			}
 
-			auto& converted = this->geometry.smodels.emplace_back();
-			set_placement(converted.placement, placement);
-			const auto& bounds = found->second.second;
-			std::ranges::fill(converted.mins, FLT_MAX);
-			std::ranges::fill(converted.maxs, -FLT_MAX);
-			for (auto corner = 0; corner < 8; corner++)
+			this->add(found->second.first, placement, {&placement, 1}, found->second.second);
+			return true;
+		}
+
+		bool model_placer::place_joined(const std::string& name, const clutter::patch& patch)
+		{
+			StaticModelPlacement placement{};
+			placement.quat[3] = 1.0f;
+			placement.scale = 1.0f;
+			for (const auto& plant : patch.plants)
 			{
-				const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
-				float world[3]{};
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					world[axis] = converted.placement.origin[axis];
-					for (auto k = 0; k < 3; k++)
-					{
-						world[axis] += converted.placement.scale * converted.placement.axis[k][axis] * local[k];
-					}
+					placement.origin[axis] += plant.origin[axis] / static_cast<float>(patch.plants.size());
 				}
+			}
 
-				expand_bounds(converted.mins, converted.maxs, world);
+			std::vector<xmodel::model_copy> copies;
+			for (const auto& plant : patch.plants)
+			{
+				auto& copy = copies.emplace_back();
+				copy.scale = plant.scale;
+				DirectX::XMStoreFloat4(&copy.rotation, DirectX::XMQuaternionNormalize(DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(plant.quat))));
+				std::ranges::transform(plant.origin, placement.origin, copy.origin.begin(), std::minus{});
+			}
+
+			if (!xmodel::dump_joined(patch.model, name, copies))
+			{
+				return false;
+			}
+
+			auto* model = this->allocator.allocate<target::XModel>();
+			model->name = this->allocator.duplicate_string(name);
+			this->add(model, placement, patch.plants, get_model_bounds(patch.model, {}));
+			return true;
+		}
+
+		void model_placer::add(target::XModel* model, const StaticModelPlacement& placement, const std::span<const StaticModelPlacement> boxes, const std::array<float, 6>& bounds)
+		{
+			auto& converted = this->geometry.smodels.emplace_back();
+			set_placement(converted.placement, placement);
+			std::ranges::fill(converted.mins, FLT_MAX);
+			std::ranges::fill(converted.maxs, -FLT_MAX);
+			for (const auto& box : boxes)
+			{
+				target::GfxPackedPlacement placed{};
+				set_placement(placed, box);
+				for (auto corner = 0; corner < 8; corner++)
+				{
+					const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
+					float world[3]{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						world[axis] = placed.origin[axis];
+						for (auto k = 0; k < 3; k++)
+						{
+							world[axis] += placed.scale * placed.axis[k][axis] * local[k];
+						}
+					}
+
+					expand_bounds(converted.mins, converted.maxs, world);
+				}
 			}
 
 			for (auto axis = 0; axis < 3; axis++)
@@ -1425,14 +1470,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.mins);
 			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.maxs);
-			converted.model = found->second.first;
+			converted.model = model;
 			converted.flags = 4;
 			converted.umbraGateId = -1;
 			converted.smid = static_cast<target::uint>(this->geometry.smodels.size() - 1);
 			const float half[3] = {(converted.maxs[0] - converted.mins[0]) * 0.5f, (converted.maxs[1] - converted.mins[1]) * 0.5f,
 				(converted.maxs[2] - converted.mins[2]) * 0.5f};
 			converted.scaledRadius = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
-			return true;
 		}
 
 		void add_static_brushes(const GfxWorld* source, const EntityList* entities, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 brush entities, drawn as world surfaces
@@ -1688,10 +1732,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 		void add_clutter(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<clutter::play_area>& area,
 			const std::string& map_name, world_geometry& geometry, model_placer& placer)
 		{
+			const auto max_models = 0xFFFFull - 1024; // room for glass and moving brushes
+			const auto plants = clutter::build(source, regions, terrain, area, map_name);
 			auto skipped = 0u;
-			for (const auto& plant : clutter::build(source, regions, terrain, area, map_name))
+			auto patches = 0u;
+			for (const auto& patch : clutter::join(plants, max_models - std::min<std::size_t>(max_models, geometry.smodels.size())))
 			{
-				if (placer.place(plant.model, plant.placement))
+				if (patch.plants.size() > 1 ? placer.place_joined(std::format("{}_{}_patch{}", xhash_name(patch.model->name), map_name, patches++), patch) : placer.place(patch.model, patch.plants.front()))
 				{
 					geometry.smodels.back().flags |= target::STATIC_MODEL_NO_SHADOW;
 				}

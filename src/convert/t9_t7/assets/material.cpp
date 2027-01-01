@@ -2729,6 +2729,12 @@ namespace zonetool::t9::converter::t7::material
 		return has_swapped_color_and_normal(resolve(source));
 	}
 
+	bool bends_in_wind(const Material* source, const std::string_view kind)
+	{
+		const auto* asset = resolve(source);
+		return has_wind(kind, asset) && get_donor_techset(kind, asset, get_world_list(asset)).contains("/fxanim_");
+	}
+
 	bool has_unused_colors(const Material* source, const std::string_view kind) // BO3 multiplies the colour by the vertex rgb (PS_gbuffer_lit 002bc6fb)
 	{
 		const auto* asset = resolve(source);
@@ -2738,7 +2744,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const auto instance = read_material_instance(asset);
-		if (has_wind(kind, asset) && get_donor_techset(kind, asset, get_world_list(asset)).contains("/fxanim_"))
+		if (bends_in_wind(asset, kind))
 		{
 			return false; // the shader bends the vertices by it
 		}

@@ -2,6 +2,7 @@
 
 #include "../include.hpp"
 #include "clutter.hpp"
+#include "model_physics.hpp"
 #include "terrain.hpp"
 #include "xmodel.hpp"
 
@@ -360,7 +361,7 @@ namespace zonetool::t9::converter::t7::clutter
 			return plant;
 		}
 
-		class random_values // T9 ClutterPresetPack program (core_bootstrap)
+		class random_values // T9 program 41ceaf9fed819302 (core_bootstrap)
 		{
 		public:
 			random_values(const std::uint32_t column, const std::uint32_t row, const std::uint32_t point, const float patch_size)
@@ -406,6 +407,46 @@ namespace zonetool::t9::converter::t7::clutter
 			return DirectX::XMQuaternionMultiply(DirectX::XMQuaternionMultiply(roll, pitch), yaw);
 		}
 
+		DirectX::XMVECTOR get_shortest_turn(const DirectX::FXMVECTOR from, const DirectX::FXMVECTOR to)
+		{
+			const auto cosine = DirectX::XMVectorGetX(DirectX::XMVector3Dot(from, to));
+			if (cosine > 0.999f)
+			{
+				return DirectX::XMQuaternionIdentity();
+			}
+
+			if (cosine < -0.999f)
+			{
+				const auto x = DirectX::XMVectorGetX(from), y = DirectX::XMVectorGetY(from), z = DirectX::XMVectorGetZ(from);
+				return DirectX::XMVector3Normalize(y * y + z * z < 0.001f ? DirectX::XMVectorSet(z, 0.0f, -x, 0.0f) : DirectX::XMVectorSet(0.0f, -z, y, 0.0f));
+			}
+
+			return DirectX::XMQuaternionNormalize(DirectX::XMVectorSetW(DirectX::XMVector3Cross(from, to), 1.0f + cosine));
+		}
+
+		DirectX::XMVECTOR align(const std::uint32_t flags, const DirectX::FXMVECTOR turn, const DirectX::FXMVECTOR normal)
+		{
+			const auto up = (flags & GFX_CLUTTER_PRESET_ALIGN_UP) != 0;
+			const auto forward = (flags & GFX_CLUTTER_PRESET_ALIGN_FORWARD) != 0;
+			const auto turned = (flags & GFX_CLUTTER_PRESET_ALIGN_TURNED) != 0;
+			if (!up && !forward)
+			{
+				return turn;
+			}
+
+			const auto x = DirectX::XMVectorGetX(normal), y = DirectX::XMVectorGetY(normal), z = DirectX::XMVectorGetZ(normal);
+			const auto slope = DirectX::XMVectorSet(z * x, z * y, -x * x - y * y, 0.0f);
+			const auto down = DirectX::XMVectorGetX(DirectX::XMVector3LengthSq(slope)) < 0.001f ? DirectX::g_XMIdentityR0.v : DirectX::XMVector3Normalize(slope);
+			if (up && forward)
+			{
+				const auto basis = DirectX::XMQuaternionRotationMatrix({down, DirectX::XMVector3Cross(normal, down), normal, DirectX::g_XMIdentityR3});
+				return turned ? basis : DirectX::XMQuaternionMultiply(turn, basis);
+			}
+
+			const auto axis = up ? DirectX::g_XMIdentityR2.v : DirectX::g_XMIdentityR0.v;
+			return DirectX::XMQuaternionMultiply(turn, get_shortest_turn(turned ? DirectX::XMVector3Rotate(axis, turn) : axis, up ? normal : down));
+		}
+
 		instance make_grown(const XModel* model, const GfxWorldImageEntry& grid, const height_map& heights, const GfxWorldClutterPreset& preset, const float u, const float v, random_values& random)
 		{
 			instance plant{model};
@@ -415,20 +456,11 @@ namespace zonetool::t9::converter::t7::clutter
 			plant.placement.scale = random.get(preset.scaleMin, preset.scaleMax);
 			const auto turn = get_turn(preset, random);
 			origin[2] = grid.matrix[3][2] + heights.get(origin[0], origin[1]) + random.get(preset.heightMin, preset.heightMax);
-			auto* quat = reinterpret_cast<DirectX::XMFLOAT4*>(plant.placement.quat);
-			if (!(preset.flags & GFX_CLUTTER_PRESET_ALIGN_UP))
-			{
-				DirectX::XMStoreFloat4(quat, turn);
-				return plant;
-			}
-
 			const auto step = static_cast<float>(grid.unitsPerTexel);
 			const auto slope_x = (heights.get(origin[0] + step, origin[1]) - heights.get(origin[0] - step, origin[1])) / (2.0f * step);
 			const auto slope_y = (heights.get(origin[0], origin[1] + step) - heights.get(origin[0], origin[1] - step)) / (2.0f * step);
 			const auto normal = DirectX::XMVector3Normalize(DirectX::XMVectorSet(-slope_x, -slope_y, 1.0f, 0.0f));
-			const auto up = preset.flags & GFX_CLUTTER_PRESET_ALIGN_TURNED ? DirectX::XMVector3Rotate(DirectX::g_XMIdentityR2, turn) : DirectX::g_XMIdentityR2.v;
-			const auto tilt = DirectX::XMQuaternionNormalize(DirectX::XMVectorSetW(DirectX::XMVector3Cross(up, normal), 1.0f + DirectX::XMVectorGetX(DirectX::XMVector3Dot(up, normal))));
-			DirectX::XMStoreFloat4(quat, DirectX::XMQuaternionMultiply(turn, tilt));
+			DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(plant.placement.quat), align(preset.flags, turn, normal));
 			return plant;
 		}
 
@@ -448,11 +480,6 @@ namespace zonetool::t9::converter::t7::clutter
 			}
 
 			const auto& preset = reinterpret_cast<const GfxWorldClutterPreset*>(presets->data)[grid.preset];
-			if (preset.flags & GFX_CLUTTER_PRESET_ALIGN_FORWARD) // TODO: no map with it is known
-			{
-				ZONETOOL_WARNING("clutter: the plants of xmodel \"%s\" do not face down the slope", xhash_name(model->name).data());
-			}
-
 			const auto* point = reinterpret_cast<const float(*)[2]>(points->data) + grid.firstPoint;
 			const auto* mask = reinterpret_cast<const std::uint32_t*>(masks->data) + grid.firstMask;
 			for (auto patch = 0u; patch < patch_count; patch++)
@@ -566,5 +593,117 @@ namespace zonetool::t9::converter::t7::clutter
 
 		ZONETOOL_INFO("clutter \"%s\": %zu plants from %llu groups, %u are too far away to be seen, %u grass plants stand on layers without grass", map_name.data(), plants.size(), data->instances.count, hidden, off_grass);
 		return plants;
+	}
+
+	std::vector<patch> join(const std::span<const instance> plants, const std::size_t max_models)
+	{
+		const auto cell_size = 256.0f;
+		const auto max_vertices = 60000ull; // of one patch
+		struct joined_model
+		{
+			const XModel* model;
+			std::size_t vertices;
+			std::vector<const instance*> plants;
+			std::vector<patch> patches;
+
+			double get_cost() const // vertices for each model less
+			{
+				return static_cast<double>(this->vertices * this->plants.size()) / static_cast<double>(this->plants.size() - this->patches.size());
+			}
+		};
+
+		std::vector<joined_model> models;
+		std::unordered_map<const XModel*, std::size_t> known;
+		for (const auto& plant : plants)
+		{
+			const auto [found, added] = known.try_emplace(plant.model, models.size());
+			if (added)
+			{
+				models.push_back({plant.model});
+			}
+
+			models[found->second].plants.push_back(&plant);
+		}
+
+		auto count = plants.size();
+		if (count > max_models)
+		{
+			for (auto& model : models)
+			{
+				if (model_physics::stops_bullets(model.model) || !xmodel::find_attachments(model.model).empty())
+				{
+					continue;
+				}
+
+				for (const auto& surface : xmodel::read_surfaces(model.model, false))
+				{
+					model.vertices += surface.vertices.size();
+				}
+
+				const auto max_plants = std::max<std::size_t>(max_vertices / std::max<std::size_t>(model.vertices, 1), 1);
+				std::map<std::pair<int, int>, std::size_t> cells;
+				for (const auto* plant : model.plants)
+				{
+					const auto* origin = plant->placement.origin;
+					const std::pair cell{static_cast<int>(std::floor(origin[0] / cell_size)), static_cast<int>(std::floor(origin[1] / cell_size))};
+					const auto [found, added] = cells.try_emplace(cell, model.patches.size());
+					if (added || model.patches[found->second].plants.size() >= max_plants)
+					{
+						found->second = model.patches.size();
+						model.patches.push_back({model.model});
+					}
+
+					model.patches[found->second].plants.push_back(plant->placement);
+				}
+			}
+		}
+
+		std::vector<joined_model*> order;
+		for (auto& model : models)
+		{
+			if (!model.patches.empty() && model.patches.size() < model.plants.size())
+			{
+				order.push_back(&model);
+			}
+		}
+
+		std::ranges::stable_sort(order, {}, &joined_model::get_cost);
+		auto joined = 0ull;
+		auto patch_count = 0ull;
+		auto vertices = 0ull;
+		for (auto* model : order)
+		{
+			if (count <= max_models)
+			{
+				model->patches.clear();
+				continue;
+			}
+
+			count -= model->plants.size() - model->patches.size();
+			ZONETOOL_INFO("clutter: %zu plants of xmodel \"%s\" are joined to %zu models, %zu vertices each", model->plants.size(), xhash_name(model->model->name).data(), model->patches.size(), model->vertices);
+			joined += model->plants.size();
+			patch_count += model->patches.size();
+			vertices += model->vertices * model->plants.size();
+		}
+
+		std::vector<patch> result;
+		for (auto& model : models)
+		{
+			if (model.patches.empty())
+			{
+				std::ranges::transform(model.plants, std::back_inserter(result), [&](const instance* plant) { return patch{model.model, {plant->placement}}; });
+			}
+			else
+			{
+				std::ranges::move(model.patches, std::back_inserter(result));
+			}
+		}
+
+		if (joined)
+		{
+			ZONETOOL_INFO("clutter: %llu of %zu plants are joined to %llu models with %llu vertices, BO3 has 16 bit model indices", joined, plants.size(), patch_count, vertices);
+		}
+
+		return result;
 	}
 }
