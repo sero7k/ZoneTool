@@ -23,13 +23,14 @@ namespace zonetool::h1::converter::t7::clip_source
 		std::optional<float> trace(const geometry::vec3& start, const geometry::vec3& end) const; // fraction of the way
 
 	private:
-		struct solid
+		struct cell
 		{
-			std::vector<plane> planes;
-			geometry::box bounds;
+			std::vector<std::uint32_t> solids;
+			std::vector<std::uint32_t> triangles;
 		};
 
-		std::vector<solid> solids_;
+		std::vector<std::vector<plane>> solids_;
 		std::vector<geometry::triangle> triangles_;
+		std::map<std::pair<int, int>, cell> cells_; // columns
 	};
 }
