@@ -84,10 +84,11 @@ namespace zonetool::h1::converter::t7::xmodel_collision
 			return;
 		}
 
+		const auto* drawn = xmodel::find_surfaces(lod);
 		std::vector<target::XModelCollSurf> surfaces;
-		for (auto i = 0u; i < source->numCollSurfs; i++)
+		for (auto i = 0u; drawn && i < source->numCollSurfs; i++)
 		{
-			const auto triangles = read_triangles(lod.modelSurfs->surfs[i]);
+			const auto triangles = read_triangles(drawn[i]);
 			if (surface_flags::convert_contents(static_cast<std::uint32_t>(source->collSurfs[i].contents)) && !triangles.empty())
 			{
 				surfaces.push_back(make_trace_surface(source->collSurfs[i], triangles, allocator));

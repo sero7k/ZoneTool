@@ -100,9 +100,15 @@ namespace zonetool::h1::converter::t7::xmodel
 			result.mesh->name = allocator.duplicate_string(name);
 			result.mesh->shared = allocator.allocate<target::XSurfaceShared>();
 			result.mesh->partBits[0] = static_cast<int>(0x80000000);
-			for (auto i = 0u; lod.modelSurfs && i < lod.numsurfs; i++)
+			const auto* surfaces = find_surfaces(lod);
+			if (!surfaces)
 			{
-				const auto& surface = lod.modelSurfs->surfs[i];
+				ZONETOOL_WARNING("XModel \"%s\": the mesh \"%s\" is not in the loaded zones", asset->name, lod.modelSurfs ? lod.modelSurfs->name : "");
+			}
+
+			for (auto i = 0u; surfaces && i < lod.numsurfs; i++)
+			{
+				const auto& surface = surfaces[i];
 				const auto* material = asset->materialHandles[lod.surfIndex + i];
 				if (surface.triCount && material && material::get_world_list(material) != material::world_list::hidden)
 				{
@@ -297,6 +303,17 @@ namespace zonetool::h1::converter::t7::xmodel
 		}
 
 		return vertices;
+	}
+
+	const XSurface* find_surfaces(const XModelLodInfo& lod)
+	{
+		const auto* mesh = lod.modelSurfs;
+		if (mesh && !mesh->surfs && mesh->name)
+		{
+			mesh = static_cast<const XModelSurfs*>(db_find_asset(ASSET_TYPE_XMODEL_SURFS, mesh->name + (mesh->name[0] == ',' ? 1 : 0)));
+		}
+
+		return mesh && mesh->numsurfs >= lod.numsurfs ? mesh->surfs : nullptr;
 	}
 
 	const XModel* find_loaded(const XModel* asset)
