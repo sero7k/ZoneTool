@@ -37,11 +37,68 @@ namespace zonetool::h1::converter::t7::gfxworld
 			world_list list;
 		};
 
+		geometry::box get_view_volume(const GfxWorld* source) // the cells of the play area, MWR has one more for the vista
+		{
+			std::vector<geometry::box> cells;
+			std::ranges::transform(std::span(source->cells, source->dpvsPlanes.cellCount), std::back_inserter(cells), [](const GfxCell& cell) { return geometry::to_box(cell.bounds); });
+			if (cells.size() > 1)
+			{
+				cells.erase(std::ranges::max_element(cells, {}, [](const geometry::box& cell) { return geometry::length(geometry::subtract(cell.max, cell.min)); }));
+			}
+
+			geometry::box volume;
+			std::ranges::for_each(cells, [&](const geometry::box& cell) { volume.include(cell); });
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				volume.min[axis] -= axis == 2 ? 256.0f : streak_camera_range;
+				volume.max[axis] += streak_camera_range;
+			}
+
+			return volume;
+		}
+
+		struct hidden_material
+		{
+			double near_area; // inside the cells of the map
+			double area;
+			std::uint32_t surface_count;
+		};
+
 		struct lost_surfaces
 		{
 			std::uint32_t hidden;
 			std::uint32_t invalid;
+			std::map<std::string, hidden_material> materials;
 		};
+
+		void add_hidden(const GfxWorld* source, const std::uint32_t index, const geometry::box& cells, lost_surfaces& lost)
+		{
+			const auto& surface = source->dpvs.surfaces[index];
+			auto& entry = lost.materials[surface.material && surface.material->name ? surface.material->name : "none"];
+			entry.surface_count++;
+			lost.hidden++;
+			const auto* vertices = source->draw.vd.vertices + surface.tris.firstVertex;
+			const auto* indices = source->draw.indices + surface.tris.baseIndex;
+			for (auto i = 0u; i < surface.tris.triCount; i++)
+			{
+				std::array<vec3, 3> corners;
+				std::ranges::transform(std::span(indices + i * 3, 3), corners.begin(), [vertices](const std::uint16_t vertex) { return geometry::to_vec3(vertices[vertex].xyz); });
+				const auto area = geometry::triangle_area(corners[0], corners[1], corners[2]);
+				const auto is_near = std::ranges::all_of(std::array{0, 1, 2}, [&](const int axis) { return corners[0][axis] >= cells.min[axis] && corners[0][axis] <= cells.max[axis]; });
+				entry.area += area;
+				entry.near_area += is_near ? area : 0.0;
+			}
+		}
+
+		void log_hidden(const lost_surfaces& lost)
+		{
+			std::vector<std::pair<std::string, hidden_material>> sorted(lost.materials.begin(), lost.materials.end());
+			std::ranges::stable_sort(sorted, std::ranges::greater(), [](const auto& entry) { return std::pair(entry.second.near_area, entry.second.area); });
+			for (const auto& [name, entry] : sorted | std::views::take(40))
+			{
+				ZONETOOL_WARNING("hidden: %.0f square units in the map, %.0f in all, %u surfaces, material \"%s\"", entry.near_area, entry.area, entry.surface_count, name.data());
+			}
+		}
 
 		std::uint8_t get_surface_flags(const world_list list) // stock
 		{
@@ -280,7 +337,16 @@ namespace zonetool::h1::converter::t7::gfxworld
 				listed.push_back({i, get_list(source, i)});
 			}
 
-			lost.hidden += static_cast<std::uint32_t>(std::erase_if(listed, [](const listed_surface& surface) { return surface.list == world_list::hidden; }));
+			const auto cells = get_view_volume(source);
+			std::erase_if(listed, [&](const listed_surface& surface)
+			{
+				if (surface.list == world_list::hidden)
+				{
+					add_hidden(source, surface.index, cells, lost);
+				}
+
+				return surface.list == world_list::hidden;
+			});
 			std::ranges::stable_sort(listed, {}, [](const listed_surface& surface) { return std::pair(get_list_order(surface.list), surface.list == world_list::water); });
 			for (const auto& [index, list] : listed)
 			{
@@ -374,26 +440,6 @@ namespace zonetool::h1::converter::t7::gfxworld
 
 			ZONETOOL_INFO("gfxworld: %zu of %u static models of %zu xmodels", geometry.static_models.size(), source->dpvs.smodelCount, models.size());
 		}
-
-		geometry::box get_view_volume(const GfxWorld* source) // the cells of the play area, MWR has one more for the vista
-		{
-			std::vector<geometry::box> cells;
-			std::ranges::transform(std::span(source->cells, source->dpvsPlanes.cellCount), std::back_inserter(cells), [](const GfxCell& cell) { return geometry::to_box(cell.bounds); });
-			if (cells.size() > 1)
-			{
-				cells.erase(std::ranges::max_element(cells, {}, [](const geometry::box& cell) { return geometry::length(geometry::subtract(cell.max, cell.min)); }));
-			}
-
-			geometry::box volume;
-			std::ranges::for_each(cells, [&](const geometry::box& cell) { volume.include(cell); });
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				volume.min[axis] -= axis == 2 ? 256.0f : streak_camera_range;
-				volume.max[axis] += streak_camera_range;
-			}
-
-			return volume;
-		}
 	}
 
 	void dump(const map_source& map, const std::uint32_t light_count)
@@ -422,6 +468,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		if (lost.hidden || lost.invalid)
 		{
 			ZONETOOL_WARNING("gfxworld \"%s\": %u surfaces are hidden, %u are out of bounds", world->name, lost.hidden, lost.invalid);
+			log_hidden(lost);
 		}
 
 		write_asset(target::ASSET_TYPE_GFXWORLD, world, world->name);

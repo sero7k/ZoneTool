@@ -102,6 +102,12 @@ namespace zonetool::h1::converter::t7::techset
 			technique->stateMap = state;
 		}
 
+		bool is_reflection_constant(const std::uint32_t index)
+		{
+			return index == CONST_SRC_CODE_RENDER_TARGET_SIZE || index == CONST_SRC_CODE_PREV_EYEPOSITION_TRANSFORM || index == CONST_SRC_CODE_SCREEN_SPACE_REFLECTION_PARAMETERS
+				|| (index >= CONST_SRC_CODE_SSR_PREV_FRAME_VIEWPROJECTION_MATRIX_R0 && index <= CONST_SRC_CODE_SSR_PREV_FRAME_VIEWPROJECTION_MATRIX_R3);
+		}
+
 		shader::surface_program read_surface(const Material* material, const MaterialPass& pass, const shader::surface_blend blend)
 		{
 			const auto& definition = pass.pixelShader->prog.loadDef;
@@ -153,6 +159,14 @@ namespace zonetool::h1::converter::t7::techset
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(0.0f, 0.0f, 0.0f, 0.0f));
 				}
 				else if (arg.type == MTL_ARG_CODE_CONST && arg.u.codeConst.index == CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE)
+				{
+					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(1.0f, 1.0f, 1.0f, 1.0f));
+				}
+				else if (arg.type == MTL_ARG_CODE_CONST && arg.u.codeConst.index == CONST_SRC_CODE_TESSELLATION_PARMS) // TODO: height maps, w scales the parallax step
+				{
+					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(0.0f, 0.0f, 0.0f, 0.0f));
+				}
+				else if (arg.type == MTL_ARG_CODE_CONST && is_reflection_constant(arg.u.codeConst.index)) // the reflection picture is black, any value will do
 				{
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(1.0f, 1.0f, 1.0f, 1.0f));
 				}
@@ -262,7 +276,8 @@ namespace zonetool::h1::converter::t7::techset
 			}
 
 			const auto& pass = technique->passArray[0];
-			const auto surface = read_surface(material, pass, blend);
+			auto surface = read_surface(material, pass, blend);
+			surface.layer_count = layers ? layers->uv_count : 0;
 			const auto vertex_layers = layers ? std::optional(shader::vertex_layers{layers->uv_count, layers->turn_count, layers->has_weights, layers->get_texel_count(), layer_data::picture_width}) : std::nullopt;
 			auto& allocator = stored.allocator;
 			converted_techset result{name, shell};

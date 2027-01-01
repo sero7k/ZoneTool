@@ -196,6 +196,8 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t bitangent;
 			std::uint32_t color;
 			std::uint32_t face;
+			bool is_displaced;
+			bool has_one_layer;
 		};
 
 		const dxbc::signature_element& find_output_element(shader_object& vertex, const std::string& name, const std::uint32_t index)
@@ -222,6 +224,12 @@ namespace zonetool::h1::converter::t7::shader
 			if (const auto layer = vertex.layer_outputs.find({element.name, element.semantic_index}); layer != vertex.layer_outputs.end())
 			{
 				a.mov(value.xyzw(), asm_::v(layer->second).xyzw());
+				if (inputs.is_displaced && vertex.layer_outputs.contains({"TEXCOORD", 6}) && element.semantic_index == 6 && inputs.has_one_layer) // weights before the uv, as the domain shader packs them
+				{
+					a.mov(value.zw(), asm_::v(layer->second).select("xxxy"));
+					a.mov(value.xy(), asm_::v(inputs.color).select("xyxx"));
+				}
+
 				return;
 			}
 
@@ -257,6 +265,15 @@ namespace zonetool::h1::converter::t7::shader
 			else if (is_texcoord && (element.semantic_index == 16 || element.semantic_index == 25)) // fog
 			{
 				a.mov(value.xyzw(), asm_::l(1.0f, 1.0f, 1.0f, 1.0f));
+			}
+			else if (is_texcoord && element.semantic_index == 24) // to the eye, height
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+				a.mul(value.xyz(), asm_::r(inputs.normal).xyzx(), asm_::l(100.0f, 100.0f, 100.0f, 0.0f));
+			}
+			else if (is_texcoord && (element.semantic_index == 18 || element.semantic_index == 19 || element.semantic_index == 22)) // steps along the height
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			}
 			else if (is_texcoord && (element.semantic_index == 17 || element.semantic_index == 26))
 			{
@@ -612,7 +629,8 @@ namespace zonetool::h1::converter::t7::shader
 
 		const auto base = dxbc::add_temps(instructions, 0);
 		const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
-		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, face};
+		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, face,
+			dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1};
 		const auto scratch = base + 2;
 		const auto values = base + 6;
 		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;

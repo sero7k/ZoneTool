@@ -30,6 +30,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::map<std::pair<std::uint32_t, std::uint32_t>, dxbc::literal_row> code_constants; // buffer and row
 		std::uint32_t material_buffer;
 		surface_blend blend;
+		std::uint32_t layer_count; // above the first
 	};
 
 	struct vertex_color
