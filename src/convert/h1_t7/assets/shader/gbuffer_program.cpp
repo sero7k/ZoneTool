@@ -574,6 +574,9 @@ namespace zonetool::h1::converter::t7::shader
 		{
 			ground[0].operands[0] = asm_::r(emission).yw().mask();
 			ground[0].operands[1] = asm_::r(emission).xyzw().swz();
+			auto& names = ground[0].operands[2].components.names;
+			names[1] = 2; // gloss to y, axis to w, each shell has its own order
+			names[3] = 3;
 			code.push_back(ground[0]);
 		}
 
