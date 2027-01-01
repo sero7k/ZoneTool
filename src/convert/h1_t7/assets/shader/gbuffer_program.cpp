@@ -77,7 +77,8 @@ namespace zonetool::h1::converter::t7::shader
 			case light_texture::lightmap: return {setup.diffuse * 0.5f, setup.diffuse * 0.5f, setup.diffuse * 0.5f, 0.0f};
 			case light_texture::light_grid: return {setup.diffuse, setup.diffuse, setup.diffuse, 1.0f};
 			case light_texture::probe: return {setup.probe, setup.probe, setup.probe, 1.0f};
-			default: return {1.0f, 0.0f, 0.0f, 0.0f};
+			case light_texture::fresnel_table: return {1.0f, 0.0f, 0.0f, 0.0f};
+			default: return {};
 			}
 		}
 
@@ -179,6 +180,7 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t tangent;
 			std::uint32_t bitangent;
 			std::uint32_t color;
+			std::uint32_t face;
 		};
 
 		std::uint32_t find_output(shader_object& vertex, const std::string& name, const std::uint32_t index)
@@ -232,7 +234,15 @@ namespace zonetool::h1::converter::t7::shader
 			{
 				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			}
-			else if (element.rw_mask)
+			else if (element.name == "SV_POSITION")
+			{
+				a.mov(value.xyzw(), asm_::v(0).xyzw());
+			}
+			else if (element.name == "SV_IsFrontFace")
+			{
+				a.mov(value.xyzw(), asm_::v(inputs.face).select("xxxx"));
+			}
+			else
 			{
 				throw std::runtime_error(std::format("no BO3 value for the surface input {}{}", element.name, element.semantic_index));
 			}
@@ -392,9 +402,15 @@ namespace zonetool::h1::converter::t7::shader
 		std::erase_if(signature, [&](const auto& element) { return element.name == "SV_IsFrontFace"; });
 		std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV; });
 		pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
+		const auto reads_face = dxbc::has_signature_element(source, alys::shader::chunk_isgn, "SV_IsFrontFace", 0);
+		if (reads_face)
+		{
+			pixel.add_input("SV_IsFrontFace", 0, "x", color + 1, alys::shader::FFACE, alys::shader::format_uint, "x");
+			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_input_ps_sgv(asm_::v(color + 1).x(), asm_::custom(asm_::is_front_face), asm_::constant); }));
+		}
 
 		const auto base = dxbc::add_temps(instructions, 0);
-		surface_inputs inputs{find_output(vertex, "TEXCOORD", 0), base, base + 1, find_output(vertex, "TEXCOORD", 3), color};
+		surface_inputs inputs{find_output(vertex, "TEXCOORD", 0), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, color + 1};
 		const auto scratch = base + 2;
 		const auto values = base + 6;
 		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;

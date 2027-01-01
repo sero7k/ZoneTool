@@ -10,6 +10,7 @@ namespace zonetool::h1::converter::t7::shader
 		light_grid,
 		probe,
 		fresnel_table,
+		screen_reflection,
 	};
 
 	struct surface_program // a lit MWR pixel shader without a primary light
