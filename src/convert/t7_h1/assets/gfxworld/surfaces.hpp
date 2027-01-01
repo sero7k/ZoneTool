@@ -18,6 +18,12 @@ namespace zonetool::t7::converter::h1::gfxworld
 	};
 	static_assert(sizeof(world_vertex_attributes) == 20);
 
+	struct box
+	{
+		std::array<float, 3> mins;
+		std::array<float, 3> maxs;
+	};
+
 	bool casts_shadow(const Material* material);
 	void add_surfaces(world_build& build);
 	void add_volume_decals(world_build& build);

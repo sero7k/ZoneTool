@@ -14,6 +14,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 	{
 		namespace bake = zonetool::t7::converter::iw7::world_material::bake;
 		namespace volume_decals = zonetool::t7::converter::iw7::volume_decals;
+		namespace world_material = zonetool::t7::converter::iw7::world_material;
 
 		constexpr auto decal_cell_size = 1024.0f;
 
@@ -168,6 +169,41 @@ namespace zonetool::t7::converter::h1::gfxworld
 			}
 
 			return result == std::numeric_limits<unsigned int>::max() ? min_streamed_size : result;
+		}
+
+		box get_box(const world_surface& surface)
+		{
+			const auto bounds = get_bounds(surface);
+			box result{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				result.mins[axis] = bounds.midPoint[axis] - bounds.halfSize[axis];
+				result.maxs[axis] = bounds.midPoint[axis] + bounds.halfSize[axis];
+			}
+
+			return result;
+		}
+
+		box unite(const box& a, const box& b)
+		{
+			box result{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				result.mins[axis] = std::min(a.mins[axis], b.mins[axis]);
+				result.maxs[axis] = std::max(a.maxs[axis], b.maxs[axis]);
+			}
+
+			return result;
+		}
+
+		float get_size(const box& bounds)
+		{
+			return std::max({bounds.maxs[0] - bounds.mins[0], bounds.maxs[1] - bounds.mins[1], bounds.maxs[2] - bounds.mins[2]});
+		}
+
+		bool intersects(const box& a, const box& b)
+		{
+			return a.mins[0] <= b.maxs[0] && b.mins[0] <= a.maxs[0] && a.mins[1] <= b.maxs[1] && b.mins[1] <= a.maxs[1] && a.mins[2] <= b.maxs[2] && b.mins[2] <= a.maxs[2];
 		}
 	}
 
@@ -381,49 +417,61 @@ namespace zonetool::t7::converter::h1::gfxworld
 	void merge_surfaces(world_build& build)
 	{
 		constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
-		constexpr auto cell_size = 1024.0f;
+		constexpr auto max_size = 1024.0f;
 		using cell = std::array<int, 3>;
 		using surface_key = std::tuple<std::string, const Material*, std::uint8_t, bool, bool, bool, unsigned char, unsigned char, bool, std::vector<std::uint16_t>, cell>;
-		std::map<surface_key, std::size_t> targets;
+		std::map<surface_key, std::vector<std::size_t>> targets;
+		std::map<std::pair<std::string, unsigned char>, std::vector<std::size_t>> draws; // in draw order
 		std::vector<world_surface> result;
+		std::vector<box> boxes;
 		result.reserve(build.surfaces.size());
 		for (auto& surface : build.surfaces)
 		{
-			const auto bounds = get_bounds(surface);
-			if (surface.brush_model || surface.is_sky || std::ranges::max(bounds.halfSize) * 2.0f > cell_size)
+			const auto bounds = get_box(surface);
+			auto& drawn = draws[{surface.material, surface.reflection_probe}];
+			const auto can_join = !surface.brush_model && !surface.is_sky && get_size(bounds) <= max_size;
+			std::vector<std::size_t>* candidates = nullptr;
+			if (can_join)
 			{
-				result.push_back(std::move(surface));
-				continue;
-			}
-
-			auto lights = surface.lights;
-			std::ranges::sort(lights);
-			cell position{};
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				position[axis] = static_cast<int>(std::floor(bounds.midPoint[axis] / cell_size));
-			}
-
-			const surface_key key{surface.material, surface.source_material, surface.decal_layer, surface.is_projected, surface.casts_sun_shadow, surface.transmits_light,
-				surface.lightmap, surface.reflection_probe, surface.sees_sun, std::move(lights), position};
-			const auto [entry, is_new] = targets.try_emplace(key, result.size());
-			if (!is_new)
-			{
-				auto& merged = result[entry->second];
-				if (merged.vertices.size() + surface.vertices.size() <= limit && (merged.indices.size() + surface.indices.size()) / 3 <= limit)
+				auto lights = surface.lights;
+				std::ranges::sort(lights);
+				cell position{};
+				for (auto axis = 0; axis < 3; axis++)
 				{
+					position[axis] = static_cast<int>(std::floor((bounds.mins[axis] + bounds.maxs[axis]) * 0.5f / max_size));
+				}
+
+				candidates = &targets[{surface.material, surface.source_material, surface.decal_layer, surface.is_projected, surface.casts_sun_shadow,
+					surface.transmits_light, surface.lightmap, surface.reflection_probe, surface.sees_sun, std::move(lights), position}];
+				const auto is_ordered = !surface.source_material || !world_material::receives_decals(surface.source_material);
+				const auto entry = std::ranges::find_if(*candidates, [&](const std::size_t index)
+				{
+					const auto& merged = result[index];
+					return merged.vertices.size() + surface.vertices.size() <= limit && (merged.indices.size() + surface.indices.size()) / 3 <= limit
+						&& get_size(unite(boxes[index], bounds)) <= max_size && (!is_ordered || std::ranges::none_of(drawn, [&](const std::size_t other)
+						{
+							return other > index && intersects(boxes[other], bounds);
+						}));
+				});
+
+				if (entry != candidates->end())
+				{
+					auto& merged = result[*entry];
 					const auto offset = merged.vertices.size();
 					merged.vertices.insert(merged.vertices.end(), surface.vertices.begin(), surface.vertices.end());
 					std::ranges::transform(surface.indices, std::back_inserter(merged.indices), [&](const unsigned short index)
 					{
 						return static_cast<unsigned short>(index + offset);
 					});
+					boxes[*entry] = unite(boxes[*entry], bounds);
 					continue;
 				}
 
-				entry->second = result.size();
+				candidates->push_back(result.size());
 			}
 
+			drawn.push_back(result.size());
+			boxes.push_back(bounds);
 			result.push_back(std::move(surface));
 		}
 
