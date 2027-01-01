@@ -1,9 +1,304 @@
 #include <std_include.hpp>
 #include "mapents.hpp"
+#include "mapents/game_modes.hpp"
+#include "mapents/spawns.hpp"
 
 namespace zonetool::h1::converter::t7::mapents
 {
-	void dump(const map_source&)
+	namespace
 	{
+		namespace target = zonetool::t7;
+
+		entity make_worldspawn(const std::string& map_name) // keys of stock maps (mp_freerun_01)
+		{
+			return
+			{
+				{"classname", "worldspawn"},
+				{"gravity", "800"},
+				{"northyaw", "0"},
+				{"skyboxmodel", "skybox_" + map_name},
+				{"lutmaterial", "luts_" + map_name},
+				{"sky_intensity_factor0", "1"},
+				{"sky_intensity_factor1", "1"},
+				{"numSpotShadowSlices", "64"},
+				{"numOmniShadowSlices", "24"},
+				{"lightingquality", "1024"},
+				{"samplescale", "1"},
+				{"lodbias", "detail"},
+			};
+		}
+
+		std::set<std::string> find_helicopter_nodes(const std::vector<entity>& entities)
+		{
+			std::set<std::string> names;
+			for (auto count = std::numeric_limits<std::size_t>::max(); count != names.size();)
+			{
+				count = names.size();
+				for (const auto& node : entities)
+				{
+					const auto& name = node.get("targetname");
+					if (node.is("classname", "script_struct") && (name.starts_with("heli_") || names.contains(name)))
+					{
+						names.insert(name);
+						if (const auto& next = node.get("target"); !next.empty())
+						{
+							names.insert(next);
+						}
+					}
+				}
+			}
+
+			return names;
+		}
+
+		const char* get_loss_reason(const entity& source) // null: not known
+		{
+			const auto& classname = source.get("classname");
+			const auto& targetname = source.get("targetname");
+			const auto& modes = source.get("script_gameobjectname");
+			if (classname.starts_with("node_") || (classname == "script_struct" && targetname.starts_with("pf")))
+			{
+				return "path nodes, part of the navmesh";
+			}
+
+			if (classname.starts_with("weapon_"))
+			{
+				return "weapons of Old School";
+			}
+
+			if (targetname == "delete_on_load" || classname == "info_player_start")
+			{
+				return "not in a running match of MWR";
+			}
+
+			if (source.is("script_noteworthy", "patchclip") || targetname.starts_with("smoke_grenade_sight_clip"))
+			{
+				return "clips under the map that MWR scripts copy";
+			}
+
+			if (modes == "hp" && classname == "script_brushmodel")
+			{
+				return "painted edges of hardpoint zones, BO3 draws its own";
+			}
+
+			if (modes == "sab" || modes == "hq" || targetname == "radiotrigger" || targetname.starts_with("ball_") || (targetname == "exploder" && modes.empty()))
+			{
+				return "modes that are not converted";
+			}
+
+			if (!source.get("script_audio_zones").empty() || (classname == "script_origin" && targetname.starts_with("pf")))
+			{
+				return "sound zones";
+			}
+
+			return nullptr;
+		}
+
+		std::optional<entity> convert_entity(const entity& source, const std::set<std::string>& helicopter_nodes)
+		{
+			const auto& classname = source.get("classname");
+			const auto& targetname = source.get("targetname");
+			if (classname == "mp_global_intermission" || targetname == "minimap_corner")
+			{
+				return game_modes::copy_keys(source, {"classname", "targetname", "origin", "angles"});
+			}
+
+			if (classname == "trigger_hurt")
+			{
+				return game_modes::convert_trigger(source);
+			}
+
+			if (targetname == "out_of_bounds" || targetname == "out_of_bounds_at_rest") // returns bombs and flags (istouchingbadtrigger)
+			{
+				auto trigger = game_modes::convert_trigger(source);
+				trigger.set("targetname", "minefield"); // should_be_reset in gameobjects_shared.gsc
+				return trigger;
+			}
+
+			if (classname == "script_struct" && helicopter_nodes.contains(targetname))
+			{
+				auto node = game_modes::copy_keys(source, {"targetname", "target", "origin", "angles", "script_airspeed", "script_accel", "script_delay", "script_noteworthy"});
+				node.set("classname", "script_origin"); // _helicopter.gsc reads entities
+				return node;
+			}
+
+			if (classname == "script_model" && targetname.empty() && source.get("script_gameobjectname").empty())
+			{
+				return game_modes::convert_model(source);
+			}
+
+			return {};
+		}
+
+		void order_minimap_corners(std::vector<entity>& entities) // _airsupport.gsc reads the low corner first
+		{
+			std::vector<entity*> corners;
+			for (auto& candidate : entities)
+			{
+				if (candidate.is("targetname", "minimap_corner"))
+				{
+					corners.push_back(&candidate);
+				}
+			}
+
+			if (corners.size() != 2)
+			{
+				return;
+			}
+
+			auto low = corners[0]->get_vector("origin");
+			auto high = corners[1]->get_vector("origin");
+			for (auto axis = 0; axis < 2; axis++)
+			{
+				if (low[axis] > high[axis])
+				{
+					std::swap(low[axis], high[axis]);
+				}
+			}
+
+			corners[0]->set("origin", make_text(low));
+			corners[1]->set("origin", make_text(high));
+		}
+
+		class trigger_list
+		{
+		public:
+			explicit trigger_list(const MapTriggers& source) : source_(source)
+			{
+			}
+
+			void convert(entity& trigger)
+			{
+				const auto name = trigger.get("model");
+				if (!name.starts_with('?'))
+				{
+					return;
+				}
+
+				const auto index = std::strtoul(name.data() + 1, nullptr, 10);
+				if (index >= this->source_.count)
+				{
+					throw std::runtime_error(std::format("trigger model {} does not exist", name));
+				}
+
+				constexpr auto trigger_contents = 0x20000001; // all 169 triggers of mp_apartments
+				const auto& model = this->source_.models[index];
+				trigger.set("model", std::format("?{}", this->models_.size()));
+				auto& converted_model = this->models_.emplace_back();
+				converted_model.contents = static_cast<target::contents_t>(trigger_contents);
+				converted_model.hullCount = model.hullCount;
+				converted_model.firstHull = static_cast<std::uint16_t>(this->hulls_.size());
+				for (const auto& hull : std::span(this->source_.hulls + model.firstHull, model.hullCount))
+				{
+					auto& converted = this->hulls_.emplace_back();
+					std::ranges::copy(hull.bounds.midPoint, converted.bounds.midPoint);
+					std::ranges::copy(hull.bounds.halfSize, converted.bounds.halfSize);
+					converted.contents = converted_model.contents;
+					converted.slabCount = hull.slabCount;
+					converted.firstSlab = static_cast<std::uint16_t>(this->slabs_.size());
+					for (const auto& slab : std::span(this->source_.slabs + hull.firstSlab, hull.slabCount))
+					{
+						auto& converted_slab = this->slabs_.emplace_back();
+						std::ranges::copy(slab.dir, converted_slab.dir);
+						converted_slab.midPoint = slab.midPoint;
+						converted_slab.halfSize = slab.halfSize;
+					}
+				}
+			}
+
+			target::MapTriggers get()
+			{
+				target::MapTriggers triggers{};
+				triggers.count = static_cast<std::uint32_t>(this->models_.size());
+				triggers.models = this->models_.data();
+				triggers.hullCount = static_cast<std::uint32_t>(this->hulls_.size());
+				triggers.hulls = this->hulls_.data();
+				triggers.slabCount = static_cast<std::uint32_t>(this->slabs_.size());
+				triggers.slabs = this->slabs_.data();
+				return triggers;
+			}
+
+		private:
+			const MapTriggers& source_;
+			std::vector<target::TriggerModel> models_;
+			std::vector<target::TriggerHull> hulls_;
+			std::vector<target::TriggerSlab> slabs_;
+		};
+
+		std::vector<entity> convert_entities(const std::vector<entity>& source, const map_source& map)
+		{
+			const auto helicopter_nodes = find_helicopter_nodes(source);
+			std::vector<entity> entities{make_worldspawn(map.name)};
+			std::map<std::string, std::uint32_t> left_out;
+			auto used = 1u;
+			for (const auto& candidate : source)
+			{
+				if (candidate.is("classname", "worldspawn"))
+				{
+					continue;
+				}
+
+				if (game_modes::is_objective(candidate, source))
+				{
+					const auto parts = game_modes::convert(candidate, source, map);
+					entities.insert(entities.end(), parts.begin(), parts.end());
+					used++;
+				}
+				else if (auto converted = convert_entity(candidate, helicopter_nodes))
+				{
+					entities.push_back(std::move(*converted));
+					used++;
+				}
+				else if (const auto* reason = get_loss_reason(candidate))
+				{
+					left_out[reason]++;
+				}
+				else
+				{
+					ZONETOOL_WARNING("mapents \"%s\": entity \"%s\" \"%s\" is not converted", map.name.data(), candidate.get("classname").data(), candidate.get("targetname").data());
+				}
+			}
+
+			for (const auto& [reason, count] : left_out)
+			{
+				ZONETOOL_INFO("mapents \"%s\": %u entities left out: %s", map.name.data(), count, reason.data());
+			}
+
+			ZONETOOL_INFO("mapents \"%s\": %u of %zu entities are converted to %zu", map.name.data(), used, source.size(), entities.size());
+			return entities;
+		}
+	}
+
+	void dump(const map_source& map)
+	{
+		if (!map.map_ents)
+		{
+			ZONETOOL_WARNING("mapents \"%s\": the zone has no map entities", map.name.data());
+			return;
+		}
+
+		const auto source = read_entities(map.map_ents);
+		auto entities = convert_entities(source, map);
+		order_minimap_corners(entities);
+		const auto spawns = spawns::convert(source, map);
+		entities.insert(entities.end(), spawns.begin(), spawns.end());
+		game_modes::check(entities, map.name);
+
+		trigger_list triggers(map.map_ents->trigger);
+		std::string text;
+		for (auto& converted : entities)
+		{
+			triggers.convert(converted);
+			text += converted.make_text();
+		}
+
+		const auto name = std::format("maps/mp/{}.d3dbsp", map.name);
+		target::MapEnts converted{};
+		converted.name = name.data();
+		converted.entityString = text.data();
+		converted.numEntityChars = static_cast<std::int32_t>(text.size() + 1);
+		converted.trigger = triggers.get();
+		ZONETOOL_INFO("mapents \"%s\": %u of %u triggers", map.name.data(), converted.trigger.count, map.map_ents->trigger.count);
+		write_asset(target::ASSET_TYPE_MAP_ENTS, &converted, name);
 	}
 }
