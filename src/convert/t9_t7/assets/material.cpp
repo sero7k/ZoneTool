@@ -1453,8 +1453,85 @@ namespace zonetool::t9::converter::t7::material
 			return same_map || writes_only_normals(resolve_techset(asset));
 		}
 
+		std::string add_siege_decal_techset(const std::string& model_name) // BO3 has the decals that change the normal only for models without a siege animation
+		{
+			const std::string siege_name = "mcs/lit_decal#3713e906";
+			const auto name = "mcs" + model_name.substr(model_name.find('/'), model_name.find('#') - model_name.find('/')) + "#3713e906";
+			const auto model = stock_techsets.find(model_name);
+			const auto siege = stock_techsets.find(siege_name);
+			if (donors.contains(name) || model == stock_techsets.end() || siege == stock_techsets.end() || !donors.contains(model_name) || !donors.contains(siege_name))
+			{
+				return donors.contains(name) ? name : std::string{};
+			}
+
+			static utils::memory::allocator allocator;
+			auto* techset = allocator.allocate<target::MaterialTechniqueSet>();
+			*techset = *model->second;
+			techset->name = allocator.duplicate_string(name);
+			for (auto k = 0u; k < std::size(techset->techniques); k++)
+			{
+				if (!techset->techniques[k])
+				{
+					continue;
+				}
+
+				const auto* siege_technique = siege->second->techniques[k];
+				auto* technique = allocator.allocate<target::MaterialTechnique>();
+				*technique = *techset->techniques[k];
+				const std::string model_technique = technique->name;
+				technique->name = allocator.duplicate_string(name + model_technique.substr(model_technique.find('.')));
+				techset->techniques[k] = technique;
+				for (auto i = 0u; i < std::size(technique->drawMethods); i++)
+				{
+					auto& method = technique->drawMethods[i];
+					if (!method.vertexShader)
+					{
+						continue;
+					}
+
+					const auto get_program = [](const target::MaterialVertexShader* shader)
+					{
+						return std::span(reinterpret_cast<const std::uint8_t*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize);
+					};
+					const auto* siege_method = siege_technique ? &siege_technique->drawMethods[i] : nullptr;
+					if (!siege_method || !siege_method->vertexShader || !shader_patch::has_same_outputs(get_program(method.vertexShader), get_program(siege_method->vertexShader)))
+					{
+						ZONETOOL_WARNING("techset \"%s\": technique %u has no vertex shader for siege models", name.data(), k);
+						return {};
+					}
+
+					method.vertexShader = siege_method->vertexShader;
+					method.vertexDecl = siege_method->vertexDecl;
+					method.materialType = siege_method->materialType;
+				}
+			}
+
+			auto* material = allocator.allocate<target::Material>();
+			*material = *donors.at(siege_name);
+			const auto* model_material = donors.at(model_name);
+			material->textureCount = model_material->textureCount;
+			material->textureTable = model_material->textureTable;
+			material->samplerCount = model_material->samplerCount;
+			material->samplerTable = model_material->samplerTable;
+			for (auto k = 0u; k < std::size(material->constantBufferInfo.constantBuffers); k++)
+			{
+				std::ranges::copy(model_material->constantBufferInfo.constantBuffers[k].psStatic, material->constantBufferInfo.constantBuffers[k].psStatic);
+			}
+
+			donors.emplace(name, material);
+			stock_techsets.emplace(name, techset);
+			map_techsets.emplace(name, techset);
+			return name;
+		}
+
 		std::string find_normal_decal_techset(const std::string_view kind, const Material* asset)
 		{
+			if (kind == "mcs/")
+			{
+				const auto name = find_normal_decal_techset("mc/", asset);
+				return name.empty() ? name : add_siege_decal_techset(name);
+			}
+
 			const auto hash = get_techset_hash(kind);
 			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
 			if ((kind == "mc/" || kind == "vd/") && !donors.contains(std::string(kind) + base + hash))
@@ -1693,6 +1770,11 @@ namespace zonetool::t9::converter::t7::material
 			switch (list)
 			{
 			case world_list::decal:
+				if (kind == "mcs/")
+				{
+					load_donor_zones({"mp_freerun_03", "mp_western"});
+				}
+
 				if (is_normal_only_decal(asset))
 				{
 					return find_normal_decal_techset(kind, asset);

@@ -55,6 +55,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 		constexpr auto identity_swizzle = 0x00100E46u;
 		constexpr auto immediate_vector = 0x00004002u;
 		constexpr auto input_signature_name = 0x4E475349u; // ISGN
+		constexpr auto output_signature_name = 0x4E47534Fu; // OSGN
 
 		std::uint32_t get_opcode(const token_list& instruction)
 		{
@@ -1435,6 +1436,12 @@ namespace zonetool::t9::converter::t7::shader_patch
 		}
 
 		return patch_program(program, [&](const token_list& tokens) { return world_code(tokens, world_tokens, inputs, color->location, color_registers); }, signature);
+	}
+
+	bool has_same_outputs(const std::span<const std::uint8_t> program, const std::span<const std::uint8_t> other_program)
+	{
+		const auto outputs = read_part(program, {output_signature_name});
+		return !outputs.empty() && std::ranges::equal(outputs, read_part(other_program, {output_signature_name}));
 	}
 
 	std::optional<std::vector<std::uint8_t>> turn_decal(const std::span<const std::uint8_t> program)

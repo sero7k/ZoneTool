@@ -27,6 +27,8 @@ namespace zonetool::t9::converter::t7::shader_patch
 	// gives the pixel shader of a model (mc/) the inputs of a world shader (wc/), whose vertex colour multiplies the layers
 	std::optional<std::vector<std::uint8_t>> make_world(std::span<const std::uint8_t> program, std::span<const std::uint8_t> world_program, std::span<const std::uint32_t> color_registers);
 
+	bool has_same_outputs(std::span<const std::uint8_t> program, std::span<const std::uint8_t> other_program);
+
 	// turns the picture of a volume decal by the cosine and sine in uvScroll
 	std::optional<std::vector<std::uint8_t>> turn_decal(std::span<const std::uint8_t> program);
 
