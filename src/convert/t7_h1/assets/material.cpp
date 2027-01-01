@@ -94,6 +94,8 @@ namespace zonetool::t7::converter::h1::material
 		std::map<std::string, std::uint32_t> other_shaders;
 		auto has_map_probes = false;
 		auto has_cloud_shadows = false;
+		std::optional<shader_join::sun_cloud> model_cloud;
+		std::string cloud_image;
 		std::optional<scene_weather> weather;
 		std::uint32_t converted_materials;
 		std::uint32_t darkening_decals;
@@ -893,6 +895,7 @@ namespace zonetool::t7::converter::h1::material
 			result.bends_normal = draw.bends_normal;
 			result.map_probes = has_map_probes;
 			result.cloud_shadows = has_cloud_shadows;
+			result.model_cloud = model ? model_cloud : std::nullopt;
 			result.probe_fade = fade != nullptr;
 			result.blend = draw.blend;
 			result.forward = draw.forward;
@@ -989,6 +992,7 @@ namespace zonetool::t7::converter::h1::material
 			key += result.writes_specular ? "" : "r";
 			key += result.map_probes ? "p" : "";
 			key += result.cloud_shadows ? "C" : "";
+			key += result.model_cloud ? std::format("{}{}", cloud_image, result.model_cloud->mean_level) : "";
 			key += result.probe_fade ? "F" : "";
 			key += result.bends_normal ? "N" : "";
 			key += draw.digit ? std::format("n{}", draw.digit) : "";
@@ -1131,6 +1135,19 @@ namespace zonetool::t7::converter::h1::material
 				texture.samplerState = get_sampler_state(0);
 				texture.u.image = allocator.allocate<target::GfxImage>();
 				texture.u.image->name = allocator.duplicate_string(fade->image);
+				textures.emplace(texture.nameHash, texture);
+			}
+
+			if (techset.takes_cloud)
+			{
+				target::MaterialTextureDef texture{};
+				texture.nameHash = techset::cloud_map;
+				texture.nameStart = 'c';
+				texture.nameEnd = 'p';
+				texture.semantic = target::TS_2D;
+				texture.samplerState = get_sampler_state(0);
+				texture.u.image = allocator.allocate<target::GfxImage>();
+				texture.u.image->name = allocator.duplicate_string(cloud_image);
 				textures.emplace(texture.nameHash, texture);
 			}
 
@@ -1514,6 +1531,8 @@ namespace zonetool::t7::converter::h1::material
 		bending_decals = 0;
 		has_map_probes = false;
 		has_cloud_shadows = false;
+		model_cloud.reset();
+		cloud_image.clear();
 		weather.reset();
 	}
 
@@ -1522,9 +1541,45 @@ namespace zonetool::t7::converter::h1::material
 		has_map_probes = true;
 	}
 
-	void use_cloud_shadows()
+	void use_cloud_shadows(const t7::converter::iw7::light_cookies::sun_clouds& clouds, const std::string& map_name)
 	{
 		has_cloud_shadows = true;
+		model_cloud.emplace(clouds.get_rows(), clouds.get_intensity(), clouds.get_mean_level(), false);
+		const auto* cookie = clouds.get_still_image();
+		if (!cookie)
+		{
+			return;
+		}
+
+		DirectX::ScratchImage picture;
+		if (FAILED(picture.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, cookie->width, cookie->height, 1, 1, DirectX::CP_FLAGS_NONE)))
+		{
+			return;
+		}
+
+		const auto* image = picture.GetImage(0, 0, 0);
+		for (auto y = 0u; y < cookie->height; y++)
+		{
+			for (auto x = 0u; x < cookie->width; x++)
+			{
+				const auto level = t7::converter::iw7::light_cookies::luminance_at(*cookie, (x + 0.5) / cookie->width, (y + 0.5) / cookie->height);
+				auto* pixel = image->pixels + y * image->rowPitch + x * 4;
+				std::fill_n(pixel, 3, static_cast<std::uint8_t>(std::clamp(level, 0.0, 1.0) * 255.0 + 0.5));
+				pixel[3] = 0xFF;
+			}
+		}
+
+		const auto name = std::format("sun_clouds_{}", map_name);
+		if (stage::gfximage::write(name, picture, target::TS_2D))
+		{
+			cloud_image = name;
+			model_cloud->has_image = true;
+			stage::add_csv_row("image", name);
+		}
+		else
+		{
+			ZONETOOL_WARNING("sun clouds: image \"%s\" is not written, models get the mean level %g", name.data(), model_cloud->mean_level);
+		}
 	}
 
 	void use_weather(const map_source& source)

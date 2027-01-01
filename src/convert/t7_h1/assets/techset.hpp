@@ -12,6 +12,7 @@ namespace zonetool::t7::converter::h1::techset
 	constexpr std::uint32_t stock_constant_rows = 8;
 
 	constexpr std::uint32_t fade_map = 0x46444250; // name hash of the second reflection cube
+	constexpr std::uint32_t cloud_map = 0x434C4450; // of the clouds in front of the sun
 
 	struct surface_texture
 	{
@@ -53,6 +54,7 @@ namespace zonetool::t7::converter::h1::techset
 		bool map_probes = false;
 		bool probe_fade = false;
 		bool cloud_shadows = false;
+		std::optional<shader_join::sun_cloud> model_cloud;
 		bool blend;
 		bool forward;
 		bool emission;
@@ -87,6 +89,7 @@ namespace zonetool::t7::converter::h1::techset
 		std::uint32_t constant_rows;
 		bool extra_row;
 		bool takes_fade;
+		bool takes_cloud;
 	};
 
 	zonetool::iw7::converter::h1::techset::stock_zones& get_zones();

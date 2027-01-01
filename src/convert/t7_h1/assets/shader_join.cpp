@@ -1,6 +1,5 @@
 #include <std_include.hpp>
 #include "shader_join.hpp"
-#include "shader_join/cloud_shadow.hpp"
 #include "shader_join/dead_code.hpp"
 #include "shader_join/light_cone.hpp"
 #include "shader_join/surface_light.hpp"
@@ -280,6 +279,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					shade_live_sun(this->light_.get_instructions(), this->cloud_);
 				}
 
+				this->shade_model();
 				this->use_surface_light();
 				if (this->options_.map_probes)
 				{
@@ -1612,18 +1612,46 @@ namespace zonetool::t7::converter::h1::shader_join
 				c.mov(target, 12, literal(0.0f, 0.0f, 0.0f, 1.0f));
 			}
 
-			std::optional<instruction_t> find_cube_declaration()
+			std::optional<instruction_t> find_texture_declaration(const std::uint32_t dimension)
 			{
 				for (const auto& instruction : this->light_.get_instructions())
 				{
-					const auto dimension = instruction.opcode.controls & 0x1F;
-					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE && dimension == D3D10_SB_RESOURCE_DIMENSION_TEXTURECUBE)
+					if (instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE && (instruction.opcode.controls & 0x1F) == dimension)
 					{
 						return instruction;
 					}
 				}
 
 				return {};
+			}
+
+			void shade_model()
+			{
+				const auto view = this->light_input("TEXCOORD", 5, 7);
+				const auto sun = this->options_.model_cloud && view ? find_model_sun(this->light_.get_instructions()) : std::nullopt;
+				if (!sun)
+				{
+					return;
+				}
+
+				const auto& cloud = *this->options_.model_cloud;
+				cloud_registers registers{this->cloud_, *view, detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzx", {code_buffer, this->options_.eye_row}), 0};
+				if (cloud.has_image)
+				{
+					auto declaration = this->find_texture_declaration(D3D10_SB_RESOURCE_DIMENSION_TEXTURE2D); // the shadow map
+					if (!declaration)
+					{
+						return;
+					}
+
+					registers.texture = this->take_slot(this->used_textures_, 128);
+					index_of(declaration->operands[0]) = registers.texture;
+					this->declarations_.push_back(*declaration);
+					this->result_.cloud_texture = registers.texture;
+					this->result_.code_constants.insert(this->options_.eye_row);
+				}
+
+				shade_model_sun(this->light_.get_instructions(), *sun, cloud, registers);
 			}
 
 			void use_surface_light()
@@ -1637,7 +1665,7 @@ namespace zonetool::t7::converter::h1::shader_join
 					this->resolved_ + 5, this->resolved_ + 6, this->resolved_ + 7, this->resolved_ + 8, *this->light_input("TEXCOORD", 5, 7),
 					detail::create_operand(D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER, "xyzx", {code_buffer, this->options_.eye_row}),
 					this->options_.screen_reflection ? std::optional(this->targets_ + 4) : std::nullopt, {}, this->options_.map_probes, !this->options_.transmission};
-				auto cube = this->options_.probe_fade ? this->find_cube_declaration() : std::nullopt;
+				auto cube = this->options_.probe_fade ? this->find_texture_declaration(D3D10_SB_RESOURCE_DIMENSION_TEXTURECUBE) : std::nullopt;
 				if (cube)
 				{
 					auto& fade = registers.fade.emplace(this->take_slot(this->used_textures_, 128), this->probe_fade_);

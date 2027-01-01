@@ -26,6 +26,10 @@ namespace zonetool::t7
 
 			bool has_image() const;
 			float level_at(const float position[3]) const; // sub_141C4FF40
+			const slice* get_still_image() const;
+			std::array<std::array<float, 4>, 2> get_rows() const; // world position to coordinates
+			float get_intensity() const;
+			float get_mean_level() const;
 
 		private:
 			std::optional<slice> cookie_;

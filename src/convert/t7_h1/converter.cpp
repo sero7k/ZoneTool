@@ -355,9 +355,9 @@ namespace zonetool::convert::t7_h1
 				stage::volume_decals::load_mesh_techsets(map.gfx_world);
 				target::scripts::script_entities::apply(map);
 				target::material::use_map_probes();
-				if (stage::light_cookies::sun_clouds(map.gfx_world).has_image())
+				if (const stage::light_cookies::sun_clouds clouds(map.gfx_world); clouds.has_image())
 				{
-					target::material::use_cloud_shadows();
+					target::material::use_cloud_shadows(clouds, map.map);
 				}
 
 				target::material::use_weather(map);

@@ -388,5 +388,27 @@ namespace zonetool::t7
 
 			return std::lerp(1.0f, level, this->intensity_);
 		}
+
+		const slice* sun_clouds::get_still_image() const
+		{
+			return this->cookie_ && !this->is_moving_ ? &*this->cookie_ : nullptr;
+		}
+
+		std::array<std::array<float, 4>, 2> sun_clouds::get_rows() const
+		{
+			const auto& u = this->u_axis_;
+			const auto& v = this->v_axis_;
+			return {{{u[0], u[1], u[2], this->offset_[0]}, {v[0], v[1], v[2], this->offset_[1]}}};
+		}
+
+		float sun_clouds::get_intensity() const
+		{
+			return this->intensity_;
+		}
+
+		float sun_clouds::get_mean_level() const
+		{
+			return std::lerp(1.0f, this->mean_, this->intensity_);
+		}
 	}
 }

@@ -195,6 +195,11 @@ namespace zonetool::t7::converter::h1::techset
 				stable.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, *shader.fade_texture, fade_map));
 			}
 
+			if (shader.cloud_texture)
+			{
+				stable.push_back(make_arg(target::MTL_ARG_MATERIAL_TEXTURE, *shader.cloud_texture, cloud_map));
+			}
+
 			for (const auto& texture : source.textures)
 			{
 				if (const auto slot = shader.textures.find(texture.slot); slot != shader.textures.end())
@@ -315,6 +320,7 @@ namespace zonetool::t7::converter::h1::techset
 				this->options_.map_probes = this->source_.map_probes;
 				this->options_.probe_fade = this->source_.probe_fade;
 				this->options_.cloud_shadows = this->source_.cloud_shadows;
+				this->options_.model_cloud = this->source_.model_cloud;
 				this->options_.forward = this->source_.forward;
 				this->options_.emission = this->source_.emission;
 				this->options_.only_emission = this->source_.only_emission;
@@ -453,6 +459,7 @@ namespace zonetool::t7::converter::h1::techset
 
 				this->out_.constant_rows = shader->constants_rows;
 				this->out_.takes_fade |= shader->fade_texture.has_value();
+				this->out_.takes_cloud |= shader->cloud_texture.has_value();
 				pass.pixelShader = memory.allocate<target::MaterialPixelShader>();
 				pass.pixelShader->name = memory.duplicate_string(this->get_shader_name(light_name, *shader, free_row));
 				pass.customBufferFlags |= target::CUSTOM_BUFFER_MATERIAL;

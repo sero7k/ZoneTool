@@ -4,6 +4,8 @@
 #include "shader_join.hpp"
 #include "shader_join/vertex_wind.hpp"
 
+#include <t7_iw7/assets/light_cookies.hpp>
+
 namespace zonetool::t7::converter::h1::material
 {
 	enum class effect_shading
@@ -54,7 +56,7 @@ namespace zonetool::t7::converter::h1::material
 	bool use_faded(const Material* asset, const std::string& from, const std::string& name, const probe_fade& fade); // false when it reflects no cube
 	bool dump(const Material* asset, const std::string& name, bool model, int digit = 0, const shader_join::vertex_wind* sway = nullptr);
 	void use_map_probes(); // the shaders know that the cubes are made by this converter
-	void use_cloud_shadows();
+	void use_cloud_shadows(const t7::converter::iw7::light_cookies::sun_clouds& clouds, const std::string& map_name);
 	void use_weather(const map_source& source); // the snow or sand that BO3 puts on its materials
 
 	using weapon_values = std::array<float, shader_join::weapon_value_rows * 4>;
