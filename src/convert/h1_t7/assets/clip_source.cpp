@@ -236,7 +236,7 @@ namespace zonetool::h1::converter::t7::clip_source
 		const auto* indices = &patches.triIndices[(partition.firstTri + index) * 3];
 		const auto first_vertex = static_cast<std::uint32_t>(partition.firstVertSegment) << 16;
 		const auto get_corner = [&](const int corner) { return geometry::to_vec3(patches.verts[first_vertex + indices[corner]]); };
-		return {get_corner(0), get_corner(2), get_corner(1)};
+		return {get_corner(0), get_corner(1), get_corner(2)};
 	}
 
 	solid_query::solid_query(const clipMap_t* clip_map)

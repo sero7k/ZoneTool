@@ -13,7 +13,7 @@ namespace zonetool::h1::converter::t7::clip_source
 
 	std::vector<plane> read_brush_planes(const ClipInfo& info, std::uint32_t brush); // -x, -y, -z, +x, +y, +z, sides
 	std::vector<geometry::vec3> find_corners(const std::vector<plane>& planes);
-	geometry::triangle read_triangle(const PatchesCollisionData& patches, const CollisionPartition& partition, std::uint32_t index); // in the winding of BO3
+	geometry::triangle read_triangle(const PatchesCollisionData& patches, const CollisionPartition& partition, std::uint32_t index);
 
 	class solid_query
 	{
