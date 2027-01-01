@@ -593,7 +593,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV; });
 		pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
 		const auto face = color + 1 + static_cast<std::uint32_t>(vertex_program.layer_outputs.size());
-		for (const auto output : vertex_program.layer_outputs | std::views::values)
+		for (auto output = color + 1; output < face; output++) // in the order of the registers
 		{
 			pixel.add_input("TEXCOORD", layer_semantic + output - color - 1, "xyzw", output, alys::shader::NONE, alys::shader::format_float, "xyzw");
 		}
