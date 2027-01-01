@@ -884,9 +884,9 @@ namespace zonetool::t9::converter::t7::material
 			map_techsets.emplace(name, techset);
 		}
 
-		std::string add_base_color_techset(const std::string& donor_name, const bool with_alpha = false)
+		std::string add_base_color_techset(const std::string& donor_name, const bool with_alpha = false, const std::string_view suffix = "_base")
 		{
-			return add_texture_techset(donor_name, "_base", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [with_alpha](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+			return add_texture_techset(donor_name, suffix, TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [with_alpha](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
 			{
 				return shader_patch::multiply_textures(program, get_layer_registers(method), free_register, with_alpha);
 			});
@@ -1132,6 +1132,12 @@ namespace zonetool::t9::converter::t7::material
 			return base && base->image && !is_white_image(base->image);
 		}
 
+		bool has_base_alpha(const Material* asset)
+		{
+			const auto* alpha = find_texture(asset, TEXTURE_SLOT_BASE_ALPHA_MAP);
+			return alpha && alpha->image && !is_white_image(alpha->image) && find_texture(asset, TEXTURE_SLOT_BASE_COLOR_MAP);
+		}
+
 		bool is_reveal_mix(const Material* asset) // the reveal map weighs the second layer and cuts nothing (PS of techsets 391f1b8c70d92270, 0af437804dcf552f)
 		{
 			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 2 && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
@@ -1205,6 +1211,12 @@ namespace zonetool::t9::converter::t7::material
 				const auto registers = get_layer_registers(method);
 				return registers.empty() ? std::nullopt : shader_patch::cut_out(program, registers[0]);
 			});
+		}
+
+		std::optional<float> read_velveteen(const Material* asset) // the same sheen in both games (PS of techset 0f07430bd4666b50 and of mc/cloth)
+		{
+			const auto factor = find_texture(asset, TEXTURE_SLOT_VELVETEEN_MASK) ? find_constant_value<float>(asset, read_material_instance(asset), "velveteenFactor") : std::nullopt;
+			return factor && *factor > 0.0f ? factor : std::nullopt;
 		}
 
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
@@ -1287,6 +1299,10 @@ namespace zonetool::t9::converter::t7::material
 				const auto has_grime_specular = kind == "mc/" || find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) || !find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
 				bases = has_grime_specular ? std::vector<std::string>{"lit_micro_tile_grime_mix"} : std::vector<std::string>{"lit_micro_tiled", "lit_micro_tile_grime_mix"};
 			}
+			else if (kind == "mc/" && !wind && !backlit && read_velveteen(asset))
+			{
+				bases = {"cloth"};
+			}
 			else if (wind)
 			{
 				bases = {"fxanim_lit"};
@@ -1333,6 +1349,11 @@ namespace zonetool::t9::converter::t7::material
 					if (name.contains("grime_mix") && has_under_color(asset))
 					{
 						return add_under_color_techset(name, asset);
+					}
+
+					if (name.contains("micro_tile_mix_alphatest") && has_base_alpha(asset)) // the cut too (PS of techset 2558b47c01b83302)
+					{
+						return add_base_color_techset(name, true, "_basecut");
 					}
 
 					if (!name.contains("micro_tile") || !has_base_color(asset))
@@ -1930,6 +1951,11 @@ namespace zonetool::t9::converter::t7::material
 				return {*falloff * 2.0f};
 			}
 
+			if (const auto velveteen = field.name == "waterRefractionAmount" ? read_velveteen(asset) : std::nullopt) // mc/cloth has the factor there
+			{
+				return {*velveteen};
+			}
+
 			if (field.name == "backsideGlossScale")
 			{
 				return {get_backside_gloss_scale(asset, instance).value_or(1.0f)};
@@ -2297,6 +2323,7 @@ namespace zonetool::t9::converter::t7::material
 			switch (texture.nameHash)
 			{
 			case 0x59D30D0F:
+			case TEXTURE_SLOT_DETAIL_MAP:
 			case TEXTURE_SLOT_DETAIL_MAP1:
 			case TEXTURE_SLOT_DETAIL_MAP2:
 			case TEXTURE_SLOT_DETAIL_MAP3:
@@ -2592,6 +2619,8 @@ namespace zonetool::t9::converter::t7::material
 				return texture.image && is_white_image(texture.image);
 			case TEXTURE_SLOT_THIN_FILM_MAP:
 				return !read_thin_film(asset);
+			case TEXTURE_SLOT_VELVETEEN_MASK:
+				return !read_velveteen(asset);
 			case TEXTURE_SLOT_SATURATION_MAP: // puddles of the weather layers, build_wind logs maps with one (PS of techset 5ea8afe41f7ad859)
 				return true;
 			default:
@@ -2740,6 +2769,18 @@ namespace zonetool::t9::converter::t7::material
 				{
 					texture.image = make_reference<target::GfxImage>(",$white", allocator);
 					continue;
+				}
+
+				if (donor->first.contains("_basecut") && texture.nameHash == TEXTURE_SLOT_BASE_COLOR_MAP)
+				{
+					const auto scale = find_constant_value<float>(asset, read_material_instance(asset), "baseAlphaScalar").value_or(1.0f);
+					if (const auto cut = image::dump_tinted(find_texture(asset, TEXTURE_SLOT_BASE_COLOR_MAP)->image, {1.0f, 1.0f, 1.0f}, nullptr,
+						find_texture(asset, TEXTURE_SLOT_BASE_ALPHA_MAP)->image, get_semantic(TEXTURE_SLOT_COLOR_MAP), scale))
+					{
+						baked_slots.insert(TEXTURE_SLOT_BASE_ALPHA_MAP);
+						texture.image = make_reference<target::GfxImage>(*cut, allocator);
+						continue;
+					}
 				}
 
 				if (donor->first.contains("micro_tile_mix_alphatest") && (texture.nameHash == TEXTURE_SLOT_COLOR_MAP || texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2)) // T9 cuts by the alpha maps, at the uv of their layer (PS of techset 79d8b75de29b0431)
@@ -2906,6 +2947,12 @@ namespace zonetool::t9::converter::t7::material
 				if (const auto foam = texture.nameHash == TEXTURE_SLOT_FOAM_BASE ? dump_foam(asset) : std::nullopt)
 				{
 					texture.image = make_reference<target::GfxImage>(*foam, allocator);
+					continue;
+				}
+
+				if (texture.nameHash == target_slot_tint_blend_mask) // no second tint
+				{
+					texture.image = make_reference<target::GfxImage>(",$black", allocator);
 					continue;
 				}
 

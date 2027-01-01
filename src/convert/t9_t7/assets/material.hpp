@@ -90,6 +90,7 @@ namespace zonetool::t9::converter::t7::material
 	{
 		target_slot_gloss_map = 0x6D0A6C98,
 		target_slot_gloss_map_detail2 = 0x56B697BB,
+		target_slot_tint_blend_mask = 0xF7C2DB12,
 		target_slot_gloss_map_detail3 = 0x56B697BA,
 		target_slot_tint_mask2 = 0x4CDA7E01,
 	};

@@ -444,6 +444,23 @@ namespace zonetool::t9::converter::t7::sun
 			return levels;
 		}
 
+		void set_world_plane(float (&target_plane)[4], const float (&source_plane)[4], const LightingProbeConfig& source) // T9 planes are relative to the probe
+		{
+			auto distance = -source_plane[3];
+			for (auto i = 0; i < 3; i++)
+			{
+				target_plane[i] = 0.0f;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					target_plane[i] += source_plane[axis] * source.rotation[axis][i];
+				}
+
+				distance += target_plane[i] * source.origin[i];
+			}
+
+			target_plane[3] = distance;
+		}
+
 		void convert_probe_config(target::GfxConfig_Probe& target_config, const LightingProbeConfig& source)
 		{
 			std::copy_n(source.origin, 3, target_config.origin);
@@ -467,9 +484,9 @@ namespace zonetool::t9::converter::t7::sun
 			target_config.ao_power = source.aoPower;
 			target_config.inpaint_occluded_rays = source.inpaintOccludedRays;
 			target_config.planeCount = std::min(source.planeCount, 6u); // the game packs 6 planes without a check (sub_141C50870)
-			for (auto plane = 0; plane < 6; plane++)
+			for (auto plane = 0u; plane < target_config.planeCount; plane++)
 			{
-				std::copy_n(source.clipPlanes[plane], 4, target_config.wldClipPlanes[plane]);
+				set_world_plane(target_config.wldClipPlanes[plane], source.clipPlanes[plane], source);
 			}
 
 			target_config.guid = source.guid;
