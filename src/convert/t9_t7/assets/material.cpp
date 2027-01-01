@@ -131,6 +131,11 @@ namespace zonetool::t9::converter::t7::material
 
 		constexpr std::string_view weapon_camo_techset = "mc/lit_weapon_camo#e6142445";
 
+		bool is_camo_map(const std::uint32_t slot) // the others come from the gun
+		{
+			return slot == TEXTURE_SLOT_COLOR_MAP || slot == TEXTURE_SLOT_NORMAL_MAP || slot == TEXTURE_SLOT_SPEC_COLOR_MAP || slot == target_slot_gloss_map;
+		}
+
 		void find_plain_camo() // a stock camo that takes the normal map of the gun
 		{
 			const auto is_plain = [](const target::Material* material)
@@ -2523,7 +2528,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (donor->first == aimed_lens_techset || donor->first == thermal_techset || (donor->first == weapon_camo_techset && texture.nameHash != TEXTURE_SLOT_COLOR_MAP)) // the maps of the base material
+				if (donor->first == aimed_lens_techset || donor->first == thermal_techset || (donor->first == weapon_camo_techset && !is_camo_map(texture.nameHash))) // the maps of the base material
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
 					continue;
@@ -3635,10 +3640,10 @@ namespace zonetool::t9::converter::t7::material
 		return convert(&asset, "wc/mtl_t9_cable", find_donor_techset("wc/", "lit", &asset), nullptr, image::dump_flat_color({0.02f, 0.02f, 0.02f}, 1.0f));
 	}
 
-	std::string dump_camo(const Material* source) // the base material gives all but the color, as in Cold War
+	std::string dump_camo(const Material* source)
 	{
-		static const Material asset{};
-		const auto* color = find_texture(resolve(source), TEXTURE_SLOT_COLOR_MAP);
+		const auto* asset = resolve(source);
+		const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
 		if (!color)
 		{
 			return {};
@@ -3651,7 +3656,7 @@ namespace zonetool::t9::converter::t7::material
 
 		load_donors();
 		find_plain_camo();
-		return convert(&asset, "mc/" + xhash_name(source->name) + "_camo", std::string(weapon_camo_techset), nullptr, xhash_name(color->image->name));
+		return convert(asset, "mc/" + xhash_name(source->name) + "_camo", std::string(weapon_camo_techset), nullptr, xhash_name(color->image->name));
 	}
 
 	std::string dump_volume_decal(const Material* source, const float degrees)
