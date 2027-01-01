@@ -17,10 +17,12 @@
 #include <io/filesystem.hpp>
 #include <io/output_cache.hpp>
 #include <shared.hpp>
+#include <utils/flags.hpp>
 
 #include <DirectXPackedVector.h>
 #include <execution>
 #include <numeric>
+#include <sstream>
 
 namespace zonetool::t9::converter::t7::sun
 {
@@ -1569,6 +1571,22 @@ namespace zonetool::t9::converter::t7::sun
 				if (world && world->cellData.values1)
 				{
 					this->read_volumes(*world);
+				}
+
+				for (const auto& entry : utils::string::split(utils::flags::get_flag("test_points").value_or(""), ','))
+				{
+					std::array<float, 3> point{};
+					char separator{};
+					std::istringstream(entry) >> point[0] >> separator >> point[1] >> separator >> point[2];
+					for (auto i = 0u; i < this->volumes.size(); i++)
+					{
+						ZONETOOL_INFO("POINT %g %g %g volume %u kind %u weight %g", point[0], point[1], point[2], i, this->volumes[i].source.kind, category_volume::get_weight(this->volumes[i].source, category_index, point));
+					}
+
+					for (const auto ev : {9.0f, 11.0f, 12.0f, 13.0f, 14.0f, 15.0f})
+					{
+						ZONETOOL_INFO("POINT %g %g %g metered %g shown for %g, outside %g", point[0], point[1], point[2], ev, std::log2(this->apply(std::exp2(ev - 3.0f), point) * 2.0f) + 3.0f, this->outside.get_ev(ev));
+					}
 				}
 			}
 
