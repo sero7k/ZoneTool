@@ -1607,7 +1607,7 @@ namespace zonetool::t9::converter::t7::mapents
 			}
 
 			const auto scale = std::string(find_value(entity, "modelscale"));
-			vehicles.emplace_back(std::string(find_value(entity, "gdtasset")), std::string(find_value(entity, "preset")), std::string(find_value(entity, "locale_slot_name")),
+			vehicles.emplace_back(std::string(find_value(entity, "gdtasset")), std::string(find_value(entity, "preset")), std::string(find_value(entity, "locale_slot_name")), std::string(find_value(entity, "env_slot_name")),
 				parse_origin(find_value(entity, "origin")), find_value(entity, "angles").empty() ? std::array<float, 3>{} : parse_origin(find_value(entity, "angles")),
 				scale.empty() ? 1.0f : std::stof(scale));
 		}

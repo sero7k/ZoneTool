@@ -6942,7 +6942,7 @@ namespace zonetool::t9
 	{
 		XHash preset;
 		XHash localeSlot;
-		XHash variant;
+		XHash envSlot; // wet, snow, mud
 		XModel* model;
 		DestructibleDef* destructibleDef;
 		std::uint64_t tagModelCount;

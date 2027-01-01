@@ -28,18 +28,23 @@ namespace zonetool::t9::converter::t7::placed_models
 
 	const VehicleAssemblyPart* find_vehicle_part(const mapents::placed_vehicle& vehicle)
 	{
+		const auto rate = [](const XHash& slot, const std::string& wanted)
+		{
+			return !wanted.empty() && slot.value == xhash(wanted).value ? 2 : !slot.value ? 1 : 0;
+		};
+
 		const auto* assembly = find_assembly(vehicle);
 		const VehicleAssemblyPart* result = nullptr;
 		auto best = -1;
 		for (auto i = 0ull; assembly && assembly->destructibleParts && i < assembly->destructiblePartCount; i++)
 		{
 			const auto& part = assembly->destructibleParts[i];
-			if (part.preset.value != xhash(vehicle.preset).value || part.variant.value || !part.model)
+			if (part.preset.value != xhash(vehicle.preset).value || !part.model)
 			{
 				continue;
 			}
 
-			const auto score = !vehicle.locale_slot.empty() && part.localeSlot.value == xhash(vehicle.locale_slot).value ? 2 : !part.localeSlot.value ? 1 : 0;
+			const auto score = rate(part.envSlot, vehicle.env_slot) * 3 + rate(part.localeSlot, vehicle.locale_slot);
 			if (score > best)
 			{
 				best = score;
