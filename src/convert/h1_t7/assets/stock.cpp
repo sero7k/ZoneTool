@@ -71,7 +71,7 @@ namespace zonetool::h1::converter::t7::stock
 
 	std::optional<shell> find_shell(const std::string& techset_name)
 	{
-		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "mp_common", "mp_aerospace"};
+		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace"};
 		const auto is_complete = [&techset_name]
 		{
 			const auto found = shells.find(techset_name);
