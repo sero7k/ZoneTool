@@ -1440,6 +1440,12 @@ namespace zonetool::t9::converter::t7::image
 		return texels ? std::optional(sample_wrap(*texels->GetImage(0, 0, 0), u, v)) : std::nullopt;
 	}
 
+	bool is_empty(const GfxImage* asset)
+	{
+		const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(asset->name)));
+		return loaded && !loaded->width;
+	}
+
 	std::optional<float> get_average_value(const GfxImage* asset)
 	{
 		const auto* texels = decode_rgba8(resolve(asset));
@@ -1824,7 +1830,7 @@ namespace zonetool::t9::converter::t7::image
 			});
 		};
 
-		if (!mix->width && !mix1) // T9 binds nothing, the shader reads 0
+		if (!mix->width && !mix1)
 		{
 			const auto amount = static_cast<float>(get_table(levels)[0]) / 255.0f;
 			return dump_flat_color({amount, amount, amount}, 1.0f);

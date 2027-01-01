@@ -2780,7 +2780,11 @@ namespace zonetool::t9::converter::t7::material
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)
 					: find_tile_texture(asset, texture.nameHash);
-				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
+				if (source_texture && texture.nameHash != TEXTURE_SLOT_NORMAL_MAP && image::is_empty(source_texture->image))
+				{
+					texture.image = make_reference<target::GfxImage>(image::dump_flat_color({0.0f, 0.0f, 0.0f}, 0.0f), allocator);
+				}
+				else if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(source_texture->image->name), allocator);
 				}
