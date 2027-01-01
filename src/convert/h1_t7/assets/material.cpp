@@ -12,8 +12,7 @@ namespace zonetool::h1::converter::t7::material
 		namespace target = zonetool::t7;
 		using techset::mesh_kind;
 
-		constexpr auto sampler_clamp_mask = 0x1E0u; // two bits for u, two for v (sub_141C5D4C0)
-		constexpr auto sampler_clamp_u = 0x20u;
+		constexpr auto sampler_clamp_u = 0x20u; // two bits for u, two for v (sub_141C5D4C0)
 		constexpr auto sampler_clamp_v = 0x80u;
 
 		const Material* resolve(const Material* asset)
@@ -70,10 +69,10 @@ namespace zonetool::h1::converter::t7::material
 				samplers.emplace(sampler.nameHash, sampler);
 			}
 
-			const auto filter = shell->samplerTable[0].samplerState & ~sampler_clamp_mask;
 			for (const auto& texture : std::span(asset->textureTable, asset->textureCount))
 			{
 				const auto clamp = (texture.samplerState & SAMPLER_CLAMP_U ? sampler_clamp_u : 0u) | (texture.samplerState & SAMPLER_CLAMP_V ? sampler_clamp_v : 0u);
+				const auto filter = texture.samplerState & (SAMPLER_FILTER_MASK | SAMPLER_MIPMAP_MASK); // the same bits in both games
 				samplers[texture.nameHash] = {texture.nameHash, static_cast<target::GfxSamplerState>(filter | clamp)};
 				if (!techset.textures.contains(texture.nameHash))
 				{
