@@ -2,6 +2,7 @@
 #include "clip_source.hpp"
 #include "clipmap.hpp"
 #include "collision_mesh.hpp"
+#include "dynents.hpp"
 #include "surface_flags.hpp"
 #include "xmodel.hpp"
 
@@ -235,20 +236,6 @@ namespace zonetool::h1::converter::t7::clipmap
 			ZONETOOL_INFO("clipmap: %zu of %u static models stop bullets", models.size(), source.numStaticModels);
 		}
 
-		void add_dynents(const clipMap_t* source, target::clipMap_t& converted, utils::memory::allocator& allocator) // TODO: the props of MWR
-		{
-			if (source->dynEntCount[0] || source->dynEntCount[1])
-			{
-				ZONETOOL_WARNING("clipmap: %u models and %u brushes with physics are not converted", source->dynEntCount[0], source->dynEntCount[1]);
-			}
-
-			converted.dynEntCount[0] = free_dynent_count;
-			converted.dynEntDefList[0] = allocator.allocate_array<target::DynEntityDef>(free_dynent_count);
-			converted.dynEntPoseList[0] = allocator.allocate_array<target::DynEntityPose>(free_dynent_count);
-			converted.dynEntClientList[0] = allocator.allocate_array<target::DynEntityClient>(free_dynent_count);
-			converted.dynEntCollList[0] = allocator.allocate_array<target::DynEntityColl>(free_dynent_count);
-		}
-
 		void set_box_model(target::clipMap_t& converted, utils::memory::allocator& allocator) // stock
 		{
 			converted.box_brush = allocator.allocate<target::cbrush_t>();
@@ -290,7 +277,7 @@ namespace zonetool::h1::converter::t7::clipmap
 		convert_world_tree(source, *converted, allocator);
 		collision_mesh::builder(source->info).write(*converted, allocator);
 		convert_static_models(source->info.sCollisionData, *converted, allocator);
-		add_dynents(source, *converted, allocator);
+		dynents::convert(source, *converted, allocator);
 		set_box_model(*converted, allocator);
 
 		ZONETOOL_INFO("clipmap \"%s\": %u brushes, %u sides, %u brush nodes, %u leafs, %u models, %d triangles in %d partitions (MWR %d in %d), %d tree nodes (MWR %d)", converted->name,

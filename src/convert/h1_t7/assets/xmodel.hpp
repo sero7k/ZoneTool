@@ -15,4 +15,5 @@ namespace zonetool::h1::converter::t7::xmodel
 	std::vector<vertex> read_vertices(const XSurface& surface);
 	const XModel* find_loaded(const XModel* asset); // the model itself when it is only referenced
 	std::string dump(const XModel* asset); // name of the written model
+	std::string dump_physical(const XModel* asset); // with a shape for the physics, <name>_dyn
 }

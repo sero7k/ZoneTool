@@ -1,5 +1,5 @@
 #include <std_include.hpp>
-#include "clipmap.hpp"
+#include "dynents.hpp"
 #include "gfxworld.hpp"
 #include "layer_data.hpp"
 #include "material.hpp"
@@ -407,7 +407,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		build_brush_models(source, converter, geometry, lost);
 		build_static_models(source, geometry, allocator);
 		converter.write(world->draw);
-		target_world::build(geometry, clipmap::free_dynent_count, *world, allocator);
+		target_world::build(geometry, dynents::count(map.clip_map), *world, allocator);
 		target_world::build_umbra_tome(geometry, get_view_volume(source), *world, allocator);
 
 		ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu of %zu brush models, %u vertices, %d indices", world->name, geometry.surfaces.size(),

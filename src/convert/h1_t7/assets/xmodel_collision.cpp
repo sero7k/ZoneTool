@@ -102,4 +102,128 @@ namespace zonetool::h1::converter::t7::xmodel_collision
 			converted.collLod = converted.meshes[converted.numLods - 1];
 		}
 	}
+
+	namespace
+	{
+		constexpr auto min_half_size = 0.5f;
+
+		struct physics_hull
+		{
+			geometry::box bounds;
+			std::vector<vec3> points;
+			std::vector<target::cplane_t> slopes; // planes that are no side of the box
+		};
+
+		physics_hull read_hull(const dmPolytopeData& source)
+		{
+			physics_hull hull;
+			for (const auto& vertex : std::span(source.m_aVertices, source.m_vertexCount))
+			{
+				hull.points.push_back({vertex.x, vertex.y, vertex.z});
+				hull.bounds.include(hull.points.back());
+			}
+
+			for (const auto& face : std::span(source.m_aPlanes, source.m_faceCount))
+			{
+				const vec3 normal{face.normal.x, face.normal.y, face.normal.z};
+				if (std::ranges::any_of(normal, [](const float value) { return std::abs(value) > 0.99999f; }))
+				{
+					continue;
+				}
+
+				auto& plane = hull.slopes.emplace_back();
+				plane.dist = -FLT_MAX;
+				plane.type = 3;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					plane.normal[axis] = normal[axis];
+					plane.signbits |= static_cast<std::uint8_t>(normal[axis] < 0.0f ? 1 << axis : 0);
+				}
+
+				for (const auto& point : hull.points)
+				{
+					plane.dist = std::max(plane.dist, geometry::dot(normal, point));
+				}
+			}
+
+			return hull;
+		}
+
+		physics_hull make_box_hull(const target::XModel& model)
+		{
+			physics_hull hull;
+			for (auto corner = 0u; corner < 8; corner++)
+			{
+				vec3 point{};
+				for (auto axis = 0u; axis < 3; axis++)
+				{
+					const auto half_size = std::max((model.maxs[axis] - model.mins[axis]) * 0.5f, min_half_size);
+					point[axis] = (model.mins[axis] + model.maxs[axis]) * 0.5f + (corner >> axis & 1 ? half_size : -half_size);
+				}
+
+				hull.points.push_back(point);
+				hull.bounds.include(point);
+			}
+
+			return hull;
+		}
+
+		target::BrushWrapper* make_brush(const physics_hull& hull, const std::uint32_t contents, utils::memory::allocator& allocator)
+		{
+			auto* brush = allocator.allocate<target::BrushWrapper>();
+			brush->contents = contents;
+			std::ranges::copy(hull.bounds.min, brush->mins);
+			std::ranges::copy(hull.bounds.max, brush->maxs);
+			std::fill_n(&brush->axial_cflags[0][0], 6, contents);
+			brush->numverts = static_cast<std::uint32_t>(hull.points.size());
+			brush->verts = reinterpret_cast<target::vec3_t*>(geometry::copy_array(hull.points, allocator));
+			brush->numsides = static_cast<std::uint32_t>(hull.slopes.size());
+			brush->sides = allocator.allocate_array<target::cbrushside_t>(hull.slopes.size());
+			for (auto i = 0u; i < hull.slopes.size(); i++)
+			{
+				brush->sides[i].plane = allocator.allocate<target::cplane_t>();
+				*brush->sides[i].plane = hull.slopes[i];
+				brush->sides[i].cflags = contents;
+			}
+
+			return brush;
+		}
+	}
+
+	void add_physics_shape(target::XModel& converted, const XModel* source, utils::memory::allocator& allocator)
+	{
+		const auto* reference = source->physCollmap;
+		const auto* loaded = reference ? static_cast<const PhysCollmap*>(db_find_asset(ASSET_TYPE_PHYSCOLLMAP, reference->name + (reference->name[0] == ',' ? 1 : 0))) : nullptr;
+		const auto* shape = loaded ? loaded : reference;
+		std::vector<physics_hull> hulls;
+		for (const auto& geom : std::span(shape ? shape->geoms : nullptr, shape && shape->geoms ? shape->count : 0))
+		{
+			if (geom.data && geom.data->m_vertexCount >= 4)
+			{
+				hulls.push_back(read_hull(*geom.data));
+			}
+		}
+
+		if (hulls.empty())
+		{
+			hulls.push_back(make_box_hull(converted));
+		}
+
+		constexpr auto contents = surface_flags::physics_prop_contents;
+		auto* list = allocator.allocate<target::PhysGeomList>();
+		list->count = static_cast<std::uint32_t>(hulls.size());
+		list->geoms = allocator.allocate_array<target::PhysGeomInfo>(hulls.size());
+		list->contents = contents;
+		for (auto i = 0u; i < hulls.size(); i++)
+		{
+			list->geoms[i].type = 2; // brush
+			list->geoms[i].brush = make_brush(hulls[i], contents, allocator);
+		}
+
+		converted.numCollmaps = 1;
+		converted.collmaps = allocator.allocate<target::Collmap>();
+		converted.collmaps->geomList = list;
+		converted.collmaps->boneIndex = -1;
+		converted.boneInfo->collmap = 0xFF;
+	}
 }
