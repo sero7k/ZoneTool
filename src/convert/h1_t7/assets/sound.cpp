@@ -6,6 +6,8 @@
 #include "sound/mix.hpp"
 #include "sound/rooms.hpp"
 
+#include <utils/flags.hpp>
+
 namespace zonetool::h1::converter::t7::sound
 {
 	namespace
@@ -16,6 +18,11 @@ namespace zonetool::h1::converter::t7::sound
 		{
 			const auto* list = name.empty() ? nullptr : static_cast<const snd_alias_list_t*>(db_find_asset(ASSET_TYPE_SOUND, name));
 			return list && list->head && list->count ? list : nullptr;
+		}
+
+		bool is_enabled() // TODO: always on once a bank was heard in the game
+		{
+			return utils::flags::has_flag("map_sound");
 		}
 
 		class bank
@@ -147,7 +154,7 @@ namespace zonetool::h1::converter::t7::sound
 
 	bool exists(const std::string& alias)
 	{
-		return find_alias(alias) != nullptr;
+		return is_enabled() && find_alias(alias) != nullptr;
 	}
 
 	std::vector<std::optional<room>> read_rooms(const MapEnts* map_ents)
@@ -160,7 +167,7 @@ namespace zonetool::h1::converter::t7::sound
 			return known ? triggers.triggerString + offsets[index] : "";
 		};
 
-		for (std::size_t i = 0; i < rooms.size(); i++)
+		for (std::size_t i = 0; is_enabled() && i < rooms.size(); i++)
 		{
 			const auto type = triggers.triggerType ? triggers.triggerType[i] : 0;
 			const auto name = type & CLIENT_TRIGGER_AUDIO ? find_text(triggers.audioTriggers, i) : "";
@@ -176,7 +183,7 @@ namespace zonetool::h1::converter::t7::sound
 
 	void dump(const map_source& map)
 	{
-		if (!map.map_ents)
+		if (!map.map_ents || !is_enabled())
 		{
 			return;
 		}
