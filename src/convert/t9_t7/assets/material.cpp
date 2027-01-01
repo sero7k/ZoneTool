@@ -1387,8 +1387,13 @@ namespace zonetool::t9::converter::t7::material
 				const auto has_grime_specular = kind == "mc/" || find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) || !find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
 				bases = has_grime_specular ? std::vector<std::string>{"lit_micro_tile_grime_mix"} : std::vector<std::string>{"lit_micro_tiled", "lit_micro_tile_grime_mix"};
 			}
-			else if (kind == "mc/" && !wind && !backlit && read_velveteen(asset))
+			else if ((kind == "mc/" || kind == "wc/") && !wind && !backlit && read_velveteen(asset))
 			{
+				if (kind == "wc/" && !donors.contains(std::string("wc/cloth") + get_techset_hash(kind)))
+				{
+					load_donor_zones({"mp_spire"});
+				}
+
 				bases = {"cloth"};
 			}
 			else if (wind)
