@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 
 #include "../include.hpp"
+#include "material.hpp"
 #include "terrain.hpp"
 
 namespace zonetool::t9::converter::t7::terrain
@@ -80,7 +81,7 @@ namespace zonetool::t9::converter::t7::terrain
 		}
 	}
 
-	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // most common brightness of the T9 ground picture on each layer, roads and models on it are spread
+	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // of the T9 ground picture: the mean or the most common brightness, whichever is nearer to what the layer draws (roads and models lie on some)
 	{
 		using color_sum = std::array<double, 4>;
 		std::vector<std::array<color_sum, 42>> histograms(terrain->tiles[0].layerCount); // 40 steps of brightness with a border
@@ -153,8 +154,7 @@ namespace zonetool::t9::converter::t7::terrain
 		std::vector<std::optional<std::array<float, 3>>> result(histograms.size());
 		for (auto i = 0u; i < histograms.size(); i++)
 		{
-			color_sum best{};
-			auto total = 0.0;
+			color_sum best{}, all{};
 			for (auto step = 1u; step + 1 < histograms[i].size(); step++)
 			{
 				color_sum sum{};
@@ -163,14 +163,28 @@ namespace zonetool::t9::converter::t7::terrain
 					std::ranges::transform(part, sum, sum.begin(), std::plus<double>());
 				}
 
-				total += histograms[i][step][3];
+				std::ranges::transform(histograms[i][step], all, all.begin(), std::plus<double>());
 				best = sum[3] > best[3] ? sum : best;
 			}
 
-			if (total >= 256.0)
+			if (all[3] < 256.0)
 			{
-				result[i] = std::array{static_cast<float>(best[0] / best[3]), static_cast<float>(best[1] / best[3]), static_cast<float>(best[2] / best[3])};
+				continue;
 			}
+
+			const auto own = terrain->tiles[0].layers[i].material ? material::get_layer_color(terrain->tiles[0].layers[i]) : std::nullopt;
+			const auto get_distance = [&](const color_sum& sum)
+			{
+				auto distance = 0.0;
+				for (auto c = 0u; own && c < 3; c++)
+				{
+					distance += std::abs(std::log(std::max(sum[c] / sum[3], 0.001) / std::max<double>((*own)[c], 0.001)));
+				}
+
+				return distance;
+			};
+			const auto& color = get_distance(best) < get_distance(all) ? best : all;
+			result[i] = std::array{static_cast<float>(color[0] / color[3]), static_cast<float>(color[1] / color[3]), static_cast<float>(color[2] / color[3])};
 		}
 
 		return result;

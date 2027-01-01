@@ -338,18 +338,8 @@ namespace zonetool::t9::converter::t7::material
 			return entry->second;
 		}
 
-		std::optional<material_instance> read_material_instance(const Material* asset)
+		std::optional<material_instance> read_own_instance(const Material* asset)
 		{
-			if (const auto layer = terrain_layers.find(asset); layer != terrain_layers.end())
-			{
-				static const dxil::cbuffer layout{"TerrainLayer", sizeof(TerrainLayer),
-				{
-					{"perceptualRoughnessRange", "float2", offsetof(TerrainLayer, perceptualRoughnessRange), sizeof(TerrainLayer::perceptualRoughnessRange), 0},
-					{"diffuseConsts.colorTint", "float3", offsetof(TerrainLayer, colorTint), sizeof(TerrainLayer::colorTint), 0},
-				}};
-				return material_instance{{reinterpret_cast<const std::uint8_t*>(layer->second), sizeof(TerrainLayer)}, layout, asset->imageSets[0]};
-			}
-
 			const auto* images = asset->imageSets[0];
 			if (!images || !images->instanceData)
 			{
@@ -369,6 +359,44 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return {};
+		}
+
+		std::optional<material_instance> read_material_instance(const Material* asset)
+		{
+			auto instance = read_own_instance(asset);
+			const auto layer = terrain_layers.find(asset);
+			if (layer == terrain_layers.end())
+			{
+				return instance;
+			}
+
+			static std::unordered_map<const TerrainLayer*, std::vector<std::uint8_t>> layer_data; // of the material, then of its layer
+			auto& data = layer_data[layer->second];
+			const auto start = instance ? static_cast<std::uint32_t>(instance->data.size()) : 0u;
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(layer->second);
+			std::vector<std::uint8_t> joined;
+			if (instance)
+			{
+				joined.assign(instance->data.begin(), instance->data.end());
+			}
+
+			joined.insert(joined.end(), bytes, bytes + sizeof(TerrainLayer));
+			if (data != joined)
+			{
+				data = std::move(joined);
+			}
+
+			dxil::cbuffer layout{"TerrainLayer", static_cast<std::uint32_t>(data.size()),
+			{
+				{"perceptualRoughnessRange", "float2", start + static_cast<std::uint32_t>(offsetof(TerrainLayer, perceptualRoughnessRange)), sizeof(TerrainLayer::perceptualRoughnessRange), 0},
+				{"diffuseConsts.colorTint", "float3", start + static_cast<std::uint32_t>(offsetof(TerrainLayer, colorTint)), sizeof(TerrainLayer::colorTint), 0},
+			}};
+			if (instance)
+			{
+				layout.fields.insert(layout.fields.end(), instance->layout.fields.begin(), instance->layout.fields.end());
+			}
+
+			return material_instance{data, layout, asset->imageSets[0]};
 		}
 
 		const GfxImage* find_instance_image(const material_instance& instance, const std::string_view field_name)
@@ -3819,6 +3847,12 @@ namespace zonetool::t9::converter::t7::material
 			const auto [lowest, highest] = std::ranges::minmax(shares);
 			return lowest > 0.0f && highest < 0.5f && highest - lowest < 0.1f ? std::optional((shares[0] + shares[1] + shares[2]) / 3.0f) : std::nullopt;
 		}
+	}
+
+	std::optional<std::array<float, 3>> get_layer_color(const TerrainLayer& layer)
+	{
+		const auto average = get_average_color(resolve(layer.material));
+		return average ? std::optional(std::array{(*average)[0] * layer.colorTint[0], (*average)[1] * layer.colorTint[1], (*average)[2] * layer.colorTint[2]}) : std::nullopt;
 	}
 
 	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const std::array<float, 3>& brightest, const bool overlay)
