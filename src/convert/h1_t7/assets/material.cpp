@@ -252,6 +252,11 @@ namespace zonetool::h1::converter::t7::material
 		return dump(asset, mesh_kind::world);
 	}
 
+	std::string dump_effect(const Material*, const effect_shape) // TODO
+	{
+		return {};
+	}
+
 	void dump_compass(const std::string& name, const std::string&, const std::string&) // TODO
 	{
 		ZONETOOL_WARNING("compass material \"%s\" is not written yet", name.data());
