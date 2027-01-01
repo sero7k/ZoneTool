@@ -10,6 +10,8 @@ namespace zonetool::h1::converter::t7::clip_source
 		using geometry::vec3;
 
 		constexpr auto corner_tolerance = 0.05;
+		constexpr auto cell_size = 128.0f;
+		constexpr auto max_size = 32768.0f; // the vista and the sky hold no player
 
 		std::vector<bool> find_model_brushes(const clipMap_t* clip_map) // these move with their entity
 		{
@@ -126,9 +128,28 @@ namespace zonetool::h1::converter::t7::clip_source
 			return u >= 0.0f && v >= 0.0f && u + v <= 1.0f && fraction >= 0.0f && fraction <= 1.0f ? std::optional(fraction) : std::nullopt;
 		}
 
-		bool touches(const box& bounds, const box& way)
+		box clamp_box(box bounds)
 		{
-			return std::ranges::all_of(std::views::iota(0, 3), [&](const int axis) { return bounds.min[axis] <= way.max[axis] && bounds.max[axis] >= way.min[axis]; });
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				bounds.min[axis] = std::clamp(bounds.min[axis], -max_size, max_size);
+				bounds.max[axis] = std::clamp(bounds.max[axis], -max_size, max_size);
+			}
+
+			return bounds;
+		}
+
+		template <typename F>
+		void for_each_cell(const box& bounds, F&& callback)
+		{
+			const auto get_cell = [](const float value) { return static_cast<int>(std::floor(value / cell_size)); };
+			for (auto x = get_cell(bounds.min[0]); x <= get_cell(bounds.max[0]); x++)
+			{
+				for (auto y = get_cell(bounds.min[1]); y <= get_cell(bounds.max[1]); y++)
+				{
+					callback(std::pair(x, y));
+				}
+			}
 		}
 	}
 
@@ -226,7 +247,9 @@ namespace zonetool::h1::converter::t7::clip_source
 		{
 			if (!model_brushes[i] && static_cast<std::uint32_t>(info.bCollisionData.brushContents[i]) & player_contents)
 			{
-				this->solids_.push_back({read_brush_planes(info, i), geometry::to_box(info.bCollisionData.brushBounds[i])});
+				const auto index = static_cast<std::uint32_t>(this->solids_.size());
+				this->solids_.push_back(read_brush_planes(info, i));
+				for_each_cell(clamp_box(geometry::to_box(info.bCollisionData.brushBounds[i])), [&](const auto& key) { this->cells_[key].solids.push_back(index); });
 			}
 		}
 
@@ -241,7 +264,11 @@ namespace zonetool::h1::converter::t7::clip_source
 			const auto& partition = info.pCollisionData.partitions[node.u.partitionIndex];
 			for (auto i = 0u; i < partition.triCount; i++)
 			{
-				this->triangles_.push_back(read_triangle(info.pCollisionData, partition, i));
+				const auto index = static_cast<std::uint32_t>(this->triangles_.size());
+				const auto& corners = this->triangles_.emplace_back(read_triangle(info.pCollisionData, partition, i));
+				box bounds;
+				std::ranges::for_each(corners, [&](const vec3& corner) { bounds.include(corner); });
+				for_each_cell(clamp_box(bounds), [&](const auto& key) { this->cells_[key].triangles.push_back(index); });
 			}
 		}
 	}
@@ -260,18 +287,17 @@ namespace zonetool::h1::converter::t7::clip_source
 			}
 		};
 
-		for (const auto& solid : this->solids_)
+		for_each_cell(way, [&](const auto& key)
 		{
-			if (touches(solid.bounds, way))
+			const auto cell = this->cells_.find(key);
+			if (cell == this->cells_.end())
 			{
-				add(trace_solid(solid.planes, start, end));
+				return;
 			}
-		}
 
-		for (const auto& corners : this->triangles_)
-		{
-			add(trace_triangle(corners, start, end));
-		}
+			std::ranges::for_each(cell->second.solids, [&](const std::uint32_t index) { add(trace_solid(this->solids_[index], start, end)); });
+			std::ranges::for_each(cell->second.triangles, [&](const std::uint32_t index) { add(trace_triangle(this->triangles_[index], start, end)); });
+		});
 
 		return nearest;
 	}
