@@ -203,7 +203,7 @@ namespace zonetool::h1::converter::t7::xmodel
 			}
 		}
 
-		bool write_model(const XModel* asset, const std::string& name)
+		bool write_model(const XModel* asset, const std::string& name, const bool is_physical)
 		{
 			utils::memory::allocator allocator;
 			auto* converted = allocator.allocate<target::XModel>();
@@ -251,8 +251,29 @@ namespace zonetool::h1::converter::t7::xmodel
 			set_root_bone(*converted, bounds, radius, allocator);
 			converted->flags = static_model_flags;
 			xmodel_collision::add_trace_surfaces(*converted, asset, allocator);
+			if (is_physical)
+			{
+				xmodel_collision::add_physics_shape(*converted, asset, allocator);
+			}
+
 			write_asset(target::ASSET_TYPE_XMODEL, converted, name);
 			return true;
+		}
+	}
+
+	namespace
+	{
+		std::string dump_once(const XModel* asset, const std::string& suffix, const bool is_physical)
+		{
+			const auto* loaded = find_loaded(asset);
+			const auto name = loaded->name + suffix;
+			const auto [entry, added] = converted_models.try_emplace(name, false);
+			if (added)
+			{
+				entry->second = write_model(loaded, name, is_physical);
+			}
+
+			return entry->second ? name : std::string{};
 		}
 	}
 
@@ -286,14 +307,11 @@ namespace zonetool::h1::converter::t7::xmodel
 
 	std::string dump(const XModel* asset)
 	{
-		const auto* loaded = find_loaded(asset);
-		const std::string name = loaded->name;
-		const auto [entry, added] = converted_models.try_emplace(name, false);
-		if (added)
-		{
-			entry->second = write_model(loaded, name);
-		}
+		return dump_once(asset, {}, false);
+	}
 
-		return entry->second ? name : std::string{};
+	std::string dump_physical(const XModel* asset)
+	{
+		return dump_once(asset, "_dyn", true);
 	}
 }
