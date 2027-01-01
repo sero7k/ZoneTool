@@ -77,6 +77,22 @@ namespace zonetool::h1::converter::t7::effects
 			return static_cast<std::int32_t>(flags);
 		}
 
+		float find_color_scale(const FxElemDef& elem) // BO3 keeps 8 bits, dark colours of bright sprites move into the glow
+		{
+			if (elem.elemLitType != FX_ELEM_LIT_TYPE_NONE && elem.hdrLightingFrac > 0.0f)
+			{
+				return 1.0f;
+			}
+
+			auto brightest = 0.0f;
+			for (const auto& sample : std::span(elem.visSamples, elem.visStateIntervalCount + 1))
+			{
+				brightest = std::max({brightest, std::ranges::max(std::span(sample.base.color, 3)), std::ranges::max(std::span(sample.amplitude.color, 3))});
+			}
+
+			return brightest > 0.0f ? brightest : 1.0f;
+		}
+
 		float find_brightest(const FxElemDef& elem)
 		{
 			auto brightest = 0.0f;
@@ -88,13 +104,13 @@ namespace zonetool::h1::converter::t7::effects
 			return brightest;
 		}
 
-		target::FxElemVisualState convert_state(const FxElemVisualState& source, const float brightest)
+		target::FxElemVisualState convert_state(const FxElemVisualState& source, const float brightest, const float color_scale)
 		{
 			target::FxElemVisualState state{};
 			const auto glow = std::ranges::max(source.emissiveScale);
 			for (auto i = 0; i < 4; i++)
 			{
-				const auto tint = i < 3 && glow > 0.0f ? source.emissiveScale[i] / glow : 1.0f;
+				const auto tint = (i < 3 && glow > 0.0f ? source.emissiveScale[i] / glow : 1.0f) / (i < 3 ? color_scale : 1.0f);
 				state.color[i] = static_cast<std::uint8_t>(std::lround(std::clamp(source.color[i] * tint, 0.0f, 1.0f) * 255.0f));
 			}
 
@@ -110,20 +126,21 @@ namespace zonetool::h1::converter::t7::effects
 		void set_look(const FxElemDef& source, target::FxElemDef& result, utils::memory::allocator& allocator) // colour x (emissiveScale + light x hdrLightingFrac) (h1_1.4 0x140302470)
 		{
 			const auto brightest = find_brightest(source);
+			const auto color_scale = find_color_scale(source);
 			result.visStateIntervalCount = source.visStateIntervalCount;
 			result.visSamples = allocator.allocate_array<target::FxElemVisStateSample>(source.visStateIntervalCount + 1);
 			for (auto i = 0; i <= source.visStateIntervalCount; i++)
 			{
 				auto& sample = result.visSamples[i];
-				sample.base = convert_state(source.visSamples[i].base, brightest);
-				sample.amplitude = convert_state(source.visSamples[i].amplitude, brightest);
+				sample.base = convert_state(source.visSamples[i].base, brightest, color_scale);
+				sample.amplitude = convert_state(source.visSamples[i].amplitude, brightest, color_scale);
 				sample.amplitude.intensity -= sample.base.intensity; // MWR keeps the other end, BO3 the way to it
 				sample.base.childScale = 1.0f;
 			}
 
 			result.billboardPivot[0] = -source.visSamples->base.pivot[0]; // MWR left (0x1402D7BF0), BO3 right (0x1414B335E)
 			result.billboardPivot[1] = source.visSamples->base.pivot[1];
-			result.hdrScale = brightest / comworld::light_shape::bo3_light_scale;
+			result.hdrScale = brightest * color_scale / comworld::light_shape::bo3_light_scale;
 			result.useOldHDRScale = true; // absolute light
 			result.levelsInputMax = 1.0f; // these five: all stock sprites
 			result.levelsOutputMax = 1.0f;
