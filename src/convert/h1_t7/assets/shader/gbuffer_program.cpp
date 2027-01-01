@@ -316,22 +316,6 @@ namespace zonetool::h1::converter::t7::shader
 			return instructions;
 		}
 
-		std::uint32_t get_read_components(const instruction_t& instruction, const operand_t& operand)
-		{
-			if (operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE)
-			{
-				return 1u << operand.components.names[0];
-			}
-
-			auto mask = 0u;
-			for (auto i = 0u; i < 4; i++)
-			{
-				mask |= dxbc::get_read_mask(instruction, operand) & (1u << i) ? 1u << operand.components.names[i] : 0u;
-			}
-
-			return mask;
-		}
-
 		void declare_input(instruction_list& instructions, dxbc::signature_element& element, const std::uint32_t mask)
 		{
 			element.rw_mask |= mask;
@@ -502,7 +486,7 @@ namespace zonetool::h1::converter::t7::shader
 					{
 						if (!dxbc::is_declaration(instruction) && operand.type == D3D10_SB_OPERAND_TYPE_INPUT && get_index(operand) == element.register_)
 						{
-							mask |= get_read_components(instruction, operand) & element.mask;
+							mask |= dxbc::read_components(operand, dxbc::get_read_mask(instruction, operand), instruction.opcode.type) & element.mask;
 						}
 					}
 				}
