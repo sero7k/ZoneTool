@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "mapents.hpp"
 #include "navmesh.hpp"
+#include "placements.hpp"
 #include "mapents/game_modes.hpp"
 #include "mapents/spawns.hpp"
 
@@ -198,6 +199,28 @@ namespace zonetool::h1::converter::t7::mapents
 			return ways;
 		}
 
+		std::vector<entity> make_sounds(const std::string& map_name) // read by the stock client script (mp_apartments)
+		{
+			std::vector<entity> sounds;
+			for (const auto& source : placements::read(map_name).sounds)
+			{
+				auto& sound = sounds.emplace_back(entity{{"classname", "script_struct"}, {"origin", make_text(source.origin)}, {"script_sound", source.alias}});
+				if (source.pause)
+				{
+					sound.set("script_label", "random");
+					sound.set("script_wait_min", std::format("{}", source.pause->at(0)));
+					sound.set("script_wait_max", std::format("{}", source.pause->at(1)));
+				}
+				else
+				{
+					sound.set("script_label", "looper");
+					sound.set("script_looping", "1");
+				}
+			}
+
+			return sounds;
+		}
+
 		class trigger_list
 		{
 		public:
@@ -321,6 +344,8 @@ namespace zonetool::h1::converter::t7::mapents
 		const auto spawns = spawns::convert(source, map);
 		entities.insert(entities.end(), spawns.begin(), spawns.end());
 		game_modes::check(entities, map.name);
+		const auto sounds = make_sounds(map.name);
+		entities.insert(entities.end(), sounds.begin(), sounds.end());
 		const auto ways = convert_ways(source, spawns, map);
 		entities.insert(entities.end(), ways.begin(), ways.end());
 
