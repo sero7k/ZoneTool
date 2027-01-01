@@ -8,8 +8,6 @@ namespace zonetool::t9::converter::t7
 		std::array<float, 3> sun_light{1.0f, 1.0f, 1.0f};
 		float direct_light = 1.3f; // weaker rough diffuse (cda0b752)
 		float sun_haze = 1.0f;
-		float highlight_knee = 0.75f;
-		float highlight_range = 0.25f;
 		float mist = 0.3f;
 		float mist_light = 0.85f;
 		float leaf_light = 0.6f;
