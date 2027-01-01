@@ -1053,9 +1053,9 @@ namespace zonetool::t9::converter::t7::material
 		{
 			const auto hash = get_techset_hash(kind);
 			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
-			if (kind == "mc/" && !donors.contains(std::string(kind) + base + hash))
+			if ((kind == "mc/" || kind == "vd/") && !donors.contains(std::string(kind) + base + hash))
 			{
-				load_donor_zones({"mp_waterpark"});
+				load_donor_zones({kind == "mc/" ? "mp_waterpark" : "mp_miniature"});
 			}
 
 			for (const std::string name : {base, "lit_decal_normal"})
