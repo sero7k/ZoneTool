@@ -3053,6 +3053,36 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
+	void log_sky(const GfxImage* source)
+	{
+		const auto image = zonetool::t9::load_image(source);
+		DirectX::ScratchImage texels;
+		if (!image || FAILED(DirectX::Decompress(*image->GetImage(0, 0, 0), DXGI_FORMAT_R32G32B32A32_FLOAT, texels)))
+		{
+			return;
+		}
+
+		const auto& picture = *texels.GetImage(0, 0, 0);
+		for (const auto angle : {1, 3, 6, 10, 15, 20, 30, 45, 70})
+		{
+			const auto y = static_cast<std::size_t>((90.0 - angle) / 180.0 * static_cast<double>(picture.height));
+			const auto* row = reinterpret_cast<const float*>(picture.pixels + y * picture.rowPitch);
+			for (auto sector = 0u; sector < 8; sector++)
+			{
+				double sum[3]{};
+				for (auto x = sector * picture.width / 8; x < (sector + 1) * picture.width / 8; x++)
+				{
+					for (auto c = 0; c < 3; c++)
+					{
+						sum[c] += row[x * 4 + c];
+					}
+				}
+
+				ZONETOOL_INFO("SKY %d %u %g %g %g", angle, sector, sum[0] * 8 / picture.width, sum[1] * 8 / picture.width, sum[2] * 8 / picture.width);
+			}
+		}
+	}
+
 	std::optional<sea::sea_light> get_sea_light(const Districts* asset)
 	{
 		const auto* lighting = comworld::find_lighting(asset);
