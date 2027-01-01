@@ -2,6 +2,7 @@
 #include "image.hpp"
 #include "map_script.hpp"
 #include "minimap.hpp"
+#include "sound.hpp"
 #include "zone_files.hpp"
 
 #include <utils/flags.hpp>
@@ -134,6 +135,7 @@ vkRM "0.000000"
 	{
 		map_script::dump(map);
 		minimap::dump(map);
+		sound::dump(map);
 		dump_stream_file(map.name);
 		dump_display_name(map.name);
 		dump_vision(map.name);
