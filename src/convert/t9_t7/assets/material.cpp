@@ -492,9 +492,10 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		template <typename T>
-		std::optional<T> find_constant_value(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name)
+		std::optional<T> find_constant_value(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name,
+			const shader_stage stage = shader_stage::pixel)
 		{
-			const auto data = find_constant(asset, instance, name);
+			const auto data = find_constant(asset, instance, name, stage);
 			if (data.size() < sizeof(T))
 			{
 				return {};
@@ -1695,6 +1696,29 @@ namespace zonetool::t9::converter::t7::material
 			return converted;
 		}
 
+		std::vector<float> convert_foam_movement(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // VS of techset 7ed031da4288588d; TODO: the foam picture is not turned
+		{
+			const auto scale = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScale", shader_stage::vertex);
+			const auto speed = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScrollSpeed", shader_stage::vertex);
+			if (!scale || !speed)
+			{
+				return {};
+			}
+
+			const auto first = name.ends_with("23") ? 2u : 0u;
+			std::vector<float> values;
+			for (auto i = first; i < first + 2; i++)
+			{
+				const auto turn = find_constant_value<std::array<float, 4>>(asset, instance, std::format("foamMaskRotate{}", i), shader_stage::vertex).value_or(std::array{1.0f, 0.0f, 0.0f, 1.0f});
+				const auto step = -(*scale)[i] * (*speed)[i];
+				const auto is_scroll = name.starts_with("foamMaskScroll");
+				values.push_back(is_scroll ? step * turn[0] : (*scale)[i]);
+				values.push_back(is_scroll ? step * turn[1] : (*scale)[i]);
+			}
+
+			return values;
+		}
+
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
@@ -1735,6 +1759,11 @@ namespace zonetool::t9::converter::t7::material
 				{
 					return values;
 				}
+			}
+
+			if (field.name == "foamMaskScroll01" || field.name == "foamMaskScroll23" || field.name == "foamMaskScale01" || field.name == "foamMaskScale23")
+			{
+				return convert_foam_movement(asset, instance, field.name);
 			}
 
 			if (field.name == "normalMapScale")
