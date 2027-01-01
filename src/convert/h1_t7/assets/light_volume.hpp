@@ -13,5 +13,6 @@ namespace zonetool::h1::converter::t7::light_volume
 	};
 
 	std::optional<volume> read(const GfxLightGrid& grid);
+	axis_light sample(const volume& source, const geometry::vec3& position); // of the nearest cell
 	void build(const volume& source, const std::string& map_name, zonetool::t7::GfxSunVolume& target_volume, utils::memory::allocator& allocator);
 }

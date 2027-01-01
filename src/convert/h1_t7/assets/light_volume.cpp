@@ -23,53 +23,20 @@ namespace zonetool::h1::converter::t7::light_volume
 
 		using axis_weights = std::array<std::array<float, light_grid::basis_dir_count>, 6>;
 
-		axis_weights make_axis_weights() // least squares of light(n) = sum of n^2 x the color of its side
+		axis_weights make_axis_weights() // the light around each axis, a fit over all directions leaves no light for the undersides
 		{
-			std::array<std::array<double, 12>, 6> rows{};
-			std::array<std::array<double, light_grid::basis_dir_count>, 6> shares{};
-			for (auto i = 0u; i < light_grid::basis_dir_count; i++)
-			{
-				for (auto axis = 0; axis < 3; axis++)
-				{
-					const double value = light_grid::basis_dirs[i][axis];
-					shares[axis * 2 + (value > 0.0 ? 0 : 1)][i] = value * value;
-				}
-			}
-
-			for (auto row = 0u; row < 6; row++)
-			{
-				for (auto column = 0u; column < 6; column++)
-				{
-					rows[row][column] = std::inner_product(shares[row].begin(), shares[row].end(), shares[column].begin(), 0.0);
-				}
-
-				rows[row][6 + row] = 1.0;
-			}
-
-			for (auto pivot = 0u; pivot < 6; pivot++)
-			{
-				const auto divisor = rows[pivot][pivot]; // positive definite
-				std::ranges::transform(rows[pivot], rows[pivot].begin(), [&](const double value) { return value / divisor; });
-				for (auto row = 0u; row < 6; row++)
-				{
-					const auto factor = rows[row][pivot];
-					for (auto column = 0u; row != pivot && column < 12; column++)
-					{
-						rows[row][column] -= factor * rows[pivot][column];
-					}
-				}
-			}
-
 			axis_weights weights{};
-			for (auto side = 0u; side < 6; side++)
+			for (auto side = 0u; side < weights.size(); side++)
 			{
+				auto sum = 0.0f;
 				for (auto i = 0u; i < light_grid::basis_dir_count; i++)
 				{
-					for (auto k = 0u; k < 6; k++)
-					{
-						weights[side][i] += static_cast<float>(rows[side][6 + k] * shares[k][i]);
-					}
+					const auto along = light_grid::basis_dirs[i][side / 2] * (side % 2 ? -1.0f : 1.0f);
+					weights[side][i] = std::pow(std::max(along, 0.0f), 16.0f);
+					sum += weights[side][i];
 				}
+
+				std::ranges::transform(weights[side], weights[side].begin(), [&](const float weight) { return weight / sum; });
 			}
 
 			return weights;
@@ -222,6 +189,18 @@ namespace zonetool::h1::converter::t7::light_volume
 		const auto empty = fill_empty_cells(result);
 		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light are filled", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty);
 		return empty < result.cells.size() ? std::optional(std::move(result)) : std::nullopt;
+	}
+
+	axis_light sample(const volume& source, const vec3& position)
+	{
+		std::array<std::size_t, 3> cell{};
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			const auto place = std::round((position[axis] - source.bounds.min[axis]) / cell_size[axis]);
+			cell[axis] = static_cast<std::size_t>(std::clamp(place, 0.0f, static_cast<float>(source.dims[axis] - 1)));
+		}
+
+		return source.cells[(cell[2] * source.dims[1] + cell[1]) * source.dims[0] + cell[0]];
 	}
 
 	void build(const volume& source, const std::string& map_name, target::GfxSunVolume& target_volume, utils::memory::allocator& allocator)

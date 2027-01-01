@@ -192,6 +192,12 @@ namespace zonetool::h1::converter::t7::image
 		}
 	}
 
+	std::optional<std::string> read_levels(const GfxImage* asset)
+	{
+		auto data = read_picture(asset);
+		return data ? std::optional(std::move(data->levels)) : std::nullopt;
+	}
+
 	std::uint32_t hash_name(const std::string_view name)
 	{
 		auto hash = 0u;
