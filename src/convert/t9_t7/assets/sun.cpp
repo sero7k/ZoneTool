@@ -3071,6 +3071,22 @@ namespace zonetool::t9::converter::t7::sun
 		}
 	}
 
+	void log_exposure(const GfxWorld* source)
+	{
+		const auto* lighting = source->lighting ? static_cast<const Lighting*>(db_find_asset(ASSET_TYPE_LIGHTING, xhash_name(source->lighting->name))) : nullptr;
+		if (!lighting || !lighting->volumes || !lighting->volumeCount)
+		{
+			ZONETOOL_WARNING("the world has no lighting");
+			return;
+		}
+
+		const auto& state = lighting->volumes[0].states[0];
+		ZONETOOL_INFO("POINT outside EV %g..%g", state.exposureEvMin, state.exposureEvMax);
+		const exposure_law law(state, source);
+		const auto [lowest, highest] = law.get_range();
+		ZONETOOL_INFO("POINT range %g..%g mean compensation %g", lowest, highest, law.get_mean_compensation());
+	}
+
 	void log_sky(const GfxImage* source)
 	{
 		const auto image = zonetool::t9::load_image(source);

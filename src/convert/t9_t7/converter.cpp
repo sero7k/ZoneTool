@@ -501,6 +501,12 @@ namespace zonetool::convert::t9_t7
 					zonetool::t9::converter::t7::sun::log_sky(static_cast<zonetool::t9::GfxImage*>(header));
 				}
 				break;
+			case zonetool::t9::ASSET_TYPE_GFX_MAP:
+				if (utils::flags::has_flag("test_points"))
+				{
+					zonetool::t9::converter::t7::sun::log_exposure(static_cast<zonetool::t9::GfxWorld*>(header));
+				}
+				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
 				zone_models.push_back(static_cast<zonetool::t9::XModel*>(header));
 				break;
