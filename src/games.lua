@@ -92,7 +92,7 @@ games = {
 			dependencies.includes(shader_tool)
 		end,
 		h1_t7 = function()
-			dependencies.use(shader_tool, directxtex)
+			dependencies.use(shader_tool, directxtex, flac)
 			gsc_tool.import_engine("h1")
 			gsc_tool.import_arc()
 		end,

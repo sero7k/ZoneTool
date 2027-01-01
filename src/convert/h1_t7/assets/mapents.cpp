@@ -2,6 +2,7 @@
 #include "mapents.hpp"
 #include "navmesh.hpp"
 #include "placements.hpp"
+#include "sound.hpp"
 #include "mapents/game_modes.hpp"
 #include "mapents/spawns.hpp"
 
@@ -204,6 +205,11 @@ namespace zonetool::h1::converter::t7::mapents
 			std::vector<entity> sounds;
 			for (const auto& source : placements::read(map_name).sounds)
 			{
+				if (!sound::exists(source.alias))
+				{
+					continue;
+				}
+
 				auto& sound = sounds.emplace_back(entity{{"classname", "script_struct"}, {"origin", make_text(source.origin)}, {"script_sound", source.alias}});
 				if (source.pause)
 				{
@@ -236,28 +242,32 @@ namespace zonetool::h1::converter::t7::mapents
 					return;
 				}
 
-				const auto index = std::strtoul(name.data() + 1, nullptr, 10);
-				if (index >= this->source_.count)
+				this->add(trigger, this->source_, std::strtoul(name.data() + 1, nullptr, 10), {});
+			}
+
+			void add(entity& trigger, const MapTriggers& source, const std::size_t index, const vector& hull_origin)
+			{
+				if (index >= source.count)
 				{
-					throw std::runtime_error(std::format("trigger model {} does not exist", name));
+					throw std::runtime_error(std::format("trigger model {} does not exist", index));
 				}
 
 				constexpr auto trigger_contents = 0x20000001; // all 169 triggers of mp_apartments
-				const auto& model = this->source_.models[index];
+				const auto& model = source.models[index];
 				trigger.set("model", std::format("?{}", this->models_.size()));
 				auto& converted_model = this->models_.emplace_back();
 				converted_model.contents = static_cast<target::contents_t>(trigger_contents);
 				converted_model.hullCount = model.hullCount;
 				converted_model.firstHull = static_cast<std::uint16_t>(this->hulls_.size());
-				for (const auto& hull : std::span(this->source_.hulls + model.firstHull, model.hullCount))
+				for (const auto& hull : std::span(source.hulls + model.firstHull, model.hullCount))
 				{
 					auto& converted = this->hulls_.emplace_back();
-					std::ranges::copy(hull.bounds.midPoint, converted.bounds.midPoint);
+					std::ranges::transform(hull.bounds.midPoint, hull_origin, converted.bounds.midPoint, std::minus{});
 					std::ranges::copy(hull.bounds.halfSize, converted.bounds.halfSize);
 					converted.contents = converted_model.contents;
 					converted.slabCount = hull.slabCount;
 					converted.firstSlab = static_cast<std::uint16_t>(this->slabs_.size());
-					for (const auto& slab : std::span(this->source_.slabs + hull.firstSlab, hull.slabCount))
+					for (const auto& slab : std::span(source.slabs + hull.firstSlab, hull.slabCount))
 					{
 						auto& converted_slab = this->slabs_.emplace_back();
 						std::ranges::copy(slab.dir, converted_slab.dir);
@@ -285,6 +295,27 @@ namespace zonetool::h1::converter::t7::mapents
 			std::vector<target::TriggerHull> hulls_;
 			std::vector<target::TriggerSlab> slabs_;
 		};
+
+		std::vector<entity> make_sound_rooms(const MapEnts* source, trigger_list& triggers) // keys of mp_apartments
+		{
+			std::vector<entity> result;
+			const auto rooms = sound::read_rooms(source);
+			for (std::size_t i = 0; i < rooms.size(); i++)
+			{
+				if (!rooms[i])
+				{
+					continue;
+				}
+
+				vector origin{};
+				std::ranges::copy(source->clientTrigger.origins[i], origin.begin());
+				auto& trigger = result.emplace_back(entity{{"classname", "trigger_multiple"}, {"targetname", "ambient_package"}, {"origin", make_text(origin)},
+					{"script_ambientroom", rooms[i]->name}, {"script_ambientpriority", "1"}, {"CLIENTSIDE_TRIGGER", "1"}, {"spawnflags", "128"}});
+				triggers.add(trigger, source->clientTrigger.trigger, i, origin); // box of the hull in the world, slabs around the origin
+			}
+
+			return result;
+		}
 
 		std::vector<entity> convert_entities(const std::vector<entity>& source, const map_source& map)
 		{
@@ -355,6 +386,12 @@ namespace zonetool::h1::converter::t7::mapents
 		{
 			triggers.convert(converted);
 			text += converted.make_text();
+		}
+
+		const auto rooms = make_sound_rooms(map.map_ents, triggers);
+		for (const auto& room : rooms)
+		{
+			text += room.make_text();
 		}
 
 		const auto name = std::format("maps/mp/{}.d3dbsp", map.name);
