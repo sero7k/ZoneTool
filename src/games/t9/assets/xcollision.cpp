@@ -274,6 +274,14 @@ namespace zonetool::t9
 		}
 
 		file.close();
+
+		if (const auto collision = read_model_collision(asset))
+		{
+			filesystem::file streamed(std::format("collision/{}.xcollision.stream", xhash_name(asset->name)));
+			streamed.open("wb");
+			streamed.write(collision->data);
+			streamed.close();
+		}
 	}
 }
 
