@@ -1334,7 +1334,17 @@ namespace zonetool::t9::converter::t7::material
 			case world_list::water:
 				return get_water_techset(kind, asset);
 			case world_list::trans:
-				return is_layered_glass(kind, asset) ? std::string(layered_glass_techset) : get_glass_techset(kind, asset);
+				if (is_layered_glass(kind, asset))
+				{
+					return std::string(layered_glass_techset);
+				}
+
+				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_donor_techset(kind, "lit_emissive_transparent", asset) : std::string{}; !name.empty())
+				{
+					return name;
+				}
+
+				return get_glass_techset(kind, asset);
 			default:
 				return get_opaque_donor_techset(kind, asset);
 			}
