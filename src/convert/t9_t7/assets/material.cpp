@@ -2439,7 +2439,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto masks_tint = std::any_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
 				[](const target::MaterialTextureDef& texture) { return texture.nameHash == target_slot_tint_mask2; });
 			const auto roughening = effect ? std::nullopt : get_normal_roughening(asset);
-			std::set<std::uint32_t> baked_slots;
+			std::set<std::uint32_t> baked_slots{TEXTURE_SLOT_PLACE_TINT_MASK}; // read_color_tint
 			const auto set_baked = [&](const MaterialTextureDef* alpha, const GfxImage* detail)
 			{
 				if (alpha)
@@ -3380,6 +3380,43 @@ namespace zonetool::t9::converter::t7::material
 		return sea;
 	}
 
+	namespace
+	{
+		std::string dump_stock(const Material* asset, const std::string& name, const std::string& techset, const std::map<std::string, std::vector<float>, std::less<>>& constants,
+			const std::map<std::uint32_t, std::string>& images)
+		{
+			const auto donor = donors.find(techset);
+			if (donor == donors.end())
+			{
+				ZONETOOL_ERROR("Material \"%s\": no stock BO3 material uses techset \"%s\"", xhash_name(asset->name).data(), techset.data());
+				return name;
+			}
+
+			utils::memory::allocator allocator;
+			auto* converted = allocator.allocate<target::Material>();
+			*converted = *donor->second;
+			converted->info.name = allocator.duplicate_string(name);
+			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
+			converted->enemyMaterial = nullptr;
+			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
+			for (auto i = 0; i < converted->textureCount; i++)
+			{
+				auto& texture = converted->textureTable[i];
+				texture = donor->second->textureTable[i];
+				const auto image = images.find(texture.nameHash);
+				texture.image = make_reference<target::GfxImage>(image != images.end() ? image->second : get_default_image(texture), allocator);
+			}
+
+			write_constants(techset, converted, [&](const dxil::cbuffer_field& field, shader_stage)
+			{
+				const auto value = constants.find(field.name);
+				return value != constants.end() ? value->second : std::vector<float>{};
+			}, allocator);
+			write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
+			return name;
+		}
+	}
+
 	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images,
 		const std::string_view pixel_shader)
 	{
@@ -3392,36 +3429,44 @@ namespace zonetool::t9::converter::t7::material
 
 		load_donors();
 		const std::string stock_techset = "mc/water_shore_flow_nonflat#e6142445"; // the sea of stock nuketown_x and biodome
-		const auto techset = pixel_shader.empty() ? stock_techset : add_shaded_techset("mc/sea_cascades#e6142445", stock_techset, pixel_shader);
-		const auto donor = donors.find(techset);
-		if (donor == donors.end())
+		return dump_stock(asset, name, pixel_shader.empty() ? stock_techset : add_shaded_techset("mc/sea_cascades#e6142445", stock_techset, pixel_shader), constants, images);
+	}
+
+	std::string dump_coast(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images)
+	{
+		const auto* asset = resolve(source);
+		const auto name = "wc/" + xhash_name(asset->name);
+		if (mark_written(target::ASSET_TYPE_MATERIAL, name))
 		{
-			ZONETOOL_ERROR("Material \"%s\": no stock BO3 material uses techset \"%s\"", name.data(), techset.data());
-			return name;
+			load_donors();
+			dump_stock(asset, name, get_water_techset("wc/", asset), constants, images);
 		}
 
-		utils::memory::allocator allocator;
-		auto* converted = allocator.allocate<target::Material>();
-		*converted = *donor->second;
-		converted->info.name = allocator.duplicate_string(name);
-		converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(techset), allocator);
-		converted->enemyMaterial = nullptr;
-		converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
-		for (auto i = 0; i < converted->textureCount; i++)
-		{
-			auto& texture = converted->textureTable[i];
-			texture = donor->second->textureTable[i];
-			const auto image = images.find(texture.nameHash);
-			texture.image = make_reference<target::GfxImage>(image != images.end() ? image->second : get_default_image(texture), allocator);
-		}
-
-		write_constants(techset, converted, [&](const dxil::cbuffer_field& field, shader_stage)
-		{
-			const auto value = constants.find(field.name);
-			return value != constants.end() ? value->second : std::vector<float>{};
-		}, allocator);
-		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
 		return name;
+	}
+
+	std::optional<wave_layers> read_wave_layers(const Material* source) // VS and PS of techset 7a47e6fab539e574
+	{
+		const auto* asset = source ? resolve(source) : nullptr;
+		const auto* map = asset && asset->drawList == DRAW_LIST_WATER ? find_texture(asset, TEXTURE_SLOT_NORMAL_MAP_HI) : nullptr;
+		const auto range = map ? find_constant_value<std::array<float, 4>>(asset, {}, "normalScaleLoHi") : std::nullopt;
+		wave_layers layers{};
+		std::array<float, 3> speeds{};
+		const auto read = [&](const std::string_view name, const std::span<float> target)
+		{
+			const auto data = find_constant(asset, {}, name, shader_stage::vertex);
+			std::memcpy(target.data(), data.data(), std::min(data.size(), target.size_bytes()));
+			return data.size() >= target.size_bytes();
+		};
+		if (!range || !read("normalUVHi0", layers.coarse) || !read("normalUVHi1", layers.fine) || !read("normalUVScrollSpeed", speeds) || !layers.coarse[0] || !layers.coarse[1])
+		{
+			return {};
+		}
+
+		layers.map = map->image;
+		layers.speed = speeds[2];
+		layers.range = {(*range)[2], (*range)[3]};
+		return layers;
 	}
 
 	std::string dump(const Material* source)
@@ -3459,6 +3504,11 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_world(const Material* source)
 	{
 		const auto* asset = resolve(source);
+		if (const auto layers = read_wave_layers(asset))
+		{
+			return sea::dump_coast(asset, *layers);
+		}
+
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 

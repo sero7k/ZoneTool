@@ -703,7 +703,7 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 	{
 		const auto* world = districts ? gfxworld::find_world(districts) : nullptr;
 		waves = world ? world->waves : GfxWorldWaves{};
-		light = waves.enabled & 1 ? sun::get_sea_light(districts) : std::nullopt;
+		light = districts ? sun::get_sea_light(districts) : std::nullopt;
 		planes.clear();
 		written_materials.clear();
 		if (waves.enabled & 1)
@@ -933,5 +933,57 @@ namespace zonetool::t9::converter::t7::sea // T9 runs an FFT ocean on the GPU, B
 		ZONETOOL_INFO("sea \"%s\": %g units wide, %g tiles, waves run %g m/s, sky %g %g %g, body %g %g %g, foam %s", name.data(), width, tiles, motion.speed, light->sky[0], light->sky[1],
 			light->sky[2], body[0], body[1], body[2], foam.name.empty() ? "no" : "yes");
 		return written = material::dump_sea(source, constants, images);
+	}
+
+	std::string dump_coast(const Material* source, const material::wave_layers& layers)
+	{
+		const auto repeat = std::max(1u, static_cast<unsigned int>(std::lround(std::abs(layers.fine[0] / layers.coarse[0])))); // the finer copy has to fit the tile
+		const auto reflection = 0.1f; // PS 7a47e6fab539e574 mirrors with a GGX alpha of 0.01
+		std::map<std::string, std::vector<float>, std::less<>> constants
+		{
+			{"normalMapScale", {1.0f, 1.0f}},
+			{"flowParams", {0.000001f, layers.speed / static_cast<float>(repeat), 1.0f, 1.0f}}, // one cell, all waves move as the finer copy
+			{"noiseParams", {0.0f, 0.0f, 0.0f, 0.0f}},
+			{"useOrientedNormalMap", {0.0f}},
+			{"scaleNormalsWithFlow", {0.0f}},
+			{"normalAdjustAndGloss", {layers.range[0] * 2.0f, layers.range[1] * 2.0f, image::roughness_to_gloss(reflection) / 17.0f}},
+			{"opacityScale", {1.0f, 1.0f}},
+			{"useFoam", {0.0f}},
+		};
+		std::map<std::uint32_t, std::string> images
+		{
+			{TEXTURE_SLOT_FLOW_MAP, image::dump_flat_color({(1.0f - layers.fine[2]) * 0.5f, (1.0f + layers.fine[3]) * 0.5f, 0.0f}, 1.0f)},
+		};
+		if (const auto normals = image::dump_wave_normal(layers.map, repeat, zonetool::t7::IMG_SEMANTIC_NORMAL_MAP))
+		{
+			images[TEXTURE_SLOT_NORMAL_MAP] = *normals;
+		}
+
+		if (!light)
+		{
+			ZONETOOL_WARNING("coast \"%s\": the map has no sky for it, its water has no colour", xhash_name(source->name).data());
+			constants["opacityScale"] = {0.0f, 0.0f};
+			return material::dump_coast(source, constants, images);
+		}
+
+		const auto width = 256u, height = 4u;
+		std::vector<std::uint8_t> texels(width * height * 4);
+		for (auto i = 0u; i < width * height; i++) // scene x rgb x (1 - a) + colour x a
+		{
+			const auto depth = (std::exp2((static_cast<float>(i % width) + 0.5f) / width * 12.0f) - 1.0f) * 0.5f; // u = log2(2 x depth + 1) / 12
+			std::array<float, 3> passed{};
+			std::ranges::transform(light->extinction, passed.begin(), [depth](const float value) { return std::exp2(-depth * value); });
+			const auto clear = std::max((passed[0] + passed[1] + passed[2]) / 3.0f, 0.0001f);
+			for (auto c = 0; c < 4; c++)
+			{
+				texels[i * 4 + c] = static_cast<std::uint8_t>(std::lround(std::clamp(c < 3 ? passed[c] / clear : 1.0f - clear, 0.0f, 1.0f) * 255.0f));
+			}
+		}
+
+		images[TEXTURE_SLOT_COLOR_RAMP] = image::dump_texels("water_depth_ramp", width, height, texels, DXGI_FORMAT_R8G8B8A8_UNORM, zonetool::t7::IMG_SEMANTIC_UNKNOWN);
+		images[TEXTURE_SLOT_COLOR_MAP] = image::dump_flat_color(light->color, 1.0f);
+		ZONETOOL_INFO("coast \"%s\": %g units a tile, %u finer, waves run %g units/s, colour %g %g %g, half depth %g %g %g", xhash_name(source->name).data(), 1.0f / std::abs(layers.coarse[0]), repeat,
+			layers.speed / static_cast<float>(repeat) / std::abs(layers.coarse[0]), light->color[0], light->color[1], light->color[2], 1.0f / light->extinction[0], 1.0f / light->extinction[1], 1.0f / light->extinction[2]);
+		return material::dump_coast(source, constants, images);
 	}
 }

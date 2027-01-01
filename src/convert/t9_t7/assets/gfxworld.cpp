@@ -1140,6 +1140,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					auto& group = parts.back();
 					const auto first = static_cast<std::uint16_t>(group.vertices.size());
 					const auto color_mask = material::has_unused_colors(surface.material, "wc/") ? 0xFFFFFFu : 0u;
+					const auto layers = material::read_wave_layers(surface.material);
 					for (auto v = 0u; v < surface.vertices.size(); v++)
 					{
 						const auto& vertex = surface.vertices[v];
@@ -1151,6 +1152,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 						converted.texCoord[1] = DirectX::PackedVector::XMConvertHalfToFloat(vertex.texCoord[1]);
 						converted.normal = xmodel::pack_unit(deformed.normal) | (vertex.normal & 0xC0000000);
 						converted.tangent = xmodel::pack_unit(deformed.tangent) | (vertex.tangent & 0xC0000000);
+						if (layers)
+						{
+							converted.texCoord[0] = deformed.position[0] * layers->coarse[0];
+							converted.texCoord[1] = deformed.position[1] * layers->coarse[1];
+							converted.tangent = xmodel::pack_unit({std::copysign(1.0f, layers->coarse[0]), 0.0f, 0.0f}) | (layers->coarse[0] * layers->coarse[1] > 0.0f ? 0xC0000000 : 0u);
+						}
+
 						group.positions.push_back(deformed.position);
 					}
 

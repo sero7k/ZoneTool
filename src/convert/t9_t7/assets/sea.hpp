@@ -7,6 +7,8 @@ namespace zonetool::t9::converter::t7::sea
 	{
 		std::array<float, 3> sky;
 		std::array<float, 3> water; // radiance that comes out of the water
+		std::array<float, 3> color; // the same over the light on a level surface
+		std::array<float, 3> extinction; // powers of 2 per unit
 		float sun_azimuth; // radians
 		float sun_height;
 	};
@@ -26,4 +28,5 @@ namespace zonetool::t9::converter::t7::sea
 	float get_tile_size();
 	void limit_bounds(const float* origin, float* mins, float* maxs);
 	std::string dump_material(const Material* source);
+	std::string dump_coast(const Material* source, const material::wave_layers& layers); // water with a normal map for its waves
 }

@@ -110,6 +110,15 @@ namespace zonetool::t9::converter::t7::material
 
 	inline constexpr std::array<std::uint32_t, 4> sea_foam_slots{0xC209D474, 0xC209D476, 0xC209D477, 0xD76C43B0};
 
+	struct wave_layers // two moving copies of a normal map, read by the world position
+	{
+		const GfxImage* map;
+		std::array<float, 4> coarse; // tiles per unit, direction
+		std::array<float, 4> fine;
+		float speed; // of the fine copy
+		std::array<float, 2> range; // scale and bias of a copy
+	};
+
 	struct sea_material
 	{
 		std::array<float, 4> normal_scale; // of the wave cascades
@@ -162,6 +171,8 @@ namespace zonetool::t9::converter::t7::material
 	bool is_impostor(const Material* asset);
 	bool is_sea(const Material* source);
 	std::optional<sea_material> read_sea(const Material* source);
+	std::optional<wave_layers> read_wave_layers(const Material* source);
+	std::string dump_coast(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images);
 	std::string dump_sea(const Material* source, const std::map<std::string, std::vector<float>, std::less<>>& constants, const std::map<std::uint32_t, std::string>& images,
 		std::string_view pixel_shader = {}); // empty: the stock one
 	glass_kind get_glass_kind(const Material* source);

@@ -925,6 +925,46 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_wave_normal(const GfxImage* asset, const unsigned int repeat, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		asset = resolve(asset);
+		const auto name = std::format("{}_w{}", xhash_name(asset->name), repeat);
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto size = std::min<std::size_t>(std::bit_ceil(surface.width * repeat), 2048);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, size, size, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for (auto i = std::size_t{}; i < size * size; i++)
+		{
+			const auto u = (static_cast<float>(i % size) + 0.5f) / static_cast<float>(size);
+			const auto v = (static_cast<float>(i / size) + 0.5f) / static_cast<float>(size);
+			const auto coarse = sample_wrap(surface, u, v);
+			const auto fine = sample_wrap(surface, u * static_cast<float>(repeat), v * static_cast<float>(repeat));
+			for (auto c = 0; c < 4; c++)
+			{
+				values[i * 4 + c] = encode_unorm((coarse[c] + fine[c]) * 0.5f);
+			}
+		}
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
 	{
 		asset = resolve(asset);

@@ -3068,6 +3068,13 @@ namespace zonetool::t9::converter::t7::sun
 		result.water = scene_to_target(get_water_light(volume->states[0], target_to_scene(sky_light)));
 		result.sun_azimuth = (volume->states[0].sunYaw + 180.0f) * std::numbers::pi_v<float> / 180.0f;
 		result.sun_height = volume->states[0].sunPitch * std::numbers::pi_v<float> / 180.0f;
+		const auto& water = volume->states[0].seaWater;
+		for (auto c = 0; c < 3; c++)
+		{
+			const auto sun = sun_light[c] * get_look().sun_light[c] * get_look().direct_light;
+			result.color[c] = std::clamp(result.water[c] / std::max(sky_light[c] + sun * std::sin(std::max(result.sun_height, 0.0f)), 0.001f), 0.0f, 1.0f);
+			result.extinction[c] = water.scattering[c] + water.absorption[c];
+		}
 
 		ZONETOOL_INFO("sea: sky scale %g, sun %g %g %g, sky light %g %g %g, water %g %g %g", scale, sun_light[0], sun_light[1], sun_light[2], sky_light[0], sky_light[1], sky_light[2],
 			result.water[0], result.water[1], result.water[2]);
