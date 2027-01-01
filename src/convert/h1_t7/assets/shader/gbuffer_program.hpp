@@ -11,6 +11,15 @@ namespace zonetool::h1::converter::t7::shader
 		probe,
 		fresnel_table,
 		screen_reflection,
+		scene_depth, // far away
+	};
+
+	enum class surface_kind
+	{
+		lit,
+		ambient, // its only light is in TEXCOORD1
+		unlit,
+		water,
 	};
 
 	enum class surface_blend
@@ -32,7 +41,9 @@ namespace zonetool::h1::converter::t7::shader
 		std::uint32_t material_buffer;
 		surface_blend blend;
 		std::uint32_t layer_count; // above the first
-		bool is_ambient; // its only light is in TEXCOORD1
+		surface_kind kind;
+		std::set<std::pair<std::uint32_t, std::uint32_t>> time_constants; // buffer and row
+		float glow_scale; // light of MWR to the light of BO3, for the kinds with a finished color
 	};
 
 	struct vertex_color

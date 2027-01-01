@@ -218,6 +218,63 @@ namespace zonetool::h1::converter::t7::image
 			image->pixels = allocator.allocate_array<std::uint8_t>(image->totalSize);
 		}
 
+		target::GfxImage* convert_cube(const GfxImage* asset, const std::string& name, utils::memory::allocator& allocator) // one level of each face, MWR stores face after face
+		{
+			constexpr auto largest_side = std::size_t{256};
+			constexpr auto face_count = std::size_t{6};
+			const auto data = asset->width == asset->height && !asset->streamed ? read_picture(asset) : std::nullopt;
+			if (!data || !has_engine_format(asset->imageFormat))
+			{
+				return nullptr;
+			}
+
+			const auto get_size = [&](const std::size_t side)
+			{
+				std::size_t row_pitch{}, slice_pitch{};
+				return SUCCEEDED(DirectX::ComputePitch(asset->imageFormat, side, side, row_pitch, slice_pitch)) ? slice_pitch : 0;
+			};
+
+			auto side = std::size_t{asset->width};
+			auto offset = std::size_t{}, face_size = std::size_t{};
+			for (auto level = 0u; level < std::max<std::uint32_t>(asset->levelCount, 1); level++)
+			{
+				const auto level_side = std::max<std::size_t>(std::size_t{asset->width} >> level, 1);
+				if (side > largest_side && level_side < side)
+				{
+					side = level_side;
+					offset = face_size;
+				}
+
+				face_size += get_size(level_side);
+			}
+
+			const auto size = get_size(side);
+			if (!size || face_size * face_count > data->levels.size())
+			{
+				return nullptr;
+			}
+
+			auto* image = allocator.allocate<target::GfxImage>();
+			image->name = allocator.duplicate_string(name);
+			image->hash = hash_name(name);
+			image->semantic = target::IMG_SEMANTIC_HDR;
+			image->mapType = target::MAPTYPE_CUBE;
+			image->category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+			image->width = image->width1 = image->height = image->height1 = static_cast<std::uint16_t>(side);
+			image->depth = 1;
+			image->levelCount = image->levelCount1 = 1;
+			image->alignment = 16;
+			image->format = static_cast<std::uint32_t>(asset->imageFormat);
+			image->totalSize = static_cast<std::uint32_t>(size * face_count);
+			image->pixels = allocator.allocate_array<std::uint8_t>(image->totalSize);
+			for (auto face = std::size_t{}; face < face_count; face++)
+			{
+				std::memcpy(image->pixels + face * size, data->levels.data() + face * face_size + offset, size);
+			}
+
+			return image;
+		}
+
 		target::GfxImageSemantic get_semantic(const GfxImage* asset)
 		{
 			switch (asset->semantic)
@@ -302,7 +359,7 @@ namespace zonetool::h1::converter::t7::image
 		const auto* source = loaded ? loaded : asset;
 		const auto picture = make_picture(source);
 		utils::memory::allocator allocator;
-		auto* image = picture ? convert(name, *picture, get_semantic(source), allocator) : nullptr;
+		auto* image = source->mapType == MAPTYPE_CUBE ? convert_cube(source, name, allocator) : picture ? convert(name, *picture, get_semantic(source), allocator) : nullptr;
 		if (image)
 		{
 			write_asset(target::ASSET_TYPE_IMAGE, image, name);

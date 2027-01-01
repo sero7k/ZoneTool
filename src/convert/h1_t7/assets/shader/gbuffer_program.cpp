@@ -175,6 +175,11 @@ namespace zonetool::h1::converter::t7::shader
 								value = dxbc::uint_literals(literal[names[0]], literal[names[1 % count]], literal[names[2 % count]], literal[names[3 % count]]);
 								value.extensions = extensions;
 							}
+							else if (surface.time_constants.contains({get_index(value), value.indices[1].value.uint32}))
+							{
+								get_index(value) = 1; // gameTime of BO3, the same four values
+								value.indices[1].value.uint32 = 70;
+							}
 							else
 							{
 								get_index(value) += 100; // not known, must not stay
@@ -198,6 +203,8 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t face;
 			bool is_displaced;
 			bool has_one_layer;
+			surface_kind kind;
+			std::uint32_t eye_offset;
 		};
 
 		const dxbc::signature_element& find_output_element(shader_object& vertex, const std::string& name, const std::uint32_t index)
@@ -218,6 +225,35 @@ namespace zonetool::h1::converter::t7::shader
 			return find_output_element(vertex, name, index).register_;
 		}
 
+		bool write_finished_input(assembler& a, const std::uint32_t semantic, const std::uint32_t to, const surface_inputs& inputs) // BO3 adds its own fog
+		{
+			const auto value = asm_::r(to);
+			const auto is_water = inputs.kind == surface_kind::water;
+			if (is_water && semantic == 2)
+			{
+				a.mov(value.xyz(), asm_::v(inputs.eye_offset).xyzx());
+				a.mov(value.w(), asm_::l(0.0f));
+			}
+			else if (is_water && semantic == 9) // place on the screen, w is the depth
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 1.0f));
+			}
+			else if ((is_water && semantic == 3) || (inputs.kind == surface_kind::unlit && (semantic == 2 || semantic == 11))) // what the fog lets through
+			{
+				a.mov(value.xyzw(), asm_::l(1.0f, 1.0f, 1.0f, 1.0f));
+			}
+			else if ((is_water || inputs.kind == surface_kind::unlit) && semantic == 12) // light of the fog
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+			else
+			{
+				return false;
+			}
+
+			return true;
+		}
+
 		void write_input(assembler& a, const dxbc::signature_element& element, const std::uint32_t to, const surface_inputs& inputs, const vertex_color& vertex)
 		{
 			const auto value = asm_::r(to);
@@ -234,6 +270,11 @@ namespace zonetool::h1::converter::t7::shader
 			}
 
 			const auto is_texcoord = element.name == "TEXCOORD";
+			if (is_texcoord && write_finished_input(a, element.semantic_index, to, inputs))
+			{
+				return;
+			}
+
 			const auto uv = asm_::v(inputs.uv);
 			const auto is_first = inputs.uv_component == 0;
 			if (element.name == "COLOR" && element.semantic_index == 0)
@@ -573,7 +614,8 @@ namespace zonetool::h1::converter::t7::shader
 			const auto base = dxbc::add_temps(instructions, 0);
 			const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
 			surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), vertex_program.output, face,
-				dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1};
+				dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1, surface.kind,
+				surface.kind == surface_kind::water ? find_output(vertex, "OFFPOSITION", 0) : 0};
 			const auto scratch = base + 2;
 			const auto values = base + 6;
 			const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
@@ -612,7 +654,7 @@ namespace zonetool::h1::converter::t7::shader
 			std::optional<std::uint32_t> vertex_light;
 			for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
 			{
-				if (element.name == "TEXCOORD" && element.semantic_index == (surface.is_ambient ? 1u : 7u) && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
+				if (element.name == "TEXCOORD" && element.semantic_index == (surface.kind == surface_kind::ambient ? 1u : 7u) && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
 				{
 					vertex_light = element.register_;
 				}
@@ -737,6 +779,8 @@ namespace zonetool::h1::converter::t7::shader
 				&& std::ranges::all_of(std::span(operand.immediate_values, 3), [value](const auto& component) { return component.float32 == value; });
 		}
 
+		constexpr auto additive_alpha = 1.0f / 64.0f;
+
 		struct forward_slots // pictures of the stock glass
 		{
 			std::uint32_t color;
@@ -828,7 +872,7 @@ namespace zonetool::h1::converter::t7::shader
 			}
 		}
 
-		void replace_material(instruction_list& stock, const forward_slots& slots, const surface_values& values, const std::uint32_t face) // what the stock shader reads from its own pictures
+		void replace_material(instruction_list& stock, const forward_slots& slots, const surface_values& values, const std::uint32_t face, const float glow_scale) // what the stock shader reads from its own pictures
 		{
 			const auto gloss = values.reflection, normal = values.scratch + 3;
 			dxbc::rewrite(stock, [&](assembler& a, const instruction_t& instruction)
@@ -886,6 +930,11 @@ namespace zonetool::h1::converter::t7::shader
 					else if (is_literal_color(operand, 0.96f)) // the color has no part of the mirror light
 					{
 						operand = asm_::l(1.0f, 1.0f, 1.0f, 0.0f);
+					}
+					else if (glow_scale > 0.0f && is_literal_color(operand, 0.04f) && &operand == &instruction.operands[2]) // the mirror light makes room
+					{
+						instruction.operands[1] = asm_::r(values.emission).xyzx().swz();
+						operand = asm_::l(glow_scale, glow_scale, glow_scale, 0.0f);
 					}
 					else if (is_literal_color(operand, 0.04f))
 					{
@@ -1118,7 +1167,7 @@ namespace zonetool::h1::converter::t7::shader
 		move_surface_slots(surface, body, stock, result);
 		const auto face = add_surface_inputs(source, pixel, vertex_program, true);
 		const auto values = run_passes(surface, source, pixel, vertex, vertex_program, face);
-		replace_material(stock, slots, values, face);
+		replace_material(stock, slots, values, face, surface.glow_scale);
 		auto code = values.code;
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
@@ -1126,7 +1175,23 @@ namespace zonetool::h1::converter::t7::shader
 			a.add(specular.xyz(), specular.xyzx(), albedo.xyzx().neg());
 			a.max(specular.xyz(), specular.xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			a.add(albedo.xyz(), albedo.xyzx(), asm_::r(values.emission).xyzx().neg());
-			if (surface.blend == surface_blend::premultiplied) // the state of BO3 multiplies with the alpha
+			if (surface.glow_scale > 0.0f)
+			{
+				const auto emission = asm_::r(values.emission);
+				a.mov(specular.xyz(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+				a.mov(albedo.xyz(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+				if (surface.blend == surface_blend::additive) // hides next to nothing
+				{
+					a.mov(albedo.w(), asm_::l(additive_alpha));
+					a.mul(emission.xyz(), emission.xyzx(), asm_::l(1.0f / additive_alpha, 1.0f / additive_alpha, 1.0f / additive_alpha, 0.0f));
+				}
+				else if (surface.blend == surface_blend::premultiplied)
+				{
+					a.max(work.x(), albedo.w(), asm_::l(1.0f / 255.0f));
+					a.div(emission.xyz(), emission.xyzx(), work.select("xxxx"));
+				}
+			}
+			else if (surface.blend == surface_blend::premultiplied) // the state of BO3 multiplies with the alpha
 			{
 				a.max(work.x(), albedo.w(), asm_::l(1.0f / 255.0f));
 				a.div(albedo.xyz(), albedo.xyzx(), work.select("xxxx"));

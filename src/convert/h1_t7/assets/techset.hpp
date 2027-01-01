@@ -23,6 +23,7 @@ namespace zonetool::h1::converter::t7::techset
 	};
 
 	std::string_view get_prefix(mesh_kind kind);
+	bool is_glass(const Material* material); // drawn after the light
 	bool lies_on_ground(const Material* material); // a transparent one that darkens or covers, drawn as a decal
 	bool has_constant_vertex_alpha(const Material* material); // it moves the vertices in the wind
 	const converted_techset* find(const Material* material, mesh_kind kind); // empty if the shader of MWR cannot be converted

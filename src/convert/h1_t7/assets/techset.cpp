@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "comworld/light_shape.hpp"
 #include "image.hpp"
 #include "layer_data.hpp"
 #include "techset.hpp"
@@ -84,17 +85,6 @@ namespace zonetool::h1::converter::t7::techset
 			throw std::runtime_error(std::format("no G-buffer blend for technique {} with the state {:X}", static_cast<std::uint32_t>(technique), bits));
 		}
 
-		shader::surface_blend get_glass_blend(const Material* material)
-		{
-			const auto blend = get_blend(material);
-			if (material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::premultiplied && blend != shader::surface_blend::alpha && !lies_on_ground(material))
-			{
-				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
-			}
-
-			return blend;
-		}
-
 		const char* get_blend_suffix(const shader::surface_blend blend)
 		{
 			switch (blend)
@@ -125,13 +115,26 @@ namespace zonetool::h1::converter::t7::techset
 				|| (index >= CONST_SRC_CODE_SSR_PREV_FRAME_VIEWPROJECTION_MATRIX_R0 && index <= CONST_SRC_CODE_SSR_PREV_FRAME_VIEWPROJECTION_MATRIX_R3);
 		}
 
-		shader::surface_program read_surface(const Material* material, const MaterialPass& pass, const shader::surface_blend blend)
+		shader::surface_kind get_kind(const MaterialTechnique* technique)
+		{
+			const std::string_view name = technique->hdr.name;
+			const std::string_view program = technique->passArray[0].pixelShader->name;
+			return program.contains("_amb_") ? shader::surface_kind::ambient : program.starts_with("ocean_") ? shader::surface_kind::water
+				: name.starts_with("vertcol_") || name.starts_with("effect_") ? shader::surface_kind::unlit : shader::surface_kind::lit;
+		}
+
+		bool has_finished_color(const shader::surface_kind kind)
+		{
+			return kind == shader::surface_kind::unlit || kind == shader::surface_kind::water;
+		}
+
+		shader::surface_program read_surface(const Material* material, const MaterialPass& pass, const shader::surface_blend blend, const shader::surface_kind kind)
 		{
 			const auto& definition = pass.pixelShader->prog.loadDef;
 			shader::surface_program surface{{reinterpret_cast<const char*>(definition.program), definition.programSize}};
 			surface.material_buffer = material_buffer;
 			surface.blend = blend;
-			surface.is_ambient = pass.pixelShader->name && std::string_view(pass.pixelShader->name).contains("_amb_");
+			surface.kind = kind;
 			if (pass.customSamplerFlags & CUSTOM_SAMPLER_FLAG_USE_REFLECTION_PROBE)
 			{
 				surface.light_textures.emplace(1, shader::light_texture::probe);
@@ -164,7 +167,11 @@ namespace zonetool::h1::converter::t7::techset
 				{
 					surface.light_textures.emplace(arg.dest, shader::light_texture::screen_reflection);
 				}
-				else if (arg.type == MTL_ARG_MATERIAL_TEXTURE && arg.u.nameHash == fresnel_table_hash)
+				else if (arg.type == MTL_ARG_CODE_TEXTURE && arg.u.codeSampler == TEXTURE_SRC_CODE_FLOATZ) // TODO: shallow water
+				{
+					surface.light_textures.emplace(arg.dest, shader::light_texture::scene_depth);
+				}
+				else if (arg.type == MTL_ARG_MATERIAL_TEXTURE && arg.u.nameHash == fresnel_table_hash && kind != shader::surface_kind::water)
 				{
 					surface.light_textures.emplace(arg.dest, shader::light_texture::fresnel_table);
 				}
@@ -176,9 +183,13 @@ namespace zonetool::h1::converter::t7::techset
 				{
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(0.0f, 0.0f, 0.0f, 0.0f));
 				}
-				else if (arg.type == MTL_ARG_CODE_CONST && arg.u.codeConst.index == CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE)
+				else if (arg.type == MTL_ARG_CODE_CONST && (arg.u.codeConst.index == CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE || arg.u.codeConst.index == CONST_SRC_CODE_HDR_STAGE_PARMS)) // TODO: r_unlitSurfaceHDRScalar
 				{
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(1.0f, 1.0f, 1.0f, 1.0f));
+				}
+				else if (arg.type == MTL_ARG_CODE_CONST && arg.u.codeConst.index == CONST_SRC_CODE_GAMETIME && has_finished_color(kind))
+				{
+					surface.time_constants.emplace(get_buffer(pass, i), arg.dest);
 				}
 				else if (arg.type == MTL_ARG_CODE_CONST && arg.u.codeConst.index == CONST_SRC_CODE_TESSELLATION_PARMS) // TODO: height maps, w scales the parallax step
 				{
@@ -319,7 +330,8 @@ namespace zonetool::h1::converter::t7::techset
 			}
 
 			const auto& pass = technique->passArray[0];
-			auto surface = read_surface(material, pass, blend);
+			const auto kind = get_kind(technique);
+			auto surface = read_surface(material, pass, blend, kind);
 			surface.layer_count = layers ? layers->uv_count : 0;
 			const auto vertex_layers = layers ? std::optional(shader::vertex_layers{layers->uv_count, layers->turn_count, layers->has_weights, layers->get_texel_count(), layer_data::picture_width}) : std::nullopt;
 			auto& allocator = stored.allocator;
@@ -327,11 +339,13 @@ namespace zonetool::h1::converter::t7::techset
 			result.technique = get_technique(material);
 			result.layers = layers.has_value();
 			stored.techset = *shell.techset;
-			result.is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !lies_on_ground(material);
-			if (result.is_glass && std::string_view(technique->hdr.name).starts_with("vertcol_"))
+			result.is_glass = is_glass(material);
+			if (result.is_glass && blend != shader::surface_blend::premultiplied && blend != shader::surface_blend::alpha && !(blend == shader::surface_blend::additive && has_finished_color(kind)))
 			{
-				throw std::runtime_error("glass without light"); // TODO: technique 5
+				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
 			}
+
+			surface.glow_scale = result.is_glass && has_finished_color(kind) ? 1.0f / comworld::light_shape::bo3_light_scale : 0.0f;
 
 			stored.techset.name = allocator.duplicate_string(name);
 			for (auto i = 0u; i < std::size(stored.techset.techniques); i++)
@@ -426,6 +440,29 @@ namespace zonetool::h1::converter::t7::techset
 		}
 	}
 
+	bool is_glass(const Material* material)
+	{
+		if (material->cameraRegion == CAMERA_REGION_LIT_TRANS)
+		{
+			return !lies_on_ground(material);
+		}
+
+		const auto* technique = material->cameraRegion == CAMERA_REGION_LIT_DECAL && material->techniqueSet ? material->techniqueSet->techniques[get_technique(material)] : nullptr;
+		if (!technique || !technique->hdr.passCount || !technique->passArray[0].pixelShader || !has_finished_color(get_kind(technique)))
+		{
+			return false;
+		}
+
+		try
+		{
+			return get_blend(material) == shader::surface_blend::additive; // light of its own, the ground has no place for it
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+	}
+
 	const converted_techset* find(const Material* material, const mesh_kind kind)
 	{
 		if (!material->techniqueSet || !material->techniqueSet->name)
@@ -434,14 +471,14 @@ namespace zonetool::h1::converter::t7::techset
 		}
 
 		const std::string source = material->techniqueSet->name;
-		const auto is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !lies_on_ground(material);
-		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL || lies_on_ground(material);
+		const auto is_transparent = is_glass(material);
+		const auto is_decal = !is_transparent && (material->cameraRegion == CAMERA_REGION_LIT_DECAL || lies_on_ground(material));
 		auto blend = shader::surface_blend::none;
-		if (is_decal || is_glass)
+		if (is_decal || is_transparent)
 		{
 			try
 			{
-				blend = get_glass_blend(material);
+				blend = get_blend(material);
 			}
 			catch (const std::exception& e)
 			{
@@ -450,13 +487,13 @@ namespace zonetool::h1::converter::t7::techset
 			}
 		}
 
-		const auto tested = !is_decal && !is_glass && has_alpha_test(material);
+		const auto tested = !is_decal && !is_transparent && has_alpha_test(material);
 		const auto hash = kind == mesh_kind::world ? "#882572b8" : kind == mesh_kind::skinned ? "#3713e906" : "#e6142445";
-		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : is_glass ? blend == shader::surface_blend::alpha ? "_glassa" : "_glass" : get_blend_suffix(blend), hash);
+		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : is_transparent ? blend == shader::surface_blend::alpha ? "_glassa" : blend == shader::surface_blend::additive ? "_glassp" : "_glass" : get_blend_suffix(blend), hash);
 		const auto [entry, is_new] = techsets.try_emplace(name);
 		if (is_new)
 		{
-			const auto shell_name = std::format("{}{}{}", get_prefix(kind), is_decal ? "lit_decal_plus" : is_glass ? "lit_transparent_plus" : tested ? "lit_alphatest_plus" : "lit_plus", hash);
+			const auto shell_name = std::format("{}{}{}", get_prefix(kind), is_decal ? "lit_decal_plus" : is_transparent ? "lit_transparent_plus" : tested ? "lit_alphatest_plus" : "lit_plus", hash);
 			try
 			{
 				const auto shell = stock::find_shell(shell_name);
