@@ -1099,6 +1099,12 @@ namespace zonetool::t9::converter::t7::material
 			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 2 && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
 		}
 
+		bool is_solid_tile(const Material* asset) // white thickness map, no light comes through (PS of techset 37c86fe23a7b0a6f)
+		{
+			const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+			return thickness && (thickness->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x60AF8BB1ABFBF429ull && is_tiled(asset);
+		}
+
 		bool is_backlit_cutout(const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1148,7 +1154,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto flags = get_techset_flags(asset);
 			const auto wind = has_wind(kind, asset);
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
-			const auto backlit = is_backlit(asset);
+			const auto backlit = is_backlit(asset) && !is_solid_tile(asset);
 			std::vector<std::string> bases;
 			if (is_reveal_mix(asset))
 			{
