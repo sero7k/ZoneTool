@@ -11,10 +11,13 @@ namespace zonetool::t9::converter::t7::shader_patch
 		enum shader_opcode : std::uint32_t
 		{
 			opcode_add = 0x00,
+			opcode_and = 0x01,
 			opcode_discard = 0x0D,
 			opcode_div = 0x0E,
 			opcode_dp3 = 0x10,
 			opcode_exp = 0x19,
+			opcode_ftou = 0x1C,
+			opcode_ieq = 0x20,
 			opcode_log = 0x2F,
 			opcode_lt = 0x31,
 			opcode_mad = 0x32,
@@ -262,6 +265,166 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 			result[1] = static_cast<std::uint32_t>(result.size());
 			return declared && scaled ? std::optional(std::move(result)) : std::nullopt;
+		}
+
+		std::optional<token_list> specular_code(const std::span<const std::uint32_t> tokens, const std::span<const specular_layer> layers, const std::optional<std::uint32_t> mix_register)
+		{
+			const auto plain = std::bit_cast<std::uint32_t>(0.04f);
+			const auto half = std::bit_cast<std::uint32_t>(0.5f);
+			const auto one = std::bit_cast<std::uint32_t>(1.0f);
+			const auto target = 2u; // gbuffer target, red is the brightness of the reflection and green its hue
+			const auto red_green = 0x30u;
+			const auto position_input = 1u;
+			auto instructions = split(tokens);
+			auto temp = 0u;
+			auto has_position = false;
+			for (auto& instruction : instructions)
+			{
+				const auto opcode = get_opcode(instruction);
+				if (opcode == opcode_dcl_temps)
+				{
+					temp = instruction[1];
+					instruction[1] += 5;
+				}
+
+				has_position |= opcode == opcode_dcl_input_ps_siv && instruction[3] == position_input;
+				if (opcode == opcode_dcl_resource && std::ranges::contains(layers, instruction[2], &specular_layer::specular_register))
+				{
+					return {};
+				}
+			}
+
+			if (!temp || layers.size() > 2 || (layers.size() == 2 && !mix_register))
+			{
+				return {};
+			}
+
+			const auto reflection = temp + 2;
+			const auto weight = temp + 3;
+			const auto hue = temp + 4;
+			token_list mixed{make_opcode(opcode_mov, 5), 0x00100072, reflection, 0x00100246, temp};
+			if (layers.size() == 2)
+			{
+				mixed = {make_opcode(opcode_add, 8), 0x00100072, reflection, 0x80100246, 0x00000041, temp, 0x00100246, temp + 1};
+				mixed.insert(mixed.end(), {make_opcode(opcode_mad, 9), 0x00100072, reflection, 0x00100006, weight, 0x00100246, reflection, 0x00100246, temp});
+			}
+
+			const token_list encoded // the end of the stock shaders with a specular map
+			{
+				make_opcode(opcode_ftou, 5), 0x00100032, weight, 0x00101046, 0,
+				make_opcode(opcode_add, 8), 0x00100022, hue, 0x8010002A, 0x00000041, reflection, 0x0010000A, reflection,
+				make_opcode(opcode_mad, 9), 0x00100042, weight, 0x0010001A, hue, 0x00004001, half, 0x0010002A, reflection,
+				make_opcode(opcode_add, 8), 0x00100042, hue, 0x8010002A, 0x00000041, weight, 0x0010001A, reflection,
+				make_opcode(opcode_mad, 9), 0x00100012, hue, 0x0010002A, hue, 0x00004001, half, 0x0010002A, weight,
+				make_opcode(opcode_and, 10), 0x00100032, weight, 0x00100046, weight, immediate_vector, 1, 1, 0, 0,
+				make_opcode(opcode_ieq, 7), 0x00100012, weight, 0x0010001A, weight, 0x0010000A, weight,
+				make_opcode(opcode_movc, 9), 0x00100032, weight, 0x00100006, weight, 0x00100046, hue, 0x00100086, hue,
+				make_opcode(opcode_mad, 15), 0x00102032, target, 0x00100046, weight, immediate_vector, one, half, 0, 0, immediate_vector, 0, half, 0, 0,
+			};
+
+			token_list result{tokens[0], 0};
+			auto declared = false;
+			auto weighed = !mix_register;
+			auto sampled = 0u;
+			auto written = 0u;
+			for (auto& instruction : instructions)
+			{
+				const auto opcode = get_opcode(instruction);
+				if (opcode == opcode_dcl_resource && !declared)
+				{
+					for (const auto& layer : layers)
+					{
+						auto declaration = instruction;
+						declaration[2] = layer.specular_register;
+						result.insert(result.end(), declaration.begin(), declaration.end());
+					}
+
+					declared = true;
+				}
+
+				if (!has_position && opcode >= opcode_dcl_input && opcode <= opcode_dcl_input_ps_siv)
+				{
+					result.insert(result.end(), {make_opcode(opcode_dcl_input_ps_siv, 4) | 4 << 11, 0x00101032, 0, position_input}); // linear noperspective v0.xy
+					has_position = true;
+				}
+
+				const auto is_plain = [&](const std::size_t length, const std::uint32_t value)
+				{
+					return instruction.size() == length && instruction[length - 5] == immediate_vector && std::count(instruction.end() - 4, instruction.end(), value) == 3;
+				};
+				if (opcode == opcode_mov && instruction.size() == 8 && get_type(instruction[1]) == operand_output && instruction[2] == target && instruction[3] == immediate_vector
+					&& (instruction[1] & red_green) == red_green && instruction[4] == plain)
+				{
+					instruction[1] &= ~red_green;
+					if (instruction[1] & 0xF0)
+					{
+						result.insert(result.end(), instruction.begin(), instruction.end());
+					}
+
+					result.insert(result.end(), mixed.begin(), mixed.end());
+					result.insert(result.end(), encoded.begin(), encoded.end());
+					written += 2;
+					continue;
+				}
+
+				if (opcode == opcode_add && is_plain(11, plain | 0x80000000)) // lerp(0.04, wet, amount)
+				{
+					result.insert(result.end(), mixed.begin(), mixed.end());
+					result.push_back(make_opcode(opcode_add, 9));
+					result.insert(result.end(), instruction.begin() + 1, instruction.begin() + 6);
+					result.insert(result.end(), {0x80100246, 0x00000041, reflection});
+					written++;
+					continue;
+				}
+
+				if (opcode == opcode_mad && is_plain(13, plain))
+				{
+					result.push_back(make_opcode(opcode_mad, 10));
+					result.insert(result.end(), instruction.begin() + 1, instruction.begin() + 8);
+					result.insert(result.end(), {0x00100246, reflection});
+					written++;
+					continue;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				const auto sample = read_sample(instruction);
+				if (!sample)
+				{
+					continue;
+				}
+
+				if (mix_register && sample->texture[1] == *mix_register && !weighed)
+				{
+					const auto component = static_cast<std::uint32_t>(std::countr_zero(sample->target[0] >> 4 & 0xF));
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), 0x00100012, weight, 0x0010000A | component << 4, sample->target[1]});
+					weighed = true;
+				}
+
+				const auto layer = std::ranges::find(layers, sample->texture[1], &specular_layer::color_register);
+				if (layer == layers.end())
+				{
+					continue;
+				}
+
+				const auto layer_temp = temp + static_cast<std::uint32_t>(layer - layers.begin());
+				auto specular = instruction;
+				const auto operands = *read_sample(specular);
+				operands.target[0] = 0x001000F2; // xyzw
+				operands.target[1] = layer_temp;
+				operands.texture[0] = (operands.texture[0] & ~0xFF0u) | 0xE40;
+				operands.texture[1] = layer->specular_register;
+				if ((sample->target[0] & 0x70) != 0x70 || (sample->texture[0] & 0x3F0) != 0x240)
+				{
+					return {};
+				}
+
+				result.insert(result.end(), specular.begin(), specular.end());
+				result.insert(result.end(), {make_opcode(opcode_mul, 7), 0x00100072, sample->target[1], 0x00100246, sample->target[1], 0x00100FF6, layer_temp});
+				sampled++;
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return declared && weighed && written == 2 && sampled == layers.size() ? std::optional(std::move(result)) : std::nullopt;
 		}
 
 		std::optional<token_list> occlusion_code(const std::span<const std::uint32_t> tokens, const std::uint32_t occlusion_register)
@@ -1232,6 +1395,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> read_occlusion(const std::span<const std::uint8_t> program, const std::uint32_t occlusion_register)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return occlusion_code(tokens, occlusion_register); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> read_specular(const std::span<const std::uint8_t> program, const std::span<const specular_layer> layers, const std::optional<std::uint32_t> mix_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return specular_code(tokens, layers, mix_register); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> soft_light(const std::span<const std::uint8_t> program, const std::uint32_t base_register)

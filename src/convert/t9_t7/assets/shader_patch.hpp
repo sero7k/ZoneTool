@@ -15,6 +15,15 @@ namespace zonetool::t9::converter::t7::shader_patch
 	// lays the colour over a base picture, read at the plain uv, by soft light
 	std::optional<std::vector<std::uint8_t>> soft_light(std::span<const std::uint8_t> program, std::uint32_t base_register);
 
+	struct specular_layer
+	{
+		std::uint32_t color_register;
+		std::uint32_t specular_register;
+	};
+
+	// takes the reflection colour of one layer, or of two that a mix map weighs, from textures whose alpha is what they leave of the surface colour
+	std::optional<std::vector<std::uint8_t>> read_specular(std::span<const std::uint8_t> program, std::span<const specular_layer> layers, std::optional<std::uint32_t> mix_register = {});
+
 	// gives the pixel shader of a model (mc/) the inputs of a world shader (wc/), whose vertex colour multiplies the layers
 	std::optional<std::vector<std::uint8_t>> make_world(std::span<const std::uint8_t> program, std::span<const std::uint8_t> world_program, std::span<const std::uint32_t> color_registers);
 

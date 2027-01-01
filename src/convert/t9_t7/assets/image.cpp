@@ -966,6 +966,46 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_reflection(const GfxImage* mask, const std::optional<std::array<float, 3>>& tint)
+	{
+		mask = resolve(mask);
+		const auto name = std::format("{}_f{:08x}", xhash_name(mask->name), tint ? hash_name(std::format("{} {} {}", (*tint)[0], (*tint)[1], (*tint)[2])) : 0u);
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto* texels = decode_rgba8(mask);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, surface.width, surface.height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for (auto i = std::size_t{}; i < surface.width * surface.height; i++)
+		{
+			const auto u = (static_cast<float>(i % surface.width) + 0.5f) / static_cast<float>(surface.width);
+			const auto v = (static_cast<float>(i / surface.width) + 0.5f) / static_cast<float>(surface.height);
+			const auto value = sample_wrap(surface, u, v);
+			for (auto c = 0; c < 3; c++)
+			{
+				values[i * 4 + c] = encode_srgb(tint ? std::lerp(0.04f, (*tint)[c], value[0]) : value[c]);
+			}
+
+			values[i * 4 + 3] = encode_unorm(tint ? 1.0f - value[0] : 1.0f);
+		}
+
+		return write_baked(name, baked, zonetool::t7::IMG_SEMANTIC_DIFFUSE_MAP, converted);
+	}
+
 	std::optional<std::string> dump_wave_normal(const GfxImage* asset, const unsigned int repeat, const zonetool::t7::GfxImageSemantic semantic)
 	{
 		asset = resolve(asset);

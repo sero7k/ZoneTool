@@ -68,6 +68,7 @@ namespace zonetool::t9::converter::t7::image
 	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
 		zonetool::t7::GfxImageSemantic semantic, float alpha_scale, bool alpha_mask);
 	std::optional<std::string> dump_normal(const GfxImage* asset, float roughening, zonetool::t7::GfxImageSemantic semantic, const GfxImage* mask = nullptr);
+	std::optional<std::string> dump_reflection(const GfxImage* mask, const std::optional<std::array<float, 3>>& tint); // alpha is what it leaves of the surface colour, without a tint the map is the colour
 	std::optional<std::string> dump_wave_normal(const GfxImage* asset, unsigned int repeat, zonetool::t7::GfxImageSemantic semantic); // mean of the picture and its finer copy
 	std::optional<std::string> dump_turned(const GfxImage* asset, unsigned int quarters, zonetool::t7::GfxImageSemantic semantic); // reads the picture at the turned uv
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);

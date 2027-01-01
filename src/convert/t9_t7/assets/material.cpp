@@ -706,6 +706,16 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		std::optional<std::uint32_t> find_register(const target::MaterialDrawMethod& method, const std::uint32_t slot)
+		{
+			const auto arguments = std::span(method.args, method.stableArgCount);
+			const auto argument = std::ranges::find_if(arguments, [slot](const target::MaterialShaderArgument& value)
+			{
+				return value.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && value.u.nameHash == slot;
+			});
+			return argument != arguments.end() ? std::optional<std::uint32_t>(argument->location) : std::nullopt;
+		}
+
 		std::vector<std::uint32_t> get_layer_registers(const target::MaterialDrawMethod& method)
 		{
 			std::vector<std::uint32_t> registers;
@@ -722,7 +732,7 @@ namespace zonetool::t9::converter::t7::material
 
 		using texture_patch = std::function<std::optional<std::vector<std::uint8_t>>(const target::MaterialDrawMethod& method, std::span<const std::uint8_t> program, std::uint32_t free_register)>;
 
-		bool add_texture(target::MaterialDrawMethod& method, const std::string& name, const std::uint32_t slot, const texture_patch& patch, utils::memory::allocator& allocator)
+		bool add_textures(target::MaterialDrawMethod& method, const std::string& name, const std::span<const std::uint32_t> slots, const texture_patch& patch, utils::memory::allocator& allocator)
 		{
 			auto free_register = std::uint16_t{13};
 			for (const auto& argument : std::span(method.args, method.stableArgCount))
@@ -747,17 +757,21 @@ namespace zonetool::t9::converter::t7::material
 			std::memcpy(definition.program, program->data(), program->size());
 			definition.programSize = static_cast<target::uint>(program->size());
 
-			target::MaterialShaderArgument added{};
-			added.type = target::MTL_ARG_MATERIAL_PIXEL_TEXTURE;
-			added.location = free_register;
-			added.size = 1;
-			added.u.nameHash = slot;
 			std::vector arguments(method.args, method.args + method.stableArgCount);
-			const auto position = std::ranges::find_if(arguments, [&](const target::MaterialShaderArgument& argument)
+			for (const auto slot : slots)
 			{
-				return argument.type > added.type || (argument.type == added.type && argument.u.nameHash > added.u.nameHash);
-			});
-			arguments.insert(position, added);
+				target::MaterialShaderArgument added{};
+				added.type = target::MTL_ARG_MATERIAL_PIXEL_TEXTURE;
+				added.location = free_register++;
+				added.size = 1;
+				added.u.nameHash = slot;
+				const auto position = std::ranges::find_if(arguments, [&](const target::MaterialShaderArgument& argument)
+				{
+					return argument.type > added.type || (argument.type == added.type && argument.u.nameHash > added.u.nameHash);
+				});
+				arguments.insert(position, added);
+			}
+
 			method.stableArgCount = static_cast<target::byte>(arguments.size());
 			method.args = allocator.allocate_array<target::MaterialShaderArgument>(arguments.size());
 			std::ranges::copy(arguments, method.args);
@@ -804,7 +818,7 @@ namespace zonetool::t9::converter::t7::material
 			return material;
 		}
 
-		std::string add_texture_techset(const std::string& donor_name, const std::string_view suffix, const std::uint32_t slot, const std::uint32_t model_slot, const texture_patch& patch)
+		std::string add_textures_techset(const std::string& donor_name, const std::string_view suffix, const std::span<const std::uint32_t> slots, const std::uint32_t model_slot, const texture_patch& patch) // at the first free register and the next ones
 		{
 			const auto name = std::string(donor_name).insert(donor_name.find('#'), suffix);
 			const auto donor = stock_techsets.find(donor_name);
@@ -820,7 +834,7 @@ namespace zonetool::t9::converter::t7::material
 			technique->name = allocator.duplicate_string(name + ".gbuffer");
 			for (auto& method : technique->drawMethods)
 			{
-				if (method.pixelShader && !add_texture(method, name, slot, patch, allocator))
+				if (method.pixelShader && !add_textures(method, name, slots, patch, allocator))
 				{
 					ZONETOOL_WARNING("techset \"%s\": its pixel shader cannot take the texture \"%s\"", donor_name.data(), suffix.data());
 					return donor_name;
@@ -831,10 +845,21 @@ namespace zonetool::t9::converter::t7::material
 			*techset = *donor->second;
 			techset->name = allocator.duplicate_string(name);
 			techset->techniques[gbuffer] = technique;
-			donors.emplace(name, add_slot(donors.at(donor_name), slot, model_slot, allocator));
+			const auto* material = donors.at(donor_name);
+			for (const auto slot : slots)
+			{
+				material = add_slot(material, slot, model_slot, allocator);
+			}
+
+			donors.emplace(name, material);
 			stock_techsets.emplace(name, techset);
 			map_techsets.emplace(name, techset);
 			return name;
+		}
+
+		std::string add_texture_techset(const std::string& donor_name, const std::string_view suffix, const std::uint32_t slot, const std::uint32_t model_slot, const texture_patch& patch)
+		{
+			return add_textures_techset(donor_name, suffix, std::array{slot}, model_slot, patch);
 		}
 
 		void add_world_triple_techset() // BO3 has the three layers with gloss and specular maps for models only
@@ -973,6 +998,27 @@ namespace zonetool::t9::converter::t7::material
 			if (name.contains("triple_mix") && lacks(TEXTURE_SLOT_ROUGHNESS_DETAIL3, target_slot_gloss_map_detail3))
 			{
 				name = add_gloss_techset(name, "_gloss3", target_slot_gloss_map_detail3, TEXTURE_SLOT_COLOR_MAP_DETAIL3, "glossRange3");
+			}
+
+			if (name.contains("/lit_alphatest_reveal") && lacks(TEXTURE_SLOT_SPEC_COLOR_MAP, TEXTURE_SLOT_SPEC_COLOR_MAP))
+			{
+				name = add_texture_techset(name, "_spec1", TEXTURE_SLOT_SPEC_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+				{
+					const auto color = find_register(method, TEXTURE_SLOT_COLOR_MAP);
+					return color ? shader_patch::read_specular(program, std::array{shader_patch::specular_layer{*color, free_register}}) : std::nullopt;
+				});
+			}
+
+			if (name.contains("/lit_micro_tile_mix_alphatest") && (lacks(TEXTURE_SLOT_SPEC_COLOR_MAP, TEXTURE_SLOT_SPEC_COLOR_MAP) || lacks(TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2, TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2))) // PS of techset 2558b47c01b83302
+			{
+				const std::array<std::uint32_t, 2> slots{TEXTURE_SLOT_SPEC_COLOR_MAP, TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2};
+				name = add_textures_techset(name, "_spec2", slots, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+				{
+					const auto color = find_register(method, TEXTURE_SLOT_COLOR_MAP);
+					const auto color2 = find_register(method, TEXTURE_SLOT_COLOR_MAP_DETAIL2);
+					const auto mix = find_register(method, TEXTURE_SLOT_MIX_MAP);
+					return color && color2 && mix ? shader_patch::read_specular(program, std::array{shader_patch::specular_layer{*color, free_register}, shader_patch::specular_layer{*color2, free_register + 1}}, mix) : std::nullopt;
+				});
 			}
 
 			if (!name.contains("/vegetation") && has_occlusion(asset) && lacks(TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP)) // vegetation has vertex occlusion
@@ -2932,6 +2978,18 @@ namespace zonetool::t9::converter::t7::material
 						set_baked(alpha, nullptr);
 						continue;
 					}
+				}
+
+				const auto is_second = texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP_DETAIL2;
+				if ((texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP || is_second) && (donor->first.contains("_spec1") || donor->first.contains("_spec2")))
+				{
+					const auto* mask = find_texture(asset, texture.nameHash);
+					const auto instance = read_material_instance(asset);
+					const auto is_color = !is_second && find_constant_value<std::uint32_t>(asset, instance, "useColorSpec").value_or(0) != 0;
+					const auto tint = is_color ? std::nullopt : std::optional(find_constant_value<std::array<float, 3>>(asset, instance, is_second ? "specColorTint1" : "specColorTint").value_or(std::array{1.0f, 1.0f, 1.0f}));
+					const auto reflection = mask && !image::is_empty(mask->image) ? image::dump_reflection(mask->image, tint) : std::nullopt;
+					texture.image = make_reference<target::GfxImage>(reflection ? *reflection : image::dump_flat_color({0.04f, 0.04f, 0.04f}, 1.0f), allocator);
+					continue;
 				}
 
 				const auto* detail_mask = texture.nameHash == TEXTURE_SLOT_DETAIL_MAP && !effect ? find_texture(asset, TEXTURE_SLOT_DETAIL_MASK_MAP) : nullptr;
