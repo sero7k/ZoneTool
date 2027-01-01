@@ -1229,7 +1229,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			std::uint32_t attachment_count = 0;
 			std::uint32_t listed_count = 0;
-			std::map<std::string, std::vector<std::array<float, 3>>> listed_models; // the origins of the models that T9 lists itself
+			std::map<std::string, std::vector<std::array<float, 3>>> listed_models; // the origins of the models that T9 lists itself and of their placed parts
+			bool lists_parts = true;
 
 		private:
 			bool is_listed(const XModel* model, const StaticModelPlacement& placement) const;
@@ -1276,7 +1277,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 				if (this->is_listed(attachment.model, child))
 				{
 					this->listed_count++;
+					this->place_attachments(attachment.model, child, overrides);
 					continue;
+				}
+
+				if (this->lists_parts)
+				{
+					this->listed_models[xhash_name(attachment.model->name)].push_back({child.origin[0], child.origin[1], child.origin[2]});
 				}
 
 				this->attachment_count += this->place(attachment.model, child, overrides);
@@ -2297,6 +2304,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 		}
 
+		placer.lists_parts = false; // a scene can hold the same model twice
 		for (const auto& [_, members] : groups)
 		{
 			placer.place_group(source, entities, members);
