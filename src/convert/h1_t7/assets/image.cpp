@@ -373,7 +373,7 @@ namespace zonetool::h1::converter::t7::image
 		return image ? name : std::string();
 	}
 
-	std::optional<DirectX::ScratchImage> load(const GfxImage* asset)
+	std::optional<DirectX::ScratchImage> load(const GfxImage* asset, const DXGI_FORMAT format)
 	{
 		const auto picture = asset ? make_picture(asset) : std::nullopt;
 		if (!picture)
@@ -383,9 +383,9 @@ namespace zonetool::h1::converter::t7::image
 
 		const auto& top = *picture->GetImage(0, 0, 0);
 		DirectX::ScratchImage texels;
-		const auto result = DirectX::IsCompressed(top.format) ? DirectX::Decompress(top, DXGI_FORMAT_R8G8B8A8_UNORM, texels)
-			: top.format == DXGI_FORMAT_R8G8B8A8_UNORM ? texels.InitializeFromImage(top)
-			: DirectX::Convert(top, DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+		const auto result = DirectX::IsCompressed(top.format) ? DirectX::Decompress(top, format, texels)
+			: top.format == format ? texels.InitializeFromImage(top)
+			: DirectX::Convert(top, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
 		return SUCCEEDED(result) ? std::optional(std::move(texels)) : std::nullopt;
 	}
 }

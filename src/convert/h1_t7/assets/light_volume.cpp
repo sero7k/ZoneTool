@@ -224,10 +224,72 @@ namespace zonetool::h1::converter::t7::light_volume
 
 			return empty;
 		}
+
+		void add_surface_light(volume& result, const std::span<const baked_light::light_sample> samples) // BO3 has no lightmaps, the cells at a surface take its light
+		{
+			constexpr auto full_area = 128.0f; // of samples at a cell, the grid counts no more than they do
+			struct sum
+			{
+				vec3 light;
+				float weight;
+			};
+
+			std::vector<std::array<sum, 6>> sums(result.cells.size());
+			for (const auto& sample : samples)
+			{
+				std::array<std::size_t, 3> first{};
+				vec3 share{};
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto place = std::clamp((sample.position[axis] - result.bounds.min[axis]) / cell_size[axis], 0.0f, static_cast<float>(result.dims[axis] - 1));
+					first[axis] = std::min<std::size_t>(static_cast<std::size_t>(place), result.dims[axis] - 2);
+					share[axis] = place - static_cast<float>(first[axis]);
+				}
+
+				for (auto corner = 0u; corner < 8; corner++)
+				{
+					auto weight = sample.area;
+					std::array<std::size_t, 3> cell{};
+					for (auto axis = 0u; axis < 3; axis++)
+					{
+						const auto is_far = corner >> axis & 1;
+						cell[axis] = first[axis] + is_far;
+						weight *= is_far ? share[axis] : 1.0f - share[axis];
+					}
+
+					auto& sides = sums[(cell[2] * result.dims[1] + cell[1]) * result.dims[0] + cell[0]];
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						auto& side = sides[axis * 2 + (sample.normal[axis] < 0.0f)];
+						const auto side_weight = weight * sample.normal[axis] * sample.normal[axis]; // as BO3 blends the axes
+						side.weight += side_weight;
+						for (auto channel = 0; channel < 3; channel++)
+						{
+							side.light[channel] += sample.light[channel] * side_weight / comworld::light_shape::bo3_light_scale;
+						}
+					}
+				}
+			}
+
+			for (auto i = std::size_t{}; i < result.cells.size(); i++)
+			{
+				for (auto side = 0u; side < 6; side++)
+				{
+					const auto& [light, weight] = sums[i][side];
+					for (auto channel = 0; channel < 3; channel++)
+					{
+						result.cells[i][side][channel] = (light[channel] + result.cells[i][side][channel] * full_area) / (weight + full_area);
+					}
+				}
+			}
+
+			ZONETOOL_INFO("light grid: %zu samples of the lightmaps", samples.size());
+		}
 	}
 
-	std::optional<volume> read(const GfxLightGrid& grid, const std::span<const geometry::triangle> world)
+	std::optional<volume> read(const GfxWorld* world, const std::span<const geometry::triangle> triangles)
 	{
+		const auto& grid = world->lightGrid;
 		const auto& tree = grid.tree[0];
 		if (!tree.nodeCount || !tree.p_nodeTable || !tree.p_leafTable || !grid.paletteBitstream || !grid.paletteEntryAddress)
 		{
@@ -273,8 +335,9 @@ namespace zonetool::h1::converter::t7::light_volume
 			result.cells[i] = entry->second;
 		}
 
-		const auto buried = clear_buried_cells(result, world);
+		const auto buried = clear_buried_cells(result, triangles);
 		const auto empty = fill_empty_cells(result);
+		add_surface_light(result, baked_light::read(world, result.bounds));
 		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light or in closed rooms are filled, %zu of them under a floor", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty, buried);
 		return empty < result.cells.size() ? std::optional(std::move(result)) : std::nullopt;
 	}

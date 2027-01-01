@@ -270,7 +270,7 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
-		if (const auto light = light_volume::read(map.gfx_world->lightGrid, read_world_triangles(geometry, world.draw)))
+		if (const auto light = light_volume::read(map.gfx_world, read_world_triangles(geometry, world.draw)))
 		{
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);

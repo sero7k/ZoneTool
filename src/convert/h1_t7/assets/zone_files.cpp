@@ -123,7 +123,7 @@ vkRM "0.000000"
 		{
 			const auto name = "loadscreen_" + zone_name;
 			const auto* source = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, name));
-			const auto picture = source ? image::load(source) : std::nullopt;
+			const auto picture = source ? image::load(source, DXGI_FORMAT_R8G8B8A8_UNORM) : std::nullopt;
 			const auto folder = std::filesystem::path(filesystem::get_dump_path()) / "zone_source";
 			if (!picture || !write_picture(*picture, folder / (zone_name + ".loadingimage.png")) || !write_picture(*picture, folder / (zone_name + ".previewimage.png")))
 			{

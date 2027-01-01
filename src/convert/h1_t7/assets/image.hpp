@@ -9,5 +9,5 @@ namespace zonetool::h1::converter::t7::image
 	zonetool::t7::GfxImage* convert(const std::string& name, const DirectX::ScratchImage& picture, zonetool::t7::GfxImageSemantic semantic, utils::memory::allocator& allocator);
 	std::string dump(const GfxImage* asset); // name of the written image, empty without one
 	std::optional<std::string> read_levels(const GfxImage* asset); // as MWR stores them
-	std::optional<DirectX::ScratchImage> load(const GfxImage* asset); // top level as RGBA8
+	std::optional<DirectX::ScratchImage> load(const GfxImage* asset, DXGI_FORMAT format); // top level, not compressed
 }

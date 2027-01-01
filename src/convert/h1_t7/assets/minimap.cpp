@@ -30,7 +30,7 @@ namespace zonetool::h1::converter::t7::minimap
 			for (const auto& image_name : {std::string(from_material && from_material->name ? from_material->name : ""), "h1_og_" + name, name}) // the zone of Shipment only names the material
 			{
 				const auto* source = image_name.empty() ? nullptr : static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, image_name));
-				if (auto texels = source ? image::load(source) : std::nullopt)
+				if (auto texels = source ? image::load(source, DXGI_FORMAT_R8G8B8A8_UNORM) : std::nullopt)
 				{
 					return compass_picture{image_name, std::move(*texels)};
 				}
