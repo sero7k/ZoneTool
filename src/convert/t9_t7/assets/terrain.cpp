@@ -63,6 +63,33 @@ namespace zonetool::t9::converter::t7::terrain
 			return true;
 		}
 
+		std::size_t find_first_layer(const TerrainGfx* terrain, const std::size_t tile) // in get_layers
+		{
+			auto first = 0ull;
+			for (auto t = 0u; t < tile; t++)
+			{
+				first += terrain->tiles[t].layers ? terrain->tiles[t].layerCount : 0;
+			}
+
+			return first;
+		}
+
+		std::size_t find_first_layer(const TerrainGfx* terrain, const TerrainRegionPart& part, const float cell_size) // near and far tiles overlap, their cells differ
+		{
+			const auto center_x = (part.mins[0] + part.maxs[0]) * 0.5f;
+			const auto center_y = (part.mins[1] + part.maxs[1]) * 0.5f;
+			for (auto t = 0u; terrain && terrain->tiles && t < terrain->tileCount; t++)
+			{
+				const auto& tile = terrain->tiles[t];
+				if (tile.cellSize == cell_size && center_x >= tile.mins[0] && center_x <= tile.maxs[0] && center_y >= tile.mins[1] && center_y <= tile.maxs[1])
+				{
+					return find_first_layer(terrain, t);
+				}
+			}
+
+			return 0;
+		}
+
 		bool has_ground(const TerrainRegionPart& part, const unsigned int x, const unsigned int y, const unsigned int step)
 		{
 			for (auto cell_y = y; part.bits && cell_y < std::min(y + step, part.height - 1u); cell_y++)
@@ -81,10 +108,25 @@ namespace zonetool::t9::converter::t7::terrain
 		}
 	}
 
+	std::vector<const TerrainLayer*> get_layers(const TerrainGfx* terrain)
+	{
+		std::vector<const TerrainLayer*> layers;
+		for (const auto& tile : std::span(terrain ? terrain->tiles : nullptr, terrain && terrain->tiles ? terrain->tileCount : 0))
+		{
+			for (auto i = 0ull; tile.layers && i < tile.layerCount && layers.size() <= 0xFF; i++)
+			{
+				layers.push_back(&tile.layers[i]);
+			}
+		}
+
+		return layers;
+	}
+
 	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // of the T9 ground picture: the mean or the most common brightness, whichever is nearer to what the layer draws (roads and models lie on some)
 	{
 		using color_sum = std::array<double, 4>;
-		std::vector<std::array<color_sum, 42>> histograms(terrain->tiles[0].layerCount); // 40 steps of brightness with a border
+		const auto layers = get_layers(terrain);
+		std::vector<std::array<color_sum, 42>> histograms(layers.size()); // 40 steps of brightness with a border
 		for (auto t = 0u; t < terrain->tileCount; t++)
 		{
 			const auto& tile = terrain->tiles[t];
@@ -112,7 +154,7 @@ namespace zonetool::t9::converter::t7::terrain
 				{
 					const auto index_x = static_cast<int>(x * index_surface.width / color_surface.width);
 					const auto index_y = static_cast<int>(y * index_surface.height / color_surface.height);
-					const auto layer = index_surface.pixels[index_y * index_surface.rowPitch + index_x];
+					const auto layer = find_first_layer(terrain, t) + index_surface.pixels[index_y * index_surface.rowPitch + index_x];
 					if (layer >= histograms.size() || !is_same_layer(index_surface, index_x, index_y, reach))
 					{
 						continue;
@@ -152,6 +194,7 @@ namespace zonetool::t9::converter::t7::terrain
 		}
 
 		std::vector<std::optional<std::array<float, 3>>> result(histograms.size());
+		std::vector<double> distances(histograms.size(), std::numeric_limits<double>::max());
 		for (auto i = 0u; i < histograms.size(); i++)
 		{
 			color_sum best{}, all{};
@@ -172,7 +215,7 @@ namespace zonetool::t9::converter::t7::terrain
 				continue;
 			}
 
-			const auto own = terrain->tiles[0].layers[i].material ? material::get_layer_color(terrain->tiles[0].layers[i]) : std::nullopt;
+			const auto own = layers[i]->material ? material::get_layer_color(*layers[i]) : std::nullopt;
 			const auto get_distance = [&](const color_sum& sum)
 			{
 				auto distance = 0.0;
@@ -184,13 +227,28 @@ namespace zonetool::t9::converter::t7::terrain
 				return distance;
 			};
 			const auto& color = get_distance(best) < get_distance(all) ? best : all;
+			distances[i] = get_distance(color);
 			result[i] = std::array{static_cast<float>(color[0] / color[3]), static_cast<float>(color[1] / color[3]), static_cast<float>(color[2] / color[3])};
 		}
 
-		return result;
+		const auto get_material = [&](const std::size_t layer) { return layers[layer]->material ? layers[layer]->material->name.value : layer; };
+		auto shared = result; // the layers of one material share its BO3 material
+		for (auto i = 0u; i < layers.size(); i++)
+		{
+			for (auto other = 0u; other < layers.size(); other++)
+			{
+				if (get_material(other) == get_material(i) && distances[other] < distances[i])
+				{
+					shared[i] = result[other];
+					distances[i] = distances[other];
+				}
+			}
+		}
+
+		return shared;
 	}
 
-	std::vector<tile> build_tiles(const TerrainRegionList* regions, const unsigned int step, const std::string& map_name)
+	std::vector<tile> build_tiles(const TerrainRegionList* regions, const TerrainGfx* terrain, const unsigned int step, const std::string& map_name)
 	{
 		std::vector<tile> tiles;
 		auto matched = 0u;
@@ -206,6 +264,7 @@ namespace zonetool::t9::converter::t7::terrain
 					continue;
 				}
 
+				const auto first_layer = find_first_layer(terrain, part, region.cellSize);
 				auto& result = tiles.emplace_back();
 				result.width = (part.width - 1 + step - 1) / step + 1;
 				result.height = (part.height - 1 + step - 1) / step + 1;
@@ -227,7 +286,7 @@ namespace zonetool::t9::converter::t7::terrain
 						}
 
 						result.positions.push_back(position);
-						result.layers.push_back(read_layer(part, source_y * part.width + source_x));
+						result.layers.push_back(static_cast<std::uint8_t>(first_layer + read_layer(part, source_y * part.width + source_x)));
 					}
 				}
 

@@ -65,15 +65,14 @@ namespace zonetool::t9::converter::t7::clutter
 		public:
 			ground_layers(const TerrainRegionList* regions, const TerrainGfx* terrain, const std::string& map_name)
 			{
-				if (!regions || !terrain || !terrain->tiles || !terrain->tileCount || !terrain->tiles[0].layers)
+				if (!regions)
 				{
 					return;
 				}
 
-				const auto& layers = terrain->tiles[0];
-				for (auto i = 0ull; i < layers.layerCount; i++)
+				for (const auto* layer : terrain::get_layers(terrain))
 				{
-					this->has_grass.push_back(layers.layers[i].unknown3E == 3); // bits 25 and 26 in core_bootstrap 1878
+					this->has_grass.push_back(layer->unknown3E == 3); // bits 25 and 26 in core_bootstrap 1878
 				}
 
 				if (!std::ranges::contains(this->has_grass, true))
@@ -82,7 +81,7 @@ namespace zonetool::t9::converter::t7::clutter
 				}
 
 				this->colors = terrain::read_layer_colors(terrain);
-				this->tiles = terrain::build_tiles(regions, 1, map_name);
+				this->tiles = terrain::build_tiles(regions, terrain, 1, map_name);
 				for (const auto& tile : this->tiles)
 				{
 					for (auto x = get_cell(tile.mins[0]); x <= get_cell(tile.maxs[0]); x++)

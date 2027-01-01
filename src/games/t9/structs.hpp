@@ -3446,6 +3446,12 @@ namespace zonetool::t9
 		TerrainCellGrid* grids;
 	};
 
+	enum TerrainLayerFlags : std::uint32_t
+	{
+		TERRAIN_LAYER_FLAG_SOFT_LIGHT_TINT = 0x100,
+		TERRAIN_LAYER_FLAG_SOFT_LIGHT_COLOR = 0x200,
+	};
+
 	struct TerrainLayer
 	{
 		Material* material;
@@ -3453,11 +3459,16 @@ namespace zonetool::t9
 		float texCoordAxes[2][4];
 		char __pad0[0xE];
 		std::uint8_t unknown3E;
-		char __pad1[0x4D];
+		char __pad1[0x21];
+		std::uint32_t flags; // TerrainLayerFlags
+		char __pad2[0x28];
 		float perceptualRoughnessRange[2];
 		float colorTint[3];
-		char __pad2[0x90];
+		char __pad3[0x90];
 	};
+
+	static_assert(offsetof(TerrainLayer, flags) == 0x60);
+	static_assert(offsetof(TerrainLayer, perceptualRoughnessRange) == 0x8C);
 
 	struct TerrainTile
 	{
@@ -3470,14 +3481,18 @@ namespace zonetool::t9
 		std::uint16_t* indices;
 		char __pad2[0x18];
 		TerrainCellGridList cellGrids;
-		char __pad3[0x78];
+		char __pad3[0x60];
+		float mins[3];
+		float maxs[3];
 		std::uint32_t values1Count;
 		char __pad4[0x4];
 		std::uint32_t* values1;
-		char __pad5[0x30];
+		char __pad5[0x18];
+		float cellSize; // of its regions and its layer indices
+		char __pad6[0x14];
 		std::uint64_t layerCount;
 		TerrainLayer* layers;
-		char __pad6[0x40];
+		char __pad7[0x40];
 		std::uint64_t values2Count;
 		std::uint8_t (*values2)[8];
 		GfxImage* image1;
@@ -3487,13 +3502,17 @@ namespace zonetool::t9
 		GfxImage** images;
 		GfxImage* layerIndices; // R8_UINT
 		GfxImage* image5;
-		char __pad7[0x10];
+		char __pad8[0x10];
 		std::uint64_t values3Count;
 		std::uint16_t* values3;
 		GfxImage* groundColor;
 		GfxImage* groundNormal;
-		char __pad8[0x8];
+		char __pad9[0x8];
 	};
+
+	static_assert(offsetof(TerrainTile, mins) == 0xB0);
+	static_assert(offsetof(TerrainTile, cellSize) == 0xF0);
+	static_assert(offsetof(TerrainTile, layerCount) == 0x108);
 
 	struct TerrainRegionPart
 	{

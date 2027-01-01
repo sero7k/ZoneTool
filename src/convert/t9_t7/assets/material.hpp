@@ -186,7 +186,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_siege(const Material* asset);
 	std::string dump_world(const Material* asset);
 	std::optional<std::array<float, 3>> get_layer_color(const TerrainLayer& layer); // mean of its picture with its tint
-	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const std::array<float, 3>& brightest, bool overlay);
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, bool overlay);
 	bool is_terrain_grass(const Material* source);
 	std::optional<std::array<float, 2>> read_ground_tint_height(const Material* source);
 	void set_ground_blend(const Material* source, const image::ground_blend& blend);

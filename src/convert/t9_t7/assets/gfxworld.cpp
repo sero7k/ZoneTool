@@ -353,29 +353,15 @@ namespace zonetool::t9::converter::t7::gfxworld
 		std::vector<target::Material*> convert_terrain_layers(const TerrainGfx* terrain, const bool overlay, utils::memory::allocator& allocator)
 		{
 			std::vector<target::Material*> materials;
-			if (!terrain || !terrain->tiles || !terrain->tileCount)
-			{
-				return materials;
-			}
-
-			const auto& tile = terrain->tiles[0];
+			const auto layers = terrain::get_layers(terrain);
 			const auto colors = terrain::read_layer_colors(terrain);
-			std::array<float, 3> brightest{};
-			for (const auto& color : colors)
-			{
-				if (color && (*color)[0] + (*color)[1] + (*color)[2] > brightest[0] + brightest[1] + brightest[2])
-				{
-					brightest = *color;
-				}
-			}
-
-			for (auto i = 0ull; tile.layers && i < tile.layerCount; i++)
+			for (auto i = 0u; i < layers.size(); i++)
 			{
 				auto*& material = materials.emplace_back();
-				if (tile.layers[i].material)
+				if (layers[i]->material)
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], colors[i], brightest, overlay));
+					material->info.name = allocator.duplicate_string(material::dump_terrain(*layers[i], colors[i], overlay));
 				}
 			}
 
@@ -448,6 +434,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::ranges::copy(geometry.maxs, geometry.map_maxs);
 			const auto materials = convert_terrain_layers(terrain, false, allocator);
 			const auto overlay_materials = convert_terrain_layers(terrain, true, allocator);
+			const auto terrain_layers = terrain::get_layers(terrain);
 			const auto fallback = std::ranges::find_if(materials, [](const target::Material* material) { return material != nullptr; });
 			if (fallback == materials.end())
 			{
@@ -456,8 +443,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			const auto far_step = 2u;
 
-			auto tiles = terrain::build_tiles(regions, 1, map_name);
-			const auto far_tiles = terrain::build_tiles(regions, far_step, map_name);
+			auto tiles = terrain::build_tiles(regions, terrain, 1, map_name);
+			const auto far_tiles = terrain::build_tiles(regions, terrain, far_step, map_name);
 			std::map<std::uint8_t, std::size_t> uses;
 			for (const auto& tile : tiles)
 			{
@@ -488,7 +475,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			{
 				const auto base_vertex = source->vertexData.vertexCount + static_cast<unsigned int>(geometry.extra_positions.size());
 				const auto base_index = source->vertexData.indexCount + static_cast<unsigned int>(geometry.extra_indices.size());
-				const auto& axes = terrain->tiles[0].layers[layer].texCoordAxes;
+				const auto& axes = terrain_layers[layer]->texCoordAxes;
 				geometry.extra_positions.insert(geometry.extra_positions.end(), mesh.positions.begin(), mesh.positions.end());
 				geometry.extra_vertices.insert(geometry.extra_vertices.end(), mesh.vertices.begin(), mesh.vertices.end());
 				geometry.extra_indices.insert(geometry.extra_indices.end(), mesh.indices.begin(), mesh.indices.end());
@@ -527,7 +514,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				const auto append = [&](terrain_mesh& mesh, const std::uint8_t layer, const std::vector<std::uint16_t>& indices, const bool overlay)
 				{
-					const auto& axes = terrain->tiles[0].layers[layer].texCoordAxes;
+					const auto& axes = terrain_layers[layer]->texCoordAxes;
 					const auto base_vertex = mesh.positions.size();
 					std::unordered_map<std::uint16_t, std::uint16_t> used;
 					for (const auto index : indices)
