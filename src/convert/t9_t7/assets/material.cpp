@@ -1473,6 +1473,19 @@ namespace zonetool::t9::converter::t7::material
 					return std::string(layered_glass_techset);
 				}
 
+				if (find_texture(asset, TEXTURE_SLOT_FLOW_MAP)) // clear streams, the same shader in both games
+				{
+					if (kind == "wc/")
+					{
+						load_donor_zones({"mp_miniature"});
+					}
+
+					if (auto name = std::string(kind) + "lit_transparent_water_flow" + get_techset_hash(kind); donors.contains(name))
+					{
+						return name;
+					}
+				}
+
 				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_donor_techset(kind, "lit_emissive_transparent", asset) : std::string{}; !name.empty())
 				{
 					return name;
@@ -1932,6 +1945,11 @@ namespace zonetool::t9::converter::t7::material
 					}
 
 					return values;
+				}
+
+				if (field.name == "useFoam" && techset_name.contains("/lit_transparent_water_flow"))
+				{
+					return std::vector{std::bit_cast<float>(find_texture(asset, TEXTURE_SLOT_FOAM_BASE) ? 1u : 0u)};
 				}
 
 				if (effect && effect->shape == effect_shape::cloud && field.name == "alphaDissolve")
