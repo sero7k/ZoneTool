@@ -67,7 +67,9 @@ namespace zonetool::h1::converter::t7::gfxworld
 
 		bool has_holes(const Material* material) // alpha test of the first layer
 		{
-			return !material->techniqueSet || std::string_view(material->techniqueSet->name).contains("_t0");
+			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name + (material->name[0] == ',' ? 1 : 0)));
+			const auto* techset = loaded ? loaded->techniqueSet : material->techniqueSet;
+			return !techset || std::string_view(techset->name).contains("_t0");
 		}
 
 		struct vertex_group // the vertices of one range that one material uses
@@ -410,7 +412,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		target_world::build(geometry, dynents::count(map.clip_map), *world, allocator);
 		target_world::build_umbra_tome(geometry, get_view_volume(source), *world, allocator);
 
-		ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu of %zu brush models, %u vertices, %d indices", world->name, geometry.surfaces.size(),
+		ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu surfaces of %zu brush models, %u vertices, %d indices", world->name, geometry.surfaces.size(),
 			geometry.list_end[0], geometry.list_end[1] - geometry.list_end[0], geometry.list_end[2] - geometry.list_end[1], geometry.list_end[3] - geometry.list_end[2],
 			geometry.brush_surfaces.size(), geometry.brush_models.size(), world->draw.vertexCount, world->draw.indexCount);
 		if (lost.hidden || lost.invalid)
