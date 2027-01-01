@@ -3,6 +3,7 @@
 #include "gfxworld.hpp"
 #include "layer_data.hpp"
 #include "material.hpp"
+#include "sun.hpp"
 #include "target_world.hpp"
 #include "xmodel.hpp"
 
@@ -394,7 +395,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		}
 	}
 
-	void dump(const map_source& map, std::uint32_t)
+	void dump(const map_source& map, const std::uint32_t light_count)
 	{
 		const auto* source = map.gfx_world;
 		utils::memory::allocator allocator;
@@ -410,6 +411,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		build_static_models(source, geometry, allocator);
 		converter.write(world->draw);
 		target_world::build(geometry, dynents::count(map.clip_map), *world, allocator);
+		sun::build(map, geometry, light_count, *world, allocator);
 		target_world::build_umbra_tome(geometry, get_view_volume(source), *world, allocator);
 
 		ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu surfaces of %zu brush models, %u vertices, %d indices", world->name, geometry.surfaces.size(),

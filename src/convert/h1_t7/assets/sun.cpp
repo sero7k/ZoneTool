@@ -1,0 +1,261 @@
+#include <std_include.hpp>
+#include "comworld/light_shape.hpp"
+#include "image.hpp"
+#include "material.hpp"
+#include "sun.hpp"
+#include "xmodel.hpp"
+
+#include <t7/sun_shadow_tree.hpp>
+#include <t7/sun_volume.hpp>
+
+namespace zonetool::h1::converter::t7::sun
+{
+	namespace
+	{
+		namespace target = zonetool::t7;
+		namespace shadow_tree = target::sun_shadow_tree;
+		namespace sun_volume = target::sun_volume;
+
+		using geometry::vec3;
+
+		const sun_volume::asset_writer writer{write_asset, image::hash_name};
+
+		const ComPrimaryLight* find_sun(const map_source& map)
+		{
+			for (auto i = 0u; map.com_world && i < map.com_world->primaryLightCount; i++)
+			{
+				if (map.com_world->primaryLights[i].type == GFX_LIGHT_TYPE_DIR)
+				{
+					return &map.com_world->primaryLights[i];
+				}
+			}
+
+			return nullptr;
+		}
+
+		void set_sun(target::GfxConfig_Sun& sun, const ComPrimaryLight* source, const vec3& center)
+		{
+			sun.shadowSplitDistance = 2048.0f; // TODO: MWR's own cascade distance
+			sun.shadowBiasScale = 1.0f;
+			sun.lightStateMask = 1;
+			std::ranges::copy(center, sun.globalProbeCenter);
+			sun.maxGridDimension = 8;
+			std::fill_n(sun.gridDimensions, 3, 8u);
+			for (auto& settings : sun.settings)
+			{
+				sun_volume::set_unused_sun(settings);
+			}
+
+			if (!source)
+			{
+				return;
+			}
+
+			constexpr auto to_degrees = 180.0f / std::numbers::pi_v<float>;
+			auto& settings = sun.settings[0];
+			settings.pitch = std::asin(std::clamp(source->dir[2], -1.0f, 1.0f)) * to_degrees;
+			settings.yaw = std::atan2(-source->dir[1], -source->dir[0]) * to_degrees;
+			const auto brightest = std::max({source->color[0], source->color[1], source->color[2]});
+			settings.intensity = brightest / comworld::light_shape::bo3_light_scale;
+			for (auto channel = 0; channel < 3; channel++)
+			{
+				settings.color[channel] = brightest > 0.0f ? source->color[channel] / brightest : 0.0f;
+			}
+
+			settings.specScale = 1.0f;
+			settings.penumbra_inches = 1.25f; // stock Biodome
+			settings.unknown61 = 1;
+		}
+
+		bool casts_shadow(const Material* material) // TODO: cut out pictures, their surfaces let all light through
+		{
+			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name + (material->name[0] == ',' ? 1 : 0)));
+			const auto* techset = loaded ? loaded->techniqueSet : material->techniqueSet;
+			return material::get_world_list(material) == material::world_list::opaque && techset && !std::string_view(techset->name).contains("_t0");
+		}
+
+		void add_world_triangles(const target_world::world_geometry& geometry, const target::GfxWorldDraw& draw, const shadow_tree::triangle_callback& callback)
+		{
+			for (auto i = 0u; i < geometry.surfaces.size(); i++)
+			{
+				if (!geometry.are_occluders[i])
+				{
+					continue;
+				}
+
+				const auto& tris = geometry.surfaces[i].tris;
+				const auto* positions = reinterpret_cast<const vec3*>(draw.vd0.data + tris.vertexDataOffset0);
+				const auto* indices = draw.indices + tris.baseIndex;
+				for (auto k = 0u; k < tris.triCount * 3u; k += 3)
+				{
+					callback(positions[indices[k]].data(), positions[indices[k + 1]].data(), positions[indices[k + 2]].data(), {}, nullptr);
+				}
+			}
+		}
+
+		std::vector<geometry::triangle> read_model_triangles(const XModel* asset)
+		{
+			std::vector<geometry::triangle> triangles;
+			const auto* model = xmodel::find_loaded(asset);
+			if (!model || !model->numLods)
+			{
+				return triangles;
+			}
+
+			const auto& lod = model->lodInfo[0];
+			for (auto i = 0u; lod.modelSurfs && i < lod.numsurfs; i++)
+			{
+				const auto* material = model->materialHandles[lod.surfIndex + i];
+				if (!material || !casts_shadow(material))
+				{
+					continue;
+				}
+
+				const auto& surface = lod.modelSurfs->surfs[i];
+				const auto vertices = xmodel::read_vertices(surface);
+				for (const auto& face : std::span(surface.triIndices, surface.triCount))
+				{
+					triangles.push_back({vertices[face.v1].position, vertices[face.v2].position, vertices[face.v3].position});
+				}
+			}
+
+			return triangles;
+		}
+
+		void add_model_triangles(const GfxWorld* source, const shadow_tree::triangle_callback& callback)
+		{
+			std::unordered_map<const XModel*, std::vector<geometry::triangle>> models;
+			for (auto i = 0u; i < source->dpvs.smodelCount; i++)
+			{
+				const auto& instance = source->dpvs.smodelDrawInsts[i];
+				if (instance.flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW)
+				{
+					continue;
+				}
+
+				const auto [entry, added] = models.try_emplace(instance.model);
+				if (added)
+				{
+					entry->second = read_model_triangles(instance.model);
+				}
+
+				const auto& placement = instance.placement;
+				for (auto triangle : entry->second)
+				{
+					for (auto& point : triangle)
+					{
+						const auto local = geometry::scale(point, placement.scale);
+						for (auto axis = 0; axis < 3; axis++)
+						{
+							point[axis] = placement.origin[axis] + local[0] * placement.axis[0][axis] + local[1] * placement.axis[1][axis] + local[2] * placement.axis[2][axis];
+						}
+					}
+
+					callback(triangle[0].data(), triangle[1].data(), triangle[2].data(), {}, nullptr);
+				}
+			}
+		}
+
+		std::optional<shadow_tree::area> find_play_area(const map_source& map) // of the spawn points
+		{
+			if (!map.map_ents || !map.map_ents->spawnList.spawnsCount)
+			{
+				return {};
+			}
+
+			constexpr auto margin = 512.0f;
+			geometry::box bounds;
+			for (const auto& spawn : std::span(map.map_ents->spawnList.spawns, map.map_ents->spawnList.spawnsCount))
+			{
+				bounds.include(geometry::to_vec3(spawn.origin));
+			}
+
+			return shadow_tree::area{{bounds.min[0] - margin, bounds.min[1] - margin}, {bounds.max[0] + margin, bounds.max[1] + margin}};
+		}
+
+		bool build_shadow(const map_source& map, const target_world::world_geometry& geometry, const target::GfxWorld& world, target::GfxSunVolume& volume, utils::memory::allocator& allocator)
+		{
+			shadow_tree::scene scene{};
+			scene.mins = world.mins;
+			scene.maxs = world.maxs;
+			scene.play_area = find_play_area(map);
+			scene.cache_path = filesystem::get_dump_path() + "sun_shadow_tree.bin";
+			scene.for_each_triangle = [&](const shadow_tree::triangle_callback& callback)
+			{
+				add_world_triangles(geometry, world.draw, callback);
+				add_model_triangles(map.gfx_world, callback);
+			};
+
+			const auto set_buffer = [&](target::StreamWrappedBuffer& buffer, const std::string& name, const target::StreamWrappedType type, const std::string& data)
+			{
+				sun_volume::set_buffer(buffer, name, type, data, allocator);
+			};
+
+			return shadow_tree::build(volume.multiResSST[0], scene, volume.sun.settings[0], map.name, set_buffer, allocator);
+		}
+	}
+
+	void build(const map_source& map, const target_world::world_geometry& geometry, const std::uint32_t light_count, target::GfxWorld& world, utils::memory::allocator& allocator)
+	{
+		const auto* source = find_sun(map);
+		if (!source)
+		{
+			ZONETOOL_WARNING("gfxworld \"%s\": the map has no sun", map.name.data());
+		}
+
+		world.sunVolumeCount = 2;
+		world.sunVolumes = allocator.allocate_array<target::GfxSunVolume>(2);
+		world.sunVolumePlanesCount = 6;
+		world.sunVolumePlanes = allocator.allocate_array<target::vec4_t>(6);
+		sun_volume::set_box_planes(world.sunVolumePlanes, world.mins, world.maxs);
+
+		auto& main = world.sunVolumes[0];
+		main.planeCount = 6;
+		main.lightExportFlags = 9;
+		main.lightCount = light_count;
+		main.lights = allocator.allocate_array<target::ushort>(light_count);
+		std::iota(main.lights, main.lights + light_count, target::ushort{});
+		const auto center = geometry::scale({world.mins[0] + world.maxs[0], world.mins[1] + world.maxs[1], world.mins[2] + world.maxs[2]}, 0.5f);
+		set_sun(main.sun, source, center);
+
+		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
+		const auto white = sun_volume::make_bc6h_block({1.0f, 1.0f, 1.0f});
+		const std::array<sun_volume::rgb, 3> probe_light{{{0.6484375f, 0.6484375f, 0.640625f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}}; // TODO: stock global probe volume, convert MWR's light grid
+		for (auto v = 0u; v < world.sunVolumeCount; v++)
+		{
+			auto& volume = world.sunVolumes[v];
+			volume.lightingStateMask = 1;
+			for (auto state = 0u; state < 4; state++)
+			{
+				const auto prefix = std::format("volume{}_state{}", v, state);
+				sun_volume::set_state_dummies(volume, state, dummies);
+				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator); // TODO: MWR's probes
+				sun_volume::build_constant_probe_volume(volume.probeVolumes[state], prefix, map.name, probe_light, writer, allocator);
+				sun_volume::build_black_sky(volume.skyboxes[state], std::format("skybox_{}_black_{}", map.name, prefix), writer, allocator); // TODO: MWR's sky
+				volume.exposureGrid[state].baseValue = 0.18f;
+			}
+		}
+
+		if (source)
+		{
+			main.sun.settings[0].shadow = build_shadow(map, geometry, world, main, allocator);
+			const auto exposure = main.sun.settings[0].intensity / 2.8f; // stock sun intensity / global probe exposure is 2.73 (Biodome) and 2.95 (Freerun)
+			for (auto i = 0u; i <= main.reflectionProbes[0].localReflectionProbeCount; i++)
+			{
+				main.reflectionProbes[0].configs[i].exposure = exposure;
+			}
+		}
+
+		sun_volume::set_world_probe(main, world.mins, world.maxs, allocator);
+		world.outdoorVolumeCount = 1;
+		world.outdoorVolumes = allocator.allocate<target::GfxOutdoorVolume>();
+		for (auto& state : world.outdoorVolumes[0].state)
+		{
+			state.outdoorTree = dummies.shadow_tree;
+		}
+
+		const auto& settings = main.sun.settings[0];
+		ZONETOOL_INFO("gfxworld \"%s\": sun pitch %g yaw %g color %g %g %g intensity %g, shadow %d", map.name.data(), settings.pitch, settings.yaw, settings.color[0], settings.color[1],
+			settings.color[2], settings.intensity, settings.shadow);
+	}
+}
