@@ -304,6 +304,14 @@ namespace zonetool::t7
 			return std::format("{},{},{:.2f},{:.2f},{:.2f}\n", kind, model && model->name ? model->name : "", origin[0], origin[1], origin[2]);
 		}
 
+		std::ptrdiff_t count_set_bones(const GfxStaticModelDrawInst& model)
+		{
+			return std::count_if(model.posedBones, model.posedBones + model.numPosedBones, [](const GfxStaticModelBone& bone)
+			{
+				return std::ranges::any_of(bone.m, [](const vec4_t& row) { return row[0] || row[1] || row[2] || row[3]; });
+			});
+		}
+
 		std::string describe_static_models(const GfxWorld* world)
 		{
 			std::string text;
@@ -311,6 +319,10 @@ namespace zonetool::t7
 			{
 				const auto& model = world->dpvs.smodelDrawInsts[i];
 				text += make_row("static", model.model, model.placement.origin);
+				if (model.numPosedBones)
+				{
+					text.insert(text.size() - 1, std::format(",{} bones", count_set_bones(model)));
+				}
 			}
 
 			return text;
