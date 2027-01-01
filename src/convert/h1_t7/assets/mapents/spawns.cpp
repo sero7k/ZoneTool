@@ -142,26 +142,51 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 			}
 		}
 
-		void check_places(const std::vector<entity>& spawns, const map_source& map)
+		bool is_free(const map_source& map, const vector& place) // player box of 30 units
 		{
-			auto in_solid = 0u;
-			for (const auto& spawn : spawns)
+			const auto floor = clipmap::find_floor(map, place[0], place[1], place[2] + 1.0f, 256.0f);
+			return floor && std::ranges::all_of(std::array{20.0f, 40.0f, 68.0f}, [&](const float height)
 			{
-				const auto origin = spawn.get_vector("origin");
-				const auto floor = map.clip_map ? clipmap::find_floor(map, origin[0], origin[1], origin[2] + 1.0f, 256.0f) : std::optional(origin[2]);
-				const auto is_free = [&](const float x, const float y)
-				{
-					return !clipmap::is_blocked(map, {origin[0] - x, origin[1] - y, *floor + 40.0f}, {origin[0] + x, origin[1] + y, *floor + 40.0f});
-				};
+				return !clipmap::is_blocked(map, {place[0] - 15.0f, place[1] - 15.0f, *floor + height}, {place[0] + 15.0f, place[1] + 15.0f, *floor + height})
+					&& !clipmap::is_blocked(map, {place[0] - 15.0f, place[1] + 15.0f, *floor + height}, {place[0] + 15.0f, place[1] - 15.0f, *floor + height});
+			});
+		}
 
-				if (!floor || (map.clip_map && (!is_free(15.0f, 15.0f) || !is_free(15.0f, -15.0f))))
+		std::optional<vector> find_free_place(const map_source& map, const vector& origin)
+		{
+			constexpr auto directions = 16;
+			for (auto distance = 0.0f; distance <= 32.0f; distance += 2.0f)
+			{
+				for (auto i = 0; i < (distance > 0.0f ? directions : 1); i++)
 				{
-					in_solid++;
-					ZONETOOL_WARNING("mapents \"%s\": \"%s\" at (%s) has %s", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data(), floor ? "a wall in it" : "no floor");
+					const auto angle = static_cast<float>(i) * 2.0f * std::numbers::pi_v<float> / directions;
+					const vector place{origin[0] + std::cos(angle) * distance, origin[1] + std::sin(angle) * distance, origin[2]};
+					if (is_free(map, place) && !clipmap::is_blocked(map, origin, place))
+					{
+						return place;
+					}
 				}
 			}
 
-			ZONETOOL_INFO("mapents \"%s\": %zu of %zu spawn points stand free", map.name.data(), spawns.size() - in_solid, spawns.size());
+			return {};
+		}
+
+		void move_out_of_walls(std::vector<entity>& spawns, const map_source& map)
+		{
+			for (auto& spawn : spawns)
+			{
+				const auto origin = spawn.get_vector("origin");
+				const auto place = find_free_place(map, origin);
+				if (!place)
+				{
+					ZONETOOL_WARNING("mapents \"%s\": \"%s\" at (%s) is in solid", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data());
+				}
+				else if (*place != origin)
+				{
+					ZONETOOL_INFO("mapents \"%s\": \"%s\" at (%s) is moved %g units out of a wall", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data(), get_distance(*place, origin));
+					spawn.set("origin", make_text(*place));
+				}
+			}
 		}
 	}
 
@@ -188,7 +213,11 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 		}
 
 		log_unused(points, map.name);
-		check_places(spawns, map);
+		if (map.clip_map)
+		{
+			move_out_of_walls(spawns, map);
+		}
+
 		ZONETOOL_INFO("mapents \"%s\": %zu spawn points from %zu of MWR", map.name.data(), spawns.size(), points.size());
 		return spawns;
 	}
