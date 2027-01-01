@@ -2666,6 +2666,27 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
+		void set_sun_cookie(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state) // same law in both games (0x7FF6E4544100, 0x141C4FF40)
+		{
+			const std::string name(state.sunCookieName, strnlen(state.sunCookieName, sizeof(state.sunCookieName)));
+			settings.sunCookieIndex = name.empty() || state.sunCookieIntensity <= 0.0f ? 0 : image::add_cookie(name);
+			if (!settings.sunCookieIndex)
+			{
+				return;
+			}
+
+			std::memcpy(settings.sunCookieLightDefName, state.sunCookieName, sizeof(settings.sunCookieLightDefName));
+			settings.sunCookieIntensity = state.sunCookieIntensity;
+			settings.sunCookieScale = state.sunCookieScale;
+			settings.sunCookieAngle = state.sunCookieAngle;
+			settings.sunCookieRotation = state.sunCookieRotation;
+			std::ranges::copy(state.sunCookieOffset, settings.sunCookieOffset);
+			std::ranges::copy(state.sunCookieScroll, settings.sunCookieScroll);
+			settings.sunVolumetricCookieIntensity = state.sunVolumetricCookieIntensity;
+			ZONETOOL_INFO("sun cookie \"%s\": intensity %g, scale %g, angle %g, offset %g %g, scroll %g %g", name.data(), state.sunCookieIntensity, state.sunCookieScale, state.sunCookieAngle,
+				state.sunCookieOffset[0], state.sunCookieOffset[1], state.sunCookieScroll[0], state.sunCookieScroll[1]);
+		}
+
 		void set_sun(target::GfxConfig_Sun& sun, const LightingVolumeState& state, const GfxWorld* source, const float* center)
 		{
 			sun.shadowSplitDistance = state.sunShadowDistance;
@@ -2692,6 +2713,7 @@ namespace zonetool::t9::converter::t7::sun
 			settings.unknown61 = 1;
 			settings.unknown70 = 4;
 			set_exposure(settings, state, source);
+			set_sun_cookie(settings, state);
 			for (auto i = 1u; i < std::size(sun.settings); i++)
 			{
 				sun.settings[i].evmin = -32.0f; // stock unused states

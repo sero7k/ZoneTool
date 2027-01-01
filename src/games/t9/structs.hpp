@@ -3220,7 +3220,15 @@ namespace zonetool::t9
 		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
 		char __pad3[0x228];
 		float sunCookieIntensity;
-		char __pad4[0x88];
+		char sunCookieName[64];
+		float sunCookieScale;
+		float sunCookieAngle;
+		float sunCookieRotation;
+		float sunCookieOffset[2];
+		float sunCookieScroll[2];
+		std::uint32_t sunCookieIndex; // set at load
+		float sunVolumetricCookieIntensity;
+		char __pad4[0x24];
 		LightingAtmosphere atmosphere;
 		char __pad5[0x20];
 		float unknown724[17];
