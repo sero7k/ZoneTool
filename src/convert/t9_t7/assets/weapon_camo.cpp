@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "weapon_camo.hpp"
+#include "image.hpp"
 #include "material.hpp"
 
 #include <t9/zone/loader.hpp>
@@ -26,6 +27,11 @@ namespace zonetool::t9::converter::t7::weapon_camo
 			for (auto i = 0u; i < source.count; i++)
 			{
 				converted[i].material = make_material(material::dump(source.materials[i]), allocator);
+				if (const auto* mask = source.images ? source.images[i] : nullptr; mask && image::dump(mask))
+				{
+					converted[i].image = allocator.allocate<target::GfxImage>();
+					converted[i].image->name = allocator.duplicate_string(xhash_name(mask->name));
+				}
 			}
 
 			return converted;
