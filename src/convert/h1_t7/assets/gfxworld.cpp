@@ -6,6 +6,7 @@
 #include "sun.hpp"
 #include "target_world.hpp"
 #include "xmodel.hpp"
+#include "world_settings.hpp"
 
 namespace zonetool::h1::converter::t7::gfxworld
 {
@@ -412,6 +413,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		converter.write(world->draw);
 		target_world::build(geometry, dynents::count(map.clip_map), *world, allocator);
 		sun::build(map, geometry, light_count, *world, allocator);
+		world_settings::build(map, *world, allocator);
 		target_world::build_umbra_tome(geometry, get_view_volume(source), *world, allocator);
 
 		ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu surfaces of %zu brush models, %u vertices, %d indices", world->name, geometry.surfaces.size(),
