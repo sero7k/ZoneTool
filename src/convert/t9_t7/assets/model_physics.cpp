@@ -369,6 +369,11 @@ namespace zonetool::t9::converter::t7::model_physics
 		return read_bullet_shapes(find_collision(model), {});
 	}
 
+	bool stops_bullets(const XModel* source)
+	{
+		return !read_bullet_shapes(source).empty();
+	}
+
 	void add_static_collision(target::XModel& converted, const XModel* source, utils::memory::allocator& allocator) // bullets, sub_142356F80
 	{
 		if (const auto shapes = read_bullet_shapes(source); !shapes.empty())

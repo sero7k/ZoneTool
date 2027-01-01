@@ -4286,7 +4286,7 @@ namespace zonetool::t9
 	{
 		GFX_CLUTTER_PRESET_TURN = 0x1,
 		GFX_CLUTTER_PRESET_ALIGN_UP = 0x2, // to the normal of the ground
-		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4,
+		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4, // down the slope
 		GFX_CLUTTER_PRESET_ALIGN_TURNED = 0x8,
 	};
 
