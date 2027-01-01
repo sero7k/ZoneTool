@@ -139,12 +139,35 @@ namespace zonetool::h1::converter::t7::light_volume
 			return count;
 		}
 
+		float get_darkest(const volume& source) // closed rooms and containers are darker, their black would leak through the walls
+		{
+			constexpr auto share = 1.0f / 64.0f; // of the median
+			std::vector<float> sums;
+			for (const auto& cell : source.cells)
+			{
+				if (const auto sum = get_sum(cell); sum > 0.0f)
+				{
+					sums.push_back(sum);
+				}
+			}
+
+			if (sums.empty())
+			{
+				return 0.0f;
+			}
+
+			const auto middle = sums.begin() + static_cast<std::ptrdiff_t>(sums.size() / 2);
+			std::ranges::nth_element(sums, middle);
+			return *middle * share;
+		}
+
 		std::size_t fill_empty_cells(volume& result) // from the lit cells around them, they are inside of walls
 		{
 			const auto& [width, height, depth] = result.dims;
 			const std::array<std::size_t, 3> steps{1, width, static_cast<std::size_t>(width) * height};
 			std::vector<bool> is_lit(result.cells.size());
-			std::ranges::transform(result.cells, is_lit.begin(), [](const axis_light& light) { return get_sum(light) > 0.0f; });
+			const auto darkest = get_darkest(result);
+			std::ranges::transform(result.cells, is_lit.begin(), [darkest](const axis_light& light) { return get_sum(light) > darkest; });
 			const auto empty = static_cast<std::size_t>(std::ranges::count(is_lit, false));
 			if (empty == result.cells.size())
 			{
@@ -252,7 +275,7 @@ namespace zonetool::h1::converter::t7::light_volume
 
 		const auto buried = clear_buried_cells(result, world);
 		const auto empty = fill_empty_cells(result);
-		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light are filled, %zu of them under a floor", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty, buried);
+		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light or in closed rooms are filled, %zu of them under a floor", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty, buried);
 		return empty < result.cells.size() ? std::optional(std::move(result)) : std::nullopt;
 	}
 
