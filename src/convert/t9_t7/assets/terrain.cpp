@@ -108,6 +108,21 @@ namespace zonetool::t9::converter::t7::terrain
 		}
 	}
 
+	std::optional<grime_layer> find_grime_layer()
+	{
+		std::optional<grime_layer> layer;
+		db_enum_assets(ASSET_TYPE_TERRAINGFX, [&](void* header)
+		{
+			const auto& grime = static_cast<const TerrainGfx*>(header)->weatherGrime;
+			if (grime.layerImages && grime.layerCount > 1 && grime.layers && grime.layers->data && grime.layers->count > 1 && grime.layers->stride == sizeof(WeatherGrimeConsts))
+			{
+				layer = {reinterpret_cast<const WeatherGrimeConsts*>(grime.layers->data) + 1, grime.layerImages + 1};
+			}
+		});
+
+		return layer;
+	}
+
 	std::vector<const TerrainLayer*> get_layers(const TerrainGfx* terrain)
 	{
 		std::vector<const TerrainLayer*> layers;

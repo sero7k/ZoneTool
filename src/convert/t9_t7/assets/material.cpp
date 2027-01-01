@@ -3,6 +3,7 @@
 #include "../look.hpp"
 #include "sea.hpp"
 #include "shader_patch.hpp"
+#include "terrain.hpp"
 
 #include <t7/zone/loader.hpp>
 #include <utils/cryptography.hpp>
@@ -2074,7 +2075,8 @@ namespace zonetool::t9::converter::t7::material
 		{
 			if (field.name == "glossRange2" && is_tiled(asset)) // of the grime
 			{
-				return {0.0f, 0.0f};
+				const auto grime = terrain::find_grime_layer();
+				return grime ? std::vector{image::roughness_to_gloss(grime->consts->weatherRoughnessRange[1]), image::roughness_to_gloss(grime->consts->weatherRoughnessRange[0])} : std::vector{0.0f, 0.0f};
 			}
 
 			for (const auto& layer : gloss_layers)
@@ -2939,7 +2941,7 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
-				if (texture.nameHash == TEXTURE_SLOT_BREAK_UP_MAP) // TODO: weather grime, black keeps it off
+				if (texture.nameHash == TEXTURE_SLOT_BREAK_UP_MAP && !(find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) && terrain::find_grime_layer())) // black keeps the grime off
 				{
 					texture.image = make_reference<target::GfxImage>(",$black", allocator);
 					continue;
@@ -3198,7 +3200,7 @@ namespace zonetool::t9::converter::t7::material
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP1 && !donor->first.contains("layer") ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
-				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
+				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset));
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
 				const auto is_flat_detail = (is_detail_normal(slot) || slot == TEXTURE_SLOT_DETAIL_NORMAL_MASK) && !has_detail_normals(asset);
 				if (is_grime || is_tile_map || is_flat_detail || is_body_placeholder(asset->textureTable[i]) || is_neutral(asset, asset->textureTable[i]) || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))

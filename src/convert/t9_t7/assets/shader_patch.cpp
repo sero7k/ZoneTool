@@ -607,6 +607,8 @@ namespace zonetool::t9::converter::t7::shader_patch
 				}
 
 				written++;
+				const auto lane = instruction[3] >> 4 & 0xFF;
+				const auto has_grime = opcode == opcode_mad && instruction.size() == 9 && !(instruction[3] >> 31) && get_type(instruction[3]) == operand_temp && lane == (lane & 3) * 0x55;
 				instruction[1] = target;
 				instruction[2] = tile;
 				result.insert(result.end(), instruction.begin(), instruction.end());
@@ -623,7 +625,15 @@ namespace zonetool::t9::converter::t7::shader_patch
 				emit({{opcode_mad, target, light, source, light, source, base, source, root}});
 				emit({{opcode_dp3, 0x00100082, tile, source, tile}, to_list(third)});
 				emit({{opcode_lt, 0x00100082, tile, 0x00004001, std::bit_cast<std::uint32_t>(0.5f), 0x0010003A, tile}});
-				emit({{opcode_movc, 0x00102072, 0, 0x00100FF6, tile, source, light, source, dark}});
+				if (!has_grime)
+				{
+					emit({{opcode_movc, 0x00102072, 0, 0x00100FF6, tile, source, light, source, dark}});
+					continue;
+				}
+
+				emit({{opcode_movc, target, dark, 0x00100FF6, tile, source, light, source, dark}});
+				emit({{opcode_add, target, light, source, tile, negated, negate, dark}});
+				emit({{opcode_mad, 0x00102072, 0, source, light, instruction[3], instruction[4], source, dark}}); // the grime covers the soft light too
 			}
 
 			result[1] = static_cast<std::uint32_t>(result.size());

@@ -112,23 +112,24 @@ namespace zonetool::t9
 			}
 		}
 
-		void read_image_block(auto& reader, TerrainImageBlock& block)
+		void read_weather_grime(auto& reader, TerrainWeatherGrime& grime)
 		{
-			reader.read_asset(ASSET_TYPE_IMAGE, block.image1);
-			reader.read_asset(ASSET_TYPE_IMAGE, block.image2);
+			reader.read_asset(ASSET_TYPE_IMAGE, grime.blendMap);
+			reader.read_asset(ASSET_TYPE_IMAGE, grime.indexMap);
 
-			if (const auto buffer = reader.read_array(block.buffer, 15))
+			if (const auto buffer = reader.read_array(grime.layers, 15))
 			{
 				read_gfx_buffer(reader, buffer);
 			}
 
-			if (const auto sets = reader.read_array(block.imageSets, 7, block.imageSetCount))
+			if (const auto layers = reader.read_array(grime.layerImages, 7, grime.layerCount))
 			{
-				for (auto i = 0ull; i < block.imageSetCount; i++)
+				for (auto i = 0ull; i < grime.layerCount; i++)
 				{
-					for (auto& image : sets[i].images)
+					auto& images = layers[i];
+					for (auto* image : {&images.roughnessMap, &images.colorMap, &images.normalMap, &images.roughnessMap2, &images.colorMap2, &images.normalMap2})
 					{
-						reader.read_asset(ASSET_TYPE_IMAGE, image);
+						reader.read_asset(ASSET_TYPE_IMAGE, *image);
 					}
 				}
 			}
@@ -185,7 +186,7 @@ namespace zonetool::t9
 		}
 
 		reader.read_array(asset->values3, 7, asset->values3Count);
-		read_image_block(reader, asset->imageBlock);
+		read_weather_grime(reader, asset->weatherGrime);
 	}
 }
 

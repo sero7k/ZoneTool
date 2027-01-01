@@ -2120,14 +2120,45 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::memcpy(world.umbraTomes[0].tome, result.data.data(), result.data.size());
 		}
 
+		void add_grime_layer(target::GfxWeatherGrimeVolume& volume, const char* map_name, utils::memory::allocator& allocator) // snow or sand on the models with a break up map
+		{
+			const auto layer = terrain::find_grime_layer();
+			if (!layer)
+			{
+				return;
+			}
+
+			const auto make_image = [&](const std::string& name)
+			{
+				auto* image = allocator.allocate<target::GfxImage>();
+				image->name = allocator.duplicate_string(name);
+				return image;
+			};
+			const auto convert_image = [&](const GfxImage* image, const target::GfxImageSemantic semantic)
+			{
+				return image && image::dump(image, semantic) ? make_image(xhash_name(image->name)) : nullptr;
+			};
+
+			const auto& consts = *layer->consts;
+			const auto degrees = 180.0f / std::numbers::pi_v<float>;
+			const auto get_pitch = [&](const float* direction) { return std::asin(std::clamp(direction[2], -1.0f, 1.0f)) * degrees; }; // sub_141CF0060
+			const auto get_yaw = [&](const float* direction) { return std::atan2(direction[1], direction[0]) * degrees; };
+			const auto gloss = layer->images->roughnessMap ? image::dump_gloss(layer->images->roughnessMap, {consts.weatherRoughnessRange[0], consts.weatherRoughnessRange[1]}) : std::nullopt;
+			volume.weatherPitch = get_pitch(consts.weatherVector);
+			volume.weatherYaw = get_yaw(consts.weatherVector);
+			volume.weatherPitch2 = get_pitch(consts.weatherVector2);
+			volume.weatherYaw2 = get_yaw(consts.weatherVector2);
+			std::ranges::copy(consts.weatherTint, volume.weatherTint);
+			std::ranges::copy(consts.weatherTint2, volume.weatherTint2);
+			volume.weatherGlossMap = gloss ? make_image(*gloss) : nullptr;
+			volume.weatherColorMap = convert_image(layer->images->colorMap, target::IMG_SEMANTIC_DIFFUSE_MAP);
+			volume.weatherNormalMap = convert_image(layer->images->normalMap, target::IMG_SEMANTIC_NORMAL_MAP);
+			ZONETOOL_INFO("gfxworld \"%s\": grime layer with the picture \"%s\"", map_name, volume.weatherColorMap ? volume.weatherColorMap->name : "");
+		}
+
 		void build_wind(const Districts* asset, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			const auto* lighting = comworld::find_lighting(asset);
-			if (lighting && lighting->imageSetCount)
-			{
-				ZONETOOL_WARNING("gfxworld \"%s\": %llu weather grime layers are not converted", world.baseName, lighting->imageSetCount);
-			}
-
 			const auto* reference = lighting && lighting->windRefCount ? lighting->windRefs[0].windDef : nullptr;
 			const auto* loaded = reference ? static_cast<const WindDef*>(db_find_asset(ASSET_TYPE_WINDDEF, xhash_name(reference->name))) : nullptr;
 			const auto* wind = loaded ? loaded : reference;
@@ -2148,6 +2179,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			volume.weatherTiling = 16.0f; // stock
 			std::ranges::fill(volume.weatherTint, 1.0f);
 			std::ranges::fill(volume.weatherTint2, 1.0f);
+			add_grime_layer(volume, world.baseName, allocator);
 			ZONETOOL_INFO("gfxworld \"%s\": wind %g degrees, T9 speed %g, BO3 speed %g", world.baseName, volume.windDirection, wind->speed, volume.windSpeed);
 		}
 

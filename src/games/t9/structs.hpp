@@ -3587,19 +3587,43 @@ namespace zonetool::t9
 		char __pad1[0x58];
 	};
 
-	struct GfxImageSet6
+	struct WeatherGrimeConsts
 	{
-		GfxImage* images[6];
+		float rain;
+		float windSpeed;
+		float windDirSin;
+		float windDirCos;
+		float weatherTile;
+		float weatherVector[3];
+		float weatherVector2[3];
+		float puddles;
+		float weatherTint[3];
+		float wetness;
+		float weatherTint2[3];
+		float coverage;
+		float weatherRoughnessRange[2];
+		float weatherRoughnessRange2[2];
 	};
 
-	struct TerrainImageBlock
+	struct WeatherGrimeImages
 	{
-		char __pad0[0x18];
-		GfxImage* image1;
-		GfxImage* image2;
-		GfxBuffer* buffer;
-		std::uint64_t imageSetCount;
-		GfxImageSet6* imageSets;
+		GfxImage* roughnessMap;
+		GfxImage* colorMap;
+		GfxImage* normalMap;
+		GfxImage* roughnessMap2;
+		GfxImage* colorMap2;
+		GfxImage* normalMap2;
+	};
+
+	struct TerrainWeatherGrime
+	{
+		float wldOrigin[3];
+		float wldSize[3];
+		GfxImage* blendMap;
+		GfxImage* indexMap; // layer 0 is none
+		GfxBuffer* layers; // WeatherGrimeConsts
+		std::uint64_t layerCount;
+		WeatherGrimeImages* layerImages;
 	};
 
 	struct TerrainGfx
@@ -3623,7 +3647,7 @@ namespace zonetool::t9
 		TerrainPatch* patches;
 		std::uint64_t values3Count;
 		std::uint8_t (*values3)[64];
-		TerrainImageBlock imageBlock;
+		TerrainWeatherGrime weatherGrime;
 		char __pad3[0x8];
 	};
 
@@ -5007,7 +5031,8 @@ namespace zonetool::t9
 	assert_sizeof(TerrainRegionList, 0x48);
 	assert_sizeof(TerrainBlend, 0x100);
 	assert_sizeof(TerrainPatch, 0x78);
-	assert_sizeof(TerrainImageBlock, 0x40);
+	assert_sizeof(WeatherGrimeConsts, 0x60);
+	assert_sizeof(TerrainWeatherGrime, 0x40);
 	assert_sizeof(TerrainGfx, 0x128);
 	assert_sizeof(StreamerKeyRef, 0x30);
 	assert_sizeof(StreamerBitGrid, 0x48);
