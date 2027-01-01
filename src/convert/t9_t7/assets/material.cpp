@@ -1855,7 +1855,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale", "skyBoxCenter", "normalScrolling", "scaleReveal"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale", "skyBoxCenter", "normalScrolling", "scaleReveal", "layerDepth"})
 			{
 				if (name.starts_with(prefix))
 				{
