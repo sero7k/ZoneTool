@@ -647,6 +647,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				if (!material)
 				{
+					if (is_new)
+					{
+						ZONETOOL_WARNING("gfxworld \"%s\": BO3 has no volume decal like material \"%s\"", map_name.data(), xhash_name(decal.material1->name).data());
+					}
+
 					unusable++;
 					continue;
 				}
@@ -1458,7 +1463,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 				for (auto bone = 0u; bone < group_size; bone++)
 				{
 					auto& matrix = converted.posedBones[bone];
-					matrix.extra[3] = 1.0f;
 					if (bone >= plants.groups[i].size())
 					{
 						continue;

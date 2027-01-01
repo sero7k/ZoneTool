@@ -507,6 +507,12 @@ namespace zonetool::t9::converter::t7::clutter
 			return std::accumulate(surfaces.begin(), surfaces.end(), std::size_t{}, [](const std::size_t sum, const xmodel::model_surface& surface) { return sum + surface.vertices.size(); });
 		}
 
+		float get_extent(const std::span<const StaticModelPlacement> plants, const int axis)
+		{
+			const auto [low, high] = std::ranges::minmax(plants | std::views::transform([axis](const StaticModelPlacement& plant) { return plant.origin[axis]; }));
+			return high - low;
+		}
+
 		void split(const std::span<StaticModelPlacement> plants, const std::uint32_t group_size, std::vector<std::vector<StaticModelPlacement>>& groups)
 		{
 			if (plants.size() <= group_size)
@@ -515,13 +521,7 @@ namespace zonetool::t9::converter::t7::clutter
 				return;
 			}
 
-			const auto get_extent = [&](const int axis)
-			{
-				const auto [low, high] = std::ranges::minmax(plants | std::views::transform([axis](const StaticModelPlacement& plant) { return plant.origin[axis]; }));
-				return high - low;
-			};
-
-			const auto axis = get_extent(0) >= get_extent(1) ? 0 : 1;
+			const auto axis = get_extent(plants, 0) >= get_extent(plants, 1) ? 0 : 1;
 			const auto count = (plants.size() + group_size - 1) / group_size / 2 * group_size;
 			std::ranges::nth_element(plants, plants.begin() + static_cast<std::ptrdiff_t>(count), {}, [axis](const StaticModelPlacement& plant) { return plant.origin[axis]; });
 			split(plants.first(count), group_size, groups);
@@ -666,7 +666,17 @@ namespace zonetool::t9::converter::t7::clutter
 			}
 		}
 
+		group_size++; // leaves room to split the widest groups
+		struct wide_group
+		{
+			std::size_t model;
+			std::size_t index;
+			float extent;
+		};
+
 		joined_plants result{.group_size = group_size};
+		std::vector<wide_group> wide;
+		count = 0;
 		for (auto i = 0u; i < models.size(); i++)
 		{
 			auto& [model, placements] = models[i];
@@ -676,10 +686,42 @@ namespace zonetool::t9::converter::t7::clutter
 				continue;
 			}
 
-			split(placements, group_size, result.models.emplace_back(model).groups);
+			auto& groups = result.models.emplace_back(model).groups;
+			split(placements, group_size, groups);
+			count += groups.size();
+			for (auto group = 0u; group < groups.size(); group++)
+			{
+				wide.push_back({result.models.size() - 1, group, std::max(get_extent(groups[group], 0), get_extent(groups[group], 1))});
+			}
 		}
 
-		ZONETOOL_INFO("clutter: %llu of %zu plants share static models, %u neighbours each, %zu static models instead of %zu", joined, plants.size(), group_size, count, plants.size());
+		count += result.single.size();
+		std::ranges::stable_sort(wide, std::ranges::greater{}, &wide_group::extent);
+		auto widest = 0.0f;
+		for (const auto& entry : wide)
+		{
+			auto& [model, groups] = result.models[entry.model];
+			auto& group = groups[entry.index];
+			if (count + group.size() > max_models + 1)
+			{
+				widest = entry.extent;
+				break;
+			}
+
+			count += group.size() - 1;
+			joined -= group.size();
+			std::ranges::transform(group, std::back_inserter(result.single), [&](const StaticModelPlacement& placement) { return instance{model, placement}; });
+			group.clear();
+		}
+
+		for (auto& model : result.models)
+		{
+			std::erase_if(model.groups, [](const auto& group) { return group.empty(); });
+		}
+
+		std::erase_if(result.models, [](const plant_groups& model) { return model.groups.empty(); });
+
+		ZONETOOL_INFO("clutter: %llu of %zu plants share static models, %u neighbours in %g units each, %zu static models instead of %zu", joined, plants.size(), group_size, widest, count, plants.size());
 		return result;
 	}
 }
