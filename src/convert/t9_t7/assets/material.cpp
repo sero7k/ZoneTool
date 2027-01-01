@@ -683,7 +683,15 @@ namespace zonetool::t9::converter::t7::material
 
 		bool add_texture(target::MaterialDrawMethod& method, const std::string& name, const std::uint32_t slot, const texture_patch& patch, utils::memory::allocator& allocator)
 		{
-			const auto free_register = std::uint16_t{13};
+			auto free_register = std::uint16_t{13};
+			for (const auto& argument : std::span(method.args, method.stableArgCount))
+			{
+				if (argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && argument.location >= free_register)
+				{
+					free_register = static_cast<std::uint16_t>(argument.location + 1);
+				}
+			}
+
 			const auto& source = method.pixelShader->prog.loadDef;
 			const auto program = patch(method, {reinterpret_cast<const std::uint8_t*>(source.program), source.programSize}, free_register);
 			if (!program)
@@ -1021,12 +1029,12 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
-					if (name.contains("micro_tile") && has_base_color(asset))
+					if (name.contains("triple_mix_advanced") && find_texture(asset, TEXTURE_SLOT_ROUGHNESS_DETAIL3))
 					{
-						return add_base_color_techset(name);
+						name = add_third_gloss_techset(name);
 					}
 
-					return name.contains("triple_mix_advanced") && find_texture(asset, TEXTURE_SLOT_ROUGHNESS_DETAIL3) ? add_third_gloss_techset(name) : name;
+					return name.contains("micro_tile") && has_base_color(asset) ? add_base_color_techset(name) : name;
 				}
 			}
 

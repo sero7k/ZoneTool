@@ -1560,13 +1560,13 @@ namespace zonetool::t9::converter::t7::sun
 				const auto metered = std::log2(get_look().picture_meter > 0.0f ? light : 2.0f * light) + 3.0f; // the T9 weights sum to 2
 				auto ev = 0.0f;
 				auto rest = 1.0f;
-				for (const auto kind : {2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
+				for (const auto kind : {0u, 1u, 2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
 				{
 					auto sum = 0.0f;
 					auto total = 0.0f;
 					for (const auto& volume : this->volumes)
 					{
-						const auto weight = volume.kind == kind ? get_weight(volume, point) : 0.0f;
+						const auto weight = volume.source.kind == kind ? category_volume::get_weight(volume.source, category_index, point) : 0.0f;
 						sum += weight;
 						total += weight > 0.0f ? weight * volume.limits.get_ev(metered) : 0.0f;
 					}
@@ -1636,55 +1636,41 @@ namespace zonetool::t9::converter::t7::sun
 
 			struct exposure_volume
 			{
-				unsigned int kind;
-				float weight;
-				const GfxWorldCategoryVolume* source;
+				category_volume::volume source;
 				ev_limits limits;
 			};
 
+			static constexpr auto category_index = 11u;
 			ev_limits outside{};
 			std::vector<exposure_volume> volumes;
 
 			void read_volumes(const GfxWorld& world)
 			{
-				const auto category_index = 11u;
 				const auto start_bank = 0x10u;
 				const auto& cells = world.cellData;
 				const auto& category = cells.categories[category_index];
 				const auto count = std::accumulate(std::begin(category.counts), std::end(category.counts), 0u);
 				for (auto i = category.start; i < category.start + count && i < cells.values1Count; i++)
 				{
-					const auto kind = cells.values1[i] & 3u;
-					const auto index = static_cast<unsigned int>(cells.values1[i] >> 2);
-					const auto* list = kind == 2 ? cells.boxVolumes : kind == 3 ? cells.outerVolumes : nullptr;
-					if (!list || index >= (kind == 2 ? cells.values4Count : cells.values5Count))
+					const auto volume = category_volume::find(cells, cells.values1[i]);
+					if (!volume.source)
 					{
-						ZONETOOL_WARNING("exposure volume %u of kind %u is not converted", index, kind);
+						ZONETOOL_WARNING("exposure volume %u of kind %u is not converted", cells.values1[i] >> 2, volume.kind);
 						continue;
 					}
 
-					const auto& volume = list[index];
-					const auto record = volume.records[category_index];
-					if (!(volume.flags & 1u) || !(volume.flags & start_bank) || record >= world.exposureRecords.count)
+					const auto record = volume.source->records[category_index];
+					if (!(volume.source->flags & 1u) || !(volume.source->flags & start_bank) || record >= world.exposureRecords.count)
 					{
 						continue;
 					}
 
 					const auto& source = world.exposureRecords.values[record];
-					exposure_volume target{kind, volume.weights[category_index], &volume, {source.evMin, source.evMax, {}}};
+					exposure_volume target{volume, {source.evMin, source.evMax, {}}};
 					std::ranges::copy(source.compensation, target.limits.compensation.begin());
 					this->volumes.push_back(target);
-					ZONETOOL_INFO("exposure volume %u of kind %u: weight %g, EV %g..%g, planes %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g | %g %g %g %g", index, kind,
-						target.weight, source.evMin, source.evMax, volume.planes[0][0], volume.planes[0][1], volume.planes[0][2], volume.planes[0][3], volume.planes[1][0], volume.planes[1][1],
-						volume.planes[1][2], volume.planes[1][3], volume.planes[2][0], volume.planes[2][1], volume.planes[2][2], volume.planes[2][3], volume.planes[3][0], volume.planes[3][1],
-						volume.planes[3][2], volume.planes[3][3], volume.planes[4][0], volume.planes[4][1], volume.planes[4][2], volume.planes[4][3], volume.planes[5][0], volume.planes[5][1],
-						volume.planes[5][2], volume.planes[5][3]);
+					ZONETOOL_INFO("exposure volume %u of kind %u: flags %08X, weight %g, EV %g..%g", cells.values1[i] >> 2, volume.kind, volume.source->flags, volume.source->weights[category_index], source.evMin, source.evMax);
 				}
-			}
-
-			static float get_weight(const exposure_volume& volume, const std::array<float, 3>& point)
-			{
-				return category_volume::get_weight(*volume.source, 11u, point);
 			}
 		};
 
