@@ -530,7 +530,7 @@ namespace zonetool::t9::converter::t7::clutter
 
 	bool is_in_range(const XModel* model, const float scale, const float distance)
 	{
-		return distance * distance <= model->lodThresholds[0] * scale;
+		return std::max(model->cullOutRadius * model->cullOutRadiusScaleBias[0], 1.0f) * distance <= 1223.0f * model->radius * scale; // T9 cs 780f14d444f43c6f, k of BO3 (sub_142358DB0)
 	}
 
 	float get_distance(const play_area& area, const float* origin)

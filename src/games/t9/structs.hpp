@@ -1480,14 +1480,20 @@ namespace zonetool::t9
 		float cullOutRadius;
 		float areaScaleBias[3];
 		float cullOutRadiusScaleBias[3];
-		char __pad1[0x2A];
+		char __pad1[0x4];
+		float mins[3];
+		float maxs[3];
+		char __pad2[0x8];
+		float radius;
+		char __pad3[0x2];
 		std::int8_t attachmentCount;
-		char __pad2[0x9];
+		char __pad4[0x9];
 	};
 
 	assert_sizeof(XModelLodMaterials, 0x20);
 	assert_sizeof(XModelAttachment, 0x28);
 	assert_sizeof(XModel, 0xE8);
+	assert_offsetof(XModel, radius, 0xD8);
 
 	struct FxEffectDef;
 	struct FxImpactTable;
