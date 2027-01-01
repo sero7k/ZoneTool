@@ -44,6 +44,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::string assembly;
 		std::string preset;
 		std::string locale_slot;
+		std::string env_slot;
 		std::array<float, 3> origin;
 		std::array<float, 3> angles;
 		float scale;

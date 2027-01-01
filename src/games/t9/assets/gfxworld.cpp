@@ -252,8 +252,8 @@ namespace zonetool::t9
 		void read_cell_data(auto& reader, GfxWorldCellData& data)
 		{
 			reader.read_array(data.values1, 1, data.values1Count);
-			reader.read_array(data.values2, 3, data.values2Count);
-			reader.read_array(data.values3, 3, data.values3Count);
+			reader.read_array(data.coneVolumes, 3, data.values2Count);
+			reader.read_array(data.sphereVolumes, 3, data.values3Count);
 			reader.read_array(data.boxVolumes, 3, data.values4Count);
 			reader.read_array(data.outerVolumes, 3, data.values5Count);
 

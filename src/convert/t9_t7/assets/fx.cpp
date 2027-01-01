@@ -24,8 +24,7 @@ namespace zonetool::t9::converter::t7::fx
 
 		struct tint_volume
 		{
-			unsigned int kind;
-			const GfxWorldCategoryVolume* source;
+			category_volume::volume source;
 			const GfxWorldEffectTints* tints;
 		};
 
@@ -235,16 +234,18 @@ namespace zonetool::t9::converter::t7::fx
 			return convert_color_space(std::array{std::max(tint[0], 0.0f), std::max(tint[1], 0.0f), std::max(tint[2], 0.0f)});
 		}
 
-		void apply_tint(const FxElemDef& elem, const bool is_absolute, const bool has_glow, target::FxElemVisualState& state)
+		std::array<float, 3> get_glow_color(const FxElemDef& elem)
+		{
+			auto color = get_glow_tint(elem);
+			const auto brightness = std::ranges::max(color);
+			std::ranges::transform(color, color.begin(), [brightness](const float value) { return brightness > 0.0f ? value / brightness : 1.0f; });
+			return color;
+		}
+
+		void apply_tint(const FxElemDef& elem, const bool is_absolute, target::FxElemVisualState& state)
 		{
 			const auto& tint = tints->colors[elem.tintIndex];
-			const auto glow = get_glow_tint(elem);
-			const auto brightness = std::ranges::max(glow);
-			for (auto i = 0u; has_glow && brightness > 0.0f && i < glow.size(); i++)
-			{
-				state.color[i] = static_cast<std::uint8_t>(std::lround(state.color[i] * glow[i] / brightness));
-			}
-
+			const auto brightness = std::ranges::max(get_glow_tint(elem));
 			state.emissive *= is_absolute ? std::min(brightness, 1.0f) : std::sqrt(std::min(brightness, 1.0f)); // BO3 squares it, get_hdr_scale has the part above 1
 			const auto is_mist = elem.tintIndex == EFFECT_TINT_MIST;
 			const auto density = is_mist ? get_look().mist : 1.0f;
@@ -393,7 +394,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect}));
+			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect, get_glow_color(elem)}));
 			return material;
 		}
 
@@ -733,8 +734,8 @@ namespace zonetool::t9::converter::t7::fx
 
 			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)
 			{
-				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].base);
-				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].amplitude);
+				apply_tint(source, is_absolute, elem.visSamples[key].base);
+				apply_tint(source, is_absolute, elem.visSamples[key].amplitude);
 			}
 
 			if (!convert_visuals(source, elem, allocator))
@@ -828,20 +829,17 @@ namespace zonetool::t9::converter::t7::fx
 			const auto count = std::accumulate(std::begin(category.counts), std::end(category.counts), 0u);
 			for (auto i = category.start; cells.values1 && i < category.start + count && i < cells.values1Count; i++)
 			{
-				const auto kind = cells.values1[i] & 3u;
-				const auto index = static_cast<unsigned int>(cells.values1[i] >> 2);
-				const auto* list = kind == 2 ? cells.boxVolumes : kind == 3 ? cells.outerVolumes : nullptr;
-				if (!list || index >= (kind == 2 ? cells.values4Count : cells.values5Count))
+				const auto volume = category_volume::find(cells, cells.values1[i]);
+				if (!volume.source)
 				{
-					ZONETOOL_WARNING("effect tint volume %u of kind %u is not converted", index, kind);
+					ZONETOOL_WARNING("effect tint volume %u of kind %u is not converted", cells.values1[i] >> 2, volume.kind);
 					continue;
 				}
 
-				const auto& volume = list[index];
-				const auto record = volume.records[tint_category];
-				if (volume.flags & 1u && volume.flags & 0x10u && record < world.effectTints.count)
+				const auto record = volume.source->records[tint_category];
+				if (volume.source->flags & 1u && volume.source->flags & 0x10u && record < world.effectTints.count)
 				{
-					tint_volumes.push_back({kind, &volume, &world.effectTints.values[record]});
+					tint_volumes.push_back({volume, &world.effectTints.values[record]});
 				}
 			}
 		}
@@ -851,13 +849,13 @@ namespace zonetool::t9::converter::t7::fx
 			const std::array point{origin[0], origin[1], origin[2]};
 			std::map<const GfxWorldEffectTints*, float> shares;
 			auto rest = 1.0f;
-			for (const auto kind : {2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
+			for (const auto kind : {0u, 1u, 2u, 3u}) // inner volumes go over outer ones (0x7FF6E453B110)
 			{
 				std::map<const GfxWorldEffectTints*, float> weights;
 				auto sum = 0.0f;
 				for (const auto& volume : tint_volumes)
 				{
-					const auto weight = volume.kind == kind ? category_volume::get_weight(*volume.source, tint_category, point) : 0.0f;
+					const auto weight = volume.source.kind == kind ? category_volume::get_weight(volume.source, tint_category, point) : 0.0f;
 					weights[volume.tints] += weight;
 					sum += weight;
 				}

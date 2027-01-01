@@ -647,6 +647,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				if (!material)
 				{
+					if (is_new)
+					{
+						ZONETOOL_WARNING("gfxworld \"%s\": BO3 has no volume decal like material \"%s\"", map_name.data(), xhash_name(decal.material1->name).data());
+					}
+
 					unusable++;
 					continue;
 				}
@@ -1214,6 +1219,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			}
 
 			bool place(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
+			bool place_groups(const clutter::plant_groups& plants, std::uint32_t group_size);
 			void place_attachments(const XModel* model, const StaticModelPlacement& placement, material::override_list overrides = {});
 			void place_group(const GfxWorld* source, const EntityList* entities, std::span<const zonetool::t9::static_model_instance* const> members);
 
@@ -1225,6 +1231,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			std::map<std::pair<const XModel*, std::uint32_t>, std::pair<target::XModel*, std::array<float, 6>>> models; // by model and posed group
 
 			bool place_one(const XModel* model, const StaticModelPlacement& placement, const xmodel::model_pose& pose = {}, std::uint32_t group = 0);
+			void add(target::XModel* model, const StaticModelPlacement& placement, std::span<const StaticModelPlacement> boxes, const std::array<float, 6>& bounds);
 		};
 
 		std::array<float, 6> get_model_bounds(const XModel* model, const xmodel::model_pose& pose)
@@ -1397,25 +1404,113 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return false;
 			}
 
-			auto& converted = this->geometry.smodels.emplace_back();
-			set_placement(converted.placement, placement);
-			const auto& bounds = found->second.second;
-			std::ranges::fill(converted.mins, FLT_MAX);
-			std::ranges::fill(converted.maxs, -FLT_MAX);
-			for (auto corner = 0; corner < 8; corner++)
+			this->add(found->second.first, placement, {&placement, 1}, found->second.second);
+			return true;
+		}
+
+		bool model_placer::place_groups(const clutter::plant_groups& plants, const std::uint32_t group_size)
+		{
+			const auto least_cull_radii = 10.0f; // BO3 hides a model at more radii than this (sub_142358DB0)
+			const auto bounds = get_model_bounds(plants.model, {});
+			const auto plant_radius = std::hypot(bounds[3] - bounds[0], bounds[4] - bounds[1], bounds[5] - bounds[2]) * 0.5f;
+			struct placed_group
 			{
-				const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
-				float world[3]{};
-				for (auto axis = 0; axis < 3; axis++)
+				StaticModelPlacement placement;
+				float radius;
+				float extent;
+			};
+
+			std::vector<placed_group> groups;
+			std::vector<float> cull_scales;
+			for (const auto& members : plants.groups)
+			{
+				auto& group = groups.emplace_back();
+				group.placement.quat[3] = 1.0f;
+				group.placement.scale = std::ranges::max(members, {}, &StaticModelPlacement::scale).scale;
+				for (const auto& plant : members)
 				{
-					world[axis] = converted.placement.origin[axis];
-					for (auto k = 0; k < 3; k++)
-					{
-						world[axis] += converted.placement.scale * converted.placement.axis[k][axis] * local[k];
-					}
+					std::ranges::transform(group.placement.origin, plant.origin, group.placement.origin, [&](const float sum, const float value) { return sum + value / static_cast<float>(members.size()); });
 				}
 
-				expand_bounds(converted.mins, converted.maxs, world);
+				const auto* origin = group.placement.origin;
+				for (const auto& plant : members)
+				{
+					group.extent = std::max(group.extent, std::hypot(plant.origin[0] - origin[0], plant.origin[1] - origin[1], plant.origin[2] - origin[2]));
+				}
+
+				group.radius = plant_radius * group.placement.scale;
+				cull_scales.push_back((group.radius + group.extent) / (group.radius + group.extent / least_cull_radii));
+			}
+
+			std::ranges::nth_element(cull_scales, cull_scales.begin() + static_cast<std::ptrdiff_t>(cull_scales.size() / 2));
+			const auto cull_scale = cull_scales[cull_scales.size() / 2];
+			const auto name = std::format("{}_x{}", xhash_name(plants.model->name), group_size);
+			if (!xmodel::dump_repeated(plants.model, name, group_size, cull_scale))
+			{
+				return false;
+			}
+
+			auto* model = this->allocator.allocate<target::XModel>();
+			model->name = this->allocator.duplicate_string(name);
+			for (auto i = 0u; i < groups.size(); i++)
+			{
+				const auto& [placement, radius, extent] = groups[i];
+				this->add(model, placement, plants.groups[i], bounds);
+				auto& converted = this->geometry.smodels.back();
+				converted.scaledRadius = std::max(radius + extent, cull_scale * (radius + extent / least_cull_radii));
+				converted.numPosedBones = group_size;
+				converted.posedBones = this->allocator.allocate_array<target::GfxStaticModelBone>(group_size);
+				for (auto bone = 0u; bone < group_size; bone++)
+				{
+					auto& matrix = converted.posedBones[bone];
+					if (bone >= plants.groups[i].size())
+					{
+						continue;
+					}
+
+					const auto& plant = plants.groups[i][bone];
+					target::GfxPackedPlacement placed{};
+					set_placement(placed, plant);
+					for (auto row = 0; row < 3; row++)
+					{
+						for (auto column = 0; column < 3; column++)
+						{
+							matrix.m[row][column] = placed.axis[column][row] * plant.scale / placement.scale;
+						}
+
+						matrix.m[row][3] = (plant.origin[row] - placement.origin[row]) / placement.scale;
+					}
+				}
+			}
+
+			return true;
+		}
+
+		void model_placer::add(target::XModel* model, const StaticModelPlacement& placement, const std::span<const StaticModelPlacement> boxes, const std::array<float, 6>& bounds)
+		{
+			auto& converted = this->geometry.smodels.emplace_back();
+			set_placement(converted.placement, placement);
+			std::ranges::fill(converted.mins, FLT_MAX);
+			std::ranges::fill(converted.maxs, -FLT_MAX);
+			for (const auto& box : boxes)
+			{
+				target::GfxPackedPlacement placed{};
+				set_placement(placed, box);
+				for (auto corner = 0; corner < 8; corner++)
+				{
+					const float local[3] = {bounds[corner & 1 ? 3 : 0], bounds[corner & 2 ? 4 : 1], bounds[corner & 4 ? 5 : 2]};
+					float world[3]{};
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						world[axis] = placed.origin[axis];
+						for (auto k = 0; k < 3; k++)
+						{
+							world[axis] += placed.scale * placed.axis[k][axis] * local[k];
+						}
+					}
+
+					expand_bounds(converted.mins, converted.maxs, world);
+				}
 			}
 
 			for (auto axis = 0; axis < 3; axis++)
@@ -1425,14 +1520,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.mins);
 			expand_bounds(this->geometry.mins, this->geometry.maxs, converted.maxs);
-			converted.model = found->second.first;
+			converted.model = model;
 			converted.flags = 4;
 			converted.umbraGateId = -1;
 			converted.smid = static_cast<target::uint>(this->geometry.smodels.size() - 1);
 			const float half[3] = {(converted.maxs[0] - converted.mins[0]) * 0.5f, (converted.maxs[1] - converted.mins[1]) * 0.5f,
 				(converted.maxs[2] - converted.mins[2]) * 0.5f};
 			converted.scaledRadius = std::sqrt(half[0] * half[0] + half[1] * half[1] + half[2] * half[2]);
-			return true;
 		}
 
 		void add_static_brushes(const GfxWorld* source, const EntityList* entities, world_geometry& geometry, utils::memory::allocator& allocator) // TODO: BO3 brush entities, drawn as world surfaces
@@ -1629,6 +1723,25 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return frame ? std::optional(clutter::play_area{{frame->mins[0], frame->mins[1]}, {frame->maxs[0], frame->maxs[1]}, navmesh::read_ground(navmesh)}) : std::nullopt;
 		}
 
+		std::vector<bool> find_unseen_models(const std::vector<target::GfxStaticModelDrawInst>& models, const clutter::play_area& area) // T9 never draws them from the ground
+		{
+			std::unordered_map<const target::XModel*, const XModel*> sources;
+			std::vector<bool> unseen;
+			for (const auto& model : models)
+			{
+				const auto [source, added] = sources.try_emplace(model.model, nullptr);
+				if (added)
+				{
+					source->second = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, model.model->name));
+				}
+
+				unseen.push_back(source->second && source->second->lodThresholds[0] > 0.0f
+					&& !clutter::is_in_range(source->second, model.placement.scale, clutter::get_distance(area, model.center)));
+			}
+
+			return unseen;
+		}
+
 		void limit_static_models(world_geometry& geometry, const clutter::play_area& area) // 16 bit model indices, the smallest on the screen go
 		{
 			const auto max_models = 0xFFFFull;
@@ -1637,26 +1750,13 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return;
 			}
 
-			auto unseen = 0u;
-			std::unordered_map<const target::XModel*, const XModel*> sources;
+			const auto unseen = find_unseen_models(geometry.smodels, area);
 			std::vector<float> sizes(geometry.smodels.size());
-			std::ranges::transform(geometry.smodels, sizes.begin(), [&](const target::GfxStaticModelDrawInst& model)
+			for (auto i = 0u; i < sizes.size(); i++)
 			{
-				const auto [source, added] = sources.try_emplace(model.model, nullptr);
-				if (added)
-				{
-					source->second = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, model.model->name));
-				}
-
-				const auto distance = clutter::get_distance(area, model.center);
-				if (source->second && source->second->lodThresholds[0] > 0.0f && !clutter::is_in_range(source->second, model.placement.scale, distance))
-				{
-					unseen++;
-					return 0.0f;
-				}
-
-				return model.scaledRadius / std::max(distance, 60.0f); // eye height
-			});
+				const auto& model = geometry.smodels[i];
+				sizes[i] = unseen[i] ? 0.0f : model.scaledRadius / std::max(clutter::get_distance(area, model.center), 60.0f); // eye height
+			}
 
 			std::vector<std::uint32_t> order(sizes.size());
 			std::iota(order.begin(), order.end(), 0u);
@@ -1681,27 +1781,40 @@ namespace zonetool::t9::converter::t7::gfxworld
 				model.smid = new_indices[model.smid];
 			}
 
-			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, %u of them T9 never draws from the ground of the map, the largest covers %g of its distance",
-				max_models, dropped, std::min(unseen, static_cast<unsigned int>(dropped)), largest_dropped);
+			ZONETOOL_WARNING("gfxworld: BO3 holds %llu static models, %zu are left out, %td of them T9 never draws from the ground of the map, the largest covers %g of its distance",
+				max_models, dropped, std::min(std::ranges::count(unseen, true), static_cast<std::ptrdiff_t>(dropped)), largest_dropped);
 		}
 
 		void add_clutter(const GfxWorld* source, const TerrainRegionList* regions, const TerrainGfx* terrain, const std::optional<clutter::play_area>& area,
 			const std::string& map_name, world_geometry& geometry, model_placer& placer)
 		{
-			auto skipped = 0u;
-			for (const auto& plant : clutter::build(source, regions, terrain, area, map_name))
+			const auto max_models = 0xFFFFull - 1024; // room for glass and moving brushes
+			const auto plants = clutter::build(source, regions, terrain, area, map_name);
+			const auto first = geometry.smodels.size();
+			const auto joined = clutter::join(plants, max_models - std::min<std::size_t>(max_models, first));
+			auto skipped = 0ull;
+			for (const auto& plant : joined.single)
 			{
-				if (placer.place(plant.model, plant.placement))
-				{
-					geometry.smodels.back().flags |= target::STATIC_MODEL_NO_SHADOW;
-				}
-				else
-				{
-					skipped++;
-				}
+				skipped += !placer.place(plant.model, plant.placement);
 			}
 
-			ZONETOOL_INFO("gfxworld: %zu static models with the clutter, %u plants skipped", geometry.smodels.size(), skipped);
+			for (const auto& model : joined.models)
+			{
+				skipped += placer.place_groups(model, joined.group_size) ? 0 : model.groups.size();
+			}
+
+			if (!joined.models.empty())
+			{
+				ZONETOOL_INFO("gfxworld: T9 never draws %td of the %zu placed static models from the ground of the map, they are kept",
+					std::ranges::count(find_unseen_models(geometry.smodels, area.value_or(clutter::play_area{})), true), geometry.smodels.size());
+			}
+
+			for (auto& model : std::span(geometry.smodels).subspan(first))
+			{
+				model.flags |= target::STATIC_MODEL_NO_SHADOW;
+			}
+
+			ZONETOOL_INFO("gfxworld: %zu static models with the clutter, %llu of it skipped", geometry.smodels.size(), skipped);
 		}
 
 		void build_dpvs(const world_geometry& geometry, target::GfxWorld& world, utils::memory::allocator& allocator)

@@ -683,7 +683,15 @@ namespace zonetool::t9::converter::t7::material
 
 		bool add_texture(target::MaterialDrawMethod& method, const std::string& name, const std::uint32_t slot, const texture_patch& patch, utils::memory::allocator& allocator)
 		{
-			const auto free_register = std::uint16_t{13};
+			auto free_register = std::uint16_t{13};
+			for (const auto& argument : std::span(method.args, method.stableArgCount))
+			{
+				if (argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && argument.location >= free_register)
+				{
+					free_register = static_cast<std::uint16_t>(argument.location + 1);
+				}
+			}
+
 			const auto& source = method.pixelShader->prog.loadDef;
 			const auto program = patch(method, {reinterpret_cast<const std::uint8_t*>(source.program), source.programSize}, free_register);
 			if (!program)
@@ -1021,12 +1029,12 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
-					if (name.contains("micro_tile") && has_base_color(asset))
+					if (name.contains("triple_mix_advanced") && find_texture(asset, TEXTURE_SLOT_ROUGHNESS_DETAIL3))
 					{
-						return add_base_color_techset(name);
+						name = add_third_gloss_techset(name);
 					}
 
-					return name.contains("triple_mix_advanced") && find_texture(asset, TEXTURE_SLOT_ROUGHNESS_DETAIL3) ? add_third_gloss_techset(name) : name;
+					return name.contains("micro_tile") && has_base_color(asset) ? add_base_color_techset(name) : name;
 				}
 			}
 
@@ -1045,9 +1053,9 @@ namespace zonetool::t9::converter::t7::material
 		{
 			const auto hash = get_techset_hash(kind);
 			const auto* base = find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? "lit_decal_normal_gloss_reveal" : find_texture(asset, TEXTURE_SLOT_AO_MAP) ? "lit_decal_normal_ao" : "lit_decal_normal";
-			if (kind == "mc/" && !donors.contains(std::string(kind) + base + hash))
+			if ((kind == "mc/" || kind == "vd/") && !donors.contains(std::string(kind) + base + hash))
 			{
-				load_donor_zones({"mp_waterpark"});
+				load_donor_zones({kind == "mc/" ? "mp_waterpark" : "mp_miniature"});
 			}
 
 			for (const std::string name : {base, "lit_decal_normal"})
@@ -1099,6 +1107,17 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return std::string(kind) + "glass" + get_techset_hash(kind);
+		}
+
+		std::string add_glow_tint_techset(const std::string& donor_name)
+		{
+			return add_patched_techset(donor_name, "_tinted", [](const auto program, const auto&)
+			{
+				const auto cbuffers = get_constant_buffers(program.data(), program.size());
+				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
+				const auto* tint = globals ? globals->find("specColorTint") : nullptr;
+				return tint ? shader_patch::tint_glow(program, tint->offset) : std::nullopt;
+			});
 		}
 
 		std::string get_decal_techset(const std::string_view kind, const std::string& base, const Material* asset)
@@ -1634,7 +1653,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
-			const std::optional<float> hdr_scale, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
+			const effect_sprite* effect, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
 			const auto instance = read_material_instance(asset);
 			const auto layered = (techset_name.contains("micro_tile") && techset_name != layered_glass_techset) || techset_name.contains("/lit_decal_normal"); // the shader applies the tint
@@ -1645,7 +1664,12 @@ namespace zonetool::t9::converter::t7::material
 					return std::vector(turn->begin(), turn->end());
 				}
 
-				return hdr_scale && field.name == "hdrScale" ? std::vector{*hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
+				if (effect && techset_name.contains("_tinted") && field.name == "specColorTint") // free in the sprite shaders, read by tint_glow
+				{
+					return std::vector(effect->glow_tint.begin(), effect->glow_tint.end());
+				}
+
+				return effect && effect->hdr_scale && field.name == "hdrScale" ? std::vector{*effect->hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
 			}, allocator);
 		}
 
@@ -2035,7 +2059,7 @@ namespace zonetool::t9::converter::t7::material
 			converted->techniqueSet = make_reference<target::MaterialTechniqueSet>(get_techset_reference(donor->first), allocator);
 			converted->enemyMaterial = nullptr;
 			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(converted->textureCount);
-			convert_constants(asset, donor->second, donor->first, converted, effect ? effect->hdr_scale : std::nullopt, turn, allocator);
+			convert_constants(asset, donor->second, donor->first, converted, effect, turn, allocator);
 
 			const auto layered = donor->first.find("micro_tile") != std::string::npos;
 			const auto masks_tint = std::any_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
@@ -2363,7 +2387,7 @@ namespace zonetool::t9::converter::t7::material
 		const auto sky_scale = source ? find_constant_value<float>(source, {}, "skyScale") : std::nullopt;
 		if (sky_scale)
 		{
-			convert_constants(source, donor->second, techset, converted, std::nullopt, std::nullopt, allocator);
+			convert_constants(source, donor->second, techset, converted, nullptr, std::nullopt, allocator);
 			ZONETOOL_INFO("map \"%s\": sky scale %g, stock %g", map_name.data(), *sky_scale, find_target_constant(donor->second, techset, "skyScale").value_or(0.0f));
 		}
 		else
@@ -3061,7 +3085,6 @@ namespace zonetool::t9::converter::t7::material
 		const auto* ramp = find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP);
 		settings.has_ramp = color && ramp && find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP);
 		settings.has_packed_glow = color && !settings.has_ramp && find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP) && image::is_hdr(color->image);
-		settings.has_glow = settings.has_ramp || find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP);
 		if (settings.has_ramp || settings.has_packed_glow)
 		{
 			settings.peak = image::get_peak((settings.has_ramp ? ramp : color)->image);
@@ -3118,10 +3141,16 @@ namespace zonetool::t9::converter::t7::material
 			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(*sprite.hdr_scale));
 		}
 
+		const auto has_tint = glows && !is_cloud && std::ranges::max(sprite.glow_tint) - std::ranges::min(sprite.glow_tint) > 0.002f; // clouds take only the alpha of a tint in T9
+		if (has_tint)
+		{
+			name += std::format("_t{:02x}{:02x}{:02x}", std::lround(sprite.glow_tint[0] * 255.0f), std::lround(sprite.glow_tint[1] * 255.0f), std::lround(sprite.glow_tint[2] * 255.0f));
+		}
+
 		const std::string lit = is_line ? "el/effect_lit_blend#3236dcd6" : is_cloud ? "ec/effect_cloud_lit_blend#7503baf8" : "ei/effect_lit_blend#2843f95a";
 		const std::string emissive = is_dusty_laser(asset, sprite) ? "el/effect_lit_scroll_emissive_blend_nocull#3236dcd6" : sprite.shape == effect_shape::tracer ? "el/effect_lit_emissive_blend_nocull#3236dcd6" : is_line ? "el/effect_lit_emissive_blend#3236dcd6"
 			: is_cloud ? "ec/effect_cloud_lit_emissive_blend#7503baf8" : "ei/effect_lit_emissive_blend#2843f95a";
-		return convert(asset, name, glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
+		return convert(asset, name, has_tint ? add_glow_tint_techset(emissive) : glows || !donors.contains(lit) ? emissive : lit, &sprite, glow);
 	}
 
 	std::string dump_effect_decal(const Material* source, const bool deferred) // stock: vd/ in the first slot, vdd/ in the second

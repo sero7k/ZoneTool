@@ -1508,8 +1508,14 @@ namespace zonetool::t9::converter::t7::clipmap
 			const auto first_vertex = static_cast<std::uint32_t>(range.firstVertex);
 			if (range.vertexCount < 4 || first_vertex + range.vertexCount > mesh.brushVertexCount)
 			{
-				const auto place = first_vertex < mesh.brushVertexCount ? to_vec3(mesh.brushVertices[first_vertex]) : vec3{};
-				ZONETOOL_WARNING("clipmap: brush %u has %u corners, contents %08X, the first at (%g %g %g)", i, static_cast<std::uint32_t>(range.vertexCount), contents, place[0], place[1], place[2]);
+				box bounds;
+				for (auto vertex = first_vertex; vertex < std::min(first_vertex + range.vertexCount, mesh.brushVertexCount); vertex++)
+				{
+					bounds.include(to_vec3(mesh.brushVertices[vertex]));
+				}
+
+				ZONETOOL_WARNING("clipmap: brush %u has %u corners and %u planes, contents %08X, (%g %g %g) to (%g %g %g)", i, static_cast<std::uint32_t>(range.vertexCount),
+					mesh.brushes ? mesh.brushes[i].flags >> 26 : 0, contents, bounds.min[0], bounds.min[1], bounds.min[2], bounds.max[0], bounds.max[1], bounds.max[2]);
 				skipped++;
 				continue;
 			}

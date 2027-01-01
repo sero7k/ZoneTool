@@ -6,6 +6,7 @@
 #include <t9/zone/loader.hpp>
 
 #include <game.hpp>
+#include <io/game_files.hpp>
 #include <io/output_cache.hpp>
 #include <utils/flags.hpp>
 #include <utils/string.hpp>
@@ -341,6 +342,11 @@ vkRM "0.000000"
 			for (auto i = 0u; i < written_assets.size(); i++)
 			{
 				written_count += used[i] && written_assets[i].type == type;
+			}
+
+			if (type == zonetool::t7::ASSET_TYPE_XMODELMESH && written_count > 10000) // 65536 vertex and index buffers without a check (0x141CE2CE0), 3 or 4 of each mesh
+			{
+				ZONETOOL_WARNING("zone \"%s\": %u model meshes, BO3 can run out of buffers over 10000", zone_name.data(), written_count);
 			}
 
 			if (written_count > count)
@@ -734,6 +740,11 @@ namespace zonetool::convert::t9_t7
 		{
 			std::vector<std::string> zones{"core_bootstrap", "core_common", "mp_common", "ww_core_bootstrap", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap",
 				"techset_core_common", "1080_core_common", "techset_" + zone_name};
+			if (const auto lines = "en_" + zone_name; game_files::find_zone(lines)) // spoken lines of the map
+			{
+				zones.emplace_back(lines);
+			}
+
 			if (utils::flags::has_flag("voices"))
 			{
 				zones.emplace_back("en_core_common");

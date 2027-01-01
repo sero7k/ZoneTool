@@ -3220,7 +3220,15 @@ namespace zonetool::t9
 		std::uint16_t exposureCompensation[256]; // halves, EV -32..32
 		char __pad3[0x228];
 		float sunCookieIntensity;
-		char __pad4[0x88];
+		char sunCookieName[64];
+		float sunCookieScale;
+		float sunCookieAngle;
+		float sunCookieRotation;
+		float sunCookieOffset[2];
+		float sunCookieScroll[2];
+		std::uint32_t sunCookieIndex; // set at load
+		float sunVolumetricCookieIntensity;
+		char __pad4[0x24];
 		LightingAtmosphere atmosphere;
 		char __pad5[0x20];
 		float unknown724[17];
@@ -4278,7 +4286,7 @@ namespace zonetool::t9
 	{
 		GFX_CLUTTER_PRESET_TURN = 0x1,
 		GFX_CLUTTER_PRESET_ALIGN_UP = 0x2, // to the normal of the ground
-		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4,
+		GFX_CLUTTER_PRESET_ALIGN_FORWARD = 0x4, // down the slope
 		GFX_CLUTTER_PRESET_ALIGN_TURNED = 0x8,
 	};
 
@@ -4555,15 +4563,46 @@ namespace zonetool::t9
 		std::uint32_t start;
 	};
 
-	struct GfxWorldCategoryVolume // weight: planes x fall-offs, smoothstep (0x7FF6E453AEA0)
+	enum GfxWorldVolumeFlags : std::uint32_t // light states 0..3, banks 4..11, categories
 	{
-		std::uint32_t flags; // light states 0..3, banks 4..11, categories
+		GFX_WORLD_VOLUME_BY_VIEW = 0x80000000, // times the cosine between the view and the way to the origin
+	};
+
+	struct GfxWorldVolumeHeader
+	{
+		std::uint32_t flags;
 		float weights[15];
 		std::uint16_t records[15];
 		char __pad0[0x2];
+	};
+
+	struct GfxWorldConeVolume : GfxWorldVolumeHeader // 0x7FF6E453B110
+	{
+		float origin[3];
+		float axis[3];
+		float radiusSquared;
+		float distanceScale;
+		float distanceOffset;
+		float angleScale;
+		float angleOffset;
+	};
+
+	struct GfxWorldSphereVolume : GfxWorldVolumeHeader // 0x7FF6E453B560
+	{
+		float origin[3];
+		float radiusSquared;
+		float distanceScale;
+		float distanceOffset;
+	};
+
+	struct GfxWorldCategoryVolume : GfxWorldVolumeHeader // weight: planes x fall-offs, smoothstep (0x7FF6E453AEA0)
+	{
 		float planes[6][4];
 		float falloffs[6];
 	};
+
+	assert_sizeof(GfxWorldConeVolume, 0x8C);
+	assert_sizeof(GfxWorldSphereVolume, 0x78);
 
 	assert_sizeof(GfxWorldCategoryVolume, 0xD8);
 
@@ -4590,8 +4629,8 @@ namespace zonetool::t9
 		std::uint32_t values5Count;
 		char __pad1[0x4];
 		std::uint16_t* values1;
-		std::uint8_t (*values2)[0x8C];
-		std::uint8_t (*values3)[0x78];
+		GfxWorldConeVolume* coneVolumes; // kind 0, over kind 1
+		GfxWorldSphereVolume* sphereVolumes; // kind 1, over kind 2
 		GfxWorldCategoryVolume* boxVolumes; // kind 2, over kind 3
 		GfxWorldCategoryVolume* outerVolumes; // kind 3
 		std::uint32_t blockCounts[4];
@@ -6942,7 +6981,7 @@ namespace zonetool::t9
 	{
 		XHash preset;
 		XHash localeSlot;
-		XHash variant;
+		XHash envSlot; // wet, snow, mud
 		XModel* model;
 		DestructibleDef* destructibleDef;
 		std::uint64_t tagModelCount;

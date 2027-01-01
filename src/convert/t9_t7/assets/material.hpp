@@ -56,7 +56,6 @@ namespace zonetool::t9::converter::t7::material
 	{
 		bool has_ramp = false;
 		bool has_packed_glow = false;
-		bool has_glow = false; // the T9 tint colours only this part
 		bool is_distortion = false;
 		float peak = 1.0f;
 	};
@@ -76,6 +75,7 @@ namespace zonetool::t9::converter::t7::material
 		effect_shape shape;
 		float peak = 1.0f;
 		bool whole_pictures = false;
+		std::array<float, 3> glow_tint{1.0f, 1.0f, 1.0f};
 	};
 
 	struct color_tint

@@ -918,6 +918,54 @@ namespace zonetool::t9::converter::t7::xmodel
 			target_mesh.triangle_count += other.triangle_count;
 		}
 
+		void repeat_mesh(converted_mesh& mesh, const std::uint32_t copies, utils::memory::allocator& allocator) // one bone for each copy
+		{
+			converted_mesh result{mesh.mesh};
+			add_bones(result.mesh->partBits, copies);
+			for (auto i = 0u; i < mesh.surfaces.size(); i++)
+			{
+				const auto& source = mesh.surfaces[i];
+				const auto vertices = std::span(mesh.vertices).subspan(source.baseVertOffset, source.vertCount);
+				const auto positions = std::span(mesh.positions).subspan(source.baseVertOffset * 3ull, source.vertCount * 3ull);
+				const auto indices = std::span(mesh.indices).subspan(source.baseIndexOffset, source.triCount * 3ull);
+				const auto max_copies = std::max(0xFFFFu / std::max<std::uint32_t>({source.vertCount, source.triCount, 1u}), 1u);
+				for (auto first = 0u; first < copies; first += max_copies)
+				{
+					const auto count = std::min(max_copies, copies - first);
+					auto& surface = result.surfaces.emplace_back(source);
+					surface.flags = static_cast<target::XSurfaceFlags>(target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_STREAMED | target::XSURFACE_FLAG_BLENDED);
+					surface.vertListCount = 0;
+					surface.vertList = nullptr;
+					surface.vertCount = static_cast<std::uint16_t>(source.vertCount * count);
+					surface.triCount = static_cast<std::uint16_t>(source.triCount * count);
+					surface.baseVertOffset = static_cast<std::uint32_t>(result.vertices.size());
+					surface.baseIndexOffset = static_cast<std::uint32_t>(result.indices.size());
+					std::ranges::fill(surface.partBits, 0);
+					for (auto copy = 0u; copy < count; copy++)
+					{
+						const auto bone = first + copy;
+						surface.partBits[bone / 32] |= static_cast<int>(0x80000000u >> bone % 32);
+						XSurfaceWeights weight{};
+						weight.weights[0] = 0xFF;
+						weight.bones[0] = static_cast<std::uint16_t>(bone);
+						result.weights.insert(result.weights.end(), vertices.size(), weight);
+						result.vertices.insert(result.vertices.end(), vertices.begin(), vertices.end());
+						result.positions.insert(result.positions.end(), positions.begin(), positions.end());
+						std::ranges::transform(indices, std::back_inserter(result.indices), [&](const std::uint16_t index) { return static_cast<std::uint16_t>(index + copy * source.vertCount); });
+					}
+
+					result.materials.emplace_back(mesh.materials[i]);
+					result.are_extra.emplace_back(std::uint8_t{});
+					result.surface_areas.emplace_back(mesh.surface_areas[i] * static_cast<float>(count));
+					result.uv_densities.emplace_back(mesh.uv_densities[i]);
+				}
+			}
+
+			result.area = mesh.area * static_cast<float>(copies);
+			result.triangle_count = mesh.triangle_count * copies;
+			mesh = std::move(result);
+		}
+
 		void drop_smallest_surfaces(converted_mesh& mesh) // numSurfs has 8 bits
 		{
 			constexpr auto max_surfaces = 0xFFu;
@@ -1554,7 +1602,8 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	void limit_lods(const std::vector<const XModel*>& models)
 	{
-		const auto max_meshes = std::stoul(utils::flags::get_flag("max_meshes").value_or("10000")); // BO3 holds 65536 vertex and index buffers without a check (0x141CE2CE0), 3 or 4 of each mesh
+		const auto limit = utils::flags::get_flag("max_meshes");
+		const auto max_meshes = limit ? std::stoul(*limit) : std::numeric_limits<unsigned long>::max();
 		const auto count_meshes = [&]
 		{
 			std::size_t count = 0;
@@ -1576,10 +1625,6 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		ZONETOOL_INFO("%zu models: %zu of %zu lods kept, step %g", models.size(), count, total, lod_step);
-		if (count > max_meshes)
-		{
-			ZONETOOL_WARNING("%zu model meshes, BO3 can run out of buffers over %lu", count, max_meshes);
-		}
 	}
 
 	void set_collision_reader(collision_reader reader)
@@ -1649,6 +1694,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
 	}
 
+	bool dump_repeated(const XModel* asset, const std::string& output_name, const std::uint32_t copies, const float cull_scale)
+	{
+		return dump(asset, output_name, {}, nullptr, nullptr, 0, {}, false, sight_view::hip, copies, cull_scale);
+	}
+
 	bool dump_weapon(const XModel* asset, const std::string& output_name, const sight_view view)
 	{
 		return dump(asset, output_name, {}, find_skeleton(asset), nullptr, 0, {}, true, view);
@@ -1660,7 +1710,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const sight_view view)
+		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const sight_view view, const std::uint32_t copies, const float cull_scale)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1685,7 +1735,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		auto* converted = allocator.allocate<target::XModel>();
 		converted->name = allocator.duplicate_string(name);
 
-		const auto bone_count = skeleton ? count_bones(skeleton) : physics ? static_cast<std::uint32_t>(physics->bones.size() + 1) : 1;
+		const auto bone_count = skeleton ? count_bones(skeleton) : physics ? static_cast<std::uint32_t>(physics->bones.size() + 1) : copies;
 		mesh_bounds bounds;
 		std::vector<converted_mesh> meshes;
 		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
@@ -1693,7 +1743,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, view, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, copies > 1 ? 1 : bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, view, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1721,6 +1771,11 @@ namespace zonetool::t9::converter::t7::xmodel
 					append_mesh(meshes[i], *mesh);
 				}
 			}
+		}
+
+		for (auto i = 0u; copies > 1 && i < meshes.size(); i++)
+		{
+			repeat_mesh(meshes[i], copies, allocator);
 		}
 
 		const auto max_resident_size = is_weapon ? 0x1000 : 0xFFFF; // stock size, a static model can trace its drawn mesh
@@ -1774,6 +1829,16 @@ namespace zonetool::t9::converter::t7::xmodel
 		{
 			fill_kept_bones(physics->bones, *converted, allocator);
 		}
+		else if (copies > 1)
+		{
+			std::vector<kept_bone> bones;
+			for (auto i = 1u; i < copies; i++)
+			{
+				bones.push_back({std::format("tag_copy{}", i), nullptr});
+			}
+
+			fill_kept_bones(bones, *converted, allocator);
+		}
 
 		converted->numLods = static_cast<std::uint8_t>(meshes.size());
 		converted->highestShadowLod = target::XMODEL_LOD_0;
@@ -1782,7 +1847,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (auto i = 0; i < 3; i++)
 		{
 			converted->lodAreaScale[i] = 1.0f;
-			converted->lodCullScale[i] = 1.0f;
+			converted->lodCullScale[i] = cull_scale;
 		}
 
 		const auto last_lod = static_cast<target::XModelLod>(meshes.size() - 1);
@@ -1821,7 +1886,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
 		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
-		converted->flags = is_weapon ? 0x4600000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock animated props, stock siege models, stock sky models
+		converted->flags = is_weapon ? 0x4600000 : copies > 1 ? 0x14000000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock posed static models, stock animated props, stock siege models, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],
