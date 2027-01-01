@@ -280,7 +280,7 @@ namespace zonetool::h1::converter::t7::mapents
 		const auto source = read_entities(map.map_ents);
 		auto entities = convert_entities(source, map);
 		order_minimap_corners(entities);
-		const auto spawns = spawns::convert(map.map_ents, source, map.name);
+		const auto spawns = spawns::convert(source, map);
 		entities.insert(entities.end(), spawns.begin(), spawns.end());
 		game_modes::check(entities, map.name);
 

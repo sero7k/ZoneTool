@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "spawns.hpp"
+#include "../clipmap.hpp"
 
 namespace zonetool::h1::converter::t7::mapents::spawns
 {
@@ -129,16 +130,44 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 				}
 			}
 
+			std::string names;
 			for (const auto& [name, count] : unused)
 			{
-				ZONETOOL_INFO("mapents \"%s\": %u \"%s\" points have no class in BO3", map_name.data(), count, name.data());
+				names += std::format(" {} {}", count, name);
 			}
+
+			if (!names.empty())
+			{
+				ZONETOOL_INFO("mapents \"%s\": spawn points without a class in BO3:%s", map_name.data(), names.data());
+			}
+		}
+
+		void check_places(const std::vector<entity>& spawns, const map_source& map)
+		{
+			auto in_solid = 0u;
+			for (const auto& spawn : spawns)
+			{
+				const auto origin = spawn.get_vector("origin");
+				const auto floor = map.clip_map ? clipmap::find_floor(map, origin[0], origin[1], origin[2] + 1.0f, 256.0f) : std::optional(origin[2]);
+				const auto is_free = [&](const float x, const float y)
+				{
+					return !clipmap::is_blocked(map, {origin[0] - x, origin[1] - y, *floor + 40.0f}, {origin[0] + x, origin[1] + y, *floor + 40.0f});
+				};
+
+				if (!floor || (map.clip_map && (!is_free(15.0f, 15.0f) || !is_free(15.0f, -15.0f))))
+				{
+					in_solid++;
+					ZONETOOL_WARNING("mapents \"%s\": \"%s\" at (%s) has %s", map.name.data(), spawn.get("classname").data(), spawn.get("origin").data(), floor ? "a wall in it" : "no floor");
+				}
+			}
+
+			ZONETOOL_INFO("mapents \"%s\": %zu of %zu spawn points stand free", map.name.data(), spawns.size() - in_solid, spawns.size());
 		}
 	}
 
-	std::vector<entity> convert(const MapEnts* asset, const std::vector<entity>& entities, const std::string& map_name)
+	std::vector<entity> convert(const std::vector<entity>& entities, const map_source& map)
 	{
-		const auto points = read_points(asset);
+		const auto points = read_points(map.map_ents);
 		std::vector<entity> spawns;
 		add_team_spawns(spawns, points);
 		add_flag_spawns(spawns, points, entities);
@@ -158,8 +187,9 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 			}
 		}
 
-		log_unused(points, map_name);
-		ZONETOOL_INFO("mapents \"%s\": %zu spawn points from %zu of MWR", map_name.data(), spawns.size(), points.size());
+		log_unused(points, map.name);
+		check_places(spawns, map);
+		ZONETOOL_INFO("mapents \"%s\": %zu spawn points from %zu of MWR", map.name.data(), spawns.size(), points.size());
 		return spawns;
 	}
 }

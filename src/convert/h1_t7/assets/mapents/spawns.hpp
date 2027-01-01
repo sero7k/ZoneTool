@@ -3,5 +3,5 @@
 
 namespace zonetool::h1::converter::t7::mapents::spawns
 {
-	std::vector<entity> convert(const MapEnts* asset, const std::vector<entity>& entities, const std::string& map_name);
+	std::vector<entity> convert(const std::vector<entity>& entities, const map_source& map);
 }

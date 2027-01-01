@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "zone_markers.hpp"
+#include "../clipmap.hpp"
 
 namespace zonetool::h1::converter::t7::mapents::zone_markers
 {
@@ -74,20 +75,21 @@ namespace zonetool::h1::converter::t7::mapents::zone_markers
 			return outline;
 		}
 
-		std::optional<float> find_floor(const entity& center, const std::vector<entity>& entities, const GfxWorld* world) // from MWR's own painted edge
+		std::optional<float> find_marker_height(const map_source& map, const point& place, const point& inward, const float bottom) // none at a wall
 		{
-			for (const auto& paint : entities)
+			if (!map.clip_map)
 			{
-				const auto& model = paint.get("model");
-				const auto index = model.starts_with('*') ? std::strtol(model.data() + 1, nullptr, 10) : 0;
-				if (paint.is("targetname", center.get("target")) && world && index > 0 && index < world->modelCount)
-				{
-					const auto& bounds = world->models[index].bounds;
-					return paint.get_vector("origin")[2] + bounds.midPoint[2] - bounds.halfSize[2];
-				}
+				return bottom;
 			}
 
-			return {};
+			const auto floor = clipmap::find_floor(map, place[0], place[1], bottom + 48.0f, 80.0f);
+			if (!floor || clipmap::is_blocked(map, {place[0] + inward[0] * 24.0f, place[1] + inward[1] * 24.0f, *floor + 40.0f},
+				{place[0] - inward[0] * 24.0f, place[1] - inward[1] * 24.0f, *floor + 40.0f}))
+			{
+				return {};
+			}
+
+			return floor;
 		}
 	}
 
@@ -108,7 +110,7 @@ namespace zonetool::h1::converter::t7::mapents::zone_markers
 
 			for (const auto& hull : hulls)
 			{
-				const auto floor = find_floor(center, entities, map.gfx_world).value_or(origin[2] + hull.bounds.midPoint[2] - hull.bounds.halfSize[2]);
+				const auto bottom = origin[2] + hull.bounds.midPoint[2] - hull.bounds.halfSize[2];
 				const auto outline = get_outline(hull, triggers);
 				for (std::size_t edge = 0; edge < outline.size(); edge++)
 				{
@@ -127,10 +129,16 @@ namespace zonetool::h1::converter::t7::mapents::zone_markers
 							continue;
 						}
 
+						const auto height = find_marker_height(map, {origin[0] + place[0], origin[1] + place[1]}, inward, bottom);
+						if (!height)
+						{
+							continue;
+						}
+
 						const auto yaw = std::atan2(inward[1], inward[0]) * 180.0f / std::numbers::pi_v<float>;
 						markers.push_back({{"classname", "script_struct"}, {"targetname", "visuals_" + center.get("script_index")}, {"script_gameobjectname", "koth"},
-							{"origin", make_text(vector{origin[0] + place[0], origin[1] + place[1], floor})}, {"angles", std::format("0 {} 0", yaw < 0.0f ? yaw + 360.0f : yaw)},
-							{"script_fxid", "zoneEdgeMarker"}});
+							{"origin", make_text(vector{origin[0] + place[0], origin[1] + place[1], *height})}, {"angles", std::format("0 {} 0", yaw < 0.0f ? yaw + 360.0f : yaw)},
+							{"script_fxid", *height > bottom + 24.0f ? "zoneEdgeMarkerWndw" : "zoneEdgeMarker"}});
 					}
 				}
 			}
