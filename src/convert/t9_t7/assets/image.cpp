@@ -1108,12 +1108,12 @@ namespace zonetool::t9::converter::t7::image
 	}
 
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, const float alpha_scale,
-		const float peak, const zonetool::t7::GfxImageSemantic semantic, const bool whole) // TODO: light on a bright albedo ramp
+		const float peak, const zonetool::t7::GfxImageSemantic semantic, const bool whole, const std::uint32_t rows) // TODO: light on a bright albedo ramp
 	{
 		map = resolve(map);
 		albedo = resolve(albedo);
 		emissive = resolve(emissive);
-		const auto key = std::format("{}{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale, peak);
+		const auto key = std::format("{}{}{}{}{}{}{}{}", xhash_name(albedo->name), xhash_name(emissive->name), color[0], color[1], color[2], alpha_scale, peak, rows > 1 ? "first row" : "");
 		const auto name = std::format("{}_r{:08x}", xhash_name(map->name), hash_name(key));
 		if (whole)
 		{
@@ -1157,15 +1157,16 @@ namespace zonetool::t9::converter::t7::image
 		const auto erosion_start = std::max(0.5f - color[2], 0.0f);
 		const auto erosion_end = 1.5f - color[2];
 
+		const auto height = std::max<std::size_t>(map_surface.height / rows, 1);
 		DirectX::ScratchImage baked;
-		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, map_surface.width, map_surface.height, 1, 1)))
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, map_surface.width, height, 1, 1)))
 		{
 			return {};
 		}
 
 		const auto& map_values = get_channel_values(DirectX::IsSRGB(map_surface.format));
 		auto* values = baked.GetPixels();
-		for_each_row(map_surface.height, [&](const std::size_t y)
+		for_each_row(height, [&](const std::size_t y)
 		{
 			for (auto x = 0u; x < map_surface.width; x++)
 			{

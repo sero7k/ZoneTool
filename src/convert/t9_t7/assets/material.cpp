@@ -2028,7 +2028,7 @@ namespace zonetool::t9::converter::t7::material
 			converted->info.layerSortDecal = get_decal_sort(asset);
 			if (effect || techset.contains("/lit_weapon_impact"))
 			{
-				converted->info.textureAtlasRowCount = std::max<std::uint8_t>(asset->textureAtlasRowCount, 1);
+				converted->info.textureAtlasRowCount = effect && effect->shape == effect_shape::tracer ? 1 : std::max<std::uint8_t>(asset->textureAtlasRowCount, 1);
 				converted->info.textureAtlasColumnCount = std::max<std::uint8_t>(asset->textureAtlasColumnCount, 1);
 			}
 
@@ -3083,12 +3083,18 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		const auto rows = sprite.shape == effect_shape::tracer ? std::max<std::uint32_t>(asset->textureAtlasRowCount, 1) : 1u; // BO3 draws all rows at once
+		if (rows > 1 && !settings.has_ramp)
+		{
+			ZONETOOL_WARNING("material \"%s\": a tracer shows %u rows of its picture at once", xhash_name(asset->name).data(), rows);
+		}
+
 		std::string glow;
 		if (settings.has_ramp)
 		{
 			glow = image::dump_ramp(find_texture(asset, TEXTURE_SLOT_COLOR_MAP)->image, find_texture(asset, TEXTURE_SLOT_ALBEDO_RAMP)->image,
 				find_texture(asset, TEXTURE_SLOT_EMISSIVE_RAMP)->image, sprite.color, find_constant_value<float>(asset, {}, "gradientAlphaScale").value_or(1.0f),
-				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures).value_or("");
+				sprite.peak, get_semantic(TEXTURE_SLOT_COLOR_MAP), sprite.whole_pictures, rows).value_or("");
 		}
 		else if (settings.has_packed_glow)
 		{
