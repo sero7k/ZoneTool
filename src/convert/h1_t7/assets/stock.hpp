@@ -10,5 +10,6 @@ namespace zonetool::h1::converter::t7::stock
 	};
 
 	std::optional<shell> find_shell(const std::string& techset_name);
+	const void* find_first(zonetool::t7::XAssetType type, const std::function<bool(const void* header)>& matches); // in the zones of the shells
 	const void* find_asset(zonetool::t7::XAssetType type, const std::string& name); // no references
 }

@@ -13,6 +13,8 @@ namespace zonetool::h1::converter::t7::stock
 		std::unordered_map<std::string, shell> shells;
 		std::set<std::string, std::less<>> loaded;
 
+		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace"};
+
 		void load_zone(const std::string_view name)
 		{
 			if (!loaded.emplace(name).second)
@@ -48,6 +50,24 @@ namespace zonetool::h1::converter::t7::stock
 		}
 	}
 
+	const void* find_first(const target::XAssetType type, const std::function<bool(const void* header)>& matches)
+	{
+		for (const auto* zone_name : shell_zones)
+		{
+			load_zone(zone_name);
+			for (const auto& zone : zones)
+			{
+				const auto found = std::ranges::find_if(zone->assets, [&](const target::loaded_asset& asset) { return asset.type == type && asset.header && matches(asset.header); });
+				if (found != zone->assets.end())
+				{
+					return found->header;
+				}
+			}
+		}
+
+		return nullptr;
+	}
+
 	const void* find_asset(const target::XAssetType type, const std::string& name)
 	{
 		for (const auto* zone_name : {"core_common", "core_patch"})
@@ -71,7 +91,6 @@ namespace zonetool::h1::converter::t7::stock
 
 	std::optional<shell> find_shell(const std::string& techset_name)
 	{
-		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace"};
 		const auto is_complete = [&techset_name]
 		{
 			const auto found = shells.find(techset_name);

@@ -1,8 +1,11 @@
 #include <std_include.hpp>
 #include "comworld/light_shape.hpp"
+#include "fog.hpp"
 #include "image.hpp"
 #include "light_volume.hpp"
 #include "material.hpp"
+#include "reflection_probes.hpp"
+#include "sky.hpp"
 #include "sun.hpp"
 #include "xmodel.hpp"
 
@@ -219,6 +222,12 @@ namespace zonetool::h1::converter::t7::sun
 		const auto center = geometry::scale({world.mins[0] + world.maxs[0], world.mins[1] + world.maxs[1], world.mins[2] + world.maxs[2]}, 0.5f);
 		set_sun(main.sun, source, center);
 
+		const auto fog = fog::read(map.name);
+		if (fog)
+		{
+			fog::build(*fog, world, allocator);
+		}
+
 		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
 		const auto white = sun_volume::make_bc6h_block({1.0f, 1.0f, 1.0f});
 		const std::array<sun_volume::rgb, 3> probe_light{{{0.6484375f, 0.6484375f, 0.640625f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}}; // stock global probe volume
@@ -230,9 +239,13 @@ namespace zonetool::h1::converter::t7::sun
 			{
 				const auto prefix = std::format("volume{}_state{}", v, state);
 				sun_volume::set_state_dummies(volume, state, dummies);
-				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator); // TODO: MWR's probes
+				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator);
 				sun_volume::build_constant_probe_volume(volume.probeVolumes[state], prefix, map.name, probe_light, writer, allocator);
-				sun_volume::build_black_sky(volume.skyboxes[state], std::format("skybox_{}_black_{}", map.name, prefix), writer, allocator); // TODO: MWR's sky
+				if (v || state || !sky::build(map, fog, volume.skyboxes[state], main.sun.settings[0], allocator))
+				{
+					sun_volume::build_black_sky(volume.skyboxes[state], std::format("skybox_{}_black_{}", map.name, prefix), writer, allocator);
+				}
+
 				volume.exposureGrid[state].baseValue = 0.18f;
 			}
 		}
@@ -251,6 +264,7 @@ namespace zonetool::h1::converter::t7::sun
 		{
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);
+			reflection_probes::build(map.gfx_world, *light, map.name, main.reflectionProbes[0], allocator);
 		}
 		else
 		{
