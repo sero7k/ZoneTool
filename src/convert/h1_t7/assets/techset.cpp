@@ -131,6 +131,7 @@ namespace zonetool::h1::converter::t7::techset
 			shader::surface_program surface{{reinterpret_cast<const char*>(definition.program), definition.programSize}};
 			surface.material_buffer = material_buffer;
 			surface.blend = blend;
+			surface.is_ambient = pass.pixelShader->name && std::string_view(pass.pixelShader->name).contains("_amb_");
 			if (pass.customSamplerFlags & CUSTOM_SAMPLER_FLAG_USE_REFLECTION_PROBE)
 			{
 				surface.light_textures.emplace(1, shader::light_texture::probe);

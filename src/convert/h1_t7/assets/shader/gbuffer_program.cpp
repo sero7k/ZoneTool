@@ -612,7 +612,7 @@ namespace zonetool::h1::converter::t7::shader
 			std::optional<std::uint32_t> vertex_light;
 			for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
 			{
-				if (element.name == "TEXCOORD" && element.semantic_index == 7 && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
+				if (element.name == "TEXCOORD" && element.semantic_index == (surface.is_ambient ? 1u : 7u) && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
 				{
 					vertex_light = element.register_;
 				}

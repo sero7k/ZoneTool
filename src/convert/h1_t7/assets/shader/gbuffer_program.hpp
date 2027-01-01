@@ -32,6 +32,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::uint32_t material_buffer;
 		surface_blend blend;
 		std::uint32_t layer_count; // above the first
+		bool is_ambient; // its only light is in TEXCOORD1
 	};
 
 	struct vertex_color
