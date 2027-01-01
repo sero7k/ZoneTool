@@ -497,6 +497,16 @@ namespace zonetool::convert::t9_t7
 			case zonetool::t9::ASSET_TYPE_IMAGE:
 				zone_images.push_back(static_cast<zonetool::t9::GfxImage*>(header));
 				break;
+			case zonetool::t9::ASSET_TYPE_MATERIAL:
+				if (utils::flags::has_flag("test_material"))
+				{
+					zonetool::t9::converter::t7::material::dump(static_cast<zonetool::t9::Material*>(header));
+				}
+				if (utils::flags::has_flag("test_siege"))
+				{
+					zonetool::t9::converter::t7::material::dump_siege(static_cast<zonetool::t9::Material*>(header));
+				}
+				break;
 			case zonetool::t9::ASSET_TYPE_XMODEL:
 				zone_models.push_back(static_cast<zonetool::t9::XModel*>(header));
 				break;
