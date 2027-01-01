@@ -262,14 +262,21 @@ namespace zonetool::h1::converter::t7::effects
 			}
 		}
 
-		target::Material* convert_material(const Material* source, const material::effect_shape shape, utils::memory::allocator& allocator)
+		material::effect_light get_light(const FxElemDef& source, const target::FxElemDef& result) // BO3 has no field for hdrLightingFrac
+		{
+			constexpr auto particle_light = 2.7f; // light of MWR's particles to BO3's, 2.0 in the sun to 3.5 in the shade
+			const auto is_lit = source.elemLitType != FX_ELEM_LIT_TYPE_NONE && source.hdrLightingFrac > 0.0f;
+			return {is_lit ? particle_light * source.hdrLightingFrac : 0.0f, result.hdrScale};
+		}
+
+		target::Material* convert_material(const Material* source, const material::effect_shape shape, const material::effect_light& light, utils::memory::allocator& allocator)
 		{
 			if (source && source->name && source->name[0] == ',')
 			{
 				source = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, source->name + 1));
 			}
 
-			const auto name = source ? material::dump_effect(source, shape) : ""; // TODO: light of the element, hdrLightingFrac has no field in BO3
+			const auto name = source ? material::dump_effect(source, shape, light) : "";
 			if (name.empty())
 			{
 				return nullptr;
@@ -280,7 +287,7 @@ namespace zonetool::h1::converter::t7::effects
 			return result;
 		}
 
-		std::optional<target::FxElemVisuals> convert_visual(const FxElemVisuals& source, const std::uint8_t type, utils::memory::allocator& allocator)
+		std::optional<target::FxElemVisuals> convert_visual(const FxElemVisuals& source, const std::uint8_t type, const material::effect_light& light, utils::memory::allocator& allocator)
 		{
 			target::FxElemVisuals result{};
 			if (type == target::FX_ELEM_TYPE_MODEL)
@@ -300,7 +307,7 @@ namespace zonetool::h1::converter::t7::effects
 			}
 			else
 			{
-				result.material = convert_material(source.material, get_shape(type), allocator);
+				result.material = convert_material(source.material, get_shape(type), light, allocator);
 			}
 
 			return result.anonymous ? std::optional(result) : std::nullopt;
@@ -308,13 +315,14 @@ namespace zonetool::h1::converter::t7::effects
 
 		bool set_marks(const FxElemDef& source, target::FxElemDef& result, utils::memory::allocator& allocator)
 		{
+			const auto light = get_light(source, result);
 			std::vector<target::FxElemMarkVisuals> marks;
 			for (auto i = 0; source.visuals.markArray && i < source.visualCount; i++)
 			{
 				const auto& materials = source.visuals.markArray[i].materials; // on models, on the world, on the world with displacement
 				target::FxElemMarkVisuals mark{};
-				mark.materials[0] = convert_material(materials[0], material::effect_shape::decal, allocator);
-				mark.materials[1] = convert_material(materials[1], material::effect_shape::decal, allocator);
+				mark.materials[0] = convert_material(materials[0], material::effect_shape::decal, light, allocator);
+				mark.materials[1] = convert_material(materials[1], material::effect_shape::decal, light, allocator);
 				if (mark.materials[0] || mark.materials[1])
 				{
 					marks.push_back(mark);
@@ -337,10 +345,11 @@ namespace zonetool::h1::converter::t7::effects
 				return set_marks(elem, result, allocator);
 			}
 
+			const auto light = get_light(elem, result);
 			std::vector<target::FxElemVisuals> visuals;
 			for (const auto& visual : std::span(elem.visualCount > 1 ? elem.visuals.array : &elem.visuals.instance, elem.visualCount))
 			{
-				if (const auto converted = convert_visual(visual, result.elemType, allocator))
+				if (const auto converted = convert_visual(visual, result.elemType, light, allocator))
 				{
 					visuals.push_back(*converted);
 				}

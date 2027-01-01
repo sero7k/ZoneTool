@@ -4,6 +4,8 @@
 
 namespace zonetool::h1::converter::t7::techset
 {
+	constexpr auto fresnel_table_hash = 0xCD7DF742u;
+
 	enum class mesh_kind
 	{
 		model,

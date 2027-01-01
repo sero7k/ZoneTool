@@ -13,7 +13,6 @@ namespace zonetool::h1::converter::t7::techset
 
 		constexpr auto motion_technique = 4u;
 		constexpr auto material_buffer = 3u;
-		constexpr auto fresnel_table_hash = 0xCD7DF742u;
 
 		struct stored_techset
 		{
@@ -217,25 +216,13 @@ namespace zonetool::h1::converter::t7::techset
 			throw std::runtime_error(std::format("the surface reads the slot {} without a material argument", slot));
 		}
 
-		template <typename T>
-		T* make_shader(const T* stock, const std::string& name, const std::string& program, utils::memory::allocator& allocator)
+		std::uint32_t find_sampler_hash(const MaterialPass& pass, const std::uint32_t slot)
 		{
-			auto* shader = allocator.allocate<T>();
-			*shader = *stock;
-			shader->name = allocator.duplicate_string(name);
-			shader->extraDef = nullptr;
-			auto& definition = shader->prog.loadDef;
-			definition.program = allocator.allocate_array<target::byte>(program.size());
-			std::memcpy(definition.program, program.data(), program.size());
-			definition.programSize = static_cast<target::uint>(program.size());
-			definition.microCodeCrc = 0;
-			return shader;
-		}
-
-		template <typename T>
-		std::string get_program(const T* shader)
-		{
-			return {reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize};
+			const auto is_engine_sampler = std::ranges::any_of(get_args(pass), [slot](const MaterialShaderArgument& arg)
+			{
+				return arg.type == MTL_ARG_CODE_SAMPLER && (arg.shader & MTL_SHADER_STAGE_PIXEL) && arg.dest == slot;
+			});
+			return find_name_hash(pass, is_engine_sampler ? MTL_ARG_MATERIAL_TEXTURE : MTL_ARG_MATERIAL_SAMPLER, slot);
 		}
 
 		void set_args(target::MaterialDrawMethod& method, const MaterialPass& pass, const shader::gbuffer_program& program, converted_techset& result, utils::memory::allocator& allocator)
@@ -267,7 +254,7 @@ namespace zonetool::h1::converter::t7::techset
 			{
 				if (!program.sampler_slots || program.sampler_slots->contains(slot))
 				{
-					add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_name_hash(pass, MTL_ARG_MATERIAL_SAMPLER, program.sampler_slots ? program.sampler_slots->at(slot) : slot));
+					add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_sampler_hash(pass, program.sampler_slots ? program.sampler_slots->at(slot) : slot));
 				}
 			}
 
@@ -388,10 +375,10 @@ namespace zonetool::h1::converter::t7::techset
 						continue;
 					}
 
-					const auto vertex = shader::add_vertex_color(get_program(method.vertexShader), vertex_layers);
-					const auto pixel = is_forward ? shader::make_forward_program(surface, get_program(method.pixelShader), vertex, get_stock_slots(method)) : shader::make_gbuffer_program(surface, get_program(method.pixelShader), vertex);
-					method.vertexShader = make_shader(method.vertexShader, std::format("{}_{}_{}_vs", name, i, k), vertex.program, allocator);
-					method.pixelShader = make_shader(method.pixelShader, std::format("{}_{}_{}_ps", name, i, k), pixel.program, allocator);
+					const auto vertex = shader::add_vertex_color(stock::get_program(method.vertexShader), vertex_layers);
+					const auto pixel = is_forward ? shader::make_forward_program(surface, stock::get_program(method.pixelShader), vertex, get_stock_slots(method)) : shader::make_gbuffer_program(surface, stock::get_program(method.pixelShader), vertex);
+					method.vertexShader = stock::make_shader(method.vertexShader, std::format("{}_{}_{}_vs", name, i, k), vertex.program, allocator);
+					method.pixelShader = stock::make_shader(method.pixelShader, std::format("{}_{}_{}_ps", name, i, k), pixel.program, allocator);
 					set_args(method, pass, pixel, result, allocator);
 					if (const auto rows = pixel.usage.rows.find(0); rows != pixel.usage.rows.end())
 					{

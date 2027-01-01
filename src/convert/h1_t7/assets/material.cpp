@@ -2,6 +2,7 @@
 #include "image.hpp"
 #include "layer_data.hpp"
 #include "material.hpp"
+#include "sprite.hpp"
 #include "surface_flags.hpp"
 #include "techset.hpp"
 
@@ -71,7 +72,8 @@ namespace zonetool::h1::converter::t7::material
 
 			for (const auto& texture : std::span(asset->textureTable, asset->textureCount))
 			{
-				const auto clamp = (texture.samplerState & SAMPLER_CLAMP_U ? sampler_clamp_u : 0u) | (texture.samplerState & SAMPLER_CLAMP_V ? sampler_clamp_v : 0u);
+				const auto is_table = texture.nameHash == techset::fresnel_table_hash;
+				const auto clamp = (is_table || texture.samplerState & SAMPLER_CLAMP_U ? sampler_clamp_u : 0u) | (is_table || texture.samplerState & SAMPLER_CLAMP_V ? sampler_clamp_v : 0u);
 				const auto filter = texture.samplerState & (SAMPLER_FILTER_MASK | SAMPLER_MIPMAP_MASK); // the same bits in both games
 				samplers[texture.nameHash] = {texture.nameHash, static_cast<target::GfxSamplerState>(filter | clamp)};
 				if (!techset.textures.contains(texture.nameHash))
@@ -277,9 +279,18 @@ namespace zonetool::h1::converter::t7::material
 		return dump(asset, mesh_kind::world);
 	}
 
-	std::string dump_effect(const Material*, const effect_shape) // TODO
+	std::string dump_effect(const Material* asset, const effect_shape shape, const effect_light& light)
 	{
-		return {};
+		asset = resolve(asset);
+		try
+		{
+			return sprite::dump(asset, shape, light);
+		}
+		catch (const std::exception& e)
+		{
+			ZONETOOL_WARNING("effect material \"%s\" is not converted: %s", asset->name, e.what());
+			return {};
+		}
 	}
 
 	void dump_compass(const std::string& name, const std::string&, const std::string&) // TODO
