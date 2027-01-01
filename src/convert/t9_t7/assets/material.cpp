@@ -1213,6 +1213,14 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		bool has_detail_normal(const Material* asset)
+		{
+			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
+			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
+			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1256,6 +1264,11 @@ namespace zonetool::t9::converter::t7::material
 				else if (!backlit && is_cut_by_reveal(asset))
 				{
 					bases.emplace_back("lit_alphatest_reveal");
+				}
+				else if (!backlit && has_detail_normal(asset))
+				{
+					load_donor_zones({kind == "wc/" ? "mp_crucible" : kind == "mc/" ? "mp_sector" : "mp_shrine"});
+					bases.emplace_back("lit_detail_alphatest");
 				}
 
 				bases.emplace_back("lit_alphatest");
@@ -1399,14 +1412,6 @@ namespace zonetool::t9::converter::t7::material
 			return donors.contains(std::string(layered_glass_techset));
 		}
 
-		bool has_detail_normal(const Material* asset)
-		{
-			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
-			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
-			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
-			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
-		}
-
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto instance = read_material_instance(asset);
@@ -1447,9 +1452,22 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		std::string find_detail_decal_techset(const std::string_view kind, const std::string& base, const Material* asset) // with the same maps
+		{
+			const auto has_detail = base.starts_with("lit_decal") && has_detail_normal(asset);
+			if (has_detail)
+			{
+				load_donor_zones({"mp_city", "mp_crucible", "mp_waterpark"});
+			}
+
+			const auto name = find_donor_techset(kind, base, asset);
+			const auto detailed = name.empty() ? name : std::string(kind) + "lit_detail_decal" + name.substr(kind.size() + std::string_view("lit_decal").size());
+			return has_detail && donors.contains(detailed) ? detailed : name;
+		}
+
 		std::string get_decal_techset(const std::string_view kind, const std::string& base, const Material* asset)
 		{
-			const auto name = find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? base + "_reveal" : base, asset);
+			const auto name = find_detail_decal_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? base + "_reveal" : base, asset);
 			if (name.empty() || !find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) || !fades_reveal_decal(resolve_techset(asset)))
 			{
 				return name;
@@ -3826,7 +3844,7 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
-		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
+		const auto converted = convert(asset, name, overlay ? get_decal_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
 		terrain_layers.erase(asset);
 		terrain_tints.erase(asset);
 		ground_blends.erase(asset);
