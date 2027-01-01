@@ -36,6 +36,16 @@ namespace zonetool::h1::converter::t7::shader
 	{
 		std::string program;
 		std::uint32_t output; // register with the color of the vertex
+		std::map<std::pair<std::string, std::uint32_t>, std::uint32_t> layer_outputs; // input of the MWR shader, register
+	};
+
+	struct vertex_layers
+	{
+		std::uint32_t uv_count;
+		std::uint32_t turn_count;
+		bool has_weights;
+		std::uint32_t texel_count;
+		std::uint32_t picture_width;
 	};
 
 	struct gbuffer_program
@@ -46,7 +56,9 @@ namespace zonetool::h1::converter::t7::shader
 	};
 
 	constexpr auto vertex_color_semantic = 8u;
+	constexpr auto layer_semantic = 20u; // and up
+	constexpr auto layer_picture_slot = 8u;
 
-	vertex_color add_vertex_color(const std::string& program);
+	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers = {});
 	gbuffer_program make_gbuffer_program(const surface_program& surface, const std::string& stock_program, const vertex_color& vertex);
 }

@@ -216,9 +216,15 @@ namespace zonetool::h1::converter::t7::shader
 			return find_output_element(vertex, name, index).register_;
 		}
 
-		void write_input(assembler& a, const dxbc::signature_element& element, const std::uint32_t to, const surface_inputs& inputs)
+		void write_input(assembler& a, const dxbc::signature_element& element, const std::uint32_t to, const surface_inputs& inputs, const vertex_color& vertex)
 		{
 			const auto value = asm_::r(to);
+			if (const auto layer = vertex.layer_outputs.find({element.name, element.semantic_index}); layer != vertex.layer_outputs.end())
+			{
+				a.mov(value.xyzw(), asm_::v(layer->second).xyzw());
+				return;
+			}
+
 			const auto is_texcoord = element.name == "TEXCOORD";
 			const auto uv = asm_::v(inputs.uv);
 			const auto is_first = inputs.uv_component == 0;
@@ -434,7 +440,97 @@ namespace zonetool::h1::converter::t7::shader
 		}
 	}
 
-	vertex_color add_vertex_color(const std::string& program)
+	namespace
+	{
+		void add_layers(shader_object& vertex, const vertex_layers& layers, const std::uint32_t first_output, vertex_color& result) // rows of the layer picture, MWR's vertex shader passes them on
+		{
+			auto& instructions = vertex.get_instructions();
+			const auto uv_input = dxbc::find_input(vertex, "TEXCOORD", 0);
+			const auto temps = dxbc::add_temps(instructions, 4 + layers.texel_count);
+			const auto uv = temps, address = temps + 1, value = temps + 2, raw = temps + 4;
+			dxbc::replace_input(instructions, uv_input, uv);
+
+			auto next = first_output;
+			const auto word_literal = [](const std::uint32_t word) { return dxbc::uint_literals(word, word, word, word); };
+			const auto code = dxbc::assemble([&](assembler& a)
+			{
+				const auto place = asm_::r(address);
+				a.ftou(place.w(), asm_::v(uv_input).x());
+				a.imad(place.w(), place.w(), word_literal(layers.texel_count), word_literal(0));
+				for (auto i = 0u; i < layers.texel_count; i++)
+				{
+					a.iadd(place.z(), place.w(), word_literal(i));
+					a.and_(place.x(), place.z(), word_literal(layers.picture_width - 1));
+					a.ushr(place.y(), place.z(), word_literal(static_cast<std::uint32_t>(std::countr_zero(layers.picture_width))));
+					a.mov(place.z(), asm_::l(0.0f));
+					a.ld_indexable(asm_::r(raw + i).xyzw(), place.select("xyzz"), asm_::t(layer_picture_slot).xyzw());
+				}
+
+				const auto word = [&](const std::uint32_t index)
+				{
+					constexpr const char* names[]{"x", "y", "z", "w"};
+					return asm_::r(raw + index / 4).select(names[index % 4]);
+				};
+				a.mov(asm_::r(uv).xyzw(), asm_::r(raw).select("xyxy"));
+
+				const auto write = [&](const std::string& name, const std::uint32_t index)
+				{
+					a.mov(asm_::o(next).xyzw(), asm_::r(value).xyzw());
+					result.layer_outputs.emplace(std::pair(name, index), next++);
+				};
+				constexpr std::uint32_t uv_inputs[]{6, 7, 13};
+				for (auto i = 0u; i < layers.uv_count; i += 2)
+				{
+					a.mov(asm_::r(value).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+					a.mov(asm_::r(value).x(), word(2 + i * 2));
+					a.mov(asm_::r(value).y(), word(3 + i * 2));
+					if (i + 1 < layers.uv_count)
+					{
+						a.mov(asm_::r(value).z(), word(4 + i * 2));
+						a.mov(asm_::r(value).w(), word(5 + i * 2));
+					}
+
+					write("TEXCOORD", uv_inputs[i / 2]);
+				}
+
+				const auto unpack = [&](const std::uint32_t index)
+				{
+					a.mov(asm_::r(value + 1).xyzw(), word(index));
+					a.ubfe(asm_::r(value).xyzw(), dxbc::uint_literals(8, 8, 8, 8), dxbc::uint_literals(0, 8, 16, 24), asm_::r(value + 1).xyzw());
+					a.utof(asm_::r(value).xyzw(), asm_::r(value).xyzw());
+					a.mul(asm_::r(value).xyzw(), asm_::r(value).xyzw(), asm_::l(1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f));
+				};
+				constexpr std::pair<const char*, std::uint32_t> turn_inputs[]{{"COLOR", 1}, {"TEXCOORD", 8}, {"TEXCOORD", 15}, {"TEXCOORD", 16}};
+				const auto first_turn = 2 + layers.uv_count * 2;
+				for (auto i = 0u; i < layers.turn_count; i++)
+				{
+					unpack(first_turn + i);
+					a.mad(asm_::r(value).xyzw(), asm_::r(value).xyzw(), asm_::l(2.00787f, 2.00787f, 2.00787f, 2.00787f), asm_::l(-1.0f, -1.0f, -1.0f, -1.0f));
+					write(turn_inputs[i].first, turn_inputs[i].second);
+				}
+
+				if (layers.has_weights)
+				{
+					unpack(first_turn + layers.turn_count);
+					write("TEXCOORD", 12);
+				}
+			});
+			dxbc::insert_prologue(instructions, code);
+			for (auto output = first_output; output < next; output++)
+			{
+				vertex.add_output("TEXCOORD", layer_semantic + output - first_output, "xyzw", output, alys::shader::NONE, alys::shader::format_float, "");
+				dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_output(asm_::o(output).xyzw()); }));
+			}
+
+			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a)
+			{
+				a.dcl_resource(asm_::t(layer_picture_slot), asm_::texture2d, dxbc::uint4_type);
+				a.dcl_input(asm_::v(uv_input).xy()); // replace_input takes it away
+			}));
+		}
+	}
+
+	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers)
 	{
 		auto vertex = shader_object::parse(program);
 		auto& instructions = vertex.get_instructions();
@@ -461,7 +557,14 @@ namespace zonetool::h1::converter::t7::shader
 		vertex.add_output("TEXCOORD", vertex_color_semantic, "xyzw", next, alys::shader::NONE, alys::shader::format_float, "");
 		dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_output(asm_::o(next).xyzw()); }));
 		dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.mov(asm_::o(next).xyzw(), asm_::v(input).xyzw()); }));
-		return {vertex.serialize(), next};
+		vertex_color result{{}, next, {}};
+		if (layers)
+		{
+			add_layers(vertex, *layers, next + 1, result);
+		}
+
+		result.program = vertex.serialize();
+		return result;
 	}
 
 	gbuffer_program make_gbuffer_program(const surface_program& surface, const std::string& stock_program, const vertex_color& vertex_program)
@@ -489,16 +592,22 @@ namespace zonetool::h1::converter::t7::shader
 		std::erase_if(signature, [&](const auto& element) { return element.name == "SV_IsFrontFace"; });
 		std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV; });
 		pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
+		const auto face = color + 1 + static_cast<std::uint32_t>(vertex_program.layer_outputs.size());
+		for (const auto output : vertex_program.layer_outputs | std::views::values)
+		{
+			pixel.add_input("TEXCOORD", layer_semantic + output - color - 1, "xyzw", output, alys::shader::NONE, alys::shader::format_float, "xyzw");
+		}
+
 		const auto reads_face = dxbc::has_signature_element(source, alys::shader::chunk_isgn, "SV_IsFrontFace", 0);
 		if (reads_face)
 		{
-			pixel.add_input("SV_IsFrontFace", 0, "x", color + 1, alys::shader::FFACE, alys::shader::format_uint, "x");
-			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_input_ps_sgv(asm_::v(color + 1).x(), asm_::custom(asm_::is_front_face), asm_::constant); }));
+			pixel.add_input("SV_IsFrontFace", 0, "x", face, alys::shader::FFACE, alys::shader::format_uint, "x");
+			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_input_ps_sgv(asm_::v(face).x(), asm_::custom(asm_::is_front_face), asm_::constant); }));
 		}
 
 		const auto base = dxbc::add_temps(instructions, 0);
 		const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
-		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, color + 1};
+		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, face};
 		const auto scratch = base + 2;
 		const auto values = base + 6;
 		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
@@ -519,7 +628,17 @@ namespace zonetool::h1::converter::t7::shader
 			{
 				if (element.rw_mask)
 				{
-					write_input(a, element, input_base + element.register_, inputs);
+					write_input(a, element, scratch, inputs, vertex_program);
+					const auto first = std::countr_zero(static_cast<std::uint32_t>(element.mask)); // two inputs can share a register
+					operand_t place = asm_::r(input_base + element.register_).xyzw().mask();
+					operand_t value = asm_::r(scratch).xyzw().swz();
+					place.components.mask = static_cast<std::uint8_t>(element.mask);
+					for (auto i = 0; i < 4; i++)
+					{
+						value.components.names[i] = static_cast<decltype(+value.components.names[i])>(std::max(i - first, 0));
+					}
+
+					a.mov(place, value);
 				}
 			}
 		});

@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "image.hpp"
+#include "layer_data.hpp"
 #include "material.hpp"
 #include "surface_flags.hpp"
 #include "techset.hpp"
@@ -95,6 +96,12 @@ namespace zonetool::h1::converter::t7::material
 					ZONETOOL_WARNING("material \"%s\" has no image for slot %08X", asset->name, name_hash);
 					textures.emplace(name_hash, make_texture(get_default_image(asset, name_hash), name_hash, shell, allocator));
 				}
+			}
+
+			if (techset.layers)
+			{
+				const auto name_hash = image::hash_name(layer_data::picture_slot);
+				textures.emplace(name_hash, make_texture(layer_data::get_image_name(), name_hash, shell, allocator));
 			}
 
 			converted->textureCount = static_cast<target::byte>(textures.size());

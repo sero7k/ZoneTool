@@ -69,6 +69,7 @@ namespace zonetool::convert::h1_t7
 		{
 			const auto light_count = target::comworld::dump(map);
 			target::gfxworld::dump(map, light_count);
+			target::layer_data::dump();
 			target::clipmap::dump(map);
 			target::mapents::dump(map);
 			target::grading::dump(map);

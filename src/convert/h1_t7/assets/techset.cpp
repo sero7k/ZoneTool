@@ -1,4 +1,6 @@
 #include <std_include.hpp>
+#include "image.hpp"
+#include "layer_data.hpp"
 #include "techset.hpp"
 #include "shader/gbuffer_program.hpp"
 
@@ -223,6 +225,11 @@ namespace zonetool::h1::converter::t7::techset
 				add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_name_hash(pass, MTL_ARG_MATERIAL_SAMPLER, slot));
 			}
 
+			if (result.layers)
+			{
+				add(target::MTL_ARG_MATERIAL_VERTEX_TEXTURE, shader::layer_picture_slot, image::hash_name(layer_data::picture_slot));
+			}
+
 			for (const auto& arg : std::span(method.args, method.stableArgCount))
 			{
 				if (arg.type < target::MTL_ARG_CODE_VERTEX_CONST)
@@ -246,7 +253,7 @@ namespace zonetool::h1::converter::t7::techset
 			std::ranges::copy(args, method.args);
 		}
 
-		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const shader::surface_blend blend, const std::string& name)
+		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const shader::surface_blend blend, const std::optional<layer_data::layout>& layers, const std::string& name)
 		{
 			const auto* technique = material->techniqueSet->techniques[get_technique(material)];
 			if (!technique || technique->hdr.passCount != 1 || !technique->passArray[0].pixelShader || !technique->passArray[0].pixelShader->prog.loadDef.program)
@@ -256,9 +263,11 @@ namespace zonetool::h1::converter::t7::techset
 
 			const auto& pass = technique->passArray[0];
 			const auto surface = read_surface(material, pass, blend);
+			const auto vertex_layers = layers ? std::optional(shader::vertex_layers{layers->uv_count, layers->turn_count, layers->has_weights, layers->get_texel_count(), layer_data::picture_width}) : std::nullopt;
 			auto& allocator = stored.allocator;
 			converted_techset result{name, shell};
 			result.technique = get_technique(material);
+			result.layers = layers.has_value();
 			stored.techset = *shell.techset;
 			stored.techset.name = allocator.duplicate_string(name);
 			for (auto i = 0u; i < std::size(stored.techset.techniques); i++)
@@ -300,7 +309,7 @@ namespace zonetool::h1::converter::t7::techset
 						continue;
 					}
 
-					const auto vertex = shader::add_vertex_color(get_program(method.vertexShader));
+					const auto vertex = shader::add_vertex_color(get_program(method.vertexShader), vertex_layers);
 					const auto pixel = shader::make_gbuffer_program(surface, get_program(method.pixelShader), vertex);
 					method.vertexShader = make_shader(method.vertexShader, std::format("{}_{}_{}_vs", name, i, k), vertex.program, allocator);
 					method.pixelShader = make_shader(method.pixelShader, std::format("{}_{}_{}_ps", name, i, k), pixel.program, allocator);
@@ -365,7 +374,13 @@ namespace zonetool::h1::converter::t7::techset
 					throw std::runtime_error(std::format("no BO3 techset {}", shell_name));
 				}
 
-				convert(entry->second, material, *shell, blend, name);
+				const auto layers = kind == mesh_kind::world ? layer_data::get_layout(material) : std::nullopt;
+				if (layers && tested)
+				{
+					throw std::runtime_error("layers with an alpha test, the depth pass has no uv");
+				}
+
+				convert(entry->second, material, *shell, blend, layers, name);
 			}
 			catch (const std::exception& e)
 			{

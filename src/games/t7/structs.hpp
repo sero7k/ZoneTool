@@ -905,6 +905,7 @@ namespace zonetool::t7
 
 	enum MaterialShaderArgumentType : std::uint16_t
 	{
+		MTL_ARG_MATERIAL_VERTEX_TEXTURE = 0x200,
 		MTL_ARG_MATERIAL_PIXEL_TEXTURE = 0x201,
 		MTL_ARG_MATERIAL_PIXEL_SAMPLER = 0x301,
 		MTL_ARG_CODE_VERTEX_CONST = 0x400,
