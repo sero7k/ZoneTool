@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "clipmap.hpp"
 #include "gfxworld.hpp"
+#include "layer_data.hpp"
 #include "material.hpp"
 #include "target_world.hpp"
 #include "xmodel.hpp"
@@ -69,34 +70,41 @@ namespace zonetool::h1::converter::t7::gfxworld
 			return !material->techniqueSet || std::string_view(material->techniqueSet->name).contains("_t0");
 		}
 
+		struct vertex_group // the vertices of one range that one material uses
+		{
+			std::uint32_t first_vertex;
+			std::vector<std::uint16_t> new_index; // plus one, 0 is not used
+			std::uint32_t vertex_count;
+		};
+
 		class surface_converter
 		{
 		public:
 			surface_converter(const GfxWorld* source, utils::memory::allocator& allocator) : source_(source), allocator_(allocator)
 			{
+				for (auto i = 0u; i < source->surfaceCount; i++)
+				{
+					if (this->is_valid(i))
+					{
+						this->add_used_indices(i);
+					}
+				}
 			}
 
 			std::optional<target::GfxSurface> convert(const std::uint32_t index, const world_list list)
 			{
-				const auto& draw = this->source_->draw;
+				if (!this->is_valid(index))
+				{
+					return {};
+				}
+
 				const auto& surface = this->source_->dpvs.surfaces[index];
-				const auto& tris = surface.tris;
-				if (!tris.triCount || tris.baseIndex + tris.triCount * 3u > draw.indexCount)
-				{
-					return {};
-				}
-
-				const std::span indices(draw.indices + tris.baseIndex, tris.triCount * 3u);
-				const auto vertex_count = *std::ranges::max_element(indices) + 1u;
-				if (tris.firstVertex + vertex_count > draw.vertexCount || vertex_count > 0xFFFF)
-				{
-					return {};
-				}
-
+				const auto indices = this->get_indices(index);
+				const auto& group = this->get_group(index);
 				geometry::box bounds;
 				auto world_area = 0.0;
 				auto uv_area = 0.0;
-				const auto* vertices = draw.vd.vertices + tris.firstVertex;
+				const auto* vertices = this->source_->draw.vd.vertices + surface.tris.firstVertex;
 				for (auto i = 0u; i < indices.size(); i += 3)
 				{
 					std::array<vec3, 3> positions;
@@ -114,13 +122,14 @@ namespace zonetool::h1::converter::t7::gfxworld
 				}
 
 				target::GfxSurface converted{};
-				converted.tris.vertexDataOffset0 = static_cast<int>(tris.firstVertex * sizeof(vec3));
-				converted.tris.vertexDataOffset1 = static_cast<int>(tris.firstVertex * sizeof(world_vertex));
-				converted.tris.firstVertex = static_cast<int>(tris.firstVertex);
-				converted.tris.vertexCount = static_cast<std::uint16_t>(vertex_count);
-				converted.tris.triCount = tris.triCount;
-				converted.tris.baseIndex = static_cast<int>(tris.baseIndex);
+				converted.tris.vertexDataOffset0 = static_cast<int>(group.first_vertex * sizeof(vec3));
+				converted.tris.vertexDataOffset1 = static_cast<int>(group.first_vertex * sizeof(world_vertex));
+				converted.tris.firstVertex = static_cast<int>(group.first_vertex);
+				converted.tris.vertexCount = static_cast<std::uint16_t>(group.vertex_count);
+				converted.tris.triCount = surface.tris.triCount;
+				converted.tris.baseIndex = static_cast<int>(this->indices_.size());
 				converted.tris.himipRadiusInvSq = world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f;
+				std::ranges::transform(indices, std::back_inserter(this->indices_), [&](const std::uint16_t vertex) { return static_cast<std::uint16_t>(group.new_index[vertex] - 1); });
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					converted.tris.mins[axis] = converted.bounds[0][axis] = bounds.min[axis];
@@ -138,10 +147,107 @@ namespace zonetool::h1::converter::t7::gfxworld
 				return converted;
 			}
 
+			void write(target::GfxWorldDraw& draw)
+			{
+				draw.vertexCount = static_cast<std::uint32_t>(this->positions_.size());
+				draw.vertexDataSize0 = static_cast<std::uint32_t>(this->positions_.size() * sizeof(vec3));
+				draw.vd0.data = reinterpret_cast<target::byte*>(geometry::copy_array(this->positions_, this->allocator_));
+				draw.vertexDataSize1 = static_cast<std::uint32_t>(this->vertices_.size() * sizeof(world_vertex));
+				draw.vd1.data = reinterpret_cast<target::byte*>(geometry::copy_array(this->vertices_, this->allocator_));
+				draw.indexCount = static_cast<int>(this->indices_.size());
+				draw.indices = geometry::copy_array(this->indices_, this->allocator_);
+			}
+
 		private:
+			using group_key = std::tuple<std::uint32_t, std::uint32_t, const Material*>; // first vertex, layer data, material
+
 			const GfxWorld* source_;
 			utils::memory::allocator& allocator_;
 			std::unordered_map<const Material*, target::Material*> materials_;
+			std::map<group_key, std::set<std::uint16_t>> used_indices_;
+			std::map<group_key, vertex_group> groups_;
+			std::vector<vec3> positions_;
+			std::vector<world_vertex> vertices_;
+			std::vector<std::uint16_t> indices_;
+
+			group_key get_key(const std::uint32_t index) const
+			{
+				const auto& surface = this->source_->dpvs.surfaces[index];
+				return {surface.tris.firstVertex, surface.tris.vertexLayerData, surface.material};
+			}
+
+			std::span<const std::uint16_t> get_indices(const std::uint32_t index) const
+			{
+				const auto& tris = this->source_->dpvs.surfaces[index].tris;
+				return {this->source_->draw.indices + tris.baseIndex, tris.triCount * 3u};
+			}
+
+			bool is_valid(const std::uint32_t index) const
+			{
+				const auto& draw = this->source_->draw;
+				const auto& surface = this->source_->dpvs.surfaces[index];
+				return surface.material && surface.tris.triCount && surface.tris.baseIndex + surface.tris.triCount * 3u <= draw.indexCount
+					&& surface.tris.firstVertex + *std::ranges::max_element(this->get_indices(index)) < draw.vertexCount;
+			}
+
+			void add_used_indices(const std::uint32_t index)
+			{
+				const auto indices = this->get_indices(index);
+				this->used_indices_[this->get_key(index)].insert(indices.begin(), indices.end());
+			}
+
+			std::optional<std::uint32_t> add_layer_data(const group_key& key, const std::set<std::uint16_t>& used) const // number of the first vertex in the layer picture
+			{
+				const auto& [first_vertex, layer_offset, material] = key;
+				const auto& draw = this->source_->draw;
+				const auto stride = layer_data::get_stride(material);
+				if (!stride || layer_offset + (*used.rbegin() + 1ull) * stride > draw.vertexLayerDataSize)
+				{
+					return {};
+				}
+
+				std::vector<std::uint8_t> bytes;
+				std::vector<std::array<float, 2>> uvs;
+				for (const auto vertex : used)
+				{
+					const auto* data = draw.vld.data + layer_offset + vertex * static_cast<std::size_t>(stride);
+					const auto& uv = draw.vd.vertices[first_vertex + vertex].texCoord;
+					bytes.insert(bytes.end(), data, data + stride);
+					uvs.push_back({uv[0], uv[1]});
+				}
+
+				return layer_data::add(material, bytes, uvs);
+			}
+
+			const vertex_group& get_group(const std::uint32_t index)
+			{
+				const auto key = this->get_key(index);
+				const auto [entry, added] = this->groups_.try_emplace(key);
+				auto& group = entry->second;
+				if (!added)
+				{
+					return group;
+				}
+
+				const auto& used = this->used_indices_.at(key);
+				const auto first_layer_vertex = this->add_layer_data(key, used);
+				group.first_vertex = static_cast<std::uint32_t>(this->positions_.size());
+				group.new_index.resize(*used.rbegin() + 1ull);
+				for (const auto vertex : used)
+				{
+					const auto& source = this->source_->draw.vd.vertices[std::get<0>(key) + vertex];
+					auto& converted = this->vertices_.emplace_back();
+					converted.color = source.color.packed;
+					converted.tex_coord[0] = first_layer_vertex ? static_cast<float>(*first_layer_vertex + group.vertex_count) : source.texCoord[0];
+					converted.tex_coord[1] = first_layer_vertex ? 0.0f : source.texCoord[1];
+					converted.normal = geometry::convert_normal(source.normal);
+					converted.tangent = geometry::convert_tangent(source.tangent, source.binormalSign);
+					this->positions_.push_back(geometry::to_vec3(source.xyz));
+					group.new_index[vertex] = static_cast<std::uint16_t>(++group.vertex_count);
+				}
+
+				return group;
+			}
 
 			target::Material* get_material(const Material* source)
 			{
@@ -265,27 +371,6 @@ namespace zonetool::h1::converter::t7::gfxworld
 			ZONETOOL_INFO("gfxworld: %zu of %u static models of %zu xmodels", geometry.static_models.size(), source->dpvs.smodelCount, models.size());
 		}
 
-		void build_draw(const GfxWorldDraw& source, target::GfxWorldDraw& draw, utils::memory::allocator& allocator)
-		{
-			auto* positions = allocator.allocate_array<vec3>(source.vertexCount);
-			auto* vertices = allocator.allocate_array<world_vertex>(source.vertexCount);
-			for (auto i = 0u; i < source.vertexCount; i++)
-			{
-				const auto& vertex = source.vd.vertices[i];
-				positions[i] = geometry::to_vec3(vertex.xyz);
-				vertices[i] = {vertex.color.packed, {vertex.texCoord[0], vertex.texCoord[1]}, geometry::convert_normal(vertex.normal), geometry::convert_tangent(vertex.tangent, vertex.binormalSign)};
-			}
-
-			draw.vertexCount = source.vertexCount;
-			draw.vertexDataSize0 = static_cast<std::uint32_t>(source.vertexCount * sizeof(vec3));
-			draw.vd0.data = reinterpret_cast<target::byte*>(positions);
-			draw.vertexDataSize1 = static_cast<std::uint32_t>(source.vertexCount * sizeof(world_vertex));
-			draw.vd1.data = reinterpret_cast<target::byte*>(vertices);
-			draw.indexCount = static_cast<int>(source.indexCount);
-			draw.indices = allocator.allocate_array<target::r_index_t>(source.indexCount);
-			std::copy_n(source.indices, source.indexCount, draw.indices);
-		}
-
 		geometry::box get_view_volume(const GfxWorld* source) // the cells of the play area, MWR has one more for the vista
 		{
 			std::vector<geometry::box> cells;
@@ -321,7 +406,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		build_surfaces(source, converter, geometry, lost);
 		build_brush_models(source, converter, geometry, lost);
 		build_static_models(source, geometry, allocator);
-		build_draw(source->draw, world->draw, allocator);
+		converter.write(world->draw);
 		target_world::build(geometry, clipmap::free_dynent_count, *world, allocator);
 		target_world::build_umbra_tome(geometry, get_view_volume(source), *world, allocator);
 
