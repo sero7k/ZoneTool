@@ -166,6 +166,7 @@ namespace zonetool::t9::converter::t7::comworld
 			float apex_offset = 0.0f;
 			vec3 middle{}; // of the lit box from the axis of the light
 			bool is_rectangle = false;
+			std::array<float, 2> widest{FLT_MAX, FLT_MAX}; // tangents
 		};
 
 		struct box_side
@@ -504,6 +505,12 @@ namespace zonetool::t9::converter::t7::comworld
 					shape.tangents[i] = outer / middle;
 					shape.inner_scales[i] = std::clamp((outer - ramp) / outer, 0.0f, 0.999f);
 				}
+				else if (const auto start = shape.near_distance + shape.apex_offset; is_wall && outer > 0.0f && outer < widest * start) // the box ends at the lamp too, its own wall stays dark
+				{
+					shape.widest[i] = outer / start;
+					shape.tangents[i] = shape.widest[i];
+					shape.inner_scales[i] = std::clamp(widest * shape.inner_scales[i] / shape.widest[i], 0.0f, (outer - ramp) / outer);
+				}
 			}
 
 			return shape;
@@ -574,7 +581,7 @@ namespace zonetool::t9::converter::t7::comworld
 			const auto widest = std::max(shape.tangents[0], shape.tangents[1]);
 			std::array<float, 5> values{shape.tangents[0], shape.tangents[1], std::clamp(shape.inner_scales[0], 0.02f, 0.98f), std::clamp(shape.inner_scales[1], 0.02f, 0.98f), shape.strength};
 			const std::array<float, 5> lowest{0.1f, 0.1f, 0.02f, 0.02f, shape.strength * 0.7f};
-			const std::array<float, 5> highest{widest, widest, 0.98f, 0.98f, shape.strength * 1.2f};
+			const std::array<float, 5> highest{std::min(widest, shape.widest[0]), std::min(widest, shape.widest[1]), 0.98f, 0.98f, shape.strength * 1.2f};
 			auto total = 0.0f;
 			for (const auto& sample : samples)
 			{
