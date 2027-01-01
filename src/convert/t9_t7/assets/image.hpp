@@ -25,6 +25,7 @@ namespace zonetool::t9::converter::t7::image
 		std::array<float, 3> color; // without a map
 		bool color_light; // soft light with the color and the map swapped
 		float strength = 1.0f; // of the color over the map
+		bool lights_map = false; // soft light of the tinted color over the map
 	};
 
 	struct ground_blend // a blade takes the color of the ground at its foot
@@ -66,7 +67,7 @@ namespace zonetool::t9::converter::t7::image
 		float alpha_scale = 1.0f, bool alpha_mask = false, const ground_blend* ground = nullptr, const std::array<float, 2>& alpha_tiling = {1.0f, 1.0f});
 	std::optional<std::string> dump_detailed(const GfxImage* color, const std::array<float, 3>& tint, const GfxImage* mask, const GfxImage* alpha, const detail_color& detail,
 		zonetool::t7::GfxImageSemantic semantic, float alpha_scale, bool alpha_mask);
-	std::optional<std::string> dump_normal(const GfxImage* asset, float roughening, zonetool::t7::GfxImageSemantic semantic);
+	std::optional<std::string> dump_normal(const GfxImage* asset, float roughening, zonetool::t7::GfxImageSemantic semantic, const GfxImage* mask = nullptr);
 	std::optional<std::string> dump_wave_normal(const GfxImage* asset, unsigned int repeat, zonetool::t7::GfxImageSemantic semantic); // mean of the picture and its finer copy
 	std::optional<std::string> dump_turned(const GfxImage* asset, unsigned int quarters, zonetool::t7::GfxImageSemantic semantic); // reads the picture at the turned uv
 	std::optional<std::string> dump_inverted(const GfxImage* asset, zonetool::t7::GfxImageSemantic semantic);

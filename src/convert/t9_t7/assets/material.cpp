@@ -2379,7 +2379,8 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
 			const auto* softlight = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP);
-			if (!detail && !softlight)
+			const auto* base = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_BASE_MAP);
+			if (!detail && !softlight && !base)
 			{
 				if (const auto light = find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "colorTintColorLight"))
 				{
@@ -2391,6 +2392,11 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailColorMapScale").value_or(std::array{1.0f, 1.0f});
+			if (!detail && !softlight)
+			{
+				return image::detail_color{base->image, scale, false, {}, false, 1.0f, true};
+			}
+
 			return image::detail_color{detail ? detail->image : softlight->image, scale, !detail, {}};
 		}
 
@@ -2546,7 +2552,7 @@ namespace zonetool::t9::converter::t7::material
 					baked_slots.insert(alpha->slot);
 				}
 
-				for (const auto slot : {TEXTURE_SLOT_UNDER_COLOR_MAP, TEXTURE_SLOT_DETAIL_COLOR_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP})
+				for (const auto slot : {TEXTURE_SLOT_UNDER_COLOR_MAP, TEXTURE_SLOT_DETAIL_COLOR_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_BASE_MAP})
 				{
 					if (const auto* texture = find_texture(asset, slot); texture && texture->image == detail)
 					{
@@ -2711,11 +2717,17 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (const auto* normal_map = roughening && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
+				const auto* detail_mask = texture.nameHash == TEXTURE_SLOT_DETAIL_MAP && !effect ? find_texture(asset, TEXTURE_SLOT_DETAIL_MASK_MAP) : nullptr;
+				if (const auto* normal_map = (roughening || detail_mask) && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
 					? find_tile_texture(asset, texture.nameHash) : nullptr)
 				{
-					if (const auto normal = image::dump_normal(normal_map->image, *roughening, get_semantic(texture.nameHash)))
+					if (const auto normal = image::dump_normal(normal_map->image, roughening.value_or(1.0f), get_semantic(texture.nameHash), detail_mask ? detail_mask->image : nullptr))
 					{
+						if (detail_mask)
+						{
+							baked_slots.insert(TEXTURE_SLOT_DETAIL_MASK_MAP);
+						}
+
 						texture.image = make_reference<target::GfxImage>(*normal, allocator);
 						continue;
 					}
