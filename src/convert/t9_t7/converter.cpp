@@ -344,6 +344,11 @@ vkRM "0.000000"
 				written_count += used[i] && written_assets[i].type == type;
 			}
 
+			if (type == zonetool::t7::ASSET_TYPE_XMODELMESH && written_count > 10000) // 65536 vertex and index buffers without a check (0x141CE2CE0), 3 or 4 of each mesh
+			{
+				ZONETOOL_WARNING("zone \"%s\": %u model meshes, BO3 can run out of buffers over 10000", zone_name.data(), written_count);
+			}
+
 			if (written_count > count)
 			{
 				ZONETOOL_WARNING("zone \"%s\": %u assets of type %s, BO3 has room for about %zu", zone_name.data(), written_count, zonetool::t7::type_to_string(type), count);

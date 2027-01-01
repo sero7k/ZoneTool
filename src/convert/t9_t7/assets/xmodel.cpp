@@ -1554,7 +1554,8 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	void limit_lods(const std::vector<const XModel*>& models)
 	{
-		const auto max_meshes = std::stoul(utils::flags::get_flag("max_meshes").value_or("10000")); // BO3 holds 65536 vertex and index buffers without a check (0x141CE2CE0), 3 or 4 of each mesh
+		const auto limit = utils::flags::get_flag("max_meshes");
+		const auto max_meshes = limit ? std::stoul(*limit) : std::numeric_limits<unsigned long>::max();
 		const auto count_meshes = [&]
 		{
 			std::size_t count = 0;
@@ -1576,10 +1577,6 @@ namespace zonetool::t9::converter::t7::xmodel
 		}
 
 		ZONETOOL_INFO("%zu models: %zu of %zu lods kept, step %g", models.size(), count, total, lod_step);
-		if (count > max_meshes)
-		{
-			ZONETOOL_WARNING("%zu model meshes, BO3 can run out of buffers over %lu", count, max_meshes);
-		}
 	}
 
 	void set_collision_reader(collision_reader reader)
