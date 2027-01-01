@@ -114,6 +114,7 @@ vkRM "0.000000"
 		bool write_picture(const DirectX::ScratchImage& picture, const std::filesystem::path& path)
 		{
 			std::filesystem::create_directories(path.parent_path());
+			CoInitializeEx(nullptr, COINIT_MULTITHREADED); // no CoUninitialize, DirectXTex keeps its WIC factory
 			const auto& codec = DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG);
 			return SUCCEEDED(DirectX::SaveToWICFile(*picture.GetImage(0, 0, 0), DirectX::WIC_FLAGS_FORCE_RGB, codec, path.wstring().data()));
 		}
