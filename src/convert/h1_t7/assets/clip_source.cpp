@@ -234,7 +234,7 @@ namespace zonetool::h1::converter::t7::clip_source
 	triangle read_triangle(const PatchesCollisionData& patches, const CollisionPartition& partition, const std::uint32_t index)
 	{
 		const auto* indices = &patches.triIndices[(partition.firstTri + index) * 3];
-		const auto first_vertex = static_cast<std::uint32_t>(partition.firstVertSegment) << 16;
+		const auto first_vertex = partition.firstVertSegment * 1024u;
 		const auto get_corner = [&](const int corner) { return geometry::to_vec3(patches.verts[first_vertex + indices[corner]]); };
 		return {get_corner(0), get_corner(1), get_corner(2)};
 	}
