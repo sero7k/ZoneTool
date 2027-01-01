@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "comworld/light_shape.hpp"
 #include "image.hpp"
+#include "light_volume.hpp"
 #include "material.hpp"
 #include "sun.hpp"
 #include "xmodel.hpp"
@@ -220,7 +221,7 @@ namespace zonetool::h1::converter::t7::sun
 
 		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
 		const auto white = sun_volume::make_bc6h_block({1.0f, 1.0f, 1.0f});
-		const std::array<sun_volume::rgb, 3> probe_light{{{0.6484375f, 0.6484375f, 0.640625f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}}; // TODO: stock global probe volume, convert MWR's light grid
+		const std::array<sun_volume::rgb, 3> probe_light{{{0.6484375f, 0.6484375f, 0.640625f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}}; // stock global probe volume
 		for (auto v = 0u; v < world.sunVolumeCount; v++)
 		{
 			auto& volume = world.sunVolumes[v];
@@ -246,7 +247,17 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
-		sun_volume::set_world_probe(main, world.mins, world.maxs, allocator);
+		if (const auto light = light_volume::read(map.gfx_world->lightGrid))
+		{
+			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
+			light_volume::build(*light, map.name, main, allocator);
+		}
+		else
+		{
+			ZONETOOL_WARNING("gfxworld \"%s\": the light grid is empty", map.name.data());
+			sun_volume::set_world_probe(main, world.mins, world.maxs, allocator);
+		}
+
 		world.outdoorVolumeCount = 1;
 		world.outdoorVolumes = allocator.allocate<target::GfxOutdoorVolume>();
 		for (auto& state : world.outdoorVolumes[0].state)
