@@ -1458,12 +1458,25 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
+			const auto add_mirror = [](const std::string& name)
+			{
+				return add_patched_techset(name, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
+			};
+			if (find_texture(asset, TEXTURE_SLOT_REVEAL_MAP)) // opacity = reveal law by vertex alpha (PS of techset 67db4813ceae9daf)
+			{
+				load_donor_zones({kind == "wc/" ? "mp_veiled" : "mp_city"});
+				if (const auto name = find_donor_techset(kind, "lit_transparent_reveal", asset); !name.empty())
+				{
+					return add_mirror(name);
+				}
+			}
+
 			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
 			const auto has_detail = has_detail_normal(asset);
 			const auto has_maps = has_mirror || has_detail || has_occlusion(asset); // that BO3 glass has no slot for
 			if (const auto mirror = has_maps ? find_donor_techset(kind, has_detail ? "lit_detail_transparent" : "lit_transparent", asset) : ""; !mirror.empty() && (mirror.contains("_advanced") || !has_mirror))
 			{
-				return add_patched_techset(mirror, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
+				return add_mirror(mirror);
 			}
 
 			return std::string(kind) + "glass" + get_techset_hash(kind);
