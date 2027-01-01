@@ -1012,9 +1012,44 @@ namespace zonetool::t9::converter::t7::material
 			return {};
 		}
 
-		bool is_tiled(const Material* asset) // one layer at the scale of a tile under the weather grime of the map (PS of techsets 5d0d1569a147e931, 53448443e335fdc7)
+		bool is_white_image(const GfxImage* image);
+
+		bool is_tiled(const Material* asset) // one layer at the scale of a tile (PS of techsets 4ca887a501f1b58b, 5d0d1569a147e931), the detail techsets have no rotation
 		{
-			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 1 && find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP);
+			if (has_swapped_color_and_normal(asset) || get_layer_count(asset) != 1)
+			{
+				return false;
+			}
+
+			return find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP)
+				|| (find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) && find_constant_value<float>(asset, read_material_instance(asset), "detailRotation"));
+		}
+
+		bool has_under_color(const Material* asset)
+		{
+			const auto* under = find_texture(asset, TEXTURE_SLOT_UNDER_COLOR_MAP);
+			return under && under->image && !is_white_image(under->image);
+		}
+
+		const MaterialTextureDef* find_tile_texture(const Material* asset, const std::uint32_t slot)
+		{
+			const auto* texture = find_texture(asset, slot);
+			if (texture || !is_tiled(asset))
+			{
+				return texture;
+			}
+
+			return slot == TEXTURE_SLOT_DETAIL_MAP1 ? find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) : slot == TEXTURE_SLOT_BASE_COLOR_MAP ? find_texture(asset, TEXTURE_SLOT_UNDER_COLOR_MAP) : nullptr;
+		}
+
+		std::string get_tile_constant(const Material* asset, const std::string& name) // T9 names of the techsets without weather grime
+		{
+			static const std::unordered_map<std::string, std::string> names
+			{
+				{"detailScale1", "detailScale"}, {"detailScaleHeight1", "detailScaleHeight"}, {"rotateUVs1", "detailRotation"}, {"useUVOffsets1", "useUVOffsets"},
+			};
+			const auto found = names.find(name);
+			return found != names.end() && is_tiled(asset) && !find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) ? found->second : name;
 		}
 
 		bool has_wind(const std::string_view kind, const Material* asset)
@@ -1088,6 +1123,17 @@ namespace zonetool::t9::converter::t7::material
 			return find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) ? std::vector<std::string>{"lit_detail_backlit", "lit_backlit"} : std::vector<std::string>{"lit_backlit"};
 		}
 
+		void warn_under_color(const Material* asset)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, instance, "baseTexScale").value_or(std::array{1.0f, 1.0f});
+			const auto strength = find_constant_value<float>(asset, instance, "blendStrength").value_or(1.0f);
+			if (scale != std::array{1.0f, 1.0f} || strength != 1.0f)
+			{
+				ZONETOOL_WARNING("Material \"%s\": the under colour has scale %g %g and strength %g, 1 is used", xhash_name(asset->name).data(), scale[0], scale[1], strength);
+			}
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1152,12 +1198,17 @@ namespace zonetool::t9::converter::t7::material
 			}
 			else if (is_tiled(asset) && !wind && !backlit)
 			{
-				if (kind != "mc/")
+				if (const auto has_specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) != nullptr; kind == "mc/" && has_specular)
 				{
-					load_donor_zones({kind == "wc/" ? "mp_crucible" : "mp_freerun_03"});
+					load_donor_zones({"mp_ruins"});
+				}
+				else if (kind != "mc/")
+				{
+					load_donor_zones({kind == "wc/" || has_specular ? "mp_crucible" : "mp_freerun_03"});
 				}
 
-				bases = {"lit_micro_tile_grime_mix"};
+				const auto has_grime_specular = kind == "mc/" || find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) || !find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
+				bases = has_grime_specular ? std::vector<std::string>{"lit_micro_tile_grime_mix"} : std::vector<std::string>{"lit_micro_tiled", "lit_micro_tile_grime_mix"};
 			}
 			else if (wind)
 			{
@@ -1187,6 +1238,12 @@ namespace zonetool::t9::converter::t7::material
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
 					name = add_missing_maps(name, asset);
+					if (name.contains("grime_mix") && has_under_color(asset))
+					{
+						warn_under_color(asset);
+						return add_base_color_techset(name);
+					}
+
 					if (!name.contains("micro_tile") || !has_base_color(asset))
 					{
 						return name;
@@ -1513,7 +1570,7 @@ namespace zonetool::t9::converter::t7::material
 
 		std::vector<float> get_neutral_constant(const std::string_view name, const std::size_t count)
 		{
-			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale", "revealTiling"})
+			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale", "revealTiling", "weather", "breakUpMapTile"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -1521,7 +1578,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale", "skyBoxCenter"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -1700,7 +1757,7 @@ namespace zonetool::t9::converter::t7::material
 				return values;
 			}
 
-			const auto data = find_constant(asset, instance, field.name, stage);
+			const auto data = find_constant(asset, instance, get_tile_constant(asset, field.name), stage);
 			if (!data.empty())
 			{
 				values.resize(field.size / sizeof(float));
@@ -2497,7 +2554,7 @@ namespace zonetool::t9::converter::t7::material
 				}
 
 				if (const auto* normal_map = roughening && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
-					? find_texture(asset, texture.nameHash) : nullptr)
+					? find_tile_texture(asset, texture.nameHash) : nullptr)
 				{
 					if (const auto normal = image::dump_normal(normal_map->image, *roughening, get_semantic(texture.nameHash)))
 					{
@@ -2558,7 +2615,7 @@ namespace zonetool::t9::converter::t7::material
 					: texture.nameHash == TEXTURE_SLOT_NORMAL_MAP && has_swapped_color_and_normal(asset) ? find_texture(asset, TEXTURE_SLOT_COLOR_MAP)
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)
-					: find_texture(asset, texture.nameHash);
+					: find_tile_texture(asset, texture.nameHash);
 				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(source_texture->image->name), allocator);
@@ -2581,7 +2638,8 @@ namespace zonetool::t9::converter::t7::material
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
-				if (is_grime || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
+				if (is_grime || is_tile_map || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
