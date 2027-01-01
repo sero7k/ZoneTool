@@ -75,6 +75,70 @@ namespace zonetool::h1::converter::t7::light_volume
 			return sum;
 		}
 
+		using column_hits = std::vector<std::pair<float, bool>>; // height, seen from below
+
+		std::vector<column_hits> find_hits(const volume& source, const std::span<const geometry::triangle> world) // over and under the cells
+		{
+			std::vector<column_hits> columns(static_cast<std::size_t>(source.dims[0]) * source.dims[1]);
+			for (const auto& [a, b, c] : world)
+			{
+				const auto area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+				if (std::abs(area) < 1e-3f)
+				{
+					continue;
+				}
+
+				std::array<std::int64_t, 2> first{}, last{};
+				for (auto axis = 0; axis < 2; axis++)
+				{
+					const auto [low, high] = std::minmax({a[axis], b[axis], c[axis]});
+					first[axis] = std::max<std::int64_t>(static_cast<std::int64_t>(std::ceil((low - source.bounds.min[axis]) / cell_size[axis])), 0);
+					last[axis] = std::min<std::int64_t>(static_cast<std::int64_t>(std::floor((high - source.bounds.min[axis]) / cell_size[axis])), source.dims[axis] - 1);
+				}
+
+				for (auto row = first[1]; row <= last[1]; row++)
+				{
+					for (auto column = first[0]; column <= last[0]; column++)
+					{
+						const auto x = source.bounds.min[0] + static_cast<float>(column) * cell_size[0], y = source.bounds.min[1] + static_cast<float>(row) * cell_size[1];
+						const auto to_b = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+						const auto to_c = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+						if (to_b >= 0.0f && to_c >= 0.0f && to_b + to_c <= 1.0f)
+						{
+							columns[row * source.dims[0] + column].emplace_back(a[2] + to_b * (b[2] - a[2]) + to_c * (c[2] - a[2]), area < 0.0f); // front faces are clockwise
+						}
+					}
+				}
+			}
+
+			for (auto& hits : columns)
+			{
+				std::ranges::sort(hits);
+			}
+
+			return columns;
+		}
+
+		std::size_t clear_buried_cells(volume& result, const std::span<const geometry::triangle> world) // under a floor, the light of MWR is wrong there
+		{
+			constexpr auto reach = 64.0f;
+			const auto columns = find_hits(result, world);
+			auto count = std::size_t{};
+			for (auto i = std::size_t{}; i < result.cells.size(); i++)
+			{
+				const auto& hits = columns[i % columns.size()];
+				const auto height = result.bounds.min[2] + static_cast<float>(i / columns.size()) * cell_size[2];
+				const auto above = std::ranges::lower_bound(hits, height, {}, &column_hits::value_type::first);
+				if (above != hits.end() && above->second && above->first - height < reach && get_sum(result.cells[i]) > 0.0f)
+				{
+					result.cells[i] = {};
+					count++;
+				}
+			}
+
+			return count;
+		}
+
 		std::size_t fill_empty_cells(volume& result) // from the lit cells around them, they are inside of walls
 		{
 			const auto& [width, height, depth] = result.dims;
@@ -139,7 +203,7 @@ namespace zonetool::h1::converter::t7::light_volume
 		}
 	}
 
-	std::optional<volume> read(const GfxLightGrid& grid)
+	std::optional<volume> read(const GfxLightGrid& grid, const std::span<const geometry::triangle> world)
 	{
 		const auto& tree = grid.tree[0];
 		if (!tree.nodeCount || !tree.p_nodeTable || !tree.p_leafTable || !grid.paletteBitstream || !grid.paletteEntryAddress)
@@ -186,8 +250,9 @@ namespace zonetool::h1::converter::t7::light_volume
 			result.cells[i] = entry->second;
 		}
 
+		const auto buried = clear_buried_cells(result, world);
 		const auto empty = fill_empty_cells(result);
-		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light are filled", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty);
+		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light are filled, %zu of them under a floor", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty, buried);
 		return empty < result.cells.size() ? std::optional(std::move(result)) : std::nullopt;
 	}
 

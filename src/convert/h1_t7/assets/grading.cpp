@@ -1,13 +1,201 @@
 #include <std_include.hpp>
+#include "geometry.hpp"
 #include "grading.hpp"
+#include "image.hpp"
 #include "stock.hpp"
+#include "text_file.hpp"
 
 namespace zonetool::h1::converter::t7::grading
 {
-	void dump(const map_source& map) // TODO: stock BO3 default grade, convert the grading of MWR
+	namespace
 	{
 		namespace target = zonetool::t7;
 
+		using geometry::vec3;
+
+		constexpr auto table_size = 32u;
+		constexpr auto band_count = 32u; // stock page, one table for each volume
+
+		struct film_settings
+		{
+			float contrast;
+			float brightness;
+			float desaturation;
+			float desaturation_dark;
+			vec3 light;
+			vec3 medium;
+			vec3 dark;
+		};
+
+		struct tone_curve
+		{
+			float exposure;
+			float black;
+			float white;
+			float crossover;
+			float shoulder;
+			float toe;
+		};
+
+		std::optional<film_settings> read_film(const std::string& map_name)
+		{
+			const auto text = text_file::read_rawfile(std::format("vision/{}.vision", map_name));
+			if (text.empty())
+			{
+				return {};
+			}
+
+			static const std::regex pair(R"re((\w+)\s+"([^"]*)")re");
+			std::map<std::string, std::string> values;
+			for (std::sregex_iterator match(text.begin(), text.end(), pair), end; match != end; ++match)
+			{
+				values[(*match)[1].str()] = (*match)[2].str();
+			}
+
+			const auto number = [&](const std::string& key, const float missing)
+			{
+				const auto found = values.find(key);
+				return found != values.end() ? std::strtof(found->second.data(), nullptr) : missing;
+			};
+			const auto color = [&](const std::string& key)
+			{
+				vec3 result{1.0f, 1.0f, 1.0f};
+				if (const auto found = values.find(key); found != values.end())
+				{
+					std::istringstream(found->second) >> result[0] >> result[1] >> result[2];
+				}
+
+				return result;
+			};
+			if (number("r_filmEnable", 0.0f) == 0.0f)
+			{
+				return film_settings{1.0f, 0.0f, 0.0f, 0.0f, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}};
+			}
+
+			return film_settings{number("r_filmContrast", 1.0f), number("r_filmBrightness", 0.0f), number("r_filmDesaturation", 0.0f), number("r_filmDesaturationDark", 0.0f),
+				color("r_filmLightTint"), color("r_filmMediumTint"), color("r_filmDarkTint")};
+		}
+
+		std::optional<tone_curve> read_tone(const std::string& map_name)
+		{
+			const auto values = text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map_name));
+			if (!values.contains("tonemapwhite"))
+			{
+				return {};
+			}
+
+			const auto number = [&](const std::string& key)
+			{
+				return std::strtof(values.at(key).data(), nullptr);
+			};
+			return tone_curve{std::exp2(number("tonemaplightexposureadjust")), number("tonemapblack"), number("tonemapwhite"), number("tonemapcrossover"), number("tonemapshoulder"), number("tonemaptoe")}; // TODO: dark maps, the curve over the light
+		}
+
+		float get_target_signal(const float exposed) // tone curve of BO3, place in the table
+		{
+			const auto x = std::clamp(std::log2(exposed + 0.00873f) * 0.072703f + 0.598206f, 0.0f, 1.0f);
+			return std::clamp(((((7.712947f * x - 19.311527f) * x + 14.275167f) * x - 2.490045f) * x + 0.878083f) * x - 0.06691f, 0.0f, 1.0f);
+		}
+
+		float get_exposed_value(const float signal)
+		{
+			auto low = 0.0f;
+			auto high = 64.0f;
+			for (auto i = 0; i < 48; i++)
+			{
+				const auto middle = (low + high) * 0.5f;
+				(get_target_signal(middle) < signal ? low : high) = middle;
+			}
+
+			return (low + high) * 0.5f;
+		}
+
+		float apply_curve(const tone_curve& tone, const float exposed) // sub_9E020, tonemap_blur_filmic
+		{
+			const auto shoulder = std::pow(tone.shoulder, 0.25f);
+			const auto toe = tone.toe * tone.toe;
+			const auto range = (1.0f - toe) * (tone.crossover - tone.black);
+			const auto middle = range / ((1.0f - shoulder) * (tone.white - tone.crossover) + range);
+			const auto value = exposed < tone.crossover ? middle * (1.0f - toe) * (exposed - tone.black) / (tone.crossover - (1.0f - toe) * tone.black - toe * exposed)
+				: middle + (1.0f - middle) * (exposed - tone.crossover) / (shoulder * exposed + (1.0f - shoulder) * tone.white - tone.crossover);
+			return std::clamp(value, 0.0f, 1.0f);
+		}
+
+		float to_screen(const float light)
+		{
+			return light <= 0.0031308f ? light * 12.92f : 1.055f * std::pow(light, 1.0f / 2.4f) - 0.055f;
+		}
+
+		float to_table_signal(const float screen) // the table holds rec. 709, the screen shows sRGB
+		{
+			const auto light = screen <= 0.04045f ? screen / 12.92f : std::pow((screen + 0.055f) / 1.055f, 2.4f);
+			return light < 0.018f ? light * 4.5f : 1.099f * std::pow(light, 0.45f) - 0.099f;
+		}
+
+		vec3 apply_film(const film_settings& film, const vec3& color) // postfx_color2
+		{
+			const auto luma = color[0] * 0.299f + color[1] * 0.587f + color[2] * 0.114f;
+			const auto gray = std::lerp(film.desaturation_dark, film.desaturation, luma);
+			vec3 result{};
+			for (auto i = 0; i < 3; i++)
+			{
+				const auto tint = film.dark[i] + (2.0f * (film.medium[i] - film.dark[i]) + (film.light[i] + film.dark[i] - 2.0f * film.medium[i]) * luma) * luma;
+				result[i] = std::clamp(std::lerp(color[i], luma, gray) * tint * film.contrast + film.brightness + 0.5f - 0.5f * film.contrast, 0.0f, 1.0f);
+			}
+
+			return result;
+		}
+
+		target::GfxImage* dump_table(const std::string& name, const tone_curve& tone, const film_settings& film, utils::memory::allocator& allocator)
+		{
+			constexpr auto target_key = 0.18f;
+			std::array<float, table_size> inputs{};
+			for (auto i = 0u; i < table_size; i++)
+			{
+				const auto exposed = get_exposed_value(static_cast<float>(i) / (table_size - 1)) * tone.exposure / target_key;
+				inputs[i] = to_screen(apply_curve(tone, exposed));
+			}
+
+			auto* image = allocator.allocate<target::GfxImage>();
+			image->name = allocator.duplicate_string(name);
+			image->hash = image::hash_name(name);
+			image->semantic = target::IMG_SEMANTIC_LUT_TPAGE;
+			image->mapType = target::MAPTYPE_2D;
+			image->category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+			image->width = image->width1 = table_size * table_size;
+			image->height = image->height1 = table_size * band_count;
+			image->depth = 1;
+			image->levelCount = image->levelCount1 = 1;
+			image->alignment = 16;
+			image->format = DXGI_FORMAT_R10G10B10A2_UNORM;
+
+			const auto band_texels = static_cast<std::size_t>(table_size) * table_size * table_size;
+			auto* texels = allocator.allocate_array<std::uint32_t>(band_texels * band_count);
+			for (auto i = std::size_t{}; i < band_texels; i++)
+			{
+				const auto x = i % image->width, y = i / image->width;
+				const auto color = apply_film(film, {inputs[x % table_size], inputs[y], inputs[x / table_size]});
+				texels[i] = 3u << 30;
+				for (auto c = 0; c < 3; c++)
+				{
+					texels[i] |= static_cast<std::uint32_t>(std::lround(to_table_signal(color[c]) * 1023.0f)) << (c * 10);
+				}
+			}
+
+			for (auto band = 1u; band < band_count; band++)
+			{
+				std::copy_n(texels, band_texels, texels + band * band_texels);
+			}
+
+			image->pixels = reinterpret_cast<target::byte*>(texels);
+			image->totalSize = static_cast<std::uint32_t>(band_texels * band_count * sizeof(std::uint32_t));
+			write_asset(target::ASSET_TYPE_IMAGE, image, name);
+			return image;
+		}
+	}
+
+	void dump(const map_source& map) // TODO: automatic exposure, MWR's stays between 0.9 and 1.4 times ours in Shipment
+	{
 		const auto* source = static_cast<const target::Material*>(stock::find_first(target::ASSET_TYPE_MATERIAL, [](const void* header)
 		{
 			const auto* material = static_cast<const target::Material*>(header);
@@ -26,9 +214,22 @@ namespace zonetool::h1::converter::t7::grading
 		*converted = *source;
 		converted->info.name = allocator.duplicate_string(name);
 		converted->enemyMaterial = nullptr;
-		if (picture->name[0] != ',')
+		const auto film = read_film(map.name);
+		const auto tone = read_tone(map.name);
+		if (film && tone)
 		{
-			write_asset(target::ASSET_TYPE_IMAGE, picture, picture->name);
+			converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
+			*converted->textureTable = source->textureTable[0];
+			picture = dump_table("img_luts_" + map.name, *tone, *film, allocator);
+			converted->textureTable->image = picture;
+		}
+		else
+		{
+			ZONETOOL_WARNING("grading \"%s\": %s is missing, the map keeps the stock BO3 grade", map.name.data(), film ? "the lightset" : "the vision file");
+			if (picture->name[0] != ',')
+			{
+				write_asset(target::ASSET_TYPE_IMAGE, picture, picture->name);
+			}
 		}
 
 		const std::string techset = source->techniqueSet->name;
@@ -38,6 +239,6 @@ namespace zonetool::h1::converter::t7::grading
 		}
 
 		write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
-		ZONETOOL_INFO("grading \"%s\": stock BO3 grade, techset \"%s\", picture \"%s\"", map.name.data(), techset.data(), picture->name);
+		ZONETOOL_INFO("grading \"%s\": techset \"%s\", picture \"%s\"", map.name.data(), techset.data(), picture->name);
 	}
 }

@@ -97,6 +97,16 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
+		std::vector<geometry::triangle> read_world_triangles(const target_world::world_geometry& geometry, const target::GfxWorldDraw& draw)
+		{
+			std::vector<geometry::triangle> triangles;
+			add_world_triangles(geometry, draw, [&](const float* a, const float* b, const float* c, auto&&...)
+			{
+				triangles.push_back({geometry::to_vec3(a), geometry::to_vec3(b), geometry::to_vec3(c)});
+			});
+			return triangles;
+		}
+
 		std::vector<geometry::triangle> read_model_triangles(const XModel* asset)
 		{
 			std::vector<geometry::triangle> triangles;
@@ -260,7 +270,7 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
-		if (const auto light = light_volume::read(map.gfx_world->lightGrid))
+		if (const auto light = light_volume::read(map.gfx_world->lightGrid, read_world_triangles(geometry, world.draw)))
 		{
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);

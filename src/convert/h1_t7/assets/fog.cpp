@@ -2,6 +2,7 @@
 #include "comworld/light_shape.hpp"
 #include "fog.hpp"
 #include "map_script.hpp"
+#include "text_file.hpp"
 
 #include <t7/sun_volume.hpp>
 
@@ -74,7 +75,9 @@ namespace zonetool::h1::converter::t7::fog
 
 	std::optional<fog_model> read(const std::string& map_name)
 	{
-		const fog_values values(map_script::read(std::format("maps/createart/{}_fog_hdr", map_name)));
+		const auto script = std::format("maps/createart/{}_fog_hdr", map_name);
+		const auto source_text = text_file::read_rawfile(script + ".gsc");
+		const fog_values values(source_text.empty() ? map_script::read(script) : source_text);
 		if (values.number("atmosFogEnabled") == 0.0f || values.number("atmosFogHalfPlaneDistance") <= 0.0f)
 		{
 			ZONETOOL_WARNING("fog \"%s\": the map has no atmosphere fog", map_name.data());
