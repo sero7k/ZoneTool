@@ -73,6 +73,35 @@ namespace zonetool::h1::converter::t7::image
 			return result;
 		}
 
+		bool has_engine_format(const DXGI_FORMAT format) // sub_141CB7D00 gives no size for the others
+		{
+			constexpr std::pair<int, int> known[]{{2, 3}, {10, 11}, {16, 17}, {19, 20}, {23, 24}, {26, 29}, {31, 31}, {34, 35}, {37, 37}, {39, 42}, {44, 44}, {46, 46}, {49, 49}, {51, 51},
+				{53, 57}, {61, 62}, {65, 65}, {67, 67}, {70, 80}, {82, 83}, {85, 85}, {88, 88}, {94, 99}, {115, 115}};
+			return std::ranges::any_of(known, [format](const auto& range) { return format >= range.first && format <= range.second; });
+		}
+
+		std::uint8_t make_unsigned(const std::int8_t value)
+		{
+			return static_cast<std::uint8_t>(std::lround((std::max<int>(value, -127) / 127.0f + 1.0f) * 127.5f));
+		}
+
+		void make_unsigned(DirectX::ScratchImage& picture) // BC5, the shader takes it back to -1..1
+		{
+			for (auto offset = std::size_t{0}; offset + 8 <= picture.GetPixelsSize(); offset += 8)
+			{
+				auto* ends = picture.GetPixels() + offset;
+				const auto first = static_cast<std::int8_t>(ends[0]), second = static_cast<std::int8_t>(ends[1]);
+				ends[0] = make_unsigned(first);
+				ends[1] = make_unsigned(second);
+				if (first > second && ends[0] == ends[1]) // keeps the mode of the block
+				{
+					ends[0]++;
+				}
+			}
+
+			picture.OverrideFormat(DXGI_FORMAT_BC5_UNORM);
+		}
+
 		std::optional<DirectX::ScratchImage> make_picture(const GfxImage* asset)
 		{
 			const auto data = asset->mapType == MAPTYPE_2D && asset->depth <= 1 && asset->numElements <= 1 ? read_picture(asset) : std::nullopt;
@@ -107,6 +136,15 @@ namespace zonetool::h1::converter::t7::image
 				const auto* surface = picture.GetImage(level, 0, 0);
 				std::memcpy(surface->pixels, data->levels.data() + offset, surface->slicePitch);
 				offset += surface->slicePitch;
+			}
+
+			if (format == DXGI_FORMAT_BC5_SNORM)
+			{
+				make_unsigned(picture);
+			}
+			else if (asset->semantic == TS_NORMAL_MAP)
+			{
+				ZONETOOL_WARNING("image \"%s\": normal map of the unsigned format %u", asset->name, static_cast<std::uint32_t>(format));
 			}
 
 			return picture;
@@ -217,6 +255,12 @@ namespace zonetool::h1::converter::t7::image
 			DirectX::ScratchImage texels;
 			return SUCCEEDED(DirectX::Decompress(picture.GetImages(), picture.GetImageCount(), metadata, DXGI_FORMAT_R8G8B8A8_UNORM, texels))
 				? convert(name, texels, semantic, allocator) : nullptr;
+		}
+
+		if (!has_engine_format(metadata.format))
+		{
+			ZONETOOL_ERROR("image \"%s\": BO3 cannot create the format %u", name.data(), static_cast<std::uint32_t>(metadata.format));
+			return nullptr;
 		}
 
 		auto* image = allocator.allocate<target::GfxImage>();

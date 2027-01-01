@@ -71,6 +71,7 @@ namespace zonetool::convert::h1_t7
 			target::gfxworld::dump(map, light_count);
 			target::clipmap::dump(map);
 			target::mapents::dump(map);
+			target::grading::dump(map);
 			target::zone_files::dump(map);
 		}
 

@@ -121,6 +121,20 @@ namespace zonetool::h1::converter::t7::shader
 				return true;
 			});
 
+			for (auto i = std::size_t{0}; i < code.size(); i++) // the pictures hold 0..1
+			{
+				const auto* texture = find_resource(code[i]);
+				if (texture && code[i].opcode.type != D3D10_SB_OPCODE_RESINFO && surface.normal_textures.contains(get_index(*texture)))
+				{
+					const auto destination = code[i].operands[0];
+					const auto signed_value = dxbc::assemble([&](assembler& a)
+					{
+						a.mad(destination, asm_::r(get_index(destination)).xyzw(), asm_::l(2.0f, 2.0f, 2.0f, 2.0f), asm_::l(-1.0f, -1.0f, -1.0f, -1.0f));
+					});
+					code.insert(code.begin() + static_cast<std::ptrdiff_t>(++i), signed_value.begin(), signed_value.end());
+				}
+			}
+
 			for (auto& instruction : code)
 			{
 				for (auto& operand : instruction.operands)

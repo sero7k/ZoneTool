@@ -21,10 +21,14 @@ namespace zonetool::h1::converter::t7::material
 			return loaded ? loaded : asset;
 		}
 
-		const char* get_default_image(const std::uint32_t name_hash)
+		const char* get_default_image(const Material* asset, const std::uint32_t name_hash)
 		{
 			static const auto color_map = image::hash_name("colorMap");
-			return name_hash == color_map ? ",$white" : ",$black"; // a flat normal map of MWR holds zeros
+			const auto is_normal = std::ranges::any_of(std::span(asset->textureTable, asset->textureCount), [name_hash](const MaterialTextureDef& texture)
+			{
+				return texture.nameHash == name_hash && texture.semantic == TS_NORMAL_MAP;
+			});
+			return is_normal ? ",$identitynormalmap" : name_hash == color_map ? ",$white" : ",$black";
 		}
 
 		std::string get_image(const MaterialTextureDef& texture)
@@ -32,7 +36,7 @@ namespace zonetool::h1::converter::t7::material
 			const std::string name = texture.u.image && texture.u.image->name ? texture.u.image->name : "";
 			if (name.starts_with('$') && name.find('~') == std::string::npos)
 			{
-				return name == "$identitynormalmap" ? ",$black" : name == "$white" || name == "$black" ? "," + name : std::string(); // BO3's flat normal map holds halves
+				return name == "$identitynormalmap" || name == "$white" || name == "$black" ? "," + name : std::string();
 			}
 
 			return image::dump(texture.u.image);
@@ -81,7 +85,7 @@ namespace zonetool::h1::converter::t7::material
 					ZONETOOL_WARNING("material \"%s\": slot %08X gets a default image", asset->name, texture.nameHash);
 				}
 
-				textures.emplace(texture.nameHash, make_texture(image.empty() ? get_default_image(texture.nameHash) : image, texture.nameHash, shell, allocator));
+				textures.emplace(texture.nameHash, make_texture(image.empty() ? get_default_image(asset, texture.nameHash) : image, texture.nameHash, shell, allocator));
 			}
 
 			for (const auto name_hash : techset.textures)
@@ -89,7 +93,7 @@ namespace zonetool::h1::converter::t7::material
 				if (!textures.contains(name_hash))
 				{
 					ZONETOOL_WARNING("material \"%s\" has no image for slot %08X", asset->name, name_hash);
-					textures.emplace(name_hash, make_texture(get_default_image(name_hash), name_hash, shell, allocator));
+					textures.emplace(name_hash, make_texture(get_default_image(asset, name_hash), name_hash, shell, allocator));
 				}
 			}
 
