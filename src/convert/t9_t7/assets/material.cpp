@@ -2524,6 +2524,25 @@ namespace zonetool::t9::converter::t7::material
 			return sprite.shape == effect_shape::line && find_texture(asset, TEXTURE_SLOT_ALPHA_MAP);
 		}
 
+		bool is_neutral(const Material* asset, const MaterialTextureDef& texture)
+		{
+			switch (static_cast<std::uint32_t>(texture.slot))
+			{
+			case TEXTURE_SLOT_BASE_COLOR_MAP:
+			case TEXTURE_SLOT_BASE_ALPHA_MAP:
+			case TEXTURE_SLOT_ALPHA_MAP:
+			case TEXTURE_SLOT_ALPHA_MAP_DETAIL2:
+			case TEXTURE_SLOT_ALPHA_MAP_DETAIL3:
+				return texture.image && is_white_image(texture.image);
+			case TEXTURE_SLOT_THIN_FILM_MAP:
+				return !read_thin_film(asset);
+			case TEXTURE_SLOT_SATURATION_MAP: // puddles of the weather layers, build_wind logs maps with one (PS of techset 5ea8afe41f7ad859)
+				return true;
+			default:
+				return false;
+			}
+		}
+
 		std::string convert(const Material* asset, const std::string& name, const std::string& techset, const effect_sprite* effect = nullptr, const std::string& color_image = {},
 			const std::optional<std::array<float, 2>>& turn = {})
 		{
@@ -2647,6 +2666,19 @@ namespace zonetool::t9::converter::t7::material
 				{
 					texture.image = make_reference<target::GfxImage>(",$white", allocator);
 					continue;
+				}
+
+				if (donor->first.contains("micro_tile_mix_alphatest") && (texture.nameHash == TEXTURE_SLOT_COLOR_MAP || texture.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL2)) // T9 cuts by the alpha maps, at the uv of their layer (PS of techset 79d8b75de29b0431)
+				{
+					const auto* color = find_texture(asset, texture.nameHash);
+					const auto* alpha = find_texture(asset, texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? TEXTURE_SLOT_ALPHA_MAP : TEXTURE_SLOT_ALPHA_MAP_DETAIL2);
+					const auto scale = find_constant_value<float>(asset, read_material_instance(asset), texture.nameHash == TEXTURE_SLOT_COLOR_MAP ? "alphaScalar" : "alphaScalar2").value_or(1.0f);
+					if (const auto cut = color && alpha ? image::dump_tinted(color->image, {1.0f, 1.0f, 1.0f}, nullptr, alpha->image, get_semantic(texture.nameHash), scale) : std::nullopt)
+					{
+						baked_slots.insert(alpha->slot);
+						texture.image = make_reference<target::GfxImage>(*cut, allocator);
+						continue;
+					}
 				}
 
 				if (const auto mask = effect ? std::nullopt : convert_mask(asset, texture.nameHash))
@@ -2843,7 +2875,7 @@ namespace zonetool::t9::converter::t7::material
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP1 && !donor->first.contains("layer") ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
-				if (is_grime || is_tile_map || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				if (is_grime || is_tile_map || is_neutral(asset, asset->textureTable[i]) || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
