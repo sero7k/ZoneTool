@@ -17,6 +17,7 @@ namespace zonetool::h1::converter::t7::techset
 		stock::shell shell;
 		std::set<std::uint32_t> textures; // name hashes that the draw methods read
 		std::uint32_t constant_rows;
+		MaterialTechniqueType technique; // of MWR, source of the constants
 	};
 
 	std::string_view get_prefix(mesh_kind kind);

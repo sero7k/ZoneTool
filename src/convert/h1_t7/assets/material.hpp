@@ -13,10 +13,20 @@ namespace zonetool::h1::converter::t7::material
 		water,
 	};
 
+	enum class effect_shape
+	{
+		sprite,
+		cloud,
+		tail,
+		decal,
+		model,
+	};
+
 	world_list get_world_list(const Material* asset);
 	std::uint8_t get_decal_sort(const Material* asset);
 	std::string dump(const Material* asset); // on a model, name of the written material
 	std::string dump_skinned(const Material* asset);
 	std::string dump_world(const Material* asset);
+	std::string dump_effect(const Material* asset, effect_shape shape); // empty if it cannot be converted
 	void dump_compass(const std::string& name, const std::string& hud_image, const std::string& full_image);
 }

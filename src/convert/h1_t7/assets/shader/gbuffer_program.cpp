@@ -176,6 +176,7 @@ namespace zonetool::h1::converter::t7::shader
 		struct surface_inputs
 		{
 			std::uint32_t uv;
+			std::uint32_t uv_component;
 			std::uint32_t normal;
 			std::uint32_t tangent;
 			std::uint32_t bitangent;
@@ -183,35 +184,42 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t face;
 		};
 
-		std::uint32_t find_output(shader_object& vertex, const std::string& name, const std::uint32_t index)
+		const dxbc::signature_element& find_output_element(shader_object& vertex, const std::string& name, const std::uint32_t index)
 		{
 			for (const auto& element : vertex.get_signatures()[alys::shader::chunk_osgn])
 			{
 				if (element.name == name && element.semantic_index == index)
 				{
-					return element.register_;
+					return element;
 				}
 			}
 
 			throw std::runtime_error(std::format("the vertex shader has no {}{}", name, index));
 		}
 
+		std::uint32_t find_output(shader_object& vertex, const std::string& name, const std::uint32_t index)
+		{
+			return find_output_element(vertex, name, index).register_;
+		}
+
 		void write_input(assembler& a, const dxbc::signature_element& element, const std::uint32_t to, const surface_inputs& inputs)
 		{
 			const auto value = asm_::r(to);
 			const auto is_texcoord = element.name == "TEXCOORD";
+			const auto uv = asm_::v(inputs.uv);
+			const auto is_first = inputs.uv_component == 0;
 			if (element.name == "COLOR" && element.semantic_index == 0)
 			{
 				a.mov(value.xyzw(), asm_::v(inputs.color).xyzw());
 			}
 			else if (is_texcoord && element.semantic_index == 0)
 			{
-				a.mov(value.xyzw(), asm_::v(inputs.uv).select("yzyz"));
+				a.mov(value.xyzw(), uv.select(is_first ? "xyxy" : "yzyz"));
 			}
 			else if (is_texcoord && element.semantic_index == 1) // models pack their uv in the w of two inputs
 			{
 				a.mov(value.xyz(), asm_::r(inputs.normal).xyzx());
-				a.mov(value.w(), asm_::v(inputs.uv).y());
+				a.mov(value.w(), uv.select(is_first ? "x" : "y"));
 			}
 			else if (is_texcoord && element.semantic_index == 2)
 			{
@@ -220,7 +228,7 @@ namespace zonetool::h1::converter::t7::shader
 			else if (is_texcoord && element.semantic_index == 5) // from the eye, straight on
 			{
 				a.mov(value.xyz(), asm_::r(inputs.normal).xyzx().neg());
-				a.mov(value.w(), asm_::v(inputs.uv).z());
+				a.mov(value.w(), uv.select(is_first ? "y" : "z"));
 			}
 			else if (is_texcoord && element.semantic_index == 6) // place in the light grid
 			{
@@ -266,10 +274,9 @@ namespace zonetool::h1::converter::t7::shader
 			a.movc(tangent.w(), work.x(), asm_::l(-1.0f), asm_::l(1.0f));
 		}
 
-		void write_normal(assembler& a, const std::uint32_t normal_temp, const std::uint32_t vertex_normal, const std::uint32_t scratch) // as in lit_plus
+		void write_axis(assembler& a, const std::uint32_t vertex_normal, const std::uint32_t scratch)
 		{
-			const auto normal = asm_::r(normal_temp), vertex = asm_::r(vertex_normal);
-			const auto dots = asm_::r(scratch), axis = asm_::r(scratch + 1), best = asm_::r(scratch + 2);
+			const auto vertex = asm_::r(vertex_normal), dots = asm_::r(scratch), axis = asm_::r(scratch + 1), best = asm_::r(scratch + 2);
 			a.dp3(dots.x(), vertex.xyzx(), asm_::l(1.0f, 1.0f, 1.0f, 0.0f));
 			a.dp3(dots.y(), vertex.xyzx(), asm_::l(1.0f, -1.0f, -1.0f, 0.0f));
 			a.dp3(dots.z(), vertex.xyzx(), asm_::l(-1.0f, 1.0f, -1.0f, 0.0f));
@@ -286,7 +293,21 @@ namespace zonetool::h1::converter::t7::shader
 			pick("y", 1.0f, -1.0f, -1.0f, 1.0f);
 			pick("z", -1.0f, 1.0f, -1.0f, 2.0f);
 			pick("w", -1.0f, -1.0f, 1.0f, 3.0f);
+		}
 
+		void write_ground_axis(assembler& a, const std::uint32_t ground, const std::uint32_t scratch)
+		{
+			const auto axis = asm_::r(scratch + 1), bits = asm_::r(scratch);
+			a.mad(bits.x(), asm_::r(ground).w(), asm_::l(3.0f), asm_::l(0.5f));
+			a.ftou(bits.x(), bits.x());
+			a.and_(bits.xy(), bits.select("xxxx"), dxbc::uint_literals(2, 1, 0, 0));
+			a.movc(axis.xy(), bits.select("xyxx"), asm_::l(-1.0f, -1.0f, 0.0f, 0.0f), asm_::l(1.0f, 1.0f, 0.0f, 0.0f));
+			a.mul(axis.z(), axis.x(), axis.y());
+		}
+
+		void write_normal(assembler& a, const std::uint32_t normal_temp, const std::uint32_t scratch) // as in lit_plus
+		{
+			const auto normal = asm_::r(normal_temp), dots = asm_::r(scratch), axis = asm_::r(scratch + 1);
 			a.mul(normal.xyz(), normal.xyzx(), axis.xyzx());
 			a.dp3(dots.x(), normal.xyzx(), asm_::l(0.408248f, -0.816497f, 0.408248f, 0.0f));
 			a.dp3(dots.y(), normal.xyzx(), asm_::l(-0.707107f, 0.0f, 0.707107f, 0.0f));
@@ -294,11 +315,10 @@ namespace zonetool::h1::converter::t7::shader
 			a.add(dots.z(), asm_::abs(dots.z()), asm_::l(1.0f));
 			a.rsq(dots.z(), dots.z());
 			a.mul(dots.xy(), dots.select("xyxx"), dots.select("zzzz"));
-			a.mad(asm_::o(1).xy(), dots.select("xyxx"), asm_::l(1.0f / 1.7f, 1.0f / 1.7f, 0.0f, 0.0f), asm_::l(0.5f, 0.5f, 0.0f, 0.0f));
-			a.mov(asm_::o(1).w(), axis.w());
+			a.mad(normal.xy(), dots.select("xyxx"), asm_::l(1.0f / 1.7f, 1.0f / 1.7f, 0.0f, 0.0f), asm_::l(0.5f, 0.5f, 0.0f, 0.0f));
 		}
 
-		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t position) // one chroma for each pixel
+		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t coverage, const std::uint32_t position) // one chroma for each pixel
 		{
 			const auto specular = asm_::r(specular_temp), chroma = asm_::r(scratch), pixel = asm_::r(scratch + 1);
 			a.add(chroma.y(), specular.x(), specular.z().neg());
@@ -309,8 +329,10 @@ namespace zonetool::h1::converter::t7::shader
 			a.and_(pixel.xy(), pixel.select("xyxx"), dxbc::uint_literals(1, 1, 0, 0));
 			a.ieq(pixel.x(), pixel.y(), pixel.x());
 			a.movc(chroma.y(), pixel.x(), chroma.y(), chroma.z());
-			a.mad(asm_::o(2).xy(), chroma.select("xyxx"), asm_::l(1.0f, 0.5f, 0.0f, 0.0f), asm_::l(0.0f, 0.5f, 0.0f, 0.0f));
-			a.mov(asm_::o(2).zw(), asm_::l(0.0f, 0.0f, 1.0f, 1.0f / 3.0f));
+			a.mul(chroma.w(), asm_::r(coverage).w(), asm_::l(0.5f));
+			a.mov(asm_::o(2).x(), chroma.x());
+			a.mad(asm_::o(2).y(), chroma.y(), asm_::l(0.5f), chroma.w());
+			a.mul(asm_::o(2).zw(), asm_::r(coverage).select("wwww"), asm_::l(0.0f, 0.0f, 1.0f, 1.0f / 3.0f));
 		}
 
 		instruction_list keep_extra_outputs(const instruction_list& stock) // the motion vector
@@ -324,6 +346,49 @@ namespace zonetool::h1::converter::t7::shader
 			std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_RET || instruction.opcode.type == D3D10_SB_OPCODE_DISCARD; });
 			dxbc::remove_dead_code(instructions);
 			return instructions;
+		}
+
+		std::uint32_t find_free_slot(const instruction_list& instructions)
+		{
+			const auto usage = dxbc::collect_usage(instructions);
+			auto slot = 31u;
+			while (usage.textures.contains(slot))
+			{
+				slot--;
+			}
+
+			return slot;
+		}
+
+		instruction_list take_ground_read(instruction_list& stock, const std::uint32_t slot) // read and declaration
+		{
+			const auto read = std::ranges::find_if(stock, [](const instruction_t& instruction)
+			{
+				const auto* texture = find_resource(instruction);
+				return instruction.opcode.type == D3D10_SB_OPCODE_LD && texture && get_index(*texture) == 0;
+			});
+			const auto declaration = std::ranges::find_if(stock, [](const instruction_t& instruction)
+			{
+				return instruction.opcode.type == D3D10_SB_OPCODE_DCL_RESOURCE && get_index(instruction.operands[0]) == 0;
+			});
+			if (read == stock.end() || declaration == stock.end())
+			{
+				throw std::runtime_error("the stock decal does not read the normals below");
+			}
+
+			instruction_list result{*read, *declaration};
+			for (auto& instruction : result)
+			{
+				for (auto& operand : instruction.operands)
+				{
+					if (operand.type == D3D10_SB_OPERAND_TYPE_RESOURCE)
+					{
+						get_index(operand) = slot;
+					}
+				}
+			}
+
+			return result;
 		}
 
 		void declare_input(instruction_list& instructions, dxbc::signature_element& element, const std::uint32_t mask)
@@ -395,6 +460,14 @@ namespace zonetool::h1::converter::t7::shader
 		dxbc::check_writes_only_o0(source, "the surface shader");
 
 		auto& instructions = pixel.get_instructions();
+		gbuffer_program result{};
+		instruction_list ground;
+		if (surface.blend != surface_blend::none && surface.blend != surface_blend::multiply)
+		{
+			result.ground_slot = find_free_slot(body);
+			ground = take_ground_read(instructions, *result.ground_slot);
+		}
+
 		instructions = keep_extra_outputs(instructions);
 
 		auto& signature = pixel.get_signatures()[alys::shader::chunk_isgn];
@@ -410,7 +483,8 @@ namespace zonetool::h1::converter::t7::shader
 		}
 
 		const auto base = dxbc::add_temps(instructions, 0);
-		surface_inputs inputs{find_output(vertex, "TEXCOORD", 0), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, color + 1};
+		const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
+		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, color + 1};
 		const auto scratch = base + 2;
 		const auto values = base + 6;
 		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
@@ -452,18 +526,79 @@ namespace zonetool::h1::converter::t7::shader
 			a.add(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).xyzx().neg());
 			a.max(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			a.add(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(emission).xyzx().neg());
-			a.mov(asm_::o(0).xyz(), asm_::r(albedo).xyzx());
-			a.mov(asm_::o(0).w(), asm_::l(1.0f));
+			if (surface.blend == surface_blend::multiply)
+			{
+				a.mov(asm_::o(0).xyz(), asm_::r(emission).xyzx());
+				a.mov(asm_::o(0).w(), asm_::l(1.0f));
+				for (const auto target : {1u, 2u})
+				{
+					a.mov(asm_::o(target).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+				}
+
+				a.ret();
+				return;
+			}
+
+			if (surface.blend == surface_blend::none || surface.blend == surface_blend::solid)
+			{
+				a.mov(asm_::r(albedo).w(), asm_::l(1.0f));
+			}
+			else if (surface.blend == surface_blend::alpha)
+			{
+				a.mul(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(albedo).select("wwww"));
+				a.mul(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).select("wwww"));
+			}
+
+			a.mov(asm_::o(0).xyzw(), asm_::r(albedo).xyzw());
 
 			a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.normal).xyzx());
 			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
 			a.rsq(normal.w(), normal.w());
 			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
-			write_normal(a, scratch + 3, inputs.normal, scratch);
+			a.mad_sat(asm_::r(reflection).w(), asm_::r(reflection).w(), asm_::l(-1.0f / 6.0f), asm_::l(1.0f));
+			if (ground.empty())
+			{
+				write_axis(a, inputs.normal, scratch);
+				write_normal(a, scratch + 3, scratch);
+				a.mov(asm_::o(1).xy(), normal.select("xyxx"));
+				a.mad(asm_::o(1).z(), asm_::r(reflection).w(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(0.001466f)); // 2^(16 g) to 2^(17 g)
+				a.mov(asm_::o(1).w(), asm_::r(scratch + 1).w());
+			}
+			else
+			{
+				a.ftou(asm_::r(emission).xy(), asm_::v(0).select("xyxx"));
+				a.mov(asm_::r(emission).zw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+		}), std::back_inserter(code));
+		if (!ground.empty())
+		{
+			ground[0].operands[0] = asm_::r(emission).yw().mask();
+			ground[0].operands[1] = asm_::r(emission).xyzw().swz();
+			code.push_back(ground[0]);
+		}
 
-			a.mad_sat(asm_::r(scratch).x(), asm_::r(reflection).w(), asm_::l(-1.0f / 6.0f), asm_::l(1.0f));
-			a.mad(asm_::o(1).z(), asm_::r(scratch).x(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(0.001466f)); // 2^(16 g) to 2^(17 g)
-			write_specular(a, specular, scratch, 0);
+		std::ranges::move(dxbc::assemble([&](assembler& a)
+		{
+			if (surface.blend == surface_blend::multiply)
+			{
+				return;
+			}
+
+			if (!ground.empty())
+			{
+				const auto normal = asm_::r(scratch + 3), below = asm_::r(emission);
+				write_ground_axis(a, emission, scratch);
+				write_normal(a, scratch + 3, scratch);
+				a.ge(below.z(), below.y(), asm_::l(0.5f));
+				a.movc(below.z(), below.z(), asm_::l(0.5f), asm_::l(0.001466f)); // flag of the ground
+				a.mad(normal.z(), asm_::r(reflection).w(), asm_::l(0.497556f * 16.0f / 17.0f), below.z());
+				a.lt(below.y(), asm_::l(0.0f), below.y());
+				a.and_(normal.xyz(), normal.xyzx(), below.select("yyyy"));
+				a.mul(asm_::o(1).xyz(), normal.xyzx(), asm_::r(albedo).select("wwww"));
+				a.mov(asm_::o(1).w(), asm_::r(albedo).w());
+			}
+
+			write_specular(a, specular, scratch, albedo, 0);
 			a.ret();
 		}), std::back_inserter(code));
 
@@ -487,6 +622,11 @@ namespace zonetool::h1::converter::t7::shader
 
 				instructions.insert(instructions.begin() + 1, copy);
 			}
+		}
+
+		if (!ground.empty())
+		{
+			instructions.insert(instructions.begin() + 1, ground[1]);
 		}
 
 		dxbc::remove_dead_code(instructions);
@@ -518,7 +658,7 @@ namespace zonetool::h1::converter::t7::shader
 		dxbc::remove_unused_declarations(instructions);
 		dxbc::compact_temps(instructions);
 
-		gbuffer_program result{{}, dxbc::collect_usage(instructions)};
+		result.usage = dxbc::collect_usage(instructions);
 		for (const auto& [buffer, rows] : result.usage.rows)
 		{
 			if (buffer >= 100)

@@ -111,7 +111,7 @@ namespace zonetool::h1::converter::t7::material
 				}
 			}
 
-			const auto index = asset->constantBufferIndex[TECHNIQUE_LIT];
+			const auto index = asset->constantBufferIndex[techset.technique];
 			const auto* source = index < asset->constantBufferCount ? &asset->constantBufferTable[index] : nullptr;
 			const auto size = techset.constant_rows * sizeof(vec4_t);
 			if (size && (!source || !source->psData || source->psDataSize < size))
@@ -216,7 +216,8 @@ namespace zonetool::h1::converter::t7::material
 			return world_list::hidden;
 		};
 
-		if (!asset->techniqueSet || !asset->techniqueSet->techniques[TECHNIQUE_LIT])
+		const auto is_decal = asset->cameraRegion == CAMERA_REGION_LIT_DECAL;
+		if (!asset->techniqueSet || (!asset->techniqueSet->techniques[TECHNIQUE_LIT] && (!is_decal || !asset->techniqueSet->techniques[TECHNIQUE_UNLIT])))
 		{
 			return report("no lit technique"); // TODO: unlit, sky, effect and shadow only surfaces
 		}
@@ -226,7 +227,7 @@ namespace zonetool::h1::converter::t7::material
 		case CAMERA_REGION_LIT_OPAQUE:
 			return techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? world_list::opaque : report("its shader is not converted");
 		case CAMERA_REGION_LIT_DECAL:
-			return report("decals are not converted yet"); // TODO
+			return techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? world_list::decal : report("its decal shader is not converted");
 		default:
 			return report("its draw list is not converted yet"); // TODO
 		}
@@ -250,6 +251,11 @@ namespace zonetool::h1::converter::t7::material
 	std::string dump_world(const Material* asset)
 	{
 		return dump(asset, mesh_kind::world);
+	}
+
+	std::string dump_effect(const Material*, const effect_shape) // TODO
+	{
+		return {};
 	}
 
 	void dump_compass(const std::string& name, const std::string&, const std::string&) // TODO

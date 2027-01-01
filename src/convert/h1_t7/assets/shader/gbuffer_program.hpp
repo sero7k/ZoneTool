@@ -13,6 +13,15 @@ namespace zonetool::h1::converter::t7::shader
 		screen_reflection,
 	};
 
+	enum class surface_blend
+	{
+		none, // not a decal
+		solid,
+		premultiplied,
+		alpha,
+		multiply,
+	};
+
 	struct surface_program // a lit MWR pixel shader without a primary light
 	{
 		std::string program;
@@ -20,6 +29,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::set<std::uint32_t> normal_textures;
 		std::map<std::pair<std::uint32_t, std::uint32_t>, dxbc::literal_row> code_constants; // buffer and row
 		std::uint32_t material_buffer;
+		surface_blend blend;
 	};
 
 	struct vertex_color
@@ -32,6 +42,7 @@ namespace zonetool::h1::converter::t7::shader
 	{
 		std::string program;
 		dxbc::resource_usage usage;
+		std::optional<std::uint32_t> ground_slot; // normals under a decal, t0 in the stock shader
 	};
 
 	constexpr auto vertex_color_semantic = 8u;
