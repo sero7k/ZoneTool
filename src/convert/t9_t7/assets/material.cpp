@@ -944,6 +944,33 @@ namespace zonetool::t9::converter::t7::material
 			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 2 && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
 		}
 
+		bool is_backlit_cutout(const Material* asset)
+		{
+			const auto flags = get_techset_flags(asset);
+			return is_backlit(asset) && (flags & TECHSET_FLAG_ALPHA_TEST) && !(flags & TECHSET_FLAG_OPAQUE_DEPTH);
+		}
+
+		std::vector<std::string> get_backlit_bases(const std::string_view kind, const Material* asset) // their depth pass cuts by the thickness map, as in T9
+		{
+			const auto has_gloss = find_texture(asset, TEXTURE_SLOT_ROUGHNESS) || find_texture(asset, TEXTURE_SLOT_AO_MAP) || find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
+			const auto is_layered = get_layer_count(asset) > 1;
+			if (kind == "mc/" && is_layered && has_gloss)
+			{
+				load_donor_zones({"mp_miniature"});
+			}
+			else if (kind == "mcs/" && (is_layered || has_gloss))
+			{
+				load_donor_zones({is_layered ? "mp_infection" : "mp_kung_fu"});
+			}
+
+			if (is_layered)
+			{
+				return {"lit_backlit_micro_tile_blend", "lit_backlit"};
+			}
+
+			return find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) ? std::vector<std::string>{"lit_detail_backlit", "lit_backlit"} : std::vector<std::string>{"lit_backlit"};
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -967,7 +994,11 @@ namespace zonetool::t9::converter::t7::material
 					bases.emplace_back("lit_micro_tile_mix_alphatest");
 				}
 
-				if (backlit)
+				if (backlit && !wind)
+				{
+					bases = get_backlit_bases(kind, asset);
+				}
+				else if (backlit)
 				{
 					bases.emplace_back("fxanim_backlit_alphatest");
 					if (kind == "mcs/" && !donors.contains(std::string("mcs/fxanim_backlit_alphatest") + get_techset_hash(kind)))
@@ -997,7 +1028,7 @@ namespace zonetool::t9::converter::t7::material
 
 				if (backlit)
 				{
-					bases.emplace_back("lit_backlit_micro_tile_blend");
+					std::ranges::copy(get_backlit_bases(kind, asset), std::back_inserter(bases));
 				}
 
 				bases.emplace_back("lit_micro_tile_blend");
@@ -1010,7 +1041,7 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (backlit)
 				{
-					bases = has_detail ? std::vector<std::string>{"lit_detail_backlit", "lit_backlit"} : std::vector<std::string>{"lit_backlit"};
+					bases = get_backlit_bases(kind, asset);
 				}
 
 				if (has_detail)
@@ -1669,6 +1700,11 @@ namespace zonetool::t9::converter::t7::material
 					return std::vector(effect->glow_tint.begin(), effect->glow_tint.end());
 				}
 
+				if (effect && effect->shape == effect_shape::cloud && field.name == "alphaDissolve")
+				{
+					return std::vector{effect->alpha_dissolve};
+				}
+
 				return effect && effect->hdr_scale && field.name == "hdrScale" ? std::vector{*effect->hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
 			}, allocator);
 		}
@@ -2071,7 +2107,8 @@ namespace zonetool::t9::converter::t7::material
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
-				if (std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
+				const auto is_baked = effect && !color_image.empty() && (slot == TEXTURE_SLOT_ALBEDO_RAMP || slot == TEXTURE_SLOT_EMISSIVE_RAMP);
+				if (!is_baked && std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
 					[converted_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == converted_slot; }))
 				{
 					add_mismatch(std::format("{}: T9 slot {:08X} has no BO3 slot", donor->first, slot));
@@ -2219,6 +2256,17 @@ namespace zonetool::t9::converter::t7::material
 					if (const auto normal = image::dump_normal(normal_map->image, *roughening, get_semantic(texture.nameHash)))
 					{
 						texture.image = make_reference<target::GfxImage>(*normal, allocator);
+						continue;
+					}
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && donor->first.contains("lit_") && is_backlit_cutout(asset) && find_texture(asset, TEXTURE_SLOT_TINT_MASK))
+				{
+					const auto* alpha = find_opacity_texture(asset);
+					const auto* color = alpha ? alpha : find_color_texture(asset);
+					if (const auto cut = color ? image::dump_cut_thickness(find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP)->image, color->image, alpha ? 0 : 3, get_semantic(texture.nameHash)) : std::nullopt)
+					{
+						texture.image = make_reference<target::GfxImage>(*cut, allocator);
 						continue;
 					}
 				}
@@ -2669,6 +2717,11 @@ namespace zonetool::t9::converter::t7::material
 		if (!(flags & TECHSET_FLAG_ALPHA_TEST) || (flags & TECHSET_FLAG_OPAQUE_DEPTH) || is_reveal_mix(asset))
 		{
 			return {};
+		}
+
+		if (is_backlit_cutout(asset))
+		{
+			return image::read_opacity(find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP)->image, 0, 1.0f);
 		}
 
 		const auto* alpha = find_opacity_texture(asset);
@@ -3139,6 +3192,11 @@ namespace zonetool::t9::converter::t7::material
 		if (glows && sprite.hdr_scale)
 		{
 			name += std::format("_h{:x}", std::bit_cast<std::uint32_t>(*sprite.hdr_scale));
+		}
+
+		if (is_cloud && sprite.alpha_dissolve != 1.0f)
+		{
+			name += std::format("_d{:x}", std::bit_cast<std::uint32_t>(sprite.alpha_dissolve));
 		}
 
 		const auto has_tint = glows && !is_cloud && std::ranges::max(sprite.glow_tint) - std::ranges::min(sprite.glow_tint) > 0.002f; // clouds take only the alpha of a tint in T9

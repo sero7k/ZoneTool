@@ -394,7 +394,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect, get_glow_color(elem)}));
+			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect, get_glow_color(elem), elem.alphaDissolve}));
 			return material;
 		}
 

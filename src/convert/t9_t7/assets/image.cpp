@@ -958,6 +958,58 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_cut_thickness(const GfxImage* thickness, const GfxImage* opacity, const std::uint32_t channel, const zonetool::t7::GfxImageSemantic semantic) // depth PS of techset 2048e3fc89aaff8c
+	{
+		thickness = resolve(thickness);
+		opacity = resolve(opacity);
+		const auto name = std::format("{}_c{:08x}", xhash_name(thickness->name), hash_name(std::format("{}{}", xhash_name(opacity->name), channel)));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* thickness_texels = decode_rgba8(thickness);
+		const auto* opacity_texels = decode_rgba8(opacity);
+		if (!thickness_texels || !opacity_texels)
+		{
+			return {};
+		}
+
+		const auto& source = *thickness_texels->GetImage(0, 0, 0);
+		const auto& mask = *opacity_texels->GetImage(0, 0, 0);
+		const auto width = std::max(source.width, mask.width);
+		const auto height = std::max(source.height, mask.height);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for_each_row(height, [&](const std::size_t y)
+		{
+			for (auto x = std::size_t{}; x < width; x++)
+			{
+				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+				const auto depth = sample_wrap(source, u, v)[0];
+				const auto value = encode_unorm(depth * sample_wrap(mask, u, v)[channel] < 0.5f ? 0.0f : depth);
+				auto* texel = values + (y * width + x) * 4;
+				texel[0] = texel[1] = texel[2] = value;
+				texel[3] = 0xFF;
+			}
+		});
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_flare(const GfxImage* asset, const float desaturation, const std::array<float, 2>& pivot, const bool is_mask)
 	{
 		asset = resolve(asset);

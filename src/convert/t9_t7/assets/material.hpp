@@ -76,6 +76,7 @@ namespace zonetool::t9::converter::t7::material
 		float peak = 1.0f;
 		bool whole_pictures = false;
 		std::array<float, 3> glow_tint{1.0f, 1.0f, 1.0f};
+		float alpha_dissolve = 1.0f; // clouds read it from the material, the others from the element
 	};
 
 	struct color_tint
