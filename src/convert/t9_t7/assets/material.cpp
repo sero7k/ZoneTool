@@ -1425,10 +1425,16 @@ namespace zonetool::t9::converter::t7::material
 				load_donor_zones({"mp_city"});
 			}
 
+			const auto has_specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) != nullptr;
+			if (layer_count == 1 && kind == "mc/" && !surface.empty() && !has_specular && still.contains("_advanced"))
+			{
+				load_donor_zones({"mp_sector"}); // has the gloss and occlusion maps without the specular map
+			}
+
 			const auto layers = layer_count > 1 ? std::format("_{}layer", layer_count) : "";
 			const auto moving = find_donor_techset(kind, base + "_scroll" + layers + surface, asset);
 			const auto get_maps = [&](const std::string& name, const std::string& start) { return name.substr(start.size()); };
-			const auto same_maps = !moving.empty() && get_maps(moving, std::string(kind) + base + "_scroll" + layers + surface) == get_maps(still, std::string(kind) + base + surface);
+			const auto same_maps = (moving.contains("_plus") && !has_specular) || (!moving.empty() && get_maps(moving, std::string(kind) + base + "_scroll" + layers + surface) == get_maps(still, std::string(kind) + base + surface));
 			if (!same_maps)
 			{
 				ZONETOOL_WARNING("Material \"%s\": its glow stands still, BO3 has no techset with its maps (%s, %s)", xhash_name(asset->name).data(), still.data(), moving.empty() ? "none" : moving.data());
