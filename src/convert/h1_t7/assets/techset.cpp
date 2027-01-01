@@ -69,7 +69,7 @@ namespace zonetool::h1::converter::t7::techset
 			}
 
 			const auto scales_ground = (from == GFXS_BLEND_ZERO && to == GFXS_BLEND_SRCCOLOR) || (from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_ZERO);
-			if (technique == TECHNIQUE_UNLIT && operation == GFXS_BLENDOP_ADD && scales_ground)
+			if (operation == GFXS_BLENDOP_ADD && scales_ground)
 			{
 				return shader::surface_blend::multiply;
 			}
