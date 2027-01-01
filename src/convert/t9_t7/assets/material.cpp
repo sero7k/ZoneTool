@@ -2216,24 +2216,22 @@ namespace zonetool::t9::converter::t7::material
 			const auto masks_tint = std::any_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
 				[](const target::MaterialTextureDef& texture) { return texture.nameHash == target_slot_tint_mask2; });
 			const auto roughening = effect ? std::nullopt : get_normal_roughening(asset);
-			for (auto i = 0; i < asset->textureCount; i++)
+			std::set<std::uint32_t> baked_slots;
+			const auto set_baked = [&](const MaterialTextureDef* alpha, const GfxImage* detail)
 			{
-				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
-				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
-				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
-					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
-				if (is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				if (alpha)
 				{
-					continue;
+					baked_slots.insert(alpha->slot);
 				}
 
-				const auto is_baked = effect && !color_image.empty() && (slot == TEXTURE_SLOT_ALBEDO_RAMP || slot == TEXTURE_SLOT_EMISSIVE_RAMP);
-				if (!is_baked && std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
-					[converted_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == converted_slot; }))
+				for (const auto slot : {TEXTURE_SLOT_UNDER_COLOR_MAP, TEXTURE_SLOT_DETAIL_COLOR_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP})
 				{
-					add_mismatch(std::format("{}: T9 slot {:08X} has no BO3 slot", donor->first, slot));
+					if (const auto* texture = find_texture(asset, slot); texture && texture->image == detail)
+					{
+						baked_slots.insert(slot);
+					}
 				}
-			}
+			};
 
 			for (auto i = 0; i < converted->textureCount; i++)
 			{
@@ -2355,6 +2353,7 @@ namespace zonetool::t9::converter::t7::material
 							alpha ? alpha->image : nullptr, *detail, get_semantic(texture.nameHash), alpha_scale, tint && tint->alpha_mask))
 						{
 							texture.image = make_reference<target::GfxImage>(*detailed, allocator);
+							set_baked(alpha, detail->map);
 							continue;
 						}
 					}
@@ -2366,6 +2365,7 @@ namespace zonetool::t9::converter::t7::material
 					if (tinted)
 					{
 						texture.image = make_reference<target::GfxImage>(*tinted, allocator);
+						set_baked(alpha, nullptr);
 						continue;
 					}
 				}
@@ -2435,6 +2435,25 @@ namespace zonetool::t9::converter::t7::material
 				else
 				{
 					texture.image = make_reference<target::GfxImage>(texture.image && texture.image->name ? get_common_image(texture) : get_default_image(texture), allocator);
+				}
+			}
+
+			for (auto i = 0; i < asset->textureCount; i++)
+			{
+				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
+				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
+				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
+					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
+				if (is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				{
+					continue;
+				}
+
+				const auto is_baked = baked_slots.contains(slot) || (layered && slot == TEXTURE_SLOT_REVEAL_MAP && has_reveal_weight(asset)) || (effect && !color_image.empty() && (slot == TEXTURE_SLOT_ALBEDO_RAMP || slot == TEXTURE_SLOT_EMISSIVE_RAMP));
+				if (!is_baked && std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
+					[converted_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == converted_slot; }))
+				{
+					add_mismatch(std::format("{}: T9 slot {:08X} has no BO3 slot", donor->first, slot));
 				}
 			}
 
