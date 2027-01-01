@@ -1134,6 +1134,12 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		bool is_cut_by_reveal(const Material* asset) // and not by the alpha of the colour (PS of techsets 4a8ca87639e93623, 371bd254ad3c2fbb)
+		{
+			return find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) && !find_texture(asset, TEXTURE_SLOT_ALPHA_MAP) && get_layer_count(asset) == 1
+				&& !(get_techset_flags(asset) & TECHSET_FLAG_TWO_SIDED) && !has_swapped_color_and_normal(asset);
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1173,6 +1179,10 @@ namespace zonetool::t9::converter::t7::material
 				if (wind)
 				{
 					bases.emplace_back("fxanim_vegetation");
+				}
+				else if (!backlit && is_cut_by_reveal(asset))
+				{
+					bases.emplace_back("lit_alphatest_reveal");
 				}
 
 				bases.emplace_back("lit_alphatest");
@@ -1360,7 +1370,7 @@ namespace zonetool::t9::converter::t7::material
 			if (!find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) || has_reveal_weight(asset))
 			{
 				const auto name = find_donor_techset(kind, "lit_decal_micro_tile_mix", asset);
-				return !name.empty() && has_reveal_weight(asset) && has_base_color(asset) ? add_base_color_techset(name, true) : name;
+				return !name.empty() && has_base_color(asset) ? add_base_color_techset(name, true) : name;
 			}
 
 			load_donor_zones({"mp_city"});
