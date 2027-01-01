@@ -1475,7 +1475,11 @@ namespace zonetool::t9
 		std::uint8_t lodScaleIndex;
 		char __pad0;
 		float lodThresholds[8];
-		char __pad1[0x4A];
+		float areaScale;
+		float cullOutRadius;
+		float areaScaleBias[3];
+		float cullOutRadiusScaleBias[3];
+		char __pad1[0x2A];
 		std::int8_t attachmentCount;
 		char __pad2[0x9];
 	};

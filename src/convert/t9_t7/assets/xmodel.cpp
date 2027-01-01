@@ -1857,10 +1857,11 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->highestShadowLod = target::XMODEL_LOD_0;
 		converted->highestRenderLod = target::XMODEL_LOD_0;
 		converted->areaScale = 1.0f;
+		converted->cullOutRadius = std::max(asset->cullOutRadius, 1.0f);
 		for (auto i = 0; i < 3; i++)
 		{
 			converted->lodAreaScale[i] = 1.0f;
-			converted->lodCullScale[i] = cull_scale;
+			converted->lodCullScale[i] = cull_scale * std::max(asset->cullOutRadius * asset->cullOutRadiusScaleBias[i], 1.0f) / converted->cullOutRadius; // both games hide at the product, at least 1 (T9 cs 780f14d444f43c6f)
 		}
 
 		const auto last_lod = static_cast<target::XModelLod>(meshes.size() - 1);
