@@ -169,6 +169,7 @@ namespace zonetool::t9::converter::t7::material
 	std::string dump_thermal_screen(const Material* source);
 	bool is_sticker_place(const Material* source);
 	std::uint8_t get_decal_sort(const Material* source);
+	std::vector<std::uint64_t> get_draw_rank(const Material* source); // order of surfaces with the same decal sort (sub_7FF6E4262EB0)
 	bool is_impostor(const Material* asset);
 	bool is_sea(const Material* source);
 	std::optional<sea_material> read_sea(const Material* source);

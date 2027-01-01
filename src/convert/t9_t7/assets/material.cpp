@@ -3602,6 +3602,40 @@ namespace zonetool::t9::converter::t7::material
 		return asset->techniqueSet && (asset->techniqueSet->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x57343CF3D53A6C06ull;
 	}
 
+	std::vector<std::uint64_t> get_draw_rank(const Material* source)
+	{
+		const auto* asset = resolve(source);
+		const auto* techset = resolve_techset(asset);
+		const auto get_hash = [](const XHash& name) { return name.value & 0x7FFFFFFFFFFFFFFFull; };
+		std::vector<std::uint64_t> rank;
+		for (const auto index : {13, 3, 15, 6, 5})
+		{
+			const auto* technique = techset ? techset->techniques[index] : nullptr;
+			const auto* shaders = technique ? technique->passes[0].shaderSet : nullptr;
+			if (!shaders || !shaders->layout)
+			{
+				continue;
+			}
+
+			const auto& layout = *shaders->layout;
+			const auto blends = layout.rasterFlags & RASTER_FLAG_INDEPENDENT_BLEND;
+			rank.push_back(blends);
+			rank.insert(rank.end(), layout.blendStates, layout.blendStates + (blends ? 8 : 1));
+			rank.insert(rank.end(), std::begin(layout.unknown20), std::end(layout.unknown20));
+			rank.insert(rank.end(), std::begin(layout.unknown31), std::end(layout.unknown31));
+			for (const auto* program : {shaders->programs[0], shaders->programs[1]})
+			{
+				rank.push_back(program ? get_hash(program->name) : 0);
+			}
+
+			break;
+		}
+
+		rank.push_back(techset ? get_hash(techset->name) : 0);
+		rank.push_back(get_hash(asset->name));
+		return rank;
+	}
+
 	std::uint8_t get_decal_sort(const Material* source)
 	{
 		const auto* asset = resolve(source);

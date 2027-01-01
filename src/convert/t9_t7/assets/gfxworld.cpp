@@ -63,6 +63,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			float map_mins[3]{}; // without the terrain
 			float map_maxs[3]{};
 			std::unordered_set<std::uint32_t> baked_models; // T9 instances drawn as world surfaces
+			std::array<std::uint8_t, target::MAX_DECAL_SORT + 1> decal_sorts{}; // after the surfaces of one T9 sort are split
 		};
 
 		template <typename T>
@@ -172,6 +173,105 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return surface.decalSort ? static_cast<std::uint8_t>(surface.decalSort) : material::get_decal_sort(surface.material);
 		}
 
+		struct ranked_decal
+		{
+			target::GfxSurface* surface;
+			std::vector<std::uint64_t> rank;
+			int level = 0;
+		};
+
+		void split_decal_sorts(world_geometry& geometry, const std::vector<std::pair<std::size_t, const Material*>>& sources) // T9 ranks the materials of one sort, BO3 ranks the converted ones in another order
+		{
+			std::map<const Material*, std::vector<std::uint64_t>> ranks;
+			std::map<std::uint8_t, std::vector<ranked_decal>> sorts;
+			for (const auto& [index, material] : sources)
+			{
+				const auto [rank, is_new] = ranks.try_emplace(material);
+				if (is_new)
+				{
+					rank->second = material::get_draw_rank(material);
+				}
+
+				sorts[geometry.surfaces[index].decalSort].push_back({&geometry.surfaces[index], rank->second});
+			}
+
+			const auto touches = [](const target::GfxSurface& a, const target::GfxSurface& b)
+			{
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					if (a.bounds[0][axis] > b.bounds[1][axis] + 1.0f || b.bounds[0][axis] > a.bounds[1][axis] + 1.0f)
+					{
+						return false;
+					}
+				}
+
+				return true;
+			};
+
+			auto level_count = 0;
+			std::map<std::uint8_t, int> levels;
+			for (auto& [sort, decals] : sorts)
+			{
+				std::ranges::stable_sort(decals, {}, &ranked_decal::rank);
+				auto& count = levels[sort];
+				for (auto i = 0ull; i < decals.size(); i++)
+				{
+					for (auto k = 0ull; k < i; k++)
+					{
+						if (decals[k].level >= decals[i].level && decals[k].rank != decals[i].rank && touches(*decals[k].surface, *decals[i].surface))
+						{
+							decals[i].level = decals[k].level + 1;
+						}
+					}
+
+					count = std::max(count, decals[i].level + 1);
+				}
+
+				level_count += count;
+			}
+
+			const auto highest = static_cast<int>(target::MAX_DECAL_SORT) - 1;
+			const auto added_levels = level_count - static_cast<int>(sorts.size());
+			const auto free_levels = std::min(added_levels, highest + 1 - static_cast<int>(sorts.size()));
+			const auto get_kept_levels = [&](const int count)
+			{
+				return added_levels ? 1 + (count - 1) * free_levels / added_levels : count;
+			};
+			auto remaining = 0;
+			for (const auto& [_, count] : levels)
+			{
+				remaining += get_kept_levels(count);
+			}
+
+			auto next = 0;
+			auto source_sort = 0;
+			for (auto& [sort, decals] : sorts)
+			{
+				const auto count = levels[sort];
+				const auto kept = get_kept_levels(count);
+				const auto first = std::max(next, std::min<int>(sort, highest + 1 - remaining));
+				for (const auto& decal : decals)
+				{
+					decal.surface->decalSort = static_cast<std::uint8_t>(first + kept - 1 - decal.level * kept / count);
+				}
+
+				for (; source_sort <= sort; source_sort++)
+				{
+					geometry.decal_sorts[source_sort] = static_cast<std::uint8_t>(first);
+				}
+
+				next = first + kept;
+				remaining -= kept;
+			}
+
+			for (; source_sort <= static_cast<int>(target::MAX_DECAL_SORT); source_sort++)
+			{
+				geometry.decal_sorts[source_sort] = static_cast<std::uint8_t>(std::min<int>(std::max(source_sort, next), target::MAX_DECAL_SORT));
+			}
+
+			ZONETOOL_INFO("gfxworld: %zu decals with %zu sorts need %d levels", sources.size(), sorts.size(), level_count);
+		}
+
 		world_geometry build_surfaces(const GfxWorld* asset, utils::memory::allocator& allocator)
 		{
 			world_geometry geometry{};
@@ -216,6 +316,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				return std::pair(get_list_order(surface.list), surface.list == material::world_list::water);
 			});
 
+			std::vector<std::pair<std::size_t, const Material*>> decals;
 			std::unordered_map<const Material*, target::Material*> materials;
 			for (const auto& entry : selected)
 			{
@@ -250,6 +351,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 				converted.material = converted_material;
 				converted.flags = get_surface_flags(entry.list);
 				converted.decalSort = get_decal_sort(surface);
+				if (entry.list == material::world_list::decal)
+				{
+					decals.emplace_back(geometry.surfaces.size() - 1, source_material);
+				}
+
 				expand_bounds(geometry.mins, geometry.maxs, tris.mins);
 				expand_bounds(geometry.mins, geometry.maxs, tris.maxs);
 
@@ -259,6 +365,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				}
 			}
 
+			split_decal_sorts(geometry, decals);
 			ZONETOOL_INFO("gfxworld \"%s\": %zu surfaces (opaque %u, decal %u, forward %u, trans %u), %zu materials, %u hidden, %u invalid",
 				xhash_name(asset->name).data(), geometry.surfaces.size(), geometry.list_end[0], geometry.list_end[1] - geometry.list_end[0],
 				geometry.list_end[2] - geometry.list_end[1], geometry.list_end[3] - geometry.list_end[2], materials.size(), hidden, invalid);
@@ -1596,7 +1703,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 					auto* converted_material = allocator.allocate<target::Material>();
 					converted_material->info.name = allocator.duplicate_string(material::dump_world(surface.material));
 					auto converted = make_surface(base_vertex, vertex_count, base_index, surface.triCount * 3u, mins, maxs, get_uv_density(data, surface), converted_material, list);
-					converted.decalSort = get_decal_sort(surface);
+					converted.decalSort = geometry.decal_sorts[std::min<std::size_t>(get_decal_sort(surface), target::MAX_DECAL_SORT)];
 					insert_surfaces(geometry, get_list_order(list), {converted});
 					added++;
 				}

@@ -846,7 +846,7 @@ namespace zonetool::t9
 
 	struct MaterialShaderProgram
 	{
-		char __pad0[0x8];
+		XHash name;
 		std::uint8_t* bytecode;
 		std::uint32_t bytecodeSize;
 		char __pad1[0x4];
@@ -854,14 +854,18 @@ namespace zonetool::t9
 
 	enum MaterialRasterFlags : std::uint32_t
 	{
+		RASTER_FLAG_INDEPENDENT_BLEND = 0x1,
 		RASTER_FLAG_CULL_BACK = 0x2,
 	};
 
 	struct MaterialShaderSetLayout
 	{
-		char __pad0[0x2C];
+		std::uint32_t blendStates[8]; // one without the flag
+		std::uint32_t unknown20[3];
 		std::uint32_t rasterFlags;
-		char __pad1[0x8];
+		char __pad0[0x1];
+		std::uint8_t unknown31[2];
+		char __pad1[0x5];
 	};
 
 	struct MaterialShaderSetInfo
