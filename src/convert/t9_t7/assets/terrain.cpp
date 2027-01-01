@@ -80,9 +80,10 @@ namespace zonetool::t9::converter::t7::terrain
 		}
 	}
 
-	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // mean of the T9 ground picture on each layer
+	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // most common brightness of the T9 ground picture on each layer, roads and models on it are spread
 	{
-		std::vector<std::array<double, 4>> sums(terrain->tiles[0].layerCount), inner_sums(terrain->tiles[0].layerCount); // inner: no other layer beside the texel
+		using color_sum = std::array<double, 4>;
+		std::vector<std::array<color_sum, 42>> histograms(terrain->tiles[0].layerCount); // 40 steps of brightness with a border
 		for (auto t = 0u; t < terrain->tileCount; t++)
 		{
 			const auto& tile = terrain->tiles[t];
@@ -102,42 +103,73 @@ namespace zonetool::t9::converter::t7::terrain
 			const auto& index_surface = *indices->GetImage(0, 0, 0);
 			const auto& color_surface = *texels.GetImage(0, 0, 0);
 			const auto* values = reinterpret_cast<const float*>(color_surface.pixels);
-			for (auto y = 0u; y < color_surface.height; y++)
+			const auto radius = 2u;
+			const auto reach = static_cast<int>((radius * index_surface.width + color_surface.width - 1) / color_surface.width);
+			for (auto y = radius; y + radius < color_surface.height; y++)
 			{
-				for (auto x = 0u; x < color_surface.width; x++)
+				for (auto x = radius; x + radius < color_surface.width; x++)
 				{
-					const auto layer = index_surface.pixels[y * index_surface.height / color_surface.height * index_surface.rowPitch + x * index_surface.width / color_surface.width];
-					const auto* texel = values + (y * color_surface.width + x) * 4;
-					if (layer >= sums.size() || texel[0] + texel[1] + texel[2] < 0.005f) // the finer tile covers the black part
+					const auto index_x = static_cast<int>(x * index_surface.width / color_surface.width);
+					const auto index_y = static_cast<int>(y * index_surface.height / color_surface.height);
+					const auto layer = index_surface.pixels[index_y * index_surface.rowPitch + index_x];
+					if (layer >= histograms.size() || !is_same_layer(index_surface, index_x, index_y, reach))
 					{
 						continue;
 					}
 
-					const auto reach = static_cast<int>((index_surface.width + color_surface.width - 1) / color_surface.width);
-					const auto is_inner = is_same_layer(index_surface, static_cast<int>(x * index_surface.width / color_surface.width), static_cast<int>(y * index_surface.height / color_surface.height), reach);
-					for (auto* target : {&sums[layer], is_inner ? &inner_sums[layer] : nullptr})
+					color_sum sum{};
+					for (auto row = y - radius; row <= y + radius; row++)
 					{
-						for (auto c = 0; target && c < 3; c++)
+						for (auto column = x - radius; column <= x + radius; column++)
 						{
-							(*target)[c] += texel[c];
-						}
+							const auto* texel = values + (row * color_surface.width + column) * 4;
+							if (texel[0] + texel[1] + texel[2] < 0.005f) // the finer tile covers the black part
+							{
+								continue;
+							}
 
-						if (target)
-						{
-							(*target)[3] += 1.0;
+							std::transform(texel, texel + 3, sum.begin(), sum.begin(), std::plus<double>());
+							sum[3] += 1.0;
 						}
 					}
+
+					if (sum[3] == 0.0)
+					{
+						continue;
+					}
+
+					const auto brightness = (sum[0] + sum[1] + sum[2]) / sum[3] / 3.0;
+					auto& step = histograms[layer][1 + static_cast<std::size_t>(std::clamp(brightness * 40.0, 0.0, 39.0))];
+					for (auto c = 0u; c < 3; c++)
+					{
+						step[c] += sum[c] / sum[3];
+					}
+
+					step[3] += 1.0;
 				}
 			}
 		}
 
-		std::vector<std::optional<std::array<float, 3>>> result(sums.size());
-		for (auto i = 0u; i < sums.size(); i++)
+		std::vector<std::optional<std::array<float, 3>>> result(histograms.size());
+		for (auto i = 0u; i < histograms.size(); i++)
 		{
-			const auto& sum = inner_sums[i][3] >= 256.0 ? inner_sums[i] : sums[i];
-			if (const auto count = sum[3]; count >= 256.0)
+			color_sum best{};
+			auto total = 0.0;
+			for (auto step = 1u; step + 1 < histograms[i].size(); step++)
 			{
-				result[i] = std::array{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)};
+				color_sum sum{};
+				for (const auto& part : std::span(histograms[i]).subspan(step - 1, 3))
+				{
+					std::ranges::transform(part, sum, sum.begin(), std::plus<double>());
+				}
+
+				total += histograms[i][step][3];
+				best = sum[3] > best[3] ? sum : best;
+			}
+
+			if (total >= 256.0)
+			{
+				result[i] = std::array{static_cast<float>(best[0] / best[3]), static_cast<float>(best[1] / best[3]), static_cast<float>(best[2] / best[3])};
 			}
 		}
 
