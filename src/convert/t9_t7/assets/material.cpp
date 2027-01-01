@@ -1155,6 +1155,20 @@ namespace zonetool::t9::converter::t7::material
 				&& !(get_techset_flags(asset) & TECHSET_FLAG_TWO_SIDED) && !has_swapped_color_and_normal(asset);
 		}
 
+		bool is_cut_in_picture(const Material* asset) // the others cut their shadow only (PS of techsets 506c33d4c073d7a7, 3a6f51143bec889a, 1d0b87f90a92be19)
+		{
+			return is_backlit_cutout(asset) && (find_texture(asset, TEXTURE_SLOT_TINT_MASK) || find_texture(asset, TEXTURE_SLOT_ALPHA_MAP));
+		}
+
+		std::string add_color_cut_techset(const std::string& donor_name)
+		{
+			return add_patched_techset(donor_name, "_cut", [](const auto program, const target::MaterialDrawMethod& method)
+			{
+				const auto registers = get_layer_registers(method);
+				return registers.empty() ? std::nullopt : shader_patch::cut_out(program, registers[0]);
+			});
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1263,6 +1277,11 @@ namespace zonetool::t9::converter::t7::material
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
 					name = add_missing_maps(name, asset);
+					if (name.contains("/lit_") && name.contains("backlit") && is_cut_in_picture(asset))
+					{
+						name = add_color_cut_techset(name);
+					}
+
 					if (name.contains("grime_mix") && has_under_color(asset))
 					{
 						return add_under_color_techset(name, asset);
@@ -2738,7 +2757,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && donor->first.contains("lit_") && is_backlit_cutout(asset) && find_texture(asset, TEXTURE_SLOT_TINT_MASK))
+				if (texture.nameHash == TEXTURE_SLOT_THICKNESS_MAP && donor->first.contains("lit_") && is_cut_in_picture(asset))
 				{
 					const auto* alpha = find_opacity_texture(asset);
 					const auto* color = alpha ? alpha : find_color_texture(asset);
