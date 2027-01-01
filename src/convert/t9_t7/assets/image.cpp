@@ -965,6 +965,51 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_turned(const GfxImage* asset, const unsigned int quarters, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		asset = resolve(asset);
+		const auto name = std::format("{}_q{}", xhash_name(asset->name), quarters);
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto width = quarters % 2 ? surface.height : surface.width;
+		const auto height = quarters % 2 ? surface.width : surface.height;
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for (auto i = std::size_t{}; i < width * height; i++)
+		{
+			auto u = (static_cast<float>(i % width) + 0.5f) / static_cast<float>(width);
+			auto v = (static_cast<float>(i / width) + 0.5f) / static_cast<float>(height);
+			for (auto turn = 0u; turn < quarters; turn++)
+			{
+				u = std::exchange(v, 1.0f - u);
+			}
+
+			const auto texel = sample_wrap(surface, u, v);
+			for (auto c = 0; c < 4; c++)
+			{
+				values[i * 4 + c] = encode_unorm(texel[c]);
+			}
+		}
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_inverted(const GfxImage* asset, const zonetool::t7::GfxImageSemantic semantic)
 	{
 		asset = resolve(asset);

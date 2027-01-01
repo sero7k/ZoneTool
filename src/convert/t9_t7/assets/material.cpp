@@ -1761,7 +1761,7 @@ namespace zonetool::t9::converter::t7::material
 			return converted;
 		}
 
-		std::vector<float> convert_foam_movement(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // VS of techset 7ed031da4288588d; TODO: the foam picture is not turned
+		std::vector<float> convert_foam_movement(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // VS of techset 7ed031da4288588d; dump_foam turns the picture
 		{
 			const auto scale = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScale", shader_stage::vertex);
 			const auto speed = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScrollSpeed", shader_stage::vertex);
@@ -2445,6 +2445,14 @@ namespace zonetool::t9::converter::t7::material
 			return reference;
 		}
 
+		std::optional<std::string> dump_foam(const Material* asset) // BO3 cannot turn the layers, in quarters the picture can
+		{
+			const auto* foam = find_texture(asset, TEXTURE_SLOT_FOAM_BASE);
+			const auto turn = foam ? find_constant_value<std::array<float, 4>>(asset, read_material_instance(asset), "foamMaskRotate0", shader_stage::vertex) : std::nullopt;
+			const auto quarters = turn ? std::lround(std::atan2((*turn)[1], (*turn)[0]) / (std::numbers::pi_v<float> / 2.0f)) & 3 : 0;
+			return quarters ? image::dump_turned(foam->image, static_cast<unsigned int>(quarters), get_semantic(TEXTURE_SLOT_FOAM_BASE)) : std::nullopt;
+		}
+
 		const Material* resolve(const Material* asset)
 		{
 			if (asset->techniqueSet || asset->textureCount)
@@ -2751,6 +2759,12 @@ namespace zonetool::t9::converter::t7::material
 						texture.image = make_reference<target::GfxImage>(image::dump_flat_color({film_mask, film_mask, film_mask}, 1.0f), allocator);
 						continue;
 					}
+				}
+
+				if (const auto foam = texture.nameHash == TEXTURE_SLOT_FOAM_BASE ? dump_foam(asset) : std::nullopt)
+				{
+					texture.image = make_reference<target::GfxImage>(*foam, allocator);
+					continue;
 				}
 
 				const auto* water_decal = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && get_world_list(asset) == world_list::water ? find_texture(asset, TEXTURE_SLOT_DECAL_MAP) : nullptr;
