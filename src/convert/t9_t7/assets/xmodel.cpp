@@ -918,83 +918,52 @@ namespace zonetool::t9::converter::t7::xmodel
 			target_mesh.triangle_count += other.triangle_count;
 		}
 
-		float get_sway_length(const float* v) // BO3 sways a vertex by its distance from the origin of the model (VS of mc/fxanim_vegetation)
+		void repeat_mesh(converted_mesh& mesh, const std::uint32_t copies, utils::memory::allocator& allocator) // one bone for each copy
 		{
-			return std::sqrt(v[0] * v[0] + v[1] * v[1] + 2.0f * v[2] * v[2]);
-		}
-
-		void copy_mesh(converted_mesh& mesh, const std::span<const model_copy> copies, const float area_scale, mesh_bounds& bounds, utils::memory::allocator& allocator)
-		{
-			converted_mesh joined{};
-			joined.mesh = mesh.mesh;
+			converted_mesh result{mesh.mesh};
+			add_bones(result.mesh->partBits, copies);
 			for (auto i = 0u; i < mesh.surfaces.size(); i++)
 			{
 				const auto& source = mesh.surfaces[i];
-				const auto bends = material::bends_in_wind(mesh.materials[i], "mc/");
-				const auto* positions = mesh.positions.data() + source.baseVertOffset * 3ull;
-				const auto* vertices = mesh.vertices.data() + source.baseVertOffset;
-				const auto* indices = mesh.indices.data() + source.baseIndexOffset;
-				const auto max_copies = std::max<std::size_t>(0xFFFFu / std::max({source.vertCount, source.triCount, std::uint16_t{1}}), 1);
-				for (auto first = 0ull; first < copies.size(); first += max_copies)
+				const auto vertices = std::span(mesh.vertices).subspan(source.baseVertOffset, source.vertCount);
+				const auto positions = std::span(mesh.positions).subspan(source.baseVertOffset * 3ull, source.vertCount * 3ull);
+				const auto indices = std::span(mesh.indices).subspan(source.baseIndexOffset, source.triCount * 3ull);
+				const auto max_copies = std::max(0xFFFFu / std::max<std::uint32_t>({source.vertCount, source.triCount, 1u}), 1u);
+				for (auto first = 0u; first < copies; first += max_copies)
 				{
-					const auto part = copies.subspan(first, std::min(max_copies, copies.size() - first));
-					auto& surface = joined.surfaces.emplace_back(source);
-					surface.vertCount = static_cast<std::uint16_t>(source.vertCount * part.size());
-					surface.triCount = static_cast<std::uint16_t>(source.triCount * part.size());
-					surface.baseVertOffset = static_cast<std::uint32_t>(joined.vertices.size());
-					surface.baseIndexOffset = static_cast<std::uint32_t>(joined.indices.size());
-					surface.vertListCount = 1;
-					surface.vertList = allocator.allocate<target::XRigidVertList>();
-					surface.vertList->vertCount = surface.vertCount;
-					surface.vertList->triCount = surface.triCount;
-					joined.materials.emplace_back(mesh.materials[i]);
-					joined.are_extra.emplace_back(std::uint8_t{});
-					joined.surface_areas.emplace_back(mesh.surface_areas[i] * static_cast<float>(part.size()));
-					joined.uv_densities.emplace_back(mesh.uv_densities[i]);
-					for (const auto& copy : part)
+					const auto count = std::min(max_copies, copies - first);
+					auto& surface = result.surfaces.emplace_back(source);
+					surface.flags = static_cast<target::XSurfaceFlags>(target::XSURFACE_FLAG_SKINNED | target::XSURFACE_FLAG_STREAMED | target::XSURFACE_FLAG_BLENDED);
+					surface.vertListCount = 0;
+					surface.vertList = nullptr;
+					surface.vertCount = static_cast<std::uint16_t>(source.vertCount * count);
+					surface.triCount = static_cast<std::uint16_t>(source.triCount * count);
+					surface.baseVertOffset = static_cast<std::uint32_t>(result.vertices.size());
+					surface.baseIndexOffset = static_cast<std::uint32_t>(result.indices.size());
+					std::ranges::fill(surface.partBits, 0);
+					for (auto copy = 0u; copy < count; copy++)
 					{
-						const auto base = static_cast<std::uint16_t>(joined.vertices.size() - surface.baseVertOffset);
-						std::transform(indices, indices + source.triCount * 3ull, std::back_inserter(joined.indices), [base](const std::uint16_t index) { return static_cast<std::uint16_t>(base + index); });
-						const auto rotation = DirectX::XMLoadFloat4(&copy.rotation);
-						const auto turn = [&rotation](const std::uint32_t packed)
-						{
-							std::array<float, 3> result{};
-							const auto v = unpack_unit(packed);
-							DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(result.data()), DirectX::XMVector3Rotate(DirectX::XMVectorSet(v[0], v[1], v[2], 0.0f), rotation));
-							return pack_unit(result) | (packed & 0xC0000000);
-						};
-
-						for (auto v = 0u; v < source.vertCount; v++)
-						{
-							const auto* local = positions + v * 3ull;
-							float moved[3]{};
-							DirectX::XMStoreFloat3(reinterpret_cast<DirectX::XMFLOAT3*>(moved), DirectX::XMVector3Rotate(DirectX::XMVectorSet(local[0], local[1], local[2], 0.0f), rotation));
-							for (auto axis = 0; axis < 3; axis++)
-							{
-								moved[axis] = moved[axis] * copy.scale + copy.origin[axis];
-								joined.positions.emplace_back(moved[axis]);
-								bounds.mins[axis] = std::min(bounds.mins[axis], moved[axis]);
-								bounds.maxs[axis] = std::max(bounds.maxs[axis], moved[axis]);
-							}
-
-							const auto length = std::sqrt(moved[0] * moved[0] + moved[1] * moved[1] + moved[2] * moved[2]);
-							bounds.radius = std::max(bounds.radius, length);
-							auto& vertex = joined.vertices.emplace_back(vertices[v]);
-							vertex.normal = turn(vertex.normal);
-							vertex.tangent = turn(vertex.tangent);
-							if (bends)
-							{
-								const auto red = static_cast<float>(vertex.color & 0xFF) * get_sway_length(local) / std::max(get_sway_length(moved), 0.001f);
-								vertex.color = (vertex.color & 0xFFFFFF00) | static_cast<std::uint32_t>(std::lround(std::min(red, 255.0f)));
-							}
-						}
+						const auto bone = first + copy;
+						surface.partBits[bone / 32] |= static_cast<int>(0x80000000u >> bone % 32);
+						XSurfaceWeights weight{};
+						weight.weights[0] = 0xFF;
+						weight.bones[0] = static_cast<std::uint16_t>(bone);
+						result.weights.insert(result.weights.end(), vertices.size(), weight);
+						result.vertices.insert(result.vertices.end(), vertices.begin(), vertices.end());
+						result.positions.insert(result.positions.end(), positions.begin(), positions.end());
+						std::ranges::transform(indices, std::back_inserter(result.indices), [&](const std::uint16_t index) { return static_cast<std::uint16_t>(index + copy * source.vertCount); });
 					}
+
+					result.materials.emplace_back(mesh.materials[i]);
+					result.are_extra.emplace_back(std::uint8_t{});
+					result.surface_areas.emplace_back(mesh.surface_areas[i] * static_cast<float>(count));
+					result.uv_densities.emplace_back(mesh.uv_densities[i]);
 				}
 			}
 
-			joined.area = mesh.area * area_scale * static_cast<float>(copies.size());
-			joined.triangle_count = mesh.triangle_count * static_cast<std::uint32_t>(copies.size());
-			mesh = std::move(joined);
+			result.area = mesh.area * static_cast<float>(copies);
+			result.triangle_count = mesh.triangle_count * copies;
+			mesh = std::move(result);
 		}
 
 		void drop_smallest_surfaces(converted_mesh& mesh) // numSurfs has 8 bits
@@ -1074,13 +1043,6 @@ namespace zonetool::t9::converter::t7::xmodel
 
 	namespace
 	{
-		float get_joined_cull_scale(const float source_radius, const mesh_bounds& bounds) // BO3 hides a model at r_autoLodCullRadius radii (sub_142358DB0)
-		{
-			const auto least_cull_radii = 10.0f;
-			const auto radius = std::hypot(bounds.maxs[0] - bounds.mins[0], bounds.maxs[1] - bounds.mins[1], bounds.maxs[2] - bounds.mins[2]) * 0.5f;
-			return std::max(radius / (source_radius + radius / least_cull_radii), 1.0f);
-		}
-
 		void set_tag_position(target::XModel& converted, const std::uint32_t child, const DirectX::XMFLOAT3& offset)
 		{
 			std::memcpy(reinterpret_cast<float*>(converted.tagPositions) + child * 3ull, &offset, sizeof(offset)); // packed, not one per XModelTagPos
@@ -1732,9 +1694,9 @@ namespace zonetool::t9::converter::t7::xmodel
 		return dump(asset, output_name, {}, nullptr, nullptr, 0, pose);
 	}
 
-	bool dump_joined(const XModel* asset, const std::string& output_name, const std::span<const model_copy> copies)
+	bool dump_repeated(const XModel* asset, const std::string& output_name, const std::uint32_t copies, const float cull_scale)
 	{
-		return dump(asset, output_name, {}, nullptr, nullptr, 0, {}, false, sight_view::hip, copies);
+		return dump(asset, output_name, {}, nullptr, nullptr, 0, {}, false, sight_view::hip, copies, cull_scale);
 	}
 
 	bool dump_weapon(const XModel* asset, const std::string& output_name, const sight_view view)
@@ -1748,7 +1710,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	}
 
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics,
-		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const sight_view view, const std::span<const model_copy> copies)
+		const std::uint32_t siege_parts, const model_pose& pose, const bool is_weapon, const sight_view view, const std::uint32_t copies, const float cull_scale)
 	{
 		if (zonetool::t9::xmodel::is_placeholder(asset))
 		{
@@ -1773,16 +1735,15 @@ namespace zonetool::t9::converter::t7::xmodel
 		auto* converted = allocator.allocate<target::XModel>();
 		converted->name = allocator.duplicate_string(name);
 
-		const auto bone_count = skeleton ? count_bones(skeleton) : physics ? static_cast<std::uint32_t>(physics->bones.size() + 1) : 1;
+		const auto bone_count = skeleton ? count_bones(skeleton) : physics ? static_cast<std::uint32_t>(physics->bones.size() + 1) : copies;
 		mesh_bounds bounds;
-		auto source_radius = 0.0f;
 		std::vector<converted_mesh> meshes;
 		const auto parts = physics ? find_parts(asset, *physics) : std::vector<model_part>{};
 		std::optional<converted_mesh> impostor;
 		const auto hidden_bones = is_weapon && bone_count > 1 ? find_hidden_bones(skeleton) : std::vector<bool>{};
 		for (const auto slot : find_lod_slots(asset) | std::views::reverse) // BO3 keeps the finest lod last (sub_142358DB0)
 		{
-			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, view, allocator);
+			auto mesh = convert_mesh(asset, name, slot, meshes.size(), bounds, copies > 1 ? 1 : bone_count, physics, parts.empty() ? nullptr : parts.data(), siege_parts, pose, hidden_bones, view, allocator);
 			if (mesh && meshes.empty() && std::ranges::all_of(mesh->materials, material::is_impostor)) // BO3 has no impostor shader
 			{
 				impostor = std::move(mesh);
@@ -1812,20 +1773,9 @@ namespace zonetool::t9::converter::t7::xmodel
 			}
 		}
 
-		if (!copies.empty())
+		for (auto i = 0u; copies > 1 && i < meshes.size(); i++)
 		{
-			const auto largest = std::ranges::max(copies, {}, &model_copy::scale).scale;
-			source_radius = bounds.radius * largest;
-			bounds = {};
-			for (auto& mesh : meshes)
-			{
-				copy_mesh(mesh, copies, largest * largest, bounds, allocator);
-			}
-
-			if (impostor)
-			{
-				impostor->area *= largest * largest;
-			}
+			repeat_mesh(meshes[i], copies, allocator);
 		}
 
 		const auto max_resident_size = is_weapon ? 0x1000 : 0xFFFF; // stock size, a static model can trace its drawn mesh
@@ -1879,6 +1829,16 @@ namespace zonetool::t9::converter::t7::xmodel
 		{
 			fill_kept_bones(physics->bones, *converted, allocator);
 		}
+		else if (copies > 1)
+		{
+			std::vector<kept_bone> bones;
+			for (auto i = 1u; i < copies; i++)
+			{
+				bones.push_back({std::format("tag_copy{}", i), nullptr});
+			}
+
+			fill_kept_bones(bones, *converted, allocator);
+		}
 
 		converted->numLods = static_cast<std::uint8_t>(meshes.size());
 		converted->highestShadowLod = target::XMODEL_LOD_0;
@@ -1887,7 +1847,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		for (auto i = 0; i < 3; i++)
 		{
 			converted->lodAreaScale[i] = 1.0f;
-			converted->lodCullScale[i] = copies.empty() ? 1.0f : get_joined_cull_scale(source_radius, bounds);
+			converted->lodCullScale[i] = cull_scale;
 		}
 
 		const auto last_lod = static_cast<target::XModelLod>(meshes.size() - 1);

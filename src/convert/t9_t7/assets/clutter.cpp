@@ -500,6 +500,33 @@ namespace zonetool::t9::converter::t7::clutter
 
 			return plants;
 		}
+
+		std::size_t count_vertices(const XModel* model)
+		{
+			const auto surfaces = xmodel::read_surfaces(model, false);
+			return std::accumulate(surfaces.begin(), surfaces.end(), std::size_t{}, [](const std::size_t sum, const xmodel::model_surface& surface) { return sum + surface.vertices.size(); });
+		}
+
+		void split(const std::span<StaticModelPlacement> plants, const std::uint32_t group_size, std::vector<std::vector<StaticModelPlacement>>& groups)
+		{
+			if (plants.size() <= group_size)
+			{
+				groups.emplace_back(plants.begin(), plants.end());
+				return;
+			}
+
+			const auto get_extent = [&](const int axis)
+			{
+				const auto [low, high] = std::ranges::minmax(plants | std::views::transform([axis](const StaticModelPlacement& plant) { return plant.origin[axis]; }));
+				return high - low;
+			};
+
+			const auto axis = get_extent(0) >= get_extent(1) ? 0 : 1;
+			const auto count = (plants.size() + group_size - 1) / group_size / 2 * group_size;
+			std::ranges::nth_element(plants, plants.begin() + static_cast<std::ptrdiff_t>(count), {}, [axis](const StaticModelPlacement& plant) { return plant.origin[axis]; });
+			split(plants.first(count), group_size, groups);
+			split(plants.subspan(count), group_size, groups);
+		}
 	}
 
 	bool is_in_range(const XModel* model, const float scale, const float distance)
@@ -595,115 +622,64 @@ namespace zonetool::t9::converter::t7::clutter
 		return plants;
 	}
 
-	std::vector<patch> join(const std::span<const instance> plants, const std::size_t max_models)
+	joined_plants join(const std::vector<instance>& plants, const std::size_t max_models)
 	{
-		const auto cell_size = 256.0f;
-		const auto max_vertices = 60000ull; // of one patch
-		struct joined_model
+		if (plants.size() <= max_models)
 		{
-			const XModel* model;
-			std::size_t vertices;
-			std::vector<const instance*> plants;
-			std::vector<patch> patches;
+			return {plants};
+		}
 
-			double get_cost() const // vertices for each model less
-			{
-				return static_cast<double>(this->vertices * this->plants.size()) / static_cast<double>(this->plants.size() - this->patches.size());
-			}
-		};
-
-		std::vector<joined_model> models;
-		std::unordered_map<const XModel*, std::size_t> known;
+		std::map<const XModel*, std::size_t> indices;
+		std::vector<std::pair<const XModel*, std::vector<StaticModelPlacement>>> models;
 		for (const auto& plant : plants)
 		{
-			const auto [found, added] = known.try_emplace(plant.model, models.size());
+			const auto [found, added] = indices.try_emplace(plant.model, models.size());
 			if (added)
 			{
-				models.push_back({plant.model});
+				models.emplace_back(plant.model, std::vector<StaticModelPlacement>{});
 			}
 
-			models[found->second].plants.push_back(&plant);
+			models[found->second].second.push_back(plant.placement);
 		}
 
-		auto count = plants.size();
-		if (count > max_models)
-		{
-			for (auto& model : models)
-			{
-				if (model_physics::stops_bullets(model.model) || !xmodel::find_attachments(model.model).empty())
-				{
-					continue;
-				}
-
-				for (const auto& surface : xmodel::read_surfaces(model.model, false))
-				{
-					model.vertices += surface.vertices.size();
-				}
-
-				const auto max_plants = std::max<std::size_t>(max_vertices / std::max<std::size_t>(model.vertices, 1), 1);
-				std::map<std::pair<int, int>, std::size_t> cells;
-				for (const auto* plant : model.plants)
-				{
-					const auto* origin = plant->placement.origin;
-					const std::pair cell{static_cast<int>(std::floor(origin[0] / cell_size)), static_cast<int>(std::floor(origin[1] / cell_size))};
-					const auto [found, added] = cells.try_emplace(cell, model.patches.size());
-					if (added || model.patches[found->second].plants.size() >= max_plants)
-					{
-						found->second = model.patches.size();
-						model.patches.push_back({model.model});
-					}
-
-					model.patches[found->second].plants.push_back(plant->placement);
-				}
-			}
-		}
-
-		std::vector<joined_model*> order;
-		for (auto& model : models)
-		{
-			if (!model.patches.empty() && model.patches.size() < model.plants.size())
-			{
-				order.push_back(&model);
-			}
-		}
-
-		std::ranges::stable_sort(order, {}, &joined_model::get_cost);
+		std::ranges::stable_sort(models, std::ranges::greater{}, [](const auto& entry) { return entry.second.size(); });
+		const auto largest_group = 32u;
+		auto group_size = 1u;
 		auto joined = 0ull;
-		auto patch_count = 0ull;
-		auto vertices = 0ull;
-		for (auto* model : order)
+		auto count = plants.size();
+		std::vector<bool> is_joined;
+		while (count > max_models && group_size < largest_group)
 		{
-			if (count <= max_models)
+			group_size++;
+			joined = 0;
+			count = plants.size();
+			is_joined.assign(models.size(), false);
+			for (auto i = 0u; i < models.size() && count > max_models; i++)
 			{
-				model->patches.clear();
+				const auto& [model, placements] = models[i];
+				if (placements.size() > group_size && count_vertices(model) * group_size <= 0xFFFF && !model_physics::stops_bullets(model) && xmodel::find_attachments(model).empty())
+				{
+					is_joined[i] = true;
+					joined += placements.size();
+					count -= placements.size() - (placements.size() + group_size - 1) / group_size;
+				}
+			}
+		}
+
+		joined_plants result{.group_size = group_size};
+		for (auto i = 0u; i < models.size(); i++)
+		{
+			auto& [model, placements] = models[i];
+			if (!is_joined[i])
+			{
+				std::ranges::transform(placements, std::back_inserter(result.single), [&](const StaticModelPlacement& placement) { return instance{model, placement}; });
 				continue;
 			}
 
-			count -= model->plants.size() - model->patches.size();
-			ZONETOOL_INFO("clutter: %zu plants of xmodel \"%s\" are joined to %zu models, %zu vertices each", model->plants.size(), xhash_name(model->model->name).data(), model->patches.size(), model->vertices);
-			joined += model->plants.size();
-			patch_count += model->patches.size();
-			vertices += model->vertices * model->plants.size();
+			split(placements, group_size, result.models.emplace_back(model).groups);
 		}
 
-		std::vector<patch> result;
-		for (auto& model : models)
-		{
-			if (model.patches.empty())
-			{
-				std::ranges::transform(model.plants, std::back_inserter(result), [&](const instance* plant) { return patch{model.model, {plant->placement}}; });
-			}
-			else
-			{
-				std::ranges::move(model.patches, std::back_inserter(result));
-			}
-		}
-
-		if (joined)
-		{
-			ZONETOOL_INFO("clutter: %llu of %zu plants are joined to %llu models with %llu vertices, BO3 has 16 bit model indices", joined, plants.size(), patch_count, vertices);
-		}
-
+		ZONETOOL_INFO("clutter: %llu of %zu plants share static models, %u neighbours each, %zu static models instead of %zu", joined, plants.size(), group_size, count, plants.size());
 		return result;
 	}
 }
