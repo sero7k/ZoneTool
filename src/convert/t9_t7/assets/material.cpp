@@ -169,7 +169,7 @@ namespace zonetool::t9::converter::t7::material
 			return kind != "mcs/" && donors.contains(name) ? name : std::string(kind) + "glass" + get_techset_hash(kind);
 		}
 
-		const MaterialTextureDef* find_emissive_texture(const Material* asset) // TODO: scrolling and flipbook screens stand still
+		const MaterialTextureDef* find_emissive_texture(const Material* asset)
 		{
 			for (const auto slot : {TEXTURE_SLOT_EMISSIVE_MAP, TEXTURE_SLOT_EMISSIVE_MAP1, TEXTURE_SLOT_EMISSIVE_MAP0})
 			{
@@ -1380,9 +1380,50 @@ namespace zonetool::t9::converter::t7::material
 			return find_donor_techset(kind, "lit_decal_micro_tile_mix_reveal", asset);
 		}
 
+		bool has_moving_glow(const Material* asset)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto differs = [&](const std::string_view name, const float neutral)
+			{
+				const auto value = find_constant_value<std::array<float, 2>>(asset, instance, name);
+				const auto is_unread = value && neutral != 0.0f && (*value)[0] == 0.0f && (*value)[1] == 0.0f;
+				return value && !is_unread && ((*value)[0] != neutral || (*value)[1] != neutral);
+			};
+			const auto flips = find_constant_value<float>(asset, instance, "uvMotionToggle1").value_or(0.0f) > 0.5f
+				&& find_constant_value<float>(asset, instance, "rowCount").value_or(1.0f) * find_constant_value<float>(asset, instance, "columnCount").value_or(1.0f) > 1.0f;
+			return flips || differs("flickerRange", 1.0f) || differs("scrollUVs", 0.0f) || differs("rotateUVs", 0.0f) || differs("scaleUVs", 1.0f) || differs("offsetUVs", 0.0f) || differs("zoomUVs", 1.0f);
+		}
+
+		std::string find_glow_techset(const std::string_view kind, const std::string& surface, const Material* asset) // the scroll techsets have the uv motion, the flicker and the layers of T9
+		{
+			const std::string base = "lit_emissive";
+			const auto still = find_donor_techset(kind, base + surface, asset);
+			const auto layer_count = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP1) ? 1 + (find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP0) != nullptr) + (find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP3) != nullptr) : 1;
+			if (still.empty() || (layer_count == 1 && !has_moving_glow(asset)))
+			{
+				return still;
+			}
+
+			if (layer_count == 3 && kind == "mc/")
+			{
+				load_donor_zones({"mp_city"});
+			}
+
+			const auto layers = layer_count > 1 ? std::format("_{}layer", layer_count) : "";
+			const auto moving = find_donor_techset(kind, base + "_scroll" + layers + surface, asset);
+			const auto get_maps = [&](const std::string& name, const std::string& start) { return name.substr(start.size()); };
+			const auto same_maps = !moving.empty() && get_maps(moving, std::string(kind) + base + "_scroll" + layers + surface) == get_maps(still, std::string(kind) + base + surface);
+			if (!same_maps)
+			{
+				ZONETOOL_WARNING("Material \"%s\": its glow stands still, BO3 has no techset with its maps (%s, %s)", xhash_name(asset->name).data(), still.data(), moving.empty() ? "none" : moving.data());
+			}
+
+			return same_maps ? moving : still;
+		}
+
 		std::string get_emissive_techset(const std::string_view kind, const Material* asset)
 		{
-			auto name = find_donor_techset(kind, "lit_emissive", asset);
+			auto name = find_glow_techset(kind, "", asset);
 			const auto is_cut = (get_techset_flags(asset) & TECHSET_FLAG_ALPHA_TEST) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
 			const auto cutout = is_cut && !name.empty() ? find_donor_techset(kind, "lit_alphatest", asset) : "";
 			if (cutout.empty())
@@ -1489,7 +1530,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_donor_techset(kind, "lit_emissive_transparent", asset) : std::string{}; !name.empty())
+				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_glow_techset(kind, "_transparent", asset) : std::string{}; !name.empty())
 				{
 					return name;
 				}
@@ -1949,6 +1990,28 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		std::vector<float> get_still_glow(const dxil::cbuffer_field& field)
+		{
+			const auto count = field.size / sizeof(float);
+			for (const std::string_view prefix : {"scaleUVs", "zoomUVs", "flickerRange", "flickerPower", "rowCount", "columnCount", "imageTime"})
+			{
+				if (field.name.starts_with(prefix))
+				{
+					return std::vector(count, 1.0f);
+				}
+			}
+
+			for (const std::string_view prefix : {"scrollUVs", "offsetUVs", "zoomRate", "clampU", "clampV", "flickerSeed", "flickerSpeed", "uvMotionToggle", "emissiveTint2", "emissiveTint3"})
+			{
+				if (field.name.starts_with(prefix))
+				{
+					return std::vector(count, 0.0f);
+				}
+			}
+
+			return {};
+		}
+
 		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
 			const effect_sprite* effect, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
@@ -1988,7 +2051,13 @@ namespace zonetool::t9::converter::t7::material
 					return std::vector{effect->alpha_dissolve};
 				}
 
-				return effect && effect->hdr_scale && field.name == "hdrScale" ? std::vector{*effect->hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
+				if (effect && effect->hdr_scale && field.name == "hdrScale")
+				{
+					return std::vector{*effect->hdr_scale};
+				}
+
+				auto values = convert_constant(asset, instance, field, layered, donor, stage);
+				return values.empty() && techset_name.contains("/lit_emissive_scroll") ? get_still_glow(field) : values;
 			}, allocator);
 		}
 
@@ -2695,7 +2764,7 @@ namespace zonetool::t9::converter::t7::material
 				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
-					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
+					: slot == TEXTURE_SLOT_EMISSIVE_MAP1 && !donor->first.contains("layer") ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
 				if (is_grime || is_tile_map || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
