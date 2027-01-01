@@ -908,6 +908,8 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		bool has_occlusion(const Material* asset);
+
 		std::string add_missing_maps(std::string name, const Material* asset) // gloss and occlusion maps that the stock techset has no slot for
 		{
 			if (has_swapped_color_and_normal(asset))
@@ -937,7 +939,7 @@ namespace zonetool::t9::converter::t7::material
 				name = add_gloss_techset(name, "_gloss3", target_slot_gloss_map_detail3, TEXTURE_SLOT_COLOR_MAP_DETAIL3, "glossRange3");
 			}
 
-			if (!name.contains("/vegetation") && lacks(TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP)) // vegetation has vertex occlusion
+			if (!name.contains("/vegetation") && has_occlusion(asset) && lacks(TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP)) // vegetation has vertex occlusion
 			{
 				name = add_texture_techset(name, "_ao", TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP, [](const target::MaterialDrawMethod&, const auto program, const auto free_register)
 				{
@@ -1014,6 +1016,13 @@ namespace zonetool::t9::converter::t7::material
 			const auto name = xhash_name(image->name);
 			return name == "$white" || name == "$white_diffuse" || name == "$white_reveal" || name == "$reveal"
 				|| std::ranges::contains(white_hashes, image->name.value & 0x7FFFFFFFFFFFFFFFull);
+		}
+
+		bool has_occlusion(const Material* asset)
+		{
+			const std::array neutral_hashes{0x3FD1EB9D1E41B805ull, 0x0502721627507854ull}; // $white_ao, $occlusion
+			const auto* map = find_texture(asset, TEXTURE_SLOT_AO_MAP);
+			return map && map->image && !std::ranges::contains(neutral_hashes, map->image->name.value & 0x7FFFFFFFFFFFFFFFull);
 		}
 
 		bool has_base_color(const Material* asset) // T9 multiplies the first two layers by it, not the third (PS of techset 3f182ea9f40c4919)
@@ -2525,7 +2534,7 @@ namespace zonetool::t9::converter::t7::material
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
-				if (is_grime || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				if (is_grime || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
