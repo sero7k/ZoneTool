@@ -1801,7 +1801,7 @@ namespace zonetool::t9::converter::t7::material
 
 		std::vector<float> get_neutral_constant(const std::string_view name, const std::size_t count)
 		{
-			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale", "revealTiling", "weather", "breakUpMapTile"})
+			for (const std::string_view prefix : {"colorTint", "specColorTint", "detailScale", "baseNormalHeight", "mixScale", "backsideGlossScale", "revealTiling", "weather", "breakUpMapTile", "normalTiling"})
 			{
 				if (name.starts_with(prefix))
 				{
@@ -1809,12 +1809,17 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
-			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale", "skyBoxCenter"})
+			for (const std::string_view prefix : {"rotateUVs", "useUVOffsets", "treeCanopyScatterColor", "useFoam", "noiseParams", "vertexColorScale", "skyBoxCenter", "normalScrolling", "scaleReveal"})
 			{
 				if (name.starts_with(prefix))
 				{
 					return std::vector(count, 0.0f);
 				}
+			}
+
+			if (name == "normalHeights") // of two samples of one map that scroll over each other
+			{
+				return {1.0f, 0.0f};
 			}
 
 			return {};
