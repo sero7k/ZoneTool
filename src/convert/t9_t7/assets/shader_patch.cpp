@@ -167,9 +167,9 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 		std::optional<token_list> gloss_code(const std::span<const std::uint32_t> tokens, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
 		{
-			constexpr auto range_x = 0x0020800Au;
-			constexpr auto range_y = 0x0020801Au;
 			const auto row = range_offset / 16;
+			const auto range_x = 0x0020800Au | (range_offset / 4 % 4) << 4;
+			const auto range_y = 0x0020800Au | (range_offset / 4 % 4 + 1) << 4;
 			auto instructions = split(tokens);
 			token_list result{tokens[0], 0};
 			auto temp = 0u;
@@ -225,6 +225,100 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 			result[1] = static_cast<std::uint32_t>(result.size());
 			return declared && scaled ? std::optional(std::move(result)) : std::nullopt;
+		}
+
+		std::optional<token_list> occlusion_code(const std::span<const std::uint32_t> tokens, const std::uint32_t occlusion_register)
+		{
+			const auto target = 2u; // gbuffer target, blue is the occlusion
+			const auto blue = 0x40u;
+			const auto one = std::bit_cast<std::uint32_t>(1.0f);
+			auto instructions = split(tokens);
+			std::optional<token_list> occlusion_sample;
+			auto temp = 0u;
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					temp = instruction[1];
+					instruction[1] += 2;
+				}
+
+				if (get_opcode(instruction) == opcode_dcl_resource && instruction[2] == occlusion_register)
+				{
+					return {};
+				}
+
+				if (const auto sample = read_sample(instruction); sample && !occlusion_sample && get_type(*sample->uv) == operand_input)
+				{
+					occlusion_sample = instruction;
+				}
+			}
+
+			if (!occlusion_sample || !temp)
+			{
+				return {};
+			}
+
+			const auto operands = *read_sample(*occlusion_sample);
+			operands.target[0] = 0x00100012; // x
+			operands.target[1] = temp;
+			operands.texture[0] = (operands.texture[0] & ~0xFF0u) | 0xE40;
+			operands.texture[1] = occlusion_register;
+
+			token_list result{tokens[0], 0};
+			auto declared = false;
+			auto written = 0u;
+			for (auto& instruction : instructions)
+			{
+				const auto opcode = get_opcode(instruction);
+				if (opcode == opcode_dcl_resource && !declared)
+				{
+					auto declaration = instruction;
+					declaration[2] = occlusion_register;
+					result.insert(result.end(), declaration.begin(), declaration.end());
+					declared = true;
+				}
+
+				const auto writes = (opcode == opcode_mov || opcode == opcode_mad) && get_type(instruction[1]) == operand_output && instruction[2] == target && instruction[1] & blue;
+				if (!writes)
+				{
+					result.insert(result.end(), instruction.begin(), instruction.end());
+					continue;
+				}
+
+				written++;
+				result.insert(result.end(), occlusion_sample->begin(), occlusion_sample->end());
+				const auto is_constant = opcode == opcode_mov && instruction.size() == 8 && get_type(instruction[3]) == operand_immediate && instruction[6] == one;
+				const auto is_wet = opcode == opcode_mad && instruction.size() == 10 && (instruction[1] & 0xF0) == blue && (instruction[3] & 0x800FF000) == 0x00008000
+					&& get_type(instruction[6]) == operand_temp && instruction[8] == 0x00004001 && instruction[9] == one;
+				if (is_constant)
+				{
+					instruction[1] &= ~blue;
+					if (instruction[1] & 0xF0)
+					{
+						result.insert(result.end(), instruction.begin(), instruction.end());
+					}
+
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), 0x00102042, target, 0x0010000A, temp});
+				}
+				else if (is_wet) // lerp(1, wet, amount) gets the occlusion for the 1
+				{
+					auto dry = instruction;
+					dry[1] = 0x00100012;
+					dry[2] = temp + 1;
+					result.insert(result.end(), dry.begin(), dry.end());
+					result.insert(result.end(), {make_opcode(opcode_add, 7), 0x00100012, temp, 0x0010000A, temp, 0x00004001, std::bit_cast<std::uint32_t>(-1.0f)});
+					result.insert(result.end(), {make_opcode(opcode_mad, 11), 0x00100012, temp, instruction[3] | 0x80000000, 0x00000041, instruction[4], instruction[5], 0x0010000A, temp, 0x0010000A, temp});
+					result.insert(result.end(), {make_opcode(opcode_add, 7), 0x00102042, target, 0x0010000A, temp, 0x0010000A, temp + 1});
+				}
+				else
+				{
+					return {};
+				}
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return declared && written == 1 ? std::optional(std::move(result)) : std::nullopt;
 		}
 
 		struct shader_input
@@ -977,6 +1071,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> read_gloss(const std::span<const std::uint8_t> program, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return gloss_code(tokens, color_register, gloss_register, range_offset); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> read_occlusion(const std::span<const std::uint8_t> program, const std::uint32_t occlusion_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return occlusion_code(tokens, occlusion_register); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> make_world(const std::span<const std::uint8_t> program, const std::span<const std::uint8_t> world_program, const std::span<const std::uint32_t> color_registers)

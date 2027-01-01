@@ -723,10 +723,35 @@ namespace zonetool::t9::converter::t7::material
 			return true;
 		}
 
+		target::MaterialTextureDef find_slot_model(const target::Material* donor, const std::uint32_t slot)
+		{
+			const auto find = [slot](const target::Material* material)
+			{
+				const std::span textures(material->textureTable, material->textureCount);
+				const auto found = std::ranges::find(textures, slot, &target::MaterialTextureDef::nameHash);
+				return found != textures.end() ? &*found : nullptr;
+			};
+
+			if (const auto* own = find(donor))
+			{
+				return *own;
+			}
+
+			for (const auto* material : donors | std::views::values)
+			{
+				if (const auto* other = find(material))
+				{
+					return *other;
+				}
+			}
+
+			return donor->textureTable[0];
+		}
+
 		const target::Material* add_slot(const target::Material* donor, const std::uint32_t slot, const std::uint32_t model_slot, utils::memory::allocator& allocator)
 		{
 			std::vector textures(donor->textureTable, donor->textureTable + donor->textureCount);
-			auto added = *std::ranges::find(textures, model_slot, &target::MaterialTextureDef::nameHash);
+			auto added = find_slot_model(donor, model_slot);
 			added.nameHash = slot;
 			textures.insert(std::ranges::lower_bound(textures, added.nameHash, {}, &target::MaterialTextureDef::nameHash), added);
 
@@ -854,20 +879,60 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
-		std::string add_third_gloss_techset(const std::string& donor_name)
+		std::string add_gloss_techset(const std::string& donor_name, const std::string_view suffix, const std::uint32_t slot, const std::uint32_t color_slot, const std::string& range_name)
 		{
-			return add_texture_techset(donor_name, "_gloss3", target_slot_gloss_map_detail3, target_slot_gloss_map_detail2, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+			return add_texture_techset(donor_name, suffix, slot, slot, [&](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
 			{
 				const auto arguments = std::span(method.args, method.stableArgCount);
-				const auto color = std::ranges::find_if(arguments, [](const target::MaterialShaderArgument& argument)
+				const auto color = std::ranges::find_if(arguments, [&](const target::MaterialShaderArgument& argument)
 				{
-					return argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && argument.u.nameHash == TEXTURE_SLOT_COLOR_MAP_DETAIL3;
+					return argument.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && argument.u.nameHash == color_slot;
 				});
 				const auto cbuffers = get_constant_buffers(program.data(), program.size());
 				const auto* globals = dxil::find_cbuffer(cbuffers, "$Globals");
-				const auto* range = globals ? globals->find("glossRange3") : nullptr;
+				const auto* range = globals ? globals->find(range_name) : nullptr;
 				return color != arguments.end() && range ? shader_patch::read_gloss(program, color->location, free_register, range->offset) : std::nullopt;
 			});
+		}
+
+		std::string add_missing_maps(std::string name, const Material* asset) // gloss and occlusion maps that the stock techset has no slot for
+		{
+			if (has_swapped_color_and_normal(asset))
+			{
+				return name;
+			}
+
+			const auto lacks = [&](const std::uint32_t slot, const std::uint32_t target_slot)
+			{
+				const auto* donor = donors.at(name);
+				return find_texture(asset, slot) && std::ranges::none_of(std::span(donor->textureTable, donor->textureCount),
+					[target_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == target_slot; });
+			};
+
+			if (lacks(TEXTURE_SLOT_ROUGHNESS, target_slot_gloss_map))
+			{
+				name = add_gloss_techset(name, "_gloss1", target_slot_gloss_map, TEXTURE_SLOT_COLOR_MAP, "glossRange");
+			}
+
+			if (name.contains("micro_tile") && lacks(TEXTURE_SLOT_ROUGHNESS_DETAIL2, target_slot_gloss_map_detail2))
+			{
+				name = add_gloss_techset(name, "_gloss2", target_slot_gloss_map_detail2, TEXTURE_SLOT_COLOR_MAP_DETAIL2, "glossRange2");
+			}
+
+			if (name.contains("triple_mix") && lacks(TEXTURE_SLOT_ROUGHNESS_DETAIL3, target_slot_gloss_map_detail3))
+			{
+				name = add_gloss_techset(name, "_gloss3", target_slot_gloss_map_detail3, TEXTURE_SLOT_COLOR_MAP_DETAIL3, "glossRange3");
+			}
+
+			if (!name.contains("/vegetation") && lacks(TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP)) // vegetation has vertex occlusion
+			{
+				name = add_texture_techset(name, "_ao", TEXTURE_SLOT_AO_MAP, TEXTURE_SLOT_AO_MAP, [](const target::MaterialDrawMethod&, const auto program, const auto free_register)
+				{
+					return shader_patch::read_occlusion(program, free_register);
+				});
+			}
+
+			return name;
 		}
 
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
@@ -1060,11 +1125,7 @@ namespace zonetool::t9::converter::t7::material
 			{
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
-					if (name.contains("triple_mix_advanced") && find_texture(asset, TEXTURE_SLOT_ROUGHNESS_DETAIL3))
-					{
-						name = add_third_gloss_techset(name);
-					}
-
+					name = add_missing_maps(name, asset);
 					return name.contains("micro_tile") && has_base_color(asset) ? add_base_color_techset(name) : name;
 				}
 			}
@@ -1769,6 +1830,22 @@ namespace zonetool::t9::converter::t7::material
 			return color ? image::dump_alpha(color->image).value_or(",$white") : ",$white";
 		}
 
+		bool is_baked_tint_mask(const Material* asset, const std::uint32_t slot, const std::string& techset_name, const bool techset_reads_masks)
+		{
+			if (slot != TEXTURE_SLOT_TINT_MASK && slot != TEXTURE_SLOT_TINT_MASK1)
+			{
+				return false;
+			}
+
+			if (techset_reads_masks || techset_name.contains("/lit_decal_normal")) // those decals write no colour
+			{
+				return true;
+			}
+
+			const auto tint = read_color_tint(asset);
+			return slot == TEXTURE_SLOT_TINT_MASK && !techset_name.contains("micro_tile") && (!tint || tint->mask);
+		}
+
 		std::string get_techset_reference(const std::string& name) // TODO: stock BO3 map techsets, convert natively
 		{
 			if (common_techsets.contains(name))
@@ -2107,6 +2184,11 @@ namespace zonetool::t9::converter::t7::material
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
+				if (is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				{
+					continue;
+				}
+
 				const auto is_baked = effect && !color_image.empty() && (slot == TEXTURE_SLOT_ALBEDO_RAMP || slot == TEXTURE_SLOT_EMISSIVE_RAMP);
 				if (!is_baked && std::none_of(donor->second->textureTable, donor->second->textureTable + donor->second->textureCount,
 					[converted_slot](const target::MaterialTextureDef& texture) { return texture.nameHash == converted_slot; }))
