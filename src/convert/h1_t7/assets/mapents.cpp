@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "mapents.hpp"
+#include "navmesh.hpp"
 #include "mapents/game_modes.hpp"
 #include "mapents/spawns.hpp"
 
@@ -58,7 +59,7 @@ namespace zonetool::h1::converter::t7::mapents
 			const auto& modes = source.get("script_gameobjectname");
 			if (classname.starts_with("node_") || (classname == "script_struct" && targetname.starts_with("pf")))
 			{
-				return "path nodes, part of the navmesh";
+				return "path nodes, they start the search for the navmesh";
 			}
 
 			if (classname.starts_with("weapon_"))
@@ -158,6 +159,43 @@ namespace zonetool::h1::converter::t7::mapents
 
 			corners[0]->set("origin", make_text(low));
 			corners[1]->set("origin", make_text(high));
+		}
+
+		std::vector<entity> convert_ways(const std::vector<entity>& source, const std::vector<entity>& spawns, const map_source& map) // in the order of the gameworld (0x14256CFE0)
+		{
+			std::vector<vector> seeds;
+			std::ranges::transform(spawns, std::back_inserter(seeds), [](const entity& spawn) { return spawn.get_vector("origin"); });
+			std::vector<std::array<vector, 2>> jumps;
+			for (const auto& node : source)
+			{
+				if (!node.get("classname").starts_with("node_"))
+				{
+					continue;
+				}
+
+				seeds.push_back(node.get_vector("origin"));
+				const auto end = std::ranges::find_if(source, [&](const entity& other) { return other.is("classname", "node_negotiation_end") && other.is("targetname", node.get("target")); });
+				if (node.is("classname", "node_negotiation_begin") && end != source.end() && !node.get("animscript").starts_with("oldschool_")) // no such jumps without Old School
+				{
+					jumps.push_back({node.get_vector("origin"), end->get_vector("origin")});
+				}
+			}
+
+			std::vector<entity> ways;
+			for (const auto& point : navmesh::dump(map, seeds, jumps)) // keys of stock jumps (mp_sector)
+			{
+				entity way{{"classname", point.is_start ? "node_negotiation_begin" : "node_negotiation_end"}, {point.is_start ? "target" : "targetname", point.is_start ? point.target : point.name},
+					{"origin", make_text(point.origin)}, {"angles", std::format("0 {} 0", point.yaw)}, {"spawnflags", "1024"}, {"PROCEDURAL", "1"}};
+				if (point.is_start)
+				{
+					way.set("cost_modifier", "1");
+					way.set("movementtype_require", "bot,robot");
+				}
+
+				ways.push_back(std::move(way));
+			}
+
+			return ways;
 		}
 
 		class trigger_list
@@ -283,6 +321,8 @@ namespace zonetool::h1::converter::t7::mapents
 		const auto spawns = spawns::convert(source, map);
 		entities.insert(entities.end(), spawns.begin(), spawns.end());
 		game_modes::check(entities, map.name);
+		const auto ways = convert_ways(source, spawns, map);
+		entities.insert(entities.end(), ways.begin(), ways.end());
 
 		trigger_list triggers(map.map_ents->trigger);
 		std::string text;
