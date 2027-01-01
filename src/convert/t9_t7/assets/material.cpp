@@ -1213,12 +1213,6 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
-		std::optional<float> read_velveteen(const Material* asset) // the same sheen in both games (PS of techset 0f07430bd4666b50 and of mc/cloth)
-		{
-			const auto factor = find_texture(asset, TEXTURE_SLOT_VELVETEEN_MASK) ? find_constant_value<float>(asset, read_material_instance(asset), "velveteenFactor") : std::nullopt;
-			return factor && *factor > 0.0f ? factor : std::nullopt;
-		}
-
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1298,10 +1292,6 @@ namespace zonetool::t9::converter::t7::material
 
 				const auto has_grime_specular = kind == "mc/" || find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP) || !find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP);
 				bases = has_grime_specular ? std::vector<std::string>{"lit_micro_tile_grime_mix"} : std::vector<std::string>{"lit_micro_tiled", "lit_micro_tile_grime_mix"};
-			}
-			else if (kind == "mc/" && !wind && !backlit && read_velveteen(asset))
-			{
-				bases = {"cloth"};
 			}
 			else if (wind)
 			{
@@ -1951,11 +1941,6 @@ namespace zonetool::t9::converter::t7::material
 				return {*falloff * 2.0f};
 			}
 
-			if (const auto velveteen = field.name == "waterRefractionAmount" ? read_velveteen(asset) : std::nullopt) // mc/cloth has the factor there
-			{
-				return {*velveteen};
-			}
-
 			if (field.name == "backsideGlossScale")
 			{
 				return {get_backside_gloss_scale(asset, instance).value_or(1.0f)};
@@ -2323,7 +2308,6 @@ namespace zonetool::t9::converter::t7::material
 			switch (texture.nameHash)
 			{
 			case 0x59D30D0F:
-			case TEXTURE_SLOT_DETAIL_MAP:
 			case TEXTURE_SLOT_DETAIL_MAP1:
 			case TEXTURE_SLOT_DETAIL_MAP2:
 			case TEXTURE_SLOT_DETAIL_MAP3:
@@ -2619,8 +2603,6 @@ namespace zonetool::t9::converter::t7::material
 				return texture.image && is_white_image(texture.image);
 			case TEXTURE_SLOT_THIN_FILM_MAP:
 				return !read_thin_film(asset);
-			case TEXTURE_SLOT_VELVETEEN_MASK:
-				return !read_velveteen(asset);
 			case TEXTURE_SLOT_SATURATION_MAP: // puddles of the weather layers, build_wind logs maps with one (PS of techset 5ea8afe41f7ad859)
 				return true;
 			default:
@@ -2947,12 +2929,6 @@ namespace zonetool::t9::converter::t7::material
 				if (const auto foam = texture.nameHash == TEXTURE_SLOT_FOAM_BASE ? dump_foam(asset) : std::nullopt)
 				{
 					texture.image = make_reference<target::GfxImage>(*foam, allocator);
-					continue;
-				}
-
-				if (texture.nameHash == target_slot_tint_blend_mask) // no second tint
-				{
-					texture.image = make_reference<target::GfxImage>(",$black", allocator);
 					continue;
 				}
 
