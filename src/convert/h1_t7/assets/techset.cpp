@@ -40,11 +40,72 @@ namespace zonetool::h1::converter::t7::techset
 			});
 		}
 
-		shader::surface_program read_surface(const Material* material, const MaterialPass& pass)
+		MaterialTechniqueType get_technique(const Material* material)
+		{
+			return material->techniqueSet->techniques[TECHNIQUE_LIT] ? TECHNIQUE_LIT : TECHNIQUE_UNLIT;
+		}
+
+		shader::surface_blend get_blend(const Material* material)
+		{
+			const auto technique = get_technique(material);
+			const auto entry = material->stateBitsEntry[technique];
+			if (entry == 0xFF)
+			{
+				throw std::runtime_error("no state for its technique");
+			}
+
+			const auto bits = material->stateBitsTable[entry].loadBits[GFXS_RAWBITS_BLEND_INDEX];
+			const auto operation = (bits & GFXS3_BLENDOP_RGB_MASK) >> GFXS3_BLENDOP_RGB_SHIFT;
+			const auto from = (bits & GFXS3_SRCBLEND_RGB_MASK) >> GFXS3_SRCBLEND_RGB_SHIFT;
+			const auto to = (bits & GFXS3_DSTBLEND_RGB_MASK) >> GFXS3_DSTBLEND_RGB_SHIFT;
+			if (technique == TECHNIQUE_LIT && operation == GFXS_BLENDOP_DISABLED)
+			{
+				return shader::surface_blend::solid;
+			}
+
+			if (technique == TECHNIQUE_LIT && operation == GFXS_BLENDOP_ADD && to == GFXS_BLEND_INVSRCALPHA && (from == GFXS_BLEND_ONE || from == GFXS_BLEND_SRCALPHA))
+			{
+				return from == GFXS_BLEND_ONE ? shader::surface_blend::premultiplied : shader::surface_blend::alpha;
+			}
+
+			const auto scales_ground = (from == GFXS_BLEND_ZERO && to == GFXS_BLEND_SRCCOLOR) || (from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_ZERO);
+			if (technique == TECHNIQUE_UNLIT && operation == GFXS_BLENDOP_ADD && scales_ground)
+			{
+				return shader::surface_blend::multiply;
+			}
+
+			throw std::runtime_error(std::format("no G-buffer blend for technique {} with the state {:X}", static_cast<std::uint32_t>(technique), bits));
+		}
+
+		const char* get_blend_suffix(const shader::surface_blend blend)
+		{
+			switch (blend)
+			{
+			case shader::surface_blend::solid: return "_decalo";
+			case shader::surface_blend::premultiplied: return "_decal";
+			case shader::surface_blend::alpha: return "_decala";
+			case shader::surface_blend::multiply: return "_decalm";
+			default: return "";
+			}
+		}
+
+		void scale_ground_color(target::MaterialTechnique* technique, utils::memory::allocator& allocator)
+		{
+			auto* state = allocator.allocate<target::GfxStateMap>();
+			*state = *technique->stateMap;
+			state->blend[0].rgbSrc = GFXS_BLEND_ZERO;
+			state->blend[0].rgbDst = GFXS_BLEND_SRCCOLOR;
+			state->blend[1].writeMask = 0;
+			state->blend[2].writeMask = 0;
+			technique->stateMap = state;
+		}
+
+		shader::surface_program read_surface(const Material* material, const MaterialPass& pass, const shader::surface_blend blend)
 		{
 			const auto& definition = pass.pixelShader->prog.loadDef;
 			shader::surface_program surface{{reinterpret_cast<const char*>(definition.program), definition.programSize}};
 			surface.material_buffer = material_buffer;
+			surface.blend = blend;
 			if (pass.customSamplerFlags & CUSTOM_SAMPLER_FLAG_USE_REFLECTION_PROBE)
 			{
 				surface.light_textures.emplace(1, shader::light_texture::probe);
@@ -132,7 +193,7 @@ namespace zonetool::h1::converter::t7::techset
 			return {reinterpret_cast<const char*>(shader->prog.loadDef.program), shader->prog.loadDef.programSize};
 		}
 
-		void set_args(target::MaterialDrawMethod& method, const MaterialPass& pass, const dxbc::resource_usage& usage, converted_techset& result, utils::memory::allocator& allocator)
+		void set_args(target::MaterialDrawMethod& method, const MaterialPass& pass, const shader::gbuffer_program& program, converted_techset& result, utils::memory::allocator& allocator)
 		{
 			std::vector<target::MaterialShaderArgument> args;
 			const auto add = [&args](const std::uint16_t type, const std::uint32_t slot, const std::uint32_t name_hash)
@@ -145,23 +206,34 @@ namespace zonetool::h1::converter::t7::techset
 				args.push_back(arg);
 			};
 
-			for (const auto slot : usage.textures)
+			for (const auto slot : program.usage.textures)
 			{
+				if (slot == program.ground_slot)
+				{
+					continue;
+				}
+
 				const auto name_hash = find_name_hash(pass, MTL_ARG_MATERIAL_TEXTURE, slot);
 				add(target::MTL_ARG_MATERIAL_PIXEL_TEXTURE, slot, name_hash);
 				result.textures.insert(name_hash);
 			}
 
-			for (const auto slot : usage.samplers)
+			for (const auto slot : program.usage.samplers)
 			{
 				add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_name_hash(pass, MTL_ARG_MATERIAL_SAMPLER, slot));
 			}
 
 			for (const auto& arg : std::span(method.args, method.stableArgCount))
 			{
-				if (arg.type >= target::MTL_ARG_CODE_VERTEX_CONST)
+				if (arg.type < target::MTL_ARG_CODE_VERTEX_CONST)
 				{
-					args.push_back(arg);
+					continue;
+				}
+
+				args.push_back(arg);
+				if (arg.type == target::MTL_ARG_CODE_PIXEL_TEXTURE && arg.location == 0 && program.ground_slot)
+				{
+					args.back().location = static_cast<std::uint16_t>(*program.ground_slot);
 				}
 			}
 
@@ -174,18 +246,19 @@ namespace zonetool::h1::converter::t7::techset
 			std::ranges::copy(args, method.args);
 		}
 
-		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const std::string& name)
+		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const shader::surface_blend blend, const std::string& name)
 		{
-			const auto* technique = material->techniqueSet->techniques[TECHNIQUE_LIT];
+			const auto* technique = material->techniqueSet->techniques[get_technique(material)];
 			if (!technique || technique->hdr.passCount != 1 || !technique->passArray[0].pixelShader || !technique->passArray[0].pixelShader->prog.loadDef.program)
 			{
-				throw std::runtime_error("no lit technique of one pass");
+				throw std::runtime_error("no surface technique of one pass");
 			}
 
 			const auto& pass = technique->passArray[0];
-			const auto surface = read_surface(material, pass);
+			const auto surface = read_surface(material, pass, blend);
 			auto& allocator = stored.allocator;
 			converted_techset result{name, shell};
+			result.technique = get_technique(material);
 			stored.techset = *shell.techset;
 			stored.techset.name = allocator.duplicate_string(name);
 			for (auto i = 0u; i < std::size(stored.techset.techniques); i++)
@@ -201,6 +274,11 @@ namespace zonetool::h1::converter::t7::techset
 				*converted = *source;
 				converted->name = allocator.duplicate_string(std::format("{}.{}", name, i));
 				stored.techset.techniques[i] = converted;
+				if (blend == shader::surface_blend::multiply && i == target::TECHNIQUE_GBUFFER)
+				{
+					scale_ground_color(converted, allocator);
+				}
+
 				for (auto k = 0u; k < std::size(converted->drawMethods); k++)
 				{
 					auto& method = converted->drawMethods[k];
@@ -226,7 +304,7 @@ namespace zonetool::h1::converter::t7::techset
 					const auto pixel = shader::make_gbuffer_program(surface, get_program(method.pixelShader), vertex);
 					method.vertexShader = make_shader(method.vertexShader, std::format("{}_{}_{}_vs", name, i, k), vertex.program, allocator);
 					method.pixelShader = make_shader(method.pixelShader, std::format("{}_{}_{}_ps", name, i, k), pixel.program, allocator);
-					set_args(method, pass, pixel.usage, result, allocator);
+					set_args(method, pass, pixel, result, allocator);
 					if (const auto rows = pixel.usage.rows.find(0); rows != pixel.usage.rows.end())
 					{
 						result.constant_rows = std::max(result.constant_rows, *rows->second.rbegin() + 1);
@@ -239,7 +317,7 @@ namespace zonetool::h1::converter::t7::techset
 
 		bool has_alpha_test(const Material* material)
 		{
-			const auto entry = material->stateBitsEntry[TECHNIQUE_LIT];
+			const auto entry = material->stateBitsEntry[get_technique(material)];
 			return entry != 0xFF && !(material->stateBitsTable[entry].loadBits[GFXS_RAWBITS_CULL_INDEX] & GFXS0_ATEST_DISABLE);
 		}
 	}
@@ -251,23 +329,43 @@ namespace zonetool::h1::converter::t7::techset
 
 	const converted_techset* find(const Material* material, const mesh_kind kind)
 	{
-		const auto tested = has_alpha_test(material);
-		const std::string source = material->techniqueSet && material->techniqueSet->name ? material->techniqueSet->name : "";
+		if (!material->techniqueSet || !material->techniqueSet->name)
+		{
+			return nullptr;
+		}
+
+		const std::string source = material->techniqueSet->name;
+		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL;
+		auto blend = shader::surface_blend::none;
+		if (is_decal)
+		{
+			try
+			{
+				blend = get_blend(material);
+			}
+			catch (const std::exception& e)
+			{
+				ZONETOOL_WARNING("decal \"%s\" is not converted: %s", material->name, e.what());
+				return nullptr;
+			}
+		}
+
+		const auto tested = !is_decal && has_alpha_test(material);
 		const auto hash = kind == mesh_kind::world ? "#882572b8" : kind == mesh_kind::skinned ? "#3713e906" : "#e6142445";
-		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : "", hash);
+		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : get_blend_suffix(blend), hash);
 		const auto [entry, is_new] = techsets.try_emplace(name);
 		if (is_new)
 		{
-			const auto shell_name = std::format("{}{}{}", get_prefix(kind), tested ? "lit_alphatest_plus" : "lit_plus", hash);
+			const auto shell_name = std::format("{}{}{}", get_prefix(kind), is_decal ? "lit_decal_plus" : tested ? "lit_alphatest_plus" : "lit_plus", hash);
 			try
 			{
 				const auto shell = stock::find_shell(shell_name);
-				if (!shell || source.empty())
+				if (!shell)
 				{
 					throw std::runtime_error(std::format("no BO3 techset {}", shell_name));
 				}
 
-				convert(entry->second, material, *shell, name);
+				convert(entry->second, material, *shell, blend, name);
 			}
 			catch (const std::exception& e)
 			{

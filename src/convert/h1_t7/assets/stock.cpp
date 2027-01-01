@@ -44,13 +44,17 @@ namespace zonetool::h1::converter::t7::stock
 
 	std::optional<shell> find_shell(const std::string& techset_name)
 	{
-		if (zones.empty())
+		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "mp_common", "mp_aerospace"};
+		const auto is_complete = [&techset_name]
 		{
-			load_zone("core_common");
-			load_zone("mp_kung_fu"); // world and skinned shells
+			const auto found = shells.find(techset_name);
+			return found != shells.end() && found->second.techset && found->second.material;
+		};
+		while (!is_complete() && zones.size() < shell_zones.size())
+		{
+			load_zone(shell_zones[zones.size()]);
 		}
 
-		const auto found = shells.find(techset_name);
-		return found != shells.end() && found->second.techset && found->second.material ? std::optional(found->second) : std::nullopt;
+		return is_complete() ? std::optional(shells.at(techset_name)) : std::nullopt;
 	}
 }
