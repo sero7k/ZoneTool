@@ -2,6 +2,8 @@
 #include "prop_list.hpp"
 #include "map_rules.hpp"
 #include "mapents.hpp"
+#include "placed_models.hpp"
+#include "scene_props.hpp"
 #include "siege.hpp"
 #include "xmodel.hpp"
 #include "gfxworld.hpp"
@@ -47,6 +49,17 @@ namespace zonetool::t9::converter::t7::prop_list
 		{
 			return std::format("{},{},{:.2f},{:.2f},{:.2f},{}\n", kind, model, origin[0], origin[1], origin[2], note);
 		}
+
+		std::string make_scene_rows(const XModel* model, const StaticModelPlacement& placement) // a scene can hold an empty model that carries the drawn ones
+		{
+			auto text = scene_props::is_drawn(model) ? make_row("scene", xhash_name(model->name), placement.origin) : std::string();
+			for (const auto& attachment : xmodel::find_attachments(model))
+			{
+				text += make_scene_rows(attachment.model, placed_models::place_child(placement, DirectX::XMLoadFloat4(&attachment.rotation), attachment.origin.data()));
+			}
+
+			return text;
+		}
 	}
 
 	void dump(const Districts* asset, const EntityList* entities)
@@ -71,7 +84,12 @@ namespace zonetool::t9::converter::t7::prop_list
 
 		for (const auto& scene : mapents::find_scenes(entities))
 		{
-			text += make_row("scene", scene.bundle, scene.origin.data(), scene.plays ? "plays" : "");
+			text += scene.plays ? make_row("scene", scene.bundle, scene.origin.data(), "plays") : "";
+		}
+
+		for (const auto& placed : placed_models::find_scene_props(entities))
+		{
+			text += make_scene_rows(xmodel::find_loaded_model(placed.model), placed.placement);
 		}
 
 		filesystem::file file("props.csv");

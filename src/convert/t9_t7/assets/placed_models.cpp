@@ -139,6 +139,22 @@ namespace zonetool::t9::converter::t7::placed_models
 		return models;
 	}
 
+	StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
+	{
+		auto parent_rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat));
+		parent_rotation = DirectX::XMQuaternionEqual(parent_rotation, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(parent_rotation);
+
+		StaticModelPlacement result{};
+		result.scale = parent.scale > 0.0f ? parent.scale : 1.0f;
+		DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(result.quat), DirectX::XMQuaternionMultiply(rotation, parent_rotation));
+		DirectX::XMFLOAT3 offset{};
+		DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), parent_rotation));
+		result.origin[0] = parent.origin[0] + result.scale * offset.x;
+		result.origin[1] = parent.origin[1] + result.scale * offset.y;
+		result.origin[2] = parent.origin[2] + result.scale * offset.z;
+		return result;
+	}
+
 	std::vector<placed_model> find_scene_props(const EntityList* entities) // the animated ones are in the client script
 	{
 		std::vector<placed_model> models;

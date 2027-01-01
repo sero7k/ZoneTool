@@ -254,6 +254,17 @@ namespace zonetool::t9::converter::t7::scene_props
 		return found != values.end() ? static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(found->hashValue))) : nullptr;
 	}
 
+	bool is_drawn(const XModel* model) // T9 has materials in no draw list
+	{
+		auto drawn = false;
+		xmodel::for_each_triangle(model, [&](const float*, const float*, const float*, const xmodel::triangle_uvs&, const Material* material)
+		{
+			drawn |= material::get_world_list(material) != material::world_list::hidden;
+		});
+
+		return drawn;
+	}
+
 	bool dump_object(const ScriptBundleObject& object, const bool waits)
 	{
 		const auto* model = find_model(object);
@@ -291,17 +302,6 @@ namespace zonetool::t9::converter::t7::scene_props
 			const auto text = std::format("animation \"{}\", {} frames, {} tracks: ", xhash_name(animation->name), animation->numframes, animation->boneNameCount);
 			return text + (animation->streamKey ? "it is streamed" : !bone_count || bone_count > max_bones ? std::format("the model has {} bones", bone_count)
 				: !has_bones(skeleton, animation) ? "the model lacks bones of it" : "the model or the animation is not converted");
-		}
-
-		bool is_drawn(const XModel* model) // T9 has materials in no draw list
-		{
-			auto drawn = false;
-			xmodel::for_each_triangle(model, [&](const float*, const float*, const float*, const xmodel::triangle_uvs&, const Material* material)
-			{
-				drawn |= material::get_world_list(material) != material::world_list::hidden;
-			});
-
-			return drawn;
 		}
 
 		void log_still_props(const std::vector<mapents::placed_scene>& scenes)
