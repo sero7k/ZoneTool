@@ -82,10 +82,11 @@ namespace zonetool::h1::converter::t7::xmodel
 
 			mesh.materials.push_back(material);
 			mesh.uv_densities.push_back(get_uv_density(vertices, faces));
+			const auto hidden_color = material::has_constant_vertex_alpha(material) ? 0xFF000000 : 0u;
 			for (const auto& vertex : vertices)
 			{
 				mesh.positions.push_back(vertex.position);
-				mesh.vertices.push_back({vertex.color, vertex.tex_coord, vertex.normal, vertex.tangent});
+				mesh.vertices.push_back({vertex.color | hidden_color, vertex.tex_coord, vertex.normal, vertex.tangent});
 			}
 
 			for (const auto& face : faces)

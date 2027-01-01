@@ -246,6 +246,11 @@ namespace zonetool::h1::converter::t7::material
 		}
 	}
 
+	bool has_constant_vertex_alpha(const Material* asset)
+	{
+		return techset::has_constant_vertex_alpha(resolve(asset));
+	}
+
 	std::uint8_t get_decal_sort(const Material* asset)
 	{
 		return asset->cameraRegion == CAMERA_REGION_LIT_DECAL || techset::lies_on_ground(asset) ? asset->info.sortKey : 0;

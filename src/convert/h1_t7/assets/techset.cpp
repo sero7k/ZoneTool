@@ -401,6 +401,13 @@ namespace zonetool::h1::converter::t7::techset
 		return kind == mesh_kind::world ? "wc/" : kind == mesh_kind::skinned ? "mcs/" : "mc/";
 	}
 
+	bool has_constant_vertex_alpha(const Material* material)
+	{
+		const auto* technique = material->techniqueSet ? material->techniqueSet->techniques[get_technique(material)] : nullptr;
+		const auto* vertex = technique && technique->hdr.passCount ? technique->passArray[0].vertexShader : nullptr;
+		return vertex && vertex->prog.loadDef.program && shader::has_constant_alpha({reinterpret_cast<const char*>(vertex->prog.loadDef.program), vertex->prog.loadDef.programSize});
+	}
+
 	bool lies_on_ground(const Material* material)
 	{
 		if (material->cameraRegion != CAMERA_REGION_LIT_TRANS || !material->techniqueSet || !material->techniqueSet->techniques[get_technique(material)])

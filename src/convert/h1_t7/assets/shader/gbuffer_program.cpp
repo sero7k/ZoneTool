@@ -904,6 +904,22 @@ namespace zonetool::h1::converter::t7::shader
 		}
 	}
 
+	bool has_constant_alpha(const std::string& vertex_program)
+	{
+		auto vertex = shader_object::parse(vertex_program);
+		if (!dxbc::has_signature_element(vertex, alys::shader::chunk_osgn, "COLOR", 0))
+		{
+			return false;
+		}
+
+		const auto color = find_output(vertex, "COLOR", 0);
+		return std::ranges::any_of(vertex.get_instructions(), [color](const instruction_t& instruction)
+		{
+			return instruction.opcode.type == D3D10_SB_OPCODE_MOV && instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT && get_index(instruction.operands[0]) == color
+				&& instruction.operands[0].components.mask == 8 && instruction.operands[1].type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32;
+		});
+	}
+
 	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers)
 	{
 		auto vertex = shader_object::parse(program);

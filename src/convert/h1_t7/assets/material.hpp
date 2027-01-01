@@ -23,6 +23,7 @@ namespace zonetool::h1::converter::t7::material
 	};
 
 	world_list get_world_list(const Material* asset);
+	bool has_constant_vertex_alpha(const Material* asset);
 	std::uint8_t get_decal_sort(const Material* asset);
 	std::string dump(const Material* asset); // on a model, name of the written material
 	std::string dump_skinned(const Material* asset);

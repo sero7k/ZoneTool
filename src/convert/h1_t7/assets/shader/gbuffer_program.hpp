@@ -64,6 +64,7 @@ namespace zonetool::h1::converter::t7::shader
 	constexpr auto layer_semantic = 20u; // and up
 	constexpr auto layer_picture_slot = 16u; // the stock shaders read buffers at 4, 5 and 8
 
+	bool has_constant_alpha(const std::string& vertex_program); // the alpha of the vertex is for the vertex shader only
 	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers = {});
 	gbuffer_program make_gbuffer_program(const surface_program& surface, const std::string& stock_program, const vertex_color& vertex);
 	gbuffer_program make_forward_program(surface_program surface, const std::string& stock_program, const vertex_color& vertex, const std::map<std::string_view, std::uint32_t>& stock_slots);
