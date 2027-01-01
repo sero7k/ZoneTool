@@ -2110,6 +2110,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 		void build_wind(const Districts* asset, target::GfxWorld& world, utils::memory::allocator& allocator)
 		{
 			const auto* lighting = comworld::find_lighting(asset);
+			if (lighting && lighting->imageSetCount)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": %llu weather grime layers are not converted", world.baseName, lighting->imageSetCount);
+			}
+
 			const auto* reference = lighting && lighting->windRefCount ? lighting->windRefs[0].windDef : nullptr;
 			const auto* loaded = reference ? static_cast<const WindDef*>(db_find_asset(ASSET_TYPE_WINDDEF, xhash_name(reference->name))) : nullptr;
 			const auto* wind = loaded ? loaded : reference;

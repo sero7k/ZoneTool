@@ -13,6 +13,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 			opcode_add = 0x00,
 			opcode_discard = 0x0D,
 			opcode_div = 0x0E,
+			opcode_dp3 = 0x10,
 			opcode_exp = 0x19,
 			opcode_log = 0x2F,
 			opcode_lt = 0x31,
@@ -20,9 +21,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 			opcode_max = 0x34,
 			opcode_custom_data = 0x35,
 			opcode_mov = 0x36,
+			opcode_movc = 0x37,
 			opcode_mul = 0x38,
 			opcode_ret = 0x3E,
 			opcode_sample = 0x45,
+			opcode_sqrt = 0x4B,
 			opcode_dcl_resource = 0x58,
 			opcode_dcl_constant_buffer = 0x59,
 			opcode_dcl_input = 0x5F,
@@ -319,6 +322,114 @@ namespace zonetool::t9::converter::t7::shader_patch
 				{
 					return {};
 				}
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return declared && written == 1 ? std::optional(std::move(result)) : std::nullopt;
+		}
+
+		std::optional<token_list> soft_light_code(const std::span<const std::uint32_t> tokens, const std::uint32_t base_register) // PS of techset 5d0d1569a147e931
+		{
+			auto instructions = split(tokens);
+			std::optional<token_list> base_sample;
+			auto temp = 0u;
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					temp = instruction[1];
+					instruction[1] += 6;
+				}
+
+				if (get_opcode(instruction) == opcode_dcl_resource && instruction[2] == base_register)
+				{
+					return {};
+				}
+
+				if (const auto sample = read_sample(instruction); sample && !base_sample && get_type(*sample->uv) == operand_input)
+				{
+					base_sample = instruction;
+				}
+			}
+
+			if (!base_sample || !temp)
+			{
+				return {};
+			}
+
+			const auto tile = temp, base = temp + 1, root = temp + 2, twice = temp + 3, dark = temp + 4, light = temp + 5;
+			const auto operands = *read_sample(*base_sample);
+			operands.target[0] = 0x00100072; // xyz
+			operands.target[1] = base;
+			operands.texture[0] = (operands.texture[0] & ~0xFF0u) | 0xE40;
+			operands.texture[1] = base_register;
+
+			constexpr auto target = 0x00100072u;
+			constexpr auto source = 0x00100246u;
+			constexpr auto negated = 0x80100246u;
+			constexpr auto negate = 0x00000041u;
+			const auto make_vector = [](const float value)
+			{
+				const auto bits = std::bit_cast<std::uint32_t>(value);
+				return std::array{0x00004002u, bits, bits, bits, 0u};
+			};
+			const auto one = make_vector(1.0f);
+			const auto minus_one = make_vector(-1.0f);
+			const auto zero = make_vector(0.0f);
+			const auto third = make_vector(1.0f / 3.0f);
+
+			token_list result{tokens[0], 0};
+			const auto emit = [&](std::initializer_list<token_list> parts)
+			{
+				const auto start = result.size();
+				for (const auto& part : parts)
+				{
+					result.insert(result.end(), part.begin(), part.end());
+				}
+
+				result[start] |= static_cast<std::uint32_t>(result.size() - start) << 24;
+			};
+			const auto to_list = [](const auto& values) { return token_list(values.begin(), values.end()); };
+
+			auto declared = false;
+			auto written = 0u;
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_resource && !declared)
+				{
+					auto declaration = instruction;
+					declaration[2] = base_register;
+					result.insert(result.end(), declaration.begin(), declaration.end());
+					declared = true;
+				}
+
+				const auto opcode = get_opcode(instruction);
+				const auto writes = (opcode == opcode_mad || opcode == opcode_mul || opcode == opcode_mov) && !(instruction[0] >> 31) && get_type(instruction[1]) == operand_output && instruction[2] == 0
+					&& (instruction[1] & 0xF0) == 0x70;
+				if (!writes)
+				{
+					result.insert(result.end(), instruction.begin(), instruction.end());
+					continue;
+				}
+
+				written++;
+				instruction[1] = target;
+				instruction[2] = tile;
+				result.insert(result.end(), instruction.begin(), instruction.end());
+				result.insert(result.end(), base_sample->begin(), base_sample->end());
+				emit({{opcode_sqrt, target, root, source, base}});
+				emit({{opcode_add, target, twice, source, tile, source, tile}});
+				emit({{opcode_add, target, dark, negated, negate, base}, to_list(one)});
+				emit({{opcode_mad, target, dark, source, twice, source, dark, source, base}});
+				emit({{opcode_mul, target, dark, source, dark, source, base}});
+				emit({{opcode_add, target, twice, source, twice}, to_list(minus_one)});
+				emit({{opcode_add, target, light, negated, negate, twice}, to_list(one)});
+				emit({{opcode_max, target, twice, source, twice}, to_list(zero)});
+				emit({{opcode_mul, target, root, source, root, source, twice}});
+				emit({{opcode_mad, target, light, source, light, source, base, source, root}});
+				emit({{opcode_dp3, 0x00100082, tile, source, tile}, to_list(third)});
+				emit({{opcode_lt, 0x00100082, tile, 0x00004001, std::bit_cast<std::uint32_t>(0.5f), 0x0010003A, tile}});
+				emit({{opcode_movc, 0x00102072, 0, 0x00100FF6, tile, source, light, source, dark}});
 			}
 
 			result[1] = static_cast<std::uint32_t>(result.size());
@@ -1080,6 +1191,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> read_occlusion(const std::span<const std::uint8_t> program, const std::uint32_t occlusion_register)
 	{
 		return patch_program(program, [&](const token_list& tokens) { return occlusion_code(tokens, occlusion_register); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> soft_light(const std::span<const std::uint8_t> program, const std::uint32_t base_register)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return soft_light_code(tokens, base_register); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> make_world(const std::span<const std::uint8_t> program, const std::span<const std::uint8_t> world_program, const std::span<const std::uint32_t> color_registers)

@@ -11,6 +11,9 @@ namespace zonetool::t9::converter::t7::shader_patch
 	// reads the occlusion that stock shaders without the map write as 1, at the plain uv
 	std::optional<std::vector<std::uint8_t>> read_occlusion(std::span<const std::uint8_t> program, std::uint32_t occlusion_register);
 
+	// lays the colour over a base picture, read at the plain uv, by soft light
+	std::optional<std::vector<std::uint8_t>> soft_light(std::span<const std::uint8_t> program, std::uint32_t base_register);
+
 	// gives the pixel shader of a model (mc/) the inputs of a world shader (wc/), whose vertex colour multiplies the layers
 	std::optional<std::vector<std::uint8_t>> make_world(std::span<const std::uint8_t> program, std::span<const std::uint8_t> world_program, std::span<const std::uint32_t> color_registers);
 

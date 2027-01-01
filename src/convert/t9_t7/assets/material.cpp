@@ -884,6 +884,14 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		std::string add_soft_light_techset(const std::string& donor_name)
+		{
+			return add_texture_techset(donor_name, "_soft", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod&, const auto program, const auto free_register)
+			{
+				return shader_patch::soft_light(program, free_register);
+			});
+		}
+
 		std::string add_gloss_techset(const std::string& donor_name, const std::string_view suffix, const std::uint32_t slot, const std::uint32_t color_slot, const std::string& range_name)
 		{
 			return add_texture_techset(donor_name, suffix, slot, slot, [&](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
@@ -975,6 +983,11 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return {};
+		}
+
+		bool is_tiled(const Material* asset) // one layer at the scale of a tile under the weather grime of the map (PS of techsets 5d0d1569a147e931, 53448443e335fdc7)
+		{
+			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 1 && find_texture(asset, TEXTURE_SLOT_BREAK_UP_MAP);
 		}
 
 		bool has_wind(const std::string_view kind, const Material* asset)
@@ -1103,6 +1116,15 @@ namespace zonetool::t9::converter::t7::material
 
 				bases.emplace_back("lit_micro_tile_blend");
 			}
+			else if (is_tiled(asset) && !wind && !backlit)
+			{
+				if (kind != "mc/")
+				{
+					load_donor_zones({kind == "wc/" ? "mp_crucible" : "mp_freerun_03"});
+				}
+
+				bases = {"lit_micro_tile_grime_mix"};
+			}
 			else if (wind)
 			{
 				bases = {"fxanim_lit"};
@@ -1131,7 +1153,12 @@ namespace zonetool::t9::converter::t7::material
 				if (auto name = find_donor_techset(kind, base, asset, is_two_sided(asset)); !name.empty())
 				{
 					name = add_missing_maps(name, asset);
-					return name.contains("micro_tile") && has_base_color(asset) ? add_base_color_techset(name) : name;
+					if (!name.contains("micro_tile") || !has_base_color(asset))
+					{
+						return name;
+					}
+
+					return name.contains("grime_mix") ? add_soft_light_techset(name) : add_base_color_techset(name);
 				}
 			}
 
@@ -1569,6 +1596,17 @@ namespace zonetool::t9::converter::t7::material
 					const auto range = get_gloss_range(asset, instance, layer, donor);
 					return range ? std::vector(range->begin(), range->end()) : std::vector<float>{};
 				}
+			}
+
+			if (field.name == "baseNormalHeight" && is_tiled(asset)) // BO3 has no mask for the normal map under the tile
+			{
+				const auto height = find_constant_value<float>(asset, instance, field.name).value_or(1.0f);
+				return {height * (1.0f - find_constant_value<float>(asset, instance, "normalHeightMask1").value_or(0.0f))};
+			}
+
+			if (field.name == "glossRange2" && is_tiled(asset)) // of the grime
+			{
+				return {0.0f, 0.0f};
 			}
 
 			if (field.name == "mixScale" && layered && has_reveal_weight(asset))
@@ -2296,6 +2334,12 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (texture.nameHash == TEXTURE_SLOT_BREAK_UP_MAP) // TODO: weather grime, black keeps it off
+				{
+					texture.image = make_reference<target::GfxImage>(",$black", allocator);
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first.contains("/lit_decal_normal"))
 				{
 					texture.image = make_reference<target::GfxImage>(",$white_diffuse", allocator);
@@ -2480,7 +2524,8 @@ namespace zonetool::t9::converter::t7::material
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
-				if (is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
+				if (is_grime || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
