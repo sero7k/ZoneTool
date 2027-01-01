@@ -92,7 +92,7 @@ namespace zonetool::t9::converter::t7::image
 	bool is_hdr(const GfxImage* asset);
 	float get_peak(const GfxImage* asset);
 	float roughness_to_gloss(float roughness);
-	bool is_empty(const GfxImage* asset); // T9 binds nothing, its shaders read 0
+	bool is_empty(const GfxImage* asset); // $black_reveal and black_color of the engine
 	std::optional<float> get_average_value(const GfxImage* asset);
 	std::optional<std::array<float, 4>> read_color(const GfxImage* asset, float u, float v);
 	std::optional<std::array<float, 2>> get_average_flow(const GfxImage* asset);

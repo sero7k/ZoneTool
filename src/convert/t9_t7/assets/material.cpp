@@ -2083,7 +2083,7 @@ namespace zonetool::t9::converter::t7::material
 			}, allocator);
 		}
 
-		image::mix_levels get_reveal_levels(const Material* asset, const std::optional<material_instance>& instance) // TODO: full vertex alpha, T9 reads it for each vertex
+		image::mix_levels get_reveal_levels(const Material* asset, const std::optional<material_instance>& instance) // full vertex alpha, as on all models that use it
 		{
 			const auto shown = 0.999f;
 			const auto soft_edge = find_constant_value<float>(asset, instance, "alphaRevealSoftEdge").value_or(0.0f);
@@ -2782,7 +2782,7 @@ namespace zonetool::t9::converter::t7::material
 					: find_tile_texture(asset, texture.nameHash);
 				if (source_texture && texture.nameHash != TEXTURE_SLOT_NORMAL_MAP && image::is_empty(source_texture->image))
 				{
-					texture.image = make_reference<target::GfxImage>(image::dump_flat_color({0.0f, 0.0f, 0.0f}, 0.0f), allocator);
+					texture.image = make_reference<target::GfxImage>(",$black_reveal", allocator);
 				}
 				else if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
@@ -3621,7 +3621,23 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 
-	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const bool overlay)
+	namespace
+	{
+		std::optional<float> find_cover(const TerrainLayer& layer, const std::array<float, 3>& average, const std::array<float, 3>& ground, const std::array<float, 3>& brightest) // share of snow or sand over a darker layer
+		{
+			std::array<float, 3> shares{};
+			for (auto c = 0u; c < shares.size(); c++)
+			{
+				const auto own = average[c] * layer.colorTint[c];
+				shares[c] = (ground[c] - own) / std::max(brightest[c] - own, 0.001f);
+			}
+
+			const auto [lowest, highest] = std::ranges::minmax(shares);
+			return lowest > 0.0f && highest < 0.5f && highest - lowest < 0.1f ? std::optional((shares[0] + shares[1] + shares[2]) / 3.0f) : std::nullopt;
+		}
+	}
+
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const std::array<float, 3>& brightest, const bool overlay)
 	{
 		const auto* asset = resolve(layer.material);
 		load_donors();
@@ -3631,14 +3647,23 @@ namespace zonetool::t9::converter::t7::material
 		{
 			auto& tint = terrain_tints[asset];
 			std::ranges::transform(*ground_color, *average, tint.begin(), [](const float ground, const float texture) { return std::min(ground / std::max(texture, 0.001f), 4.0f); });
+			const auto cover = find_cover(layer, {(*average)[0], (*average)[1], (*average)[2]}, *ground_color, brightest);
+			if (cover)
+			{
+				std::ranges::copy(layer.colorTint, tint.begin());
+				ground_blends[asset] = {brightest, 1, {1.0f - *cover}};
+			}
+
 			ZONETOOL_INFO("terrain layer \"%s\": tint %g %g %g, %g %g %g from the ground picture", xhash_name(asset->name).data(), layer.colorTint[0], layer.colorTint[1], layer.colorTint[2],
 				tint[0], tint[1], tint[2]);
+			ZONETOOL_INFO("terrain layer \"%s\": %g of it is covered by %g %g %g", xhash_name(asset->name).data(), cover.value_or(0.0f), brightest[0], brightest[1], brightest[2]);
 		}
 
 		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
 		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
 		terrain_layers.erase(asset);
 		terrain_tints.erase(asset);
+		ground_blends.erase(asset);
 		return converted;
 	}
 

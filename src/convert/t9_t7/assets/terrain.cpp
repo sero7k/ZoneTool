@@ -42,6 +42,26 @@ namespace zonetool::t9::converter::t7::terrain
 			return image ? zonetool::t9::load_image(image) : std::nullopt;
 		}
 
+		bool is_same_layer(const DirectX::Image& indices, const int x, const int y, const int reach)
+		{
+			const auto read = [&](const int column, const int row)
+			{
+				return indices.pixels[std::clamp(row, 0, static_cast<int>(indices.height) - 1) * indices.rowPitch + std::clamp(column, 0, static_cast<int>(indices.width) - 1)];
+			};
+			for (auto row = y - reach; row <= y + reach; row++)
+			{
+				for (auto column = x - reach; column <= x + reach; column++)
+				{
+					if (read(column, row) != read(x, y))
+					{
+						return false;
+					}
+				}
+			}
+
+			return true;
+		}
+
 		bool has_ground(const TerrainRegionPart& part, const unsigned int x, const unsigned int y, const unsigned int step)
 		{
 			for (auto cell_y = y; part.bits && cell_y < std::min(y + step, part.height - 1u); cell_y++)
@@ -62,7 +82,7 @@ namespace zonetool::t9::converter::t7::terrain
 
 	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // mean of the T9 ground picture on each layer
 	{
-		std::vector<std::array<double, 4>> sums(terrain->tiles[0].layerCount);
+		std::vector<std::array<double, 4>> sums(terrain->tiles[0].layerCount), inner_sums(terrain->tiles[0].layerCount); // inner: no other layer beside the texel
 		for (auto t = 0u; t < terrain->tileCount; t++)
 		{
 			const auto& tile = terrain->tiles[t];
@@ -93,12 +113,20 @@ namespace zonetool::t9::converter::t7::terrain
 						continue;
 					}
 
-					for (auto c = 0; c < 3; c++)
+					const auto reach = static_cast<int>((index_surface.width + color_surface.width - 1) / color_surface.width);
+					const auto is_inner = is_same_layer(index_surface, static_cast<int>(x * index_surface.width / color_surface.width), static_cast<int>(y * index_surface.height / color_surface.height), reach);
+					for (auto* target : {&sums[layer], is_inner ? &inner_sums[layer] : nullptr})
 					{
-						sums[layer][c] += texel[c];
-					}
+						for (auto c = 0; target && c < 3; c++)
+						{
+							(*target)[c] += texel[c];
+						}
 
-					sums[layer][3] += 1.0;
+						if (target)
+						{
+							(*target)[3] += 1.0;
+						}
+					}
 				}
 			}
 		}
@@ -106,9 +134,10 @@ namespace zonetool::t9::converter::t7::terrain
 		std::vector<std::optional<std::array<float, 3>>> result(sums.size());
 		for (auto i = 0u; i < sums.size(); i++)
 		{
-			if (const auto count = sums[i][3]; count >= 256.0)
+			const auto& sum = inner_sums[i][3] >= 256.0 ? inner_sums[i] : sums[i];
+			if (const auto count = sum[3]; count >= 256.0)
 			{
-				result[i] = std::array{static_cast<float>(sums[i][0] / count), static_cast<float>(sums[i][1] / count), static_cast<float>(sums[i][2] / count)};
+				result[i] = std::array{static_cast<float>(sum[0] / count), static_cast<float>(sum[1] / count), static_cast<float>(sum[2] / count)};
 			}
 		}
 
