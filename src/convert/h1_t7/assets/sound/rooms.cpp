@@ -127,7 +127,13 @@ namespace zonetool::h1::converter::t7::sound::rooms
 				return value != values->second.end() ? value->second : "";
 			};
 
-			result.bed = find_text("streamed_ambience");
+			result.bed = find_text("ambience");
+			result.bed = result.bed.empty() ? find_text("streamed_ambience") : result.bed; // head of other maps
+			if (!find_text("filter").empty())
+			{
+				ZONETOOL_INFO("sound zone \"%s\": the filter \"%s\" is left out, a BO3 room has none", name.data(), find_text("filter").data());
+			}
+
 			if (const auto reverb = table_reverbs.find(find_text("reverb")); reverb != table_reverbs.end())
 			{
 				result.reverb = static_cast<const ReverbPreset*>(db_find_asset(ASSET_TYPE_REVERB_PRESET, reverb->second.at("roomtype")));
@@ -162,7 +168,7 @@ namespace zonetool::h1::converter::t7::sound::rooms
 		bank.rooms = allocator.allocate_array<target::SndRoom>(zones.size());
 		for (std::size_t i = 0; i < zones.size(); i++)
 		{
-			constexpr auto full_wet_level = 0.15f; // wet level of add_reverb "default" in maps/mp/_audio, 1 in the stock rooms of BO3
+			constexpr auto full_wet_level = 0.5f; // the container of Shipment gets the tail of global_smallroom (-6 dB) with it
 			const auto& source = zones[i];
 			auto& room = bank.rooms[i];
 			source.name.copy(room.name, sizeof(room.name) - 1);
