@@ -979,15 +979,35 @@ namespace zonetool::t9::converter::t7::material
 		constexpr auto film_mask = 0.02f; // BO3 mixes 0.04 and specColorTint by the mask and takes it from the colour
 
 		constexpr std::string_view multi_detail_base = "lit_multidetail";
+		constexpr std::array<std::uint32_t, 4> detail_normal_slots{TEXTURE_SLOT_DETAIL_NORMAL1, TEXTURE_SLOT_DETAIL_NORMAL2, TEXTURE_SLOT_DETAIL_NORMAL3, TEXTURE_SLOT_DETAIL_NORMAL4};
+
+		bool is_detail_normal(const std::uint32_t slot)
+		{
+			return std::ranges::contains(detail_normal_slots, slot);
+		}
 
 		bool has_detail_normals(const Material* asset) // four weaves that a mask lays on a character or a weapon
 		{
-			constexpr std::array slots{TEXTURE_SLOT_DETAIL_NORMAL1, TEXTURE_SLOT_DETAIL_NORMAL2, TEXTURE_SLOT_DETAIL_NORMAL3, TEXTURE_SLOT_DETAIL_NORMAL4};
-			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_DETAIL_NORMAL_MASK) && std::ranges::any_of(slots, [&](const std::uint32_t slot)
+			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_DETAIL_NORMAL_MASK) && std::ranges::any_of(detail_normal_slots, [&](const std::uint32_t slot)
 			{
 				const auto* map = find_texture(asset, slot);
 				return map && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) != 0x0C3C2DCAA1919434ull; // $identitynormalmap
 			});
+		}
+
+		bool is_body_placeholder(const MaterialTextureDef& texture) // the game puts the maps of the gun there when a camo is on
+		{
+			const auto name = texture.image ? texture.image->name.value & 0x7FFFFFFFFFFFFFFFull : 0ull;
+			return (static_cast<std::uint32_t>(texture.slot) == TEXTURE_SLOT_CAMO_BODY_NORMAL && name == 0x5AA32A1A1BDC48DDull)
+				|| (static_cast<std::uint32_t>(texture.slot) == TEXTURE_SLOT_CAMO_BODY_ROUGHNESS && name == 0x0B73840D7F47FACCull);
+		}
+
+		constexpr std::string_view weapon_techset = "mc/lit_weapon#e6142445";
+
+		bool is_weapon(const Material* asset) // the game hands the mask of the gun to its camo
+		{
+			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_CAMO_MASK)
+				&& (!find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) || find_constant_value<std::uint32_t>(asset, read_material_instance(asset), "useColorSpec").value_or(0));
 		}
 
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
@@ -1245,6 +1265,11 @@ namespace zonetool::t9::converter::t7::material
 				if (backlit)
 				{
 					bases = get_backlit_bases(kind, asset);
+				}
+
+				if (kind == "mc/" && is_weapon(asset))
+				{
+					bases.emplace_back("lit_weapon");
 				}
 
 				if (kind == "mc/" && has_detail_normals(asset))
@@ -2522,6 +2547,18 @@ namespace zonetool::t9::converter::t7::material
 					continue;
 				}
 
+				if (donor->first == weapon_techset && texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && !find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP))
+				{
+					texture.image = make_reference<target::GfxImage>(image::dump_flat_color({0.04f, 0.04f, 0.04f}, 1.0f), allocator);
+					continue;
+				}
+
+				if (donor->first == weapon_techset && !find_texture(asset, texture.nameHash) && (is_detail_normal(texture.nameHash) || texture.nameHash == TEXTURE_SLOT_DETAIL_NORMAL_MASK))
+				{
+					texture.image = make_reference<target::GfxImage>(is_detail_normal(texture.nameHash) ? ",$identitynormalmap" : ",$black", allocator);
+					continue;
+				}
+
 				if (texture.nameHash == TEXTURE_SLOT_CUSTOMIZE_MASK) // the colours of the BO3 specialists
 				{
 					texture.image = make_reference<target::GfxImage>(",$black", allocator);
@@ -2730,7 +2767,8 @@ namespace zonetool::t9::converter::t7::material
 					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
-				if (is_grime || is_tile_map || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
+				const auto is_flat_detail = (is_detail_normal(slot) || slot == TEXTURE_SLOT_DETAIL_NORMAL_MASK) && !has_detail_normals(asset);
+				if (is_grime || is_tile_map || is_flat_detail || is_body_placeholder(asset->textureTable[i]) || (slot == TEXTURE_SLOT_AO_MAP && !has_occlusion(asset)) || is_baked_tint_mask(asset, slot, donor->first, masks_tint))
 				{
 					continue;
 				}
