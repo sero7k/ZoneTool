@@ -978,6 +978,18 @@ namespace zonetool::t9::converter::t7::material
 
 		constexpr auto film_mask = 0.02f; // BO3 mixes 0.04 and specColorTint by the mask and takes it from the colour
 
+		constexpr std::string_view multi_detail_base = "lit_multidetail";
+
+		bool has_detail_normals(const Material* asset) // four weaves that a mask lays on a character or a weapon
+		{
+			constexpr std::array slots{TEXTURE_SLOT_DETAIL_NORMAL1, TEXTURE_SLOT_DETAIL_NORMAL2, TEXTURE_SLOT_DETAIL_NORMAL3, TEXTURE_SLOT_DETAIL_NORMAL4};
+			return !has_swapped_color_and_normal(asset) && find_texture(asset, TEXTURE_SLOT_DETAIL_NORMAL_MASK) && std::ranges::any_of(slots, [&](const std::uint32_t slot)
+			{
+				const auto* map = find_texture(asset, slot);
+				return map && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) != 0x0C3C2DCAA1919434ull; // $identitynormalmap
+			});
+		}
+
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
 		{
 			const auto prefix = std::string(kind) + base;
@@ -1006,9 +1018,10 @@ namespace zonetool::t9::converter::t7::material
 
 			for (const auto* suffix : suffixes)
 			{
-				if (const auto name = prefix + suffix + hash; donors.contains(name))
+				const auto tail = std::string(suffix) + (base == multi_detail_base ? "_cc" : "") + hash;
+				if (const auto name = prefix + tail; donors.contains(name))
 				{
-					return two_sided ? add_two_sided_techset(prefix + "_nocull" + suffix + hash, name) : name;
+					return two_sided ? add_two_sided_techset(prefix + "_nocull" + tail, name) : name;
 				}
 			}
 
@@ -1232,6 +1245,11 @@ namespace zonetool::t9::converter::t7::material
 				if (backlit)
 				{
 					bases = get_backlit_bases(kind, asset);
+				}
+
+				if (kind == "mc/" && has_detail_normals(asset))
+				{
+					bases.emplace_back(multi_detail_base);
 				}
 
 				if (has_detail)
@@ -2137,6 +2155,10 @@ namespace zonetool::t9::converter::t7::material
 			case TEXTURE_SLOT_DETAIL_MAP1:
 			case TEXTURE_SLOT_DETAIL_MAP2:
 			case TEXTURE_SLOT_DETAIL_MAP3:
+			case TEXTURE_SLOT_DETAIL_NORMAL1:
+			case TEXTURE_SLOT_DETAIL_NORMAL2:
+			case TEXTURE_SLOT_DETAIL_NORMAL3:
+			case TEXTURE_SLOT_DETAIL_NORMAL4:
 				return ",$identitynormalmap";
 			case 0xA0AB1041:
 			case TEXTURE_SLOT_COLOR_MAP_DETAIL2:
@@ -2328,6 +2350,10 @@ namespace zonetool::t9::converter::t7::material
 			case TEXTURE_SLOT_DETAIL_MAP1:
 			case TEXTURE_SLOT_DETAIL_MAP2:
 			case TEXTURE_SLOT_DETAIL_MAP3:
+			case TEXTURE_SLOT_DETAIL_NORMAL1:
+			case TEXTURE_SLOT_DETAIL_NORMAL2:
+			case TEXTURE_SLOT_DETAIL_NORMAL3:
+			case TEXTURE_SLOT_DETAIL_NORMAL4:
 				return zonetool::t7::IMG_SEMANTIC_NORMAL_MAP;
 			case TEXTURE_SLOT_AO_MAP:
 				return zonetool::t7::IMG_SEMANTIC_OCCLUSION_MAP;
@@ -2493,6 +2519,12 @@ namespace zonetool::t9::converter::t7::material
 				if (texture.nameHash == TEXTURE_SLOT_TINT_MASK || texture.nameHash == 0x389DD40F) // BO3 reveal mask and stock one-channel default, not the T9 meaning
 				{
 					texture.image = make_reference<target::GfxImage>(get_donor_image(texture), allocator);
+					continue;
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_CUSTOMIZE_MASK) // the colours of the BO3 specialists
+				{
+					texture.image = make_reference<target::GfxImage>(",$black", allocator);
 					continue;
 				}
 
