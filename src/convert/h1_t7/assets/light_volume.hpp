@@ -15,5 +15,6 @@ namespace zonetool::h1::converter::t7::light_volume
 	std::optional<volume> read(const GfxWorld* world, std::span<const geometry::triangle> triangles);
 	std::optional<volume> read_grid(const GfxLightGrid& grid, std::span<const geometry::triangle> triangles); // without the lightmaps
 	axis_light sample(const volume& source, const geometry::vec3& position); // of the nearest cell
+	void place(const volume& source, zonetool::t7::GfxReflectionProbe& probe); // the cells in the box of the probe
 	void build(const volume& source, const std::string& map_name, zonetool::t7::GfxSunVolume& target_volume, utils::memory::allocator& allocator);
 }

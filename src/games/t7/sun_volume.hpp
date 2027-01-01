@@ -46,7 +46,7 @@ namespace zonetool::t7::sun_volume // the parts of a sun volume that do not depe
 	void build_constant_probe_volume(GfxProbeVolumeTextures& textures, const std::string& prefix, const std::string& map_name, const std::array<rgb, 3>& values,
 		const asset_writer& writer, utils::memory::allocator& allocator);
 	void build_constant_reflection_probes(GfxReflectionProbeArray& probes, const std::string& name, const bc6h_block& color, bool is_main, const asset_writer& writer,
-		utils::memory::allocator& allocator);
+		utils::memory::allocator& allocator, std::uint32_t probe_count = 2); // with the one of the map
 	void build_black_sky(GfxSkyBox& skybox, const std::string& name, const asset_writer& writer, utils::memory::allocator& allocator);
 	void set_world_probe(GfxSunVolume& volume, const float* mins, const float* maxs, utils::memory::allocator& allocator); // one probe box around the map
 	void set_box_planes(vec4_t* planes, const float* mins, const float* maxs);

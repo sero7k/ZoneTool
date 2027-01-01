@@ -263,6 +263,9 @@ namespace zonetool::h1::converter::t7::sun
 			fog::build(*fog, world, allocator);
 		}
 
+		const auto light = light_volume::read(map.gfx_world, read_world_triangles(geometry, world.draw));
+		const auto regions = light ? reflection_probes::find_regions(map.gfx_world, light->bounds) : std::vector<reflection_probes::region>{};
+		const auto probe_count = 1 + std::max(static_cast<std::uint32_t>(regions.size()), 1u);
 		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
 		const auto white = sun_volume::make_bc6h_block({1.0f, 1.0f, 1.0f});
 		const std::array<sun_volume::rgb, 3> probe_light{{{0.6484375f, 0.6484375f, 0.640625f}, {1.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f}}}; // stock global probe volume
@@ -274,7 +277,7 @@ namespace zonetool::h1::converter::t7::sun
 			{
 				const auto prefix = std::format("volume{}_state{}", v, state);
 				sun_volume::set_state_dummies(volume, state, dummies);
-				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator);
+				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator, v == 0 && state == 0 ? probe_count : 2);
 				sun_volume::build_constant_probe_volume(volume.probeVolumes[state], prefix, map.name, probe_light, writer, allocator);
 				if (v || state || !sky::build(map, fog, volume.skyboxes[state], main.sun.settings[0], allocator))
 				{
@@ -295,11 +298,11 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
-		if (const auto light = light_volume::read(map.gfx_world, read_world_triangles(geometry, world.draw)))
+		if (light)
 		{
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);
-			reflection_probes::build(map.gfx_world, *light, map.name, main.reflectionProbes[0], allocator);
+			reflection_probes::build(map.gfx_world, regions, *light, map.name, main.reflectionProbes[0], allocator);
 			set_exposure(main, map.name);
 		}
 		else

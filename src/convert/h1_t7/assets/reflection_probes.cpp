@@ -69,36 +69,196 @@ namespace zonetool::h1::converter::t7::reflection_probes
 
 			return data;
 		}
+
+		vec3 get_origin(const GfxWorld* source, const region& region)
+		{
+			return geometry::to_vec3(source->draw.reflectionProbeOrigins[region.probe].origin);
+		}
+
+		bool overlap(const geometry::box& a, const geometry::box& b)
+		{
+			return a.min[0] < b.max[0] && a.max[0] > b.min[0] && a.min[1] < b.max[1] && a.max[1] > b.min[1] && a.min[2] < b.max[2] && a.max[2] > b.min[2];
+		}
+
+		void set_blend(target::GfxConfig_ProbeBlend& blend, const geometry::box& bounds)
+		{
+			constexpr auto width = 32.0f; // MWR changes the probe at the edge of a surface
+			const auto half = geometry::scale(geometry::subtract(bounds.max, bounds.min), 0.5f);
+			const auto center = geometry::subtract(bounds.max, half);
+			std::ranges::copy(center, blend.origin);
+			std::ranges::copy(center, blend.cullOrigin);
+			std::ranges::copy(half, blend.size_min);
+			std::ranges::copy(half, blend.size_max);
+			std::fill_n(blend.blend_mins, 3, width);
+			std::fill_n(blend.blend_maxs, 3, width);
+			std::ranges::fill(blend.blends, width);
+			blend.rotation[0][0] = blend.rotation[1][1] = blend.rotation[2][2] = 1.0f;
+			blend.cullRadius = geometry::length(half) + width * 2.0f;
+		}
+
+		void add_face(target::GfxConfig_ProbeBlend& blend, const vec3& normal, const vec3& point) // the normal points out, the plane is relative to the origin of the blend
+		{
+			auto& face = blend.faces[blend.faceCount++];
+			std::ranges::copy(normal, face);
+			face[3] = -geometry::dot(normal, geometry::subtract(point, geometry::to_vec3(blend.origin)));
+		}
+
+		void set_nearer_part(target::GfxConfig_ProbeBlend& blend, const geometry::box& bounds, const vec3& origin, const vec3& other) // of a box, nearer to its probe than to the other one
+		{
+			set_blend(blend, bounds);
+			blend.negative = true;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				vec3 normal{};
+				normal[axis] = 1.0f;
+				add_face(blend, normal, bounds.max);
+				add_face(blend, geometry::scale(normal, -1.0f), bounds.min);
+			}
+
+			const auto way = geometry::subtract(other, origin);
+			const auto distance = geometry::length(way);
+			add_face(blend, geometry::scale(way, 1.0f / distance), geometry::subtract(other, geometry::scale(way, 0.5f)));
+		}
+
+		void place_probes(const GfxWorld* source, const std::vector<region>& regions, const light_volume::volume& light, target::GfxReflectionProbeArray& probes, utils::memory::allocator& allocator)
+		{
+			std::vector<target::GfxConfig_ProbeBlend> blends;
+			for (auto i = 0u; i < regions.size(); i++)
+			{
+				const auto origin = get_origin(source, regions[i]);
+				auto& probe = probes.configs[i + 1];
+				probe.firstBlend = static_cast<std::uint16_t>(blends.size());
+				set_blend(blends.emplace_back(), regions[i].bounds);
+				for (const auto& other : regions)
+				{
+					const auto other_origin = get_origin(source, other);
+					if (other.probe != regions[i].probe && overlap(regions[i].bounds, other.bounds) && geometry::length(geometry::subtract(origin, other_origin)) > 1.0f)
+					{
+						set_nearer_part(blends.emplace_back(), other.bounds, other_origin, origin);
+					}
+				}
+
+				probe.numBlends = static_cast<std::uint16_t>(blends.size() - probe.firstBlend);
+				probe.umbraId = -1; // culled by its box (sub_141C99C30)
+				const auto& box = blends[probe.firstBlend];
+				auto& config = probe.config;
+				std::copy_n(box.origin, 3, config.origin);
+				std::copy_n(box.cullOrigin, 3, config.cullOrigin);
+				config.cullRadius = box.cullRadius;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					config.size_min[axis] = config.size_max[axis] = box.size_min[axis] + box.blend_mins[axis];
+				}
+
+				light_volume::place(light, probe);
+			}
+
+			probes.blends = geometry::copy_array(blends, allocator);
+			probes.probeBlendsCount = static_cast<std::uint32_t>(blends.size());
+		}
 	}
 
-	bool build(const GfxWorld* source, const light_volume::volume& light, const std::string& map_name, target::GfxReflectionProbeArray& probes, utils::memory::allocator& allocator)
+	std::vector<region> find_regions(const GfxWorld* source, const geometry::box& play_area)
 	{
-		constexpr auto local_probe = 1u; // 0 is MWR's plain default
-		const auto& draw = source->draw;
-		const auto* image = draw.reflectionProbeCount > local_probe ? find_loaded(draw.reflectionProbes[local_probe]) : nullptr;
-		const auto cube = image ? hdr_cube::load(image) : std::nullopt;
-		if (!cube)
+		constexpr auto lost_share = 0.03; // at each side, a few surfaces far away read a probe too: 74 % of mp_crash's surfaces find their probe, 51 % by the nearest one
+		constexpr auto margin = 16.0f;
+		std::map<std::uint32_t, std::vector<vec3>> places;
+		const auto add = [&](const std::uint32_t probe, const vec3& place)
 		{
-			ZONETOOL_WARNING("reflection probes \"%s\": MWR's cube is not readable, the reflections stay white", map_name.data());
-			return false;
-		}
-
-		if (draw.reflectionProbeCount > local_probe + 1)
-		{
-			ZONETOOL_WARNING("reflection probes \"%s\": only one of %u probes is converted", map_name.data(), draw.reflectionProbeCount - 1); // TODO: one box for each probe
-		}
-
-		const auto origin = geometry::to_vec3(draw.reflectionProbeOrigins[local_probe].origin);
-		const auto baked = light_volume::sample(light, origin);
-		const auto probe_count = probes.localReflectionProbeCount + 1;
-		const auto exposure = probes.configs[0].exposure;
-		std::string data;
-		for (auto level = 0u; level < level_count; level++) // all probes of a level, then the next level
-		{
-			const auto blocks = make_level(*cube, baked, exposure, level);
-			for (auto i = 0u; i < probe_count; i++)
+			auto is_inside = probe && probe < source->draw.reflectionProbeCount; // 0 is MWR's plain default
+			for (auto axis = 0; axis < 3; axis++)
 			{
-				data += blocks;
+				is_inside &= place[axis] >= play_area.min[axis] && place[axis] <= play_area.max[axis];
+			}
+
+			if (is_inside)
+			{
+				places[probe].push_back(place);
+			}
+		};
+		for (auto i = 0u; i < source->surfaceCount; i++)
+		{
+			const auto& surface = source->dpvs.surfaces[i];
+			const auto* vertices = source->draw.vd.vertices + surface.tris.firstVertex;
+			const auto* indices = source->draw.indices + surface.tris.baseIndex;
+			geometry::box bounds;
+			for (auto k = 0; k < surface.tris.triCount * 3; k++)
+			{
+				bounds.include(geometry::to_vec3(vertices[indices[k]].xyz));
+			}
+
+			if (!bounds.empty())
+			{
+				add(surface.laf.fields.reflectionProbeIndex, geometry::subtract(bounds.max, geometry::scale(geometry::subtract(bounds.max, bounds.min), 0.5f)));
+			}
+		}
+
+		for (auto i = 0u; i < source->dpvs.smodelCount; i++)
+		{
+			add(source->dpvs.smodelDrawInsts[i].reflectionProbeIndex, geometry::to_vec3(source->dpvs.smodelInsts[i].bounds.midPoint));
+		}
+
+		std::vector<std::pair<std::size_t, region>> found;
+		for (auto& [probe, points] : places)
+		{
+			if (points.size() < 4)
+			{
+				continue;
+			}
+
+			region result{probe, {}};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				std::ranges::sort(points, {}, [&](const vec3& point) { return point[axis]; });
+				const auto lost = static_cast<std::size_t>(static_cast<double>(points.size()) * lost_share);
+				result.bounds.min[axis] = points[lost][axis] - margin;
+				result.bounds.max[axis] = points[points.size() - 1 - lost][axis] + margin;
+			}
+
+			found.emplace_back(points.size(), result);
+		}
+
+		std::ranges::stable_sort(found, std::greater{}, [](const auto& entry) { return entry.first; });
+		std::vector<region> result;
+		std::ranges::transform(found, std::back_inserter(result), [](const auto& entry) { return entry.second; });
+		return result;
+	}
+
+	bool build(const GfxWorld* source, std::vector<region> regions, const light_volume::volume& light, const std::string& map_name, target::GfxReflectionProbeArray& probes, utils::memory::allocator& allocator)
+	{
+		const auto& draw = source->draw;
+		if (regions.empty() && draw.reflectionProbeCount > 1)
+		{
+			regions.push_back({1, light.bounds});
+		}
+
+		const auto exposure = probes.configs[0].exposure;
+		std::vector<std::array<std::string, level_count>> pictures;
+		for (const auto& region : regions)
+		{
+			const auto* image = find_loaded(draw.reflectionProbes[region.probe]);
+			const auto cube = image ? hdr_cube::load(image) : std::nullopt;
+			if (!cube)
+			{
+				ZONETOOL_WARNING("reflection probes \"%s\": MWR's cube %u is not readable, the reflections stay white", map_name.data(), region.probe);
+				return false;
+			}
+
+			const auto baked = light_volume::sample(light, get_origin(source, region));
+			auto& levels = pictures.emplace_back();
+			for (auto level = 0u; level < level_count; level++)
+			{
+				levels[level] = make_level(*cube, baked, exposure, level);
+			}
+		}
+
+		std::string data;
+		for (auto level = 0u; level < level_count && !pictures.empty(); level++) // all probes of a level, then the next level
+		{
+			data += pictures[0][level]; // the map probe
+			for (const auto& levels : pictures)
+			{
+				data += levels[level];
 			}
 		}
 
@@ -109,8 +269,12 @@ namespace zonetool::h1::converter::t7::reflection_probes
 		}
 
 		sun_volume::set_buffer(*probes.pixelData, probes.pixelData->name, target::SWT_PROBE_ARRAY, data, allocator);
-		ZONETOOL_INFO("reflection probes \"%s\": cube \"%s\" of %zu texels at %g %g %g, light from above %g %g %g, from below %g %g %g", map_name.data(), image->name, cube->size(), origin[0], origin[1],
-			origin[2], baked[4][0], baked[4][1], baked[4][2], baked[5][0], baked[5][1], baked[5][2]);
+		if (regions.size() > 1) // one probe covers the whole map
+		{
+			place_probes(source, regions, light, probes, allocator);
+		}
+
+		ZONETOOL_INFO("reflection probes \"%s\": %zu of %u, %u blends", map_name.data(), regions.size(), draw.reflectionProbeCount - 1, probes.probeBlendsCount);
 		return true;
 	}
 }

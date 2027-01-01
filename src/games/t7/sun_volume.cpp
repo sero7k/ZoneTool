@@ -186,9 +186,8 @@ namespace zonetool::t7::sun_volume
 	}
 
 	void build_constant_reflection_probes(GfxReflectionProbeArray& probes, const std::string& name, const bc6h_block& color, const bool is_main, const asset_writer& writer,
-		utils::memory::allocator& allocator)
+		utils::memory::allocator& allocator, const std::uint32_t probe_count)
 	{
-		const auto probe_count = 2u;
 		std::string data;
 		for (auto i = 0u; i < get_block_count(reflection_probe_size, reflection_probe_levels) * 6 * probe_count; i++)
 		{
@@ -207,7 +206,7 @@ namespace zonetool::t7::sun_volume
 		for (auto i = 0u; i < probe_count; i++)
 		{
 			auto& config = probes.configs[i];
-			config.exposure = exposures[i];
+			config.exposure = exposures[std::min(i, 1u)];
 			std::fill_n(config.avgCubeColor, 3, 1.0f);
 			std::fill_n(config.exploderFade, 2, 1.0f);
 			config.umbraId = i == 0 && is_main ? 0x50000 : 0x50001;

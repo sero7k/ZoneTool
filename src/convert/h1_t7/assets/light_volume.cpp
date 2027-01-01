@@ -363,6 +363,19 @@ namespace zonetool::h1::converter::t7::light_volume
 		return source.cells[(cell[2] * source.dims[1] + cell[1]) * source.dims[0] + cell[0]];
 	}
 
+	void place(const volume& source, target::GfxReflectionProbe& probe)
+	{
+		for (auto axis = 0; axis < 3; axis++)
+		{
+			const auto depth = static_cast<float>(source.dims[axis] * (axis == 2 ? 2 : 1));
+			const auto first_cell = (probe.config.origin[axis] - probe.config.size_min[axis] - source.bounds.min[axis]) / cell_size[axis];
+			const auto cell_count = (probe.config.size_min[axis] + probe.config.size_max[axis]) / cell_size[axis];
+			probe.volumeCoordMul[axis] = cell_count / depth; // stock
+			probe.volumeCoordAdd[axis] = (first_cell + 0.5f) / depth;
+			probe.config.gridDim[axis] = static_cast<std::uint32_t>(std::ceil(cell_count)) + 1;
+		}
+	}
+
 	void build(const volume& source, const std::string& map_name, target::GfxSunVolume& target_volume, utils::memory::allocator& allocator)
 	{
 		auto& probes = target_volume.reflectionProbes[0];
@@ -391,14 +404,7 @@ namespace zonetool::h1::converter::t7::light_volume
 		target_volume.probeVolumes[0].pixelData = sun_volume::make_buffer(target_volume.probeVolumes[0].X->name, target::SWT_PROBE_VOLUME, data, allocator);
 		for (auto i = 0u; i <= probes.localReflectionProbeCount; i++)
 		{
-			auto& probe = probes.configs[i];
-			for (auto axis = 0; axis < 3; axis++)
-			{
-				const auto depth = static_cast<float>(source.dims[axis] * (axis == 2 ? 2 : 1));
-				probe.volumeCoordMul[axis] = static_cast<float>(source.dims[axis] - 1) / depth; // stock
-				probe.volumeCoordAdd[axis] = 0.5f / depth;
-				probe.config.gridDim[axis] = source.dims[axis];
-			}
+			place(source, probes.configs[i]);
 		}
 	}
 }
