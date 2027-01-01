@@ -383,11 +383,36 @@ namespace zonetool::h1::converter::t7::effects
 			const auto name = source.handle ? effects::dump(source.handle->name) : "";
 			return {.name = name.empty() ? nullptr : allocator.duplicate_string(name)};
 		}
+
+		FxElemDef fill_runner_samples(const FxElemDef& source, utils::memory::allocator& allocator)
+		{
+			auto result = source;
+			if (!result.velSamples)
+			{
+				result.velIntervalCount = 1;
+				result.velSamples = allocator.allocate_array<FxElemVelStateSample>(2);
+			}
+
+			if (!result.visSamples)
+			{
+				result.visStateIntervalCount = 1;
+				result.visSamples = allocator.allocate_array<FxElemVisStateSample>(2);
+				for (auto& sample : std::span(result.visSamples, 2))
+				{
+					std::ranges::fill(sample.base.color, 1.0f);
+					sample.base.scale = 1.0f;
+				}
+			}
+
+			return result;
+		}
 	}
 
-	std::optional<target::FxElemDef> convert_element(const element_source& source, utils::memory::allocator& allocator)
+	std::optional<target::FxElemDef> convert_element(const element_source& original, utils::memory::allocator& allocator)
 	{
-		const auto& elem = *source.elem;
+		const auto elem = original.elem->elemType == FX_ELEM_TYPE_RUNNER ? fill_runner_samples(*original.elem, allocator) : *original.elem;
+		auto source = original;
+		source.elem = &elem;
 		const auto type = convert_type(elem);
 		if (!type || !elem.velSamples || !elem.visSamples)
 		{

@@ -1,5 +1,7 @@
 #include <std_include.hpp>
 #include "comworld.hpp"
+#include "geometry.hpp"
+#include "comworld/light_pictures.hpp"
 #include "comworld/light_shape.hpp"
 
 namespace zonetool::h1::converter::t7::comworld
@@ -151,6 +153,35 @@ namespace zonetool::h1::converter::t7::comworld
 
 			return light;
 		}
+
+		bool set_picture(const ComPrimaryLight& source, target::ComPrimaryLight& converted)
+		{
+			const auto picture = light_pictures::add(source);
+			if (!picture)
+			{
+				return false;
+			}
+
+			auto& light = converted.config;
+			converted.cookieIndex = picture->index;
+			const auto source_tangent = std::sqrt(1.0f - source.cosHalfFovExpanded * source.cosHalfFovExpanded) / source.cosHalfFovExpanded;
+			const auto tangent = 1.0f / geometry::length({light.nonSunShadowTransform[0][0], light.nonSunShadowTransform[1][0], light.nonSunShadowTransform[2][0]});
+			light.cookieAngle = source.cucRotationOffsetRad; // one formula in both games (h1_1.4 0x1405C4B60, t7 0x141C4BB20)
+			light.cookieRotation = source.cucRotationSpeedRad;
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				light._color[axis] *= picture->peak;
+			}
+
+			for (auto axis = 0; axis < 2; axis++)
+			{
+				light.cookieScale[axis] = source.cucScaleVector[axis] * tangent / source_tangent;
+				light.cookieScroll[axis] = source.cucScrollVector[axis];
+				light.cookieOffset[axis] = source.cucTransVector[axis];
+			}
+
+			return true;
+		}
 	}
 
 	std::uint32_t dump(const map_source& map)
@@ -172,13 +203,24 @@ namespace zonetool::h1::converter::t7::comworld
 			}
 
 			const auto is_spot = source.type == GFX_LIGHT_TYPE_SPOT;
-			lights.emplace_back().config = is_spot ? convert_spot(source) : convert_omni(source);
+			auto& light = lights.emplace_back();
+			light.config = is_spot ? convert_spot(source) : convert_omni(source);
 			spots += is_spot;
 			shadows += source.canUseShadowMap;
-			if (source.defName && std::string_view(source.defName) != "light_point_linear")
+			if (!source.defName || std::string_view(source.defName) == "light_point_linear")
+			{
+				continue;
+			}
+
+			if (!is_spot || !set_picture(source, light))
 			{
 				ZONETOOL_WARNING("comworld \"%s\": light %u loses its picture \"%s\"", map.name.data(), i, source.defName);
+				continue;
 			}
+
+			ZONETOOL_INFO("comworld \"%s\": light %u has picture \"%s\", cone %g %g, turn %g %g, scale %g %g, offset %g %g, scroll %g %g", map.name.data(), i, source.defName, source.cosHalfFovOuter,
+				source.cosHalfFovExpanded, source.cucRotationOffsetRad, source.cucRotationSpeedRad, source.cucScaleVector[0], source.cucScaleVector[1], source.cucTransVector[0], source.cucTransVector[1],
+				source.cucScrollVector[0], source.cucScrollVector[1]);
 		}
 
 		const auto name = std::format("maps/mp/{}.d3dbsp", map.name);

@@ -98,6 +98,11 @@ namespace zonetool::h1::converter::t7::mapents
 			return nullptr;
 		}
 
+		bool is_script_prop(const std::string& targetname) // the other script models always stand in the map
+		{
+			return targetname == "exploder" || targetname == "oldschool_pickup" || targetname == "delete_on_load" || targetname.starts_with("pf");
+		}
+
 		std::optional<entity> convert_entity(const entity& source, const std::set<std::string>& helicopter_nodes)
 		{
 			const auto& classname = source.get("classname");
@@ -126,7 +131,7 @@ namespace zonetool::h1::converter::t7::mapents
 				return node;
 			}
 
-			if (classname == "script_model" && targetname.empty() && source.get("script_gameobjectname").empty())
+			if (classname == "script_model" && source.get("script_gameobjectname").empty() && !is_script_prop(targetname))
 			{
 				return game_modes::convert_model(source);
 			}

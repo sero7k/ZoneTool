@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "comworld/light_pictures.hpp"
 #include "geometry.hpp"
 #include "image.hpp"
 #include "stock.hpp"
@@ -84,8 +85,8 @@ namespace zonetool::h1::converter::t7::world_settings
 		grade->info.name = allocator.duplicate_string("luts_" + map.name);
 		world.lutMaterial = grade;
 
-		world.draw.cookieArray = dump_filled("*cookie_array", target::MAPTYPE_2D_ARRAY, DXGI_FORMAT_R8G8B8A8_UNORM, 512, 512, 10, 0xFF, allocator); // TODO: light cookies of MWR
-		world.draw.cookieCount = 1;
+		world.draw.cookieArray = comworld::light_pictures::dump(allocator);
+		world.draw.cookieCount = world.draw.cookieArray->depth;
 		world.volumeDecalRevealTexture = dump_filled("vdReveal", target::MAPTYPE_2D, DXGI_FORMAT_R8_UNORM, 128, 8, 1, 0, allocator); // read without a null check
 
 		const auto* stock = static_cast<const target::GfxWorld*>(stock::find_first(target::ASSET_TYPE_GFXWORLD, [](const void* header)
