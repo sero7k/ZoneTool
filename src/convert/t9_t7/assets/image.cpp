@@ -958,6 +958,80 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted);
 	}
 
+	std::optional<std::string> dump_frosted(const frosted_glass& glass, const zonetool::t7::GfxImageSemantic semantic) // PS of techsets 0d4ae9bf27858773, 2d94c3371559c1bc; BO3 cannot blur or colour what stands behind
+	{
+		const auto* thickness = resolve(glass.thickness);
+		const auto* color = glass.color ? resolve(glass.color) : nullptr;
+		const auto get_name = [](const GfxImage* asset) { return asset ? xhash_name(resolve(asset)->name) : std::string(); };
+		const auto key = std::format("{}{}{}{}{}{}{}{}{}{}{}{}", get_name(color), get_name(glass.tint_mask), get_name(glass.alpha), glass.tint[0], glass.tint[1], glass.tint[2],
+			glass.absorption[0], glass.absorption[1], glass.absorption[2], glass.transmittance, glass.alpha_scale, static_cast<unsigned int>(semantic));
+		const auto name = std::format("{}_o{:08x}", xhash_name(thickness->name), hash_name(key));
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		if (reuse_asset(zonetool::t7::ASSET_TYPE_IMAGE, name, get_fingerprint(name, semantic)))
+		{
+			converted = true;
+			return name;
+		}
+
+		const auto* thickness_texels = decode_rgba8(thickness);
+		const auto* color_texels = color ? decode_rgba8(color) : nullptr;
+		const auto* mask_texels = glass.tint_mask ? decode_rgba8(glass.tint_mask) : nullptr;
+		const auto* alpha_texels = glass.alpha ? decode_rgba8(glass.alpha) : nullptr;
+		if (!thickness_texels || (color && !color_texels) || (glass.tint_mask && !mask_texels) || (glass.alpha && !alpha_texels))
+		{
+			return {};
+		}
+
+		const auto& depths = *thickness_texels->GetImage(0, 0, 0);
+		const auto& size = color_texels ? *color_texels->GetImage(0, 0, 0) : depths;
+		const auto width = std::max(size.width, depths.width);
+		const auto height = std::max(size.height, depths.height);
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, width, height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for_each_row(height, [&](const std::size_t y)
+		{
+			for (auto x = std::size_t{}; x < width; x++)
+			{
+				const auto u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+				const auto v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+				const auto texel = color_texels ? sample_wrap(size, u, v) : std::array{1.0f, 1.0f, 1.0f, 1.0f};
+				const auto amount = mask_texels ? sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0] : 1.0f;
+				const auto opacity = std::clamp((alpha_texels ? sample_wrap(*alpha_texels->GetImage(0, 0, 0), u, v)[0] : texel[3]) * glass.alpha_scale, 0.0f, 1.0f);
+				const auto depth = sample_wrap(depths, u, v)[0];
+				constexpr std::array weights{0.2126f, 0.7152f, 0.0722f};
+				std::array<float, 3> albedo{};
+				auto behind = 0.0f;
+				for (auto c = 0u; c < 3u; c++)
+				{
+					albedo[c] = texel[c] * (1.0f + amount * (glass.tint[c] - 1.0f));
+					const auto transmission = glass.transmittance * std::exp(-2.0f * glass.absorption[c] * depth);
+					behind += weights[c] * albedo[c] * (1.0f - opacity) * (1.0f + opacity * (transmission - 1.0f));
+				}
+
+				const auto covered = std::clamp(1.0f - behind, 1.0f / 255.0f, 1.0f);
+				auto* target = values + (y * width + x) * 4;
+				for (auto c = 0u; c < 3u; c++)
+				{
+					target[c] = encode_srgb(std::min(albedo[c] * opacity / covered, 1.0f));
+				}
+
+				target[3] = encode_unorm(covered);
+			}
+		});
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
 	std::optional<std::string> dump_cut_thickness(const GfxImage* thickness, const GfxImage* opacity, const std::uint32_t channel, const zonetool::t7::GfxImageSemantic semantic) // depth PS of techset 2048e3fc89aaff8c
 	{
 		thickness = resolve(thickness);

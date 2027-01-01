@@ -71,6 +71,19 @@ namespace zonetool::t9::converter::t7::image
 	std::optional<std::string> dump_flare(const GfxImage* asset, float desaturation, const std::array<float, 2>& pivot, bool is_mask);
 	std::optional<std::string> dump_ramp(const GfxImage* map, const GfxImage* albedo, const GfxImage* emissive, const std::array<float, 3>& color, float alpha_scale,
 		float peak, zonetool::t7::GfxImageSemantic semantic, bool whole = false, std::uint32_t rows = 1);
+	struct frosted_glass
+	{
+		const GfxImage* color; // none: the tint alone
+		const GfxImage* tint_mask;
+		const GfxImage* alpha;
+		const GfxImage* thickness;
+		std::array<float, 3> tint;
+		std::array<float, 3> absorption; // per unit of the thickness map
+		float transmittance;
+		float alpha_scale;
+	};
+
+	std::optional<std::string> dump_frosted(const frosted_glass& glass, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_cut_thickness(const GfxImage* thickness, const GfxImage* opacity, std::uint32_t channel, zonetool::t7::GfxImageSemantic semantic);
 	std::optional<std::string> dump_packed_glow(const GfxImage* glow, const GfxImage* opacity, float peak, zonetool::t7::GfxImageSemantic semantic, bool whole = false);
 	void keep_whole(const std::string& name);

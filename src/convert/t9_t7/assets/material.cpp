@@ -1868,6 +1868,29 @@ namespace zonetool::t9::converter::t7::material
 			return color ? image::dump_alpha(color->image).value_or(",$white") : ",$white";
 		}
 
+		std::optional<image::frosted_glass> read_frosted_glass(const Material* asset)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+			const auto scatter = find_constant_value<std::array<float, 3>>(asset, instance, "backlightScatterColor");
+			const auto depth = find_constant_value<float>(asset, instance, "ssScatterThickness");
+			const auto absorption = find_constant_value<float>(asset, instance, "ssScatterAbsorption");
+			const auto transmittance = find_constant_value<float>(asset, instance, "ssScatterTransmittance");
+			if (!thickness || !scatter || !depth || !absorption || !transmittance)
+			{
+				return {};
+			}
+
+			const auto* color = find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
+			const auto* alpha = find_opacity_texture(asset);
+			const auto tint = read_color_tint(asset).value_or(color_tint{{1.0f, 1.0f, 1.0f}, nullptr, false});
+			const auto scale = *depth * *absorption;
+			const auto amount = color ? std::nullopt : find_constant_value<float>(asset, instance, "tintAmount");
+			return image::frosted_glass{color ? color->image : nullptr, tint.mask && !is_white_image(tint.mask) ? tint.mask : nullptr, alpha ? alpha->image : nullptr, thickness->image,
+				tint.value, {(*scatter)[0] * scale, (*scatter)[1] * scale, (*scatter)[2] * scale}, *transmittance,
+				amount ? *amount * 0.92f + 0.08f : find_constant_value<float>(asset, instance, "alphaScalar").value_or(1.0f)};
+		}
+
 		bool is_baked_tint_mask(const Material* asset, const std::uint32_t slot, const std::string& techset_name, const bool techset_reads_masks)
 		{
 			if (slot != TEXTURE_SLOT_TINT_MASK && slot != TEXTURE_SLOT_TINT_MASK1)
@@ -2308,6 +2331,19 @@ namespace zonetool::t9::converter::t7::material
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(reticle->image->name), allocator); // one picture in both slots, as stock scopes
 					continue;
+				}
+
+				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && donor->first.contains("/glass"))
+				{
+					if (const auto glass = read_frosted_glass(asset))
+					{
+						if (const auto frosted = image::dump_frosted(*glass, get_semantic(texture.nameHash)))
+						{
+							baked_slots.insert({TEXTURE_SLOT_THICKNESS_MAP, TEXTURE_SLOT_ALPHA_MAP});
+							texture.image = make_reference<target::GfxImage>(*frosted, allocator);
+							continue;
+						}
+					}
 				}
 
 				if (texture.nameHash == TEXTURE_SLOT_COLOR_MAP && !find_texture(asset, TEXTURE_SLOT_COLOR_MAP))
