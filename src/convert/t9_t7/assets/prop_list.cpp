@@ -84,7 +84,7 @@ namespace zonetool::t9::converter::t7::prop_list
 
 		for (const auto& scene : mapents::find_scenes(entities))
 		{
-			text += scene.plays ? make_row("scene", scene.bundle, scene.origin.data(), "plays") : "";
+			text += scene_props::is_animated(scene) ? make_row("scene", scene.bundle, scene.origin.data(), "plays") : "";
 		}
 
 		for (const auto& placed : placed_models::find_scene_props(entities))

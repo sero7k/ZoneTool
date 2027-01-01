@@ -333,6 +333,12 @@ namespace zonetool::t9::converter::t7::scene_props
 		}
 	}
 
+	bool is_animated(const mapents::placed_scene& scene) // the others stand as static models
+	{
+		const auto* bundle = scene.plays ? static_cast<const ScriptBundle*>(db_find_asset(ASSET_TYPE_SCRIPTBUNDLE, scene.bundle)) : nullptr;
+		return bundle && !dump_models(bundle, scene.waits).empty();
+	}
+
 	std::set<std::string> dump(const EntityList* entities)
 	{
 		std::set<std::string> bundles;

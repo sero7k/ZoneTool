@@ -214,7 +214,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				this->pieces_.insert(this->pieces_.end(), this->extra_.begin(), this->extra_.end());
 				if (this->explodes_)
 				{
-					this->add_death_piece();
+					this->add_death_piece(0);
 				}
 
 				auto* converted = this->allocator_.allocate<target::DestructibleDef>();
@@ -314,12 +314,12 @@ namespace zonetool::t9::converter::t7::destructibles
 				this->extra_.push_back(piece);
 			}
 
-			void add_death_piece() // clients show the wreck only after a piece changes its stage (sub_14235D200)
+			void add_death_piece(const std::uint32_t bone) // clients show the wreck only after a piece changes its stage (sub_14235D200)
 			{
 				auto& piece = this->pieces_.emplace_back();
 				piece.parentPiece = 0xFF;
 				piece.health = entity_death_health;
-				this->show(piece, piece.stages[0].showBone, 0);
+				this->show(piece, piece.stages[0].showBone, bone);
 				this->show(piece, piece.stages[1].showBone, this->bones_.get_dead_bone());
 				piece.stages[0].maxTime = -1.0f;
 				piece.stages[1].maxTime = -1.0f;
@@ -335,6 +335,12 @@ namespace zonetool::t9::converter::t7::destructibles
 
 			void add_piece(const DestructiblePiece& source, const bool is_base)
 			{
+				if (this->explodes_ && source.stages[0].names[0] && !source.stages[1].names[0]) // breaks only with the car
+				{
+					this->add_death_piece(this->bones_.find(source.stages[0].names[0]));
+					return;
+				}
+
 				const auto index = static_cast<std::uint32_t>(this->pieces_.size());
 				auto& piece = this->pieces_.emplace_back(this->make_piece(source));
 				for (auto s = 0u; s < std::size(source.stages) && source.stages[s].names[0]; s++)
