@@ -445,6 +445,11 @@ namespace zonetool::h1::converter::t7::shader
 		void add_layers(shader_object& vertex, const vertex_layers& layers, const std::uint32_t first_output, vertex_color& result) // rows of the layer picture, MWR's vertex shader passes them on
 		{
 			auto& instructions = vertex.get_instructions();
+			if (std::ranges::any_of(instructions, [](const instruction_t& instruction) { return dxbc::reads_resource(instruction, layer_picture_slot); }))
+			{
+				throw std::runtime_error(std::format("the stock vertex shader reads t{}, the slot of the layers", layer_picture_slot));
+			}
+
 			const auto uv_input = dxbc::find_input(vertex, "TEXCOORD", 0);
 			const auto temps = dxbc::add_temps(instructions, 4 + layers.texel_count);
 			const auto uv = temps, address = temps + 1, value = temps + 2, raw = temps + 4;
