@@ -2683,6 +2683,53 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
+		std::array<float, 3> get_surface_sun_light(const LightingVolumeState& state) // the light pass reads the table of cs 270fd489b (512 steps, CIE weights, XYZ to BT.2020), not the values of the processor
+		{
+			constexpr float weights[9][3] = {{0.00009361f, 0.00011624f, 0.00307482f}, {0.12574887f, 0.00477613f, 0.63787794f}, {0.04639885f, 0.06413736f, 0.37226436f},
+				{0.07341211f, 0.39972588f, 0.01979445f}, {0.4233717f, 0.40114346f, 0.00020713f}, {0.30182812f, 0.12127544f, 0.00000031f}, {0.01695185f, 0.00868877f, 0.0f},
+				{0.00007013f, 0.0001363f, 0.0f}, {0.00000002f, 0.00000046f, 0.0f}};
+			constexpr float xyz_to_scene[3][3] = {{1.7165384f, -0.35543555f, -0.25344542f}, {-0.66664815f, 1.6164359f, 0.01576774f}, {0.017640252f, -0.04277269f, 0.9420586f}};
+			const auto& air = state.atmosphere;
+			if (air.groundRadius <= 1000.0f || air.topRadius <= air.groundRadius || air.rayleighHeight <= 0.0f || air.mieHeight <= 0.0f)
+			{
+				return get_sun_light(state);
+			}
+
+			const auto steps = 512;
+			const auto up = std::sin(static_cast<double>(state.sunPitch) * std::numbers::pi / 180.0);
+			const auto radius = static_cast<double>(std::clamp(air.altitudeOffset, air.groundRadius, air.topRadius));
+			const auto length = std::sqrt(radius * radius * (up * up - 1.0) + static_cast<double>(air.topRadius) * air.topRadius) - radius * up;
+			auto rayleigh = 0.0;
+			auto mie = 0.0;
+			for (auto i = 0; i <= steps; i++)
+			{
+				const auto distance = length * i / steps;
+				const auto height = std::sqrt(radius * radius + distance * distance + 2.0 * radius * up * distance) - air.groundRadius;
+				const auto share = (i == 0 || i == steps ? 0.5 : 1.0) * length / steps;
+				rayleigh += std::exp(-height / air.rayleighHeight) * share;
+				mie += std::exp(-height / air.mieHeight) * share;
+			}
+
+			float xyz[3]{};
+			for (auto i = 0; i < 9; i++)
+			{
+				const auto passed = static_cast<float>(std::exp(-(rayleigh * air.rayleighExtinction[i] + mie * air.mieExtinction)));
+				for (auto c = 0; c < 3; c++)
+				{
+					xyz[c] += passed * weights[i][c];
+				}
+			}
+
+			std::array<float, 3> light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto passed = std::max(xyz_to_scene[c][0] * xyz[0] + xyz_to_scene[c][1] * xyz[1] + xyz_to_scene[c][2] * xyz[2], 0.0f);
+				light[c] = state.sunColor[c] * state.sunIntensity * passed * comworld::light_unit_scale;
+			}
+
+			return light;
+		}
+
 		void set_sun_cookie(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state) // same law in both games (0x7FF6E4544100, 0x141C4FF40)
 		{
 			const std::string name(state.sunCookieName, strnlen(state.sunCookieName, sizeof(state.sunCookieName)));
@@ -2716,7 +2763,7 @@ namespace zonetool::t9::converter::t7::sun
 			auto& settings = sun.settings[0];
 			settings.pitch = state.sunPitch;
 			settings.yaw = state.sunYaw;
-			auto light = scene_to_target(get_sun_light(state));
+			auto light = scene_to_target(get_surface_sun_light(state));
 			std::ranges::transform(light, get_look().sun_light, light.begin(), [](const float value, const float match) { return value * match * get_look().direct_light; });
 			settings.intensity = std::max({light[0], light[1], light[2]});
 			for (auto c = 0; c < 3; c++)
