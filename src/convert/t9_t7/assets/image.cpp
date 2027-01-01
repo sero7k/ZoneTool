@@ -670,10 +670,12 @@ namespace zonetool::t9::converter::t7::image
 		color = resolve(color);
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
+		const auto is_clear = alpha && is_empty(alpha); // T9 reads 0
 		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) + "levels" : std::string(), alpha_scale) + (alpha_mask ? "m" : "")
 			+ (ground ? std::format("g{}{}{}{:08x}", ground->color[0], ground->color[1], ground->color[2],
 				hash_name({reinterpret_cast<const char*>(ground->amounts.data()), ground->amounts.size() * sizeof(float)})) : std::string())
-			+ (alpha_tiling != std::array{1.0f, 1.0f} ? std::format("x{}{}", alpha_tiling[0], alpha_tiling[1]) : std::string());
+			+ (alpha_tiling != std::array{1.0f, 1.0f} ? std::format("x{}{}", alpha_tiling[0], alpha_tiling[1]) : std::string()) + (is_clear ? "clear" : "");
+		alpha = is_clear ? nullptr : alpha;
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -776,7 +778,7 @@ namespace zonetool::t9::converter::t7::image
 					values[i * 4 + c] = is_srgb ? encode_srgb(value) : encode_unorm(value);
 				}
 
-				values[i * 4 + 3] = alpha_values ? encode_unorm(alpha_values[i * 4] / 255.0f * alpha_scale) : source[i * 4 + 3];
+				values[i * 4 + 3] = is_clear ? std::uint8_t{} : alpha_values ? encode_unorm(alpha_values[i * 4] / 255.0f * alpha_scale) : source[i * 4 + 3];
 			}
 		});
 
