@@ -377,4 +377,57 @@ namespace zonetool::t7::converter::h1::gfxworld
 			ZONETOOL_INFO("GfxWorld: %u surfaces added by the triangle limit of H1", added);
 		}
 	}
+
+	void merge_surfaces(world_build& build)
+	{
+		constexpr std::size_t limit = std::numeric_limits<unsigned short>::max();
+		constexpr auto cell_size = 1024.0f;
+		using cell = std::array<int, 3>;
+		using surface_key = std::tuple<std::string, const Material*, std::uint8_t, bool, bool, bool, unsigned char, unsigned char, bool, std::vector<std::uint16_t>, cell>;
+		std::map<surface_key, std::size_t> targets;
+		std::vector<world_surface> result;
+		result.reserve(build.surfaces.size());
+		for (auto& surface : build.surfaces)
+		{
+			const auto bounds = get_bounds(surface);
+			if (surface.brush_model || surface.is_sky || std::ranges::max(bounds.halfSize) * 2.0f > cell_size)
+			{
+				result.push_back(std::move(surface));
+				continue;
+			}
+
+			auto lights = surface.lights;
+			std::ranges::sort(lights);
+			cell position{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				position[axis] = static_cast<int>(std::floor(bounds.midPoint[axis] / cell_size));
+			}
+
+			const surface_key key{surface.material, surface.source_material, surface.decal_layer, surface.is_projected, surface.casts_sun_shadow, surface.transmits_light,
+				surface.lightmap, surface.reflection_probe, surface.sees_sun, std::move(lights), position};
+			const auto [entry, is_new] = targets.try_emplace(key, result.size());
+			if (!is_new)
+			{
+				auto& merged = result[entry->second];
+				if (merged.vertices.size() + surface.vertices.size() <= limit && (merged.indices.size() + surface.indices.size()) / 3 <= limit)
+				{
+					const auto offset = merged.vertices.size();
+					merged.vertices.insert(merged.vertices.end(), surface.vertices.begin(), surface.vertices.end());
+					std::ranges::transform(surface.indices, std::back_inserter(merged.indices), [&](const unsigned short index)
+					{
+						return static_cast<unsigned short>(index + offset);
+					});
+					continue;
+				}
+
+				entry->second = result.size();
+			}
+
+			result.push_back(std::move(surface));
+		}
+
+		ZONETOOL_INFO("GfxWorld: %zu surfaces, %zu after the merge", build.surfaces.size(), result.size()); // H1 draws 16384 each frame (0x1405F89C0)
+		build.surfaces = std::move(result);
+	}
 }

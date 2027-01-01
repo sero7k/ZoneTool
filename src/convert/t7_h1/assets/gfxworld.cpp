@@ -561,6 +561,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 		world_light::build_light_grid(build);
 		world_light::build_outdoor_image(build);
 		set_neutral_light(build);
+		merge_surfaces(build);
 
 		write_surfaces(build);
 		write_static_models(build);

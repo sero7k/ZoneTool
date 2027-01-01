@@ -22,6 +22,7 @@ namespace zonetool::t7::converter::h1::gfxworld
 	void add_surfaces(world_build& build);
 	void add_volume_decals(world_build& build);
 	void split_large_surfaces(world_build& build);
+	void merge_surfaces(world_build& build);
 	world_surface copy_triangles(const world_surface& surface, const std::vector<unsigned int>& triangles);
 	target::Bounds get_bounds(const world_surface& surface);
 	float get_max_edge_length(const world_surface& surface);
