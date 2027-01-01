@@ -345,6 +345,17 @@ namespace zonetool::t9
 				ZONETOOL_INFO("volume %u image %u %s", v, i, image_name(volume.images[i]).data());
 			}
 
+			for (auto g = 0u; g < 4; g++)
+			{
+				const auto& group = volume.groups[g];
+				write_raw(std::format("{}group{}_probes", prefix, g), group.probes, group.localProbeCount + 1u);
+				write_raw(std::format("{}group{}_blends", prefix, g), group.blends, group.blendCount);
+				for (auto i = 0ull; group.images && i < group.imageCount; i++)
+				{
+					ZONETOOL_INFO("volume %u group %u probe %llu %s", v, g, i, image_name(group.images[i]).data());
+				}
+			}
+
 			for (auto s = 0u; s < 4; s++)
 			{
 				const auto& set = volume.gridSets[s];

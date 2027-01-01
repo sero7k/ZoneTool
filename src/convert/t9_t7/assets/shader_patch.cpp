@@ -50,6 +50,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 		};
 
 		constexpr auto identity_swizzle = 0x00100E46u;
+		constexpr auto immediate_vector = 0x00004002u;
 		constexpr auto input_signature_name = 0x4E475349u; // ISGN
 
 		std::uint32_t get_opcode(const token_list& instruction)
@@ -102,7 +103,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return instructions;
 		}
 
-		std::optional<token_list> multiply_code(const std::span<const std::uint32_t> tokens, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha)
+		std::optional<token_list> multiply_code(const std::span<const std::uint32_t> tokens, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha, const std::array<float, 2>& scale, const float strength)
 		{
 			auto instructions = split(tokens);
 			std::optional<token_list> plain_sample;
@@ -111,7 +112,8 @@ namespace zonetool::t9::converter::t7::shader_patch
 			{
 				if (get_opcode(instruction) == opcode_dcl_temps)
 				{
-					factor_temp = instruction[1]++;
+					factor_temp = instruction[1];
+					instruction[1] += 2;
 				}
 
 				if (get_opcode(instruction) == opcode_dcl_resource && instruction[2] == factor_register)
@@ -137,6 +139,16 @@ namespace zonetool::t9::converter::t7::shader_patch
 			factor.texture[0] = (factor.texture[0] & ~0xFF0u) | 0xE40;
 			factor.texture[1] = factor_register;
 
+			const auto to_bits = [](const float value) { return std::bit_cast<std::uint32_t>(value); };
+			const auto uv_temp = *factor_temp + 1;
+			const token_list scale_uv{make_opcode(opcode_mul, 10), 0x00100032, uv_temp, factor.uv[0], factor.uv[1], immediate_vector, to_bits(scale[0]), to_bits(scale[1]), 0, 0}; // xy
+			const auto is_scaled = scale != std::array{1.0f, 1.0f};
+			if (is_scaled)
+			{
+				factor.uv[0] = 0x00100046; // xyxx
+				factor.uv[1] = uv_temp;
+			}
+
 			token_list result{tokens[0], 0};
 			auto declared = false;
 			auto multiplied = 0u;
@@ -155,6 +167,24 @@ namespace zonetool::t9::converter::t7::shader_patch
 				if (!sample || !std::ranges::contains(color_registers, sample->texture[1]))
 				{
 					continue;
+				}
+
+				if (strength != 1.0f) // the colour fades to white, its alpha stays
+				{
+					token_list fade{make_opcode(opcode_mad, 15), sample->target[0], sample->target[1], identity_swizzle, sample->target[1], immediate_vector, 0, 0, 0, 0, immediate_vector, 0, 0, 0, 0};
+					for (auto i = 0u; i < 4; i++)
+					{
+						const auto share = (sample->texture[0] >> (4 + i * 2) & 3) == 3 ? 1.0f : strength;
+						fade[6 + i] = to_bits(share);
+						fade[11 + i] = to_bits(1.0f - share);
+					}
+
+					result.insert(result.end(), fade.begin(), fade.end());
+				}
+
+				if (is_scaled)
+				{
+					result.insert(result.end(), scale_uv.begin(), scale_uv.end());
 				}
 
 				const auto factor_operand = 0x00100006u | (sample->texture[0] & 0xFF0);
@@ -1178,9 +1208,10 @@ namespace zonetool::t9::converter::t7::shader_patch
 		}
 	}
 
-	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha)
+	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha,
+		const std::array<float, 2>& scale, const float strength)
 	{
-		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register, with_alpha); });
+		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register, with_alpha, scale, strength); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> read_gloss(const std::span<const std::uint8_t> program, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)
