@@ -198,10 +198,10 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t uv_component;
 			std::uint32_t normal;
 			std::uint32_t tangent;
+			std::uint32_t seen_normal; // turned to the eye where MWR lights both sides
 			std::uint32_t bitangent;
 			std::uint32_t color;
 			std::uint32_t face;
-			bool is_displaced;
 			bool has_one_layer;
 			surface_kind kind;
 			std::uint32_t eye_offset;
@@ -260,7 +260,7 @@ namespace zonetool::h1::converter::t7::shader
 			if (const auto layer = vertex.layer_outputs.find({element.name, element.semantic_index}); layer != vertex.layer_outputs.end())
 			{
 				a.mov(value.xyzw(), asm_::v(layer->second).xyzw());
-				if (inputs.is_displaced && vertex.layer_outputs.contains({"TEXCOORD", 6}) && element.semantic_index == 6 && inputs.has_one_layer) // weights before the uv, as the domain shader packs them
+				if (element.name == "TEXCOORD" && element.semantic_index == 6 && inputs.has_one_layer) // weights before the uv
 				{
 					a.mov(value.zw(), asm_::v(layer->second).select("xxxy"));
 					a.mov(value.xy(), asm_::v(inputs.color).select("xyxx"));
@@ -296,7 +296,7 @@ namespace zonetool::h1::converter::t7::shader
 			}
 			else if (is_texcoord && element.semantic_index == 5) // from the eye, straight on
 			{
-				a.mov(value.xyz(), asm_::r(inputs.normal).xyzx().neg());
+				a.mov(value.xyz(), asm_::r(inputs.seen_normal).xyzx().neg());
 				a.mov(value.w(), uv.select(is_first ? "y" : "z"));
 			}
 			else if (is_texcoord && element.semantic_index == 6) // place in the light grid
@@ -613,11 +613,10 @@ namespace zonetool::h1::converter::t7::shader
 			const auto& body = source.get_instructions();
 			const auto base = dxbc::add_temps(instructions, 0);
 			const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
-			surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), vertex_program.output, face,
-				dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1, surface.kind,
-				surface.kind == surface_kind::water ? find_output(vertex, "OFFPOSITION", 0) : 0};
-			const auto scratch = base + 2;
-			const auto values = base + 6;
+			surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, base + 2, find_output(vertex, "TEXCOORD", 3), vertex_program.output, face,
+				surface.layer_count == 1, surface.kind, surface.kind == surface_kind::water ? find_output(vertex, "OFFPOSITION", 0) : 0};
+			const auto scratch = base + 3;
+			const auto values = base + 7;
 			const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
 			const auto input_base = values + 6;
 			const auto first_temp = input_base + 32;
@@ -632,6 +631,12 @@ namespace zonetool::h1::converter::t7::shader
 				}
 
 				write_basis(a, inputs, scratch, vertex);
+				a.mov(asm_::r(inputs.seen_normal).xyz(), asm_::r(inputs.normal).xyzx());
+				if (dxbc::has_signature_element(source, alys::shader::chunk_isgn, "SV_IsFrontFace", 0))
+				{
+					a.movc(asm_::r(inputs.seen_normal).xyz(), asm_::v(face).select("xxxx"), asm_::r(inputs.normal).xyzx(), asm_::r(inputs.normal).xyzx().neg());
+				}
+
 				for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
 				{
 					if (element.rw_mask)
@@ -1066,14 +1071,14 @@ namespace zonetool::h1::converter::t7::shader
 
 			a.mov(asm_::o(0).xyzw(), asm_::r(albedo).xyzw());
 
-			a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.normal).xyzx());
+			a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.seen_normal).xyzx());
 			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
 			a.rsq(normal.w(), normal.w());
 			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
 			a.mad_sat(asm_::r(reflection).w(), asm_::r(reflection).w(), asm_::l(-1.0f / 6.0f), asm_::l(1.0f));
 			if (ground.empty())
 			{
-				write_axis(a, inputs.normal, scratch);
+				write_axis(a, inputs.seen_normal, scratch);
 				write_normal(a, scratch + 3, scratch);
 				a.mov(asm_::o(1).xy(), normal.select("xyxx"));
 				a.mad(asm_::o(1).z(), asm_::r(reflection).w(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(0.001466f)); // 2^(16 g) to 2^(17 g)
@@ -1198,7 +1203,7 @@ namespace zonetool::h1::converter::t7::shader
 				a.div(specular.xyz(), specular.xyzx(), work.select("xxxx"));
 			}
 
-			a.add(normal.xyz(), reflection.xyzx(), asm_::r(values.inputs.normal).xyzx());
+			a.add(normal.xyz(), reflection.xyzx(), asm_::r(values.inputs.seen_normal).xyzx());
 			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
 			a.rsq(normal.w(), normal.w());
 			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
