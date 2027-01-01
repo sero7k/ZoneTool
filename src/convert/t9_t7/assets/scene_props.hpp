@@ -11,6 +11,7 @@ namespace zonetool::t9::converter::t7::scene_props
 		std::vector<float> rumble_seconds;
 	};
 
+	bool is_drawn(const XModel* model);
 	bool dump_object(const ScriptBundleObject& object, bool waits);
 	std::set<std::string> dump(const EntityList* entities);
 	std::vector<std::string> find_sounds();

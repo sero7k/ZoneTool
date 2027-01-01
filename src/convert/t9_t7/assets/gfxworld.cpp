@@ -1228,8 +1228,11 @@ namespace zonetool::t9::converter::t7::gfxworld
 			void place_group(const GfxWorld* source, const EntityList* entities, std::span<const zonetool::t9::static_model_instance* const> members);
 
 			std::uint32_t attachment_count = 0;
+			std::uint32_t listed_count = 0;
+			std::map<std::string, std::vector<std::array<float, 3>>> listed_models; // the origins of the models that T9 lists itself
 
 		private:
+			bool is_listed(const XModel* model, const StaticModelPlacement& placement) const;
 			world_geometry& geometry;
 			utils::memory::allocator& allocator;
 			std::map<std::pair<const XModel*, std::uint32_t>, std::pair<target::XModel*, std::array<float, 6>>> models; // by model and posed group
@@ -1256,27 +1259,26 @@ namespace zonetool::t9::converter::t7::gfxworld
 			return bounds;
 		}
 
-		StaticModelPlacement place_child(const StaticModelPlacement& parent, const DirectX::FXMVECTOR rotation, const float* origin)
+		bool model_placer::is_listed(const XModel* model, const StaticModelPlacement& placement) const
 		{
-			auto parent_rotation = DirectX::XMLoadFloat4(reinterpret_cast<const DirectX::XMFLOAT4*>(parent.quat));
-			parent_rotation = DirectX::XMQuaternionEqual(parent_rotation, DirectX::XMVectorZero()) ? DirectX::XMQuaternionIdentity() : DirectX::XMQuaternionNormalize(parent_rotation);
-
-			StaticModelPlacement result{};
-			result.scale = parent.scale > 0.0f ? parent.scale : 1.0f;
-			DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(result.quat), DirectX::XMQuaternionMultiply(rotation, parent_rotation));
-			DirectX::XMFLOAT3 offset{};
-			DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), parent_rotation));
-			result.origin[0] = parent.origin[0] + result.scale * offset.x;
-			result.origin[1] = parent.origin[1] + result.scale * offset.y;
-			result.origin[2] = parent.origin[2] + result.scale * offset.z;
-			return result;
+			const auto found = this->listed_models.find(xhash_name(model->name));
+			return found != this->listed_models.end() && std::ranges::any_of(found->second, [&](const std::array<float, 3>& origin)
+			{
+				return std::hypot(origin[0] - placement.origin[0], origin[1] - placement.origin[1], origin[2] - placement.origin[2]) < 0.1f;
+			});
 		}
 
 		void model_placer::place_attachments(const XModel* model, const StaticModelPlacement& placement, const material::override_list overrides)
 		{
 			for (const auto& attachment : xmodel::find_attachments(model))
 			{
-				const auto child = place_child(placement, DirectX::XMLoadFloat4(&attachment.rotation), attachment.origin.data());
+				const auto child = placed_models::place_child(placement, DirectX::XMLoadFloat4(&attachment.rotation), attachment.origin.data());
+				if (this->is_listed(attachment.model, child))
+				{
+					this->listed_count++;
+					continue;
+				}
+
 				this->attachment_count += this->place(attachment.model, child, overrides);
 			}
 		}
@@ -1322,7 +1324,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 			const auto get_distance = [](const zonetool::t9::static_model_instance& member, const StaticModelPlacement& placement, const std::array<float, 6>& bounds)
 			{
 				const float middle[3]{(bounds[0] + bounds[3]) * 0.5f, (bounds[1] + bounds[4]) * 0.5f, (bounds[2] + bounds[5]) * 0.5f};
-				const auto center = place_child(placement, DirectX::XMQuaternionIdentity(), middle);
+				const auto center = placed_models::place_child(placement, DirectX::XMQuaternionIdentity(), middle);
 				const auto& expected = member.placement;
 				return std::hypot(center.origin[0] - (expected.mins[0] + expected.maxs[0]) * 0.5f, center.origin[1] - (expected.mins[1] + expected.maxs[1]) * 0.5f,
 					center.origin[2] - (expected.mins[2] + expected.maxs[2]) * 0.5f);
@@ -1347,7 +1349,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 						continue;
 					}
 
-					const auto child = place_child(root->placement, DirectX::XMLoadFloat4(&part.attachment.rotation), part.attachment.origin.data());
+					const auto child = placed_models::place_child(root->placement, DirectX::XMLoadFloat4(&part.attachment.rotation), part.attachment.origin.data());
 					if (const auto child_distance = get_distance(*member, child, bounds); child_distance < distance)
 					{
 						distance = child_distance;
@@ -1368,7 +1370,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 						DirectX::XMFLOAT3 moved{};
 						DirectX::XMStoreFloat3(&moved, DirectX::XMVectorAdd(DirectX::XMVector3Rotate(DirectX::XMVectorSet(origin[0], origin[1], origin[2], 0.0f), rotation),
 							DirectX::XMLoadFloat3(&turn->second.origin)));
-						placement = place_child(root->placement, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&found->attachment.rotation), rotation), &moved.x);
+						placement = placed_models::place_child(root->placement, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&found->attachment.rotation), rotation), &moved.x);
 						part_pose.clear();
 					}
 				}
@@ -2273,6 +2275,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_cables(source, entities, geometry, allocator);
 		model_placer placer(geometry, allocator);
 		const auto instances = map_rules::read_static_models(asset);
+		for (const auto& instance : instances)
+		{
+			if (instance.deformation_index == 0xFFFFFFFF)
+			{
+				placer.listed_models[xhash_name(instance.model)].push_back({instance.placement.origin[0], instance.placement.origin[1], instance.placement.origin[2]});
+			}
+		}
+
 		std::map<std::uint32_t, std::vector<const zonetool::t9::static_model_instance*>> groups;
 		for (const auto& instance : instances)
 		{
@@ -2303,7 +2313,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		add_clutter(source, terrain, terrain_gfx, area, map_name, geometry, placer);
 		limit_static_models(geometry, area.value_or(clutter::play_area{}));
 		remove_lamp_shade_shadows(asset, geometry);
-		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models", placer.attachment_count);
+		ZONETOOL_INFO("gfxworld: %u model attachments placed as static models, %u are listed by the map itself", placer.attachment_count, placer.listed_count);
 		if (get_native_collision().build)
 		{
 			add_brush_entity_models(brush_meshes, geometry);

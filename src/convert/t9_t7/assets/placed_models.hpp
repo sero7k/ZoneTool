@@ -18,6 +18,7 @@ namespace zonetool::t9::converter::t7::placed_models
 	};
 
 	DirectX::XMVECTOR make_rotation(const float* angles);
+	StaticModelPlacement place_child(const StaticModelPlacement& parent, DirectX::FXMVECTOR rotation, const float* origin);
 	const VehicleAssemblyPart* find_vehicle_part(const mapents::placed_vehicle& vehicle);
 	const XModel* find_vehicle_wreck(const mapents::placed_vehicle& vehicle);
 	std::vector<attached_model> find_vehicle_plates(const mapents::placed_vehicle& vehicle);
