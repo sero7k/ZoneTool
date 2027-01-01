@@ -31,12 +31,19 @@ namespace zonetool::h1::converter::t7::sky
 
 		std::array<float, 2> read_color_parameters(const GfxWorld* world, const GfxSky& sky)
 		{
-			const auto* material = sky.skySurfCount ? find_loaded(ASSET_TYPE_MATERIAL, world->dpvs.surfaces[sky.skyStartSurfs[0]].material) : nullptr;
-			for (auto i = 0u; material && material->constantTable && i < material->constantCount; i++)
+			for (const auto& surface : std::span(world->dpvs.surfaces, world->surfaceCount))
 			{
-				if (material->constantTable[i].nameHash == color_parameters)
+				const auto* material = surface.material ? find_loaded(ASSET_TYPE_MATERIAL, surface.material) : nullptr;
+				const auto shows_sky = material && std::ranges::any_of(std::span(material->textureTable, material->textureCount), [&sky](const MaterialTextureDef& texture)
 				{
-					return {material->constantTable[i].literal[0], material->constantTable[i].literal[1]};
+					return texture.u.image && texture.u.image->name && sky.skyImage && sky.skyImage->name && std::string_view(texture.u.image->name) == sky.skyImage->name;
+				});
+				for (auto i = 0u; shows_sky && material->constantTable && i < material->constantCount; i++)
+				{
+					if (material->constantTable[i].nameHash == color_parameters)
+					{
+						return {material->constantTable[i].literal[0], material->constantTable[i].literal[1]};
+					}
 				}
 			}
 
