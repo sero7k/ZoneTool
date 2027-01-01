@@ -6,6 +6,7 @@
 #include <t9/zone/loader.hpp>
 
 #include <game.hpp>
+#include <io/game_files.hpp>
 #include <io/output_cache.hpp>
 #include <utils/flags.hpp>
 #include <utils/string.hpp>
@@ -734,6 +735,11 @@ namespace zonetool::convert::t9_t7
 		{
 			std::vector<std::string> zones{"core_bootstrap", "core_common", "mp_common", "ww_core_bootstrap", "ww_core_common", "ww_mp_common", "ww_" + zone_name, "techset_core_bootstrap",
 				"techset_core_common", "1080_core_common", "techset_" + zone_name};
+			if (const auto lines = "en_" + zone_name; game_files::find_zone(lines)) // spoken lines of the map
+			{
+				zones.emplace_back(lines);
+			}
+
 			if (utils::flags::has_flag("voices"))
 			{
 				zones.emplace_back("en_core_common");
