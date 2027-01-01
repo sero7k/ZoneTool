@@ -84,6 +84,17 @@ namespace zonetool::h1::converter::t7::techset
 			throw std::runtime_error(std::format("no G-buffer blend for technique {} with the state {:X}", static_cast<std::uint32_t>(technique), bits));
 		}
 
+		shader::surface_blend get_glass_blend(const Material* material)
+		{
+			const auto blend = get_blend(material);
+			if (material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::premultiplied && blend != shader::surface_blend::alpha && blend != shader::surface_blend::multiply)
+			{
+				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
+			}
+
+			return blend;
+		}
+
 		const char* get_blend_suffix(const shader::surface_blend blend)
 		{
 			switch (blend)
@@ -230,19 +241,22 @@ namespace zonetool::h1::converter::t7::techset
 
 			for (const auto slot : program.usage.textures)
 			{
-				if (slot == program.ground_slot)
+				if (slot == program.ground_slot || (program.texture_slots && !program.texture_slots->contains(slot)))
 				{
 					continue;
 				}
 
-				const auto name_hash = find_name_hash(pass, MTL_ARG_MATERIAL_TEXTURE, slot);
+				const auto name_hash = find_name_hash(pass, MTL_ARG_MATERIAL_TEXTURE, program.texture_slots ? program.texture_slots->at(slot) : slot);
 				add(target::MTL_ARG_MATERIAL_PIXEL_TEXTURE, slot, name_hash);
 				result.textures.insert(name_hash);
 			}
 
 			for (const auto slot : program.usage.samplers)
 			{
-				add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_name_hash(pass, MTL_ARG_MATERIAL_SAMPLER, slot));
+				if (!program.sampler_slots || program.sampler_slots->contains(slot))
+				{
+					add(target::MTL_ARG_MATERIAL_PIXEL_SAMPLER, slot, find_name_hash(pass, MTL_ARG_MATERIAL_SAMPLER, program.sampler_slots ? program.sampler_slots->at(slot) : slot));
+				}
 			}
 
 			if (result.layers)
@@ -273,6 +287,27 @@ namespace zonetool::h1::converter::t7::techset
 			std::ranges::copy(args, method.args);
 		}
 
+		std::map<std::string_view, std::uint32_t> get_stock_slots(const target::MaterialDrawMethod& method)
+		{
+			std::map<std::string_view, std::uint32_t> slots;
+			for (const auto& [name, name_hash] : {std::pair("color", 0xA0AB1041u), std::pair("reveal", 0x199A03D3u), std::pair("normal", 0x59D30D0Fu), std::pair("gloss", 0x6D0A6C98u), std::pair("occlusion", 0x7176BF2u)})
+			{
+				const auto args = std::span(method.args, method.stableArgCount);
+				const auto arg = std::ranges::find_if(args, [name_hash](const target::MaterialShaderArgument& value)
+				{
+					return value.type == target::MTL_ARG_MATERIAL_PIXEL_TEXTURE && value.u.nameHash == name_hash;
+				});
+				if (arg == args.end())
+				{
+					throw std::runtime_error(std::format("the stock glass has no {} picture", name));
+				}
+
+				slots.emplace(name, arg->location);
+			}
+
+			return slots;
+		}
+
 		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const shader::surface_blend blend, const std::optional<layer_data::layout>& layers, const std::string& name)
 		{
 			const auto* technique = material->techniqueSet->techniques[get_technique(material)];
@@ -290,11 +325,13 @@ namespace zonetool::h1::converter::t7::techset
 			result.technique = get_technique(material);
 			result.layers = layers.has_value();
 			stored.techset = *shell.techset;
+			result.is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::multiply;
 			stored.techset.name = allocator.duplicate_string(name);
 			for (auto i = 0u; i < std::size(stored.techset.techniques); i++)
 			{
 				const auto* source = shell.techset->techniques[i];
-				if (!source || i > motion_technique) // TODO: unlit, thermal and debug techniques
+				const auto is_forward = result.is_glass && (i == target::TECHNIQUE_LIT || i == target::TECHNIQUE_LIT + 1); // and the one for sorted pixels
+				if (!source || (i > motion_technique && !is_forward)) // TODO: unlit, thermal and debug techniques
 				{
 					stored.techset.techniques[i] = nullptr;
 					continue;
@@ -312,7 +349,7 @@ namespace zonetool::h1::converter::t7::techset
 				for (auto k = 0u; k < std::size(converted->drawMethods); k++)
 				{
 					auto& method = converted->drawMethods[k];
-					if (i != target::TECHNIQUE_GBUFFER && i != motion_technique)
+					if (i != target::TECHNIQUE_GBUFFER && i != motion_technique && !is_forward)
 					{
 						for (const auto& arg : std::span(method.args, method.stableArgCount))
 						{
@@ -331,7 +368,7 @@ namespace zonetool::h1::converter::t7::techset
 					}
 
 					const auto vertex = shader::add_vertex_color(get_program(method.vertexShader), vertex_layers);
-					const auto pixel = shader::make_gbuffer_program(surface, get_program(method.pixelShader), vertex);
+					const auto pixel = is_forward ? shader::make_forward_program(surface, get_program(method.pixelShader), vertex, get_stock_slots(method)) : shader::make_gbuffer_program(surface, get_program(method.pixelShader), vertex);
 					method.vertexShader = make_shader(method.vertexShader, std::format("{}_{}_{}_vs", name, i, k), vertex.program, allocator);
 					method.pixelShader = make_shader(method.pixelShader, std::format("{}_{}_{}_ps", name, i, k), pixel.program, allocator);
 					set_args(method, pass, pixel, result, allocator);
@@ -357,6 +394,23 @@ namespace zonetool::h1::converter::t7::techset
 		return kind == mesh_kind::world ? "wc/" : kind == mesh_kind::skinned ? "mcs/" : "mc/";
 	}
 
+	bool multiplies_ground(const Material* material)
+	{
+		if (material->cameraRegion != CAMERA_REGION_LIT_TRANS || !material->techniqueSet || !material->techniqueSet->techniques[get_technique(material)])
+		{
+			return false;
+		}
+
+		try
+		{
+			return get_blend(material) == shader::surface_blend::multiply;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+	}
+
 	const converted_techset* find(const Material* material, const mesh_kind kind)
 	{
 		if (!material->techniqueSet || !material->techniqueSet->name)
@@ -365,28 +419,29 @@ namespace zonetool::h1::converter::t7::techset
 		}
 
 		const std::string source = material->techniqueSet->name;
-		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL;
+		const auto is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !multiplies_ground(material);
+		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL || multiplies_ground(material);
 		auto blend = shader::surface_blend::none;
-		if (is_decal)
+		if (is_decal || is_glass)
 		{
 			try
 			{
-				blend = get_blend(material);
+				blend = get_glass_blend(material);
 			}
 			catch (const std::exception& e)
 			{
-				ZONETOOL_WARNING("decal \"%s\" is not converted: %s", material->name, e.what());
+				ZONETOOL_WARNING("blended \"%s\" is not converted: %s", material->name, e.what());
 				return nullptr;
 			}
 		}
 
-		const auto tested = !is_decal && has_alpha_test(material);
+		const auto tested = !is_decal && !is_glass && has_alpha_test(material);
 		const auto hash = kind == mesh_kind::world ? "#882572b8" : kind == mesh_kind::skinned ? "#3713e906" : "#e6142445";
-		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : get_blend_suffix(blend), hash);
+		const auto name = std::format("{}h1_{}{}{}", get_prefix(kind), source, tested ? "_atest" : is_glass ? blend == shader::surface_blend::alpha ? "_glassa" : "_glass" : get_blend_suffix(blend), hash);
 		const auto [entry, is_new] = techsets.try_emplace(name);
 		if (is_new)
 		{
-			const auto shell_name = std::format("{}{}{}", get_prefix(kind), is_decal ? "lit_decal_plus" : tested ? "lit_alphatest_plus" : "lit_plus", hash);
+			const auto shell_name = std::format("{}{}{}", get_prefix(kind), is_decal ? "lit_decal_plus" : is_glass ? "lit_transparent_plus" : tested ? "lit_alphatest_plus" : "lit_plus", hash);
 			try
 			{
 				const auto shell = stock::find_shell(shell_name);

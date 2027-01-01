@@ -554,6 +554,354 @@ namespace zonetool::h1::converter::t7::shader
 				a.dcl_input(asm_::v(uv_input).xy()); // replace_input takes it away
 			}));
 		}
+
+		struct surface_values // registers
+		{
+			instruction_list code;
+			surface_inputs inputs;
+			std::uint32_t scratch;
+			std::uint32_t albedo;
+			std::uint32_t emission;
+			std::uint32_t specular;
+			std::uint32_t reflection;
+		};
+
+		surface_values run_passes(const surface_program& surface, shader_object& source, shader_object& pixel, shader_object& vertex, const vertex_color& vertex_program, const std::uint32_t face)
+		{
+			auto& instructions = pixel.get_instructions();
+			const auto& body = source.get_instructions();
+			const auto base = dxbc::add_temps(instructions, 0);
+			const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
+			surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), vertex_program.output, face,
+				dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1};
+			const auto scratch = base + 2;
+			const auto values = base + 6;
+			const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
+			const auto input_base = values + 6;
+			const auto first_temp = input_base + 32;
+			const auto temp_count = count_temps(body);
+			dxbc::add_temps(instructions, first_temp + temp_count - base);
+
+			auto code = dxbc::assemble([&](assembler& a)
+			{
+				for (const auto value : {albedo, emission, specular, lost, reflection, lost_reflection})
+				{
+					a.mov(asm_::r(value).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+				}
+
+				write_basis(a, inputs, scratch, vertex);
+				for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
+				{
+					if (element.rw_mask)
+					{
+						write_input(a, element, scratch, inputs, vertex_program);
+						const auto first = std::countr_zero(static_cast<std::uint32_t>(element.mask)); // two inputs can share a register
+						operand_t place = asm_::r(input_base + element.register_).xyzw().mask();
+						operand_t value = asm_::r(scratch).xyzw().swz();
+						place.components.mask = static_cast<std::uint8_t>(element.mask);
+						for (auto i = 0; i < 4; i++)
+						{
+							value.components.names[i] = static_cast<std::uint8_t>(std::max(i - first, 0));
+						}
+
+						a.mov(place, value);
+					}
+				}
+			});
+
+			std::optional<std::uint32_t> vertex_light;
+			for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
+			{
+				if (element.name == "TEXCOORD" && element.semantic_index == 7 && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
+				{
+					vertex_light = element.register_;
+				}
+			}
+
+			const auto run = [&](const light_setup& setup, const std::uint32_t output, const std::uint32_t reflection_output)
+			{
+				if (vertex_light)
+				{
+					std::ranges::move(dxbc::assemble([&](assembler& a)
+					{
+						a.mov(asm_::r(input_base + *vertex_light).xyz(), asm_::l(setup.diffuse, setup.diffuse, setup.diffuse, 0.0f));
+					}), std::back_inserter(code));
+				}
+
+				auto pass = run_surface(surface, body, setup, {input_base, first_temp, output, reflection_output});
+				code.insert(code.end(), pass.begin(), pass.end());
+			};
+			run({0.0f, 0.0f, false, true}, lost, reflection);
+			run({1.0f, 0.0f, true, false}, albedo, lost_reflection);
+			run({0.0f, 0.0f, true, false}, emission, lost_reflection);
+			run({1.0f, 1.0f, true, false}, specular, lost_reflection);
+			return {std::move(code), inputs, scratch, albedo, emission, specular, reflection};
+		}
+
+		void copy_declarations(const surface_program& surface, const instruction_list& body, instruction_list& instructions)
+		{
+			for (const auto& declaration : body)
+			{
+				const auto type = declaration.opcode.type;
+				if (type == D3D10_SB_OPCODE_DCL_RESOURCE || type == D3D10_SB_OPCODE_DCL_SAMPLER || type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER || type == D3D10_SB_OPCODE_CUSTOMDATA)
+				{
+					auto copy = declaration;
+					if (type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
+					{
+						if (get_index(copy.operands[0]) != surface.material_buffer)
+						{
+							continue;
+						}
+
+						get_index(copy.operands[0]) = 0;
+						std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER && get_index(instruction.operands[0]) == 0; });
+					}
+
+					instructions.insert(instructions.begin() + 1, copy);
+				}
+			}
+		}
+
+		void clean_program(const surface_program& surface, shader_object& pixel, gbuffer_program& result)
+		{
+			auto& instructions = pixel.get_instructions();
+			dxbc::remove_dead_code(instructions);
+			dxbc::fold_constants(instructions);
+			for (auto& element : pixel.get_signatures()[alys::shader::chunk_isgn])
+			{
+				if (element.name != "SV_IsFrontFace" && element.name != "COLOR")
+				{
+					auto mask = 0u;
+					for (const auto& instruction : instructions)
+					{
+						for (const auto& operand : instruction.operands)
+						{
+							if (!dxbc::is_declaration(instruction) && operand.type == D3D10_SB_OPERAND_TYPE_INPUT && get_index(operand) == element.register_)
+							{
+								mask |= dxbc::read_components(operand, dxbc::get_read_mask(instruction, operand), instruction.opcode.type) & element.mask;
+							}
+						}
+					}
+
+					element.rw_mask = 0;
+					if (mask)
+					{
+						declare_input(instructions, element, mask);
+					}
+				}
+			}
+
+			dxbc::remove_unused_declarations(instructions);
+			dxbc::compact_temps(instructions);
+
+			result.usage = dxbc::collect_usage(instructions);
+			for (const auto& [buffer, rows] : result.usage.rows)
+			{
+				if (buffer >= 100)
+				{
+					throw std::runtime_error(std::format("the surface reads the code constant cb{}[{}]", buffer - 100, *rows.begin()));
+				}
+			}
+
+			for (const auto& light : surface.light_textures | std::views::keys)
+			{
+				if (result.usage.textures.contains(light))
+				{
+					throw std::runtime_error(std::format("the surface still reads the light texture t{}", light));
+				}
+			}
+		}
+
+		std::uint32_t add_surface_inputs(shader_object& source, shader_object& pixel, const vertex_color& vertex_program, const bool reads_face) // register of the face
+		{
+			const auto color = vertex_program.output;
+			pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
+			const auto face = color + 1 + static_cast<std::uint32_t>(vertex_program.layer_outputs.size());
+			for (auto output = color + 1; output < face; output++) // in the order of the registers
+			{
+				pixel.add_input("TEXCOORD", layer_semantic + output - color - 1, "xyzw", output, alys::shader::NONE, alys::shader::format_float, "xyzw");
+			}
+
+			if (reads_face || dxbc::has_signature_element(source, alys::shader::chunk_isgn, "SV_IsFrontFace", 0))
+			{
+				pixel.add_input("SV_IsFrontFace", 0, "x", face, alys::shader::FFACE, alys::shader::format_uint, "x");
+				dxbc::insert_prologue(pixel.get_instructions(), dxbc::assemble([&](assembler& a) { a.dcl_input_ps_sgv(asm_::v(face).x(), asm_::custom(asm_::is_front_face), asm_::constant); }));
+			}
+
+			return face;
+		}
+
+		bool is_literal_color(const operand_t& operand, const float value)
+		{
+			return operand.type == D3D10_SB_OPERAND_TYPE_IMMEDIATE32 && operand.components.type == D3D10_SB_OPERAND_4_COMPONENT
+				&& std::ranges::all_of(std::span(operand.immediate_values, 3), [value](const auto& component) { return component.float32 == value; });
+		}
+
+		struct forward_slots // pictures of the stock glass
+		{
+			std::uint32_t color;
+			std::uint32_t reveal;
+			std::uint32_t normal;
+			std::uint32_t gloss;
+			std::uint32_t occlusion;
+			std::optional<std::uint32_t> face_register;
+
+			bool contains(const std::uint32_t slot) const
+			{
+				return slot == this->color || slot == this->reveal || slot == this->normal || slot == this->gloss || slot == this->occlusion;
+			}
+		};
+
+		void replace_input_color(instruction_list& stock, const dxbc::signature_element& element) // MWR's shader has used it
+		{
+			for (auto& instruction : stock)
+			{
+				if (dxbc::is_declaration(instruction))
+				{
+					continue;
+				}
+
+				for (auto& operand : instruction.operands)
+				{
+					if (operand.type == D3D10_SB_OPERAND_TYPE_INPUT && get_index(operand) == element.register_
+						&& !(dxbc::read_components(operand, dxbc::get_read_mask(instruction, operand), instruction.opcode.type) & ~element.mask))
+					{
+						operand = asm_::l(1.0f, 1.0f, 1.0f, 1.0f);
+					}
+				}
+			}
+
+			std::erase_if(stock, [&](const instruction_t& instruction)
+			{
+				return dxbc::is_input_declaration(instruction) && get_index(instruction.operands[0]) == element.register_ && !(instruction.operands[0].components.mask & ~element.mask);
+			});
+		}
+
+		std::map<std::uint32_t, std::uint32_t> move_slots(instruction_list& body, const instruction_list& stock, const std::uint32_t type) // old, new
+		{
+			std::set<std::uint32_t> taken;
+			std::map<std::uint32_t, std::uint32_t> slots;
+			for (const auto& instruction : body)
+			{
+				if (dxbc::is_declaration(instruction) && !instruction.operands.empty() && instruction.operands[0].type == type)
+				{
+					const auto slot = dxbc::find_free_slot(stock, type, taken);
+					taken.insert(slot);
+					slots.emplace(get_index(instruction.operands[0]), slot);
+				}
+			}
+
+			dxbc::relocate_slots(body, type, slots);
+			return slots;
+		}
+
+		void move_surface_slots(surface_program& surface, instruction_list& body, const instruction_list& stock, gbuffer_program& result)
+		{
+			const auto textures = move_slots(body, stock, D3D10_SB_OPERAND_TYPE_RESOURCE);
+			std::map<std::uint32_t, light_texture> light_textures;
+			std::set<std::uint32_t> normal_textures;
+			for (const auto& [from, to] : textures)
+			{
+				if (const auto light = surface.light_textures.find(from); light != surface.light_textures.end())
+				{
+					light_textures.emplace(to, light->second);
+				}
+
+				if (surface.normal_textures.contains(from))
+				{
+					normal_textures.insert(to);
+				}
+			}
+
+			surface.light_textures = std::move(light_textures);
+			surface.normal_textures = std::move(normal_textures);
+			result.texture_slots.emplace();
+			result.sampler_slots.emplace();
+			for (const auto& [from, to] : textures)
+			{
+				result.texture_slots->emplace(to, from);
+			}
+
+			for (const auto& [from, to] : move_slots(body, stock, D3D10_SB_OPERAND_TYPE_SAMPLER))
+			{
+				result.sampler_slots->emplace(to, from);
+			}
+		}
+
+		void replace_material(instruction_list& stock, const forward_slots& slots, const surface_values& values, const std::uint32_t face) // what the stock shader reads from its own pictures
+		{
+			const auto gloss = values.reflection, normal = values.scratch + 3;
+			dxbc::rewrite(stock, [&](assembler& a, const instruction_t& instruction)
+			{
+				const auto* texture = find_resource(instruction);
+				const auto slot = texture ? get_index(*texture) : 32;
+				const auto is_lod = instruction.opcode.type == D3D10_1_SB_OPCODE_LOD;
+				if (slot == slots.reveal || (is_lod && slot == slots.color))
+				{
+					write_constant_sample(a, instruction, {});
+				}
+				else if (slot == slots.occlusion)
+				{
+					write_constant_sample(a, instruction, {1.0f, 1.0f, 1.0f, 1.0f});
+				}
+				else if (slot == slots.color || slot == slots.normal || slot == slots.gloss)
+				{
+					operand_t value = asm_::r(slot == slots.color ? values.albedo : slot == slots.normal ? normal : gloss).xyzw().swz();
+					std::ranges::copy(texture->components.names, value.components.names);
+					a.mov(instruction.operands[0], value);
+				}
+				else
+				{
+					return false;
+				}
+
+				return true;
+			});
+
+			const operand_t specular = asm_::r(values.specular).xyzx().swz();
+			for (auto& instruction : stock)
+			{
+				if (dxbc::is_declaration(instruction))
+				{
+					continue;
+				}
+
+				for (auto& operand : instruction.operands)
+				{
+					if (operand.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER && get_index(operand) == 0)
+					{
+						const auto row = operand.indices[1].value.uint32;
+						if (row != 10 && row != 11)
+						{
+							throw std::runtime_error(std::format("the stock glass reads the material constant {}", row));
+						}
+
+						const auto& names = operand.components.names;
+						const auto literal = row == 10 ? dxbc::float_row(1.0f, 1.0f, 1.0f, 1.0f) : dxbc::float_row(0.0f, 16.0f, 0.0f, 0.0f); // tint and bumps, range of the gloss
+						const auto count = operand.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE ? 1u : 4u;
+						const auto extensions = operand.extensions;
+						operand = dxbc::uint_literals(literal[names[0]], literal[names[1 % count]], literal[names[2 % count]], literal[names[3 % count]]);
+						operand.extensions = extensions;
+					}
+					else if (is_literal_color(operand, 0.96f)) // the color has no part of the mirror light
+					{
+						operand = asm_::l(1.0f, 1.0f, 1.0f, 0.0f);
+					}
+					else if (is_literal_color(operand, 0.04f))
+					{
+						operand = specular;
+					}
+					else if (is_literal_color(operand, -0.04f))
+					{
+						operand = dxbc::negate(specular);
+					}
+					else if (operand.type == D3D10_SB_OPERAND_TYPE_INPUT && slots.face_register && get_index(operand) == *slots.face_register)
+					{
+						get_index(operand) = face;
+					}
+				}
+			}
+		}
 	}
 
 	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers)
@@ -614,89 +962,13 @@ namespace zonetool::h1::converter::t7::shader
 		instructions = keep_extra_outputs(instructions);
 
 		auto& signature = pixel.get_signatures()[alys::shader::chunk_isgn];
-		const auto color = vertex_program.output;
 		std::erase_if(signature, [&](const auto& element) { return element.name == "SV_IsFrontFace"; });
 		std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV; });
-		pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
-		const auto face = color + 1 + static_cast<std::uint32_t>(vertex_program.layer_outputs.size());
-		for (auto output = color + 1; output < face; output++) // in the order of the registers
-		{
-			pixel.add_input("TEXCOORD", layer_semantic + output - color - 1, "xyzw", output, alys::shader::NONE, alys::shader::format_float, "xyzw");
-		}
-
-		const auto reads_face = dxbc::has_signature_element(source, alys::shader::chunk_isgn, "SV_IsFrontFace", 0);
-		if (reads_face)
-		{
-			pixel.add_input("SV_IsFrontFace", 0, "x", face, alys::shader::FFACE, alys::shader::format_uint, "x");
-			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_input_ps_sgv(asm_::v(face).x(), asm_::custom(asm_::is_front_face), asm_::constant); }));
-		}
-
-		const auto base = dxbc::add_temps(instructions, 0);
-		const auto& uv = find_output_element(vertex, "TEXCOORD", 0);
-		surface_inputs inputs{uv.register_, static_cast<std::uint32_t>(std::countr_zero(static_cast<std::uint32_t>(uv.mask))), base, base + 1, find_output(vertex, "TEXCOORD", 3), color, face,
-			dxbc::has_signature_element(source, alys::shader::chunk_isgn, "TEXCOORD", 24), surface.layer_count == 1};
-		const auto scratch = base + 2;
-		const auto values = base + 6;
-		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
-		const auto input_base = values + 6;
-		const auto first_temp = input_base + 32;
-		const auto temp_count = count_temps(body);
-		dxbc::add_temps(instructions, first_temp + temp_count - base);
-
-		auto code = dxbc::assemble([&](assembler& a)
-		{
-			for (const auto value : {albedo, emission, specular, lost, reflection, lost_reflection})
-			{
-				a.mov(asm_::r(value).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
-			}
-
-			write_basis(a, inputs, scratch, vertex);
-			for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
-			{
-				if (element.rw_mask)
-				{
-					write_input(a, element, scratch, inputs, vertex_program);
-					const auto first = std::countr_zero(static_cast<std::uint32_t>(element.mask)); // two inputs can share a register
-					operand_t place = asm_::r(input_base + element.register_).xyzw().mask();
-					operand_t value = asm_::r(scratch).xyzw().swz();
-					place.components.mask = static_cast<std::uint8_t>(element.mask);
-					for (auto i = 0; i < 4; i++)
-					{
-						value.components.names[i] = static_cast<std::uint8_t>(std::max(i - first, 0));
-					}
-
-					a.mov(place, value);
-				}
-			}
-		});
-
-		std::optional<std::uint32_t> vertex_light;
-		for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
-		{
-			if (element.name == "TEXCOORD" && element.semantic_index == 7 && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
-			{
-				vertex_light = element.register_;
-			}
-		}
-
-		const auto run = [&](const light_setup& setup, const std::uint32_t output, const std::uint32_t reflection_output)
-		{
-			if (vertex_light)
-			{
-				std::ranges::move(dxbc::assemble([&](assembler& a)
-				{
-					a.mov(asm_::r(input_base + *vertex_light).xyz(), asm_::l(setup.diffuse, setup.diffuse, setup.diffuse, 0.0f));
-				}), std::back_inserter(code));
-			}
-
-			auto pass = run_surface(surface, body, setup, {input_base, first_temp, output, reflection_output});
-			code.insert(code.end(), pass.begin(), pass.end());
-		};
-		run({0.0f, 0.0f, false, true}, lost, reflection);
-		run({1.0f, 0.0f, true, false}, albedo, lost_reflection);
-		run({0.0f, 0.0f, true, false}, emission, lost_reflection);
-		run({1.0f, 1.0f, true, false}, specular, lost_reflection);
-
+		const auto face = add_surface_inputs(source, pixel, vertex_program, false);
+		const auto values = run_passes(surface, source, pixel, vertex, vertex_program, face);
+		auto code = values.code;
+		const auto& inputs = values.inputs;
+		const auto scratch = values.scratch, albedo = values.albedo, emission = values.emission, specular = values.specular, reflection = values.reflection;
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
 			const auto normal = asm_::r(scratch + 3);
@@ -784,78 +1056,81 @@ namespace zonetool::h1::converter::t7::shader
 		}), std::back_inserter(code));
 
 		instructions.insert(instructions.end(), code.begin(), code.end());
-		for (const auto& declaration : body)
-		{
-			const auto type = declaration.opcode.type;
-			if (type == D3D10_SB_OPCODE_DCL_RESOURCE || type == D3D10_SB_OPCODE_DCL_SAMPLER || type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER || type == D3D10_SB_OPCODE_CUSTOMDATA)
-			{
-				auto copy = declaration;
-				if (type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
-				{
-					if (get_index(copy.operands[0]) != surface.material_buffer)
-					{
-						continue;
-					}
-
-					get_index(copy.operands[0]) = 0;
-					std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER && get_index(instruction.operands[0]) == 0; });
-				}
-
-				instructions.insert(instructions.begin() + 1, copy);
-			}
-		}
-
+		copy_declarations(surface, body, instructions);
 		if (!ground.empty())
 		{
 			instructions.insert(instructions.begin() + 1, ground[1]);
 		}
 
-		dxbc::remove_dead_code(instructions);
-		dxbc::fold_constants(instructions);
-		for (auto& element : signature)
-		{
-			if (element.name != "SV_IsFrontFace" && element.name != "COLOR")
-			{
-				auto mask = 0u;
-				for (const auto& instruction : instructions)
-				{
-					for (const auto& operand : instruction.operands)
-					{
-						if (!dxbc::is_declaration(instruction) && operand.type == D3D10_SB_OPERAND_TYPE_INPUT && get_index(operand) == element.register_)
-						{
-							mask |= dxbc::read_components(operand, dxbc::get_read_mask(instruction, operand), instruction.opcode.type) & element.mask;
-						}
-					}
-				}
+		clean_program(surface, pixel, result);
+		result.program = pixel.serialize();
+		return result;
+	}
 
-				element.rw_mask = 0;
-				if (mask)
-				{
-					declare_input(instructions, element, mask);
-				}
+	gbuffer_program make_forward_program(surface_program surface, const std::string& stock_program, const vertex_color& vertex_program, const std::map<std::string_view, std::uint32_t>& stock_slots)
+	{
+		auto source = shader_object::parse(surface.program);
+		auto vertex = shader_object::parse(vertex_program.program);
+		auto pixel = shader_object::parse(stock_program);
+		auto& body = source.get_instructions();
+		dxbc::check_single_return(body, "the surface shader");
+		dxbc::check_writes_only_o0(source, "the surface shader");
+
+		auto& stock = pixel.get_instructions();
+		auto& signature = pixel.get_signatures()[alys::shader::chunk_isgn];
+		forward_slots slots{stock_slots.at("color"), stock_slots.at("reveal"), stock_slots.at("normal"), stock_slots.at("gloss"), stock_slots.at("occlusion"), {}};
+		for (const auto& element : signature)
+		{
+			if (element.name == "SV_IsFrontFace")
+			{
+				slots.face_register = element.register_;
+			}
+			else if (element.name == "COLOR")
+			{
+				replace_input_color(stock, element);
 			}
 		}
 
-		dxbc::remove_unused_declarations(instructions);
-		dxbc::compact_temps(instructions);
-
-		result.usage = dxbc::collect_usage(instructions);
-		for (const auto& [buffer, rows] : result.usage.rows)
+		std::erase_if(signature, [](const auto& element) { return element.name == "SV_IsFrontFace" || element.name == "COLOR"; });
+		std::erase_if(stock, [&](const instruction_t& instruction)
 		{
-			if (buffer >= 100)
-			{
-				throw std::runtime_error(std::format("the surface reads the code constant cb{}[{}]", buffer - 100, *rows.begin()));
-			}
-		}
+			return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV || (dxbc::is_declaration(instruction) && !instruction.operands.empty()
+				&& instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_RESOURCE && slots.contains(get_index(instruction.operands[0])));
+		});
 
-		for (const auto& light : surface.light_textures | std::views::keys)
+		gbuffer_program result{};
+		move_surface_slots(surface, body, stock, result);
+		const auto face = add_surface_inputs(source, pixel, vertex_program, true);
+		const auto values = run_passes(surface, source, pixel, vertex, vertex_program, face);
+		replace_material(stock, slots, values, face);
+		auto code = values.code;
+		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
-			if (result.usage.textures.contains(light))
+			const auto albedo = asm_::r(values.albedo), specular = asm_::r(values.specular), reflection = asm_::r(values.reflection), normal = asm_::r(values.scratch + 3), work = asm_::r(values.scratch);
+			a.add(specular.xyz(), specular.xyzx(), albedo.xyzx().neg());
+			a.max(specular.xyz(), specular.xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			a.add(albedo.xyz(), albedo.xyzx(), asm_::r(values.emission).xyzx().neg());
+			if (surface.blend == surface_blend::premultiplied) // the state of BO3 multiplies with the alpha
 			{
-				throw std::runtime_error(std::format("the surface still reads the light texture t{}", light));
+				a.max(work.x(), albedo.w(), asm_::l(1.0f / 255.0f));
+				a.div(albedo.xyz(), albedo.xyzx(), work.select("xxxx"));
+				a.div(specular.xyz(), specular.xyzx(), work.select("xxxx"));
 			}
-		}
 
+			a.add(normal.xyz(), reflection.xyzx(), asm_::r(values.inputs.normal).xyzx());
+			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
+			a.rsq(normal.w(), normal.w());
+			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
+			a.dp3(work.x(), normal.xyzx(), asm_::r(values.inputs.tangent).xyzx());
+			a.dp3(work.y(), normal.xyzx(), asm_::v(values.inputs.bitangent).xyzx());
+			a.mad(normal.xy(), work.select("xyxx"), asm_::l(1.0f / 1.99219f), asm_::l(1.0f / 1.99219f)); // as the picture holds it
+			a.mov(normal.zw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			a.mad_sat(reflection.x(), reflection.w(), asm_::l(-1.0f / 6.0f), asm_::l(1.0f));
+			a.mov(reflection.yzw(), reflection.select("xxxx"));
+		}), std::back_inserter(code));
+		dxbc::insert_prologue(stock, code);
+		copy_declarations(surface, body, stock);
+		clean_program(surface, pixel, result);
 		result.program = pixel.serialize();
 		return result;
 	}

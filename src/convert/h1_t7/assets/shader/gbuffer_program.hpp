@@ -55,6 +55,8 @@ namespace zonetool::h1::converter::t7::shader
 		std::string program;
 		dxbc::resource_usage usage;
 		std::optional<std::uint32_t> ground_slot; // normals under a decal, t0 in the stock shader
+		std::optional<std::map<std::uint32_t, std::uint32_t>> texture_slots; // of the forward program, slot of MWR
+		std::optional<std::map<std::uint32_t, std::uint32_t>> sampler_slots;
 	};
 
 	constexpr auto vertex_color_semantic = 8u;
@@ -63,4 +65,5 @@ namespace zonetool::h1::converter::t7::shader
 
 	vertex_color add_vertex_color(const std::string& program, const std::optional<vertex_layers>& layers = {});
 	gbuffer_program make_gbuffer_program(const surface_program& surface, const std::string& stock_program, const vertex_color& vertex);
+	gbuffer_program make_forward_program(surface_program surface, const std::string& stock_program, const vertex_color& vertex, const std::map<std::string_view, std::uint32_t>& stock_slots);
 }

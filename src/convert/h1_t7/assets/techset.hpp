@@ -19,9 +19,11 @@ namespace zonetool::h1::converter::t7::techset
 		std::uint32_t constant_rows;
 		MaterialTechniqueType technique; // of MWR, source of the constants
 		bool layers; // the vertex shader reads the layer picture
+		bool is_glass; // drawn after the light, techniques 6 and 7
 	};
 
 	std::string_view get_prefix(mesh_kind kind);
+	bool multiplies_ground(const Material* material); // a transparent one that only darkens, drawn as a decal
 	const converted_techset* find(const Material* material, mesh_kind kind); // empty if the shader of MWR cannot be converted
 	void dump(const converted_techset& techset);
 }
