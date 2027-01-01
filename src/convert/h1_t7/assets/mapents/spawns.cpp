@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "spawns.hpp"
 #include "../clipmap.hpp"
+#include "../player_space.hpp"
 
 namespace zonetool::h1::converter::t7::mapents::spawns
 {
@@ -142,16 +143,6 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 			}
 		}
 
-		bool is_free(const map_source& map, const vector& place) // player box of 30 units
-		{
-			const auto floor = clipmap::find_floor(map, place[0], place[1], place[2] + 1.0f, 256.0f);
-			return floor && std::ranges::all_of(std::array{20.0f, 40.0f, 68.0f}, [&](const float height)
-			{
-				return !clipmap::is_blocked(map, {place[0] - 15.0f, place[1] - 15.0f, *floor + height}, {place[0] + 15.0f, place[1] + 15.0f, *floor + height})
-					&& !clipmap::is_blocked(map, {place[0] - 15.0f, place[1] + 15.0f, *floor + height}, {place[0] + 15.0f, place[1] - 15.0f, *floor + height});
-			});
-		}
-
 		std::optional<vector> find_free_place(const map_source& map, const vector& origin)
 		{
 			constexpr auto directions = 16;
@@ -161,7 +152,7 @@ namespace zonetool::h1::converter::t7::mapents::spawns
 				{
 					const auto angle = static_cast<float>(i) * 2.0f * std::numbers::pi_v<float> / directions;
 					const vector place{origin[0] + std::cos(angle) * distance, origin[1] + std::sin(angle) * distance, origin[2]};
-					if (is_free(map, place) && !clipmap::is_blocked(map, origin, place))
+					if (player_space::find_standing_floor(map, {place[0], place[1], place[2] + 1.0f}, 256.0f) && !clipmap::is_blocked(map, origin, place))
 					{
 						return place;
 					}

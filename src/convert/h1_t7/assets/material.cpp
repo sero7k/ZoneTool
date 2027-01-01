@@ -1,34 +1,259 @@
 #include <std_include.hpp>
+#include "image.hpp"
 #include "material.hpp"
+#include "surface_flags.hpp"
+#include "techset.hpp"
 
 namespace zonetool::h1::converter::t7::material
 {
-	world_list get_world_list(const Material*)
+	namespace
 	{
-		return world_list::opaque;
+		namespace target = zonetool::t7;
+		using techset::mesh_kind;
+
+		constexpr auto sampler_clamp_mask = 0x1E0u; // two bits for u, two for v (sub_141C5D4C0)
+		constexpr auto sampler_clamp_u = 0x20u;
+		constexpr auto sampler_clamp_v = 0x80u;
+
+		const Material* resolve(const Material* asset)
+		{
+			const auto* loaded = asset && !asset->techniqueSet ? static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, asset->name)) : nullptr;
+			return loaded ? loaded : asset;
+		}
+
+		const char* get_default_image(const std::uint32_t name_hash)
+		{
+			static const auto color_map = image::hash_name("colorMap");
+			return name_hash == color_map ? ",$white" : ",$black"; // a flat normal map of MWR holds zeros
+		}
+
+		std::string get_image(const MaterialTextureDef& texture)
+		{
+			const std::string name = texture.u.image && texture.u.image->name ? texture.u.image->name : "";
+			if (name.starts_with('$') && name.find('~') == std::string::npos)
+			{
+				return name == "$identitynormalmap" ? ",$black" : name == "$white" || name == "$black" ? "," + name : std::string(); // BO3's flat normal map holds halves
+			}
+
+			return image::dump(texture.u.image);
+		}
+
+		target::MaterialTextureDef make_texture(const std::string& image, const std::uint32_t name_hash, const target::Material* shell, utils::memory::allocator& allocator)
+		{
+			auto texture = shell->textureTable[0];
+			for (const auto& other : std::span(shell->textureTable, shell->textureCount))
+			{
+				if (other.nameHash == name_hash)
+				{
+					texture = other;
+				}
+			}
+
+			texture.nameHash = name_hash;
+			texture.image = allocator.allocate<target::GfxImage>();
+			texture.image->name = allocator.duplicate_string(image);
+			return texture;
+		}
+
+		void convert_textures(const Material* asset, const techset::converted_techset& techset, target::Material* converted, utils::memory::allocator& allocator)
+		{
+			const auto* shell = techset.shell.material;
+			std::map<std::uint32_t, target::MaterialTextureDef> textures;
+			std::map<std::uint32_t, target::MaterialSamplerDef> samplers;
+			for (const auto& sampler : std::span(shell->samplerTable, shell->samplerCount))
+			{
+				samplers.emplace(sampler.nameHash, sampler);
+			}
+
+			const auto filter = shell->samplerTable[0].samplerState & ~sampler_clamp_mask;
+			for (const auto& texture : std::span(asset->textureTable, asset->textureCount))
+			{
+				const auto clamp = (texture.samplerState & SAMPLER_CLAMP_U ? sampler_clamp_u : 0u) | (texture.samplerState & SAMPLER_CLAMP_V ? sampler_clamp_v : 0u);
+				samplers[texture.nameHash] = {texture.nameHash, static_cast<target::GfxSamplerState>(filter | clamp)};
+				if (!techset.textures.contains(texture.nameHash))
+				{
+					continue;
+				}
+
+				const auto image = get_image(texture);
+				if (image.empty())
+				{
+					ZONETOOL_WARNING("material \"%s\": slot %08X gets a default image", asset->name, texture.nameHash);
+				}
+
+				textures.emplace(texture.nameHash, make_texture(image.empty() ? get_default_image(texture.nameHash) : image, texture.nameHash, shell, allocator));
+			}
+
+			for (const auto name_hash : techset.textures)
+			{
+				if (!textures.contains(name_hash))
+				{
+					ZONETOOL_WARNING("material \"%s\" has no image for slot %08X", asset->name, name_hash);
+					textures.emplace(name_hash, make_texture(get_default_image(name_hash), name_hash, shell, allocator));
+				}
+			}
+
+			converted->textureCount = static_cast<target::byte>(textures.size());
+			converted->textureTable = allocator.allocate_array<target::MaterialTextureDef>(textures.size());
+			std::ranges::copy(textures | std::views::values, converted->textureTable);
+			converted->samplerCount = static_cast<target::byte>(samplers.size());
+			converted->samplerTable = allocator.allocate_array<target::MaterialSamplerDef>(samplers.size());
+			std::ranges::copy(samplers | std::views::values, converted->samplerTable);
+		}
+
+		void convert_constants(const Material* asset, const techset::converted_techset& techset, target::Material* converted, utils::memory::allocator& allocator)
+		{
+			for (auto i = 0u; i < std::size(converted->constantBufferInfo.constantBuffers); i++)
+			{
+				if (!techset.shell.techset->techniques[i] || i > 4)
+				{
+					converted->constantBufferInfo.constantBuffers[i] = {};
+				}
+			}
+
+			const auto index = asset->constantBufferIndex[TECHNIQUE_LIT];
+			const auto* source = index < asset->constantBufferCount ? &asset->constantBufferTable[index] : nullptr;
+			const auto size = techset.constant_rows * sizeof(vec4_t);
+			if (size && (!source || !source->psData || source->psDataSize < size))
+			{
+				throw std::runtime_error(std::format("{} bytes of constants are missing", size));
+			}
+
+			for (const auto technique : {3u, 4u})
+			{
+				for (auto& slot : converted->constantBufferInfo.constantBuffers[technique].psStatic)
+				{
+					if (!size)
+					{
+						slot = nullptr;
+						continue;
+					}
+
+					slot = allocator.allocate<target::MaterialStaticConstantBuffer>();
+					slot->name = converted->info.name;
+					slot->data.loadDef.initData = allocator.allocate_array<target::byte>(size);
+					slot->data.loadDef.initDataSize = static_cast<target::uint>(size);
+					std::memcpy(slot->data.loadDef.initData, source->psData, size);
+				}
+			}
+		}
+
+		void convert(const Material* asset, const techset::converted_techset& techset, const std::string& name)
+		{
+			utils::memory::allocator allocator;
+			auto* converted = allocator.allocate<target::Material>();
+			*converted = *techset.shell.material;
+			converted->info.name = allocator.duplicate_string(name);
+			converted->info.layerSortDecal = get_decal_sort(asset);
+			converted->enemyMaterial = nullptr;
+			converted->techniqueSet = allocator.allocate<target::MaterialTechniqueSet>();
+			converted->techniqueSet->name = allocator.duplicate_string(techset.name);
+			convert_textures(asset, techset, converted, allocator);
+			convert_constants(asset, techset, converted, allocator);
+			techset::dump(techset);
+			write_asset(target::ASSET_TYPE_MATERIAL, converted, name);
+		}
+
+		std::string get_name(const Material* asset, const mesh_kind kind)
+		{
+			const auto prefix = techset::get_prefix(kind);
+			std::string name = asset->name;
+			if (name.starts_with(prefix))
+			{
+				return name;
+			}
+
+			std::ranges::replace(name, '/', '_'); // m/, ml/ and mv/ hold other materials of the same name
+			std::ranges::replace(name, '*', '_');
+			return std::string(prefix) + name;
+		}
+
+		bool is_world(const Material* asset)
+		{
+			return std::string_view(asset->name).starts_with("wc/") || asset->name[0] == '*'; // layered
+		}
+
+		std::string dump(const Material* asset, const mesh_kind kind)
+		{
+			asset = resolve(asset);
+			const auto name = get_name(asset, kind);
+			if (!mark_written(target::ASSET_TYPE_MATERIAL, name))
+			{
+				return name;
+			}
+
+			const auto* techset = techset::find(asset, kind);
+			if (!techset)
+			{
+				ZONETOOL_ERROR("material \"%s\": its shader is not converted", asset->name);
+				return name;
+			}
+
+			try
+			{
+				convert(asset, *techset, name);
+			}
+			catch (const std::exception& e)
+			{
+				ZONETOOL_ERROR("material \"%s\" is not converted: %s", asset->name, e.what());
+			}
+
+			return name;
+		}
 	}
 
-	std::string dump(const Material*)
+	world_list get_world_list(const Material* asset)
 	{
-		return {};
+		asset = resolve(asset);
+		static std::set<std::string> reported;
+		const auto report = [&](const char* reason)
+		{
+			if (reported.emplace(asset->name).second)
+			{
+				ZONETOOL_WARNING("material \"%s\" is not drawn: %s", asset->name, reason);
+			}
+
+			return world_list::hidden;
+		};
+
+		if (!asset->techniqueSet || !asset->techniqueSet->techniques[TECHNIQUE_LIT])
+		{
+			return report("no lit technique"); // TODO: unlit, sky, effect and shadow only surfaces
+		}
+
+		switch (asset->cameraRegion)
+		{
+		case CAMERA_REGION_LIT_OPAQUE:
+			return techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? world_list::opaque : report("its shader is not converted");
+		case CAMERA_REGION_LIT_DECAL:
+			return report("decals are not converted yet"); // TODO
+		default:
+			return report("its draw list is not converted yet"); // TODO
+		}
 	}
 
-	std::uint8_t get_decal_sort(const Material*)
+	std::uint8_t get_decal_sort(const Material* asset)
 	{
-		return 0;
+		return asset->cameraRegion == CAMERA_REGION_LIT_DECAL ? asset->info.sortKey : 0;
 	}
 
-	std::string dump_skinned(const Material*)
+	std::string dump(const Material* asset)
 	{
-		return {};
+		return dump(asset, mesh_kind::model);
 	}
 
-	std::string dump_world(const Material*)
+	std::string dump_skinned(const Material* asset)
 	{
-		return {};
+		return dump(asset, mesh_kind::skinned);
 	}
 
-	void dump_compass(const std::string&, const std::string&, const std::string&)
+	std::string dump_world(const Material* asset)
 	{
+		return dump(asset, mesh_kind::world);
+	}
+
+	void dump_compass(const std::string& name, const std::string&, const std::string&) // TODO
+	{
+		ZONETOOL_WARNING("compass material \"%s\" is not written yet", name.data());
 	}
 }
