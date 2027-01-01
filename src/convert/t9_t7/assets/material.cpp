@@ -1132,15 +1132,21 @@ namespace zonetool::t9::converter::t7::material
 			return find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) ? std::vector<std::string>{"lit_detail_backlit", "lit_backlit"} : std::vector<std::string>{"lit_backlit"};
 		}
 
-		void warn_under_color(const Material* asset)
+		std::string add_under_color_techset(const std::string& donor_name, const Material* asset) // PS of techset 5e1eb19176957273
 		{
 			const auto instance = read_material_instance(asset);
 			const auto scale = find_constant_value<std::array<float, 2>>(asset, instance, "baseTexScale").value_or(std::array{1.0f, 1.0f});
 			const auto strength = find_constant_value<float>(asset, instance, "blendStrength").value_or(1.0f);
-			if (scale != std::array{1.0f, 1.0f} || strength != 1.0f)
+			if (scale == std::array{1.0f, 1.0f} && strength == 1.0f)
 			{
-				ZONETOOL_WARNING("Material \"%s\": the under colour has scale %g %g and strength %g, 1 is used", xhash_name(asset->name).data(), scale[0], scale[1], strength);
+				return add_base_color_techset(donor_name);
 			}
+
+			const auto suffix = std::format("_base{:.0f}x{:.0f}x{:.0f}", scale[0] * 100.0f, scale[1] * 100.0f, strength * 100.0f);
+			return add_texture_techset(donor_name, suffix, TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [&](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+			{
+				return shader_patch::multiply_textures(program, get_layer_registers(method), free_register, false, scale, strength);
+			});
 		}
 
 		bool is_cut_by_reveal(const Material* asset) // and not by the alpha of the colour (PS of techsets 4a8ca87639e93623, 371bd254ad3c2fbb)
@@ -1259,8 +1265,7 @@ namespace zonetool::t9::converter::t7::material
 					name = add_missing_maps(name, asset);
 					if (name.contains("grime_mix") && has_under_color(asset))
 					{
-						warn_under_color(asset);
-						return add_base_color_techset(name);
+						return add_under_color_techset(name, asset);
 					}
 
 					if (!name.contains("micro_tile") || !has_base_color(asset))
