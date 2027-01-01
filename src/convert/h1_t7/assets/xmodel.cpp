@@ -158,13 +158,13 @@ namespace zonetool::h1::converter::t7::xmodel
 			return edge * edge;
 		}
 
-		void set_lods(target::XModel& converted, const XModel* source, const float last_distance)
+		void set_lods(target::XModel& converted, const std::vector<float>& distances, const float radius)
 		{
 			converted.highestShadowLod = converted.highestRenderLod = target::XMODEL_LOD_0;
 			converted.areaScale = 1.0f;
 			converted.cullOutRadius = 1.0f;
 			std::ranges::fill(converted.lodAreaScale, 1.0f);
-			std::ranges::fill(converted.lodCullScale, std::max(source->radius * cull_distance_per_radius / std::max(last_distance, 1.0f), 1.0f));
+			std::ranges::fill(converted.lodCullScale, std::max(radius * cull_distance_per_radius / std::max(distances.front(), 1.0f), 1.0f));
 			const auto last_lod = static_cast<target::XModelLod>(converted.numLods - 1);
 			converted.lodCap[0] = std::min(last_lod, target::XMODEL_LOD_4);
 			converted.lodCap[1] = last_lod;
@@ -210,14 +210,13 @@ namespace zonetool::h1::converter::t7::xmodel
 			converted->name = allocator.duplicate_string(name);
 
 			std::vector<converted_mesh> meshes;
-			auto last_distance = 0.0f;
+			std::vector<float> distances;
 			for (auto i = static_cast<int>(asset->numLods); i-- > 0;) // BO3 keeps the finest lod last
 			{
 				const auto& lod = asset->lodInfo[i];
 				if (auto mesh = convert_lod(asset, lod, std::format("{}_lod{}", name, meshes.size()), allocator))
 				{
-					converted->averageTriArea[meshes.size()] = get_triangle_area(lod.dist, asset->radius);
-					last_distance = std::max(last_distance, lod.dist);
+					distances.push_back(lod.dist);
 					meshes.push_back(std::move(*mesh));
 				}
 			}
@@ -230,22 +229,25 @@ namespace zonetool::h1::converter::t7::xmodel
 
 			geometry::box bounds;
 			auto radius = 0.0f;
+			for (const auto& position : meshes | std::views::transform(&converted_mesh::positions) | std::views::join)
+			{
+				bounds.include(position);
+				radius = std::max(radius, geometry::length(position));
+			}
+
+			const auto placed_radius = geometry::length(geometry::subtract(bounds.max, bounds.min)) * 0.5f;
 			converted->numLods = static_cast<std::uint8_t>(meshes.size());
 			converted->meshMaterials = allocator.allocate_array<target::XModelMeshMaterials>(meshes.size());
 			for (auto i = 0u; i < meshes.size(); i++)
 			{
+				converted->averageTriArea[i] = get_triangle_area(distances[i], placed_radius);
 				store_mesh(meshes[i], converted->averageTriArea[i], allocator);
 				set_materials(converted->meshMaterials[i], meshes[i], allocator);
 				converted->meshes[i] = meshes[i].mesh;
 				write_asset(target::ASSET_TYPE_XMODELMESH, meshes[i].mesh, meshes[i].mesh->name);
-				for (const auto& position : meshes[i].positions)
-				{
-					bounds.include(position);
-					radius = std::max(radius, geometry::length(position));
-				}
 			}
 
-			set_lods(*converted, asset, last_distance);
+			set_lods(*converted, distances, placed_radius);
 			set_root_bone(*converted, bounds, radius, allocator);
 			converted->flags = static_model_flags;
 			xmodel_collision::add_trace_surfaces(*converted, asset, allocator);

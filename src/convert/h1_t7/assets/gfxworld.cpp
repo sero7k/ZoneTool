@@ -14,6 +14,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 		using geometry::vec3;
 		using material::world_list;
 
+		constexpr auto streak_camera_range = 8192.0f;
 		constexpr std::uint8_t casts_shadow_flag = 0x1;
 		constexpr std::uint16_t static_model_flags = 4; // stock
 
@@ -285,12 +286,21 @@ namespace zonetool::h1::converter::t7::gfxworld
 			std::copy_n(source.indices, source.indexCount, draw.indices);
 		}
 
-		geometry::box get_view_volume(const GfxWorld* source)
+		geometry::box get_view_volume(const GfxWorld* source) // the cells of the play area, MWR has one more for the vista
 		{
-			geometry::box volume;
-			for (const auto& cell : std::span(source->cells, source->dpvsPlanes.cellCount))
+			std::vector<geometry::box> cells;
+			std::ranges::transform(std::span(source->cells, source->dpvsPlanes.cellCount), std::back_inserter(cells), [](const GfxCell& cell) { return geometry::to_box(cell.bounds); });
+			if (cells.size() > 1)
 			{
-				volume.include(geometry::to_box(cell.bounds));
+				cells.erase(std::ranges::max_element(cells, {}, [](const geometry::box& cell) { return geometry::length(geometry::subtract(cell.max, cell.min)); }));
+			}
+
+			geometry::box volume;
+			std::ranges::for_each(cells, [&](const geometry::box& cell) { volume.include(cell); });
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				volume.min[axis] -= axis == 2 ? 256.0f : streak_camera_range;
+				volume.max[axis] += streak_camera_range;
 			}
 
 			return volume;
