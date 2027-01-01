@@ -1,7 +1,18 @@
 #pragma once
-#include "../include.hpp"
+#include "geometry.hpp"
 
 namespace zonetool::h1::converter::t7::xmodel
 {
+	struct vertex
+	{
+		geometry::vec3 position;
+		std::uint32_t color;
+		std::uint32_t tex_coord; // two half floats
+		std::uint32_t normal;
+		std::uint32_t tangent;
+	};
+
+	std::vector<vertex> read_vertices(const XSurface& surface);
+	const XModel* find_loaded(const XModel* asset); // the model itself when it is only referenced
 	std::string dump(const XModel* asset); // name of the written model
 }
