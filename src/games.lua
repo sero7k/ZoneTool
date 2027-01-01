@@ -91,6 +91,11 @@ games = {
 		h1_s2 = function()
 			dependencies.includes(shader_tool)
 		end,
+		h1_t7 = function()
+			dependencies.use(shader_tool, directxtex)
+			gsc_tool.import_engine("h1")
+			gsc_tool.import_arc()
+		end,
 		h2_h1 = function()
 			dependencies.includes(shader_tool)
 		end,
