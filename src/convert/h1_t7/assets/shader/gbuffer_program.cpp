@@ -635,7 +635,7 @@ namespace zonetool::h1::converter::t7::shader
 					place.components.mask = static_cast<std::uint8_t>(element.mask);
 					for (auto i = 0; i < 4; i++)
 					{
-						value.components.names[i] = static_cast<decltype(+value.components.names[i])>(std::max(i - first, 0));
+						value.components.names[i] = static_cast<std::uint8_t>(std::max(i - first, 0));
 					}
 
 					a.mov(place, value);
