@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "comworld/light_shape.hpp"
 #include "fog.hpp"
+#include "grading.hpp"
 #include "image.hpp"
 #include "light_volume.hpp"
 #include "material.hpp"
@@ -69,6 +70,30 @@ namespace zonetool::h1::converter::t7::sun
 			settings.specScale = 1.0f;
 			settings.penumbra_inches = 1.25f; // stock Biodome
 			settings.unknown61 = 1;
+		}
+
+		void set_exposure(target::GfxSunVolume& volume, const std::string& map_name) // exposure_compute mixes the stops of the picture and of the probe, and stays one stop around the probe
+		{
+			const auto law = grading::read_meter_law(map_name);
+			auto& grid = volume.exposureGrid[0];
+			if (!law || !grid.nProbe)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": no exposure table, the exposure of BO3 stays", map_name.data());
+				return;
+			}
+
+			constexpr auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
+			const auto cover = std::min(law->slope / probe_weight, 1.0f);
+			const auto center = std::log2(volume.reflectionProbes[0].configs[0].exposure);
+			auto& settings = volume.sun.settings[0];
+			settings.evcmp = (law->offset - law->slope * center) / (1.0f - law->slope);
+			auto& probe = grid.pEprobe[0];
+			probe.value = grid.baseValue = 0.18f * std::exp2(center - settings.evcmp);
+
+			constexpr auto margin = 1048576.0f; // wider than any map, so the weight is the same everywhere
+			probe.blends[0].size[0] = (cover - 1.0f) * 0.5f * margin;
+			probe.blends[0].blendMins[0] = probe.blends[0].blendMaxs[0] = margin;
+			ZONETOOL_INFO("gfxworld \"%s\": exposure follows the picture by %g, %g stops around %g", map_name.data(), 1.0f - law->slope, settings.evcmp, center);
 		}
 
 		bool casts_shadow(const Material* material) // TODO: cut out pictures, their surfaces let all light through
@@ -275,11 +300,7 @@ namespace zonetool::h1::converter::t7::sun
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);
 			reflection_probes::build(map.gfx_world, *light, map.name, main.reflectionProbes[0], allocator);
-			if (main.exposureGrid[0].nProbe)
-			{
-				constexpr auto darker_scene = 1.0f / 1.43f; // median of 18 views of mp_shipment, TODO: MWR's law (adjust over the EV of the view) for each cell and direction
-				main.exposureGrid[0].pEprobe[0].value *= darker_scene;
-			}
+			set_exposure(main, map.name);
 		}
 		else
 		{

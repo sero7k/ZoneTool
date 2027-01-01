@@ -194,7 +194,32 @@ namespace zonetool::h1::converter::t7::grading
 		}
 	}
 
-	void dump(const map_source& map) // TODO: automatic exposure, MWR's stays between 0.9 and 1.4 times ours in Shipment
+	std::optional<meter_law> read_meter_law(const std::string& map_name) // TODO: the darker part of the table, BO3 has one slope
+	{
+		const auto values = text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map_name));
+		if (!values.contains("tonemapmidev") || !values.contains("tonemaplightev") || !values.contains("tonemapmidexposureadjust") || !values.contains("tonemaplightexposureadjust"))
+		{
+			return {};
+		}
+
+		const auto number = [&](const std::string& key)
+		{
+			return std::strtof(values.at(key).data(), nullptr);
+		};
+		const auto middle = number("tonemapmidev");
+		const auto range = number("tonemaplightev") - middle;
+		const auto rise = number("tonemaplightexposureadjust") - number("tonemapmidexposureadjust");
+		if (range <= 0.0f || rise < 0.0f || rise >= range)
+		{
+			return {};
+		}
+
+		constexpr auto ev_of_light = -0.583f; // EV of MWR less the stops of BO3, five settled views of mp_shipment
+		const auto slope = rise / range;
+		return meter_law{slope, rise + slope * (middle - ev_of_light)}; // the picture table holds the light adjust
+	}
+
+	void dump(const map_source& map)
 	{
 		const auto* source = static_cast<const target::Material*>(stock::find_first(target::ASSET_TYPE_MATERIAL, [](const void* header)
 		{
