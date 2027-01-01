@@ -970,12 +970,20 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return count == 1 ? std::optional(std::move(result)) : std::nullopt;
 		}
 
+		bool is_reveal_opacity(const token_list& instruction, const std::uint32_t reveal_register) // div_sat r.w, r.w, x
+		{
+			const auto saturate = 1u << 13;
+			return get_opcode(instruction) == opcode_div && instruction[0] & saturate && instruction.size() == 7 && instruction[1] == 0x00100082 && instruction[2] == reveal_register
+				&& instruction[3] == 0x0010003A && instruction[4] == reveal_register;
+		}
+
 		std::optional<token_list> glaze_code(const std::span<const std::uint32_t> tokens)
 		{
 			auto instructions = split(tokens);
 			std::optional<std::uint32_t> free_temp;
 			std::optional<std::uint32_t> color_register;
 			std::optional<std::array<std::uint32_t, 2>> opacity;
+			auto has_reveal = false;
 			auto has_edge = false;
 			auto is_done = false;
 			token_list result{tokens[0], 0};
@@ -989,10 +997,12 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 				if (const auto sample = read_sample(instruction); sample && !color_register && sample->texture[1] == 0)
 				{
-					color_register = sample->target[1];
+					color_register = sample->target[1]; // the reveal map is read into its w
+					has_reveal = sample->target[0] == 0x00100082;
 				}
 
-				const auto is_opacity_code = free_temp && color_register && !opacity && is_opacity(instruction, *color_register);
+				const auto is_opacity_code = free_temp && color_register && !opacity
+					&& (has_reveal ? is_reveal_opacity(instruction, *color_register) : is_opacity(instruction, *color_register));
 				if (is_opacity_code)
 				{
 					opacity = {instruction[1], instruction[2]};

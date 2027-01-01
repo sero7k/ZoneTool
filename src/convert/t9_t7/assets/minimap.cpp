@@ -298,7 +298,7 @@ namespace zonetool::t9::converter::t7::minimap
 			}
 		}
 
-		for (const auto& tile : terrain::build_tiles(terrain, 2, map_name))
+		for (const auto& tile : terrain::build_tiles(terrain, nullptr, 2, map_name))
 		{
 			for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 			{

@@ -499,10 +499,9 @@ namespace zonetool::t9::converter::t7::clipmap
 		std::vector<std::uint16_t> get_layer_materials(const TerrainGfx* terrain, std::vector<clip_material>& materials)
 		{
 			std::vector<std::uint16_t> layers;
-			const auto* tile = terrain && terrain->tiles ? terrain->tiles : nullptr;
-			for (const auto& layer : std::span(tile ? tile->layers : nullptr, tile && tile->layers ? tile->layerCount : 0))
+			for (const auto* layer : terrain::get_layers(terrain))
 			{
-				layers.push_back(get_material(materials, {layer.material ? layer.material->surfaceTypeBits : 0, target::CONTENTS_SOLID}));
+				layers.push_back(get_material(materials, {layer->material ? layer->material->surfaceTypeBits : 0, target::CONTENTS_SOLID}));
 			}
 
 			return layers;
@@ -522,8 +521,8 @@ namespace zonetool::t9::converter::t7::clipmap
 			const auto plain = get_material(materials, {0, target::CONTENTS_SOLID});
 			const auto first = triangles.size();
 			const auto first_patch = patches.size();
-			const auto tiles = terrain::build_tiles(regions, 4, map_name);
-			const auto far_tiles = terrain::build_tiles(regions, 16, map_name);
+			const auto tiles = terrain::build_tiles(regions, terrain, 4, map_name);
+			const auto far_tiles = terrain::build_tiles(regions, terrain, 16, map_name);
 			for (auto t = 0u; t < tiles.size(); t++)
 			{
 				const auto& tile = is_far_tile(tiles[t], play_area) ? far_tiles[t] : tiles[t];

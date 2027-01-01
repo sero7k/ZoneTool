@@ -338,18 +338,8 @@ namespace zonetool::t9::converter::t7::material
 			return entry->second;
 		}
 
-		std::optional<material_instance> read_material_instance(const Material* asset)
+		std::optional<material_instance> read_own_instance(const Material* asset)
 		{
-			if (const auto layer = terrain_layers.find(asset); layer != terrain_layers.end())
-			{
-				static const dxil::cbuffer layout{"TerrainLayer", sizeof(TerrainLayer),
-				{
-					{"perceptualRoughnessRange", "float2", offsetof(TerrainLayer, perceptualRoughnessRange), sizeof(TerrainLayer::perceptualRoughnessRange), 0},
-					{"diffuseConsts.colorTint", "float3", offsetof(TerrainLayer, colorTint), sizeof(TerrainLayer::colorTint), 0},
-				}};
-				return material_instance{{reinterpret_cast<const std::uint8_t*>(layer->second), sizeof(TerrainLayer)}, layout, asset->imageSets[0]};
-			}
-
 			const auto* images = asset->imageSets[0];
 			if (!images || !images->instanceData)
 			{
@@ -369,6 +359,44 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			return {};
+		}
+
+		std::optional<material_instance> read_material_instance(const Material* asset)
+		{
+			auto instance = read_own_instance(asset);
+			const auto layer = terrain_layers.find(asset);
+			if (layer == terrain_layers.end())
+			{
+				return instance;
+			}
+
+			static std::unordered_map<const TerrainLayer*, std::vector<std::uint8_t>> layer_data; // of the material, then of its layer
+			auto& data = layer_data[layer->second];
+			const auto start = instance ? static_cast<std::uint32_t>(instance->data.size()) : 0u;
+			const auto* bytes = reinterpret_cast<const std::uint8_t*>(layer->second);
+			std::vector<std::uint8_t> joined;
+			if (instance)
+			{
+				joined.assign(instance->data.begin(), instance->data.end());
+			}
+
+			joined.insert(joined.end(), bytes, bytes + sizeof(TerrainLayer));
+			if (data != joined)
+			{
+				data = std::move(joined);
+			}
+
+			dxil::cbuffer layout{"TerrainLayer", static_cast<std::uint32_t>(data.size()),
+			{
+				{"perceptualRoughnessRange", "float2", start + static_cast<std::uint32_t>(offsetof(TerrainLayer, perceptualRoughnessRange)), sizeof(TerrainLayer::perceptualRoughnessRange), 0},
+				{"diffuseConsts.colorTint", "float3", start + static_cast<std::uint32_t>(offsetof(TerrainLayer, colorTint)), sizeof(TerrainLayer::colorTint), 0},
+			}};
+			if (instance)
+			{
+				layout.fields.insert(layout.fields.end(), instance->layout.fields.begin(), instance->layout.fields.end());
+			}
+
+			return material_instance{data, layout, asset->imageSets[0]};
 		}
 
 		const GfxImage* find_instance_image(const material_instance& instance, const std::string_view field_name)
@@ -1213,6 +1241,14 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		bool has_detail_normal(const Material* asset)
+		{
+			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
+			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
+			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
+		}
+
 		std::string get_opaque_donor_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1256,6 +1292,11 @@ namespace zonetool::t9::converter::t7::material
 				else if (!backlit && is_cut_by_reveal(asset))
 				{
 					bases.emplace_back("lit_alphatest_reveal");
+				}
+				else if (!backlit && has_detail_normal(asset))
+				{
+					load_donor_zones({kind == "wc/" ? "mp_crucible" : kind == "mc/" ? "mp_sector" : "mp_shrine"});
+					bases.emplace_back("lit_detail_alphatest");
 				}
 
 				bases.emplace_back("lit_alphatest");
@@ -1399,14 +1440,6 @@ namespace zonetool::t9::converter::t7::material
 			return donors.contains(std::string(layered_glass_techset));
 		}
 
-		bool has_detail_normal(const Material* asset)
-		{
-			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
-			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
-			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
-			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
-		}
-
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto instance = read_material_instance(asset);
@@ -1425,12 +1458,25 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
+			const auto add_mirror = [](const std::string& name)
+			{
+				return add_patched_techset(name, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
+			};
+			if (find_texture(asset, TEXTURE_SLOT_REVEAL_MAP)) // opacity = reveal law by vertex alpha (PS of techset 67db4813ceae9daf)
+			{
+				load_donor_zones({kind == "wc/" ? "mp_veiled" : "mp_city"});
+				if (const auto name = find_donor_techset(kind, "lit_transparent_reveal", asset); !name.empty())
+				{
+					return add_mirror(name);
+				}
+			}
+
 			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
 			const auto has_detail = has_detail_normal(asset);
 			const auto has_maps = has_mirror || has_detail || has_occlusion(asset); // that BO3 glass has no slot for
 			if (const auto mirror = has_maps ? find_donor_techset(kind, has_detail ? "lit_detail_transparent" : "lit_transparent", asset) : ""; !mirror.empty() && (mirror.contains("_advanced") || !has_mirror))
 			{
-				return add_patched_techset(mirror, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
+				return add_mirror(mirror);
 			}
 
 			return std::string(kind) + "glass" + get_techset_hash(kind);
@@ -1447,9 +1493,22 @@ namespace zonetool::t9::converter::t7::material
 			});
 		}
 
+		std::string find_detail_decal_techset(const std::string_view kind, const std::string& base, const Material* asset) // with the same maps
+		{
+			const auto has_detail = base.starts_with("lit_decal") && has_detail_normal(asset);
+			if (has_detail)
+			{
+				load_donor_zones({"mp_city", "mp_crucible", "mp_waterpark"});
+			}
+
+			const auto name = find_donor_techset(kind, base, asset);
+			const auto detailed = name.empty() ? name : std::string(kind) + "lit_detail_decal" + name.substr(kind.size() + std::string_view("lit_decal").size());
+			return has_detail && donors.contains(detailed) ? detailed : name;
+		}
+
 		std::string get_decal_techset(const std::string_view kind, const std::string& base, const Material* asset)
 		{
-			const auto name = find_donor_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? base + "_reveal" : base, asset);
+			const auto name = find_detail_decal_techset(kind, find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) ? base + "_reveal" : base, asset);
 			if (name.empty() || !find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) || !fades_reveal_decal(resolve_techset(asset)))
 			{
 				return name;
@@ -3789,47 +3848,48 @@ namespace zonetool::t9::converter::t7::material
 
 	namespace
 	{
-		std::optional<float> find_cover(const TerrainLayer& layer, const std::array<float, 3>& average, const std::array<float, 3>& ground, const std::array<float, 3>& brightest) // share of snow or sand over a darker layer
+		std::array<float, 3> get_layer_tint(const TerrainLayer& layer, const auto& average) // PS of techset 1af0f7edca66c347, soft light taken at the mean of the picture
 		{
-			std::array<float, 3> shares{};
-			for (auto c = 0u; c < shares.size(); c++)
+			std::array<float, 3> tint{layer.colorTint[0], layer.colorTint[1], layer.colorTint[2]};
+			for (auto c = 0u; average && c < tint.size() && layer.flags & (TERRAIN_LAYER_FLAG_SOFT_LIGHT_TINT | TERRAIN_LAYER_FLAG_SOFT_LIGHT_COLOR); c++)
 			{
-				const auto own = average[c] * layer.colorTint[c];
-				shares[c] = (ground[c] - own) / std::max(brightest[c] - own, 0.001f);
+				const auto picture = std::max((*average)[c], 0.001f);
+				const auto is_swapped = (layer.flags & TERRAIN_LAYER_FLAG_SOFT_LIGHT_COLOR) != 0;
+				const auto below = is_swapped ? tint[c] : picture;
+				const auto above = is_swapped ? picture : tint[c];
+				tint[c] = std::lerp(2.0f * above, 1.0f, below) * below / picture;
 			}
 
-			const auto [lowest, highest] = std::ranges::minmax(shares);
-			return lowest > 0.0f && highest < 0.5f && highest - lowest < 0.1f ? std::optional((shares[0] + shares[1] + shares[2]) / 3.0f) : std::nullopt;
+			return tint;
 		}
 	}
 
-	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const std::array<float, 3>& brightest, const bool overlay)
+	std::optional<std::array<float, 3>> get_layer_color(const TerrainLayer& layer)
+	{
+		const auto average = get_average_color(resolve(layer.material));
+		const auto tint = get_layer_tint(layer, average);
+		return average ? std::optional(std::array{(*average)[0] * tint[0], (*average)[1] * tint[1], (*average)[2] * tint[2]}) : std::nullopt;
+	}
+
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const bool overlay)
 	{
 		const auto* asset = resolve(layer.material);
 		load_donors();
 		terrain_layers[asset] = &layer;
 		const auto average = get_average_color(asset);
+		const auto own = get_layer_tint(layer, average);
+		auto& tint = terrain_tints[asset];
+		tint = own;
 		if (ground_color && average)
 		{
-			auto& tint = terrain_tints[asset];
 			std::ranges::transform(*ground_color, *average, tint.begin(), [](const float ground, const float texture) { return std::min(ground / std::max(texture, 0.001f), 4.0f); });
-			const auto cover = find_cover(layer, {(*average)[0], (*average)[1], (*average)[2]}, *ground_color, brightest);
-			if (cover)
-			{
-				std::ranges::copy(layer.colorTint, tint.begin());
-				ground_blends[asset] = {brightest, 1, {1.0f - *cover}};
-			}
-
-			ZONETOOL_INFO("terrain layer \"%s\": tint %g %g %g, %g %g %g from the ground picture", xhash_name(asset->name).data(), layer.colorTint[0], layer.colorTint[1], layer.colorTint[2],
-				tint[0], tint[1], tint[2]);
-			ZONETOOL_INFO("terrain layer \"%s\": %g of it is covered by %g %g %g", xhash_name(asset->name).data(), cover.value_or(0.0f), brightest[0], brightest[1], brightest[2]);
 		}
 
+		ZONETOOL_INFO("terrain layer \"%s\": tint %g %g %g, %g %g %g of its own", xhash_name(asset->name).data(), tint[0], tint[1], tint[2], own[0], own[1], own[2]);
 		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
-		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
+		const auto converted = convert(asset, name, overlay ? get_decal_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
 		terrain_layers.erase(asset);
 		terrain_tints.erase(asset);
-		ground_blends.erase(asset);
 		return converted;
 	}
 
