@@ -1310,6 +1310,14 @@ namespace zonetool::t9::converter::t7::material
 			return donors.contains(std::string(layered_glass_techset));
 		}
 
+		bool has_detail_normal(const Material* asset)
+		{
+			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
+			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
+			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
+		}
+
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto instance = read_material_instance(asset);
@@ -1329,7 +1337,9 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
-			if (const auto mirror = has_mirror ? find_donor_techset(kind, "lit_transparent", asset) : ""; mirror.contains("_advanced"))
+			const auto has_detail = has_detail_normal(asset);
+			const auto has_maps = has_mirror || has_detail || has_occlusion(asset); // that BO3 glass has no slot for
+			if (const auto mirror = has_maps ? find_donor_techset(kind, has_detail ? "lit_detail_transparent" : "lit_transparent", asset) : ""; !mirror.empty() && (mirror.contains("_advanced") || !has_mirror))
 			{
 				return add_patched_techset(mirror, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
 			}
