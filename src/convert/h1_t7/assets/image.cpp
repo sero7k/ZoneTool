@@ -1,16 +1,284 @@
 #include <std_include.hpp>
 #include "image.hpp"
 
+#include <formats/archives/compression.hpp>
+#include <t7/xpak.hpp>
+
 namespace zonetool::h1::converter::t7::image
 {
-	std::string dump(const GfxImage*)
+	namespace
 	{
-		return {};
+		namespace target = zonetool::t7;
+
+		struct picture_data
+		{
+			std::size_t width;
+			std::size_t height;
+			std::string levels; // largest first
+		};
+
+		std::unordered_map<std::string, bool> written_images;
+
+		DXGI_FORMAT get_format(const GfxImage* asset) // MWR shaders square the colors themselves
+		{
+			switch (asset->imageFormat)
+			{
+			case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM;
+			case DXGI_FORMAT_BC1_UNORM_SRGB: return DXGI_FORMAT_BC1_UNORM;
+			case DXGI_FORMAT_BC2_UNORM_SRGB: return DXGI_FORMAT_BC2_UNORM;
+			case DXGI_FORMAT_BC3_UNORM_SRGB: return DXGI_FORMAT_BC3_UNORM;
+			case DXGI_FORMAT_BC7_UNORM_SRGB: return DXGI_FORMAT_BC7_UNORM;
+			default: return asset->imageFormat;
+			}
+		}
+
+		std::optional<std::string> read_stream(const XStreamFile& stream_file)
+		{
+			if (!stream_file.offset || stream_file.offsetEnd <= stream_file.offset)
+			{
+				return {};
+			}
+
+			const auto name = stream_file.fileIndex == XStreamFile::zone_pak_file_index ? std::format("{}.pak", filesystem::get_fastfile())
+				: std::format("imagefile{}.pak", stream_file.fileIndex);
+			std::ifstream file(filesystem::get_zone_path(name) + name, std::ios::binary);
+			std::string data(stream_file.offsetEnd - stream_file.offset, '\0');
+			file.seekg(stream_file.offset);
+			file.read(data.data(), data.size());
+			return file ? std::optional(compression::lz4::decompress_lz4_block(data)) : std::nullopt;
+		}
+
+		std::optional<picture_data> read_picture(const GfxImage* asset)
+		{
+			if (!asset->streamed)
+			{
+				return asset->pixelData && asset->dataLen1 ? std::optional(picture_data{asset->width, asset->height, {reinterpret_cast<const char*>(asset->pixelData), asset->dataLen1}})
+					: std::nullopt;
+			}
+
+			std::optional<picture_data> result;
+			const auto files = get_image_stream_files(asset);
+			for (auto i = 0u; i < std::min(files.size(), std::size(asset->streams)) && asset->streams[i].width; i++)
+			{
+				const auto levels = read_stream(files[i]);
+				if (!levels)
+				{
+					ZONETOOL_WARNING("image \"%s\": stream %u cannot be read", asset->name, i);
+					break;
+				}
+
+				result = picture_data{asset->streams[i].width, asset->streams[i].height, *levels + (result ? result->levels : std::string())};
+			}
+
+			return result;
+		}
+
+		std::optional<DirectX::ScratchImage> make_picture(const GfxImage* asset)
+		{
+			const auto data = asset->mapType == MAPTYPE_2D && asset->depth <= 1 && asset->numElements <= 1 ? read_picture(asset) : std::nullopt;
+			if (!data)
+			{
+				return {};
+			}
+
+			const auto format = get_format(asset);
+			auto level_count = std::size_t{0};
+			for (auto size = std::size_t{0}; std::max(data->width, data->height) >> level_count; level_count++)
+			{
+				std::size_t row_pitch{}, slice_pitch{};
+				const auto width = std::max<std::size_t>(data->width >> level_count, 1), height = std::max<std::size_t>(data->height >> level_count, 1);
+				if (FAILED(DirectX::ComputePitch(format, width, height, row_pitch, slice_pitch)) || size + slice_pitch > data->levels.size())
+				{
+					break;
+				}
+
+				size += slice_pitch;
+			}
+
+			DirectX::ScratchImage picture;
+			if (!level_count || FAILED(picture.Initialize2D(format, data->width, data->height, 1, level_count)))
+			{
+				return {};
+			}
+
+			auto offset = std::size_t{0};
+			for (auto level = std::size_t{0}; level < level_count; level++)
+			{
+				const auto* surface = picture.GetImage(level, 0, 0);
+				std::memcpy(surface->pixels, data->levels.data() + offset, surface->slicePitch);
+				offset += surface->slicePitch;
+			}
+
+			return picture;
+		}
+
+		std::string copy_levels(const DirectX::ScratchImage& picture, const std::size_t first, const std::size_t count)
+		{
+			std::string pixels;
+			for (auto level = first; level < first + count; level++)
+			{
+				const auto* surface = picture.GetImage(level, 0, 0);
+				pixels.append(reinterpret_cast<const char*>(surface->pixels), surface->slicePitch);
+			}
+
+			return pixels;
+		}
+
+		std::size_t count_levels(const DirectX::TexMetadata& metadata) // stock BC7 counts no level below 4x4
+		{
+			auto levels = metadata.mipLevels;
+			while (metadata.format == DXGI_FORMAT_BC7_UNORM && levels > 1 && std::max(metadata.width, metadata.height) >> (levels - 1) < 4)
+			{
+				levels--;
+			}
+
+			return levels;
+		}
+
+		std::size_t get_fallback_level(const DirectX::ScratchImage& picture)
+		{
+			const auto level_count = picture.GetMetadata().mipLevels;
+			for (auto level = std::size_t{0}; level < level_count; level++)
+			{
+				const auto* surface = picture.GetImage(level, 0, 0);
+				if (std::min(surface->width, surface->height) <= 4 || surface->width % 8 || surface->height % 8)
+				{
+					return level;
+				}
+			}
+
+			return level_count - 1;
+		}
+
+		void add_streamed_parts(const DirectX::ScratchImage& picture, target::GfxImage* image, utils::memory::allocator& allocator)
+		{
+			const auto level_count = count_levels(picture.GetMetadata());
+			const auto mip_count = picture.GetMetadata().mipLevels;
+			const auto part_count = std::size(image->streamedParts);
+			for (auto part = std::size_t{0}; part < part_count; part++)
+			{
+				const auto first_level = part_count - 1 - part;
+				const auto* top = picture.GetImage(first_level, 0, 0);
+				auto& info = image->streamedParts[part];
+				info.levelCountAndSize.levelCount = static_cast<std::uint32_t>(level_count - first_level);
+				info.levelCountAndSize.pixelSize = static_cast<std::uint32_t>(copy_levels(picture, first_level, mip_count - first_level).size());
+				info.width = static_cast<std::uint16_t>(top->width);
+				info.height = static_cast<std::uint16_t>(top->height);
+				info.xpakEntry.key = target::xpak::make_key(std::format("{}#{}", image->name, part));
+				write_stream(info.xpakEntry.key, copy_levels(picture, first_level, part ? 1 : mip_count - first_level)); // a larger part holds its top level only
+			}
+
+			const auto fallback_level = get_fallback_level(picture);
+			const auto* fallback = picture.GetImage(fallback_level, 0, 0);
+			image->streamedPartCount = static_cast<std::uint8_t>(part_count);
+			image->streaming = 1;
+			image->fallbackLevel = static_cast<std::uint8_t>(fallback_level);
+			image->fallbackSize = static_cast<std::uint32_t>(fallback->slicePitch);
+			image->fallbackPixels = allocator.allocate_array<std::uint8_t>(fallback->slicePitch);
+			std::memcpy(image->fallbackPixels, fallback->pixels, fallback->slicePitch);
+			image->totalSize = image->streamedParts[part_count - 1].levelCountAndSize.pixelSize;
+			image->pixels = allocator.allocate_array<std::uint8_t>(image->totalSize);
+		}
+
+		target::GfxImageSemantic get_semantic(const GfxImage* asset)
+		{
+			switch (asset->semantic)
+			{
+			case TS_COLOR_MAP: return target::IMG_SEMANTIC_DIFFUSE_MAP;
+			case TS_NORMAL_MAP: return target::IMG_SEMANTIC_NORMAL_MAP;
+			case TS_SPECULAR_MAP: return target::IMG_SEMANTIC_SPECULAR_MAP;
+			default: return target::IMG_SEMANTIC_2D;
+			}
+		}
 	}
 
-	std::optional<DirectX::ScratchImage> load(const GfxImage* asset) // TODO
+	std::uint32_t hash_name(const std::string_view name)
 	{
-		ZONETOOL_WARNING("image \"%s\" is not loaded, the reader is not written yet", asset->name);
-		return {};
+		auto hash = 0u;
+		for (const auto c : name)
+		{
+			hash = hash * 33 ^ static_cast<std::uint8_t>(c);
+		}
+
+		return hash;
+	}
+
+	target::GfxImage* convert(const std::string& name, const DirectX::ScratchImage& picture, const target::GfxImageSemantic semantic, utils::memory::allocator& allocator)
+	{
+		const auto& metadata = picture.GetMetadata();
+		if (DirectX::IsCompressed(metadata.format) && (metadata.width % 4 || metadata.height % 4)) // D3D11 refuses it
+		{
+			DirectX::ScratchImage texels;
+			return SUCCEEDED(DirectX::Decompress(picture.GetImages(), picture.GetImageCount(), metadata, DXGI_FORMAT_R8G8B8A8_UNORM, texels))
+				? convert(name, texels, semantic, allocator) : nullptr;
+		}
+
+		auto* image = allocator.allocate<target::GfxImage>();
+		image->name = allocator.duplicate_string(name);
+		image->hash = hash_name(name);
+		image->semantic = semantic;
+		image->mapType = target::MAPTYPE_2D;
+		image->category = target::IMG_CATEGORY_LOAD_FROM_FILE;
+		image->width = image->width1 = static_cast<std::uint16_t>(metadata.width);
+		image->height = image->height1 = static_cast<std::uint16_t>(metadata.height);
+		image->depth = 1;
+		image->levelCount = image->levelCount1 = static_cast<std::uint8_t>(count_levels(metadata));
+		image->alignment = 16;
+		image->format = static_cast<std::uint32_t>(metadata.format);
+
+		const auto is_block_aligned = metadata.width % 32 == 0 && metadata.height % 32 == 0; // the smallest part starts at mip 3
+		if (metadata.mipLevels > 4 && metadata.width * metadata.height >= 128 * 128 && is_block_aligned)
+		{
+			add_streamed_parts(picture, image, allocator);
+			return image;
+		}
+
+		const auto pixels = copy_levels(picture, 0, metadata.mipLevels);
+		image->totalSize = static_cast<std::uint32_t>(pixels.size());
+		image->pixels = allocator.allocate_array<std::uint8_t>(pixels.size());
+		std::memcpy(image->pixels, pixels.data(), pixels.size());
+		return image;
+	}
+
+	std::string dump(const GfxImage* asset)
+	{
+		const std::string name = asset && asset->name ? asset->name : "";
+		if (const auto known = written_images.find(name); name.empty() || known != written_images.end())
+		{
+			return !name.empty() && known->second ? name : std::string();
+		}
+
+		const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, name));
+		const auto* source = loaded ? loaded : asset;
+		const auto picture = make_picture(source);
+		utils::memory::allocator allocator;
+		auto* image = picture ? convert(name, *picture, get_semantic(source), allocator) : nullptr;
+		if (image)
+		{
+			write_asset(target::ASSET_TYPE_IMAGE, image, name);
+		}
+		else
+		{
+			ZONETOOL_WARNING("image \"%s\" is not converted", name.data());
+		}
+
+		written_images.emplace(name, image != nullptr);
+		return image ? name : std::string();
+	}
+
+	std::optional<DirectX::ScratchImage> load(const GfxImage* asset)
+	{
+		const auto picture = asset ? make_picture(asset) : std::nullopt;
+		if (!picture)
+		{
+			return {};
+		}
+
+		const auto& top = *picture->GetImage(0, 0, 0);
+		DirectX::ScratchImage texels;
+		const auto result = DirectX::IsCompressed(top.format) ? DirectX::Decompress(top, DXGI_FORMAT_R8G8B8A8_UNORM, texels)
+			: top.format == DXGI_FORMAT_R8G8B8A8_UNORM ? texels.InitializeFromImage(top)
+			: DirectX::Convert(top, DXGI_FORMAT_R8G8B8A8_UNORM, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+		return SUCCEEDED(result) ? std::optional(std::move(texels)) : std::nullopt;
 	}
 }
