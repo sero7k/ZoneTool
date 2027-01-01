@@ -91,6 +91,7 @@ namespace zonetool::t9::converter::t7::image
 	float get_peak(const GfxImage* asset);
 	float roughness_to_gloss(float roughness);
 	std::optional<float> get_average_value(const GfxImage* asset);
+	std::optional<std::array<float, 4>> read_color(const GfxImage* asset, float u, float v);
 	std::optional<std::array<float, 2>> get_average_flow(const GfxImage* asset);
 	float get_normal_variance(const GfxImage* asset);
 	std::optional<opacity_mask> read_opacity(const GfxImage* asset, std::size_t channel, float scale);

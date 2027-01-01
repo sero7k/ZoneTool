@@ -1349,6 +1349,12 @@ namespace zonetool::t9::converter::t7::image
 		return std::clamp(std::log2(std::max(2.0f / power - 2.0f, 1.0f)), 0.0f, 17.0f);
 	}
 
+	std::optional<std::array<float, 4>> read_color(const GfxImage* asset, const float u, const float v)
+	{
+		const auto* texels = decode_rgba8(resolve(asset));
+		return texels ? std::optional(sample_wrap(*texels->GetImage(0, 0, 0), u, v)) : std::nullopt;
+	}
+
 	std::optional<float> get_average_value(const GfxImage* asset)
 	{
 		const auto* texels = decode_rgba8(resolve(asset));

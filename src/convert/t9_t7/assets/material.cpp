@@ -950,6 +950,31 @@ namespace zonetool::t9::converter::t7::material
 			return name;
 		}
 
+		std::optional<std::array<float, 3>> read_thin_film(const Material* asset) // added to the reflection colour (PS of techset 4c3a68bd2cf17bf9); TODO: the hue that changes with the view
+		{
+			const auto* map = has_swapped_color_and_normal(asset) ? nullptr : find_texture(asset, TEXTURE_SLOT_THIN_FILM_MAP);
+			const auto* lookup = map ? static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash("$thinfilm_lookup")))) : nullptr;
+			if (!lookup)
+			{
+				return {};
+			}
+
+			const auto instance = read_material_instance(asset);
+			const auto thickness = find_constant_value<float>(asset, instance, "thinFilmThickness").value_or(0.0f);
+			const auto refraction = find_constant_value<float>(asset, instance, "thinFilmRefraction").value_or(0.0f);
+			if (thickness <= 0.0f || refraction <= 1.0f)
+			{
+				return {};
+			}
+
+			const auto depth = std::min(refraction * 0.4f, 1.0f) * std::min(thickness * 0.0004f, 1.0f) * image::get_average_value(map->image).value_or(1.0f);
+			const auto half_texel = 0.5f / static_cast<float>(std::max<std::uint32_t>(lookup->width, 1u));
+			const auto color = image::read_color(lookup, std::clamp(depth, half_texel, 1.0f - half_texel), half_texel);
+			return color ? std::optional(std::array{(*color)[0], (*color)[1], (*color)[2]}) : std::nullopt;
+		}
+
+		constexpr auto film_mask = 0.02f; // BO3 mixes 0.04 and specColorTint by the mask and takes it from the colour
+
 		std::string find_donor_techset(const std::string_view kind, const std::string& base, const Material* asset, const bool two_sided = false)
 		{
 			const auto prefix = std::string(kind) + base;
@@ -963,7 +988,7 @@ namespace zonetool::t9::converter::t7::material
 			{
 				suffixes = {"_advanced_fullspec", "_advanced", "_plus", ""};
 			}
-			else if (has_specular)
+			else if (has_specular || read_thin_film(asset))
 			{
 				suffixes = {"_advanced", "_plus", ""};
 			}
@@ -1830,6 +1855,18 @@ namespace zonetool::t9::converter::t7::material
 					return std::vector(effect->glow_tint.begin(), effect->glow_tint.end());
 				}
 
+				if (const auto film = !effect && field.name.starts_with("specColorTint") ? read_thin_film(asset) : std::nullopt)
+				{
+					const auto is_masked = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) != nullptr;
+					auto values = is_masked ? convert_constant(asset, instance, field, layered, donor, stage) : std::vector(3u, 0.04f);
+					for (auto i = 0u; i < 3u && i < values.size(); i++)
+					{
+						values[i] += is_masked ? (*film)[i] : (*film)[i] / film_mask;
+					}
+
+					return values;
+				}
+
 				if (effect && effect->shape == effect_shape::cloud && field.name == "alphaDissolve")
 				{
 					return std::vector{effect->alpha_dissolve};
@@ -2495,6 +2532,16 @@ namespace zonetool::t9::converter::t7::material
 					if (const auto inverted = image::dump_inverted(reveal_map->image, get_semantic(texture.nameHash)))
 					{
 						texture.image = make_reference<target::GfxImage>(*inverted, allocator);
+						continue;
+					}
+				}
+
+				if (!effect && get_semantic(texture.nameHash) == zonetool::t7::IMG_SEMANTIC_SPECULAR_MASK && read_thin_film(asset))
+				{
+					baked_slots.insert(TEXTURE_SLOT_THIN_FILM_MAP);
+					if (!find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP))
+					{
+						texture.image = make_reference<target::GfxImage>(image::dump_flat_color({film_mask, film_mask, film_mask}, 1.0f), allocator);
 						continue;
 					}
 				}
