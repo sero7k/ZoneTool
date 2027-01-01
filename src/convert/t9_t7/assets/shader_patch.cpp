@@ -24,6 +24,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 			opcode_ret = 0x3E,
 			opcode_sample = 0x45,
 			opcode_dcl_resource = 0x58,
+			opcode_dcl_constant_buffer = 0x59,
 			opcode_dcl_input = 0x5F,
 			opcode_dcl_input_ps_siv = 0x64,
 			opcode_dcl_temps = 0x68,
@@ -696,6 +697,40 @@ namespace zonetool::t9::converter::t7::shader_patch
 		}
 
 		// T9 glass: opacity + (1 - opacity) x (1 - N.V)^3.4, and the light it mirrors is not multiplied by the opacity
+		std::optional<token_list> tint_glow_code(const std::span<const std::uint32_t> tokens, const std::uint32_t tint_offset) // vertex colour x glow + light
+		{
+			auto instructions = split(tokens);
+			std::optional<std::uint32_t> free_temp;
+			token_list result{tokens[0], 0};
+			auto count = 0u;
+			for (auto& instruction : instructions)
+			{
+				if (get_opcode(instruction) == opcode_dcl_constant_buffer && instruction[2] == 0)
+				{
+					instruction[3] = std::max(instruction[3], tint_offset / 16u + 1u);
+				}
+
+				if (get_opcode(instruction) == opcode_dcl_temps)
+				{
+					free_temp = instruction[1]++;
+				}
+
+				const auto mad = free_temp ? read_mad(instruction) : std::nullopt;
+				if (mad && mad->target[0] == 0x00100072 && instruction[3] == 0x00101246 && get_type(mad->factor[0]) == operand_temp && (mad->factor[0] >> 4 & 0xFF) % 0x55 == 0)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mul, 8), 0x00100072, *free_temp, instruction[3], instruction[4], 0x00208246, 0, tint_offset / 16u});
+					instruction[3] = 0x00100246;
+					instruction[4] = *free_temp;
+					count++;
+				}
+
+				result.insert(result.end(), instruction.begin(), instruction.end());
+			}
+
+			result[1] = static_cast<std::uint32_t>(result.size());
+			return count == 1 ? std::optional(std::move(result)) : std::nullopt;
+		}
+
 		std::optional<token_list> glaze_code(const std::span<const std::uint32_t> tokens)
 		{
 			auto instructions = split(tokens);
@@ -992,5 +1027,10 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> glaze(const std::span<const std::uint8_t> program)
 	{
 		return patch_program(program, [](const token_list& tokens) { return glaze_code(tokens); });
+	}
+
+	std::optional<std::vector<std::uint8_t>> tint_glow(const std::span<const std::uint8_t> program, const std::uint32_t tint_offset)
+	{
+		return patch_program(program, [&](const token_list& tokens) { return tint_glow_code(tokens, tint_offset); });
 	}
 }

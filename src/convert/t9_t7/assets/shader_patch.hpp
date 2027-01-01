@@ -18,4 +18,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 	std::optional<std::vector<std::uint8_t>> fade_decal(std::span<const std::uint8_t> program, std::uint32_t color_register);
 	std::optional<std::vector<std::uint8_t>> cut_out(std::span<const std::uint8_t> program, std::uint32_t color_register);
 	std::optional<std::vector<std::uint8_t>> glaze(std::span<const std::uint8_t> program);
+
+	// multiplies the glow of a sprite, not its light, by a constant colour
+	std::optional<std::vector<std::uint8_t>> tint_glow(std::span<const std::uint8_t> program, std::uint32_t tint_offset);
 }

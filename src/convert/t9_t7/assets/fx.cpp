@@ -234,16 +234,18 @@ namespace zonetool::t9::converter::t7::fx
 			return convert_color_space(std::array{std::max(tint[0], 0.0f), std::max(tint[1], 0.0f), std::max(tint[2], 0.0f)});
 		}
 
-		void apply_tint(const FxElemDef& elem, const bool is_absolute, const bool has_glow, target::FxElemVisualState& state)
+		std::array<float, 3> get_glow_color(const FxElemDef& elem)
+		{
+			auto color = get_glow_tint(elem);
+			const auto brightness = std::ranges::max(color);
+			std::ranges::transform(color, color.begin(), [brightness](const float value) { return brightness > 0.0f ? value / brightness : 1.0f; });
+			return color;
+		}
+
+		void apply_tint(const FxElemDef& elem, const bool is_absolute, target::FxElemVisualState& state)
 		{
 			const auto& tint = tints->colors[elem.tintIndex];
-			const auto glow = get_glow_tint(elem);
-			const auto brightness = std::ranges::max(glow);
-			for (auto i = 0u; has_glow && brightness > 0.0f && i < glow.size(); i++)
-			{
-				state.color[i] = static_cast<std::uint8_t>(std::lround(state.color[i] * glow[i] / brightness));
-			}
-
+			const auto brightness = std::ranges::max(get_glow_tint(elem));
 			state.emissive *= is_absolute ? std::min(brightness, 1.0f) : std::sqrt(std::min(brightness, 1.0f)); // BO3 squares it, get_hdr_scale has the part above 1
 			const auto is_mist = elem.tintIndex == EFFECT_TINT_MIST;
 			const auto density = is_mist ? get_look().mist : 1.0f;
@@ -392,7 +394,7 @@ namespace zonetool::t9::converter::t7::fx
 			}
 
 			auto* material = allocator.allocate<target::Material>();
-			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect}));
+			material->info.name = allocator.duplicate_string(material::dump_effect(source, {get_average_color(elem), get_hdr_scale(elem), get_shape(type), get_peak(elem), in_weapon_effect, get_glow_color(elem)}));
 			return material;
 		}
 
@@ -732,8 +734,8 @@ namespace zonetool::t9::converter::t7::fx
 
 			for (auto key = 0u; sprite && tints && source.tintIndex < std::size(tints->colors) && key <= source.recordCount; key++)
 			{
-				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].base);
-				apply_tint(source, is_absolute, settings.has_glow, elem.visSamples[key].amplitude);
+				apply_tint(source, is_absolute, elem.visSamples[key].base);
+				apply_tint(source, is_absolute, elem.visSamples[key].amplitude);
 			}
 
 			if (!convert_visuals(source, elem, allocator))
