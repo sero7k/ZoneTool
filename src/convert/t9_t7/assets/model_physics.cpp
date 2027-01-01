@@ -49,7 +49,9 @@ namespace zonetool::t9::converter::t7::model_physics
 			{
 				const auto strip = mesh.values[i];
 				const auto first = strip & 0x3FFF;
-				const auto count = (strip >> 26 & 0xF) + 3;
+				const auto face_count = (strip >> 26 & 0xF) + 1;
+				const auto is_list = (strip & 0x40000000) == 0;
+				const auto count = is_list ? 3 * face_count : face_count + 2;
 				const auto is_short = (strip & 0x80000000) != 0;
 				if (first + count > (is_short ? mesh.triangleCount : mesh.indexCount))
 				{
@@ -61,17 +63,19 @@ namespace zonetool::t9::converter::t7::model_physics
 					vec3 point{};
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						const auto packed = is_short ? reinterpret_cast<const std::uint8_t*>(mesh.triangles + first)[axis * count + index]
-							: reinterpret_cast<const std::uint16_t*>(mesh.indices + first)[axis * count + index];
+						const auto lane = is_list ? (index % 3 * 3 + axis) * face_count + index / 3 : axis * count + index;
+						const auto packed = is_short ? reinterpret_cast<const std::uint8_t*>(mesh.triangles + first)[lane]
+							: reinterpret_cast<const std::uint16_t*>(mesh.indices + first)[lane];
 						point[axis] = static_cast<float>(packed) * 0.125f + mesh.mins[axis];
 					}
 
 					return point;
 				};
 
-				for (auto k = 0u; k + 2 < count; k++)
+				for (auto k = 0u; k < face_count; k++)
 				{
-					triangle face{get_point(k + k % 2), get_point(k + 1 - k % 2), get_point(k + 2)};
+					const auto face = is_list ? triangle{get_point(3 * k), get_point(3 * k + 1), get_point(3 * k + 2)}
+						: triangle{get_point(k + k % 2), get_point(k + 1 - k % 2), get_point(k + 2)};
 					const auto normal = cross(subtract(face[1], face[0]), subtract(face[2], face[0]));
 					if (dot(normal, normal) > 1e-8f)
 					{
