@@ -804,7 +804,7 @@ namespace zonetool::t9::converter::t7::image
 		mask = mask ? resolve(mask) : nullptr;
 		const auto* map = detail.map ? resolve(detail.map) : nullptr;
 		const auto key = std::format("{}{}{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(),
-			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (detail.strength != 1.0f ? std::format("over{}", detail.strength) : std::string()) + (alpha_mask ? "m" : "")
+			map ? xhash_name(map->name) : std::format("{}{}{}a", detail.color[0], detail.color[1], detail.color[2]), detail.scale[0], detail.scale[1], detail.softlight) + (detail.color_light ? "c" : "") + (detail.strength != 1.0f ? std::format("over{}", detail.strength) : std::string()) + (detail.lights_map ? "l" : "") + (alpha_mask ? "m" : "")
 			+ (alpha ? std::format("{}levels{}", xhash_name(alpha->name), alpha_scale) : std::string());
 		const auto name = std::format("{}_d{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
@@ -855,15 +855,22 @@ namespace zonetool::t9::converter::t7::image
 				const auto amount = mask_texels ? sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0] : alpha_mask ? base[3] : 1.0f;
 				const auto bright = (layer[0] + layer[1] + layer[2]) / 3.0f > 0.5f;
 				auto* texel = values + (y * width + x) * 4;
+				const auto get_tinted = [&](const int c) { return std::lerp(1.0f, base[c], detail.strength) * (1.0f + amount * (tint[c] - 1.0f)); };
+				const auto is_light = get_tinted(0) + get_tinted(1) + get_tinted(2) > 1.5f;
 				for (auto c = 0; c < 3; c++)
 				{
-					auto value = std::lerp(1.0f, base[c], detail.strength) * (1.0f + amount * (tint[c] - 1.0f));
+					auto value = get_tinted(c);
 					if (detail.color_light) // PS of techset 1d5cd87ad569dfff
 					{
 						const auto twice = 2.0f * base[c];
 						const auto blended = base[0] + base[1] + base[2] > 1.5f ? std::sqrt(layer[c]) * std::max(twice - 1.0f, 0.0f) + 2.0f * layer[c] * (1.0f - base[c])
 							: (layer[c] * (1.0f - twice) + twice) * layer[c];
 						value = std::lerp(base[c], blended, base[3]) * tint[c];
+					}
+					else if (detail.lights_map) // PS of techset 539b26694659eaa8
+					{
+						const auto twice = 2.0f * value;
+						value = is_light ? std::sqrt(layer[c]) * std::max(twice - 1.0f, 0.0f) + 2.0f * layer[c] * (1.0f - value) : (layer[c] * (1.0f - twice) + twice) * layer[c];
 					}
 					else if (!detail.softlight)
 					{
@@ -887,10 +894,11 @@ namespace zonetool::t9::converter::t7::image
 		return write_baked(name, baked, semantic, converted, alpha, alpha_scale);
 	}
 
-	std::optional<std::string> dump_normal(const GfxImage* asset, const float roughening, const zonetool::t7::GfxImageSemantic semantic)
+	std::optional<std::string> dump_normal(const GfxImage* asset, const float roughening, const zonetool::t7::GfxImageSemantic semantic, const GfxImage* mask)
 	{
 		asset = resolve(asset);
-		const auto name = std::format("{}_r{:02x}", xhash_name(asset->name), encode_unorm(roughening));
+		mask = mask ? resolve(mask) : nullptr;
+		const auto name = std::format("{}_r{:02x}", xhash_name(asset->name), encode_unorm(roughening)) + (mask ? std::format("_m{:08x}", hash_name(xhash_name(mask->name))) : std::string());
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
 			return known->second ? std::optional(name) : std::nullopt;
@@ -920,6 +928,18 @@ namespace zonetool::t9::converter::t7::image
 		for (auto i = 2ull; i < surface.width * surface.height * 4; i += 4)
 		{
 			values[i] = encode_unorm(values[i] / 255.0f * roughening);
+		}
+
+		const auto* mask_texels = mask ? decode_rgba8(mask) : nullptr;
+		for (auto i = std::size_t{}; mask_texels && i < surface.width * surface.height; i++) // PS of techset 51c3f034b2e9c493
+		{
+			const auto u = (static_cast<float>(i % surface.width) + 0.5f) / static_cast<float>(surface.width);
+			const auto v = (static_cast<float>(i / surface.width) + 0.5f) / static_cast<float>(surface.height);
+			const auto amount = sample_wrap(*mask_texels->GetImage(0, 0, 0), u, v)[0];
+			auto* texel = values + i * 4;
+			texel[0] = encode_unorm(std::lerp(0.502f, texel[0] / 255.0f, amount));
+			texel[1] = encode_unorm(std::lerp(0.502f, texel[1] / 255.0f, amount));
+			texel[2] = encode_unorm(texel[2] / 255.0f * std::sqrt(amount));
 		}
 
 		return write_baked(name, baked, semantic, converted);
@@ -959,6 +979,51 @@ namespace zonetool::t9::converter::t7::image
 			for (auto c = 0; c < 4; c++)
 			{
 				values[i * 4 + c] = encode_unorm((coarse[c] + fine[c]) * 0.5f);
+			}
+		}
+
+		return write_baked(name, baked, semantic, converted);
+	}
+
+	std::optional<std::string> dump_turned(const GfxImage* asset, const unsigned int quarters, const zonetool::t7::GfxImageSemantic semantic)
+	{
+		asset = resolve(asset);
+		const auto name = std::format("{}_q{}", xhash_name(asset->name), quarters);
+		if (const auto known = converted_images.find(name); known != converted_images.end())
+		{
+			return known->second ? std::optional(name) : std::nullopt;
+		}
+
+		auto& converted = converted_images[name];
+		const auto* texels = decode_rgba8(asset);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& surface = *texels->GetImage(0, 0, 0);
+		const auto width = quarters % 2 ? surface.height : surface.width;
+		const auto height = quarters % 2 ? surface.width : surface.height;
+		DirectX::ScratchImage baked;
+		if (FAILED(baked.Initialize2D(DXGI_FORMAT_R8G8B8A8_UNORM, width, height, 1, 1)))
+		{
+			return {};
+		}
+
+		auto* values = baked.GetPixels();
+		for (auto i = std::size_t{}; i < width * height; i++)
+		{
+			auto u = (static_cast<float>(i % width) + 0.5f) / static_cast<float>(width);
+			auto v = (static_cast<float>(i / width) + 0.5f) / static_cast<float>(height);
+			for (auto turn = 0u; turn < quarters; turn++)
+			{
+				u = std::exchange(v, 1.0f - u);
+			}
+
+			const auto texel = sample_wrap(surface, u, v);
+			for (auto c = 0; c < 4; c++)
+			{
+				values[i * 4 + c] = encode_unorm(texel[c]);
 			}
 		}
 
@@ -1395,6 +1460,12 @@ namespace zonetool::t9::converter::t7::image
 		return texels ? std::optional(sample_wrap(*texels->GetImage(0, 0, 0), u, v)) : std::nullopt;
 	}
 
+	bool is_empty(const GfxImage* asset)
+	{
+		const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(asset->name)));
+		return loaded && !loaded->width;
+	}
+
 	std::optional<float> get_average_value(const GfxImage* asset)
 	{
 		const auto* texels = decode_rgba8(resolve(asset));
@@ -1779,7 +1850,7 @@ namespace zonetool::t9::converter::t7::image
 			});
 		};
 
-		if (!mix->width && !mix1) // T9 binds nothing, the shader reads 0
+		if (!mix->width && !mix1)
 		{
 			const auto amount = static_cast<float>(get_table(levels)[0]) / 255.0f;
 			return dump_flat_color({amount, amount, amount}, 1.0f);

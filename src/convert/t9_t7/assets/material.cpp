@@ -174,7 +174,7 @@ namespace zonetool::t9::converter::t7::material
 			return kind != "mcs/" && donors.contains(name) ? name : std::string(kind) + "glass" + get_techset_hash(kind);
 		}
 
-		const MaterialTextureDef* find_emissive_texture(const Material* asset) // TODO: scrolling and flipbook screens stand still
+		const MaterialTextureDef* find_emissive_texture(const Material* asset)
 		{
 			for (const auto slot : {TEXTURE_SLOT_EMISSIVE_MAP, TEXTURE_SLOT_EMISSIVE_MAP1, TEXTURE_SLOT_EMISSIVE_MAP0})
 			{
@@ -1137,6 +1137,12 @@ namespace zonetool::t9::converter::t7::material
 			return !has_swapped_color_and_normal(asset) && get_layer_count(asset) == 2 && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
 		}
 
+		bool is_solid_tile(const Material* asset) // white thickness map, no light comes through (PS of techset 37c86fe23a7b0a6f)
+		{
+			const auto* thickness = find_texture(asset, TEXTURE_SLOT_THICKNESS_MAP);
+			return thickness && (thickness->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x60AF8BB1ABFBF429ull && is_tiled(asset);
+		}
+
 		bool is_backlit_cutout(const Material* asset)
 		{
 			const auto flags = get_techset_flags(asset);
@@ -1186,7 +1192,7 @@ namespace zonetool::t9::converter::t7::material
 			const auto flags = get_techset_flags(asset);
 			const auto wind = has_wind(kind, asset);
 			const auto has_detail = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP) != nullptr;
-			const auto backlit = is_backlit(asset);
+			const auto backlit = is_backlit(asset) && !is_solid_tile(asset);
 			std::vector<std::string> bases;
 			if (is_reveal_mix(asset))
 			{
@@ -1358,6 +1364,14 @@ namespace zonetool::t9::converter::t7::material
 			return donors.contains(std::string(layered_glass_techset));
 		}
 
+		bool has_detail_normal(const Material* asset)
+		{
+			const auto* map = find_texture(asset, TEXTURE_SLOT_DETAIL_MAP);
+			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailScale");
+			const auto is_flat = map && map->image && (map->image->name.value & 0x7FFFFFFFFFFFFFFFull) == 0x0C3C2DCAA1919434ull; // $identitynormalmap
+			return map && map->image && !is_flat && scale && (*scale)[0] != 0.0f;
+		}
+
 		std::string get_glass_techset(const std::string_view kind, const Material* asset)
 		{
 			const auto instance = read_material_instance(asset);
@@ -1377,7 +1391,9 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto has_mirror = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) && find_constant_value<std::array<float, 3>>(asset, instance, "specColorTint");
-			if (const auto mirror = has_mirror ? find_donor_techset(kind, "lit_transparent", asset) : ""; mirror.contains("_advanced"))
+			const auto has_detail = has_detail_normal(asset);
+			const auto has_maps = has_mirror || has_detail || has_occlusion(asset); // that BO3 glass has no slot for
+			if (const auto mirror = has_maps ? find_donor_techset(kind, has_detail ? "lit_detail_transparent" : "lit_transparent", asset) : ""; !mirror.empty() && (mirror.contains("_advanced") || !has_mirror))
 			{
 				return add_patched_techset(mirror, "_glazed", [](const auto program, const auto&) { return shader_patch::glaze(program); });
 			}
@@ -1428,9 +1444,56 @@ namespace zonetool::t9::converter::t7::material
 			return find_donor_techset(kind, "lit_decal_micro_tile_mix_reveal", asset);
 		}
 
+		bool has_moving_glow(const Material* asset)
+		{
+			const auto instance = read_material_instance(asset);
+			const auto differs = [&](const std::string_view name, const float neutral)
+			{
+				const auto value = find_constant_value<std::array<float, 2>>(asset, instance, name);
+				const auto is_unread = value && neutral != 0.0f && (*value)[0] == 0.0f && (*value)[1] == 0.0f;
+				return value && !is_unread && ((*value)[0] != neutral || (*value)[1] != neutral);
+			};
+			const auto flips = find_constant_value<float>(asset, instance, "uvMotionToggle1").value_or(0.0f) > 0.5f
+				&& find_constant_value<float>(asset, instance, "rowCount").value_or(1.0f) * find_constant_value<float>(asset, instance, "columnCount").value_or(1.0f) > 1.0f;
+			return flips || differs("flickerRange", 1.0f) || differs("scrollUVs", 0.0f) || differs("rotateUVs", 0.0f) || differs("scaleUVs", 1.0f) || differs("offsetUVs", 0.0f) || differs("zoomUVs", 1.0f);
+		}
+
+		std::string find_glow_techset(const std::string_view kind, const std::string& surface, const Material* asset) // the scroll techsets have the uv motion, the flicker and the layers of T9
+		{
+			const std::string base = "lit_emissive";
+			const auto still = find_donor_techset(kind, base + surface, asset);
+			const auto layer_count = find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP1) ? 1 + (find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP0) != nullptr) + (find_texture(asset, TEXTURE_SLOT_EMISSIVE_MAP3) != nullptr) : 1;
+			if (still.empty() || (layer_count == 1 && !has_moving_glow(asset)))
+			{
+				return still;
+			}
+
+			if (layer_count == 3 && kind == "mc/")
+			{
+				load_donor_zones({"mp_city"});
+			}
+
+			const auto has_specular = find_texture(asset, TEXTURE_SLOT_SPEC_COLOR_MAP) != nullptr;
+			if (layer_count == 1 && kind == "mc/" && !surface.empty() && !has_specular && still.contains("_advanced"))
+			{
+				load_donor_zones({"mp_sector"}); // has the gloss and occlusion maps without the specular map
+			}
+
+			const auto layers = layer_count > 1 ? std::format("_{}layer", layer_count) : "";
+			const auto moving = find_donor_techset(kind, base + "_scroll" + layers + surface, asset);
+			const auto get_maps = [&](const std::string& name, const std::string& start) { return name.substr(start.size()); };
+			const auto same_maps = (moving.contains("_plus") && !has_specular) || (!moving.empty() && get_maps(moving, std::string(kind) + base + "_scroll" + layers + surface) == get_maps(still, std::string(kind) + base + surface));
+			if (!same_maps)
+			{
+				ZONETOOL_WARNING("Material \"%s\": its glow stands still, BO3 has no techset with its maps (%s, %s)", xhash_name(asset->name).data(), still.data(), moving.empty() ? "none" : moving.data());
+			}
+
+			return same_maps ? moving : still;
+		}
+
 		std::string get_emissive_techset(const std::string_view kind, const Material* asset)
 		{
-			auto name = find_donor_techset(kind, "lit_emissive", asset);
+			auto name = find_glow_techset(kind, "", asset);
 			const auto is_cut = (get_techset_flags(asset) & TECHSET_FLAG_ALPHA_TEST) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP);
 			const auto cutout = is_cut && !name.empty() ? find_donor_techset(kind, "lit_alphatest", asset) : "";
 			if (cutout.empty())
@@ -1537,7 +1600,7 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_donor_techset(kind, "lit_emissive_transparent", asset) : std::string{}; !name.empty())
+				if (auto name = has_emissive_map(asset) && find_texture(asset, TEXTURE_SLOT_COLOR_MAP) ? find_glow_techset(kind, "_transparent", asset) : std::string{}; !name.empty())
 				{
 					return name;
 				}
@@ -1746,7 +1809,7 @@ namespace zonetool::t9::converter::t7::material
 			return converted;
 		}
 
-		std::vector<float> convert_foam_movement(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // VS of techset 7ed031da4288588d; TODO: the foam picture is not turned
+		std::vector<float> convert_foam_movement(const Material* asset, const std::optional<material_instance>& instance, const std::string_view name) // VS of techset 7ed031da4288588d; dump_foam turns the picture
 		{
 			const auto scale = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScale", shader_stage::vertex);
 			const auto speed = find_constant_value<std::array<float, 4>>(asset, instance, "foamMaskScrollSpeed", shader_stage::vertex);
@@ -1997,6 +2060,28 @@ namespace zonetool::t9::converter::t7::material
 			}
 		}
 
+		std::vector<float> get_still_glow(const dxil::cbuffer_field& field)
+		{
+			const auto count = field.size / sizeof(float);
+			for (const std::string_view prefix : {"scaleUVs", "zoomUVs", "flickerRange", "flickerPower", "rowCount", "columnCount", "imageTime"})
+			{
+				if (field.name.starts_with(prefix))
+				{
+					return std::vector(count, 1.0f);
+				}
+			}
+
+			for (const std::string_view prefix : {"scrollUVs", "offsetUVs", "zoomRate", "clampU", "clampV", "flickerSeed", "flickerSpeed", "uvMotionToggle", "emissiveTint2", "emissiveTint3"})
+			{
+				if (field.name.starts_with(prefix))
+				{
+					return std::vector(count, 0.0f);
+				}
+			}
+
+			return {};
+		}
+
 		void convert_constants(const Material* asset, const target::Material* donor, const std::string& techset_name, target::Material* converted,
 			const effect_sprite* effect, const std::optional<std::array<float, 2>>& turn, utils::memory::allocator& allocator)
 		{
@@ -2036,11 +2121,17 @@ namespace zonetool::t9::converter::t7::material
 					return std::vector{effect->alpha_dissolve};
 				}
 
-				return effect && effect->hdr_scale && field.name == "hdrScale" ? std::vector{*effect->hdr_scale} : convert_constant(asset, instance, field, layered, donor, stage);
+				if (effect && effect->hdr_scale && field.name == "hdrScale")
+				{
+					return std::vector{*effect->hdr_scale};
+				}
+
+				auto values = convert_constant(asset, instance, field, layered, donor, stage);
+				return values.empty() && techset_name.contains("/lit_emissive_scroll") ? get_still_glow(field) : values;
 			}, allocator);
 		}
 
-		image::mix_levels get_reveal_levels(const Material* asset, const std::optional<material_instance>& instance) // TODO: full vertex alpha, T9 reads it for each vertex
+		image::mix_levels get_reveal_levels(const Material* asset, const std::optional<material_instance>& instance) // full vertex alpha, as on all models that use it
 		{
 			const auto shown = 0.999f;
 			const auto soft_edge = find_constant_value<float>(asset, instance, "alphaRevealSoftEdge").value_or(0.0f);
@@ -2340,7 +2431,8 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto* detail = find_texture(asset, TEXTURE_SLOT_DETAIL_COLOR_MAP);
 			const auto* softlight = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP);
-			if (!detail && !softlight)
+			const auto* base = find_texture(asset, TEXTURE_SLOT_DETAIL_SOFTLIGHT_BASE_MAP);
+			if (!detail && !softlight && !base)
 			{
 				if (const auto light = find_constant_value<std::array<float, 3>>(asset, read_material_instance(asset), "colorTintColorLight"))
 				{
@@ -2352,6 +2444,11 @@ namespace zonetool::t9::converter::t7::material
 			}
 
 			const auto scale = find_constant_value<std::array<float, 2>>(asset, read_material_instance(asset), "detailColorMapScale").value_or(std::array{1.0f, 1.0f});
+			if (!detail && !softlight)
+			{
+				return image::detail_color{base->image, scale, false, {}, false, 1.0f, true};
+			}
+
 			return image::detail_color{detail ? detail->image : softlight->image, scale, !detail, {}};
 		}
 
@@ -2408,6 +2505,14 @@ namespace zonetool::t9::converter::t7::material
 			auto* reference = allocator.allocate<T>();
 			reference->name = allocator.duplicate_string(name);
 			return reference;
+		}
+
+		std::optional<std::string> dump_foam(const Material* asset) // BO3 cannot turn the layers, in quarters the picture can
+		{
+			const auto* foam = find_texture(asset, TEXTURE_SLOT_FOAM_BASE);
+			const auto turn = foam ? find_constant_value<std::array<float, 4>>(asset, read_material_instance(asset), "foamMaskRotate0", shader_stage::vertex) : std::nullopt;
+			const auto quarters = turn ? std::lround(std::atan2((*turn)[1], (*turn)[0]) / (std::numbers::pi_v<float> / 2.0f)) & 3 : 0;
+			return quarters ? image::dump_turned(foam->image, static_cast<unsigned int>(quarters), get_semantic(TEXTURE_SLOT_FOAM_BASE)) : std::nullopt;
 		}
 
 		const Material* resolve(const Material* asset)
@@ -2503,7 +2608,7 @@ namespace zonetool::t9::converter::t7::material
 					baked_slots.insert(alpha->slot);
 				}
 
-				for (const auto slot : {TEXTURE_SLOT_UNDER_COLOR_MAP, TEXTURE_SLOT_DETAIL_COLOR_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP})
+				for (const auto slot : {TEXTURE_SLOT_UNDER_COLOR_MAP, TEXTURE_SLOT_DETAIL_COLOR_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_MAP, TEXTURE_SLOT_DETAIL_SOFTLIGHT_BASE_MAP})
 				{
 					if (const auto* texture = find_texture(asset, slot); texture && texture->image == detail)
 					{
@@ -2686,11 +2791,17 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
-				if (const auto* normal_map = roughening && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
+				const auto* detail_mask = texture.nameHash == TEXTURE_SLOT_DETAIL_MAP && !effect ? find_texture(asset, TEXTURE_SLOT_DETAIL_MASK_MAP) : nullptr;
+				if (const auto* normal_map = (roughening || detail_mask) && (texture.nameHash == TEXTURE_SLOT_NORMAL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP || texture.nameHash == TEXTURE_SLOT_DETAIL_MAP1)
 					? find_tile_texture(asset, texture.nameHash) : nullptr)
 				{
-					if (const auto normal = image::dump_normal(normal_map->image, *roughening, get_semantic(texture.nameHash)))
+					if (const auto normal = image::dump_normal(normal_map->image, roughening.value_or(1.0f), get_semantic(texture.nameHash), detail_mask ? detail_mask->image : nullptr))
 					{
+						if (detail_mask)
+						{
+							baked_slots.insert(TEXTURE_SLOT_DETAIL_MASK_MAP);
+						}
+
 						texture.image = make_reference<target::GfxImage>(*normal, allocator);
 						continue;
 					}
@@ -2736,6 +2847,12 @@ namespace zonetool::t9::converter::t7::material
 					}
 				}
 
+				if (const auto foam = texture.nameHash == TEXTURE_SLOT_FOAM_BASE ? dump_foam(asset) : std::nullopt)
+				{
+					texture.image = make_reference<target::GfxImage>(*foam, allocator);
+					continue;
+				}
+
 				const auto* water_decal = texture.nameHash == TEXTURE_SLOT_COLOR_MAP && get_world_list(asset) == world_list::water ? find_texture(asset, TEXTURE_SLOT_DECAL_MAP) : nullptr;
 				if (const auto tint = water_decal ? find_constant_value<std::array<float, 4>>(asset, read_material_instance(asset), "decalTint") : std::nullopt) // this BO3 slot is read by view angle
 				{
@@ -2749,7 +2866,11 @@ namespace zonetool::t9::converter::t7::material
 					: texture.nameHash == TEXTURE_SLOT_SPEC_COLOR_MAP && has_swapped_color_and_normal(asset) ? nullptr
 					: texture.nameHash == TEXTURE_SLOT_EMISSIVE_MAP ? find_emissive_texture(asset)
 					: find_tile_texture(asset, texture.nameHash);
-				if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
+				if (source_texture && texture.nameHash != TEXTURE_SLOT_NORMAL_MAP && image::is_empty(source_texture->image))
+				{
+					texture.image = make_reference<target::GfxImage>(",$black_reveal", allocator);
+				}
+				else if (source_texture && image::dump(source_texture->image, get_semantic(texture.nameHash)))
 				{
 					texture.image = make_reference<target::GfxImage>(xhash_name(source_texture->image->name), allocator);
 				}
@@ -2769,7 +2890,7 @@ namespace zonetool::t9::converter::t7::material
 				const auto slot = static_cast<std::uint32_t>(asset->textureTable[i].slot);
 				const auto gloss = std::ranges::find(gloss_layers, slot, &gloss_layer::slot);
 				const std::uint32_t converted_slot = gloss != gloss_layers.end() ? gloss->target_slot : slot == TEXTURE_SLOT_MIX_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_MIX_MAP)
-					: slot == TEXTURE_SLOT_EMISSIVE_MAP0 || slot == TEXTURE_SLOT_EMISSIVE_MAP1 ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
+					: slot == TEXTURE_SLOT_EMISSIVE_MAP1 && !donor->first.contains("layer") ? static_cast<std::uint32_t>(TEXTURE_SLOT_EMISSIVE_MAP) : slot;
 				const auto is_grime = slot == TEXTURE_SLOT_BREAK_UP_MAP || (slot == TEXTURE_SLOT_MIX_MAP && is_tiled(asset)); // build_wind logs maps with a grime layer
 				const auto is_tile_map = donor->first.contains("grime_mix") && (slot == TEXTURE_SLOT_DETAIL_MAP || slot == TEXTURE_SLOT_UNDER_COLOR_MAP);
 				const auto is_flat_detail = (is_detail_normal(slot) || slot == TEXTURE_SLOT_DETAIL_NORMAL_MASK) && !has_detail_normals(asset);
@@ -3587,7 +3708,23 @@ namespace zonetool::t9::converter::t7::material
 		return convert(asset, "wc/" + xhash_name(asset->name), get_donor_techset("wc/", asset, get_world_list(asset)));
 	}
 
-	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const bool overlay)
+	namespace
+	{
+		std::optional<float> find_cover(const TerrainLayer& layer, const std::array<float, 3>& average, const std::array<float, 3>& ground, const std::array<float, 3>& brightest) // share of snow or sand over a darker layer
+		{
+			std::array<float, 3> shares{};
+			for (auto c = 0u; c < shares.size(); c++)
+			{
+				const auto own = average[c] * layer.colorTint[c];
+				shares[c] = (ground[c] - own) / std::max(brightest[c] - own, 0.001f);
+			}
+
+			const auto [lowest, highest] = std::ranges::minmax(shares);
+			return lowest > 0.0f && highest < 0.5f && highest - lowest < 0.1f ? std::optional((shares[0] + shares[1] + shares[2]) / 3.0f) : std::nullopt;
+		}
+	}
+
+	std::string dump_terrain(const TerrainLayer& layer, const std::optional<std::array<float, 3>>& ground_color, const std::array<float, 3>& brightest, const bool overlay)
 	{
 		const auto* asset = resolve(layer.material);
 		load_donors();
@@ -3597,14 +3734,23 @@ namespace zonetool::t9::converter::t7::material
 		{
 			auto& tint = terrain_tints[asset];
 			std::ranges::transform(*ground_color, *average, tint.begin(), [](const float ground, const float texture) { return std::min(ground / std::max(texture, 0.001f), 4.0f); });
+			const auto cover = find_cover(layer, {(*average)[0], (*average)[1], (*average)[2]}, *ground_color, brightest);
+			if (cover)
+			{
+				std::ranges::copy(layer.colorTint, tint.begin());
+				ground_blends[asset] = {brightest, 1, {1.0f - *cover}};
+			}
+
 			ZONETOOL_INFO("terrain layer \"%s\": tint %g %g %g, %g %g %g from the ground picture", xhash_name(asset->name).data(), layer.colorTint[0], layer.colorTint[1], layer.colorTint[2],
 				tint[0], tint[1], tint[2]);
+			ZONETOOL_INFO("terrain layer \"%s\": %g of it is covered by %g %g %g", xhash_name(asset->name).data(), cover.value_or(0.0f), brightest[0], brightest[1], brightest[2]);
 		}
 
 		const auto name = "wc/" + xhash_name(asset->name) + (overlay ? "_overlay" : "_terrain");
 		const auto converted = convert(asset, name, overlay ? find_donor_techset("wc/", "lit_decal", asset) : get_opaque_donor_techset("wc/", asset)); // vertex alpha blend
 		terrain_layers.erase(asset);
 		terrain_tints.erase(asset);
+		ground_blends.erase(asset);
 		return converted;
 	}
 

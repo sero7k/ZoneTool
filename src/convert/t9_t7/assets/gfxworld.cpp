@@ -360,13 +360,22 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			const auto& tile = terrain->tiles[0];
 			const auto colors = terrain::read_layer_colors(terrain);
+			std::array<float, 3> brightest{};
+			for (const auto& color : colors)
+			{
+				if (color && (*color)[0] + (*color)[1] + (*color)[2] > brightest[0] + brightest[1] + brightest[2])
+				{
+					brightest = *color;
+				}
+			}
+
 			for (auto i = 0ull; tile.layers && i < tile.layerCount; i++)
 			{
 				auto*& material = materials.emplace_back();
 				if (tile.layers[i].material)
 				{
 					material = allocator.allocate<target::Material>();
-					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], colors[i], overlay));
+					material->info.name = allocator.duplicate_string(material::dump_terrain(tile.layers[i], colors[i], brightest, overlay));
 				}
 			}
 
