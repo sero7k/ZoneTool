@@ -263,10 +263,18 @@ namespace zonetool::t9::converter::t7::destructibles
 				for (const auto& record : get_records(source))
 				{
 					const auto* model = find_model(record);
-					if (model && count < std::size(converted.spawnModels))
+					if (!model || count >= std::size(converted.spawnModels))
 					{
-						converted.spawnModels[count++] = this->make_reference<target::XModel>(dynents::dump_model(model, 1.0f));
+						continue;
 					}
+
+					if (const auto name = dynents::dump_thrown_model(model, source.physPreset); !name.empty())
+					{
+						converted.spawnModels[count++] = this->make_reference<target::XModel>(name);
+						continue;
+					}
+
+					ZONETOOL_WARNING("destructible: part \"%s\" has no physics preset, it does not fly off", xhash_name(model->name).data());
 				}
 			}
 

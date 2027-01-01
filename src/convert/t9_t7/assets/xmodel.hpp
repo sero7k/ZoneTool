@@ -61,6 +61,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::uint32_t wreck_bone = 0;
 		std::vector<attached_model> attachments; // besides those of the model
 		std::vector<attached_model> wreck_attachments;
+		std::string preset;
 	};
 
 	using collision_reader = std::function<void(zonetool::t7::XModel& converted, const XModel* source, utils::memory::allocator& allocator)>;

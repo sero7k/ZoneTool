@@ -21,4 +21,5 @@ namespace zonetool::t9::converter::t7::model_physics
 	zonetool::t7::XSurfaceCollisionTree* make_collision_tree(const float (*positions)[3], const std::uint16_t (*triangles)[3], std::uint32_t first_triangle,
 		std::uint32_t triangle_count, utils::memory::allocator& allocator);
 	std::string dump(const PhysPreset* preset);
+	const PhysPreset* find_preset(const XModel* model);
 }

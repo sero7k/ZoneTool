@@ -1909,6 +1909,12 @@ namespace zonetool::t9::converter::t7::xmodel
 		add_bones(converted->combinedPartBits, bone_count);
 		if (physics)
 		{
+			if (!physics->preset.empty())
+			{
+				converted->physPreset = allocator.allocate<target::PhysPreset>();
+				converted->physPreset->name = allocator.duplicate_string(physics->preset);
+			}
+
 			model_physics::add_collision(*converted, parts, physics->scale, allocator);
 			if (read_collision && !converted->numCollSurfs)
 			{

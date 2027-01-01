@@ -4,6 +4,7 @@
 #include "../look.hpp"
 #include "category_volume.hpp"
 #include "comworld.hpp"
+#include "dynents.hpp"
 #include "fx.hpp"
 #include "lens_flare.hpp"
 #include "light_effects.hpp"
@@ -114,12 +115,39 @@ namespace zonetool::t9::converter::t7::fx
 			}
 		}
 
+		constexpr std::uint32_t physics_flags = target::FX_ELEM_USE_MODEL_PHYSICS | target::FX_ELEM_THROW_MODEL;
+
+		bool throws_models(const FxElemDef& source)
+		{
+			if (source.elemType != FX_ELEM_TYPE_MODEL || !(static_cast<std::uint32_t>(source.flags) & physics_flags) || !source.visualCount)
+			{
+				return false;
+			}
+
+			for (auto i = 0u; i < source.visualCount; i++)
+			{
+				const auto* model = resolve(ASSET_TYPE_XMODEL, source.visualCount == 1 ? source.visuals.instance.model : source.visuals.array ? source.visuals.array[i].visual.model : nullptr);
+				if (model && dynents::dump_thrown_model(model).empty())
+				{
+					return false;
+				}
+			}
+
+			return true;
+		}
+
 		std::uint32_t convert_flags(const FxElemDef& source)
 		{
 			auto flags = static_cast<std::uint32_t>(source.flags) & ~FX_ELEM_SECOND_DISTORTION_SORT;
 			if (source.gravity.base != 0.0f || source.gravity.amplitude != 0.0f)
 			{
 				flags |= target::FX_ELEM_HAS_GRAVITY; // T9 has no bit for it
+			}
+
+			if (source.elemType == FX_ELEM_TYPE_MODEL && (flags & physics_flags) && !throws_models(source))
+			{
+				ZONETOOL_WARNING("effect: %u models have no physics preset, they do not fall", static_cast<std::uint32_t>(source.visualCount));
+				flags &= ~physics_flags;
 			}
 
 			const auto is_sprite = source.visualCount && has_material(source.elemType) && source.elemType != FX_ELEM_TYPE_TRAIL && source.elemType != FX_ELEM_TYPE_CLOUD;
@@ -418,6 +446,12 @@ namespace zonetool::t9::converter::t7::fx
 			case FX_ELEM_TYPE_MODEL:
 			{
 				const auto* model = resolve(ASSET_TYPE_XMODEL, source.model);
+				if (model && throws_models(elem))
+				{
+					visual.model = make_reference<target::XModel>(dynents::dump_thrown_model(model), allocator);
+					return true;
+				}
+
 				if (!model || !xmodel::dump(model))
 				{
 					return false;

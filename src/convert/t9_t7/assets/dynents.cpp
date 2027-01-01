@@ -107,6 +107,13 @@ namespace zonetool::t9::converter::t7::dynents
 		return xmodel::dump_physical(model, name, {scale}) ? name : std::string{};
 	}
 
+	std::string dump_thrown_model(const XModel* model, const PhysPreset* preset)
+	{
+		const auto preset_name = model_physics::dump(preset ? preset : model_physics::find_preset(model));
+		const auto name = std::format("{}_throw_{}", xhash_name(model->name), preset_name);
+		return !preset_name.empty() && xmodel::dump_physical(model, name, {.preset = preset_name}) ? name : std::string{};
+	}
+
 	std::uint32_t count(const ClipMap* clip_map)
 	{
 		return static_cast<std::uint32_t>(std::ranges::count_if(get_entries(clip_map), [](const ClipMapDynModel& entry) { return entry.dynModel != nullptr; })) + free_count;

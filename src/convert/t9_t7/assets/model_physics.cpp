@@ -354,7 +354,7 @@ namespace zonetool::t9::converter::t7::model_physics
 			auto contents = 0u;
 			for (auto i = 0u; i < brushes.size(); i++)
 			{
-				const auto brush_contents = convert_contents(brushes[i].contents);
+				const auto brush_contents = convert_contents(brushes[i].contents | (converted.physPreset ? contents_item_clip : 0u));
 				list->geoms[i].type = 2;
 				list->geoms[i].brush = make_brush(brushes[i], brush_contents, scale, allocator);
 				contents |= brush_contents;
@@ -509,6 +509,12 @@ namespace zonetool::t9::converter::t7::model_physics
 		{
 			converted.boneInfo[i].collmap = 0xFF;
 		}
+	}
+
+	const PhysPreset* find_preset(const XModel* model)
+	{
+		const auto* collision = model ? find_collision(model) : nullptr;
+		return collision ? collision->physPreset : nullptr;
 	}
 
 	std::string dump(const PhysPreset* preset)
