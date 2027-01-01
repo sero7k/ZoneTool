@@ -228,6 +228,11 @@ namespace zonetool::h1::converter::t7::material
 			return world_list::hidden;
 		};
 
+		if (asset->info.sortKey == MTL_SORTKEY_SKY)
+		{
+			return report("the sky box of BO3 takes its place");
+		}
+
 		const auto lies_on_ground = techset::lies_on_ground(asset);
 		const auto is_decal = asset->cameraRegion == CAMERA_REGION_LIT_DECAL || lies_on_ground;
 		const auto is_glass = techset::is_glass(asset);
