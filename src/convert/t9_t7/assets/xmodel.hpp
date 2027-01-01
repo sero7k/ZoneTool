@@ -46,13 +46,6 @@ namespace zonetool::t9::converter::t7::xmodel
 		DirectX::XMFLOAT4 rotation{0.0f, 0.0f, 0.0f, 1.0f};
 	};
 
-	struct model_copy // in the space of the joined model
-	{
-		std::array<float, 3> origin;
-		DirectX::XMFLOAT4 rotation;
-		float scale;
-	};
-
 	struct kept_bone
 	{
 		std::string name;
@@ -98,8 +91,8 @@ namespace zonetool::t9::converter::t7::xmodel
 	bool dump(const XModel* asset);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name);
 	bool dump(const XModel* asset, const std::string& output_name, const std::string& material_name, const XSkeleton* skeleton, const physical_options* physics = nullptr,
-		std::uint32_t siege_parts = 0, const model_pose& pose = {}, bool is_weapon = false, sight_view view = sight_view::hip, std::span<const model_copy> copies = {});
-	bool dump_joined(const XModel* asset, const std::string& output_name, std::span<const model_copy> copies);
+		std::uint32_t siege_parts = 0, const model_pose& pose = {}, bool is_weapon = false, sight_view view = sight_view::hip, std::uint32_t copies = 1, float cull_scale = 1.0f);
+	bool dump_repeated(const XModel* asset, const std::string& output_name, std::uint32_t copies, float cull_scale);
 	const XSkeleton* find_skeleton(const XModel* asset);
 	void check_skeletons(const std::vector<const XModel*>& models);
 	std::uint32_t count_bones(const XSkeleton* skeleton);
