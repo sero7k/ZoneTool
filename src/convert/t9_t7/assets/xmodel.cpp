@@ -1886,7 +1886,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		converted->radius = bounds.radius;
 		converted->boneInfo->radiusSquared = bounds.radius * bounds.radius;
 		std::fill_n(converted->boneInfo, bone_count, *converted->boneInfo);
-		converted->flags = is_weapon ? 0x4600000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock animated props, stock siege models, stock sky models
+		converted->flags = is_weapon ? 0x4600000 : copies > 1 ? 0x14000000 : skeleton ? 0x4000000 : siege_parts ? 0x14200000 : material_name.empty() ? 0x4200000 : 0x200004; // stock weapons, stock posed static models, stock animated props, stock siege models, stock sky models
 		if (!material_name.empty())
 		{
 			ZONETOOL_INFO("XModel \"%s\": %zu lods, radius %g, mins %g %g %g, maxs %g %g %g", name.data(), meshes.size(), bounds.radius, bounds.mins[0],
