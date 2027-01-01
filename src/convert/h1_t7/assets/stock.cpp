@@ -11,9 +11,15 @@ namespace zonetool::h1::converter::t7::stock
 
 		std::vector<std::unique_ptr<target::loaded_zone>> zones;
 		std::unordered_map<std::string, shell> shells;
+		std::set<std::string, std::less<>> loaded;
 
 		void load_zone(const std::string_view name)
 		{
+			if (!loaded.emplace(name).second)
+			{
+				return;
+			}
+
 			auto zone = target::load_zone(get_t7_folder() / "zone" / std::format("{}.ff", name));
 			for (const auto& asset : zone->assets)
 			{
@@ -42,6 +48,27 @@ namespace zonetool::h1::converter::t7::stock
 		}
 	}
 
+	const void* find_asset(const target::XAssetType type, const std::string& name)
+	{
+		for (const auto* zone_name : {"core_common", "core_patch"})
+		{
+			load_zone(zone_name);
+			for (const auto& zone : zones)
+			{
+				const auto found = std::ranges::find_if(zone->assets, [&](const target::loaded_asset& asset)
+				{
+					return asset.type == type && asset.header && target::get_asset_name(type, asset.header) == name;
+				});
+				if (found != zone->assets.end())
+				{
+					return found->header;
+				}
+			}
+		}
+
+		return nullptr;
+	}
+
 	std::optional<shell> find_shell(const std::string& techset_name)
 	{
 		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "mp_common", "mp_aerospace"};
@@ -50,9 +77,14 @@ namespace zonetool::h1::converter::t7::stock
 			const auto found = shells.find(techset_name);
 			return found != shells.end() && found->second.techset && found->second.material;
 		};
-		while (!is_complete() && zones.size() < shell_zones.size())
+		for (const auto* zone : shell_zones)
 		{
-			load_zone(shell_zones[zones.size()]);
+			if (is_complete())
+			{
+				break;
+			}
+
+			load_zone(zone);
 		}
 
 		return is_complete() ? std::optional(shells.at(techset_name)) : std::nullopt;
