@@ -1659,6 +1659,12 @@ namespace zonetool::t9::converter::t7::image
 			});
 		};
 
+		if (!mix->width && !mix1) // T9 binds nothing, the shader reads 0
+		{
+			const auto amount = static_cast<float>(get_table(levels)[0]) / 255.0f;
+			return dump_flat_color({amount, amount, amount}, 1.0f);
+		}
+
 		const auto key = std::format("{}{}{}{}{}{}{}{}{}", levels[0], levels[1], levels[2], levels[3], levels1[0], levels1[1], levels1[2], levels1[3],
 			mix1 ? xhash_name(mix1->name) : std::string());
 		const auto name = std::format("{}_m{:08x}", xhash_name(mix->name), hash_name(key));

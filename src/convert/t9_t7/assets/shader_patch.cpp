@@ -99,7 +99,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 			return instructions;
 		}
 
-		std::optional<token_list> multiply_code(const std::span<const std::uint32_t> tokens, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register)
+		std::optional<token_list> multiply_code(const std::span<const std::uint32_t> tokens, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha)
 		{
 			auto instructions = split(tokens);
 			std::optional<token_list> plain_sample;
@@ -129,7 +129,7 @@ namespace zonetool::t9::converter::t7::shader_patch
 			}
 
 			const auto factor = *read_sample(*plain_sample);
-			factor.target[0] = 0x00100072; // xyz
+			factor.target[0] = with_alpha ? 0x001000F2 : 0x00100072; // xyzw, xyz
 			factor.target[1] = *factor_temp;
 			factor.texture[0] = (factor.texture[0] & ~0xFF0u) | 0xE40;
 			factor.texture[1] = factor_register;
@@ -156,7 +156,11 @@ namespace zonetool::t9::converter::t7::shader_patch
 
 				const auto factor_operand = 0x00100006u | (sample->texture[0] & 0xFF0);
 				result.insert(result.end(), plain_sample->begin(), plain_sample->end());
-				result.insert(result.end(), {make_opcode(opcode_mov, 5), 0x00100082, *factor_temp, 0x00004001, std::bit_cast<std::uint32_t>(1.0f)}); // w
+				if (!with_alpha)
+				{
+					result.insert(result.end(), {make_opcode(opcode_mov, 5), 0x00100082, *factor_temp, 0x00004001, std::bit_cast<std::uint32_t>(1.0f)}); // w
+				}
+
 				result.insert(result.end(), {make_opcode(opcode_mul, 7), sample->target[0], sample->target[1], identity_swizzle, sample->target[1], factor_operand, *factor_temp});
 				multiplied++;
 			}
@@ -1063,9 +1067,9 @@ namespace zonetool::t9::converter::t7::shader_patch
 		}
 	}
 
-	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register)
+	std::optional<std::vector<std::uint8_t>> multiply_textures(const std::span<const std::uint8_t> program, const std::span<const std::uint32_t> color_registers, const std::uint32_t factor_register, const bool with_alpha)
 	{
-		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register); });
+		return patch_program(program, [&](const token_list& tokens) { return multiply_code(tokens, color_registers, factor_register, with_alpha); });
 	}
 
 	std::optional<std::vector<std::uint8_t>> read_gloss(const std::span<const std::uint8_t> program, const std::uint32_t color_register, const std::uint32_t gloss_register, const std::uint32_t range_offset)

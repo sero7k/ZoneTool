@@ -512,9 +512,14 @@ namespace zonetool::t9::converter::t7::material
 			{TEXTURE_SLOT_ROUGHNESS_DETAIL3, "perceptualRoughnessRange3", target_slot_gloss_map_detail3, "glossRange3"},
 		}};
 
+		bool has_reveal_weight(const Material* asset) // without a mix map the reveal map weighs the second layer (PS of techset 51f3d589c5df66b4)
+		{
+			return !find_texture(asset, TEXTURE_SLOT_MIX_MAP) && find_texture(asset, TEXTURE_SLOT_REVEAL_MAP);
+		}
+
 		std::uint32_t get_layer_count(const Material* asset)
 		{
-			if (!find_texture(asset, TEXTURE_SLOT_MIX_MAP) || !find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL2) || !find_texture(asset, TEXTURE_SLOT_DETAIL_MAP2))
+			if ((!find_texture(asset, TEXTURE_SLOT_MIX_MAP) && !has_reveal_weight(asset)) || !find_texture(asset, TEXTURE_SLOT_COLOR_MAP_DETAIL2) || !find_texture(asset, TEXTURE_SLOT_DETAIL_MAP2))
 			{
 				return 1;
 			}
@@ -871,11 +876,11 @@ namespace zonetool::t9::converter::t7::material
 			map_techsets.emplace(name, techset);
 		}
 
-		std::string add_base_color_techset(const std::string& donor_name)
+		std::string add_base_color_techset(const std::string& donor_name, const bool with_alpha = false)
 		{
-			return add_texture_techset(donor_name, "_base", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
+			return add_texture_techset(donor_name, "_base", TEXTURE_SLOT_BASE_COLOR_MAP, TEXTURE_SLOT_COLOR_MAP, [with_alpha](const target::MaterialDrawMethod& method, const auto program, const auto free_register)
 			{
-				return shader_patch::multiply_textures(program, get_layer_registers(method), free_register);
+				return shader_patch::multiply_textures(program, get_layer_registers(method), free_register, with_alpha);
 			});
 		}
 
@@ -1234,9 +1239,10 @@ namespace zonetool::t9::converter::t7::material
 				return {};
 			}
 
-			if (!find_texture(asset, TEXTURE_SLOT_REVEAL_MAP))
+			if (!find_texture(asset, TEXTURE_SLOT_REVEAL_MAP) || has_reveal_weight(asset))
 			{
-				return find_donor_techset(kind, "lit_decal_micro_tile_mix", asset);
+				const auto name = find_donor_techset(kind, "lit_decal_micro_tile_mix", asset);
+				return !name.empty() && has_reveal_weight(asset) && has_base_color(asset) ? add_base_color_techset(name, true) : name;
 			}
 
 			load_donor_zones({"mp_city"});
@@ -1565,6 +1571,12 @@ namespace zonetool::t9::converter::t7::material
 				}
 			}
 
+			if (field.name == "mixScale" && layered && has_reveal_weight(asset))
+			{
+				const auto scale = find_constant_value<std::array<float, 2>>(asset, instance, "revealScale").value_or(std::array{1.0f, 1.0f});
+				return {scale.begin(), scale.end()};
+			}
+
 			if (field.name == "normalTiling" || field.name == "normalScrolling" || field.name == "normalHeights")
 			{
 				if (auto values = convert_flow_constant(asset, instance, field.name); !values.empty())
@@ -1780,6 +1792,17 @@ namespace zonetool::t9::converter::t7::material
 			}, allocator);
 		}
 
+		image::mix_levels get_reveal_levels(const Material* asset, const std::optional<material_instance>& instance) // TODO: full vertex alpha, T9 reads it for each vertex
+		{
+			const auto shown = 0.999f;
+			const auto soft_edge = find_constant_value<float>(asset, instance, "alphaRevealSoftEdge").value_or(0.0f);
+			const auto ramp = std::clamp(find_constant_value<float>(asset, instance, "alphaRevealRamp").value_or(0.0f), 0.0f, 1.0f);
+			const auto low = std::clamp(1.0f - shown - soft_edge * std::pow(shown, ramp), 0.0f, 1.0f);
+			const auto high = std::clamp(1.0f - shown + soft_edge * std::pow(1.0f - shown, ramp), 0.0f, 1.0f);
+			const auto is_inverted = find_constant_value<std::uint32_t>(asset, instance, "invertRevealMap").value_or(0) != 0;
+			return is_inverted ? image::mix_levels{1.0f - high, 1.0f - low, 1.0f, 0.0f} : image::mix_levels{low, high, 0.0f, 1.0f};
+		}
+
 		std::optional<std::string> convert_mask(const Material* asset, const std::uint32_t slot)
 		{
 			for (const auto& layer : gloss_layers)
@@ -1801,6 +1824,11 @@ namespace zonetool::t9::converter::t7::material
 
 			const auto instance = read_material_instance(asset);
 			const image::mix_levels no_levels{0.0f, 1.0f, 0.0f, 1.0f};
+			if (has_reveal_weight(asset))
+			{
+				return image::dump_mix(find_texture(asset, TEXTURE_SLOT_REVEAL_MAP)->image, get_reveal_levels(asset, instance), nullptr, no_levels);
+			}
+
 			const auto* mix = find_texture(asset, TEXTURE_SLOT_MIX_MAP);
 			const auto has_third = get_layer_count(asset) == 3;
 			const auto* mix1 = has_third ? find_texture(asset, TEXTURE_SLOT_MIX_MAP1) : nullptr;
