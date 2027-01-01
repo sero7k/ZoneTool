@@ -1,7 +1,9 @@
 #include <std_include.hpp>
 #include "element.hpp"
 #include "../comworld/light_shape.hpp"
+#include "../geometry.hpp"
 #include "../material.hpp"
+#include "../particle_light.hpp"
 #include "../xmodel.hpp"
 
 namespace zonetool::h1::converter::t7::effects
@@ -262,11 +264,11 @@ namespace zonetool::h1::converter::t7::effects
 			}
 		}
 
-		material::effect_light get_light(const FxElemDef& source, const target::FxElemDef& result) // BO3 has no field for hdrLightingFrac
+		material::effect_light get_light(const element_source& source, const target::FxElemDef& result) // BO3 has no field for hdrLightingFrac
 		{
-			constexpr auto particle_light = 2.7f; // light of MWR's particles to BO3's, 2.0 in the sun to 3.5 in the shade
-			const auto is_lit = source.elemLitType != FX_ELEM_LIT_TYPE_NONE && source.hdrLightingFrac > 0.0f;
-			return {is_lit ? particle_light * source.hdrLightingFrac : 0.0f, result.hdrScale};
+			const auto& elem = *source.elem;
+			const auto is_lit = elem.elemLitType != FX_ELEM_LIT_TYPE_NONE && elem.hdrLightingFrac > 0.0f;
+			return {is_lit ? geometry::scale(particle_light::find(source.effect->name), elem.hdrLightingFrac) : geometry::vec3{}, result.hdrScale};
 		}
 
 		target::Material* convert_material(const Material* source, const material::effect_shape shape, const material::effect_light& light, utils::memory::allocator& allocator)
@@ -313,9 +315,8 @@ namespace zonetool::h1::converter::t7::effects
 			return result.anonymous ? std::optional(result) : std::nullopt;
 		}
 
-		bool set_marks(const FxElemDef& source, target::FxElemDef& result, utils::memory::allocator& allocator)
+		bool set_marks(const FxElemDef& source, target::FxElemDef& result, const material::effect_light& light, utils::memory::allocator& allocator)
 		{
-			const auto light = get_light(source, result);
 			std::vector<target::FxElemMarkVisuals> marks;
 			for (auto i = 0; source.visuals.markArray && i < source.visualCount; i++)
 			{
@@ -342,10 +343,10 @@ namespace zonetool::h1::converter::t7::effects
 			const auto& elem = *source.elem;
 			if (elem.elemType == FX_ELEM_TYPE_DECAL)
 			{
-				return set_marks(elem, result, allocator);
+				return set_marks(elem, result, get_light(source, result), allocator);
 			}
 
-			const auto light = get_light(elem, result);
+			const auto light = get_light(source, result);
 			std::vector<target::FxElemVisuals> visuals;
 			for (const auto& visual : std::span(elem.visualCount > 1 ? elem.visuals.array : &elem.visuals.instance, elem.visualCount))
 			{

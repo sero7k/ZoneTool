@@ -24,7 +24,7 @@ namespace zonetool::h1::converter::t7::material
 
 	struct effect_light // for the color of a particle
 	{
-		float light_scale; // of the light around it
+		std::array<float, 3> ambient; // light around it
 		float glow_scale; // of its own
 	};
 

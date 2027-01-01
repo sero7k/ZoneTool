@@ -147,11 +147,11 @@ namespace zonetool::h1::converter::t7::shader
 			a.max(texel.w(), texel.select("wwww"), asm_::l(0.0f));
 		}
 
-		void write_color(assembler& a, const sprite_look& look, const std::uint32_t scratch, const bool has_light_texture)
+		void write_color(assembler& a, const sprite_look& look, const std::uint32_t scratch)
 		{
 			const auto texel = asm_::r(picture), angle = asm_::r(scratch), light = asm_::r(scratch + 3), work = asm_::r(scratch + 1), color = asm_::r(result);
 			const auto scales = get_constant(0);
-			a.mul(light.xyz(), has_light_texture ? light.xyzx() : asm_::v(1).xyzx(), scales.select("xxxx"));
+			a.mul(light.xyz(), asm_::v(2).xyzx(), get_constant(4).xyzx()); // no sun in MWR, the light of BO3 has it
 			a.mul(work.xyz(), asm_::v(2).xyzx(), asm_::v(5).select("wwww"));
 			a.mad(light.xyz(), work.xyzx(), scales.select("yyyy"), light.xyzx());
 			a.mad(work.xyz(), angle.select("xxxx"), get_constant(2).xyzx(), get_constant(3).xyzx());
@@ -196,25 +196,19 @@ namespace zonetool::h1::converter::t7::shader
 		const auto begin = find_picture_end(code);
 		const auto end = find_exposure(code, begin);
 		const auto facing = find_facing(code, begin);
-		const auto has_light_texture = std::ranges::any_of(code, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_SAMPLE; });
 		const auto scratch = dxbc::add_temps(code, 4);
 		auto depth_read = find_depth_read(code);
 		depth_read.operands[0].indices[0].value.uint32 = scratch + 2;
 		depth_read.operands[1].indices[0].value.uint32 = scratch + 1;
 		auto sprite = dxbc::assemble([&](assembler& a)
 		{
-			if (has_light_texture)
-			{
-				a.mov(asm_::r(scratch + 3).xyz(), asm_::r(1).xyzx()); // light x color of the vertex
-			}
-
 			write_opacity(a, look, scratch, facing);
 		});
 		sprite.push_back(depth_read);
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
 			write_feather(a, scratch, depth_read.operands[0]);
-			write_color(a, look, scratch, has_light_texture);
+			write_color(a, look, scratch);
 		}), std::back_inserter(sprite));
 		dxbc::replace_range(code, begin, end, sprite);
 		dxbc::remove_dead_code(code);

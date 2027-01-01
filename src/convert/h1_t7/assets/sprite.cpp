@@ -97,7 +97,7 @@ namespace zonetool::h1::converter::t7::sprite
 		shader::sprite_constants get_constants(const Material* asset, const material::effect_light& light)
 		{
 			const std::string_view techset = asset->techniqueSet->name;
-			shader::sprite_constants result{light.light_scale, light.glow_scale, 0.0f, 1.0f, 0.0f, 1.0f};
+			shader::sprite_constants result{0.0f, light.glow_scale, 0.0f, 1.0f, 0.0f, 1.0f};
 			if (techset.contains("_zf_"))
 			{
 				result.depth_scale = get_constant(asset, "featherParms", {})[0];
@@ -122,6 +122,8 @@ namespace zonetool::h1::converter::t7::sprite
 				result.color_range[i] = facing[i] - edge[i];
 				result.edge_color[i] = edge[i];
 			}
+
+			std::ranges::copy(light.ambient, result.ambient_light);
 
 			return result;
 		}
@@ -254,7 +256,7 @@ namespace zonetool::h1::converter::t7::sprite
 
 		const std::string prefix = is_trail ? "el/" : "ei/";
 		const std::string hash = is_trail ? "#3236dcd6" : "#2843f95a";
-		const auto name = std::format("{}{}_l{:x}_g{:x}", prefix, asset->name, std::bit_cast<std::uint32_t>(light.light_scale), std::bit_cast<std::uint32_t>(light.glow_scale));
+		const auto name = std::format("{}{}_l{:x}_g{:x}", prefix, asset->name, image::hash_name(std::format("{} {} {}", light.ambient[0], light.ambient[1], light.ambient[2])), std::bit_cast<std::uint32_t>(light.glow_scale));
 		const auto look = get_look(asset);
 		const auto shell = stock::find_shell(std::format("{}effect_lit_emissive_blend{}", prefix, hash));
 		if (!shell)

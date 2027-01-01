@@ -275,6 +275,11 @@ namespace zonetool::h1::converter::t7::sun
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);
 			reflection_probes::build(map.gfx_world, *light, map.name, main.reflectionProbes[0], allocator);
+			if (main.exposureGrid[0].nProbe)
+			{
+				constexpr auto darker_scene = 1.0f / 1.43f; // median of 18 views of mp_shipment, TODO: MWR's law (adjust over the EV of the view) for each cell and direction
+				main.exposureGrid[0].pEprobe[0].value *= darker_scene;
+			}
 		}
 		else
 		{

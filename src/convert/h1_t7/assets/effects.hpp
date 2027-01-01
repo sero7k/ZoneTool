@@ -11,5 +11,5 @@ namespace zonetool::h1::converter::t7::effects
 	};
 
 	std::string dump(const std::string& name); // name of the written effect, empty if nothing of it can be converted
-	std::vector<placed_effect> dump_placed(const std::string& map_name);
+	std::vector<placed_effect> dump_placed(const map_source& map);
 }

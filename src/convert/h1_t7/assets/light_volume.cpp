@@ -287,9 +287,8 @@ namespace zonetool::h1::converter::t7::light_volume
 		}
 	}
 
-	std::optional<volume> read(const GfxWorld* world, const std::span<const geometry::triangle> triangles)
+	std::optional<volume> read_grid(const GfxLightGrid& grid, const std::span<const geometry::triangle> triangles)
 	{
-		const auto& grid = world->lightGrid;
 		const auto& tree = grid.tree[0];
 		if (!tree.nodeCount || !tree.p_nodeTable || !tree.p_leafTable || !grid.paletteBitstream || !grid.paletteEntryAddress)
 		{
@@ -337,9 +336,19 @@ namespace zonetool::h1::converter::t7::light_volume
 
 		const auto buried = clear_buried_cells(result, triangles);
 		const auto empty = fill_empty_cells(result);
-		add_surface_light(result, baked_light::read(world, result.bounds));
 		ZONETOOL_INFO("light grid: %ux%ux%u cells, %zu colors, %zu cells without light or in closed rooms are filled, %zu of them under a floor", result.dims[0], result.dims[1], result.dims[2], palette.size(), empty, buried);
 		return empty < result.cells.size() ? std::optional(std::move(result)) : std::nullopt;
+	}
+
+	std::optional<volume> read(const GfxWorld* world, const std::span<const geometry::triangle> triangles)
+	{
+		auto result = read_grid(world->lightGrid, triangles);
+		if (result)
+		{
+			add_surface_light(*result, baked_light::read(world, result->bounds));
+		}
+
+		return result;
 	}
 
 	axis_light sample(const volume& source, const vec3& position)

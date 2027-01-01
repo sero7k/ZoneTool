@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "effects.hpp"
 #include "effects/element.hpp"
+#include "particle_light.hpp"
 #include "placements.hpp"
 
 namespace zonetool::h1::converter::t7::effects
@@ -116,8 +117,10 @@ namespace zonetool::h1::converter::t7::effects
 		return names[source_name];
 	}
 
-	std::vector<placed_effect> dump_placed(const std::string& map_name)
+	std::vector<placed_effect> dump_placed(const map_source& map)
 	{
+		const auto& map_name = map.name;
+		particle_light::read(map);
 		std::vector<placed_effect> placed;
 		const auto& sources = placements::read(map_name).effects;
 		for (const auto& source : sources)

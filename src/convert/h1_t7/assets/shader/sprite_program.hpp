@@ -13,9 +13,9 @@ namespace zonetool::h1::converter::t7::shader
 		bool dissolves; // the alpha of the vertex eats into the picture
 	};
 
-	struct sprite_constants // rows 0 to 3 of cb0, free in the stock shaders
+	struct sprite_constants // rows 0 to 4 of cb0, free in the stock shaders
 	{
-		float light_scale;
+		float unused;
 		float glow_scale;
 		float depth_scale;
 		float depth_offset;
@@ -25,6 +25,7 @@ namespace zonetool::h1::converter::t7::shader
 		float dissolve_fade;
 		float color_range[4]; // facing color less the edge color
 		float edge_color[4];
+		float ambient_light[4];
 	};
 
 	std::string make_sprite_program(const std::string& stock_program, const sprite_look& look);

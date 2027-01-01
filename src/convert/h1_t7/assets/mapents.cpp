@@ -228,10 +228,10 @@ namespace zonetool::h1::converter::t7::mapents
 			return sounds;
 		}
 
-		std::vector<entity> make_effects(const std::string& map_name)
+		std::vector<entity> make_effects(const map_source& map)
 		{
 			std::vector<entity> result;
-			for (const auto& effect : effects::dump_placed(map_name))
+			for (const auto& effect : effects::dump_placed(map))
 			{
 				result.push_back({{"classname", "fx"}, {"fxdef", effect.name}, {"origin", make_text(effect.origin)}, {"angles", make_text(effect.angles)}, {"fxstate1", "1"},
 					{"fxstate2", "1"}, {"fxstate3", "1"}, {"fxstate4", "1"}, {"primaryLightFraction", "1"}, {"timescale", "1"}});
@@ -390,7 +390,7 @@ namespace zonetool::h1::converter::t7::mapents
 		game_modes::check(entities, map.name);
 		const auto sounds = make_sounds(map.name);
 		entities.insert(entities.end(), sounds.begin(), sounds.end());
-		const auto placed_effects = make_effects(map.name);
+		const auto placed_effects = make_effects(map);
 		entities.insert(entities.end(), placed_effects.begin(), placed_effects.end());
 		const auto ways = convert_ways(source, spawns, map);
 		entities.insert(entities.end(), ways.begin(), ways.end());
