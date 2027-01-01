@@ -183,7 +183,7 @@ namespace zonetool::h1::converter::t7::techset
 				{
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(0.0f, 0.0f, 0.0f, 0.0f));
 				}
-				else if (arg.type == MTL_ARG_CODE_CONST && (arg.u.codeConst.index == CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE || arg.u.codeConst.index == CONST_SRC_CODE_HDR_STAGE_PARMS)) // TODO: r_unlitSurfaceHDRScalar
+				else if (arg.type == MTL_ARG_CODE_CONST && (arg.u.codeConst.index == CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE || arg.u.codeConst.index == CONST_SRC_CODE_HDR_STAGE_PARMS || (arg.u.codeConst.index == CONST_SRC_CODE_ZNEAR && kind == shader::surface_kind::water))) // TODO: r_unlitSurfaceHDRScalar
 				{
 					surface.code_constants.emplace(std::pair(get_buffer(pass, i), arg.dest), dxbc::float_row(1.0f, 1.0f, 1.0f, 1.0f));
 				}
