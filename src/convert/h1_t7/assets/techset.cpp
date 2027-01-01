@@ -70,6 +70,11 @@ namespace zonetool::h1::converter::t7::techset
 				return from == GFXS_BLEND_ONE ? shader::surface_blend::premultiplied : shader::surface_blend::alpha;
 			}
 
+			if (technique == TECHNIQUE_LIT && operation == GFXS_BLENDOP_ADD && from == GFXS_BLEND_ONE && to == GFXS_BLEND_ONE)
+			{
+				return shader::surface_blend::additive; // TODO: specular
+			}
+
 			const auto scales_ground = (from == GFXS_BLEND_ZERO && to == GFXS_BLEND_SRCCOLOR) || (from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_ZERO);
 			if (operation == GFXS_BLENDOP_ADD && scales_ground)
 			{
@@ -87,6 +92,7 @@ namespace zonetool::h1::converter::t7::techset
 			case shader::surface_blend::premultiplied: return "_decal";
 			case shader::surface_blend::alpha: return "_decala";
 			case shader::surface_blend::multiply: return "_decalm";
+			case shader::surface_blend::additive: return "_decalp";
 			default: return "";
 			}
 		}

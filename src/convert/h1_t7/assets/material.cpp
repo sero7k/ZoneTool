@@ -239,7 +239,7 @@ namespace zonetool::h1::converter::t7::material
 		case CAMERA_REGION_LIT_DECAL:
 			return techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? world_list::decal : report("its decal shader is not converted");
 		default:
-			return report("its draw list is not converted yet"); // TODO
+			return report(std::format("its draw list {} is not converted yet, techset {}", static_cast<std::uint32_t>(asset->cameraRegion), asset->techniqueSet->name).data()); // TODO
 		}
 	}
 

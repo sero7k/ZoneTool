@@ -262,6 +262,10 @@ namespace zonetool::h1::converter::t7::shader
 			{
 				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			}
+			else if (is_texcoord && (element.semantic_index == 7 || element.semantic_index == 8)) // baked light of the vertex, each pass sets its own
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
 			else if (is_texcoord && (element.semantic_index == 16 || element.semantic_index == 25)) // fog
 			{
 				a.mov(value.xyzw(), asm_::l(1.0f, 1.0f, 1.0f, 1.0f));
@@ -355,7 +359,7 @@ namespace zonetool::h1::converter::t7::shader
 			a.mad(normal.xy(), dots.select("xyxx"), asm_::l(1.0f / 1.7f, 1.0f / 1.7f, 0.0f, 0.0f), asm_::l(0.5f, 0.5f, 0.0f, 0.0f));
 		}
 
-		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t coverage, const std::uint32_t position) // one chroma for each pixel
+		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t coverage, const std::uint32_t position, const bool is_decal) // one chroma for each pixel
 		{
 			const auto specular = asm_::r(specular_temp), chroma = asm_::r(scratch), pixel = asm_::r(scratch + 1);
 			a.add(chroma.y(), specular.x(), specular.z().neg());
@@ -369,7 +373,7 @@ namespace zonetool::h1::converter::t7::shader
 			a.mul(chroma.w(), asm_::r(coverage).w(), asm_::l(0.5f));
 			a.mov(asm_::o(2).x(), chroma.x());
 			a.mad(asm_::o(2).y(), chroma.y(), asm_::l(0.5f), chroma.w());
-			a.mul(asm_::o(2).zw(), asm_::r(coverage).select("wwww"), asm_::l(0.0f, 0.0f, 1.0f, 1.0f / 3.0f));
+			a.mul(asm_::o(2).zw(), asm_::r(coverage).select("wwww"), asm_::l(0.0f, 0.0f, 1.0f, is_decal ? 1.0f : 1.0f / 3.0f)); // blend share of a decal
 		}
 
 		instruction_list keep_extra_outputs(const instruction_list& stock) // the motion vector
@@ -601,7 +605,7 @@ namespace zonetool::h1::converter::t7::shader
 		auto& instructions = pixel.get_instructions();
 		gbuffer_program result{};
 		instruction_list ground;
-		if (surface.blend != surface_blend::none && surface.blend != surface_blend::multiply)
+		if (surface.blend != surface_blend::none && surface.blend != surface_blend::multiply && surface.blend != surface_blend::additive)
 		{
 			result.ground_slot = find_free_slot(body);
 			ground = take_ground_read(instructions, *result.ground_slot);
@@ -666,8 +670,25 @@ namespace zonetool::h1::converter::t7::shader
 			}
 		});
 
+		std::optional<std::uint32_t> vertex_light;
+		for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
+		{
+			if (element.name == "TEXCOORD" && element.semantic_index == 7 && element.rw_mask && !vertex_program.layer_outputs.contains({"TEXCOORD", 7}))
+			{
+				vertex_light = element.register_;
+			}
+		}
+
 		const auto run = [&](const light_setup& setup, const std::uint32_t output, const std::uint32_t reflection_output)
 		{
+			if (vertex_light)
+			{
+				std::ranges::move(dxbc::assemble([&](assembler& a)
+				{
+					a.mov(asm_::r(input_base + *vertex_light).xyz(), asm_::l(setup.diffuse, setup.diffuse, setup.diffuse, 0.0f));
+				}), std::back_inserter(code));
+			}
+
 			auto pass = run_surface(surface, body, setup, {input_base, first_temp, output, reflection_output});
 			code.insert(code.end(), pass.begin(), pass.end());
 		};
@@ -682,10 +703,11 @@ namespace zonetool::h1::converter::t7::shader
 			a.add(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).xyzx().neg());
 			a.max(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			a.add(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(emission).xyzx().neg());
-			if (surface.blend == surface_blend::multiply)
+			if (surface.blend == surface_blend::multiply || surface.blend == surface_blend::additive)
 			{
-				a.mov(asm_::o(0).xyz(), asm_::r(emission).xyzx());
-				a.mov(asm_::o(0).w(), asm_::l(1.0f));
+				const auto is_additive = surface.blend == surface_blend::additive;
+				a.mov(asm_::o(0).xyz(), asm_::r(is_additive ? albedo : emission).xyzx());
+				a.mov(asm_::o(0).w(), asm_::l(is_additive ? 0.0f : 1.0f)); // keeps the ground
 				for (const auto target : {1u, 2u})
 				{
 					a.mov(asm_::o(target).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
@@ -738,7 +760,7 @@ namespace zonetool::h1::converter::t7::shader
 
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
-			if (surface.blend == surface_blend::multiply)
+			if (surface.blend == surface_blend::multiply || surface.blend == surface_blend::additive)
 			{
 				return;
 			}
@@ -757,7 +779,7 @@ namespace zonetool::h1::converter::t7::shader
 				a.mov(asm_::o(1).w(), asm_::r(albedo).w());
 			}
 
-			write_specular(a, specular, scratch, albedo, 0);
+			write_specular(a, specular, scratch, albedo, 0, surface.blend != surface_blend::none);
 			a.ret();
 		}), std::back_inserter(code));
 

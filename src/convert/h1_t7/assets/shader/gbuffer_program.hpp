@@ -20,6 +20,7 @@ namespace zonetool::h1::converter::t7::shader
 		premultiplied,
 		alpha,
 		multiply,
+		additive,
 	};
 
 	struct surface_program // a lit MWR pixel shader without a primary light
