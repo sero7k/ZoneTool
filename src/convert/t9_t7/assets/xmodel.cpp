@@ -1144,16 +1144,22 @@ namespace zonetool::t9::converter::t7::xmodel
 			return {};
 		}
 
-		std::vector<std::uint32_t> map_bones(const model_part& part, const attached_model& attachment) // a bone follows the bone of the same name
+		std::vector<std::uint32_t> map_bones(const model_part& part, const attached_model& attachment, const std::map<std::uint32_t, std::uint32_t>& attached_bones) // a bone follows the bone of the same name
 		{
 			const auto* skeleton = find_skeleton(attachment.model);
 			const auto fallback = find_bone(part, static_cast<std::uint32_t>(attachment.tag)).value_or(part.bone_map.empty() ? 0 : part.bone_map.front());
 			std::vector map(std::max(1u, count_bones(skeleton)), fallback);
-			for (auto i = 0u; !attachment.tag && i < count_bones(skeleton); i++)
+			for (auto i = 0u; i < count_bones(skeleton); i++)
 			{
 				for (std::optional<std::uint32_t> bone = i; bone; bone = get_parent(skeleton, *bone))
 				{
-					if (const auto found = find_bone(part, skeleton->boneNames[*bone]))
+					if (const auto attached = attached_bones.find(skeleton->boneNames[*bone]); attached != attached_bones.end())
+					{
+						map[i] = attached->second;
+						break;
+					}
+
+					if (const auto found = attachment.tag ? std::nullopt : find_bone(part, skeleton->boneNames[*bone]))
 					{
 						map[i] = *found;
 						break;
@@ -1177,7 +1183,7 @@ namespace zonetool::t9::converter::t7::xmodel
 			return shape;
 		}
 
-		void add_parts(std::vector<model_part>& parts, const model_part& part, const std::vector<attached_model>& extra = {})
+		void add_parts(std::vector<model_part>& parts, const model_part& part, const std::vector<attached_model>& extra = {}, const std::map<std::uint32_t, std::uint32_t>& attached_bones = {})
 		{
 			std::vector<attached_model> attachments;
 			for (const auto& list : {find_attachments(part.model), extra})
@@ -1196,19 +1202,19 @@ namespace zonetool::t9::converter::t7::xmodel
 			for (const auto& attachment : attachments)
 			{
 				const auto rotation = DirectX::XMLoadFloat4(&part.rotation);
-				model_part child{attachment.model, map_bones(part, attachment)};
+				model_part child{attachment.model, map_bones(part, attachment, attached_bones)};
 				DirectX::XMStoreFloat4(&child.rotation, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(&attachment.rotation), rotation));
 				DirectX::XMFLOAT3 offset{attachment.origin[0], attachment.origin[1], attachment.origin[2]};
 				DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMLoadFloat3(&offset), rotation));
 				child.origin = {part.origin[0] + offset.x, part.origin[1] + offset.y, part.origin[2] + offset.z};
-				add_parts(parts, child);
+				add_parts(parts, child, {}, attached_bones);
 			}
 		}
 
 		std::vector<model_part> find_parts(const XModel* model, const physical_options& options)
 		{
 			std::vector<model_part> parts;
-			add_parts(parts, {model, options.bone_map}, options.attachments);
+			add_parts(parts, {model, options.bone_map}, options.attachments, options.attached_bones);
 			if (options.wreck)
 			{
 				add_parts(parts, {options.wreck, std::vector(std::max(1u, count_bones(find_skeleton(options.wreck))), options.wreck_bone)}, options.wreck_attachments);
@@ -1216,6 +1222,11 @@ namespace zonetool::t9::converter::t7::xmodel
 
 			return parts;
 		}
+	}
+
+	std::vector<model_part> find_parts(const XModel* model)
+	{
+		return find_parts(model, {});
 	}
 
 	std::uint32_t pack_unit(const std::array<float, 3>& v)

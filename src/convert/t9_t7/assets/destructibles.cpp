@@ -110,7 +110,7 @@ namespace zonetool::t9::converter::t7::destructibles
 		class bone_table
 		{
 		public:
-			bone_table(const XSkeleton* skeleton, const DestructibleDef& definition) : skeleton_(skeleton), base_(definition.pieces[0].stages[0].names[0])
+			bone_table(const XModel* model, const DestructibleDef& definition) : skeleton_(xmodel::find_skeleton(model)), parts_(xmodel::find_parts(model)), base_(definition.pieces[0].stages[0].names[0])
 			{
 				this->add(this->base_, true);
 				for (const auto& piece : std::span(definition.pieces, definition.pieceCount))
@@ -156,8 +156,39 @@ namespace zonetool::t9::converter::t7::destructibles
 			}
 
 			std::vector<xmodel::kept_bone> bones;
+			std::map<std::uint32_t, std::uint32_t> attached_bones;
 
 		private:
+			void add_attached(const scr_string_t name) // damaged pieces can be a model of their own
+			{
+				for (const auto& part : this->parts_ | std::views::drop(1))
+				{
+					const auto* skeleton = xmodel::find_skeleton(part.model);
+					const std::span names(skeleton ? skeleton->boneNames : nullptr, skeleton && skeleton->boneNames && skeleton->baseMat ? xmodel::count_bones(skeleton) : 0u);
+					const auto found = std::ranges::find(names, static_cast<std::uint32_t>(name));
+					if (found == names.end())
+					{
+						continue;
+					}
+
+					auto& rest = this->rests_.emplace_back(reinterpret_cast<const DObjAnimMat&>(skeleton->baseMat[found - names.begin()]));
+					const auto rotation = DirectX::XMLoadFloat4(&part.rotation);
+					DirectX::XMFLOAT3 offset{};
+					DirectX::XMStoreFloat3(&offset, DirectX::XMVector3Rotate(DirectX::XMVectorSet(rest.trans[0], rest.trans[1], rest.trans[2], 0.0f), rotation));
+					rest.trans[0] = part.origin[0] + offset.x;
+					rest.trans[1] = part.origin[1] + offset.y;
+					rest.trans[2] = part.origin[2] + offset.z;
+					auto* quat = reinterpret_cast<DirectX::XMFLOAT4*>(rest.quat);
+					DirectX::XMStoreFloat4(quat, DirectX::XMQuaternionMultiply(DirectX::XMLoadFloat4(quat), rotation));
+
+					const auto index = static_cast<std::uint32_t>(this->bones.size() + 1);
+					this->indexes_.emplace(name, index);
+					this->attached_bones.emplace(static_cast<std::uint32_t>(name), index);
+					this->bones.push_back({xanim::get_bone_name(name), &rest});
+					return;
+				}
+			}
+
 			std::optional<std::uint32_t> get_parent(const std::uint32_t bone) const
 			{
 				return xmodel::get_parent(this->skeleton_, bone);
@@ -169,6 +200,11 @@ namespace zonetool::t9::converter::t7::destructibles
 				const auto found = std::ranges::find(names, static_cast<std::uint32_t>(name));
 				if (!name || found == names.end())
 				{
+					if (name && shown && !this->indexes_.contains(name))
+					{
+						this->add_attached(name);
+					}
+
 					return;
 				}
 
@@ -184,6 +220,8 @@ namespace zonetool::t9::converter::t7::destructibles
 			}
 
 			const XSkeleton* skeleton_;
+			std::vector<xmodel::model_part> parts_;
+			std::deque<DObjAnimMat> rests_;
 			scr_string_t base_;
 			std::uint32_t dead_;
 			std::set<scr_string_t> shown_;
@@ -445,7 +483,7 @@ namespace zonetool::t9::converter::t7::destructibles
 				return nullptr;
 			}
 
-			const bone_table bones(skeleton, *definition);
+			const bone_table bones(model, *definition);
 			if (bones.bones.size() >= 0xFF)
 			{
 				ZONETOOL_WARNING("destructible \"%s\": %zu bones, the model stays static", model_name.data(), bones.bones.size());
@@ -453,7 +491,7 @@ namespace zonetool::t9::converter::t7::destructibles
 			}
 
 			const xmodel::physical_options options{1.0f, bones.bones, bones.make_map(), wreck, bones.get_dead_bone(), plates,
-				painted_wreck ? xmodel::find_attachments(default_wreck) : std::vector<xmodel::attached_model>{}}; // a match, the painted van wreck has no wheels of its own
+				painted_wreck ? xmodel::find_attachments(default_wreck) : std::vector<xmodel::attached_model>{}, {}, bones.attached_bones}; // a match, the painted van wreck has no wheels of its own
 			if (!xmodel::dump_physical(model, model_name, options))
 			{
 				return nullptr;

@@ -62,6 +62,7 @@ namespace zonetool::t9::converter::t7::xmodel
 		std::vector<attached_model> attachments; // besides those of the model
 		std::vector<attached_model> wreck_attachments;
 		std::string preset;
+		std::map<std::uint32_t, std::uint32_t> attached_bones; // T9 names of bones that only an attachment has
 	};
 
 	using collision_reader = std::function<void(zonetool::t7::XModel& converted, const XModel* source, utils::memory::allocator& allocator)>;
@@ -77,6 +78,7 @@ namespace zonetool::t9::converter::t7::xmodel
 	const DObjAnimMat* find_tag(const XModel* model, scr_string_t tag);
 	attached_model attach(const XModel* model, scr_string_t tag, const DObjAnimMat* rest, const float* origin, const float* angles);
 	std::vector<attached_model> find_attachments(const XModel* model);
+	std::vector<model_part> find_parts(const XModel* model); // with all attachments
 	bone_turns find_turned_bones(std::span<const XModel* const> models, const std::map<std::string, std::array<float, 3>>& turns);
 	model_pose make_pose(const XModel* model, const bone_turns& turns);
 	bool follows_pose(const XModel* model, const model_pose& pose);
