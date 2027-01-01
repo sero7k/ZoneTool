@@ -170,6 +170,7 @@ namespace zonetool::t9::converter::t7::material
 	std::optional<image::opacity_mask> read_opacity(const Material* source);
 	override_list get_overrides(const GfxWorld* world, std::uint32_t first);
 	const Material* apply_overrides(const Material* source, override_list overrides);
+	const Material* apply_place_tint(const Material* source, const float* origin);
 	std::string dump(const Material* asset);
 	std::string dump_siege(const Material* asset);
 	std::string dump_world(const Material* asset);

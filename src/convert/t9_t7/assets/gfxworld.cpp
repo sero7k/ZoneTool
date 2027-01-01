@@ -919,7 +919,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 		const XModel* find_instance_model(const GfxWorld* world, const zonetool::t9::static_model_instance& instance)
 		{
 			const auto* model = static_cast<const XModel*>(db_find_asset(ASSET_TYPE_XMODEL, xhash_name(instance.model)));
-			return xmodel::apply_overrides(model, material::get_overrides(world, instance.material_override));
+			return xmodel::apply_place_tint(xmodel::apply_overrides(model, material::get_overrides(world, instance.material_override)), instance.placement.origin);
 		}
 
 		bool is_grouped(const GfxWorld* world, const zonetool::t9::static_model_instance& instance)

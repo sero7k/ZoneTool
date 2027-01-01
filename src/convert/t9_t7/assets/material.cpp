@@ -397,9 +397,11 @@ namespace zonetool::t9::converter::t7::material
 				auto tint = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "diffuseConsts.colorTint");
 				const auto start = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorStart");
 				const auto end = read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorEnd");
-				if (start && end) // TODO: T9 mixes the two by a world space mask, this is the middle
+				if (start && end)
 				{
-					tint = std::array{std::midpoint((*start)[0], (*end)[0]), std::midpoint((*start)[1], (*end)[1]), std::midpoint((*start)[2], (*end)[2])};
+					const auto* mask = find_instance_image(*instance, "terrainConsts.wldSpaceTintTransitionMask");
+					const auto weight = mask ? image::get_average_value(mask).value_or(0.5f) : 0.0f;
+					tint = std::array{std::lerp((*start)[0], (*end)[0], weight), std::lerp((*start)[1], (*end)[1], weight), std::lerp((*start)[2], (*end)[2], weight)};
 				}
 
 				if (!tint || is_unit_tint(*tint))
@@ -3298,6 +3300,37 @@ namespace zonetool::t9::converter::t7::material
 		}
 
 		return &material;
+	}
+
+	const Material* apply_place_tint(const Material* source, const float* origin) // read at the origin of the model (VS of techset 35b13a846d70e447)
+	{
+		const auto* asset = source ? resolve(source) : nullptr;
+		const auto instance = asset ? read_material_instance(asset) : std::nullopt;
+		const auto start = instance ? read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorStart") : std::nullopt;
+		const auto end = instance ? read_constant<std::array<float, 3>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintColorEnd") : std::nullopt;
+		const auto scale = instance ? read_constant<std::array<float, 2>>(instance->data, &instance->layout, "terrainConsts.wldSpaceTintUVScale") : std::nullopt;
+		const auto* mask = start && end && scale && *start != *end ? find_instance_image(*instance, "terrainConsts.wldSpaceTintTransitionMask") : nullptr;
+		const auto weight = mask ? image::read_color(mask, origin[0] * (*scale)[0], origin[1] * (*scale)[1]) : std::nullopt;
+		if (!weight)
+		{
+			return source;
+		}
+
+		constexpr auto steps = 4.0f; // five colours, each is a material
+		const auto level = std::round((*weight)[0] * steps) / steps;
+		std::array<GfxWorldMaterialOverride, 2> tints{};
+		const std::array<const char*, 2> names{"wldSpaceTintColorStart", "wldSpaceTintColorEnd"};
+		for (auto i = 0u; i < tints.size(); i++)
+		{
+			tints[i].material = asset->overrideKey;
+			tints[i].constant = hash_constant(names[i]);
+			for (auto c = 0u; c < 3; c++)
+			{
+				tints[i].value[c] = std::lerp((*start)[c], (*end)[c], level);
+			}
+		}
+
+		return apply_overrides(source, tints);
 	}
 
 	bool is_sea(const Material* source)
