@@ -1,0 +1,525 @@
+#include <std_include.hpp>
+#include "gbuffer_program.hpp"
+
+namespace zonetool::h1::converter::t7::shader
+{
+	namespace
+	{
+		using alys::shader::assembler;
+		using alys::shader::shader_object;
+		using dxbc::instruction_list;
+		using dxbc::instruction_t;
+		using dxbc::operand_t;
+
+		struct light_setup
+		{
+			float diffuse;
+			float probe;
+			bool is_flat; // no normal maps
+			bool has_discard;
+		};
+
+		struct pass_registers
+		{
+			std::uint32_t inputs;
+			std::uint32_t temps;
+			std::uint32_t output;
+			std::uint32_t reflection; // direction, mip of the probe
+		};
+
+		std::uint32_t& get_index(operand_t& operand)
+		{
+			return operand.indices[0].value.uint32;
+		}
+
+		std::uint32_t get_index(const operand_t& operand)
+		{
+			return operand.indices[0].value.uint32;
+		}
+
+		std::uint32_t count_temps(const instruction_list& instructions)
+		{
+			const auto declaration = std::ranges::find_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_TEMPS; });
+			return declaration == instructions.end() ? 0 : declaration->operands[0].custom.u.value;
+		}
+
+		const operand_t* find_resource(const instruction_t& instruction)
+		{
+			const auto found = std::ranges::find(instruction.operands, D3D10_SB_OPERAND_TYPE_RESOURCE, [](const operand_t& operand) { return static_cast<D3D10_SB_OPERAND_TYPE>(operand.type); });
+			return found == instruction.operands.end() ? nullptr : &*found;
+		}
+
+		void change_operands(operand_t& operand, const std::function<void(operand_t&)>& change)
+		{
+			for (auto& index : operand.indices)
+			{
+				if (index.extra_operand)
+				{
+					index.extra_operand = std::make_shared<operand_t>(*index.extra_operand);
+					change_operands(*index.extra_operand, change);
+				}
+			}
+
+			change(operand);
+		}
+
+		void write_constant_sample(assembler& a, const instruction_t& sample, const std::array<float, 4>& texel)
+		{
+			const auto& names = find_resource(sample)->components.names;
+			auto destination = sample.operands[0];
+			a.mov(destination, asm_::l(texel[names[0]], texel[names[1]], texel[names[2]], texel[names[3]]));
+		}
+
+		std::array<float, 4> get_light(const light_texture type, const light_setup& setup)
+		{
+			switch (type)
+			{
+			case light_texture::lightmap: return {setup.diffuse * 0.5f, setup.diffuse * 0.5f, setup.diffuse * 0.5f, 0.0f};
+			case light_texture::light_grid: return {setup.diffuse, setup.diffuse, setup.diffuse, 1.0f};
+			case light_texture::probe: return {setup.probe, setup.probe, setup.probe, 1.0f};
+			default: return {1.0f, 0.0f, 0.0f, 0.0f};
+			}
+		}
+
+		instruction_list run_surface(const surface_program& surface, const instruction_list& source, const light_setup& setup, const pass_registers& registers)
+		{
+			auto code = source;
+			std::erase_if(code, [&](const instruction_t& instruction)
+			{
+				return dxbc::is_declaration(instruction) || instruction.opcode.type == D3D10_SB_OPCODE_RET
+					|| (!setup.has_discard && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD);
+			});
+
+			dxbc::rewrite(code, [&](assembler& a, const instruction_t& instruction)
+			{
+				const auto* texture = find_resource(instruction);
+				if (!texture || instruction.opcode.type == D3D10_SB_OPCODE_RESINFO)
+				{
+					return false;
+				}
+
+				const auto light = surface.light_textures.find(get_index(*texture));
+				if (light == surface.light_textures.end())
+				{
+					const auto is_hidden = setup.is_flat && surface.normal_textures.contains(get_index(*texture));
+					if (is_hidden)
+					{
+						write_constant_sample(a, instruction, {});
+					}
+
+					return is_hidden;
+				}
+
+				if (light->second == light_texture::probe && instruction.opcode.type == D3D10_SB_OPCODE_SAMPLE_L)
+				{
+					a.mov(asm_::r(registers.reflection - registers.temps).xyz(), instruction.operands[1]);
+					a.mov(asm_::r(registers.reflection - registers.temps).w(), instruction.operands[4]);
+				}
+
+				write_constant_sample(a, instruction, get_light(light->second, setup));
+				return true;
+			});
+
+			for (auto& instruction : code)
+			{
+				for (auto& operand : instruction.operands)
+				{
+					change_operands(operand, [&](operand_t& value)
+					{
+						if (value.type == D3D10_SB_OPERAND_TYPE_TEMP)
+						{
+							get_index(value) += registers.temps;
+						}
+						else if (value.type == D3D10_SB_OPERAND_TYPE_INPUT)
+						{
+							value.type = D3D10_SB_OPERAND_TYPE_TEMP;
+							get_index(value) += registers.inputs;
+						}
+						else if (value.type == D3D10_SB_OPERAND_TYPE_OUTPUT)
+						{
+							value.type = D3D10_SB_OPERAND_TYPE_TEMP;
+							get_index(value) = registers.output;
+						}
+						else if (value.type == D3D10_SB_OPERAND_TYPE_CONSTANT_BUFFER)
+						{
+							if (value.indices[1].extra_operand)
+							{
+								throw std::runtime_error("the surface indexes its constants");
+							}
+
+							if (get_index(value) == surface.material_buffer)
+							{
+								get_index(value) = 0;
+							}
+							else if (const auto row = surface.code_constants.find({get_index(value), value.indices[1].value.uint32}); row != surface.code_constants.end())
+							{
+								const auto names = value.components.names;
+								const auto count = value.components.selection_mode == D3D10_SB_OPERAND_4_COMPONENT_SELECT_1_MODE ? 1u : 4u;
+								const auto& literal = row->second;
+								const auto extensions = value.extensions;
+								value = dxbc::uint_literals(literal[names[0]], literal[names[1 % count]], literal[names[2 % count]], literal[names[3 % count]]);
+								value.extensions = extensions;
+							}
+							else
+							{
+								get_index(value) += 100; // not known, must not stay
+							}
+						}
+					});
+				}
+			}
+
+			return code;
+		}
+
+		struct surface_inputs
+		{
+			std::uint32_t uv;
+			std::uint32_t normal;
+			std::uint32_t tangent;
+			std::uint32_t bitangent;
+			std::uint32_t color;
+		};
+
+		std::uint32_t find_output(shader_object& vertex, const std::string& name, const std::uint32_t index)
+		{
+			for (const auto& element : vertex.get_signatures()[alys::shader::chunk_osgn])
+			{
+				if (element.name == name && element.semantic_index == index)
+				{
+					return element.register_;
+				}
+			}
+
+			throw std::runtime_error(std::format("the vertex shader has no {}{}", name, index));
+		}
+
+		void write_input(assembler& a, const dxbc::signature_element& element, const std::uint32_t to, const surface_inputs& inputs)
+		{
+			const auto value = asm_::r(to);
+			const auto is_texcoord = element.name == "TEXCOORD";
+			if (element.name == "COLOR" && element.semantic_index == 0)
+			{
+				a.mov(value.xyzw(), asm_::v(inputs.color).xyzw());
+			}
+			else if (is_texcoord && element.semantic_index == 0)
+			{
+				a.mov(value.xyzw(), asm_::v(inputs.uv).select("yzyz"));
+			}
+			else if (is_texcoord && element.semantic_index == 1) // models pack their uv in the w of two inputs
+			{
+				a.mov(value.xyz(), asm_::r(inputs.normal).xyzx());
+				a.mov(value.w(), asm_::v(inputs.uv).y());
+			}
+			else if (is_texcoord && element.semantic_index == 2)
+			{
+				a.mov(value.xyzw(), asm_::r(inputs.tangent).xyzw());
+			}
+			else if (is_texcoord && element.semantic_index == 5) // from the eye, straight on
+			{
+				a.mov(value.xyz(), asm_::r(inputs.normal).xyzx().neg());
+				a.mov(value.w(), asm_::v(inputs.uv).z());
+			}
+			else if (is_texcoord && element.semantic_index == 6) // place in the light grid
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+			else if (is_texcoord && (element.semantic_index == 16 || element.semantic_index == 25)) // fog
+			{
+				a.mov(value.xyzw(), asm_::l(1.0f, 1.0f, 1.0f, 1.0f));
+			}
+			else if (is_texcoord && (element.semantic_index == 17 || element.semantic_index == 26))
+			{
+				a.mov(value.xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+			else if (element.rw_mask)
+			{
+				throw std::runtime_error(std::format("no BO3 value for the surface input {}{}", element.name, element.semantic_index));
+			}
+		}
+
+		void write_basis(assembler& a, const surface_inputs& inputs, const std::uint32_t scratch, shader_object& vertex)
+		{
+			const auto normal = asm_::r(inputs.normal), tangent = asm_::r(inputs.tangent), work = asm_::r(scratch);
+			for (const auto& [to, semantic] : {std::pair(normal, 1u), std::pair(tangent, 2u)})
+			{
+				const auto from = asm_::v(find_output(vertex, "TEXCOORD", semantic));
+				a.dp3(work.x(), from.xyzx(), from.xyzx());
+				a.rsq(work.x(), work.x());
+				a.mul(to.xyz(), work.select("xxxx"), from.xyzx());
+			}
+
+			a.mul(work.xyz(), normal.select("zxyz"), tangent.select("yzxy"));
+			a.mad(work.xyz(), normal.select("yzxy"), tangent.select("zxyz"), work.xyzx().neg());
+			a.dp3(work.x(), work.xyzx(), asm_::v(inputs.bitangent).xyzx());
+			a.lt(work.x(), work.x(), asm_::l(0.0f));
+			a.movc(tangent.w(), work.x(), asm_::l(-1.0f), asm_::l(1.0f));
+		}
+
+		void write_normal(assembler& a, const std::uint32_t normal_temp, const std::uint32_t vertex_normal, const std::uint32_t scratch) // as in lit_plus
+		{
+			const auto normal = asm_::r(normal_temp), vertex = asm_::r(vertex_normal);
+			const auto dots = asm_::r(scratch), axis = asm_::r(scratch + 1), best = asm_::r(scratch + 2);
+			a.dp3(dots.x(), vertex.xyzx(), asm_::l(1.0f, 1.0f, 1.0f, 0.0f));
+			a.dp3(dots.y(), vertex.xyzx(), asm_::l(1.0f, -1.0f, -1.0f, 0.0f));
+			a.dp3(dots.z(), vertex.xyzx(), asm_::l(-1.0f, 1.0f, -1.0f, 0.0f));
+			a.dp3(dots.w(), vertex.xyzx(), asm_::l(-1.0f, -1.0f, 1.0f, 0.0f));
+			a.mov(axis.xyzw(), asm_::l(1.0f, 1.0f, 1.0f, 0.0f));
+			a.mov(best.x(), dots.x());
+
+			const auto pick = [&](const char* component, const float x, const float y, const float z, const float index)
+			{
+				a.lt(best.y(), best.x(), dots.select(component));
+				a.movc(axis.xyzw(), best.select("yyyy"), asm_::l(x, y, z, index / 3.0f), axis.xyzw());
+				a.max(best.x(), best.x(), dots.select(component));
+			};
+			pick("y", 1.0f, -1.0f, -1.0f, 1.0f);
+			pick("z", -1.0f, 1.0f, -1.0f, 2.0f);
+			pick("w", -1.0f, -1.0f, 1.0f, 3.0f);
+
+			a.mul(normal.xyz(), normal.xyzx(), axis.xyzx());
+			a.dp3(dots.x(), normal.xyzx(), asm_::l(0.408248f, -0.816497f, 0.408248f, 0.0f));
+			a.dp3(dots.y(), normal.xyzx(), asm_::l(-0.707107f, 0.0f, 0.707107f, 0.0f));
+			a.dp3(dots.z(), normal.xyzx(), asm_::l(0.57735f, 0.57735f, 0.57735f, 0.0f));
+			a.add(dots.z(), asm_::abs(dots.z()), asm_::l(1.0f));
+			a.rsq(dots.z(), dots.z());
+			a.mul(dots.xy(), dots.select("xyxx"), dots.select("zzzz"));
+			a.mad(asm_::o(1).xy(), dots.select("xyxx"), asm_::l(1.0f / 1.7f, 1.0f / 1.7f, 0.0f, 0.0f), asm_::l(0.5f, 0.5f, 0.0f, 0.0f));
+			a.mov(asm_::o(1).w(), axis.w());
+		}
+
+		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t position) // one chroma for each pixel
+		{
+			const auto specular = asm_::r(specular_temp), chroma = asm_::r(scratch), pixel = asm_::r(scratch + 1);
+			a.add(chroma.y(), specular.x(), specular.z().neg());
+			a.mad(pixel.x(), chroma.y(), asm_::l(0.5f), specular.z());
+			a.add(chroma.z(), specular.y(), pixel.x().neg());
+			a.mad(chroma.x(), chroma.z(), asm_::l(0.5f), pixel.x());
+			a.ftou(pixel.xy(), asm_::v(position).select("xyxx"));
+			a.and_(pixel.xy(), pixel.select("xyxx"), dxbc::uint_literals(1, 1, 0, 0));
+			a.ieq(pixel.x(), pixel.y(), pixel.x());
+			a.movc(chroma.y(), pixel.x(), chroma.y(), chroma.z());
+			a.mad(asm_::o(2).xy(), chroma.select("xyxx"), asm_::l(1.0f, 0.5f, 0.0f, 0.0f), asm_::l(0.0f, 0.5f, 0.0f, 0.0f));
+			a.mov(asm_::o(2).zw(), asm_::l(0.0f, 0.0f, 1.0f, 1.0f / 3.0f));
+		}
+
+		instruction_list keep_extra_outputs(const instruction_list& stock) // the motion vector
+		{
+			auto instructions = stock;
+			std::erase_if(instructions, [](const instruction_t& instruction)
+			{
+				return !dxbc::is_declaration(instruction) && !instruction.operands.empty()
+					&& instruction.operands[0].type == D3D10_SB_OPERAND_TYPE_OUTPUT && get_index(instruction.operands[0]) < 3;
+			});
+			std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_RET || instruction.opcode.type == D3D10_SB_OPCODE_DISCARD; });
+			dxbc::remove_dead_code(instructions);
+			return instructions;
+		}
+
+		void declare_input(instruction_list& instructions, dxbc::signature_element& element, const std::uint32_t mask)
+		{
+			element.rw_mask |= mask;
+			const auto found = std::ranges::find_if(instructions, [&](const instruction_t& instruction)
+			{
+				return dxbc::is_input_ps_declaration(instruction) && get_index(instruction.operands[0]) == element.register_;
+			});
+			if (found != instructions.end())
+			{
+				found->operands[0].components.mask |= static_cast<std::uint8_t>(mask);
+				return;
+			}
+
+			dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a)
+			{
+				operand_t input = asm_::v(element.register_).xyzw().mask();
+				input.components.mask = static_cast<std::uint8_t>(mask);
+				if (element.name == "SV_POSITION" || element.name == "SV_Position")
+				{
+					a.dcl_input_ps_siv(input, asm_::custom(asm_::position), asm_::linear_noperspective);
+				}
+				else
+				{
+					a.dcl_input_ps(input, asm_::linear);
+				}
+			}));
+		}
+	}
+
+	vertex_color add_vertex_color(const std::string& program)
+	{
+		auto vertex = shader_object::parse(program);
+		auto& instructions = vertex.get_instructions();
+		auto& outputs = vertex.get_signatures()[alys::shader::chunk_osgn];
+		dxbc::check_single_return(instructions, "the vertex shader");
+
+		auto next = 0u;
+		for (const auto& element : outputs)
+		{
+			next = std::max(next, element.register_ + 1);
+		}
+
+		auto& color = dxbc::find_signature_element(vertex, alys::shader::chunk_isgn, [](const auto& element) { return element.name == "COLOR" && element.semantic_index == 0; }, "COLOR0");
+		color.rw_mask = 15;
+		for (auto& instruction : instructions)
+		{
+			if (dxbc::is_input_declaration(instruction) && get_index(instruction.operands[0]) == color.register_)
+			{
+				instruction.operands[0].components.mask = 15;
+			}
+		}
+
+		const auto input = color.register_;
+		vertex.add_output("TEXCOORD", vertex_color_semantic, "xyzw", next, alys::shader::NONE, alys::shader::format_float, "");
+		dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.dcl_output(asm_::o(next).xyzw()); }));
+		dxbc::insert_prologue(instructions, dxbc::assemble([&](assembler& a) { a.mov(asm_::o(next).xyzw(), asm_::v(input).xyzw()); }));
+		return {vertex.serialize(), next};
+	}
+
+	gbuffer_program make_gbuffer_program(const surface_program& surface, const std::string& stock_program, const vertex_color& vertex_program)
+	{
+		auto source = shader_object::parse(surface.program);
+		auto vertex = shader_object::parse(vertex_program.program);
+		auto pixel = shader_object::parse(stock_program);
+		const auto& body = source.get_instructions();
+		dxbc::check_single_return(body, "the surface shader");
+		dxbc::check_writes_only_o0(source, "the surface shader");
+
+		auto& instructions = pixel.get_instructions();
+		instructions = keep_extra_outputs(instructions);
+
+		auto& signature = pixel.get_signatures()[alys::shader::chunk_isgn];
+		const auto color = vertex_program.output;
+		std::erase_if(signature, [&](const auto& element) { return element.name == "SV_IsFrontFace"; });
+		std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_INPUT_PS_SGV; });
+		pixel.add_input("TEXCOORD", vertex_color_semantic, "xyzw", color, alys::shader::NONE, alys::shader::format_float, "xyzw");
+
+		const auto base = dxbc::add_temps(instructions, 0);
+		surface_inputs inputs{find_output(vertex, "TEXCOORD", 0), base, base + 1, find_output(vertex, "TEXCOORD", 3), color};
+		const auto scratch = base + 2;
+		const auto values = base + 6;
+		const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
+		const auto input_base = values + 6;
+		const auto first_temp = input_base + 32;
+		const auto temp_count = count_temps(body);
+		dxbc::add_temps(instructions, first_temp + temp_count - base);
+
+		auto code = dxbc::assemble([&](assembler& a)
+		{
+			for (const auto value : {albedo, emission, specular, lost, reflection, lost_reflection})
+			{
+				a.mov(asm_::r(value).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			}
+
+			write_basis(a, inputs, scratch, vertex);
+			for (const auto& element : source.get_signatures()[alys::shader::chunk_isgn])
+			{
+				if (element.rw_mask)
+				{
+					write_input(a, element, input_base + element.register_, inputs);
+				}
+			}
+		});
+
+		const auto run = [&](const light_setup& setup, const std::uint32_t output, const std::uint32_t reflection_output)
+		{
+			auto pass = run_surface(surface, body, setup, {input_base, first_temp, output, reflection_output});
+			code.insert(code.end(), pass.begin(), pass.end());
+		};
+		run({0.0f, 0.0f, false, true}, lost, reflection);
+		run({1.0f, 0.0f, true, false}, albedo, lost_reflection);
+		run({0.0f, 0.0f, true, false}, emission, lost_reflection);
+		run({1.0f, 1.0f, true, false}, specular, lost_reflection);
+
+		std::ranges::move(dxbc::assemble([&](assembler& a)
+		{
+			const auto normal = asm_::r(scratch + 3);
+			a.add(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).xyzx().neg());
+			a.max(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			a.add(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(emission).xyzx().neg());
+			a.mov(asm_::o(0).xyz(), asm_::r(albedo).xyzx());
+			a.mov(asm_::o(0).w(), asm_::l(1.0f));
+
+			a.add(normal.xyz(), asm_::r(reflection).xyzx(), asm_::r(inputs.normal).xyzx());
+			a.dp3(normal.w(), normal.xyzx(), normal.xyzx());
+			a.rsq(normal.w(), normal.w());
+			a.mul(normal.xyz(), normal.xyzx(), normal.select("wwww"));
+			write_normal(a, scratch + 3, inputs.normal, scratch);
+
+			a.mad_sat(asm_::r(scratch).x(), asm_::r(reflection).w(), asm_::l(-1.0f / 6.0f), asm_::l(1.0f));
+			a.mad(asm_::o(1).z(), asm_::r(scratch).x(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(0.001466f)); // 2^(16 g) to 2^(17 g)
+			write_specular(a, specular, scratch, 0);
+			a.ret();
+		}), std::back_inserter(code));
+
+		instructions.insert(instructions.end(), code.begin(), code.end());
+		for (const auto& declaration : body)
+		{
+			const auto type = declaration.opcode.type;
+			if (type == D3D10_SB_OPCODE_DCL_RESOURCE || type == D3D10_SB_OPCODE_DCL_SAMPLER || type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER || type == D3D10_SB_OPCODE_CUSTOMDATA)
+			{
+				auto copy = declaration;
+				if (type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER)
+				{
+					if (get_index(copy.operands[0]) != surface.material_buffer)
+					{
+						continue;
+					}
+
+					get_index(copy.operands[0]) = 0;
+					std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER && get_index(instruction.operands[0]) == 0; });
+				}
+
+				instructions.insert(instructions.begin() + 1, copy);
+			}
+		}
+
+		dxbc::remove_dead_code(instructions);
+		dxbc::fold_constants(instructions);
+		for (auto& element : signature)
+		{
+			if (element.name != "SV_IsFrontFace" && element.name != "COLOR")
+			{
+				auto mask = 0u;
+				for (const auto& instruction : instructions)
+				{
+					for (const auto& operand : instruction.operands)
+					{
+						if (!dxbc::is_declaration(instruction) && operand.type == D3D10_SB_OPERAND_TYPE_INPUT && get_index(operand) == element.register_)
+						{
+							mask |= dxbc::get_read_mask(instruction, operand) & element.mask;
+						}
+					}
+				}
+
+				element.rw_mask = 0;
+				if (mask)
+				{
+					declare_input(instructions, element, mask);
+				}
+			}
+		}
+
+		dxbc::remove_unused_declarations(instructions);
+		dxbc::compact_temps(instructions);
+
+		gbuffer_program result{{}, dxbc::collect_usage(instructions)};
+		for (const auto& [buffer, rows] : result.usage.rows)
+		{
+			if (buffer >= 100)
+			{
+				throw std::runtime_error(std::format("the surface reads the code constant cb{}[{}]", buffer - 100, *rows.begin()));
+			}
+		}
+
+		for (const auto& light : surface.light_textures | std::views::keys)
+		{
+			if (result.usage.textures.contains(light))
+			{
+				throw std::runtime_error(std::format("the surface still reads the light texture t{}", light));
+			}
+		}
+
+		result.program = pixel.serialize();
+		return result;
+	}
+}
