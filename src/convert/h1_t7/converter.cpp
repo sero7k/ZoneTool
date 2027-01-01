@@ -115,7 +115,7 @@ namespace zonetool::convert::h1_t7
 		std::vector<std::string> required_zones(const std::string& zone_name)
 		{
 			return {"code_post_gfx_mp", "patch_code_post_gfx_mp", "techsets_common_core_mp", "techsets_common_mp", "common_core_mp", "common_mp",
-				"techsets_" + zone_name, "patch_" + zone_name, zone_name + "_path", zone_name + "_load"};
+				"techsets_" + zone_name, "patch_" + zone_name, "eng_patch_" + zone_name, zone_name + "_path", zone_name + "_load"};
 		}
 	}
 
