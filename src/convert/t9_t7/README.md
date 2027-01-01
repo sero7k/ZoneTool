@@ -119,11 +119,10 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 
 | Value | Option |
 |---|---|
-| Sky picture, 0.35 of its T9 scale | `sky_picture` |
+| Sky picture, 1 of its T9 scale: the T9 sky shader has no other factor | `sky_picture` |
 | Sun color, 1 1 1: the light of the map, turned from BT.2020 to BT.709 | `sun_red`, `sun_green`, `sun_blue` |
 | Sun and lamps, 1.3. The mean ratio of the two diffuse shaders over all views at roughness 0.75. It is 1.1 at 0.5 and 1.5 at 1 | `direct_light` |
 | Haze round the sun, 1 of the light that the sun gives to the air. The converter measures the lit share of the air | `sun_haze` |
-| Easing of highlights, 0.75 and 0.25 | `highlight_knee`, `highlight_range` |
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
 | Light through leaves, 0.6 | `leaf_light` |

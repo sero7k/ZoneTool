@@ -22,8 +22,6 @@ namespace zonetool::t9::converter::t7
 				{"sun_blue", &settings.sun_light[2]},
 				{"direct_light", &settings.direct_light},
 				{"sun_haze", &settings.sun_haze},
-				{"highlight_knee", &settings.highlight_knee},
-				{"highlight_range", &settings.highlight_range},
 				{"mist", &settings.mist},
 				{"mist_light", &settings.mist_light},
 				{"leaf_light", &settings.leaf_light},

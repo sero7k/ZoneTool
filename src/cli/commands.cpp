@@ -34,7 +34,7 @@ namespace zonetool::cli
 			option{"-stock_techsets", "uses stock techsets instead of the source shaders (iw8 -> iw9 -> jup -> t10)"},
 			option{"-no_gpu", "compresses BC6H and BC7 images on CPU (iw7 -> iw8)"},
 			option{"-display_name <name>", "map name shown in game (t9 -> t7)"},
-			option{"-look <name=value,...>", "changes the matched light values: sky_picture, sun_red, sun_green, sun_blue, direct_light, sun_haze, highlight_knee, highlight_range, mist, mist_light (t9 -> t7)"},
+			option{"-look <name=value,...>", "changes the matched light values: sky_picture, sun_red, sun_green, sun_blue, direct_light, sun_haze, mist, mist_light (t9 -> t7)"},
 			option{"-reference_map <zone>", "stock BO3 map with the same layout, fills game mode data that T9 lacks (t9 -> t7)"},
 			option{"-convert_only <type>", "converts only one asset group (e.g. fx for t7 -> iw7)"},
 			option{"-separate_static_models", "leaves out the IW7 static model limits, for a zone that goes on to H1 (t7 -> iw7)"},

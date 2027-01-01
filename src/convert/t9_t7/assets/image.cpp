@@ -2461,11 +2461,10 @@ namespace zonetool::t9::converter::t7::image
 			return table;
 		}
 
-		float ease_highlight(const float light) // the T9 table clips at 1, doors and windows of dark rooms burnt out
+		float ease_highlight(const float light) // PS 0f7911ad5f38918f
 		{
-			const auto knee = get_look().highlight_knee;
-			const auto range = get_look().highlight_range;
-			return light <= knee ? light : knee + (light - knee) / (1.0f + (light - knee) / range);
+			const auto knee = 0.875f;
+			return light <= knee ? light : knee + (1.0f - knee) * (1.0f - std::exp((knee - light) / (1.0f - knee)));
 		}
 
 		rgb sample_table(const std::vector<rgb>& table, const rgb& coordinate)
@@ -2500,25 +2499,11 @@ namespace zonetool::t9::converter::t7::image
 			return result;
 		}
 
-		rgb show_light(const std::vector<rgb>& table, const rgb& light, const float scale)
+		rgb show_light(const std::vector<rgb>& table, const rgb& light)
 		{
 			rgb coordinate{};
-			std::ranges::transform(light, coordinate.begin(), [scale](const float value) { return encode_pq(value * scale / 100.0f); });
+			std::ranges::transform(light, coordinate.begin(), [](const float value) { return encode_pq(ease_highlight(value) / 100.0f); });
 			return sample_table(table, coordinate);
-		}
-
-		float get_neutral_weight(const rgb& light) // scaled as a whole it dips between LUT nodes
-		{
-			const auto [darkest, brightest] = std::ranges::minmax(light);
-			const auto position = std::clamp((darkest / std::max(brightest, 0.000001f) - 0.55f) / 0.2f, 0.0f, 1.0f);
-			return position * position * (3.0f - 2.0f * position);
-		}
-
-		float get_burnt_weight(const rgb& light) // the sun and blasts turn white, signs and flames keep their colour
-		{
-			const auto [darkest, brightest] = std::ranges::minmax(light);
-			const auto position = std::clamp((std::max(darkest, brightest / 8.0f) - 2.0f) / 8.0f, 0.0f, 1.0f);
-			return position * position * (3.0f - 2.0f * position);
 		}
 	}
 
@@ -2682,18 +2667,12 @@ namespace zonetool::t9::converter::t7::image
 				const auto& white = settings.white_balance;
 				auto light = target_to_scene({inputs[x % lut_size], inputs[y], inputs[x / lut_size]});
 				std::ranges::transform(light, white, light.begin(), std::multiplies{});
-				const auto brightest = std::max({light[0], light[1], light[2]});
-				const auto scale = brightest > 0.0f ? ease_highlight(brightest) / brightest : 1.0f;
-				const auto eased = show_light(table, light, scale);
-				const auto neutral = show_light(table, {ease_highlight(light[0]), ease_highlight(light[1]), ease_highlight(light[2])}, 1.0f);
-				const auto burnt = show_light(table, light, 1.0f);
-				const auto neutral_weight = get_neutral_weight(light);
-				const auto weight = get_burnt_weight(light);
+				const auto shown = show_light(table, light);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
 				{
-					const auto signal = std::clamp(std::lerp(std::lerp(eased[c], neutral[c], neutral_weight), burnt[c], weight), 0.0f, 1.0f);
+					const auto signal = std::clamp(shown[c], 0.0f, 1.0f);
 					texel |= static_cast<std::uint32_t>(get_lut_signal(signal) * 1023.0f + 0.5f) << (c * 10);
 				}
 			}
