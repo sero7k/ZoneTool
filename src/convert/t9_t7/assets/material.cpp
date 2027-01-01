@@ -1724,6 +1724,11 @@ namespace zonetool::t9::converter::t7::material
 		std::vector<float> convert_constant(const Material* asset, const std::optional<material_instance>& instance, const dxil::cbuffer_field& field,
 			const bool layered, const target::Material* donor, const shader_stage stage)
 		{
+			if (field.name == "glossRange2" && is_tiled(asset)) // of the grime
+			{
+				return {0.0f, 0.0f};
+			}
+
 			for (const auto& layer : gloss_layers)
 			{
 				if (field.name == layer.target_range)
@@ -1742,11 +1747,6 @@ namespace zonetool::t9::converter::t7::material
 			{
 				const auto height = find_constant_value<float>(asset, instance, field.name).value_or(1.0f);
 				return {height * (1.0f - find_constant_value<float>(asset, instance, "normalHeightMask1").value_or(0.0f))};
-			}
-
-			if (field.name == "glossRange2" && is_tiled(asset)) // of the grime
-			{
-				return {0.0f, 0.0f};
 			}
 
 			if (field.name == "mixScale" && layered && has_reveal_weight(asset))
