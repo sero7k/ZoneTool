@@ -23,7 +23,7 @@ namespace zonetool::h1::converter::t7::techset
 	};
 
 	std::string_view get_prefix(mesh_kind kind);
-	bool multiplies_ground(const Material* material); // a transparent one that only darkens, drawn as a decal
+	bool lies_on_ground(const Material* material); // a transparent one that darkens or covers, drawn as a decal
 	const converted_techset* find(const Material* material, mesh_kind kind); // empty if the shader of MWR cannot be converted
 	void dump(const converted_techset& techset);
 }

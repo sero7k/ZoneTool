@@ -226,8 +226,8 @@ namespace zonetool::h1::converter::t7::material
 			return world_list::hidden;
 		};
 
-		const auto multiplies_ground = techset::multiplies_ground(asset);
-		const auto is_decal = asset->cameraRegion == CAMERA_REGION_LIT_DECAL || multiplies_ground;
+		const auto lies_on_ground = techset::lies_on_ground(asset);
+		const auto is_decal = asset->cameraRegion == CAMERA_REGION_LIT_DECAL || lies_on_ground;
 		if (!asset->techniqueSet || (!asset->techniqueSet->techniques[TECHNIQUE_LIT] && (!is_decal || !asset->techniqueSet->techniques[TECHNIQUE_UNLIT])))
 		{
 			return report("no lit technique"); // TODO: unlit, sky, effect and shadow only surfaces
@@ -240,7 +240,7 @@ namespace zonetool::h1::converter::t7::material
 		case CAMERA_REGION_LIT_DECAL:
 			return techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? world_list::decal : report("its decal shader is not converted");
 		case CAMERA_REGION_LIT_TRANS:
-			return !techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? report("its glass shader is not converted") : multiplies_ground ? world_list::decal : world_list::trans;
+			return !techset::find(asset, is_world(asset) ? mesh_kind::world : mesh_kind::model) ? report("its glass shader is not converted") : lies_on_ground ? world_list::decal : world_list::trans;
 		default:
 			return report(std::format("its draw list {} is not converted yet, techset {}", static_cast<std::uint32_t>(asset->cameraRegion), asset->techniqueSet->name).data()); // TODO
 		}
@@ -248,7 +248,7 @@ namespace zonetool::h1::converter::t7::material
 
 	std::uint8_t get_decal_sort(const Material* asset)
 	{
-		return asset->cameraRegion == CAMERA_REGION_LIT_DECAL || techset::multiplies_ground(asset) ? asset->info.sortKey : 0;
+		return asset->cameraRegion == CAMERA_REGION_LIT_DECAL || techset::lies_on_ground(asset) ? asset->info.sortKey : 0;
 	}
 
 	std::string dump(const Material* asset)

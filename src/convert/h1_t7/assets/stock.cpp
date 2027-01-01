@@ -13,7 +13,7 @@ namespace zonetool::h1::converter::t7::stock
 		std::unordered_map<std::string, shell> shells;
 		std::set<std::string, std::less<>> loaded;
 
-		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace", "mp_nuketown_x"};
+		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace", "mp_nuketown_x", "mp_freerun_01"};
 
 		void load_zone(const std::string_view name)
 		{

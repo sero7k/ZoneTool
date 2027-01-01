@@ -87,7 +87,7 @@ namespace zonetool::h1::converter::t7::techset
 		shader::surface_blend get_glass_blend(const Material* material)
 		{
 			const auto blend = get_blend(material);
-			if (material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::premultiplied && blend != shader::surface_blend::alpha && blend != shader::surface_blend::multiply)
+			if (material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::premultiplied && blend != shader::surface_blend::alpha && !lies_on_ground(material))
 			{
 				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
 			}
@@ -312,7 +312,8 @@ namespace zonetool::h1::converter::t7::techset
 		void convert(stored_techset& stored, const Material* material, const stock::shell& shell, const shader::surface_blend blend, const std::optional<layer_data::layout>& layers, const std::string& name)
 		{
 			const auto* technique = material->techniqueSet->techniques[get_technique(material)];
-			if (!technique || technique->hdr.passCount != 1 || !technique->passArray[0].pixelShader || !technique->passArray[0].pixelShader->prog.loadDef.program)
+			const auto is_followed_by_fog = technique && technique->hdr.passCount == 2 && technique->passArray[1].pixelShader && std::string_view(technique->passArray[1].pixelShader->name).contains("_fog_"); // BO3 adds its own
+			if (!technique || (technique->hdr.passCount != 1 && !is_followed_by_fog) || !technique->passArray[0].pixelShader || !technique->passArray[0].pixelShader->prog.loadDef.program)
 			{
 				throw std::runtime_error("no surface technique of one pass");
 			}
@@ -326,7 +327,12 @@ namespace zonetool::h1::converter::t7::techset
 			result.technique = get_technique(material);
 			result.layers = layers.has_value();
 			stored.techset = *shell.techset;
-			result.is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && blend != shader::surface_blend::multiply;
+			result.is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !lies_on_ground(material);
+			if (result.is_glass && std::string_view(technique->hdr.name).starts_with("vertcol_"))
+			{
+				throw std::runtime_error("glass without light"); // TODO: technique 5
+			}
+
 			stored.techset.name = allocator.duplicate_string(name);
 			for (auto i = 0u; i < std::size(stored.techset.techniques); i++)
 			{
@@ -395,7 +401,7 @@ namespace zonetool::h1::converter::t7::techset
 		return kind == mesh_kind::world ? "wc/" : kind == mesh_kind::skinned ? "mcs/" : "mc/";
 	}
 
-	bool multiplies_ground(const Material* material)
+	bool lies_on_ground(const Material* material)
 	{
 		if (material->cameraRegion != CAMERA_REGION_LIT_TRANS || !material->techniqueSet || !material->techniqueSet->techniques[get_technique(material)])
 		{
@@ -404,7 +410,8 @@ namespace zonetool::h1::converter::t7::techset
 
 		try
 		{
-			return get_blend(material) == shader::surface_blend::multiply;
+			const auto blend = get_blend(material);
+			return blend == shader::surface_blend::multiply || blend == shader::surface_blend::solid;
 		}
 		catch (const std::exception&)
 		{
@@ -420,8 +427,8 @@ namespace zonetool::h1::converter::t7::techset
 		}
 
 		const std::string source = material->techniqueSet->name;
-		const auto is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !multiplies_ground(material);
-		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL || multiplies_ground(material);
+		const auto is_glass = material->cameraRegion == CAMERA_REGION_LIT_TRANS && !lies_on_ground(material);
+		const auto is_decal = material->cameraRegion == CAMERA_REGION_LIT_DECAL || lies_on_ground(material);
 		auto blend = shader::surface_blend::none;
 		if (is_decal || is_glass)
 		{
