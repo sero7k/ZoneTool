@@ -71,7 +71,7 @@ namespace zonetool::h1::converter::t7::world_settings
 	{
 		world.lightingFlags = 4; // stock
 		world.worldSpawnConfig.expEvAuto = 0x180040; // stock
-		world.worldSpawnConfig.numSpotShadowSlices = 2;
+		world.worldSpawnConfig.numSpotShadowSlices = 64; // spot lights with a shadow (sub_141CCC820), as in the worldspawn of stock maps
 		set_default_fog(world);
 		set_sky_colors(world);
 
