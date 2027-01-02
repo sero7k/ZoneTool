@@ -447,7 +447,14 @@ namespace zonetool::h1::converter::t7::effects
 
 		result.effectOnImpact = convert_child(elem.effectOnImpact, allocator);
 		result.effectOnDeath = convert_child(elem.effectOnDeath, allocator);
-		result.effectEmitted = convert_child(elem.effectEmitted, allocator);
+		auto& moving_child = elem.flags & FX_ELEM_EMIT_BOLT ? result.effectAttached : result.effectEmitted; // one effect that stays on the element (0x1403063FC)
+		moving_child = convert_child(elem.effectEmitted, allocator);
+		if (result.effectEmitted.name && result.emitDist.base + result.emitDistVariance.base <= 0.0f)
+		{
+			ZONETOOL_WARNING("effect \"%s\": element %d emits without a distance, its effect \"%s\" is left out", source.effect->name, source.index, result.effectEmitted.name);
+			result.effectEmitted = {}; // endless loop (0x1415079C3)
+		}
+
 		result.libDefIndex = 0xFFFF;
 		result.libVisualIndex = 0xFFFF;
 		return result;
