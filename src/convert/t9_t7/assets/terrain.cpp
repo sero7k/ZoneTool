@@ -137,10 +137,84 @@ namespace zonetool::t9::converter::t7::terrain
 		return layers;
 	}
 
+	void print_weight_pictures(const TerrainGfx* terrain) // which layer of the index picture has the highest weight in each picture
+	{
+		for (auto t = 0u; t < terrain->tileCount; t++)
+		{
+			const auto& tile = terrain->tiles[t];
+			ZONETOOL_INFO("terrain tile %u: %llu layers, %llu pictures, cell %g, %g %g to %g %g", t, tile.layerCount, tile.imageCount, tile.cellSize, tile.mins[0], tile.mins[1], tile.maxs[0], tile.maxs[1]);
+			for (auto i = 0ull; tile.layers && i < tile.layerCount; i++)
+			{
+				std::string words;
+				for (auto at = 0x30u; at < sizeof(TerrainLayer); at += 4)
+				{
+					words += std::format("{:08x} ", *reinterpret_cast<const std::uint32_t*>(reinterpret_cast<const char*>(&tile.layers[i]) + at));
+				}
+
+				ZONETOOL_INFO("terrain tile %u layer %llu from 30: %s", t, i, words.data());
+			}
+
+			const auto indices = load_picture(tile.layerIndices);
+			if (!indices || indices->GetMetadata().format != DXGI_FORMAT_R8_UINT)
+			{
+				continue;
+			}
+
+			const auto& index_surface = *indices->GetImage(0, 0, 0);
+			for (auto i = 0ull; tile.images && i < tile.imageCount; i++)
+			{
+				const auto picture = load_picture(tile.images[i]);
+				if (!picture)
+				{
+					ZONETOOL_INFO("terrain tile %u picture %llu: not loaded", t, i);
+					continue;
+				}
+
+				const auto& source = *picture->GetImage(0, 0, 0);
+				DirectX::ScratchImage texels;
+				const auto result = DirectX::IsCompressed(source.format) ? DirectX::Decompress(source, DXGI_FORMAT_R32G32B32A32_FLOAT, texels)
+					: DirectX::Convert(source, DXGI_FORMAT_R32G32B32A32_FLOAT, DirectX::TEX_FILTER_DEFAULT, DirectX::TEX_THRESHOLD_DEFAULT, texels);
+				ZONETOOL_INFO("terrain tile %u picture %llu \"%s\": %zux%zu format %d, indices %zux%zu", t, i, xhash_name(tile.images[i]->name).data(), source.width, source.height,
+					static_cast<int>(source.format), index_surface.width, index_surface.height);
+				if (FAILED(result))
+				{
+					continue;
+				}
+
+				const auto& surface = *texels.GetImage(0, 0, 0);
+				const auto* values = reinterpret_cast<const float*>(surface.pixels);
+				std::map<std::uint8_t, std::array<double, 5>> sums;
+				for (auto y = 0u; y < index_surface.height; y += 3)
+				{
+					for (auto x = 0u; x < index_surface.width; x += 3)
+					{
+						const auto* texel = values + ((y * surface.height / index_surface.height) * surface.width + x * surface.width / index_surface.width) * 4;
+						auto& sum = sums[index_surface.pixels[y * index_surface.rowPitch + x]];
+						for (auto c = 0; c < 4; c++)
+						{
+							sum[c] += texel[c];
+						}
+
+						sum[4] += 1.0;
+					}
+				}
+
+				std::string line;
+				for (const auto& [layer, sum] : sums)
+				{
+					line += std::format("{}: {:.2f} {:.2f} {:.2f} {:.2f} | ", layer, sum[0] / sum[4], sum[1] / sum[4], sum[2] / sum[4], sum[3] / sum[4]);
+				}
+
+				ZONETOOL_INFO("terrain tile %u picture %llu means per layer: %s", t, i, line.data());
+			}
+		}
+	}
+
 	std::vector<std::optional<std::array<float, 3>>> read_layer_colors(const TerrainGfx* terrain) // of the T9 ground picture: the mean or the most common brightness, whichever is nearer to what the layer draws (roads and models lie on some)
 	{
 		using color_sum = std::array<double, 4>;
 		const auto layers = get_layers(terrain);
+		print_weight_pictures(terrain);
 		std::vector<std::array<color_sum, 42>> histograms(layers.size()); // 40 steps of brightness with a border
 		for (auto t = 0u; t < terrain->tileCount; t++)
 		{

@@ -1776,6 +1776,17 @@ namespace zonetool::t9::converter::t7::mapents
 		std::vector<rope_anchor> anchors;
 		for (const auto& entity : read_entities(entities))
 		{
+			if (find_value(entity, "classname") == "rope")
+			{
+				std::string line;
+				for (const auto& [key, value] : entity)
+				{
+					line += key + "=" + value + " | ";
+				}
+
+				ZONETOOL_INFO("rope: %s", line.data());
+			}
+
 			const auto target = std::string(find_value(entity, "target"));
 			const auto split = target.find("_auto");
 			if (find_value(entity, "classname") != "rope" || find_value(entity, "origin").empty() || split == std::string::npos)
@@ -1832,6 +1843,11 @@ namespace zonetool::t9::converter::t7::mapents
 			add_cable(a, is_crossed ? d : c);
 			add_cable(b, is_crossed ? c : d);
 			i++;
+		}
+
+		for (const auto& cable : cables)
+		{
+			ZONETOOL_INFO("cable: %g %g %g to %g %g %g width %g length %g", cable.start[0], cable.start[1], cable.start[2], cable.end[0], cable.end[1], cable.end[2], cable.width, cable.length_scale);
 		}
 
 		ZONETOOL_INFO("mapents: %zu rope entities, %zu cables", anchors.size(), cables.size());
