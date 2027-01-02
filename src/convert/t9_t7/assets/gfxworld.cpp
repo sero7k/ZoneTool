@@ -2238,6 +2238,14 @@ namespace zonetool::t9::converter::t7::gfxworld
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
 			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
 				source ? source->colorRecords.count : 0, display.grade_table);
+			for (auto i = 0; source && i < 6; i++)
+			{
+				if (const auto* image = source->images1[i])
+				{
+					ZONETOOL_INFO("gfxworld \"%s\": T9 output table %d \"%s\"", world.baseName, i, xhash_name(image->name).data());
+				}
+			}
+
 			if (const auto lut = material::dump_lut(world.baseName, mapents::find_lut_name(entities), display); !lut.empty())
 			{
 				auto* material = allocator.allocate<target::Material>();
