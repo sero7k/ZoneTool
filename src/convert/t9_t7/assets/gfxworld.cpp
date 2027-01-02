@@ -2230,9 +2230,23 @@ namespace zonetool::t9::converter::t7::gfxworld
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
 			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
 				source ? source->colorRecords.count : 0, display.grade_table);
-			display.output = source && source->images1[4] ? source->images1[4]
-				: static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash("$pqhdr_to_bt709_tex3d"))));
-			for (auto i = 0; source && i < 6; i++) // TODO: tables of the light states, all but 4
+			const auto output_record = get_record(5);
+			if (source && source->images1[4]) // 0x7FF6E3F17BF0
+			{
+				display.output = source->images1[4];
+			}
+			else if (source && source->images1[5] && output_record != 0xFFFF)
+			{
+				display.output = source->images1[5];
+				display.output_record = output_record;
+			}
+			else
+			{
+				display.output = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash("$pqhdr_to_bt709_tex3d"))));
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": T9 output record %u, output table \"%s\"", world.baseName, output_record, display.output ? xhash_name(display.output->name).data() : "");
+			for (auto i = 0; source && i < 6; i++) // TODO: tables 0 to 3 behind the stock table
 			{
 				if (const auto* image = source->images1[i])
 				{

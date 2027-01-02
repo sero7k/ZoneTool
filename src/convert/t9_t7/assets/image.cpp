@@ -2490,13 +2490,14 @@ namespace zonetool::t9::converter::t7::image
 			return result;
 		}
 
-		std::vector<rgb> make_output_table(const GfxImage* output) // the last pass of T9 (0x7FF6E3F17BF0)
+		std::vector<rgb> make_output_table(const GfxImage* output, const std::uint16_t record) // the last pass of T9 (0x7FF6E3F17BF0)
 		{
 			std::vector<rgb> table;
 			const auto picture = output ? load_image(resolve(output)) : std::nullopt;
-			const auto is_stock_format = picture && picture->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM && picture->GetMetadata().width == lut_size
-				&& picture->GetMetadata().height == lut_size && picture->GetMetadata().depth == lut_size;
-			if (!is_stock_format)
+			const auto metadata = picture ? picture->GetMetadata() : DirectX::TexMetadata{};
+			const auto is_volume = metadata.width == lut_size && metadata.height == lut_size && metadata.depth == lut_size;
+			const auto is_page = metadata.width == lut_size * lut_size && metadata.height >= (record + 1u) * lut_size && metadata.depth == 1; // 0x7FF6E3F17DB0
+			if (metadata.format != DXGI_FORMAT_R10G10B10A2_UNORM || (!is_volume && !is_page))
 			{
 				ZONETOOL_WARNING("no T9 output table, the picture gets plain sRGB");
 				return table;
@@ -2504,11 +2505,12 @@ namespace zonetool::t9::converter::t7::image
 
 			for (auto z = 0u; z < lut_size; z++)
 			{
-				const auto* slice = picture->GetImage(0, 0, z);
+				const auto* slice = picture->GetImage(0, 0, is_volume ? z : 0);
+				const auto* first = is_volume ? slice->pixels : slice->pixels + record * lut_size * slice->rowPitch + z * lut_size * sizeof(std::uint32_t);
 				for (auto i = 0u; i < lut_size * lut_size; i++)
 				{
 					std::uint32_t texel{};
-					std::memcpy(&texel, slice->pixels + i / lut_size * slice->rowPitch + i % lut_size * sizeof(texel), sizeof(texel));
+					std::memcpy(&texel, first + i / lut_size * slice->rowPitch + i % lut_size * sizeof(texel), sizeof(texel));
 					table.push_back({(texel & 1023) / 1023.0f, (texel >> 10 & 1023) / 1023.0f, (texel >> 20 & 1023) / 1023.0f});
 				}
 			}
@@ -2707,7 +2709,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto table = make_display_table(picture, settings);
-		const auto output = make_output_table(settings.output);
+		const auto output = make_output_table(settings.output, settings.output_record);
 		const auto texel_count = static_cast<std::size_t>(image->width) * image->height;
 		auto* texels = allocator.allocate_array<std::uint32_t>(texel_count);
 		for (auto y = 0u; y < lut_size; y++)
