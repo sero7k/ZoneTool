@@ -1965,6 +1965,12 @@ namespace zonetool::t9::converter::t7::sun
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
 		const auto shadow_tree_tolerance = 0.5f;
 		const auto shadow_tree_fine_limit = std::size_t{32000000}; // words, a root reaches 2^25
+		const auto shadow_normal_offset = 2.0f; // filterBiasSphere of the middle split (0x7FF6E4544100)
+
+		float get_grazing_offset(const float steepness) // BO3 has the same offset along the ray (sub_141C51410), T9 along the normal
+		{
+			return shadow_normal_offset * (std::min(steepness, 10.0f) - 1.0f);
+		}
 
 		std::uint32_t make_constant_word(const float depth)
 		{
@@ -2187,24 +2193,25 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			};
 
-			const auto put_corners = [&]
+			const auto put_corners = [&](const float offset)
 			{
 				for (auto k = 0; k < 3 && !cutout; k++)
 				{
-					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k], 0.0f);
+					put(static_cast<int>(std::floor(px[k])), static_cast<int>(std::floor(py[k])), pz[k] + offset, 0.0f);
 				}
 			};
 
 			const auto area = (px[1] - px[0]) * (py[2] - py[0]) - (px[2] - px[0]) * (py[1] - py[0]);
 			if (std::abs(area) < 1e-8f)
 			{
-				put_corners();
+				put_corners(get_grazing_offset(FLT_MAX));
 				return;
 			}
 
 			const auto slope_x = ((pz[1] - pz[0]) * (py[2] - py[0]) - (pz[2] - pz[0]) * (py[1] - py[0])) / area;
 			const auto slope_y = ((pz[2] - pz[0]) * (px[1] - px[0]) - (pz[1] - pz[0]) * (px[2] - px[0])) / area;
 			const auto bias = std::min((std::abs(slope_x) + std::abs(slope_y)) * 0.5f, tile.sample_size * 4.0f);
+			const auto offset = cutout ? 0.0f : get_grazing_offset(std::hypot(1.0f, slope_x / tile.sample_size, slope_y / tile.sample_size)); // cutouts are moved before
 			const auto x0 = std::max(0, static_cast<int>(std::floor(std::min({px[0], px[1], px[2]}))));
 			const auto x1 = std::min(width - 1, static_cast<int>(std::ceil(std::max({px[0], px[1], px[2]}))));
 			const auto y0 = std::max(0, static_cast<int>(std::floor(std::min({py[0], py[1], py[2]}))));
@@ -2257,13 +2264,13 @@ namespace zonetool::t9::converter::t7::sun
 						}
 					}
 
-					put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2], bias);
+					put(x, y, w0 * pz[0] + w1 * pz[1] + w2 * pz[2] + offset, bias);
 				}
 			}
 
 			if (!covers_sample)
 			{
-				put_corners();
+				put_corners(offset);
 			}
 		}
 
@@ -2588,7 +2595,7 @@ namespace zonetool::t9::converter::t7::sun
 			};
 
 			fingerprint inputs;
-			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance}).add_value(detail).add_value(shadow_tree_fine_limit);
+			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance, shadow_normal_offset}).add_value(detail).add_value(shadow_tree_fine_limit);
 			for (const auto& triangle : triangles)
 			{
 				inputs.add_value(triangle.points).add_value(triangle.cutout);
