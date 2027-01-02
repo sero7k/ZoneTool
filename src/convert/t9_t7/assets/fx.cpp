@@ -6,6 +6,7 @@
 #include "comworld.hpp"
 #include "dynents.hpp"
 #include "fx.hpp"
+#include "image.hpp"
 #include "lens_flare.hpp"
 #include "light_effects.hpp"
 #include "map_rules.hpp"
@@ -528,6 +529,31 @@ namespace zonetool::t9::converter::t7::fx
 			return std::any_of(effect->elemDefs, effect->elemDefs + count, [](const FxElemDef& elem) { return elem.elemType == FX_ELEM_TYPE_KLF; });
 		}
 
+		float get_light_radius(const FxElemDef& elem)
+		{
+			auto radius = 1.0f;
+			for (auto key = 0u; key <= elem.recordCount; key++)
+			{
+				const auto base = channel_float(elem, FX_CHANNEL_LIGHT_RADIUS, false, key);
+				radius = std::max({radius, base, base + channel_float(elem, FX_CHANNEL_LIGHT_RADIUS, true, key)});
+			}
+
+			return radius;
+		}
+
+		std::string get_light_name(const XHash name, const ComPrimaryLight& light) // different lights of T9 effects share one name
+		{
+			return std::format("light_{}_{:08x}", xhash_name(name), image::hash_name({reinterpret_cast<const char*>(&light), offsetof(ComPrimaryLight, image)}));
+		}
+
+		void set_light_color(const FxElemDef& elem, const std::uint32_t key, target::FxElemVisStateSample& sample) // the color of the element, not of the light (0x7FF6E15E3601)
+		{
+			target::FxElemVisualState state{};
+			convert_visual_state(elem, false, key, state);
+			std::copy_n(state.color, 3, sample.base.color);
+			std::copy_n(state.color, 3, sample.amplitude.color);
+		}
+
 		bool convert_light(const FxElemDef& source, target::FxElemDef& elem, utils::memory::allocator& allocator)
 		{
 			const auto* light = source.visualCount <= 1 ? source.visuals.instance.lightDef : nullptr;
@@ -538,11 +564,14 @@ namespace zonetool::t9::converter::t7::fx
 
 			elem.extraFlags &= ~target::FX_ELEM_EXTRA_CLIENT_BRIGHTNESS; // (0x1414AB871)
 			elem.visualCount = 1;
-			elem.visuals.instance.lightDescription = light_effects::dump_description(light->light, std::format("light_{}", xhash_name(light->name)), allocator);
+			auto source_light = light->light;
+			source_light.radius = get_light_radius(source); // (0x7FF6E15D9B0E)
+			elem.visuals.instance.lightDescription = light_effects::dump_description(source_light, get_light_name(light->name, source_light), allocator);
 			elem.extended.lightDescription = elem.visuals.instance.lightDescription;
 			for (auto key = 0u; key <= elem.visStateIntervalCount; key++)
 			{
 				light_effects::set_color(elem.visSamples[key], elem.visuals.instance.lightDescription->light.config._color, channel_float(source, FX_CHANNEL_EMISSIVE, false, key), channel_float(source, FX_CHANNEL_EMISSIVE, true, key));
+				set_light_color(source, key, elem.visSamples[key]);
 				elem.visSamples[key].base.lightRadius = channel_float(source, FX_CHANNEL_LIGHT_RADIUS, false, key);
 				elem.visSamples[key].base.lightAngle = channel_float(source, FX_CHANNEL_LIGHT_ANGLE, false, key);
 			}
