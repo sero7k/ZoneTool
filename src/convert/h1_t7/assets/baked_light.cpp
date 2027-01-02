@@ -116,6 +116,17 @@ namespace zonetool::h1::converter::t7::baked_light
 			}
 		}
 
+		bool is_lit_by(const ComWorld* lamps, const std::uint32_t env_index, const std::uint32_t lamp_index)
+		{
+			if (env_index >= lamps->primaryLightEnvCount)
+			{
+				return false;
+			}
+
+			const auto& env = lamps->primaryLightEnvs[env_index];
+			return env.numIndices == 1 && env.primaryLightIndices[0] == lamp_index;
+		}
+
 		vec3 get_light(const GfxStaticModelVertexLighting& source) // lpo_sm_vl_*
 		{
 			std::array<float, 4> around{}, directed{};
@@ -191,6 +202,69 @@ namespace zonetool::h1::converter::t7::baked_light
 				}
 			}
 		}
+	}
+
+	float get_dark_share(const GfxWorld* world, const ComWorld* lamps, const std::uint32_t lamp_index)
+	{
+		const auto& lamp = lamps->primaryLights[lamp_index];
+		static std::map<std::string, std::optional<lightmap>> shadows;
+		const auto origin = geometry::to_vec3(lamp.origin);
+		geometry::box bounds;
+		bounds.include(geometry::subtract(origin, {lamp.radius, lamp.radius, lamp.radius}));
+		bounds.include(geometry::subtract(origin, {-lamp.radius, -lamp.radius, -lamp.radius}));
+		std::vector<light_sample> samples;
+		for (const auto& surface : std::span(world->dpvs.surfaces, world->surfaceCount))
+		{
+			const auto index = static_cast<std::uint32_t>(surface.laf.fields.lightmapIndex);
+			const auto* picture = is_lit_by(lamps, surface.laf.fields.primaryLightEnvIndex, lamp_index) && index < static_cast<std::uint32_t>(world->draw.lightmapCount) ? world->draw.lightmaps[index].primary : nullptr;
+			if (!picture)
+			{
+				continue;
+			}
+
+			const auto [entry, added] = shadows.try_emplace(picture->name);
+			if (added)
+			{
+				entry->second = read_lightmap(picture);
+			}
+
+			if (!entry->second)
+			{
+				continue;
+			}
+
+			const auto& shadow = *entry->second;
+			const auto* indices = world->draw.indices + surface.tris.baseIndex;
+			const auto* vertices = world->draw.vd.vertices + surface.tris.firstVertex;
+			for (auto k = 0; k < surface.tris.triCount * 3; k += 3)
+			{
+				const auto& a = vertices[indices[k]];
+				const auto& b = vertices[indices[k + 1]];
+				const auto& c = vertices[indices[k + 2]];
+				add_triangle({geometry::to_vec3(a.xyz), geometry::to_vec3(b.xyz), geometry::to_vec3(c.xyz)}, [&](const float to_a, const float to_b, const float to_c)
+				{
+					const auto u = a.lmapCoord[0] * to_a + b.lmapCoord[0] * to_b + c.lmapCoord[0] * to_c, v = a.lmapCoord[1] * to_a + b.lmapCoord[1] * to_b + c.lmapCoord[1] * to_c;
+					const auto column = static_cast<std::size_t>(std::clamp(u, 0.0f, 1.0f) * static_cast<float>(shadow.width - 1));
+					const auto row = static_cast<std::size_t>(std::clamp(v, 0.0f, 1.0f) * static_cast<float>(shadow.height - 1));
+					const auto lit = shadow.texels[row * shadow.width + column].x;
+					return vec3{lit, lit, lit};
+				}, bounds, samples);
+			}
+		}
+
+		auto whole = 0.0f, lit = 0.0f;
+		for (const auto& sample : samples)
+		{
+			const auto to_lamp = geometry::subtract(origin, sample.position);
+			const auto distance = std::max(geometry::length(to_lamp), 1.0f);
+			const auto facing = geometry::dot(to_lamp, sample.normal) / distance;
+			const auto is_in_cone = lamp.type != GFX_LIGHT_TYPE_SPOT || geometry::dot(to_lamp, geometry::to_vec3(lamp.dir)) > lamp.cosHalfFovOuter * distance;
+			const auto light = facing > 0.0f && distance < lamp.radius && is_in_cone ? sample.area * facing / (distance * distance) : 0.0f;
+			whole += light;
+			lit += light * sample.light[0];
+		}
+
+		return whole > 0.0f ? 1.0f - lit / whole : 0.0f;
 	}
 
 	std::vector<light_sample> read(const GfxWorld* world, const geometry::box& bounds)

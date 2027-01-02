@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "baked_light.hpp"
 #include "comworld.hpp"
 #include "geometry.hpp"
 #include "comworld/light_pictures.hpp"
@@ -56,7 +57,7 @@ namespace zonetool::h1::converter::t7::comworld
 			light.cut_off = shape.far_distance;
 			light.near_edge = std::clamp(shape.near_ramp / range, 0.0f, 1.0f);
 			light.far_edge = std::clamp(1.0f - shape.far_ramp / range, 0.0f, 0.999f);
-			light.shadowQuality = target::SHADOW_QUALITY_HARD; // MWR bakes the shadow of every lamp, also without canUseShadowMap
+			light.shadowQuality = target::SHADOW_QUALITY_HARD;
 			light.mShadowPenumbraRadius = stock_softness;
 			light.shadowUpdate = target::SHADOW_UPDATE_NEVER;
 			light.mShadowResolutionScale = target::SHADOW_DS_1_0X;
@@ -206,6 +207,13 @@ namespace zonetool::h1::converter::t7::comworld
 			auto& light = lights.emplace_back();
 			light.config = is_spot ? convert_spot(source) : convert_omni(source);
 			spots += is_spot;
+			constexpr auto least_dark = 0.15f; // less is no closer to MWR with a shadow (11 lamps of mp_crash)
+			if (const auto dark = source.canUseShadowMap || !map.gfx_world ? 1.0f : baked_light::get_dark_share(map.gfx_world, map.com_world, i); dark < least_dark)
+			{
+				light.config.shadowQuality = target::SHADOW_QUALITY_NONE;
+				ZONETOOL_INFO("comworld \"%s\": light %u throws no shadow, %.2f of its light is dark in MWR", map.name.data(), i, dark);
+			}
+
 			if (!source.defName || std::string_view(source.defName) == "light_point_linear")
 			{
 				continue;
