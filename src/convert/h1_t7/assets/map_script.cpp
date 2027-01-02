@@ -1,4 +1,6 @@
 #include <std_include.hpp>
+#include "destructibles.hpp"
+#include "ladders.hpp"
 #include "map_script.hpp"
 #include "scriptables.hpp"
 
@@ -167,9 +169,11 @@ namespace zonetool::h1::converter::t7::map_script
 
 		const auto spins = find_spins(source);
 		ZONETOOL_INFO("map script \"%s\": %zu groups of turning models", map.name.data(), spins.size());
+		const auto ladder_script = ladders::make_script(map);
 		const auto server = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
+#using scripts\mp\_destructible;
 #using scripts\mp\_util;
 #using scripts\shared\compass;
 
@@ -183,6 +187,7 @@ function main()
 	SetDvar( "doublejump_enabled", 0 );
 	SetDvar( "wallrun_enabled", 0 );{2}
 	setup_scriptables();
+	setup_destructibles();{7}
 }}
 
 function start_spins( name, velocity, time )
@@ -198,11 +203,11 @@ function setup_scriptables()
 	level.scriptable_states = [];{3}
 	foreach ( model in GetEntArray( "mwr_scriptable", "targetname" ) )
 	{{
-		model thread run_scriptable();
+		model thread run_scriptable( level.scriptable_states[ model.script_noteworthy ] );
 	}}
 }}
 
-function add_scriptable_state( name, health, wreck, drain, interval, radius, most_damage, least_damage )
+function add_scriptable_state( name, model )
 {{
 	if ( !isdefined( level.scriptable_states[ name ] ) )
 	{{
@@ -210,140 +215,121 @@ function add_scriptable_state( name, health, wreck, drain, interval, radius, mos
 	}}
 
 	state = SpawnStruct();
-	state.health = health;
-	state.wreck = wreck;
-	state.drain = drain;
-	state.interval = interval;
-	state.radius = radius;
-	state.most_damage = most_damage;
-	state.least_damage = least_damage;
-	state.effects = [];
-	state.places = [];
+	state.model = model;
+	state.changes = [];
 	level.scriptable_states[ name ][ level.scriptable_states[ name ].size ] = state;
 	return state;
 }}
 
-function add_scriptable_effect( state, effect, place )
+function add_state_change( state, index, shortest, longest )
 {{
-	state.places[ state.effects.size ] = place;
-	state.effects[ state.effects.size ] = effect;
+	change = SpawnStruct();
+	change.index = index;
+	change.shortest = shortest;
+	change.longest = longest;
+	state.changes[ state.changes.size ] = change;
 }}
 
-function run_scriptable()
+function run_scriptable( states )
 {{
-	self.states = level.scriptable_states[ self.script_noteworthy ];
-	self.state_index = 0;
-	self.state_health = self.states[ 0 ].health;
-	self.carriers = [];
-	self.clips = GetEntArray( self.target, "targetname" );
-	self set_clip( "whole" );
-	self SetCanDamage( true );
-	self.health = 100000;
-	while ( self.state_index < self.states.size - 1 )
+	index = 0;
+	while ( states[ index ].changes.size > 0 )
 	{{
-		self waittill( "damage", amount, attacker );
-		self.health = 100000;
-		self hurt( amount, attacker );
+		first = undefined;
+		time = 0;
+		foreach ( change in states[ index ].changes )
+		{{
+			delay = change.shortest + RandomFloat( 1 ) * ( change.longest - change.shortest );
+			if ( !isdefined( first ) || delay < time )
+			{{
+				first = change.index;
+				time = delay;
+			}}
+		}}
+
+		wait( max( time, 0.05 ) );
+		index = first;
+		if ( states[ index ].model != "" )
+		{{
+			self SetModel( states[ index ].model );
+		}}
 	}}
 }}
 
-function set_clip( wanted )
+function setup_destructibles()
 {{
-	found = false;
-	foreach ( clip in self.clips )
+	level.blasts = [];{4}
+	level.destructible_callbacks[ "{5}" ] = &keep_attacker;
+	level.destructible_callbacks[ "{6}" ] = &explode;
+	foreach ( model in GetEntArray( "destructible", "targetname" ) )
 	{{
-		found = found || clip.script_noteworthy == wanted;
+		foreach ( clip in GetEntArray( model.target, "targetname" ) )
+		{{
+			if ( clip.script_noteworthy == "wreck" )
+			{{
+				clip NotSolid();
+			}}
+		}}
 	}}
+}}
 
-	if ( !found )
+function add_blast( name, radius, most_damage, least_damage )
+{{
+	blast = SpawnStruct();
+	blast.radius = radius;
+	blast.most_damage = most_damage;
+	blast.least_damage = least_damage;
+	level.blasts[ name ] = blast;
+}}
+
+function keep_attacker( event, attacker, weapon )
+{{
+	if ( isdefined( attacker ) && IsPlayer( attacker ) )
+	{{
+		self.blast_attacker = attacker;
+	}}
+}}
+
+function explode( event, attacker, weapon )
+{{
+	if ( isdefined( self.blast_done ) )
 	{{
 		return;
 	}}
 
-	foreach ( clip in self.clips )
+	self.blast_done = true;
+	self keep_attacker( event, attacker, weapon );
+	self change_clips();
+	blast = level.blasts[ self.destructibledef ];
+	if ( blast.most_damage > 0 )
 	{{
-		if ( clip.script_noteworthy == wanted )
+		self thread destructible::physics_explosion_and_rumble( self.origin, blast.radius, 1 );
+		center = self.origin + ( 0, 0, 80 );
+		if ( isdefined( self.blast_attacker ) )
 		{{
-			clip Solid();
-			clip DisconnectPaths();
+			self RadiusDamage( center, blast.radius, blast.most_damage, blast.least_damage, self.blast_attacker, "MOD_EXPLOSIVE", GetWeapon( "destructible_car" ) );
 		}}
 		else
 		{{
-			clip NotSolid();
+			self RadiusDamage( center, blast.radius, blast.most_damage, blast.least_damage );
 		}}
 	}}
+
+	self DoDamage( self.health + 10000, self.origin + ( 0, 0, 1 ) );
+	self MarkDestructibleDestroyed();
 }}
 
-function hurt( amount, attacker )
+function change_clips()
 {{
-	self.state_health -= amount;
-	while ( self.state_health <= 0 && self.state_index < self.states.size - 1 )
+	foreach ( clip in GetEntArray( self.target, "targetname" ) )
 	{{
-		self.state_index++;
-		self.state_health += self.states[ self.state_index ].health;
-		self enter_state( self.states[ self.state_index ], attacker );
-	}}
-}}
-
-function enter_state( state, attacker )
-{{
-	foreach ( carrier in self.carriers )
-	{{
-		carrier Delete();
-	}}
-
-	self.carriers = [];
-	if ( state.wreck != "" )
-	{{
-		self SetModel( state.wreck );
-		self set_clip( "wreck" );
-	}}
-
-	for ( i = 0; i < state.effects.size; i++ )
-	{{
-		place = state.places[ i ];
-		forward = AnglesToForward( self.angles );
-		right = AnglesToRight( self.angles );
-		up = AnglesToUp( self.angles );
-		carrier = Spawn( "script_model", self.origin + forward * place[ 0 ] - right * place[ 1 ] + up * place[ 2 ] );
-		carrier.angles = self.angles;
-		carrier SetModel( "tag_origin" );
-		PlayFXOnTag( state.effects[ i ], carrier, "tag_origin" );
-		self.carriers[ self.carriers.size ] = carrier;
-	}}
-
-	if ( state.radius > 0 )
-	{{
-		self thread explode( state, attacker );
-	}}
-
-	if ( state.drain > 0 && state.interval > 0 )
-	{{
-		self thread drain_health( self.state_index, state, attacker );
-	}}
-}}
-
-function explode( state, attacker )
-{{
-	wait( 0.05 );
-	if ( isdefined( attacker ) )
-	{{
-		RadiusDamage( self.origin + ( 0, 0, 32 ), state.radius, state.most_damage, state.least_damage, attacker, "MOD_EXPLOSIVE" );
-	}}
-	else
-	{{
-		RadiusDamage( self.origin + ( 0, 0, 32 ), state.radius, state.most_damage, state.least_damage );
-	}}
-}}
-
-function drain_health( index, state, attacker )
-{{
-	while ( self.state_index == index )
-	{{
-		wait( state.interval );
-		if ( self.state_index == index )
+		if ( clip.script_noteworthy == "wreck" )
 		{{
-			self hurt( state.drain, attacker );
+			clip Solid();
+		}}
+		else
+		{{
+			clip Delete();
 		}}
 	}}
 }}
@@ -356,7 +342,8 @@ function spin( velocity, time )
 		wait( time );
 	}}
 }}
-)", map.name, find_minimap_range(source), make_spin_threads(spins), scriptables::make_script(map));
+)", map.name, find_minimap_range(source), make_spin_threads(spins), scriptables::make_script(map), destructibles::make_script(map),
+			destructibles::damage_event, destructibles::explosion_event, ladder_script.empty() ? "" : "\n\tlevel thread climb_ladders();") + ladder_script;
 		const auto client = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
