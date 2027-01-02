@@ -75,10 +75,15 @@ namespace zonetool::h1::converter::t7::techset
 				return shader::surface_blend::additive; // TODO: specular
 			}
 
-			const auto scales_ground = (from == GFXS_BLEND_ZERO && to == GFXS_BLEND_SRCCOLOR) || (from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_ZERO);
-			if (operation == GFXS_BLENDOP_ADD && scales_ground)
+			const auto is_product = (from == GFXS_BLEND_ZERO && to == GFXS_BLEND_SRCCOLOR) || (from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_ZERO);
+			if (operation == GFXS_BLENDOP_ADD && is_product)
 			{
 				return shader::surface_blend::multiply;
+			}
+
+			if (operation == GFXS_BLENDOP_ADD && from == GFXS_BLEND_DESTCOLOR && to == GFXS_BLEND_SRCCOLOR)
+			{
+				return shader::surface_blend::lighten;
 			}
 
 			throw std::runtime_error(std::format("no G-buffer blend for technique {} with the state {:X}", static_cast<std::uint32_t>(technique), bits));
@@ -92,16 +97,17 @@ namespace zonetool::h1::converter::t7::techset
 			case shader::surface_blend::premultiplied: return "_decal";
 			case shader::surface_blend::alpha: return "_decala";
 			case shader::surface_blend::multiply: return "_decalm";
+			case shader::surface_blend::lighten: return "_decall";
 			case shader::surface_blend::additive: return "_decalp";
 			default: return "";
 			}
 		}
 
-		void scale_ground_color(target::MaterialTechnique* technique, utils::memory::allocator& allocator)
+		void scale_ground_color(target::MaterialTechnique* technique, const shader::surface_blend blend, utils::memory::allocator& allocator)
 		{
 			auto* state = allocator.allocate<target::GfxStateMap>();
 			*state = *technique->stateMap;
-			state->blend[0].rgbSrc = GFXS_BLEND_ZERO;
+			state->blend[0].rgbSrc = blend == shader::surface_blend::lighten ? GFXS_BLEND_DESTCOLOR : GFXS_BLEND_ZERO;
 			state->blend[0].rgbDst = GFXS_BLEND_SRCCOLOR;
 			state->blend[1].writeMask = 0;
 			state->blend[2].writeMask = 0;
@@ -349,9 +355,9 @@ namespace zonetool::h1::converter::t7::techset
 				*converted = *source;
 				converted->name = allocator.duplicate_string(std::format("{}.{}", name, i));
 				stored.techset.techniques[i] = converted;
-				if (blend == shader::surface_blend::multiply && i == target::TECHNIQUE_GBUFFER)
+				if (shader::scales_ground(blend) && i == target::TECHNIQUE_GBUFFER)
 				{
-					scale_ground_color(converted, allocator);
+					scale_ground_color(converted, blend, allocator);
 				}
 
 				for (auto k = 0u; k < std::size(converted->drawMethods); k++)
@@ -439,7 +445,7 @@ namespace zonetool::h1::converter::t7::techset
 		try
 		{
 			const auto blend = get_blend(material);
-			return blend == shader::surface_blend::multiply || blend == shader::surface_blend::solid;
+			return shader::scales_ground(blend) || blend == shader::surface_blend::solid;
 		}
 		catch (const std::exception&)
 		{

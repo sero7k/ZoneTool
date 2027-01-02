@@ -29,8 +29,14 @@ namespace zonetool::h1::converter::t7::shader
 		premultiplied,
 		alpha,
 		multiply,
+		lighten, // twice the product
 		additive,
 	};
+
+	constexpr bool scales_ground(const surface_blend blend)
+	{
+		return blend == surface_blend::multiply || blend == surface_blend::lighten;
+	}
 
 	struct surface_program // a lit MWR pixel shader without a primary light
 	{

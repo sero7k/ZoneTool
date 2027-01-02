@@ -1060,7 +1060,7 @@ namespace zonetool::h1::converter::t7::shader
 		auto& instructions = pixel.get_instructions();
 		gbuffer_program result{};
 		instruction_list ground;
-		if (surface.blend != surface_blend::none && surface.blend != surface_blend::multiply && surface.blend != surface_blend::additive)
+		if (surface.blend != surface_blend::none && !scales_ground(surface.blend) && surface.blend != surface_blend::additive)
 		{
 			result.ground_slot = find_free_slot(body);
 			ground = take_ground_read(instructions, *result.ground_slot);
@@ -1083,7 +1083,7 @@ namespace zonetool::h1::converter::t7::shader
 			a.add(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).xyzx().neg());
 			a.max(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 			a.add(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(emission).xyzx().neg());
-			if (surface.blend == surface_blend::multiply || surface.blend == surface_blend::additive)
+			if (scales_ground(surface.blend) || surface.blend == surface_blend::additive)
 			{
 				const auto is_additive = surface.blend == surface_blend::additive;
 				a.mov(asm_::o(0).xyz(), asm_::r(is_additive ? albedo : emission).xyzx());
@@ -1148,7 +1148,7 @@ namespace zonetool::h1::converter::t7::shader
 
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
-			if (surface.blend == surface_blend::multiply || surface.blend == surface_blend::additive)
+			if (scales_ground(surface.blend) || surface.blend == surface_blend::additive)
 			{
 				return;
 			}
