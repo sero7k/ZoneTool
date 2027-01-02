@@ -144,6 +144,7 @@ These rules are relative to the data of the map. Check their result on a new map
 | Bloom: strength, curve and tint of the T9 bloom record, equal on a surface of light 0.15. BO3 adds less on darker ones and more on brighter ones | `set_bloom` in `assets/image.cpp` |
 | Screen signal: the output table of the last T9 pass, output table 4 of the map, else the page of output table 5 that volume category 5 names, else a stock picture of `core_bootstrap`. Output tables 0 to 3 (one for each light state, behind the stock picture) are not applied | `make_output_table` in `assets/image.cpp` |
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
+| Sun on surfaces: color and intensity of the map through the stock air table `$pbrsky_transmittance_sun`, as in the light pass of T9. The air of the map counts for the fog and the sky only. Without the table: the air of the map | `get_surface_sun_light` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |
 | Exposure: 0.4 stops over the curve, in the bias, the limits and the baked light. Measured on five Cold War views through the output table | `get_exposure_stop` in `assets/sun.cpp` |

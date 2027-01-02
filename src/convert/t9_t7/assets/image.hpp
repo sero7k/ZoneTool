@@ -60,6 +60,7 @@ namespace zonetool::t9::converter::t7::image
 		zonetool::t7::GfxImageSemantic semantic); // RGBA in linear light
 	std::string dump_layers(const std::string& name, unsigned int size, const std::vector<std::vector<std::uint8_t>>& layers, DXGI_FORMAT format); // texture array
 	std::string dump_channels(const std::string& name, unsigned int size, const std::array<const GfxImage*, 4>& sources); // the red of each picture
+	std::optional<std::array<float, 3>> sample_color(const GfxImage* asset, std::size_t width, std::size_t height, float u, float v); // from the first to the last texel
 	std::string dump_flat_color(const std::array<float, 3>& color, float alpha);
 	zonetool::t7::GfxImage* dump_blank(const std::string& name, DXGI_FORMAT format, unsigned int width, unsigned int height,
 		utils::memory::allocator& allocator);

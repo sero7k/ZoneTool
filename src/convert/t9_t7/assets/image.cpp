@@ -2048,6 +2048,44 @@ namespace zonetool::t9::converter::t7::image
 		return name;
 	}
 
+	std::optional<std::array<float, 3>> sample_color(const GfxImage* asset, const std::size_t width, const std::size_t height, const float u, const float v)
+	{
+		const auto loaded = load_image(resolve(asset));
+		if (!loaded || loaded->GetMetadata().width != width || loaded->GetMetadata().height != height)
+		{
+			return {};
+		}
+
+		const auto& surface = *loaded->GetImage(0, 0, 0);
+		const auto format = DXGI_FORMAT_R32G32B32A32_FLOAT;
+		DirectX::ScratchImage converted;
+		if (surface.format != format && (DirectX::IsCompressed(surface.format) ? FAILED(DirectX::Decompress(surface, format, converted))
+			: FAILED(DirectX::Convert(surface, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, converted))))
+		{
+			return {};
+		}
+
+		const auto& texels = surface.format == format ? surface : *converted.GetImage(0, 0, 0);
+		const auto x = std::clamp(u, 0.0f, 1.0f) * static_cast<float>(width - 1);
+		const auto y = std::clamp(v, 0.0f, 1.0f) * static_cast<float>(height - 1);
+		const auto left = std::min(static_cast<std::size_t>(x), width - 2);
+		const auto upper = std::min(static_cast<std::size_t>(y), height - 2);
+		const auto right_share = x - static_cast<float>(left);
+		const auto lower_share = y - static_cast<float>(upper);
+		std::array<float, 3> color{};
+		for (auto corner = 0u; corner < 4; corner++)
+		{
+			const auto weight = (corner & 1 ? right_share : 1.0f - right_share) * (corner & 2 ? lower_share : 1.0f - lower_share);
+			const auto* texel = reinterpret_cast<const float*>(texels.pixels + (upper + (corner >> 1)) * texels.rowPitch) + (left + (corner & 1)) * 4;
+			for (auto c = 0; c < 3; c++)
+			{
+				color[c] += texel[c] * weight;
+			}
+		}
+
+		return color;
+	}
+
 	std::string dump_channels(const std::string& name, const unsigned int size, const std::array<const GfxImage*, 4>& sources)
 	{
 		std::vector<std::uint8_t> texels(static_cast<std::size_t>(size) * size * 4, 0xFF);

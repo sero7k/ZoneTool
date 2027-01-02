@@ -2721,7 +2721,7 @@ namespace zonetool::t9::converter::t7::sun
 			return light;
 		}
 
-		std::array<float, 3> get_surface_sun_light(const LightingVolumeState& state) // the light pass reads the table of cs 270fd489b (512 steps, CIE weights, XYZ to BT.2020), not the values of the processor
+		std::array<float, 3> get_map_air_sun_light(const LightingVolumeState& state) // cs 270fd489b: 512 steps, CIE weights, XYZ to BT.2020
 		{
 			constexpr float weights[9][3] = {{0.00009361f, 0.00011624f, 0.00307482f}, {0.12574887f, 0.00477613f, 0.63787794f}, {0.04639885f, 0.06413736f, 0.37226436f},
 				{0.07341211f, 0.39972588f, 0.01979445f}, {0.4233717f, 0.40114346f, 0.00020713f}, {0.30182812f, 0.12127544f, 0.00000031f}, {0.01695185f, 0.00868877f, 0.0f},
@@ -2765,6 +2765,43 @@ namespace zonetool::t9::converter::t7::sun
 				light[c] = state.sunColor[c] * state.sunIntensity * passed * comworld::light_unit_scale;
 			}
 
+			return light;
+		}
+
+		std::array<float, 3> get_surface_sun_light(const LightingVolumeState& state) // cs 4c71dda300a27546, color 0x7FF6E453C860
+		{
+			const auto& air = state.atmosphere;
+			const auto* table = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash("$pbrsky_transmittance_sun"))));
+			if (air.groundRadius <= 1000.0f || air.topRadius <= air.groundRadius || air.rayleighHeight <= 0.0f || air.mieHeight <= 0.0f || !table)
+			{
+				return get_map_air_sun_light(state);
+			}
+
+			const auto ground = 6360000.0;
+			const auto top = 6440000.0;
+			const auto up = std::sin(static_cast<double>(state.sunPitch) * std::numbers::pi / 180.0);
+			const auto radius = std::clamp(static_cast<double>(air.altitudeOffset), ground, top);
+			const auto ground_horizon = std::sqrt(radius * radius - ground * ground);
+			const auto top_horizon = std::sqrt(top * top - ground * ground);
+			const auto distance = std::sqrt(radius * radius * (up * up - 1.0) + top * top) - radius * up;
+			const auto shortest = top - radius;
+			const auto passed = image::sample_color(table, 32, 128, static_cast<float>(ground_horizon / top_horizon),
+				static_cast<float>((distance - shortest) / (ground_horizon + top_horizon - shortest)));
+			if (!passed)
+			{
+				ZONETOOL_WARNING("no air table for the sun of Cold War, the sun gets the air of the map");
+				return get_map_air_sun_light(state);
+			}
+
+			std::array<float, 3> light{};
+			for (auto c = 0; c < 3; c++)
+			{
+				light[c] = state.sunColor[c] * state.sunIntensity * (*passed)[c] * comworld::light_unit_scale;
+			}
+
+			const auto map_light = get_map_air_sun_light(state);
+			ZONETOOL_INFO("sun on surfaces: air table passes %g %g %g, the air of the map %g %g %g", (*passed)[0], (*passed)[1], (*passed)[2], map_light[0] / light[0] * (*passed)[0],
+				map_light[1] / light[1] * (*passed)[1], map_light[2] / light[2] * (*passed)[2]);
 			return light;
 		}
 
@@ -3209,7 +3246,7 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		}
 
-		const auto sun_light = scene_to_target(get_sun_light(volume->states[0]));
+		const auto sun_light = scene_to_target(get_surface_sun_light(volume->states[0]));
 		sea::sea_light result{};
 		rgb sky_light{};
 		for (auto c = 0; c < 3; c++)
