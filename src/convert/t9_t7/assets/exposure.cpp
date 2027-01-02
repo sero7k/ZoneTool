@@ -45,6 +45,41 @@ namespace zonetool::t9::converter::t7::exposure
 			std::uint32_t count;
 		};
 
+		struct wide_child
+		{
+			std::uint32_t index : 31;
+			std::uint32_t is_leaf : 1;
+		};
+
+		struct alignas(64) wide_node // up to eight parts of the tree at once
+		{
+			float bounds[2][3][8]; // mins and maxs, axis, child
+			wide_child children[8];
+			std::uint32_t count;
+			std::uint32_t padding[7];
+		};
+
+		struct alignas(16) wide_leaf
+		{
+			float corner[3][4]; // axis, triangle
+			float a[3][4];
+			float b[3][4];
+		};
+
+		struct surface_hit
+		{
+			float distance = FLT_MAX;
+			bool behind = false; // back side
+		};
+
+		struct ray_state
+		{
+			surface_hit nearest;
+			float limit = std::bit_cast<float>(0x7F7FFFFEu); // a little more than the distance, less than a miss
+			float reach = 0.0f; // where the box of the hit starts, if that is later than the hit
+			float second = FLT_MAX;
+		};
+
 		box get_bounds(const triangle& corners)
 		{
 			box bounds;
@@ -57,12 +92,6 @@ namespace zonetool::t9::converter::t7::exposure
 			return bounds;
 		}
 
-		struct surface_hit
-		{
-			float distance = FLT_MAX;
-			bool behind = false; // back side
-		};
-
 		class triangle_tree
 		{
 		public:
@@ -72,10 +101,62 @@ namespace zonetool::t9::converter::t7::exposure
 				{
 					this->nodes.reserve(this->triangles.size());
 					this->add_node(0, static_cast<std::uint32_t>(this->triangles.size()), 0);
+					this->add_wide_node(0);
 				}
 			}
 
-			surface_hit trace(const vec3& origin, const vec3& direction) const
+			surface_hit trace(const vec3& origin, const vec3& direction) const // the same hit as trace_in_order
+			{
+				ray_state ray;
+				if (this->nodes.empty())
+				{
+					return {};
+				}
+
+				const vec3 inverse{1.0f / direction[0], 1.0f / direction[1], 1.0f / direction[2]};
+				struct wide_entry
+				{
+					wide_child child;
+					float entry;
+				};
+
+				std::array<wide_entry, max_depth * 7 + 1> stack;
+				stack[0] = {{0, 0}, 0.0f};
+				auto depth = 1u;
+				while (depth)
+				{
+					const auto [child, entry] = stack[--depth];
+					if (entry > ray.limit)
+					{
+						continue;
+					}
+
+					if (child.is_leaf)
+					{
+						hit_leaf(this->wide_leaves[child.index], origin, direction, entry, ray);
+						continue;
+					}
+
+					const auto& node = this->wide_nodes[child.index];
+					alignas(32) float entries[8];
+					const auto first = depth;
+					for (auto mask = get_entries(node, origin, inverse, ray.limit, entries); mask; mask &= mask - 1)
+					{
+						const auto i = std::countr_zero(mask);
+						auto place = depth++;
+						for (; place > first && stack[place - 1].entry < entries[i]; place--)
+						{
+							stack[place] = stack[place - 1];
+						}
+
+						stack[place] = {node.children[i], entries[i]};
+					}
+				}
+
+				return ray.second <= ray.reach ? this->trace_in_order(origin, direction) : ray.nearest;
+			}
+
+			surface_hit trace_in_order(const vec3& origin, const vec3& direction) const // the first box decides between hits at one place
 			{
 				surface_hit nearest;
 				if (this->nodes.empty())
@@ -135,6 +216,8 @@ namespace zonetool::t9::converter::t7::exposure
 		private:
 			std::vector<triangle> triangles;
 			std::vector<tree_node> nodes;
+			std::vector<wide_node> wide_nodes;
+			std::vector<wide_leaf> wide_leaves;
 			static constexpr auto max_depth = 100u;
 
 			void add_node(const std::uint32_t first, const std::uint32_t count, const std::uint32_t depth)
@@ -241,6 +324,134 @@ namespace zonetool::t9::converter::t7::exposure
 			{
 				const auto x = bounds.maxs[0] - bounds.mins[0], y = bounds.maxs[1] - bounds.mins[1], z = bounds.maxs[2] - bounds.mins[2];
 				return x * y + y * z + z * x;
+			}
+
+			std::uint32_t add_wide_node(const std::uint32_t index)
+			{
+				std::vector<std::uint32_t> parts{index};
+				while (parts.size() < 8)
+				{
+					const auto get_size = [&](const std::uint32_t part) { return this->nodes[part].count ? -1.0f : get_area(this->nodes[part].bounds); };
+					const auto largest = std::ranges::max_element(parts, {}, get_size);
+					const auto part = *largest;
+					if (this->nodes[part].count)
+					{
+						break;
+					}
+
+					*largest = part + 1;
+					parts.push_back(this->nodes[part].first);
+				}
+
+				const auto place = static_cast<std::uint32_t>(this->wide_nodes.size());
+				this->wide_nodes.push_back({});
+				this->wide_nodes[place].count = static_cast<std::uint32_t>(parts.size());
+				for (auto i = 0u; i < parts.size(); i++)
+				{
+					const auto& part = this->nodes[parts[i]];
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						this->wide_nodes[place].bounds[0][axis][i] = part.bounds.mins[axis];
+						this->wide_nodes[place].bounds[1][axis][i] = part.bounds.maxs[axis];
+					}
+
+					const auto child = part.count ? this->add_wide_leaf(part) : this->add_wide_node(parts[i]);
+					this->wide_nodes[place].children[i].index = child & 0x7FFFFFFF;
+					this->wide_nodes[place].children[i].is_leaf = part.count != 0;
+				}
+
+				return place;
+			}
+
+			std::uint32_t add_wide_leaf(const tree_node& node)
+			{
+				auto& leaf = this->wide_leaves.emplace_back(); // empty places have no area
+				for (auto i = 0u; i < node.count; i++)
+				{
+					const auto& corners = this->triangles[node.first + i];
+					for (auto axis = 0; axis < 3; axis++)
+					{
+						leaf.corner[axis][i] = corners[axis];
+						leaf.a[axis][i] = corners[axis + 3] - corners[axis];
+						leaf.b[axis][i] = corners[axis + 6] - corners[axis];
+					}
+				}
+
+				return static_cast<std::uint32_t>(this->wide_leaves.size() - 1);
+			}
+
+			static std::uint32_t get_entries(const wide_node& node, const vec3& origin, const vec3& inverse, const float limit, float* entries)
+			{
+				auto enter = _mm256_setzero_ps();
+				auto leave = _mm256_set1_ps(limit);
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					const auto start = _mm256_set1_ps(origin[axis]);
+					const auto scale = _mm256_set1_ps(inverse[axis]);
+					const auto a = _mm256_mul_ps(_mm256_sub_ps(_mm256_load_ps(node.bounds[0][axis]), start), scale);
+					const auto b = _mm256_mul_ps(_mm256_sub_ps(_mm256_load_ps(node.bounds[1][axis]), start), scale);
+					enter = _mm256_max_ps(enter, _mm256_min_ps(a, b));
+					leave = _mm256_min_ps(leave, _mm256_max_ps(a, b));
+				}
+
+				_mm256_store_ps(entries, enter);
+				return static_cast<std::uint32_t>(_mm256_movemask_ps(_mm256_cmp_ps(enter, leave, _CMP_LE_OQ))) & ((1u << node.count) - 1);
+			}
+
+			static void hit_leaf(const wide_leaf& leaf, const vec3& origin, const vec3& direction, const float entry, ray_state& ray) // hit_triangle of four
+			{
+				using vec3x4 = std::array<__m128, 3>;
+				const auto cross_all = [](const vec3x4& a, const vec3x4& b)
+				{
+					return vec3x4{_mm_sub_ps(_mm_mul_ps(a[1], b[2]), _mm_mul_ps(a[2], b[1])), _mm_sub_ps(_mm_mul_ps(a[2], b[0]), _mm_mul_ps(a[0], b[2])),
+						_mm_sub_ps(_mm_mul_ps(a[0], b[1]), _mm_mul_ps(a[1], b[0]))};
+				};
+				const auto dot_all = [](const vec3x4& a, const vec3x4& b)
+				{
+					return _mm_add_ps(_mm_add_ps(_mm_mul_ps(a[0], b[0]), _mm_mul_ps(a[1], b[1])), _mm_mul_ps(a[2], b[2]));
+				};
+
+				vec3x4 a, b, way, offset;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					a[axis] = _mm_load_ps(leaf.a[axis]);
+					b[axis] = _mm_load_ps(leaf.b[axis]);
+					way[axis] = _mm_set1_ps(direction[axis]);
+					offset[axis] = _mm_sub_ps(_mm_set1_ps(origin[axis]), _mm_load_ps(leaf.corner[axis]));
+				}
+
+				const auto zero = _mm_setzero_ps();
+				const auto p = cross_all(way, b);
+				const auto determinant = dot_all(a, p);
+				const auto u = _mm_div_ps(dot_all(offset, p), determinant);
+				const auto q = cross_all(offset, a);
+				const auto v = _mm_div_ps(dot_all(way, q), determinant);
+				auto hits = _mm_cmpnlt_ps(_mm_andnot_ps(_mm_set1_ps(-0.0f), determinant), _mm_set1_ps(1e-8f));
+				hits = _mm_and_ps(hits, _mm_and_ps(_mm_cmpge_ps(u, zero), _mm_cmpge_ps(v, zero)));
+				hits = _mm_and_ps(hits, _mm_cmple_ps(_mm_add_ps(u, v), _mm_set1_ps(1.0f)));
+				if (!_mm_movemask_ps(hits))
+				{
+					return;
+				}
+
+				alignas(16) float distances[4];
+				const auto distance = _mm_div_ps(dot_all(b, q), determinant);
+				_mm_store_ps(distances, distance);
+				hits = _mm_and_ps(hits, _mm_and_ps(_mm_cmpgt_ps(distance, zero), _mm_cmplt_ps(distance, _mm_set1_ps(FLT_MAX))));
+				const auto front = static_cast<std::uint32_t>(_mm_movemask_ps(_mm_cmpgt_ps(determinant, zero)));
+				for (auto mask = static_cast<std::uint32_t>(_mm_movemask_ps(hits)); mask; mask &= mask - 1)
+				{
+					const auto i = std::countr_zero(mask);
+					const surface_hit hit{distances[i], (front >> i & 1) != 0};
+					if (hit.distance < ray.nearest.distance)
+					{
+						ray = {hit, hit.distance * 1.0001f + 0.1f, std::max(hit.distance, entry), ray.nearest.distance};
+					}
+					else if (hit.distance != ray.nearest.distance || hit.behind != ray.nearest.behind)
+					{
+						ray.second = std::min(ray.second, hit.distance);
+					}
+				}
 			}
 
 			static float get_entry(const box& bounds, const vec3& origin, const vec3& inverse, const float nearest)
@@ -416,6 +627,20 @@ namespace zonetool::t9::converter::t7::exposure
 			return direction;
 		}
 
+		std::array<std::array<vec3, view_width * view_height>, 6> get_view_directions()
+		{
+			std::array<std::array<vec3, view_width * view_height>, 6> directions;
+			for (auto view = 0; view < 6; view++)
+			{
+				for (auto i = 0; i < view_width * view_height; i++)
+				{
+					directions[view][i] = get_view_direction(view, i);
+				}
+			}
+
+			return directions;
+		}
+
 		class view_meter // the last level of the T9 scene mips at 1920x1080: 3x2 texels (0x7FF6E09042D3)
 		{
 		public:
@@ -447,6 +672,7 @@ namespace zonetool::t9::converter::t7::exposure
 
 		view_light measure(const triangle_tree& tree, const cube_finder& finder, const std::vector<light_cube>& cubes, const std::vector<vec3>& origins, const vec3& point)
 		{
+			static const auto directions = get_view_directions();
 			view_light result{};
 			auto near_hits = 0;
 			auto back_hits = 0;
@@ -455,7 +681,7 @@ namespace zonetool::t9::converter::t7::exposure
 				view_meter meter;
 				for (auto i = 0; i < view_width * view_height; i++)
 				{
-					const auto direction = get_view_direction(view, i);
+					const auto& direction = directions[view][i];
 					const auto [distance, behind] = tree.trace(point, direction);
 					if (distance == FLT_MAX)
 					{
@@ -492,6 +718,59 @@ namespace zonetool::t9::converter::t7::exposure
 
 			return true;
 		}
+
+		class lit_blocks // neighbour blocks share their ends, the last block gives the light of a vertex
+		{
+		public:
+			lit_blocks(const std::array<unsigned int, 3>& counts, const std::array<std::uint16_t, 3>& block_dims)
+				: counts(counts), block_dims(block_dims), lit(static_cast<std::size_t>(counts[0]) * counts[1] * counts[2])
+			{
+			}
+
+			void add(const std::size_t place)
+			{
+				this->lit[place] = 1;
+			}
+
+			bool has(const std::size_t place) const
+			{
+				return this->lit[place] != 0;
+			}
+
+			bool is_last(const std::size_t place, const std::array<std::size_t, 3>& vertex) const
+			{
+				const std::array<std::size_t, 3> position{place % this->counts[0], place / this->counts[0] % this->counts[1], place / this->counts[0] / this->counts[1]};
+				std::array<std::size_t, 3> first = position;
+				std::array<std::size_t, 3> last = position;
+				for (auto axis = 0; axis < 3; axis++)
+				{
+					first[axis] -= vertex[axis] == 0 && position[axis] != 0;
+					last[axis] += vertex[axis] + 1 == this->block_dims[axis] && position[axis] + 1 != this->counts[axis];
+				}
+
+				for (auto z = first[2]; z <= last[2]; z++)
+				{
+					for (auto y = first[1]; y <= last[1]; y++)
+					{
+						for (auto x = first[0]; x <= last[0]; x++)
+						{
+							const auto other = (z * this->counts[1] + y) * this->counts[0] + x;
+							if (other > place && this->has(other))
+							{
+								return false;
+							}
+						}
+					}
+				}
+
+				return true;
+			}
+
+		private:
+			std::array<unsigned int, 3> counts;
+			std::array<std::uint16_t, 3> block_dims;
+			std::vector<std::uint8_t> lit;
+		};
 
 		class light_grid // the vertices of all blocks, neighbour blocks share their ends
 		{
@@ -653,6 +932,7 @@ namespace zonetool::t9::converter::t7::exposure
 			}
 
 			std::vector<view_block> blocks;
+			std::vector<std::size_t> places;
 			const std::array<std::uint16_t, 3> dims{16, 16, 12};
 			std::array<unsigned int, 3> counts{};
 			for (auto axis = 0; axis < 3; axis++)
@@ -673,32 +953,57 @@ namespace zonetool::t9::converter::t7::exposure
 				if (is_near_camera(block, camera_area))
 				{
 					blocks.push_back(std::move(block));
+					places.push_back(i);
 				}
 			}
 
 			std::vector<std::vector<view_light>> lights(blocks.size());
 			std::vector<std::size_t> order(blocks.size());
 			std::iota(order.begin(), order.end(), std::size_t{0});
-			std::for_each(std::execution::par, order.begin(), order.end(), [&](const std::size_t index)
+			const auto get_vertex = [&](const std::size_t i)
 			{
-				const auto& block = blocks[index];
-				std::vector<vec3> points(static_cast<std::size_t>(dims[0]) * dims[1] * dims[2]);
-				for (auto i = 0u; i < points.size(); i++)
+				return std::array<std::size_t, 3>{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
+			};
+			const auto get_point = [&](const view_block& block, const std::array<std::size_t, 3>& vertex)
+			{
+				vec3 point;
+				for (auto axis = 0; axis < 3; axis++)
 				{
-					const std::array<std::size_t, 3> position{i % dims[0], i / dims[0] % dims[1], i / dims[0] / dims[1]};
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						points[i][axis] = block.center[axis] - block.half[axis] + position[axis] * spacing;
-					}
+					point[axis] = block.center[axis] - block.half[axis] + vertex[axis] * spacing;
 				}
 
-				if (std::ranges::none_of(points, [&](const vec3& point) { return finder.find(point) != 0; }))
+				return point;
+			};
+
+			const auto vertex_count = static_cast<std::size_t>(dims[0]) * dims[1] * dims[2];
+			lit_blocks lit(counts, dims);
+			std::for_each(std::execution::par, order.begin(), order.end(), [&](const std::size_t index)
+			{
+				for (auto i = 0u; i < vertex_count; i++)
+				{
+					if (finder.find(get_point(blocks[index], get_vertex(i))) != 0)
+					{
+						lit.add(places[index]);
+						break;
+					}
+				}
+			});
+
+			std::for_each(std::execution::par, order.begin(), order.end(), [&](const std::size_t index)
+			{
+				if (!lit.has(places[index]))
 				{
 					return;
 				}
 
-				lights[index].resize(points.size());
-				std::ranges::transform(points, lights[index].begin(), [&](const vec3& point) { return measure(tree, finder, cubes, origins, point); });
+				lights[index].resize(vertex_count);
+				for (auto i = 0u; i < vertex_count; i++)
+				{
+					if (const auto vertex = get_vertex(i); lit.is_last(places[index], vertex))
+					{
+						lights[index][i] = measure(tree, finder, cubes, origins, get_point(blocks[index], vertex));
+					}
+				}
 			});
 
 			light_grid grid(mins, blocks, lights, counts, dims);
