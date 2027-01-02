@@ -141,6 +141,7 @@ These rules are relative to the data of the map. Check their result on a new map
 | Light grids where probes overlap: the override probes alone if their weights reach 1, else the mean of all | `average_overlaps` in `assets/sun.cpp` |
 | Distance fade of lamps: start and range of T9 as the size on the screen that BO3 fades by. Equal at the middle and at the end of the fade | `set_distance_fade` in `assets/comworld.cpp` |
 | Bloom: strength, curve and tint of the T9 bloom record, equal on a surface of light 0.15. BO3 adds less on darker ones and more on brighter ones | `set_bloom` in `assets/image.cpp` |
+| Screen signal: the output table of the last T9 pass, a stock picture of `core_bootstrap` or output table 4 of the map. The tables of light states are not applied | `make_output_table` in `assets/image.cpp` |
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |

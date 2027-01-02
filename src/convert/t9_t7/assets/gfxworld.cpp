@@ -2238,7 +2238,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 			display.grade_table = get_record(13); // TODO: hint (CodLegacyClient tone.rs): categories 12 trim, 13 LUT table, 14 color record
 			ZONETOOL_INFO("gfxworld \"%s\": T9 display trim %u of %u, color record %u of %u, grade table %u", world.baseName, trim, source ? source->toneTrims.count : 0, color,
 				source ? source->colorRecords.count : 0, display.grade_table);
-			for (auto i = 0; source && i < 6; i++)
+			display.output = source && source->images1[4] ? source->images1[4]
+				: static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, xhash_name(xhash("$pqhdr_to_bt709_tex3d"))));
+			for (auto i = 0; source && i < 6; i++) // TODO: tables of the light states, all but 4
 			{
 				if (const auto* image = source->images1[i])
 				{

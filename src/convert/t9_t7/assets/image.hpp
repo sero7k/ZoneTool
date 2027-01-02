@@ -12,6 +12,7 @@ namespace zonetool::t9::converter::t7::image
 	{
 		const GfxWorldToneTrim* trim;
 		const GfxWorldColorRecord* color;
+		const GfxImage* output; // PQ light to the screen signal
 		unsigned int grade_table;
 		std::array<float, 3> white_balance;
 		zonetool::t7::GfxVBLOOMGPU* bloom;

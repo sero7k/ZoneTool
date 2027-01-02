@@ -2434,7 +2434,7 @@ namespace zonetool::t9::converter::t7::image
 			return light < 0.018f ? light * 4.5f : 1.099f * std::pow(light, 0.45f) - 0.099f;
 		}
 
-		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
+		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the graded PQ light at PQ(exposed light / 100)
 		{
 			const auto grade_weight = settings.color ? settings.color->rows[42][3] : 1.0f;
 			std::vector<rgb> table;
@@ -2445,11 +2445,8 @@ namespace zonetool::t9::converter::t7::image
 				const auto graded = picture ? sample_grade(*picture, settings.grade_table, coordinate) : coordinate;
 				for (auto c = 0; c < 3; c++)
 				{
-					entry[c] = decode_pq(graded[c]) * 100.0f * grade_weight;
+					entry[c] = encode_pq(decode_pq(graded[c]) * grade_weight);
 				}
-
-				entry = scene_to_target(entry);
-				std::ranges::transform(entry, entry.begin(), get_screen_signal);
 			}
 
 			return table;
@@ -2493,11 +2490,46 @@ namespace zonetool::t9::converter::t7::image
 			return result;
 		}
 
-		rgb show_light(const std::vector<rgb>& table, const rgb& light)
+		std::vector<rgb> make_output_table(const GfxImage* output) // the last pass of T9 (0x7FF6E3F17BF0)
+		{
+			std::vector<rgb> table;
+			const auto picture = output ? load_image(resolve(output)) : std::nullopt;
+			const auto is_stock_format = picture && picture->GetMetadata().format == DXGI_FORMAT_R10G10B10A2_UNORM && picture->GetMetadata().width == lut_size
+				&& picture->GetMetadata().height == lut_size && picture->GetMetadata().depth == lut_size;
+			if (!is_stock_format)
+			{
+				ZONETOOL_WARNING("no T9 output table, the picture gets plain sRGB");
+				return table;
+			}
+
+			for (auto z = 0u; z < lut_size; z++)
+			{
+				const auto* slice = picture->GetImage(0, 0, z);
+				for (auto i = 0u; i < lut_size * lut_size; i++)
+				{
+					std::uint32_t texel{};
+					std::memcpy(&texel, slice->pixels + i / lut_size * slice->rowPitch + i % lut_size * sizeof(texel), sizeof(texel));
+					table.push_back({(texel & 1023) / 1023.0f, (texel >> 10 & 1023) / 1023.0f, (texel >> 20 & 1023) / 1023.0f});
+				}
+			}
+
+			return table;
+		}
+
+		rgb show_light(const std::vector<rgb>& table, const std::vector<rgb>& output, const rgb& light)
 		{
 			rgb coordinate{};
 			std::ranges::transform(light, coordinate.begin(), [](const float value) { return encode_pq(ease_highlight(value) / 100.0f); });
-			return sample_table(table, coordinate);
+			auto graded = sample_table(table, coordinate);
+			if (!output.empty())
+			{
+				return sample_table(output, graded);
+			}
+
+			std::ranges::transform(graded, graded.begin(), [](const float value) { return decode_pq(value) * 100.0f; });
+			graded = scene_to_target(graded);
+			std::ranges::transform(graded, graded.begin(), get_screen_signal);
+			return graded;
 		}
 	}
 
@@ -2674,6 +2706,7 @@ namespace zonetool::t9::converter::t7::image
 		}
 
 		const auto table = make_display_table(picture, settings);
+		const auto output = make_output_table(settings.output);
 		const auto texel_count = static_cast<std::size_t>(image->width) * image->height;
 		auto* texels = allocator.allocate_array<std::uint32_t>(texel_count);
 		for (auto y = 0u; y < lut_size; y++)
@@ -2683,7 +2716,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto& white = settings.white_balance;
 				auto light = target_to_scene({inputs[x % lut_size], inputs[y], inputs[x / lut_size]});
 				std::ranges::transform(light, white, light.begin(), std::multiplies{});
-				const auto shown = show_light(table, light);
+				const auto shown = show_light(table, output, light);
 				auto& texel = texels[y * image->width + x];
 				texel = 3u << 30;
 				for (auto c = 0; c < 3; c++)
@@ -2699,11 +2732,7 @@ namespace zonetool::t9::converter::t7::image
 			std::copy_n(texels, static_cast<std::size_t>(image->width) * lut_size, texels + static_cast<std::size_t>(band) * image->width * lut_size);
 		}
 
-		const auto show = [&table](const float exposed)
-		{
-			const auto coordinate = encode_pq(exposed / 100.0f);
-			return sample_table(table, {coordinate, coordinate, coordinate})[1];
-		};
+		const auto show = [&](const float exposed) { return show_light(table, output, {exposed, exposed, exposed})[1]; };
 		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
 			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
 			show(0.05f), show(0.18f), show(0.5f), show(1.0f));
