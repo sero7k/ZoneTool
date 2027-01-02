@@ -12,6 +12,7 @@ namespace zonetool::t9::converter::t7
 		float mist_light = 0.85f;
 		float leaf_light = 0.6f;
 		float leaf_shadow_offset = 2.0f; // units
+		float wall_shadow_offset = 2.0f; // units, filterBiasSphere of the middle split (0x7FF6E4544100)
 		float effect_glow = 1200.0f;
 		float effect_flash = 2048.0f;
 		float effect_muzzle = 6.5f;

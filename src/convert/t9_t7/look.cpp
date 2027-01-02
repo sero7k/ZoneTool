@@ -26,6 +26,7 @@ namespace zonetool::t9::converter::t7
 				{"mist_light", &settings.mist_light},
 				{"leaf_light", &settings.leaf_light},
 				{"leaf_shadow_offset", &settings.leaf_shadow_offset},
+				{"wall_shadow_offset", &settings.wall_shadow_offset},
 				{"effect_glow", &settings.effect_glow},
 				{"effect_flash", &settings.effect_flash},
 				{"effect_muzzle", &settings.effect_muzzle},

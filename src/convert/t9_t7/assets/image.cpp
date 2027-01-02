@@ -2665,12 +2665,13 @@ namespace zonetool::t9::converter::t7::image
 				const auto read = [&](const unsigned int i) { return static_cast<float>(page[i * image->width + i * lut_size + i] >> 10 & 1023) / 1023.0f; };
 				return std::lerp(read(low), read(low + 1), position - static_cast<float>(low));
 			};
-			const auto get_added = [&show](const float light)
+			const auto level = std::exp2(-2.5f);
+			const auto get_added = [&show, level](const float light)
 			{
-				const auto shown = show(light * std::exp2(-2.5f));
+				const auto shown = show(light * level);
 				return rgb{shown * shown, shown * shown, shown * shown};
 			};
-			set_bloom(*settings.bloom, {0.28f, 2.8f, 560.0f}, get_added); // TODO: the bloom of the source game
+			set_bloom(*settings.bloom, {0.05f / level, 0.5f / level, 100.0f / level}, get_added); // TODO: the bloom of the source game
 			image->pixels = reinterpret_cast<zonetool::t7::byte*>(page);
 			image->totalSize = static_cast<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height * sizeof(std::uint32_t));
 			ZONETOOL_INFO("LUT \"%s\": page of \"%s\", exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(), xhash_name(grade->name).data(), show(0.05f), show(0.18f), show(0.5f), show(1.0f));

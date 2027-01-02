@@ -126,7 +126,7 @@ These values match Cold War pictures of Standoff. `-look <name>=<value>,...` cha
 | Density of the ground mist and horizon mist, 0.3 | `mist` |
 | Brightness of the same mist, 0.85 | `mist_light` |
 | Light through leaves, 0.6 | `leaf_light` |
-| Sun shadow on surfaces in grazing sun: T9 moves the lit point along the normal, BO3 by the same length along the ray. The rest is in the shadow tree, 2 units for all distances | `get_grazing_offset` in `assets/sun.cpp` |
+| Sun shadow on surfaces in grazing sun: T9 moves the lit point along the normal, BO3 by the same length along the ray. The rest is in the shadow tree, 2 units for all distances. Off for T8 | `wall_shadow_offset`, `get_grazing_offset` in `assets/sun.cpp` |
 | Leaves stand 2 units farther from the sun in the sun shadow | `leaf_shadow_offset` |
 | Highest light of flames and sparks, 1200. The flames of the tower are as weak as in T9 | `effect_glow` |
 | Highest glow of effects that follow the exposure, 2048 as 99 % of the stock sprites. T9 has flashes of 65536 | `effect_flash` |
