@@ -338,6 +338,7 @@ namespace zonetool::h1::converter::t7::techset
 				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
 			}
 
+			surface.lets_light_through = std::string_view(pass.pixelShader->name).contains("_sst_");
 			surface.glow_scale = result.is_glass && has_finished_color(kind) ? 1.0f / comworld::light_shape::bo3_light_scale : 0.0f;
 
 			stored.techset.name = allocator.duplicate_string(name);

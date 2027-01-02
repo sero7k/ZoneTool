@@ -49,6 +49,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::uint32_t layer_count; // above the first
 		surface_kind kind;
 		std::set<std::pair<std::uint32_t, std::uint32_t>> time_constants; // buffer and row
+		bool lets_light_through; // leaves
 		float glow_scale; // light of MWR to the light of BO3, for the kinds with a finished color
 	};
 

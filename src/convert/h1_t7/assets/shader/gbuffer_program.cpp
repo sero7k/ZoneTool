@@ -1127,7 +1127,7 @@ namespace zonetool::h1::converter::t7::shader
 				write_axis(a, inputs.seen_normal, scratch);
 				write_normal(a, scratch + 3, scratch);
 				a.mov(asm_::o(1).xy(), normal.select("xyxx"));
-				a.mad(asm_::o(1).z(), asm_::r(reflection).w(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(0.001466f)); // 2^(16 g) to 2^(17 g)
+				a.mad(asm_::o(1).z(), asm_::r(reflection).w(), asm_::l(0.497556f * 16.0f / 17.0f), asm_::l(surface.lets_light_through ? 0.5f : 0.001466f)); // 2^(16 g) to 2^(17 g), from 0.5 on the sun counts on both sides
 				a.mov(asm_::o(1).w(), asm_::r(scratch + 1).w());
 			}
 			else
