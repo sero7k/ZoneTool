@@ -2588,39 +2588,25 @@ namespace zonetool::t9::converter::t7::image
 			return scene_to_target(added);
 		}
 
-		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::array<float, 3>& lights, const std::array<float, 3>& surfaces, const std::function<rgb(float)>& get_added)
+		rgb get_bloom_amount(const rgb& added, const float surface) // the BO3 screen amount that adds the source bloom to the surface
+		{
+			const auto before = get_tone_signal(surface / get_exposure_ratio());
+			rgb result{};
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto after = get_tone_signal((surface + std::max(added[c], 0.0f)) / get_exposure_ratio());
+				const auto amount = (after - before) / (1.0f - before);
+				result[c] = amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
+			}
+
+			return result;
+		}
+
+		void set_bloom_levels(zonetool::t7::GfxVBLOOMGPU& bloom, const float input_scale, const float exponent)
 		{
 			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
 			const std::array<float*, 5> color_rows{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
 			const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
-
-			const auto get_knee = [](const float light, const float input_scale) { return light * input_scale / (1.0f + light * input_scale); };
-			const auto get_target = [&](const float light, const float surface) // the BO3 screen amount that adds the source bloom to the surface
-			{
-				const auto before = get_tone_signal(surface / get_exposure_ratio());
-				auto result = get_added(light);
-				for (auto& value : result)
-				{
-					const auto after = get_tone_signal((surface + std::max(value, 0.0f)) / get_exposure_ratio());
-					const auto amount = (after - before) / (1.0f - before);
-					value = amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
-				}
-
-				return result;
-			};
-
-			const auto low = get_target(lights[0], surfaces[0]);
-			const auto high = get_target(lights[1], surfaces[1]);
-			const auto highest = get_target(lights[2], surfaces[2]);
-			const auto is_rising = [&](const int c) { return low[c] > 0.0f && high[c] > low[c] && highest[c] > high[c]; };
-			const auto steepness = is_rising(1) ? std::log(low[1] / highest[1]) / std::log(high[1] / highest[1]) : 1.0f;
-			auto input_scale = 0.00001f;
-			for (auto step = 1000.0f; step > 0.00001f; step *= 0.5f)
-			{
-				const auto scale = input_scale + step;
-				input_scale = std::log(get_knee(lights[0], scale)) < steepness * std::log(get_knee(lights[1], scale)) ? input_scale : scale;
-			}
-
 			for (auto i = 0u; i < weights.size(); i++)
 			{
 				const auto sigma = std::exp2(i + 1.0f) * std::pow(std::numbers::phi_v<float>, static_cast<float>(i));
@@ -2632,16 +2618,81 @@ namespace zonetool::t9::converter::t7::image
 			bloom.vLUM1[3] = 0.2126f;
 			bloom.vRGB2[3] = 0.7152f;
 			bloom.vLUM2[3] = 0.0722f;
-			bloom.vRGB3[3] = 1.0f;
-			bloom.vLUM3[3] = 1.0f;
+			bloom.vRGB3[3] = exponent;
+			bloom.vLUM3[3] = exponent;
 			std::fill_n(bloom.vLIW, 3, 1.0f);
+			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
+		}
+
+		void set_bright_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<rgb(float)>& get_added)
+		{
+			const auto threshold = 1.5f; // 101020cc
+			const auto exponent = 2.5f;
+			const auto knee = 10.0f;
+			const auto bright = 5.0f;
+			const auto surface = 0.5f;
+			set_bloom_levels(bloom, 0.18f / knee, exponent);
+
+			const auto slope = 0.18f * std::pow(bright / knee, exponent) / (bright - threshold);
+			const auto get_input = [slope](const float light) { return std::sqrt(slope * light / (1.0f + slope * light)); };
+			for (auto c = 0; c < 3; c++)
+			{
+				auto start = 0.0f;
+				for (auto step = 8.0f; step > 0.0001f; step *= 0.5f)
+				{
+					start += get_added(start + step)[c] <= 0.0001f ? step : 0.0f;
+				}
+
+				const auto low_light = std::max(0.5f, start * 1.5f);
+				const auto high_light = low_light * 6.0f;
+				const auto low = get_bloom_amount(get_added(low_light), surface)[c];
+				const auto high = get_bloom_amount(get_added(high_light), surface)[c];
+				bloom.vLIG[c] = 1.0f;
+				if (low <= 0.0f || high <= low)
+				{
+					continue;
+				}
+
+				const auto black = get_input(start);
+				const auto low_input = (get_input(low_light) - black) / (1.0f - black);
+				const auto high_input = (get_input(high_light) - black) / (1.0f - black);
+				const auto power = 0.5f * std::log(low / high) / std::log(low_input / high_input); // BO3 squares the output
+				bloom.vLIB[c] = black;
+				bloom.vLIG[c] = power;
+				bloom.vLOW[c] = std::sqrt(high) / std::pow(high_input, power);
+			}
+
+			ZONETOOL_INFO("bloom: black %g %g %g, power %g %g %g, top %g %g %g", bloom.vLIB[0], bloom.vLIB[1], bloom.vLIB[2],
+				bloom.vLIG[0], bloom.vLIG[1], bloom.vLIG[2], bloom.vLOW[0], bloom.vLOW[1], bloom.vLOW[2]);
+			for (const auto light : {0.2f, 1.0f, 3.0f, 10.0f})
+			{
+				const auto added = get_added(light);
+				ZONETOOL_INFO("bloom: blurred light %g over %g adds %g %g %g", light, threshold, added[0], added[1], added[2]);
+			}
+		}
+
+		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::array<float, 3>& lights, const std::array<float, 3>& surfaces, const std::function<rgb(float)>& get_added)
+		{
+			const auto get_knee = [](const float light, const float input_scale) { return light * input_scale / (1.0f + light * input_scale); };
+			const auto low = get_bloom_amount(get_added(lights[0]), surfaces[0]);
+			const auto high = get_bloom_amount(get_added(lights[1]), surfaces[1]);
+			const auto highest = get_bloom_amount(get_added(lights[2]), surfaces[2]);
+			const auto is_rising = [&](const int c) { return low[c] > 0.0f && high[c] > low[c] && highest[c] > high[c]; };
+			const auto steepness = is_rising(1) ? std::log(low[1] / highest[1]) / std::log(high[1] / highest[1]) : 1.0f;
+			auto input_scale = 0.00001f;
+			for (auto step = 1000.0f; step > 0.00001f; step *= 0.5f)
+			{
+				const auto scale = input_scale + step;
+				input_scale = std::log(get_knee(lights[0], scale)) < steepness * std::log(get_knee(lights[1], scale)) ? input_scale : scale;
+			}
+
+			set_bloom_levels(bloom, input_scale, 1.0f);
 			for (auto c = 0; c < 3; c++)
 			{
 				bloom.vLIG[c] = is_rising(c) ? std::log(high[c] / highest[c]) / std::log(get_knee(lights[1], input_scale)) : 1.0f;
 				bloom.vLOW[c] = is_rising(c) ? std::sqrt(highest[c]) : 0.0f;
 			}
 
-			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
 			for (const auto light : {0.2f, 1.0f, 3.0f, 10.0f})
 			{
 				const auto added = get_added(light);
@@ -2779,7 +2830,7 @@ namespace zonetool::t9::converter::t7::image
 		if (settings.trim)
 		{
 			const auto curves = make_trim_curves(settings.trim->rows);
-			set_bloom(*settings.bloom, {0.5f, 3.0f, 10.0f}, {0.5f, 3.0f, 10.0f}, [&](const float light) { return get_bloom_light(settings, curves, light); });
+			set_bright_bloom(*settings.bloom, [&](const float light) { return get_bloom_light(settings, curves, light); });
 		}
 
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
