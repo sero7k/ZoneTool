@@ -369,7 +369,7 @@ namespace zonetool::h1::converter::t7::sun
 		}
 
 		const auto light = light_volume::read(map.gfx_world, read_world_triangles(geometry, world.draw));
-		const auto regions = light ? reflection_probes::find_regions(map.gfx_world, light->bounds) : std::vector<reflection_probes::region>{};
+		const auto regions = light ? reflection_probes::split_by_light(map.gfx_world, reflection_probes::find_regions(map.gfx_world, light->bounds), *light) : std::vector<reflection_probes::region>{};
 		const auto probe_count = 1 + std::max(static_cast<std::uint32_t>(regions.size()), 1u);
 		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
 		const auto white = sun_volume::make_bc6h_block({1.0f, 1.0f, 1.0f});

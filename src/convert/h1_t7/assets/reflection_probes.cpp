@@ -75,17 +75,22 @@ namespace zonetool::h1::converter::t7::reflection_probes
 			return geometry::to_vec3(source->draw.reflectionProbeOrigins[region.probe].origin);
 		}
 
-		light_volume::axis_light get_surface_light(const GfxWorld* source, const region& region, const light_volume::volume& light) // BO3 lowers a cube to the light around a surface, but never raises it
+		struct lit_sample
 		{
-			struct sample
-			{
-				float level;
-				float area;
-				light_volume::axis_light light;
-			};
+			vec3 place;
+			float level;
+			float area;
+			light_volume::axis_light light;
+		};
 
-			std::vector<sample> samples;
-			auto total = 0.0f;
+		bool is_inside(const geometry::box& bounds, const vec3& place)
+		{
+			return place[0] >= bounds.min[0] && place[0] <= bounds.max[0] && place[1] >= bounds.min[1] && place[1] <= bounds.max[1] && place[2] >= bounds.min[2] && place[2] <= bounds.max[2];
+		}
+
+		std::vector<lit_sample> get_samples(const GfxWorld* source, const region& region, const light_volume::volume& light)
+		{
+			std::vector<lit_sample> samples;
 			for (const auto& surface : std::span(source->dpvs.surfaces, source->surfaceCount))
 			{
 				if (surface.laf.fields.reflectionProbeIndex != region.probe)
@@ -99,30 +104,84 @@ namespace zonetool::h1::converter::t7::reflection_probes
 				{
 					const auto a = geometry::to_vec3(vertices[indices[k]].xyz), b = geometry::to_vec3(vertices[indices[k + 1]].xyz), c = geometry::to_vec3(vertices[indices[k + 2]].xyz);
 					const vec3 center{(a[0] + b[0] + c[0]) / 3.0f, (a[1] + b[1] + c[1]) / 3.0f, (a[2] + b[2] + c[2]) / 3.0f};
-					if (center[0] < region.bounds.min[0] || center[0] > region.bounds.max[0] || center[1] < region.bounds.min[1] || center[1] > region.bounds.max[1]
-						|| center[2] < region.bounds.min[2] || center[2] > region.bounds.max[2])
+					if (!is_inside(region.bounds, center))
 					{
 						continue;
 					}
 
-					auto& added = samples.emplace_back(sample{0.0f, geometry::triangle_area(a, b, c), light_volume::sample(light, center)});
+					auto& added = samples.emplace_back(lit_sample{center, 0.0f, geometry::triangle_area(a, b, c), light_volume::sample(light, center)});
 					for (const auto& side : added.light)
 					{
 						added.level += geometry::dot(side, {0.2126f, 0.7152f, 0.0722f}) / 6.0f;
 					}
-
-					total += added.area;
 				}
 			}
 
+			return samples;
+		}
+
+		struct cut
+		{
+			double gain;
+			int axis;
+			float place;
+		};
+
+		cut find_cut(const geometry::box& bounds, const std::vector<lit_sample>& samples) // where the light of both sides differs most, in stops
+		{
+			constexpr auto steps = 16;
+			constexpr auto smallest = 96.0f;
+			constexpr auto smallest_share = 0.01;
+			cut best{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto length = bounds.max[axis] - bounds.min[axis];
+				for (auto step = 1; step < steps; step++)
+				{
+					const auto place = bounds.min[axis] + length * static_cast<float>(step) / steps;
+					if (std::min(place - bounds.min[axis], bounds.max[axis] - place) < smallest)
+					{
+						continue;
+					}
+
+					std::array<double, 2> area{}, stops{};
+					for (const auto& sample : samples)
+					{
+						const auto side = sample.place[axis] < place ? 0 : 1;
+						area[side] += sample.area;
+						stops[side] += sample.area * std::log2(std::max(sample.level, 0.002f));
+					}
+
+					const auto total = area[0] + area[1];
+					if (std::min(area[0], area[1]) <= total * smallest_share)
+					{
+						continue;
+					}
+
+					const auto difference = stops[0] / area[0] - stops[1] / area[1];
+					const auto gain = difference * difference * area[0] * area[1] / total;
+					if (gain > best.gain)
+					{
+						best = {gain, axis, place};
+					}
+				}
+			}
+
+			return best;
+		}
+
+		light_volume::axis_light get_surface_light(const GfxWorld* source, const region& region, const light_volume::volume& light) // BO3 lowers a cube to the light around a surface, but never raises it
+		{
+			auto samples = get_samples(source, region, light);
+			const auto total = std::accumulate(samples.begin(), samples.end(), 0.0f, [](const float sum, const lit_sample& entry) { return sum + entry.area; });
 			if (total <= 0.0f)
 			{
 				return light_volume::sample(light, get_origin(source, region));
 			}
 
-			std::ranges::sort(samples, {}, &sample::level);
+			std::ranges::sort(samples, {}, &lit_sample::level);
 			auto passed = 0.0f;
-			const auto middle = std::ranges::find_if(samples, [&](const sample& entry) { return (passed += entry.area) >= total * 0.5f; });
+			const auto middle = std::ranges::find_if(samples, [&](const lit_sample& entry) { return (passed += entry.area) >= total * 0.5f; });
 			const auto wanted = middle != samples.end() ? middle->level : samples.back().level;
 			light_volume::axis_light result{};
 			auto level = 0.0f;
@@ -288,6 +347,49 @@ namespace zonetool::h1::converter::t7::reflection_probes
 		std::ranges::stable_sort(found, std::greater{}, [](const auto& entry) { return entry.first; });
 		std::vector<region> result;
 		std::ranges::transform(found, std::back_inserter(result), [](const auto& entry) { return entry.second; });
+		return result;
+	}
+
+	std::vector<region> split_by_light(const GfxWorld* source, const std::vector<region>& regions, const light_volume::volume& light) // MWR lights the cube at each surface, a BO3 probe has one light
+	{
+		constexpr auto most_regions = 64u;
+		struct part
+		{
+			region place;
+			std::vector<lit_sample> samples;
+			cut best;
+		};
+
+		const auto make_part = [](const region& place, std::vector<lit_sample> samples)
+		{
+			const auto best = find_cut(place.bounds, samples);
+			return part{place, std::move(samples), best};
+		};
+		std::vector<part> parts;
+		std::ranges::transform(regions, std::back_inserter(parts), [&](const region& entry) { return make_part(entry, get_samples(source, entry, light)); });
+		while (!parts.empty() && parts.size() < most_regions)
+		{
+			const auto next = std::ranges::max_element(parts, {}, [](const part& entry) { return entry.best.gain; });
+			if (next->best.gain <= 0.0)
+			{
+				break;
+			}
+
+			const auto [gain, axis, place] = next->best;
+			auto lower = next->place, upper = next->place;
+			lower.bounds.max[axis] = upper.bounds.min[axis] = place;
+			std::vector<lit_sample> lower_samples, upper_samples;
+			for (const auto& sample : next->samples)
+			{
+				(sample.place[axis] < place ? lower_samples : upper_samples).push_back(sample);
+			}
+
+			*next = make_part(lower, std::move(lower_samples));
+			parts.push_back(make_part(upper, std::move(upper_samples)));
+		}
+
+		std::vector<region> result;
+		std::ranges::transform(parts, std::back_inserter(result), [](const part& entry) { return entry.place; });
 		return result;
 	}
 
