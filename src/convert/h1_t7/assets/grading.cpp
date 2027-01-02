@@ -260,8 +260,9 @@ namespace zonetool::h1::converter::t7::grading
 		const auto get_amount = [&](const float light) // BO3 adds the bloom as a screen over the place in the table (bloom_apply_lut), right for a surface in the shade
 		{
 			constexpr auto surface = 0.05f;
+			constexpr auto delivered = 0.54f; // 0.15 of 0.274 on 18 views of mp_crash
 			const auto before = get_target_signal(surface);
-			const auto amount = (get_target_signal(surface + light * law.glow / law.scene) - before) / (1.0f - before);
+			const auto amount = (get_target_signal(surface + light * law.glow / (law.scene * delivered)) - before) / (1.0f - before);
 			return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
 		};
 		const auto get_knee = [](const float light, const float scale) { return light * scale / (1.0f + light * scale); };
