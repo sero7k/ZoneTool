@@ -56,7 +56,7 @@ namespace zonetool::h1::converter::t7::comworld
 			light.cut_off = shape.far_distance;
 			light.near_edge = std::clamp(shape.near_ramp / range, 0.0f, 1.0f);
 			light.far_edge = std::clamp(1.0f - shape.far_ramp / range, 0.0f, 0.999f);
-			light.shadowQuality = source.canUseShadowMap ? target::SHADOW_QUALITY_HARD : target::SHADOW_QUALITY_NONE;
+			light.shadowQuality = target::SHADOW_QUALITY_HARD; // MWR bakes the shadow of every lamp, also without canUseShadowMap
 			light.mShadowPenumbraRadius = stock_softness;
 			light.shadowUpdate = target::SHADOW_UPDATE_NEVER;
 			light.mShadowResolutionScale = target::SHADOW_DS_1_0X;
@@ -194,7 +194,6 @@ namespace zonetool::h1::converter::t7::comworld
 
 		std::vector<target::ComPrimaryLight> lights;
 		auto spots = 0u;
-		auto shadows = 0u;
 		for (auto i = 0u; map.com_world && i < map.com_world->primaryLightCount; i++)
 		{
 			const auto& source = map.com_world->primaryLights[i];
@@ -207,7 +206,6 @@ namespace zonetool::h1::converter::t7::comworld
 			auto& light = lights.emplace_back();
 			light.config = is_spot ? convert_spot(source) : convert_omni(source);
 			spots += is_spot;
-			shadows += source.canUseShadowMap;
 			if (!source.defName || std::string_view(source.defName) == "light_point_linear")
 			{
 				continue;
@@ -240,7 +238,7 @@ namespace zonetool::h1::converter::t7::comworld
 		world.primaryLights = lights.empty() ? nullptr : lights.data();
 		world.volumeSetCount = 1; // read by the Umbra setup (sub_141C99DF0)
 		world.volumeSets = &volume_set;
-		ZONETOOL_INFO("comworld \"%s\": %zu lights, %u spot lights, %u with shadows", map.name.data(), lights.size(), spots, shadows);
+		ZONETOOL_INFO("comworld \"%s\": %zu lights, %u spot lights", map.name.data(), lights.size(), spots);
 		write_asset(target::ASSET_TYPE_COMWORLD, &world, name);
 		return world.primaryLightCount;
 	}
