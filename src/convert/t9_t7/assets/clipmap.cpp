@@ -960,11 +960,15 @@ namespace zonetool::t9::converter::t7::clipmap
 				solid_models += std::ranges::any_of(found->second, blocks_player);
 				for (const auto& brush : found->second)
 				{
-					placed.emplace_back(bend ? bend_brush(brush, *bend) : place_brush(brush, placement));
+					auto& added_brush = placed.emplace_back(bend ? bend_brush(brush, *bend) : place_brush(brush, placement));
+					if (destructible) // shots and blasts are for its entity (trace mask 0x141989519)
+					{
+						added_brush.contents &= ~static_cast<std::uint32_t>(target::CONTENTS_MISSILE_CLIP | target::CONTENTS_BULLET_CLIP);
+					}
 				}
 			}
 
-			skipped += static_cast<unsigned int>(std::erase_if(placed, [](const mesh_brush& brush) { return brush.planes.size() < 4; }));
+			skipped += static_cast<unsigned int>(std::erase_if(placed, [](const mesh_brush& brush) { return brush.planes.size() < 4 || !brush.contents; }));
 			std::ranges::stable_partition(placed, blocks_player);
 			const auto room = max_world_brushes - std::min<std::size_t>(max_world_brushes, brushes.size());
 			if (placed.size() > room)
