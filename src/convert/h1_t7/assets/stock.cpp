@@ -11,15 +11,15 @@ namespace zonetool::h1::converter::t7::stock
 
 		std::vector<std::unique_ptr<target::loaded_zone>> zones;
 		std::unordered_map<std::string, shell> shells;
-		std::set<std::string, std::less<>> loaded;
+		std::unordered_map<std::string, const target::loaded_zone*> loaded;
 
 		constexpr std::array shell_zones{"core_common", "mp_banzai", "mp_kung_fu", "core_frontend", "mp_aerospace", "mp_nuketown_x", "mp_freerun_01", "core_pre_gfx"};
 
-		void load_zone(const std::string_view name)
+		const target::loaded_zone& load_zone(const std::string& name)
 		{
-			if (!loaded.emplace(name).second)
+			if (const auto known = loaded.find(name); known != loaded.end())
 			{
-				return;
+				return *known->second;
 			}
 
 			auto zone = target::load_zone(get_t7_folder() / "zone" / std::format("{}.ff", name));
@@ -46,7 +46,9 @@ namespace zonetool::h1::converter::t7::stock
 				}
 			}
 
+			loaded.emplace(name, zone.get());
 			zones.push_back(std::move(zone));
+			return *zones.back();
 		}
 	}
 
@@ -72,17 +74,14 @@ namespace zonetool::h1::converter::t7::stock
 	{
 		for (const auto* zone_name : {"core_common", "core_patch"})
 		{
-			load_zone(zone_name);
-			for (const auto& zone : zones)
+			const auto& assets = load_zone(zone_name).assets;
+			const auto found = std::ranges::find_if(assets, [&](const target::loaded_asset& asset)
 			{
-				const auto found = std::ranges::find_if(zone->assets, [&](const target::loaded_asset& asset)
-				{
-					return asset.type == type && asset.header && target::get_asset_name(type, asset.header) == name;
-				});
-				if (found != zone->assets.end())
-				{
-					return found->header;
-				}
+				return asset.type == type && asset.header && target::get_asset_name(type, asset.header) == name;
+			});
+			if (found != assets.end())
+			{
+				return found->header;
 			}
 		}
 
