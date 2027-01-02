@@ -1209,7 +1209,7 @@ namespace zonetool::t9::converter::t7::sun
 			for (auto i = 0u; i < std::min<std::size_t>(blend.faceCount, std::size(blend.faces)); i++)
 			{
 				const auto* face = blend.faces[i];
-				const auto inside = (blend.negative ? 0.0f : blend.blends[i]) - face[3] - face[0] * local[0] - face[1] * local[1] - face[2] * local[2];
+				const auto inside = (blend.negative ? 0.0f : blend.blends[i]) - face[3] + face[0] * local[0] + face[1] * local[1] + face[2] * local[2];
 				weight *= std::clamp(inside / std::max(blend.blends[i], 0.1f), 0.0f, 1.0f);
 			}
 
