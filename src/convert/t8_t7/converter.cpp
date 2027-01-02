@@ -123,6 +123,7 @@ namespace zonetool::convert::t8_t7
 			look.sun_light = {1.0f, 1.0f, 1.0f};
 			look.direct_light = 1.0f;
 			look.leaf_light = 1.0f;
+			look.wall_shadow_offset = 0.0f; // TODO: law of T8 not read
 			look.picture_meter = 0.0f;
 			look.wide_scene = 0.0f;
 			look.probe_blur = 0.0f;

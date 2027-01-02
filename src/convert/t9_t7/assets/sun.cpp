@@ -1965,11 +1965,10 @@ namespace zonetool::t9::converter::t7::sun
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
 		const auto shadow_tree_tolerance = 0.5f;
 		const auto shadow_tree_fine_limit = std::size_t{32000000}; // words, a root reaches 2^25
-		const auto shadow_normal_offset = 2.0f; // filterBiasSphere of the middle split (0x7FF6E4544100)
 
 		float get_grazing_offset(const float steepness) // BO3 has the same offset along the ray (sub_141C51410), T9 along the normal
 		{
-			return shadow_normal_offset * (std::min(steepness, 10.0f) - 1.0f);
+			return get_look().wall_shadow_offset * (std::min(steepness, 10.0f) - 1.0f);
 		}
 
 		std::uint32_t make_constant_word(const float depth)
@@ -2595,7 +2594,7 @@ namespace zonetool::t9::converter::t7::sun
 			};
 
 			fingerprint inputs;
-			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance, shadow_normal_offset}).add_value(detail).add_value(shadow_tree_fine_limit);
+			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance, get_look().wall_shadow_offset}).add_value(detail).add_value(shadow_tree_fine_limit);
 			for (const auto& triangle : triangles)
 			{
 				inputs.add_value(triangle.points).add_value(triangle.cutout);
