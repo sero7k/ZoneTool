@@ -289,13 +289,27 @@ namespace zonetool::h1::converter::t7::effects
 			return result;
 		}
 
-		std::optional<target::FxElemVisuals> convert_visual(const FxElemVisuals& source, const std::uint8_t type, const material::effect_light& light, utils::memory::allocator& allocator)
+		std::span<const FxElemVisuals> get_visuals(const FxElemDef& elem)
+		{
+			return {elem.visualCount > 1 ? elem.visuals.array : &elem.visuals.instance, static_cast<std::size_t>(elem.visualCount)};
+		}
+
+		bool throws_models(const FxElemDef& elem) // BO3 needs the physics preset of each model (0x14146FE90)
+		{
+			return elem.elemType == FX_ELEM_TYPE_MODEL && elem.flags & FX_ELEM_USE_MODEL_PHYSICS && std::ranges::all_of(get_visuals(elem), [](const FxElemVisuals& visual)
+			{
+				const auto* model = visual.model ? xmodel::find_loaded(visual.model) : nullptr;
+				return model && !xmodel::dump_thrown(model).empty();
+			});
+		}
+
+		std::optional<target::FxElemVisuals> convert_visual(const FxElemVisuals& source, const std::uint8_t type, const bool is_thrown, const material::effect_light& light, utils::memory::allocator& allocator)
 		{
 			target::FxElemVisuals result{};
 			if (type == target::FX_ELEM_TYPE_MODEL)
 			{
 				const auto* model = source.model ? xmodel::find_loaded(source.model) : nullptr;
-				const auto name = model ? xmodel::dump(model) : "";
+				const auto name = !model ? "" : is_thrown ? xmodel::dump_thrown(model) : xmodel::dump(model);
 				if (!name.empty())
 				{
 					result.model = allocator.allocate<target::XModel>();
@@ -347,10 +361,16 @@ namespace zonetool::h1::converter::t7::effects
 			}
 
 			const auto light = get_light(source, result);
-			std::vector<target::FxElemVisuals> visuals;
-			for (const auto& visual : std::span(elem.visualCount > 1 ? elem.visuals.array : &elem.visuals.instance, elem.visualCount))
+			const auto is_thrown = throws_models(elem);
+			if (!is_thrown)
 			{
-				if (const auto converted = convert_visual(visual, result.elemType, light, allocator))
+				result.flags &= ~target::FX_ELEM_USE_MODEL_PHYSICS;
+			}
+
+			std::vector<target::FxElemVisuals> visuals;
+			for (const auto& visual : get_visuals(elem))
+			{
+				if (const auto converted = convert_visual(visual, result.elemType, is_thrown, light, allocator))
 				{
 					visuals.push_back(*converted);
 				}
