@@ -19,9 +19,14 @@ namespace zonetool::h1::converter::t7::dynents
 			flag_client = 0x200,
 		};
 
-		std::span<const DynEntityDef> get_props(const clipMap_t* clip_map)
+		std::vector<DynEntityDef> get_props(const clipMap_t* clip_map)
 		{
-			return {clip_map->dynEntDefList[0], clip_map->dynEntDefList[0] ? clip_map->dynEntCount[0] : 0u};
+			std::vector<DynEntityDef> props;
+			std::copy_if(clip_map->dynEntDefList[0], clip_map->dynEntDefList[0] + (clip_map->dynEntDefList[0] ? clip_map->dynEntCount[0] : 0u), std::back_inserter(props), [](const DynEntityDef& prop)
+			{
+				return prop.type != DYNENT_TYPE_SCRIPTABLEINST && prop.type != DYNENT_TYPE_SCRIPTABLEPHYSICS; // run by scriptables.cpp
+			});
+			return props;
 		}
 
 		target::PhysPreset* convert_preset(const PhysPreset* preset, utils::memory::allocator& allocator) // TODO: damping, MWR has none in its preset
@@ -95,7 +100,7 @@ namespace zonetool::h1::converter::t7::dynents
 			lost += convert_prop(props[i], converted.dynEntDefList[0][i], allocator) ? 0 : 1;
 		}
 
-		ZONETOOL_INFO("dynents: %zu physics props, %u slots", props.size() - lost, total);
+		ZONETOOL_INFO("dynents: %zu physics props, %u slots, %zu pieces of scriptables are left out", props.size() - lost, total, source->dynEntCount[0] - props.size());
 		if (lost || source->dynEntCount[1])
 		{
 			ZONETOOL_WARNING("dynents: %u props without a model, %u brushes with physics are not converted", lost, static_cast<std::uint32_t>(source->dynEntCount[1]));

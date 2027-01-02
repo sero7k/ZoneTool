@@ -3,6 +3,7 @@
 #include "mapents.hpp"
 #include "navmesh.hpp"
 #include "placements.hpp"
+#include "scriptables.hpp"
 #include "sound.hpp"
 #include "mapents/game_modes.hpp"
 #include "mapents/spawns.hpp"
@@ -395,6 +396,8 @@ namespace zonetool::h1::converter::t7::mapents
 		game_modes::check(entities, map.name);
 		const auto sounds = make_sounds(map.name);
 		entities.insert(entities.end(), sounds.begin(), sounds.end());
+		const auto props = scriptables::make_entities(map);
+		entities.insert(entities.end(), props.begin(), props.end());
 		const auto placed_effects = make_effects(map);
 		entities.insert(entities.end(), placed_effects.begin(), placed_effects.end());
 		const auto ways = convert_ways(source, spawns, map);

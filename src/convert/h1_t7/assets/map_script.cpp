@@ -1,5 +1,6 @@
 #include <std_include.hpp>
 #include "map_script.hpp"
+#include "scriptables.hpp"
 
 #include <utils/compression.hpp>
 
@@ -181,6 +182,7 @@ function main()
 	SetDvar( "compassmaxrange", "{1}" );
 	SetDvar( "doublejump_enabled", 0 );
 	SetDvar( "wallrun_enabled", 0 );{2}
+	setup_scriptables();
 }}
 
 function start_spins( name, velocity, time )
@@ -188,6 +190,161 @@ function start_spins( name, velocity, time )
 	foreach ( model in GetEntArray( name, "targetname" ) )
 	{{
 		model thread spin( velocity, time );
+	}}
+}}
+
+function setup_scriptables()
+{{
+	level.scriptable_states = [];{3}
+	foreach ( model in GetEntArray( "mwr_scriptable", "targetname" ) )
+	{{
+		model thread run_scriptable();
+	}}
+}}
+
+function add_scriptable_state( name, health, wreck, drain, interval, radius, most_damage, least_damage )
+{{
+	if ( !isdefined( level.scriptable_states[ name ] ) )
+	{{
+		level.scriptable_states[ name ] = [];
+	}}
+
+	state = SpawnStruct();
+	state.health = health;
+	state.wreck = wreck;
+	state.drain = drain;
+	state.interval = interval;
+	state.radius = radius;
+	state.most_damage = most_damage;
+	state.least_damage = least_damage;
+	state.effects = [];
+	state.places = [];
+	level.scriptable_states[ name ][ level.scriptable_states[ name ].size ] = state;
+	return state;
+}}
+
+function add_scriptable_effect( state, effect, place )
+{{
+	state.places[ state.effects.size ] = place;
+	state.effects[ state.effects.size ] = effect;
+}}
+
+function run_scriptable()
+{{
+	self.states = level.scriptable_states[ self.script_noteworthy ];
+	self.state_index = 0;
+	self.state_health = self.states[ 0 ].health;
+	self.carriers = [];
+	self.clips = GetEntArray( self.target, "targetname" );
+	self set_clip( "whole" );
+	self SetCanDamage( true );
+	self.health = 100000;
+	while ( self.state_index < self.states.size - 1 )
+	{{
+		self waittill( "damage", amount, attacker );
+		self.health = 100000;
+		self hurt( amount, attacker );
+	}}
+}}
+
+function set_clip( wanted )
+{{
+	found = false;
+	foreach ( clip in self.clips )
+	{{
+		found = found || clip.script_noteworthy == wanted;
+	}}
+
+	if ( !found )
+	{{
+		return;
+	}}
+
+	foreach ( clip in self.clips )
+	{{
+		if ( clip.script_noteworthy == wanted )
+		{{
+			clip Solid();
+			clip DisconnectPaths();
+		}}
+		else
+		{{
+			clip NotSolid();
+		}}
+	}}
+}}
+
+function hurt( amount, attacker )
+{{
+	self.state_health -= amount;
+	while ( self.state_health <= 0 && self.state_index < self.states.size - 1 )
+	{{
+		self.state_index++;
+		self.state_health += self.states[ self.state_index ].health;
+		self enter_state( self.states[ self.state_index ], attacker );
+	}}
+}}
+
+function enter_state( state, attacker )
+{{
+	foreach ( carrier in self.carriers )
+	{{
+		carrier Delete();
+	}}
+
+	self.carriers = [];
+	if ( state.wreck != "" )
+	{{
+		self SetModel( state.wreck );
+		self set_clip( "wreck" );
+	}}
+
+	for ( i = 0; i < state.effects.size; i++ )
+	{{
+		place = state.places[ i ];
+		forward = AnglesToForward( self.angles );
+		right = AnglesToRight( self.angles );
+		up = AnglesToUp( self.angles );
+		carrier = Spawn( "script_model", self.origin + forward * place[ 0 ] - right * place[ 1 ] + up * place[ 2 ] );
+		carrier.angles = self.angles;
+		carrier SetModel( "tag_origin" );
+		PlayFXOnTag( state.effects[ i ], carrier, "tag_origin" );
+		self.carriers[ self.carriers.size ] = carrier;
+	}}
+
+	if ( state.radius > 0 )
+	{{
+		self thread explode( state, attacker );
+	}}
+
+	if ( state.drain > 0 && state.interval > 0 )
+	{{
+		self thread drain_health( self.state_index, state, attacker );
+	}}
+}}
+
+function explode( state, attacker )
+{{
+	wait( 0.05 );
+	if ( isdefined( attacker ) )
+	{{
+		RadiusDamage( self.origin + ( 0, 0, 32 ), state.radius, state.most_damage, state.least_damage, attacker, "MOD_EXPLOSIVE" );
+	}}
+	else
+	{{
+		RadiusDamage( self.origin + ( 0, 0, 32 ), state.radius, state.most_damage, state.least_damage );
+	}}
+}}
+
+function drain_health( index, state, attacker )
+{{
+	while ( self.state_index == index )
+	{{
+		wait( state.interval );
+		if ( self.state_index == index )
+		{{
+			self hurt( state.drain, attacker );
+		}}
 	}}
 }}
 
@@ -199,7 +356,7 @@ function spin( velocity, time )
 		wait( time );
 	}}
 }}
-)", map.name, find_minimap_range(source), make_spin_threads(spins));
+)", map.name, find_minimap_range(source), make_spin_threads(spins), scriptables::make_script(map));
 		const auto client = std::format(R"(#using scripts\codescripts\struct;
 #using scripts\shared\util_shared;
 #using scripts\mp\_load;
