@@ -671,11 +671,13 @@ namespace zonetool::t9::converter::t7::image
 		mask = mask ? resolve(mask) : nullptr;
 		alpha = alpha ? resolve(alpha) : nullptr;
 		const auto is_clear = alpha && is_empty(alpha); // T9 reads 0
+		const auto is_untinted = mask && is_empty(mask);
 		const auto key = std::format("{}{}{}{}{}{}", tint[0], tint[1], tint[2], mask ? xhash_name(mask->name) : std::string(), alpha ? xhash_name(alpha->name) + "levels" : std::string(), alpha_scale) + (alpha_mask ? "m" : "")
 			+ (ground ? std::format("g{}{}{}{:08x}", ground->color[0], ground->color[1], ground->color[2],
 				hash_name({reinterpret_cast<const char*>(ground->amounts.data()), ground->amounts.size() * sizeof(float)})) : std::string())
 			+ (alpha_tiling != std::array{1.0f, 1.0f} ? std::format("x{}{}", alpha_tiling[0], alpha_tiling[1]) : std::string()) + (is_clear ? "clear" : "");
 		alpha = is_clear ? nullptr : alpha;
+		mask = is_untinted ? nullptr : mask;
 		const auto name = std::format("{}_t{:08x}", xhash_name(color->name), hash_name(key));
 		if (const auto known = converted_images.find(name); known != converted_images.end())
 		{
@@ -769,7 +771,7 @@ namespace zonetool::t9::converter::t7::image
 		{
 			for (auto i = y * color_surface.width; i < (y + 1) * color_surface.width; i++)
 			{
-				const auto amount = mask_values ? mask_values[i * 4] / 255.0f : alpha_mask ? source[i * 4 + 3] / 255.0f : 1.0f; // PS of techset 6d601388023d6321
+				const auto amount = is_untinted ? 0.0f : mask_values ? mask_values[i * 4] / 255.0f : alpha_mask ? source[i * 4 + 3] / 255.0f : 1.0f; // PS of techset 6d601388023d6321
 				const auto picture = ground ? ground->amounts[y * ground->size / color_surface.height * ground->size + i % color_surface.width * ground->size / color_surface.width] : 1.0f;
 				for (auto c = 0; c < 3; c++)
 				{
