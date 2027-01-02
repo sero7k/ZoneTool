@@ -145,7 +145,7 @@ These rules are relative to the data of the map. Check their result on a new map
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |
-| Exposure: one stop over the curve, in the bias, the limits and the baked light. Measured on six Cold War views | `get_exposure_stop` in `assets/sun.cpp` |
+| Exposure: 0.4 stops over the curve, in the bias, the limits and the baked light. Measured on five Cold War views through the output table | `get_exposure_stop` in `assets/sun.cpp` |
 | Weight of the baked light in the exposure: the weight of the map, 0.5 at most in BO3 | `share` in `set_exposure_probes` in `assets/sun.cpp` |
 | Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |

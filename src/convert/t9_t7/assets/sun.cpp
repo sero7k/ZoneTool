@@ -1720,9 +1720,9 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		};
 
-		float get_exposure_stop() // measured on six Cold War views, TODO: not found in the asm
+		float get_exposure_stop() // measured on five Cold War views, TODO: not found in the asm
 		{
-			return get_look().picture_meter > 0.0f ? 1.0f : 0.0f;
+			return get_look().picture_meter > 0.0f ? 0.4f : 0.0f;
 		}
 
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
