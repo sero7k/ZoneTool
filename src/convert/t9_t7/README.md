@@ -137,6 +137,7 @@ These rules are relative to the data of the map. Check their result on a new map
 
 | Rule | Place |
 |---|---|
+| Light grids, 1.066. T9 multiplies them by the mean of its diffuse law, BO3 does not. Mean over all views at roughness 0.75, as the sun | `build_probe_volumes` in `assets/sun.cpp` |
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |

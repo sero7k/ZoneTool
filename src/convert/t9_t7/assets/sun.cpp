@@ -1427,6 +1427,7 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			const auto diffuse_mean = 1.066f; // roughness 0.75 (cs 4c71dda300a27546)
 			auto lowest = FLT_MAX;
 			auto highest = 0.0f;
 			for (auto i = 0u; i < grids.size(); i++)
@@ -1457,7 +1458,7 @@ namespace zonetool::t9::converter::t7::sun
 							rgb ratio{};
 							for (auto c = 0; c < 3; c++) // BO3 multiplies the volume by the probe cube along the axis (cda0b752), T9 does not
 							{
-								ratio[c] = std::min(source[c] / std::max(light ? (*light)[axis * 2 + negative][c] : 1.0f, 0.001f), 64.0f);
+								ratio[c] = std::min(source[c] * diffuse_mean / std::max(light ? (*light)[axis * 2 + negative][c] : 1.0f, 0.001f), 64.0f);
 								sum += ratio[c];
 							}
 
