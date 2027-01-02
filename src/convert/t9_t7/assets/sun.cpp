@@ -1276,14 +1276,24 @@ namespace zonetool::t9::converter::t7::sun
 					}
 
 					lit.clear();
-					auto sum = 0.0f;
+					auto own_weight = get_probe_weight(group, *box.probe, point);
+					auto override_sum = config.isOverride ? own_weight : 0.0f;
+					auto sum = own_weight;
 					for (const auto* other : others)
 					{
 						if (const auto weight = get_probe_weight(group, *other->probe, point); weight > 0.0f)
 						{
 							lit.emplace_back(other, weight);
 							sum += weight;
+							override_sum += other->probe->config.isOverride ? weight : 0.0f;
 						}
+					}
+
+					if (override_sum >= 1.0f) // override probes first (cs 4c71dda300a27546)
+					{
+						std::erase_if(lit, [](const auto& entry) { return !entry.first->probe->config.isOverride; });
+						own_weight = config.isOverride ? own_weight : 0.0f;
+						sum = override_sum;
 					}
 
 					if (lit.empty())
@@ -1291,8 +1301,6 @@ namespace zonetool::t9::converter::t7::sun
 						continue;
 					}
 
-					const auto own_weight = get_probe_weight(group, *box.probe, point);
-					sum += own_weight;
 					for (auto side = 0u; side < 6; side++)
 					{
 						const auto half = side / 3;
@@ -1426,6 +1434,9 @@ namespace zonetool::t9::converter::t7::sun
 					}
 				}
 			}
+
+			const auto override_count = std::ranges::count_if(boxes, [](const auto& box) { return box && box->probe->config.isOverride; });
+			ZONETOOL_INFO("gfxworld \"%s\": %u of %u light grids are of override probes", map_name.data(), static_cast<unsigned int>(override_count), loaded);
 
 			const auto diffuse_mean = 1.066f; // roughness 0.75 (cs 4c71dda300a27546)
 			auto lowest = FLT_MAX;
