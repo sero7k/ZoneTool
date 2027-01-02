@@ -1,4 +1,5 @@
 #include <std_include.hpp>
+#include "destructibles.hpp"
 #include "placements.hpp"
 #include "sound.hpp"
 #include "sound/audio_file.hpp"
@@ -20,9 +21,9 @@ namespace zonetool::h1::converter::t7::sound
 			return list && list->head && list->count ? list : nullptr;
 		}
 
-		bool is_enabled() // TODO: always on once a bank was heard in the game
+		bool is_enabled()
 		{
-			return utils::flags::has_flag("map_sound");
+			return !utils::flags::has_flag("no_map_sound");
 		}
 
 		class bank
@@ -198,6 +199,11 @@ namespace zonetool::h1::converter::t7::sound
 		for (const auto& zone : zones)
 		{
 			sounds.add(zone.bed, true);
+		}
+
+		for (const auto& [alias, looping] : destructibles::find_sounds(map))
+		{
+			sounds.add(alias, looping);
 		}
 
 		sounds.dump(zones);

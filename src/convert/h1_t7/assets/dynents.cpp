@@ -29,33 +29,6 @@ namespace zonetool::h1::converter::t7::dynents
 			return props;
 		}
 
-		target::PhysPreset* convert_preset(const PhysPreset* preset, utils::memory::allocator& allocator) // TODO: damping, MWR has none in its preset
-		{
-			if (!preset)
-			{
-				return nullptr;
-			}
-
-			const auto* loaded = static_cast<const PhysPreset*>(db_find_asset(ASSET_TYPE_PHYSPRESET, preset->name + (preset->name[0] == ',' ? 1 : 0)));
-			const auto& source = loaded ? *loaded : *preset;
-			auto* converted = allocator.allocate<target::PhysPreset>();
-			converted->name = allocator.duplicate_string(std::format("mwr_{}", source.name));
-			converted->mass = source.mass * mass_scale;
-			converted->bounce = source.bounce;
-			converted->friction = source.friction;
-			converted->bulletForceScale = source.bulletForceScale;
-			converted->explosiveForceScale = source.explosiveForceScale;
-			converted->gravityScale = 1.0f;
-			if (mark_written(target::ASSET_TYPE_PHYSPRESET, converted->name))
-			{
-				write_asset(target::ASSET_TYPE_PHYSPRESET, converted, converted->name);
-			}
-
-			auto* reference = allocator.allocate<target::PhysPreset>();
-			reference->name = converted->name;
-			return reference;
-		}
-
 		bool convert_prop(const DynEntityDef& source, target::DynEntityDef& converted, utils::memory::allocator& allocator)
 		{
 			std::copy_n(source.pose.quat, 4, converted.pose.quat);
@@ -76,6 +49,33 @@ namespace zonetool::h1::converter::t7::dynents
 			converted.contents = surface_flags::convert_contents(static_cast<std::uint32_t>(source.contents)) | CONTENTS_ITEMCLIP; // stock physics props
 			return true;
 		}
+	}
+
+	target::PhysPreset* convert_preset(const PhysPreset* preset, utils::memory::allocator& allocator) // TODO: damping, MWR has none in its preset
+	{
+		if (!preset)
+		{
+			return nullptr;
+		}
+
+		const auto* loaded = static_cast<const PhysPreset*>(db_find_asset(ASSET_TYPE_PHYSPRESET, preset->name + (preset->name[0] == ',' ? 1 : 0)));
+		const auto& source = loaded ? *loaded : *preset;
+		auto* converted = allocator.allocate<target::PhysPreset>();
+		converted->name = allocator.duplicate_string(std::format("mwr_{}", source.name));
+		converted->mass = source.mass * mass_scale;
+		converted->bounce = source.bounce;
+		converted->friction = source.friction;
+		converted->bulletForceScale = source.bulletForceScale;
+		converted->explosiveForceScale = source.explosiveForceScale;
+		converted->gravityScale = 1.0f;
+		if (mark_written(target::ASSET_TYPE_PHYSPRESET, converted->name))
+		{
+			write_asset(target::ASSET_TYPE_PHYSPRESET, converted, converted->name);
+		}
+
+		auto* reference = allocator.allocate<target::PhysPreset>();
+		reference->name = converted->name;
+		return reference;
 	}
 
 	std::uint32_t count(const clipMap_t* clip_map)
