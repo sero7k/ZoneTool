@@ -1266,7 +1266,9 @@ namespace zonetool::t9::converter::t7::sun
 					rgb point{config.cullOrigin[0], config.cullOrigin[1], config.cullOrigin[2]};
 					for (auto axis = 0; axis < 3; axis++)
 					{
-						const auto offset = (static_cast<float>(cell[axis]) / static_cast<float>(std::max(box.dims[axis], 2u) - 1) - 0.5f) * std::abs(config.sizeMin[axis] + config.sizeMax[axis]);
+						const auto last = static_cast<float>(std::max(box.dims[axis], 2u) - 1);
+						const auto position = std::clamp(static_cast<float>(cell[axis]), 0.5f, last - 0.5f); // no own weight on a face
+						const auto offset = (position / last - 0.5f) * std::abs(config.sizeMin[axis] + config.sizeMax[axis]);
 						for (auto i = 0; i < 3; i++)
 						{
 							point[i] += offset * config.rotation[axis][i];
