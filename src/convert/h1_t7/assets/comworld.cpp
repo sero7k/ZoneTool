@@ -40,7 +40,8 @@ namespace zonetool::h1::converter::t7::comworld
 			constexpr auto stock_softness = 3.0f; // Biodome, Nuk3town
 			target::GfxConfig_Light light{};
 			light.dAttenuation = light_shape::get_full_distance(source);
-			const auto scale = shape.strength / (light_shape::bo3_light_scale * light.dAttenuation * light.dAttenuation);
+			constexpr auto diffuse_share = 0.7f; // of N.L on rough paint, BO3 0.62 x (1 - (1 - N.L x (1 - N.V / 2))^2)
+			const auto scale = shape.strength / (diffuse_share * light_shape::bo3_light_scale * light.dAttenuation * light.dAttenuation);
 			for (auto axis = 0; axis < 3; axis++)
 			{
 				light.origin[axis] = source.origin[axis];
@@ -50,7 +51,7 @@ namespace zonetool::h1::converter::t7::comworld
 			}
 
 			const auto range = shape.far_distance - shape.near_distance;
-			light.specScale = 1.0f;
+			light.specScale = diffuse_share;
 			light.cut_on = shape.near_distance;
 			light.cut_off = shape.far_distance;
 			light.near_edge = std::clamp(shape.near_ramp / range, 0.0f, 1.0f);
