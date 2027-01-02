@@ -146,7 +146,7 @@ These rules are relative to the data of the map. Check their result on a new map
 | Air before the sky picture: fog records of the T9 light state | `add_sky_air` in `assets/sun.cpp` |
 | Sun on surfaces: color and intensity of the map through the stock air table `$pbrsky_transmittance_sun`, as in the light pass of T9. The air of the map counts for the fog and the sky only. Without the table: the air of the map | `get_surface_sun_light` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
-| Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |
+| Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map. The light at the eye takes what the curve there differs from the mean, for the share of the picture too, 1 stop at most | `get_mean_compensation`, `curve_share` in `assets/sun.cpp` |
 | Light at the eye: the stored light grids that the T9 meter reads, with their cells and overrides. Where no grid counts, the light of the cubes | `assets/eye_light.hpp`, `read_stored_light` in `assets/sun.cpp` |
 | Exposure bias of 0.54 EV: T9 meters the mean of 3x2 blocks, BO3 the log of each pixel. Measured on four views of three maps, 0.39 to 0.80 | `picture_meter` in `look.hpp` |
 | Weight of the baked light in the exposure: the weight of the map, 0.5 at most in BO3 | `share` in `set_exposure_probes` in `assets/sun.cpp` |

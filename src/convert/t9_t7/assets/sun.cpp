@@ -1573,6 +1573,12 @@ namespace zonetool::t9::converter::t7::sun
 			std::fill_n(exposure.blends[0].blendMaxs, 3, blend_width);
 		}
 
+		struct curve_share // T9 takes the curve at the eye for the picture too (0x7ff6e094b161), BO3 one bias for the map
+		{
+			float mean;
+			float picture_over_eye;
+		};
+
 		class exposure_law
 		{
 		public:
@@ -1587,7 +1593,7 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
-			float apply(const float light, const std::array<float, 3>& point) const // metered light to the light that the map is exposed for
+			float apply(const float light, const std::array<float, 3>& point, const curve_share& curve) const // metered light to the light that the map is exposed for
 			{
 				const auto metered = std::log2(get_look().picture_meter > 0.0f ? light : 2.0f * light) + 3.0f; // the T9 weights sum to 2
 				auto ev = 0.0f;
@@ -1600,14 +1606,14 @@ namespace zonetool::t9::converter::t7::sun
 					{
 						const auto weight = volume.source.kind == kind ? category_volume::get_weight(volume.source, category_index, point) : 0.0f;
 						sum += weight;
-						total += weight > 0.0f ? weight * volume.limits.get_ev(metered) : 0.0f;
+						total += weight > 0.0f ? weight * volume.limits.get_ev(metered, curve) : 0.0f;
 					}
 
 					ev += rest * total / std::max(sum, 1.0f);
 					rest *= 1.0f - std::min(sum, 1.0f);
 				}
 
-				ev += rest > 0.0f ? rest * this->outside.get_ev(metered) : 0.0f;
+				ev += rest > 0.0f ? rest * this->outside.get_ev(metered, curve) : 0.0f;
 				return std::exp2(ev - 3.0f) * 0.5f;
 			}
 
@@ -1678,6 +1684,12 @@ namespace zonetool::t9::converter::t7::sun
 					const auto index = std::min(static_cast<unsigned int>(position), 254u);
 					const auto value = std::lerp(half_float::half_to_float(this->compensation[index]), half_float::half_to_float(this->compensation[index + 1]), position - index);
 					return ev + (std::isfinite(value) ? value : 0.0f);
+				}
+
+				float get_ev(const float metered, const curve_share& curve) const
+				{
+					const auto ev = this->get_ev(metered);
+					return ev + std::clamp(curve.picture_over_eye * (ev - this->clamp(metered) - curve.mean), -1.0f, 1.0f); // exposure_compute stays 1 stop around it
 				}
 			};
 
@@ -1829,8 +1841,6 @@ namespace zonetool::t9::converter::t7::sun
 				return 1.0f;
 			}
 
-			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX});
-
 			std::array<float, 3> mins{FLT_MAX, FLT_MAX, FLT_MAX};
 			std::array<float, 3> maxs{-FLT_MAX, -FLT_MAX, -FLT_MAX};
 			for (auto i = 1u; i <= group.localProbeCount; i++)
@@ -1924,6 +1934,8 @@ namespace zonetool::t9::converter::t7::sun
 			const auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
 			const auto share = get_look().picture_meter > 0.0f ? std::clamp((1.0f - state.exposureCurveWeight) / probe_weight, 1.0f / 16.0f, 1.0f) : 1.0f;
 			const auto bias_scale = std::exp2(-get_look().picture_meter - curve); // BO3 raises the baked light by the bias too
+			const curve_share at_eye{curve, get_look().picture_meter > 0.0f ? (1.0f - probe_weight * share) / (probe_weight * share) : 0.0f};
+			const auto map_light = law.apply(exposure::measure_horizon(cubes->front()), {FLT_MAX, FLT_MAX, FLT_MAX}, at_eye);
 			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
@@ -1944,7 +1956,7 @@ namespace zonetool::t9::converter::t7::sun
 				for (auto k = 0u; k < block.values.size(); k++)
 				{
 					const auto vertex = k % vertex_count;
-					const auto light = law.apply(block.values[k], block.get_point(vertex));
+					const auto light = law.apply(block.values[k], block.get_point(vertex), at_eye);
 					lowest = std::min(lowest, light);
 					highest = std::max(highest, light);
 					probe.pData[k] = half_float::float_to_half((light * bias_scale / probe.value - (1.0f - share)) / share);
