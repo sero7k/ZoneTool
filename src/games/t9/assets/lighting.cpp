@@ -332,6 +332,16 @@ namespace zonetool::t9
 		for (auto v = 0u; v < asset->volumeCount; v++)
 		{
 			const auto& volume = asset->volumes[v];
+			for (auto g = 0u; g < 4; g++)
+			{
+				const auto& list = volume.imageTripleLists[g];
+				for (auto i = 0ull; list.triples && i < list.tripleCount; i++)
+				{
+					const auto& images = list.triples[i].images;
+					ZONETOOL_INFO("volume %u grids %u record %llu %s %s %s", v, g, i, image_name(images[0]).data(), image_name(images[1]).data(), image_name(images[2]).data());
+				}
+			}
+
 			const auto prefix = std::format("{}volume{}_", folder, v);
 			write_raw(prefix + "values", volume.values, volume.valueCount);
 
