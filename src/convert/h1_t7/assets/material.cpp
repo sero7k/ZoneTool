@@ -116,7 +116,7 @@ namespace zonetool::h1::converter::t7::material
 
 		std::array<float, 4> get_leaf_shares(const Material* asset) // MWR bends the light by the normal and raises it to a power, BO3 has the cosine on each side
 		{
-			static const auto parameters = image::hash_name("sssTransmittanceParams");
+			static const auto parameters = image::hash_name("ssstransmittanceparams"); // MWR hashes lower case
 			constexpr auto sun = 3.3f; // against the light around
 			constexpr auto eye_steps = 16;
 			constexpr auto steps = 32;
@@ -124,7 +124,8 @@ namespace zonetool::h1::converter::t7::material
 			const auto found = std::ranges::find(constants, parameters, &MaterialConstantDef::nameHash);
 			if (found == constants.end())
 			{
-				throw std::runtime_error("no sssTransmittanceParams");
+				ZONETOOL_WARNING("leaf \"%s\" has no sssTransmittanceParams, its light stays on one side", asset->name);
+				return {1.0f, 0.0f, 0.0f, 0.0f};
 			}
 
 			const auto bend = found->literal[1], power = found->literal[2];
