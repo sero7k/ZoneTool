@@ -488,7 +488,7 @@ namespace zonetool::t9::converter::iw8::lights
 			bulbs += is_bulb_light(convert_light(light));
 			area_lights += light.type == COM_PRIMARY_LIGHT_TYPE_AREA;
 			cookies += light.image != nullptr;
-			lod_fades += light.lodFadeEnd > 0.0f;
+			lod_fades += light.lodFadeStart > 0.0f;
 			clamped += luminance(light.color) * light.emitterSize[0] * light.emitterSize[1] * inch_to_meter * inch_to_meter > max_local_intensity;
 			unshadowed += light.castsShadow == 0;
 		}

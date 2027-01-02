@@ -2566,7 +2566,7 @@ namespace zonetool::t9
 		std::uint8_t castsDynamicShadow;
 		char __pad4c[0x1A];
 		float lodFadeRange;
-		float lodFadeEnd;
+		float lodFadeStart;
 		char __pad5[0x10];
 		float boundsMin[3];
 		float boundsMax[3];

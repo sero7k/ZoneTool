@@ -910,6 +910,21 @@ namespace zonetool::t9::converter::t7::comworld
 			return converted;
 		}
 
+		void set_distance_fade(target::GfxConfig_Light& light, const ComPrimaryLight& source) // T9: 0x7FF6E4538CA0, BO3: sub_141C4BD80
+		{
+			if (source.lodFadeStart <= 0.0f)
+			{
+				return;
+			}
+
+			const auto widest_view = 0.4776f; // tan of half the height, 65 degrees
+			const auto size = light.cut_off * (light.type == target::LIGHT_TYPE_SPOT ? 0.5f : 1.0f) / widest_view;
+			const auto range = std::max(source.lodFadeRange, 1.0f);
+			light.mCullingUseCutOffRadius = true;
+			light.mCullingCutoff = size / (source.lodFadeStart + range);
+			light.mCullingFalloff = 2.0f * size / (source.lodFadeStart + range * 0.5f) - light.mCullingCutoff; // equal at the middle and at the end
+		}
+
 		std::vector<target::ComPrimaryLight> convert_lights(const Lighting* lighting, const StaticLevelFxList* effects, const std::string& map_name)
 		{
 			std::vector<target::ComPrimaryLight> lights;
@@ -931,6 +946,7 @@ namespace zonetool::t9::converter::t7::comworld
 				boxes += light.isBoxed;
 				spots += !is_omni(light);
 				auto& converted = lights.emplace_back(convert(light));
+				set_distance_fade(converted.config, light);
 				cookies += converted.cookieIndex != 0;
 				if (light_effects::is_flickering(light, effects)) // drawn by its effect
 				{
