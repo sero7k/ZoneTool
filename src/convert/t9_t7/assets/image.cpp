@@ -2457,8 +2457,8 @@ namespace zonetool::t9::converter::t7::image
 
 		float ease_highlight(const float light) // PS 0f7911ad5f38918f
 		{
-			const auto knee = 0.875f;
-			return light <= knee ? light : knee + (1.0f - knee) * (1.0f - std::exp((knee - light) / (1.0f - knee)));
+			const auto knee = 87.5f;
+			return light <= knee ? light : knee + (100.0f - knee) * (1.0f - std::exp2((knee - light) * 0.115415595f));
 		}
 
 		rgb sample_table(const std::vector<rgb>& table, const rgb& coordinate)
