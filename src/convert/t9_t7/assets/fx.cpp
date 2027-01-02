@@ -838,6 +838,12 @@ namespace zonetool::t9::converter::t7::fx
 			std::memcpy(&elem.emitDistVariance, &source.emitDistVariance, sizeof(elem.emitDistVariance));
 			std::memcpy(&elem.emitDensity, &source.emitDensity, sizeof(elem.emitDensity));
 			elem.emitSizeForDensity = source.emitSizeForDensity;
+			if (elem.effectEmitted.name && !(elem.extraFlags & target::FX_ELEM_EMIT_BY_DENSITY) && !(elem.emitDist.base + elem.emitDistVariance.base > 0.0f))
+			{
+				ZONETOOL_WARNING("fx: an element emits \"%s\" without a distance, it is left out", elem.effectEmitted.name);
+				elem.effectEmitted = {}; // endless loop (0x1415079C3)
+			}
+
 			std::memcpy(&elem.attachedDensity, &source.attachedDensity, sizeof(elem.attachedDensity));
 			elem.attachedSizeForDensity = source.attachedSizeForDensity;
 			if (source.elemType == FX_ELEM_TYPE_CLOUD)
