@@ -281,6 +281,7 @@ namespace zonetool::t9::converter::t7::terrain
 
 				const auto first_layer = find_first_layer(terrain, part, region.cellSize);
 				auto& result = tiles.emplace_back();
+				result.first_layer = static_cast<std::uint8_t>(first_layer);
 				result.width = (part.width - 1 + step - 1) / step + 1;
 				result.height = (part.height - 1 + step - 1) / step + 1;
 				result.cell_size = region.cellSize * step;
