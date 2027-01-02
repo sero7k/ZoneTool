@@ -84,16 +84,15 @@ namespace zonetool::h1::converter::t7::sun
 
 			constexpr auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
 			const auto cover = std::min(law->slope / probe_weight, 1.0f);
-			const auto center = std::log2(volume.reflectionProbes[0].configs[0].exposure);
 			auto& settings = volume.sun.settings[0];
-			settings.evcmp = (law->offset - law->slope * center) / (1.0f - law->slope);
+			settings.evcmp = (law->offset - law->slope * law->middle) / (1.0f - law->slope);
 			auto& probe = grid.pEprobe[0];
-			probe.value = grid.baseValue = 0.18f * std::exp2(center - settings.evcmp);
+			probe.value = grid.baseValue = 0.18f * std::exp2(law->middle - settings.evcmp);
 
 			constexpr auto margin = 1048576.0f; // wider than any map, so the weight is the same everywhere
 			probe.blends[0].size[0] = (cover - 1.0f) * 0.5f * margin;
 			probe.blends[0].blendMins[0] = probe.blends[0].blendMaxs[0] = margin;
-			ZONETOOL_INFO("gfxworld \"%s\": exposure follows the picture by %g, %g stops around %g", map_name.data(), 1.0f - law->slope, settings.evcmp, center);
+			ZONETOOL_INFO("gfxworld \"%s\": exposure follows the picture by %g, %g stops around %g", map_name.data(), 1.0f - law->slope, settings.evcmp, law->middle);
 		}
 
 		struct shadow_surface

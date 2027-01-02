@@ -7,6 +7,7 @@ namespace zonetool::h1::converter::t7::grading
 	{
 		float slope;
 		float offset;
+		float middle; // BO3 stays one stop around it
 	};
 
 	std::optional<meter_law> read_meter_law(const std::string& map_name);

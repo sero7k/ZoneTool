@@ -232,8 +232,10 @@ namespace zonetool::h1::converter::t7::grading
 
 		constexpr auto ev_of_light = -0.583f; // EV of MWR less the stops of BO3, five settled views of mp_shipment
 		constexpr auto meter_gain = -0.435f; // 18 views each of mp_shipment (-0.44) and mp_crash (-0.43) after the veil
+		constexpr auto below_light = 0.8f; // the same views want 10.5 to 13.1 and 13.5 to 15.8
 		const auto slope = rise / range;
-		return meter_law{slope, rise + slope * (middle - ev_of_light) + meter_gain}; // the picture table holds the light adjust
+		const auto offset = rise + slope * (middle - ev_of_light) + meter_gain; // the picture table holds the light adjust
+		return meter_law{slope, offset, (1.0f - slope) * (number("tonemaplightev") - ev_of_light) + offset - below_light};
 	}
 
 	void set_veil(const std::string& map_name, target::GfxVBLOOMGPU& bloom)
