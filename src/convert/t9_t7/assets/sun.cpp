@@ -2847,164 +2847,217 @@ namespace zonetool::t9::converter::t7::sun
 			bank.worldfogskysize = 65000.0f;
 		}
 
-		struct fog_layer // one exponent with a start, all that BO3 has
+		struct fog_sample
 		{
-			float density;
-			float start;
-			float medium_share; // of the light
-			float ground_share;
+			float distance;
+			float rise;
+			rgb passed{};
+			rgb light{}; // of the ground fog and the ambient
+			rgb sun{}; // times the phase
 		};
 
-		struct ground_fog // powers of 2
+		struct fog_layer // BO3 has one, grey, with a share of the light that always passes
 		{
-			float density;
+			float half_height;
 			float start;
-			float floor; // light that always passes
+			float density;
+			float share;
+			rgb light{};
+			rgb sun{};
 		};
 
-		ground_fog get_ground_fog(const LightingVolumeState& state)
+		const auto fog_eye = 64.0f; // units over the map origin, as in get_sky_air
+
+		float get_mean_density(const float level, const float drop)
 		{
-			const auto* ground = state.unknown7CC; // TODO: hint (CodLegacyClient, T9 0xc785f00): start distance, base height, distance scale, fall-off, floor, sky fall-off, sky floor, colour rgb
-			const auto floor = std::clamp(ground[4], 0.0f, 1.0f);
-			if (ground[2] <= 0.0f || ground[3] <= 0.0f || floor >= 1.0f)
+			const auto get_depth = [](const float value) { return value < 0.0f ? std::exp2(value) : value + 1.0f; };
+			return std::abs(drop) < 1e-6f ? std::clamp(get_depth(level), 0.0f, 1.0f) : (get_depth(level + drop) - get_depth(level)) / drop;
+		}
+
+		fog_sample get_fog_sample(const LightingVolumeState& state, const rgb& sun_light, const float distance, const float up) // cs 4c71dda300a27546, rows 74 to 76 and 96 to 98
+		{
+			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient, T9 0xc785f00): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
+			const auto* ground = state.unknown7CC; // TODO: hint, as above: start distance, base height, distance scale, fall-off, floor, sky fall-off, sky floor, colour rgb
+			fog_sample result{distance, distance * up};
+			auto ground_passed = 1.0f;
+			if (ground[2] > 0.0f && ground[3] > 0.0f)
+			{
+				const auto depth = distance * get_mean_density((ground[1] - fog_eye) / ground[3], -result.rise / ground[3]);
+				ground_passed = std::max(std::exp2(std::min((ground[0] - depth) / ground[2], 0.0f)), ground[4]);
+			}
+
+			const auto traced = std::min(distance, medium[2]);
+			const auto depth = traced * get_mean_density((medium[0] - fog_eye) * medium[1], -traced * up * medium[1]);
+			for (auto c = 0; c < 3; c++)
+			{
+				const auto extinction = medium[4 + c] + medium[8 + c];
+				const auto passed = std::exp2(-extinction * depth);
+				const auto scattered = extinction > 0.0f ? (1.0f - passed) * medium[4 + c] / extinction : 0.0f;
+				result.passed[c] = ground_passed * passed;
+				result.light[c] = (1.0f - ground_passed) * ground[7 + c] * passed + scattered * (1.0f - medium[15]) * medium[12 + c];
+				result.sun[c] = scattered * sun_light[c] * medium[11];
+			}
+
+			return result;
+		}
+
+		float get_phase_spread(const LightingVolumeState& state)
+		{
+			const auto g = state.unknown724[7];
+			return 1.55f * g - 0.55f * g * g * g;
+		}
+
+		std::optional<fog_layer> fit_fog(const LightingVolumeState& state, const rgb& sun_light) // least relative error on a lit and a dark surface
+		{
+			std::vector<fog_sample> samples;
+			for (const auto up : {0.02f, 0.1f, 0.25f, 0.5f})
+			{
+				for (auto i = 0; i <= 16; i++) // 250 to 64000 units
+				{
+					samples.emplace_back(get_fog_sample(state, sun_light, 250.0f * std::exp2(static_cast<float>(i) * 0.5f), up));
+				}
+			}
+
+			const auto k = get_phase_spread(state);
+			const auto sun = get_sun_light(state);
+			const auto lit = (sun[0] + sun[1] + sun[2]) / 3.0f * 0.15f; // a grey surface
+			struct view
+			{
+				float surface;
+				float phase;
+			};
+
+			std::vector<view> views;
+			for (const auto cosine : {0.87f, 0.0f, -0.87f}) // to the sun, across, away
+			{
+				const auto phase = 0.25f * std::numbers::inv_pi_v<float> * (1.0f - k * k) / ((1.0f - k * cosine) * (1.0f - k * cosine));
+				views.emplace_back(lit, phase);
+				views.emplace_back(lit * 0.1f, phase);
+			}
+
+			std::optional<fog_layer> best;
+			auto best_error = std::numeric_limits<double>::max();
+			std::vector<float> fogged(samples.size());
+			const auto try_layer = [&](fog_layer layer)
+			{
+				auto error = 0.0;
+				for (auto c = 0; c < 3; c++)
+				{
+					auto aa = 0.0, ab = 0.0, bb = 0.0, a = 0.0, b = 0.0, rest = 0.0; // light and sun of the least squares
+					for (auto i = 0u; i < samples.size(); i++)
+					{
+						const auto& sample = samples[i];
+						for (const auto& [surface, phase] : views)
+						{
+							const auto seen = surface * sample.passed[c] + sample.light[c] + sample.sun[c] * phase;
+							const double share = layer.share * fogged[i] / seen;
+							const double missing = 1.0 - surface * (1.0f - layer.share * fogged[i]) / seen;
+							aa += share * share;
+							ab += share * share * phase;
+							bb += share * share * phase * phase;
+							a += share * missing;
+							b += share * phase * missing;
+							rest += missing * missing;
+						}
+					}
+
+					const auto determinant = aa * bb - ab * ab;
+					auto light = determinant > 1e-9 * aa * bb ? (a * bb - b * ab) / determinant : 0.0;
+					auto scattered = determinant > 1e-9 * aa * bb ? (b * aa - a * ab) / determinant : 0.0;
+					if (light <= 0.0 || scattered <= 0.0)
+					{
+						light = light > 0.0 || b <= 0.0 ? std::max(a / aa, 0.0) : 0.0;
+						scattered = light > 0.0 ? 0.0 : std::max(b / bb, 0.0);
+					}
+
+					layer.light[c] = static_cast<float>(light);
+					layer.sun[c] = static_cast<float>(scattered);
+					error += rest + light * light * aa + 2.0 * light * scattered * ab + scattered * scattered * bb - 2.0 * (light * a + scattered * b);
+				}
+
+				if (error < best_error)
+				{
+					best_error = error;
+					best = layer;
+				}
+			};
+
+			if (lit <= 0.0f || std::ranges::all_of(samples, [](const fog_sample& sample) { return std::ranges::min(sample.passed) > 0.999f; }))
 			{
 				return {};
 			}
 
-			const auto depth = std::exp2(std::min(ground[1] / ground[3], 0.0f));
-			return {depth / ground[2], std::max(ground[0] / depth, 0.0f), floor};
-		}
-
-		fog_layer join_fog(const float medium, const ground_fog& ground)
-		{
-			const auto both = medium + ground.density;
-			if (both <= 0.0f || ground.density <= 0.0f || (ground.start <= 0.0f && ground.floor <= 0.0f))
+			for (auto height = 0; height <= 8; height++)
 			{
-				const auto share = both > 0.0f ? medium / both : 0.0f;
-				return {both, 0.0f, share, 1.0f - share};
-			}
-
-			std::array<float, 15> distances{}; // 64 to 8192 units
-			std::array<float, distances.size()> passed{};
-			for (auto i = 0u; i < distances.size(); i++)
-			{
-				distances[i] = 64.0f * std::exp2(static_cast<float>(i) * 0.5f);
-				passed[i] = std::exp2(-distances[i] * medium) * std::max(std::exp2(-std::max(distances[i] - ground.start, 0.0f) * ground.density), ground.floor);
-			}
-
-			const auto get_passed = [&](const fog_layer& layer, const float distance) { return std::exp2(-std::max(distance - layer.start, 0.0f) * layer.density); };
-			fog_layer best{};
-			auto best_error = std::numeric_limits<float>::max();
-			for (auto i = 0; i <= 32; i++)
-			{
-				for (auto k = 0; k <= 64; k++)
+				const auto half_height = 500.0f * std::exp2(static_cast<float>(height) * 0.5f);
+				for (const auto start : {0.0f, 125.0f, 250.0f, 500.0f, 750.0f, 1000.0f, 1500.0f, 2000.0f, 3000.0f, 4000.0f, 6000.0f, 8000.0f})
 				{
-					const fog_layer layer{medium + ground.density * static_cast<float>(k) / 64.0f, ground.start * static_cast<float>(i) / 32.0f};
-					auto error = 0.0f;
-					for (auto d = 0u; d < distances.size(); d++)
+					for (auto power = 16; power <= 34; power++) // thinner ones need a light that is out of range
 					{
-						const auto difference = get_passed(layer, distances[d]) - passed[d];
-						error += difference * difference;
-					}
+						const auto density = std::exp2(static_cast<float>(power) * -0.5f);
+						for (auto i = 0u; i < samples.size(); i++)
+						{
+							const auto fall = std::numbers::ln2_v<float> * samples[i].rise / half_height;
+							const auto depth = (1.0f - std::exp(-fall)) / fall * std::exp2(-fog_eye / half_height);
+							fogged[i] = 1.0f - std::exp2(-std::max(samples[i].distance - start, 0.0f) * depth * density);
+						}
 
-					if (error < best_error)
-					{
-						best_error = error;
-						best = layer;
+						for (auto share = 1; share <= 20; share++)
+						{
+							try_layer({half_height, start, density, static_cast<float>(share) / 20.0f});
+						}
 					}
 				}
 			}
 
-			auto weight = 0.0f;
-			for (auto d = 0u; d < distances.size(); d++)
-			{
-				const auto fogged = 1.0f - get_passed(best, distances[d]);
-				const auto before = std::exp2(-std::min(distances[d], ground.start) * medium);
-				const auto behind = before - passed[d];
-				best.medium_share += fogged * (1.0f - before + behind * medium / both);
-				best.ground_share += fogged * behind * ground.density / both;
-				weight += fogged * fogged;
-			}
-
-			if (weight <= 0.0f)
-			{
-				return {};
-			}
-
-			best.medium_share /= weight;
-			best.ground_share /= weight;
 			return best;
 		}
 
-		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state, const float lit_air)
+		void set_fog(target::GfxConfig_FogBank& bank, const LightingVolumeState& state, const float lit_air) // constants: sub_141C4EE10
 		{
-			const auto* medium = state.unknown724; // TODO: hint (CodLegacyClient, T9 0xc785f00): base height, fall-off, trace distance, samples, scattering rgb, g, absorption rgb, sun factor, ambient rgb, ambient cut
-			const auto air = get_ground_fog(state);
-			const auto* ground = state.unknown7CC;
 			bank = {};
 			bank.fogintensity = 1.0f;
 			bank.probebakeworldfogdensityscaler = 1.0f;
 			bank.sunfogintensity = 1.0f;
 			bank.worldfogskysize = 1.0f; // add_sky_air has the air of the sky
 
-			const auto sun_light = get_sun_light(state);
-			float extinction[3]{};
-			float mie[3]{};
-			float rayleigh[3]{};
-			auto start = 0.0f;
-			for (auto c = 0; c < 3; c++)
+			auto sun_light = get_sun_light(state);
+			for (auto& value : sun_light)
 			{
-				extinction[c] = medium[4 + c] + medium[8 + c];
-				const auto albedo = extinction[c] > 0.0f ? medium[4 + c] / extinction[c] : 0.0f;
-				const auto layer = join_fog(extinction[c], air);
-				const auto ambient = layer.medium_share * albedo * (1.0f - medium[15]) * medium[12 + c] + layer.ground_share * ground[7 + c];
-				mie[c] = layer.medium_share * albedo * sun_light[c] * medium[11] * lit_air * get_look().sun_haze; // T9 tests the shadow along the ray (PS 0323)
-				rayleigh[c] = ambient * 4.0f * std::numbers::pi_v<float>; // over the mean rayleigh phase
-				extinction[c] = layer.density;
-				start += layer.start / 3.0f;
+				value *= lit_air * get_look().sun_haze; // T9 tests the shadow along the ray (PS 0323)
 			}
 
-			std::ranges::copy(scene_to_target({mie[0], mie[1], mie[2]}), mie);
-			std::ranges::copy(scene_to_target({rayleigh[0], rayleigh[1], rayleigh[2]}), rayleigh);
-			const auto inscatter = (mie[0] + mie[1] + mie[2]) / 3.0f;
-
-			const auto mean_extinction = (extinction[0] + extinction[1] + extinction[2]) / 3.0f;
-			if (mean_extinction <= 0.0f || inscatter <= 0.0f)
+			const auto layer = fit_fog(state, sun_light);
+			if (!layer)
 			{
 				return;
 			}
 
-			auto mie_mean = 0.0f;
-			auto total = 0.0f;
-			for (auto c = 0; c < 3; c++)
+			const auto light = scene_to_target(layer->light);
+			const auto sun = scene_to_target(layer->sun);
+			const auto inscatter = (light[0] + light[1] + light[2] + sun[0] + sun[1] + sun[2]) / 3.0f;
+			if (inscatter <= 0.0f)
 			{
-				mie[c] /= inscatter;
-				rayleigh[c] /= inscatter;
-				mie_mean += mie[c] / 3.0f;
-				total += (mie[c] + rayleigh[c]) / 3.0f;
+				return;
 			}
 
-			const auto haze = mie_mean / total;
+			const auto haze = 1.0f / 64.0f; // the phase of the ambient has the same weight, T9 has none
 			for (auto c = 0; c < 3; c++)
 			{
-				bank._atmospherehazecolor[c] = mie[c] / haze;
-				bank._atmospherefogcolor[c] = haze < 1.0f ? rayleigh[c] / (1.0f - haze) : 0.0f;
+				bank._atmospherefogcolor[c] = light[c] / inscatter / (1.0f - haze);
+				bank._atmospherehazecolor[c] = sun[c] / inscatter / haze;
 			}
 
-			const auto g = medium[7];
-			bank.basedist = start;
-			const auto trace_distance = medium[2] > 0.0f ? medium[2] : 65000.0f;
-			const auto haze_limit = 1.0f - std::exp2(-mean_extinction * std::max(trace_distance - start, 0.0f)); // T9 stops at the trace distance
-			bank.halfdist = total / mean_extinction * haze_limit; // powers of 2 in both games
-			bank.baseheight = std::min(medium[0], 0.0f);
-			bank.halfheight = std::numbers::ln2_v<float> * (medium[0] - bank.baseheight) + (medium[1] > 0.0f ? 1.0f / medium[1] : 65000.0f);
+			bank.basedist = layer->start * std::numbers::ln2_v<float>; // BO3 scales the distance alone
+			bank.halfdist = std::numbers::ln2_v<float> / layer->density;
+			bank.halfheight = layer->half_height;
 			bank.atmospherefogdensity = 1.0f;
-			bank.atmospherehazedensity = haze;
-			bank.atmospherehazespread = 1.0f - (1.55f * g - 0.55f * g * g * g);
+			bank.atmospherehazedensity = 1.0f;
+			bank.atmospherehazespread = 1.0f - get_phase_spread(state);
 			bank.atmospherehazefadedist = 1.0f;
 			bank.atmosphereinscatterstrength = std::log2(inscatter);
-			bank.atmosphereextinctionstrength = haze_limit;
-			bank.atmospheresunstrength = 1.0f;
+			bank.atmosphereextinctionstrength = layer->share;
+			bank.atmospheresunstrength = haze;
 		}
 
 		void build_fog_volume(target::GfxWorld& world, const LightingVolumeState& state, const float lit_air, const std::string& map_name, utils::memory::allocator& allocator)
@@ -3028,11 +3081,11 @@ namespace zonetool::t9::converter::t7::sun
 			set_fog_off(volume.bank[3]);
 			const auto& bank = volume.bank[0];
 			const auto* ground = state.unknown7CC;
-			ZONETOOL_INFO("gfxworld \"%s\": ground fog from %g, scale %g, floor %g, color %g %g %g, density %g", map_name.data(), ground[0], ground[2], ground[4], ground[7], ground[8], ground[9],
-				get_ground_fog(state).density);
-			ZONETOOL_INFO("gfxworld \"%s\": fog from %g halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g", map_name.data(), bank.basedist, bank.halfdist,
+			ZONETOOL_INFO("gfxworld \"%s\": ground fog from %g, scale %g, floor %g, color %g %g %g, fall-off %g", map_name.data(), ground[0], ground[2], ground[4], ground[7], ground[8], ground[9],
+				ground[3]);
+			ZONETOOL_INFO("gfxworld \"%s\": fog from %g halfdist %g halfheight %g haze %g (%g %g %g) ambient (%g %g %g) spread %g inscatter %g share %g", map_name.data(), bank.basedist, bank.halfdist,
 				bank.halfheight, bank.atmospherehazedensity, bank._atmospherehazecolor[0], bank._atmospherehazecolor[1], bank._atmospherehazecolor[2], bank._atmospherefogcolor[0],
-				bank._atmospherefogcolor[1], bank._atmospherefogcolor[2], bank.atmospherehazespread, bank.atmosphereinscatterstrength);
+				bank._atmospherefogcolor[1], bank._atmospherefogcolor[2], bank.atmospherehazespread, bank.atmosphereinscatterstrength, bank.atmosphereextinctionstrength);
 		}
 
 		void build_outdoor_volume(target::GfxWorld& world, const state_dummies& dummies, utils::memory::allocator& allocator)
