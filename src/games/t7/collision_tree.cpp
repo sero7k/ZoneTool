@@ -58,7 +58,7 @@ namespace zonetool::t7::collision_tree
 		box bounds;
 		for (auto i = first_triangle; i < first_triangle + triangle_count; i++)
 		{
-			auto& item = entries.emplace_back(i);
+			auto& item = entries.emplace_back(entry{i, {}});
 			for (auto corner = 0u; corner < 3; corner++)
 			{
 				const auto& position = positions[indices[i * 3 + corner]];
