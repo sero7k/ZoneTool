@@ -2436,24 +2436,16 @@ namespace zonetool::t9::converter::t7::image
 
 		std::vector<rgb> make_display_table(const DirectX::Image* picture, const display_settings& settings) // the T9 screen signal at PQ(exposed light / 100)
 		{
-			const auto curves = settings.trim ? make_trim_curves(settings.trim->rows) : std::array<std::vector<rgb>, 2>{};
-			const auto trim_weight = settings.trim ? settings.trim->rows[252][0] : 0.0f;
 			const auto grade_weight = settings.color ? settings.color->rows[42][3] : 1.0f;
 			std::vector<rgb> table;
 			for (auto i = 0u; i < lut_size * lut_size * lut_size; i++)
 			{
 				const rgb coordinate{(i % lut_size) / 31.0f, (i / lut_size % lut_size) / 31.0f, (i / (lut_size * lut_size)) / 31.0f};
 				auto& entry = table.emplace_back(rgb{});
-				if (trim_weight > 0.0f)
-				{
-					const auto light = get_trim_light(settings.trim->rows, curves, coordinate);
-					std::ranges::transform(light, entry.begin(), [trim_weight](const float value) { return value * trim_weight; });
-				}
-
 				const auto graded = picture ? sample_grade(*picture, settings.grade_table, coordinate) : coordinate;
 				for (auto c = 0; c < 3; c++)
 				{
-					entry[c] += decode_pq(graded[c]) * 100.0f * grade_weight;
+					entry[c] = decode_pq(graded[c]) * 100.0f * grade_weight;
 				}
 
 				entry = scene_to_target(entry);
@@ -2511,43 +2503,52 @@ namespace zonetool::t9::converter::t7::image
 
 	namespace
 	{
-		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::function<float(float)>& show)
+		rgb get_bloom_light(const display_settings& settings, const std::array<std::vector<rgb>, 2>& curves, const float light) // the light that T9 adds for a blurred grey light
 		{
-			const auto level = std::exp2(-2.5f); // T9 bloom of older trims
+			auto coordinate = target_to_scene({light, light, light});
+			std::ranges::transform(coordinate, coordinate.begin(), [](const float value) { return encode_pq(value / 100.0f); });
+			auto added = get_trim_light(settings.trim->rows, curves, coordinate);
+			for (auto c = 0; c < 3; c++)
+			{
+				added[c] *= settings.trim->rows[252][0] / settings.white_balance[c]; // the BO3 LUT holds the white balance
+			}
+
+			return scene_to_target(added);
+		}
+
+		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::array<float, 3>& lights, const std::function<rgb(float)>& get_added)
+		{
 			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
 			const std::array<float*, 5> color_rows{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
 			const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
 
 			const auto get_knee = [](const float light, const float input_scale) { return light * input_scale / (1.0f + light * input_scale); };
-			const auto get_target = [&](const float light) // the BO3 screen amount that adds the T9 bloom to a dark surface
+			const auto get_target = [&](const float light) // the BO3 screen amount that adds the source bloom to a dark surface
 			{
 				const auto surface = 0.15f;
-				const auto shown = show(light);
 				const auto before = get_tone_signal(surface / get_exposure_ratio());
-				const auto after = get_tone_signal((surface + shown * shown) / get_exposure_ratio());
-				const auto amount = (after - before) / (1.0f - before);
-				return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
+				auto result = get_added(light);
+				for (auto& value : result)
+				{
+					const auto after = get_tone_signal((surface + std::max(value, 0.0f)) / get_exposure_ratio());
+					const auto amount = (after - before) / (1.0f - before);
+					value = amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
+				}
+
+				return result;
 			};
 
-			const auto low = 0.05f;
-			const auto high = 0.5f;
-			if (get_target(low) <= 0.0f || get_target(high) <= get_target(low) || get_target(100.0f) <= get_target(high))
-			{
-				ZONETOOL_WARNING("the T9 display curve gives no bloom");
-				return;
-			}
-
-			const auto highest = get_target(100.0f);
-			const auto steepness = std::log(get_target(low) / highest) / std::log(get_target(high) / highest);
-			auto input_scale = 0.001f;
-			for (auto step = 1000.0f; step > 0.001f; step *= 0.5f)
+			const auto low = get_target(lights[0]);
+			const auto high = get_target(lights[1]);
+			const auto highest = get_target(lights[2]);
+			const auto is_rising = [&](const int c) { return low[c] > 0.0f && high[c] > low[c] && highest[c] > high[c]; };
+			const auto steepness = is_rising(1) ? std::log(low[1] / highest[1]) / std::log(high[1] / highest[1]) : 1.0f;
+			auto input_scale = 0.00001f;
+			for (auto step = 1000.0f; step > 0.00001f; step *= 0.5f)
 			{
 				const auto scale = input_scale + step;
-				input_scale = std::log(get_knee(low, scale)) < steepness * std::log(get_knee(high, scale)) ? input_scale : scale;
+				input_scale = std::log(get_knee(lights[0], scale)) < steepness * std::log(get_knee(lights[1], scale)) ? input_scale : scale;
 			}
-
-			const auto power = std::log(get_target(high) / highest) / std::log(get_knee(high, input_scale));
-			const auto gain = std::sqrt(highest);
 
 			for (auto i = 0u; i < weights.size(); i++)
 			{
@@ -2556,17 +2557,25 @@ namespace zonetool::t9::converter::t7::image
 				radius_rows[i][3] = sigma * std::numbers::sqrt3_v<float>; // BO3 blurs with a box
 			}
 
-			bloom.vRGB1[3] = level * get_exposure_ratio() * input_scale;
+			bloom.vRGB1[3] = get_exposure_ratio() * input_scale;
 			bloom.vLUM1[3] = 0.2126f;
 			bloom.vRGB2[3] = 0.7152f;
 			bloom.vLUM2[3] = 0.0722f;
 			bloom.vRGB3[3] = 1.0f;
 			bloom.vLUM3[3] = 1.0f;
 			std::fill_n(bloom.vLIW, 3, 1.0f);
-			std::fill_n(bloom.vLIG, 3, power);
-			std::fill_n(bloom.vLOW, 3, gain);
+			for (auto c = 0; c < 3; c++)
+			{
+				bloom.vLIG[c] = is_rising(c) ? std::log(high[c] / highest[c]) / std::log(get_knee(lights[1], input_scale)) : 1.0f;
+				bloom.vLOW[c] = is_rising(c) ? std::sqrt(highest[c]) : 0.0f;
+			}
+
 			bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
-			ZONETOOL_INFO("bloom: scale %g power %g gain %g, light 0.05 0.5 100 adds %g %g %g", input_scale, power, gain, get_target(low), get_target(high), highest);
+			for (const auto light : {0.2f, 1.0f, 3.0f, 10.0f})
+			{
+				const auto added = get_added(light);
+				ZONETOOL_INFO("bloom: scale %g, blurred light %g adds %g %g %g", input_scale, light, added[0], added[1], added[2]);
+			}
 		}
 	}
 
@@ -2624,7 +2633,12 @@ namespace zonetool::t9::converter::t7::image
 				const auto read = [&](const unsigned int i) { return static_cast<float>(page[i * image->width + i * lut_size + i] >> 10 & 1023) / 1023.0f; };
 				return std::lerp(read(low), read(low + 1), position - static_cast<float>(low));
 			};
-			set_bloom(*settings.bloom, show); // TODO: the bloom of the source game
+			const auto get_added = [&show](const float light)
+			{
+				const auto shown = show(light * std::exp2(-2.5f));
+				return rgb{shown * shown, shown * shown, shown * shown};
+			};
+			set_bloom(*settings.bloom, {0.28f, 2.8f, 560.0f}, get_added); // TODO: the bloom of the source game
 			image->pixels = reinterpret_cast<zonetool::t7::byte*>(page);
 			image->totalSize = static_cast<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height * sizeof(std::uint32_t));
 			ZONETOOL_INFO("LUT \"%s\": page of \"%s\", exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(), xhash_name(grade->name).data(), show(0.05f), show(0.18f), show(0.5f), show(1.0f));
@@ -2693,7 +2707,12 @@ namespace zonetool::t9::converter::t7::image
 		ZONETOOL_INFO("LUT \"%s\": T9 trim weight %g, grade table %u of \"%s\" weight %g, exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(),
 			settings.trim ? settings.trim->rows[252][0] : 0.0f, settings.grade_table, grade ? xhash_name(grade->name).data() : "", settings.color ? settings.color->rows[42][3] : 1.0f,
 			show(0.05f), show(0.18f), show(0.5f), show(1.0f));
-		set_bloom(*settings.bloom, show);
+		if (settings.trim)
+		{
+			const auto curves = make_trim_curves(settings.trim->rows);
+			set_bloom(*settings.bloom, {0.5f, 10.0f, 100.0f}, [&](const float light) { return get_bloom_light(settings, curves, light); });
+		}
+
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
 		image->totalSize = static_cast<std::uint32_t>(texel_count * sizeof(std::uint32_t));
 		write_asset(zonetool::t7::ASSET_TYPE_IMAGE, image, name);
