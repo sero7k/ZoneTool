@@ -24,6 +24,7 @@
 #include <t9/assets/gfxworld.hpp>
 
 #include <io/output_cache.hpp>
+#include <utils/io.hpp>
 #include <utils/umbra/tome.hpp>
 
 #include <DirectXMath.h>
