@@ -126,6 +126,15 @@ namespace zonetool::h1::converter::t7::grading
 			return (low + high) * 0.5f;
 		}
 
+		float take_back_glow(const float signal, const veil_law& veil) // exposed value without what the screen blend of BO3 adds too much on bright surfaces
+		{
+			constexpr auto surface = 0.05f, usual_light = 0.1f; // the blend is right on this surface, see set_veil
+			const auto exposed = get_exposed_value(signal), glow = usual_light * veil.glow / veil.scene;
+			const auto before = get_target_signal(surface);
+			const auto amount = (get_target_signal(surface + glow) - before) / (1.0f - before);
+			return signal > amount ? std::min(exposed, get_exposed_value((signal - amount) / (1.0f - amount)) + glow) : exposed;
+		}
+
 		float apply_curve(const tone_curve& tone, const float exposed) // sub_9E020, tonemap_blur_filmic
 		{
 			const auto shoulder = std::pow(tone.shoulder, 0.25f);
@@ -162,13 +171,13 @@ namespace zonetool::h1::converter::t7::grading
 			return result;
 		}
 
-		target::GfxImage* dump_table(const std::string& name, const tone_curve& tone, const film_settings& film, utils::memory::allocator& allocator)
+		target::GfxImage* dump_table(const std::string& name, const tone_curve& tone, const veil_law& veil, const film_settings& film, utils::memory::allocator& allocator)
 		{
 			constexpr auto target_key = 0.18f;
 			std::array<float, table_size> inputs{};
 			for (auto i = 0u; i < table_size; i++)
 			{
-				const auto exposed = get_exposed_value(static_cast<float>(i) / (table_size - 1)) * tone.exposure / target_key;
+				const auto exposed = take_back_glow(static_cast<float>(i) / (table_size - 1), veil) * tone.exposure / target_key;
 				inputs[i] = to_screen(apply_curve(tone, exposed));
 			}
 
@@ -273,9 +282,8 @@ namespace zonetool::h1::converter::t7::grading
 		const auto get_amount = [&](const float light) // BO3 adds the bloom as a screen over the place in the table (bloom_apply_lut), right for a surface in the shade
 		{
 			constexpr auto surface = 0.05f;
-			constexpr auto delivered = 0.54f; // 0.15 of 0.274 on 18 views of mp_crash
 			const auto before = get_target_signal(surface);
-			const auto amount = (get_target_signal(surface + light * law.glow / (law.scene * delivered)) - before) / (1.0f - before);
+			const auto amount = (get_target_signal(surface + light * law.glow / law.scene) - before) / (1.0f - before);
 			return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
 		};
 		const auto get_knee = [](const float light, const float scale) { return light * scale / (1.0f + light * scale); };
@@ -343,7 +351,7 @@ namespace zonetool::h1::converter::t7::grading
 		{
 			converted->textureTable = allocator.allocate<target::MaterialTextureDef>();
 			*converted->textureTable = source->textureTable[0];
-			picture = dump_table("img_luts_" + map.name, *tone, *film, allocator);
+			picture = dump_table("img_luts_" + map.name, *tone, read_veil(text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map.name))), *film, allocator);
 			converted->textureTable->image = picture;
 		}
 		else
