@@ -64,13 +64,27 @@ namespace zonetool::h1::converter::t7::xmodel
 			return world_area > 0.0 ? static_cast<float>(uv_area / world_area) : 0.0f;
 		}
 
-		void add_surface(converted_mesh& mesh, const XSurface& source, const Material* material, utils::memory::allocator& allocator)
+		std::vector<Face> get_shown_faces(const XSurface& source, const std::set<std::uint32_t>& hidden_bones)
+		{
+			constexpr auto bone_size = 64u; // DObjSkelMat
+			std::vector<Face> faces(source.triIndices, source.triIndices + source.triCount);
+			for (const auto& list : std::span(source.rigidVertLists, hidden_bones.empty() || !source.rigidVertLists ? 0u : source.rigidVertListCount) | std::views::reverse)
+			{
+				if (hidden_bones.contains(list.boneOffset / bone_size) && list.triOffset + list.triCount <= faces.size())
+				{
+					faces.erase(faces.begin() + list.triOffset, faces.begin() + list.triOffset + list.triCount);
+				}
+			}
+
+			return faces;
+		}
+
+		void add_surface(converted_mesh& mesh, const XSurface& source, const Material* material, const std::vector<Face>& faces, utils::memory::allocator& allocator)
 		{
 			const auto vertices = read_vertices(source);
-			const std::span faces(source.triIndices, source.triCount);
 			auto& surface = mesh.surfaces.emplace_back();
 			surface.vertCount = source.vertCount;
-			surface.triCount = source.triCount;
+			surface.triCount = static_cast<std::uint16_t>(faces.size());
 			surface.baseVertOffset = static_cast<std::uint32_t>(mesh.vertices.size());
 			surface.baseIndexOffset = static_cast<std::uint32_t>(mesh.indices.size());
 			surface.shared = mesh.mesh->shared;
@@ -78,7 +92,7 @@ namespace zonetool::h1::converter::t7::xmodel
 			surface.vertListCount = 1;
 			surface.vertList = allocator.allocate<target::XRigidVertList>();
 			surface.vertList->vertCount = source.vertCount;
-			surface.vertList->triCount = source.triCount;
+			surface.vertList->triCount = surface.triCount;
 
 			mesh.materials.push_back(material);
 			mesh.uv_densities.push_back(get_uv_density(vertices, faces));
@@ -95,7 +109,7 @@ namespace zonetool::h1::converter::t7::xmodel
 			}
 		}
 
-		std::optional<converted_mesh> convert_lod(const XModel* asset, const XModelLodInfo& lod, const std::string& name, utils::memory::allocator& allocator)
+		std::optional<converted_mesh> convert_lod(const XModel* asset, const XModelLodInfo& lod, const std::string& name, const std::set<std::uint32_t>& hidden_bones, utils::memory::allocator& allocator)
 		{
 			converted_mesh result{allocator.allocate<target::XModelMesh>()};
 			result.mesh->name = allocator.duplicate_string(name);
@@ -111,9 +125,10 @@ namespace zonetool::h1::converter::t7::xmodel
 			{
 				const auto& surface = surfaces[i];
 				const auto* material = asset->materialHandles[lod.surfIndex + i];
-				if (surface.triCount && material && material::get_world_list(material) != material::world_list::hidden)
+				const auto faces = get_shown_faces(surface, hidden_bones);
+				if (!faces.empty() && material && material::get_world_list(material) != material::world_list::hidden)
 				{
-					add_surface(result, surface, material, allocator);
+					add_surface(result, surface, material, faces, allocator);
 				}
 			}
 
@@ -210,7 +225,7 @@ namespace zonetool::h1::converter::t7::xmodel
 			}
 		}
 
-		bool write_model(const XModel* asset, const std::string& name, const bool is_physical)
+		bool write_model(const XModel* asset, const std::string& name, const bool is_physical, const std::set<std::uint32_t>& hidden_bones)
 		{
 			utils::memory::allocator allocator;
 			auto* converted = allocator.allocate<target::XModel>();
@@ -221,7 +236,7 @@ namespace zonetool::h1::converter::t7::xmodel
 			for (auto i = static_cast<int>(asset->numLods); i-- > 0;) // BO3 keeps the finest lod last
 			{
 				const auto& lod = asset->lodInfo[i];
-				if (auto mesh = convert_lod(asset, lod, std::format("{}_lod{}", name, meshes.size()), allocator))
+				if (auto mesh = convert_lod(asset, lod, std::format("{}_lod{}", name, meshes.size()), hidden_bones, allocator))
 				{
 					distances.push_back(lod.dist);
 					meshes.push_back(std::move(*mesh));
@@ -270,14 +285,14 @@ namespace zonetool::h1::converter::t7::xmodel
 
 	namespace
 	{
-		std::string dump_once(const XModel* asset, const std::string& suffix, const bool is_physical)
+		std::string dump_once(const XModel* asset, const std::string& suffix, const bool is_physical, const std::set<std::uint32_t>& hidden_bones = {})
 		{
 			const auto* loaded = find_loaded(asset);
 			const auto name = loaded->name + suffix;
 			const auto [entry, added] = converted_models.try_emplace(name, false);
 			if (added)
 			{
-				entry->second = write_model(loaded, name, is_physical);
+				entry->second = write_model(loaded, name, is_physical, hidden_bones);
 			}
 
 			return entry->second ? name : std::string{};
@@ -326,6 +341,21 @@ namespace zonetool::h1::converter::t7::xmodel
 	std::string dump(const XModel* asset)
 	{
 		return dump_once(asset, {}, false);
+	}
+
+	std::string dump_whole(const XModel* asset, const std::set<std::string>& hidden_bones)
+	{
+		const auto* loaded = find_loaded(asset);
+		std::set<std::uint32_t> indices;
+		for (auto i = 0u; loaded->boneNames && i < loaded->numBones; i++)
+		{
+			if (const auto* name = SL_ConvertToString(loaded->boneNames[i]); name && hidden_bones.contains(name))
+			{
+				indices.insert(i);
+			}
+		}
+
+		return dump_once(asset, indices.empty() ? "" : "_whole", false, indices);
 	}
 
 	std::string dump_physical(const XModel* asset)

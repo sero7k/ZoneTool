@@ -2,7 +2,6 @@
 #include "effects.hpp"
 #include "scriptables.hpp"
 #include "xmodel.hpp"
-#include "mapents/game_modes.hpp"
 
 namespace zonetool::h1::converter::t7::scriptables
 {
@@ -37,7 +36,7 @@ namespace zonetool::h1::converter::t7::scriptables
 			});
 		}
 
-		geometry::vec3 find_tag(const XModel* asset, const scr_string_t tag)
+		std::optional<geometry::vec3> find_tag(const XModel* asset, const scr_string_t tag)
 		{
 			const auto* model = asset ? xmodel::find_loaded(asset) : nullptr;
 			const std::string wanted = tag ? SL_ConvertToString(tag) : "";
@@ -50,6 +49,24 @@ namespace zonetool::h1::converter::t7::scriptables
 			}
 
 			return {};
+		}
+
+		std::set<std::string> find_hidden_tags(const ScriptableDef* def) // the broken glass stands beside the whole one in the same model
+		{
+			std::set<std::string> tags;
+			for (const auto& part : std::span(def->parts, def->parts ? def->partCount : 0u))
+			{
+				const auto first = part.stateCount ? part.states[0].tagName : scr_string_t{};
+				for (const auto& state : std::span(part.states, part.stateCount))
+				{
+					if (state.tagName && state.tagName != first && find_tag(def->baseModel, state.tagName))
+					{
+						tags.insert(SL_ConvertToString(state.tagName));
+					}
+				}
+			}
+
+			return tags;
 		}
 
 		std::string describe(const ScriptableDef* def, const ScriptableStateDef& state) // the arguments of add_scriptable_state
@@ -75,7 +92,7 @@ namespace zonetool::h1::converter::t7::scriptables
 					const auto name = handle && handle->name ? effects::dump(handle->name) : "";
 					if (!name.empty())
 					{
-						const auto place = find_tag(def->baseModel, event.data.playFx.tagName);
+						const auto place = find_tag(def->baseModel, event.data.playFx.tagName).value_or(geometry::vec3{});
 						add_run_time_asset(target::BGCACHE_SERVER_FX, name);
 						effects += std::format("\n\tadd_scriptable_effect( state, \"{}\", ( {:.1f}, {:.1f}, {:.1f} ) );", name, place[0], place[1], place[2]);
 					}
@@ -110,8 +127,15 @@ namespace zonetool::h1::converter::t7::scriptables
 
 			const auto origin = mapents::make_text(geometry::to_vec3(instance.origin));
 			const auto angles = mapents::make_text(geometry::to_vec3(instance.angles));
-			const std::string model = def->baseModel->name + (def->baseModel->name[0] == ',' ? 1 : 0);
-			auto body = mapents::game_modes::convert_model({{"classname", "script_model"}, {"model", model}, {"origin", origin}, {"angles", angles}});
+			const auto model = xmodel::dump_whole(def->baseModel, find_hidden_tags(def));
+			if (model.empty())
+			{
+				ZONETOOL_WARNING("scriptable \"%s\": its model is not converted", def->name);
+				continue;
+			}
+
+			add_run_time_asset(target::BGCACHE_XMODEL, model);
+			entity body{{"classname", "script_model"}, {"model", model}, {"origin", origin}, {"angles", angles}};
 			if (can_be_destroyed(def))
 			{
 				body.set("targetname", targetname);
