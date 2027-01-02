@@ -448,6 +448,19 @@ namespace zonetool::h1::converter::t7::shader
 			a.mad(normal.xy(), dots.select("xyxx"), asm_::l(1.0f / 1.7f, 1.0f / 1.7f, 0.0f, 0.0f), asm_::l(0.5f, 0.5f, 0.0f, 0.0f));
 		}
 
+		void share_with_neighbor(assembler& a, const std::uint32_t color_temp, const std::uint32_t covered_temp, const std::uint32_t scratch, const std::uint32_t position) // BO3 drops the chroma beside another luma
+		{
+			const auto color = asm_::r(color_temp), change = asm_::r(covered_temp), side = asm_::r(scratch);
+			a.mul(color.xyz(), color.xyzx(), change.select("wwww"));
+			a.mov(color.w(), change.select("wwww"));
+			a.deriv_rtx_fine(change.xyzw(), color.xyzw());
+			a.ftou(side.x(), asm_::v(position).select("xxxx"));
+			a.and_(side.x(), side.x(), dxbc::uint_literals(1, 1, 1, 1));
+			a.movc(side.x(), side.x(), asm_::l(-0.5f), asm_::l(0.5f));
+			a.mad(color.xyzw(), change.xyzw(), side.select("xxxx"), color.xyzw());
+			a.div(color.xyz(), color.xyzx(), color.select("wwww"));
+		}
+
 		void write_specular(assembler& a, const std::uint32_t specular_temp, const std::uint32_t scratch, const std::uint32_t coverage, const std::uint32_t position, const bool is_decal) // one chroma for each pixel
 		{
 			const auto specular = asm_::r(specular_temp), chroma = asm_::r(scratch), pixel = asm_::r(scratch + 1);
@@ -1116,6 +1129,11 @@ namespace zonetool::h1::converter::t7::shader
 			const auto normal = asm_::r(scratch + 3);
 			a.add(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::r(albedo).xyzx().neg());
 			a.max(asm_::r(specular).xyz(), asm_::r(specular).xyzx(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
+			if (surface.lets_light_through)
+			{
+				share_with_neighbor(a, specular, values.through, scratch, 0);
+			}
+
 			a.add(asm_::r(albedo).xyz(), asm_::r(albedo).xyzx(), asm_::r(emission).xyzx().neg());
 			if (scales_ground(surface.blend) || surface.blend == surface_blend::additive)
 			{
