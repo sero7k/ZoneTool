@@ -55,7 +55,8 @@
 	<path class="edge yellow" d="M530 278H560" marker-end="url(#end-yellow)"/>
 	<path class="edge yellow" d="M710 278H745" marker-start="url(#end-yellow)"/>
 	<path class="edge green" d="M745 278H780" marker-end="url(#end-green)"/>
-	<path class="edge green" d="M590 410V358H480V306" marker-end="url(#end-green)"/>
+	<path class="edge green" d="M535 358H480V306" marker-end="url(#end-green)"/>
+	<path class="edge yellow" d="M535 358H590V410" marker-end="url(#end-yellow)"/>
 	<path class="edge yellow" d="M635 410V306" marker-end="url(#end-yellow)"/>
 	<path class="edge yellow" d="M780 438H710" marker-end="url(#end-yellow)"/>
 	<path class="edge red" d="M895 410V306" marker-end="url(#end-red)"/>

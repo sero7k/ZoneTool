@@ -14,6 +14,8 @@ Remove a row when its fix is seen in the game. "Reported" rows come from the 25 
 | Model pool: Splash peaked at 4288 of 4352 | Splash | Measure again |
 | Crash "TOO MANY ANIMATED BONES" | Evac, older build | Needs two clean 600 s matches |
 | No usable frame rate numbers | All maps | Open |
+| A tower wall stands in the sun, BO3 shades it by a cloud: models near the camera miss the cloud shade | Citadel (`mp_ruins`), perhaps others | Cause found, fix in work |
+| The glowing red lines of a tower are missing in one view, a draw limit of MWR is suspected | Citadel (`mp_ruins`) | Open |
 | The game sometimes stays in the main menu after a start | Client | Cause unknown |
 | The thin water trickle of the fountain is missing | Empire (`mp_rome`) | Open |
 | Maps built before 31 December need a rebuild for the reflection fades and the water | All maps but `mp_rome`, `mp_skyjacked`, `mp_ruins` | Open |

@@ -24,7 +24,12 @@ What each route converts. The dot shows how far the route is, as in the graph.
 
 ![x64-zt compatibility by route and asset](.github/assets/compatibility.svg)
 
-T7 → H1 converts directly, without a step through IW7. Empire, Skyjacked and Citadel converted on one build without hand work and match BO3 in the game: every prop, bots, the objectives, and 23 of 23 views compared side by side. Effects and weapons are still in work, `T7_H1_KNOWN_ISSUES.md` lists the open points. New fixes land on [`t7-h1-green`](https://github.com/sero7k/ZoneTool/tree/t7-h1-green) first. T9 → T7 is in work on [`t9-t7`](https://github.com/sero7k/ZoneTool/tree/t9-t7). T8 → T7 and IW8 → H1 are at the start.
+The Black Ops III routes:
+
+- **T7 → H1** converts directly, without a step through IW7. Skyjacked, Empire (`mp_rome`) and `mp_shrine` run on the present build with every prop in place and match BO3 in the game. Citadel (`mp_ruins`) runs too, with two visible faults left. Effects and weapons are still in work, `T7_H1_KNOWN_ISSUES.md` lists the open points. New fixes land on [`t7-h1-ruins`](https://github.com/sero7k/ZoneTool/tree/t7-h1-ruins) first.
+- **T9 → T7** is partial, on [`t9-t7-green`](https://github.com/sero7k/ZoneTool/tree/t9-t7-green). WMD, Checkmate, Miami Strike and Zoo run on one build with every prop, and a full match with bots ends on each of them. The light does not match Cold War yet.
+- **H1 → T7** is new and partial, on [`h1-t7`](https://github.com/sero7k/ZoneTool/tree/h1-t7), with native shader conversion. Shipment runs and looks close to MW Remastered. Crash converts, but has not been started in the game yet.
+- **T8 → T7** and **IW8 → H1** are at the start.
 
 The [x64-zt documentation](https://docs.auroramod.dev/x64-zt#game-conversion-support) has more information about asset conversion.
 

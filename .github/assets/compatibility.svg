@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="1278" viewBox="0 0 1480 1278" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1480" height="1308" viewBox="0 0 1480 1308" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
 	<style>
 		text { fill: #e6edf3; font-size: 14px }
 		.code { font-size: 14px; font-weight: 600; text-anchor: middle }
@@ -9,7 +9,7 @@
 		.work { fill: none; stroke: #d29922; stroke-width: 2.5 }
 		.no { stroke: #484f58; stroke-width: 2; stroke-linecap: round }
 	</style>
-	<rect width="1480" height="1278" rx="12" fill="#0d1117"/>
+	<rect width="1480" height="1308" rx="12" fill="#0d1117"/>
 	<text x="538" y="50" class="code">World</text>
 	<text x="622" y="50" class="code">Lights</text>
 	<text x="706" y="50" class="code">Collision</text>
@@ -273,7 +273,7 @@
 	<path d="M60 866H1420" stroke="#30363d"/>
 	<circle cx="68" cy="887" r="5" fill="#d29922"/><text x="88" y="892" class="route">T9 → T7</text><text x="200" y="892" class="label">Black Ops Cold War → Black Ops III</text>
 	<path d="M531 887l5 5l9 -10" class="yes"/>
-	<path d="M615 887l5 5l9 -10" class="yes"/>
+	<circle cx="622" cy="887" r="6" class="work"/>
 	<path d="M699 887l5 5l9 -10" class="yes"/>
 	<path d="M783 887l5 5l9 -10" class="yes"/>
 	<path d="M867 887l5 5l9 -10" class="yes"/>
@@ -283,33 +283,33 @@
 	<path d="M1203 887l5 5l9 -10" class="yes"/>
 	<path d="M1287 887l5 5l9 -10" class="yes"/>
 	<circle cx="1378" cy="887" r="6" class="work"/>
-	<circle cx="68" cy="917" r="5" fill="#f85149"/><text x="88" y="922" class="route">T8 → T7</text><text x="200" y="922" class="label">Black Ops 4 → Black Ops III</text>
-	<circle cx="538" cy="917" r="6" class="work"/>
-	<circle cx="622" cy="917" r="6" class="work"/>
-	<circle cx="706" cy="917" r="6" class="work"/>
+	<circle cx="68" cy="917" r="5" fill="#d29922"/><text x="88" y="922" class="route">H1 → T7</text><text x="200" y="922" class="label">MW Remastered → Black Ops III</text>
+	<path d="M531 917l5 5l9 -10" class="yes"/>
+	<path d="M615 917l5 5l9 -10" class="yes"/>
+	<path d="M699 917l5 5l9 -10" class="yes"/>
 	<circle cx="790" cy="917" r="6" class="work"/>
 	<circle cx="874" cy="917" r="6" class="work"/>
-	<circle cx="958" cy="917" r="6" class="work"/>
-	<path d="M1037 917h10" class="no"/>
+	<path d="M951 917l5 5l9 -10" class="yes"/>
+	<circle cx="1042" cy="917" r="6" class="work"/>
 	<circle cx="1126" cy="917" r="6" class="work"/>
 	<circle cx="1210" cy="917" r="6" class="work"/>
-	<path d="M1289 917h10" class="no"/>
+	<circle cx="1294" cy="917" r="6" class="work"/>
 	<path d="M1373 917h10" class="no"/>
-	<text x="60" y="958" class="group">To Modern Warfare 2019</text>
-	<path d="M60 968H1420" stroke="#30363d"/>
-	<circle cx="68" cy="989" r="5" fill="#3fb950"/><text x="88" y="994" class="route">IW7 → IW8</text><text x="200" y="994" class="label">Infinite Warfare → Modern Warfare 2019</text>
-	<path d="M531 989l5 5l9 -10" class="yes"/>
-	<path d="M615 989l5 5l9 -10" class="yes"/>
-	<path d="M699 989l5 5l9 -10" class="yes"/>
-	<path d="M783 989l5 5l9 -10" class="yes"/>
-	<path d="M867 989l5 5l9 -10" class="yes"/>
-	<path d="M951 989l5 5l9 -10" class="yes"/>
-	<path d="M1035 989l5 5l9 -10" class="yes"/>
-	<path d="M1119 989l5 5l9 -10" class="yes"/>
-	<path d="M1203 989l5 5l9 -10" class="yes"/>
-	<path d="M1287 989l5 5l9 -10" class="yes"/>
-	<path d="M1371 989l5 5l9 -10" class="yes"/>
-	<circle cx="68" cy="1019" r="5" fill="#d29922"/><text x="88" y="1024" class="route">S4 → IW8</text><text x="200" y="1024" class="label">Vanguard → Modern Warfare 2019</text>
+	<circle cx="68" cy="947" r="5" fill="#f85149"/><text x="88" y="952" class="route">T8 → T7</text><text x="200" y="952" class="label">Black Ops 4 → Black Ops III</text>
+	<circle cx="538" cy="947" r="6" class="work"/>
+	<circle cx="622" cy="947" r="6" class="work"/>
+	<circle cx="706" cy="947" r="6" class="work"/>
+	<circle cx="790" cy="947" r="6" class="work"/>
+	<circle cx="874" cy="947" r="6" class="work"/>
+	<circle cx="958" cy="947" r="6" class="work"/>
+	<path d="M1037 947h10" class="no"/>
+	<circle cx="1126" cy="947" r="6" class="work"/>
+	<circle cx="1210" cy="947" r="6" class="work"/>
+	<path d="M1289 947h10" class="no"/>
+	<path d="M1373 947h10" class="no"/>
+	<text x="60" y="988" class="group">To Modern Warfare 2019</text>
+	<path d="M60 998H1420" stroke="#30363d"/>
+	<circle cx="68" cy="1019" r="5" fill="#3fb950"/><text x="88" y="1024" class="route">IW7 → IW8</text><text x="200" y="1024" class="label">Infinite Warfare → Modern Warfare 2019</text>
 	<path d="M531 1019l5 5l9 -10" class="yes"/>
 	<path d="M615 1019l5 5l9 -10" class="yes"/>
 	<path d="M699 1019l5 5l9 -10" class="yes"/>
@@ -318,36 +318,36 @@
 	<path d="M951 1019l5 5l9 -10" class="yes"/>
 	<path d="M1035 1019l5 5l9 -10" class="yes"/>
 	<path d="M1119 1019l5 5l9 -10" class="yes"/>
-	<path d="M1205 1019h10" class="no"/>
+	<path d="M1203 1019l5 5l9 -10" class="yes"/>
 	<path d="M1287 1019l5 5l9 -10" class="yes"/>
-	<path d="M1373 1019h10" class="no"/>
-	<circle cx="68" cy="1049" r="5" fill="#f85149"/><text x="88" y="1054" class="route">T9 → IW8</text><text x="200" y="1054" class="label">Black Ops Cold War → Modern Warfare 2019</text>
+	<path d="M1371 1019l5 5l9 -10" class="yes"/>
+	<circle cx="68" cy="1049" r="5" fill="#d29922"/><text x="88" y="1054" class="route">S4 → IW8</text><text x="200" y="1054" class="label">Vanguard → Modern Warfare 2019</text>
 	<path d="M531 1049l5 5l9 -10" class="yes"/>
 	<path d="M615 1049l5 5l9 -10" class="yes"/>
 	<path d="M699 1049l5 5l9 -10" class="yes"/>
 	<path d="M783 1049l5 5l9 -10" class="yes"/>
 	<path d="M867 1049l5 5l9 -10" class="yes"/>
 	<path d="M951 1049l5 5l9 -10" class="yes"/>
-	<path d="M1037 1049h10" class="no"/>
-	<path d="M1121 1049h10" class="no"/>
+	<path d="M1035 1049l5 5l9 -10" class="yes"/>
+	<path d="M1119 1049l5 5l9 -10" class="yes"/>
 	<path d="M1205 1049h10" class="no"/>
 	<path d="M1287 1049l5 5l9 -10" class="yes"/>
 	<path d="M1373 1049h10" class="no"/>
-	<text x="60" y="1090" class="group">Newer games</text>
-	<path d="M60 1100H1420" stroke="#30363d"/>
-	<circle cx="68" cy="1121" r="5" fill="#3fb950"/><text x="88" y="1126" class="route">IW8 → IW9</text><text x="200" y="1126" class="label">Modern Warfare 2019 → Modern Warfare II</text>
-	<path d="M531 1121l5 5l9 -10" class="yes"/>
-	<path d="M615 1121l5 5l9 -10" class="yes"/>
-	<path d="M699 1121l5 5l9 -10" class="yes"/>
-	<path d="M783 1121l5 5l9 -10" class="yes"/>
-	<path d="M867 1121l5 5l9 -10" class="yes"/>
-	<path d="M951 1121l5 5l9 -10" class="yes"/>
-	<path d="M1035 1121l5 5l9 -10" class="yes"/>
-	<path d="M1119 1121l5 5l9 -10" class="yes"/>
-	<path d="M1203 1121l5 5l9 -10" class="yes"/>
-	<path d="M1287 1121l5 5l9 -10" class="yes"/>
-	<path d="M1371 1121l5 5l9 -10" class="yes"/>
-	<circle cx="68" cy="1151" r="5" fill="#d29922"/><text x="88" y="1156" class="route">IW9 → JUP</text><text x="200" y="1156" class="label">Modern Warfare II → Modern Warfare III</text>
+	<circle cx="68" cy="1079" r="5" fill="#f85149"/><text x="88" y="1084" class="route">T9 → IW8</text><text x="200" y="1084" class="label">Black Ops Cold War → Modern Warfare 2019</text>
+	<path d="M531 1079l5 5l9 -10" class="yes"/>
+	<path d="M615 1079l5 5l9 -10" class="yes"/>
+	<path d="M699 1079l5 5l9 -10" class="yes"/>
+	<path d="M783 1079l5 5l9 -10" class="yes"/>
+	<path d="M867 1079l5 5l9 -10" class="yes"/>
+	<path d="M951 1079l5 5l9 -10" class="yes"/>
+	<path d="M1037 1079h10" class="no"/>
+	<path d="M1121 1079h10" class="no"/>
+	<path d="M1205 1079h10" class="no"/>
+	<path d="M1287 1079l5 5l9 -10" class="yes"/>
+	<path d="M1373 1079h10" class="no"/>
+	<text x="60" y="1120" class="group">Newer games</text>
+	<path d="M60 1130H1420" stroke="#30363d"/>
+	<circle cx="68" cy="1151" r="5" fill="#3fb950"/><text x="88" y="1156" class="route">IW8 → IW9</text><text x="200" y="1156" class="label">Modern Warfare 2019 → Modern Warfare II</text>
 	<path d="M531 1151l5 5l9 -10" class="yes"/>
 	<path d="M615 1151l5 5l9 -10" class="yes"/>
 	<path d="M699 1151l5 5l9 -10" class="yes"/>
@@ -357,9 +357,9 @@
 	<path d="M1035 1151l5 5l9 -10" class="yes"/>
 	<path d="M1119 1151l5 5l9 -10" class="yes"/>
 	<path d="M1203 1151l5 5l9 -10" class="yes"/>
-	<path d="M1289 1151h10" class="no"/>
-	<path d="M1373 1151h10" class="no"/>
-	<circle cx="68" cy="1181" r="5" fill="#f85149"/><text x="88" y="1186" class="route">JUP → T10</text><text x="200" y="1186" class="label">Modern Warfare III → Black Ops 6</text>
+	<path d="M1287 1151l5 5l9 -10" class="yes"/>
+	<path d="M1371 1151l5 5l9 -10" class="yes"/>
+	<circle cx="68" cy="1181" r="5" fill="#d29922"/><text x="88" y="1186" class="route">IW9 → JUP</text><text x="200" y="1186" class="label">Modern Warfare II → Modern Warfare III</text>
 	<path d="M531 1181l5 5l9 -10" class="yes"/>
 	<path d="M615 1181l5 5l9 -10" class="yes"/>
 	<path d="M699 1181l5 5l9 -10" class="yes"/>
@@ -371,7 +371,7 @@
 	<path d="M1203 1181l5 5l9 -10" class="yes"/>
 	<path d="M1289 1181h10" class="no"/>
 	<path d="M1373 1181h10" class="no"/>
-	<circle cx="68" cy="1211" r="5" fill="#f85149"/><text x="88" y="1216" class="route">T10 → SAT</text><text x="200" y="1216" class="label">Black Ops 6 → Black Ops 7</text>
+	<circle cx="68" cy="1211" r="5" fill="#f85149"/><text x="88" y="1216" class="route">JUP → T10</text><text x="200" y="1216" class="label">Modern Warfare III → Black Ops 6</text>
 	<path d="M531 1211l5 5l9 -10" class="yes"/>
 	<path d="M615 1211l5 5l9 -10" class="yes"/>
 	<path d="M699 1211l5 5l9 -10" class="yes"/>
@@ -383,8 +383,20 @@
 	<path d="M1203 1211l5 5l9 -10" class="yes"/>
 	<path d="M1289 1211h10" class="no"/>
 	<path d="M1373 1211h10" class="no"/>
-	<path d="M60 1248l5 5l9 -10" class="yes"/><text x="86" y="1252" class="label">converted</text><circle cx="196" cy="1248" r="6" class="work"/><text x="212" y="1252" class="label">in work</text><path d="M290 1248h10" class="no"/><text x="310" y="1252" class="label">not converted</text>
-	<circle cx="470" cy="1248" r="5" fill="#3fb950"/><text x="484" y="1252" class="label">supported</text>
-	<circle cx="590" cy="1248" r="5" fill="#d29922"/><text x="604" y="1252" class="label">partial</text>
-	<circle cx="690" cy="1248" r="5" fill="#f85149"/><text x="704" y="1252" class="label">experimental</text>
+	<circle cx="68" cy="1241" r="5" fill="#f85149"/><text x="88" y="1246" class="route">T10 → SAT</text><text x="200" y="1246" class="label">Black Ops 6 → Black Ops 7</text>
+	<path d="M531 1241l5 5l9 -10" class="yes"/>
+	<path d="M615 1241l5 5l9 -10" class="yes"/>
+	<path d="M699 1241l5 5l9 -10" class="yes"/>
+	<path d="M783 1241l5 5l9 -10" class="yes"/>
+	<path d="M867 1241l5 5l9 -10" class="yes"/>
+	<path d="M951 1241l5 5l9 -10" class="yes"/>
+	<path d="M1035 1241l5 5l9 -10" class="yes"/>
+	<path d="M1119 1241l5 5l9 -10" class="yes"/>
+	<path d="M1203 1241l5 5l9 -10" class="yes"/>
+	<path d="M1289 1241h10" class="no"/>
+	<path d="M1373 1241h10" class="no"/>
+	<path d="M60 1278l5 5l9 -10" class="yes"/><text x="86" y="1282" class="label">converted</text><circle cx="196" cy="1278" r="6" class="work"/><text x="212" y="1282" class="label">in work</text><path d="M290 1278h10" class="no"/><text x="310" y="1282" class="label">not converted</text>
+	<circle cx="470" cy="1278" r="5" fill="#3fb950"/><text x="484" y="1282" class="label">supported</text>
+	<circle cx="590" cy="1278" r="5" fill="#d29922"/><text x="604" y="1282" class="label">partial</text>
+	<circle cx="690" cy="1278" r="5" fill="#f85149"/><text x="704" y="1282" class="label">experimental</text>
 </svg>
