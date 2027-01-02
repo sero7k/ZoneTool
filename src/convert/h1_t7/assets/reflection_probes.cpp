@@ -75,6 +75,73 @@ namespace zonetool::h1::converter::t7::reflection_probes
 			return geometry::to_vec3(source->draw.reflectionProbeOrigins[region.probe].origin);
 		}
 
+		light_volume::axis_light get_surface_light(const GfxWorld* source, const region& region, const light_volume::volume& light) // BO3 lowers a cube to the light around a surface, but never raises it
+		{
+			struct sample
+			{
+				float level;
+				float area;
+				light_volume::axis_light light;
+			};
+
+			std::vector<sample> samples;
+			auto total = 0.0f;
+			for (const auto& surface : std::span(source->dpvs.surfaces, source->surfaceCount))
+			{
+				if (surface.laf.fields.reflectionProbeIndex != region.probe)
+				{
+					continue;
+				}
+
+				const auto* vertices = source->draw.vd.vertices + surface.tris.firstVertex;
+				const auto* indices = source->draw.indices + surface.tris.baseIndex;
+				for (auto k = 0; k < surface.tris.triCount * 3; k += 3)
+				{
+					const auto a = geometry::to_vec3(vertices[indices[k]].xyz), b = geometry::to_vec3(vertices[indices[k + 1]].xyz), c = geometry::to_vec3(vertices[indices[k + 2]].xyz);
+					const vec3 center{(a[0] + b[0] + c[0]) / 3.0f, (a[1] + b[1] + c[1]) / 3.0f, (a[2] + b[2] + c[2]) / 3.0f};
+					if (center[0] < region.bounds.min[0] || center[0] > region.bounds.max[0] || center[1] < region.bounds.min[1] || center[1] > region.bounds.max[1]
+						|| center[2] < region.bounds.min[2] || center[2] > region.bounds.max[2])
+					{
+						continue;
+					}
+
+					auto& added = samples.emplace_back(sample{0.0f, geometry::triangle_area(a, b, c), light_volume::sample(light, center)});
+					for (const auto& side : added.light)
+					{
+						added.level += geometry::dot(side, {0.2126f, 0.7152f, 0.0722f}) / 6.0f;
+					}
+
+					total += added.area;
+				}
+			}
+
+			if (total <= 0.0f)
+			{
+				return light_volume::sample(light, get_origin(source, region));
+			}
+
+			std::ranges::sort(samples, {}, &sample::level);
+			auto passed = 0.0f;
+			const auto middle = std::ranges::find_if(samples, [&](const sample& entry) { return (passed += entry.area) >= total * 0.5f; });
+			const auto wanted = middle != samples.end() ? middle->level : samples.back().level;
+			light_volume::axis_light result{};
+			auto level = 0.0f;
+			for (const auto& entry : samples)
+			{
+				level += entry.level * entry.area / total;
+				for (auto side = 0u; side < result.size(); side++)
+				{
+					for (auto channel = 0; channel < 3; channel++)
+					{
+						result[side][channel] += entry.light[side][channel] * entry.area / total;
+					}
+				}
+			}
+
+			std::ranges::transform(result, result.begin(), [&](const vec3& side) { return geometry::scale(side, level > 0.0f ? wanted / level : 1.0f); });
+			return result;
+		}
+
 		bool overlap(const geometry::box& a, const geometry::box& b)
 		{
 			return a.min[0] < b.max[0] && a.max[0] > b.min[0] && a.min[1] < b.max[1] && a.max[1] > b.min[1] && a.min[2] < b.max[2] && a.max[2] > b.min[2];
@@ -244,7 +311,7 @@ namespace zonetool::h1::converter::t7::reflection_probes
 				return false;
 			}
 
-			const auto baked = light_volume::sample(light, get_origin(source, region));
+			const auto baked = get_surface_light(source, region, light);
 			auto& levels = pictures.emplace_back();
 			for (auto level = 0u; level < level_count; level++)
 			{
