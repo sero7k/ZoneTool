@@ -1990,6 +1990,7 @@ namespace zonetool::t9::converter::t7::sun
 		const auto shadow_tree_far = 0x52000000u; // 2^37, stock dummy tree element
 		const auto shadow_tree_tolerance = 0.5f;
 		const auto shadow_tree_fine_limit = std::size_t{32000000}; // words, a root reaches 2^25
+		const auto shadow_strip_limit = std::size_t{16000000}; // triangles in memory
 
 		float get_grazing_offset(const float steepness) // BO3 has the same offset along the ray (sub_141C51410), T9 along the normal
 		{
@@ -2188,6 +2189,14 @@ namespace zonetool::t9::converter::t7::sun
 		{
 			xmodel::triangle_uvs uvs;
 			const image::opacity_mask* mask;
+		};
+
+		struct tile_range
+		{
+			unsigned int first_x;
+			unsigned int last_x;
+			unsigned int first_y;
+			unsigned int last_y;
 		};
 
 		void draw_shadow_triangle(shadow_tile& tile, const std::array<float, 9>& t, const sun_cutout* cutout, const float tile_x, const float tile_y) // tile corner in cells
@@ -2393,85 +2402,98 @@ namespace zonetool::t9::converter::t7::sun
 			const auto width = static_cast<float>(tiles_x * 128);
 			const auto height = static_cast<float>(tiles_y * 128);
 
-			auto z_min = FLT_MAX, z_max = -FLT_MAX;
-			std::vector<sun_triangle> triangles;
-			std::vector<sun_cutout> cutouts;
 			std::unordered_map<const Material*, std::optional<image::opacity_mask>> masks;
-			std::vector<std::vector<std::uint32_t>> tile_triangles(static_cast<std::size_t>(tiles_x) * tiles_y);
-			minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material, const minimap::scene_part)
+			const auto for_each_caster = [&](const auto& callback)
 			{
-				if (material && material::is_sea(material))
+				minimap::for_each_scene_triangle(districts, terrain, map_name, [&](const float* a, const float* b, const float* c, const xmodel::triangle_uvs& uvs, const Material* material, const minimap::scene_part part)
 				{
-					return; // its waves go below the plane
-				}
+					if (material && material::is_sea(material))
+					{
+						return; // its waves go below the plane
+					}
 
-				std::array<float, 9> projected{};
-				const float* points[3] = {a, b, c};
-				for (auto k = 0; k < 3; k++)
-				{
-					projected[k * 3 + 0] = (dot(right, points[k]) - x_center) / cell + width * 0.5f;
-					projected[k * 3 + 1] = -(dot(up, points[k]) - y_center) / cell + height * 0.5f;
-					projected[k * 3 + 2] = dot(forward, points[k]);
-				}
+					std::array<float, 9> projected{};
+					const float* points[3] = {a, b, c};
+					for (auto k = 0; k < 3; k++)
+					{
+						projected[k * 3 + 0] = (dot(right, points[k]) - x_center) / cell + width * 0.5f;
+						projected[k * 3 + 1] = -(dot(up, points[k]) - y_center) / cell + height * 0.5f;
+						projected[k * 3 + 2] = dot(forward, points[k]);
+					}
 
-				const image::opacity_mask* mask = nullptr;
-				if (material)
+					const image::opacity_mask* mask = nullptr;
+					if (material)
+					{
+						const auto [found, added] = masks.try_emplace(material);
+						if (added)
+						{
+							found->second = material::read_opacity(material);
+						}
+
+						if (found->second)
+						{
+							mask = &*found->second;
+							move_from_sun(projected, cell, get_look().leaf_shadow_offset);
+						}
+					}
+
+					const auto lo_x = std::min({projected[0], projected[3], projected[6]});
+					const auto hi_x = std::max({projected[0], projected[3], projected[6]});
+					const auto lo_y = std::min({projected[1], projected[4], projected[7]});
+					const auto hi_y = std::max({projected[1], projected[4], projected[7]});
+					if (hi_x < 0.0f || hi_y < 0.0f || lo_x >= width || lo_y >= height)
+					{
+						return;
+					}
+
+					const tile_range range
+					{
+						static_cast<unsigned int>(std::max(lo_x, 0.0f) / 128.0f), static_cast<unsigned int>(std::min(hi_x, width - 1.0f) / 128.0f),
+						static_cast<unsigned int>(std::max(lo_y, 0.0f) / 128.0f), static_cast<unsigned int>(std::min(hi_y, height - 1.0f) / 128.0f),
+					};
+					callback(projected, sun_cutout{uvs, mask}, range, part == minimap::scene_part::model_first && material && material::is_impostor(material));
+				});
+			};
+
+			fingerprint inputs;
+			std::unordered_map<const image::opacity_mask*, std::size_t> mask_hashes;
+			auto z_min = FLT_MAX, z_max = -FLT_MAX;
+			std::size_t triangle_count = 0;
+			std::size_t cutout_count = 0;
+			auto card_count = 0u;
+			std::vector<std::size_t> row_triangles(tiles_y);
+			for_each_caster([&](const std::array<float, 9>& points, const sun_cutout& cutout, const tile_range& range, const bool is_card)
+			{
+				z_min = std::min({z_min, points[2], points[5], points[8]});
+				z_max = std::max({z_max, points[2], points[5], points[8]});
+				triangle_count++;
+				card_count += is_card;
+				inputs.add_value(points);
+				if (cutout.mask)
 				{
-					const auto [found, added] = masks.try_emplace(material);
+					cutout_count++;
+					const auto [found, added] = mask_hashes.try_emplace(cutout.mask);
 					if (added)
 					{
-						found->second = material::read_opacity(material);
+						found->second = std::hash<std::vector<bool>>{}(cutout.mask->texels);
 					}
 
-					if (found->second)
-					{
-						mask = &*found->second;
-						move_from_sun(projected, cell, get_look().leaf_shadow_offset);
-					}
+					inputs.add_value(cutout.uvs).add_value(found->second);
 				}
 
-				const auto lo_x = std::min({projected[0], projected[3], projected[6]});
-				const auto hi_x = std::max({projected[0], projected[3], projected[6]});
-				const auto lo_y = std::min({projected[1], projected[4], projected[7]});
-				const auto hi_y = std::max({projected[1], projected[4], projected[7]});
-				if (hi_x < 0.0f || hi_y < 0.0f || lo_x >= width || lo_y >= height)
+				for (auto y = range.first_y; y <= range.last_y; y++)
 				{
-					return;
-				}
-
-				z_min = std::min({z_min, projected[2], projected[5], projected[8]});
-				z_max = std::max({z_max, projected[2], projected[5], projected[8]});
-				const auto index = static_cast<std::uint32_t>(triangles.size());
-				auto cutout = 0u;
-				if (mask)
-				{
-					cutouts.push_back({uvs, mask});
-					cutout = static_cast<std::uint32_t>(cutouts.size());
-				}
-
-				triangles.push_back({projected, cutout});
-				for (auto y = static_cast<unsigned int>(std::max(lo_y, 0.0f) / 128.0f); y <= static_cast<unsigned int>(std::min(hi_y, height - 1.0f) / 128.0f); y++)
-				{
-					for (auto x = static_cast<unsigned int>(std::max(lo_x, 0.0f) / 128.0f); x <= static_cast<unsigned int>(std::min(hi_x, width - 1.0f) / 128.0f); x++)
-					{
-						tile_triangles[static_cast<std::size_t>(y) * tiles_x + x].push_back(index);
-					}
+					row_triangles[y]++;
 				}
 			});
 
-			if (triangles.empty())
+			if (!triangle_count)
 			{
 				return false;
 			}
 
 			const auto z_offset = 8.0f - z_min;
 			const auto span = std::ceil((z_max - z_min + 16.0f) / 64.0f) * 64.0f;
-			for (auto& triangle : triangles)
-			{
-				triangle.points[2] += z_offset;
-				triangle.points[5] += z_offset;
-				triangle.points[8] += z_offset;
-			}
 
 			std::array<float, 4> detail{0.0f, 0.0f, width, height}; // cells
 			if (play_area)
@@ -2486,6 +2508,8 @@ namespace zonetool::t9::converter::t7::sun
 				}
 			}
 
+			std::vector<sun_triangle> triangles; // of one strip
+			std::vector<sun_cutout> cutouts;
 			const auto encode_tile = [&](shadow_tile& tile, const std::vector<std::uint32_t>& triangle_indices, const float tile_x, const float tile_y)
 			{
 				tile.sample_size = cell / tile.samples_per_cell;
@@ -2514,13 +2538,13 @@ namespace zonetool::t9::converter::t7::sun
 
 			std::size_t fine_count = 0;
 			std::size_t fine_total = 0;
+			auto strip_count = 0u;
 			const auto build_words = [&]
 			{
-				std::vector<std::vector<std::uint32_t>> tiles(tile_triangles.size());
-				std::vector<std::array<std::vector<std::uint32_t>, 16>> fine_blocks(tile_triangles.size()); // quarters of a tile and axis
-				std::vector<std::uint32_t> tile_indices(tiles.size());
-				std::iota(tile_indices.begin(), tile_indices.end(), 0u);
-				std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), [&](const std::uint32_t index)
+				std::vector<std::vector<std::uint32_t>> tiles(static_cast<std::size_t>(tiles_x) * tiles_y);
+				std::vector<std::array<std::vector<std::uint32_t>, 16>> fine_blocks(tiles.size()); // quarters of a tile and axis
+				std::vector<std::vector<std::uint32_t>> tile_triangles(tiles.size());
+				const auto build_tile = [&](const std::uint32_t index)
 				{
 					if (tile_triangles[index].empty())
 					{
@@ -2546,7 +2570,65 @@ namespace zonetool::t9::converter::t7::sun
 					{
 						fine_blocks[index][i] = encode_tile(tile, tile_triangles[index], tile_x + static_cast<float>(i % 4 * 32), tile_y + static_cast<float>(i / 4 * 32));
 					}
-				});
+				};
+
+				const auto read_strip = [&](const unsigned int first_row, const unsigned int last_row, const std::size_t size)
+				{
+					triangles.clear();
+					triangles.reserve(size);
+					cutouts.clear();
+					for_each_caster([&](const std::array<float, 9>& points, const sun_cutout& cutout, const tile_range& range, bool)
+					{
+						if (range.last_y < first_row || range.first_y > last_row)
+						{
+							return;
+						}
+
+						const auto triangle = static_cast<std::uint32_t>(triangles.size());
+						if (cutout.mask)
+						{
+							cutouts.push_back(cutout);
+						}
+
+						auto& added = triangles.emplace_back(points, cutout.mask ? static_cast<std::uint32_t>(cutouts.size()) : 0u);
+						for (auto k = 2; k < 9; k += 3)
+						{
+							added.points[k] += z_offset;
+						}
+
+						for (auto y = std::max(range.first_y, first_row); y <= std::min(range.last_y, last_row); y++)
+						{
+							for (auto x = range.first_x; x <= range.last_x; x++)
+							{
+								tile_triangles[static_cast<std::size_t>(y) * tiles_x + x].push_back(triangle);
+							}
+						}
+					});
+				};
+
+				for (auto row = 0u; row < tiles_y;)
+				{
+					const auto first_row = row;
+					auto size = row_triangles[row++];
+					while (row < tiles_y && size + row_triangles[row] <= shadow_strip_limit)
+					{
+						size += row_triangles[row++];
+					}
+
+					read_strip(first_row, row - 1, std::min(size, triangle_count));
+					std::vector<std::uint32_t> tile_indices(static_cast<std::size_t>(row - first_row) * tiles_x);
+					std::iota(tile_indices.begin(), tile_indices.end(), first_row * tiles_x);
+					std::for_each(std::execution::par, tile_indices.begin(), tile_indices.end(), build_tile);
+					for (const auto index : tile_indices)
+					{
+						std::vector<std::uint32_t>().swap(tile_triangles[index]);
+					}
+
+					strip_count++;
+				}
+
+				std::vector<sun_triangle>().swap(triangles);
+				std::vector<sun_cutout>().swap(cutouts);
 
 				std::vector<std::uint32_t> words(root_words);
 				std::vector<std::uint32_t> tile_addresses(tiles.size());
@@ -2618,25 +2700,7 @@ namespace zonetool::t9::converter::t7::sun
 				return words;
 			};
 
-			fingerprint inputs;
 			inputs.add_value(std::array{width, height, span, cell, shadow_tree_tolerance, get_look().wall_shadow_offset}).add_value(detail).add_value(shadow_tree_fine_limit);
-			for (const auto& triangle : triangles)
-			{
-				inputs.add_value(triangle.points).add_value(triangle.cutout);
-			}
-
-			std::unordered_map<const image::opacity_mask*, std::size_t> mask_hashes;
-			for (const auto& cutout : cutouts)
-			{
-				const auto [found, added] = mask_hashes.try_emplace(cutout.mask);
-				if (added)
-				{
-					found->second = std::hash<std::vector<bool>>{}(cutout.mask->texels);
-				}
-
-				inputs.add_value(cutout.uvs).add_value(found->second);
-			}
-
 			const auto words = load_or_build_words(filesystem::get_dump_path() + "sun_shadow_tree.bin", inputs.value(), build_words);
 			if (words.size() >= (1u << 25))
 			{
@@ -2681,8 +2745,13 @@ namespace zonetool::t9::converter::t7::sun
 			std::memcpy(tree->fallback->elements, &shadow_tree_far, sizeof(std::uint32_t));
 			sst.shadowTree = tree;
 
-			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles, %zu with an opacity map, depth span %g, %zu words, %zu of %zu fine blocks", map_name.data(), tiles_x, tiles_y, cell,
-				triangles.size(), cutouts.size(), span, words.size(), fine_count, fine_total);
+			ZONETOOL_INFO("gfxworld \"%s\": sun shadow tree %ux%u tiles, cells of %g units, %zu triangles in %u strips, %zu with an opacity map, depth span %g, %zu words, %zu of %zu fine blocks", map_name.data(), tiles_x, tiles_y, cell,
+				triangle_count, strip_count, cutout_count, span, words.size(), fine_count, fine_total);
+			if (card_count)
+			{
+				ZONETOOL_WARNING("gfxworld \"%s\": %u trees cast the shadow of their far card, they have no other mesh", map_name.data(), card_count);
+			}
+
 			return true;
 		}
 
