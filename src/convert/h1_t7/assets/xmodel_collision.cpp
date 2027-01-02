@@ -57,7 +57,7 @@ namespace zonetool::h1::converter::t7::xmodel_collision
 			return found != kinds.end() ? &*found : nullptr;
 		}
 
-		std::vector<trace_shape> read_shapes(const XModel* source, const std::vector<std::uint32_t>& bone_map)
+		std::vector<trace_shape> read_shapes(const XModel* source, const std::vector<std::uint32_t>& bone_map, const int coarser = 0)
 		{
 			std::vector<trace_shape> shapes;
 			if (source->collLod < 0 || source->collLod >= source->numLods || !source->collSurfs)
@@ -65,7 +65,7 @@ namespace zonetool::h1::converter::t7::xmodel_collision
 				return shapes;
 			}
 
-			const auto& lod = source->lodInfo[source->collLod];
+			const auto& lod = source->lodInfo[std::min<int>(source->collLod + coarser, source->numLods - 1)];
 			const auto* surfaces = xmodel::find_surfaces(lod);
 			for (auto i = 0u; surfaces && i < lod.numsurfs; i++)
 			{
@@ -224,19 +224,26 @@ namespace zonetool::h1::converter::t7::xmodel_collision
 
 	void add_rigged_trace(target::XModel& converted, const XModel* source, const xmodel::rig& parts, utils::memory::allocator& allocator)
 	{
-		auto shapes = read_shapes(source, parts.hit_bones);
-		if (parts.wreck)
+		std::vector<trace_shape> shapes;
+		auto triangle_count = std::size_t{};
+		for (auto coarser = 0; coarser < source->numLods && (!coarser || triangle_count * 3 > 0xFFFF); coarser++)
 		{
-			std::ranges::move(read_shapes(parts.wreck, std::vector(parts.wreck->numBones, parts.wreck_bone)), std::back_inserter(shapes));
+			shapes = read_shapes(source, parts.hit_bones, coarser);
+			if (parts.wreck)
+			{
+				std::ranges::move(read_shapes(parts.wreck, std::vector(parts.wreck->numBones, parts.wreck_bone), coarser), std::back_inserter(shapes));
+			}
+
+			triangle_count = std::accumulate(shapes.begin(), shapes.end(), std::size_t{}, [](const std::size_t count, const trace_shape& shape) { return count + shape.triangles.size(); });
 		}
 
-		const auto triangle_count = std::accumulate(shapes.begin(), shapes.end(), std::size_t{}, [](const std::size_t count, const trace_shape& shape) { return count + shape.triangles.size(); });
 		if (shapes.empty() || shapes.size() > 0xFF || triangle_count * 3 > 0xFFFF)
 		{
 			ZONETOOL_WARNING("XModel \"%s\" does not stop bullets: %zu shapes, %zu triangles", source->name, shapes.size(), triangle_count);
 			return;
 		}
 
+		ZONETOOL_INFO("XModel \"%s\": %zu shapes of %zu triangles stop bullets", source->name, shapes.size(), triangle_count);
 		store_shapes(converted, shapes, allocator);
 		converted.collLod = make_trace_mesh(shapes, std::string(converted.name) + "_col", allocator);
 		write_asset(target::ASSET_TYPE_XMODELMESH, converted.collLod, converted.collLod->name);
