@@ -271,8 +271,6 @@ namespace zonetool::h1::converter::t7::reflection_probes
 				std::copy_n(box.origin, 3, config.origin);
 				std::copy_n(box.cullOrigin, 3, config.cullOrigin);
 				config.cullRadius = box.cullRadius;
-				config.planeCount = 1; // without one the box becomes the walls of the reflection (sub_141C50870)
-				config.wldClipPlanes[0][3] = -65504.0f;
 				for (auto axis = 0; axis < 3; axis++)
 				{
 					config.size_min[axis] = config.size_max[axis] = box.size_min[axis] + box.blend_mins[axis];
