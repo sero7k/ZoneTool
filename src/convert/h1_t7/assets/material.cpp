@@ -25,7 +25,7 @@ namespace zonetool::h1::converter::t7::material
 
 		const char* get_default_image(const Material* asset, const std::uint32_t name_hash)
 		{
-			static const auto color_map = image::hash_name("colorMap");
+			static const auto color_map = image::hash_name("colormap"); // MWR hashes lower case
 			const auto is_normal = std::ranges::any_of(std::span(asset->textureTable, asset->textureCount), [name_hash](const MaterialTextureDef& texture)
 			{
 				return texture.nameHash == name_hash && texture.semantic == TS_NORMAL_MAP;
@@ -116,7 +116,7 @@ namespace zonetool::h1::converter::t7::material
 
 		std::array<float, 4> get_leaf_shares(const Material* asset) // MWR bends the light by the normal and raises it to a power, BO3 has the cosine on each side
 		{
-			static const auto parameters = image::hash_name("ssstransmittanceparams"); // MWR hashes lower case
+			static const auto parameters = image::hash_name("ssstransmittanceparams");
 			constexpr auto sun = 3.3f; // against the light around
 			constexpr auto eye_steps = 16;
 			constexpr auto steps = 32;
@@ -262,6 +262,36 @@ namespace zonetool::h1::converter::t7::material
 
 			return name;
 		}
+	}
+
+	float get_mean_albedo(const Material* asset)
+	{
+		static const auto color_map = image::hash_name("colormap");
+		static std::unordered_map<std::string, float> albedos;
+		const auto* source = resolve(asset);
+		const std::span textures(source->textureTable, source->textureCount);
+		const auto texture = std::ranges::find(textures, color_map, &MaterialTextureDef::nameHash);
+		const auto* listed = texture != textures.end() ? texture->u.image : nullptr;
+		if (!listed || !listed->name)
+		{
+			return 0.0f;
+		}
+
+		const std::string name = listed->name + (listed->name[0] == ',' ? 1 : 0);
+		const auto [entry, added] = albedos.try_emplace(name, 0.0f);
+		if (added)
+		{
+			const auto* loaded = static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, name));
+			const auto mean = image::get_mean_light(loaded ? loaded : listed);
+			if (!mean)
+			{
+				ZONETOOL_WARNING("material \"%s\": the color of \"%s\" is not known", source->name, name.data());
+			}
+
+			entry->second = mean.value_or(0.0f);
+		}
+
+		return entry->second;
 	}
 
 	world_list get_world_list(const Material* asset)

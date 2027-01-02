@@ -359,6 +359,7 @@ namespace zonetool::h1::converter::t7::gfxworld
 
 				geometry.surfaces.push_back(*converted);
 				geometry.are_occluders.push_back(list == world_list::opaque && !has_holes(source->dpvs.surfaces[index].material));
+				geometry.albedos.push_back(list == world_list::opaque ? material::get_mean_albedo(source->dpvs.surfaces[index].material) : 0.0f);
 				geometry.bounds.include(geometry::to_vec3(converted->tris.mins));
 				geometry.bounds.include(geometry::to_vec3(converted->tris.maxs));
 				for (auto order = get_list_order(list); order < geometry.list_end.size(); order++)

@@ -14,12 +14,13 @@ namespace zonetool::h1::converter::t7::view_light
 		{
 			float distance = FLT_MAX;
 			vec3 normal{};
+			float albedo{};
 		};
 
 		class triangle_tree
 		{
 		public:
-			explicit triangle_tree(std::vector<geometry::triangle> world) : triangles_(std::move(world))
+			explicit triangle_tree(std::vector<surface_triangle> world) : triangles_(std::move(world))
 			{
 				this->nodes_.reserve(this->triangles_.size());
 				if (!this->triangles_.empty())
@@ -94,7 +95,7 @@ namespace zonetool::h1::converter::t7::view_light
 				std::uint32_t count;
 			};
 
-			std::vector<geometry::triangle> triangles_;
+			std::vector<surface_triangle> triangles_;
 			std::vector<node> nodes_;
 
 			void add_node(const std::uint32_t first, const std::uint32_t count)
@@ -105,8 +106,8 @@ namespace zonetool::h1::converter::t7::view_light
 				const auto part = std::span(this->triangles_).subspan(first, count);
 				for (const auto& triangle : part)
 				{
-					std::ranges::for_each(triangle, [&](const vec3& corner) { bounds.include(corner); });
-					middles.include(get_middle(triangle));
+					std::ranges::for_each(triangle.corners, [&](const vec3& corner) { bounds.include(corner); });
+					middles.include(get_middle(triangle.corners));
 				}
 
 				this->nodes_.push_back({bounds, first, count});
@@ -118,7 +119,7 @@ namespace zonetool::h1::converter::t7::view_light
 				const auto size = geometry::subtract(middles.max, middles.min);
 				const auto axis = std::ranges::max_element(size) - size.begin();
 				const auto half = count / 2;
-				std::ranges::nth_element(part, part.begin() + half, {}, [axis](const geometry::triangle& triangle) { return get_middle(triangle)[axis]; });
+				std::ranges::nth_element(part, part.begin() + half, {}, [axis](const surface_triangle& triangle) { return get_middle(triangle.corners)[axis]; });
 				this->nodes_[index].count = 0;
 				this->add_node(first, half);
 				this->nodes_[index].first = static_cast<std::uint32_t>(this->nodes_.size());
@@ -143,8 +144,9 @@ namespace zonetool::h1::converter::t7::view_light
 				return enter <= leave ? enter : FLT_MAX;
 			}
 
-			static void add_hit(hit& nearest, const geometry::triangle& triangle, const vec3& origin, const vec3& direction)
+			static void add_hit(hit& nearest, const surface_triangle& surface, const vec3& origin, const vec3& direction)
 			{
+				const auto& triangle = surface.corners;
 				const auto a = geometry::subtract(triangle[1], triangle[0]), b = geometry::subtract(triangle[2], triangle[0]);
 				const auto p = geometry::cross(direction, b);
 				const auto determinant = geometry::dot(a, p);
@@ -158,7 +160,7 @@ namespace zonetool::h1::converter::t7::view_light
 				const auto u = geometry::dot(offset, p) / determinant, v = geometry::dot(direction, q) / determinant, distance = geometry::dot(b, q) / determinant;
 				if (u >= 0.0f && v >= 0.0f && u + v <= 1.0f && distance > 0.0f && distance < nearest.distance)
 				{
-					nearest = {distance, geometry::cross(b, a)}; // front faces are clockwise
+					nearest = {distance, geometry::cross(b, a), surface.albedo}; // front faces are clockwise
 				}
 			}
 		};
@@ -192,14 +194,12 @@ namespace zonetool::h1::converter::t7::view_light
 		}
 	}
 
-	view_grid measure(std::vector<geometry::triangle> world, const light_volume::volume& light, const vec3& to_sun, const float sun_light)
+	view_grid measure(std::vector<surface_triangle> world, const light_volume::volume& light, const vec3& to_sun, const float sun_light, const std::function<float(const vec3& direction)>& get_sky_light)
 	{
 		constexpr vec3 spacing{192.0f, 192.0f, 128.0f};
-		constexpr auto paint = 0.15f;
 		constexpr auto horizon = 12000.0f;
-		constexpr auto sky = 8.0f / comworld::light_shape::bo3_light_scale;
 		constexpr auto darkest = 0.01f / comworld::light_shape::bo3_light_scale;
-		constexpr auto rise = 0.74f, offset = 3.69f; // to the light in the picture, 18 views of mp_crash, 0.62 stops off in the mean
+		constexpr auto offset = 0.9f; // BO3 meters more than the picture shows, 18 views of mp_crash and mp_shipment
 		view_grid result{light.bounds, {}, {}};
 		for (auto axis = 0; axis < 3; axis++)
 		{
@@ -209,6 +209,12 @@ namespace zonetool::h1::converter::t7::view_light
 
 		const auto vertex_count = static_cast<std::size_t>(result.dims[0]) * result.dims[1] * result.dims[2];
 		result.stops.resize(vertex_count * side_count);
+		std::array<float, side_count * columns * rows> sky_levels;
+		for (auto i = 0u; i < sky_levels.size(); i++)
+		{
+			sky_levels[i] = get_sky_light(get_ray(i / (columns * rows), i % (columns * rows)));
+		}
+
 		const triangle_tree tree(std::move(world));
 		parallel::for_each(vertex_count, 256, [&](const std::size_t begin, const std::size_t end)
 		{
@@ -228,7 +234,7 @@ namespace zonetool::h1::converter::t7::view_light
 					{
 						const auto direction = get_ray(side, ray);
 						const auto found = tree.find(place, direction, false);
-						auto level = sky;
+						auto level = sky_levels[side * columns * rows + ray];
 						if (found.distance < horizon)
 						{
 							auto normal = geometry::scale(found.normal, 1.0f / std::max(geometry::length(found.normal), 1e-9f));
@@ -237,13 +243,13 @@ namespace zonetool::h1::converter::t7::view_light
 							point = geometry::subtract(point, geometry::scale(normal, -2.0f));
 							const auto facing = geometry::dot(normal, to_sun);
 							const auto sun = facing > 0.0f && tree.find(point, to_sun, true).distance == FLT_MAX ? facing * sun_light : 0.0f;
-							level = paint * (get_level(light_volume::sample(light, point), normal) + sun);
+							level = found.albedo * (get_level(light_volume::sample(light, point), normal) + sun);
 						}
 
 						sum += std::log2((level + darkest) / 0.18f);
 					}
 
-					result.stops[side * vertex_count + i] = sum / (columns * rows) * rise + offset;
+					result.stops[side * vertex_count + i] = sum / (columns * rows) + offset;
 				}
 			}
 		});

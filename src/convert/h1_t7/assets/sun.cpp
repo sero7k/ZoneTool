@@ -130,6 +130,13 @@ namespace zonetool::h1::converter::t7::sun
 			geometry::triangle points;
 			shadow_tree::triangle_uvs uvs;
 			const shadow_tree::cutout_mask* mask;
+			float albedo;
+		};
+
+		enum class model_detail
+		{
+			finest,
+			coarsest,
 		};
 
 		class shadow_surfaces
@@ -247,7 +254,7 @@ namespace zonetool::h1::converter::t7::sun
 			}
 		}
 
-		std::vector<model_triangle> read_model_triangles(const XModel* asset, shadow_surfaces& materials)
+		std::vector<model_triangle> read_model_triangles(const XModel* asset, const model_detail detail, shadow_surfaces& materials)
 		{
 			std::vector<model_triangle> triangles;
 			const auto* model = xmodel::find_loaded(asset);
@@ -256,7 +263,7 @@ namespace zonetool::h1::converter::t7::sun
 				return triangles;
 			}
 
-			const auto& lod = model->lodInfo[0];
+			const auto& lod = model->lodInfo[detail == model_detail::finest ? 0 : model->numLods - 1];
 			for (auto i = 0u; lod.modelSurfs && i < lod.numsurfs; i++)
 			{
 				const auto* material = model->materialHandles[lod.surfIndex + i];
@@ -267,6 +274,7 @@ namespace zonetool::h1::converter::t7::sun
 				}
 
 				const auto* mask = caster->mask ? &*caster->mask : nullptr;
+				const auto albedo = material::get_mean_albedo(material);
 				const auto& surface = lod.modelSurfs->surfs[i];
 				const auto vertices = xmodel::read_vertices(surface);
 				for (const auto& face : std::span(surface.triIndices, surface.triCount))
@@ -274,14 +282,14 @@ namespace zonetool::h1::converter::t7::sun
 					const auto& a = vertices[face.v1];
 					const auto& b = vertices[face.v2];
 					const auto& c = vertices[face.v3];
-					triangles.push_back({{a.position, b.position, c.position}, {get_uv(a), get_uv(b), get_uv(c)}, mask});
+					triangles.push_back({{a.position, b.position, c.position}, {get_uv(a), get_uv(b), get_uv(c)}, mask, albedo});
 				}
 			}
 
 			return triangles;
 		}
 
-		void add_model_triangles(const GfxWorld* source, shadow_surfaces& materials, const shadow_tree::triangle_callback& callback)
+		void add_model_triangles(const GfxWorld* source, const model_detail detail, shadow_surfaces& materials, const std::function<void(const model_triangle&)>& callback)
 		{
 			std::unordered_map<const XModel*, std::vector<model_triangle>> models;
 			for (auto i = 0u; i < source->dpvs.smodelCount; i++)
@@ -295,13 +303,13 @@ namespace zonetool::h1::converter::t7::sun
 				const auto [entry, added] = models.try_emplace(instance.model);
 				if (added)
 				{
-					entry->second = read_model_triangles(instance.model, materials);
+					entry->second = read_model_triangles(instance.model, detail, materials);
 				}
 
 				const auto& placement = instance.placement;
-				for (auto [points, uvs, mask] : entry->second)
+				for (auto triangle : entry->second)
 				{
-					for (auto& point : points)
+					for (auto& point : triangle.points)
 					{
 						const auto local = geometry::scale(point, placement.scale);
 						for (auto axis = 0; axis < 3; axis++)
@@ -310,9 +318,31 @@ namespace zonetool::h1::converter::t7::sun
 						}
 					}
 
-					callback(points[0].data(), points[1].data(), points[2].data(), uvs, mask);
+					callback(triangle);
 				}
 			}
+		}
+
+		std::vector<view_light::surface_triangle> get_seen_triangles(const GfxWorld* source, const std::vector<geometry::triangle>& triangles, const target_world::world_geometry& geometry, shadow_surfaces& materials) // triangles of read_world_triangles
+		{
+			std::vector<view_light::surface_triangle> result;
+			result.reserve(triangles.size());
+			for (auto i = 0u; i < geometry.surfaces.size(); i++)
+			{
+				for (auto k = 0u; geometry.are_occluders[i] && k < geometry.surfaces[i].tris.triCount; k++)
+				{
+					result.push_back({triangles[result.size()], geometry.albedos[i]});
+				}
+			}
+
+			add_model_triangles(source, model_detail::coarsest, materials, [&](const model_triangle& triangle)
+			{
+				if (!triangle.mask)
+				{
+					result.push_back({triangle.points, triangle.albedo});
+				}
+			});
+			return result;
 		}
 
 		std::optional<shadow_tree::area> find_play_area(const map_source& map) // of the spawn points
@@ -332,9 +362,8 @@ namespace zonetool::h1::converter::t7::sun
 			return shadow_tree::area{{bounds.min[0] - margin, bounds.min[1] - margin}, {bounds.max[0] + margin, bounds.max[1] + margin}};
 		}
 
-		bool build_shadow(const map_source& map, const target_world::world_geometry& geometry, const target::GfxWorld& world, target::GfxSunVolume& volume, utils::memory::allocator& allocator)
+		bool build_shadow(const map_source& map, const target_world::world_geometry& geometry, const target::GfxWorld& world, target::GfxSunVolume& volume, shadow_surfaces& materials, utils::memory::allocator& allocator)
 		{
-			shadow_surfaces materials;
 			shadow_tree::scene scene{};
 			scene.mins = world.mins;
 			scene.maxs = world.maxs;
@@ -345,7 +374,10 @@ namespace zonetool::h1::converter::t7::sun
 			{
 				add_world_triangles(geometry, world.draw, callback);
 				add_cutout_triangles(map.gfx_world, materials, callback);
-				add_model_triangles(map.gfx_world, materials, callback);
+				add_model_triangles(map.gfx_world, model_detail::finest, materials, [&](const model_triangle& triangle)
+				{
+					callback(triangle.points[0].data(), triangle.points[1].data(), triangle.points[2].data(), triangle.uvs, triangle.mask);
+				});
 			};
 
 			const auto set_buffer = [&](target::StreamWrappedBuffer& buffer, const std::string& name, const target::StreamWrappedType type, const std::string& data)
@@ -386,6 +418,8 @@ namespace zonetool::h1::converter::t7::sun
 			fog::build(*fog, world, allocator);
 		}
 
+		shadow_surfaces materials;
+		const auto sky_picture = sky::read(map, fog);
 		const auto triangles = read_world_triangles(geometry, world.draw);
 		const auto light = light_volume::read(map.gfx_world, triangles);
 		const auto regions = light ? reflection_probes::split_by_light(map.gfx_world, reflection_probes::find_regions(map.gfx_world, light->bounds), *light) : std::vector<reflection_probes::region>{};
@@ -403,7 +437,7 @@ namespace zonetool::h1::converter::t7::sun
 				sun_volume::set_state_dummies(volume, state, dummies);
 				sun_volume::build_constant_reflection_probes(volume.reflectionProbes[state], std::format("{}_reflection_probes_{}", prefix, map.name), white, v == 0 && state == 0, writer, allocator, v == 0 && state == 0 ? probe_count : 2);
 				sun_volume::build_constant_probe_volume(volume.probeVolumes[state], prefix, map.name, probe_light, writer, allocator);
-				if (v || state || !sky::build(map, fog, volume.skyboxes[state], main.sun.settings[0], allocator))
+				if (v || state || !sky_picture || !sky::build(map, *sky_picture, volume.skyboxes[state], main.sun.settings[0], allocator))
 				{
 					sun_volume::build_black_sky(volume.skyboxes[state], std::format("skybox_{}_black_{}", map.name, prefix), writer, allocator);
 				}
@@ -414,7 +448,7 @@ namespace zonetool::h1::converter::t7::sun
 
 		if (source)
 		{
-			main.sun.settings[0].shadow = build_shadow(map, geometry, world, main, allocator);
+			main.sun.settings[0].shadow = build_shadow(map, geometry, world, main, materials, allocator);
 			const auto exposure = main.sun.settings[0].intensity / 2.8f; // stock sun intensity / global probe exposure is 2.73 (Biodome) and 2.95 (Freerun)
 			for (auto i = 0u; i <= main.reflectionProbes[0].localReflectionProbeCount; i++)
 			{
@@ -428,7 +462,11 @@ namespace zonetool::h1::converter::t7::sun
 			light_volume::build(*light, map.name, main, allocator);
 			reflection_probes::build(map.gfx_world, regions, *light, map.name, main.reflectionProbes[0], allocator);
 			const auto to_sun = source ? geometry::to_vec3(source->dir) : vec3{0.0f, 0.0f, 1.0f};
-			set_exposure(main, map.name, view_light::measure(triangles, *light, to_sun, main.sun.settings[0].intensity), allocator);
+			const auto get_sky_light = [&](const vec3& direction)
+			{
+				return sky_picture ? geometry::dot(sky_picture->sample(direction), {0.2126f, 0.7152f, 0.0722f}) / comworld::light_shape::bo3_light_scale : 0.0f;
+			};
+			set_exposure(main, map.name, view_light::measure(get_seen_triangles(map.gfx_world, triangles, geometry, materials), *light, to_sun, main.sun.settings[0].intensity, get_sky_light), allocator);
 		}
 		else
 		{

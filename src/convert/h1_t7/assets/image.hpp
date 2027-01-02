@@ -10,4 +10,5 @@ namespace zonetool::h1::converter::t7::image
 	std::string dump(const GfxImage* asset); // name of the written image, empty without one
 	std::optional<std::string> read_levels(const GfxImage* asset); // as MWR stores them
 	std::optional<DirectX::ScratchImage> load(const GfxImage* asset, DXGI_FORMAT format); // top level, not compressed
+	std::optional<float> get_mean_light(const GfxImage* asset); // luminance of the squared colors
 }

@@ -51,7 +51,7 @@ namespace zonetool::h1::converter::t7::sky
 			return {1.0f, 0.0f};
 		}
 
-		std::vector<vec3> make_picture(const hdr_cube::cube& cube, const std::array<float, 2>& parameters, const std::optional<fog::fog_model>& fog) // middle column: +x
+		std::vector<vec3> make_picture(const picture& source) // middle column: +x
 		{
 			std::vector<vec3> texels;
 			texels.reserve(static_cast<std::size_t>(picture_width) * picture_height);
@@ -62,9 +62,7 @@ namespace zonetool::h1::converter::t7::sky
 				{
 					const auto azimuth = (0.5f - (static_cast<float>(x) + 0.5f) / static_cast<float>(picture_width)) * 2.0f * pi;
 					const vec3 direction{std::sin(height) * std::cos(azimuth), std::sin(height) * std::sin(azimuth), std::cos(height)};
-					auto color = cube.sample(direction, 0.0f);
-					std::ranges::transform(color, color.begin(), [&](const float value) { return value * parameters[0] + parameters[1]; });
-					texels.push_back(fog ? fog::add_to_sky(*fog, direction, color) : color);
+					texels.push_back(source.sample(direction));
 				}
 			}
 
@@ -221,20 +219,31 @@ namespace zonetool::h1::converter::t7::sky
 		}
 	}
 
-	bool build(const map_source& map, const std::optional<fog::fog_model>& fog, target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& sun, utils::memory::allocator& allocator)
+	vec3 picture::sample(const vec3& direction) const
+	{
+		auto color = this->cube.sample(direction, 0.0f);
+		std::ranges::transform(color, color.begin(), [&](const float value) { return value * this->parameters[0] + this->parameters[1]; });
+		return this->fog ? fog::add_to_sky(*this->fog, direction, color) : color;
+	}
+
+	std::optional<picture> read(const map_source& map, const std::optional<fog::fog_model>& fog)
 	{
 		const auto* world = map.gfx_world;
 		const auto* image = world->skyCount ? find_loaded(ASSET_TYPE_IMAGE, world->skies[0].skyImage) : nullptr;
-		const auto cube = image ? hdr_cube::load(image) : std::nullopt;
+		auto cube = image ? hdr_cube::load(image) : std::nullopt;
 		if (!cube)
 		{
 			ZONETOOL_WARNING("sky \"%s\": MWR's cube is not readable, the sky is black", map.name.data());
-			return false;
+			return {};
 		}
 
+		return picture{image->name, std::move(*cube), read_color_parameters(world, world->skies[0]), fog};
+	}
+
+	bool build(const map_source& map, const picture& source, target::GfxSkyBox& skybox, target::GfxGlobalLightSettings& sun, utils::memory::allocator& allocator)
+	{
 		const auto name = "skybox_" + map.name;
-		const auto parameters = read_color_parameters(world, world->skies[0]);
-		const auto data = hdr_cube::compress(make_picture(*cube, parameters, fog), picture_width, picture_height);
+		const auto data = hdr_cube::compress(make_picture(source), picture_width, picture_height);
 		if (data.empty())
 		{
 			return false;
@@ -244,7 +253,7 @@ namespace zonetool::h1::converter::t7::sky
 		skybox.image->image = sun_volume::make_buffer_image(name, {target::MAPTYPE_2D, target::IMG_CATEGORY_LOAD_FROM_FILE, DXGI_FORMAT_BC6H_UF16, picture_width, picture_height, 1, 1,
 			static_cast<std::uint32_t>(data.size()), target::IMG_SEMANTIC_HDR}, {write_asset, image::hash_name}, allocator);
 		sun_volume::set_buffer(skybox.image->pixelData, name, target::SWT_SKY_BOX, data, allocator);
-		ZONETOOL_INFO("sky \"%s\": cube \"%s\" of %zu texels, scale %g bias %g", map.name.data(), image->name, cube->size(), parameters[0], parameters[1]);
+		ZONETOOL_INFO("sky \"%s\": cube \"%s\" of %zu texels, scale %g bias %g", map.name.data(), source.name.data(), source.cube.size(), source.parameters[0], source.parameters[1]);
 
 		const auto material_name = dump_material(map.name, name);
 		if (material_name.empty() || !dump_model(name, material_name))

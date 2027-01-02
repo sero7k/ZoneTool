@@ -388,4 +388,27 @@ namespace zonetool::h1::converter::t7::image
 			: DirectX::Convert(top, format, DirectX::TEX_FILTER_FORCE_NON_WIC, DirectX::TEX_THRESHOLD_DEFAULT, texels);
 		return SUCCEEDED(result) ? std::optional(std::move(texels)) : std::nullopt;
 	}
+
+	std::optional<float> get_mean_light(const GfxImage* asset)
+	{
+		constexpr std::array<float, 3> weights{0.2126f, 0.7152f, 0.0722f};
+		const auto texels = load(asset, DXGI_FORMAT_R8G8B8A8_UNORM);
+		if (!texels)
+		{
+			return {};
+		}
+
+		const auto& top = *texels->GetImage(0, 0, 0);
+		auto sum = 0.0;
+		for (std::size_t y = 0; y < top.height; y++)
+		{
+			for (std::size_t x = 0; x < top.width * 4; x++)
+			{
+				const auto value = static_cast<float>(top.pixels[y * top.rowPitch + x]) / 255.0f;
+				sum += x % 4 < 3 ? value * value * weights[x % 4] : 0.0f;
+			}
+		}
+
+		return static_cast<float>(sum / static_cast<double>(top.width * top.height));
+	}
 }
