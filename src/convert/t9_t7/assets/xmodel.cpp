@@ -1414,6 +1414,27 @@ namespace zonetool::t9::converter::t7::xmodel
 		return std::ranges::any_of(std::views::iota(0u, count_bones(skeleton)), [&](const std::uint32_t bone) { return find_turn(skeleton, pose, bone) != nullptr; });
 	}
 
+	namespace
+	{
+		bool is_impostor_slot(const XModel* asset, const std::size_t slot)
+		{
+			const auto* mesh = resolve_mesh(asset->meshes[slot]);
+			auto found = false;
+			for (auto i = 0u; mesh && mesh->entries && i < mesh->entryCount; i++)
+			{
+				const auto* material = mesh->entries[i].triCount ? find_material(asset, slot, i) : nullptr;
+				if (material && !material::is_impostor(material))
+				{
+					return false;
+				}
+
+				found |= material != nullptr;
+			}
+
+			return found;
+		}
+	}
+
 	bool for_each_triangle(const XModel* source, const triangle_callback& callback, const model_pose& pose)
 	{
 		const auto* asset = source;
@@ -1433,7 +1454,8 @@ namespace zonetool::t9::converter::t7::xmodel
 			return false;
 		}
 
-		const auto slot = slots.back();
+		const auto drawn = std::ranges::find_if(slots | std::views::reverse, [&](const std::size_t slot) { return !is_impostor_slot(asset, slot); });
+		const auto slot = drawn != slots.rend() ? *drawn : slots.back();
 		const auto* mesh = resolve_mesh(asset->meshes[slot]);
 		auto data = mesh && mesh->entries ? read_mesh_data(mesh) : std::nullopt;
 		if (!data)
