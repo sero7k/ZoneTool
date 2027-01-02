@@ -11,12 +11,20 @@ namespace zonetool::h1::converter::t7::shader
 		using dxbc::instruction_t;
 		using dxbc::operand_t;
 
+		enum class light_side
+		{
+			both,
+			front,
+			back, // comes through a leaf
+		};
+
 		struct light_setup
 		{
 			float diffuse;
 			float probe;
 			bool is_flat; // no normal maps
 			bool has_discard;
+			light_side sides = light_side::both;
 		};
 
 		struct pass_registers
@@ -101,6 +109,7 @@ namespace zonetool::h1::converter::t7::shader
 					|| (!setup.has_discard && instruction.opcode.type == D3D10_SB_OPCODE_DISCARD);
 			});
 
+			auto grid_reads = 0u;
 			dxbc::rewrite(code, [&](assembler& a, const instruction_t& instruction)
 			{
 				const auto* texture = find_resource(instruction);
@@ -127,7 +136,9 @@ namespace zonetool::h1::converter::t7::shader
 					a.mov(asm_::r(registers.reflection - registers.temps).w(), instruction.operands[4]);
 				}
 
-				write_constant_sample(a, instruction, get_light(light->second, setup));
+				const auto is_back = light->second == light_texture::light_grid && grid_reads++ == 1; // the second read is at the turned normal
+				const auto is_dark = surface.lets_light_through && ((setup.sides == light_side::front && is_back) || (setup.sides == light_side::back && !is_back));
+				write_constant_sample(a, instruction, is_dark ? std::array<float, 4>{} : get_light(light->second, setup));
 				return true;
 			});
 
@@ -642,6 +653,7 @@ namespace zonetool::h1::converter::t7::shader
 			std::uint32_t emission;
 			std::uint32_t specular;
 			std::uint32_t reflection;
+			std::uint32_t through;
 		};
 
 		surface_values run_passes(const surface_program& surface, shader_object& source, shader_object& pixel, shader_object& vertex, const vertex_color& vertex_program, const std::uint32_t face)
@@ -654,15 +666,15 @@ namespace zonetool::h1::converter::t7::shader
 				surface.layer_count == 1, surface.kind, surface.kind == surface_kind::water ? find_output(vertex, "OFFPOSITION", 0) : 0};
 			const auto scratch = base + 3;
 			const auto values = base + 7;
-			const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5;
-			const auto input_base = values + 6;
+			const auto albedo = values, emission = values + 1, specular = values + 2, lost = values + 3, reflection = values + 4, lost_reflection = values + 5, through = values + 6;
+			const auto input_base = values + 7;
 			const auto first_temp = input_base + 32;
 			const auto temp_count = count_temps(body);
 			dxbc::add_temps(instructions, first_temp + temp_count - base);
 
 			auto code = dxbc::assemble([&](assembler& a)
 			{
-				for (const auto value : {albedo, emission, specular, lost, reflection, lost_reflection})
+				for (const auto value : {albedo, emission, specular, lost, reflection, lost_reflection, through})
 				{
 					a.mov(asm_::r(value).xyzw(), asm_::l(0.0f, 0.0f, 0.0f, 0.0f));
 				}
@@ -716,10 +728,16 @@ namespace zonetool::h1::converter::t7::shader
 				code.insert(code.end(), pass.begin(), pass.end());
 			};
 			run({0.0f, 0.0f, false, true}, lost, reflection);
-			run({1.0f, 0.0f, true, false}, albedo, lost_reflection);
+			const auto sides = surface.lets_light_through ? light_side::front : light_side::both;
+			run({1.0f, 0.0f, true, false, sides}, albedo, lost_reflection);
 			run({0.0f, 0.0f, true, false}, emission, lost_reflection);
-			run({1.0f, 1.0f, true, false}, specular, lost_reflection);
-			return {std::move(code), inputs, scratch, albedo, emission, specular, reflection};
+			run({1.0f, 1.0f, true, false, sides}, specular, lost_reflection);
+			if (surface.lets_light_through)
+			{
+				run({1.0f, 0.0f, true, false, light_side::back}, through, lost_reflection);
+			}
+
+			return {std::move(code), inputs, scratch, albedo, emission, specular, reflection, through};
 		}
 
 		void copy_declarations(const surface_program& surface, const instruction_list& body, instruction_list& instructions)
@@ -738,6 +756,11 @@ namespace zonetool::h1::converter::t7::shader
 						}
 
 						get_index(copy.operands[0]) = 0;
+						if (surface.lets_light_through)
+						{
+							copy.operands[0].indices[1].value.uint32 = leaf_row + 1;
+						}
+
 						std::erase_if(instructions, [](const instruction_t& instruction) { return instruction.opcode.type == D3D10_SB_OPCODE_DCL_CONSTANT_BUFFER && get_index(instruction.operands[0]) == 0; });
 					}
 
@@ -1077,6 +1100,17 @@ namespace zonetool::h1::converter::t7::shader
 		const auto& inputs = values.inputs;
 		const auto is_plain_normal = has_plain_normal(surface, source.get_instructions());
 		const auto scratch = values.scratch, albedo = values.albedo, emission = values.emission, specular = values.specular, reflection = values.reflection;
+		if (surface.lets_light_through)
+		{
+			std::ranges::move(dxbc::assemble([&](assembler& a) // BO3 reads the light from behind in place of the mirror color
+			{
+				const auto through = asm_::r(values.through), share = asm_::cb(0, leaf_row);
+				a.add(through.xyz(), through.xyzx(), asm_::r(emission).xyzx().neg());
+				a.mad(asm_::r(albedo).xyz(), through.xyzx(), share.select("xxxx"), asm_::r(albedo).xyzx());
+				a.mad(asm_::r(specular).xyz(), through.xyzx(), share.select("yyyy"), asm_::r(albedo).xyzx());
+			}), std::back_inserter(code));
+		}
+
 		std::ranges::move(dxbc::assemble([&](assembler& a)
 		{
 			const auto normal = asm_::r(scratch + 3);

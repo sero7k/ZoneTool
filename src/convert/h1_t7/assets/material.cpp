@@ -5,6 +5,7 @@
 #include "sprite.hpp"
 #include "surface_flags.hpp"
 #include "techset.hpp"
+#include "shader/gbuffer_program.hpp"
 
 namespace zonetool::h1::converter::t7::material
 {
@@ -113,6 +114,47 @@ namespace zonetool::h1::converter::t7::material
 			std::ranges::copy(samplers | std::views::values, converted->samplerTable);
 		}
 
+		std::array<float, 4> get_leaf_shares(const Material* asset) // MWR bends the light by the normal and raises it to a power, BO3 has the cosine on each side
+		{
+			static const auto parameters = image::hash_name("sssTransmittanceParams");
+			constexpr auto sun = 3.3f; // against the light around
+			constexpr auto eye_steps = 16;
+			constexpr auto steps = 32;
+			const auto constants = std::span(asset->constantTable, asset->constantTable ? asset->constantCount : 0);
+			const auto found = std::ranges::find(constants, parameters, &MaterialConstantDef::nameHash);
+			if (found == constants.end())
+			{
+				throw std::runtime_error("no sssTransmittanceParams");
+			}
+
+			const auto bend = found->literal[1], power = found->literal[2];
+			const auto scatter = [power](const float cosine) { return std::pow(std::clamp((1.0f + cosine) * 0.5f, 0.0f, 1.0f), power); };
+			std::array<double, 2> light{}, square{};
+			for (auto eye = 0; eye < eye_steps; eye++)
+			{
+				const auto eye_z = (static_cast<float>(eye) + 0.5f) / eye_steps, eye_x = std::sqrt(1.0f - eye_z * eye_z);
+				for (auto side = 0; side < 2; side++)
+				{
+					light[side] += scatter(eye_z) / eye_steps;
+				}
+
+				for (auto i = 0; i < steps * steps; i++)
+				{
+					const auto z = (static_cast<float>(i / steps) + 0.5f) / steps * 2.0f - 1.0f;
+					const auto x = std::sqrt(1.0f - z * z) * std::cos((static_cast<float>(i % steps) + 0.5f) / steps * 2.0f * std::numbers::pi_v<float>);
+					const auto length = std::sqrt(std::max(1.0f - 2.0f * bend * z + bend * bend, 1e-8f));
+					const auto side = z > 0.0f ? 0 : 1;
+					const auto weight = sun * sun / (eye_steps * steps * steps);
+					light[side] += weight * scatter(-(x * eye_x + (z - bend) * eye_z) / length) * std::abs(z);
+					square[side] += weight * z * z;
+				}
+			}
+
+			const auto front = square[0] + 1.0, back = square[1] + 1.0; // the light around reaches both
+			const auto scale = 1.0 / (front * back - 1.0);
+			return {static_cast<float>((light[0] * back - light[1]) * scale), static_cast<float>((light[1] * front - light[0]) * scale), 0.0f, 0.0f};
+		}
+
 		void convert_constants(const Material* asset, const techset::converted_techset& techset, target::Material* converted, utils::memory::allocator& allocator)
 		{
 			for (auto i = 0u; i < std::size(converted->constantBufferInfo.constantBuffers); i++)
@@ -125,11 +167,14 @@ namespace zonetool::h1::converter::t7::material
 
 			const auto index = asset->constantBufferIndex[techset.technique];
 			const auto* source = index < asset->constantBufferCount ? &asset->constantBufferTable[index] : nullptr;
-			const auto size = techset.constant_rows * sizeof(vec4_t);
-			if (size && (!source || !source->psData || source->psDataSize < size))
+			const auto source_size = techset.constant_rows * sizeof(vec4_t);
+			if (source_size && (!source || !source->psData || source->psDataSize < source_size))
 			{
-				throw std::runtime_error(std::format("{} bytes of constants are missing", size));
+				throw std::runtime_error(std::format("{} bytes of constants are missing", source_size));
 			}
+
+			const auto size = techset.lets_light_through ? (shader::leaf_row + 1) * sizeof(vec4_t) : source_size;
+			const auto leaf_shares = techset.lets_light_through ? get_leaf_shares(asset) : std::array<float, 4>{};
 
 			for (const auto technique : techset.is_glass ? std::array{6u, 7u} : std::array{3u, 4u})
 			{
@@ -145,7 +190,11 @@ namespace zonetool::h1::converter::t7::material
 					slot->name = converted->info.name;
 					slot->data.loadDef.initData = allocator.allocate_array<target::byte>(size);
 					slot->data.loadDef.initDataSize = static_cast<target::uint>(size);
-					std::memcpy(slot->data.loadDef.initData, source->psData, size);
+					std::memcpy(slot->data.loadDef.initData, source->psData, source_size);
+					if (techset.lets_light_through)
+					{
+						std::memcpy(slot->data.loadDef.initData + shader::leaf_row * sizeof(vec4_t), leaf_shares.data(), sizeof(leaf_shares));
+					}
 				}
 			}
 		}

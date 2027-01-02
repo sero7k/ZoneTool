@@ -338,7 +338,8 @@ namespace zonetool::h1::converter::t7::techset
 				throw std::runtime_error(std::format("no BO3 state for the glass blend {}", static_cast<std::uint32_t>(blend))); // TODO: additive glass
 			}
 
-			surface.lets_light_through = std::string_view(pass.pixelShader->name).contains("_sst_");
+			surface.lets_light_through = blend == shader::surface_blend::none && std::string_view(pass.pixelShader->name).contains("_sst_");
+			result.lets_light_through = surface.lets_light_through;
 			surface.glow_scale = result.is_glass && has_finished_color(kind) ? 1.0f / comworld::light_shape::bo3_light_scale : 0.0f;
 
 			stored.techset.name = allocator.duplicate_string(name);
@@ -389,7 +390,10 @@ namespace zonetool::h1::converter::t7::techset
 					set_args(method, pass, pixel, result, allocator);
 					if (const auto rows = pixel.usage.rows.find(0); rows != pixel.usage.rows.end())
 					{
-						result.constant_rows = std::max(result.constant_rows, *rows->second.rbegin() + 1);
+						for (const auto row : rows->second)
+						{
+							result.constant_rows = std::max(result.constant_rows, row == shader::leaf_row ? 0u : row + 1);
+						}
 					}
 				}
 			}

@@ -78,6 +78,7 @@ namespace zonetool::h1::converter::t7::shader
 		std::optional<std::map<std::uint32_t, std::uint32_t>> sampler_slots;
 	};
 
+	constexpr auto leaf_row = 32u; // of the material constants: part of the light in a leaf that stays on its side, part that comes through
 	constexpr auto vertex_color_semantic = 8u;
 	constexpr auto layer_semantic = 20u; // and up
 	constexpr auto layer_picture_slot = 16u; // the stock shaders read buffers at 4, 5 and 8
