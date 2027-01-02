@@ -445,15 +445,6 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 			auto tiles = terrain::build_tiles(regions, terrain, 1, map_name);
 			const auto far_tiles = terrain::build_tiles(regions, terrain, far_step, map_name);
-			std::map<std::uint8_t, std::size_t> uses;
-			for (const auto& tile : tiles)
-			{
-				for (const auto layer : tile.layers)
-				{
-					uses[layer]++;
-				}
-			}
-
 			std::vector<target::GfxSurface> surfaces;
 			std::vector<target::GfxSurface> overlays;
 			std::vector<bool> is_far;
@@ -487,23 +478,20 @@ namespace zonetool::t9::converter::t7::gfxworld
 			};
 
 			const auto far_cell_size = 16384.0f;
-			std::map<std::tuple<std::uint8_t, int, int, int>, std::vector<terrain_mesh>> far_meshes;
+			std::map<std::tuple<bool, std::uint8_t, int, int, int>, std::vector<terrain_mesh>> far_meshes;
 			join_far_tiles(tiles, is_far, far_step);
 			for (auto t = 0u; t < tiles.size(); t++)
 			{
 				const auto& tile = is_far[t] ? far_tiles[t] : tiles[t];
-				const auto get_layer = [&](const std::uint16_t index)
-				{
-					const auto layer = tile.layers[index];
-					return layer < materials.size() && materials[layer] ? layer : static_cast<std::uint8_t>(fallback - materials.begin());
-				};
+				const auto get_usable = [&](const std::uint8_t layer) { return layer < materials.size() && materials[layer] ? layer : static_cast<std::uint8_t>(fallback - materials.begin()); };
+				const auto get_layer = [&](const std::uint16_t index) { return get_usable(tile.layers[index]); };
 
 				std::map<std::uint8_t, std::vector<std::uint16_t>> by_layer, overlays_by_layer;
 				for (auto i = 0u; i + 2 < tile.indices.size(); i += 3)
 				{
 					const std::array<std::uint16_t, 3> triangle{tile.indices[i], tile.indices[i + 2], tile.indices[i + 1]};
 					std::set<std::uint8_t> layers{get_layer(triangle[0]), get_layer(triangle[1]), get_layer(triangle[2])};
-					const auto base = is_far[t] ? *std::ranges::max_element(layers, {}, [&](const std::uint8_t layer) { return uses[layer]; }) : *layers.begin(); // order of PS 1af0f7edca66c347
+					const auto base = *layers.begin(); // order of PS 1af0f7edca66c347
 					layers.erase(base);
 					by_layer[base].insert(by_layer[base].end(), triangle.begin(), triangle.end());
 					for (const auto layer : layers)
@@ -547,16 +535,19 @@ namespace zonetool::t9::converter::t7::gfxworld
 
 				if (is_far[t])
 				{
-					for (const auto& [layer, indices] : by_layer)
+					for (const auto overlay : {false, true})
 					{
-						auto& meshes = far_meshes[{layer, get_far_side(geometry, tile.mins, tile.maxs), static_cast<int>(std::floor((tile.mins[0] + tile.maxs[0]) * 0.5f / far_cell_size)),
-							static_cast<int>(std::floor((tile.mins[1] + tile.maxs[1]) * 0.5f / far_cell_size))}];
-						if (meshes.empty() || meshes.back().positions.size() + tile.positions.size() > 0xFFFF || meshes.back().indices.size() + indices.size() > 0xFFFF * 3)
+						for (const auto& [layer, indices] : overlay ? overlays_by_layer : by_layer)
 						{
-							meshes.emplace_back();
-						}
+							auto& meshes = far_meshes[{overlay, layer, get_far_side(geometry, tile.mins, tile.maxs), static_cast<int>(std::floor((tile.mins[0] + tile.maxs[0]) * 0.5f / far_cell_size)),
+								static_cast<int>(std::floor((tile.mins[1] + tile.maxs[1]) * 0.5f / far_cell_size))}];
+							if (meshes.empty() || meshes.back().positions.size() + tile.positions.size() > 0xFFFF || meshes.back().indices.size() + indices.size() > 0xFFFF * 3)
+							{
+								meshes.emplace_back();
+							}
 
-						append(meshes.back(), layer, indices, false);
+							append(meshes.back(), layer, indices, overlay);
+						}
 					}
 
 					continue;
@@ -584,7 +575,8 @@ namespace zonetool::t9::converter::t7::gfxworld
 			{
 				for (const auto& mesh : meshes)
 				{
-					surfaces.emplace_back(place(mesh, std::get<0>(key), false));
+					const auto overlay = std::get<0>(key);
+					(overlay ? overlays : surfaces).emplace_back(place(mesh, std::get<1>(key), overlay));
 				}
 			}
 
