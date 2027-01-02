@@ -3149,17 +3149,22 @@ namespace zonetool::t9
 		Klf* klf;
 	};
 
-	struct LightingGridCell
+	struct LightingGridCell // weight in the grid (0x7FF6E09135A0)
 	{
-		char __pad0[0x3C];
-		std::uint32_t valueCount;
-		std::uint8_t (*values)[16];
-		char __pad1[0x8];
+		float origin[3];
+		float halfSize[3];
+		float blendMins[3];
+		float blendMaxs[3];
+		float angles[3];
+		std::uint32_t planeCount;
+		float (*planes)[4]; // in place of the box
+		bool isNegative;
+		char __pad0[0x7];
 	};
 
 	struct LightingGridPoint
 	{
-		std::uint16_t sh[4];
+		std::uint16_t sh[4]; // mean, y, z, x
 		std::uint32_t color;
 	};
 
@@ -3168,15 +3173,17 @@ namespace zonetool::t9
 		float origin[3];
 		float halfSize[3];
 		float angles[3];
-		char __pad0[0x8];
+		float exposureScale; // light that the exposure meter takes at the eye
+		float radiusSquared;
 		std::uint16_t sizeX;
 		std::uint16_t sizeY;
 		std::uint16_t sizeZ;
 		std::uint16_t cellCount;
-		char __pad1[0x4];
+		char __pad0[0x4];
 		LightingGridPoint* points;
 		LightingGridCell* cells;
-		char __pad2[0x8];
+		bool isOverride;
+		char __pad1[0x7];
 	};
 
 	struct LightingGridTableEntry

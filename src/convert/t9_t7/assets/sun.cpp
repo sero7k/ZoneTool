@@ -6,6 +6,7 @@
 #include "category_volume.hpp"
 #include "comworld.hpp"
 #include "exposure.hpp"
+#include "eye_light.hpp"
 #include "image.hpp"
 #include "mapents.hpp"
 #include "material.hpp"
@@ -1720,9 +1721,34 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		};
 
-		float get_exposure_stop() // measured on five Cold War views, TODO: not found in the asm
+		float read_stored_light(std::vector<exposure::view_block>& blocks, const eye_light::grid_set& grids) // mean change in EV
 		{
-			return get_look().picture_meter > 0.0f ? 0.4f : 0.0f;
+			constexpr std::array<std::array<float, 3>, 6> directions{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {-1, 0, 0}, {0, -1, 0}, {0, 0, -1}}};
+			std::vector<double> changes(blocks.size());
+			std::for_each(std::execution::par, blocks.begin(), blocks.end(), [&](exposure::view_block& block)
+			{
+				const auto vertex_count = block.values.size() / directions.size();
+				auto& change = changes[&block - blocks.data()];
+				for (auto vertex = 0u; vertex < vertex_count; vertex++)
+				{
+					const auto point = block.get_point(vertex);
+					std::array<float, 6> measured{};
+					for (auto i = 0u; i < directions.size(); i++)
+					{
+						measured[i] = block.values[vertex + i * vertex_count];
+					}
+
+					const auto stored = grids.read(point, directions, measured);
+					for (auto i = 0u; i < directions.size(); i++)
+					{
+						block.values[vertex + i * vertex_count] = stored[i];
+						change += std::log2(std::max(stored[i], 1e-4f) / std::max(measured[i], 1e-4f));
+					}
+				}
+			});
+
+			const auto count = std::accumulate(blocks.begin(), blocks.end(), std::size_t{}, [](const std::size_t sum, const exposure::view_block& block) { return sum + block.values.size(); });
+			return static_cast<float>(std::accumulate(changes.begin(), changes.end(), 0.0) / static_cast<double>(std::max<std::size_t>(count, 1)));
 		}
 
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
@@ -1793,7 +1819,7 @@ namespace zonetool::t9::converter::t7::sun
 				1.55f * medium[7] - 0.55f * medium[7] * medium[7] * medium[7]};
 		}
 
-		float set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const exposure_law& law, const LightingVolumeState& state, const Districts* districts,
+		float set_exposure_probes(target::GfxSunVolume& volume, const LightingVolumeGroup& group, const LightingGridSet& eye_grids, const exposure_law& law, const LightingVolumeState& state, const Districts* districts,
 			const TerrainRegionList* terrain, const EntityList* entities, const std::string& map_name, utils::memory::allocator& allocator)
 		{
 			const auto cubes = read_light_cubes(group);
@@ -1885,13 +1911,19 @@ namespace zonetool::t9::converter::t7::sun
 			});
 
 			const auto triangle_count = triangles.size();
-			const auto [blocks, lit_air] = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities), get_sun_air(state));
+			auto [blocks, lit_air] = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities), get_sun_air(state));
+			if (const eye_light::grid_set grids(eye_grids); !grids.empty() && get_look().picture_meter > 0.0f)
+			{
+				const auto change = read_stored_light(blocks, grids);
+				ZONETOOL_INFO("gfxworld \"%s\": light at the eye from %u T9 grids, %g EV over the light of the cubes", map_name.data(), eye_grids.gridCount, change);
+			}
+
 			auto& grid = volume.exposureGrid[0];
 			const auto curve = get_look().picture_meter > 0.0f ? law.get_mean_compensation(blocks) : 0.0f;
 			volume.sun.settings[0].evcmp += curve;
 			const auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
 			const auto share = get_look().picture_meter > 0.0f ? std::clamp((1.0f - state.exposureCurveWeight) / probe_weight, 1.0f / 16.0f, 1.0f) : 1.0f;
-			const auto bias_scale = std::exp2(get_exposure_stop() - get_look().picture_meter - curve); // BO3 raises the baked light by the bias too
+			const auto bias_scale = std::exp2(-get_look().picture_meter - curve); // BO3 raises the baked light by the bias too
 			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
@@ -1912,14 +1944,7 @@ namespace zonetool::t9::converter::t7::sun
 				for (auto k = 0u; k < block.values.size(); k++)
 				{
 					const auto vertex = k % vertex_count;
-					const std::array<std::size_t, 3> position{vertex % block.dims[0], vertex / block.dims[0] % block.dims[1], vertex / block.dims[0] / block.dims[1]};
-					std::array<float, 3> point{};
-					for (auto axis = 0; axis < 3; axis++)
-					{
-						point[axis] = block.center[axis] + block.half[axis] * (2.0f * static_cast<float>(position[axis]) / static_cast<float>(block.dims[axis] - 1) - 1.0f);
-					}
-
-					const auto light = law.apply(block.values[k], point);
+					const auto light = law.apply(block.values[k], block.get_point(vertex));
 					lowest = std::min(lowest, light);
 					highest = std::max(highest, light);
 					probe.pData[k] = half_float::float_to_half((light * bias_scale / probe.value - (1.0f - share)) / share);
@@ -2667,8 +2692,8 @@ namespace zonetool::t9::converter::t7::sun
 			settings.evcmp = native_exposure_bias + get_look().picture_meter;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			const auto [lowest, highest] = law.get_range();
-			settings.evmin = lowest + meter_offset + get_exposure_stop();
-			settings.evmax = highest + meter_offset + get_exposure_stop();
+			settings.evmin = lowest + meter_offset;
+			settings.evmax = highest + meter_offset;
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
@@ -3388,6 +3413,7 @@ namespace zonetool::t9::converter::t7::sun
 
 		const LightingVolumeGroup* probe_group = nullptr;
 		const LightingImageTripleList* light_grids = nullptr;
+		const LightingGridSet* eye_grids = nullptr;
 		for (auto v = 0u; lighting && lighting->volumes && v < lighting->volumeCount; v++)
 		{
 			for (auto g = 0u; g < 4; g++)
@@ -3399,6 +3425,7 @@ namespace zonetool::t9::converter::t7::sun
 				{
 					probe_group = &group;
 					light_grids = &lighting->volumes[v].imageTripleLists[g];
+					eye_grids = &lighting->volumes[v].gridSets[g];
 				}
 			}
 		}
@@ -3421,7 +3448,7 @@ namespace zonetool::t9::converter::t7::sun
 		auto lit_air = 1.0f;
 		if (t9_probes && source_state)
 		{
-			lit_air = set_exposure_probes(main, *probe_group, exposure_law(*source_state, source), *source_state, asset, terrain, entities, map_name, allocator);
+			lit_air = set_exposure_probes(main, *probe_group, *eye_grids, exposure_law(*source_state, source), *source_state, asset, terrain, entities, map_name, allocator);
 		}
 		else
 		{

@@ -19,6 +19,18 @@ namespace zonetool::t9::converter::t7::exposure
 		std::array<float, 3> half;
 		std::array<std::uint16_t, 3> dims;
 		std::vector<float> values;
+
+		std::array<float, 3> get_point(const std::size_t vertex) const
+		{
+			const std::array<std::size_t, 3> position{vertex % this->dims[0], vertex / this->dims[0] % this->dims[1], vertex / this->dims[0] / this->dims[1]};
+			std::array<float, 3> point{};
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				point[axis] = this->center[axis] + this->half[axis] * (2.0f * static_cast<float>(position[axis]) / static_cast<float>(this->dims[axis] - 1) - 1.0f);
+			}
+
+			return point;
+		}
 	};
 
 	struct sun_air

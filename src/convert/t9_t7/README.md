@@ -147,7 +147,8 @@ These rules are relative to the data of the map. Check their result on a new map
 | Sun on surfaces: color and intensity of the map through the stock air table `$pbrsky_transmittance_sun`, as in the light pass of T9. The air of the map counts for the fog and the sky only. Without the table: the air of the map | `get_surface_sun_light` in `assets/sun.cpp` |
 | Exposure of the map and of the local probes | `set_exposure_probes` in `assets/sun.cpp` |
 | Exposure bias: the mean of the exposure curve over the light that the baked views meter. BO3 has one bias for each map | `get_mean_compensation` in `assets/sun.cpp` |
-| Exposure: 0.4 stops over the curve, in the bias, the limits and the baked light. Measured on five Cold War views through the output table | `get_exposure_stop` in `assets/sun.cpp` |
+| Light at the eye: the stored light grids that the T9 meter reads, with their cells and overrides. Where no grid counts, the light of the cubes | `assets/eye_light.hpp`, `read_stored_light` in `assets/sun.cpp` |
+| Exposure bias of 0.54 EV: T9 meters the mean of 3x2 blocks, BO3 the log of each pixel. Measured on four views of three maps, 0.39 to 0.80 | `picture_meter` in `look.hpp` |
 | Weight of the baked light in the exposure: the weight of the map, 0.5 at most in BO3 | `share` in `set_exposure_probes` in `assets/sun.cpp` |
 | Leaf brightness without wind, 1 + the scatter colour | `treeCanopyScatterColor` in `assets/material.cpp` |
 | Largest lamp shade without a shadow, 72 units | `is_nearer_than_shadow` in `assets/gfxworld.cpp` |

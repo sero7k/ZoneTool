@@ -47,7 +47,7 @@ namespace zonetool::t9
 					{
 						for (auto j = 0u; j < grid.cellCount; j++)
 						{
-							reader.read_array(cells[j].values, 3, cells[j].valueCount);
+							reader.read_array(cells[j].planes, 3, cells[j].planeCount);
 						}
 					}
 				}
@@ -373,7 +373,7 @@ namespace zonetool::t9
 
 					for (auto c = 0u; c < grid.cellCount; c++)
 					{
-						write_raw(std::format("{}cell{}", grid_prefix, c), grid.cells[c].values, grid.cells[c].valueCount);
+						write_raw(std::format("{}cell{}", grid_prefix, c), grid.cells[c].planes, grid.cells[c].planeCount);
 					}
 				}
 			}
