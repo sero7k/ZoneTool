@@ -70,8 +70,9 @@ namespace zonetool::h1::converter::t7::world_settings
 	void build(const map_source& map, target::GfxWorld& world, utils::memory::allocator& allocator)
 	{
 		world.lightingFlags = 4; // stock
-		world.worldSpawnConfig.expEvAuto = 0x180040; // stock
-		world.worldSpawnConfig.numSpotShadowSlices = 2;
+		world.worldSpawnConfig.numSpotShadowSlices = 64; // stock
+		world.worldSpawnConfig.numOmniShadowSlices = 24; // stock
+		world.worldSpawnConfig.unknown98 = 2;
 		set_default_fog(world);
 		set_sky_colors(world);
 

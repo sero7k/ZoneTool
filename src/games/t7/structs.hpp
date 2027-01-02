@@ -7176,9 +7176,10 @@ namespace zonetool::t7
 
 		float fogTransitionTime;
 		GfxConfig_FogBank defaultFog;
-		uint32_t expEvAuto;
 		uint16_t numSpotShadowSlices;
 		uint16_t numOmniShadowSlices;
+		uint16_t unknown98;
+		uint16_t unknown9A;
 	};
 
 	struct GfxSiegeAnimCompressed

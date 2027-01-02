@@ -2179,8 +2179,9 @@ namespace zonetool::t9::converter::t7::gfxworld
 				colors.skyViewGain[i] = colors.sunViewGain[i] = 1.0f;
 			}
 
-			world.worldSpawnConfig.expEvAuto = 0x180040; // stock
-			world.worldSpawnConfig.numSpotShadowSlices = 2;
+			world.worldSpawnConfig.numSpotShadowSlices = 64; // stock
+			world.worldSpawnConfig.numOmniShadowSlices = 24; // stock
+			world.worldSpawnConfig.unknown98 = 2;
 
 			const float normals[6][3] = {{-1, 0, 0}, {1, 0, 0}, {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}};
 			world.genericVolumeCount = 1;
