@@ -111,6 +111,11 @@ namespace zonetool::h1::converter::t7::sound::rooms
 		const auto* table = find_table(map.name);
 		const auto table_zones = read_rows(table, "zone_names");
 		const auto table_reverbs = read_rows(table, "reverb_names");
+		if (const auto moving = read_rows(table, "dynamic_component"); !moving.empty())
+		{
+			ZONETOOL_WARNING("sound \"%s\": %zu random sounds around the player are not converted", map.name.data(), moving.size());
+		}
+
 		const auto make_zone = [&](const std::string& name, const bool indoor, const bool is_default)
 		{
 			zone result{.name = name, .dry_level = 1.0f, .indoor = indoor, .is_default = is_default};
