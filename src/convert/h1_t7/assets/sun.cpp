@@ -8,6 +8,7 @@
 #include "reflection_probes.hpp"
 #include "sky.hpp"
 #include "sun.hpp"
+#include "view_light.hpp"
 #include "xmodel.hpp"
 
 #include <t7/sun_shadow_tree.hpp>
@@ -72,7 +73,7 @@ namespace zonetool::h1::converter::t7::sun
 			settings.unknown61 = 1;
 		}
 
-		void set_exposure(target::GfxSunVolume& volume, const std::string& map_name) // exposure_compute mixes the stops of the picture and of the probe, and stays one stop around the probe
+		void set_exposure(target::GfxSunVolume& volume, const std::string& map_name, const view_light::view_grid& views, utils::memory::allocator& allocator) // exposure_compute takes half of the picture and half of the probe, and stays one stop around the probe
 		{
 			const auto law = grading::read_meter_law(map_name);
 			auto& grid = volume.exposureGrid[0];
@@ -82,17 +83,34 @@ namespace zonetool::h1::converter::t7::sun
 				return;
 			}
 
-			constexpr auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
-			const auto cover = std::min(law->slope / probe_weight, 1.0f);
+			constexpr auto lowest_rise = 0.2f; // of the probe with the light around the eye, so that dark and bright places stay within the stop
+			const auto rise = std::max(1.0f - 2.0f * law->slope, lowest_rise);
+			const auto usual_light = (law->middle - law->offset) / (1.0f - law->slope);
 			auto& settings = volume.sun.settings[0];
-			settings.evcmp = (law->offset - law->slope * law->middle) / (1.0f - law->slope);
+			settings.evcmp = law->offset - law->slope * usual_light;
 			auto& probe = grid.pEprobe[0];
 			probe.value = grid.baseValue = 0.18f * std::exp2(law->middle - settings.evcmp);
+			probe.dX = views.dims[0];
+			probe.dY = views.dims[1];
+			probe.dZ = views.dims[2];
+			probe.pData = allocator.allocate_array<std::uint16_t>(views.stops.size());
+			auto lowest = FLT_MAX, highest = -FLT_MAX;
+			for (std::size_t i = 0; i < views.stops.size(); i++)
+			{
+				const auto stops = std::clamp((views.stops[i] - usual_light) * rise, -1.5f, 1.5f);
+				lowest = std::min(lowest, stops);
+				highest = std::max(highest, stops);
+				probe.pData[i] = half_float::float_to_half(std::exp2(stops));
+			}
 
-			constexpr auto margin = 1048576.0f; // wider than any map, so the weight is the same everywhere
-			probe.blends[0].size[0] = (cover - 1.0f) * 0.5f * margin;
-			probe.blends[0].blendMins[0] = probe.blends[0].blendMaxs[0] = margin;
-			ZONETOOL_INFO("gfxworld \"%s\": exposure follows the picture by %g, %g stops around %g", map_name.data(), 1.0f - law->slope, settings.evcmp, law->middle);
+			for (auto axis = 0; axis < 3; axis++)
+			{
+				const auto half = (views.bounds.max[axis] - views.bounds.min[axis]) * 0.5f;
+				probe.pos[axis] = probe.blends[0].pos[axis] = views.bounds.min[axis] + half;
+				probe.size[axis] = probe.blends[0].size[axis] = half;
+			}
+
+			ZONETOOL_INFO("gfxworld \"%s\": exposure rises by %g with the light, bias %g, %g around light %g, places %g to %g", map_name.data(), 1.0f - law->slope, settings.evcmp, law->middle, usual_light, lowest, highest);
 		}
 
 		struct shadow_surface
@@ -367,7 +385,8 @@ namespace zonetool::h1::converter::t7::sun
 			fog::build(*fog, world, allocator);
 		}
 
-		const auto light = light_volume::read(map.gfx_world, read_world_triangles(geometry, world.draw));
+		const auto triangles = read_world_triangles(geometry, world.draw);
+		const auto light = light_volume::read(map.gfx_world, triangles);
 		const auto regions = light ? reflection_probes::split_by_light(map.gfx_world, reflection_probes::find_regions(map.gfx_world, light->bounds), *light) : std::vector<reflection_probes::region>{};
 		const auto probe_count = 1 + std::max(static_cast<std::uint32_t>(regions.size()), 1u);
 		const auto dummies = sun_volume::make_state_dummies(writer, allocator);
@@ -407,7 +426,8 @@ namespace zonetool::h1::converter::t7::sun
 			sun_volume::set_world_probe(main, light->bounds.min.data(), light->bounds.max.data(), allocator);
 			light_volume::build(*light, map.name, main, allocator);
 			reflection_probes::build(map.gfx_world, regions, *light, map.name, main.reflectionProbes[0], allocator);
-			set_exposure(main, map.name);
+			const auto to_sun = source ? geometry::to_vec3(source->dir) : vec3{0.0f, 0.0f, 1.0f};
+			set_exposure(main, map.name, view_light::measure(triangles, *light, to_sun, main.sun.settings[0].intensity), allocator);
 		}
 		else
 		{
