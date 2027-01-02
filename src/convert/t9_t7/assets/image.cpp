@@ -2588,16 +2588,15 @@ namespace zonetool::t9::converter::t7::image
 			return scene_to_target(added);
 		}
 
-		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::array<float, 3>& lights, const std::function<rgb(float)>& get_added)
+		void set_bloom(zonetool::t7::GfxVBLOOMGPU& bloom, const std::array<float, 3>& lights, const std::array<float, 3>& surfaces, const std::function<rgb(float)>& get_added)
 		{
 			const std::array<float, 5> weights{0.061f, 0.099f, 0.160f, 0.259f, 0.420f};
 			const std::array<float*, 5> color_rows{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
 			const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
 
 			const auto get_knee = [](const float light, const float input_scale) { return light * input_scale / (1.0f + light * input_scale); };
-			const auto get_target = [&](const float light) // the BO3 screen amount that adds the source bloom to a dark surface
+			const auto get_target = [&](const float light, const float surface) // the BO3 screen amount that adds the source bloom to the surface
 			{
-				const auto surface = 0.15f;
 				const auto before = get_tone_signal(surface / get_exposure_ratio());
 				auto result = get_added(light);
 				for (auto& value : result)
@@ -2610,9 +2609,9 @@ namespace zonetool::t9::converter::t7::image
 				return result;
 			};
 
-			const auto low = get_target(lights[0]);
-			const auto high = get_target(lights[1]);
-			const auto highest = get_target(lights[2]);
+			const auto low = get_target(lights[0], surfaces[0]);
+			const auto high = get_target(lights[1], surfaces[1]);
+			const auto highest = get_target(lights[2], surfaces[2]);
 			const auto is_rising = [&](const int c) { return low[c] > 0.0f && high[c] > low[c] && highest[c] > high[c]; };
 			const auto steepness = is_rising(1) ? std::log(low[1] / highest[1]) / std::log(high[1] / highest[1]) : 1.0f;
 			auto input_scale = 0.00001f;
@@ -2711,7 +2710,7 @@ namespace zonetool::t9::converter::t7::image
 				const auto shown = show(light * level);
 				return rgb{shown * shown, shown * shown, shown * shown};
 			};
-			set_bloom(*settings.bloom, {0.05f / level, 0.5f / level, 100.0f / level}, get_added); // TODO: the bloom of the source game
+			set_bloom(*settings.bloom, {0.05f / level, 0.5f / level, 100.0f / level}, {0.15f, 0.15f, 0.15f}, get_added); // TODO: the bloom of the source game
 			image->pixels = reinterpret_cast<zonetool::t7::byte*>(page);
 			image->totalSize = static_cast<std::uint32_t>(static_cast<std::size_t>(image->width) * image->height * sizeof(std::uint32_t));
 			ZONETOOL_INFO("LUT \"%s\": page of \"%s\", exposed 0.05 0.18 0.5 1 show %g %g %g %g", name.data(), xhash_name(grade->name).data(), show(0.05f), show(0.18f), show(0.5f), show(1.0f));
@@ -2780,7 +2779,7 @@ namespace zonetool::t9::converter::t7::image
 		if (settings.trim)
 		{
 			const auto curves = make_trim_curves(settings.trim->rows);
-			set_bloom(*settings.bloom, {0.5f, 10.0f, 100.0f}, [&](const float light) { return get_bloom_light(settings, curves, light); });
+			set_bloom(*settings.bloom, {0.5f, 3.0f, 10.0f}, {0.5f, 3.0f, 10.0f}, [&](const float light) { return get_bloom_light(settings, curves, light); });
 		}
 
 		image->pixels = reinterpret_cast<zonetool::t7::byte*>(texels);
