@@ -210,32 +210,45 @@ namespace zonetool::h1::converter::t7::grading
 		}
 	}
 
-	std::optional<meter_law> read_meter_law(const std::string& map_name) // TODO: the darker part of the table, BO3 has one slope
+	float meter_law::get_exposure(const float light) const
+	{
+		constexpr auto to_level = 2.35f;
+		const auto ev = light + to_ev;
+		auto level = this->levels.front();
+		for (std::size_t i = 1; i < this->evs.size(); i++)
+		{
+			if (ev > this->evs[i - 1])
+			{
+				level = std::lerp(this->levels[i - 1], this->levels[i], std::min((ev - this->evs[i - 1]) / (this->evs[i] - this->evs[i - 1]), 1.0f));
+			}
+		}
+
+		return light - level + to_level;
+	}
+
+	float meter_law::get_usual_light() const
+	{
+		return (this->evs[1] + this->evs[2]) * 0.5f - to_ev;
+	}
+
+	std::optional<meter_law> read_meter_law(const std::string& map_name)
 	{
 		const auto values = text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map_name));
-		if (!values.contains("tonemapmidev") || !values.contains("tonemaplightev") || !values.contains("tonemapmidexposureadjust") || !values.contains("tonemaplightexposureadjust"))
+		meter_law law{};
+		constexpr std::array names{"dark", "mid", "light"};
+		for (std::size_t i = 0; i < names.size(); i++)
 		{
-			return {};
+			const auto ev = values.find(std::format("tonemap{}ev", names[i])), level = values.find(std::format("tonemap{}exposureadjust", names[i]));
+			if (ev == values.end() || level == values.end())
+			{
+				return {};
+			}
+
+			law.evs[i] = std::strtof(ev->second.data(), nullptr);
+			law.levels[i] = std::strtof(level->second.data(), nullptr);
 		}
 
-		const auto number = [&](const std::string& key)
-		{
-			return std::strtof(values.at(key).data(), nullptr);
-		};
-		const auto middle = number("tonemapmidev");
-		const auto range = number("tonemaplightev") - middle;
-		const auto rise = number("tonemaplightexposureadjust") - number("tonemapmidexposureadjust");
-		if (range <= 0.0f || rise < 0.0f || rise >= range)
-		{
-			return {};
-		}
-
-		constexpr auto ev_of_light = -0.583f; // EV of MWR less the stops of BO3, five settled views of mp_shipment
-		constexpr auto meter_gain = -0.435f; // 18 views each of mp_shipment (-0.44) and mp_crash (-0.43) after the veil
-		constexpr auto below_light = 0.8f; // the same views want 10.5 to 13.1 and 13.5 to 15.8
-		const auto slope = rise / range;
-		const auto offset = rise + slope * (middle - ev_of_light) + meter_gain; // the picture table holds the light adjust
-		return meter_law{slope, offset, (1.0f - slope) * (number("tonemaplightev") - ev_of_light) + offset - below_light};
+		return law.evs[0] < law.evs[1] && law.evs[1] < law.evs[2] ? std::optional(law) : std::nullopt;
 	}
 
 	void set_veil(const std::string& map_name, target::GfxVBLOOMGPU& bloom)

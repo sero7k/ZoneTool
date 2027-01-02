@@ -177,10 +177,10 @@ namespace zonetool::h1::converter::t7::view_light
 	view_grid measure(std::vector<geometry::triangle> world, const light_volume::volume& light, const vec3& to_sun, const float sun_light)
 	{
 		constexpr vec3 spacing{128.0f, 128.0f, 96.0f};
-		constexpr auto paint = 0.25f;
+		constexpr auto paint = 0.15f;
 		constexpr auto sky = 8.0f / comworld::light_shape::bo3_light_scale;
 		constexpr auto darkest = 0.01f / comworld::light_shape::bo3_light_scale;
-		constexpr auto to_meter = 3.75f; // stops, 18 views of mp_crash: 0.54 off in the mean
+		constexpr auto rise = 0.58f, offset = 4.32f; // to the light in the picture, 18 views of mp_crash, 0.39 stops off in the mean
 		view_grid result{light.bounds, {}, {}};
 		for (auto axis = 0; axis < 3; axis++)
 		{
@@ -224,7 +224,7 @@ namespace zonetool::h1::converter::t7::view_light
 						sum += std::log2((level + darkest) / 0.18f);
 					}
 
-					result.stops[side * vertex_count + i] = sum / (columns * rows) + to_meter;
+					result.stops[side * vertex_count + i] = sum / (columns * rows) * rise + offset;
 				}
 			}
 		});

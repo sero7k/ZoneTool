@@ -83,13 +83,12 @@ namespace zonetool::h1::converter::t7::sun
 				return;
 			}
 
-			constexpr auto lowest_rise = 0.2f; // of the probe with the light around the eye, so that dark and bright places stay within the stop
-			const auto rise = std::max(1.0f - 2.0f * law->slope, lowest_rise);
-			const auto usual_light = (law->middle - law->offset) / (1.0f - law->slope);
+			const auto usual_light = law->get_usual_light();
+			const auto middle = law->get_exposure(usual_light);
 			auto& settings = volume.sun.settings[0];
-			settings.evcmp = law->offset - law->slope * usual_light;
+			settings.evcmp = middle - usual_light;
 			auto& probe = grid.pEprobe[0];
-			probe.value = grid.baseValue = 0.18f * std::exp2(law->middle - settings.evcmp);
+			probe.value = grid.baseValue = 0.18f * std::exp2(usual_light);
 			probe.dX = views.dims[0];
 			probe.dY = views.dims[1];
 			probe.dZ = views.dims[2];
@@ -97,10 +96,12 @@ namespace zonetool::h1::converter::t7::sun
 			auto lowest = FLT_MAX, highest = -FLT_MAX;
 			for (std::size_t i = 0; i < views.stops.size(); i++)
 			{
-				const auto stops = std::clamp((views.stops[i] - usual_light) * rise, -1.5f, 1.5f);
-				lowest = std::min(lowest, stops);
-				highest = std::max(highest, stops);
-				probe.pData[i] = half_float::float_to_half(std::exp2(stops));
+				const auto light = views.stops[i];
+				const auto wanted = law->get_exposure(light);
+				const auto place = std::clamp(2.0f * wanted - light - settings.evcmp, wanted - 1.0f, wanted + 1.0f); // the mean with the picture is the wanted one
+				lowest = std::min(lowest, place);
+				highest = std::max(highest, place);
+				probe.pData[i] = half_float::float_to_half(std::exp2(place - middle));
 			}
 
 			for (auto axis = 0; axis < 3; axis++)
@@ -110,7 +111,7 @@ namespace zonetool::h1::converter::t7::sun
 				probe.size[axis] = probe.blends[0].size[axis] = half;
 			}
 
-			ZONETOOL_INFO("gfxworld \"%s\": exposure rises by %g with the light, bias %g, %g around light %g, places %g to %g", map_name.data(), 1.0f - law->slope, settings.evcmp, law->middle, usual_light, lowest, highest);
+			ZONETOOL_INFO("gfxworld \"%s\": exposure %g at light %g, bias %g, places %g to %g", map_name.data(), middle, usual_light, settings.evcmp, lowest, highest);
 		}
 
 		struct shadow_surface
