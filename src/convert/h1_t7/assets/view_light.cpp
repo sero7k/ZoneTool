@@ -31,26 +31,44 @@ namespace zonetool::h1::converter::t7::view_light
 			hit find(const vec3& origin, const vec3& direction, const bool any) const
 			{
 				hit nearest;
-				std::array<std::uint32_t, 64> waiting;
+				const vec3 inverse{1.0f / direction[0], 1.0f / direction[1], 1.0f / direction[2]};
+				std::array<std::pair<std::uint32_t, float>, 64> waiting;
 				auto count = 0u;
 				if (!this->nodes_.empty())
 				{
-					waiting[count++] = 0;
+					waiting[count++] = {0u, 0.0f};
 				}
 
 				while (count)
 				{
-					const auto index = waiting[--count];
-					const auto& node = this->nodes_[index];
-					if (!crosses(node.bounds, origin, direction, nearest.distance))
+					const auto [index, entry] = waiting[--count];
+					if (entry >= nearest.distance)
 					{
 						continue;
 					}
 
+					const auto& node = this->nodes_[index];
 					if (!node.count)
 					{
-						waiting[count++] = node.first;
-						waiting[count++] = index + 1;
+						std::array children{std::pair(index + 1, 0.0f), std::pair(node.first, 0.0f)};
+						for (auto& [child, distance] : children)
+						{
+							distance = get_entry(this->nodes_[child].bounds, origin, inverse);
+						}
+
+						if (children[0].second < children[1].second)
+						{
+							std::swap(children[0], children[1]);
+						}
+
+						for (const auto& child : children) // the nearer one is next
+						{
+							if (child.second < nearest.distance)
+							{
+								waiting[count++] = child;
+							}
+						}
+
 						continue;
 					}
 
@@ -112,17 +130,17 @@ namespace zonetool::h1::converter::t7::view_light
 				return {triangle[0][0] + triangle[1][0] + triangle[2][0], triangle[0][1] + triangle[1][1] + triangle[2][1], triangle[0][2] + triangle[1][2] + triangle[2][2]};
 			}
 
-			static bool crosses(const geometry::box& bounds, const vec3& origin, const vec3& direction, const float nearest)
+			static float get_entry(const geometry::box& bounds, const vec3& origin, const vec3& inverse)
 			{
-				auto enter = 0.0f, leave = nearest;
+				auto enter = 0.0f, leave = FLT_MAX;
 				for (auto axis = 0; axis < 3; axis++)
 				{
-					const auto a = (bounds.min[axis] - origin[axis]) / direction[axis], b = (bounds.max[axis] - origin[axis]) / direction[axis];
+					const auto a = (bounds.min[axis] - origin[axis]) * inverse[axis], b = (bounds.max[axis] - origin[axis]) * inverse[axis];
 					enter = std::max(enter, std::min(a, b));
 					leave = std::min(leave, std::max(a, b));
 				}
 
-				return enter <= leave;
+				return enter <= leave ? enter : FLT_MAX;
 			}
 
 			static void add_hit(hit& nearest, const geometry::triangle& triangle, const vec3& origin, const vec3& direction)
@@ -176,8 +194,9 @@ namespace zonetool::h1::converter::t7::view_light
 
 	view_grid measure(std::vector<geometry::triangle> world, const light_volume::volume& light, const vec3& to_sun, const float sun_light)
 	{
-		constexpr vec3 spacing{128.0f, 128.0f, 96.0f};
+		constexpr vec3 spacing{192.0f, 192.0f, 128.0f};
 		constexpr auto paint = 0.15f;
+		constexpr auto horizon = 12000.0f;
 		constexpr auto sky = 8.0f / comworld::light_shape::bo3_light_scale;
 		constexpr auto darkest = 0.01f / comworld::light_shape::bo3_light_scale;
 		constexpr auto rise = 0.58f, offset = 4.32f; // to the light in the picture, 18 views of mp_crash, 0.39 stops off in the mean
@@ -210,7 +229,7 @@ namespace zonetool::h1::converter::t7::view_light
 						const auto direction = get_ray(side, ray);
 						const auto found = tree.find(place, direction, false);
 						auto level = sky;
-						if (found.distance < FLT_MAX)
+						if (found.distance < horizon)
 						{
 							auto normal = geometry::scale(found.normal, 1.0f / std::max(geometry::length(found.normal), 1e-9f));
 							normal = geometry::scale(normal, geometry::dot(normal, direction) > 0.0f ? -1.0f : 1.0f);
