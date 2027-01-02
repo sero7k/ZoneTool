@@ -636,7 +636,9 @@ namespace zonetool::convert::t9_t7
 			zone_models.clear();
 			zone_animations.clear();
 			zone_cameras.clear();
-			zonetool::t9::converter::t7::map_rules::set_map(zone_name, zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr);
+			const auto* world = zone_districts ? zonetool::t9::converter::t7::gfxworld::find_world(zone_districts) : nullptr;
+			zonetool::t9::converter::t7::map_rules::set_map(zone_name, world);
+			zonetool::t9::converter::t7::fx::set_world(world); // before the first effect is dumped
 			const auto& native = zonetool::t9::converter::t7::get_native_collision();
 			const auto panes = native.build ? native.panes : zonetool::t9::converter::t7::glasses::find_panes(zone_glasses, zone_clip_map, zone_name);
 			std::vector<const zonetool::t9::ClipMapMesh*> submodels;
@@ -667,7 +669,6 @@ namespace zonetool::convert::t9_t7
 			{
 				zonetool::t9::converter::t7::prop_list::dump(zone_districts, zone_entities);
 				zonetool::t9::converter::t7::sea::set_world(zone_districts);
-				zonetool::t9::converter::t7::fx::set_world(zonetool::t9::converter::t7::gfxworld::find_world(zone_districts));
 				const auto light_count = zonetool::t9::converter::t7::comworld::dump(zone_districts, zone_effects, zone_name);
 				zonetool::t9::converter::t7::gfxworld::dump(zone_districts, zone_name, light_count, zone_clip_map ? zone_clip_map->regionList : nullptr, zone_terrain, zone_clip_map, zone_entities, zone_navmesh, panes, brush_meshes);
 				zonetool::t9::converter::t7::minimap::dump(zone_districts, zone_entities, zone_clip_map ? zone_clip_map->regionList : nullptr,
