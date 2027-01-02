@@ -199,7 +199,7 @@ namespace zonetool::h1::converter::t7::view_light
 		constexpr auto horizon = 12000.0f;
 		constexpr auto sky = 8.0f / comworld::light_shape::bo3_light_scale;
 		constexpr auto darkest = 0.01f / comworld::light_shape::bo3_light_scale;
-		constexpr auto rise = 0.58f, offset = 4.32f; // to the light in the picture, 18 views of mp_crash, 0.39 stops off in the mean
+		constexpr auto rise = 0.74f, offset = 3.69f; // to the light in the picture, 18 views of mp_crash, 0.62 stops off in the mean
 		view_grid result{light.bounds, {}, {}};
 		for (auto axis = 0; axis < 3; axis++)
 		{

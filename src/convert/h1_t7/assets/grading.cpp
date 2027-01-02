@@ -221,7 +221,7 @@ namespace zonetool::h1::converter::t7::grading
 
 	float meter_law::get_exposure(const float light) const
 	{
-		constexpr auto to_level = 2.35f;
+		constexpr auto to_level = 1.49f;
 		const auto ev = light + to_ev;
 		auto level = this->levels.front();
 		for (std::size_t i = 1; i < this->evs.size(); i++)

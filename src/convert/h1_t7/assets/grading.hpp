@@ -5,7 +5,7 @@ namespace zonetool::h1::converter::t7::grading
 {
 	struct meter_law // MWR's table: brightness of the picture over its light
 	{
-		static constexpr auto to_ev = 1.8f; // with to_level: 18 views each of mp_shipment and mp_crash, 0.17 stops off in the mean
+		static constexpr auto to_ev = 0.9f; // with to_level: 18 views each of mp_shipment and mp_crash, 0.15 stops off in the mean
 
 		std::array<float, 3> evs; // dark, mid, light
 		std::array<float, 3> levels;
