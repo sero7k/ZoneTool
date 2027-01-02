@@ -254,6 +254,11 @@ namespace zonetool::h1::converter::t7::sprite
 			throw std::runtime_error("no techset");
 		}
 
+		if (std::string_view(asset->techniqueSet->name).starts_with("distortion_"))
+		{
+			throw std::runtime_error("its picture holds directions, not colors"); // TODO: ei/effect_distortion of BO3
+		}
+
 		const std::string prefix = is_trail ? "el/" : "ei/";
 		const std::string hash = is_trail ? "#3236dcd6" : "#2843f95a";
 		const auto name = std::format("{}{}_l{:x}_g{:x}", prefix, asset->name, image::hash_name(std::format("{} {} {}", light.ambient[0], light.ambient[1], light.ambient[2])), std::bit_cast<std::uint32_t>(light.glow_scale));
