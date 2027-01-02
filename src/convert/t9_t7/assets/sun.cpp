@@ -1623,17 +1623,27 @@ namespace zonetool::t9::converter::t7::sun
 				return {lowest, highest};
 			}
 
-			float get_mean_compensation() const // BO3 has one bias, no curve
+			float get_mean_compensation(const std::vector<exposure::view_block>& blocks) const // BO3 has one bias, no curve
 			{
-				auto sum = 0.0f;
-				const auto steps = 64;
-				for (auto step = 0; step <= steps; step++)
+				auto sum = 0.0;
+				auto count = 0.0;
+				for (const auto& block : blocks)
 				{
-					const auto ev = std::lerp(this->outside.minimum, this->outside.maximum, step / static_cast<float>(steps));
-					sum += this->outside.get_ev(ev) - ev;
+					const auto vertex_count = block.values.size() / 6;
+					for (auto i = 0u; i < block.values.size(); i++)
+					{
+						if (i / vertex_count % 3 == 2) // up and down
+						{
+							continue;
+						}
+
+						const auto ev = this->outside.clamp(std::log2(block.values[i]) + 3.0f);
+						sum += this->outside.get_ev(ev) - ev;
+						count += 1.0;
+					}
 				}
 
-				return sum / static_cast<float>(steps + 1);
+				return count > 0.0 ? static_cast<float>(sum / count) : 0.0f;
 			}
 
 		private:
@@ -1643,9 +1653,14 @@ namespace zonetool::t9::converter::t7::sun
 				float maximum;
 				std::array<std::uint16_t, 256> compensation;
 
-				float get_ev(const float metered) const // 0x7ff6e094b161, the curve weight only mixes in the adapted value
+				float clamp(const float metered) const
 				{
-					const auto ev = this->maximum > this->minimum ? std::clamp(metered, this->minimum, this->maximum) : this->minimum;
+					return this->maximum > this->minimum ? std::clamp(metered, this->minimum, this->maximum) : this->minimum;
+				}
+
+				float get_ev(const float metered) const // 0x7ff6e094b161
+				{
+					const auto ev = this->clamp(metered);
 					const auto position = (std::clamp(ev, -32.0f, 32.0f) + 32.0f) * 255.0f / 64.0f;
 					const auto index = std::min(static_cast<unsigned int>(position), 254u);
 					const auto value = std::lerp(half_float::half_to_float(this->compensation[index]), half_float::half_to_float(this->compensation[index + 1]), position - index);
@@ -1693,9 +1708,9 @@ namespace zonetool::t9::converter::t7::sun
 			}
 		};
 
-		float get_exposure_bias(const exposure_law& law)
+		float get_exposure_stop() // measured on six Cold War views, TODO: not found in the asm
 		{
-			return get_look().picture_meter > 0.0f ? get_look().picture_meter + law.get_mean_compensation() : 0.0f;
+			return get_look().picture_meter > 0.0f ? 1.0f : 0.0f;
 		}
 
 		std::optional<std::vector<float>> get_cube_light(const GfxImage* image, const float probe_exposure) // as the T9 meter weights it
@@ -1860,8 +1875,11 @@ namespace zonetool::t9::converter::t7::sun
 			const auto triangle_count = triangles.size();
 			const auto [blocks, lit_air] = exposure::measure_views(std::move(triangles), *cubes, mins, maxs, mapents::find_minimap_frame(entities), get_sun_air(state));
 			auto& grid = volume.exposureGrid[0];
-			const auto bias_scale = std::exp2(-get_exposure_bias(law)); // BO3 raises the baked light by the bias too
-			const auto share = get_look().picture_meter > 0.0f ? 1.0f / 16.0f : 1.0f; // BO3 meters the picture where the probes do not cover (sub_141CED500)
+			const auto curve = get_look().picture_meter > 0.0f ? law.get_mean_compensation(blocks) : 0.0f;
+			volume.sun.settings[0].evcmp += curve;
+			const auto probe_weight = 0.5f; // default of the dvar 0xDBE3190E (sub_141CED500)
+			const auto share = get_look().picture_meter > 0.0f ? std::clamp((1.0f - state.exposureCurveWeight) / probe_weight, 1.0f / 16.0f, 1.0f) : 1.0f;
+			const auto bias_scale = std::exp2(get_exposure_stop() - get_look().picture_meter - curve); // BO3 raises the baked light by the bias too
 			grid.baseValue = map_light * bias_scale;
 			grid.nProbe = static_cast<std::uint32_t>(blocks.size());
 			grid.pEprobe = allocator.allocate_array<target::GfxExposureProbe>(std::max(grid.nProbe, 1u));
@@ -2628,11 +2646,11 @@ namespace zonetool::t9::converter::t7::sun
 		void set_exposure(target::GfxGlobalLightSettings& settings, const LightingVolumeState& state, const GfxWorld* source) // T9 meters EV log2(2 L) + 3, BO3 log2(L / 0.18) + 3
 		{
 			const exposure_law law(state, source);
-			settings.evcmp = native_exposure_bias + get_exposure_bias(law);
+			settings.evcmp = native_exposure_bias + get_look().picture_meter;
 			const auto meter_offset = std::log2(1.0f / (2.0f * 0.18f)) + std::log2(comworld::light_unit_scale);
 			const auto [lowest, highest] = law.get_range();
-			settings.evmin = lowest + meter_offset;
-			settings.evmax = highest + meter_offset;
+			settings.evmin = lowest + meter_offset + get_exposure_stop();
+			settings.evmax = highest + meter_offset + get_exposure_stop();
 		}
 
 		std::array<float, 3> get_sun_transmittance(const LightingVolumeState& state) // TODO: hint (CodLegacyClient, T9 0xc782da0): Schuler's Chapman function at world height 0
