@@ -2,6 +2,7 @@
 
 #include "../converter.hpp"
 #include "../look.hpp"
+#include "category_volume.hpp"
 #include "clipmap.hpp"
 #include "clutter.hpp"
 #include "comworld.hpp"
@@ -2223,6 +2224,39 @@ namespace zonetool::t9::converter::t7::gfxworld
 			};
 			const auto trim = get_record(12);
 			const auto color = get_record(14);
+			if (source && source->toneTrims.values)
+			{
+				const auto* raw = reinterpret_cast<const char*>(source->toneTrims.values);
+				utils::io::write_file(filesystem::get_dump_path() + "tone_trims.bin", std::string(raw, raw + sizeof(GfxWorldToneTrim) * source->toneTrims.count));
+				const auto& cells = source->cellData;
+				std::string text;
+				for (const auto index : {12u, 13u, 14u})
+				{
+					const auto& category = cells.categories[index];
+					text += std::format("category {} default {} {} {} {}\n", index, category.defaultRecords[0], category.defaultRecords[1], category.defaultRecords[2], category.defaultRecords[3]);
+					const auto count = std::accumulate(std::begin(category.counts), std::end(category.counts), 0u);
+					for (auto i = category.start; cells.values1 && i < category.start + count && i < cells.values1Count; i++)
+					{
+						const auto volume = category_volume::find(cells, cells.values1[i]);
+						if (!volume.source)
+						{
+							continue;
+						}
+
+						text += std::format("volume {} kind {} flags {:08X} record {} weight {}", cells.values1[i] >> 2, volume.kind, volume.source->flags, volume.source->records[index], volume.source->weights[index]);
+						const auto* values = reinterpret_cast<const float*>(volume.source + 1);
+						for (auto k = 0; k < (volume.kind == 0 ? 11 : volume.kind == 1 ? 6 : 30); k++)
+						{
+							text += std::format(" {}", values[k]);
+						}
+
+						text += "\n";
+					}
+				}
+
+				utils::io::write_file(filesystem::get_dump_path() + "trim_volumes.txt", text);
+			}
+
 			image::display_settings display{};
 			display.bloom = &world.vbloom[0];
 			display.white_balance = sun::get_white_balance(asset);
