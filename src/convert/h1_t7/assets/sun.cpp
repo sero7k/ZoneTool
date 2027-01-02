@@ -134,7 +134,7 @@ namespace zonetool::h1::converter::t7::sun
 			static std::optional<shadow_tree::cutout_mask> read_mask(const Material* material)
 			{
 				const std::span textures(material->textureTable, material->textureCount);
-				const auto color = std::ranges::find_if(textures, [](const MaterialTextureDef& texture) { return texture.nameHash == image::hash_name("colorMap"); });
+				const auto color = std::ranges::find_if(textures, [](const MaterialTextureDef& texture) { return texture.semantic == TS_COLOR_MAP && texture.nameEnd == 'p'; }); // colorMap, the other layers end with a number
 				const auto* listed = color != textures.end() ? color->u.image : nullptr;
 				const auto* picture = listed && listed->name ? static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, listed->name + (listed->name[0] == ',' ? 1 : 0))) : nullptr;
 				const auto texels = image::load(picture ? picture : listed, DXGI_FORMAT_R8G8B8A8_UNORM);
