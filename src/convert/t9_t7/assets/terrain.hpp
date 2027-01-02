@@ -6,6 +6,7 @@ namespace zonetool::t9::converter::t7::terrain
 	{
 		std::vector<std::array<float, 3>> positions;
 		std::vector<std::uint16_t> indices;
+		std::uint8_t first_layer; // of its list
 		std::vector<std::uint8_t> layers; // indices of get_layers
 		unsigned int width;
 		unsigned int height;

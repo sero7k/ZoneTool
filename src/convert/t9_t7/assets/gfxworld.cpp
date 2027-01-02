@@ -491,7 +491,7 @@ namespace zonetool::t9::converter::t7::gfxworld
 				{
 					const std::array<std::uint16_t, 3> triangle{tile.indices[i], tile.indices[i + 2], tile.indices[i + 1]};
 					std::set<std::uint8_t> layers{get_layer(triangle[0]), get_layer(triangle[1]), get_layer(triangle[2])};
-					const auto base = *layers.begin(); // order of PS 1af0f7edca66c347
+					const auto base = layers.size() == 1 ? *layers.begin() : get_usable(tile.first_layer); // it shows between two others (PS 1af0f7edca66c347)
 					layers.erase(base);
 					by_layer[base].insert(by_layer[base].end(), triangle.begin(), triangle.end());
 					for (const auto layer : layers)
