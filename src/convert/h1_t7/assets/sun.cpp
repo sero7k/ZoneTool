@@ -96,12 +96,85 @@ namespace zonetool::h1::converter::t7::sun
 			ZONETOOL_INFO("gfxworld \"%s\": exposure follows the picture by %g, %g stops around %g", map_name.data(), 1.0f - law->slope, settings.evcmp, center);
 		}
 
-		bool casts_shadow(const Material* material) // TODO: cut out pictures, their surfaces let all light through
+		struct shadow_surface
 		{
-			const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name + (material->name[0] == ',' ? 1 : 0)));
-			const auto* techset = loaded ? loaded->techniqueSet : material->techniqueSet;
-			return material::get_world_list(material) == material::world_list::opaque && techset && !std::string_view(techset->name).contains("_t0");
+			bool is_caster;
+			std::optional<shadow_tree::cutout_mask> mask; // leaves and grates
+		};
+
+		std::array<float, 2> get_uv(const xmodel::vertex& vertex)
+		{
+			return {half_float::half_to_float(static_cast<std::uint16_t>(vertex.tex_coord)), half_float::half_to_float(static_cast<std::uint16_t>(vertex.tex_coord >> 16))};
 		}
+
+		struct model_triangle
+		{
+			geometry::triangle points;
+			shadow_tree::triangle_uvs uvs;
+			const shadow_tree::cutout_mask* mask;
+		};
+
+		class shadow_surfaces
+		{
+		public:
+			const shadow_surface& get(const Material* material)
+			{
+				const auto [entry, added] = this->surfaces_.try_emplace(material);
+				if (added)
+				{
+					entry->second = read(material);
+				}
+
+				return entry->second;
+			}
+
+		private:
+			std::unordered_map<const Material*, shadow_surface> surfaces_;
+
+			static std::optional<shadow_tree::cutout_mask> read_mask(const Material* material)
+			{
+				const std::span textures(material->textureTable, material->textureCount);
+				const auto color = std::ranges::find_if(textures, [](const MaterialTextureDef& texture) { return texture.nameHash == image::hash_name("colorMap"); });
+				const auto* listed = color != textures.end() ? color->u.image : nullptr;
+				const auto* picture = listed && listed->name ? static_cast<const GfxImage*>(db_find_asset(ASSET_TYPE_IMAGE, listed->name + (listed->name[0] == ',' ? 1 : 0))) : nullptr;
+				const auto texels = image::load(picture ? picture : listed, DXGI_FORMAT_R8G8B8A8_UNORM);
+				if (!texels)
+				{
+					return {};
+				}
+
+				constexpr auto threshold = std::uint8_t{128}; // GFXS0_ATEST_GE_128
+				const auto& top = *texels->GetImage(0, 0, 0);
+				shadow_tree::cutout_mask mask{top.width, top.height, std::vector<bool>(top.width * top.height)};
+				for (std::size_t y = 0; y < top.height; y++)
+				{
+					for (std::size_t x = 0; x < top.width; x++)
+					{
+						mask.texels[y * top.width + x] = top.pixels[y * top.rowPitch + x * 4 + 3] >= threshold;
+					}
+				}
+
+				return mask;
+			}
+
+			static shadow_surface read(const Material* material)
+			{
+				const auto* loaded = static_cast<const Material*>(db_find_asset(ASSET_TYPE_MATERIAL, material->name + (material->name[0] == ',' ? 1 : 0)));
+				const auto* asset = loaded ? loaded : material;
+				if (!asset->techniqueSet || material::get_world_list(material) != material::world_list::opaque)
+				{
+					return {};
+				}
+
+				if (!std::string_view(asset->techniqueSet->name).contains("_t0"))
+				{
+					return {.is_caster = true};
+				}
+
+				auto mask = read_mask(asset);
+				return {.is_caster = mask.has_value(), .mask = std::move(mask)};
+			}
+		};
 
 		void add_world_triangles(const target_world::world_geometry& geometry, const target::GfxWorldDraw& draw, const shadow_tree::triangle_callback& callback)
 		{
@@ -132,9 +205,33 @@ namespace zonetool::h1::converter::t7::sun
 			return triangles;
 		}
 
-		std::vector<geometry::triangle> read_model_triangles(const XModel* asset)
+		void add_cutout_triangles(const GfxWorld* source, shadow_surfaces& materials, const shadow_tree::triangle_callback& callback) // of the world
 		{
-			std::vector<geometry::triangle> triangles;
+			for (auto i = 0u; i < source->dpvs.staticSurfaceCount; i++)
+			{
+				const auto& surface = source->dpvs.surfaces[i];
+				const auto* caster = surface.material && surface.laf.fields.flags & GFX_SURFACE_CASTS_SUN_SHADOW ? &materials.get(surface.material) : nullptr;
+				if (!caster || !caster->mask)
+				{
+					continue;
+				}
+
+				const auto* mask = &*caster->mask;
+				const auto* vertices = source->draw.vd.vertices + surface.tris.firstVertex;
+				const auto* indices = source->draw.indices + surface.tris.baseIndex;
+				for (auto k = 0u; k < surface.tris.triCount * 3u; k += 3)
+				{
+					const auto& a = vertices[indices[k]];
+					const auto& b = vertices[indices[k + 1]];
+					const auto& c = vertices[indices[k + 2]];
+					callback(a.xyz, b.xyz, c.xyz, {{{a.texCoord[0], a.texCoord[1]}, {b.texCoord[0], b.texCoord[1]}, {c.texCoord[0], c.texCoord[1]}}}, mask);
+				}
+			}
+		}
+
+		std::vector<model_triangle> read_model_triangles(const XModel* asset, shadow_surfaces& materials)
+		{
+			std::vector<model_triangle> triangles;
 			const auto* model = xmodel::find_loaded(asset);
 			if (!model || !model->numLods)
 			{
@@ -145,25 +242,30 @@ namespace zonetool::h1::converter::t7::sun
 			for (auto i = 0u; lod.modelSurfs && i < lod.numsurfs; i++)
 			{
 				const auto* material = model->materialHandles[lod.surfIndex + i];
-				if (!material || !casts_shadow(material))
+				const auto* caster = material ? &materials.get(material) : nullptr;
+				if (!caster || !caster->is_caster)
 				{
 					continue;
 				}
 
+				const auto* mask = caster->mask ? &*caster->mask : nullptr;
 				const auto& surface = lod.modelSurfs->surfs[i];
 				const auto vertices = xmodel::read_vertices(surface);
 				for (const auto& face : std::span(surface.triIndices, surface.triCount))
 				{
-					triangles.push_back({vertices[face.v1].position, vertices[face.v2].position, vertices[face.v3].position});
+					const auto& a = vertices[face.v1];
+					const auto& b = vertices[face.v2];
+					const auto& c = vertices[face.v3];
+					triangles.push_back({{a.position, b.position, c.position}, {get_uv(a), get_uv(b), get_uv(c)}, mask});
 				}
 			}
 
 			return triangles;
 		}
 
-		void add_model_triangles(const GfxWorld* source, const shadow_tree::triangle_callback& callback)
+		void add_model_triangles(const GfxWorld* source, shadow_surfaces& materials, const shadow_tree::triangle_callback& callback)
 		{
-			std::unordered_map<const XModel*, std::vector<geometry::triangle>> models;
+			std::unordered_map<const XModel*, std::vector<model_triangle>> models;
 			for (auto i = 0u; i < source->dpvs.smodelCount; i++)
 			{
 				const auto& instance = source->dpvs.smodelDrawInsts[i];
@@ -175,13 +277,13 @@ namespace zonetool::h1::converter::t7::sun
 				const auto [entry, added] = models.try_emplace(instance.model);
 				if (added)
 				{
-					entry->second = read_model_triangles(instance.model);
+					entry->second = read_model_triangles(instance.model, materials);
 				}
 
 				const auto& placement = instance.placement;
-				for (auto triangle : entry->second)
+				for (auto [points, uvs, mask] : entry->second)
 				{
-					for (auto& point : triangle)
+					for (auto& point : points)
 					{
 						const auto local = geometry::scale(point, placement.scale);
 						for (auto axis = 0; axis < 3; axis++)
@@ -190,7 +292,7 @@ namespace zonetool::h1::converter::t7::sun
 						}
 					}
 
-					callback(triangle[0].data(), triangle[1].data(), triangle[2].data(), {}, nullptr);
+					callback(points[0].data(), points[1].data(), points[2].data(), uvs, mask);
 				}
 			}
 		}
@@ -214,15 +316,18 @@ namespace zonetool::h1::converter::t7::sun
 
 		bool build_shadow(const map_source& map, const target_world::world_geometry& geometry, const target::GfxWorld& world, target::GfxSunVolume& volume, utils::memory::allocator& allocator)
 		{
+			shadow_surfaces materials;
 			shadow_tree::scene scene{};
 			scene.mins = world.mins;
 			scene.maxs = world.maxs;
 			scene.play_area = find_play_area(map);
+			scene.cutout_offset = 2.0f; // leaf_shadow_offset of t9_t7
 			scene.cache_path = filesystem::get_dump_path() + "sun_shadow_tree.bin";
 			scene.for_each_triangle = [&](const shadow_tree::triangle_callback& callback)
 			{
 				add_world_triangles(geometry, world.draw, callback);
-				add_model_triangles(map.gfx_world, callback);
+				add_cutout_triangles(map.gfx_world, materials, callback);
+				add_model_triangles(map.gfx_world, materials, callback);
 			};
 
 			const auto set_buffer = [&](target::StreamWrappedBuffer& buffer, const std::string& name, const target::StreamWrappedType type, const std::string& data)
