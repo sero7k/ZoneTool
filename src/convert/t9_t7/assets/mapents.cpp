@@ -1785,8 +1785,9 @@ namespace zonetool::t9::converter::t7::mapents
 
 			const auto width = std::string(find_value(entity, "width"));
 			const auto length_scale = std::string(find_value(entity, "length_scale"));
+			const auto length = std::string(find_value(entity, "length"));
 			anchors.emplace_back(target.substr(0, split), std::atoi(target.data() + split + 5), parse_origin(find_value(entity, "origin")), width.empty() ? 1.0f : std::stof(width),
-				length_scale.empty() ? 1.0f : std::stof(length_scale));
+				length_scale.empty() ? 1.0f : std::stof(length_scale), length.empty() ? 0.0f : std::stof(length));
 		}
 
 		const auto get_distance = [](const rope_anchor& a, const rope_anchor& b)
@@ -1797,41 +1798,88 @@ namespace zonetool::t9::converter::t7::mapents
 		std::vector<placed_cable> cables;
 		const auto add_cable = [&](const rope_anchor& a, const rope_anchor& b)
 		{
-			cables.emplace_back(a.origin, b.origin, a.width, std::max(a.length_scale, b.length_scale));
+			const auto length = std::max(a.length, b.length);
+			if (length == 0.0f || length >= get_distance(a, b))
+			{
+				cables.emplace_back(a.origin, b.origin, a.width, std::max(a.length_scale, b.length_scale));
+			}
 		};
 
-		std::ranges::sort(anchors, {}, [](const rope_anchor& anchor) { return std::pair(anchor.number, anchor.prefab); });
+		std::ranges::sort(anchors, {}, [](const rope_anchor& anchor) { return std::pair(anchor.prefab, anchor.number); });
 		std::vector<rope_anchor> open;
-		for (auto i = 0u; i < anchors.size(); i++)
+		for (auto i = 0u; i < anchors.size();)
 		{
-			if (i + 1 < anchors.size() && anchors[i].number == anchors[i + 1].number)
+			auto end = i;
+			while (end < anchors.size() && anchors[end].prefab == anchors[i].prefab && anchors[end].number == anchors[i].number)
 			{
-				add_cable(anchors[i], anchors[i + 1]);
-				i++;
-				continue;
+				end++;
 			}
 
-			open.push_back(anchors[i]);
+			if (end - i == 2) // both run to one point that the zone does not hold
+			{
+				add_cable(anchors[i], anchors[i + 1]);
+			}
+			else
+			{
+				open.insert(open.end(), anchors.begin() + i, anchors.begin() + end);
+			}
+
+			i = end;
 		}
 
 		const auto max_crossarm = 200.0f;
 		const auto max_span = 2200.0f;
-		std::ranges::stable_sort(open, {}, &rope_anchor::prefab);
-		for (auto i = 0u; i + 3 < open.size(); i++)
+		const auto find_crossarm = [&](const std::size_t first, const std::size_t count) // wires side by side on one pole
 		{
-			const auto& a = open[i];
-			const auto& b = open[i + 1];
-			const auto& c = open[i + 2];
-			const auto& d = open[i + 3];
-			if (a.prefab != d.prefab || get_distance(a, b) > max_crossarm || get_distance(c, d) > max_crossarm || get_distance(a, c) > max_span)
+			for (auto i = first; i < first + count; i++)
 			{
+				for (auto other = first; other < i; other++)
+				{
+					if (i >= open.size() || open[i].prefab != open[first].prefab || get_distance(open[i], open[other]) > max_crossarm)
+					{
+						return false;
+					}
+				}
+			}
+
+			const auto& a = open[first].origin;
+			const auto& b = open[first + 1].origin;
+			return count > 2 || std::hypot(a[0] - b[0], a[1] - b[1]) > std::abs(a[2] - b[2]);
+		};
+
+		for (auto i = 0u; i < open.size();)
+		{
+			const auto count = find_crossarm(i, 4) ? 4u : 2u;
+			if (!find_crossarm(i, count) || !find_crossarm(i + count, count) || open[i].prefab != open[i + count].prefab || get_distance(open[i], open[i + count]) > max_span)
+			{
+				i += count == 4 ? 4 : 1;
 				continue;
 			}
 
-			const auto is_crossed = get_distance(a, d) + get_distance(b, c) < get_distance(a, c) + get_distance(b, d);
-			add_cable(a, is_crossed ? d : c);
-			add_cable(b, is_crossed ? c : d);
-			i++;
+			std::vector<std::size_t> order(count), best;
+			std::iota(order.begin(), order.end(), i + count);
+			auto best_length = std::numeric_limits<float>::max();
+			do
+			{
+				auto length = 0.0f;
+				for (auto wire = 0u; wire < count; wire++)
+				{
+					length += get_distance(open[i + wire], open[order[wire]]);
+				}
+
+				if (length < best_length)
+				{
+					best_length = length;
+					best = order;
+				}
+			} while (std::ranges::next_permutation(order).found);
+
+			for (auto wire = 0u; wire < count; wire++)
+			{
+				add_cable(open[i + wire], open[best[wire]]);
+			}
+
+			i += count;
 		}
 
 		ZONETOOL_INFO("mapents: %zu rope entities, %zu cables", anchors.size(), cables.size());

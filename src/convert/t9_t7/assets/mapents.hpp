@@ -88,6 +88,7 @@ namespace zonetool::t9::converter::t7::mapents
 		std::array<float, 3> origin;
 		float width;
 		float length_scale;
+		float length; // 0: not given
 	};
 
 	struct zip_line
