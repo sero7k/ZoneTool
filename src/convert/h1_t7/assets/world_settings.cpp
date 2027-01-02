@@ -1,6 +1,7 @@
 #include <std_include.hpp>
 #include "comworld/light_pictures.hpp"
 #include "geometry.hpp"
+#include "grading.hpp"
 #include "image.hpp"
 #include "stock.hpp"
 #include "world_settings.hpp"
@@ -102,14 +103,9 @@ namespace zonetool::h1::converter::t7::world_settings
 		world.lensPackCount = stock->lensPackCount; // engine table, the same in every stock map
 		world.lensPackData = geometry::copy_array(std::vector(stock->lensPackData, stock->lensPackData + stock->lensPackCount), allocator);
 		std::ranges::copy(stock->vbloom, world.vbloom);
-		for (auto& bloom : world.vbloom) // TODO: veil of MWR, its glow is off
+		for (auto& bloom : world.vbloom)
 		{
-			for (auto* weights : {bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5, bloom.vLUM1, bloom.vLUM2, bloom.vLUM3, bloom.vLUM4, bloom.vLUM5})
-			{
-				std::fill_n(weights, 3, 0.0f);
-			}
-
-			std::fill_n(bloom.vLOB, 3, 0.0f);
+			grading::set_veil(map.name, bloom);
 		}
 
 		ZONETOOL_INFO("gfxworld \"%s\": %u lenses of the stock \"%s\"", map.name.data(), world.lensPackCount, stock->baseName ? stock->baseName : "");

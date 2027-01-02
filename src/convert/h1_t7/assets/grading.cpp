@@ -76,6 +76,22 @@ namespace zonetool::h1::converter::t7::grading
 				color("r_filmLightTint"), color("r_filmMediumTint"), color("r_filmDarkTint")};
 		}
 
+		struct veil_law // color = scene x picture + glow x blurred picture (h1_1.4 0x140083A10, 0x1400EEA40)
+		{
+			float scene;
+			float glow;
+		};
+
+		veil_law read_veil(const std::map<std::string, std::string>& values)
+		{
+			const auto number = [&](const std::string& key, const float fallback)
+			{
+				const auto found = values.find(key);
+				return found != values.end() ? std::strtof(found->second.data(), nullptr) : fallback;
+			};
+			return number("veil", 0.0f) != 0.0f ? veil_law{number("veilbackgroundstrength", 1.0f), number("veilstrength", 0.0f)} : veil_law{1.0f, 0.0f};
+		}
+
 		std::optional<tone_curve> read_tone(const std::string& map_name)
 		{
 			const auto values = text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map_name));
@@ -88,7 +104,7 @@ namespace zonetool::h1::converter::t7::grading
 			{
 				return std::strtof(values.at(key).data(), nullptr);
 			};
-			return tone_curve{std::exp2(number("tonemaplightexposureadjust")), number("tonemapblack"), number("tonemapwhite"), number("tonemapcrossover"), number("tonemapshoulder"), number("tonemaptoe")}; // TODO: dark maps, the curve over the light
+			return tone_curve{std::exp2(number("tonemaplightexposureadjust")) * read_veil(values).scene, number("tonemapblack"), number("tonemapwhite"), number("tonemapcrossover"), number("tonemapshoulder"), number("tonemaptoe")}; // TODO: dark maps, the curve over the light
 		}
 
 		float get_target_signal(const float exposed) // tone curve of BO3, place in the table
@@ -215,8 +231,74 @@ namespace zonetool::h1::converter::t7::grading
 		}
 
 		constexpr auto ev_of_light = -0.583f; // EV of MWR less the stops of BO3, five settled views of mp_shipment
+		constexpr auto meter_gain = -0.435f; // 18 views each of mp_shipment (-0.44) and mp_crash (-0.43) after the veil
 		const auto slope = rise / range;
-		return meter_law{slope, rise + slope * (middle - ev_of_light)}; // the picture table holds the light adjust
+		return meter_law{slope, rise + slope * (middle - ev_of_light) + meter_gain}; // the picture table holds the light adjust
+	}
+
+	void set_veil(const std::string& map_name, target::GfxVBLOOMGPU& bloom)
+	{
+		const auto law = read_veil(text_file::read_table(std::format("maps/createart/{}_lightsets_hdr.csv", map_name)));
+		const std::array<float*, 5> weights{bloom.vRGB1, bloom.vRGB2, bloom.vRGB3, bloom.vRGB4, bloom.vRGB5};
+		for (auto* row : {bloom.vLUM1, bloom.vLUM2, bloom.vLUM3, bloom.vLUM4, bloom.vLUM5, bloom.vLOB})
+		{
+			std::fill_n(row, 3, 0.0f);
+		}
+
+		for (auto* row : weights)
+		{
+			std::fill_n(row, 3, 0.0f);
+		}
+
+		if (law.glow <= 0.0f || law.scene <= 0.0f)
+		{
+			return;
+		}
+
+		const auto get_amount = [&](const float light) // BO3 adds the bloom as a screen over the place in the table (bloom_apply_lut), right for a surface in the shade
+		{
+			constexpr auto surface = 0.05f;
+			const auto before = get_target_signal(surface);
+			const auto amount = (get_target_signal(surface + light * law.glow / law.scene) - before) / (1.0f - before);
+			return amount < 0.081f ? amount / 4.5f : std::pow((amount + 0.099f) / 1.099f, 1.0f / 0.45f);
+		};
+		const auto get_knee = [](const float light, const float scale) { return light * scale / (1.0f + light * scale); };
+		constexpr auto low = 0.05f, high = 0.5f, brightest = 16.0f;
+		const auto largest = get_amount(brightest);
+		const auto steepness = std::log(get_amount(low) / largest) / std::log(get_amount(high) / largest);
+		auto input_scale = 0.001f;
+		for (auto step = 1000.0f; step > 0.001f; step *= 0.5f)
+		{
+			const auto scale = input_scale + step;
+			input_scale = std::log(get_knee(low, scale)) < steepness * std::log(get_knee(high, scale)) ? input_scale : scale;
+		}
+
+		constexpr std::array shares{0.0f, 0.05f, 0.1f, 0.25f, 0.6f}; // the glow of MWR spreads over 8 to 17 % of the picture, measured on mp_crash
+		const std::array<float*, 5> radius_rows{bloom.vLIB, bloom.vLIW, bloom.vLIG, bloom.vLOB, bloom.vLOW};
+		for (auto i = 0u; i < shares.size(); i++)
+		{
+			std::fill_n(weights[i], 3, shares[i]);
+			radius_rows[i][3] = std::exp2(i + 1.0f) * std::pow(std::numbers::phi_v<float>, static_cast<float>(i)) * std::numbers::sqrt3_v<float>; // BO3 blurs with a box
+		}
+
+		const auto power = std::log(get_amount(high) / largest) / std::log(get_knee(high, input_scale));
+		bloom.vRGB1[3] = input_scale; // rows as in t9_t7 set_bloom
+		bloom.vLUM1[3] = 0.2126f;
+		bloom.vRGB2[3] = 0.7152f;
+		bloom.vLUM2[3] = 0.0722f;
+		bloom.vRGB3[3] = 1.0f;
+		bloom.vLUM3[3] = 1.0f;
+		std::fill_n(bloom.vLIB, 3, 0.0f);
+		std::fill_n(bloom.vLIW, 3, 1.0f);
+		std::fill_n(bloom.vLIG, 3, power);
+		std::fill_n(bloom.vLOW, 3, std::sqrt(largest));
+		for (auto* row : {bloom.vMXR, bloom.vMXG, bloom.vMXB})
+		{
+			std::fill_n(row, 3, 0.0f);
+		}
+
+		bloom.vMXR[0] = bloom.vMXG[1] = bloom.vMXB[2] = 1.0f;
+		ZONETOOL_INFO("veil \"%s\": picture x %g + glow x %g, scale %g power %g, light 0.05 0.5 16 adds %g %g %g", map_name.data(), law.scene, law.glow, input_scale, power, get_amount(low), get_amount(high), largest);
 	}
 
 	void dump(const map_source& map)
